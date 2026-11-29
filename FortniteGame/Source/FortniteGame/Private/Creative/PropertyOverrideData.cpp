@@ -324,6 +324,11 @@ bool FPropertyOverrideData::RemovePropertyOverride(const FString& PropertyName, 
     return true;
 }
 
+bool FPropertyOverrideData::ApplyPropertyOverridesToTarget()
+{
+    return Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget && Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget(this);
+}
+
 bool FPropertyOverrideData::SetPropertyOverridesCall(void* This, const void* NewOptions, bool bClobberExisting)
 {
     return SetPropertyOverridesFromMapCall(static_cast<FPropertyOverrideData*>(This), *static_cast<const TMap<FString, FString>*>(NewOptions), bClobberExisting);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Containers/Array.h"
+#include "Containers/UnrealString.h"
 #include "UObject/Class.h"
 #include "UObject/Object.h"
 
@@ -33,6 +35,16 @@ public:
     // FreeWallPieceOnTop, MaxBuildingIntoTerrainIntersectionPercentage 0.3). Off in 7.00's and 7.10's constructors
     // (7.10 0x149A00E), on from 7.20's (0x1583225); config, so a hotfix can change it.
     DefineUProperty(bool, bUsingBuildingExtraPiece)
+    // Creative option knobs switched off by config or hotfix: DisabledMatchmakingKnobs by scoped key, or all of them.
+    DefineUProperty(bool, bDisableAllKnobs)
+    DefineUProperty(TArray<FString>, DisabledMatchmakingKnobs)
+    static bool HasMatchmakingKnobs() { return Member_bDisableAllKnobs.IsAvailable() && Member_DisabledMatchmakingKnobs.IsAvailable(); }
+    // 9.30 0x1B467B0, an intact UFunction; this reads the same two config members.
+    bool IsMatchmakingKnobEnabled(const FString& KnobName) const
+    {
+        return !DisabledMatchmakingKnobs.Contains(KnobName) && !bDisableAllKnobs;
+    }
+
     static bool HasUsingBuildingExtraPiece() { return Member_bUsingBuildingExtraPiece.IsAvailable(); }
     static bool HasCuratedLinkCodes() { return Member_CuratedLinkCodes.IsAvailable(); }
     static bool HasPlaylistConditionalFlags() { return Member_PlaylistConditionalFlags.IsAvailable(); }

@@ -3,6 +3,7 @@
 #include "Creative/FortVolume.h"
 #include "Finder.h"
 #include "FortPlaylistUserOptions.h"
+#include "FortRuntimeOptions.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
@@ -93,6 +94,86 @@ bool UFortActorOptionsComponent::SetPropertyOverrideValues(const TMap<FString, F
     OnAnyPropertyChanged.ProcessMulticastDelegate(nullptr);
     UE_LOG(LogFortCreative, Log, TEXT("SetPropertyOverrideValues: %s takes %d option value(s)"), *Owner->GetName(), NewOptions.Num());
     return true;
+}
+
+// 9.21's (CL-6922310 0x13CBAC0). The level save's ApplyTemplate (9.30 0x1695480) reads a component's saved properties
+// only after FinishSpawning has run BeginPlay, so the loaded values are put into the owner here: the island's record and
+// a phone copy's template both come this way.
+void UFortActorOptionsComponent::PostFinishSpawning_Implementation()
+{
+    FPropertyOverrideData& OptionData = GetMember_PlayerOptionData();
+    OptionData.SetPropertyOverrides(PlayerOptions, false);
+    const UFortRuntimeOptions* RuntimeOptions = UFortRuntimeOptions::Get();
+    TArray<TPair<FString, FString>> DisabledOverrides;
+    for (const FPropertyOverrideMk2& PropertyOverride : OptionData.PropertyOverrides)
+    {
+        if (RuntimeOptions && !RuntimeOptions->IsMatchmakingKnobEnabled(PropertyOverride.GetScopedName()))
+        {
+            DisabledOverrides.Add({ PropertyOverride.PropertyName, PropertyOverride.PropertyScope });
+        }
+    }
+    for (const TPair<FString, FString>& DisabledOverride : DisabledOverrides)
+    {
+        OptionData.RemovePropertyOverride(DisabledOverride.Key, DisabledOverride.Value);
+    }
+    OptionData.ApplyPropertyOverridesToTarget();
+    OnPropertiesLoaded.ProcessMulticastDelegate(nullptr);
+}
+
+void UFortActorOptionsComponent::PostFinishSpawning_ImplementationHK(void* LevelSaveSpawnable)
+{
+    reinterpret_cast<UFortActorOptionsComponent*>(static_cast<uint8_t*>(LevelSaveSpawnable) - LevelSaveSpawnableOffset)->PostFinishSpawning_Implementation();
+}
+
+// 9.30 (CL-7095426) strips UFortActorOptionsComponent's ILevelSaveSpawnable::PostFinishSpawning_Implementation: its slot
+// (+0x10, which Execute_PostFinishSpawning 0x1E66A10 calls) in the options' interface vtable 0x4633668 is the shared empty
+// function 0x363610, where 9.21 has 0x13CBAC0. Saved device options and island settings then loaded into PlayerOptionData
+// but never reached the device or the clients, which showed and sent back the defaults. Only with 9.30's restored
+// FPropertyOverrideData writers, which it calls; 9.21 and older keep their own.
+void UFortActorOptionsComponent::HookPostFinishSpawning()
+{
+#if WITH_SERVER_CODE
+    UObject* Default = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    UClass* ComponentClass = UActorComponent::StaticClass();
+    if (!Default || !ComponentClass || !UFortRuntimeOptions::HasMatchmakingKnobs() || !Member_OnPropertiesLoaded.IsAvailable())
+    {
+        Log::Error(L"Finder: UFortActorOptionsComponent::PostFinishSpawning_Implementation not restored (class default {}, runtime options' knobs {}, OnPropertiesLoaded {}), "
+            L"so loaded device options stay unapplied", Default != nullptr, UFortRuntimeOptions::HasMatchmakingKnobs(), Member_OnPropertiesLoaded.IsAvailable());
+        return;
+    }
+    // ILevelSaveSpawnable is the first interface after UActorComponent (21.40's order): its four _Implementation functions,
+    // then _getUObject, a thunk back to the component (sub rcx, <the interface's offset>; jmp).
+    const int32_t Offset = (ComponentClass->GetPropertiesSize() + 7) & ~7;
+    void** const* VTableAddress = reinterpret_cast<void** const*>(reinterpret_cast<uint8_t*>(Default) + Offset);
+    void** VTable = Finder::IsReadable(VTableAddress, sizeof(void*)) ? *VTableAddress : nullptr;
+    const auto IsCode = [](const void* Address)
+    {
+        return reinterpret_cast<uintptr_t>(Address) >= Finder::TextBegin() && reinterpret_cast<uintptr_t>(Address) < Finder::TextEnd();
+    };
+    bool bShape = VTable && Finder::IsReadable(VTable, 5 * sizeof(void*));
+    for (int32_t Index = 0; bShape && Index < 5; ++Index)
+    {
+        bShape = IsCode(VTable[Index]);
+    }
+    const uint8_t* GetUObject = bShape ? static_cast<const uint8_t*>(VTable[4]) : nullptr;
+    bShape = GetUObject && GetUObject[0] == 0x48 && GetUObject[1] == 0x81 && GetUObject[2] == 0xE9 && *reinterpret_cast<const int32_t*>(GetUObject + 3) == Offset;
+    if (!bShape)
+    {
+        Log::Error(L"Finder: UFortActorOptionsComponent's ILevelSaveSpawnable vtable not found at +0x{:X}, so loaded device options stay unapplied", Offset);
+        return;
+    }
+    const uintptr_t PostFinishSpawning = reinterpret_cast<uintptr_t>(VTable[2]);
+    if (!Finder::BodyIs(PostFinishSpawning, { 0xC3 }) && !Finder::BodyIs(PostFinishSpawning, { 0xC2, 0x00, 0x00 }))
+    {
+        Log::Info(L"Finder: UFortActorOptionsComponent::PostFinishSpawning_Implementation is native in this build");
+        return;
+    }
+    // The class finds no UFunction named PostFinishSpawning (9.30 boot), so Execute_PostFinishSpawning calls this slot.
+    LevelSaveSpawnableOffset = Offset;
+    Hooks::SwapVTable(L"UFortActorOptionsComponent::PostFinishSpawning_Implementation", VTable, 2, reinterpret_cast<void*>(&PostFinishSpawning_ImplementationHK));
+    Log::Info(L"Finder: UFortActorOptionsComponent::PostFinishSpawning_Implementation is stripped (ILevelSaveSpawnable +0x{:X}, vtable +0x{:X}): restored, so loaded and copied "
+        L"options apply", Offset, reinterpret_cast<uintptr_t>(VTable) - Finder::ImageBase());
+#endif
 }
 
 bool UFortActorOptionsComponent::SetPropertyOverridesCall(UFortActorOptionsComponent* This, const TMap<FString, FString>& NewOptions)
@@ -206,5 +287,9 @@ void UFortActorOptionsComponent::HookCallSites()
         L"ServerUpdateActorOptions_Implementation call +0x{:X}, GetOptionValueFromName +0x{:X}, FPropertyOverrideData::SetPropertyOverrides +0x{:X}, 0 for Core's 9.30 one)",
         GameSetPropertyOverrides - Base, UpdateCall - Base, reinterpret_cast<uintptr_t>(Natives::UPlaylistUserOptionBase_GetOptionValueFromName) - Base,
         FPropertyOverrideData::IsRestored() ? 0 : reinterpret_cast<uintptr_t>(Natives::FPropertyOverrideData_SetPropertyOverrides) - Base);
+    if (FPropertyOverrideData::IsRestored())
+    {
+        HookPostFinishSpawning();
+    }
 #endif
 }

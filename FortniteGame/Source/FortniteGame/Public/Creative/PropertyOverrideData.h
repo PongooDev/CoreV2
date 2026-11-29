@@ -135,6 +135,9 @@ public:
     bool SetPropertyOverrides(const FPropertyOverrideData& Other, bool bClobberExisting);
     bool SetPropertyOverrides(const UPlaylistUserOptions* UserOptions, bool bClobberExisting);
     void RevertToDefaults();
+    bool RemovePropertyOverride(const FString& PropertyName, const FString& PropertyScope);
+    // The values put into the target (the game's 9.30 0x155DDB0: GetMutableTarget inline, then each unscoped override).
+    bool ApplyPropertyOverridesToTarget();
 
     // Whether 9.30's restoration is in (the device options' SetPropertyOverrideValues then calls it).
     static bool IsRestored() { return bRestored; }
@@ -142,7 +145,6 @@ public:
     static void HookCallSites(uintptr_t GetOptionValueFromName);
 
 protected:
-    bool RemovePropertyOverride(const FString& PropertyName, const FString& PropertyScope);
     FPropertyOverrideMk2* FindPropertyOverride(const FString& PropertyName, const FString& PropertyScope);
     FPropertyOverrideMk2* CreateOrFindPropertyOverride(const FString& PropertyName, const FString& PropertyScope);
     UObject* GetMutableTarget(bool bCreateIfNeeded);

@@ -24,6 +24,7 @@ public:
     DefineUStructProperty(FPropertyOverrideData, PlayerOptionData)
     static int32_t PlayerOptionDataOffset() { return Member_PlayerOptionData.IsAvailable() ? static_cast<int32_t>(Member_PlayerOptionData.GetOffsetChecked()) : -1; }
     DefineUProperty(FMulticastScriptDelegate, OnAnyPropertyChanged)
+    DefineUProperty(FMulticastScriptDelegate, OnPropertiesLoaded)
 
     // NewOptions by scoped option key, each value as the option's choice names it: the ones PlayerOptions knows are
     // turned into their values, then SetPropertyOverrideValues.
@@ -32,10 +33,18 @@ public:
     // OnAnyPropertyChanged.
     bool SetPropertyOverrideValues(const TMap<FString, FString>& NewOptions);
 
+    // ILevelSaveSpawnable: after the island's record (or a phone copy's template) has put the saved values into
+    // PlayerOptionData, which it does after the owner's BeginPlay.
+    void PostFinishSpawning_Implementation();
+
     // 9.10's options: see the .cpp.
     static void HookCallSites();
 
 private:
+    static void HookPostFinishSpawning();
+    static void PostFinishSpawning_ImplementationHK(void* LevelSaveSpawnable);
+    static inline int32_t LevelSaveSpawnableOffset = -1;
+
     static bool SetPropertyOverridesCall(UFortActorOptionsComponent* This, const TMap<FString, FString>& NewOptions);
     static bool SetPropertyOverrideValuesCall(UFortActorOptionsComponent* This, const TMap<FString, FString>& NewOptions);
 };

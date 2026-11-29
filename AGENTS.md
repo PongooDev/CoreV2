@@ -193,7 +193,7 @@ Prefer the core MCP's tools (if available). The hand-typed commands are the fall
 **Long-running tools return a `job_id`.** `build_corev2`, `deploy_main_build`, `boot_test_server` (and Core-Backend's
 `backend_tests` and `restart_backend`, Core-Launcher's `launcher_tests`) run in a worker process. A call waits up to
 about 100 s; if the job isn't done, it returns a `job_id`: call the same tool again with just `job_id` (the other
-arguments can be left out) until it reports the result. Jobs survive a restart of the MCP server. At most two builds and two test
+arguments can be left out) until it reports the result. Jobs survive a restart of the MCP server. One build and at most two test
 servers run at once (owner, 2026-11-29): `build_corev2`, `deploy_main_build` and `boot_test_server` queue in their job
 until a slot frees, so never start builds or servers by hand around them.
 

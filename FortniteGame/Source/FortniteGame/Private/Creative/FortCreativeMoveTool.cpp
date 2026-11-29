@@ -1035,7 +1035,11 @@ void AFortCreativeMoveTool::RestoreStrippedServerFunctions()
     SwapStubInSubclasses(FindStaticFunction_ServerSpawnActorWithTransform(), reinterpret_cast<void*>(&ServerSpawnActorWithTransform_ImplementationHK), L"ServerSpawnActorWithTransform");
     SwapStubInSubclasses(FindStaticFunction_ServerSpawnSelectedActorsWithTransform(), reinterpret_cast<void*>(&ServerSpawnSelectedActorsWithTransform_ImplementationHK),
         L"ServerSpawnSelectedActorsWithTransform");
-    SwapStubInSubclasses(FindStaticFunction_ServerAddToQuickBar(), reinterpret_cast<void*>(&ServerAddToQuickBar_ImplementationHK), L"ServerAddToQuickBar");
+    // 9.40 (CL-7315705) moved the quickbar RPCs to UCreativeQuickbarComponent.
+    if (UFunction* AddToQuickBar = FindStaticFunction_ServerAddToQuickBar())
+    {
+        SwapStubInSubclasses(AddToQuickBar, reinterpret_cast<void*>(&ServerAddToQuickBar_ImplementationHK), L"ServerAddToQuickBar");
+    }
     if (UFunction* ClearQuickBarSlot = FindStaticFunction_ServerClearQuickBarSlot(); ClearQuickBarSlot && FindStaticFunction_ClientClearQuickBarSlotComplete())
     {
         SwapStubInSubclasses(ClearQuickBarSlot, reinterpret_cast<void*>(&ServerClearQuickBarSlot_ImplementationHK), L"ServerClearQuickBarSlot");

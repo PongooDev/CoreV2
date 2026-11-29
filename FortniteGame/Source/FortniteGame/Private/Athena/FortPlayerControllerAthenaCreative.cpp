@@ -8,6 +8,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/PhysicsObject.h"
 #include "Creative/FortAthenaCreativePortal.h"
+#include "Creative/CreativeQuickbarComponent.h"
 #include "Creative/FortCreativeMoveTool.h"
 #include "Creative/FortCreativePortalManager.h"
 #include "Creative/FortLevelSaveComponent.h"
@@ -1599,6 +1600,8 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
 
     // 9.00: the phone's selection and spawning server code (AFortCreativeMoveTool).
     AFortCreativeMoveTool::RestoreStrippedServerFunctions();
+    // 9.40: the prefab quickbar's (UCreativeQuickbarComponent).
+    UCreativeQuickbarComponent::RestoreStrippedServerFunctions();
 
     // 9.00 (#658): the phone's grant, which the blueprint left to SetIsCreativeModeEnabled. Earlier builds have no
     // GrantCreativePhoneItemDefLoadedCallback (their blueprint gives the phone).

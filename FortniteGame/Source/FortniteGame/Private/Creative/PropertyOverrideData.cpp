@@ -1,0 +1,596 @@
+#include "pch.h"
+#include "Creative/PropertyOverrideData.h"
+#include "Athena/FortGameStateAthena.h"
+#include "Athena/Mutators/FortMutatorListComponent.h"
+#include "Creative/FortActorOptionsComponent.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "FortPlaylistUserOptions.h"
+#include "Hooks.h"
+#include "Log.h"
+#include "Logging/LogMacros.h"
+#include "Misc/Crc.h"
+#include "Natives.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
+
+FPropertyOverrideId::FPropertyOverrideId(const FString& PropertyScopedName, const FString& PropertyData)
+    : PropertyHashes((static_cast<uint64_t>(FCrc::StrCrc32(*PropertyScopedName)) << 32) | FCrc::StrCrc32(*PropertyData))
+{
+}
+
+FString FPropertyOverrideMk2::GetScopedName() const
+{
+    return PropertyScope.IsEmpty() ? PropertyName : FString::Printf(L"%s:%s", *PropertyScope, *PropertyName);
+}
+
+// Both of 9.30's IFortPropertyOverrideReplProvider::GetPropertyOverrideRepl (the device options' 0x1430400, the mutator
+// list's 0x1157810) return this: the world's AFortGameStateAthena::ReplOverrideData->ReplOverrides.
+FPropertyOverrideDataRepl* FPropertyOverrideDataRepl::GetGlobalPropertyOverrideRepl(const UObject* WorldContextObject)
+{
+    UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(World->GetGameState()) : nullptr;
+    AFortPropertyOverrideReplShared* Shared = GameState ? GameState->ReplOverrideData : nullptr;
+    return Shared ? &Shared->ReplOverrides : nullptr;
+}
+
+FWeakObjectPtr& FPropertyOverrideData::GetReplProviderObj() const
+{
+    return *reinterpret_cast<FWeakObjectPtr*>(reinterpret_cast<uintptr_t>(&GetMember_PendingPropertyIds()) + sizeof(TArray<FPropertyOverrideId>));
+}
+
+FPropertyOverrideDataRepl* FPropertyOverrideData::GetPropertyOverrideRepl() const
+{
+    return FPropertyOverrideDataRepl::GetGlobalPropertyOverrideRepl(GetReplProviderObj().Get());
+}
+
+FPropertyOverrideMk2* FPropertyOverrideData::FindPropertyOverride(const FString& PropertyName, const FString& PropertyScope)
+{
+    for (FPropertyOverrideMk2& PropertyOverride : PropertyOverrides)
+    {
+        if (PropertyOverride.PropertyScope == PropertyScope && PropertyOverride.PropertyName == PropertyName)
+        {
+            return &PropertyOverride;
+        }
+    }
+    return nullptr;
+}
+
+// 9.21's (CL-6922310 0x14EE250), less its fast array dirtying: 9.30's PropertyOverrides doesn't replicate.
+FPropertyOverrideMk2* FPropertyOverrideData::CreateOrFindPropertyOverride(const FString& PropertyName, const FString& PropertyScope)
+{
+    if (FPropertyOverrideMk2* Existing = FindPropertyOverride(PropertyName, PropertyScope))
+    {
+        return Existing;
+    }
+    const int32_t Index = PropertyOverrides.AddDefaulted();
+    FPropertyOverrideMk2& PropertyOverride = PropertyOverrides[Index];
+    PropertyOverride.PropertyScope = PropertyScope;
+    PropertyOverride.PropertyName = PropertyName;
+    return &PropertyOverride;
+}
+
+// 9.21's (0x14FAC30). 9.30 has it only inline in ApplyPropertyOverridesToTarget (0x155DDB0).
+UObject* FPropertyOverrideData::GetMutableTarget(bool bCreateIfNeeded)
+{
+    if (MutableObject || !bCreateIfNeeded)
+    {
+        return MutableObject;
+    }
+    if (OverrideMode == 1)
+    {
+        MutableObject = BaseObject;
+    }
+    else if (OverrideMode == 2 && BaseObject && Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget)
+    {
+        // Core's: ImmutableTarget's copy of BaseObject (StaticDuplicateObject) is made by the game's
+        // ApplyPropertyOverridesToTarget, which also puts the overrides already set into it.
+        Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget(this);
+    }
+    return MutableObject;
+}
+
+void FPropertyOverrideData::ApplyPropertyOverrideToObject(FPropertyOverrideMk2& PropertyOverride, UObject* Target)
+{
+    FName PropertyName;
+    Natives::FPropertyOverrideData_ApplyPropertyOverrideToObject(this, &PropertyName, &PropertyOverride, Target);
+}
+
+// 9.21's (0x150BA10): the property back to the override's default.
+bool FPropertyOverrideData::ResetPropertyToObject(const FPropertyOverrideMk2& PropertyOverride, UObject* Target) const
+{
+    if (!PropertyOverride.PropertyScope.IsEmpty() || !Target)
+    {
+        return false;
+    }
+    UProperty* Property = Target->GetClass()->FindPropertyByName(FName(*PropertyOverride.PropertyName, FNAME_Find));
+    if (!Property)
+    {
+        UE_LOG(LogFortCreative, Verbose, TEXT("PLAYER OPTIONS: Unknown property override %s"), *PropertyOverride.PropertyName);
+        return false;
+    }
+    const UPlaylistUserOptionBase* Knob = PropertyOverride.PropertyKnob.Get();
+    if ((PropertyOverride.DefaultPropertyData.IsEmpty() && Knob && Knob->bCanHaveNoOverride)
+        || !Natives::FPropertyOverrideMk2_ImportPropertyData(&PropertyOverride.DefaultPropertyData, Property, Target))
+    {
+        UE_LOG(LogFortCreative, Warning, TEXT("PLAYER OPTIONS: Unable to parse property override %s"), *PropertyOverride.PropertyName);
+        return false;
+    }
+    UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: Reverted property override %s"), *PropertyOverride.PropertyName);
+    return true;
+}
+
+// 9.30's shared values (21.40 names it, its body is a stub there too): the override's id joins this object's
+// SharedPropertyIds, taking the place of its id for an older value of the same scoped name, and the world's list gets
+// the value if no object had it yet. Core's: ReferenceObjs holds ReplProviderObj, the one object an FPropertyOverrideData
+// always knows (the component; BaseObject isn't set yet when BeginPlay sets the defaults).
+void FPropertyOverrideData::AddOrUpdateReplicatedOverride(const FPropertyOverrideMk2& PropertyOverride)
+{
+    FPropertyOverrideDataRepl* Repl = GetPropertyOverrideRepl();
+    UObject* Provider = GetReplProviderObj().Get();
+    if (!Repl || !Provider)
+    {
+        return;
+    }
+    const FString PropertyScopedName = PropertyOverride.GetScopedName();
+    const FPropertyOverrideId PropertyId(PropertyScopedName, PropertyOverride.PropertyData);
+    if (SharedPropertyIds.Contains(PropertyId))
+    {
+        return;
+    }
+    RemoveReplicatedOverride(PropertyScopedName);
+
+    TArray<FPropertyOverrideRepl>& Entries = Repl->GetPropertyOverridesRepl();
+    FPropertyOverrideRepl* Entry = nullptr;
+    for (FPropertyOverrideRepl& Existing : Entries)
+    {
+        if (Existing.PropertyId == PropertyId)
+        {
+            Entry = &Existing;
+            break;
+        }
+    }
+    if (!Entry)
+    {
+        Entry = &Entries[Entries.Emplace(PropertyId, PropertyScopedName, PropertyOverride.PropertyData)];
+        Repl->MarkItemDirty(*reinterpret_cast<FFastArraySerializerItem*>(Entry));
+    }
+    Entry->ReferenceObjs.Add(FObjectKey(Provider));
+    SharedPropertyIds.Add(PropertyId);
+}
+
+// This object's id for the scoped name (the high half of the id) leaves SharedPropertyIds, and the world's list loses
+// the value when no other object holds it.
+void FPropertyOverrideData::RemoveReplicatedOverride(const FString& PropertyScopedName)
+{
+    FPropertyOverrideDataRepl* Repl = GetPropertyOverrideRepl();
+    if (!Repl)
+    {
+        return;
+    }
+    const FObjectKey ProviderKey(GetReplProviderObj().Get());
+    const uint32_t ScopedNameHash = FCrc::StrCrc32(*PropertyScopedName);
+    TArray<FPropertyOverrideId>& Ids = SharedPropertyIds;
+    TArray<FPropertyOverrideRepl>& Entries = Repl->GetPropertyOverridesRepl();
+    for (int32_t IdIndex = Ids.Num() - 1; IdIndex >= 0; --IdIndex)
+    {
+        const FPropertyOverrideId PropertyId = Ids[IdIndex];
+        if (PropertyId.GetScopedNameHash() != ScopedNameHash)
+        {
+            continue;
+        }
+        Ids.RemoveAt(IdIndex);
+        for (int32_t EntryIndex = 0; EntryIndex < Entries.Num(); ++EntryIndex)
+        {
+            if (Entries[EntryIndex].PropertyId == PropertyId)
+            {
+                Entries[EntryIndex].ReferenceObjs.Remove(ProviderKey);
+                if (Entries[EntryIndex].ReferenceObjs.Num() == 0)
+                {
+                    Entries.RemoveAtSwap(EntryIndex);
+                    Repl->MarkArrayDirty();
+                }
+                break;
+            }
+        }
+    }
+}
+
+// The writers below are 9.21's (CL-6922310) bodies on 9.30's plain array, each override then joining the shared values
+// (Core's: after every override the writer touches, so SharedPropertyIds stays in step with PropertyOverrides, as 9.21's
+// fast array replicated every item).
+
+// 9.21 0x150E840. The island settings' writer (UFortMutatorListComponent::SetPropertyOverrides, 9.30 0x1166850) and the
+// device options' SetPropertyOverrideValues call it.
+bool FPropertyOverrideData::SetPropertyOverrides(const TMap<FString, FString>& NewOptions, bool bClobberExisting)
+{
+    UObject* Target = GetMutableTarget(true);
+    for (const TPair<FString, FString>& Option : NewOptions)
+    {
+        FString PropertyScope;
+        FString PropertyName;
+        if (!Option.Key.Split(L":", &PropertyScope, &PropertyName))
+        {
+            PropertyScope = FString();
+            PropertyName = Option.Key;
+        }
+        FPropertyOverrideMk2* PropertyOverride = CreateOrFindPropertyOverride(PropertyName, PropertyScope);
+        if (bClobberExisting || PropertyOverride->PropertyData.IsEmpty())
+        {
+            PropertyOverride->PropertyData = Option.Value;
+            if (Target && PropertyScope.IsEmpty())
+            {
+                ApplyPropertyOverrideToObject(*PropertyOverride, Target);
+            }
+        }
+        AddOrUpdateReplicatedOverride(*PropertyOverride);
+    }
+    return PropertyOverrides.Num() > 0;
+}
+
+// 9.21 0x150E6C0. A volume link's settings (UFortCreativeVolumeLinkComponent, 9.30 0x1482620) reach it through the
+// mutator list (0x1166770).
+bool FPropertyOverrideData::SetPropertyOverrides(const FPropertyOverrideData& Other, bool bClobberExisting)
+{
+    UObject* Target = GetMutableTarget(true);
+    for (const FPropertyOverrideMk2& OtherOverride : Other.PropertyOverrides)
+    {
+        FPropertyOverrideMk2* PropertyOverride = CreateOrFindPropertyOverride(OtherOverride.PropertyName, OtherOverride.PropertyScope);
+        if (bClobberExisting || PropertyOverride->PropertyData.IsEmpty())
+        {
+            PropertyOverride->PropertyData = OtherOverride.PropertyData;
+            PropertyOverride->PropertyKnob = OtherOverride.PropertyKnob;
+            if (Target && OtherOverride.PropertyScope.IsEmpty())
+            {
+                ApplyPropertyOverrideToObject(*PropertyOverride, Target);
+            }
+        }
+        AddOrUpdateReplicatedOverride(*PropertyOverride);
+    }
+    return PropertyOverrides.Num() > 0;
+}
+
+// 9.21 0x150EFF0: every option of the knobs with its default. The device options' and the mutator list's BeginPlay
+// (9.30 0x141D210, 0x114BB40) call it with false, so a loaded value stays.
+bool FPropertyOverrideData::SetPropertyOverrides(const UPlaylistUserOptions* UserOptions, bool bClobberExisting)
+{
+    if (!UserOptions)
+    {
+        UE_LOG(LogFortCreative, Warning, TEXT("PLAYER OPTIONS: Invalid user knobs provided"));
+        return false;
+    }
+    UObject* Target = GetMutableTarget(true);
+    for (UPlaylistUserOptionBase* Option : UserOptions->Options)
+    {
+        if (!Option)
+        {
+            continue;
+        }
+        FString PropertyScope;
+        FString PropertyName;
+        if (!Option->GetOptionKey(true).Split(L":", &PropertyScope, &PropertyName))
+        {
+            PropertyScope = FString();
+            PropertyName = Option->OptionKey;
+        }
+        FPropertyOverrideMk2* PropertyOverride = CreateOrFindPropertyOverride(PropertyName, PropertyScope);
+        PropertyOverride->DefaultPropertyData = Option->GetDefaultOptionValue();
+        PropertyOverride->PropertyKnob = Option;
+        if (bClobberExisting || PropertyOverride->PropertyData.IsEmpty())
+        {
+            PropertyOverride->PropertyData = PropertyOverride->DefaultPropertyData;
+            if (Target && PropertyScope.IsEmpty())
+            {
+                ApplyPropertyOverrideToObject(*PropertyOverride, Target);
+            }
+        }
+        AddOrUpdateReplicatedOverride(*PropertyOverride);
+    }
+    return PropertyOverrides.Num() > 0;
+}
+
+// 9.21 0x150C1C0. Like 9.21's, it leaves the shared values to the writer that follows it.
+void FPropertyOverrideData::RevertToDefaults()
+{
+    UObject* Target = MutableObject;
+    for (FPropertyOverrideMk2& PropertyOverride : PropertyOverrides)
+    {
+        if (PropertyOverride.PropertyScope.IsEmpty() && Target)
+        {
+            ResetPropertyToObject(PropertyOverride, Target);
+        }
+        PropertyOverride.PropertyData = PropertyOverride.DefaultPropertyData;
+    }
+}
+
+// 9.21 0x150BCF0, removing as 21.40's does (RemoveAtSwap, 0x14A02F69E). UFortActorOptionsComponent::
+// RemovePropertyOverrides (9.30 0x143FE30) calls it per key.
+bool FPropertyOverrideData::RemovePropertyOverride(const FString& PropertyName, const FString& PropertyScope)
+{
+    FPropertyOverrideMk2* PropertyOverride = FindPropertyOverride(PropertyName, PropertyScope);
+    if (!PropertyOverride)
+    {
+        return false;
+    }
+    if (PropertyScope.IsEmpty() && MutableObject)
+    {
+        ResetPropertyToObject(*PropertyOverride, MutableObject);
+    }
+    RemoveReplicatedOverride(PropertyOverride->GetScopedName());
+    PropertyOverrides.RemoveAtSwap(static_cast<int32_t>(PropertyOverride - &PropertyOverrides[0]));
+    return true;
+}
+
+bool FPropertyOverrideData::SetPropertyOverridesCall(void* This, const void* NewOptions, bool bClobberExisting)
+{
+    return SetPropertyOverridesFromMapCall(static_cast<FPropertyOverrideData*>(This), *static_cast<const TMap<FString, FString>*>(NewOptions), bClobberExisting);
+}
+
+bool FPropertyOverrideData::SetPropertyOverridesFromMapCall(FPropertyOverrideData* This, const TMap<FString, FString>& NewOptions, bool bClobberExisting)
+{
+    return This && This->SetPropertyOverrides(NewOptions, bClobberExisting);
+}
+
+bool FPropertyOverrideData::SetPropertyOverridesFromDataCall(FPropertyOverrideData* This, const FPropertyOverrideData& Other, bool bClobberExisting)
+{
+    return This && This->SetPropertyOverrides(Other, bClobberExisting);
+}
+
+bool FPropertyOverrideData::SetPropertyOverridesFromOptionsCall(FPropertyOverrideData* This, const UPlaylistUserOptions* UserOptions, bool bClobberExisting)
+{
+    return This && This->SetPropertyOverrides(UserOptions, bClobberExisting);
+}
+
+void FPropertyOverrideData::RevertToDefaultsCall(FPropertyOverrideData* This)
+{
+    if (This)
+    {
+        This->RevertToDefaults();
+    }
+}
+
+bool FPropertyOverrideData::RemovePropertyOverrideCall(FPropertyOverrideData* This, const FString& PropertyName, const FString& PropertyScope)
+{
+    return This && This->RemovePropertyOverride(PropertyName, PropertyScope);
+}
+
+namespace
+{
+    // The UFunction's exec's call of its C++ function (the `call rel32` after P_FINISH's store of the advanced Code,
+    // mov [reg+20h], r64: r8 in the mutator list's, rdi in RemovePropertyOverrides' 0x1B9CC5B), or 0.
+    uintptr_t ExecImplementation(const wchar_t* FunctionPath)
+    {
+        UFunction* Function = FindObject<UFunction>(nullptr, FunctionPath);
+        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+        if (!Exec || !Finder::IsReadable(reinterpret_cast<const void*>(Exec), 0x100))
+        {
+            return 0;
+        }
+        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Exec);
+        for (size_t Offset = 0; Offset + 9 <= 0x100; ++Offset)
+        {
+            if ((Code[Offset] == 0x48 || Code[Offset] == 0x4C) && Code[Offset + 1] == 0x89 && (Code[Offset + 2] & 0xC7) == 0x43 && Code[Offset + 3] == 0x20 && Code[Offset + 4] == 0xE8)
+            {
+                return Finder::RelativeTarget(Exec + Offset + 4, 1, 5);
+            }
+        }
+        return 0;
+    }
+
+    // Whether the call puts the member at MemberOffset of the object in rcx: lea rcx, [r64+disp32] or add rcx, imm32
+    // within the 16 bytes before it.
+    bool PassesMember(uintptr_t Site, int32_t MemberOffset)
+    {
+        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+        for (int32_t Back = 6; Back <= 16; ++Back)
+        {
+            const uint8_t* At = Code - Back;
+            const bool bLea = (At[0] == 0x48 || At[0] == 0x49) && At[1] == 0x8D && (At[2] & 0xF8) == 0x88 && (At[2] & 0x07) != 0x04;
+            const bool bAdd = At[0] == 0x48 && At[1] == 0x81 && At[2] == 0xC1;
+            if ((bLea || bAdd) && *reinterpret_cast<const int32_t*>(At + 3) == MemberOffset)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool IsVoidStub(uintptr_t Function)
+    {
+        return Finder::BodyIs(Function, { 0xC3 }) || Finder::BodyIs(Function, { 0xC2, 0x00, 0x00 });
+    }
+
+    bool IsFalseStub(uintptr_t Function)
+    {
+        return Finder::BodyIs(Function, { 0x32, 0xC0, 0xC3 }) || Finder::BodyIs(Function, { 0x33, 0xC0, 0xC3 });
+    }
+
+    struct FOverrideWriterSites
+    {
+        uintptr_t RevertToDefaults = 0;
+        uintptr_t SetPropertyOverrides = 0;
+        uintptr_t Next = 0;
+    };
+
+    // A writer's RevertToDefaults (the shared empty function) then SetPropertyOverrides(..., true) (the shared
+    // return-false one) on the member at MemberOffset, and the call after them.
+    FOverrideWriterSites FindOverrideWriterSites(uintptr_t Function, int32_t MemberOffset)
+    {
+        FOverrideWriterSites Sites;
+        const auto Calls = Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+        for (size_t Index = 0; Index + 2 < Calls.size(); ++Index)
+        {
+            const auto& [RevertSite, RevertTarget] = Calls[Index];
+            const auto& [SetSite, SetTarget] = Calls[Index + 1];
+            if (IsVoidStub(RevertTarget) && IsFalseStub(SetTarget) && PassesMember(RevertSite, MemberOffset) && PassesMember(SetSite, MemberOffset))
+            {
+                Sites = { RevertSite, SetSite, Calls[Index + 2].second };
+                break;
+            }
+        }
+        return Sites;
+    }
+
+    struct FBeginPlaySites
+    {
+        uintptr_t SetPropertyOverrides = 0;
+        uintptr_t SetBaseTarget = 0;
+    };
+
+    // A class's BeginPlay: SetPropertyOverrides(UserOptions, false) (the shared return-false function) on the member at
+    // MemberOffset, then SetBaseTarget on it (xor eax, eax; mov [rcx+OverrideMode], r8b).
+    FBeginPlaySites FindBeginPlaySites(UClass* Class, int32_t MemberOffset, int32_t OverrideModeOffset)
+    {
+        FBeginPlaySites Sites;
+        UObject* Default = Class ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+        for (int32_t Slot = 0; VTable && Slot < 0x100 && !Sites.SetBaseTarget; ++Slot)
+        {
+            const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Slot]);
+            if (!Finder::IsReadable(&VTable[Slot], sizeof(void*)) || Function < Finder::TextBegin() || Function >= Finder::TextEnd())
+            {
+                break;
+            }
+            const auto Calls = Finder::DecodedDirectCalls(Function);
+            for (size_t Index = 0; Index + 1 < Calls.size(); ++Index)
+            {
+                const auto& [SetSite, SetTarget] = Calls[Index];
+                const auto& [BaseSite, BaseTarget] = Calls[Index + 1];
+                if (IsFalseStub(SetTarget) && PassesMember(SetSite, MemberOffset) && PassesMember(BaseSite, MemberOffset)
+                    && Finder::BodyIs(BaseTarget, { 0x33, 0xC0, 0x44, 0x88, 0x41, static_cast<uint8_t>(OverrideModeOffset) }))
+                {
+                    Sites = { SetSite, BaseTarget };
+                    break;
+                }
+            }
+        }
+        return Sites;
+    }
+
+    // Where a small leaf function (no unwind data to decode it by) tail-jumps: the first instruction run outside it.
+    uintptr_t TailJumpTarget(uintptr_t Function, size_t Size)
+    {
+        return Function ? Finder::TraceFind(Function, 16, [&](uintptr_t Instruction) { return Instruction < Function || Instruction >= Function + Size; }) : 0;
+    }
+
+    uintptr_t LastCallTarget(uintptr_t Function)
+    {
+        const auto Calls = Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+        return Calls.empty() ? 0 : Calls.back().second;
+    }
+}
+
+// 9.30 (CL-7095426) turns FPropertyOverrideData into a plain array whose values replicate through the world's shared list
+// (SharedPropertyIds, FPropertyOverrideDataRepl) and strips every server writer of it: the calls go into the shared
+// return-false function (0x3655E0) or the shared empty one (0x363610). Its options and island settings then never set,
+// save or replicate. Restored at the game's own calls of them:
+// - UFortMutatorListComponent::SetPropertyOverrides(TMap) (the island settings, 0x1166850): RevertToDefaults 0x1166B5A,
+//   SetPropertyOverrides(TMap, true) 0x1166B6D;
+// - its SetPropertyOverrides(FPropertyOverrideData) (a volume link's settings, 0x1166770): 0x116678C, 0x116679E;
+// - the mutator list's and the device options' BeginPlay: SetPropertyOverrides(UserOptions, false) 0x114BBBD, 0x141D24D;
+// - UFortActorOptionsComponent::RemovePropertyOverrides (0x143FE30): RemovePropertyOverride 0x144017E.
+// The device options' SetPropertyOverrideValues (Core's restoration, UFortActorOptionsComponent::HookCallSites) calls
+// SetPropertyOverrides(TMap) itself. 9.21 and older have their own intact writers and are left as they are.
+void FPropertyOverrideData::HookCallSites(uintptr_t GetOptionValueFromName)
+{
+#if WITH_SERVER_CODE
+    UScriptStruct* Struct = StaticStruct();
+    UScriptStruct* Mk2 = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.PropertyOverrideMk2");
+    UScriptStruct* Repl = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.PropertyOverrideRepl");
+    if (!Struct || !Member_SharedPropertyIds.IsAvailable() || !Member_PendingPropertyIds.IsAvailable())
+    {
+        return;
+    }
+    UClass* OptionsClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortActorOptionsComponent");
+    UClass* MutatorListClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortMutatorListComponent");
+    if (Struct->GetStructureSize() != 0x50 || !Mk2 || Mk2->GetStructureSize() != sizeof(FPropertyOverrideMk2) || !Repl
+        || Repl->GetStructureSize() != sizeof(FPropertyOverrideRepl) || !FPropertyOverrideDataRepl::HasPropertyOverridesRepl()
+        || !AFortPropertyOverrideReplShared::StaticClass() || !OptionsClass || !MutatorListClass || !Member_PropertyOverrides.IsAvailable()
+        || !Member_OverrideMode.IsAvailable() || !Member_MutableObject.IsAvailable() || Member_PendingPropertyIds.GetOffsetChecked() + 0x10 + 0x8 != Member_OverrideMode.GetOffsetChecked())
+    {
+        Log::Error(L"Finder: FPropertyOverrideData has 9.30's shared values but not its layout (0x50, FPropertyOverrideMk2 0x48, FPropertyOverrideRepl 0x88), so device and island settings aren't restored");
+        return;
+    }
+    const int32_t OverrideModeOffset = static_cast<int32_t>(Member_OverrideMode.GetOffsetChecked());
+    const int32_t PlayerOptionDataOffset = UFortActorOptionsComponent::PlayerOptionDataOffset();
+    const int32_t PropertyOverrideArrayOffset = UFortMutatorListComponent::PropertyOverrideArrayOffset();
+
+    const uintptr_t IslandWriter = ExecImplementation(L"/Script/FortniteGame.FortMutatorListComponent:SetPropertyOverrides");
+    const FOverrideWriterSites Island = FindOverrideWriterSites(IslandWriter, PropertyOverrideArrayOffset);
+    // The mutator list's other writer: the caller of its ApplyToMutators (the call after the island writer's two) that
+    // has the same two calls.
+    FOverrideWriterSites Link;
+    for (const uintptr_t Call : Island.Next ? Finder::CallsTo(Island.Next, false) : std::vector<uintptr_t>())
+    {
+        const uintptr_t Caller = Finder::FunctionStart(Call);
+        if (Caller && Caller != IslandWriter && !Link.SetPropertyOverrides)
+        {
+            Link = FindOverrideWriterSites(Caller, PropertyOverrideArrayOffset);
+        }
+    }
+
+    uintptr_t RemoveSite = 0;
+    const uintptr_t RemoveOverrides = ExecImplementation(L"/Script/FortniteGame.FortActorOptionsComponent:RemovePropertyOverrides");
+    for (const auto& [Site, Target] : RemoveOverrides ? Finder::DecodedDirectCalls(RemoveOverrides) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (IsFalseStub(Target))
+        {
+            RemoveSite = RemoveSite ? UINTPTR_MAX : Site;
+        }
+    }
+    RemoveSite = RemoveSite == UINTPTR_MAX ? 0 : RemoveSite;
+
+    const FBeginPlaySites OptionsBeginPlay = FindBeginPlaySites(OptionsClass, PlayerOptionDataOffset, OverrideModeOffset);
+    const FBeginPlaySites MutatorListBeginPlay = FindBeginPlaySites(MutatorListClass, PropertyOverrideArrayOffset, OverrideModeOffset);
+
+    // SetBaseTarget tail-jumps to ApplyPropertyOverridesToTarget, whose last call is ApplyPropertyOverrideToObject, whose
+    // last is FPropertyOverrideMk2::ImportPropertyData, which calls its Impl last.
+    const uintptr_t ApplyToTarget = TailJumpTarget(OptionsBeginPlay.SetBaseTarget, 0x20);
+    const uintptr_t ApplyToObject = LastCallTarget(ApplyToTarget);
+    const uintptr_t ImportPropertyData = LastCallTarget(LastCallTarget(ApplyToObject));
+    const std::vector<int32_t> KnobCalls = GetOptionValueFromName ? Finder::DecodedVirtualCallDisplacements(GetOptionValueFromName) : std::vector<int32_t>();
+
+    if (!Island.SetPropertyOverrides || !Link.SetPropertyOverrides || !RemoveSite || !OptionsBeginPlay.SetPropertyOverrides || !MutatorListBeginPlay.SetPropertyOverrides
+        || !ApplyToTarget || !ApplyToObject || !ImportPropertyData || KnobCalls.size() != 1)
+    {
+        Log::Error(L"Finder: FPropertyOverrideData's writers are stripped, but their restoration is missing a part (island {}, volume link {}, remove {}, "
+            L"options BeginPlay {}, mutator list BeginPlay {}, ApplyPropertyOverridesToTarget {}, ApplyPropertyOverrideToObject {}, ImportPropertyData {}, "
+            L"GetOptionValueFromName_Internal {}), so device and island settings don't save",
+            Island.SetPropertyOverrides != 0, Link.SetPropertyOverrides != 0, RemoveSite != 0, OptionsBeginPlay.SetPropertyOverrides != 0,
+            MutatorListBeginPlay.SetPropertyOverrides != 0, ApplyToTarget != 0, ApplyToObject != 0, ImportPropertyData != 0, KnobCalls.size() == 1);
+        return;
+    }
+    Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget = reinterpret_cast<decltype(Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget)>(ApplyToTarget);
+    Natives::FPropertyOverrideData_ApplyPropertyOverrideToObject = reinterpret_cast<decltype(Natives::FPropertyOverrideData_ApplyPropertyOverrideToObject)>(ApplyToObject);
+    Natives::FPropertyOverrideMk2_ImportPropertyData = reinterpret_cast<decltype(Natives::FPropertyOverrideMk2_ImportPropertyData)>(ImportPropertyData);
+    // GetOptionValueFromName_Internal, GetOptionValueNameFromValue_Internal, GetDefaultOptionValue_Internal (21.40's order).
+    Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset = KnobCalls[0] + 2 * static_cast<int32_t>(sizeof(void*));
+
+    Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides -> FPropertyOverrideData::RevertToDefaults", reinterpret_cast<uint8_t*>(Island.RevertToDefaults),
+        reinterpret_cast<void*>(&RevertToDefaultsCall));
+    Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(Island.SetPropertyOverrides),
+        reinterpret_cast<void*>(&SetPropertyOverridesFromMapCall));
+    Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides(FPropertyOverrideData) -> FPropertyOverrideData::RevertToDefaults",
+        reinterpret_cast<uint8_t*>(Link.RevertToDefaults), reinterpret_cast<void*>(&RevertToDefaultsCall));
+    Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides(FPropertyOverrideData) -> FPropertyOverrideData::SetPropertyOverrides",
+        reinterpret_cast<uint8_t*>(Link.SetPropertyOverrides), reinterpret_cast<void*>(&SetPropertyOverridesFromDataCall));
+    Hooks::RedirectCall(L"UFortMutatorListComponent::BeginPlay -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(MutatorListBeginPlay.SetPropertyOverrides),
+        reinterpret_cast<void*>(&SetPropertyOverridesFromOptionsCall));
+    Hooks::RedirectCall(L"UFortActorOptionsComponent::BeginPlay -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(OptionsBeginPlay.SetPropertyOverrides),
+        reinterpret_cast<void*>(&SetPropertyOverridesFromOptionsCall));
+    Hooks::RedirectCall(L"UFortActorOptionsComponent::RemovePropertyOverrides -> FPropertyOverrideData::RemovePropertyOverride", reinterpret_cast<uint8_t*>(RemoveSite),
+        reinterpret_cast<void*>(&RemovePropertyOverrideCall));
+    bRestored = true;
+
+    const uintptr_t Base = Finder::ImageBase();
+    Log::Info(L"Finder: FPropertyOverrideData's writers are stripped, restored at 7 calls (island +0x{:X}/+0x{:X}, volume link +0x{:X}/+0x{:X}, BeginPlay +0x{:X} and "
+        L"+0x{:X}, remove +0x{:X}); ApplyPropertyOverridesToTarget +0x{:X}, ApplyPropertyOverrideToObject +0x{:X}, ImportPropertyData +0x{:X}, "
+        L"GetDefaultOptionValue_Internal vtable +0x{:X}",
+        Island.RevertToDefaults - Base, Island.SetPropertyOverrides - Base, Link.RevertToDefaults - Base, Link.SetPropertyOverrides - Base,
+        MutatorListBeginPlay.SetPropertyOverrides - Base, OptionsBeginPlay.SetPropertyOverrides - Base, RemoveSite - Base, ApplyToTarget - Base,
+        ApplyToObject - Base, ImportPropertyData - Base, Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset);
+#endif
+}

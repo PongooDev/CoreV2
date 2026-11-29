@@ -145,6 +145,9 @@ void UFortActorOptionsComponent::HookCallSites()
         }
     }
 
+    // 9.30's FPropertyOverrideData writers are stripped too; their restoration is what SetPropertyOverrideValues calls there.
+    FPropertyOverrideData::HookCallSites(reinterpret_cast<uintptr_t>(Natives::UPlaylistUserOptionBase_GetOptionValueFromName));
+
     // FPropertyOverrideData::SetPropertyOverrides, through the mutator list's SetPropertyOverrides (CL-6573057 0x10D33C0),
     // which calls it with true: mov r8b, 1; lea rdx, [...]; mov rcx, rbx; call (mov [rsp+18h], r8b; mov [rsp+10h], rdx; ...).
     UFunction* MutatorListOverrides = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortMutatorListComponent:SetPropertyOverrides");
@@ -162,6 +165,11 @@ void UFortActorOptionsComponent::HookCallSites()
             Natives::FPropertyOverrideData_SetPropertyOverrides = reinterpret_cast<decltype(Natives::FPropertyOverrideData_SetPropertyOverrides)>(Target);
             break;
         }
+    }
+
+    if (!Natives::FPropertyOverrideData_SetPropertyOverrides && FPropertyOverrideData::IsRestored())
+    {
+        Natives::FPropertyOverrideData_SetPropertyOverrides = &FPropertyOverrideData::SetPropertyOverridesCall;
     }
 
     // AFortPlayerController::ServerUpdateActorOptions_Implementation's call of the game's SetPropertyOverrides.
@@ -195,8 +203,8 @@ void UFortActorOptionsComponent::HookCallSites()
         reinterpret_cast<void*>(&SetPropertyOverrideValuesCall));
     const uintptr_t Base = Finder::ImageBase();
     Log::Info(L"Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is stripped, restored with SetPropertyOverrides (game's +0x{:X}; "
-        L"ServerUpdateActorOptions_Implementation call +0x{:X}, GetOptionValueFromName +0x{:X}, FPropertyOverrideData::SetPropertyOverrides +0x{:X})",
+        L"ServerUpdateActorOptions_Implementation call +0x{:X}, GetOptionValueFromName +0x{:X}, FPropertyOverrideData::SetPropertyOverrides +0x{:X}, 0 for Core's 9.30 one)",
         GameSetPropertyOverrides - Base, UpdateCall - Base, reinterpret_cast<uintptr_t>(Natives::UPlaylistUserOptionBase_GetOptionValueFromName) - Base,
-        reinterpret_cast<uintptr_t>(Natives::FPropertyOverrideData_SetPropertyOverrides) - Base);
+        FPropertyOverrideData::IsRestored() ? 0 : reinterpret_cast<uintptr_t>(Natives::FPropertyOverrideData_SetPropertyOverrides) - Base);
 #endif
 }

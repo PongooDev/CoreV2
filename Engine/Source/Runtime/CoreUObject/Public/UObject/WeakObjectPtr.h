@@ -44,6 +44,8 @@ struct FWeakObjectPtr
     }
 
 private:
+    friend struct FObjectKey;
+
     FUObjectItem* Internal_GetObjectItem() const;
 
     int32_t ObjectIndex = -1;

@@ -223,6 +223,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\UObjectIterator.h" />
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\UnrealType.h" />
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\WeakObjectPtr.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\ObjectKey.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\AI\Navigation\NavCollision.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\AI\Navigation\NavMeshBoundsVolume.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\AI\Navigation\NavigationData.h" />
@@ -441,6 +442,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortCreativeMoveTool.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortVolume.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortActorOptionsComponent.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\PropertyOverrideData.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayMessageComponentBase.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayMessageDispatcherComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayReceiverMessageComponent.h" />
@@ -742,6 +744,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortCreativeMoveTool.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortVolume.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortActorOptionsComponent.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\PropertyOverrideData.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayMessageComponentBase.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayMessageDispatcherComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayReceiverMessageComponent.cpp" />

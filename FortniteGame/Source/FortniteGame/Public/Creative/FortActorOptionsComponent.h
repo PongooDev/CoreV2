@@ -22,6 +22,7 @@ class UFortActorOptionsComponent : public UActorComponent
 public:
     DefineUProperty(UPlaylistUserOptions*, PlayerOptions)
     DefineUStructProperty(FPropertyOverrideData, PlayerOptionData)
+    static int32_t PlayerOptionDataOffset() { return Member_PlayerOptionData.IsAvailable() ? static_cast<int32_t>(Member_PlayerOptionData.GetOffsetChecked()) : -1; }
     DefineUProperty(FMulticastScriptDelegate, OnAnyPropertyChanged)
 
     // NewOptions by scoped option key, each value as the option's choice names it: the ones PlayerOptions knows are

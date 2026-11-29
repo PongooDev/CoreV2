@@ -847,6 +847,14 @@ namespace Natives
     // (CL-6573057 0x14B1290) and UPlaylistUserOptionBase::GetOptionValueFromName (0x149ECA0).
     inline bool (*FPropertyOverrideData_SetPropertyOverrides)(void* This, const void* NewOptions, bool bReplaceExisting) = nullptr;
     inline void* (*UPlaylistUserOptionBase_GetOptionValueFromName)(const void* This, void* Result, const void* OptionName) = nullptr;
+    // 9.30 (CL-7095426), FPropertyOverrideData::HookCallSites: the intact code the restored FPropertyOverrideData writers
+    // call. ApplyPropertyOverrideToObject (0x155D9F0), ApplyPropertyOverridesToTarget (0x155DDB0), FPropertyOverrideMk2::
+    // ImportPropertyData's Impl (0x15764B0) and UPlaylistUserOptionBase::GetDefaultOptionValue_Internal's vtable offset
+    // (0x258).
+    inline void* (*FPropertyOverrideData_ApplyPropertyOverrideToObject)(void* This, void* Result, void* PropertyOverride, void* Target) = nullptr;
+    inline bool (*FPropertyOverrideData_ApplyPropertyOverridesToTarget)(void* This) = nullptr;
+    inline bool (*FPropertyOverrideMk2_ImportPropertyData)(const void* PropertyData, void* Property, void* Target) = nullptr;
+    inline int32_t UPlaylistUserOptionBase_GetDefaultOptionValueOffset = -1;
     inline uintptr_t LevelSave_CreateTemplate = 0;
     inline uintptr_t LevelSave_ApplyTemplate = 0;
     inline uintptr_t KismetSystemLibrary_ConfigureCollisionParams = 0;

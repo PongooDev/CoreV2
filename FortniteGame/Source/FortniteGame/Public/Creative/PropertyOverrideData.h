@@ -1,0 +1,167 @@
+#pragma once
+
+#include "Containers/Array.h"
+#include "Containers/Map.h"
+#include "Containers/Set.h"
+#include "Containers/UnrealString.h"
+#include "Engine/NetSerialization.h"
+#include "GameFramework/Info.h"
+#include "Reflection.h"
+#include "UObject/ObjectKey.h"
+#include "UObject/WeakObjectPtr.h"
+
+#include <cstring>
+#include <new>
+
+class UObject;
+class UPlaylistUserOptionBase;
+class UPlaylistUserOptions;
+class UProperty;
+struct FPropertyOverrideDataRepl;
+
+// 9.30+ (CL-7095426): a property override's id in the world's shared list of replicated values. The scoped name's
+// FCrc::StrCrc32 in the high half and the value's in the low half (the two-string helper 0x1561830, which
+// FPropertyOverrideRepl's constructor 0x1DCB800 and PostReplicatedAdd 0x157F6B0 use), so every override of one name has
+// the same high half.
+struct FPropertyOverrideId
+{
+    FPropertyOverrideId() = default;
+    FPropertyOverrideId(const FString& PropertyScopedName, const FString& PropertyData);
+
+    bool operator==(const FPropertyOverrideId& Other) const { return PropertyHashes == Other.PropertyHashes; }
+    uint32_t GetScopedNameHash() const { return static_cast<uint32_t>(PropertyHashes >> 32); }
+
+    uint64_t PropertyHashes = 0;
+};
+
+static_assert(sizeof(FPropertyOverrideId) == 0x8);
+
+// 9.30's FPropertyOverrideData::PropertyOverrides element (0x48; 9.21 and older have a 0x58 fast array item instead).
+struct FPropertyOverrideMk2
+{
+    FString PropertyScope;
+    FString PropertyName;
+    FString PropertyData;
+    FString DefaultPropertyData;
+    TWeakObjectPtr<const UPlaylistUserOptionBase> PropertyKnob;
+
+    // PropertyName for an empty scope, else "<PropertyScope>:<PropertyName>" (9.30 0x1574580).
+    FString GetScopedName() const;
+};
+
+static_assert(sizeof(FPropertyOverrideMk2) == 0x48);
+
+// One value in the world's shared list (FPropertyOverrideDataRepl::PropertyOverridesRepl), which each object's
+// FPropertyOverrideData names by id in SharedPropertyIds. ReferenceObjs, which isn't replicated, holds the objects whose
+// overrides use it.
+struct FPropertyOverrideRepl
+{
+    FPropertyOverrideRepl(const FPropertyOverrideId& InPropertyId, const FString& InPropertyScopedName, const FString& InPropertyData)
+        : PropertyId(InPropertyId), PropertyScopedName(InPropertyScopedName), PropertyData(InPropertyData)
+    {
+    }
+
+    // UE's containers relocate elements bitwise; the source is left empty.
+    FPropertyOverrideRepl(FPropertyOverrideRepl&& Other) noexcept
+    {
+        memcpy(static_cast<void*>(this), &Other, sizeof(FPropertyOverrideRepl));
+        new (&Other.PropertyScopedName) FString();
+        new (&Other.PropertyData) FString();
+        new (&Other.ReferenceObjs) TSet<FObjectKey>();
+    }
+
+    FPropertyOverrideRepl(const FPropertyOverrideRepl&) = delete;
+    FPropertyOverrideRepl& operator=(const FPropertyOverrideRepl&) = delete;
+
+    // FFastArraySerializerItem.
+    int32_t ReplicationID = -1;
+    int32_t ReplicationKey = -1;
+    int32_t MostRecentArrayReplicationKey = -1;
+    FPropertyOverrideId PropertyId;
+    FString PropertyScopedName;
+    FString PropertyData;
+    TSet<FObjectKey> ReferenceObjs;
+};
+
+static_assert(sizeof(FPropertyOverrideRepl) == 0x88);
+static_assert(offsetof(FPropertyOverrideRepl, PropertyId) == 0x10);
+static_assert(offsetof(FPropertyOverrideRepl, ReferenceObjs) == 0x38);
+
+// 9.30's shared list of override values, AFortPropertyOverrideReplShared::ReplOverrides (the game state's
+// ReplOverrideData, which AFortGameStateAthena::InitializeCreativeManagers 0x115C720 spawns).
+struct FPropertyOverrideDataRepl : FFastArraySerializer
+{
+    DefineUnrealStruct(FPropertyOverrideDataRepl, FortniteGame)
+
+private:
+    // DefineUProperty's setter would copy the elements, which can't be (their TSet).
+    static inline Reflection::FMemberInfo Member_PropertyOverridesRepl{ &StaticReflectionOwner, TEXT("PropertyOverridesRepl"), sizeof(TArray<FPropertyOverrideRepl>),
+        Reflection::EMemberKind::Value, nullptr, 0 };
+
+public:
+    TArray<FPropertyOverrideRepl>& GetPropertyOverridesRepl() const { return Reflection::AccessMember<TArray<FPropertyOverrideRepl>>(this, Member_PropertyOverridesRepl); }
+    static bool HasPropertyOverridesRepl() { return Member_PropertyOverridesRepl.IsAvailable(); }
+
+    static FPropertyOverrideDataRepl* GetGlobalPropertyOverrideRepl(const UObject* WorldContextObject);
+};
+
+// 9.30's holder of the world's shared override values (AFortGameStateAthena::ReplOverrideData).
+class AFortPropertyOverrideReplShared : public AInfo
+{
+    DefineUnrealClass(AFortPropertyOverrideReplShared, FortniteGame)
+
+public:
+    DefineUStructProperty(FPropertyOverrideDataRepl, ReplOverrides)
+};
+
+// The settings an object's options (a device's UFortActorOptionsComponent::PlayerOptionData, an island's
+// UFortMutatorListComponent::PropertyOverrideArray) put into its properties, by property name (8.00+). 9.30 makes it a
+// plain array whose values replicate through the world's FPropertyOverrideDataRepl: only SharedPropertyIds replicates,
+// and each client resolves the ids (PostReplicate 0x157F450, ResolveRepOverrides 0x1582170).
+struct FPropertyOverrideData
+{
+    DefineUnrealStruct(FPropertyOverrideData, FortniteGame)
+
+public:
+    DefineUProperty(TArray<FPropertyOverrideMk2>, PropertyOverrides)
+    DefineUProperty(TArray<FPropertyOverrideId>, SharedPropertyIds)
+    DefineUProperty(TArray<FPropertyOverrideId>, PendingPropertyIds)
+    DefineUProperty(uint8_t, OverrideMode)
+    DefineUProperty(UObject*, BaseObject)
+    DefineUProperty(UObject*, MutableObject)
+
+    // 9.30's server writers (see the .cpp). NewOptions by scoped key ("<scope>:<name>", or the name alone).
+    bool SetPropertyOverrides(const TMap<FString, FString>& NewOptions, bool bClobberExisting);
+    bool SetPropertyOverrides(const FPropertyOverrideData& Other, bool bClobberExisting);
+    bool SetPropertyOverrides(const UPlaylistUserOptions* UserOptions, bool bClobberExisting);
+    void RevertToDefaults();
+
+    // Whether 9.30's restoration is in (the device options' SetPropertyOverrideValues then calls it).
+    static bool IsRestored() { return bRestored; }
+    static bool SetPropertyOverridesCall(void* This, const void* NewOptions, bool bClobberExisting);
+    static void HookCallSites(uintptr_t GetOptionValueFromName);
+
+protected:
+    bool RemovePropertyOverride(const FString& PropertyName, const FString& PropertyScope);
+    FPropertyOverrideMk2* FindPropertyOverride(const FString& PropertyName, const FString& PropertyScope);
+    FPropertyOverrideMk2* CreateOrFindPropertyOverride(const FString& PropertyName, const FString& PropertyScope);
+    UObject* GetMutableTarget(bool bCreateIfNeeded);
+    void ApplyPropertyOverrideToObject(FPropertyOverrideMk2& PropertyOverride, UObject* Target);
+    bool ResetPropertyToObject(const FPropertyOverrideMk2& PropertyOverride, UObject* Target) const;
+    FPropertyOverrideDataRepl* GetPropertyOverrideRepl() const;
+    void AddOrUpdateReplicatedOverride(const FPropertyOverrideMk2& PropertyOverride);
+    void RemoveReplicatedOverride(const FString& PropertyScopedName);
+
+private:
+    // The object this data belongs to (the component, set by its InitializeComponent: SetReplProvider 0x1585040), the
+    // native TWeakObjectPtr after PendingPropertyIds.
+    FWeakObjectPtr& GetReplProviderObj() const;
+
+    static bool SetPropertyOverridesFromMapCall(FPropertyOverrideData* This, const TMap<FString, FString>& NewOptions, bool bClobberExisting);
+    static bool SetPropertyOverridesFromDataCall(FPropertyOverrideData* This, const FPropertyOverrideData& Other, bool bClobberExisting);
+    static bool SetPropertyOverridesFromOptionsCall(FPropertyOverrideData* This, const UPlaylistUserOptions* UserOptions, bool bClobberExisting);
+    static void RevertToDefaultsCall(FPropertyOverrideData* This);
+    static bool RemovePropertyOverrideCall(FPropertyOverrideData* This, const FString& PropertyName, const FString& PropertyScope);
+
+    static inline bool bRestored = false;
+};

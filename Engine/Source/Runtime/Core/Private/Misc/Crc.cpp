@@ -19,6 +19,21 @@ namespace
         }
         return Table;
     }();
+
+    constexpr std::array<uint32_t, 256> CRCTableSB8 = []
+    {
+        std::array<uint32_t, 256> Table{};
+        for (uint32_t Index = 0; Index < 256; ++Index)
+        {
+            uint32_t CRC = Index;
+            for (int32_t Bit = 0; Bit < 8; ++Bit)
+            {
+                CRC = (CRC & 1u) ? (CRC >> 1) ^ 0xEDB88320u : CRC >> 1;
+            }
+            Table[Index] = CRC;
+        }
+        return Table;
+    }();
 }
 
 uint32_t FCrc::MemCrc_DEPRECATED(const void* Data, int32_t Length, uint32_t CRC)
@@ -42,4 +57,21 @@ uint32_t FCrc::Strihash_DEPRECATED(const wchar_t* Data)
         Hash = ((Hash >> 8) & 0x00FFFFFF) ^ CRCTable_DEPRECATED[(Hash ^ (Ch >> 8)) & 0xFF];
     }
     return Hash;
+}
+
+uint32_t FCrc::StrCrc32(const wchar_t* Data, uint32_t CRC)
+{
+    CRC = ~CRC;
+    for (; Data && *Data; ++Data)
+    {
+        uint32_t Ch = static_cast<uint16_t>(*Data);
+        CRC = (CRC >> 8) ^ CRCTableSB8[(CRC ^ Ch) & 0xFF];
+        Ch >>= 8;
+        CRC = (CRC >> 8) ^ CRCTableSB8[(CRC ^ Ch) & 0xFF];
+        Ch >>= 8;
+        CRC = (CRC >> 8) ^ CRCTableSB8[(CRC ^ Ch) & 0xFF];
+        Ch >>= 8;
+        CRC = (CRC >> 8) ^ CRCTableSB8[(CRC ^ Ch) & 0xFF];
+    }
+    return ~CRC;
 }

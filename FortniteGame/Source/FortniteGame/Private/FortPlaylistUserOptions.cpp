@@ -25,6 +25,18 @@ FString UPlaylistUserOptionBase::GetOptionValueFromName(const FString& OptionNam
     return Value;
 }
 
+FString UPlaylistUserOptionBase::GetDefaultOptionValue() const
+{
+    FString Value;
+    if (!bCanHaveNoOverride && Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset >= 0)
+    {
+        using FGetDefaultOptionValue = FString* (*)(const UPlaylistUserOptionBase* This, FString* Result);
+        const uintptr_t VTable = *reinterpret_cast<const uintptr_t*>(this);
+        (*reinterpret_cast<const FGetDefaultOptionValue*>(VTable + Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset))(this, &Value);
+    }
+    return Value;
+}
+
 UPlaylistUserOptionBase* UPlaylistUserOptions::GetOption(const FString& OptionKey) const
 {
     for (UPlaylistUserOptionBase* Option : Options)

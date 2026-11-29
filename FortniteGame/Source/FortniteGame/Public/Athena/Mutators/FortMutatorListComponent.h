@@ -2,16 +2,11 @@
 
 #include "Components/ActorComponent.h"
 #include "Containers/Array.h"
+#include "Creative/PropertyOverrideData.h"
 #include "Reflection.h"
 #include "UObject/ScriptDelegates.h"
 
 class UClass;
-
-// The settings a mutator list puts into its mutators by property name (8.00+); only passed along here.
-struct FPropertyOverrideData
-{
-    DefineUnrealStruct(FPropertyOverrideData, FortniteGame)
-};
 
 // 7.20's (CL-4727874) home of the gameplay mutators, which replaces AFortGameModeAthena's and AFortGameStateAthena's
 // GameplayMutators: each of them makes one as a default subobject (the game mode's ctor 0xCF7821 into +0x11E8, the game
@@ -36,6 +31,7 @@ public:
     // 8.20+ a UFunction; 8.00 has none, so GetMutatorByClass looks through Mutators there.
     DefineUFunction(GetMutatorByClass)
     static bool CanGetMutatorByClass() { return FindStaticFunction_GetMutatorByClass() || Member_Mutators.IsAvailable(); }
+    static int32_t PropertyOverrideArrayOffset() { return Member_PropertyOverrideArray.IsAvailable() ? static_cast<int32_t>(Member_PropertyOverrideArray.GetOffsetChecked()) : -1; }
     static bool HasSettingsChanged() { return Member_OnSettingsInitialized.IsAvailable() && Member_OnSettingsChanged.IsAvailable() && Member_PropertyOverrideArray.IsAvailable(); }
 
     UObject* GetMutatorByClass(UClass* MutatorClass) const;

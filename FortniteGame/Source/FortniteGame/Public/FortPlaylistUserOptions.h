@@ -21,6 +21,12 @@ public:
     // have it under. Empty where the build has no such function.
     FString GetOptionKey(bool bWithScoping) const;
 
+    DefineUProperty(FString, OptionKey)
+
+    // The option's default value, empty for one that can have no override (9.21 CL-6922310 0x14F8880; 9.30 calls
+    // GetDefaultOptionValue_Internal, vtable +0x258). Empty where the build's slot wasn't found.
+    FString GetDefaultOptionValue() const;
+
     // Whether the option may be left without a value (an empty one clears its override).
     DefineUProperty(bool, bCanHaveNoOverride)
     static bool HasCanHaveNoOverride() { return Member_bCanHaveNoOverride.IsAvailable(); }

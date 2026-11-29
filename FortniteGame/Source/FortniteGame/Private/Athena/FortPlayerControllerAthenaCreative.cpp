@@ -954,6 +954,32 @@ void AFortPlayerControllerAthena::ResetCreativeMovementState()
         Log::Info(L"Creative: {} loses the Movement Modulator's speed (GE_Toy_SpeedAdjust)", PlayerNameOf(this));
     }
 
+    // The revoked phone (#727): a held item that left the inventory is left to the server when its weapon is an ability
+    // or vehicle weapon. 9.30's client quickbar removal (0x11EB0D0 -> next tick 0x11D7270), for the focused slot of a
+    // bar other than the building one, activates no replacement when the pawn's CurrentlyAttachedWeapon's WeaponData
+    // has AbilityWeapon or VehicleWeapon (FFortGameplayTags +0x8B0/+0x8B8, 0x14F50E0), and WID_CreativeTool is
+    // AbilityWeapon.Ranged. Epic's trip ends on a new pawn, which the client equips; the same pawn keeps the phone, so
+    // the server has the client equip the pickaxe, as for a new pawn (GiveLoadoutPickaxe). Client quickbars only (7.40+).
+    AFortPawn* HeldPawn = MyFortPawn;
+    AFortWeapon* Held = HeldPawn && AFortPawn::HasCurrentWeapon() ? static_cast<AFortWeapon*>(HeldPawn->CurrentWeapon) : nullptr;
+    AFortInventory* Inventory = WorldInventory;
+    UFortWorldItemDefinition* Pickaxe = Held && Inventory && !HasQuickBars() && FindStaticFunction_ClientEquipItem()
+        && !Inventory->FindWorldItem(static_cast<FGuid&>(Held->ItemEntryGuid)) ? GetLoadoutPickaxe() : nullptr;
+    if (Pickaxe)
+    {
+        TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+        for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+        {
+            FFortItemEntry& Entry = Instances[Index]->ItemEntry;
+            if (static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == Pickaxe)
+            {
+                ClientEquipItem(Entry.ItemGuid, true);
+                Log::Info(L"Creative: {} held {}, whose item is gone: the client equips {}", PlayerNameOf(this), Held->GetName().ToStdString(), Pickaxe->GetName().ToStdString());
+                break;
+            }
+        }
+    }
+
     // Creative flight (#512): AFortPlayerControllerGameplay's StartFly (7.30 0x14384F0) puts the pawn in MOVE_Flying. Its
     // check while flying, OnVerifyAllowedToFly on VerifyAllowedToFlyTimerHandle (every UFortGlobals::
     // FlyVerificationInterval), is stripped (7.30 and 7.40 bind an empty function), so nothing stops it. The game's own

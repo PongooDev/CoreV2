@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/Map.h"
+#include "Engine/NetSerialization.h"
 #include "FortRewardReport.h"
 #include "GameFramework/PlayerController.h"
 #include "Items/FortQuickBars.h"
@@ -76,7 +77,17 @@ struct FCreateBuildingActorData
 struct FDelayedQuickBarAction
 {
     DefineUnrealStruct(FDelayedQuickBarAction, FortniteGame)
-    DefineUProperty(uint16_t, ActionId)
+
+public:
+    // ActionId is a uint16 on 7.40 and a uint32 from 8.00 (CL-5203069), where the struct is a FFastArraySerializerItem.
+    uint32_t GetActionId() const;
+};
+
+// 8.00 (CL-5203069) on: the fast array DelayedQuickBarActions became (Items holds the queue).
+struct FDelayedQuickBarActionContainer : public FFastArraySerializer
+{
+    DefineUnrealStruct(FDelayedQuickBarActionContainer, FortniteGame)
+    DefineUStructArrayProperty(FDelayedQuickBarAction, Items)
 };
 
 class AFortPlayerController : public APlayerController
@@ -101,6 +112,9 @@ public:
     // DelayedQuickBarActions' offset in either form: the TArray of 7.40 or, from 8.00 (CL-5203069), the
     // FDelayedQuickBarActionContainer fast array holding it (Items); -1 before 7.40.
     static ptrdiff_t DelayedQuickBarActionsOffset();
+    // From 8.00: the FDelayedQuickBarActionContainer itself; null on 7.40 (a plain TArray there) and before.
+    static bool HasDelayedQuickBarActionContainer();
+    FDelayedQuickBarActionContainer* GetDelayedQuickBarActionContainer() const;
     // Replicated (RepNotify UpdateQuickBars). From 7.40 the client builds its quickbars once both are set and it has the
     // records (AFortPlayerController's virtual 0x1409670, which its quickbar setup 0x1431460 asks); nothing in 7.30's or
     // 7.40's client exe sets them (the server code that did is stripped).
@@ -274,6 +288,8 @@ public:
     // 7.40: the client acknowledges the queued quickbar changes it has carried out (0x141FF90), and the server takes them
     // out of DelayedQuickBarActions. The _Implementation is stripped (slot 0x212).
     void ServerAcknowledgeDelayedQuickBarAction_Implementation(const TArray<uint16_t>& ProcessedActionIds);
+    // 8.00 (CL-5203069) on: the ids are uint32 and the queue is the fast array container.
+    void ServerAcknowledgeDelayedQuickBarAction_Implementation(const TArray<uint32_t>& ProcessedActionIds);
     void TrySetHeroImplementation(UFortHero* NewHero, bool bSendToServer, bool bUnused);
     void ApplyHeroAbilityKitItems(UFortHero* Hero);
     void AddHeroAbilityKitGadgetsToQuickBars();
@@ -476,4 +492,5 @@ private:
     static void HookQuickBarRecordVTables();
     static void ServerUpdateQuickBarRecordsCache_ImplementationHK(AFortPlayerController* This, const FQuickBar& PrimaryQuickBarRecord, const FQuickBar& SecondaryQuickBarRecord);
     static void ServerAcknowledgeDelayedQuickBarAction_ImplementationHK(AFortPlayerController* This, const TArray<uint16_t>& ProcessedActionIds);
+    static void ServerAcknowledgeDelayedQuickBarActionContainer_ImplementationHK(AFortPlayerController* This, const TArray<uint32_t>& ProcessedActionIds);
 };

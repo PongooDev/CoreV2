@@ -1160,6 +1160,45 @@ ptrdiff_t AFortPlayerController::DelayedQuickBarActionsOffset()
     return Property ? Property->GetOffset_ForInternal() : -1;
 }
 
+uint32_t FDelayedQuickBarAction::GetActionId() const
+{
+    static const UProperty* Property = StaticStruct()->FindPropertyByName(FName(L"ActionId", FNAME_Find));
+    if (!Property)
+    {
+        return 0;
+    }
+    const uint8_t* Value = reinterpret_cast<const uint8_t*>(this) + Property->GetOffset_ForInternal();
+    return Property->ElementSize == sizeof(uint16_t) ? *reinterpret_cast<const uint16_t*>(Value) : *reinterpret_cast<const uint32_t*>(Value);
+}
+
+namespace
+{
+    // DelayedQuickBarActions' offset when it is the FDelayedQuickBarActionContainer (8.00 on), else -1.
+    ptrdiff_t DelayedQuickBarActionContainerOffset()
+    {
+        static const ptrdiff_t Offset = []
+        {
+            const UProperty* Property = AFortPlayerController::StaticClass()->FindPropertyByName(FName(L"DelayedQuickBarActions", FNAME_Find));
+            const UScriptStruct* Container = FDelayedQuickBarActionContainer::StaticStruct();
+            const bool bContainer = Property && Container && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty)
+                && reinterpret_cast<const UStruct*>(static_cast<const UStructProperty*>(Property)->Struct) == reinterpret_cast<const UStruct*>(Container);
+            return bContainer ? static_cast<ptrdiff_t>(Property->GetOffset_ForInternal()) : static_cast<ptrdiff_t>(-1);
+        }();
+        return Offset;
+    }
+}
+
+bool AFortPlayerController::HasDelayedQuickBarActionContainer()
+{
+    return DelayedQuickBarActionContainerOffset() >= 0;
+}
+
+FDelayedQuickBarActionContainer* AFortPlayerController::GetDelayedQuickBarActionContainer() const
+{
+    const ptrdiff_t Offset = DelayedQuickBarActionContainerOffset();
+    return Offset >= 0 ? reinterpret_cast<FDelayedQuickBarActionContainer*>(reinterpret_cast<uint8_t*>(const_cast<AFortPlayerController*>(this)) + Offset) : nullptr;
+}
+
 void AFortPlayerController::ServerAcknowledgeDelayedQuickBarAction_Implementation(const TArray<uint16_t>& ProcessedActionIds)
 {
 #if WITH_SERVER_CODE
@@ -1175,7 +1214,7 @@ void AFortPlayerController::ServerAcknowledgeDelayedQuickBarAction_Implementatio
     int32_t Removed = 0;
     for (int32_t Index = Actions.Num() - 1; Index >= 0; --Index)
     {
-        if (ProcessedActionIds.Contains(Actions[Index].ActionId))
+        if (ProcessedActionIds.Contains(static_cast<uint16_t>(Actions[Index].GetActionId())))
         {
             Actions.RemoveAt(Index);
             ++Removed;
@@ -1188,6 +1227,46 @@ void AFortPlayerController::ServerAcknowledgeDelayedQuickBarAction_Implementatio
         UE_LOG(LogFort, Log, TEXT("ServerAcknowledgeDelayedQuickBarAction: %s's client did %d queued quickbar changes (%d left)"), *GetName(), Removed, Actions.Num());
     }
 #endif
+}
+
+void AFortPlayerController::ServerAcknowledgeDelayedQuickBarAction_Implementation(const TArray<uint32_t>& ProcessedActionIds)
+{
+#if WITH_SERVER_CODE
+    // 8.00 (CL-5203069) on, the queue is a fast array and every controller class's _Implementation slot is the shared
+    // empty function (9.20, 9.30), so acknowledged actions stayed in it: since 3b7f248e restored Athena's
+    // AddDelayedQuickBarAction, the queue only grew through a match. As on 7.40, the done ones are taken out; the
+    // container is marked dirty so the removal replicates.
+    FDelayedQuickBarActionContainer* Container = GetDelayedQuickBarActionContainer();
+    if (!Container)
+    {
+        return;
+    }
+    TStructArray<FDelayedQuickBarAction>& Actions = Container->Items;
+    int32_t Removed = 0;
+    for (int32_t Index = Actions.Num() - 1; Index >= 0; --Index)
+    {
+        if (ProcessedActionIds.Contains(Actions[Index].GetActionId()))
+        {
+            Actions.RemoveAt(Index);
+            ++Removed;
+        }
+    }
+    if (Removed > 0)
+    {
+        Container->MarkArrayDirty();
+    }
+    static bool bLoggedOnce = false;
+    if (!bLoggedOnce && Removed > 0)
+    {
+        bLoggedOnce = true;
+        UE_LOG(LogFort, Log, TEXT("ServerAcknowledgeDelayedQuickBarAction: %s's client did %d queued quickbar changes (%d left)"), *GetName(), Removed, Actions.Num());
+    }
+#endif
+}
+
+void AFortPlayerController::ServerAcknowledgeDelayedQuickBarActionContainer_ImplementationHK(AFortPlayerController* This, const TArray<uint32_t>& ProcessedActionIds)
+{
+    This->ServerAcknowledgeDelayedQuickBarAction_Implementation(ProcessedActionIds);
 }
 
 void AFortPlayerController::ServerUpdateQuickBarRecordsCache_ImplementationHK(AFortPlayerController* This, const FQuickBar& PrimaryQuickBarRecord, const FQuickBar& SecondaryQuickBarRecord)
@@ -1204,10 +1283,13 @@ void AFortPlayerController::HookQuickBarRecordVTables()
 {
     // 7.40 (CL-5046157) declares both on this class, and every controller class's slot is the shared empty function
     // (ServerUpdateQuickBarRecordsCache 0x20F, ServerAcknowledgeDelayedQuickBarAction 0x212; the _Validates before them
-    // return true). Builds before 7.40 have neither RPC.
+    // return true). Builds before 7.40 have neither RPC. From 8.00 (CL-5203069) the acknowledgement takes uint32 ids and
+    // the queue is FDelayedQuickBarActionContainer, so its replacement is the container form.
+    void* const AcknowledgeImplementation = HasDelayedQuickBarActions() ? reinterpret_cast<void*>(&ServerAcknowledgeDelayedQuickBarAction_ImplementationHK)
+                                                                        : reinterpret_cast<void*>(&ServerAcknowledgeDelayedQuickBarActionContainer_ImplementationHK);
     for (const auto& [Function, Implementation, Name, bMembers] : {
              std::tuple{ FindStaticFunction_ServerUpdateQuickBarRecordsCache(), reinterpret_cast<void*>(&ServerUpdateQuickBarRecordsCache_ImplementationHK), L"AFortPlayerController::ServerUpdateQuickBarRecordsCache_Implementation", HasQuickBarRecordsCache() },
-             std::tuple{ FindStaticFunction_ServerAcknowledgeDelayedQuickBarAction(), reinterpret_cast<void*>(&ServerAcknowledgeDelayedQuickBarAction_ImplementationHK), L"AFortPlayerController::ServerAcknowledgeDelayedQuickBarAction_Implementation", HasDelayedQuickBarActions() } })
+             std::tuple{ FindStaticFunction_ServerAcknowledgeDelayedQuickBarAction(), AcknowledgeImplementation, L"AFortPlayerController::ServerAcknowledgeDelayedQuickBarAction_Implementation", HasDelayedQuickBarActions() || HasDelayedQuickBarActionContainer() } })
     {
         const int32_t Index = Function && bMembers ? Finder::ImplementationIndex(Function) : -1;
         if (!Function || !bMembers)

@@ -11,7 +11,8 @@ Never: a client launch, a full match (`-CoreBotMatch` without the owner's OK), p
 test backend port, copying or changing anything in `F:\Builds` or `D:\Fortnite Builds`, killing a process you didn't
 start.
 
-Never wait: boot while the owner's game runs, and while other agents' builds or test servers run (owner, 2026-11-29).
+Boot while the owner's game runs. At most two test servers run at once (owner, 2026-11-29): `boot_test_server` queues
+until a slot frees, so prefer it over booting by hand.
 Use your own test backend port; `boot_test_server` moves to a free one from 5712 by itself.
 
 1. Preferred: the core MCP's `boot_test_server` with `build_path` (installed build folder), `mode` (`BattleRoyale` or

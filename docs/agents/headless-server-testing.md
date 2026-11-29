@@ -9,7 +9,7 @@ as such.
 
 - Boot-only. **Never** launch a client. **Never** play out a match. Don't pass `-CoreBotMatch` (it plays a bots-only
   match) unless the owner asked for it.
-- **Servers may run side by side** (owner, 2026-11-29): never wait on another agent's test server or build. Each
+- **At most two test servers at once** (owner, 2026-11-29): `boot_test_server` queues until a slot frees. Each
   boot uses its **own** test backend port, because a backend you start is stopped when your boot ends. The owner's
   own game may be running; booting while they play is allowed (owner, 2026-11-23).
 - **Test backend port only** (5711 by default). **Never 5595.**

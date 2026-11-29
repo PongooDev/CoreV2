@@ -193,8 +193,9 @@ Prefer the core MCP's tools (if available). The hand-typed commands are the fall
 **Long-running tools return a `job_id`.** `build_corev2`, `deploy_main_build`, `boot_test_server` (and Core-Backend's
 `backend_tests` and `restart_backend`, Core-Launcher's `launcher_tests`) run in a worker process. A call waits up to
 about 100 s; if the job isn't done, it returns a `job_id`: call the same tool again with just `job_id` (the other
-arguments can be left out) until it reports the result. Jobs survive a restart of the MCP server. Builds and test boots run
-side by side: agents never wait on another agent's build or server (owner, 2026-11-29).
+arguments can be left out) until it reports the result. Jobs survive a restart of the MCP server. At most two builds and two test
+servers run at once (owner, 2026-11-29): `build_corev2`, `deploy_main_build` and `boot_test_server` queue in their job
+until a slot frees, so never start builds or servers by hand around them.
 
 **Build (always the Visual Studio 2022 MSBuild, by full path, Release x64):**
 

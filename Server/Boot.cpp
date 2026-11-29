@@ -53,6 +53,7 @@
 #include "GameThread.h"
 #include "McpProfileGroup.h"
 #include "Athena/AI/AthenaAIPerceptionComponent.h"
+#include "Athena/AI/AthenaAISense_Hearing.h"
 #include "Camera/FortPlayerCameraZone.h"
 #include "Building/BuildingPropMusicPlayer.h"
 #include "Building/BuildingProp_DeimosSpawner.h"
@@ -492,6 +493,8 @@ static void InstallHooks()
         {
             // The Athena AI controllers' sight (#605), before the first one is made.
             UAthenaAIPerceptionComponent::EnableServerSenses();
+            // The players' footsteps reaching that AI's hearing (#730).
+            UAthenaAISense_Hearing::HookCallSites();
             Finder::ResolveLootTierRedirectLive();
             Finder::ResolvePlaylistDataTablesLive();
             AFortPlayerControllerAthena::HookCallSites();

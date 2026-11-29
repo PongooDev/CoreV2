@@ -10996,6 +10996,69 @@ bool Finder::ResolveAthenaAIPerceptionLive()
     return true;
 }
 
+uint8_t* Finder::AthenaHearingDirectorGetCurrentCall()
+{
+    // UAthenaAISense_Hearing::Update (UAISense::Update's slot 79; 9.30 CL-7095426 0x1030940) gathers each noise's
+    // listeners from Cast<AAthenaAIDirector>(AFortAIDirector::GetCurrent(GetWorld())): call [rax+GetWorld]; mov rcx, rax;
+    // mov rbx, rax; call GetCurrent (0x10309A5). The client builds compile GetCurrent to the shared return-0 stub (9.30
+    // 0xA173650). AFortAIGoalManager::HookCallSites' vote leaves this site out: the Athena director's own members it reads
+    // lie past AFortAIDirector's size.
+    void** OwnVTable = CdoVTable(L"/Script/FortniteGame.AthenaAISense_Hearing");
+    void** BaseVTable = OwnVTable ? CdoVTable(L"/Script/AIModule.AISense_Hearing") : nullptr;
+    const int32_t GetWorldIndex = Natives::UObject_GetWorldIndex;
+    if (!BaseVTable || GetWorldIndex < 0)
+    {
+        return nullptr;
+    }
+    // call [r+GetWorld*8], then only `mov r64, rax` copies (one of them into rcx) up to the call.
+    const auto AfterGetWorld = [GetWorldIndex](uintptr_t Site)
+    {
+        for (uintptr_t Call = Site - 9; Call + 15 >= Site; Call -= 3)
+        {
+            const uint8_t* Bytes = reinterpret_cast<const uint8_t*>(Call);
+            if (Bytes[0] != 0xFF || (Bytes[1] & 0xF8) != 0x90 || (Bytes[1] & 0x07) == 0x04 || *reinterpret_cast<const int32_t*>(Bytes + 2) != GetWorldIndex * 8)
+            {
+                continue;
+            }
+            bool bIntoRcx = false;
+            for (uintptr_t Move = Call + 6; Move < Site; Move += 3)
+            {
+                const uint8_t* Copy = reinterpret_cast<const uint8_t*>(Move);
+                if ((Copy[0] != 0x48 && Copy[0] != 0x4C) || Copy[1] != 0x8B || (Copy[2] & 0xC7) != 0xC0)
+                {
+                    return false;
+                }
+                bIntoRcx |= Copy[0] == 0x48 && Copy[2] == 0xC8;
+            }
+            return bIntoRcx;
+        }
+        return false;
+    };
+    TArray<uintptr_t> Sites;
+    for (int32_t Index = 1; Index < 0x61; ++Index)
+    {
+        const uintptr_t Own = VTableEntry(OwnVTable, Index);
+        if (!Own || Own == VTableEntry(BaseVTable, Index))
+        {
+            continue;
+        }
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Own))
+        {
+            if (Finder::BodyIs(Target, { 0x33, 0xC0, 0xC3 }) && AfterGetWorld(Site) && !Sites.Contains(Site))
+            {
+                Sites.Add(Site);
+            }
+        }
+    }
+    if (Sites.Num() != 1)
+    {
+        Log::Info(L"Finder: UAthenaAISense_Hearing::Update has {} stripped AFortAIDirector::GetCurrent calls, not one; its director call is left as the build has it", Sites.Num());
+        return nullptr;
+    }
+    Log::Info(L"Finder: UAthenaAISense_Hearing::Update's AFortAIDirector::GetCurrent call is at 0x{:X}", Sites[0] - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Sites[0]);
+}
+
 bool Finder::ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffset, int32_t MinOffset, int32_t ClassSize)
 {
     // AAthenaAIController's UnPossess (6.21 CL-4526925 slot 0xD2, 0xAA6A90; 6.20 CL-4497486 0xAAD970; 6.22 0xAA8630):

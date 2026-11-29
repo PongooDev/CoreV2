@@ -321,6 +321,9 @@ namespace Finder
     // From 6.x: UAthenaAIPerceptionManager::OnAISettingsUpdated, the call UAthenaAISystem::StartPlay makes with the game
     // mode's AISettings (Natives::UAthenaAIPerceptionManager_OnAISettingsUpdated). False (quietly) without UAthenaAISystem.
     bool ResolveAthenaAIPerceptionLive();
+    // From 5.40: UAthenaAISense_Hearing::Update's AFortAIDirector::GetCurrent call (its one call of the shared return-0
+    // stub right after a GetWorld call, in a slot it overrides from UAISense_Hearing). Null (quietly) without the class.
+    uint8_t* AthenaHearingDirectorGetCurrentCall();
     // UAthenaAISystem::UnregisterManagedController (Natives), from AAthenaAIController's UnPossess slot: its one direct
     // call that reads the system's AIControllers array and count (AIControllersOffset and +8). Also the controller's
     // ManagedTickIndex (Natives::AAthenaAIController_ManagedTickIndex), the unregister's first clear of an index, when it

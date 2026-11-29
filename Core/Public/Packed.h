@@ -8,7 +8,8 @@ namespace Packed
     /// first would be read out of ciphertext, and anything it patched would be overwritten by the stub.
     /// <para>
     /// On such a build this starts a watcher that calls <paramref name="Start"/> once the stub hands over, and
-    /// returns true. On an ordinary build it returns false and the caller runs <paramref name="Start"/> itself.
+    /// returns true, also when the stub already ran before Core loaded (9.40's TLS callback). On an ordinary build it
+    /// returns false and the caller runs <paramref name="Start"/> itself.
     /// </para>
     /// </summary>
     bool RunAfterStub(void (*Start)());

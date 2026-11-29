@@ -329,12 +329,23 @@ namespace
 bool Packed::RunAfterStub(void (*Start)())
 {
     const FImage Image = Describe();
-    if (Image.TextSections < 2 || (HandedOver(Image) && LooksDecrypted(Image)))
+    if (Image.TextSections < 2)
     {
         return false;
     }
 
-    Log::Info(L"Packed exe detected: waiting for the packer's stub to decrypt the image");
+    // 9.40 (CL-7315705) runs the stub from a TLS callback (0xD3C380, a jmp into the stub's register-saving entry), which
+    // the loader calls before the launcher's LoadLibrary APCs, so the image is already decrypted and handed over here.
+    // Core still starts on its own thread: this is DllMain on the main thread, before the CRT, and Core's waits for
+    // GEngine (WaitForCodeCheck, RunBeforeEngineInit) would block the thread that has to create it (no log, no window).
+    if (HandedOver(Image) && LooksDecrypted(Image))
+    {
+        Log::Info(L"Packed exe detected: the packer's stub has already decrypted the image (it ran before Core loaded)");
+    }
+    else
+    {
+        Log::Info(L"Packed exe detected: waiting for the packer's stub to decrypt the image");
+    }
     GStart = Start;
 
     const HANDLE Thread = CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr);

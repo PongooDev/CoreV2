@@ -346,19 +346,30 @@ namespace
     // (7.20 CL-4727874: no reader of 0xA49 on the definition), so it is in the stripped server give. The held one is
     // dropped and the new one takes its place, as for a full backpack. Returns whether it was dropped; OutSlot is the
     // primary quickbar slot it left where the build has server quickbars, else -1.
+    //
+    // 8.00+ drop the member (8.00's to 9.40's AthenaGadgetItemDefinition has none; 7.10's AGID_SpookyMist was the asset
+    // that set it). 🟡 Core's: from then on a gadget whose item keeps tracked attributes stays one stack (#752, 9.30's
+    // Athena_Glider_Item: bAllowMultipleStacks, CurrentCharges of FortGliderPackSet). Those attributes live in the one
+    // attribute set of the gadget's class on the ability system, which every stack shares: ApplyGadgetItemAttributeSet
+    // (9.40 CL-7315705 0x198CAF0, intact) initialises it from AttributeInitKey again for each item it applies, so a
+    // second stack put the held glider's 3 charges back to 10 and every stack then kept the same value.
     bool DropSingletonItemForSwap(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry, const UFortItemDefinition*& OutDroppedDefinition, int32_t& OutSlot)
     {
         OutSlot = -1;
         const UFortItemDefinition* ItemDefinition = ItemEntry.ItemDefinition;
         AFortInventory* Inventory = PlayerController->WorldInventory;
         const EFortItemType AthenaGadget = EFortItemType::GetAthenaGadget();
+        const bool bHasSingletonCheck = UAthenaGadgetItemDefinition::HasIgnoreSingletonInventoryCheck();
+        // 7.30+'s set of applied items' guids (Finder::GadgetTrackedAttributeBind), so 4.0 to 6.10 stay as they were.
+        const bool bTrackedAttributeItemSet = UFortGadgetItemDefinition::HasTrackedAttributes() && Natives::AFortPlayerControllerZone_bGadgetTrackedAttributeItemGuidSet;
         if (!ItemDefinition || !Inventory || ItemEntry.Count <= 0 || AthenaGadget == Reflection::InvalidEnumValue || static_cast<EFortItemType>(ItemDefinition->ItemType) != AthenaGadget
-            || !UAthenaGadgetItemDefinition::HasIgnoreSingletonInventoryCheck() || !AFortGameModeAthena::GetCurrent(PlayerController))
+            || (!bHasSingletonCheck && !bTrackedAttributeItemSet) || !AFortGameModeAthena::GetCurrent(PlayerController))
         {
             return false;
         }
         const UAthenaGadgetItemDefinition* GadgetDefinition = Cast<UAthenaGadgetItemDefinition>(const_cast<UFortItemDefinition*>(ItemDefinition));
-        if (!GadgetDefinition || GadgetDefinition->bIgnoreSingletonInventoryCheck || !GadgetDefinition->bCanBeDropped)
+        if (!GadgetDefinition || !GadgetDefinition->bCanBeDropped
+            || (bHasSingletonCheck ? GadgetDefinition->bIgnoreSingletonInventoryCheck : GadgetDefinition->TrackedAttributes.Num() <= 0))
         {
             return false;
         }

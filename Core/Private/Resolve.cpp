@@ -13378,10 +13378,11 @@ bool Finder::ResolveShouldDropItemLive(ptrdiff_t GameplayMutatorsOffset)
     {
         Index = AnswerLoopSlot;
     }
-    else if (Index < 0 && AnswerLoops == 0 && ControllerVTable && Packed::Changelist() == 7095426)
+    else if (Index < 0 && AnswerLoops == 0 && ControllerVTable && Packed::Changelist() >= 7095426)
     {
         // 9.30: Athena's 0x1196FC0 passes both drop and destroy by reference to the game state (0x1167B40).
-        // Its last call passes this in r9, the definition on the stack, destroy in r8 and drop in rdx.
+        // Its last call passes this in r9, the definition on the stack, destroy in r8 and drop in rdx. 9.40 (CL-7315705)
+        // is the same: 0x11CBFC0, the game state's 0x119C4F0.
         const uintptr_t Args = UniqueFunction({ 0x4C, 0x8B, 0xCF, 0x4C, 0x89, 0x74, 0x24, 0x20,
             0x4C, 0x8B, 0xC6, 0x48, 0x8B, 0xD5, 0x48, 0x8B, 0xCB, 0xE8 });
         const uintptr_t Override = Args ? Finder::FunctionStart(Args) : 0;
@@ -21851,7 +21852,9 @@ bool Finder::ResolveTeamChangeLive()
         // 1.7.2's (0x584190) has PickTeam (0xA78) and AttemptChangeTeamInfoForController (0xA60, 0x5842EA) as well, but its
         // log's lea at 0x584207 ("48 8D 3D CA FF 96 03") holds the bytes of one more such call, with a negative
         // displacement: no slot, so it isn't counted (CoreV2 #465).
-        if (VirtualSlot(Call) > 0)
+        // 9.40 (CL-7315705, 0x14EA940) also has the bytes of one inside a call's rel32 (0x14EAA28, "FF 90" with
+        // displacement 0x68B4800 at 0x14EAA2A): no game mode has that many slots, so it isn't counted either.
+        if (VirtualSlot(Call) > 0 && VirtualSlot(Call) < 0x800)
         {
             Slots.push_back(VirtualSlot(Call));
         }

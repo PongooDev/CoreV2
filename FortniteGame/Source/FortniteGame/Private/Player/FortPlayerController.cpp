@@ -581,6 +581,12 @@ void AFortPlayerController::Possess(APawn* InPawn)
     {
         AFortPawn::RestoreCheatMoveSpeedsOfDeadPawns();
         UFortCheatManager::ReapplyBoosts(this);
+        // 7.40 on: the quest manager the native senders ask (the damage flush's GetQuestManager(Invalid)) lists which
+        // quests listen to each stat event (#738, #740).
+        if (UFortQuestManager* QuestManager = GetQuestManager(ESubGame::GetInvalid()))
+        {
+            QuestManager->BindQuestsUpdated();
+        }
     }
 
     // 5.40: the pawn going down (its StartDBNO's OnPlayerStartDBNO) drops what drops on DBNO.

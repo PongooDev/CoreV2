@@ -685,6 +685,9 @@ namespace Natives
     // empty function in place of the typed wrapper (Finder::StrippedQuestStatEventCalls). Core sends the events itself.
     inline void (*UFortQuestManager_SendCustomStatEvent)(UFortQuestManager* This, const void* ObjectiveStat, int32_t Count, bool bForceFlush) = nullptr;
     inline bool UFortQuestManager_bStatEventsStripped = false;
+    // 7.40 on: UFortQuestManager's unreflected per-stat-event quest lists (TArray, Max_None of them, indexed by
+    // EFortQuestObjectiveStatEvent), whose Num the listener check reads (Finder::ResolveQuestStatEventListenersLive).
+    inline ptrdiff_t UFortQuestManager_StatEventQuestsOffset = -1;
     inline void (*UFortQuestManager_SendEndPrimaryMission)(UFortQuestManager* This, const FString& MatchmakingSessionId, const FString& MissionName, const FString& MissionStatus, FScriptArray& EarnedBadges, int32_t NumMissionPoints, bool bCriticalMatchBonus) = nullptr;
     inline void* (*UGameInstance_GetGameSessionId)(UGameInstance* This, void* Result) = nullptr;
     inline FString* (*UEnum_GetEnumName)(const UObject* This, FString* Result, int32_t Index) = nullptr;

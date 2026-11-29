@@ -1324,6 +1324,133 @@ namespace
 }
 #endif
 
+void UFortQuestManager::RegisterQuest(UFortQuestItem* Quest)
+{
+#if WITH_SERVER_CODE
+    const ptrdiff_t ListsOffset = Natives::UFortQuestManager_StatEventQuestsOffset;
+    const uint8_t State = Quest && ListsOffset >= 0 ? static_cast<uint8_t>(Quest->quest_state) : static_cast<uint8_t>(EFortQuestState::GetCompleted());
+    UFortQuestItemDefinitionObjectives* Definition = State == static_cast<uint8_t>(EFortQuestState::GetCompleted()) || State == static_cast<uint8_t>(EFortQuestState::GetClaimed()) ? nullptr
+        : Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition());
+    if (!Definition)
+    {
+        return;
+    }
+    TArray<UFortQuestItem*>* Lists = reinterpret_cast<TArray<UFortQuestItem*>*>(reinterpret_cast<uintptr_t>(this) + ListsOffset);
+    const uint8_t NumLists = EFortQuestObjectiveStatEvent::GetMax_None();
+    const auto Listen = [Lists, NumLists, Quest](uint8_t Type)
+    {
+        if (Type < NumLists)
+        {
+            Lists[Type].AddUnique(Quest);
+        }
+    };
+    const std::wstring DefinitionName = Definition->GetName().ToStdString();
+    const int32_t CurrentStage = Quest->CurrentStage;
+    TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
+    for (int32_t ObjectiveIndex = 0; ObjectiveIndex < Objectives.Num(); ++ObjectiveIndex)
+    {
+        FFortMcpQuestObjectiveInfo& Objective = Objectives[ObjectiveIndex];
+        const int32_t Stage = Objective.Stage;
+        if (Stage != -1 && Stage != CurrentStage)
+        {
+            continue;
+        }
+        const uint8_t ItemEvent = static_cast<uint8_t>(Objective.ItemEvent);
+        if (ItemEvent == static_cast<uint8_t>(EFortQuestObjectiveItemEvent::GetCraft()))
+        {
+            Listen(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetCraft()));
+        }
+        else if (ItemEvent == static_cast<uint8_t>(EFortQuestObjectiveItemEvent::GetCollect()))
+        {
+            Listen(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetCollect()));
+        }
+        if (const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Objective.ObjectiveStatHandle, DefinitionName.c_str()))
+        {
+            Listen(static_cast<uint8_t>(Row->Type));
+        }
+        TStructArray<FDataTableRowHandle>& Alternatives = Objective.AlternativeStatHandles;
+        for (int32_t Index = 0; Index < Alternatives.Num(); ++Index)
+        {
+            if (const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Alternatives[Index], DefinitionName.c_str()))
+            {
+                Listen(static_cast<uint8_t>(Row->Type));
+            }
+        }
+    }
+#endif
+}
+
+void UFortQuestManager::RegisterCurrentQuests()
+{
+#if WITH_SERVER_CODE
+    const ptrdiff_t ListsOffset = Natives::UFortQuestManager_StatEventQuestsOffset;
+    if (ListsOffset < 0 || !HasCurrentQuests())
+    {
+        return;
+    }
+    TArray<UFortQuestItem*>* Lists = reinterpret_cast<TArray<UFortQuestItem*>*>(reinterpret_cast<uintptr_t>(this) + ListsOffset);
+    const uint8_t NumLists = EFortQuestObjectiveStatEvent::GetMax_None();
+    for (uint8_t Type = 0; Type < NumLists; ++Type)
+    {
+        Lists[Type].Reset();
+    }
+    const TArray<UFortQuestItem*>& Quests = CurrentQuests;
+    for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
+    {
+        RegisterQuest(Quests[QuestIndex]);
+    }
+    if (bTraceQuestDamage)
+    {
+        const uint8_t Damage = static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage());
+        Log::Info(L"Quest Damage: {} registered {} current quest(s), {} listening to Damage", *GetName(), Quests.Num(), Damage < NumLists ? Lists[Damage].Num() : 0);
+    }
+#endif
+}
+
+DEFINE_FUNCTION(UFortQuestManager::execHandleQuestsUpdated)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortQuestManager*>(Context)->RegisterCurrentQuests();
+    P_NATIVE_END;
+}
+
+void UFortQuestManager::BindQuestsUpdated()
+{
+#if WITH_SERVER_CODE
+    if (!HandleQuestsUpdatedFunction)
+    {
+        return;
+    }
+    FMulticastScriptDelegate& Delegate = OnQuestsUpdated;
+    Delegate.AddUniqueDynamic(this, HandleQuestsUpdatedFunction->GetFName());
+    RegisterCurrentQuests();
+#endif
+}
+
+void UFortQuestManager::HookNatives()
+{
+#if WITH_SERVER_CODE
+    // InitQuests' register step is compiled out of the client builds with no call left in its place, so Core's runs from
+    // the delegate UpdateQuests broadcasts right after it: 7.40 0x149EA96 (profile changed) and 0x148572E call
+    // InitQuests (0x14994C0) then UpdateQuests (0x1483260, which broadcasts OnQuestsUpdated at its end, 0x14838F0);
+    // 9.20 0x1932136 and 0x191AE2E the same (0x192C4D0, then 0x19188F0).
+    const uint8_t NumLists = static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetMax_None());
+    if (!Member_OnQuestsUpdated.IsAvailable() || NumLists == Reflection::InvalidEnumValue || !Finder::ResolveQuestStatEventListenersLive(NumLists))
+    {
+        return;
+    }
+    const UProperty* Property = StaticClass()->FindPropertyByName(FName(L"OnQuestsUpdated"));
+    const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    HandleQuestsUpdatedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleQuestsUpdated", &execHandleQuestsUpdated, Signature) : nullptr;
+    if (!HandleQuestsUpdatedFunction)
+    {
+        Log::Error(L"Quests: OnQuestsUpdated can't call Core's HandleQuestsUpdated, so damage challenges get no events");
+    }
+#endif
+}
+
 UFortItemDefinition* UFortQuestItem::GetQuestDefinition() const
 {
     return reinterpret_cast<const UFortItem*>(this)->GetItemDefinitionBP();

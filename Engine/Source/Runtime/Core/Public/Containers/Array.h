@@ -186,6 +186,13 @@ public:
         return -1;
     }
 
+    // Epic's AddUnique: the index of Item, added at the end when the array doesn't hold it yet.
+    int32_t AddUnique(const T& Item)
+    {
+        const int32_t Index = Find(Item);
+        return Index >= 0 ? Index : Add(Item);
+    }
+
     // Epic's RemoveSingle: the first matching element goes, the order kept. How many went (0 or 1).
     int32_t RemoveSingle(const T& Item)
     {

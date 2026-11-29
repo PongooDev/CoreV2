@@ -472,6 +472,9 @@ namespace Finder
     // 7.10 on, with the stat events stripped: UFortQuestManager::SendComplexCustomStatEvent's native (the target of its
     // exec's call), whose first call is GetSourceAndContextTags' native and which sends nothing. Null when not found.
     uint8_t* StrippedComplexCustomStatEvent(UFunction* SendComplexCustomStatEvent);
+    // Natives::UFortQuestManager_StatEventQuestsOffset, from the listener check that logs "SendStatEvent(Check)". False
+    // where the build has no such check (before 7.40) or its shape isn't known. NumLists: the lists' count (Max_None).
+    bool ResolveQuestStatEventListenersLive(int32_t NumLists);
     // Natives::AGameSession_KickPlayerIndex.
     bool ResolveGameSessionKickLive();
     // Natives::AGameSession_GetSessionJoinabilityIndex and UpdateSessionJoinabilityIndex, Online_GetSessionInterface and

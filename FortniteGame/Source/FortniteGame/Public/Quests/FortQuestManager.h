@@ -7,6 +7,8 @@
 #include "ObjectLayout.h"
 #include "StructArray.h"
 #include "UObject/Object.h"
+#include "UObject/ScriptDelegates.h"
+#include "UObject/Stack.h"
 #include "UObject/WeakObjectPtr.h"
 
 class EFortQuestObjectiveStatEvent
@@ -159,6 +161,17 @@ public:
     DefineUStructArrayProperty(FFortQuestObjectiveCompletion, PendingChanges)
     // The account profile the progress goes to.
     DefineUProperty(FWeakObjectPtr, BoundProfile)
+    // Broadcast at the end of UpdateQuests, which runs right after every InitQuests.
+    DefineUProperty(FMulticastScriptDelegate, OnQuestsUpdated)
+
+    // 7.40 on, server: InitQuests' InitObjectivesAndRegister step (21.40's stat name) puts each quest in the lists of
+    // the stat events its current objectives listen to; the native senders' listener check sends nothing for a type
+    // whose list is empty. RegisterQuest adds one quest; RegisterCurrentQuests rebuilds the lists from CurrentQuests.
+    void RegisterQuest(UFortQuestItem* Quest);
+    void RegisterCurrentQuests();
+    // The player's quest manager (AFortPlayerController::Possess): its lists now, and again after each InitQuests.
+    void BindQuestsUpdated();
+    static void HookNatives();
 
     void GetSourceAndContextTags(FGameplayTagContainer& OutSourceTags, FGameplayTagContainer& OutContextTags);
     UFortQuestItem* GetQuestWithDefinition(UFortQuestItemDefinition* Definition);
@@ -189,6 +202,9 @@ public:
     static void Hook();
 
 private:
+    DECLARE_FUNCTION(execHandleQuestsUpdated);
+    static inline UFunction* HandleQuestsUpdatedFunction = nullptr;
+
     static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush);
     // Builds that strip the stat events: the calls the game makes in place of SendStatEventWithTags (the typed wrapper's
     // arguments), and SendCustomStatEvent, which validates the stat and then sends nothing.

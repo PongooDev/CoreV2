@@ -475,6 +475,8 @@ static void InstallHooks()
         // The supply drop's stripped pickup natives: Battle Royale's crates and Supply Llamas, and Save the World's Frostnite
         // supply drops (EndlessModeSupplyDrop_C is an AthenaSupplyDrop_C).
         AFortAthenaSupplyDrop::HookNatives();
+        // 7.40 on: the quest lists the native senders' listener check reads (#738, #740).
+        UFortQuestManager::HookNatives();
         // 9.00's Wargames: the Time Cheats' wave timer and the Safety Zone's generator bubbles (#655).
         UFortMissionTimerComponent::HookNatives();
         AFortMissionStormShield::HookNatives();

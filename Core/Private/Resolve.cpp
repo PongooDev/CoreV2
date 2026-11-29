@@ -8246,6 +8246,55 @@ uint8_t* Finder::StrippedComplexCustomStatEvent(UFunction* SendComplexCustomStat
     return Matches == 1 ? Found : nullptr;
 }
 
+bool Finder::ResolveQuestStatEventListenersLive(int32_t NumLists)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UFortQuestManager_StatEventQuestsOffset >= 0;
+    }
+    bSearched = true;
+
+    // The listener check the native senders ask before sending (AFortPlayerController's damage flush: 7.40 0x14226E0,
+    // 8.51 0x1700480, 9.20 0x18B26A0) passes when a quest listens to the event type or its byte flag is set:
+    //   7.40 0x1498250: lea rax, [rdi+22h]; shl rax, 4; mov edx, [rax+rcx] (Num at 0x220 + Type * 16, no flags)
+    //   8.51 0x17753E0, 9.20 0x192B060: cmp dword ptr [rax+rcx+238h], 0 (rax = Type * 16); cmp byte ptr [rdi+rcx+680h], 0
+    // The lists' Num is read nowhere else, and nothing in the client builds adds to them.
+    const uintptr_t Check = FunctionOf(L"SendStatEvent(Check): Type '%s' against %d/%d quests (active/total)");
+    if (!Check || NumLists <= 0)
+    {
+        Log::Info(L"Finder: no UFortQuestManager stat event listener check in this build");
+        return false;
+    }
+    const uintptr_t End = Check + 0x40;
+    ptrdiff_t NumOffset = -1;
+    if (const uintptr_t Compare = FindInstruction(Check, End, { 0x83, 0xBC, -1, -1, -1, -1, -1, 0x00 }))
+    {
+        NumOffset = *reinterpret_cast<const int32_t*>(Compare + 3);
+        if (const uintptr_t Flags = FindInstruction(Compare, End, { 0x80, 0xBC, -1, -1, -1, -1, -1, 0x00 }))
+        {
+            const ptrdiff_t FlagsOffset = *reinterpret_cast<const int32_t*>(Flags + 3);
+            if (FlagsOffset != NumOffset - 8 + static_cast<ptrdiff_t>(NumLists) * 0x10)
+            {
+                Log::Warning(L"Finder: UFortQuestManager's stat event lists at +0x{:X} don't end at its flags (+0x{:X}) with {} lists", NumOffset - 8, FlagsOffset, NumLists);
+                NumOffset = -1;
+            }
+        }
+    }
+    else if (const uintptr_t Index = FindInstruction(Check, End, { 0x48, 0x8D, -1, -1, 0x48, 0xC1, -1, 0x04 }))
+    {
+        NumOffset = static_cast<ptrdiff_t>(Byte(Index + 3)) * 0x10;
+    }
+    if (NumOffset < 0x30)
+    {
+        Log::Warning(L"Finder: UFortQuestManager's stat event listener check at 0x{:X} has an unknown shape", Check - Finder::ImageBase());
+        return false;
+    }
+    Natives::UFortQuestManager_StatEventQuestsOffset = NumOffset - 8;
+    Log::Info(L"Finder: UFortQuestManager's stat event listener check at 0x{:X} reads {} quest lists at +0x{:X}", Check - Finder::ImageBase(), NumLists, NumOffset - 8);
+    return true;
+}
+
 uint8_t* Finder::FirstCallInImplementation(UFunction* Function, uintptr_t Target)
 {
     const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;

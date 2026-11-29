@@ -2003,11 +2003,37 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
             }
         }
     }
+    // The playlist's health and shield mutator (9.30 CL-7095426 Team Splashdown, Playlist_Bison_Respawn:
+    // BisonMutator_HealthAndShieldSet_Respawn_C, an AFortAthenaMutator_HealthAndShield with MaxHealth 30, ForceOverride),
+    // which AFortGameModeAthena::RestartPlayer's last step gives a restarted player's pawn (the game state's
+    // ApplyMutatorHealthAndShield, Finder::ResolveRestartHealthAndShieldLive). A bot isn't restarted (CoreV2 #751), so
+    // the step runs here once its pawn is possessed, after the admin panel's health and the modifiers, as for a player.
+    // Only with such a mutator active, so other playlists, and builds before 6.01 that lack the class, call nothing.
+    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(GameStateObject);
+    static UClass* const HealthAndShieldClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_HealthAndShield");
+    const TArray<UObject*>* const MutatorList = GameState && HealthAndShieldClass ? GameState->GetGameplayMutatorList() : nullptr;
+    bool bHealthAndShieldMutator = false;
+    for (int32_t Index = 0; MutatorList && Index < MutatorList->Num() && !bHealthAndShieldMutator; ++Index)
+    {
+        const UObject* const Mutator = (*MutatorList)[Index];
+        bHealthAndShieldMutator = Mutator && Mutator->IsA(HealthAndShieldClass)
+            && (!AFortAthenaMutator::HasMutatorActive() || reinterpret_cast<const AFortAthenaMutator*>(Mutator)->bMutatorActive);
+    }
+    AAIController* const AIController = bHealthAndShieldMutator ? Controller.Get() : nullptr;
+    if (AIController && GameState->ApplyMutatorHealthAndShield(AIController))
+    {
+        static int32_t LoggedHealthAndShield = 0;
+        if (LoggedHealthAndShield < 2)
+        {
+            ++LoggedHealthAndShield;
+            Log::Info(L"Battle Royale bots: {}'s pawn has the playlist's health and shield mutator's values (health {:.0f} of {:.0f}, shield {:.0f} of {:.0f})", BotName,
+                Pawn->GetHealth(), Pawn->GetMaxHealth(), Pawn->GetShield(), Pawn->GetMaxShield());
+        }
+    }
     // The playlist's gravity mutator (One Shot's Mutator_Low_C), as AFortGameModeAthena::FinishRestartPlayer (0xD1A0B0)
     // gives a restarted player's pawn: the game state's answer (0xD4D100) through the pawn's SetGravityJumpMultipliers
     // (0x139B190). Passed as 0xD1A2B3..0xD1A2E4 pass it: the gravity, the vehicle gravity, the jump's Z, then the data's
     // JumpHorizontalVelocityOverride and JumpHorizontalAccelerationOverride, in that order.
-    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(GameStateObject);
     FGravityMovementData Gravity;
     if (GameState && GameState->GetMutatorGravityData(Gravity)
         && Pawn->SetGravityJumpMultipliers(Gravity.GravityZScale, Gravity.VehicleGravityZScale, Gravity.JumpZVelocityOverride, Gravity.JumpHorizontalVelocityOverride, Gravity.JumpHorizontalAccelerationOverride))

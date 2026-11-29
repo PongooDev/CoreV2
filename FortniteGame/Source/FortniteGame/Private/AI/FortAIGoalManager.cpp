@@ -259,12 +259,11 @@ namespace
         {
             NavMeshText += std::format(L", runtime generation {}", *Generation->ContainerPtrToValuePtr<uint8_t>(reinterpret_cast<UObject*>(NavData)));
         }
-        bool bBeingBuilt = false;
-        if (!bStartProjected && CallReflected(UNavigationSystem::StaticClass()->GetDefaultObject(), L"IsNavigationBeingBuilt", bBeingBuilt, [&](Reflection::FParams& Params) {
-                Params.Set(L"WorldContextObject", reinterpret_cast<UObject*>(Pawn));
-            }))
+        if (!bStartProjected)
         {
-            NavMeshText += std::format(L", being built {}", bBeingBuilt ? L"yes" : L"no");
+            // Through the wrapper: UE 4.16 builds name the parameter WorldContext, and a null context crashed a 1.1 server
+            // here (CL-3532353 +0x120C4E0, CoreV2 #747).
+            NavMeshText += std::format(L", being built {}", UNavigationSystem::IsNavigationBeingBuilt(reinterpret_cast<UObject*>(Pawn)) ? L"yes" : L"no");
         }
         bool bInitialized = false;
         if (!bStartProjected && CallReflected(ClassDefault(L"/Script/FortniteGame.FortNavSystem"), L"IsNavmeshInRadiusInitialized", bInitialized, [&](Reflection::FParams& Params) {

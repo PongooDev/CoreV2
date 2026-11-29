@@ -112,7 +112,11 @@ bool FNavigationSystem::AddNavigationSystemToWorld(UWorld& WorldOwner, FNavigati
 bool UNavigationSystem::IsNavigationBeingBuilt(UObject* WorldContextObject)
 {
     Reflection::FParams Params(StaticFunction_IsNavigationBeingBuilt());
-    Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", WorldContextObject);
+    // UE 4.16 builds name it WorldContext; left null, the engine's world lookup reads through it.
+    if (!Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", WorldContextObject))
+    {
+        return false;
+    }
     return Params.Call(StaticClass()->GetDefaultObject()) && Params.Take<bool>(L"ReturnValue");
 }
 

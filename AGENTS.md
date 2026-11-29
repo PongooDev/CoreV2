@@ -58,6 +58,9 @@ The owner wants this gameserver built the way Epic built Fortnite's server. Shor
 - **No CoreClient.dll fixes.**
 - **No Fortnite client launches** unless the owner OKs it. **No full-match runs.** Headless server boots via `Core-Docs/Tools/run_server_dev.py` on a test backend port are fine; never use 5595.
 - **Report honestly.** Say what was only checked statically and what a live match still has to confirm.
+
+## Workflow
+- **Don't wait on Core-Backend CI.** Agents push and report without waiting for the push's CI run. The coordinator checks the run afterwards and gets a red run fixed.
 <!-- END CLAUDE.md copy -->
 
 ## 2. Operating rules on the owner's PC

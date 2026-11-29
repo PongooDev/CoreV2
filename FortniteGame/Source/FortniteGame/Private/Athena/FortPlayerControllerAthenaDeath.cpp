@@ -21,6 +21,7 @@
 #include "ObjectLayout.h"
 #include "Packed.h"
 #include "Pawns/FortPawn.h"
+#include "Player/FortPlayerControllerZone.h"
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -282,6 +283,7 @@ void AFortPlayerControllerAthena::HookVTables()
     {
         UObject* AthenaDefault = StaticClass()->GetDefaultObject(false);
         void* const Stripped = AthenaDefault ? (*reinterpret_cast<void***>(AthenaDefault))[Index] : nullptr;
+        int32_t Swapped = 0;
         for (TObjectIterator<UClass> It; It && Stripped; ++It)
         {
             UClass* Class = *It;
@@ -289,10 +291,31 @@ void AFortPlayerControllerAthena::HookVTables()
             void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
             if (VTable && VTable[Index] == Stripped)
             {
-                Hooks::SwapVTable(Name, VTable, Index, Replacement);
+                Swapped += Hooks::SwapVTable(Name, VTable, Index, Replacement) ? 1 : 0;
             }
         }
+        return Swapped;
     };
+
+    // 9.20 to 9.30 override both AFortPlayerController::AddDelayedQuickBarAction overloads in this class with the empty
+    // function, so nothing the server queues for the client's quickbars reaches DelayedQuickBarActions on a Battle Royale
+    // or Creative controller: AddItemToQuickBars (9.30 0x18F50F0), RemoveItemFromQuickBars (0x192CDF0), the inventory
+    // owner's update (0x19103E0) and a weapon's pending destroy all call them. Its super, AFortPlayerControllerZone, and
+    // the other controller classes keep the bodies. Core's: this class gets those; what Athena's own override added is
+    // compiled out (21.40's names only AFortPlayerController's).
+    if (UObject* ZoneDefault = AFortPlayerControllerZone::StaticClass() ? AFortPlayerControllerZone::StaticClass()->GetDefaultObject(false) : nullptr)
+    {
+        const int32_t QuickBarIndex = Finder::StrippedAthenaAddDelayedQuickBarActionIndex(AFortPlayerController::DelayedQuickBarActionsOffset());
+        void** ZoneVTable = *reinterpret_cast<void***>(ZoneDefault);
+        if (QuickBarIndex >= 0)
+        {
+            const int32_t Restored = SwapStripped(L"AFortPlayerController::AddDelayedQuickBarAction(const FDelayedQuickBarAction&)", QuickBarIndex, ZoneVTable[QuickBarIndex]);
+            SwapStripped(L"AFortPlayerController::AddDelayedQuickBarAction(EFortDelayedQuickBarAction, const UFortItem*, EFortQuickBars, int32)", QuickBarIndex + 1, ZoneVTable[QuickBarIndex + 1]);
+            Log::Info(L"Finder: AFortPlayerControllerAthena::AddDelayedQuickBarAction (slots 0x{:X}, 0x{:X}) is stripped, restored in {} classes with AFortPlayerControllerZone's 0x{:X} and 0x{:X}",
+                QuickBarIndex, QuickBarIndex + 1, Restored, reinterpret_cast<uintptr_t>(ZoneVTable[QuickBarIndex]) - Finder::ImageBase(),
+                reinterpret_cast<uintptr_t>(ZoneVTable[QuickBarIndex + 1]) - Finder::ImageBase());
+        }
+    }
 
     if (Member_PlayerDeathReport.IsAvailable() && FFortPlayerDeathReport::StaticStruct())
     {

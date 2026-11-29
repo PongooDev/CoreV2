@@ -502,6 +502,10 @@ namespace Finder
     // The slot of AFortPlayerControllerAthena's PrepareDeathReport override when the build strips its Athena game mode
     // part (1.9.1, 1.10), else -1. KillerPlayerStateOffset: PlayerDeathReport's KillerPlayerState in the controller.
     int32_t StrippedAthenaPrepareDeathReportIndex(ptrdiff_t KillerPlayerStateOffset);
+    // The slot of AFortPlayerController::AddDelayedQuickBarAction(const FDelayedQuickBarAction&) when
+    // AFortPlayerControllerAthena overrides both overloads with the empty function (9.20 to 9.30), else -1; the item
+    // overload is the next slot. DelayedQuickBarActionsOffset: AFortPlayerController's DelayedQuickBarActions.
+    int32_t StrippedAthenaAddDelayedQuickBarActionIndex(ptrdiff_t DelayedQuickBarActionsOffset);
     bool ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsAliveOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t DeathInfoDBNOOffset, ptrdiff_t TeamMembersOffset);
     // AFortGameModeAthena::StartEndGamePhase (Natives) where the pawn-death handler is intact (1.8), by its "%s won the
     // match!" log; kept as ResolveAthenaPawnDiedLive found it where that ran.

@@ -98,6 +98,9 @@ public:
     bool GetQuickBarRecordsCache(FQuickBar*& OutPrimary, FQuickBar*& OutSecondary);
     DefineUStructArrayProperty(FDelayedQuickBarAction, DelayedQuickBarActions)
     static bool HasDelayedQuickBarActions() { return Member_DelayedQuickBarActions.IsAvailable(); }
+    // DelayedQuickBarActions' offset in either form: the TArray of 7.40 or, from 8.00 (CL-5203069), the
+    // FDelayedQuickBarActionContainer fast array holding it (Items); -1 before 7.40.
+    static ptrdiff_t DelayedQuickBarActionsOffset();
     // Replicated (RepNotify UpdateQuickBars). From 7.40 the client builds its quickbars once both are set and it has the
     // records (AFortPlayerController's virtual 0x1409670, which its quickbar setup 0x1431460 asks); nothing in 7.30's or
     // 7.40's client exe sets them (the server code that did is stripped).

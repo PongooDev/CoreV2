@@ -19972,6 +19972,69 @@ int32_t Finder::StrippedAthenaPrepareDeathReportIndex(ptrdiff_t KillerPlayerStat
     return StrippedIndex;
 }
 
+int32_t Finder::StrippedAthenaAddDelayedQuickBarActionIndex(ptrdiff_t DelayedQuickBarActionsOffset)
+{
+    static bool bSearched = false;
+    static int32_t StrippedIndex = -1;
+    if (bSearched)
+    {
+        return StrippedIndex;
+    }
+    bSearched = true;
+    if (DelayedQuickBarActionsOffset <= 0)
+    {
+        return -1;
+    }
+
+    // AFortPlayerController::AddDelayedQuickBarAction(const FDelayedQuickBarAction&) and its (Action, Item, QuickBar,
+    // Slot) overload, declared next to each other: on the server (or standalone) they add the action to
+    // DelayedQuickBarActions (lea rcx, [rdi+DelayedQuickBarActions]; call the container's add, which gives it the next
+    // ActionId and marks it dirty). 9.20 CL-6822798 AFortPlayerControllerZone 0x187CA20 / 0x187CAB0 (slots 0x33A/0x33B),
+    // 9.21 CL-6922310 0x186F240 / 0x186F2D0, 9.30 CL-7095426 0x18F4F20 / 0x18F4FB0; AFortPlayerControllerAthena's two
+    // slots are the shared empty function there (9.20 0x352C30, 9.21 0x3528D0, 9.30 0x363610). ProcessDelayedQuickBarActions
+    // (slot 0x340) also loads the container's address, and Athena keeps it, so only slots Athena strips count.
+    void** ZoneVTable = CdoVTable(L"/Script/FortniteGame.FortPlayerControllerZone");
+    void** AthenaVTable = CdoVTable(L"/Script/FortniteGame.FortPlayerControllerAthena");
+    const auto LoadsContainer = [DelayedQuickBarActionsOffset](uintptr_t Function)
+    {
+        const uintptr_t End = Finder::FunctionStart(Function) == Function ? Finder::FunctionEnd(Function) : 0;
+        for (uintptr_t Site = Function; End > Function && End - Function <= 0x200 && Site + 7 <= End; ++Site)
+        {
+            if ((Byte(Site) == 0x48 || Byte(Site) == 0x49) && IsDisp32Access(Site + 1, 0x8D, -1, DelayedQuickBarActionsOffset))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    TArray<int32_t> Stripped;
+    for (int32_t Index = 0; ZoneVTable && AthenaVTable && Index < 0x400; ++Index)
+    {
+        const uintptr_t Zone = VTableEntry(ZoneVTable, Index);
+        const uintptr_t Athena = VTableEntry(AthenaVTable, Index);
+        if (!Zone || !Athena)
+        {
+            // Slots Core has already swapped are stepped over.
+            if (IsCoreFunction(reinterpret_cast<uintptr_t>(ZoneVTable[Index])) || IsCoreFunction(reinterpret_cast<uintptr_t>(AthenaVTable[Index])))
+            {
+                continue;
+            }
+            break;
+        }
+        if (Zone != Athena && Finder::IsStubFunction(Athena) && LoadsContainer(Zone))
+        {
+            Stripped.Add(Index);
+        }
+    }
+    if (Stripped.Num() != 2 || Stripped[1] != Stripped[0] + 1)
+    {
+        Log::Info(L"Finder: AFortPlayerControllerAthena::AddDelayedQuickBarAction isn't stripped in this build ({} stripped slot(s) add to DelayedQuickBarActions)", Stripped.Num());
+        return -1;
+    }
+    StrippedIndex = Stripped[0];
+    return StrippedIndex;
+}
+
 bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsAliveOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t DeathInfoDBNOOffset, ptrdiff_t TeamMembersOffset)
 {
     static bool bSearched = false;

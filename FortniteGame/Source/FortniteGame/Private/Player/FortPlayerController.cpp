@@ -1154,6 +1154,12 @@ bool AFortPlayerController::ClientUpdateQuickBarRecordsCache(const FQuickBar& Pr
     return true;
 }
 
+ptrdiff_t AFortPlayerController::DelayedQuickBarActionsOffset()
+{
+    const UProperty* Property = StaticClass()->FindPropertyByName(FName(L"DelayedQuickBarActions", FNAME_Find));
+    return Property ? Property->GetOffset_ForInternal() : -1;
+}
+
 void AFortPlayerController::ServerAcknowledgeDelayedQuickBarAction_Implementation(const TArray<uint16_t>& ProcessedActionIds)
 {
 #if WITH_SERVER_CODE

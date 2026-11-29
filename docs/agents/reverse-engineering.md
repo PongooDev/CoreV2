@@ -53,12 +53,14 @@ python -I $env:USERPROFILE\Documents\Core-Docs\Tools\ida.py --port=<port> call <
 Keep snippets bounded (each call has a time limit) and write them in your own scratch folder, not in `Core-Docs\Tools`.
 
 **When no instance has the build:** serve the original `H:\IDA Dumps\<build>` IDB with idaserve.py; never copy
-IDBs. Serve it headless on a free port (13350 and up), and **stop it as soon as you are done**, cleanly (Ctrl+C or
-end the idaserve.py process you started, never a force-kill mid-request), before your final report:
+IDBs. Serve it headless on a free port (13350 and up), and **stop it as soon as you are done**, before your final
+report, with `idaserve.py --stop <port>`. **Never kill the serving process** (TaskStop, taskkill, Stop-Process): a
+kill skips closing the database and leaves it unpacked, which damaged 8.50's and 8.51's on 2026-11-29:
 
 ```
 cd D:\CoreWork
 python -I $env:USERPROFILE\Documents\Core-Docs\Tools\idaserve.py "H:\IDA Dumps\6.21\<file>.i64" 13350
+python -I $env:USERPROFILE\Documents\Core-Docs\Tools\idaserve.py --stop 13350
 ```
 
 Run it from outside `Core-Docs\Tools` (a `dis.py` there breaks IDA's Python). Run at most two IDA instances of

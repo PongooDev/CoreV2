@@ -22,6 +22,17 @@ class TAssetSubclassOf
 public:
     const FStringAssetReference& ToStringReference() const { return AssetPtr.GetUniqueID(); }
 
+    // TSoftClassPtr::Get: the class when it is loaded, never a load.
+    UClass* Get() const
+    {
+        if (UClass* Loaded = static_cast<UClass*>(AssetPtr.WeakPtr.Get()))
+        {
+            return Loaded;
+        }
+        const FStringAssetReference& Reference = ToStringReference();
+        return Reference.IsValid() ? FindObject<UClass>(nullptr, *Reference.ToString()) : nullptr;
+    }
+
     UClass* LoadSynchronous() const
     {
         if (UClass* Loaded = static_cast<UClass*>(AssetPtr.WeakPtr.Get()))

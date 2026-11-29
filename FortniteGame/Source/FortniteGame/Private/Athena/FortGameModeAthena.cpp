@@ -9,6 +9,8 @@
 #include "Athena/FortAthenaAircraft.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortAthenaPlaylistBase.h"
+#include "Athena/FortAthenaVehicle.h"
+#include "Athena/FortAthenaVehicleSpawner.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
@@ -435,14 +437,50 @@ namespace
             ClassesText.IsEmpty() ? L"" : L": ", ClassesText.ToStdString());
     }
 
+    // 9.40+: the vehicles Core's AFortAthenaVehicleSpawner::BeginPlay had the map's spawners spawn from
+    // OnMapInfoInitialized. Their Blueprint keeps no SpawnedVehicle (it sets it to None) and destroys the spawner, so the
+    // placed vehicles are the world's vehicles (nothing else spawns one before the match), and they are rolled even when
+    // the playlist data was already loaded: the Blueprint's SpawnVehicle no longer asks.
+    void TakeSpawnedPlacedVehicles(AFortGameModeAthena* GameMode, FMatchEvents& Events)
+    {
+        UClass* VehicleClass = AFortAthenaVehicle::StaticClass();
+        UWorld* World = GameMode->GetWorld();
+        if (!VehicleClass || !World)
+        {
+            return;
+        }
+        Events.bGatedVehiclesTaken = true;
+        for (TObjectIterator<AActor> It; It; ++It)
+        {
+            AActor* Vehicle = *It;
+            if (Vehicle->GetWorld() == World && !Vehicle->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) && Vehicle->IsA(VehicleClass)
+                && !Vehicle->IsPendingKill())
+            {
+                Events.GatedPlacedVehicles.Add(FWeakObjectPtr(Vehicle));
+            }
+        }
+        Log::Info(L"Battle Royale: the placed vehicle spawners spawned {} vehicles from OnMapInfoInitialized (9.40's Blueprint asks no ShouldSpawnVehicle); they are rolled the tick after",
+            Events.GatedPlacedVehicles.Num());
+        if (Events.GatedPlacedVehicles.Num() > 0)
+        {
+            SetGameModeTimer(GameMode, Events.GatedVehiclesTimer, NextTickDelay, &RollGatedPlacedVehicles);
+        }
+    }
+
     void TakeGatedPlacedVehicles(AFortGameModeAthena* GameMode)
     {
         FMatchEvents& Events = MatchEventsOf(GameMode);
         AFortGameStateAthena* GameState = AthenaGameStateOf(GameMode);
-        if (Events.bGatedVehiclesTaken || !GameState || !AFortGameModeAthena::HasShouldSpawnVehicle() || AFortGameModeAthena::HasShouldSpawnVehiclePostPlaylistLoad()
-            || !AFortGameModeAthena::HasMapInfoInitialized() || !AFortGameStateAthena::HasPlaylistDataLoadState() || GameState->bPlaylistDataIsLoaded
+        const bool bNativeSpawners = AFortAthenaVehicleSpawner::HasNativeSpawnVehicle();
+        if (Events.bGatedVehiclesTaken || !GameState || (!AFortGameModeAthena::HasShouldSpawnVehicle() && !bNativeSpawners) || AFortGameModeAthena::HasShouldSpawnVehiclePostPlaylistLoad()
+            || !AFortGameModeAthena::HasMapInfoInitialized() || !AFortGameStateAthena::HasPlaylistDataLoadState() || (GameState->bPlaylistDataIsLoaded && !bNativeSpawners)
             || AFortPlayerControllerAthena::IsCreativeMatch(GameMode))
         {
+            return;
+        }
+        if (bNativeSpawners)
+        {
+            TakeSpawnedPlacedVehicles(GameMode, Events);
             return;
         }
         UClass* SpawnerClass = FindObject<UClass>(nullptr, L"/Game/Athena/DrivableVehicles/Athena_VehicleSpawner.Athena_VehicleSpawner_C");
@@ -526,12 +564,69 @@ void AFortGameModeAthena::ApplyContainerSpawnPercents()
 
 bool AFortGameModeAthena::ShouldSpawnVehicle(UClass* VehicleClass)
 {
+#if WITH_SERVER_CODE
+    // 9.40 dropped it; 9.30's (0x1129130): true until the playlist data is loaded, then VehicleClass's entry in the map
+    // info's VehicleClassDetails (none: false) rolls a percent between its Min and Max (each /100, clamped to 0-1).
+    // 9.30 matches the class exactly; Core also takes an entry for a parent class, because 9.40's DefaultMapInfo lists
+    // the Driftboard as the native FortAthenaJackalVehicle (Default.HoverBoard, 50%) while Athena_JackalSpawner_C
+    // spawns JackalVehicle_Athena_C, so an exact match would destroy every Driftboard.
+    if (!HasShouldSpawnVehicle() && AFortAthenaVehicleSpawner::HasNativeSpawnVehicle())
+    {
+        AFortGameStateAthena* GameState = AthenaGameStateOf(this);
+        if (!GameState)
+        {
+            return false;
+        }
+        if (!GameState->bPlaylistDataIsLoaded)
+        {
+            return true;
+        }
+        AFortAthenaMapInfo* MapInfo = AFortAthenaMapInfo::HasVehicleClassDetails() ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
+        if (!MapInfo || !VehicleClass)
+        {
+            return false;
+        }
+        const TStructArray<FVehicleClassDetails>& Details = MapInfo->VehicleClassDetails;
+        const FVehicleClassDetails* Found = nullptr;
+        for (int32_t Index = 0; Index < Details.Num(); ++Index)
+        {
+            UClass* DetailClass = Details[Index].VehicleClass.Get();
+            if (DetailClass == VehicleClass)
+            {
+                Found = &Details[Index];
+                break;
+            }
+            if (!Found && DetailClass && VehicleClass->IsChildOf(DetailClass))
+            {
+                Found = &Details[Index];
+            }
+        }
+        if (!Found)
+        {
+            return false;
+        }
+        const float MinPercent = FMath::Clamp(Found->VehicleMinSpawnPercent.GetValueAtLevel(0.0f) * 0.01f, 0.0f, 1.0f);
+        const float MaxPercent = FMath::Clamp(Found->VehicleMaxSpawnPercent.GetValueAtLevel(0.0f) * 0.01f, 0.0f, 1.0f);
+        const float SpawnPercent = FMath::FRand() * (MaxPercent - MinPercent) + MinPercent;
+        return SpawnPercent >= FMath::FRand();
+    }
+#endif
     Reflection::FParams Params(FindStaticFunction_ShouldSpawnVehicle(), true);
     if (!Params.Set(L"VehicleClass", VehicleClass) || !Params.Call(this))
     {
         return true;
     }
     return Params.Take<bool>(L"ReturnValue");
+}
+
+UClass* AFortGameModeAthena::GetVehicleClassOverride(UClass* DefaultVehicleClass)
+{
+    Reflection::FParams Params(FindStaticFunction_GetVehicleClassOverride(), true);
+    if (!Params.Set(L"DefaultVehicleClass", DefaultVehicleClass) || !Params.Call(this))
+    {
+        return nullptr;
+    }
+    return Params.Take<UClass*>(L"ReturnValue");
 }
 
 bool AFortGameModeAthena::ShouldSpawnVehiclePostPlaylistLoad(UClass* VehicleClass)

@@ -260,12 +260,19 @@ public:
     // Its 7.30 name (7.30 0xD2FB60, 8.51 0xFB3D90, intact): the same check, but true while the game state's
     // bPlaylistDataIsLoaded is false. The map's placed vehicle spawners (Athena_VehicleSpawner_C::SpawnVehicle) call it
     // before they spawn, and the ones waiting on OnMapInfoInitialized call it while that gate is still open (#648).
+    // 9.40 (CL-7315705) drops the UFunction with its body (server code); there Core's copy of 9.30's runs
+    // (AFortAthenaVehicleSpawner::HasNativeSpawnVehicle). Elsewhere true where the build has no such function.
     DefineUFunction(ShouldSpawnVehicle)
     static bool HasShouldSpawnVehicle() { return FindStaticFunction_ShouldSpawnVehicle() != nullptr; }
     bool ShouldSpawnVehicle(UClass* VehicleClass);
-    // What AFortGameStateAthena::InitializeMapInfo broadcasts at its end (8.51 0xFE3870 -> 0xF9E020, which then sets
-    // bMapInfoInitialized); the placed vehicle spawners bind SpawnVehicle to it at BeginPlay.
+    // The class a spawner of DefaultVehicleClass spawns in this match: the playlist's override (the vehicle swap
+    // mutator's), or null for none. Intact; the spawners' Blueprint calls it.
+    DefineUFunction(GetVehicleClassOverride)
+    UClass* GetVehicleClassOverride(UClass* DefaultVehicleClass);
+    // What AFortGameStateAthena::InitializeMapInfo broadcasts at its end (8.51 0xFE3870 -> 0xF9E020, 9.40 0x1190DE0 ->
+    // 0x1142050, which then sets bMapInfoInitialized); the placed vehicle spawners bind SpawnVehicle to it at BeginPlay.
     DefineUProperty(FMulticastScriptDelegate, OnMapInfoInitialized)
+    DefineUProperty(bool, bMapInfoInitialized)
     static bool HasMapInfoInitialized() { return Member_OnMapInfoInitialized.IsAvailable(); }
 
     // Has the map info roll the placed vending machines' rarities and what they sell (AFortAthenaMapInfo::

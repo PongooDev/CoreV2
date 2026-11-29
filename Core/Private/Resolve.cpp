@@ -22531,6 +22531,32 @@ std::vector<Finder::FExitCraftSpawnerTimerBind> Finder::DestroyBlockingActorsBin
     return SpawnerTimerBinds(Candidates, ExitCraftInfoOffset, ExecTargets(DestroyBlockingActors));
 }
 
+int32_t Finder::StrippedSuperOverrideIndex(void** VTable, void** ActorVTable, int32_t Slots)
+{
+    // An override whose server code was compiled out keeps only its Super call, which the linker folds into one
+    // `jmp Super` (9.40's AFortAthenaVehicleSpawner::BeginPlay, slot 0x60: 0x39C9C0 jmp AActor::BeginPlay 0x2CDE540).
+    // The one such slot among AActor's, or -1 where there are none or several.
+    int32_t Found = -1;
+    for (int32_t Index = 1; VTable && ActorVTable && Index < Slots; ++Index)
+    {
+        const uintptr_t Entry = VTableEntry(VTable, Index);
+        const uintptr_t ActorEntry = VTableEntry(ActorVTable, Index);
+        if (!Entry || !ActorEntry || Entry == ActorEntry || IsCoreFunction(Entry) || !IsInText(Entry))
+        {
+            continue;
+        }
+        if (*reinterpret_cast<const uint8_t*>(Entry) == 0xE9 && RelativeTarget(Entry, 1, 5) == ActorEntry)
+        {
+            if (Found >= 0)
+            {
+                return -1;
+            }
+            Found = Index;
+        }
+    }
+    return Found;
+}
+
 bool Finder::ResolveManagedCharacterMovementLive(void** GameStateVTable, FManagedCharacterMovementSites& OutSites)
 {
     // AFortGameStateAthena's AddManagedCharacterMovementComponent and RemoveManagedCharacterMovementComponent (6.20 slots

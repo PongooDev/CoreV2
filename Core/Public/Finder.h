@@ -738,6 +738,9 @@ namespace Finder
     // InternalSetTimer): in StartExitCraftSpawnTimer's body and in the spawner's BeginPlay (its slots that differ from
     // ActorVTable's and read ExitCraftInfoOffset). Empty where none is found.
     std::vector<uint8_t*> ExitCraftSpawnTimerBinds(UFunction* StartExitCraftSpawnTimer, void** SpawnerVTable, void** ActorVTable, ptrdiff_t ExitCraftInfoOffset);
+    // The slot below Slots where VTable holds a stripped override of ActorVTable's: a lone `jmp` to AActor's own entry
+    // (9.40's AFortAthenaVehicleSpawner::BeginPlay). -1 where no slot, or more than one, is.
+    int32_t StrippedSuperOverrideIndex(void** VTable, void** ActorVTable, int32_t Slots);
     // A bind of a spawner timer's method: the `lea rax, [method]` site and the timer handle's offset in the spawner
     // (the `lea rdx, [reg+handle]` InternalSetTimer is called with).
     struct FExitCraftSpawnerTimerBind

@@ -3,6 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "GameplayEffect.h"
 #include "Math/Box.h"
+#include "UObject/AssetPtr.h"
 
 class ABuildingItemCollectorActor;
 class AFortAthenaSupplyDrop;
@@ -24,6 +25,17 @@ struct FFortSafeZoneDefinition
     DefineUStructProperty(FScalableFloat, ShrinkTime)
     static bool IsAvailable() { return StaticStruct() && Member_Radius.IsAvailable() && Member_WaitTime.IsAvailable() && Member_ShrinkTime.IsAvailable(); }
     static bool HasCount() { return IsAvailable() && Member_Count.IsAvailable(); }
+};
+
+// One vehicle the map's spawners may spawn (AFortAthenaMapInfo::VehicleClassDetails, from 5.0) and how many of them a
+// match keeps (AthenaGameData's Default.<Vehicle>.Min/MaxSpawnPercent rows, which a playlist's own game data replaces).
+struct FVehicleClassDetails
+{
+    DefineUnrealStruct(FVehicleClassDetails, FortniteGame)
+    DefineUProperty(TAssetSubclassOf<UClass>, VehicleClass)
+    DefineUStructProperty(FScalableFloat, VehicleMinSpawnPercent)
+    DefineUStructProperty(FScalableFloat, VehicleMaxSpawnPercent)
+    static bool IsAvailable() { return StaticStruct() && Member_VehicleClass.IsAvailable() && Member_VehicleMinSpawnPercent.IsAvailable() && Member_VehicleMaxSpawnPercent.IsAvailable(); }
 };
 
 // Battle Royale's map settings (from 1.7.2; DefaultMapInfo_C, placed in Athena_Terrain). AFortGameModeAthena's own
@@ -72,6 +84,9 @@ public:
     // data replaces from 1.11).
     DefineUStructProperty(FScalableFloat, AircraftHeight)
     static bool HasAircraftHeight() { return Member_AircraftHeight.IsAvailable(); }
+    // The vehicles the map's spawners may spawn, with their spawn percents.
+    DefineUStructArrayProperty(FVehicleClassDetails, VehicleClassDetails)
+    static bool HasVehicleClassDetails() { return Member_VehicleClassDetails.IsAvailable() && FVehicleClassDetails::IsAvailable(); }
 
     static bool HasTreasureChestSpawnPercent() { return Member_TreasureChestClass.IsAvailable() && Member_TreasureChestMinSpawnPercent.IsAvailable() && Member_TreasureChestMaxSpawnPercent.IsAvailable(); }
     static bool HasAmmoBoxSpawnPercent() { return Member_AmmoBoxClass.IsAvailable() && Member_AmmoBoxMinSpawnPercent.IsAvailable() && Member_AmmoBoxMaxSpawnPercent.IsAvailable(); }

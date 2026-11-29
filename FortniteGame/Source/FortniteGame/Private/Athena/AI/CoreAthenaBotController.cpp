@@ -9722,9 +9722,24 @@ void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* Killer
     {
         // The native pawn death path dispatches this only for a player controller. Core's bot already
         // handles its inventory below; Ashton decides whether this death costs a villain respawn.
-        if (AFortAthenaMutator_Ashton* Ashton = AFortAthenaMutator_Ashton::GetCurrent(World))
+        // The game calls it (8.51 0x1030940) before AFortPawn's death handler (0x16A04C0) ends in
+        // DetachFromControllerPendingDestroy (0x2DD3520): AController::PawnPendingDestroy (0x2B4ADC0) unpossesses
+        // an AI controller's pawn, and APawn::UnPossessed (0x2DE7510) clears its PlayerState. Ashton's override
+        // takes the dying pawn's team from that PlayerState (CoreV2 #744), so the pawn has it back for the call.
+        AFortAthenaMutator_Ashton* Ashton = AFortAthenaMutator_Ashton::GetCurrent(World);
+        AAIController* AIController = Controller.Get();
+        if (Ashton && Pawn && AIController)
         {
+            const bool bRestoreState = !static_cast<APlayerState*>(Pawn->PlayerState);
+            if (bRestoreState)
+            {
+                Pawn->PlayerState = static_cast<APlayerState*>(AIController->PlayerState);
+            }
             Ashton->AFortGameModeAthena_OnPawnDeathBeforeRespawning(Pawn);
+            if (bRestoreState)
+            {
+                Pawn->PlayerState = nullptr;
+            }
         }
         DropItemsOnDeathBeforeRespawning();
         RespawnTime = World->GetTimeSeconds() + RespawnDelay;

@@ -11827,14 +11827,17 @@ bool Finder::ResolveOutpostOwnerLive()
     const uintptr_t ExecEnd = IsInText(Exec) ? (Finder::FunctionStart(Exec) == Exec ? Finder::FunctionEnd(Exec) : Exec + 0x40) : 0;
     const uintptr_t Call = ExecEnd ? FindRawCall(Exec, ExecEnd) : 0;
     const uintptr_t Implementation = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
+    // Older builds "mov eax, [rcx+X]; and eax, imm8"; 9.30, 9.40 and 9.41 "movzx eax, byte ptr [rcx+X]; and al, imm8",
+    // +0x380 mask 1, the replicated AFortPlayerState::bIsWorldDataOwner.
     const uintptr_t Load = IsInText(Implementation) ? FindInstruction(Implementation, Implementation + 0x10, { 0x8B, 0x81, -1, -1, -1, -1, 0x83, 0xE0, -1 }) : 0;
-    if (!Load)
+    const uintptr_t ByteLoad = IsInText(Implementation) && !Load ? FindInstruction(Implementation, Implementation + 0x10, { 0x0F, 0xB6, 0x81, -1, -1, -1, -1, 0x24, -1 }) : 0;
+    if (!Load && !ByteLoad)
     {
         Log::Error(L"Finder: AFortPlayerStateOutpost::IsOutpostOwner not decoded");
         return false;
     }
-    Natives::AFortPlayerStateOutpost_bIsOutpostOwner = *reinterpret_cast<const int32_t*>(Load + 2);
-    Natives::AFortPlayerStateOutpost_bIsOutpostOwnerMask = Byte(Load + 8);
+    Natives::AFortPlayerStateOutpost_bIsOutpostOwner = Load ? *reinterpret_cast<const int32_t*>(Load + 2) : *reinterpret_cast<const int32_t*>(ByteLoad + 3);
+    Natives::AFortPlayerStateOutpost_bIsOutpostOwnerMask = Load ? Byte(Load + 8) : Byte(ByteLoad + 8);
     Log::Info(L"Finder: AFortPlayerStateOutpost owner bit +0x{:X} mask 0x{:X}", Natives::AFortPlayerStateOutpost_bIsOutpostOwner, Natives::AFortPlayerStateOutpost_bIsOutpostOwnerMask);
     return true;
 }

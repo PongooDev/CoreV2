@@ -282,6 +282,11 @@ namespace Finder
     // (the one that reaches the seat weapon component's OnPawnEnterSeat, SeatWeaponEnterSlot) sharing a helper with it.
     // -1 when not found.
     int32_t VehicleOnExitVehicleSlot(void** InterfaceVTable, int32_t SeatWeaponEnterSlot);
+    // AFortAthenaVehicle::ForceSeatSinglePawn(AFortPlayerPawn*, int32)'s slot, two after ForceSeatPawns. -1 when not found.
+    int32_t VehicleForceSeatSinglePawnSlot();
+    // 9.00+: AFortAthenaMutator_DeployToVehicle::FortGameStateAthena_OnOpenParachute's slot, the short override reading
+    // Role and the pawn's skydiving flags byte; bOutStripped when it never reads VehicleClass. -1 when not found.
+    int32_t DeployToVehicleOnOpenParachuteSlot(ptrdiff_t RoleOffset, ptrdiff_t SkydiveFlagsOffset, ptrdiff_t VehicleClassOffset, bool& bOutStripped);
     // Whether the function, or one it calls or jumps to directly, calls virtual slot Slot ([reg+Slot*8]).
     bool ReachesVirtualSlot(uintptr_t Function, int32_t Slot);
     // 9.10+: AFortPlayerController::ForceEquipValidWeapon's slot, the one after SetFirstPersonCamera's (21.40 slots 724

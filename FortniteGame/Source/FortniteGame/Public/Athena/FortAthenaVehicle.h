@@ -7,6 +7,7 @@
 #include "UObject/ScriptDelegates.h"
 
 class AFortPawn;
+class AFortPlayerPawn;
 class IFortVehicleInterface;
 class UFortVehicleSeatWeaponComponent;
 
@@ -63,6 +64,11 @@ public:
     // (9.10+): the seat's weapon component takes back the weapon its seat gave.
     void OnExitVehicle(AFortPawn* Pawn, int32_t SeatIdx);
     UFortVehicleSeatWeaponComponent* GetSeatWeaponComponent(int32_t SeatIndex) const;
+    // The build's own (unreflected; 21.40's name and signature): seats the pawn in SeatIdx (-1: the seat the vehicle's seat
+    // component picks for it) when CanForcePawnToSeat allows. The Air Royale mutator's SeatPlayer seats through it.
+    // False where it refused or the slot wasn't found (HasForceSeatSinglePawn).
+    bool ForceSeatSinglePawn(AFortPlayerPawn* Pawn, int32_t SeatIdx);
+    static bool HasForceSeatSinglePawn();
 
     static void HookVTables();
     // After UFortVehicleSeatWeaponComponent::HookVTables, which finds the seat weapon's slots.

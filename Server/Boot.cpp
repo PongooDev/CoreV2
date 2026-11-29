@@ -30,6 +30,7 @@
 #include "Athena/AthenaFillFloor.h"
 #include "Athena/FortAthenaExitCraftSpawner.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
+#include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
 #include "Athena/Mutators/FortAthenaMutator_LoadoutSwap.h"
@@ -502,6 +503,8 @@ static void InstallHooks()
             AFortAthenaMutator_Ashton::HookNatives();
             // 9.01's Wick's Bounty: the bots' pawns told of as a client's loaded pawn is (the token payout on death).
             AFortAthenaMutator_Wax::HookNatives();
+            // 9.00+ deploy-to-vehicle mutators (9.30's Storm Chasers Driftboard): the bus jump's vehicle and its seating (#728).
+            AFortAthenaMutator_DeployToVehicle::HookVTables();
             // 8.00+ LTM items: the give-items mutators' natives (Food Fight's glider and grappler, Gun Game, Air Royale; #643).
             AFortAthenaMutator_GiveItemsAtGamePhaseStep::HookNatives();
             // 9.30's Swap: each rotation's loadout, stripped from SetLoadout (#731).

@@ -1121,6 +1121,8 @@ namespace Natives
     inline int32_t AFortGameModeZone_GetStartingItemsIndex = -1;
     // 9.01: Wick's Bounty's FortGameStateAthena_OnClientPawnLoaded (slot 0x116, 0x110ABF0). Finder::ResolveWaxOnClientPawnLoadedLive.
     inline int32_t AFortAthenaMutator_Wax_OnClientPawnLoadedIndex = -1;
+    // AFortAthenaVehicle::ForceSeatSinglePawn (9.30 CL-7095426 slot 0x10B, 0x10CF850). Finder::VehicleForceSeatSinglePawnSlot.
+    inline int32_t AFortAthenaVehicle_ForceSeatSinglePawnIndex = -1;
     inline int32_t UObject_NeedsLoadForServerIndex = -1;
     inline int32_t UNetDriver_IsLevelInitializedForActorIndex = -1;
     inline int32_t UNetConnection_TickIndex = -1;

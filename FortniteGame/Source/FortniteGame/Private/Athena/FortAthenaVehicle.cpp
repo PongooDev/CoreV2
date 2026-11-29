@@ -9,6 +9,7 @@
 #include "Math/Rotator.h"
 #include "Math/Transform.h"
 #include "Natives.h"
+#include "ObjectLayout.h"
 #include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -286,6 +287,18 @@ UFortVehicleSeatWeaponComponent* AFortAthenaVehicle::GetSeatWeaponComponent(int3
     }
     UObject** const Result = Params.Get<UObject*>(L"ReturnValue");
     return Result ? Cast<UFortVehicleSeatWeaponComponent>(*Result) : nullptr;
+}
+
+bool AFortAthenaVehicle::HasForceSeatSinglePawn()
+{
+    static const int32_t Index = StaticClass() ? Finder::VehicleForceSeatSinglePawnSlot() : -1;
+    Natives::AFortAthenaVehicle_ForceSeatSinglePawnIndex = Index;
+    return Index >= 0;
+}
+
+bool AFortAthenaVehicle::ForceSeatSinglePawn(AFortPlayerPawn* Pawn, int32_t SeatIdx)
+{
+    return Pawn && HasForceSeatSinglePawn() && CallVirtual<bool>(this, Natives::AFortAthenaVehicle_ForceSeatSinglePawnIndex, Pawn, SeatIdx);
 }
 
 void AFortAthenaVehicle::OnExitVehicleHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx)

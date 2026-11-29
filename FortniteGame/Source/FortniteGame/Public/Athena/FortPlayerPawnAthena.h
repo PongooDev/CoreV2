@@ -26,6 +26,10 @@ public:
     DefineUProperty(bool, bIsParachuteOpen)
     // A single bit from 7.40 (CL-5046157), a bool before.
     DefineBitfieldUProperty(bIsSkydivingFromBus)
+    static ptrdiff_t IsSkydivingFromBusOffset() { return Member_bIsSkydivingFromBus.IsAvailable() ? Member_bIsSkydivingFromBus.GetOffsetChecked() : 0; }
+    // AFortPlayerPawn's (a single bit from 7.40, beside bIsSkydivingFromBus).
+    DefineBitfieldUProperty(bLocalIsSkydiving)
+    static bool HasLocalIsSkydiving() { return Member_bLocalIsSkydiving.IsAvailable() && Member_bIsSkydivingFromBus.IsAvailable(); }
     static ptrdiff_t IsSkydivingOffset() { return Member_bIsSkydiving.GetOffsetChecked(); }
     static bool HasIsSkydiving() { return Member_bIsSkydiving.IsAvailable(); }
     // 1.8: the controller's loadout, copied by its Possess (0x444480). Every client sets up the glider of every pawn's

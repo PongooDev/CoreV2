@@ -66,6 +66,7 @@ public:
     DefineBitfieldUProperty(bAllowReceiveTickEventOnDedicatedServer)
     DefineUProperty(FName, NetDriverName)
     DefineUProperty(TEnumAsByte<ENetRole>, Role)
+    static ptrdiff_t RoleOffset() { return Member_Role.GetOffsetChecked(); }
     DefineUProperty(TEnumAsByte<ENetRole>, RemoteRole)
     DefineUProperty(AActor*, Owner)
     // The pawn responsible for what the actor does (a game mode's is the one its spawns are instigated by).

@@ -16279,6 +16279,56 @@ int32_t Finder::VehicleOnExitVehicleSlot(void** InterfaceVTable, int32_t SeatWea
     return -1;
 }
 
+int32_t Finder::VehicleForceSeatSinglePawnSlot()
+{
+    // AFortAthenaVehicle::ForceSeatPawns, CanForcePawnToSeat and ForceSeatSinglePawn are adjacent (21.40 slots 299-301;
+    // 9.30 CL-7095426 0x109-0x10B: 0x10CF760, 0x10C92F0, 0x10CF850). ForceSeatPawns calls the other two for each pawn and
+    // ForceSeatSinglePawn asks CanForcePawnToSeat first. The Air Royale mutator's SeatPlayer (0x1220AF0) calls 0x10B.
+    void** const VTable = CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle");
+    const auto Calls = [](uintptr_t Function, int32_t Slot)
+    {
+        const std::vector<int32_t> Displacements = Function ? Finder::DecodedVirtualCallDisplacements(Function) : std::vector<int32_t>{};
+        return std::find(Displacements.begin(), Displacements.end(), Slot * 8) != Displacements.end();
+    };
+    for (int32_t Index = 2; VTable && Index < 0x200; ++Index)
+    {
+        const uintptr_t Single = VTableEntry(VTable, Index);
+        const uintptr_t Pawns = VTableEntry(VTable, Index - 2);
+        if (!Single || !Pawns)
+        {
+            continue;
+        }
+        const uintptr_t SingleEnd = Finder::FunctionEnd(Single);
+        if (SingleEnd > Single && SingleEnd - Single < 0x400 && Calls(Single, Index - 1) && Calls(Pawns, Index - 1) && Calls(Pawns, Index))
+        {
+            Log::Info(L"Finder: AFortAthenaVehicle::ForceSeatSinglePawn is slot 0x{:X} (0x{:X})", Index, Single - Finder::ImageBase());
+            return Index;
+        }
+    }
+    Log::Info(L"Finder: AFortAthenaVehicle::ForceSeatSinglePawn not found");
+    return -1;
+}
+
+int32_t Finder::DeployToVehicleOnOpenParachuteSlot(ptrdiff_t RoleOffset, ptrdiff_t SkydiveFlagsOffset, ptrdiff_t VehicleClassOffset, bool& bOutStripped)
+{
+    // AFortAthenaMutator_DeployToVehicle's FortGameStateAthena_OnOpenParachute(bool, AFortPlayerPawn*) (21.40's name;
+    // 9.30 CL-7095426 slot 0x140, 0x120F3F0; 9.20 CL-6822798 and 9.21 CL-6922310 slot 0x12E): the one short override that
+    // reads Role and the pawn's skydiving byte (bLocalIsSkydiving | bIsSkydivingFromBus). The game state's dispatcher
+    // (9.30 0x115B6B0) asks it from the pawn's parachute opening (0x18E1D40). A stripped one never reads VehicleClass.
+    void** const VTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_DeployToVehicle");
+    const int32_t Index = RoleOffset > 0 && SkydiveFlagsOffset > 0 ? UniqueSlotReferencing(VTable, 0x100, { RoleOffset, SkydiveFlagsOffset }, false) : -1;
+    const uintptr_t Function = Index >= 0 ? VTableEntry(VTable, Index) : 0;
+    if (!Function)
+    {
+        Log::Info(L"Finder: AFortAthenaMutator_DeployToVehicle::FortGameStateAthena_OnOpenParachute not found");
+        return -1;
+    }
+    bOutStripped = !ContainsDisp32(Function, Finder::FunctionEnd(Function), static_cast<int32_t>(VehicleClassOffset));
+    Log::Info(L"Finder: AFortAthenaMutator_DeployToVehicle::FortGameStateAthena_OnOpenParachute is slot 0x{:X} (0x{:X}, {})", Index, Function - Finder::ImageBase(),
+        bOutStripped ? L"stripped" : L"reads VehicleClass");
+    return Index;
+}
+
 int32_t Finder::ForceEquipValidWeaponSlot()
 {
     UClass* const ControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPlayerController");

@@ -33,7 +33,7 @@ until fixed or explained in the message. Rules: AGENTS.md sections 1, 2 and 8.
 
 **Testing**
 14. Did the full `Core.sln` build with the VS 2022 MSBuild, and do the three DLLs exist?
-15. Were the affected build and the regression builds booted (one at a time, test port), and the log lines checked?
+15. Were the affected build and the regression builds booted (test port), and the log lines checked?
 16. Does the message say exactly what was verified live and what only statically?
 
 **Message**

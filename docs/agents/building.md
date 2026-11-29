@@ -13,8 +13,7 @@ Always the Visual Studio 2022 MSBuild, by full path, Release x64 (toolset v143):
 - A fresh worktree needs the MinHook submodule: `git submodule update --init`.
 - The core MCP's `build_corev2` runs this for you. It needs `worktree` (the worktree's path). A build outlasts one
   call: the call waits up to about 100 s, then returns a `job_id`; call `build_corev2` again with just `job_id` until
-  it reports the result. Builds run one at a time: `build_corev2` and `deploy_main_build` share one slot, so a call
-  may wait for another agent's build first.
+  it reports the result. Builds run side by side: never wait on another agent's build (owner, 2026-11-29).
 
 ## Pitfalls seen here
 

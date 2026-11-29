@@ -5,7 +5,7 @@ description: Use when the owner says "start supporting <Fortnite version>" (or "
 
 # New-build bring-up
 
-Depth: `docs/agents/new-build-bringup.md`. Rules: AGENTS.md sections 1 and 2 (one server at a time, test ports,
+Depth: `docs/agents/new-build-bringup.md`. Rules: AGENTS.md sections 1 and 2 (own test port per server, test ports,
 no clients, no full matches, never copy builds).
 
 1. Read `D:\CoreWork\HANDOFF.md`. Run `project_status` (core MCP, if available) for the new build's folder, SDK,

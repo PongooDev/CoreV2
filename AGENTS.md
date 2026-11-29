@@ -193,8 +193,8 @@ Prefer the core MCP's tools (if available). The hand-typed commands are the fall
 **Long-running tools return a `job_id`.** `build_corev2`, `deploy_main_build`, `boot_test_server` (and Core-Backend's
 `backend_tests` and `restart_backend`, Core-Launcher's `launcher_tests`) run in a worker process. A call waits up to
 about 100 s; if the job isn't done, it returns a `job_id`: call the same tool again with just `job_id` (the other
-arguments can be left out) until it reports the result. Jobs survive a restart of the MCP server. `build_corev2` and
-`deploy_main_build` share one build slot, so builds run one at a time.
+arguments can be left out) until it reports the result. Jobs survive a restart of the MCP server. Builds and test boots run
+side by side: agents never wait on another agent's build or server (owner, 2026-11-29).
 
 **Build (always the Visual Studio 2022 MSBuild, by full path, Release x64):**
 
@@ -234,7 +234,7 @@ build's IDB and SDK, and a headless boot of the affected builds (`docs/agents/he
 6. Write it so every older build keeps working: gate on the class, member, UFunction or finder existing; old finder
    patterns first, new ones added after (`docs/agents/finders.md`).
 7. Build `-t:Server` while iterating, then the full `Core.sln`.
-8. Boot-test (one server at a time, test backend port, installed build): the build the issue is about, plus the
+8. Boot-test (your own test backend port, installed build; other agents' servers may run at the same time): the build the issue is about, plus the
    regression boots in the definition of done. Read the log lines in section 6.
 9. Run the self-review: the `pre-commit-review` skill, or section 7 and section 8 of this file by hand.
 10. Commit only your own paths (never `git add -A`), with the message rules in section 7.
@@ -259,7 +259,7 @@ A change is done only when all of these hold:
       `Log::Fatal`. Build-specific UFunctions use `FindStaticFunction_X()` (returns null), never
       `StaticFunction_X()` (fatal when missing). Members use `IsAvailable()`.
 - [ ] Full `Core.sln` builds clean with the VS 2022 MSBuild, and the three DLLs exist.
-- [ ] Headless boots, one at a time: the affected build, plus for shared code one Season 1 build (1.7.2 or 1.8,
+- [ ] Headless boots: the affected build, plus for shared code one Season 1 build (1.7.2 or 1.8,
       where installed), 1.10, and the previous build. Builds that aren't installed are listed as "not booted".
 - [ ] Each boot log shows: `Server ready`, every `Finder: ... resolved, 0 missing` and `Reflection: ... 0 missing`,
       no `[Fatal]`, and no new `slot none`, `not found` or `isn't hooked` line. Battle Royale boots also show
@@ -357,7 +357,7 @@ Each of these happened in this repo and had to be reverted or redone.
 
 The servers are configured in `%USERPROFILE%\.agents\mcp.json`: `core`, `ida-13337` to `ida-13341`, and `fmodel`.
 
-- **core MCP** (if available): the tools in section 4. They enforce the PC rules (ports, one server, no clients),
+- **core MCP** (if available): the tools in section 4. They enforce the PC rules (test ports, no clients),
   so prefer them over hand-typed commands. Long-running ones return a `job_id` to poll (section 4).
   `symbolize_crash` refuses a PDB whose GUID and age don't both match the DLL; `pdb2140_find` reads the 64-bit
   layouts (`types_21.40_layout64.h`).

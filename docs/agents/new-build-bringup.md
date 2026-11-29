@@ -63,7 +63,7 @@ placed", embedded loot tables). Don't copy a pak into the build folder; the laun
 
 ## 6. Limits
 
-- Server boots strictly one at a time; test backend ports only; never 5595; no client launches; no full matches.
+- Server boots may run side by side, each on its own test backend port; test backend ports only; never 5595; no client launches; no full matches.
 - Read-only sweeps can run in parallel, but the IDA instances are shared: keep it to a few at once.
 - Every writer works in its own worktree and stages only its own paths.
 

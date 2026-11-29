@@ -10402,6 +10402,86 @@ bool Finder::ResolveAshtonMutatorLive(ptrdiff_t VillainLeaderPCOffset, ptrdiff_t
     return true;
 }
 
+bool Finder::ResolveLoadoutSwapMutatorLive(ptrdiff_t CurrentLoadoutIndexOffset, FLoadoutSwapSites& OutSites)
+{
+    // 9.30 (CL-7095426), Swap. OnGamePhaseChanged's exec (0x1BEC700) calls its native (0x1217430), which unbinds itself
+    // from the game state's GamePhaseChanged and tail-jumps to SetLoadout (0x1221240; BeginPlay calls it too, 0x120308F).
+    // SetLoadout compares and stores CurrentLoadoutIndex ([rdi+348h]) and takes SetupNextSwap's address (0x1222780) for a
+    // next-tick timer; SetupNextSwap takes SetLoadout's (lea at 0x1222A1E) for LoadoutSwapHandle. That pair of leas is
+    // what tells SetLoadout from the native's other callee.
+    OutSites = FLoadoutSwapSites();
+    UFunction* PhaseChanged = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_LoadoutSwap:OnGamePhaseChanged");
+    const uintptr_t Exec = PhaseChanged ? reinterpret_cast<uintptr_t>(PhaseChanged->GetNativeFunc()) : 0;
+    if (!IsInText(Exec) || CurrentLoadoutIndexOffset <= 0)
+    {
+        return false;
+    }
+    uintptr_t SetLoadout = 0;
+    uintptr_t SetupNextSwap = 0;
+    int32_t Matches = 0;
+    for (const auto& [ExecSite, Native] : Finder::DecodedDirectBranches(Exec))
+    {
+        for (const auto& [NativeSite, Candidate] : IsInText(Native) ? Finder::DecodedDirectBranches(Native) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
+        {
+            if (!IsInText(Candidate) || Candidate == SetLoadout || !Finder::ReadsMemberAt(Candidate, static_cast<int32_t>(CurrentLoadoutIndexOffset)))
+            {
+                continue;
+            }
+            for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Candidate))
+            {
+                if (!IsInText(Taken) || Finder::FunctionStart(Taken) != Taken)
+                {
+                    continue;
+                }
+                bool bTakesBack = false;
+                for (const auto& [BackLea, BackTaken] : Finder::DecodedAddressesTaken(Taken))
+                {
+                    bTakesBack = bTakesBack || BackTaken == Candidate;
+                }
+                if (bTakesBack && Candidate != SetLoadout)
+                {
+                    SetLoadout = Candidate;
+                    SetupNextSwap = Taken;
+                    ++Matches;
+                }
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Error(L"Finder: AFortAthenaMutator_LoadoutSwap::SetLoadout not found ({} candidates)", Matches);
+        return false;
+    }
+    for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(SetupNextSwap))
+    {
+        if (Taken == SetLoadout && !OutSites.SetLoadoutLea)
+        {
+            OutSites.SetLoadoutLea = reinterpret_cast<uint8_t*>(Lea);
+        }
+    }
+    for (const uintptr_t Site : Finder::CallsTo(SetLoadout, true))
+    {
+        if (OutSites.NumSetLoadoutCalls >= static_cast<int32_t>(std::size(OutSites.SetLoadoutCalls)))
+        {
+            Log::Error(L"Finder: AFortAthenaMutator_LoadoutSwap::SetLoadout has more callers than expected");
+            OutSites = FLoadoutSwapSites();
+            return false;
+        }
+        OutSites.SetLoadoutCalls[OutSites.NumSetLoadoutCalls++] = reinterpret_cast<uint8_t*>(Site);
+    }
+    if (!OutSites.SetLoadoutLea || OutSites.NumSetLoadoutCalls == 0)
+    {
+        Log::Error(L"Finder: AFortAthenaMutator_LoadoutSwap::SetLoadout (0x{:X}) has {} calls and {} timer binding", SetLoadout - Finder::ImageBase(), OutSites.NumSetLoadoutCalls,
+            OutSites.SetLoadoutLea ? 1 : 0);
+        OutSites = FLoadoutSwapSites();
+        return false;
+    }
+    OutSites.SetLoadout = SetLoadout;
+    Log::Info(L"Finder: AFortAthenaMutator_LoadoutSwap::SetLoadout 0x{:X} ({} calls), SetupNextSwap 0x{:X} (binds it at 0x{:X})", SetLoadout - Finder::ImageBase(), OutSites.NumSetLoadoutCalls,
+        SetupNextSwap - Finder::ImageBase(), reinterpret_cast<uintptr_t>(OutSites.SetLoadoutLea) - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolvePickupGivenLive()
 {
     // IFortInventoryOwnerInterface's OnPickupPreGiven and OnPickupPostGiven, two neighbouring slots. 8.50's player

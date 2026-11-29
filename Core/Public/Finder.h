@@ -86,6 +86,17 @@ namespace Finder
         uint8_t* PickupSpawnedAndReadyLea = nullptr;
     };
 
+    // 9.30's Swap mutator (AFortAthenaMutator_LoadoutSwap): SetLoadout, whose calls to RemoveItems and AddNextItems are
+    // stripped, and the build's ways into it: its call and jump sites (BeginPlay, OnGamePhaseChanged) and SetupNextSwap's
+    // lea that binds it into LoadoutSwapHandle's timer.
+    struct FLoadoutSwapSites
+    {
+        uintptr_t SetLoadout = 0;
+        uint8_t* SetLoadoutCalls[4] = {};
+        int32_t NumSetLoadoutCalls = 0;
+        uint8_t* SetLoadoutLea = nullptr;
+    };
+
     struct FPlayerSpawnQuerySites
     {
         uintptr_t PickSpawnActor = 0;
@@ -643,6 +654,8 @@ namespace Finder
     bool ResolveGooseMutatorLive(FGooseMutatorSites& OutSites);
     // False (and OutSites empty) where the build has no Endgame mutator or its calls aren't the stripped ones.
     bool ResolveAshtonMutatorLive(ptrdiff_t VillainLeaderPCOffset, ptrdiff_t VillainLeaderItemDefOffset, ptrdiff_t VillainItemDefsOffset, ptrdiff_t RespawnsRemainingOffset, FAshtonMutatorSites& OutSites);
+    // False (and OutSites empty) where the build has no Swap mutator or its SetLoadout doesn't read CurrentLoadoutIndexOffset.
+    bool ResolveLoadoutSwapMutatorLive(ptrdiff_t CurrentLoadoutIndexOffset, FLoadoutSwapSites& OutSites);
     // IFortInventoryOwnerInterface::OnPickupPreGiven and OnPickupPostGiven (Natives::IFortInventoryOwnerInterface_OnPickupPreGivenIndex,
     // _OnPickupPostGivenIndex), from the player controller's interface vtable; needs ResolveInventoryOwnerLive first.
     // AFortAthenaMutator_Ashton's override of FortGameStateAthena_CanInteractWithGameObject: the vtable slot

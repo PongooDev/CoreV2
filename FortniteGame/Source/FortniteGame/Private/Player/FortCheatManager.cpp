@@ -2132,19 +2132,241 @@ void UFortCheatManager::SpawnActor(const FString& Arguments)
 #if WITH_SERVER_CODE
 namespace
 {
+    // A member the build reflects by this name with this property type, else null: fiendsenses reads nothing unreflected.
+    UProperty* FindReflected(const UStruct* Owner, const wchar_t* Name, EClassCastFlags CastFlag)
+    {
+        UProperty* Property = Owner ? Owner->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        return Property && Property->GetClass()->HasAnyCastFlag(CastFlag) ? Property : nullptr;
+    }
+
+    FString DescribeFloat(const UStruct* Owner, const void* Container, const wchar_t* Name)
+    {
+        UProperty* Property = FindReflected(Owner, Name, CASTCLASS_UFloatProperty);
+        return Property ? FString::Printf(TEXT("%.1f"), *Property->ContainerPtrToValuePtr<float>(Container)) : FString(TEXT("?"));
+    }
+
+    FString DescribeVector(const UStruct* Owner, const void* Container, const wchar_t* Name)
+    {
+        UProperty* Property = FindReflected(Owner, Name, CASTCLASS_UStructProperty);
+        if (!Property || Property->ElementSize != static_cast<int32_t>(sizeof(FVector)))
+        {
+            return TEXT("?");
+        }
+        const FVector& Value = *Property->ContainerPtrToValuePtr<FVector>(Container);
+        return FString::Printf(TEXT("(%.0f, %.0f, %.0f)"), Value.X, Value.Y, Value.Z);
+    }
+
+    FString DescribeBool(const UStruct* Owner, const void* Container, const wchar_t* Name)
+    {
+        UBoolProperty* Property = static_cast<UBoolProperty*>(FindReflected(Owner, Name, CASTCLASS_UBoolProperty));
+        return !Property ? FString(TEXT("?")) : Property->GetPropertyValue_InContainer(Container) ? FString(TEXT("yes")) : FString(TEXT("no"));
+    }
+
+    // A config's FAISenseAffiliationFilter: the bDetect* flags that are set.
+    FString DescribeAffiliation(const UStruct* Owner, const void* Container)
+    {
+        UProperty* Property = FindReflected(Owner, L"DetectionByAffiliation", CASTCLASS_UStructProperty);
+        if (!Property)
+        {
+            return TEXT("?");
+        }
+        const void* Filter = Property->ContainerPtrToValuePtr<void>(Container);
+        FString Flags;
+        for (TFieldIterator<UBoolProperty> It(static_cast<UStructProperty*>(Property)->Struct); It; ++It)
+        {
+            if (It->GetPropertyValue_InContainer(Filter))
+            {
+                Flags += (Flags.IsEmpty() ? FString() : FString(TEXT("+"))) + It->GetName();
+            }
+        }
+        return Flags.IsEmpty() ? FString(TEXT("none")) : Flags;
+    }
+
+    TArray<UObject*>* GetSensesConfig(UObject* Perception)
+    {
+        UArrayProperty* Array = static_cast<UArrayProperty*>(Perception ? FindReflected(Perception->GetClass(), L"SensesConfig", CASTCLASS_UArrayProperty) : nullptr);
+        return Array && Cast<UObjectProperty>(Array->Inner) ? Array->ContainerPtrToValuePtr<TArray<UObject*>>(Perception) : nullptr;
+    }
+
+    // The player's movement as the footstep manager (9.30 CL-7095426 0xED69F0) reads it: CharacterMovement's Velocity
+    // (a vehicle's instead while in one) scales the noise's range, no noise at zero speed; crouching scales it down.
+    FString DescribePlayerMotion(APawn* Player)
+    {
+        ACharacter* Character = Cast<ACharacter>(Player);
+        UCharacterMovementComponent* Movement = Character ? Character->CharacterMovement : nullptr;
+        if (!Movement)
+        {
+            return TEXT("no character movement");
+        }
+        Reflection::FParams Crouching(Movement->FindFunction(FName(L"IsCrouching", FNAME_Find)));
+        const FString Crouched = !Crouching.Call(Movement) ? FString(TEXT("?")) : Crouching.Take<bool>(L"ReturnValue") ? FString(TEXT("yes")) : FString(TEXT("no"));
+        const FVector Velocity = Movement->Velocity;
+        return FString::Printf(TEXT("speed %.0f cm/s (velocity %.0f, %.0f, %.0f), movement mode %d, crouching %s"),
+            Velocity.Size(), Velocity.X, Velocity.Y, Velocity.Z, static_cast<int32_t>(Movement->MovementMode), *Crouched);
+    }
+
+    // The world's hearing senses (UAISystem::PerceptionSystem's Senses). The footstep manager queues the players'
+    // footsteps in NoiseEvents (9.30 RegisterEventsBatch 0x36811A0) and UAISense_Hearing::Update (0x36839B0) delivers
+    // them to the listeners in range and affiliation, then empties the queue. A queue that keeps growing between samples
+    // means the sense isn't updating; an entry from the player is a footstep made since the last update.
+    FString DescribeHearingSenses(APawn* Player)
+    {
+        UWorld* World = Player->GetWorld();
+        UObject* AISystem = World ? reinterpret_cast<UObject*>(World->GetAISystem()) : nullptr;
+        UProperty* SystemProperty = AISystem ? FindReflected(AISystem->GetClass(), L"PerceptionSystem", CASTCLASS_UObjectProperty) : nullptr;
+        UObject* System = SystemProperty ? *SystemProperty->ContainerPtrToValuePtr<UObject*>(AISystem) : nullptr;
+        UArrayProperty* SensesProperty = System ? static_cast<UArrayProperty*>(FindReflected(System->GetClass(), L"Senses", CASTCLASS_UArrayProperty)) : nullptr;
+        UClass* HearingClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AISense_Hearing");
+        if (!SensesProperty || !Cast<UObjectProperty>(SensesProperty->Inner) || !HearingClass)
+        {
+            return TEXT(" no AI perception system");
+        }
+        FString Result;
+        for (UObject* Sense : *SensesProperty->ContainerPtrToValuePtr<TArray<UObject*>>(System))
+        {
+            if (!Sense || !Sense->IsA(HearingClass))
+            {
+                continue;
+            }
+            UArrayProperty* EventsProperty = static_cast<UArrayProperty*>(FindReflected(Sense->GetClass(), L"NoiseEvents", CASTCLASS_UArrayProperty));
+            UStructProperty* EventProperty = EventsProperty ? Cast<UStructProperty>(EventsProperty->Inner) : nullptr;
+            if (!EventProperty)
+            {
+                Result += FString::Printf(TEXT(" %s (noise queue unavailable)"), *Sense->GetName());
+                continue;
+            }
+            const UScriptStruct* Event = EventProperty->Struct;
+            UProperty* Instigator = FindReflected(Event, L"Instigator", CASTCLASS_UObjectProperty);
+            const FScriptArray& Events = *EventsProperty->ContainerPtrToValuePtr<FScriptArray>(Sense);
+            int32_t FromPlayer = 0;
+            FString Last;
+            for (int32_t Index = 0; Index < Events.Num(); ++Index)
+            {
+                const uint8_t* Entry = static_cast<const uint8_t*>(Events.GetData()) + static_cast<size_t>(Index) * EventProperty->ElementSize;
+                if (Instigator && *Instigator->ContainerPtrToValuePtr<UObject*>(Entry) == Player)
+                {
+                    ++FromPlayer;
+                    Last = FString::Printf(TEXT(", newest loudness %s, max range %s, at %s"), *DescribeFloat(Event, Entry, L"Loudness"),
+                        *DescribeFloat(Event, Entry, L"MaxRange"), *DescribeVector(Event, Entry, L"NoiseLocation"));
+                }
+            }
+            Result += FString::Printf(TEXT(" %s: %d noise events queued, %d from the player%s"), *Sense->GetName(), Events.Num(), FromPlayer, *Last);
+        }
+        return Result.IsEmpty() ? FString(TEXT(" no hearing sense registered")) : Result;
+    }
+
+    // The listener's config objects. The perception mode (9.30 UFortAIPerceptionComponent 0xF221F0: 1 dormant,
+    // 2 alert) writes SightRadius, PeripheralVisionAngleDegrees, AutoSuccessRangeFromLastSeenLocation, HearingRange and
+    // LoSHearingRange into them from the pawn's stats row, so they show the mode the Fiend is in.
+    FString DescribeSenseConfigs(UObject* Perception)
+    {
+        TArray<UObject*>* Configs = GetSensesConfig(Perception);
+        if (!Configs)
+        {
+            return TEXT(" unavailable");
+        }
+        FString Result;
+        for (UObject* Config : *Configs)
+        {
+            if (!Config)
+            {
+                continue;
+            }
+            const UClass* Class = Config->GetClass();
+            Result += FString::Printf(TEXT(" %s[max age %s, starts enabled %s"), *Class->GetName(), *DescribeFloat(Class, Config, L"MaxAge"),
+                *DescribeBool(Class, Config, L"bStartsEnabled"));
+            for (const wchar_t* Name : { L"SightRadius", L"LoseSightRadius", L"PeripheralVisionAngleDegrees", L"AutoSuccessRangeFromLastSeenLocation", L"HearingRange", L"LoSHearingRange" })
+            {
+                if (FindReflected(Class, Name, CASTCLASS_UFloatProperty))
+                {
+                    Result += FString::Printf(TEXT(", %s %s"), Name, *DescribeFloat(Class, Config, Name));
+                }
+            }
+            Result += FString::Printf(TEXT(", detects %s]"), *DescribeAffiliation(Class, Config));
+        }
+        return Result.IsEmpty() ? FString(TEXT(" none")) : Result;
+    }
+
+    // The player's record in this listener (UAIPerceptionComponent::GetActorsPerception): the last stimulus each sense
+    // gave from it, named by UAIPerceptionSystem::GetSenseClassForStimulus. No record: no sense ever delivered the player.
+    FString DescribePlayerStimuli(UObject* Perception, APawn* Player)
+    {
+        UFunction* Query = Perception ? Perception->FindFunction(FName(L"GetActorsPerception", FNAME_Find)) : nullptr;
+        UStructProperty* InfoProperty = static_cast<UStructProperty*>(FindReflected(Query, L"Info", CASTCLASS_UStructProperty));
+        UClass* SystemClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIPerceptionSystem");
+        UObject* System = SystemClass ? SystemClass->GetDefaultObject() : nullptr;
+        UFunction* SenseOf = System ? System->FindFunction(FName(L"GetSenseClassForStimulus", FNAME_Find)) : nullptr;
+        UClass* HearingClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AISense_Hearing");
+        if (!InfoProperty || !FindReflected(Query, L"Actor", CASTCLASS_UObjectProperty))
+        {
+            return TEXT(" unavailable");
+        }
+        Reflection::FParams Params(Query, true);
+        if (!Params.Set(L"Actor", static_cast<AActor*>(Player)) || !Params.Call(Perception))
+        {
+            return TEXT(" unavailable");
+        }
+        if (!Params.Take<bool>(L"ReturnValue"))
+        {
+            return TEXT(" no record of the player (no sense ever delivered a stimulus from it)");
+        }
+
+        const void* Info = Params.GetAddress(L"Info");
+        const UScriptStruct* InfoStruct = InfoProperty->Struct;
+        UArrayProperty* StimuliProperty = static_cast<UArrayProperty*>(FindReflected(InfoStruct, L"LastSensedStimuli", CASTCLASS_UArrayProperty));
+        UStructProperty* StimulusProperty = StimuliProperty ? Cast<UStructProperty>(StimuliProperty->Inner) : nullptr;
+        if (!Info || !StimulusProperty)
+        {
+            return TEXT(" stimuli unavailable");
+        }
+        const UScriptStruct* Stimulus = StimulusProperty->Struct;
+        UProperty* Strength = FindReflected(Stimulus, L"Strength", CASTCLASS_UFloatProperty);
+        const FScriptArray& Stimuli = *StimuliProperty->ContainerPtrToValuePtr<FScriptArray>(Info);
+        FString Result = FString::Printf(TEXT(" hostile %s;"), *DescribeBool(InfoStruct, Info, L"bIsHostile"));
+        bool bHearing = false;
+        for (int32_t Index = 0; Index < Stimuli.Num(); ++Index)
+        {
+            const uint8_t* Entry = static_cast<const uint8_t*>(Stimuli.GetData()) + static_cast<size_t>(Index) * StimulusProperty->ElementSize;
+            UClass* Sense = nullptr;
+            if (SenseOf)
+            {
+                Reflection::FParams SenseParams(SenseOf, true);
+                if (SenseParams.Set(L"WorldContextObject", static_cast<UObject*>(Player)) && SenseParams.CopyStruct(L"Stimulus", Entry) && SenseParams.Call(System))
+                {
+                    Sense = SenseParams.Take<UClass*>(L"ReturnValue");
+                }
+            }
+            // A sense ID that never gave a stimulus keeps FAIStimulus's defaults: no sense, strength -1.
+            if (!Sense && (!Strength || *Strength->ContainerPtrToValuePtr<float>(Entry) < 0.f))
+            {
+                continue;
+            }
+            bHearing |= Sense && HearingClass && Sense->IsChildOf(HearingClass);
+            Result += FString::Printf(TEXT(" %s[age %s of %s, sensed %s, strength %s, at %s, listener at %s]"),
+                Sense ? *Sense->GetName() : *FString::Printf(TEXT("sense #%d"), Index), *DescribeFloat(Stimulus, Entry, L"Age"),
+                *DescribeFloat(Stimulus, Entry, L"ExpirationAge"), *DescribeBool(Stimulus, Entry, L"bSuccessfullySensed"),
+                *DescribeFloat(Stimulus, Entry, L"Strength"), *DescribeVector(Stimulus, Entry, L"StimulusLocation"),
+                *DescribeVector(Stimulus, Entry, L"ReceiverLocation"));
+        }
+        if (!bHearing)
+        {
+            Result += TEXT(" no hearing stimulus from the player");
+        }
+        return Result;
+    }
+
     FString DescribePerceivedPlayer(UObject* Perception, APawn* Player)
     {
         UFunction* Query = Perception ? Perception->FindFunction(FName(L"GetCurrentlyPerceivedActors", FNAME_Find)) : nullptr;
-        UProperty* Configs = Perception ? Perception->GetClass()->FindPropertyByName(FName(L"SensesConfig", FNAME_Find)) : nullptr;
-        UArrayProperty* Array = Cast<UArrayProperty>(Configs);
-        if (!Array || !Cast<UObjectProperty>(Array->Inner) || !Query)
+        TArray<UObject*>* Configs = GetSensesConfig(Perception);
+        if (!Configs || !Query)
         {
             return TEXT("sense query unavailable");
         }
 
         // The hearing implementation in Mash is Athena-specific. Ask for the class each live config uses.
         FString Senses;
-        for (UObject* Config : *Array->ContainerPtrToValuePtr<TArray<UObject*>>(Perception))
+        for (UObject* Config : *Configs)
         {
             UProperty* Impl = Config ? Config->GetClass()->FindPropertyByName(FName(L"Implementation", FNAME_Find)) : nullptr;
             if (!Cast<UObjectProperty>(Impl))
@@ -2198,7 +2420,8 @@ void UFortCheatManager::FiendSenses(const FString& Arguments)
         return;
     }
 
-    const int32_t Count = std::min(Samples.Num(), 3);
+    Reply(FString::Printf(TEXT("FiendSenses player %s: %s; hearing:%s"), *Player->GetName(), *DescribePlayerMotion(Player), *DescribeHearingSenses(Player)));
+    const int32_t Count = FMath::Min(Samples.Num(), 3);
     std::partial_sort(Samples.begin(), Samples.begin() + Count, Samples.end(), [](const FSample& A, const FSample& B) { return A.Distance < B.Distance; });
     for (int32_t Index = 0; Index < Count; ++Index)
     {
@@ -2212,6 +2435,8 @@ void UFortCheatManager::FiendSenses(const FString& Arguments)
         int32_t Status = Move.Call(AI) ? Move.Take<uint8_t>(L"ReturnValue") : -1;
         Reply(FString::Printf(TEXT("FiendSenses %s (%s), player %s at %.0f cm, goal %s, move status %d, senses:%s"),
             *Sample.Pawn->GetName(), *AI->GetName(), *Player->GetName(), Sample.Distance, *GoalName, Status, *DescribePerceivedPlayer(Perception, Player)));
+        Reply(FString::Printf(TEXT("FiendSenses %s configs:%s"), *Sample.Pawn->GetName(), *DescribeSenseConfigs(Perception)));
+        Reply(FString::Printf(TEXT("FiendSenses %s player stimuli:%s"), *Sample.Pawn->GetName(), *DescribePlayerStimuli(Perception, Player)));
     }
 #endif
 }

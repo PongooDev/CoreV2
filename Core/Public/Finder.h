@@ -673,6 +673,10 @@ namespace Finder
     // AFortAthenaMutator_Ashton's override of FortGameStateAthena_CanInteractWithGameObject: the vtable slot
     // (Natives::AFortAthenaMutator_Ashton_CanInteractWithGameObjectIndex). False on builds without Endgame.
     bool ResolveAshtonCanInteractWithGameObjectLive(ptrdiff_t VillainTeamNumOffset);
+    // From AFortAthenaMutator_Ashton's override of FortGameStateAthena_OnClientPawnLoaded, the inlined
+    // UAbilitySystemComponent::AddLooseGameplayTag it puts the team tag on with: Natives::FGameplayTagCountContainer_
+    // UpdateTagCount, UAbilitySystemComponent_GameplayTagCountContainer and _OnTagUpdatedIndex. False on builds without Endgame.
+    bool ResolveAshtonTeamTagLive(ptrdiff_t VillainTeamTagOffset, ptrdiff_t HeroTeamTagOffset);
     // The game mode's mutators' FortGameModeAthena_CheckWinConditionOnPlayerRemoval: the vtable slot
     // (Natives::AFortAthenaMutator_CheckWinConditionOnPlayerRemovalIndex), off RemoveFromAlivePlayers' call to it. Needs
     // the pawn-death handler's finder first; false where it isn't found.

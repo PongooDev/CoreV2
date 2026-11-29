@@ -908,6 +908,8 @@ private:
     bool bLoadoutChosen = false;
     // Its first pawn of the match came with the playlist's items (GiveStartingItems' bInitialSpawn).
     bool bGivenFirstSpawnItems = false;
+    // Its player state's ability system has its Endgame team tag (AFortAthenaMutator_Ashton::AddTeamTag).
+    bool bEndgameTeamTagged = false;
     float ReloadUntil = 0.0f;
     float TargetAcquiredTime = 0.0f;
     float NextStuckCheck = 0.0f;

@@ -10231,6 +10231,133 @@ bool Finder::ResolveAshtonCanInteractWithGameObjectLive(ptrdiff_t VillainTeamNum
     return true;
 }
 
+bool Finder::ResolveAshtonTeamTagLive(ptrdiff_t VillainTeamTagOffset, ptrdiff_t HeroTeamTagOffset)
+{
+    // 8.50 (CL-6058028): the Endgame mutator's override of FortGameStateAthena_OnClientPawnLoaded (slot 0x116, 0x1060E40),
+    // which the game state broadcasts (0xFE8280) from AFortPlayerController::ServerClientPawnLoaded (0x1705E00). On the
+    // server it puts VillainTeamTag or HeroTeamTag on the player state's ability system with UAbilitySystemComponent::
+    // AddLooseGameplayTag, inlined as UpdateTagMap:
+    //   lea rcx, [rdi+1080h] (GameplayTagCountContainer); mov r8d, 1; lea rdx, [rbx+0C04h]; call 0x8E5330 (UpdateTagCount)
+    //   lea rdx, [rbx+0C04h]; mov rax, [rdi]; mov r8b, 1; mov rcx, rdi; call qword ptr [rax+7E0h] (OnTagUpdated)
+    // The same UpdateTagCount call follows each tag's lea.
+    if (Natives::FGameplayTagCountContainer_UpdateTagCount)
+    {
+        return true;
+    }
+    static bool bSearched = false;
+    if (bSearched || VillainTeamTagOffset <= 0 || HeroTeamTagOffset <= 0)
+    {
+        return false;
+    }
+    bSearched = true;
+    void** AshtonVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_Ashton");
+    void** MutatorVTable = AshtonVTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator") : nullptr;
+    if (!MutatorVTable)
+    {
+        return false;
+    }
+    // lea rdx, [base+TagOffset] (no SIB base, no r8-r15 base)
+    const auto IsTagLeaIntoRdx = [](uintptr_t Site, ptrdiff_t TagOffset)
+    {
+        return Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && (Byte(Site + 2) & 0xF8) == 0x90 && (Byte(Site + 2) & 7) != 4
+            && *reinterpret_cast<const int32_t*>(Site + 3) == static_cast<int32_t>(TagOffset);
+    };
+    int32_t Matches = 0;
+    int32_t FoundSlot = -1;
+    uintptr_t UpdateTagCount = 0;
+    int32_t CountContainerOffset = -1;
+    int32_t OnTagUpdatedOffset = -1;
+    for (int32_t Index = 0; Index < 0x140; ++Index)
+    {
+        const uintptr_t Own = VTableEntry(AshtonVTable, Index);
+        if (!Own || Own == VTableEntry(MutatorVTable, Index))
+        {
+            continue;
+        }
+        const uintptr_t End = Finder::FunctionEnd(Own);
+        if (!End || End - Own > 0x400)
+        {
+            continue;
+        }
+        uintptr_t Target = 0;
+        int32_t Container = -1;
+        int32_t TagCalls = 0;
+        bool bConsistent = true;
+        uintptr_t LastTagCall = 0;
+        for (uintptr_t Site = Own + 0x18; Site + 5 <= End; ++Site)
+        {
+            if (Byte(Site) != 0xE8)
+            {
+                continue;
+            }
+            bool bTagArgument = false;
+            int32_t ContainerArgument = -1;
+            for (uintptr_t Back = Site - 0x18; Back + 7 <= Site; ++Back)
+            {
+                bTagArgument = bTagArgument || IsTagLeaIntoRdx(Back, VillainTeamTagOffset) || IsTagLeaIntoRdx(Back, HeroTeamTagOffset);
+                // lea rcx, [base+disp32]
+                if ((Byte(Back) == 0x48 || Byte(Back) == 0x49) && Byte(Back + 1) == 0x8D && (Byte(Back + 2) & 0xF8) == 0x88 && (Byte(Back + 2) & 7) != 4)
+                {
+                    ContainerArgument = *reinterpret_cast<const int32_t*>(Back + 3);
+                }
+            }
+            if (!bTagArgument || ContainerArgument <= 0)
+            {
+                continue;
+            }
+            const uintptr_t Callee = Site + 5 + *reinterpret_cast<const int32_t*>(Site + 1);
+            if (!IsInText(Callee))
+            {
+                continue;
+            }
+            bConsistent = bConsistent && (!Target || (Target == Callee && Container == ContainerArgument));
+            Target = Callee;
+            Container = ContainerArgument;
+            LastTagCall = Site;
+            ++TagCalls;
+        }
+        // call qword ptr [rax+disp32] after a tag's lea into rdx, past the last UpdateTagCount call.
+        int32_t VirtualOffset = -1;
+        int32_t VirtualCalls = 0;
+        for (uintptr_t Site = LastTagCall ? LastTagCall + 5 : End; Site + 6 <= End; ++Site)
+        {
+            if (Byte(Site) != 0xFF || Byte(Site + 1) != 0x90 || *reinterpret_cast<const int32_t*>(Site + 2) <= 0 || *reinterpret_cast<const int32_t*>(Site + 2) % 8 != 0)
+            {
+                continue;
+            }
+            bool bTagArgument = false;
+            for (uintptr_t Back = Site - 0x14; Back + 7 <= Site; ++Back)
+            {
+                bTagArgument = bTagArgument || IsTagLeaIntoRdx(Back, VillainTeamTagOffset) || IsTagLeaIntoRdx(Back, HeroTeamTagOffset);
+            }
+            if (bTagArgument)
+            {
+                VirtualOffset = *reinterpret_cast<const int32_t*>(Site + 2);
+                ++VirtualCalls;
+            }
+        }
+        if (TagCalls == 2 && bConsistent && IsInText(Target) && VirtualCalls == 1)
+        {
+            FoundSlot = FoundSlot < 0 ? Index : FoundSlot;
+            UpdateTagCount = Target;
+            CountContainerOffset = Container;
+            OnTagUpdatedOffset = VirtualOffset;
+            ++Matches;
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Error(L"Finder: AFortAthenaMutator_Ashton's FortGameStateAthena_OnClientPawnLoaded override not found ({} candidates), bots get no Endgame team tag", Matches);
+        return false;
+    }
+    Natives::UAbilitySystemComponent_GameplayTagCountContainer = CountContainerOffset;
+    Natives::UAbilitySystemComponent_OnTagUpdatedIndex = OnTagUpdatedOffset / 8;
+    Natives::FGameplayTagCountContainer_UpdateTagCount = reinterpret_cast<decltype(Natives::FGameplayTagCountContainer_UpdateTagCount)>(UpdateTagCount);
+    Log::Info(L"Finder: AFortAthenaMutator_Ashton's FortGameStateAthena_OnClientPawnLoaded is slot 0x{:X} (0x{:X}): UAbilitySystemComponent::GameplayTagCountContainer +0x{:X}, FGameplayTagCountContainer::UpdateTagCount 0x{:X}, OnTagUpdated slot 0x{:X}",
+        FoundSlot, VTableEntry(AshtonVTable, FoundSlot) - Finder::ImageBase(), CountContainerOffset, UpdateTagCount - Finder::ImageBase(), OnTagUpdatedOffset / 8);
+    return true;
+}
+
 bool Finder::ResolveCheckWinConditionOnPlayerRemovalLive()
 {
     // AFortGameModeAthena::RemoveFromAlivePlayers (8.51 CL-6165369 0xFAE8C0, 8.50 CL-6058028 0xFB0F90) asks each of the

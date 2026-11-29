@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
@@ -88,6 +90,27 @@ bool AFortAthenaMutator_Ashton::CanInteractWithGameObject(AFortPickup* Pickup, A
     using FCanInteractWithGameObject = char (*)(const AFortAthenaMutator_Ashton* This, bool* bOutResult, void* Interactable, AFortPlayerController* Controller);
     const auto Function = reinterpret_cast<FCanInteractWithGameObject>((*reinterpret_cast<void* const* const*>(this))[Natives::AFortAthenaMutator_Ashton_CanInteractWithGameObjectIndex]);
     return Function(this, &bResult, Interactable, Controller) == 2 && bResult;
+}
+
+bool AFortAthenaMutator_Ashton::AddTeamTag(AFortPlayerStateAthena* PlayerState) const
+{
+#if WITH_SERVER_CODE
+    if (!PlayerState || Role != ROLE_Authority || !Member_VillainTeamTag.IsAvailable() || !Member_HeroTeamTag.IsAvailable() || !UAbilitySystemComponent::CanAddLooseGameplayTags())
+    {
+        return false;
+    }
+    UAbilitySystemComponent* AbilitySystem = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(reinterpret_cast<AActor*>(PlayerState));
+    if (!AbilitySystem)
+    {
+        return false;
+    }
+    AFortAthenaMutator_Ashton* const Mutator = const_cast<AFortAthenaMutator_Ashton*>(this);
+    const FGameplayTag Tag = IsVillain(PlayerState) ? static_cast<FGameplayTag>(Mutator->VillainTeamTag) : static_cast<FGameplayTag>(Mutator->HeroTeamTag);
+    AbilitySystem->AddLooseGameplayTag(Tag);
+    return true;
+#else
+    return false;
+#endif
 }
 
 void AFortAthenaMutator_Ashton::GiveVillainLeaderItemCall(AFortPlayerControllerAthena* NewVillainLeader)
@@ -209,6 +232,8 @@ void AFortAthenaMutator_Ashton::HookNatives()
     Finder::ResolveAshtonCanInteractWithGameObjectLive(Member_OnVillainRespawnsRemainingChanged.GetOffsetChecked() + static_cast<ptrdiff_t>(sizeof(FMulticastScriptDelegate)));
     // The win (MutatorControlled), which Core's bots' removal asks as RemoveFromAlivePlayers does a player's.
     Finder::ResolveCheckWinConditionOnPlayerRemovalLive();
+    // The team tags, which Core's bots take as a player's client pawn report gives them.
+    Finder::ResolveAshtonTeamTagLive(Member_VillainTeamTag.IsAvailable() ? Member_VillainTeamTag.GetOffsetChecked() : -1, Member_HeroTeamTag.IsAvailable() ? Member_HeroTeamTag.GetOffsetChecked() : -1);
 
     Finder::FAshtonMutatorSites Sites;
     const ptrdiff_t RespawnsRemaining = Member_NumVillainRespawnsRemaining.IsAvailable() ? Member_NumVillainRespawnsRemaining.GetOffsetChecked() : -1;

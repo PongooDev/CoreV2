@@ -609,6 +609,12 @@ namespace Natives
     // char (Mutator, bool* bOutResult, IFortInteractInterface* Interactable, AFortPlayerController* Controller); 2 answers.
     inline int32_t AFortAthenaMutator_Ashton_CanInteractWithGameObjectIndex = -1;
     inline int32_t AFortAthenaMutator_Ashton_OnPawnDeathBeforeRespawningIndex = -1;
+    // UAbilitySystemComponent::UpdateTagMap's parts (inline in the engine), from Finder::ResolveAshtonTeamTagLive (8.50
+    // 0x8E5330, +0x1080, slot 0xFC): bool UpdateTagCount(FGameplayTagCountContainer*, const FGameplayTag&, int32 CountDelta),
+    // true when the tag came or went; then the component's virtual OnTagUpdated(const FGameplayTag&, bool TagExists).
+    inline bool (*FGameplayTagCountContainer_UpdateTagCount)(void* This, const void* Tag, int32_t CountDelta) = nullptr;
+    inline ptrdiff_t UAbilitySystemComponent_GameplayTagCountContainer = -1;
+    inline int32_t UAbilitySystemComponent_OnTagUpdatedIndex = -1;
     // AFortAthenaMutator's FortGameModeAthena_CheckWinConditionOnPlayerRemoval (21.40's name; 8.50/8.51 slot 0xD2,
     // Endgame's 0x105CBE0 on 8.51): char (Mutator, AFortPlayerControllerAthena*, APlayerState* Killer, int32 PlayersLeft
     // before the removal, APawn* Finisher, const UFortWeaponItemDefinition*, uint8 DeathCause); 2 answers. -1 where not found.

@@ -1771,6 +1771,14 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     LastStormHealth = -1.0f;
     ApplyStartingHealth();
     ApplyGameStateModifiers(Pawn);
+    // Endgame's team tag, which a player's client brings with its first pawn report (ServerClientPawnLoaded) once the
+    // pawn's possession has given it the playlist's abilities: as for a player, the pawn after it (the one off the bus,
+    // a respawn) is the first a hero's GA_Ashton_NotMilo_Health_Shield_Grant finds the tag on (CoreV2 #746).
+    if (!bEndgameTeamTagged)
+    {
+        const AFortAthenaMutator_Ashton* Ashton = AFortAthenaMutator_Ashton::GetCurrent(Pawn->GetWorld());
+        bEndgameTeamTagged = Ashton && Ashton->AddTeamTag(GetPlayerState());
+    }
     // The warmup island hurts nobody: AFortGameModeAthena's restart of a player in the warmup turns the new pawn's
     // bCanBeDamaged off (3.1 0x9B3FD7, GamePhase == Warmup), so hits show their numbers and take nothing. The pawn the
     // bot leaves the bus with is a new one, which can be damaged.
@@ -1982,7 +1990,11 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
         if (PawnInterface && GameStateZone->OnAbilitySystemInterfaceReadyForPersistentGameplayEffects(static_cast<IAbilitySystemInterface*>(PawnInterface)))
         {
             Pawn->SetMaxHealth(100.0f);
-            Pawn->SetHealth(Manager->GetSettings().StartingHealth);
+            // A raised MaxHealth (Endgame's heroes, 300: CoreV2 #746) is the playlist's full health, which a player's pawn
+            // starts with; the admin panel's starting health is out of 100.
+            const float MaxHealth = Pawn->GetMaxHealth();
+            const float StartingHealth = Manager->GetSettings().StartingHealth;
+            Pawn->SetHealth(MaxHealth > 100.0f ? StartingHealth * MaxHealth / 100.0f : StartingHealth);
             static int32_t LoggedModifiers = 0;
             if (LoggedModifiers < 2)
             {

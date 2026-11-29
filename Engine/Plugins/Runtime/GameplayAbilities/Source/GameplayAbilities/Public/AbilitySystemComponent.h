@@ -57,6 +57,13 @@ public:
     }
 
     bool HasAllMatchingGameplayTags(const FGameplayTagContainer& TagContainer) const;
+    // The engine's inline AddLooseGameplayTag (UpdateTagMap): the tag's count on GameplayTagCountContainer goes up, and
+    // OnTagUpdated runs when the tag is new. Server side; nothing where Finder::ResolveAshtonTeamTagLive found no parts.
+    void AddLooseGameplayTag(const FGameplayTag& GameplayTag, int32_t Count = 1);
+    static bool CanAddLooseGameplayTags()
+    {
+        return Natives::FGameplayTagCountContainer_UpdateTagCount && Natives::UAbilitySystemComponent_GameplayTagCountContainer > 0 && Natives::UAbilitySystemComponent_OnTagUpdatedIndex > 0;
+    }
     void GetOwnedGameplayTags(FGameplayTagContainer& TagContainer) const;
     FGameplayAbilitySpec* FindAbilitySpecFromHandle(FGameplayAbilitySpecHandle Handle);
     // The spec whose ability is AbilityClass's default object, or null.

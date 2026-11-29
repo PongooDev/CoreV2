@@ -57,6 +57,8 @@ public:
     DefineUProperty(AFortPlayerControllerAthena*, VillainLeaderPC)
     DefineUStructProperty(FAshtonStoneData, StoneDataList)
     DefineUStructArrayProperty(FAshtonStoneState, StoneList)
+    DefineUProperty(FGameplayTag, VillainTeamTag)
+    DefineUProperty(FGameplayTag, HeroTeamTag)
     static bool HasVillainMembers()
     {
         return StaticClass() && Member_OnVillainRespawnsRemainingChanged.IsAvailable() && Member_VillainLeaderItemDef.IsAvailable() && Member_VillainItemDefs.IsAvailable()
@@ -83,6 +85,16 @@ public:
     // villains' team. The client skips its InteractUse check on that answer (0x11D8F40), so Thanos, whose InteractUse is
     // blocked, still takes stones; false where the build has no such slot.
     bool CanInteractWithGameObject(AFortPickup* Pickup, AFortPlayerController* Controller) const;
+
+    // The server half of its FortGameStateAthena_OnClientPawnLoaded (8.50 slot 0x116, 0x1060E40), for a bot: the player
+    // state's ability system gets VillainTeamTag or HeroTeamTag (AddLooseGameplayTag). The game state broadcasts it from
+    // AFortPlayerController::ServerClientPawnLoaded (0x1705E00), the client's report of its new pawn, and the override
+    // reads the controller's IFortTeamInterface (+0x590), so an AI controller can't be handed to it. The playlist's
+    // AshtonModifierDef gives every pawn AS_Ashton_Hero_HealthShield, whose GA_Ashton_NotMilo_Health_Shield_Grant applies
+    // GE_AshtonPack_Set_HP-Shield_NotMilo (MaxHealth and Shield 300, Default.Ashton.NotMilo.*) only to a pawn with
+    // Athena.LTM.Ashton.Hero, which the effect also requires while active (CoreV2 #746). The override adds the tag only
+    // when the ability system lacks it; the caller adds it once per player state. True when it went on.
+    bool AddTeamTag(AFortPlayerStateAthena* PlayerState) const;
 
     // The stripped calls, where the build has them (Finder::ResolveAshtonMutatorLive), and the pickup's and the game mode's
     // calls the mode needs. Logged once at boot.

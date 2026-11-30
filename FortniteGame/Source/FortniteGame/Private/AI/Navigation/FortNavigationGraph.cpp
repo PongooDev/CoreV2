@@ -13,6 +13,8 @@
 #include "Logging/LogMacros.h"
 #include "Math/Transform.h"
 #include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
 #include <chrono>
@@ -157,11 +159,16 @@ namespace
             {
                 continue;
             }
-            // mov [same base+SizeX+4], edx (reg 010).
-            const uint8_t SizeYModRm = static_cast<uint8_t>(0x90 | (ModRm & 7));
+            // mov [same base+SizeX+4], r32: edx on 6.22/6.31; later builds store Y from r8d (10.10 CL-7955722 0x146EFB0:
+            // 44 89 86 6C 03 00 00, after mov [rsi+368h], ecx). Taking only edx left those builds reading the sizes 12 bytes
+            // before GridOrigin, as (Y, Z, X * Y): 9.00 and 9.41 Save the World logged "Levels bounds are too large!
+            // Current(x:100 y:60 z:10000)", 10.10 Battle Royale Current(x:1075 y:60 z:1316875).
             for (uintptr_t Other = InitializeGrid + 1; Other + 6 <= End; ++Other)
             {
-                if (Byte(Other) == 0x89 && Byte(Other + 1) == SizeYModRm && !HasRexR(Other) && Displacement(Other + 2) == SizeX + 4)
+                const uint8_t OtherModRm = Byte(Other + 1);
+                const uint8_t Prefix = Byte(Other - 1);
+                const bool bRexBaseOrWide = (Prefix & 0xF0) == 0x40 && (Prefix & 0x09) != 0;
+                if (Byte(Other) == 0x89 && (OtherModRm & 0xC7) == (0x80 | (ModRm & 7)) && !bRexBaseOrWide && Displacement(Other + 2) == SizeX + 4)
                 {
                     return SizeX;
                 }
@@ -449,6 +456,15 @@ AFortNavigationGraph* AFortNavigationGraph::FindOrSpawn(UWorld* World)
         {
             return Graph;
         }
+    }
+
+    // Battle Royale's UAthenaNavSystem has no graph agent and Epic spawns no graph there. 10.10's AFortWorldManager lays the
+    // support grid out on Battle Royale too (CL-7955722 0x16C6A10 calls InitializeGrid), 1225 x 1075 cells, more than the
+    // graph's cells hold, so a graph by hand only logged "Levels bounds are too large!".
+    static UClass* AthenaNavSystemClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystem");
+    if (GraphAgent < 0 && AthenaNavSystemClass && reinterpret_cast<UObject*>(NavSys)->IsA(AthenaNavSystemClass))
+    {
+        return nullptr;
     }
 
     // The graph by hand, where the system's SpawnMissingNavigationData isn't found or doesn't spawn one.

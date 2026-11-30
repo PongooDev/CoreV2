@@ -51,4 +51,9 @@ public:
     // (UStaticMesh::CreateNavCollision). Meshes loaded from then on get theirs in their own PostLoad. Nothing on builds
     // without bCreateOnClient (before 4.2). Creative servers (#602) run it once their playlist has loaded.
     static void CreateOnServer();
+    // Whether CreateOnServer has given this server's static meshes their navigation collision.
+    static bool IsCreatedOnServer() { return bCreatedOnServer; }
+
+private:
+    static inline bool bCreatedOnServer = false;
 };

@@ -32,6 +32,7 @@
 #include "Athena/FortAthenaExitCraftSpawner.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
+#include "Athena/Mutators/FortAthenaMutator_Encounter.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
 #include "Athena/Mutators/FortAthenaMutator_LoadoutSwap.h"
@@ -480,8 +481,11 @@ static void InstallHooks()
         UFortCheatManager::HookNatives();
         Finder::ResolveNavigationSystemLive();
         // Save the World (#469): the zones' static meshes get the navigation collision a server's have, which the husks'
-        // navmeshes are built on. Battle Royale's bots build their own navmesh (UAthenaNavSystem) and keep theirs as it is.
-        if (!Configuration::Get().IsBattleRoyale())
+        // navmeshes are built on. Battle Royale from 8.30 (CL-5793395) too: its AI walks Epic's navmeshes, built on the
+        // island's meshes once the map loads, after this (10.10's Retail Row Fiends: Athena_Nav_Mall's Deimos navmesh had
+        // only the landscape under the mall, so every rift's Deimos_EQS_RiftSlots failed, the Fiends spawned in the rift or
+        // in the ground and couldn't path to a player, #792). Older Battle Royale keeps the bot backport's navmesh as it is.
+        if (!Configuration::Get().IsBattleRoyale() || Packed::Changelist() >= 5793395)
         {
             UNavCollision::CreateOnServer();
         }
@@ -522,6 +526,8 @@ static void InstallHooks()
             AFortAthenaMutator_Ashton::HookNatives();
             // 9.01's Wick's Bounty: the bots' pawns told of as a client's loaded pawn is (the token payout on death).
             AFortAthenaMutator_Wax::HookNatives();
+            // 10.10's Retail Row Rift Zone: the encounter mutator kills the rifts it is told of (#792).
+            AFortAthenaMutator_Encounter::HookNatives();
             // 9.00+ deploy-to-vehicle mutators (9.30's Storm Chasers Driftboard): the bus jump's vehicle and its seating (#728).
             AFortAthenaMutator_DeployToVehicle::HookVTables();
             // 8.00+ LTM items: the give-items mutators' natives (Food Fight's glider and grappler, Gun Game, Air Royale; #643).

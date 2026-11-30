@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/AI/AthenaNavSystem.h"
+#include "AI/Navigation/NavCollision.h"
 #include "AI/Navigation/NavMeshBoundsVolume.h"
 #include "AI/Navigation/NavigationData.h"
 #include "AI/Navigation/NavigationSystem.h"
@@ -245,7 +246,12 @@ namespace
     //   header: "CNAV", format version, changelist, map name (length, UTF-16), the navmesh's agent radius and height, tile
     //           size, cell size and height, Detour's origin and tile width and height, CRC32 of all of it
     //   records: "TILE", tile x, y, layer count, then per layer: layer, size, CRC32, the dtMeshTile data
-    constexpr uint32_t TileCacheFormatVersion = 1;
+    // 2 when the server's static meshes have their navigation collision (UNavCollision::CreateOnServer, 8.30+): their
+    // tiles hold the buildings, so a cache of tiles built on the landscape alone isn't read.
+    uint32_t TileCacheFormatVersion()
+    {
+        return UNavCollision::IsCreatedOnServer() ? 2 : 1;
+    }
     constexpr uint32_t TileCacheMagic = 'V' << 24 | 'A' << 16 | 'N' << 8 | 'C';
     constexpr uint32_t TileRecordMagic = 'E' << 24 | 'L' << 16 | 'I' << 8 | 'T';
     constexpr uint32_t MaxTileDataSize = 16 * 1024 * 1024;
@@ -443,7 +449,8 @@ namespace
         const auto Put = [&Bytes](const void* Value, size_t Size) { Bytes.insert(Bytes.end(), static_cast<const uint8_t*>(Value), static_cast<const uint8_t*>(Value) + Size); };
         const uint32_t MapLength = static_cast<uint32_t>(Key.Map.size());
         Put(&TileCacheMagic, 4);
-        Put(&TileCacheFormatVersion, 4);
+        const uint32_t FormatVersion = TileCacheFormatVersion();
+        Put(&FormatVersion, 4);
         Put(&Key.Changelist, 4);
         Put(&MapLength, 4);
         Put(Key.Map.data(), MapLength * sizeof(wchar_t));
@@ -499,14 +506,14 @@ namespace
         }
         uint32_t HeaderCrc = 0;
         bHeader = bHeader && Get(&HeaderCrc, 4);
-        if (bHeader && Version == TileCacheFormatVersion)
+        if (bHeader && Version == TileCacheFormatVersion())
         {
             const std::vector<uint8_t> Expected = TileCacheHeader(FileKey, Read.Params);
             bHeader = Crc32(Expected.data(), Expected.size()) == HeaderCrc;
         }
-        if (!bHeader || Version != TileCacheFormatVersion)
+        if (!bHeader || Version != TileCacheFormatVersion())
         {
-            Read.Problem = !bHeader ? L"its header is damaged" : std::format(L"it is format {} (Core writes {})", Version, TileCacheFormatVersion);
+            Read.Problem = !bHeader ? L"its header is damaged" : std::format(L"it is format {} (Core writes {})", Version, TileCacheFormatVersion());
         }
         else if (!(FileKey == Key))
         {

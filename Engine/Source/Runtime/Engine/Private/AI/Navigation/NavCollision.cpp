@@ -70,13 +70,13 @@ void UNavCollision::PostInitProperties()
 
 void UNavCollision::CreateOnServer()
 {
-    // Once: Save the World at boot, Creative once its playlist has loaded.
-    static bool bCreatedOnServer = false;
-    if (bCreatedOnServer)
+    // Once: Save the World and 8.30+ Battle Royale at boot, older Creative once its playlist has loaded.
+    static bool bTried = false;
+    if (bTried)
     {
         return;
     }
-    bCreatedOnServer = true;
+    bTried = true;
     UClass* Class = StaticClass();
     UNavCollision* Default = Class && Member_bCreateOnClient.IsAvailable() ? static_cast<UNavCollision*>(Class->GetDefaultObject()) : nullptr;
     if (!Default)
@@ -132,6 +132,7 @@ void UNavCollision::CreateOnServer()
         Mesh->CreateNavCollision();
         Created += Mesh->NavCollision ? 1 : 0;
     }
+    bCreatedOnServer = true;
     Log::Info(L"UNavCollision: static meshes get their navigation collision on this server (bCreateOnClient {}); of the {} loaded, {} had one, {} got one now",
         bWasCreateOnClient ? L"was on" : L"turned on and the class default's PostInitProperties run again", Meshes, Had, Created);
 }

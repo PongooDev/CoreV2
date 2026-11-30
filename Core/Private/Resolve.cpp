@@ -7510,6 +7510,12 @@ bool Finder::ResolveReplicationLive()
         {
             bAutonomousProxy = (Byte(Test + 1) & 0xF8) == 0xB8 && (Byte(Test + 1) & 0x07) != 0x04;
         }
+        // 10.20 (CL-8456527) shrinks AActor by 0x28 (FActorTickFunction 0x30): RemoteRole is at 0x5F and the test takes a
+        // disp8, cmp byte ptr [reg+5Fh], 2.
+        for (uintptr_t Test = bCameraMode && !bAutonomousProxy ? FindInstruction(Adjustment, Adjustment + 0x100, { 0x80, -1, -1, 0x02 }) : 0; Test && !bAutonomousProxy; Test = FindInstruction(Test + 1, Adjustment + 0x100, { 0x80, -1, -1, 0x02 }))
+        {
+            bAutonomousProxy = (Byte(Test + 1) & 0xF8) == 0x78 && (Byte(Test + 1) & 0x07) != 0x04 && Byte(Test + 2) < 0x80;
+        }
         bool bNotClient = false;
         for (uintptr_t Call = bAutonomousProxy ? FindRawCall(Adjustment, Adjustment + 0x100) : 0; Call && !bNotClient; Call = FindRawCall(Call + 1, Adjustment + 0x100))
         {

@@ -280,6 +280,8 @@ static void InstallHooks()
     if (bAfterPreInit)
     {
         Finder::RescanStringRefs();
+        // 10.00 on: before the engine's first tick, where one of the packer's guards would add its unset key to GMalloc.
+        Packed::ArmGuardKeys();
     }
     // 3.5+ packed builds check the code again on the engine's first ticks, and a patch in place by then crashes them at
     // frame 0. Everything below that changes data (GIsClient, the merged config, the MCP permissions, vtable slots)

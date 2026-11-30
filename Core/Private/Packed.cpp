@@ -46,6 +46,14 @@ namespace
     // as they always have. The extra ticking wait is only for this changelist on, where frame-0 patches crash.
     constexpr uint32_t FirstRecheckChangelist = 4000805;
 
+    // 10.00 (CL-7704164 booted; CL-7658179 has the same four guards in its IDB, two of them on GMalloc +0x61E4F18) is
+    // the first whose server dies of an unset guard key: CL-7704164's guard at exe+0x6D26729 adds key +0x12861BA xor
+    // reference +0xFBBE4A to GMalloc +0x61DBE18. The stub leaves the key 0x2360A7C6 against 0x91DD4472, and the check
+    // that copies the reference in (exe+0x6FA2FF0, after its hash compare at +0x6C7BE40) never ran in a -nullrhi server:
+    // not in the ticks held before UEngine::Start, nor after it, with or without Core's patches. The other three keys
+    // are set by then (one by the stub, two by checks before Start). 9.41 has four such guards and boots without this.
+    constexpr uint32_t FirstUnsetGuardKeyChangelist = 7658179;
+
     // Set from FCoreDelegates::OnFEngineLoopInitComplete's broadcast, on the game thread (WaitForCodeCheck).
     HANDLE GEngineLoopInitComplete = nullptr;
 
@@ -474,6 +482,63 @@ void Packed::WaitForCodeCheck(bool bUntilTicking)
     }
 
     Log::Info(L"Packed exe: the engine is up, so the packer has finished checking; enabling hooks now");
+}
+
+int32_t Packed::ArmGuardKeys()
+{
+    const std::vector<std::pair<uintptr_t, uintptr_t>>& Sections = Finder::ExecutableSections();
+    if (!IsPacked() || BuildChangelist() < FirstUnsetGuardKeyChangelist || Sections.size() < 2)
+    {
+        return 0;
+    }
+
+    // The game's code is the first executable section and the packer's the second (.text and .text#2).
+    const auto [GameBegin, GameEnd] = Sections.front();
+    const auto [PackerBegin, PackerEnd] = Sections[1];
+    const auto GuardByte = [](uintptr_t Address) { return *reinterpret_cast<const uint8_t*>(Address); };
+    const auto RipTarget = [](uintptr_t Instruction, size_t Length) { return Instruction + Length + *reinterpret_cast<const int32_t*>(Instruction + 2); };
+    int32_t Guards = 0;
+    int32_t Armed = 0;
+    for (uintptr_t Site = PackerBegin; Site + 18 <= PackerEnd; ++Site)
+    {
+        // The packer may leave pages of its section unreadable.
+        if ((Site & 0xFFF) == 0 && !Finder::IsReadable(reinterpret_cast<const void*>(Site), 0x1000 + 18))
+        {
+            Site += 0xFFF;
+            continue;
+        }
+        // mov r32, [rip+key]; xor r32, [rip+reference]; add [rip+global], r32, one register throughout.
+        const uint8_t ModRm = GuardByte(Site + 1);
+        if (GuardByte(Site) != 0x8B || (ModRm & 0xC7) != 0x05 || GuardByte(Site + 6) != 0x33 || GuardByte(Site + 7) != ModRm || GuardByte(Site + 12) != 0x01 || GuardByte(Site + 13) != ModRm)
+        {
+            continue;
+        }
+        const uintptr_t Key = RipTarget(Site, 6);
+        const uintptr_t Reference = RipTarget(Site + 6, 6);
+        if (Key < GameBegin || Key + 4 > GameEnd || Reference < GameBegin || Reference + 4 > GameEnd)
+        {
+            continue;
+        }
+        ++Guards;
+        const uint32_t Expected = *reinterpret_cast<const uint32_t*>(Reference);
+        if (*reinterpret_cast<const uint32_t*>(Key) == Expected)
+        {
+            continue;
+        }
+        const uint32_t Unset = *reinterpret_cast<const uint32_t*>(Key);
+        DWORD Protection = 0;
+        if (VirtualProtect(reinterpret_cast<void*>(Key), sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &Protection))
+        {
+            *reinterpret_cast<uint32_t*>(Key) = Expected;
+            VirtualProtect(reinterpret_cast<void*>(Key), sizeof(uint32_t), Protection, &Protection);
+            FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(Key), sizeof(uint32_t));
+            ++Armed;
+            Log::Info(L"Packed exe: guard at +0x{:X} had its key +0x{:X} unset (0x{:08X} against +0x{:X}'s 0x{:08X}); set", Site - Finder::ImageBase(), Key - Finder::ImageBase(),
+                Unset, Reference - Finder::ImageBase(), Expected);
+        }
+    }
+    Log::Info(L"Packed exe: {} of the packer's {} guard keys were unset and are set now", Armed, Guards);
+    return Armed;
 }
 
 bool Packed::RunBeforeEngineInit(const wchar_t* EngineDefaultObject, void (*Callback)())

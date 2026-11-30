@@ -20558,6 +20558,10 @@ int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset)
     if (!MapCursorRemoval && !ServerRemoveMapCursor && MarkerComponentOffset > 0 && AthenaEnd > Athena && AthenaEnd - Athena <= 0x1C0)
     {
         std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DirectCalls(Athena, AthenaEnd);
+        // 10.20 (CL-8456527, slot 0x3C9, 0x12AFD20, 0x135 bytes) has one more call, to the shared empty function on the
+        // controller right after the death report (0x12AFD5C), and is otherwise 9.20's body: read without it. 8.00 to
+        // 10.10 have none there.
+        std::erase_if(Calls, [](const std::pair<uintptr_t, uintptr_t>& Call) { return reinterpret_cast<void*>(Call.second) == Natives::SharedEmptyFunction; });
         // lea rdx, [reg + disp32] (REX.W 8D, mod 10, reg rdx) and mov rcx, reg (3 bytes) right before the call.
         const auto PawnHandleLea = [](uintptr_t CallSite) -> std::pair<int32_t, int32_t>
         {

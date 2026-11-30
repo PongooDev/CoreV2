@@ -20112,12 +20112,42 @@ bool Finder::ResolveGameMemberAddedLive(ptrdiff_t OwningGameStateOffset)
     // has AFortGameStateAthena::HandleGameMemberAdded inlined: it logs "Didn't find existing player state" for an id
     // no player state has yet, and first reads the array's OwningGameState: mov r64, [rdx+118h]. 7.40 keeps
     // HandleGameMemberAdded a game state method of its own (0xD9AF80), which this shape leaves out.
-    const uintptr_t Add = FunctionOf(L"AFortGameStateAthena::HandleGameMemberAdded(): Didn't find existing player state with UniqueId: %s, in team: %d, and in squad: %d");
-    bool bReadsOwner = false;
-    for (uintptr_t Site = Add; Add && OwningGameStateOffset > 0 && Site + 7 <= Add + 0x30 && !bReadsOwner; ++Site)
+    uintptr_t Add = FunctionOf(L"AFortGameStateAthena::HandleGameMemberAdded(): Didn't find existing player state with UniqueId: %s, in team: %d, and in squad: %d");
+    // mov r64, [rdx+OwningGameState] (bAnyBase: from any base register but rsp and rbp).
+    const auto ReadsOwner = [OwningGameStateOffset](uintptr_t Function, bool bAnyBase)
     {
-        bReadsOwner = (Byte(Site) == 0x48 || Byte(Site) == 0x4C) && Byte(Site + 1) == 0x8B && (Byte(Site + 2) & 0xC7) == 0x82
-            && *reinterpret_cast<const int32_t*>(Site + 3) == static_cast<int32_t>(OwningGameStateOffset);
+        bool bReads = false;
+        for (uintptr_t Site = Function; Function && OwningGameStateOffset > 0 && Site + 7 <= Function + 0x30 && !bReads; ++Site)
+        {
+            const uint8_t ModRm = Byte(Site + 2);
+            const bool bBase = bAnyBase ? (ModRm & 0xC0) == 0x80 && (ModRm & 0x07) != 0x04 && (ModRm & 0x07) != 0x05 : (ModRm & 0xC7) == 0x82;
+            bReads = (Byte(Site) == 0x48 || Byte(Site) == 0x4C) && Byte(Site + 1) == 0x8B && bBase
+                && *reinterpret_cast<const int32_t*>(Site + 3) == static_cast<int32_t>(OwningGameStateOffset);
+        }
+        return bReads;
+    };
+    bool bReadsOwner = ReadsOwner(Add, false);
+    // 10.20 (CL-8456527) keeps HandleGameMemberAdded apart (0x1281F90, "%s: Didn't find existing player state ...",
+    // taking the game state, SquadId, TeamIndex and the id): PostReplicatedAdd (0x1286220) reads OwningGameState
+    // (mov rcx, [rax+118h]) and tail-jumps to it, so the thunk is taken.
+    if (!Add)
+    {
+        const uintptr_t Handle = FunctionOf(L"%s: Didn't find existing player state with UniqueId: %s, in team: %d, and in squad: %d");
+        for (const uintptr_t Site : Handle ? Finder::CallsTo(Handle, true) : std::vector<uintptr_t>())
+        {
+            // A leaf without unwind data: it starts after the int3 padding before it, 16-aligned.
+            uintptr_t Thunk = 0;
+            for (uintptr_t At = Site; Byte(Site) == 0xE9 && !Thunk && At > Site - 0x20; --At)
+            {
+                Thunk = Byte(At - 1) == 0xCC && (At & 0xF) == 0 ? At : 0;
+            }
+            if (Thunk && ReadsOwner(Thunk, true))
+            {
+                Add = Add ? UINTPTR_MAX : Thunk;
+            }
+        }
+        Add = Add == UINTPTR_MAX ? 0 : Add;
+        bReadsOwner = Add != 0;
     }
     if (!bReadsOwner)
     {

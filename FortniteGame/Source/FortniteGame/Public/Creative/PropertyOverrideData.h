@@ -105,13 +105,17 @@ public:
     static FPropertyOverrideDataRepl* GetGlobalPropertyOverrideRepl(const UObject* WorldContextObject);
 };
 
-// 9.30's holder of the world's shared override values (AFortGameStateAthena::ReplOverrideData).
+// 9.30's holder of the world's shared override values (AFortGameStateAthena::ReplOverrideData). 9.40 (CL-7315705)
+// makes it DORM_DormantAll (its constructor 0x1591E60 sets NetDormancy 2; 9.30's 0x15596C0 leaves it awake), so a change
+// to ReplOverrides reaches the clients only through a dormancy flush.
 class AFortPropertyOverrideReplShared : public AInfo
 {
     DefineUnrealClass(AFortPropertyOverrideReplShared, FortniteGame)
 
 public:
     DefineUStructProperty(FPropertyOverrideDataRepl, ReplOverrides)
+
+    static AFortPropertyOverrideReplShared* Get(const UObject* WorldContextObject);
 };
 
 // The settings an object's options (a device's UFortActorOptionsComponent::PlayerOptionData, an island's
@@ -153,6 +157,8 @@ protected:
     FPropertyOverrideDataRepl* GetPropertyOverrideRepl() const;
     void AddOrUpdateReplicatedOverride(const FPropertyOverrideMk2& PropertyOverride);
     void RemoveReplicatedOverride(const FString& PropertyScopedName);
+    // After the world's list changed: wakes its dormant holder so the change replicates.
+    void FlushPropertyOverrideRepl() const;
 
 private:
     // The object this data belongs to (the component, set by its InitializeComponent: SetReplProvider 0x1585040), the

@@ -31,10 +31,15 @@ FString FPropertyOverrideMk2::GetScopedName() const
 // list's 0x1157810) return this: the world's AFortGameStateAthena::ReplOverrideData->ReplOverrides.
 FPropertyOverrideDataRepl* FPropertyOverrideDataRepl::GetGlobalPropertyOverrideRepl(const UObject* WorldContextObject)
 {
+    AFortPropertyOverrideReplShared* Shared = AFortPropertyOverrideReplShared::Get(WorldContextObject);
+    return Shared ? &Shared->ReplOverrides : nullptr;
+}
+
+AFortPropertyOverrideReplShared* AFortPropertyOverrideReplShared::Get(const UObject* WorldContextObject)
+{
     UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(World->GetGameState()) : nullptr;
-    AFortPropertyOverrideReplShared* Shared = GameState ? GameState->ReplOverrideData : nullptr;
-    return Shared ? &Shared->ReplOverrides : nullptr;
+    return GameState ? GameState->ReplOverrideData : nullptr;
 }
 
 FWeakObjectPtr& FPropertyOverrideData::GetReplProviderObj() const
@@ -45,6 +50,16 @@ FWeakObjectPtr& FPropertyOverrideData::GetReplProviderObj() const
 FPropertyOverrideDataRepl* FPropertyOverrideData::GetPropertyOverrideRepl() const
 {
     return FPropertyOverrideDataRepl::GetGlobalPropertyOverrideRepl(GetReplProviderObj().Get());
+}
+
+// FlushNetDormancy does nothing for an awake actor, so 9.30's holder is left as it was.
+void FPropertyOverrideData::FlushPropertyOverrideRepl() const
+{
+    AFortPropertyOverrideReplShared* Shared = Natives::AActor_FlushNetDormancy ? AFortPropertyOverrideReplShared::Get(GetReplProviderObj().Get()) : nullptr;
+    if (Shared)
+    {
+        Shared->FlushNetDormancy();
+    }
 }
 
 FPropertyOverrideMk2* FPropertyOverrideData::FindPropertyOverride(const FString& PropertyName, const FString& PropertyScope)
@@ -157,6 +172,7 @@ void FPropertyOverrideData::AddOrUpdateReplicatedOverride(const FPropertyOverrid
     {
         Entry = &Entries[Entries.Emplace(PropertyId, PropertyScopedName, PropertyOverride.PropertyData)];
         Repl->MarkItemDirty(*reinterpret_cast<FFastArraySerializerItem*>(Entry));
+        FlushPropertyOverrideRepl();
     }
     Entry->ReferenceObjs.Add(FObjectKey(Provider));
     SharedPropertyIds.Add(PropertyId);
@@ -192,6 +208,7 @@ void FPropertyOverrideData::RemoveReplicatedOverride(const FString& PropertyScop
                 {
                     Entries.RemoveAtSwap(EntryIndex);
                     Repl->MarkArrayDirty();
+                    FlushPropertyOverrideRepl();
                 }
                 break;
             }

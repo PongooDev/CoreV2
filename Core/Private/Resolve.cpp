@@ -16961,6 +16961,20 @@ bool Finder::ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FCondi
     std::vector<uintptr_t> Checked;
     uintptr_t Quota = 0;
     int32_t Count = 0;
+    // The quota pass asks for its context through a stripped call (xor eax, eax; ret): 10.20 (CL-8456527) has another
+    // callee holding the displacement, which lacks it.
+    const auto CallsContextStub = [](uintptr_t Function)
+    {
+        const uintptr_t FunctionEnd = Finder::FunctionEnd(Function);
+        for (const auto& [Call, Target] : FunctionEnd ? Finder::DirectCalls(Function, FunctionEnd) : decltype(Finder::DirectCalls(0, 0)){})
+        {
+            if (Finder::BodyIs(Target, { 0x33, 0xC0, 0xC3 }))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
     for (const auto& [Call, Target] : TickEnd && QuotaOffset > 0 ? Finder::DirectCalls(Tick, TickEnd) : decltype(Finder::DirectCalls(0, 0)){})
     {
         if (std::find(Checked.begin(), Checked.end(), Target) != Checked.end() || Finder::FunctionStart(Target) != Target)
@@ -16971,7 +16985,7 @@ bool Finder::ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FCondi
         // Within the callee: 9.00 (CL-6337466) calls a 0x19-byte getter (0x2A92450) whose next 0x60 bytes run into
         // another function holding the same displacement.
         const uintptr_t TargetEnd = Finder::FunctionEnd(Target);
-        if (ContainsDisp32(Target, TargetEnd ? std::min(TargetEnd, Target + 0x60) : Target + 0x60, static_cast<int32_t>(QuotaOffset + 8)))
+        if (ContainsDisp32(Target, TargetEnd ? std::min(TargetEnd, Target + 0x60) : Target + 0x60, static_cast<int32_t>(QuotaOffset + 8)) && CallsContextStub(Target))
         {
             Quota = Target;
             ++Count;

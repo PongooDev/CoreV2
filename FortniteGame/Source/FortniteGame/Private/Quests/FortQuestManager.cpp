@@ -319,7 +319,8 @@ namespace
     struct FGameDifficultyInfo
     {
         DefineUnrealStruct(FGameDifficultyInfo, FortniteGame)
-        DefineUProperty(int32_t, ContentAccountLevel)
+        // Gone from 10.00 (CL-7704164's row has bIsOnboarding at +0x8 instead): reads 0 there.
+        DefineOptionalUProperty(int32_t, ContentAccountLevel)
         DefineUProperty(float, Difficulty)
     };
 

@@ -16,12 +16,22 @@
 
 namespace
 {
-    // AFortAthenaVehicle::GetPawnAtSeat, an intact native.
+    // IFortVehicleInterface::GetPawnAtSeat's slot in the interface vtable (10.10 CL-7955722: 170, the +0x550 that
+    // IFortVehicleInterface::execGetPawnAtSeat 0x1FCE2A0 and AFortAthenaVehicle::execGetPawnAtSeat 0x1D8BB70 call).
+    // The seat weapon component also sits on vehicles that aren't AFortAthenaVehicles: the B.R.U.T.E. (TestMechVehicle_C,
+    // an AFortCharacterVehicle_Ostrich) has the interface at another offset, and AFortAthenaVehicle's UFunction called on
+    // it read its +0x3C8 as the interface's vtable (#776).
+    int32_t GetPawnAtSeatIndex = -1;
+    // AFortAthenaVehicle::GetPawnAtSeat, an intact native: the fallback where the interface's isn't reflected (before 9.30).
     UFunction* GetPawnAtSeatFunction = nullptr;
 
-    AFortPawn* GetPawnAtSeat(AActor* Vehicle, int32_t SeatIdx)
+    AFortPawn* GetPawnAtSeat(const IFortVehicleInterface* Vehicle, AActor* VehicleActor, int32_t SeatIdx)
     {
-        if (!Vehicle || !GetPawnAtSeatFunction)
+        if (GetPawnAtSeatIndex >= 0)
+        {
+            return Vehicle ? Cast<AFortPawn>(reinterpret_cast<UObject*>(CallVirtual<AFortPlayerPawn*>(Vehicle, GetPawnAtSeatIndex, SeatIdx))) : nullptr;
+        }
+        if (!VehicleActor || !GetPawnAtSeatFunction || !VehicleActor->IsA(AFortAthenaVehicle::StaticClass()))
         {
             return nullptr;
         }
@@ -30,9 +40,17 @@ namespace
         {
             return nullptr;
         }
-        Params.Call(Vehicle);
+        Params.Call(VehicleActor);
         UObject** Result = Params.Get<UObject*>(L"ReturnValue");
         return Result ? Cast<AFortPawn>(*Result) : nullptr;
+    }
+
+    // The one virtual call of IFortVehicleInterface::execGetPawnAtSeat, else -1.
+    int32_t GetPawnAtSeatSlot(UFunction* Function)
+    {
+        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+        const std::vector<int32_t> Displacements = Exec ? Finder::DecodedVirtualCallDisplacements(Exec) : std::vector<int32_t>{};
+        return Displacements.size() == 1 && Displacements[0] > 0 && Displacements[0] % 8 == 0 ? Displacements[0] / 8 : -1;
     }
 }
 
@@ -75,7 +93,7 @@ void UFortVehicleSeatWeaponComponent::OnPawnEnterSeat(const IFortVehicleInterfac
     {
         return;
     }
-    AFortPawn* const Pawn = GetPawnAtSeat(VehicleActor, SeatIdx);
+    AFortPawn* const Pawn = GetPawnAtSeat(Vehicle, VehicleActor, SeatIdx);
     TStructArray<FWeaponSeatDefinition>& Definitions = GetMember_WeaponSeatDefinitions();
     // A seat change (AFortPlayerControllerZone::ServerRequestSeatChange_Implementation, 9.10 0x1879780 -> 0x12F6A30; 9.20
     // 0x18F6570 -> 0x1355F70 and the interface's slot 103) empties the old seat and seats the pawn in the new one without
@@ -87,7 +105,7 @@ void UFortVehicleSeatWeaponComponent::OnPawnEnterSeat(const IFortVehicleInterfac
     {
         FWeaponSeatDefinition& Definition = Definitions[Index];
         UFortWorldItem* const Granted = Definition.SeatIndex != SeatIdx ? Definition.GetVehicleGrantedWeaponItem().Get() : nullptr;
-        if (Granted && !GetPawnAtSeat(VehicleActor, Definition.SeatIndex) && Inventory->FindWorldItem(Granted->ItemEntry.ItemGuid) == Granted)
+        if (Granted && !GetPawnAtSeat(Vehicle, VehicleActor, Definition.SeatIndex) && Inventory->FindWorldItem(Granted->ItemEntry.ItemGuid) == Granted)
         {
             Log::Info(L"Vehicle weapon: {} moves from seat {} to seat {}; {} takes back what seat {} gave", Pawn->GetName().ToStdString(), Definition.SeatIndex, SeatIdx,
                 GetName().ToStdString(), Definition.SeatIndex);
@@ -213,12 +231,15 @@ void UFortVehicleSeatWeaponComponent::HookVTables()
     }
     UClass* const VehicleClass = AFortAthenaVehicle::StaticClass();
     GetPawnAtSeatFunction = VehicleClass ? VehicleClass->FindFunctionByName(FName(L"GetPawnAtSeat", FNAME_Find)) : nullptr;
+    // The interface's UFunction is reflected from 9.30; 9.10-9.21 keep AFortAthenaVehicle's UFunction.
+    UClass* const VehicleInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortVehicleInterface");
+    GetPawnAtSeatIndex = GetPawnAtSeatSlot(VehicleInterface ? VehicleInterface->FindFunctionByName(FName(L"GetPawnAtSeat", FNAME_Find)) : nullptr);
     const int32_t Index = FWeaponSeatDefinition::HasGrantedWeapon() && Member_ActiveSeatIdx.IsAvailable()
         ? Finder::VehicleSeatWeaponOnPawnEnterSeatSlot(Member_WeaponSeatDefinitions.GetOffsetChecked(), Member_ActiveSeatIdx.GetOffsetChecked())
         : -1;
     UObject* const Default = StaticClass()->GetDefaultObject(false);
     void** const DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-    if (!GetPawnAtSeatFunction || Index < 0 || !DefaultVTable)
+    if ((!GetPawnAtSeatFunction && GetPawnAtSeatIndex < 0) || Index < 0 || !DefaultVTable)
     {
         Log::Error(L"Finder: UFortVehicleSeatWeaponComponent::EquipVehicleWeapon is stripped and OnPawnEnterSeat (slot {}) or GetPawnAtSeat ({}) wasn't found, so vehicle seats give no weapon",
             Index, GetPawnAtSeatFunction != nullptr);
@@ -239,6 +260,7 @@ void UFortVehicleSeatWeaponComponent::HookVTables()
         }
     }
     OnPawnEnterSeatIndex = Index;
-    Log::Info(L"Finder: UFortVehicleSeatWeaponComponent::EquipVehicleWeapon is stripped: OnPawnEnterSeat (slot 0x{:X}) equips the seat's weapon after the build's, in {} vtables", Index, Swapped);
+    Log::Info(L"Finder: UFortVehicleSeatWeaponComponent::EquipVehicleWeapon is stripped: OnPawnEnterSeat (slot 0x{:X}) equips the seat's weapon after the build's, in {} vtables; IFortVehicleInterface::GetPawnAtSeat slot {}",
+        Index, Swapped, GetPawnAtSeatIndex);
 #endif
 }

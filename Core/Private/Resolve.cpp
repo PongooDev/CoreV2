@@ -7634,8 +7634,13 @@ bool Finder::ResolvePickupLive()
         const uintptr_t CountSetup = FindInstruction(SpawnMissionItemPickup, SpawnMissionItemPickupEnd, { 0x45, 0x8D, 0x41, 0x01, 0xE8 });
         // 4.1 stores the entry in its FFortCreatePickupData instead (mov [rsp+48h], rax, 0xDB623C) and passes that
         // (lea rcx, [rsp+40h]) to AFortPickup::CreateFromData (0xD73420), the next call.
-        const bool bFromData = CountSetup && FindInstruction(CountSetup + 9, CountSetup + 14, { 0x48, 0x89, 0x44, 0x24, -1 }) == CountSetup + 9;
-        const uintptr_t Pass = CountSetup ? (bFromData ? CountSetup + 9 : FindInstruction(CountSetup + 9, CountSetup + 0x30, { 0x48, 0x8B, 0xD0 })) : 0;
+        const bool bEntryStoredFirst = CountSetup && FindInstruction(CountSetup + 9, CountSetup + 14, { 0x48, 0x89, 0x44, 0x24, -1 }) == CountSetup + 9;
+        // 10.00 (CL-7704164 0x17ABB77) sets the data's two flag bits first (or byte ptr [rsp+7Ah], 3), then stores the
+        // entry after a lea (mov [rsp+48h], rax, 0x17ABB81).
+        const bool bFlagsFirst = CountSetup && !bEntryStoredFirst && FindInstruction(CountSetup + 9, CountSetup + 14, { 0x80, 0x4C, 0x24, -1, 0x03 }) == CountSetup + 9;
+        const uintptr_t EntryStore = bFlagsFirst ? FindInstruction(CountSetup + 14, CountSetup + 0x20, { 0x48, 0x89, 0x44, 0x24, -1 }) : 0;
+        const bool bFromData = bEntryStoredFirst || EntryStore != 0;
+        const uintptr_t Pass = CountSetup ? (bEntryStoredFirst ? CountSetup + 9 : EntryStore ? EntryStore : FindInstruction(CountSetup + 9, CountSetup + 0x30, { 0x48, 0x8B, 0xD0 })) : 0;
         const uintptr_t Create = Pass ? FindRawCall(Pass, SpawnMissionItemPickupEnd) : 0;
         EntryConstructor = Create ? Finder::RelativeTarget(CountSetup + 4, 1, 5) : 0;
         CreatePickup = Create ? Finder::RelativeTarget(Create, 1, 5) : 0;

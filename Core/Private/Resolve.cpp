@@ -13106,6 +13106,23 @@ bool Finder::ResolveLootTierRedirectLive()
             break;
         }
     }
+    // 10.00 moves the groups into config: AFortGameModeAthena's RedirectAthenaLootTierGroups (TMap<FName, FName>) and
+    // SupportedAthenaLootTierGroups (TArray<FName>), and the override (CL-7704164 0x11C1150, slot 0x172) looks the group
+    // up in the map, then keeps it if it is supported, else None. The string is gone, so the slot is the first of the
+    // Athena game mode's own overrides that reads both members.
+    UClass* AthenaClass = Index < 0 && AthenaVTable ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortGameModeAthena") : nullptr;
+    const UProperty* RedirectProperty = AthenaClass ? AthenaClass->FindPropertyByName(FName(L"RedirectAthenaLootTierGroups", FNAME_Find)) : nullptr;
+    const UProperty* SupportedProperty = AthenaClass ? AthenaClass->FindPropertyByName(FName(L"SupportedAthenaLootTierGroups", FNAME_Find)) : nullptr;
+    void** BaseVTable = RedirectProperty && SupportedProperty ? CdoVTable(L"/Script/FortniteGame.FortGameMode") : nullptr;
+    for (int32_t Slot = 0x100; BaseVTable && Index < 0 && Slot < 0x200; ++Slot)
+    {
+        const uintptr_t Own = VTableEntry(AthenaVTable, Slot);
+        if (Own && IsInText(Own) && Own != VTableEntry(BaseVTable, Slot) && Finder::ReadsMemberAt(Own, RedirectProperty->GetOffset_ForInternal())
+            && Finder::ReadsMemberAt(Own, SupportedProperty->GetOffset_ForInternal()))
+        {
+            Index = Slot;
+        }
+    }
     if (Index < 0)
     {
         Log::Error(L"Finder: AFortGameMode::RedirectLootTierGroup slot not found");

@@ -280,6 +280,11 @@ void ABuildingProp_DeimosSpawner::HookVTables()
         Log::Info(L"Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation is native in this build");
         return;
     }
+    if (!HasRiftMembers())
+    {
+        Log::Info(L"Hook ABuildingProp_DeimosSpawner::MinigameStarted: not restored, this build spawns the rift through ABuildingProp_AISpawner");
+        return;
+    }
     if (!AAthenaCreativeRift::HasEncounterSettings() || !UKismetSystemLibrary::HasLoadAsset() || !Finder::ResolveEncounterOverrideCategoryLive())
     {
         Log::Info(L"Hook ABuildingProp_DeimosSpawner::MinigameStarted: not restored, this build's creative rift has no reflected encounter settings, or its override helper isn't found");

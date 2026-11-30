@@ -23609,7 +23609,13 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
 
     // The level save's actor template (FActorTemplateRecord), taken from an actor and put onto one: their stat names.
     const std::vector<uintptr_t> CreateTemplate = Finder::StringRefs(L"STAT_Level_Save_CreateTemplate");
-    const std::vector<uintptr_t> ApplyTemplate = Finder::StringRefs(L"STAT_Level_Save_ApplyTemplate");
+    std::vector<uintptr_t> ApplyTemplate = Finder::StringRefs(L"STAT_Level_Save_ApplyTemplate");
+    if (ApplyTemplate.empty())
+    {
+        // 10.10 (CL-7955722 0x175FF00) moved it to ULevelRecordSpawner::ApplyTemplateRecord, the same body and arguments
+        // as 10.00's ULevelSaveRecord one (0x175E460), under its own stat name.
+        ApplyTemplate = Finder::StringRefs(L"STAT_Record_Spawning_ApplyTemplate");
+    }
     Natives::LevelSave_CreateTemplate = CreateTemplate.size() == 1 ? Finder::FunctionStart(CreateTemplate.front()) : 0;
     Natives::LevelSave_ApplyTemplate = ApplyTemplate.size() == 1 ? Finder::FunctionStart(ApplyTemplate.front()) : 0;
 

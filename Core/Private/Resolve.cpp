@@ -17859,13 +17859,15 @@ bool Finder::ResolveBuildingLootLive()
     // HideContainer moves to five slots after SpawnLoot (3.2 0xA28E20; 3.1 0xA3F6D0 is at three). 7.30 (CL-4834550) adds
     // AllowsContainerItemCacheLootDrops right after SpawnLoot (21.40's order: SpawnLoot, AllowsContainerItemCacheLootDrops,
     // ModifyLootDrops, OnPickupSpawn, InitializeTierGroupData, UnInitializeTierGroupData, HideContainer), so HideContainer
-    // is six after it (slot 0x1C9, 0xE46040; SpawnLoot 0x1C3, the new virtual 0xE31690). Six is tried last.
+    // is six after it (slot 0x1C9, 0xE46040; SpawnLoot 0x1C3, the new virtual 0xE31690). 10.20 (CL-8456527) adds a
+    // virtual right before HideContainer (0x14094A0, slot 0x1D1: logs a tier mesh set whose SearchedMesh is empty or
+    // the unsearched mesh), so it is seven after SpawnLoot (slot 0x1D2, 0x13F8040; SpawnLoot 0x1CB). Seven is tried last.
     void** ContainerVTable = ContainerDefault ? *reinterpret_cast<void***>(ContainerDefault) : nullptr;
     int32_t HideContainerIndex = -1;
     uintptr_t HideContainer = 0;
     uintptr_t HideContainerEnd = 0;
     uintptr_t SearchedState = 0;
-    for (const int32_t Offset : { 3, 5, 6 })
+    for (const int32_t Offset : { 3, 5, 6, 7 })
     {
         if (SpawnLootIndex < 0 || SearchedState)
         {
@@ -17890,7 +17892,7 @@ bool Finder::ResolveBuildingLootLive()
     int32_t InitializeTierGroupDataIndex = InitializeTierGroupDataCall ? VirtualSlot(InitializeTierGroupDataCall) : -1;
     // With 7.30's extra virtual, InitializeTierGroupData is four after SpawnLoot (0x1C7: PostUpdate 0xE54090 calls
     // [rax+0E38h]) and ModifyLootDrops two (one up to 7.20).
-    const bool bItemCacheSlot = SpawnLootIndex >= 0 && HideContainerIndex == SpawnLootIndex + 6;
+    const bool bItemCacheSlot = SpawnLootIndex >= 0 && (HideContainerIndex == SpawnLootIndex + 6 || HideContainerIndex == SpawnLootIndex + 7);
     if (SpawnLootIndex < 0 || (!bItemCacheSlot && (HideContainerIndex != SpawnLootIndex + 5 || InitializeTierGroupDataIndex != SpawnLootIndex + 3))
         || (bItemCacheSlot && InitializeTierGroupDataIndex != SpawnLootIndex + 4))
     {

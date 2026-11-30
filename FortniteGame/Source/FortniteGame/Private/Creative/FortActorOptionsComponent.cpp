@@ -35,6 +35,28 @@ namespace
         }
         return 0;
     }
+
+    // The first copy of Pattern (-1 any byte) in [Begin, End), or 0.
+    uintptr_t FindCode(uintptr_t Begin, uintptr_t End, std::initializer_list<int32_t> Pattern)
+    {
+        for (uintptr_t Address = Begin; Address + Pattern.size() <= End; ++Address)
+        {
+            size_t Index = 0;
+            for (const int32_t Expected : Pattern)
+            {
+                if (Expected >= 0 && *reinterpret_cast<const uint8_t*>(Address + Index) != static_cast<uint8_t>(Expected))
+                {
+                    break;
+                }
+                ++Index;
+            }
+            if (Index == Pattern.size())
+            {
+                return Address;
+            }
+        }
+        return 0;
+    }
 }
 
 bool UFortActorOptionsComponent::SetPropertyOverrides(const TMap<FString, FString>& NewOptions)
@@ -224,6 +246,28 @@ void UFortActorOptionsComponent::HookCallSites()
                 break;
             }
         }
+    }
+
+    // 10.10 (CL-7955722): the game's SetPropertyOverrides (0x15780B0) no longer calls it. Its body is the same (0x1668AD0:
+    // ...; jg; xor eax, eax; ...; call [rax+260h], one slot later than 10.00's 0x258), and so is GetOptionValueNameFromValue's
+    // (0x1667E30) bar its later slot: the one calling the lower slot is GetOptionValueFromName (21.40's order).
+    if (!Natives::UPlaylistUserOptionBase_GetOptionValueFromName && GameSetPropertyOverrides && UPlaylistUserOptionBase::HasCanHaveNoOverride())
+    {
+        const int32_t CanHaveNoOverride = UPlaylistUserOptionBase::CanHaveNoOverrideOffset();
+        const std::initializer_list<int32_t> Body = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x80, 0xB9, CanHaveNoOverride & 0xFF, (CanHaveNoOverride >> 8) & 0xFF, 0x00, 0x00, 0x00,
+            0x48, 0x8B, 0xDA, 0x74, -1, 0x41, 0x83, 0x78, 0x08, 0x01, 0x7F };
+        uintptr_t Lowest = 0;
+        int32_t LowestSlot = INT32_MAX;
+        for (uintptr_t Site = FindCode(Finder::TextBegin(), Finder::TextEnd(), Body); Site; Site = FindCode(Site + 1, Finder::TextEnd(), Body))
+        {
+            const std::vector<int32_t> Slots = Finder::FunctionStart(Site) == Site ? Finder::DecodedVirtualCallDisplacements(Site) : std::vector<int32_t>();
+            if (Slots.size() == 1 && Slots[0] < LowestSlot)
+            {
+                LowestSlot = Slots[0];
+                Lowest = Site;
+            }
+        }
+        Natives::UPlaylistUserOptionBase_GetOptionValueFromName = reinterpret_cast<decltype(Natives::UPlaylistUserOptionBase_GetOptionValueFromName)>(Lowest);
     }
 
     // 9.30's FPropertyOverrideData writers are stripped too; their restoration is what SetPropertyOverrideValues calls there.

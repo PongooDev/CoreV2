@@ -4652,14 +4652,28 @@ namespace
         for (const uintptr_t Ref : Finder::StringRefs(L"%s failed to route PostInitializeComponents.  Please call Super::PostInitializeComponents() in your <className>::PostInitializeComponents() function. "))
         {
             const uintptr_t Test = FindBackward(Ref, 0x60, { 0xF6, -1, -1, -1, 0x00, 0x00, -1, 0x0F, 0x85 });
-            if (!Test || (Byte(Test + 1) & 0xF8) != 0x80 || (Byte(Test + 1) & 0x07) == 0x04)
+            // 10.20 (CL-8456527) shrinks FActorTickFunction to 0x30, so the flag moves below 0x80 and the test takes a
+            // disp8: test byte ptr [rdi+5Bh], 20h; jnz (AActor::PostActorConstruction, 0x2E75B94).
+            const uintptr_t ShortTest = Test ? 0 : FindBackward(Ref, 0x60, { 0xF6, -1, -1, -1, 0x0F, 0x85 });
+            ptrdiff_t Offset = 0;
+            uint32_t Mask = 0;
+            if (Test && (Byte(Test + 1) & 0xF8) == 0x80 && (Byte(Test + 1) & 0x07) != 0x04)
+            {
+                Offset = *reinterpret_cast<const int32_t*>(Test + 2);
+                Mask = Byte(Test + 6);
+            }
+            else if (ShortTest && (Byte(ShortTest + 1) & 0xF8) == 0x40 && (Byte(ShortTest + 1) & 0x07) != 0x04)
+            {
+                Offset = *reinterpret_cast<const int8_t*>(ShortTest + 2);
+                Mask = Byte(ShortTest + 3);
+            }
+            if (Offset <= 0)
             {
                 continue;
             }
-            const ptrdiff_t Offset = *reinterpret_cast<const int32_t*>(Test + 2);
-            bActorInitializedAgree = bActorInitializedAgree && (!ActorInitialized || (ActorInitialized == Offset && ActorInitializedMask == Byte(Test + 6)));
+            bActorInitializedAgree = bActorInitializedAgree && (!ActorInitialized || (ActorInitialized == Offset && ActorInitializedMask == Mask));
             ActorInitialized = Offset;
-            ActorInitializedMask = Byte(Test + 6);
+            ActorInitializedMask = Mask;
         }
         RequireOffset(L"AActor::bActorInitialized", Natives::AActor_bActorInitialized, bActorInitializedAgree ? ActorInitialized : 0);
         Natives::AActor_bActorInitializedMask = Natives::AActor_bActorInitialized > 0 ? ActorInitializedMask : 0;

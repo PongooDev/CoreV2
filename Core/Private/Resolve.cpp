@@ -7679,71 +7679,105 @@ bool Finder::ResolvePickupGiveLive()
 
     UFunction* SpawnMissionItemPickupFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortMissionLibrary:SpawnMissionItemPickup");
     const uintptr_t SpawnMissionItemPickup = SpawnMissionItemPickupFunction ? LastCall(reinterpret_cast<uintptr_t>(SpawnMissionItemPickupFunction->GetNativeFunc())) : 0;
-    const uintptr_t SetPickupTarget = SpawnMissionItemPickup ? LastCall(SpawnMissionItemPickup) : 0;
-    const uintptr_t SetPickupTargetEnd = SetPickupTarget ? Finder::FunctionEnd(SetPickupTarget) : 0;
     void** PickupVTable = CdoVTable(L"/Script/FortniteGame.FortPickup");
-
-    int32_t GiveIndex = -1;
-    for (uintptr_t Call = SetPickupTargetEnd && PickupVTable ? FindRawCall(SetPickupTarget, SetPickupTargetEnd) : 0; Call && GiveIndex < 0; Call = FindRawCall(Call + 1, SetPickupTargetEnd))
+    uintptr_t SetPickupTarget = SpawnMissionItemPickup ? LastCall(SpawnMissionItemPickup) : 0;
+    uintptr_t VirtualSetPickupTarget = 0;
+    // 10.00 makes SetPickupTarget virtual (21.40 has it in AFortPickup's vtable): CL-7704164's SpawnMissionItemPickup
+    // (0x17ABAD0) ends with call [rax+600h] on the new pickup, after its last direct call (FortPlayerPawn::StaticClass
+    // for the IsA). Slot 0xC0 is 0x17496C0, 9.41's direct target 0x16B5F00 in shape.
+    if (const uintptr_t SpawnEnd = SpawnMissionItemPickup && PickupVTable ? Finder::FunctionEnd(SpawnMissionItemPickup) : 0)
     {
-        const uintptr_t Callee = Finder::RelativeTarget(Call, 1, 5);
-        const uintptr_t CalleeEnd = Finder::FunctionEnd(Callee);
-        for (uintptr_t Lea = CalleeEnd ? FindInstruction(Callee, CalleeEnd, { 0x48, 0x8D, 0x05 }) : 0; Lea && GiveIndex < 0; Lea = FindInstruction(Lea + 1, CalleeEnd, { 0x48, 0x8D, 0x05 }))
+        uintptr_t LastRawCall = 0;
+        for (uintptr_t Call = FindRawCall(SpawnMissionItemPickup, SpawnEnd); Call; Call = FindRawCall(Call + 1, SpawnEnd))
         {
-            const uintptr_t Delegate = Finder::RelativeTarget(Lea, 3, 7);
-            if (!IsInText(Delegate) || Delegate == reinterpret_cast<uintptr_t>(Natives::SharedEmptyFunction) || Finder::FunctionStart(Delegate) != Delegate)
+            LastRawCall = IsSecurityCheckCookie(Finder::RelativeTarget(Call, 1, 5)) ? LastRawCall : Call;
+        }
+        uintptr_t LastVirtualCall = 0;
+        for (uintptr_t Site = FindVirtualCall(SpawnMissionItemPickup, SpawnEnd); Site; Site = FindVirtualCall(Site + 1, SpawnEnd))
+        {
+            LastVirtualCall = Site;
+        }
+        if (LastVirtualCall > LastRawCall)
+        {
+            if (const uintptr_t Virtual = VTableEntry(PickupVTable, VirtualSlot(LastVirtualCall)); Virtual && IsInText(Virtual))
             {
-                continue;
-            }
-
-            const uintptr_t DelegateEnd = Finder::FunctionEnd(Delegate);
-            uintptr_t LastVirtualCall = 0;
-            int32_t VirtualCalls = 0;
-            for (uintptr_t Site = DelegateEnd ? FindVirtualCall(Delegate, DelegateEnd) : 0; Site; Site = FindVirtualCall(Site + 1, DelegateEnd))
-            {
-                LastVirtualCall = Site;
-                ++VirtualCalls;
-            }
-
-            // 1.10 keeps the authority check and Destroy of the give (0x6C77C0): "cmp byte [rcx+Role], 3; jnz; test rdx,
-            // rdx; jz; mov r8b, 1; xor edx, edx; jmp AActor::Destroy; ret", with the inventory part stripped.
-            const int32_t Slot = VirtualCalls >= 2 ? VirtualSlot(LastVirtualCall) : -1;
-            const uintptr_t Give = VTableEntry(PickupVTable, Slot);
-            // 4.1 (0xD821A0) reports the pickup to the Athena game state between the checks and Destroy, so it keeps
-            // rbx for this: "push rbx; sub rsp, 20h; cmp byte [rcx+Role], 3; mov rbx, rcx; jnz; test rdx, rdx; jz;
-            // ...; call; mov r8b, 1; xor edx, edx; mov rcx, rbx; add rsp, 20h; pop rbx; jmp AActor::Destroy".
-            const auto IsReportingGive = [](uintptr_t Function)
-            {
-                if (FindInstruction(Function, Function + 23, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x80, 0xB9, -1, -1, 0x00, 0x00, 0x03, 0x48, 0x8B, 0xD9, 0x75, -1, 0x48, 0x85, 0xD2, 0x74, -1 }) != Function)
-                {
-                    return false;
-                }
-                const uintptr_t Destroy = FindInstruction(Function + 23, Function + 0x50, { 0x41, 0xB0, 0x01, 0x33, 0xD2, 0x48, 0x8B, 0xCB, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xE9 });
-                return Destroy && FindRawCall(Function + 23, Destroy) != 0;
-            };
-            // 9.10 (CL-6639283 0x1582CE0) gives the give a third parameter and Destroys only when it is set: "mov [rsp+8],
-            // rbx; push rdi; sub rsp, 20h; cmp byte [rcx+Role], 3; movzx edi, r8b; mov rbx, rcx; jnz; test rdx, rdx; jz;
-            // ...; call; test dil, dil; jz; mov r8b, 1; xor edx, edx; mov rcx, rbx; call AActor::Destroy".
-            const auto IsDestroyPickupGive = [](uintptr_t Function)
-            {
-                if (FindInstruction(Function, Function + 31, { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x80, 0xB9, -1, -1, 0x00, 0x00, 0x03,
-                    0x41, 0x0F, 0xB6, 0xF8, 0x48, 0x8B, 0xD9, 0x75, -1, 0x48, 0x85, 0xD2, 0x74, -1 }) != Function)
-                {
-                    return false;
-                }
-                const uintptr_t Destroy = FindInstruction(Function + 31, Function + 0x50, { 0x40, 0x84, 0xFF, 0x74, -1, 0x41, 0xB0, 0x01, 0x33, 0xD2, 0x48, 0x8B, 0xCB, 0xE8 });
-                return Destroy && FindRawCall(Function + 31, Destroy) != 0;
-            };
-            const bool bDestroyPickupGive = Give && IsDestroyPickupGive(Give);
-            if (Give && (reinterpret_cast<void*>(Give) == Natives::SharedEmptyFunction
-                || FindInstruction(Give, Give + 25, { 0x80, 0xB9, -1, -1, 0x00, 0x00, 0x03, 0x75, -1, 0x48, 0x85, 0xD2, 0x74, -1, 0x41, 0xB0, 0x01, 0x33, 0xD2, 0xE9, -1, -1, -1, -1, 0xC3 }) == Give
-                || IsReportingGive(Give) || bDestroyPickupGive))
-            {
-                GiveIndex = Slot;
-                Natives::AFortPickup_GivePickupToStripped = reinterpret_cast<void*>(Give);
-                Natives::AFortPickup_GivePickupToTakesDestroyPickup = bDestroyPickupGive;
+                VirtualSetPickupTarget = Virtual;
             }
         }
+    }
+
+    int32_t GiveIndex = -1;
+    const auto FindGive = [&](uintptr_t Target)
+    {
+        const uintptr_t SetPickupTargetEnd = Target ? Finder::FunctionEnd(Target) : 0;
+        for (uintptr_t Call = SetPickupTargetEnd && PickupVTable ? FindRawCall(Target, SetPickupTargetEnd) : 0; Call && GiveIndex < 0; Call = FindRawCall(Call + 1, SetPickupTargetEnd))
+        {
+            const uintptr_t Callee = Finder::RelativeTarget(Call, 1, 5);
+            const uintptr_t CalleeEnd = Finder::FunctionEnd(Callee);
+            for (uintptr_t Lea = CalleeEnd ? FindInstruction(Callee, CalleeEnd, { 0x48, 0x8D, 0x05 }) : 0; Lea && GiveIndex < 0; Lea = FindInstruction(Lea + 1, CalleeEnd, { 0x48, 0x8D, 0x05 }))
+            {
+                const uintptr_t Delegate = Finder::RelativeTarget(Lea, 3, 7);
+                if (!IsInText(Delegate) || Delegate == reinterpret_cast<uintptr_t>(Natives::SharedEmptyFunction) || Finder::FunctionStart(Delegate) != Delegate)
+                {
+                    continue;
+                }
+
+                const uintptr_t DelegateEnd = Finder::FunctionEnd(Delegate);
+                uintptr_t LastVirtualCall = 0;
+                int32_t VirtualCalls = 0;
+                for (uintptr_t Site = DelegateEnd ? FindVirtualCall(Delegate, DelegateEnd) : 0; Site; Site = FindVirtualCall(Site + 1, DelegateEnd))
+                {
+                    LastVirtualCall = Site;
+                    ++VirtualCalls;
+                }
+
+                // 1.10 keeps the authority check and Destroy of the give (0x6C77C0): "cmp byte [rcx+Role], 3; jnz; test rdx,
+                // rdx; jz; mov r8b, 1; xor edx, edx; jmp AActor::Destroy; ret", with the inventory part stripped.
+                const int32_t Slot = VirtualCalls >= 2 ? VirtualSlot(LastVirtualCall) : -1;
+                const uintptr_t Give = VTableEntry(PickupVTable, Slot);
+                // 4.1 (0xD821A0) reports the pickup to the Athena game state between the checks and Destroy, so it keeps
+                // rbx for this: "push rbx; sub rsp, 20h; cmp byte [rcx+Role], 3; mov rbx, rcx; jnz; test rdx, rdx; jz;
+                // ...; call; mov r8b, 1; xor edx, edx; mov rcx, rbx; add rsp, 20h; pop rbx; jmp AActor::Destroy".
+                const auto IsReportingGive = [](uintptr_t Function)
+                {
+                    if (FindInstruction(Function, Function + 23, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x80, 0xB9, -1, -1, 0x00, 0x00, 0x03, 0x48, 0x8B, 0xD9, 0x75, -1, 0x48, 0x85, 0xD2, 0x74, -1 }) != Function)
+                    {
+                        return false;
+                    }
+                    const uintptr_t Destroy = FindInstruction(Function + 23, Function + 0x50, { 0x41, 0xB0, 0x01, 0x33, 0xD2, 0x48, 0x8B, 0xCB, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xE9 });
+                    return Destroy && FindRawCall(Function + 23, Destroy) != 0;
+                };
+                // 9.10 (CL-6639283 0x1582CE0) gives the give a third parameter and Destroys only when it is set: "mov [rsp+8],
+                // rbx; push rdi; sub rsp, 20h; cmp byte [rcx+Role], 3; movzx edi, r8b; mov rbx, rcx; jnz; test rdx, rdx; jz;
+                // ...; call; test dil, dil; jz; mov r8b, 1; xor edx, edx; mov rcx, rbx; call AActor::Destroy".
+                const auto IsDestroyPickupGive = [](uintptr_t Function)
+                {
+                    if (FindInstruction(Function, Function + 31, { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x80, 0xB9, -1, -1, 0x00, 0x00, 0x03,
+                        0x41, 0x0F, 0xB6, 0xF8, 0x48, 0x8B, 0xD9, 0x75, -1, 0x48, 0x85, 0xD2, 0x74, -1 }) != Function)
+                    {
+                        return false;
+                    }
+                    const uintptr_t Destroy = FindInstruction(Function + 31, Function + 0x50, { 0x40, 0x84, 0xFF, 0x74, -1, 0x41, 0xB0, 0x01, 0x33, 0xD2, 0x48, 0x8B, 0xCB, 0xE8 });
+                    return Destroy && FindRawCall(Function + 31, Destroy) != 0;
+                };
+                const bool bDestroyPickupGive = Give && IsDestroyPickupGive(Give);
+                if (Give && (reinterpret_cast<void*>(Give) == Natives::SharedEmptyFunction
+                    || FindInstruction(Give, Give + 25, { 0x80, 0xB9, -1, -1, 0x00, 0x00, 0x03, 0x75, -1, 0x48, 0x85, 0xD2, 0x74, -1, 0x41, 0xB0, 0x01, 0x33, 0xD2, 0xE9, -1, -1, -1, -1, 0xC3 }) == Give
+                    || IsReportingGive(Give) || bDestroyPickupGive))
+                {
+                    GiveIndex = Slot;
+                    Natives::AFortPickup_GivePickupToStripped = reinterpret_cast<void*>(Give);
+                    Natives::AFortPickup_GivePickupToTakesDestroyPickup = bDestroyPickupGive;
+                }
+            }
+        }
+
+    };
+    FindGive(SetPickupTarget);
+    if (GiveIndex < 0 && VirtualSetPickupTarget && VirtualSetPickupTarget != SetPickupTarget)
+    {
+        FindGive(VirtualSetPickupTarget);
+        SetPickupTarget = GiveIndex >= 0 ? VirtualSetPickupTarget : SetPickupTarget;
     }
 
     if (GiveIndex < 0)

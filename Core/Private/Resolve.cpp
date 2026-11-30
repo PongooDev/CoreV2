@@ -16786,6 +16786,71 @@ int32_t Finder::VehicleOnExitVehicleSlot(void** InterfaceVTable, int32_t SeatWea
     return -1;
 }
 
+int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t ExitSlot)
+{
+    // The pawn's vehicle state update (10.00 CL-7658179 0x19BD670, 10.20 CL-8456527 0x19BB080) tells the vehicle through
+    // its interface when the pawn leaves a seat: OnExitVehicle (slot 16, its pawn and seat) when it gets out,
+    // HandleSeatChange (21.40's name; slot 51, +0x198, its pawn and the seat it moved out of) when it changes seat.
+    // AFortCharacterVehicle's OnExitVehicle (10.00 0x11966B0) calls the interface's own (0x1695B40), and its
+    // HandleSeatChange is the interface's own (0x1697C10): both end in the
+    // seat's exit sound helper (0x16A1D50; 10.20 0x16E7DC0, HandleSeatChange 0x16DD940). It is the one short slot past
+    // OnExitVehicle calling something OnExitVehicle's callees call and it doesn't.
+    const uintptr_t Exit = VTableEntry(InterfaceVTable, ExitSlot);
+    if (!Exit || ExitSlot < 0)
+    {
+        return -1;
+    }
+    TSet<uintptr_t> ExitCallees;
+    for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Exit))
+    {
+        ExitCallees.Add(Target);
+    }
+    TSet<uintptr_t> Helpers;
+    for (const uintptr_t Callee : ExitCallees)
+    {
+        if (!IsInText(Callee) || Finder::FunctionStart(Callee) != Callee)
+        {
+            continue;
+        }
+        for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Callee))
+        {
+            if (!ExitCallees.Contains(Target))
+            {
+                Helpers.Add(Target);
+            }
+        }
+    }
+    int32_t Found = -1;
+    for (int32_t Index = ExitSlot + 1; Index < ExitSlot + 0x40; ++Index)
+    {
+        const uintptr_t Entry = VTableEntry(InterfaceVTable, Index);
+        if (!Entry || Finder::IsStubFunction(Entry) || Finder::FunctionStart(Entry) != Entry || Finder::FunctionEnd(Entry) - Entry >= 0x100)
+        {
+            continue;
+        }
+        bool bCallsHelper = false;
+        for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Entry))
+        {
+            bCallsHelper = bCallsHelper || Helpers.Contains(Target);
+        }
+        if (!bCallsHelper)
+        {
+            continue;
+        }
+        if (Found >= 0)
+        {
+            Log::Error(L"Finder: IFortVehicleInterface::HandleSeatChange is ambiguous ({} and {})", Found, Index);
+            return -1;
+        }
+        Found = Index;
+    }
+    if (Found >= 0)
+    {
+        Log::Info(L"Finder: IFortVehicleInterface::HandleSeatChange is slot {}", Found);
+    }
+    return Found;
+}
+
 int32_t Finder::VehicleForceSeatSinglePawnSlot()
 {
     // AFortAthenaVehicle::ForceSeatPawns, CanForcePawnToSeat and ForceSeatSinglePawn are adjacent (21.40 slots 299-301;

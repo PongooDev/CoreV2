@@ -73,6 +73,8 @@ public:
     static void HookVTables();
     // After UFortVehicleSeatWeaponComponent::HookVTables, which finds the seat weapon's slots.
     static void HookVehicleInterfaceVTables();
+    // IFortVehicleInterface::OnExitVehicle's slot once HookVehicleInterfaceVTables found it, else -1.
+    static int32_t OnExitVehicleSlot() { return OnExitVehicleIndex; }
 
 private:
     using FOnExitVehicleFunction = void (*)(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx);
@@ -80,6 +82,7 @@ private:
     static inline TMap<void**, FOnExitVehicleFunction> OnExitVehicleOGs;
     // IFortVehicleInterface's offset in the vehicle (9.10 and 9.20: +0x3B8).
     static inline ptrdiff_t VehicleInterfaceOffset = 0;
+    static inline int32_t OnExitVehicleIndex = -1;
     static void OnExitVehicleHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx);
     static void ServerUpdatePhysicsParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);
     static void ServerMove_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);

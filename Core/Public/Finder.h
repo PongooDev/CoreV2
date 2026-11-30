@@ -291,6 +291,11 @@ namespace Finder
     // (the one that reaches the seat weapon component's OnPawnEnterSeat, SeatWeaponEnterSlot) sharing a helper with it.
     // -1 when not found.
     int32_t VehicleOnExitVehicleSlot(void** InterfaceVTable, int32_t SeatWeaponEnterSlot);
+    // 10.00+: IFortVehicleInterface::HandleSeatChange's slot, which the pawn's vehicle state update calls with the seat a
+    // pawn moved out of in a seat change (10.00 and 10.20: 51), read from a vehicle class that keeps the interface's own
+    // (AFortCharacterVehicle).
+    // -1 when not found or not unique.
+    int32_t VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t ExitSlot);
     // AFortAthenaVehicle::ForceSeatSinglePawn(AFortPlayerPawn*, int32)'s slot, two after ForceSeatPawns. -1 when not found.
     int32_t VehicleForceSeatSinglePawnSlot();
     // 9.00+: AFortAthenaMutator_DeployToVehicle::FortGameStateAthena_OnOpenParachute's slot, the short override reading

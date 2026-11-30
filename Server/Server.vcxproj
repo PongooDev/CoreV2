@@ -832,6 +832,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\UI\FortUITeamInfo.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortWeapon.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortProjectileAthena.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortCharacterVehicle.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortVehicleSeatWeaponComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortWeaponRangedMountedCannon.cpp" />
     <ClCompile Include="..\ThirdParty\MinHook\src\buffer.c">

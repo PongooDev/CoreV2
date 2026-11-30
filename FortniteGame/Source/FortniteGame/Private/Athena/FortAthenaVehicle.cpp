@@ -335,6 +335,7 @@ void AFortAthenaVehicle::HookVehicleInterfaceVTables()
         return;
     }
     VehicleInterfaceOffset = Interface - reinterpret_cast<uint8_t*>(Default);
+    OnExitVehicleIndex = Index;
 
     int32_t Swapped = 0;
     int32_t Intact = 0;

@@ -114,6 +114,7 @@
 #include "Missions/FortMissionLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "VivoxVoiceChatToken.h"
+#include "Vehicles/FortCharacterVehicle.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 #include "Weapons/FortWeaponRangedMountedCannon.h"
 
@@ -535,6 +536,8 @@ static void InstallHooks()
             UFortVehicleSeatWeaponComponent::HookVTables();
             // ... and taking it back on the way out: OnExitVehicle's step and ForceEquipValidWeapon, both stripped (#698).
             AFortAthenaVehicle::HookVehicleInterfaceVTables();
+            // 10.00+'s B.R.U.T.E.: the same step in AFortCharacterVehicle's OnExitVehicle and seat change (#787).
+            AFortCharacterVehicle::HookVehicleInterfaceVTables(AFortAthenaVehicle::OnExitVehicleSlot());
             AFortPlayerController::HookForceEquipValidWeaponVTables();
             AFortOctopusVehicle::HookCallSites();
             Finder::ResolveAthenaHeroLive();

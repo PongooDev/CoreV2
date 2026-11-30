@@ -3653,7 +3653,10 @@ bool AFortPlayerController::ForceEquipValidWeapon()
 #if WITH_SERVER_CODE
     AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(static_cast<AFortPawn*>(MyFortPawn));
     AFortInventory* const Inventory = WorldInventory;
-    if (!PlayerPawn || PlayerPawn->Role != ROLE_Authority)
+    // A B.R.U.T.E. driver who moved from the gunner seat: UnEquipVehicleWeapon (10.00 CL-7658179 0x129CB90) asks this
+    // controller, which possesses the vehicle, while the player's own pawn sits in the driver seat. Core's: the vehicle
+    // holds none of the player's items.
+    if (!PlayerPawn || PlayerPawn->Role != ROLE_Authority || Cast<AFortCharacterVehicle>(reinterpret_cast<UObject*>(PlayerPawn)))
     {
         return false;
     }

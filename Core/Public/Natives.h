@@ -985,6 +985,14 @@ namespace Natives
     // the spectator broadcast when one is on, and nothing else. The pawn's DBNO handling is its one caller left (6.02
     // 0xC5BF7C); the controller's pawn-death handler, which was the other, is stripped. Null where it isn't found.
     inline void (*AFortPlayerStateAthena_SetDeathInfo)(AFortPlayerStateAthena* This, const FDeathInfo& InDeathInfo) = nullptr;
+    // 10.00 (CL-7704164) inlines the store into the DBNO handling (0x12614D0): set where Finder::ResolveSetDeathInfoLive
+    // found that copy instead (its bInitialized store at 0x1261D60, then ForceNetUpdate's slot), with the two calls it
+    // ends with: UDemoNetDriver::IsRecording (0x2FB19F0, on the world's DemoNetDriver) and the replay's record of the
+    // death (0x1245550; the name is Core's: it hands the game state's replay its death event, with the death's place
+    // and tags). AFortPlayerStateAthena::SetDeathInfo then does what that copy does.
+    inline bool AFortPlayerStateAthena_SetDeathInfoInlined = false;
+    inline bool (*UDemoNetDriver_IsRecording)(const UObject* This) = nullptr;
+    inline void (*AFortPlayerStateAthena_RecordDeathForReplay)(AFortPlayerStateAthena* This) = nullptr;
     // From 6.01, found with it: what FDeathInfo::DeathCircumstance holds for a pawn (6.02 0xC5F320, 6.01 0xC5CAB0; not
     // named in the 21.40 exports either), a static that takes the pawn and may be given none. Bit 0 is a tag of the
     // pawn's own, bits 1 and 2 tags of the vehicle it was last in (VehicleStateLastTick): OnRep_DeathInfo's kill feed

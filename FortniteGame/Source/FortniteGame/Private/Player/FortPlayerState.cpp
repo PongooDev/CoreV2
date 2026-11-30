@@ -404,6 +404,36 @@ void AFortPlayerStateAthena::ClearDeathInfo()
 #endif
 }
 
+void AFortPlayerStateAthena::SetDeathInfo(const FDeathInfo& InDeathInfo)
+{
+    if (Natives::AFortPlayerStateAthena_SetDeathInfo)
+    {
+        Natives::AFortPlayerStateAthena_SetDeathInfo(this, InDeathInfo);
+        return;
+    }
+#if WITH_SERVER_CODE
+    // 10.00's copy inlined in the pawn's DBNO handling (0x12614D0, 0x1261D02 to 0x1261D96): the fields over the player
+    // state's, DeathTags by FGameplayTagContainer's assignment (0x2D08EA0), the unreflected byte at +0x48 (the game
+    // mode's respawn answer at the knock; the fields here start from the stored info, so it stays as stored), then
+    // bInitialized, ForceNetUpdate (slot 0xB8), and the replay's record of the death (0x1245550) while the world's
+    // UDemoNetDriver records (0x2FB19F0).
+    if (!Natives::AFortPlayerStateAthena_SetDeathInfoInlined || !HasSetDeathInfo())
+    {
+        return;
+    }
+    FDeathInfo& Stored = DeathInfo;
+    FDeathInfo::StaticStruct()->CopyScriptStruct(&Stored, &InDeathInfo);
+    Stored.bInitialized = true;
+    ForceNetUpdate();
+    UWorld* World = GetWorld();
+    UObject* DemoNetDriver = World ? reinterpret_cast<UObject*>(static_cast<UDemoNetDriver*>(World->DemoNetDriver)) : nullptr;
+    if (DemoNetDriver && Natives::UDemoNetDriver_IsRecording && Natives::UDemoNetDriver_IsRecording(DemoNetDriver) && Natives::AFortPlayerStateAthena_RecordDeathForReplay)
+    {
+        Natives::AFortPlayerStateAthena_RecordDeathForReplay(this);
+    }
+#endif
+}
+
 void AFortPlayerStateAthena::ClientReportKill(AFortPlayerStateAthena* KilledPlayer)
 {
     UFunction* Function = FindStaticFunction_ClientReportKill();

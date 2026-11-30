@@ -20807,7 +20807,7 @@ bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathC
     static bool bSearched = false;
     if (bSearched)
     {
-        return Natives::AFortPlayerStateAthena_SetDeathInfo != nullptr;
+        return Natives::AFortPlayerStateAthena_SetDeathInfo != nullptr || Natives::AFortPlayerStateAthena_SetDeathInfoInlined;
     }
     bSearched = true;
 
@@ -20869,6 +20869,8 @@ bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathC
     uintptr_t GetDeathCircumstance = 0;
     int32_t InfoSlot = -1;
     bool bInfoUsesRbp = false;
+    bool bInlined = false;
+    uintptr_t InlinedAt = 0;
     void** PawnVTable = ToDeathCause && DeathInfoOffset > 0 && InitializedOffset > DeathInfoOffset && CauseInInfo > 0 && CauseInInfo < 0x40 ? CdoVTable(L"/Script/FortniteGame.FortPlayerPawnAthena") : nullptr;
     FirstVTableIndexWhere(PawnVTable, [&](uintptr_t Entry)
     {
@@ -20909,6 +20911,44 @@ bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathC
                 const uintptr_t Callee = Call + 5 <= End && Byte(Call) == 0xE8 ? Finder::RelativeTarget(Call, 1, 5) : 0;
                 Store = Callee && IsStore(Callee) ? Callee : 0;
             }
+            if (!Store && !bInlined)
+            {
+                // 10.00 (CL-7704164) inlines the store here (0x12614D0): the fields copied over the player state's
+                // ("mov [rdi+11A0h], rax" first, 0x1261D02), "mov byte ptr [rdi+11C4h], 1" (bInitialized, 0x1261D60),
+                // ForceNetUpdate ("call qword ptr [rax+5C0h]"), then the world's DemoNetDriver ("mov rcx, [rax+0E0h]"),
+                // UDemoNetDriver::IsRecording (0x2FB19F0) and, if it records, the replay's record (0x1245550).
+                const uintptr_t Limit = std::min(End, CauseStore + 0x400);
+                uintptr_t Copy = 0;
+                for (uintptr_t Site = AfterCause; Site + 7 <= Limit && !Copy; ++Site)
+                {
+                    Copy = (Byte(Site) & 0xFB) == 0x48 && IsDisp32Access(Site + 1, 0x89, -1, DeathInfoOffset) ? Site : 0;
+                }
+                uintptr_t Initialize = 0;
+                for (uintptr_t Site = Copy; Site && Site + 7 <= std::min(Limit, Copy + 0x80) && !Initialize; ++Site)
+                {
+                    Initialize = IsDisp32Access(Site, 0xC6, 0, InitializedOffset) && (Byte(Site + 1) & 0x07) == (Byte(Copy + 2) & 0x07) && Byte(Site + 6) == 0x01 ? Site : 0;
+                }
+                const uintptr_t Update = Initialize ? FindInstruction(Initialize + 7, Initialize + 0x18, { 0xFF, 0x90 }) : 0;
+                const int32_t UpdateSlot = Update ? *reinterpret_cast<const int32_t*>(Update + 2) / 8 : -1;
+                const uintptr_t DemoLoad = Update ? FindInstruction(Update + 6, Update + 0x30, { 0x48, 0x8B, 0x88 }) : 0;
+                const uintptr_t RecordingCall = DemoLoad ? FindInstruction(DemoLoad + 7, DemoLoad + 0x18, { 0xE8 }) : 0;
+                const uintptr_t RecordCall = RecordingCall ? FindInstruction(RecordingCall + 5, RecordingCall + 0x18, { 0xE8 }) : 0;
+                const uintptr_t IsRecording = RecordingCall ? Finder::RelativeTarget(RecordingCall, 1, 5) : 0;
+                const uintptr_t Record = RecordCall ? Finder::RelativeTarget(RecordCall, 1, 5) : 0;
+                // IsRecording is a leaf without .pdata, so FunctionStart doesn't know it.
+                if (UpdateSlot != Natives::AActor_ForceNetUpdateIndex || UpdateSlot < 0 || !IsInText(IsRecording) || !Record || Finder::FunctionStart(Record) != Record)
+                {
+                    continue;
+                }
+                bInlined = true;
+                Handling = Entry;
+                InfoSlot = Slot;
+                bInfoUsesRbp = bRbp;
+                Natives::UDemoNetDriver_IsRecording = reinterpret_cast<decltype(Natives::UDemoNetDriver_IsRecording)>(IsRecording);
+                Natives::AFortPlayerStateAthena_RecordDeathForReplay = reinterpret_cast<decltype(Natives::AFortPlayerStateAthena_RecordDeathForReplay)>(Record);
+                InlinedAt = Initialize;
+                return true;
+            }
             if (!Store)
             {
                 continue;
@@ -20930,6 +20970,15 @@ bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathC
         }
         return false;
     });
+    if (bInlined)
+    {
+        Natives::AFortPlayerStateAthena_SetDeathInfoInlined = true;
+        Log::Info(L"Finder: the player state's death store is inlined in the pawn's DBNO handling 0x{:X} (its FDeathInfo at {}+0x{:X}, bInitialized +0x{:X} set at 0x{:X}, ForceNetUpdate slot 0x{:X}): "
+            L"Core's stores it that way, with UDemoNetDriver::IsRecording 0x{:X} and the replay's record 0x{:X}",
+            Rva(Handling), bInfoUsesRbp ? L"rbp" : L"rsp", InfoSlot, InitializedOffset, Rva(InlinedAt), Natives::AActor_ForceNetUpdateIndex,
+            Rva(reinterpret_cast<uintptr_t>(Natives::UDemoNetDriver_IsRecording)), Rva(reinterpret_cast<uintptr_t>(Natives::AFortPlayerStateAthena_RecordDeathForReplay)));
+        return true;
+    }
     if (!SetDeathInfo)
     {
         Log::Error(L"Finder: the player state's death store not found (ToDeathCause 0x{:X}, DeathInfo +0x{:X}, bInitialized +0x{:X}): a player's death is stored field by field, without bInitialized, so the game's own respawn code doesn't move a respawned player to its respawn place",

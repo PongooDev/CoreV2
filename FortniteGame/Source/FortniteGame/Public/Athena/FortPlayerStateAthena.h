@@ -358,8 +358,14 @@ public:
     // Core's): InDeathInfo copied whole over DeathInfo and bInitialized set, which is what makes it a death to the game's
     // own code (IsPlayerDead, IsRespawningAllowed's storm rule, FinishRestartPlayer's move to the respawn place). The
     // build's own function, called; only where Finder::ResolveSetDeathInfoLive found it (from 6.01).
-    static bool HasSetDeathInfo() { return Natives::AFortPlayerStateAthena_SetDeathInfo != nullptr && Member_DeathInfo.IsAvailable() && FDeathInfo::StaticStruct() != nullptr; }
-    void SetDeathInfo(const FDeathInfo& InDeathInfo) { Natives::AFortPlayerStateAthena_SetDeathInfo(this, InDeathInfo); }
+    // 10.00 (CL-7704164) inlines it into its one caller (AFortPlayerStateAthena_SetDeathInfoInlined): Core's SetDeathInfo
+    // does what the inlined copy does there.
+    static bool HasSetDeathInfo()
+    {
+        return (Natives::AFortPlayerStateAthena_SetDeathInfo != nullptr || Natives::AFortPlayerStateAthena_SetDeathInfoInlined) && Member_DeathInfo.IsAvailable()
+            && FDeathInfo::StaticStruct() != nullptr;
+    }
+    void SetDeathInfo(const FDeathInfo& InDeathInfo);
 
     // From 6.00 (CL-4402180) the squad bar's states are the death info's: the player state's GetDeathInfo, IsPlayerDead
     // and IsSquadDead are new there, and the HUD's team member widget (UAthenaPlayerInfoBase::SetPlayerState, 6.00

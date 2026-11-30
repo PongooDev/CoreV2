@@ -436,7 +436,8 @@ FAIAssignmentInfo* AFortAIGoalManager::GetAssignmentInfo(AFortAIController* AI)
     {
         return nullptr;
     }
-    return static_cast<FAIAssignmentInfo*>(Natives::AFortAIGoalManager_GetAssignmentInfo(this, AI));
+    // 10.20 (CL-8456527) keys ActiveAIAssignments by the AI's UAIGoalComponent.
+    return static_cast<FAIAssignmentInfo*>(Natives::AFortAIGoalManager_GetAssignmentInfo(this, AI->GetGoalUser(reinterpret_cast<UObject*>(static_cast<AController*>(AI)))));
 }
 
 namespace
@@ -490,7 +491,7 @@ void AFortAIGoalManager::AddValidGoalsForAIToEQI(AFortAIPawn* Pawn, const TArray
     }
     for (UObject* Assignment : Assignments)
     {
-        if (Assignment && Natives::UFortAIAssignment_CanPawnUse(Assignment, Pawn))
+        if (Assignment && Natives::UFortAIAssignment_CanPawnUse(Assignment, AI->GetGoalUser(reinterpret_cast<UObject*>(Pawn))))
         {
             static_cast<UFortAIAssignment*>(Assignment)->AddValidGoalsForAIToEQI(AI, Pawn, QueryInstance);
         }
@@ -523,7 +524,7 @@ void AFortAIGoalManager::AddValidGoalsForAI(AFortAIPawn* Pawn, const TArray<UObj
     }
     for (UObject* Assignment : Assignments)
     {
-        if (Assignment && Natives::UFortAIAssignment_CanPawnUse(Assignment, Pawn))
+        if (Assignment && Natives::UFortAIAssignment_CanPawnUse(Assignment, AI->GetGoalUser(reinterpret_cast<UObject*>(Pawn))))
         {
             static_cast<UFortAIAssignment*>(Assignment)->AddValidGoalsForAI(AI, Pawn, OutGoals);
         }
@@ -577,8 +578,9 @@ bool AFortAIGoalManager::SetFrustrationDiscouragement(AFortAIController* AI, flo
 #if WITH_SERVER_CODE
     if (Natives::AFortAIGoalManager_SetFrustrationDiscouragement)
     {
-        // 5.0+ keeps Epic's (it also passes the pawn's location to the world's UFortNavSystem first).
-        return Natives::AFortAIGoalManager_SetFrustrationDiscouragement(this, AI, DiscouragementDuration);
+        // 5.0+ keeps Epic's (it also passes the pawn's location to the world's UFortNavSystem first). 10.20's
+        // (CL-8456527 0x1022280) takes the AI's UAIGoalComponent and calls its virtuals.
+        return AI ? Natives::AFortAIGoalManager_SetFrustrationDiscouragement(this, AI->GetGoalUser(reinterpret_cast<UObject*>(static_cast<AController*>(AI))), DiscouragementDuration) : false;
     }
 
     FAIAssignmentInfo* AssignmentInfo = GetAssignmentInfo(AI);

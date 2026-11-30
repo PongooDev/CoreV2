@@ -581,7 +581,9 @@ namespace Natives
     inline ptrdiff_t FEnvQueryInstance_ValueSize = -1;
     inline ptrdiff_t FEnvQueryInstance_Owner = -1;
     inline ptrdiff_t UFortAIAssignment_Goals = -1;
-    inline bool (*UFortAIAssignment_CanPawnUse)(UObject* This, APawn* Pawn) = nullptr;
+    // Up to 10.10 they take the pawn and the controller; 10.20 (CL-8456527) passes the controller's UAIGoalComponent to
+    // both (AFortAIController::GetGoalUser).
+    inline bool (*UFortAIAssignment_CanPawnUse)(UObject* This, UObject* User) = nullptr;
     inline bool (*FFortAIGoal_CanAIUse)(const void* Goal, UObject* AI, UObject* Settings) = nullptr;
     inline void* (*AFortAIGoalManager_GetAssignmentInfo)(UObject* This, UObject* AI) = nullptr;
     // 5.0+ keeps AFortAIGoalManager::SetFrustrationDiscouragement(AFortAIController*, float) (6.00 CL-4395664 0xA93B00,

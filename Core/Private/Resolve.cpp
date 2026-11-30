@@ -8899,7 +8899,10 @@ bool Finder::ResolveAssignmentGoalChecksLive(ptrdiff_t MaxAIForAssignmentOffset,
 
     // The goal loop (1.9 0x315C20) rejects a query result's assignment through its pawn check (1.9 0x2D5C80, reads
     // MaxAIAllowedForAssignment) and the goal through its AI check (1.9 0x3679B0, reads MaxAIAllowedPerGoal).
-    const uintptr_t Loop = FunctionOf(L"Found only invalid goal(s).  Pawn: %s");
+    // 10.20 (CL-8456527 0x1022B70) words it "Found only invalid goal(s). %s" and passes the AI's UAIGoalComponent to
+    // both checks (0xFEC7E0, 0x107B390), which AFortAIController::GetGoalUser hands them.
+    uintptr_t Loop = FunctionOf(L"Found only invalid goal(s).  Pawn: %s");
+    Loop = Loop ? Loop : FunctionOf(L"Found only invalid goal(s). %s");
     const uintptr_t LoopEnd = Loop ? Finder::FunctionEnd(Loop) : 0;
     uintptr_t PawnCheck = 0;
     uintptr_t GoalCheck = 0;

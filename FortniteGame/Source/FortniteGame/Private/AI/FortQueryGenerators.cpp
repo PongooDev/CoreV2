@@ -176,7 +176,7 @@ void UFortQueryGenerator_SpecificAssignmentGoals::GenerateItems(void* QueryInsta
     // placement actors (#143: a mimic spawned with no perceived enemy got no target and turned back into a chest).
     const bool bChecksGoals = Natives::UFortAIAssignment_CanPawnUse && Natives::FFortAIGoal_CanAIUse;
     const FScriptArray& Goals = *reinterpret_cast<const FScriptArray*>(reinterpret_cast<uint8_t*>(Assignment) + Natives::UFortAIAssignment_Goals);
-    if (bChecksGoals && !Natives::UFortAIAssignment_CanPawnUse(Assignment, Pawn))
+    if (bChecksGoals && !Natives::UFortAIAssignment_CanPawnUse(Assignment, Controller->GetGoalUser(reinterpret_cast<UObject*>(Pawn))))
     {
         LogAssignmentGoals(Pawn, Identifier, L"the assignment doesn't take this pawn", 0, Goals.Num());
         return;
@@ -188,7 +188,7 @@ void UFortQueryGenerator_SpecificAssignmentGoals::GenerateItems(void* QueryInsta
     for (int32_t Index = 0; Index < Goals.Num(); ++Index)
     {
         const uint8_t* Goal = static_cast<const uint8_t*>(Goals.GetData()) + static_cast<size_t>(Index) * GoalSize;
-        if (HasValidGoal(Goal) && (!bChecksGoals || Natives::FFortAIGoal_CanAIUse(Goal, Controller, Settings)))
+        if (HasValidGoal(Goal) && (!bChecksGoals || Natives::FFortAIGoal_CanAIUse(Goal, Controller->GetGoalUser(reinterpret_cast<UObject*>(static_cast<AController*>(Controller))), Settings)))
         {
             AddGoalItem(QueryInstance, reinterpret_cast<AActor*>(reinterpret_cast<const FWeakObjectPtr*>(Goal)->Get()), Assignment, Goal);
             ++Usable;
@@ -211,7 +211,7 @@ void UFortAIAssignment::AddValidGoalsForAIToEQI(AFortAIController* AI, AFortAIPa
     for (int32_t Index = 0; Index < Goals.Num(); ++Index)
     {
         const uint8_t* Goal = static_cast<const uint8_t*>(Goals.GetData()) + static_cast<size_t>(Index) * GoalSize;
-        if (Natives::FFortAIGoal_CanAIUse(Goal, reinterpret_cast<UObject*>(static_cast<AController*>(AI)), Settings))
+        if (Natives::FFortAIGoal_CanAIUse(Goal, AI->GetGoalUser(reinterpret_cast<UObject*>(static_cast<AController*>(AI))), Settings))
         {
             AddGoalItem(QueryInstance, reinterpret_cast<AActor*>(reinterpret_cast<const FWeakObjectPtr*>(Goal)->Get()), this, Goal);
         }

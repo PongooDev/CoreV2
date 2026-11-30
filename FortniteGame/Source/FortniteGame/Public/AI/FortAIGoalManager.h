@@ -90,8 +90,14 @@ class AFortAIController : public AAIController
 public:
     DefineUProperty(AFortAIPawn*, MyFortPawn)
 
+    // 10.20 (CL-8456527): the AI takes goals through this component (FFortAIGoal::GoalComponentsAssignedToGoal).
+    DefineUProperty(UObject*, AIGoalComponent)
+
     static bool HasMyFortPawn() { return Member_MyFortPawn.IsAvailable(); }
     UObject* GetEncounterInfo();
+    // Who the assignment and goal checks (UFortAIAssignment_CanPawnUse, FFortAIGoal_CanAIUse) take for this AI: its
+    // UAIGoalComponent from 10.20 (the goal loop 0x1022B70 passes it to both), else User (the pawn, or the controller).
+    UObject* GetGoalUser(UObject* User) { return Member_AIGoalComponent.IsAvailable() ? AIGoalComponent : User; }
 };
 
 class UFortAIAssignmentSettings : public UObject

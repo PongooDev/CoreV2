@@ -131,7 +131,7 @@ void UFortAIAssignment::AddValidGoalsForAI(AFortAIController* AI, AFortAIPawn* P
     for (int32_t Index = 0; Index < Goals.Num(); ++Index)
     {
         const uint8_t* Goal = static_cast<const uint8_t*>(Goals.GetData()) + static_cast<size_t>(Index) * GoalSize;
-        if (Natives::FFortAIGoal_CanAIUse(Goal, reinterpret_cast<UObject*>(static_cast<AController*>(AI)), Settings))
+        if (Natives::FFortAIGoal_CanAIUse(Goal, AI->GetGoalUser(reinterpret_cast<UObject*>(static_cast<AController*>(AI))), Settings))
         {
             FFortAIAssignmentGoalInfo Item;
             std::memcpy(Item.GoalInfo, Goal, GoalInfoSize);

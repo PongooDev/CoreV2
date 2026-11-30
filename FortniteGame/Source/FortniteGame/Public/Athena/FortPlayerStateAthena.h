@@ -34,6 +34,15 @@ class EDeathCause
     DefineUEnumValue(Unspecified)
 };
 
+// 9.20 on: where a player's team is in the match abandon process (AFortGameModeAthena::StartMatchAbandonProcess).
+class EMatchAbandonState
+{
+    DefineUnrealEnum(EMatchAbandonState, FortniteGame)
+    DefineUEnumValue(None)
+    DefineUEnumValue(CanAbandon)
+    DefineUEnumValue(TeamLocked)
+};
+
 // How a Battle Royale player was last downed or eliminated, which the death screen shows (OnRep_DeathInfo). The death
 // handler (1.7.2 0x437D2F, 1.8 0x43BAFE) sets it when the player is eliminated: not DBNO, and the eliminator's player
 // state, or the player's own when nobody eliminated them (the storm, a fall). FinisherOrDowner is an
@@ -221,6 +230,14 @@ public:
     DefineUProperty(TArray<AFortPlayerStateAthena*>, FriendsInSquadAtPartnerCafe)
     static bool HasFriendsInSquad() { return Member_FriendsInSquad.IsAvailable(); }
     static bool HasFriendsInSquadAtPartnerCafe() { return Member_FriendsInSquadAtPartnerCafe.IsAvailable(); }
+
+    // 9.20 on (replicated, RepNotify): EMatchAbandonState. StartMatchAbandonProcess sets the players of a party
+    // reservation to CanAbandon, else TeamLocked: on 9.20, 9.21 (0x10D8060) and 9.41 (0x1161790) when it has fewer
+    // players than the playlist's MaxTeamSize, on 9.30 (0x112EDC0) only when it lost members. OnMatchAbandonTimeout (9.41
+    // 0x114D790) kicks a reservation's players if any of them is still CanAbandon. From 9.30 the HUD (UFortHUDScoringAlert's
+    // OnPlayerMatchAbandonStateChanged, 9.41 0x3B4A4B0) opens FortTournamentAbandonMatchDialog on CanAbandon.
+    DefineUProperty(EMatchAbandonState, MatchAbandonState)
+    static bool HasMatchAbandonState() { return Member_MatchAbandonState.IsAvailable(); }
 
     // Anonymous Mode (from 7.30): replicated to everyone; bit 2 of the byte of flags whose bit 1 is bInAircraft (7.30
     // +0xF30). Only AFortPlayerControllerAthena::ServerEnableAnonymousMode sets it. Each client's player name for the HUD

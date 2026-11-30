@@ -279,8 +279,13 @@ public:
     DefineUFunction(ServerEnableAnonymousMode)
     void ServerSendSquadFriend_Implementation(AFortPlayerStateAthena* FriendInSquad);
     void ServerEnableAnonymousMode_Implementation();
+    // 9.20 on: the player's answer to the match abandon dialog (Leave Match or Continue Match), for their own player
+    // state's MatchAbandonState (AFortGameModeAthena::RespondToAbandonMatch).
+    DefineUFunction(ServerRespondToAbandonMatch)
+    void ServerRespondToAbandonMatch_Implementation(bool bAbandon);
     // Where the build strips them: their _Implementation slots hold the shared empty function (7.30's ServerSendSquadFriend
-    // 0x41B and ServerEnableAnonymousMode 0x419, in every Athena controller class).
+    // 0x41B and ServerEnableAnonymousMode 0x419, in every Athena controller class; ServerRespondToAbandonMatch 9.21 0x41A,
+    // 9.41 0x41C).
     static void HookPlayerStateRpcVTables();
 
     // Creative (from 7.00; FortPlayerControllerAthenaCreative.cpp). The player's islands, replicated from their creative
@@ -556,6 +561,7 @@ private:
     static inline void (*ServerPlaySquadQuickChatMessage_ImplementationOG)(AFortPlayerControllerAthena* This, FAthenaQuickChatActiveEntry* ChatEntry, void* SenderID) = nullptr;
     static void ServerSendSquadFriend_ImplementationHK(AFortPlayerControllerAthena* This, AFortPlayerStateAthena* FriendInSquad);
     static void ServerEnableAnonymousMode_ImplementationHK(AFortPlayerControllerAthena* This);
+    static void ServerRespondToAbandonMatch_ImplementationHK(AFortPlayerControllerAthena* This, bool bAbandon);
 
     static void ServerGiveCreativeItem_ImplementationHK(AFortPlayerControllerAthena* This, const FFortItemEntry& CreativeItem);
     static void ServerReloadCreativePlot_ImplementationHK(AFortPlayerControllerAthena* This);

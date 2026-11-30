@@ -129,6 +129,38 @@ AFortGameModeAthena* AFortGameModeAthena::GetCurrent(const UObject* WorldContext
     return World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
 }
 
+// 21.40's name; no build on hand keeps the body. The answer is the player's own, in their MatchAbandonState: Continue
+// Match locks them in (TeamLocked), Leave Match leaves them CanAbandon. OnMatchAbandonTimeout (9.41 0x114D790) ORs
+// the state of every player of a reservation, so per-player answers are what it reads: the team stays only if each of
+// its players chose to continue, and is kicked as having "chosen to abandon" otherwise (no answer is a leave, the
+// dialog's own countdown, Text_LeaveMatchTime).
+void AFortGameModeAthena::RespondToAbandonMatch(AFortPlayerControllerAthena* PlayerController, bool bAbandon)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* PlayerState = PlayerController && AFortPlayerStateAthena::HasMatchAbandonState()
+        ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
+    if (!PlayerState)
+    {
+        return;
+    }
+    const std::wstring Name = PlayerState->GetPlayerName().ToStdString();
+    const EMatchAbandonState State = PlayerState->MatchAbandonState;
+    if (State != EMatchAbandonState::GetCanAbandon())
+    {
+        Log::Info(L"Match abandon: {} answered {} while their team can't abandon ({})", Name, bAbandon ? L"leave" : L"continue", State.ToString());
+        return;
+    }
+    if (bAbandon)
+    {
+        Log::Info(L"Match abandon: {} chose to leave the match; their team is kicked when the timeout runs", Name);
+        return;
+    }
+    PlayerState->MatchAbandonState = EMatchAbandonState::GetTeamLocked();
+    PlayerState->ForceNetUpdate();
+    Log::Info(L"Match abandon: {} chose to continue the match (TeamLocked)", Name);
+#endif
+}
+
 TSubclassOf<AGameSession> AFortGameModeAthena::GetGameSessionClass() const
 {
     // Core-Backend #301: with 5.0's base AFortGameSessionDedicated the session was created but never registered with the

@@ -783,12 +783,32 @@ void AFortPlayerControllerAthena::ServerEnableAnonymousMode_ImplementationHK(AFo
     This->ServerEnableAnonymousMode_Implementation();
 }
 
+// The match abandon dialog (9.30 on; FortTournamentAbandonMatchDialog's Leave Match and Continue Match) sends
+// ServerRespondToAbandonMatch. Its _Implementation is the shared empty function (9.21 slot 0x41A, 9.41 0x41C, after
+// _Validate's return true), so an answer changed nothing and OnMatchAbandonTimeout kicked every team still CanAbandon
+// (CoreV2 #758). 21.40 names the game mode's AFortGameModeAthena::RespondToAbandonMatch, which no build on hand keeps.
+void AFortPlayerControllerAthena::ServerRespondToAbandonMatch_Implementation(bool bAbandon)
+{
+#if WITH_SERVER_CODE
+    if (AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(this))
+    {
+        GameMode->RespondToAbandonMatch(this, bAbandon);
+    }
+#endif
+}
+
+void AFortPlayerControllerAthena::ServerRespondToAbandonMatch_ImplementationHK(AFortPlayerControllerAthena* This, bool bAbandon)
+{
+    This->ServerRespondToAbandonMatch_Implementation(bAbandon);
+}
+
 void AFortPlayerControllerAthena::HookPlayerStateRpcVTables()
 {
 #if WITH_SERVER_CODE
     const std::tuple<UFunction*, bool, void*, const wchar_t*> Restorations[] = {
         { FindStaticFunction_ServerSendSquadFriend(), AFortPlayerStateAthena::HasFriendsInSquad(), reinterpret_cast<void*>(&ServerSendSquadFriend_ImplementationHK), L"AFortPlayerControllerAthena::ServerSendSquadFriend_Implementation" },
         { FindStaticFunction_ServerEnableAnonymousMode(), AFortPlayerStateAthena::HasUsingAnonymousMode(), reinterpret_cast<void*>(&ServerEnableAnonymousMode_ImplementationHK), L"AFortPlayerControllerAthena::ServerEnableAnonymousMode_Implementation" },
+        { FindStaticFunction_ServerRespondToAbandonMatch(), AFortPlayerStateAthena::HasMatchAbandonState(), reinterpret_cast<void*>(&ServerRespondToAbandonMatch_ImplementationHK), L"AFortPlayerControllerAthena::ServerRespondToAbandonMatch_Implementation" },
     };
 
     for (const auto& [Function, bMembers, Implementation, Name] : Restorations)

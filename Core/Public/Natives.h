@@ -146,6 +146,7 @@ struct FTransform;
 struct FLevelCollection;
 struct FLogCategoryBase;
 enum class ELevelCollectionType;
+enum class ESetChannelActorFlags : uint32_t;
 struct FName;
 struct FURL;
 struct FWorldContext;
@@ -374,7 +375,9 @@ namespace Natives
     // caller UDemoNetDriver::DemoReplicateActor reads it: "test rax, rax; setg" (3.3 0x208872D, 7.20 0x27ED2D9) against
     // "movzx r15d, al" (3.0 0x1FEDB48, 1.1 0x1F3CCA6). False when that caller isn't found.
     inline bool UActorChannel_bReplicateActorReturnsBits = false;
-    inline void (*UActorChannel_SetChannelActor)(UActorChannel* This, AActor* InActor) = nullptr;
+    // 10.10 CL-7955722's (0x3011C40) takes ESetChannelActorFlags and skips FindOrCreateReplicator on bit 0, leaving
+    // ActorReplicator null for ReplicateActor; builds without the parameter ignore r8.
+    inline void (*UActorChannel_SetChannelActor)(UActorChannel* This, AActor* InActor, ESetChannelActorFlags Flags) = nullptr;
     inline UChannel* (*UNetConnection_CreateChannel)(UNetConnection* This, int32_t Type, bool bOpenedLocally, int32_t ChannelIndex) = nullptr;
     // 6.10 (UE 4.22's networking) names its channels and has no CreateChannel by type: CreateChannelByName(const FName&
     // ChName, EChannelCreateFlags CreateFlags, int32 ChannelIndex) (CL-4480234 0x26EDF50). Null on the builds before it.

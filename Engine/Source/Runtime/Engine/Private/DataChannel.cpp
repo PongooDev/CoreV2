@@ -63,9 +63,9 @@ int64_t UActorChannel::ReplicateActor()
     return Natives::UActorChannel_bReplicateActorReturnsBits ? Result : static_cast<int64_t>((Result & 0xFF) != 0);
 }
 
-void UActorChannel::SetChannelActor(AActor* InActor)
+void UActorChannel::SetChannelActor(AActor* InActor, ESetChannelActorFlags Flags)
 {
-    Natives::UActorChannel_SetChannelActor(this, InActor);
+    Natives::UActorChannel_SetChannelActor(this, InActor, Flags);
 }
 
 void UActorChannel::SetChannelActorForDestroy(FActorDestructionInfo* DestructInfo)

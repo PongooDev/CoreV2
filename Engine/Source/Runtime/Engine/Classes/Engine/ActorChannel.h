@@ -5,6 +5,13 @@
 class AActor;
 struct FActorDestructionInfo;
 
+enum class ESetChannelActorFlags : uint32_t
+{
+    None = 0,
+    SkipReplicatorCreation = (1 << 0),
+    SkipMarkActive = (1 << 1),
+};
+
 class UActorChannel : public UChannel
 {
     DefineUnrealClass(UActorChannel, Engine)
@@ -24,6 +31,6 @@ public:
     // UE 4.22's signature: the bits written for the actor, 0 when nothing was sent. 3.0 and older (UE 4.20's bool) give
     // 1 or 0 here (Natives::UActorChannel_bReplicateActorReturnsBits).
     int64_t ReplicateActor();
-    void SetChannelActor(AActor* InActor);
+    void SetChannelActor(AActor* InActor, ESetChannelActorFlags Flags);
     void SetChannelActorForDestroy(FActorDestructionInfo* DestructInfo);
 };

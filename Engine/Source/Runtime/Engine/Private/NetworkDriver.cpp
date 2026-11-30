@@ -1048,7 +1048,7 @@ int32_t UNetDriver::ServerReplicateActors_ProcessPrioritizedActors(UNetConnectio
                     Channel = static_cast<UActorChannel*>(Connection->CreateChannel(CHTYPE_Actor, 1));
                     if (Channel)
                     {
-                        Channel->SetChannelActor(Actor);
+                        Channel->SetChannelActor(Actor, ESetChannelActorFlags::None);
                     }
                 }
                 else if (Actor->NetUpdateFrequency < 1.0f)

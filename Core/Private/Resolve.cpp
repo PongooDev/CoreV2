@@ -7577,9 +7577,14 @@ int32_t Finder::WrappedImplementationIndex(UFunction* Function)
         return -1;
     }
     const uintptr_t ExecEnd = Finder::FunctionEnd(Exec) ? Finder::FunctionEnd(Exec) : Exec + 0x20;
-    if (FindVirtualCall(Exec, ExecEnd))
+    // 10.00 CL-7658179: execPossess 0x34A4DF0's parameter step "call 0x227E540" at 0x34A4E3C has the rel32 FF 96 DD FE, which
+    // reads as "call [rsi+8B48FEDDh]" at 0x34A4E3D. Only a site with a real slot is the exec's own virtual call.
+    for (uintptr_t Site = FindVirtualCall(Exec, ExecEnd); Site; Site = FindVirtualCall(Site + 1, ExecEnd))
     {
-        return -1;
+        if (VirtualSlot(Site) >= 0)
+        {
+            return -1;
+        }
     }
     // 8.40 (CL-6005771): execUnPossess 0x2FB1210 tail-jumps to UnPossess 0x2A9D040 (now virtual, slot 0xD3; it calls
     // OnUnPossess, call [rax+6A8h]) and has no padding after it, so the scanned end runs into the next bytes' "E9": a

@@ -40,7 +40,7 @@ public:
     DefineUProperty(USceneComponent*, SpawnLocation)
     DefineUProperty(AAthenaCreativeRift*, CachedDeimosSpawner)
     // 10.10 (CL-7955722) moves the rift's spawn to ABuildingProp_AISpawner (SpawnRift with no parameters, no
-    // DeimosSpawnerClass or CachedDeimosSpawner), which Core doesn't restore.
+    // DeimosSpawnerClass or CachedDeimosSpawner), this class's parent there.
     static bool HasRiftMembers() { return Member_DeimosSpawnerClass.IsAvailable() && Member_CachedDeimosSpawner.IsAvailable(); }
 
     void MinigameStarted_Implementation();

@@ -1,0 +1,236 @@
+#include "pch.h"
+#include "Building/BuildingProp_AISpawner.h"
+#include "Building/BuildingRift.h"
+#include "Finder.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Log.h"
+#include "Logging/LogMacros.h"
+#include "Math/Transform.h"
+#include "Natives.h"
+#include "ReflectionParams.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+
+namespace
+{
+    // PopulateOverrideAssets 0x1C9, OnOverrideAssetsLoaded 0x1CA, GetSpawnPosition 0x1CD and GetSpawnRotation 0x1CE on
+    // 10.10, after DestroyRift (0x1C8).
+    constexpr int32_t PopulateOverrideAssetsOffset = 1;
+    constexpr int32_t OnOverrideAssetsLoadedOffset = 2;
+    constexpr int32_t GetSpawnPositionOffset = 5;
+    constexpr int32_t GetSpawnRotationOffset = 6;
+
+    int32_t NextOverrideLoadId = 1;
+
+    // UE 4.23's FStreamableHandle, as far as GetLoadedAssets reads it (10.10 0x34182D0): bLoadCompleted +0x10,
+    // bReleased +0x11, bCanceled +0x12, RequestedAssets +0x60, ChildHandles +0x70, OwningManager +0x90. A completed,
+    // released handle resolves each requested path itself (FSoftObjectPath::ResolveObject) instead of asking a manager.
+    struct FStreamableHandleView
+    {
+        uint8_t SharedFromThis[0x10] = {};
+        bool bLoadCompleted = true;
+        bool bReleased = true;
+        bool bCanceled = false;
+        uint8_t Pad13[0x60 - 0x13] = {};
+        TArray<FSoftObjectPtr::FSoftObjectPath> RequestedAssets;
+        uint8_t ChildHandles[0x10] = {};
+        uint8_t ParentHandles[0x10] = {};
+        void* OwningManager = nullptr;
+    };
+    static_assert(offsetof(FStreamableHandleView, RequestedAssets) == 0x60 && offsetof(FStreamableHandleView, OwningManager) == 0x90);
+
+    FString ToPathString(const FSoftObjectPtr::FSoftObjectPath& Path)
+    {
+        FString Result = Path.AssetPathName.IsNone() ? FString() : Path.AssetPathName.ToString();
+        return Path.SubPathString.Len() > 0 ? Result + L":" + Path.SubPathString : Result;
+    }
+
+    template <typename FunctionType>
+    FunctionType Virtual(UObject* Object, int32_t Index)
+    {
+        return reinterpret_cast<FunctionType>((*reinterpret_cast<void***>(Object))[Index]);
+    }
+}
+
+void ABuildingProp_AISpawner::SpawnRift()
+{
+#if WITH_SERVER_CODE
+    UClass* RiftClass = CreativeRiftClass;
+    if (Role != ROLE_Authority || !RiftClass || !RiftClass->IsChildOf(AAthenaCreativeRift::StaticClass()))
+    {
+        return;
+    }
+    FTransform SpawnTransform = GetTransform();
+    SpawnTransform.Translation = GetSpawnPosition();
+    SpawnTransform.Rotation = GetSpawnRotation();
+    AAthenaCreativeRift* Rift = Cast<AAthenaCreativeRift>(UGameplayStatics::BeginDeferredActorSpawnFromClass(this, RiftClass, SpawnTransform, ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+    if (!Rift)
+    {
+        UE_LOG(LogFortBuilding, Error, TEXT("SpawnRift: %s couldn't spawn its %s"), *GetName(), *RiftClass->GetName());
+        return;
+    }
+    // The rift reports its pawns to its ParentTrap (NotifyAIPawnSpawned) and reads the device's knobs through it.
+    Rift->ParentTrap = reinterpret_cast<ABuildingProp_DeimosSpawner*>(this);
+    UGameplayStatics::FinishSpawningActor(Rift, SpawnTransform);
+    CreativeRift = Rift;
+    OnSpawnedRift(Rift);
+    UE_LOG(LogFortBuilding, Log, TEXT("SpawnRift: %s spawned %s"), *GetName(), *Rift->GetName());
+
+    // Epic's: PopulateOverrideAssets, then one FStreamableManager request for them whose handle goes to
+    // OnOverrideAssetsLoaded (21.40 keeps it in LoadedAssetsHandle). Core can't make that request; the assets load
+    // through UKismetSystemLibrary::LoadAsset one after another instead, a failed load moving on as a finished one does.
+    if (!RequestOverrideAssetLoad(0))
+    {
+        OnOverrideAssetsLoaded();
+    }
+#endif
+}
+
+DEFINE_FUNCTION(ABuildingProp_AISpawner::execSpawnRift)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<ABuildingProp_AISpawner*>(Context)->SpawnRift();
+    P_NATIVE_END;
+}
+
+void ABuildingProp_AISpawner::OnSpawnedRift(ABuildingRift* SpawnedRift)
+{
+    UFunction* NativeEvent = FindStaticFunction_OnSpawnedRift();
+    Reflection::FParams Params(NativeEvent ? FindFunction(NativeEvent->GetFName()) : nullptr, true);
+    if (Params.Set(L"SpawnedRift", SpawnedRift))
+    {
+        Params.Call(this);
+    }
+}
+
+void ABuildingProp_AISpawner::PopulateOverrideAssets(TArray<FSoftObjectPtr::FSoftObjectPath>& OutAssets)
+{
+    Virtual<void (*)(ABuildingProp_AISpawner*, TArray<FSoftObjectPtr::FSoftObjectPath>*)>(this, DestroyRiftIndex + PopulateOverrideAssetsOffset)(this, &OutAssets);
+}
+
+void ABuildingProp_AISpawner::OnOverrideAssetsLoaded()
+{
+    FStreamableHandleView Handle;
+    PopulateOverrideAssets(Handle.RequestedAssets);
+    struct FSharedHandle
+    {
+        FStreamableHandleView* Object;
+        void* ReferenceController;
+    } const SharedHandle{ &Handle, nullptr };
+    Virtual<void (*)(ABuildingProp_AISpawner*, const FSharedHandle*)>(this, DestroyRiftIndex + OnOverrideAssetsLoadedOffset)(this, &SharedHandle);
+    AAthenaCreativeRift* Rift = CreativeRift;
+    UE_LOG(LogFortBuilding, Log, TEXT("ABuildingProp_AISpawner::OnOverrideAssetsLoaded: %s set %s up from %d assets"), *GetName(),
+        Rift ? *Rift->GetName() : TEXT("no rift"), Handle.RequestedAssets.Num());
+}
+
+FVector ABuildingProp_AISpawner::GetSpawnPosition()
+{
+    FVector Result;
+    Virtual<FVector* (*)(ABuildingProp_AISpawner*, FVector*)>(this, DestroyRiftIndex + GetSpawnPositionOffset)(this, &Result);
+    return Result;
+}
+
+FQuat ABuildingProp_AISpawner::GetSpawnRotation()
+{
+    FQuat Result;
+    Virtual<FQuat* (*)(ABuildingProp_AISpawner*, FQuat*)>(this, DestroyRiftIndex + GetSpawnRotationOffset)(this, &Result);
+    return Result;
+}
+
+bool ABuildingProp_AISpawner::RequestOverrideAssetLoad(int32_t Index)
+{
+#if WITH_SERVER_CODE
+    TArray<FSoftObjectPtr::FSoftObjectPath> Assets;
+    PopulateOverrideAssets(Assets);
+    for (; HandleOverrideAssetLoadedFunction && Index < Assets.Num(); ++Index)
+    {
+        const FString Path = ToPathString(Assets[Index]);
+        if (Path.Len() == 0)
+        {
+            continue;
+        }
+        const FLatentActionInfo LatentInfo{ Index + 1, NextOverrideLoadId++, HandleOverrideAssetLoadedFunction->GetFName(), this };
+        if (UKismetSystemLibrary::LoadAsset(this, Path, LatentInfo))
+        {
+            return true;
+        }
+    }
+#endif
+    return false;
+}
+
+DEFINE_FUNCTION(ABuildingProp_AISpawner::execHandleOverrideAssetLoaded)
+{
+    P_GET_PROPERTY(UIntProperty, Linkage);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    ABuildingProp_AISpawner* This = static_cast<ABuildingProp_AISpawner*>(Context);
+    if (This->CreativeRift && !This->RequestOverrideAssetLoad(Linkage))
+    {
+        This->OnOverrideAssetsLoaded();
+    }
+    P_NATIVE_END;
+}
+
+bool ABuildingProp_AISpawner::HookNatives()
+{
+#if WITH_SERVER_CODE
+    UClass* Class = StaticClass();
+    UFunction* SpawnRiftFunction = Class ? FindStaticFunction_SpawnRift() : nullptr;
+    UFunction* DestroyRiftFunction = Class ? FindStaticFunction_DestroyRift() : nullptr;
+    if (!SpawnRiftFunction || !DestroyRiftFunction || !IsAvailable() || !AAthenaCreativeRift::HasEncounterSettings() || !UKismetSystemLibrary::HasLoadAsset()
+        || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return false;
+    }
+    // SpawnRift takes no parameters, so its exec only steps the code pointer and tail-jumps to the native: on 10.10 it
+    // is a shared exec (0xB78920) whose jmp goes to nullsub_1.
+    const uintptr_t Exec = reinterpret_cast<uintptr_t>(SpawnRiftFunction->GetNativeFunc());
+    bool bStripped = false;
+    for (uintptr_t Site = Exec; Exec && Site < Exec + 0x20 && !bStripped; ++Site)
+    {
+        const uint8_t Opcode = *reinterpret_cast<const uint8_t*>(Site);
+        bStripped = (Opcode == 0xE9 || Opcode == 0xE8) && Finder::IsStubFunction(Finder::RelativeTarget(Site, 1, 5));
+    }
+    if (!bStripped)
+    {
+        Log::Info(L"Finder: ABuildingProp_AISpawner::SpawnRift is native in this build");
+        return false;
+    }
+
+    // DestroyRift's exec calls its virtual; its body clears CreativeRift (10.10 0x13EE600, mov qword [this+0B48h], 0), and
+    // GetSpawnPosition reads SpawnLocation's component transform (0x13F7C60). Both checked so the slots after DestroyRift
+    // are taken only in 10.10's order.
+    UObject* Default = Class->GetDefaultObject(false);
+    void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    const int32_t Index = Finder::ImplementationIndex(DestroyRiftFunction);
+    if (!VTable || Index < 0 || !Member_SpawnLocation.IsAvailable() || !Finder::ReadsMemberAt(reinterpret_cast<uintptr_t>(VTable[Index]), Member_CreativeRift.GetOffsetChecked())
+        || !Finder::ReadsMemberAt(reinterpret_cast<uintptr_t>(VTable[Index + GetSpawnPositionOffset]), Member_SpawnLocation.GetOffsetChecked()))
+    {
+        Log::Error(L"Finder: ABuildingProp_AISpawner's virtuals not found (DestroyRift slot 0x{:X}), so no creature spawner gets its rift", Index);
+        return false;
+    }
+    DestroyRiftIndex = Index;
+
+    // A finished UKismetSystemLibrary::LoadAsset resumes its FLatentActionInfo: the callback target's ExecutionFunction
+    // with the Linkage as its one int32 parameter, UObject::ExecuteUbergraph's signature.
+    UFunction* Signature = UObject::StaticClass()->FindFunctionByName(FName(L"ExecuteUbergraph", FNAME_Find));
+    HandleOverrideAssetLoadedFunction = Signature && Signature->ParmsSize == sizeof(int32_t) ? Class->AddNativeFunction(L"HandleOverrideAssetLoaded", &execHandleOverrideAssetLoaded, Signature) : nullptr;
+    if (!HandleOverrideAssetLoadedFunction)
+    {
+        Log::Error(L"Hook ABuildingProp_AISpawner::HandleOverrideAssetLoaded: native not added, so no creature spawner gets its rift");
+        return false;
+    }
+    SpawnRiftFunction->SetNativeFunc(&execSpawnRift);
+    Log::Info(L"Finder: ABuildingProp_AISpawner::SpawnRift is stripped, restored (DestroyRift slot 0x{:X}, PopulateOverrideAssets 0x{:X}, OnOverrideAssetsLoaded 0x{:X})",
+        Index, Index + PopulateOverrideAssetsOffset, Index + OnOverrideAssetsLoadedOffset);
+    return true;
+#else
+    return false;
+#endif
+}

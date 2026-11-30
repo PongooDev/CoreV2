@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Building/BuildingProp_DeimosSpawner.h"
 #include "AI/FortAIEncounterInfo.h"
+#include "Building/BuildingProp_AISpawner.h"
 #include "Building/BuildingRift.h"
 #include "Components/SceneComponent.h"
 #include "Components/SphereComponent.h"
@@ -40,6 +41,16 @@ namespace
 void ABuildingProp_DeimosSpawner::MinigameStarted_Implementation()
 {
 #if WITH_SERVER_CODE
+    if (!HasRiftMembers())
+    {
+        // 10.10: the rift is ABuildingProp_AISpawner's (CreativeRift), which MinigameEnded destroys (DestroyRift).
+        ABuildingProp_AISpawner* Spawner = reinterpret_cast<ABuildingProp_AISpawner*>(this);
+        if (Role == ROLE_Authority && !Spawner->CreativeRift)
+        {
+            Spawner->SpawnRift();
+        }
+        return;
+    }
     // Core's: one rift at a time, as MinigameEnded destroys only the one it has.
     if (Role != ROLE_Authority || CachedDeimosSpawner)
     {
@@ -282,7 +293,15 @@ void ABuildingProp_DeimosSpawner::HookVTables()
     }
     if (!HasRiftMembers())
     {
-        Log::Info(L"Hook ABuildingProp_DeimosSpawner::MinigameStarted: not restored, this build spawns the rift through ABuildingProp_AISpawner");
+        // 10.10: BP_DeimosSpawner's MinigameStarted runs SetupConfigurables (CreativeRiftClass and the Selected* options)
+        // and then this native (slot 0x1CF, nullsub_1), whose spawn moved to ABuildingProp_AISpawner::SpawnRift.
+        if (!ABuildingProp_AISpawner::HookNatives())
+        {
+            Log::Info(L"Hook ABuildingProp_DeimosSpawner::MinigameStarted: not restored, ABuildingProp_AISpawner::SpawnRift isn't restored in this build");
+            return;
+        }
+        Hooks::SwapVTable(L"ABuildingProp_DeimosSpawner::MinigameStarted", VTable, MinigameStartedIndex, reinterpret_cast<void*>(&MinigameStartedHK));
+        Log::Info(L"Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation (slot 0x{:X}) is stripped, restored through ABuildingProp_AISpawner::SpawnRift", MinigameStartedIndex);
         return;
     }
     if (!AAthenaCreativeRift::HasEncounterSettings() || !UKismetSystemLibrary::HasLoadAsset() || !Finder::ResolveEncounterOverrideCategoryLive())

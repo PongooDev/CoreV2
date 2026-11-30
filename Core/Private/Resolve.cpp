@@ -6473,6 +6473,39 @@ namespace
         return 0;
     }
 
+    // The function that sends the dedicated server MCP command Core decodes its request from: AFortPlayerControllerOutpost::
+    // ServerAbortDisintegration. 10.10 (CL-7955722) removes the Fabricator and it with it; the other functions that send
+    // such a command bind the same kind of UObject method instance (10.10: UFortAbilityTask_CommitAccountCosts::Activate
+    // 0xFA46E0, the Creative island creation 0x12A0D90, the level record reset 0x163DD70), so there the first whose
+    // request decodes (Decodes) stands in for it.
+    uintptr_t McpCommandSender(uintptr_t& OutEnd, const std::function<bool(uintptr_t Function, uintptr_t End)>& Decodes)
+    {
+        const uintptr_t Abort = FunctionOf(L"AFortPlayerControllerOutpost::ServerAbortDisintegration");
+        OutEnd = Abort ? Finder::FunctionEnd(Abort) : 0;
+        if (Abort)
+        {
+            return Abort;
+        }
+        std::vector<uintptr_t> Checked;
+        for (const uintptr_t Reference : Finder::StringRefs(L"McpDedicatedServerCommandUrl"))
+        {
+            const uintptr_t Function = Finder::FunctionStart(Reference);
+            const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+            if (!End || std::find(Checked.begin(), Checked.end(), Function) != Checked.end())
+            {
+                continue;
+            }
+            Checked.push_back(Function);
+            if (Decodes(Function, End))
+            {
+                OutEnd = End;
+                return Function;
+            }
+        }
+        OutEnd = 0;
+        return 0;
+    }
+
     // The build's NUM_DELEGATE_INLINE_BYTES (Natives::NumDelegateInlineBytes, which FDelegateBase and TMulticastDelegate
     // read), for the server: the client reads it from its console delegates, which the server never resolves. The MCP
     // request delegate's CreateCopy (IBaseDelegateInstance::CreateCopy(FDelegateBase& Base): new (Base) T(*this))
@@ -6481,25 +6514,36 @@ namespace
     // Allocate, with DelegateSize right after FHeapAllocator's Data (0x29824B0: cmp dword [rdx+8], 0; ...; mov dword
     // [rbx+8], 3), UE 4.21's NUM_DELEGATE_INLINE_BYTES 0. Only that shape switches to the heap layout; anything else
     // keeps the inline one (32).
+    // GetHandle: mov rax, [rcx+Handle]; mov [rdx], rax; mov rax, rdx; ret.
+    int32_t DelegateInstanceGetHandleIndex(void** VTable)
+    {
+        for (int32_t Index = 0; VTable && Index < 0x10; ++Index)
+        {
+            const uintptr_t Function = VTableEntry(VTable, Index);
+            if (Function && FindInstruction(Function, Function + 11, { 0x48, 0x8B, 0x41, -1, 0x48, 0x89, 0x02, 0x48, 0x8B, 0xC2, 0xC3 }) == Function)
+            {
+                return Index;
+            }
+        }
+        return -1;
+    }
+
     void ResolveDelegateLayout()
     {
-        const uintptr_t Abort = FunctionOf(L"AFortPlayerControllerOutpost::ServerAbortDisintegration");
-        const uintptr_t AbortEnd = Abort ? Finder::FunctionEnd(Abort) : 0;
+        uintptr_t AbortEnd = 0;
+        const uintptr_t Abort = McpCommandSender(AbortEnd, [](uintptr_t Function, uintptr_t End)
+        {
+            uintptr_t SenderCompleted = 0;
+            return DelegateInstanceGetHandleIndex(reinterpret_cast<void**>(OutpostMcpRequestVTable(Function, End, SenderCompleted))) >= 0
+                && FindInstruction(Function, End, { 0x0F, 0x11, -1, 0x10, 0xE8 });
+        });
         uintptr_t Completed = 0;
         void** const VTable = reinterpret_cast<void**>(OutpostMcpRequestVTable(Abort, AbortEnd, Completed));
         // The same instance's GetHandle (mov rax, [rcx+Handle]; mov [rdx], rax; mov rax, rdx; ret) gives the instance
         // vtable's layout (Natives::IDelegateInstance_GetHandleIndex), which the client reads from its console
         // delegates: slot 8 up to 2.4.2, 4 from 2.5 (UE 4.20), 5 from 5.30, 6 from 8.20. The server's own instances (Core's
         // timer delegates, FTimerManager) take the build's layout from it.
-        int32_t GetHandleIndex = -1;
-        for (int32_t Index = 0; VTable && Index < 0x10 && GetHandleIndex < 0; ++Index)
-        {
-            const uintptr_t Function = VTableEntry(VTable, Index);
-            if (Function && FindInstruction(Function, Function + 11, { 0x48, 0x8B, 0x41, -1, 0x48, 0x89, 0x02, 0x48, 0x8B, 0xC2, 0xC3 }) == Function)
-            {
-                GetHandleIndex = Index;
-            }
-        }
+        const int32_t GetHandleIndex = DelegateInstanceGetHandleIndex(VTable);
         if (GetHandleIndex == 4 || GetHandleIndex == 5 || GetHandleIndex == 6 || GetHandleIndex == 8)
         {
             Natives::IDelegateInstance_GetHandleIndex = GetHandleIndex;
@@ -17237,133 +17281,161 @@ bool Finder::ResolveWeaponPendingDestroyLive(ptrdiff_t PendingDestroyOffset, uin
     return true;
 }
 
+namespace
+{
+    // Decodes the dedicated server MCP command Abort sends (McpCommandSender), and with bApply sets what it gives. The
+    // Fabricator's natives come from ServerAbortDisintegration's completion (bFabricator) only.
+    bool DecodeMcpCommandRequest(uintptr_t Abort, uintptr_t AbortEnd, bool bFabricator, bool bApply)
+    {
+        // The context's fields are frame slots: [rbp+disp8] up to 4.1, [rsp+disp8] on 4.2, whose ServerAbortDisintegration
+        // (0xF798F0) keeps no frame pointer. ModRmSite is the ModRM byte; the result is the displacement byte's distance from
+        // it (1 for rbp, 2 past the rsp SIB byte 24), 0 when it isn't that form.
+        const auto FrameSlot = [](uintptr_t ModRmSite, uint8_t Register, bool bRsp) -> uintptr_t
+        {
+            const uint8_t ModRm = Byte(ModRmSite);
+            if (!bRsp)
+            {
+                return ModRm == (0x45 | (Register << 3)) ? 1 : 0;
+            }
+            return ModRm == (0x44 | (Register << 3)) && Byte(ModRmSite + 1) == 0x24 ? 2 : 0;
+        };
+        uintptr_t Completed = 0;
+        const uintptr_t VTable = OutpostMcpRequestVTable(Abort, AbortEnd, Completed);
+
+        const uintptr_t HandleStore = Abort ? FindInstruction(Abort, AbortEnd, { 0x0F, 0x11, -1, 0x10, 0xE8 }) : 0;
+        uintptr_t UrlLoad = 0;
+        for (uintptr_t Reference : Finder::StringRefs(L"McpDedicatedServerCommandUrl"))
+        {
+            UrlLoad = Reference >= Abort && Reference < AbortEnd ? Reference : UrlLoad;
+        }
+
+        // Copy, UrlName, Credentials and Context hold the displacement byte of their frame slot; the rbp form is tried
+        // first, so builds up to 4.1 decode exactly as before.
+        uintptr_t Copy = 0;
+        uintptr_t CopySlot = 0;
+        uintptr_t UrlName = 0;
+        uintptr_t Credentials = 0;
+        uintptr_t Context = 0;
+        for (const bool bRsp : { false, true })
+        {
+            Copy = CopySlot = UrlName = Credentials = Context = 0;
+            // The delegate is copied into the context: lea rdx, [frame+Delegate]; call [rax+CreateCopy]. 4.2 sets this
+            // between them (0xF799C6: lea rdx, [rsp+40h]; mov rcx, rbx; call [rax+30h]).
+            for (uintptr_t Site = Abort; Site && !Copy && Site + 10 <= AbortEnd; ++Site)
+            {
+                const uintptr_t Slot = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D ? FrameSlot(Site + 2, 2, bRsp) : 0;
+                const uintptr_t Next = Site + 3 + Slot;
+                if (Slot && Byte(Next) == 0xFF && Byte(Next + 1) == 0x50)
+                {
+                    Copy = Site + 2 + Slot;
+                    CopySlot = Next + 2;
+                }
+                else if (Slot && bRsp && Byte(Next) == 0x48 && Byte(Next + 1) == 0x8B && Byte(Next + 3) == 0xFF && Byte(Next + 4) == 0x50)
+                {
+                    Copy = Site + 2 + Slot;
+                    CopySlot = Next + 5;
+                }
+            }
+            // 8.20 (CL-5625478, 0x15AD645) keeps the frame pointer and sets this between them too: lea rdx, [rbp-41h]; mov
+            // rcx, rbx; call [rax+40h]. Only looked for where the plain rbp form isn't there.
+            for (uintptr_t Site = !bRsp && !Copy ? Abort : 0; Site && !Copy && Site + 10 <= AbortEnd; ++Site)
+            {
+                const uintptr_t Slot = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D ? FrameSlot(Site + 2, 2, false) : 0;
+                const uintptr_t Next = Site + 3 + Slot;
+                if (Slot && Byte(Next) == 0x48 && Byte(Next + 1) == 0x8B && Byte(Next + 3) == 0xFF && Byte(Next + 4) == 0x50)
+                {
+                    Copy = Site + 2 + Slot;
+                    CopySlot = Next + 5;
+                }
+            }
+            // lea rcx, [frame+UrlConfigName] for the FString the url name is copied into.
+            for (uintptr_t Site = UrlLoad ? UrlLoad - 0x30 : 0; Site && Site < UrlLoad; ++Site)
+            {
+                const uintptr_t Slot = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D ? FrameSlot(Site + 2, 1, bRsp) : 0;
+                UrlName = Slot ? Site + 2 + Slot : UrlName;
+            }
+            // mov dword [frame+ContextCredentials], 1
+            for (uintptr_t Site = UrlLoad; Site && !Credentials && Site + 8 <= AbortEnd; ++Site)
+            {
+                const uintptr_t Slot = Byte(Site) == 0xC7 ? FrameSlot(Site + 1, 0, bRsp) : 0;
+                Credentials = Slot && *reinterpret_cast<const int32_t*>(Site + 2 + Slot) == 1 ? Site + 1 + Slot : 0;
+            }
+            // The request is made from the context: lea rdx, [frame+Context]; mov rcx, <profile>; call. 1.10 and 1.11 keep
+            // the profile in r14 (mov rcx, r14: 49 8B CE; 1.10 0x8DFF8B, 1.11 0x8F2EDB), earlier builds in a low register
+            // (48 8B; 4.2 0xF79A49: lea rdx, [rsp+40h]; mov rcx, rdi).
+            for (uintptr_t Site = Credentials; Site && Site + 10 <= AbortEnd; ++Site)
+            {
+                const uintptr_t Slot = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D ? FrameSlot(Site + 2, 2, bRsp) : 0;
+                const uintptr_t Next = Site + 3 + Slot;
+                Context = Slot && (Byte(Next) == 0x48 || Byte(Next) == 0x49) && Byte(Next + 1) == 0x8B && Byte(Next + 3) == 0xE8 ? Site + 2 + Slot : Context;
+            }
+            if (Copy && UrlName && Credentials && Context)
+            {
+                break;
+            }
+        }
+
+        // The context's FDelegateBase runs from its delegate to its url name: 0x40 bytes up to 4.1 (TInlineAllocator<2>),
+        // 0x10 on 4.2 (UE 4.21's NUM_DELEGATE_INLINE_BYTES 0: FHeapAllocator Data and DelegateSize, FDelegateBase.h). The
+        // server never runs the client's delegate-layout finder, so the layout is read from the context here. Up to 4.1
+        // CreateCopy calls FDelegateBase::Allocate first; 4.2 inlines it (0x29824B0), and FDedicatedServerUrlContext::Bind
+        // allocates as it does.
+        const bool bHeapDelegates = Copy && UrlName && static_cast<int8_t>(Byte(UrlName)) - static_cast<int8_t>(Byte(Copy)) == 0x10;
+        const uintptr_t CreateCopy = VTable && Copy ? VTableEntry(reinterpret_cast<void**>(VTable), Byte(CopySlot) / 8) : 0;
+        const uintptr_t AllocateCall = CreateCopy && !bHeapDelegates ? FindRawCall(CreateCopy, CreateCopy + 0x40) : 0;
+        const uintptr_t CompletedEnd = Completed ? Finder::FunctionEnd(Completed) : 0;
+        const auto CompletedCalls = CompletedEnd ? Finder::DirectCalls(Completed, CompletedEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+        if (!Completed || !VTable || !HandleStore || !Copy || !UrlName || !Credentials || !Context || (!AllocateCall && !bHeapDelegates) || (bFabricator && CompletedCalls.size() < 3))
+        {
+            if (!bApply)
+            {
+                return false;
+            }
+            Log::Error(L"Finder: outpost MCP request not decoded (completed {}, vtable {}, handle {}, copy {}, url {}, credentials {}, context {}, allocate {}, completed calls {})",
+                Completed != 0, VTable != 0, HandleStore != 0, Copy != 0, UrlName != 0, Credentials != 0, Context != 0, AllocateCall != 0, CompletedCalls.size());
+            return false;
+        }
+
+        if (!bApply)
+        {
+            return true;
+        }
+        const int32_t Base = static_cast<int8_t>(Byte(Context));
+        Natives::FBaseUrlContext_Delegate = static_cast<int8_t>(Byte(Copy)) - Base;
+        Natives::FBaseUrlContext_UrlConfigName = static_cast<int8_t>(Byte(UrlName)) - Base;
+        Natives::FBaseUrlContext_ContextCredentials = static_cast<int8_t>(Byte(Credentials)) - Base;
+        Natives::McpRequestDelegateInstanceVTable = reinterpret_cast<void*>(VTable);
+        Natives::FDelegateBase_Allocate = AllocateCall ? reinterpret_cast<decltype(Natives::FDelegateBase_Allocate)>(Finder::RelativeTarget(AllocateCall, 1, 5)) : nullptr;
+        Natives::FBaseUrlContext_bHeapDelegate = bHeapDelegates;
+        Natives::FDelegateHandle_GenerateNewID = reinterpret_cast<decltype(Natives::FDelegateHandle_GenerateNewID)>(Finder::RelativeTarget(HandleStore + 4, 1, 5));
+        if (bFabricator)
+        {
+            Natives::FDateTime_UtcNow = reinterpret_cast<decltype(Natives::FDateTime_UtcNow)>(CompletedCalls[CompletedCalls.size() - 2].second);
+            Natives::AFortPlayerControllerOutpost_GetFabricatorProgress = reinterpret_cast<decltype(Natives::AFortPlayerControllerOutpost_GetFabricatorProgress)>(CompletedCalls.back().second);
+        }
+        Log::Info(L"Finder: FBaseUrlContext delegate +0x{:X}, url config +0x{:X}, credentials +0x{:X}", Natives::FBaseUrlContext_Delegate, Natives::FBaseUrlContext_UrlConfigName, Natives::FBaseUrlContext_ContextCredentials);
+        return true;
+    }
+}
+
 bool Finder::ResolveOutpostMcpRequestLive()
 {
     // Set together on success (4.2 leaves FDelegateBase_Allocate null, see below).
-    if (Natives::McpRequestDelegateInstanceVTable && Natives::AFortPlayerControllerOutpost_GetFabricatorProgress)
+    static bool bResolved = false;
+    if (bResolved)
     {
         return true;
     }
 
-    const uintptr_t Abort = FunctionOf(L"AFortPlayerControllerOutpost::ServerAbortDisintegration");
-    const uintptr_t AbortEnd = Abort ? Finder::FunctionEnd(Abort) : 0;
-    // The context's fields are frame slots: [rbp+disp8] up to 4.1, [rsp+disp8] on 4.2, whose ServerAbortDisintegration
-    // (0xF798F0) keeps no frame pointer. ModRmSite is the ModRM byte; the result is the displacement byte's distance from
-    // it (1 for rbp, 2 past the rsp SIB byte 24), 0 when it isn't that form.
-    const auto FrameSlot = [](uintptr_t ModRmSite, uint8_t Register, bool bRsp) -> uintptr_t
+    uintptr_t AbortEnd = 0;
+    const uintptr_t Abort = McpCommandSender(AbortEnd, [](uintptr_t Function, uintptr_t End) { return DecodeMcpCommandRequest(Function, End, false, false); });
+    const bool bFabricator = Abort && Abort == FunctionOf(L"AFortPlayerControllerOutpost::ServerAbortDisintegration");
+    bResolved = DecodeMcpCommandRequest(Abort, AbortEnd, bFabricator, true);
+    if (bResolved && !bFabricator)
     {
-        const uint8_t ModRm = Byte(ModRmSite);
-        if (!bRsp)
-        {
-            return ModRm == (0x45 | (Register << 3)) ? 1 : 0;
-        }
-        return ModRm == (0x44 | (Register << 3)) && Byte(ModRmSite + 1) == 0x24 ? 2 : 0;
-    };
-    uintptr_t Completed = 0;
-    const uintptr_t VTable = OutpostMcpRequestVTable(Abort, AbortEnd, Completed);
-
-    const uintptr_t HandleStore = Abort ? FindInstruction(Abort, AbortEnd, { 0x0F, 0x11, -1, 0x10, 0xE8 }) : 0;
-    uintptr_t UrlLoad = 0;
-    for (uintptr_t Reference : Finder::StringRefs(L"McpDedicatedServerCommandUrl"))
-    {
-        UrlLoad = Reference >= Abort && Reference < AbortEnd ? Reference : UrlLoad;
+        Log::Info(L"Finder: the MCP command request decoded from +0x{:X} (no ServerAbortDisintegration in this build)", Abort - Finder::ImageBase());
     }
-
-    // Copy, UrlName, Credentials and Context hold the displacement byte of their frame slot; the rbp form is tried
-    // first, so builds up to 4.1 decode exactly as before.
-    uintptr_t Copy = 0;
-    uintptr_t CopySlot = 0;
-    uintptr_t UrlName = 0;
-    uintptr_t Credentials = 0;
-    uintptr_t Context = 0;
-    for (const bool bRsp : { false, true })
-    {
-        Copy = CopySlot = UrlName = Credentials = Context = 0;
-        // The delegate is copied into the context: lea rdx, [frame+Delegate]; call [rax+CreateCopy]. 4.2 sets this
-        // between them (0xF799C6: lea rdx, [rsp+40h]; mov rcx, rbx; call [rax+30h]).
-        for (uintptr_t Site = Abort; Site && !Copy && Site + 10 <= AbortEnd; ++Site)
-        {
-            const uintptr_t Slot = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D ? FrameSlot(Site + 2, 2, bRsp) : 0;
-            const uintptr_t Next = Site + 3 + Slot;
-            if (Slot && Byte(Next) == 0xFF && Byte(Next + 1) == 0x50)
-            {
-                Copy = Site + 2 + Slot;
-                CopySlot = Next + 2;
-            }
-            else if (Slot && bRsp && Byte(Next) == 0x48 && Byte(Next + 1) == 0x8B && Byte(Next + 3) == 0xFF && Byte(Next + 4) == 0x50)
-            {
-                Copy = Site + 2 + Slot;
-                CopySlot = Next + 5;
-            }
-        }
-        // 8.20 (CL-5625478, 0x15AD645) keeps the frame pointer and sets this between them too: lea rdx, [rbp-41h]; mov
-        // rcx, rbx; call [rax+40h]. Only looked for where the plain rbp form isn't there.
-        for (uintptr_t Site = !bRsp && !Copy ? Abort : 0; Site && !Copy && Site + 10 <= AbortEnd; ++Site)
-        {
-            const uintptr_t Slot = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D ? FrameSlot(Site + 2, 2, false) : 0;
-            const uintptr_t Next = Site + 3 + Slot;
-            if (Slot && Byte(Next) == 0x48 && Byte(Next + 1) == 0x8B && Byte(Next + 3) == 0xFF && Byte(Next + 4) == 0x50)
-            {
-                Copy = Site + 2 + Slot;
-                CopySlot = Next + 5;
-            }
-        }
-        // lea rcx, [frame+UrlConfigName] for the FString the url name is copied into.
-        for (uintptr_t Site = UrlLoad ? UrlLoad - 0x30 : 0; Site && Site < UrlLoad; ++Site)
-        {
-            const uintptr_t Slot = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D ? FrameSlot(Site + 2, 1, bRsp) : 0;
-            UrlName = Slot ? Site + 2 + Slot : UrlName;
-        }
-        // mov dword [frame+ContextCredentials], 1
-        for (uintptr_t Site = UrlLoad; Site && !Credentials && Site + 8 <= AbortEnd; ++Site)
-        {
-            const uintptr_t Slot = Byte(Site) == 0xC7 ? FrameSlot(Site + 1, 0, bRsp) : 0;
-            Credentials = Slot && *reinterpret_cast<const int32_t*>(Site + 2 + Slot) == 1 ? Site + 1 + Slot : 0;
-        }
-        // The request is made from the context: lea rdx, [frame+Context]; mov rcx, <profile>; call. 1.10 and 1.11 keep
-        // the profile in r14 (mov rcx, r14: 49 8B CE; 1.10 0x8DFF8B, 1.11 0x8F2EDB), earlier builds in a low register
-        // (48 8B; 4.2 0xF79A49: lea rdx, [rsp+40h]; mov rcx, rdi).
-        for (uintptr_t Site = Credentials; Site && Site + 10 <= AbortEnd; ++Site)
-        {
-            const uintptr_t Slot = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D ? FrameSlot(Site + 2, 2, bRsp) : 0;
-            const uintptr_t Next = Site + 3 + Slot;
-            Context = Slot && (Byte(Next) == 0x48 || Byte(Next) == 0x49) && Byte(Next + 1) == 0x8B && Byte(Next + 3) == 0xE8 ? Site + 2 + Slot : Context;
-        }
-        if (Copy && UrlName && Credentials && Context)
-        {
-            break;
-        }
-    }
-
-    // The context's FDelegateBase runs from its delegate to its url name: 0x40 bytes up to 4.1 (TInlineAllocator<2>),
-    // 0x10 on 4.2 (UE 4.21's NUM_DELEGATE_INLINE_BYTES 0: FHeapAllocator Data and DelegateSize, FDelegateBase.h). The
-    // server never runs the client's delegate-layout finder, so the layout is read from the context here. Up to 4.1
-    // CreateCopy calls FDelegateBase::Allocate first; 4.2 inlines it (0x29824B0), and FDedicatedServerUrlContext::Bind
-    // allocates as it does.
-    const bool bHeapDelegates = Copy && UrlName && static_cast<int8_t>(Byte(UrlName)) - static_cast<int8_t>(Byte(Copy)) == 0x10;
-    const uintptr_t CreateCopy = VTable && Copy ? VTableEntry(reinterpret_cast<void**>(VTable), Byte(CopySlot) / 8) : 0;
-    const uintptr_t AllocateCall = CreateCopy && !bHeapDelegates ? FindRawCall(CreateCopy, CreateCopy + 0x40) : 0;
-    const uintptr_t CompletedEnd = Completed ? Finder::FunctionEnd(Completed) : 0;
-    const auto CompletedCalls = CompletedEnd ? Finder::DirectCalls(Completed, CompletedEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-    if (!Completed || !VTable || !HandleStore || !Copy || !UrlName || !Credentials || !Context || (!AllocateCall && !bHeapDelegates) || CompletedCalls.size() < 3)
-    {
-        Log::Error(L"Finder: outpost MCP request not decoded (completed {}, vtable {}, handle {}, copy {}, url {}, credentials {}, context {}, allocate {}, completed calls {})",
-            Completed != 0, VTable != 0, HandleStore != 0, Copy != 0, UrlName != 0, Credentials != 0, Context != 0, AllocateCall != 0, CompletedCalls.size());
-        return false;
-    }
-
-    const int32_t Base = static_cast<int8_t>(Byte(Context));
-    Natives::FBaseUrlContext_Delegate = static_cast<int8_t>(Byte(Copy)) - Base;
-    Natives::FBaseUrlContext_UrlConfigName = static_cast<int8_t>(Byte(UrlName)) - Base;
-    Natives::FBaseUrlContext_ContextCredentials = static_cast<int8_t>(Byte(Credentials)) - Base;
-    Natives::McpRequestDelegateInstanceVTable = reinterpret_cast<void*>(VTable);
-    Natives::FDelegateBase_Allocate = AllocateCall ? reinterpret_cast<decltype(Natives::FDelegateBase_Allocate)>(Finder::RelativeTarget(AllocateCall, 1, 5)) : nullptr;
-    Natives::FBaseUrlContext_bHeapDelegate = bHeapDelegates;
-    Natives::FDelegateHandle_GenerateNewID = reinterpret_cast<decltype(Natives::FDelegateHandle_GenerateNewID)>(Finder::RelativeTarget(HandleStore + 4, 1, 5));
-    Natives::FDateTime_UtcNow = reinterpret_cast<decltype(Natives::FDateTime_UtcNow)>(CompletedCalls[CompletedCalls.size() - 2].second);
-    Natives::AFortPlayerControllerOutpost_GetFabricatorProgress = reinterpret_cast<decltype(Natives::AFortPlayerControllerOutpost_GetFabricatorProgress)>(CompletedCalls.back().second);
-    Log::Info(L"Finder: FBaseUrlContext delegate +0x{:X}, url config +0x{:X}, credentials +0x{:X}", Natives::FBaseUrlContext_Delegate, Natives::FBaseUrlContext_UrlConfigName, Natives::FBaseUrlContext_ContextCredentials);
-    return true;
+    return bResolved;
 }
 
 bool Finder::IsStubFunction(uintptr_t Function)

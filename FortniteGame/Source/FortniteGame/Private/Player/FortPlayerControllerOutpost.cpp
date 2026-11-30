@@ -371,7 +371,7 @@ void AFortPlayerControllerOutpost::OnAccountInventoryChanged()
 void AFortPlayerControllerOutpost::UpdateFabricatorProgress()
 {
 #if WITH_SERVER_CODE
-    if (Role != ROLE_Authority || !Finder::ResolveOutpostMcpRequestLive())
+    if (Role != ROLE_Authority || !Finder::ResolveOutpostMcpRequestLive() || !Natives::AFortPlayerControllerOutpost_GetFabricatorProgress)
     {
         return;
     }
@@ -479,12 +479,18 @@ void AFortPlayerControllerOutpost::HookVTables()
              std::tuple{ StaticFunction_ServerLeaveOutpostAsParty(), reinterpret_cast<void*>(&ServerLeaveOutpostAsParty_ImplementationHK), L"AFortPlayerControllerOutpost::ServerLeaveOutpostAsParty_Implementation" },
              std::tuple{ FindStaticFunction_ServeMoveItemToStorageVault() ? StaticFunction_ServeMoveItemToStorageVault() : StaticFunction_ServerMoveItemToStorageVault(), reinterpret_cast<void*>(&ServeMoveItemToStorageVault_ImplementationHK), L"AFortPlayerControllerOutpost::ServeMoveItemToStorageVault_Implementation" },
              std::tuple{ FindStaticFunction_ServeMoveItemFromStorageVault() ? StaticFunction_ServeMoveItemFromStorageVault() : StaticFunction_ServerMoveItemFromStorageVault(), reinterpret_cast<void*>(&ServeMoveItemFromStorageVault_ImplementationHK), L"AFortPlayerControllerOutpost::ServeMoveItemFromStorageVault_Implementation" },
-             std::tuple{ StaticFunction_ServerDisintegrateItem(), reinterpret_cast<void*>(&ServerDisintegrateItem_ImplementationHK), L"AFortPlayerControllerOutpost::ServerDisintegrateItem_Implementation" },
-             std::tuple{ StaticFunction_ServerFabricateItem(), reinterpret_cast<void*>(&ServerFabricateItem_ImplementationHK), L"AFortPlayerControllerOutpost::ServerFabricateItem_Implementation" },
+             std::tuple{ FindStaticFunction_ServerDisintegrateItem(), reinterpret_cast<void*>(&ServerDisintegrateItem_ImplementationHK), L"AFortPlayerControllerOutpost::ServerDisintegrateItem_Implementation" },
+             std::tuple{ FindStaticFunction_ServerFabricateItem(), reinterpret_cast<void*>(&ServerFabricateItem_ImplementationHK), L"AFortPlayerControllerOutpost::ServerFabricateItem_Implementation" },
              std::tuple{ StaticFunction_ServerDepositPOSTResource(), reinterpret_cast<void*>(&ServerDepositPOSTResource_ImplementationHK), L"AFortPlayerControllerOutpost::ServerDepositPOSTResource_Implementation" },
              std::tuple{ StaticFunction_ServerUpgradePOST(), reinterpret_cast<void*>(&ServerUpgradePOST_ImplementationHK), L"AFortPlayerControllerOutpost::ServerUpgradePOST_Implementation" },
          })
     {
+        // 10.10 (CL-7955722) removes the Fabricator (ServerDisintegrateItem, ServerFabricateItem).
+        if (!Function)
+        {
+            Log::Info(L"{}: not in this build", Name);
+            continue;
+        }
         const int32_t Index = Finder::ImplementationIndex(Function);
         if (Index < 0)
         {

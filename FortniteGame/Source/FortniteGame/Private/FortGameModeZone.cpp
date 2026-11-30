@@ -28,6 +28,7 @@
 #include "DeployableBases/FortDeployableBaseManager.h"
 #include "UI/FrontEnd/FortMissionGenerator.h"
 #include "GameFramework/OnlineReplStructs.h"
+#include "Online/FortGameSession.h"
 #include "Online/FortLobbyBeaconHost.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
@@ -337,6 +338,18 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         // 8.51's Unvaulting: its Blueprint waits for a mesh network node and the root's state (Athena/CoreSnowMeshRoot.h).
         // Epic's session joined the mesh once the world was ready (AFortGameSession::SetMeshNodeType).
         FCoreSnowMeshRoot::SetUp(Athena);
+        // Season X's map (10.00+): Athena_POI_Foundations' BP_CalendarDynamicPOISelect actors (Dusty Depot's lab, 10.00's
+        // Tilted Town, 10.10's Retail Row) watch the calendar only once UFortAsyncAction_MeshNetworkReady (10.10
+        // 0x116FA80) answers, which waits while the node type is Unknown, and their OnReady goes on only for Root or
+        // Inner. Without a node type the default foundations stay. Epic's match servers took theirs from MeshNode=;
+        // "leaf" is an Inner node.
+        if (FindObject<UClass>(nullptr, L"/Game/Athena/Prototype/Blueprints/CalendarProps/BP_CalendarDynamicPOISelect.BP_CalendarDynamicPOISelect_C"))
+        {
+            if (AFortGameSession* Session = Cast<AFortGameSession>(reinterpret_cast<UObject*>(static_cast<AGameSession*>(Athena->GameSession))))
+            {
+                Session->SetMeshNodeType(FString(L"leaf"));
+            }
+        }
         // The llamas, the spawn percents, the warmup's reports and the results from the game state's GamePhaseChanged,
         // the match's playlist from its OnCurrentPlaylistLoaded.
         Athena->BindMatchEvents();

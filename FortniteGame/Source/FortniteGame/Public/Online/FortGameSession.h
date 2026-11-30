@@ -27,6 +27,13 @@ public:
     // server tile (Core-Backend #411, #375).
     void AllowFriendsToJoin();
 
+    // Epic's (10.10 0x183DA30, AFortGameSessionDedicated's slot 0x7C8, from the MeshNode= command line at 0x1819EA0):
+    // "root" is the Root node, "inner" and "leaf" Inner, "edge" Edge, and UMeshNetworkSubsystem::SetMeshNetworkNodeType
+    // (0xA4E6F0) sets it and broadcasts OnMeshNodeTypeChanged. Epic's sets nothing without -EnableMeshNetwork ("mesh
+    // networking is disabled") and then creates the host mesh beacon; a Core server has no mesh, so this is only the
+    // node type, and only while it is still Unknown.
+    void SetMeshNodeType(const FString& NodeType);
+
 private:
     // The identity's OnVerifyAuthComplete delegate, bound in the constructor: the result of ValidateAuth's
     // VerifyAuth(AuthTicket) for each joining player. VerifyResponse is the parsed verify payload (its type isn't in

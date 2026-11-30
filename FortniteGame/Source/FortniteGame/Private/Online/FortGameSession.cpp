@@ -3,6 +3,7 @@
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "MeshNetworkSubsystem.h"
 #include "Natives.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/Class.h"
@@ -104,5 +105,28 @@ void AFortGameSession::AllowFriendsToJoin()
     }
     UpdateSessionJoinability(SessionName, Settings.bPublicSearchable, true, true, false);
     Log::Info(L"Creative: the game session is open to the players' friends again (invites, join via presence{})", SessionSettings ? L" and join in progress" : L"; join in progress stays off, no session settings");
+#endif
+}
+
+void AFortGameSession::SetMeshNodeType(const FString& NodeType)
+{
+#if WITH_SERVER_CODE
+    UMeshNetworkSubsystem* Mesh = UMeshNetworkSubsystem::HasNodeType() ? UMeshNetworkSubsystem::Get(this) : nullptr;
+    if (!Mesh || Mesh->GetMeshNetworkNodeType() != EMeshNetworkNodeType::Unknown)
+    {
+        return;
+    }
+    if (NodeType == FString(L"root"))
+    {
+        Mesh->SetMeshNetworkNodeType(EMeshNetworkNodeType::Root);
+    }
+    else if (NodeType == FString(L"inner") || NodeType == FString(L"leaf"))
+    {
+        Mesh->SetMeshNetworkNodeType(EMeshNetworkNodeType::Inner);
+    }
+    else if (NodeType == FString(L"edge"))
+    {
+        Mesh->SetMeshNetworkNodeType(EMeshNetworkNodeType::Edge);
+    }
 #endif
 }

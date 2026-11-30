@@ -22,11 +22,15 @@ namespace
     }
 
     // FTickFunction's bRegistered as the build tests it: cmp byte ptr [reg+Offset], 0 (a byte, 3.2 and 5.40's +0xD; Mask
-    // 0) or test byte ptr [reg+Offset], Mask (a bit, 1.8.1's 0x40 of +0xC), with a disp8 and an optional REX.B.
+    // 0) or test byte ptr [reg+Offset], Mask (a bit, 1.8.1's 0x40 of +0xC), with a disp8 and an optional REX.B. 10.20
+    // (CL-8456527) has UE 4.24's FTickFunction (0x28 bytes): the flag is bit 0 of its FInternalData, which the struct
+    // holds as a TUniquePtr at +0x20 (null until RegisterTickFunction makes it): mov rax, [rcx+20h]; test rax, rax; jz;
+    // test byte ptr [rax], 1. InternalData is that pointer's offset then, and Offset the flag's within FInternalData.
     struct FRegisteredFlag
     {
         int32_t Offset = -1;
         uint8_t Mask = 0;
+        int32_t InternalData = -1;
 
         bool operator==(const FRegisteredFlag& Other) const = default;
     };
@@ -42,6 +46,14 @@ namespace
         return Byte(Site) == 0x41 ? Site + 1 : Site;
     }
 
+    bool IsSingleBit(uint8_t Value)
+    {
+        return Value != 0 && (Value & (Value - 1)) == 0;
+    }
+
+    // Set by ResolveNatives where the build's FTickFunction is UE 4.24's (10.20's 0x28 bytes; 0x50 up to 10.10).
+    bool bInternalDataLayout = false;
+
     // The flag test among a function's first instructions (after its prologue's pushes and stack frame).
     std::optional<FRegisteredFlag> FlagTestAt(uintptr_t Function)
     {
@@ -52,9 +64,31 @@ namespace
             {
                 return FRegisteredFlag{ Byte(Op + 2), 0 };
             }
-            if (Byte(Op) == 0xF6 && IsDisp8(Byte(Op + 1), 0) && Byte(Op + 3) != 0 && (Byte(Op + 3) & (Byte(Op + 3) - 1)) == 0)
+            if (Byte(Op) == 0xF6 && IsDisp8(Byte(Op + 1), 0) && IsSingleBit(Byte(Op + 3)))
             {
                 return FRegisteredFlag{ Byte(Op + 2), Byte(Op + 3) };
+            }
+        }
+        // 10.20's: mov reg, [rcx+InternalData] (48 8B, ModRM 01 reg 001), then within 0x14 bytes test byte ptr [reg],
+        // Mask (F6, ModRM 00 000 reg).
+        for (uintptr_t Site = Function; bInternalDataLayout && Site < Function + 0x14; ++Site)
+        {
+            const uint8_t ModRm = Byte(Site + 2);
+            if (Byte(Site) != 0x48 || Byte(Site + 1) != 0x8B || (ModRm & 0xC7) != 0x41)
+            {
+                continue;
+            }
+            const uint8_t Reg = (ModRm >> 3) & 0x07;
+            if (Reg == 0x04 || Reg == 0x05)
+            {
+                continue;
+            }
+            for (uintptr_t Test = Site + 4; Test < Site + 0x18; ++Test)
+            {
+                if (Byte(Test) == 0xF6 && Byte(Test + 1) == Reg && IsSingleBit(Byte(Test + 2)))
+                {
+                    return FRegisteredFlag{ 0, Byte(Test + 2), Byte(Site + 3) };
+                }
             }
         }
         return std::nullopt;
@@ -64,7 +98,17 @@ namespace
     // [reg+Offset], Mask / ~Mask.
     bool WritesFlag(uintptr_t Begin, uintptr_t End, const FRegisteredFlag& Flag, bool bSet)
     {
-        for (uintptr_t Site = Begin; Site + 4 <= End; ++Site)
+        // 10.20's, through FInternalData: or byte ptr [reg], Mask / and byte ptr [reg], ~Mask (ModRM 00, no SIB or rip).
+        for (uintptr_t Site = Begin; Flag.InternalData >= 0 && Site + 3 <= End; ++Site)
+        {
+            const uint8_t ModRm = Byte(Site + 1);
+            if (Byte(Site) == 0x80 && (ModRm & 0xC0) == 0x00 && ((ModRm >> 3) & 0x07) == (bSet ? 1 : 4) && (ModRm & 0x07) != 0x04 && (ModRm & 0x07) != 0x05
+                && Byte(Site + 2) == static_cast<uint8_t>(bSet ? Flag.Mask : ~Flag.Mask))
+            {
+                return true;
+            }
+        }
+        for (uintptr_t Site = Begin; Flag.InternalData < 0 && Site + 4 <= End; ++Site)
         {
             const uintptr_t Op = SkipRexB(Site);
             if (Byte(Op + 2) != static_cast<uint8_t>(Flag.Offset))
@@ -122,6 +166,8 @@ bool FTickFunction::ResolveNatives()
         return *bResolved;
     }
     bResolved = false;
+    UScriptStruct* const Struct = FTickFunction::StaticStruct();
+    bInternalDataLayout = Struct && Struct->GetStructureSize() <= 0x30;
 
     // FTickTaskManager::Get makes the manager on first use, and its constructor registers the "dumpticks" console
     // command: 5.40 inlines the constructor into Get (0x28A8720), 3.2 and 1.8.1 call it (3.2's Get 0x23D00D0, 1.8.1's
@@ -194,7 +240,8 @@ bool FTickFunction::ResolveNatives()
     for (const uintptr_t Function : Remove ? CallingFunctions(Remove) : std::set<uintptr_t>())
     {
         const uintptr_t End = Finder::FunctionEnd(Function);
-        if (!End || End - Function > 0x80 || FlagTestAt(Function) != Flag || UnRegisters.contains(Function))
+        // 10.20's (0x34A5960) is 0x8B bytes: it reaches the flag through FInternalData.
+        if (!End || End - Function > (bInternalDataLayout ? 0xC0u : 0x80u) || FlagTestAt(Function) != Flag || UnRegisters.contains(Function))
         {
             continue;
         }
@@ -219,8 +266,10 @@ bool FTickFunction::ResolveNatives()
     Natives::FTickFunction_SetTickFunctionEnable = reinterpret_cast<decltype(Natives::FTickFunction_SetTickFunctionEnable)>(*Enables.begin());
     Natives::FTickFunction_bRegistered = Flag->Offset;
     Natives::FTickFunction_bRegisteredMask = Flag->Mask;
-    Log::Info(L"Finder: FTickFunction::RegisterTickFunction 0x{:X}, UnRegisterTickFunction 0x{:X}, SetTickFunctionEnable 0x{:X}, bRegistered +0x{:X}{}",
-        Rva(*Registers.begin()), Rva(*UnRegisters.begin()), Rva(*Enables.begin()), Flag->Offset, Flag->Mask ? std::format(L" mask 0x{:X}", Flag->Mask) : std::wstring());
+    Natives::FTickFunction_InternalData = Flag->InternalData;
+    Log::Info(L"Finder: FTickFunction::RegisterTickFunction 0x{:X}, UnRegisterTickFunction 0x{:X}, SetTickFunctionEnable 0x{:X}, bRegistered +0x{:X}{}{}",
+        Rva(*Registers.begin()), Rva(*UnRegisters.begin()), Rva(*Enables.begin()), Flag->Offset, Flag->Mask ? std::format(L" mask 0x{:X}", Flag->Mask) : std::wstring(),
+        Flag->InternalData >= 0 ? std::format(L" of FInternalData (+0x{:X})", Flag->InternalData) : std::wstring());
     bResolved = true;
     return true;
 }
@@ -242,7 +291,16 @@ void FTickFunction::SetTickFunctionEnable(bool bInEnabled)
 
 bool FTickFunction::IsTickFunctionRegistered() const
 {
-    const uint8_t Value = reinterpret_cast<const uint8_t*>(this)[Natives::FTickFunction_bRegistered];
+    const uint8_t* Flags = reinterpret_cast<const uint8_t*>(this);
+    if (Natives::FTickFunction_InternalData >= 0)
+    {
+        Flags = *reinterpret_cast<const uint8_t* const*>(Flags + Natives::FTickFunction_InternalData);
+        if (!Flags)
+        {
+            return false;
+        }
+    }
+    const uint8_t Value = Flags[Natives::FTickFunction_bRegistered];
     return Natives::FTickFunction_bRegisteredMask ? (Value & Natives::FTickFunction_bRegisteredMask) != 0 : Value != 0;
 }
 

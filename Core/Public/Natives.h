@@ -1343,6 +1343,8 @@ namespace Natives
     inline void (*FTickFunction_SetTickFunctionEnable)(void* This, bool bInEnabled) = nullptr;
     inline ptrdiff_t FTickFunction_bRegistered = -1;
     inline uint8_t FTickFunction_bRegisteredMask = 0;
+    // 10.20 (CL-8456527, UE 4.24's FTickFunction): the TUniquePtr<FInternalData> holding bRegistered (+0x20); -1 before.
+    inline ptrdiff_t FTickFunction_InternalData = -1;
 
     // UAbilitySystemComponent::ResolveNatives: the ability system's unreflected OnActiveGameplayEffectAddedDelegateToSelf
     // (FActiveGameplayEffectsContainer::AddActiveGameplayEffectGrantedTagsAndModifiers broadcasts it last: 1.8.1 +0x2C0,

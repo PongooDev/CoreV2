@@ -79,6 +79,13 @@ public:
     DefineOptionalUProperty(FString, IslandTitle)
     DefineOptionalUProperty(FString, IslandTagline)
     DefineOptionalUProperty(FString, YoutubeVideoId)
+    // 9.00's publish info and dates (island_code, last_published_version, last_used_date, deleted_at; 10.10's item
+    // loader 0x1743F30). DeletedAt is FDateTime::MaxValue for an island that isn't deleted.
+    DefineOptionalUProperty(FString, IslandCode)
+    DefineOptionalUProperty(int32_t, LastPublishedVersion)
+    DefineOptionalUProperty(FDateTime, LastUsedDate)
+    DefineOptionalUProperty(FDateTime, DeletedAt)
+    bool IsDeleted() const;
     // UFortAccountItem's: the item's template, and its id (the MCP item's instance id), which GetInstanceId returns.
     DefineUProperty(UObject*, ItemDefinition)
     DefineUProperty(FString, InstanceId)

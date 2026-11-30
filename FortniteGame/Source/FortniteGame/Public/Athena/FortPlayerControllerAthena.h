@@ -41,7 +41,9 @@ struct FGuid;
 struct FMcpQueryResult;
 struct FTimeStampedPhysicsPawnState;
 
-// One of a player's Creative islands as the controller replicates it (from 7.00): its name and its plot item's id.
+// One of a player's Creative islands as the controller replicates it (from 7.00): its name and its plot item's id. From
+// 9.00 also its code and version, last load and deleted state, which 10.10's Island Select shows (its Deleted Islands tab
+// lists the bIsDeleted ones).
 struct FCreativeIslandData
 {
     DefineUnrealStruct(FCreativeIslandData, FortniteGame)
@@ -49,6 +51,11 @@ struct FCreativeIslandData
 public:
     DefineUProperty(FText, IslandName)
     DefineUProperty(FString, McpId)
+    DefineOptionalUProperty(FString, PublishedIslandCode)
+    DefineOptionalUProperty(int32_t, PublishedIslandVersion)
+    DefineOptionalUProperty(FDateTime, LastLoadedDate)
+    DefineOptionalUProperty(FDateTime, DeletedAt)
+    DefineOptionalUProperty(bool, bIsDeleted)
 };
 
 // What a player publishes their island with (7.10's island menu, Publish Island: UFortCreativePublishModal):
@@ -292,6 +299,11 @@ public:
     // profile, the last one they used, their rift of the hub and the island space it is linked to.
     DefineUStructArrayProperty(FCreativeIslandData, CreativeIslands)
     DefineUProperty(FString, LastUsedCreativeIsland)
+    // 10.10's (CL-7955722) Island Select: the island limit the client's IsAtPlotLimit (0x129FEB0) reads, replicated; on
+    // the server GetMaxNumberOfPlots (0x1299D50, the game's) sets it from the profile's max_island_plots.
+    DefineOptionalUProperty(int32_t, MaxPlotCount)
+    DefineUFunction(GetMaxNumberOfPlots)
+    static bool HasIslandSelect() { return Member_MaxPlotCount.IsAvailable(); }
     DefineUProperty(AFortVolume*, CreativePlotLinkedVolume)
     DefineUProperty(AFortAthenaCreativePortal*, OwnedPortal)
     static bool HasOwnedPortal() { return Member_OwnedPortal.IsAvailable() && Member_CreativePlotLinkedVolume.IsAvailable(); }
@@ -506,6 +518,8 @@ public:
     // ClientPublishCreativePlotComplete, which its Description tab waits on.
     void UpdateCreativePlotData_Implementation(AFortVolume* VolumeToPublish, const FCreativeIslandInfo& MyInfo);
     void OnUpdateCreativePlotDataComplete(const FMcpQueryResult& Result);
+    // After a publish: the island's code and version into its plot item (UpdatePlotPublishInfo).
+    void OnServerPublishCreativePlotComplete(const FString& PlotItemId, const FString& LinkCode, int32_t LinkVersion);
     // Restored (7.10's are the shared empty function, slots 0x3FC and 0x3FA): the island's checkpoint, its backup.
     void ServerSaveIslandCheckpoint_Implementation(AFortAthenaCreativePortal* Portal);
     void ServerLoadIslandCheckpoint_Implementation(AFortAthenaCreativePortal* Portal);

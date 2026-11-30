@@ -3,6 +3,8 @@
 #include "Containers/UnrealString.h"
 #include "Delegates/Delegate.h"
 #include "McpProfile.h"
+#include "Finder.h"
+#include "Online/FortMcpProfileWorld.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
@@ -16,6 +18,7 @@ class UFortMcpProfileCreative : public UMcpProfile
     DefineUnrealClass(UFortMcpProfileCreative, FortniteGame)
     DefineUFunction(SetLastUsedCreativePlot)
     DefineUFunction(SetCreativePlotMetadata)
+    DefineUFunction(UpdatePlotPublishInfo)
 
 public:
     // FBaseUrlContext's Callback, TDelegate<void(const FMcpQueryResult&)>: the command's answer.
@@ -36,15 +39,22 @@ public:
     // FName's initialiser, 0x148BC6, is left), so it is sent the way the game's wrappers send the others
     // (ModifyCreativePlotPermissions, 0x174F650: the context copied into the parameters, then ProcessEvent), with
     // Callback in the context. From 4.2 the context is 0x38 bytes and its Callback (a heap FDelegateBase) is at +8 (7.40's
-    // permissions request, 0x10C35F0, copies its delegate there). False when the command isn't sent.
+    // permissions request, 0x10C35F0, copies its delegate there). 8.20 (CL-5625478) grows the context to 0x80 bytes: there
+    // Object's Completed gets the answer, bound as the server's other commands are (FDedicatedServerUrlContext::Bind with
+    // the layout decoded from a McpDedicatedServerCommandUrl sender). False when the command isn't sent.
     bool SetCreativePlotMetadata(const FString& PlotItemId, const FString& Locale, const FString& Title, const FString& Tagline, const FString& YoutubeVideoId,
-        const FString& Introduction, FOnQueryComplete& Callback)
+        const FString& Introduction, FOnQueryComplete& Callback, UObject* Object, void (*Completed)(UObject* Object, const void* Result))
     {
         constexpr int32_t ContextSize = 0x38;
         constexpr int32_t CallbackOffset = 0x08;
         UFunction* Function = FindStaticFunction_SetCreativePlotMetadata();
         UProperty* ContextProperty = Function ? Function->FindPropertyByName(FName(L"Context", FNAME_Find)) : nullptr;
-        if (!ContextProperty || ContextProperty->ElementSize != ContextSize || !DelegateBase::UsesHeapAllocator())
+        if (!ContextProperty)
+        {
+            return false;
+        }
+        const bool bRelocatedCallback = ContextProperty->ElementSize == ContextSize && DelegateBase::UsesHeapAllocator();
+        if (!bRelocatedCallback && !Finder::ResolveOutpostMcpRequestLive())
         {
             return false;
         }
@@ -55,7 +65,34 @@ public:
             return false;
         }
         uint8_t* Context = static_cast<uint8_t*>(Params.GetAddress(L"Context"));
-        Callback.RelocateTo(Context + CallbackOffset);
+        if (bRelocatedCallback)
+        {
+            Callback.RelocateTo(Context + CallbackOffset);
+        }
+        else
+        {
+            reinterpret_cast<FDedicatedServerUrlContext*>(Context)->Bind(Object, Completed);
+        }
+        return Params.Call(this);
+    }
+
+    // UpdatePlotPublishInfo {PlotItemId, LinkCode, LinkVersion} (dedicated server; 7.40's FName, 0x5A39E70): the island's
+    // code and version after a publish (Core-Backend sets island_code, last_published_version and last_published_date,
+    // which 10.10's item loader 0x1743F30 reads for the Island Select). No build's server code sending it is left (its
+    // publish is stripped); sent as the server's other commands are. False on a build without it.
+    bool UpdatePlotPublishInfo(const FString& PlotItemId, const FString& LinkCode, int32_t LinkVersion)
+    {
+        UFunction* Function = FindStaticFunction_UpdatePlotPublishInfo();
+        Reflection::FParams Params(Function, true);
+        if (!Function || !Params.Set(L"PlotItemId", PlotItemId) || !Params.Set(L"LinkCode", LinkCode) || !Params.Set(L"LinkVersion", LinkVersion))
+        {
+            return false;
+        }
+        FDedicatedServerUrlContext* Context = static_cast<FDedicatedServerUrlContext*>(Params.GetAddress(L"Context"));
+        if (Context && Finder::ResolveOutpostMcpRequestLive())
+        {
+            Context->Bind(nullptr, nullptr);
+        }
         return Params.Call(this);
     }
 };

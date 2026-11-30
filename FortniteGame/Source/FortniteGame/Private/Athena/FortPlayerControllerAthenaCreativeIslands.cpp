@@ -281,7 +281,9 @@ namespace
                 if (Status == 200)
                 {
                     const std::wstring Mnemonic = Widen(BackendRequest::JsonField(Answer, "mnemonic"));
-                    Log::Info(L"Creative: {} published their island {} as {}", PlayerNameOf(Publisher), Pending.PlotItemId, Mnemonic);
+                    const int32_t Version = std::atoi(BackendRequest::JsonField(Answer, "version").c_str());
+                    Log::Info(L"Creative: {} published their island {} as {} version {}", PlayerNameOf(Publisher), Pending.PlotItemId, Mnemonic, Version);
+                    Publisher->OnServerPublishCreativePlotComplete(FString(Pending.PlotItemId.c_str()), FString(Mnemonic.c_str()), Version);
                     Publisher->ClientPublishMyCurrentCreativePlotComplete(FString(), FString(FromUtf8(Answer).c_str()));
                     return;
                 }
@@ -432,6 +434,22 @@ UFortLevelSaveComponent* AFortPlayerControllerAthena::GetOwnLoadedIslandIn(AFort
     return Why ? nullptr : Component;
 }
 
+void AFortPlayerControllerAthena::OnServerPublishCreativePlotComplete(const FString& PlotItemId, const FString& LinkCode, int32_t LinkVersion)
+{
+#if WITH_SERVER_CODE
+    // 21.40's name for the server's half after a publish: the plot's code and version into the creative profile
+    // (UpdatePlotPublishInfo), which 10.10's Island Select shows. 7.40 has the command; earlier builds don't, and nothing
+    // reads the code there.
+    UObject* Profile = reinterpret_cast<UObject*>(GetCreativeProfile());
+    UFortMcpProfileCreative* CreativeProfile = Profile && UFortMcpProfileCreative::StaticClass() && Profile->IsA(UFortMcpProfileCreative::StaticClass())
+        ? reinterpret_cast<UFortMcpProfileCreative*>(Profile) : nullptr;
+    if (CreativeProfile && UFortMcpProfileCreative::FindStaticFunction_UpdatePlotPublishInfo() && !CreativeProfile->UpdatePlotPublishInfo(PlotItemId, LinkCode, LinkVersion))
+    {
+        Log::Warning(L"Creative: {}'s island {} publish info wasn't sent (UFortMcpProfileCreative::UpdatePlotPublishInfo)", PlayerNameOf(this), PlotItemId.ToStdString());
+    }
+#endif
+}
+
 void AFortPlayerControllerAthena::PublishMyCurrentCreativePlot_Implementation(const FCreativePublishOptions& MyPublishOptions)
 {
     PublishCreativePlot_Implementation(GetCreativeVolume(), MyPublishOptions);
@@ -506,12 +524,20 @@ void AFortPlayerControllerAthena::UpdateCreativePlotData_Implementation(AFortVol
         UFortMcpProfileCreative::FOnQueryComplete Callback = UFortMcpProfileCreative::FOnQueryComplete::CreateUObject(this, &AFortPlayerControllerAthena::OnUpdateCreativePlotDataComplete);
         const FString Tagline = Plot->IslandTagline;
         const FString Video = Plot->YoutubeVideoId;
-        if (CreativeProfile->SetCreativePlotMetadata(Plot->GetItemId(), MyInfo.UserLocale, MyInfo.IslandTitle, Tagline, Video, MyInfo.IslandIntroduction, Callback))
+        const auto Completed = [](UObject* Object, const void* Result)
+        {
+            if (Object && Result)
+            {
+                reinterpret_cast<AFortPlayerControllerAthena*>(Object)->OnUpdateCreativePlotDataComplete(*static_cast<const FMcpQueryResult*>(Result));
+            }
+        };
+        if (CreativeProfile->SetCreativePlotMetadata(Plot->GetItemId(), MyInfo.UserLocale, MyInfo.IslandTitle, Tagline, Video, MyInfo.IslandIntroduction, Callback,
+            reinterpret_cast<UObject*>(this), +Completed))
         {
             Log::Info(L"Creative: {} renames their island {} to \"{}\"", PlayerNameOf(this), Plot->GetItemId().ToStdString(), MyInfo.IslandTitle.ToStdString());
             return;
         }
-        Why = L"UFortMcpProfileCreative::SetCreativePlotMetadata wasn't sent (not found, or its context isn't 4.2's)";
+        Why = L"UFortMcpProfileCreative::SetCreativePlotMetadata wasn't sent (not found, or its context's layout wasn't decoded)";
     }
     Log::Warning(L"Creative: {}'s island description refused: {}", PlayerNameOf(this), Why ? Why : L"no island");
     ClientPublishMyCurrentCreativePlotComplete(FString(L"update_refused"), FString());

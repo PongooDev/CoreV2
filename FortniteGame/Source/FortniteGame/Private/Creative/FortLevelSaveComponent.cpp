@@ -100,6 +100,11 @@ FString UFortCreativeRealEstatePlotItem::GetItemId() const
     return Result;
 }
 
+bool UFortCreativeRealEstatePlotItem::IsDeleted() const
+{
+    return Member_DeletedAt.IsAvailable() && DeletedAt.Ticks != FDateTime::MaxValue().Ticks;
+}
+
 FText UFortCreativeRealEstatePlotItem::GetIslandDisplayName() const
 {
     // The item's islandName attribute once the island has a name of its own (the client's SetCreativePlotIslandName,

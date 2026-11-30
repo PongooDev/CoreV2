@@ -622,29 +622,34 @@ void AFortPlayerControllerAthena::LoadCreativePlots()
     // or reads the profile's last_used_plot (its name has no reference): the server's half, which 21.40 still has as
     // AFortPlayerControllerAthena::LoadCreativePlots. The plots are the creative profile's CreativePlot items, which the
     // profile makes with itself as their outer; their order is their number (islandIndex, "Island 1" first).
+    // 10.10 (CL-7955722) has the Island Select: each island also carries its code, version, last load and deleted state
+    // (its Deleted Islands tab lists the deleted ones), and MaxPlotCount its limit (GetMaxNumberOfPlots, the game's, reads
+    // the profile's max_island_plots on the server). Builds without it never list a deleted island (one deleted on 10.10).
     UMcpProfile* Profile = GetCreativeProfile();
     if (!Profile || !Member_CreativeIslands.IsAvailable() || !UFortCreativeRealEstatePlotItem::StaticClass())
     {
         return;
     }
-    std::vector<UFortCreativeRealEstatePlotItem*> Plots;
+    TArray<UFortCreativeRealEstatePlotItem*> Plots;
     for (TObjectIterator<UFortCreativeRealEstatePlotItem> It; It; ++It)
     {
         if (It->GetOuter() == Profile)
         {
-            Plots.push_back(*It);
+            Plots.Add(*It);
         }
     }
     std::stable_sort(Plots.begin(), Plots.end(), [](UFortCreativeRealEstatePlotItem* A, UFortCreativeRealEstatePlotItem* B) { return A->IslandIndex < B->IslandIndex; });
 
     TStructArray<FCreativeIslandData>& Islands = CreativeIslands;
     Islands.Empty();
-    std::vector<std::wstring> Ids;
+    TArray<FString> Ids;
+    TArray<FString> ActiveIds;
+    const bool bIslandSelect = HasIslandSelect();
     for (UFortCreativeRealEstatePlotItem* Plot : Plots)
     {
         // An item a later whole-profile answer replaced lingers until the next garbage collection: one island per id.
         const FString Id = Plot->GetItemId();
-        if (Id.ToStdString().empty() || std::find(Ids.begin(), Ids.end(), Id.ToStdString()) != Ids.end())
+        if (Id.IsEmpty() || Ids.Contains(Id) || (!bIslandSelect && Plot->IsDeleted()))
         {
             continue;
         }
@@ -655,7 +660,21 @@ void AFortPlayerControllerAthena::LoadCreativePlots()
             Island.IslandName = std::move(Name);
         }
         Island.McpId = Id;
-        Ids.push_back(Id.ToStdString());
+        Island.PublishedIslandCode = Plot->IslandCode;
+        Island.PublishedIslandVersion = Plot->LastPublishedVersion;
+        Island.LastLoadedDate = Plot->LastUsedDate;
+        Island.DeletedAt = Plot->IsDeleted() ? Plot->DeletedAt : FDateTime::MaxValue();
+        Island.bIsDeleted = Plot->IsDeleted();
+        if (!Plot->IsDeleted())
+        {
+            ActiveIds.Add(Id);
+        }
+        Ids.Add(Id);
+    }
+    if (bIslandSelect)
+    {
+        Reflection::FParams MaxPlots(FindStaticFunction_GetMaxNumberOfPlots(), true);
+        MaxPlots.Call(this);
     }
 
     // The profile's last_used_plot stat (the server's SetLastUsedCreativePlot sets it as the player picks an island at
@@ -667,15 +686,16 @@ void AFortPlayerControllerAthena::LoadCreativePlots()
         LastUsedStat->TryGetString(LastUsed);
     }
     const std::wstring LastUsedId = LastUsed.ToStdString();
-    const bool bLastUsedIsIsland = std::find(Ids.begin(), Ids.end(), LastUsedId) != Ids.end();
+    const bool bLastUsedIsIsland = ActiveIds.Contains(LastUsed);
     if (bLastUsedIsIsland && Member_LastUsedCreativeIsland.IsAvailable())
     {
         LastUsedCreativeIsland = LastUsed;
     }
     ForceNetUpdate();
-    Log::Info(L"Creative: {} has {} island(s) in their creative profile (revision {}), last used {}", PlayerNameOf(this), Ids.size(), static_cast<int64_t>(Profile->ProfileRevision),
+    Log::Info(L"Creative: {} has {} island(s) in their creative profile ({} deleted, limit {}; revision {}), last used {}", PlayerNameOf(this), ActiveIds.Num(),
+        Ids.Num() - ActiveIds.Num(), bIslandSelect ? std::to_wstring(static_cast<int32_t>(MaxPlotCount)) : std::wstring(L"the build's"), static_cast<int64_t>(Profile->ProfileRevision),
         bLastUsedIsIsland ? LastUsedId : LastUsedId.empty() ? std::wstring(L"none yet") : std::format(L"{} (not one of them)", LastUsedId));
-    if (Ids.empty())
+    if (ActiveIds.Num() == 0)
     {
         Log::Warning(L"Creative: {}'s creative profile has no CreativePlot items, so they have no island to load (the backend gives them once the account may play Creative)",
             PlayerNameOf(this));
@@ -697,9 +717,12 @@ void AFortPlayerControllerAthena::LoadLastUsedPlotIntoPortal()
     if (PlotItemId.ToStdString().empty() && Member_CreativeIslands.IsAvailable())
     {
         TStructArray<FCreativeIslandData>& Islands = CreativeIslands;
-        if (Islands.Num() > 0)
+        for (int32_t Index = 0; Index < Islands.Num() && PlotItemId.ToStdString().empty(); ++Index)
         {
-            PlotItemId = Islands[0].McpId;
+            if (!Islands[Index].bIsDeleted)
+            {
+                PlotItemId = Islands[Index].McpId;
+            }
         }
     }
     if (PlotItemId.ToStdString().empty())

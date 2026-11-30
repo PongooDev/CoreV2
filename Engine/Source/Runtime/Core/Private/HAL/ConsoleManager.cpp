@@ -59,6 +59,13 @@ int32_t IConsoleObject::Slot(int32_t Index)
         {
             Shift = 1;
         }
+        // 10.30 CL-8569414 has IsVariableBool, IsVariableInt, IsVariableFloat, IsVariableString and AsVariableBool at 6-10,
+        // so AsVariableInt is slot 11 (FConsoleVariable<int32> vtable 0x4E72D98: 0x4BABB0 "lea rax, [rcx+38h]; ret"; the
+        // net.UseAdaptiveNetUpdateFrequency initializer 0x286ED0 calls [rdx+58h], t.MaxFPS's AsVariableFloat [rdx+60h]).
+        else if (VTable && IsMemberAddress(VTable[11]))
+        {
+            Shift = 5;
+        }
         else
         {
             UE_LOG(LogConsoleManager, Error, TEXT("IConsoleObject::AsVariableInt not found, using slot 6"));

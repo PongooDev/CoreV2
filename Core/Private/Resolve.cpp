@@ -16679,44 +16679,49 @@ int32_t Finder::VehicleOnExitVehicleSlot(void** InterfaceVTable, int32_t SeatWea
             }
         }
     };
-    int32_t EnterIndex = -1;
+    // 10.10 (CL-7955722) has a second slot reaching it: slot 13 (0x1204940) is the packer's jmp into a moved body, which
+    // lands in .text there (0x1577CF6; 10.00's lands in the moved section). Each is tried, real bodies first, and
+    // OnEnterVehicle (15, 0x11FDAE0) is the one whose next slots hold OnExitVehicle.
+    TArray<int32_t> EnterIndices;
+    TArray<int32_t> ThunkIndices;
     for (int32_t Index = 2; InterfaceVTable && Index < 0x40; ++Index)
     {
-        if (Finder::ReachesVirtualSlot(VTableEntry(InterfaceVTable, Index), SeatWeaponEnterSlot))
+        const uintptr_t Entry = VTableEntry(InterfaceVTable, Index);
+        if (Finder::ReachesVirtualSlot(Entry, SeatWeaponEnterSlot))
         {
-            if (EnterIndex >= 0)
-            {
-                Log::Error(L"Finder: IFortVehicleInterface::OnEnterVehicle: slots {} and {} both reach the seat weapon's OnPawnEnterSeat", EnterIndex, Index);
-                return -1;
-            }
-            EnterIndex = Index;
+            (Byte(Entry) == 0xE9 ? ThunkIndices : EnterIndices).Add(Index);
         }
     }
-    const uintptr_t Enter = EnterIndex >= 0 ? VTableEntry(InterfaceVTable, EnterIndex) : 0;
-    TSet<uintptr_t> EnterHelpers;
-    if (Enter)
+    EnterIndices.Append(ThunkIndices);
+    for (const int32_t EnterIndex : EnterIndices)
     {
-        Helpers(Enter, EnterHelpers);
-    }
-    for (int32_t Index = EnterIndex + 1; Enter && Index <= EnterIndex + 2; ++Index)
-    {
-        const uintptr_t Exit = VTableEntry(InterfaceVTable, Index);
-        if (!Exit || Finder::IsStubFunction(Exit))
+        const uintptr_t Enter = VTableEntry(InterfaceVTable, EnterIndex);
+        TSet<uintptr_t> EnterHelpers;
+        if (Enter)
         {
-            continue;
+            Helpers(Enter, EnterHelpers);
         }
-        TSet<uintptr_t> ExitHelpers;
-        Helpers(Exit, ExitHelpers);
-        for (const uintptr_t Helper : ExitHelpers)
+        for (int32_t Index = EnterIndex + 1; Enter && Index <= EnterIndex + 2; ++Index)
         {
-            if (Helper != Enter && EnterHelpers.Contains(Helper))
+            const uintptr_t Exit = VTableEntry(InterfaceVTable, Index);
+            if (!Exit || Finder::IsStubFunction(Exit) || EnterIndices.Contains(Index))
             {
-                Log::Info(L"Finder: IFortVehicleInterface::OnEnterVehicle is slot {}, OnExitVehicle slot {}", EnterIndex, Index);
-                return Index;
+                continue;
+            }
+            TSet<uintptr_t> ExitHelpers;
+            Helpers(Exit, ExitHelpers);
+            for (const uintptr_t Helper : ExitHelpers)
+            {
+                if (Helper != Enter && EnterHelpers.Contains(Helper))
+                {
+                    Log::Info(L"Finder: IFortVehicleInterface::OnEnterVehicle is slot {}, OnExitVehicle slot {}", EnterIndex, Index);
+                    return Index;
+                }
             }
         }
     }
-    Log::Error(L"Finder: IFortVehicleInterface::OnExitVehicle not found (OnEnterVehicle slot {})", EnterIndex);
+    Log::Error(L"Finder: IFortVehicleInterface::OnExitVehicle not found ({} slots reach the seat weapon's OnPawnEnterSeat{})", EnterIndices.Num(),
+        EnterIndices.Num() > 0 ? std::format(L", the first {}", EnterIndices[0]) : std::wstring());
     return -1;
 }
 

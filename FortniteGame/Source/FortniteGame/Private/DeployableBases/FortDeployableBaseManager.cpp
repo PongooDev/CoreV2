@@ -379,6 +379,13 @@ namespace
             const uintptr_t Target = CodeByte(Site) == 0xE9 || CodeByte(Site) == 0xE8 ? Finder::RelativeTarget(Site, 1, 5) : 0;
             Natives.WorldInitialization = Target && Finder::FunctionStart(Target) == Target && SetsWorldInitialized(Target) ? Target : 0;
         }
+        // 10.10 (CL-7955722 0x1B18B40, 0x57 bytes) calls Super's first and finds the manager through two calls before it
+        // calls the manager's (0x1B18B85 -> 0x1B2C640).
+        for (uintptr_t Site = Finish; FinishEnd > Finish && FinishEnd - Finish <= 0x80 && Site + 5 <= FinishEnd && !Natives.WorldInitialization; ++Site)
+        {
+            const uintptr_t Target = CodeByte(Site) == 0xE8 ? Finder::RelativeTarget(Site, 1, 5) : 0;
+            Natives.WorldInitialization = Target && Finder::FunctionStart(Target) == Target && SetsWorldInitialized(Target) ? Target : 0;
+        }
         const uintptr_t Begin = Natives.WorldInitialization;
         const uintptr_t End = Begin ? Finder::FunctionEnd(Begin) : 0;
         if (!End)

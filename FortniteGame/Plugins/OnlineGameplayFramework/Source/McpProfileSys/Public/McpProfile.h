@@ -37,6 +37,18 @@ public:
         return Owner ? reinterpret_cast<FOnItemsUpdated*>(Owner + Natives::UMcpProfile_ItemsUpdatedDelegate) : nullptr;
     }
 
+    // From 8.20, where GetItemsUpdatedDelegate is the changed stats' delegate: the profile's own delegate for changed
+    // items (an itemAdded, itemRemoved or itemAttrChanged of a command's answer). It passes two arguments; a handler bound
+    // with FOnItemsUpdated's one reads only the first. Null where it wasn't decoded.
+    FOnItemsUpdated* GetItemsChangedDelegate() const
+    {
+        if (Natives::UMcpProfile_ItemsChangedDelegate <= 0 || !Natives::IDelegateInstance_GetHandleIndexResolved)
+        {
+            return nullptr;
+        }
+        return reinterpret_cast<FOnItemsUpdated*>(reinterpret_cast<uintptr_t>(this) + Natives::UMcpProfile_ItemsChangedDelegate);
+    }
+
     // One of the profile's stats (its "stats.attributes" entry by that name), as the profile's state holds it: null when
     // the profile has no such stat, or Core hasn't the getter (Natives::UMcpProfile_GetStat, from 7.00).
     TSharedPtr<FJsonValue, ESPMode::Fast> GetStat(const FString& StatName) const

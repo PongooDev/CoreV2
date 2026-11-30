@@ -595,6 +595,12 @@ void AFortPlayerControllerAthena::ClaimCreativePortal()
     {
         ItemsUpdated->AddUObject(this, &AFortPlayerControllerAthena::OnCreativeProfileItemsUpdated);
     }
+    // From 8.20 that is the changed stats' delegate: a command that only adds, deletes or restores an island (10.10's
+    // CreateNewIsland, DeleteIsland, RestoreDeletedIsland) changes items alone, which the profile's own delegate tells.
+    if (UMcpProfile::FOnItemsUpdated* ItemsChanged = Profile->GetItemsChangedDelegate())
+    {
+        ItemsChanged->AddUObject(this, &AFortPlayerControllerAthena::OnCreativeProfileItemsUpdated);
+    }
     else
     {
         Log::Warning(L"Creative: UMcpProfile's ItemsUpdatedDelegate wasn't found, so {}'s islands are only read now, as they come in", PlayerNameOf(this));
@@ -639,6 +645,17 @@ void AFortPlayerControllerAthena::LoadCreativePlots()
         }
     }
     std::stable_sort(Plots.begin(), Plots.end(), [](UFortCreativeRealEstatePlotItem* A, UFortCreativeRealEstatePlotItem* B) { return A->IslandIndex < B->IslandIndex; });
+    // 10.10's Island Select loads the list's first island into the rift after a create (IslandSelect_UI_V2_Modal's
+    // Initialize with ShouldLoadFirstIslandOnInit, which IslandGeneration_UI_Modal sets on OnMakeNewCreativePlotFinished,
+    // run again on OnIslandEntriesChanged), so the newest island comes first: by last use, newest first (Core-Backend
+    // gives a new island its last_used_date).
+    if (HasIslandSelect())
+    {
+        std::stable_sort(Plots.begin(), Plots.end(), [](UFortCreativeRealEstatePlotItem* A, UFortCreativeRealEstatePlotItem* B)
+        {
+            return A->LastUsedDate.Ticks > B->LastUsedDate.Ticks;
+        });
+    }
 
     TStructArray<FCreativeIslandData>& Islands = CreativeIslands;
     Islands.Empty();
@@ -2062,6 +2079,32 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                 Natives::UMcpProfile_ItemsUpdatedDelegate = Inner;
             }
         }
+        // That holder's delegate is the changed stats' (10.10: broadcast only when a statModified came in). The changed
+        // items go to the profile's own virtual, HandleProfileUpdate's last call through its vtable (10.10 0xBDE1A6:
+        // call qword ptr [rax+2A8h]), whose body begins lea rsi, [rcx+disp32] (0xBD0E1B: the delegate at +0xF8).
+        const uintptr_t UpdateEnd = Finder::FunctionEnd(HandleProfileUpdate);
+        int32_t ChangedItemsSlot = -1;
+        for (uintptr_t At = HandleProfileUpdate; UpdateEnd && At + 6 <= UpdateEnd; ++At)
+        {
+            const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
+            if (Code[0] == 0xFF && Code[1] == 0x90 && Code[-3] == 0x48 && Code[-2] == 0x8B && (Code[-1] & 0xF8) == 0xC8)
+            {
+                ChangedItemsSlot = *reinterpret_cast<const int32_t*>(Code + 2) / 8;
+            }
+        }
+        UObject* ProfileDefault = ProfileClass && ChangedItemsSlot > 0 ? ProfileClass->GetDefaultObject(false) : nullptr;
+        const uintptr_t ChangedItems = ProfileDefault ? reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(ProfileDefault))[ChangedItemsSlot]) : 0;
+        for (uintptr_t At = ChangedItems; At && At + 7 <= ChangedItems + 0x20; ++At)
+        {
+            const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
+            const ptrdiff_t Offset = Code[0] == 0x48 && Code[1] == 0x8D && (Code[2] & 0xC7) == 0x81 ? *reinterpret_cast<const int32_t*>(Code + 3) : 0;
+            if (Offset >= 0x28 && Offset + 0x10 <= ProfileSize)
+            {
+                Natives::UMcpProfile_ItemsChangedDelegate = Offset;
+                break;
+            }
+        }
+        Log::Info(L"Finder: Creative's profile: the changed items' delegate +0x{:X} (vtable slot 0x{:X})", Natives::UMcpProfile_ItemsChangedDelegate, ChangedItemsSlot);
     }
     Log::Info(L"Finder: Creative's profile: UMcpProfile::GetStat 0x{:X}, UMcpProfile::ItemsUpdatedDelegate {} (HandleProfileUpdate 0x{:X}, {} member call(s))",
         Natives::UMcpProfile_GetStat ? reinterpret_cast<uintptr_t>(Natives::UMcpProfile_GetStat) - Finder::ImageBase() : 0,

@@ -1450,6 +1450,11 @@ namespace Natives
     // (0xBBFEC0) passes [profile+0xE8] to 0xBB3030, which broadcasts +0x108 of it last (add rcx, 108h; jmp 0x3135A0).
     // UMcpProfile_ItemsUpdatedDelegate is then the offset inside that object. -1 where the delegate is the profile's own.
     inline ptrdiff_t UMcpProfile_ItemsUpdatedDelegateHolder = -1;
+    // From 8.20 the holder's delegate is the changed stats' (10.10: HandleProfileUpdate 0xBDDE90 broadcasts it only when
+    // its context's stat set, filled by statModified, isn't empty). Changed items go to the profile's own virtual
+    // (10.10 slot 0x55, 0xBD0E10: lea rsi, [rcx+0F8h], then the broadcast), which broadcasts the profile's multicast
+    // delegate at this offset with (changed items, profile id). -1 where it wasn't decoded.
+    inline ptrdiff_t UMcpProfile_ItemsChangedDelegate = -1;
     // From 7.00 (Creative), AFortPlayerControllerAthena::HookCreativeVTables: what an island's load runs on and with, the
     // way the game's own loads and resets do (UFortLevelSaveComponent::BeginRestrictedPlotLoad 0xF363B0,
     // AFortVolumeManager::ResetVolumeAndLevelRecord 0xDA0E70). AFortVolume::GetTaskQueue (0xD8F7A0; 7.10 0xDB2400), the

@@ -573,14 +573,21 @@ void AFortPlayerController::Possess(APawn* InPawn)
     // (SetupHero's ApplyCharacterCustomization), the quickbar's activation had the client equip the launcher on it
     // (ClientExecuteInventoryItem), and the way back reset the player's health and shield to full. The missile and the
     // pawn it returns to keep the player's hero, items and attributes as they are.
+    // A character vehicle (the B.R.U.T.E., 9.10+) is the same (#790): an AFortPlayerPawnAthena its driver possesses while
+    // their own pawn waits, given back on exit with bBeingRepossessed set. Its vtable keeps the player pawn's
+    // ResetGameplayAttributes (10.10 CL-7955722 0x19B54A0 at slot 0x222 of AFortCharacterVehicle's and
+    // AFortCharacterVehicle_Ostrich's), which resets the player state's attributes through its PlayerInfo, so the driver
+    // left the mech with the hero's starting shield (none). Nor is the vehicle's death the player's (OnPlayerPossessedPawn).
     if (Role == ROLE_Authority && InPawn)
     {
         UObject* const PawnObject = reinterpret_cast<UObject*>(InPawn);
         const bool bRemoteControlled = Cast<AFortRemoteControlledPawnAthena>(PawnObject) != nullptr;
-        const AFortPlayerPawn* const ReturningPawn = bRemoteControlled ? nullptr : Cast<AFortPlayerPawn>(PawnObject);
-        if (bRemoteControlled || (ReturningPawn && ReturningPawn->IsBeingRepossessed()))
+        const bool bCharacterVehicle = !bRemoteControlled && Cast<AFortCharacterVehicle>(PawnObject) != nullptr;
+        const AFortPlayerPawn* const ReturningPawn = bRemoteControlled || bCharacterVehicle ? nullptr : Cast<AFortPlayerPawn>(PawnObject);
+        if (bRemoteControlled || bCharacterVehicle || (ReturningPawn && ReturningPawn->IsBeingRepossessed()))
         {
-            UE_LOG(LogFort, Log, TEXT("Possess: %s %s %s"), *GetNameSafe(this), bRemoteControlled ? TEXT("flies the remote-controlled") : TEXT("is back in their pawn"),
+            UE_LOG(LogFort, Log, TEXT("Possess: %s %s %s"), *GetNameSafe(this),
+                bRemoteControlled ? TEXT("flies the remote-controlled") : bCharacterVehicle ? TEXT("drives the character vehicle") : TEXT("is back in their pawn"),
                 *GetNameSafe(InPawn));
             return;
         }

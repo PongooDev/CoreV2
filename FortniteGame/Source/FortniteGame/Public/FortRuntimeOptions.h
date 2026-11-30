@@ -45,6 +45,16 @@ public:
         return !DisabledMatchmakingKnobs.Contains(KnobName) && !bDisableAllKnobs;
     }
 
+    // 9.30+ (9.41 +0x240, config): StartAircraftPhase's StartMatchAbandonProcess runs only with it (9.41 0x1161790 reads
+    // the class default); 9.20 and 9.21 have AFortGameModeAthena's instead.
+    DefineUProperty(bool, bEnableMatchAbandonProcess)
+    static bool HasEnableMatchAbandonProcess() { return Member_bEnableMatchAbandonProcess.IsAvailable(); }
+    static UFortRuntimeOptions* GetMutable()
+    {
+        UClass* Class = StaticClass();
+        return Class ? static_cast<UFortRuntimeOptions*>(Class->GetDefaultObject(false)) : nullptr;
+    }
+
     static bool HasUsingBuildingExtraPiece() { return Member_bUsingBuildingExtraPiece.IsAvailable(); }
     static bool HasCuratedLinkCodes() { return Member_CuratedLinkCodes.IsAvailable(); }
     static bool HasPlaylistConditionalFlags() { return Member_PlaylistConditionalFlags.IsAvailable(); }

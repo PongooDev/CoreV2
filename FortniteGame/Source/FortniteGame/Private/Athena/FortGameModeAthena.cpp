@@ -12,6 +12,7 @@
 #include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortAthenaVehicleSpawner.h"
 #include "Athena/FortPlaylistAthena.h"
+#include "FortRuntimeOptions.h"
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
@@ -3553,6 +3554,28 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
             UFortPlaylistAthena* Playlist = GameState->GetCurrentPlaylist();
             Log::Info(L"PLAYLIST: {}'s mutators: {} answer for the game mode, {} for the game state{}", Playlist ? Playlist->PlaylistNameText() : std::wstring(L"the playlist"),
                 ModeMutators, StateMutators, AFortGameStateAthena::HasAllowRespawning() ? (GameState->bAllowRespawning ? L"; bAllowRespawning is set" : L"; bAllowRespawning isn't set") : L"");
+        }
+        // The match abandon process (9.20 on, CoreV2 #758) marks a short team CanAbandon, and its timeout kicks the team
+        // unless each player answered Continue. The answer comes only from FortTournamentAbandonMatchDialog (9.30 on),
+        // which UFortHUDScoringAlert opens; the HUD's scoring alert is the Showdown one (ShowdownScoringHUD_C,
+        // AbandonMatchClass TournamentAbandonMatchDialog_C), built in a Showdown match: a 9.00 Arena client logs
+        // "[UFortShowdownScoringHUDAlert] OnGamePhaseChanged" (logs694), a 9.41 Playlist_DefaultSquad client nothing and
+        // was kicked with no dialog to answer (logs758/r3). Epic's Showdown playlists are also the ones without squad fill
+        // (bAllowSquadFillOption false, bEnforceFullSquadInUI). So the process runs, as configured, in the Showdown
+        // playlists (IsShowdownPlaylist) and is off for any other match.
+        if (UFortPlaylistAthena* MatchPlaylist = AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr)
+        {
+            UFortRuntimeOptions* RuntimeOptions = UFortRuntimeOptions::HasEnableMatchAbandonProcess() ? UFortRuntimeOptions::GetMutable() : nullptr;
+            bool* const Enable = RuntimeOptions ? &RuntimeOptions->GetMember_bEnableMatchAbandonProcess()
+                : AFortPlayerStateAthena::HasMatchAbandonState() && Member_bEnableMatchAbandonProcess.IsAvailable() ? &GetMember_bEnableMatchAbandonProcess() : nullptr;
+            if (Enable)
+            {
+                // The configured value, read before Core first changes it (one match per server process).
+                static const bool bConfigured = *Enable;
+                *Enable = bConfigured && MatchPlaylist->IsShowdownPlaylist();
+                Log::Info(L"Match abandon: the process is {} for {} (configured {}; its dialog is the Showdown HUD's)", *Enable ? L"on" : L"off",
+                    MatchPlaylist->PlaylistNameText(), bConfigured ? L"on" : L"off");
+            }
         }
         // 6.10's in-game tournaments (CoreV2 #418): a Showdown playlist's match is a tournament's, once, as it loads.
         UFortPlaylistAthena* Playlist = AFortPlayerStateAthena::FindStaticFunction_ClientReportTeamKill() && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;

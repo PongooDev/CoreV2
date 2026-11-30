@@ -84,6 +84,9 @@ public:
     DefineUProperty(uint8_t, ForceKickAfterDeathMode)
     DefineUProperty(float, ForceKickAfterDeathTime)
     static bool HasForceKickAfterDeath() { return Member_ForceKickAfterDeathMode.IsAvailable() && Member_ForceKickAfterDeathTime.IsAvailable(); }
+    // 9.20 and 9.21 (config, 9.20 +0xB92): whether StartAircraftPhase starts the match abandon process (from 9.30
+    // UFortRuntimeOptions' bEnableMatchAbandonProcess).
+    DefineUProperty(bool, bEnableMatchAbandonProcess)
     // 9.20 on: a player's answer to the match abandon dialog (AFortPlayerControllerAthena::ServerRespondToAbandonMatch),
     // while StartMatchAbandonProcess has their team CanAbandon.
     void RespondToAbandonMatch(AFortPlayerControllerAthena* PlayerController, bool bAbandon);

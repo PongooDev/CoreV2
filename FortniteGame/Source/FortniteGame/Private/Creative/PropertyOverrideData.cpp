@@ -404,10 +404,10 @@ namespace
 
     // Whether the call puts the member at MemberOffset of the object in rcx: lea rcx, [r64+disp32] or add rcx, imm32
     // within the 16 bytes before it.
-    bool PassesMember(uintptr_t Site, int32_t MemberOffset)
+    bool PassesMember(uintptr_t Site, int32_t MemberOffset, int32_t MaxBack = 16)
     {
         const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
-        for (int32_t Back = 6; Back <= 16; ++Back)
+        for (int32_t Back = 6; Back <= MaxBack; ++Back)
         {
             const uint8_t* At = Code - Back;
             const bool bLea = (At[0] == 0x48 || At[0] == 0x49) && At[1] == 0x8D && (At[2] & 0xF8) == 0x88 && (At[2] & 0x07) != 0x04;
@@ -463,29 +463,36 @@ namespace
     };
 
     // A class's BeginPlay: SetPropertyOverrides(UserOptions, false) (the shared return-false function) on the member at
-    // MemberOffset, then SetBaseTarget on it (xor eax, eax; mov [rcx+OverrideMode], r8b).
+    // MemberOffset, then SetBaseTarget on it (xor eax, eax; mov [rcx+OverrideMode], r8b). 10.20 (CL-8456527) tail-jumps
+    // to SetBaseTarget (UFortActorOptionsComponent's BeginPlay 0x15624C0, slot 0x60: jmp 0x16BDEA0), so the jumps are
+    // looked at too where the calls alone don't have the pair.
     FBeginPlaySites FindBeginPlaySites(UClass* Class, int32_t MemberOffset, int32_t OverrideModeOffset)
     {
         FBeginPlaySites Sites;
         UObject* Default = Class ? Class->GetDefaultObject(false) : nullptr;
         void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-        for (int32_t Slot = 0; VTable && Slot < 0x100 && !Sites.SetBaseTarget; ++Slot)
+        for (int32_t Pass = 0; Pass < 2 && !Sites.SetBaseTarget; ++Pass)
         {
-            const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Slot]);
-            if (!Finder::IsReadable(&VTable[Slot], sizeof(void*)) || Function < Finder::TextBegin() || Function >= Finder::TextEnd())
+            // The tail jump comes after the epilogue's register restores: 10.20's lea is 0x19 bytes before it.
+            const bool bTailJumps = Pass == 1;
+            for (int32_t Slot = 0; VTable && Slot < 0x100 && !Sites.SetBaseTarget; ++Slot)
             {
-                break;
-            }
-            const auto Calls = Finder::DecodedDirectCalls(Function);
-            for (size_t Index = 0; Index + 1 < Calls.size(); ++Index)
-            {
-                const auto& [SetSite, SetTarget] = Calls[Index];
-                const auto& [BaseSite, BaseTarget] = Calls[Index + 1];
-                if (IsFalseStub(SetTarget) && PassesMember(SetSite, MemberOffset) && PassesMember(BaseSite, MemberOffset)
-                    && Finder::BodyIs(BaseTarget, { 0x33, 0xC0, 0x44, 0x88, 0x41, static_cast<uint8_t>(OverrideModeOffset) }))
+                const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Slot]);
+                if (!Finder::IsReadable(&VTable[Slot], sizeof(void*)) || Function < Finder::TextBegin() || Function >= Finder::TextEnd())
                 {
-                    Sites = { SetSite, BaseTarget };
                     break;
+                }
+                const auto Calls = bTailJumps ? Finder::DecodedDirectBranches(Function) : Finder::DecodedDirectCalls(Function);
+                for (size_t Index = 0; Index + 1 < Calls.size(); ++Index)
+                {
+                    const auto& [SetSite, SetTarget] = Calls[Index];
+                    const auto& [BaseSite, BaseTarget] = Calls[Index + 1];
+                    if (IsFalseStub(SetTarget) && PassesMember(SetSite, MemberOffset) && PassesMember(BaseSite, MemberOffset, bTailJumps ? 0x20 : 16)
+                        && Finder::BodyIs(BaseTarget, { 0x33, 0xC0, 0x44, 0x88, 0x41, static_cast<uint8_t>(OverrideModeOffset) }))
+                    {
+                        Sites = { SetSite, BaseTarget };
+                        break;
+                    }
                 }
             }
         }

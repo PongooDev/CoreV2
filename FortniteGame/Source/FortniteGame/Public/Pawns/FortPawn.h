@@ -125,6 +125,13 @@ public:
     // Server: the pawn dies at once, KillerController's elimination (its death runs as any other: the controller's
     // OnPawnDied with KillerController as the instigator), DeathReason its damage tag.
     void ForceKill(const FGameplayTag& DeathReason, AController* KillerController, AActor* KillerActor);
+    // AFortPawn::Die(FGameplayTag, AController*, AActor*) (21.40's), the death ForceKill runs: the pawn dies with
+    // DeathReason as its damage tag, which becomes its DeathTags (the death report's cause). Only where
+    // Finder::ForceKillDieIndex found the slot, on a build whose ForceKill drops its DeathReason (1.10).
+    static bool HasDie();
+    void Die(const FGameplayTag& DeathReason, AController* KillerController, AActor* KillerActor);
+    // ForceKill's death with DeathReason kept: Die's ForceKill flow where HasDie, else the build's ForceKill.
+    void ForceKillWithReason(const FGameplayTag& DeathReason, AController* KillerController, AActor* KillerActor);
     // ACharacter::LaunchCharacter with the pawn's own handling of the jump (its fall damage and feedback event), by its
     // UFunction (from 4.0); false where the build has none.
     bool LaunchCharacterJump(const FVector& LaunchVelocity, bool bXYOverride, bool bZOverride, bool bIgnoreFallDamage, bool bPlayFeedbackEvent);

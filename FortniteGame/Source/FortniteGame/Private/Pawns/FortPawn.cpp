@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 bool AFortPawn::IsDead() const
@@ -52,6 +53,46 @@ void AFortPawn::ForceKill(const FGameplayTag& DeathReason, AController* KillerCo
     Params.Set(L"KillerController", KillerController);
     Params.Set(L"KillerActor", KillerActor);
     Params.Call(this);
+}
+
+bool AFortPawn::HasDie()
+{
+    return Finder::ForceKillDieIndex() >= 0;
+}
+
+void AFortPawn::Die(const FGameplayTag& DeathReason, AController* KillerController, AActor* KillerActor)
+{
+    const int32_t Index = Finder::ForceKillDieIndex();
+    if (Index < 0)
+    {
+        return;
+    }
+    // The tag goes by value in rdx (1.10's ForceKill: "mov rdx, [rax+180h]"), as its FName's 8 bytes.
+    static_assert(sizeof(FGameplayTag) == sizeof(uint64_t));
+    uint64_t Reason = 0;
+    std::memcpy(&Reason, &DeathReason, sizeof(Reason));
+    using FDie = void (*)(AFortPawn*, uint64_t, AController*, AActor*);
+    reinterpret_cast<FDie>((*reinterpret_cast<void***>(this))[Index])(this, Reason, KillerController, KillerActor);
+}
+
+void AFortPawn::ForceKillWithReason(const FGameplayTag& DeathReason, AController* KillerController, AActor* KillerActor)
+{
+    if (!HasDie())
+    {
+        ForceKill(DeathReason, KillerController, KillerActor);
+        return;
+    }
+    // ForceKill's flow (1.10 0x82BC50) with DeathReason in place of FortGlobals' tag: nothing for a pawn already dying,
+    // the last hit forgotten when a killer is given, then Die.
+    if (bIsDying)
+    {
+        return;
+    }
+    if (KillerController)
+    {
+        LastHitBy = nullptr;
+    }
+    Die(DeathReason, KillerController, KillerActor);
 }
 
 bool AFortPawn::LaunchCharacterJump(const FVector& LaunchVelocity, bool bXYOverride, bool bZOverride, bool bIgnoreFallDamage, bool bPlayFeedbackEvent)

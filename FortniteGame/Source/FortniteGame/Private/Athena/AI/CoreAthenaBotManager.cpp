@@ -3199,14 +3199,7 @@ void FCoreAthenaBotManager::ApplyBotDamage(FCoreAthenaBotController* Attacker, A
         Victim->SetHealth(Health);
         return;
     }
-    // Squads: down, not out, while a teammate stands (the next hit on a downed bot finishes it).
-    if (FCoreAthenaBotController* VictimBot = FindBot(reinterpret_cast<const UObject*>(Victim)); VictimBot && VictimBot->CanGoDBNO())
-    {
-        Log::Info(L"Battle Royale bots: {} knocks {} down with {}", Attacker->GetBotName(), VictimBot->GetBotName(), Weapon ? Weapon->GetName().ToStdString() : std::wstring(L"the harvesting tool"));
-        VictimBot->EnterDBNO(Attacker->GetPlayerState(), Now);
-        return;
-    }
-    // The elimination: the death's damage tag is the weapon's own (the kill feed's weapon), the killer the bot.
+    // The hit's damage tag is the weapon's own (the kill feed's weapon).
     FGameplayTag DeathReason{ FName(L"Gameplay.Damage.Physical", FNAME_Find) };
     if (Weapon)
     {
@@ -3217,9 +3210,19 @@ void FCoreAthenaBotManager::ApplyBotDamage(FCoreAthenaBotController* Attacker, A
             break;
         }
     }
+    // Squads: down, not out, while a teammate stands (the next hit on a downed bot finishes it).
+    if (FCoreAthenaBotController* VictimBot = FindBot(reinterpret_cast<const UObject*>(Victim)); VictimBot && VictimBot->CanGoDBNO())
+    {
+        Log::Info(L"Battle Royale bots: {} knocks {} down with {}", Attacker->GetBotName(), VictimBot->GetBotName(), Weapon ? Weapon->GetName().ToStdString() : std::wstring(L"the harvesting tool"));
+        FGameplayTagContainer DamageTags;
+        DamageTags.AddTag(DeathReason);
+        VictimBot->EnterDBNO(Attacker->GetPlayerState(), Now, DamageTags);
+        return;
+    }
+    // The elimination: the killer is the bot.
     Log::Info(L"Battle Royale bots: {} eliminates {} with {}", Attacker->GetBotName(), Victim->GetName().ToStdString(), Weapon ? Weapon->GetName().ToStdString() : std::wstring(L"the harvesting tool"));
     Victim->SetHealth(1.0f);
-    Victim->ForceKill(DeathReason, reinterpret_cast<AController*>(Attacker->GetController()), reinterpret_cast<AActor*>(Attacker->GetPawn()));
+    Victim->ForceKillWithReason(DeathReason, reinterpret_cast<AController*>(Attacker->GetController()), reinterpret_cast<AActor*>(Attacker->GetPawn()));
 #endif
 }
 

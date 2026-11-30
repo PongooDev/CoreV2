@@ -19888,6 +19888,48 @@ int32_t Finder::CameraCachePOVIndex()
     return CacheIndex;
 }
 
+int32_t Finder::ForceKillDieIndex()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortPawn_DieIndex;
+    }
+    bSearched = true;
+
+    // 1.10 (CL-3790078): AFortPawn::ForceKill (0x82BC50, called from execForceKill 0xAB39B0) drops its DeathReason and
+    // passes FortGlobals' tag to Die(FGameplayTag, AController*, AActor*):
+    //   call <UFortGlobals::Get>; mov r9, rbp; mov r8, rsi; mov rcx, rdi; mov rdx, [rax+180h]; call qword ptr [rbx+930h]
+    // A ForceKill that passes its DeathReason has no such load and the slot stays -1.
+    const UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPawn:ForceKill");
+    const uintptr_t Thunk = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    const uintptr_t ThunkEnd = Thunk ? Finder::FunctionEnd(Thunk) : 0;
+    for (uintptr_t Call = ThunkEnd ? FindRawCall(Thunk, ThunkEnd) : 0; Call && Natives::AFortPawn_DieIndex < 0; Call = FindRawCall(Call + 5, ThunkEnd))
+    {
+        const uintptr_t Body = Finder::RelativeTarget(Call, 1, 5);
+        const uintptr_t BodyEnd = Finder::FunctionEnd(Body);
+        for (uintptr_t GlobalsCall = BodyEnd ? FindRawCall(Body, std::min(BodyEnd, Body + 0x80)) : 0; GlobalsCall; GlobalsCall = FindRawCall(GlobalsCall + 5, std::min(BodyEnd, Body + 0x80)))
+        {
+            const uintptr_t TagLoad = FindInstruction(GlobalsCall + 5, GlobalsCall + 0x14, { 0x48, 0x8B, 0x90 });
+            const uintptr_t SlotCall = TagLoad ? TagLoad + 7 : 0;
+            if (SlotCall && SlotCall + 6 <= BodyEnd && Byte(SlotCall) == 0xFF && (Byte(SlotCall + 1) & 0xF8) == 0x90 && (Byte(SlotCall + 1) & 0x07) != 0x04)
+            {
+                const int32_t Displacement = *reinterpret_cast<const int32_t*>(SlotCall + 2);
+                if (Displacement > 0 && Displacement % 8 == 0)
+                {
+                    Natives::AFortPawn_DieIndex = Displacement / 8;
+                    break;
+                }
+            }
+        }
+    }
+    if (Natives::AFortPawn_DieIndex >= 0)
+    {
+        Log::Info(L"Finder: ForceKill passes FortGlobals' tag to Die (slot 0x{:X}): Core's forced deaths call Die with their own reason", Natives::AFortPawn_DieIndex);
+    }
+    return Natives::AFortPawn_DieIndex;
+}
+
 int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset)
 {
     static bool bSearched = false;

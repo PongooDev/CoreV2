@@ -897,6 +897,9 @@ namespace Natives
     inline int32_t AFortPawn_StopNativeActionIndex = -1;
     inline void (*UAbilitySystemComponent_CancelAbilities)(UAbilitySystemComponent* This, const FGameplayTagContainer* WithTags, const FGameplayTagContainer* WithoutTags, UGameplayAbility* Ignore) = nullptr;
     inline void (*AFortPlayerPawn_UpdateDBNOInteractCollision)(AFortPawn* This) = nullptr;
+    // The AFortPawn slot of Die(FGameplayTag DeathReason, AController*, AActor*) (21.40's name) where the build's
+    // ForceKill hands it FortGlobals' tag in place of its DeathReason (Finder::ForceKillDieIndex, 1.10), else -1.
+    inline int32_t AFortPawn_DieIndex = -1;
     // AFortPlayerPawn::TryToAutoPickupWeapon (7.40 0x13DF6D0, 8.00 0x141E6E0) and the local player controller lookup it
     // opens with (7.40 0x10A9FA0, called (World, true, true)), where the game's tick reaches it: Finder::ResolveAutoPickupLive.
     inline void (*AFortPlayerPawn_TryToAutoPickupWeapon)(AFortPlayerPawn* This, AFortPickup* Pickup) = nullptr;

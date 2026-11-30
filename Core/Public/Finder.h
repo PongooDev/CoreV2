@@ -507,6 +507,9 @@ namespace Finder
     // The slot of AFortPlayerControllerAthena's pawn-death handler when the build strips it (1.9.1), else -1.
     // MarkerComponentOffset: the controller's MarkerComponent (8.00), -1 where the build has none.
     int32_t StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset = -1);
+    // Natives::AFortPawn_DieIndex: AFortPawn's Die(FGameplayTag, ...) slot where the build's ForceKill passes FortGlobals'
+    // tag in place of its DeathReason (1.10), else -1. Searched once.
+    int32_t ForceKillDieIndex();
     // The slot of AFortPlayerControllerAthena's PrepareDeathReport override when the build strips its Athena game mode
     // part (1.9.1, 1.10), else -1. KillerPlayerStateOffset: PlayerDeathReport's KillerPlayerState in the controller.
     int32_t StrippedAthenaPrepareDeathReportIndex(ptrdiff_t KillerPlayerStateOffset);

@@ -11,6 +11,7 @@
 #include <vector>
 
 struct FItemAndCount;
+struct FGameplayTagContainer;
 class AAIController;
 class AActor;
 class ABuildingContainer;
@@ -410,7 +411,8 @@ public:
     // DBNO handling (Tick notices it). It bleeds out, is finished off, or a teammate revives it.
     bool IsDBNO() const;
     bool CanGoDBNO() const;
-    void EnterDBNO(AFortPlayerStateAthena* Downer, float Now);
+    // DamageTags: the knocking hit's, which the knock's death report takes its cause from.
+    void EnterDBNO(AFortPlayerStateAthena* Downer, float Now, const FGameplayTagContainer& DamageTags);
     // What a bot does once down, whoever downed it; bHealed when the pawn has its DBNO health already.
     void OnEnteredDBNO(AFortPlayerStateAthena* Downer, float Now, bool bHealed);
     void OnRevived();

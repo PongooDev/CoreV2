@@ -8452,7 +8452,7 @@ namespace
     }
 }
 
-void FCoreAthenaBotController::EnterDBNO(AFortPlayerStateAthena* InDowner, float Now)
+void FCoreAthenaBotController::EnterDBNO(AFortPlayerStateAthena* InDowner, float Now, const FGameplayTagContainer& DamageTags)
 {
 #if WITH_SERVER_CODE
     // Down, not out: the pawn's bIsDBNO (replicated: clients show it crawling, with its DBNO icon), its DBNO health
@@ -8479,6 +8479,23 @@ void FCoreAthenaBotController::EnterDBNO(AFortPlayerStateAthena* InDowner, float
         GiveAbility(AbilitySystem, DBNOAbility);
         AController* DownerController = InDowner ? Cast<AController>(reinterpret_cast<UObject*>(InDowner->GetOwner())) : nullptr;
         bAbility = SendGameplayEvent(reinterpret_cast<AActor*>(Pawn), L"Event.Damage.DiedAthena", reinterpret_cast<UObject*>(DownerController));
+    }
+    // The knock's death report, as the pawn's DBNO handling stores a player's (1.10 0x4528F0): DeathCause from the hit's
+    // damage tags (ToDeathCause, not DBNO), bDBNO, the downer's player state as Killer. Its OnRep_DeathInfo (1.10
+    // 0x4878B0) writes the kill feed's "knocked out ... with a shotgun" line from them. Only on builds whose death report
+    // is these fields alone (no bInitialized, before 4.5); later ones store it whole and feed the squad bar from it.
+    AFortPlayerStateAthena* PlayerState = GetPlayerState();
+    if (PlayerState && AFortPlayerStateAthena::HasEliminator() && !FDeathInfo::HasInitialized() && AFortPlayerStateAthena::HasToDeathCause())
+    {
+        FDeathInfo& DeathInfo = PlayerState->DeathInfo;
+        DeathInfo.DeathCause = AFortPlayerStateAthena::ToDeathCause(Pawn, DamageTags, false);
+        DeathInfo.bDBNO = true;
+        DeathInfo.FinisherOrDowner = InDowner && InDowner != PlayerState ? InDowner : nullptr;
+        if (FDeathInfo::HasDistance())
+        {
+            DeathInfo.Distance = 0.0f;
+        }
+        PlayerState->ForceNetUpdate();
     }
     // The server part of the pawn's StartDBNO, which a player's knock runs after the build's: what drops on DBNO.
     Pawn->StartDBNO();
@@ -8565,7 +8582,7 @@ void FCoreAthenaBotController::Downed(float Now)
         AController* Killer = Finisher ? Cast<AController>(reinterpret_cast<UObject*>(Finisher->GetOwner())) : nullptr;
         Log::Info(L"Battle Royale bots: {} is eliminated while down ({})", BotName, Why);
         Pawn->SetHealth(1.0f);
-        Pawn->ForceKill(FGameplayTag{ FName(Reason, FNAME_Find) }, Killer, Killer ? reinterpret_cast<AActor*>(static_cast<APawn*>(Killer->Pawn)) : nullptr);
+        Pawn->ForceKillWithReason(FGameplayTag{ FName(Reason, FNAME_Find) }, Killer, Killer ? reinterpret_cast<AActor*>(static_cast<APawn*>(Killer->Pawn)) : nullptr);
     };
     // The DBNO health: a pawn the game downed is at the knock's 0 health until GAB_AthenaDBNO's start effect
     // (GE_Athena_DBNO_Start, after the ability's 0.01 s delay) heals it to Default.DBNO.InitialHealth; that 0 isn't a
@@ -9250,7 +9267,7 @@ void FCoreAthenaBotController::TakeStormDamage(float Now)
         {
             Log::Info(L"Battle Royale bots: the storm takes {}", BotName);
             Pawn->SetHealth(1.0f);
-            Pawn->ForceKill(FGameplayTag{ FName(L"Gameplay.Damage.OutsideSafeZone", FNAME_Find) }, nullptr, nullptr);
+            Pawn->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.OutsideSafeZone", FNAME_Find) }, nullptr, nullptr);
             return;
         }
         Pawn->SetHealth(NewHealth);

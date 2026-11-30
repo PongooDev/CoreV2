@@ -11,6 +11,8 @@ class APawn : public AActor
 public:
     DefineUProperty(AController*, Controller)
     DefineUProperty(APlayerState*, PlayerState)
+    // The controller of the last hit (1.10 +0x398); AFortPawn::ForceKill clears it when it is given a killer.
+    DefineUProperty(AController*, LastHitBy)
     // EAutoPossessAI: whether an AI controller takes the pawn when it is spawned (0 never, 2 or 3 when spawned).
     DefineUProperty(uint8_t, AutoPossessAI)
     DefineUFunction(AddMovementInput)

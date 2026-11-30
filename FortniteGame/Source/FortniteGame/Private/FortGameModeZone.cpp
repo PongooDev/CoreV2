@@ -1189,29 +1189,12 @@ void AFortGameModeZone::HookVTables()
         }
     }
 
-    if (!Finder::ResolveAIDirectorLive())
+    if (!HookCreateAIDirector())
     {
         return;
     }
 
     const int32_t DirectorIndex = Natives::AFortGameModeZone_CreateAIDirectorIndex;
-    for (TObjectIterator<UClass> It; It; ++It)
-    {
-        UClass* Class = *It;
-        UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
-        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-        if (VTable && VTable[DirectorIndex] == Natives::SharedEmptyFunction)
-        {
-            Hooks::SwapVTable(L"AFortGameModeZone::CreateAIDirector", VTable, DirectorIndex, reinterpret_cast<void*>(&CreateAIDirectorHK));
-        }
-    }
-    // From 6.20 (the Fortnitemares Cube Monsters' playlists): Battle Royale's own CreateAIDirector, once the match's AI
-    // settings allow one, calls this function as its Super:: (a direct call, which the swap above doesn't reach).
-    if (uint8_t* AthenaSuperCall = Finder::AthenaCreateAIDirectorSuperCall(AFortGameModeAthena::AISettingsOffset()))
-    {
-        Hooks::RedirectCall(L"AFortGameModeAthena::CreateAIDirector -> AFortGameModeZone::CreateAIDirector", AthenaSuperCall, reinterpret_cast<void*>(&CreateAIDirectorHK));
-    }
-
     UObject* ZoneDefault = StaticClass()->GetDefaultObject(false);
     void** ZoneVTable = ZoneDefault ? *reinterpret_cast<void***>(ZoneDefault) : nullptr;
     int32_t PostInitializeIndex = -1;
@@ -1251,6 +1234,41 @@ void AFortGameModeZone::HookVTables()
             Hooks::SwapVTable(L"AFortGameModeZone::PostInitializeComponents", VTable, PostInitializeIndex, reinterpret_cast<void*>(&PostInitializeComponentsHK));
         }
     }
+}
+
+bool AFortGameModeZone::HookCreateAIDirector()
+{
+    static bool bTried = false;
+    static bool bHooked = false;
+    if (bTried)
+    {
+        return bHooked;
+    }
+    bTried = true;
+    if (!Finder::ResolveAIDirectorLive())
+    {
+        return false;
+    }
+    bHooked = true;
+
+    const int32_t DirectorIndex = Natives::AFortGameModeZone_CreateAIDirectorIndex;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[DirectorIndex] == Natives::SharedEmptyFunction)
+        {
+            Hooks::SwapVTable(L"AFortGameModeZone::CreateAIDirector", VTable, DirectorIndex, reinterpret_cast<void*>(&CreateAIDirectorHK));
+        }
+    }
+    // From 6.20 (the Fortnitemares Cube Monsters' playlists): Battle Royale's own CreateAIDirector, once the match's AI
+    // settings allow one, calls this function as its Super:: (a direct call, which the swap above doesn't reach).
+    if (uint8_t* AthenaSuperCall = Finder::AthenaCreateAIDirectorSuperCall(AFortGameModeAthena::AISettingsOffset()))
+    {
+        Hooks::RedirectCall(L"AFortGameModeAthena::CreateAIDirector -> AFortGameModeZone::CreateAIDirector", AthenaSuperCall, reinterpret_cast<void*>(&CreateAIDirectorHK));
+    }
+    return true;
 }
 
 void AFortGameModeZone::CreateAIDirectorHK(AFortGameModeZone* This)

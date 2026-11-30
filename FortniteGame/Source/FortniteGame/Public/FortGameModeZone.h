@@ -77,6 +77,11 @@ public:
 
     static void Hook();
     static void HookVTables();
+    // CreateAIDirector's restoration, in the zone's slot and at AFortGameModeAthena's Super:: call (once; HookVTables
+    // calls it too). A packed build's boot queue runs after the first map's InitializeActorsForPlay, where
+    // AFortGameModeZone::PostInitializeComponents makes the director, so Battle Royale also calls it from
+    // UWorld::OnBeforeBeginPlay. False where the slot wasn't found.
+    static bool HookCreateAIDirector();
 
 private:
     DECLARE_FUNCTION(execOnPlayerSpawnPadQueryFinished);

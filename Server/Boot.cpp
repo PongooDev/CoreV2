@@ -333,13 +333,17 @@ static void InstallHooks()
     UWorld::Hook();
     // 7.30's Polar Peak ice (CoreV2 #519): Athena_POI_Foundations' level Blueprint calls the stripped
     // SetDynamicFoundationTransform from its BeginPlay, before the game-thread queue below restores it. 9.40's placed
-    // vehicle spawners bind their SpawnVehicle in their own BeginPlay (stripped to its Super call).
+    // vehicle spawners bind their SpawnVehicle in their own BeginPlay (stripped to its Super call). The game mode makes
+    // its AI director in PostInitializeComponents (InitializeActorsForPlay, after Listen): 10.10's Athena_GameMode has
+    // AISettings from the start, and its CoreGameModeModifiers' PinkOatmealDeimosEncounterModifier spawns an
+    // AFortAthenaMutator_Encounter (Retail Row's Fiends) whose BeginPlay needs the director; the first match had none.
     if (Configuration::Get().IsBattleRoyale())
     {
         UWorld::OnBeforeBeginPlay = [](UWorld*)
         {
             ABuildingFoundation::HookNatives();
             AFortAthenaVehicleSpawner::HookVTables();
+            AFortGameModeZone::HookCreateAIDirector();
         };
     }
     UNetDriver::Hook();

@@ -625,6 +625,8 @@ private:
     // A swing or a shot as players see it: the held weapon's fire ability's montage (UFortGameplayAbility::MontageInfo:
     // the pickaxe's PlayerMeleeCombo, a gun's fire), replicated as the reload's is.
     void PlayFireMontage();
+    // How long a swing of the held pickaxe lasts: one section of its combo montage at the ability's play rate.
+    float PickaxeSwingInterval() const;
     // The playing montage ends after its current section (a melee combo's sections loop into each other).
     void EndMontageAfterSection(UObject* Montage);
     // A montage shown to the players (reload, healing), as an ability's PlayMontageAndWait replicates it: the pawn's

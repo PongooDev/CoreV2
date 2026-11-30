@@ -35,4 +35,13 @@ public:
             OutEndTime = GetMember_CompositeSections()[SectionIndex + 1].GetTime();
         }
     }
+
+    // Epic's GetSectionLength (AnimMontage.cpp).
+    float GetSectionLength(int32_t SectionIndex) const
+    {
+        float StartTime = 0.0f;
+        float EndTime = 0.0f;
+        GetSectionStartAndEndTime(SectionIndex, StartTime, EndTime);
+        return EndTime - StartTime;
+    }
 };

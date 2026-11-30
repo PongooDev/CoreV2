@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/AI/CoreAthenaBotController.h"
 #include "AIController.h"
+#include "Animation/AnimMontage.h"
 #include "AbilitySystemComponent.h"
 #include "Abilities/FortAbilitySet.h"
 #include "Abilities/FortGameplayAbility.h"
@@ -6888,33 +6889,79 @@ bool FCoreAthenaBotController::SwingAtBuilding(ABuildingSMActor* Building, float
     return true;
 }
 
+#if WITH_SERVER_CODE
+namespace
+{
+    // A weapon's fire montage (its fire ability's UFortGameplayAbility::MontageInfo: the melee combo plays it with
+    // PlayMontageInfoAndWaitForTrigger), its play rate, and how long one swing of it lasts at that rate.
+    struct FBotFireMontage
+    {
+        UObject* Montage = nullptr;
+        float PlayRate = 1.0f;
+        float SwingInterval = 0.0f;
+    };
+
+    FBotFireMontage FireMontageOf(UFortWeaponItemDefinition* Definition)
+    {
+        static TMap<UFortWeaponItemDefinition*, FBotFireMontage> Montages;
+        if (!Definition)
+        {
+            return FBotFireMontage();
+        }
+        if (const FBotFireMontage* Found = Montages.Find(Definition))
+        {
+            return *Found;
+        }
+        UProperty* AbilityProperty = reinterpret_cast<UObject*>(Definition)->GetClass()->FindPropertyByName(FName(L"PrimaryFireAbility", FNAME_Find));
+        UClass* AbilityClass = AbilityProperty ? reinterpret_cast<TAssetSubclassOf<UObject>*>(reinterpret_cast<uint8_t*>(Definition) + AbilityProperty->GetOffset_ForInternal())->LoadSynchronous() : nullptr;
+        FBotFireMontage Entry;
+        Entry.Montage = AbilityClass ? ObjectOf(AbilityClass->GetDefaultObject(), L"MontageInfo", L"MontageToPlay", &Entry.PlayRate, L"AnimPlayRate") : nullptr;
+        Entry.PlayRate = Entry.PlayRate > 0.0f ? Entry.PlayRate : 1.0f;
+        // A held pickaxe swings once per combo section (PlayerMeleeCombo: Swing1 -> Swing2 -> Swing1, each section
+        // linking into the next), and a montage played from its start plays section 0 first.
+        UAnimMontage* AnimMontage = Entry.Montage ? Cast<UAnimMontage>(Entry.Montage) : nullptr;
+        if (AnimMontage && AnimMontage->IsValidSectionIndex(0))
+        {
+            Entry.SwingInterval = AnimMontage->GetSectionLength(0) / Entry.PlayRate;
+        }
+        static int32_t Logged = 0;
+        if (Logged++ < 8)
+        {
+            Log::Info(L"Battle Royale bots: {}'s fire montage: {} ({}), {:.2f} s a section", NameOf(Definition), NameOf(Entry.Montage), NameOf(AbilityClass), Entry.SwingInterval);
+        }
+        KeepLoaded(Definition);
+        KeepLoaded(Entry.Montage);
+        Montages.Add(Definition, Entry);
+        return Entry;
+    }
+}
+#endif
+
+float FCoreAthenaBotController::PickaxeSwingInterval() const
+{
+#if WITH_SERVER_CODE
+    // A player holding fire with the pickaxe swings once a combo section; 0.9 s where the montage can't be read.
+    AFortWeapon* Pickaxe = bPickaxeEquipped ? EquippedWeapon.Get() : nullptr;
+    const FBotFireMontage FireMontage = FireMontageOf(Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponData) : nullptr);
+    if (FireMontage.SwingInterval >= 0.2f && FireMontage.SwingInterval <= 2.0f)
+    {
+        return FireMontage.SwingInterval;
+    }
+#endif
+    return 0.9f;
+}
+
 void FCoreAthenaBotController::PlayFireMontage()
 {
 #if WITH_SERVER_CODE
     AFortWeapon* Weapon = EquippedWeapon.Get();
     UFortWeaponItemDefinition* Definition = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) : nullptr;
-    static std::map<UFortWeaponItemDefinition*, std::pair<UObject*, float>> Montages;
     if (!Definition)
     {
         return;
     }
-    auto Found = Montages.find(Definition);
-    if (Found == Montages.end())
-    {
-        UProperty* AbilityProperty = reinterpret_cast<UObject*>(Definition)->GetClass()->FindPropertyByName(FName(L"PrimaryFireAbility", FNAME_Find));
-        UClass* AbilityClass = AbilityProperty ? reinterpret_cast<TAssetSubclassOf<UObject>*>(reinterpret_cast<uint8_t*>(Definition) + AbilityProperty->GetOffset_ForInternal())->LoadSynchronous() : nullptr;
-        float PlayRate = 1.0f;
-        // UFortGameplayAbility::MontageInfo (the melee combo plays it with PlayMontageInfoAndWaitForTrigger).
-        UObject* Montage = AbilityClass ? ObjectOf(AbilityClass->GetDefaultObject(), L"MontageInfo", L"MontageToPlay", &PlayRate, L"AnimPlayRate") : nullptr;
-        static int32_t Logged = 0;
-        if (Logged++ < 8)
-        {
-            Log::Info(L"Battle Royale bots: {}'s fire montage: {} ({})", NameOf(Definition), NameOf(Montage), NameOf(AbilityClass));
-        }
-        KeepLoaded(Definition);
-        Found = Montages.emplace(Definition, std::make_pair(KeepLoaded(Montage), PlayRate > 0.0f ? PlayRate : 1.0f)).first;
-    }
-    if (Found->second.first)
+    const FBotFireMontage FireMontage = FireMontageOf(Definition);
+    if (FireMontage.Montage)
     {
         // Once per swing. Each play through the ability system (UAbilitySystemComponent::PlayMontage) flips the
         // replicated montage's ForcePlayBit, and another client replays a montage it is already showing only when that
@@ -6922,9 +6969,9 @@ void FCoreAthenaBotController::PlayFireMontage()
         // pickaxe's own melee ability right before (5.30: GAB_Melee_ImpactCombo_Athena, its PlayerMeleeCombo with the
         // bit flipped once, then flipped back by this), so every swing after the first reached the clients as no change
         // at all; seen on a headless 5.30 (CoreV2 #389). The fire input is now left out for the pickaxe.
-        if (PlayReplicatedMontage(Found->second.first, Found->second.second))
+        if (PlayReplicatedMontage(FireMontage.Montage, FireMontage.PlayRate))
         {
-            EndMontageAfterSection(Found->second.first);
+            EndMontageAfterSection(FireMontage.Montage);
         }
         return;
     }
@@ -7455,8 +7502,10 @@ bool FCoreAthenaBotController::FreeItself(float Now, const wchar_t* Why)
     const bool bWallAhead = Ahead.SizeSquared() > 0.01f && ((IsBlocked(Pawn, Knee, Knee + Ahead * 120.0f) && IsBlocked(Pawn, Head, Head + Ahead * 120.0f)) || IsSteepSlopeAhead(Pawn, Location, Ahead));
     // Under a building's floor with where it's going above (a basement): the ceiling broken first, then the ramp. A ramp
     // built first ran into the floor above and the bot stayed down there (CoreV2 #373: bots stuck in basements failed to
-    // build out).
-    if (Rise > 250.0f && BreakUpThroughCeiling(Now, Location))
+    // build out). Also with a wall it can't break ahead and where it's going not below: a goal on the map (the storm's
+    // circle, a wander spot) has the bot's own height, so from a basement it was never above, the ceiling stayed, the
+    // ramp under it was refused, and the bot stayed down there until the storm took it (CoreV2 #765).
+    if ((Rise > 250.0f || (bWallAhead && Location.Z - MoveGoal.Z < 250.0f)) && BreakUpThroughCeiling(Now, Location))
     {
         return true;
     }
@@ -8171,7 +8220,9 @@ bool FCoreAthenaBotController::Harvest(float Now)
     {
         return true;
     }
-    NextHarvestSwing = Now + 0.9f;
+    // At the pickaxe's own rate, as a player holding fire swings (CoreV2 #766: a fixed 0.9 s left a pause after each
+    // one-section swing).
+    NextHarvestSwing = Now + PickaxeSwingInterval();
     ++Swings;
     // No fire input here (the pawn's PawnStartFire and PawnStopFire, which this did until CoreV2 #389): on 5.30 it starts
     // the pickaxe's own melee ability, whose swing SwingAtBuilding's montage then replaced in the same frame, and the two

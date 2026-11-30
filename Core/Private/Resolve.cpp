@@ -10041,6 +10041,8 @@ bool Finder::ResolveEncounterOverrideCategoryLive()
         return bResolved;
     }
     UFunction* Apply = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortKismetLibrary:ApplyEncounterOptionOverridesFromWaveDataToEncounterSettings");
+    // 10.00 moves it to UBlueprintLibrarySTW.
+    Apply = Apply ? Apply : FindObject<UFunction>(nullptr, L"/Script/FortniteGame.BlueprintLibrarySTW:ApplyEncounterOptionOverridesFromWaveDataToEncounterSettings");
     const uintptr_t Call = Apply && (Natives::FFrame_Step || Finder::ResolveScriptFrame()) ? reinterpret_cast<uintptr_t>(Finder::ImplementationCall(Apply)) : 0;
     const uintptr_t Body = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
     std::vector<std::pair<uintptr_t, int32_t>> Counts;

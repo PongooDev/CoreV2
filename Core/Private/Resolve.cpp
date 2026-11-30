@@ -19563,11 +19563,26 @@ bool Finder::ResolveBuildingRestorationLive(ptrdiff_t EditingPlayerOffset)
         const uintptr_t TargetEnd = Target && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
         return SpawnActor && (Target == SpawnActor || (TargetEnd > Target && TargetEnd - Target < 0x100 && CallWithin(Target, TargetEnd - Target, SpawnActor)));
     };
-    const auto CallsSpawnActor = [&IsSpawnActor](uintptr_t Begin, uintptr_t End)
+    // 10.30 CL-8569414 spawns building pieces through a 0x134-byte Athena helper (0x13FB120) that adjusts the transform
+    // and then calls the FTransform overload (0x31BEF50, at +0x107): ReplaceBuildingActor (slot 0x169, 0x1448BD0) and
+    // AFortAIController::CreateBuildingActor (0xFEE4C0) both call it. Taken only when no short wrapper is called.
+    const auto IsLongSpawnHelper = [SpawnActor](uintptr_t Target)
+    {
+        const uintptr_t TargetEnd = Target && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+        return SpawnActor && TargetEnd > Target && TargetEnd - Target < 0x200 && CallWithin(Target, TargetEnd - Target, SpawnActor);
+    };
+    const auto CallsSpawnActor = [&IsSpawnActor, &IsLongSpawnHelper](uintptr_t Begin, uintptr_t End)
     {
         for (uintptr_t Call = End > Begin ? FindRawCall(Begin, End) : 0; Call; Call = FindRawCall(Call + 1, End))
         {
             if (IsSpawnActor(Finder::RelativeTarget(Call, 1, 5)))
+            {
+                return Call;
+            }
+        }
+        for (uintptr_t Call = End > Begin ? FindRawCall(Begin, End) : 0; Call; Call = FindRawCall(Call + 1, End))
+        {
+            if (IsLongSpawnHelper(Finder::RelativeTarget(Call, 1, 5)))
             {
                 return Call;
             }

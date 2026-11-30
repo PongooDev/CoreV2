@@ -9761,59 +9761,119 @@ bool Finder::ResolveMissionBadgeLive(ptrdiff_t EarnedBadgesArrayOffset)
     }
 
     const int32_t Offset = static_cast<int32_t>(EarnedBadgesArrayOffset);
-    auto PassesBadgeArray = [Offset](uintptr_t Function)
+    // bChunks: every piece of a function (Finder::FunctionChunks), not only its first. 10.00 (CL-7704164) splits these
+    // functions: the badge slot 0xD6 (0x17A5CF0, first piece to 0x17A5D25) calls 0x17BBFB0 at 0x17A5D3D, which calls
+    // 0x17BBA20 at 0x17BC21A (first piece to 0x17BC03B), whose "lea rcx, [rsi+360h]" is at 0x17BBAEC (first piece to
+    // 0x17BBA52). Tried only when the first pieces find nothing, so older builds keep their result.
+    const auto Pieces = [](uintptr_t Function, bool bChunks)
     {
-        const uintptr_t End = Finder::FunctionEnd(Function);
-        for (uintptr_t Site = Function; End && End - Function < 0x1000 && Site + 7 <= End; ++Site)
+        std::vector<std::pair<uintptr_t, uintptr_t>> Ranges;
+        if (bChunks)
         {
-            if ((Byte(Site) == 0x48 || Byte(Site) == 0x49) && Byte(Site + 1) == 0x8D && (Byte(Site + 2) & 0xF8) == 0x88 && (Byte(Site + 2) & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Site + 3) == Offset)
+            Ranges = Finder::FunctionChunks(Function);
+        }
+        else if (const uintptr_t End = Finder::FunctionEnd(Function))
+        {
+            Ranges.emplace_back(Function, End);
+        }
+        size_t Size = 0;
+        for (const auto& [Begin, End] : Ranges)
+        {
+            Size += End - Begin;
+        }
+        return Size < 0x1000 ? Ranges : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    };
+    const auto PassesBadgeArray = [Offset, &Pieces](uintptr_t Function, bool bChunks)
+    {
+        for (const auto& [Begin, End] : Pieces(Function, bChunks))
+        {
+            for (uintptr_t Site = Begin; Site + 7 <= End; ++Site)
             {
-                return true;
+                if ((Byte(Site) == 0x48 || Byte(Site) == 0x49) && Byte(Site + 1) == 0x8D && (Byte(Site + 2) & 0xF8) == 0x88 && (Byte(Site + 2) & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Site + 3) == Offset)
+                {
+                    return true;
+                }
             }
         }
         return false;
     };
+    const auto Calls = [&Pieces](uintptr_t Function, bool bChunks)
+    {
+        std::vector<std::pair<uintptr_t, uintptr_t>> Found;
+        for (const auto& [Begin, End] : IsInText(Function) ? Pieces(Function, bChunks) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            for (const auto& Call : Finder::DirectCalls(Begin, End))
+            {
+                Found.push_back(Call);
+            }
+        }
+        return Found;
+    };
 
     void** MissionVTable = CdoVTable(L"/Script/FortniteGame.FortMission");
     void** ActorVTable = CdoVTable(L"/Script/Engine.Actor");
-    std::vector<std::pair<int32_t, uintptr_t>> Passing;
-    for (int32_t Index = 0; MissionVTable && ActorVTable && Offset > 0 && Index < 0x400; ++Index)
+    const auto CollectPassing = [&](bool bChunks)
     {
-        const uintptr_t Entry = VTableEntry(MissionVTable, Index);
-        if (!Entry)
+        std::vector<std::pair<int32_t, uintptr_t>> Passing;
+        // The scan runs on past AFortMission's own slots into the next vtable in .rdata (10.00: a subclass's, whose slot
+        // 0x1C3 is 0xED past and holds the same 0x17A5CF0), so in the pieces' pass a function counts at its first slot.
+        std::vector<uintptr_t> Visited;
+        for (int32_t Index = 0; MissionVTable && ActorVTable && Offset > 0 && Index < 0x400; ++Index)
         {
-            break;
-        }
-        if (Entry == VTableEntry(ActorVTable, Index) || reinterpret_cast<void*>(Entry) == Natives::SharedEmptyFunction)
-        {
-            continue;
-        }
-
-        const uintptr_t EntryEnd = Finder::FunctionEnd(Entry);
-        for (const auto& [Site, Target] : EntryEnd && EntryEnd - Entry < 0x1000 ? Finder::DirectCalls(Entry, EntryEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
-        {
-            const uintptr_t TargetEnd = IsInText(Target) ? Finder::FunctionEnd(Target) : 0;
-            for (const auto& [InnerSite, Inner] : TargetEnd && TargetEnd - Target < 0x1000 ? Finder::DirectCalls(Target, TargetEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+            const uintptr_t Entry = VTableEntry(MissionVTable, Index);
+            if (!Entry)
             {
-                const bool bKnown = std::find(Passing.begin(), Passing.end(), std::pair{ Index, Inner }) != Passing.end();
-                if (!bKnown && IsInText(Inner) && PassesBadgeArray(Inner))
+                break;
+            }
+            if (Entry == VTableEntry(ActorVTable, Index) || reinterpret_cast<void*>(Entry) == Natives::SharedEmptyFunction)
+            {
+                continue;
+            }
+            if (bChunks)
+            {
+                if (std::find(Visited.begin(), Visited.end(), Entry) != Visited.end())
                 {
-                    Passing.emplace_back(Index, Inner);
+                    continue;
+                }
+                Visited.push_back(Entry);
+            }
+            for (const auto& [Site, Target] : Calls(Entry, bChunks))
+            {
+                for (const auto& [InnerSite, Inner] : Calls(Target, bChunks))
+                {
+                    const bool bKnown = std::find(Passing.begin(), Passing.end(), std::pair{ Index, Inner }) != Passing.end();
+                    if (!bKnown && IsInText(Inner) && PassesBadgeArray(Inner, bChunks))
+                    {
+                        Passing.emplace_back(Index, Inner);
+                    }
                 }
             }
         }
-    }
+        return Passing;
+    };
+    const auto CountMatches = [](const std::vector<std::pair<int32_t, uintptr_t>>& Passing, int32_t& BadgeIndex)
+    {
+        int32_t Matches = 0;
+        for (const auto& [Index, Inner] : Passing)
+        {
+            const auto SameInner = std::count_if(Passing.begin(), Passing.end(), [Inner](const auto& Other) { return Other.second == Inner; });
+            if (SameInner == 1 && Index != BadgeIndex)
+            {
+                BadgeIndex = Index;
+                ++Matches;
+            }
+        }
+        return Matches;
+    };
 
     int32_t BadgeIndex = -1;
-    int32_t Matches = 0;
-    for (const auto& [Index, Inner] : Passing)
+    int32_t Matches = CountMatches(CollectPassing(false), BadgeIndex);
+    bool bChunks = false;
+    if (Matches == 0)
     {
-        const auto SameInner = std::count_if(Passing.begin(), Passing.end(), [Inner](const auto& Other) { return Other.second == Inner; });
-        if (SameInner == 1 && Index != BadgeIndex)
-        {
-            BadgeIndex = Index;
-            ++Matches;
-        }
+        BadgeIndex = -1;
+        bChunks = true;
+        Matches = CountMatches(CollectPassing(true), BadgeIndex);
     }
 
     if (Matches != 1)
@@ -9822,7 +9882,7 @@ bool Finder::ResolveMissionBadgeLive(ptrdiff_t EarnedBadgesArrayOffset)
         return false;
     }
     Natives::AFortMission_GrantBadgeIndex = BadgeIndex;
-    Log::Info(L"Finder: AFortMission badge grant is slot 0x{:X}", BadgeIndex);
+    Log::Info(L"Finder: AFortMission badge grant is slot 0x{:X}{}", BadgeIndex, bChunks ? L" (found through the functions' separated pieces)" : L"");
     return true;
 }
 

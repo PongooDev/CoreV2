@@ -867,6 +867,10 @@ namespace Natives
     // (CL-6573057 0x14B1290) and UPlaylistUserOptionBase::GetOptionValueFromName (0x149ECA0).
     inline bool (*FPropertyOverrideData_SetPropertyOverrides)(void* This, const void* NewOptions, bool bReplaceExisting) = nullptr;
     inline void* (*UPlaylistUserOptionBase_GetOptionValueFromName)(const void* This, void* Result, const void* OptionName) = nullptr;
+    // 10.10 (CL-7955722) has no body of GetOptionValueFromName left: the vtable offset of its GetOptionValueFromName_Internal
+    // (0x258), which Core's UPlaylistUserOptionBase::GetOptionValueFromName calls as the game's did. -1 where the build's
+    // own function is used.
+    inline int32_t UPlaylistUserOptionBase_GetOptionValueFromNameOffset = -1;
     // 9.30 (CL-7095426), FPropertyOverrideData::HookCallSites: the intact code the restored FPropertyOverrideData writers
     // call. ApplyPropertyOverrideToObject (0x155D9F0), ApplyPropertyOverridesToTarget (0x155DDB0), FPropertyOverrideMk2::
     // ImportPropertyData's Impl (0x15764B0) and UPlaylistUserOptionBase::GetDefaultOptionValue_Internal's vtable offset

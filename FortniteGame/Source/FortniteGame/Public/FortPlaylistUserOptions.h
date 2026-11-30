@@ -34,7 +34,8 @@ public:
 
     // The game's own (9.10 CL-6573057 0x149ECA0, CL-6639283 0x149F390): the value the option's choice named OptionName
     // stands for (GetOptionValueFromName_Internal, a virtual: an enum option's entry value, a string option's own text),
-    // or nothing for an empty name where bCanHaveNoOverride. Empty where the build's wasn't found.
+    // or nothing for an empty name where bCanHaveNoOverride. 10.10 has none left: Core's calls the _Internal slot. Empty
+    // where neither was found.
     FString GetOptionValueFromName(const FString& OptionName) const;
 };
 

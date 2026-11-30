@@ -248,30 +248,39 @@ void UFortActorOptionsComponent::HookCallSites()
         }
     }
 
-    // 10.10 (CL-7955722): the game's SetPropertyOverrides (0x15780B0) no longer calls it. Its body is the same (0x1668AD0:
-    // ...; jg; xor eax, eax; ...; call [rax+260h], one slot later than 10.00's 0x258), and so is GetOptionValueNameFromValue's
-    // (0x1667E30) bar its later slot: the one calling the lower slot is GetOptionValueFromName (21.40's order).
+    int32_t GetOptionValueFromNameOffset = -1;
+    if (Natives::UPlaylistUserOptionBase_GetOptionValueFromName)
+    {
+        const std::vector<int32_t> Slots = Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(Natives::UPlaylistUserOptionBase_GetOptionValueFromName));
+        GetOptionValueFromNameOffset = Slots.size() == 1 ? Slots[0] : -1;
+    }
+
+    // 10.10 (CL-7955722): the game's SetPropertyOverrides (0x15780B0) no longer calls it, and no body of it is left. The one
+    // function with its body (0x1668AD0: ...; jg; xor eax, eax; ...; call [rax+260h]) is GetOptionValueNameFromValue, which
+    // execGetOptionValueNameFromValue (0x1F50F20) calls. Its _Internal is the slot after GetOptionValueFromName_Internal
+    // (21.40's order; UPlaylistUserOptionIntEnum's vtable 0x4CA8420: +0x258 takes a choice's name to its value, +0x260 a
+    // value to its name, +0x268 is GetDefaultOptionValue_Internal), so Core's GetOptionValueFromName calls that slot.
     if (!Natives::UPlaylistUserOptionBase_GetOptionValueFromName && GameSetPropertyOverrides && UPlaylistUserOptionBase::HasCanHaveNoOverride())
     {
         const int32_t CanHaveNoOverride = UPlaylistUserOptionBase::CanHaveNoOverrideOffset();
         const std::initializer_list<int32_t> Body = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x80, 0xB9, CanHaveNoOverride & 0xFF, (CanHaveNoOverride >> 8) & 0xFF, 0x00, 0x00, 0x00,
             0x48, 0x8B, 0xDA, 0x74, -1, 0x41, 0x83, 0x78, 0x08, 0x01, 0x7F };
-        uintptr_t Lowest = 0;
-        int32_t LowestSlot = INT32_MAX;
-        for (uintptr_t Site = FindCode(Finder::TextBegin(), Finder::TextEnd(), Body); Site; Site = FindCode(Site + 1, Finder::TextEnd(), Body))
+        UFunction* NameFromValue = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.PlaylistUserOptionBase:GetOptionValueNameFromValue");
+        const uintptr_t Exec = NameFromValue ? reinterpret_cast<uintptr_t>(NameFromValue->GetNativeFunc()) : 0;
+        for (const auto& [Site, Target] : Exec ? Finder::DecodedDirectCalls(Exec) : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
-            const std::vector<int32_t> Slots = Finder::FunctionStart(Site) == Site ? Finder::DecodedVirtualCallDisplacements(Site) : std::vector<int32_t>();
-            if (Slots.size() == 1 && Slots[0] < LowestSlot)
+            const std::vector<int32_t> Slots = FindCode(Target, Target + Body.size(), Body) == Target ? Finder::DecodedVirtualCallDisplacements(Target) : std::vector<int32_t>();
+            if (Slots.size() == 1 && Slots[0] > static_cast<int32_t>(sizeof(void*)))
             {
-                LowestSlot = Slots[0];
-                Lowest = Site;
+                GetOptionValueFromNameOffset = Slots[0] - static_cast<int32_t>(sizeof(void*));
+                Natives::UPlaylistUserOptionBase_GetOptionValueFromNameOffset = GetOptionValueFromNameOffset;
+                break;
             }
         }
-        Natives::UPlaylistUserOptionBase_GetOptionValueFromName = reinterpret_cast<decltype(Natives::UPlaylistUserOptionBase_GetOptionValueFromName)>(Lowest);
     }
 
     // 9.30's FPropertyOverrideData writers are stripped too; their restoration is what SetPropertyOverrideValues calls there.
-    FPropertyOverrideData::HookCallSites(reinterpret_cast<uintptr_t>(Natives::UPlaylistUserOptionBase_GetOptionValueFromName));
+    FPropertyOverrideData::HookCallSites(GetOptionValueFromNameOffset);
 
     // FPropertyOverrideData::SetPropertyOverrides, through the mutator list's SetPropertyOverrides (CL-6573057 0x10D33C0),
     // which calls it with true: mov r8b, 1; lea rdx, [...]; mov rcx, rbx; call (mov [rsp+18h], r8b; mov [rsp+10h], rdx; ...).
@@ -312,12 +321,13 @@ void UFortActorOptionsComponent::HookCallSites()
         }
     }
 
-    if (!GameSetPropertyOverrides || !Natives::UPlaylistUserOptionBase_GetOptionValueFromName || !Natives::FPropertyOverrideData_SetPropertyOverrides || !UpdateCall
+    const bool bHasGetOptionValueFromName = Natives::UPlaylistUserOptionBase_GetOptionValueFromName || Natives::UPlaylistUserOptionBase_GetOptionValueFromNameOffset >= 0;
+    if (!GameSetPropertyOverrides || !bHasGetOptionValueFromName || !Natives::FPropertyOverrideData_SetPropertyOverrides || !UpdateCall
         || !UPlaylistUserOptions::StaticClass() || !AFortVolume::HasNeverAllowSaving())
     {
         Log::Error(L"Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is stripped, but its restoration is missing a part (SetPropertyOverrides {}, "
             L"GetOptionValueFromName {}, FPropertyOverrideData::SetPropertyOverrides {}, ServerUpdateActorOptions_Implementation's call {}), so device options don't save",
-            GameSetPropertyOverrides != 0, Natives::UPlaylistUserOptionBase_GetOptionValueFromName != nullptr, Natives::FPropertyOverrideData_SetPropertyOverrides != nullptr, UpdateCall != 0);
+            GameSetPropertyOverrides != 0, bHasGetOptionValueFromName, Natives::FPropertyOverrideData_SetPropertyOverrides != nullptr, UpdateCall != 0);
         return;
     }
     Hooks::RedirectCall(L"AFortPlayerController::ServerUpdateActorOptions_Implementation -> UFortActorOptionsComponent::SetPropertyOverrides",
@@ -328,8 +338,10 @@ void UFortActorOptionsComponent::HookCallSites()
         reinterpret_cast<void*>(&SetPropertyOverrideValuesCall));
     const uintptr_t Base = Finder::ImageBase();
     Log::Info(L"Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is stripped, restored with SetPropertyOverrides (game's +0x{:X}; "
-        L"ServerUpdateActorOptions_Implementation call +0x{:X}, GetOptionValueFromName +0x{:X}, FPropertyOverrideData::SetPropertyOverrides +0x{:X}, 0 for Core's 9.30 one)",
-        GameSetPropertyOverrides - Base, UpdateCall - Base, reinterpret_cast<uintptr_t>(Natives::UPlaylistUserOptionBase_GetOptionValueFromName) - Base,
+        L"ServerUpdateActorOptions_Implementation call +0x{:X}, GetOptionValueFromName +0x{:X} (0: Core's, calling its _Internal at vtable +0x{:X}), "
+        L"FPropertyOverrideData::SetPropertyOverrides +0x{:X}, 0 for Core's 9.30 one)",
+        GameSetPropertyOverrides - Base, UpdateCall - Base,
+        Natives::UPlaylistUserOptionBase_GetOptionValueFromName ? reinterpret_cast<uintptr_t>(Natives::UPlaylistUserOptionBase_GetOptionValueFromName) - Base : 0, GetOptionValueFromNameOffset,
         FPropertyOverrideData::IsRestored() ? 0 : reinterpret_cast<uintptr_t>(Natives::FPropertyOverrideData_SetPropertyOverrides) - Base);
     if (FPropertyOverrideData::IsRestored())
     {

@@ -22,6 +22,12 @@ FString UPlaylistUserOptionBase::GetOptionValueFromName(const FString& OptionNam
     {
         Natives::UPlaylistUserOptionBase_GetOptionValueFromName(this, &Value, &OptionName);
     }
+    else if (Natives::UPlaylistUserOptionBase_GetOptionValueFromNameOffset >= 0 && !(bCanHaveNoOverride && OptionName.Len() <= 0))
+    {
+        using FGetOptionValueFromName = FString* (*)(const UPlaylistUserOptionBase* This, FString* Result, const FString* OptionName);
+        const uintptr_t VTable = *reinterpret_cast<const uintptr_t*>(this);
+        (*reinterpret_cast<const FGetOptionValueFromName*>(VTable + Natives::UPlaylistUserOptionBase_GetOptionValueFromNameOffset))(this, &Value, &OptionName);
+    }
     return Value;
 }
 

@@ -516,7 +516,7 @@ namespace
 // - UFortActorOptionsComponent::RemovePropertyOverrides (0x143FE30): RemovePropertyOverride 0x144017E.
 // The device options' SetPropertyOverrideValues (Core's restoration, UFortActorOptionsComponent::HookCallSites) calls
 // SetPropertyOverrides(TMap) itself. 9.21 and older have their own intact writers and are left as they are.
-void FPropertyOverrideData::HookCallSites(uintptr_t GetOptionValueFromName)
+void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
 {
 #if WITH_SERVER_CODE
     UScriptStruct* Struct = StaticStruct();
@@ -573,23 +573,22 @@ void FPropertyOverrideData::HookCallSites(uintptr_t GetOptionValueFromName)
     const uintptr_t ApplyToTarget = TailJumpTarget(OptionsBeginPlay.SetBaseTarget, 0x20);
     const uintptr_t ApplyToObject = LastCallTarget(ApplyToTarget);
     const uintptr_t ImportPropertyData = LastCallTarget(LastCallTarget(ApplyToObject));
-    const std::vector<int32_t> KnobCalls = GetOptionValueFromName ? Finder::DecodedVirtualCallDisplacements(GetOptionValueFromName) : std::vector<int32_t>();
 
     if (!Island.SetPropertyOverrides || !Link.SetPropertyOverrides || !RemoveSite || !OptionsBeginPlay.SetPropertyOverrides || !MutatorListBeginPlay.SetPropertyOverrides
-        || !ApplyToTarget || !ApplyToObject || !ImportPropertyData || KnobCalls.size() != 1)
+        || !ApplyToTarget || !ApplyToObject || !ImportPropertyData || GetOptionValueFromNameOffset < 0)
     {
         Log::Error(L"Finder: FPropertyOverrideData's writers are stripped, but their restoration is missing a part (island {}, volume link {}, remove {}, "
             L"options BeginPlay {}, mutator list BeginPlay {}, ApplyPropertyOverridesToTarget {}, ApplyPropertyOverrideToObject {}, ImportPropertyData {}, "
             L"GetOptionValueFromName_Internal {}), so device and island settings don't save",
             Island.SetPropertyOverrides != 0, Link.SetPropertyOverrides != 0, RemoveSite != 0, OptionsBeginPlay.SetPropertyOverrides != 0,
-            MutatorListBeginPlay.SetPropertyOverrides != 0, ApplyToTarget != 0, ApplyToObject != 0, ImportPropertyData != 0, KnobCalls.size() == 1);
+            MutatorListBeginPlay.SetPropertyOverrides != 0, ApplyToTarget != 0, ApplyToObject != 0, ImportPropertyData != 0, GetOptionValueFromNameOffset >= 0);
         return;
     }
     Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget = reinterpret_cast<decltype(Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget)>(ApplyToTarget);
     Natives::FPropertyOverrideData_ApplyPropertyOverrideToObject = reinterpret_cast<decltype(Natives::FPropertyOverrideData_ApplyPropertyOverrideToObject)>(ApplyToObject);
     Natives::FPropertyOverrideMk2_ImportPropertyData = reinterpret_cast<decltype(Natives::FPropertyOverrideMk2_ImportPropertyData)>(ImportPropertyData);
     // GetOptionValueFromName_Internal, GetOptionValueNameFromValue_Internal, GetDefaultOptionValue_Internal (21.40's order).
-    Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset = KnobCalls[0] + 2 * static_cast<int32_t>(sizeof(void*));
+    Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset = GetOptionValueFromNameOffset + 2 * static_cast<int32_t>(sizeof(void*));
 
     Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides -> FPropertyOverrideData::RevertToDefaults", reinterpret_cast<uint8_t*>(Island.RevertToDefaults),
         reinterpret_cast<void*>(&RevertToDefaultsCall));

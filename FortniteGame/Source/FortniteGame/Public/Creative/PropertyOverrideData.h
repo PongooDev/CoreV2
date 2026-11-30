@@ -146,7 +146,7 @@ public:
     // Whether 9.30's restoration is in (the device options' SetPropertyOverrideValues then calls it).
     static bool IsRestored() { return bRestored; }
     static bool SetPropertyOverridesCall(void* This, const void* NewOptions, bool bClobberExisting);
-    static void HookCallSites(uintptr_t GetOptionValueFromName);
+    static void HookCallSites(int32_t GetOptionValueFromNameOffset);
 
 protected:
     FPropertyOverrideMk2* FindPropertyOverride(const FString& PropertyName, const FString& PropertyScope);

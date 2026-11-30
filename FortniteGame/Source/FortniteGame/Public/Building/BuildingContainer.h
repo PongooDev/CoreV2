@@ -82,6 +82,7 @@ private:
     // True when the floor loot waits for the container's level to be shown (OnFloorLootLevelShown).
     bool WaitForLevelShown();
     void OnFloorLootLevelShown();
+    void OnFloorLootLevelHidden();
     FVector GetAthenaTossForward();
     float GetAthenaLootFront();
     FVector GetAthenaLootSpawnLocation();
@@ -97,4 +98,7 @@ private:
     // Core's native for ULevelStreaming::OnLevelShown (WaitForLevelShown).
     static inline UFunction* FloorLootLevelShownHandler = nullptr;
     DECLARE_FUNCTION(execOnFloorLootLevelShown);
+    // Core's native for ULevelStreaming::OnLevelHidden, bound with the class default object (SpawnFloorLoot).
+    static inline UFunction* FloorLootLevelHiddenHandler = nullptr;
+    DECLARE_FUNCTION(execOnFloorLootLevelHidden);
 };

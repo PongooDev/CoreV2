@@ -18,6 +18,12 @@ public:
     DefineUProperty(ULevel*, LoadedLevel)
     // Broadcast once the level is made visible (its actors have begun play).
     DefineUProperty(FMulticastScriptDelegate, OnLevelShown)
+    // Broadcast once the level is hidden (removed from the world, its actors' EndPlay run).
+    DefineUProperty(FMulticastScriptDelegate, OnLevelHidden)
+    static bool HasOnLevelHidden()
+    {
+        return Member_OnLevelHidden.IsAvailable();
+    }
 
     FName GetWorldAssetPackageFName() const;
 };

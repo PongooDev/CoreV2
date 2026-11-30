@@ -232,10 +232,31 @@ namespace
         FName TierGroup;
         FGameplayTagContainer Tags;
         float DurabilityModifier = 1.0f;
+        // The container's streamed level, if it was in one. The pickups are spawned in the persistent level
+        // (AFortPickup::CreatePickup takes no level), so a streamed level's floor loot leaves with it in
+        // OnFloorLootLevelHidden.
+        FWeakObjectPtr StreamedLevel;
+        bool bInStreamedLevel = false;
         TArray<FWeakObjectPtr> Pickups;
     };
 
     TArray<FFloorLootSpot> FloorLootSpots;
+
+    ULevelStreaming* FindLevelStreaming(UWorld* World, ULevel* Level)
+    {
+        if (!World || !Level || Level == static_cast<ULevel*>(World->PersistentLevel))
+        {
+            return nullptr;
+        }
+        for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
+        {
+            if (Streaming && static_cast<ULevel*>(Streaming->LoadedLevel) == Level)
+            {
+                return Streaming;
+            }
+        }
+        return nullptr;
+    }
 
     // The spots of an earlier world are gone with it.
     void ForgetFloorLootSpotsOfOtherWorlds(UWorld* World)
@@ -405,6 +426,18 @@ void ABuildingContainer::SpawnFloorLoot()
     Spot.TierGroup = GetSearchLootTierGroup();
     Spot.Tags.AppendTags(StaticGameplayTags);
     Spot.DurabilityModifier = LootedWeaponsDurabilityModifier;
+    // A calendar POI select (10.00's Tilted Town over Neo Tilted, 10.10's Retail Row Rift Zone over Mega Mall) or an island
+    // swap turns a plot off after the world rolled its floor loot (SetDynamicFoundationEnabled streams its level out), and
+    // the outgoing POI's pickups stayed where its floors had been, in the air (#785).
+    if (FloorLootLevelHiddenHandler)
+    {
+        if (ULevelStreaming* Streaming = FindLevelStreaming(World, GetLevel()))
+        {
+            Spot.StreamedLevel = GetLevel();
+            Spot.bInStreamedLevel = true;
+            Streaming->OnLevelHidden.AddUniqueDynamic(StaticClass()->GetDefaultObject(), FloorLootLevelHiddenHandler->GetFName());
+        }
+    }
     SpawnFloorLootAt(FloorLootSpots.Add(std::move(Spot)), World, WorldLevel);
 }
 
@@ -418,19 +451,15 @@ bool ABuildingContainer::WaitForLevelShown()
     // shown (ULevelStreaming::OnLevelShown): the container is on its plot then, and the floor under it has collision.
     // On that 9.00 boot 331 of 2691 containers waited, and City_002's and Mall_001's pickups rested at pivot + 60.
     ULevel* Level = GetLevel();
-    UWorld* World = GetWorld();
-    if (!FloorLootLevelShownHandler || !Level || !World || !ULevel::HasIsVisible() || Level->bIsVisible)
+    if (!FloorLootLevelShownHandler || !Level || !ULevel::HasIsVisible() || Level->bIsVisible)
     {
         return false;
     }
-    for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
+    if (ULevelStreaming* Streaming = FindLevelStreaming(GetWorld(), Level))
     {
-        if (Streaming && static_cast<ULevel*>(Streaming->LoadedLevel) == Level)
-        {
-            Streaming->OnLevelShown.AddUniqueDynamic(this, FloorLootLevelShownHandler->GetFName());
-            ++FloorLootWaitedContainers;
-            return true;
-        }
+        Streaming->OnLevelShown.AddUniqueDynamic(this, FloorLootLevelShownHandler->GetFName());
+        ++FloorLootWaitedContainers;
+        return true;
     }
     return false;
 }
@@ -459,6 +488,56 @@ DEFINE_FUNCTION(ABuildingContainer::execOnFloorLootLevelShown)
     P_FINISH;
     P_NATIVE_BEGIN;
     static_cast<ABuildingContainer*>(Context)->OnFloorLootLevelShown();
+    P_NATIVE_END;
+}
+
+void ABuildingContainer::OnFloorLootLevelHidden()
+{
+    // Run on the class default object, as the floor loot containers are gone (bDestroyContainerOnSearch). The delegate
+    // doesn't say which level, so every spot whose level is no longer in the world drops its pickups.
+    int32_t Spots = 0;
+    int32_t Removed = 0;
+    TArray<FString> LevelNames;
+    for (int32_t SpotIndex = FloorLootSpots.Num() - 1; SpotIndex >= 0; --SpotIndex)
+    {
+        FFloorLootSpot& Spot = FloorLootSpots[SpotIndex];
+        ULevel* Level = static_cast<ULevel*>(Spot.StreamedLevel.Get());
+        if (!Spot.bInStreamedLevel || (Level && Level->bIsVisible))
+        {
+            continue;
+        }
+        if (Level)
+        {
+            LevelNames.AddUnique(Level->GetOutermost()->GetName());
+        }
+        for (const FWeakObjectPtr& Pickup : Spot.Pickups)
+        {
+            if (AActor* Actor = static_cast<AActor*>(Pickup.Get()); Actor && !Actor->IsPendingKill())
+            {
+                Actor->K2_DestroyActor();
+                ++Removed;
+            }
+        }
+        FloorLootSpots.RemoveAt(SpotIndex);
+        ++Spots;
+    }
+    if (Spots > 0)
+    {
+        FString Names;
+        for (const FString& Name : LevelNames)
+        {
+            Names += Names.IsEmpty() ? L"" : L", ";
+            Names += Name;
+        }
+        UE_LOG(LogFortBuilding, Log, TEXT("Floor loot: %d pickups of %d containers removed with their level (%s)"), Removed, Spots, *Names);
+    }
+}
+
+DEFINE_FUNCTION(ABuildingContainer::execOnFloorLootLevelHidden)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<ABuildingContainer*>(Context)->OnFloorLootLevelHidden();
     P_NATIVE_END;
 }
 
@@ -857,6 +936,7 @@ void ABuildingContainer::HookVTables()
     }
 
     FloorLootLevelShownHandler = ULevel::HasIsVisible() ? StaticClass()->AddNativeFunction(L"OnFloorLootLevelShown", &execOnFloorLootLevelShown) : nullptr;
+    FloorLootLevelHiddenHandler = ULevel::HasIsVisible() && ULevelStreaming::HasOnLevelHidden() ? StaticClass()->AddNativeFunction(L"OnFloorLootLevelHidden", &execOnFloorLootLevelHidden) : nullptr;
 
     const int32_t SpawnLootIndex = Natives::ABuildingContainer_SpawnLootIndex;
     const int32_t PostUpdateIndex = Natives::ABuildingSMActor_PostUpdateIndex;

@@ -554,6 +554,11 @@ namespace Finder
     // ammo and the mutator's ItemsToDrop (the materials) while their team still respawns. Empty on builds without the
     // mutator, or where the two weren't found.
     std::vector<uint8_t*> BarrierPawnDeathSpawnPickupCalls(UFunction* SpawnPickupInWorld);
+    // From 10.00: the calls in UFortKismetLibrary::TrySmartConsumeResources' native that take the wood, stone and metal
+    // with an inlined K2_RemoveItemFromPlayer(SourcePlayer, ResourceDefinition, Count, false), whose inner call reaches
+    // the stripped native's stub. TrySmartConsumeResources: the UFunction, still with the game's exec. Empty on builds
+    // without it, or where its native has a body.
+    std::vector<uint8_t*> TrySmartConsumeResourcesRemoveCalls(UFunction* TrySmartConsumeResources);
     // From 6.21 (the Butterfly): the call to the stripped AFortPlayerPawnAthena::ForceReviveFromDBNO in
     // AFortAthenaMutator_ButterflyEvent's pawn gathering, made for a downed pawn (its bIsDBNO at IsDBNOOffset). Null on
     // builds without the mutator, without ForceReviveFromDBNO, or that keep it.

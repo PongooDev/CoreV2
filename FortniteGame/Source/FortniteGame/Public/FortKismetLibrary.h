@@ -47,6 +47,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(GetActorTeam)
     DefineUFunction(GetTeamAffiliation)
     DefineUFunction(K2_GiveBuildingResource)
+    DefineUFunction(TrySmartConsumeResources)
     DefineUFunction(MakeGameplayEffectContainerSpecFromAbilityComponent)
     DefineUFunction(SpawnProjectile)
 

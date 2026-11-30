@@ -1072,6 +1072,17 @@ void UFortKismetLibrary::HookNatives()
         Hooks::RedirectCall(L"AFortAthenaMutator_Barrier::AFortGameModeAthena_OnPawnDeathBeforeRespawning -> UFortKismetLibrary::K2_SpawnPickupInWorld", SpawnPickupCall,
             reinterpret_cast<void*>(&K2_SpawnPickupInWorldCall));
     }
+
+    // 10.00+'s TrySmartConsumeResources, the B.R.U.T.E.'s Shield Overcharge cost (ShieldBoostResourceCost, 200): it takes
+    // the wood, stone and metal with an inlined K2_RemoveItemFromPlayer whose inner call reaches the stripped native, so
+    // the overcharge started without taking any materials.
+    if (UFunction* TrySmartConsumeResourcesFunction = FindStaticFunction_TrySmartConsumeResources())
+    {
+        for (uint8_t* RemoveCall : Finder::TrySmartConsumeResourcesRemoveCalls(TrySmartConsumeResourcesFunction))
+        {
+            Hooks::RedirectCall(L"UFortKismetLibrary::TrySmartConsumeResources -> UFortKismetLibrary::K2_RemoveItemFromPlayer", RemoveCall, reinterpret_cast<void*>(&K2_RemoveItemFromPlayerHK));
+        }
+    }
 #endif
 
     for (const auto& [Function, Native, Name] : {

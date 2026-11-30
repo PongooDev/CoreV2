@@ -16110,6 +16110,45 @@ std::vector<uint8_t*> Finder::BarrierPawnDeathSpawnPickupCalls(UFunction* SpawnP
     return Calls;
 }
 
+std::vector<uint8_t*> Finder::TrySmartConsumeResourcesRemoveCalls(UFunction* TrySmartConsumeResources)
+{
+    // Season X's B.R.U.T.E. Shield Overcharge: AFortPlayerControllerAthena::ServerNotifyOstrichShieldOvercharge_Implementation
+    // (10.20 CL-8456527 0x12BAA30, controller slot 0x43E) takes the driver pawn's vehicle and, for an
+    // AFortCharacterVehicle_Ostrich, calls TrySmartConsumeResources(ShieldBoostResourceCost, this) (0x12BAAA5) before it
+    // starts the overcharge. That native (0x1658D40) counts the wood, stone and metal and takes the cost from them in
+    // that order, each with K2_RemoveItemFromPlayer inlined down to its inner call, (Controller, ResourceDefinition,
+    // Count, false): 0x1658FB1, 0x1659000, 0x1659048 and 0x165908B all reach the stripped native's stub (0x3955A0,
+    // xor eax,eax). Core redirects the calls of K2_RemoveItemFromPlayer's own native, not these, so the overcharge was
+    // free. The fourth parameter is the xor r9d, r9d just before each call. 10.10 (CL-7955722): native 0x16430B0, the
+    // four calls from 0x1643321.
+    std::vector<uint8_t*> Calls;
+    uint8_t* ExecCall = TrySmartConsumeResources ? Finder::ImplementationCall(TrySmartConsumeResources) : nullptr;
+    const uintptr_t Native = ExecCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ExecCall), 1, 5) : 0;
+    if (!IsInText(Native) || Finder::IsStubFunction(Native))
+    {
+        Log::Info(L"Finder: UFortKismetLibrary::TrySmartConsumeResources' native (0x{:X}, exec call 0x{:X}) {}, its removal calls aren't looked for",
+            Native ? Native - Finder::ImageBase() : 0, ExecCall ? reinterpret_cast<uintptr_t>(ExecCall) - Finder::ImageBase() : 0, !Native ? L"not found" : IsInText(Native) ? L"is a stub" : L"is outside .text");
+        return Calls;
+    }
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Native))
+    {
+        const uint8_t* Before = reinterpret_cast<const uint8_t*>(Site) - 16;
+        const uint8_t XorR9d[] = { 0x45, 0x33, 0xC9 };
+        if (Finder::IsStubFunction(Target) && std::search(Before, Before + 16, std::begin(XorR9d), std::end(XorR9d)) != Before + 16)
+        {
+            Calls.push_back(reinterpret_cast<uint8_t*>(Site));
+        }
+    }
+    if (Calls.empty())
+    {
+        Log::Info(L"Finder: UFortKismetLibrary::TrySmartConsumeResources (0x{:X}) calls no stripped removal, it keeps its own", Native - Finder::ImageBase());
+        return Calls;
+    }
+    Log::Info(L"Finder: UFortKismetLibrary::TrySmartConsumeResources (0x{:X}) takes the materials with {} stripped K2_RemoveItemFromPlayer call(s), the first at 0x{:X}",
+        Native - Finder::ImageBase(), Calls.size(), reinterpret_cast<uintptr_t>(Calls[0]) - Finder::ImageBase());
+    return Calls;
+}
+
 namespace
 {
     // UFortGadgetItemDefinition::ApplyGadgetData / RemoveGadgetData, by their log line. 9.00 (CL-6337466) drops both

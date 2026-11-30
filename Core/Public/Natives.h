@@ -1443,7 +1443,13 @@ namespace Natives
     // UAsyncTaskQueue's start (0xBADE10; 7.10 0xBC3E90: cmp qword ptr [rcx+CurrentTask], 0; je ExecuteNextTask), the
     // queue's ExecuteNextTask being the function that binds "&UAsyncTaskQueue::OnAsyncTaskFinished" (0xBADFD0).
     inline UObject* (*AFortVolume_GetTaskQueue)(UObject* This) = nullptr;
+    // 10.00 (CL-7704164) rewrites the queue as 21.40 has it: no UAsyncTask and no CurrentTask, the steps' delegates in a
+    // TQueue (tail +0x30, head +0x38) and bIsExecuting (+0x28). Add (0x10FC210) takes the step's delegate alone, by
+    // reference (the reset 0x14112A0 destroys its own after each call), and copies it into a new node; the start
+    // (0x1100690: cmp byte ptr [rcx+28h], 0; jnz; mov byte ptr [rcx+28h], 1; jmp ExecuteNextTask 0x1100D40).
+    // UAsyncTaskQueue_AddTakesOwner tells the two Adds apart.
     inline void (*UAsyncTaskQueue_Add)(UObject* This, const FWeakObjectPtr& Owner, const void* Task) = nullptr;
+    inline bool UAsyncTaskQueue_AddTakesOwner = true;
     inline void (*UAsyncTaskQueue_Start)(UObject* This) = nullptr;
     // The game's own queue steps (each returns the dynamic delegate its end broadcasts, or null when it is done at once):
     // the volume's clear (0xD83860; 7.10 0xDA5ED0), the reset's step that returns OnFinishVolumeClear;

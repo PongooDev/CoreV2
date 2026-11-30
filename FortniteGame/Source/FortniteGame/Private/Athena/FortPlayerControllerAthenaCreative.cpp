@@ -209,6 +209,7 @@ namespace
             ++Counts[Target];
         }
         const uintptr_t ConstructObject = reinterpret_cast<uintptr_t>(Natives::StaticConstructObject_Internal);
+        const int32_t CurrentTaskOffset = UAsyncTaskQueue::CurrentTaskOffset();
         for (const auto& [Target, Count] : Counts)
         {
             if (Count < 3 || !ConstructObject || Target == reinterpret_cast<uintptr_t>(Natives::AFortVolume_GetTaskQueue))
@@ -219,6 +220,29 @@ namespace
             if (std::any_of(Inner.begin(), Inner.end(), [ConstructObject](const auto& Call) { return Call.second == ConstructObject; }))
             {
                 Natives::UAsyncTaskQueue_Add = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Add)>(Target);
+                break;
+            }
+        }
+        // 10.00 (CL-7704164; no CurrentTask) makes no object: Add (0x10FC210) asks the delegate's IsSafeToExecute (call
+        // qword ptr [rax+28h]), copies it into a new node and links that at the TQueue's tail behind an sfence.
+        for (const auto& [Target, Count] : !Natives::UAsyncTaskQueue_Add && CurrentTaskOffset < 0 ? Counts : std::map<uintptr_t, int32_t>())
+        {
+            const uintptr_t TargetEnd = Count >= 3 && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+            if (!TargetEnd || TargetEnd > Target + 0x100 || Target == reinterpret_cast<uintptr_t>(Natives::AFortVolume_GetTaskQueue))
+            {
+                continue;
+            }
+            const std::vector<int32_t> Virtuals = Finder::DecodedVirtualCallDisplacements(Target);
+            bool bFences = false;
+            for (uintptr_t Site = Target; Site + 3 <= TargetEnd && !bFences; ++Site)
+            {
+                const auto* Bytes = reinterpret_cast<const uint8_t*>(Site);
+                bFences = Bytes[0] == 0x0F && Bytes[1] == 0xAE && Bytes[2] == 0xF8;
+            }
+            if (bFences && !Virtuals.empty() && Virtuals.front() == 0x28)
+            {
+                Natives::UAsyncTaskQueue_Add = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Add)>(Target);
+                Natives::UAsyncTaskQueue_AddTakesOwner = false;
                 break;
             }
         }
@@ -235,7 +259,6 @@ namespace
         // The queue's start: cmp qword ptr [rcx+CurrentTask], 0; je ExecuteNextTask, where ExecuteNextTask is one of the
         // two functions that bind "&UAsyncTaskQueue::OnAsyncTaskFinished" (the other is OnAsyncTaskFinished itself).
         const std::set<uintptr_t> NextTask = FunctionsReferencing(L"&UAsyncTaskQueue::OnAsyncTaskFinished");
-        const int32_t CurrentTaskOffset = UAsyncTaskQueue::CurrentTaskOffset();
         uintptr_t ExecuteNextTask = 0;
         for (const auto& [Begin, End] : !NextTask.empty() && CurrentTaskOffset > 0 && CurrentTaskOffset < 0x80 ? Finder::ExecutableSections() : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
@@ -249,6 +272,27 @@ namespace
                 }
                 const uintptr_t Site = Begin + Index;
                 const uintptr_t Target = Finder::RelativeTarget(Site + 5, 2, 6);
+                if (NextTask.contains(Target))
+                {
+                    ExecuteNextTask = Target;
+                    Natives::UAsyncTaskQueue_Start = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Start)>(Site);
+                }
+            }
+        }
+        // 10.00's start (0x1100690), on its unreflected bIsExecuting: cmp byte ptr [rcx+28h], 0; jnz short;
+        // mov byte ptr [rcx+28h], 1; jmp ExecuteNextTask.
+        for (const auto& [Begin, End] : !NextTask.empty() && CurrentTaskOffset < 0 && Natives::UAsyncTaskQueue_Add ? Finder::ExecutableSections() : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            const auto* Bytes = reinterpret_cast<const uint8_t*>(Begin);
+            for (size_t Index = 0; Index + 15 <= End - Begin && !Natives::UAsyncTaskQueue_Start; ++Index)
+            {
+                if (Bytes[Index] != 0x80 || Bytes[Index + 1] != 0x79 || Bytes[Index + 2] >= 0x80 || Bytes[Index + 3] != 0 || Bytes[Index + 4] != 0x75
+                    || Bytes[Index + 6] != 0xC6 || Bytes[Index + 7] != 0x41 || Bytes[Index + 8] != Bytes[Index + 2] || Bytes[Index + 9] != 1 || Bytes[Index + 10] != 0xE9)
+                {
+                    continue;
+                }
+                const uintptr_t Site = Begin + Index;
+                const uintptr_t Target = Finder::RelativeTarget(Site + 10, 1, 5);
                 if (NextTask.contains(Target))
                 {
                     ExecuteNextTask = Target;
@@ -303,10 +347,11 @@ namespace
         }
 
         const auto Address = [](const void* Function) { return Function ? reinterpret_cast<uintptr_t>(Function) - Finder::ImageBase() : 0; };
-        Log::Info(L"Finder: Creative's island load: AFortVolume::GetTaskQueue 0x{:X}, UAsyncTaskQueue::Add 0x{:X}, its start 0x{:X} (ExecuteNextTask 0x{:X}), the volume's clear 0x{:X}, "
+        Log::Info(L"Finder: Creative's island load: AFortVolume::GetTaskQueue 0x{:X}, UAsyncTaskQueue::Add 0x{:X}{}, its start 0x{:X} (ExecuteNextTask 0x{:X}), the volume's clear 0x{:X}, "
             L"UFortLevelSaveComponent::LoadPlaysetAsync 0x{:X}{}, UPlaysetLevelStreamComponent::LoadPlaysetAsyncNoCallback 0x{:X} and UnloadPlaysetAsyncNoCallback 0x{:X}, "
             L"UFortLevelSaveComponent::ResetLevelRecord 0x{:X} (slot 0x{:X}), ULevelSaveRecord's end of a read 0x{:X}",
             Address(reinterpret_cast<const void*>(Natives::AFortVolume_GetTaskQueue)), Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_Add)),
+            Natives::UAsyncTaskQueue_AddTakesOwner ? L"" : L" (the step's delegate alone)",
             Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_Start)), ExecuteNextTask ? ExecuteNextTask - Finder::ImageBase() : 0,
             Address(reinterpret_cast<const void*>(Natives::AFortVolume_ClearVolumeOnServer)), Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_LoadPlaysetAsync)),
             Natives::UFortLevelSaveComponent_LoadPlaysetAsyncTakesPlayset ? L" (takes the playset)" : L"",

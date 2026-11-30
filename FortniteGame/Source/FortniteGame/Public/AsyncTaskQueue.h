@@ -5,7 +5,8 @@
 #include "UObject/Object.h"
 #include "UObject/ScriptDelegates.h"
 
-// One step of a UAsyncTaskQueue (from 6.20's playspaces): the owner it runs for and the delegate that starts it.
+// One step of a UAsyncTaskQueue (6.20's playspaces to 9.41): the owner it runs for and the delegate that starts it.
+// 10.00 drops the class; its queue holds the steps' delegates themselves.
 class UAsyncTask : public UObject
 {
     DefineUnrealClass(UAsyncTask, FortniteGame)
@@ -21,7 +22,7 @@ class UAsyncTaskQueue : public UObject
     DefineUnrealClass(UAsyncTaskQueue, FortniteGame)
 
 public:
-    // The step running now (null when the queue is idle).
+    // The step running now (null when the queue is idle). Gone in 10.00, which has an unreflected bIsExecuting.
     DefineUProperty(UAsyncTask*, CurrentTask)
 
     // TDelegate<FOnAsyncTaskFinished*()>: starts a step, and returns the delegate its end broadcasts.
@@ -31,7 +32,7 @@ public:
     static bool IsAvailable();
 
     // UAsyncTaskQueue::Add (21.40's name; 7.00 0xBA90E0): a step for Owner (skipped if Owner is gone when its turn
-    // comes), at the end of the queue.
+    // comes), at the end of the queue. 10.00's Add (0x10FC210) takes no owner, so Owner is unused there.
     void Add(UObject* Owner, const FAsyncTaskDelegate& Task);
     // The queue's start (7.00 0xBADE10): the next step runs unless one is running already.
     void Start();

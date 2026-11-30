@@ -14,6 +14,13 @@ void UAsyncTaskQueue::Add(UObject* Owner, const FAsyncTaskDelegate& Task)
     {
         return;
     }
+    if (!Natives::UAsyncTaskQueue_AddTakesOwner)
+    {
+        // 10.00: the delegate alone, copied into the queue's new node; it is the step's UObject that is checked when its
+        // turn comes (the delegate's IsSafeToExecute).
+        reinterpret_cast<void (*)(UObject*, const void*)>(Natives::UAsyncTaskQueue_Add)(this, &Task);
+        return;
+    }
     // The owner by reference (7.00 reads its index and serial number off rdx), the delegate copied into the new task.
     const FWeakObjectPtr WeakOwner(Owner);
     Natives::UAsyncTaskQueue_Add(this, WeakOwner, &Task);

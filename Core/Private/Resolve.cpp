@@ -12893,6 +12893,13 @@ bool Finder::ResolveItemEntryStateLive()
     {
         return true;
     }
+    // Looked for once: every item given asks (10.10's first boot logged the miss 1169 times).
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return false;
+    }
+    bSearched = true;
 
     UFunction* NotifyFabrication = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerControllerOutpost:ServerNotifyPendingFabricationCompleted");
     const uintptr_t Implementation = VTableEntry(CdoVTable(L"/Script/FortniteGame.FortPlayerControllerOutpost"), ImplementationIndex(NotifyFabrication));
@@ -12940,6 +12947,17 @@ bool Finder::ResolveItemEntryStateLive()
         // 1.10 (0x8E0300) keeps one pending fabrication: its entry, then SetStateValue(Entry, 2, 1) (0x6AFFF0). 6.20
         // (0x12C00A0) the same, with lea r8d, [rdx-1] for the 1 after mov edx, 2.
         SetStateValue = Targets[1];
+    }
+    if (!SetStateValue && !NotifyFabrication)
+    {
+        // 10.10 (CL-7955722) removes the Fabricator. The PSO test's item spawn (0x1B8EC20, 10.00 0x1B1AD80) sets two
+        // states on its entry: mov edx, 3; lea rcx, [rbp+Entry]; lea r8d, [rdx-2]; call SetStateValue (0x1B8FB57 ->
+        // 0x1725EE0); mov edx, 9.
+        const uintptr_t PsoTest = FunctionOf(L"PSOGen test GCing after spawning %d items!");
+        const uintptr_t PsoTestEnd = PsoTest ? Finder::FunctionEnd(PsoTest) : 0;
+        const uintptr_t Site = PsoTestEnd ? FindInstruction(PsoTest, PsoTestEnd, { 0xBA, 0x03, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x8D, -1, -1, -1, -1, 0x44, 0x8D, 0x42, 0xFE, 0xE8, -1, -1, -1, -1, 0xBA, 0x09, 0x00, 0x00, 0x00 }) : 0;
+        const uintptr_t Target = Site ? Finder::RelativeTarget(Site + 16, 1, 5) : 0;
+        SetStateValue = IsInText(Target) && Finder::FunctionStart(Target) == Target ? Target : 0;
     }
 
     const uintptr_t SetStateValueEnd = SetStateValue ? Finder::FunctionEnd(SetStateValue) : 0;

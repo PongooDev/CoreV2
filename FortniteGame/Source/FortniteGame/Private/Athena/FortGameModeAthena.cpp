@@ -3132,6 +3132,96 @@ namespace
             MapInfo->SafeZoneStartDelay.GetValueAtLevel(0.0f));
     }
 
+    // The match abandon process (9.20 on) for a team Core's bots filled. StartAircraftPhase's StartMatchAbandonProcess
+    // (9.40 0x1163140, 9.41 0x1161790) counts, for each party reservation, the player states of UFortGameInstance's
+    // RegisteredPlayers (+0x618, the logged-in players, 9.41 0x14DA0B0) whose id is among its members, and the game
+    // mode's InactivePlayerArray on its team. A Core bot has neither: no UFortRegisteredPlayerInfo (registering one would
+    // open MCP profiles for an account that doesn't exist) and no net id for a reservation. So a squad a bot filled stayed
+    // short and OnMatchAbandonTimeout kicked it (CoreV2 #758). Core's: the tick after the aircraft phase's GamePhaseChanged,
+    // before the timeout, a team whose players and Core bots make the playlist's MaxTeamSize gets the state its full count
+    // gives it, TeamLocked. A team that lost a member (RemovedPartyMembers, 9.30 on) or has no bot keeps Epic's state.
+    void LockBotFilledTeamsForMatchAbandon(AFortGameModeAthena* Athena)
+    {
+        AFortGameStateAthena* GameState = AthenaGameStateOf(Athena);
+        const FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
+        UFortPlaylistAthena* Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+        if (!AFortPlayerStateAthena::HasMatchAbandonState() || !BotManager || !Playlist || !UFortPlaylistAthena::HasMaxTeamSize())
+        {
+            return;
+        }
+        struct FTeamCount
+        {
+            int32_t Members = 0;
+            int32_t Bots = 0;
+            TArray<AFortPlayerStateAthena*> CanAbandon;
+        };
+        TMap<uint8_t, FTeamCount> Teams;
+        for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+        {
+            AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+            if (!AthenaState)
+            {
+                continue;
+            }
+            FTeamCount& Team = Teams.FindOrAdd(static_cast<uint8_t>(AthenaState->TeamIndex));
+            ++Team.Members;
+            if (BotManager->FindBot(reinterpret_cast<const UObject*>(AthenaState)))
+            {
+                ++Team.Bots;
+            }
+            else if (AthenaState->MatchAbandonState == EMatchAbandonState::GetCanAbandon())
+            {
+                Team.CanAbandon.Add(AthenaState);
+            }
+        }
+
+        TSet<FString> LostMemberParties;
+        UPartyBeaconState* State = UPartyBeaconState::IsReflected() ? BeaconStateOf(Athena) : nullptr;
+        if (State && FPartyReservation::HasRemovedPartyMembers())
+        {
+            const TStructArray<FPartyReservation>& Reservations = State->GetMember_Reservations();
+            for (int32_t Index = 0; Index < Reservations.Num(); ++Index)
+            {
+                const FPartyReservation& Reservation = Reservations[Index];
+                if (Reservation.GetMember_RemovedPartyMembers().Num() == 0)
+                {
+                    continue;
+                }
+                const TStructArray<FPlayerReservation>& Members = Reservation.GetMember_PartyMembers();
+                for (int32_t Member = 0; Member < Members.Num(); ++Member)
+                {
+                    LostMemberParties.Add(Members[Member].UniqueId.ToString());
+                }
+            }
+        }
+
+        const int32_t MaxTeamSize = Playlist->MaxTeamSize;
+        for (const TPair<uint8_t, FTeamCount>& Pair : Teams)
+        {
+            const FTeamCount& Team = Pair.Value;
+            if (Team.Bots == 0 || Team.CanAbandon.Num() == 0 || Team.Members < MaxTeamSize)
+            {
+                continue;
+            }
+            bool bLostMember = false;
+            for (AFortPlayerStateAthena* AthenaState : Team.CanAbandon)
+            {
+                bLostMember |= LostMemberParties.Contains(AthenaState->UniqueId.ToString());
+            }
+            if (bLostMember)
+            {
+                continue;
+            }
+            for (AFortPlayerStateAthena* AthenaState : Team.CanAbandon)
+            {
+                AthenaState->MatchAbandonState = EMatchAbandonState::GetTeamLocked();
+                AthenaState->ForceNetUpdate();
+            }
+            Log::Info(L"Match abandon: {} is full with {} of Core's bots ({} of {}), so its {} players are TeamLocked", EFortTeam{ Pair.Key }.ToString(), Team.Bots,
+                Team.Members, MaxTeamSize, Team.CanAbandon.Num());
+        }
+    }
+
     // The game phase the game state is in, when it isn't the one handled last: the bus under way (the chests' and ammo
     // boxes' spawn percents, the Supply Llamas, the vending machines still waiting for the match's playlist), the
     // match's playlist by the warmup, the warmup's report, room and length, and the match's results.
@@ -3161,6 +3251,7 @@ namespace
                 ApplySpawnPercents(Athena);
             }
             SpawnMapLlamas(Athena);
+            LockBotFilledTeamsForMatchAbandon(Athena);
             // 8.30: the Reboot Vans' places, before anyone can use one.
             ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(Athena->GetWorld());
             ClearGameModeTimer(Athena, Events.PlaylistTimer);

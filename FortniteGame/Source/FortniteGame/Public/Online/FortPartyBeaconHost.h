@@ -30,6 +30,9 @@ struct FPartyReservation
     DefineUProperty(int32_t, TeamNum)
     DefineUStructProperty(FUniqueNetIdRepl, PartyLeader)
     DefineUStructArrayProperty(FPlayerReservation, PartyMembers)
+    // 9.30 on: the members who left the reservation (FPartyReservation::RemovePartyMember, 9.41 0x6D8110).
+    DefineUStructArrayProperty(FPlayerReservation, RemovedPartyMembers)
+    static bool HasRemovedPartyMembers() { return Member_RemovedPartyMembers.IsAvailable(); }
 
     static bool IsReflected() { return Member_TeamNum.IsAvailable() && Member_PartyLeader.IsAvailable() && Member_PartyMembers.IsAvailable() && FPlayerReservation::IsReflected(); }
 };

@@ -219,6 +219,31 @@ public:
     DefineBitfieldUProperty(bDestroyGadgetWhenTrackedAttributesIsZero)
     static bool HasTrackedAttributes() { return Member_TrackedAttributes.IsAvailable() && Member_bDestroyGadgetWhenTrackedAttributesIsZero.IsAvailable(); }
     static ptrdiff_t TrackedAttributesOffset() { return Member_TrackedAttributes.GetOffsetChecked(); }
+    // From 6.30: the gadget's homebase node's primary asset id ("HomebaseNode:skilltree_proximitymine"), whose
+    // FHomebaseNodeLevel ability kit carries the gadget's items (Kit_Generic_ProximityMines: 4 AmmoDataProximityMines).
+    DefineUProperty(FString, NodeId)
+    static bool HasNodeId() { return Member_NodeId.IsAvailable(); }
+};
+
+class UFortAbilityKit;
+
+// 6.30 (CL-4573096) on: one level of a homebase node (SkillTree_ProximityMine's level 0 grants Kit_Generic_ProximityMines).
+struct FHomebaseNodeLevel
+{
+    DefineUnrealStruct(FHomebaseNodeLevel, FortniteGame)
+
+public:
+    DefineUProperty(TAssetPtr<UFortAbilityKit>, AbilityKit)
+};
+
+// 6.30 (CL-4573096) on: a homebase node (primary asset type "HomebaseNode") and what each of its levels grants.
+class UFortHomebaseNodeItemDefinition : public UFortItemDefinition
+{
+    DefineUnrealClass(UFortHomebaseNodeItemDefinition, FortniteGame)
+
+public:
+    DefineUStructArrayProperty(FHomebaseNodeLevel, LevelData)
+    static bool HasLevelData() { return StaticClass() && Member_LevelData.IsAvailable() && FHomebaseNodeLevel::StaticStruct(); }
 };
 
 // An item used up as it is used. StaticClass is null on a build without the class.

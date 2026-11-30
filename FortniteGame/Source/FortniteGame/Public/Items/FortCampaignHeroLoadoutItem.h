@@ -29,9 +29,12 @@ public:
 
     UFortHero* GetCommanderHero() const;
     UFortGadgetItemDefinition* GetGadgetDefinitionBySlotIndex(int32_t SlotIndex) const;
-    // The commander's ability kit gadgets and items, then the slotted gadgets. 8.x's client does the same on its own
+    // The commander's ability kit gadgets and items, then the slotted gadgets and their node kits' items. 8.x's client does the same on its own
     // (8.40 AFortPlayerControllerPvE 0x16A3BF0 and 0x1697AD0) to slot the world items it finds for them.
     void DetermineHeroLoadoutGadgetsAndItems(TArray<UFortGadgetItemDefinition*>& OutGadgets, TStructArray<FAbilityKitItem>& OutItems) const;
+
+    // Adds the items of Gadget's homebase node's ability kits (UFortGadgetItemDefinition::NodeId) not in OutItems yet.
+    static void AddGadgetNodeAbilityKitItems(const UFortGadgetItemDefinition* Gadget, TStructArray<FAbilityKitItem>& OutItems);
 
     static bool IsAvailable() { return StaticClass() && FindStaticFunction_GetCommanderHero() && FindStaticFunction_GetGadgetDefinitionBySlotIndex() && Member_Gadgets.IsAvailable(); }
 };

@@ -73,7 +73,9 @@ FString USidecarSys::GetCheckoutPid()
 
 FSidecarFileInfo* USidecarSys::FindFileInfo(const FString& AppName, const FString& FilePath) const
 {
-    if (!Member_FileInfoMap.IsAvailable())
+    USidecarDss* Dss = SidecarDss;
+    void* Map = Dss ? Dss->GetFileInfoMapStorage() : Member_FileInfoMap.IsAvailable() ? &GetMember_FileInfoMap() : nullptr;
+    if (!Map)
     {
         return nullptr;
     }
@@ -83,7 +85,6 @@ FSidecarFileInfo* USidecarSys::FindFileInfo(const FString& AppName, const FStrin
     // The map's elements follow the build's FSidecarFileInfo (7.00 0x58 bytes, 7.10 0x68).
     UScriptStruct* InfoStruct = FSidecarFileInfo::StaticStruct();
     const int32_t InfoSize = InfoStruct ? InfoStruct->GetStructureSize() : static_cast<int32_t>(sizeof(FSidecarFileInfoValue));
-    void* Map = &GetMember_FileInfoMap();
     if (InfoSize == static_cast<int32_t>(sizeof(FSidecarFileInfoValue)))
     {
         return FindInMap<FSidecarFileInfoValue>(Map, Key);
@@ -100,7 +101,9 @@ void USidecarSys::Checkout(const FString& AppName, const FString& FilePath, cons
 {
 #if WITH_SERVER_CODE
     // DssCheckoutUrl as the sidecar's constructor set it (7.00 0x2DF2D30), with the game's own tokens.
-    std::wstring Path = Member_DssCheckoutUrl.IsAvailable() ? DssCheckoutUrl.ToStdString() : std::wstring();
+    // 10.10 (CL-7955722) keeps it in USidecarDss.
+    USidecarDss* Dss = SidecarDss;
+    std::wstring Path = Dss ? Dss->DssCheckoutUrl.ToStdString() : Member_DssCheckoutUrl.IsAvailable() ? DssCheckoutUrl.ToStdString() : std::wstring();
     if (Path.empty())
     {
         Path = L"/api/dss/v1/`app_name/`file_path/checkout?pid=`pid&dl=`dl";
@@ -131,9 +134,12 @@ void USidecarSys::Checkout(const FString& AppName, const FString& FilePath, cons
                 // (serialized-at, 0xF5B03A), so no meta of Core's goes out with the file.
                 const FString AppName(App.c_str());
                 const FString FilePath(File.c_str());
+                // 10.10's setter is USidecarDss::SetMetaKey, on the sidecar's DSS client.
+                USidecarDss* Dss = Sidecar->SidecarDss;
+                UObject* MetaOwner = Dss ? static_cast<UObject*>(Dss) : static_cast<UObject*>(Sidecar);
                 if (Natives::USidecarSys_SetMeta)
                 {
-                    Natives::USidecarSys_SetMeta(Sidecar, AppName, FilePath, FString(L"serialized-at"), FString(L""));
+                    Natives::USidecarSys_SetMeta(MetaOwner, AppName, FilePath, FString(L"serialized-at"), FString(L""));
                 }
                 if (FSidecarFileInfo* Info = Sidecar->FindFileInfo(AppName, FilePath))
                 {

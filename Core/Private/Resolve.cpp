@@ -21802,6 +21802,54 @@ bool Finder::ResolveTeamPrivateHealthAndShieldLive(ptrdiff_t PlayerTeamPrivateOf
             return true;
         }
     }
+    // 10.30 CL-8569414 (slot 0x17D, 0x1257560) keeps PlayerTeamPrivate in a register for a second call after the copy:
+    // "mov rdi, [rbx+618h]; test rdi, rdi; jz short; mov rdx, rbx; mov rcx, rdi; call SetHealthAndShield" (+0x338,
+    // 0x1AB6520), the MaxShield store at +0x324.
+    for (int32_t Index = 0x120; GameModeVTable && PlayerTeamPrivateOffset > 0 && MaxShieldOffset > 0 && Index < 0x1A0; ++Index)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(GameModeVTable[Index]);
+        const uintptr_t End = IsInText(Function) ? Finder::FunctionEnd(Function) : 0;
+        if (!End || End <= Function + 16 || End - Function > 0x800 || !IsInText(End - 1))
+        {
+            continue;
+        }
+        bool bMaxShield = false;
+        for (uintptr_t Site = Function; Site + 10 <= End && !bMaxShield; ++Site)
+        {
+            bMaxShield = Byte(Site) == 0xC7 && (Byte(Site + 1) & 0xF8) == 0x80 && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(MaxShieldOffset)
+                && *reinterpret_cast<const uint32_t*>(Site + 6) == 0x42C80000;
+        }
+        for (uintptr_t Site = Function; bMaxShield && Site + 22 <= End; ++Site)
+        {
+            // mov r64, [base + PlayerTeamPrivate] with a non-extended base; the loaded register X may be r8-r15 (REX.R).
+            const uint8_t Rex = Byte(Site);
+            const uint8_t ModRM = Byte(Site + 2);
+            if ((Rex != 0x48 && Rex != 0x4C) || Byte(Site + 1) != 0x8B || (ModRM & 0xC0) != 0x80 || (ModRM & 7) == 4
+                || *reinterpret_cast<const int32_t*>(Site + 3) != static_cast<int32_t>(PlayerTeamPrivateOffset))
+            {
+                continue;
+            }
+            const uint8_t Base = ModRM & 7;
+            const uint8_t Loaded = (ModRM >> 3) & 7;
+            const bool bExtended = Rex == 0x4C;
+            // test X, X; jz short; mov rdx, base; mov rcx, X; call rel32.
+            if (Byte(Site + 7) != (bExtended ? 0x4D : 0x48) || Byte(Site + 8) != 0x85 || Byte(Site + 9) != (0xC0 | (Loaded << 3) | Loaded)
+                || Byte(Site + 10) != 0x74 || Byte(Site + 12) != 0x48 || Byte(Site + 13) != 0x8B || Byte(Site + 14) != (0xD0 | Base)
+                || Byte(Site + 15) != (bExtended ? 0x49 : 0x48) || Byte(Site + 16) != 0x8B || Byte(Site + 17) != (0xC8 | Loaded) || Byte(Site + 18) != 0xE8)
+            {
+                continue;
+            }
+            const uintptr_t SetHealthAndShield = Finder::RelativeTarget(Site + 18, 1, 5);
+            if (!IsInText(SetHealthAndShield))
+            {
+                break;
+            }
+            Natives::AFortTeamPrivateInfo_SetHealthAndShield = reinterpret_cast<decltype(Natives::AFortTeamPrivateInfo_SetHealthAndShield)>(SetHealthAndShield);
+            Log::Info(L"Finder: AFortGameModeAthena::ReplicateHealthAndShield is slot 0x{:X} (0x{:X}, PlayerTeamPrivate kept in a register), its AFortTeamPrivateInfo::SetHealthAndShield 0x{:X}",
+                Index * 8, Function - Finder::ImageBase(), SetHealthAndShield - Finder::ImageBase());
+            return true;
+        }
+    }
     Log::Warning(L"Finder: AFortTeamPrivateInfo::SetHealthAndShield not found, player bots' squad bar health stays empty");
     return false;
 }

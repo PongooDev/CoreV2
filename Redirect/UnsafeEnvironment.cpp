@@ -3,6 +3,7 @@
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "Packed.h"
 
 #include <algorithm>
 #include <vector>
@@ -14,6 +15,8 @@ namespace
     // One function holds the notification and one queues it. More than that is not the pattern below, and nulling
     // whatever else the scan turned up would take working code with it.
     constexpr size_t MaxFunctions = 2;
+    // The first build that parks the handler's lea inside another function's .pdata range (AddOwner).
+    constexpr uint32_t FirstParkedHandlerChangelist = 7658179;
 
     void Push(std::vector<uintptr_t>& Functions, uintptr_t Function)
     {
@@ -30,8 +33,19 @@ namespace
 
     // Like Add, but for a site that may sit in moved code (9.20+ hoists the handler's lea into the second .text, where it
     // has no .pdata and FunctionStart returns 0): resolve the owning function through the jmp that enters the block.
+    // 10.00 (CL-7658179) parks the piece in dead space of UAC code's .pdata range instead, where FunctionStart gives that
+    // UAC function (0xD7CC90, called by UACClient's start-up): the owner is the function whose jmp enters the piece.
     void AddOwner(std::vector<uintptr_t>& Functions, uintptr_t Address)
     {
+        const std::vector<uintptr_t> Parked = Packed::Changelist() >= FirstParkedHandlerChangelist ? Finder::ParkedPieceOwners(Address) : std::vector<uintptr_t>{};
+        if (!Parked.empty())
+        {
+            for (const uintptr_t Owner : Parked)
+            {
+                Push(Functions, Owner);
+            }
+            return;
+        }
         if (const uintptr_t Function = Finder::FunctionStart(Address))
         {
             Push(Functions, Function);

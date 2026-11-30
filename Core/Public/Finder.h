@@ -153,6 +153,11 @@ namespace Finder
     // pdata-covered function. 9.20 (CL-6822798) hoists the lea that binds the unsafe-environment handler into such a
     // piece. Empty when Address isn't owned by any function.
     std::vector<uintptr_t> OwningFunctions(uintptr_t Address);
+    // The functions owning a moved piece that the packer parked inside another function's .pdata range: the owners of the
+    // rel32 jmps entering the block holding Address, when none is the function FunctionStart gives. 10.00 (CL-7658179)
+    // parks the unsafe-environment handler's lea (0xD7CE9C) in UAC code's range (0xD7CC90-0xD7D24C), entered from the
+    // handler 0x17F9C80. Empty for an ordinary address, or when the exe has no moved code.
+    std::vector<uintptr_t> ParkedPieceOwners(uintptr_t Address);
     uintptr_t FunctionEnd(uintptr_t FunctionStart);
     // The [begin, end) ranges of the function's separated pieces: the .pdata entries whose unwind info chains back to
     // the one starting at FunctionStart (UNW_FLAG_CHAININFO). FunctionEnd only covers the first piece.

@@ -573,6 +573,33 @@ std::vector<uintptr_t> Finder::OwningFunctions(uintptr_t Address)
     return Result;
 }
 
+std::vector<uintptr_t> Finder::ParkedPieceOwners(uintptr_t Address)
+{
+    std::vector<uintptr_t> Owners;
+    const uintptr_t Start = FunctionStart(Address);
+    const uintptr_t Block = Start && HasMovedCode() ? MovedBlockStart(Address) : 0;
+    if (!Block)
+    {
+        return Owners;
+    }
+    for (const uintptr_t Enter : CallsTo(Block, true))
+    {
+        for (const uintptr_t Owner : OwningFunctions(Enter))
+        {
+            if (Owner == Start)
+            {
+                // The block is entered from the function whose .pdata covers it: an ordinary piece of that function.
+                return {};
+            }
+            if (std::find(Owners.begin(), Owners.end(), Owner) == Owners.end())
+            {
+                Owners.push_back(Owner);
+            }
+        }
+    }
+    return Owners;
+}
+
 std::vector<std::pair<uintptr_t, uintptr_t>> Finder::FunctionChunks(uintptr_t Start)
 {
     std::vector<std::pair<uintptr_t, uintptr_t>> Chunks;

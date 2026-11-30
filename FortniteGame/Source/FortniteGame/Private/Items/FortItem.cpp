@@ -531,3 +531,16 @@ bool UFortWorldItem::SetDurabilityHK(UFortWorldItem* This, float NewDurability)
     return This->SetDurability(NewDurability);
 }
 
+uint8_t UFortResourceItemDefinition::GetAccumulatingStatType(const UFortWorldItemDefinition* ResourceItem)
+{
+    if (!ResourceItem)
+    {
+        return EFortReplicatedStat::GetNone();
+    }
+    if (UFortWorldItemDefinition::HasAccumulatingStatType())
+    {
+        return ResourceItem->AccumulatingStatType;
+    }
+    const UFortResourceItemDefinition* Resource = Cast<UFortResourceItemDefinition>(const_cast<UObject*>(reinterpret_cast<const UObject*>(ResourceItem)));
+    return Resource && Member_AccumulatingStatType.IsAvailable() ? static_cast<uint8_t>(Resource->AccumulatingStatType) : EFortReplicatedStat::GetNone();
+}

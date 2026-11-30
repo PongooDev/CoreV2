@@ -393,7 +393,7 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
     {
         UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ResourceItem, ResourceCount, false);
         AFortPlayerStateZone* PlayerState = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState)));
-        const uint8_t StatType = ResourceItem->AccumulatingStatType;
+        const uint8_t StatType = UFortResourceItemDefinition::GetAccumulatingStatType(ResourceItem);
         if (OwnerPersistentID == -1 && PlayerState && StatType != EFortReplicatedStat::GetNone())
         {
             PlayerState->ModifyStat(EFortReplicatedStat{ StatType }, ResourceCount, ResourceCount, GetCentroid());
@@ -413,7 +413,7 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
             if (OwnerPersistentID == -1)
             {
                 AFortPlayerStateZone* PlayerState = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState)));
-                const uint8_t StatType = ResourceItem->AccumulatingStatType;
+                const uint8_t StatType = UFortResourceItemDefinition::GetAccumulatingStatType(ResourceItem);
                 if (PlayerState && StatType != EFortReplicatedStat::GetNone())
                 {
                     PlayerState->ModifyStat(EFortReplicatedStat{ StatType }, ResourceCount, ResourceCount, GetCentroid());

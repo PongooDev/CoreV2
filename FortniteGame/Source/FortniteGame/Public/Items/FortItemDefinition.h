@@ -145,7 +145,9 @@ public:
     DefineBitfieldUProperty(bShouldActivateWhenFocused)
     DefineUProperty(int32_t, PreferredQuickbarSlot)
     DefineUStructProperty(FDataTableCategoryHandle, LootLevelData)
-    DefineUProperty(uint8_t, AccumulatingStatType)
+    // 10.20 (CL-8456527) moves it to UFortResourceItemDefinition: read it with GetAccumulatingStatType.
+    DefineOptionalUProperty(uint8_t, AccumulatingStatType)
+    static bool HasAccumulatingStatType() { return Member_AccumulatingStatType.IsAvailable(); }
     DefineUFunction(GetMaxDurability)
 
     const FDataTableCategoryHandle* GetLootLevelData() const { return &LootLevelData; }
@@ -257,6 +259,14 @@ class UFortConsumableItemDefinition : public UFortWorldItemDefinition
 class UFortResourceItemDefinition : public UFortWorldItemDefinition
 {
     DefineUnrealClass(UFortResourceItemDefinition, FortniteGame)
+
+public:
+    // The EFortReplicatedStat gathering this material adds to (WoodGathered, StoneGathered, MetalGathered): here from
+    // 10.20 (CL-8456527), on UFortWorldItemDefinition before.
+    DefineOptionalUProperty(uint8_t, AccumulatingStatType)
+
+    // The material's stat on any build; EFortReplicatedStat::None where the item has none.
+    static uint8_t GetAccumulatingStatType(const UFortWorldItemDefinition* ResourceItem);
 };
 
 // A Save the World item cache (4.0): a world item a Mini-Boss drops (Cache_EvolveTier_VR_Pickup_T01-T04,

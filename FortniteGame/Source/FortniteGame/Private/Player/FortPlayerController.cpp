@@ -55,6 +55,7 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/UnrealType.h"
+#include "Vehicles/FortCharacterVehicle.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 #include "Weapons/FortWeapon.h"
 
@@ -543,7 +544,12 @@ void AFortPlayerController::Possess(APawn* InPawn)
     // AnimNotifyState_DisablePawnRotation turns it off and can't turn it back on once the dying pawn has lost its
     // controller; only ClientRestart_Implementation re-arms it, and that runs on the owning client. Without this the
     // respawned pawn keeps its spawn facing on the server, so moving any other way is backpedalling there (#64).
-    if (Role == ROLE_Authority && MyFortPawn && !GetRotatePawnToCamera())
+    // The flag is the pawn's CharacterMovement->bUseControllerDesiredRotation (10.10 0x1A07220). A character vehicle the
+    // player drives (the B.R.U.T.E.) turns to its movement with it off, and keeps running physics with no controller
+    // once the driver gets out (bRunPhysicsWithNoController): with it on, the Fort character movement's
+    // ComputeOrientToMovementRotation (10.10 0x17C5340, from PhysicsRotation 0x2F53F20) asks the null Controller for its
+    // desired rotation and the server crashes (10.00 CL-7704164 at 0x17BEF0E).
+    if (Role == ROLE_Authority && MyFortPawn && !Cast<AFortCharacterVehicle>(reinterpret_cast<UObject*>(static_cast<AFortPawn*>(MyFortPawn))) && !GetRotatePawnToCamera())
     {
         SetRotatePawnToCamera(true);
         UE_LOG(LogFort, Log, TEXT("Possess: %s had pawn-to-camera rotation off on the server, turned it back on"), *GetNameSafe(this));

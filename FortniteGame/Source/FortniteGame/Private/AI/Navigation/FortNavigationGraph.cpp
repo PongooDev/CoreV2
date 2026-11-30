@@ -255,7 +255,7 @@ bool AFortNavigationGraph::ResolveNatives()
     const uintptr_t UpdateDirtyBlocksEnd = UpdateDirtyBlocks ? Finder::FunctionEnd(UpdateDirtyBlocks) : 0;
     const int32_t DirtyBlocks = UpdateDirtyBlocks ? Displacement(UpdateDirtyBlocksBodyStart + 18) - 8 : -1;
     const uintptr_t ClearDirtyFlag = UpdateDirtyBlocksEnd ? FindPattern(UpdateDirtyBlocks, UpdateDirtyBlocksEnd, { 0x83, 0xA3, -1, -1, 0x00, 0x00, 0xFD }) : 0;
-    const uintptr_t BuildBlockLinks = UpdateDirtyBlocks ? FirstCallTarget(UpdateDirtyBlocks, 0x60) : 0;
+    uintptr_t BuildBlockLinks = UpdateDirtyBlocks ? FirstCallTarget(UpdateDirtyBlocks, 0x60) : 0;
     // add rcx, [this+BlockLinks]; mov rax, [this+Cells.BlockCells]. 5.0+ keeps `this` in rsi (5.30 0xAF5FD0, 0xAF5FF1).
     uintptr_t BlockLinksAdd = BuildBlockLinks ? ThisDisplacement(BuildBlockLinks, BuildBlockLinks + 0x80, 0x03, 1) : 0;
     uintptr_t BlockCellsLoad = BuildBlockLinks ? ThisDisplacement(BuildBlockLinks, BuildBlockLinks + 0x100, 0x8B, 0) : 0;
@@ -263,6 +263,15 @@ bool AFortNavigationGraph::ResolveNatives()
     {
         BlockLinksAdd = RsiDisplacement(BuildBlockLinks, BuildBlockLinks + 0x80, 0x03, 1);
         BlockCellsLoad = RsiDisplacement(BuildBlockLinks, BuildBlockLinks + 0x100, 0x8B, 0);
+    }
+    if (UpdateDirtyBlocks && (!BlockLinksAdd || !BlockCellsLoad))
+    {
+        // 10.10 (CL-7955722) moves DirtyBlocks to +0x4E8, so the raw scan takes the E8 of mov qword [rcx+4E8h], 0
+        // (0x10AE2BC) for a call: BuildBlockLinks is the first decoded call (0x10AE2ED -> 0x10A32A0).
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(UpdateDirtyBlocks);
+        BuildBlockLinks = Calls.empty() ? 0 : Calls.front().second;
+        BlockLinksAdd = BuildBlockLinks ? RsiDisplacement(BuildBlockLinks, BuildBlockLinks + 0x80, 0x03, 1) : 0;
+        BlockCellsLoad = BuildBlockLinks ? RsiDisplacement(BuildBlockLinks, BuildBlockLinks + 0x100, 0x8B, 0) : 0;
     }
 
     uintptr_t CellIndexBody = FindUnique({ 0x8B, 0x52, 0x08, 0x8B, 0x49, 0x38, 0xD3, 0xFA, 0x0F, 0xAF, 0x53, 0x1C });

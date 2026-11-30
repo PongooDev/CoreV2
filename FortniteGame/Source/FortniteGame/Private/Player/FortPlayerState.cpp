@@ -23,7 +23,8 @@ DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 bool AFortPlayerState::HasCharacterParts()
 {
-    return Member_CharacterParts.IsAvailable() || (Member_CharacterPartsStruct.IsAvailable() && FCustomCharacterParts::HasParts());
+    return Member_CharacterParts.IsAvailable() || (Member_CharacterPartsStruct.IsAvailable() && FCustomCharacterParts::HasParts())
+        || (Member_CharacterData.IsAvailable() && FCustomCharacterData::HasParts());
 }
 
 UCustomCharacterPart*& AFortPlayerState::GetCharacterPart(EFortCustomPartType PartType)
@@ -38,6 +39,11 @@ UCustomCharacterPart*& AFortPlayerState::GetCharacterPart(EFortCustomPartType Pa
     if (Member_CharacterPartsStruct.IsAvailable() && FCustomCharacterParts::HasParts())
     {
         UCustomCharacterPart*& Parts = Reflection::AccessMember<FCustomCharacterParts>(this, Member_CharacterPartsStruct).Parts;
+        return (&Parts)[static_cast<uint8_t>(PartType)];
+    }
+    if (Member_CharacterData.IsAvailable() && FCustomCharacterData::HasParts())
+    {
+        UCustomCharacterPart*& Parts = Reflection::AccessMember<FCustomCharacterData>(this, Member_CharacterData).Parts;
         return (&Parts)[static_cast<uint8_t>(PartType)];
     }
 
@@ -154,7 +160,13 @@ void AFortPlayerState::ApplyCharacterCustomization(AFortPlayerPawn* Pawn)
 
 void AFortPlayerState::OnRep_CharacterParts()
 {
-    Reflection::FParams Params(StaticFunction_OnRep_CharacterParts());
+    UFunction* Function = FindStaticFunction_OnRep_CharacterParts();
+    Function = Function ? Function : FindStaticFunction_OnRep_CharacterData();
+    if (!Function)
+    {
+        return;
+    }
+    Reflection::FParams Params(Function);
     Params.Call(this);
 }
 

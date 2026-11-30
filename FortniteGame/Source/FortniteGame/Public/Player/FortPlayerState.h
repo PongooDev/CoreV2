@@ -101,6 +101,19 @@ struct FCustomCharacterParts
     static bool HasParts() { return Member_Parts.IsAvailable(); }
 };
 
+// 10.00's player state parts (AFortPlayerState::CharacterData, which replaces CharacterParts; 21.40 has the same struct
+// with a seventh part and the variant parts): Parts, one per EFortCustomPartType, beside the charms (Charms) the parts
+// replicate with. CL-7704164: 0x60 bytes, WasPartReplicatedFlags +0x0, Parts +0x8, Charms +0x38, bReplicationFailed
+// +0x58; the client's OnRep_CharacterData (0x1EC6C60) puts them on the pawn.
+struct FCustomCharacterData
+{
+    DefineUnrealStruct(FCustomCharacterData, FortniteGame)
+    DefineUProperty(uint8_t, WasPartReplicatedFlags)
+    DefineUProperty(UCustomCharacterPart*, Parts)
+
+    static bool HasParts() { return Member_Parts.IsAvailable(); }
+};
+
 // One EFortReplicatedStat's count and the score it earned (AFortPlayerState::ReplicatedStats_Campaign and _Zone, one
 // per stat type).
 struct FReplicatedStatValues
@@ -131,6 +144,7 @@ public:
     DefineUStructProperty(FUniqueNetIdRepl, PartyOwnerUniqueId)
     DefineBitfieldUProperty(bHasStartedPlaying)
     DefineUFunction(OnRep_CharacterParts)
+    DefineUFunction(OnRep_CharacterData)
     DefineUFunction(GetCurrentPawn)
     // The actor the player's home is bound to: the start spot of their first spawn (a Save the World spawn pad, an
     // FortHomeTeleporterInterface actor), which AFortGameMode::SpawnDefaultPawnFor_Implementation binds while it is null.
@@ -142,12 +156,16 @@ private:
     // 5.41 makes CharacterParts an FCustomCharacterParts (the same UE property, the parts in its Parts), where 1.1-5.40
     // have the array of parts itself (CharacterParts above).
     static inline Reflection::FMemberInfo Member_CharacterPartsStruct{ &StaticReflectionOwner, TEXT("CharacterParts"), 0, Reflection::EMemberKind::Struct, &FCustomCharacterParts::StaticReflectionOwner };
+    // 10.00 replaces it with CharacterData (FCustomCharacterData), whose Parts are the same six slots.
+    static inline Reflection::FMemberInfo Member_CharacterData{ &StaticReflectionOwner, TEXT("CharacterData"), 0, Reflection::EMemberKind::Struct, &FCustomCharacterData::StaticReflectionOwner };
 
 public:
-    // Whether the build reflects the player state's parts in a form Core knows (the array, or 5.41's struct).
+    // Whether the build reflects the player state's parts in a form Core knows (the array, 5.41's struct or 10.00's
+    // CharacterData).
     static bool HasCharacterParts();
-    // The part slot of that type: CharacterParts[PartType] before 5.41, CharacterParts.Parts[PartType] from 5.41. On a
-    // build with neither form it is an empty slot of no player state's, so a read finds no part and a write goes nowhere.
+    // The part slot of that type: CharacterParts[PartType] before 5.41, CharacterParts.Parts[PartType] from 5.41,
+    // CharacterData.Parts[PartType] from 10.00. On a build with none of them it is an empty slot of no player state's, so
+    // a read finds no part and a write goes nowhere.
     UCustomCharacterPart*& GetCharacterPart(EFortCustomPartType PartType);
 
     void SetHeroType(UFortHero* Hero);
@@ -158,6 +176,7 @@ public:
     void ApplyCharacterCustomization(AFortPlayerPawn* Pawn);
     // Whether the build has ApplyCharacterCustomization (1.9 on).
     static bool CanApplyCharacterCustomization();
+    // OnRep_CharacterParts, or 10.00's OnRep_CharacterData, which takes its place.
     void OnRep_CharacterParts();
     // The player pawn whose player state this is (1.9: AFortPlayerState::GetCurrentPawn), or null.
     AFortPlayerPawn* GetCurrentPawn();

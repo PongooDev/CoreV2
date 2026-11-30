@@ -257,6 +257,10 @@ namespace Finder
     bool ResolveVoiceHandshake();
     // 8.30+: UFortAssetManager's StartInitialLoading slot and its game feature state setter.
     bool ResolveFortAssetManagerGameFeatures();
+    // 10.10+: UFortAssetManager's game data getters (Natives::UFortAssetManager_GetGameData...), each the function that
+    // reads its member at the given offset (GameDataCommon, GameDataCosmetics, GameDataBR, GameDataSTW) and loads it
+    // when null. False (logged once) where they aren't found.
+    bool ResolveFortAssetManagerGameDataLive(ptrdiff_t CommonOffset, ptrdiff_t CosmeticsOffset, ptrdiff_t BROffset, ptrdiff_t STWOffset);
     bool ResolvePlayerControllerConsoleCommand(uintptr_t ServerCheatImplementation);
     bool ResolveAssetManagerLive();
     bool ResolveProcessEvent();

@@ -20,6 +20,8 @@
 #include "EnvironmentQuery/EnvQueryManager.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "Athena/GameDataBR.h"
+#include "STW/GameDataSTW.h"
 #include "FortGameState.h"
 #include "FortVisibilityManager.h"
 #include "FortZoneTheme.h"
@@ -621,9 +623,22 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
 
 UClass* AFortGameModeZone::DetermineAIDirectorClass() const
 {
-    UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
+    // 10.10 (CL-7955722) has one director per sub game, which the game mode's virtual (slot 0x187: AFortGameModeAthena's
+    // 0x121CB90 UGameDataBR::AIDirectorBR, AFortGameModePvE's 0x1B16EB0 UGameDataSTW::AIDirectorSTW) gives.
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    UGameDataBR* GameDataBR = AssetManager.GetGameDataBR();
+    UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
+    UFortGameData* GameData = GameDataBR || GameDataSTW ? nullptr : AssetManager.GetGameData();
     UClass* AIDirectorClass = nullptr;
-    if (GameData)
+    if (GameDataBR && IsA(AFortGameModeAthena::StaticClass()))
+    {
+        AIDirectorClass = GameDataBR->AIDirectorBR.LoadSynchronous();
+    }
+    else if (GameDataSTW)
+    {
+        AIDirectorClass = GameDataSTW->AIDirectorSTW.LoadSynchronous();
+    }
+    else if (GameData)
     {
         const TArray<TAssetSubclassOf<AFortAIDirector>>& AIDirectors = GameData->AIDirectors;
         const int32_t Index = OverrideAIDirectorIndex;
@@ -652,10 +667,13 @@ void AFortGameModeZone::CreateAIDirector()
         AFortGameModeAthena* Athena = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this));
         if (Athena && AFortGameModeAthena::HasAISettings() && static_cast<UObject*>(Athena->AISettings))
         {
-            UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
+            UFortAssetManager& AssetManager = UFortAssetManager::Get();
+            UGameDataBR* GameDataBR = AssetManager.GetGameDataBR();
+            UFortGameData* GameData = GameDataBR ? nullptr : AssetManager.GetGameData();
             const TArray<TAssetSubclassOf<AFortAIDirector>>* AIDirectors = GameData ? &static_cast<const TArray<TAssetSubclassOf<AFortAIDirector>>&>(GameData->AIDirectors) : nullptr;
             const int32_t Index = OverrideAIDirectorIndex;
-            const std::wstring Wanted = AIDirectors && Index >= 0 && Index < AIDirectors->Num() ? SoftElementAt(*AIDirectors, Index).ToStringReference().ToString().ToStdString() : std::wstring(L"none");
+            const std::wstring Wanted = GameDataBR ? GameDataBR->AIDirectorBR.ToStringReference().ToString().ToStdString()
+                : AIDirectors && Index >= 0 && Index < AIDirectors->Num() ? SoftElementAt(*AIDirectors, Index).ToStringReference().ToString().ToStdString() : std::wstring(L"none");
             UE_LOG(LogFort, Warning, TEXT("AIDirector: Battle Royale's AI director %s (AIDirectors[%d]) didn't load, so Core's stand-in with Save the World's settings is used (the build's server assets pak has the real one)"),
                 Wanted.c_str(), Index);
         }
@@ -767,7 +785,12 @@ FFortPlayerSpawnPadPlacementData* AFortGameModeZone::GetPlayerSpawnPadPlacementD
     {
         return &static_cast<FFortPlayerSpawnPadPlacementData&>(MissionGenerator->OverridePlayerSpawnPadPlacementData);
     }
-    UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    if (UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW())
+    {
+        return &static_cast<FFortPlayerSpawnPadPlacementData&>(GameDataSTW->DefaultPlayerSpawnPadPlacementData);
+    }
+    UFortGameData* GameData = AssetManager.GetGameData();
     return GameData ? &static_cast<FFortPlayerSpawnPadPlacementData&>(GameData->DefaultPlayerSpawnPadPlacementData) : nullptr;
 }
 

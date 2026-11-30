@@ -20,6 +20,7 @@
 #include "Engine/World.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "STW/GameDataSTW.h"
 #include "FortGameState.h"
 #include "FortKismetLibrary.h"
 #include "FortMissionTimerComponent.h"
@@ -1442,12 +1443,14 @@ void UFortCheatManager::GiveCheatInventory()
     // The native one loads the game data's CheatInventoryItems and gives them from the load's callback, a method of the
     // cheat manager that shipping builds compiled out (1.7.2 0x7CFD30 binds the shared "ret 0").
     AFortPlayerController* PlayerController = GetReceiver();
-    UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
-    if (!PlayerController || !GameData)
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
+    UFortGameData* GameData = GameDataSTW ? nullptr : AssetManager.GetGameData();
+    if (!PlayerController || (!GameDataSTW && !GameData))
     {
         return;
     }
-    const TArray<TAssetPtr<UFortWorldItemDefinition>>& Items = GameData->CheatInventoryItems;
+    const TArray<TAssetPtr<UFortWorldItemDefinition>>& Items = GameDataSTW ? GameDataSTW->GetMember_CheatInventoryItems() : GameData->GetMember_CheatInventoryItems();
     for (int32_t Index = 0; Index < Items.Num(); ++Index)
     {
         if (UFortWorldItemDefinition* Item = SoftElementAt(Items, Index).LoadSynchronous())
@@ -1611,8 +1614,10 @@ void UFortCheatManager::TestInfJumps()
 void UFortCheatManager::GiveBluGlo(int32_t Amount)
 {
     // Empty in shipping builds. The game data names the BluGlo item (BluGloWorldItemData) on every build.
-    UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
-    UFortWorldItemDefinition* BluGlo = GameData ? static_cast<UFortWorldItemDefinition*>(GameData->GetBluGloItemDefinition()) : nullptr;
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
+    UFortGameData* GameData = GameDataSTW ? nullptr : AssetManager.GetGameData();
+    UFortWorldItemDefinition* BluGlo = GameDataSTW ? GameDataSTW->BluGloItemDefinition.LoadSynchronous() : GameData ? static_cast<UFortWorldItemDefinition*>(GameData->GetBluGloItemDefinition()) : nullptr;
     if (!BluGlo)
     {
         Reply(TEXT("This build's game data has no BluGlo item"));

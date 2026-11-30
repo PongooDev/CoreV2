@@ -10,6 +10,7 @@
 #include "Finder.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "Cosmetics/GameDataCosmetics.h"
 #include "FortRuntimeOptions.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerState.h"
@@ -108,8 +109,12 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
     // UFortGameData::EmoteGameplayAbility.
     UClass* ToyItemClass = UAthenaToyItemDefinition::StaticClass();
     UAthenaToyItemDefinition* Toy = ToyItemClass && UAthenaToyItemDefinition::HasToySpawnAbility() && EmoteAsset->IsA(ToyItemClass) ? static_cast<UAthenaToyItemDefinition*>(EmoteAsset) : nullptr;
-    UFortGameData* GameData = Toy || !UFortGameData::HasEmoteGameplayAbility() ? nullptr : UFortAssetManager::Get().GetGameData();
-    UClass* AbilityClass = Toy ? Toy->ToySpawnAbility.LoadSynchronous() : GameData ? GameData->EmoteGameplayAbility.LoadSynchronous() : nullptr;
+    // 10.10 (CL-7955722) keeps it in UGameDataCosmetics.
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    UGameDataCosmetics* GameDataCosmetics = Toy ? nullptr : AssetManager.GetGameDataCosmetics();
+    UFortGameData* GameData = Toy || GameDataCosmetics || !UFortGameData::HasEmoteGameplayAbility() ? nullptr : AssetManager.GetGameData();
+    UClass* AbilityClass = Toy ? Toy->ToySpawnAbility.LoadSynchronous() : GameDataCosmetics ? GameDataCosmetics->EmoteGameplayAbility.LoadSynchronous()
+        : GameData ? GameData->EmoteGameplayAbility.LoadSynchronous() : nullptr;
     UGameplayAbility* Ability = AbilityClass && AbilityClass->IsChildOf(UGameplayAbility::StaticClass()) ? static_cast<UGameplayAbility*>(AbilityClass->GetDefaultObject()) : nullptr;
     if (!Ability)
     {
@@ -315,8 +320,10 @@ void AFortPlayerController::ServerPlaySprayItem_Implementation(UAthenaSprayItemD
         return;
     }
 
-    UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
-    UClass* AbilityClass = GameData ? GameData->SprayGameplayAbility.LoadSynchronous() : nullptr;
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    UGameDataCosmetics* GameDataCosmetics = AssetManager.GetGameDataCosmetics();
+    UFortGameData* GameData = GameDataCosmetics ? nullptr : AssetManager.GetGameData();
+    UClass* AbilityClass = GameDataCosmetics ? GameDataCosmetics->SprayGameplayAbility.LoadSynchronous() : GameData ? GameData->SprayGameplayAbility.LoadSynchronous() : nullptr;
     UGameplayAbility* Ability = AbilityClass && AbilityClass->IsChildOf(UGameplayAbility::StaticClass()) ? static_cast<UGameplayAbility*>(AbilityClass->GetDefaultObject()) : nullptr;
     if (!Ability)
     {

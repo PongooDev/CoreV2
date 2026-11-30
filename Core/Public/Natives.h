@@ -12,6 +12,10 @@ class IPlatformFile;
 class FPakPlatformFile;
 class FLinkerInstancingContext;
 class UFortAssetManager;
+class UFortGameData;
+class UGameDataBR;
+class UGameDataCosmetics;
+class UGameDataSTW;
 class IModularFeatures;
 class FThreadHeartBeat;
 class UFortAbilitySystemComponent;
@@ -345,6 +349,13 @@ namespace Natives
     inline ptrdiff_t UGameEngine_GameViewportWindow = 0;
     inline void (*UFortAssetManager_SetGameFeatureState)(UFortAssetManager* This, uint8_t Feature, uint8_t State, bool bBroadcast) = nullptr;
     inline int32_t UFortAssetManager_StartInitialLoadingIndex = -1;
+    // 10.10 (CL-7955722, Finder::ResolveFortAssetManagerGameDataLive): UFortAssetManager::GetGameData (0x15586B0),
+    // GetGameDataCosmetics (0x15587B0), GetGameDataBR (0x1558730) and GetGameDataSTW (0x1558AA0), which load their part
+    // of the game data (GetGameDataOfClass 0x1558830) the first time they are asked.
+    inline UFortGameData* (*UFortAssetManager_GetGameData)(UFortAssetManager* This) = nullptr;
+    inline UGameDataCosmetics* (*UFortAssetManager_GetGameDataCosmetics)(UFortAssetManager* This) = nullptr;
+    inline UGameDataBR* (*UFortAssetManager_GetGameDataBR)(UFortAssetManager* This) = nullptr;
+    inline UGameDataSTW* (*UFortAssetManager_GetGameDataSTW)(UFortAssetManager* This) = nullptr;
     inline bool (*UEngine_CreateNamedNetDriver)(UEngine* This, UWorld* InWorld, FName NetDriverName, FName NetDriverDefinition) = nullptr;
     inline UNetDriver* (*UEngine_FindNamedNetDriver)(UEngine* This, const UWorld* InWorld, FName NetDriverName) = nullptr;
     inline void (*UEngine_DestroyNamedNetDriver)(UEngine* This, UWorld* InWorld, FName NetDriverName) = nullptr;

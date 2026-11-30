@@ -22,9 +22,56 @@ UFortAssetManager& UFortAssetManager::Get()
     return *Singleton;
 }
 
+namespace
+{
+    // 10.10's getters (Natives::UFortAssetManager_GetGameData...), looked for once the split game data is reflected.
+    bool HasGameDataGetters(ptrdiff_t CommonOffset, ptrdiff_t CosmeticsOffset, ptrdiff_t BROffset, ptrdiff_t STWOffset)
+    {
+        static const bool bHas = Finder::ResolveFortAssetManagerGameDataLive(CommonOffset, CosmeticsOffset, BROffset, STWOffset);
+        return bHas;
+    }
+}
+
 UFortGameData* UFortAssetManager::GetGameData()
 {
-    return GameData;
+    if (!Member_GameDataCommon.IsAvailable())
+    {
+        return GameData;
+    }
+    return HasSplitGameDataGetters() ? Natives::UFortAssetManager_GetGameData(this) : GameDataCommon;
+}
+
+UGameDataCosmetics* UFortAssetManager::GetGameDataCosmetics()
+{
+    if (!Member_GameDataCosmetics.IsAvailable())
+    {
+        return nullptr;
+    }
+    return HasSplitGameDataGetters() ? Natives::UFortAssetManager_GetGameDataCosmetics(this) : GameDataCosmetics;
+}
+
+UGameDataBR* UFortAssetManager::GetGameDataBR()
+{
+    if (!Member_GameDataBR.IsAvailable())
+    {
+        return nullptr;
+    }
+    return HasSplitGameDataGetters() ? Natives::UFortAssetManager_GetGameDataBR(this) : GameDataBR;
+}
+
+UGameDataSTW* UFortAssetManager::GetGameDataSTW()
+{
+    if (!Member_GameDataSTW.IsAvailable())
+    {
+        return nullptr;
+    }
+    return HasSplitGameDataGetters() ? Natives::UFortAssetManager_GetGameDataSTW(this) : GameDataSTW;
+}
+
+bool UFortAssetManager::HasSplitGameDataGetters()
+{
+    return Member_GameDataCommon.IsAvailable() && Member_GameDataCosmetics.IsAvailable() && Member_GameDataBR.IsAvailable() && Member_GameDataSTW.IsAvailable()
+        && HasGameDataGetters(Member_GameDataCommon.GetOffsetChecked(), Member_GameDataCosmetics.GetOffsetChecked(), Member_GameDataBR.GetOffsetChecked(), Member_GameDataSTW.GetOffsetChecked());
 }
 
 void UFortAssetManager::SetGameFeatureState(uint8_t Feature, uint8_t State, bool bBroadcast)

@@ -3,6 +3,9 @@
 #include "Engine/AssetManager.h"
 
 class UFortGameData;
+class UGameDataBR;
+class UGameDataCosmetics;
+class UGameDataSTW;
 
 // 8.30 (CL-5793395): the parts of the game (EFortGameFeature) the asset manager has ready.
 class EFortGameFeature
@@ -23,9 +26,18 @@ class UFortAssetManager : public UAssetManager
 
 public:
     DefineUProperty(UFortGameData*, GameData)
+    // 10.10 (CL-7955722) splits the game data in four, each loaded the first time its getter asks for it.
+    DefineUProperty(UFortGameData*, GameDataCommon)
+    DefineUProperty(UGameDataCosmetics*, GameDataCosmetics)
+    DefineUProperty(UGameDataBR*, GameDataBR)
+    DefineUProperty(UGameDataSTW*, GameDataSTW)
 
     static UFortAssetManager& Get();
     UFortGameData* GetGameData();
+    // Null before 10.10, whose UFortGameData still holds these parts.
+    UGameDataCosmetics* GetGameDataCosmetics();
+    UGameDataBR* GetGameDataBR();
+    UGameDataSTW* GetGameDataSTW();
 
     // 8.30: UFortGameInstance::StartGameInstance (0x121B470) moves a dedicated server to the DedicatedServer feature,
     // which its check (0x11F8640) refuses until the asset manager has that feature available. The client build's
@@ -37,6 +49,7 @@ public:
     static void Hook();
 
 private:
+    static bool HasSplitGameDataGetters();
     static inline void (*StartInitialLoadingOG)(UFortAssetManager* This) = nullptr;
     static void StartInitialLoadingHK(UFortAssetManager* This);
 };

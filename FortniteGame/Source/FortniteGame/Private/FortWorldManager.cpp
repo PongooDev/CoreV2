@@ -8,6 +8,7 @@
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "FortGameData.h"
+#include "STW/GameDataSTW.h"
 #include "FortGameInstance.h"
 #include "FortGameMode.h"
 #include "FortAssetManager.h"
@@ -1174,7 +1175,9 @@ void AFortWorldManager::HookCallSites()
     }
 
     Finder::FConditionalFoundationQuotaSites QuotaSites;
-    if (Finder::ResolveConditionalFoundationQuotaLive(UFortGameData::ConditionalFoundationQuotaOffset(), QuotaSites))
+    // 10.10 (CL-7955722) reads the quota from UGameDataSTW.
+    const ptrdiff_t QuotaOffset = UGameDataSTW::HasConditionalFoundationQuota() ? UGameDataSTW::ConditionalFoundationQuotaOffset() : UFortGameData::ConditionalFoundationQuotaOffset();
+    if (Finder::ResolveConditionalFoundationQuotaLive(QuotaOffset, QuotaSites))
     {
         Natives::AFortWorldManager_ConditionalFoundationRequestSize = QuotaSites.RequestSize;
         Natives::AFortWorldManager_ConditionalFoundationRequestClasses = QuotaSites.RequestClassesOffset;
@@ -1310,8 +1313,16 @@ void AFortWorldManager::ConditionalFoundationQuotaCall(AFortWorldManager* This)
         LastWorldManager = This;
         LastState = State;
         LastTier = Tier;
-        UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
-        const FScriptArray* Tiers = GameData ? reinterpret_cast<const FScriptArray*>(reinterpret_cast<const uint8_t*>(GameData) + UFortGameData::ConditionalFoundationQuotaOffset()) : nullptr;
+        UFortAssetManager& AssetManager = UFortAssetManager::Get();
+        const FScriptArray* Tiers = nullptr;
+        if (UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW())
+        {
+            Tiers = reinterpret_cast<const FScriptArray*>(reinterpret_cast<const uint8_t*>(GameDataSTW) + UGameDataSTW::ConditionalFoundationQuotaOffset());
+        }
+        else if (UFortGameData* GameData = AssetManager.GetGameData())
+        {
+            Tiers = reinterpret_cast<const FScriptArray*>(reinterpret_cast<const uint8_t*>(GameData) + UFortGameData::ConditionalFoundationQuotaOffset());
+        }
         const EFortWorldManagerState WorldState = This->WorldManagerState;
         UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota pass: %s, tier %d of %d"), WorldState.ToString().c_str(), Tier, Tiers ? Tiers->Num() : -1);
     }

@@ -219,7 +219,8 @@ namespace
 void FortLootTablesCert::CreateMissingTables(UFortGameData* GameData)
 {
     static bool bChecked = false;
-    if (bChecked || !GameData)
+    // Cert's tables are only for builds whose game data holds the loot tables (all before 10.10).
+    if (bChecked || !GameData || !UFortGameData::HasLootTierDataTablesMember())
     {
         return;
     }

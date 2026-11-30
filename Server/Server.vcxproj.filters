@@ -511,6 +511,9 @@
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Creative">
       <UniqueIdentifier>{894ab01c-5b32-4236-952a-8f4eb9e59ea6}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Source\FortniteGame\Public\Cosmetics">
+      <UniqueIdentifier>{5b141135-a8ec-47de-9ba5-f07e143c0cec}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Customization">
       <UniqueIdentifier>{08b7cb0f-285b-4481-bffa-d9b4252028f2}</UniqueIdentifier>
     </Filter>
@@ -1287,6 +1290,15 @@
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortAssetManager.h">
       <Filter>FortniteGame\Source\FortniteGame\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\GameDataBR.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Cosmetics\GameDataCosmetics.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Cosmetics</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\GameDataSTW.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\STW</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameData.h">
       <Filter>FortniteGame\Source\FortniteGame\Public</Filter>

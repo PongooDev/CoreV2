@@ -9,6 +9,7 @@
 #include "Finder.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "Cosmetics/GameDataCosmetics.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
@@ -113,8 +114,21 @@ void AFortPlayerState::SetHeroType(UFortHero* Hero)
     // (NoBackpack: no mesh, the skeleton's LootEntryPosition socket on spine_04, behind the shoulders) when it permits
     // the hero's gender; Core's fill above had left the slot empty.
     const EFortCustomPartType BackpackType = EFortCustomPartType::GetBackpack();
-    UFortGameData* GameData = BackpackType < NumTypes && !GetCharacterPart(BackpackType) ? UFortAssetManager::Get().GetGameData() : nullptr;
-    if (UCustomCharacterPart* DefaultBackpack = GameData ? GameData->DefaultBackpackCharacterPart.LoadSynchronous() : nullptr)
+    // 10.10 (CL-7955722) keeps it in UGameDataCosmetics.
+    UCustomCharacterPart* DefaultBackpack = nullptr;
+    if (BackpackType < NumTypes && !GetCharacterPart(BackpackType))
+    {
+        UFortAssetManager& AssetManager = UFortAssetManager::Get();
+        if (UGameDataCosmetics* GameDataCosmetics = AssetManager.GetGameDataCosmetics())
+        {
+            DefaultBackpack = GameDataCosmetics->DefaultBackpackCharacterPart.LoadSynchronous();
+        }
+        else if (UFortGameData* GameData = AssetManager.GetGameData())
+        {
+            DefaultBackpack = GameData->DefaultBackpackCharacterPart.LoadSynchronous();
+        }
+    }
+    if (DefaultBackpack)
     {
         if (DefaultBackpack->CharacterPartType == BackpackType && (DefaultBackpack->GenderPermitted & CharacterGender) != 0)
         {

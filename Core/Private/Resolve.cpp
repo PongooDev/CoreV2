@@ -14029,6 +14029,45 @@ bool Finder::ResolveLootDataTablesLive(ptrdiff_t GameDataLootTierDataTablesOffse
             ++PackageCount;
         }
     }
+    // 10.10 (CL-7955722): AFortGameMode's own are the shared empty function (the default tables moved to UGameDataBR and
+    // UGameDataSTW), and AFortGameModeAthena's (0x1226C00 slot 0x133, 0x1226B50 slot 0x134) load the playlist's tables
+    // and then UGameDataBR's instead of calling it; Save the World's game modes (AFortGameModePvE 0x1B20AC0) give
+    // UGameDataSTW's.
+    if (TierCount != 1 || PackageCount != 1)
+    {
+        int32_t SplitTierIndex = -1;
+        int32_t SplitPackageIndex = -1;
+        int32_t SplitTierCount = 0;
+        int32_t SplitPackageCount = 0;
+        for (int32_t Slot = 0; Slot < Slots; ++Slot)
+        {
+            const uintptr_t Athena = reinterpret_cast<uintptr_t>(AthenaVTable[Slot]);
+            const uintptr_t Super = reinterpret_cast<uintptr_t>(GameModeVTable[Slot]);
+            const uintptr_t AthenaEnd = Athena != Super && IsSharedEmptyBody(Super) ? BodyEnd(Athena, 0x200) : 0;
+            if (!AthenaEnd)
+            {
+                continue;
+            }
+            if (LoadsAddressAt(Athena, AthenaEnd, static_cast<int32_t>(PlaylistLootTierDataOffset)))
+            {
+                SplitTierIndex = Slot;
+                ++SplitTierCount;
+            }
+            if (LoadsAddressAt(Athena, AthenaEnd, static_cast<int32_t>(PlaylistLootPackagesOffset)))
+            {
+                SplitPackageIndex = Slot;
+                ++SplitPackageCount;
+            }
+        }
+        if (SplitTierCount == 1 && SplitPackageCount == 1)
+        {
+            Natives::AFortGameMode_GetLootTierDataTablesIndex = SplitTierIndex;
+            Natives::AFortGameMode_GetLootPackageDataTablesIndex = SplitPackageIndex;
+            Log::Info(L"Finder: AFortGameMode::GetLootTierDataTables is slot 0x{:X}, GetLootPackageDataTables slot 0x{:X} (AFortGameMode's own are empty, AFortGameModeAthena's 0x{:X} and 0x{:X} give the playlist's LootTierData and LootPackages)",
+                SplitTierIndex, SplitPackageIndex, reinterpret_cast<uintptr_t>(AthenaVTable[SplitTierIndex]) - Finder::ImageBase(), reinterpret_cast<uintptr_t>(AthenaVTable[SplitPackageIndex]) - Finder::ImageBase());
+            return true;
+        }
+    }
     if (TierCount != 1 || PackageCount != 1)
     {
         // Up to 5.10 the default tables hold the playlist's rows, so the game data's are the match's.
@@ -18775,6 +18814,54 @@ bool Finder::ResolveFortAssetManagerGameFeatures()
     }
     Log::Error(L"Finder: UFortAssetManager's game feature state setter not found, so a dedicated server never loads its map");
     return false;
+}
+
+bool Finder::ResolveFortAssetManagerGameDataLive(ptrdiff_t CommonOffset, ptrdiff_t CosmeticsOffset, ptrdiff_t BROffset, ptrdiff_t STWOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UFortAssetManager_GetGameData && Natives::UFortAssetManager_GetGameDataCosmetics && Natives::UFortAssetManager_GetGameDataBR && Natives::UFortAssetManager_GetGameDataSTW;
+    }
+    bSearched = true;
+
+    // 10.10 (CL-7955722): each getter reads its member and loads the part when it is null, handing GetGameDataOfClass
+    // (0x1558830) the FString after it (the part's GameDataName): GetGameDataBR 0x1558730 is mov rax, [rcx+4D8h]; mov
+    // rdi, rcx; test rax, rax; jnz, then lea r8, [rdi+4E0h]. Each member is read like that by its getter alone.
+    const ptrdiff_t Offsets[4] = { CommonOffset, CosmeticsOffset, BROffset, STWOffset };
+    uintptr_t Getters[4] = {};
+    int32_t Matches[4] = {};
+    const std::initializer_list<int32_t> Load = { 0x48, 0x8B, 0x81, -1, -1, -1, -1 };
+    for (uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Load); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), Load))
+    {
+        const int32_t Displacement = *reinterpret_cast<const int32_t*>(Site + 3);
+        for (int32_t Part = 0; Part < 4; ++Part)
+        {
+            if (Offsets[Part] <= 0 || Displacement != Offsets[Part] || !FindInstruction(Site + 7, Site + 16, { 0x48, 0x85, 0xC0, 0x75 }))
+            {
+                continue;
+            }
+            const uintptr_t Start = Finder::FunctionStart(Site);
+            if (Start && Site - Start <= 0x10 && Finder::TakesMemberAddressAt(Start, Displacement + static_cast<int32_t>(sizeof(void*))) && Start != Getters[Part])
+            {
+                Getters[Part] = Start;
+                ++Matches[Part];
+            }
+        }
+    }
+    if (Matches[0] != 1 || Matches[1] != 1 || Matches[2] != 1 || Matches[3] != 1)
+    {
+        Log::Error(L"Finder: UFortAssetManager's game data getters not found (common {}, cosmetics {}, BR {}, STW {} matches), Core reads the members as the game left them",
+            Matches[0], Matches[1], Matches[2], Matches[3]);
+        return false;
+    }
+    Natives::UFortAssetManager_GetGameData = reinterpret_cast<decltype(Natives::UFortAssetManager_GetGameData)>(Getters[0]);
+    Natives::UFortAssetManager_GetGameDataCosmetics = reinterpret_cast<decltype(Natives::UFortAssetManager_GetGameDataCosmetics)>(Getters[1]);
+    Natives::UFortAssetManager_GetGameDataBR = reinterpret_cast<decltype(Natives::UFortAssetManager_GetGameDataBR)>(Getters[2]);
+    Natives::UFortAssetManager_GetGameDataSTW = reinterpret_cast<decltype(Natives::UFortAssetManager_GetGameDataSTW)>(Getters[3]);
+    Log::Info(L"Finder: UFortAssetManager::GetGameData +0x{:X}, GetGameDataCosmetics +0x{:X}, GetGameDataBR +0x{:X}, GetGameDataSTW +0x{:X}",
+        Getters[0] - Finder::ImageBase(), Getters[1] - Finder::ImageBase(), Getters[2] - Finder::ImageBase(), Getters[3] - Finder::ImageBase());
+    return true;
 }
 
 bool Finder::ResolveVoiceHandshake()

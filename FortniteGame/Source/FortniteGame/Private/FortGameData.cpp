@@ -1,5 +1,9 @@
 #include "pch.h"
 #include "FortGameData.h"
+#include "Athena/GameDataBR.h"
+#include "Configuration.h"
+#include "FortAssetManager.h"
+#include "STW/GameDataSTW.h"
 #include "Curves/CurveBase.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
@@ -53,6 +57,20 @@ namespace
         return World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
     }
 
+    // 10.10 (CL-7955722) moves the default tables to UGameDataBR (LootTierDataTablesBR, LootPackageDataTablesBR) and
+    // UGameDataSTW (...STW); a server hosts one sub game. Null before 10.10.
+    TArray<TAssetPtr<UDataTable>>* SplitDefaultTables(bool bPackages)
+    {
+        UFortAssetManager& AssetManager = UFortAssetManager::Get();
+        if (Configuration::Get().IsBattleRoyale())
+        {
+            UGameDataBR* GameDataBR = AssetManager.GetGameDataBR();
+            return !GameDataBR ? nullptr : bPackages ? &GameDataBR->GetMember_LootPackageDataTablesBR() : &GameDataBR->GetMember_LootTierDataTablesBR();
+        }
+        UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
+        return !GameDataSTW ? nullptr : bPackages ? &GameDataSTW->GetMember_LootPackageDataTablesSTW() : &GameDataSTW->GetMember_LootTierDataTablesSTW();
+    }
+
     // The tables the game mode gave, kept loaded as LoadTables keeps the game data's (a playlist's are soft references too).
     std::vector<UDataTable*> KeepLoaded(const TArray<UDataTable*>& Tables)
     {
@@ -84,6 +102,10 @@ std::vector<UDataTable*> UFortGameData::GetLootTierDataTables()
             return KeepLoaded(Tables);
         }
     }
+    if (TArray<TAssetPtr<UDataTable>>* Tables = SplitDefaultTables(false))
+    {
+        return LoadTables(*Tables);
+    }
     return LoadTables(LootTierDataTables);
 }
 
@@ -98,6 +120,10 @@ std::vector<UDataTable*> UFortGameData::GetLootPackageDataTables()
         {
             return KeepLoaded(Tables);
         }
+    }
+    if (TArray<TAssetPtr<UDataTable>>* Tables = SplitDefaultTables(true))
+    {
+        return LoadTables(*Tables);
     }
     return LoadTables(LootPackageDataTables);
 }

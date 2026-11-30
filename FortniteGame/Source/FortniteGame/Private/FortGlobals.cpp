@@ -5,6 +5,8 @@
 #include "AbilitySystemInterface.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "Athena/GameDataBR.h"
+#include "STW/GameDataSTW.h"
 #include "FortKismetLibrary.h"
 #include "GameFramework/Actor.h"
 #include "Hooks.h"
@@ -37,8 +39,16 @@ void UFortGlobals::EquipGenericPlayerAbilitySet(IAbilitySystemInterface* Ability
         return;
     }
 
-    UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
-    UFortAbilitySet* GenericPlayerAbilitySet = GameData ? GameData->GenericPlayerAbilitySet.LoadSynchronous() : nullptr;
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    UFortAbilitySet* GenericPlayerAbilitySet = nullptr;
+    if (UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW())
+    {
+        GenericPlayerAbilitySet = GameDataSTW->GenericPlayerAbilitySet.LoadSynchronous();
+    }
+    else if (UFortGameData* GameData = AssetManager.GetGameData())
+    {
+        GenericPlayerAbilitySet = GameData->GenericPlayerAbilitySet.LoadSynchronous();
+    }
     if (!GenericPlayerAbilitySet)
     {
         return;
@@ -74,13 +84,19 @@ void UFortGlobals::InitializePlayerGameplayAbilities(IAbilitySystemInterface* Pl
     // (0x1276010) gives GenericPlayerAbilitySet only. GA_Rift_Athena_Skydive is only in GAS_AthenaPlayer on 8.40, so with
     // GAS_DefaultPlayer a rift's Abilities.Generic.Rift.Trigger found no ability and the player fell standing (#613).
     // Core calls this only in Battle Royale and Creative (AFortGameModeAthena), the Athena sub game.
-    UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
+    // 10.10 (CL-7955722) keeps the Athena set as UGameDataBR::PlayerAbilitySetBR.
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    UFortGameData* GameData = AssetManager.GetGameData();
     UFortAbilitySet* PlayerAbilitySet = nullptr;
-    if (GameData && UFortGameData::HasAthenaPlayerAbilitySet())
+    if (UGameDataBR* GameDataBR = AssetManager.GetGameDataBR())
+    {
+        PlayerAbilitySet = GameDataBR->PlayerAbilitySetBR.LoadSynchronous();
+    }
+    else if (GameData && UFortGameData::HasAthenaPlayerAbilitySet())
     {
         PlayerAbilitySet = GameData->AthenaPlayerAbilitySet.LoadSynchronous();
     }
-    if (!PlayerAbilitySet && GameData)
+    if (!PlayerAbilitySet && GameData && !AssetManager.GetGameDataSTW())
     {
         PlayerAbilitySet = GameData->GenericPlayerAbilitySet.LoadSynchronous();
     }

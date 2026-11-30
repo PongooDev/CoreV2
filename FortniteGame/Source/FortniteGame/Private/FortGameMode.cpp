@@ -9,6 +9,7 @@
 #include "Finder.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "STW/GameDataSTW.h"
 #include "FortGameInstance.h"
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
@@ -73,8 +74,9 @@ bool AFortGameMode::OverridesQuickBars()
 bool AFortGameMode::HasLootDataTables()
 {
     // Looked for once, the first time a loot roll asks for its tables; only where a playlist names its own (3.5 on).
-    static const bool bHas = UFortPlaylist::HasLootTables() && UFortGameData::HasLootTierDataTablesMember()
-        && Finder::ResolveLootDataTablesLive(UFortGameData::LootTierDataTablesOffset(), UFortPlaylist::LootTierDataOffset(), UFortPlaylist::LootPackagesOffset());
+    // 10.10 (CL-7955722) has no UFortGameData::LootTierDataTables (UGameDataBR and UGameDataSTW hold them).
+    static const bool bHas = UFortPlaylist::HasLootTables()
+        && Finder::ResolveLootDataTablesLive(UFortGameData::HasLootTierDataTablesMember() ? UFortGameData::LootTierDataTablesOffset() : -1, UFortPlaylist::LootTierDataOffset(), UFortPlaylist::LootPackagesOffset());
     return bHas;
 }
 
@@ -101,8 +103,11 @@ UFortSharedMissionLists* AFortGameMode::GetSharedMissionLists()
 {
     if (!SharedMissionLists)
     {
-        UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
-        UClass* SharedMissionListsClass = GameData ? GameData->GetSharedMissionListsClass() : nullptr;
+        // 10.10 (CL-7955722) keeps the class in UGameDataSTW.
+        UFortAssetManager& AssetManager = UFortAssetManager::Get();
+        UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
+        UFortGameData* GameData = GameDataSTW ? nullptr : AssetManager.GetGameData();
+        UClass* SharedMissionListsClass = GameDataSTW ? GameDataSTW->SharedMissionListsClass.LoadSynchronous() : GameData ? GameData->GetSharedMissionListsClass() : nullptr;
         if (SharedMissionListsClass && SharedMissionListsClass->IsChildOf(UFortSharedMissionLists::StaticClass()))
         {
             SharedMissionLists = static_cast<UFortSharedMissionLists*>(SharedMissionListsClass->GetDefaultObject());

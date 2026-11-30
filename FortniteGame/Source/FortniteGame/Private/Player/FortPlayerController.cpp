@@ -18,6 +18,7 @@
 #include "Engine/World.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "STW/GameDataSTW.h"
 #include "FortGameState.h"
 #include "FortGlobals.h"
 #include "FortWorldManager.h"
@@ -457,6 +458,10 @@ bool AFortPlayerController::InitializeMcpProfile(const void* OnComplete)
                 AthenaController->SetupBackpackSize();
             }
             GiveStartingItems(AthenaGameMode->StartingItems);
+        }
+        else if (UGameDataSTW* GameDataSTW = UFortAssetManager::Get().GetGameDataSTW())
+        {
+            InitializeInventory(GameDataSTW->DefaultInventoryList);
         }
         else if (UFortGameData* GameData = UFortAssetManager::Get().GetGameData())
         {
@@ -1534,14 +1539,17 @@ void AFortPlayerController::ApplyHarvestingTool()
     AFortQuickBars* Bars = QuickBars;
     AFortPlayerState* FortPlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
     UAbilitySystemComponent* AbilitySystemComponent = FortPlayerState ? static_cast<UAbilitySystemComponent*>(FortPlayerState->AbilitySystemComponent) : nullptr;
-    UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
+    // 10.10 (CL-7955722) keeps the tools in UGameDataSTW.
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
+    UFortGameData* GameData = GameDataSTW ? nullptr : AssetManager.GetGameData();
     // 7.40 (CL-5046157) has no server quickbars: the item only goes into the world inventory, and the client slots it.
-    if (Role != ROLE_Authority || !Inventory || (!Bars && HasQuickBars()) || !GameData)
+    if (Role != ROLE_Authority || !Inventory || (!Bars && HasQuickBars()) || (!GameDataSTW && !GameData))
     {
         return;
     }
 
-    TArray<TAssetPtr<UFortWorldItemDefinition>>& HarvestingTools = GameData->HarvestingTools;
+    TArray<TAssetPtr<UFortWorldItemDefinition>>& HarvestingTools = GameDataSTW ? GameDataSTW->GetMember_HarvestingTools() : GameData->GetMember_HarvestingTools();
     if (HarvestingTools.Num() == 0)
     {
         return;
@@ -1647,16 +1655,19 @@ void AFortPlayerController::ApplyHomebaseGadgets()
     AFortQuickBars* Bars = QuickBars;
     UFortRegisteredPlayerInfo* PlayerInfo = MyPlayerInfo;
     UFortMcpProfileCampaign* AccountProfile = PlayerInfo ? static_cast<UFortMcpProfileCampaign*>(PlayerInfo->AccountProfile) : nullptr;
-    UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
+    // 10.10 (CL-7955722) keeps the homebase manager in UGameDataSTW.
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
+    UFortGameData* GameData = GameDataSTW ? nullptr : AssetManager.GetGameData();
     // 7.40 (CL-5046157) has no server quickbars: the gadgets only go into the world inventory, and the client slots them.
-    if (Role != ROLE_Authority || !Inventory || (!Bars && HasQuickBars()) || !AccountProfile || !GameData || !Finder::ResolveHomebaseGadgetsLive())
+    if (Role != ROLE_Authority || !Inventory || (!Bars && HasQuickBars()) || !AccountProfile || (!GameDataSTW && !GameData) || !Finder::ResolveHomebaseGadgetsLive())
     {
         return;
     }
 
     const FFortSavedModeLoadout ModeLoadout = AccountProfile->GetModeLoadout(FString(L"Default"));
     const TArray<FString>& SelectedGadgets = ModeLoadout.SelectedGadgets;
-    const TAssetPtr<UFortHomebaseManager>& HomebaseManagerPtr = GameData->HomebaseManager;
+    const TAssetPtr<UFortHomebaseManager>& HomebaseManagerPtr = GameDataSTW ? GameDataSTW->GetMember_HomebaseManager() : GameData->GetMember_HomebaseManager();
     UFortHomebaseManager* HomebaseManager = SelectedGadgets.Num() > 0 ? HomebaseManagerPtr.LoadSynchronous() : nullptr;
     if (!HomebaseManager)
     {

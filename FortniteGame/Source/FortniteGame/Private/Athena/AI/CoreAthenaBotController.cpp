@@ -17,6 +17,9 @@
 #include "Configuration.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "Athena/GameDataBR.h"
+#include "Cosmetics/GameDataCosmetics.h"
+#include "STW/GameDataSTW.h"
 #include "FortGameState.h"
 #include "FortKismetLibrary.h"
 #include "Customization/CustomCharacterPart.h"
@@ -76,6 +79,19 @@
 
 namespace
 {
+    // The ability an emote plays through: UGameDataCosmetics' from 10.10 (CL-7955722), UFortGameData's before (from 1.8).
+    // Null on 1.7.2, which has none.
+    TAssetSubclassOf<UGameplayAbility>* EmoteGameplayAbility()
+    {
+        UFortAssetManager& AssetManager = UFortAssetManager::Get();
+        if (UGameDataCosmetics* GameDataCosmetics = AssetManager.GetGameDataCosmetics())
+        {
+            return &GameDataCosmetics->GetMember_EmoteGameplayAbility();
+        }
+        UFortGameData* GameData = UFortGameData::HasEmoteGameplayAbility() ? AssetManager.GetGameData() : nullptr;
+        return GameData ? &GameData->GetMember_EmoteGameplayAbility() : nullptr;
+    }
+
     // One step of a bot's update for its slow-update line (#427): the game's code run on what the bot does, timed with
     // the bytes the server read from the game's files meanwhile. A step inside another (an equip inside a pickup) counts
     // its own and is taken out of the outer one's. Steps are on the game thread, one at a time.
@@ -1238,8 +1254,11 @@ namespace
             return Found;
         }
         bSearched = true;
-        UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
-        UFortAbilitySet* Set = GameData ? GameData->GenericPlayerAbilitySet.LoadSynchronous() : nullptr;
+        UFortAssetManager& AssetManager = UFortAssetManager::Get();
+        UFortGameData* GameData = AssetManager.GetGameData();
+        UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
+        UGameDataBR* GameDataBR = AssetManager.GetGameDataBR();
+        UFortAbilitySet* Set = GameDataSTW ? GameDataSTW->GenericPlayerAbilitySet.LoadSynchronous() : GameData ? GameData->GenericPlayerAbilitySet.LoadSynchronous() : nullptr;
         if (Set)
         {
             const TArray<UClass*>& Abilities = Set->GameplayAbilities;
@@ -1255,7 +1274,8 @@ namespace
         }
         // 9.21: the pawn sends Event.SurfaceType.Changed from its floor hit (0x181BA40). Its lava damage
         // comes from GAB_SurfaceChange in GAS_AthenaPlayer. Check the generic set where the build has no Athena set.
-        UFortAbilitySet* SurfaceSet = GameData && UFortGameData::HasAthenaPlayerAbilitySet() ? GameData->AthenaPlayerAbilitySet.LoadSynchronous() : nullptr;
+        UFortAbilitySet* SurfaceSet = GameDataBR ? GameDataBR->PlayerAbilitySetBR.LoadSynchronous()
+            : GameData && UFortGameData::HasAthenaPlayerAbilitySet() ? GameData->AthenaPlayerAbilitySet.LoadSynchronous() : nullptr;
         if (!SurfaceSet)
         {
             SurfaceSet = Set;
@@ -5206,8 +5226,8 @@ void FCoreAthenaBotController::StopEmote()
     EmoteUntil = 0.0f;
     AFortPlayerPawnAthena* Pawn = GetPawn();
     UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
-    UFortGameData* GameData = UFortGameData::HasEmoteGameplayAbility() ? UFortAssetManager::Get().GetGameData() : nullptr;
-    UClass* AbilityClass = GameData ? GameData->EmoteGameplayAbility.LoadSynchronous() : nullptr;
+    TAssetSubclassOf<UGameplayAbility>* EmoteAbility = EmoteGameplayAbility();
+    UClass* AbilityClass = EmoteAbility ? EmoteAbility->LoadSynchronous() : nullptr;
     FGameplayAbilitySpec* Spec = AbilitySystem && AbilityClass ? AbilitySystem->FindAbilitySpecFromClass(AbilityClass) : nullptr;
     if (!Spec)
     {
@@ -5267,9 +5287,9 @@ void FCoreAthenaBotController::PreloadAssets()
     }
     // 1.7.2 has no emote ability (and no emotes for the bots: BotEmotes finds none); asking for it ended the server at
     // the first bot (CoreV2 #465).
-    if (UFortGameData* GameData = UFortGameData::HasEmoteGameplayAbility() ? UFortAssetManager::Get().GetGameData() : nullptr)
+    if (TAssetSubclassOf<UGameplayAbility>* EmoteAbility = EmoteGameplayAbility())
     {
-        KeepLoaded(GameData->EmoteGameplayAbility.LoadSynchronous());
+        KeepLoaded(EmoteAbility->LoadSynchronous());
     }
     Log::Info(L"Battle Royale bots: {} emotes loaded up front ({:.0f} ms)", BotEmotes().size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Started).count());
 #endif
@@ -5284,9 +5304,9 @@ void FCoreAthenaBotController::GetPreloadAssetPaths(std::vector<std::wstring>& O
     {
         AddSoftPath(Emote->Animation.ToStringReference(), OutPaths);
     }
-    if (UFortGameData* GameData = UFortGameData::HasEmoteGameplayAbility() ? UFortAssetManager::Get().GetGameData() : nullptr)
+    if (TAssetSubclassOf<UGameplayAbility>* EmoteAbility = EmoteGameplayAbility())
     {
-        AddSoftPath(GameData->EmoteGameplayAbility.ToStringReference(), OutPaths);
+        AddSoftPath(EmoteAbility->ToStringReference(), OutPaths);
     }
 #endif
 }
@@ -5372,8 +5392,8 @@ bool FCoreAthenaBotController::PlayEmote(float Now, float Duration)
     std::vector<UFortMontageItemDefinitionBase*>& EmoteAssets = BotEmotes();
     AFortPlayerPawnAthena* Pawn = GetPawn();
     UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
-    UFortGameData* GameData = UFortGameData::HasEmoteGameplayAbility() ? UFortAssetManager::Get().GetGameData() : nullptr;
-    UClass* AbilityClass = GameData ? GameData->EmoteGameplayAbility.LoadSynchronous() : nullptr;
+    TAssetSubclassOf<UGameplayAbility>* EmoteAbility = EmoteGameplayAbility();
+    UClass* AbilityClass = EmoteAbility ? EmoteAbility->LoadSynchronous() : nullptr;
     UGameplayAbility* Ability = AbilityClass && AbilityClass->IsChildOf(UGameplayAbility::StaticClass()) ? static_cast<UGameplayAbility*>(AbilityClass->GetDefaultObject()) : nullptr;
     if (!AbilitySystem || !Ability || EmoteAssets.empty())
     {

@@ -2970,9 +2970,9 @@ namespace
     // Without RTTI the vtables sit back to back, so a scan runs on into the subclasses' vtables and meets the same
     // function again: the class's own slot is the first match. Slots Core has already swapped are stepped over.
     template <typename TPredicate>
-    int32_t FirstVTableIndexWhere(void** VTable, TPredicate&& Predicate)
+    int32_t FirstVTableIndexWhere(void** VTable, TPredicate&& Predicate, int32_t Limit = 0x400)
     {
-        for (int32_t Index = 0; VTable && Index < 0x400; ++Index)
+        for (int32_t Index = 0; VTable && Index < Limit; ++Index)
         {
             const uintptr_t Entry = reinterpret_cast<uintptr_t>(VTable[Index]);
             if (IsInText(Entry))
@@ -2990,9 +2990,9 @@ namespace
         return -1;
     }
 
-    int32_t FirstVTableIndex(void** VTable, uintptr_t Function)
+    int32_t FirstVTableIndex(void** VTable, uintptr_t Function, int32_t Limit = 0x400)
     {
-        return Function ? FirstVTableIndexWhere(VTable, [Function](uintptr_t Entry) { return Entry == Function; }) : -1;
+        return Function ? FirstVTableIndexWhere(VTable, [Function](uintptr_t Entry) { return Entry == Function; }, Limit) : -1;
     }
 
     struct FCalledSlot
@@ -14977,14 +14977,15 @@ bool Finder::ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOf
 
     // OnPawnRevived (AFortPlayerControllerZone slot 0x2FF, 1.8 0x886050): counts the revive as SelfRevives or
     // RevivesFromTeammate in the controller's StatManager, finding the stat (0x8A16E0) and adding 1 to it (0x8A9840)
-    // right after the name. The other reader of these names registers the stats.
+    // right after the name. The other reader of these names registers the stats. 10.00 puts it past 0x400 (CL-7704164
+    // slot 0x401, 0x1A47810), so this scan runs on to 0x800 as VTableEntry does.
     int32_t OnPawnRevivedIndex = -1;
     uintptr_t FindStat = 0;
     uintptr_t IncrementStat = 0;
     for (const uintptr_t Ref : Finder::StringRefs(L"RevivesFromTeammate"))
     {
         const uintptr_t Function = Finder::FunctionStart(Ref);
-        const int32_t Index = FirstVTableIndex(ZoneVTable, Function);
+        const int32_t Index = FirstVTableIndex(ZoneVTable, Function, 0x800);
         const uintptr_t End = Index >= 0 ? Finder::FunctionEnd(Function) : 0;
         if (!End)
         {

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "Building/BuildingProp_AISpawner.h"
 #include "Building/BuildingRift.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -71,6 +72,16 @@ void AAthenaCreativeRift::HookVTables()
         || FName(L"RiftCreated", FNAME_Find).IsNone())
     {
         Log::Info(L"Hook AAthenaCreativeRift::BeginPlay: not restored, this build doesn't reflect the creative rift's encounter settings");
+        return;
+    }
+    // 10.10 (CL-7955722) sends RiftCreated itself once the settings are in: ABuildingProp_AISpawner's
+    // OnOverrideAssetsLoaded (0x1404550) calls the rift's settings-ready step (0xFC4670), which sets bHasLoadedSettings
+    // and sends it. The mission adds a rift once (AFortMission_RiftSpawners 0x179B9B0 skips one it has) and starts the
+    // encounter for the players already in the rift's overlap sphere only when it adds it, so a send from BeginPlay
+    // took that start away: the sphere's resize just before (0xFC4130) finds them while the rift still has no settings.
+    if (ABuildingProp_AISpawner::StaticClass())
+    {
+        Log::Info(L"Hook AAthenaCreativeRift::BeginPlay: not restored, ABuildingProp_AISpawner's OnOverrideAssetsLoaded sends RiftCreated in this build");
         return;
     }
 

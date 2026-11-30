@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "FortWorldManager.h"
 #include "Missions/FortMissionManager.h"
+#include "Athena/FortGameModeAthena.h"
 #include "BlueprintGameplayTagLibrary.h"
 #include "Building/BuildingActor.h"
 #include "Building/BuildingSMActor.h"
@@ -732,6 +733,15 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
     const bool bSpawnAllLoot = FParse::Param(FCommandLine::Get(), L"SpawnAllLoot");
     UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
     if (!TileManager || !GameData || !GameData->HasLootTierDataTables() || !TileLootData || bSpawnAllLoot || !World || WorldManagerState != EFortWorldManagerState::GetWMS_CreatingNewWorld())
+    {
+        return;
+    }
+    // Save the World's tile quotas only. Battle Royale's chests and ammo boxes spawn by the map info's percents
+    // (AFortGameModeAthena::ApplyContainerSpawnPercents). On 10.10 Tiered_Chest_Athena is quota-bound (class default
+    // MaximumQuotaLevelBound Level6), and this pass excluded 750 of the map's 777 chests: the container's
+    // OnExcludedFromQuota (CL-7955722 slot 0x151, 0x13CA920) calls HideContainer (0x13C7D40), which for a chest takes
+    // its SetSearched (0x13D0EA0) branch, so they stood opened and empty from the start (#775).
+    if (AFortGameModeAthena::GetCurrent(this))
     {
         return;
     }

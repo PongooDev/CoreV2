@@ -599,8 +599,17 @@ void AFortPickup::CombineItemEntries(TStructArray<FFortItemEntry>& Entries, AFor
     }
 }
 
+uint32_t AFortPickup::GetPickupSourceTypeFlags() const
+{
+    if (Member_PickupSourceTypeFlags.IsAvailable())
+    {
+        return PickupSourceTypeFlags;
+    }
+    return HasByteSourceTypeFlags() ? Reflection::AccessMember<uint8_t>(this, Member_PickupSourceTypeFlagsByte) : 0;
+}
+
 AFortPickup* AFortPickup::CreatePickup(UWorld* World, const FFortItemEntry& ItemEntry, const FVector* SpawnLocation, const FRotator* SpawnRotation, AFortPlayerController* OptionalOwner, UClass* OverrideClass,
-    int32_t InPickupSourceTypeFlags, uint8_t InPickupSpawnSource)
+    int32_t InPickupSourceTypeFlags, uint8_t InPickupSpawnSource, bool bOnlyRelevantToOwner)
 {
     if (!Natives::AFortPickup_CreatePickup && !Finder::ResolvePickupLive())
     {
@@ -616,6 +625,7 @@ AFortPickup* AFortPickup::CreatePickup(UWorld* World, const FFortItemEntry& Item
         PickupData.SpawnRotation = SpawnRotation;
         PickupData.PlayerController = OptionalOwner;
         PickupData.OverrideClass = OverrideClass;
+        PickupData.bOnlyRelevantToOwner = bOnlyRelevantToOwner;
         // Other, the build's (15 on 4.1, 0 by 6.00, where 15 is Player | Destruction | Container | AI), unless the caller
         // says where the pickup came from.
         if (InPickupSourceTypeFlags >= 0)
@@ -627,6 +637,23 @@ AFortPickup* AFortPickup::CreatePickup(UWorld* World, const FFortItemEntry& Item
             PickupData.PickupSourceTypeFlags = Other;
         }
         PickupData.PickupSpawnSource = InPickupSpawnSource;
+        if (HasByteSourceTypeFlags())
+        {
+            FFortCreatePickupDataByteFlags ByteData;
+            ByteData.World = PickupData.World;
+            ByteData.ItemEntry = PickupData.ItemEntry;
+            ByteData.SpawnLocation = PickupData.SpawnLocation;
+            ByteData.SpawnRotation = PickupData.SpawnRotation;
+            ByteData.PlayerController = PickupData.PlayerController;
+            ByteData.OverrideClass = PickupData.OverrideClass;
+            ByteData.SpawnOwner = PickupData.SpawnOwner;
+            ByteData.PickupSourceTypeFlags = static_cast<uint8_t>(PickupData.PickupSourceTypeFlags);
+            ByteData.PickupSpawnSource = PickupData.PickupSpawnSource;
+            ByteData.bRandomRotation = PickupData.bRandomRotation;
+            ByteData.bOnlyRelevantToOwner = PickupData.bOnlyRelevantToOwner;
+            using FCreateFromDataByteFlags = AFortPickup* (*)(const FFortCreatePickupDataByteFlags& PickupData);
+            return reinterpret_cast<FCreateFromDataByteFlags>(Natives::AFortPickup_CreateFromData)(ByteData);
+        }
         return Natives::AFortPickup_CreateFromData(PickupData);
     }
     return Natives::AFortPickup_CreatePickup(World, ItemEntry, SpawnLocation, SpawnRotation, OptionalOwner, OverrideClass, 0, 0, 0);
@@ -1241,7 +1268,7 @@ void AFortPickup::GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, boo
     // pickup marked Container, so each weapon came out of the chest empty (#665). It is loaded when it is given, as
     // Battle Royale's are. 4.1's Other (15) has the Container bit too; Save the World's containers are left as they are.
     const uint32_t Container = HasPickupSourceTypeFlags() ? static_cast<uint32_t>(EFortPickupSourceTypeFlag::GetContainer()) : 0;
-    const uint32_t SourceTypeFlags = Container ? static_cast<uint32_t>(PickupSourceTypeFlags) : 0;
+    const uint32_t SourceTypeFlags = Container ? GetPickupSourceTypeFlags() : 0;
     if ((SourceTypeFlags & Container) && SourceTypeFlags != static_cast<uint32_t>(EFortPickupSourceTypeFlag::GetOther()) && AFortGameModeAthena::GetCurrent(this))
     {
         for (FFortItemEntry* Entry : GetPickupEntries(this))

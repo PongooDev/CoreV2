@@ -103,6 +103,26 @@ struct FFortCreatePickupData
 };
 static_assert(sizeof(FFortCreatePickupData) == 0x48);
 
+// 10.00 (CL-7704164 and CL-7658179) narrows PickupSourceTypeFlags to the EFortPickupSourceTypeFlag byte and packs the
+// tail: CreateFromData (CL-7704164 0x1733000) ors +0x38 into the pickup's PickupSourceTypeFlags, copies +0x39 into its
+// PickupSpawnSource and reads bRandomRotation (bit 0) and bOnlyRelevantToOwner (bit 1) from +0x3A; its
+// SpawnMissionItemPickup (0x17ABAD0) zeroes +0x38 as a word and sets the byte's two bits.
+struct FFortCreatePickupDataByteFlags
+{
+    UWorld* World = nullptr;
+    const FFortItemEntry* ItemEntry = nullptr;
+    const FVector* SpawnLocation = nullptr;
+    const FRotator* SpawnRotation = nullptr;
+    AFortPlayerController* PlayerController = nullptr;
+    UClass* OverrideClass = nullptr;
+    AActor* SpawnOwner = nullptr;
+    uint8_t PickupSourceTypeFlags = 0;
+    uint8_t PickupSpawnSource = 0;
+    uint8_t bRandomRotation : 1 = 0;
+    uint8_t bOnlyRelevantToOwner : 1 = 0;
+};
+static_assert(sizeof(FFortCreatePickupDataByteFlags) == 0x40);
+
 class AFortPickup : public AActor
 {
     DefineUnrealClass(AFortPickup, FortniteGame)
@@ -147,9 +167,19 @@ public:
     // (Minigame_Spawner_Component) binds it to each pickup it spawns: the ammo for a weapon (GiveAdditionalAmmo) and
     // the room to spawn the next item (SpawnedPickups) come from it.
     DefineUProperty(FMulticastScriptDelegate, OnPickup)
-    // From 4.1: EFortPickupSourceTypeFlag bits, where the pickup came from (CreateFromData ors its data's in).
+    // From 4.1: EFortPickupSourceTypeFlag bits, where the pickup came from (CreateFromData ors its data's in). A uint32
+    // up to 9.41; 10.00 makes it the enum's byte (PickupSourceTypeFlagsByte below).
     DefineUProperty(uint32_t, PickupSourceTypeFlags)
-    static bool HasPickupSourceTypeFlags() { return Member_PickupSourceTypeFlags.IsAvailable(); }
+    static bool HasPickupSourceTypeFlags() { return Member_PickupSourceTypeFlags.IsAvailable() || HasByteSourceTypeFlags(); }
+    // 10.00's byte form, which FFortCreatePickupDataByteFlags goes with.
+    static bool HasByteSourceTypeFlags() { return Member_PickupSourceTypeFlagsByte.IsAvailable(); }
+    // The flags in either form, 0 on a build without them.
+    uint32_t GetPickupSourceTypeFlags() const;
+
+private:
+    static inline Reflection::FMemberInfo Member_PickupSourceTypeFlagsByte{ &StaticReflectionOwner, TEXT("PickupSourceTypeFlags"), sizeof(uint8_t), Reflection::EMemberKind::Value, nullptr, 0 };
+
+public:
 
     // Merges entries of the same item and level up to its stack size, so a drop of five 1-plank rolls is one pickup of
     // five (CoreV2 #67). Without an inventory the stack size is the item's own.
@@ -157,7 +187,7 @@ public:
     // 4.1 on, the pickup is marked with InPickupSourceTypeFlags (EFortPickupSourceTypeFlag bits; -1 for the build's
     // Other) and, from 7.20, InPickupSpawnSource (EFortPickupSpawnSource, Unset 0): the FFortCreatePickupData fields.
     static AFortPickup* CreatePickup(UWorld* World, const FFortItemEntry& ItemEntry, const FVector* SpawnLocation = nullptr, const FRotator* SpawnRotation = nullptr, AFortPlayerController* OptionalOwner = nullptr, UClass* OverrideClass = nullptr,
-        int32_t InPickupSourceTypeFlags = -1, uint8_t InPickupSpawnSource = 0);
+        int32_t InPickupSourceTypeFlags = -1, uint8_t InPickupSpawnSource = 0, bool bOnlyRelevantToOwner = false);
     // bToss false (1.8 on) puts the pickup at FinalLocation instead of tossing it there; before 1.8 a toss always flies.
     // InPickupSourceTypeFlags (6.22 on: EFortPickupSourceTypeFlag bits, or'd into PickupSourceTypeFlags) is 0, Other.
     void TossPickup(const FVector& FinalLocation, AFortPawn* ItemOwner, int32_t OverrideMaxStackCount, bool bToss = true, uint8_t InPickupSourceTypeFlags = 0);

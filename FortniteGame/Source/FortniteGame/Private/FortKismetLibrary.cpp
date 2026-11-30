@@ -479,10 +479,10 @@ void UFortKismetLibrary::K2_GiveBuildingResource(AFortPlayerController* Controll
 }
 
 AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorld(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle,
-    int32_t SourceType, uint8_t Source)
+    int32_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner)
 {
     return K2_SpawnPickupInWorldWithClass(WorldContextObject, ItemDefinition, nullptr, NumberToSpawn, Position, Direction, OverrideMaxStackCount, bToss, bRandomRotation, bBlockedFromAutoPickup,
-        PickupInstigatorHandle, SourceType, Source);
+        PickupInstigatorHandle, SourceType, Source, OptionalOwnerPC, bPickupOnlyRelevantToOwner);
 }
 
 AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldCall(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle)
@@ -491,7 +491,7 @@ AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldCall(UObject* WorldContext
 }
 
 AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldWithClass(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, UClass* PickupClass, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle,
-    int32_t SourceType, uint8_t Source)
+    int32_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner)
 {
     // bBlockedFromAutoPickup (5.30): 5.30's native is cut (the exec calls a return-0 stub) and its AFortPickup has no
     // member the flag lands on, so it's taken for the call's sake and left unused.
@@ -526,7 +526,7 @@ AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldWithClass(UObject* WorldCo
     }
 
     const FRotator SpawnRotation = Direction.Rotation();
-    AFortPickup* Pickup = AFortPickup::CreatePickup(World, *ItemEntry, &Position, &SpawnRotation, nullptr, PickupClass, SourceType, Source);
+    AFortPickup* Pickup = AFortPickup::CreatePickup(World, *ItemEntry, &Position, &SpawnRotation, OptionalOwnerPC, PickupClass, SourceType, Source, bPickupOnlyRelevantToOwner);
     EntryStruct->DestroyStruct(ItemEntry);
 
     // 3.0 replicates the choice on the pickup (AFortPickup::bRandomRotation).
@@ -894,10 +894,22 @@ DEFINE_FUNCTION(UFortKismetLibrary::execK2_SpawnPickupInWorld)
         Z_Param_SourceType = Z_Param_SourceTypeParam;
         Z_Param_Source = Z_Param_SourceParam;
     }
+    // 10.00 added OptionalOwnerPC and bPickupOnlyRelevantToOwner after them (CL-7704164's exec, 0x1DF4E90, reads
+    // fourteen into the return-zero stub).
+    static const bool bHasOptionalOwnerPC = StaticFunction_K2_SpawnPickupInWorld()->FindPropertyByName(FName(L"OptionalOwnerPC", FNAME_Find)) != nullptr;
+    AFortPlayerController* Z_Param_OptionalOwnerPC = nullptr;
+    bool Z_Param_bPickupOnlyRelevantToOwner = false;
+    if (bHasOptionalOwnerPC)
+    {
+        P_GET_OBJECT(AFortPlayerController, Z_Param_OptionalOwnerPCParam);
+        P_GET_UBOOL(Z_Param_bPickupOnlyRelevantToOwnerParam);
+        Z_Param_OptionalOwnerPC = Z_Param_OptionalOwnerPCParam;
+        Z_Param_bPickupOnlyRelevantToOwner = Z_Param_bPickupOnlyRelevantToOwnerParam;
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     *static_cast<AFortPickup**>(RESULT_PARAM) = K2_SpawnPickupInWorld(Z_Param_WorldContextObject, Z_Param_ItemDefinition, Z_Param_NumberToSpawn, Z_Param_Position, Z_Param_Direction, Z_Param_OverrideMaxStackCount, Z_Param_bToss, Z_Param_bRandomRotation, Z_Param_bBlockedFromAutoPickup,
-        Z_Param_PickupInstigatorHandle, Z_Param_SourceType, Z_Param_Source);
+        Z_Param_PickupInstigatorHandle, Z_Param_SourceType, Z_Param_Source, Z_Param_OptionalOwnerPC, Z_Param_bPickupOnlyRelevantToOwner);
     P_NATIVE_END;
 }
 
@@ -933,10 +945,22 @@ DEFINE_FUNCTION(UFortKismetLibrary::execK2_SpawnPickupInWorldWithClass)
         Z_Param_SourceType = Z_Param_SourceTypeParam;
         Z_Param_Source = Z_Param_SourceParam;
     }
+    // 10.00's OptionalOwnerPC and bPickupOnlyRelevantToOwner (CL-7704164's exec, 0x1DF5260, reads fifteen).
+    static const bool bHasOptionalOwnerPC = StaticFunction_K2_SpawnPickupInWorldWithClass()->FindPropertyByName(FName(L"OptionalOwnerPC", FNAME_Find)) != nullptr;
+    AFortPlayerController* Z_Param_OptionalOwnerPC = nullptr;
+    bool Z_Param_bPickupOnlyRelevantToOwner = false;
+    if (bHasOptionalOwnerPC)
+    {
+        P_GET_OBJECT(AFortPlayerController, Z_Param_OptionalOwnerPCParam);
+        P_GET_UBOOL(Z_Param_bPickupOnlyRelevantToOwnerParam);
+        Z_Param_OptionalOwnerPC = Z_Param_OptionalOwnerPCParam;
+        Z_Param_bPickupOnlyRelevantToOwner = Z_Param_bPickupOnlyRelevantToOwnerParam;
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     *static_cast<AFortPickup**>(RESULT_PARAM) = K2_SpawnPickupInWorldWithClass(Z_Param_WorldContextObject, Z_Param_ItemDefinition, Z_Param_PickupClass, Z_Param_NumberToSpawn, Z_Param_Position, Z_Param_Direction,
-        Z_Param_OverrideMaxStackCount, Z_Param_bToss, Z_Param_bRandomRotation, Z_Param_bBlockedFromAutoPickup, Z_Param_PickupInstigatorHandle, Z_Param_SourceType, Z_Param_Source);
+        Z_Param_OverrideMaxStackCount, Z_Param_bToss, Z_Param_bRandomRotation, Z_Param_bBlockedFromAutoPickup, Z_Param_PickupInstigatorHandle, Z_Param_SourceType, Z_Param_Source, Z_Param_OptionalOwnerPC,
+        Z_Param_bPickupOnlyRelevantToOwner);
     P_NATIVE_END;
 }
 

@@ -6809,8 +6809,25 @@ bool Finder::ResolveConsoleManager()
         Log::Error(L"Finder: IConsoleManager::ForEachConsoleObjectThatStartsWith not found");
         return false;
     }
-    Natives::IConsoleManager_FindConsoleVariableIndex = LastRegister + 2;
-    Natives::IConsoleManager_ForEachConsoleObjectThatStartsWithIndex = LastRegister + 4;
+    // FindConsoleVariable asks the manager's FindConsoleObject, the next slot, then the object's ECVF_Unregistered flag.
+    // 10.10 (CL-7955722) has one more slot before it: the registers end at 0x11 as 9.41's do, but FindConsoleVariable
+    // is 0x14 (0x203AC00: call [rax+0A8h], slot 0x15) and 0x13 is an unregister, so every cvar looked "not registered"
+    // (CoreV2 #774). Moved only where the slot after Core's old one has that call and the old one doesn't.
+    const auto CallsNextSlot = [VTable](int32_t Index)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Index]);
+        const int32_t Offset = (Index + 1) * static_cast<int32_t>(sizeof(void*));
+        const uintptr_t End = Function + 0x20;
+        return FindInstruction(Function, End, { 0xFF, 0x90, Offset & 0xFF, (Offset >> 8) & 0xFF, 0x00, 0x00 }) != 0 ||
+            (Offset < 0x80 && FindInstruction(Function, End, { 0xFF, 0x50, Offset }) != 0);
+    };
+    int32_t FindConsoleVariable = LastRegister + 2;
+    if (!CallsNextSlot(FindConsoleVariable) && CallsNextSlot(FindConsoleVariable + 1))
+    {
+        ++FindConsoleVariable;
+    }
+    Natives::IConsoleManager_FindConsoleVariableIndex = FindConsoleVariable;
+    Natives::IConsoleManager_ForEachConsoleObjectThatStartsWithIndex = FindConsoleVariable + 2;
     Log::Info(L"Finder: IConsoleManager::FindConsoleVariable is slot 0x{:X}", Natives::IConsoleManager_FindConsoleVariableIndex);
     Log::Info(L"Finder: IConsoleManager::ForEachConsoleObjectThatStartsWith is slot 0x{:X}", Natives::IConsoleManager_ForEachConsoleObjectThatStartsWithIndex);
     return true;

@@ -11733,6 +11733,33 @@ bool Finder::ResolveNavigationSystemLive()
             OctreeLockOffset = *reinterpret_cast<const int32_t*>(Site + 4);
         }
     }
+    if (OctreeLockOffset < 0 && ProcessCandidatesSlot >= 0 && SpawnMissingSlot >= 0)
+    {
+        // 10.10 (CL-7955722) makes ConditionalPopulateNavOctree virtual (UNavigationSystemV1 slot 0x5C, 0x36E8F10), so the
+        // world's init calls it through the vtable after the pair; the lock is its octree controller's (UE 4.24's
+        // FNavigationOctreeController in UNavigationSystemV1, +0x238), tested as test byte [rsi+2E8h], 1 (0x36E9133).
+        for (uintptr_t Call = FindVirtualCall(Finder::TextBegin(), Finder::TextEnd()); Call && OctreeLockOffset < 0; Call = FindVirtualCall(Call + 1, Finder::TextEnd()))
+        {
+            if (VirtualSlot(Call) != SpawnMissingSlot || Call == SpawnMissing)
+            {
+                continue;
+            }
+            const uintptr_t Candidates = FindVirtualCall(Call + 6, Call + 0x18);
+            const uintptr_t PopulateCall = Candidates && VirtualSlot(Candidates) == ProcessCandidatesSlot ? FindVirtualCall(Candidates + 6, Candidates + 0x18) : 0;
+            const uintptr_t Populate = PopulateCall && !FindRawCall(Candidates + 6, PopulateCall) ? VTableEntry(NavigationSystemVTable, VirtualSlot(PopulateCall)) : 0;
+            const uintptr_t End = Populate && Finder::FunctionStart(Populate) == Populate ? Finder::FunctionEnd(Populate) : 0;
+            for (uintptr_t Site = Populate; End && Site + 7 <= End && OctreeLockOffset < 0; ++Site)
+            {
+                const uint8_t ModRm = Byte(Site + 1);
+                if (Byte(Site) == 0xF6 && (ModRm & 0xF8) == 0x80 && (ModRm & 0x07) != 0x04 && Byte(Site + 6) == 0x01)
+                {
+                    OctreeLockOffset = *reinterpret_cast<const int32_t*>(Site + 2);
+                    PopulateNavOctree = Populate;
+                    PopulateCandidates = 1;
+                }
+            }
+        }
+    }
     if (PopulateEnd && OctreeLockOffset < 0)
     {
         // 1.10's ConditionalPopulateNavOctree (0x1777740) leaves the lock to the element registration, which tests it

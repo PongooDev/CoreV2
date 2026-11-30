@@ -28,6 +28,7 @@
 #include "FortGameMode.h"
 #include "FortGameModeZone.h"
 #include "Athena/AthenaFillFloor.h"
+#include "Athena/AthenaMarkerComponent.h"
 #include "Athena/FortAthenaExitCraftSpawner.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
@@ -508,6 +509,8 @@ static void InstallHooks()
             ABGAConsumableSpawner::HookNatives();
             AFortPoiManager::HookNatives();
             AFortAthenaVehicle::HookVTables();
+            // 8.20+: a player's map and world markers shown to their squad.
+            UAthenaMarkerComponent::HookVTables();
             // 8.40's Air Royale: the mutator's planes and its floating upgrades (#609, #611).
             AFortAthenaMutator_Goose::HookNatives();
             // 8.50's Endgame: the stone capture, the gauntlet's give, the team loadouts and the death removals.

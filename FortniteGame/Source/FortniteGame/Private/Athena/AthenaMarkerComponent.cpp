@@ -1,0 +1,163 @@
+#include "pch.h"
+#include "Athena/AthenaMarkerComponent.h"
+#include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerStateAthena.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "GameFramework/GameStateBase.h"
+#include "Hooks.h"
+#include "Items/FortItem.h"
+#include "Items/FortPickup.h"
+#include "Log.h"
+#include "Logging/LogMacros.h"
+#include "Natives.h"
+#include "ReflectionParams.h"
+#include "Templates/Casts.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaMarker, Log, All);
+
+// Squad markers never reached the squad (8.20 CL-5625478 to 10.10 CL-7955722). The owner's client builds the whole
+// FFortWorldMarkerData, shows it itself and sends only an FFortClientMarkerRequest (10.10 0x1313000: InstanceID, type,
+// the three vectors and MarkedActor); its squadmates' clients add a marker only from ClientAddMarker (10.10 0x12F4FB0,
+// the same local add 0x1304CE0, which ignores a marker without Owner) and drop one only from ClientCancelMarker
+// (0x12F4FD0, by MarkerID). Both server halves are the shared empty function after a return-true _Validate (10.10
+// UAthenaMarkerComponent slots 0x7C and 0x7E; 8.20 the same), and nothing else sends either client RPC. No build keeps
+// the server's body (8.00's ServerAddMapMarker took the whole FFortWorldMarkerData and only destroyed it): the request,
+// the data the client fills from it and the two client RPCs are the evidence.
+void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClientMarkerRequest& MarkerRequest)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerControllerAthena* Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    AFortPlayerState* MarkerOwner = Controller ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+    if (!MarkerOwner)
+    {
+        return;
+    }
+    const int32_t OwnerPlayerID = reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId;
+    const TArray<UAthenaMarkerComponent*> Squad = GetSquadMarkerComponents();
+    for (UAthenaMarkerComponent* Squadmate : Squad)
+    {
+        Squadmate->ClientAddMarker(MarkerRequest, MarkerOwner, OwnerPlayerID);
+    }
+    UE_LOG(LogAthenaMarker, Log, TEXT("ServerAddMapMarker: %s marks type %d at (%.0f, %.0f, %.0f) for %d squadmate(s)"), *Controller->GetName(),
+        static_cast<int32_t>(MarkerRequest.MarkerType), MarkerRequest.WorldPosition.X, MarkerRequest.WorldPosition.Y, MarkerRequest.WorldPosition.Z, Squad.Num());
+#endif
+}
+
+void UAthenaMarkerComponent::ServerRemoveMapMarker_Implementation(FMarkerID MarkerID, uint32_t CancelReason)
+{
+#if WITH_SERVER_CODE
+    for (UAthenaMarkerComponent* Squadmate : GetSquadMarkerComponents())
+    {
+        Squadmate->ClientCancelMarker(MarkerID);
+    }
+#endif
+}
+
+TArray<UAthenaMarkerComponent*> UAthenaMarkerComponent::GetSquadMarkerComponents() const
+{
+    TArray<UAthenaMarkerComponent*> Components;
+    AFortPlayerControllerAthena* Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    AFortPlayerStateAthena* OwnerState = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+    UWorld* World = Controller ? Controller->GetWorld() : nullptr;
+    AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+    if (!OwnerState || !GameState)
+    {
+        return Components;
+    }
+
+    const TArray<APlayerState*>& PlayerArray = GameState->PlayerArray;
+    for (APlayerState* PlayerState : PlayerArray)
+    {
+        AFortPlayerStateAthena* Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+        if (!Other || Other == OwnerState || Other->TeamIndex != OwnerState->TeamIndex || Other->SquadId != OwnerState->SquadId)
+        {
+            continue;
+        }
+        // A bot's player state belongs to its AI controller, which has no marker component.
+        AFortPlayerControllerAthena* OtherController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Other->GetOwner()));
+        if (UAthenaMarkerComponent* Markers = OtherController ? static_cast<UAthenaMarkerComponent*>(OtherController->MarkerComponent) : nullptr)
+        {
+            Components.Add(Markers);
+        }
+    }
+    return Components;
+}
+
+// The squadmate's copy of the marker as the owner's client filled it: the owner and its id, the request's type and
+// vectors, the marked actor and its class, and the item when it is a pickup.
+void UAthenaMarkerComponent::ClientAddMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner, int32_t OwnerPlayerID)
+{
+    Reflection::FParams Params(StaticFunction_ClientAddMarker(), true);
+    FFortWorldMarkerData* MarkerData = static_cast<FFortWorldMarkerData*>(Params.GetAddress(L"MarkerData"));
+    if (!MarkerData)
+    {
+        return;
+    }
+    MarkerData->MarkerID = FMarkerID{ OwnerPlayerID, MarkerRequest.InstanceID };
+    MarkerData->Owner = MarkerOwner;
+    MarkerData->MarkerType = MarkerRequest.MarkerType;
+    MarkerData->WorldPosition = MarkerRequest.WorldPosition;
+    MarkerData->WorldPositionOffset = MarkerRequest.WorldPositionOffset;
+    MarkerData->WorldNormal = MarkerRequest.WorldNormal;
+    if (AActor* MarkedActor = MarkerRequest.MarkedActor)
+    {
+        MarkerData->GetMember_MarkedActor().SetPath(MarkedActor->GetPathName());
+        MarkerData->GetMember_MarkedActorClass().SetPath(MarkedActor->GetClass()->GetPathName());
+        if (AFortPickup* Pickup = Cast<AFortPickup>(reinterpret_cast<UObject*>(MarkedActor)))
+        {
+            MarkerData->ItemDefinition = Pickup->PrimaryPickupItemEntry.ItemDefinition;
+            MarkerData->ItemCount = Pickup->PrimaryPickupItemEntry.Count;
+        }
+    }
+    Params.Call(this);
+}
+
+void UAthenaMarkerComponent::ClientCancelMarker(FMarkerID MarkerID)
+{
+    Reflection::FParams Params(StaticFunction_ClientCancelMarker(), true);
+    if (Params.Set(L"MarkerID", MarkerID))
+    {
+        Params.Call(this);
+    }
+}
+
+void UAthenaMarkerComponent::ServerAddMapMarker_ImplementationHK(UAthenaMarkerComponent* This, const FFortClientMarkerRequest& MarkerRequest)
+{
+    This->ServerAddMapMarker_Implementation(MarkerRequest);
+}
+
+void UAthenaMarkerComponent::ServerRemoveMapMarker_ImplementationHK(UAthenaMarkerComponent* This, FMarkerID MarkerID, uint32_t CancelReason)
+{
+    This->ServerRemoveMapMarker_Implementation(MarkerID, CancelReason);
+}
+
+void UAthenaMarkerComponent::HookVTables()
+{
+#if WITH_SERVER_CODE
+    // 8.20+ only: 8.00's ServerAddMapMarker takes the whole FFortWorldMarkerData and its ClientAddMarker an owner too.
+    if (!StaticClass() || !FFortClientMarkerRequest::StaticStruct() || !FFortWorldMarkerData::StaticStruct() || !FindStaticFunction_ServerAddMapMarker()
+        || !FindStaticFunction_ServerRemoveMapMarker() || !FindStaticFunction_ClientAddMarker() || !FindStaticFunction_ClientCancelMarker())
+    {
+        return;
+    }
+    UObject* Default = StaticClass()->GetDefaultObject(false);
+    void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    const int32_t AddIndex = Finder::ImplementationIndex(FindStaticFunction_ServerAddMapMarker());
+    const int32_t RemoveIndex = Finder::ImplementationIndex(FindStaticFunction_ServerRemoveMapMarker());
+    if (!VTable || AddIndex < 0 || RemoveIndex < 0)
+    {
+        Log::Error(L"Finder: UAthenaMarkerComponent's ServerAddMapMarker/ServerRemoveMapMarker slots not found (0x{:X}, 0x{:X})", AddIndex, RemoveIndex);
+        return;
+    }
+    if (VTable[AddIndex] != Natives::SharedEmptyFunction || VTable[RemoveIndex] != Natives::SharedEmptyFunction)
+    {
+        Log::Info(L"Finder: UAthenaMarkerComponent::ServerAddMapMarker (slot 0x{:X}) and ServerRemoveMapMarker (slot 0x{:X}) are native in this build", AddIndex, RemoveIndex);
+        return;
+    }
+    // UAthenaMarkerComponent is final (no subclasses), so its own vtable is the one to swap.
+    Hooks::SwapVTable(L"UAthenaMarkerComponent::ServerAddMapMarker_Implementation", VTable, AddIndex, reinterpret_cast<void*>(&ServerAddMapMarker_ImplementationHK));
+    Hooks::SwapVTable(L"UAthenaMarkerComponent::ServerRemoveMapMarker_Implementation", VTable, RemoveIndex, reinterpret_cast<void*>(&ServerRemoveMapMarker_ImplementationHK));
+    Log::Info(L"Finder: UAthenaMarkerComponent::ServerAddMapMarker (slot 0x{:X}) and ServerRemoveMapMarker (slot 0x{:X}) are stripped, restored: squad markers reach the squad", AddIndex, RemoveIndex);
+#endif
+}

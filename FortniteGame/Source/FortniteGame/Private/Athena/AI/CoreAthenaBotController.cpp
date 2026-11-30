@@ -1450,9 +1450,19 @@ namespace
     }
 
     // Who killed the pawn: the newest of its damagers, through the weapon to its owner, as the death report names the
-    // killer (8.30's bots learn it from the pawn's death delegate, which Core can't bind).
-    AFortPlayerStateAthena* KillerOf(AFortPawn* Pawn)
+    // killer (8.30's bots learn it from the pawn's death delegate, which Core can't bind). VictimState is the pawn's own
+    // player state where the pawn may have lost it: a dead pawn's is cleared (APawn::UnPossessed, as the death detaches
+    // the pawn from its controller), so its own controller's entry (the storm's damage names the victim's)
+    // would read as someone else's. Damagers holds one entry per causer in the order each first hit (1.10's add,
+    // 0x84F050, finds the causer's entry and adds to its damage), so an own entry that came after the knocker's stays
+    // last through the finishing hit: the bot was its own eliminator (CoreV2 #763, 1.10 50v50: "checked out early").
+    AFortPlayerStateAthena* KillerOf(AFortPawn* Pawn, const AFortPlayerStateAthena* VictimState = nullptr)
     {
+        const UObject* const PawnState = reinterpret_cast<UObject*>(static_cast<APlayerState*>(Pawn->PlayerState));
+        const auto IsVictim = [PawnState, VictimState](const AFortPlayerStateAthena* State)
+        {
+            return reinterpret_cast<const UObject*>(State) == PawnState || (VictimState && State == VictimState);
+        };
         TStructArray<FDamagerInfo>& Damagers = Pawn->Damagers;
         for (int32_t Index = Damagers.Num() - 1; Index >= 0; --Index)
         {
@@ -1461,7 +1471,7 @@ namespace
             {
                 // Not its own controller (the storm's damage names the victim's).
                 AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(CauserController->PlayerState)));
-                if (State && reinterpret_cast<UObject*>(State) != reinterpret_cast<UObject*>(static_cast<APlayerState*>(Pawn->PlayerState)))
+                if (State && !IsVictim(State))
                 {
                     return State;
                 }
@@ -1482,7 +1492,11 @@ namespace
             }
             if (Killer && Killer != reinterpret_cast<APawn*>(Pawn))
             {
-                return Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Killer->PlayerState)));
+                AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Killer->PlayerState)));
+                if (!State || !IsVictim(State))
+                {
+                    return State;
+                }
             }
         }
         return nullptr;
@@ -2571,7 +2585,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
     if (bDead)
     {
         AFortPlayerStateAthena* BotKiller = Pawn ? Manager->LastBotAttackerOf(Pawn) : nullptr;
-        AFortPlayerStateAthena* Killer = Pawn ? KillerOf(Pawn) : nullptr;
+        AFortPlayerStateAthena* Killer = Pawn ? KillerOf(Pawn, GetPlayerState()) : nullptr;
         // The pawn may be gone already (or its damagers cleared): whoever hurt it last, within 15 s.
         if (!Killer && LastAttacker.Get() && Now - LastAttackerTime < 15.0f)
         {

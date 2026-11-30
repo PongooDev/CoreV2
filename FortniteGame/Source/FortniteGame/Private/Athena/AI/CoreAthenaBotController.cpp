@@ -1644,6 +1644,40 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
 {
     // 21.40's AFortAthenaAIBotController::InitializeSkills.
     AIBotSkills = FCoreAthenaBotManager::SkillsForLevel(Level);
+
+    // Epic's InitializeSkills (10.10 0xffff8008b2f52580, IDB base 0xffff8008b1f40000) caches each digested skill set the
+    // bot's BotSkillSets give it, or that digested class's default object when they give none. Core's bot on Epic's
+    // AFortAthenaAIBotController has no skill sets and Epic's spawn (UFortServerBotManagerAthena::SpawnBot) never runs
+    // for it, so the caches stayed null; Epic's code reads them unchecked, e.g. 10.10's OnMoveBlockedBy (0xffff8008b2f55a10,
+    // from UFortAthenaAIBotPathFollowingComponent when the pawn walks into a prop) reads the perception set's
+    // PerceptionStateSettings (CoreV2 #768). Members and classes are looked up, so builds without them are untouched.
+    static const struct FSkillSetCache
+    {
+        const wchar_t* Member;
+        const wchar_t* DigestedClass;
+    } SkillSetCaches[] = {
+        { L"CacheAimingDigestedSkillSet", L"/Script/FortniteGame.FortAthenaAIBotAimingDigestedSkillSet" },
+        { L"CacheInventoryDigestedSkillSet", L"/Script/FortniteGame.FortAthenaAIBotInventoryDigestedSkillSet" },
+        { L"CachePerceptionDigestedSkillSet", L"/Script/FortniteGame.FortAthenaAIBotPerceptionDigestedSkillSet" },
+        { L"CacheHarvestDigestedSkillSet", L"/Script/FortniteGame.FortAthenaAIBotHarvestDigestedSkillSet" },
+        { L"CacheMovementSkillSet", L"/Script/FortniteGame.FortAthenaAIBotMovementDigestedSkillSet" },
+    };
+    AAIController* AIController = Controller.Get();
+    UClass* ControllerClass = AIController ? AIController->GetClass() : nullptr;
+    for (const FSkillSetCache& Cache : SkillSetCaches)
+    {
+        UProperty* Property = ControllerClass ? ControllerClass->FindPropertyByName(FName(Cache.Member, FNAME_Find)) : nullptr;
+        UClass* DigestedClass = Property ? FindObject<UClass>(nullptr, Cache.DigestedClass) : nullptr;
+        if (!DigestedClass || Property->ElementSize != sizeof(UObject*))
+        {
+            continue;
+        }
+        UObject*& Cached = *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(AIController) + Property->GetOffset_ForInternal());
+        if (!Cached)
+        {
+            Cached = DigestedClass->GetDefaultObject();
+        }
+    }
 }
 
 bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, bool bSkydive)

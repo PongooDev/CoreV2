@@ -16832,6 +16832,22 @@ bool Finder::ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FCondi
         }
     }
 
+    // 10.10 (CL-7955722 0x16D6480) takes the quota's address from UGameDataSTW: add rax, 270h, then cmp ecx, [rax+8].
+    for (const uintptr_t Target : Count == 0 ? Checked : std::vector<uintptr_t>())
+    {
+        const uintptr_t TargetEnd = Finder::FunctionEnd(Target);
+        const uintptr_t End = TargetEnd ? std::min(TargetEnd, Target + 0x60) : Target + 0x60;
+        for (uintptr_t Address = Target; Address + 6 <= End; ++Address)
+        {
+            if (Byte(Address) == 0x48 && Byte(Address + 1) == 0x05 && *reinterpret_cast<const int32_t*>(Address + 2) == static_cast<int32_t>(QuotaOffset))
+            {
+                Quota = Target;
+                ++Count;
+                break;
+            }
+        }
+    }
+
     const uintptr_t QuotaEnd = Count == 1 ? Finder::FunctionEnd(Quota) : 0;
     uintptr_t ContextCall = 0;
     uintptr_t SelectCall = 0;
@@ -16901,6 +16917,14 @@ bool Finder::ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FCondi
 
     ptrdiff_t TierIndexOffset = -1;
     for (uintptr_t Site = Quota; Site + 7 <= Quota + 0x40 && TierIndexOffset < 0; ++Site)
+    {
+        if ((Byte(Site) & 0xF8) == 0x48 && Byte(Site + 1) == 0x63 && (Byte(Site + 2) & 0xC0) == 0x80)
+        {
+            TierIndexOffset = *reinterpret_cast<const int32_t*>(Site + 3);
+        }
+    }
+    // 10.10 (CL-7955722) asks which game data holds the quota first: movsxd rcx, [r13+778h] at +0x4C (0x16D64CC).
+    for (uintptr_t Site = Quota + 0x40 - 6; TierIndexOffset < 0 && Site + 7 <= Quota + 0x60; ++Site)
     {
         if ((Byte(Site) & 0xF8) == 0x48 && Byte(Site + 1) == 0x63 && (Byte(Site + 2) & 0xC0) == 0x80)
         {

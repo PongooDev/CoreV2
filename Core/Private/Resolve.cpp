@@ -11249,7 +11249,7 @@ uint8_t* Finder::AthenaHearingDirectorGetCurrentCall()
     return reinterpret_cast<uint8_t*>(Sites[0]);
 }
 
-bool Finder::ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffset, int32_t MinOffset, int32_t ClassSize)
+bool Finder::ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffset, int32_t MinOffset, int32_t ClassSize, UFunction* UnPossess, void** ControllerVTable, void** ParentVTable)
 {
     // AAthenaAIController's UnPossess (6.21 CL-4526925 slot 0xD2, 0xAA6A90; 6.20 CL-4497486 0xAAD970; 6.22 0xAA8630):
     // with a pawn (6.21/6.22: and its index not -1) it calls UAthenaAISystem::UnregisterManagedController (21.40's name;
@@ -11263,8 +11263,12 @@ bool Finder::ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffs
         return Natives::UAthenaAISystem_UnregisterManagedController != nullptr;
     }
     bTried = true;
-    void** ControllerVTable = AIControllersOffset > 0 ? CdoVTable(L"/Script/FortniteGame.AthenaAIController") : nullptr;
-    UFunction* UnPossess = ControllerVTable ? FindObject<UFunction>(nullptr, L"/Script/Engine.Controller:UnPossess") : nullptr;
+    // The caller passes the classes' defaults and the UFunction it holds: this runs as the match's AI settings arrive,
+    // where a lookup by path came back empty on 9.30, 9.41 and 10.10 (#791) though the same finder found it at boot.
+    if (AIControllersOffset <= 0)
+    {
+        ControllerVTable = nullptr;
+    }
     const int32_t UnPossessIndex = !UnPossess ? -1 : Finder::ImplementationIndex(UnPossess) >= 0 ? Finder::ImplementationIndex(UnPossess) : Finder::WrappedImplementationIndex(UnPossess);
     const uintptr_t AthenaUnPossess = VTableEntry(ControllerVTable, UnPossessIndex);
     const bool bReadable = AthenaUnPossess && Finder::FunctionStart(AthenaUnPossess) == AthenaUnPossess && Finder::FunctionEnd(AthenaUnPossess) > AthenaUnPossess;
@@ -11278,11 +11282,45 @@ bool Finder::ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffs
             Unregisters.push_back(Target);
         }
     }
+    int32_t Overrides = 0;
+    if (Unregisters.empty() && ControllerVTable)
+    {
+        // Should the UnPossess slot not be read: the unregister (9.30 CL-7095426 0xED7D30, ManagedTickIndex +0x478) is
+        // called by two of AAthenaAIController's own overrides, its UnPossess (slot 0xD5, 0xECEF40) and BeginDestroy
+        // (slot 0x10, 0xEBB080), and no other override calls a function that reads all three lists (AFortAIController's
+        // vtable 0x44780F0 ends at slot 0x12E). The parent's vtable bounds the walk: past its end the controller's runs on
+        // into its own new slots and then other classes' vtables.
+        for (int32_t Index = 1; ParentVTable && Index < 0x400 && VTableEntry(ParentVTable, Index); ++Index)
+        {
+            const uintptr_t Own = VTableEntry(ControllerVTable, Index);
+            if (!Own || Own == VTableEntry(ParentVTable, Index) || Finder::FunctionStart(Own) != Own || Finder::FunctionEnd(Own) <= Own)
+            {
+                continue;
+            }
+            ++Overrides;
+            for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Own))
+            {
+                const bool bWhole = Finder::FunctionStart(Target) == Target && Finder::FunctionEnd(Target) > Target;
+                // The behavior tree and path following lists follow AIControllers, and the unregister empties all three.
+                bool bAllLists = bWhole;
+                for (int32_t List = 0; bAllLists && List < 0x30; List += 8)
+                {
+                    bAllLists = Finder::ReadsMemberAt(Target, static_cast<int32_t>(AIControllersOffset + List));
+                }
+                if (bAllLists && std::find(Unregisters.begin(), Unregisters.end(), Target) == Unregisters.end())
+                {
+                    Unregisters.push_back(Target);
+                }
+            }
+        }
+    }
     if (Unregisters.size() != 1)
     {
-        Log::Error(L"Finder: UAthenaAISystem::UnregisterManagedController not found (AAthenaAIController's UnPossess slot {} at 0x{:X} calls {} functions that read AIControllers +0x{:X}), "
-            L"so an Athena AI controller destroyed without a pawn stays in its AI system's list", UnPossessIndex, AthenaUnPossess ? AthenaUnPossess - Finder::ImageBase() : 0,
-            Unregisters.size(), AIControllersOffset);
+        const uintptr_t Exec = UnPossess ? reinterpret_cast<uintptr_t>(UnPossess->GetNativeFunc()) : 0;
+        Log::Error(L"Finder: UAthenaAISystem::UnregisterManagedController not found (AAthenaAIController's UnPossess slot {} at 0x{:X} calls {} functions that read AIControllers +0x{:X}; "
+            L"vtable {}, Controller:UnPossess {}, exec 0x{:X}, implementation slot {}, wrapped slot {}; {} own overrides looked at), so an Athena AI controller destroyed without a pawn stays in its AI system's list",
+            UnPossessIndex, AthenaUnPossess ? AthenaUnPossess - Finder::ImageBase() : 0, Unregisters.size(), AIControllersOffset, ControllerVTable != nullptr, UnPossess != nullptr,
+            Exec ? Exec - Finder::ImageBase() : 0, UnPossess ? Finder::ImplementationIndex(UnPossess) : -1, UnPossess ? Finder::WrappedImplementationIndex(UnPossess) : -1, Overrides);
         return false;
     }
     Natives::UAthenaAISystem_UnregisterManagedController = reinterpret_cast<decltype(Natives::UAthenaAISystem_UnregisterManagedController)>(Unregisters[0]);
@@ -11302,8 +11340,10 @@ bool Finder::ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffs
             break;
         }
     }
-    Log::Info(L"Finder: UAthenaAISystem::UnregisterManagedController is at 0x{:X} (AAthenaAIController's UnPossess, slot 0x{:X} 0x{:X}), the controller's ManagedTickIndex +0x{:X}",
-        Unregisters[0] - Finder::ImageBase(), UnPossessIndex, AthenaUnPossess - Finder::ImageBase(), Natives::AAthenaAIController_ManagedTickIndex);
+    Log::Info(L"Finder: UAthenaAISystem::UnregisterManagedController is at 0x{:X} ({}), the controller's ManagedTickIndex +0x{:X}", Unregisters[0] - Finder::ImageBase(),
+        Overrides > 0 ? std::format(L"the one AIControllers reader AAthenaAIController's {} own overrides call", Overrides)
+            : std::format(L"AAthenaAIController's UnPossess, slot 0x{:X} 0x{:X}", UnPossessIndex, AthenaUnPossess - Finder::ImageBase()),
+        Natives::AAthenaAIController_ManagedTickIndex);
     return true;
 }
 

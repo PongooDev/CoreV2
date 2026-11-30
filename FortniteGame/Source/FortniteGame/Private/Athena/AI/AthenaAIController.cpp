@@ -4,6 +4,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Controller.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Templates/Casts.h"
@@ -64,9 +65,12 @@ void AAthenaAIController::BindDestroyedForWorld(UWorld* World)
         return;
     }
     // ManagedTickIndex lies in the controller's own bytes, past AFortAIController's.
-    const UClass* Parent = StaticClass()->GetSuperClass();
+    UClass* Parent = StaticClass()->GetSuperClass();
+    const UObject* Default = StaticClass()->GetDefaultObject();
+    const UObject* ParentDefault = Parent ? Parent->GetDefaultObject() : nullptr;
     if (!Finder::ResolveAthenaAIControllerUnregisterLive(UAthenaAISystem::AIControllersOffset(), Parent ? Parent->GetPropertiesSize() : StaticClass()->GetPropertiesSize(),
-        StaticClass()->GetPropertiesSize()))
+        StaticClass()->GetPropertiesSize(), AController::FindStaticFunction_UnPossess(), Default ? *reinterpret_cast<void** const*>(Default) : nullptr,
+        ParentDefault ? *reinterpret_cast<void** const*>(ParentDefault) : nullptr))
     {
         return;
     }

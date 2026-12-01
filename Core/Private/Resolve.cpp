@@ -1321,7 +1321,7 @@ namespace
         // other pieces, so there only the call's target is checked.
         // On packed builds with moved code (2.4, 2.4.2) the reference can still be ciphertext here, so the string has none
         // and PackedListenCall finds the call; that is expected there, not worth a warning.
-        const uintptr_t ListenLog = Finder::HasMovedCode() ? First(Finder::StringRefs(L"LoadMap: failed to Listen(%s)")) : OnlyRef(L"LoadMap: failed to Listen(%s)");
+        uintptr_t ListenLog = Finder::HasMovedCode() ? First(Finder::StringRefs(L"LoadMap: failed to Listen(%s)")) : OnlyRef(L"LoadMap: failed to Listen(%s)");
         const bool bMovedListen = ListenLog && !IsInText(ListenLog);
         uintptr_t ListenCall = ListenLog ? (bMovedListen ? MovedCallBeforeJccPastRef(ListenLog) : CallBeforeJccPastRef(ListenLog, 0x100)) : 0;
         bool bListen = ListenCall && (bMovedListen || IsListenCall(ListenCall));
@@ -1333,6 +1333,14 @@ namespace
             uintptr_t Packed = PackedListenCall(PackedCount);
             if (!Packed)
             {
+                // 5.0 CL-4204761 (#824): its HasOption test (0x758F89) jumps to a first-.text push, so the pairing above
+                // never holds and only the log finds the call, but the reference (0x5A6A029, moved code) can still be
+                // ciphertext in the table read at the stub's handover. The stub's threads have finished by now.
+                if (!ListenLog)
+                {
+                    Finder::RescanStringRefs();
+                    ListenLog = First(Finder::StringRefs(L"LoadMap: failed to Listen(%s)"));
+                }
                 Packed = ListenCallNearLog(ListenLog);
                 if (Packed)
                 {

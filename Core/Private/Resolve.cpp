@@ -13746,7 +13746,12 @@ bool Finder::ResolveShouldDropItemLive(ptrdiff_t GameplayMutatorsOffset)
         // is the same: 0x11CBFC0, the game state's 0x119C4F0.
         const uintptr_t Args = UniqueFunction({ 0x4C, 0x8B, 0xCF, 0x4C, 0x89, 0x74, 0x24, 0x20,
             0x4C, 0x8B, 0xC6, 0x48, 0x8B, 0xD5, 0x48, 0x8B, 0xCB, 0xE8 });
-        const uintptr_t Override = Args ? Finder::FunctionStart(Args) : 0;
+        // 10.40 (CL-9380822): Athena's 0x12595A0 keeps this in r14 and the definition in rbx, then clears drop itself for a
+        // definition without its can-drop flag: ...; cmp [rax+rdx*8], r8; jnz; mov r9, r14; mov [rsp+20h], rbx; mov r8, rbp;
+        // mov rdx, rsi; mov rcx, rdi; call (the game state's 0x12209E0).
+        const uintptr_t Args1040 = Args ? 0 : UniqueFunction({ 0x4C, 0x39, 0x04, 0xD0, 0x75, -1, 0x4D, 0x8B, 0xCE, 0x48, 0x89, 0x5C, 0x24, 0x20,
+            0x4C, 0x8B, 0xC5, 0x48, 0x8B, 0xD6, 0x48, 0x8B, 0xCF, 0xE8 });
+        const uintptr_t Override = Args ? Finder::FunctionStart(Args) : Args1040 ? Finder::FunctionStart(Args1040) : 0;
         const int32_t Slot = FirstVTableIndex(AthenaVTable, Override);
         if (Slot >= 0 && Finder::IsReadable(ControllerVTable + Slot, sizeof(void*))
             && IsSharedEmptyBody(reinterpret_cast<uintptr_t>(ControllerVTable[Slot])))

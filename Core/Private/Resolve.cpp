@@ -18787,7 +18787,9 @@ bool Finder::ResolveHotfixedEncryptionKeys()
     // UFortHotfixManager's after-hotfix handler (5.21 0xFDD540, 8.00 0x12BB020, 8.20 0x13BEF60), which its constructor
     // binds (8.00 0x12B8030), and FFortContentEncryptionManager::MergeInKeyChain (5.21 0xD43CC0, 8.00 0xF9AB30).
     const uintptr_t Handler = FunctionOf(L"HotfixedEncryptionKeys");
-    const uintptr_t Merge = FunctionOf(L"[FFortContentEncryptionManager] MergeInKeyChain() called");
+    uintptr_t Merge = FunctionOf(L"[FFortContentEncryptionManager] MergeInKeyChain() called");
+    // 10.40 (CL-9380822) logs it without the class prefix (0x1489900, called at 0x17E95FB).
+    Merge = Merge ? Merge : FunctionOf(L"MergeInKeyChain() called");
     if (!Handler || !Merge)
     {
         Log::Info(L"Finder: no hotfixed encryption keys handler in this build (handler 0x{:X}, MergeInKeyChain 0x{:X})",

@@ -14917,11 +14917,30 @@ namespace
             Finder::ResolveScriptFrame();
         }
         const uintptr_t SourceAndContextTags = ExecImplementation(L"/Script/FortniteGame.FortQuestManager:GetSourceAndContextTags");
-        const auto SharedEmpty = reinterpret_cast<uintptr_t>(Natives::SharedEmptyFunction);
+        uintptr_t SharedEmpty = reinterpret_cast<uintptr_t>(Natives::SharedEmptyFunction);
         if (!SendCustomStatEvent || !SourceAndContextTags || !SharedEmpty)
         {
             Log::Error(L"Finder: stripped stat events not found (SendCustomStatEvent {}, GetSourceAndContextTags {}, shared empty function {})", SendCustomStatEvent != 0, SourceAndContextTags != 0, SharedEmpty != 0);
             return false;
+        }
+
+        // 11.00 (UE 4.24, CL-9603448): the stripped typed wrapper isn't the shared empty function but its own stub, which
+        // only builds its defaulted FName parameter (FName(NAME_None) through the name pool): sub rsp, 38h; xor edx, edx;
+        // mov qword [rsp+20h], 0; lea rcx, [rsp+28h]; call; add rsp, 38h; ret (0x1BD44F0). The senders call it as they
+        // called the shared empty function.
+        if (Natives::bNamePool)
+        {
+            for (const uintptr_t Site : Finder::CallsTo(SourceAndContextTags, false))
+            {
+                const uintptr_t Next = FindRawCall(Site + 5, Site + 0x60);
+                const uintptr_t Target = Next ? Finder::RelativeTarget(Next, 1, 5) : 0;
+                if (Target && FindInstruction(Target, Target + 0x1E, { 0x48, 0x83, 0xEC, 0x38, 0x33, 0xD2, 0x48, 0xC7, 0x44, 0x24, 0x20, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x4C, 0x24, 0x28, 0xE8, -1, -1, -1, -1, 0x48, 0x83, 0xC4, 0x38, 0xC3 }) == Target)
+                {
+                    SharedEmpty = Target;
+                    Log::Info(L"Finder: the stripped stat event wrapper is its own stub at +0x{:X} (it builds its defaulted FName)", Target - Finder::ImageBase());
+                    break;
+                }
+            }
         }
 
         int32_t GetterDisplacement = -1;

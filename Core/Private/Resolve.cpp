@@ -4094,8 +4094,11 @@ namespace
         const int32_t ProcessRemoteFunction = Finder::VTableIndex(NetDriverVTable, reinterpret_cast<void*>(DriverRemoteFunction), 0x400);
         const int32_t LowLevelGetNetworkNumber = Finder::VTableIndex(NetDriverVTable, reinterpret_cast<void*>(FunctionOf(L"UNetDriver::LowLevelGetNetworkNumber")), 0x400);
         const int32_t ServerReplicateActors = ProcessRemoteFunction - 1;
-        const uintptr_t StrippedReplicate = ProcessRemoteFunction > 0 && ServerReplicateActors == LowLevelGetNetworkNumber + 2 ? VTableEntry(NetDriverVTable, ServerReplicateActors) : 0;
-        bool bServerReplicateActors = Finder::BodyIs(StrippedReplicate, { 0x33, 0xC0, 0xC3 });
+        // 11.00 (UE 4.24, CL-9603448) has no "UNetDriver::LowLevelGetNetworkNumber" string (and a new slot after it,
+        // ServerReplicateActors 0x57): there only the stat-scoped stub below identifies the slot.
+        const bool bNoNetworkNumberAnchor = LowLevelGetNetworkNumber < 0 && FunctionOf(L"UNetDriver::LowLevelGetNetworkNumber") == 0;
+        const uintptr_t StrippedReplicate = ProcessRemoteFunction > 0 && (ServerReplicateActors == LowLevelGetNetworkNumber + 2 || bNoNetworkNumberAnchor) ? VTableEntry(NetDriverVTable, ServerReplicateActors) : 0;
+        bool bServerReplicateActors = !bNoNetworkNumberAnchor && Finder::BodyIs(StrippedReplicate, { 0x33, 0xC0, 0xC3 });
         if (!bServerReplicateActors && StrippedReplicate)
         {
             // 3.5.1's stub (0x229EB20) keeps the function's SCOPE_CYCLE_COUNTER(STAT_NetServerRepActorsTime) before its
@@ -4260,6 +4263,11 @@ namespace
         {
             IsNetReady = InitRemoteConnection - 7;
         }
+        // 11.00 (UE 4.24, CL-9603448) declares one more again: InitRemoteConnection 0x5D, IsNetReady 0x55.
+        else if (InitRemoteConnection >= 8 && !IsNetReadyBodyOf(IsNetReady) && IsNetReadyBodyOf(InitRemoteConnection - 8))
+        {
+            IsNetReady = InitRemoteConnection - 8;
+        }
         const int32_t ConnectionTick = IsNetReady - 1;
         int32_t ConnectionTicks = 0;
         for (uintptr_t Call = TickFlushEnd && ConnectionTick >= 0 ? FindInstruction(TickFlush, TickFlushEnd, { 0x48, 0x8B, 0x01, 0xFF, 0x90 }) : 0; Call; Call = FindInstruction(Call + 1, TickFlushEnd, { 0x48, 0x8B, 0x01, 0xFF, 0x90 }))
@@ -4333,6 +4341,17 @@ namespace
                     bElements = (Byte(Load) & 0xF8) == 0x48 && (Byte(Load + 2) & 0xC0) == 0x80 && (Byte(Load + 2) & 0x07) != 0x04;
                 }
                 VisibleLevelSetOffset = bFree && bElements ? Set : 0;
+            }
+            // 11.00 (UE 4.24, CL-9603448) finds the name through a TSet call: lea rcx, [rsi+1470h]; ...; call FindId
+            // (UpdateCachedLevelVisibility 0x33E13AF). The other lea there is the cache map (+0x1510), which
+            // ClientHasInitializedLevelFor (0x33C6450) adds to rcx itself: add rcx, 1510h.
+            const uintptr_t CacheAdd = !VisibleLevelSetOffset && Packed::Changelist() >= 9603448 ? FindInstruction(LevelFor, LevelForEnd, { 0x48, 0x81, 0xC1 }) : 0;
+            const int32_t CacheMap = CacheAdd ? *reinterpret_cast<const int32_t*>(CacheAdd + 3) : 0;
+            for (uintptr_t Lea = CacheMap ? FindInstruction(Target, TargetEnd, { 0x48, 0x8D, -1 }) : 0; Lea && !VisibleLevelSetOffset; Lea = FindInstruction(Lea + 1, TargetEnd, { 0x48, 0x8D, -1 }))
+            {
+                const uint8_t ModRm = Byte(Lea + 2);
+                const int32_t Set = (ModRm & 0xC0) == 0x80 && (ModRm & 0x38) == 0x08 && (ModRm & 0x07) != 0x04 ? *reinterpret_cast<const int32_t*>(Lea + 3) : 0;
+                VisibleLevelSetOffset = Set > 0 && Set != CacheMap && Set < PackageName && FindRawCall(Lea + 7, std::min(Lea + 0x20, TargetEnd)) ? Set : 0;
             }
         }
         const bool bVisibleLevelsFound = bVisibleLevels || VisibleLevelSetOffset;
@@ -4624,6 +4643,14 @@ namespace
         for (uintptr_t Jump = GetNetDriver; GetNetDriver && FindNamedNetDriver && Jump + 5 <= GetNetDriver + 0x60 && !bGetNetDriver; ++Jump)
         {
             bGetNetDriver = (Byte(Jump) == 0xE8 || Byte(Jump) == 0xE9) && Finder::RelativeTarget(Jump, 1, 5) == FindNamedNetDriver;
+        }
+        // 11.00 (UE 4.24, CL-9603448): GetNetDriver (0x3039B40) tail-jumps to the world's GetNetDriver_Internal
+        // (0x3039B70), which returns the world's own driver or jumps to FindNamedNetDriver for another name.
+        const uintptr_t GetNetDriverTail = !bGetNetDriver && GetNetDriver && FindNamedNetDriver && Packed::Changelist() >= 9603448 ? FindInstruction(GetNetDriver, GetNetDriver + 0x30, { 0xE9 }) : 0;
+        const uintptr_t NetDriverInternal = GetNetDriverTail ? Finder::RelativeTarget(GetNetDriverTail, 1, 5) : 0;
+        for (uintptr_t Jump = IsInText(NetDriverInternal) ? NetDriverInternal : 0; Jump && Jump + 5 <= NetDriverInternal + 0x80 && !bGetNetDriver; ++Jump)
+        {
+            bGetNetDriver = Byte(Jump) == 0xE9 && Finder::RelativeTarget(Jump, 1, 5) == FindNamedNetDriver;
         }
         Require(L"UWorld::AddNetworkActor", Natives::UWorld_AddNetworkActor, AddNetworkActor);
         Require(L"AActor::GetNetDriver", Natives::AActor_GetNetDriver, bGetNetDriver ? GetNetDriver : 0);
@@ -6084,7 +6111,9 @@ namespace
             const uintptr_t Call = Site + 24;
             const uintptr_t ReceiveTick = Finder::RelativeTarget(Call, 1, 5);
             const bool bFloatThunk = IsFunctionEntry(ReceiveTick) && FindInstruction(ReceiveTick, ReceiveTick + 0x20, { 0xF3, 0x0F, 0x11, 0x4C, 0x24, -1 });
-            if (Finder::RelativeTarget(Site + 8, 1, 5) == GetWorldSettings && Byte(Site + 20) == 0xCE && bFloatThunk && Site - Finder::FunctionStart(Site) <= 0x40)
+            // 11.00 (UE 4.24, CL-9603448) checks more before it: the site is +0x49 into AActor::Tick (0x304A099 in 0x304A050).
+            const uintptr_t MaxSiteOffset = Packed::Changelist() >= 9603448 ? 0x60 : 0x40;
+            if (Finder::RelativeTarget(Site + 8, 1, 5) == GetWorldSettings && Byte(Site + 20) == 0xCE && bFloatThunk && Site - Finder::FunctionStart(Site) <= MaxSiteOffset)
             {
                 ReceiveTickCall = Call;
                 ++ReceiveTickCalls;
@@ -7558,7 +7587,13 @@ bool Finder::ResolveReplicationLive()
 
     const uintptr_t FlushDormancy = reinterpret_cast<uintptr_t>(Natives::AActor_FlushNetDormancy);
     const uintptr_t ModeCall = FlushDormancy ? FindRawCall(FlushDormancy, FlushDormancy + 0x40) : 0;
-    const uintptr_t ActorNetMode = ModeCall && Byte(ModeCall + 5) == 0x83 && Byte(ModeCall + 6) == 0xF8 && Byte(ModeCall + 7) == 0x03 ? Finder::RelativeTarget(ModeCall, 1, 5) : 0;
+    uintptr_t ActorNetMode = ModeCall && Byte(ModeCall + 5) == 0x83 && Byte(ModeCall + 6) == 0xF8 && Byte(ModeCall + 7) == 0x03 ? Finder::RelativeTarget(ModeCall, 1, 5) : 0;
+    // 11.00 (UE 4.24, CL-9603448) checks a name first (two calls with edx 11Ah, 0x3033E5B and 0x3033E7A): GetNetMode is
+    // the third call, at 0x3033E87, still followed by cmp eax, 3.
+    for (uintptr_t Call = !ActorNetMode && ModeCall ? FindRawCall(ModeCall + 5, FlushDormancy + 0x60) : 0; Call && !ActorNetMode; Call = FindRawCall(Call + 5, FlushDormancy + 0x60))
+    {
+        ActorNetMode = Byte(Call + 5) == 0x83 && Byte(Call + 6) == 0xF8 && Byte(Call + 7) == 0x03 ? Finder::RelativeTarget(Call, 1, 5) : 0;
+    }
     int32_t ClientAdjustment = -1;
     int32_t ClientAdjustments = 0;
     for (int32_t Index = Natives::AController_GetViewTargetIndex; ActorNetMode && Index > 0 && VTableEntry(PlayerControllerVTable, Index + 1); ++Index)

@@ -700,6 +700,17 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
     {
         const FVector Top(TargetTransform.Translation.X, TargetTransform.Translation.Y, TargetTransform.Translation.Z + std::fabs(Bounds.Max.Z - Bounds.Min.Z));
         AFortVolume* Volume = VolumeManager->GetVolumeForLocation(Top);
+        if (!Volume && bForPreviewing)
+        {
+            // Core's: ServerDuplicateStartInteracting spawns a grid piece's copy at MovingOnGrid_LowSpawnHeight (-5500),
+            // inside the islands of the builds whose body Core follows (8.40 0x17C9550 also refuses a copy without a
+            // volume). 10.40 CL-9380822's islands sit around Z 24700 (their spawns) and their volume boxes (0x142E8A0)
+            // don't reach -5500, so every grid copy found no volume (#816, #821). 10.31 and 10.40 have the server body
+            // stripped (the cvar is only registered), so Epic's later handling can't be read: a preview copy
+            // takes the original's island volume (its budget and streamed level).
+            const FVector SourceLocation = ActorToSpawn->GetTransform().Translation;
+            Volume = VolumeManager->GetVolumeForLocation(FVector(SourceLocation.X, SourceLocation.Y, SourceLocation.Z + std::fabs(Bounds.Max.Z - Bounds.Min.Z)));
+        }
         if (!Volume)
         {
             Log::Info(L"Creative phone: {} can't copy {}: no island volume at ({:.0f}, {:.0f}, {:.0f})", NameOf(this), ClassNameOf(ActorToSpawn), Top.X, Top.Y, Top.Z);

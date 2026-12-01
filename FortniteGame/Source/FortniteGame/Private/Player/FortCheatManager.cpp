@@ -2685,10 +2685,10 @@ namespace
         return std::atan2(B.Y - A.Y, B.X - A.X) * 180.0f / 3.14159265f;
     }
 
-    // The pawn a player plays now, when it is alive.
-    APawn* LivePawnOf(AFortPlayerController* PlayerController)
+    // The pawn a player or bot plays now, when it is alive.
+    APawn* LivePawnOf(AController* Controller)
     {
-        APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+        APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
         AFortPawn* FortPawn = Pawn ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
         return Pawn && !(FortPawn && FortPawn->IsDead()) ? Pawn : nullptr;
     }
@@ -2777,7 +2777,8 @@ void UFortCheatManager::Bring(const FString& Arguments)
         return;
     }
 
-    std::vector<AFortPlayerController*> Targets;
+    // Bots too (#827): a bot's controller is an AI controller, not an AFortPlayerController, so the targets are controllers.
+    std::vector<AController*> Targets;
     if (Lower(Name) == L"all")
     {
         UWorld* World = PlayerController->GetWorld();
@@ -2786,8 +2787,8 @@ void UFortCheatManager::Bring(const FString& Arguments)
         for (int32_t Index = 0; PlayerArray && Index < PlayerArray->Num(); ++Index)
         {
             APlayerState* PlayerState = (*PlayerArray)[Index];
-            AFortPlayerController* Controller = PlayerState ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
-            if (Controller && Controller != PlayerController)
+            AController* Controller = PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+            if (Controller && reinterpret_cast<UObject*>(Controller) != reinterpret_cast<UObject*>(PlayerController))
             {
                 Targets.push_back(Controller);
             }
@@ -2801,13 +2802,13 @@ void UFortCheatManager::Bring(const FString& Arguments)
     else
     {
         FString Error;
-        AFortPlayerController* Target = FindCheatTarget(PlayerController, FString(Name.c_str()), Error);
+        AController* Target = FindCheatTargetController(PlayerController, FString(Name.c_str()), Error, true);
         if (!Target)
         {
             Reply(Error);
             return;
         }
-        if (Target == PlayerController)
+        if (reinterpret_cast<UObject*>(Target) == reinterpret_cast<UObject*>(PlayerController))
         {
             Reply(TEXT("That's you"));
             return;
@@ -2822,7 +2823,7 @@ void UFortCheatManager::Bring(const FString& Arguments)
     std::wstring Brought;
     std::wstring Skipped;
     int32_t Placed = 0;
-    for (AFortPlayerController* Target : Targets)
+    for (AController* Target : Targets)
     {
         const FString TargetName = PlayerNameOf(Target);
         APawn* TargetPawn = LivePawnOf(Target);

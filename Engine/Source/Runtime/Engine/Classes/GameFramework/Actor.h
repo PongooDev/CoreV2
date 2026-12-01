@@ -102,6 +102,8 @@ public:
     DefineUFunction(K2_AttachToActor)
     DefineUFunction(K2_DestroyActor)
     DefineUFunction(GetComponentsByClass)
+    // UE 4.24 (11.00) reflects it as K2_GetComponentsByClass; GetComponentsByClass is C++-only from then on.
+    DefineUFunction(K2_GetComponentsByClass)
     DefineUFunction(GetDistanceTo)
 
     ENetRole GetRemoteRole() const { return RemoteRole; }

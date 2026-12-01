@@ -233,8 +233,9 @@ public:
     // 0x175C170 and OnMovementModeChanged 0x1760250; 9.00's 0x173E840 and 9.10's 0x17BE7C0 don't set them). In the
     // aircraft phase AFortGameModeAthena::PlayerCanRestart (9.01 0x10215C0) lets a player with bHasEverSkydivedFromBus
     // jump only through the respawn check (0x102AE20), which a playlist without respawns refuses.
-    DefineUProperty(bool, bHasEverSkydivedFromBus)
-    DefineUProperty(bool, bHasEverSkydivedFromBusAndLanded)
+    // Bools before 11.00, bitfields from 11.00.
+    DefineBitfieldUProperty(bHasEverSkydivedFromBus)
+    DefineBitfieldUProperty(bHasEverSkydivedFromBusAndLanded)
     static bool HasEverSkydivedFromBus() { return Member_bHasEverSkydivedFromBus.IsAvailable(); }
     static bool HasEverSkydivedFromBusAndLanded() { return Member_bHasEverSkydivedFromBusAndLanded.IsAvailable(); }
 

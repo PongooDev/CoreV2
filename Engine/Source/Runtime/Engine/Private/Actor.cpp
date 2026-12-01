@@ -45,7 +45,8 @@ void AActor::GetActorBounds(bool bOnlyCollidingComponents, FVector& Origin, FVec
 
 TArray<UActorComponent*> AActor::GetComponentsByClass(UClass* ComponentClass) const
 {
-    Reflection::FParams Params(StaticFunction_GetComponentsByClass());
+    UFunction* Function = FindStaticFunction_GetComponentsByClass();
+    Reflection::FParams Params(Function ? Function : StaticFunction_K2_GetComponentsByClass());
     Params.Set(L"ComponentClass", ComponentClass);
     return Params.Call(const_cast<AActor*>(this)) ? Params.Take<TArray<UActorComponent*>>(L"ReturnValue") : TArray<UActorComponent*>();
 }

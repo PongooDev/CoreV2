@@ -18,7 +18,8 @@ struct FQuickBarSlot
 {
     DefineUnrealStruct(FQuickBarSlot, FortniteGame)
     DefineUProperty(TArray<FGuid>, Items)
-    DefineUProperty(bool, bEnabled)
+    // A bool before 11.00, a bitfield from 11.00 (with bIsDirty/bIsReserved/bIsOccupied beside it).
+    DefineBitfieldUProperty(bEnabled)
 };
 
 struct FQuickBarSlotData

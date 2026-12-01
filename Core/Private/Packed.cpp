@@ -222,8 +222,16 @@ namespace
     void (*GBeforeEngineInit)() = nullptr;
     std::atomic<bool> bBeforeEngineInitRan = false;
 
+    // HoldEngineInit's: set once RunBeforeEngineInit has named the callback. The Init slots are swapped before it is,
+    // so an engine that gets to Init first waits for it there.
+    HANDLE GBeforeEngineInitNamed = nullptr;
+
     void RunBeforeEngineInitOnce(const wchar_t* Where)
     {
+        if (GBeforeEngineInitNamed)
+        {
+            WaitForSingleObject(GBeforeEngineInitNamed, INFINITE);
+        }
         if (!bBeforeEngineInitRan.exchange(true))
         {
             Log::Info(L"Packed exe: {}", Where);
@@ -546,6 +554,86 @@ int32_t Packed::ArmGuardKeys()
     return Armed;
 }
 
+namespace
+{
+    // HoldEngineInit's: the engine class's base, and the thread that keeps holding its subclasses' Inits (as
+    // RunBeforeEngineInit's own loop does) while the caller resolves the rest.
+    const UObjectBase* GHeldEngineBase = nullptr;
+    HANDLE GHoldInitsThread = nullptr;
+
+    // The base class's default object exists a few seconds before the engine does (11.00: GameEngine's 3 s before
+    // FortEngine's), and the config's subclass may only appear just before GEngine is set, so the scan repeats until
+    // then. Nothing the engine broadcasts marks that moment.
+    bool HoldInitsUntilEngine(const UObjectBase* Base, DWORD Deadline)
+    {
+        while (!*Natives::GEngine)
+        {
+            if (GetTickCount() > Deadline)
+            {
+                Log::Error(L"Packed exe: no engine after {}s", EngineTimeoutMs / 1000);
+                return false;
+            }
+            HoldInits(Base);
+            Sleep(PollMs);
+        }
+        return true;
+    }
+
+    DWORD WINAPI HoldInitsThread(void*)
+    {
+        HoldInitsUntilEngine(GHeldEngineBase, GetTickCount() + EngineTimeoutMs);
+        return 0;
+    }
+
+    const UObjectBase* FindEngineBase(const wchar_t* EngineDefaultObject, DWORD Deadline)
+    {
+        const UObjectBase* Base = nullptr;
+        while (!(Base = ClassOfDefaultObject(EngineDefaultObject)))
+        {
+            if (*Natives::GEngine || GetTickCount() > Deadline)
+            {
+                Log::Error(L"Packed exe: {} not found before the engine was created", EngineDefaultObject);
+                return nullptr;
+            }
+            Sleep(1);
+        }
+        return Base;
+    }
+}
+
+bool Packed::HoldEngineInit(const wchar_t* EngineDefaultObject)
+{
+    if (!Natives::GEngine || !Natives::GUObjectArray || Natives::UEngine_InitIndex < 0)
+    {
+        Log::Error(L"Packed exe: GEngine, GUObjectArray or UEngine::Init's slot is missing, so Core can't stop the engine before it initialises");
+        return false;
+    }
+
+    const UObjectBase* Base = FindEngineBase(EngineDefaultObject, GetTickCount() + EngineTimeoutMs);
+    if (!Base)
+    {
+        return false;
+    }
+
+    GBeforeEngineInitNamed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HoldInits(Base);
+    if (*Natives::GEngine || !GBeforeEngineInitNamed)
+    {
+        Log::Error(L"Packed exe: the engine was created before Core could hold its Init");
+        return false;
+    }
+    GHeldEngineBase = Base;
+    GHoldInitsThread = CreateThread(nullptr, 0, &HoldInitsThread, nullptr, 0, nullptr);
+    if (!GHoldInitsThread)
+    {
+        GHeldEngineBase = nullptr;
+        Log::Error(L"Packed exe: no thread to keep holding the engine's Init, so Core holds it after resolving the rest");
+        return false;
+    }
+    Log::Info(L"Packed exe: holding the engine at UEngine::Init until Core has resolved the rest ({} engine classes so far)", HeldInitCount.load());
+    return true;
+}
+
 bool Packed::RunBeforeEngineInit(const wchar_t* EngineDefaultObject, void (*Callback)())
 {
     if (!Natives::GEngine || !Natives::GUObjectArray || Natives::UEngine_InitIndex < 0)
@@ -554,6 +642,10 @@ bool Packed::RunBeforeEngineInit(const wchar_t* EngineDefaultObject, void (*Call
         return false;
     }
     GBeforeEngineInit = Callback;
+    if (GBeforeEngineInitNamed)
+    {
+        SetEvent(GBeforeEngineInitNamed);
+    }
 
     // The engine's class and so its vtable exist before the engine does: GEngine is made from the class the config
     // names (Fortnite's FortEngine), a subclass of the one named here. Its Init slot is data, not code, so swapping it
@@ -561,35 +653,37 @@ bool Packed::RunBeforeEngineInit(const wchar_t* EngineDefaultObject, void (*Call
     // FEngineLoop::Init's next virtual call on the engine after it sets GEngine (Finder::ResolveEngineInit). Every
     // subclass is held, since which one the config names isn't known here, and the scan repeats until the engine
     // exists, as a module loaded later can add one.
-    const UObjectBase* Base = nullptr;
-    const DWORD Deadline = GetTickCount() + EngineTimeoutMs;
-    while (!(Base = ClassOfDefaultObject(EngineDefaultObject)))
+    if (GHoldInitsThread)
     {
-        if (*Natives::GEngine || GetTickCount() > Deadline)
+        WaitForSingleObject(GHoldInitsThread, INFINITE);
+        CloseHandle(GHoldInitsThread);
+        GHoldInitsThread = nullptr;
+        if (!*Natives::GEngine)
         {
-            Log::Error(L"Packed exe: {} not found before the engine was created", EngineDefaultObject);
-            return false;
-        }
-        Sleep(1);
-    }
-
-    HoldInits(Base);
-    if (*Natives::GEngine)
-    {
-        Log::Error(L"Packed exe: the engine was created before Core could hold its Init");
-        return false;
-    }
-    Log::Info(L"Packed exe: holding the engine at UEngine::Init until the packer has checked its code ({} engine classes so far)", HeldInitCount.load());
-
-    while (!*Natives::GEngine)
-    {
-        if (GetTickCount() > Deadline)
-        {
-            Log::Error(L"Packed exe: no engine after {}s", EngineTimeoutMs / 1000);
             return true;
         }
+    }
+    else
+    {
+        const DWORD Deadline = GetTickCount() + EngineTimeoutMs;
+        const UObjectBase* Base = FindEngineBase(EngineDefaultObject, Deadline);
+        if (!Base)
+        {
+            return false;
+        }
+
         HoldInits(Base);
-        Sleep(PollMs);
+        if (*Natives::GEngine)
+        {
+            Log::Error(L"Packed exe: the engine was created before Core could hold its Init");
+            return false;
+        }
+        Log::Info(L"Packed exe: holding the engine at UEngine::Init until the packer has checked its code ({} engine classes so far)", HeldInitCount.load());
+
+        if (!HoldInitsUntilEngine(Base, Deadline))
+        {
+            return true;
+        }
     }
 
     // Should the engine be of a class that appeared between the last scan and its creation, fall back to running as

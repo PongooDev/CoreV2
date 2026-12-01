@@ -42,6 +42,14 @@ namespace Packed
     bool RunBeforeEngineInit(const wchar_t* EngineDefaultObject, void (*Callback)());
 
     /// <summary>
+    /// RunBeforeEngineInit's first half, for a caller with more to resolve before its callback can run: swaps the Init
+    /// slots as soon as the class default object exists and returns, without waiting for the engine. An engine that
+    /// enters Init before RunBeforeEngineInit has named the callback waits there for it.
+    /// <para>Returns false when the engine got there first.</para>
+    /// </summary>
+    bool HoldEngineInit(const wchar_t* EngineDefaultObject);
+
+    /// <summary>
     /// Whether the exe is packed and its packer checks the code on the engine's first ticks: 3.5 (CL-4000805) on. A
     /// byte of the game's .text changed by then (a detour, a patched call or branch) has it jump to a bad address and
     /// the process dies at frame 0, so until then Core may only change data.

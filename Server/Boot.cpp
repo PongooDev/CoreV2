@@ -253,7 +253,21 @@ static void Start()
         }
     }
 
-    if (!Finder::ResolveRuntime() || !Finder::ResolveServer())
+    if (!Finder::ResolveRuntime())
+    {
+        Log::Fatal(L"Startup aborted: required addresses are missing");
+    }
+
+    // 11.00 (UE 4.24) on: hold UEngine::Init before the server finders, which take 3-5 s. The engine reaches Init about
+    // as long after the stub hands over: Core was ahead by 0.4-1 s here, and on a faster PC behind (#831: CL-9603448 set
+    // GEngine before ResolveServer ended, initialised as a client and never listened). The engine then waits at Init
+    // until RunBeforeEngineInit below names InstallHooks.
+    if (Packed::IsPacked() && Packed::Changelist() >= 9562734 && Finder::ResolveEngineInit())
+    {
+        Packed::HoldEngineInit(L"Default__GameEngine");
+    }
+
+    if (!Finder::ResolveServer())
     {
         Log::Fatal(L"Startup aborted: required addresses are missing");
     }

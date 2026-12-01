@@ -236,16 +236,33 @@ namespace
         }
         // ABuildingActor's K2_DestroyActor override kills the building (bDestroyed, hidden; it replicates) rather than
         // destroying the actor. It has no loot tier from then on, as a container that rolled no loot.
+        // From 10.10 a container's OnDeathServer opens it as it dies (Finder::ContainerOpensOnDestruction), unless the
+        // death is a cull: K2_DestroyActor's Gameplay.Effect.InstantDeath counts as one on 10.10, only
+        // Gameplay.Effect.InstantDeath.Culled on 10.40. These die culled, with no tier left to open.
+        const bool bCull = Finder::ContainerOpensOnDestruction();
+        if (bCull && Natives::ABuildingActor_DieIndex < 0)
+        {
+            Finder::ResolveBuildingRestorationLive(ABuildingSMActor::EditingPlayerOffset());
+        }
         int32_t Destroyed = 0;
         for (int32_t Index = Kept; Index < Placed; ++Index)
         {
             ABuildingContainer* Container = Containers[Index];
-            Container->K2_DestroyActor();
-            if (Container->bDestroyed)
+            const FName LootTierKey = static_cast<FName>(Container->ContainerLootTierKey);
+            if (bCull)
             {
                 Container->ContainerLootTierKey = FName();
-                ++Destroyed;
             }
+            if (bCull && Natives::ABuildingActor_DieIndex >= 0)
+            {
+                Container->Die(FGameplayTag{ FName(L"Gameplay.Effect.InstantDeath.Culled") }, nullptr, Container);
+            }
+            else
+            {
+                Container->K2_DestroyActor();
+            }
+            Container->ContainerLootTierKey = Container->bDestroyed ? FName() : LootTierKey;
+            Destroyed += Container->bDestroyed ? 1 : 0;
         }
         Log::Info(L"Battle Royale: {} of {} {} spawn ({:.0f}%, spawn percents {:.0f}-{:.0f}%), {} destroyed", Placed - Destroyed, Placed, What, SpawnFraction * 100.0f, MinFraction * 100.0f, MaxFraction * 100.0f, Destroyed);
     }

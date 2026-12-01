@@ -786,8 +786,11 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
     // and InPickupSpawnSource as its PickupSpawnSource (FFortCreatePickupData, 7.20's CreateFromData 0x114BC20 copies
     // both), the values the game's interaction hands SpawnLoot (Container, Unset).
     const int32_t PickupSourceTypeFlags = AFortPickup::HasPickupSourceTypeFlags() ? static_cast<int32_t>(InPickupSourceTypeFlag) : -1;
-    // A destroyed container (Battle Royale's chests and ammo boxes the match doesn't spawn, #205) has nothing to search.
-    if (Role < ROLE_Authority || !Looter || bDestroyed)
+    // From 10.10 the container's OnDeathServer opens it once it is destroyed, with the instigator's player pawn or none
+    // (Finder::ContainerOpensOnDestruction). Otherwise a destroyed container (Battle Royale's chests and ammo boxes the
+    // match doesn't spawn, #205) has nothing to search, and only a searcher opens one.
+    const bool bOpenedByDeath = bDestroyed && Finder::ContainerOpensOnDestruction();
+    if (Role < ROLE_Authority || ((bDestroyed || !Looter) && !bOpenedByDeath))
     {
         return false;
     }
@@ -799,8 +802,9 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
     if (!IsAlreadySearched(Looter))
     {
         AFortWorldManager* WorldManager = GetWorldManager();
-        // A Battle Royale container whose tier was never rolled (no PostUpdate) rolls its redirected group now.
-        if (bAthena && !LootTestingData && static_cast<FName>(ContainerLootTierKey).IsNone())
+        // A Battle Royale container whose tier was never rolled (no PostUpdate) rolls its redirected group now; a destroyed
+        // one without a tier is one the match culled (#205).
+        if (bAthena && !bDestroyed && !LootTestingData && static_cast<FName>(ContainerLootTierKey).IsNone())
         {
             FName PickedKey;
             int32_t LootTier = -1;
@@ -824,7 +828,10 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
             }
             if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, *Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, PickupSourceTypeFlags, InPickupSpawnSource))
             {
-                Pickup->SetPickupTarget(Looter, -1.0f, FVector(0.0f, 0.0f, 1.0f), true);
+                if (Looter)
+                {
+                    Pickup->SetPickupTarget(Looter, -1.0f, FVector(0.0f, 0.0f, 1.0f), true);
+                }
                 bSpawnedLoot = true;
             }
             EntryStruct->DestroyStruct(Entry);
@@ -838,10 +845,10 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                 LogAthenaLootLevel(this, LootLevel);
             }
             // A Battle Royale search picks once for each of the match's playlist's loot drop rounds (5.10's Playground: 3).
-            PickLootDropRounds(World, LootDrops, bAthena ? GetLootDropRounds(World) : 1, LootLevel, ContainerLootTierKey, UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Looter),
+            PickLootDropRounds(World, LootDrops, bAthena ? GetLootDropRounds(World) : 1, LootLevel, ContainerLootTierKey, Looter ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Looter) : nullptr,
                 StaticGameplayTags);
 
-            AFortPlayerController* LooterController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Looter->Controller)));
+            AFortPlayerController* LooterController = Looter ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Looter->Controller))) : nullptr;
             ModifyLootDrops(LootDrops, LooterController);
             AFortPickup::CombineItemEntries(LootDrops, LooterController ? static_cast<AFortInventory*>(LooterController->WorldInventory) : nullptr);
             const FVector FinalLocation = bAthena ? GetAthenaLootFinalLocation() : FVector(0.0f, 0.0f, 0.0f);
@@ -870,7 +877,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                     {
                         Pickup->TossFromContainer(FinalLocation, GetAthenaLootTossVelocity());
                     }
-                    else
+                    else if (Looter)
                     {
                         const FVector Direction = UKismetMathLibrary::RandomUnitVectorInCone(FVector(0.0f, 0.0f, 1.0f), 0.2617994f);
                         const float FlyTime = AFortPickup::GetRandomFlyTime() + static_cast<float>(Index) * 0.3f;
@@ -884,13 +891,13 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
             LootDrops.Empty();
         }
 
-        if (AFortPlayerStateZone* PlayerState = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Looter->PlayerState))))
+        if (AFortPlayerStateZone* PlayerState = Looter ? Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Looter->PlayerState))) : nullptr)
         {
             PlayerState->ModifyStat(EFortReplicatedStat::GetContainersLooted(), 1, 1, ContainerTransform.GetLocation());
         }
 
         const float NoiseRange = LootNoiseRange;
-        if (NoiseRange > 0.0f)
+        if (NoiseRange > 0.0f && Looter)
         {
             UAISense_Hearing::ReportNoiseEvent(Looter, ContainerTransform.GetLocation(), 1.0f, Looter, NoiseRange, FName());
         }
@@ -910,6 +917,10 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
         }
     }
 
+    if (!Looter)
+    {
+        return bSpawnedLoot;
+    }
     const FVector LooterLocation = Looter->GetTransform().GetLocation();
     const FVector ContainerLocation = ContainerTransform.GetLocation();
     FVector BounceNormal(LooterLocation.X - ContainerLocation.X, LooterLocation.Y - ContainerLocation.Y, 0.0f);

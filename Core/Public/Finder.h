@@ -725,6 +725,9 @@ namespace Finder
     bool IsGetWorldStub(uintptr_t Function, uintptr_t Super);
     // The stripped ABuildingContainer::SpawnLoot that logs its call before IsGetWorldStub's body; 0 when the build has none.
     uintptr_t LoggedSpawnLootStub();
+    // True from 10.10, whose ABuildingContainer::OnDeathServer calls SpawnLoot once a container is destroyed (the
+    // Athena.ForceOpenChestOnDestruction console variable registers with it).
+    bool ContainerOpensOnDestruction();
     bool ResolveLootLive();
     bool ResolveBuildingLootLive();
     bool ResolveHarvestLive(ptrdiff_t AllowResourceDropOffset, uint8_t AllowResourceDropMask);

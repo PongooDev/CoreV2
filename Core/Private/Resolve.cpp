@@ -17934,6 +17934,18 @@ uintptr_t Finder::LoggedSpawnLootStub()
     return Stub;
 }
 
+// 10.10 (CL-7955722, 0x13C7190), 10.20 (0x13F7930), 10.31 (0x13C69C0) and 10.40 (CL-9380822, 0x139C670) override
+// ABuildingContainer::OnDeathServer: unless already searched, it calls SpawnLoot (the instigator's player pawn or none,
+// Container, Unset) when the damage tags have Gameplay.Damage.LootOnDestroy, or in Athena while
+// Athena.ForceOpenChestOnDestruction (default 1) is set and the death isn't a cull (10.10: any
+// Gameplay.Effect.InstantDeath; 10.40: Gameplay.Effect.InstantDeath.Culled). The console variable is registered next
+// to it; builds before 10.10 have neither.
+bool Finder::ContainerOpensOnDestruction()
+{
+    static const bool bOpens = !StringRefs(L"Athena.ForceOpenChestOnDestruction").empty();
+    return bOpens;
+}
+
 bool Finder::ResolveLootLive()
 {
     const uintptr_t GetItemLevel = FunctionOf(L"UFortLootLevel::GetItemLevel");

@@ -91,6 +91,17 @@ public:
     // a player plays). Nothing where HookVTables added no HandlePlayerStartDBNO.
     void BindPlayerStartDBNO();
 
+    // Core's (CoreV2 #788, the owner's call): from 10.00 GA_Athena_MedConsumable_Parent's Triggered branch executes its
+    // GC_PotionConsumed (GameplayCue.Shield.PotionConsumed) itself, server side, when the item HealsShields or
+    // HealthIsEffective: K2_ExecuteGameplayCue under the drinker's target-data prediction key, so the multicast skips the
+    // drinker's own client (IsLocalClientKey) and no client predicts it (its branch returns at IsServer). The GE it
+    // applies (GE_Athena_MedConsumable_Parent) has no cue list, where an item's own GE with the cue in it
+    // (GE_Athena_ShieldSmall, unused from 10.00) went out to every client. Core binds the player's ability system's
+    // OnGameplayEffectAppliedDelegateToSelf, once per ability system (AFortPlayerController::Possess), and when that GE
+    // is applied for such an ability executes the same cue again with no prediction key, so the drinker sees it too.
+    // Nothing where the delegate or the ability class isn't found, or where the effect's own cue list has the cue.
+    void BindMedConsumableCueForDrinker();
+
     // From 6.21 (CL-4526925; Final, BlueprintAuthorityOnly, no parameters; 21.40 gives it an AController*
     // EventInstigator): gets a downed pawn up without a reviver. The Butterfly's mutator
     // (AFortAthenaMutator_ButterflyEvent) calls it for every downed player it gathers before the event takes them to

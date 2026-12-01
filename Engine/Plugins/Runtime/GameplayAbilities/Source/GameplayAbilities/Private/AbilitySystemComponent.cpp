@@ -62,6 +62,18 @@ bool UAbilitySystemComponent::ResolveNatives()
             Rva(AddTagsAndModifiers), AddedDelegate, SuperSize, ContainerOffset);
     }
 
+    // OnGameplayEffectAppliedDelegateToSelf and ...ToTarget are declared right before it, each a TMulticastDelegate of the
+    // heap layout (4.2 on: invocation list, compaction threshold, lock count; 0x18): 10.40 +0x1A0, +0x1B8, +0x1D0
+    // (ApplyGameplayEffectSpecToSelf 0x32DA650 broadcasts the first two). Both have to be as Epic's constructor left them.
+    constexpr ptrdiff_t HeapDelegateSize = 0x18;
+    const ptrdiff_t AppliedDelegate = Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf - 2 * HeapDelegateSize;
+    if (Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf > 0 && AbilitySystemDefault && DelegateBase::UsesHeapAllocator() && AppliedDelegate > SuperSize
+        && FMulticastDelegateBase::IsDefaultConstructedAt(reinterpret_cast<const uint8_t*>(AbilitySystemDefault) + AppliedDelegate)
+        && FMulticastDelegateBase::IsDefaultConstructedAt(reinterpret_cast<const uint8_t*>(AbilitySystemDefault) + AppliedDelegate + HeapDelegateSize))
+    {
+        Natives::UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf = AppliedDelegate;
+    }
+
     // FActiveGameplayEffectsContainer::InternalUpdateNumericalAttribute (5.30 0x65EC10, 4.4 0x5D07F0, 3.2 0x536AB0, 1.8.1
     // 0x3D9A0D0) logs the new value, then looks the attribute up in AttributeChangeDelegates (lea rcx, [rdi+148h]; call
     // FindId) to broadcast it (and from 4.17 in AttributeValueChangeDelegates the same way, after it). RegisterGameplay
@@ -107,8 +119,8 @@ bool UAbilitySystemComponent::ResolveNatives()
             Rva(InternalUpdate), MapOffset, Rva(FindId), Candidates);
     }
 
-    Log::Info(L"Finder: UAbilitySystemComponent::OnActiveGameplayEffectAddedDelegateToSelf +0x{:X}, FActiveGameplayEffectsContainer::RegisterGameplayAttributeEvent 0x{:X} (AttributeChangeDelegates +0x{:X}, ActiveGameplayEffects +0x{:X})",
-        Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf, Rva(FindOrAdd), MapOffset, ContainerOffset);
+    Log::Info(L"Finder: UAbilitySystemComponent::OnActiveGameplayEffectAddedDelegateToSelf +0x{:X}, OnGameplayEffectAppliedDelegateToSelf +0x{:X}, FActiveGameplayEffectsContainer::RegisterGameplayAttributeEvent 0x{:X} (AttributeChangeDelegates +0x{:X}, ActiveGameplayEffects +0x{:X})",
+        Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf, Natives::UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf, Rva(FindOrAdd), MapOffset, ContainerOffset);
     bResolved = Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf > 0 && Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent;
     return *bResolved;
 }

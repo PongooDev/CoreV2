@@ -26,6 +26,9 @@ public:
     // modifiers and granted tags go on (FActiveGameplayEffectsContainer::AddActiveGameplayEffectGrantedTagsAndModifiers),
     // an ability's cooldown among them. Unreflected: only where ResolveNatives found it (HasOnActiveGameplayEffectAdded).
     DefineNativeObject(FOnGameplayEffectAppliedDelegate, OnActiveGameplayEffectAddedDelegateToSelf, UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf)
+    // Called on server whenever a GE is applied to self. This includes instant and duration based GEs (Epic's comment).
+    // Unreflected: only where ResolveNatives found it (HasOnGameplayEffectApplied).
+    DefineNativeObject(FOnGameplayEffectAppliedDelegate, OnGameplayEffectAppliedDelegateToSelf, UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf)
     DefineUStructProperty(FActiveGameplayEffectsContainer, ActiveGameplayEffects)
     DefineUStructProperty(FGameplayAbilitySpecContainer, ActivatableAbilities)
     DefineUProperty(AActor*, OwnerActor)
@@ -115,6 +118,7 @@ public:
     static bool ResolveNatives();
     // Each of the two, and the build's delegate instance layout Core binds with (TMulticastDelegate::Add refuses without).
     static bool HasOnActiveGameplayEffectAdded() { ResolveNatives(); return Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf > 0 && Natives::IDelegateInstance_GetHandleIndexResolved; }
+    static bool HasOnGameplayEffectApplied() { ResolveNatives(); return Natives::UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf > 0 && Natives::IDelegateInstance_GetHandleIndexResolved; }
     static bool HasGameplayAttributeEvents() { ResolveNatives(); return Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent && Natives::IDelegateInstance_GetHandleIndexResolved; }
 
     static void HookVTables();

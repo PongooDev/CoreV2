@@ -611,6 +611,7 @@ void AFortPlayerController::Possess(APawn* InPawn)
     if (AFortPlayerPawnAthena* AthenaPawn = Role == ROLE_Authority ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(InPawn)) : nullptr)
     {
         AthenaPawn->BindPlayerStartDBNO();
+        AthenaPawn->BindMedConsumableCueForDrinker();
     }
 
     // Battle Royale: the match hears when this pawn dies and when the player leaves (their results), and a player the

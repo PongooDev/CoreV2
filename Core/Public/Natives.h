@@ -1357,6 +1357,10 @@ namespace Natives
     // RegisterGameplayAttributeEvent(FGameplayAttribute Attribute), the FindOrAdd on AttributeChangeDelegates that
     // InternalUpdateNumericalAttribute broadcasts (the attribute goes by pointer to a copy the callee destroys).
     inline ptrdiff_t UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf = -1;
+    // UAbilitySystemComponent::OnGameplayEffectAppliedDelegateToSelf, two delegates before OnActiveGameplayEffectAdded
+    // DelegateToSelf (...ToTarget between them): ApplyGameplayEffectSpecToSelf broadcasts it for every effect applied,
+    // instant ones too (10.40 0x32DA650: lea rcx, [r12+1A0h]; call Broadcast; then the instigator's +1B8h).
+    inline ptrdiff_t UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf = -1;
     inline void* (*FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent)(void* This, void* Attribute) = nullptr;
     // UWorld::AddOnActorSpawnedHandler: the world's unreflected OnActorSpawned, which UWorld::SpawnActor broadcasts last
     // (1.8.1 +0x390, 3.2, 4.4 and 5.0-5.40 +0x3E0).

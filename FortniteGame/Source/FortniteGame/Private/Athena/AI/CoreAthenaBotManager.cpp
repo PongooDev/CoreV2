@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "AIController.h"
 #include "Athena/AI/AthenaNavSystem.h"
@@ -919,11 +920,22 @@ void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSet
     Settings = InSettings;
     if (bEnabled && HasNativePlayerBots())
     {
-        // The boundary with 8.30's native bots: Force player AIs is the backport's alone, and players' teams on such a
-        // build are filled by Epic's own system (its bot manager), which Core doesn't drive yet.
-        Log::Info(L"Battle Royale bots: this build has Epic's own player bots, so \"Force player AIs\" (Core's backport) is ignored{}",
-            Settings.bFillPlayerTeams ? L", and \"Fill players' teams with bots\" is for the native bots, which Core doesn't run yet" : L"");
+        // Epic's own bots (Phoebe, 10.40+): the backport stays off, and the panel says how many bots the match's bots
+        // mutator keeps spawned, as a playlist's bot count did. Force player AIs' count is that number; Fill players' teams
+        // alone asks for a full match (the mutator caps its count at the playlist's MaxPlayers less the players, and Epic's
+        // manager picks the bots' teams).
         bEnabled = false;
+        constexpr int32_t FullMatchBots = 100;
+        const int32_t NumBots = Settings.Count > 0 ? Settings.Count : (Settings.bFillPlayerTeams ? FullMatchBots : 0);
+        if (NumBots > 0 && !NativeBotMutator.Get())
+        {
+            UObject* Mutator = reinterpret_cast<UObject*>(AFortAthenaMutator_Bots::SpawnPhoebeMutator(GetGameMode(), NumBots));
+            NativeBotMutator = Mutator;
+            if (!Mutator)
+            {
+                Log::Warning(L"Battle Royale bots: this build has Epic's own player bots, but its bots mutator couldn't be made, so the match has none");
+            }
+        }
         return;
     }
     if (bEnabled)

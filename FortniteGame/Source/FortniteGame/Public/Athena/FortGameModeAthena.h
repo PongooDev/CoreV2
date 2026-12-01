@@ -15,6 +15,7 @@ class ABuildingSMActor;
 class AFortPlayerController;
 class AFortPlayerControllerAthena;
 class AFortPlayerStateAthena;
+class AFortAthenaMutator_Bots;
 class AFortPawn;
 class APawn;
 class UObject;
@@ -195,6 +196,16 @@ public:
     DefineUProperty(UFortMutatorListComponent*, MutatorListComponent)
     static bool HasMutatorListComponent() { return Member_MutatorListComponent.IsAvailable(); }
     TArray<UObject*>* GetGameplayMutatorList() const;
+
+    // The player bot manager (8.20+, a UFortServerBotManagerAthena), which AFortAthenaMutator_Bots' BeginPlay has the game
+    // mode make (CreateServerBotManager).
+    DefineUProperty(UObject*, ServerBotManager)
+    UObject* GetServerBotManager() const { return Member_ServerBotManager.IsAvailable() ? static_cast<UObject*>(ServerBotManager) : nullptr; }
+    // Stripped (8.30, 10.40): AFortAthenaMutator_Bots::BeginPlay calls it with its ServerBotManagerClass and itself
+    // (10.40 CL-9380822 0x12C58E3, a call to the shared empty function), then reads ServerBotManager. The name is Core's:
+    // the manager's class is gone by 21.40 and the build keeps no name for the call.
+    void CreateServerBotManager(UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
+    static void CreateServerBotManagerCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
 
     // 4.2 0xA19780: whether the match's playlist brings its players back after they die (EAthenaRespawnType), and with
     // InfiniteRespawnExceptStorm not one the storm killed (PlayerState's DeathInfo). The pawn's death handler (4.2

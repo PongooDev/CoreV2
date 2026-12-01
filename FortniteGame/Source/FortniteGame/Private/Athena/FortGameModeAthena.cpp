@@ -4,6 +4,7 @@
 #include "AI/FortAIGoalManager.h"
 #include "AI/Navigation/NavCollision.h"
 #include "Athena/AI/AthenaAISystem.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/CoreSnowMeshRoot.h"
 #include "Athena/FortAthenaAircraft.h"
@@ -16,6 +17,7 @@
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
+#include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Building/BGAConsumableSpawner.h"
@@ -4035,6 +4037,47 @@ void AFortGameModeAthena::HookCallSites()
     if (uint8_t* Call = Finder::AircraftPhasePlayerCleanupCall(AFortPlayerController::QuickBarsOffset()))
     {
         Hooks::RedirectCall(L"AFortGameModeAthena::StartAircraftPhase player cleanup", Call, reinterpret_cast<void*>(&AircraftPhasePlayerCleanupCall));
+    }
+    if (UFortServerBotManagerAthena::IsAvailable() && AFortAthenaMutator_Bots::IsAvailable() && Member_ServerBotManager.IsAvailable())
+    {
+        if (uint8_t* Call = Finder::BotMutatorCreateServerBotManagerCall(AFortAthenaMutator_Bots::ServerBotManagerClassOffset(), Member_ServerBotManager.GetOffsetChecked()))
+        {
+            Hooks::RedirectCall(L"AFortAthenaMutator_Bots::BeginPlay CreateServerBotManager", Call, reinterpret_cast<void*>(&CreateServerBotManagerCall));
+        }
+    }
+}
+
+void AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator)
+{
+#if WITH_SERVER_CODE
+    // The manager goes in the game mode's level (its outer), where its constructor registers its tick functions. One per
+    // match: a second bots mutator shares it.
+    UFortServerBotManagerAthena* Manager = static_cast<UFortServerBotManagerAthena*>(GetServerBotManager());
+    if (!Manager)
+    {
+        UClass* ManagerClass = InServerBotManagerClass && InServerBotManagerClass->IsChildOf(UFortServerBotManagerAthena::StaticClass())
+            ? InServerBotManagerClass : UFortServerBotManagerAthena::StaticClass();
+        Manager = NewObject<UFortServerBotManagerAthena>(reinterpret_cast<UObject*>(this), ManagerClass);
+        if (!Manager)
+        {
+            Log::Error(L"Battle Royale bots: the game mode couldn't make its server bot manager ({})", ManagerClass->GetName().ToStdString());
+            return;
+        }
+        ServerBotManager = reinterpret_cast<UObject*>(Manager);
+    }
+    Manager->CachedGameMode = this;
+    Manager->CachedGameState = AthenaGameStateOf(this);
+    Manager->CachedBotMutator = InBotMutator;
+    Log::Info(L"Battle Royale bots: the game mode made its server bot manager {} for {}", reinterpret_cast<UObject*>(Manager)->GetName().ToStdString(),
+        InBotMutator ? reinterpret_cast<UObject*>(InBotMutator)->GetName().ToStdString() : std::wstring(L"no mutator"));
+#endif
+}
+
+void AFortGameModeAthena::CreateServerBotManagerCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator)
+{
+    if (GameMode)
+    {
+        GameMode->CreateServerBotManager(InServerBotManagerClass, InBotMutator);
     }
 }
 

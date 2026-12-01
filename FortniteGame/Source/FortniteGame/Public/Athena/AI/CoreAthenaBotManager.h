@@ -432,6 +432,8 @@ private:
 
     FWeakObjectPtr GameMode;
     FWeakObjectPtr CurrentAircraft;
+    // The match's AFortAthenaMutator_Bots on a build with Epic's own bots (SetSettings).
+    FWeakObjectPtr NativeBotMutator;
     bool bEnabled = false;
     bool bHasSettings = false;
     FCoreAthenaBotSettings Settings;

@@ -14586,6 +14586,54 @@ uint8_t* Finder::AircraftPhasePlayerCleanupCall(ptrdiff_t QuickBarsOffset)
     return nullptr;
 }
 
+uint8_t* Finder::BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerClassOffset, int32_t ServerBotManagerOffset)
+{
+    // AFortAthenaMutator_Bots::BeginPlay (10.40 CL-9380822 0x12C58B0, slot 0x60) has the game mode make the server bot
+    // manager: mov rcx, [rbp+250h] (CachedGameMode); mov rdx, [rbp+410h] (ServerBotManagerClass); mov r8, rbp; call the
+    // shared empty function (0x12C58E3); then reads the game mode's ServerBotManager ([rax+1198h]). The mutator's own
+    // slots are compared with its parent's, AFortAthenaMutator_SpawningPolicyEQS.
+    void** BotsVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_Bots");
+    void** ParentVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_SpawningPolicyEQS");
+    uintptr_t Found = 0;
+    int32_t Matches = 0;
+    int32_t FoundSlot = -1;
+    for (int32_t Index = 0; BotsVTable && ParentVTable && ServerBotManagerClassOffset > 0 && ServerBotManagerOffset > 0 && Index < 0x140; ++Index)
+    {
+        const uintptr_t Own = VTableEntry(BotsVTable, Index);
+        if (!Own || Own == VTableEntry(ParentVTable, Index) || !Finder::ReadsMemberAt(Own, ServerBotManagerOffset))
+        {
+            continue;
+        }
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Own))
+        {
+            if (!Finder::IsStubFunction(Target) || Byte(Site - 3) != 0x4C || Byte(Site - 2) != 0x8B || (Byte(Site - 1) & 0xF8) != 0xC0)
+            {
+                continue;
+            }
+            bool bClassArgument = false;
+            for (uintptr_t At = Site - 0x14; At + 7 <= Site - 3 && !bClassArgument; ++At)
+            {
+                bClassArgument = Byte(At) == 0x48 && Byte(At + 1) == 0x8B && (Byte(At + 2) & 0xF8) == 0x90 && (Byte(At + 2) & 0x07) != 0x04
+                    && *reinterpret_cast<const int32_t*>(At + 3) == ServerBotManagerClassOffset;
+            }
+            if (bClassArgument)
+            {
+                ++Matches;
+                Found = Site;
+                FoundSlot = Index;
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: AFortAthenaMutator_Bots::BeginPlay's CreateServerBotManager call not found ({} candidates)", Matches);
+        return nullptr;
+    }
+    Log::Info(L"Finder: AFortAthenaMutator_Bots::BeginPlay (slot 0x{:X}, 0x{:X}) has the game mode make its server bot manager through the shared empty function at 0x{:X}",
+        FoundSlot, VTableEntry(BotsVTable, FoundSlot) - Finder::ImageBase(), Found - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Found);
+}
+
 namespace
 {
     std::vector<uint8_t*> StrippedStatEventCalls;

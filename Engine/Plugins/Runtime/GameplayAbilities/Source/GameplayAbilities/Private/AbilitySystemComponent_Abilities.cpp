@@ -8,6 +8,7 @@
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
 #include <vector>
@@ -90,7 +91,15 @@ bool UAbilitySystemComponent::HasAllMatchingGameplayTags(const FGameplayTagConta
 {
     if (Natives::UAbilitySystemComponent_GameplayTagAssetInterface < 0 || Natives::IGameplayTagAssetInterface_HasAllMatchingGameplayTagsIndex < 0)
     {
-        return false;
+        // 8.00+ (CL-5203069) has no hero kit code to find the slot in. The interface's reflected function reaches the
+        // same virtual: its exec finds the component's interface itself.
+        static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:HasAllMatchingGameplayTags");
+        Reflection::FParams Params(Function, true);
+        if (!Function || !Params.Set(L"TagContainer", TagContainer) || !Params.Call(const_cast<UAbilitySystemComponent*>(this)))
+        {
+            return false;
+        }
+        return Params.Take<bool>(L"ReturnValue");
     }
 
     const void* const TagAssetInterface = reinterpret_cast<const uint8_t*>(this) + Natives::UAbilitySystemComponent_GameplayTagAssetInterface;

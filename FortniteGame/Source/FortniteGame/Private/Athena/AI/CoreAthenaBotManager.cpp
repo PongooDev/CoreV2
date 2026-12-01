@@ -818,12 +818,21 @@ bool FCoreAthenaBotManager::HasNativePlayerBots()
     // Epic's player bots go live in 8.30 (CL-5793395); 8.20 already has the bot classes (AFortAthenaAIBotController,
     // UFortServerBotManagerAthena) but doesn't run them, so the classes alone don't mark native bots. A build with no
     // changelist in its version string falls back to the class.
+    //
+    // Native Phoebe is used only on a build where Core has made it spawn bots, and that is none yet: 10.40 (CL-9380822)
+    // has Phoebe's assets (BT_Phoebe loads) but Epic enabled no bots in any of its modes, and its spawning policy can't
+    // place bots in the warmup (EQS_Phoebe_BaseNavigation runs once, around FortQueryContext_AthenaCurrentSafeZoneCenter,
+    // which gives nothing until SafeZonePhase >= 0, and the island has no navmesh). So every build runs the backport. The
+    // native spawn code (CreateServerBotManager's restore, AFortAthenaMutator_Bots::SpawnPhoebeMutator, SetSettings' native
+    // branch) stays compiled and unused; see D:\CoreWork\HANDOFF.md, "native Phoebe bots, part 3". A build where it is made
+    // to work sets bSpawnsNativeBots by its changelist.
     static const bool bNative = []
     {
         const uint32_t Changelist = Packed::Changelist();
         const bool bNativeCode = Changelist ? Changelist >= 5793395 : FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController") != nullptr;
+        constexpr bool bSpawnsNativeBots = false;
         // Native bots also need Phoebe's assets (missing in 8.30/8.40's paks, present in 10.40's), else the backport runs.
-        return bNativeCode && StaticLoadObject(UObject::StaticClass(), nullptr, L"/Game/Athena/AI/Phoebe/BehaviorTrees/BT_Phoebe.BT_Phoebe", nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
+        return bSpawnsNativeBots && bNativeCode && StaticLoadObject(UObject::StaticClass(), nullptr, L"/Game/Athena/AI/Phoebe/BehaviorTrees/BT_Phoebe.BT_Phoebe", nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
     }();
     return bNative;
 }

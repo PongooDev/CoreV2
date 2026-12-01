@@ -145,6 +145,10 @@ public:
 
     // Whether 9.30's restoration is in (the device options' SetPropertyOverrideValues then calls it).
     static bool IsRestored() { return bRestored; }
+    // Core's check for the server log (#822, #830): the ids in SharedPropertyIds that the provider's current list
+    // doesn't hold, and that list's holder (nullptr for a pending island list). A client applies an object's values only
+    // once it resolves every one of its ids (10.40 0x1660890), so one unlisted id leaves the whole object unapplied there.
+    int32_t CountUnlistedSharedIds(const AFortPropertyOverrideReplShared*& OutHolder) const;
     static bool SetPropertyOverridesCall(void* This, const void* NewOptions, bool bClobberExisting);
     static void HookCallSites(int32_t GetOptionValueFromNameOffset);
 

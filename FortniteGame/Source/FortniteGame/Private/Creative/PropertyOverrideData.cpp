@@ -82,6 +82,29 @@ void FPropertyOverrideData::FlushPropertyOverrideRepl(const FPropertyOverrideDat
     }
 }
 
+int32_t FPropertyOverrideData::CountUnlistedSharedIds(const AFortPropertyOverrideReplShared*& OutHolder) const
+{
+    OutHolder = nullptr;
+    FPropertyOverrideDataRepl* Repl = GetPropertyOverrideRepl();
+    if (!Repl)
+    {
+        return SharedPropertyIds.Num();
+    }
+    OutHolder = GetPropertyOverrideReplIndex >= 0 ? UFortPropertyOverrideReplComponent::FindReplOverrideData(Repl) : AFortPropertyOverrideReplShared::Get(GetReplProviderObj().Get());
+    const TArray<FPropertyOverrideRepl>& Entries = Repl->GetPropertyOverridesRepl();
+    int32_t Unlisted = 0;
+    for (const FPropertyOverrideId& PropertyId : SharedPropertyIds)
+    {
+        bool bListed = false;
+        for (const FPropertyOverrideRepl& Entry : Entries)
+        {
+            bListed |= Entry.PropertyId == PropertyId;
+        }
+        Unlisted += bListed ? 0 : 1;
+    }
+    return Unlisted;
+}
+
 FPropertyOverrideMk2* FPropertyOverrideData::FindPropertyOverride(const FString& PropertyName, const FString& PropertyScope)
 {
     for (FPropertyOverrideMk2& PropertyOverride : PropertyOverrides)
@@ -172,13 +195,22 @@ void FPropertyOverrideData::AddOrUpdateReplicatedOverride(const FPropertyOverrid
     }
     const FString PropertyScopedName = PropertyOverride.GetScopedName();
     const FPropertyOverrideId PropertyId(PropertyScopedName, PropertyOverride.PropertyData);
+    TArray<FPropertyOverrideRepl>& Entries = Repl->GetPropertyOverridesRepl();
+    // An id this object already shares stays, as long as its current list holds it. 10.40's list is the island's, which
+    // changes when the object does (a device moved to another island): there the id joins the new list, or the clients,
+    // which apply an object's values only once every id resolves, would never apply any of them.
     if (SharedPropertyIds.Contains(PropertyId))
     {
-        return;
+        for (const FPropertyOverrideRepl& Existing : Entries)
+        {
+            if (Existing.PropertyId == PropertyId)
+            {
+                return;
+            }
+        }
     }
     RemoveReplicatedOverride(PropertyScopedName);
 
-    TArray<FPropertyOverrideRepl>& Entries = Repl->GetPropertyOverridesRepl();
     FPropertyOverrideRepl* Entry = nullptr;
     for (FPropertyOverrideRepl& Existing : Entries)
     {

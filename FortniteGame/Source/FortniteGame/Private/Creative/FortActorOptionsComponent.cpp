@@ -115,6 +115,20 @@ bool UFortActorOptionsComponent::SetPropertyOverrideValues(const TMap<FString, F
     Owner->ForceNetUpdate();
     OnAnyPropertyChanged.ProcessMulticastDelegate(nullptr);
     UE_LOG(LogFortCreative, Log, TEXT("SetPropertyOverrideValues: %s takes %d option value(s)"), *Owner->GetName(), NewOptions.Num());
+    if (FPropertyOverrideData::IsRestored())
+    {
+        // The device's values reach a client only if every shared id is in its island's list, and apply only through the
+        // target its BeginPlay set (SetBaseTarget, also what the clients get): log the cases that leave the device unchanged.
+        const FPropertyOverrideData& OptionData = GetMember_PlayerOptionData();
+        const AFortPropertyOverrideReplShared* Holder = nullptr;
+        const int32_t Unlisted = OptionData.CountUnlistedSharedIds(Holder);
+        if (Unlisted > 0 || !OptionData.MutableObject)
+        {
+            UE_LOG(LogFortCreative, Warning, TEXT("PLAYER OPTIONS: %s: %d of its %d shared value(s) aren't in %s's list, target %s (override mode %d)"), *Owner->GetName(),
+                Unlisted, OptionData.SharedPropertyIds.Num(), Holder ? *Holder->GetName() : TEXT("no holder's"), OptionData.MutableObject ? *OptionData.MutableObject->GetName() : TEXT("none"),
+                static_cast<int32_t>(OptionData.OverrideMode));
+        }
+    }
     return true;
 }
 

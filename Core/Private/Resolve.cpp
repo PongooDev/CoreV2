@@ -20256,16 +20256,17 @@ bool Finder::ResolveGameMemberAddedLive(ptrdiff_t OwningGameStateOffset)
     // 10.20 (CL-8456527) keeps HandleGameMemberAdded apart (0x1281F90, "%s: Didn't find existing player state ...",
     // taking the game state, SquadId, TeamIndex and the id): PostReplicatedAdd (0x1286220) reads OwningGameState
     // (mov rcx, [rax+118h]) and tail-jumps to it, so the thunk is taken.
+    // 10.30 CL-8569414's thunk (0x1298FD0) follows a nop instead of int3 padding (10.31 CL-8723043's 0x124B380 an int3).
     if (!Add)
     {
         const uintptr_t Handle = FunctionOf(L"%s: Didn't find existing player state with UniqueId: %s, in team: %d, and in squad: %d");
         for (const uintptr_t Site : Handle ? Finder::CallsTo(Handle, true) : std::vector<uintptr_t>())
         {
-            // A leaf without unwind data: it starts after the int3 padding before it, 16-aligned.
+            // A leaf without unwind data: it starts after the int3 (or nop) padding before it, 16-aligned.
             uintptr_t Thunk = 0;
             for (uintptr_t At = Site; Byte(Site) == 0xE9 && !Thunk && At > Site - 0x20; --At)
             {
-                Thunk = Byte(At - 1) == 0xCC && (At & 0xF) == 0 ? At : 0;
+                Thunk = (Byte(At - 1) == 0xCC || Byte(At - 1) == 0x90) && (At & 0xF) == 0 ? At : 0;
             }
             if (Thunk && ReadsOwner(Thunk, true))
             {

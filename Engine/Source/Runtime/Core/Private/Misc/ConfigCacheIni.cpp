@@ -77,6 +77,11 @@ bool FConfigCacheIni::CombineIntoEngineIni(const wchar_t* What, const wchar_t* T
 
 void FConfigCacheIni::Hook()
 {
+    // UE 4.24 (11.00) has config layers instead.
+    if (!Natives::GetSourceIniHierarchyFilenames)
+    {
+        return;
+    }
     Hooks::Detour(L"GetSourceIniHierarchyFilenames", reinterpret_cast<void*>(Natives::GetSourceIniHierarchyFilenames), &GetSourceIniHierarchyFilenames, &GetSourceIniHierarchyFilenamesOG);
 }
 

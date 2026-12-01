@@ -1303,7 +1303,19 @@ namespace
     void ResolveEngineNet()
     {
         Require(L"UGameInstance::StartGameInstance", Natives::UGameInstance_StartGameInstance, FunctionOf(L"Failed to enter %s: %s. Please check the log for errors."));
-        Require(L"GetSourceIniHierarchyFilenames", Natives::GetSourceIniHierarchyFilenames, FunctionOf(L"%sNotForLicensees/Default%s.ini"));
+        const uintptr_t SourceIniHierarchy = FunctionOf(L"%sNotForLicensees/Default%s.ini");
+        if (!SourceIniHierarchy && Packed::IsPacked() && !Finder::StringRefs(L"{TYPE}").empty())
+        {
+            // 11.00 (UE 4.24, CL-9603448) builds the hierarchy from its static config layers ("{ENGINE}/Config/Base{TYPE}.ini"
+            // and the rest, 0x2284FA0) and has no GetSourceIniHierarchyFilenames. The build is packed, so the detour would
+            // come after PreInit anyway: the server's keys are merged into the loaded config (Boot.cpp).
+            Natives::GetSourceIniHierarchyFilenames = nullptr;
+            Log::Info(L"Finder: GetSourceIniHierarchyFilenames isn't in this build (UE 4.24's config layers); the server's config is merged after load");
+        }
+        else
+        {
+            Require(L"GetSourceIniHierarchyFilenames", Natives::GetSourceIniHierarchyFilenames, SourceIniHierarchy);
+        }
 
         // On 1.9.1 UEngine::LoadMap is moved code, its log reference too: the registers for its Listen call are set in
         // other pieces, so there only the call's target is checked.
@@ -2238,6 +2250,22 @@ namespace
                 break;
             }
             RequestingExit = Stores.front().second;
+        }
+        if (!bAgree || Refs.size() < 2)
+        {
+            // 11.00 (UE 4.24, CL-9603448): RequestExit calls RequestEngineExit (0x229A840), whose one byte store sets
+            // GIsRequestingExit (0x6775436) after the "Engine exit requested" log.
+            const uintptr_t RequestEngineExit = FunctionOf(L"Engine exit requested (reason: %s%s)");
+            std::vector<std::pair<uintptr_t, uintptr_t>> Stores = RequestEngineExit ? MovStores(RequestEngineExit, Finder::FunctionEnd(RequestEngineExit), { 0xC6, 0x05 }, 2, 7) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+            Stores.erase(std::remove_if(Stores.begin(), Stores.end(), [](const auto& Store) { return Byte(Store.first + 6) != 0x01; }), Stores.end());
+            bAgree = Stores.size() == 1;
+            RequestingExit = bAgree ? Stores.front().second : 0;
+            if (bAgree)
+            {
+                Log::Info(L"Finder: GIsRequestingExit is set by RequestEngineExit (+0x{:X})", RequestEngineExit - Finder::ImageBase());
+            }
+            RequireAddress(L"GIsRequestingExit", reinterpret_cast<uintptr_t&>(Natives::GIsRequestingExit), RequestingExit);
+            return;
         }
         RequireAddress(L"GIsRequestingExit", reinterpret_cast<uintptr_t&>(Natives::GIsRequestingExit), bAgree && Refs.size() >= 2 ? RequestingExit : 0);
     }

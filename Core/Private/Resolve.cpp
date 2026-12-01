@@ -19225,7 +19225,15 @@ bool Finder::ResolveFortAssetManagerGameFeatures()
         }
         const uintptr_t End = Finder::FunctionEnd(Entry);
         const uintptr_t Setup = End ? FindInstruction(Entry, End, { 0x41, 0xB1, 0x01, 0x41, 0xB0, 0x07, 0xB2, 0x05, 0xE8 }) : 0;
-        const uintptr_t Setter = Setup ? Finder::RelativeTarget(Setup + 8, 1, 5) : 0;
+        uintptr_t Setter = Setup ? Finder::RelativeTarget(Setup + 8, 1, 5) : 0;
+        // 10.40 (CL-9380822, StartInitialLoading 0x152B090) schedules a store between the bool and the state and sets
+        // this last: mov r9b, 1; mov dword ptr [rax+74h], 3; mov r8b, 7; mov dl, 5; mov rcx, rsi; call 0x150C0B0 (0x152BEE8).
+        for (uintptr_t State = !IsInText(Setter) && End ? FindInstruction(Entry, End, { 0x41, 0xB0, 0x07, 0xB2, 0x05, 0x48, 0x8B, -1, 0xE8 }) : 0; State && !IsInText(Setter);
+             State = FindInstruction(State + 1, End, { 0x41, 0xB0, 0x07, 0xB2, 0x05, 0x48, 0x8B, -1, 0xE8 }))
+        {
+            const bool bRcx = (Byte(State + 7) & 0xF8) == 0xC8;
+            Setter = bRcx && FindInstruction(State - 0x10, State, { 0x41, 0xB1, 0x01 }) ? Finder::RelativeTarget(State + 8, 1, 5) : 0;
+        }
         if (IsInText(Setter))
         {
             Natives::UFortAssetManager_StartInitialLoadingIndex = Index;

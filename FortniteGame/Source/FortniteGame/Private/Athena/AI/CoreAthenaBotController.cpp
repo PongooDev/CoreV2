@@ -7333,6 +7333,15 @@ bool FCoreAthenaBotController::BreakDownFromRoof(float Now, const FVector& Below
     {
         return false;
     }
+    // Under the piece there must be something to land on, no lower than where it is going and at most three levels
+    // down. A catwalk over 10.40's Pressure Plant pit, its goal a few metres lower, was broken and the bots fell 60 m to
+    // their death (CoreV2 #814). The trace starts below the piece so it doesn't hit the piece itself.
+    const float MaxDrop = FMath::Min(Hit.Z - Below.Z + 300.0f, 3.0f * 384.0f);
+    const FVector UnderPiece(Hit.X, Hit.Y, Hit.Z - 60.0f);
+    if (!IsBlocked(Pawn, UnderPiece, FVector(UnderPiece.X, UnderPiece.Y, Hit.Z - MaxDrop)))
+    {
+        return false;
+    }
     StopMoving();
     HarvestTarget = Building;
     HarvestTargetTime = Now;
@@ -8787,7 +8796,10 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
     }
     AFortPlayerPawnAthena* Downed = TargetPawn();
     const FVector DownedLocation = LocationOf(Downed);
-    if (Dist2D(DownedLocation, Location) > 180.0f)
+    // The interaction's reach counts height too: a teammate downed 60 m below at the foot of a drop (10.40's Pressure
+    // Plant pit, CoreV2 #815) was within 180 uu across of the bots on the catwalk above it, and they revived it from
+    // there. Half a building level of height still covers a slope or a step.
+    if (Dist2D(DownedLocation, Location) > 180.0f || FMath::Abs(DownedLocation.Z - Location.Z) > 200.0f)
     {
         // Out of the interaction's reach (the downed pawn crawled off, or the bot was pushed): it starts over there.
         if (ReviveDoneAt > 0.0f)

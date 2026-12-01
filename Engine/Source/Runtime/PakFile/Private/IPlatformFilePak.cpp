@@ -215,11 +215,25 @@ namespace
         {
             return;
         }
-        void*& SigningKey = *reinterpret_cast<void**>(Precacher + Natives::FPakPrecacher_SigningKey);
-        if (SigningKey)
+        if (Natives::FPakPrecacher_SigningKey >= 0)
         {
-            SigningKey = nullptr;  // the reference controller stays, so the precacher's destructor still releases the key
-            Log::Info(L"Pak signing: turned off on the pak precacher, so it checks no pak's signatures");
+            void*& SigningKey = *reinterpret_cast<void**>(Precacher + Natives::FPakPrecacher_SigningKey);
+            if (SigningKey)
+            {
+                SigningKey = nullptr;  // the reference controller stays, so the precacher's destructor still releases the key
+                Log::Info(L"Pak signing: turned off on the pak precacher, so it checks no pak's signatures");
+            }
+        }
+        else if (Natives::FPakPrecacher_bEnableSignatureChecks >= 0)
+        {
+            // 11.00+: RegisterPakFile loads every pak's signatures regardless; this flag alone keeps DoSignatureCheck
+            // (0x2FB9F50) from reading Core's paks' null FPakSignatureFile (exe+0x2FBA091, reading 0x30).
+            bool& bEnableSignatureChecks = *reinterpret_cast<bool*>(Precacher + Natives::FPakPrecacher_bEnableSignatureChecks);
+            if (bEnableSignatureChecks)
+            {
+                bEnableSignatureChecks = false;
+                Log::Info(L"Pak signing: turned off on the pak precacher, so it checks no pak's signatures");
+            }
         }
     }
 

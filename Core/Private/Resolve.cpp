@@ -19280,8 +19280,14 @@ bool Finder::ResolvePakPrecacher()
         const uintptr_t InitializeNewAsyncIO = Finder::Unthunk(reinterpret_cast<uintptr_t>(Natives::FPakPlatformFile_VTable[8]));
         const uintptr_t Disabled = FunctionOf(L"Disabled pak precacher to get an accurate load order. This should only be used to collect gameopenorder.log, as it is quite slow.");
         uintptr_t Singleton = 0;
+        uintptr_t Constructor = 0;  // the last direct call before the cmpxchg: new FPakPrecacher(...)
         Finder::TraceFind(InitializeNewAsyncIO && InitializeNewAsyncIO == Disabled ? InitializeNewAsyncIO : 0, 160, [&](uintptr_t Instruction)
         {
+            if (Byte(Instruction) == 0xE8)
+            {
+                Constructor = Finder::RelativeTarget(Instruction, 1, 5);
+                return false;
+            }
             if (Byte(Instruction) != 0xF0 || (Byte(Instruction + 1) != 0x48 && Byte(Instruction + 1) != 0x4C) || Byte(Instruction + 2) != 0x0F
                 || Byte(Instruction + 3) != 0xB1 || (Byte(Instruction + 4) & 0xC7) != 0x05)
             {
@@ -19310,18 +19316,61 @@ bool Finder::ResolvePakPrecacher()
             return true;
         });
 
-        if (!Singleton || SigningKey < 0x100 || SigningKey > 0x400)
+        // 11.00 (CL-9603448) has no SigningKey: InitializeNewAsyncIO (0x2FC02F0) passes
+        // FCoreDelegates::GetPakSigningKeysDelegate().IsBound() to FPakPrecacher(LowerLevel, bEnableSignatureChecks)
+        // (0x2FB2BB0: movzx esi, r8b ... mov [r14+2C0h], sil), and the read callback (0x2FB4880) starts
+        // DoSignatureCheck (0x2FB9F50) only while it is set.
+        ptrdiff_t EnableSignatureChecks = -1;
+        if (SigningKey < 0 && Singleton && Constructor)
         {
-            Log::Error(L"Finder: FPakPrecacher not found (InitializeNewAsyncIO 0x{:X}, \"Disabled pak precacher\" in 0x{:X}, PakPrecacherSingleton 0x{:X}, SigningKey {})",
+            int32_t Flag = -1;  // the register r8b was copied into
+            Finder::TraceFind(Constructor, 400, [&](uintptr_t Instruction)
+            {
+                const uint8_t Rex = (Byte(Instruction) & 0xF0) == 0x40 ? Byte(Instruction) : 0;
+                const uintptr_t Opcode = Instruction + (Rex ? 1 : 0);
+                if (Flag < 0)
+                {
+                    // movzx r32, r8b: 41/45 0F B6 C0+reg*8
+                    if ((Rex == 0x41 || Rex == 0x45) && Byte(Opcode) == 0x0F && Byte(Opcode + 1) == 0xB6 && (Byte(Opcode + 2) & 0xC7) == 0xC0)
+                    {
+                        Flag = ((Byte(Opcode + 2) >> 3) & 7) | (Rex & 4 ? 8 : 0);
+                    }
+                    return false;
+                }
+                // mov byte ptr [base+disp32], flag8 (no SIB)
+                const uint8_t ModRM = Byte(Opcode + 1);
+                if (Byte(Opcode) != 0x88 || (ModRM >> 6) != 2 || (ModRM & 7) == 4 || (((ModRM >> 3) & 7) | (Rex & 4 ? 8 : 0)) != Flag)
+                {
+                    return false;
+                }
+                EnableSignatureChecks = *reinterpret_cast<const int32_t*>(Opcode + 2);
+                return true;
+            });
+        }
+
+        const bool bSigningKey = SigningKey >= 0x100 && SigningKey <= 0x400;
+        const bool bEnableSignatureChecks = EnableSignatureChecks >= 0x100 && EnableSignatureChecks <= 0x400;
+        if (!Singleton || (!bSigningKey && !bEnableSignatureChecks))
+        {
+            Log::Error(L"Finder: FPakPrecacher not found (InitializeNewAsyncIO 0x{:X}, \"Disabled pak precacher\" in 0x{:X}, PakPrecacherSingleton 0x{:X}, SigningKey {}, constructor 0x{:X}, bEnableSignatureChecks {})",
                 InitializeNewAsyncIO ? InitializeNewAsyncIO - Finder::ImageBase() : 0, Disabled ? Disabled - Finder::ImageBase() : 0,
-                Singleton ? Singleton - Finder::ImageBase() : 0, SigningKey);
+                Singleton ? Singleton - Finder::ImageBase() : 0, SigningKey, Constructor ? Constructor - Finder::ImageBase() : 0, EnableSignatureChecks);
             return false;
         }
 
         Natives::FPakPrecacher_PakPrecacherSingleton = reinterpret_cast<uint8_t**>(Singleton);
-        Natives::FPakPrecacher_SigningKey = SigningKey;
-        Log::Info(L"Finder: FPakPlatformFile::InitializeNewAsyncIO +0x{:X}, FPakPrecacher::PakPrecacherSingleton +0x{:X}, SigningKey +0x{:X}",
-            InitializeNewAsyncIO - Finder::ImageBase(), Singleton - Finder::ImageBase(), SigningKey);
+        if (bSigningKey)
+        {
+            Natives::FPakPrecacher_SigningKey = SigningKey;
+            Log::Info(L"Finder: FPakPlatformFile::InitializeNewAsyncIO +0x{:X}, FPakPrecacher::PakPrecacherSingleton +0x{:X}, SigningKey +0x{:X}",
+                InitializeNewAsyncIO - Finder::ImageBase(), Singleton - Finder::ImageBase(), SigningKey);
+        }
+        else
+        {
+            Natives::FPakPrecacher_bEnableSignatureChecks = EnableSignatureChecks;
+            Log::Info(L"Finder: FPakPlatformFile::InitializeNewAsyncIO +0x{:X}, FPakPrecacher::PakPrecacherSingleton +0x{:X}, bEnableSignatureChecks +0x{:X} (constructor +0x{:X})",
+                InitializeNewAsyncIO - Finder::ImageBase(), Singleton - Finder::ImageBase(), EnableSignatureChecks, Constructor - Finder::ImageBase());
+        }
         return true;
     }();
     return bResolved;

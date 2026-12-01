@@ -218,6 +218,10 @@ namespace Natives
     // it is set.
     inline uint8_t** FPakPrecacher_PakPrecacherSingleton = nullptr;
     inline ptrdiff_t FPakPrecacher_SigningKey = -1;
+    // 11.00+ (UE 4.24 proper), in place of SigningKey: FPakPrecacher::bEnableSignatureChecks (+0x2C0), set by its
+    // constructor (0x2FB2BB0) from GetPakSigningKeysDelegate().IsBound(). The read callback (0x2FB4880) starts
+    // DoSignatureCheck only while it is set.
+    inline ptrdiff_t FPakPrecacher_bEnableSignatureChecks = -1;
     inline const wchar_t* (*FPlatformProcess_UserName)(bool bOnlyAlphaNumeric) = nullptr;
     inline bool (*FPackageName_FindPackagesInDirectory)(TArray<FString>& OutPackages, const FString& RootDir) = nullptr;
     inline FString* FPackageName_MapPackageExtension = nullptr;

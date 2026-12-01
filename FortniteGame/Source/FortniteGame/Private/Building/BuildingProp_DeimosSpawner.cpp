@@ -45,6 +45,10 @@ void ABuildingProp_DeimosSpawner::MinigameStarted_Implementation()
     {
         // 10.10: the rift is ABuildingProp_AISpawner's (CreativeRift), which MinigameEnded destroys (DestroyRift).
         ABuildingProp_AISpawner* Spawner = reinterpret_cast<ABuildingProp_AISpawner*>(this);
+        if (bMinigameStartedChecksEnabled && !bEnableCreativeCreatureSpawners)
+        {
+            return;
+        }
         if (Role == ROLE_Authority && !Spawner->CreativeRift)
         {
             Spawner->SpawnRift();
@@ -64,6 +68,19 @@ void ABuildingProp_DeimosSpawner::MinigameStarted_Implementation()
 void ABuildingProp_DeimosSpawner::MinigameStartedHK(ABuildingProp_DeimosSpawner* This)
 {
     This->MinigameStarted_Implementation();
+}
+
+bool ABuildingProp_DeimosSpawner::IsGatedSpawnRiftStub(uintptr_t Function)
+{
+    // 10.31 (CL-8723043) slot 0x1D0 at 0x13F2B60, 10.40 slot 0x1D1 at 0x13C82F0:
+    // "cmp byte ptr [rcx+bEnableCreativeCreatureSpawners], 0; jnz <empty SpawnRift>; ret".
+    if (!Member_bEnableCreativeCreatureSpawners.IsAvailable() || !Function)
+    {
+        return false;
+    }
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Function);
+    return Code[0] == 0x80 && Code[1] == 0xB9 && *reinterpret_cast<const int32_t*>(Code + 2) == Member_bEnableCreativeCreatureSpawners.GetOffsetChecked()
+        && Code[6] == 0x00 && Code[7] == 0x0F && Code[8] == 0x85 && Code[13] == 0xC3 && Finder::IsStubFunction(Finder::RelativeTarget(Function + 7, 2, 6));
 }
 
 void ABuildingProp_DeimosSpawner::SpawnRift(const FVector& SpawnPosition)
@@ -286,7 +303,8 @@ void ABuildingProp_DeimosSpawner::HookVTables()
         Log::Error(L"Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation slot not found");
         return;
     }
-    if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[MinigameStartedIndex])))
+    bMinigameStartedChecksEnabled = !HasRiftMembers() && IsGatedSpawnRiftStub(reinterpret_cast<uintptr_t>(VTable[MinigameStartedIndex]));
+    if (!bMinigameStartedChecksEnabled && !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[MinigameStartedIndex])))
     {
         Log::Info(L"Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation is native in this build");
         return;
@@ -301,7 +319,10 @@ void ABuildingProp_DeimosSpawner::HookVTables()
             return;
         }
         Hooks::SwapVTable(L"ABuildingProp_DeimosSpawner::MinigameStarted", VTable, MinigameStartedIndex, reinterpret_cast<void*>(&MinigameStartedHK));
-        Log::Info(L"Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation (slot 0x{:X}) is stripped, restored through ABuildingProp_AISpawner::SpawnRift", MinigameStartedIndex);
+        const wchar_t* Gate = !bMinigameStartedChecksEnabled ? L""
+            : static_cast<ABuildingProp_DeimosSpawner*>(Default)->bEnableCreativeCreatureSpawners ? L", which the build gates on bEnableCreativeCreatureSpawners (default object: on)"
+            : L", which the build gates on bEnableCreativeCreatureSpawners (default object: off)";
+        Log::Info(L"Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation (slot 0x{:X}) is stripped, restored through ABuildingProp_AISpawner::SpawnRift{}", MinigameStartedIndex, Gate);
         return;
     }
     if (!AAthenaCreativeRift::HasEncounterSettings() || !UKismetSystemLibrary::HasLoadAsset() || !Finder::ResolveEncounterOverrideCategoryLive())

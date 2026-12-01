@@ -17,12 +17,11 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
 namespace
 {
-    // PopulateOverrideAssets 0x1C9, OnOverrideAssetsLoaded 0x1CA, GetSpawnPosition 0x1CD and GetSpawnRotation 0x1CE on
-    // 10.10, after DestroyRift (0x1C8).
+    // After DestroyRift (10.10/10.31 0x1C8, 10.40 0x1C9): PopulateOverrideAssets +1, OnOverrideAssetsLoaded +2,
+    // NotifyAIPawnSpawned +3, NotifyAIPawnDespawned +4, then GetSpawnPosition and GetSpawnRotation (10.10 +5/+6). 10.31
+    // and 10.40 put NotifyAIPawnKilled (21.40's order) before them, so they are +6/+7 there.
     constexpr int32_t PopulateOverrideAssetsOffset = 1;
     constexpr int32_t OnOverrideAssetsLoadedOffset = 2;
-    constexpr int32_t GetSpawnPositionOffset = 5;
-    constexpr int32_t GetSpawnRotationOffset = 6;
 
     int32_t NextOverrideLoadId = 1;
 
@@ -138,7 +137,7 @@ FVector ABuildingProp_AISpawner::GetSpawnPosition()
 FQuat ABuildingProp_AISpawner::GetSpawnRotation()
 {
     FQuat Result;
-    Virtual<FQuat* (*)(ABuildingProp_AISpawner*, FQuat*)>(this, DestroyRiftIndex + GetSpawnRotationOffset)(this, &Result);
+    Virtual<FQuat* (*)(ABuildingProp_AISpawner*, FQuat*)>(this, DestroyRiftIndex + GetSpawnPositionOffset + 1)(this, &Result);
     return Result;
 }
 
@@ -204,18 +203,23 @@ bool ABuildingProp_AISpawner::HookNatives()
     }
 
     // DestroyRift's exec calls its virtual; its body clears CreativeRift (10.10 0x13EE600, mov qword [this+0B48h], 0), and
-    // GetSpawnPosition reads SpawnLocation's component transform (0x13F7C60). Both checked so the slots after DestroyRift
-    // are taken only in 10.10's order.
+    // GetSpawnPosition reads SpawnLocation's component transform (10.10 0x13F7C60 at +5; 10.31 0x13C53D0 and 10.40
+    // 0x139B180 at +6, after NotifyAIPawnKilled's empty slot). Both checked so the slots are taken only in these orders.
     UObject* Default = Class->GetDefaultObject(false);
     void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
     const int32_t Index = Finder::ImplementationIndex(DestroyRiftFunction);
-    if (!VTable || Index < 0 || !Member_SpawnLocation.IsAvailable() || !Finder::ReadsMemberAt(reinterpret_cast<uintptr_t>(VTable[Index]), Member_CreativeRift.GetOffsetChecked())
-        || !Finder::ReadsMemberAt(reinterpret_cast<uintptr_t>(VTable[Index + GetSpawnPositionOffset]), Member_SpawnLocation.GetOffsetChecked()))
+    int32_t PositionOffset = -1;
+    for (int32_t Offset = 5; VTable && Index >= 0 && Member_SpawnLocation.IsAvailable() && Offset <= 6 && PositionOffset < 0; ++Offset)
+    {
+        PositionOffset = Finder::ReadsMemberAt(reinterpret_cast<uintptr_t>(VTable[Index + Offset]), Member_SpawnLocation.GetOffsetChecked()) ? Offset : -1;
+    }
+    if (PositionOffset < 0 || !Finder::ReadsMemberAt(reinterpret_cast<uintptr_t>(VTable[Index]), Member_CreativeRift.GetOffsetChecked()))
     {
         Log::Error(L"Finder: ABuildingProp_AISpawner's virtuals not found (DestroyRift slot 0x{:X}), so no creature spawner gets its rift", Index);
         return false;
     }
     DestroyRiftIndex = Index;
+    GetSpawnPositionOffset = PositionOffset;
 
     // A finished UKismetSystemLibrary::LoadAsset resumes its FLatentActionInfo: the callback target's ExecutionFunction
     // with the Linkage as its one int32 parameter, UObject::ExecuteUbergraph's signature.
@@ -227,8 +231,8 @@ bool ABuildingProp_AISpawner::HookNatives()
         return false;
     }
     SpawnRiftFunction->SetNativeFunc(&execSpawnRift);
-    Log::Info(L"Finder: ABuildingProp_AISpawner::SpawnRift is stripped, restored (DestroyRift slot 0x{:X}, PopulateOverrideAssets 0x{:X}, OnOverrideAssetsLoaded 0x{:X})",
-        Index, Index + PopulateOverrideAssetsOffset, Index + OnOverrideAssetsLoadedOffset);
+    Log::Info(L"Finder: ABuildingProp_AISpawner::SpawnRift is stripped, restored (DestroyRift slot 0x{:X}, PopulateOverrideAssets 0x{:X}, OnOverrideAssetsLoaded 0x{:X}, GetSpawnPosition 0x{:X})",
+        Index, Index + PopulateOverrideAssetsOffset, Index + OnOverrideAssetsLoadedOffset, Index + PositionOffset);
     return true;
 #else
     return false;

@@ -37,6 +37,8 @@ public:
     DefineOptionalUProperty(bool, bInvulnerable)
     DefineOptionalUProperty(bool, bVisible)
     DefineOptionalUProperty(float, OverrideQueryRadius)
+    // Config. 10.31 and 10.40 keep MinigameStarted_Implementation's check of it around the stripped SpawnRift call.
+    DefineOptionalUProperty(bool, bEnableCreativeCreatureSpawners)
     DefineUProperty(USceneComponent*, SpawnLocation)
     DefineUProperty(AAthenaCreativeRift*, CachedDeimosSpawner)
     // 10.10 (CL-7955722) moves the rift's spawn to ABuildingProp_AISpawner (SpawnRift with no parameters, no
@@ -60,4 +62,8 @@ private:
     TAssetSubclassOf<UClass>* GetSelectedOption(int32_t Option) const;
 
     static void MinigameStartedHK(ABuildingProp_DeimosSpawner* This);
+    // The build's stripped MinigameStarted_Implementation still reads bEnableCreativeCreatureSpawners.
+    static bool IsGatedSpawnRiftStub(uintptr_t Function);
+
+    static inline bool bMinigameStartedChecksEnabled = false;
 };

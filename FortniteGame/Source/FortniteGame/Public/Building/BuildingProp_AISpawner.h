@@ -14,7 +14,8 @@ class USceneComponent;
 // 10.10 (CL-7955722) splits the Creative creature spawner: ABuildingProp_DeimosSpawner (its knobs) derives from this
 // prop, which spawns and destroys the rift. Its own virtuals follow MinigameEnded_Implementation (21.40's order, 10.10's
 // slots): DestroyRift 0x1C8, PopulateOverrideAssets 0x1C9, OnOverrideAssetsLoaded 0x1CA, NotifyAIPawnSpawned 0x1CB,
-// NotifyAIPawnDespawned 0x1CC, GetSpawnPosition 0x1CD, GetSpawnRotation 0x1CE. Only SpawnRift's body is stripped
+// NotifyAIPawnDespawned 0x1CC, GetSpawnPosition 0x1CD, GetSpawnRotation 0x1CE (10.31 adds NotifyAIPawnKilled 0x1CD
+// before GetSpawnPosition, 10.40 one more slot before DestroyRift). Only SpawnRift's body is stripped
 // (its exec calls nullsub_1); the rest are intact but NotifyAIPawnDespawned, which is nullsub_1 in both classes.
 class ABuildingProp_AISpawner : public ABuildingSMActor
 {
@@ -50,5 +51,7 @@ private:
     bool RequestOverrideAssetLoad(int32_t Index);
 
     static inline int32_t DestroyRiftIndex = -1;
+    // GetSpawnRotation follows it.
+    static inline int32_t GetSpawnPositionOffset = 5;
     static inline UFunction* HandleOverrideAssetLoadedFunction = nullptr;
 };

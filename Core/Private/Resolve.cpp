@@ -17688,8 +17688,9 @@ bool Finder::ResolveWeaponPendingDestroyLive(ptrdiff_t PendingDestroyOffset, uin
 namespace
 {
     // Decodes the dedicated server MCP command Abort sends (McpCommandSender), and with bApply sets what it gives. The
-    // Fabricator's natives come from ServerAbortDisintegration's completion (bFabricator) only.
-    bool DecodeMcpCommandRequest(uintptr_t Abort, uintptr_t AbortEnd, bool bFabricator, bool bApply)
+    // Fabricator's natives come from ServerAbortDisintegration's completion (bFabricator) only. bArgumentContext also takes
+    // a context passed on the stack (10.40), tried only after no sender decoded without it.
+    bool DecodeMcpCommandRequest(uintptr_t Abort, uintptr_t AbortEnd, bool bFabricator, bool bApply, bool bArgumentContext = false)
     {
         // The context's fields are frame slots: [rbp+disp8] up to 4.1, [rsp+disp8] on 4.2, whose ServerAbortDisintegration
         // (0xF798F0) keeps no frame pointer. ModRmSite is the ModRM byte; the result is the displacement byte's distance from
@@ -17773,6 +17774,15 @@ namespace
                 const uintptr_t Next = Site + 3 + Slot;
                 Context = Slot && (Byte(Next) == 0x48 || Byte(Next) == 0x49) && Byte(Next + 1) == 0x8B && Byte(Next + 3) == 0xE8 ? Site + 2 + Slot : Context;
             }
+            // 10.40 (CL-9380822) passes the context as the request's fifth argument: lea rax, [frame+Context]; ...; mov
+            // [rsp+20h], rax; ...; call (MakeNewCreativePlot 0x1244695, CommitAccountCosts::Activate 0xF3A1D0). Only looked
+            // for where the register form isn't there.
+            for (uintptr_t Site = Context || !bArgumentContext ? 0 : Credentials; Site && !Context && Site + 10 <= AbortEnd; ++Site)
+            {
+                const uintptr_t Slot = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D ? FrameSlot(Site + 2, 0, bRsp) : 0;
+                const uintptr_t ArgStore = Slot ? FindInstruction(Site + 3 + Slot, std::min(Site + 3 + Slot + 0x10, AbortEnd), { 0x48, 0x89, 0x44, 0x24, 0x20 }) : 0;
+                Context = ArgStore && FindInstruction(ArgStore + 5, std::min(ArgStore + 5 + 0x18, AbortEnd), { 0xE8 }) ? Site + 2 + Slot : 0;
+            }
             if (Copy && UrlName && Credentials && Context)
             {
                 break;
@@ -17832,12 +17842,19 @@ bool Finder::ResolveOutpostMcpRequestLive()
     }
 
     uintptr_t AbortEnd = 0;
-    const uintptr_t Abort = McpCommandSender(AbortEnd, [](uintptr_t Function, uintptr_t End) { return DecodeMcpCommandRequest(Function, End, false, false); });
+    bool bArgumentContext = false;
+    uintptr_t Abort = McpCommandSender(AbortEnd, [](uintptr_t Function, uintptr_t End) { return DecodeMcpCommandRequest(Function, End, false, false); });
+    if (!Abort)
+    {
+        bArgumentContext = true;
+        Abort = McpCommandSender(AbortEnd, [](uintptr_t Function, uintptr_t End) { return DecodeMcpCommandRequest(Function, End, false, false, true); });
+    }
     const bool bFabricator = Abort && Abort == FunctionOf(L"AFortPlayerControllerOutpost::ServerAbortDisintegration");
-    bResolved = DecodeMcpCommandRequest(Abort, AbortEnd, bFabricator, true);
+    bResolved = DecodeMcpCommandRequest(Abort, AbortEnd, bFabricator, true, bArgumentContext);
     if (bResolved && !bFabricator)
     {
-        Log::Info(L"Finder: the MCP command request decoded from +0x{:X} (no ServerAbortDisintegration in this build)", Abort - Finder::ImageBase());
+        Log::Info(L"Finder: the MCP command request decoded from +0x{:X} (no ServerAbortDisintegration in this build{})", Abort - Finder::ImageBase(),
+            bArgumentContext ? L"; its context is the request's stack argument" : L"");
     }
     return bResolved;
 }

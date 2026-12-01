@@ -43,6 +43,7 @@
 #include "Missions/FortMissionStormShield.h"
 #include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortAthenaVehicleSpawner.h"
+#include "Athena/NightNightBase.h"
 #include "Athena/FortOctopusVehicle.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -514,6 +515,8 @@ static void InstallHooks()
             UAthenaAIPerceptionComponent::EnableServerSenses();
             // The players' footsteps reaching that AI's hearing (#730).
             UAthenaAISense_Hearing::HookCallSites();
+            // 10.40's The End (BP_NightNight_Scripting): its three natives' bodies are missing from the exe.
+            ANightNightBase::HookNatives();
             Finder::ResolveLootTierRedirectLive();
             Finder::ResolvePlaylistDataTablesLive();
             AFortPlayerControllerAthena::HookCallSites();

@@ -225,6 +225,8 @@ public:
     DefineUFunction(Cheat)
     DefineUFunction(ServerCheat)
     DefineUFunction(ServerReturnToMainMenu)
+    // BlueprintCallable. Called on the server, it runs ServerReturnToMainMenu there (10.40 0x19C4BE0 ends in its ProcessEvent).
+    DefineUFunction(ReturnToMainMenu)
     // Suicide's RPC: the exec Suicide (BlueprintCallable) sends it while the controller is in the Playing state.
     DefineUFunction(ServerSuicide)
     DefineUFunction(ServerUpdateQuickBarRecordsCache)

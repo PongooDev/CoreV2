@@ -6,6 +6,7 @@
 #include "Engine/EngineTypes.h"
 #include "GameFramework/GameState.h"
 #include "GameFramework/OnlineReplStructs.h"
+#include "GameplayTagContainer.h"
 #include "Misc/DateTime.h"
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
@@ -199,6 +200,10 @@ public:
     // (0x122BCD0); ServerCreateBuildingActor's BuildingClassHandle indexes it.
     DefineUProperty(TArray<UClass*>, AllPlayerBuildableClasses)
     static bool HasAllPlayerBuildableClasses() { return Member_AllPlayerBuildableClasses.IsAvailable(); }
+    // Ability tags blocked for every player; AFortPlayerController::IsBuildingRestricted (10.40 0x436D0A0) is true while
+    // it holds Gameplay.Action.Player.InteractBuild.
+    DefineUProperty(FGameplayTagContainer, ExplicitGloballyBlockedAbilityTags)
+    static bool HasExplicitGloballyBlockedAbilityTags() { return Member_ExplicitGloballyBlockedAbilityTags.IsAvailable(); }
     // 5.0+: the gameplay votes (Mission Control's mission activation and difficulty increase votes).
     DefineUStructArrayProperty(FVoteData, GameplayVotesArray)
     DefineUFunction(OnRep_GameplayVotes)

@@ -687,6 +687,9 @@ private:
     // Where a piece goes (the actor's origin and yaw) and whether its place is clear of the world and of anyone's pieces.
     bool GetPiecePlacement(const FCoreAthenaBotBuildDescriptor& Descriptor, FVector& OutLocation, float& OutYaw) const;
     bool IsPiecePlaceClear(const FCoreAthenaBotBuildDescriptor& Descriptor) const;
+    // Whether the game keeps a player in the bot's place from building: the pawn's Gameplay.Action.Player.BlockBuildMode
+    // (no build mode there) or InteractBuild blocked for the whole game (AFortPlayerController::IsBuildingRestricted).
+    bool IsBuildingRestricted() const;
     // A player piece of the queue's material spawned and initialized as ServerCreateBuildingActor's body does after its
     // checks, with the bot's team; its materials paid.
     bool BuildPiece(const FCoreAthenaBotBuildDescriptor& Descriptor);

@@ -7808,7 +7808,7 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
 {
 #if WITH_SERVER_CODE
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || Descriptors.empty())
+    if (!Pawn || Descriptors.empty() || IsBuildingRestricted())
     {
         return false;
     }
@@ -8117,6 +8117,35 @@ bool FCoreAthenaBotController::IsPiecePlaceClear(const FCoreAthenaBotBuildDescri
 #endif
 }
 
+bool FCoreAthenaBotController::IsBuildingRestricted() const
+{
+#if WITH_SERVER_CODE
+    // A player can't build where the game takes build mode away: the controller's build mode check (10.31 0x68A25E0)
+    // asks the pawn's IGameplayTagAssetInterface::HasMatchingGameplayTag for Gameplay.Action.Player.BlockBuildMode and
+    // refuses build mode while the pawn has it. A gameplay effect grants it, so a bot's pawn has it wherever a player's
+    // would.
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    static const FName BlockBuildModeTag(L"Gameplay.Action.Player.BlockBuildMode", FNAME_Find);
+    static UClass* const TagInterface = FindObject<UClass>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface");
+    static UFunction* const HasMatchingGameplayTag = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:HasMatchingGameplayTag");
+    if (Pawn && !BlockBuildModeTag.IsNone() && TagInterface && HasMatchingGameplayTag && UKismetSystemLibrary::DoesImplementInterface(reinterpret_cast<UObject*>(Pawn), TagInterface))
+    {
+        Reflection::FParams Params(HasMatchingGameplayTag, true);
+        if (Params.Set(L"TagToCheck", FGameplayTag{ BlockBuildModeTag }) && Params.Call(reinterpret_cast<UObject*>(Pawn)) && Params.Take<bool>(L"ReturnValue"))
+        {
+            return true;
+        }
+    }
+    // ServerCreateBuildingActor's own IsBuildingRestricted: InteractBuild in the game state's globally blocked ability tags.
+    static const FName InteractBuildTag(L"Gameplay.Action.Player.InteractBuild", FNAME_Find);
+    UWorld* World = Manager->GetGameMode() ? Manager->GetGameMode()->GetWorld() : nullptr;
+    AFortGameStateZone* GameState = World && AFortGameStateZone::HasExplicitGloballyBlockedAbilityTags() ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    return GameState && !InteractBuildTag.IsNone() && GameState->ExplicitGloballyBlockedAbilityTags.HasTag(FGameplayTag{ InteractBuildTag });
+#else
+    return false;
+#endif
+}
+
 bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& Descriptor)
 {
 #if WITH_SERVER_CODE
@@ -8131,6 +8160,16 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
     if (!Pawn || !World || Kind < 0 || Kind > 2 || Materials[Kind] < BuildingPieceCost || Natives::ABuildingActor_InitializeBuildingActorIndex < 0
         || Natives::ABuildingActor_PostInitializeSpawnedBuildingActorIndex < 0)
     {
+        return false;
+    }
+    // Checked again for each piece: the bot may have moved into a no-build place since the queue started.
+    if (IsBuildingRestricted())
+    {
+        static int32_t LoggedRestricted = 0;
+        if (LoggedRestricted++ < 12)
+        {
+            Log::Info(L"Battle Royale bots: {} leaves a {} out of {}: building is restricted where it is", BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
+        }
         return false;
     }
     UClass* PieceClass = PieceClassFor(Descriptor.BuildingType, Kind);

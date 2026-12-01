@@ -24059,6 +24059,41 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
             }
         }
     }
+    // 10.40 (CL-9380822) defers the restore: slot 0xA1 (0x1357450) calls 0x13BA3E0, which binds the restore (0x13D2960, which
+    // reads SavedDirectlySupportedStatus) to a timer (lea rax, [0x13D2960]), then the structural grid registration
+    // (0x13BA210). Core calls the restore itself.
+    const auto DeferredReader = [SupportOffset](uintptr_t Function)
+    {
+        const uintptr_t End = (std::min)(Finder::FunctionEnd(Function), Function + 0x100);
+        for (uintptr_t Lea = End > Function ? FindInstruction(Function, End, { 0x48, 0x8D, 0x05 }) : 0; Lea; Lea = FindInstruction(Lea + 1, End, { 0x48, 0x8D, 0x05 }))
+        {
+            const uintptr_t Target = Finder::RelativeTarget(Lea, 3, 7);
+            if (IsInText(Target) && Finder::FunctionStart(Target) == Target && Finder::ReadsMemberAt(Target, SupportOffset))
+            {
+                return Target;
+            }
+        }
+        return uintptr_t{ 0 };
+    };
+    for (int32_t Slot = 0; Anchors.BuildingActorVTable && SupportOffset > 0x7F && Slot < Anchors.BuildingActorVTableSlots && !Natives::ABuildingSMActor_ApplySavedSupportStatus; ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(Anchors.BuildingActorVTable[Slot]);
+        if (!IsInText(Function) || IsCoreFunction(Function) || Finder::IsStubFunction(Function))
+        {
+            continue;
+        }
+        const FCalls Calls = Finder::DecodedDirectCalls(Function);
+        for (size_t Index = 0; Index + 1 < Calls.size(); ++Index)
+        {
+            const uintptr_t Reader = Calls[Index + 1].second != Calls[Index].second && Finder::FunctionEnd(Calls[Index].second) ? DeferredReader(Calls[Index].second) : 0;
+            if (Reader)
+            {
+                Natives::ABuildingSMActor_ApplySavedSupportStatus = Reader;
+                Natives::ABuildingSMActor_AddToStructuralGrid = Calls[Index + 1].second;
+                break;
+            }
+        }
+    }
 
     // ClientStartInteracting_Implementation (0x192F710) prepares each selected building as StartInteracting does on the
     // server: its callee that resets BuildingAnimation (0x11B7160).

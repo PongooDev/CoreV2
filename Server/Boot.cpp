@@ -339,6 +339,9 @@ static void InstallHooks()
     // its AI director in PostInitializeComponents (InitializeActorsForPlay, after Listen): 10.10's Athena_GameMode has
     // AISettings from the start, and its CoreGameModeModifiers' PinkOatmealDeimosEncounterModifier spawns an
     // AFortAthenaMutator_Encounter (Retail Row's Fiends) whose BeginPlay needs the director; the first match had none.
+    // 8.30+ (CL-5793395): the static meshes' navigation collision (UNavCollision::CreateOnServer, #792), which the
+    // navigation octree reads as InitializeActorsForPlay registers the map's components, also after Listen. From the game
+    // thread's first frame (below) it came after the first map's, which kept Athena_Terrain's meshes irrelevant.
     if (Configuration::Get().IsBattleRoyale())
     {
         UWorld::OnBeforeBeginPlay = [](UWorld*)
@@ -346,6 +349,10 @@ static void InstallHooks()
             ABuildingFoundation::HookNatives();
             AFortAthenaVehicleSpawner::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();
+            if (Packed::Changelist() >= 5793395)
+            {
+                UNavCollision::CreateOnServer();
+            }
         };
     }
     UNetDriver::Hook();
@@ -481,11 +488,11 @@ static void InstallHooks()
         UFortCheatManager::HookNatives();
         Finder::ResolveNavigationSystemLive();
         // Save the World (#469): the zones' static meshes get the navigation collision a server's have, which the husks'
-        // navmeshes are built on. Battle Royale from 8.30 (CL-5793395) too: its AI walks Epic's navmeshes, built on the
-        // island's meshes once the map loads, after this (10.10's Retail Row Fiends: Athena_Nav_Mall's Deimos navmesh had
-        // only the landscape under the mall, so every rift's Deimos_EQS_RiftSlots failed, the Fiends spawned in the rift or
-        // in the ground and couldn't path to a player, #792). Older Battle Royale keeps the bot backport's navmesh as it is.
-        if (!Configuration::Get().IsBattleRoyale() || Packed::Changelist() >= 5793395)
+        // navmeshes are built on. Battle Royale from 8.30 gets it before the map's components register (OnBeforeBeginPlay
+        // above): its AI walks Epic's navmeshes (10.10's Retail Row Fiends: Athena_Nav_Mall's Deimos navmesh had only the
+        // landscape under the mall, so every rift's Deimos_EQS_RiftSlots failed, the Fiends spawned in the rift or in the
+        // ground and couldn't path to a player, #792). Older Battle Royale keeps the bot backport's navmesh as it is.
+        if (!Configuration::Get().IsBattleRoyale())
         {
             UNavCollision::CreateOnServer();
         }

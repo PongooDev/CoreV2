@@ -351,8 +351,9 @@ namespace Finder
     bool ResolvePreGarbageCollectLive();
     // FCoreDelegates::OnFEngineLoopInitComplete (Natives::FCoreDelegates_OnFEngineLoopInitComplete), from FEngineLoop::
     // Init's broadcast of it. Where this DLL hasn't read the delegate instance layout (the redirect), it is read from that
-    // broadcast's ExecuteIfSafe call, on the heap invocation list builds (UE 4.21+) only. False (logged once) where the
-    // broadcast isn't found.
+    // broadcast's ExecuteIfSafe call, on the heap invocation list builds only. Builds without the boot-timing string
+    // (4.1, 4.2) are read from the broadcast after FThreadHeartBeat::Start. False (logged once) where the broadcast isn't
+    // found.
     bool ResolveEngineLoopInitComplete();
     bool ResolveLoginLive();
     bool ResolveMissionGenerationLive();

@@ -11595,6 +11595,48 @@ bool Finder::ResolveEngineLoopInitComplete()
             break;
         }
     }
+
+    // Builds before the boot-timing scope (4.1 CL-4053532, 4.2 CL-4072250) have no string: the broadcast is the one right
+    // after FThreadHeartBeat::Get().Start() (mov eax, 1; xchg eax, [rcx+disp]; ret) and the packer's last check:
+    //   call Start; call Check; [nop]; lea rcx, Delegate; call Broadcast
+    // with the lea and the call split up by the packer's jumps (TraceFind follows them). 4.1: 0x29F5B9 calls 0x130E720
+    // and 0x139D610, delegate 0x489B900, broadcast 0x2A3AE0 (inc [rcx+64h]); 4.2: 0x2A2EB9 calls 0x12C38E0 and
+    // 0x1351C10, delegate 0x489A490, broadcast 0x2A6F10 (inc [rcx+14h]).
+    if (!Candidates && Finder::HasMovedCode())
+    {
+        const auto IsHeartBeatStart = [](uintptr_t Function)
+        {
+            if (!IsInText(Function) || !IsInText(Function + 12) || Byte(Function) != 0xB8 || *reinterpret_cast<const uint32_t*>(Function + 1) != 1 || Byte(Function + 5) != 0x87)
+            {
+                return false;
+            }
+            return (Byte(Function + 6) == 0x81 && Byte(Function + 11) == 0xC3) || (Byte(Function + 6) == 0x41 && Byte(Function + 8) == 0xC3);
+        };
+        const auto IsLeaRcx = [](uintptr_t Instruction) { return Byte(Instruction) == 0x48 && Byte(Instruction + 1) == 0x8D && Byte(Instruction + 2) == 0x0D; };
+        const auto IsCall = [](uintptr_t Instruction) { return Byte(Instruction) == 0xE8; };
+        for (uintptr_t At = Finder::TextBegin(); At + 10 < Finder::TextEnd(); ++At)
+        {
+            if (Byte(At) != 0xE8 || Byte(At + 5) != 0xE8 || !IsInText(Finder::RelativeTarget(At + 5, 1, 5)) || !IsHeartBeatStart(Finder::RelativeTarget(At, 1, 5)))
+            {
+                continue;
+            }
+            const uintptr_t Lea = Finder::TraceFind(At + 10, 6, IsLeaRcx);
+            const uintptr_t Call = Lea ? Finder::TraceFind(Lea + 7, 6, IsCall) : 0;
+            const uintptr_t Static = Lea ? Finder::RelativeTarget(Lea, 3, 7) : 0;
+            const uintptr_t Target = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
+            if (Call && !IsInText(Static) && IsInText(Target) && LockOffset(Target) >= 0 && Static != Delegate)
+            {
+                Delegate = Static;
+                Broadcast = Target;
+                ++Candidates;
+            }
+        }
+        if (Candidates == 1)
+        {
+            Log::Info(L"Finder: FCoreDelegates::OnFEngineLoopInitComplete's broadcast found after FThreadHeartBeat::Start (no boot-timing string in this build)");
+        }
+    }
+
     const int32_t Lock = Broadcast ? LockOffset(Broadcast) : -1;
     const bool bReadable = Delegate && Finder::IsReadable(reinterpret_cast<const void*>(Delegate), Lock + 4);
     if (Candidates != 1 || !bReadable || *reinterpret_cast<const int32_t*>(Delegate + Lock) != 0)
@@ -11605,17 +11647,21 @@ bool Finder::ResolveEngineLoopInitComplete()
 
     // The redirect reads no console delegates, so it takes the instance layout from this broadcast: call [rax+disp8], the
     // instance's ExecuteIfSafe, four slots after GetHandle in 4.20's order and its 5.30 and 8.20 growths (8.40: call
-    // [rax+50h], slot 10, GetHandle 6). Only the heap list's layout: 4.1's inline one is the console finder's to read.
-    if (Lock == 0x14)
+    // [rax+50h], slot 10, GetHandle 6). The heap list (lock +0x14) holds no inline bytes; 4.1's inline list (lock +0x64)
+    // walks 0x40-byte delegates (shl reg, 6 at 0x2A3B0C: 32 inline bytes, Natives' default) and calls [rax+40h] at 0x2A3B4C.
+    if (Lock == 0x14 || Lock == 0x64)
     {
         int32_t GetHandleIndex = -1;
+        bool bInlineStride = false;
         for (uintptr_t At = Broadcast; At < Broadcast + 0x80 && IsInText(At + 3) && GetHandleIndex < 0; ++At)
         {
             if (Byte(At) == 0xFF && Byte(At + 1) == 0x50 && Byte(At + 2) % 8 == 0)
             {
                 GetHandleIndex = Byte(At + 2) / 8 - 4;
             }
+            bInlineStride |= Byte(At) == 0x48 && Byte(At + 1) == 0xC1 && (Byte(At + 2) & 0xF8) == 0xE0 && Byte(At + 3) == 6;
         }
+        const bool bHeap = Lock == 0x14;
         if (Natives::IDelegateInstance_GetHandleIndexResolved)
         {
             if (GetHandleIndex != Natives::IDelegateInstance_GetHandleIndex)
@@ -11623,12 +11669,15 @@ bool Finder::ResolveEngineLoopInitComplete()
                 Log::Warning(L"Finder: FCoreDelegates::OnFEngineLoopInitComplete's broadcast calls ExecuteIfSafe for GetHandle slot {}, the console's delegates say {}", GetHandleIndex, Natives::IDelegateInstance_GetHandleIndex);
             }
         }
-        else if (GetHandleIndex == 4 || GetHandleIndex == 5 || GetHandleIndex == 6)
+        else if ((GetHandleIndex == 4 || GetHandleIndex == 5 || GetHandleIndex == 6) && (bHeap || (bInlineStride && Natives::NumDelegateInlineBytes == 32)))
         {
-            Natives::NumDelegateInlineBytes = 0;
+            if (bHeap)
+            {
+                Natives::NumDelegateInlineBytes = 0;
+            }
             Natives::IDelegateInstance_GetHandleIndex = GetHandleIndex;
             Natives::IDelegateInstance_GetHandleIndexResolved = true;
-            Log::Info(L"Finder: IDelegateInstance::GetHandle is slot {} (from FCoreDelegates::OnFEngineLoopInitComplete's broadcast; delegates use the heap allocator)", GetHandleIndex);
+            Log::Info(L"Finder: IDelegateInstance::GetHandle is slot {} (from FCoreDelegates::OnFEngineLoopInitComplete's broadcast; delegates use the {} allocator)", GetHandleIndex, bHeap ? L"heap" : L"inline");
         }
     }
 

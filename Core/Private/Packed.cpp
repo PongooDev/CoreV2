@@ -475,6 +475,11 @@ void Packed::WaitForCodeCheck(bool bUntilTicking)
         }
         else
         {
+            // Neither the boot-timing string nor 4.1/4.2's shape found the broadcast: the settle margin is all there is,
+            // and a menu load longer than it patches during the check (#595 on 8.40, #824 on 4.1/4.2 before their finder).
+            // GFrameCounter isn't a safe stand-in for the end of Init: besides FEngineLoop::Tick (4.1 0x2A0244) a timed loop
+            // increments it too (4.1 0x28AA0E0), as UE 4.20's FDefaultGameMoviePlayer::WaitForMovieToFinish, which Init
+            // calls before the check, does.
             const DWORD Settle = TickSettleMs;
             Log::Info(L"Packed exe: a world is up; letting it tick {}ms past the menu-load check before patching", Settle);
             Sleep(Settle);

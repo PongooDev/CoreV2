@@ -16817,13 +16817,33 @@ int32_t Finder::VehicleOnExitVehicleSlot(void** InterfaceVTable, int32_t SeatWea
         }
     }
     EnterIndices.Append(ThunkIndices);
+    // 10.20 (CL-8456527) and 10.30: slot 13 (10.20 0x120E6C0) is a seat-taking check that calls the interface's own slot 123
+    // (+0x3D8, OnPawnEnterSeat's offset), and slot 14 (0x120DCB0, the exit check ServerOnExitVehicle calls with an
+    // FTransform out) shares only FMemory::Free with it, two calls deep. OnEnterVehicle (15, 0x1207830) and OnExitVehicle
+    // (16, 0x1207940) both call their helper (0x1213C10) directly, so a pair sharing a direct callee wins over one that
+    // shares a deeper one; the first deeper pair is kept when no candidate has a direct one.
+    const auto DirectCallees = [](uintptr_t Function, TSet<uintptr_t>& OutTargets)
+    {
+        if (Byte(Function) == 0xE9)
+        {
+            Function = Finder::RelativeTarget(Function, 1, 5);
+        }
+        for (const auto& [Site, Target] : IsInText(Function) ? Finder::DecodedDirectBranches(Function) : decltype(Finder::DecodedDirectBranches(0)){})
+        {
+            OutTargets.Add(Target);
+        }
+    };
+    int32_t DeepEnterIndex = -1;
+    int32_t DeepExitIndex = -1;
     for (const int32_t EnterIndex : EnterIndices)
     {
         const uintptr_t Enter = VTableEntry(InterfaceVTable, EnterIndex);
         TSet<uintptr_t> EnterHelpers;
+        TSet<uintptr_t> EnterCallees;
         if (Enter)
         {
             Helpers(Enter, EnterHelpers);
+            DirectCallees(Enter, EnterCallees);
         }
         for (int32_t Index = EnterIndex + 1; Enter && Index <= EnterIndex + 2; ++Index)
         {
@@ -16834,15 +16854,34 @@ int32_t Finder::VehicleOnExitVehicleSlot(void** InterfaceVTable, int32_t SeatWea
             }
             TSet<uintptr_t> ExitHelpers;
             Helpers(Exit, ExitHelpers);
+            TSet<uintptr_t> ExitCallees;
+            DirectCallees(Exit, ExitCallees);
+            bool bShared = false;
+            bool bSharedDirect = false;
             for (const uintptr_t Helper : ExitHelpers)
             {
                 if (Helper != Enter && EnterHelpers.Contains(Helper))
                 {
-                    Log::Info(L"Finder: IFortVehicleInterface::OnEnterVehicle is slot {}, OnExitVehicle slot {}", EnterIndex, Index);
-                    return Index;
+                    bShared = true;
+                    bSharedDirect |= EnterCallees.Contains(Helper) && ExitCallees.Contains(Helper);
                 }
             }
+            if (bSharedDirect)
+            {
+                Log::Info(L"Finder: IFortVehicleInterface::OnEnterVehicle is slot {}, OnExitVehicle slot {}", EnterIndex, Index);
+                return Index;
+            }
+            if (bShared && DeepExitIndex < 0)
+            {
+                DeepEnterIndex = EnterIndex;
+                DeepExitIndex = Index;
+            }
         }
+    }
+    if (DeepExitIndex >= 0)
+    {
+        Log::Info(L"Finder: IFortVehicleInterface::OnEnterVehicle is slot {}, OnExitVehicle slot {}", DeepEnterIndex, DeepExitIndex);
+        return DeepExitIndex;
     }
     Log::Error(L"Finder: IFortVehicleInterface::OnExitVehicle not found ({} slots reach the seat weapon's OnPawnEnterSeat{})", EnterIndices.Num(),
         EnterIndices.Num() > 0 ? std::format(L", the first {}", EnterIndices[0]) : std::wstring());

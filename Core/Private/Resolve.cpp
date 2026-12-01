@@ -20737,6 +20737,19 @@ int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset)
         // controller right after the death report (0x12AFD5C), and is otherwise 9.20's body: read without it. 8.00 to
         // 10.10 have none there.
         std::erase_if(Calls, [](const std::pair<uintptr_t, uintptr_t>& Call) { return reinterpret_cast<void*>(Call.second) == Natives::SharedEmptyFunction; });
+        // 10.31 (CL-8723043, slot 0x3D1, 0x12753B0, 0x12D bytes) and 10.40 (CL-9380822, 0x1246F50) get the world from the
+        // controller's virtual GetWorld ("mov rax, [rcx]; ...; call qword ptr [rax+140h]"), where 10.20 and 10.30 start with a
+        // direct call, so Zone's handler is the first direct call. Taken for the build's own, no death was stored: a
+        // Creative minigame's respawn had no respawn place and FinishRestartPlayer left the new pawn at the hub's player
+        // start, and nobody who died was out of a Battle Royale match. The indirect call stands in for the direct one.
+        if (!Calls.empty() && Calls[0].second == Zone)
+        {
+            const uintptr_t WorldCall = FindInstruction(Athena, Calls[0].first, { 0xFF, 0x90 });
+            if (WorldCall)
+            {
+                Calls.insert(Calls.begin(), { WorldCall, 0 });
+            }
+        }
         // lea rdx, [reg + disp32] (REX.W 8D, mod 10, reg rdx) and mov rcx, reg (3 bytes) right before the call.
         const auto PawnHandleLea = [](uintptr_t CallSite) -> std::pair<int32_t, int32_t>
         {

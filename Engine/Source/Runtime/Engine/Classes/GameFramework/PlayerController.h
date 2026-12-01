@@ -22,6 +22,7 @@ public:
     DefineUFunction(ClientMessage)
     DefineUFunction(ServerAcknowledgePossession)
     DefineUFunction(ClientSetViewTarget)
+    DefineUFunction(ServerRestartPlayer)
     // The engine's "waiting to respawn": ServerRestartPlayer restarts a Spectating controller only with it.
     DefineBitfieldUProperty(bPlayerIsWaiting)
     static bool HasPlayerIsWaiting() { return Member_bPlayerIsWaiting.IsAvailable(); }

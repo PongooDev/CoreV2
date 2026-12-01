@@ -317,6 +317,25 @@ void AFortPlayerControllerAthena::HookVTables()
         }
     }
 
+    // 11.00 (CL-9603448) overrides APlayerController::ServerRestartPlayer_Implementation in this class with the empty
+    // function (slot 0x101; 10.40's 0x13D3090 logged a "PlayerRespawn" replay event, then called its super's), so a
+    // restart the client asks for (or Core's respawns, which go through the RPC) did nothing. AFortPlayerControllerZone's
+    // (0x1B69050) restarts the player. Core's: the replay event isn't restored, there is no replay on a Core server.
+    if (UObject* ZoneDefault = AFortPlayerControllerZone::StaticClass() ? AFortPlayerControllerZone::StaticClass()->GetDefaultObject(false) : nullptr)
+    {
+        UFunction* const RestartFunction = APlayerController::FindStaticFunction_ServerRestartPlayer();
+        const int32_t RestartIndex = RestartFunction ? Finder::ImplementationIndex(RestartFunction) : -1;
+        void** ZoneVTable = *reinterpret_cast<void***>(ZoneDefault);
+        UObject* AthenaDefault = StaticClass()->GetDefaultObject(false);
+        if (RestartIndex >= 0 && AthenaDefault && (*reinterpret_cast<void***>(AthenaDefault))[RestartIndex] == Natives::SharedEmptyFunction
+            && ZoneVTable[RestartIndex] != Natives::SharedEmptyFunction)
+        {
+            const int32_t Restored = SwapStripped(L"AFortPlayerControllerAthena::ServerRestartPlayer_Implementation", RestartIndex, ZoneVTable[RestartIndex]);
+            Log::Info(L"Finder: AFortPlayerControllerAthena::ServerRestartPlayer_Implementation (slot 0x{:X}) is stripped, restored in {} classes with AFortPlayerControllerZone's 0x{:X}",
+                RestartIndex, Restored, reinterpret_cast<uintptr_t>(ZoneVTable[RestartIndex]) - Finder::ImageBase());
+        }
+    }
+
     if (Member_PlayerDeathReport.IsAvailable() && FFortPlayerDeathReport::StaticStruct())
     {
         const int32_t ReportIndex = Finder::StrippedAthenaPrepareDeathReportIndex(PlayerDeathReportOffset() + FFortPlayerDeathReport::KillerPlayerStateOffset());

@@ -3,6 +3,7 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Creative/FortActorOptionsComponent.h"
+#include "Creative/FortPropertyOverrideReplComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortPlaylistUserOptions.h"
@@ -47,15 +48,34 @@ FWeakObjectPtr& FPropertyOverrideData::GetReplProviderObj() const
     return *reinterpret_cast<FWeakObjectPtr*>(reinterpret_cast<uintptr_t>(&GetMember_PendingPropertyIds()) + sizeof(TArray<FPropertyOverrideId>));
 }
 
+// 10.40+: the provider's own (Cast<IFortPropertyOverrideReplProvider>(ReplProviderObj)->GetPropertyOverrideRepl()), its
+// island's list.
 FPropertyOverrideDataRepl* FPropertyOverrideData::GetPropertyOverrideRepl() const
 {
-    return FPropertyOverrideDataRepl::GetGlobalPropertyOverrideRepl(GetReplProviderObj().Get());
+    UObject* Provider = GetReplProviderObj().Get();
+    if (GetPropertyOverrideReplIndex < 0)
+    {
+        return FPropertyOverrideDataRepl::GetGlobalPropertyOverrideRepl(Provider);
+    }
+    void* Interface = Provider ? Natives::UObject_GetInterfaceAddress(Provider, ReplProviderInterface) : nullptr;
+    using FGetPropertyOverrideRepl = FPropertyOverrideDataRepl* (*)(void*);
+    return Interface ? (*static_cast<FGetPropertyOverrideRepl**>(Interface))[GetPropertyOverrideReplIndex](Interface) : nullptr;
 }
 
-// FlushNetDormancy does nothing for an awake actor, so 9.30's holder is left as it was.
-void FPropertyOverrideData::FlushPropertyOverrideRepl() const
+// FlushNetDormancy does nothing for an awake actor, so 9.30's holder is left as it was. A 10.40 island's list before its
+// holder exists (PendingReplOverrides) has none: the holder takes it when it's spawned.
+void FPropertyOverrideData::FlushPropertyOverrideRepl(const FPropertyOverrideDataRepl* Repl) const
 {
-    AFortPropertyOverrideReplShared* Shared = Natives::AActor_FlushNetDormancy ? AFortPropertyOverrideReplShared::Get(GetReplProviderObj().Get()) : nullptr;
+    if (!Natives::AActor_FlushNetDormancy || !Repl)
+    {
+        return;
+    }
+    AFortPropertyOverrideReplShared* Shared = GetPropertyOverrideReplIndex >= 0 ? UFortPropertyOverrideReplComponent::FindReplOverrideData(Repl) : nullptr;
+    if (!Shared)
+    {
+        AFortPropertyOverrideReplShared* Global = AFortPropertyOverrideReplShared::Get(GetReplProviderObj().Get());
+        Shared = Global && &Global->ReplOverrides == Repl ? Global : nullptr;
+    }
     if (Shared)
     {
         Shared->FlushNetDormancy();
@@ -172,7 +192,7 @@ void FPropertyOverrideData::AddOrUpdateReplicatedOverride(const FPropertyOverrid
     {
         Entry = &Entries[Entries.Emplace(PropertyId, PropertyScopedName, PropertyOverride.PropertyData)];
         Repl->MarkItemDirty(*reinterpret_cast<FFastArraySerializerItem*>(Entry));
-        FlushPropertyOverrideRepl();
+        FlushPropertyOverrideRepl(Repl);
     }
     Entry->ReferenceObjs.Add(FObjectKey(Provider));
     SharedPropertyIds.Add(PropertyId);
@@ -208,7 +228,7 @@ void FPropertyOverrideData::RemoveReplicatedOverride(const FString& PropertyScop
                 {
                     Entries.RemoveAtSwap(EntryIndex);
                     Repl->MarkArrayDirty();
-                    FlushPropertyOverrideRepl();
+                    FlushPropertyOverrideRepl(Repl);
                 }
                 break;
             }
@@ -512,6 +532,61 @@ namespace
     }
 }
 
+// 10.40 (CL-9380822) gives every island its own list (UFortPropertyOverrideReplComponent), which the providers'
+// GetPropertyOverrideRepl returns (the device options' and the mutator list's: mov rcx, [rcx-<to the owner>];
+// jmp 0x16527F0, the owner's island's list), and the clients read only that one. The writers then use the provider's,
+// once the islands' holders are restored; 10.31 and older keep the game state's (their getters return only that).
+void FPropertyOverrideData::HookReplProviders(UClass* OptionsClass, UClass* MutatorListClass)
+{
+#if WITH_SERVER_CODE
+    if (!UFortPropertyOverrideReplComponent::StaticClass())
+    {
+        return;
+    }
+    UClass* Interface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPropertyOverrideReplProvider");
+    if (!Natives::UObject_GetInterfaceAddress)
+    {
+        Finder::ResolveSpottingLive(FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortSpottableActorInterface"));
+    }
+    // The interface vtable's first getter: the thunk to the owner's (mov rcx, [rcx+disp8]; jmp rel32), the same target
+    // for both providers (10.40: slots 2 and 3, the const and the non-const one, are both it).
+    const auto Getter = [&](UClass* Class, int32_t& OutIndex) -> uintptr_t
+    {
+        UObject* Default = Class && Interface && Natives::UObject_GetInterfaceAddress ? Class->GetDefaultObject(false) : nullptr;
+        void* Address = Default ? Natives::UObject_GetInterfaceAddress(Default, Interface) : nullptr;
+        void** VTable = Address && Finder::IsReadable(Address, sizeof(void*)) ? *static_cast<void***>(Address) : nullptr;
+        for (int32_t Index = 0; VTable && Index < 6 && Finder::IsReadable(&VTable[Index], sizeof(void*)); ++Index)
+        {
+            const uintptr_t Thunk = reinterpret_cast<uintptr_t>(VTable[Index]);
+            if (Thunk >= Finder::TextBegin() && Thunk < Finder::TextEnd() && Finder::BodyIs(Thunk, { 0x48, 0x8B, 0x49 }) && reinterpret_cast<const uint8_t*>(Thunk)[4] == 0xE9)
+            {
+                OutIndex = Index;
+                return Finder::RelativeTarget(Thunk + 4, 1, 5);
+            }
+        }
+        return 0;
+    };
+    int32_t OptionsIndex = -1;
+    int32_t MutatorListIndex = -1;
+    const uintptr_t OptionsGetter = Getter(OptionsClass, OptionsIndex);
+    const uintptr_t MutatorListGetter = Getter(MutatorListClass, MutatorListIndex);
+    if (!OptionsGetter || OptionsGetter != MutatorListGetter || OptionsIndex != MutatorListIndex)
+    {
+        Log::Error(L"Finder: IFortPropertyOverrideReplProvider::GetPropertyOverrideRepl not found (device options {}, mutator list {}), so 10.40's island lists of "
+            L"device and island settings stay empty and the clients don't see the values", OptionsGetter != 0, MutatorListGetter != 0);
+        return;
+    }
+    if (!UFortPropertyOverrideReplComponent::HookVTables())
+    {
+        return;
+    }
+    ReplProviderInterface = Interface;
+    GetPropertyOverrideReplIndex = OptionsIndex;
+    Log::Info(L"Finder: IFortPropertyOverrideReplProvider::GetPropertyOverrideRepl is slot {} (the owner's island's list, +0x{:X}): the restored writers use it",
+        OptionsIndex, OptionsGetter - Finder::ImageBase());
+#endif
+}
+
 // 9.30 (CL-7095426) turns FPropertyOverrideData into a plain array whose values replicate through the world's shared list
 // (SharedPropertyIds, FPropertyOverrideDataRepl) and strips every server writer of it: the calls go into the shared
 // return-false function (0x3655E0) or the shared empty one (0x363610). Its options and island settings then never set,
@@ -612,6 +687,7 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     Hooks::RedirectCall(L"UFortActorOptionsComponent::RemovePropertyOverrides -> FPropertyOverrideData::RemovePropertyOverride", reinterpret_cast<uint8_t*>(RemoveSite),
         reinterpret_cast<void*>(&RemovePropertyOverrideCall));
     bRestored = true;
+    HookReplProviders(OptionsClass, MutatorListClass);
 
     const uintptr_t Base = Finder::ImageBase();
     Log::Info(L"Finder: FPropertyOverrideData's writers are stripped, restored at 7 calls (island +0x{:X}/+0x{:X}, volume link +0x{:X}/+0x{:X}, BeginPlay +0x{:X} and "

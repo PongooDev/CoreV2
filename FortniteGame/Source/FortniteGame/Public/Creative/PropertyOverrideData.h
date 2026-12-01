@@ -157,8 +157,8 @@ protected:
     FPropertyOverrideDataRepl* GetPropertyOverrideRepl() const;
     void AddOrUpdateReplicatedOverride(const FPropertyOverrideMk2& PropertyOverride);
     void RemoveReplicatedOverride(const FString& PropertyScopedName);
-    // After the world's list changed: wakes its dormant holder so the change replicates.
-    void FlushPropertyOverrideRepl() const;
+    // After Repl changed: wakes its dormant holder (the game state's, or 10.40's island one) so the change replicates.
+    void FlushPropertyOverrideRepl(const FPropertyOverrideDataRepl* Repl) const;
 
 private:
     // The object this data belongs to (the component, set by its InitializeComponent: SetReplProvider 0x1585040), the
@@ -170,6 +170,11 @@ private:
     static bool SetPropertyOverridesFromOptionsCall(FPropertyOverrideData* This, const UPlaylistUserOptions* UserOptions, bool bClobberExisting);
     static void RevertToDefaultsCall(FPropertyOverrideData* This);
     static bool RemovePropertyOverrideCall(FPropertyOverrideData* This, const FString& PropertyName, const FString& PropertyScope);
+    static void HookReplProviders(UClass* OptionsClass, UClass* MutatorListClass);
 
     static inline bool bRestored = false;
+    // 10.40+: IFortPropertyOverrideReplProvider and its GetPropertyOverrideRepl's slot, which ReplProviderObj's list
+    // comes from (its island's); -1 where the game state's list is everyone's.
+    static inline UClass* ReplProviderInterface = nullptr;
+    static inline int32_t GetPropertyOverrideReplIndex = -1;
 };

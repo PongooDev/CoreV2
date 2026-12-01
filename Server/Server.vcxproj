@@ -459,6 +459,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortVolume.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortActorOptionsComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\PropertyOverrideData.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortPropertyOverrideReplComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayMessageComponentBase.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayMessageDispatcherComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayReceiverMessageComponent.h" />
@@ -771,6 +772,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortVolume.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortActorOptionsComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\PropertyOverrideData.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortPropertyOverrideReplComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayMessageComponentBase.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayMessageDispatcherComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayReceiverMessageComponent.cpp" />

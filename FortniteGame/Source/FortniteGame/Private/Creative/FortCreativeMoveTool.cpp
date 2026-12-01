@@ -330,6 +330,18 @@ void UObjectInteractionBehavior::PlayGameplayAbility(UClass* ActivatedAbilityCla
     }
 }
 
+FActorTemplateRecord::~FActorTemplateRecord()
+{
+    uint8_t* Components = static_cast<uint8_t*>(ActorComponents.GetData());
+    for (int32_t Index = 0; Index < ActorComponents.Num(); ++Index)
+    {
+        FComponentRecord* Component = reinterpret_cast<FComponentRecord*>(Components + static_cast<size_t>(Index) * Natives::LevelSave_ComponentRecordSize);
+        Component->ComponentClassSubPath.~FString();
+        Component->ComponentData.~TArray();
+    }
+    ActorComponents.Empty();
+}
+
 UClass* FActorTemplateRecord::GetActorClass() const
 {
     FWeakObjectPtr Weak;

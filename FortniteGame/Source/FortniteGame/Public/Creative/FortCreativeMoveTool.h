@@ -73,6 +73,9 @@ public:
 
 // The level save's copy of an actor (Epic's FActorTemplateRecord, unreflected): its class, its components' and its own
 // SaveGame properties, as ULevelSaveRecord's CreateTemplate writes it (9.00 0x152B510, 8.51 0x1484DE0).
+// 10.40 (CL-9380822, CreateTemplate 0x17262F0) appends each record's DataHash (FActorTemplateRecord::CalculateRecordHash):
+// a component record is 0x48 there (Natives::LevelSave_ComponentRecordSize), so the components are walked with the
+// build's size rather than as a TArray<FComponentRecord>.
 struct FActorTemplateRecord
 {
     struct FComponentRecord
@@ -89,14 +92,7 @@ struct FActorTemplateRecord
     FActorTemplateRecord() = default;
     FActorTemplateRecord(const FActorTemplateRecord&) = delete;
     FActorTemplateRecord& operator=(const FActorTemplateRecord&) = delete;
-    ~FActorTemplateRecord()
-    {
-        for (FComponentRecord& Component : ActorComponents)
-        {
-            Component.ComponentClassSubPath.~FString();
-            Component.ComponentData.~TArray();
-        }
-    }
+    ~FActorTemplateRecord();
 
     // The class the record spawns (its TSoftClassPtr, set from a live class by CreateTemplate).
     UClass* GetActorClass() const;
@@ -107,12 +103,14 @@ struct FActorTemplateRecord
     int32_t Padding = 0;
     FName ActorClassPath;
     FString ActorClassSubPath;
-    TArray<FComponentRecord> ActorComponents;
+    FScriptArray ActorComponents;
     TArray<uint8_t> ActorData;
+    // 10.40+ only; older builds' CreateTemplate leaves it alone.
+    uint32_t DataHash = 0;
 };
 
 static_assert(sizeof(FActorTemplateRecord::FComponentRecord) == 0x40);
-static_assert(sizeof(FActorTemplateRecord) == 0x50);
+static_assert(sizeof(FActorTemplateRecord) == 0x58);
 
 // The Creative phone (Epic's AFortCreativeMoveTool, Creative/FortCreativeMoveTool.cpp). 9.00 (CL-6337466) compiled its
 // selection and spawning server code out; Core restores it from 8.51's (CL-6165369).

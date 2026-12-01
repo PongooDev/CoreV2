@@ -24104,6 +24104,25 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
     }
     Natives::LevelSave_CreateTemplate = CreateTemplate.size() == 1 ? Finder::FunctionStart(CreateTemplate.front()) : 0;
     Natives::LevelSave_ApplyTemplate = ApplyTemplate.size() == 1 ? Finder::FunctionStart(ApplyTemplate.front()) : 0;
+    // 10.40 (CL-9380822 0x17262F0) adds each component record's DataHash: CreateTemplate indexes the records by 0x48, a
+    // lea r, [r+r*8] (0x172665A: lea rcx, [rsi+rsi*8]; lea rcx, [rax+rcx*8]), where 10.31 (0x174ACB0) shifts by 6.
+    if (Natives::LevelSave_CreateTemplate)
+    {
+        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Natives::LevelSave_CreateTemplate);
+        const uintptr_t End = Finder::FunctionEnd(Natives::LevelSave_CreateTemplate);
+        const size_t Size = End > Natives::LevelSave_CreateTemplate ? End - Natives::LevelSave_CreateTemplate : 0;
+        for (size_t Index = 0; Index + 3 < Size; ++Index)
+        {
+            const uint8_t Rex = Code[Index];
+            const uint8_t Sib = Code[Index + 3];
+            if ((Rex & 0xF8) == 0x48 && Code[Index + 1] == 0x8D && (Code[Index + 2] & 0xC7) == 0x04 && (Sib >> 6) == 3 && ((Sib >> 3) & 7) == (Sib & 7)
+                && ((Rex >> 1) & 1) == (Rex & 1))
+            {
+                Natives::LevelSave_ComponentRecordSize = 0x48;
+                break;
+            }
+        }
+    }
 
     // UKismetSystemLibrary::LineTraceSingle and LineTraceMulti (9.00 0x2D77A70, 0x2D775C0), each called once by its exec,
     // call ConvertToCollisionChannel, ConfigureCollisionParams (0x2D64920), GetWorldFromContextObject, then the world's
@@ -24228,11 +24247,11 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
     Natives::AActor_CalculateComponentsBoundingBoxInLocalSpaceIndex = Natives::AActor_GetComponentsBoundingBoxIndex >= 0 ? Natives::AActor_GetComponentsBoundingBoxIndex + 1 : -1;
 
     Log::Info(L"Finder: AFortCreativeMoveTool server pieces: DetermineActorMoveMode 0x{:X}, GetInteractionBehaviorForActor 0x{:X}, overlap check 0x{:X}; budget CanAddActors 0x{:X}, "
-              L"asset costs 0x{:X}; templates create 0x{:X} apply 0x{:X}; ConfigureCollisionParams 0x{:X}, LineTraceSingleByChannel 0x{:X}, LineTraceMultiByChannel 0x{:X}; "
+              L"asset costs 0x{:X}; templates create 0x{:X} apply 0x{:X} (component record 0x{:X}); ConfigureCollisionParams 0x{:X}, LineTraceSingleByChannel 0x{:X}, LineTraceMultiByChannel 0x{:X}; "
               L"saved support 0x{:X}, structural grid add 0x{:X}, prepare for move 0x{:X}; relevancy delegate 0x{:X}; collision touches slot 0x{:X}; GetComponentsBoundingBox slot 0x{:X}",
         Rva(Natives::AFortCreativeMoveTool_DetermineActorMoveMode), Rva(Natives::AFortCreativeMoveTool_GetInteractionBehaviorForActor),
         Rva(Natives::AFortCreativeMoveTool_IsOverlappingIdenticalActor), Rva(Natives::FFortCreativeBudgetTracker_CanAddActors),
-        Rva(reinterpret_cast<uintptr_t>(Natives::FortCreativeAssetCosts)), Rva(Natives::LevelSave_CreateTemplate), Rva(Natives::LevelSave_ApplyTemplate),
+        Rva(reinterpret_cast<uintptr_t>(Natives::FortCreativeAssetCosts)), Rva(Natives::LevelSave_CreateTemplate), Rva(Natives::LevelSave_ApplyTemplate), Natives::LevelSave_ComponentRecordSize,
         Rva(Natives::KismetSystemLibrary_ConfigureCollisionParams), Rva(Natives::UWorld_LineTraceSingleByChannel), Rva(Natives::UWorld_LineTraceMultiByChannel),
         Rva(Natives::ABuildingSMActor_ApplySavedSupportStatus), Rva(Natives::ABuildingSMActor_AddToStructuralGrid), Rva(Natives::ABuildingSMActor_PrepareForMove),
         Rva(reinterpret_cast<uintptr_t>(Natives::BuildingActorRelevancyChanged)), Natives::ABuildingActor_ResolveCollisionTouchesIndex, Natives::AActor_GetComponentsBoundingBoxIndex);

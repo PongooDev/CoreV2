@@ -22,6 +22,7 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 
 #include <algorithm>
 #include <format>
@@ -355,6 +356,50 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUserHK(AFortAthenaCreativ
     }
 }
 
+void AFortAthenaCreativePortal::HandleClientVolumeChanged(APlayerState* Client, AFortVolume* Volume)
+{
+#if WITH_SERVER_CODE
+    // The rift's count (AFortAthenaCreativePortal::UpdateStatus, 10.40 0x1185B70) takes each controller's volume from the
+    // volume manager's VolumeActivePlayers first (AFortVolumeManager::GetVolumeForPlayerState) and CreativePlotLinkedVolume
+    // only without one. The manager takes a player off an island later than their move (its HandleActorExitedVolume,
+    // bound to the volume's overlap end), after the link's setter has counted the rift: a player back in the hub after
+    // their island still counted "1 of 1" (#803, 10.40). The game counts a rift only at its BeginPlay, its island's load
+    // and unload and the link's setter; its server code that answered the manager is compiled out.
+    if (Role != ROLE_Authority || !Volume || static_cast<AFortVolume*>(LinkedVolume) != Volume)
+    {
+        return;
+    }
+    RefreshPortal();
+    ForceNetUpdate();
+#endif
+}
+
+DEFINE_FUNCTION(AFortAthenaCreativePortal::execHandleClientVolumeChanged)
+{
+    P_GET_OBJECT(APlayerState, Z_Param_Client);
+    P_GET_OBJECT(AFortVolume, Z_Param_Volume);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaCreativePortal*>(Context)->HandleClientVolumeChanged(Z_Param_Client, Z_Param_Volume);
+    P_NATIVE_END;
+}
+
+void AFortAthenaCreativePortal::BindClientVolumeEvents()
+{
+#if WITH_SERVER_CODE
+    AFortVolumeManager* Manager = HandleClientVolumeChangedFunction ? AFortVolumeManager::Get(this) : nullptr;
+    if (!Manager)
+    {
+        return;
+    }
+    const FName Name = HandleClientVolumeChangedFunction->GetFName();
+    FMulticastScriptDelegate& Entered = Manager->OnClientEnterVolume;
+    FMulticastScriptDelegate& Exited = Manager->OnClientExitVolume;
+    Entered.AddUniqueDynamic(this, Name);
+    Exited.AddUniqueDynamic(this, Name);
+#endif
+}
+
 DEFINE_FUNCTION(AFortAthenaCreativePortal::execTeleportPlayer)
 {
     // 7.00's exec (0x14D4580): the pawn, then the rotation, as the stripped body takes them.
@@ -408,6 +453,15 @@ void AFortAthenaCreativePortal::HookNatives()
     };
     Restore(FindStaticFunction_TeleportPlayer(), &execTeleportPlayer, L"TeleportPlayer");
     Restore(FindStaticFunction_TeleportPlayerToLinkedVolume(), &execTeleportPlayerToLinkedVolume, L"TeleportPlayerToLinkedVolume");
+
+    // The volume manager's player events (OnClientEnterVolume, OnClientExitVolume share their signature).
+    const UProperty* const ExitEvent = AFortVolumeManager::HasClientVolumeEvents() && Finder::ResolveClassFunctionMap()
+        ? AFortVolumeManager::StaticClass()->FindPropertyByName(FName(L"OnClientExitVolume")) : nullptr;
+    const UFunction* const ExitSignature = ExitEvent && ExitEvent->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(ExitEvent)->SignatureFunction) : nullptr;
+    HandleClientVolumeChangedFunction = ExitSignature ? StaticClass()->AddNativeFunction(L"HandleClientVolumeChanged", &execHandleClientVolumeChanged, ExitSignature) : nullptr;
+    Log::Info(L"Finder: AFortAthenaCreativePortal's recount on the volume manager's player events {}", HandleClientVolumeChangedFunction ? L"added"
+        : AFortVolumeManager::HasClientVolumeEvents() ? L"not added (no signature or AddNativeFunction failed)" : L"not needed (no OnClientExitVolume)");
 #endif
 }
 
@@ -534,6 +588,7 @@ AFortAthenaCreativePortal* AFortCreativePortalManager::ClaimPortal(AFortPlayerCo
     Portal->SetOwningPlayerState(reinterpret_cast<AFortPlayerState*>(PlayerState));
     MarkPortalUsed(Portal);
     PlayerController->SetOwnedPortal(Portal);
+    Portal->BindClientVolumeEvents();
     Log::Info(L"Creative: {} takes the hub's rift {} (index {}), linked to the island {}", PlayerState->GetPlayerName().ToStdString(), Portal->GetName().ToStdString(),
         static_cast<int32_t>(Portal->PortalIndex), static_cast<AFortVolume*>(Portal->LinkedVolume)->GetName().ToStdString());
     return Portal;

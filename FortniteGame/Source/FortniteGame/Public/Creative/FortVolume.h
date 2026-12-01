@@ -148,6 +148,12 @@ public:
     // SetVolumeState, 8.00 0xEEE730), on the server too.
     DefineUProperty(FMulticastScriptDelegate, OnVolumeStateChanged)
     static bool HasOnVolumeStateChanged() { return Member_OnVolumeStateChanged.IsAvailable(); }
+    // Broadcast with (APlayerState* Client, AFortVolume* Volume) once a player joins or leaves VolumeActivePlayers, the list
+    // the rifts count their island's players from (FFortVolumeActiveUsers::RemovePlayer, 10.40 0x1436E70, broadcasts the
+    // exit after the removal).
+    DefineUProperty(FMulticastScriptDelegate, OnClientEnterVolume)
+    DefineUProperty(FMulticastScriptDelegate, OnClientExitVolume)
+    static bool HasClientVolumeEvents() { return Member_OnClientEnterVolume.IsAvailable() && Member_OnClientExitVolume.IsAvailable(); }
 
     AFortVolume* GetVolumeForActor(const AActor* Actor);
     // The controllers of the players in Volume (the manager's VolumeActivePlayers), the game's own UFunction (from 7.00).

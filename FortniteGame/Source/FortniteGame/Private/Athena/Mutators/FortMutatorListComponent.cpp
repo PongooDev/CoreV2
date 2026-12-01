@@ -28,3 +28,19 @@ UObject* UFortMutatorListComponent::GetMutatorByClass(UClass* MutatorClass) cons
     }
     return Params.Take<UObject*>(L"ReturnValue");
 }
+
+void UFortMutatorListComponent::SetPropertyOverrides(const TMap<FString, FString>& Properties)
+{
+    // TMap can't be copied: the parameter's own map, made by the initialized buffer, takes the pairs.
+    Reflection::FParams Params(FindStaticFunction_SetPropertyOverrides(), true);
+    TMap<FString, FString>* const Parameter = Params.Get<TMap<FString, FString>>(L"Properties");
+    if (!Parameter)
+    {
+        return;
+    }
+    for (const TPair<FString, FString>& Property : Properties)
+    {
+        Parameter->Add(Property.Key, Property.Value);
+    }
+    Params.Call(this);
+}

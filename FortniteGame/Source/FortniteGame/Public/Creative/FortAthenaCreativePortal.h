@@ -11,6 +11,7 @@
 #include <cstdint>
 
 class AFortPlayerControllerAthena;
+class APlayerState;
 class AFortPlayerPawn;
 class AFortPlayerState;
 class AFortVolume;
@@ -80,6 +81,12 @@ public:
     DECLARE_FUNCTION(execTeleportPlayer);
     DECLARE_FUNCTION(execTeleportPlayerToLinkedVolume);
 
+    // Core's: the rift counts its island again (RefreshPortal) when the volume manager adds a player to its island or
+    // takes one off (OnClientEnterVolume, OnClientExitVolume). Bound as a player takes the rift (ClaimPortal).
+    void HandleClientVolumeChanged(APlayerState* Client, AFortVolume* Volume);
+    DECLARE_FUNCTION(execHandleClientVolumeChanged);
+    void BindClientVolumeEvents();
+
     // From 7.00: the two natives, where the build's execs call the stub, and the redirect of ServerLoadPlotForPortal's
     // stripped call. Nothing on older builds (no such class).
     static void HookNatives();
@@ -87,6 +94,8 @@ public:
     static void LoadPlotForUserHK(AFortAthenaCreativePortal* This, const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem);
 
 private:
+    static inline UFunction* HandleClientVolumeChangedFunction = nullptr;
+
     void NotifyTeleportedPlayerPawn(AFortPlayerPawn* PlayerPawn);
     // The end of TeleportPlayerToLinkedVolume, at once or once the travel screen is up: the pawn onto the island, its
     // link to it, the rift's skydive for an arrival in the air (bInAir) and OnPlayerPawnTeleported.

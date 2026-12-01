@@ -2,6 +2,8 @@
 
 #include "Components/ActorComponent.h"
 #include "Containers/Array.h"
+#include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "Creative/PropertyOverrideData.h"
 #include "Reflection.h"
 #include "UObject/ScriptDelegates.h"
@@ -35,4 +37,10 @@ public:
     static bool HasSettingsChanged() { return Member_OnSettingsInitialized.IsAvailable() && Member_OnSettingsChanged.IsAvailable() && Member_PropertyOverrideArray.IsAvailable(); }
 
     UObject* GetMutatorByClass(UClass* MutatorClass) const;
+
+    // The island settings' writer (BlueprintAuthorityOnly; 10.40 0x12555E0): PropertyOverrideArray back to its defaults,
+    // Properties put in, the mutators updated and OnSettingsChanged broadcast. No settings: the defaults alone. 9.30+
+    // strip its RevertToDefaults and SetPropertyOverrides calls, which Core restores (FPropertyOverrideData::HookCallSites).
+    DefineUFunction(SetPropertyOverrides)
+    void SetPropertyOverrides(const TMap<FString, FString>& Properties);
 };

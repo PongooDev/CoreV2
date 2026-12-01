@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Creative/FortLevelSaveComponent.h"
 #include "AsyncTaskQueue.h"
+#include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "BackendRequest.h"
 #include "Creative/FortVolume.h"
@@ -692,6 +693,18 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     Log::Info(L"Creative: No cloud save found. Loading default record for user {} cloudsave={} - {}.", AccountIdOfOwner.ToString().ToStdString(),
         GetCloudSaveFileName().ToStdString(), Status);
     ResetLevelRecord();
+    // The island settings live on the volume (its mutator list's PropertyOverrideArray, which the island's settings
+    // machine fills through its volume link as its record spawns it) and outlive the island: a new island with no
+    // settings of its own kept the last island's (#794, 10.10; a 10.40 default load broadcast no OnSettingsChanged, so
+    // the volume kept the last island's time of day override). Back to the defaults before the record is applied, by
+    // the list's own writer.
+    AActor* const Volume = GetOwner();
+    const TArray<UActorComponent*> Lists = Volume && UFortMutatorListComponent::StaticClass() && UFortMutatorListComponent::FindStaticFunction_SetPropertyOverrides()
+        ? Volume->GetComponentsByClass(UFortMutatorListComponent::StaticClass()) : TArray<UActorComponent*>();
+    if (Lists.Num() > 0)
+    {
+        static_cast<UFortMutatorListComponent*>(Lists[0])->SetPropertyOverrides(TMap<FString, FString>());
+    }
     ApplySaveToWorld();
     FinishPlotLoad(true, L"");
 #endif

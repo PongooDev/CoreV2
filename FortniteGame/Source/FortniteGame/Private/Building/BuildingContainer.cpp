@@ -945,6 +945,11 @@ void ABuildingContainer::HookVTables()
     const uintptr_t StrippedPostLoad = Natives::ABuildingContainer_bPostLoadStripped ? Natives::ABuildingContainer_PostLoad : 0;
     const int32_t InitializeTierGroupDataIndex = Natives::ABuildingContainer_InitializeTierGroupDataIndex;
     std::vector<uintptr_t> RedirectedPostUpdates;
+    const uintptr_t LoggedSpawnLootStub = Finder::LoggedSpawnLootStub();
+    const auto IsStrippedSpawnLoot = [LoggedSpawnLootStub](uintptr_t Function)
+    {
+        return Finder::IsStubFunction(Function) || Finder::IsGetWorldStub(Function, 0) || (LoggedSpawnLootStub && Function == LoggedSpawnLootStub);
+    };
     for (TObjectIterator<UClass> It; It; ++It)
     {
         UClass* Class = *It;
@@ -956,15 +961,16 @@ void ABuildingContainer::HookVTables()
         }
 
         // 1.2 stubs SpawnLoot (return false) and turns the PostUpdate override into a jump to the logging-only parent.
-        // 2.4.2's stub still calls GetWorld when it has authority (Finder::IsGetWorldStub).
+        // 2.4.2's stub still calls GetWorld when it has authority (Finder::IsGetWorldStub); from 10.30 it logs first
+        // (Finder::LoggedSpawnLootStub).
         const uintptr_t SpawnLoot = reinterpret_cast<uintptr_t>(VTable[SpawnLootIndex]);
-        if (Finder::IsStubFunction(SpawnLoot) || Finder::IsGetWorldStub(SpawnLoot, 0))
+        if (IsStrippedSpawnLoot(SpawnLoot))
         {
             Hooks::SwapVTable(L"ABuildingContainer::SpawnLoot", VTable, SpawnLootIndex, reinterpret_cast<void*>(&SpawnLootHK));
         }
         // AKeepItemCoreContainer's override tail-jumps to the stubbed parent.
         else if (const uintptr_t SpawnLootEnd = SpawnLoot >= Finder::TextBegin() && SpawnLoot < Finder::TextEnd() ? Finder::FunctionEnd(SpawnLoot) : 0; SpawnLootEnd > SpawnLoot + 5 && *reinterpret_cast<const uint8_t*>(SpawnLootEnd - 5) == 0xE9
-                 && (Finder::IsStubFunction(Finder::RelativeTarget(SpawnLootEnd - 5, 1, 5)) || Finder::IsGetWorldStub(Finder::RelativeTarget(SpawnLootEnd - 5, 1, 5), 0)))
+                 && IsStrippedSpawnLoot(Finder::RelativeTarget(SpawnLootEnd - 5, 1, 5)))
         {
             Hooks::RedirectCall(L"ABuildingContainer::SpawnLoot (Super)", reinterpret_cast<uint8_t*>(SpawnLootEnd - 5), reinterpret_cast<void*>(&SpawnLootHK));
         }

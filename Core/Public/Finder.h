@@ -721,6 +721,8 @@ namespace Finder
     bool ResolveWeaponAmmoLive(ptrdiff_t AmmoCountOffset, ptrdiff_t ItemEntryGuidOffset);
     bool IsStubFunction(uintptr_t Function);
     bool IsGetWorldStub(uintptr_t Function, uintptr_t Super);
+    // The stripped ABuildingContainer::SpawnLoot that logs its call before IsGetWorldStub's body; 0 when the build has none.
+    uintptr_t LoggedSpawnLootStub();
     bool ResolveLootLive();
     bool ResolveBuildingLootLive();
     bool ResolveHarvestLive(ptrdiff_t AllowResourceDropOffset, uint8_t AllowResourceDropMask);

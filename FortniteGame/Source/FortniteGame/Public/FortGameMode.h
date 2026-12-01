@@ -50,6 +50,11 @@ public:
     DefineUProperty(FName, CurrentPlaylistName)
     static bool HasCurrentPlaylistName() { return Member_CurrentPlaylistName.IsAvailable(); }
     DefineUProperty(FString, CurrentBucketId)
+    // From 8.00 (config): the playlists a dedicated server registers for with the matchmaking service, and those it
+    // won't take. AFortGameSessionDedicated's bucket patterns (10.40 0x17DD5F0) are "<netcl>:<hotfix>:<region>:<playlist>:**"
+    // per playlist served (any playlist, "...:**", without one) and "*:*:*:<playlist>:**" excluded per playlist excluded.
+    DefineUProperty(TArray<FString>, PlaylistsToServe)
+    DefineUProperty(TArray<FString>, PlaylistsToExclude)
     // Before 9.00 (8.51 +0x448). 9.00 moved it to UFortGameInstance::PlaylistManager: use GetPlaylistManager.
     DefineUProperty(UFortPlaylistManager*, PlaylistManager)
     // From 4.0 the game mode keeps the asset's path in DefaultDeathPenaltyData and the loaded asset in DeathPenaltyData.
@@ -70,6 +75,9 @@ public:
     // The playlists: the game mode's PlaylistManager, from 9.00 the world's game instance's (9.00 0x1375970:
     // GetWorld()->OwningGameInstance +0x800). Null without one.
     UFortPlaylistManager* GetPlaylistManager() const;
+    // The server's share of the playlists that run on a map of their own (10.40's The Combine: Athena_Crucible): a server
+    // on such a map serves only its playlists, any other server excludes them.
+    void SetPlaylistsToServe();
 
     TSubclassOf<AGameSession> GetGameSessionClass() const;
     APawn* SpawnDefaultPawnFor_Implementation(AController* NewPlayer, AActor* StartSpot);

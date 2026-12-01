@@ -46,6 +46,52 @@ namespace
     }
 }
 
+namespace
+{
+    struct FPlaylistMap
+    {
+        const wchar_t* PlaylistName;
+        const wchar_t* MapPackage;
+    };
+
+    // Playlists whose map isn't the server's default one. Epic ran them on server pools started on that map with
+    // PlaylistsToServe set, the other pools excluding them: server settings, not in the build (no playlist field, asset or
+    // ini names the map). The Combine's map has the course and its player starts (FortPlayerStart*).
+    constexpr FPlaylistMap PlaylistMaps[] =
+    {
+        { L"Playlist_Crucible_Solo", L"/Game/Athena/Maps/Crucible/Athena_Crucible" },
+    };
+}
+
+void AFortGameMode::SetPlaylistsToServe()
+{
+    if (!Member_PlaylistsToServe.IsAvailable() || !Member_PlaylistsToExclude.IsAvailable())
+    {
+        return;
+    }
+
+    UWorld* World = GetWorld();
+    const FString MapPackage = World ? World->GetOutermost()->GetName() : FString();
+    TArray<FString>& Serve = PlaylistsToServe;
+    TArray<FString>& Exclude = PlaylistsToExclude;
+    for (const FPlaylistMap& Entry : PlaylistMaps)
+    {
+        const bool bOnItsMap = MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0;
+        TArray<FString>& List = bOnItsMap ? Serve : Exclude;
+        bool bListed = false;
+        for (int32_t Index = 0; Index < List.Num() && !bListed; ++Index)
+        {
+            bListed = _wcsicmp(*List[Index], Entry.PlaylistName) == 0;
+        }
+        if (!bListed)
+        {
+            List.Add(FString(Entry.PlaylistName));
+        }
+        Log::Info(L"Matchmaking: {} {} ({}), on {}", bOnItsMap ? L"this server serves only" : L"this server excludes", Entry.PlaylistName, Entry.MapPackage,
+            MapPackage.Len() > 0 ? MapPackage.ToStdString() : L"no map");
+    }
+}
+
 TSubclassOf<AGameSession> AFortGameMode::GetGameSessionClass() const
 {
     if (IsRunningDedicatedServer())

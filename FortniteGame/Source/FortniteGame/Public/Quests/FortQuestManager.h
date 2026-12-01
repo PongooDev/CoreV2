@@ -163,6 +163,10 @@ public:
     DefineUProperty(FWeakObjectPtr, BoundProfile)
     // Broadcast at the end of UpdateQuests, which runs right after every InitQuests.
     DefineUProperty(FMulticastScriptDelegate, OnQuestsUpdated)
+    // 11.00: the XP events of the match (CheckForXPTriggerOnStatEvent), which the player's registered XP component hears
+    // (UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager).
+    DefineUProperty(FMulticastScriptDelegate, OnObjectiveStatXPGranted)
+    DefineUProperty(FMulticastScriptDelegate, OnXpValueDeltasUpdate)
 
     // 7.40 on, server: InitQuests' InitObjectivesAndRegister step (21.40's stat name) puts each quest in the lists of
     // the stat events its current objectives listen to; the native senders' listener check sends nothing for a type
@@ -180,6 +184,7 @@ public:
     // on the warmup island (#475).
     bool CanMakeQuestProgression() const;
     static bool HasCurrentQuests() { return Member_CurrentQuests.IsAvailable() && Member_PendingChanges.IsAvailable(); }
+    static bool HasXPDelegates() { return Member_OnObjectiveStatXPGranted.IsAvailable() && Member_OnXpValueDeltasUpdate.IsAvailable(); }
     // Server ("cheat progressquest", #155): the objective of Quest moves Count on the way SendStatEventWithTags moves it
     // (1.9 0x8A5FB0): Count joins the manager's pending progress for the objective's BackendName, the flush sends it
     // to the profile as UpdateQuests at once, and the player's UpdatedObjectiveStats (replicated) shows the client the

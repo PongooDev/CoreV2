@@ -56,9 +56,12 @@ struct FXPEventInfo
     DefineUProperty(FPrimaryAssetId, Accolade)
 };
 
-// 11.00: the player controller's XP in the match (AFortPlayerControllerAthena::XPComponent). Its OnXPEvent (intact)
-// replicates the event's popup (EventArray) and, for an accolade the asset manager has loaded, keeps it in
-// PlayerAccolades (a higher tier takes its AccoladeToReplace's place); OnXpUpdated adds the XP to the replicated totals.
+class UFortQuestManager;
+
+// 11.00: the player controller's XP in the match (AFortPlayerControllerAthena::XPComponent). Its OnXPEvent (intact, bound
+// to the quest manager's OnObjectiveStatXPGranted) replicates the event's popup (EventArray) and, for an accolade the
+// asset manager has loaded, keeps it in PlayerAccolades (a higher tier takes its AccoladeToReplace's place); OnXpUpdated
+// (bound to OnXpValueDeltasUpdate) adds the XP to the replicated totals.
 class UFortPlayerControllerAthenaXPComponent : public UObject
 {
     DefineUnrealClass(UFortPlayerControllerAthenaXPComponent, FortniteGame)
@@ -68,44 +71,12 @@ class UFortPlayerControllerAthenaXPComponent : public UObject
 public:
     DefineUStructArrayProperty(FAthenaAccolades, PlayerAccolades)
     DefineUProperty(int32_t, TotalXpEarned)
+    // Replicated (OnRep_bRegisteredWithQuestManager); the client's in-match XP bar waits for it.
+    DefineOptionalUProperty(bool, bRegisteredWithQuestManager)
 
     static bool IsAvailable() { return StaticClass() && Member_PlayerAccolades.IsAvailable() && Member_TotalXpEarned.IsAvailable(); }
 
-    void OnXPEvent(FName EventName, uint8_t Priority, int32_t EventXpValue, int32_t TotalXpEarnedInMatch, const FPrimaryAssetId& Accolade)
-    {
-        UFunction* Function = FindStaticFunction_OnXPEvent();
-        if (!Function)
-        {
-            return;
-        }
-        Reflection::FParams Params(Function, true);
-        FXPEventInfo* Event = static_cast<FXPEventInfo*>(Params.GetAddress(L"XPEvent"));
-        if (!Event)
-        {
-            return;
-        }
-        Event->EventName = EventName;
-        Event->Priority = Priority;
-        Event->EventXpValue = EventXpValue;
-        Event->TotalXpEarnedInMatch = TotalXpEarnedInMatch;
-        Event->Accolade = Accolade;
-        Params.Call(this);
-    }
-
-    void OnXpUpdated(int32_t CombatXp, int32_t SurvivalXp, int32_t BonusMedalXp, int32_t ChallengeXp, int32_t MatchXp, int32_t TotalXp)
-    {
-        UFunction* Function = FindStaticFunction_OnXpUpdated();
-        if (!Function)
-        {
-            return;
-        }
-        Reflection::FParams Params(Function);
-        Params.Set(L"InCombatXp", CombatXp);
-        Params.Set(L"InServivalXp", SurvivalXp);
-        Params.Set(L"InBonusMedalXp", BonusMedalXp);
-        Params.Set(L"InChallengeXp", ChallengeXp);
-        Params.Set(L"InMatchXp", MatchXp);
-        Params.Set(L"InTotalXp", TotalXp);
-        Params.Call(this);
-    }
+    // Server: binds OnXPEvent and OnXpUpdated to the quest manager's XP delegates and sets bRegisteredWithQuestManager
+    // (FortQuestManager.cpp, where the delegates are).
+    void RegisterWithQuestManager(UFortQuestManager* QuestManager);
 };

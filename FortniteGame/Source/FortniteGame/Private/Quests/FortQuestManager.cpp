@@ -1246,10 +1246,60 @@ namespace
         return Loaded && Loaded->IsA(AccoladeClass) ? static_cast<UFortAccoladeItemDefinition*>(Loaded) : nullptr;
     }
 
-    // The XP event a row earns: the accolade's XP goes to the XP component's totals by the accolade's kind
-    // (Accolade.Metadata.Combat, Survival, BonusMedals; the rest as match XP), then to its OnXPEvent, which shows the
-    // popup and keeps the accolade for the match's report (AFortGameModeAthena's recordresults).
-    void GrantXPEvent(UFortPlayerControllerAthenaXPComponent* XPComponent, FName EventName, const FPrimaryAssetId& Accolade)
+    // A broadcast of one of the quest manager's XP delegates (Epic's Broadcast, ProcessMulticastDelegate), with the
+    // parameters of its signature.
+    UFunction* XPDelegateSignature(const wchar_t* Name)
+    {
+        const UProperty* Property = UFortQuestManager::StaticClass()->FindPropertyByName(FName(Name, FNAME_Find));
+        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    }
+
+    void BroadcastXpValueDeltasUpdate(UFortQuestManager* QuestManager, int32_t CombatXp, int32_t SurvivalXp, int32_t MedalBonusXp, int32_t ChallengeXp, int32_t MatchXp, int32_t TotalXp)
+    {
+        static UFunction* const Signature = XPDelegateSignature(L"OnXpValueDeltasUpdate");
+        if (!Signature)
+        {
+            return;
+        }
+        Reflection::FParams Params(Signature);
+        Params.Set(L"CombatXp", CombatXp);
+        Params.Set(L"ServivalXp", SurvivalXp);
+        Params.Set(L"MedalBonusXP", MedalBonusXp);
+        Params.Set(L"ChallengeXp", ChallengeXp);
+        Params.Set(L"MatchXp", MatchXp);
+        Params.Set(L"TotalXp", TotalXp);
+        const FMulticastScriptDelegate& Delegate = QuestManager->OnXpValueDeltasUpdate;
+        Delegate.ProcessMulticastDelegate(Params.GetData());
+    }
+
+    void BroadcastObjectiveStatXPGranted(UFortQuestManager* QuestManager, FName EventName, uint8_t Priority, int32_t EventXpValue, int32_t TotalXpEarnedInMatch, const FPrimaryAssetId& Accolade)
+    {
+        static UFunction* const Signature = XPDelegateSignature(L"OnObjectiveStatXPGranted");
+        if (!Signature)
+        {
+            return;
+        }
+        Reflection::FParams Params(Signature, true);
+        FXPEventInfo* Event = static_cast<FXPEventInfo*>(Params.GetAddress(L"XPEvent"));
+        if (!Event)
+        {
+            return;
+        }
+        Event->EventName = EventName;
+        Event->Priority = Priority;
+        Event->EventXpValue = EventXpValue;
+        Event->TotalXpEarnedInMatch = TotalXpEarnedInMatch;
+        Event->Accolade = Accolade;
+        const FMulticastScriptDelegate& Delegate = QuestManager->OnObjectiveStatXPGranted;
+        Delegate.ProcessMulticastDelegate(Params.GetData());
+    }
+
+    // The XP event a row earns: the accolade's XP goes to the registered XP component's totals by the accolade's kind
+    // (Accolade.Metadata.Combat, Survival, BonusMedals; the rest as match XP) through OnXpValueDeltasUpdate, then to its
+    // OnXPEvent through OnObjectiveStatXPGranted, which shows the popup and keeps the accolade for the match's report
+    // (AFortGameModeAthena's recordresults).
+    void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerAthenaXPComponent* XPComponent, FName EventName, const FPrimaryAssetId& Accolade)
     {
         UFortAccoladeItemDefinition* Definition = LoadAccolade(Accolade);
         if (!Definition)
@@ -1273,9 +1323,9 @@ namespace
         const bool bCombat = HasKind(L"Accolade.Metadata.Combat");
         const bool bSurvival = !bCombat && HasKind(L"Accolade.Metadata.Survival");
         const bool bBonusMedal = !bCombat && !bSurvival && HasKind(L"Accolade.Metadata.BonusMedals");
-        XPComponent->OnXpUpdated(bCombat ? Xp : 0, bSurvival ? Xp : 0, bBonusMedal ? Xp : 0, 0, bCombat || bSurvival || bBonusMedal ? 0 : Xp, Xp);
+        BroadcastXpValueDeltasUpdate(QuestManager, bCombat ? Xp : 0, bSurvival ? Xp : 0, bBonusMedal ? Xp : 0, 0, bCombat || bSurvival || bBonusMedal ? 0 : Xp, Xp);
         const int32_t TotalXp = XPComponent->TotalXpEarned;
-        XPComponent->OnXPEvent(EventName, Definition->GetPriority(), Xp, TotalXp, Accolade);
+        BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), Xp, TotalXp, Accolade);
         Log::Info(L"XP events: {} earned {} ({} XP, {} XP in the match)", XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(),
             Definition->GetName().ToStdString(), Xp, TotalXp);
     }
@@ -1284,24 +1334,27 @@ namespace
     // through the XP table's rows (21.40's UFortQuestManagerComponent_Athena::CheckForXPTriggerOnStatEvent, from
     // HandleSendStatEvent). 11.00's quest manager holds their delegates (OnObjectiveStatXPGranted, OnXpValueDeltasUpdate),
     // but the code went with SendStatEventWithTags: nothing uses FFortQuestObjectiveStatXPTableRow's struct (0x210B670 is
-    // only its registration) and nothing writes the XP component's bRegisteredWithQuestManager (+0x21C, only read at
-    // 0x1391F50), so the delegates are never bound. As ShowObjectiveCount does, Core calls the XP component's bound
-    // UFunctions (OnXpUpdated, OnXPEvent 0x139F1E0, both intact) where the quest manager broadcast them.
+    // only its registration). Core broadcasts both to the XP component it registered (RegisterWithQuestManager), whose
+    // OnXpUpdated and OnXPEvent (0x139F1E0) are intact.
     // A row whose event matches (its type, all its target, source and context tags, none of its excluded context tags,
     // and its condition) counts the event: a row with a CountThreshhold earns its accolade once the count reaches it (a
     // medal tier), one without earns it at each event, up to MaxCount times. 🟡 These rules are Core's reading of the
     // row's fields (Epic's function isn't in any build on hand), and bOnceOnly (Splash_First_*, a first time ever) is
     // taken as once a match.
-    void CheckForXPTriggerOnStatEvent(AFortPlayerController* PlayerController, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags,
+    void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags,
         const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count)
     {
-        AFortPlayerControllerAthena* AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() ? Cast<AFortPlayerControllerAthena>(PlayerController) : nullptr;
+        AFortPlayerControllerAthena* AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() && UFortQuestManager::HasXPDelegates()
+            ? Cast<AFortPlayerControllerAthena>(PlayerController) : nullptr;
         UFortPlayerControllerAthenaXPComponent* XPComponent = AthenaController ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr;
         UDataTable* Table = XPComponent && Count > 0 ? QuestEventXPTable() : nullptr;
         if (!Table)
         {
             return;
         }
+        // Possession registers it (AFortPlayerController::Possess); this covers a controller that had no quest manager
+        // then. Registering again changes nothing.
+        XPComponent->RegisterWithQuestManager(QuestManager);
         ForgetGoneXPComponents();
         std::optional<FConditionContext> Conditions;
         static std::unordered_set<std::wstring> ReportedConditions;
@@ -1354,7 +1407,7 @@ namespace
         }
         for (int32_t Index = 0; Index < EarnedEvents.Num(); ++Index)
         {
-            GrantXPEvent(XPComponent, EarnedEvents[Index], EarnedAccolades[Index]);
+            GrantXPEvent(QuestManager, XPComponent, EarnedEvents[Index], EarnedAccolades[Index]);
         }
     }
 
@@ -1371,7 +1424,7 @@ namespace
         const bool bCustom = CustomStat && (static_cast<UDataTable*>(CustomStat->DataTable) || !static_cast<FName>(CustomStat->RowName).IsNone());
         if (PlayerController && !bCustom)
         {
-            CheckForXPTriggerOnStatEvent(PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
+            CheckForXPTriggerOnStatEvent(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
         }
         if (!PlayerController || !UFortQuestManager::HasCurrentQuests())
         {
@@ -1665,6 +1718,34 @@ void UFortQuestManager::HookNatives()
     if (!HandleQuestsUpdatedFunction)
     {
         Log::Error(L"Quests: OnQuestsUpdated can't call Core's HandleQuestsUpdated, so damage challenges get no events");
+    }
+#endif
+}
+
+// 11.00 (CL-9603448): the server's registration of the XP component with its player's quest manager went with the build's
+// server code. Nothing binds the quest manager's XP delegates (the build has no AddDynamic name for OnXPEvent or
+// OnXpUpdated) and nothing writes bRegisteredWithQuestManager (+0x21C, read only by its getter 0x1391F50). That flag is
+// what starts the client's in-match XP bar: OnRep_bRegisteredWithQuestManager (0x139EAD0) reads the athena profile's level
+// and XP (OnProfileReady 0x13991A0) and broadcasts the delegate (+0xD0) that UAthenaXPBarWidget's construct (0x3B3B080,
+// behind UFortRuntimeOptions::bShowXPWidgets, true by default) binds; its handler (0x3B40F70) calls HUD_XP_Bar's
+// InitilizeBar, the only place the bar (Collapsed by default) is made visible.
+void UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager(UFortQuestManager* QuestManager)
+{
+#if WITH_SERVER_CODE
+    UFunction* const XPEventFunction = FindStaticFunction_OnXPEvent();
+    UFunction* const XpUpdatedFunction = FindStaticFunction_OnXpUpdated();
+    if (!QuestManager || !UFortQuestManager::HasXPDelegates() || !XPEventFunction || !XpUpdatedFunction)
+    {
+        return;
+    }
+    FMulticastScriptDelegate& XPGranted = QuestManager->OnObjectiveStatXPGranted;
+    XPGranted.AddUniqueDynamic(this, XPEventFunction->GetFName());
+    FMulticastScriptDelegate& XpDeltas = QuestManager->OnXpValueDeltasUpdate;
+    XpDeltas.AddUniqueDynamic(this, XpUpdatedFunction->GetFName());
+    if (!bRegisteredWithQuestManager)
+    {
+        bRegisteredWithQuestManager = true;
+        Log::Info(L"XP events: {} registered with {}", GetOuter() ? GetOuter()->GetName().ToStdString() : std::wstring(), QuestManager->GetName().ToStdString());
     }
 #endif
 }

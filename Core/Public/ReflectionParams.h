@@ -121,6 +121,12 @@ namespace Reflection
             return true;
         }
 
+        // The parameter struct, for a delegate whose signature is the function (ProcessMulticastDelegate).
+        void* GetData()
+        {
+            return Function ? Buffer.data() : nullptr;
+        }
+
         bool Call(UObject* Object)
         {
             if (!Function || !Object)

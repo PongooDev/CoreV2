@@ -4,6 +4,7 @@
 #include "Abilities/FortAbilityKit.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Abilities/FortPlayerAttrSet.h"
@@ -604,6 +605,12 @@ void AFortPlayerController::Possess(APawn* InPawn)
         if (UFortQuestManager* QuestManager = GetQuestManager(ESubGame::GetInvalid()))
         {
             QuestManager->BindQuestsUpdated();
+            // 11.00: the match's XP events go to the player's XP component, and its client's XP bar shows once it's registered.
+            AFortPlayerControllerAthena* AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(this)) : nullptr;
+            if (UFortPlayerControllerAthenaXPComponent* XPComponent = AthenaController ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr)
+            {
+                XPComponent->RegisterWithQuestManager(QuestManager);
+            }
         }
     }
 

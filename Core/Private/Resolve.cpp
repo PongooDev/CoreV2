@@ -18551,13 +18551,21 @@ bool Finder::ResolveSessionJoinabilityLive(ptrdiff_t MaxPlayersOffset)
     // 7.40 0x47F5C0, 8.30 0x44D340): its first call is Online::GetSessionInterface(World, NAME_None), then "call
     // [rax+2D8h]", the session's GetSessionSettings(SessionName), whose result takes bAllowInvites ("mov [rax+15h], cl").
     // Its GetSessionJoinability makes the same two calls.
+    // 11.00 CL-9603448 (0x751DA0) makes NAME_None out of line first: "xor edx, edx; call FName(EName)" (0x22E89C0),
+    // then "mov r8, [rax]; call Online::GetSessionInterface". Taking that first call crashed #836 (the World pointer
+    // went in as the EName index).
     const uintptr_t Update = Matches == 1 ? VTableEntry(InterfaceVTable, InterfaceSlot + 1) : 0;
     const uintptr_t Get = Matches == 1 ? VTableEntry(InterfaceVTable, InterfaceSlot) : 0;
     const auto FirstCallThenSlot = [](uintptr_t Function, uintptr_t& OutCall)
     {
         const auto Calls = Function ? Finder::DirectCalls(Function, Function + 0x40) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-        OutCall = Calls.empty() ? 0 : Calls.front().second;
-        return Calls.empty() ? -1 : VirtualSlot(FindVirtualCall(Calls.front().first + 5, Calls.front().first + 0x40));
+        size_t Which = 0;
+        if (Calls.size() > 1 && Calls[1].first - Calls[0].first <= 0x18 && FindInstruction(Calls[0].first + 5, Calls[1].first, { 0x4C, 0x8B, 0x00 }))
+        {
+            Which = 1;
+        }
+        OutCall = Calls.empty() ? 0 : Calls[Which].second;
+        return Calls.empty() ? -1 : VirtualSlot(FindVirtualCall(Calls[Which].first + 5, Calls[Which].first + 0x40));
     };
     uintptr_t GetSessionInterface = 0;
     uintptr_t GetSessionInterfaceAgain = 0;

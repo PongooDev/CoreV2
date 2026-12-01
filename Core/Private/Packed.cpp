@@ -62,6 +62,14 @@ namespace
         SetEvent(GEngineLoopInitComplete);
     }
 
+    // A server holds UEngine::Start (RunBeforeEngineStart), so FEngineLoop::Init broadcasts OnFEngineLoopInitComplete
+    // as soon as the standalone world is up, before the redirect can bind to it (#835: 11.00's redirect waited forever).
+    // The server's Core sets this, named per process, when it patches the code and runs the held Start: past the check.
+    HANDLE EngineStartedEvent()
+    {
+        return CreateEventW(nullptr, TRUE, FALSE, std::format(L"Local\\CoreV2.UEngine.Start.{}", GetCurrentProcessId()).c_str());
+    }
+
     // The build's changelist from its version string in .rdata ("++Fortnite+Release-3.5-CL-4000805"); 0 when missing.
 
     uint32_t BuildChangelist()
@@ -468,14 +476,29 @@ void Packed::WaitForCodeCheck(bool bUntilTicking)
         if (bBound)
         {
             Log::Info(L"Packed exe: a world is up; holding the hooks until FEngineLoop::Init broadcasts FCoreDelegates::OnFEngineLoopInitComplete, after the packer's last check");
-            if (WaitForSingleObject(GEngineLoopInitComplete, CheckTimeoutMs) == WAIT_TIMEOUT)
+            const HANDLE EngineStarted = EngineStartedEvent();
+            const HANDLE Signals[] = { GEngineLoopInitComplete, EngineStarted };
+            const DWORD NumSignals = EngineStarted ? 2 : 1;
+            DWORD Signalled = WaitForMultipleObjects(NumSignals, Signals, FALSE, CheckTimeoutMs);
+            if (Signalled == WAIT_TIMEOUT)
             {
                 Log::Warning(L"Packed exe: FEngineLoop::Init hasn't completed after {}s; the load is slow, still holding the hooks", CheckTimeoutMs / 1000);
-                WaitForSingleObject(GEngineLoopInitComplete, INFINITE);
+                Signalled = WaitForMultipleObjects(NumSignals, Signals, FALSE, INFINITE);
+            }
+            if (EngineStarted)
+            {
+                CloseHandle(EngineStarted);
             }
             // Never sooner than the margin the builds were measured with (3.5.1: 1s past the world still died).
             const DWORD Elapsed = GetTickCount() - WorldUp;
-            Log::Info(L"Packed exe: FEngineLoop::Init has completed {}ms after the world came up", Elapsed);
+            if (Signalled == WAIT_OBJECT_0 + 1)
+            {
+                Log::Info(L"Packed exe: the server's Core has started the held engine {}ms after the world came up, past FEngineLoop::Init", Elapsed);
+            }
+            else
+            {
+                Log::Info(L"Packed exe: FEngineLoop::Init has completed {}ms after the world came up", Elapsed);
+            }
             if (Elapsed < TickSettleMs)
             {
                 Sleep(TickSettleMs - Elapsed);
@@ -746,6 +769,11 @@ namespace
                 bStarted = true;
                 Log::Info(L"Packed exe: {} frames past the packer's check; Core patches the code and starts the engine", HeldFrames);
                 GBeforeEngineStart();
+                // Left open, so a redirect that opens it later still finds it set.
+                if (const HANDLE EngineStarted = EngineStartedEvent())
+                {
+                    SetEvent(EngineStarted);
+                }
                 GHeldStart(Engine);
             }
         }

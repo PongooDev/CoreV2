@@ -439,6 +439,8 @@ private:
     FWeakObjectPtr NativeBotMutator;
     bool bEnabled = false;
     bool bHasSettings = false;
+    // The panel's last Force player AIs / Fill switch, which bEnabled doesn't keep on builds with Epic's own bots.
+    bool bSettingsEnabled = false;
     FCoreAthenaBotSettings Settings;
     // The players whose fill choice a warmup answer has given (SetFillAnswered).
     std::set<std::wstring> FillAnsweredAccounts;

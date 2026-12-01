@@ -911,11 +911,14 @@ void FCoreAthenaBotManager::SetTickEnabled(bool bTickEnabled)
 
 void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSettings& InSettings)
 {
-    const bool bChanged = !bHasSettings || bInEnabled != bEnabled || InSettings.Count != Settings.Count || InSettings.Level != Settings.Level
+    // Against the panel's switch, not bEnabled, which Epic's own bots keep off: every warmup report's answer counted as a
+    // change, and logged the playlist's Phoebe each time (#835).
+    const bool bChanged = !bHasSettings || bInEnabled != bSettingsEnabled || InSettings.Count != Settings.Count || InSettings.Level != Settings.Level
         || InSettings.StartingHealth != Settings.StartingHealth || InSettings.StartingShield != Settings.StartingShield
         || InSettings.bEliminationsCountForQuests != Settings.bEliminationsCountForQuests || InSettings.BotFightChance != Settings.BotFightChance
         || InSettings.bFillPlayerTeams != Settings.bFillPlayerTeams || InSettings.NoFillAccounts != Settings.NoFillAccounts;
     bHasSettings = true;
+    bSettingsEnabled = bInEnabled;
     if (!bChanged)
     {
         return;

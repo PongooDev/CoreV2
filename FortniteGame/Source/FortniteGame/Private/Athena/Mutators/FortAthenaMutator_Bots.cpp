@@ -18,6 +18,15 @@ namespace
     constexpr const wchar_t* PhoebePawnClassPath = L"/Game/Athena/AI/Phoebe/BP_PlayerPawn_Athena_Phoebe.BP_PlayerPawn_Athena_Phoebe_C";
     constexpr const wchar_t* BaseQueryPath = L"/Game/Athena/AI/Phoebe/EQS/EQS_Phoebe_BaseNavigation.EQS_Phoebe_BaseNavigation";
     constexpr const wchar_t* PlacementQueryPath = L"/Game/Athena/AI/Phoebe/EQS/EQS_Phoebe_SpawnAroundPOI.EQS_Phoebe_SpawnAroundPOI";
+    // 11.00 (CL-9603448): Epic's own bots mutator, which the Battle Royale playlists' GameplayMod_Phoebe_DM_* modifiers
+    // spawn (as BP_Phoebe_Mutator_DM_Solo and its siblings, children of it).
+    constexpr const wchar_t* PhoebeMutatorClassPath = L"/Game/Athena/AI/Phoebe/BP_Phoebe_Mutator.BP_Phoebe_Mutator_C";
+}
+
+UClass* AFortAthenaMutator_Bots::GetPlaylistPhoebeMutatorClass()
+{
+    static UClass* const MutatorClass = LoadObject<UClass>(nullptr, PhoebeMutatorClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+    return MutatorClass;
 }
 
 AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameModeAthena* GameMode, int32_t NumBots)
@@ -27,6 +36,27 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
     {
         return nullptr;
     }
+    // A build whose playlists carry Phoebe (11.00+) has Epic's mutator Blueprint, with its own spawning data, skill sets
+    // and tables: that one is placed, as a playlist's modifier would place it. Its count is Epic's (the spawning tables
+    // fill the match up to the playlist's MaxPlayers), so NumBots isn't applied.
+    if (UClass* PlaylistMutatorClass = GetPlaylistPhoebeMutatorClass())
+    {
+        FTransform SpawnTransform;
+        SpawnTransform.Rotation.W = 1.0f;
+        AFortAthenaMutator_Bots* Mutator = Cast<AFortAthenaMutator_Bots>(UGameplayStatics::BeginDeferredActorSpawnFromClass(GameMode, PlaylistMutatorClass, SpawnTransform,
+            ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+        if (!Mutator)
+        {
+            Log::Error(L"Battle Royale bots: {} didn't spawn", PlaylistMutatorClass->GetName().ToStdString());
+            return nullptr;
+        }
+        UGameplayStatics::FinishSpawningActor(Mutator, SpawnTransform);
+        UObject* Manager = GameMode->GetServerBotManager();
+        Log::Info(L"Battle Royale bots: {} spawns Phoebe on a playlist that has none (Epic's spawning data); the game mode's server bot manager is {}",
+            Mutator->GetName().ToStdString(), Manager ? Manager->GetName().ToStdString() : std::wstring(L"none"));
+        return Mutator;
+    }
+
     UClass* ManagerClass = LoadObject<UClass>(nullptr, PhoebeManagerClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
     UClass* PawnClass = LoadObject<UClass>(nullptr, PhoebePawnClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
     UObject* BaseQuery = StaticLoadObject(UEnvQuery::StaticClass(), nullptr, BaseQueryPath, nullptr, LOAD_NoWarn | LOAD_Quiet);

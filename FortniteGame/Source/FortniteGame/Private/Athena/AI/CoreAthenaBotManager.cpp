@@ -824,13 +824,15 @@ bool FCoreAthenaBotManager::HasNativePlayerBots()
     // place bots in the warmup (EQS_Phoebe_BaseNavigation runs once, around FortQueryContext_AthenaCurrentSafeZoneCenter,
     // which gives nothing until SafeZonePhase >= 0, and the island has no navmesh). So every build runs the backport. The
     // native spawn code (CreateServerBotManager's restore, AFortAthenaMutator_Bots::SpawnPhoebeMutator, SetSettings' native
-    // branch) stays compiled and unused; see D:\CoreWork\HANDOFF.md, "native Phoebe bots, part 3". A build where it is made
-    // to work sets bSpawnsNativeBots by its changelist.
+    // branch) stays compiled and unused there; see D:\CoreWork\HANDOFF.md, "native Phoebe bots, part 3".
+    // Chapter 2 (11.00 CL-9603448) is where Epic's bots went live: its Battle Royale playlists place them (ModifierList
+    // GameplayMod_Phoebe_DM_*, whose Mutators are BP_Phoebe_Mutator_DM_* and FortAthenaMutator_BotsWinCondition) and its
+    // paks have the island's navmesh level (Apollo_Nav_Gameplay). A build with Epic's mutator Blueprint runs Phoebe.
     static const bool bNative = []
     {
         const uint32_t Changelist = Packed::Changelist();
         const bool bNativeCode = Changelist ? Changelist >= 5793395 : FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController") != nullptr;
-        constexpr bool bSpawnsNativeBots = false;
+        const bool bSpawnsNativeBots = bNativeCode && AFortAthenaMutator_Bots::GetPlaylistPhoebeMutatorClass() != nullptr;
         // Native bots also need Phoebe's assets (missing in 8.30/8.40's paks, present in 10.40's), else the backport runs.
         return bSpawnsNativeBots && bNativeCode && StaticLoadObject(UObject::StaticClass(), nullptr, L"/Game/Athena/AI/Phoebe/BehaviorTrees/BT_Phoebe.BT_Phoebe", nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
     }();
@@ -927,13 +929,22 @@ void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSet
     }
     bEnabled = bInEnabled;
     Settings = InSettings;
-    if (bEnabled && HasNativePlayerBots())
+    if (HasNativePlayerBots())
     {
-        // Epic's own bots (Phoebe, 10.40+): the backport stays off, and the panel says how many bots the match's bots
-        // mutator keeps spawned, as a playlist's bot count did. Force player AIs' count is that number; Fill players' teams
-        // alone asks for a full match (the mutator caps its count at the playlist's MaxPlayers less the players, and Epic's
-        // manager picks the bots' teams).
+        // Epic's own bots (Phoebe, 11.00+): the backport stays off. The playlists Epic gave bots place their own mutator,
+        // with no setting needed. Force player AIs (or Fill players' teams) puts Phoebe on a playlist that has none.
         bEnabled = false;
+        if (!bInEnabled)
+        {
+            return;
+        }
+        AFortGameModeAthena* const Athena = GetGameMode();
+        const TArray<AActor*> PlaylistMutators = Athena ? UGameplayStatics::GetAllActorsOfClass(Athena, AFortAthenaMutator_Bots::StaticClass()) : TArray<AActor*>();
+        if (PlaylistMutators.Num() > 0 && !NativeBotMutator.Get())
+        {
+            Log::Info(L"Battle Royale bots: the playlist's own Phoebe ({}) runs the match's bots", PlaylistMutators[0]->GetName().ToStdString());
+            return;
+        }
         constexpr int32_t FullMatchBots = 100;
         const int32_t NumBots = Settings.Count > 0 ? Settings.Count : (Settings.bFillPlayerTeams ? FullMatchBots : 0);
         if (NumBots > 0 && !NativeBotMutator.Get())

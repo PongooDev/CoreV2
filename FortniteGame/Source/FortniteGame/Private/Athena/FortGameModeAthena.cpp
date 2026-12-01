@@ -101,7 +101,8 @@ FString AFortGameModeAthena::DefaultMatchURL()
 {
     // BP_ZT_Athena: the zone theme of Battle Royale's map (ZoneToUse /Game/Athena/Maps/Athena_Terrain, ZoneGameMode
     // Athena_GameMode_C, PlaylistId 2 solo; Core-Docs Athena-Boot-1.7.2.md §1 D5). The match's own playlist comes with
-    // its matchmaking assignment. Builds whose Battle Royale map is named elsewhere (Chapter 2's) need their own source.
+    // its matchmaking assignment. Chapter 2 (11.00 CL-9603448) drops BP_ZT_Athena for BP_ZT_Apollo (ZoneToUse
+    // /Game/Athena/Apollo/Maps/Apollo_Terrain, the same game mode, PlaylistId 2).
     // The engine asks for its default map many times while it starts.
     static FString Cached;
     if (Cached.Len() > 0)
@@ -109,8 +110,13 @@ FString AFortGameModeAthena::DefaultMatchURL()
         return Cached;
     }
 
-    constexpr const wchar_t* ThemeClassPath = L"/Game/World/ZoneThemes/PvP/BP_ZT_Athena.BP_ZT_Athena_C";
-    UClass* ThemeClass = LoadObject<UClass>(nullptr, ThemeClassPath);
+    const wchar_t* ThemeClassPath = L"/Game/World/ZoneThemes/PvP/BP_ZT_Athena.BP_ZT_Athena_C";
+    UClass* ThemeClass = LoadObject<UClass>(nullptr, ThemeClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+    if (!ThemeClass)
+    {
+        ThemeClassPath = L"/Game/World/ZoneThemes/PvP/BP_ZT_Apollo.BP_ZT_Apollo_C";
+        ThemeClass = LoadObject<UClass>(nullptr, ThemeClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+    }
     UFortZoneTheme* Theme = ThemeClass ? Cast<UFortZoneTheme>(ThemeClass->GetDefaultObject()) : nullptr;
     const TAssetPtr<UWorld>* Zone = Theme ? &static_cast<TAssetPtr<UWorld>&>(Theme->ZoneToUse) : nullptr;
     const FString Map = Zone ? Zone->ToStringReference().GetLongPackageName() : FString();

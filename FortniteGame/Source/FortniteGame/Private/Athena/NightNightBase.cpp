@@ -1,7 +1,9 @@
 #include "pch.h"
 #include "Athena/NightNightBase.h"
+#include "Athena/FortPlayerControllerAthena.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortRuntimeOptions.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
 #include "Log.h"
@@ -25,14 +27,23 @@ void ANightNightBase::MakePreparationsForNightNight()
 void ANightNightBase::ReturnToNight()
 {
 #if WITH_SERVER_CODE
-    // 🟡 Inferred: Epic's server sent its players on to the black hole here. The Blueprint's own way out of the event,
-    // ReturnAllPlayersToMenu (the joiners past ActualPointOfNoReturn), calls ReturnToMainMenu on every controller
-    // (UFortKismetLibrary::GetAllFortPlayerControllers); this does the same once, as the sequence ends, so every player
-    // goes back to the lobby, where the backend's calendar has The End over.
+    // 🟡 Inferred (no build has the body): Epic's server sent its players to the black hole here. 10.40's client goes
+    // there on AFortPlayerControllerAthena::ClientReportPhaseFound("NoBernieNo") (0x1233280), a client RPC nothing in the
+    // exe sends (its thunk was dropped with its server-side caller). Core-Backend's DefaultRuntimeOptions hotfix sets
+    // RockyRidgeFlags to something else while its admin has the black hole off; then the players go back to the lobby,
+    // as the Blueprint's own ReturnAllPlayersToMenu does for the joiners past ActualPointOfNoReturn.
     UWorld* World = Role == ROLE_Authority ? GetWorld() : nullptr;
     AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+    if (!GameState)
+    {
+        return;
+    }
+    const FString NightNightPhase(L"NoBernieNo");
+    const UFortRuntimeOptions* Options = UFortRuntimeOptions::HasRockyRidgeFlags() ? UFortRuntimeOptions::Get() : nullptr;
+    const bool bToTheNight = AFortPlayerControllerAthena::FindStaticFunction_ClientReportPhaseFound()
+        && (!Options || Options->RockyRidgeFlags == NightNightPhase);
     UFunction* ReturnToMainMenu = AFortPlayerController::FindStaticFunction_ReturnToMainMenu();
-    if (!GameState || !ReturnToMainMenu)
+    if (!bToTheNight && !ReturnToMainMenu)
     {
         return;
     }
@@ -44,10 +55,19 @@ void ANightNightBase::ReturnToNight()
             Controllers.Add(Controller);
         }
     }
-    Log::Info(L"The End: ReturnToNight, {} players go back to the lobby", Controllers.Num());
+    Log::Info(L"The End: ReturnToNight, {} players go {}", Controllers.Num(), bToTheNight ? L"to the black hole (ClientReportPhaseFound NoBernieNo)"
+        : L"back to the lobby (the backend has the black hole off)");
     for (AFortPlayerController* Controller : Controllers)
     {
-        Controller->ProcessEvent(ReturnToMainMenu, nullptr);
+        AFortPlayerControllerAthena* Athena = bToTheNight ? Cast<AFortPlayerControllerAthena>(Controller) : nullptr;
+        if (Athena)
+        {
+            Athena->ClientReportPhaseFound(NightNightPhase);
+        }
+        else if (ReturnToMainMenu)
+        {
+            Controller->ProcessEvent(ReturnToMainMenu, nullptr);
+        }
     }
 #endif
 }

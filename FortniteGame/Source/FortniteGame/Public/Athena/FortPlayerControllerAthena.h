@@ -225,11 +225,18 @@ public:
     // PlayWinEffects with a finisher's pawn, and GameState->OnWinnerAnnounced (the victory slow motion) when that pawn
     // is the player's own.
     DefineUFunction(ClientNotifyTeamWon)
+    // 10.40 (Net, NetReliable, NetClient): its _Implementation (Athena vtable +0x2560, 0x1233280) is The End's way into the
+    // black hole. With Phase "NoBernieNo" it sets the game instance's NightNight flag (+0x16B), copies UFortRuntimeOptions'
+    // RockyRidgeFlags into UFortGameUserSettings' UserPreferredFrontend (+0x558, saved: 0x15C1350) and returns to the
+    // menu, whose frontend (0x3D336D0) then shows RockyRidgePath (FrontEnd_RockyRidge). Any other Phase does nothing. The
+    // exe has no thunk for it: its server-side caller is stripped (ANightNightBase::ReturnToNight).
+    DefineUFunction(ClientReportPhaseFound)
 
     static bool HasMatchReport() { return Member_MatchReport.IsAvailable(); }
     static bool HasSquadMembers() { return Member_SquadMembers.IsAvailable(); }
     UAthenaPlayerMatchReport* GetMatchReport();
     void ClientSendMatchStatsForPlayer(const FAthenaMatchStats& Stats);
+    void ClientReportPhaseFound(const FString& Phase);
     void ClientSendTeamStatsForPlayer(const FAthenaMatchTeamStats& TeamStats);
     // Result null: no rewards (MCP's EndBattleRoyaleGame, which answered with them, has no caller left).
     void ClientSendEndBattleRoyaleMatchForPlayer(bool bSuccess, const FAthenaRewardResult* Result);

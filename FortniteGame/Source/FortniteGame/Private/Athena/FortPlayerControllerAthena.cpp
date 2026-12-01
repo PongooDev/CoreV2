@@ -588,6 +588,15 @@ void AFortPlayerControllerAthena::ClientNotifyTeamWon(APawn* FinisherPawn, const
     }
 }
 
+void AFortPlayerControllerAthena::ClientReportPhaseFound(const FString& Phase)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientReportPhaseFound(), true);
+    if (Params.Set(L"Phase", Phase))
+    {
+        Params.Call(this);
+    }
+}
+
 void AFortPlayerControllerAthena::HookCallSites()
 {
 #if WITH_SERVER_CODE

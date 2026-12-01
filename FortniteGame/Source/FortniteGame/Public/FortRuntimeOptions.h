@@ -54,6 +54,10 @@ public:
     // pickup lets the server auto pick up (AFortPickup::IsAllowedToAutoPickUpItemOnServer).
     DefineUProperty(bool, bAutoPickupConsumables)
     static bool HasAutoPickupConsumables() { return Member_bAutoPickupConsumables.IsAvailable(); }
+    // 10.40 (+0xBB8, config; the constructor 0x1C92AE0 sets "NoBernieNo"): the frontend shows the black hole when
+    // UFortGameUserSettings' UserPreferredFrontend equals it (0x15BF010), and ClientReportPhaseFound saves it there.
+    DefineUProperty(FString, RockyRidgeFlags)
+    static bool HasRockyRidgeFlags() { return Member_RockyRidgeFlags.IsAvailable(); }
     static UFortRuntimeOptions* GetMutable()
     {
         UClass* Class = StaticClass();

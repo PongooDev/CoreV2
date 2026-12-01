@@ -42,6 +42,18 @@ namespace
         return FString(PaksDir);
     }
 
+    // The file's size in bytes, or -1: logged beside each Core pak mount so a report shows whether the installed pak is
+    // the one Core-ServerAssets' manifest lists (its "size"), e.g. when a mounted pak serves none of its assets (#823).
+    int64_t PakFileSize(const wchar_t* Path)
+    {
+        WIN32_FILE_ATTRIBUTE_DATA Data = {};
+        if (!GetFileAttributesExW(Path, GetFileExInfoStandard, &Data))
+        {
+            return -1;
+        }
+        return (static_cast<int64_t>(Data.nFileSizeHigh) << 32) | Data.nFileSizeLow;
+    }
+
     bool HasPakExtension(const wchar_t* Name)
     {
         const size_t Len = Name ? wcslen(Name) : 0;
@@ -288,7 +300,7 @@ void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
         {
             ++Remounted;
             Mounted.Add(BaseName);
-            Log::Info(L"Pak signing: mounted {} unsigned (PreInit rejected its master signature)", *BaseName);
+            Log::Info(L"Pak signing: mounted {} unsigned (PreInit rejected its master signature), {} bytes", *BaseName, PakFileSize(*PakPath));
         }
         else
         {
@@ -363,7 +375,7 @@ void FPakPlatformFile::MountServerAssets()
     TArray<FString> Pending;
     if (ReadEnginePakRecord(PakPlatformFile, Mounted, Pending) && ContainsName(Mounted, LowerBaseName(ServerAssetsPakName)))
     {
-        Log::Info(L"Server assets: {} already mounted by the pak-signing takeover", ServerAssetsPakName);
+        Log::Info(L"Server assets: {} ({} bytes) already mounted by the pak-signing takeover", ServerAssetsPakName, PakFileSize(*PakFilename));
         return;
     }
 
@@ -382,7 +394,7 @@ void FPakPlatformFile::MountServerAssets()
 
     if (bMounted)
     {
-        Log::Info(L"Server assets: mounted {} unsigned (this build rejects its zeroed master signature)", ServerAssetsPakName);
+        Log::Info(L"Server assets: mounted {} ({} bytes) unsigned (this build rejects its zeroed master signature)", ServerAssetsPakName, PakFileSize(*PakFilename));
     }
     else
     {

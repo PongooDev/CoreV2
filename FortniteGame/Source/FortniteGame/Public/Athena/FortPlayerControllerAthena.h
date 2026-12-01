@@ -29,6 +29,7 @@ class AFortPlayerStateAthena;
 class APhysicsObject;
 class UAthenaMarkerComponent;
 class UAthenaPlayerMatchReport;
+class UFortPlayerControllerAthenaXPComponent;
 class UFortHero;
 class UFortHeroType;
 class UFortWeaponItemDefinition;
@@ -214,6 +215,8 @@ public:
     DefineUStructProperty(FFortPlayerDeathReport, PlayerDeathReport)
     // 1.10: the player's report of their match (AthenaPlayerMatchReport.h), made in BeginPlay on the server too.
     DefineUProperty(UAthenaPlayerMatchReport*, MatchReport)
+    // 11.00: the player's XP and accolades in the match (FortPlayerControllerAthenaXPComponent.h).
+    DefineOptionalUProperty(UFortPlayerControllerAthenaXPComponent*, XPComponent)
     // The end-of-match screen's stats (FAthenaMatchStats) and its rewards, which end its "Team Still Alive" wait.
     DefineUFunction(ClientSendMatchStatsForPlayer)
     // 1.11: the screen's place and total players, out of FAthenaMatchStats.

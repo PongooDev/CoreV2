@@ -24,6 +24,19 @@ void UKismetSystemLibrary::GetComponentBounds(const USceneComponent* Component, 
     }
 }
 
+FString UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(const FPrimaryAssetId& PrimaryAssetId)
+{
+    UFunction* Function = FindStaticFunction_GetSoftObjectReferenceFromPrimaryAssetId();
+    if (!Function || !ObjectLayout::Current.bSoftObjectPaths || !PrimaryAssetId.IsValid())
+    {
+        return FString();
+    }
+    Reflection::FParams Params(Function, true);
+    const FSoftObjectPtr* Result = Params.Set(L"PrimaryAssetId", PrimaryAssetId) && Params.Call(StaticClass()->GetDefaultObject())
+        ? static_cast<const FSoftObjectPtr*>(Params.GetAddress(L"ReturnValue")) : nullptr;
+    return Result && !Result->ObjectID.AssetPathName.IsNone() ? Result->ObjectID.AssetPathName.ToString() : FString();
+}
+
 bool UKismetSystemLibrary::DoesImplementInterface(UObject* TestObject, UClass* Interface)
 {
     Reflection::FParams Params(StaticFunction_DoesImplementInterface());

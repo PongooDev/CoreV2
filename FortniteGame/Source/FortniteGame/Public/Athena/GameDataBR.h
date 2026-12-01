@@ -18,4 +18,9 @@ public:
     DefineUProperty(TAssetSubclassOf<AFortAIDirector>, AIDirectorBR)
     // UFortGameData::AthenaPlayerAbilitySet before 10.10 (GAS_AthenaPlayer).
     DefineUProperty(TAssetPtr<UFortAbilitySet>, PlayerAbilitySetBR)
+    // The XP events stat events earn (AthenaObjectiveStatXPTable, FFortQuestObjectiveStatXPTableRow): 11.00's medals and
+    // in-match XP popups.
+    DefineUProperty(TAssetPtr<UDataTable>, QuestEventXPTable)
+
+    static bool HasQuestEventXPTable() { return Member_QuestEventXPTable.IsAvailable(); }
 };

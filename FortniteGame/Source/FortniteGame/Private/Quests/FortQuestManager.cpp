@@ -4,13 +4,16 @@
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
+#include "Athena/GameDataBR.h"
 #include "Configuration.h"
 #include "Containers/ScriptArray.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortAssetManager.h"
 #include "FortGameState.h"
 #include "FortTeamInfo.h"
 #include "GameFramework/GameModeBase.h"
@@ -18,6 +21,7 @@
 #include "Hooks.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Natives.h"
 #include "Online/FortMcpProfileCampaign.h"
 #include "Online/FortMcpProfileWorld.h"
@@ -552,7 +556,8 @@ namespace
             {
                 return std::nullopt;
             }
-            if (AcceptWord(L"HasTag"))
+            const bool bMissingTag = AcceptWord(L"MissingTag");
+            if (bMissingTag || AcceptWord(L"HasTag"))
             {
                 const std::optional<FOperand> Tag = ParseOperand();
                 if (!Tag)
@@ -565,7 +570,8 @@ namespace
                 }
                 FGameplayTag Wanted;
                 Wanted.TagName = FName(Tag->Token.c_str(), FNAME_Find);
-                return Wanted.IsValid() && Left->Tags->HasTag(Wanted);
+                const bool bHasTag = Wanted.IsValid() && Left->Tags->HasTag(Wanted);
+                return bMissingTag ? !bHasTag : bHasTag;
             }
 
             static constexpr const wchar_t* Operators[] = { L"==", L"!=", L"<=", L">=", L"<", L">", L"=" };
@@ -617,7 +623,10 @@ namespace
     // the player state's FriendsInSquad.Num() and FriendsInSquadAtPartnerCafe.Num(), filled by ServerSendSquadFriend), which
     // complete_athena_friend asks for ("SquadFriend.Count > 0"). Variables that need the game's own getters Core doesn't
     // have (Pawn.Level, Building.*, Mission.*, Account.*, Team.Size) are left out, so conditions on them don't hold.
-    FConditionContext MakeConditionContext(UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& TargetTags)
+    // 11.00's XP table also asks for the players left and the playlist's team size (Athena.PlayersLeft == 50 &&
+    // Athena.MaxTeamSize < 5: the Survivor medals) and the event's context tags (Context.Tags).
+    FConditionContext MakeConditionContext(UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& TargetTags,
+        const FGameplayTagContainer* ContextTags = nullptr)
     {
         FConditionContext Context;
         if (AFortPawn* Pawn = Cast<AFortPawn>(TargetObject))
@@ -664,8 +673,21 @@ namespace
                 Context.Numbers[L"zone.contentaccountlevel"] = static_cast<int32_t>(Info->ContentAccountLevel);
             }
         }
+        if (AFortGameStateAthena* AthenaState = GameState ? Cast<AFortGameStateAthena>(GameState) : nullptr)
+        {
+            Context.Numbers[L"athena.playersleft"] = static_cast<int32_t>(AthenaState->PlayersLeft);
+            UFortPlaylistAthena* Playlist = AFortGameStateAthena::HasCurrentPlaylist() ? AthenaState->GetCurrentPlaylist() : nullptr;
+            if (Playlist)
+            {
+                Context.Numbers[L"athena.maxteamsize"] = static_cast<int32_t>(Playlist->MaxTeamSize);
+            }
+        }
         Context.Tags[L"source.tags"] = &SourceTags;
         Context.Tags[L"target.tags"] = &TargetTags;
+        if (ContextTags)
+        {
+            Context.Tags[L"context.tags"] = ContextTags;
+        }
         return Context;
     }
 
@@ -1145,6 +1167,197 @@ namespace
         RestoreHeldStats(QuestManager, Held);
     }
 
+    // A row of 11.00's XP table (UGameDataBR::QuestEventXPTable, AthenaObjectiveStatXPTable): the stat event it
+    // listens to, as an objective's stat row does, and the accolade it earns.
+    struct FFortQuestObjectiveStatXPTableRow
+    {
+        DefineUnrealStruct(FFortQuestObjectiveStatXPTableRow, FortniteGame)
+        DefineUProperty(uint8_t, Type)
+        DefineUProperty(FGameplayTagContainer, TargetTags)
+        DefineUProperty(FGameplayTagContainer, SourceTags)
+        DefineUProperty(FGameplayTagContainer, ContextTags)
+        DefineUProperty(FGameplayTagContainer, ExcludeContextTags)
+        DefineUProperty(FString, Condition)
+        DefineUProperty(int32_t, CountThreshhold)
+        DefineUProperty(int32_t, MaxCount)
+        DefineUProperty(FPrimaryAssetId, AccoladePrimaryAssetId)
+        DefineUProperty(bool, bOnceOnly)
+    };
+
+    // A row's progress in a player's match (21.40's FXPEventState, UFortQuestManagerComponent_Athena::XPEventState), by
+    // XP component: the component goes with its controller, so a later match starts over.
+    struct FXPEventState
+    {
+        FWeakObjectPtr XPComponent;
+        FName RowName;
+        int32_t Count = 0;
+        int32_t TimesGranted = 0;
+    };
+    TArray<FXPEventState> XPEventStates;
+
+    FXPEventState& XPEventStateOf(UFortPlayerControllerAthenaXPComponent* XPComponent, FName RowName)
+    {
+        const FWeakObjectPtr Weak(XPComponent);
+        for (FXPEventState& State : XPEventStates)
+        {
+            if (State.RowName == RowName && State.XPComponent == Weak)
+            {
+                return State;
+            }
+        }
+        const int32_t Index = XPEventStates.Add(FXPEventState{ Weak, RowName, 0, 0 });
+        return XPEventStates[Index];
+    }
+
+    void ForgetGoneXPComponents()
+    {
+        for (int32_t Index = XPEventStates.Num() - 1; Index >= 0; --Index)
+        {
+            if (!XPEventStates[Index].XPComponent.Get())
+            {
+                XPEventStates.RemoveAtSwap(Index);
+            }
+        }
+    }
+
+    UDataTable* QuestEventXPTable()
+    {
+        static FWeakObjectPtr Loaded;
+        if (UDataTable* Table = static_cast<UDataTable*>(Loaded.Get()))
+        {
+            return Table;
+        }
+        UGameDataBR* GameDataBR = UGameDataBR::HasQuestEventXPTable() ? UFortAssetManager::Get().GetGameDataBR() : nullptr;
+        UDataTable* Table = GameDataBR ? GameDataBR->QuestEventXPTable.LoadSynchronous() : nullptr;
+        if (Table)
+        {
+            Loaded = FWeakObjectPtr(Table);
+            Log::Info(L"XP events: {} rows in {}", Table->GetRowMap().Num(), Table->GetName().ToStdString());
+        }
+        return Table;
+    }
+
+    // The accolade's definition, loaded: the XP component keeps only accolades the asset manager has in memory.
+    UFortAccoladeItemDefinition* LoadAccolade(const FPrimaryAssetId& Accolade)
+    {
+        UClass* AccoladeClass = UFortAccoladeItemDefinition::StaticClass();
+        const FString Path = AccoladeClass ? UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(Accolade) : FString();
+        UObject* Loaded = Path.Len() > 0 ? LoadObject<UObject>(nullptr, *Path) : nullptr;
+        return Loaded && Loaded->IsA(AccoladeClass) ? static_cast<UFortAccoladeItemDefinition*>(Loaded) : nullptr;
+    }
+
+    // The XP event a row earns: the accolade's XP goes to the XP component's totals by the accolade's kind
+    // (Accolade.Metadata.Combat, Survival, BonusMedals; the rest as match XP), then to its OnXPEvent, which shows the
+    // popup and keeps the accolade for the match's report (AFortGameModeAthena's recordresults).
+    void GrantXPEvent(UFortPlayerControllerAthenaXPComponent* XPComponent, FName EventName, const FPrimaryAssetId& Accolade)
+    {
+        UFortAccoladeItemDefinition* Definition = LoadAccolade(Accolade);
+        if (!Definition)
+        {
+            static TArray<FName> Reported;
+            if (!Reported.Contains(Accolade.PrimaryAssetName))
+            {
+                Reported.Add(Accolade.PrimaryAssetName);
+                Log::Warning(L"XP events: {}'s accolade {} has no definition", EventName.ToString().ToStdString(), Accolade.PrimaryAssetName.ToString().ToStdString());
+            }
+            return;
+        }
+        const int32_t Xp = std::max(Definition->GetAccoladeXpValue(), 0);
+        const FGameplayTagContainer& Tags = Definition->GameplayTags;
+        const auto HasKind = [&Tags](const wchar_t* Name)
+        {
+            FGameplayTag Tag;
+            Tag.TagName = FName(Name, FNAME_Find);
+            return !Tag.TagName.IsNone() && Tags.HasTag(Tag);
+        };
+        const bool bCombat = HasKind(L"Accolade.Metadata.Combat");
+        const bool bSurvival = !bCombat && HasKind(L"Accolade.Metadata.Survival");
+        const bool bBonusMedal = !bCombat && !bSurvival && HasKind(L"Accolade.Metadata.BonusMedals");
+        XPComponent->OnXpUpdated(bCombat ? Xp : 0, bSurvival ? Xp : 0, bBonusMedal ? Xp : 0, 0, bCombat || bSurvival || bBonusMedal ? 0 : Xp, Xp);
+        const int32_t TotalXp = XPComponent->TotalXpEarned;
+        XPComponent->OnXPEvent(EventName, Definition->GetPriority(), Xp, TotalXp, Accolade);
+        Log::Info(L"XP events: {} earned {} ({} XP, {} XP in the match)", XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(),
+            Definition->GetName().ToStdString(), Xp, TotalXp);
+    }
+
+    // 11.00 (CL-9603448): Chapter 2's XP events (the medals, the accolades and their popups) come from the stat events,
+    // through the XP table's rows (21.40's UFortQuestManagerComponent_Athena::CheckForXPTriggerOnStatEvent, from
+    // HandleSendStatEvent). 11.00's quest manager holds their delegates (OnObjectiveStatXPGranted, OnXpValueDeltasUpdate),
+    // but the code went with SendStatEventWithTags: nothing uses FFortQuestObjectiveStatXPTableRow's struct (0x210B670 is
+    // only its registration) and nothing writes the XP component's bRegisteredWithQuestManager (+0x21C, only read at
+    // 0x1391F50), so the delegates are never bound. As ShowObjectiveCount does, Core calls the XP component's bound
+    // UFunctions (OnXpUpdated, OnXPEvent 0x139F1E0, both intact) where the quest manager broadcast them.
+    // A row whose event matches (its type, all its target, source and context tags, none of its excluded context tags,
+    // and its condition) counts the event: a row with a CountThreshhold earns its accolade once the count reaches it (a
+    // medal tier), one without earns it at each event, up to MaxCount times. 🟡 These rules are Core's reading of the
+    // row's fields (Epic's function isn't in any build on hand), and bOnceOnly (Splash_First_*, a first time ever) is
+    // taken as once a match.
+    void CheckForXPTriggerOnStatEvent(AFortPlayerController* PlayerController, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags,
+        const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count)
+    {
+        AFortPlayerControllerAthena* AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() ? Cast<AFortPlayerControllerAthena>(PlayerController) : nullptr;
+        UFortPlayerControllerAthenaXPComponent* XPComponent = AthenaController ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr;
+        UDataTable* Table = XPComponent && Count > 0 ? QuestEventXPTable() : nullptr;
+        if (!Table)
+        {
+            return;
+        }
+        ForgetGoneXPComponents();
+        std::optional<FConditionContext> Conditions;
+        static std::unordered_set<std::wstring> ReportedConditions;
+        TArray<FName> EarnedEvents;
+        TArray<FPrimaryAssetId> EarnedAccolades;
+        for (auto& Pair : Table->GetRowMap())
+        {
+            const FFortQuestObjectiveStatXPTableRow* Row = reinterpret_cast<const FFortQuestObjectiveStatXPTableRow*>(Pair.Value);
+            const FPrimaryAssetId Accolade = Row->AccoladePrimaryAssetId;
+            if (static_cast<uint8_t>(Row->Type) != Type || !Accolade.IsValid() || !TargetTags.HasAll(Row->TargetTags) || !SourceTags.HasAll(Row->SourceTags)
+                || !ContextTags.HasAll(Row->ContextTags) || ContextTags.HasAny(Row->ExcludeContextTags))
+            {
+                continue;
+            }
+            const FString& Condition = Row->Condition;
+            if (Condition.Len() > 0)
+            {
+                if (!Conditions)
+                {
+                    Conditions = MakeConditionContext(TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
+                }
+                const std::wstring ConditionText = Condition.ToStdString();
+                FConditionEvaluator Evaluator(ConditionText, *Conditions);
+                const std::optional<bool> Holds = Evaluator.Evaluate();
+                if (!Holds && ReportedConditions.insert(ConditionText).second)
+                {
+                    Log::Warning(L"Failed to evaluate XP event condition {}: {}!", ConditionText, Evaluator.GetError());
+                }
+                if (!Holds.value_or(false))
+                {
+                    continue;
+                }
+            }
+            FXPEventState& State = XPEventStateOf(XPComponent, Pair.Key);
+            if (Row->bOnceOnly && State.TimesGranted > 0)
+            {
+                continue;
+            }
+            const int32_t Threshold = Row->CountThreshhold;
+            const int32_t MaxCount = Row->MaxCount;
+            const int32_t Before = State.Count;
+            State.Count += Count;
+            const bool bEarned = Threshold > 0 ? Before < Threshold && State.Count >= Threshold : MaxCount <= 0 || State.TimesGranted < MaxCount;
+            if (bEarned)
+            {
+                ++State.TimesGranted;
+                EarnedEvents.Add(Pair.Key);
+                EarnedAccolades.Add(Accolade);
+            }
+        }
+        for (int32_t Index = 0; Index < EarnedEvents.Num(); ++Index)
+        {
+            GrantXPEvent(XPComponent, EarnedEvents[Index], EarnedAccolades[Index]);
+        }
+    }
+
     // 1.9.1 0x8CAC40 (SendStatEventWithTags): every active quest's objectives of its current stage that listen to the
     // event (its stat row or an alternative, an item event's item, or the custom stat itself, and the row's condition)
     // add the event's count to the quest manager's pending progress for their BackendName, once per name; the player's
@@ -1154,14 +1367,18 @@ namespace
     {
         UFortRegisteredPlayerInfo* PlayerInfo = This ? Cast<UFortRegisteredPlayerInfo>(This->GetOuter()) : nullptr;
         AFortPlayerController* PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+        const FDataTableRowHandle* CustomStat = static_cast<const FDataTableRowHandle*>(CustomStatName);
+        const bool bCustom = CustomStat && (static_cast<UDataTable*>(CustomStat->DataTable) || !static_cast<FName>(CustomStat->RowName).IsNone());
+        if (PlayerController && !bCustom)
+        {
+            CheckForXPTriggerOnStatEvent(PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
+        }
         if (!PlayerController || !UFortQuestManager::HasCurrentQuests())
         {
             TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, PlayerController ? L"no current quest list" : L"no player controller");
             return;
         }
 
-        const FDataTableRowHandle* CustomStat = static_cast<const FDataTableRowHandle*>(CustomStatName);
-        const bool bCustom = CustomStat && (static_cast<UDataTable*>(CustomStat->DataTable) || !static_cast<FName>(CustomStat->RowName).IsNone());
         const uint8_t NumGameplayEvents = EFortQuestObjectiveStatEvent::GetNumGameplayEvents();
         if (!bCustom && Type >= NumGameplayEvents)
         {

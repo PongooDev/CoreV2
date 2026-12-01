@@ -3,6 +3,7 @@
 #include "Containers/Array.h"
 #include "Math/Vector.h"
 #include "UObject/Object.h"
+#include "UObject/PrimaryAssetId.h"
 
 class AActor;
 class USceneComponent;
@@ -31,6 +32,7 @@ class UKismetSystemLibrary : public UObject
     DefineUFunction(DoesImplementInterface)
     DefineUFunction(LoadAsset)
     DefineUFunction(CapsuleOverlapActors)
+    DefineUFunction(GetSoftObjectReferenceFromPrimaryAssetId)
 
 public:
     // The actors of ActorClassFilter (any when null) with a component of one of ObjectTypes (EObjectTypeQuery values:
@@ -57,4 +59,7 @@ public:
     // Object's world's timer manager. K2_ClearTimer clears the timers set for it so.
     static bool K2_SetTimer(UObject* Object, const wchar_t* FunctionName, float Time, bool bLooping);
     static void K2_ClearTimer(UObject* Object, const wchar_t* FunctionName);
+    // The object path ("/Game/Package.Asset") the asset manager has for a primary asset, empty when it has none or the
+    // build has no such function (UE 4.17 on; the result's soft path read in 4.19's layout).
+    static FString GetSoftObjectReferenceFromPrimaryAssetId(const FPrimaryAssetId& PrimaryAssetId);
 };

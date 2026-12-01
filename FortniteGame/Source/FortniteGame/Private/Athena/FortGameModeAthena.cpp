@@ -34,6 +34,7 @@
 #include "Athena/FortGameSessionDedicatedAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Creative/FortCreativePortalManager.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "BackendRequest.h"
@@ -950,6 +951,11 @@ namespace
         // 8.50's Endgame: "hero" or "villain" (the Chitauri and Thanos), for the backend's win challenges of each side
         // (win_athena_ashton_side_a, Athena.LTM.Ashton.Hero; _side_b, Athena.LTM.Ashton.Villain). Empty in other modes.
         const char* Side = nullptr;
+        // 11.00: the XP the match's XP events gave (the XP component's TotalXpEarned, Epic's EndBattleRoyaleGame
+        // TotalXPAccum) and its accolades (PlayerAccolades, EndBattleRoyaleGame's Medals) as the report's JSON; -1 and
+        // empty on builds without them.
+        int32_t AccoladeXp = -1;
+        std::string Accolades;
         bool bReported = false;
     };
 
@@ -1094,6 +1100,43 @@ namespace
         return &Player;
     }
 
+    // 11.00: the player's XP events in the match from their XP component (FortPlayerControllerAthenaXPComponent.h), while
+    // their controller is here: each accolade's template id, count and whether it is a medal (EFortAccoladeType::Medal,
+    // which punches the daily punch card).
+    void UpdateMatchAccolades(FMatchPlayer& Player, AFortPlayerStateAthena* AthenaState)
+    {
+        AFortPlayerControllerAthena* Controller = UFortPlayerControllerAthenaXPComponent::IsAvailable()
+            ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(AthenaState->GetOwner())) : nullptr;
+        UFortPlayerControllerAthenaXPComponent* XPComponent = Controller ? static_cast<UFortPlayerControllerAthenaXPComponent*>(Controller->XPComponent) : nullptr;
+        if (!XPComponent)
+        {
+            return;
+        }
+        Player.AccoladeXp = std::max<int32_t>(XPComponent->TotalXpEarned, 0);
+        Player.Accolades.clear();
+        const uint8_t Medal = EFortAccoladeType::GetMedal();
+        TStructArray<FAthenaAccolades>& Accolades = XPComponent->PlayerAccolades;
+        for (int32_t Index = 0; Index < Accolades.Num(); ++Index)
+        {
+            FAthenaAccolades& Accolade = Accolades[Index];
+            std::string TemplateId;
+            for (const wchar_t Character : Accolade.TemplateId.ToStdString())
+            {
+                if (std::iswalnum(Character) || Character == L'_' || Character == L':' || Character == L'.' || Character == L'-')
+                {
+                    TemplateId.push_back(static_cast<char>(Character));
+                }
+            }
+            UFortAccoladeItemDefinition* Definition = Accolade.AccoladeDef;
+            if (TemplateId.empty() || Accolade.Count <= 0)
+            {
+                continue;
+            }
+            Player.Accolades += std::format("{}{{\"templateId\":\"{}\",\"count\":{},\"medal\":{}}}", Player.Accolades.empty() ? "" : ",", TemplateId,
+                static_cast<int32_t>(Accolade.Count), Definition && Definition->GetAccoladeType() == Medal ? "true" : "false");
+        }
+    }
+
     // Brings the players up to date from their player states and reports those whose team has a place.
     void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Results)
     {
@@ -1136,6 +1179,7 @@ namespace
             }
             Player.Kills = AthenaState->GetKills();
             Player.BotKills = std::min(FCoreAthenaBotManager::BotKillsOf(AthenaState), std::max(Player.Kills, 0));
+            UpdateMatchAccolades(Player, AthenaState);
         }
 
         // The team's place, for its players who left before it was out.
@@ -1163,10 +1207,11 @@ namespace
             Reported.push_back(AccountId);
             std::string Id;
             std::transform(AccountId.begin(), AccountId.end(), std::back_inserter(Id), [](wchar_t Digit) { return static_cast<char>(Digit); });
-            Body += std::format("{}{{\"accountId\":\"{}\",\"place\":{},\"kills\":{},\"botKills\":{},\"secondsAlive\":{}{}{}}}", Count++ > 0 ? "," : "",
+            Body += std::format("{}{{\"accountId\":\"{}\",\"place\":{},\"kills\":{},\"botKills\":{},\"secondsAlive\":{}{}{}{}}}", Count++ > 0 ? "," : "",
                 Id, Player.Place, std::max(Player.Kills, 0), Player.BotKills, std::max(Player.SecondsAlive, 0),
                 Player.PlayersOutlived >= 0 ? std::format(",\"playersOutlived\":{}", Player.PlayersOutlived) : std::string(),
-                Player.Side ? std::format(",\"side\":\"{}\"", Player.Side) : std::string());
+                Player.Side ? std::format(",\"side\":\"{}\"", Player.Side) : std::string(),
+                Player.AccoladeXp >= 0 ? std::format(",\"accoladeXp\":{},\"accolades\":[{}]", Player.AccoladeXp, Player.Accolades) : std::string());
             Log::Info(L"Battle Royale: {} placed {} with {} kills, {} s alive", AccountId, Player.Place, Player.Kills, Player.SecondsAlive);
         }
 

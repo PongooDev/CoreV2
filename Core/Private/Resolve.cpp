@@ -358,6 +358,23 @@ namespace
                 break;
             }
         }
+        // 11.00 (UE 4.24, CL-9603448) keeps names in FNamePool, and AppendString (0x22ED1A0, the second call after the
+        // string) reaches it inline: cmp byte [rip+X], 0 (the pool's lazy-init flag); then lea r8 or rcx, [rip+Pool].
+        // GNames stands for the pool there (nothing in Core reads it).
+        for (uintptr_t Site = AppendString ? 0 : FindRawCall(Ref, Ref + 0x80); Site; Site = FindRawCall(Site + 5, Ref + 0x80))
+        {
+            const uintptr_t Candidate = Finder::RelativeTarget(Site, 1, 5);
+            const uintptr_t Flag = FindInstruction(Candidate, Candidate + 0x30, { 0x80, 0x3D, -1, -1, -1, -1, 0x00 });
+            uintptr_t Pool = Flag ? FindInstruction(Flag, Flag + 0x20, { 0x4C, 0x8D, 0x05 }) : 0;
+            Pool = Pool ? Pool : (Flag ? FindInstruction(Flag, Flag + 0x20, { 0x48, 0x8D, 0x0D }) : 0);
+            if (Pool)
+            {
+                AppendString = Candidate;
+                GNames = Finder::RelativeTarget(Pool, 3, 7);
+                Natives::bNamePool = true;
+                break;
+            }
+        }
 
         Require(L"FName::AppendString", Natives::FName_AppendString, AppendString);
         RequireAddress(L"GNames", reinterpret_cast<uintptr_t&>(Natives::GNames), GNames);
@@ -1368,7 +1385,23 @@ namespace
 
             if (JumpTarget)
             {
-                const uintptr_t FindCall = FindRawCall(JumpTarget, JumpTarget + 0x30);
+                uintptr_t FindCall = FindRawCall(JumpTarget, JumpTarget + 0x30);
+                // 11.00 (UE 4.24, CL-9603448) makes the driver's FName first (FName(EName 0x11E), 0x32C3524): take the
+                // call that gets GEngine in rcx, mov rcx, [rip+GEngine] (0x32C3529; FindNamedNetDriver 0x36975C0).
+                for (uintptr_t Call = Packed::Changelist() >= 9603448 ? FindCall : 0; Call; Call = FindRawCall(Call + 5, JumpTarget + 0x30))
+                {
+                    if (FindInstruction(Call - 0x10, Call, { 0x48, 0x8B, 0x0D }))
+                    {
+                        FindCall = Call;
+                        break;
+                    }
+                    // FName(EName) with NAME_DemoNetDriver: mov edx, 11Eh; lea rcx, [rbp+X]; call.
+                    if (Natives::bNamePool && !Natives::FName_FromEName && FindInstruction(Call - 0x10, Call, { 0xBA, 0x1E, 0x01, 0x00, 0x00 }))
+                    {
+                        Natives::FName_FromEName = reinterpret_cast<decltype(Natives::FName_FromEName)>(Finder::RelativeTarget(Call, 1, 5));
+                        Log::Info(L"Finder: FName::FName(EName) at +0x{:X} (UE 4.24's name pool)", Finder::RelativeTarget(Call, 1, 5) - Finder::ImageBase());
+                    }
+                }
                 FindNamed = FindCall ? Finder::RelativeTarget(FindCall, 1, 5) : 0;
 
                 // CurrentWorld->DemoNetDriver = Cast(FindNamedNetDriver(...)), then CurrentWorld->DemoNetDriver->SetWorld:
@@ -7013,7 +7046,9 @@ namespace
                 return nullptr;
             }
             const int32_t* const Hash = SecondaryHash ? SecondaryHash : InlineHash;
-            const uint32_t KeyHash = static_cast<uint32_t>(Name) + static_cast<uint32_t>(Name >> 32);
+            FName KeyName;
+            memcpy(&KeyName, &Name, sizeof(KeyName));
+            const uint32_t KeyHash = GetTypeHash(KeyName);
             int32_t Id = Hash[KeyHash & (HashSize - 1)];
             for (int32_t Steps = 0; Id != -1 && Steps <= ArrayNum; ++Steps)
             {

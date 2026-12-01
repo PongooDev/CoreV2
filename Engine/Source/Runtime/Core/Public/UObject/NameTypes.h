@@ -2,6 +2,7 @@
 
 #include "Containers/UnrealString.h"
 #include "UObject/UnrealNames.h"
+#include "Natives.h"
 
 #include <functional>
 #include <string>
@@ -25,6 +26,10 @@ struct alignas(8) FName
     FName(EName N)
         : ComparisonIndex(N)
     {
+        if (Natives::FName_FromEName)
+        {
+            Natives::FName_FromEName(this, N);
+        }
     }
 
     FName(const wchar_t* Name, EFindName FindType = FNAME_Add);
@@ -40,8 +45,15 @@ struct alignas(8) FName
     bool operator==(const FName& Other) const = default;
 };
 
+// GetTypeHash(FNameEntryId) is the index itself until UE 4.24's FNamePool, which mixes the handle's block and offset.
 inline uint32_t GetTypeHash(const FName& Name)
 {
+    if (Natives::bNamePool)
+    {
+        const uint32_t Offset = static_cast<uint32_t>(Name.ComparisonIndex) & 0xFFFF;
+        const uint32_t Block = static_cast<uint32_t>(Name.ComparisonIndex) >> 16;
+        return (Offset >> 4) + Offset * 0x10001 + Block * 0x80001 + static_cast<uint32_t>(Name.Number);
+    }
     return static_cast<uint32_t>(Name.ComparisonIndex + Name.Number);
 }
 
@@ -66,7 +78,10 @@ struct FPackedName
 
 inline uint32_t GetTypeHash(const FPackedName& Name)
 {
-    return static_cast<uint32_t>(Name.ComparisonIndex + Name.Number);
+    FName Unpacked;
+    Unpacked.ComparisonIndex = Name.ComparisonIndex;
+    Unpacked.Number = Name.Number;
+    return GetTypeHash(Unpacked);
 }
 
 template <>

@@ -170,6 +170,10 @@ namespace Natives
 
     inline FName* (*FName_Construct)(FName* This, const wchar_t* Name, int32_t FindType) = nullptr;
     inline void (*FName_AppendString)(const FName* This, FString& Out) = nullptr;
+    // UE 4.24's FNamePool (11.00 CL-9603448 first): an FName's ComparisonIndex is a pool handle (block << 16 | offset),
+    // FName(EName) looks the hardcoded name up (11.00 0x22E8F10), and GetTypeHash(FNameEntryId) mixes the handle (0x22ED9D0).
+    inline bool bNamePool = false;
+    inline FName* (*FName_FromEName)(FName* This, int32_t Name) = nullptr;
     inline FString* (*FName_ToString)(const FName* This, FString* Out) = nullptr;
     // From 8.20 (UE 4.23's sparse delegates; Finder::ResolveSparseDelegateStorageLive): FSparseDelegateStorage::Add (8.20
     // 0x1CC06D0; Delegate is the FScriptDelegate passed by value, the caller's copy) and Remove (0x1CD5DF0). Each

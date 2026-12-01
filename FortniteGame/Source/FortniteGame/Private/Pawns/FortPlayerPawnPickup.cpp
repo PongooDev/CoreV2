@@ -3,6 +3,7 @@
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Finder.h"
+#include "FortRuntimeOptions.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/Controller.h"
 #include "GameplayTagContainer.h"
@@ -388,8 +389,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
         return;
     }
 
-    // Ammo, traps and resources: 1.8.1's "bt 0x108002" is EFortItemType 1, 15 and 20, which are Ammo, Trap and
-    // WorldResource in 1.8.1 and 1.8.2 (both have Consumable at 6). They are compared by name here. The definitions'
+    // Ammo, traps and resources, and from 9.40 consumables the player has a stack of that isn't full. The definitions'
     // constructors set ItemType (1.8.2: UFortAmmoItemDefinition 0x91E790 to 1, the resource definition's 0x6996A0 to
     // 0x14, the trap's 0x699AB0 to 0xF), and their GetItemType (slot 0x4C, which 1.8.1 calls) returns it.
     FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
@@ -399,10 +399,11 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
         LogRefusal(EAutoPickupRefusal::NoItem, this, OtherActor, L"the pickup has no item");
         return;
     }
-    const EFortItemType ItemType = static_cast<EFortItemType>(ItemDefinition->ItemType);
-    if (ItemType != EFortItemType::GetAmmo() && ItemType != EFortItemType::GetTrap() && ItemType != EFortItemType::GetWorldResource())
+    const AFortPlayerController* PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Controller)));
+    if (!Pickup->IsAllowedToAutoPickUpItemOnServer(PlayerController))
     {
-        LogRefusal(EAutoPickupRefusal::ItemType, this, OtherActor, std::format(L"its {} (item type {}) isn't ammo, a trap or a resource", ItemDefinition->GetName().ToStdString(), static_cast<int32_t>(static_cast<uint8_t>(ItemType))));
+        const EFortItemType ItemType = static_cast<EFortItemType>(ItemDefinition->ItemType);
+        LogRefusal(EAutoPickupRefusal::ItemType, this, OtherActor, std::format(L"its {} (item type {}) isn't ammo, a trap, a resource or a consumable it may stack", ItemDefinition->GetName().ToStdString(), static_cast<int32_t>(static_cast<uint8_t>(ItemType))));
         return;
     }
 
@@ -417,7 +418,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
         // AFortPlayerController (0xCFD350), and then room for the item in that controller's inventory: a bot's
         // AIController always fails it, so bots pick up through their own controller instead.
         AFortPlayerState* FortPlayerState = Cast<AFortPlayerState>(static_cast<APlayerState*>(PlayerState));
-        const bool bPlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Controller))) != nullptr;
+        const bool bPlayerController = PlayerController != nullptr;
         LogRefusal(EAutoPickupRefusal::CannotInteract, this, OtherActor, std::format(L"the pickup's CanInteract refused ({} {}, picked up {}, OptionalOwnerID {}, the pawn's WorldPlayerId {}, player controller {})",
             static_cast<int32_t>(Entry.Count), ItemDefinition->GetName().ToStdString(), static_cast<bool>(Pickup->bPickedUp), static_cast<int32_t>(Pickup->OptionalOwnerID),
             FortPlayerState ? static_cast<int32_t>(FortPlayerState->WorldPlayerId) : -2, bPlayerController));
@@ -529,4 +530,9 @@ void AFortPlayerPawnAthena::HookPickupNatives()
     }
     OverlapFunction->SetNativeFunc(&execOnCapsuleBeginOverlap);
     Log::Info(L"Hook AFortPlayerPawnAthena::OnCapsuleBeginOverlap: native (the build's exec +0x{:X} called the stub +0x{:X})", Exec - Finder::ImageBase(), Native - Finder::ImageBase());
+    if (UFortRuntimeOptions::HasAutoPickupConsumables())
+    {
+        const UFortRuntimeOptions* RuntimeOptions = UFortRuntimeOptions::Get();
+        Log::Info(L"Pickup: auto pickup: UFortRuntimeOptions::bAutoPickupConsumables is {} (a hotfix may change it)", RuntimeOptions && RuntimeOptions->bAutoPickupConsumables);
+    }
 }

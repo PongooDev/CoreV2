@@ -10,6 +10,7 @@
 #include "FortAssetManager.h"
 #include "FortGameData.h"
 #include "FortGameState.h"
+#include "FortRuntimeOptions.h"
 #include "FortWorldManager.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "GameThread.h"
@@ -814,6 +815,49 @@ bool AFortPickup::CanInteract(AFortPlayerPawn* RequestingPawn)
     const bool bCanInteract = CallVirtual<bool>(Interface, Natives::IFortInteractInterface_CanInteractIndex, static_cast<const void*>(Interaction));
     InteractionStruct->DestroyStruct(Interaction);
     return bCanInteract;
+}
+
+bool AFortPickup::IsAllowedToAutoPickUpItemOnServer(const AFortPlayerController* PlayerController)
+{
+    // 1.8.1's overlap (0x42A570) takes ammo, traps and resources: its "bt 0x108002" is EFortItemType 1, 15 and 20, which
+    // are Ammo, Trap and WorldResource in 1.8.1 and 1.8.2 (both have Consumable at 6). They are compared by name here.
+    const UFortItemDefinition* ItemDefinition = static_cast<FFortItemEntry&>(PrimaryPickupItemEntry).ItemDefinition;
+    if (!ItemDefinition)
+    {
+        return false;
+    }
+    const EFortItemType ItemType = static_cast<EFortItemType>(ItemDefinition->ItemType);
+    if (ItemType == EFortItemType::GetAmmo() || ItemType == EFortItemType::GetTrap() || ItemType == EFortItemType::GetWorldResource())
+    {
+        return true;
+    }
+
+    // 9.40+: the virtual (10.40 0x1703510, AFortPickup slot 0x650; 9.40 inlines it in TurnOnCompCollision, 0x16BBEC0)
+    // also allows a consumable while UFortRuntimeOptions::bAutoPickupConsumables is set, and TurnOnCompCollision
+    // (10.40 0x170FF50) lets the server's touch capsule overlap only for what it allows. The server half that took a
+    // consumable is stripped; 9.40's rule takes it only onto a stack of it the player has that isn't full (21.40's
+    // virtual is given the controller for that).
+    if (ItemType != EFortItemType::GetConsumable() || !UFortRuntimeOptions::HasAutoPickupConsumables())
+    {
+        return false;
+    }
+    const UFortRuntimeOptions* RuntimeOptions = UFortRuntimeOptions::Get();
+    AFortInventory* Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
+    if (!RuntimeOptions || !RuntimeOptions->bAutoPickupConsumables || !Inventory)
+    {
+        return false;
+    }
+    const int32_t MaxStackSize = Inventory->GetMaxStackSize(ItemDefinition);
+    TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        const FFortItemEntry* Entry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        if (Entry && static_cast<UFortItemDefinition*>(Entry->ItemDefinition) == ItemDefinition && Entry->Count < MaxStackSize)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void AFortPickup::SetOptionalMissionGuid(const FGuid& InMissionGuid)

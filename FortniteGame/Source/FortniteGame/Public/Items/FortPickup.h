@@ -201,6 +201,8 @@ public:
     // The pickup's own IFortInteractInterface::CanInteract for a simple interaction (a press, or walking over it) by
     // RequestingPawn: false once it is picked up or flying into another pickup, and whatever its class adds.
     bool CanInteract(AFortPlayerPawn* RequestingPawn);
+    // Whether walking over the pickup takes it on the server (21.40's, the virtual takes the requesting controller).
+    bool IsAllowedToAutoPickUpItemOnServer(const AFortPlayerController* PlayerController);
     // bDestroyPickup (9.10+): false keeps the pickup in the world, as AFortPickupCreative::GivePickupToPawn(Pawn, false)
     // asks. Earlier builds' give has no such parameter and always destroys it.
     void GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, bool bDestroyPickup = true);

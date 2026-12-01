@@ -49,6 +49,11 @@ public:
     // the class default); 9.20 and 9.21 have AFortGameModeAthena's instead.
     DefineUProperty(bool, bEnableMatchAbandonProcess)
     static bool HasEnableMatchAbandonProcess() { return Member_bEnableMatchAbandonProcess.IsAvailable(); }
+
+    // 9.40+ (9.40 +0x9D1, 10.40 +0xB27; config, off unless an ini or hotfix sets it): consumables join the items a
+    // pickup lets the server auto pick up (AFortPickup::IsAllowedToAutoPickUpItemOnServer).
+    DefineUProperty(bool, bAutoPickupConsumables)
+    static bool HasAutoPickupConsumables() { return Member_bAutoPickupConsumables.IsAvailable(); }
     static UFortRuntimeOptions* GetMutable()
     {
         UClass* Class = StaticClass();

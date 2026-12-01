@@ -1406,9 +1406,9 @@ namespace
             if (JumpTarget)
             {
                 uintptr_t FindCall = FindRawCall(JumpTarget, JumpTarget + 0x30);
-                // 11.00 (UE 4.24, CL-9603448) makes the driver's FName first (FName(EName 0x11E), 0x32C3524): take the
-                // call that gets GEngine in rcx, mov rcx, [rip+GEngine] (0x32C3529; FindNamedNetDriver 0x36975C0).
-                for (uintptr_t Call = Packed::Changelist() >= 9603448 ? FindCall : 0; Call; Call = FindRawCall(Call + 5, JumpTarget + 0x30))
+                // UE 4.24's name pool (11.00 CL-9603448) makes the driver's FName first (FName(EName 0x11E), 0x32C3524): take
+                // the call that gets GEngine in rcx, mov rcx, [rip+GEngine] (0x32C3529; FindNamedNetDriver 0x36975C0).
+                for (uintptr_t Call = Natives::bNamePool ? FindCall : 0; Call; Call = FindRawCall(Call + 5, JumpTarget + 0x30))
                 {
                     if (FindInstruction(Call - 0x10, Call, { 0x48, 0x8B, 0x0D }))
                     {
@@ -4321,45 +4321,49 @@ namespace
         // ClientHasInitializedLevelFor jumps to that also reads ClientWorldPackageName.
         ptrdiff_t VisibleLevelSetOffset = 0;
         const int32_t PackageName = static_cast<int32_t>(ClientWorldPackageName);
-        for (uintptr_t Jump = !bVisibleLevels && ClientWorldPackageName && LevelForEnd ? FindInstruction(LevelFor, LevelForEnd, { 0xE9 }) : 0; Jump && !VisibleLevelSetOffset; Jump = FindInstruction(Jump + 1, LevelForEnd, { 0xE9 }))
+        // Pass 1 is UE 4.24's TSet call below, tried only once every jump failed the older layouts.
+        for (int32_t Pass = 0; Pass < 2 && !VisibleLevelSetOffset; ++Pass)
         {
-            const uintptr_t Target = Finder::RelativeTarget(Jump, 1, 5);
-            const uintptr_t TargetEnd = IsInText(Target) && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
-            // 7.00 compares the name's halves in place: cmp eax, [rdi+185Ch]; cmp edx, [rdi+1858h] (0x283E909 in 0x283E8C0).
-            if (!TargetEnd || (!FindInstruction(Target, TargetEnd, { -1, 0x8B, -1, PackageName & 0xFF, (PackageName >> 8) & 0xFF, (PackageName >> 16) & 0xFF, (PackageName >> 24) & 0xFF })
-                && !FindInstruction(Target, TargetEnd, { 0x3B, -1, PackageName & 0xFF, (PackageName >> 8) & 0xFF, (PackageName >> 16) & 0xFF, (PackageName >> 24) & 0xFF })))
+            for (uintptr_t Jump = !bVisibleLevels && ClientWorldPackageName && LevelForEnd ? FindInstruction(LevelFor, LevelForEnd, { 0xE9 }) : 0; Jump && !VisibleLevelSetOffset; Jump = FindInstruction(Jump + 1, LevelForEnd, { 0xE9 }))
             {
-                continue;
-            }
-            for (uintptr_t Count = Target; Count + 6 <= TargetEnd && !VisibleLevelSetOffset; ++Count)
-            {
-                const uint8_t ModRm = Byte(Count + 1);
-                if (Byte(Count) != 0x8B || (ModRm & 0xC0) != 0x80 || (ModRm & 0x07) == 0x04)
+                const uintptr_t Target = Finder::RelativeTarget(Jump, 1, 5);
+                const uintptr_t TargetEnd = IsInText(Target) && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+                // 7.00 compares the name's halves in place: cmp eax, [rdi+185Ch]; cmp edx, [rdi+1858h] (0x283E909 in 0x283E8C0).
+                if (!TargetEnd || (!FindInstruction(Target, TargetEnd, { -1, 0x8B, -1, PackageName & 0xFF, (PackageName >> 8) & 0xFF, (PackageName >> 16) & 0xFF, (PackageName >> 24) & 0xFF })
+                    && !FindInstruction(Target, TargetEnd, { 0x3B, -1, PackageName & 0xFF, (PackageName >> 8) & 0xFF, (PackageName >> 16) & 0xFF, (PackageName >> 24) & 0xFF })))
                 {
                     continue;
                 }
-                const int32_t Set = *reinterpret_cast<const int32_t*>(Count + 2) - 0x08;
-                const int32_t Free = Set + 0x34;
-                const uintptr_t FreeEnd = std::min(Count + 0x18, TargetEnd);
-                const bool bFree = FindInstruction(Count + 6, FreeEnd, { 0x3B, ModRm, Free & 0xFF, (Free >> 8) & 0xFF, (Free >> 16) & 0xFF, (Free >> 24) & 0xFF })
-                    || FindInstruction(Count + 6, FreeEnd, { 0x2B, ModRm, Free & 0xFF, (Free >> 8) & 0xFF, (Free >> 16) & 0xFF, (Free >> 24) & 0xFF });
-                bool bElements = false;
-                for (uintptr_t Load = bFree ? FindInstruction(Target, TargetEnd, { -1, 0x8B, -1, Set & 0xFF, (Set >> 8) & 0xFF, (Set >> 16) & 0xFF, (Set >> 24) & 0xFF }) : 0; Load && !bElements; Load = FindInstruction(Load + 1, TargetEnd, { -1, 0x8B, -1, Set & 0xFF, (Set >> 8) & 0xFF, (Set >> 16) & 0xFF, (Set >> 24) & 0xFF }))
+                for (uintptr_t Count = Pass == 0 ? Target : TargetEnd; Count + 6 <= TargetEnd && !VisibleLevelSetOffset; ++Count)
                 {
-                    bElements = (Byte(Load) & 0xF8) == 0x48 && (Byte(Load + 2) & 0xC0) == 0x80 && (Byte(Load + 2) & 0x07) != 0x04;
+                    const uint8_t ModRm = Byte(Count + 1);
+                    if (Byte(Count) != 0x8B || (ModRm & 0xC0) != 0x80 || (ModRm & 0x07) == 0x04)
+                    {
+                        continue;
+                    }
+                    const int32_t Set = *reinterpret_cast<const int32_t*>(Count + 2) - 0x08;
+                    const int32_t Free = Set + 0x34;
+                    const uintptr_t FreeEnd = std::min(Count + 0x18, TargetEnd);
+                    const bool bFree = FindInstruction(Count + 6, FreeEnd, { 0x3B, ModRm, Free & 0xFF, (Free >> 8) & 0xFF, (Free >> 16) & 0xFF, (Free >> 24) & 0xFF })
+                        || FindInstruction(Count + 6, FreeEnd, { 0x2B, ModRm, Free & 0xFF, (Free >> 8) & 0xFF, (Free >> 16) & 0xFF, (Free >> 24) & 0xFF });
+                    bool bElements = false;
+                    for (uintptr_t Load = bFree ? FindInstruction(Target, TargetEnd, { -1, 0x8B, -1, Set & 0xFF, (Set >> 8) & 0xFF, (Set >> 16) & 0xFF, (Set >> 24) & 0xFF }) : 0; Load && !bElements; Load = FindInstruction(Load + 1, TargetEnd, { -1, 0x8B, -1, Set & 0xFF, (Set >> 8) & 0xFF, (Set >> 16) & 0xFF, (Set >> 24) & 0xFF }))
+                    {
+                        bElements = (Byte(Load) & 0xF8) == 0x48 && (Byte(Load + 2) & 0xC0) == 0x80 && (Byte(Load + 2) & 0x07) != 0x04;
+                    }
+                    VisibleLevelSetOffset = bFree && bElements ? Set : 0;
                 }
-                VisibleLevelSetOffset = bFree && bElements ? Set : 0;
-            }
-            // 11.00 (UE 4.24, CL-9603448) finds the name through a TSet call: lea rcx, [rsi+1470h]; ...; call FindId
-            // (UpdateCachedLevelVisibility 0x33E13AF). The other lea there is the cache map (+0x1510), which
-            // ClientHasInitializedLevelFor (0x33C6450) adds to rcx itself: add rcx, 1510h.
-            const uintptr_t CacheAdd = !VisibleLevelSetOffset && Packed::Changelist() >= 9603448 ? FindInstruction(LevelFor, LevelForEnd, { 0x48, 0x81, 0xC1 }) : 0;
-            const int32_t CacheMap = CacheAdd ? *reinterpret_cast<const int32_t*>(CacheAdd + 3) : 0;
-            for (uintptr_t Lea = CacheMap ? FindInstruction(Target, TargetEnd, { 0x48, 0x8D, -1 }) : 0; Lea && !VisibleLevelSetOffset; Lea = FindInstruction(Lea + 1, TargetEnd, { 0x48, 0x8D, -1 }))
-            {
-                const uint8_t ModRm = Byte(Lea + 2);
-                const int32_t Set = (ModRm & 0xC0) == 0x80 && (ModRm & 0x38) == 0x08 && (ModRm & 0x07) != 0x04 ? *reinterpret_cast<const int32_t*>(Lea + 3) : 0;
-                VisibleLevelSetOffset = Set > 0 && Set != CacheMap && Set < PackageName && FindRawCall(Lea + 7, std::min(Lea + 0x20, TargetEnd)) ? Set : 0;
+                // UE 4.24 (11.00 CL-9603448) finds the name through a TSet call: lea rcx, [rsi+1470h]; ...; call FindId
+                // (UpdateCachedLevelVisibility 0x33E13AF). The other lea there is the cache map (+0x1510), which
+                // ClientHasInitializedLevelFor (0x33C6450) adds to rcx itself: add rcx, 1510h.
+                const uintptr_t CacheAdd = Pass == 1 ? FindInstruction(LevelFor, LevelForEnd, { 0x48, 0x81, 0xC1 }) : 0;
+                const int32_t CacheMap = CacheAdd ? *reinterpret_cast<const int32_t*>(CacheAdd + 3) : 0;
+                for (uintptr_t Lea = CacheMap ? FindInstruction(Target, TargetEnd, { 0x48, 0x8D, -1 }) : 0; Lea && !VisibleLevelSetOffset; Lea = FindInstruction(Lea + 1, TargetEnd, { 0x48, 0x8D, -1 }))
+                {
+                    const uint8_t ModRm = Byte(Lea + 2);
+                    const int32_t Set = (ModRm & 0xC0) == 0x80 && (ModRm & 0x38) == 0x08 && (ModRm & 0x07) != 0x04 ? *reinterpret_cast<const int32_t*>(Lea + 3) : 0;
+                    VisibleLevelSetOffset = Set > 0 && Set != CacheMap && Set < PackageName && FindRawCall(Lea + 7, std::min(Lea + 0x20, TargetEnd)) ? Set : 0;
+                }
             }
         }
         const bool bVisibleLevelsFound = bVisibleLevels || VisibleLevelSetOffset;
@@ -4652,9 +4656,9 @@ namespace
         {
             bGetNetDriver = (Byte(Jump) == 0xE8 || Byte(Jump) == 0xE9) && Finder::RelativeTarget(Jump, 1, 5) == FindNamedNetDriver;
         }
-        // 11.00 (UE 4.24, CL-9603448): GetNetDriver (0x3039B40) tail-jumps to the world's GetNetDriver_Internal
+        // UE 4.24 (11.00 CL-9603448): GetNetDriver (0x3039B40) tail-jumps to the world's GetNetDriver_Internal
         // (0x3039B70), which returns the world's own driver or jumps to FindNamedNetDriver for another name.
-        const uintptr_t GetNetDriverTail = !bGetNetDriver && GetNetDriver && FindNamedNetDriver && Packed::Changelist() >= 9603448 ? FindInstruction(GetNetDriver, GetNetDriver + 0x30, { 0xE9 }) : 0;
+        const uintptr_t GetNetDriverTail = !bGetNetDriver && GetNetDriver && FindNamedNetDriver ? FindInstruction(GetNetDriver, GetNetDriver + 0x30, { 0xE9 }) : 0;
         const uintptr_t NetDriverInternal = GetNetDriverTail ? Finder::RelativeTarget(GetNetDriverTail, 1, 5) : 0;
         for (uintptr_t Jump = IsInText(NetDriverInternal) ? NetDriverInternal : 0; Jump && Jump + 5 <= NetDriverInternal + 0x80 && !bGetNetDriver; ++Jump)
         {
@@ -6114,17 +6118,20 @@ namespace
             }
         }
         // 1.10's event thunk (0x1D53B10) saves rbx and reads the event's name before it stores DeltaSeconds.
-        for (uintptr_t Site = GetWorldSettings && !ReceiveTickCalls ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), TickPattern) : 0; Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), TickPattern))
+        // UE 4.24 (11.00 CL-9603448) checks more before it: the site is +0x49 into AActor::Tick (0x304A099 in 0x304A050),
+        // so a wider window is tried only when the 0x40 one finds nothing.
+        for (const uintptr_t MaxSiteOffset : { uintptr_t(0x40), uintptr_t(0x60) })
         {
-            const uintptr_t Call = Site + 24;
-            const uintptr_t ReceiveTick = Finder::RelativeTarget(Call, 1, 5);
-            const bool bFloatThunk = IsFunctionEntry(ReceiveTick) && FindInstruction(ReceiveTick, ReceiveTick + 0x20, { 0xF3, 0x0F, 0x11, 0x4C, 0x24, -1 });
-            // 11.00 (UE 4.24, CL-9603448) checks more before it: the site is +0x49 into AActor::Tick (0x304A099 in 0x304A050).
-            const uintptr_t MaxSiteOffset = Packed::Changelist() >= 9603448 ? 0x60 : 0x40;
-            if (Finder::RelativeTarget(Site + 8, 1, 5) == GetWorldSettings && Byte(Site + 20) == 0xCE && bFloatThunk && Site - Finder::FunctionStart(Site) <= MaxSiteOffset)
+            for (uintptr_t Site = GetWorldSettings && !ReceiveTickCalls ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), TickPattern) : 0; Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), TickPattern))
             {
-                ReceiveTickCall = Call;
-                ++ReceiveTickCalls;
+                const uintptr_t Call = Site + 24;
+                const uintptr_t ReceiveTick = Finder::RelativeTarget(Call, 1, 5);
+                const bool bFloatThunk = IsFunctionEntry(ReceiveTick) && FindInstruction(ReceiveTick, ReceiveTick + 0x20, { 0xF3, 0x0F, 0x11, 0x4C, 0x24, -1 });
+                if (Finder::RelativeTarget(Site + 8, 1, 5) == GetWorldSettings && Byte(Site + 20) == 0xCE && bFloatThunk && Site - Finder::FunctionStart(Site) <= MaxSiteOffset)
+                {
+                    ReceiveTickCall = Call;
+                    ++ReceiveTickCalls;
+                }
             }
         }
         Sites::ActorTickReceiveTick = ReceiveTickCalls == 1 ? reinterpret_cast<uint8_t*>(ReceiveTickCall) : nullptr;
@@ -17017,11 +17024,11 @@ int32_t Finder::VehicleSeatWeaponOnPawnEnterSeatSlot(ptrdiff_t WeaponSeatDefinit
     void** const VTable = CdoVTable(L"/Script/FortniteGame.FortVehicleSeatWeaponComponent");
     int32_t Index = UniqueSlotReferencing(VTable, 0x100, { WeaponSeatDefinitionsOffset, ActiveSeatIdxOffset }, false);
     // 11.00 (CL-9603448): the scan also meets a short function whose stack displacements spell both offsets (slot 0xF1,
-    // 0x303F250, rsp-relative +0xC0 and +0xD0), so there it takes the slot that stores ActiveSeatIdx through the component:
-    // mov [rbp+0D0h], esi (slot 0x7C, 0x13F9EC0, 0x13F9F18).
+    // 0x303F250, rsp-relative +0xC0 and +0xD0), so when it fails, take the slot that stores ActiveSeatIdx through the
+    // component: mov [rbp+0D0h], esi (slot 0x7C, 0x13F9EC0, 0x13F9F18).
     int32_t StoringSlots = 0;
     int32_t StoringSlot = -1;
-    for (int32_t Slot = Index < 0 && Packed::Changelist() >= 9603448 && VTable ? 0 : 0x200; Slot < 0x200; ++Slot)
+    for (int32_t Slot = Index < 0 && VTable ? 0 : 0x200; Slot < 0x200; ++Slot)
     {
         const uintptr_t Function = VTableEntry(VTable, Slot);
         if (!Function)

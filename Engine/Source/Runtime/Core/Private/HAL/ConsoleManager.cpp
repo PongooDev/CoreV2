@@ -1,9 +1,13 @@
 #include "pch.h"
 #include "HAL/IConsoleManager.h"
 #include "Finder.h"
+#include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+
+#include <algorithm>
+#include <initializer_list>
 
 DEFINE_LOG_CATEGORY_STATIC(LogConsoleManager, Log, All);
 
@@ -42,10 +46,25 @@ int32_t IConsoleObject::Slot(int32_t Index)
     // right after AsVariable at slot 6 (1.9.1's net.UseAdaptiveNetUpdateFrequency initializer, 0x1A5900, calls [rdx+30h]);
     // UE 4.19's IsVariableInt takes slot 6 on 1.10 and AsVariableInt is slot 7 (call [rdx+38h] at 0x1A46D9).
     static int32_t Shift = -1;
+    static int32_t GetterShift = 0;
     if (Shift < 0)
     {
         IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(L"net.UseAdaptiveNetUpdateFrequency");
         void* const* VTable = Variable ? *reinterpret_cast<void* const* const*>(Variable) : nullptr;
+        const auto Contains = [](const void* Function, std::initializer_list<uint8_t> Bytes)
+        {
+            const uintptr_t Start = reinterpret_cast<uintptr_t>(Function);
+            const uintptr_t End = Start && Finder::FunctionStart(Start) == Start ? Finder::FunctionEnd(Start) : 0;
+            const uint8_t* Code = reinterpret_cast<const uint8_t*>(Start);
+            for (uintptr_t Offset = 0; End > Start && Offset + Bytes.size() <= End - Start; ++Offset)
+            {
+                if (std::equal(Bytes.begin(), Bytes.end(), Code + Offset))
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
         const auto IsMemberAddress = [](const void* Function)
         {
             const uint8_t* Code = static_cast<const uint8_t*>(Function);
@@ -71,8 +90,20 @@ int32_t IConsoleObject::Slot(int32_t Index)
             UE_LOG(LogConsoleManager, Error, TEXT("IConsoleObject::AsVariableInt not found, using slot 6"));
             return Index;
         }
+        // 10.40 CL-9380822 (and any build like it) has IConsoleVariable::GetBool between Set and GetInt: FConsoleVariable<int32>
+        // (vtable 0x4E066B8) has Set, GetBool, GetInt, GetFloat at 16-19, so GetInt and every later getter is one slot on.
+        // GetBool of an int is "cmp [rbx+rdx*4+38h], 0; setnz al" (0x20494D0), GetFloat converts it (cvtdq2ps, 0x204A0F0);
+        // without GetBool those slots are GetInt (no setnz al) and GetString. Core's GetFloat called GetInt there, so the
+        // phone's scale clamp read garbage limits and set ScaleModifier to 0 (#800, #816).
+        const int32_t GetIntSlot = 12 + Shift;
+        if (Contains(VTable[GetIntSlot], { 0x0F, 0x95, 0xC0 }) && !Contains(VTable[GetIntSlot + 1], { 0x0F, 0x95, 0xC0 })
+            && Contains(VTable[GetIntSlot + 2], { 0x0F, 0x5B }))
+        {
+            GetterShift = 1;
+        }
+        Log::Info(L"Finder: IConsoleVariable::AsVariableInt is slot 0x{:X}, GetInt slot 0x{:X}{}", 6 + Shift, GetIntSlot + GetterShift, GetterShift ? L" (after GetBool)" : L"");
     }
-    return Index < 6 ? Index : Index + Shift;
+    return Index < 6 ? Index : Index + Shift + (Index >= 12 ? GetterShift : 0);
 }
 
 IConsoleVariable* FAutoConsoleObject::AsVariable() const

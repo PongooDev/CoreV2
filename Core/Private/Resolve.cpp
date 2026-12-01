@@ -14636,24 +14636,14 @@ namespace
         return Stored == 0xF;
     }
 
-    // Whether the eight arguments of a stat event call start with the event type in cl rather than a quest manager in
-    // rcx: the last instruction since the call before it that writes rcx writes only its low byte (mov cl, imm8;
-    // mov cl, r/m8; movzx ecx, r/m8). 6.00 (CL-4395664) adds EFortQuestObjectiveStatEvent::TeamInteract and a static
-    // sender for the instigator's team, which AFortPlayerController::ServerAttemptInteract_Implementation (0x1223EF0)
-    // calls after the instigator's own Interact (0x1224327): `mov rdx, rsi; mov cl, 13h; call` at 0x1224354, the
-    // controller second. It is stripped to the shared empty function as the typed wrapper is, so it looked like one
-    // more sender, and Core's SendStatEventCall read the type byte (and whatever rcx held above it) as the quest manager
-    // (#402). A typed wrapper call's rcx is the quest manager pointer (mov rcx, r64 / lea / load), never a byte.
-    bool IsTeamStatEventCall(uintptr_t Site)
+    // Whether the instructions from Begin up to Site last write rcx through cl alone. bOutReachesSite is false when they
+    // don't decode exactly up to Site (Begin inside an instruction).
+    bool TypeInClFrom(uintptr_t Begin, uintptr_t Site, bool& bOutReachesSite)
     {
-        uintptr_t Begin = 0;
-        for (uintptr_t Call = FindRawCall(Site > 0x60 ? Site - 0x60 : Site, Site); Call; Call = FindRawCall(Call + 1, Site))
-        {
-            Begin = Call + 5;
-        }
+        bOutReachesSite = false;
         bool bTypeInCl = false;
         uintptr_t Address = Begin;
-        while (Address && Address < Site)
+        while (Address < Site)
         {
             hde64s Instruction{};
             const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
@@ -14676,7 +14666,49 @@ namespace
             }
             Address += Length;
         }
-        return Address == Site && bTypeInCl;
+        bOutReachesSite = Address == Site;
+        return bOutReachesSite && bTypeInCl;
+    }
+
+    // Whether the eight arguments of a stat event call start with the event type in cl rather than a quest manager in
+    // rcx: the last instruction since the call before it that writes rcx writes only its low byte (mov cl, imm8;
+    // mov cl, r/m8; movzx ecx, r/m8). 6.00 (CL-4395664) adds EFortQuestObjectiveStatEvent::TeamInteract and a static
+    // sender for the instigator's team, which AFortPlayerController::ServerAttemptInteract_Implementation (0x1223EF0)
+    // calls after the instigator's own Interact (0x1224327): `mov rdx, rsi; mov cl, 13h; call` at 0x1224354, the
+    // controller second. It is stripped to the shared empty function as the typed wrapper is, so it looked like one
+    // more sender, and Core's SendStatEventCall read the type byte (and whatever rcx held above it) as the quest manager
+    // (#402). A typed wrapper call's rcx is the quest manager pointer (mov rcx, r64 / lea / load), never a byte.
+    // 10.10 (CL-7955722) puts the call before it further back: the TeamInteract call 0x14D9941 (`mov cl, 14h`) is 0x6A
+    // past FortPlayerControllerAthena::StaticClass's call at 0x14D98D7 (10.20 0x14EECA9, 0x62; 10.30 0x150C551, 0x6A),
+    // so with no call in the 0x60 before it, it was taken for a typed wrapper call and SendStatEventCall read 0x14 as the
+    // quest manager (#798). Without a call in those 0x60 bytes the calls up to 0x100 before it are tried, the latest
+    // first, until one decodes up to the site.
+    bool IsTeamStatEventCall(uintptr_t Site)
+    {
+        uintptr_t Begin = 0;
+        for (uintptr_t Call = FindRawCall(Site > 0x60 ? Site - 0x60 : Site, Site); Call; Call = FindRawCall(Call + 1, Site))
+        {
+            Begin = Call + 5;
+        }
+        bool bReachesSite = false;
+        if (Begin)
+        {
+            return TypeInClFrom(Begin, Site, bReachesSite);
+        }
+        TArray<uintptr_t> Begins;
+        for (uintptr_t Call = FindRawCall(Site > 0x100 ? Site - 0x100 : Site, Site); Call; Call = FindRawCall(Call + 1, Site))
+        {
+            Begins.Add(Call + 5);
+        }
+        for (int32_t Index = Begins.Num() - 1; Index >= 0; --Index)
+        {
+            const bool bTypeInCl = TypeInClFrom(Begins[Index], Site, bReachesSite);
+            if (bReachesSite)
+            {
+                return bTypeInCl;
+            }
+        }
+        return false;
     }
 
     // The displacement of the last call through a register's vtable (`call [reg+disp32]`) in [Begin, End), or -1.

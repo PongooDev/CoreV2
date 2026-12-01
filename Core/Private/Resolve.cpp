@@ -16958,7 +16958,37 @@ int32_t Finder::VehicleSeatWeaponOnPawnEnterSeatSlot(ptrdiff_t WeaponSeatDefinit
     // WeaponSeatDefinitions and stores ActiveSeatIdx. OnPawnExitSeat (0x7B) and InitializeComponent (0x5E) walk the
     // definitions without the store; GetShootingConeTM (0x79) is longer than 0x100.
     void** const VTable = CdoVTable(L"/Script/FortniteGame.FortVehicleSeatWeaponComponent");
-    const int32_t Index = UniqueSlotReferencing(VTable, 0x100, { WeaponSeatDefinitionsOffset, ActiveSeatIdxOffset }, false);
+    int32_t Index = UniqueSlotReferencing(VTable, 0x100, { WeaponSeatDefinitionsOffset, ActiveSeatIdxOffset }, false);
+    // 11.00 (CL-9603448): the scan also meets a short function whose stack displacements spell both offsets (slot 0xF1,
+    // 0x303F250, rsp-relative +0xC0 and +0xD0), so there it takes the slot that stores ActiveSeatIdx through the component:
+    // mov [rbp+0D0h], esi (slot 0x7C, 0x13F9EC0, 0x13F9F18).
+    int32_t StoringSlots = 0;
+    int32_t StoringSlot = -1;
+    for (int32_t Slot = Index < 0 && Packed::Changelist() >= 9603448 && VTable ? 0 : 0x200; Slot < 0x200; ++Slot)
+    {
+        const uintptr_t Function = VTableEntry(VTable, Slot);
+        if (!Function)
+        {
+            if (IsCoreFunction(reinterpret_cast<uintptr_t>(VTable[Slot])))
+            {
+                continue;
+            }
+            break;
+        }
+        const uintptr_t End = Finder::FunctionEnd(Function);
+        bool bStoresActiveSeat = false;
+        for (uintptr_t Store = Function; End > Function && End - Function < 0x100 && Store + 6 <= End && !bStoresActiveSeat; ++Store)
+        {
+            const uint8_t ModRm = Byte(Store + 1);
+            bStoresActiveSeat = Byte(Store) == 0x89 && (ModRm & 0xC0) == 0x80 && (ModRm & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Store + 2) == ActiveSeatIdxOffset;
+        }
+        if (bStoresActiveSeat && ContainsDisp32(Function, End, static_cast<int32_t>(WeaponSeatDefinitionsOffset)) && StoringSlot != Slot)
+        {
+            StoringSlot = Slot;
+            ++StoringSlots;
+        }
+    }
+    Index = Index < 0 && StoringSlots == 1 ? StoringSlot : Index;
     if (Index >= 0)
     {
         Log::Info(L"Finder: UFortVehicleSeatWeaponComponent::OnPawnEnterSeat is slot 0x{:X}", Index);

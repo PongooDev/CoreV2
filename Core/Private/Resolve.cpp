@@ -1056,7 +1056,10 @@ namespace
     bool IsListenCall(uintptr_t Call)
     {
         const uintptr_t World = Call - 10;
-        const bool bWorld = (Byte(World) == 0x48 || Byte(World) == 0x49) && Byte(World + 1) == 0x8B && (Byte(World + 2) & 0xF8) == 0x88 && (Byte(World + 2) & 0x07) != 0x04;
+        bool bWorld = (Byte(World) == 0x48 || Byte(World) == 0x49) && Byte(World + 1) == 0x8B && (Byte(World + 2) & 0xF8) == 0x88 && (Byte(World + 2) & 0x07) != 0x04;
+        // 10.40 (CL-9380822, 0x3489C1C) keeps the world in r12, whose load needs a SIB byte: mov rcx, [r12+278h].
+        const uintptr_t SibWorld = Call - 11;
+        bWorld = bWorld || ((Byte(SibWorld) == 0x48 || Byte(SibWorld) == 0x49) && Byte(SibWorld + 1) == 0x8B && Byte(SibWorld + 2) == 0x8C && Byte(SibWorld + 3) == 0x24);
 
         const uintptr_t Url = Call - 3;
         const bool bUrl = (Byte(Url) == 0x48 || Byte(Url) == 0x49) && Byte(Url + 1) == 0x8B && (Byte(Url + 2) & 0xF8) == 0xD0;

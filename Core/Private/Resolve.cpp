@@ -21400,6 +21400,90 @@ int32_t Finder::StrippedAthenaAddDelayedQuickBarActionIndex(ptrdiff_t DelayedQui
     return StrippedIndex;
 }
 
+int32_t Finder::StrippedAthenaReadyToStartMatchIndex(int32_t ImplementationIndex, ptrdiff_t WorldIsReadyOffset, ptrdiff_t MatchStateOffset)
+{
+    static bool bSearched = false;
+    static int32_t StrippedIndex = -1;
+    if (bSearched)
+    {
+        return StrippedIndex;
+    }
+    bSearched = true;
+    const uintptr_t Athena = VTableEntry(CdoVTable(L"/Script/FortniteGame.FortGameModeAthena"), ImplementationIndex);
+    if (!Athena || WorldIsReadyOffset <= 0 || MatchStateOffset <= 0)
+    {
+        return -1;
+    }
+
+    // 11.00 CL-9603448 0x12F4E00 (CL-9562734 the same bytes): sub rsp,28h; test byte [rcx+bWorldIsReady],1; jz; mov r8,
+    // [rcx+MatchState]; the FName compares with WaitingToStart; call the ready count; xor al,al; add rsp,28h; ret. 10.40's
+    // (0x11D8640) goes on to the game state's bPlaylistDataIsLoaded, the additional playlist levels, the volume manager's
+    // AreIslandsLoading and NumReadyPlayers >= WarmupRequiredPlayerCount.
+    const auto Disp = [](uintptr_t Address) { return static_cast<ptrdiff_t>(*reinterpret_cast<const int32_t*>(Address)); };
+    const uintptr_t End = Finder::FunctionEnd(Athena);
+    const uintptr_t Tail = End > Athena && End - Athena <= 0x48 ? FindInstruction(Athena, End, { 0xE8, -1, -1, -1, -1, 0x32, 0xC0, 0x48, 0x83, 0xC4, 0x28, 0xC3 }) : 0;
+    const bool bRemnant = FindInstruction(Athena, Athena + 13, { 0x48, 0x83, 0xEC, 0x28, 0xF6, 0x81, -1, -1, -1, -1, 0x01, 0x74, -1 }) == Athena
+        && Disp(Athena + 6) == WorldIsReadyOffset && FindInstruction(Athena + 13, Athena + 20, { 0x4C, 0x8B, 0x81, -1, -1, -1, -1 }) == Athena + 13
+        && Disp(Athena + 16) == MatchStateOffset && Tail;
+    if (!bRemnant)
+    {
+        Log::Info(L"Finder: AFortGameModeAthena::ReadyToStartMatch_Implementation (slot 0x{:X}, 0x{:X}) has the build's own body", ImplementationIndex, Athena - Finder::ImageBase());
+        return -1;
+    }
+    const uintptr_t NumReadyPlayers = Finder::RelativeTarget(Tail, 1, 5);
+
+    // AFortGameState::AreAllAdditionalPlaylistLevelsVisible (11.00 CL-9603448 0x16E1E90, 10.40 0x15AF4B0): each entry of
+    // AdditonalPlaylistLevels (Data, Num at +8; 24 bytes each) with a level streaming object has to be visible.
+    const uintptr_t Visible = UniqueFunction({ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x99, -1, -1, -1, -1, 0x48, 0x63, 0x81, -1, -1, -1, -1,
+        0x48, 0x8D, 0x0C, 0x40, 0x48, 0x8D, 0x3C, 0xCB, 0x48, 0x3B, 0xDF, 0x74, 0x1A, 0x48, 0x8B, 0x0B, 0x48, 0x85, 0xC9, 0x74, 0x09, 0xE8 });
+    const ptrdiff_t LevelsOffset = Visible ? Disp(Visible + 13) : -1;
+    if (!IsInText(NumReadyPlayers) || !Visible || LevelsOffset <= 0 || Disp(Visible + 20) != LevelsOffset + 8)
+    {
+        Log::Error(L"Finder: AFortGameModeAthena::ReadyToStartMatch_Implementation is stripped, but its pieces were not found (ready count 0x{:X}, AreAllAdditionalPlaylistLevelsVisible 0x{:X}): the match will never start",
+            IsInText(NumReadyPlayers) ? NumReadyPlayers - Finder::ImageBase() : 0, Visible ? Visible - Finder::ImageBase() : 0);
+        return -1;
+    }
+    Natives::AFortGameModeAthena_NumReadyPlayers = reinterpret_cast<decltype(Natives::AFortGameModeAthena_NumReadyPlayers)>(NumReadyPlayers);
+    Natives::AFortGameState_AreAllAdditionalPlaylistLevelsVisible = reinterpret_cast<decltype(Natives::AFortGameState_AreAllAdditionalPlaylistLevelsVisible)>(Visible);
+    Natives::AFortGameState_AdditonalPlaylistLevelsOffset = LevelsOffset;
+    Log::Info(L"Finder: AFortGameModeAthena::ReadyToStartMatch_Implementation (slot 0x{:X}, 0x{:X}) is stripped; ready count 0x{:X}, AFortGameState::AreAllAdditionalPlaylistLevelsVisible 0x{:X} (AdditonalPlaylistLevels +0x{:X})",
+        ImplementationIndex, Athena - Finder::ImageBase(), NumReadyPlayers - Finder::ImageBase(), Visible - Finder::ImageBase(), LevelsOffset);
+    StrippedIndex = ImplementationIndex;
+    return StrippedIndex;
+}
+
+bool Finder::ResolveAircraftJumpLive()
+{
+    static bool bSearched = false;
+    static bool bResolved = false;
+    if (bSearched)
+    {
+        return bResolved;
+    }
+    bSearched = true;
+
+    // 11.00 CL-9603448 AFortGameModeAthena::FinishRestartPlayer (0x12DD630) at 0x12DD6A7: call the controller's aircraft
+    // component getter; test rax,rax; jz; cmp [rax+0F2h],r14b; jz; movsd xmm1,[rdi+608h]: a player whose jump flag is
+    // set gets the rotation ServerAttemptAircraftJump stored.
+    const uintptr_t Finish = FunctionOf(L"FortGameModeAthena::FinishRestartPlayer -- Spawning player at safe volume height");
+    const uintptr_t End = Finish ? Finder::FunctionEnd(Finish) : 0;
+    const std::initializer_list<int32_t> Pattern = { 0x48, 0x85, 0xC0, 0x0F, 0x84, -1, -1, -1, -1, -1, 0x38, -1, -1, -1, -1, -1, 0x74, -1, 0xF2, 0x0F, 0x10, -1, -1, -1, -1, -1 };
+    const uintptr_t Site = End > Finish ? FindInstruction(Finish, End, Pattern) : 0;
+    const bool bShape = Site && (Byte(Site + 9) & 0xF0) == 0x40 && (Byte(Site + 11) & 0xC7) == 0x80 && (Byte(Site + 21) & 0xC0) == 0x80;
+    if (!bShape)
+    {
+        Log::Warning(L"Finder: AFortGameModeAthena::FinishRestartPlayer's aircraft jump check not found (FinishRestartPlayer 0x{:X}), a jump keeps the spawn's rotation",
+            Finish ? Finish - Finder::ImageBase() : 0);
+        return false;
+    }
+    Natives::UFortControllerComponent_Aircraft_JumpedOffset = *reinterpret_cast<const int32_t*>(Site + 12);
+    Natives::AFortPlayerController_AircraftJumpRotationOffset = *reinterpret_cast<const int32_t*>(Site + 22);
+    Log::Info(L"Finder: AFortGameModeAthena::FinishRestartPlayer (0x{:X}) reads the aircraft component's jump flag +0x{:X} and the controller's jump rotation +0x{:X}",
+        Finish - Finder::ImageBase(), Natives::UFortControllerComponent_Aircraft_JumpedOffset, Natives::AFortPlayerController_AircraftJumpRotationOffset);
+    bResolved = true;
+    return true;
+}
+
 bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsAliveOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t DeathInfoDBNOOffset, ptrdiff_t TeamMembersOffset)
 {
     static bool bSearched = false;

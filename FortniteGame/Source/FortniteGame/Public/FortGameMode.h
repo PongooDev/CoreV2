@@ -36,6 +36,12 @@ class AFortGameMode : public AGameMode
 public:
     DefineUProperty(AFortGameSession*, FortGameSession)
     DefineBitfieldUProperty(bWorldIsReady)
+    // Its byte's offset where it is that byte's lowest bit, else -1.
+    static ptrdiff_t WorldIsReadyOffset()
+    {
+        const ptrdiff_t Offset = Member_bWorldIsReady.IsAvailable() ? Member_bWorldIsReady.GetOffsetChecked() : -1;
+        return Offset > 0 && Member_bWorldIsReady.GetByteMask() == 1 ? Offset : -1;
+    }
     DefineUProperty(UClass*, MissionManagerClass)
     DefineUProperty(FGameplayTagContainer, GameContextTags)
     DefineUProperty(UFortSharedMissionLists*, SharedMissionLists)

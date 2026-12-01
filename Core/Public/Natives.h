@@ -288,6 +288,20 @@ namespace Natives
     inline UClass** (*AFortGameMode_GetGameSessionClass)(const AFortGameMode* This, UClass** Result) = nullptr;
     inline APawn* (*AFortGameMode_SpawnDefaultPawnFor)(AFortGameMode* This, AController* NewPlayer, AActor* StartSpot) = nullptr;
     inline APawn* (*AFortGameModeZone_SpawnDefaultPawnFor)(AFortGameModeZone* This, AController* NewPlayer, AActor* StartSpot) = nullptr;
+    // 11.00 (CL-9562734, CL-9603448), where AFortGameModeAthena::ReadyToStartMatch_Implementation is stripped
+    // (Finder::StrippedAthenaReadyToStartMatchIndex): the game mode's count of the players ready to start (the
+    // remnant's one call, 9603448 0x12D6C50: Fort controllers whose player state isn't bOnlySpectator and whose
+    // bReadyToStartMatch is set; 21.40 has no name for it), AFortGameState::AreAllAdditionalPlaylistLevelsVisible
+    // (0x16E1E90) and the offset of the AdditonalPlaylistLevels array both read (+0x328, 24-byte entries).
+    inline int32_t (*AFortGameModeAthena_NumReadyPlayers)(const AFortGameModeAthena* This) = nullptr;
+    inline bool (*AFortGameState_AreAllAdditionalPlaylistLevelsVisible)(const AFortGameState* This) = nullptr;
+    inline ptrdiff_t AFortGameState_AdditonalPlaylistLevelsOffset = -1;
+    // 11.00 (CL-9603448), where UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation is stripped:
+    // what AFortGameModeAthena::FinishRestartPlayer (0x12DD630) reads for a player who jumped, the component's jump flag
+    // (+0xF2; 10.40's AFortPlayerController +0x616) and the controller's jump rotation (+0x608, 12 bytes; the same
+    // offset in 10.40). Finder::ResolveAircraftJumpLive; -1 where not found.
+    inline ptrdiff_t UFortControllerComponent_Aircraft_JumpedOffset = -1;
+    inline ptrdiff_t AFortPlayerController_AircraftJumpRotationOffset = -1;
     // What AFortGameMode::SpawnDefaultPawnFor_Implementation binds a player's start spot with when they have no home
     // actor yet (6.02 0x1244330, 6.10 0x128B260, 6.20 0x130D950): Finder::ResolveSetHomeActorLive.
     inline void (*AFortPlayerState_SetHomeActor)(AFortPlayerState* This, AActor* NewHomeActor) = nullptr;

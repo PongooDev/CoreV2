@@ -973,6 +973,32 @@ void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSet
     }
 }
 
+void FCoreAthenaBotManager::HandlePlaylistLoaded()
+{
+#if WITH_SERVER_CODE
+    AActor* const Forced = static_cast<AActor*>(NativeBotMutator.Get());
+    AFortGameModeAthena* const Athena = Forced && HasNativePlayerBots() ? GetGameMode() : nullptr;
+    if (!Athena)
+    {
+        return;
+    }
+    // A dedicated server's world starts on a generic playlist (playlist 2) and gets the match's at its assignment, so
+    // Force player AIs placed Phoebe before the match's own modifiers (the Chapter 2 intro's
+    // GameplayMod_Phoebe_DM_SpawnInAir) placed theirs: both drove the one server bot manager.
+    const TArray<AActor*> Mutators = UGameplayStatics::GetAllActorsOfClass(Athena, AFortAthenaMutator_Bots::StaticClass());
+    for (AActor* Mutator : Mutators)
+    {
+        if (Mutator && Mutator != Forced)
+        {
+            Log::Info(L"Battle Royale bots: the match's playlist placed its own Phoebe ({}), so Core's forced {} goes", Mutator->GetName().ToStdString(), Forced->GetName().ToStdString());
+            NativeBotMutator = static_cast<const UObject*>(nullptr);
+            Forced->K2_DestroyActor();
+            return;
+        }
+    }
+#endif
+}
+
 void FCoreAthenaBotManager::ShuffleBotNames()
 {
     if (!NameOrder.empty())

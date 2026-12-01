@@ -83,6 +83,32 @@ const TMap<FString, FString>* AFortGameState::GetMatchOptions() const
     return Offset > 0 ? reinterpret_cast<const TMap<FString, FString>*>(reinterpret_cast<const uint8_t*>(this) + Offset) : nullptr;
 }
 
+// 10.40 CL-9380822 0x15AF470: every AdditonalPlaylistLevels entry with a level streaming object (+0x0) has its loaded
+// flag (+0x10) set. The entries are 24 bytes (11.00's AreAllAdditionalPlaylistLevelsVisible steps the same array by 24).
+bool AFortGameState::AreAllAdditionalPlaylistLevelsLoaded() const
+{
+    const ptrdiff_t Offset = Natives::AFortGameState_AdditonalPlaylistLevelsOffset;
+    if (Offset <= 0)
+    {
+        return true;
+    }
+    const FScriptArray& Levels = *reinterpret_cast<const FScriptArray*>(reinterpret_cast<const uint8_t*>(this) + Offset);
+    const uint8_t* Entry = static_cast<const uint8_t*>(Levels.GetData());
+    for (int32_t Index = 0; Entry && Index < Levels.Num(); ++Index, Entry += 24)
+    {
+        if (*reinterpret_cast<UObject* const*>(Entry) && !Entry[16])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool AFortGameState::AreAllAdditionalPlaylistLevelsVisible() const
+{
+    return !Natives::AFortGameState_AreAllAdditionalPlaylistLevelsVisible || Natives::AFortGameState_AreAllAdditionalPlaylistLevelsVisible(this);
+}
+
 UFortMissionGenerator* AFortGameStateZone::GetMissionGenerator() const
 {
     const TAssetSubclassOf<UFortMissionGenerator>& GeneratorClass = MissionGeneratorClass;

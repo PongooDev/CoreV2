@@ -17,6 +17,8 @@ public:
     DefineUProperty(APawn*, Pawn)
     DefineUProperty(APlayerState*, PlayerState)
     DefineUProperty(FRotator, ControlRotation)
+    // The controller's state (NAME_Playing, NAME_Spectating, NAME_Inactive).
+    DefineUProperty(FName, StateName)
 
     APawn* GetPawn() const { return Pawn; }
     AActor* GetViewTarget() const;

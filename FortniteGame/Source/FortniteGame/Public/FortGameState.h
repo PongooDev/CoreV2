@@ -178,6 +178,12 @@ public:
     // ("<scope>:<OptionKey>" and the value's text). Null where the game state has none (Natives::AFortGameState_MatchOptions).
     const TMap<FString, FString>* GetMatchOptions() const;
 
+    // Whether the playlist's additional levels have all loaded, and are all visible (21.40's OnAllAdditionalPlaylistLevels-
+    // Loaded/Visible delegates follow them). Only on builds whose ReadyToStartMatch Core restores (11.00): Loaded's own
+    // body went with its one caller, Visible is the game's (Natives::AFortGameState_AreAllAdditionalPlaylistLevelsVisible).
+    bool AreAllAdditionalPlaylistLevelsLoaded() const;
+    bool AreAllAdditionalPlaylistLevelsVisible() const;
+
     static ptrdiff_t MissionManagerOffset();
     static ptrdiff_t GameplayStateOffset();
 };

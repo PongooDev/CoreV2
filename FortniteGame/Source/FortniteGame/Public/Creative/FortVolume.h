@@ -142,6 +142,7 @@ class AFortVolumeManager : public AInfo
     DefineUFunction(GetVolumeForLocation)
     DefineUFunction(ResaveActor)
     DefineUFunction(ResaveActorWithVolume)
+    DefineUFunction(AreIslandsLoading)
 
 public:
     // Broadcast by HandleVolumeStateChanged (8.00 0xEF5E70) with each registered volume's new EVolumeState (the volume's
@@ -169,6 +170,9 @@ public:
     void ResaveActor(AActor* Actor);
     // The island's level record takes the actor's current state (9.00 0x1249F40). Nothing where the build lacks it.
     void ResaveActorWithVolume(AActor* Actor, AFortVolume* Volume);
+    // Whether an island's level is still loading (the game's own const UFunction; 10.40 0x142E890 reads a flag of the
+    // manager's). False where the build has none.
+    bool AreIslandsLoading() const;
 };
 
 // A player start of Creative's (from 7.00): the hub's, by each rift (PortalIndex), and the islands' own, by their tags:

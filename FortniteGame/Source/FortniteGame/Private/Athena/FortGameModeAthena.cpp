@@ -36,6 +36,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Creative/FortCreativePortalManager.h"
+#include "Creative/FortVolume.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "BackendRequest.h"
 #include "Building/BuildingSMActor.h"
@@ -3609,6 +3610,10 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
     }
     // The game state broadcasts it right after the playlist's modifiers registered (OnPlaylistDataLoadCompleted, 6.01
     // 0xC1C6A0, after UpdatePlaylistDependentData), so their mutators have taken the match's property overrides.
+    if (FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get())
+    {
+        BotManager->HandlePlaylistLoaded();
+    }
     if (AFortGameStateAthena* GameState = AthenaGameStateOf(this))
     {
         GameState->ReportPropertyOverrides();
@@ -4055,6 +4060,31 @@ void AFortGameModeAthena::HookVTables()
         Finder::ResolveGameSessionKickLive();
     }
 
+    // 11.00 (CL-9562734, CL-9603448) strips AFortGameModeAthena::ReadyToStartMatch_Implementation to a remnant that
+    // returns false (0x12F4E00), so AGameMode::Tick never starts the match: no HandleMatchHasStarted, no StartWarmupPhase,
+    // the game phase stays Setup and the players wait on the loading screen (the Chapter 2 intro's movie never starts).
+    UFunction* const ReadyFunction = StaticClass() ? AGameMode::FindStaticFunction_ReadyToStartMatch() : nullptr;
+    const int32_t ReadyIndex = ReadyFunction && Configuration::Get().IsBattleRoyale() && Member_WarmupRequiredPlayerCount.IsAvailable() && AFortGameStateAthena::HasPlaylistDataLoadState()
+        ? Finder::StrippedAthenaReadyToStartMatchIndex(Finder::ImplementationIndex(ReadyFunction), AFortGameMode::WorldIsReadyOffset(), AGameMode::MatchStateOffset())
+        : -1;
+    if (ReadyIndex >= 0)
+    {
+        UObject* AthenaDefault = StaticClass()->GetDefaultObject(false);
+        void* const Stripped = AthenaDefault ? (*reinterpret_cast<void***>(AthenaDefault))[ReadyIndex] : nullptr;
+        int32_t Restored = 0;
+        for (TObjectIterator<UClass> It; It && Stripped; ++It)
+        {
+            UClass* Class = *It;
+            UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+            void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+            if (VTable && VTable[ReadyIndex] == Stripped)
+            {
+                Restored += Hooks::SwapVTable(L"AFortGameModeAthena::ReadyToStartMatch_Implementation", VTable, ReadyIndex, reinterpret_cast<void*>(&ReadyToStartMatch_ImplementationHK)) ? 1 : 0;
+            }
+        }
+        Log::Info(L"Finder: AFortGameModeAthena::ReadyToStartMatch_Implementation is stripped, restored in {} classes", Restored);
+    }
+
     UClass* AthenaClass = StaticClass();
     UObject* ZoneDefault = AthenaClass ? AFortGameModeZone::StaticClass()->GetDefaultObject(false) : nullptr;
     void** ZoneVTable = ZoneDefault ? *reinterpret_cast<void***>(ZoneDefault) : nullptr;
@@ -4095,6 +4125,36 @@ void AFortGameModeAthena::HookVTables()
 APawn* AFortGameModeAthena::SpawnDefaultPawnFor_ImplementationHK(AFortGameModeAthena* This, AController* NewPlayer, AActor* StartSpot)
 {
     return This->SpawnDefaultPawnFor_Implementation(NewPlayer, StartSpot);
+}
+
+// 10.40 CL-9380822 0x11D8640, 11.00's offsets (Finder::StrippedAthenaReadyToStartMatchIndex).
+bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
+{
+#if WITH_SERVER_CODE
+    static const FName WaitingToStart(L"WaitingToStart");
+    if (!bWorldIsReady || MatchState != WaitingToStart)
+    {
+        return false;
+    }
+    AFortGameStateAthena* GameState = AthenaGameStateOf(this);
+    if (!GameState || !GameState->bPlaylistDataIsLoaded)
+    {
+        return false;
+    }
+    AFortVolumeManager* VolumeManager = static_cast<AFortVolumeManager*>(GameState->VolumeManager);
+    if (!GameState->AreAllAdditionalPlaylistLevelsLoaded() || !GameState->AreAllAdditionalPlaylistLevelsVisible() || (VolumeManager && VolumeManager->AreIslandsLoading()))
+    {
+        return false;
+    }
+    return Natives::AFortGameModeAthena_NumReadyPlayers && Natives::AFortGameModeAthena_NumReadyPlayers(this) >= WarmupRequiredPlayerCount;
+#else
+    return false;
+#endif
+}
+
+bool AFortGameModeAthena::ReadyToStartMatch_ImplementationHK(AFortGameModeAthena* This)
+{
+    return This->ReadyToStartMatch_Implementation();
 }
 
 void AFortGameModeAthena::HookCallSites()

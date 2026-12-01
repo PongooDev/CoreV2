@@ -10,4 +10,6 @@ enum EName
     NAME_GameNetDriver = 282,
     NAME_BeaconNetDriver = 284,
     NAME_DemoNetDriver = 286,
+    // 10.40's AFortPlayerController::ServerAttemptAircraftJump_Implementation stores FName(325) in StateName.
+    NAME_Playing = 325,
 };

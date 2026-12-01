@@ -184,6 +184,10 @@ public:
     bool AddPlaylistContextTag(FGameplayTagContainer& Tags);
 
     APawn* SpawnDefaultPawnFor_Implementation(AController* NewPlayer, AActor* StartSpot);
+    // AGameMode's override (11.00 strips it, Finder::StrippedAthenaReadyToStartMatchIndex): the match starts once the world
+    // is ready, the playlist's data and additional levels are in, no island is loading and WarmupRequiredPlayerCount
+    // players are ready.
+    bool ReadyToStartMatch_Implementation();
 
     // The mutators that change the game mode's answers (from 5.21), spawned by the playlist's modifiers: the game mode
     // hears of each as a mutator observer (it registers in InitGameState, 6.02 0xBCF6F0; 0xBD3470 adds the mutator) and
@@ -398,6 +402,7 @@ private:
 
     static void OnGivenMatchAssignmentHK(AFortGameModeAthena* This, bool bSuccess, const void* MatchOptions);
     static APawn* SpawnDefaultPawnFor_ImplementationHK(AFortGameModeAthena* This, AController* NewPlayer, AActor* StartSpot);
+    static bool ReadyToStartMatch_ImplementationHK(AFortGameModeAthena* This);
     // The arguments are AFortPlayerController::ActivateSlot's; the 1.7.2 call it also takes passes only the controller.
     static void AircraftPhasePlayerCleanupCall(AController* Controller, uint8_t InQuickBar, int32_t Slot, float ActivateDelay, bool bUpdatePreviousFocusedSlot);
     static inline void (*ScoreBuildingConstructionOG)(AFortGameModeAthena* This, AController* Builder, ABuildingSMActor* Building) = nullptr;

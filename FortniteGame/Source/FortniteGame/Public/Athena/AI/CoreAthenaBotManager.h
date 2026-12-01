@@ -126,6 +126,9 @@ public:
 
     // The backend's settings, from each warmup answer (null: off).
     void SetSettings(bool bEnabled, const FCoreAthenaBotSettings& InSettings);
+    // The match's playlist has loaded (OnCurrentPlaylistLoaded): where it placed Epic's Phoebe itself, Core's forced
+    // Phoebe mutator (placed before the match was assigned, for the server's first playlist) goes.
+    void HandlePlaylistLoaded();
     // The players a warmup answer was for (the report's accountIds): the backend has said whether their party fills, so
     // their teams may take bots (PlayerTeamSlots). CoreV2 #330.
     void SetFillAnswered(const std::vector<std::wstring>& AccountIds);

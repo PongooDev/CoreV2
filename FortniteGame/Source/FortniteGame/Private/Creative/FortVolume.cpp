@@ -166,6 +166,17 @@ void AFortVolumeManager::ResetVolumeAndLevelRecord(AFortVolume* Volume, AFortPla
     Params.Call(this);
 }
 
+bool AFortVolumeManager::AreIslandsLoading() const
+{
+    Reflection::FParams Params(FindStaticFunction_AreIslandsLoading(), true);
+    if (!Params.Call(const_cast<AFortVolumeManager*>(this)))
+    {
+        return false;
+    }
+    const bool* Result = Params.Get<bool>(L"ReturnValue");
+    return Result && *Result;
+}
+
 AFortVolumeManager* AFortVolumeManager::Get(const UObject* WorldContextObject)
 {
     // One per world (AFortGameStateAthena::VolumeManager on 7.00): the first the world has.

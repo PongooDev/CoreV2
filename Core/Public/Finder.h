@@ -536,6 +536,14 @@ namespace Finder
     // AFortPlayerControllerAthena overrides both overloads with the empty function (9.20 to 9.30), else -1; the item
     // overload is the next slot. DelayedQuickBarActionsOffset: AFortPlayerController's DelayedQuickBarActions.
     int32_t StrippedAthenaAddDelayedQuickBarActionIndex(ptrdiff_t DelayedQuickBarActionsOffset);
+    // The slot of AFortGameModeAthena::ReadyToStartMatch_Implementation when 11.00's remnant holds it (it tests
+    // bWorldIsReady and MatchState, counts the ready players and returns false), else -1. Resolves the count, the game
+    // state's AreAllAdditionalPlaylistLevelsVisible and the AdditonalPlaylistLevels offset (Natives); -1 when any is missing.
+    int32_t StrippedAthenaReadyToStartMatchIndex(int32_t ImplementationIndex, ptrdiff_t WorldIsReadyOffset, ptrdiff_t MatchStateOffset);
+    // From 11.00: the jump flag and rotation AFortGameModeAthena::FinishRestartPlayer reads (Natives::
+    // UFortControllerComponent_Aircraft_JumpedOffset, AFortPlayerController_AircraftJumpRotationOffset), off its
+    // "Spawning player at safe volume height" log. False where not found.
+    bool ResolveAircraftJumpLive();
     bool ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsAliveOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t DeathInfoDBNOOffset, ptrdiff_t TeamMembersOffset);
     // AFortGameModeAthena::StartEndGamePhase (Natives) where the pawn-death handler is intact (1.8), by its "%s won the
     // match!" log; kept as ResolveAthenaPawnDiedLive found it where that ran.

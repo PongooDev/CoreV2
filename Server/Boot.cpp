@@ -102,6 +102,7 @@
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
 #include "Player/FortCheatManager.h"
+#include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerControllerDeployableBase.h"
 #include "DeployableBases/FortDeployableBaseLibrary.h"
@@ -528,6 +529,7 @@ static void InstallHooks()
             Finder::ResolvePlaylistDataTablesLive();
             AFortPlayerControllerAthena::HookCallSites();
             AFortPlayerControllerAthena::HookVTables();
+            UFortControllerComponent_Aircraft::HookVTables();
             AFortPlayerPawnAthena::HookNatives();
             AFortPlayerPawnAthena::HookVTables();
             AFortAthenaExitCraftSpawner::HookNatives();

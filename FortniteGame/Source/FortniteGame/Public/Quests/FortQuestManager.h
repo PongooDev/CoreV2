@@ -192,6 +192,12 @@ public:
     int32_t AdvanceObjective(AFortPlayerController* PlayerController, UFortQuestItem* Quest, UFortQuestObjectiveInfo* Objective, int32_t Count);
     void SendStatEvent(EFortQuestObjectiveStatEvent Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush);
     void SendItemStatEvent(EFortQuestObjectiveStatEvent Type, UFortItemDefinition* ItemDefinition, int32_t Count);
+    // A stat event of the type named Type (looked up by name: older builds lack some), from the player's own source and
+    // context tags with AdditionalSourceTags. Does nothing where the build has no such event.
+    void SendNamedStatEvent(const wchar_t* Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& AdditionalSourceTags, int32_t Count, bool bFlush);
+    // An actor's own gameplay tags (IGameplayTagAssetInterface::GetOwnedGameplayTags: a player pawn's Homebase.Class...),
+    // as the game's senders give a target's.
+    static void AppendOwnedGameplayTags(UObject* Actor, FGameplayTagContainer& Tags);
     // 7.10 on (Final, BlueprintAuthorityOnly, Blueprint-callable; 7.10's SendComplexCustomStatEven): a ComplexCustom
     // stat event at TargetObject with TargetTags, from the player's own source tags and AdditionalSourceTags, in the player's context. 7.30 adds the
     // out parameters QuestActive and QuestCompleted. The build's native keeps only the tags' gathering (Core restores the

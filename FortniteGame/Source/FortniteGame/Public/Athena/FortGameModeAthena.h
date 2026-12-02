@@ -263,6 +263,16 @@ public:
     // Every player still in the match outlived the one who is out (a player, or a player bot, CoreV2 #233): an
     // EFortQuestObjectiveStatEvent::AthenaOutlive event for each, as 1.8's game mode sends one per death (0x599DA0).
     void SendOutliveStatEvents(AFortPawn* DeadPawn);
+    // Core's: every player still in the match hears that the count of players left changed (a PlacementUpdate event:
+    // 11.00's Survivor medals), after a player or player bot is out.
+    void SendPlacementUpdateStatEvents();
+    // Core's: a player's match is over (their team has a place): their AthenaRank event (11.00's Medal_FirstMatchOfTheDay),
+    // flushed; the backend counts the placement challenges from the results (IsCountedFromResults holds them back).
+    void SendRankStatEvent(AFortPlayerControllerAthena* Controller);
+    // Core's: each minute of the match, every player still in it gets a TimeElapsed event (11.00's AccoladeId_054_Playtime,
+    // "Survival Time"), from a looping world timer started as the bus leaves.
+    void SendTimeElapsedStatEvents();
+    void StartTimeElapsedStatEvents();
     // A player's Creative match is over as they leave the server: their EFortQuestObjectiveStatEvent::AthenaRank event
     // (complete_athena_creative_mode, "Start or join a Creative server", CoreV2 #676, #696), sent as their pawn dies
     // leaving the game, while they are still registered.

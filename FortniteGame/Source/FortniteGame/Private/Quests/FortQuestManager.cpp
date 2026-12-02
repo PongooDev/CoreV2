@@ -8,6 +8,7 @@
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/GameDataBR.h"
+#include "Athena/Mutators/FortAthenaMutator.h"
 #include "Configuration.h"
 #include "Containers/ScriptArray.h"
 #include "Engine/DataTable.h"
@@ -627,7 +628,8 @@ namespace
     // 11.00's XP table also asks for the players left and the playlist's team size (Athena.PlayersLeft == 50 &&
     // Athena.MaxTeamSize < 5: the Survivor medals), the event's context tags (Context.Tags), and the player's weak spot
     // streak, elimination streak and last elimination's distance (Athena.WeakSpotCount, Athena.KillStreak,
-    // Athena.KillDistance: CL-9562734's context 0x1B7B4B0 reads them from the player state).
+    // Athena.KillDistance: CL-9562734's context 0x1B7B4B0 reads them from the player state), and the team's score
+    // (Athena.TeamScore, from the team info).
     FConditionContext MakeConditionContext(UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& TargetTags,
         const FGameplayTagContainer* ContextTags = nullptr)
     {
@@ -674,6 +676,16 @@ namespace
             if (Natives::AFortPlayerStateAthena_LastKillDistance > 0)
             {
                 Context.Numbers[L"athena.killdistance"] = *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_LastKillDistance);
+            }
+            // Team Rumble's score medals (TeamRumble_Medal_ScoreMedal*, "Athena.TeamScore >= 50"): the player's team's
+            // score, which CL-9562734's context reads from the controller's team info (movd xmm0, [rbx+370h] at 0x1B7BD79,
+            // AFortTeamInfoAthena's CurrentTeamScore, the one Team Rumble's mutator adds an elimination to).
+            AFortTeamInfo* TeamInfo = static_cast<AFortTeamInfo*>(PlayerState->PlayerTeam);
+            UClass* const TeamInfoAthenaClass = TeamInfo ? AFortTeamInfoAthena::StaticClass() : nullptr;
+            if (TeamInfoAthenaClass && reinterpret_cast<UObject*>(TeamInfo)->IsA(TeamInfoAthenaClass) && AFortAthenaMutator::HasOnPostEarnedKill()
+                && Natives::AFortTeamInfoAthena_CurrentTeamScore > 0)
+            {
+                Context.Numbers[L"athena.teamscore"] = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(TeamInfo) + Natives::AFortTeamInfoAthena_CurrentTeamScore);
             }
         }
         UWorld* World = PlayerController ? PlayerController->GetWorld() : nullptr;
@@ -1957,6 +1969,30 @@ void UFortQuestManager::SendComplexCustomStatEventWithResultsHK(UFortQuestManage
 
 // Collect and Craft events name the item definition, which item-event objectives (ItemReference) and stat rows with
 // Item.* conditions are matched against.
+void UFortQuestManager::SendNamedStatEvent(const wchar_t* Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& AdditionalSourceTags, int32_t Count, bool bFlush)
+{
+    const EFortQuestObjectiveStatEvent Event{ EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(Type) };
+    if (static_cast<uint8_t>(Event) == Reflection::InvalidEnumValue)
+    {
+        return;
+    }
+    FGameplayTagContainer SourceTags;
+    FGameplayTagContainer ContextTags;
+    GetSourceAndContextTags(SourceTags, ContextTags);
+    SourceTags.AppendTags(AdditionalSourceTags);
+    SendStatEvent(Event, TargetObject, TargetTags, SourceTags, ContextTags, Count, bFlush);
+}
+
+void UFortQuestManager::AppendOwnedGameplayTags(UObject* Actor, FGameplayTagContainer& Tags)
+{
+    static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
+    Reflection::FParams Params(Function, true);
+    if (Actor && Function && Params.Call(Actor))
+    {
+        Tags.AppendTags(Params.Take<FGameplayTagContainer>(L"TagContainer"));
+    }
+}
+
 void UFortQuestManager::SendItemStatEvent(EFortQuestObjectiveStatEvent Type, UFortItemDefinition* ItemDefinition, int32_t Count)
 {
 #if WITH_SERVER_CODE

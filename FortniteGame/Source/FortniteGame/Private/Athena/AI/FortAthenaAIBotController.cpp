@@ -22,8 +22,10 @@
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerState.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
+#include "UObject/WeakObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
 
 #include <cstring>
@@ -282,12 +284,13 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     // results' KillScore is the players a player eliminated plus FCoreAthenaBotManager::BotKillsOf), and an Epic bot has
     // no account, so it isn't among the results' players. A death to the storm or a fall names whoever hurt the bot last,
     // so it is nobody's earned kill, as for Core's bots (FCoreAthenaBotManager::RemoveFromAliveBots).
-    AFortGameModeAthena* const GameMode = KillerState ? AFortGameModeAthena::GetCurrent(this) : nullptr;
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const bool bInMatch = GameState && GameState->GamePhase > EAthenaGamePhase::GetWarmup();
     const uint8_t DeathCause = AFortPlayerStateAthena::HasToDeathCause() ? static_cast<uint8_t>(DeathInfo.DeathCause) : EDeathCause::GetUnspecified();
     const bool bEnvironmentDeath = DeathCause == EDeathCause::GetOutsideSafeZone() || DeathCause == EDeathCause::GetFallDamage();
-    if (GameState && GameState->GamePhase > EAthenaGamePhase::GetWarmup() && KillerState != PlayerState && !bEnvironmentDeath
+    if (bInMatch && KillerState && KillerState != PlayerState && !bEnvironmentDeath
         && static_cast<uint8_t>(KillerState->TeamIndex) != static_cast<uint8_t>(PlayerState->TeamIndex))
     {
         if (Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(KillerState->GetOwner())))
@@ -296,6 +299,20 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
         }
         GameState->OnPostEarnedKill(KillerState);
         AFortPlayerControllerAthena::SendEarnedEliminationEvent(KillerState, DeadPawn);
+    }
+    // The players left went down (the game's own bot bookkeeping, bound to the same death, takes the bot off the count):
+    // the players still in the match hear it the tick after, once the count is final (AFortGameModeAthena::
+    // SendPlacementUpdateStatEvents).
+    if (bInMatch)
+    {
+        const FWeakObjectPtr WeakGameMode(GameMode);
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakGameMode]()
+        {
+            if (AFortGameModeAthena* Athena = static_cast<AFortGameModeAthena*>(WeakGameMode.Get()))
+            {
+                Athena->SendPlacementUpdateStatEvents();
+            }
+        }));
     }
     Log::Info(L"Battle Royale bots: {}'s death is stored (cause {}, {})", PlayerState->GetPlayerName().ToStdString(), static_cast<int32_t>(DeathInfo.DeathCause),
         KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName().ToStdString() : (Eliminator ? L"eliminated by " + Eliminator->GetName().ToStdString() : std::wstring(L"nobody's elimination")));

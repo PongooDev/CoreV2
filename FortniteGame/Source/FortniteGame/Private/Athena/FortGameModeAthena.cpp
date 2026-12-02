@@ -73,6 +73,7 @@
 #include "Log.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "Quests/FortQuestManager.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "Online/FortGameSession.h"
 #include "Online/FortPartyBeaconHost.h"
@@ -379,6 +380,8 @@ namespace
         FTimerHandle PhaseTimer;
         // The tick after a pawn of the match died or a player left (CheckMatchPlayers).
         FTimerHandle PlayersTimer;
+        // Each minute from the bus on: the players' TimeElapsed events (StartTimeElapsedStatEvents).
+        FTimerHandle TimeElapsedTimer;
         // The tick after OnCurrentPlaylistLoaded; before 4.4, CheckMatchPlaylist's.
         FTimerHandle PlaylistTimer;
         // 7.30+: the placed spawners' vehicles spawned while ShouldSpawnVehicle's gate was open, rolled the tick after
@@ -969,6 +972,8 @@ namespace
         // empty on builds without them.
         int32_t AccoladeXp = -1;
         std::string Accolades;
+        // The player's AthenaRank event went (AFortGameModeAthena::SendRankStatEvent), once their place was known.
+        bool bRankSent = false;
         bool bReported = false;
     };
 
@@ -1145,8 +1150,12 @@ namespace
             {
                 continue;
             }
-            Player.Accolades += std::format("{}{{\"templateId\":\"{}\",\"count\":{},\"medal\":{}}}", Player.Accolades.empty() ? "" : ",", TemplateId,
-                static_cast<int32_t>(Accolade.Count), Definition && Definition->GetAccoladeType() == Medal ? "true" : "false");
+            // A once-a-day accolade (bOnlyAllowOncePerDay) carries its XP each time, so the backend, which holds the day's
+            // punch card, can leave out one the account already has today.
+            const bool bOncePerDay = Definition && UFortAccoladeItemDefinition::HasOnlyAllowOncePerDay() && Definition->bOnlyAllowOncePerDay;
+            Player.Accolades += std::format("{}{{\"templateId\":\"{}\",\"count\":{},\"medal\":{}{}}}", Player.Accolades.empty() ? "" : ",", TemplateId,
+                static_cast<int32_t>(Accolade.Count), Definition && Definition->GetAccoladeType() == Medal ? "true" : "false",
+                bOncePerDay ? std::format(",\"oncePerDay\":true,\"xp\":{}", std::max(Definition->GetAccoladeXpValue(), 0)) : std::string());
         }
     }
 
@@ -1192,6 +1201,13 @@ namespace
             }
             Player.Kills = AthenaState->GetKills();
             Player.BotKills = std::min(FCoreAthenaBotManager::BotKillsOf(AthenaState), std::max(Player.Kills, 0));
+            // The player's match is over once their team has a place: its AthenaRank event, before the accolades are
+            // read, so what it earns (11.00's First Match medal) is in the report.
+            if (Player.Place > 0 && !Player.bRankSent)
+            {
+                Player.bRankSent = true;
+                GameMode->SendRankStatEvent(Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(AthenaState->GetOwner())));
+            }
             UpdateMatchAccolades(Player, AthenaState);
         }
 
@@ -3348,6 +3364,7 @@ namespace
             }
             SpawnMapLlamas(Athena);
             LockBotFilledTeamsForMatchAbandon(Athena);
+            Athena->StartTimeElapsedStatEvents();
             // 8.30: the Reboot Vans' places, before anyone can use one.
             ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(Athena->GetWorld());
             ClearGameModeTimer(Athena, Events.PlaylistTimer);
@@ -3449,6 +3466,30 @@ void AFortGameModeAthena::BindMatchEvents()
     // 7.10's and 7.20's Creative games: their players' inventories reset as each starts and ends (only where
     // ClearPlayerInventories was restored).
     AFortMinigame::BindWorld(GetWorld());
+#endif
+}
+
+void AFortGameModeAthena::StartTimeElapsedStatEvents()
+{
+#if WITH_SERVER_CODE
+    // 🟡 Core's: no build keeps a TimeElapsed sender (0x21 isn't among 11.00's stripped sender calls). The XP row
+    // (TimeElapsed, "Survival Time", up to 30 a match) and AFortPlayerStateAthena::NumMinutesAlive (11.00) read as one
+    // event a minute; no data of the build names the interval, so it is the minute those names say.
+    constexpr float TimeElapsedInterval = 60.0f;
+    UWorld* World = GetWorld();
+    FMatchEvents& Events = MatchEventsOf(this);
+    if (!World || Events.TimeElapsedTimer.IsValid() || static_cast<uint8_t>(EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"TimeElapsed")) == Reflection::InvalidEnumValue)
+    {
+        return;
+    }
+    const FWeakObjectPtr WeakGameMode(this);
+    World->GetTimerManager().SetTimer(Events.TimeElapsedTimer, FTimerDelegate::CreateLambda([WeakGameMode]()
+    {
+        if (AFortGameModeAthena* Athena = static_cast<AFortGameModeAthena*>(WeakGameMode.Get()))
+        {
+            Athena->SendTimeElapsedStatEvents();
+        }
+    }), TimeElapsedInterval, true);
 #endif
 }
 

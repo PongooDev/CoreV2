@@ -231,6 +231,81 @@ void AFortGameModeAthena::SendOutliveStatEvents(AFortPawn* DeadPawn)
     }
 }
 
+// 11.00's XP table has rows for the players left (Medal_SurvivorMedal*: a PlacementUpdate event, "Athena.PlayersLeft ==
+// 50 && Athena.MaxTeamSize < 5", and 25 and 10), and no build keeps a sender of PlacementUpdate (none of 11.00
+// CL-9603448's 20 calls to the stripped SendStatEventWithTags passes it, 0x24). 🟡 Core's reading: every player still in
+// the match gets one whenever the count of players left changes, so the Survivor medals come as the count reaches 50,
+// 25 and 10. The count is final by now (the match's alive players and its player bots: the game's RemoveFromAlivePlayers
+// and Core's bot manager have taken the player out).
+void AFortGameModeAthena::SendPlacementUpdateStatEvents()
+{
+    const TArray<AFortPlayerControllerAthena*>& Alive = AlivePlayers;
+    const FGameplayTagContainer NoTags;
+    for (int32_t Index = 0; Index < Alive.Num(); ++Index)
+    {
+        AFortPlayerControllerAthena* Survivor = Alive[Index];
+        UFortRegisteredPlayerInfo* PlayerInfo = Survivor ? static_cast<UFortRegisteredPlayerInfo*>(Survivor->MyPlayerInfo) : nullptr;
+        if (UFortQuestManager* QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr)
+        {
+            QuestManager->SendNamedStatEvent(L"PlacementUpdate", nullptr, NoTags, NoTags, 1, false);
+        }
+    }
+}
+
+void AFortGameModeAthena::SendRankStatEvent(AFortPlayerControllerAthena* Controller)
+{
+#if WITH_SERVER_CODE
+    UFortRegisteredPlayerInfo* PlayerInfo = Controller ? static_cast<UFortRegisteredPlayerInfo*>(reinterpret_cast<AFortPlayerController*>(Controller)->MyPlayerInfo) : nullptr;
+    if (UFortQuestManager* QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr)
+    {
+        const FGameplayTagContainer NoTags;
+        QuestManager->SendNamedStatEvent(L"AthenaRank", nullptr, NoTags, NoTags, 1, true);
+    }
+#endif
+}
+
+void AFortGameModeAthena::SendTimeElapsedStatEvents()
+{
+#if WITH_SERVER_CODE
+    const TArray<AFortPlayerControllerAthena*>& Alive = AlivePlayers;
+    const FGameplayTagContainer NoTags;
+    for (int32_t Index = 0; Index < Alive.Num(); ++Index)
+    {
+        AFortPlayerControllerAthena* Player = Alive[Index];
+        UFortRegisteredPlayerInfo* PlayerInfo = Player ? static_cast<UFortRegisteredPlayerInfo*>(reinterpret_cast<AFortPlayerController*>(Player)->MyPlayerInfo) : nullptr;
+        if (UFortQuestManager* QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr)
+        {
+            QuestManager->SendNamedStatEvent(L"TimeElapsed", nullptr, NoTags, NoTags, 1, false);
+        }
+    }
+#endif
+}
+
+// The player's own death: a Death event to their quest manager, which 11.00's XP table (Splash_First_QuickExit,
+// AccoladeID_First_Death) and the death_player_* challenges count, and no build keeps a sender of (0x22 isn't among
+// 11.00's stripped sender calls). 🟡 Its tags as the challenges ask for them: the target is the killer's pawn with its
+// own tags (death_player_explosive: Homebase.Class), none for a death to the storm or a fall
+// (death_player_falldamage: "Target.Tags MissingTag Homebase.Class"); the damage's tags go with both target and source
+// (Gameplay.Damage.Physical.Explosive in one row's target, Gameplay.Damage.Environment.Falling in another's source).
+void AFortPlayerControllerAthena::SendDeathStatEvent(AFortPawn* DeadPawn, APawn* KillerPawn, const FGameplayTagContainer& DamageTags)
+{
+#if WITH_SERVER_CODE
+    UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(reinterpret_cast<AFortPlayerController*>(this)->MyPlayerInfo);
+    UFortQuestManager* QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr;
+    if (!QuestManager)
+    {
+        return;
+    }
+    FGameplayTagContainer TargetTags;
+    if (KillerPawn && reinterpret_cast<UObject*>(KillerPawn) != reinterpret_cast<UObject*>(DeadPawn))
+    {
+        UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(KillerPawn), TargetTags);
+    }
+    TargetTags.AppendTags(DamageTags);
+    QuestManager->SendNamedStatEvent(L"Death", reinterpret_cast<UObject*>(KillerPawn), TargetTags, DamageTags, 1, false);
+#endif
+}
+
 // 7.00+ Creative's "Start or join a Creative server" (7.10's quest_br_fdf_play_creative_mode) counts
 // complete_athena_creative_mode: an AthenaRank row whose context is Athena.Creative, Playlist_PlaygroundV2's
 // GameplayTagContainer. AthenaRank is the event of a player's finished match, and 7.10 keeps no sender of it: none of
@@ -772,6 +847,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s switches to spectating the island's game, still in the match"), *GetName());
         return;
     }
+    SendDeathStatEvent(DeadPawn, KillerPawn, DamageTags);
     // The elimination is the eliminator's earned kill when they are of another team (the eliminator the death stored,
     // FinisherOrDowner). The game state's mutators hear of it (21.40's FortGameStateAthena_OnPostEarnedKill), which is how
     // 6.31's Team Rumble scores its teams. Its HUD and the game mode's own Tick (the team placements, the win at 100)
@@ -866,6 +942,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         GameMode->QueueTeamForServerRemoval(static_cast<uint8_t>(AthenaState->TeamIndex));
     }
     GameMode->SendOutliveStatEvents(DeadPawn);
+    GameMode->SendPlacementUpdateStatEvents();
     // The player's own end-of-match stats, their team still in or not: the screen shows them under "Team Still Alive"
     // until the team's place and the rewards come with the match's results (#403). The tick after, as the game mode's
     // results are looked at, once the death's handling is over.

@@ -217,6 +217,8 @@ public:
     // FortPlayerControllerAthenaDeath.cpp: the earned elimination's Event.EarnedElimination on the eliminator's pawn
     // (GAS_DefaultPlayer's GA_SiphonEffect_OnKillGrant triggers on it), from OnPawnDied and a bot's death.
     static void SendEarnedEliminationEvent(AFortPlayerStateAthena* KillerPlayerState, AFortPawn* EliminatedPawn);
+    // FortPlayerControllerAthenaDeath.cpp: the player's own Death stat event, from OnPawnDied.
+    void SendDeathStatEvent(AFortPawn* DeadPawn, APawn* KillerPawn, const FGameplayTagContainer& DamageTags);
     // AFortPlayerControllerZone's: the report of the player's last death, which ClientOnPawnDied sends.
     DefineUStructProperty(FFortPlayerDeathReport, PlayerDeathReport)
     // 1.10: the player's report of their match (AthenaPlayerMatchReport.h), made in BeginPlay on the server too.

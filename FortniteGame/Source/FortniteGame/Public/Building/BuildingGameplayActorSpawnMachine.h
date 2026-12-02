@@ -37,6 +37,8 @@ public:
     DefineUStructArrayProperty(FUniqueNetIdRepl, PlayerIdsForResurrection)
     DefineUStructProperty(FScalableFloat, ResurrectionNextPlayerDelay)
     static bool HasResurrection() { return Member_ResurrectLocation.IsAvailable() && Member_PlayerIdsForResurrection.IsAvailable() && Member_ResurrectionNextPlayerDelay.IsAvailable(); }
+    // The player whose interaction started the reboot (ServerOnAttemptInteract sets it).
+    DefineUProperty(FWeakObjectPtr, InstigatorPC)
     DefineUProperty(uint8_t, SpawnMachineState)
     // The van's item in the game state's SpawnMachineRepData (0 until it has one).
     DefineUProperty(int32_t, IndexIntoGameState)
@@ -69,6 +71,7 @@ private:
     void OnPlayerPawnResurrected(class APawn* PlayerPawn);
     void OnResurrectionCompleted();
     bool RebootPlayersInAir();
+    void SendRebootStatEvent(APawn* RebootedPawn);
 
     // SetSpawnMachineState (8.30 exec 0x18359F0, body 0x1073F20) keeps the build's part (the state, OnSpawnMachineStateChanged,
     // ForceNetUpdate); the server's update of the van's SpawnMachineRepData item is stripped. Core's native runs the

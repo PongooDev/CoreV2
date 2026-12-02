@@ -116,7 +116,7 @@ namespace
     // counts (revive_athena_player: Athena.Playlist context, no target or source tags; Core-Backend #214). No sender of
     // it is left in 3.0: ServerReviveFromDBNO_Implementation is stripped (Core's ReviveFromDBNO stands in) and the 11
     // native stat event senders send no revive. The teammate who revived sends it: their current sub game's quest
-    // manager, the revived pawn as the target, their own source and context tags, once. A self revive is none.
+    // manager, the revived pawn and its tags as the target, their own source and context tags, once. A self revive is none.
     void SendRevivePlayerStatEvent(AFortPlayerControllerZone* Reviver, AFortPlayerPawn* Revived)
     {
 #if WITH_SERVER_CODE
@@ -135,8 +135,11 @@ namespace
         FGameplayTagContainer SourceTags;
         FGameplayTagContainer ContextTags;
         QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
-        const FGameplayTagContainer NoTargetTags;
-        QuestManager->SendStatEvent(RevivePlayer, Revived, NoTargetTags, SourceTags, ContextTags, 1, false);
+        // The revived pawn's own tags, as the game's senders give a target's (its Homebase.Class: 11.00's XP table's
+        // Popup_RevivedTeammate, AccoladeId_022_RevivePlayer, and revive_athena_player_swimming ask for it).
+        FGameplayTagContainer TargetTags;
+        UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(Revived), TargetTags);
+        QuestManager->SendStatEvent(RevivePlayer, Revived, TargetTags, SourceTags, ContextTags, 1, false);
 #endif
     }
 }

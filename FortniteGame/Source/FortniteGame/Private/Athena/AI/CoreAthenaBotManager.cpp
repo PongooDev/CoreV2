@@ -3230,6 +3230,10 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
         const UFortWeaponItemDefinition* const FinishingWeaponData = FinishingWeapon ? static_cast<UFortWeaponItemDefinition*>(FinishingWeapon->WeaponData) : nullptr;
         const int32_t PlayersLeftBefore = GameState ? static_cast<int32_t>(GameState->PlayersLeft) : 0;
         UpdateCounts();
+        if (bAircraftStarted && !Bot->IsRespawnPending())
+        {
+            Athena->SendPlacementUpdateStatEvents();
+        }
         // Endgame (CoreV2 #653): the mutator's win, as RemoveFromAlivePlayers asks it for a player (8.51 0xFAEDBB). Its
         // override (0x105CBE0) reads neither the controller nor the killer, and a bot has no AFortPlayerControllerAthena.
         AFortAthenaMutator_Ashton* Ashton = bAircraftStarted && !bMatchEnded ? AFortAthenaMutator_Ashton::GetCurrent(Athena->GetWorld()) : nullptr;

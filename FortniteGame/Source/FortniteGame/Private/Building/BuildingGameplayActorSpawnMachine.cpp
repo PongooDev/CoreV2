@@ -13,6 +13,8 @@
 #include "Hooks.h"
 #include "Log.h"
 #include "Natives.h"
+#include "Player/FortPlayerController.h"
+#include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -107,6 +109,7 @@ void ABuildingGameplayActorSpawnMachine::ResurrectPlayer(int32_t Index)
             // Core's: the rebooted player's count; no code left in the build writes it.
             PlayerState->RebootCounter = PlayerState->RebootCounter + 1;
             OnPlayerPawnResurrected(Pawn);
+            SendRebootStatEvent(Pawn);
             Log::Info(L"Reboot Van: {} rebooted {} as {}", GetName().ToStdString(), Controller->GetName().ToStdString(), Pawn->GetName().ToStdString());
         }
         else
@@ -149,6 +152,28 @@ void ABuildingGameplayActorSpawnMachine::OnResurrectionCompleted()
     UFunction* Function = FindFunction(FName(L"OnResurrectionCompleted", FNAME_Find));
     Reflection::FParams Params(Function, true);
     Params.Call(this);
+}
+
+// The player who rebooted a teammate gets a RevivePlayer event with Athena.Quests.SecondChanceMachineRevive in its
+// target, which 11.00's XP table asks for (Popup_RebootedTeammate, AccoladeId_RebootPlayer, up to 10 a match). No build
+// keeps the sender (the reboot is stripped, StartResurrection); Core sends it for each player the van brings back. The
+// tag is no native one: it is the XP row's own, so it exists wherever a row asks for it.
+void ABuildingGameplayActorSpawnMachine::SendRebootStatEvent(APawn* RebootedPawn)
+{
+#if WITH_SERVER_CODE
+    static const FName RebootTag(L"Athena.Quests.SecondChanceMachineRevive", FNAME_Find);
+    FWeakObjectPtr& Instigator = InstigatorPC;
+    AFortPlayerController* Rebooter = Member_InstigatorPC.IsAvailable() && !RebootTag.IsNone() ? Cast<AFortPlayerController>(Instigator.Get()) : nullptr;
+    UFortRegisteredPlayerInfo* PlayerInfo = Rebooter ? static_cast<UFortRegisteredPlayerInfo*>(Rebooter->MyPlayerInfo) : nullptr;
+    UFortQuestManager* QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr;
+    if (!QuestManager)
+    {
+        return;
+    }
+    FGameplayTagContainer TargetTags;
+    TargetTags.AddTag(FGameplayTag{ RebootTag });
+    QuestManager->SendNamedStatEvent(L"RevivePlayer", reinterpret_cast<UObject*>(RebootedPawn), TargetTags, FGameplayTagContainer(), 1, false);
+#endif
 }
 
 bool ABuildingGameplayActorSpawnMachine::RebootPlayersInAir()

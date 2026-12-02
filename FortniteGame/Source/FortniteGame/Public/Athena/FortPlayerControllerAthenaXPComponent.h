@@ -21,8 +21,11 @@ class UFortAccoladeItemDefinition : public UFortItemDefinition
     DefineUFunction(GetAccoladeXpValue)
     DefineUFunction(GetAccoladeType)
     DefineUFunction(GetPriority)
+    // 11.00: an accolade the account earns once a day (AccoladeId_FirstMatchOfDay).
+    DefineUProperty(bool, bOnlyAllowOncePerDay)
 
 public:
+    static bool HasOnlyAllowOncePerDay() { return Member_bOnlyAllowOncePerDay.IsAvailable(); }
     int32_t GetAccoladeXpValue() const { return CallGetter<int32_t>(FindStaticFunction_GetAccoladeXpValue()); }
     uint8_t GetAccoladeType() const { return CallGetter<uint8_t>(FindStaticFunction_GetAccoladeType()); }
     uint8_t GetPriority() const { return CallGetter<uint8_t>(FindStaticFunction_GetPriority()); }

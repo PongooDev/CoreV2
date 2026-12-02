@@ -506,6 +506,10 @@ namespace Finder
     // Natives::AFortPlayerStateAthena_WeakSpotCount, from the condition context's read of it. False where the build has no
     // Athena.WeakSpotCount variable.
     bool ResolvePlayerStateWeakSpotCount();
+    // Natives::AFortPlayerStateAthena_KillStreak and _LastKillDistance, from the condition context's reads of
+    // Athena.KillStreak and Athena.KillDistance. False where the build has no such variable.
+    bool ResolvePlayerStateKillStreak();
+    bool ResolvePlayerStateLastKillDistance();
     // When ResolveQuestStatEvents found the stat events stripped: the call sites that call the shared empty function with
     // SendStatEventWithTags' typed wrapper's arguments (the quest manager, type, target, three tag containers, count, flush).
     const std::vector<uint8_t*>& StrippedQuestStatEventCalls();

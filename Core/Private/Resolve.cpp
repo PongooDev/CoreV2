@@ -15464,73 +15464,114 @@ bool Finder::ResolveQuestStatEvents()
     return true;
 }
 
-bool Finder::ResolvePlayerStateWeakSpotCount()
+namespace
 {
-    static bool bSearched = false;
-    if (Natives::AFortPlayerStateAthena_WeakSpotCount > 0 || bSearched)
+    // The player state field the quest condition context (11.00 CL-9562734 0x1B7B4B0) gives a variable from: each
+    // variable's FName is built by a static initializer (lea rdx, L"<name>"; lea rcx, NAME; jmp FName::FName), and the
+    // context reads the field just before it loads that name (movd xmm0, [rbx+disp32] for an int, movss for a float;
+    // then mov rax, [NAME]). -1 where the build has no such variable, 0 where its read wasn't found.
+    int32_t FindConditionVariableRead(const wchar_t* VariableName, bool bFloat, uintptr_t& OutName)
     {
-        return Natives::AFortPlayerStateAthena_WeakSpotCount > 0;
-    }
-    bSearched = true;
-
-    // 11.00 (CL-9562734): the quest condition context (0x1B7B4B0) gives Athena.WeakSpotCount the player state's int at
-    // +0xE1C: movd xmm0, [rbx+0E1Ch]; cvtdq2pd; ...; mov rax, [NAME_Athena_WeakSpotCount] (0x1B7C193, 0x1B7C1A9). The
-    // FName is built by its static initializer (0x134010: lea rdx, L"Athena.WeakSpotCount"; lea rcx, NAME; jmp FName::FName).
-    uintptr_t Name = 0;
-    for (const uintptr_t Site : Finder::StringRefs(L"Athena.WeakSpotCount"))
-    {
-        for (uintptr_t Address = Site + 7; !Name && Address < Site + 0x20;)
+        uintptr_t Name = 0;
+        for (const uintptr_t Site : Finder::StringRefs(VariableName))
         {
-            hde64s Instruction{};
-            const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
-            if (!Length || (Instruction.flags & F_ERROR))
+            for (uintptr_t Address = Site + 7; !Name && Address < Site + 0x20;)
+            {
+                hde64s Instruction{};
+                const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
+                if (!Length || (Instruction.flags & F_ERROR))
+                {
+                    break;
+                }
+                if (Length == 7 && Byte(Address) == 0x48 && Byte(Address + 1) == 0x8D && Byte(Address + 2) == 0x0D)
+                {
+                    Name = Finder::RelativeTarget(Address, 3, 7);
+                }
+                Address += Length;
+            }
+        }
+        OutName = Name;
+        if (!Name)
+        {
+            return -1;
+        }
+
+        // The last read of the field (66/F3 [REX] 0F 6E/10 /r, mod 2) before the name's load.
+        const uint8_t Prefix = bFloat ? 0xF3 : 0x66;
+        const uint8_t Opcode = bFloat ? 0x10 : 0x6E;
+        int32_t Displacement = 0;
+        for (const uintptr_t ModRm : Finder::RipReferencesTo(Name))
+        {
+            for (uintptr_t Address = ModRm > 0x30 ? ModRm - 0x30 : ModRm; Address + 8 <= ModRm; ++Address)
+            {
+                const bool bRex = (Byte(Address + 1) & 0xF0) == 0x40;
+                const uintptr_t Op = Address + (bRex ? 2 : 1);
+                const uint8_t Operand = Byte(Op + 2);
+                if (Byte(Address) == Prefix && Byte(Op) == 0x0F && Byte(Op + 1) == Opcode && (Operand & 0xC0) == 0x80 && (Operand & 0x07) != 0x04)
+                {
+                    const int32_t Value = *reinterpret_cast<const int32_t*>(Op + 3);
+                    if (Value > 0x400 && Value < 0x4000)
+                    {
+                        Displacement = Value;
+                    }
+                }
+            }
+            if (Displacement > 0)
             {
                 break;
             }
-            if (Length == 7 && Byte(Address) == 0x48 && Byte(Address + 1) == 0x8D && Byte(Address + 2) == 0x0D)
-            {
-                Name = Finder::RelativeTarget(Address, 3, 7);
-            }
-            Address += Length;
         }
-    }
-    if (!Name)
-    {
-        Log::Info(L"Finder: no Athena.WeakSpotCount condition variable in this build");
-        return false;
+        return Displacement;
     }
 
-    int32_t Displacement = -1;
-    for (const uintptr_t ModRm : Finder::RipReferencesTo(Name))
+    bool ResolveConditionVariableField(ptrdiff_t& Field, bool& bSearched, const wchar_t* VariableName, bool bFloat, const wchar_t* FieldName)
     {
-        // The read of the count is the last movd xmm, dword [reg+disp32] (66 [REX] 0F 6E /r, mod 2) before the name's load.
-        for (uintptr_t Address = ModRm > 0x30 ? ModRm - 0x30 : ModRm; Address + 8 <= ModRm; ++Address)
+        if (Field > 0 || bSearched)
         {
-            const bool bRex = (Byte(Address + 1) & 0xF0) == 0x40;
-            const uintptr_t Opcode = Address + (bRex ? 2 : 1);
-            const uint8_t Operand = Byte(Opcode + 2);
-            if (Byte(Address) == 0x66 && Byte(Opcode) == 0x0F && Byte(Opcode + 1) == 0x6E && (Operand & 0xC0) == 0x80 && (Operand & 0x07) != 0x04)
-            {
-                const int32_t Value = *reinterpret_cast<const int32_t*>(Opcode + 3);
-                if (Value > 0x400 && Value < 0x4000)
-                {
-                    Displacement = Value;
-                }
-            }
+            return Field > 0;
         }
-        if (Displacement > 0)
+        bSearched = true;
+        uintptr_t Name = 0;
+        const int32_t Displacement = FindConditionVariableRead(VariableName, bFloat, Name);
+        if (Displacement < 0)
         {
-            break;
+            Log::Info(L"Finder: no {} condition variable in this build", VariableName);
+            return false;
         }
+        if (Displacement == 0)
+        {
+            Log::Error(L"Finder: AFortPlayerStateAthena::{} not found ({}'s name at 0x{:X})", FieldName, VariableName, Name - Finder::ImageBase());
+            return false;
+        }
+        Field = Displacement;
+        Log::Info(L"Finder: AFortPlayerStateAthena::{} at +0x{:X} ({})", FieldName, Displacement, VariableName);
+        return true;
     }
-    if (Displacement <= 0)
-    {
-        Log::Error(L"Finder: AFortPlayerStateAthena::WeakSpotCount not found (Athena.WeakSpotCount's name at 0x{:X})", Name - Finder::ImageBase());
-        return false;
-    }
-    Natives::AFortPlayerStateAthena_WeakSpotCount = Displacement;
-    Log::Info(L"Finder: AFortPlayerStateAthena::WeakSpotCount at +0x{:X} (Athena.WeakSpotCount)", Displacement);
-    return true;
+}
+
+bool Finder::ResolvePlayerStateWeakSpotCount()
+{
+    // 11.00 (CL-9562734): movd xmm0, [rbx+0E1Ch] (0x1B7C193) before NAME_Athena_WeakSpotCount's load (0x1B7C1A9); its
+    // static initializer is at 0x134010.
+    static bool bSearched = false;
+    return ResolveConditionVariableField(Natives::AFortPlayerStateAthena_WeakSpotCount, bSearched, L"Athena.WeakSpotCount", false, L"WeakSpotCount");
+}
+
+bool Finder::ResolvePlayerStateKillStreak()
+{
+    // 11.00 (CL-9562734): movd xmm0, [rbx+0E04h] (0x1B7BFA5) before NAME_Athena_KillStreak's load (0x1B7BFBB); its
+    // static initializer is at 0x133EB0. The player state's constructor (0x1383430) zeroes it and the FTimerHandle after
+    // it (+0xE08, 21.40's KillStreakHandle).
+    static bool bSearched = false;
+    return ResolveConditionVariableField(Natives::AFortPlayerStateAthena_KillStreak, bSearched, L"Athena.KillStreak", false, L"KillStreak");
+}
+
+bool Finder::ResolvePlayerStateLastKillDistance()
+{
+    // 11.00 (CL-9562734): movss xmm0, [rbx+0DFCh] (0x1B7C131) before NAME_Athena_KillDistance's load (0x1B7C146); its
+    // static initializer is at 0x133E90.
+    static bool bSearched = false;
+    return ResolveConditionVariableField(Natives::AFortPlayerStateAthena_LastKillDistance, bSearched, L"Athena.KillDistance", true, L"LastKillDistance");
 }
 
 bool Finder::ResolveAthenaHeroLive()

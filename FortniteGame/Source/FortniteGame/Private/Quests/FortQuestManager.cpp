@@ -26,6 +26,7 @@
 #include "Online/FortMcpProfileCampaign.h"
 #include "Online/FortMcpProfileWorld.h"
 #include "Pawns/FortPawn.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
@@ -624,8 +625,9 @@ namespace
     // complete_athena_friend asks for ("SquadFriend.Count > 0"). Variables that need the game's own getters Core doesn't
     // have (Pawn.Level, Building.*, Mission.*, Account.*, Team.Size) are left out, so conditions on them don't hold.
     // 11.00's XP table also asks for the players left and the playlist's team size (Athena.PlayersLeft == 50 &&
-    // Athena.MaxTeamSize < 5: the Survivor medals), the event's context tags (Context.Tags) and the player's weak spot
-    // streak (Athena.WeakSpotCount, CL-9562734's context 0x1B7B4B0 reads it from the player state).
+    // Athena.MaxTeamSize < 5: the Survivor medals), the event's context tags (Context.Tags), and the player's weak spot
+    // streak, elimination streak and last elimination's distance (Athena.WeakSpotCount, Athena.KillStreak,
+    // Athena.KillDistance: CL-9562734's context 0x1B7B4B0 reads them from the player state).
     FConditionContext MakeConditionContext(UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& TargetTags,
         const FGameplayTagContainer* ContextTags = nullptr)
     {
@@ -661,6 +663,17 @@ namespace
             if (Natives::AFortPlayerStateAthena_WeakSpotCount > 0)
             {
                 Context.Numbers[L"athena.weakspotcount"] = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_WeakSpotCount);
+            }
+            // The elimination medals: Athena.KillStreak (2 to 6: AccoladeId_002_DoubleKill to _006_MonsterKill;
+            // AFortGameModeAthena::AddKillStreak) and Athena.KillDistance (100 to 250+ metres, and quests'
+            // "Athena.KillDistance>=50"): LastKillDistance, which the dead pawn's death handling sets on the killer's.
+            if (Natives::AFortPlayerStateAthena_KillStreak > 0)
+            {
+                Context.Numbers[L"athena.killstreak"] = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_KillStreak);
+            }
+            if (Natives::AFortPlayerStateAthena_LastKillDistance > 0)
+            {
+                Context.Numbers[L"athena.killdistance"] = *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_LastKillDistance);
             }
         }
         UWorld* World = PlayerController ? PlayerController->GetWorld() : nullptr;
@@ -1436,6 +1449,15 @@ namespace
         AFortPlayerController* PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
         const FDataTableRowHandle* CustomStat = static_cast<const FDataTableRowHandle*>(CustomStatName);
         const bool bCustom = CustomStat && (static_cast<UDataTable*>(CustomStat->DataTable) || !static_cast<FName>(CustomStat->RowName).IsNone());
+        // The killer's elimination streak counts this one before the XP table's rows ask for it (Athena.KillStreak).
+        if (PlayerController && !bCustom && Type == EFortQuestObjectiveStatEvent::GetKill() && Natives::AFortPlayerStateAthena_KillStreak > 0 && Cast<AFortPlayerPawn>(TargetObject))
+        {
+            AFortPlayerStateAthena* KillerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState)));
+            if (AFortGameModeAthena* GameMode = KillerState ? AFortGameModeAthena::GetCurrent(PlayerController) : nullptr)
+            {
+                GameMode->AddKillStreak(KillerState);
+            }
+        }
         if (PlayerController && !bCustom)
         {
             CheckForXPTriggerOnStatEvent(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
@@ -2033,6 +2055,8 @@ void UFortQuestManager::Hook()
     if (bBattleRoyale)
     {
         Finder::ResolvePlayerStateWeakSpotCount();
+        Finder::ResolvePlayerStateKillStreak();
+        Finder::ResolvePlayerStateLastKillDistance();
     }
     if (!Natives::UFortQuestManager_bStatEventsStripped)
     {

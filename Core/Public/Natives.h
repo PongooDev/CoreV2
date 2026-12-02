@@ -1081,6 +1081,14 @@ namespace Natives
     // consecutive weak spot hits, which ABuildingSMActor::OnDamageServer copies from the controller's FBuildingWeakSpotData
     // and the quest condition context reads as Athena.WeakSpotCount (Finder::ResolvePlayerStateWeakSpotCount).
     inline ptrdiff_t AFortPlayerStateAthena_WeakSpotCount = -1;
+    // AFortPlayerStateAthena::KillStreak (21.40's name; unreflected, 11.00 CL-9562734 +0xE04, its FTimerHandle
+    // KillStreakHandle right after): the player's eliminations within AFortGameModeAthena::KillStreakTime of each other,
+    // which the quest condition context reads as Athena.KillStreak (Finder::ResolvePlayerStateKillStreak).
+    inline ptrdiff_t AFortPlayerStateAthena_KillStreak = -1;
+    // AFortPlayerStateAthena::LastKillDistance (21.40's name; unreflected, 11.00 CL-9562734 +0xDFC): the distance in
+    // metres of the player's last elimination, which the dead pawn's death handling (CL-9562734 0x1393700, intact) sets
+    // on the killer's player state and the condition context reads as Athena.KillDistance.
+    inline ptrdiff_t AFortPlayerStateAthena_LastKillDistance = -1;
     // AFortGameModeAthena::StartEndGamePhase (3.0 0x9C52C0, 21.40's name): the solo win, RemoveFromAlivePlayers' last call
     // ("%s won the match!", place 1 for the winner, then the end game); with no winner it only ends the match. Battle
     // Royale's player bots end a match with it (FCoreAthenaBotManager::CheckWinConditionLastManStanding).

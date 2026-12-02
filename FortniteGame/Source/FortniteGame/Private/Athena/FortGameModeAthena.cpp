@@ -3816,6 +3816,38 @@ void AFortGameModeAthena::NoteRespawnDeath(AFortPlayerStateAthena* PlayerState, 
 #endif
 }
 
+void AFortGameModeAthena::AddKillStreak(AFortPlayerStateAthena* KillerPlayerState)
+{
+#if WITH_SERVER_CODE
+    // 11.00 has the run (AFortPlayerStateAthena::KillStreak, KillStreakHandle) and its window (KillStreakTime), and
+    // the quest condition context reads it as Athena.KillStreak for the XP table's elimination rows ("Athena.KillStreak
+    // == 2" for AccoladeId_002_DoubleKill, "2 Elims within a short duration", up to 6). The code that counts it is
+    // server code no build has (the client's only writer is the player state's constructor, CL-9562734 0x1383430), and
+    // 21.40 names nothing for it. Best guess: each elimination adds one and (re)starts KillStreakHandle on the world's
+    // timer manager, which ends the run KillStreakTime later; it runs before the killer's Kill stat event is checked
+    // against the XP table, so the Double Elim is earned on the second elimination.
+    const ptrdiff_t Offset = Natives::AFortPlayerStateAthena_KillStreak;
+    UWorld* World = KillerPlayerState && Offset > 0 && HasKillStreakTime() ? GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    uint8_t* const State = reinterpret_cast<uint8_t*>(KillerPlayerState);
+    int32_t& KillStreak = *reinterpret_cast<int32_t*>(State + Offset);
+    FTimerHandle& KillStreakHandle = *reinterpret_cast<FTimerHandle*>(State + ((Offset + static_cast<ptrdiff_t>(sizeof(int32_t)) + 7) & ~static_cast<ptrdiff_t>(7)));
+    ++KillStreak;
+    const FScalableFloat& Window = KillStreakTime;
+    const TWeakObjectPtr<AFortPlayerStateAthena> WeakState(KillerPlayerState);
+    World->GetTimerManager().SetTimer(KillStreakHandle, FTimerDelegate::CreateLambda([WeakState, Offset]()
+    {
+        if (AFortPlayerStateAthena* PlayerState = WeakState.Get())
+        {
+            *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(PlayerState) + Offset) = 0;
+        }
+    }), Window.GetValueAtLevel(0.0f), false);
+#endif
+}
+
 void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
 {
 #if WITH_SERVER_CODE

@@ -5,11 +5,13 @@
 #include "Finder.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
@@ -154,8 +156,14 @@ void UCharacterMovementComponent::ReportClientError(float TimeStamp, const FVect
     }
     if (Stats.Errors > 0)
     {
-        UE_LOG(LogCharacterMovement, Warning, TEXT("%s: the server disagreed with %d of %d moves in the last %.0fs (largest %.1f), client clock +%.2fs, server clock +%.2fs"),
-            *Pawn->GetName(), Stats.Errors, Stats.Moves, Now - Stats.WindowStart, Stats.MaxError, Stats.ClientTime, Stats.ServerTime);
+        // ServerMove_Implementation applies a move only when the controller's NotifyServerReceivedClientData says the
+        // client is ready (the controller's pawn is this one and AcknowledgedPawn is it), and SendClientAdjustment
+        // answers only then: #846's server pawn kept skydiving after the bus while every move was refused.
+        APlayerController* const PlayerController = Cast<APlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller)));
+        const FString Possession = PlayerController ? FString::Printf(TEXT("; %s's pawn %s, acknowledged %s"), *PlayerController->GetName(),
+            *GetNameSafe(PlayerController->GetPawn()), *GetNameSafe(static_cast<APawn*>(PlayerController->AcknowledgedPawn))) : FString(TEXT("; no player controller"));
+        UE_LOG(LogCharacterMovement, Warning, TEXT("%s: the server disagreed with %d of %d moves in the last %.0fs (largest %.1f), client clock +%.2fs, server clock +%.2fs%s"),
+            *Pawn->GetName(), Stats.Errors, Stats.Moves, Now - Stats.WindowStart, Stats.MaxError, Stats.ClientTime, Stats.ServerTime, *Possession);
     }
     Stats.WindowStart = Now;
     Stats.ClientTime = 0.0f;

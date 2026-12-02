@@ -2842,8 +2842,12 @@ void UFortCheatManager::SpawnBot(const FString& Arguments)
         }
     }
 
-    // A ring around the player, a wider one every 8 bots, each point on the navmesh when there is one there. The bot
-    // manager traces each spawn to the ground (200 units up and down).
+    // A ring around the player, a wider one every 8 bots, each point on the navmesh when there is one there.
+    // UFortServerBotManagerAthena::SpawnBot (CL-9562734 0x13CDD20) snaps the spawn with FindGroundLocationAt (0x1740900)
+    // from Z + 200 to -Z - 200: where the ground's Z is below -100 (much of Chapter 2's map, -2600 to -3400 in the
+    // owner's match) that trace goes UP and puts the bot on the first thing over the point, so it falls and the
+    // landing kills it. The spawning policy has no ground snap of its own to call instead, so the engine's
+    // TeleportTo puts each bot back on the floor at its point, walking.
     constexpr int32_t PerRing = 8;
     constexpr float FirstRadius = 600.0f;
     constexpr float RingSpacing = 300.0f;
@@ -2865,9 +2869,19 @@ void UFortCheatManager::SpawnBot(const FString& Arguments)
         Params.Set<UClass*>(L"BotPawnClass", Item->PlayerBotPawn);
         Params.Set<FVector>(L"InSpawnLocation", Location);
         Params.Set<bool>(L"bSnapToGround", true);
-        if (Params.Call(reinterpret_cast<UObject*>(Mutator)) && Params.Take<UObject*>(L"ReturnValue"))
+        APawn* BotPawn = Params.Call(reinterpret_cast<UObject*>(Mutator)) ? Cast<APawn>(Params.Take<UObject*>(L"ReturnValue")) : nullptr;
+        if (!BotPawn)
         {
-            ++Spawned;
+            continue;
+        }
+        ++Spawned;
+        const float Direction = Angle * 180.0f / 3.14159265f;
+        TeleportNextTo(BotPawn, Pawn, Radius, Direction, Direction + 180.0f);
+        ACharacter* BotCharacter = Cast<ACharacter>(reinterpret_cast<UObject*>(BotPawn));
+        if (UCharacterMovementComponent* Movement = BotCharacter ? static_cast<UCharacterMovementComponent*>(BotCharacter->CharacterMovement) : nullptr)
+        {
+            constexpr uint8_t MOVE_Walking = 1; // EMovementMode
+            Movement->SetMovementMode(MOVE_Walking);
         }
     }
     UE_LOG(LogFortCheats, Log, TEXT("SpawnBot: %d of %d %s spawned by %s (%s) around %.0f, %.0f, %.0f"), Spawned, Count, *Item->PlayerBotPawn->GetName(),

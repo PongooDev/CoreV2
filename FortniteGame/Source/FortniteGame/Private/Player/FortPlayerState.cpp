@@ -191,7 +191,17 @@ void AFortPlayerStateZone::ModifyStat(EFortReplicatedStat StatType, int32_t Stat
         return;
     }
     using FModifyStat = void (*)(AFortPlayerStateZone* This, uint8_t StatType, int32_t StatDelta, int32_t ScoreDelta, const FVector* Location);
+    const int32_t Before = GetStatValue(StatType, false);
     reinterpret_cast<FModifyStat>((*reinterpret_cast<void***>(this))[Natives::AFortPlayerStateZone_ModifyStatIndex])(this, StatType, StatDelta, ScoreDelta, &Location);
+
+    // 11.00's ModifyStat (CL-9562734 RVA 0x1B9C3B0) changes the stats only while the game state is an AFortGameStatePvE:
+    // in Battle Royale it returns before adding, so a match's Wood/Stone/MetalGathered and ContainersLooted stayed 0 (the
+    // end-of-match screen's Materials Gathered). Epic's Battle Royale never calls it for these; the stat's own slot in
+    // ReplicatedStats_Zone, which SetStat writes and the match report reads, takes the delta here when the native left it.
+    if (StatDelta != 0 && GetStatValue(StatType, false) == Before)
+    {
+        AddZoneStat(StatType, StatDelta, ScoreDelta);
+    }
 }
 
 void AFortPlayerStateZone::AddAccumulatedItem(UFortItemDefinition* ItemDefinition, int32_t Delta)
@@ -258,6 +268,21 @@ int32_t AFortPlayerState::GetStatValue(EFortReplicatedStat StatType, bool bCampa
     }
     uint8_t* const FirstStat = &Reflection::AccessMember<uint8_t>(this, Stats);
     return reinterpret_cast<FReplicatedStatValues*>(FirstStat + static_cast<size_t>(StatType) * StatStruct->GetStructureSize())->StatValue;
+}
+
+void AFortPlayerState::AddZoneStat(EFortReplicatedStat StatType, int32_t StatDelta, int32_t ScoreDelta)
+{
+    Reflection::FMemberInfo& Stats = Member_ReplicatedStats_Zone;
+    UScriptStruct* const StatStruct = FReplicatedStatValues::StaticStruct();
+    if (StatType == Reflection::InvalidEnumValue || StatType >= EFortReplicatedStat::GetNone() || !Stats.IsAvailable() || !StatStruct)
+    {
+        return;
+    }
+    uint8_t* const FirstStat = &Reflection::AccessMember<uint8_t>(this, Stats);
+    FReplicatedStatValues* Slot = reinterpret_cast<FReplicatedStatValues*>(FirstStat + static_cast<size_t>(StatType) * StatStruct->GetStructureSize());
+    Slot->StatValue += StatDelta;
+    Slot->ScoreValue += ScoreDelta;
+    ForceNetUpdate();
 }
 
 bool AFortPlayerState::HasFinalizingExperience()

@@ -187,6 +187,8 @@ public:
     // The stat's count (its StatValue), which AFortPlayerStateZone::ModifyStat adds StatDelta to (2.1 0x8ED110), 0 when
     // the build doesn't reflect the stats.
     int32_t GetStatValue(EFortReplicatedStat StatType, bool bCampaign);
+    // Adds to the stat's slot in ReplicatedStats_Zone directly, as the native ModifyStat does where it counts.
+    void AddZoneStat(EFortReplicatedStat StatType, int32_t StatDelta, int32_t ScoreDelta);
 
     // bIsFinalizingExperience is gone from 1.7.2, which finalizes through FFortExperienceDelta::IsFinalXpUpdate.
     static bool HasFinalizingExperience();

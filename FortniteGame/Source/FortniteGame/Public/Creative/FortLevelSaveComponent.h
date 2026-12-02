@@ -104,6 +104,9 @@ public:
     DefineOptionalUProperty(FString, IslandTagline)
     DefineOptionalUProperty(FString, YoutubeVideoId)
     DefineOptionalUProperty(FString, IslandInfoLocale)
+    // 7.30+: the island's own edit permissions, from the item's "permissions" attribute (10.40's loader 0x16DF540).
+    DefineUStructProperty(FFortCreativePlotPermissionData, PermissionData)
+    static bool HasPermissionData() { return Member_PermissionData.IsAvailable(); }
     DefineOptionalUProperty(FString, IslandIntroduction)
     static bool HasDescription() { return Member_IslandTitle.IsAvailable() && Member_IslandIntroduction.IsAvailable(); }
     // 9.00's publish info and dates (island_code, last_published_version, last_used_date, deleted_at; 10.10's item
@@ -233,6 +236,8 @@ public:
     // then) and after its description is saved (SetCreativePlotMetadata). A published island loaded by its code keeps
     // the link the game's mnemonic load gives it.
     void UpdateLoadedLinkDataFromPlot();
+    // Core's (the stripped load's): the loaded plot's PermissionData into PlotPermissions, as the island loads.
+    void UpdatePlotPermissionsFromPlot();
 
     static bool IsAvailable() { return StaticClass() && Member_LoadedPlot.IsAvailable() && Member_AccountIdOfOwner.IsAvailable(); }
     // Whether the island's playset comes with its plot (bLoadPlaysetFromPlot: the stream component streams the plot's).

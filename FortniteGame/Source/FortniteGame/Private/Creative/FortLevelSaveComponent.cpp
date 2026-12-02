@@ -535,6 +535,25 @@ void UFortLevelSaveComponent::UpdateLoadedLinkDataFromPlot()
 #endif
 }
 
+void UFortLevelSaveComponent::UpdatePlotPermissionsFromPlot()
+{
+#if WITH_SERVER_CODE
+    // 7.30 moved an island's permissions onto its plot item (PermissionData) and the component (PlotPermissions); the
+    // game's own completion of a change (OnModifyCreativePlotPermissionsComplete) sets PlotPermissions, and nothing left
+    // in the build sets it from the plot as the island loads (the load is stripped). Without it a reloaded island kept the
+    // last island's permissions, or the default Private (PongooDev/CoreV2#874).
+    UFortCreativeRealEstatePlotItem* Plot = LoadedPlot;
+    UScriptStruct* Struct = FFortCreativePlotPermissionData::StaticStruct();
+    if (!Plot || !Struct || !HasPlotPermissions() || !UFortCreativeRealEstatePlotItem::HasPermissionData())
+    {
+        return;
+    }
+    FFortCreativePlotPermissionData& IslandPermissions = PlotPermissions;
+    const FFortCreativePlotPermissionData& PlotPermissionData = Plot->PermissionData;
+    Struct->CopyScriptStruct(&IslandPermissions, &PlotPermissionData);
+#endif
+}
+
 void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem)
 {
 #if WITH_SERVER_CODE
@@ -589,6 +608,7 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
     LoadedPlot = PlotItem;
     LoadedPlotInstanceId = PlotItem->GetItemId();
     UpdateLoadedLinkDataFromPlot();
+    UpdatePlotPermissionsFromPlot();
     bIsLoaded = false;
     reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
 

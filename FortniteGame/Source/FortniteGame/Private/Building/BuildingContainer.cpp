@@ -344,7 +344,17 @@ float ABuildingContainer::GetAthenaLootFront()
     FVector Min;
     FVector Max;
     UStaticMeshComponent* Mesh = StaticMeshComponent;
-    if (!Mesh || !Mesh->GetLocalBounds(Min, Max))
+    const bool bHasMeshBounds = Mesh && Mesh->GetLocalBounds(Min, Max);
+    // A container opened by its death (10.10+, Finder::ContainerOpensOnDestruction) has no collision left:
+    // ABuildingActor::HandleDestroyed (10.20 0x13CE9E0) turns the actor's off (SetActorEnableCollision) before the
+    // container's HandleOutOfHealth override (10.20 0x13F7930, slot 0x102) calls SpawnLoot. Its colliding bounds are then
+    // empty, at the world's origin, which moved the loot of about half the map's chests far off along the toss (#841).
+    // The mesh, the container's root, is still where it stood.
+    if (Extent.X == 0.0f && Extent.Y == 0.0f && Extent.Z == 0.0f)
+    {
+        Origin = GetTransform().TransformPosition(bHasMeshBounds ? (Min + Max) * 0.5f : FVector(0.0f, 0.0f, 0.0f));
+    }
+    if (!bHasMeshBounds)
     {
         return (Origin | Forward) + FMath::Abs(Forward.X) * Extent.X + FMath::Abs(Forward.Y) * Extent.Y;
     }

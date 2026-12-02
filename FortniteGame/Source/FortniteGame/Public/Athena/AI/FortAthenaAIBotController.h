@@ -47,6 +47,8 @@ public:
     DefineUProperty(AFortPlayerPawnAthena*, PlayerBotPawn)
     DefineUProperty(UObject*, CachedBotManager)
     DefineUProperty(FString, BotPlayerName)
+    static bool HasBotPlayerName() { return StaticClass() && Member_BotPlayerName.IsAvailable(); }
+    static int32_t BotPlayerNameOffset() { return Member_BotPlayerName.GetOffsetChecked(); }
 
     // 11.00: the bot's exit from the bus (Natives::AFortAthenaAIBotController_ExitAircraft; Core's name), then what the
     // client build leaves out after it. The exit restarts the bot at the aircraft (the game mode's
@@ -70,6 +72,21 @@ private:
     void OnPossesedPawnDied(AActor* DamagedActor, AController* InstigatedBy);
     DECLARE_FUNCTION(execOnPossesedPawnDied);
     static inline UFunction* PossesedPawnDiedFunction = nullptr;
+
+    // Core's backstop where the bot's JumpOffBus evaluator left AIEvaluator_JumpOffBus_Destination unset (FLT_MAX): the
+    // spot Epic's drop pick gives without POI places (UFortServerBotManagerAthena::PickBusDropFoundation), written to the
+    // key the evaluator writes, so BT_Phoebe's Dive and Glide tasks have a destination.
+    void EnsureBusDropDestination();
+
+    // Bound to PlayerBotPawn's AFortPawn::OnPawnLanded as the bot leaves the bus (Core's UFUNCTION, added to the class
+    // like OnPossesedPawnDied). Best guess at what BT_Phoebe's Glide task (CL-9562734 0x126FF80) and the pawn's
+    // EndSkydiving leave set at touchdown: AIEvaluator_Global_HasEverJumpedFromBusKey/...AndLandedKey and the player
+    // state's bHasEverSkydivedFromBusAndLanded; whichever the build didn't set is set here, so the gameplay branch runs.
+    // Logs the first five landings with the tree's keys.
+    void OnBotPawnLanded();
+    DECLARE_FUNCTION(execOnBotPawnLanded);
+    static inline UFunction* BotPawnLandedFunction = nullptr;
+    void BindBotPawnLanded();
 
     static bool ExitAircraftCall(AFortAthenaAIBotController* This);
     static void SetStartupInventoryCall(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory);

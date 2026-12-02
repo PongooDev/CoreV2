@@ -8,6 +8,7 @@
 #include "UObject/Object.h"
 
 class ABuildingFoundation;
+class AFortAthenaAIBotController;
 class AFortAthenaMutator_Bots;
 class AFortGameModeAthena;
 class AFortGameStateAthena;
@@ -66,6 +67,19 @@ public:
     void GetBotName(FString& OutName);
     // Redirects the controller's name step's call (Finder::BotPlayerNameCall) to GetBotName.
     static void HookGetBotNameCall(uint8_t* Call);
+
+    // The bot's UniqueId (Core's name; 21.40 keeps a separate AFortPlayerStateAthena::BotUniqueId, 11.00 has neither).
+    // 11.00's team and squad maps (game state +0x1470/+0x14A8) are filled only by id: AFortGameStateAthena::
+    // NotifyGameMemberAdded (CL-9562734 0x13335C0, FGameMemberInfo::PostReplicatedAdd's target) finds the player state
+    // in PlayerArray by MemberUniqueId, and CheckAndAddMissedPlayerStatesToMaps (0x133E0E0, from OnRep_UniqueId) by the
+    // player state's. Without an id no bot reached its squad's map, so AFortAthenaAIBotController::GetSquadLeader
+    // (0x109AA90) found no leader and UFortAthenaAIBotEvaluator_JumpOffBus never picked a drop spot. Given as the bot is
+    // named (the controller's name step), before the build sets the name a client files under the id.
+    void AssignBotUniqueId(AFortAthenaAIBotController* Bot, const FString& Name);
+
+    // The drop pick's branch without POI places (CL-9562734 0x13C35A0, Core's name): a random CachedBuildingFoundations
+    // entry's location, the entry removed (RemoveAtSwap) so no two bots get the same one. False when none is left.
+    bool PickBusDropFoundation(FVector& OutLocation);
 
 private:
     void CacheBusDropFoundations();

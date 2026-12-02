@@ -153,17 +153,67 @@ namespace
         return IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue");
     }
 
-    // UBlackboardComponent::GetValueAsVector of the controller's blackboard (UAIBlueprintHelperLibrary::GetBlackboard).
-    FVector BlackboardVector(AActor* Controller, const FName& KeyName)
+    // The controller's blackboard (UAIBlueprintHelperLibrary::GetBlackboard).
+    UObject* BlackboardOf(AActor* Controller)
     {
         static UClass* const AIHelperClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIBlueprintHelperLibrary");
         UObject* const AIHelper = AIHelperClass ? AIHelperClass->GetDefaultObject(false) : nullptr;
         UFunction* const GetBlackboard = AIHelper ? AIHelper->FindFunction(FName(L"GetBlackboard")) : nullptr;
         Reflection::FParams BlackboardParams(GetBlackboard, true);
-        UObject* const Blackboard = GetBlackboard && BlackboardParams.Set(L"Target", Controller) && BlackboardParams.Call(AIHelper) ? BlackboardParams.Take<UObject*>(L"ReturnValue") : nullptr;
+        return GetBlackboard && BlackboardParams.Set(L"Target", Controller) && BlackboardParams.Call(AIHelper) ? BlackboardParams.Take<UObject*>(L"ReturnValue") : nullptr;
+    }
+
+    // UBlackboardComponent::GetValueAsVector of the controller's blackboard.
+    FVector BlackboardVector(AActor* Controller, const FName& KeyName)
+    {
+        UObject* const Blackboard = BlackboardOf(Controller);
         UFunction* const GetValueAsVector = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsVector")) : nullptr;
         Reflection::FParams Params(GetValueAsVector, true);
         return GetValueAsVector && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? Params.Take<FVector>(L"ReturnValue") : FVector(0.0f, 0.0f, 0.0f);
+    }
+
+    bool SetBlackboardVector(AActor* Controller, const FName& KeyName, const FVector& Value)
+    {
+        UObject* const Blackboard = BlackboardOf(Controller);
+        UFunction* const SetValueAsVector = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsVector")) : nullptr;
+        Reflection::FParams Params(SetValueAsVector, true);
+        return SetValueAsVector && Params.Set(L"KeyName", KeyName) && Params.Set(L"VectorValue", Value) && Params.Call(Blackboard);
+    }
+
+    // UBlackboardComponent::GetValueAsBool (1, 0; -1 without the blackboard or the function).
+    int32_t BlackboardBool(UObject* Blackboard, const FName& KeyName)
+    {
+        UFunction* const GetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsBool")) : nullptr;
+        Reflection::FParams Params(GetValueAsBool, true);
+        return GetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? (Params.Take<bool>(L"ReturnValue") ? 1 : 0) : -1;
+    }
+
+    // UBlackboardComponent::GetValueAsEnum (-1 without the blackboard or the function).
+    int32_t BlackboardEnum(UObject* Blackboard, const FName& KeyName)
+    {
+        UFunction* const GetValueAsEnum = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsEnum")) : nullptr;
+        Reflection::FParams Params(GetValueAsEnum, true);
+        return GetValueAsEnum && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? static_cast<int32_t>(Params.Take<uint8_t>(L"ReturnValue")) : -1;
+    }
+
+    bool SetBlackboardBool(UObject* Blackboard, const FName& KeyName, bool bValue)
+    {
+        UFunction* const SetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsBool")) : nullptr;
+        Reflection::FParams Params(SetValueAsBool, true);
+        return SetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Set(L"BoolValue", bValue) && Params.Call(Blackboard);
+    }
+
+    // A vector key that was never set reads FAISystem::InvalidLocation (FLT_MAX in each component).
+    bool IsUnsetLocation(const FVector& Location)
+    {
+        return FMath::Abs(Location.X) > 1.0e30f || FMath::Abs(Location.Y) > 1.0e30f || FMath::Abs(Location.Z) > 1.0e30f
+            || (Location.X == 0.0f && Location.Y == 0.0f && Location.Z == 0.0f);
+    }
+
+    const FName& JumpOffBusDestinationKey()
+    {
+        static const FName Key(L"AIEvaluator_JumpOffBus_Destination");
+        return Key;
     }
 #endif
 }
@@ -171,7 +221,12 @@ namespace
 bool AFortAthenaAIBotController::ExitAircraft()
 {
 #if WITH_SERVER_CODE
-    if (!Natives::AFortAthenaAIBotController_ExitAircraft || !Natives::AFortAthenaAIBotController_ExitAircraft(reinterpret_cast<AActor*>(this)))
+    if (!Natives::AFortAthenaAIBotController_ExitAircraft)
+    {
+        return false;
+    }
+    EnsureBusDropDestination();
+    if (!Natives::AFortAthenaAIBotController_ExitAircraft(reinterpret_cast<AActor*>(this)))
     {
         return false;
     }
@@ -184,11 +239,12 @@ bool AFortAthenaAIBotController::ExitAircraft()
     {
         Natives::AFortAthenaAIBotController_StartBehaviorTree(reinterpret_cast<AActor*>(this), nullptr);
     }
+    BindBotPawnLanded();
     static int32_t Logged = 0;
     if (Logged < 5)
     {
         ++Logged;
-        static const FName DestinationKey(L"AIEvaluator_JumpOffBus_Destination");
+        const FName& DestinationKey = JumpOffBusDestinationKey();
         const FVector Location = BotPawn ? reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
         const FVector Destination = BlackboardVector(reinterpret_cast<AActor*>(this), DestinationKey);
         UCharacterMovementComponent* const Movement = BotPawn ? static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement) : nullptr;
@@ -204,6 +260,125 @@ bool AFortAthenaAIBotController::ExitAircraft()
     }
 #endif
     return true;
+}
+
+void AFortAthenaAIBotController::EnsureBusDropDestination()
+{
+#if WITH_SERVER_CODE
+    // With the bot in its squad's map its evaluator has written the spot by now. Without one the bots jumped for
+    // (FLT_MAX, ...) and stood still after landing (owner's 11.00 Server_log_34024).
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    if (!IsUnsetLocation(BlackboardVector(Self, JumpOffBusDestinationKey())) || !Member_CachedBotManager.IsAvailable())
+    {
+        return;
+    }
+    UObject* const Manager = CachedBotManager;
+    FVector Spot;
+    if (!Manager || !UFortServerBotManagerAthena::StaticClass() || !Manager->IsA(UFortServerBotManagerAthena::StaticClass())
+        || !reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->PickBusDropFoundation(Spot))
+    {
+        return;
+    }
+    const bool bSet = SetBlackboardVector(Self, JumpOffBusDestinationKey(), Spot);
+    static int32_t Logged = 0;
+    if (Logged < 3)
+    {
+        ++Logged;
+        Log::Info(L"Phoebe: {}'s JumpOffBus evaluator left it no spot; Core's backstop gives it a foundation of {} at ({:.0f}, {:.0f}, {:.0f}){}", GetName().ToStdString(),
+            Manager->GetName().ToStdString(), Spot.X, Spot.Y, Spot.Z, bSet ? L"" : L" (the blackboard refused it)");
+    }
+#endif
+}
+
+void AFortAthenaAIBotController::BindBotPawnLanded()
+{
+#if WITH_SERVER_CODE
+    AFortPawn* const BotPawn = Member_PlayerBotPawn.IsAvailable() ? reinterpret_cast<AFortPawn*>(static_cast<AFortPlayerPawnAthena*>(PlayerBotPawn)) : nullptr;
+    if (!BotPawn || !AFortPawn::HasOnPawnLanded())
+    {
+        return;
+    }
+    static const bool bAdded = []
+    {
+        UClass* const Class = StaticClass();
+        if (Class->FindFunctionByName(FName(L"OnBotPawnLanded", FNAME_Find)))
+        {
+            return false;
+        }
+        const UProperty* const Property = AFortPawn::StaticClass()->FindPropertyByName(FName(L"OnPawnLanded"));
+        const UFunction* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        BotPawnLandedFunction = Signature ? Class->AddNativeFunction(L"OnBotPawnLanded", &execOnBotPawnLanded, Signature) : nullptr;
+        if (!BotPawnLandedFunction)
+        {
+            Log::Info(L"Phoebe: OnBotPawnLanded couldn't be added (no OnPawnLanded signature or UClass::FuncMap), so Core doesn't see the bots land");
+        }
+        return BotPawnLandedFunction != nullptr;
+    }();
+    if (bAdded)
+    {
+        FMulticastScriptDelegate& OnPawnLanded = BotPawn->OnPawnLanded;
+        OnPawnLanded.AddUniqueDynamic(this, BotPawnLandedFunction->GetFName());
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortAthenaAIBotController::execOnBotPawnLanded)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaAIBotController*>(Context)->OnBotPawnLanded();
+    P_NATIVE_END;
+}
+
+void AFortAthenaAIBotController::OnBotPawnLanded()
+{
+#if WITH_SERVER_CODE
+    static const FName IsInBusKey(L"AIEvaluator_Global_IsInBus");
+    static const FName HasEverJumpedKey(L"AIEvaluator_Global_HasEverJumpedFromBusKey");
+    static const FName HasEverJumpedAndLandedKey(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey");
+    static const FName GamePhaseKey(L"AIEvaluator_Global_GamePhase");
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    UObject* const Blackboard = BlackboardOf(Self);
+    AFortPlayerPawnAthena* const BotPawn = Member_PlayerBotPawn.IsAvailable() ? static_cast<AFortPlayerPawnAthena*>(PlayerBotPawn) : nullptr;
+    if (!Blackboard || !BotPawn || BlackboardBool(Blackboard, IsInBusKey) == 1)
+    {
+        return;
+    }
+    // The values as the build left them at touchdown; later landings find everything set.
+    AFortPlayerStateZone* const State = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    const bool bHasStateFlag = State && AFortPlayerStateZone::HasEverSkydivedFromBusAndLanded();
+    const bool bStateLanded = bHasStateFlag && State->bHasEverSkydivedFromBusAndLanded;
+    const int32_t Jumped = BlackboardBool(Blackboard, HasEverJumpedKey);
+    const int32_t Landed = BlackboardBool(Blackboard, HasEverJumpedAndLandedKey);
+    static int32_t Logged = 0;
+    if (Logged < 5)
+    {
+        ++Logged;
+        const FVector Location = reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation();
+        const FVector Destination = BlackboardVector(Self, JumpOffBusDestinationKey());
+        FVector OnNavMesh;
+        const bool bOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Location, OnNavMesh, nullptr, FVector(200.0f, 200.0f, 500.0f));
+        UCharacterMovementComponent* const Movement = static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement);
+        Log::Info(L"Phoebe: {} landed at ({:.0f}, {:.0f}, {:.0f}, {} the navmesh), {:.0f} m from its spot; as the build left them: jumped key {}, landed key {}, player state landed {}; game phase {}, movement {}/{}, behavior tree {}",
+            GetName().ToStdString(), Location.X, Location.Y, Location.Z, bOnNavMesh ? L"on" : L"off", IsUnsetLocation(Destination) ? -1.0f : FVector::Dist(Location, Destination) / 100.0f,
+            Jumped, Landed, bHasStateFlag ? (bStateLanded ? 1 : 0) : -1, BlackboardEnum(Blackboard, GamePhaseKey), Movement ? static_cast<int32_t>(Movement->MovementMode) : -1,
+            Movement ? static_cast<int32_t>(Movement->CustomMovementMode) : -1, IsBrainRunning(Self) ? L"running" : L"stopped");
+    }
+    if (Jumped == 0)
+    {
+        SetBlackboardBool(Blackboard, HasEverJumpedKey, true);
+    }
+    if (Landed == 0)
+    {
+        SetBlackboardBool(Blackboard, HasEverJumpedAndLandedKey, true);
+    }
+    if (bHasStateFlag && !bStateLanded)
+    {
+        State->bHasEverSkydivedFromBusAndLanded = true;
+        reinterpret_cast<AActor*>(State)->ForceNetUpdate();
+    }
+#endif
 }
 
 bool AFortAthenaAIBotController::ExitAircraftCall(AFortAthenaAIBotController* This)

@@ -21250,18 +21250,21 @@ bool Finder::ResolveGameMemberAddedLive(ptrdiff_t OwningGameStateOffset)
         Add = Add == UINTPTR_MAX ? 0 : Add;
         bReadsOwner = Add != 0;
     }
-    // 11.00 (CL-9562734 0x1337690): neither log is left, HandleGameMemberAdded is inlined without one. The body opens
-    // with mov rbx, [rdx+OwningGameState]; lea rdx, [rcx+MemberUniqueId]; movzx esi, [rcx+SquadId]; movzx ebp,
-    // [rcx+TeamIndex], then the game state's player state lookup by id. Unique in .text.
+    // 11.00 (CL-9562734): 10.20's split, AFortGameStateAthena::NotifyGameMemberAdded (0x13335C0, "%s: Didn't find
+    // existing player state ...") and PostReplicatedAdd its thunk (0x1337510: movzx r8d, [rcx+TeamIndex]; lea r9,
+    // [rcx+MemberUniqueId]; mov rax, rdx; movzx edx, [rcx+SquadId]; mov rcx, [rax+OwningGameState]; jmp), but the thunk
+    // follows another function's jmp rather than padding, so the loop above passes it by. Taken by its shape, its jmp
+    // checked to reach NotifyGameMemberAdded. (0x1337690, which reads OwningGameState the same way, is
+    // PreReplicatedRemove: it takes the member out of the team and squad maps.)
     if (!bReadsOwner && OwningGameStateOffset > 0)
     {
         const int32_t Owner = static_cast<int32_t>(OwningGameStateOffset);
-        const uintptr_t Site = UniqueFunction({ 0x48, 0x8B, -1, Owner & 0xFF, (Owner >> 8) & 0xFF, (Owner >> 16) & 0xFF, (Owner >> 24) & 0xFF, 0x48, 0x8D, 0x51, -1, 0x0F, 0xB6, -1, -1,
-            0x0F, 0xB6, -1, -1, 0x48, 0x8B, -1, 0xE8 });
-        const uintptr_t Start = Site ? Finder::FunctionStart(Site) : 0;
-        if (Start && Site - Start <= 0x30 && (Byte(Site + 2) & 0xC7) == 0x82)
+        const uintptr_t Handle = FunctionOf(L"%s: Didn't find existing player state with UniqueId: %s, in team: %d, and in squad: %d");
+        const uintptr_t Thunk = Handle ? UniqueFunction({ 0x44, 0x0F, 0xB6, 0x41, -1, 0x4C, 0x8D, 0x49, -1, 0x48, 0x8B, 0xC2, 0x0F, 0xB6, 0x51, -1, 0x48, 0x8B, 0x88,
+            Owner & 0xFF, (Owner >> 8) & 0xFF, (Owner >> 16) & 0xFF, (Owner >> 24) & 0xFF, 0xE9 }) : 0;
+        if (Thunk && Finder::RelativeTarget(Thunk + 0x17, 1, 5) == Handle)
         {
-            Add = Start;
+            Add = Thunk;
             bReadsOwner = true;
         }
     }

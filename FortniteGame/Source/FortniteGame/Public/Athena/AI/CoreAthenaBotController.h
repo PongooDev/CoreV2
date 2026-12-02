@@ -14,6 +14,7 @@ struct FItemAndCount;
 struct FGameplayTagContainer;
 class AAIController;
 class AActor;
+class APlayerState;
 class ABuildingContainer;
 class ABuildingSMActor;
 class AFortAthenaAircraft;
@@ -345,6 +346,10 @@ public:
     void Destroy();
     // Destroys a bot's controller (AActor::Destroy; its K2_DestroyActor does nothing) and with it its player state.
     static void DestroyController(AAIController* AIController);
+    // Gives a bot's player state a UniqueId made from Id the way a connection's is (the online interface's
+    // CreateUniquePlayerId), where it has none. Id is never an account id (not all hex), so match results and rewards pass
+    // the bot by. Also Epic's own bots' (11.00+): the game state's team and squad maps are keyed by it.
+    static bool MakeUniqueId(APlayerState* State, const std::wstring& Id);
 
     void Tick(float Now, float DeltaSeconds);
 

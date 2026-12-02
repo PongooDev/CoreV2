@@ -1,12 +1,15 @@
 #include "pch.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "AIController.h"
+#include "Athena/AI/CoreAthenaBotController.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Building/BuildingFoundation.h"
 #include "Containers/Set.h"
 #include "Engine/DataTable.h"
+#include "GameFramework/PlayerState.h"
 #include "GameFramework/Actor.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
@@ -143,14 +146,68 @@ void UFortServerBotManagerAthena::GetBotName(FString& OutName)
 #endif
 }
 
+void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* Bot, const FString& Name)
+{
+#if WITH_SERVER_CODE
+    AController* const Controller = Bot ? Cast<AController>(reinterpret_cast<UObject*>(Bot)) : nullptr;
+    APlayerState* const State = Controller ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
+    if (!State || State->UniqueId.IsValid() || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    // Unique per match and never all hex (FortGameModeAthena.cpp's IsAccountId), so the match results pass bots by.
+    static int32_t NextBotId = 0;
+    const std::wstring Id = std::format(L"PhoebeBot{}{}", ++NextBotId, Name.Len() > 0 ? Name.ToStdString() : reinterpret_cast<UObject*>(Bot)->GetName().ToStdString());
+    const bool bAssigned = FCoreAthenaBotController::MakeUniqueId(State, Id);
+    static int32_t Logged = 0;
+    if (Logged < 2 || !bAssigned)
+    {
+        ++Logged;
+        Log::Info(L"Battle Royale bots: {}'s player state {}", reinterpret_cast<UObject*>(Bot)->GetName().ToStdString(),
+            bAssigned ? std::format(L"has the id {}", State->UniqueId.ToString().ToStdString()) : std::wstring(L"got no id (no CreateUniquePlayerId): it can't join its squad's map"));
+    }
+#endif
+}
+
 void UFortServerBotManagerAthena::GetBotNameCall(UFortServerBotManagerAthena* This, FString& OutName)
 {
     This->GetBotName(OutName);
+    // The name step passes the bot's own BotPlayerName (lea rdx, [controller+BotPlayerName]; Finder::BotPlayerNameCall).
+    static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
+    UObject* const Bot = BotControllerClass && AFortAthenaAIBotController::HasBotPlayerName()
+        ? reinterpret_cast<UObject*>(reinterpret_cast<uint8_t*>(&OutName) - AFortAthenaAIBotController::BotPlayerNameOffset()) : nullptr;
+    if (Bot && Bot->IsA(BotControllerClass))
+    {
+        This->AssignBotUniqueId(reinterpret_cast<AFortAthenaAIBotController*>(Bot), OutName);
+    }
 }
 
 void UFortServerBotManagerAthena::HookGetBotNameCall(uint8_t* Call)
 {
     Hooks::RedirectCall(L"UFortServerBotManagerAthena::GetBotName", Call, reinterpret_cast<void*>(&GetBotNameCall));
+}
+
+bool UFortServerBotManagerAthena::PickBusDropFoundation(FVector& OutLocation)
+{
+#if WITH_SERVER_CODE
+    if (!HasBusDropCaches())
+    {
+        return false;
+    }
+    TArray<ABuildingFoundation*>& Foundations = CachedBuildingFoundations;
+    while (Foundations.Num() > 0)
+    {
+        const int32_t Index = FMath::Min(static_cast<int32_t>(FMath::FRand() * Foundations.Num()), Foundations.Num() - 1);
+        AActor* const Foundation = reinterpret_cast<AActor*>(Foundations[Index]);
+        Foundations.RemoveAtSwap(Index);
+        if (Foundation && !reinterpret_cast<UObject*>(Foundation)->IsPendingKill())
+        {
+            OutLocation = Foundation->GetTransform().GetLocation();
+            return true;
+        }
+    }
+#endif
+    return false;
 }
 
 void UFortServerBotManagerAthena::CacheBusDropFoundations()

@@ -1583,6 +1583,11 @@ AFortPlayerStateAthena* FCoreAthenaBotController::GetPlayerState() const
     return AIController ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(AIController->PlayerState))) : nullptr;
 }
 
+bool FCoreAthenaBotController::MakeUniqueId(APlayerState* State, const std::wstring& Id)
+{
+    return State && (State->UniqueId.IsValid() || AssignUniqueId(State, Id));
+}
+
 void FCoreAthenaBotController::AssignDisplayName(const std::wstring& Name)
 {
     // 21.40's AFortAthenaAIBotController::AssignDisplayName. The player state is the game's own: it's a bot

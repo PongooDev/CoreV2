@@ -68,6 +68,9 @@ public:
     DefineUProperty(TArray<AFortWeapon*>, CurrentWeaponList)
     DefineUProperty(FMulticastScriptDelegate, OnDied)
     static bool HasOnDied() { return Member_OnDied.IsAvailable(); }
+    // The pawn landed (FHitResult& Hit), broadcast by the game on the server too. A Blueprint delegate.
+    DefineUProperty(FMulticastScriptDelegate, OnPawnLanded)
+    static bool HasOnPawnLanded() { return Member_OnPawnLanded.IsAvailable(); }
     // From 3.0 at least: the pawn equipped a weapon (5.30 0x117BDC0, with the new and the previous one), on the server
     // too. A Blueprint delegate.
     DefineUProperty(FMulticastScriptDelegate, OnWeaponEquippedDelegate)

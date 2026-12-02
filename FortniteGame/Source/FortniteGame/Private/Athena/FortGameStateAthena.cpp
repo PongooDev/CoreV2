@@ -456,6 +456,35 @@ namespace
         return Component && Component->IsInAircraft() && BotController && BotController->ExitAircraft();
     }
 
+    // Core's fallback (owner-approved): one FTimerManager timer per bot still aboard, each at its own random time between
+    // From and To (world seconds), through the same exit.
+    void ScheduleFallbackExits(UWorld* World, float From, float To)
+    {
+        const float Now = World->GetTimeSeconds();
+        for (int32_t Index = 0; Index < BotsAboard.Bots.Num(); ++Index)
+        {
+            const TWeakObjectPtr<AActor> Weak = BotsAboard.Bots[Index];
+            const float JumpAt = From + FMath::FRand() * std::max(0.0f, To - From);
+            FTimerHandle Handle;
+            World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Weak]()
+            {
+                AActor* const Controller = Weak.Get();
+                UFortControllerComponent_Aircraft* const Component = AircraftComponentOf(Controller);
+                if (!Component || !Component->IsInAircraft())
+                {
+                    return;
+                }
+                const bool bLeft = ExitBotFromAircraft(Controller);
+                BotsAboard.LeftByFallback += bLeft ? 1 : 0;
+                BotsAboard.FallbackFailed += bLeft ? 0 : 1;
+                if (BotsAboard.LeftByFallback + BotsAboard.FallbackFailed == 1)
+                {
+                    Log::Info(L"Battle Royale bots: Core's fallback takes {} off the bus: {}", Controller->GetName().ToStdString(), bLeft ? L"it left" : L"its exit refused");
+                }
+            }), std::max(0.1f, JumpAt - Now), false);
+        }
+    }
+
     int32_t CountBotsAboard()
     {
         int32_t Aboard = 0;
@@ -635,27 +664,26 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     const float DropStart = std::max(static_cast<float>(FirstAircraft->DropStartTime), Now);
     const float DropEnd = FirstAircraft->DropEndTime;
     const bool bFallback = BotsAboard.SquadMembers < BotsAboard.Bots.Num();
-    for (int32_t Index = 0; bFallback && Index < BotsAboard.Bots.Num(); ++Index)
+    if (bFallback)
     {
-        const TWeakObjectPtr<AActor> Weak = BotsAboard.Bots[Index];
-        const float JumpAt = DropStart + 0.5f + FMath::FRand() * std::max(0.0f, DropEnd - DropStart - 1.5f);
-        FTimerHandle Handle;
-        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Weak]()
+        ScheduleFallbackExits(World, DropStart + 0.5f, DropEnd - 1.0f);
+    }
+    else
+    {
+        // Every bot is in its squad's map, but if none has left on its own a third into the drop (their evaluators found
+        // no spot after all), the fallback takes the rest out over the remaining drop.
+        const float Third = DropStart + (DropEnd - DropStart) / 3.0f;
+        FTimerHandle ThirdHandle;
+        World->GetTimerManager().SetTimer(ThirdHandle, FTimerDelegate::CreateLambda([World, DropEnd]()
         {
-            AActor* const Controller = Weak.Get();
-            UFortControllerComponent_Aircraft* const Component = AircraftComponentOf(Controller);
-            if (!Component || !Component->IsInAircraft())
+            const int32_t Aboard = CountBotsAboard();
+            if (Aboard < BotsAboard.Bots.Num() || Aboard == 0)
             {
                 return;
             }
-            const bool bLeft = ExitBotFromAircraft(Controller);
-            BotsAboard.LeftByFallback += bLeft ? 1 : 0;
-            BotsAboard.FallbackFailed += bLeft ? 0 : 1;
-            if (BotsAboard.LeftByFallback + BotsAboard.FallbackFailed == 1)
-            {
-                Log::Info(L"Battle Royale bots: Core's fallback takes {} off the bus: {}", Controller->GetName().ToStdString(), bLeft ? L"it left" : L"its exit refused");
-            }
-        }), std::max(0.1f, JumpAt - Now), false);
+            Log::Info(L"Battle Royale bots: a third into the drop none of the {} bots left through its own jump service, so Core's fallback takes them out over the rest of the drop", Aboard);
+            ScheduleFallbackExits(World, World->GetTimeSeconds() + 0.5f, DropEnd - 1.0f);
+        }), std::max(0.1f, Third - Now), false);
     }
     FTimerHandle EndHandle;
     World->GetTimerManager().SetTimer(EndHandle, FTimerDelegate::CreateLambda([]() { ForceBotsOffAircraft(L"the drop ends"); }), std::max(0.1f, DropEnd - 0.5f - Now), false);

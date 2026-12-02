@@ -3324,6 +3324,11 @@ namespace
         {
             GameState->PlaceBotsInAircraft();
         }
+        // The drop has ended (OnAircraftExitedDropZone forced the players out): the bots still aboard leave too.
+        if (Phase == EAthenaGamePhase::GetSafeZones() && GameState)
+        {
+            GameState->JumpBotsOffAircraft();
+        }
         // The storm's circles as the match's playlist has them, once the bus is under way and again as the storm starts.
         if (Phase == EAthenaGamePhase::GetAircraft() || Phase == EAthenaGamePhase::GetSafeZones())
         {
@@ -4258,7 +4263,7 @@ void AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerClass
     }
     Manager->CachedGameMode = this;
     Manager->CachedGameState = AthenaGameStateOf(this);
-    Manager->CachedBotMutator = InBotMutator;
+    Manager->SetBotMutator(InBotMutator);
     Log::Info(L"Battle Royale bots: the game mode made its server bot manager {} for {}", reinterpret_cast<UObject*>(Manager)->GetName().ToStdString(),
         InBotMutator ? reinterpret_cast<UObject*>(InBotMutator)->GetName().ToStdString() : std::wstring(L"no mutator"));
     SpawnSpawningPolicyManager();

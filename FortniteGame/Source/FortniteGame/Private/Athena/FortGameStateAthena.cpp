@@ -427,6 +427,56 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
 #endif
 }
 
+void AFortGameStateAthena::JumpBotsOffAircraft()
+{
+#if WITH_SERVER_CODE
+    // As the drop ends, 11.00's AFortGameModeAthena::OnAircraftExitedDropZone (CL-9562734 0x12EB080) forces out each
+    // AFortPlayerControllerAthena still aboard, but no bot. A bot leaves when its blackboard's
+    // AIEvaluator_JumpOffBus_ExecutionStatus becomes 4 (what UFortAthenaAIBotEvaluator_JumpOffBus sets): the observer
+    // UFortAthenaBTService_JumpOffBus adds as it becomes relevant (0x1243E70 -> 0x12448C0) then runs the bot's exit
+    // (0x10945E0) and writes 2 (left) or 1 (failed). Core writes the 4 for each bot still aboard, so the bot's own service
+    // takes it off the bus.
+    static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
+    // UAIBlueprintHelperLibrary::GetBlackboard(Target): the controller's UBlackboardComponent.
+    static UClass* const AIHelperClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIBlueprintHelperLibrary");
+    UObject* const AIHelper = AIHelperClass ? AIHelperClass->GetDefaultObject(false) : nullptr;
+    UFunction* const GetBlackboard = AIHelper ? AIHelper->FindFunction(FName(L"GetBlackboard")) : nullptr;
+    UClass* const AircraftClass = UFortControllerComponent_Aircraft::StaticClass();
+    if (Role != ROLE_Authority || !BotControllerClass || !AircraftClass || !GetBlackboard || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    static const FName ExecutionStatusKey(L"AIEvaluator_JumpOffBus_ExecutionStatus");
+    constexpr uint8_t JumpNow = 4;
+    int32_t Told = 0;
+    int32_t Aboard = 0;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(this, BotControllerClass))
+    {
+        AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
+        const TArray<UActorComponent*> Components = Controller ? Controller->GetComponentsByClass(AircraftClass) : TArray<UActorComponent*>();
+        const UFortControllerComponent_Aircraft* const Component = Components.Num() > 0 ? reinterpret_cast<UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
+        if (!Component || !Component->IsInAircraft())
+        {
+            continue;
+        }
+        ++Aboard;
+        Reflection::FParams BlackboardParams(GetBlackboard, true);
+        UObject* const Blackboard = BlackboardParams.Set(L"Target", Actor) && BlackboardParams.Call(AIHelper) ? BlackboardParams.Take<UObject*>(L"ReturnValue") : nullptr;
+        UFunction* const SetValueAsEnum = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsEnum")) : nullptr;
+        if (!SetValueAsEnum)
+        {
+            continue;
+        }
+        Reflection::FParams Params(SetValueAsEnum, true);
+        if (Params.Set(L"KeyName", ExecutionStatusKey) && Params.Set(L"EnumValue", JumpNow) && Params.Call(Blackboard))
+        {
+            ++Told;
+        }
+    }
+    Log::Info(L"Battle Royale bots: the drop has ended with {} player bots aboard, {} told to jump", Aboard, Told);
+#endif
+}
+
 void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena* PlayerState)
 {
 #if WITH_SERVER_CODE

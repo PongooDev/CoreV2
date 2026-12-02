@@ -392,6 +392,9 @@ public:
     // Epic's player bots (11.00+, Phoebe) aboard their team's aircraft, as PlacePlayersInAircraft boards the players
     // (Core's name for the bots' half of it). Nothing where the build has no native bots.
     void PlaceBotsInAircraft();
+    // As the drop ends, Epic's player bots still aboard leave through their own UFortAthenaBTService_JumpOffBus, as
+    // OnAircraftExitedDropZone forces the players out (Core's name). Nothing where the build has no native bots.
+    void JumpBotsOffAircraft();
 
     // From 6.20: AddManagedCharacterMovementComponent and RemoveManagedCharacterMovementComponent hand a character's
     // movement to the active AI mutator before AFortGameState's own list; the mutator's two are stripped, and their

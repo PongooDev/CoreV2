@@ -3,6 +3,7 @@
 #include "Items/FortItem.h"
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
+#include "UObject/PrimaryAssetId.h"
 
 class AFortPlayerController;
 class UFortItemDefinition;
@@ -20,12 +21,19 @@ struct FSchematicRequirement
     DefineUProperty(bool, bIsConsumed)
 };
 
-// An item and how many of it (from 1.11), a recipe's cost or result: the item is a soft pointer.
+// An item and how many of it (from 1.11), a recipe's cost or result: the item is a soft pointer, and from 10.40 a primary
+// asset id (ItemPrimaryAssetId, "Ingredient:Ingredient_Nuts_Bolts"; the struct shrinks to 0x14).
 struct FFortItemQuantityPair
 {
     DefineUnrealStruct(FFortItemQuantityPair, FortniteGame)
-    DefineUProperty(TAssetPtr<UFortItemDefinition>, ItemDefinition)
     DefineUProperty(int32_t, Quantity)
+
+    // The item, loaded, from whichever of the two the build reflects.
+    UFortItemDefinition* LoadItemDefinition() const;
+
+private:
+    DefineUProperty(TAssetPtr<UFortItemDefinition>, ItemDefinition)
+    DefineUProperty(FPrimaryAssetId, ItemPrimaryAssetId)
 };
 
 // A schematic's recipe (from 1.11, an FTableRowBase), which replaces 1.10's FSchematicRequirement list: what it costs

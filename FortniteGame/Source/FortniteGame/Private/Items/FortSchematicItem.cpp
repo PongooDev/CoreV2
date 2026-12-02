@@ -7,6 +7,7 @@
 #include "Items/FortItemDefinition.h"
 #include "Items/FortQuickBars.h"
 #include "Items/FortSchematicItemDefinition.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
@@ -15,11 +16,30 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
 #include <algorithm>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+
+UFortItemDefinition* FFortItemQuantityPair::LoadItemDefinition() const
+{
+    if (Member_ItemDefinition.IsAvailable())
+    {
+        const TAssetPtr<UFortItemDefinition>& Item = ItemDefinition;
+        return Item.LoadSynchronous();
+    }
+    // 10.40+: the asset manager's path for the id, loaded (UKismetSystemLibrary's lookup, as LoadAccolade does). Reading
+    // the gone ItemDefinition was a Fatal that took the server down on an 11.00 STW craft (#870).
+    if (!Member_ItemPrimaryAssetId.IsAvailable())
+    {
+        return nullptr;
+    }
+    const FString Path = UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(ItemPrimaryAssetId);
+    UObject* Loaded = Path.Len() > 0 ? LoadObject<UObject>(nullptr, *Path) : nullptr;
+    return Cast<UFortItemDefinition>(Loaded);
+}
 
 bool UFortAlterableItem::GetActiveAlterationTemplateIds(TArray<FString>& OutTemplateIds, TArray<UObject*>& OutDefinitions) const
 {
@@ -167,8 +187,7 @@ int32_t UFortSchematicItem::ServerCraftSchematic(AFortPlayerController* PlayerCo
             for (int32_t Index = 0; Costs && Index < Costs->Num(); ++Index)
             {
                 FFortItemQuantityPair& Cost = (*Costs)[Index];
-                const TAssetPtr<UFortItemDefinition>& CostItem = Cost.ItemDefinition;
-                SpendIngredient(Cast<UFortWorldItemDefinition>(reinterpret_cast<UObject*>(CostItem.LoadSynchronous())), Cost.Quantity, true);
+                SpendIngredient(Cast<UFortWorldItemDefinition>(reinterpret_cast<UObject*>(Cost.LoadItemDefinition())), Cost.Quantity, true);
             }
         }
         else

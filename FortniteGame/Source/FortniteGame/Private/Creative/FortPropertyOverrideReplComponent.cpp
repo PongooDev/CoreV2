@@ -34,6 +34,14 @@ void UFortPropertyOverrideReplComponent::BeginPlay()
     }
     ReplOverrideData = Shared;
     IslandHolders.Add(Shared);
+    // Core's guess (#830): the holder's constructor (0x163F110) makes it DORM_DormantAll. On 10.40 a client accepts its
+    // list only up to the first dormancy flush after joining. Entries from later flushes never resolve there, although
+    // the channel reopens. 9.30's holder (the game state's, constructor 0x15596C0) stays awake. Woken here, before any
+    // connection has replicated it, so the graph never marks it dormant on a connection.
+    if (Shared->NetDormancy > DORM_Awake)
+    {
+        Shared->SetNetDormancy(DORM_Awake);
+    }
 
     FPropertyOverrideDataRepl& Pending = PendingReplOverrides;
     FPropertyOverrideDataRepl& Repl = Shared->ReplOverrides;

@@ -24,6 +24,12 @@ public:
     DefineUProperty(TArray<AFortPoiVolume*>, SmallTickUpdatedPoi)
     DefineUProperty(TArray<AFortPoiVolume*>, AllPoiVolumes)
     DefineUProperty(int32_t, MaxNumTestsPerFrame)
+    // 11.00: the volumes InitializePoiManager (IDA 13337: 0x...9804E10, from AFortGameModeAthena::OnPlaylistDataLoaded)
+    // found large, which BuildPOIGrid (0x...97F9C80) puts on the manager's 2D grid instead of the tick's list.
+    DefineOptionalUProperty(TArray<AFortPoiVolume*>, LargePoiVolumes)
+
+    // The manager has the list of large volumes (5.0+); 11.00's tests them on its grid, not in its tick.
+    static bool HasPoiGrid() { return StaticClass() && Member_LargePoiVolumes.IsAvailable(); }
 
     static AFortPoiManager* Get(UWorld* World);
 

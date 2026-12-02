@@ -104,6 +104,7 @@ namespace
         // A plot's foundation: where it stands, and whether the world settings give it location tags.
         FVector Origin;
         bool bTagged = false;
+        bool bFoundation = false;
     };
 
     // How a volume's place was found.
@@ -338,6 +339,20 @@ namespace
         return UFortControllerComponent_MapDiscoverability::IsAvailable() && AFortWorldSettings::HasBuildingFoundationTags();
     }
 
+    // EngineDefines.h: half the world's size, the farthest a location can be from the origin on any axis.
+    constexpr float HALF_WORLD_MAX = 1048576.0f;
+
+    // A POI of Season 11's map: the volumes UFortControllerComponent_MapDiscoverability's init (0x...96B2D90, IDA
+    // 13337) lists, those with a location tag under Athena.Location.POI or Athena.Location.UnnamedPOI.
+    bool IsMapPoi(const AFortPoiVolume* Volume)
+    {
+        return std::any_of(Volume->LocationTags.GameplayTags.begin(), Volume->LocationTags.GameplayTags.end(), [](const FGameplayTag& Tag)
+        {
+            const std::wstring Name = Tag.TagName.ToStdString();
+            return Name.starts_with(L"Athena.Location.POI.") || Name.starts_with(L"Athena.Location.UnnamedPOI.");
+        });
+    }
+
     void GatherPlots(UWorld* World, FWorldData& Data)
     {
         // By foundation name: where the world settings put that name, and its tags (a name repeats across sublevels).
@@ -367,6 +382,7 @@ namespace
             const std::wstring Name = LevelAssetName(LevelToStream.ToStdString());
             const FVector Location = Foundation->GetTransform().Translation;
             FPlace Plot{ Name, PlotBox(Foundation, Foundation->GetTransform()), Location };
+            Plot.bFoundation = true;
             const FGameplayTagContainer* Tags = nullptr;
             const TArray<TPair<FVector, const FGameplayTagContainer*>>* Entries = PlotTags.Find(Foundation->GetFName());
             for (int32_t Index = 0; Entries && Index < Entries->Num() && !Tags; ++Index)
@@ -1390,7 +1406,33 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             const float MidZ = Landmark.Z + BrushOrigin.Z;
             Box = FBox(FVector(Landmark.X - Half.X, Landmark.Y - Half.Y, MidZ - Half.Z), FVector(Landmark.X + Half.X, Landmark.Y + Half.Y, MidZ + Half.Z));
         }
-        if (!InitPoiBody(Volume, Box))
+        const float LargeGameVolume = Volume->LargeGameVolume;
+        const bool bShouldTickUpdate = LargeGameVolume * LargeGameVolume > (Box.Max - Box.Min).SizeSquared();
+        const bool bMapPoi = bMapPoiData && IsMapPoi(Volume);
+        if (bMapPoi && bShouldTickUpdate && bBrushKnown && Resolved.Places.Num() == 1 && Resolved.Places[0].bFoundation)
+        {
+            // A small one (the hatches) is tested in 3D by the manager's tick: it stands over its plot's foundation, where
+            // the plot's level has its ground (the hatch doors at the level's Z 0), as its brush stands over the volume's
+            // origin. The plot's box reaches far below the ground, so standing on its bottom put it under the hatch.
+            const float MidZ = Resolved.Places[0].Origin.Z + BrushOrigin.Z;
+            Box.Min.Z = MidZ - BrushExtent.Z;
+            Box.Max.Z = MidZ + BrushExtent.Z;
+        }
+        // 11.00's AFortPoiManager (BuildPOIGrid, 0x...97F9C80 in IDA 13337's IDB) puts the volumes ShouldTickUpdate
+        // calls large on a 2D grid: each cell asks the volume's PoiCollisionComp whether a box at the cell's middle at
+        // Z 0 overlaps it, and a player's Visit comes from the cell under them at any height. Epic's map POI volumes
+        // reach through Z 0 everywhere on the island; Core's boxes stand on what they cover, so a place above Z 0
+        // (Retail Row, the E.G.O. camps on the hills, FN Radio) never got a cell, nor a Visit from the tick's 3D test
+        // when the player stood below the box. A large map POI's shape is the column over its box, the grid's view of
+        // it, whichever test the manager gives it.
+        FBox Shape = Box;
+        const bool bColumn = bMapPoi && !bShouldTickUpdate;
+        if (bColumn)
+        {
+            Shape.Min.Z = -HALF_WORLD_MAX;
+            Shape.Max.Z = HALF_WORLD_MAX;
+        }
+        if (!InitPoiBody(Volume, Shape))
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
@@ -1400,17 +1442,17 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         FallbackBoxes()[Volume] = Box;
         ++Shaped;
 
-        // What the manager's overlap test now says: inside at the box's centre, outside well above it.
+        // What the manager's overlap test now says: inside at the box's centre, outside well above it (beside a column).
         const bool bInside = OverlapsPoint(Volume, Box.GetCenter());
-        const bool bAbove = OverlapsPoint(Volume, Box.GetCenter() + FVector(0, 0, (Box.Max.Z - Box.Min.Z) + 10000.0f));
+        const FVector Outside = bColumn ? FVector(Shape.Max.X + 10000.0f, Box.GetCenter().Y, Box.GetCenter().Z)
+                                        : Box.GetCenter() + FVector(0, 0, (Box.Max.Z - Box.Min.Z) + 10000.0f);
+        const bool bAbove = OverlapsPoint(Volume, Outside);
         Overlapping += bInside && !bAbove ? 1 : 0;
 
         const int32_t ContainersInside = static_cast<int32_t>(std::count_if(Containers.begin(), Containers.end(), [&Box](const FVector& Location) { return Box.IsInside(Location); }));
-        const float LargeGameVolume = Volume->LargeGameVolume;
-        const bool bShouldTickUpdate = LargeGameVolume * LargeGameVolume > (Box.Max - Box.Min).SizeSquared();
-        Log::Info(L"POI: {} at {} - {} from {}: {} (brush {}; {} containers inside{}{})", Volume->DescribeLocationTags(), Describe(Box.Min), Describe(Box.Max), Resolved.Source,
+        Log::Info(L"POI: {} at {} - {} from {}: {} (brush {}; {} containers inside{}{}{})", Volume->DescribeLocationTags(), Describe(Box.Min), Describe(Box.Max), Resolved.Source,
             PlaceNames, BoundsOffset >= 0 ? Describe(BrushExtent) : std::wstring(L"unknown"), ContainersInside, bShouldTickUpdate ? L", Visit" : L"",
-            bInside && !bAbove ? L"" : L", OVERLAP TEST FAILED");
+            bColumn ? L", any height" : L"", bInside && !bAbove ? L"" : L", OVERLAP TEST FAILED");
     }
     Log::Info(L"POI: {} volumes placed from the world's data ({} of {} pass the overlap test), {} with Epic's brush, {} not placed", Shaped, Overlapping, Shaped, Epics, Unplaced);
     return Shaped;
@@ -1466,11 +1508,25 @@ void AFortPoiManager::HandleMatchHasStarted()
     // no registered component for those bounds, so their test is done again on their box.
     TArray<AFortPoiVolume*>& Volumes = AllPoiVolumes;
     TArray<AFortPoiVolume*>& SmallVolumes = SmallTickUpdatedPoi;
+    // Season 11 only (UsesMapPoiData): 5.0 to 10.40's managers have LargePoiVolumes too, and keep Core's sort below.
+    const bool bGrid = UsesMapPoiData() && HasPoiGrid();
+    const TArray<AFortPoiVolume*> LargeVolumes = bGrid ? LargePoiVolumes : TArray<AFortPoiVolume*>();
     for (AFortPoiVolume* Volume : Volumes)
     {
         const FBox Box = Volume ? Volume->GetFallbackBox() : FBox();
         if (!Box.IsValid)
         {
+            continue;
+        }
+        if (bGrid)
+        {
+            // 11.00 visits a large volume only through its grid cells, which BuildPOIGrid made from InitializePoiManager's
+            // own sort (by actor bounds, which Core's unregistered shapes may not give). A volume it didn't put on the
+            // grid has to stay in the tick's list, whatever its size, or nothing visits it.
+            if (!LargeVolumes.Contains(Volume))
+            {
+                SmallVolumes.AddUnique(Volume);
+            }
             continue;
         }
         const float LargeGameVolume = Volume->LargeGameVolume;
@@ -1487,8 +1543,8 @@ void AFortPoiManager::HandleMatchHasStarted()
             SmallVolumes.Add(Volume);
         }
     }
-    Log::Info(L"POI: the match's POI manager has {} volumes, {} tested for Visit each tick ({} players a frame)", Volumes.Num(), SmallVolumes.Num(),
-        static_cast<int32_t>(MaxNumTestsPerFrame));
+    Log::Info(L"POI: the match's POI manager has {} volumes, {} tested for Visit each tick{} ({} players a frame)", Volumes.Num(), SmallVolumes.Num(),
+        bGrid ? std::format(L", {} on its grid", LargeVolumes.Num()) : std::wstring(), static_cast<int32_t>(MaxNumTestsPerFrame));
 #endif
 }
 

@@ -533,7 +533,7 @@ namespace Finder
     int32_t CameraCachePOVIndex();
     // The slot of AFortPlayerControllerAthena's pawn-death handler when the build strips it (1.9.1), else -1.
     // MarkerComponentOffset: the controller's MarkerComponent (8.00), -1 where the build has none.
-    int32_t StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset = -1);
+    int32_t StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset = -1, ptrdiff_t ResurrectionComponentOffset = -1);
     // Natives::AFortPawn_DieIndex: AFortPawn's Die(FGameplayTag, ...) slot where the build's ForceKill passes FortGlobals'
     // tag in place of its DeathReason (1.10), else -1. Searched once.
     int32_t ForceKillDieIndex();

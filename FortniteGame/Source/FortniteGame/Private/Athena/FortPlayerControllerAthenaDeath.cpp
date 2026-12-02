@@ -345,7 +345,7 @@ void AFortPlayerControllerAthena::HookVTables()
         }
     }
 
-    const int32_t Index = Finder::StrippedAthenaPawnDiedIndex(MarkerComponentOffset());
+    const int32_t Index = Finder::StrippedAthenaPawnDiedIndex(MarkerComponentOffset(), ResurrectionComponentOffset());
     if (Index < 0)
     {
         // The build's own handler takes a player out of the match and checks its win (1.8's RemoveFromAlivePlayers,

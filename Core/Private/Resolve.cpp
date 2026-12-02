@@ -10684,26 +10684,39 @@ bool Finder::ResolveCheckWinConditionOnPlayerRemovalLive()
     bSearched = true;
     int32_t Found = -1;
     int32_t Matches = 0;
-    for (uintptr_t Site = Remove; Site + 6 <= End; ++Site)
+    const auto Search = [&Found, &Matches](uintptr_t Start, uintptr_t Stop)
     {
-        if (Byte(Site) != 0xFF || Byte(Site + 1) != 0x90)
+        for (uintptr_t Site = Start; Site + 6 <= Stop; ++Site)
         {
-            continue;
-        }
-        const int32_t Displacement = *reinterpret_cast<const int32_t*>(Site + 2);
-        if (Displacement <= 0 || Displacement % 8 != 0)
-        {
-            continue;
-        }
-        for (uintptr_t Compare = Site + 6; Compare + 2 <= End && Compare < Site + 6 + 12; ++Compare)
-        {
-            if (Byte(Compare) == 0x3C && Byte(Compare + 1) == 0x02)
+            if (Byte(Site) != 0xFF || Byte(Site + 1) != 0x90)
             {
-                Found = Displacement / 8;
-                ++Matches;
-                break;
+                continue;
+            }
+            const int32_t Displacement = *reinterpret_cast<const int32_t*>(Site + 2);
+            if (Displacement <= 0 || Displacement % 8 != 0)
+            {
+                continue;
+            }
+            for (uintptr_t Compare = Site + 6; Compare + 2 <= Stop && Compare < Site + 6 + 12; ++Compare)
+            {
+                if (Byte(Compare) == 0x3C && Byte(Compare + 1) == 0x02)
+                {
+                    Found = Displacement / 8;
+                    ++Matches;
+                    break;
+                }
             }
         }
+    };
+    Search(Remove, End);
+    // 11.00 (CL-9603448) moves the loop into RemoveFromAlivePlayers' last call (0x12D3D70: "call qword ptr [rax+700h];
+    // lea rcx, [...]; cmp al, 2", then CheckWinConditionLastManStanding).
+    const std::vector<std::pair<uintptr_t, uintptr_t>> RemoveCalls = Matches == 0 ? Finder::DirectCalls(Remove, End) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t WinCheck = RemoveCalls.empty() ? 0 : RemoveCalls.back().second;
+    const uintptr_t WinCheckEnd = WinCheck && Finder::FunctionStart(WinCheck) == WinCheck ? Finder::FunctionEnd(WinCheck) : 0;
+    if (WinCheckEnd > WinCheck && WinCheckEnd - WinCheck <= 0x200)
+    {
+        Search(WinCheck, WinCheckEnd);
     }
     if (Matches != 1)
     {
@@ -21207,7 +21220,7 @@ int32_t Finder::ForceKillDieIndex()
     return Natives::AFortPawn_DieIndex;
 }
 
-int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset)
+int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset, ptrdiff_t ResurrectionComponentOffset)
 {
     static bool bSearched = false;
     static int32_t StrippedIndex = -1;
@@ -21386,6 +21399,20 @@ int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset)
         // where 10.20 starts with a direct call (0x12AFD54), so Zone's handler is the first direct call. Taken for the build's own, no death was stored: a
         // Creative minigame's respawn had no respawn place and FinishRestartPlayer left the new pawn at the hub's player
         // start, and nobody who died was out of a Battle Royale match. The indirect call stands in for the direct one.
+        // 11.00 (CL-9603448, slot 0x3D3, 0x1365280, 0x136 bytes) is 10.40's body with one more call at its end: "mov rcx,
+        // [rsi + ResurrectionComponent] (0x3100); test rcx, rcx; jz; call 0x147E080", the component's part, which does
+        // something only on a client (NM_Client, then an empty function). Taken for the build's own, nobody who died was
+        // out of the match: no place, so no match results and no medals or XP saved (CoreV2 #837). Read without it.
+        if (ResurrectionComponentOffset > 0 && Calls.size() >= 2)
+        {
+            const uintptr_t Load = Calls.back().first - 12;
+            if (Byte(Load) == 0x48 && Byte(Load + 1) == 0x8B && (Byte(Load + 2) & 0xF8) == 0x88 && (Byte(Load + 2) & 0x07) != 0x04
+                && *reinterpret_cast<const int32_t*>(Load + 3) == static_cast<int32_t>(ResurrectionComponentOffset)
+                && Byte(Load + 7) == 0x48 && Byte(Load + 8) == 0x85 && Byte(Load + 9) == 0xC9 && Byte(Load + 10) == 0x74)
+            {
+                Calls.pop_back();
+            }
+        }
         if (!Calls.empty() && Calls[0].second == Zone)
         {
             const uintptr_t WorldCall = FindInstruction(Athena, Calls[0].first, { 0xFF, 0x90 });
@@ -21873,6 +21900,22 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
         if (Place)
         {
             Log::Info(L"Finder: RemoveFromAlivePlayers calls CheckWinConditionLastManStanding (0x{:X}) before its last call, whose StartEndGamePhase is 0x{:X}", Rva(Call->second), Rva(StartEndGamePhase));
+            SetTeamPlace = Place;
+            SoloWin = StartEndGamePhase;
+        }
+    }
+    // 11.00 (CL-9603448) puts the game mode's mutators in front of the check: RemoveFromAlivePlayers' last call
+    // (0x12D3D70) asks each mutator (vtable +0x700) whether it ends the match and, when none does, calls
+    // CheckWinConditionLastManStanding (0x12D3440, at 0x12D3E40), which isn't its last call.
+    const uintptr_t MutatorWinCheck = SetTeamPlace ? 0 : SoloWin;
+    const std::vector<std::pair<uintptr_t, uintptr_t>> MutatorWinCheckCalls = CallsOf(MutatorWinCheck);
+    for (auto Call = MutatorWinCheckCalls.rbegin(); !SetTeamPlace && Call != MutatorWinCheckCalls.rend(); ++Call)
+    {
+        const auto [StartEndGamePhase, Place] = FindThroughCheck(Call->second);
+        if (Place)
+        {
+            Log::Info(L"Finder: RemoveFromAlivePlayers asks the mutators first (0x{:X}), then CheckWinConditionLastManStanding (0x{:X}), whose StartEndGamePhase is 0x{:X}",
+                Rva(MutatorWinCheck), Rva(Call->second), Rva(StartEndGamePhase));
             SetTeamPlace = Place;
             SoloWin = StartEndGamePhase;
         }

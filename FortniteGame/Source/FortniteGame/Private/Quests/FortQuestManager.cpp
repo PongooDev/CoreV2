@@ -1273,7 +1273,8 @@ namespace
         Delegate.ProcessMulticastDelegate(Params.GetData());
     }
 
-    void BroadcastObjectiveStatXPGranted(UFortQuestManager* QuestManager, FName EventName, uint8_t Priority, int32_t EventXpValue, int32_t TotalXpEarnedInMatch, const FPrimaryAssetId& Accolade)
+    void BroadcastObjectiveStatXPGranted(UFortQuestManager* QuestManager, FName EventName, uint8_t Priority, int32_t EventXpValue, int32_t TotalXpEarnedInMatch, const FPrimaryAssetId& Accolade,
+        int32_t RestedXPRemaining)
     {
         static UFunction* const Signature = XPDelegateSignature(L"OnObjectiveStatXPGranted");
         if (!Signature)
@@ -1291,6 +1292,11 @@ namespace
         Event->EventXpValue = EventXpValue;
         Event->TotalXpEarnedInMatch = TotalXpEarnedInMatch;
         Event->Accolade = Accolade;
+        // OnXPEvent (0x139F1E0) sets RestXP from it on every event, so it carries what the player has.
+        if (FXPEventInfo::HasRestedXPRemaining())
+        {
+            Event->RestedXPRemaining = RestedXPRemaining;
+        }
         const FMulticastScriptDelegate& Delegate = QuestManager->OnObjectiveStatXPGranted;
         Delegate.ProcessMulticastDelegate(Params.GetData());
     }
@@ -1325,7 +1331,8 @@ namespace
         const bool bBonusMedal = !bCombat && !bSurvival && HasKind(L"Accolade.Metadata.BonusMedals");
         BroadcastXpValueDeltasUpdate(QuestManager, bCombat ? Xp : 0, bSurvival ? Xp : 0, bBonusMedal ? Xp : 0, 0, bCombat || bSurvival || bBonusMedal ? 0 : Xp, Xp);
         const int32_t TotalXp = XPComponent->TotalXpEarned;
-        BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), Xp, TotalXp, Accolade);
+        BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), Xp, TotalXp, Accolade,
+            UFortPlayerControllerAthenaXPComponent::HasRestXP() ? static_cast<int32_t>(XPComponent->RestXP) : 0);
         Log::Info(L"XP events: {} earned {} ({} XP, {} XP in the match)", XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(),
             Definition->GetName().ToStdString(), Xp, TotalXp);
     }
@@ -1745,7 +1752,16 @@ void UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager(UFortQuest
     if (!bRegisteredWithQuestManager)
     {
         bRegisteredWithQuestManager = true;
-        Log::Info(L"XP events: {} registered with {}", GetOuter() ? GetOuter()->GetName().ToStdString() : std::wstring(), QuestManager->GetName().ToStdString());
+        // 11.00's InitRestedXp (0x1394DA0, intact; only its UFunction refers to it) sets RestXP from the server's athena
+        // profile (UFortMcpProfileAthena +0x7DC, rested_xp). Its caller went with the server code; the registration is
+        // where the match's XP starts.
+        UFunction* const InitRestedXpFunction = HasRestXP() ? FindStaticFunction_InitRestedXp() : nullptr;
+        if (InitRestedXpFunction)
+        {
+            ProcessEvent(InitRestedXpFunction, nullptr);
+        }
+        Log::Info(L"XP events: {} registered with {}{}", GetOuter() ? GetOuter()->GetName().ToStdString() : std::wstring(), QuestManager->GetName().ToStdString(),
+            InitRestedXpFunction ? std::format(L", {} Supercharged XP", static_cast<int32_t>(RestXP)) : std::wstring());
     }
 #endif
 }

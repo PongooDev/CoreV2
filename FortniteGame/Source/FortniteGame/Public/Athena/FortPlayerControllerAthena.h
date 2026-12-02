@@ -196,6 +196,9 @@ public:
     // 8.00 (CL-5203069): the player's map and world markers (UAthenaMarkerComponent, new in 8.00), which the pawn-death
     // handler asks to take the player's map marker away (AFortPlayerControllerAthena 0xDBDEF0: [this+0x2DE8], 0xE2FB30).
     DefineUProperty(UAthenaMarkerComponent*, MarkerComponent)
+    // 8.00: the reboot van's resurrection component; 11.00's pawn-death handler ends with a call on it (see
+    // Finder::StrippedAthenaPawnDiedIndex).
+    DefineOptionalUProperty(UObject*, ResurrectionComponent)
     DefineUFunction(SpectateOnDeath)
     // 7.30 to 8.00 (21.40 has it on AFortPlayerController): the player is holding interact to swap their held item for a
     // pickup (ServerSetShouldSwapPickup sets it; its _Implementation is intact). Older builds don't have it.
@@ -578,6 +581,7 @@ public:
     static ptrdiff_t PlayerDeathReportOffset() { return Member_PlayerDeathReport.GetOffsetChecked(); }
     // -1 before 8.00 (CL-5203069), which adds the controller's MarkerComponent.
     static ptrdiff_t MarkerComponentOffset() { return Member_MarkerComponent.IsAvailable() ? Member_MarkerComponent.GetOffsetChecked() : -1; }
+    static ptrdiff_t ResurrectionComponentOffset() { return Member_ResurrectionComponent.IsAvailable() ? Member_ResurrectionComponent.GetOffsetChecked() : -1; }
 
 private:
     // _Implementation's parameters by value: the caller's copies, which the callee destroys (the original's body does).

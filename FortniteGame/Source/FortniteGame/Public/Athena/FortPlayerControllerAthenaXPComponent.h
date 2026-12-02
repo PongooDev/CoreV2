@@ -54,6 +54,11 @@ struct FXPEventInfo
     DefineUProperty(int32_t, EventXpValue)
     DefineUProperty(int32_t, TotalXpEarnedInMatch)
     DefineUProperty(FPrimaryAssetId, Accolade)
+    // What is left of the player's Supercharged XP after the event: OnXPEvent stores it in RestXP.
+    DefineOptionalUProperty(int32_t, RestedXPRemaining)
+
+public:
+    static bool HasRestedXPRemaining() { return Member_RestedXPRemaining.IsAvailable(); }
 };
 
 class UFortQuestManager;
@@ -67,14 +72,18 @@ class UFortPlayerControllerAthenaXPComponent : public UObject
     DefineUnrealClass(UFortPlayerControllerAthenaXPComponent, FortniteGame)
     DefineUFunction(OnXPEvent)
     DefineUFunction(OnXpUpdated)
+    DefineUFunction(InitRestedXp)
 
 public:
     DefineUStructArrayProperty(FAthenaAccolades, PlayerAccolades)
     DefineUProperty(int32_t, TotalXpEarned)
     // Replicated (OnRep_bRegisteredWithQuestManager); the client's in-match XP bar waits for it.
     DefineOptionalUProperty(bool, bRegisteredWithQuestManager)
+    // Replicated: the player's Supercharged XP (the athena profile's rested_xp) the client's XP bar shows.
+    DefineOptionalUProperty(int32_t, RestXP)
 
     static bool IsAvailable() { return StaticClass() && Member_PlayerAccolades.IsAvailable() && Member_TotalXpEarned.IsAvailable(); }
+    static bool HasRestXP() { return Member_RestXP.IsAvailable(); }
 
     // Server: binds OnXPEvent and OnXpUpdated to the quest manager's XP delegates and sets bRegisteredWithQuestManager
     // (FortQuestManager.cpp, where the delegates are).

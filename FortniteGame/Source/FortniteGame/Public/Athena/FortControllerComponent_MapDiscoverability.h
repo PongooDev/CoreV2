@@ -28,8 +28,10 @@ struct FPoiDiscoverabilityDataArray : public FFastArraySerializer
 };
 
 // The player controller's map discovery (AFortPlayerControllerAthena::DiscoverabilityComponent). Discovery is kept in
-// the athena profile as the Quest_S11_W01a_01/03 objectives: each map POI's UFortPoi_DiscoverableComponent names its
-// quest (QuestPartOf) and objective stat row (Handle). On the server, once the player's Athena quest manager has its
+// the athena profile as the objectives of the hidden Quest_S11_Discover_NamedLocations and Quest_S11_Discover_Landmarks
+// (not the week 1 challenges Quest_S11_W01a_01/03, which share their stat rows): each map POI's
+// UFortPoi_DiscoverableComponent names its quest (QuestPartOf) and objective stat row (Handle), so a profile without the
+// pair always starts fogged (Core-Backend grants it). On the server, once the player's Athena quest manager has its
 // profile (+0x7C4), the component's init gives DiscoveredData an entry per POI, bDiscovered when that objective is
 // complete, and sets DiscoveredData.Owner; a POI volume visit then marks the entry, which is only found once the init
 // has run. Addresses in the 11.00 IDB (IDA 13338, whose exe may be CL-9562734): init 0x1273450, mark 0x1268030 (from

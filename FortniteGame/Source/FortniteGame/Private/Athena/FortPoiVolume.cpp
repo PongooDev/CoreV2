@@ -1,15 +1,18 @@
 #include "pch.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/FortArenaCamera.h"
+#include "Athena/FortControllerComponent_MapDiscoverability.h"
 #include "Athena/FortPoiManager.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
 #include "Components/BrushComponent.h"
 #include "Components/SceneComponent.h"
+#include "Containers/Map.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "FortGameModeZone.h"
+#include "FortWorldSettings.h"
 #include "Finder.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
@@ -66,6 +69,17 @@
 //    and only the innermost one counts.
 // Numbered volumes take the n-th match in order of position (X, then Y): nothing in the data says which number is which,
 // and the quests only count different ones. A volume with nothing in the data naming it isn't placed, and is logged.
+//
+// Season 11 (11.00+, the builds with map discovery: UFortControllerComponent_MapDiscoverability) has a source before
+// all of these, the persistent map's own POI data: AFortWorldSettings::BuildingFoundationStreamingData lists every plot
+// with the location tags of the POI it belongs to (9.00+ has the tags; Core reads them from 11.00 only, so older builds
+// keep the name-based placement above). A volume whose tag is there takes the plots carrying it: 11.00's PowerDam six
+// plots by the dam, CampCod eight, the BaseCamps three each, BeachBus and MountainVault one, where the names matched
+// plots all over the map. The full map ("M") reveals each discovered POI by DiscoverMinimapBitId in
+// Apollo_Terrain_Minimap_Discoverabilty (a G8 mask, one value per POI); every tagged plot of the 245 checked lies in its
+// POI's region of that mask, so the two agree, and the mask's regions are the reveal areas around the POIs (they tile
+// the island), not the volumes. From 11.00 a tag ending in a letter (Athena.Location.UnnamedPOI.Hatch.A) is numbered
+// like a numbered one (Hatch, 1).
 // The size is the volume's brush (its UModel bounds, at scale 1: the scale is lost with the component), or what it
 // covers when that is larger.
 namespace
@@ -84,6 +98,8 @@ namespace
         TArray<FPlace> Places;
         // Arena cameras: their spread is the place, standing on the lowest of them.
         bool bFromCameras = false;
+        // The world settings' plot tags: Epic's own grouping, so plots far apart are still one place (a biome).
+        bool bFromMapData = false;
     };
 
     std::wstring Lower(std::wstring Text)
@@ -148,7 +164,7 @@ namespace
         int32_t Number = 0;
     };
 
-    FSubject SubjectOf(const AFortPoiVolume* Volume)
+    FSubject SubjectOf(const AFortPoiVolume* Volume, bool bLetterNumbers)
     {
         for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
         {
@@ -164,6 +180,11 @@ namespace
             if (!Segments.empty() && IsNumber(Segments.back()))
             {
                 Subject.Number = std::stoi(Segments.back());
+                Segments.pop_back();
+            }
+            else if (bLetterNumbers && Segments.size() > 1 && Segments.back().size() == 1 && std::iswalpha(Segments.back().front()))
+            {
+                Subject.Number = static_cast<int32_t>(std::towupper(Segments.back().front()) - L'A') + 1;
                 Segments.pop_back();
             }
             if (!Segments.empty() && !Segments.back().empty())
@@ -229,10 +250,34 @@ namespace
         // Building actors by the last segment of each of their StaticGameplayTags (lower case), for the subjects asked.
         std::map<std::wstring, TArray<FPlace>> TaggedActors;
         std::wstring CameraSource;
+        // 11.00+: the plots by the location tags the world settings give them.
+        TMap<FName, TArray<FPlace>> TaggedPlots;
     };
+
+    // Season 11's map discovery is the gate for the world settings' plot tags (see the top of this file).
+    bool UsesMapPoiData()
+    {
+        return UFortControllerComponent_MapDiscoverability::IsAvailable() && AFortWorldSettings::HasBuildingFoundationTags();
+    }
 
     void GatherPlots(UWorld* World, FWorldData& Data)
     {
+        // By foundation name: where the world settings put that name, and its tags (a name repeats across sublevels).
+        TMap<FName, TArray<TPair<FVector, const FGameplayTagContainer*>>> PlotTags;
+        AFortWorldSettings* Settings = UsesMapPoiData() ? Cast<AFortWorldSettings>(reinterpret_cast<UObject*>(World->GetWorldSettings(false, false))) : nullptr;
+        if (Settings)
+        {
+            TStructArray<FBuildingFoundationStreamingData>& StreamingData = Settings->BuildingFoundationStreamingData;
+            for (int32_t Index = 0; Index < StreamingData.Num(); ++Index)
+            {
+                FBuildingFoundationStreamingData& Entry = StreamingData[Index];
+                FGameplayTagContainer& Tags = Entry.GameplayTags;
+                if (Tags.Num() > 0)
+                {
+                    PlotTags.FindOrAdd(Entry.FoundationName).Add(TPair<FVector, const FGameplayTagContainer*>{ Entry.FoundationLocation, &Tags });
+                }
+            }
+        }
         for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, ABuildingFoundation::StaticClass()))
         {
             ABuildingFoundation* Foundation = static_cast<ABuildingFoundation*>(Actor);
@@ -242,7 +287,22 @@ namespace
                 continue;
             }
             const std::wstring Name = LevelAssetName(LevelToStream.ToStdString());
-            Data.Plots.push_back({ FPlace{ Name, PlotBox(Foundation, Foundation->GetTransform()) }, Words(Name) });
+            const FPlace Plot{ Name, PlotBox(Foundation, Foundation->GetTransform()) };
+            Data.Plots.push_back({ Plot, Words(Name) });
+            const TArray<TPair<FVector, const FGameplayTagContainer*>>* Entries = PlotTags.Find(Foundation->GetFName());
+            const FVector Location = Foundation->GetTransform().Translation;
+            for (int32_t Index = 0; Entries && Index < Entries->Num(); ++Index)
+            {
+                if (((*Entries)[Index].Key - Location).SizeSquared() > 100.0f * 100.0f)
+                {
+                    continue;
+                }
+                for (const FGameplayTag& Tag : (*Entries)[Index].Value->GameplayTags)
+                {
+                    Data.TaggedPlots.FindOrAdd(Tag.TagName).Add(Plot);
+                }
+                break;
+            }
         }
     }
 
@@ -461,6 +521,20 @@ namespace
         FResolved Resolved;
         const std::wstring Key = Lower(Subject.Name);
         const std::vector<std::wstring> SubjectWords = Words(Subject.Name);
+
+        for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
+        {
+            if (const TArray<FPlace>* Plots = Data.TaggedPlots.Find(Tag.TagName))
+            {
+                Resolved.Places.Append(*Plots);
+                Resolved.Source += std::format(L"{}the plots the world settings tag {}", Resolved.Source.empty() ? L"" : L" and ", Tag.TagName.ToStdString());
+            }
+        }
+        if (Resolved.Places.Num() > 0)
+        {
+            Resolved.bFromMapData = true;
+            return Resolved;
+        }
 
         if (const auto Tagged = Data.TaggedActors.find(Key); Tagged != Data.TaggedActors.end() && Tagged->second.Num() > 0)
         {
@@ -794,6 +868,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         return 0;
     }
 
+    const bool bMapPoiData = UsesMapPoiData();
     std::vector<const UObject*> Models;
     std::set<std::wstring> Subjects;
     for (AFortPoiVolume* Volume : Shapeless)
@@ -802,7 +877,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             Models.push_back(Model);
         }
-        if (const FSubject Subject = SubjectOf(Volume); !Subject.Name.empty())
+        if (const FSubject Subject = SubjectOf(Volume, bMapPoiData); !Subject.Name.empty())
         {
             Subjects.insert(Lower(Subject.Name));
         }
@@ -813,8 +888,8 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     GatherPlots(World, Data);
     GatherCameras(World, Data);
     GatherTaggedActors(World, Subjects, Data);
-    Log::Info(L"POI: {} volumes without a brush; the world has {} streamed plots, {} arena cameras ({}), and {} actors tagged with a volume's subject", Shapeless.size(),
-        Data.Plots.size(), Data.Cameras.size(), Data.CameraSource.empty() ? L"none found" : Data.CameraSource.c_str(),
+    Log::Info(L"POI: {} volumes without a brush; the world has {} streamed plots ({} location tags on them from the world settings), {} arena cameras ({}), and {} actors tagged with a volume's subject",
+        Shapeless.size(), Data.Plots.size(), Data.TaggedPlots.Num(), Data.Cameras.size(), Data.CameraSource.empty() ? L"none found" : Data.CameraSource.c_str(),
         [&Data]() { int32_t Count = 0; for (const auto& [Leaf, Places] : Data.TaggedActors) Count += Places.Num(); return Count; }());
 
     std::vector<FVector> Containers;
@@ -829,7 +904,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     for (AFortPoiVolume* Volume : Shapeless)
     {
         const std::wstring Name = Volume->GetName().ToStdString();
-        const FSubject Subject = SubjectOf(Volume);
+        const FSubject Subject = SubjectOf(Volume, bMapPoiData);
         std::wstring Reason = L"its location tags name nothing";
         const FResolved Resolved = Subject.Name.empty() ? FResolved() : Resolve(Volume, Subject, Data, Reason);
         if (Resolved.Places.Num() == 0)
@@ -863,7 +938,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         // those locations, completed their Quest_S11_W01a discovery objectives and revealed them on the map.
         const bool bBrushKnown = BrushExtent.X > 0.0f && BrushExtent.Y > 0.0f;
         const bool bBeyondBrush = !bBrushKnown || Reach.X > BrushExtent.X * 2.0f || Reach.Y > BrushExtent.Y * 2.0f;
-        const int32_t Groups = Resolved.Places.Num() > 1 && bBeyondBrush ? CountPlaceGroups(Resolved.Places, bBrushKnown ? std::max(BrushExtent.X, BrushExtent.Y) : 0.0f) : 1;
+        const int32_t Groups = Resolved.Places.Num() > 1 && bBeyondBrush && !Resolved.bFromMapData ? CountPlaceGroups(Resolved.Places, bBrushKnown ? std::max(BrushExtent.X, BrushExtent.Y) : 0.0f) : 1;
         if (Groups > 1)
         {
             ++Unplaced;

@@ -12,6 +12,7 @@
 #include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Containers/Map.h"
+#include "Creative/FortLevelSaveComponent.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -809,7 +810,9 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
     // 11.00+ Creative: CP_Island_GroupMaster's AthenaNavSystemConfigOverride makes a new navigation system as the level
     // comes in (UAthenaNavSystem::SpawnMissingInvokerNavigationData). The playlist's streaming levels tell when they are shown,
     // as they tell Epic's AFortGameState::OnFinishedShowingAdditionalPlaylistLevel (bound by StartStreamingAdditionalPlaylistLevel,
-    // CL-9603448 0x16FD2A0; the handler 0x16F1DF0 only broadcasts once all are shown).
+    // CL-9603448 0x16FD2A0; the handler 0x16F1DF0 only broadcasts once all are shown). The same moment binds the curated
+    // hub's default load (UFortLevelSaveComponent::BindCuratedHubDefault): CP_Island_GroupMaster's FortHubVolume has begun
+    // its restricted plot load by then.
     UClass* const AthenaNavSystemClass = UFortPlaylistAthena::HasEnableCreativeMode() && Playlist->bEnableCreativeMode ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystem") : nullptr;
     if (!AthenaNavSystemClass || !AthenaNavSystemClass->FindPropertyByName(FName(L"bSupportRuntimeNavmeshDisabling", FNAME_Find)) || !Finder::ResolveClassFunctionMap())
     {
@@ -846,6 +849,7 @@ void AFortGameStateAthena::OnAdditionalPlaylistLevelShown()
 {
 #if WITH_SERVER_CODE
     UAthenaNavSystem::SpawnMissingInvokerNavigationData(GetWorld());
+    UFortLevelSaveComponent::BindCuratedHubDefault(this);
 #endif
 }
 

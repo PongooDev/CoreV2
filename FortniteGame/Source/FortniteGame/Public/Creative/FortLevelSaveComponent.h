@@ -86,6 +86,9 @@ public:
     DefineUProperty(FText, UIDisplayName)
     // The island's playset (7.10 passes it to UFortLevelSaveComponent::OnAsyncLoadingOfPlaysetComplete).
     DefineUProperty(TAssetPtr<UObject>, BasePlayset)
+    // The title file a restricted plot loads its record from (BeginRestrictedPlotLoad's title file step: "FeaturedIsland3.island"
+    // for 11.00's featured rifts; empty on the hub's S11_Hub_01).
+    DefineOptionalUProperty(FString, InitialSaveFileName)
 };
 
 // A player's Creative island (from 7.00; the creative profile's CreativePlot items, Temperate_Medium: the island's
@@ -199,6 +202,10 @@ public:
     // 10.40+: set on the hub volume's component (11.00: FortHubVolume). The hub's game starts the moment its first player is added
     // (11.00 AFortMinigame::StartMinigameCountdown 0x18A24C0) and has no time limit (SetMinigameState's InProgress, 0x189EFD0).
     DefineOptionalUProperty(bool, bCuratedHub)
+    DefineOptionalUProperty(bool, bAutoLoadFromRestrictedPlotDefinition)
+    // Broadcast by OnPlotLoadComplete (11.00 CL-9562734 0x1752430, +0x180) with the load's result.
+    DefineUProperty(FMulticastScriptDelegate, OnFinishedReadingCloudFiles)
+    static bool HasOnFinishedReadingCloudFiles() { return Member_OnFinishedReadingCloudFiles.IsAvailable(); }
     DefineUStructProperty(FUniqueNetIdRepl, AccountIdOfOwner)
     DefineUProperty(UFortCreativeRealEstatePlotItem*, LoadedPlot)
     DefineUProperty(FString, LoadedPlotInstanceId)
@@ -283,6 +290,22 @@ public:
     void OnPlotLoadComplete(const FAsyncTaskResult& Result);
     // The game's own (Natives::UFortLevelSaveComponent_ResetLevelRecord): the record back to the volume's playset's.
     void ResetLevelRecord();
+
+    // Core's default for the curated hub (11.00's FortHubVolume) when the playlist has no featured hub (PlaylistCuratedHub):
+    // the component's BeginPlay then runs BeginRestrictedPlotLoad with S11_Hub_01, whose InitialSaveFileName is empty, so
+    // the title file step fails ("No title save file found: .") and the hub keeps only its playset's level. Epic's servers
+    // always had a featured hub there. The hub gets its playset's own record instead (PID_Playset_30x30_Composed_Hub_01:
+    // the terrace, rocks, trees, rifts and the settings machine that blocks building), as LoadFromDefault gives an island
+    // whose title file doesn't exist ("No existing cloud save and default title cloud save file doesn't exist.").
+    // Binds the handler on each such hub component of World, as its level is shown (its BeginPlay has queued the load).
+    static void BindCuratedHubDefault(UObject* WorldContextObject);
+    // The bound handler: on the restricted load's enumerate_title_file_not_found, LoadCuratedHubFromDefault on the next tick.
+    void HandleCuratedHubLoaded(bool bSucceeded, const FString& ErrorCode);
+    // ResetLevelRecord, the record's NotifyFinishedRead(true), then BeginRestrictedPlotLoad's last steps: the queue's
+    // ApplySaveToWorldAsync(false) with OnPlotLoadComplete as completion. No save timer: the hub has no owner.
+    void LoadCuratedHubFromDefault();
+    // Whether this is a curated hub that loads its plot definition with no title file.
+    bool UsesCuratedHubDefault() const;
     // The island's file, as the game names it (0xF476E0): islands/personal/<owner's account id>/<plot item id>.island.
     FString GetCloudSaveFileName() const;
     // Its checkpoint, the island menu's backup (7.10's "islands/personal/%s/%s.%s" with "checkpoint.island", 0xF76CE0).

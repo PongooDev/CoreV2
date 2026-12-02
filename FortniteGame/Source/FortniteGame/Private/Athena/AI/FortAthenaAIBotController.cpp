@@ -65,7 +65,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     for (int32_t Index = 0; BotInventory && Index < ItemsToGive.Num(); ++Index)
     {
         UFortWorldItemDefinition* ItemDefinition = ItemsToGive[Index];
-        UFortWorldItem* WorldItem = Cast<UFortWorldItem>(ItemDefinition->CreateTemporaryItemInstanceBP(1, ItemDefinition->MinLevel));
+        UFortWorldItem* WorldItem = Cast<UFortWorldItem>(ItemDefinition->CreateTemporaryItemInstanceBP(1, -1)); // -1: the definition's own minimum level (11.00 has no reflected MinLevel)
         if (!WorldItem)
         {
             continue;

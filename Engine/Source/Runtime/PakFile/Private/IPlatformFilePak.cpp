@@ -275,9 +275,11 @@ namespace
     }
 }
 
-bool FPakPlatformFile::Mount(const wchar_t* InPakFilename, uint32_t PakOrder, const wchar_t* InPath)
+bool FPakPlatformFile::Mount(const wchar_t* InPakFilename, uint32_t PakOrder, const wchar_t* InPath, bool bLoadIndex)
 {
-    return Natives::FPakPlatformFile_Mount(this, InPakFilename, PakOrder, InPath);
+    // bLoadIndex must be set: 11.00 read it from whatever was on the stack, and when that was zero Core's paks mounted with
+    // no index, so none of their files were found (Deimos_AIDirector, the Phoebe cosmetic libraries).
+    return Natives::FPakPlatformFile_Mount(this, InPakFilename, PakOrder, InPath, bLoadIndex);
 }
 
 void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)

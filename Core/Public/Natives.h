@@ -206,7 +206,10 @@ namespace Natives
     // hands to every FPakFile it makes.
     inline FPlatformFileManager& (*FPlatformFileManager_Get)() = nullptr;
     inline IPlatformFile* (*FPlatformFileManager_FindPlatformFile)(FPlatformFileManager* This, const wchar_t* Name) = nullptr;
-    inline bool (*FPakPlatformFile_Mount)(FPakPlatformFile* This, const wchar_t* InPakFilename, uint32_t PakOrder, const wchar_t* InPath) = nullptr;
+    // UE 4.25's signature, with bLoadIndex (11.00 CL-9603448 Mount 0x2FC2EA0 hands its fifth argument, from the stack, to
+    // FPakFile's constructor 0x2FB26E0 and on to Initialize, which reads no index when it is false). Builds before it take
+    // four arguments and never read the fifth, so it is always passed.
+    inline bool (*FPakPlatformFile_Mount)(FPakPlatformFile* This, const wchar_t* InPakFilename, uint32_t PakOrder, const wchar_t* InPath, bool bLoadIndex) = nullptr;
     inline ptrdiff_t FPakPlatformFile_bSigned = -1;
     // 8.40+ (Finder::ResolvePakPlatformFileVTable): FPakPlatformFile's vtable (8.40 0x4899308), found from GetName's
     // "PakFile" at slot 14. CoreRedirect takes over the OpenRead slot (25) on it to turn pak signing off: Initialize

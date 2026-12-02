@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
@@ -15,6 +16,7 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 
 namespace
 {
@@ -27,6 +29,15 @@ namespace
     // 11.00 (CL-9603448): Epic's own bots mutator, which the Battle Royale playlists' GameplayMod_Phoebe_DM_* modifiers
     // spawn (as BP_Phoebe_Mutator_DM_Solo and its siblings, children of it).
     constexpr const wchar_t* PhoebeMutatorClassPath = L"/Game/Athena/AI/Phoebe/BP_Phoebe_Mutator.BP_Phoebe_Mutator_C";
+
+    void CheckForBotBrainActivation(AFortGameModeAthena* GameMode)
+    {
+        UObject* const Manager = GameMode ? GameMode->GetServerBotManager() : nullptr;
+        if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
+        {
+            reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->CheckForBotBrainActivation();
+        }
+    }
 }
 
 UClass* AFortAthenaMutator_Bots::GetPlaylistPhoebeMutatorClass()
@@ -149,6 +160,9 @@ void AFortAthenaMutator_Bots::HookWarmupUnpause()
     }
     Hooks::RedirectAddress(L"AFortAthenaMutator_Bots::UnpauseWarmupFailSafe", Natives::AFortAthenaMutator_Bots_UnpauseWarmupFailSafeBinding, reinterpret_cast<void*>(&UnpauseWarmupFailSafeHK));
     Log::Info(L"Finder: AFortAthenaMutator_Bots::OnAllBotsSpawned restored in {} classes, UnpauseWarmupFailSafe's binding redirected", Restored);
+    static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
+    UProperty* const BehaviorTree = BotControllerClass ? BotControllerClass->FindPropertyByName(FName(L"BehaviorTree", FNAME_Find)) : nullptr;
+    Finder::ResolveBotBrainActivationLive(BehaviorTree ? BehaviorTree->GetOffset_ForInternal() : -1);
 }
 
 void AFortAthenaMutator_Bots::OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This)
@@ -161,6 +175,7 @@ void AFortAthenaMutator_Bots::OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This)
     {
         Log::Info(L"Battle Royale bots: {} has all its bots, the warmup goes on", reinterpret_cast<UObject*>(This)->GetName().ToStdString());
         GameMode->UnpauseWarmup();
+        CheckForBotBrainActivation(GameMode);
     }
 #endif
 }
@@ -174,6 +189,7 @@ void AFortAthenaMutator_Bots::UnpauseWarmupFailSafeHK(AFortAthenaMutator_Bots* T
     {
         Log::Info(L"Battle Royale bots: {}'s fail safe ends the warmup's wait for bots", reinterpret_cast<UObject*>(This)->GetName().ToStdString());
         GameMode->UnpauseWarmup();
+        CheckForBotBrainActivation(GameMode);
     }
 #endif
 }

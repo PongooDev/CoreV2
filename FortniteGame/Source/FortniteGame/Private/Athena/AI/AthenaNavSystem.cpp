@@ -1747,3 +1747,21 @@ void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
         NavDataSet.Num(), NavSys->SupportedAgents.Num(), Names, NameOf(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance())), static_cast<int32_t>(NavSys->NavBuildingLockFlags));
 #endif
 }
+
+std::wstring UAthenaNavSystem::DescribeNavigationData(UWorld* World)
+{
+    UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
+    if (!NavSys)
+    {
+        return L"the world has no navigation system";
+    }
+    std::wstring Names;
+    for (ANavigationData* NavData : NavSys->NavDataSet)
+    {
+        Names += std::format(L"{}{}{}", Names.empty() ? L"" : L", ", NameOf(reinterpret_cast<UObject*>(NavData)),
+            NavData && ANavigationData::HasRuntimeGeneration() ? std::format(L" (runtime generation {})", static_cast<int32_t>(NavData->RuntimeGeneration)) : std::wstring());
+    }
+    return std::format(L"{} has main navigation data {}, {} in all ({}); invokers only {}, auto create {}", NameOf(reinterpret_cast<UObject*>(NavSys)),
+        NameOf(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance())), NavSys->NavDataSet.Num(), Names,
+        static_cast<bool>(NavSys->bGenerateNavigationOnlyAroundNavigationInvokers), static_cast<bool>(NavSys->bAutoCreateNavigationData));
+}

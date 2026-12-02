@@ -45,6 +45,14 @@ public:
     // AFortAthenaMutator_Bots::BeginPlay; in 11.00 the stripped CreateServerBotManager call took its place).
     void SetBotMutator(AFortAthenaMutator_Bots* InBotMutator);
 
+    // 21.40's UAthenaAIServicePlayerBots::CheckForBotBrainActivation (11.00: stripped with every write of
+    // bCanActivateBotsBrain, +0x3D0, which only the constructor clears): sets bCanActivateBotsBrain and starts the
+    // behavior tree of each bot already configured. Without it no bot's tree ever ran: the configure step's start
+    // (Natives::AFortAthenaAIBotController_StartBehaviorTree) skips it while the flag is off, so bots stood still, cheat
+    // spawned or not, and never jumped off the bus. Once set, bots configured later start theirs in the configure step.
+    void CheckForBotBrainActivation();
+    bool CanActivateBotsBrain() const;
+
 private:
     void CacheBusDropFoundations();
 };

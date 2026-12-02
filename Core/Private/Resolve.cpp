@@ -22080,6 +22080,62 @@ bool Finder::ResolveEnterAircraftLive()
     return true;
 }
 
+bool Finder::ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset)
+{
+    static bool bSearched = false;
+    static bool bResolved = false;
+    if (bSearched)
+    {
+        return bResolved;
+    }
+    bSearched = true;
+
+    // The bot manager's configure step (11.00 CL-9562734 0x13C6EC0) logs this, then calls the controller's behavior tree
+    // start (0x10A90D0, call 0x13C7001): test rdx, rdx; jz; mov [rcx+348h], rdx (BehaviorTree); ...; mov rax,
+    // [rcx+3F8h] (CachedBotManager); test rax, rax; jz; cmp byte ptr [rax+3D0h], 0 (bCanActivateBotsBrain).
+    uintptr_t Found = 0;
+    ptrdiff_t FlagOffset = -1;
+    int32_t Matches = 0;
+    for (const uintptr_t Ref : BehaviorTreeOffset > 0 ? Finder::StringRefs(L"Can't configure player bots if no BotMutator set") : std::vector<uintptr_t>())
+    {
+        const uintptr_t Configure = Finder::FunctionStart(Ref);
+        for (const auto& [Site, Target] : Configure ? Finder::DecodedDirectCalls(Configure) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            uintptr_t KeepsTree = 0;
+            for (uintptr_t At = Target; IsInText(At) && At < Target + 0x20 && !KeepsTree; ++At)
+            {
+                const uint8_t ModRm = Byte(At + 7);
+                KeepsTree = Byte(At) == 0x48 && Byte(At + 1) == 0x85 && Byte(At + 2) == 0xD2 && Byte(At + 3) == 0x74 && Byte(At + 5) == 0x48 && Byte(At + 6) == 0x89
+                    && (ModRm & 0xC0) == 0x80 && ((ModRm >> 3) & 7) == 2 && *reinterpret_cast<const int32_t*>(At + 8) == BehaviorTreeOffset ? At : 0;
+            }
+            ptrdiff_t Flag = -1;
+            for (uintptr_t At = KeepsTree; At && At + 7 <= KeepsTree + 0x40 && Flag < 0; ++At)
+            {
+                if (Byte(At) == 0x80 && (Byte(At + 1) & 0xF8) == 0xB8 && (Byte(At + 1) & 0x07) != 0x04 && Byte(At + 6) == 0x00)
+                {
+                    Flag = *reinterpret_cast<const int32_t*>(At + 2);
+                }
+            }
+            if (KeepsTree && Flag > 0 && Target != Found)
+            {
+                ++Matches;
+                Found = Target;
+                FlagOffset = Flag;
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: the bot controller's behavior tree start not found ({} candidates), Epic's player bots keep their brains off", Matches);
+        return false;
+    }
+    Natives::AFortAthenaAIBotController_StartBehaviorTree = reinterpret_cast<decltype(Natives::AFortAthenaAIBotController_StartBehaviorTree)>(Found);
+    Natives::UFortServerBotManagerAthena_CanActivateBotsBrainOffset = FlagOffset;
+    Log::Info(L"Finder: the bot controller's behavior tree start at 0x{:X} runs it only with the bot manager's bCanActivateBotsBrain (+0x{:X})", Found - Finder::ImageBase(), FlagOffset);
+    bResolved = true;
+    return true;
+}
+
 bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsAliveOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t DeathInfoDBNOOffset, ptrdiff_t TeamMembersOffset)
 {
     static bool bSearched = false;

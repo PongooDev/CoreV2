@@ -1,12 +1,19 @@
 #include "pch.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "AIController.h"
+#include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Building/BuildingFoundation.h"
 #include "GameFramework/Actor.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
+#include "Natives.h"
+#include "ReflectionParams.h"
+#include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "UObject/UnrealType.h"
+#include "UObject/UObjectGlobals.h"
 
 void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMutator)
 {
@@ -16,6 +23,48 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
     {
         CacheBusDropFoundations();
     }
+#endif
+}
+
+bool UFortServerBotManagerAthena::CanActivateBotsBrain() const
+{
+    const ptrdiff_t Offset = Natives::UFortServerBotManagerAthena_CanActivateBotsBrainOffset;
+    return Offset > 0 && *(reinterpret_cast<const uint8_t*>(this) + Offset) != 0;
+}
+
+void UFortServerBotManagerAthena::CheckForBotBrainActivation()
+{
+#if WITH_SERVER_CODE
+    // 21.40 arms it on CheckBotReadyTimerHandle; 11.00 has no trace of its trigger, so Core runs it where Phoebe's warmup
+    // goes on (OnAllBotsSpawned, UnpauseWarmupFailSafe) and, at the latest, as the bots board the aircraft.
+    static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
+    const ptrdiff_t Offset = Natives::UFortServerBotManagerAthena_CanActivateBotsBrainOffset;
+    if (!BotControllerClass || !Natives::AFortAthenaAIBotController_StartBehaviorTree || Offset <= 0 || CanActivateBotsBrain() || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    *(reinterpret_cast<uint8_t*>(this) + Offset) = 1;
+    UProperty* const BrainProperty = AAIController::StaticClass() ? AAIController::StaticClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
+    int32_t Bots = 0;
+    int32_t Running = 0;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(this), BotControllerClass))
+    {
+        AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
+        if (!Controller || !Controller->Pawn)
+        {
+            continue;
+        }
+        ++Bots;
+        Natives::AFortAthenaAIBotController_StartBehaviorTree(Actor, nullptr);
+        UObject* const Brain = BrainProperty ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Actor) + BrainProperty->GetOffset_ForInternal()) : nullptr;
+        UFunction* const IsRunning = Brain ? Brain->FindFunction(FName(L"IsRunning")) : nullptr;
+        Reflection::FParams Params(IsRunning, true);
+        Running += IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue") ? 1 : 0;
+    }
+    Log::Info(L"Battle Royale bots: {} activates its bots' brains: {} of {} behavior trees running", GetName().ToStdString(), Running, Bots);
+    AFortGameModeAthena* const GameMode = CachedGameMode;
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    Log::Info(L"Battle Royale navigation: {}", UAthenaNavSystem::DescribeNavigationData(World));
 #endif
 }
 

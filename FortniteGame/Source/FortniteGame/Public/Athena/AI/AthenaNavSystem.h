@@ -3,6 +3,8 @@
 #include "Math/Box.h"
 #include "Math/Vector.h"
 
+#include <string>
+
 class AActor;
 class ANavigationData;
 class UWorld;
@@ -57,4 +59,8 @@ public:
     // 11.00+ Creative: the world's UAthenaNavSystem (the playlist level's config override) spawns its agents' missing
     // navigation data when it has none, for its invokers to build tiles on. See the definition.
     static void SpawnMissingInvokerNavigationData(UWorld* World);
+
+    // For the log: the world's navigation system, its main navigation data and every registered one with its
+    // RuntimeGeneration, and its invoker and auto-spawn settings.
+    static std::wstring DescribeNavigationData(UWorld* World);
 };

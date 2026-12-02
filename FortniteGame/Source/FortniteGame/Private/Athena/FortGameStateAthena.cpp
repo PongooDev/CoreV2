@@ -2,6 +2,7 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
@@ -404,8 +405,22 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     {
         return;
     }
+    // The bots' trees must run on the bus: the jump is UFortAthenaBTService_JumpOffBus's. Their brains start where
+    // Phoebe's warmup goes on (UFortServerBotManagerAthena::CheckForBotBrainActivation), at the latest here.
+    AFortGameModeAthena* const GameMode = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr));
+    UObject* const Manager = GameMode ? GameMode->GetServerBotManager() : nullptr;
+    if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
+    {
+        reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->CheckForBotBrainActivation();
+    }
+    // UAIBlueprintHelperLibrary::GetBlackboard(Target): the controller's UBlackboardComponent.
+    static UClass* const AIHelperClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIBlueprintHelperLibrary");
+    UObject* const AIHelper = AIHelperClass ? AIHelperClass->GetDefaultObject(false) : nullptr;
+    UFunction* const GetBlackboard = AIHelper ? AIHelper->FindFunction(FName(L"GetBlackboard")) : nullptr;
+    static const FName IsInBusKey(L"AIEvaluator_Global_IsInBus");
     int32_t Boarded = 0;
     int32_t Bots = 0;
+    int32_t InBus = 0;
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(this, BotControllerClass))
     {
         AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
@@ -423,9 +438,21 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
             continue;
         }
         Component->EnterAircraft(Aircraft);
-        Boarded += Component->IsInAircraft() ? 1 : 0;
+        if (!Component->IsInAircraft())
+        {
+            continue;
+        }
+        ++Boarded;
+        // The bot's blackboard AIEvaluator_Global_IsInBus: the exit (CL-9562734 0x10945E0) and the forced exit
+        // (0x10A6400) clear it and GetSquadLeader (0x109AA90) reads it, but nothing in 11.00 sets it (the boarding of
+        // bots is gone with it). Set as the bot boards, as the exit clears it as it leaves.
+        Reflection::FParams BlackboardParams(GetBlackboard, true);
+        UObject* const Blackboard = GetBlackboard && BlackboardParams.Set(L"Target", static_cast<AActor*>(Actor)) && BlackboardParams.Call(AIHelper) ? BlackboardParams.Take<UObject*>(L"ReturnValue") : nullptr;
+        UFunction* const SetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsBool")) : nullptr;
+        Reflection::FParams Params(SetValueAsBool, true);
+        InBus += SetValueAsBool && Params.Set(L"KeyName", IsInBusKey) && Params.Set(L"BoolValue", true) && Params.Call(Blackboard) ? 1 : 0;
     }
-    Log::Info(L"Battle Royale bots: {} of {} player bots boarded the aircraft", Boarded, Bots);
+    Log::Info(L"Battle Royale bots: {} of {} player bots boarded the aircraft, {} with AIEvaluator_Global_IsInBus set", Boarded, Bots, InBus);
 #endif
 }
 

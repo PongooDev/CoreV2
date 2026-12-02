@@ -318,6 +318,13 @@ namespace Natives
     // 11.00: UFortControllerComponent_Aircraft::EnterAircraft (CL-9562734 0x15B2010, CL-9603448 0x15B27D0), off its
     // "EnterAircraft: [%s] is attempting to enter aircraft after having already exited." log. Finder::ResolveEnterAircraftLive.
     inline void (*UFortControllerComponent_Aircraft_EnterAircraft)(UFortControllerComponent_Aircraft* This, AFortAthenaAircraft* InAircraft) = nullptr;
+    // 11.00: the bot controller's behavior tree start (CL-9562734 0x10A90D0; Core's name, 21.40 keeps its
+    // StopBehaviorTree): keeps InBehaviorTree (null: the kept BehaviorTree), and runs it (AAIController::RunBehaviorTree)
+    // only while CachedBotManager is null or has bCanActivateBotsBrain (+0x3D0, 21.40's UAthenaAIServicePlayerBots name),
+    // then writes the alert level and the game phase and step to the blackboard. Its only caller is the bot manager's
+    // configure step (0x13C6EC0). Finder::ResolveBotBrainActivationLive.
+    inline void (*AFortAthenaAIBotController_StartBehaviorTree)(AActor* This, UObject* InBehaviorTree) = nullptr;
+    inline ptrdiff_t UFortServerBotManagerAthena_CanActivateBotsBrainOffset = -1;
     // What AFortGameMode::SpawnDefaultPawnFor_Implementation binds a player's start spot with when they have no home
     // actor yet (6.02 0x1244330, 6.10 0x128B260, 6.20 0x130D950): Finder::ResolveSetHomeActorLive.
     inline void (*AFortPlayerState_SetHomeActor)(AFortPlayerState* This, AActor* NewHomeActor) = nullptr;

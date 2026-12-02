@@ -6,6 +6,7 @@
 #include "FortGameState.h"
 #include "GameFramework/OnlineReplStructs.h"
 #include "UObject/ScriptDelegates.h"
+#include "UObject/Stack.h"
 
 class AController;
 class AFortPickup;
@@ -258,6 +259,11 @@ public:
     // The playlist's additional levels stream in, on the server (21.40's name; 5.21 0xBE7080, which 5.30 strips):
     // AFortGameState::StartStreamingAdditionalPlaylistLevel with each one's package name.
     void StreamAdditionalPlaylistLevels();
+    // One of them is shown (its ULevelStreaming's OnLevelShown, bound in StreamAdditionalPlaylistLevels on 11.00+
+    // Creative; Core's): the navigation system its config override made gets its navigation data.
+    void OnAdditionalPlaylistLevelShown();
+    static inline UFunction* AdditionalPlaylistLevelShownHandler = nullptr;
+    DECLARE_FUNCTION(execOnAdditionalPlaylistLevelShown);
     // Whether every one of the game state's playlist's AdditionalLevels is in AdditionalPlaylistLevelsStreamed (true
     // with none, or no playlist; Core's name). 6.20's Deimos_Gameplay brings the island's navmesh with it.
     bool HasStreamedAdditionalPlaylistLevels() const;

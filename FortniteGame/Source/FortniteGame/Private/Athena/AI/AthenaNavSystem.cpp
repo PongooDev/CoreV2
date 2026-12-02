@@ -1708,3 +1708,42 @@ bool UAthenaNavSystem::IsOnNavMesh(UWorld* World, const FVector& Location)
     FVector Projected;
     return ProjectPointToNavigation(World, Location, Projected, FVector(100.0f, 100.0f, 250.0f));
 }
+
+// 11.00 CL-9603448's Creative playlist streams CP_Island_GroupMaster, whose AthenaNavSystemConfigOverride (policy Override:
+// bUseNavigationInvokers, bSupportRuntimeNavmeshDisabling off, bAutoSpawnMissingNavData off, bSpawnNavDataInNavBoundsLevel,
+// a NavMeshBoundsVolume) gives the world a new UAthenaNavSystem. The old one's navigation data doesn't come with it, and
+// unlike 10.40, whose Athena_Nav_Mall placed an AthenaNavMesh-Deimos for the islands' invokers (CreativeVolumeNavInvoker)
+// to build on, 11.00's maps place only Apollo_Nav_Gameplay's AthenaNavMesh-Phoebe. The owner's 11.00 Creative server
+// (Server_log_23412) had no navigation data at all, so the creatures never found a path and only hit players next to them.
+// Epic's 11.00 server data for this wasn't found (no Creative nav level in the client or server-assets paks); best guess:
+// the agents' navigation data is spawned the engine's way, UNavigationSystemV1::SpawnMissingNavigationData (the
+// dynamically generated classes only, in the bounds volume's level) and registered, which the island invokers then build
+// tiles around. Only for an invoker-only UAthenaNavSystem of 11.00's shape (bSupportRuntimeNavmeshDisabling exists) that
+// has no navigation data, so Battle Royale's Phoebe navmesh and 10.40's Creative stay as they are.
+void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    static UClass* const AthenaNavSystemClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystem");
+    static const bool bElevenShape = AthenaNavSystemClass && AthenaNavSystemClass->FindPropertyByName(FName(L"bSupportRuntimeNavmeshDisabling", FNAME_Find));
+    UNavigationSystem* NavSys = World ? World->GetNavigationSystem() : nullptr;
+    if (!bElevenShape || !NavSys || !reinterpret_cast<UObject*>(NavSys)->IsA(AthenaNavSystemClass) || !UNavigationSystem::CanSpawnMissingNavigationData())
+    {
+        return;
+    }
+    const TArray<ANavigationData*>& NavDataSet = NavSys->NavDataSet;
+    if (NavDataSet.Num() > 0 || !NavSys->bGenerateNavigationOnlyAroundNavigationInvokers)
+    {
+        return;
+    }
+    NavSys->SpawnMissingNavigationData();
+    NavSys->ProcessRegistrationCandidates();
+    std::wstring Names;
+    for (ANavigationData* NavData : NavDataSet)
+    {
+        Names += std::format(L"{}{}{}", Names.empty() ? L"" : L", ", NameOf(reinterpret_cast<UObject*>(NavData)),
+            NavData && ANavigationData::HasRuntimeGeneration() ? std::format(L" (runtime generation {})", static_cast<int32_t>(NavData->RuntimeGeneration)) : std::wstring());
+    }
+    Log::Info(L"Creative navigation: {} had no navigation data; SpawnMissingNavigationData gave {} for {} agents ({}), main {}, build lock 0x{:X}", NameOf(reinterpret_cast<UObject*>(NavSys)),
+        NavDataSet.Num(), NavSys->SupportedAgents.Num(), Names, NameOf(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance())), static_cast<int32_t>(NavSys->NavBuildingLockFlags));
+#endif
+}

@@ -53,4 +53,8 @@ public:
     static bool ProjectPointToNavigation(UWorld* World, const FVector& Point, FVector& OutLocation, const FVector& Extent);
     // Whether there is navmesh under Location (its tile is built).
     static bool IsOnNavMesh(UWorld* World, const FVector& Location);
+
+    // 11.00+ Creative: the world's UAthenaNavSystem (the playlist level's config override) spawns its agents' missing
+    // navigation data when it has none, for its invokers to build tiles on. See the definition.
+    static void SpawnMissingInvokerNavigationData(UWorld* World);
 };

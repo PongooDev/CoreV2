@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
@@ -8,6 +9,7 @@
 #include "Athena/Mutators/FortAthenaMutator_AI.h"
 #include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
+#include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Controller.h"
@@ -576,7 +578,55 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
     {
         Natives::AFortGameState_StartStreamingAdditionalPlaylistLevel(reinterpret_cast<AFortGameState*>(this), FName(*PackageName));
     }
+    // 11.00+ Creative: CP_Island_GroupMaster's AthenaNavSystemConfigOverride makes a new navigation system as the level
+    // comes in (UAthenaNavSystem::SpawnMissingInvokerNavigationData). The playlist's streaming levels tell when they are shown,
+    // as they tell Epic's AFortGameState::OnFinishedShowingAdditionalPlaylistLevel (bound by StartStreamingAdditionalPlaylistLevel,
+    // CL-9603448 0x16FD2A0; the handler 0x16F1DF0 only broadcasts once all are shown).
+    UClass* const AthenaNavSystemClass = UFortPlaylistAthena::HasEnableCreativeMode() && Playlist->bEnableCreativeMode ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystem") : nullptr;
+    if (!AthenaNavSystemClass || !AthenaNavSystemClass->FindPropertyByName(FName(L"bSupportRuntimeNavmeshDisabling", FNAME_Find)) || !Finder::ResolveClassFunctionMap())
+    {
+        return;
+    }
+    if (!AdditionalPlaylistLevelShownHandler)
+    {
+        AdditionalPlaylistLevelShownHandler = StaticClass()->AddNativeFunction(L"OnAdditionalPlaylistLevelShown", &execOnAdditionalPlaylistLevelShown);
+    }
+    UWorld* World = GetWorld();
+    if (!World || !AdditionalPlaylistLevelShownHandler)
+    {
+        return;
+    }
+    int32_t Bound = 0;
+    for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
+    {
+        const FString Package = Streaming ? Streaming->GetWorldAssetPackageFName().ToString() : FString();
+        for (const FString& PackageName : PackageNames)
+        {
+            if (!Package.IsEmpty() && std::wstring_view(*Package).starts_with(std::wstring_view(*PackageName)))
+            {
+                Streaming->OnLevelShown.AddUniqueDynamic(this, AdditionalPlaylistLevelShownHandler->GetFName());
+                ++Bound;
+                break;
+            }
+        }
+    }
+    Log::Info(L"Creative navigation: {} of {}'s {} levels tell the navigation system when they are shown", Bound, Playlist->PlaylistNameText(), PackageNames.Num());
 #endif
+}
+
+void AFortGameStateAthena::OnAdditionalPlaylistLevelShown()
+{
+#if WITH_SERVER_CODE
+    UAthenaNavSystem::SpawnMissingInvokerNavigationData(GetWorld());
+#endif
+}
+
+DEFINE_FUNCTION(AFortGameStateAthena::execOnAdditionalPlaylistLevelShown)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortGameStateAthena*>(Context)->OnAdditionalPlaylistLevelShown();
+    P_NATIVE_END;
 }
 
 void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayerState)

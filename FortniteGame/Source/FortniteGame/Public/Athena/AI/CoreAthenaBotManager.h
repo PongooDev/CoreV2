@@ -22,6 +22,7 @@ class FCoreAthenaBotManager;
 class AFortAthenaAircraft;
 class AFortGameModeAthena;
 class AFortGameStateAthena;
+class AFortPawn;
 class AFortPickup;
 class AFortPlayerControllerAthena;
 class AFortPlayerPawnAthena;
@@ -119,6 +120,10 @@ public:
 
     // Whether Core runs the build's own Phoebe player bots instead of the backport (none yet; see the definition).
     static bool HasNativePlayerBots();
+    // Where Core runs them: the bot controller hears its pawn's death (AFortAthenaAIBotController::BindPossessedPawnDied),
+    // for the game mode, whose translation unit can't include the controller's header (its AAIController is
+    // AI/FortAIGoalManager.h's).
+    static void BindNativeBotPawnDied(AController* Controller, AFortPawn* Pawn);
 
     // The server process's reads from files and page faults so far (FCoreProcessIo), for the slow-frame lines (#427).
     using FProcessIo = FCoreProcessIo;

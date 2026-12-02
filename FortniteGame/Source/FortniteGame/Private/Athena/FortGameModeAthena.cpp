@@ -3161,6 +3161,8 @@ namespace
             {
                 FMulticastScriptDelegate& OnDied = Pawn->OnDied;
                 OnDied.AddUniqueDynamic(Athena, Handler);
+                // An Epic bot's controller stores its death (11.00: OnPossesedPawnDied).
+                FCoreAthenaBotManager::BindNativeBotPawnDied(Controller, Pawn);
                 // And when it is destroyed (HandlePawnDestroyed's log line).
                 if (PawnDestroyedHandler)
                 {

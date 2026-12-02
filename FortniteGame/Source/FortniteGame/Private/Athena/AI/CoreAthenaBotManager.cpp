@@ -4,6 +4,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "AIController.h"
 #include "Athena/AI/AthenaNavSystem.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Building/BuildingContainer.h"
 #include "Athena/FortAthenaAircraft.h"
 #include "Athena/FortGameModeAthena.h"
@@ -837,6 +838,11 @@ bool FCoreAthenaBotManager::HasNativePlayerBots()
         return bSpawnsNativeBots && bNativeCode && StaticLoadObject(UObject::StaticClass(), nullptr, L"/Game/Athena/AI/Phoebe/BehaviorTrees/BT_Phoebe.BT_Phoebe", nullptr, LOAD_NoWarn | LOAD_Quiet) != nullptr;
     }();
     return bNative;
+}
+
+void FCoreAthenaBotManager::BindNativeBotPawnDied(AController* Controller, AFortPawn* Pawn)
+{
+    AFortAthenaAIBotController::BindPossessedPawnDied(Controller, Pawn);
 }
 
 FCoreAthenaBotManager::FProcessIo FCoreAthenaBotManager::ProcessIo()

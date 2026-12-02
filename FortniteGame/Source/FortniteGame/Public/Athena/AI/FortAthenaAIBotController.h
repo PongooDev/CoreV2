@@ -3,10 +3,15 @@
 #include "AIController.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Reflection.h"
+#include "UObject/Stack.h"
 
+class AActor;
+class AController;
 class AFortInventory;
+class AFortPawn;
 class AFortPlayerPawnAthena;
 class UFortAthenaAIBotInventoryItems;
+class UFunction;
 
 // Epic's player bot controller (8.20+; Phoebe's BP_PhoebePlayerController_C from 10.40). The server bot manager's
 // configure step (11.00 CL-9562734 0x13C6EC0) sets its behavior tree, skill, cosmetic loadout and startup inventory.
@@ -30,7 +35,18 @@ public:
     // Redirects the configure step's call (Finder::BotControllerSetStartupInventoryCall) to SetStartupInventory.
     static void HookCallSite(uint8_t* Call);
 
+    // Has the bot's controller hear its pawn's death through OnPossesedPawnDied (AFortPawn::OnDied), where the build has
+    // Epic's own bots but no such UFunction (11.00). Bound once per pawn (AddUniqueDynamic).
+    static void BindPossessedPawnDied(AController* Controller, AFortPawn* Pawn);
+
 private:
+    // 21.40's AFortAthenaAIBotController::OnPossesedPawnDied (a UFUNCTION bound to the pawn's OnDied in OnPossess): the
+    // bot's player state stores its death as a player's does (FDeathInfo through the player state's own store), which
+    // replicates as OnRep_DeathInfo, the clients' kill feed line, and the eliminator's client hears ClientReportKill.
+    void OnPossesedPawnDied(AActor* DamagedActor, AController* InstigatedBy);
+    DECLARE_FUNCTION(execOnPossesedPawnDied);
+    static inline UFunction* PossesedPawnDiedFunction = nullptr;
+
     static void SetStartupInventoryCall(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory);
     static inline void (*SetStartupInventoryOG)(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory) = nullptr;
 };

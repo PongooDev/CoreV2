@@ -1,16 +1,26 @@
 #include "pch.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
+#include "Athena/FortPlayerPawnAthena.h"
+#include "Athena/FortPlayerStateAthena.h"
 #include "Finder.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/Pawn.h"
+#include "GameplayTagContainer.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
+#include "Natives.h"
 #include "Pawns/FortPawn.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
+
+#include <cstring>
 
 void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory)
 {
@@ -85,4 +95,141 @@ void AFortAthenaAIBotController::HookCallSite(uint8_t* Call)
 {
     SetStartupInventoryOG = reinterpret_cast<decltype(SetStartupInventoryOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5));
     Hooks::RedirectCall(L"AFortAthenaAIBotController::SetStartupInventory", Call, reinterpret_cast<void*>(&SetStartupInventoryCall));
+}
+
+namespace
+{
+    AFortPlayerStateAthena* AthenaStateOf(AController* Controller)
+    {
+        return Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+    }
+}
+
+DEFINE_FUNCTION(AFortAthenaAIBotController::execOnPossesedPawnDied)
+{
+    // Read by name: OnDied's signature (11.00 CL-9603448: DamagedActor, Damage, InstigatedBy, DamageCauser, HitLocation,
+    // FHitComponent, BoneName, Momentum) isn't the same in every build.
+    const uint8_t* Locals = P_STACK.Locals;
+    const auto Object = [Locals](const wchar_t* Name) -> UObject*
+    {
+        UProperty* Property = Locals && PossesedPawnDiedFunction ? PossesedPawnDiedFunction->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        return Property && Property->ElementSize == sizeof(UObject*) ? *Property->ContainerPtrToValuePtr<UObject*>(Locals) : nullptr;
+    };
+    UObject* const DamagedActor = Object(L"DamagedActor");
+    UObject* const InstigatedBy = Object(L"InstigatedBy");
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaAIBotController*>(Context)->OnPossesedPawnDied(reinterpret_cast<AActor*>(DamagedActor), Cast<AController>(InstigatedBy));
+    P_NATIVE_END;
+}
+
+void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, AFortPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    // 11.00's OnPossess (CL-9562734 0x10A0F20) binds only OnAgentDBNO and two native handlers to the pawn (0x109F430, the
+    // bot manager's dead-bot bookkeeping, takes no damage information), and the server stores no bot's elimination:
+    // ClientReportKill has no caller left, and the only DeathInfo store with bInitialized is the knock's (0x13A6BE0,
+    // bDBNO true). 21.40 does it in OnPossesedPawnDied, a UFUNCTION 11.00 doesn't have, bound to OnDied in OnPossess
+    // (intact, so not hooked): Core adds it to the class and binds it where the game mode binds the match's pawns.
+    // Only on builds running Epic's own bots; Core's backport stores its bots' deaths itself.
+    AFortAthenaAIBotController* Bot = Pawn ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)) : nullptr;
+    if (!Bot || !FCoreAthenaBotManager::HasNativePlayerBots() || !AFortPlayerStateAthena::HasSetDeathInfo())
+    {
+        return;
+    }
+    static const bool bAdded = []
+    {
+        UClass* Class = StaticClass();
+        if (Class->FindFunctionByName(FName(L"OnPossesedPawnDied", FNAME_Find)))
+        {
+            return false;
+        }
+        const UProperty* Property = AFortPawn::StaticClass()->FindPropertyByName(FName(L"OnDied"));
+        const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        PossesedPawnDiedFunction = Signature ? Class->AddNativeFunction(L"OnPossesedPawnDied", &execOnPossesedPawnDied, Signature) : nullptr;
+        Log::Info(L"Battle Royale bots: AFortAthenaAIBotController::OnPossesedPawnDied {}", PossesedPawnDiedFunction
+            ? L"added: a bot's death is stored in its player state (the kill feed)" : L"couldn't be added (no OnDied signature or UClass::FuncMap): bots' deaths have no kill feed line");
+        return PossesedPawnDiedFunction != nullptr;
+    }();
+    if (bAdded)
+    {
+        FMulticastScriptDelegate& OnDied = Pawn->OnDied;
+        OnDied.AddUniqueDynamic(Bot, PossesedPawnDiedFunction->GetFName());
+    }
+#endif
+}
+
+void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AController* InstigatedBy)
+{
+#if WITH_SERVER_CODE
+    AFortPawn* DeadPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(DamagedActor));
+    AFortPlayerStateAthena* PlayerState = AthenaStateOf(this);
+    if (!DeadPawn || !PlayerState)
+    {
+        return;
+    }
+    // Built apart from the stored info and handed whole to the player state's store, as AFortPlayerControllerAthena's
+    // death handler does a player's: the fields it leaves alone are stored as they were.
+    FDeathInfo& StoredDeathInfo = PlayerState->DeathInfo;
+    const uint8_t* const Stored = reinterpret_cast<const uint8_t*>(&StoredDeathInfo);
+    TArray<uint8_t> NewDeathInfo;
+    const int32_t InfoSize = FDeathInfo::StaticStruct()->GetStructureSize();
+    NewDeathInfo.AddUninitialized(InfoSize);
+    std::memcpy(NewDeathInfo.GetData(), Stored, InfoSize);
+    FDeathInfo& DeathInfo = *reinterpret_cast<FDeathInfo*>(NewDeathInfo.GetData());
+
+    const bool bHasTags = AFortPawn::HasDeathTags();
+    const FGameplayTagContainer NoTags;
+    const FGameplayTagContainer& DamageTags = bHasTags ? static_cast<const FGameplayTagContainer&>(DeadPawn->DeathTags) : NoTags;
+    if (AFortPlayerStateAthena::HasToDeathCause())
+    {
+        DeathInfo.DeathCause = AFortPlayerStateAthena::ToDeathCause(DeadPawn, DamageTags, DeadPawn->bIsDBNO);
+    }
+    // A bot finished while down is the downer's elimination, as a player's is (the game hands a player's handler the
+    // Downer): the knock stored the downer (0x13A6BE0, FinisherOrDowner and Downer both).
+    const bool bWasKnocked = FDeathInfo::HasInitialized() && StoredDeathInfo.bInitialized && StoredDeathInfo.bDBNO && DeadPawn->bIsDBNO;
+    AActor* const KnockDowner = bWasKnocked ? (FDeathInfo::HasDowner() && StoredDeathInfo.Downer ? static_cast<AActor*>(StoredDeathInfo.Downer) : static_cast<AActor*>(StoredDeathInfo.FinisherOrDowner)) : nullptr;
+    AFortPlayerStateAthena* InstigatorState = InstigatedBy && InstigatedBy != this ? AthenaStateOf(InstigatedBy) : nullptr;
+    AActor* Eliminator = KnockDowner ? KnockDowner : reinterpret_cast<AActor*>(InstigatorState);
+    // From 6.20 FinisherOrDowner takes any actor: an instigator without a player state is named by its pawn.
+    if (!Eliminator && InstigatedBy && InstigatedBy != this && FDeathInfo::FinisherOrDownerIsAnyActor())
+    {
+        Eliminator = reinterpret_cast<AActor*>(InstigatedBy->GetPawn());
+    }
+    DeathInfo.FinisherOrDowner = Eliminator ? Eliminator : reinterpret_cast<AActor*>(PlayerState);
+    if (FDeathInfo::HasDowner())
+    {
+        DeathInfo.Downer = Eliminator;
+    }
+    DeathInfo.bDBNO = false;
+    if (FDeathInfo::HasDistance())
+    {
+        AFortPlayerStateAthena* const EliminatorState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Eliminator));
+        APawn* const EliminatorPawn = EliminatorState && EliminatorState != PlayerState ? reinterpret_cast<APawn*>(EliminatorState->GetCurrentPawn()) : nullptr;
+        DeathInfo.Distance = AFortPlayerPawnAthena::GetDeathInfoDistance(DeadPawn, EliminatorPawn, DamageTags);
+    }
+    if (FDeathInfo::HasDeathLocation())
+    {
+        DeathInfo.DeathLocation = DeadPawn->GetTransform().GetLocation();
+    }
+    if (FDeathInfo::HasDeathCircumstance() && Natives::AFortPlayerPawnAthena_GetDeathCircumstance)
+    {
+        DeathInfo.DeathCircumstance = Natives::AFortPlayerPawnAthena_GetDeathCircumstance(Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DeadPawn)));
+    }
+    if (FDeathInfo::HasDeathTags() && bHasTags)
+    {
+        // The store copies the tags into the player state's; this raw copy only points at the pawn's for that copy.
+        std::memcpy(&static_cast<FGameplayTagContainer&>(DeathInfo.DeathTags), &DamageTags, sizeof(FGameplayTagContainer));
+    }
+    PlayerState->SetDeathInfo(DeathInfo);
+
+    AFortPlayerStateAthena* const KillerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Eliminator));
+    if (KillerState && KillerState != PlayerState)
+    {
+        KillerState->ClientReportKill(PlayerState);
+    }
+    Log::Info(L"Battle Royale bots: {}'s death is stored (cause {}, {})", PlayerState->GetPlayerName().ToStdString(), static_cast<int32_t>(DeathInfo.DeathCause),
+        KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName().ToStdString() : (Eliminator ? L"eliminated by " + Eliminator->GetName().ToStdString() : std::wstring(L"nobody's elimination")));
+#endif
 }

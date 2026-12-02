@@ -4,6 +4,7 @@
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
@@ -15,6 +16,8 @@
 #include "Log.h"
 #include "Natives.h"
 #include "Pawns/FortPawn.h"
+#include "Pawns/FortPlayerPawn.h"
+#include "Player/FortPlayerState.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
@@ -25,6 +28,11 @@
 void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory)
 {
 #if WITH_SERVER_CODE
+    // The build's body ensures Inventory before it clears it; the bot's first configure is where it is first needed.
+    if (!Inventory)
+    {
+        InitializeInventory();
+    }
     SetStartupInventoryOG(this, InStartupInventory);
     AFortInventory* BotInventory = Inventory;
     UFortAthenaAIBotInventoryItems* Items = Cast<UFortAthenaAIBotInventoryItems>(StartupInventory);
@@ -76,6 +84,20 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     AFortPawn* BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
     AFortWeapon* Equipped = BotPawn && PickaxeWeapon ? BotPawn->EquipWeaponDefinition(PickaxeWeapon, PickaxeGuid.IsValid() ? PickaxeGuid : FGuid::NewGuid()) : nullptr;
 
+    // The look: the configure step's loadout step (11.00 CL-9562734 0x108F030) made the hero from CosmeticLoadoutBC's
+    // character (GetOrInitializeHero 0x10991A0) and gave the pawn the loadout, but nothing puts the hero's parts on the
+    // player state: AFortPlayerState::ApplyCharacterCustomization (0x1B86590) has a branch for an
+    // AFortAthenaAIBotController's player state (GetOrInitializeHero, then the parts), yet its callers there
+    // (ApplyCustomizationToCharacter 0x1B86E20/0x1B86FD0) only pass a player controller's, and AFortPlayerStateAthena's
+    // override of that virtual (slot 0xDF) is an empty function. Best guess at Epic's site: the end of the bot's
+    // configure, as a player's runs once its hero is set (Core's TrySetHeroImplementation).
+    AFortPlayerState* BotState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    AFortPlayerPawn* BotPlayerPawn = BotPawn ? Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(BotPawn)) : nullptr;
+    if (BotState && BotPlayerPawn && AFortPlayerState::CanApplyCharacterCustomization())
+    {
+        BotState->ApplyCharacterCustomization(BotPlayerPawn);
+    }
+
     static int32_t Logged = 0;
     if (Logged < 3)
     {
@@ -83,6 +105,28 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         Log::Info(L"Phoebe: {} starts with {} item(s){}, pickaxe {} {}", GetName().ToStdString(), BotInventory ? ItemsToGive.Num() : 0, BotInventory ? L"" : L" (it has no inventory)",
             PickaxeWeapon ? reinterpret_cast<UObject*>(PickaxeWeapon)->GetName().ToStdString() : L"none", Equipped ? L"in hand" : L"not equipped");
     }
+#endif
+}
+
+void AFortAthenaAIBotController::InitializeInventory()
+{
+#if WITH_SERVER_CODE
+    UWorld* World = GetWorld();
+    if (!World || Role != ROLE_Authority || Inventory || !AFortInventory::StaticClass())
+    {
+        return;
+    }
+    FActorSpawnParameters SpawnInfo;
+    SpawnInfo.Owner = this;
+    SpawnInfo.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    AFortInventory* NewInventory = World->SpawnActor<AFortInventory>(AFortInventory::StaticClass(), SpawnInfo);
+    if (!NewInventory)
+    {
+        Log::Info(L"Phoebe: {} couldn't spawn its inventory", GetName().ToStdString());
+        return;
+    }
+    NewInventory->InventoryType = 0;
+    Inventory = NewInventory;
 #endif
 }
 

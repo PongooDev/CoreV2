@@ -50,6 +50,8 @@ public:
     // pickaxe: a library by CosmeticLibraryWeight, then one weighted row of each of its tables. False when the item has
     // no cosmetic data or nothing could be picked.
     bool GetRandomCosmeticLoadout(FFortAthenaLoadout& OutLoadout) const;
+    // Core's: the restored pick for one spawned bot, into its controller's CosmeticLoadoutBC (both PostActorSpawns).
+    void PickCosmeticLoadoutFor(AActor* SpawnedActor) const;
 
     // 11.00 (CL-9562734 slot 0x55, 0x14571E0; CL-9603448 0x1457950): the spawning policy hands each bot it spawns here
     // (AFortAthenaMutator_SpawningPolicyBase's spawn, CL-9562734 0x145C950, vtable +0x2A8). Epic's body has the game
@@ -65,4 +67,29 @@ public:
 private:
     static void PostActorSpawnHK(UFortAthenaMutator_PlayerBotSpawningPolicyData* This, AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy);
     static inline void (*PostActorSpawnOG)(UFortAthenaMutator_PlayerBotSpawningPolicyData* This, AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy) = nullptr;
+};
+
+// 11.00+: the Phoebe deathmatch mutators' items (BP_Phoebe_Mutator_DM_*'s BotSpawningDataItems): one player bot item
+// (BotSpawningDataInfo) at an ELO's skill (+0xB0, unreflected).
+class UBotELOSpawningInfo : public UFortAthenaMutator_SpawningPolicyData
+{
+    DefineUnrealClass(UBotELOSpawningInfo, FortniteGame)
+
+public:
+    DefineOptionalUProperty(UFortAthenaMutator_PlayerBotSpawningPolicyData*, BotSpawningDataInfo)
+    static bool IsAvailable() { return StaticClass() && Member_BotSpawningDataInfo.IsAvailable(); }
+    static int32_t BotSpawningDataInfoOffset() { return Member_BotSpawningDataInfo.GetOffsetChecked(); }
+
+    // 11.00 (CL-9562734 UBotELOSpawningInfo_VFT slot 0x55, 0x13FD660): the policy hands each bot here, not to the player
+    // bot item's own PostActorSpawn. It runs the item's configure helper (0x14570A0: the same body as the item's
+    // PostActorSpawn, with this ELO's skill and the same constant null loadout), then stores itself on the bot
+    // controller. So the bots of Epic's playlists never reached the item's PostActorSpawn and its restored pick. The
+    // pick runs here first, then the build's body.
+    void PostActorSpawn(AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy);
+    // The same vtable slot as the player bot item's PostActorSpawn, checked to read BotSpawningDataInfo.
+    static void HookVTable(int32_t Index);
+
+private:
+    static void PostActorSpawnHK(UBotELOSpawningInfo* This, AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy);
+    static inline void (*PostActorSpawnOG)(UBotELOSpawningInfo* This, AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy) = nullptr;
 };

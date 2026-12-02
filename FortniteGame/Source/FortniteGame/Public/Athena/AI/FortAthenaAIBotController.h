@@ -32,6 +32,11 @@ public:
     // inventory's own harvesting tool without one) and the rest of StartupInventory go into Inventory, and the pawn
     // takes the pickaxe in hand.
     void SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory);
+    // 21.40's name; compiled out in 11.00 and 12.41: nothing spawns the bot's AFortInventory, though SetStartupInventory
+    // (11.00 0x109D700, 12.41 0x1637F50) ensures Inventory and clears it, the death drop (11.00 0x109F430) and the
+    // pickup path read it. Spawned the way a player controller's world inventory is (11.00 CL-9562734 0x1B2BE80:
+    // SpawnActor<AFortInventory> owned by the controller, InventoryType World).
+    void InitializeInventory();
     // Redirects the configure step's call (Finder::BotControllerSetStartupInventoryCall) to SetStartupInventory.
     static void HookCallSite(uint8_t* Call);
 

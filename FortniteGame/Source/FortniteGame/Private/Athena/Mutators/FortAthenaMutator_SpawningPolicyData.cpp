@@ -169,27 +169,35 @@ bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FF
 #endif
 }
 
-void UFortAthenaMutator_PlayerBotSpawningPolicyData::PostActorSpawn(AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy)
+void UFortAthenaMutator_PlayerBotSpawningPolicyData::PickCosmeticLoadoutFor(AActor* SpawnedActor) const
 {
 #if WITH_SERVER_CODE
     // The bot's controller possessed the pawn as it spawned; the configure step in the build's body then copies
     // nothing (its loadout argument is null) and works from CosmeticLoadoutBC as it is, so the pick goes there.
     APawn* Pawn = Cast<APawn>(reinterpret_cast<UObject*>(SpawnedActor));
     AFortAthenaAIBotController* BotController = Pawn ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
-    if (BotController && AFortAthenaAIBotController::HasStartupInventory())
+    if (!BotController || !AFortAthenaAIBotController::HasStartupInventory())
     {
-        FFortAthenaLoadout& Loadout = BotController->CosmeticLoadoutBC;
-        const bool bPicked = GetRandomCosmeticLoadout(Loadout);
-        static int32_t Logged = 0;
-        if (Logged < 3)
-        {
-            ++Logged;
-            UObject* Character = reinterpret_cast<UObject*>(Loadout.Character);
-            UObject* Pickaxe = reinterpret_cast<UObject*>(Loadout.Pickaxe);
-            Log::Info(L"Phoebe: {} {} its look from {}: {}, {}", reinterpret_cast<UObject*>(BotController)->GetName().ToStdString(), bPicked ? L"picked" : L"couldn't pick",
-                GetName().ToStdString(), Character ? Character->GetName().ToStdString() : L"no character", Pickaxe ? Pickaxe->GetName().ToStdString() : L"no pickaxe");
-        }
+        return;
     }
+    FFortAthenaLoadout& Loadout = BotController->CosmeticLoadoutBC;
+    const bool bPicked = GetRandomCosmeticLoadout(Loadout);
+    static int32_t Logged = 0;
+    if (Logged < 3)
+    {
+        ++Logged;
+        UObject* Character = reinterpret_cast<UObject*>(Loadout.Character);
+        UObject* Pickaxe = reinterpret_cast<UObject*>(Loadout.Pickaxe);
+        Log::Info(L"Phoebe: {} {} its look from {}: {}, {}", reinterpret_cast<UObject*>(BotController)->GetName().ToStdString(), bPicked ? L"picked" : L"couldn't pick",
+            GetName().ToStdString(), Character ? Character->GetName().ToStdString() : L"no character", Pickaxe ? Pickaxe->GetName().ToStdString() : L"no pickaxe");
+    }
+#endif
+}
+
+void UFortAthenaMutator_PlayerBotSpawningPolicyData::PostActorSpawn(AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy)
+{
+#if WITH_SERVER_CODE
+    PickCosmeticLoadoutFor(SpawnedActor);
     PostActorSpawnOG(this, SpawnedActor, SpawningPolicy);
 #endif
 }
@@ -214,8 +222,44 @@ void UFortAthenaMutator_PlayerBotSpawningPolicyData::HookVTables()
         return;
     }
     Hooks::SwapVTable(L"UFortAthenaMutator_PlayerBotSpawningPolicyData::PostActorSpawn", VTable, Index, reinterpret_cast<void*>(&PostActorSpawnHK), reinterpret_cast<void**>(&PostActorSpawnOG));
+    UBotELOSpawningInfo::HookVTable(Index);
     if (uint8_t* Call = Finder::BotControllerSetStartupInventoryCall(reinterpret_cast<uintptr_t>(PostActorSpawnOG), AFortAthenaAIBotController::StartupInventoryOffset()))
     {
         AFortAthenaAIBotController::HookCallSite(Call);
     }
+}
+
+void UBotELOSpawningInfo::PostActorSpawn(AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy)
+{
+#if WITH_SERVER_CODE
+    if (UFortAthenaMutator_PlayerBotSpawningPolicyData* Item = BotSpawningDataInfo)
+    {
+        Item->PickCosmeticLoadoutFor(SpawnedActor);
+    }
+    PostActorSpawnOG(this, SpawnedActor, SpawningPolicy);
+#endif
+}
+
+void UBotELOSpawningInfo::PostActorSpawnHK(UBotELOSpawningInfo* This, AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy)
+{
+    This->PostActorSpawn(SpawnedActor, SpawningPolicy);
+}
+
+void UBotELOSpawningInfo::HookVTable(int32_t Index)
+{
+    if (!IsAvailable() || Index < 0)
+    {
+        return;
+    }
+    UObject* Default = StaticClass()->GetDefaultObject(false);
+    void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    const uintptr_t Own = VTable ? reinterpret_cast<uintptr_t>(VTable[Index]) : 0;
+    // CL-9562734 0x13FD660: mov rcx, [rcx+0A8h] (BotSpawningDataInfo); movss xmm2, [rdi+0B0h]; call the item's helper.
+    if (!Own || !Finder::ReadsMemberAt(Own, BotSpawningDataInfoOffset()) || !Finder::ReadsMemberAt(Own, BotSpawningDataInfoOffset() + 8))
+    {
+        Log::Info(L"Finder: UBotELOSpawningInfo::PostActorSpawn isn't slot 0x{:X} (it doesn't read BotSpawningDataInfo and its skill)", Index);
+        return;
+    }
+    Log::Info(L"Finder: UBotELOSpawningInfo::PostActorSpawn is slot 0x{:X} (0x{:X})", Index, Own - Finder::ImageBase());
+    Hooks::SwapVTable(L"UBotELOSpawningInfo::PostActorSpawn", VTable, Index, reinterpret_cast<void*>(&PostActorSpawnHK), reinterpret_cast<void**>(&PostActorSpawnOG));
 }

@@ -27,6 +27,8 @@ class AFortInventory : public AActor
 
 public:
     DefineUStructProperty(FFortItemList, Inventory)
+    // EFortInventoryType: World 0, Account 1, Outpost 2.
+    DefineOptionalUProperty(uint8_t, InventoryType)
     // Set when the owning controller goes (1.10 0x6D23B0): a player with a world profile keeps the inventory, ownerless,
     // for their return; anyone else's is destroyed.
     DefineUProperty(bool, bIsShuttingDown)

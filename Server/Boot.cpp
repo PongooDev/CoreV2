@@ -504,6 +504,7 @@ static void InstallHooks()
         AFortPlayerPawn::HookNatives();
         AFortPlayerPawn::HookManualReviveNative();
         AFortPlayerPawn::HookGameStateModifiedGravityNative();
+        AFortPlayerPawn::HookGroupEmoteNative();
         AFortPawn::HookEmoteNatives();
         UNetDriver::AddPreReplicationCallback(&AFortPawn::RemoveDestroyedWeaponsFromLists);
         ACharacter::HookCheatMovement();

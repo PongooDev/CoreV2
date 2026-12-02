@@ -105,20 +105,25 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
     // GAB_Toy_GolfSwing, GAB_Toy_BeachBall: GAB_ToyThrow_Base children of GAB_Emote_Generic), which takes the toy from
     // GetCurrentSourceObject as the emote ability takes its emote, loads its ToyActorClass and, from the montage's
     // UFortAnimNotifyState_ToySpawn, asks the controller's SpawnToyInstance (below) for the toy it throws. Given
-    // EmoteGameplayAbility, a toy only played its throw montage and no toy came out (#344). Every other emote plays
+    // EmoteGameplayAbility, a toy only played its throw montage and no toy came out (#344). A dance with a
+    // CustomDanceAbility (5.40 on) plays that: 11.00's synced emotes (EID_HiFive "High Five", EID_GoatDance "Double Up")
+    // set GAB_GroupEmoteRequest there, which holds the dance's intro and waits for a partner to interact with the pawn.
+    // Given EmoteGameplayAbility they played their intro alone and nobody could join. Every other emote plays
     // UFortGameData::EmoteGameplayAbility.
     UClass* ToyItemClass = UAthenaToyItemDefinition::StaticClass();
     UAthenaToyItemDefinition* Toy = ToyItemClass && UAthenaToyItemDefinition::HasToySpawnAbility() && EmoteAsset->IsA(ToyItemClass) ? static_cast<UAthenaToyItemDefinition*>(EmoteAsset) : nullptr;
+    UClass* DanceItemClass = Toy || !UAthenaDanceItemDefinition::HasCustomDanceAbility() ? nullptr : UAthenaDanceItemDefinition::StaticClass();
+    UClass* CustomDanceAbility = DanceItemClass && EmoteAsset->IsA(DanceItemClass) ? static_cast<UAthenaDanceItemDefinition*>(EmoteAsset)->CustomDanceAbility.LoadSynchronous() : nullptr;
     // 10.10 (CL-7955722) keeps it in UGameDataCosmetics.
     UFortAssetManager& AssetManager = UFortAssetManager::Get();
-    UGameDataCosmetics* GameDataCosmetics = Toy ? nullptr : AssetManager.GetGameDataCosmetics();
-    UFortGameData* GameData = Toy || GameDataCosmetics || !UFortGameData::HasEmoteGameplayAbility() ? nullptr : AssetManager.GetGameData();
-    UClass* AbilityClass = Toy ? Toy->ToySpawnAbility.LoadSynchronous() : GameDataCosmetics ? GameDataCosmetics->EmoteGameplayAbility.LoadSynchronous()
-        : GameData ? GameData->EmoteGameplayAbility.LoadSynchronous() : nullptr;
+    UGameDataCosmetics* GameDataCosmetics = Toy || CustomDanceAbility ? nullptr : AssetManager.GetGameDataCosmetics();
+    UFortGameData* GameData = Toy || CustomDanceAbility || GameDataCosmetics || !UFortGameData::HasEmoteGameplayAbility() ? nullptr : AssetManager.GetGameData();
+    UClass* AbilityClass = Toy ? Toy->ToySpawnAbility.LoadSynchronous() : CustomDanceAbility ? CustomDanceAbility
+        : GameDataCosmetics ? GameDataCosmetics->EmoteGameplayAbility.LoadSynchronous() : GameData ? GameData->EmoteGameplayAbility.LoadSynchronous() : nullptr;
     UGameplayAbility* Ability = AbilityClass && AbilityClass->IsChildOf(UGameplayAbility::StaticClass()) ? static_cast<UGameplayAbility*>(AbilityClass->GetDefaultObject()) : nullptr;
     if (!Ability)
     {
-        Log::Warning(L"Emote: {} asked to play {}, but its {} isn't a gameplay ability", GetName().ToStdString(), EmoteAsset->GetName().ToStdString(), Toy ? L"ToySpawnAbility" : L"UFortGameData::EmoteGameplayAbility");
+        Log::Warning(L"Emote: {} asked to play {}, but its {} isn't a gameplay ability", GetName().ToStdString(), EmoteAsset->GetName().ToStdString(), Toy ? L"ToySpawnAbility" : CustomDanceAbility ? L"CustomDanceAbility" : L"UFortGameData::EmoteGameplayAbility");
         return;
     }
 

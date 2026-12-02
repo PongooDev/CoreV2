@@ -983,6 +983,68 @@ void AFortPlayerPawn::HookGameStateModifiedGravityNative()
     Log::Info(L"Hook AFortPlayerPawn::UpdateGameStateModifiedGravity: native (the build's exec calls the stub +0x{:X})", Native - Finder::ImageBase());
 }
 
+// Synced emotes (11.00 CL-9603448, Season 11's EID_HiFive and EID_GoatDance). The dance's CustomDanceAbility,
+// GAB_GroupEmoteRequest, plays its intro, sets the replicated bIsWaitingForEmoteInteraction (its OnRep, image base
+// +0x1ACEE00, gives each client the EmoteInteractCollision box to aim at) and binds the pawn's OnEmoteInteracted. A
+// partner's interact reaches the pawn's IFortInteractInterface::ServerOnAttemptInteract (interface at +0x1120, slot 7,
+// 0x1ADA260), which is kept: on IT_Simple while waiting it broadcasts OnEmoteInteracted(partner). The ability then sets
+// both pawns' GroupEmoteLookTarget, the partner's bShouldSyncAnimationWithEmoteLeader (the dance's bGroupAnimationSync)
+// and its own bIsEmoteLeader, and calls PlayGroupEmote on itself with GroupEmoteToStartLeader(IfBothOwn) and on the
+// partner with GroupEmoteToStartFollower(IfBothOwn) (UFortKismetLibrary::ValidateOwnershipForGroupEmote picks, kept).
+// The exec (0x1E45FB0, folded with ABuildingSMActor::execEditorOnlyRemoveInstanceMaterialVectorParameter) steps the
+// emote and calls the empty function, so the pair never played.
+//
+// 🟡 The body is inferred: the emote plays on this pawn as the emote wheel plays one, through its controller's
+// ServerPlayEmoteItem implementation (the ability with the emote as its source object). The pawn's EmoteStarted override
+// (0x1AA8550) then takes the dance's GroupEmotePositionOffset and, for the leader, the rotation to its look target.
+void AFortPlayerPawn::PlayGroupEmote(const UFortMontageItemDefinitionBase* EmoteAsset)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Controller)));
+    UFunction* const PlayEmote = EmoteAsset && PlayerController && Role == ROLE_Authority ? AFortPlayerController::FindStaticFunction_ServerPlayEmoteItem() : nullptr;
+    if (!PlayEmote)
+    {
+        return;
+    }
+    Reflection::FParams Params(PlayEmote);
+    if (!Params.Set(L"EmoteAsset", const_cast<UFortMontageItemDefinitionBase*>(EmoteAsset)) || !Params.Call(PlayerController))
+    {
+        Log::Warning(L"Emote: {} couldn't play the group emote {}", GetName().ToStdString(), EmoteAsset->GetName().ToStdString());
+        return;
+    }
+    Log::Info(L"Emote: {} plays the group emote {}{}", GetName().ToStdString(), EmoteAsset->GetName().ToStdString(),
+        Member_GroupEmoteLookTarget.IsAvailable() && GroupEmoteLookTarget ? std::format(L" with {}", GroupEmoteLookTarget->GetName().ToStdString()) : std::wstring());
+#endif
+}
+
+DEFINE_FUNCTION(AFortPlayerPawn::execPlayGroupEmote)
+{
+    P_GET_OBJECT(UFortMontageItemDefinitionBase, Z_Param_EmoteAsset);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortPlayerPawn*>(Context)->PlayGroupEmote(Z_Param_EmoteAsset);
+    P_NATIVE_END;
+}
+
+void AFortPlayerPawn::HookGroupEmoteNative()
+{
+    // 11.00 on. Builds without synced emotes, or that keep the body, are left alone.
+    UFunction* const Function = FindStaticFunction_PlayGroupEmote();
+    if (!Function || !AFortPlayerController::FindStaticFunction_ServerPlayEmoteItem() || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    const uint8_t* const NativeCall = Finder::ImplementationCall(Function);
+    const uintptr_t Native = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
+    if (!Finder::IsStubFunction(Native))
+    {
+        Log::Info(L"Finder: AFortPlayerPawn::PlayGroupEmote is native in this build");
+        return;
+    }
+    Function->SetNativeFunc(&execPlayGroupEmote);
+    Log::Info(L"Hook AFortPlayerPawn::PlayGroupEmote: native (the build's exec calls the stub +0x{:X})", Native - Finder::ImageBase());
+}
+
 void AFortPlayerPawn::HookNatives()
 {
     // The four overrides (6.00 on): each UFunction whose exec calls a stub gets Core's, and the gadget data's direct

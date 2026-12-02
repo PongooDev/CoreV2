@@ -299,8 +299,12 @@ public:
     DefineUProperty(bool, bMovingEmote)
     DefineUProperty(bool, bMoveForwardOnly)
     DefineUProperty(float, WalkForwardSpeed)
+    // 5.40 on: the ability the dance plays in place of the cosmetics data's EmoteGameplayAbility (11.00's EID_HiFive and
+    // EID_GoatDance: GAB_GroupEmoteRequest, the synced emotes' wait for a partner).
+    DefineUProperty(TAssetSubclassOf<UGameplayAbility>, CustomDanceAbility)
     static bool HasMovingEmote() { return Member_bMovingEmote.IsAvailable() && Member_WalkForwardSpeed.IsAvailable(); }
     static bool HasMoveForwardOnly() { return Member_bMoveForwardOnly.IsAvailable(); }
+    static bool HasCustomDanceAbility() { return Member_CustomDanceAbility.IsAvailable(); }
 };
 
 // A spray (4.0, Season 4; an AthenaDanceItemDefinition in the game): the decal the spray ability places. StaticClass is

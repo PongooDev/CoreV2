@@ -11,6 +11,7 @@ class AFortPickup;
 class UFortHero;
 class UFortItem;
 class UFortWorldItemDefinition;
+class UFortMontageItemDefinitionBase;
 
 // From 6.00: what AFortPlayerPawn::SetInVortex gives a pawn in a vortex (FVortexParams, the same 16 bytes on 6.00 to
 // 6.20). In a vortex the skydive's and the glider's gravity (UFortMovementComp_Character, 6.10 0x10431D0) is the vortex's
@@ -72,6 +73,8 @@ class AFortPlayerPawn : public AFortPawn
     DefineUFunction(OnRep_FootstepBankOverride)
     // 8.20 on.
     DefineUFunction(UpdateGameStateModifiedGravity)
+    // 11.00 on (synced emotes).
+    DefineUFunction(PlayGroupEmote)
 
 public:
     DefineUProperty(FGuid, LastEquippedWeaponGUID)
@@ -104,6 +107,8 @@ public:
     // mesh's anim class, keeping OriginalAnimBP, and the footsteps' bank, on the server and each client).
     DefineUProperty(UClass*, AnimBPOverride)
     DefineUProperty(UObject*, FootstepBankOverride)
+    // 11.00 on: the synced emote's partner (GAB_GroupEmoteRequest sets it on both pawns).
+    DefineUProperty(AFortPlayerPawn*, GroupEmoteLookTarget)
 
     // Epic's getter (5.41 0x11820E0). False where the build has no remote-controlled pawns.
     bool IsBeingRepossessed() const { return Member_bBeingRepossessed.IsAvailable() && bBeingRepossessed; }
@@ -195,6 +200,13 @@ public:
     void UpdateGameStateModifiedGravity(float GravityMultiplier);
     DECLARE_FUNCTION(execUpdateGameStateModifiedGravity);
     static void HookGameStateModifiedGravityNative();
+
+    // 11.00+: a synced emote's partner has joined. GAB_GroupEmoteRequest (the dance's CustomDanceAbility, waiting on the
+    // pawn's OnEmoteInteracted) calls it on the leader and on the partner with the dance's GroupEmoteToStart* emote.
+    // BlueprintAuthorityOnly and stripped from the build's server code.
+    void PlayGroupEmote(const UFortMontageItemDefinitionBase* EmoteAsset);
+    DECLARE_FUNCTION(execPlayGroupEmote);
+    static void HookGroupEmoteNative();
     // Both DLLs, before the detours are enabled: TryToAutoPickupWeapon's guard where the tick reaches it (7.40, 8.00).
     static void Hook();
 

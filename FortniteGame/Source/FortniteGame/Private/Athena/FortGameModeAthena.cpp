@@ -26,6 +26,7 @@
 #include "Building/BGAConsumableSpawner.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingGameplayActorSpawnMachine.h"
+#include "Building/BuildingPropMusicPlayer.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortLootPackage.h"
@@ -3466,6 +3467,8 @@ void AFortGameModeAthena::BindMatchEvents()
     // 7.10's and 7.20's Creative games: their players' inventories reset as each starts and ends (only where
     // ClearPlayerInventories was restored).
     AFortMinigame::BindWorld(GetWorld());
+    // 7.40+ Creative radios: the song they play by default.
+    ABuildingPropMusicPlayer::BindWorld(GetWorld());
 #endif
 }
 

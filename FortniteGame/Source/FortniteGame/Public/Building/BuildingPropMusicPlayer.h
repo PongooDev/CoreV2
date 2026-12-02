@@ -33,8 +33,14 @@ public:
     DefineUProperty(FMusicPlayerData, PlayingSongData)
     DefineUProperty(FString, SavedTrackName)
     DefineUProperty(EMusicTrackPlayback, PlaybackType)
+    // A bool on 7.40, a bitfield from 8.00. BP_CreativeRadio sets it.
+    DefineBitfieldUProperty(bPlayingByDefault)
 
     void StartSongForOptionsChange();
+    // Core's name for BeginPlay's stripped server half (see the .cpp): a radio that plays by default starts its song now.
+    void StartPlayingByDefault();
+    // The world's radios from now on (UWorld::OnActorSpawned), the next tick after each spawns.
+    static void BindWorld(UWorld* World);
 
     DECLARE_FUNCTION(execStartSongForOptionsChange);
 

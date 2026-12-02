@@ -5,12 +5,17 @@
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Misc/CoreMiscDefines.h"
+#include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/WeakObjectPtr.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMusic, Log, All);
 
 namespace
 {
+    TWeakObjectPtr<UWorld> PlayingByDefaultWorld;
+
     // A parameterless exec ("Code += !!Code", then "jmp Body") whose body is the shared empty function.
     bool ExecJumpsToStub(UFunction* Function)
     {
@@ -62,7 +67,10 @@ void ABuildingPropMusicPlayer::StartSongForOptionsChange()
             }
         }
     }
-    if (NewSongIndex == SongData.SongIndex)
+    // The same song keeps playing, unless it was never started: a radio's BeginPlay (10.40's
+    // ABuildingPropPlaygroundMusicPlayer 0x131E0D0) picks song 0 without a start time, and the clients play from
+    // ServerWorldTime - ServerTimeSongStarted (0x13CDB13), past the song's end for a start time of 0.
+    if (NewSongIndex == SongData.SongIndex && (NewSongIndex == INDEX_NONE || SongData.ServerTimeSongStarted > 0.0f))
     {
         return;
     }
@@ -72,6 +80,58 @@ void ABuildingPropMusicPlayer::StartSongForOptionsChange()
     SongData.ServerTimeSongStarted = World ? World->GetTimeSeconds() : 0.0f;
     ForceNetUpdate();
     UE_LOG(LogFortMusic, Log, TEXT("StartSongForOptionsChange: %s plays song %d (%s)"), *GetName(), NewSongIndex, *GetMember_SavedTrackName());
+#endif
+}
+
+// Epic's place is the server half of ABuildingPropMusicPlayer::BeginPlay, which every build from 7.40 strips: 10.40's
+// (0x13B64B0) only fills MusicArray and plays on clients, the playground radio's (0x131E0D0) picks song 0, and nothing
+// reads bPlayingByDefault (BP_CreativeRadio: true) any more. A placed radio then had song 0 with no start time and the
+// clients played it from past its end, so it stayed silent until an option changed the song. A radio loaded with its
+// island gets its song from its options (OnPropertiesLoaded -> StartSongForOptionsChange) and is left alone here.
+void ABuildingPropMusicPlayer::StartPlayingByDefault()
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || IsPendingKill() || !Member_bPlayingByDefault.IsAvailable() || !bPlayingByDefault)
+    {
+        return;
+    }
+    FMusicPlayerData& SongData = GetMember_PlayingSongData();
+    if (SongData.ServerTimeSongStarted > 0.0f || PlaybackType != EMusicTrackPlayback::Enabled)
+    {
+        return;
+    }
+    StartSongForOptionsChange();
+#endif
+}
+
+void ABuildingPropMusicPlayer::BindWorld(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    if (!World || !StaticClass() || !FindStaticFunction_StartSongForOptionsChange() || PlayingByDefaultWorld.Get() == World)
+    {
+        return;
+    }
+    PlayingByDefaultWorld = World;
+    // OnActorSpawned can come before a deferred spawn's BeginPlay, which picks the song: the next tick.
+    const FDelegateHandle Handle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor)
+    {
+        ABuildingPropMusicPlayer* Radio = Actor ? Cast<ABuildingPropMusicPlayer>(reinterpret_cast<UObject*>(Actor)) : nullptr;
+        UWorld* RadioWorld = Radio ? Radio->GetWorld() : nullptr;
+        if (!RadioWorld || Radio->Role != ROLE_Authority)
+        {
+            return;
+        }
+        const TWeakObjectPtr<ABuildingPropMusicPlayer> WeakRadio(Radio);
+        RadioWorld->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakRadio]
+        {
+            if (ABuildingPropMusicPlayer* Spawned = WeakRadio.Get())
+            {
+                Spawned->StartPlayingByDefault();
+            }
+        }));
+    }));
+    Log::Info(L"Creative: radios that play by default start their song as they are placed (UWorld::OnActorSpawned){}",
+        Handle.IsValid() ? L"" : L": not bound, the world's OnActorSpawned wasn't found");
 #endif
 }
 

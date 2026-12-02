@@ -2001,6 +2001,14 @@ bool AFortPlayerController::DropInventoryItem(const FGuid& ItemGuid, int32_t Cou
     EntryStruct->InitializeStruct(DropEntry);
     EntryStruct->CopyScriptStruct(DropEntry, &ItemEntry);
     DropEntry->Count = DropCount;
+    // The held weapon's AmmoCount is the magazine the player sees. The weapon's ModAmmo (11.00 0xDA205540 in the IDB) hands it
+    // to the item through the controller's inventory-owner interface (Role check, find by guid, the item's stripped
+    // SetLoadedAmmo, which Core restores); the dropped entry takes the weapon's count so the pickup keeps what was shot.
+    const AFortWeapon* HeldWeapon = static_cast<AFortWeapon*>(Pawn->CurrentWeapon);
+    if (HeldWeapon && static_cast<FGuid>(HeldWeapon->ItemEntryGuid) == ItemGuid && static_cast<int32_t>(HeldWeapon->AmmoCount) >= 0)
+    {
+        DropEntry->LoadedAmmo = HeldWeapon->AmmoCount;
+    }
 
     // A drop takes the item even where its definition would keep it at 0 (3.3's Remote Explosives): the player drops
     // the whole stack.

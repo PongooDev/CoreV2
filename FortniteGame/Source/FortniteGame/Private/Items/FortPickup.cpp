@@ -169,6 +169,11 @@ namespace
                 }
                 WorldItem->SetOwningControllerForTemporaryItem(PlayerController);
                 Inventory->AddWorldItem(WorldItem);
+                // The pickup's magazine goes with the item: InitializeExistingItem runs on the new item as it is added.
+                if (static_cast<FFortItemEntry&>(WorldItem->ItemEntry).LoadedAmmo != ItemEntry.LoadedAmmo)
+                {
+                    WorldItem->SetLoadedAmmo(ItemEntry.LoadedAmmo);
+                }
                 NewEntry.SetNewItemCount(StackCount, bShouldShowItemToast);
                 if (SwappedSlot < 0 || !PutInSwappedSlot(PlayerController, WorldItem, SwappedSlot))
                 {

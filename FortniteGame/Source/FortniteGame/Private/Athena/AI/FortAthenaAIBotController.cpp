@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "AI/Navigation/NavigationSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/FortGameModeAthena.h"
@@ -9,6 +10,8 @@
 #include "Athena/FortPlayerStateAthena.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
 #include "GameplayTagContainer.h"
@@ -21,6 +24,7 @@
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerState.h"
+#include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
@@ -132,6 +136,93 @@ void AFortAthenaAIBotController::InitializeInventory()
     }
     NewInventory->InventoryType = 0;
     Inventory = NewInventory;
+#endif
+}
+
+namespace
+{
+#if WITH_SERVER_CODE
+    // AAIController::BrainComponent's UBrainComponent::IsRunning.
+    bool IsBrainRunning(AActor* Controller)
+    {
+        static UProperty* const BrainProperty = AAIController::StaticClass() ? AAIController::StaticClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
+        UObject* const Brain = BrainProperty && Controller ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Controller) + BrainProperty->GetOffset_ForInternal()) : nullptr;
+        UFunction* const IsRunning = Brain ? Brain->FindFunction(FName(L"IsRunning")) : nullptr;
+        Reflection::FParams Params(IsRunning, true);
+        return IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue");
+    }
+
+    // UBlackboardComponent::GetValueAsVector of the controller's blackboard (UAIBlueprintHelperLibrary::GetBlackboard).
+    FVector BlackboardVector(AActor* Controller, const FName& KeyName)
+    {
+        static UClass* const AIHelperClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIBlueprintHelperLibrary");
+        UObject* const AIHelper = AIHelperClass ? AIHelperClass->GetDefaultObject(false) : nullptr;
+        UFunction* const GetBlackboard = AIHelper ? AIHelper->FindFunction(FName(L"GetBlackboard")) : nullptr;
+        Reflection::FParams BlackboardParams(GetBlackboard, true);
+        UObject* const Blackboard = GetBlackboard && BlackboardParams.Set(L"Target", Controller) && BlackboardParams.Call(AIHelper) ? BlackboardParams.Take<UObject*>(L"ReturnValue") : nullptr;
+        UFunction* const GetValueAsVector = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsVector")) : nullptr;
+        Reflection::FParams Params(GetValueAsVector, true);
+        return GetValueAsVector && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? Params.Take<FVector>(L"ReturnValue") : FVector(0.0f, 0.0f, 0.0f);
+    }
+#endif
+}
+
+bool AFortAthenaAIBotController::ExitAircraft()
+{
+#if WITH_SERVER_CODE
+    if (!Natives::AFortAthenaAIBotController_ExitAircraft || !Natives::AFortAthenaAIBotController_ExitAircraft(reinterpret_cast<AActor*>(this)))
+    {
+        return false;
+    }
+    AFortPlayerPawnAthena* const BotPawn = Member_PlayerBotPawn.IsAvailable() ? static_cast<AFortPlayerPawnAthena*>(PlayerBotPawn) : nullptr;
+    static UFunction* const BeginSkydivingFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:BeginSkydiving");
+    Reflection::FParams SkydiveParams(BeginSkydivingFunction, true);
+    const bool bSkydive = BotPawn && BeginSkydivingFunction && SkydiveParams.Set(L"bFromBus", true) && SkydiveParams.Call(reinterpret_cast<UObject*>(BotPawn));
+    const bool bWasRunning = IsBrainRunning(reinterpret_cast<AActor*>(this));
+    if (!bWasRunning && Natives::AFortAthenaAIBotController_StartBehaviorTree)
+    {
+        Natives::AFortAthenaAIBotController_StartBehaviorTree(reinterpret_cast<AActor*>(this), nullptr);
+    }
+    static int32_t Logged = 0;
+    if (Logged < 5)
+    {
+        ++Logged;
+        static const FName DestinationKey(L"AIEvaluator_JumpOffBus_Destination");
+        const FVector Location = BotPawn ? reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
+        const FVector Destination = BlackboardVector(reinterpret_cast<AActor*>(this), DestinationKey);
+        UCharacterMovementComponent* const Movement = BotPawn ? static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement) : nullptr;
+        // Whether the spot lies on the main navigation data (null NavData: the main one), where the tree walks it after landing.
+        FVector OnNavMesh;
+        const bool bSpotOnNavMesh = (Destination.X != 0.0f || Destination.Y != 0.0f)
+            && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Destination, OnNavMesh, nullptr, FVector(500.0f, 500.0f, 5000.0f));
+        Log::Info(L"Phoebe: {} jumps from the bus at ({:.0f}, {:.0f}, {:.0f}) for its spot ({:.0f}, {:.0f}, {:.0f}, {} the navmesh); skydive {} (skydiving {}, movement {}/{}), behavior tree {}",
+            GetName().ToStdString(), Location.X, Location.Y, Location.Z, Destination.X, Destination.Y, Destination.Z, bSpotOnNavMesh ? L"on" : L"off", bSkydive ? L"begun" : L"not begun",
+            BotPawn && AFortPlayerPawnAthena::HasIsSkydiving() && BotPawn->bIsSkydiving ? L"yes" : L"no", Movement ? static_cast<int32_t>(Movement->MovementMode) : -1,
+            Movement ? static_cast<int32_t>(Movement->CustomMovementMode) : -1,
+            bWasRunning ? L"still running" : IsBrainRunning(reinterpret_cast<AActor*>(this)) ? L"stopped by the exit's restart, started again" : L"stopped and not started");
+    }
+#endif
+    return true;
+}
+
+bool AFortAthenaAIBotController::ExitAircraftCall(AFortAthenaAIBotController* This)
+{
+    return This->ExitAircraft();
+}
+
+void AFortAthenaAIBotController::HookCallSites()
+{
+#if WITH_SERVER_CODE
+    static bool bHooked = false;
+    if (bHooked || !StaticClass())
+    {
+        return;
+    }
+    bHooked = true;
+    if (Natives::AFortAthenaAIBotController_ExitAircraftCall && Natives::AFortAthenaAIBotController_ExitAircraft)
+    {
+        Hooks::RedirectCall(L"AFortAthenaAIBotController::ExitAircraft", Natives::AFortAthenaAIBotController_ExitAircraftCall, reinterpret_cast<void*>(&ExitAircraftCall));
+    }
 #endif
 }
 

@@ -44,6 +44,22 @@ public:
     // Epic's own bots but no such UFunction (11.00). Bound once per pawn (AddUniqueDynamic).
     static void BindPossessedPawnDied(AController* Controller, AFortPawn* Pawn);
 
+    DefineUProperty(AFortPlayerPawnAthena*, PlayerBotPawn)
+
+    // 11.00: the bot's exit from the bus (Natives::AFortAthenaAIBotController_ExitAircraft; Core's name), then what the
+    // client build leaves out after it. The exit restarts the bot at the aircraft (the game mode's
+    // RestartPlayerAtPlayerStart -> FinishRestartPlayer -> Possess of the pawn it already has), and that re-possession
+    // undoes what UFortControllerComponent_Aircraft::ExitAircraft began: ACharacter::Restart puts the movement back to its
+    // default mode (no skydive, so no glider), and AAIController::OnUnPossess cleans up the brain (the tree stops, so the
+    // bot never moves again). Core's best guess at Epic's server steps there: AFortPlayerPawn::BeginSkydiving(true) on
+    // PlayerBotPawn, then the tree again (Natives::AFortAthenaAIBotController_StartBehaviorTree) when it isn't running,
+    // so BT_Phoebe goes on with its free fall (Dive, Glide; the Glide task sets HasEverJumpedFromBusAndLanded as it lands)
+    // and its gameplay branch. True when the bot left the bus.
+    bool ExitAircraft();
+    // Redirects UFortAthenaBTService_JumpOffBus's observer call (Natives::AFortAthenaAIBotController_ExitAircraftCall) to
+    // ExitAircraft. Nothing where it isn't found.
+    static void HookCallSites();
+
 private:
     // 21.40's AFortAthenaAIBotController::OnPossesedPawnDied (a UFUNCTION bound to the pawn's OnDied in OnPossess): the
     // bot's player state stores its death as a player's does (FDeathInfo through the player state's own store), which
@@ -52,6 +68,7 @@ private:
     DECLARE_FUNCTION(execOnPossesedPawnDied);
     static inline UFunction* PossesedPawnDiedFunction = nullptr;
 
+    static bool ExitAircraftCall(AFortAthenaAIBotController* This);
     static void SetStartupInventoryCall(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory);
     static inline void (*SetStartupInventoryOG)(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory) = nullptr;
 };

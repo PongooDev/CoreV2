@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/AI/AthenaNavSystem.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
@@ -10,6 +11,7 @@
 #include "Athena/Mutators/FortAthenaMutator_AI.h"
 #include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
+#include "Containers/Map.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -436,17 +438,22 @@ namespace
     struct FBotsAboard
     {
         TArray<TWeakObjectPtr<AActor>> Bots;
+        // Bots that are game members of their squad (the server's squad map), so GetSquadLeader finds them and their own
+        // UFortAthenaAIBotEvaluator_JumpOffBus picks their spot.
+        int32_t SquadMembers = 0;
         int32_t LeftOnTheirOwn = 0;
         int32_t LeftByFallback = 0;
         int32_t FallbackFailed = 0;
     };
     FBotsAboard BotsAboard;
 
-    // Core's drop fallback for one bot still aboard: the exit UFortAthenaBTService_JumpOffBus runs. False when it stays.
+    // Core's drop fallback for one bot still aboard: the exit UFortAthenaBTService_JumpOffBus runs, with what Core restores
+    // after it (AFortAthenaAIBotController::ExitAircraft). False when it stays.
     bool ExitBotFromAircraft(AActor* Controller)
     {
         UFortControllerComponent_Aircraft* const Component = AircraftComponentOf(Controller);
-        return Component && Component->IsInAircraft() && Natives::AFortAthenaAIBotController_ExitAircraft && Natives::AFortAthenaAIBotController_ExitAircraft(Controller);
+        AFortAthenaAIBotController* const BotController = Controller ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)) : nullptr;
+        return Component && Component->IsInAircraft() && BotController && BotController->ExitAircraft();
     }
 
     int32_t CountBotsAboard()
@@ -476,7 +483,8 @@ namespace
             ++Aboard;
             Left += ExitBotFromAircraft(Controller) ? 1 : 0;
         }
-        Log::Info(L"Battle Royale bots: {}: {} left the bus through their own jump service by a third of the drop, {} through Core's fallback ({} refused); {} still aboard, {} of them forced out now",
+        BotsAboard.LeftOnTheirOwn = BotsAboard.Bots.Num() - Aboard - BotsAboard.LeftByFallback;
+        Log::Info(L"Battle Royale bots: {}: {} left the bus through their own jump service, {} through Core's fallback ({} refused); {} still aboard, {} of them forced out now",
             When, BotsAboard.LeftOnTheirOwn, BotsAboard.LeftByFallback, BotsAboard.FallbackFailed, Aboard, Left);
     }
 #endif
@@ -521,10 +529,26 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     int32_t Bots = 0;
     int32_t InBus = 0;
     int32_t Restarted = 0;
+    // The squad a team's bots share where the game gave them none: a teammate's, else one clear of the match's squads,
+    // counting down from 255 as late players' do.
+    TMap<uint8_t, uint8_t> TeamSquads;
+    uint8_t NextFreeSquad = 255;
+    const auto SquadInUse = [this](uint8_t Squad)
+    {
+        for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(PlayerArray))
+        {
+            const AFortPlayerStateAthena* const Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+            if (Other && static_cast<uint8_t>(Other->SquadId) == Squad)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(this, BotControllerClass))
     {
         AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
-        const AFortPlayerStateAthena* const State = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+        AFortPlayerStateAthena* const State = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
         if (!State || !Controller->Pawn)
         {
             continue;
@@ -543,14 +567,44 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         }
         ++Boarded;
         BotsAboard.Bots.Add(TWeakObjectPtr<AActor>(Actor));
+        // The bot in its squad's map: UFortAthenaAIBotEvaluator_JumpOffBus (CL-9562734 0x124C4F0) picks a spot only for its
+        // squad's leader, AFortAthenaAIBotController::GetSquadLeader (0x109AA90), which walks the game state's squad map
+        // (+0x14A8, by SquadId). The server fills that map only through FGameMemberInfo's add (0x1337690; Core's
+        // AddPlayerStateToGameMemberInfo for the players), so with the bots never game members every bot's leader was
+        // null, no bot got a spot and none jumped on its own.
+        if (AFortPlayerStateAthena::HasSquadId() && HasGameMemberInfoArray())
+        {
+            const uint8_t Team = static_cast<uint8_t>(State->TeamIndex);
+            if (static_cast<uint8_t>(State->SquadId) == 0)
+            {
+                const uint8_t* const Shared = TeamSquads.Find(Team);
+                uint8_t Squad = Shared ? *Shared : 0;
+                for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(PlayerArray))
+                {
+                    const AFortPlayerStateAthena* const Other = Squad == 0 ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState)) : nullptr;
+                    Squad = Other && Other != State && static_cast<uint8_t>(Other->TeamIndex) == Team ? static_cast<uint8_t>(Other->SquadId) : Squad;
+                }
+                while (Squad == 0 && NextFreeSquad > 0)
+                {
+                    Squad = SquadInUse(NextFreeSquad) ? 0 : NextFreeSquad;
+                    --NextFreeSquad;
+                }
+                TeamSquads.Add(Team, Squad);
+                State->SquadId = Squad;
+            }
+            AddPlayerStateToGameMemberInfo(State);
+            BotsAboard.SquadMembers += State->UniqueId.IsValid() && static_cast<uint8_t>(State->SquadId) != 0 && Natives::FGameMemberInfo_PostReplicatedAdd ? 1 : 0;
+        }
         // AIEvaluator_Global_IsInBus: the exit (CL-9562734 0x10945E0) and the forced exit (0x10A6400) clear it and
         // GetSquadLeader (0x109AA90) reads it, but nothing in 11.00 sets it (the boarding of bots is gone with it). The two
         // HasEverJumped keys start clear with it, as on MarvelcoCode's working server.
         UObject* const Blackboard = BlackboardOf(Actor);
         if (Boarded == 1 && Blackboard)
         {
-            Log::Info(L"Battle Royale bots: {}'s blackboard as it boards: game phase {}, step {}, jump status {}", Actor->GetName().ToStdString(),
-                GetBlackboardEnum(Blackboard, GamePhaseKey), GetBlackboardEnum(Blackboard, GamePhaseStepKey), GetBlackboardEnum(Blackboard, JumpStatusKey));
+            Log::Info(L"Battle Royale bots: {}'s blackboard as it boards: game phase {}, step {}, jump status {}; team {}, squad {}, unique id {}",
+                Actor->GetName().ToStdString(), GetBlackboardEnum(Blackboard, GamePhaseKey), GetBlackboardEnum(Blackboard, GamePhaseStepKey), GetBlackboardEnum(Blackboard, JumpStatusKey),
+                static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)), AFortPlayerStateAthena::HasSquadId() ? static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)) : -1,
+                State->UniqueId.IsValid() ? L"valid" : L"none");
         }
         const bool bInBus = SetBlackboardBool(Blackboard, IsInBusKey, true);
         SetBlackboardBool(Blackboard, HasEverJumpedKey, false);
@@ -563,13 +617,13 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         // from its root so it picks the bus branch.
         Restarted += bInBus && RestartBrainOf(Actor) ? 1 : 0;
     }
-    Log::Info(L"Battle Royale bots: {} of {} player bots boarded the aircraft, {} with AIEvaluator_Global_IsInBus set, {} behavior trees restarted on the bus branch", Boarded, Bots,
-        InBus, Restarted);
+    Log::Info(L"Battle Royale bots: {} of {} player bots boarded the aircraft, {} with AIEvaluator_Global_IsInBus set, {} behavior trees restarted on the bus branch, {} in their squad's map",
+        Boarded, Bots, InBus, Restarted, BotsAboard.SquadMembers);
 
-    // Fallback (owner-approved): if by a third of the drop no bot has left through its own UFortAthenaBTService_JumpOffBus,
-    // Core spreads the rest over what is left of the drop with one FTimerManager timer each, through the same exit; and
-    // at the drop's end any bot still aboard is forced out, as OnAircraftExitedDropZone (CL-9562734 0x12EB080) does for
-    // the players only.
+    // At the drop's end any bot still aboard is forced out, as OnAircraftExitedDropZone (CL-9562734 0x12EB080) does for the
+    // players only. Fallback (owner-approved) when a bot isn't in its squad's map (no unique id, or no FGameMemberInfo add
+    // found), so no evaluator can pick its spot: from the drop's start, one FTimerManager timer per bot at its own random
+    // time over the whole drop, through the same exit.
     UWorld* const World = GetWorld();
     AFortAthenaAircraft* const FirstAircraft = GetAircraft(0);
     if (!World || !FirstAircraft || !AFortAthenaAircraft::HasDropTimes() || FirstAircraft->DropEndTime <= FirstAircraft->DropStartTime || BotsAboard.Bots.Num() == 0
@@ -580,51 +634,34 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     const float Now = World->GetTimeSeconds();
     const float DropStart = std::max(static_cast<float>(FirstAircraft->DropStartTime), Now);
     const float DropEnd = FirstAircraft->DropEndTime;
-    const float CheckAt = DropStart + (DropEnd - DropStart) / 3.0f;
-    const TWeakObjectPtr<UWorld> WeakWorld(World);
-    FTimerHandle CheckHandle;
-    World->GetTimerManager().SetTimer(CheckHandle, FTimerDelegate::CreateLambda([WeakWorld, DropEnd]()
+    const bool bFallback = BotsAboard.SquadMembers < BotsAboard.Bots.Num();
+    for (int32_t Index = 0; bFallback && Index < BotsAboard.Bots.Num(); ++Index)
     {
-        UWorld* const CheckWorld = WeakWorld.Get();
-        if (!CheckWorld)
+        const TWeakObjectPtr<AActor> Weak = BotsAboard.Bots[Index];
+        const float JumpAt = DropStart + 0.5f + FMath::FRand() * std::max(0.0f, DropEnd - DropStart - 1.5f);
+        FTimerHandle Handle;
+        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Weak]()
         {
-            return;
-        }
-        const int32_t Aboard = CountBotsAboard();
-        BotsAboard.LeftOnTheirOwn = BotsAboard.Bots.Num() - Aboard;
-        const float Remaining = DropEnd - 1.0f - CheckWorld->GetTimeSeconds();
-        if (BotsAboard.LeftOnTheirOwn > 0 || Aboard == 0 || Remaining <= 0.0f)
-        {
-            Log::Info(L"Battle Royale bots: a third into the drop {} player bots left the bus through their own jump service, {} aboard; Core's fallback stays off",
-                BotsAboard.LeftOnTheirOwn, Aboard);
-            return;
-        }
-        for (const TWeakObjectPtr<AActor>& Weak : BotsAboard.Bots)
-        {
-            FTimerHandle Handle;
-            CheckWorld->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Weak]()
+            AActor* const Controller = Weak.Get();
+            UFortControllerComponent_Aircraft* const Component = AircraftComponentOf(Controller);
+            if (!Component || !Component->IsInAircraft())
             {
-                AActor* const Controller = Weak.Get();
-                UFortControllerComponent_Aircraft* const Component = AircraftComponentOf(Controller);
-                if (!Component || !Component->IsInAircraft())
-                {
-                    return;
-                }
-                const bool bLeft = ExitBotFromAircraft(Controller);
-                BotsAboard.LeftByFallback += bLeft ? 1 : 0;
-                BotsAboard.FallbackFailed += bLeft ? 0 : 1;
-                if (BotsAboard.LeftByFallback + BotsAboard.FallbackFailed == 1)
-                {
-                    Log::Info(L"Battle Royale bots: Core's fallback takes {} off the bus: {}", Controller->GetName().ToStdString(), bLeft ? L"it left" : L"its exit refused");
-                }
-            }), std::max(0.1f, FMath::FRand() * Remaining), false);
-        }
-        Log::Info(L"Battle Royale bots: a third into the drop no player bot left the bus through its own jump service; Core's fallback takes the {} aboard at random times over the next {:.0f} s",
-            Aboard, Remaining);
-    }), std::max(0.1f, CheckAt - Now), false);
+                return;
+            }
+            const bool bLeft = ExitBotFromAircraft(Controller);
+            BotsAboard.LeftByFallback += bLeft ? 1 : 0;
+            BotsAboard.FallbackFailed += bLeft ? 0 : 1;
+            if (BotsAboard.LeftByFallback + BotsAboard.FallbackFailed == 1)
+            {
+                Log::Info(L"Battle Royale bots: Core's fallback takes {} off the bus: {}", Controller->GetName().ToStdString(), bLeft ? L"it left" : L"its exit refused");
+            }
+        }), std::max(0.1f, JumpAt - Now), false);
+    }
     FTimerHandle EndHandle;
     World->GetTimerManager().SetTimer(EndHandle, FTimerDelegate::CreateLambda([]() { ForceBotsOffAircraft(L"the drop ends"); }), std::max(0.1f, DropEnd - 0.5f - Now), false);
-    Log::Info(L"Battle Royale bots: the drop runs from {:.0f} s to {:.0f} s; Core checks the bots' own jumps at {:.0f} s", DropStart, DropEnd, CheckAt);
+    Log::Info(L"Battle Royale bots: the drop runs from {:.0f} s to {:.0f} s; {}", DropStart, DropEnd,
+        bFallback ? L"not every bot is in its squad's map, so Core's fallback takes each bot out at its own random time over the drop"
+                  : L"each bot jumps at the spot its own JumpOffBus evaluator picks");
 #endif
 }
 

@@ -21250,6 +21250,21 @@ bool Finder::ResolveGameMemberAddedLive(ptrdiff_t OwningGameStateOffset)
         Add = Add == UINTPTR_MAX ? 0 : Add;
         bReadsOwner = Add != 0;
     }
+    // 11.00 (CL-9562734 0x1337690): neither log is left, HandleGameMemberAdded is inlined without one. The body opens
+    // with mov rbx, [rdx+OwningGameState]; lea rdx, [rcx+MemberUniqueId]; movzx esi, [rcx+SquadId]; movzx ebp,
+    // [rcx+TeamIndex], then the game state's player state lookup by id. Unique in .text.
+    if (!bReadsOwner && OwningGameStateOffset > 0)
+    {
+        const int32_t Owner = static_cast<int32_t>(OwningGameStateOffset);
+        const uintptr_t Site = UniqueFunction({ 0x48, 0x8B, -1, Owner & 0xFF, (Owner >> 8) & 0xFF, (Owner >> 16) & 0xFF, (Owner >> 24) & 0xFF, 0x48, 0x8D, 0x51, -1, 0x0F, 0xB6, -1, -1,
+            0x0F, 0xB6, -1, -1, 0x48, 0x8B, -1, 0xE8 });
+        const uintptr_t Start = Site ? Finder::FunctionStart(Site) : 0;
+        if (Start && Site - Start <= 0x30 && (Byte(Site + 2) & 0xC7) == 0x82)
+        {
+            Add = Start;
+            bReadsOwner = true;
+        }
+    }
     if (!bReadsOwner)
     {
         Log::Info(L"Finder: no FGameMemberInfo::PostReplicatedAdd of 8.20's shape (0x{:X}), the server's team and squad maps stay as the game keeps them", Add ? Add - Finder::ImageBase() : 0);
@@ -22122,6 +22137,7 @@ bool Finder::ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTabl
     // observer 0x12448C0 (lea rax, observer), which reads AIEvaluator_JumpOffBus_ExecutionStatus and runs the exit:
     // cmp al, 4; jnz; mov rcx, rbx; call 0x10945E0.
     uintptr_t Found = 0;
+    uintptr_t FoundCall = 0;
     int32_t Matches = 0;
     for (int32_t Slot = 0; ServiceVTable && Slot < Slots; ++Slot)
     {
@@ -22139,6 +22155,7 @@ bool Finder::ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTabl
             {
                 ++Matches;
                 Found = Exit;
+                FoundCall = Site + 7;
             }
         }
     }
@@ -22148,7 +22165,9 @@ bool Finder::ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTabl
         return false;
     }
     Natives::AFortAthenaAIBotController_ExitAircraft = reinterpret_cast<decltype(Natives::AFortAthenaAIBotController_ExitAircraft)>(Found);
-    Log::Info(L"Finder: the bot controller's aircraft exit at 0x{:X}, run by UFortAthenaBTService_JumpOffBus's observer", Found - Finder::ImageBase());
+    Natives::AFortAthenaAIBotController_ExitAircraftCall = reinterpret_cast<uint8_t*>(FoundCall);
+    Log::Info(L"Finder: the bot controller's aircraft exit at 0x{:X}, run by UFortAthenaBTService_JumpOffBus's observer (call at 0x{:X})", Found - Finder::ImageBase(),
+        FoundCall - Finder::ImageBase());
     bResolved = true;
     return true;
 }

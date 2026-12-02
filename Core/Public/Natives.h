@@ -326,6 +326,8 @@ namespace Natives
     // 4. Needs the component's bInAircraft, the team's aircraft, the blackboard and bAircraftIsLocked clear; true when the
     // bot left. Finder::ResolveBotExitAircraftLive.
     inline bool (*AFortAthenaAIBotController_ExitAircraft)(AActor* This) = nullptr;
+    // The observer's call to it (CL-9562734 0x1244958), which Core redirects to AFortAthenaAIBotController::ExitAircraft.
+    inline uint8_t* AFortAthenaAIBotController_ExitAircraftCall = nullptr;
     // 11.00: the bot controller's behavior tree start (CL-9562734 0x10A90D0; Core's name, 21.40 keeps its
     // StopBehaviorTree): keeps InBehaviorTree (null: the kept BehaviorTree), and runs it (AAIController::RunBehaviorTree)
     // only while CachedBotManager is null or has bCanActivateBotsBrain (+0x3D0, 21.40's UAthenaAIServicePlayerBots name),

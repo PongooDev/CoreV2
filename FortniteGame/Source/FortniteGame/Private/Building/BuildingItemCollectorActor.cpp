@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Building/BuildingItemCollectorActor.h"
+#include "Building/BuildingItemWeaponUpgradeActor.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Engine/AssetManager.h"
@@ -356,7 +357,8 @@ void ABuildingItemCollectorActor::HookVTables()
     UClass* Class = StaticClass();
     UObject* CollectorDefault = Class ? Class->GetDefaultObject(false) : nullptr;
     UClass* InteractInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface");
-    if (!CollectorDefault || !HasOutputItems() || !FindObject<UClass>(nullptr, L"/Game/Athena/Items/Gameplay/VendingMachine/B_Athena_VendingMachine.B_Athena_VendingMachine_C"))
+    const bool bVendingMachines = FindObject<UClass>(nullptr, L"/Game/Athena/Items/Gameplay/VendingMachine/B_Athena_VendingMachine.B_Athena_VendingMachine_C") != nullptr;
+    if (!CollectorDefault || !HasOutputItems() || (!bVendingMachines && !ABuildingItemWeaponUpgradeActor::StaticClass()))
     {
         return;
     }
@@ -365,10 +367,25 @@ void ABuildingItemCollectorActor::HookVTables()
         Log::Error(L"Vending machine: the output timer wasn't found, so nobody gets what they pay for");
         return;
     }
-    void** VTable = Natives::ABuildingItemCollectorActor_GrantOutputDelegateVTable;
-    const int32_t Index = Natives::ABuildingItemCollectorActor_GrantOutputDelegateExecuteIndex;
-    Hooks::SwapVTable(L"ABuildingItemCollectorActor output timer Execute", VTable, Index, reinterpret_cast<void*>(&GrantOutputDelegateExecuteHK));
-    Hooks::SwapVTable(L"ABuildingItemCollectorActor output timer ExecuteIfSafe", VTable, Index + 1, reinterpret_cast<void*>(&GrantOutputDelegateExecuteIfSafeHK));
+    const int32_t GrantOutputIndex = Natives::ABuildingItemCollectorActor_GrantOutputIndex;
+    if (GrantOutputIndex >= 0)
+    {
+        // 11.00+: the timer's Execute and CheckDepositGoalReached's undelayed branch call the virtual GrantOutput, whose
+        // body is stripped in the collector and in the upgrade bench (each its own override).
+        void** CollectorVTable = *reinterpret_cast<void***>(CollectorDefault);
+        if (Finder::IsStubFunction(reinterpret_cast<uintptr_t>(CollectorVTable[GrantOutputIndex])))
+        {
+            Hooks::SwapVTable(L"ABuildingItemCollectorActor::GrantOutput", CollectorVTable, GrantOutputIndex, reinterpret_cast<void*>(&GrantOutputHK));
+        }
+        ABuildingItemWeaponUpgradeActor::HookVTables();
+    }
+    else
+    {
+        void** VTable = Natives::ABuildingItemCollectorActor_GrantOutputDelegateVTable;
+        const int32_t Index = Natives::ABuildingItemCollectorActor_GrantOutputDelegateExecuteIndex;
+        Hooks::SwapVTable(L"ABuildingItemCollectorActor output timer Execute", VTable, Index, reinterpret_cast<void*>(&GrantOutputDelegateExecuteHK));
+        Hooks::SwapVTable(L"ABuildingItemCollectorActor output timer ExecuteIfSafe", VTable, Index + 1, reinterpret_cast<void*>(&GrantOutputDelegateExecuteIfSafeHK));
+    }
 
     // From 6.20 (ItemCollectorHandle; the Playground's playsets bring vending machines with their streamed levels, the
     // Spiky Stadium's among them): the machines that begin play after the match's machines were set up
@@ -387,6 +404,11 @@ void ABuildingItemCollectorActor::HookVTables()
     {
         Hooks::RedirectCall(L"ABuildingItemCollectorActor::BeginPlay -> FinishItemSelectionSetup", SetupCall, reinterpret_cast<void*>(&FinishItemSelectionSetupHK));
     }
+    else if (const int32_t SetupIndex = Natives::ABuildingItemCollectorActor_FinishItemSelectionSetupIndex; SetupIndex >= 0)
+    {
+        // 11.00+: the virtual's slot in the collector's own vtable (a vending machine's; the upgrade bench overrides it).
+        Hooks::SwapVTable(L"ABuildingItemCollectorActor::FinishItemSelectionSetup", *reinterpret_cast<void***>(CollectorDefault), SetupIndex, reinterpret_cast<void*>(&FinishItemSelectionSetupHK));
+    }
 #endif
 }
 
@@ -396,6 +418,11 @@ void ABuildingItemCollectorActor::FinishItemSelectionSetupHK(ABuildingItemCollec
 #if WITH_SERVER_CODE
     AFortAthenaMapInfo::SetUpLateVendingMachine(This);
 #endif
+}
+
+void ABuildingItemCollectorActor::GrantOutputHK(ABuildingItemCollectorActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem)
+{
+    This->GrantOutput(PlayerController, InputItem);
 }
 
 void ABuildingItemCollectorActor::GrantOutputDelegateExecuteHK(void* DelegateInstance)

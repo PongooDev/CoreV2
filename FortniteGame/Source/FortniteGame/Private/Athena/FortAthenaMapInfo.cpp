@@ -273,6 +273,19 @@ int32_t AFortAthenaMapInfo::RollVendingMachineLevel(bool bMayBeNone)
     return RarityCount;
 }
 
+bool AFortAthenaMapInfo::HasVendingMachineRarity()
+{
+    const FScalableFloat& RarityWeights = VendingMachineRarityCount;
+    for (int32_t Level = 1; Level <= 5; ++Level)
+    {
+        if (RarityWeights.GetValueAtLevel(static_cast<float>(Level)) > 0.0f)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void AFortAthenaMapInfo::SetUpLateVendingMachine(ABuildingItemCollectorActor* Machine)
 {
 #if WITH_SERVER_CODE
@@ -290,6 +303,16 @@ void AFortAthenaMapInfo::SetUpLateVendingMachine(ABuildingItemCollectorActor* Ma
     UClass* VendingMachine = MapInfo && HasVendingMachines() ? static_cast<UClass*>(MapInfo->VendingMachineClass) : nullptr;
     if (!VendingMachine || !Machine->IsA(VendingMachine))
     {
+        return;
+    }
+    // 11.00 (CL-9603448): Chapter 2 has no vending machines; the placed ones all roll none (playlist 1083: "0 of 29
+    // vending machines spawn, 29 destroyed"), and those in Apollo's streamed levels began play later and stood, never set
+    // up (#840). A machine whose row gives its rarity stands, as in SpawnVendingMachines.
+    const FItemCollectorRow* Row = Machine->GetItemCollectorRow();
+    if ((!Row || !Row->bUseOverrideRarity) && !MapInfo->HasVendingMachineRarity())
+    {
+        Machine->K2_DestroyActor();
+        Log::Info(L"Battle Royale: vending machine {} began play after the others were set up, and the weights give no rarity: destroyed", Machine->GetName().ToStdString());
         return;
     }
     Machine->StartingGoalLevel = MapInfo->RollVendingMachineLevel(false) - 1;

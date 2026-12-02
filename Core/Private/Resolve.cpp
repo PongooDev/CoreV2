@@ -16539,6 +16539,41 @@ std::vector<uint8_t*> Finder::TrySmartConsumeResourcesRemoveCalls(UFunction* Try
     return Calls;
 }
 
+std::vector<uint8_t*> Finder::WeaponUpgradeConsumeItemsRemoveCalls(void** UpgradeActorVTable)
+{
+    // Chapter 2's upgrade bench: ABuildingItemWeaponUpgradeActor::ConsumeItems (11.00 CL-9603448 0x14CCA00, slot 0x146)
+    // checks the held weapon's UpgradeTable row and the player's materials, then takes the cost with four inlined
+    // K2_RemoveItemFromPlayer(Controller, Item, Count, false) whose inner call is the shared return-0 stub (0x3C7F80):
+    // WoodItem (0x14CCBCE), MetalItem (0x14CCBE5), BrickItem (0x14CCC02), then the weapon's definition, 1 (0x14CCC17).
+    // Each passes false in r9d (xor r9d, r9d) just before the call.
+    std::vector<uint8_t*> Calls;
+    const uintptr_t ConsumeItems = VTableEntry(UpgradeActorVTable, Natives::ABuildingItemCollectorActor_ConsumeItemsIndex);
+    if (!ConsumeItems || Finder::IsStubFunction(ConsumeItems))
+    {
+        Log::Error(L"Finder: ABuildingItemWeaponUpgradeActor::ConsumeItems (slot 0x{:X}) not found", Natives::ABuildingItemCollectorActor_ConsumeItemsIndex);
+        return Calls;
+    }
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(ConsumeItems))
+    {
+        const uint8_t* Before = reinterpret_cast<const uint8_t*>(Site) - 16;
+        const uint8_t XorR9d[] = { 0x45, 0x33, 0xC9 };
+        if (Finder::IsStubFunction(Target) && std::search(Before, Before + 16, std::begin(XorR9d), std::end(XorR9d)) != Before + 16)
+        {
+            Calls.push_back(reinterpret_cast<uint8_t*>(Site));
+        }
+    }
+    if (Calls.size() != 4)
+    {
+        Log::Error(L"Finder: ABuildingItemWeaponUpgradeActor::ConsumeItems (0x{:X}) has {} stripped K2_RemoveItemFromPlayer call(s), not 4; the bench takes nothing", ConsumeItems - Finder::ImageBase(),
+            Calls.size());
+        Calls.clear();
+        return Calls;
+    }
+    Log::Info(L"Finder: ABuildingItemWeaponUpgradeActor::ConsumeItems (0x{:X}) takes the materials and the weapon with 4 stripped K2_RemoveItemFromPlayer calls, the first at 0x{:X}",
+        ConsumeItems - Finder::ImageBase(), reinterpret_cast<uintptr_t>(Calls[0]) - Finder::ImageBase());
+    return Calls;
+}
+
 namespace
 {
     // UFortGadgetItemDefinition::ApplyGadgetData / RemoveGadgetData, by their log line. 9.00 (CL-6337466) drops both
@@ -20436,7 +20471,9 @@ bool Finder::ResolveItemCollectorGrantOutputLive(UObject* CollectorDefault, UCla
     // controller (+0x18) and item (+0x20) weak pointers, two calls to FWeakObjectPtr::Get, then tail-jumps to the
     // controller's virtual (jmp qword ptr [rdx+1478h]).
     bool bWeakLambda = false;
-    const auto IsDelegateVTable = [&LeaTargets, &bWeakLambda](uintptr_t Candidate, int32_t CreateCopyIndex)
+    int32_t GrantOutputIndex = -1;
+    bool bViaConsumeItems = false;
+    const auto IsDelegateVTable = [&LeaTargets, &bWeakLambda, &GrantOutputIndex, &bViaConsumeItems](uintptr_t Candidate, int32_t CreateCopyIndex)
     {
         void** VTable = reinterpret_cast<void**>(Candidate);
         if (!Candidate || IsInText(Candidate) || !Finder::IsReadable(VTable, (CreateCopyIndex + 3) * sizeof(void*)))
@@ -20489,40 +20526,86 @@ bool Finder::ResolveItemCollectorGrantOutputLive(UObject* CollectorDefault, UCla
             bWeakLambda = MostCallsToOne != 3;
             return true;
         }
+        // 11.00 (CL-9603448; vtable 0x7FF6FD0BCD68, CreateCopy slot 8 0x7FF6F99ECE40, Execute slot 9 0x7FF6F99EEBD0): Execute
+        // gets the item (+0x20) and the controller (+0x18), then tail-jumps to the collector's own virtual GrantOutput
+        // through the lambda's raw this (+0x10): mov rcx, [rdi+10h]; mov r9, [rcx]; jmp qword ptr [r9+0A38h].
+        if (bViaConsumeItems && MostCallsToOne == 2 && ExecuteCalls.size() == 2 && ExecuteEnd - Execute < 0x60)
+        {
+            const uintptr_t LoadThis = FindInstruction(ExecuteCalls.back().first, ExecuteEnd, { 0x48, 0x8B, 0x4F, 0x10 });
+            const uintptr_t Jump = LoadThis ? FindInstruction(LoadThis, ExecuteEnd, { 0x49, 0xFF, 0xA1 }) : 0;
+            const int32_t Displacement = Jump && Jump + 7 <= ExecuteEnd ? *reinterpret_cast<const int32_t*>(Jump + 3) : 0;
+            if (Displacement > 0 && Displacement % 8 == 0)
+            {
+                bWeakLambda = true;
+                GrantOutputIndex = Displacement / 8;
+                return true;
+            }
+        }
         return false;
     };
 
     uintptr_t CheckGoal = 0;
     uintptr_t DelegateVTable = 0;
     int32_t ExecuteIndex = -1;
-    const std::vector<std::pair<uintptr_t, uintptr_t>> DepositCalls = DepositEnd ? Finder::DirectCalls(Deposit, DepositEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-    for (const auto& [Site, Callee] : DepositCalls)
+    const auto FindDelegateIn = [&](const std::vector<std::pair<uintptr_t, uintptr_t>>& Calls)
     {
-        const uintptr_t CalleeEnd = IsInText(Callee) ? Finder::FunctionEnd(Callee) : 0;
-        for (const uintptr_t Target : LeaTargets(Callee, CalleeEnd))
+        for (const auto& [Site, Callee] : Calls)
         {
-            for (const int32_t CreateCopyIndex : { 6, 7, 8 })
+            const uintptr_t CalleeEnd = IsInText(Callee) ? Finder::FunctionEnd(Callee) : 0;
+            for (const uintptr_t Target : LeaTargets(Callee, CalleeEnd))
             {
-                if (IsDelegateVTable(Target, CreateCopyIndex))
+                for (const int32_t CreateCopyIndex : { 6, 7, 8 })
                 {
-                    CheckGoal = Callee;
-                    DelegateVTable = Target;
-                    ExecuteIndex = CreateCopyIndex + 1;
-                    break;
+                    if (IsDelegateVTable(Target, CreateCopyIndex))
+                    {
+                        CheckGoal = Callee;
+                        DelegateVTable = Target;
+                        ExecuteIndex = CreateCopyIndex + 1;
+                        break;
+                    }
                 }
             }
+            if (DelegateVTable)
+            {
+                break;
+            }
         }
-        if (DelegateVTable)
+    };
+    const std::vector<std::pair<uintptr_t, uintptr_t>> DepositCalls = DepositEnd ? Finder::DirectCalls(Deposit, DepositEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    FindDelegateIn(DepositCalls);
+
+    // 11.00 (CL-9603448): the interact (0x14DC120) only counts the use and calls the collector's virtual ConsumeItems
+    // (lea rsi, [rcx-218h]; mov rax, [rsi]; call qword ptr [rax+0A30h]); its first direct call (0x174AAF0) gets the
+    // controller. ConsumeItems (0x14CC600) takes the input and calls CheckDepositGoalReached (0x14CC080).
+    int32_t ConsumeItemsIndex = -1;
+    uintptr_t ConsumeItems = 0;
+    if (!DelegateVTable && InteractEnd)
+    {
+        const uintptr_t VirtualCall = FindInstruction(Interact, InteractEnd, { 0xFF, 0x90 });
+        const int32_t Displacement = VirtualCall ? *reinterpret_cast<const int32_t*>(VirtualCall + 2) : 0;
+        ConsumeItemsIndex = Displacement > 0 && Displacement % 8 == 0 ? Displacement / 8 : -1;
+        ConsumeItems = VTableEntry(*reinterpret_cast<void***>(CollectorDefault), ConsumeItemsIndex);
+        const uintptr_t ConsumeItemsEnd = ConsumeItems ? Finder::FunctionEnd(ConsumeItems) : 0;
+        if (ConsumeItemsEnd)
         {
-            break;
+            bViaConsumeItems = true;
+            FindDelegateIn(Finder::DirectCalls(ConsumeItems, ConsumeItemsEnd));
         }
     }
 
     const auto Rva = [](uintptr_t Address) { return Address ? Address - Finder::ImageBase() : 0; };
     if (!DelegateVTable)
     {
-        Log::Error(L"Finder: ABuildingItemCollectorActor's output timer not found (interact 0x{:X}, deposit 0x{:X}, {} calls)", Rva(Interact), Rva(Deposit), DepositCalls.size());
+        Log::Error(L"Finder: ABuildingItemCollectorActor's output timer not found (interact 0x{:X}, deposit 0x{:X}, {} calls, ConsumeItems 0x{:X})", Rva(Interact), Rva(Deposit),
+            DepositCalls.size(), Rva(ConsumeItems));
         return false;
+    }
+    if (GrantOutputIndex >= 0)
+    {
+        Natives::ABuildingItemCollectorActor_ConsumeItemsIndex = ConsumeItems ? ConsumeItemsIndex : -1;
+        Natives::ABuildingItemCollectorActor_GrantOutputIndex = GrantOutputIndex;
+        Log::Info(L"Finder: ABuildingItemCollectorActor: ConsumeItems slot 0x{:X} (0x{:X}), the output timer's Execute calls GrantOutput, slot 0x{:X}", ConsumeItemsIndex, Rva(ConsumeItems),
+            GrantOutputIndex);
     }
     Natives::ABuildingItemCollectorActor_GrantOutputDelegateVTable = reinterpret_cast<void**>(DelegateVTable);
     Natives::ABuildingItemCollectorActor_GrantOutputDelegateExecuteIndex = ExecuteIndex;
@@ -20587,6 +20670,47 @@ uint8_t* Finder::ResolveItemCollectorSelectionSetupLive(void** CollectorVTable, 
                 Slot = Index;
                 break;
             }
+        }
+    }
+    // 11.00 (CL-9603448): FinishItemSelectionSetup is virtual (slot 0x145, 0x14CF8A0: mov rdx, [rcx+788h] first), and
+    // BeginPlay (slot 0x61, 0x14C9CC0) tail-jumps to it when the tables are applied (jmp qword ptr [rax+0A28h],
+    // 0x14C9E72); the other branch binds a delegate. The slot is then what Core takes over.
+    if (Matches == 0)
+    {
+        const auto ReadsHandle = [ItemSelectionHandleOffset](uintptr_t Body)
+        {
+            return Finder::ReadsMemberAt(Body, ItemSelectionHandleOffset) || Finder::ReadsMemberAt(Body, ItemSelectionHandleOffset - 1);
+        };
+        int32_t SetupIndex = -1;
+        int32_t SetupIndices = 0;
+        for (int32_t Index = 0; Index < 0x100; ++Index)
+        {
+            const uintptr_t Function = VTableEntry(CollectorVTable, Index);
+            const uintptr_t FunctionEnd = IsInText(Function) ? Finder::FunctionEnd(Function) : 0;
+            if (!FunctionEnd || FunctionEnd <= Function || FunctionEnd - Function > 0x1000)
+            {
+                continue;
+            }
+            for (uintptr_t Jump = FindInstruction(Function, FunctionEnd, { 0xFF, 0xA0 }); Jump && Jump + 6 <= FunctionEnd; Jump = FindInstruction(Jump + 1, FunctionEnd, { 0xFF, 0xA0 }))
+            {
+                const int32_t Displacement = *reinterpret_cast<const int32_t*>(Jump + 2);
+                const int32_t TargetIndex = Displacement > 0 && Displacement % 8 == 0 ? Displacement / 8 : -1;
+                const uintptr_t Target = TargetIndex != Index ? VTableEntry(CollectorVTable, TargetIndex) : 0;
+                if (Target && ReadsHandle(Target) && TargetIndex != SetupIndex)
+                {
+                    SetupIndex = TargetIndex;
+                    Slot = Index;
+                    ++SetupIndices;
+                }
+            }
+        }
+        if (SetupIndices == 1)
+        {
+            Natives::ABuildingItemCollectorActor_FinishItemSelectionSetupIndex = SetupIndex;
+            Natives::ABuildingItemCollectorActor_FinishItemSelectionSetup = reinterpret_cast<void (*)(UObject*)>(VTableEntry(CollectorVTable, SetupIndex));
+            Log::Info(L"Finder: ABuildingItemCollectorActor::FinishItemSelectionSetup is virtual, slot 0x{:X} (0x{:X}), BeginPlay (slot 0x{:X}) jumps to it", SetupIndex,
+                VTableEntry(CollectorVTable, SetupIndex) - Finder::ImageBase(), Slot);
+            return nullptr;
         }
     }
     if (Matches != 1)

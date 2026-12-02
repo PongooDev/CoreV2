@@ -758,6 +758,9 @@ namespace Finder
     // From 3.5: the delegate instance vtable of ABuildingItemCollectorActor::CheckDepositGoalReached's output timer
     // (Natives::ABuildingItemCollectorActor_GrantOutputDelegateVTable), from CollectorDefault's interact.
     bool ResolveItemCollectorGrantOutputLive(UObject* CollectorDefault, UClass* InteractInterface);
+    // 11.00+: ABuildingItemWeaponUpgradeActor::ConsumeItems' four calls of K2_RemoveItemFromPlayer, inlined to the
+    // stripped stub: the wood, stone and metal cost, then the weapon. Empty unless all four are found.
+    std::vector<uint8_t*> WeaponUpgradeConsumeItemsRemoveCalls(void** UpgradeActorVTable);
     // From 6.20: BeginPlay's direct call of ABuildingItemCollectorActor::FinishItemSelectionSetup (the client half the
     // builds keep; Natives::ABuildingItemCollectorActor_FinishItemSelectionSetup), off the collector's vtable and its
     // ItemSelectionHandle's offset. Null where it isn't found.

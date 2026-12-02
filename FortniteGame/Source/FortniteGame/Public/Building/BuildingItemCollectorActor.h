@@ -107,7 +107,8 @@ public:
     void GrantOutput(AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem);
 
     // The timer delegate CheckDepositGoalReached sets (its lambda: the collector, the controller and the input, all
-    // weak) is left with no GrantOutput call; its instance's Execute and ExecuteIfSafe slots become Core's. And from
+    // weak) is left with no GrantOutput call; its instance's Execute and ExecuteIfSafe slots become Core's (11.00+:
+    // Execute calls the virtual GrantOutput, whose stripped slot becomes Core's instead). And from
     // 6.20, BeginPlay's call of FinishItemSelectionSetup (the client half the builds keep) goes through
     // FinishItemSelectionSetupHK, for the collectors that begin play after the match's machines were set up.
     static void HookVTables();
@@ -118,6 +119,8 @@ private:
     static void FinishItemSelectionSetupHK(ABuildingItemCollectorActor* This);
     // Its OverrideItemsTable's items for the inputs, in row order. False when the row doesn't override the loot.
     bool ApplyOverrideItems(const FItemCollectorRow& Row);
+    // 11.00+: GrantOutput's stripped virtual slot.
+    static void GrantOutputHK(ABuildingItemCollectorActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem);
     static void GrantOutputDelegateExecuteHK(void* DelegateInstance);
     static bool GrantOutputDelegateExecuteIfSafeHK(void* DelegateInstance);
 };

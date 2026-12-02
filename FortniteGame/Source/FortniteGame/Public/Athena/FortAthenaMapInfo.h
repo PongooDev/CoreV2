@@ -111,10 +111,13 @@ public:
     void SpawnVendingMachines();
     // A vending machine that begins play after the world's machines were set up (a Playground playset's, streamed in with
     // its level): its rarity rolled from the same weights (never none: it stays) and what it sells. Nothing before then.
+    // Where the weights give no rarity at all (11.00's Chapter 2: every placed machine rolls none), it is destroyed too.
     static void SetUpLateVendingMachine(ABuildingItemCollectorActor* Machine);
 
 private:
     // The rarity roll (level 0 none, then Common to Legendary): level 1 to 5 when bMayBeNone is false. A row whose weights
     // are all 0 (a playlist without machines) gives none, or Legendary when bMayBeNone is false.
     int32_t RollVendingMachineLevel(bool bMayBeNone);
+    // Whether any of Common to Legendary (levels 1 to 5) has a weight.
+    bool HasVendingMachineRarity();
 };

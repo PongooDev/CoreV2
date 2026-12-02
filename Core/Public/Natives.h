@@ -551,6 +551,11 @@ namespace Natives
     inline int32_t ABuildingItemCollectorActor_GrantOutputDelegateExecuteIndex = -1;
     // 9.00+: the output timer's delegate is a weak lambda (the collector its context), not a plain lambda.
     inline bool ABuildingItemCollectorActor_bGrantOutputDelegateIsWeakLambda = false;
+    // 11.00+ (CL-9603448): the interface's interact calls the collector's virtual ConsumeItems (slot 0x146), whose
+    // CheckDepositGoalReached sets the timer, and the delegate's intact Execute calls the virtual GrantOutput (slot
+    // 0x147), stripped to a nullsub in ABuildingItemCollectorActor and ABuildingItemWeaponUpgradeActor.
+    inline int32_t ABuildingItemCollectorActor_ConsumeItemsIndex = -1;
+    inline int32_t ABuildingItemCollectorActor_GrantOutputIndex = -1;
     inline int32_t AFortGameModeZone_CreateAIDirectorIndex = -1;
     // AFortGameModeZone::CreateAIGoalManager's slot (intact; 6.20 CL-4497486 0xECF550, slot 0x181), the call
     // AFortGameModeZone::PostInitializeComponents makes right after CreateAIDirector's (Finder::ResolveAIDirectorLive).
@@ -1437,6 +1442,8 @@ namespace Natives
     // playlist-tables delegate, sets bHasFinishedSelectionSetup and picks the first active input. BeginPlay calls it at
     // once when the playlist's tables are applied (the call Core redirects), else binds it to their delegate.
     inline void (*ABuildingItemCollectorActor_FinishItemSelectionSetup)(UObject* This) = nullptr;
+    // 11.00+: FinishItemSelectionSetup is virtual (slot 0x145); BeginPlay jumps to the slot.
+    inline int32_t ABuildingItemCollectorActor_FinishItemSelectionSetupIndex = -1;
 
     // From 7.00 (Creative), Finder::ResolveCreativeLive. The island's level record and its cloud save:
     // ULevelSaveRecord::ReadFromBuffer (7.00 0x1089B60, ReadFromDisk's 0x1069320 call with the file's bytes; it reads

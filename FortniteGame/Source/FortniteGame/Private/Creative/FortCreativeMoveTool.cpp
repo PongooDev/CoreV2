@@ -499,7 +499,12 @@ void AFortCreativeMoveTool::StartInteracting(const TArray<AActor*>& Actors)
     CalculateBounds(SelectionTransform, SelectionBounds);
 
     static UClass* BuildingActorClass = ABuildingActor::StaticClass();
-    TMulticastDelegate<AActor*>* RelevancyChanged = static_cast<TMulticastDelegate<AActor*>*>(Natives::BuildingActorRelevancyChanged);
+    // The building relevancy delegate takes (AActor*, float NewCullDistance): the replication graph's handler (10.40
+    // 0x18AB5B0) sets the actor's CullDistanceSquared to (NewCullDistance + 1000)^2. 8.40 (0x17CB57E) passes
+    // CreativeMoveTool.ForcedRelevancyDistanceWhileMoving; without it the handler squared a garbage register, so a
+    // multi-selection's farther copies stopped replicating their moves until the player came close (#848).
+    TMulticastDelegate<AActor*, float>* RelevancyChanged = static_cast<TMulticastDelegate<AActor*, float>*>(Natives::BuildingActorRelevancyChanged);
+    const float ForcedRelevancyDistance = ConsoleFloat(L"CreativeMoveTool.ForcedRelevancyDistanceWhileMoving", 55000.0f);
     for (int32_t Index = 0; Index < Selected.Num(); ++Index)
     {
         FCreativeSelectedActorInfo& Info = Selected[Index];
@@ -533,7 +538,7 @@ void AFortCreativeMoveTool::StartInteracting(const TArray<AActor*>& Actors)
         if (IsChildOf(Actor, BuildingActorClass))
         {
             Info.OriginalRelevancyDistance = static_cast<ABuildingActor*>(Actor)->CullDistance;
-            RelevancyChanged->Broadcast(Actor);
+            RelevancyChanged->Broadcast(Actor, ForcedRelevancyDistance);
         }
         else
         {

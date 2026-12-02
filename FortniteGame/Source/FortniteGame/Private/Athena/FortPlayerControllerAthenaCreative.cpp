@@ -979,6 +979,13 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
                 Log::Warning(L"Creative: {} is in the hub, but the volume manager still has them on the island {} (its game's HUD stays up)", PlayerNameOf(Controller),
                     Island->GetName().ToStdString());
             }
+            else if (State)
+            {
+                // The island's exit reached the manager (#844's 2026-12-02 log: no warning, so the server had taken
+                // the player out of the island's VolumeActivePlayers; WillPlayerRemainInVolume didn't hold the exit).
+                Log::Info(L"Creative: {} is in the hub, and the volume manager has them in {}", PlayerNameOf(Controller),
+                    Island ? Island->GetName().ToStdString() : std::wstring(L"no volume"));
+            }
         }), 3.0f, false);
     }
     // The same pawn arrives, where Epic's stripped trip would have given a new one: no island speed or flight in the hub.

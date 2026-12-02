@@ -45,6 +45,8 @@ public:
     static void BindPossessedPawnDied(AController* Controller, AFortPawn* Pawn);
 
     DefineUProperty(AFortPlayerPawnAthena*, PlayerBotPawn)
+    DefineUProperty(UObject*, CachedBotManager)
+    DefineUProperty(FString, BotPlayerName)
 
     // 11.00: the bot's exit from the bus (Natives::AFortAthenaAIBotController_ExitAircraft; Core's name), then what the
     // client build leaves out after it. The exit restarts the bot at the aircraft (the game mode's
@@ -57,7 +59,8 @@ public:
     // and its gameplay branch. True when the bot left the bus.
     bool ExitAircraft();
     // Redirects UFortAthenaBTService_JumpOffBus's observer call (Natives::AFortAthenaAIBotController_ExitAircraftCall) to
-    // ExitAircraft. Nothing where it isn't found.
+    // ExitAircraft, and the bot controller's name step's call to the stripped name pick (Finder::BotPlayerNameCall) to
+    // UFortServerBotManagerAthena::GetBotName. Nothing where they aren't found.
     static void HookCallSites();
 
 private:

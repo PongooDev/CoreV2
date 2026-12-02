@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Containers/UnrealString.h"
 #include "Math/Vector.h"
 #include "Reflection.h"
+#include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
 
 class ABuildingFoundation;
@@ -53,6 +55,19 @@ public:
     void CheckForBotBrainActivation();
     bool CanActivateBotsBrain() const;
 
+    // 11.00+: the bot names (PhoebeNameDataAsset: a default table, a China one, and one per matchmaking region; rows
+    // FFortAthenaAIBotNameDataTableRow::Name) and whether the region's list is used.
+    DefineUProperty(TAssetPtr<UObject>, BotNameDataAsset)
+    // The bot's name from the manager's name lists (Core's name: 21.40's isn't exported). 11.00's (CL-9562734 0x13BEE60)
+    // only empties OutName, so the controller's name step (0x1095850) fell back to the outfit's display name ("Turk vs
+    // Riptide", "Eternal Voyager"). Restored: a row of BotNameDataAsset's default table no bot of this match has yet,
+    // drawn at random (any row once every name is taken). Left empty when the table doesn't load, which keeps the build's
+    // own fallback.
+    void GetBotName(FString& OutName);
+    // Redirects the controller's name step's call (Finder::BotPlayerNameCall) to GetBotName.
+    static void HookGetBotNameCall(uint8_t* Call);
+
 private:
     void CacheBusDropFoundations();
+    static void GetBotNameCall(UFortServerBotManagerAthena* This, FString& OutName);
 };

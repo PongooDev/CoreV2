@@ -22172,6 +22172,33 @@ bool Finder::ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTabl
     return true;
 }
 
+uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset)
+{
+    // 11.00 CL-9562734 0x1095850, the bot controller's name step (the configure's loadout step 0x108F030 calls it): with
+    // a CachedBotManager and neither bot name cvar set, mov rcx, [r15+CachedBotManager] ... lea rdx, [r15+BotPlayerName];
+    // call 0x13BEE60, the manager's name pick, whose body is only BotPlayerName.Reset(). With the name still empty the
+    // step falls back to the cosmetic character's display name, so every bot was called after its outfit.
+    const uintptr_t Function = FunctionOf(L"Unable to retrieve a name for the bot from the Customization Loadout, setting default value");
+    const uintptr_t Window = Function ? Function + 0x80 : 0;
+    const int32_t Name = static_cast<int32_t>(BotPlayerNameOffset);
+    const uintptr_t Lea = Function && BotPlayerNameOffset > 0 ? FindInstruction(Function, Window, { 0x49, 0x8D, -1, Name & 0xFF, (Name >> 8) & 0xFF, (Name >> 16) & 0xFF, (Name >> 24) & 0xFF, 0xE8 }) : 0;
+    const int32_t Manager = static_cast<int32_t>(CachedBotManagerOffset);
+    const bool bManager = Function && CachedBotManagerOffset > 0
+        && FindInstruction(Function, Lea ? Lea : Window, { 0x48, 0x8B, -1, Manager & 0xFF, (Manager >> 8) & 0xFF, (Manager >> 16) & 0xFF, (Manager >> 24) & 0xFF }) != 0;
+    const uintptr_t Pick = Lea && (Byte(Lea + 2) & 0x38) == 0x10 ? Finder::RelativeTarget(Lea + 7, 1, 5) : 0;
+    // A leaf without unwind data: cmp dword [rdx+0Ch], 0; mov rax, rdx; mov dword [rdx+8], 0 (FString::Reset of the out name).
+    const bool bStripped = IsInText(Pick) && Finder::BodyIs(Pick, { 0x83, 0x7A, 0x0C, 0x00, 0x48, 0x8B, 0xC2, 0xC7, 0x42, 0x08, 0x00, 0x00, 0x00, 0x00 });
+    if (!bManager || !bStripped)
+    {
+        Log::Info(L"Finder: the bot controller's name step not found or the bot manager's name pick isn't stripped (0x{:X}, pick 0x{:X}), bot names stay as the build sets them",
+            Function ? Function - Finder::ImageBase() : 0, Pick ? Pick - Finder::ImageBase() : 0);
+        return nullptr;
+    }
+    Log::Info(L"Finder: the bot controller's name step 0x{:X} calls the bot manager's name pick 0x{:X} (stripped: it only empties the name) at 0x{:X}", Function - Finder::ImageBase(),
+        Pick - Finder::ImageBase(), Lea + 7 - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Lea + 7);
+}
+
 bool Finder::ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset)
 {
     static bool bSearched = false;

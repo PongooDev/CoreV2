@@ -584,6 +584,9 @@ namespace Finder
     // From 11.00: the bot controller's exit from the bus (Natives), the call after `cmp al, 4` in the blackboard observer
     // that one of UFortAthenaBTService_JumpOffBus's own (not ParentVTable's) slots binds. False where not found.
     bool ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTable, int32_t Slots);
+    // From 11.00: the bot controller's name step's call to the bot manager's name pick, where that pick is stripped to
+    // emptying the name (CL-9562734 0x10958A2 into 0x13BEE60). Null where not found or not stripped.
+    uint8_t* BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset);
     // From 11.00: the bot controller's behavior tree start and the bot manager's bCanActivateBotsBrain offset it reads
     // (Natives), off the configure step's "Can't configure player bots if no BotMutator set" log. False where not found.
     bool ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset);

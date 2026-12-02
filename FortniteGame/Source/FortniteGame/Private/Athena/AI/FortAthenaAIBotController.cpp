@@ -3,6 +3,7 @@
 #include "AI/Navigation/NavigationSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -222,6 +223,14 @@ void AFortAthenaAIBotController::HookCallSites()
     if (Natives::AFortAthenaAIBotController_ExitAircraftCall && Natives::AFortAthenaAIBotController_ExitAircraft)
     {
         Hooks::RedirectCall(L"AFortAthenaAIBotController::ExitAircraft", Natives::AFortAthenaAIBotController_ExitAircraftCall, reinterpret_cast<void*>(&ExitAircraftCall));
+    }
+    if (!Member_CachedBotManager.IsAvailable() || !Member_BotPlayerName.IsAvailable())
+    {
+        return;
+    }
+    if (uint8_t* const Call = Finder::BotPlayerNameCall(Member_CachedBotManager.GetOffsetChecked(), Member_BotPlayerName.GetOffsetChecked()))
+    {
+        UFortServerBotManagerAthena::HookGetBotNameCall(Call);
     }
 #endif
 }

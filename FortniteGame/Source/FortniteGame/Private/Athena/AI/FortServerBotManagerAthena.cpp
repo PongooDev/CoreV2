@@ -5,15 +5,20 @@
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Building/BuildingFoundation.h"
+#include "Containers/Set.h"
+#include "Engine/DataTable.h"
 #include "GameFramework/Actor.h"
+#include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
+#include "Math/UnrealMathUtility.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/WeakObjectPtr.h"
 
 void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMutator)
 {
@@ -66,6 +71,86 @@ void UFortServerBotManagerAthena::CheckForBotBrainActivation()
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
     Log::Info(L"Battle Royale navigation: {}", UAthenaNavSystem::DescribeNavigationData(World));
 #endif
+}
+
+void UFortServerBotManagerAthena::GetBotName(FString& OutName)
+{
+#if WITH_SERVER_CODE
+    OutName.Reset();
+    if (!FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    // FFortAthenaAIBotNameDataTableRow (11.00: FTableRowBase, then FString Name at +0x8).
+    struct FBotNameRow
+    {
+        uint8_t TableRowBase[0x8];
+        FString Name;
+    };
+    // UFortAthenaAIBotNameDataAsset::DefaultNameDataTable. The region tables (RegionData, by the session's matchmaking
+    // region, when UseRegionalNameList is on) need a region this server doesn't have, so the default one is read.
+    static UClass* const NameDataClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotNameDataAsset");
+    UObject* const NameData = Member_BotNameDataAsset.IsAvailable() ? BotNameDataAsset.LoadSynchronous() : nullptr;
+    const UProperty* const DefaultTableProperty = NameData && NameDataClass && NameData->IsA(NameDataClass) ? NameDataClass->FindPropertyByName(FName(L"DefaultNameDataTable", FNAME_Find)) : nullptr;
+    TAssetPtr<UObject>* const DefaultTable = DefaultTableProperty ? reinterpret_cast<TAssetPtr<UObject>*>(reinterpret_cast<uint8_t*>(NameData) + DefaultTableProperty->GetOffset_ForInternal()) : nullptr;
+    UDataTable* const Table = DefaultTable ? Cast<UDataTable>(DefaultTable->LoadSynchronous()) : nullptr;
+    if (!Table)
+    {
+        static bool bLogged = false;
+        if (!bLogged)
+        {
+            bLogged = true;
+            Log::Info(L"Battle Royale bots: {} has no bot name table ({}), so the bots keep the build's own names", GetName().ToStdString(), NameData ? NameData->GetName().ToStdString() : std::wstring(L"no name data"));
+        }
+        return;
+    }
+
+    // Names already given this match (the manager lives for one match).
+    static TWeakObjectPtr<UFortServerBotManagerAthena> NamesFor;
+    static TSet<FString> UsedNames;
+    if (NamesFor.Get() != this)
+    {
+        NamesFor = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
+        UsedNames.Empty();
+    }
+    TArray<const FString*> Free;
+    TArray<const FString*> All;
+    for (auto& Pair : Table->GetRowMap())
+    {
+        const FString& Name = reinterpret_cast<const FBotNameRow*>(Pair.Value)->Name;
+        if (Name.Len() == 0)
+        {
+            continue;
+        }
+        All.Add(&Name);
+        if (!UsedNames.Contains(Name))
+        {
+            Free.Add(&Name);
+        }
+    }
+    const TArray<const FString*>& Pool = Free.Num() > 0 ? Free : All;
+    if (Pool.Num() == 0)
+    {
+        return;
+    }
+    OutName = *Pool[FMath::Rand() % Pool.Num()];
+    UsedNames.Add(OutName);
+    if (UsedNames.Num() <= 3)
+    {
+        Log::Info(L"Battle Royale bots: {} names a bot {} from {} ({} names, {} still free)", GetName().ToStdString(), OutName.ToStdString(), Table->GetName().ToStdString(), All.Num(),
+            Free.Num() - 1);
+    }
+#endif
+}
+
+void UFortServerBotManagerAthena::GetBotNameCall(UFortServerBotManagerAthena* This, FString& OutName)
+{
+    This->GetBotName(OutName);
+}
+
+void UFortServerBotManagerAthena::HookGetBotNameCall(uint8_t* Call)
+{
+    Hooks::RedirectCall(L"UFortServerBotManagerAthena::GetBotName", Call, reinterpret_cast<void*>(&GetBotNameCall));
 }
 
 void UFortServerBotManagerAthena::CacheBusDropFoundations()

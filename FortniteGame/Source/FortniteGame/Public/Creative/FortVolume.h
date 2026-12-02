@@ -178,6 +178,10 @@ public:
     // The island the manager has the player on (its VolumeActivePlayers; 10.40 0x142B700). The client's island HUD
     // (GetMinigame, UFortCreativeMiniGameInfo) reads the same list. Null where the build has no such UFunction (pre-7.00).
     AFortVolume* GetVolumeForPlayerState(const APlayerState* PlayerState);
+    // Core's check for the server log (#866, #857): the records in the manager's spawn queue, the one spawning now first
+    // (each record's outer is its volume). A record that stays first never finished spawning, and every island apply
+    // and prefab after it waits behind it.
+    FString DescribeLevelRecordQueue() const;
 };
 
 // A player start of Creative's (from 7.00): the hub's, by each rift (PortalIndex), and the islands' own, by their tags:

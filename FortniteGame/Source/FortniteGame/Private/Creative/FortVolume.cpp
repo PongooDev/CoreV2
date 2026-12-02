@@ -7,6 +7,7 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "UObject/WeakObjectPtr.h"
 
 #include <limits>
 
@@ -187,6 +188,33 @@ bool AFortVolumeManager::AreIslandsLoading() const
     }
     const bool* Result = Params.Get<bool>(L"ReturnValue");
     return Result && *Result;
+}
+
+FString AFortVolumeManager::DescribeLevelRecordQueue() const
+{
+    // TQueue's node: NextNode, then the item (TWeakObjectPtr<ULevelSaveRecord>, bool bComplexShouldSpawn). Tail is the
+    // consumed node; the items follow it.
+    struct FRecordNode
+    {
+        FRecordNode* NextNode;
+        FWeakObjectPtr Record;
+        bool bComplexShouldSpawn;
+    };
+    if (Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
+    {
+        return TEXT("not found");
+    }
+    const FRecordNode* Tail = *reinterpret_cast<FRecordNode* const*>(reinterpret_cast<const uint8_t*>(this) + Natives::AFortVolumeManager_LevelRecordQueueTail);
+    FString Records;
+    int32_t Count = 0;
+    for (const FRecordNode* Node = Tail ? Tail->NextNode : nullptr; Node && Count < 32; Node = Node->NextNode, ++Count)
+    {
+        const UObject* Record = Node->Record.GetEvenIfUnreachable();
+        const UObject* Outer = Record ? Record->GetOuter() : nullptr;
+        Records += FString::Printf(TEXT("%s%s (%s)%s"), Count == 0 ? TEXT(": ") : TEXT(", "), Record ? *Record->GetName() : TEXT("a stale record"),
+            Outer ? *Outer->GetName() : TEXT("no outer"), Node->Record.IsValid() ? TEXT("") : TEXT(" [gone]"));
+    }
+    return Count == 0 ? FString(TEXT("empty")) : FString::Printf(TEXT("%d waiting%s"), Count, *Records);
 }
 
 AFortVolumeManager* AFortVolumeManager::Get(const UObject* WorldContextObject)

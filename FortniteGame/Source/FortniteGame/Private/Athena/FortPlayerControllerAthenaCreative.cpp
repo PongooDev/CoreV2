@@ -366,6 +366,31 @@ namespace
         {
             Log::Error(L"Finder: Creative's island load is missing a part, so players' islands don't load (see the line above)");
         }
+
+        // For the island load's log (#866, #857): the volume manager's record spawn queue, read by the first
+        // mov r64, [rcx+disp32] of the functions that bind "&AFortVolumeManager::FinishedSpawningCurrentLevelRecord".
+        // Both (ApplyLevelSaveToWorld and FinishedSpawningCurrentLevelRecord) must read the same member, else nothing is used.
+        const std::set<uintptr_t> QueueFunctions = FunctionsReferencing(L"&AFortVolumeManager::FinishedSpawningCurrentLevelRecord");
+        int32_t QueueTail = -1;
+        bool bQueueAgrees = QueueFunctions.size() >= 2;
+        for (const uintptr_t Function : bQueueAgrees ? QueueFunctions : std::set<uintptr_t>())
+        {
+            const auto* Bytes = reinterpret_cast<const uint8_t*>(Function);
+            int32_t Found = -1;
+            for (size_t Index = 0; Index + 7 <= 0x30 && Found < 0; ++Index)
+            {
+                if (Bytes[Index] == 0x48 && Bytes[Index + 1] == 0x8B && (Bytes[Index + 2] & 0xC7) == 0x81)
+                {
+                    const int32_t Displacement = *reinterpret_cast<const int32_t*>(Bytes + Index + 3);
+                    Found = Displacement >= 0x200 && Displacement < 0x2000 && Displacement % 8 == 0 ? Displacement : -1;
+                }
+            }
+            bQueueAgrees = bQueueAgrees && Found >= 0 && (QueueTail < 0 || QueueTail == Found);
+            QueueTail = Found;
+        }
+        Natives::AFortVolumeManager_LevelRecordQueueTail = bQueueAgrees ? QueueTail : -1;
+        Log::Info(L"Finder: AFortVolumeManager's record spawn queue: {}", Natives::AFortVolumeManager_LevelRecordQueueTail >= 0
+            ? std::format(L"Tail +0x{:X}", Natives::AFortVolumeManager_LevelRecordQueueTail) : std::wstring(L"not found (the island load logs no queue state)"));
     }
 }
 

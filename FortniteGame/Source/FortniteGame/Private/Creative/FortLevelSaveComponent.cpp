@@ -37,6 +37,41 @@ namespace
     // The DSS app the islands are kept in: the game's own (7.00's app_name global, 0x512EDE0, set to "creative").
     constexpr const wchar_t* CreativeAppName = L"creative";
 
+    // Core's check for #866/#857 (11.00: a new island's settings machine and later prefabs' contents never spawned after a
+    // default-record load): the island's record and the volume manager's spawn queue as the record is handed over, right
+    // after, and on a 5 s FTimerManager timer. A record still first in the queue then never finished spawning.
+    void LogIslandApply(UFortLevelSaveComponent* Component, const wchar_t* Moment)
+    {
+        AActor* const Owner = Component ? Component->GetOwner() : nullptr;
+        AFortVolume* const Volume = Cast<AFortVolume>(reinterpret_cast<UObject*>(Owner));
+        AFortVolumeManager* const Manager = Owner ? AFortVolumeManager::Get(Owner) : nullptr;
+        if (!Manager || Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
+        {
+            return;
+        }
+        const UObject* Record = Component->LevelRecord;
+        Log::Info(L"Creative: {}'s island {} {}: record {}, volume {} (VolumeState {}); the volume manager's record queue: {}",
+            Component->AccountIdOfOwner.ToString().ToStdString(), Component->GetCloudSaveFileName().ToStdString(), Moment,
+            Record ? Record->GetName().ToStdString() : L"none", Owner->GetName().ToStdString(), Volume ? static_cast<int32_t>(Volume->VolumeState) : -1,
+            Manager->DescribeLevelRecordQueue().ToStdString());
+    }
+
+    void LogIslandApplyLater(UFortLevelSaveComponent* Component)
+    {
+        AActor* const Owner = Component ? Component->GetOwner() : nullptr;
+        UWorld* const World = Owner ? Owner->GetWorld() : nullptr;
+        if (!World || Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
+        {
+            return;
+        }
+        const FWeakObjectPtr WeakComponent(Component);
+        FTimerHandle Handle;
+        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakComponent]()
+        {
+            LogIslandApply(static_cast<UFortLevelSaveComponent*>(WeakComponent.Get()), L"5 s after its record was applied");
+        }), 5.0f, false);
+    }
+
     // An FAsyncTaskResult (the island steps' delegates take it as their one parameter), built and destroyed through its
     // script struct.
     class FAsyncTaskResultStorage
@@ -724,7 +759,10 @@ void UFortLevelSaveComponent::FinalizeDownload(const std::string& Contents)
     Record->NotifyFinishedRead(true);
     if (!AppliesSaveAfterLoad())
     {
+        LogIslandApply(this, L"is read, its record goes to the world");
         ApplySaveToWorld();
+        LogIslandApply(this, L"was handed to the volume manager");
+        LogIslandApplyLater(this);
     }
     FinishPlotLoad(true, L"");
 #endif
@@ -750,7 +788,10 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     {
         static_cast<UFortMutatorListComponent*>(Lists[0])->SetPropertyOverrides(TMap<FString, FString>());
     }
+    LogIslandApply(this, L"is new, its playset's record goes to the world");
     ApplySaveToWorld();
+    LogIslandApply(this, L"was handed to the volume manager");
+    LogIslandApplyLater(this);
     FinishPlotLoad(true, L"");
 #endif
 }

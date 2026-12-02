@@ -451,6 +451,10 @@ namespace Natives
     inline AWorldSettings* (*UWorld_GetWorldSettings)(const UWorld* This, bool bCheckStreamingPersistent, bool bChecked) = nullptr;
     inline void (*UWorld_AddNetworkActor)(UWorld* This, AActor* Actor) = nullptr;
     inline AActor* (*UWorld_SpawnActor)(UWorld* This, UClass* Class, const FTransform* UserTransformPtr, const FActorSpawnParameters& SpawnParameters) = nullptr;
+    // UE 4.24 (11.00 CL-9603448 0x3368FD0): FActorSpawnParameters' bRemoteOwned..bAllowDuringConstructionScript are uint8
+    // bits at +0x29 and ESpawnActorNameMode NameMode is at +0x2A. Before (10.40 0x315A830) they are uint16 bits at +0x2A.
+    // ResolveSpawnContext (Resolve.cpp) reads which from SpawnActor's own tests.
+    inline bool bSpawnParametersFlagsAt29 = false;
     inline void (*UScriptStruct_CopyScriptStruct)(const UScriptStruct* This, void* Dest, const void* Src, int32_t ArrayDim) = nullptr;
     inline void (*FFrame_Step)(FFrame* This, UObject* Context, void* const Result) = nullptr;
     inline void (*FFastArraySerializer_MarkArrayDirty)(FFastArraySerializer* This) = nullptr;

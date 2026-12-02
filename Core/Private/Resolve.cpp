@@ -6156,6 +6156,26 @@ namespace
         RequireSlot(L"UObject::NeedsLoadForServer", Natives::UObject_NeedsLoadForServerIndex, ClientSlot >= 0 ? ClientSlot + 1 : -1);
 
         Require(L"UWorld::SpawnActor", Natives::UWorld_SpawnActor, FunctionOf(L"SpawnActor failed because no class was specified"));
+
+        // SpawnActor tests bNoFail (bit 1) and bAllowDuringConstructionScript (bit 3) as `test byte ptr [reg+disp8], imm8`
+        // (F6 4x disp 02/08): at +0x2A up to UE 4.23 (10.40 0x315AADF), at +0x29 from UE 4.24 (11.00 CL-9603448 0x3369229).
+        const uintptr_t SpawnActor = reinterpret_cast<uintptr_t>(Natives::UWorld_SpawnActor);
+        const uintptr_t SpawnActorEnd = SpawnActor ? (std::min)(Finder::FunctionEnd(SpawnActor), SpawnActor + 0x1000) : 0;
+        int32_t TestsAt29 = 0;
+        int32_t TestsAt2A = 0;
+        for (uintptr_t Address = SpawnActor; Address && Address + 4 <= SpawnActorEnd; ++Address)
+        {
+            if (Byte(Address) == 0xF6 && (Byte(Address + 1) & 0xF8) == 0x40 && Byte(Address + 1) != 0x44 && (Byte(Address + 3) == 0x02 || Byte(Address + 3) == 0x08))
+            {
+                TestsAt29 += Byte(Address + 2) == 0x29;
+                TestsAt2A += Byte(Address + 2) == 0x2A;
+            }
+        }
+        Natives::bSpawnParametersFlagsAt29 = TestsAt29 >= 2 && TestsAt2A == 0;
+        if (Natives::bSpawnParametersFlagsAt29)
+        {
+            Log::Info(L"Finder: FActorSpawnParameters keeps its flags in a byte at +0x29 (UE 4.24), {} tests in SpawnActor", TestsAt29);
+        }
     }
 
     void ResolveAbilitySystem()

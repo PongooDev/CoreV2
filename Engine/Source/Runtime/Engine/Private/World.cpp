@@ -118,7 +118,20 @@ bool UWorld::Listen(FURL& InURL)
 
 AActor* UWorld::SpawnActor(UClass* InClass, FTransform const* UserTransformPtr, const FActorSpawnParameters& SpawnParameters)
 {
-    return Natives::UWorld_SpawnActor(this, InClass, UserTransformPtr, SpawnParameters);
+    if (!Natives::bSpawnParametersFlagsAt29)
+    {
+        return Natives::UWorld_SpawnActor(this, InClass, UserTransformPtr, SpawnParameters);
+    }
+    // UE 4.24's layout (Natives::bSpawnParametersFlagsAt29): the flags are a byte at +0x29, which is padding in Core's
+    // struct, and NameMode (Required_Fatal) is at +0x2A. Left unset, the stack's byte there made 11.00 spawn the bus
+    // jump's pawn as remotely owned: PostSpawnInitialize swapped its roles, so the server's pawn was a simulated proxy
+    // and every move and ability the client sent was refused (CoreV2 #846).
+    FActorSpawnParameters Parameters = SpawnParameters;
+    uint8_t* const Raw = reinterpret_cast<uint8_t*>(&Parameters);
+    Raw[0x29] = static_cast<uint8_t>((SpawnParameters.IsRemoteOwned() ? 1 : 0) | (SpawnParameters.bNoFail ? 2 : 0) | (SpawnParameters.bDeferConstruction ? 4 : 0) | (SpawnParameters.bAllowDuringConstructionScript ? 8 : 0));
+    Raw[0x2A] = 0;
+    Raw[0x2B] = 0;
+    return Natives::UWorld_SpawnActor(this, InClass, UserTransformPtr, Parameters);
 }
 
 AWorldSettings* UWorld::GetWorldSettings(bool bCheckStreamingPersistent, bool bChecked) const

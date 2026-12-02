@@ -190,6 +190,9 @@ public:
     DefineUProperty(FMulticastScriptDelegate, OnFinishedLoadingCloudFiles)
     DefineUProperty(UObject*, RestrictedPlotDefinition)
     DefineUProperty(bool, bLoadPlaysetFromPlot)
+    // 10.40+: set on the hub volume's component (11.00: FortHubVolume). The hub's game starts the moment its first player is added
+    // (11.00 AFortMinigame::StartMinigameCountdown 0x18A24C0) and has no time limit (SetMinigameState's InProgress, 0x189EFD0).
+    DefineOptionalUProperty(bool, bCuratedHub)
     DefineUStructProperty(FUniqueNetIdRepl, AccountIdOfOwner)
     DefineUProperty(UFortCreativeRealEstatePlotItem*, LoadedPlot)
     DefineUProperty(FString, LoadedPlotInstanceId)

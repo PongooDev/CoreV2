@@ -380,6 +380,8 @@ private:
     // again from PreGame, which sets bIsRestarting.
     bool IsRestartPending() const;
     bool IsRestarting() const;
+    // Epic's (11.00 0x188ECA0): the game's volume's UFortLevelSaveComponent::bCuratedHub, which 10.40 has too.
+    bool IsCuratedHub() const;
 
     // OutRotation and bOutRespawningOnGround where the build answers them (7.40: OutRotation from 7.30).
     bool OverridePlayerSpawnLocation(APawn* PlayerPawn, AFortPlayerStateAthena* PlayerState, FVector& OutLocation, FRotator* OutRotation = nullptr, bool* bOutRespawningOnGround = nullptr);

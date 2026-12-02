@@ -22,6 +22,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Creative/FortLevelSaveComponent.h"
 #include "Creative/FortVolume.h"
 #include "UObject/UnrealType.h"
 #include "Pawns/FortPlayerPawn.h"
@@ -1153,6 +1154,13 @@ bool AFortMinigame::IsRestarting() const
     return PendingRestartOffset >= 0 && EFortMinigameState::HasTransitioning() && *(reinterpret_cast<const uint8_t*>(this) + PendingRestartOffset + 2) != 0;
 }
 
+bool AFortMinigame::IsCuratedHub() const
+{
+    AFortVolume* GameVolume = Volume;
+    const UFortLevelSaveComponent* LevelSave = GameVolume ? UFortLevelSaveComponent::GetForVolume(reinterpret_cast<AActor*>(GameVolume)) : nullptr;
+    return LevelSave && LevelSave->bCuratedHub;
+}
+
 void AFortMinigame::AdvanceState()
 {
     Reflection::FParams(FindStaticFunction_AdvanceState(), true).Call(this);
@@ -1299,6 +1307,16 @@ void AFortMinigame::TransitionPlayersToMinigameStart()
     // stripped too). A restart sends everyone (#607): Setup goes to Transitioning on bIsRestarting even when all start
     // where they stand, and DetermineSpawnLocation answers CurrentLocation with the pawn's own place (8.40 0x13FC0D0).
     // The arrival is where the start's stasis and the Game Starting Inventory's items come from.
+    // The hub's own game (#868, 11.00): it starts as its first player is added, and the hub has no spawn pads
+    // (PlayerStartComponents empty: "ChoosePlayerStart_Implementation - Failed to find valid player start"), so
+    // DetermineSpawnLocation (0x18833A0) falls back to GetAirSpawnLocation (0x18869D0), 150 m over the hub. Its players
+    // stand at the hub's own starts already (the game mode's spawn, the trip back to the hub), and they stay there.
+    if (IsCuratedHub())
+    {
+        Log::Info(L"Minigame: {} is the hub's own game, and its players start where they stand", GetName().ToStdString());
+        AdvanceTransitionNextTick();
+        return;
+    }
     const bool bRestarting = IsRestarting();
     const uint8_t CurrentLocation = EFortMinigamePlayerSpawnLocationSetting::GetCurrentLocation();
     int32_t Travelling = 0;

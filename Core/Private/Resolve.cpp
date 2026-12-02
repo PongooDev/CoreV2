@@ -10977,6 +10977,82 @@ bool Finder::ResolveLoadoutSwapMutatorLive(ptrdiff_t CurrentLoadoutIndexOffset, 
     return true;
 }
 
+bool Finder::ResolveCrucibleMutatorLive(ptrdiff_t DetermineControlTypeTimerHandleOffset, FCrucibleMutatorSites& OutSites)
+{
+    // 11.00 (CL-9562734) AFortAthenaMutator_Crucible::FortGameModeAthena_OnPostLogin (0x14197A0, slot 0x130; the base's
+    // is the shared xor al, al stub): with authority, lea rcx, [rdi+318h]; mov rdx, rbx; call keeps the controller in a
+    // TWeakObjectPtr, then lea rax, <ret stub> builds a UObject delegate on this and SetTimer puts it in
+    // DetermineControlTypeTimerHandle (lea rdx, [rdi+528h], 0.5 s, looping). The bound method is stripped.
+    OutSites = FCrucibleMutatorSites();
+    void** CrucibleVTable = DetermineControlTypeTimerHandleOffset > 0 ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_Crucible") : nullptr;
+    void** MutatorVTable = CrucibleVTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator") : nullptr;
+    if (!CrucibleVTable || !MutatorVTable)
+    {
+        return false;
+    }
+    int32_t Matches = 0;
+    for (int32_t Index = 0; Index < 0x200; ++Index)
+    {
+        const uintptr_t Own = VTableEntry(CrucibleVTable, Index);
+        const uintptr_t Base = VTableEntry(MutatorVTable, Index);
+        if (!Own || !Base || Own == Base || !Finder::TakesMemberAddressAt(Own, static_cast<int32_t>(DetermineControlTypeTimerHandleOffset)))
+        {
+            continue;
+        }
+        uintptr_t StubLea = 0;
+        for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Own))
+        {
+            if (!StubLea && Finder::IsStubFunction(Taken))
+            {
+                StubLea = Lea;
+            }
+        }
+        if (!StubLea)
+        {
+            continue;
+        }
+        // The controller's weak pointer: the first lea rcx, [r64+disp32] of a member past AActor's before the binding.
+        ptrdiff_t ControllerOffset = 0;
+        const uintptr_t End = Finder::FunctionEnd(Own);
+        for (uintptr_t Address = Own; Address < StubLea && Address < End && !ControllerOffset;)
+        {
+            hde64s Instruction{};
+            const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
+            if (!Length || (Instruction.flags & F_ERROR))
+            {
+                break;
+            }
+            const int32_t Base = Instruction.modrm_rm | (Instruction.rex_b << 3);
+            const int32_t Destination = Instruction.modrm_reg | (Instruction.rex_r << 3);
+            const int32_t Displacement = static_cast<int32_t>(Instruction.disp.disp32);
+            if (Instruction.opcode == 0x8D && Instruction.rex_w && Instruction.modrm_mod == 2 && Instruction.modrm_rm != 4 && Base != 5 && Destination == 1
+                && Displacement > 0x200 && Displacement != DetermineControlTypeTimerHandleOffset)
+            {
+                ControllerOffset = Displacement;
+            }
+            Address += Length;
+        }
+        if (!ControllerOffset)
+        {
+            continue;
+        }
+        OutSites.OnPostLogin = Own;
+        OutSites.DetermineControlTypeLea = reinterpret_cast<uint8_t*>(StubLea);
+        OutSites.PlayerControllerOffset = ControllerOffset;
+        ++Matches;
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: AFortAthenaMutator_Crucible::FortGameModeAthena_OnPostLogin not found ({} candidates)", Matches);
+        OutSites = FCrucibleMutatorSites();
+        return false;
+    }
+    Log::Info(L"Finder: AFortAthenaMutator_Crucible::FortGameModeAthena_OnPostLogin 0x{:X} keeps the controller at +0x{:X} and binds the stub at 0x{:X} (DetermineControlTypeTimerHandle +0x{:X})",
+        OutSites.OnPostLogin - Finder::ImageBase(), OutSites.PlayerControllerOffset, reinterpret_cast<uintptr_t>(OutSites.DetermineControlTypeLea) - Finder::ImageBase(),
+        DetermineControlTypeTimerHandleOffset);
+    return true;
+}
+
 bool Finder::ResolvePickupGivenLive()
 {
     // IFortInventoryOwnerInterface's OnPickupPreGiven and OnPickupPostGiven, two neighbouring slots. 8.50's player

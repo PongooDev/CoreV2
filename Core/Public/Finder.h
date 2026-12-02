@@ -97,6 +97,16 @@ namespace Finder
         uint8_t* SetLoadoutLea = nullptr;
     };
 
+    // 10.40's The Combine (AFortAthenaMutator_Crucible): its FortGameModeAthena_OnPostLogin override, which keeps the
+    // player's controller (an unreflected TWeakObjectPtr) and binds the stripped DetermineControlType into
+    // DetermineControlTypeTimerHandle's looping timer.
+    struct FCrucibleMutatorSites
+    {
+        uintptr_t OnPostLogin = 0;
+        uint8_t* DetermineControlTypeLea = nullptr;
+        ptrdiff_t PlayerControllerOffset = 0;
+    };
+
     struct FPlayerSpawnQuerySites
     {
         uintptr_t PickSpawnActor = 0;
@@ -714,6 +724,7 @@ namespace Finder
     bool ResolveAshtonMutatorLive(ptrdiff_t VillainLeaderPCOffset, ptrdiff_t VillainLeaderItemDefOffset, ptrdiff_t VillainItemDefsOffset, ptrdiff_t RespawnsRemainingOffset, FAshtonMutatorSites& OutSites);
     // False (and OutSites empty) where the build has no Swap mutator or its SetLoadout doesn't read CurrentLoadoutIndexOffset.
     bool ResolveLoadoutSwapMutatorLive(ptrdiff_t CurrentLoadoutIndexOffset, FLoadoutSwapSites& OutSites);
+    bool ResolveCrucibleMutatorLive(ptrdiff_t DetermineControlTypeTimerHandleOffset, FCrucibleMutatorSites& OutSites);
     // IFortInventoryOwnerInterface::OnPickupPreGiven and OnPickupPostGiven (Natives::IFortInventoryOwnerInterface_OnPickupPreGivenIndex,
     // _OnPickupPostGivenIndex), from the player controller's interface vtable; needs ResolveInventoryOwnerLive first.
     // AFortAthenaMutator_Ashton's override of FortGameStateAthena_CanInteractWithGameObject: the vtable slot

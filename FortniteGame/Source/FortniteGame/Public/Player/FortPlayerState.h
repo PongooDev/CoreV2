@@ -134,6 +134,8 @@ public:
     DefineUProperty(uint8_t, CharacterGender)
     DefineUProperty(UCustomCharacterPart*, CharacterParts)
     DefineUProperty(int32_t, WorldPlayerId)
+    // The player's platform code (WIN, PSN, XBL, SWT, AND, IOS, ...), from 3.3.
+    DefineOptionalUProperty(FString, Platform)
     DefineUProperty(bool, bIsFinalizingExperience)
     DefineUStructArrayProperty(FFortExperienceDelta, ExperienceDeltas)
     DefineUProperty(bool, bAreZoneStatsFinalized)

@@ -8,6 +8,7 @@
 #include "AI/Navigation/NavigationSystem.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortPlayerStateAthena.h"
@@ -2797,6 +2798,16 @@ void UFortCheatManager::SpawnBot(const FString& Arguments)
     if (!World)
     {
         Reply(TEXT("You have no pawn to spawn bots around"));
+        return;
+    }
+    // Creative never had player bots, and a bot's player state has no UniqueId. AFortMinigame::AddMinigamePlayer
+    // (CL-9562734 0x1879CD0) adds a blank entry for a new player and asks GetPlayerStateFromUniqueId (0x32AB950) for its
+    // id while it is still blank; that call matches a blank id to the first player state without one, so with a bot in
+    // the game state it answers the bot, logs "Already registered with the minigame" and leaves the blank entry: the
+    // island's game then starts without its players.
+    if (AFortPlayerControllerAthena::IsCreativeMatch(reinterpret_cast<UObject*>(World)))
+    {
+        Reply(TEXT("spawnbot is for Battle Royale matches: Creative's island games can't take player bots"));
         return;
     }
     AFortGameModeAthena* GameMode = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()));

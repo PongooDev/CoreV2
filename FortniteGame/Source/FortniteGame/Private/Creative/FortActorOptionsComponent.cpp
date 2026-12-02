@@ -91,6 +91,11 @@ bool UFortActorOptionsComponent::SetPropertyOverrides(const TMap<FString, FStrin
         {
             OptionValues.Add(Option.Key, Value);
         }
+        else
+        {
+            // Dropped as the game drops it; logged for #822 ("some settings refuse to change").
+            UE_LOG(LogFortCreative, Warning, TEXT("PLAYER OPTIONS: %s: option %s has no value named \"%s\", so it keeps its value"), *Owner->GetName(), *Option.Key, *Option.Value);
+        }
     }
     return SetPropertyOverrideValues(OptionValues);
 }

@@ -5,6 +5,7 @@
 #include "GameFramework/OnlineReplStructs.h"
 #include "Internationalization/Text.h"
 #include "Reflection.h"
+#include "StructArray.h"
 #include "Misc/DateTime.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/ScriptDelegates.h"
@@ -39,6 +40,16 @@ public:
     DefineUProperty(TArray<FString>, WhiteList)
 };
 
+// A text in one locale (8.20+; FLocalizedStringPair): the links service's and an island's description.
+struct FLocalizedStringPair
+{
+    DefineUnrealStruct(FLocalizedStringPair, FortniteGame)
+
+public:
+    DefineUProperty(FString, Locale)
+    DefineUProperty(FString, TextLiteral)
+};
+
 // The published island a volume holds (from 7.10; 21.40's FCreativeLoadedLinkData): its code (Mnemonic) and, from
 // 8.00, the rest of its link. The game's mnemonic load fills it from the links service's answer and empties it for an
 // island with no link (8.20 0x11EF4D0, LoadedLinkData at +0x280).
@@ -48,6 +59,19 @@ struct FCreativeLoadedLinkData
 
 public:
     DefineUProperty(FString, Mnemonic)
+    // The island's description, which the island menu's Description tab shows (checked on 10.40: UFortCreativeMoreInfoPanel::
+    // InitializeData, 0x3A5D3B0: the name box from LinkTitle, the three description lines from IslandIntroduction split
+    // at line breaks). 8.20+ keep them per locale (FLocalizedStringPair; the client picks its culture's, else the first);
+    // 7.10 to 8.00 as plain strings, which the *String members resolve to there.
+    DefineUStructArrayProperty(FLocalizedStringPair, LinkTitle)
+    DefineUStructArrayProperty(FLocalizedStringPair, LinkTagline)
+    DefineUStructArrayProperty(FLocalizedStringPair, IslandIntroduction)
+    DefineRenamedUProperty(FString, LinkTitleString, LinkTitle)
+    DefineRenamedUProperty(FString, LinkTaglineString, LinkTagline)
+    DefineRenamedUProperty(FString, IslandIntroductionString, IslandIntroduction)
+    DefineOptionalUProperty(FString, LinkYoutubeId)
+    static bool HasLocalizedDescription() { return Member_LinkTitle.IsAvailable() && Member_LinkTagline.IsAvailable() && Member_IslandIntroduction.IsAvailable(); }
+    static bool HasStringDescription() { return Member_LinkTitleString.IsAvailable() && Member_LinkTaglineString.IsAvailable() && Member_IslandIntroductionString.IsAvailable(); }
 };
 
 // The MCP's answer to a profile command (UMcpProfileGroup's FMcpQueryResult): bSucceeded is its first member.
@@ -79,6 +103,9 @@ public:
     DefineOptionalUProperty(FString, IslandTitle)
     DefineOptionalUProperty(FString, IslandTagline)
     DefineOptionalUProperty(FString, YoutubeVideoId)
+    DefineOptionalUProperty(FString, IslandInfoLocale)
+    DefineOptionalUProperty(FString, IslandIntroduction)
+    static bool HasDescription() { return Member_IslandTitle.IsAvailable() && Member_IslandIntroduction.IsAvailable(); }
     // 9.00's publish info and dates (island_code, last_published_version, last_used_date, deleted_at; 10.10's item
     // loader 0x1743F30). DeletedAt is FDateTime::MaxValue for an island that isn't deleted.
     DefineOptionalUProperty(FString, IslandCode)
@@ -195,6 +222,11 @@ public:
     // The code of the published island loaded here (LoadedLinkData), empty for a player's own island and before 7.10.
     DefineUStructProperty(FCreativeLoadedLinkData, LoadedLinkData)
     FString GetLoadedMnemonic() const { return Member_LoadedLinkData.IsAvailable() ? static_cast<FString>(LoadedLinkData.Mnemonic) : FString(); }
+    // Core's (Epic's server half is stripped): the loaded plot's title, tagline, video and introduction into
+    // LoadedLinkData, which the island menu's Description tab reads; run as a player's island loads and unloads (emptied
+    // then) and after its description is saved (SetCreativePlotMetadata). A published island loaded by its code keeps
+    // the link the game's mnemonic load gives it.
+    void UpdateLoadedLinkDataFromPlot();
 
     static bool IsAvailable() { return StaticClass() && Member_LoadedPlot.IsAvailable() && Member_AccountIdOfOwner.IsAvailable(); }
     // Whether the island's playset comes with its plot (bLoadPlaysetFromPlot: the stream component streams the plot's).

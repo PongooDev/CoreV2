@@ -561,6 +561,18 @@ void AFortPlayerControllerAthena::OnUpdateCreativePlotDataComplete(const FMcpQue
     {
         Log::Warning(L"Creative: {}'s island description wasn't saved: {}", PlayerNameOf(this), ErrorCode.ToStdString());
     }
+    else if (UMcpProfile* Profile = GetCreativeProfile())
+    {
+        // The Description tab reads the island's LoadedLinkData (10.40 0x3A5D3B0), not the plot item.
+        for (TObjectIterator<UFortLevelSaveComponent> It; It; ++It)
+        {
+            UFortCreativeRealEstatePlotItem* Plot = It->LoadedPlot;
+            if (Plot && reinterpret_cast<UObject*>(Plot)->GetOuter() == reinterpret_cast<UObject*>(Profile))
+            {
+                It->UpdateLoadedLinkDataFromPlot();
+            }
+        }
+    }
     ClientPublishMyCurrentCreativePlotComplete(ErrorCode, FString());
 #endif
 }

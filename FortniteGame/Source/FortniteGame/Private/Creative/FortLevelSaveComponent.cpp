@@ -450,6 +450,50 @@ void UFortLevelSaveComponent::RefreshCheckpointDate()
 #endif
 }
 
+void UFortLevelSaveComponent::UpdateLoadedLinkDataFromPlot()
+{
+#if WITH_SERVER_CODE
+    UFortCreativeRealEstatePlotItem* Plot = LoadedPlot;
+    AActor* Volume = reinterpret_cast<AActor*>(GetVolume());
+    const bool bLocalized = FCreativeLoadedLinkData::HasLocalizedDescription() && FLocalizedStringPair::StaticStruct();
+    if (!Volume || !Member_LoadedLinkData.IsAvailable() || !UFortCreativeRealEstatePlotItem::HasDescription()
+        || (!bLocalized && !FCreativeLoadedLinkData::HasStringDescription()))
+    {
+        return;
+    }
+    // No plot (the island unloaded): emptied, so the volume's next island doesn't show this one's description.
+    const FString Title = Plot ? Plot->IslandTitle : FString();
+    const FString Tagline = Plot ? Plot->IslandTagline : FString();
+    const FString Introduction = Plot ? Plot->IslandIntroduction : FString();
+    FCreativeLoadedLinkData& Link = LoadedLinkData;
+    if (bLocalized)
+    {
+        const FString Locale = Plot ? Plot->IslandInfoLocale : FString();
+        const auto SetText = [&Locale](TStructArray<FLocalizedStringPair>& Pairs, const FString& Text)
+        {
+            Pairs.Empty();
+            if (!Text.IsEmpty())
+            {
+                FLocalizedStringPair& Pair = Pairs.AddDefaulted();
+                Pair.Locale = Locale;
+                Pair.TextLiteral = Text;
+            }
+        };
+        SetText(Link.LinkTitle, Title);
+        SetText(Link.LinkTagline, Tagline);
+        SetText(Link.IslandIntroduction, Introduction);
+    }
+    else
+    {
+        Link.LinkTitleString = Title;
+        Link.LinkTaglineString = Tagline;
+        Link.IslandIntroductionString = Introduction;
+    }
+    Link.LinkYoutubeId = Plot ? Plot->YoutubeVideoId : FString();
+    Volume->ForceNetUpdate();
+#endif
+}
+
 void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem)
 {
 #if WITH_SERVER_CODE
@@ -503,6 +547,7 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
     }
     LoadedPlot = PlotItem;
     LoadedPlotInstanceId = PlotItem->GetItemId();
+    UpdateLoadedLinkDataFromPlot();
     bIsLoaded = false;
     reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
 
@@ -833,6 +878,7 @@ void UFortLevelSaveComponent::UnloadPlotForUser()
     }
     LoadedPlot = nullptr;
     LoadedPlotInstanceId = FString();
+    UpdateLoadedLinkDataFromPlot();
     bIsLoaded = false;
     reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
 #endif

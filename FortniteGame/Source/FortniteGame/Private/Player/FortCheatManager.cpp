@@ -749,7 +749,7 @@ namespace
         { L"Items", L"GiveAmmo", L"giveammo [name] [amount]", L"ammo, your gun's without a name", ECheatMode::Both },
         { L"Items", L"GiveTrap", L"givetrap <name> [level] [count]", L"a trap", ECheatMode::Both },
         { L"Items", L"GiveGadget", L"givegadget <name> [level]", L"a gadget", ECheatMode::Both },
-        { L"Items", L"GiveSpecificItem", L"givespecificitem <path or name> [count] [level]", L"any item (giveitem)", ECheatMode::Both },
+        { L"Items", L"GiveSpecificItem", L"givespecificitem <path or name> [count] [level]", L"any item (giveitem, give)", ECheatMode::Both },
         { L"Items", nullptr, L"spawnpickup <path or name> [count] [level]", L"drop an item as if from your inventory", ECheatMode::Both },
         { L"Items", nullptr, L"forcedrop [slot | name | all]", L"drop the held item (or that one), even undroppable ones", ECheatMode::Both },
         { L"Items", L"GiveResources", L"giveresources [amount]", L"wood, stone, metal (givewood...)", ECheatMode::Both },

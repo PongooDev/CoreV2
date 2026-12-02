@@ -3377,6 +3377,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
         { L"setmaxshield", &UFortCheatManager::SetMaxShield },
         { L"clearequippeditem", &UFortCheatManager::ClearEquippedItem },
         { L"giveitem", &UFortCheatManager::GiveItem },
+        { L"give", &UFortCheatManager::GiveItem },
         { L"spawnpickup", &UFortCheatManager::SpawnPickup },
         { L"forcedrop", &UFortCheatManager::ForceDrop },
         { L"setscale", &UFortCheatManager::SetScale },

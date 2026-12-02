@@ -386,6 +386,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Animation\FortAnimNotify_TriggerGameplayAbility.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AthenaBarrierFlag.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AthenaBarrierObjective.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\FortControllerComponent_MapDiscoverability.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AthenaBigBaseWall.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\CoreSnowMeshRoot.h" />
     <ClInclude Include="..\FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Public\MeshNetworkSubsystem.h" />

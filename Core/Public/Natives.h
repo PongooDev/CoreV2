@@ -318,6 +318,11 @@ namespace Natives
     // 11.00: UFortControllerComponent_Aircraft::EnterAircraft (CL-9562734 0x15B2010, CL-9603448 0x15B27D0), off its
     // "EnterAircraft: [%s] is attempting to enter aircraft after having already exited." log. Finder::ResolveEnterAircraftLive.
     inline void (*UFortControllerComponent_Aircraft_EnterAircraft)(UFortControllerComponent_Aircraft* This, AFortAthenaAircraft* InAircraft) = nullptr;
+    // 11.00: the bot controller's exit from the bus (CL-9562734 0x10945E0; Core's name, 21.40's isn't exported), which
+    // UFortAthenaBTService_JumpOffBus's blackboard observer (0x12448C0) runs once AIEvaluator_JumpOffBus_ExecutionStatus is
+    // 4. Needs the component's bInAircraft, the team's aircraft, the blackboard and bAircraftIsLocked clear; true when the
+    // bot left. Finder::ResolveBotExitAircraftLive.
+    inline bool (*AFortAthenaAIBotController_ExitAircraft)(AActor* This) = nullptr;
     // 11.00: the bot controller's behavior tree start (CL-9562734 0x10A90D0; Core's name, 21.40 keeps its
     // StopBehaviorTree): keeps InBehaviorTree (null: the kept BehaviorTree), and runs it (AAIController::RunBehaviorTree)
     // only while CachedBotManager is null or has bCanActivateBotsBrain (+0x3D0, 21.40's UAthenaAIServicePlayerBots name),

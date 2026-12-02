@@ -22080,6 +22080,51 @@ bool Finder::ResolveEnterAircraftLive()
     return true;
 }
 
+bool Finder::ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTable, int32_t Slots)
+{
+    static bool bSearched = false;
+    static bool bResolved = false;
+    if (bSearched)
+    {
+        return bResolved;
+    }
+    bSearched = true;
+
+    // UFortAthenaBTService_JumpOffBus::OnBecomeRelevant (11.00 CL-9562734 0x1243E70, slot 82) binds the blackboard
+    // observer 0x12448C0 (lea rax, observer), which reads AIEvaluator_JumpOffBus_ExecutionStatus and runs the exit:
+    // cmp al, 4; jnz; mov rcx, rbx; call 0x10945E0.
+    uintptr_t Found = 0;
+    int32_t Matches = 0;
+    for (int32_t Slot = 0; ServiceVTable && Slot < Slots; ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(ServiceVTable[Slot]);
+        if (!IsInText(Function) || (ParentVTable && reinterpret_cast<uintptr_t>(ParentVTable[Slot]) == Function) || Finder::FunctionStart(Function) != Function)
+        {
+            continue;
+        }
+        for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Function))
+        {
+            const uintptr_t End = IsInText(Taken) && Finder::FunctionStart(Taken) == Taken ? Finder::FunctionEnd(Taken) : 0;
+            const uintptr_t Site = End > Taken ? FindInstruction(Taken, End, { 0x3C, 0x04, 0x75, -1, 0x48, 0x8B, -1, 0xE8 }) : 0;
+            const uintptr_t Exit = Site ? Finder::RelativeTarget(Site + 7, 1, 5) : 0;
+            if (IsInText(Exit) && Finder::FunctionStart(Exit) == Exit && Exit != Found)
+            {
+                ++Matches;
+                Found = Exit;
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: the bot controller's aircraft exit not found ({} candidates), Core's bus drop for Epic's player bots is off", Matches);
+        return false;
+    }
+    Natives::AFortAthenaAIBotController_ExitAircraft = reinterpret_cast<decltype(Natives::AFortAthenaAIBotController_ExitAircraft)>(Found);
+    Log::Info(L"Finder: the bot controller's aircraft exit at 0x{:X}, run by UFortAthenaBTService_JumpOffBus's observer", Found - Finder::ImageBase());
+    bResolved = true;
+    return true;
+}
+
 bool Finder::ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset)
 {
     static bool bSearched = false;

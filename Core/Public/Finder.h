@@ -577,6 +577,9 @@ namespace Finder
     bool ResolveAircraftJumpLive();
     // From 11.00: UFortControllerComponent_Aircraft::EnterAircraft (Natives), off its log. False where not found.
     bool ResolveEnterAircraftLive();
+    // From 11.00: the bot controller's exit from the bus (Natives), the call after `cmp al, 4` in the blackboard observer
+    // that one of UFortAthenaBTService_JumpOffBus's own (not ParentVTable's) slots binds. False where not found.
+    bool ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTable, int32_t Slots);
     // From 11.00: the bot controller's behavior tree start and the bot manager's bCanActivateBotsBrain offset it reads
     // (Natives), off the configure step's "Can't configure player bots if no BotMutator set" log. False where not found.
     bool ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset);

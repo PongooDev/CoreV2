@@ -19,6 +19,7 @@
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
+#include "Math/UnrealMathUtility.h"
 #include "Natives.h"
 #include "Pawns/FortMovementComp_Character.h"
 #include "Player/FortControllerComponent_Aircraft.h"
@@ -386,6 +387,101 @@ AFortAthenaAircraft* AFortGameStateAthena::GetAircraft(int32_t AircraftIndex) co
     return AllAircrafts.IsValidIndex(AircraftIndex) ? AllAircrafts[AircraftIndex] : nullptr;
 }
 
+namespace
+{
+#if WITH_SERVER_CODE
+    // The bot controller's UFortControllerComponent_Aircraft, null where it has none.
+    UFortControllerComponent_Aircraft* AircraftComponentOf(AActor* Controller)
+    {
+        UClass* const AircraftClass = UFortControllerComponent_Aircraft::StaticClass();
+        const TArray<UActorComponent*> Components = Controller && AircraftClass ? Controller->GetComponentsByClass(AircraftClass) : TArray<UActorComponent*>();
+        return Components.Num() > 0 ? reinterpret_cast<UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
+    }
+
+    // UAIBlueprintHelperLibrary::GetBlackboard(Target): the controller's UBlackboardComponent.
+    UObject* BlackboardOf(AActor* Controller)
+    {
+        static UClass* const AIHelperClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIBlueprintHelperLibrary");
+        UObject* const AIHelper = AIHelperClass ? AIHelperClass->GetDefaultObject(false) : nullptr;
+        UFunction* const GetBlackboard = AIHelper ? AIHelper->FindFunction(FName(L"GetBlackboard")) : nullptr;
+        Reflection::FParams Params(GetBlackboard, true);
+        return GetBlackboard && Controller && Params.Set(L"Target", Controller) && Params.Call(AIHelper) ? Params.Take<UObject*>(L"ReturnValue") : nullptr;
+    }
+
+    bool SetBlackboardBool(UObject* Blackboard, const FName& KeyName, bool bValue)
+    {
+        UFunction* const SetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsBool")) : nullptr;
+        Reflection::FParams Params(SetValueAsBool, true);
+        return SetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Set(L"BoolValue", bValue) && Params.Call(Blackboard);
+    }
+
+    int32_t GetBlackboardEnum(UObject* Blackboard, const FName& KeyName)
+    {
+        UFunction* const GetValueAsEnum = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsEnum")) : nullptr;
+        Reflection::FParams Params(GetValueAsEnum, true);
+        return GetValueAsEnum && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? static_cast<int32_t>(Params.Take<uint8_t>(L"ReturnValue")) : -1;
+    }
+
+    // AAIController::BrainComponent's UBrainComponent::RestartLogic (a UBehaviorTreeComponent restarts its tree from the root).
+    bool RestartBrainOf(AActor* Controller)
+    {
+        const UProperty* const BrainProperty = Controller ? Controller->GetClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
+        UObject* const Brain = BrainProperty ? *reinterpret_cast<UObject* const*>(reinterpret_cast<const uint8_t*>(Controller) + BrainProperty->GetOffset_ForInternal()) : nullptr;
+        UFunction* const RestartLogic = Brain ? Brain->FindFunction(FName(L"RestartLogic")) : nullptr;
+        Reflection::FParams Params(RestartLogic, true);
+        return RestartLogic && Params.Call(Brain);
+    }
+
+    // The bots Core boarded this match and how they left, for the drop's timers (one match per server).
+    struct FBotsAboard
+    {
+        TArray<TWeakObjectPtr<AActor>> Bots;
+        int32_t LeftOnTheirOwn = 0;
+        int32_t LeftByFallback = 0;
+        int32_t FallbackFailed = 0;
+    };
+    FBotsAboard BotsAboard;
+
+    // Core's drop fallback for one bot still aboard: the exit UFortAthenaBTService_JumpOffBus runs. False when it stays.
+    bool ExitBotFromAircraft(AActor* Controller)
+    {
+        UFortControllerComponent_Aircraft* const Component = AircraftComponentOf(Controller);
+        return Component && Component->IsInAircraft() && Natives::AFortAthenaAIBotController_ExitAircraft && Natives::AFortAthenaAIBotController_ExitAircraft(Controller);
+    }
+
+    int32_t CountBotsAboard()
+    {
+        int32_t Aboard = 0;
+        for (const TWeakObjectPtr<AActor>& Weak : BotsAboard.Bots)
+        {
+            UFortControllerComponent_Aircraft* const Component = AircraftComponentOf(Weak.Get());
+            Aboard += Component && Component->IsInAircraft() ? 1 : 0;
+        }
+        return Aboard;
+    }
+
+    // At the drop's end: every bot still aboard leaves, as OnAircraftExitedDropZone forces the players out.
+    void ForceBotsOffAircraft(const wchar_t* When)
+    {
+        int32_t Aboard = 0;
+        int32_t Left = 0;
+        for (const TWeakObjectPtr<AActor>& Weak : BotsAboard.Bots)
+        {
+            AActor* const Controller = Weak.Get();
+            UFortControllerComponent_Aircraft* const Component = AircraftComponentOf(Controller);
+            if (!Component || !Component->IsInAircraft())
+            {
+                continue;
+            }
+            ++Aboard;
+            Left += ExitBotFromAircraft(Controller) ? 1 : 0;
+        }
+        Log::Info(L"Battle Royale bots: {}: {} left the bus through their own jump service by a third of the drop, {} through Core's fallback ({} refused); {} still aboard, {} of them forced out now",
+            When, BotsAboard.LeftOnTheirOwn, BotsAboard.LeftByFallback, BotsAboard.FallbackFailed, Aboard, Left);
+    }
+#endif
+}
+
 void AFortGameStateAthena::PlaceBotsInAircraft()
 {
 #if WITH_SERVER_CODE
@@ -396,8 +492,9 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     // sees the bus past the bot's destination) needs the component's bInAircraft, so without this the bots stay on the
     // warmup island. Epic's own boarding of bots wasn't found in these builds; later builds board every game member here
     // (26.20 needs bots in GameMemberInfoArray to jump). Core does what PlacePlayersInAircraft does for a player, for
-    // each bot with a pawn: EnterAircraft with its team's aircraft. Its warmup pawn stays, as the exit teleports it
-    // (PlayerBotPawn) to the bus; the players' pawn handling (StartAircraftPhase) is player-only.
+    // each bot with a pawn: EnterAircraft with its team's aircraft. EnterAircraft (0x15B2010) itself clears the player
+    // state's bHasEverSkydivedFromBus and bHasEverSkydivedFromBusAndLanded, sets bInAircraft, and calls
+    // ClientEnterAircraft when the controller has authority. The warmup pawn stays: the exit teleports it to the bus.
     static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
     UClass* const AircraftClass = UFortControllerComponent_Aircraft::StaticClass();
     if (Role != ROLE_Authority || !BotControllerClass || !AircraftClass || !Natives::UFortControllerComponent_Aircraft_EnterAircraft || !HasAircrafts()
@@ -413,14 +510,17 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     {
         reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->CheckForBotBrainActivation();
     }
-    // UAIBlueprintHelperLibrary::GetBlackboard(Target): the controller's UBlackboardComponent.
-    static UClass* const AIHelperClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIBlueprintHelperLibrary");
-    UObject* const AIHelper = AIHelperClass ? AIHelperClass->GetDefaultObject(false) : nullptr;
-    UFunction* const GetBlackboard = AIHelper ? AIHelper->FindFunction(FName(L"GetBlackboard")) : nullptr;
     static const FName IsInBusKey(L"AIEvaluator_Global_IsInBus");
+    static const FName HasEverJumpedKey(L"AIEvaluator_Global_HasEverJumpedFromBusKey");
+    static const FName HasEverJumpedAndLandedKey(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey");
+    static const FName GamePhaseKey(L"AIEvaluator_Global_GamePhase");
+    static const FName GamePhaseStepKey(L"AIEvaluator_Global_GamePhaseStep");
+    static const FName JumpStatusKey(L"AIEvaluator_JumpOffBus_ExecutionStatus");
+    BotsAboard = FBotsAboard();
     int32_t Boarded = 0;
     int32_t Bots = 0;
     int32_t InBus = 0;
+    int32_t Restarted = 0;
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(this, BotControllerClass))
     {
         AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
@@ -430,8 +530,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
             continue;
         }
         ++Bots;
-        const TArray<UActorComponent*> Components = Controller->GetComponentsByClass(AircraftClass);
-        UFortControllerComponent_Aircraft* const Component = Components.Num() > 0 ? reinterpret_cast<UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
+        UFortControllerComponent_Aircraft* const Component = AircraftComponentOf(Actor);
         AFortAthenaAircraft* const Aircraft = GetAircraft(GetAircraftIndex(State));
         if (!Component || !Aircraft || Component->IsInAircraft())
         {
@@ -443,66 +542,103 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
             continue;
         }
         ++Boarded;
-        // The bot's blackboard AIEvaluator_Global_IsInBus: the exit (CL-9562734 0x10945E0) and the forced exit
-        // (0x10A6400) clear it and GetSquadLeader (0x109AA90) reads it, but nothing in 11.00 sets it (the boarding of
-        // bots is gone with it). Set as the bot boards, as the exit clears it as it leaves.
-        Reflection::FParams BlackboardParams(GetBlackboard, true);
-        UObject* const Blackboard = GetBlackboard && BlackboardParams.Set(L"Target", static_cast<AActor*>(Actor)) && BlackboardParams.Call(AIHelper) ? BlackboardParams.Take<UObject*>(L"ReturnValue") : nullptr;
-        UFunction* const SetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsBool")) : nullptr;
-        Reflection::FParams Params(SetValueAsBool, true);
-        InBus += SetValueAsBool && Params.Set(L"KeyName", IsInBusKey) && Params.Set(L"BoolValue", true) && Params.Call(Blackboard) ? 1 : 0;
+        BotsAboard.Bots.Add(TWeakObjectPtr<AActor>(Actor));
+        // AIEvaluator_Global_IsInBus: the exit (CL-9562734 0x10945E0) and the forced exit (0x10A6400) clear it and
+        // GetSquadLeader (0x109AA90) reads it, but nothing in 11.00 sets it (the boarding of bots is gone with it). The two
+        // HasEverJumped keys start clear with it, as on MarvelcoCode's working server.
+        UObject* const Blackboard = BlackboardOf(Actor);
+        if (Boarded == 1 && Blackboard)
+        {
+            Log::Info(L"Battle Royale bots: {}'s blackboard as it boards: game phase {}, step {}, jump status {}", Actor->GetName().ToStdString(),
+                GetBlackboardEnum(Blackboard, GamePhaseKey), GetBlackboardEnum(Blackboard, GamePhaseStepKey), GetBlackboardEnum(Blackboard, JumpStatusKey));
+        }
+        const bool bInBus = SetBlackboardBool(Blackboard, IsInBusKey, true);
+        SetBlackboardBool(Blackboard, HasEverJumpedKey, false);
+        SetBlackboardBool(Blackboard, HasEverJumpedAndLandedKey, false);
+        InBus += bInBus ? 1 : 0;
+        // BT_Phoebe's root selector tries Warmup, then the bus branch (Selector_7: the Wait tasks for Bus Locked and Bus
+        // Flying, the latter with the JumpOffBus evaluator and service), then "In Gameplay?" (GamePhase >= Aircraft). The
+        // bus branch's "Is On Bus?" decorator on AIEvaluator_Global_IsInBus aborts Self only, so setting the key doesn't
+        // pull back a tree that already went down "In Gameplay?" when the phase delegate wrote Aircraft. Restart the tree
+        // from its root so it picks the bus branch.
+        Restarted += bInBus && RestartBrainOf(Actor) ? 1 : 0;
     }
-    Log::Info(L"Battle Royale bots: {} of {} player bots boarded the aircraft, {} with AIEvaluator_Global_IsInBus set", Boarded, Bots, InBus);
+    Log::Info(L"Battle Royale bots: {} of {} player bots boarded the aircraft, {} with AIEvaluator_Global_IsInBus set, {} behavior trees restarted on the bus branch", Boarded, Bots,
+        InBus, Restarted);
+
+    // Fallback (owner-approved): if by a third of the drop no bot has left through its own UFortAthenaBTService_JumpOffBus,
+    // Core spreads the rest over what is left of the drop with one FTimerManager timer each, through the same exit; and
+    // at the drop's end any bot still aboard is forced out, as OnAircraftExitedDropZone (CL-9562734 0x12EB080) does for
+    // the players only.
+    UWorld* const World = GetWorld();
+    AFortAthenaAircraft* const FirstAircraft = GetAircraft(0);
+    if (!World || !FirstAircraft || !AFortAthenaAircraft::HasDropTimes() || FirstAircraft->DropEndTime <= FirstAircraft->DropStartTime || BotsAboard.Bots.Num() == 0
+        || !Natives::AFortAthenaAIBotController_ExitAircraft)
+    {
+        return;
+    }
+    const float Now = World->GetTimeSeconds();
+    const float DropStart = std::max(static_cast<float>(FirstAircraft->DropStartTime), Now);
+    const float DropEnd = FirstAircraft->DropEndTime;
+    const float CheckAt = DropStart + (DropEnd - DropStart) / 3.0f;
+    const TWeakObjectPtr<UWorld> WeakWorld(World);
+    FTimerHandle CheckHandle;
+    World->GetTimerManager().SetTimer(CheckHandle, FTimerDelegate::CreateLambda([WeakWorld, DropEnd]()
+    {
+        UWorld* const CheckWorld = WeakWorld.Get();
+        if (!CheckWorld)
+        {
+            return;
+        }
+        const int32_t Aboard = CountBotsAboard();
+        BotsAboard.LeftOnTheirOwn = BotsAboard.Bots.Num() - Aboard;
+        const float Remaining = DropEnd - 1.0f - CheckWorld->GetTimeSeconds();
+        if (BotsAboard.LeftOnTheirOwn > 0 || Aboard == 0 || Remaining <= 0.0f)
+        {
+            Log::Info(L"Battle Royale bots: a third into the drop {} player bots left the bus through their own jump service, {} aboard; Core's fallback stays off",
+                BotsAboard.LeftOnTheirOwn, Aboard);
+            return;
+        }
+        for (const TWeakObjectPtr<AActor>& Weak : BotsAboard.Bots)
+        {
+            FTimerHandle Handle;
+            CheckWorld->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Weak]()
+            {
+                AActor* const Controller = Weak.Get();
+                UFortControllerComponent_Aircraft* const Component = AircraftComponentOf(Controller);
+                if (!Component || !Component->IsInAircraft())
+                {
+                    return;
+                }
+                const bool bLeft = ExitBotFromAircraft(Controller);
+                BotsAboard.LeftByFallback += bLeft ? 1 : 0;
+                BotsAboard.FallbackFailed += bLeft ? 0 : 1;
+                if (BotsAboard.LeftByFallback + BotsAboard.FallbackFailed == 1)
+                {
+                    Log::Info(L"Battle Royale bots: Core's fallback takes {} off the bus: {}", Controller->GetName().ToStdString(), bLeft ? L"it left" : L"its exit refused");
+                }
+            }), std::max(0.1f, FMath::FRand() * Remaining), false);
+        }
+        Log::Info(L"Battle Royale bots: a third into the drop no player bot left the bus through its own jump service; Core's fallback takes the {} aboard at random times over the next {:.0f} s",
+            Aboard, Remaining);
+    }), std::max(0.1f, CheckAt - Now), false);
+    FTimerHandle EndHandle;
+    World->GetTimerManager().SetTimer(EndHandle, FTimerDelegate::CreateLambda([]() { ForceBotsOffAircraft(L"the drop ends"); }), std::max(0.1f, DropEnd - 0.5f - Now), false);
+    Log::Info(L"Battle Royale bots: the drop runs from {:.0f} s to {:.0f} s; Core checks the bots' own jumps at {:.0f} s", DropStart, DropEnd, CheckAt);
 #endif
 }
 
 void AFortGameStateAthena::JumpBotsOffAircraft()
 {
 #if WITH_SERVER_CODE
-    // As the drop ends, 11.00's AFortGameModeAthena::OnAircraftExitedDropZone (CL-9562734 0x12EB080) forces out each
-    // AFortPlayerControllerAthena still aboard, but no bot. A bot leaves when its blackboard's
-    // AIEvaluator_JumpOffBus_ExecutionStatus becomes 4 (what UFortAthenaAIBotEvaluator_JumpOffBus sets): the observer
-    // UFortAthenaBTService_JumpOffBus adds as it becomes relevant (0x1243E70 -> 0x12448C0) then runs the bot's exit
-    // (0x10945E0) and writes 2 (left) or 1 (failed). Core writes the 4 for each bot still aboard, so the bot's own service
-    // takes it off the bus.
-    static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
-    // UAIBlueprintHelperLibrary::GetBlackboard(Target): the controller's UBlackboardComponent.
-    static UClass* const AIHelperClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIBlueprintHelperLibrary");
-    UObject* const AIHelper = AIHelperClass ? AIHelperClass->GetDefaultObject(false) : nullptr;
-    UFunction* const GetBlackboard = AIHelper ? AIHelper->FindFunction(FName(L"GetBlackboard")) : nullptr;
-    UClass* const AircraftClass = UFortControllerComponent_Aircraft::StaticClass();
-    if (Role != ROLE_Authority || !BotControllerClass || !AircraftClass || !GetBlackboard || !FCoreAthenaBotManager::HasNativePlayerBots())
+    // As the phase becomes SafeZones: any bot the drop-end timer missed (no drop times, or the exit refused then) gets one
+    // more try. 11.00's AFortGameModeAthena::OnAircraftExitedDropZone (CL-9562734 0x12EB080) forces out only
+    // AFortPlayerControllerAthena.
+    if (Role != ROLE_Authority || !FCoreAthenaBotManager::HasNativePlayerBots() || BotsAboard.Bots.Num() == 0 || CountBotsAboard() == 0)
     {
         return;
     }
-    static const FName ExecutionStatusKey(L"AIEvaluator_JumpOffBus_ExecutionStatus");
-    constexpr uint8_t JumpNow = 4;
-    int32_t Told = 0;
-    int32_t Aboard = 0;
-    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(this, BotControllerClass))
-    {
-        AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
-        const TArray<UActorComponent*> Components = Controller ? Controller->GetComponentsByClass(AircraftClass) : TArray<UActorComponent*>();
-        const UFortControllerComponent_Aircraft* const Component = Components.Num() > 0 ? reinterpret_cast<UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
-        if (!Component || !Component->IsInAircraft())
-        {
-            continue;
-        }
-        ++Aboard;
-        Reflection::FParams BlackboardParams(GetBlackboard, true);
-        UObject* const Blackboard = BlackboardParams.Set(L"Target", Actor) && BlackboardParams.Call(AIHelper) ? BlackboardParams.Take<UObject*>(L"ReturnValue") : nullptr;
-        UFunction* const SetValueAsEnum = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsEnum")) : nullptr;
-        if (!SetValueAsEnum)
-        {
-            continue;
-        }
-        Reflection::FParams Params(SetValueAsEnum, true);
-        if (Params.Set(L"KeyName", ExecutionStatusKey) && Params.Set(L"EnumValue", JumpNow) && Params.Call(Blackboard))
-        {
-            ++Told;
-        }
-    }
-    Log::Info(L"Battle Royale bots: the drop has ended with {} player bots aboard, {} told to jump", Aboard, Told);
+    ForceBotsOffAircraft(L"the storm phase starts");
 #endif
 }
 

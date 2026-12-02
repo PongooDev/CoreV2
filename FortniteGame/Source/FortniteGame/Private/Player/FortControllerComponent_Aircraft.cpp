@@ -9,6 +9,7 @@
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
 bool UFortControllerComponent_Aircraft::IsInAircraft() const
@@ -84,6 +85,15 @@ void UFortControllerComponent_Aircraft::HookVTables()
     if (AircraftClass && Configuration::Get().IsBattleRoyale())
     {
         Finder::ResolveEnterAircraftLive();
+        // The bots' exit from the bus, for Core's drop fallback (AFortGameStateAthena::PlaceBotsInAircraft).
+        UClass* const JumpServiceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaBTService_JumpOffBus");
+        UClass* const ServiceClass = FindObject<UClass>(nullptr, L"/Script/AIModule.BTService");
+        UObject* const JumpServiceDefault = JumpServiceClass ? JumpServiceClass->GetDefaultObject(false) : nullptr;
+        UObject* const ServiceDefault = ServiceClass ? ServiceClass->GetDefaultObject(false) : nullptr;
+        if (JumpServiceDefault)
+        {
+            Finder::ResolveBotExitAircraftLive(*reinterpret_cast<void***>(JumpServiceDefault), ServiceDefault ? *reinterpret_cast<void***>(ServiceDefault) : nullptr, 0x70);
+        }
     }
     UFunction* const JumpFunction = AircraftClass ? FindStaticFunction_ServerAttemptAircraftJump() : nullptr;
     UObject* const AircraftDefault = JumpFunction ? AircraftClass->GetDefaultObject(false) : nullptr;

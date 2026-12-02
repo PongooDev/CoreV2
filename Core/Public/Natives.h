@@ -812,6 +812,9 @@ namespace Natives
     // of a kill through it, and Team Rumble's scores it. Nothing in the client build calls it; the server's call was
     // stripped with its kill handling. -1 where not found.
     inline int32_t AFortAthenaMutator_OnPostEarnedKillIndex = -1;
+    // Where Finder::ResolveShouldOverrideLightingLive finds it (9.30+): the slot of AFortAthenaMutator_TODOverride's
+    // FortGameStateAthena_ShouldOverrideLighting (21.40's name; 9.30 0x119, 10.40 0x11D). -1 where not found.
+    inline int32_t AFortAthenaMutator_ShouldOverrideLightingIndex = -1;
     // With it: AFortTeamInfoAthena's CurrentTeamScore (21.40's name; unreflected, 6.31 +0x428), the team's score that the
     // TDM mutator adds its kills to and the game mode's Tick ranks the teams by. -1 where not found.
     inline ptrdiff_t AFortTeamInfoAthena_CurrentTeamScore = -1;

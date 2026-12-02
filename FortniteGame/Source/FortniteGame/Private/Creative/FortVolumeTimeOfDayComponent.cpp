@@ -11,6 +11,7 @@
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
+#include "ObjectLayout.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -37,6 +38,36 @@ void AFortTimeOfDayManager::SetTimeOfDaySpeedFloat(float InTimeOfDaySpeed)
     {
         Params.Call(this);
     }
+}
+
+void AFortTimeOfDayManager::ApplyDirectOverrides(const FTimeOfDayDirectOverrides& NewDirectOverrides)
+{
+    Reflection::FParams Params(FindStaticFunction_ApplyDirectOverrides());
+    if (Params.CopyStruct(L"NewDirectOverrides", &NewDirectOverrides))
+    {
+        Params.Call(this);
+    }
+}
+
+bool AFortAthenaMutator_TODOverride::HasShouldOverrideLighting()
+{
+#if WITH_SERVER_CODE
+    return StaticClass() && Member_LightIntensityOverride.IsAvailable() && Finder::ResolveShouldOverrideLightingLive(Member_LightIntensityOverride.GetOffsetChecked());
+#else
+    return false;
+#endif
+}
+
+uint8_t AFortAthenaMutator_TODOverride::FortGameStateAthena_ShouldOverrideLighting(TOptional<float>& LightIntensity, TOptional<FLinearColor>& LightColor,
+    TOptional<float>& SkyLightIntensity, TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<FLinearColor>& FogColor, UClass*& PostProcessActorClass)
+{
+    PostProcessActorClass = nullptr;
+    if (!HasShouldOverrideLighting())
+    {
+        return 0;
+    }
+    return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldOverrideLightingIndex, &LightIntensity, &LightColor, &SkyLightIntensity, &SkyLightColor,
+        &FogDensity, &FogColor, &PostProcessActorClass);
 }
 
 void UFortVolumeTimeOfDayComponent::BeginPlay()
@@ -82,22 +113,51 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
         return;
     }
 
+    // 9.30+: the light, fog and camera filter settings, converted by the mutator's own FortGameStateAthena_ShouldOverrideLighting.
+    const bool bCanOverrideLighting = AFortTimeOfDayManager::CanApplyDirectOverrides() && AFortAthenaMutator_TODOverride::HasShouldOverrideLighting();
+    TOptional<float> LightIntensity;
+    TOptional<FLinearColor> LightColor;
+    TOptional<float> SkyLightIntensity;
+    TOptional<FLinearColor> SkyLightColor;
+    TOptional<float> FogDensity;
+    TOptional<FLinearColor> FogColor;
+    UClass* PostProcessActorClass = nullptr;
+    const bool bOverridesLighting = bCanOverrideLighting
+        && TODMutator->FortGameStateAthena_ShouldOverrideLighting(LightIntensity, LightColor, SkyLightIntensity, SkyLightColor, FogDensity, FogColor, PostProcessActorClass) != 0;
+    // FTimeOfDayDirectOverrides is plain data (WithZeroConstructor): zeroed, it overrides nothing.
+    TArray<uint8_t> OverridesData;
+    if (bCanOverrideLighting)
+    {
+        OverridesData.AddZeroed(FTimeOfDayDirectOverrides::StaticStruct()->GetStructureSize());
+    }
+    FTimeOfDayDirectOverrides* const Overrides = bCanOverrideLighting ? reinterpret_cast<FTimeOfDayDirectOverrides*>(OverridesData.GetData()) : nullptr;
+
     const uint8_t Override = TODMutator->TimeOfDayOverride;
     const uint8_t Hour0 = EAthenaTimeOfDayOverride::GetHour0();
     const uint8_t Hour23 = EAthenaTimeOfDayOverride::GetHour23();
     const bool bRandom = Override == EAthenaTimeOfDayOverride::GetRandom();
+    const bool bOverridesTime = Override != EAthenaTimeOfDayOverride::GetNoOverride();
     FFortVolumeTimeOfDayConfig& Config = TimeOfDayConfig;
-    if (Override == EAthenaTimeOfDayOverride::GetNoOverride())
+    if (!bOverridesTime && !bOverridesLighting)
     {
         if (Config.bShouldOverrideTimeOfDay)
         {
             Config.bShouldOverrideTimeOfDay = false;
             Config.bUseRandomTimeOfDay = false;
+            AFortTimeOfDayManager* const Manager = TimeOfDayManager;
+            if (Overrides && Manager && !Manager->IsPendingKill())
+            {
+                Manager->ApplyDirectOverrides(*Overrides);
+            }
             Volume->FlushNetDormancy();
             UE_LOG(LogFortCreative, Log, TEXT("MutatorSettingsChanged: %s follows the world's time of day again"), *Volume->GetName());
         }
         return;
     }
+
+    UWorld* const World = GetWorld();
+    AFortGameState* const GameState = World ? Cast<AFortGameState>(World->GetGameState()) : nullptr;
+    AFortTimeOfDayManager* const WorldManager = GameState ? GameState->FortTimeOfDayManager : nullptr;
 
     // The knob's hours and Random are a fixed time ("in hours or random: fixed time"); Custom, ForceDay and ForceNight,
     // which no Creative knob sets, take the mutator's own TimeOverride and SpeedOverride.
@@ -113,6 +173,14 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
         Hours = static_cast<float>(std::min(static_cast<int32_t>(FMath::FRand() * 24.0f), 23));
         Speed = 0.0f;
     }
+    else if (!bOverridesTime && WorldManager)
+    {
+        // Light, fog or filter only. A client shows the island's manager only while bShouldOverrideTimeOfDay is on
+        // (OnRep_TimeOfDayConfig), so that manager carries them and runs at the world's time (Core's: the server's
+        // apply is stripped).
+        Hours = WorldManager->TimeOfDay;
+        Speed = WorldManager->TimeOfDaySpeed;
+    }
 
     // A manager the island's clear destroyed (below) is spawned again.
     AFortTimeOfDayManager* Manager = TimeOfDayManager;
@@ -123,9 +191,6 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
         // spawned inside a volume with it (HandleOnActorSpawned, 8.51 0x1179200, by location), and switching the
         // island destroys the volume's AInfo actors with the rest (ServerClearVolume_Implementation 0x1188FA0 ->
         // 0x116D730), which left the component on a dead manager (#646).
-        UWorld* const World = GetWorld();
-        AFortGameState* const GameState = World ? Cast<AFortGameState>(World->GetGameState()) : nullptr;
-        AFortTimeOfDayManager* const WorldManager = GameState ? GameState->FortTimeOfDayManager : nullptr;
         if (!WorldManager)
         {
             UE_LOG(LogFortCreative, Warning, TEXT("MutatorSettingsChanged: %s has no world time of day manager to copy"), *Volume->GetName());
@@ -145,11 +210,28 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
 
     Manager->SetTimeOfDayFloat(Hours);
     Manager->SetTimeOfDaySpeedFloat(Speed);
+    if (Overrides)
+    {
+        Overrides->bOverrideLightIntensity = LightIntensity.IsSet();
+        Overrides->OverriddenLightIntensity = LightIntensity.IsSet() ? LightIntensity.GetValue() : 0.0f;
+        Overrides->bOverrideLightColor = LightColor.IsSet();
+        Overrides->OverriddenLightColor = LightColor.IsSet() ? LightColor.GetValue() : FLinearColor{};
+        Overrides->bOverrideSkyLightIntensity = SkyLightIntensity.IsSet();
+        Overrides->OverriddenSkyLightIntensity = SkyLightIntensity.IsSet() ? SkyLightIntensity.GetValue() : 0.0f;
+        Overrides->bOverrideSkyLightColor = SkyLightColor.IsSet();
+        Overrides->OverriddenSkyLightColor = SkyLightColor.IsSet() ? SkyLightColor.GetValue() : FLinearColor{};
+        Overrides->bOverrideFogDensity = FogDensity.IsSet();
+        Overrides->OverriddenFogDensity = FogDensity.IsSet() ? FogDensity.GetValue() : 0.0f;
+        Overrides->bOverrideFogColor = FogColor.IsSet();
+        Overrides->OverriddenFogColor = FogColor.IsSet() ? FogColor.GetValue() : FLinearColor{};
+        Overrides->OverriddenPostProcessActorClass = PostProcessActorClass;
+        Manager->ApplyDirectOverrides(*Overrides);
+    }
     Config.bShouldOverrideTimeOfDay = true;
     Config.bUseRandomTimeOfDay = bRandom;
     Volume->FlushNetDormancy();
-    UE_LOG(LogFortCreative, Log, TEXT("MutatorSettingsChanged: %s's time of day is %.1f h (speed %.2f, override %d) on %s"), *Volume->GetName(), Hours, Speed,
-        static_cast<int32_t>(Override), *Manager->GetName());
+    UE_LOG(LogFortCreative, Log, TEXT("MutatorSettingsChanged: %s's time of day is %.1f h (speed %.2f, override %d, lighting %s) on %s"), *Volume->GetName(), Hours, Speed,
+        static_cast<int32_t>(Override), bOverridesLighting ? TEXT("overridden") : TEXT("default"), *Manager->GetName());
 #endif
 }
 
@@ -239,5 +321,9 @@ void UFortVolumeTimeOfDayComponent::HookVTables()
     }
     Log::Info(L"Finder: UFortVolumeTimeOfDayComponent's server half is stripped: BeginPlay (slot 0x{:X}, 0x{:X}) binds MutatorSettingsChanged to the island's mutator list again (in {} classes), its body restored",
         BeginPlayIndex, reinterpret_cast<uintptr_t>(Original) - Finder::ImageBase(), Swapped);
+    if (AFortTimeOfDayManager::CanApplyDirectOverrides())
+    {
+        AFortAthenaMutator_TODOverride::HasShouldOverrideLighting();
+    }
 #endif
 }

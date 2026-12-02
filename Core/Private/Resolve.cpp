@@ -14050,6 +14050,64 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
     return true;
 }
 
+bool Finder::ResolveShouldOverrideLightingLive(ptrdiff_t LightIntensityOverrideOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortAthenaMutator_ShouldOverrideLightingIndex >= 0;
+    }
+    bSearched = true;
+
+    // AFortAthenaMutator_TODOverride::FortGameStateAthena_ShouldOverrideLighting (21.40's name): 9.30 CL-7095426 slot
+    // 0x119, 10.40 CL-9380822 slot 0x11D (0x132F1D0), right after FortGameStateAthena_ShouldOverrideTimeOfDay; AFortAthenaMutator's
+    // returns 0 (xor al, al). Its first read of the mutator is "movzx eax, byte ptr [rcx+26Ch]" (10.40), the
+    // LightIntensityOverride setting. Nothing in the client build calls it: the server's island apply was stripped.
+    void** MutatorVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator");
+    void** TodVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_TODOverride");
+    const int32_t Offset = static_cast<int32_t>(LightIntensityOverrideOffset);
+    int32_t Index = -1;
+    int32_t Found = 0;
+    uintptr_t Function = 0;
+    for (int32_t Slot = 1; MutatorVTable && TodVTable && Offset > 0 && Slot < 0x200; ++Slot)
+    {
+        const uintptr_t Base = reinterpret_cast<uintptr_t>(MutatorVTable[Slot]);
+        const uintptr_t Own = reinterpret_cast<uintptr_t>(TodVTable[Slot]);
+        if (!IsInText(Base) || !IsInText(Own))
+        {
+            break;
+        }
+        if (Own == Base || Finder::FunctionStart(Own) != Own)
+        {
+            continue;
+        }
+        const uintptr_t OwnEnd = Finder::FunctionEnd(Own);
+        bool bReads = false;
+        // movzx r32, byte ptr [reg+disp32] (0F B6 /r, mod 10, no SIB).
+        for (uintptr_t At = Own; OwnEnd > Own && OwnEnd - Own <= 0x600 && At + 7 <= OwnEnd && !bReads; ++At)
+        {
+            bReads = Byte(At) == 0x0F && Byte(At + 1) == 0xB6 && (Byte(At + 2) & 0xC0) == 0x80 && (Byte(At + 2) & 0x07) != 0x04
+                && *reinterpret_cast<const int32_t*>(At + 3) == Offset;
+        }
+        if (bReads)
+        {
+            Index = Slot;
+            Function = Own;
+            ++Found;
+        }
+    }
+    if (Found != 1)
+    {
+        Log::Error(L"Finder: AFortAthenaMutator_TODOverride::FortGameStateAthena_ShouldOverrideLighting not found ({} overrides read LightIntensityOverride +0x{:X}, 1 expected), the islands' light, fog and camera filter settings do nothing",
+            Found, Offset);
+        return false;
+    }
+    Natives::AFortAthenaMutator_ShouldOverrideLightingIndex = Index;
+    Log::Info(L"Finder: AFortAthenaMutator_TODOverride::FortGameStateAthena_ShouldOverrideLighting is slot 0x{:X} (0x{:X} reads LightIntensityOverride +0x{:X})",
+        Index, Function - Finder::ImageBase(), Offset);
+    return true;
+}
+
 bool Finder::ResolveIsRespawningAllowedLive(ptrdiff_t GameplayMutatorsOffset, ptrdiff_t AllowRespawningOffset, uint8_t AllowRespawningMask)
 {
     static bool bSearched = false;

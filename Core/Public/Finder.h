@@ -459,6 +459,11 @@ namespace Finder
     // player controller (the interface at PlayerControllerSize, APlayerController's size), and its one increment is
     // the score. False where there is none, or more than one.
     bool ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptrdiff_t MutatorGenericInt1Offset, ptrdiff_t PlayerControllerSize);
+    // From 9.30 (the Creative island's light and fog settings): the slot of AFortAthenaMutator_TODOverride's
+    // FortGameStateAthena_ShouldOverrideLighting (Natives), the one override of AFortAthenaMutator's vtable that reads
+    // its LightIntensityOverride (movzx r32, byte ptr [reg+LightIntensityOverrideOffset]). False where there is none, or
+    // more than one.
+    bool ResolveShouldOverrideLightingLive(ptrdiff_t LightIntensityOverrideOffset);
     // From 6.01: the slot of AFortGameModeAthena's IsRespawningAllowed (Natives), the one function of its vtable that
     // both reads the game mode's GameplayMutators and tests the game state's bAllowRespawning. GameplayMutatorsOffset:
     // AFortGameModeAthena's GameplayMutators; AllowRespawningOffset and AllowRespawningMask: the byte and the bit of

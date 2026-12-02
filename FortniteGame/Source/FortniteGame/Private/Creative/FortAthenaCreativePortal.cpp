@@ -184,13 +184,71 @@ void AFortAthenaCreativePortal::TeleportPlayer(AFortPlayerPawn* PlayerPawn, cons
         Log::Warning(L"Creative: {} has no destination actor or linked volume", GetName().ToStdString());
         return;
     }
-    AActor* PawnActor = reinterpret_cast<AActor*>(PlayerPawn);
-    if (PawnActor->TeleportTo(Location, TeleportRotation))
+    // A far destination goes through the travel screen, as TeleportPlayerToLinkedVolume's (#825). BGA_IslandPortal checks
+    // the controller's bDelayedTeleporting before its EndSkydiving and TeleportPlayer, and the pawn's two capsule overlaps
+    // reach it in the same frame: done at once, the second overlap's EndSkydiving and teleport ran after the first one's
+    // arrival (10.40 log: two "through BGA_IslandPortal_28" lines in one ms, the server's next move check "server mode
+    // 3/0", Falling), so a Battle Royale rift's traveller fell instead of skydiving. NotifyTeleportedPlayerPawn's skydive
+    // (StartSkydiving: BeginSkydiving(false), Abilities.Generic.Rift.Trigger) now comes once, on arrival.
+    AController* Controller = reinterpret_cast<APawn*>(PlayerPawn)->Controller;
+    AFortPlayerControllerAthena* PlayerController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller));
+    const FVector From = reinterpret_cast<AActor*>(PlayerPawn)->GetTransform().GetLocation();
+    const float MaxInstant = Member_MaxInstantTeleportDistance.IsAvailable() ? static_cast<float>(MaxInstantTeleportDistance) : 0.0f;
+    const float DistanceSquared2D = (Location.X - From.X) * (Location.X - From.X) + (Location.Y - From.Y) * (Location.Y - From.Y);
+    if (PlayerController && DistanceSquared2D > MaxInstant * MaxInstant)
     {
-        NotifyTeleportedPlayerPawn(PlayerPawn);
+        if (PlayerController->IsDelayedTeleporting())
+        {
+            return;
+        }
+        if (PlayerController->StartDelayedTeleport(Location, TeleportRotation, L"CreativePortal", PlayerController->GetClientIslandTravelText()))
+        {
+            const TWeakObjectPtr<AFortAthenaCreativePortal> WeakThis(this);
+            const TWeakObjectPtr<AFortPlayerPawn> WeakPawn(PlayerPawn);
+            PlayerController->FinishDelayedTeleportWhenReady(
+                [WeakThis, WeakPawn](AFortPlayerControllerAthena* Ready, const FVector& ReadyLocation, const FRotator& ReadyRotation)
+                {
+                    AFortAthenaCreativePortal* Portal = WeakThis.Get();
+                    AFortPlayerPawn* Pawn = WeakPawn.Get();
+                    if (Portal && Pawn && reinterpret_cast<APawn*>(Pawn)->Controller == reinterpret_cast<AController*>(Ready))
+                    {
+                        Portal->FinishTeleportPlayer(Pawn, ReadyLocation, ReadyRotation);
+                    }
+                });
+            return;
+        }
+    }
+    FinishTeleportPlayer(PlayerPawn, Location, TeleportRotation);
+#endif
+}
+
+void AFortAthenaCreativePortal::FinishTeleportPlayer(AFortPlayerPawn* PlayerPawn, const FVector& Location, const FRotator& Rotation)
+{
+#if WITH_SERVER_CODE
+    AActor* PawnActor = reinterpret_cast<AActor*>(PlayerPawn);
+    if (PawnActor->TeleportTo(Location, Rotation))
+    {
+        OnPlayerPawnTeleported(PlayerPawn);
     }
     Log::Info(L"Creative: {} through {} to ({:.0f}, {:.0f}, {:.0f})", PawnActor->GetName().ToStdString(), GetName().ToStdString(), Location.X, Location.Y, Location.Z);
 #endif
+}
+
+void AFortAthenaCreativePortal::OnPlayerPawnTeleported(AFortPlayerPawn* PlayerPawn)
+{
+    // 7.20's OnPlayerPawnTeleported (intact, 0xCAA200; 10.40 0x1174D00) takes the pawn off the rift's TeleportingPawns and
+    // calls the Blueprint's NotifyTeleportedPlayerPawn (the exit effects, the quest, StartSkydiving's skydive); 7.00 and
+    // 7.10 have only the event.
+    if (UFunction* OnTeleported = FindStaticFunction_OnPlayerPawnTeleported())
+    {
+        Reflection::FParams Params(OnTeleported, true);
+        if (Params.Set(L"PlayerPawn", PlayerPawn))
+        {
+            Params.Call(this);
+        }
+        return;
+    }
+    NotifyTeleportedPlayerPawn(PlayerPawn);
 }
 
 void AFortAthenaCreativePortal::TeleportPlayerToLinkedVolume(AFortPlayerPawn* PlayerPawn, bool bUseSpawnTags)
@@ -269,20 +327,7 @@ void AFortAthenaCreativePortal::FinishTeleportToLinkedVolume(AFortPlayerPawn* Pl
         {
             TriggerRiftSkydive(PlayerPawn);
         }
-        // 7.20's OnPlayerPawnTeleported (intact, 0xCAA200) takes the pawn off the rift's TeleportingPawns and calls the
-        // Blueprint's NotifyTeleportedPlayerPawn (the exit effects and the quest); 7.00 and 7.10 have only the event.
-        if (UFunction* OnTeleported = FindStaticFunction_OnPlayerPawnTeleported())
-        {
-            Reflection::FParams Params(OnTeleported, true);
-            if (Params.Set(L"PlayerPawn", PlayerPawn))
-            {
-                Params.Call(this);
-            }
-        }
-        else
-        {
-            NotifyTeleportedPlayerPawn(PlayerPawn);
-        }
+        OnPlayerPawnTeleported(PlayerPawn);
     }
     Log::Info(L"Creative: {} through {} onto the island {} at {} ({:.0f}, {:.0f}, {:.0f})", PawnActor->GetName().ToStdString(), GetName().ToStdString(), Volume->GetName().ToStdString(),
         What, Location.X, Location.Y, Location.Z);

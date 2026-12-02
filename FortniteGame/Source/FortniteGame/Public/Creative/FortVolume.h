@@ -14,6 +14,7 @@ class AController;
 class AFortAthenaCreativePortal;
 class AFortPlayerController;
 class AFortPlayerStartCreative;
+class APlayerState;
 class UAsyncTaskQueue;
 class UFortPlaysetItemDefinition;
 class UWorld;
@@ -143,6 +144,7 @@ class AFortVolumeManager : public AInfo
     DefineUFunction(ResaveActor)
     DefineUFunction(ResaveActorWithVolume)
     DefineUFunction(AreIslandsLoading)
+    DefineUFunction(GetVolumeForPlayerState)
 
 public:
     // Broadcast by HandleVolumeStateChanged (8.00 0xEF5E70) with each registered volume's new EVolumeState (the volume's
@@ -173,6 +175,9 @@ public:
     // Whether an island's level is still loading (the game's own const UFunction; 10.40 0x142E890 reads a flag of the
     // manager's). False where the build has none.
     bool AreIslandsLoading() const;
+    // The island the manager has the player on (its VolumeActivePlayers; 10.40 0x142B700). The client's island HUD
+    // (GetMinigame, UFortCreativeMiniGameInfo) reads the same list. Null where the build has no such UFunction (pre-7.00).
+    AFortVolume* GetVolumeForPlayerState(const APlayerState* PlayerState);
 };
 
 // A player start of Creative's (from 7.00): the hub's, by each rift (PortalIndex), and the islands' own, by their tags:

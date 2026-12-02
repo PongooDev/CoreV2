@@ -97,6 +97,10 @@ private:
     static inline UFunction* HandleClientVolumeChangedFunction = nullptr;
 
     void NotifyTeleportedPlayerPawn(AFortPlayerPawn* PlayerPawn);
+    // The end of TeleportPlayer, at once or once the travel screen is up: the move, then OnPlayerPawnTeleported.
+    void FinishTeleportPlayer(AFortPlayerPawn* PlayerPawn, const FVector& Location, const FRotator& Rotation);
+    // The build's OnPlayerPawnTeleported where it has one (7.20+), else the Blueprint's NotifyTeleportedPlayerPawn.
+    void OnPlayerPawnTeleported(AFortPlayerPawn* PlayerPawn);
     // The end of TeleportPlayerToLinkedVolume, at once or once the travel screen is up: the pawn onto the island, its
     // link to it, the rift's skydive for an arrival in the air (bInAir) and OnPlayerPawnTeleported.
     void FinishTeleportToLinkedVolume(AFortPlayerPawn* PlayerPawn, AFortVolume* Volume, const FVector& Location, const FRotator& Rotation, bool bInAir, const wchar_t* What);

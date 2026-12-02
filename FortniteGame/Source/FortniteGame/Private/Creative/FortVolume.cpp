@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Creative/FortVolume.h"
 #include "AsyncTaskQueue.h"
+#include "GameFramework/PlayerState.h"
 #include "Kismet/GameplayStatics.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
@@ -96,6 +97,17 @@ AFortVolume* AFortVolumeManager::GetVolumeForActor(const AActor* Actor)
 {
     Reflection::FParams Params(FindStaticFunction_GetVolumeForActor(), true);
     if (!Actor || !Params.Set(L"Actor", const_cast<AActor*>(Actor)) || !Params.Call(this))
+    {
+        return nullptr;
+    }
+    AFortVolume** Result = Params.Get<AFortVolume*>(L"ReturnValue");
+    return Result ? *Result : nullptr;
+}
+
+AFortVolume* AFortVolumeManager::GetVolumeForPlayerState(const APlayerState* PlayerState)
+{
+    Reflection::FParams Params(FindStaticFunction_GetVolumeForPlayerState(), true);
+    if (!PlayerState || !Params.Set(L"PlayerState", const_cast<APlayerState*>(PlayerState)) || !Params.Call(this))
     {
         return nullptr;
     }

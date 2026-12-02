@@ -953,6 +953,30 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
     // pawn's overlap with the island ends) and the link only without one, so a recount before the move still counted
     // the player and the island's rift kept "1/x" with nobody on it. 7.x count the link alone.
     SetCreativePlotLinkedVolume(nullptr);
+    // #844 (10.40): an island's game HUD (its start button, a published island's creator) stayed up in the hub. The
+    // client's HUD reads its island from the manager's VolumeActivePlayers (GetMinigame -> GetMinigameForPlayerState,
+    // 10.40 0x14277A0), and the island's game drops the player through the manager's own exit (HandleActorExitedVolume
+    // 0x142C7C0 -> OnClientExitVolume -> UFortMinigameVolumeComponent::OnClientExitVolume 0x1768C40 ->
+    // AFortMinigame::NativeExitedVolumeEvent 0x1736E60 -> RemoveMinigamePlayer 0x17403C0), which comes after the move
+    // (the volume's overlap end, #803). Whether the manager still has the player on an island once that has had time
+    // says which side keeps the HUD up.
+    if (UWorld* World = GetWorld(); World && AFortVolumeManager::FindStaticFunction_GetVolumeForPlayerState())
+    {
+        const TWeakObjectPtr<AFortPlayerControllerAthena> WeakThis(this);
+        FTimerHandle Handle;
+        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis]()
+        {
+            AFortPlayerControllerAthena* Controller = WeakThis.Get();
+            APlayerState* State = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
+            AFortVolumeManager* Manager = State ? AFortVolumeManager::Get(Controller) : nullptr;
+            AFortVolume* Island = Manager ? Manager->GetVolumeForPlayerState(State) : nullptr;
+            if (Island)
+            {
+                Log::Warning(L"Creative: {} is in the hub, but the volume manager still has them on the island {} (its game's HUD stays up)", PlayerNameOf(Controller),
+                    Island->GetName().ToStdString());
+            }
+        }), 3.0f, false);
+    }
     // The same pawn arrives, where Epic's stripped trip would have given a new one: no island speed or flight in the hub.
     ResetCreativeMovementState();
     // What they picked up or took from the Creative inventory stays on the island (#499): a game's end resets its

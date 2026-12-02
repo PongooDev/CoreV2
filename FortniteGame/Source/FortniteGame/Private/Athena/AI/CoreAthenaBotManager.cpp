@@ -1145,6 +1145,33 @@ int32_t FCoreAthenaBotManager::BotKillsOf(const AFortPlayerStateAthena* PlayerSt
     return Found != BotKills.end() ? Found->second : 0;
 }
 
+void FCoreAthenaBotManager::AddBotKill(AFortGameModeAthena* GameMode, AFortPlayerStateAthena* KillerState)
+{
+    if (!KillerState)
+    {
+        return;
+    }
+    const auto Found = std::find_if(BotKills.begin(), BotKills.end(), [KillerState](const auto& Entry) { return Entry.first.Get() == KillerState; });
+    if (Found != BotKills.end())
+    {
+        ++Found->second;
+    }
+    else
+    {
+        BotKills.emplace_back(TWeakObjectPtr<AFortPlayerStateAthena>(KillerState), 1);
+    }
+    if (AFortPlayerStateAthena::CountsKills())
+    {
+        KillerState->Kills = KillerState->Kills + 1;
+        KillerState->ForceNetUpdate();
+    }
+    else if (AFortPlayerStateAthena::HasKillScore())
+    {
+        KillerState->SetKillScore(KillerState->GetKills() + 1);
+    }
+    AddTeamKillScore(GameMode, static_cast<uint8_t>(KillerState->TeamIndex));
+}
+
 bool FCoreAthenaBotManager::ShouldCountQuestEvent(const UObject* Target)
 {
     return !Instance || Instance->Settings.bEliminationsCountForQuests;
@@ -3076,28 +3103,8 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
     AFortPlayerControllerAthena* KillerPlayer = KillerState && !KillerBot ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(KillerState->GetOwner())) : nullptr;
     if (KillerPlayer)
     {
-        const auto Found = std::find_if(BotKills.begin(), BotKills.end(), [KillerState](const auto& Entry) { return Entry.first.Get() == KillerState; });
-        if (Found != BotKills.end())
-        {
-            ++Found->second;
-        }
-        else
-        {
-            BotKills.emplace_back(TWeakObjectPtr<AFortPlayerStateAthena>(KillerState), 1);
-        }
         KillerState->ClientReportKill(State);
-        // The player's elimination count now (the HUD's, OnRep_Kills; the match results set it again from the same
-        // counts once a second), and their team's.
-        if (AFortPlayerStateAthena::CountsKills())
-        {
-            KillerState->Kills = KillerState->Kills + 1;
-            KillerState->ForceNetUpdate();
-        }
-        else if (AFortPlayerStateAthena::HasKillScore())
-        {
-            KillerState->SetKillScore(KillerState->GetKills() + 1);
-        }
-        AddTeamKillScore(Athena, static_cast<uint8_t>(KillerState->TeamIndex));
+        AddBotKill(Athena, KillerState);
 
         // Quests: the game's own kill events for this pawn went through UFortQuestManager already, with the bot's tags
         // added (SendStatEventWithTagsHK). AFortGameModeZone::Killed (3.1 0xB5E890, 4.0 0xC1B530) sends each damage

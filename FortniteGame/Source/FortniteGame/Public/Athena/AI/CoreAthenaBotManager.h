@@ -199,6 +199,9 @@ public:
 
     // The bots a player eliminated (AFortGameModeAthena's match results add them to the player's kills).
     static int32_t BotKillsOf(const AFortPlayerStateAthena* PlayerState);
+    // A player's elimination of a bot (Core's or Epic's): the bots they eliminated, their KillScore (OnRep_Kills, the HUD's
+    // count; the match results set it again from the same counts) and their team's TeamKillScore.
+    static void AddBotKill(AFortGameModeAthena* GameMode, AFortPlayerStateAthena* KillerState);
     // Battle Royale's quests: whether a Kill event against Target counts (the "bot eliminations count for quests" setting),
     // and the note that the game sent one of the kill events (Kill, KillContribution or TeamKill, the Type) for it
     // (UFortQuestManager's stat events).

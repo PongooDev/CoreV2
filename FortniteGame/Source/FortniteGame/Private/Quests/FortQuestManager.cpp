@@ -26,6 +26,7 @@
 #include "Items/FortItemDefinition.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Natives.h"
+#include "Online/FortMcpProfileAthena.h"
 #include "Online/FortMcpProfileCampaign.h"
 #include "Online/FortMcpProfileWorld.h"
 #include "Pawns/FortPawn.h"
@@ -1233,6 +1234,30 @@ namespace
     };
     TArray<FXPEventState> XPEventStates;
 
+    // A player's Supercharged XP in the match. 11.00's quest manager keeps it unreflected beside the rested XP InitRestedXp
+    // reads (+0x7DC): the season's RestedXpMultiplier (+0x7E8, which 0x1BC61F0 sets from the bound profile's
+    // GetActiveSeasonDefinition) and the rested XP the match used (+0x7E4, which QuestObjectiveUpdated subtracts).
+    struct FRestedXPState
+    {
+        FWeakObjectPtr XPComponent;
+        float Multiplier = 1.0f;
+        int32_t RestedXPAccum = 0;
+    };
+    TArray<FRestedXPState> RestedXPStates;
+
+    FRestedXPState* FindRestedXPState(const UFortPlayerControllerAthenaXPComponent* XPComponent)
+    {
+        const FWeakObjectPtr Weak(const_cast<UFortPlayerControllerAthenaXPComponent*>(XPComponent));
+        for (FRestedXPState& State : RestedXPStates)
+        {
+            if (State.XPComponent == Weak)
+            {
+                return &State;
+            }
+        }
+        return nullptr;
+    }
+
     FXPEventState& XPEventStateOf(UFortPlayerControllerAthenaXPComponent* XPComponent, FName RowName)
     {
         const FWeakObjectPtr Weak(XPComponent);
@@ -1254,6 +1279,13 @@ namespace
             if (!XPEventStates[Index].XPComponent.Get())
             {
                 XPEventStates.RemoveAtSwap(Index);
+            }
+        }
+        for (int32_t Index = RestedXPStates.Num() - 1; Index >= 0; --Index)
+        {
+            if (!RestedXPStates[Index].XPComponent.Get())
+            {
+                RestedXPStates.RemoveAtSwap(Index);
             }
         }
     }
@@ -1312,7 +1344,7 @@ namespace
     }
 
     void BroadcastObjectiveStatXPGranted(UFortQuestManager* QuestManager, FName EventName, uint8_t Priority, int32_t EventXpValue, int32_t TotalXpEarnedInMatch, const FPrimaryAssetId& Accolade,
-        int32_t RestedXPRemaining)
+        int32_t RestedValuePortion, int32_t RestedXPRemaining)
     {
         static UFunction* const Signature = XPDelegateSignature(L"OnObjectiveStatXPGranted");
         if (!Signature)
@@ -1330,6 +1362,10 @@ namespace
         Event->EventXpValue = EventXpValue;
         Event->TotalXpEarnedInMatch = TotalXpEarnedInMatch;
         Event->Accolade = Accolade;
+        if (FXPEventInfo::HasRestedValuePortion())
+        {
+            Event->RestedValuePortion = RestedValuePortion;
+        }
         // OnXPEvent (0x139F1E0) sets RestXP from it on every event, so it carries what the player has.
         if (FXPEventInfo::HasRestedXPRemaining())
         {
@@ -1367,12 +1403,24 @@ namespace
         const bool bCombat = HasKind(L"Accolade.Metadata.Combat");
         const bool bSurvival = !bCombat && HasKind(L"Accolade.Metadata.Survival");
         const bool bBonusMedal = !bCombat && !bSurvival && HasKind(L"Accolade.Metadata.BonusMedals");
-        BroadcastXpValueDeltasUpdate(QuestManager, bCombat ? Xp : 0, bSurvival ? Xp : 0, bBonusMedal ? Xp : 0, 0, bCombat || bSurvival || bBonusMedal ? 0 : Xp, Xp);
+        // Supercharged XP: while the player has rested XP left, the event is worth the season's RestedXpMultiplier times its
+        // XP, the part past its XP (RestedValuePortion) taken from the rested XP, except for an accolade tagged
+        // Accolade.Metadata.NoRestedXPContribution. The match report leaves it out of the XP it sends (GetRestedXPAccum),
+        // because the backend adds the Supercharged XP itself (superchargeXp).
+        const int32_t RestXP = UFortPlayerControllerAthenaXPComponent::HasRestXP() ? std::max<int32_t>(XPComponent->RestXP, 0) : 0;
+        FRestedXPState* RestedState = FindRestedXPState(XPComponent);
+        int32_t Rested = 0;
+        if (RestedState && RestXP > 0 && RestedState->Multiplier > 1.0f && !HasKind(L"Accolade.Metadata.NoRestedXPContribution"))
+        {
+            Rested = std::min(RestXP, static_cast<int32_t>(static_cast<float>(Xp) * (RestedState->Multiplier - 1.0f)));
+            RestedState->RestedXPAccum += Rested;
+        }
+        const int32_t EventXp = Xp + Rested;
+        BroadcastXpValueDeltasUpdate(QuestManager, bCombat ? EventXp : 0, bSurvival ? EventXp : 0, bBonusMedal ? EventXp : 0, 0, bCombat || bSurvival || bBonusMedal ? 0 : EventXp, EventXp);
         const int32_t TotalXp = XPComponent->TotalXpEarned;
-        BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), Xp, TotalXp, Accolade,
-            UFortPlayerControllerAthenaXPComponent::HasRestXP() ? static_cast<int32_t>(XPComponent->RestXP) : 0);
-        Log::Info(L"XP events: {} earned {} ({} XP, {} XP in the match)", XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(),
-            Definition->GetName().ToStdString(), Xp, TotalXp);
+        BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), EventXp, TotalXp, Accolade, Rested, RestXP - Rested);
+        Log::Info(L"XP events: {} earned {} ({} XP{}, {} XP in the match)", XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(),
+            Definition->GetName().ToStdString(), EventXp, Rested > 0 ? std::format(L", {} of it Supercharged, {} left", Rested, RestXP - Rested) : std::wstring(), TotalXp);
     }
 
     // 11.00 (CL-9603448): Chapter 2's XP events (the medals, the accolades and their popups) come from the stat events,
@@ -2000,13 +2048,34 @@ void UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager(UFortQuest
         // profile (UFortMcpProfileAthena +0x7DC, rested_xp). Its caller went with the server code; the registration is
         // where the match's XP starts.
         UFunction* const InitRestedXpFunction = HasRestXP() ? FindStaticFunction_InitRestedXp() : nullptr;
+        float Multiplier = 1.0f;
         if (InitRestedXpFunction)
         {
             ProcessEvent(InitRestedXpFunction, nullptr);
+            // The multiplier the quest manager took from the bound profile's season (FRestedXPState).
+            UFortMcpProfileAthena* Profile = UAthenaSeasonItemDefinition::HasRestedXpMultiplier()
+                ? Cast<UFortMcpProfileAthena>(static_cast<FWeakObjectPtr&>(QuestManager->BoundProfile).Get()) : nullptr;
+            UAthenaSeasonItemDefinition* Season = Profile ? Profile->GetActiveSeasonDefinition() : nullptr;
+            Multiplier = Season ? static_cast<float>(Season->RestedXpMultiplier) : 1.0f;
+            ForgetGoneXPComponents();
+            if (!FindRestedXPState(this))
+            {
+                RestedXPStates.Add(FRestedXPState{ FWeakObjectPtr(this), Multiplier, 0 });
+            }
         }
         Log::Info(L"XP events: {} registered with {}{}", GetOuter() ? GetOuter()->GetName().ToStdString() : std::wstring(), QuestManager->GetName().ToStdString(),
-            InitRestedXpFunction ? std::format(L", {} Supercharged XP", static_cast<int32_t>(RestXP)) : std::wstring());
+            InitRestedXpFunction ? std::format(L", {} Supercharged XP (x{})", static_cast<int32_t>(RestXP), Multiplier) : std::wstring());
     }
+#endif
+}
+
+int32_t UFortPlayerControllerAthenaXPComponent::GetRestedXPAccum() const
+{
+#if WITH_SERVER_CODE
+    const FRestedXPState* State = FindRestedXPState(this);
+    return State ? State->RestedXPAccum : 0;
+#else
+    return 0;
 #endif
 }
 

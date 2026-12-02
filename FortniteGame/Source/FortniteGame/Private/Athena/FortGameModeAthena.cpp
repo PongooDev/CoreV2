@@ -1131,7 +1131,9 @@ namespace
         {
             return;
         }
-        Player.AccoladeXp = std::max<int32_t>(XPComponent->TotalXpEarned, 0);
+        // Without the Supercharged XP the events took (EndBattleRoyaleGame's TotalXPAccum less RestedXPAccum): the
+        // backend adds it from the athena profile's rested_xp itself.
+        Player.AccoladeXp = std::max<int32_t>(XPComponent->TotalXpEarned - XPComponent->GetRestedXPAccum(), 0);
         Player.Accolades.clear();
         const uint8_t Medal = EFortAccoladeType::GetMedal();
         TStructArray<FAthenaAccolades>& Accolades = XPComponent->PlayerAccolades;

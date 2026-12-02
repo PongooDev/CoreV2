@@ -57,11 +57,15 @@ struct FXPEventInfo
     DefineUProperty(int32_t, EventXpValue)
     DefineUProperty(int32_t, TotalXpEarnedInMatch)
     DefineUProperty(FPrimaryAssetId, Accolade)
+    // The part of EventXpValue the player's Supercharged XP gave. OnXPEvent doesn't copy it: the client's feed shows an
+    // event as rested (HUD_XP_Feed_Entry's OpenWidget bIsRested) while the replicated RestXP is above 0.
+    DefineOptionalUProperty(int32_t, RestedValuePortion)
     // What is left of the player's Supercharged XP after the event: OnXPEvent stores it in RestXP.
     DefineOptionalUProperty(int32_t, RestedXPRemaining)
 
 public:
     static bool HasRestedXPRemaining() { return Member_RestedXPRemaining.IsAvailable(); }
+    static bool HasRestedValuePortion() { return Member_RestedValuePortion.IsAvailable(); }
 };
 
 class UFortQuestManager;
@@ -91,4 +95,7 @@ public:
     // Server: binds OnXPEvent and OnXpUpdated to the quest manager's XP delegates and sets bRegisteredWithQuestManager
     // (FortQuestManager.cpp, where the delegates are).
     void RegisterWithQuestManager(UFortQuestManager* QuestManager);
+    // Server: the Supercharged XP the match's XP events took (EndBattleRoyaleGame's RestedXPAccum); TotalXpEarned
+    // includes it.
+    int32_t GetRestedXPAccum() const;
 };

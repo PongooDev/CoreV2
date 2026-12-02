@@ -16,8 +16,10 @@
 #include "Finder.h"
 #include "FortAssetManager.h"
 #include "FortGameState.h"
+#include "FortKismetLibrary.h"
 #include "FortTeamInfo.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
 #include "Items/FortItem.h"
@@ -28,6 +30,7 @@
 #include "Online/FortMcpProfileWorld.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Weapons/FortWeapon.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
@@ -206,6 +209,9 @@ namespace
         static bool HasSingleMatch() { return Member_bAthenaMustCompleteInSingleMatch.IsAvailable(); }
         static bool HasObjectiveCompletionCount() { return Member_ObjectiveCompletionCount.IsAvailable(); }
         static bool HasUpdateObjectiveOncePerMatch() { return Member_bAthenaUpdateObjectiveOncePerMatch.IsAvailable(); }
+        // The abilities a quest gives its owner's pawn while it is active (UFortQuestManager::InitializeQuestAbilities).
+        DefineUProperty(TAssetPtr<UFortAbilitySet>, QuestAbilitySet)
+        static bool HasQuestAbilitySet() { return Member_QuestAbilitySet.IsAvailable(); }
     };
 
     // An objective's new count for the player's client (AFortPlayerController::UpdatedObjectiveStats, replicated: its
@@ -1747,9 +1753,206 @@ void UFortQuestManager::BindQuestsUpdated()
 #endif
 }
 
+void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
+{
+#if WITH_SERVER_CODE
+    // Epic's body is compiled out of 11.00; this follows what it has to do with what the build keeps: the handles of the
+    // last pawn's sets come off first (the sets go on the player state's ability system, which outlives the pawn), then
+    // every active current quest's set goes on. 21.40 hands the sets out through OnInitializeQuestAbilities and
+    // QuestGABindingData instead; 11.00 has neither, only EquippedQuestAbilities.
+    if (!HasCurrentQuests() || !Member_EquippedQuestAbilities.IsAvailable() || !UFortQuestItemDefinitionObjectives::HasQuestAbilitySet())
+    {
+        return;
+    }
+    TStructArray<FFortAbilitySetHandle>& Equipped = EquippedQuestAbilities;
+    UFunction* const Unequip = UFortKismetLibrary::FindStaticFunction_UnequipFortAbilitySet();
+    for (int32_t Index = Equipped.Num() - 1; Index >= 0; --Index)
+    {
+        if (Unequip)
+        {
+            Reflection::FParams Params(Unequip, true);
+            if (Params.CopyStruct(L"AbilitySetHandle", &Equipped[Index]))
+            {
+                Params.Call(UFortKismetLibrary::StaticClass()->GetDefaultObject());
+            }
+        }
+        Equipped.RemoveAt(Index);
+    }
+
+    static UClass* const AbilitySystemInterface = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
+    UObject* const Pawn = reinterpret_cast<UObject*>(PlayerPawn);
+    void* const Interface = Pawn && AbilitySystemInterface && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(Pawn, AbilitySystemInterface) : nullptr;
+    if (!Interface)
+    {
+        return;
+    }
+    const TArray<UFortQuestItem*>& Quests = CurrentQuests;
+    int32_t Applied = 0;
+    for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
+    {
+        UFortQuestItem* Quest = Quests[QuestIndex];
+        UFortQuestItemDefinitionObjectives* Definition = Quest && Quest->quest_state == EFortQuestState::GetActive() ? Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition()) : nullptr;
+        UFortAbilitySet* AbilitySet = Definition ? Definition->QuestAbilitySet.LoadSynchronous() : nullptr;
+        if (!AbilitySet)
+        {
+            continue;
+        }
+        // 🟡 The quest is the source object, so an ability can tell which quest gave it.
+        FFortAbilitySetHandle& Handle = Equipped.AddDefaulted();
+        UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface>(Pawn, static_cast<IAbilitySystemInterface*>(Interface)), AbilitySet, reinterpret_cast<UObject*>(Quest), Handle);
+        ++Applied;
+        Log::Info(L"Quests: {} equips {} for {} on {}", GetName().ToStdString(), AbilitySet->GetName().ToStdString(), Definition->GetName().ToStdString(), Pawn->GetName().ToStdString());
+    }
+    if (!Applied)
+    {
+        Log::Info(L"Quests: {} has no active quest with an ability set for {}", GetName().ToStdString(), Pawn->GetName().ToStdString());
+    }
+#endif
+}
+
+DEFINE_FUNCTION(UFortQuestManager::execInitializeQuestAbilities)
+{
+    P_GET_OBJECT(APawn, Z_Param_PlayerPawn);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    UFortQuestManager* const QuestManager = static_cast<UFortQuestManager*>(Context);
+    QuestManager->InitializeQuestAbilities(Z_Param_PlayerPawn);
+    QuestManager->BindPawnDidDamage(Z_Param_PlayerPawn);
+    P_NATIVE_END;
+}
+
+void UFortQuestManager::BindPawnDidDamage(APawn* PlayerPawn)
+{
+#if WITH_SERVER_CODE
+    UObject* const Pawn = reinterpret_cast<UObject*>(PlayerPawn);
+    const UProperty* Property = HandlePawnDidDamageFunction && Pawn ? Pawn->GetClass()->FindPropertyByName(FName(L"OnDidDamage", FNAME_Find)) : nullptr;
+    if (Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty))
+    {
+        Property->ContainerPtrToValuePtr<FMulticastScriptDelegate>(Pawn)->AddUniqueDynamic(this, HandlePawnDidDamageFunction->GetFName());
+    }
+#endif
+}
+
+// 11.00 sends no Damage stat event: Chapter 2 batched them in the quest manager (DamageEventFlushDelaySeconds) and the
+// batching went with the server code, while none of the build's 20 calls of the stripped typed wrapper is a Damage one
+// (CL-9603448 +0x1BD44F0). 🟡 Epic's exact sender wasn't found; the dealer's pawn's OnDidDamage, which the game broadcasts
+// for every hit the pawn deals, carries what the rows read: the target is the damaged pawn (its owned tags and, for a
+// player, their quest manager's source tags, Homebase.Class among them), the source the dealer's source tags, the
+// weapon's item tags (Weapon.Ranged.*, Rarity.*) and the places both stand (GetPoiTagsFor), the count the damage. The
+// Battle Pass's "Deal damage with ..." challenges (W01a_05, W01a_09, W01b_04, W01b_09, W02_05, W02_10) read these.
+void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, AActor* DamageCauser)
+{
+#if WITH_SERVER_CODE
+    const int32_t Count = static_cast<int32_t>(Damage + 0.5f);
+    APawn* const Victim = Cast<APawn>(reinterpret_cast<UObject*>(DamagedActor));
+    if (Count <= 0 || !Victim)
+    {
+        return;
+    }
+    FGameplayTagContainer SourceTags;
+    FGameplayTagContainer ContextTags;
+    GetSourceAndContextTags(SourceTags, ContextTags);
+    FGameplayTagContainer TargetTags;
+    static UFunction* const OwnedTags = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
+    if (OwnedTags)
+    {
+        Reflection::FParams Params(OwnedTags, true);
+        if (Params.Call(reinterpret_cast<UObject*>(Victim)))
+        {
+            TargetTags.AppendTags(Params.Take<FGameplayTagContainer>(L"TagContainer"));
+        }
+    }
+    AFortPlayerController* const VictimController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Victim->Controller)));
+    UFortRegisteredPlayerInfo* const VictimInfo = VictimController ? static_cast<UFortRegisteredPlayerInfo*>(VictimController->MyPlayerInfo) : nullptr;
+    if (UFortQuestManager* const VictimQuests = VictimInfo ? VictimInfo->GetAthenaQuestManager() : nullptr)
+    {
+        FGameplayTagContainer VictimSource;
+        FGameplayTagContainer VictimContext;
+        VictimQuests->GetSourceAndContextTags(VictimSource, VictimContext);
+        TargetTags.AppendTags(VictimSource);
+    }
+    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(GetOuter());
+    AFortPlayerController* const PlayerController = PlayerInfo ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(PlayerControllerOf(PlayerInfo))) : nullptr;
+    // Core's bots: their outfit's hero class, as their kills read it.
+    FCoreAthenaBotManager::AddKillEventTags(reinterpret_cast<UObject*>(Victim), reinterpret_cast<AController*>(PlayerController), TargetTags, SourceTags);
+    AFortWeapon* const Weapon = Cast<AFortWeapon>(reinterpret_cast<UObject*>(DamageCauser));
+    if (UFortWeaponItemDefinition* WeaponData = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) : nullptr)
+    {
+        SourceTags.AppendTags(static_cast<FGameplayTagContainer&>(reinterpret_cast<UFortItemDefinition*>(WeaponData)->GameplayTags));
+    }
+    UWorld* const World = PlayerController ? PlayerController->GetWorld() : nullptr;
+    if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
+    {
+        FGameplayTagContainer DealerLocation;
+        FGameplayTagContainer VictimLocation;
+        GameMode->GetPoiTagsFor(reinterpret_cast<AActor*>(static_cast<APawn*>(PlayerController->Pawn)), DealerLocation);
+        GameMode->GetPoiTagsFor(DamagedActor, VictimLocation);
+        SourceTags.AppendTags(DealerLocation);
+        TargetTags.AppendTags(VictimLocation);
+    }
+    SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), reinterpret_cast<UObject*>(Victim), TargetTags, SourceTags, ContextTags, Count, false);
+#endif
+}
+
+DEFINE_FUNCTION(UFortQuestManager::execHandlePawnDidDamage)
+{
+    P_GET_OBJECT(AActor, Z_Param_DamagedActor);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_Damage);
+    P_GET_OBJECT(AController, Z_Param_InstigatedBy);
+    P_GET_OBJECT(AActor, Z_Param_DamageCauser);
+    P_GET_STRUCT(FVector, Z_Param_HitLocation);
+    P_GET_OBJECT(UObject, Z_Param_HitComponent);
+    P_GET_PROPERTY(UNameProperty, Z_Param_BoneName);
+    P_GET_STRUCT(FVector, Z_Param_Momentum);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortQuestManager*>(Context)->HandlePawnDidDamage(Z_Param_DamagedActor, Z_Param_Damage, Z_Param_DamageCauser);
+    P_NATIVE_END;
+}
+
+void UFortQuestManager::HookInitializeQuestAbilities()
+{
+#if WITH_SERVER_CODE
+    // 11.00's exec (CL-9603448 +0x1E45FB0) is folded with the other stripped one-object execs: it reads the pawn and calls
+    // the shared empty function. Builds without the UFunction, or whose exec calls a real body, keep theirs.
+    UFunction* const Function = FindStaticFunction_InitializeQuestAbilities();
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    if (!Exec)
+    {
+        return;
+    }
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Exec);
+    const uintptr_t Native = Calls.empty() ? 0 : Calls.back().second;
+    if (!Native || !Finder::IsStubFunction(Native))
+    {
+        Log::Info(L"Finder: UFortQuestManager::InitializeQuestAbilities is native in this build (exec +0x{:X})", Exec - Finder::ImageBase());
+        return;
+    }
+    if (!Member_EquippedQuestAbilities.IsAvailable() || !UFortQuestItemDefinitionObjectives::HasQuestAbilitySet() || !UFortKismetLibrary::FindStaticFunction_EquipFortAbilitySet()
+        || !Natives::UObject_GetInterfaceAddress)
+    {
+        // 10.40 (CL-9380822) has the stripped UFunction but no EquippedQuestAbilities to keep the handles in.
+        Log::Info(L"Finder: UFortQuestManager::InitializeQuestAbilities is stripped (exec +0x{:X}) and not restored here: the build has no EquippedQuestAbilities", Exec - Finder::ImageBase());
+        return;
+    }
+    Function->SetNativeFunc(&execInitializeQuestAbilities);
+    // The pawn's OnDidDamage handler: only where none of the stripped sender calls sends Damage itself.
+    const UProperty* DidDamage = AFortPawn::StaticClass()->FindPropertyByName(FName(L"OnDidDamage", FNAME_Find));
+    UFunction* DidDamageSignature = DidDamage && DidDamage->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(DidDamage)->SignatureFunction) : nullptr;
+    if (DidDamageSignature && !Finder::StrippedQuestStatEventCallsSend(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage())))
+    {
+        HandlePawnDidDamageFunction = StaticClass()->AddNativeFunction(L"HandlePawnDidDamage", &execHandlePawnDidDamage, DidDamageSignature);
+    }
+    Log::Info(L"Hook UFortQuestManager::InitializeQuestAbilities: native (the build's exec +0x{:X} calls the shared empty function +0x{:X}); Damage events from the pawn's OnDidDamage: {}",
+        Exec - Finder::ImageBase(), Native - Finder::ImageBase(), HandlePawnDidDamageFunction ? L"yes" : L"no");
+#endif
+}
+
 void UFortQuestManager::HookNatives()
 {
 #if WITH_SERVER_CODE
+    HookInitializeQuestAbilities();
     // InitQuests' register step is compiled out of the client builds with no call left in its place, so Core's runs from
     // the delegate UpdateQuests broadcasts right after it: 7.40 0x149EA96 (profile changed) and 0x148572E call
     // InitQuests (0x14994C0) then UpdateQuests (0x1483260, which broadcasts OnQuestsUpdated at its end, 0x14838F0);

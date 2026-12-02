@@ -15414,6 +15414,34 @@ const std::vector<uint8_t*>& Finder::StrippedQuestStatEventCalls()
     return StrippedStatEventCalls;
 }
 
+bool Finder::StrippedQuestStatEventCallsSend(uint8_t Type)
+{
+    for (uint8_t* Call : StrippedStatEventCalls)
+    {
+        const uintptr_t Site = reinterpret_cast<uintptr_t>(Call);
+        for (uintptr_t Address = Site - 2; Address + 0x40 > Site; --Address)
+        {
+            if (Byte(Address) == 0xB2 && Address + 2 <= Site)
+            {
+                if (Byte(Address + 1) == Type)
+                {
+                    return true;
+                }
+                break;
+            }
+            if (Byte(Address) == 0xBA && Address + 5 <= Site && *reinterpret_cast<const uint32_t*>(Address + 1) < 0x100)
+            {
+                if (*reinterpret_cast<const uint32_t*>(Address + 1) == Type)
+                {
+                    return true;
+                }
+                break;
+            }
+        }
+    }
+    return false;
+}
+
 const std::vector<uint8_t*>& Finder::StrippedQuestTeamStatEventCalls()
 {
     return StrippedTeamStatEventCalls;

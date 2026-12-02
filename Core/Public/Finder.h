@@ -513,6 +513,10 @@ namespace Finder
     // When ResolveQuestStatEvents found the stat events stripped: the call sites that call the shared empty function with
     // SendStatEventWithTags' typed wrapper's arguments (the quest manager, type, target, three tag containers, count, flush).
     const std::vector<uint8_t*>& StrippedQuestStatEventCalls();
+    // Whether one of those calls loads Type as an immediate into the type argument (mov dl, imm8 or mov edx, imm32, the
+    // last write to edx before the call): 11.00's 20 load Kill, KillContribution, Visit, Land, Interact, Heal, PlaceTrap,
+    // DownOrElim, StormPhase, WaveComplete, DistanceTraveled, the vehicle events and ComplexCustom, and no Damage.
+    bool StrippedQuestStatEventCallsSend(uint8_t Type);
     // And the calls to the shared empty function in place of the stripped static team sender (6.00's TeamInteract): the
     // event's type, the instigating player controller, then the target, three tag containers, count and flush.
     const std::vector<uint8_t*>& StrippedQuestTeamStatEventCalls();

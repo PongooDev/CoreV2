@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Abilities/FortAbilitySet.h"
 #include "Containers/Map.h"
 #include "Containers/UnrealString.h"
 #include "GameFramework/OnlineReplStructs.h"
@@ -80,7 +81,9 @@ struct FFortQuestEarnedBadgeData
     DefineUProperty(int32_t, Count)
 };
 
+class AActor;
 class AFortPlayerController;
+class APawn;
 class UFortHero;
 class UFortItemDefinition;
 class UFortMcpProfileCampaign;
@@ -153,6 +156,9 @@ class UFortQuestManager : public UObject
     DefineUFunction(SendComplexCustomStatEven)
     // 8.00 on: sends the quest owner's client Client_DisplayQuestUpdate_Self, which shows the challenge toast.
     DefineUFunction(SelfCompletedUpdatedQuest)
+    // 11.00: InitQuests binds it to the player controller's OnPlayerPawnPossessed (CL-9562734 +0x1BC5A90); its exec
+    // (CL-9603448 +0x1E45FB0) reads the pawn and calls the shared empty function, so Core's native runs instead.
+    DefineUFunction(InitializeQuestAbilities)
 
 public:
     // The quests the manager's profile holds, as quest items (the server's copy for a player).
@@ -167,6 +173,8 @@ public:
     // (UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager).
     DefineUProperty(FMulticastScriptDelegate, OnObjectiveStatXPGranted)
     DefineUProperty(FMulticastScriptDelegate, OnXpValueDeltasUpdate)
+    // 11.00: the ability sets of the current quests (UFortQuestItemDefinition::QuestAbilitySet) on the player's pawn.
+    DefineUStructArrayProperty(FFortAbilitySetHandle, EquippedQuestAbilities)
 
     // 7.40 on, server: InitQuests' InitObjectivesAndRegister step (21.40's stat name) puts each quest in the lists of
     // the stat events its current objectives listen to; the native senders' listener check sends nothing for a type
@@ -176,6 +184,10 @@ public:
     // The player's quest manager (AFortPlayerController::Possess): its lists now, and again after each InitQuests.
     void BindQuestsUpdated();
     static void HookNatives();
+    // Server (11.00 on): takes the equipped quest ability sets off and equips the QuestAbilitySet of each active current
+    // quest on PlayerPawn's ability system: the alter ego styles' outfit challenges, "crouch near an enemy", "deal damage
+    // after hiding", the Unfused carry/throw/destroy ones and the feats that need to know a recent bus jump or revive.
+    void InitializeQuestAbilities(APawn* PlayerPawn);
 
     void GetSourceAndContextTags(FGameplayTagContainer& OutSourceTags, FGameplayTagContainer& OutContextTags);
     UFortQuestItem* GetQuestWithDefinition(UFortQuestItemDefinition* Definition);
@@ -214,6 +226,14 @@ public:
 
 private:
     DECLARE_FUNCTION(execHandleQuestsUpdated);
+    DECLARE_FUNCTION(execInitializeQuestAbilities);
+    static void HookInitializeQuestAbilities();
+    // 11.00: no Damage stat event is left (none of the stripped wrapper's calls sends one). Core's handler of the pawn's
+    // OnDidDamage, bound as the pawn is possessed (InitializeQuestAbilities' trigger), sends it.
+    void BindPawnDidDamage(APawn* PlayerPawn);
+    void HandlePawnDidDamage(AActor* DamagedActor, float Damage, AActor* DamageCauser);
+    DECLARE_FUNCTION(execHandlePawnDidDamage);
+    static inline UFunction* HandlePawnDidDamageFunction = nullptr;
     static inline UFunction* HandleQuestsUpdatedFunction = nullptr;
 
     static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush);

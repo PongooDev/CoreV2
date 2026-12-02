@@ -680,6 +680,47 @@ bool UFortKismetLibrary::GetSafeZoneLocation(UObject* WorldContextObject, int32_
     return true;
 }
 
+bool UFortKismetLibrary::HasCreateTossAmmoPickup()
+{
+    static const bool bHas = FindStaticFunction_CreateTossAmmoPickupForWeaponItemDefinitionAtLocation() != nullptr;
+    return bHas;
+}
+
+AFortPickup* UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(UObject* WorldContextObject, const UFortWeaponItemDefinition* WeaponItemDefinition, const FGameplayTagContainer& SourceTags, const FVector& Location, uint8_t SourceTypeFlag, uint8_t SpawnSource)
+{
+    UFunction* Function = HasCreateTossAmmoPickup() ? FindStaticFunction_CreateTossAmmoPickupForWeaponItemDefinitionAtLocation() : nullptr;
+    UObject* Default = Function && StaticClass() ? StaticClass()->GetDefaultObject() : nullptr;
+    UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    if (!Default || !World || !WeaponItemDefinition)
+    {
+        return nullptr;
+    }
+    // The UFunction returns nothing; the pickup is the one AFortPickup the call spawns (callers that keep their
+    // pickups, the floor loot's spots, keep it too).
+    AFortPickup* Spawned = nullptr;
+    AFortPickup** SpawnedPtr = &Spawned;
+    const FDelegateHandle Handle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([SpawnedPtr](AActor* Actor)
+    {
+        if (!*SpawnedPtr)
+        {
+            *SpawnedPtr = Cast<AFortPickup>(reinterpret_cast<UObject*>(Actor));
+        }
+    }));
+    Reflection::FParams Params(Function, true);
+    Params.Set(L"WorldContextObject", WorldContextObject);
+    Params.Set(L"WeaponItemDefinition", WeaponItemDefinition);
+    Params.CopyStruct(L"SourceTags", &SourceTags);
+    Params.Set(L"Location", Location);
+    Params.Set(L"SourceTypeFlag", SourceTypeFlag);
+    Params.Set(L"SpawnSource", SpawnSource);
+    Params.Call(Default);
+    if (Handle.IsValid())
+    {
+        World->RemoveOnActorSpawnedHandler(Handle);
+    }
+    return Spawned;
+}
+
 DEFINE_FUNCTION(UFortKismetLibrary::execGetAIDirector)
 {
     P_GET_OBJECT(UObject, Z_Param_WorldContextObject);

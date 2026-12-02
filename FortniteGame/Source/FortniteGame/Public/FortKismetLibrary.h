@@ -20,6 +20,7 @@ class UAbilitySystemComponent;
 class UClass;
 class IFortInventoryOwnerInterface;
 class UFortItem;
+class UFortWeaponItemDefinition;
 class UFortWorldItemDefinition;
 class UFortAbilitySet;
 struct FFortAbilitySetHandle;
@@ -50,6 +51,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(TrySmartConsumeResources)
     DefineUFunction(MakeGameplayEffectContainerSpecFromAbilityComponent)
     DefineUFunction(SpawnProjectile)
+    DefineUFunction(CreateTossAmmoPickupForWeaponItemDefinitionAtLocation)
 
 public:
     // The game's team of Actor (3.5.1 0xC35E40): its IFortTeamActorInterface's GetTeam, else its Instigator's, else
@@ -96,6 +98,15 @@ public:
     // Creative Item Spawner (Minigame_Spawner_Component's Spawn) spawns its items through it as FortPickupCreative.
     static AFortPickup* K2_SpawnPickupInWorldWithClass(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, UClass* PickupClass, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss = true, bool bRandomRotation = false, bool bBlockedFromAutoPickup = false, int32_t PickupInstigatorHandle = -1,
         int32_t SourceType = -1, uint8_t Source = 0, AFortPlayerController* OptionalOwnerPC = nullptr, bool bPickupOnlyRelevantToOwner = false);
+    // From 11.00 (Chapter 2): the ammo pickup that comes with a looted weapon, tossed from Location. The build's own
+    // (11.00 CL-9603448 exec 0x1FEE480, body 0x173B870 -> 0x17D91B0): the weapon's AmmoData when it is a
+    // UFortAmmoItemDefinition, as many as UGameDataBR's FortWeaponPickupSpawnAmmoData gives for the ammo's tag, the
+    // weapon's tags and SourceTags (the container's: a supply drop's, a rare chest's, a vending machine's multiplier).
+    // Chapter 2's loot tiers drop no ammo category beside a weapon any more; this is where its ammo comes from. Returns
+    // the pickup it spawned (seen through the world's OnActorSpawned), else null; null where the build has no such function.
+    // Whether the build has it (11.00+), looked up once.
+    static bool HasCreateTossAmmoPickup();
+    static AFortPickup* CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(UObject* WorldContextObject, const UFortWeaponItemDefinition* WeaponItemDefinition, const FGameplayTagContainer& SourceTags, const FVector& Location, uint8_t SourceTypeFlag, uint8_t SpawnSource);
     static bool PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop, FName TierGroupName, int32_t WorldLevel, int32_t ForcedLootTier);
     // The game's own GetSafeZoneLocation (6.30 0xFA82D0, in the build): the Battle Royale game mode's SafeZoneLocations
     // entry for SafeZoneIndex, the centre the storm's circle of that phase closes on. False outside Battle Royale, before

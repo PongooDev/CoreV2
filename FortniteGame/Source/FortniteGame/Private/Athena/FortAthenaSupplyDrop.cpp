@@ -2,6 +2,7 @@
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortKismetLibrary.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
 #include "Log.h"
@@ -39,6 +40,15 @@ AFortPickup* AFortAthenaSupplyDrop::SpawnPickup(UFortWorldItemDefinition* ItemDe
     if (Pickup)
     {
         Pickup->TossPickup(Position, TriggeringPawn, 0);
+        // From 11.00 a weapon's ammo comes as a pickup of its own, as many as the game data gives a supply drop
+        // (Building.Type.Container.SupplyDrop) or a llama (SupplyLlama); nothing before 11.00 or for other items.
+        UFortWeaponItemDefinition* WeaponDefinition = UFortKismetLibrary::HasCreateTossAmmoPickup() ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(ItemDefinition)) : nullptr;
+        if (WeaponDefinition)
+        {
+            const uint8_t Container = AFortPickup::HasPickupSourceTypeFlags() ? static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetContainer()) : 0;
+            const uint8_t SupplyDrop = static_cast<uint8_t>(EFortPickupSpawnSource::GetSupplyDrop());
+            UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(this, WeaponDefinition, StaticGameplayTags, Position, Container, SupplyDrop != Reflection::InvalidEnumValue ? SupplyDrop : 0);
+        }
     }
     return Pickup;
 #else

@@ -55,6 +55,25 @@ namespace
         return AFortPickup::HasPickupSourceTypeFlags() ? static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetContainer()) : 0;
     }
 
+    uint8_t FloorLootSourceTypeFlag()
+    {
+        const uint8_t FloorLoot = static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetFloorLoot());
+        return FloorLoot != Reflection::InvalidEnumValue ? FloorLoot : 0;
+    }
+
+    // From 11.00 a looted weapon's ammo is a pickup of its own beside it, which the build's
+    // UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation spawns; the server code that called it
+    // (the container's search, the floor loot) is Core's. Nothing before 11.00, whose loot tiers drop the ammo.
+    AFortPickup* SpawnWeaponAmmo(UWorld* World, UFortWorldItemDefinition* ItemDefinition, const FGameplayTagContainer& SourceTags, const FVector& Location, uint8_t SourceTypeFlag, uint8_t SpawnSource)
+    {
+        if (!UFortKismetLibrary::HasCreateTossAmmoPickup())
+        {
+            return nullptr;
+        }
+        UFortWeaponItemDefinition* WeaponDefinition = Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(ItemDefinition));
+        return WeaponDefinition ? UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(World, WeaponDefinition, SourceTags, Location, SourceTypeFlag, SpawnSource) : nullptr;
+    }
+
     void ApplyLootedDurability(FFortItemEntry& Entry, UFortWorldItemDefinition* ItemDefinition, float DurabilityModifier)
     {
         const uint8_t ItemType = ItemDefinition->ItemType;
@@ -74,6 +93,8 @@ namespace
     int32_t FloorLootContainers = 0;
     int32_t FloorLootPickups = 0;
     int32_t FloorLootLoadedWeapons = 0;
+    // Of FloorLootPickups, the weapons' ammo (11.00+, UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation).
+    int32_t FloorLootWeaponAmmo = 0;
     // Of FloorLootContainers, those that waited for their level to be shown (ABuildingContainer::WaitForLevelShown).
     int32_t FloorLootWaitedContainers = 0;
 
@@ -323,6 +344,13 @@ namespace
                 Pickup->TossPickup(FinalLocation, nullptr, 0);
                 SpawnedPickups.Emplace(Pickup);
                 ++FloorLootPickups;
+                // 11.00+: a floor weapon's ammo lies beside it (Chapter 2's floor loot tiers drop the weapon alone).
+                if (AFortPickup* Ammo = UFortKismetLibrary::HasCreateTossAmmoPickup() ? SpawnWeaponAmmo(World, WorldItemDefinition, Spot.Tags, FinalLocation, FloorLootSourceTypeFlag(), 0) : nullptr)
+                {
+                    SpawnedPickups.Emplace(Ammo);
+                    ++FloorLootPickups;
+                    ++FloorLootWeaponAmmo;
+                }
             }
         }
         LootDrops.Empty();
@@ -606,6 +634,7 @@ void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
     FloorLootContainers = 0;
     FloorLootPickups = 0;
     FloorLootLoadedWeapons = 0;
+    FloorLootWeaponAmmo = 0;
     int32_t Removed = 0;
     // The spots there are now: one a roll streams in has just rolled with these tables.
     const int32_t SpotCount = FloorLootSpots.Num();
@@ -627,10 +656,12 @@ void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
         Spot.Pickups.Reset();
         SpawnFloorLootAt(SpotIndex, World, WorldLevel);
     }
-    UE_LOG(LogFortBuilding, Log, TEXT("Loot rolled again (loot level %d): %d containers' tiers (%d drop nothing now, searched and hidden); floor loot: %d pickups removed, %d containers spawned %d pickups (%d loaded weapons)"),
-        WorldLevel, Containers, Emptied, Removed, FloorLootContainers, FloorLootPickups, FloorLootLoadedWeapons);    FloorLootContainers = 0;
+    UE_LOG(LogFortBuilding, Log, TEXT("Loot rolled again (loot level %d): %d containers' tiers (%d drop nothing now, searched and hidden); floor loot: %d pickups removed, %d containers spawned %d pickups (%d loaded weapons, %d weapons' ammo)"),
+        WorldLevel, Containers, Emptied, Removed, FloorLootContainers, FloorLootPickups, FloorLootLoadedWeapons, FloorLootWeaponAmmo);
+    FloorLootContainers = 0;
     FloorLootPickups = 0;
     FloorLootLoadedWeapons = 0;
+    FloorLootWeaponAmmo = 0;
 #endif
 }
 
@@ -878,7 +909,8 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                 ApplyLootedDurability(Entry, WorldItemDefinition, LootedWeaponsDurabilityModifier);
                 if (bAthena)
                 {
-                    // Battle Royale's looted weapons come loaded (#85); the ammo for them is the loot package's own drop.
+                    // Battle Royale's looted weapons come loaded (#85); the ammo for them is the loot package's own drop, and
+                    // from 11.00 the pickup SpawnWeaponAmmo tosses from the container after the weapon.
                     Entry.LoadFullClip();
                 }
                 if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, PickupSourceTypeFlags, InPickupSpawnSource))
@@ -895,6 +927,10 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                     }
                     OnPickupSpawn(Pickup, LooterController);
                     bSpawnedLoot = true;
+                    if (bAthena)
+                    {
+                        SpawnWeaponAmmo(World, WorldItemDefinition, StaticGameplayTags, SpawnLocation, static_cast<uint8_t>(PickupSourceTypeFlags >= 0 ? PickupSourceTypeFlags : 0), InPickupSpawnSource);
+                    }
                 }
             }
 
@@ -1086,9 +1122,11 @@ void ABuildingContainer::LogWorldContainers(UWorld* World)
     // spawns its own: the counts start again for the next one.
     if (FloorLootContainers > 0)
     {
-        UE_LOG(LogFortBuilding, Log, TEXT("Floor loot: %d containers spawned %d pickups (%d loaded weapons)%s"), FloorLootContainers, FloorLootPickups, FloorLootLoadedWeapons,
+        UE_LOG(LogFortBuilding, Log, TEXT("Floor loot: %d containers spawned %d pickups (%d loaded weapons%s)%s"), FloorLootContainers, FloorLootPickups, FloorLootLoadedWeapons,
+            FloorLootWeaponAmmo > 0 ? *FString::Printf(TEXT(", %d weapons' ammo"), FloorLootWeaponAmmo) : TEXT(""),
             FloorLootWaitedContainers > 0 ? *FString::Printf(TEXT(", %d of the containers once their level was shown"), FloorLootWaitedContainers) : TEXT(""));
     }
+    FloorLootWeaponAmmo = 0;
     FloorLootWaitedContainers = 0;
     FloorLootContainers = 0;
     FloorLootPickups = 0;

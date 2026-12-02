@@ -36,6 +36,14 @@ class EFortPickupSourceTypeFlag
     DefineUnrealEnum(EFortPickupSourceTypeFlag, FortniteGame)
     DefineUEnumValue(Other)
     DefineUEnumValue(Container)
+    DefineUEnumValue(FloorLoot)
+};
+
+// 7.20 on: what spawned a pickup (AFortPickup::PickupSpawnSource). Unset 0; 11.00 has SupplyDrop 3.
+class EFortPickupSpawnSource
+{
+    DefineUnrealEnum(EFortPickupSpawnSource, FortniteGame)
+    DefineUEnumValue(SupplyDrop)
 };
 
 struct FFortPickupLocationData

@@ -744,7 +744,8 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
     }
     if (bOverlapAllows)
     {
-        if (bShouldDestroyPropsWhenPlacing)
+        // Core's: not for a preview copy, which may stand on its original (ServerDuplicateStartInteracting, #848).
+        if (bShouldDestroyPropsWhenPlacing && !bForPreviewing)
         {
             const FGameplayTag StructuralDeath{ FName(L"Gameplay.Effect.InstantDeath.StructuralSupport") };
             for (ABuildingActor* Existing : ExistingBuildings)
@@ -885,6 +886,15 @@ void AFortCreativeMoveTool::ServerDuplicateStartInteracting_Implementation(const
         return;
     }
     const bool bOnGrid = IsChildOf(MoveMode, UMoveBuildingsOnGrid::StaticClass());
+    const float LowSpawnHeight = ConsoleFloat(L"CreativeMoveTool.MovingOnGrid_LowSpawnHeight", -5500.0f);
+    // Core's (#848): the copy is selected only when a behaviour takes it, and on a dedicated server the behaviours take an
+    // actor only inside the player's island (UObjectInteractionBehavior's slot 0x79, 10.40 0x1C23680: AFortVolume::Contains
+    // of the controller's volume, bDoesRequireCreatePermission). 10.40's islands don't reach -5500 (#816), so a grid copy
+    // there came back unselected and the phone waited for it for good (NumberOfReplicatedSelectedActors 1, SelectedActors
+    // 0). A copy whose low spot is outside the original's island stays where the original is.
+    AFortGameStateAthena* GameState = bOnGrid && GetWorld() ? Cast<AFortGameStateAthena>(static_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
+    AFortVolumeManager* VolumeManager = GameState ? static_cast<AFortVolumeManager*>(GameState->VolumeManager) : nullptr;
+    VolumeManager = IsLive(VolumeManager) ? VolumeManager : nullptr;
     TArray<AActor*> Copies;
     for (AActor* Actor : Actors)
     {
@@ -894,9 +904,10 @@ void AFortCreativeMoveTool::ServerDuplicateStartInteracting_Implementation(const
             continue;
         }
         FTransform Transform = Actor->GetTransform();
-        if (bOnGrid)
+        const FVector LowSpot(Transform.Translation.X, Transform.Translation.Y, LowSpawnHeight);
+        if (bOnGrid && (!VolumeManager || VolumeManager->GetVolumeForLocation(LowSpot) == VolumeManager->GetVolumeForLocation(Transform.Translation)))
         {
-            Transform.Translation.Z = ConsoleFloat(L"CreativeMoveTool.MovingOnGrid_LowSpawnHeight", -5500.0f);
+            Transform.Translation.Z = LowSpawnHeight;
         }
         Copies.Add(SpawnActorWithTransform(Actor, Transform, false, true, true, true));
     }

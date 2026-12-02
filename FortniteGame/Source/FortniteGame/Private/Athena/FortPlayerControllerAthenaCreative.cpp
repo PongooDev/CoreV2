@@ -454,15 +454,16 @@ void AFortPlayerControllerAthena::SetCreativePlotLinkedVolume(AFortVolume* Volum
             AddRift(Portal);
         }
     }
-    if (AFortCreativePortalManager* Manager = (Volume || Previous) ? AFortCreativePortalManager::Get(this) : nullptr)
+    // Every rift of the old or the new island, the featured ones too (#802): those aren't among the portal manager's
+    // AllPortals (the hub's 12 player rifts), so a published island's rift kept counting a player back in the hub.
+    UClass* const PortalClass = (Volume || Previous) ? AFortAthenaCreativePortal::StaticClass() : nullptr;
+    for (AActor* Actor : PortalClass ? UGameplayStatics::GetAllActorsOfClass(this, PortalClass) : TArray<AActor*>())
     {
-        for (AFortAthenaCreativePortal* Portal : static_cast<const TArray<AFortAthenaCreativePortal*>&>(Manager->AllPortals))
+        AFortAthenaCreativePortal* Portal = static_cast<AFortAthenaCreativePortal*>(Actor);
+        AFortVolume* const Island = Portal ? static_cast<AFortVolume*>(Portal->LinkedVolume) : nullptr;
+        if (Island && (Island == Volume || Island == Previous))
         {
-            AFortVolume* const Island = Portal ? static_cast<AFortVolume*>(Portal->LinkedVolume) : nullptr;
-            if (Island && (Island == Volume || Island == Previous))
-            {
-                AddRift(Portal);
-            }
+            AddRift(Portal);
         }
     }
     for (AFortAthenaCreativePortal* Portal : Rifts)
@@ -970,7 +971,10 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
             APlayerState* State = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
             AFortVolumeManager* Manager = State ? AFortVolumeManager::Get(Controller) : nullptr;
             AFortVolume* Island = Manager ? Manager->GetVolumeForPlayerState(State) : nullptr;
-            if (Island)
+            // The hub is a volume of its own (10.40's FortVolumeActor_Hub_2): being in it is where the player should be.
+            APawn* HubPawn = Controller->GetPawn();
+            AFortVolume* Here = Island && HubPawn ? Manager->GetVolumeForLocation(reinterpret_cast<AActor*>(HubPawn)->GetTransform().GetLocation()) : nullptr;
+            if (Island && Island != Here)
             {
                 Log::Warning(L"Creative: {} is in the hub, but the volume manager still has them on the island {} (its game's HUD stays up)", PlayerNameOf(Controller),
                     Island->GetName().ToStdString());

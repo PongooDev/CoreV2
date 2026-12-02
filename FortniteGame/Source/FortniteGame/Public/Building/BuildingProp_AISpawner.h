@@ -42,6 +42,7 @@ public:
     static bool HookNatives();
 
 private:
+    static bool RestoreNatives();
     void PopulateOverrideAssets(TArray<FSoftObjectPtr::FSoftObjectPath>& OutAssets);
     void OnOverrideAssetsLoaded();
     FVector GetSpawnPosition();

@@ -82,13 +82,18 @@ bool UFortActorOptionsComponent::SetPropertyOverrides(const TMap<FString, FStrin
             {
                 OptionValues.Add(Option.Key, Option.Value);
             }
+            // Each option as it is converted (#830, #822: which device option arrives with which value).
+            UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s: %s = \"%s\" (no definition, %s)"), *Owner->GetName(), *Option.Key, *Option.Value,
+                Option.Value.IsEmpty() ? TEXT("skipped") : TEXT("taken as it is"));
         }
         else if (Definition->bCanHaveNoOverride && Option.Value.IsEmpty())
         {
             OptionValues.Add(Option.Key, FString());
+            UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s: %s = \"\" (no override)"), *Owner->GetName(), *Option.Key);
         }
         else if (FString Value = Definition->GetOptionValueFromName(Option.Value); !Value.IsEmpty())
         {
+            UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s: %s = \"%s\" -> \"%s\" (%s)"), *Owner->GetName(), *Option.Key, *Option.Value, *Value, *Definition->GetClass()->GetName());
             OptionValues.Add(Option.Key, Value);
         }
         else

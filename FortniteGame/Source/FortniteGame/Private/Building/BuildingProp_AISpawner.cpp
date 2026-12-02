@@ -179,6 +179,17 @@ DEFINE_FUNCTION(ABuildingProp_AISpawner::execHandleOverrideAssetLoaded)
 bool ABuildingProp_AISpawner::HookNatives()
 {
 #if WITH_SERVER_CODE
+    // Both of its subclasses' restores ask for it (the creature spawner's and the creature placer's).
+    static const bool bRestored = RestoreNatives();
+    return bRestored;
+#else
+    return false;
+#endif
+}
+
+bool ABuildingProp_AISpawner::RestoreNatives()
+{
+#if WITH_SERVER_CODE
     UClass* Class = StaticClass();
     UFunction* SpawnRiftFunction = Class ? FindStaticFunction_SpawnRift() : nullptr;
     UFunction* DestroyRiftFunction = Class ? FindStaticFunction_DestroyRift() : nullptr;

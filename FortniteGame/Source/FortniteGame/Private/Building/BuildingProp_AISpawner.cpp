@@ -1,6 +1,9 @@
 #include "pch.h"
 #include "Building/BuildingProp_AISpawner.h"
+#include "AI/Navigation/NavigationData.h"
+#include "AI/Navigation/NavigationSystem.h"
 #include "Building/BuildingRift.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -10,8 +13,13 @@
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/WeakObjectPtr.h"
+
+#include <format>
+#include <string>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
@@ -52,6 +60,37 @@ namespace
     FunctionType Virtual(UObject* Object, int32_t Index)
     {
         return reinterpret_cast<FunctionType>((*reinterpret_cast<void***>(Object))[Index]);
+    }
+
+    // Core's check for 11.00 Creative's creatures, which only fight back when hit and never chase: the world's navigation
+    // data and whether the rift's spot is on it. Fiends path on it (BT_AthenaHuskBase's FortBTTask_GameMoveTo to
+    // GoalActor). 11.00's Apollo_Nav_Gameplay brings only AthenaNavMesh-Phoebe (its config: Phoebe alone, no
+    // bAutoSpawnMissingNavData), 10.40's Athena_Nav_Mall an AthenaNavMesh-Deimos; and on 11.00 the hub volume's nav
+    // generation observer (AFortMinigame::RegisterVolumeAsNavigationObserver) never fired, so UAthenaNavSystem's check
+    // (0x7FF6F965C7F0 in the 13338 IDB: no MainNavData, or dirty tiles in the volume) never passed.
+    void LogRiftNavigation(AActor* Rift, const wchar_t* Moment)
+    {
+        UWorld* const World = Rift ? Rift->GetWorld() : nullptr;
+        UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
+        if (!NavSys)
+        {
+            Log::Info(L"Creative creatures: {} {}: the world has no navigation system", Rift ? Rift->GetName().ToStdString() : std::wstring(L"no rift"), Moment);
+            return;
+        }
+        ANavigationData* const Main = NavSys->GetDefaultNavDataInstance();
+        std::wstring DataText;
+        for (ANavigationData* NavData : NavSys->NavDataSet)
+        {
+            DataText += std::format(L"{}{}{}", DataText.empty() ? L"" : L", ", NavData ? NavData->GetName().ToStdString() : std::wstring(L"null"),
+                NavData && ANavigationData::HasRuntimeGeneration() ? std::format(L" (runtime generation {})", static_cast<int32_t>(NavData->RuntimeGeneration)) : std::wstring());
+        }
+        const FVector Location = Rift->GetTransform().Translation;
+        FVector Projected(0.0f, 0.0f, 0.0f);
+        const bool bOnNavigation = Main && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), Location, Projected, Main, FVector(300.0f, 300.0f, 500.0f));
+        Log::Info(L"Creative creatures: {} {}: {} has main navigation data {}, {} in all ({}); the rift at ({:.0f}, {:.0f}, {:.0f}) {}",
+            Rift->GetName().ToStdString(), Moment, reinterpret_cast<UObject*>(NavSys)->GetName().ToStdString(), Main ? Main->GetName().ToStdString() : std::wstring(L"none"),
+            NavSys->NavDataSet.Num(), DataText, Location.X, Location.Y, Location.Z,
+            bOnNavigation ? std::format(L"projects onto it at ({:.0f}, {:.0f}, {:.0f})", Projected.X, Projected.Y, Projected.Z) : std::wstring(L"doesn't project onto it"));
     }
 }
 
@@ -125,6 +164,16 @@ void ABuildingProp_AISpawner::OnOverrideAssetsLoaded()
     AAthenaCreativeRift* Rift = CreativeRift;
     UE_LOG(LogFortBuilding, Log, TEXT("ABuildingProp_AISpawner::OnOverrideAssetsLoaded: %s set %s up from %d assets"), *GetName(),
         Rift ? *Rift->GetName() : TEXT("no rift"), Handle.RequestedAssets.Num());
+    if (UWorld* World = Rift ? Rift->GetWorld() : nullptr)
+    {
+        LogRiftNavigation(Rift, L"as its encounter starts");
+        const FWeakObjectPtr WeakRift(reinterpret_cast<UObject*>(Rift));
+        FTimerHandle TimerHandle;
+        World->GetTimerManager().SetTimer(TimerHandle, FTimerDelegate::CreateLambda([WeakRift]()
+        {
+            LogRiftNavigation(static_cast<AActor*>(WeakRift.Get()), L"30 s later");
+        }), 30.0f, false);
+    }
 }
 
 FVector ABuildingProp_AISpawner::GetSpawnPosition()

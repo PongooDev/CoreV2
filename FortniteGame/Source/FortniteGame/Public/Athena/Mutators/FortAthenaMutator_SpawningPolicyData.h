@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Containers/Array.h"
 #include "GameplayEffect.h"
 #include "Reflection.h"
 #include "UObject/AssetPtr.h"
@@ -27,5 +28,9 @@ class UFortAthenaMutator_PlayerBotSpawningPolicyData : public UFortAthenaMutator
 
 public:
     DefineUProperty(UClass*, PlayerBotPawn)
+    // 11.00+: what the item's bots are configured with (its spawned-actor override, CL-9562734 0x14571E0).
+    DefineOptionalUProperty(float, Skill)
+    DefineOptionalUProperty(TArray<UObject*>, SkillSets)
+    DefineOptionalUProperty(UObject*, StartupInventory)
     static bool IsAvailable() { return UFortAthenaMutator_SpawningPolicyData::IsAvailable() && StaticClass() && Member_PlayerBotPawn.IsAvailable(); }
 };

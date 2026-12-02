@@ -20,6 +20,12 @@ public:
     DefineUProperty(UClass*, ServerBotManagerClass)
     static bool IsAvailable() { return StaticClass() && Member_BotSpawningDataItems.IsAvailable() && Member_ServerBotManagerClass.IsAvailable(); }
     static int32_t ServerBotManagerClassOffset() { return Member_ServerBotManagerClass.GetOffsetChecked(); }
+    // 11.00+: the bot customization SpawnBot reuses (made on its first call, PawnClass set on every call).
+    DefineOptionalUProperty(UObject*, CacheBotData)
+    // 11.00+ (CL-9562734 0x1401230, intact): spawns BotPawnClass through the game mode's server bot manager's SpawnBot
+    // with CacheBotData, at InSpawnLocation (InSpawnLocator's when given; a random yaw without a rotation), then hands the
+    // bot to the mutator as its spawning policy does with the bots it spawns (vtable +0xB20).
+    DefineUFunction(SpawnBot)
 
     // Core's: spawns the match's bots mutator for Phoebe (10.40+), as a playlist's would be. 10.40's paks have Phoebe's
     // Blueprints and queries (BP_PhoebeManager, BP_PlayerPawn_Athena_Phoebe, EQS_Phoebe_BaseNavigation and

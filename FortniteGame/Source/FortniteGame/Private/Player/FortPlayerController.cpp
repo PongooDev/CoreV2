@@ -3336,7 +3336,8 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     }
 
     // Core's own commands, which no exec function of these builds has, run on the player they run on:
-    // "spawnactor <class or path> [scale | x y z]" (#132; or "spawn", #863) spawns an actor in front of them at a scale, "skin <HID or CID>"
+    // "spawnactor <class or path> [scale | x y z]" (#132; or "spawn", #863) spawns an actor in front of them at a scale,
+    // "spawnbot [count]" (or "bot") spawns the match's Phoebe bots around them (11.00+), "skin <HID or CID>"
     // (or "hero"; #134, #136) gives them a hero's look, "disguise <class> [scale]" and "undisguise" (#134, #136) turn them
     // into a prop or a pawn, "tpactor <class, name or path> [n]" (#146) puts them on top of the nearest actor that matches,
     // "nocooldown [on | off]" (#148; also for the game's ToggleNoCoolDown, which sets a flag nothing reads) ends their
@@ -3361,6 +3362,8 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     static constexpr std::pair<const wchar_t*, FCoreCommand> CoreCommands[] = {
         { L"spawnactor", &UFortCheatManager::SpawnActor },
         { L"spawn", &UFortCheatManager::SpawnActor },
+        { L"spawnbot", &UFortCheatManager::SpawnBot },
+        { L"bot", &UFortCheatManager::SpawnBot },
         { L"fiendsenses", &UFortCheatManager::FiendSenses },
         { L"tpactor", &UFortCheatManager::TpActor },
         { L"nocooldown", &UFortCheatManager::NoCooldown },

@@ -167,6 +167,9 @@ public:
     // Core's own command, "cheat spawnactor <class or path> [scale | x y z]" (#132): an actor of the class in front of the
     // player, at the scale (uniform, or per axis), replicated to every client.
     void SpawnActor(const FString& Arguments);
+    // Core's own command, "cheat spawnbot [count]" (or "bot"): up to 50 of the match's Phoebe bots around the player,
+    // spawned by its bots mutator's SpawnBot with the mutator's own spawning data (11.00+, Epic's player bots).
+    void SpawnBot(const FString& Arguments);
     // The actor class a name or path means (SpawnActor's lookup, loading the class when a path names one not loaded).
     static UClass* FindActorClass(const std::wstring& Query);
     // Core's own command, "cheat tpactor <class, name or path> [n]" (#146): the player's pawn goes on top of the nearest

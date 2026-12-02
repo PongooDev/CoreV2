@@ -5,7 +5,11 @@
 #include "AbilitySystemComponent.h"
 #include "AI/FortAIDirector.h"
 #include "AI/FortAIEncounterInfo.h"
+#include "AI/Navigation/NavigationSystem.h"
+#include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_Bots.h"
+#include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Building/BuildingFoundation.h"
@@ -805,6 +809,7 @@ namespace
         { L"Movement", nullptr, L"possessplayer <player>", L"control their pawn (unpossess)", ECheatMode::Both },
         { L"World", L"Summon", L"summon <class>", L"spawn an actor", ECheatMode::Both },
         { L"World", nullptr, L"spawnactor <class | path | LF_name | mesh path> [scale]", L"spawn an actor, an LF_ plot or a static mesh (spawn)", ECheatMode::Both },
+        { L"World", nullptr, L"spawnbot [count]", L"Phoebe bots around you, 50 at most (bot; 11.00+)", ECheatMode::BattleRoyale },
         { L"World", nullptr, L"copytargetpath [class | mesh | name]", L"copy what you look at", ECheatMode::Both },
         { L"World", L"Slomo", L"slomo <speed>", L"game speed, for everyone", ECheatMode::Both },
         { L"World", L"DestroyTarget", L"destroytarget", L"destroy what you look at", ECheatMode::Both },
@@ -2757,6 +2762,118 @@ void UFortCheatManager::TeleportTo(const FString& Arguments)
     }
     UE_LOG(LogFortCheats, Log, TEXT("TeleportTo: %s to %s (%s)"), *GetNameSafe(PlayerController), *TargetName, *GetNameSafe(TargetPawn));
     Reply(FString::Printf(TEXT("Teleported to %s"), *TargetName));
+#endif
+}
+
+void UFortCheatManager::SpawnBot(const FString& Arguments)
+{
+#if WITH_SERVER_CODE
+    constexpr int32_t MaxBots = 50;
+    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    int32_t Count = 1;
+    if (!Words.empty())
+    {
+        wchar_t* End = nullptr;
+        const long Value = std::wcstol(Words[0].c_str(), &End, 10);
+        if (Words.size() > 1 || !End || *End != L'\0' || Value < 1)
+        {
+            Reply(FString::Printf(TEXT("Usage: spawnbot [count], 1 to %d Phoebe bots around you (\"spawnbot 10\"; or bot)"), MaxBots));
+            return;
+        }
+        Count = Value > MaxBots ? MaxBots : static_cast<int32_t>(Value);
+    }
+
+    // Epic's player bots: Chapter 2's playlists place BP_Phoebe_Mutator, whose SpawnBot spawns through the game mode's
+    // server bot manager. Earlier builds run Core's backport, which spawns its bots its own way.
+    UFunction* SpawnBotFunction = AFortAthenaMutator_Bots::GetPlaylistPhoebeMutatorClass() ? AFortAthenaMutator_Bots::FindStaticFunction_SpawnBot() : nullptr;
+    if (!SpawnBotFunction || !AFortAthenaMutator_Bots::IsAvailable() || !UFortAthenaMutator_PlayerBotSpawningPolicyData::IsAvailable() || !UFortAthenaAIBotCustomizationData::IsAvailable())
+    {
+        Reply(TEXT("spawnbot needs a build with Epic's player bots (11.00+)"));
+        return;
+    }
+    AFortPlayerController* PlayerController = GetPlayerController();
+    APawn* Pawn = LivePawnOf(PlayerController);
+    UWorld* World = Pawn ? Pawn->GetWorld() : nullptr;
+    if (!World)
+    {
+        Reply(TEXT("You have no pawn to spawn bots around"));
+        return;
+    }
+    AFortGameModeAthena* GameMode = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()));
+    if (!GameMode || !GameMode->GetServerBotManager())
+    {
+        Reply(TEXT("This match has no player bot manager (its playlist has no Phoebe bots)"));
+        return;
+    }
+    // The match's bots mutator, with the spawning data its own bots come from.
+    AFortAthenaMutator_Bots* Mutator = nullptr;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortAthenaMutator_Bots::StaticClass()))
+    {
+        if ((Mutator = Cast<AFortAthenaMutator_Bots>(reinterpret_cast<UObject*>(Actor))) != nullptr)
+        {
+            break;
+        }
+    }
+    UFortAthenaMutator_PlayerBotSpawningPolicyData* Item = nullptr;
+    for (int32_t Index = 0; Mutator && !Item && Index < Mutator->BotSpawningDataItems.Num(); ++Index)
+    {
+        Item = Cast<UFortAthenaMutator_PlayerBotSpawningPolicyData>(Mutator->BotSpawningDataItems[Index]);
+        Item = Item && Item->PlayerBotPawn ? Item : nullptr;
+    }
+    if (!Item)
+    {
+        Reply(Mutator ? FString::Printf(TEXT("%s has no bot spawning data"), *reinterpret_cast<UObject*>(Mutator)->GetName()) : FString(TEXT("This match has no Phoebe bots mutator")));
+        return;
+    }
+    // SpawnBot makes CacheBotData on its first call with only the pawn class; made here first, it carries the skill,
+    // skill sets and startup inventory the item gives the mutator's own bots.
+    if (!Mutator->CacheBotData)
+    {
+        if (UFortAthenaAIBotCustomizationData* BotData = NewObject<UFortAthenaAIBotCustomizationData>(reinterpret_cast<UObject*>(Mutator), UFortAthenaAIBotCustomizationData::StaticClass()))
+        {
+            BotData->PawnClass = Item->PlayerBotPawn;
+            BotData->bOverrideSkillLevel = true;
+            BotData->SkillLevel = Item->Skill;
+            BotData->bOverrideSkillSets = true;
+            BotData->SkillSets = Item->SkillSets;
+            BotData->bOverrideStartupInventory = Item->StartupInventory != nullptr;
+            BotData->StartupInventory = Item->StartupInventory;
+            Mutator->CacheBotData = reinterpret_cast<UObject*>(BotData);
+        }
+    }
+
+    // A ring around the player, a wider one every 8 bots, each point on the navmesh when there is one there. The bot
+    // manager traces each spawn to the ground (200 units up and down).
+    constexpr int32_t PerRing = 8;
+    constexpr float FirstRadius = 600.0f;
+    constexpr float RingSpacing = 300.0f;
+    const FVector Origin = Pawn->GetTransform().GetLocation();
+    const FVector NavExtent(150.0f, 150.0f, 500.0f);
+    int32_t Spawned = 0;
+    for (int32_t Index = 0; Index < Count; ++Index)
+    {
+        const int32_t Ring = Index / PerRing;
+        const float Angle = 2.0f * 3.14159265f * (static_cast<float>(Index % PerRing) + 0.5f * static_cast<float>(Ring % 2)) / static_cast<float>(PerRing);
+        const float Radius = FirstRadius + RingSpacing * static_cast<float>(Ring);
+        FVector Location(Origin.X + Radius * std::cos(Angle), Origin.Y + Radius * std::sin(Angle), Origin.Z);
+        FVector OnNavMesh;
+        if (UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), Location, OnNavMesh, nullptr, NavExtent))
+        {
+            Location = OnNavMesh;
+        }
+        Reflection::FParams Params(SpawnBotFunction, true);
+        Params.Set<UClass*>(L"BotPawnClass", Item->PlayerBotPawn);
+        Params.Set<FVector>(L"InSpawnLocation", Location);
+        Params.Set<bool>(L"bSnapToGround", true);
+        if (Params.Call(reinterpret_cast<UObject*>(Mutator)) && Params.Take<UObject*>(L"ReturnValue"))
+        {
+            ++Spawned;
+        }
+    }
+    UE_LOG(LogFortCheats, Log, TEXT("SpawnBot: %d of %d %s spawned by %s (%s) around %.0f, %.0f, %.0f"), Spawned, Count, *Item->PlayerBotPawn->GetName(),
+        *reinterpret_cast<UObject*>(Mutator)->GetName(), *GetNameSafe(GameMode->GetServerBotManager()), Origin.X, Origin.Y, Origin.Z);
+    Reply(Spawned == Count ? FString::Printf(TEXT("Spawned %d Phoebe bot%s around you"), Spawned, Spawned == 1 ? TEXT("") : TEXT("s"))
+        : FString::Printf(TEXT("Spawned %d of %d Phoebe bots around you (the server log says why the rest didn't)"), Spawned, Count));
 #endif
 }
 

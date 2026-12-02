@@ -14,6 +14,7 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 
 namespace
 {
@@ -87,6 +88,72 @@ namespace
         }
         return Picked ? LoadPrimaryAsset(Picked->PrimaryAssetId) : nullptr;
     }
+
+    // Up to Count distinct rows of a cosmetic table, each drawn by its Weight from the rows not yet drawn, loaded.
+    TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int32_t Count)
+    {
+        TArray<UObject*> Picked;
+        UDataTable* Table = Count > 0 ? Cast<UDataTable>(TableAsset.LoadSynchronous()) : nullptr;
+        if (!Table)
+        {
+            return Picked;
+        }
+        TArray<const FFortBotCosmeticItemDataTableRow*> Rows;
+        float TotalWeight = 0.0f;
+        for (auto& Pair : Table->GetRowMap())
+        {
+            const FFortBotCosmeticItemDataTableRow* Row = reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value);
+            if (Row->Weight > 0.0f)
+            {
+                Rows.Add(Row);
+                TotalWeight += Row->Weight;
+            }
+        }
+        while (Picked.Num() < Count && Rows.Num() > 0 && TotalWeight > 0.0f)
+        {
+            float Draw = FMath::FRand() * TotalWeight;
+            int32_t Index = Rows.Num() - 1;
+            for (int32_t RowIndex = 0; RowIndex < Rows.Num(); ++RowIndex)
+            {
+                if ((Draw -= Rows[RowIndex]->Weight) < 0.0f)
+                {
+                    Index = RowIndex;
+                    break;
+                }
+            }
+            const FFortBotCosmeticItemDataTableRow* Row = Rows[Index];
+            TotalWeight -= Row->Weight;
+            Rows.RemoveAt(Index);
+            if (UObject* Asset = LoadPrimaryAsset(Row->PrimaryAssetId))
+            {
+                Picked.Add(Asset);
+            }
+        }
+        return Picked;
+    }
+}
+
+int32_t UFortAthenaMutator_PlayerBotSpawningPolicyData::GetEmotesMaxCount() const
+{
+    // The emote skill set among SkillSets (BP_PhoebeSpawningItemData's FortAthenaAIBotEmoteSkillSet_0: EmotesMaxCount on
+    // Phoebe_SkillSets' Phoebe.Skill.emotes.MaxCount, 30 at every skill), at the item's skill as the bot's digested skill
+    // sets take it. -1 without one.
+    static UClass* const EmoteSkillSetClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEmoteSkillSet");
+    if (!EmoteSkillSetClass || !Member_SkillSets.IsAvailable())
+    {
+        return -1;
+    }
+    static UProperty* const MaxCountProperty = EmoteSkillSetClass->FindPropertyByName(FName(L"EmotesMaxCount", FNAME_Find));
+    const TArray<UObject*>& ItemSkillSets = SkillSets;
+    for (UObject* SkillSet : ItemSkillSets)
+    {
+        if (SkillSet && MaxCountProperty && SkillSet->IsA(EmoteSkillSetClass))
+        {
+            const FScalableFloat* MaxCount = MaxCountProperty->ContainerPtrToValuePtr<FScalableFloat>(SkillSet);
+            return FMath::Max(static_cast<int32_t>(MaxCount->GetValueAtLevel(Member_Skill.IsAvailable() ? Skill : 0.0f)), 0);
+        }
+    }
+    return -1;
 }
 
 bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FFortAthenaLoadout& OutLoadout) const
@@ -163,6 +230,22 @@ bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FF
             OutLoadout.Backpack = Backpack;
         }
     }
+    static UClass* const DanceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaDanceItemDefinition");
+    if (FFortAthenaLoadout::HasDances() && Member_EmotesDataTable.IsAvailable() && DanceClass)
+    {
+        const int32_t MaxCount = GetEmotesMaxCount();
+        // Without an emote skill set, every row (Pheobe_Cosmetic_Emotes has fewer than EmotesMaxCount's 30).
+        const TArray<UObject*> Emotes = PickWeightedCosmetics(EmotesDataTable, MaxCount >= 0 ? MaxCount : 0x7FFFFFFF);
+        TArray<UObject*>& Dances = OutLoadout.Dances;
+        Dances.Reset();
+        for (UObject* Emote : Emotes)
+        {
+            if (Emote->IsA(DanceClass))
+            {
+                Dances.Add(Emote);
+            }
+        }
+    }
     return Character || Pickaxe;
 #else
     return false;
@@ -188,8 +271,9 @@ void UFortAthenaMutator_PlayerBotSpawningPolicyData::PickCosmeticLoadoutFor(AAct
         ++Logged;
         UObject* Character = reinterpret_cast<UObject*>(Loadout.Character);
         UObject* Pickaxe = reinterpret_cast<UObject*>(Loadout.Pickaxe);
-        Log::Info(L"Phoebe: {} {} its look from {}: {}, {}", reinterpret_cast<UObject*>(BotController)->GetName().ToStdString(), bPicked ? L"picked" : L"couldn't pick",
-            GetName().ToStdString(), Character ? Character->GetName().ToStdString() : L"no character", Pickaxe ? Pickaxe->GetName().ToStdString() : L"no pickaxe");
+        Log::Info(L"Phoebe: {} {} its look from {}: {}, {}, {} emote(s) (EmotesMaxCount {})", reinterpret_cast<UObject*>(BotController)->GetName().ToStdString(), bPicked ? L"picked" : L"couldn't pick",
+            GetName().ToStdString(), Character ? Character->GetName().ToStdString() : L"no character", Pickaxe ? Pickaxe->GetName().ToStdString() : L"no pickaxe",
+            FFortAthenaLoadout::HasDances() ? Loadout.Dances.Num() : -1, GetEmotesMaxCount());
     }
 #endif
 }

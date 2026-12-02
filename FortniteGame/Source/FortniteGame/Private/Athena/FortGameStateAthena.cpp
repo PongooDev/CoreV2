@@ -548,6 +548,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     {
         reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->CheckForBotBrainActivation();
     }
+    AFortAthenaAIBotController::LogWarmupSummary(GetWorld());
     static const FName IsInBusKey(L"AIEvaluator_Global_IsInBus");
     static const FName HasEverJumpedKey(L"AIEvaluator_Global_HasEverJumpedFromBusKey");
     static const FName HasEverJumpedAndLandedKey(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey");

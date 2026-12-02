@@ -150,6 +150,13 @@ public:
     // Whether the warmup keeps its full length (CoreV2 #256): the bots come in over it, one at a time, so the game's early
     // countdown (15 s once the match's players are all in) would leave them no room. Bots on (the backend's bots block).
     bool ShouldKeepFullWarmup() const { return bEnabled; }
+    // The same for Epic's own bots (11.00+): the match's bots mutator made the game mode its server bot manager. Phoebe
+    // holds the warmup until its bots are in (AFortAthenaMutator_Bots' ShouldPauseWarmupTime), and their trees start
+    // only then (UFortServerBotManagerAthena::CheckForBotBrainActivation), so the early countdown left them 15 s of
+    // warmup behaviour (BT_Phoebe_Warmup) before the bus (owner's 11.00 Server_log_34024, Server_log_9240). Best guess
+    // at Epic's: the game's percent counts MaxPlayerCount, which Epic's matchmaking gave the match's full size with the
+    // bots' places, so a bot match ran its whole warmup.
+    static bool HasNativeBotsInMatch(const AFortGameModeAthena* GameMode);
     // Once a frame, from the manager's tick function: from when the backend turns the match's bots on (SetSettings)
     // until the match ends, or until the bots are off and gone.
     void Tick();

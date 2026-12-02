@@ -9,6 +9,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Containers/Set.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Character.h"
@@ -20,6 +21,7 @@
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
+#include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Pawns/FortPawn.h"
@@ -32,8 +34,42 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
+#include "Weapons/FortWeapon.h"
 
 #include <cstring>
+
+namespace
+{
+#if WITH_SERVER_CODE
+    // The match's bots' warmup, for AFortAthenaAIBotController::LogWarmupSummary.
+    struct FBotWarmupStats
+    {
+        // Every bot controller configured so far: a second configure is its respawn (CL-9562734 0x10A6170, armed on the
+        // controller's timer by 0x10A8020 for a bot with bCanBeRespawnedOnDeath, spawns a new pawn and runs the bot
+        // manager's configure step again).
+        TSet<FName> Configured;
+        int32_t Respawns = 0;
+        int32_t WarmupRespawns = 0;
+        int32_t WarmupDeaths = 0;
+        int32_t WarmupDeathsByBots = 0;
+        int32_t WarmupDeathsByPlayers = 0;
+        bool bLogged = false;
+    };
+
+    FBotWarmupStats& BotWarmupStats()
+    {
+        static FBotWarmupStats Stats;
+        return Stats;
+    }
+
+    bool IsWarmup(AActor* Actor)
+    {
+        UWorld* const World = Actor ? Actor->GetWorld() : nullptr;
+        const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+        return GameState && GameState->GamePhase <= EAthenaGamePhase::GetWarmup();
+    }
+#endif
+}
 
 void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory)
 {
@@ -114,6 +150,23 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         ++Logged;
         Log::Info(L"Phoebe: {} starts with {} item(s){}, pickaxe {} {}", GetName().ToStdString(), BotInventory ? ItemsToGive.Num() : 0, BotInventory ? L"" : L" (it has no inventory)",
             PickaxeWeapon ? reinterpret_cast<UObject*>(PickaxeWeapon)->GetName().ToStdString() : L"none", Equipped ? L"in hand" : L"not equipped");
+    }
+
+    FBotWarmupStats& Stats = BotWarmupStats();
+    bool bAlreadyConfigured = false;
+    Stats.Configured.Add(GetFName(), &bAlreadyConfigured);
+    if (bAlreadyConfigured)
+    {
+        const bool bWarmup = IsWarmup(this);
+        ++Stats.Respawns;
+        Stats.WarmupRespawns += bWarmup ? 1 : 0;
+        if (Stats.Respawns <= 3)
+        {
+            Log::Info(L"Phoebe: {} respawned{} as {}, configured again ({} item(s), {} in hand, {} emote(s))", GetName().ToStdString(), bWarmup ? L" in the warmup" : L"",
+                BotPawn ? BotPawn->GetName().ToStdString() : L"no pawn", BotInventory ? ItemsToGive.Num() : 0,
+                PickaxeWeapon && Equipped ? reinterpret_cast<UObject*>(PickaxeWeapon)->GetName().ToStdString() : L"nothing",
+                FFortAthenaLoadout::HasDances() ? CosmeticLoadoutBC.Dances.Num() : -1);
+        }
     }
 #endif
 }
@@ -565,6 +618,14 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     const bool bInMatch = GameState && GameState->GamePhase > EAthenaGamePhase::GetWarmup();
     const uint8_t DeathCause = AFortPlayerStateAthena::HasToDeathCause() ? static_cast<uint8_t>(DeathInfo.DeathCause) : EDeathCause::GetUnspecified();
     const bool bEnvironmentDeath = DeathCause == EDeathCause::GetOutsideSafeZone() || DeathCause == EDeathCause::GetFallDamage();
+    if (GameState && !bInMatch)
+    {
+        FBotWarmupStats& Stats = BotWarmupStats();
+        UObject* const KillerOwner = KillerState && KillerState != PlayerState ? reinterpret_cast<UObject*>(KillerState->GetOwner()) : nullptr;
+        ++Stats.WarmupDeaths;
+        Stats.WarmupDeathsByBots += KillerOwner && KillerOwner->IsA(StaticClass()) ? 1 : 0;
+        Stats.WarmupDeathsByPlayers += Cast<AFortPlayerControllerAthena>(KillerOwner) ? 1 : 0;
+    }
     if (bInMatch && KillerState && KillerState != PlayerState && !bEnvironmentDeath
         && static_cast<uint8_t>(KillerState->TeamIndex) != static_cast<uint8_t>(PlayerState->TeamIndex))
     {
@@ -591,5 +652,68 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     }
     Log::Info(L"Battle Royale bots: {}'s death is stored (cause {}, {})", PlayerState->GetPlayerName().ToStdString(), static_cast<int32_t>(DeathInfo.DeathCause),
         KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName().ToStdString() : (Eliminator ? L"eliminated by " + Eliminator->GetName().ToStdString() : std::wstring(L"nobody's elimination")));
+#endif
+}
+
+void AFortAthenaAIBotController::LogWarmupSummary(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    FBotWarmupStats& Stats = BotWarmupStats();
+    if (Stats.bLogged || !World || !StaticClass() || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    Stats.bLogged = true;
+    UClass* const RangedClass = AFortWeaponRanged::StaticClass();
+    int32_t Bots = 0;
+    int32_t WithEmotes = 0;
+    int32_t WithRanged = 0;
+    int32_t RangedInHand = 0;
+    int32_t Fired = 0;
+    int32_t Emoted = 0;
+    int32_t Emotes = 0;
+    UObject* ExampleEmote = nullptr;
+    UObject* ExampleWeapon = nullptr;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), StaticClass()))
+    {
+        AFortAthenaAIBotController* const Bot = reinterpret_cast<AFortAthenaAIBotController*>(Actor);
+        AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Bot->Pawn)));
+        if (!BotPawn)
+        {
+            continue;
+        }
+        ++Bots;
+        WithEmotes += FFortAthenaLoadout::HasDances() && Bot->CosmeticLoadoutBC.Dances.Num() > 0 ? 1 : 0;
+        const int32_t EmoteCount = BotPawn->EmoteCount;
+        if (EmoteCount > 0)
+        {
+            ++Emoted;
+            Emotes += EmoteCount;
+            ExampleEmote = ExampleEmote ? ExampleEmote : static_cast<UObject*>(BotPawn->LastEmoteItemDef);
+        }
+        // The weapons the pawn has had in hand (a weapon actor is made as one is equipped): a ranged one whose magazine
+        // isn't full has been fired (or is being reloaded after firing).
+        bool bRanged = false;
+        bool bFired = false;
+        const TArray<AFortWeapon*>& Weapons = BotPawn->CurrentWeaponList;
+        for (AFortWeapon* Weapon : Weapons)
+        {
+            if (!Weapon || !RangedClass || !reinterpret_cast<UObject*>(Weapon)->IsA(RangedClass))
+            {
+                continue;
+            }
+            bRanged = true;
+            ExampleWeapon = ExampleWeapon ? ExampleWeapon : reinterpret_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData));
+            bFired = bFired || Weapon->AmmoCount < Weapon->GetBulletsPerClip();
+        }
+        AFortWeapon* const Held = BotPawn->CurrentWeapon;
+        WithRanged += bRanged ? 1 : 0;
+        RangedInHand += Held && RangedClass && reinterpret_cast<UObject*>(Held)->IsA(RangedClass) ? 1 : 0;
+        Fired += bFired ? 1 : 0;
+    }
+    Log::Info(L"Phoebe: the warmup as the bus is boarded: {} bots; {} have had a ranged weapon in hand ({} hold one now, e.g. {}), {} fired one; {} have emotes, {} emoted ({} emotes, e.g. {}); "
+        L"{} died in the warmup ({} to bots, {} to players), {} respawned there ({} in all); building isn't part of BT_Phoebe_Warmup",
+        Bots, WithRanged, RangedInHand, ExampleWeapon ? ExampleWeapon->GetName().ToStdString() : L"none", Fired, WithEmotes, Emoted, Emotes,
+        ExampleEmote ? ExampleEmote->GetName().ToStdString() : L"none", Stats.WarmupDeaths, Stats.WarmupDeathsByBots, Stats.WarmupDeathsByPlayers, Stats.WarmupRespawns, Stats.Respawns);
 #endif
 }

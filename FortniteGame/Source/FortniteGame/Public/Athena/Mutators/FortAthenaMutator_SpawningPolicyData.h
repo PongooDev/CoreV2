@@ -39,6 +39,8 @@ public:
     // (phoebe_cosmetic_data's cosmeticlibrary.weight.default at the library's index).
     DefineUProperty(TAssetPtr<UObject>, CosmeticCustomizationData)
     DefineUStructProperty(FScalableFloat, CosmeticLibraryWeight)
+    // 11.00+: the bots' emotes (Pheobe_Cosmetic_Emotes, FFortBotCosmeticItemDataTableRow rows of AthenaDance assets).
+    DefineOptionalUProperty(TAssetPtr<UObject>, EmotesDataTable)
     static bool IsAvailable() { return UFortAthenaMutator_SpawningPolicyData::IsAvailable() && StaticClass() && Member_PlayerBotPawn.IsAvailable(); }
     static bool HasCosmeticCustomization()
     {
@@ -47,9 +49,13 @@ public:
     }
 
     // Core's: a random look from CosmeticCustomizationData into OutLoadout's character, backpack, glider, contrail and
-    // pickaxe: a library by CosmeticLibraryWeight, then one weighted row of each of its tables. False when the item has
-    // no cosmetic data or nothing could be picked.
+    // pickaxe: a library by CosmeticLibraryWeight, then one weighted row of each of its tables; and its emotes, up to the
+    // item's emote skill set's EmotesMaxCount distinct weighted rows of EmotesDataTable, into Dances (what
+    // UFortAthenaBTTask_PlayEmote picks from, CL-9562734 0x1261570: CosmeticLoadoutBC.Dances, failing with none). False
+    // when the item has no cosmetic data or no character or pickaxe could be picked.
     bool GetRandomCosmeticLoadout(FFortAthenaLoadout& OutLoadout) const;
+    // Core's: the item's emote skill set's EmotesMaxCount at its Skill; -1 when SkillSets has none.
+    int32_t GetEmotesMaxCount() const;
     // Core's: the restored pick for one spawned bot, into its controller's CosmeticLoadoutBC (both PostActorSpawns).
     void PickCosmeticLoadoutFor(AActor* SpawnedActor) const;
 

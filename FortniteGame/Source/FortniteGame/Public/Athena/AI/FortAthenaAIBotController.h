@@ -12,6 +12,7 @@ class AFortPawn;
 class AFortPlayerPawnAthena;
 class UFortAthenaAIBotInventoryItems;
 class UFunction;
+class UWorld;
 
 // Epic's player bot controller (8.20+; Phoebe's BP_PhoebePlayerController_C from 10.40). The server bot manager's
 // configure step (11.00 CL-9562734 0x13C6EC0) sets its behavior tree, skill, cosmetic loadout and startup inventory.
@@ -39,6 +40,11 @@ public:
     void InitializeInventory();
     // Redirects the configure step's call (Finder::BotControllerSetStartupInventoryCall) to SetStartupInventory.
     static void HookCallSite(uint8_t* Call);
+
+    // Core's: what the warmup's bots did, logged once as they board the aircraft (AFortGameStateAthena::
+    // PlaceBotsInAircraft): weapons held and fired, emotes (AFortPawn::EmoteCount), deaths and respawns. BT_Phoebe_Warmup
+    // has no building service (BuildConstruction runs only in BT_Phoebe's gameplay branch), so building isn't counted.
+    static void LogWarmupSummary(UWorld* World);
 
     // Has the bot's controller hear its pawn's death through OnPossesedPawnDied (AFortPawn::OnDied), where the build has
     // Epic's own bots but no such UFunction (11.00). Bound once per pawn (AddUniqueDynamic).

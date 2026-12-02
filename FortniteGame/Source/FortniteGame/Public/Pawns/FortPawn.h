@@ -114,6 +114,10 @@ public:
     DefineBitfieldUProperty(bMovingEmote)
     DefineBitfieldUProperty(bMovingEmoteForwardOnly)
     DefineUProperty(float, EmoteWalkSpeed)
+    // The emotes the pawn has started and the last one's item: AFortPawn::EmoteStarted (GAB_Emote_Generic calls it as its
+    // montage starts; 11.00 CL-9562734 0x1AA7DB0) counts them, on the server too.
+    DefineOptionalUProperty(int32_t, EmoteCount)
+    DefineOptionalUProperty(UObject*, LastEmoteItemDef)
     // The members, on a build Core restores traversal emotes on (8.00 on).
     static bool HasTraversalEmotes();
 

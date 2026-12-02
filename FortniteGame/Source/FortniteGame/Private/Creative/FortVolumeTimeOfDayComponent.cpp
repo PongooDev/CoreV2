@@ -42,7 +42,7 @@ void AFortTimeOfDayManager::SetTimeOfDaySpeedFloat(float InTimeOfDaySpeed)
 
 void AFortTimeOfDayManager::ApplyDirectOverrides(const FTimeOfDayDirectOverrides& NewDirectOverrides)
 {
-    Reflection::FParams Params(FindStaticFunction_ApplyDirectOverrides());
+    Reflection::FParams Params(FindStaticFunction_ApplyDirectOverrides(), true);
     if (Params.CopyStruct(L"NewDirectOverrides", &NewDirectOverrides))
     {
         Params.Call(this);

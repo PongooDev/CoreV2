@@ -138,6 +138,7 @@ public:
     bool SetPropertyOverrides(const TMap<FString, FString>& NewOptions, bool bClobberExisting);
     bool SetPropertyOverrides(const FPropertyOverrideData& Other, bool bClobberExisting);
     bool SetPropertyOverrides(const UPlaylistUserOptions* UserOptions, bool bClobberExisting);
+    bool SetPropertyOverridesForScope(const FString& PropertyScope, const FPropertyOverrideData& Other, bool bClobberExisting);
     void RevertToDefaults();
     bool RemovePropertyOverride(const FString& PropertyName, const FString& PropertyScope);
     // The values put into the target (the game's 9.30 0x155DDB0: GetMutableTarget inline, then each unscoped override).
@@ -171,10 +172,12 @@ private:
 
     static bool SetPropertyOverridesFromMapCall(FPropertyOverrideData* This, const TMap<FString, FString>& NewOptions, bool bClobberExisting);
     static bool SetPropertyOverridesFromDataCall(FPropertyOverrideData* This, const FPropertyOverrideData& Other, bool bClobberExisting);
+    static bool SetPropertyOverridesForScopeCall(FPropertyOverrideData* This, const FString& PropertyScope, const FPropertyOverrideData& Other, bool bClobberExisting);
     static bool SetPropertyOverridesFromOptionsCall(FPropertyOverrideData* This, const UPlaylistUserOptions* UserOptions, bool bClobberExisting);
     static void RevertToDefaultsCall(FPropertyOverrideData* This);
     static bool RemovePropertyOverrideCall(FPropertyOverrideData* This, const FString& PropertyName, const FString& PropertyScope);
     static void HookReplProviders(UClass* OptionsClass, UClass* MutatorListClass);
+    static void HookPropertyOverrideProvider(UClass* OptionsClass, int32_t PlayerOptionDataOffset);
 
     static inline bool bRestored = false;
     // 10.40+: IFortPropertyOverrideReplProvider and its GetPropertyOverrideRepl's slot, which ReplProviderObj's list

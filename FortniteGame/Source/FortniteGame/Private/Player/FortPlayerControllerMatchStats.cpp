@@ -2,6 +2,7 @@
 #include "Player/FortPlayerController.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "AthenaPlayerMatchReport.h"
 #include "BackendRequest.h"
@@ -429,6 +430,17 @@ void AFortPlayerController::SendEndBattleRoyaleMatchForPlayer(const std::string&
     if (!AthenaController || Role != ROLE_Authority || !AFortPlayerControllerAthena::FindStaticFunction_ClientSendEndBattleRoyaleMatchForPlayer())
     {
         return;
+    }
+    // 11.00: the report is done, at the athena profile revision the backend answers with (profileRevision), which
+    // enables the end-of-match screen's Ready Up (FortPlayerControllerAthenaXPComponent.h OnMatchResultsReported).
+    const int64_t ProfileRevision = std::atoll(BackendRequest::JsonField(RewardResultJson, "profileRevision").c_str());
+    UFortPlayerControllerAthenaXPComponent* XPComponent = ProfileRevision > 0 && UFortPlayerControllerAthenaXPComponent::IsAvailable()
+        && UFortPlayerControllerAthenaXPComponent::FindStaticFunction_OnMatchResultsReported()
+        ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr;
+    if (XPComponent)
+    {
+        XPComponent->OnMatchResultsReported(ProfileRevision);
+        UE_LOG(LogFortMatchStats, Log, TEXT("SendEndBattleRoyaleMatchForPlayer: %s's match report completed at athena revision %lld"), *GetName(), ProfileRevision);
     }
     UScriptStruct* ResultStruct = FAthenaRewardResult::IsReflected() && !RewardResultJson.empty() ? FAthenaRewardResult::StaticStruct() : nullptr;
     if (!ResultStruct)

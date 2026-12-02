@@ -80,6 +80,7 @@ class UFortPlayerControllerAthenaXPComponent : public UObject
     DefineUFunction(OnXPEvent)
     DefineUFunction(OnXpUpdated)
     DefineUFunction(InitRestedXp)
+    DefineUFunction(OnMatchResultsReported)
 
 public:
     DefineUStructArrayProperty(FAthenaAccolades, PlayerAccolades)
@@ -98,4 +99,19 @@ public:
     // Server: the Supercharged XP the match's XP events took (EndBattleRoyaleGame's RestedXPAccum); TotalXpEarned
     // includes it.
     int32_t GetRestedXPAccum() const;
+
+    // Server: MCP answered the player's EndBattleRoyaleGame (Core: the backend's answer to battleroyale/recordresults),
+    // with the athena profile's revision after it. The intact native (11.00 CL-9562734 RVA 0x13987C0) stores it in the
+    // replicated HasBRMatchReportCompletedProfileVer; its caller, the server's MCP completion, is compiled out. The
+    // end-of-match XP screen shows Ready Up only once it isn't 0 (UAthenaMatchXPScreenWidget::IsMatchMakingButtonEnabled
+    // RVA 0x3AFC470, with UFortRuntimeOptions::AllowInGameMatchmaking); Ready Up syncs the client's athena profile to it
+    // before it matchmakes (RVA 0x13890D0).
+    void OnMatchResultsReported(int64_t ProfileRevision)
+    {
+        Reflection::FParams Params(FindStaticFunction_OnMatchResultsReported(), true);
+        if (Params.Set(L"ProfileRevision", ProfileRevision))
+        {
+            Params.Call(this);
+        }
+    }
 };

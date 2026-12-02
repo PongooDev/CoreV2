@@ -2,14 +2,20 @@
 #include "Athena/FortPoiVolume.h"
 #include "Athena/FortArenaCamera.h"
 #include "Athena/FortControllerComponent_MapDiscoverability.h"
+#include "Athena/FortGameStateAthena.h"
+#include "Athena/FortInGameMapManager.h"
+#include "Athena/FortPlaylistAthena.h"
+#include "Athena/FortPoi_DiscoverableComponent.h"
 #include "Athena/FortPoiManager.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
+#include "Building/BuildingSMActor.h"
 #include "Components/BrushComponent.h"
 #include "Components/SceneComponent.h"
 #include "Containers/Map.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "FortGameModeZone.h"
 #include "FortWorldSettings.h"
@@ -83,9 +89,9 @@
 // Without server-asset volumes every volume gets a place, so two more Season 11 sources follow the plot tags:
 // - A volume with no location tags (11.00's FortPoiVolume_POI_CampCod, a second Camp Cod) takes the subject its actor
 //   name ends with and the plots tagged with it.
-// - The landmarks no plot is tagged for are placed from the Season 11 landmark list below (Apollo map coordinates found
-//   offline in the 11.00 paks), each sized from its own CurrentFortPoiVolumeSize and standing over the landmark as its
-//   brush does over its origin.
+// - The landmarks no plot is tagged for are found in the running world (FindSeason11Landmark): the full map's discovery
+//   mask region of the volume's DiscoverMinimapBitId, or the landmark's own actors on the island's terrain tiles. Each is
+//   sized from its own CurrentFortPoiVolumeSize and stands over the landmark as its brush does over its origin.
 // The size is the volume's brush (its UModel bounds, at scale 1: the scale is lost with the component), or what it
 // covers when that is larger.
 namespace
@@ -95,6 +101,9 @@ namespace
     {
         std::wstring Name;
         FBox Box;
+        // A plot's foundation: where it stands, and whether the world settings give it location tags.
+        FVector Origin;
+        bool bTagged = false;
     };
 
     // How a volume's place was found.
@@ -108,42 +117,6 @@ namespace
         bool bFromMapData = false;
         // A Season 11 landmark: Places holds the one point it stands on.
         bool bFromLandmark = false;
-    };
-
-    // Season 11's landmarks without a tagged plot: where 11.00's Apollo map has them (world X, Y and the ground or summit
-    // Z), from the 11.00 CL-9603448 paks. Best guesses: the volumes' own shapes and places are cooked out.
-    // The full map's discovery mask (Apollo_Terrain_Minimap_Discoverabilty, 1024 x 1024, value = DiscoverMinimapBitId)
-    // maps to the world as UFortControllerComponent_MapDiscoverability does (11.00 IDB 0x...96B7260): world / (the map
-    // manager's MapWorldScale * MapLayerSize) + 0.5, X and Y swapped, X flipped. The width is what the map's own capture
-    // camera sees: Apollo_Terrain's MinimapCaptureCamera (UIMapManagerApollo's StaticCaptureCameraName), FOV 14.5 at
-    // Z 1,060,000 over the map's centre, 2 * 1,060,000 * tan(7.25) = 269,698. Checked: Camp Cod's region (28) has its
-    // centroid at (-120010, 72058), the middle of the eight plots tagged CampCod.
-    struct FSeason11Landmark
-    {
-        const wchar_t* Tag;
-        FVector Location;
-    };
-
-    const FSeason11Landmark Season11Landmarks[] =
-    {
-        // Mask region 30's centroid; Z the top of the climbing flags (Soccer_Corner_Flag15, Apollo_Terrain_Sub_F8), which
-        // lie inside the region.
-        { L"Athena.Location.UnnamedPOI.MountF8", FVector(-114307.0f, 45928.0f, 12158.0f) },
-        // Mask region 36's centroid; Z the median of the props there (tree stumps Apollo_Forest_Stump_01, pines, rocks).
-        { L"Athena.Location.UnnamedPOI.StumpyRidge", FVector(-57198.0f, 4864.0f, 2504.0f) },
-        // The summit: the highest actor of Apollo_Terrain_Sub_H7 (BP_Apollo_SnowSmoke31), above the climbing flags in H6.
-        { L"Athena.Location.UnnamedPOI.MountH7", FVector(-69761.0f, 105882.0f, 13214.0f) },
-        // Mount Kay, the island's highest point: the flagpole and chest on the summit (Apollo_Flagpole_01, Sub_G7).
-        { L"Athena.Location.UnnamedPOI.TallestMountain", FVector(-92852.0f, 85336.0f, 18770.0f) },
-        // The lone armchair on its rock pillar (Athena_Prop_Living_EasyChair_02, Sub_G4): the only one on the terrain.
-        { L"Athena.Location.UnnamedPOI.Chair", FVector(7842.0f, 86952.0f, 8636.0f) },
-        // The four Bob-faced shipping containers with chests (TD_Athena_Container_Bob, _Glasses, _Pirate, _Zombie,
-        // Sub_H2): their middle, on the lowest.
-        { L"Athena.Location.UnnamedPOI.BobsBluff", FVector(96239.0f, 106081.0f, -1432.0f) },
-        // The semi truck carrying the Cap'n Carp signs (Car_SemiTruck_ContainerB + Apollo_Coastal_Carp_Sign, Sub_E4).
-        { L"Athena.Location.UnnamedPOI.CaptainCarpsTruck", FVector(16362.0f, 20688.0f, -42.0f) },
-        // The boat dock plot (Apollo_REM_3x3_BoatDock_a, Sub_E7) by the dam's reservoir; the other one is Canoe Rentals'.
-        { L"Athena.Location.UnnamedPOI.BoatLaunch", FVector(-69632.0f, 13312.0f, 1920.0f) },
     };
 
     std::wstring Lower(std::wstring Text)
@@ -291,6 +264,56 @@ namespace
         FName Zone;
     };
 
+    // Season 11: an actor of the island's terrain, the persistent map's tile levels (Apollo_Terrain_Sub_A1 to _H8, which
+    // its grid foundations stream), with its class's name and its tile (H7).
+    struct FTerrainActor
+    {
+        AActor* Actor = nullptr;
+        std::wstring ClassName;
+        std::wstring Tile;
+        FVector Location;
+    };
+
+    // Season 11: the full map's discovery mask (one byte a pixel; a POI's pixels hold its DiscoverMinimapBitId) and how
+    // the map lays the world on it.
+    struct FDiscoveryMask
+    {
+        const uint8_t* Pixels = nullptr;
+        int32_t SizeX = 0;
+        int32_t SizeY = 0;
+        // The world width the map covers: MapWorldScale * MapLayerSize (AFortInGameMapManager).
+        float MapWidth = 0.0f;
+        bool bFlipYInput = true;
+        // Why there is no mask, for the log.
+        std::wstring Missing;
+
+        // UFortControllerComponent_MapDiscoverability's map point (11.00 IDB 0x...96B7260): world / MapWidth + 0.5, X and
+        // Y swapped, the second flipped when bFlipYInput; here as a pixel of the mask.
+        bool WorldToPixel(const FVector& World, int32_t& OutX, int32_t& OutY) const
+        {
+            const float NormalX = World.X / MapWidth + 0.5f;
+            const float U = World.Y / MapWidth + 0.5f;
+            const float V = bFlipYInput ? 1.0f - NormalX : NormalX;
+            OutX = static_cast<int32_t>(std::floor(U * SizeX));
+            OutY = static_cast<int32_t>(std::floor(V * SizeY));
+            return OutX >= 0 && OutX < SizeX && OutY >= 0 && OutY < SizeY;
+        }
+
+        FVector PixelToWorld(float PixelX, float PixelY) const
+        {
+            const float V = PixelY / SizeY;
+            const float NormalX = bFlipYInput ? 1.0f - V : V;
+            return FVector((NormalX - 0.5f) * MapWidth, (PixelX / SizeX - 0.5f) * MapWidth, 0.0f);
+        }
+
+        bool IsInRegion(const FVector& World, int32_t BitId) const
+        {
+            int32_t X = 0;
+            int32_t Y = 0;
+            return Pixels && WorldToPixel(World, X, Y) && Pixels[Y * SizeX + X] == BitId;
+        }
+    };
+
     // What the world holds that can name a volume's place.
     struct FWorldData
     {
@@ -304,6 +327,9 @@ namespace
         TMap<FName, TArray<FPlace>> TaggedPlots;
         // Season 11's sources are used (UsesMapPoiData).
         bool bMapPoiData = false;
+        // Season 11: the actors of the island's terrain tiles, and the full map's discovery mask.
+        TArray<FTerrainActor> Terrain;
+        FDiscoveryMask Mask;
     };
 
     // Season 11's map discovery is the gate for the world settings' plot tags (see the top of this file).
@@ -339,22 +365,20 @@ namespace
                 continue;
             }
             const std::wstring Name = LevelAssetName(LevelToStream.ToStdString());
-            const FPlace Plot{ Name, PlotBox(Foundation, Foundation->GetTransform()) };
-            Data.Plots.push_back({ Plot, Words(Name) });
-            const TArray<TPair<FVector, const FGameplayTagContainer*>>* Entries = PlotTags.Find(Foundation->GetFName());
             const FVector Location = Foundation->GetTransform().Translation;
-            for (int32_t Index = 0; Entries && Index < Entries->Num(); ++Index)
+            FPlace Plot{ Name, PlotBox(Foundation, Foundation->GetTransform()), Location };
+            const FGameplayTagContainer* Tags = nullptr;
+            const TArray<TPair<FVector, const FGameplayTagContainer*>>* Entries = PlotTags.Find(Foundation->GetFName());
+            for (int32_t Index = 0; Entries && Index < Entries->Num() && !Tags; ++Index)
             {
-                if (((*Entries)[Index].Key - Location).SizeSquared() > 100.0f * 100.0f)
-                {
-                    continue;
-                }
-                for (const FGameplayTag& Tag : (*Entries)[Index].Value->GameplayTags)
-                {
-                    Data.TaggedPlots.FindOrAdd(Tag.TagName).Add(Plot);
-                }
-                break;
+                Tags = ((*Entries)[Index].Key - Location).SizeSquared() <= 100.0f * 100.0f ? (*Entries)[Index].Value : nullptr;
             }
+            Plot.bTagged = Tags != nullptr;
+            for (int32_t Index = 0; Tags && Index < Tags->GameplayTags.Num(); ++Index)
+            {
+                Data.TaggedPlots.FindOrAdd(Tags->GameplayTags[Index].TagName).Add(Plot);
+            }
+            Data.Plots.push_back({ Plot, Words(Name) });
         }
     }
 
@@ -437,6 +461,320 @@ namespace
                 }
             }
         }
+    }
+
+    // The persistent map's package ("/Game/Athena/Apollo/Maps/Apollo_Terrain").
+    std::wstring WorldPackageName(UWorld* World)
+    {
+        const UObject* Package = reinterpret_cast<UObject*>(World)->GetOutermost();
+        return Package ? Package->GetName().ToStdString() : std::wstring();
+    }
+
+    // Season 11's terrain tiles: the loaded streaming levels named <persistent map>_Sub_<tile>.
+    void GatherTerrain(UWorld* World, FWorldData& Data)
+    {
+        const std::wstring WorldPackage = WorldPackageName(World);
+        const std::wstring TilePrefix = WorldPackage.substr(WorldPackage.rfind(L'/') + 1) + L"_Sub_";
+        for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
+        {
+            ULevel* Level = Streaming ? static_cast<ULevel*>(Streaming->LoadedLevel) : nullptr;
+            const UObject* Package = Level ? reinterpret_cast<UObject*>(Level)->GetOutermost() : nullptr;
+            const std::wstring Asset = Package ? LevelAssetName(Package->GetName().ToStdString()) : std::wstring();
+            if (!Asset.starts_with(TilePrefix))
+            {
+                continue;
+            }
+            // 11.00's instances end in a hash (/Temp/.../Apollo_Terrain_Sub_H7_5c33da7e): the tile is the word before it.
+            const std::wstring Tile = Asset.substr(TilePrefix.size(), Asset.find(L'_', TilePrefix.size()) - TilePrefix.size());
+            // A loaded level's actors are already moved by its transform, and a root has no parent: its relative
+            // location is where it stands.
+            for (AActor* Actor : Level->GetActors())
+            {
+                USceneComponent* Root = Actor ? static_cast<USceneComponent*>(Actor->RootComponent) : nullptr;
+                if (Root)
+                {
+                    Data.Terrain.Add({ Actor, Actor->GetClass()->GetName().ToStdString(), Tile, Root->RelativeLocation });
+                }
+            }
+        }
+    }
+
+    // Season 11's discovery mask: <persistent map>_Minimap_Discoverabilty in the map's UI folder (11.00's
+    // /Game/Athena/Apollo/Maps/UI/Apollo_Terrain_Minimap_Discoverabilty, the texture MF_DiscoverabilityPOIUnpack samples),
+    // read on the CPU, with the in-game map's width as AFortInGameMapManager has it.
+    void GatherDiscoveryMask(UWorld* World, FWorldData& Data)
+    {
+        FDiscoveryMask& Mask = Data.Mask;
+        const std::wstring WorldPackage = WorldPackageName(World);
+        const size_t Slash = WorldPackage.rfind(L'/');
+        const std::wstring Name = WorldPackage.substr(Slash + 1) + L"_Minimap_Discoverabilty";
+        const std::wstring Path = WorldPackage.substr(0, Slash) + L"/UI/" + Name + L"." + Name;
+        UTexture2D* Texture = UTexture2D::StaticClass() ? LoadObject<UTexture2D>(nullptr, Path.c_str(), nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet)) : nullptr;
+        Mask.Pixels = Texture ? Texture->GetTopMipBytes(Mask.SizeX, Mask.SizeY) : nullptr;
+        if (!Mask.Pixels)
+        {
+            Mask.Missing = Texture ? std::format(L"{} has no one-byte top mip in memory", Name) : std::format(L"no {}", Path);
+            return;
+        }
+
+        // MapWorldScale as AFortInGameMapManager sets it (0x...9778AA0): the playlist's MapScaleOverride above 0,
+        // otherwise the world settings'. MapLayerSize from the map's manager, or the class's own while none is spawned.
+        AFortInGameMapManager* Manager = nullptr;
+        if (UClass* ManagerClass = AFortInGameMapManager::StaticClass())
+        {
+            for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, ManagerClass))
+            {
+                Manager = static_cast<AFortInGameMapManager*>(Actor);
+                break;
+            }
+            Manager = Manager ? Manager : static_cast<AFortInGameMapManager*>(ManagerClass->GetDefaultObject(false));
+        }
+        float MapWorldScale = Manager ? static_cast<float>(Manager->MapWorldScale) : 0.0f;
+        if (MapWorldScale <= 0.0f)
+        {
+            AFortGameStateAthena* GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+            UFortPlaylistAthena* Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+            AFortWorldSettings* Settings = Cast<AFortWorldSettings>(reinterpret_cast<UObject*>(World->GetWorldSettings(false, false)));
+            const float Override = Playlist ? static_cast<float>(Playlist->MapScaleOverride) : 0.0f;
+            MapWorldScale = Override > 0.0f ? Override : Settings ? static_cast<float>(Settings->MapWorldScale) : 0.0f;
+        }
+        const int32_t MapLayerSize = Manager ? static_cast<int32_t>(Manager->MapLayerSize) : 0;
+        Mask.MapWidth = MapWorldScale * static_cast<float>(MapLayerSize);
+        UObject* Discoverability = UFortControllerComponent_MapDiscoverability::StaticClass()->GetDefaultObject(false);
+        Mask.bFlipYInput = Discoverability ? static_cast<bool>(static_cast<UFortControllerComponent_MapDiscoverability*>(Discoverability)->bFlipYInput) : true;
+        if (Mask.MapWidth <= 0.0f)
+        {
+            Mask.Pixels = nullptr;
+            Mask.Missing = std::format(L"no map width (MapWorldScale {}, MapLayerSize {})", MapWorldScale, MapLayerSize);
+            return;
+        }
+        Log::Info(L"POI: {} ({} x {}) read; the map is {:.0f} wide (MapWorldScale {} x MapLayerSize {}), flipped: {}", Name, Mask.SizeX, Mask.SizeY, Mask.MapWidth,
+            MapWorldScale, MapLayerSize, Mask.bFlipYInput);
+    }
+
+    // The terrain actors of a class (by its name), on one tile when Tile is given.
+    TArray<const FTerrainActor*> TerrainActorsOf(const FWorldData& Data, const std::wstring& ClassName, const std::wstring& Tile = std::wstring())
+    {
+        TArray<const FTerrainActor*> Found;
+        for (const FTerrainActor& Terrain : Data.Terrain)
+        {
+            if (Terrain.ClassName == ClassName && (Tile.empty() || Terrain.Tile == Tile))
+            {
+                Found.Add(&Terrain);
+            }
+        }
+        return Found;
+    }
+
+    const FTerrainActor* Highest(const TArray<const FTerrainActor*>& Actors)
+    {
+        const FTerrainActor* Top = nullptr;
+        for (const FTerrainActor* Terrain : Actors)
+        {
+            Top = !Top || Terrain->Location.Z > Top->Location.Z ? Terrain : Top;
+        }
+        return Top;
+    }
+
+    float MedianZ(const TArray<const FTerrainActor*>& Actors)
+    {
+        TArray<float> Heights;
+        for (const FTerrainActor* Terrain : Actors)
+        {
+            Heights.Add(Terrain->Location.Z);
+        }
+        std::sort(Heights.begin(), Heights.end());
+        return Heights.Num() > 0 ? Heights[Heights.Num() / 2] : 0.0f;
+    }
+
+    // The middle of the actors in X and Y (their medians), on the lowest of them.
+    FVector MiddleOnLowest(const TArray<const FTerrainActor*>& Actors)
+    {
+        TArray<float> Xs;
+        TArray<float> Ys;
+        float Lowest = Actors.Num() > 0 ? Actors[0]->Location.Z : 0.0f;
+        for (const FTerrainActor* Terrain : Actors)
+        {
+            Xs.Add(Terrain->Location.X);
+            Ys.Add(Terrain->Location.Y);
+            Lowest = std::min(Lowest, Terrain->Location.Z);
+        }
+        std::sort(Xs.begin(), Xs.end());
+        std::sort(Ys.begin(), Ys.end());
+        return Actors.Num() > 0 ? FVector(Xs[Xs.Num() / 2], Ys[Ys.Num() / 2], Lowest) : FVector();
+    }
+
+    // The volume's DiscoverMinimapBitId (its UFortPoi_DiscoverableComponent), 0 without one.
+    int32_t DiscoverMinimapBitIdOf(const AFortPoiVolume* Volume)
+    {
+        if (!UFortPoi_DiscoverableComponent::IsAvailable())
+        {
+            return 0;
+        }
+        for (UActorComponent* Component : Volume->GetComponentsByClass(UFortPoi_DiscoverableComponent::StaticClass()))
+        {
+            return Component ? static_cast<int32_t>(static_cast<UFortPoi_DiscoverableComponent*>(Component)->DiscoverMinimapBitId) : 0;
+        }
+        return 0;
+    }
+
+    // Mount F8 and Stumpy Ridge are areas, not props: the centroid of their region of the discovery mask. Z: Mount F8's
+    // climbing flags (Soccer_Corner_Flag) on its summit, the highest in the region; Stumpy Ridge's ground, the median
+    // height of the terrain actors in the region (stumps, pines, rocks). Without the mask: Mount F8's highest flag on its
+    // own tile (the mountains are named for the 8x8 terrain tiles), the middle of Stumpy Ridge's tree stumps.
+    bool FindMaskRegionLandmark(const AFortPoiVolume* Volume, const std::wstring& Key, const FSubject& Subject, const FWorldData& Data, FVector& OutLocation, std::wstring& OutSource)
+    {
+        const bool bMountain = Key == L"mountf8";
+        const int32_t BitId = DiscoverMinimapBitIdOf(Volume);
+        const FDiscoveryMask& Mask = Data.Mask;
+        double SumX = 0.0;
+        double SumY = 0.0;
+        int64_t Count = 0;
+        for (int32_t Y = 0; Mask.Pixels && BitId > 0 && Y < Mask.SizeY; ++Y)
+        {
+            for (int32_t X = 0; X < Mask.SizeX; ++X)
+            {
+                if (Mask.Pixels[Y * Mask.SizeX + X] == BitId)
+                {
+                    SumX += X + 0.5;
+                    SumY += Y + 0.5;
+                    ++Count;
+                }
+            }
+        }
+        if (Count > 0)
+        {
+            OutLocation = Mask.PixelToWorld(static_cast<float>(SumX / Count), static_cast<float>(SumY / Count));
+            TArray<const FTerrainActor*> Inside;
+            TArray<const FTerrainActor*> Flags;
+            for (const FTerrainActor& Terrain : Data.Terrain)
+            {
+                if (Mask.IsInRegion(Terrain.Location, BitId))
+                {
+                    Inside.Add(&Terrain);
+                    if (Terrain.ClassName == L"Soccer_Corner_Flag_C")
+                    {
+                        Flags.Add(&Terrain);
+                    }
+                }
+            }
+            const FTerrainActor* TopFlag = bMountain ? Highest(Flags) : nullptr;
+            OutLocation.Z = TopFlag ? TopFlag->Location.Z : MedianZ(Inside);
+            OutSource = std::format(L"discovery mask region {} ({} pixels), Z {} of the {} terrain actors in it", BitId, Count,
+                TopFlag ? L"the highest climbing flag" : L"the median", Inside.Num());
+            return true;
+        }
+
+        const std::wstring Why = Mask.Pixels ? std::format(L"region {} is empty", BitId) : Mask.Missing;
+        const TArray<const FTerrainActor*> Fallback = bMountain ? TerrainActorsOf(Data, L"Soccer_Corner_Flag_C", Subject.Name.substr(5))
+            : TerrainActorsOf(Data, L"Apollo_Forest_Stump_01_C");
+        if (Fallback.Num() == 0)
+        {
+            return false;
+        }
+        OutLocation = bMountain ? Highest(Fallback)->Location : MiddleOnLowest(Fallback);
+        OutLocation.Z = bMountain ? OutLocation.Z : MedianZ(Fallback);
+        OutSource = std::format(L"{} of {} {} (no discovery mask: {})", bMountain ? L"the highest" : L"the middle", Fallback.Num(),
+            bMountain ? L"climbing flags on its tile" : L"tree stumps", Why);
+        return true;
+    }
+
+    // A Season 11 landmark no plot is tagged for (11.00's eight UnnamedPOI volumes), found in the running world: where
+    // it stands (X, Y and the ground or summit Z) and what that came from. The volumes' own shapes and places are cooked
+    // out, so each source is the landmark itself.
+    bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, FVector& OutLocation, std::wstring& OutSource)
+    {
+        const std::wstring Key = Lower(Subject.Name);
+        if (Key == L"mountf8" || Key == L"stumpyridge")
+        {
+            return FindMaskRegionLandmark(Volume, Key, Subject, Data, OutLocation, OutSource);
+        }
+        // Mount H7: its summit, the highest of the summit snow effects (BP_Apollo_SnowSmoke) on terrain tile H7.
+        if (Key == L"mounth7")
+        {
+            const TArray<const FTerrainActor*> Snow = TerrainActorsOf(Data, L"BP_Apollo_SnowSmoke_C", Subject.Name.substr(5));
+            const FTerrainActor* Top = Highest(Snow);
+            OutLocation = Top ? Top->Location : FVector();
+            OutSource = Top ? std::format(L"the highest of {} summit snow effects on tile {} ({})", Snow.Num(), Top->Tile, Top->Actor->GetName().ToStdString()) : std::wstring();
+            return Top != nullptr;
+        }
+        // Mount Kay, the island's highest point: the flagpole (and chest) on its summit, the highest flagpole.
+        if (Key == L"tallestmountain")
+        {
+            const TArray<const FTerrainActor*> Poles = TerrainActorsOf(Data, L"Apollo_Flagpole_01_C");
+            const FTerrainActor* Top = Highest(Poles);
+            OutLocation = Top ? Top->Location : FVector();
+            OutSource = Top ? std::format(L"the highest of {} flagpoles (tile {})", Poles.Num(), Top->Tile) : std::wstring();
+            return Top != nullptr;
+        }
+        // The lone armchair on its rock pillar, the only one on the terrain.
+        if (Key == L"chair")
+        {
+            const TArray<const FTerrainActor*> Chairs = TerrainActorsOf(Data, L"Athena_Prop_Living_EasyChair_02_C");
+            const FTerrainActor* Top = Highest(Chairs);
+            OutLocation = Top ? Top->Location : FVector();
+            OutSource = Top ? std::format(L"the armchair Athena_Prop_Living_EasyChair_02 (tile {}, {} on the terrain)", Top->Tile, Chairs.Num()) : std::wstring();
+            return Top != nullptr;
+        }
+        // Bob's Bluff: the shipping containers painted with Bob's face (TextureData TD_Athena_Container_Bob*), their
+        // middle, on the lowest.
+        if (Key == L"bobsbluff")
+        {
+            TArray<const FTerrainActor*> Bobs;
+            for (const FTerrainActor& Terrain : Data.Terrain)
+            {
+                ABuildingSMActor* Building = ABuildingSMActor::HasTextureData() ? Cast<ABuildingSMActor>(reinterpret_cast<UObject*>(Terrain.Actor)) : nullptr;
+                for (int32_t Index = 0; Building && Index < 4; ++Index)
+                {
+                    const UObject* Texture = Building->GetTextureData(Index);
+                    if (Texture && Texture->GetName().ToStdString().starts_with(L"TD_Athena_Container_Bob"))
+                    {
+                        Bobs.Add(&Terrain);
+                        break;
+                    }
+                }
+            }
+            OutLocation = MiddleOnLowest(Bobs);
+            OutSource = Bobs.Num() > 0 ? std::format(L"the middle of {} Bob-faced shipping containers (tile {})", Bobs.Num(), Bobs[0]->Tile) : std::wstring();
+            return Bobs.Num() > 0;
+        }
+        // Captain Carp's truck: the container semi truck by the Cap'n Carp signs.
+        if (Key == L"captaincarpstruck")
+        {
+            const FTerrainActor* Truck = nullptr;
+            float Nearest = 2000.0f;
+            for (const FTerrainActor* Semi : TerrainActorsOf(Data, L"Car_SemiTruck_ContainerB_C"))
+            {
+                for (const FTerrainActor& Sign : Data.Terrain)
+                {
+                    const float Distance = std::hypot(Sign.Location.X - Semi->Location.X, Sign.Location.Y - Semi->Location.Y);
+                    if (Distance < Nearest && Sign.ClassName.find(L"Carp_Sign") != std::wstring::npos)
+                    {
+                        Nearest = Distance;
+                        Truck = Semi;
+                    }
+                }
+            }
+            OutLocation = Truck ? Truck->Location : FVector();
+            OutSource = Truck ? std::format(L"the container semi truck {:.0f} from a Cap'n Carp sign (tile {})", Nearest, Truck->Tile) : std::wstring();
+            return Truck != nullptr;
+        }
+        // The boat launch: the boat dock plot the world settings give no location tags (the other one is Canoe Rentals').
+        if (Key == L"boatlaunch")
+        {
+            TArray<const FPlace*> Docks;
+            for (const auto& [Plot, PlotWords] : Data.Plots)
+            {
+                if (!Plot.bTagged && Plot.Name.find(L"BoatDock") != std::wstring::npos)
+                {
+                    Docks.Add(&Plot);
+                }
+            }
+            OutLocation = Docks.Num() > 0 ? Docks[0]->Origin : FVector();
+            OutSource = Docks.Num() > 0 ? std::format(L"the boat dock plot without location tags ({}, {} of them)", Docks[0]->Name, Docks.Num()) : std::wstring();
+            return Docks.Num() > 0;
+        }
+        return false;
     }
 
     // Of matches that are the same place (one's centre inside the other), keeps the innermost.
@@ -606,17 +944,17 @@ namespace
             return Resolved;
         }
 
-        for (const FSeason11Landmark& Landmark : Season11Landmarks)
+        // Season 11's landmarks are its UnnamedPOI volumes (Athena.Location.UnnamedPOI.MountF8).
+        const bool bLandmark = Data.bMapPoiData && std::any_of(Volume->LocationTags.GameplayTags.begin(), Volume->LocationTags.GameplayTags.end(),
+            [](const FGameplayTag& Tag) { return Tag.TagName.ToStdString().starts_with(L"Athena.Location.UnnamedPOI."); });
+        FVector Landmark;
+        std::wstring LandmarkSource;
+        if (bLandmark && FindSeason11Landmark(Volume, Subject, Data, Landmark, LandmarkSource))
         {
-            const bool bTagged = Data.bMapPoiData && std::any_of(Volume->LocationTags.GameplayTags.begin(), Volume->LocationTags.GameplayTags.end(),
-                [&Landmark](const FGameplayTag& Tag) { return Tag.TagName.ToStdString() == Landmark.Tag; });
-            if (bTagged)
-            {
-                Resolved.Places.Add({ L"Season 11 landmark", FBox(Landmark.Location, Landmark.Location) });
-                Resolved.Source = std::format(L"the Season 11 landmark list ({})", Describe(Landmark.Location));
-                Resolved.bFromLandmark = true;
-                return Resolved;
-            }
+            Resolved.Places.Add({ L"Season 11 landmark", FBox(Landmark, Landmark) });
+            Resolved.Source = std::format(L"{} at {}", LandmarkSource, Describe(Landmark));
+            Resolved.bFromLandmark = true;
+            return Resolved;
         }
 
         if (const auto Tagged = Data.TaggedActors.find(Key); Tagged != Data.TaggedActors.end() && Tagged->second.Num() > 0)
@@ -967,6 +1305,12 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     GatherPlots(World, Data);
     GatherCameras(World, Data);
     GatherTaggedActors(World, Subjects, Data);
+    if (bMapPoiData)
+    {
+        GatherTerrain(World, Data);
+        GatherDiscoveryMask(World, Data);
+        Log::Info(L"POI: {} actors on the terrain tiles; discovery mask {}", Data.Terrain.Num(), Data.Mask.Pixels ? std::wstring(L"read") : L"missing: " + Data.Mask.Missing);
+    }
     Log::Info(L"POI: {} volumes without a brush; the world has {} streamed plots ({} location tags on them from the world settings), {} arena cameras ({}), and {} actors tagged with a volume's subject",
         Shapeless.size(), Data.Plots.size(), Data.TaggedPlots.Num(), Data.Cameras.size(), Data.CameraSource.empty() ? L"none found" : Data.CameraSource.c_str(),
         [&Data]() { int32_t Count = 0; for (const auto& [Leaf, Places] : Data.TaggedActors) Count += Places.Num(); return Count; }());

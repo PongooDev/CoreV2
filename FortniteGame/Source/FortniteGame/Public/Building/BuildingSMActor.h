@@ -87,6 +87,11 @@ public:
     static ptrdiff_t BuildingAnimationOffset() { return Member_BuildingAnimation.IsAvailable() ? Member_BuildingAnimation.GetOffsetChecked() : -1; }
     static ptrdiff_t SavedDirectlySupportedStatusOffset() { return Member_SavedDirectlySupportedStatus.IsAvailable() ? Member_SavedDirectlySupportedStatus.GetOffsetChecked() : -1; }
     DefineUProperty(AFortPlayerStateZone*, EditingPlayer)
+    // UBuildingTextureData* TextureData[4]: the textures painted on the piece (11.00's Bob-faced shipping containers carry
+    // TD_Athena_Container_Bob*).
+    DefineOptionalUProperty(UObject*, TextureData)
+    static bool HasTextureData() { return Member_TextureData.IsAvailable(); }
+    UObject* GetTextureData(int32_t Index) const { return HasTextureData() && Index >= 0 && Index < 4 ? (&Reflection::AccessMember<UObject*>(this, Member_TextureData))[Index] : nullptr; }
 
     void PostUpdate(EFortBuildingPersistentState State, FFortBuildingRandomList* RandomList);
     void SelectMeshSet(int32_t LootTier);

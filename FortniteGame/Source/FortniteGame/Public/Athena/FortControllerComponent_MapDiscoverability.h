@@ -41,6 +41,9 @@ class UFortControllerComponent_MapDiscoverability : public UObject
 {
     DefineUnrealClass(UFortControllerComponent_MapDiscoverability, FortniteGame)
     DefineUStructProperty(FPoiDiscoverabilityDataArray, DiscoveredData)
+    // The map point's second coordinate is flipped (1 - v) after the X/Y swap (0x...96B7260); true from the native
+    // constructor (0x...96965E0), and Athena_PlayerController's DiscoverabilityComponent keeps it.
+    DefineOptionalUProperty(bool, bFlipYInput)
 
 public:
     static bool IsAvailable() { return StaticClass() && Member_DiscoveredData.IsAvailable(); }

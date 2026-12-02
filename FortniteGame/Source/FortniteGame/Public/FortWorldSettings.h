@@ -29,6 +29,8 @@ public:
     DefineUProperty(TArray<int32_t>, WorldCells)
     DefineUProperty(FVector, WorldCellsOrigin)
     DefineUStructArrayProperty(FBuildingFoundationStreamingData, BuildingFoundationStreamingData)
+    // The world units a unit of the in-game map covers, unless the playlist overrides it (AFortInGameMapManager).
+    DefineOptionalUProperty(float, MapWorldScale)
 
     static bool HasBuildingFoundationTags() { return StaticClass() && Member_BuildingFoundationStreamingData.IsAvailable() && FBuildingFoundationStreamingData::HasGameplayTags(); }
 };

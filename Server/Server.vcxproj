@@ -176,6 +176,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Math\UnrealMathUtility.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Math\Vector.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Math\Vector2D.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Math\IntPoint.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\App.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\AssertionMacros.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\Build.h" />
@@ -275,6 +276,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\Player.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\ReplicationDriver.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\StaticMesh.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\Texture2D.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\StaticMeshActor.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\World.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\GameFramework\Actor.h" />
@@ -387,6 +389,8 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AthenaBarrierFlag.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AthenaBarrierObjective.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\FortControllerComponent_MapDiscoverability.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\FortInGameMapManager.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\FortPoi_DiscoverableComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AthenaBigBaseWall.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\CoreSnowMeshRoot.h" />
     <ClInclude Include="..\FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Public\MeshNetworkSubsystem.h" />

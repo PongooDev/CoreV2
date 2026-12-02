@@ -160,6 +160,8 @@ public:
     DefineUProperty(FName, PlaylistName)
     static bool HasPlaylistName() { return Member_PlaylistName.IsAvailable(); }
     DefineUProperty(int32_t, PlaylistId)
+    // Overrides the world settings' MapWorldScale when above 0 (AFortInGameMapManager).
+    DefineOptionalUProperty(float, MapScaleOverride)
     // EAirCraftBehavior (1: OpposingAirCraftForEachTeam), which the game state takes with the playlist.
     DefineUProperty(uint8_t, AirCraftBehavior)
     // The AI of the playlist's match (UAthenaAISettings), which the game mode takes as its AISettings; Battle Royale's

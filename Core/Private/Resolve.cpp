@@ -14963,6 +14963,71 @@ uint8_t* Finder::BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerCl
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+int32_t Finder::PlayerBotPostActorSpawnIndex(int32_t SkillOffset, int32_t StartupInventoryOffset)
+{
+    // 11.00 CL-9562734 slot 0x55 (0x14571E0), CL-9603448 the same slot (0x1457950): test rdx, rdx; jz; ...
+    // movss xmm0, [rcx+0B8h] (Skill); ... mov rax, [rdi+0D0h] (StartupInventory); call the configure step. The item's
+    // own slots are compared with its parent's, UFortAthenaMutator_SpawningPolicyData.
+    void** ItemVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_PlayerBotSpawningPolicyData");
+    void** ParentVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_SpawningPolicyData");
+    int32_t Found = -1;
+    int32_t Matches = 0;
+    for (int32_t Index = 0; ItemVTable && ParentVTable && SkillOffset > 0 && StartupInventoryOffset > 0 && Index < 0x100; ++Index)
+    {
+        const uintptr_t Own = VTableEntry(ItemVTable, Index);
+        if (!Own || Own == VTableEntry(ParentVTable, Index) || Byte(Own) != 0x48 || Byte(Own + 1) != 0x85 || Byte(Own + 2) != 0xD2)
+        {
+            continue;
+        }
+        if (Finder::ReadsMemberAt(Own, SkillOffset) && Finder::ReadsMemberAt(Own, StartupInventoryOffset))
+        {
+            ++Matches;
+            Found = Index;
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: UFortAthenaMutator_PlayerBotSpawningPolicyData::PostActorSpawn not found ({} candidates)", Matches);
+        return -1;
+    }
+    Log::Info(L"Finder: UFortAthenaMutator_PlayerBotSpawningPolicyData::PostActorSpawn is slot 0x{:X} (0x{:X})", Found, VTableEntry(ItemVTable, Found) - Finder::ImageBase());
+    return Found;
+}
+
+uint8_t* Finder::BotControllerSetStartupInventoryCall(uintptr_t PostActorSpawn, int32_t StartupInventoryOffset)
+{
+    // PostActorSpawn calls the bot manager's configure step (11.00 CL-9562734 0x13C6EC0), which calls
+    // AFortAthenaAIBotController::SetStartupInventory (0x109D700, call 0x13C7036): push rdi; sub rsp, 30h; mov rdi, rcx;
+    // test rdx, rdx; jz +7; mov [rcx+498h], rdx (StartupInventory).
+    uintptr_t Found = 0;
+    int32_t Matches = 0;
+    for (const auto& [ConfigureSite, Configure] : PostActorSpawn ? Finder::DecodedDirectCalls(PostActorSpawn) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
+    {
+        for (const auto& [Site, Target] : IsInText(Configure) ? Finder::DecodedDirectCalls(Configure) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
+        {
+            bool bSetsStartupInventory = false;
+            for (uintptr_t At = Target; IsInText(At) && At < Target + 0x18 && !bSetsStartupInventory; ++At)
+            {
+                bSetsStartupInventory = Byte(At) == 0x48 && Byte(At + 1) == 0x85 && Byte(At + 2) == 0xD2 && Byte(At + 3) == 0x74 && Byte(At + 5) == 0x48
+                    && Byte(At + 6) == 0x89 && Byte(At + 7) == 0x91 && *reinterpret_cast<const int32_t*>(At + 8) == StartupInventoryOffset;
+            }
+            if (bSetsStartupInventory)
+            {
+                ++Matches;
+                Found = Site;
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: AFortAthenaAIBotController::SetStartupInventory's call in the bot configure step not found ({} candidates)", Matches);
+        return nullptr;
+    }
+    Log::Info(L"Finder: the bot configure step (0x{:X}) calls AFortAthenaAIBotController::SetStartupInventory (0x{:X}) at 0x{:X}", Finder::FunctionStart(Found) - Finder::ImageBase(),
+        Finder::RelativeTarget(Found, 1, 5) - Finder::ImageBase(), Found - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Found);
+}
+
 bool Finder::ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset)
 {
     static bool bSearched = false;

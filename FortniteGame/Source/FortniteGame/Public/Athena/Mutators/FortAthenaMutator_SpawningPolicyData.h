@@ -6,7 +6,10 @@
 #include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
 
+class AActor;
+class AFortAthenaMutator_SpawningPolicyBase;
 class UEnvQuery;
+struct FFortAthenaLoadout;
 
 // What a spawning policy mutator spawns (a UDataAsset in the game): how many (NumItemsToSpawn), and where, an EQS query
 // over the mutator's base query's results (ItemPlacementQuery, a UFortQueryGenerator_MutatorBaseQueryResults query).
@@ -21,7 +24,7 @@ public:
 };
 
 // AFortAthenaMutator_Bots' policy (8.20+): spawns PlayerBotPawn through the server bot manager's SpawnBot, then has the
-// manager configure the bot (10.40 CL-9380822: its spawned-actor override 0x130B8A0 calls 0x12AA150).
+// manager configure the bot (10.40 CL-9380822: its PostActorSpawn 0x130B8A0 calls 0x12AA150).
 class UFortAthenaMutator_PlayerBotSpawningPolicyData : public UFortAthenaMutator_SpawningPolicyData
 {
     DefineUnrealClass(UFortAthenaMutator_PlayerBotSpawningPolicyData, FortniteGame)
@@ -32,5 +35,34 @@ public:
     DefineOptionalUProperty(float, Skill)
     DefineOptionalUProperty(TArray<UObject*>, SkillSets)
     DefineOptionalUProperty(UObject*, StartupInventory)
+    // 11.00+: the bots' cosmetics (Phoebe_CosmeticSettings, a UFortAthenaAIBotCosmeticData) and each library's weight
+    // (phoebe_cosmetic_data's cosmeticlibrary.weight.default at the library's index).
+    DefineUProperty(TAssetPtr<UObject>, CosmeticCustomizationData)
+    DefineUStructProperty(FScalableFloat, CosmeticLibraryWeight)
     static bool IsAvailable() { return UFortAthenaMutator_SpawningPolicyData::IsAvailable() && StaticClass() && Member_PlayerBotPawn.IsAvailable(); }
+    static bool HasCosmeticCustomization()
+    {
+        return IsAvailable() && Member_Skill.IsAvailable() && Member_StartupInventory.IsAvailable() && Member_CosmeticCustomizationData.IsAvailable()
+            && Member_CosmeticLibraryWeight.IsAvailable();
+    }
+
+    // Core's: a random look from CosmeticCustomizationData into OutLoadout's character, backpack, glider, contrail and
+    // pickaxe: a library by CosmeticLibraryWeight, then one weighted row of each of its tables. False when the item has
+    // no cosmetic data or nothing could be picked.
+    bool GetRandomCosmeticLoadout(FFortAthenaLoadout& OutLoadout) const;
+
+    // 11.00 (CL-9562734 slot 0x55, 0x14571E0; CL-9603448 0x1457950): the spawning policy hands each bot it spawns here
+    // (AFortAthenaMutator_SpawningPolicyBase's spawn, CL-9562734 0x145C950, vtable +0x2A8). Epic's body has the game
+    // mode's server bot manager configure the bot with Skill, SkillSets, StartupInventory and the item's cosmetic loadout;
+    // the build keeps the call but its loadout argument is a constant null, with the local FFortAthenaLoadout it was built
+    // in still constructed and destroyed around it: the pick from CosmeticCustomizationData is compiled out, so every bot
+    // kept its controller's empty CosmeticLoadoutBC (a default body, no pickaxe). Restored: the pick goes into the bot
+    // controller's CosmeticLoadoutBC, which the configure step uses as the copied loadout (hero, pawn loadout, the
+    // startup pickaxe), then the build's body runs.
+    void PostActorSpawn(AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy);
+    static void HookVTables();
+
+private:
+    static void PostActorSpawnHK(UFortAthenaMutator_PlayerBotSpawningPolicyData* This, AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy);
+    static inline void (*PostActorSpawnOG)(UFortAthenaMutator_PlayerBotSpawningPolicyData* This, AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy) = nullptr;
 };

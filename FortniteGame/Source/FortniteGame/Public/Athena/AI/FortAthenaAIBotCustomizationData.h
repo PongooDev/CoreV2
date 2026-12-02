@@ -1,8 +1,63 @@
 #pragma once
 
+#include "Athena/FortPlayerControllerAthena.h"
 #include "Containers/Array.h"
 #include "Reflection.h"
+#include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
+#include "UObject/PrimaryAssetId.h"
+
+class UFortItemDefinition;
+
+// The items a player bot starts with (11.00+; BP_PhoebeSpawningItemData's: WID_Harvest_Pickaxe_Athena_C_T01).
+class UFortAthenaAIBotInventoryItems : public UObject
+{
+    DefineUnrealClass(UFortAthenaAIBotInventoryItems, FortniteGame)
+
+public:
+    DefineUProperty(TArray<UFortItemDefinition*>, Items)
+};
+
+// A player bot's look (11.00+): the loadout the bot manager's configure step copies into the bot controller's
+// CosmeticLoadoutBC (CL-9562734 0x108F030), whose character gives the bot its hero and whose loadout goes on the pawn.
+class UFortAthenaAIBotCharacterCustomization : public UObject
+{
+    DefineUnrealClass(UFortAthenaAIBotCharacterCustomization, FortniteGame)
+
+public:
+    DefineUStructProperty(FFortAthenaLoadout, CustomizationLoadout)
+};
+
+// One weighted cosmetic of a Phoebe cosmetic library's tables (Phoebe_Cosmetic_Characters_Basic and its siblings).
+struct FFortBotCosmeticItemDataTableRow
+{
+    DefineUnrealStruct(FFortBotCosmeticItemDataTableRow, FortniteGame)
+    DefineUProperty(FPrimaryAssetId, PrimaryAssetId)
+    DefineUProperty(float, Weight)
+};
+
+// A set of weighted cosmetic tables, one per loadout slot (Phoebe_CosmeticLibraryBasic, _Default, _Promoted).
+class UFortAthenaAIBotCosmeticLibraryData : public UObject
+{
+    DefineUnrealClass(UFortAthenaAIBotCosmeticLibraryData, FortniteGame)
+
+public:
+    DefineUProperty(TAssetPtr<UObject>, CharactersDataTable)
+    DefineUProperty(TAssetPtr<UObject>, GlidersDataTable)
+    DefineUProperty(TAssetPtr<UObject>, SkyDiveContrailsDataTable)
+    DefineUProperty(TAssetPtr<UObject>, BackpacksDataTable)
+    DefineUProperty(TAssetPtr<UObject>, PickaxesDataTable)
+};
+
+// The cosmetic libraries a bot policy item picks from (Phoebe_CosmeticSettings), weighted by the item's
+// CosmeticLibraryWeight at each library's index.
+class UFortAthenaAIBotCosmeticData : public UObject
+{
+    DefineUnrealClass(UFortAthenaAIBotCosmeticData, FortniteGame)
+
+public:
+    DefineUProperty(TArray<TAssetPtr<UObject>>, CosmeticLibraries)
+};
 
 // A player bot's setup (a UDataAsset, 11.00+): the pawn and what of the bot controller's defaults it overrides.
 // UFortServerBotManagerAthena::SpawnBot (11.00 CL-9562734 0x13CDD20) spawns PawnClass and passes each overridden field to
@@ -19,6 +74,10 @@ public:
     DefineUProperty(float, SkillLevel)
     DefineUProperty(TArray<UObject*>, SkillSets)
     DefineUProperty(UObject*, StartupInventory)
+    // The look SpawnBot's configure step gives the bot (a UFortAthenaAIBotCharacterCustomization), when overridden.
+    DefineBitfieldUProperty(bOverrideCharacterCustomization)
+    DefineUProperty(UObject*, CharacterCustomization)
+    static bool HasCharacterCustomization() { return Member_bOverrideCharacterCustomization.IsAvailable() && Member_CharacterCustomization.IsAvailable(); }
     static bool IsAvailable()
     {
         return StaticClass() && Member_PawnClass.IsAvailable() && Member_bOverrideSkillLevel.IsAvailable() && Member_bOverrideSkillSets.IsAvailable()

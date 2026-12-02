@@ -19,6 +19,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
+#include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
@@ -4233,6 +4234,7 @@ void AFortGameModeAthena::HookCallSites()
         {
             AFortAthenaMutator_Bots::HookWarmupUnpause();
         }
+        UFortAthenaMutator_PlayerBotSpawningPolicyData::HookVTables();
     }
 }
 

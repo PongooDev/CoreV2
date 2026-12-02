@@ -2876,6 +2876,18 @@ void UFortCheatManager::SpawnBot(const FString& Arguments)
         {
             Location = OnNavMesh;
         }
+        // Each bot its own look from the item's cosmetic data, as the mutator's own bots get theirs (PostActorSpawn):
+        // SpawnBot's configure step copies CacheBotData's overridden CharacterCustomization into the bot.
+        UFortAthenaAIBotCustomizationData* BotData = Cast<UFortAthenaAIBotCustomizationData>(Mutator->CacheBotData);
+        if (BotData && UFortAthenaAIBotCustomizationData::HasCharacterCustomization() && UFortAthenaAIBotCharacterCustomization::StaticClass())
+        {
+            UFortAthenaAIBotCharacterCustomization* Customization = NewObject<UFortAthenaAIBotCharacterCustomization>(reinterpret_cast<UObject*>(BotData), UFortAthenaAIBotCharacterCustomization::StaticClass());
+            if (Customization && Item->GetRandomCosmeticLoadout(Customization->CustomizationLoadout))
+            {
+                BotData->CharacterCustomization = reinterpret_cast<UObject*>(Customization);
+                BotData->bOverrideCharacterCustomization = true;
+            }
+        }
         Reflection::FParams Params(SpawnBotFunction, true);
         Params.Set<UClass*>(L"BotPawnClass", Item->PlayerBotPawn);
         Params.Set<FVector>(L"InSpawnLocation", Location);

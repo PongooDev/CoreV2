@@ -1,0 +1,221 @@
+#include "pch.h"
+#include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AI/FortAthenaAIBotCustomizationData.h"
+#include "Athena/FortPlayerControllerAthena.h"
+#include "Engine/AssetManager.h"
+#include "Engine/DataTable.h"
+#include "Engine/Engine.h"
+#include "Finder.h"
+#include "GameFramework/Pawn.h"
+#include "Hooks.h"
+#include "Log.h"
+#include "Math/UnrealMathUtility.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
+
+namespace
+{
+    // The object a cosmetic table row names: the asset manager's asset of that primary asset type and name (the rows
+    // say "AthenaCharacter:cid_565_athena_commando_f_rockclimber"; names compare without case), loaded.
+    UObject* LoadPrimaryAsset(const FPrimaryAssetId& AssetId)
+    {
+        // Asset names are unique across the cosmetic types (CID_, Pickaxe_ID_, Glider_ID_...), so one map holds every
+        // listed type's.
+        static TArray<FName> ListedTypes;
+        static TMap<FName, FName> Paths;
+        if (!AssetId.IsValid())
+        {
+            return nullptr;
+        }
+        bool bListed = false;
+        for (int32_t Index = 0; Index < ListedTypes.Num() && !bListed; ++Index)
+        {
+            bListed = ListedTypes[Index] == AssetId.PrimaryAssetType.Name;
+        }
+        if (!bListed)
+        {
+            ListedTypes.Add(AssetId.PrimaryAssetType.Name);
+            UAssetManager* AssetManager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
+            TArray<FAssetData> AssetDataList;
+            if (AssetManager && AssetManager->GetPrimaryAssetDataList(AssetId.PrimaryAssetType.Name, AssetDataList))
+            {
+                for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
+                {
+                    Paths.Add(AssetDataList[Index].AssetName, AssetDataList[Index].ObjectPath);
+                }
+            }
+        }
+        const FName* Path = Paths.Find(AssetId.PrimaryAssetName);
+        return Path ? LoadObject<UObject>(nullptr, *Path->ToString()) : nullptr;
+    }
+
+    // One row of a cosmetic table (FFortBotCosmeticItemDataTableRow), drawn by its Weight, loaded; null when the table
+    // has no row with weight or its asset doesn't load.
+    UObject* PickWeightedCosmetic(const TAssetPtr<UObject>& TableAsset)
+    {
+        UDataTable* Table = Cast<UDataTable>(TableAsset.LoadSynchronous());
+        if (!Table)
+        {
+            return nullptr;
+        }
+        float TotalWeight = 0.0f;
+        for (auto& Pair : Table->GetRowMap())
+        {
+            TotalWeight += FMath::Max(reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value)->Weight, 0.0f);
+        }
+        if (TotalWeight <= 0.0f)
+        {
+            return nullptr;
+        }
+        float Draw = FMath::FRand() * TotalWeight;
+        const FFortBotCosmeticItemDataTableRow* Picked = nullptr;
+        for (auto& Pair : Table->GetRowMap())
+        {
+            const FFortBotCosmeticItemDataTableRow* Row = reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value);
+            const float Weight = FMath::Max(Row->Weight, 0.0f);
+            if (Weight <= 0.0f)
+            {
+                continue;
+            }
+            Picked = Row;
+            if ((Draw -= Weight) < 0.0f)
+            {
+                break;
+            }
+        }
+        return Picked ? LoadPrimaryAsset(Picked->PrimaryAssetId) : nullptr;
+    }
+}
+
+bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FFortAthenaLoadout& OutLoadout) const
+{
+#if WITH_SERVER_CODE
+    if (!HasCosmeticCustomization() || !UFortAthenaAIBotCosmeticData::StaticClass() || !UFortAthenaAIBotCosmeticLibraryData::StaticClass() || !FFortBotCosmeticItemDataTableRow::StaticStruct())
+    {
+        return false;
+    }
+    UFortAthenaAIBotCosmeticData* CosmeticData = Cast<UFortAthenaAIBotCosmeticData>(CosmeticCustomizationData.LoadSynchronous());
+    if (!CosmeticData)
+    {
+        return false;
+    }
+
+    // The library: CosmeticLibraryWeight at each library's index (11.00's phoebe_cosmetic_data: Basic 95, Default 5,
+    // Promoted 0).
+    const TArray<TAssetPtr<UObject>>& Libraries = CosmeticData->CosmeticLibraries;
+    TArray<float> Weights;
+    float TotalWeight = 0.0f;
+    for (int32_t Index = 0; Index < Libraries.Num(); ++Index)
+    {
+        const float Weight = FMath::Max(CosmeticLibraryWeight.GetValueAtLevel(static_cast<float>(Index)), 0.0f);
+        Weights.Add(Weight);
+        TotalWeight += Weight;
+    }
+    int32_t LibraryIndex = -1;
+    float Draw = FMath::FRand() * TotalWeight;
+    for (int32_t Index = 0; TotalWeight > 0.0f && Index < Weights.Num(); ++Index)
+    {
+        if (Weights[Index] > 0.0f)
+        {
+            LibraryIndex = Index;
+            if ((Draw -= Weights[Index]) < 0.0f)
+            {
+                break;
+            }
+        }
+    }
+    UFortAthenaAIBotCosmeticLibraryData* Library = LibraryIndex >= 0 ? Cast<UFortAthenaAIBotCosmeticLibraryData>(SoftElementAt(Libraries, LibraryIndex).LoadSynchronous()) : nullptr;
+    if (!Library)
+    {
+        return false;
+    }
+
+    UAthenaCharacterItemDefinition* Character = Cast<UAthenaCharacterItemDefinition>(PickWeightedCosmetic(Library->CharactersDataTable));
+    UAthenaPickaxeItemDefinition* Pickaxe = Cast<UAthenaPickaxeItemDefinition>(PickWeightedCosmetic(Library->PickaxesDataTable));
+    if (Character)
+    {
+        OutLoadout.Character = Character;
+    }
+    if (Pickaxe)
+    {
+        OutLoadout.Pickaxe = Pickaxe;
+    }
+    if (FFortAthenaLoadout::HasGlider())
+    {
+        if (UAthenaGliderItemDefinition* Glider = Cast<UAthenaGliderItemDefinition>(PickWeightedCosmetic(Library->GlidersDataTable)))
+        {
+            OutLoadout.Glider = Glider;
+        }
+    }
+    if (FFortAthenaLoadout::HasSkyDiveContrail())
+    {
+        if (UObject* Contrail = PickWeightedCosmetic(Library->SkyDiveContrailsDataTable))
+        {
+            OutLoadout.SkyDiveContrail = Contrail;
+        }
+    }
+    if (FFortAthenaLoadout::HasBackpack())
+    {
+        if (UObject* Backpack = PickWeightedCosmetic(Library->BackpacksDataTable))
+        {
+            OutLoadout.Backpack = Backpack;
+        }
+    }
+    return Character || Pickaxe;
+#else
+    return false;
+#endif
+}
+
+void UFortAthenaMutator_PlayerBotSpawningPolicyData::PostActorSpawn(AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy)
+{
+#if WITH_SERVER_CODE
+    // The bot's controller possessed the pawn as it spawned; the configure step in the build's body then copies
+    // nothing (its loadout argument is null) and works from CosmeticLoadoutBC as it is, so the pick goes there.
+    APawn* Pawn = Cast<APawn>(reinterpret_cast<UObject*>(SpawnedActor));
+    AFortAthenaAIBotController* BotController = Pawn ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
+    if (BotController && AFortAthenaAIBotController::HasStartupInventory())
+    {
+        FFortAthenaLoadout& Loadout = BotController->CosmeticLoadoutBC;
+        const bool bPicked = GetRandomCosmeticLoadout(Loadout);
+        static int32_t Logged = 0;
+        if (Logged < 3)
+        {
+            ++Logged;
+            UObject* Character = reinterpret_cast<UObject*>(Loadout.Character);
+            UObject* Pickaxe = reinterpret_cast<UObject*>(Loadout.Pickaxe);
+            Log::Info(L"Phoebe: {} {} its look from {}: {}, {}", reinterpret_cast<UObject*>(BotController)->GetName().ToStdString(), bPicked ? L"picked" : L"couldn't pick",
+                GetName().ToStdString(), Character ? Character->GetName().ToStdString() : L"no character", Pickaxe ? Pickaxe->GetName().ToStdString() : L"no pickaxe");
+        }
+    }
+    PostActorSpawnOG(this, SpawnedActor, SpawningPolicy);
+#endif
+}
+
+void UFortAthenaMutator_PlayerBotSpawningPolicyData::PostActorSpawnHK(UFortAthenaMutator_PlayerBotSpawningPolicyData* This, AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy)
+{
+    This->PostActorSpawn(SpawnedActor, SpawningPolicy);
+}
+
+void UFortAthenaMutator_PlayerBotSpawningPolicyData::HookVTables()
+{
+    // 11.00+ only: earlier items have no cosmetic data, and 10.40 and earlier run Core's bot backport.
+    if (!HasCosmeticCustomization() || !AFortAthenaAIBotController::HasStartupInventory())
+    {
+        return;
+    }
+    UObject* Default = StaticClass()->GetDefaultObject(false);
+    void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    const int32_t Index = VTable ? Finder::PlayerBotPostActorSpawnIndex(Member_Skill.GetOffsetChecked(), Member_StartupInventory.GetOffsetChecked()) : -1;
+    if (Index < 0)
+    {
+        return;
+    }
+    Hooks::SwapVTable(L"UFortAthenaMutator_PlayerBotSpawningPolicyData::PostActorSpawn", VTable, Index, reinterpret_cast<void*>(&PostActorSpawnHK), reinterpret_cast<void**>(&PostActorSpawnOG));
+    if (uint8_t* Call = Finder::BotControllerSetStartupInventoryCall(reinterpret_cast<uintptr_t>(PostActorSpawnOG), AFortAthenaAIBotController::StartupInventoryOffset()))
+    {
+        AFortAthenaAIBotController::HookCallSite(Call);
+    }
+}

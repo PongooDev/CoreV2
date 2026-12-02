@@ -358,6 +358,8 @@ public:
     // AFortTeamInfo::AddSpottedActor binds it too): its team may be out, and the game may have moved its player to
     // another team. Looked at the tick after, once the death handler has given the places.
     void HandlePawnDied();
+    // A player bot's death, logged with its killer, place and whether its controller was still in the aircraft (Core's).
+    void LogBotDeath(AActor* DamagedActor, float Damage, AController* InstigatedBy, AActor* DamageCauser, const FVector& HitLocation, FName BoneName);
 
     // A player's player state is going away (AActor::OnDestroyed: APlayerState::Destroyed, after the game mode's Logout
     // has taken the player out of the match): the player's place, kills and time alive as they leave.

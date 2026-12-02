@@ -31,6 +31,7 @@
 #include "Minigame/FortMinigame.h"
 #include "Minigame/FortMinigameState.h"
 #include "Pawns/FortPawn.h"
+#include "Player/FortControllerComponent_Aircraft.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Athena/FortGameSessionDedicatedAthena.h"
@@ -3728,6 +3729,32 @@ void AFortGameModeAthena::HandlePawnDied()
 #endif
 }
 
+void AFortGameModeAthena::LogBotDeath(AActor* DamagedActor, float Damage, AController* InstigatedBy, AActor* DamageCauser, const FVector& HitLocation, FName BoneName)
+{
+#if WITH_SERVER_CODE
+    // Core's diagnostic for Epic's player bots (11.00+, Phoebe): the server logs no bot death of its own. Whether the bot's
+    // controller is still in the aircraft says whether it ever left the bus (UFortControllerComponent_Aircraft, which
+    // BP_PhoebePlayerController has; AFortAthenaAIBotController's exit needs IsInAircraft).
+    APawn* Pawn = Cast<APawn>(reinterpret_cast<UObject*>(DamagedActor));
+    AController* Controller = Pawn ? static_cast<AController*>(Pawn->Controller) : nullptr;
+    if (!Pawn || !Controller || Cast<APlayerController>(reinterpret_cast<UObject*>(Controller)))
+    {
+        return;
+    }
+    const AFortGameStateAthena* GameState = AthenaGameStateOf(this);
+    UClass* AircraftClass = UFortControllerComponent_Aircraft::StaticClass();
+    const TArray<UActorComponent*> Components = AircraftClass ? Controller->GetComponentsByClass(AircraftClass) : TArray<UActorComponent*>();
+    const UFortControllerComponent_Aircraft* Aircraft = Components.Num() > 0 ? reinterpret_cast<const UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
+    const AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
+    Log::Info(L"Battle Royale bots: {} ({}) died: {:.0f} damage by {} with {}, at ({:.0f}, {:.0f}, {:.0f}) bone {}, {}; phase {}, death cause {}", Pawn->GetName().ToStdString(),
+        Controller->GetName().ToStdString(), Damage, InstigatedBy ? InstigatedBy->GetName().ToStdString() : std::wstring(L"nobody"),
+        DamageCauser ? DamageCauser->GetName().ToStdString() : std::wstring(L"nothing"), HitLocation.X, HitLocation.Y, HitLocation.Z, BoneName.ToString().ToStdString(),
+        !Aircraft ? std::wstring(L"no aircraft component") : (Aircraft->IsInAircraft() ? std::wstring(L"still in the aircraft") : std::wstring(L"not in the aircraft")),
+        GameState ? GameState->GamePhase.ToString() : std::wstring(L"unknown"),
+        State && AFortPlayerStateAthena::HasSetDeathInfo() && FDeathInfo::HasInitialized() && State->DeathInfo.bInitialized ? std::to_wstring(static_cast<int32_t>(State->DeathInfo.DeathCause)) : std::wstring(L"not stored yet"));
+#endif
+}
+
 void AFortGameModeAthena::NoteWarmupDeath(AFortPlayerStateAthena* PlayerState)
 {
 #if WITH_SERVER_CODE
@@ -3994,9 +4021,24 @@ DEFINE_FUNCTION(AFortGameModeAthena::execHandleCurrentPlaylistLoaded)
 
 DEFINE_FUNCTION(AFortGameModeAthena::execHandlePawnDied)
 {
+    // The parameters are read by name from the signature's properties: OnDied's signature isn't the same in every build
+    // (11.00 CL-9603448: DamagedActor, Damage, InstigatedBy, DamageCauser, HitLocation, FHitComponent, BoneName, Momentum).
+    const uint8_t* Locals = P_STACK.Locals;
+    const auto Param = [Locals](const wchar_t* Name, int32_t Size) -> const void*
+    {
+        UProperty* Property = Locals && PawnDiedHandler ? PawnDiedHandler->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        return Property && Property->ElementSize == Size ? Property->ContainerPtrToValuePtr<void>(Locals) : nullptr;
+    };
+    const auto Object = [&Param](const wchar_t* Name) { const void* Value = Param(Name, sizeof(UObject*)); return Value ? *static_cast<UObject* const*>(Value) : nullptr; };
+    const void* Damage = Param(L"Damage", sizeof(float));
+    const void* HitLocation = Param(L"HitLocation", sizeof(FVector));
+    const void* BoneName = Param(L"BoneName", sizeof(FName));
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<AFortGameModeAthena*>(Context)->HandlePawnDied();
+    AFortGameModeAthena* GameMode = static_cast<AFortGameModeAthena*>(Context);
+    GameMode->LogBotDeath(reinterpret_cast<AActor*>(Object(L"DamagedActor")), Damage ? *static_cast<const float*>(Damage) : 0.0f, reinterpret_cast<AController*>(Object(L"InstigatedBy")),
+        reinterpret_cast<AActor*>(Object(L"DamageCauser")), HitLocation ? *static_cast<const FVector*>(HitLocation) : FVector(), BoneName ? *static_cast<const FName*>(BoneName) : FName());
+    GameMode->HandlePawnDied();
     P_NATIVE_END;
 }
 

@@ -150,6 +150,9 @@ public:
     // doesn't hold, and that list's holder (nullptr for a pending island list). A client applies an object's values only
     // once it resolves every one of its ids (10.40 0x1660890), so one unlisted id leaves the whole object unapplied there.
     int32_t CountUnlistedSharedIds(const AFortPropertyOverrideReplShared*& OutHolder) const;
+    // Core's check for the server log (#830): the list's fast array state (entries, IDCounter, ArrayReplicationKey), its
+    // holder's dormancy and owner, and each shared id's entry as [ReplicationID/ReplicationKey] (0x... = not listed).
+    FString DescribeSharedValues() const;
     static bool SetPropertyOverridesCall(void* This, const void* NewOptions, bool bClobberExisting);
     static void HookCallSites(int32_t GetOptionValueFromNameOffset);
 

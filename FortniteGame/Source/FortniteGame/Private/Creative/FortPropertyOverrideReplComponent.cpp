@@ -52,7 +52,8 @@ void UFortPropertyOverrideReplComponent::BeginPlay()
     PendingEntries.Empty();
     Repl.MarkArrayDirty();
     Shared->FlushNetDormancy();
-    UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s shares its island's override values through %s (%d pending)"), *Owner->GetName(), *Shared->GetName(), Moved);
+    UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s shares its island's override values through %s (%d pending; IDCounter %d, ArrayReplicationKey %d, dormancy %d)"),
+        *Owner->GetName(), *Shared->GetName(), Moved, Repl.IDCounter, Repl.ArrayReplicationKey, Natives::AActor_NetDormancy >= 0 ? static_cast<int32_t>(Shared->NetDormancy.GetValue()) : -1);
 }
 
 // Its holder goes with it. Only when the island itself goes: at a world's teardown the world destroys both.

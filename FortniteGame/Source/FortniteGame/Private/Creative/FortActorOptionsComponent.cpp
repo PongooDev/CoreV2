@@ -138,6 +138,7 @@ bool UFortActorOptionsComponent::SetPropertyOverrideValues(const TMap<FString, F
                 Unlisted, OptionData.SharedPropertyIds.Num(), Holder ? *Holder->GetName() : TEXT("no holder's"), OptionData.MutableObject ? *OptionData.MutableObject->GetName() : TEXT("none"),
                 static_cast<int32_t>(OptionData.OverrideMode));
         }
+        UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s shares through %s"), *Owner->GetName(), *OptionData.DescribeSharedValues());
     }
     return true;
 }

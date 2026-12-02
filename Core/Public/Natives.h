@@ -1531,6 +1531,11 @@ namespace Natives
     inline void (*UAsyncTaskQueue_Add)(UObject* This, const FWeakObjectPtr& Owner, const void* Task) = nullptr;
     inline bool UAsyncTaskQueue_AddTakesOwner = true;
     inline void (*UAsyncTaskQueue_Start)(UObject* This) = nullptr;
+    // 10.00+'s other start, the one BeginRestrictedPlotLoad calls last (10.40 0x110C4A0, 11.00 CL-9562734 0x123A500,
+    // CL-9603448 0x123ABC0): OnComplete (TDelegate<void(const FAsyncTaskResult&)>, by rvalue reference; it unbinds the
+    // caller's) is added to the queue's completion list (+0x40), which ExecuteNextTask runs once the queue is empty, then
+    // the start as above. Found as the call of BeginRestrictedPlotLoad's that calls ExecuteNextTask itself.
+    inline void (*UAsyncTaskQueue_StartWithCompletion)(UObject* This, void* OnComplete) = nullptr;
     // The game's own queue steps (each returns the dynamic delegate its end broadcasts, or null when it is done at once):
     // the volume's clear (0xD83860; 7.10 0xDA5ED0), the reset's step that returns OnFinishVolumeClear;
     // UFortLevelSaveComponent::LoadPlaysetAsync (0xF54660; 7.10 0xF7EA90, "Start playset async load for user %s,
@@ -1560,6 +1565,17 @@ namespace Natives
     // the records tidied after the read, the read flag cleared and OnFinishedRead broadcast (bSucceeded, else
     // "read_failed"). The other function that logs "read_failed" is ReadFromDisk.
     inline void (*ULevelSaveRecord_NotifyFinishedRead)(UObject* This, bool bSucceeded) = nullptr;
+    // 10.40+ (10.40 0x171F760, 11.00 CL-9562734 0x187B9F0, CL-9603448 0x187C480): ULevelSaveBaseComponent::
+    // ApplySaveToWorldAsync(bComplexShouldSpawn), the island load's last step, which BeginRestrictedPlotLoad queues after
+    // the cloud load (false): ApplySaveToWorld's body (the volume manager's ApplyLevelSaveToWorld), returning the record's
+    // spawn end (+0x1B8), or null with no record or once applied. The function logging "ULevelSaveBaseComponent--Ignoring
+    // ApplySaveToWorld" whose address BeginRestrictedPlotLoad takes (the other is the UFunction's ApplySaveToWorld).
+    inline void* (*ULevelSaveBaseComponent_ApplySaveToWorldAsync)(UObject* This, bool bComplexShouldSpawn) = nullptr;
+    // UFortLevelSaveComponent::OnPlotLoadComplete (10.40 0x1623070, 11.00 CL-9562734 0x1752430, CL-9603448 0x1752C50;
+    // "OnPlotLoadComplete with status: %s. ..."): the load's end (bIsLoaded, the volume's state, OnPlotLoadComplete
+    // broadcast). CloudLoadFinished calls it when the volume's queue is empty; BeginRestrictedPlotLoad binds it as the
+    // queue's completion for when the apply step is still queued.
+    inline void (*UFortLevelSaveComponent_OnPlotLoadComplete)(UObject* This, const void* Result) = nullptr;
     // AFortVolumeManager's queue of records to spawn, TQueue<(TWeakObjectPtr<ULevelSaveRecord>, bool bComplexShouldSpawn)>:
     // the offset of its Tail (the consumer side; Head is 8 before). ApplyLevelSaveToWorld (11.00 CL-9562734 0x1548730)
     // only enqueues while Tail->NextNode is set and starts the spawn otherwise; FinishedSpawningCurrentLevelRecord

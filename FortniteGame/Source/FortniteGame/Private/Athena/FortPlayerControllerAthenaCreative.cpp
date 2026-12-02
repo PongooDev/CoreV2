@@ -345,11 +345,46 @@ namespace
                 break;
             }
         }
+        // 10.40+ (10.00's queue): the island load's last step and end as the game's own BeginRestrictedPlotLoad binds them
+        // (10.40 0x15FFD50, 11.00 CL-9562734 0x1736BA0, CL-9603448 0x17373C0): ApplySaveToWorldAsync queued after the
+        // cloud load, OnPlotLoadComplete as the queue's completion, and the start that takes it (its call that calls
+        // ExecuteNextTask). All three or none, so builds without them keep applying the record as it is read. 10.00
+        // (CL-7704164, 0x1611D80) queues OnPlotLoadComplete as a step and calls the plain start, so it has none.
+        const uintptr_t RestrictedLoad = !Natives::UAsyncTaskQueue_AddTakesOwner && ExecuteNextTask
+            ? FunctionReferencing(L"Attempting to load playset plot for restricted plot") : 0;
+        if (RestrictedLoad)
+        {
+            const std::set<uintptr_t> Applies = FunctionsReferencing(L"ULevelSaveBaseComponent--Ignoring ApplySaveToWorld");
+            const uintptr_t PlotLoadComplete = FunctionReferencing(L"OnPlotLoadComplete with status: %s. user[%s] UIDisplayname[%s] Object[%s]");
+            uintptr_t ApplyAsync = 0;
+            bool bBindsPlotLoadComplete = false;
+            for (const auto& [Site, Taken] : Finder::DecodedAddressesTaken(RestrictedLoad))
+            {
+                ApplyAsync = Applies.contains(Taken) ? Taken : ApplyAsync;
+                bBindsPlotLoadComplete = bBindsPlotLoadComplete || (PlotLoadComplete && Taken == PlotLoadComplete);
+            }
+            uintptr_t StartWithCompletion = 0;
+            for (const auto& [Site, Target] : Finder::DecodedDirectCalls(RestrictedLoad))
+            {
+                const std::vector<std::pair<uintptr_t, uintptr_t>> Inner = Target != ExecuteNextTask ? Finder::DecodedDirectCalls(Target) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+                if (std::any_of(Inner.begin(), Inner.end(), [ExecuteNextTask](const auto& Call) { return Call.second == ExecuteNextTask; }))
+                {
+                    StartWithCompletion = Target;
+                }
+            }
+            if (ApplyAsync && bBindsPlotLoadComplete && StartWithCompletion)
+            {
+                Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync = reinterpret_cast<decltype(Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync)>(ApplyAsync);
+                Natives::UFortLevelSaveComponent_OnPlotLoadComplete = reinterpret_cast<decltype(Natives::UFortLevelSaveComponent_OnPlotLoadComplete)>(PlotLoadComplete);
+                Natives::UAsyncTaskQueue_StartWithCompletion = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_StartWithCompletion)>(StartWithCompletion);
+            }
+        }
 
         const auto Address = [](const void* Function) { return Function ? reinterpret_cast<uintptr_t>(Function) - Finder::ImageBase() : 0; };
         Log::Info(L"Finder: Creative's island load: AFortVolume::GetTaskQueue 0x{:X}, UAsyncTaskQueue::Add 0x{:X}{}, its start 0x{:X} (ExecuteNextTask 0x{:X}), the volume's clear 0x{:X}, "
             L"UFortLevelSaveComponent::LoadPlaysetAsync 0x{:X}{}, UPlaysetLevelStreamComponent::LoadPlaysetAsyncNoCallback 0x{:X} and UnloadPlaysetAsyncNoCallback 0x{:X}, "
-            L"UFortLevelSaveComponent::ResetLevelRecord 0x{:X} (slot 0x{:X}), ULevelSaveRecord's end of a read 0x{:X}",
+            L"UFortLevelSaveComponent::ResetLevelRecord 0x{:X} (slot 0x{:X}), ULevelSaveRecord's end of a read 0x{:X}; "
+            L"the load's apply step ApplySaveToWorldAsync 0x{:X}, OnPlotLoadComplete 0x{:X} and the start with completion 0x{:X}{}",
             Address(reinterpret_cast<const void*>(Natives::AFortVolume_GetTaskQueue)), Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_Add)),
             Natives::UAsyncTaskQueue_AddTakesOwner ? L"" : L" (the step's delegate alone)",
             Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_Start)), ExecuteNextTask ? ExecuteNextTask - Finder::ImageBase() : 0,
@@ -358,7 +393,10 @@ namespace
             Address(reinterpret_cast<const void*>(Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback)),
             Address(Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback ? reinterpret_cast<const void*>(Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback)
                 : reinterpret_cast<const void*>(Natives::UPlaysetLevelStreamComponent_UnloadPlayset)),
-            Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_ResetLevelRecord)), ResetSlot, Address(reinterpret_cast<const void*>(Natives::ULevelSaveRecord_NotifyFinishedRead)));
+            Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_ResetLevelRecord)), ResetSlot, Address(reinterpret_cast<const void*>(Natives::ULevelSaveRecord_NotifyFinishedRead)),
+            Address(reinterpret_cast<const void*>(Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync)), Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_OnPlotLoadComplete)),
+            Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_StartWithCompletion)),
+            Natives::UAsyncTaskQueue_StartWithCompletion ? L"" : L" (none: the record is applied as it is read)");
         if (!Natives::AFortVolume_GetTaskQueue || !Natives::UAsyncTaskQueue_Add || !Natives::UAsyncTaskQueue_Start || !Natives::AFortVolume_ClearVolumeOnServer
             || !Natives::UFortLevelSaveComponent_LoadPlaysetAsync || !Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback
             || (!Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback && !Natives::UPlaysetLevelStreamComponent_UnloadPlayset)

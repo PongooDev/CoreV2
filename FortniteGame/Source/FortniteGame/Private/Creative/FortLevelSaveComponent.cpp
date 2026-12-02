@@ -208,6 +208,12 @@ void ULevelSaveBaseComponent::ApplySaveToWorld()
     }
 }
 
+FMulticastScriptDelegate* ULevelSaveBaseComponent::ApplySaveToWorldAsync(bool bComplexShouldSpawn)
+{
+    return Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync
+        ? static_cast<FMulticastScriptDelegate*>(Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync(this, bComplexShouldSpawn)) : nullptr;
+}
+
 const TAssetPtr<UObject>* UFortCreativeRealEstatePlotItem::GetBasePlayset() const
 {
     UObject* Definition = ItemDefinition;
@@ -637,9 +643,21 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
         Log::Warning(L"Creative: {}'s island streams no playset: the volume {} has {}", User, Volume->GetName().ToStdString(),
             !Stream ? L"no UPlaysetLevelStreamComponent" : L"bLoadPlaysetFromPlot off");
     }
-    // Then the island's file, last: its end (CloudLoadFinished) finds the queue empty and finishes the load.
+    // Then the island's file: its end (CloudLoadFinished) finds the queue empty and finishes the load.
     Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadFromDssAsync));
-    Queue->Start();
+    if (AppliesSaveAsQueueStep())
+    {
+        // 10.40+ as BeginRestrictedPlotLoad (11.00 CL-9562734 0x1736BA0): the record applied by the last step, which
+        // waits for its spawn, and OnPlotLoadComplete once the queue is empty. The step runs inside CloudLoadFinished's
+        // broadcast (the queue moves on synchronously), so CloudLoadFinished still finds the queue empty and ends the
+        // load; the completion ends it again once the record has spawned, as the game's own load does.
+        Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &ULevelSaveBaseComponent::ApplySaveToWorldAsync, false));
+        Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(this, &UFortLevelSaveComponent::OnPlotLoadComplete));
+    }
+    else
+    {
+        Queue->Start();
+    }
 #endif
 }
 
@@ -757,7 +775,12 @@ void UFortLevelSaveComponent::FinalizeDownload(const std::string& Contents)
         return;
     }
     Record->NotifyFinishedRead(true);
-    if (!AppliesSaveAfterLoad())
+    if (AppliesSaveAsQueueStep())
+    {
+        LogIslandApply(this, L"is read, its record goes to the world as the load's next step");
+        LogIslandApplyLater(this);
+    }
+    else if (!AppliesSaveAfterLoad())
     {
         LogIslandApply(this, L"is read, its record goes to the world");
         ApplySaveToWorld();
@@ -776,6 +799,21 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     Log::Info(L"Creative: No cloud save found. Loading default record for user {} cloudsave={} - {}.", AccountIdOfOwner.ToString().ToStdString(),
         GetCloudSaveFileName().ToStdString(), Status);
     ResetLevelRecord();
+    if (AppliesSaveAsQueueStep())
+    {
+        // 10.40+ as the game's own (11.00 CL-9562734 0x174D590; 10.40 0x161DF50): the record's read ended, then the
+        // load's end; the queue's ApplySaveToWorldAsync step applies it. The island settings come back to the defaults
+        // through the record's settings machine as it spawns (its volume link fills the mutator list), which needs no
+        // SetPropertyOverrides of Core's here.
+        if (ULevelSaveRecord* const Record = LevelRecord)
+        {
+            Record->NotifyFinishedRead(true);
+        }
+        LogIslandApply(this, L"is new, its playset's record goes to the world as the load's next step");
+        LogIslandApplyLater(this);
+        FinishPlotLoad(true, L"");
+        return;
+    }
     // The island settings live on the volume (its mutator list's PropertyOverrideArray, which the island's settings
     // machine fills through its volume link as its record spawns it) and outlive the island: a new island with no
     // settings of its own kept the last island's (#794, 10.10; a 10.40 default load broadcast no OnSettingsChanged, so
@@ -794,6 +832,19 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     LogIslandApplyLater(this);
     FinishPlotLoad(true, L"");
 #endif
+}
+
+bool UFortLevelSaveComponent::AppliesSaveAsQueueStep()
+{
+    return UAsyncTaskQueue::CanStartWithCompletion() && Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync && Natives::UFortLevelSaveComponent_OnPlotLoadComplete;
+}
+
+void UFortLevelSaveComponent::OnPlotLoadComplete(const FAsyncTaskResult& Result)
+{
+    if (Natives::UFortLevelSaveComponent_OnPlotLoadComplete)
+    {
+        Natives::UFortLevelSaveComponent_OnPlotLoadComplete(this, &Result);
+    }
 }
 
 void UFortLevelSaveComponent::ResetLevelRecord()

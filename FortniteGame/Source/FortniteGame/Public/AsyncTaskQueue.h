@@ -5,6 +5,8 @@
 #include "UObject/Object.h"
 #include "UObject/ScriptDelegates.h"
 
+struct FAsyncTaskResult;
+
 // One step of a UAsyncTaskQueue (6.20's playspaces to 9.41): the owner it runs for and the delegate that starts it.
 // 10.00 drops the class; its queue holds the steps' delegates themselves.
 class UAsyncTask : public UObject
@@ -36,6 +38,14 @@ public:
     void Add(UObject* Owner, const FAsyncTaskDelegate& Task);
     // The queue's start (7.00 0xBADE10): the next step runs unless one is running already.
     void Start();
+
+    // TDelegate<void(const FAsyncTaskResult&)>: run with the last step's result once the queue is empty.
+    using FOnQueueComplete = TBaseDelegate<void, const FAsyncTaskResult&>;
+    // Whether the build has the start that takes one (Natives::UAsyncTaskQueue_StartWithCompletion, 10.40+).
+    static bool CanStartWithCompletion();
+    // That start (10.40 0x110C4A0), as BeginRestrictedPlotLoad starts an island's load: OnComplete added to the
+    // queue's completion list, then the start above.
+    void Start(FOnQueueComplete&& OnComplete);
 
     // UAsyncTaskQueue::CurrentTask's offset (-1 without it), for the finder of Start.
     static int32_t CurrentTaskOffset();

@@ -34,6 +34,22 @@ void UAsyncTaskQueue::Start()
     }
 }
 
+bool UAsyncTaskQueue::CanStartWithCompletion()
+{
+    return IsAvailable() && Natives::UAsyncTaskQueue_StartWithCompletion;
+}
+
+void UAsyncTaskQueue::Start(FOnQueueComplete&& OnComplete)
+{
+    if (!Natives::UAsyncTaskQueue_StartWithCompletion)
+    {
+        Start();
+        return;
+    }
+    // The native copies the delegate into its list and unbinds the one it was given.
+    Natives::UAsyncTaskQueue_StartWithCompletion(this, &OnComplete);
+}
+
 int32_t UAsyncTaskQueue::CurrentTaskOffset()
 {
     return Member_CurrentTask.IsAvailable() ? Member_CurrentTask.GetOffsetChecked() : -1;

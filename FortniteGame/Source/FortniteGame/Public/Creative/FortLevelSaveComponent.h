@@ -160,6 +160,9 @@ public:
     DefineUProperty(ULevelSaveRecord*, LevelRecord)
 
     void ApplySaveToWorld();
+    // The island load's apply step (10.40+, Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync): ApplySaveToWorld,
+    // returning the record's spawn end for the queue to wait on (null with no record or once applied).
+    FMulticastScriptDelegate* ApplySaveToWorldAsync(bool bComplexShouldSpawn);
     void ConstructNewLevelRecord(AActor* Owner);
     void SaveOutLevelRecord();
     void StartPeriodicSaveTimer();
@@ -240,7 +243,9 @@ public:
     // restricted plot load (BeginRestrictedPlotLoad, 0xF363B0) queues a featured island: the volume emptied, the plot's
     // playset streamed in (LoadPlaysetAsync, then the stream component's LoadPlaysetAsyncNoCallback), then the island's
     // file from the DSS (LoadFromDssAsync). Its end, CloudLoadFinished, finds the queue empty and finishes the load
-    // (bIsLoaded, the volume Ready, the rift told). Steps a reset queued before (a player leaving) run first.
+    // (bIsLoaded, the volume Ready, the rift told). 10.40+ (AppliesSaveAsQueueStep) queue the record's apply after the
+    // file, as BeginRestrictedPlotLoad does, and start the queue with OnPlotLoadComplete as its completion. Steps a reset
+    // queued before (a player leaving) run first.
     void LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem);
     // Core's: the island's last save and checkin, then the volume back to its template for the next player (the
     // component's own EndPlay does the first half, 0xF41600, but only as the volume goes).
@@ -259,11 +264,18 @@ public:
     // CloudLoadFinished broadcasts.
     FMulticastScriptDelegate* LoadFromDssAsync();
     // Restored (21.40's name): the downloaded island read into a new record ("Successfully downloaded %s - %s.",
-    // "Loading level record of size %i with crc %i"), applied, and the load finished.
+    // "Loading level record of size %i with crc %i"), applied (10.40+: by the queue's next step), and the load finished.
     void FinalizeDownload(const std::string& Contents);
     // Restored (21.40's name; "No cloud save found. Loading default record for user %s cloudsave=%s - %s."): a new
-    // island gets its playset's own record (ResetLevelRecord), applied, and the load finishes.
+    // island gets its playset's own record (ResetLevelRecord), applied, and the load finishes. 10.40+ as the game's own
+    // (11.00 CL-9562734 0x174D590): ResetLevelRecord, the record's NotifyFinishedRead(true), CloudLoadFinished; the
+    // queue's ApplySaveToWorldAsync step applies it.
     void LoadFromDefault(uint32_t Status);
+    // Whether the build ends an island's load as BeginRestrictedPlotLoad does (10.40+): the record applied by the queue's
+    // ApplySaveToWorldAsync step after the cloud load, OnPlotLoadComplete as the queue's completion.
+    static bool AppliesSaveAsQueueStep();
+    // The game's own end of a load (Natives::UFortLevelSaveComponent_OnPlotLoadComplete), the queue's completion.
+    void OnPlotLoadComplete(const FAsyncTaskResult& Result);
     // The game's own (Natives::UFortLevelSaveComponent_ResetLevelRecord): the record back to the volume's playset's.
     void ResetLevelRecord();
     // The island's file, as the game names it (0xF476E0): islands/personal/<owner's account id>/<plot item id>.island.

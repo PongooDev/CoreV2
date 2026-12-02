@@ -14854,6 +14854,90 @@ uint8_t* Finder::BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerCl
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+bool Finder::ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset)
+{
+    static bool bSearched = false;
+    static bool bResolved = false;
+    if (bSearched)
+    {
+        return bResolved;
+    }
+    bSearched = true;
+    const auto Disp = [](uintptr_t Address) { return static_cast<ptrdiff_t>(*reinterpret_cast<const int32_t*>(Address)); };
+    // `mov byte ptr [reg+disp32], 1` (C6 80+reg disp32 01, not off rsp).
+    const auto FindSetByte = [](uintptr_t Begin, uintptr_t End) -> uintptr_t
+    {
+        for (uintptr_t At = Begin; At && At + 7 <= End; ++At)
+        {
+            if (Byte(At) == 0xC6 && (Byte(At + 1) & 0xF8) == 0x80 && (Byte(At + 1) & 0x07) != 0x04 && Byte(At + 6) == 0x01)
+            {
+                return At;
+            }
+        }
+        return 0;
+    };
+
+    // AFortGameModeAthena::UpdateWarmupPhase (11.00 CL-9603448 0x13100A0): its body runs under
+    // `test byte ptr [rbx+0CA0h], 2; ...; jnz` (the pause HandleMatchHasStarted sets from the mutators), before its
+    // "Warmup phase initiated" log.
+    const std::vector<uintptr_t> WarmupRefs = Finder::StringRefs(L"AFortGameModeAthena::UpdateWarmupPhase: Warmup phase initiated: StartTime: %.2f, EndTime: %.2f, NumPlayers: %i");
+    const uintptr_t Update = WarmupRefs.size() == 1 ? Finder::FunctionStart(WarmupRefs[0]) : 0;
+    uintptr_t PauseTest = 0;
+    for (uintptr_t At = Update; At && At + 7 <= Update + 0x80 && !PauseTest; ++At)
+    {
+        const bool bTest = Byte(At) == 0xF6 && (Byte(At + 1) & 0xF8) == 0x80 && (Byte(At + 1) & 0x07) != 0x04 && Disp(At + 2) > 0x400 && Disp(At + 2) < 0x4000;
+        const uint8_t Mask = bTest ? Byte(At + 6) : 0;
+        PauseTest = bTest && Mask && (Mask & (Mask - 1)) == 0 && FindInstruction(At + 7, At + 0x10, { 0x0F, 0x85 }) ? At : 0;
+    }
+
+    // AFortAthenaMutator_Bots's UnpauseWarmupFailSafe (0x1404970): its log, the spawning policy's disable bit, then the
+    // spawning-done flag (mov byte ptr [rbx+429h], 1). Its address is taken once (lea rax, in the spawning update
+    // 0x1406040, which arms it on FTimerManager for Phoebe.UnpauseWarmupFailSafeTime).
+    const std::vector<uintptr_t> FailSafeRefs = Finder::StringRefs(L"Phoebe:UnpauseWarmupFailSafe: Fail safe triggered!");
+    const uintptr_t FailSafe = FailSafeRefs.size() == 1 ? Finder::FunctionStart(FailSafeRefs[0]) : 0;
+    const uintptr_t DoneSet = FailSafe ? FindSetByte(FailSafe, Finder::FunctionEnd(FailSafe)) : 0;
+    const ptrdiff_t DoneOffset = DoneSet ? Disp(DoneSet + 2) : -1;
+    const std::vector<uintptr_t> Bindings = FailSafe ? Finder::AddressRefs(FailSafe) : std::vector<uintptr_t>();
+
+    // OnAllBotsSpawned (slot 0x164, 0x13FDCC0): the bots mutator's own slot that reads the game mode's ServerBotManager
+    // and sets the same flag once the manager has every wanted bot. Its own slots are compared with its parent's.
+    void** BotsVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_Bots");
+    void** ParentVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_SpawningPolicyEQS");
+    int32_t AllSpawnedIndex = -1;
+    int32_t Matches = 0;
+    for (int32_t Index = 0; BotsVTable && ParentVTable && DoneOffset > 0 && ServerBotManagerOffset > 0 && Index < 0x200; ++Index)
+    {
+        const uintptr_t Own = VTableEntry(BotsVTable, Index);
+        if (!Own || Own == FailSafe || Own == VTableEntry(ParentVTable, Index) || Finder::FunctionEnd(Own) - Own > 0x80 || !Finder::ReadsMemberAt(Own, ServerBotManagerOffset))
+        {
+            continue;
+        }
+        const uintptr_t Set = FindSetByte(Own, Finder::FunctionEnd(Own));
+        if (Set && Disp(Set + 2) == DoneOffset)
+        {
+            AllSpawnedIndex = Index;
+            ++Matches;
+        }
+    }
+    if (!PauseTest || !FailSafe || DoneOffset <= 0 || Bindings.size() != 1 || Matches != 1)
+    {
+        Log::Info(L"Finder: Phoebe's warmup unpause not resolved (pause test 0x{:X}, UnpauseWarmupFailSafe 0x{:X}, done flag {}, {} binding(s), OnAllBotsSpawned {} candidate(s))",
+            PauseTest ? PauseTest - Finder::ImageBase() : 0, FailSafe ? FailSafe - Finder::ImageBase() : 0, DoneOffset, Bindings.size(), Matches);
+        return false;
+    }
+    Natives::AFortGameModeAthena_PauseWarmupOffset = Disp(PauseTest + 2);
+    Natives::AFortGameModeAthena_PauseWarmupMask = Byte(PauseTest + 6);
+    Natives::AFortAthenaMutator_Bots_AllBotsSpawnedOffset = DoneOffset;
+    Natives::AFortAthenaMutator_Bots_UnpauseWarmupFailSafe = reinterpret_cast<decltype(Natives::AFortAthenaMutator_Bots_UnpauseWarmupFailSafe)>(FailSafe);
+    Natives::AFortAthenaMutator_Bots_UnpauseWarmupFailSafeBinding = reinterpret_cast<uint8_t*>(Bindings[0]);
+    Natives::AFortAthenaMutator_Bots_OnAllBotsSpawnedIndex = AllSpawnedIndex;
+    Log::Info(L"Finder: Phoebe's warmup pause is the game mode's +0x{:X} & 0x{:X} (UpdateWarmupPhase 0x{:X}); AFortAthenaMutator_Bots::UnpauseWarmupFailSafe 0x{:X} (bound at 0x{:X}), OnAllBotsSpawned slot 0x{:X} (0x{:X}), done flag +0x{:X}",
+        Natives::AFortGameModeAthena_PauseWarmupOffset, Natives::AFortGameModeAthena_PauseWarmupMask, Update - Finder::ImageBase(), FailSafe - Finder::ImageBase(),
+        Bindings[0] - Finder::ImageBase(), AllSpawnedIndex, VTableEntry(BotsVTable, AllSpawnedIndex) - Finder::ImageBase(), DoneOffset);
+    bResolved = true;
+    return true;
+}
+
 namespace
 {
     std::vector<uint8_t*> StrippedStatEventCalls;

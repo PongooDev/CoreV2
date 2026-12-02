@@ -28,4 +28,16 @@ public:
     static AFortAthenaMutator_Bots* SpawnPhoebeMutator(AFortGameModeAthena* GameMode, int32_t NumBots);
     // BP_Phoebe_Mutator_C, Epic's bots mutator that Chapter 2's playlists place (11.00+); null on builds without it.
     static UClass* GetPlaylistPhoebeMutatorClass();
+
+    // 11.00 (CL-9603448): the two places Phoebe's warmup pause ends (21.40's UAthenaAIServicePlayerBots names), which 11.00
+    // keeps without their game mode part (Finder::ResolvePhoebeWarmupUnpauseLive): OnAllBotsSpawned (slot 0x164), which
+    // the server bot manager asks as bots come in and which marks the spawning done once it has every wanted bot, and
+    // UnpauseWarmupFailSafe, the FTimerManager callback the spawning update arms in the warmup
+    // (Phoebe.UnpauseWarmupFailSafeTime, 60 s). Both restored: the build's body, then the game mode's warmup goes on.
+    static void HookWarmupUnpause();
+
+private:
+    static void OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This);
+    static void UnpauseWarmupFailSafeHK(AFortAthenaMutator_Bots* This);
+    static inline void (*OnAllBotsSpawnedOG)(AFortAthenaMutator_Bots* This) = nullptr;
 };

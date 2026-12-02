@@ -205,10 +205,23 @@ public:
     // mode make (CreateServerBotManager).
     DefineUProperty(UObject*, ServerBotManager)
     UObject* GetServerBotManager() const { return Member_ServerBotManager.IsAvailable() ? static_cast<UObject*>(ServerBotManager) : nullptr; }
+    static bool HasServerBotManager() { return Member_ServerBotManager.IsAvailable(); }
+    static int32_t ServerBotManagerOffset() { return Member_ServerBotManager.GetOffsetChecked(); }
     // Stripped (8.30, 10.40): AFortAthenaMutator_Bots::BeginPlay calls it with its ServerBotManagerClass and itself
     // (10.40 CL-9380822 0x12C58E3, a call to the shared empty function), then reads ServerBotManager. The name is Core's:
     // the manager's class is gone by 21.40 and the build keeps no name for the call.
     void CreateServerBotManager(UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
+    // 11.00 (CL-9603448): the actor that ticks the spawning policies (Phoebe's spawning). Epic's server spawns it into
+    // SpawningPolicyManager; 11.00's client build has no writer of the member but the constructor, so nothing spawns it
+    // and no bot ever spawns. Core spawns it with the server bot manager (SpawnSpawningPolicyManager, Core's name).
+    DefineUProperty(UObject*, SpawningPolicyManager)
+    UObject* GetSpawningPolicyManager() const { return Member_SpawningPolicyManager.IsAvailable() ? static_cast<UObject*>(SpawningPolicyManager) : nullptr; }
+    void SpawnSpawningPolicyManager();
+    // AFortGameModeAthena::HandleMatchHasStarted (11.00 0x12E51C0) asks the mutators' ShouldPauseWarmupTime once and keeps
+    // the answer in an unreflected bit (+0xCA0 & 2) that holds UpdateWarmupPhase; Phoebe's mutator pauses until its bots
+    // are in. Nothing in 11.00 clears it: the bots mutator's OnAllBotsSpawned and UnpauseWarmupFailSafe lost that part
+    // (21.40 has UAthenaAIServicePlayerBots::UnpauseWarmupFailSafe). Clears the bit (Finder::GameModePauseWarmupBit).
+    void UnpauseWarmup();
     static void CreateServerBotManagerCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
 
     // 4.2 0xA19780: whether the match's playlist brings its players back after they die (EAthenaRespawnType), and with

@@ -33,6 +33,7 @@ struct FNavGraphCells;
 class FOutputDeviceRedirector;
 class AActor;
 class AWorldSettings;
+class AFortAthenaMutator_Bots;
 class FNetGUIDCache;
 class FNetworkObjectList;
 class FObjectReplicator;
@@ -296,6 +297,16 @@ namespace Natives
     inline int32_t (*AFortGameModeAthena_NumReadyPlayers)(const AFortGameModeAthena* This) = nullptr;
     inline bool (*AFortGameState_AreAllAdditionalPlaylistLevelsVisible)(const AFortGameState* This) = nullptr;
     inline ptrdiff_t AFortGameState_AdditonalPlaylistLevelsOffset = -1;
+    // 11.00 (CL-9603448), Finder::ResolvePhoebeWarmupUnpauseLive: the game mode's warmup pause bit (UpdateWarmupPhase
+    // 0x13100A0 tests [+0xCA0] & 2), the bots mutator's spawning-done flag (+0x429), its UnpauseWarmupFailSafe timer
+    // callback (0x1404970) with the lea that binds it (in the mutator's spawning update, 0x1406040), and its
+    // OnAllBotsSpawned vtable slot (0x164, 0x13FDCC0). The names are 21.40's (UAthenaAIServicePlayerBots).
+    inline ptrdiff_t AFortGameModeAthena_PauseWarmupOffset = -1;
+    inline uint8_t AFortGameModeAthena_PauseWarmupMask = 0;
+    inline ptrdiff_t AFortAthenaMutator_Bots_AllBotsSpawnedOffset = -1;
+    inline void (*AFortAthenaMutator_Bots_UnpauseWarmupFailSafe)(AFortAthenaMutator_Bots* This) = nullptr;
+    inline uint8_t* AFortAthenaMutator_Bots_UnpauseWarmupFailSafeBinding = nullptr;
+    inline int32_t AFortAthenaMutator_Bots_OnAllBotsSpawnedIndex = -1;
     // 11.00 (CL-9603448), where UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation is stripped:
     // what AFortGameModeAthena::FinishRestartPlayer (0x12DD630) reads for a player who jumped, the component's jump flag
     // (+0xF2; 10.40's AFortPlayerController +0x616) and the controller's jump rotation (+0x608, 12 bytes; the same

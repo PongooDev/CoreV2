@@ -99,6 +99,7 @@ public:
     DefineUFunction(SetOwner)
     DefineUFunction(SetActorEnableCollision)
     DefineUFunction(SetActorHiddenInGame)
+    DefineUFunction(SetActorTickEnabled)
     DefineUFunction(K2_AttachToActor)
     DefineUFunction(K2_DestroyActor)
     DefineUFunction(GetComponentsByClass)
@@ -134,6 +135,7 @@ public:
     void SetActorEnableCollision(bool bNewActorEnableCollision);
     // Server: hides the actor (its components, not the actors attached to it) for everyone; bHidden replicates.
     void SetActorHiddenInGame(bool bNewHidden);
+    void SetActorTickEnabled(bool bEnabled);
     // The actor's root follows Parent's root from now on. Clients attach it too when the actor replicates its movement.
     void AttachToActor(AActor* Parent, EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule);
     void K2_DestroyActor();

@@ -1,14 +1,20 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "EnvironmentQuery/EnvQuery.h"
 #include "Kismet/GameplayStatics.h"
+#include "Finder.h"
+#include "Hooks.h"
 #include "Log.h"
+#include "Natives.h"
+#include "Engine/World.h"
 #include "Math/Transform.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -25,8 +31,9 @@ namespace
 
 UClass* AFortAthenaMutator_Bots::GetPlaylistPhoebeMutatorClass()
 {
-    static UClass* const MutatorClass = LoadObject<UClass>(nullptr, PhoebeMutatorClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
-    return MutatorClass;
+    // Not cached: the Blueprint class goes with the garbage collection after a match's map is left, and a kept pointer then
+    // named another object (the next match spawned Bridge_Railing_01_C in its place).
+    return LoadObject<UClass>(nullptr, PhoebeMutatorClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
 }
 
 AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameModeAthena* GameMode, int32_t NumBots)
@@ -43,17 +50,36 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
     {
         FTransform SpawnTransform;
         SpawnTransform.Rotation.W = 1.0f;
+        // Owned by the game state, as a playlist modifier's mutators are (11.00 0x1721C70 spawns them with it as owner):
+        // the spawning policy's BeginPlay (0x13E1330) registers the mutator with its Owner's (+0xE0) mutator list.
+        // Spawned without one it was never registered, so the game mode never asked it.
+        UWorld* World = GameMode->GetWorld();
+        AActor* GameState = World ? reinterpret_cast<AActor*>(World->GetGameState()) : nullptr;
         AFortAthenaMutator_Bots* Mutator = Cast<AFortAthenaMutator_Bots>(UGameplayStatics::BeginDeferredActorSpawnFromClass(GameMode, PlaylistMutatorClass, SpawnTransform,
-            ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+            ESpawnActorCollisionHandlingMethod::AlwaysSpawn, GameState));
         if (!Mutator)
         {
             Log::Error(L"Battle Royale bots: {} didn't spawn", PlaylistMutatorClass->GetName().ToStdString());
             return nullptr;
         }
         UGameplayStatics::FinishSpawningActor(Mutator, SpawnTransform);
+        // The spawning policy manager learns of the playlist modifiers' mutators from the game state
+        // (IGameplayMutatorObserverInterface); this one isn't a modifier's, so it is handed over as the manager's
+        // OnGameplayMutatorRegistered (11.00 0x12A9CA0) does: into SpawningPolicyMutatorList, its tick on with the first.
+        AFortAthenaSpawningPolicyManager* PolicyManager = static_cast<AFortAthenaSpawningPolicyManager*>(GameMode->GetSpawningPolicyManager());
+        if (PolicyManager && !PolicyManager->SpawningPolicyMutatorList.Contains(reinterpret_cast<UObject*>(Mutator)))
+        {
+            if (PolicyManager->SpawningPolicyMutatorList.Num() == 0)
+            {
+                reinterpret_cast<AActor*>(PolicyManager)->SetActorTickEnabled(true);
+            }
+            PolicyManager->SpawningPolicyMutatorList.Add(reinterpret_cast<UObject*>(Mutator));
+        }
         UObject* Manager = GameMode->GetServerBotManager();
-        Log::Info(L"Battle Royale bots: {} spawns Phoebe on a playlist that has none (Epic's spawning data); the game mode's server bot manager is {}",
-            Mutator->GetName().ToStdString(), Manager ? Manager->GetName().ToStdString() : std::wstring(L"none"));
+        Log::Info(L"Battle Royale bots: {} spawns Phoebe on a playlist that has none (Epic's spawning data); the game mode's server bot manager is {}, its spawning policy manager {} ({} polic{})",
+            Mutator->GetName().ToStdString(), Manager ? Manager->GetName().ToStdString() : std::wstring(L"none"),
+            PolicyManager ? reinterpret_cast<UObject*>(PolicyManager)->GetName().ToStdString() : std::wstring(L"none"), PolicyManager ? PolicyManager->SpawningPolicyMutatorList.Num() : 0,
+            PolicyManager && PolicyManager->SpawningPolicyMutatorList.Num() == 1 ? L"y" : L"ies");
         return Mutator;
     }
 
@@ -95,5 +121,59 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
     return Mutator;
 #else
     return nullptr;
+#endif
+}
+
+void AFortAthenaMutator_Bots::HookWarmupUnpause()
+{
+    UClass* BotsClass = StaticClass();
+    if (!BotsClass || !AFortGameModeAthena::HasServerBotManager() || !Finder::ResolvePhoebeWarmupUnpauseLive(AFortGameModeAthena::ServerBotManagerOffset()))
+    {
+        return;
+    }
+    const int32_t Index = Natives::AFortAthenaMutator_Bots_OnAllBotsSpawnedIndex;
+    void* const Original = (*reinterpret_cast<void***>(BotsClass->GetDefaultObject(false)))[Index];
+    OnAllBotsSpawnedOG = reinterpret_cast<decltype(OnAllBotsSpawnedOG)>(Original);
+    // Its Blueprints (BP_Phoebe_Mutator_C, the playlists' BP_Phoebe_Mutator_DM_*) are built on this native class's vtable;
+    // native subclasses with their own vtable that keep the slot get the restore too.
+    int32_t Restored = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(BotsClass) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Original)
+        {
+            Restored += Hooks::SwapVTable(L"AFortAthenaMutator_Bots::OnAllBotsSpawned", VTable, Index, reinterpret_cast<void*>(&OnAllBotsSpawnedHK)) ? 1 : 0;
+        }
+    }
+    Hooks::RedirectAddress(L"AFortAthenaMutator_Bots::UnpauseWarmupFailSafe", Natives::AFortAthenaMutator_Bots_UnpauseWarmupFailSafeBinding, reinterpret_cast<void*>(&UnpauseWarmupFailSafeHK));
+    Log::Info(L"Finder: AFortAthenaMutator_Bots::OnAllBotsSpawned restored in {} classes, UnpauseWarmupFailSafe's binding redirected", Restored);
+}
+
+void AFortAthenaMutator_Bots::OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This)
+{
+    OnAllBotsSpawnedOG(This);
+#if WITH_SERVER_CODE
+    const bool bAllSpawned = *(reinterpret_cast<const uint8_t*>(This) + Natives::AFortAthenaMutator_Bots_AllBotsSpawnedOffset) != 0;
+    UWorld* World = bAllSpawned ? This->GetWorld() : nullptr;
+    if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
+    {
+        Log::Info(L"Battle Royale bots: {} has all its bots, the warmup goes on", reinterpret_cast<UObject*>(This)->GetName().ToStdString());
+        GameMode->UnpauseWarmup();
+    }
+#endif
+}
+
+void AFortAthenaMutator_Bots::UnpauseWarmupFailSafeHK(AFortAthenaMutator_Bots* This)
+{
+    Natives::AFortAthenaMutator_Bots_UnpauseWarmupFailSafe(This);
+#if WITH_SERVER_CODE
+    UWorld* World = This->GetWorld();
+    if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
+    {
+        Log::Info(L"Battle Royale bots: {}'s fail safe ends the warmup's wait for bots", reinterpret_cast<UObject*>(This)->GetName().ToStdString());
+        GameMode->UnpauseWarmup();
+    }
 #endif
 }

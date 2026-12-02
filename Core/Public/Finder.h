@@ -514,6 +514,9 @@ namespace Finder
     uint8_t* AircraftPhasePlayerCleanupCall(ptrdiff_t QuickBarsOffset);
     // AFortAthenaMutator_Bots::BeginPlay's stripped call that has the game mode make its server bot manager (8.20+).
     uint8_t* BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerClassOffset, int32_t ServerBotManagerOffset);
+    // 11.00+: the pieces that let Phoebe's warmup pause end (Natives::AFortGameModeAthena_PauseWarmupOffset and the bots
+    // mutator's). False on a build without Phoebe's pause.
+    bool ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset);
     bool ResolveAthenaMenuHero();
     bool ResolveAthenaHUDPawnBinding();
     bool ResolveMcpProfileQuery();

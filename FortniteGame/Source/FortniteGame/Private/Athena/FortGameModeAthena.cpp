@@ -18,6 +18,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
+#include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Building/BGAConsumableSpawner.h"
@@ -64,6 +65,7 @@
 #include "FortTeamInfo.h"
 #include "FortZoneTheme.h"
 #include "Hooks.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetTextLibrary.h"
 #include "Log.h"
 #include "Natives.h"
@@ -4172,6 +4174,10 @@ void AFortGameModeAthena::HookCallSites()
         {
             Hooks::RedirectCall(L"AFortAthenaMutator_Bots::BeginPlay CreateServerBotManager", Call, reinterpret_cast<void*>(&CreateServerBotManagerCall));
         }
+        if (Member_SpawningPolicyManager.IsAvailable() && AFortAthenaSpawningPolicyManager::IsAvailable())
+        {
+            AFortAthenaMutator_Bots::HookWarmupUnpause();
+        }
     }
 }
 
@@ -4198,6 +4204,45 @@ void AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerClass
     Manager->CachedBotMutator = InBotMutator;
     Log::Info(L"Battle Royale bots: the game mode made its server bot manager {} for {}", reinterpret_cast<UObject*>(Manager)->GetName().ToStdString(),
         InBotMutator ? reinterpret_cast<UObject*>(InBotMutator)->GetName().ToStdString() : std::wstring(L"no mutator"));
+    SpawnSpawningPolicyManager();
+#endif
+}
+
+void AFortGameModeAthena::SpawnSpawningPolicyManager()
+{
+#if WITH_SERVER_CODE
+    // Core's fallback for Epic's spawn, which 11.00's client build doesn't have: run with the server bot manager, from the
+    // bots mutator's BeginPlay. The manager's BeginPlay adds it to the game state's GameplayMutatorObservers (0x17115C0),
+    // and the game state hands each observer a playlist modifier's mutators once it has spawned them all (0x1721C70), so
+    // the playlist's Phoebe mutator reaches its SpawningPolicyMutatorList and turns its tick on. Core's forced Phoebe
+    // isn't a modifier's: AFortAthenaMutator_Bots::SpawnPhoebeMutator hands it over.
+    if (!Member_SpawningPolicyManager.IsAvailable() || !AFortAthenaSpawningPolicyManager::IsAvailable() || SpawningPolicyManager)
+    {
+        return;
+    }
+    FTransform SpawnTransform;
+    SpawnTransform.Rotation.W = 1.0f;
+    AActor* Manager = UGameplayStatics::BeginDeferredActorSpawnFromClass(this, AFortAthenaSpawningPolicyManager::StaticClass(), SpawnTransform,
+        ESpawnActorCollisionHandlingMethod::AlwaysSpawn, reinterpret_cast<AActor*>(this));
+    if (!Manager)
+    {
+        Log::Error(L"Battle Royale bots: the game mode couldn't spawn its spawning policy manager, so no bot spawns");
+        return;
+    }
+    SpawningPolicyManager = reinterpret_cast<UObject*>(Manager);
+    UGameplayStatics::FinishSpawningActor(Manager, SpawnTransform);
+    Log::Info(L"Battle Royale bots: the game mode spawned its spawning policy manager {}", reinterpret_cast<UObject*>(Manager)->GetName().ToStdString());
+#endif
+}
+
+void AFortGameModeAthena::UnpauseWarmup()
+{
+#if WITH_SERVER_CODE
+    // UpdateWarmupPhase's next tick then starts the warmup's countdown ("Warmup phase initiated").
+    if (Natives::AFortGameModeAthena_PauseWarmupOffset > 0)
+    {
+        *(reinterpret_cast<uint8_t*>(this) + Natives::AFortGameModeAthena_PauseWarmupOffset) &= static_cast<uint8_t>(~Natives::AFortGameModeAthena_PauseWarmupMask);
+    }
 #endif
 }
 

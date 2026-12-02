@@ -132,6 +132,13 @@ void AActor::SetActorHiddenInGame(bool bNewHidden)
     Params.Call(this);
 }
 
+void AActor::SetActorTickEnabled(bool bEnabled)
+{
+    Reflection::FParams Params(StaticFunction_SetActorTickEnabled());
+    Params.Set(L"bEnabled", bEnabled);
+    Params.Call(this);
+}
+
 void AActor::AttachToActor(AActor* Parent, EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule)
 {
     Reflection::FParams Params(StaticFunction_K2_AttachToActor(), true);

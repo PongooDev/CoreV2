@@ -1994,6 +1994,8 @@ bool AFortPlayerController::DropInventoryItem(const FGuid& ItemGuid, int32_t Cou
 
     const int32_t DropCount = std::min(Count, static_cast<int32_t>(ItemEntry.Count));
     WorldItem->SetDurability(ItemEntry.Durability);
+    // A gadget's charges (11.00's Bandage Bazooka) go with the pickup, before RemoveGadgetData takes its attribute set.
+    AFortPlayerControllerZone::KeepGadgetTrackedAttributes(WorldItem, Pawn);
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
     TArray<uint8_t> EntryStorage;
     EntryStorage.AddZeroed(EntryStruct->GetStructureSize());

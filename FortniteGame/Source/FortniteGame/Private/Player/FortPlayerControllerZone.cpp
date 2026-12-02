@@ -393,6 +393,56 @@ void AFortPlayerControllerZone::OnGadgetTrackedAttributeChanged(float NewValue, 
 #endif
 }
 
+bool AFortPlayerControllerZone::KeepGadgetTrackedAttributes(UFortWorldItem* Item, AFortPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    // 11.00 (CL-9562734 IDB): ApplyGadgetItemAttributeSet (0xD9F8A4F0) binds the tracked attributes' change delegate only
+    // for a gadget with bDestroyGadgetWhenTrackedAttributesIsZero (test byte [gadget+6ACh], 1), and the bound handler is
+    // stripped (0xD9F9C480 only frees its FGameplayAttribute payload), while it still sets each tracked attribute back
+    // from the entry's GenericAttributeValues when the entry has GenericAttributeValueSet (state 12). RemoveGadgetData's
+    // RemoveGadgetItemAttributeSet (0xD9FA49F0) saves nothing, so the Bandage Bazooka (AGID_Lotus_Mustache, the Charge of
+    // FortChargingSet_HealGun, no destroy flag) came back from a drop at its AttributeInitKey's 5. The server code that
+    // filled the entry isn't in the build; Core writes it from the stripped drop, before RemoveGadgetData takes the set.
+    FFortItemEntry* Entry = Item ? &static_cast<FFortItemEntry&>(Item->ItemEntry) : nullptr;
+    const UFortGadgetItemDefinition* Gadget = Entry ? Cast<UFortGadgetItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr;
+    if (!Gadget || !Pawn || Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds >= 0 || !UFortGadgetItemDefinition::HasTrackedAttributes()
+        || !FFortItemEntry::HasGenericAttributeValues() || EFortItemEntryState::GetGenericAttributeValueSet() == Reflection::InvalidEnumValue)
+    {
+        return false;
+    }
+    const TArray<FGameplayAttribute>& TrackedAttributes = Gadget->TrackedAttributes;
+    UAbilitySystemComponent* AbilitySystemComponent = TrackedAttributes.Num() > 0 ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(reinterpret_cast<AActor*>(Pawn)) : nullptr;
+    if (!AbilitySystemComponent)
+    {
+        return false;
+    }
+    TArray<float> Values;
+    Values.AddZeroed(TrackedAttributes.Num());
+    for (int32_t Attribute = 0; Attribute < TrackedAttributes.Num(); ++Attribute)
+    {
+        if (!GetNumericAttributeBase(AbilitySystemComponent, TrackedAttributes[Attribute], Values[Attribute]))
+        {
+            return false;
+        }
+    }
+    TArray<float>& EntryValues = Entry->GenericAttributeValues;
+    if (EntryValues.Num() < Values.Num())
+    {
+        EntryValues.AddZeroed(Values.Num() - EntryValues.Num());
+    }
+    for (int32_t Attribute = 0; Attribute < Values.Num(); ++Attribute)
+    {
+        EntryValues[Attribute] = Values[Attribute];
+    }
+    Entry->SetStateValue(EFortItemEntryState::GetGenericAttributeValueSet(), 1);
+    Log::Info(L"Gadget: {}'s {} keeps its tracked attributes as it leaves the inventory ({} attributes, the first {:.0f})", reinterpret_cast<UObject*>(Pawn)->GetName().ToStdString(),
+        Gadget->GetName().ToStdString(), Values.Num(), Values[0]);
+    return true;
+#else
+    return false;
+#endif
+}
+
 int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
 {
     int32_t Applied = 0;

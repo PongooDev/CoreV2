@@ -372,6 +372,7 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
         FFortItemEntry& ItemEntry = Drops[Index]->ItemEntry;
         const FGuid ItemGuid = ItemEntry.ItemGuid;
         const int32_t Count = ItemEntry.Count;
+        AFortPlayerControllerZone::KeepGadgetTrackedAttributes(Drops[Index], DeadPawn);
         EntryStruct->InitializeStruct(DropEntry);
         EntryStruct->CopyScriptStruct(DropEntry, &ItemEntry);
         if (RemoveInventoryItem(ItemGuid, Count, false, true))

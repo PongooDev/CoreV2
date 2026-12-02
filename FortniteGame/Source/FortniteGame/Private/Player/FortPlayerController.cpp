@@ -52,6 +52,7 @@
 #include "Quests/FortQuestManager.h"
 #include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/AssetPtr.h"
@@ -3663,6 +3664,24 @@ bool AFortPlayerController::InitializeMcpProfileHK(AFortPlayerController* This, 
 // seat ("Cannot execute inventory item - due to blocked ActionPlayerChangeEquipment tag or operating a turret"), and
 // UnEquipVehicleWeapon runs before the seat lets the pawn go; the owning client then never heard of a new weapon and kept
 // the seat's in hand (#698).
+namespace
+{
+    // Core's body of ForceEquipValidWeapon, for the pawn of the controller's own inventory.
+    bool EquipLastOrDefaultWeapon(AFortPlayerPawn* PlayerPawn, AFortInventory* Inventory)
+    {
+        const FGuid LastGuid = *reinterpret_cast<const FGuid*>(reinterpret_cast<const uint8_t*>(PlayerPawn) + AFortPlayerPawn::LastEquippedWeaponGUIDOffset());
+        UFortWorldItem* const LastItem = Inventory && LastGuid.IsValid() ? Inventory->FindWorldItem(LastGuid) : nullptr;
+        FFortItemEntry* const LastEntry = LastItem ? &LastItem->ItemEntry : nullptr;
+        const UFortWeaponItemDefinition* const LastDefinition = LastEntry ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(LastEntry->ItemDefinition)) : nullptr;
+        AFortWeapon* Held = LastDefinition ? PlayerPawn->EquipWeaponDefinition(LastDefinition, LastGuid) : nullptr;
+        const bool bEquipped = Held || PlayerPawn->EquipDefaultWeapon();
+        Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
+        Log::Info(L"ForceEquipValidWeapon: {} now holds {}{}", PlayerPawn->GetName().ToStdString(), Held ? Held->GetName().ToStdString() : std::wstring(L"nothing"),
+            LastDefinition ? L"" : L" (no last weapon to go back to)");
+        return bEquipped;
+    }
+}
+
 bool AFortPlayerController::ForceEquipValidWeapon()
 {
 #if WITH_SERVER_CODE
@@ -3675,15 +3694,30 @@ bool AFortPlayerController::ForceEquipValidWeapon()
     {
         return false;
     }
-    const FGuid LastGuid = *reinterpret_cast<const FGuid*>(reinterpret_cast<const uint8_t*>(PlayerPawn) + AFortPlayerPawn::LastEquippedWeaponGUIDOffset());
-    UFortWorldItem* const LastItem = Inventory && LastGuid.IsValid() ? Inventory->FindWorldItem(LastGuid) : nullptr;
-    FFortItemEntry* const LastEntry = LastItem ? &LastItem->ItemEntry : nullptr;
-    const UFortWeaponItemDefinition* const LastDefinition = LastEntry ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(LastEntry->ItemDefinition)) : nullptr;
-    AFortWeapon* Held = LastDefinition ? PlayerPawn->EquipWeaponDefinition(LastDefinition, LastGuid) : nullptr;
-    const bool bEquipped = Held || PlayerPawn->EquipDefaultWeapon();
-    Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
-    Log::Info(L"ForceEquipValidWeapon: {} now holds {}{}", PlayerPawn->GetName().ToStdString(), Held ? Held->GetName().ToStdString() : std::wstring(L"nothing"),
-        LastDefinition ? L"" : L" (no last weapon to go back to)");
+    const bool bEquipped = EquipLastOrDefaultWeapon(PlayerPawn, Inventory);
+
+    // 11.00 (CL-9603448, #838): AFortPlayerPawnAthena's equip (vtable slot 0x17E, 0x1395260) refuses a weapon while the
+    // pawn's VehicleStateLocal names a vehicle whose seat (IFortVehicleInterface slot 165) holds the pawn to the seat's
+    // weapons and the weapon's definition lacks their tags (0x1C6D4F0). UnEquipVehicleWeapon (0x1404590) asks here from
+    // the vehicle's OnExitVehicle, while the pawn is still in the boat's seat, so nothing was equipped and the client kept
+    // the boat's weapon HUD and camera. Core's: the same equip once more on the timer manager's next tick, once
+    // ServerOnExitVehicle (0x1ADA310) has let the pawn go. Builds whose equip has no such check equip above and skip this.
+    UWorld* const World = GetWorld();
+    if (!static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon) && World && AFortPlayerPawn::HasVehicleStateLocal() && PlayerPawn->VehicleStateLocal.Vehicle)
+    {
+        Log::Info(L"ForceEquipValidWeapon: {} is still in its seat of {}; equipping again on the next tick", PlayerPawn->GetName().ToStdString(),
+            PlayerPawn->VehicleStateLocal.Vehicle->GetName().ToStdString());
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda(
+            [WeakController = TWeakObjectPtr<AFortPlayerController>(this), WeakPawn = TWeakObjectPtr<AFortPlayerPawn>(PlayerPawn)]()
+            {
+                AFortPlayerController* const Controller = WeakController.Get();
+                AFortPlayerPawn* const Pawn = WeakPawn.Get();
+                if (Controller && Pawn && static_cast<AFortPawn*>(Controller->MyFortPawn) == Pawn && !static_cast<AFortWeapon*>(Pawn->CurrentWeapon))
+                {
+                    EquipLastOrDefaultWeapon(Pawn, Controller->WorldInventory);
+                }
+            }));
+    }
     return bEquipped;
 #else
     return false;

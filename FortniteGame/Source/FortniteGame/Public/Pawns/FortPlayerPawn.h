@@ -41,6 +41,17 @@ public:
     static bool HasRideTimes() { return Member_TimeZipliningBegan.IsAvailable() && Member_TimeZipliningEndedFromJump.IsAvailable(); }
 };
 
+// The pawn's vehicle seat (AFortPlayerPawn::VehicleStateRep / VehicleStateLocal, 3.5+; 11.00 CL-9603448: 0x20 bytes, the
+// vehicle at +0x0, SeatIndex at +0xC). Only the vehicle is declared.
+struct FVehiclePawnState
+{
+    DefineUnrealStruct(FVehiclePawnState, FortniteGame)
+
+public:
+    DefineUProperty(AActor*, Vehicle)
+    static bool HasVehicle() { return Member_Vehicle.IsAvailable(); }
+};
+
 class AFortPlayerPawn : public AFortPawn
 {
     DefineUnrealClass(AFortPlayerPawn, FortniteGame)
@@ -156,6 +167,10 @@ public:
     DefineUStructProperty(FCurveTableRowHandle, ZiplineJumpDampening)
     DefineUStructProperty(FCurveTableRowHandle, ZiplineJumpStrength)
     static bool HasZiplineJump() { return Member_ZiplineJumpDampening.IsAvailable() && Member_ZiplineJumpStrength.IsAvailable(); }
+    // The server's own record of the seat the pawn sits in; AFortPlayerPawn::ServerOnExitVehicle (11.00 0x1ADA310) clears
+    // it only after the vehicle's OnExitVehicle has run.
+    DefineUStructProperty(FVehiclePawnState, VehicleStateLocal)
+    static bool HasVehicleStateLocal() { return Member_VehicleStateLocal.IsAvailable() && FVehiclePawnState::HasVehicle(); }
     // Restored (7.20 strips it, 7.10 0x129AAB0): the owning client's ride state, taken when newer than the server's.
     void ServerSendZiplineState_Implementation(const FZiplinePawnState& InZiplineState);
 

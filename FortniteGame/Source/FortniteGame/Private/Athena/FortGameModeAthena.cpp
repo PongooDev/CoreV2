@@ -3318,6 +3318,11 @@ namespace
             return;
         }
         Events.HandledPhase = Phase;
+        // The players are aboard (the game state's OnRep_GamePhase ran PlacePlayersInAircraft): Epic's bots too.
+        if (Phase == EAthenaGamePhase::GetAircraft() && GameState)
+        {
+            GameState->PlaceBotsInAircraft();
+        }
         // The storm's circles as the match's playlist has them, once the bus is under way and again as the storm starts.
         if (Phase == EAthenaGamePhase::GetAircraft() || Phase == EAthenaGamePhase::GetSafeZones())
         {

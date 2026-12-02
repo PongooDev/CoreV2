@@ -384,6 +384,15 @@ public:
     // without the array, for a player state without a valid UniqueId, or when the player has no squad yet.
     void AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena* PlayerState);
 
+    // AFortGameStateAthena::GetAircraftIndex (11.00 CL-9562734 0x1323840): with OpposingAirCraftForEachTeam the player
+    // state's team less the playlist's DefaultFirstTeam, else 0.
+    int32_t GetAircraftIndex(const AFortPlayerStateAthena* PlayerState) const;
+    // AFortGameStateAthena::GetAircraft (0x1323700): Aircrafts[AircraftIndex], null outside it.
+    AFortAthenaAircraft* GetAircraft(int32_t AircraftIndex) const;
+    // Epic's player bots (11.00+, Phoebe) aboard their team's aircraft, as PlacePlayersInAircraft boards the players
+    // (Core's name for the bots' half of it). Nothing where the build has no native bots.
+    void PlaceBotsInAircraft();
+
     // From 6.20: AddManagedCharacterMovementComponent and RemoveManagedCharacterMovementComponent hand a character's
     // movement to the active AI mutator before AFortGameState's own list; the mutator's two are stripped, and their
     // calls go to Core's (AFortAthenaMutator_AI). Left alone on builds without them or that keep the mutator's.

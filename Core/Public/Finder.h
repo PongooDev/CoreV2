@@ -562,6 +562,8 @@ namespace Finder
     // UFortControllerComponent_Aircraft_JumpedOffset, AFortPlayerController_AircraftJumpRotationOffset), off its
     // "Spawning player at safe volume height" log. False where not found.
     bool ResolveAircraftJumpLive();
+    // From 11.00: UFortControllerComponent_Aircraft::EnterAircraft (Natives), off its log. False where not found.
+    bool ResolveEnterAircraftLive();
     bool ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsAliveOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t DeathInfoDBNOOffset, ptrdiff_t TeamMembersOffset);
     // AFortGameModeAthena::StartEndGamePhase (Natives) where the pawn-death handler is intact (1.8), by its "%s won the
     // match!" log; kept as ResolveAthenaPawnDiedLive found it where that ran.

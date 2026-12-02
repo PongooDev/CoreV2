@@ -21881,6 +21881,30 @@ bool Finder::ResolveAircraftJumpLive()
     return true;
 }
 
+bool Finder::ResolveEnterAircraftLive()
+{
+    static bool bSearched = false;
+    static bool bResolved = false;
+    if (bSearched)
+    {
+        return bResolved;
+    }
+    bSearched = true;
+
+    // 11.00 CL-9562734 0x15B2010 (CL-9603448 0x15B27D0): the only function with the log; the component's vtable reaches
+    // it through a jmp thunk (slot 128), and PlacePlayersInAircraft (0x1337010) calls it directly.
+    const uintptr_t Enter = FunctionOf(L"EnterAircraft: [%s] is attempting to enter aircraft after having already exited.");
+    if (!Enter || FunctionOf(L"EnterAircraft: %s") != Enter)
+    {
+        Log::Warning(L"Finder: UFortControllerComponent_Aircraft::EnterAircraft not found (0x{:X}), Epic's player bots stay off the bus", Enter ? Enter - Finder::ImageBase() : 0);
+        return false;
+    }
+    Natives::UFortControllerComponent_Aircraft_EnterAircraft = reinterpret_cast<decltype(Natives::UFortControllerComponent_Aircraft_EnterAircraft)>(Enter);
+    Log::Info(L"Finder: UFortControllerComponent_Aircraft::EnterAircraft at 0x{:X}", Enter - Finder::ImageBase());
+    bResolved = true;
+    return true;
+}
+
 bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsAliveOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t DeathInfoDBNOOffset, ptrdiff_t TeamMembersOffset)
 {
     static bool bSearched = false;

@@ -93,6 +93,8 @@ struct FMcpServiceConfig;
 struct FProfileHttpRequest;
 class FString;
 struct FUniqueNetIdRepl;
+class AFortAthenaAircraft;
+class UFortControllerComponent_Aircraft;
 class UActorChannel;
 class UChannel;
 class UNetConnection;
@@ -313,6 +315,9 @@ namespace Natives
     // offset in 10.40). Finder::ResolveAircraftJumpLive; -1 where not found.
     inline ptrdiff_t UFortControllerComponent_Aircraft_JumpedOffset = -1;
     inline ptrdiff_t AFortPlayerController_AircraftJumpRotationOffset = -1;
+    // 11.00: UFortControllerComponent_Aircraft::EnterAircraft (CL-9562734 0x15B2010, CL-9603448 0x15B27D0), off its
+    // "EnterAircraft: [%s] is attempting to enter aircraft after having already exited." log. Finder::ResolveEnterAircraftLive.
+    inline void (*UFortControllerComponent_Aircraft_EnterAircraft)(UFortControllerComponent_Aircraft* This, AFortAthenaAircraft* InAircraft) = nullptr;
     // What AFortGameMode::SpawnDefaultPawnFor_Implementation binds a player's start spot with when they have no home
     // actor yet (6.02 0x1244330, 6.10 0x128B260, 6.20 0x130D950): Finder::ResolveSetHomeActorLive.
     inline void (*AFortPlayerState_SetHomeActor)(AFortPlayerState* This, AActor* NewHomeActor) = nullptr;

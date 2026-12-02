@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
@@ -9,15 +10,20 @@
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/Actor.h"
 #include "Hooks.h"
+#include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Pawns/FortMovementComp_Character.h"
+#include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
@@ -354,6 +360,70 @@ void AFortGameStateAthena::ReportPropertyOverrides() const
         }
         Log::Info(L"PLAYLIST: {}'s {} is {} (the match's property override: {})", Taker->GetName().ToStdString(), PropertyName.ToStdString(), ValueText, PropertyData.ToStdString());
     }
+#endif
+}
+
+int32_t AFortGameStateAthena::GetAircraftIndex(const AFortPlayerStateAthena* PlayerState) const
+{
+    UFortPlaylistAthena* const Playlist = PlayerState && HasAirCraftBehavior() ? GetCurrentPlaylist() : nullptr;
+    if (!Playlist || AirCraftBehavior != 1 || !UFortPlaylist::HasDefaultFirstTeam())
+    {
+        return 0;
+    }
+    return static_cast<int32_t>(static_cast<uint8_t>(PlayerState->TeamIndex)) - static_cast<int32_t>(Playlist->DefaultFirstTeam);
+}
+
+AFortAthenaAircraft* AFortGameStateAthena::GetAircraft(int32_t AircraftIndex) const
+{
+    if (!HasAircrafts())
+    {
+        return nullptr;
+    }
+    const TArray<AFortAthenaAircraft*>& AllAircrafts = GetMember_Aircrafts();
+    return AllAircrafts.IsValidIndex(AircraftIndex) ? AllAircrafts[AircraftIndex] : nullptr;
+}
+
+void AFortGameStateAthena::PlaceBotsInAircraft()
+{
+#if WITH_SERVER_CODE
+    // 11.00's PlacePlayersInAircraft (CL-9562734 0x1337010; OnRep_GamePhase 0x132BAD0 calls it as the phase becomes
+    // Aircraft) walks the world's controllers but boards only AFortPlayerControllerAthena, and no other server code calls
+    // UFortControllerComponent_Aircraft::EnterAircraft for an AFortAthenaAIBotController (12.41's the same). The bot's
+    // exit (0x10945E0, which UFortAthenaBTService_JumpOffBus calls once UFortAthenaAIBotEvaluator_JumpOffBus, 0x1247F80,
+    // sees the bus past the bot's destination) needs the component's bInAircraft, so without this the bots stay on the
+    // warmup island. Epic's own boarding of bots wasn't found in these builds; later builds board every game member here
+    // (26.20 needs bots in GameMemberInfoArray to jump). Core does what PlacePlayersInAircraft does for a player, for
+    // each bot with a pawn: EnterAircraft with its team's aircraft. Its warmup pawn stays, as the exit teleports it
+    // (PlayerBotPawn) to the bus; the players' pawn handling (StartAircraftPhase) is player-only.
+    static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
+    UClass* const AircraftClass = UFortControllerComponent_Aircraft::StaticClass();
+    if (Role != ROLE_Authority || !BotControllerClass || !AircraftClass || !Natives::UFortControllerComponent_Aircraft_EnterAircraft || !HasAircrafts()
+        || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    int32_t Boarded = 0;
+    int32_t Bots = 0;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(this, BotControllerClass))
+    {
+        AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
+        const AFortPlayerStateAthena* const State = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+        if (!State || !Controller->Pawn)
+        {
+            continue;
+        }
+        ++Bots;
+        const TArray<UActorComponent*> Components = Controller->GetComponentsByClass(AircraftClass);
+        UFortControllerComponent_Aircraft* const Component = Components.Num() > 0 ? reinterpret_cast<UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
+        AFortAthenaAircraft* const Aircraft = GetAircraft(GetAircraftIndex(State));
+        if (!Component || !Aircraft || Component->IsInAircraft())
+        {
+            continue;
+        }
+        Component->EnterAircraft(Aircraft);
+        Boarded += Component->IsInAircraft() ? 1 : 0;
+    }
+    Log::Info(L"Battle Royale bots: {} of {} player bots boarded the aircraft", Boarded, Bots);
 #endif
 }
 

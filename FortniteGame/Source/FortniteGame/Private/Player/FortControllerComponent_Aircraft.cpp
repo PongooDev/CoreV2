@@ -22,6 +22,14 @@ bool UFortControllerComponent_Aircraft::IsInAircraft() const
     return Result && *Result;
 }
 
+void UFortControllerComponent_Aircraft::EnterAircraft(AFortAthenaAircraft* InAircraft)
+{
+    if (Natives::UFortControllerComponent_Aircraft_EnterAircraft && InAircraft)
+    {
+        Natives::UFortControllerComponent_Aircraft_EnterAircraft(this, InAircraft);
+    }
+}
+
 // 10.40 CL-9380822's AFortPlayerController::ServerAttemptAircraftJump_Implementation (0x19C5C00), with 11.00's places:
 // the jump flag is the component's and the controller keeps the rotation (both read by FinishRestartPlayer, Natives).
 // Core's: 10.40's Save the World part (the teleport for a PvE game state) has no Battle Royale use, and
@@ -73,6 +81,10 @@ void UFortControllerComponent_Aircraft::HookVTables()
     // 11.00 (CL-9562734 and CL-9603448): the component's _Implementation slot (0x82, after the validate's 0x81 which
     // returns true) holds the shared empty function, so a player never left the bus.
     UClass* const AircraftClass = StaticClass();
+    if (AircraftClass && Configuration::Get().IsBattleRoyale())
+    {
+        Finder::ResolveEnterAircraftLive();
+    }
     UFunction* const JumpFunction = AircraftClass ? FindStaticFunction_ServerAttemptAircraftJump() : nullptr;
     UObject* const AircraftDefault = JumpFunction ? AircraftClass->GetDefaultObject(false) : nullptr;
     const int32_t Index = AircraftDefault ? Finder::ImplementationIndex(JumpFunction) : -1;

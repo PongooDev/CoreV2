@@ -920,6 +920,22 @@ void AFortPlayerPawn::HookManualReviveNative()
             ExecNative = Target >= Finder::TextBegin() && Target < Finder::TextEnd() ? Target : 0;
         }
     }
+    if (!ExecNative && Exec >= Finder::TextBegin())
+    {
+        // 11.00 (CL-9603448): the exec (0x1E45FB0, shared with every other stripped no-argument function) inlines
+        // P_FINISH's frame step first, so its first call is 0x2F bytes in, past the window above, and its stub call
+        // (nullsub_4, 0x3C7F70, retn 0) comes last. Look for the stub among all the exec's calls.
+        const uintptr_t ExecEnd = Finder::FunctionEnd(Exec);
+        ExecNative = 0;
+        for (uintptr_t Site = Exec; ExecEnd > Exec && Site + 5 <= ExecEnd && Site + 5 <= Finder::TextEnd() && !ExecNative; ++Site)
+        {
+            if (*reinterpret_cast<const uint8_t*>(Site) == 0xE8)
+            {
+                const uintptr_t Target = Finder::RelativeTarget(Site, 1, 5);
+                ExecNative = Finder::IsStubFunction(Target) ? Target : 0;
+            }
+        }
+    }
     if (!ExecNative || !Finder::IsStubFunction(ExecNative))
     {
         Log::Info(L"Finder: AFortPlayerPawn::ManualReviveFromDBNO is native in this build (exec +0x{:X})", Exec ? Exec - Finder::ImageBase() : 0);

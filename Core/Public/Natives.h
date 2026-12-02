@@ -1077,6 +1077,10 @@ namespace Natives
     inline int32_t (*AFortPlayerControllerAthena_CountTeammatesOut)(AFortPlayerControllerAthena* This) = nullptr;
     inline ptrdiff_t AFortGameStateAthena_StartingPlayers = -1;
     inline ptrdiff_t AFortPlayerStateAthena_PlayersOutlived = -1;
+    // AFortPlayerStateAthena::WeakSpotCount (21.40's name; unreflected, 11.00 CL-9562734 +0xE1C): the player's run of
+    // consecutive weak spot hits, which ABuildingSMActor::OnDamageServer copies from the controller's FBuildingWeakSpotData
+    // and the quest condition context reads as Athena.WeakSpotCount (Finder::ResolvePlayerStateWeakSpotCount).
+    inline ptrdiff_t AFortPlayerStateAthena_WeakSpotCount = -1;
     // AFortGameModeAthena::StartEndGamePhase (3.0 0x9C52C0, 21.40's name): the solo win, RemoveFromAlivePlayers' last call
     // ("%s won the match!", place 1 for the winner, then the end game); with no winner it only ends the match. Battle
     // Royale's player bots end a match with it (FCoreAthenaBotManager::CheckWinConditionLastManStanding).

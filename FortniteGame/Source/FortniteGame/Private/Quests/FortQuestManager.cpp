@@ -624,7 +624,8 @@ namespace
     // complete_athena_friend asks for ("SquadFriend.Count > 0"). Variables that need the game's own getters Core doesn't
     // have (Pawn.Level, Building.*, Mission.*, Account.*, Team.Size) are left out, so conditions on them don't hold.
     // 11.00's XP table also asks for the players left and the playlist's team size (Athena.PlayersLeft == 50 &&
-    // Athena.MaxTeamSize < 5: the Survivor medals) and the event's context tags (Context.Tags).
+    // Athena.MaxTeamSize < 5: the Survivor medals), the event's context tags (Context.Tags) and the player's weak spot
+    // streak (Athena.WeakSpotCount, CL-9562734's context 0x1B7B4B0 reads it from the player state).
     FConditionContext MakeConditionContext(UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& TargetTags,
         const FGameplayTagContainer* ContextTags = nullptr)
     {
@@ -654,6 +655,12 @@ namespace
             if (AFortPlayerStateAthena::HasFriendsInSquadAtPartnerCafe())
             {
                 Context.Numbers[L"squadpcbfriend.count"] = PlayerState->FriendsInSquadAtPartnerCafe.Num();
+            }
+            // 11.00's Popup_WeakSpotStreak (ComplexCustom with Quest.Metadata.HitWeakSpot, "Athena.WeakSpotcount == 5",
+            // AccoladeId_066_WeakSpotsInARow) reads the run ABuildingSMActor::OnDamageServer keeps on the player state.
+            if (Natives::AFortPlayerStateAthena_WeakSpotCount > 0)
+            {
+                Context.Numbers[L"athena.weakspotcount"] = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_WeakSpotCount);
             }
         }
         UWorld* World = PlayerController ? PlayerController->GetWorld() : nullptr;
@@ -2022,6 +2029,10 @@ void UFortQuestManager::Hook()
     if (!Finder::ResolveQuestStatEvents())
     {
         return;
+    }
+    if (bBattleRoyale)
+    {
+        Finder::ResolvePlayerStateWeakSpotCount();
     }
     if (!Natives::UFortQuestManager_bStatEventsStripped)
     {

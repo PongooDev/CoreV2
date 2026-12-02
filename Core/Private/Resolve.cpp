@@ -15464,6 +15464,75 @@ bool Finder::ResolveQuestStatEvents()
     return true;
 }
 
+bool Finder::ResolvePlayerStateWeakSpotCount()
+{
+    static bool bSearched = false;
+    if (Natives::AFortPlayerStateAthena_WeakSpotCount > 0 || bSearched)
+    {
+        return Natives::AFortPlayerStateAthena_WeakSpotCount > 0;
+    }
+    bSearched = true;
+
+    // 11.00 (CL-9562734): the quest condition context (0x1B7B4B0) gives Athena.WeakSpotCount the player state's int at
+    // +0xE1C: movd xmm0, [rbx+0E1Ch]; cvtdq2pd; ...; mov rax, [NAME_Athena_WeakSpotCount] (0x1B7C193, 0x1B7C1A9). The
+    // FName is built by its static initializer (0x134010: lea rdx, L"Athena.WeakSpotCount"; lea rcx, NAME; jmp FName::FName).
+    uintptr_t Name = 0;
+    for (const uintptr_t Site : Finder::StringRefs(L"Athena.WeakSpotCount"))
+    {
+        for (uintptr_t Address = Site + 7; !Name && Address < Site + 0x20;)
+        {
+            hde64s Instruction{};
+            const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
+            if (!Length || (Instruction.flags & F_ERROR))
+            {
+                break;
+            }
+            if (Length == 7 && Byte(Address) == 0x48 && Byte(Address + 1) == 0x8D && Byte(Address + 2) == 0x0D)
+            {
+                Name = Finder::RelativeTarget(Address, 3, 7);
+            }
+            Address += Length;
+        }
+    }
+    if (!Name)
+    {
+        Log::Info(L"Finder: no Athena.WeakSpotCount condition variable in this build");
+        return false;
+    }
+
+    int32_t Displacement = -1;
+    for (const uintptr_t ModRm : Finder::RipReferencesTo(Name))
+    {
+        // The read of the count is the last movd xmm, dword [reg+disp32] (66 [REX] 0F 6E /r, mod 2) before the name's load.
+        for (uintptr_t Address = ModRm > 0x30 ? ModRm - 0x30 : ModRm; Address + 8 <= ModRm; ++Address)
+        {
+            const bool bRex = (Byte(Address + 1) & 0xF0) == 0x40;
+            const uintptr_t Opcode = Address + (bRex ? 2 : 1);
+            const uint8_t Operand = Byte(Opcode + 2);
+            if (Byte(Address) == 0x66 && Byte(Opcode) == 0x0F && Byte(Opcode + 1) == 0x6E && (Operand & 0xC0) == 0x80 && (Operand & 0x07) != 0x04)
+            {
+                const int32_t Value = *reinterpret_cast<const int32_t*>(Opcode + 3);
+                if (Value > 0x400 && Value < 0x4000)
+                {
+                    Displacement = Value;
+                }
+            }
+        }
+        if (Displacement > 0)
+        {
+            break;
+        }
+    }
+    if (Displacement <= 0)
+    {
+        Log::Error(L"Finder: AFortPlayerStateAthena::WeakSpotCount not found (Athena.WeakSpotCount's name at 0x{:X})", Name - Finder::ImageBase());
+        return false;
+    }
+    Natives::AFortPlayerStateAthena_WeakSpotCount = Displacement;
+    Log::Info(L"Finder: AFortPlayerStateAthena::WeakSpotCount at +0x{:X} (Athena.WeakSpotCount)", Displacement);
+    return true;
+}
+
 bool Finder::ResolveAthenaHeroLive()
 {
     static bool bSearched = false;

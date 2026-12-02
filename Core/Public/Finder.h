@@ -503,6 +503,9 @@ namespace Finder
     // AFortAthenaMapInfo's LlamaClass.
     bool ResolveSupplyDropSpawnLive(ptrdiff_t LlamaClassOffset);
     bool ResolveQuestStatEvents();
+    // Natives::AFortPlayerStateAthena_WeakSpotCount, from the condition context's read of it. False where the build has no
+    // Athena.WeakSpotCount variable.
+    bool ResolvePlayerStateWeakSpotCount();
     // When ResolveQuestStatEvents found the stat events stripped: the call sites that call the shared empty function with
     // SendStatEventWithTags' typed wrapper's arguments (the quest manager, type, target, three tag containers, count, flush).
     const std::vector<uint8_t*>& StrippedQuestStatEventCalls();

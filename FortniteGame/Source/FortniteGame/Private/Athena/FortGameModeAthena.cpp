@@ -12,6 +12,7 @@
 #include "Athena/FortAthenaPlaylistBase.h"
 #include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortAthenaVehicleSpawner.h"
+#include "Athena/FortControllerComponent_MapDiscoverability.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "FortRuntimeOptions.h"
 #include "Athena/FortSafeZoneIndicator.h"
@@ -773,6 +774,13 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
     // aircraft spawns the pawn where it is, whatever is there, as the engine's default spawn does (the spot's location and
     // yaw); the warmup island's spots keep AFortGameMode's spawn.
     AFortAthenaAircraft* Aircraft = Cast<AFortAthenaAircraft>(StartSpot);
+    // 11.00: where the player's map discovery stands (a new match's map stayed fogged over the profile's discoveries).
+    AFortPlayerControllerAthena* SpawningController = UFortControllerComponent_MapDiscoverability::IsAvailable() && NewPlayer
+        ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(NewPlayer)) : nullptr;
+    if (UFortControllerComponent_MapDiscoverability* Discoverability = SpawningController ? SpawningController->DiscoverabilityComponent : nullptr)
+    {
+        Log::Info(L"Map discovery: {} gets a pawn with {}", NewPlayer->GetName().ToStdString(), Discoverability->DescribeDiscoveredData());
+    }
     // A player who gets a pawn here is back in play (RespawnPlayerAfterDeath's restart, or a warmup one): the spectating
     // their death started ends with it (#426).
     if (AFortPlayerControllerAthena* AthenaController = !Aircraft && NewPlayer ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(NewPlayer)) : nullptr)

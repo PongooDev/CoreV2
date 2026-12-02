@@ -81,7 +81,7 @@ namespace
     struct FResolved
     {
         std::wstring Source;
-        std::vector<FPlace> Places;
+        TArray<FPlace> Places;
         // Arena cameras: their spread is the place, standing on the lowest of them.
         bool bFromCameras = false;
     };
@@ -227,7 +227,7 @@ namespace
         std::vector<std::pair<FPlace, std::vector<std::wstring>>> Plots;
         std::vector<FCamera> Cameras;
         // Building actors by the last segment of each of their StaticGameplayTags (lower case), for the subjects asked.
-        std::map<std::wstring, std::vector<FPlace>> TaggedActors;
+        std::map<std::wstring, TArray<FPlace>> TaggedActors;
         std::wstring CameraSource;
     };
 
@@ -320,7 +320,7 @@ namespace
                 const std::wstring Leaf = Lower(TagName.substr(TagName.rfind(L'.') + 1));
                 if (Subjects.contains(Leaf))
                 {
-                    Data.TaggedActors[Leaf].push_back({ Actor->GetName().ToStdString(), ActorBox(Actor) });
+                    Data.TaggedActors[Leaf].Add({ Actor->GetName().ToStdString(), ActorBox(Actor) });
                     break;
                 }
             }
@@ -328,12 +328,12 @@ namespace
     }
 
     // Of matches that are the same place (one's centre inside the other), keeps the innermost.
-    std::vector<FPlace> Innermost(std::vector<FPlace> Places)
+    TArray<FPlace> Innermost(const TArray<FPlace>& Places)
     {
         const auto Area = [](const FBox& Box) { return (Box.Max.X - Box.Min.X) * (Box.Max.Y - Box.Min.Y); };
         const auto ContainsXY = [](const FBox& Box, const FVector& Point) { return Point.X > Box.Min.X && Point.X < Box.Max.X && Point.Y > Box.Min.Y && Point.Y < Box.Max.Y; };
-        std::vector<FPlace> Result;
-        for (size_t Index = 0; Index < Places.size(); ++Index)
+        TArray<FPlace> Result;
+        for (int32_t Index = 0; Index < Places.Num(); ++Index)
         {
             const bool bHoldsAnother = std::any_of(Places.begin(), Places.end(), [&](const FPlace& Other)
             {
@@ -341,13 +341,13 @@ namespace
             });
             if (!bHoldsAnother)
             {
-                Result.push_back(Places[Index]);
+                Result.Add(Places[Index]);
             }
         }
         return Result;
     }
 
-    void SortByPosition(std::vector<FPlace>& Places)
+    void SortByPosition(TArray<FPlace>& Places)
     {
         std::sort(Places.begin(), Places.end(), [](const FPlace& A, const FPlace& B)
         {
@@ -396,6 +396,65 @@ namespace
         return Kept;
     }
 
+    // Whether a level's name holds the subject's words in order, each starting one of the name's words
+    // (Apollo_POI_Power_Plant for PowerPlant, Apollo_POI_MountainMeadows_001 for MountainMeadow).
+    bool NamesSubject(const std::vector<std::wstring>& NameWords, const std::vector<std::wstring>& SubjectWords)
+    {
+        for (size_t Start = 0; !SubjectWords.empty() && Start + SubjectWords.size() <= NameWords.size(); ++Start)
+        {
+            bool bMatches = true;
+            for (size_t Index = 0; Index < SubjectWords.size() && bMatches; ++Index)
+            {
+                bMatches = NameWords[Start + Index].starts_with(SubjectWords[Index]);
+            }
+            if (bMatches)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // How many separate groups the places make: places whose boxes come within Margin of each other are one group.
+    int32_t CountPlaceGroups(const TArray<FPlace>& Places, float Margin)
+    {
+        TArray<int32_t> Group;
+        for (int32_t Index = 0; Index < Places.Num(); ++Index)
+        {
+            Group.Add(Index);
+        }
+        const auto Near = [Margin](const FBox& A, const FBox& B)
+        {
+            return A.Min.X - Margin <= B.Max.X && B.Min.X - Margin <= A.Max.X && A.Min.Y - Margin <= B.Max.Y && B.Min.Y - Margin <= A.Max.Y;
+        };
+        for (bool bMerged = true; bMerged;)
+        {
+            bMerged = false;
+            for (int32_t A = 0; A < Places.Num(); ++A)
+            {
+                for (int32_t B = A + 1; B < Places.Num(); ++B)
+                {
+                    if (Group[A] != Group[B] && Near(Places[A].Box, Places[B].Box))
+                    {
+                        const int32_t Low = std::min(Group[A], Group[B]);
+                        const int32_t High = std::max(Group[A], Group[B]);
+                        for (int32_t& Member : Group)
+                        {
+                            Member = Member == High ? Low : Member;
+                        }
+                        bMerged = true;
+                    }
+                }
+            }
+        }
+        int32_t Groups = 0;
+        for (int32_t Index = 0; Index < Places.Num(); ++Index)
+        {
+            Groups += Group[Index] == Index ? 1 : 0;
+        }
+        return Groups;
+    }
+
     // Finds where the data puts a volume, or says why it can't (Reason).
     FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, std::wstring& Reason)
     {
@@ -403,13 +462,13 @@ namespace
         const std::wstring Key = Lower(Subject.Name);
         const std::vector<std::wstring> SubjectWords = Words(Subject.Name);
 
-        if (const auto Tagged = Data.TaggedActors.find(Key); Tagged != Data.TaggedActors.end() && !Tagged->second.empty())
+        if (const auto Tagged = Data.TaggedActors.find(Key); Tagged != Data.TaggedActors.end() && Tagged->second.Num() > 0)
         {
             Resolved.Source = std::format(L"actors tagged *.{}", Subject.Name);
             Resolved.Places = Tagged->second;
         }
 
-        if (Resolved.Places.empty())
+        if (Resolved.Places.Num() == 0)
         {
             std::vector<FCamera> Named;
             for (const FCamera& Camera : Data.Cameras)
@@ -430,29 +489,42 @@ namespace
                     Spread += Camera.Location;
                 }
                 Resolved.Source = std::format(L"{} of {} arena cameras ({})", Cluster.size(), Named.size(), Data.CameraSource);
-                Resolved.Places.push_back({ Cluster.front().Name, Spread });
+                Resolved.Places.Add({ Cluster.front().Name, Spread });
                 Resolved.bFromCameras = true;
             }
         }
 
-        if (Resolved.Places.empty() && !SubjectWords.empty())
+        if (Resolved.Places.Num() == 0 && !SubjectWords.empty())
         {
-            std::vector<FPlace> Plots;
+            // An unnumbered volume whose name has several words takes the plots named by all of them when there are any:
+            // 11.00's *power* plots are power towers across the map as well as Steamy Stacks' Apollo_POI_Power_Plant.
+            TArray<FPlace> Plots;
+            TArray<FPlace> FullyNamed;
             for (const auto& [Plot, PlotWords] : Data.Plots)
             {
                 if (std::find(PlotWords.begin(), PlotWords.end(), SubjectWords.front()) != PlotWords.end())
                 {
-                    Plots.push_back(Plot);
+                    Plots.Add(Plot);
+                    if (Subject.Number == 0 && SubjectWords.size() > 1 && NamesSubject(PlotWords, SubjectWords))
+                    {
+                        FullyNamed.Add(Plot);
+                    }
                 }
             }
-            Resolved.Places = Innermost(Plots);
-            if (!Resolved.Places.empty())
+            const bool bFullyNamed = FullyNamed.Num() > 0;
+            Resolved.Places = Innermost(bFullyNamed ? FullyNamed : Plots);
+            if (Resolved.Places.Num() > 0)
             {
-                Resolved.Source = std::format(L"plots of levels named *{}*", SubjectWords.front());
+                std::wstring Pattern = SubjectWords.front();
+                for (size_t Index = 1; bFullyNamed && Index < SubjectWords.size(); ++Index)
+                {
+                    Pattern += L"*" + SubjectWords[Index];
+                }
+                Resolved.Source = std::format(L"plots of levels named *{}*", Pattern);
             }
         }
 
-        if (Resolved.Places.empty())
+        if (Resolved.Places.Num() == 0)
         {
             Reason = std::format(L"no actor tagged *.{}, no arena camera named {} and no streamed level named *{}*", Subject.Name, Subject.Name, SubjectWords.empty() ? Subject.Name : SubjectWords.front());
             return Resolved;
@@ -460,14 +532,16 @@ namespace
         if (Subject.Number > 0)
         {
             SortByPosition(Resolved.Places);
-            if (Subject.Number > static_cast<int32_t>(Resolved.Places.size()))
+            if (Subject.Number > Resolved.Places.Num())
             {
-                Reason = std::format(L"number {} but the {} give only {} places", Subject.Number, Resolved.Source, Resolved.Places.size());
-                Resolved.Places.clear();
+                Reason = std::format(L"number {} but the {} give only {} places", Subject.Number, Resolved.Source, Resolved.Places.Num());
+                Resolved.Places.Empty();
                 return Resolved;
             }
-            const size_t Count = Resolved.Places.size();
-            Resolved.Places = { Resolved.Places[Subject.Number - 1] };
+            const int32_t Count = Resolved.Places.Num();
+            FPlace Numbered = Resolved.Places[Subject.Number - 1];
+            Resolved.Places.Empty();
+            Resolved.Places.Add(Numbered);
             Resolved.Source += std::format(L", no. {} of {} by position", Subject.Number, Count);
         }
         return Resolved;
@@ -741,7 +815,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     GatherTaggedActors(World, Subjects, Data);
     Log::Info(L"POI: {} volumes without a brush; the world has {} streamed plots, {} arena cameras ({}), and {} actors tagged with a volume's subject", Shapeless.size(),
         Data.Plots.size(), Data.Cameras.size(), Data.CameraSource.empty() ? L"none found" : Data.CameraSource.c_str(),
-        [&Data]() { size_t Count = 0; for (const auto& [Leaf, Places] : Data.TaggedActors) Count += Places.size(); return Count; }());
+        [&Data]() { int32_t Count = 0; for (const auto& [Leaf, Places] : Data.TaggedActors) Count += Places.Num(); return Count; }());
 
     std::vector<FVector> Containers;
     for (AActor* Container : UGameplayStatics::GetAllActorsOfClass(World, ABuildingContainer::StaticClass()))
@@ -758,7 +832,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         const FSubject Subject = SubjectOf(Volume);
         std::wstring Reason = L"its location tags name nothing";
         const FResolved Resolved = Subject.Name.empty() ? FResolved() : Resolve(Volume, Subject, Data, Reason);
-        if (Resolved.Places.empty())
+        if (Resolved.Places.Num() == 0)
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
@@ -782,6 +856,22 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             PlaceNames += (PlaceNames.empty() ? L"" : L" + ") + Place.Name;
         }
         const FVector Reach = Covered.GetExtent();
+
+        // Places in separate groups, together more than twice the volume's own size, aren't one place: the data matched
+        // the subject's word in unrelated places (11.00's PowerDam and BoatLaunch over every *power* and *boat* plot,
+        // Chair over every fast-food chair). One box over them all covered most of the map, so landing anywhere visited
+        // those locations, completed their Quest_S11_W01a discovery objectives and revealed them on the map.
+        const bool bBrushKnown = BrushExtent.X > 0.0f && BrushExtent.Y > 0.0f;
+        const bool bBeyondBrush = !bBrushKnown || Reach.X > BrushExtent.X * 2.0f || Reach.Y > BrushExtent.Y * 2.0f;
+        const int32_t Groups = Resolved.Places.Num() > 1 && bBeyondBrush ? CountPlaceGroups(Resolved.Places, bBrushKnown ? std::max(BrushExtent.X, BrushExtent.Y) : 0.0f) : 1;
+        if (Groups > 1)
+        {
+            ++Unplaced;
+            GiveUnplacedBrushComponent(Volume);
+            Log::Warning(L"POI: {} ({}) not placed: the {} give {} places in {} groups over {:.0f} x {:.0f}, beyond its brush {}", Name, Volume->DescribeLocationTags(), Resolved.Source,
+                Resolved.Places.Num(), Groups, Reach.X * 2.0f, Reach.Y * 2.0f, bBrushKnown ? Describe(BrushExtent) : std::wstring(L"(unknown)"));
+            continue;
+        }
         const FVector Extent(std::max(BrushExtent.X, Reach.X), std::max(BrushExtent.Y, Reach.Y), BrushExtent.Z > 0.0f ? BrushExtent.Z : std::max(Reach.Z, 1000.0f));
         const FVector Centre = Covered.GetCenter();
         // It stands on what it covers: from half its height below the base to one and a half above. Arena cameras stand

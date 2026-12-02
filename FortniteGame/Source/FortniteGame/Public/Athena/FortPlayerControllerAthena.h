@@ -28,6 +28,7 @@ class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
 class APhysicsObject;
 class UAthenaMarkerComponent;
+class UFortControllerComponent_MapDiscoverability;
 class UAthenaPlayerMatchReport;
 class UFortPlayerControllerAthenaXPComponent;
 class UFortHero;
@@ -196,6 +197,8 @@ public:
     // 8.00 (CL-5203069): the player's map and world markers (UAthenaMarkerComponent, new in 8.00), which the pawn-death
     // handler asks to take the player's map marker away (AFortPlayerControllerAthena 0xDBDEF0: [this+0x2DE8], 0xE2FB30).
     DefineUProperty(UAthenaMarkerComponent*, MarkerComponent)
+    // 11.00 (Chapter 2): the player's map discovery.
+    DefineOptionalUProperty(UFortControllerComponent_MapDiscoverability*, DiscoverabilityComponent)
     // 8.00: the reboot van's resurrection component; 11.00's pawn-death handler ends with a call on it (see
     // Finder::StrippedAthenaPawnDiedIndex).
     DefineOptionalUProperty(UObject*, ResurrectionComponent)

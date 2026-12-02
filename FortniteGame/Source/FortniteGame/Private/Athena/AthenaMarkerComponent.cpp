@@ -2,6 +2,7 @@
 #include "Athena/AthenaMarkerComponent.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Configuration.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/GameStateBase.h"
@@ -11,6 +12,7 @@
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
+#include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 
@@ -41,6 +43,32 @@ void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClient
     }
     UE_LOG(LogAthenaMarker, Log, TEXT("ServerAddMapMarker: %s marks type %d at (%.0f, %.0f, %.0f) for %d squadmate(s)"), *Controller->GetName(),
         static_cast<int32_t>(MarkerRequest.MarkerType), MarkerRequest.WorldPosition.X, MarkerRequest.WorldPosition.Y, MarkerRequest.WorldPosition.Z, Squad.Num());
+    SendMarkerStatEvent(Controller, MarkerRequest);
+#endif
+}
+
+// 11.00's "Mark an Uncommon, Rare and Epic item" (Quest_S11_W02_06: mark_item_uncommon/rare/epic, Type AthenaMarker, target
+// Rarity.Uncommon/Rare/VeryRare) has no sender left: none of the build's typed stat event calls is AthenaMarker (CL-9603448's
+// 20 calls of the stripped wrapper +0x1BD44F0 carry Kill, KillContribution, Visit, Land, Interact, Heal, PlaceTrap,
+// DownOrElim, StormPhase, WaveComplete, DistanceTraveled, the vehicle ones and ComplexCustom). 🟡 Epic's went with the
+// stripped server half above: a marked pickup is the target, its item's tags (the rarity among them) the target tags.
+void UAthenaMarkerComponent::SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const FFortClientMarkerRequest& MarkerRequest)
+{
+#if WITH_SERVER_CODE
+    static const EFortQuestObjectiveStatEvent AthenaMarker{ EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"AthenaMarker") };
+    AActor* MarkedActor = MarkerRequest.MarkedActor;
+    AFortPickup* Pickup = MarkedActor ? Cast<AFortPickup>(reinterpret_cast<UObject*>(MarkedActor)) : nullptr;
+    UFortItemDefinition* ItemDefinition = Pickup ? static_cast<UFortItemDefinition*>(Pickup->PrimaryPickupItemEntry.ItemDefinition) : nullptr;
+    UFortRegisteredPlayerInfo* PlayerInfo = Controller->MyPlayerInfo;
+    UFortQuestManager* QuestManager = PlayerInfo && Configuration::Get().IsBattleRoyale() ? PlayerInfo->GetAthenaQuestManager() : nullptr;
+    if (static_cast<uint8_t>(AthenaMarker) == Reflection::InvalidEnumValue || !ItemDefinition || !QuestManager)
+    {
+        return;
+    }
+    FGameplayTagContainer SourceTags;
+    FGameplayTagContainer ContextTags;
+    QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+    QuestManager->SendStatEvent(AthenaMarker, reinterpret_cast<UObject*>(Pickup), ItemDefinition->GameplayTags, SourceTags, ContextTags, 1, false);
 #endif
 }
 

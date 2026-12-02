@@ -4,6 +4,7 @@
 #include "Math/Vector.h"
 #include "UObject/AssetPtr.h"
 
+class AFortPlayerControllerAthena;
 class AFortPlayerState;
 class UFortItemDefinition;
 
@@ -71,6 +72,8 @@ private:
     TArray<UAthenaMarkerComponent*> GetSquadMarkerComponents() const;
     void ClientAddMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner, int32_t OwnerPlayerID);
     void ClientCancelMarker(FMarkerID MarkerID);
+    // The marking player's AthenaMarker stat event, for a marked pickup.
+    static void SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const FFortClientMarkerRequest& MarkerRequest);
 
     static void ServerAddMapMarker_ImplementationHK(UAthenaMarkerComponent* This, const FFortClientMarkerRequest& MarkerRequest);
     static void ServerRemoveMapMarker_ImplementationHK(UAthenaMarkerComponent* This, FMarkerID MarkerID, uint32_t CancelReason);

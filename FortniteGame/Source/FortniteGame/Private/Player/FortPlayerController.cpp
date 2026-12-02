@@ -3336,7 +3336,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     }
 
     // Core's own commands, which no exec function of these builds has, run on the player they run on:
-    // "spawnactor <class or path> [scale | x y z]" (#132) spawns an actor in front of them at a scale, "skin <HID or CID>"
+    // "spawnactor <class or path> [scale | x y z]" (#132; or "spawn", #863) spawns an actor in front of them at a scale, "skin <HID or CID>"
     // (or "hero"; #134, #136) gives them a hero's look, "disguise <class> [scale]" and "undisguise" (#134, #136) turn them
     // into a prop or a pawn, "tpactor <class, name or path> [n]" (#146) puts them on top of the nearest actor that matches,
     // "nocooldown [on | off]" (#148; also for the game's ToggleNoCoolDown, which sets a flag nothing reads) ends their
@@ -3360,6 +3360,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     using FCoreCommand = void (UFortCheatManager::*)(const FString&);
     static constexpr std::pair<const wchar_t*, FCoreCommand> CoreCommands[] = {
         { L"spawnactor", &UFortCheatManager::SpawnActor },
+        { L"spawn", &UFortCheatManager::SpawnActor },
         { L"fiendsenses", &UFortCheatManager::FiendSenses },
         { L"tpactor", &UFortCheatManager::TpActor },
         { L"nocooldown", &UFortCheatManager::NoCooldown },
@@ -3405,7 +3406,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     };
     static constexpr auto IsCoreCommand = [](const std::wstring& Candidate)
     {
-        return Candidate == L"corecheats"
+        return Candidate == L"corecheats" || Candidate == L"help"
             || std::any_of(std::begin(CoreCommands), std::end(CoreCommands), [&Candidate](const auto& Entry) { return Candidate == Entry.first; });
     };
 
@@ -3425,11 +3426,11 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
         }
     }
 
-    // Core's own command lists the cheats it supports (#101).
+    // Core's own command lists the cheats it supports (#101); "help" is its other name (#863).
     const std::wstring Line = Command.ToStdString();
     const size_t NameEnd = Line.find_first_of(L" \t");
     const std::wstring Name = Line.substr(0, NameEnd);
-    if (Name.size() == 10 && _wcsicmp(Name.c_str(), L"corecheats") == 0)
+    if (_wcsicmp(Name.c_str(), L"corecheats") == 0 || _wcsicmp(Name.c_str(), L"help") == 0)
     {
         if (UFortCheatManager* FortCheatManager = Cast<UFortCheatManager>(static_cast<UObject*>(CheatManager)))
         {
@@ -3496,6 +3497,17 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     FString Result = Runner->ConsoleCommand(Command, false);
     UFortCheatManager::CheatMoveSpeed = 0.0f;
     UFortCheatManager::ReplyTo = PreviousReplyTo;
+    // #855: AFortPlayerController::Suicide (11.00 0x1B3D480) sends ServerSuicide only while the controller is in
+    // NAME_Playing (ServerSuicide_Implementation logs when it runs), and the pawn's suicide (0x1AE26B0 -> 0x1AC2B60) and
+    // ForceKill (0x1AA6BB0) do nothing unless the server's pawn has ROLE_Authority. This says which a dud suicide met.
+    if (_wcsicmp(Name.c_str(), L"suicide") == 0)
+    {
+        const UProperty* StateProperty = AController::StaticClass()->FindPropertyByName(FName(L"StateName", FNAME_Find));
+        const FName* State = StateProperty ? reinterpret_cast<const FName*>(reinterpret_cast<const uint8_t*>(Runner) + StateProperty->GetOffset_ForInternal()) : nullptr;
+        APawn* const SuicidePawn = Runner->GetPawn();
+        UE_LOG(LogFort, Log, TEXT("ServerCheat: %s's suicide, controller state %s, pawn %s (role %d)"), *GetNameSafe(Runner), State ? *State->ToString() : TEXT("?"),
+            *GetNameSafe(SuicidePawn), SuicidePawn ? static_cast<int32_t>(SuicidePawn->Role) : -1);
+    }
     while (!Result.IsEmpty() && (Result.EndsWith(L"\n") || Result.EndsWith(L"\r")))
     {
         Result = Result.Left(Result.Len() - 1);

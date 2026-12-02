@@ -804,7 +804,7 @@ namespace
         { L"Movement", nullptr, L"tpactor <class or name> [n]", L"onto the nearest such actor", ECheatMode::Both },
         { L"Movement", nullptr, L"possessplayer <player>", L"control their pawn (unpossess)", ECheatMode::Both },
         { L"World", L"Summon", L"summon <class>", L"spawn an actor", ECheatMode::Both },
-        { L"World", nullptr, L"spawnactor <class | path | LF_name | mesh path> [scale]", L"spawn an actor, an LF_ plot or a static mesh", ECheatMode::Both },
+        { L"World", nullptr, L"spawnactor <class | path | LF_name | mesh path> [scale]", L"spawn an actor, an LF_ plot or a static mesh (spawn)", ECheatMode::Both },
         { L"World", nullptr, L"copytargetpath [class | mesh | name]", L"copy what you look at", ECheatMode::Both },
         { L"World", L"Slomo", L"slomo <speed>", L"game speed, for everyone", ECheatMode::Both },
         { L"World", L"DestroyTarget", L"destroytarget", L"destroy what you look at", ECheatMode::Both },
@@ -837,7 +837,7 @@ namespace
         { L"Other", nullptr, L"fiendsenses", L"inspect nearby Athena AI senses and goals for your pawn", ECheatMode::BattleRoyale },
         { L"Other", L"CheatScript", L"cheatscript <section>", L"run a list of cheats", ECheatMode::Both },
         { L"Other", L"ListCheats", L"listcheats", L"every exec function", ECheatMode::Both },
-        { L"Other", nullptr, L"corecheats [filter | all]", L"this list", ECheatMode::Both },
+        { L"Other", nullptr, L"corecheats [filter | all]", L"this list (help)", ECheatMode::Both },
     };
 
     // One asset per item family, the name up to its rarity (WID_Assault_Auto_Athena of WID_Assault_Auto_Athena_R_Ore_T03):

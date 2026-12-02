@@ -10,6 +10,10 @@ enum EName
     NAME_GameNetDriver = 282,
     NAME_BeaconNetDriver = 284,
     NAME_DemoNetDriver = 286,
-    // 10.40's AFortPlayerController::ServerAttemptAircraftJump_Implementation stores FName(325) in StateName.
-    NAME_Playing = 325,
+    // The controller states (11.00's EName-to-string switch, 0x22EE370: 320 "Playing", 322 "Spectating", 325
+    // "Inactive"). 10.40's AFortPlayerController::ServerAttemptAircraftJump_Implementation stores NAME_Inactive in
+    // StateName before the restart, which APlayerController::ServerRestartPlayer_Implementation requires.
+    NAME_Playing = 320,
+    NAME_Spectating = 322,
+    NAME_Inactive = 325,
 };

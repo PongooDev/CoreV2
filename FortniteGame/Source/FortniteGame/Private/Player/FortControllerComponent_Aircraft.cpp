@@ -46,7 +46,7 @@ void UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation
         {
             *reinterpret_cast<FRotator*>(reinterpret_cast<uint8_t*>(Controller) + Natives::AFortPlayerController_AircraftJumpRotationOffset) = ClientRotation;
         }
-        Controller->StateName = FName(NAME_Playing);
+        Controller->StateName = FName(NAME_Inactive);
         UFunction* const RestartFunction = APlayerController::FindStaticFunction_ServerRestartPlayer();
         const int32_t RestartIndex = RestartFunction ? Finder::ImplementationIndex(RestartFunction) : -1;
         if (RestartIndex >= 0)

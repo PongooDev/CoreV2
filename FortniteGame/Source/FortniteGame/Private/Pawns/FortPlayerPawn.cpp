@@ -999,6 +999,57 @@ void AFortPlayerPawn::HookGameStateModifiedGravityNative()
     Log::Info(L"Hook AFortPlayerPawn::UpdateGameStateModifiedGravity: native (the build's exec calls the stub +0x{:X})", Native - Finder::ImageBase());
 }
 
+void AFortPlayerPawn::ForceOpenParachuteAndOverrideGlider(const UAthenaGliderItemDefinition* InGliderOverride, bool bInResetGliderOverrideOnLanding, bool bForceIntoGliderRedeploy)
+{
+#if WITH_SERVER_CODE
+    // The server pushes the override as 10.31's Skydive (0x1791790) does with its own (the stack's Add, 0x1997870),
+    // before the glider opens; the replicated stack shows it on every client.
+    if (Role == ROLE_Authority && InGliderOverride)
+    {
+        GliderOverrideStack.Add(const_cast<UAthenaGliderItemDefinition*>(InGliderOverride));
+        bResetGliderOverrideOnLanding = bInResetGliderOverrideOnLanding;
+    }
+#endif
+    ForceOpenParachuteAndOverrideGliderOG(this, InGliderOverride, bInResetGliderOverrideOnLanding, bForceIntoGliderRedeploy);
+}
+
+DEFINE_FUNCTION(AFortPlayerPawn::execForceOpenParachuteAndOverrideGlider)
+{
+    P_GET_OBJECT(UAthenaGliderItemDefinition, Z_Param_InGliderOverride);
+    P_GET_UBOOL(Z_Param_bResetGliderOverrideOnLanding);
+    P_GET_UBOOL(Z_Param_bForceIntoGliderRedeploy);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortPlayerPawn*>(Context)->ForceOpenParachuteAndOverrideGlider(Z_Param_InGliderOverride, Z_Param_bResetGliderOverrideOnLanding, Z_Param_bForceIntoGliderRedeploy);
+    P_NATIVE_END;
+}
+
+void AFortPlayerPawn::HookForceOpenParachuteNative()
+{
+    // 10.30 on. The exec (10.31 0x1F56910, 11.00 CL-9603448 0x20D4E20) steps the three parameters and calls the native
+    // (10.31 0x1981A70, 11.00 0x1AACF90): BP_ForceOpenParachute's body, then the glider redeploy when asked. It never
+    // touches GliderOverrideStack, so the Batman Grapnel Gun opened the player's own glider, not the Bat Cape
+    // (CoreV2 #849). Core's native pushes the override and calls the build's.
+    UFunction* const Function = FindStaticFunction_ForceOpenParachuteAndOverrideGlider();
+    if (!Function || !Member_GliderOverrideStack.IsAvailable() || !Member_bResetGliderOverrideOnLanding.IsAvailable()
+        || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    const uint8_t* const NativeCall = Finder::ImplementationCall(Function);
+    const uintptr_t Native = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
+    if (!Native || Finder::IsStubFunction(Native))
+    {
+        Log::Error(L"Finder: AFortPlayerPawn::ForceOpenParachuteAndOverrideGlider's native not found (exec +0x{:X}), glider overrides stay unset",
+            reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) - Finder::ImageBase());
+        return;
+    }
+    ForceOpenParachuteAndOverrideGliderOG = reinterpret_cast<decltype(ForceOpenParachuteAndOverrideGliderOG)>(Native);
+    Function->SetNativeFunc(&execForceOpenParachuteAndOverrideGlider);
+    Log::Info(L"Hook AFortPlayerPawn::ForceOpenParachuteAndOverrideGlider: native (the build's exec calls +0x{:X}), GliderOverrideStack +0x{:X}", Native - Finder::ImageBase(),
+        Member_GliderOverrideStack.GetOffsetChecked());
+}
+
 // Synced emotes (11.00 CL-9603448, Season 11's EID_HiFive and EID_GoatDance). The dance's CustomDanceAbility,
 // GAB_GroupEmoteRequest, plays its intro, sets the replicated bIsWaitingForEmoteInteraction (its OnRep, image base
 // +0x1ACEE00, gives each client the EmoteInteractCollision box to aim at) and binds the pawn's OnEmoteInteracted. A

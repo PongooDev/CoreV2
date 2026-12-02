@@ -12,6 +12,7 @@ class UFortHero;
 class UFortItem;
 class UFortWorldItemDefinition;
 class UFortMontageItemDefinitionBase;
+class UAthenaGliderItemDefinition;
 
 // From 6.00: what AFortPlayerPawn::SetInVortex gives a pawn in a vortex (FVortexParams, the same 16 bytes on 6.00 to
 // 6.20). In a vortex the skydive's and the glider's gravity (UFortMovementComp_Character, 6.10 0x10431D0) is the vortex's
@@ -75,6 +76,8 @@ class AFortPlayerPawn : public AFortPawn
     DefineUFunction(UpdateGameStateModifiedGravity)
     // 11.00 on (synced emotes).
     DefineUFunction(PlayGroupEmote)
+    // 10.30 on.
+    DefineUFunction(ForceOpenParachuteAndOverrideGlider)
 
 public:
     DefineUProperty(FGuid, LastEquippedWeaponGUID)
@@ -109,6 +112,10 @@ public:
     DefineUProperty(UObject*, FootstepBankOverride)
     // 11.00 on: the synced emote's partner (GAB_GroupEmoteRequest sets it on both pawns).
     DefineUProperty(AFortPlayerPawn*, GroupEmoteLookTarget)
+    // The gliders that take the place of the loadout's, the last on top (replicated; OnRep_GliderOverride), and whether
+    // the landing pops the top one (10.31 0x198C3B0 does it and clears the flag).
+    DefineUProperty(TArray<UAthenaGliderItemDefinition*>, GliderOverrideStack)
+    DefineUProperty(bool, bResetGliderOverrideOnLanding)
 
     // Epic's getter (5.41 0x11820E0). False where the build has no remote-controlled pawns.
     bool IsBeingRepossessed() const { return Member_bBeingRepossessed.IsAvailable() && bBeingRepossessed; }
@@ -207,6 +214,13 @@ public:
     void PlayGroupEmote(const UFortMontageItemDefinitionBase* EmoteAsset);
     DECLARE_FUNCTION(execPlayGroupEmote);
     static void HookGroupEmoteNative();
+
+    // 10.30+: opens the pawn's glider in the air with InGliderOverride in place of its own (B_Prj_BadgerGrape_Athena,
+    // the Batman Grapnel Gun's projectile, opens the Bat Cape at the launch's apex). The build keeps the glider's opening
+    // and the redeploy (10.31 0x1981A70); the server's push of the override is stripped.
+    void ForceOpenParachuteAndOverrideGlider(const UAthenaGliderItemDefinition* InGliderOverride, bool bInResetGliderOverrideOnLanding, bool bForceIntoGliderRedeploy);
+    DECLARE_FUNCTION(execForceOpenParachuteAndOverrideGlider);
+    static void HookForceOpenParachuteNative();
     // Both DLLs, before the detours are enabled: TryToAutoPickupWeapon's guard where the tick reaches it (7.40, 8.00).
     static void Hook();
 
@@ -217,6 +231,9 @@ public:
 private:
     static void TryToAutoPickupWeaponHK(AFortPlayerPawn* This, AFortPickup* Pickup);
     static inline void (*TryToAutoPickupWeaponOG)(AFortPlayerPawn* This, AFortPickup* Pickup) = nullptr;
+    // The build's ForceOpenParachuteAndOverrideGlider, the call its exec makes.
+    static inline void (*ForceOpenParachuteAndOverrideGliderOG)(AFortPlayerPawn* This, const UAthenaGliderItemDefinition* InGliderOverride, bool bInResetGliderOverrideOnLanding,
+        bool bForceIntoGliderRedeploy) = nullptr;
 
     void ReviveFromDBNO(AController* EventInstigator);
 

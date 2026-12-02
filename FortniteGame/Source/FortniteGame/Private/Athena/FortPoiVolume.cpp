@@ -80,6 +80,12 @@
 // POI's region of that mask, so the two agree, and the mask's regions are the reveal areas around the POIs (they tile
 // the island), not the volumes. From 11.00 a tag ending in a letter (Athena.Location.UnnamedPOI.Hatch.A) is numbered
 // like a numbered one (Hatch, 1).
+// Without server-asset volumes every volume gets a place, so two more Season 11 sources follow the plot tags:
+// - A volume with no location tags (11.00's FortPoiVolume_POI_CampCod, a second Camp Cod) takes the subject its actor
+//   name ends with and the plots tagged with it.
+// - The landmarks no plot is tagged for are placed from the Season 11 landmark list below (Apollo map coordinates found
+//   offline in the 11.00 paks), each sized from its own CurrentFortPoiVolumeSize and standing over the landmark as its
+//   brush does over its origin.
 // The size is the volume's brush (its UModel bounds, at scale 1: the scale is lost with the component), or what it
 // covers when that is larger.
 namespace
@@ -100,6 +106,44 @@ namespace
         bool bFromCameras = false;
         // The world settings' plot tags: Epic's own grouping, so plots far apart are still one place (a biome).
         bool bFromMapData = false;
+        // A Season 11 landmark: Places holds the one point it stands on.
+        bool bFromLandmark = false;
+    };
+
+    // Season 11's landmarks without a tagged plot: where 11.00's Apollo map has them (world X, Y and the ground or summit
+    // Z), from the 11.00 CL-9603448 paks. Best guesses: the volumes' own shapes and places are cooked out.
+    // The full map's discovery mask (Apollo_Terrain_Minimap_Discoverabilty, 1024 x 1024, value = DiscoverMinimapBitId)
+    // maps to the world as UFortControllerComponent_MapDiscoverability does (11.00 IDB 0x...96B7260): world / (the map
+    // manager's MapWorldScale * MapLayerSize) + 0.5, X and Y swapped, X flipped. The width is what the map's own capture
+    // camera sees: Apollo_Terrain's MinimapCaptureCamera (UIMapManagerApollo's StaticCaptureCameraName), FOV 14.5 at
+    // Z 1,060,000 over the map's centre, 2 * 1,060,000 * tan(7.25) = 269,698. Checked: Camp Cod's region (28) has its
+    // centroid at (-120010, 72058), the middle of the eight plots tagged CampCod.
+    struct FSeason11Landmark
+    {
+        const wchar_t* Tag;
+        FVector Location;
+    };
+
+    const FSeason11Landmark Season11Landmarks[] =
+    {
+        // Mask region 30's centroid; Z the top of the climbing flags (Soccer_Corner_Flag15, Apollo_Terrain_Sub_F8), which
+        // lie inside the region.
+        { L"Athena.Location.UnnamedPOI.MountF8", FVector(-114307.0f, 45928.0f, 12158.0f) },
+        // Mask region 36's centroid; Z the median of the props there (tree stumps Apollo_Forest_Stump_01, pines, rocks).
+        { L"Athena.Location.UnnamedPOI.StumpyRidge", FVector(-57198.0f, 4864.0f, 2504.0f) },
+        // The summit: the highest actor of Apollo_Terrain_Sub_H7 (BP_Apollo_SnowSmoke31), above the climbing flags in H6.
+        { L"Athena.Location.UnnamedPOI.MountH7", FVector(-69761.0f, 105882.0f, 13214.0f) },
+        // Mount Kay, the island's highest point: the flagpole and chest on the summit (Apollo_Flagpole_01, Sub_G7).
+        { L"Athena.Location.UnnamedPOI.TallestMountain", FVector(-92852.0f, 85336.0f, 18770.0f) },
+        // The lone armchair on its rock pillar (Athena_Prop_Living_EasyChair_02, Sub_G4): the only one on the terrain.
+        { L"Athena.Location.UnnamedPOI.Chair", FVector(7842.0f, 86952.0f, 8636.0f) },
+        // The four Bob-faced shipping containers with chests (TD_Athena_Container_Bob, _Glasses, _Pirate, _Zombie,
+        // Sub_H2): their middle, on the lowest.
+        { L"Athena.Location.UnnamedPOI.BobsBluff", FVector(96239.0f, 106081.0f, -1432.0f) },
+        // The semi truck carrying the Cap'n Carp signs (Car_SemiTruck_ContainerB + Apollo_Coastal_Carp_Sign, Sub_E4).
+        { L"Athena.Location.UnnamedPOI.CaptainCarpsTruck", FVector(16362.0f, 20688.0f, -42.0f) },
+        // The boat dock plot (Apollo_REM_3x3_BoatDock_a, Sub_E7) by the dam's reservoir; the other one is Canoe Rentals'.
+        { L"Athena.Location.UnnamedPOI.BoatLaunch", FVector(-69632.0f, 13312.0f, 1920.0f) },
     };
 
     std::wstring Lower(std::wstring Text)
@@ -164,7 +208,7 @@ namespace
         int32_t Number = 0;
     };
 
-    FSubject SubjectOf(const AFortPoiVolume* Volume, bool bLetterNumbers)
+    FSubject SubjectOf(const AFortPoiVolume* Volume, bool bMapPoiData)
     {
         for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
         {
@@ -182,7 +226,7 @@ namespace
                 Subject.Number = std::stoi(Segments.back());
                 Segments.pop_back();
             }
-            else if (bLetterNumbers && Segments.size() > 1 && Segments.back().size() == 1 && std::iswalpha(Segments.back().front()))
+            else if (bMapPoiData && Segments.size() > 1 && Segments.back().size() == 1 && std::iswalpha(Segments.back().front()))
             {
                 Subject.Number = static_cast<int32_t>(std::towupper(Segments.back().front()) - L'A') + 1;
                 Segments.pop_back();
@@ -192,6 +236,12 @@ namespace
                 Subject.Name = Segments.back();
                 return Subject;
             }
+        }
+        // Season 11: a volume without tags is named for its place (FortPoiVolume_POI_CampCod).
+        const std::wstring ActorName = Volume->GetName().ToStdString();
+        if (bMapPoiData && Volume->LocationTags.Num() == 0 && ActorName.rfind(L'_') != std::wstring::npos)
+        {
+            return { ActorName.substr(ActorName.rfind(L'_') + 1) };
         }
         return {};
     }
@@ -252,6 +302,8 @@ namespace
         std::wstring CameraSource;
         // 11.00+: the plots by the location tags the world settings give them.
         TMap<FName, TArray<FPlace>> TaggedPlots;
+        // Season 11's sources are used (UsesMapPoiData).
+        bool bMapPoiData = false;
     };
 
     // Season 11's map discovery is the gate for the world settings' plot tags (see the top of this file).
@@ -515,6 +567,11 @@ namespace
         return Groups;
     }
 
+    std::wstring Describe(const FVector& V)
+    {
+        return std::format(L"({:.0f}, {:.0f}, {:.0f})", V.X, V.Y, V.Z);
+    }
+
     // Finds where the data puts a volume, or says why it can't (Reason).
     FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, std::wstring& Reason)
     {
@@ -530,10 +587,36 @@ namespace
                 Resolved.Source += std::format(L"{}the plots the world settings tag {}", Resolved.Source.empty() ? L"" : L" and ", Tag.TagName.ToStdString());
             }
         }
+        if (Data.bMapPoiData && Volume->LocationTags.Num() == 0)
+        {
+            for (const TPair<FName, TArray<FPlace>>& Plots : Data.TaggedPlots)
+            {
+                const std::wstring Tag = Plots.Key.ToStdString();
+                if (Lower(Tag.substr(Tag.rfind(L'.') + 1)) == Key)
+                {
+                    Resolved.Places.Append(Plots.Value);
+                    Resolved.Source = std::format(L"its name: the plots the world settings tag {}", Tag);
+                    break;
+                }
+            }
+        }
         if (Resolved.Places.Num() > 0)
         {
             Resolved.bFromMapData = true;
             return Resolved;
+        }
+
+        for (const FSeason11Landmark& Landmark : Season11Landmarks)
+        {
+            const bool bTagged = Data.bMapPoiData && std::any_of(Volume->LocationTags.GameplayTags.begin(), Volume->LocationTags.GameplayTags.end(),
+                [&Landmark](const FGameplayTag& Tag) { return Tag.TagName.ToStdString() == Landmark.Tag; });
+            if (bTagged)
+            {
+                Resolved.Places.Add({ L"Season 11 landmark", FBox(Landmark.Location, Landmark.Location) });
+                Resolved.Source = std::format(L"the Season 11 landmark list ({})", Describe(Landmark.Location));
+                Resolved.bFromLandmark = true;
+                return Resolved;
+            }
         }
 
         if (const auto Tagged = Data.TaggedActors.find(Key); Tagged != Data.TaggedActors.end() && Tagged->second.Num() > 0)
@@ -666,11 +749,6 @@ namespace
             }
         }
         return Offset;
-    }
-
-    std::wstring Describe(const FVector& V)
-    {
-        return std::format(L"({:.0f}, {:.0f}, {:.0f})", V.X, V.Y, V.Z);
     }
 
     // The boxes Core gave its volumes, for the manager's tick list and the log.
@@ -885,6 +963,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     const ptrdiff_t BoundsOffset = ModelBoundsOffset(Models);
 
     FWorldData Data;
+    Data.bMapPoiData = bMapPoiData;
     GatherPlots(World, Data);
     GatherCameras(World, Data);
     GatherTaggedActors(World, Subjects, Data);
@@ -916,11 +995,13 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         }
 
         // The brush's size (UModel bounds, at scale 1), or what the volume covers where that is larger.
+        FVector BrushOrigin;
         FVector BrushExtent;
         const UObject* Model = reinterpret_cast<const UObject*>(static_cast<UModel*>(Volume->Brush));
         if (BoundsOffset >= 0 && Model)
         {
             const float* Bounds = reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(Model) + BoundsOffset);
+            BrushOrigin = FVector(Bounds[0], Bounds[1], Bounds[2]);
             BrushExtent = FVector(Bounds[3], Bounds[4], Bounds[5]);
         }
         FBox Covered;
@@ -953,7 +1034,18 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         // above the ground, so a box from cameras reaches a full height below the lowest.
         const float Base = Covered.Min.Z;
         const float Below = Resolved.bFromCameras ? Extent.Z : Extent.Z * 0.5f;
-        const FBox Box(FVector(Centre.X - Extent.X, Centre.Y - Extent.Y, Base - Below), FVector(Centre.X + Extent.X, Centre.Y + Extent.Y, Base + Extent.Z * 1.5f));
+        FBox Box(FVector(Centre.X - Extent.X, Centre.Y - Extent.Y, Base - Below), FVector(Centre.X + Extent.X, Centre.Y + Extent.Y, Base + Extent.Z * 1.5f));
+        if (Resolved.bFromLandmark)
+        {
+            // Its brush grown to its own size (CurrentFortPoiVolumeSize as the scaled XY area), standing over the landmark
+            // as the brush stands over the volume's origin (the mountains' brushes reach 20,376 below and 4,940 above it).
+            const float Size = Volume->CurrentFortPoiVolumeSize;
+            const float Scale = bBrushKnown && Size > 0.0f ? std::sqrt(Size / (4.0f * BrushExtent.X * BrushExtent.Y)) : 1.0f;
+            const FVector Half = bBrushKnown ? FVector(BrushExtent.X * Scale, BrushExtent.Y * Scale, BrushExtent.Z) : FVector(5000.0f, 5000.0f, 5000.0f);
+            const FVector Landmark = Resolved.Places[0].Box.Min;
+            const float MidZ = Landmark.Z + BrushOrigin.Z;
+            Box = FBox(FVector(Landmark.X - Half.X, Landmark.Y - Half.Y, MidZ - Half.Z), FVector(Landmark.X + Half.X, Landmark.Y + Half.Y, MidZ + Half.Z));
+        }
         if (!InitPoiBody(Volume, Box))
         {
             ++Unplaced;

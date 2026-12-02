@@ -34,6 +34,9 @@ public:
     // The volumes whose box diagonal is shorter than this (a config value) are the ones the manager's tick tests for
     // Visit (AFortPoiVolume::ShouldTickUpdate, 3.0 0xA04420).
     DefineUProperty(float, LargeGameVolume)
+    // The size the editor gave the volume, saved with it: compared with VolumeThresholdForLargeGameVolume (81000000, a
+    // 90 m square) for bIsLargeGameVolume, so read as the area of its scaled brush's XY box (cm^2).
+    DefineOptionalUProperty(float, CurrentFortPoiVolumeSize)
     DefineUProperty(FGameplayTagContainer, LocationTags)
     DefineUProperty(UFortPoiCollisionComponent*, PoiCollisionComp)
 

@@ -84,6 +84,9 @@ public:
     // data replaces from 1.11).
     DefineUStructProperty(FScalableFloat, AircraftHeight)
     static bool HasAircraftHeight() { return Member_AircraftHeight.IsAvailable(); }
+    // Under it a skydiving pawn looks for the ground to open its parachute (AFortPlayerPawnAthena::Tick).
+    DefineUStructProperty(FScalableFloat, SkydivingScanForImpactWorldZ)
+    static bool HasSkydivingScanForImpactWorldZ() { return Member_SkydivingScanForImpactWorldZ.IsAvailable(); }
     // The vehicles the map's spawners may spawn, with their spawn percents.
     DefineUStructArrayProperty(FVehicleClassDetails, VehicleClassDetails)
     static bool HasVehicleClassDetails() { return Member_VehicleClassDetails.IsAvailable() && FVehicleClassDetails::IsAvailable(); }

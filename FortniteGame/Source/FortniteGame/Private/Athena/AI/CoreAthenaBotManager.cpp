@@ -560,6 +560,7 @@ void FCoreAthenaBotManager::Create(AFortGameModeAthena* GameMode)
         const bool bSquadBarEntries = AFortTeamPrivateInfo::ResolvePlayerStateEntries();
         Log::Info(L"Battle Royale bots: the bots' finders resolved as the world starts ({:.0f} ms; movement style {}, skydiving {}, teams {}, squad bar health {}, bots' squad bar entries by Core {})",
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Started).count(), bMovementStyle, bSkydive, bTeams, bSquadBar, bSquadBarEntries);
+        FCoreAthenaBotController::LogStartingPickaxe(GameMode);
     }
     Log::Info(L"Battle Royale bots: the bots' update is {}", Instance->PrimaryManagerTick.GetTickFunction()
         ? L"the manager's tick function, registered with the match's level while it has bots" : L"a world timer (this build's FTickFunction registration wasn't found)");
@@ -746,7 +747,7 @@ void FCoreAthenaBotManager::PrepareBotLoadouts(int32_t Missing, float Now)
     Load.Started = std::chrono::steady_clock::now();
     Load.Loadout = FCoreAthenaBotController::ChooseLoadout();
     std::vector<std::wstring> Paths;
-    FCoreAthenaBotController::GetLoadoutAssetPaths(Load.Loadout, Paths);
+    FCoreAthenaBotController::GetLoadoutAssetPaths(Load.Loadout, GetGameMode(), Paths);
     // The outfit hero's specializations, whose character parts are asked for once each is in.
     UAthenaCharacterItemDefinition* Character = reinterpret_cast<UAthenaCharacterItemDefinition*>(Load.Loadout.Character);
     UFortHeroType* HeroType = Character ? static_cast<UFortHeroType*>(Character->HeroDefinition) : nullptr;

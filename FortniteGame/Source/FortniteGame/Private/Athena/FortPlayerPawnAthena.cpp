@@ -1,7 +1,10 @@
 #include "pch.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "AbilitySystemComponent.h"
+#include "Athena/FortAthenaMapInfo.h"
+#include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/PlayerController.h"
 #include "GameplayEffect.h"
@@ -14,6 +17,7 @@
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -64,6 +68,58 @@ void AFortPlayerPawnAthena::BeginSkydiving(bool bFromBus)
         bLogged = true;
         Log::Info(L"Battle Royale: {} skydives without BeginSkydiving's player-controller part, as on 1.9 (controller {}, flag +0x{:X})", GetName().ToStdString(),
             PawnController ? PawnController->GetName().ToStdString() : std::wstring(L"none"), ServerFlag);
+    }
+#endif
+}
+
+void AFortPlayerPawnAthena::UpdateBelowAutoDeployTestHeight()
+{
+#if WITH_SERVER_CODE
+    // The game opens a skydiver's parachute over the ground itself, on the server: the pawn's Tick (1.7.2 0x44DDA0, 1.8
+    // 0x44EC6F, 1.9 0x43B68F) sets bIsBelowAutoDeployTestHeight once the pawn is under the map info's
+    // SkydivingScanForImpactWorldZ, from then on traces for the ground ahead (ParachuteDeployTraceForGroundDistance), and
+    // forces the parachute open on a hit. Up to 1.9.1 it gets the map info through Cast<AFortPlayerControllerAthena>(
+    // Controller) (1.7.2 0x41FFA0, 1.8 0x428E80, 1.9 0x422300), null for a bot's AAIController: the flag stayed off and bots
+    // fell to the ground without a glider. 1.10 (0x438030) gets it from the pawn's world. Core can't change the build's
+    // code, so it sets the flag by the same rule with 1.10's lookup; the trace and the opening are the game's.
+    // Not covered: the Tick's other way to open it, with no ground ahead, under SkydivingForceDeployParachuteWorldZ.
+    constexpr uint32_t FirstWorldMapInfoChangelist = 3790078;
+    if (Packed::Changelist() >= FirstWorldMapInfoChangelist || Role != ROLE_Authority || !Member_bIsBelowAutoDeployTestHeight.IsAvailable() || !AFortAthenaMapInfo::HasSkydivingScanForImpactWorldZ()
+        || !bIsSkydiving || bIsBelowAutoDeployTestHeight || Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(static_cast<AController*>(Controller))))
+    {
+        return;
+    }
+    // From 1.8.1 a skydive that isn't the bus's goes by the falling speed instead, whatever the controller.
+    if (Member_bIsSkydivingFromBus.IsAvailable() && !bIsSkydivingFromBus)
+    {
+        return;
+    }
+    UWorld* World = GetWorld();
+    AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    AFortAthenaMapInfo* MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
+    if (!MapInfo)
+    {
+        return;
+    }
+    // Read once a map: every falling bot asks each update.
+    static AFortAthenaMapInfo* ScanMapInfo = nullptr;
+    static float ScanHeight = 0.0f;
+    if (ScanMapInfo != MapInfo)
+    {
+        ScanMapInfo = MapInfo;
+        ScanHeight = MapInfo->SkydivingScanForImpactWorldZ.GetValueAtLevel(0.0f);
+    }
+    const float Height = static_cast<float>(GetTransform().GetLocation().Z);
+    if (Height > ScanHeight)
+    {
+        return;
+    }
+    bIsBelowAutoDeployTestHeight = true;
+    static bool bLogged = false;
+    if (!bLogged)
+    {
+        bLogged = true;
+        Log::Info(L"Battle Royale: {} looks for the ground to open its parachute from {:.0f} up (the map info's height {:.0f})", GetName().ToStdString(), Height, ScanHeight);
     }
 #endif
 }

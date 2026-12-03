@@ -24,6 +24,8 @@ public:
     // From leaving the aircraft (0x415D90) until landing (0x41AB80).
     DefineUProperty(bool, bIsSkydiving)
     DefineUProperty(bool, bIsParachuteOpen)
+    // Low enough in the skydive for AFortPlayerPawnAthena::Tick to look for the ground and open the parachute over it.
+    DefineBitfieldUProperty(bIsBelowAutoDeployTestHeight)
     // A single bit from 7.40 (CL-5046157), a bool before.
     DefineBitfieldUProperty(bIsSkydivingFromBus)
     static ptrdiff_t IsSkydivingFromBusOffset() { return Member_bIsSkydivingFromBus.IsAvailable() ? Member_bIsSkydivingFromBus.GetOffsetChecked() : 0; }
@@ -76,6 +78,9 @@ public:
     // which ExitAircraft calls on a player's new pawn; Core's player bots skydive through it. FortPlayerPawnAthena.cpp:
     // on 1.7.2 to 1.8.2 it runs as 1.9's does for a pawn whose controller isn't a player's.
     void BeginSkydiving(bool bFromBus);
+    // Core's, for a skydiving pawn without a player controller on 1.7.2 to 1.9.1 (CoreV2 #877): sets
+    // bIsBelowAutoDeployTestHeight, which the build's Tick only does for a player's there. Nothing from 1.10 on.
+    void UpdateBelowAutoDeployTestHeight();
 
     // 1.8.1's auto pickup (0x42A570), restored where the build strips it (1.8.2): the capsule's overlap with ammo, a
     // trap or a resource picks it up.

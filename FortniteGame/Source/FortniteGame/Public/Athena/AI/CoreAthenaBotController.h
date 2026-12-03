@@ -429,6 +429,8 @@ public:
     // Loads what the bots use later (the emotes, their animations and the emote ability) up front, so no bot's first
     // use of one loads it in the middle of a match.
     static void PreloadAssets();
+    // Logs the bots' pickaxe as the world starts, on a build without pickaxe cosmetics.
+    static void LogStartingPickaxe(const AFortGameModeAthena* GameMode);
     // PreloadAssets' heavy assets (the emotes' montages and the emote ability), for loading in the background instead.
     static void GetPreloadAssetPaths(std::vector<std::wstring>& OutPaths);
     // A loadout chosen at random (ChooseLoadout), the one a bot wears (SetLoadout, before its first pawn; SpawnPawnAt
@@ -436,7 +438,7 @@ public:
     // specializations and the pickaxe's weapon (GetLoadoutAssetPaths), then a loaded specialization's character parts.
     static FCoreAthenaBotLoadout ChooseLoadout();
     void SetLoadout(const FCoreAthenaBotLoadout& Loadout);
-    static void GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, std::vector<std::wstring>& OutPaths);
+    static void GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, const AFortGameModeAthena* GameMode, std::vector<std::wstring>& OutPaths);
     static void GetSpecializationPartPaths(UObject* Specialization, std::vector<std::wstring>& OutPaths);
     // A new match (FCoreAthenaBotManager::Create): the last match's per-match state is dropped (the hot drop spot,
     // the weapons' fire cues and whether the game's fire works for them).
@@ -628,6 +630,9 @@ private:
     // HitFrom: where the shot came from. The context then carries the hit as the weapon's ability adds it (its hit result,
     // from the shooter to the target, and its origin), which the victim's damage cue shows as the hit's direction.
     bool ApplyWeaponDamageEffect(UObject* TargetActor, AFortWeapon* Weapon, bool bMelee, const FVector* HitFrom = nullptr);
+    // The weapon of the bot's pickaxe: its loadout's, the default one's, or the starting items' where the build has no
+    // pickaxe cosmetics (1.7.2).
+    UFortWeaponItemDefinition* GetPickaxeWeapon() const;
     void EquipPickaxe();
     // A swing or a shot as players see it: the held weapon's fire ability's montage (UFortGameplayAbility::MontageInfo:
     // the pickaxe's PlayerMeleeCombo, a gun's fire), replicated as the reload's is.

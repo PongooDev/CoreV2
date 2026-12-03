@@ -804,6 +804,48 @@ namespace
         return Pickaxe;
     }
 
+    // The harvesting tool among the game mode's StartingItems: 1.7.2's pickaxe (CoreV2 #877), which has no cosmetics
+    // (UAthenaPickaxeItemDefinition comes with 1.8). Null on 1.8 on, whose StartingItems have none.
+    UFortWeaponItemDefinition* StartingPickaxeWeapon(const AFortGameModeAthena* GameMode)
+    {
+        if (!GameMode)
+        {
+            return nullptr;
+        }
+        static UClass* const MeleeClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
+        UFortWeaponItemDefinition* Melee = nullptr;
+        const TStructArray<FItemAndCount>& StartingItems = GameMode->StartingItems;
+        for (int32_t Index = 0; Index < StartingItems.Num(); ++Index)
+        {
+            UFortItemDefinition* Definition = StartingItems[Index].Item;
+            UFortWeaponItemDefinition* Weapon = Definition ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr;
+            if (Weapon && Definition->ItemType == EFortItemType::GetWeaponHarvest())
+            {
+                return Weapon;
+            }
+            if (Weapon && !Melee && MeleeClass && reinterpret_cast<UObject*>(Weapon)->IsA(MeleeClass))
+            {
+                Melee = Weapon;
+            }
+        }
+        return Melee;
+    }
+
+    // What a bot with this pickaxe (null: the default one) harvests and fights with.
+    UFortWeaponItemDefinition* PickaxeWeaponOf(UAthenaPickaxeItemDefinition* LoadoutPickaxe, const AFortGameModeAthena* GameMode)
+    {
+        UAthenaPickaxeItemDefinition* Pickaxe = LoadoutPickaxe ? LoadoutPickaxe : DefaultPickaxe();
+        UFortWeaponItemDefinition* Weapon = Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr;
+        return Weapon ? Weapon : StartingPickaxeWeapon(GameMode);
+    }
+
+    // The pickaxe's damage effect.
+    UClass* MeleeDamageEffect()
+    {
+        static UClass* Effect = LoadObject<UClass>(nullptr, L"/Game/Abilities/Weapons/Melee/GE_Melee_GenericDamage.GE_Melee_GenericDamage_C");
+        return Effect;
+    }
+
     // The players' pawn class (PlayerPawn_Athena_C, 8.30's UFortServerBotManagerAthena::BotPlayerPawnClass). The game
     // mode gives an AI controller the engine's DefaultPawn (GetDefaultPawnClassForController only answers players).
     UClass* BotPawnClass(AFortGameModeAthena* GameMode, AAIController* AIController)
@@ -1998,8 +2040,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     // landing.
     if (!bSkydive)
     {
-        UAthenaPickaxeItemDefinition* Pickaxe = (LoadoutPickaxe ? LoadoutPickaxe : DefaultPickaxe());
-        if (UFortWeaponItemDefinition* PickaxeWeapon = Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr)
+        if (UFortWeaponItemDefinition* PickaxeWeapon = GetPickaxeWeapon())
         {
             EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, FGuid::NewGuid()); });
             bPickaxeEquipped = EquippedWeapon.Get() != nullptr;
@@ -2450,6 +2491,7 @@ bool FCoreAthenaBotController::WarmupGlide(float Now)
             Log::Info(L"Battle Royale bots: {} glides on the warmup island ({}, {:.0f} u/s down)", BotName, Pawn->bIsParachuteOpen ? L"glider open" : L"skydiving",
                 -static_cast<float>(static_cast<FVector>(Movement->Velocity).Z));
         }
+        Pawn->UpdateBelowAutoDeployTestHeight();
         StopFiring();
         StopEmote();
         return true;
@@ -3059,6 +3101,7 @@ void FCoreAthenaBotController::FreeFalling(float Now)
     AFortPlayerPawnAthena* Pawn = GetPawn();
     const FVector Location = LocationOf(Pawn);
     LastKnownPosition = Location;
+    Pawn->UpdateBelowAutoDeployTestHeight();
 
     // What holds the pawn up in the air, before it steers (both move its destination). From 6.00 the cube's vortex under
     // the floating island lifts a pawn in it: its funnel puts the pawn in the vortex (AFortPlayerPawn::IsInVortex), where
@@ -4933,8 +4976,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     {
         if (!bPickaxeEquipped)
         {
-            UAthenaPickaxeItemDefinition* Pickaxe = LoadoutPickaxe ? LoadoutPickaxe : DefaultPickaxe();
-            if (UFortWeaponItemDefinition* PickaxeWeapon = Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr)
+            if (UFortWeaponItemDefinition* PickaxeWeapon = GetPickaxeWeapon())
             {
                 StopFiring();
                 EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, FGuid::NewGuid()); });
@@ -5381,7 +5423,7 @@ void FCoreAthenaBotController::SetLoadout(const FCoreAthenaBotLoadout& Loadout)
     BackpackDefinition = Loadout.Backpack;
 }
 
-void FCoreAthenaBotController::GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, std::vector<std::wstring>& OutPaths)
+void FCoreAthenaBotController::GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, const AFortGameModeAthena* GameMode, std::vector<std::wstring>& OutPaths)
 {
 #if WITH_SERVER_CODE
     // What the bot's spawn loads (SpawnPawnAt): the outfit's hero names its specializations softly, which the look hero
@@ -5398,8 +5440,7 @@ void FCoreAthenaBotController::GetLoadoutAssetPaths(const FCoreAthenaBotLoadout&
             AddSoftPath(SoftElementAt(Specializations, Index).ToStringReference(), OutPaths);
         }
     }
-    UAthenaPickaxeItemDefinition* Pickaxe = Loadout.Pickaxe ? Loadout.Pickaxe : DefaultPickaxe();
-    UObject* Weapon = Pickaxe ? reinterpret_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition)) : nullptr;
+    UObject* Weapon = reinterpret_cast<UObject*>(PickaxeWeaponOf(Loadout.Pickaxe, GameMode));
     for (const wchar_t* Member : { L"WeaponActorClass", L"WeaponMeshOverride", L"PrimaryFireAbility" })
     {
         AddSoftMemberPaths(Weapon, Member, OutPaths);
@@ -6903,12 +6944,30 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
 #endif
 }
 
+UFortWeaponItemDefinition* FCoreAthenaBotController::GetPickaxeWeapon() const
+{
+#if WITH_SERVER_CODE
+    return PickaxeWeaponOf(LoadoutPickaxe, Manager->GetGameMode());
+#else
+    return nullptr;
+#endif
+}
+
+void FCoreAthenaBotController::LogStartingPickaxe(const AFortGameModeAthena* GameMode)
+{
+#if WITH_SERVER_CODE
+    if (!UAthenaPickaxeItemDefinition::StaticClass())
+    {
+        Log::Info(L"Battle Royale bots: this build has no pickaxe cosmetics, the bots' pickaxe is the starting items' {} (its damage effect {})", NameOf(StartingPickaxeWeapon(GameMode)), NameOf(MeleeDamageEffect()));
+    }
+#endif
+}
+
 void FCoreAthenaBotController::EquipPickaxe()
 {
 #if WITH_SERVER_CODE
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    UAthenaPickaxeItemDefinition* Pickaxe = LoadoutPickaxe ? LoadoutPickaxe : DefaultPickaxe();
-    UFortWeaponItemDefinition* PickaxeWeapon = Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr;
+    UFortWeaponItemDefinition* PickaxeWeapon = GetPickaxeWeapon();
     if (!Pawn || !PickaxeWeapon || (bPickaxeEquipped && EquippedWeapon.Get()))
     {
         return;
@@ -7099,14 +7158,13 @@ bool FCoreAthenaBotController::ApplyWeaponDamageEffect(UObject* TargetActor, AFo
     // damage source deals 0 (what phase 4 saw); the ability fills it with the weapon, and so does Core here. The damage
     // then goes the game's own way: the target's health, its damage response (the hit's numbers and direction, the
     // pawn's Damagers), and for a pawn its death or DBNO with the bot's controller as the instigator.
-    static UClass* MeleeEffect = LoadObject<UClass>(nullptr, L"/Game/Abilities/Weapons/Melee/GE_Melee_GenericDamage.GE_Melee_GenericDamage_C");
     static UClass* RangedEffect = LoadObject<UClass>(nullptr, L"/Game/Abilities/Weapons/Ranged/GE_Ranged_GenericDamage.GE_Ranged_GenericDamage_C");
     static UFunction* MakeContext = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:MakeEffectContext");
     static UFunction* MakeSpec = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:MakeOutgoingSpec");
     static UFunction* ApplyToTarget = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:BP_ApplyGameplayEffectSpecToTarget");
     static UScriptStruct* FortContext = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.FortGameplayEffectContext");
     static UProperty* DamageSourceProperty = FortContext ? FortContext->FindPropertyByName(FName(L"DamageSourceObject", FNAME_Find)) : nullptr;
-    UClass* DamageEffect = bMelee ? MeleeEffect : RangedEffect;
+    UClass* DamageEffect = bMelee ? MeleeDamageEffect() : RangedEffect;
     AFortPlayerPawnAthena* Pawn = GetPawn();
     UAbilitySystemComponent* Source = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
     UAbilitySystemComponent* Target = TargetActor ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(reinterpret_cast<AActor*>(TargetActor)) : nullptr;
@@ -9717,8 +9775,7 @@ void FCoreAthenaBotController::CancelHeal()
     }
     else if (AFortPlayerPawnAthena* Pawn = GetPawn())
     {
-        UAthenaPickaxeItemDefinition* Pickaxe = LoadoutPickaxe ? LoadoutPickaxe : DefaultPickaxe();
-        if (UFortWeaponItemDefinition* PickaxeWeapon = Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr)
+        if (UFortWeaponItemDefinition* PickaxeWeapon = GetPickaxeWeapon())
         {
             EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, FGuid::NewGuid()); });
             bPickaxeEquipped = true;

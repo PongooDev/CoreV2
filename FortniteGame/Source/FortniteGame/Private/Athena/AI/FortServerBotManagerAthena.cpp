@@ -5,6 +5,7 @@
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPoiVolume.h"
 #include "Building/BuildingContainer.h"
@@ -22,6 +23,7 @@
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
@@ -39,7 +41,9 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
     }
     if (InBotMutator && FCoreAthenaBotManager::HasNativePlayerBots())
     {
+        CacheSupportedItemTags();
         PopulateLootOctree();
+        StartSupplyDropStatusUpdates();
     }
 #endif
 }
@@ -568,7 +572,7 @@ bool UFortServerBotManagerAthena::RemoveLootActor(AActor* LootActor)
     {
         ++Logged;
         Log::Info(L"Battle Royale bots: {} leaves {}'s loot octree ({})", reinterpret_cast<UObject*>(LootActor)->GetName().ToStdString(), GetName().ToStdString(),
-            reinterpret_cast<UObject*>(LootActor)->IsA(AFortPickup::StaticClass()) ? L"destroyed" : L"searched");
+            reinterpret_cast<UObject*>(LootActor)->IsA(ABuildingContainer::StaticClass()) ? L"searched" : L"destroyed");
     }
     return true;
 #else
@@ -612,7 +616,9 @@ DEFINE_FUNCTION(UFortServerBotManagerAthena::execOnLootActorDestroyed)
     P_GET_OBJECT(AActor, DestroyedActor);
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<UFortServerBotManagerAthena*>(Context)->RemoveLootActor(DestroyedActor);
+    UFortServerBotManagerAthena* const Manager = static_cast<UFortServerBotManagerAthena*>(Context);
+    Manager->RemoveCachedSupplyDrop(DestroyedActor);
+    Manager->RemoveLootActor(DestroyedActor);
     P_NATIVE_END;
 }
 
@@ -668,13 +674,20 @@ void UFortServerBotManagerAthena::PopulateLootOctree()
             ++Pickups;
         }
     }
+    BindLootActorSpawned(World);
+    Log::Info(L"Battle Royale bots: {}'s loot octree has the world's {} chests, ammo boxes and llamas and {} pickups; new pickups join it as they spawn", GetName().ToStdString(), Containers, Pickups);
+#endif
+}
+
+void UFortServerBotManagerAthena::BindLootActorSpawned(UWorld* World)
+{
+#if WITH_SERVER_CODE
     LootOctreeManager = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
-    if (LootOctreeWorld.Get() != World)
+    if (World && LootOctreeWorld.Get() != World)
     {
         LootOctreeWorld = TWeakObjectPtr<UWorld>(World);
         World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor) { OnLootActorSpawned(Actor); }));
     }
-    Log::Info(L"Battle Royale bots: {}'s loot octree has the world's {} chests, ammo boxes and llamas and {} pickups; new pickups join it as they spawn", GetName().ToStdString(), Containers, Pickups);
 #endif
 }
 
@@ -682,9 +695,163 @@ void UFortServerBotManagerAthena::OnLootActorSpawned(AActor* Actor)
 {
 #if WITH_SERVER_CODE
     UFortServerBotManagerAthena* const Manager = LootOctreeManager.Get();
-    if (Manager && Actor && reinterpret_cast<UObject*>(Actor)->IsA(AFortPickup::StaticClass()) && Manager->AddLootActor(Actor, LootElementPickup))
+    if (!Manager || !Actor)
     {
-        Manager->BindLootActorDestroyed(Actor);
+        return;
+    }
+    UClass* const SupplyDropClass = AFortAthenaSupplyDrop::StaticClass();
+    if (reinterpret_cast<UObject*>(Actor)->IsA(AFortPickup::StaticClass()))
+    {
+        if (Manager->AddLootActor(Actor, LootElementPickup))
+        {
+            Manager->BindLootActorDestroyed(Actor);
+        }
+    }
+    else if (SupplyDropClass && reinterpret_cast<UObject*>(Actor)->IsA(SupplyDropClass))
+    {
+        Manager->AddCachedSupplyDrop(Actor);
+    }
+#endif
+}
+
+void UFortServerBotManagerAthena::CacheSupportedItemTags()
+{
+#if WITH_SERVER_CODE
+    if (!HasSupportedItemTags())
+    {
+        return;
+    }
+    FGameplayTagContainer& Supported = GetMember_SupportedItemTags();
+    const int32_t Before = Supported.Num();
+    UDataTable* const Table = BotItemDataTable;
+    UScriptStruct* const RowStruct = Table ? Table->RowStruct : nullptr;
+    int32_t Rows = 0;
+    if (RowStruct && RowStruct->IsChildOf(FFortBotItemDataTableRow::StaticStruct()))
+    {
+        for (auto& Pair : Table->GetRowMap())
+        {
+            const FFortBotItemDataTableRow* const Row = reinterpret_cast<const FFortBotItemDataTableRow*>(Pair.Value);
+            ++Rows;
+            if (Row && Row->GetMember_bIsSupported())
+            {
+                Supported.AddTag(Row->GetMember_Tag());
+            }
+        }
+    }
+    if (Before == 0)
+    {
+        Log::Info(L"Battle Royale bots: {} supports {} item tags from {} ({} rows; UseCustomSupportedItemList {})", GetName().ToStdString(), Supported.Num(),
+            Table ? Table->GetName().ToStdString() : std::wstring(L"no BotItemDataTable"), Rows, GetMember_UseCustomSupportedItemList().GetValueAtLevel(0.0f));
+    }
+#endif
+}
+
+namespace
+{
+#if WITH_SERVER_CODE
+    // 21.40's UAthenaAIServiceLoot::UpdateSupplyDropTimer; 11.00's manager reflects no handle for it. One timer for the
+    // match's manager: arming it for a new manager replaces the old one.
+    FTimerHandle SupplyDropStatusTimer;
+    TWeakObjectPtr<UFortServerBotManagerAthena> SupplyDropStatusManager;
+#endif
+}
+
+void UFortServerBotManagerAthena::StartSupplyDropStatusUpdates()
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = CachedGameMode;
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    UClass* const SupplyDropClass = AFortAthenaSupplyDrop::StaticClass();
+    if (!World || !SupplyDropClass || !HasSupplyDropStatus())
+    {
+        return;
+    }
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), SupplyDropClass))
+    {
+        AddCachedSupplyDrop(Actor);
+    }
+    BindLootActorSpawned(World);
+    if (SupplyDropStatusManager.Get() == this && SupplyDropStatusTimer.IsValid())
+    {
+        return;
+    }
+    const float Rate = GetMember_SupplyDropStatusUpdateRate().GetValueAtLevel(0.0f);
+    if (Rate <= 0.0f)
+    {
+        Log::Warning(L"Battle Royale bots: {}'s SupplyDropStatusUpdateRate is {}, so supply drops never join its loot octree", GetName().ToStdString(), Rate);
+        return;
+    }
+    SupplyDropStatusManager = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
+    World->GetTimerManager().SetTimer(SupplyDropStatusTimer, FTimerDelegate::CreateUObject(this, &UFortServerBotManagerAthena::UpdateSupplyDropStatus), Rate, true);
+    Log::Info(L"Battle Royale bots: {} runs UpdateSupplyDropStatus every {} s ({} supply drops in the world)", GetName().ToStdString(), Rate, GetMember_CachedSupplyDrops().Num());
+#endif
+}
+
+void UFortServerBotManagerAthena::UpdateSupplyDropStatus()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Function = FindStaticFunction_UpdateSupplyDropStatus();
+    if (!Function || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    ProcessEvent(Function, nullptr);
+    static bool bLogged = false;
+    if (bLogged)
+    {
+        return;
+    }
+    const TStructArray<FCachedSupplyDrop>& Drops = GetMember_CachedSupplyDrops();
+    int32_t InOctree = 0;
+    for (int32_t Index = 0; Index < Drops.Num(); ++Index)
+    {
+        InOctree += Drops[Index].GetMember_bInOctree() ? 1 : 0;
+    }
+    if (InOctree > 0)
+    {
+        bLogged = true;
+        Log::Info(L"Battle Royale bots: {} of {} supply drops are in {}'s loot octree", InOctree, Drops.Num(), GetName().ToStdString());
+    }
+#endif
+}
+
+void UFortServerBotManagerAthena::AddCachedSupplyDrop(AActor* SupplyDrop)
+{
+#if WITH_SERVER_CODE
+    if (!SupplyDrop || reinterpret_cast<UObject*>(SupplyDrop)->IsPendingKill() || !HasSupplyDropStatus())
+    {
+        return;
+    }
+    TStructArray<FCachedSupplyDrop>& Drops = GetMember_CachedSupplyDrops();
+    for (int32_t Index = 0; Index < Drops.Num(); ++Index)
+    {
+        if (reinterpret_cast<AActor*>(Drops[Index].GetMember_SupplyDrop()) == SupplyDrop)
+        {
+            return;
+        }
+    }
+    FCachedSupplyDrop& Added = Drops.AddDefaulted();
+    Added.SetMember_SupplyDrop(reinterpret_cast<AFortAthenaSupplyDrop*>(SupplyDrop));
+    Added.SetMember_bInOctree(false);
+    Added.SetMember_LastLocation(SupplyDrop->GetTransform().GetLocation());
+    BindLootActorDestroyed(SupplyDrop);
+#endif
+}
+
+void UFortServerBotManagerAthena::RemoveCachedSupplyDrop(AActor* SupplyDrop)
+{
+#if WITH_SERVER_CODE
+    if (!SupplyDrop || !HasSupplyDropStatus())
+    {
+        return;
+    }
+    TStructArray<FCachedSupplyDrop>& Drops = GetMember_CachedSupplyDrops();
+    for (int32_t Index = Drops.Num() - 1; Index >= 0; --Index)
+    {
+        if (reinterpret_cast<AActor*>(Drops[Index].GetMember_SupplyDrop()) == SupplyDrop)
+        {
+            Drops.RemoveAt(Index);
+        }
     }
 #endif
 }

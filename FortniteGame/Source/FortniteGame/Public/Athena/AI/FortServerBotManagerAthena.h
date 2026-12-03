@@ -2,6 +2,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
+#include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "Math/Vector.h"
 #include "Reflection.h"
@@ -15,10 +16,13 @@
 class ABuildingFoundation;
 class AFortAthenaAIBotController;
 class AFortAthenaMutator_Bots;
+class AFortAthenaSupplyDrop;
 class AFortGameModeAthena;
 class AFortGameStateAthena;
 class AFortPoiVolume;
 class AActor;
+class UDataTable;
+class UWorld;
 
 // 11.00's FCachedPOIVolumeLocations (0x20): a POI volume and the places its FindLocationsAroundPOIQuery sampled in it.
 // The bus drop (CL-9562734 0x13BF280) takes the next sampled place, or the volume's own location without one.
@@ -56,6 +60,30 @@ public:
     DefineUProperty(TArray<AFortPoiVolume*>, ValidPOIVolumeList)
 };
 
+// 11.00's FFortBotItemDataTableRow (FTableRowBase, 0x18): an item tag the bots may use. BP_PhoebeManager's
+// BotItemDataTable (PhoebeItemData) has one row per weapon, consumable, ammo and resource tag, all supported.
+struct FFortBotItemDataTableRow
+{
+    DefineUnrealStruct(FFortBotItemDataTableRow, FortniteGame)
+
+public:
+    DefineUProperty(FGameplayTag, Tag)
+    DefineUProperty(bool, bIsSupported)
+};
+
+// 11.00's FCachedSupplyDrop (0x18): a supply drop UpdateSupplyDropStatus (CL-9562734 0x13D3E60) watches. Once it stays
+// where LastLocation has it between two updates, it joins the loot octree as a SupplyDrop (bInOctree); once it moves
+// again, it leaves it.
+struct FCachedSupplyDrop
+{
+    DefineUnrealStruct(FCachedSupplyDrop, FortniteGame)
+
+public:
+    DefineUProperty(AFortAthenaSupplyDrop*, SupplyDrop)
+    DefineUProperty(bool, bInOctree)
+    DefineUProperty(FVector, LastLocation)
+};
+
 // The game mode's player bot manager (8.20+; 10.40's Phoebe subclass is BP_PhoebeManager_C). Its constructor (10.40
 // CL-9380822 0x128FE90) registers its UpdatePrePhysics/UpdatePostPhysics tick functions with the level it is in, so it
 // is made with the game mode as its outer. SpawnBot (0x12B1C50) refuses to configure a bot without CachedGameMode or
@@ -83,6 +111,34 @@ public:
     }
     DefineUStructArrayProperty(FNavigationPOI, OnGroundTagQueryPOIList)
     static bool HasOnGroundPOIs() { return HasBusDropCaches() && FNavigationPOI::StaticStruct() && Member_OnGroundTagQueryPOIList.IsAvailable(); }
+
+    // 11.00+: the items the bots may take. With UseCustomSupportedItemList on (BP_PhoebeManager sets 1), the manager's
+    // item check (CL-9603448 0x13C6120, CL-9562734 0x13C5A60) supports an item only when one of its definition's tags is
+    // in SupportedItemTags (Transient). The loot check (0x10AE5B0) skips and the loot evaluator blacklists every
+    // unsupported pickup, and the bot inventory's add (slot 24, 0x10922B0) refuses it.
+    DefineUStructProperty(FScalableFloat, UseCustomSupportedItemList)
+    DefineUProperty(UDataTable*, BotItemDataTable)
+    DefineUProperty(FGameplayTagContainer, SupportedItemTags)
+    static bool HasSupportedItemTags()
+    {
+        return FFortBotItemDataTableRow::StaticStruct() && Member_UseCustomSupportedItemList.IsAvailable() && Member_BotItemDataTable.IsAvailable() && Member_SupportedItemTags.IsAvailable();
+    }
+
+    // 11.00+: the supply drops (llamas too) the bots may loot, and how often UpdateSupplyDropStatus looks at them
+    // (native default 5 s, the ctor CL-9603448 0x13B2EC0; BP_PhoebeManager keeps it).
+    DefineUStructProperty(FScalableFloat, SupplyDropStatusUpdateRate)
+    DefineUStructArrayProperty(FCachedSupplyDrop, CachedSupplyDrops)
+    DefineUFunction(UpdateSupplyDropStatus)
+    static bool HasSupplyDropStatus()
+    {
+        return FCachedSupplyDrop::StaticStruct() && Member_SupplyDropStatusUpdateRate.IsAvailable() && Member_CachedSupplyDrops.IsAvailable() && FindStaticFunction_UpdateSupplyDropStatus();
+    }
+    // The build's UpdateSupplyDropStatus (CL-9562734 0x13D3E60 / CL-9603448 0x13D4520, the only caller of the loot
+    // octree's add and remove there): each CachedSupplyDrops entry that stayed put since the last update joins the
+    // octree (SupplyDrop), one that moved leaves it. Its only reference is its exec, in 12.41 too: the looping timer that
+    // ran it (21.40's UAthenaAIServiceLoot keeps it in UpdateSupplyDropTimer, bound with CreateUObject) and the
+    // registration of the world's supply drops are compiled out.
+    void UpdateSupplyDropStatus();
 
     // The bots mutator the manager serves, and the places its bots drop at (12.41 CL-12905909 0x1999D5F0 from
     // AFortAthenaMutator_Bots::BeginPlay; in 11.00 the stripped CreateServerBotManager call took its place).
@@ -181,7 +237,23 @@ private:
     // searchable containers (a Treasure, Ammo or Llama SearchLootTierGroup, not floor loot) and pickups, and every pickup
     // spawned after (UWorld::OnActorSpawned: floor loot, chest loot, drops).
     void PopulateLootOctree();
+    // Binds OnLootActorSpawned to the world's actor spawns once per world, for this manager.
+    void BindLootActorSpawned(UWorld* World);
     static void OnLootActorSpawned(AActor* Actor);
+    // SupportedItemTags from BotItemDataTable (Core's name and best guess: nothing in 11.00 or 12.41 reads the table,
+    // FFortBotItemDataTableRow's struct has no native user, and SupportedItemTags is written only by the constructor and
+    // BeginDestroy's reset, 0x13BDF60). Each supported row's Tag, with its parents, as FGameplayTagContainer::AddTag
+    // adds them. Run as the manager takes its bot mutator, before any bot spawns or loots.
+    void CacheSupportedItemTags();
+    // Core's best guess at Epic's site for UpdateSupplyDropStatus's timer (SetBotMutator, where 12.41 sets up the bots'
+    // map data): the world's supply drops join CachedSupplyDrops, later ones as they spawn (OnLootActorSpawned), and a
+    // looping FTimerManager timer at SupplyDropStatusUpdateRate runs UpdateSupplyDropStatus.
+    void StartSupplyDropStatusUpdates();
+    // A CachedSupplyDrops entry {SupplyDrop, not in the octree, where it is now}, once per supply drop. A destroyed
+    // (opened) one leaves the list and the octree through BindLootActorDestroyed (where the octree's remove was found;
+    // otherwise GC clears the entry's pointer, which UpdateSupplyDropStatus skips).
+    void AddCachedSupplyDrop(AActor* SupplyDrop);
+    void RemoveCachedSupplyDrop(AActor* SupplyDrop);
     // Core's native on the manager's class, bound to each pickup's AActor::OnDestroyed as it joins the octree.
     void BindLootActorDestroyed(AActor* LootActor);
     DECLARE_FUNCTION(execOnLootActorDestroyed);

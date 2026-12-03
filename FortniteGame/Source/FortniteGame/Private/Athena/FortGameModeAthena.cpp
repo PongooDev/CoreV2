@@ -19,6 +19,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
+#include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
@@ -3381,6 +3382,8 @@ namespace
         if (Phase == EAthenaGamePhase::GetSafeZones() && GameState)
         {
             GameState->JumpBotsOffAircraft();
+            // The Combine has no warmup and no aircraft: its course bots' brains go on here.
+            AFortAthenaMutator_Crucible::ActivateCourseBotBrains(Athena);
         }
         // The storm's circles as the match's playlist has them, once the bus is under way and again as the storm starts.
         if (Phase == EAthenaGamePhase::GetAircraft() || Phase == EAthenaGamePhase::GetSafeZones())

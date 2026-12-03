@@ -1,11 +1,19 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
+#include "Athena/AI/AthenaNavSystem.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Athena/FortGameModeAthena.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Controller.h"
 #include "Hooks.h"
+#include "Kismet/GameplayStatics.h"
 #include "Log.h"
+#include "Natives.h"
 #include "Player/FortPlayerState.h"
 #include "Templates/Casts.h"
+#include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <cwchar>
@@ -86,5 +94,52 @@ void AFortAthenaMutator_Crucible::HookNatives()
     {
         Log::Info(L"Finder: AFortAthenaMutator_Crucible::DetermineControlType is stripped, restored in OnPostLogin's timer");
     }
+    // ActivateCourseBotBrains' tree start and flag: AFortAthenaMutator_Bots::HookWarmupUnpause finds them only where
+    // Phoebe's warmup unpause resolves (11.00), so not on 10.40.
+    static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
+    const UProperty* const BehaviorTree = BotControllerClass ? BotControllerClass->FindPropertyByName(FName(L"BehaviorTree", FNAME_Find)) : nullptr;
+    if (BehaviorTree)
+    {
+        Finder::ResolveBotBrainActivationLive(BehaviorTree->GetOffset_ForInternal());
+    }
+#endif
+}
+
+void AFortAthenaMutator_Crucible::ActivateCourseBotBrains(AFortGameModeAthena* GameMode)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    UObject* const Manager = World && StaticClass() && UFortServerBotManagerAthena::StaticClass() ? GameMode->GetServerBotManager() : nullptr;
+    if (!Manager || !Manager->IsA(UFortServerBotManagerAthena::StaticClass()) || UGameplayStatics::GetAllActorsOfClass(GameMode, StaticClass()).Num() == 0)
+    {
+        return;
+    }
+    UFortServerBotManagerAthena* const BotManager = reinterpret_cast<UFortServerBotManagerAthena*>(Manager);
+    // Core's restore of Epic's check runs only where native Phoebe does (11.00); 10.40's course bots are Epic's too and get
+    // the same steps below.
+    BotManager->CheckForBotBrainActivation();
+    const ptrdiff_t FlagOffset = Natives::UFortServerBotManagerAthena_CanActivateBotsBrainOffset;
+    static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
+    if (!BotManager->CanActivateBotsBrain())
+    {
+        if (!BotControllerClass || !Natives::AFortAthenaAIBotController_StartBehaviorTree || FlagOffset <= 0)
+        {
+            Log::Info(L"The Combine: {}'s course bots keep their brains off (the bot controller's tree start wasn't found)", Manager->GetName().ToStdString());
+            return;
+        }
+        *(reinterpret_cast<uint8_t*>(Manager) + FlagOffset) = 1;
+        for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(GameMode, BotControllerClass))
+        {
+            AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
+            if (Controller && Controller->Pawn)
+            {
+                Natives::AFortAthenaAIBotController_StartBehaviorTree(Actor, nullptr);
+            }
+        }
+    }
+    // BT_Crucible's moves need navigation: BTTask_Crucible_Move picks a point of K2_GetRandomLocationInNavigableRadius
+    // around the next path point and MoveTo paths to it.
+    Log::Info(L"The Combine: {}'s course bots run their behavior trees as the safe zones start; navigation: {}", Manager->GetName().ToStdString(),
+        UAthenaNavSystem::DescribeNavigationData(World));
 #endif
 }

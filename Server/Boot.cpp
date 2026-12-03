@@ -63,6 +63,7 @@
 #include "Camera/FortPlayerCameraZone.h"
 #include "Building/BuildingPropMusicPlayer.h"
 #include "Building/BuildingProp_CreaturePlacer.h"
+#include "Building/BuildingProp_LockDevice.h"
 #include "Building/BuildingProp_DeimosSpawner.h"
 #include "Building/BuildingRift.h"
 #include "Creative/FortActorOptionsComponent.h"
@@ -609,6 +610,8 @@ static void InstallHooks()
             ABuildingProp_DeimosSpawner::HookVTables();
             // 10.40 Creative (#847): the creature placer's rift as its game sets up.
             ABuildingProp_CreaturePlacer::HookVTables();
+            // 11.00 Creative: the Lock Device (LockObject, stripped).
+            ABuildingProp_LockDevice::HookVTables();
             // 7.40+ Creative: the radio's track and playback options (StartSongForOptionsChange, stripped).
             ABuildingPropMusicPlayer::HookNatives();
             // 9.10 Creative: device and prop options (SetPropertyOverrideValues, stripped).

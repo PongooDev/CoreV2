@@ -325,11 +325,14 @@ void AFortPlayerController::ServerCreateBuildingActor_Implementation(const FCrea
 #endif
 }
 
-ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClassData& InBuildingClassData, const FVector& InBuildLoc, const FRotator& InBuildRot, bool bMirrored)
+ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClassData& InBuildingClassData, const FVector& InBuildLoc, const FRotator& InBuildRot, bool bMirrored,
+    bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity)
 {
 #if WITH_SERVER_CODE
     FBuildingClassData BuildingClassData = InBuildingClassData;
-    if (!ValidateBuildingClassData(BuildingClassData))
+    // Best guess at what Trap.Building.Validity.Ignore skips (its only reader is the stripped call): this check. The class
+    // is the server's own pick then. It still runs, since it may adjust the data.
+    if (!ValidateBuildingClassData(BuildingClassData) && !bIgnoreBuildingValidity)
     {
         return nullptr;
     }
@@ -339,7 +342,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
         return nullptr;
     }
     const FGameplayTag InteractBuild{ FName(L"Gameplay.Action.Player.InteractBuild") };
-    if (!CallVirtual<bool>(this, Natives::AFortPlayerController_CanPerformActionIndex, &InteractBuild))
+    if (!bIgnoreInteractBuildCheck && !CallVirtual<bool>(this, Natives::AFortPlayerController_CanPerformActionIndex, &InteractBuild))
     {
         return nullptr;
     }
@@ -352,7 +355,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
         return nullptr;
     }
     FBuildingClassData AffordClassData = BuildingClassData;
-    const bool bCanAfford = CallVirtual<bool>(this, Natives::AFortPlayerController_CanAffordToPlaceBuildableClassIndex, &AffordClassData);
+    const bool bCanAfford = bIgnoreCost || CallVirtual<bool>(this, Natives::AFortPlayerController_CanAffordToPlaceBuildableClassIndex, &AffordClassData);
     const bool bHasRequiredLevel = HasRequiredBuildingLevel(BuildingClassData);
     TArray<ABuildingActor*> ExistingBuildings;
     // 7.00 (CL-4629139) gives CanPlaceBuildableClassInStructuralGrid a sixth argument, the grid query's
@@ -426,8 +429,11 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
     {
         return nullptr;
     }
-    FBuildingClassData PayClassData = BuildingClassData;
-    CallVirtual<int32_t>(this, Natives::AFortPlayerController_PayBuildableClassPlacementCostIndex, &PayClassData);
+    if (!bIgnoreCost)
+    {
+        FBuildingClassData PayClassData = BuildingClassData;
+        CallVirtual<int32_t>(this, Natives::AFortPlayerController_PayBuildableClassPlacementCostIndex, &PayClassData);
+    }
     Score(Building);
     if (AFortPawn* Pawn = MyFortPawn)
     {
@@ -666,16 +672,27 @@ void AFortPlayerController::ServerCreateBuildingActor_ImplementationHK(AFortPlay
 }
 
 ABuildingSMActor* AFortPlayerController::CreateBuildingActorHK(AFortPlayerController* This, const FBuildingClassData& InBuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored,
-    float SyncKey)
+    float SyncKey, bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity)
 {
     FBuildingClassData BuildingClassData = InBuildingClassData;
     BuildingClassData.UpgradeLevel = InBuildingClassData.GetGameUpgradeLevel();
     // The trap's owner's controller (7.40 0x15B0710), null when the tool's owner isn't a player's pawn. The client's sync
     // key (the world's time here) only pairs a predicted piece with the server's; Core's pieces aren't predicted.
     AFortPlayerController* Placer = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(This));
-    ABuildingSMActor* Building = Placer ? Placer->CreateBuildingActor(BuildingClassData, BuildLoc, BuildRot, bMirrored) : nullptr;
-    UE_LOG(LogFortBuilding, Log, TEXT("%s's trap has nothing under it: %s %s for it at (%.0f, %.0f, %.0f)"), Placer ? *Placer->GetName() : TEXT("nobody"),
-        BuildingClassData.BuildingClass ? *BuildingClassData.BuildingClass->GetName() : TEXT("(no class)"), Building ? TEXT("placed") : TEXT("can't be placed"), BuildLoc.X, BuildLoc.Y, BuildLoc.Z);
+    // 10.20 on, from the context trap's item tags (11.01 0x1DCF3B0): Trap.IgnoreInteractBuildCheck, passed as true only
+    // while CanPerformAction(Gameplay.Action.Player.InteractBuild) refuses; Trap.ExtraPiece.Cost.Ignore;
+    // Trap.Building.Validity.Ignore. The thrown Zapper Trap (TID_ZippyTroutTrap_Context) has all three. Its throw ability
+    // (Gameplay.Action.Player.Medium) blocks InteractBuild until PostThrowCancelDelay, 0.4 s after the throw, so without the
+    // first a trap that lands sooner gets no piece (#900).
+    const bool bFlags = Natives::AFortDecoTool_ServerCreateBuildingAndSpawnDeco_bCreateBuildingIgnoreFlags;
+    bIgnoreInteractBuildCheck = bFlags && bIgnoreInteractBuildCheck;
+    bIgnoreCost = bFlags && bIgnoreCost;
+    bIgnoreBuildingValidity = bFlags && bIgnoreBuildingValidity;
+    ABuildingSMActor* Building =
+        Placer ? Placer->CreateBuildingActor(BuildingClassData, BuildLoc, BuildRot, bMirrored, bIgnoreInteractBuildCheck, bIgnoreCost, bIgnoreBuildingValidity) : nullptr;
+    UE_LOG(LogFortBuilding, Log, TEXT("%s's trap has nothing under it: %s %s for it at (%.0f, %.0f, %.0f), ignoring interact build %d, cost %d, validity %d"),
+        Placer ? *Placer->GetName() : TEXT("nobody"), BuildingClassData.BuildingClass ? *BuildingClassData.BuildingClass->GetName() : TEXT("(no class)"),
+        Building ? TEXT("placed") : TEXT("can't be placed"), BuildLoc.X, BuildLoc.Y, BuildLoc.Z, bIgnoreInteractBuildCheck ? 1 : 0, bIgnoreCost ? 1 : 0, bIgnoreBuildingValidity ? 1 : 0);
     return Building;
 }
 

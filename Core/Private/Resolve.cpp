@@ -16368,6 +16368,13 @@ bool Finder::ResolveCreateBuildingAndSpawnDecoLive()
     Log::Info(L"Finder: AFortDecoTool::ServerCreateBuildingAndSpawnDeco_Implementation (slot 0x{:X}, 0x{:X}) makes the trap's piece with a stripped call at 0x{:X}", Index,
         Implementation - Finder::ImageBase(), StubCalls[0] - Finder::ImageBase());
 
+    // 10.20 (the thrown Zapper Trap's build) gives the call three more bools, the last at [rsp+40h]: AFortDecoTool's own
+    // call passes false for all three (mov byte ptr [rsp+40h], 0 right after it fetched the world; 10.20 to 11.01, 11.01
+    // 0x1DCF301). 10.00 and earlier stop at the world's time ([rsp+28h]), and those stack slots hold whatever was there.
+    Natives::AFortDecoTool_ServerCreateBuildingAndSpawnDeco_bCreateBuildingIgnoreFlags = FindInstruction(StubCalls[0] - 0x40, StubCalls[0], { 0xC6, 0x44, 0x24, 0x40, 0x00 }) != 0;
+    Log::Info(L"Finder: the trap's piece call {} the trap's ignore flags (interact build check, cost, building validity)",
+        Natives::AFortDecoTool_ServerCreateBuildingAndSpawnDeco_bCreateBuildingIgnoreFlags ? L"passes" : L"has none of");
+
     // The context traps (Battle Royale's Chiller and Damage Trap: UFortContextTrapItemDefinition, tool
     // AFortDecoTool_ContextTrap) override the RPC (8.00 0x15F9B60, 8.20 CL-5625478 0x1700F80 slot 0x13C). With a ContextTrapItemDefinition
     // it takes AutoCreateAttachmentBuildingShapes from that item's FloorTrap (a floor) or WallTrap (a wall), otherwise it

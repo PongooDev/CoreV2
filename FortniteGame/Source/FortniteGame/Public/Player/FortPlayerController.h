@@ -352,7 +352,9 @@ public:
     void ServerCreateBuildingActor_Implementation(const FCreateBuildingActorData& CreateBuildingData);
     // The piece ServerCreateBuildingActor_Implementation places, returned; 7.40's AFortDecoTool::ServerCreateBuildingAndSpawnDeco_
     // Implementation calls it for a trap's floor (Core's name: the build's call is into the stub, 21.40 has no name for it).
-    ABuildingSMActor* CreateBuildingActor(const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
+    // The bIgnore flags are a trap's (CreateBuildingActorHK), false for a piece the player builds.
+    ABuildingSMActor* CreateBuildingActor(const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, bool bIgnoreInteractBuildCheck = false,
+        bool bIgnoreCost = false, bool bIgnoreBuildingValidity = false);
     void ServerEditBuildingActor_Implementation(ABuildingSMActor* BuildingActorToEdit, UClass* NewBuildingClass, int32_t RotationIterations, bool bMirrored);
     void ServerBeginEditingBuildingActor_Implementation(ABuildingSMActor* BuildingActorToEdit);
     void ServerEndEditingBuildingActor_Implementation(ABuildingSMActor* BuildingActorToStopEditing);
@@ -477,7 +479,8 @@ private:
     void ExecuteEditTool(ABuildingSMActor* EditActor);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FCreateBuildingActorData& CreateBuildingData);
-    static ABuildingSMActor* CreateBuildingActorHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, float SyncKey);
+    static ABuildingSMActor* CreateBuildingActorHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, float SyncKey,
+        bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity);
     static void ServerEditBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToEdit, UClass* NewBuildingClass, int32_t RotationIterations, bool bMirrored);
     static void ServerBeginEditingBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToEdit);
     static void ServerEndEditingBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToStopEditing);

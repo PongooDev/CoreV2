@@ -963,6 +963,8 @@ namespace Natives
     inline uint8_t* AFortDecoTool_ServerCreateBuildingAndSpawnDeco_CreateBuildingCall = nullptr;
     // The same call in AFortDecoTool_ContextTrap's override (8.00 0x15F9D4E, 8.20 0x170117C), which the Chiller and Damage Trap use.
     inline uint8_t* AFortDecoTool_ContextTrap_ServerCreateBuildingAndSpawnDeco_CreateBuildingCall = nullptr;
+    // 10.20 on: both calls pass three more bools after the world's time, from the trap item's Trap.* tags.
+    inline bool AFortDecoTool_ServerCreateBuildingAndSpawnDeco_bCreateBuildingIgnoreFlags = false;
     // From 8.00 (Finder::ResolveOctopusTowhookLive): the Baller's grapple. The call in AFortOctopusTowhookAttachableProjectile::
     // OnRep_ReplicatedAttachedInfo (8.00 0x161C3BD, 8.20 CL-5625478 0x1723E7C) that hands the hit to the owning
     // AFortOctopusVehicle, a call into the shared empty function. UPrimitiveComponent::GetBodyInstance's slot and

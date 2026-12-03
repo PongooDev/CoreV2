@@ -837,6 +837,15 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
                 // FinishRestartPlayer makes the move once both sides are ready (RespawnPlayerAfterDeath waits for that).
                 const bool bClientIsReady = RespawnData.bClientIsReady;
                 const bool bServerIsReady = RespawnData.bServerIsReady;
+                // The pawn starts at the place the death handler worked out, as FinishRestartPlayer leaves it. That place
+                // keeps the game's height limits (#889: a Creative death at Z 138317, killed InstantEnvironmental over
+                // the island's ceiling, got Z 19000), where the death's location plus RespawnHeight put the new pawn back
+                // over the ceiling: it died as it spawned, before possession, and the player stayed dead.
+                if (Place.X != 0.0f || Place.Y != 0.0f || Place.Z != 0.0f)
+                {
+                    RespawnLocation = Place;
+                    RespawnHeight = Place.Z - DeathLocation.Z;
+                }
                 GameRespawnPlace = std::format(L"; the death's respawn place is ({:.0f}, {:.0f}, {:.0f}), where the game {} (the client {} ready for it, the server {})", Place.X, Place.Y, Place.Z,
                     bClientIsReady && bServerIsReady ? L"moves it next" : L"doesn't move it", bClientIsReady ? L"is" : L"isn't", bServerIsReady ? L"is" : L"isn't");
             }

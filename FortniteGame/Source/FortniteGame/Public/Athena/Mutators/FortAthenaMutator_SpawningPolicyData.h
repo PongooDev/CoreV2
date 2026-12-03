@@ -39,8 +39,10 @@ public:
     // (phoebe_cosmetic_data's cosmeticlibrary.weight.default at the library's index).
     DefineUProperty(TAssetPtr<UObject>, CosmeticCustomizationData)
     DefineUStructProperty(FScalableFloat, CosmeticLibraryWeight)
-    // 11.00+: the bots' emotes (Pheobe_Cosmetic_Emotes, FFortBotCosmeticItemDataTableRow rows of AthenaDance assets).
-    DefineOptionalUProperty(TAssetPtr<UObject>, EmotesDataTable)
+    // 11.00+: the bots' emotes (Pheobe_Cosmetic_Emotes, FFortBotCosmeticItemDataTableRow rows of AthenaDance assets). A
+    // reference, not DefineOptionalUProperty's copy: the engine's soft pointer (0x28) is longer than Core's TAssetPtr, so a
+    // copy cut its path off and no table loaded. Read it only where Member_EmotesDataTable.IsAvailable().
+    DefineUProperty(TAssetPtr<UObject>, EmotesDataTable)
     static bool IsAvailable() { return UFortAthenaMutator_SpawningPolicyData::IsAvailable() && StaticClass() && Member_PlayerBotPawn.IsAvailable(); }
     static bool HasCosmeticCustomization()
     {

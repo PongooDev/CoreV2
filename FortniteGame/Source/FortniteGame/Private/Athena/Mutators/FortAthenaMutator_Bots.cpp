@@ -2,6 +2,8 @@
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortGameStateAthena.h"
+#include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "EnvironmentQuery/EnvQuery.h"
@@ -29,6 +31,9 @@ namespace
     // 11.00 (CL-9603448): Epic's own bots mutator, which the Battle Royale playlists' GameplayMod_Phoebe_DM_* modifiers
     // spawn (as BP_Phoebe_Mutator_DM_Solo and its siblings, children of it).
     constexpr const wchar_t* PhoebeMutatorClassPath = L"/Game/Athena/AI/Phoebe/BP_Phoebe_Mutator.BP_Phoebe_Mutator_C";
+    // Its child without a team size's tables, Playlist_DefaultSquad's (GameplayMod_Phoebe_DM). Its parent keeps the native
+    // class's bBotHostileToHumanPlayersOnly (true: the players against bots playlists'), which this one clears.
+    constexpr const wchar_t* PhoebeDeathmatchMutatorClassPath = L"/Game/Athena/AI/Phoebe/BP_Phoebe_Mutator_DM.BP_Phoebe_Mutator_DM_C";
 
     void CheckForBotBrainActivation(AFortGameModeAthena* GameMode)
     {
@@ -47,6 +52,38 @@ UClass* AFortAthenaMutator_Bots::GetPlaylistPhoebeMutatorClass()
     return LoadObject<UClass>(nullptr, PhoebeMutatorClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
 }
 
+std::wstring AFortAthenaMutator_Bots::DescribeSpawningInfos() const
+{
+#if WITH_SERVER_CODE
+    // The spawning update's gate (11.01 CL-9728272 0x13F6DF0): assigned players, spawning infos, and as many bots in them
+    // as the mutator wants (0x13F24C0: the playlist's MaxPlayers less the assigned players).
+    const int32_t AssignedPlayers = Finder::ResolvePhoebeInitializeMMRInfosLive()
+        ? *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(this) + Natives::AFortAthenaMutator_Bots_AssignedPlayersOffset) : -1;
+    const int32_t Infos = Member_CachedMMRSpawningInfo.IsAvailable() && FMMRSpawingInfo::HasELOSpawningInfos() ? CachedMMRSpawningInfo.ELOSpawningInfos.Num() : -1;
+    UWorld* const World = GetWorld();
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    const int32_t MaxPlayers = Playlist && UFortPlaylistAthena::HasMaxPlayers() ? static_cast<int32_t>(Playlist->MaxPlayers) : 0;
+    const std::wstring Name = Playlist ? Playlist->PlaylistNameText() : std::wstring(L"no playlist");
+    if (AssignedPlayers == 0)
+    {
+        return std::format(L"spawns no bots on {}: the match has no assigned players", Name);
+    }
+    if (Infos == 0)
+    {
+        return std::format(L"spawns no bots on {}: it has no spawning infos", Name);
+    }
+    if (!Playlist || MaxPlayers <= AssignedPlayers)
+    {
+        return std::format(L"spawns no bots on {}: {} assigned player(s) fill its {} places", Name, AssignedPlayers, MaxPlayers);
+    }
+    return std::format(L"will spawn {} bots on {} (its {} places less {} assigned player(s), {} spawning info(s))", MaxPlayers - std::max(AssignedPlayers, 0), Name, MaxPlayers,
+        AssignedPlayers, Infos);
+#else
+    return std::wstring();
+#endif
+}
+
 AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameModeAthena* GameMode, int32_t NumBots)
 {
 #if WITH_SERVER_CODE
@@ -59,11 +96,15 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
     // fill the match up to the playlist's MaxPlayers), so NumBots isn't applied.
     if (UClass* PlaylistMutatorClass = GetPlaylistPhoebeMutatorClass())
     {
+        if (UClass* DeathmatchMutatorClass = LoadObject<UClass>(nullptr, PhoebeDeathmatchMutatorClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet))
+        {
+            PlaylistMutatorClass = DeathmatchMutatorClass;
+        }
         FTransform SpawnTransform;
         SpawnTransform.Rotation.W = 1.0f;
         // Owned by the game state, as a playlist modifier's mutators are (11.00 0x1721C70 spawns them with it as owner):
         // the spawning policy's BeginPlay (0x13E1330) registers the mutator with its Owner's (+0xE0) mutator list.
-        // Spawned without one it was never registered, so the game mode never asked it.
+        // With none it isn't registered there.
         UWorld* World = GameMode->GetWorld();
         AActor* GameState = World ? reinterpret_cast<AActor*>(World->GetGameState()) : nullptr;
         AFortAthenaMutator_Bots* Mutator = Cast<AFortAthenaMutator_Bots>(UGameplayStatics::BeginDeferredActorSpawnFromClass(GameMode, PlaylistMutatorClass, SpawnTransform,
@@ -86,9 +127,17 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
             }
             PolicyManager->SpawningPolicyMutatorList.Add(reinterpret_cast<UObject*>(Mutator));
         }
+        // The game mode is another of those observers (11.01 CL-9728272 0x12D0080, into its mutator list component): it asks
+        // the mutators of its list, ShouldPauseWarmupTime among the rest, which holds the warmup while the bots spawn.
+        TArray<UObject*>* const ModeMutators = GameMode->GetGameplayMutatorList();
+        if (ModeMutators)
+        {
+            ModeMutators->AddUnique(reinterpret_cast<UObject*>(Mutator));
+        }
         UObject* Manager = GameMode->GetServerBotManager();
-        Log::Info(L"Battle Royale bots: {} spawns Phoebe on a playlist that has none (Epic's spawning data); the game mode's server bot manager is {}, its spawning policy manager {} ({} polic{})",
-            Mutator->GetName().ToStdString(), Manager ? Manager->GetName().ToStdString() : std::wstring(L"none"),
+        Log::Info(L"Battle Royale bots: Core's forced {} {}; the game mode's server bot manager is {}, its spawning policy manager {} ({} polic{})",
+            Mutator->GetName().ToStdString(), Mutator->DescribeSpawningInfos(),
+            Manager ? Manager->GetName().ToStdString() : std::wstring(L"none"),
             PolicyManager ? reinterpret_cast<UObject*>(PolicyManager)->GetName().ToStdString() : std::wstring(L"none"), PolicyManager ? PolicyManager->SpawningPolicyMutatorList.Num() : 0,
             PolicyManager && PolicyManager->SpawningPolicyMutatorList.Num() == 1 ? L"y" : L"ies");
         return Mutator;

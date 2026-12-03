@@ -129,11 +129,9 @@ public:
     using FProcessIo = FCoreProcessIo;
     static FProcessIo ProcessIo();
 
-    // The backend's settings, from each warmup answer (null: off).
-    void SetSettings(bool bEnabled, const FCoreAthenaBotSettings& InSettings);
-    // The match's playlist has loaded (OnCurrentPlaylistLoaded): where it placed Epic's Phoebe itself, Core's forced
-    // Phoebe mutator (placed before the match was assigned, for the server's first playlist) goes.
-    void HandlePlaylistLoaded();
+    // The backend's settings, from each warmup answer (null: off). bMatchPlaylist: the report was made with the match's
+    // playlist in, so the answer is for its mode; one from before the match's assignment is for no match.
+    void SetSettings(bool bEnabled, const FCoreAthenaBotSettings& InSettings, bool bMatchPlaylist);
     // The players a warmup answer was for (the report's accountIds): the backend has said whether their party fills, so
     // their teams may take bots (PlayerTeamSlots). CoreV2 #330.
     void SetFillAnswered(const std::vector<std::wstring>& AccountIds);
@@ -450,8 +448,10 @@ private:
 
     FWeakObjectPtr GameMode;
     FWeakObjectPtr CurrentAircraft;
-    // The match's AFortAthenaMutator_Bots on a build with Epic's own bots (SetSettings).
-    FWeakObjectPtr NativeBotMutator;
+    // Epic's own bots (11.00+): Force player AIs (or Fill players' teams) puts their mutator on a match's playlist that has
+    // none of its own, once per match.
+    void ForceNativeBots(bool bMatchPlaylist, bool bChanged);
+    bool bNativeBotsSettled = false;
     bool bEnabled = false;
     bool bHasSettings = false;
     // The panel's last Force player AIs / Fill switch, which bEnabled doesn't keep on builds with Epic's own bots.

@@ -921,7 +921,7 @@ void FCoreAthenaBotManager::SetTickEnabled(bool bTickEnabled)
 #endif
 }
 
-void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSettings& InSettings)
+void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSettings& InSettings, bool bMatchPlaylist)
 {
     // Against the panel's switch, not bEnabled, which Epic's own bots keep off: every warmup report's answer counted as a
     // change, and logged the playlist's Phoebe each time (#835).
@@ -931,6 +931,18 @@ void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSet
         || InSettings.bFillPlayerTeams != Settings.bFillPlayerTeams || InSettings.NoFillAccounts != Settings.NoFillAccounts;
     bHasSettings = true;
     bSettingsEnabled = bInEnabled;
+    if (HasNativePlayerBots())
+    {
+        // Epic's own bots (Phoebe, 11.00+): the backport stays off. The playlists Epic gave bots place their own mutator,
+        // with no setting needed.
+        bEnabled = false;
+        Settings = InSettings;
+        if (bInEnabled)
+        {
+            ForceNativeBots(bMatchPlaylist, bChanged);
+        }
+        return;
+    }
     if (!bChanged)
     {
         return;
@@ -944,35 +956,6 @@ void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSet
     }
     bEnabled = bInEnabled;
     Settings = InSettings;
-    if (HasNativePlayerBots())
-    {
-        // Epic's own bots (Phoebe, 11.00+): the backport stays off. The playlists Epic gave bots place their own mutator,
-        // with no setting needed. Force player AIs (or Fill players' teams) puts Phoebe on a playlist that has none.
-        bEnabled = false;
-        if (!bInEnabled)
-        {
-            return;
-        }
-        AFortGameModeAthena* const Athena = GetGameMode();
-        const TArray<AActor*> PlaylistMutators = Athena ? UGameplayStatics::GetAllActorsOfClass(Athena, AFortAthenaMutator_Bots::StaticClass()) : TArray<AActor*>();
-        if (PlaylistMutators.Num() > 0 && !NativeBotMutator.Get())
-        {
-            Log::Info(L"Battle Royale bots: the playlist's own Phoebe ({}) runs the match's bots", PlaylistMutators[0]->GetName().ToStdString());
-            return;
-        }
-        constexpr int32_t FullMatchBots = 100;
-        const int32_t NumBots = Settings.Count > 0 ? Settings.Count : (Settings.bFillPlayerTeams ? FullMatchBots : 0);
-        if (NumBots > 0 && !NativeBotMutator.Get())
-        {
-            UObject* Mutator = reinterpret_cast<UObject*>(AFortAthenaMutator_Bots::SpawnPhoebeMutator(GetGameMode(), NumBots));
-            NativeBotMutator = Mutator;
-            if (!Mutator)
-            {
-                Log::Warning(L"Battle Royale bots: this build has Epic's own player bots, but its bots mutator couldn't be made, so the match has none");
-            }
-        }
-        return;
-    }
     if (bEnabled)
     {
         // The match's bots are on: their update starts, and runs until the match ends (Tick).
@@ -988,34 +971,48 @@ void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSet
     }
 }
 
-void FCoreAthenaBotManager::HandlePlaylistLoaded()
+void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
 {
 #if WITH_SERVER_CODE
-    AActor* const Forced = static_cast<AActor*>(NativeBotMutator.Get());
-    AFortGameModeAthena* const Athena = Forced && HasNativePlayerBots() ? GetGameMode() : nullptr;
-    if (!Athena)
+    AFortGameModeAthena* const Athena = GetGameMode();
+    UWorld* const World = Athena ? Athena->GetWorld() : nullptr;
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (bNativeBotsSettled || !GameState)
     {
         return;
     }
-    // A dedicated server's world starts on a generic playlist (playlist 2) and gets the match's at its assignment, so
-    // Force player AIs placed Phoebe before the match's own modifiers (the Chapter 2 intro's
-    // GameplayMod_Phoebe_DM_SpawnInAir) placed theirs: both drove the one server bot manager.
-    const TArray<AActor*> Mutators = UGameplayStatics::GetAllActorsOfClass(Athena, AFortAthenaMutator_Bots::StaticClass());
-    for (AActor* Mutator : Mutators)
+    // A dedicated server's world waits on no playlist of its own until its match is assigned. A mutator placed there (as
+    // Core's forced one was) has no assigned players (+0x438, its BeginPlay's only read of them) and builds its spawning
+    // infos in the assignment's broadcast, before the game mode takes the match's playlist: for 0 bots, once and for all
+    // (11.00 CL-9603448 InitializeMMRInfos 0x13F5670, UpdateSpawningInfos), so its spawning update never spawned one
+    // (CoreV2 #896). Epic's are placed by the playlist's modifiers as the playlist loads; the forced one is placed at the
+    // first answer after that (AFortGameModeAthena::HandleCurrentPlaylistLoaded asks for it), still before
+    // HandleMatchHasStarted asks the mutators to hold the warmup.
+    if (!bMatchPlaylist)
     {
-        if (Mutator && Mutator != Forced)
+        if (bChanged)
         {
-            Log::Info(L"Battle Royale bots: the match's playlist placed its own Phoebe ({}), so Core's forced {} goes", Mutator->GetName().ToStdString(), Forced->GetName().ToStdString());
-            NativeBotMutator = static_cast<const UObject*>(nullptr);
-            Forced->K2_DestroyActor();
-            // Its EndPlay emptied the shared server bot manager's bus drop caches.
-            UObject* const Manager = Athena->GetServerBotManager();
-            if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
-            {
-                reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->RefillBusDropCaches();
-            }
-            return;
+            Log::Info(L"Battle Royale bots: {} is on; Epic's Phoebe is placed once the match's playlist is in, where that has none of its own",
+                Settings.Count > 0 ? L"Force player AIs" : L"Fill players' teams with bots");
         }
+        return;
+    }
+    // Too late for this match: the bots ride the bus.
+    if (static_cast<uint8_t>(GameState->GamePhase) > EAthenaGamePhase::GetWarmup())
+    {
+        return;
+    }
+    bNativeBotsSettled = true;
+    const TArray<AActor*> PlaylistMutators = UGameplayStatics::GetAllActorsOfClass(Athena, AFortAthenaMutator_Bots::StaticClass());
+    if (PlaylistMutators.Num() > 0)
+    {
+        Log::Info(L"Battle Royale bots: the playlist's own Phoebe ({}) runs the match's bots", PlaylistMutators[0]->GetName().ToStdString());
+        return;
+    }
+    constexpr int32_t FullMatchBots = 100;
+    if (!AFortAthenaMutator_Bots::SpawnPhoebeMutator(Athena, Settings.Count > 0 ? Settings.Count : FullMatchBots))
+    {
+        Log::Warning(L"Battle Royale bots: this build has Epic's own player bots, but its bots mutator couldn't be made, so the match has none");
     }
 #endif
 }

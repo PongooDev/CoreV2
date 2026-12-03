@@ -1346,6 +1346,9 @@ namespace
         bool bAsking = false;
         // A phase changed while a report was out: it is reported again as soon as that one is answered.
         bool bReportAgain = false;
+        // The match's playlist is in (HandleCurrentPlaylistLoaded), so a report from here on is of its mode. The game state's
+        // bPlaylistDataIsLoaded is only set after that broadcast (11.01 CL-9728272 0x1335B33 after 0x1335AE6).
+        bool bMatchPlaylist = false;
         // The backend has no such route (one from before Core-Backend #122): it isn't asked again.
         bool bUnsupported = false;
         // The bus has left and the backend has heard so.
@@ -1662,7 +1665,7 @@ namespace
     void WarmupAnswered(const std::shared_ptr<FWarmupWatch>& Watch);
 
     void ReportWarmup(const std::shared_ptr<FWarmupWatch>& Watch, const std::wstring& Phase, const std::vector<std::wstring>& AccountIds, float SecondsLeft,
-        const std::string& Playlist)
+        const std::string& Playlist, bool bMatchPlaylist)
     {
         std::string Ids;
         for (const std::wstring& Id : AccountIds)
@@ -1684,7 +1687,7 @@ namespace
         Watch->bAsking = true;
         BackendRequest::PostJson(L"Battle Royale warmup report", L"/fortnite/api/game/v2/matchmakingservice/warmup",
             std::format("{{\"phase\":\"{}\",\"accountIds\":[{}],\"secondsLeft\":{:.1f}{}{}}}", NarrowId(Phase), Ids, std::max(SecondsLeft, 0.0f), Playlist, BotNames),
-            FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Watch, AccountIds](uint32_t Status, const std::string& Body)
+            FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Watch, AccountIds, bMatchPlaylist](uint32_t Status, const std::string& Body)
         {
             // {warmupSeconds: a number or null, lateJoin, sessionId, open, maxPlayers, parties}. Anything else (no
             // answer) keeps what the server has.
@@ -1712,7 +1715,7 @@ namespace
             const int32_t MegaStormPercent = !StormPercent.empty() && std::isdigit(static_cast<unsigned char>(StormPercent[0]))
                 ? std::clamp(std::atoi(StormPercent.c_str()), 0, 100) : -1;
             GameThread::Enqueue([Watch, AccountIds, Status, bAnswered, WarmupSeconds, bLateJoin, bOpen, MaxPlayers, Parties = std::move(Parties), bBots, BotSettings, NoFill = std::move(NoFill),
-                MegaStormPercent, bModeOff, BotsModeOff = std::move(BotsModeOff), bTakenBotNames, TakenBotNames = std::move(TakenBotNames)]() mutable
+                MegaStormPercent, bMatchPlaylist, bModeOff, BotsModeOff = std::move(BotsModeOff), bTakenBotNames, TakenBotNames = std::move(TakenBotNames)]() mutable
             {
                 Watch->bAsking = false;
                 if (bModeOff && !Watch->bLoggedBotsModeOff)
@@ -1724,7 +1727,7 @@ namespace
                 {
                     if (FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get())
                     {
-                        BotManager->SetSettings(bBots, BotSettings);
+                        BotManager->SetSettings(bBots, BotSettings, bMatchPlaylist);
                         // The players this report named: their fill choice is in this answer (CoreV2 #330).
                         BotManager->SetFillAnswered(AccountIds);
                         if (bTakenBotNames)
@@ -2311,7 +2314,39 @@ namespace
         {
             Watch->bOpen = false;
         }
-        ReportWarmup(Watch, GameState->GamePhase.ToString(), ConnectedAccounts(GameMode), SecondsLeft, ReportedPlaylist(GameMode));
+        std::vector<std::wstring> Accounts = ConnectedAccounts(GameMode);
+        // Epic's own bots are asked for as the match's playlist loads (RequestNativeBotSettings), before its players
+        // connect: the backend finds the match, and its mode's, custom key's and tournament's bots, by the players assigned
+        // to it.
+        if (Accounts.empty() && Watch->bMatchPlaylist && FCoreAthenaBotManager::HasNativePlayerBots())
+        {
+            for (const std::pair<uint8_t, std::wstring>& Reservation : GameMode->GetTeamReservations())
+            {
+                if (IsAccountId(Reservation.second))
+                {
+                    Accounts.push_back(Reservation.second);
+                }
+            }
+        }
+        ReportWarmup(Watch, GameState->GamePhase.ToString(), Accounts, SecondsLeft, ReportedPlaylist(GameMode), Watch->bMatchPlaylist);
+    }
+
+    // The match's playlist is in: its mode's settings are asked for at once (a report that is out was made without it, so
+    // another follows), for ForceNativeBots to place Epic's bots before the match starts.
+    void RequestNativeBotSettings(AFortGameModeAthena* GameMode)
+    {
+        std::shared_ptr<FWarmupWatch> Watch = FCoreAthenaBotManager::HasNativePlayerBots() ? WarmupOf(GameMode) : nullptr;
+        if (!Watch)
+        {
+            return;
+        }
+        Watch->bMatchPlaylist = true;
+        if (Watch->bAsking)
+        {
+            Watch->bReportAgain = true;
+            return;
+        }
+        ReportWarmupNow(GameMode);
     }
 
     // The report's timer: its handle is spent once it runs.
@@ -3765,10 +3800,7 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
     }
     // The game state broadcasts it right after the playlist's modifiers registered (OnPlaylistDataLoadCompleted, 6.01
     // 0xC1C6A0, after UpdatePlaylistDependentData), so their mutators have taken the match's property overrides.
-    if (FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get())
-    {
-        BotManager->HandlePlaylistLoaded();
-    }
+    RequestNativeBotSettings(this);
     if (AFortGameStateAthena* GameState = AthenaGameStateOf(this))
     {
         GameState->ReportPropertyOverrides();

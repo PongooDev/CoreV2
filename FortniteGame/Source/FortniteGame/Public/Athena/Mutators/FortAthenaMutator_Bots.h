@@ -6,6 +6,14 @@
 
 class AFortGameModeAthena;
 
+// The match's spawning infos of the bots mutator (11.00+), which InitializeMMRInfos fills; with none no bot spawns.
+struct FMMRSpawingInfo
+{
+    DefineUnrealStruct(FMMRSpawingInfo, FortniteGame)
+    DefineUProperty(TArray<UObject*>, ELOSpawningInfos)
+    static bool HasELOSpawningInfos() { return Member_ELOSpawningInfos.IsAvailable(); }
+};
+
 // The player bots' mutator (8.20+): an EQS spawning policy whose items (UFortAthenaMutator_PlayerBotSpawningPolicyData)
 // spawn bots through the game mode's server bot manager. Its BeginPlay (10.40 CL-9380822 0x12C58B0) has the game mode
 // make that manager from ServerBotManagerClass (the call AFortGameModeAthena::CreateServerBotManager restores), then counts
@@ -25,6 +33,7 @@ public:
     // 11.00+: the bots leave the warmup in the air with the players (BP_Phoebe_Mutator_DM_SpawnInAir, the Chapter 2 intro's
     // playlists): UFortServerBotManagerAthena::SetPlayerBotsRestartLeft. False on builds without it.
     DefineOptionalUProperty(bool, bSpawnInAir)
+    DefineUStructProperty(FMMRSpawingInfo, CachedMMRSpawningInfo)
     // 11.00+ (CL-9562734 0x1401230, intact): spawns BotPawnClass through the game mode's server bot manager's SpawnBot
     // with CacheBotData, at InSpawnLocation (InSpawnLocator's when given; a random yaw without a rotation), then hands the
     // bot to the mutator as its spawning policy does with the bots it spawns (vtable +0xB20).
@@ -34,9 +43,13 @@ public:
     // Blueprints and queries (BP_PhoebeManager, BP_PlayerPawn_Athena_Phoebe, EQS_Phoebe_BaseNavigation and
     // EQS_Phoebe_SpawnAroundPOI) but no playlist, level or mutator Blueprint that places this mutator, so Core fills it with
     // them: one bot policy item for up to NumBots bots. Null when the build lacks a class, member or asset.
+    // 11.00+: once the match's playlist is in, as a playlist's modifier would place it. Its BeginPlay takes the players
+    // the match was assigned and builds its spawning infos from them and the playlist's size; it never reads them again.
     static AFortAthenaMutator_Bots* SpawnPhoebeMutator(AFortGameModeAthena* GameMode, int32_t NumBots);
     // BP_Phoebe_Mutator_C, Epic's bots mutator that Chapter 2's playlists place (11.00+); null on builds without it.
     static UClass* GetPlaylistPhoebeMutatorClass();
+    // Core's: what a forced mutator of 11.00+ will spawn, or why it spawns nothing, for the log.
+    std::wstring DescribeSpawningInfos() const;
 
     // 11.00 (CL-9603448): the two places Phoebe's warmup pause ends (21.40's UAthenaAIServicePlayerBots names), which 11.00
     // keeps without their game mode part (Finder::ResolvePhoebeWarmupUnpauseLive): OnAllBotsSpawned (slot 0x164), which

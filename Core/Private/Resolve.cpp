@@ -17182,6 +17182,24 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
             Candidates, ApplyGadgetData - Finder::ImageBase(), TrackedAttributesNum);
         return Bind;
     }
+    // 11.00 (CL-9603448 0x1B4AC50, CL-9562734 the same) binds, only for a gadget with
+    // bDestroyGadgetWhenTrackedAttributesIsZero (test byte ptr [r13+6ACh], 1 at 0x1B4AF8A), a handler with an
+    // FGameplayAttribute payload: lea rax, 0x1B5CBE0 (0x1B4AFCF). Its body is stripped down to the payload's destruction,
+    // mov rcx, [r9]; test rcx, rcx; jnz FMemory::Free; ret (49 8B 09 48 85 C9 0F 85 rel32 C3), and nothing else takes its
+    // address. Looked for only where no shared empty function is bound.
+    if (Leas.empty())
+    {
+        for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Function))
+        {
+            const uint8_t* Body = reinterpret_cast<const uint8_t*>(Taken);
+            if (IsInText(Taken) && IsInText(Taken + 12) && Body[0] == 0x49 && Body[1] == 0x8B && Body[2] == 0x09 && Body[3] == 0x48 && Body[4] == 0x85
+                && Body[5] == 0xC9 && Body[6] == 0x0F && Body[7] == 0x85 && Body[12] == 0xC3)
+            {
+                Leas.push_back(Lea);
+            }
+        }
+        Bind.bAttributePayload = !Leas.empty();
+    }
     if (Leas.empty())
     {
         Log::Info(L"Finder: AFortPlayerControllerZone::ApplyGadgetItemAttributeSet (0x{:X}) binds no stripped handler: the tracked attributes' handler is native in this build",
@@ -17190,7 +17208,9 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
     }
     if (Leas.size() != 1)
     {
-        Log::Error(L"Finder: AFortPlayerControllerZone::ApplyGadgetItemAttributeSet (0x{:X}) takes the shared empty function's address {} times, not once", Function - Finder::ImageBase(), Leas.size());
+        Log::Error(L"Finder: AFortPlayerControllerZone::ApplyGadgetItemAttributeSet (0x{:X}) takes the {} address {} times, not once", Function - Finder::ImageBase(),
+            Bind.bAttributePayload ? L"payload-only stub's" : L"shared empty function's", Leas.size());
+        Bind.bAttributePayload = false;
         return Bind;
     }
     // 3.5-6.10 (5.10 CL-4240749 0x1190D90): the item's guid goes into the controller's one GadgetTrackedAttributeItemInstanceId.
@@ -17228,10 +17248,34 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
             }
         }
     }
+    // 11.00 keeps the set's address in r14 (lea r14, [rdi+23B0h] at 0x1B4ACB3; mov rcx, r14 before FindId 0x1672BB0 and
+    // Add 0x1B44E50), taken only when neither form above finds one.
+    if (!Maps)
+    {
+        std::unordered_map<ptrdiff_t, std::vector<uintptr_t>> ThisCalls;
+        for (const auto& [Displacement, Callee] : Finder::MemberThisCallsThroughRegister(Function))
+        {
+            std::vector<uintptr_t>& Callees = ThisCalls[Displacement];
+            if (std::find(Callees.begin(), Callees.end(), Callee) == Callees.end())
+            {
+                Callees.push_back(Callee);
+            }
+        }
+        for (const auto& [Displacement, Callees] : ThisCalls)
+        {
+            if (Displacement >= 0x400 && Callees.size() >= 2)
+            {
+                ++Maps;
+                Bind.ItemInstanceIds = Displacement;
+                MapCallees = Callees;
+            }
+        }
+    }
     if (Maps != 1)
     {
         Log::Error(L"Finder: AFortPlayerControllerZone::ApplyGadgetItemAttributeSet (0x{:X}): {} candidates for the map of applied gadgets", Function - Finder::ImageBase(), Maps);
         Bind.ItemInstanceIds = -1;
+        Bind.bAttributePayload = false;
         return Bind;
     }
     // Which container it is. 6.31 (+0x1D00) to 7.20 keep a TMap<const UFortGadgetItemDefinition*, FGuid> (6.31 0x1311112:
@@ -17258,8 +17302,9 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
         }
     }
     Bind.Lea = reinterpret_cast<uint8_t*>(Leas.front());
-    Log::Info(L"Finder: AFortPlayerControllerZone::ApplyGadgetItemAttributeSet (0x{:X}) binds the stripped tracked attribute handler at 0x{:X}, the applied gadgets at +0x{:X} ({})",
-        Function - Finder::ImageBase(), Leas.front() - Finder::ImageBase(), Bind.ItemInstanceIds, Bind.bItemGuidSet ? L"a set of their items' guids" : L"a map of each gadget to its item's guid");
+    Log::Info(L"Finder: AFortPlayerControllerZone::ApplyGadgetItemAttributeSet (0x{:X}) binds the stripped tracked attribute handler at 0x{:X}{}, the applied gadgets at +0x{:X} ({})",
+        Function - Finder::ImageBase(), Leas.front() - Finder::ImageBase(), Bind.bAttributePayload ? L" (with an FGameplayAttribute payload)" : L"", Bind.ItemInstanceIds,
+        Bind.bItemGuidSet ? L"a set of their items' guids" : L"a map of each gadget to its item's guid");
     return Bind;
 }
 

@@ -716,6 +716,89 @@ std::vector<std::pair<ptrdiff_t, uintptr_t>> Finder::MemberThisCalls(uintptr_t F
     return Calls;
 }
 
+std::vector<std::pair<ptrdiff_t, uintptr_t>> Finder::MemberThisCallsThroughRegister(uintptr_t Function)
+{
+    constexpr int32_t MaxInstructionsBeforeCall = 3;
+    const auto IsCalleeSaved = [](int32_t Register)
+    {
+        return Register == 3 || Register == 6 || Register == 7 || Register >= 12;
+    };
+    std::vector<std::pair<ptrdiff_t, uintptr_t>> Calls;
+    // The member each callee-saved register holds, -1 when none.
+    ptrdiff_t Held[16];
+    std::fill(std::begin(Held), std::end(Held), static_cast<ptrdiff_t>(-1));
+    ptrdiff_t ThisDisplacement = -1;
+    int32_t SinceThis = 0;
+    ForEachInstruction(Function, [&](uintptr_t Address, const hde64s& Instruction)
+    {
+        const int32_t Reg = Instruction.modrm_reg | (Instruction.rex_r << 3);
+        const int32_t Rm = Instruction.modrm_rm | (Instruction.rex_b << 3);
+        const bool bModRm = (Instruction.flags & F_MODRM) != 0;
+        if (Instruction.opcode == 0xE8 && !Instruction.opcode2)
+        {
+            if (ThisDisplacement >= 0)
+            {
+                Calls.emplace_back(ThisDisplacement, RelativeTarget(Address, 1, 5));
+            }
+            ThisDisplacement = -1;
+            return;
+        }
+        // The register an instruction writes: reg-field destinations (mov, lea, movsxd, the ALU r64 forms) and
+        // register-direct rm destinations (mov, the ALU and immediate forms, inc/dec, shifts).
+        int32_t Written = -1;
+        if (bModRm && !Instruction.opcode2)
+        {
+            switch (Instruction.opcode)
+            {
+            case 0x8B: case 0x8D: case 0x63: case 0x03: case 0x0B: case 0x13: case 0x1B: case 0x23: case 0x2B: case 0x33:
+                Written = Reg;
+                break;
+            case 0x89: case 0x01: case 0x09: case 0x11: case 0x19: case 0x21: case 0x29: case 0x31: case 0x81: case 0x83:
+            case 0xC7: case 0xFF: case 0xC1: case 0xD1: case 0xD3: case 0xF7:
+                Written = Instruction.modrm_mod == 3 ? Rm : -1;
+                break;
+            default:
+                break;
+            }
+        }
+        else if (bModRm && (Instruction.modrm_mod == 3 || Instruction.opcode2 == 0xB6 || Instruction.opcode2 == 0xB7 || Instruction.opcode2 == 0xBE
+            || Instruction.opcode2 == 0xBF || Instruction.opcode2 == 0xAF || (Instruction.opcode2 & 0xF0) == 0x40))
+        {
+            Written = Reg;
+        }
+        else if (!bModRm && Instruction.opcode >= 0x58 && Instruction.opcode <= 0x5F)
+        {
+            Written = (Instruction.opcode - 0x58) | (Instruction.rex_b << 3);
+        }
+        else if (!bModRm && Instruction.opcode >= 0xB8 && Instruction.opcode <= 0xBF)
+        {
+            Written = (Instruction.opcode - 0xB8) | (Instruction.rex_b << 3);
+        }
+
+        const bool bThisMove = Instruction.opcode == 0x8B && !Instruction.opcode2 && Instruction.rex_w && Instruction.modrm_mod == 3 && Reg == 1;
+        if (bThisMove)
+        {
+            ThisDisplacement = IsCalleeSaved(Rm) ? Held[Rm] : -1;
+            SinceThis = 0;
+        }
+        else if (ThisDisplacement >= 0 && (Written == 1 || ++SinceThis > MaxInstructionsBeforeCall))
+        {
+            ThisDisplacement = -1;
+        }
+
+        const int32_t LeaDestination = MemberLeaDestination(Instruction);
+        if (LeaDestination >= 0 && IsCalleeSaved(LeaDestination))
+        {
+            Held[LeaDestination] = static_cast<int32_t>(Instruction.disp.disp32);
+        }
+        else if (Written >= 0 && Written < 16)
+        {
+            Held[Written] = -1;
+        }
+    });
+    return Calls;
+}
+
 ptrdiff_t Finder::LastBroadcastDelegateOffset(uintptr_t Function)
 {
     // The invocation list's lock count: +0x14 in the heap layout (4.2 on), +0x64 in the inline one (TInlineAllocator<1>).

@@ -7,6 +7,7 @@
 
 class AFortPlayerState;
 class UFortGadgetItemDefinition;
+struct FGameplayAttribute;
 
 // What a player's client is told of their death (ClientOnPawnDied), which the controller keeps as PlayerDeathReport.
 // PrepareDeathReport (1.10 0x8DB450) fills the killer from the death's instigating controller: none for a fall or the
@@ -83,6 +84,8 @@ private:
 
     static void HookGadgetTrackedAttributeDelegate();
     static void OnGadgetTrackedAttributeChangedHK(AFortPlayerControllerZone* This, float NewValue, const void* ModCallbackData);
+    // 11.00's binding passes the tracked attribute as a by-value payload, which the handler destroys.
+    static void OnGadgetTrackedAttributeChangedPayloadHK(AFortPlayerControllerZone* This, float NewValue, const void* ModCallbackData, FGameplayAttribute* Attribute);
     // The tracked attributes' item goes (on the next tick, out of the ability system's attribute update), and every
     // client plays the gadget's destroy effects.
     void DestroyGadgetTrackedAttributeItem(const FGuid& ItemGuid, const UFortGadgetItemDefinition* GadgetItemDefinition);

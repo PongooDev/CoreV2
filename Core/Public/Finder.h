@@ -179,6 +179,11 @@ namespace Finder
     // bSibBase also takes a base-only SIB form, [r12+disp32] (49 8D 8C 24): 7.30 (CL-4834550) keeps the controller in r12
     // (AFortPlayerControllerZone::ApplyGadgetItemAttributeSet 0x1432290: lea rcx, [r12+1EA8h]).
     std::vector<std::pair<ptrdiff_t, uintptr_t>> MemberThisCalls(uintptr_t Function, bool bSibBase = false);
+    // MemberThisCalls' form through a callee-saved register: `lea r64, [reg+disp32]` into rbx, rsi, rdi or r12-r15, then
+    // `mov rcx, r64` up to 3 instructions before a `call rel32`, while the register keeps the member. 11.00
+    // (CL-9603448 AFortPlayerControllerZone::ApplyGadgetItemAttributeSet 0x1B4AC50: lea r14, [rdi+23B0h]; mov rcx, r14
+    // before its FindId and, 0x280 bytes on, its Add).
+    std::vector<std::pair<ptrdiff_t, uintptr_t>> MemberThisCallsThroughRegister(uintptr_t Function);
     // The offset of the native multicast delegate the function broadcasts last, from the object it loads it off (an
     // unreflected TMulticastDelegate member): an inlined TMulticastDelegate::Broadcast (UE 4.21: lea r14, [r15+210h];
     // inc dword ptr [r14+14h], the invocation list's lock count) wins over a call of the out-of-line one (UE 4.16-4.20:
@@ -652,6 +657,9 @@ namespace Finder
         ptrdiff_t ItemInstanceIds = -1;
         // 7.30+: the container is a TSet<FGuid> of the items, not 6.31-7.20's TMap of each gadget to its item's guid.
         bool bItemGuidSet = false;
+        // 11.00: the bound handler is a stub of its own that only destroys the FGameplayAttribute payload the delegate
+        // passes it by value (4th argument), not the shared empty function.
+        bool bAttributePayload = false;
     };
     FGadgetTrackedAttributeBind GadgetTrackedAttributeBind(ptrdiff_t TrackedAttributesOffset, bool bSingleItemGuid);
     // AFortPlayerPawnAthena::BeginSkydiving (Natives::AFortPlayerPawnAthena_BeginSkydiving), for Battle Royale's player

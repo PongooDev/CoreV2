@@ -276,6 +276,9 @@ namespace Natives
     inline ptrdiff_t AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds = -1;
     // 7.30+: that member is a TSet<FGuid> of the items (Finder::GadgetTrackedAttributeBind's bItemGuidSet).
     inline bool AFortPlayerControllerZone_bGadgetTrackedAttributeItemGuidSet = false;
+    // 11.00: the restored handler is bound with an FGameplayAttribute payload, and only for a gadget with
+    // bDestroyGadgetWhenTrackedAttributesIsZero (Finder::GadgetTrackedAttributeBind's bAttributePayload).
+    inline bool AFortPlayerControllerZone_bGadgetTrackedAttributeHandlerHasPayload = false;
     // UFortGadgetItemDefinition::ApplyGadgetData(InventoryOwner, Item, bArg) (9.00 CL-6337466 0x14F62B0, 8.51 0x144ED60,
     // 8.50 0x1450510), from Finder::GadgetTrackedAttributeBind. InventoryOwner is the controller's
     // IFortInventoryOwnerInterface. Its ability set (ApplyGadgetItemAbilitySet, 9.00 0x17D5490) and attribute set

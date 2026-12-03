@@ -296,6 +296,16 @@ void AFortPlayerControllerZone::OnGadgetTrackedAttributeChangedHK(AFortPlayerCon
     This->OnGadgetTrackedAttributeChanged(NewValue, ModCallbackData);
 }
 
+void AFortPlayerControllerZone::OnGadgetTrackedAttributeChangedPayloadHK(AFortPlayerControllerZone* This, float NewValue, const void* ModCallbackData, FGameplayAttribute* Attribute)
+{
+    This->OnGadgetTrackedAttributeChanged(NewValue, ModCallbackData);
+    // MSVC's callee destroys a by-value argument: the stripped stub only did this (frees AttributeName's buffer).
+    if (Attribute)
+    {
+        Attribute->~FGameplayAttribute();
+    }
+}
+
 void AFortPlayerControllerZone::OnGadgetTrackedAttributeChanged(float NewValue, const void* ModCallbackData)
 {
 #if WITH_SERVER_CODE
@@ -405,8 +415,12 @@ bool AFortPlayerControllerZone::KeepGadgetTrackedAttributes(UFortWorldItem* Item
     // filled the entry isn't in the build; Core writes it from the stripped drop, before RemoveGadgetData takes the set.
     FFortItemEntry* Entry = Item ? &static_cast<FFortItemEntry&>(Item->ItemEntry) : nullptr;
     const UFortGadgetItemDefinition* Gadget = Entry ? Cast<UFortGadgetItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr;
-    if (!Gadget || !Pawn || Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds >= 0 || !UFortGadgetItemDefinition::HasTrackedAttributes()
-        || !FFortItemEntry::HasGenericAttributeValues() || EFortItemEntryState::GetGenericAttributeValueSet() == Reflection::InvalidEnumValue)
+    // Where Core's OnGadgetTrackedAttributeChanged is bound it keeps the entry current already; 11.00 binds it only for a
+    // gadget with bDestroyGadgetWhenTrackedAttributesIsZero (the glider item, not the Bandage Bazooka).
+    if (!Gadget || !Pawn || !UFortGadgetItemDefinition::HasTrackedAttributes() || !FFortItemEntry::HasGenericAttributeValues()
+        || EFortItemEntryState::GetGenericAttributeValueSet() == Reflection::InvalidEnumValue
+        || (Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds >= 0
+            && (!Natives::AFortPlayerControllerZone_bGadgetTrackedAttributeHandlerHasPayload || Gadget->bDestroyGadgetWhenTrackedAttributesIsZero)))
     {
         return false;
     }
@@ -611,7 +625,9 @@ void AFortPlayerControllerZone::HookGadgetTrackedAttributeDelegate()
     }
     Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds = ItemInstanceIds;
     Natives::AFortPlayerControllerZone_bGadgetTrackedAttributeItemGuidSet = Bind.bItemGuidSet;
-    Hooks::RedirectAddress(L"AFortPlayerControllerZone::OnGadgetTrackedAttributeChanged (ApplyGadgetItemAttributeSet's binding)", Bind.Lea, reinterpret_cast<void*>(&OnGadgetTrackedAttributeChangedHK));
+    Natives::AFortPlayerControllerZone_bGadgetTrackedAttributeHandlerHasPayload = Bind.bAttributePayload;
+    Hooks::RedirectAddress(L"AFortPlayerControllerZone::OnGadgetTrackedAttributeChanged (ApplyGadgetItemAttributeSet's binding)", Bind.Lea,
+        Bind.bAttributePayload ? reinterpret_cast<void*>(&OnGadgetTrackedAttributeChangedPayloadHK) : reinterpret_cast<void*>(&OnGadgetTrackedAttributeChangedHK));
 }
 
 void AFortPlayerControllerZone::HookVTables()

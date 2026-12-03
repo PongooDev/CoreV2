@@ -79,10 +79,13 @@ private:
     DECLARE_FUNCTION(execOnPossesedPawnDied);
     static inline UFunction* PossesedPawnDiedFunction = nullptr;
 
-    // Core's backstop where the bot's JumpOffBus evaluator left AIEvaluator_JumpOffBus_Destination unset (FLT_MAX): the
-    // spot Epic's drop pick gives without POI places (UFortServerBotManagerAthena::PickBusDropFoundation), written to the
-    // key the evaluator writes, so BT_Phoebe's Dive and Glide tasks have a destination.
-    void EnsureBusDropDestination();
+    // Core's backstop where the bot's JumpOffBus evaluator left AIEvaluator_JumpOffBus_Destination unset (FLT_MAX): a
+    // place of the manager's bus drop POIs, else a foundation (UFortServerBotManagerAthena::PickBusDropSpot), written to
+    // the key the evaluator writes and UFortAthenaBTService_AIEvaluator's FreeFalling evaluator reads, so BT_Phoebe's Dive
+    // and Glide tasks have a destination. Returns the spot the bot leaves with (zero without one).
+    FVector EnsureBusDropDestination();
+    // Log only: the first bot off the bus, once a second on an FTimerManager timer until it walks.
+    void TrackFreeFall();
 
     // Bound to PlayerBotPawn's AFortPawn::OnPawnLanded as the bot leaves the bus (Core's UFUNCTION, added to the class
     // like OnPossesedPawnDied). Best guess at what BT_Phoebe's Glide task (CL-9562734 0x126FF80) and the pawn's

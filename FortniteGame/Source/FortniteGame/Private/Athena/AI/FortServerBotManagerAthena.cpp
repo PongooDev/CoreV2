@@ -6,6 +6,7 @@
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortPoiVolume.h"
 #include "Building/BuildingFoundation.h"
 #include "Containers/Set.h"
 #include "Engine/DataTable.h"
@@ -30,6 +31,7 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
     if (InBotMutator && HasBusDropCaches() && FCoreAthenaBotManager::HasNativePlayerBots())
     {
         CacheBusDropFoundations();
+        CacheBusDropPOIs();
     }
 #endif
 }
@@ -219,12 +221,11 @@ void UFortServerBotManagerAthena::CacheBusDropFoundations()
     // nothing in 11.00 fills either cache, so UFortAthenaAIBotEvaluator_JumpOffBus never got a destination
     // (0x13C35A0 returned false every tick) and no bot left the bus. Epic's own pick without POI places is a random
     // foundation (0x13C35A0's else branch), so the caches get the world's static foundations here, where Epic set up the
-    // drop places. The POI volume caches stay empty: a CachedValidPOIVolumeLocations without the weighted lists would
-    // send the pick down the POI branch with nothing to pick.
+    // drop places. CacheBusDropPOIs then gives the POI caches the places among them.
     TArray<ABuildingFoundation*>& Foundations = GetMember_CachedBuildingFoundations();
     AFortGameModeAthena* const GameMode = CachedGameMode;
     UClass* const FoundationClass = ABuildingFoundation::StaticClass();
-    if (GetMember_CachedValidPOIVolumeLocations().Num() > 0 || Foundations.Num() > 0 || !GameMode || !FoundationClass)
+    if (Foundations.Num() > 0 || !GameMode || !FoundationClass)
     {
         return;
     }
@@ -241,5 +242,190 @@ void UFortServerBotManagerAthena::CacheBusDropFoundations()
         Foundations.Add(Foundation);
     }
     Log::Info(L"Battle Royale bots: {} drops its bots at {} of the world's foundations ({} dynamic or hidden left out)", GetName().ToStdString(), Foundations.Num(), Skipped);
+#endif
+}
+
+namespace
+{
+#if WITH_SERVER_CODE
+    // FGameplayTagQuery::Matches for the flat queries the manager's lists carry (token stream: version, has-root, the
+    // expression type, the tag count, each tag's dictionary index): AnyTagsMatch (1), AllTagsMatch (2), NoTagsMatch (3).
+    // Nested expressions match nothing.
+    bool MatchesTagQuery(const FGameplayTagContainer& Tags, const FGameplayTagQuery& Query)
+    {
+        const TArray<uint8_t>& Stream = Query.QueryTokenStream;
+        if (Stream.Num() < 4 || Stream[1] == 0)
+        {
+            return false;
+        }
+        const uint8_t ExprType = Stream[2];
+        const int32_t Count = Stream[3];
+        if (ExprType < 1 || ExprType > 3 || Stream.Num() < 4 + Count)
+        {
+            return false;
+        }
+        int32_t Matched = 0;
+        for (int32_t Index = 0; Index < Count; ++Index)
+        {
+            const int32_t TagIndex = Stream[4 + Index];
+            Matched += TagIndex < Query.TagDictionary.Num() && Tags.HasTag(Query.TagDictionary[TagIndex]) ? 1 : 0;
+        }
+        return ExprType == 1 ? Matched > 0 : ExprType == 2 ? Matched == Count : Matched == 0;
+    }
+
+    bool IsInsideBox(const FBox& Box, const FVector& Point)
+    {
+        return Point.X >= Box.Min.X && Point.X <= Box.Max.X && Point.Y >= Box.Min.Y && Point.Y <= Box.Max.Y && Point.Z >= Box.Min.Z && Point.Z <= Box.Max.Z;
+    }
+#endif
+}
+
+void UFortServerBotManagerAthena::CacheBusDropPOIs()
+{
+#if WITH_SERVER_CODE
+    // Epic's places come from EQS_Phoebe_FindLocationInPOI (FindLocationsAroundPOIQuery), run when the lists are set up.
+    // Core takes the world's static foundations inside each volume instead (CacheBusDropFoundations): ground the island
+    // was built on, found in the running world. The pick (0x13BF280) cycles through a volume's places and falls back to
+    // the volume's own location once they're used up, which is the world origin for a volume the client cook left
+    // without its root, so every volume keeps at least MinPlaces places (its foundations again, a little apart).
+    constexpr int32_t MinPlaces = 24;
+    TArray<FCachedPOIVolumeLocations>& Cached = GetMember_CachedValidPOIVolumeLocations();
+    AFortGameModeAthena* const GameMode = CachedGameMode;
+    UClass* const VolumeClass = AFortPoiVolume::StaticClass();
+    if (!HasBusDropPOIs() || Cached.Num() > 0 || !GameMode || !VolumeClass)
+    {
+        return;
+    }
+    const TArray<ABuildingFoundation*>& Foundations = GetMember_CachedBuildingFoundations();
+    TArray<AFortPoiVolume*> Volumes;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), VolumeClass))
+    {
+        AFortPoiVolume* const Volume = static_cast<AFortPoiVolume*>(Actor);
+        if (Volume && Volume->GetFallbackBox().IsValid)
+        {
+            Volumes.Add(Volume);
+        }
+    }
+    int32_t Entries = 0;
+    int32_t EntriesWithVolumes = 0;
+    int32_t Places = 0;
+    TStructArray<FBattleBusPOI>* const Lists[] = { &GetMember_BattleBusTagQueryPOIList(), &GetMember_SecondaryBattleBusTagQueryPOIList() };
+    for (TStructArray<FBattleBusPOI>* List : Lists)
+    {
+        for (int32_t EntryIndex = 0; EntryIndex < List->Num(); ++EntryIndex)
+        {
+            FBattleBusPOI& Entry = (*List)[EntryIndex];
+            TArray<AFortPoiVolume*>& Valid = Entry.GetMember_ValidPOIVolumeList();
+            const FGameplayTagQuery& Query = Entry.GetMember_POIFilterQuery();
+            ++Entries;
+            Valid.Reset();
+            for (AFortPoiVolume* Volume : Volumes)
+            {
+                if (!MatchesTagQuery(Volume->GetMember_LocationTags(), Query))
+                {
+                    continue;
+                }
+                bool bCached = false;
+                for (const FCachedPOIVolumeLocations& Existing : Cached)
+                {
+                    bCached = bCached || Existing.POIVolume == Volume;
+                }
+                if (!bCached)
+                {
+                    const FBox Box = Volume->GetFallbackBox();
+                    TArray<FVector> Inside;
+                    for (ABuildingFoundation* Foundation : Foundations)
+                    {
+                        const FVector Location = Foundation ? reinterpret_cast<AActor*>(Foundation)->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
+                        if (Foundation && IsInsideBox(Box, Location))
+                        {
+                            Inside.Add(Location);
+                        }
+                    }
+                    if (Inside.Num() == 0)
+                    {
+                        continue;
+                    }
+                    const int32_t Own = Inside.Num();
+                    for (int32_t Index = 0; Inside.Num() < MinPlaces; ++Index)
+                    {
+                        // Kept inside the box: a squad's followers find their leader's volume by the place (0x13BEE80).
+                        const FVector From = Inside[Index % Own];
+                        Inside.Add(FVector(FMath::Clamp(From.X + (FMath::FRand() - 0.5f) * 3000.0f, Box.Min.X, Box.Max.X),
+                            FMath::Clamp(From.Y + (FMath::FRand() - 0.5f) * 3000.0f, Box.Min.Y, Box.Max.Y), From.Z));
+                    }
+                    // Shuffled: the pick hands out a volume's places in order, and the EQS's came in no particular one.
+                    for (int32_t Index = Inside.Num() - 1; Index > 0; --Index)
+                    {
+                        const int32_t Other = FMath::Min(static_cast<int32_t>(FMath::FRand() * (Index + 1)), Index);
+                        const FVector Swap = Inside[Index];
+                        Inside[Index] = Inside[Other];
+                        Inside[Other] = Swap;
+                    }
+                    FCachedPOIVolumeLocations& Added = Cached[Cached.AddZeroed()];
+                    Added.POIVolume = Volume;
+                    Added.Locations = Inside;
+                    Added.NextLocationIndex = 0;
+                    Places += Inside.Num();
+                }
+                Valid.Add(Volume);
+            }
+            EntriesWithVolumes += Valid.Num() > 0 ? 1 : 0;
+        }
+    }
+    Log::Info(L"Battle Royale bots: {} drops its bots at {} of {} bus POI entries ({} POI volumes, {} places from their foundations)", GetName().ToStdString(), EntriesWithVolumes,
+        Entries, Cached.Num(), Places);
+#endif
+}
+
+bool UFortServerBotManagerAthena::PickBusDropSpot(FVector& OutLocation, std::wstring& OutSource)
+{
+#if WITH_SERVER_CODE
+    if (!HasBusDropCaches())
+    {
+        OutSource = L"no bus drop caches in this build";
+        return false;
+    }
+    TArray<FCachedPOIVolumeLocations>& Cached = GetMember_CachedValidPOIVolumeLocations();
+    if (Cached.Num() > 0)
+    {
+        FCachedPOIVolumeLocations& Entry = Cached[FMath::Min(static_cast<int32_t>(FMath::FRand() * Cached.Num()), Cached.Num() - 1)];
+        if (Entry.POIVolume && Entry.Locations.Num() > 0)
+        {
+            OutLocation = Entry.Locations[FMath::Min(static_cast<int32_t>(FMath::FRand() * Entry.Locations.Num()), Entry.Locations.Num() - 1)];
+            OutSource = L"a place in " + reinterpret_cast<UObject*>(Entry.POIVolume)->GetName().ToStdString();
+            return true;
+        }
+    }
+    if (PickBusDropFoundation(OutLocation))
+    {
+        OutSource = L"a foundation";
+        return true;
+    }
+    OutSource = L"no cached POI place and no foundation left";
+#endif
+    return false;
+}
+
+std::wstring UFortServerBotManagerAthena::DescribeBusDropCaches()
+{
+#if WITH_SERVER_CODE
+    if (!HasBusDropCaches())
+    {
+        return L"no bus drop caches";
+    }
+    int32_t Entries = 0;
+    if (HasBusDropPOIs())
+    {
+        TStructArray<FBattleBusPOI>& List = GetMember_BattleBusTagQueryPOIList();
+        for (int32_t Index = 0; Index < List.Num(); ++Index)
+        {
+            Entries += List[Index].GetMember_ValidPOIVolumeList().Num() > 0 ? 1 : 0;
+        }
+    }
+    return std::format(L"{} POI volumes cached, {} bus POI entries with volumes, {} foundations left", GetMember_CachedValidPOIVolumeLocations().Num(), Entries,
+        GetMember_CachedBuildingFoundations().Num());
+#else
+    return std::wstring();
 #endif
 }

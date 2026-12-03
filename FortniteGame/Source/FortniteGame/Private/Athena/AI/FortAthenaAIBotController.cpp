@@ -268,6 +268,11 @@ namespace
         static const FName Key(L"AIEvaluator_JumpOffBus_Destination");
         return Key;
     }
+
+    float HorizontalDistance(const FVector& A, const FVector& B)
+    {
+        return FVector(A.X - B.X, A.Y - B.Y, 0.0f).Size();
+    }
 #endif
 }
 
@@ -278,68 +283,154 @@ bool AFortAthenaAIBotController::ExitAircraft()
     {
         return false;
     }
-    EnsureBusDropDestination();
-    if (!Natives::AFortAthenaAIBotController_ExitAircraft(reinterpret_cast<AActor*>(this)))
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    const FVector Spot = EnsureBusDropDestination();
+    if (!Natives::AFortAthenaAIBotController_ExitAircraft(Self))
     {
         return false;
+    }
+    // UFortAthenaAIBotEvaluator_FreeFalling (CL-9562734 0x12470D0) steers the dive to this key's spot and only picks one
+    // of its own when it reads unset; that pick follows the bot's drop marker, like the bus pick. So the spot the bot
+    // left with stays on the key the free fall reads.
+    const bool bSpotKept = !IsUnsetLocation(BlackboardVector(Self, JumpOffBusDestinationKey()));
+    if (!bSpotKept && !IsUnsetLocation(Spot))
+    {
+        SetBlackboardVector(Self, JumpOffBusDestinationKey(), Spot);
     }
     AFortPlayerPawnAthena* const BotPawn = Member_PlayerBotPawn.IsAvailable() ? static_cast<AFortPlayerPawnAthena*>(PlayerBotPawn) : nullptr;
     static UFunction* const BeginSkydivingFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:BeginSkydiving");
     Reflection::FParams SkydiveParams(BeginSkydivingFunction, true);
     const bool bSkydive = BotPawn && BeginSkydivingFunction && SkydiveParams.Set(L"bFromBus", true) && SkydiveParams.Call(reinterpret_cast<UObject*>(BotPawn));
-    const bool bWasRunning = IsBrainRunning(reinterpret_cast<AActor*>(this));
+    const bool bWasRunning = IsBrainRunning(Self);
     if (!bWasRunning && Natives::AFortAthenaAIBotController_StartBehaviorTree)
     {
-        Natives::AFortAthenaAIBotController_StartBehaviorTree(reinterpret_cast<AActor*>(this), nullptr);
+        Natives::AFortAthenaAIBotController_StartBehaviorTree(Self, nullptr);
+    }
+    // A player's jump spawns a fresh pawn at the bus, which replicates at once. The bot's pawn comes from the warmup island
+    // (teleported by the exit), where the clients on the bus had closed its channel: send it now so they see it leave.
+    if (BotPawn)
+    {
+        reinterpret_cast<AActor*>(BotPawn)->ForceNetUpdate();
     }
     BindBotPawnLanded();
     static int32_t Logged = 0;
     if (Logged < 5)
     {
         ++Logged;
-        const FName& DestinationKey = JumpOffBusDestinationKey();
         const FVector Location = BotPawn ? reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
-        const FVector Destination = BlackboardVector(reinterpret_cast<AActor*>(this), DestinationKey);
+        const FVector Destination = BlackboardVector(Self, JumpOffBusDestinationKey());
         UCharacterMovementComponent* const Movement = BotPawn ? static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement) : nullptr;
+        AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld() ? GetWorld()->GetGameState() : nullptr));
+        AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+        AActor* const Aircraft = GameState && State ? reinterpret_cast<AActor*>(GameState->GetAircraft(GameState->GetAircraftIndex(State))) : nullptr;
         // Whether the spot lies on the main navigation data (null NavData: the main one), where the tree walks it after landing.
         FVector OnNavMesh;
-        const bool bSpotOnNavMesh = (Destination.X != 0.0f || Destination.Y != 0.0f)
+        const bool bSpotOnNavMesh = !IsUnsetLocation(Destination)
             && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Destination, OnNavMesh, nullptr, FVector(500.0f, 500.0f, 5000.0f));
-        Log::Info(L"Phoebe: {} jumps from the bus at ({:.0f}, {:.0f}, {:.0f}) for its spot ({:.0f}, {:.0f}, {:.0f}, {} the navmesh); skydive {} (skydiving {}, movement {}/{}), behavior tree {}",
-            GetName().ToStdString(), Location.X, Location.Y, Location.Z, Destination.X, Destination.Y, Destination.Z, bSpotOnNavMesh ? L"on" : L"off", bSkydive ? L"begun" : L"not begun",
+        Log::Info(L"Phoebe: {} jumps from the bus at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its aircraft, pawn {}, for its spot ({:.0f}, {:.0f}, {:.0f}, {:.0f} m away, {} the navmesh{}); skydive {} (skydiving {}, movement {}/{}), behavior tree {}",
+            GetName().ToStdString(), Location.X, Location.Y, Location.Z, Aircraft ? FVector::Dist(Location, Aircraft->GetTransform().GetLocation()) / 100.0f : -1.0f,
+            BotPawn && reinterpret_cast<AActor*>(BotPawn)->bHidden ? L"hidden" : L"shown", Destination.X, Destination.Y, Destination.Z,
+            IsUnsetLocation(Destination) ? -1.0f : HorizontalDistance(Location, Destination) / 100.0f, bSpotOnNavMesh ? L"on" : L"off",
+            bSpotKept ? L"" : IsUnsetLocation(Spot) ? L"; the key is unset and Core had no spot" : L"; put back on the key after the exit", bSkydive ? L"begun" : L"not begun",
             BotPawn && AFortPlayerPawnAthena::HasIsSkydiving() && BotPawn->bIsSkydiving ? L"yes" : L"no", Movement ? static_cast<int32_t>(Movement->MovementMode) : -1,
             Movement ? static_cast<int32_t>(Movement->CustomMovementMode) : -1,
-            bWasRunning ? L"still running" : IsBrainRunning(reinterpret_cast<AActor*>(this)) ? L"stopped by the exit's restart, started again" : L"stopped and not started");
+            bWasRunning ? L"still running" : IsBrainRunning(Self) ? L"stopped by the exit's restart, started again" : L"stopped and not started");
     }
+    TrackFreeFall();
 #endif
     return true;
 }
 
-void AFortAthenaAIBotController::EnsureBusDropDestination()
+FVector AFortAthenaAIBotController::EnsureBusDropDestination()
 {
 #if WITH_SERVER_CODE
-    // With the bot in its squad's map its evaluator has written the spot by now. Without one the bots jumped for
-    // (FLT_MAX, ...) and stood still after landing (owner's 11.00 Server_log_34024).
+    // The evaluator's own spot, when it has one. Without one the bots jumped for (FLT_MAX, ...) and fell straight down
+    // (owner's 11.00 Server_log_9240).
     AActor* const Self = reinterpret_cast<AActor*>(this);
-    if (!IsUnsetLocation(BlackboardVector(Self, JumpOffBusDestinationKey())) || !Member_CachedBotManager.IsAvailable())
+    const FVector Current = BlackboardVector(Self, JumpOffBusDestinationKey());
+    if (!IsUnsetLocation(Current))
     {
-        return;
+        static int32_t LoggedOwn = 0;
+        if (LoggedOwn < 3)
+        {
+            ++LoggedOwn;
+            Log::Info(L"Phoebe: {} leaves the bus for the spot its JumpOffBus evaluator picked, ({:.0f}, {:.0f}, {:.0f})", GetName().ToStdString(), Current.X, Current.Y, Current.Z);
+        }
+        return Current;
     }
-    UObject* const Manager = CachedBotManager;
-    FVector Spot;
-    if (!Manager || !UFortServerBotManagerAthena::StaticClass() || !Manager->IsA(UFortServerBotManagerAthena::StaticClass())
-        || !reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->PickBusDropFoundation(Spot))
-    {
-        return;
-    }
-    const bool bSet = SetBlackboardVector(Self, JumpOffBusDestinationKey(), Spot);
+    UObject* const Manager = Member_CachedBotManager.IsAvailable() ? static_cast<UObject*>(CachedBotManager) : nullptr;
+    UFortServerBotManagerAthena* const BotManager = Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass())
+        ? reinterpret_cast<UFortServerBotManagerAthena*>(Manager) : nullptr;
+    FVector Spot(0.0f, 0.0f, 0.0f);
+    std::wstring Source = Manager ? L"its bot manager isn't a UFortServerBotManagerAthena" : L"no bot manager";
+    const bool bPicked = BotManager && BotManager->PickBusDropSpot(Spot, Source);
+    const bool bSet = bPicked && SetBlackboardVector(Self, JumpOffBusDestinationKey(), Spot) && !IsUnsetLocation(BlackboardVector(Self, JumpOffBusDestinationKey()));
     static int32_t Logged = 0;
-    if (Logged < 3)
+    if (Logged < 3 || !bSet)
     {
         ++Logged;
-        Log::Info(L"Phoebe: {}'s JumpOffBus evaluator left it no spot; Core's backstop gives it a foundation of {} at ({:.0f}, {:.0f}, {:.0f}){}", GetName().ToStdString(),
-            Manager->GetName().ToStdString(), Spot.X, Spot.Y, Spot.Z, bSet ? L"" : L" (the blackboard refused it)");
+        Log::Info(L"Phoebe: {}'s JumpOffBus evaluator left it no spot; Core's backstop {} ({:.0f}, {:.0f}, {:.0f}) on AIEvaluator_JumpOffBus_Destination{} [{}]", GetName().ToStdString(),
+            bPicked ? L"gives it " + Source + L" at" : L"has none (" + Source + L"),", Spot.X, Spot.Y, Spot.Z, bPicked && !bSet ? L", but the blackboard didn't keep it" : L"",
+            BotManager ? BotManager->DescribeBusDropCaches() : std::wstring(L"no bus drop caches"));
     }
+    return bPicked ? Spot : FVector(0.0f, 0.0f, 0.0f);
+#else
+    return FVector(0.0f, 0.0f, 0.0f);
+#endif
+}
+
+void AFortAthenaAIBotController::TrackFreeFall()
+{
+#if WITH_SERVER_CODE
+    // Log only: the first bot to leave the bus, once a second until it stands (or 120 s), so a match log shows its spot
+    // distance, the free fall's Dive/Glide statuses and the glider opening. Nothing is changed from this timer.
+    static TWeakObjectPtr<AActor> Tracked;
+    static FTimerHandle Handle;
+    static int32_t Ticks = 0;
+    static int32_t LastCustomMode = -1;
+    UWorld* const World = GetWorld();
+    if (Tracked.IsValid() || Ticks > 0 || !World)
+    {
+        return;
+    }
+    Tracked = TWeakObjectPtr<AActor>(reinterpret_cast<AActor*>(this));
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([World]()
+    {
+        static const FName DiveStatusKey(L"AIEvaluator_Dive_ExecutionStatus");
+        static const FName GlideStatusKey(L"AIEvaluator_Glide_ExecutionStatus");
+        static const FName DiveDestinationKey(L"AIEvaluator_Dive_Destination");
+        ++Ticks;
+        AFortAthenaAIBotController* const Bot = static_cast<AFortAthenaAIBotController*>(reinterpret_cast<AActor*>(Tracked.Get()));
+        AFortPlayerPawnAthena* const BotPawn = Bot && Member_PlayerBotPawn.IsAvailable() ? static_cast<AFortPlayerPawnAthena*>(Bot->PlayerBotPawn) : nullptr;
+        UCharacterMovementComponent* const Movement = BotPawn ? static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement) : nullptr;
+        if (!Bot || !Movement || Ticks > 120)
+        {
+            World->GetTimerManager().ClearTimer(Handle);
+            return;
+        }
+        AActor* const Self = reinterpret_cast<AActor*>(Bot);
+        UObject* const Blackboard = BlackboardOf(Self);
+        const FVector Location = reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation();
+        const FVector Spot = BlackboardVector(Self, JumpOffBusDestinationKey());
+        const FVector Dive = BlackboardVector(Self, DiveDestinationKey);
+        const FVector Velocity = Movement->Velocity;
+        const int32_t Mode = static_cast<int32_t>(Movement->MovementMode);
+        const int32_t CustomMode = static_cast<int32_t>(Movement->CustomMovementMode);
+        if (Mode == 6 && CustomMode == 3 && LastCustomMode != 3)
+        {
+            Log::Info(L"Phoebe: {} opens its glider at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot", Bot->GetName().ToStdString(), Location.X, Location.Y, Location.Z,
+                IsUnsetLocation(Spot) ? -1.0f : HorizontalDistance(Location, Spot) / 100.0f);
+        }
+        LastCustomMode = Mode == 6 ? CustomMode : -1;
+        Log::Info(L"Phoebe: {} {:.0f} s after its jump: at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot (dive destination {}), {:.0f} m/s across, {:.0f} m/s down; movement {}/{}, Dive status {}, Glide status {}",
+            Bot->GetName().ToStdString(), static_cast<float>(Ticks), Location.X, Location.Y, Location.Z, IsUnsetLocation(Spot) ? -1.0f : HorizontalDistance(Location, Spot) / 100.0f,
+            IsUnsetLocation(Dive) ? L"unset" : HorizontalDistance(Dive, Spot) < 100.0f ? L"the spot" : L"elsewhere", FVector(Velocity.X, Velocity.Y, 0.0f).Size() / 100.0f, -Velocity.Z / 100.0f,
+            Mode, CustomMode, BlackboardEnum(Blackboard, DiveStatusKey), BlackboardEnum(Blackboard, GlideStatusKey));
+        if (Mode == 1)
+        {
+            World->GetTimerManager().ClearTimer(Handle);
+        }
+    }), 1.0f, true);
 #endif
 }
 
@@ -405,7 +496,8 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
     const int32_t Jumped = BlackboardBool(Blackboard, HasEverJumpedKey);
     const int32_t Landed = BlackboardBool(Blackboard, HasEverJumpedAndLandedKey);
     static int32_t Logged = 0;
-    if (Logged < 5)
+    const bool bLog = Logged < 5;
+    if (bLog)
     {
         ++Logged;
         const FVector Location = reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation();
@@ -413,8 +505,8 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
         FVector OnNavMesh;
         const bool bOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Location, OnNavMesh, nullptr, FVector(200.0f, 200.0f, 500.0f));
         UCharacterMovementComponent* const Movement = static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement);
-        Log::Info(L"Phoebe: {} landed at ({:.0f}, {:.0f}, {:.0f}, {} the navmesh), {:.0f} m from its spot; as the build left them: jumped key {}, landed key {}, player state landed {}; game phase {}, movement {}/{}, behavior tree {}",
-            GetName().ToStdString(), Location.X, Location.Y, Location.Z, bOnNavMesh ? L"on" : L"off", IsUnsetLocation(Destination) ? -1.0f : FVector::Dist(Location, Destination) / 100.0f,
+        Log::Info(L"Phoebe: {} landed at ({:.0f}, {:.0f}, {:.0f}, {} the navmesh), {:.0f} m from its spot; as the build left them: jumped key {}, landed key {}, player state landed {}; game phase {}, movement {}/{} as it touches down, behavior tree {}",
+            GetName().ToStdString(), Location.X, Location.Y, Location.Z, bOnNavMesh ? L"on" : L"off", IsUnsetLocation(Destination) ? -1.0f : HorizontalDistance(Location, Destination) / 100.0f,
             Jumped, Landed, bHasStateFlag ? (bStateLanded ? 1 : 0) : -1, BlackboardEnum(Blackboard, GamePhaseKey), Movement ? static_cast<int32_t>(Movement->MovementMode) : -1,
             Movement ? static_cast<int32_t>(Movement->CustomMovementMode) : -1, IsBrainRunning(Self) ? L"running" : L"stopped");
     }
@@ -430,6 +522,44 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
     {
         State->bHasEverSkydivedFromBusAndLanded = true;
         reinterpret_cast<AActor*>(State)->ForceNetUpdate();
+    }
+    // AFortPawn::OnPawnLanded is broadcast from ACharacter::Landed, which UCharacterMovementComponent::ProcessLanded calls
+    // before SetPostLandedPhysics leaves the glide: the mode it lands in shows half a second later.
+    if (UWorld* const World = GetWorld())
+    {
+        const TWeakObjectPtr<AActor> WeakSelf(Self);
+        FTimerHandle Handle;
+        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakSelf, bLog]()
+        {
+            static const FName LandedKey(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey");
+            AFortAthenaAIBotController* const Bot = static_cast<AFortAthenaAIBotController*>(reinterpret_cast<AActor*>(WeakSelf.Get()));
+            AFortPlayerPawnAthena* const LandedPawn = Bot ? static_cast<AFortPlayerPawnAthena*>(Bot->PlayerBotPawn) : nullptr;
+            UCharacterMovementComponent* const LandedMovement = LandedPawn ? static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(LandedPawn)->CharacterMovement) : nullptr;
+            AFortPlayerStateZone* const LandedState = Bot ? Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Bot->PlayerState))) : nullptr;
+            if (!LandedMovement)
+            {
+                return;
+            }
+            const int32_t Mode = static_cast<int32_t>(LandedMovement->MovementMode);
+            const int32_t CustomMode = static_cast<int32_t>(LandedMovement->CustomMovementMode);
+            // Still in the skydive or glide mode on the ground: the walk the landing should have left it in
+            // (UCharacterMovementComponent::SetMovementMode, intact), so the tree's MoveTo can drive it.
+            bool bWalked = false;
+            if (Mode == 6)
+            {
+                static UFunction* const SetMovementModeFunction = FindObject<UFunction>(nullptr, L"/Script/Engine.CharacterMovementComponent:SetMovementMode");
+                Reflection::FParams ModeParams(SetMovementModeFunction, true);
+                bWalked = SetMovementModeFunction && ModeParams.Set(L"NewMovementMode", static_cast<uint8_t>(1)) && ModeParams.Set(L"NewCustomMode", static_cast<uint8_t>(0))
+                    && ModeParams.Call(reinterpret_cast<UObject*>(LandedMovement));
+            }
+            if (bLog || bWalked)
+            {
+                Log::Info(L"Phoebe: {} half a second after touchdown: movement {}/{} ({}{}), landed key {}, player state landed {}", Bot->GetName().ToStdString(), Mode, CustomMode,
+                    Mode == 1 ? L"walking" : Mode == 3 ? L"falling" : Mode == 6 ? L"still custom" : L"other", bWalked ? L", set to walking" : L"",
+                    BlackboardBool(BlackboardOf(reinterpret_cast<AActor*>(Bot)), LandedKey),
+                    LandedState && AFortPlayerStateZone::HasEverSkydivedFromBusAndLanded() ? (LandedState->bHasEverSkydivedFromBusAndLanded ? 1 : 0) : -1);
+            }
+        }), 0.5f, false);
     }
 #endif
 }

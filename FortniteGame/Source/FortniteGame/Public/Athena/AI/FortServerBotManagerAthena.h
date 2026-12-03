@@ -2,10 +2,14 @@
 
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
+#include "GameplayTagContainer.h"
 #include "Math/Vector.h"
 #include "Reflection.h"
+#include "StructArray.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
+
+#include <string>
 
 class ABuildingFoundation;
 class AFortAthenaAIBotController;
@@ -22,6 +26,19 @@ struct FCachedPOIVolumeLocations
     TArray<FVector> Locations;
     int32_t NextLocationIndex;
     int32_t Pad;
+};
+
+// 11.00's FBattleBusPOI (0xB8): a named location the manager's bots may drop at. The drop pick (CL-9562734 0x13C35A0)
+// walks BattleBusTagQueryPOIList (and SecondaryBattleBusTagQueryPOIList while the manager's secondary count lasts),
+// round robin by the unreflected use count at +0x88, and takes a place of one of the entry's ValidPOIVolumeList volumes
+// from CachedValidPOIVolumeLocations (0x13BEF70 -> 0x13BF280). The Blueprint ships ValidPOIVolumeList empty.
+struct FBattleBusPOI
+{
+    DefineUnrealStruct(FBattleBusPOI, FortniteGame)
+
+public:
+    DefineUProperty(FGameplayTagQuery, POIFilterQuery)
+    DefineUProperty(TArray<AFortPoiVolume*>, ValidPOIVolumeList)
 };
 
 // The game mode's player bot manager (8.20+; 10.40's Phoebe subclass is BP_PhoebeManager_C). Its constructor (10.40
@@ -43,6 +60,12 @@ public:
     DefineUProperty(TArray<ABuildingFoundation*>, CachedBuildingFoundations)
     static bool IsAvailable() { return StaticClass() && Member_CachedGameMode.IsAvailable() && Member_CachedGameState.IsAvailable() && Member_CachedBotMutator.IsAvailable(); }
     static bool HasBusDropCaches() { return Member_CachedValidPOIVolumeLocations.IsAvailable() && Member_CachedBuildingFoundations.IsAvailable(); }
+    DefineUStructArrayProperty(FBattleBusPOI, BattleBusTagQueryPOIList)
+    DefineUStructArrayProperty(FBattleBusPOI, SecondaryBattleBusTagQueryPOIList)
+    static bool HasBusDropPOIs()
+    {
+        return HasBusDropCaches() && FBattleBusPOI::StaticStruct() && Member_BattleBusTagQueryPOIList.IsAvailable() && Member_SecondaryBattleBusTagQueryPOIList.IsAvailable();
+    }
 
     // The bots mutator the manager serves, and the places its bots drop at (12.41 CL-12905909 0x1999D5F0 from
     // AFortAthenaMutator_Bots::BeginPlay; in 11.00 the stripped CreateServerBotManager call took its place).
@@ -80,8 +103,20 @@ public:
     // The drop pick's branch without POI places (CL-9562734 0x13C35A0, Core's name): a random CachedBuildingFoundations
     // entry's location, the entry removed (RemoveAtSwap) so no two bots get the same one. False when none is left.
     bool PickBusDropFoundation(FVector& OutLocation);
+    // Core's backstop pick: a place of a random cached POI volume (CachedValidPOIVolumeLocations), else
+    // PickBusDropFoundation. Says in OutSource where it came from, or why there was none.
+    bool PickBusDropSpot(FVector& OutLocation, std::wstring& OutSource);
+    // The bus drop caches, for the logs: POI volumes with places, BattleBus entries with volumes, foundations left.
+    std::wstring DescribeBusDropCaches();
 
 private:
     void CacheBusDropFoundations();
+    // 12.41's SetBotMutator (CL-12905909 0x19E65F0 -> 0x19C9080/0x19C9230) fills each BattleBusTagQueryPOIList /
+    // SecondaryBattleBusTagQueryPOIList entry's ValidPOIVolumeList with the world's AFortPoiVolumes its POIFilterQuery
+    // matches, and CachedValidPOIVolumeLocations with those volumes and the places its FindLocationsAroundPOIQuery EQS
+    // finds in them. 11.00 lost the call with CreateServerBotManager. Without them the bot's own drop marker
+    // (0x10A7F00, placed by the first pick) sends every later pick, and the free fall's, through the leader's marker
+    // (0x109AD20 -> 0x13BEE80), which finds no cached volume and leaves the destination at FLT_MAX.
+    void CacheBusDropPOIs();
     static void GetBotNameCall(UFortServerBotManagerAthena* This, FString& OutName);
 };

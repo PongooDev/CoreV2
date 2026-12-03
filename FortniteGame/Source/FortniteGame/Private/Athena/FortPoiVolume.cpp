@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/FortPoiVolume.h"
+#include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortArenaCamera.h"
 #include "Athena/FortControllerComponent_MapDiscoverability.h"
 #include "Athena/FortGameStateAthena.h"
@@ -1197,7 +1198,28 @@ namespace
         FTransform Transform;
         Transform.Translation = Box.GetCenter();
         PoiCollisionComp->PoiBodyInstance.InitBody(BodySetup, Transform, PoiCollisionComp, nullptr);
-        GiveBrushComponent(Volume, BodySetup, FBoxSphereBounds(Box));
+
+        // AVolume::GetBounds (11.00 CL-9562734 0x36E4520) asks the brush component's CalcBounds, which (0x3148EC0) takes
+        // the brush body setup's shapes where they lie and ignores the component's transform. With the body's own setup
+        // (box at the origin) every volume's bounds sat at the world origin, so the Phoebe bus drop's volume lookup by a
+        // squad leader's marker (UFortServerBotManagerAthena, 0x13BEE80) never found the volume. The brush component gets
+        // its own setup with the box where the volume is. Only on builds running Epic's bots, the ones that read it.
+        UBodySetup* BrushBodySetup = BodySetup;
+        if (FCoreAthenaBotManager::HasNativePlayerBots())
+        {
+            if (UBodySetup* Placed = NewObject<UBodySetup>(TransientPackage, UBodySetup::StaticClass()))
+            {
+                Placed->AddToRoot();
+                PoiBodySetups().push_back(Placed);
+                FKBoxElem& PlacedElem = Placed->AggGeom.BoxElems.AddDefaulted();
+                PlacedElem.Center = Box.GetCenter();
+                PlacedElem.X = Size.X;
+                PlacedElem.Y = Size.Y;
+                PlacedElem.Z = Size.Z;
+                BrushBodySetup = Placed;
+            }
+        }
+        GiveBrushComponent(Volume, BrushBodySetup, FBoxSphereBounds(Box));
         return true;
     }
 

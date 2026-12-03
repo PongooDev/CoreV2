@@ -425,6 +425,42 @@ namespace
         return GetValueAsEnum && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? static_cast<int32_t>(Params.Take<uint8_t>(L"ReturnValue")) : -1;
     }
 
+    // Log only: where a bot's bus jump stands (BT_Phoebe's keys, its UFortAthenaAIBotEvaluator_JumpOffBus) and the
+    // manager's drop caches.
+    std::wstring DescribeBotDrop(AActor* Controller)
+    {
+        static const FName StepKey(L"AIEvaluator_Global_GamePhaseStep");
+        static const FName IsInBusKey(L"AIEvaluator_Global_IsInBus");
+        static const FName JumpStatusKey(L"AIEvaluator_JumpOffBus_ExecutionStatus");
+        static const FName DestinationKey(L"AIEvaluator_JumpOffBus_Destination");
+        UObject* const Blackboard = BlackboardOf(Controller);
+        UFunction* const GetValueAsVector = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsVector")) : nullptr;
+        UFunction* const GetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsBool")) : nullptr;
+        Reflection::FParams VectorParams(GetValueAsVector, true);
+        const FVector Destination = GetValueAsVector && VectorParams.Set(L"KeyName", DestinationKey) && VectorParams.Call(Blackboard) ? VectorParams.Take<FVector>(L"ReturnValue")
+                                                                                                                                       : FVector(0.0f, 0.0f, 0.0f);
+        Reflection::FParams BoolParams(GetValueAsBool, true);
+        const bool bInBus = GetValueAsBool && BoolParams.Set(L"KeyName", IsInBusKey) && BoolParams.Call(Blackboard) && BoolParams.Take<bool>(L"ReturnValue");
+        // The evaluator the service made for the bot (AFortAthenaAIBotController::AIEvaluators) and its BusDroppingVolume.
+        std::wstring Evaluator = L"no JumpOffBus evaluator yet";
+        const UProperty* const EvaluatorsProperty = Controller ? Controller->GetClass()->FindPropertyByName(FName(L"AIEvaluators", FNAME_Find)) : nullptr;
+        const TArray<UObject*>* const Evaluators = EvaluatorsProperty ? reinterpret_cast<const TArray<UObject*>*>(reinterpret_cast<const uint8_t*>(Controller) + EvaluatorsProperty->GetOffset_ForInternal()) : nullptr;
+        for (int32_t Index = 0; Evaluators && Index < Evaluators->Num(); ++Index)
+        {
+            UObject* const Candidate = (*Evaluators)[Index];
+            if (!Candidate || Candidate->GetClass()->GetName().ToStdString().find(L"JumpOffBus") == std::wstring::npos)
+            {
+                continue;
+            }
+            const UProperty* const VolumeProperty = Candidate->GetClass()->FindPropertyByName(FName(L"BusDroppingVolume", FNAME_Find));
+            UObject* const Volume = VolumeProperty ? *reinterpret_cast<UObject* const*>(reinterpret_cast<const uint8_t*>(Candidate) + VolumeProperty->GetOffset_ForInternal()) : nullptr;
+            Evaluator = L"its JumpOffBus evaluator's volume " + (Volume ? Volume->GetName().ToStdString() : std::wstring(L"none"));
+        }
+        const bool bUnset = FMath::Abs(Destination.X) > 1.0e30f || (Destination.X == 0.0f && Destination.Y == 0.0f);
+        return std::format(L"step {}, on the bus {}, jump status {}, spot {}, {}", GetBlackboardEnum(Blackboard, StepKey), bInBus ? L"yes" : L"no",
+            GetBlackboardEnum(Blackboard, JumpStatusKey), bUnset ? std::wstring(L"unset") : std::format(L"({:.0f}, {:.0f}, {:.0f})", Destination.X, Destination.Y, Destination.Z), Evaluator);
+    }
+
     // AAIController::BrainComponent's UBrainComponent::RestartLogic (a UBehaviorTreeComponent restarts its tree from the root).
     bool RestartBrainOf(AActor* Controller)
     {
@@ -676,9 +712,15 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         // no spot after all), the fallback takes the rest out over the remaining drop.
         const float Third = DropStart + (DropEnd - DropStart) / 3.0f;
         FTimerHandle ThirdHandle;
-        World->GetTimerManager().SetTimer(ThirdHandle, FTimerDelegate::CreateLambda([World, DropEnd]()
+        const TWeakObjectPtr<UObject> WeakManager(Manager);
+        World->GetTimerManager().SetTimer(ThirdHandle, FTimerDelegate::CreateLambda([World, DropEnd, WeakManager]()
         {
             const int32_t Aboard = CountBotsAboard();
+            AActor* const FirstBot = BotsAboard.Bots.Num() > 0 ? BotsAboard.Bots[0].Get() : nullptr;
+            UObject* const DropManager = WeakManager.Get();
+            Log::Info(L"Battle Royale bots: a third into the drop {} of {} bots are aboard; {}: {}; {}", Aboard, BotsAboard.Bots.Num(), FirstBot ? FirstBot->GetName().ToStdString() : L"no bot",
+                FirstBot ? DescribeBotDrop(FirstBot) : std::wstring(), DropManager && UFortServerBotManagerAthena::StaticClass() && DropManager->IsA(UFortServerBotManagerAthena::StaticClass())
+                    ? reinterpret_cast<UFortServerBotManagerAthena*>(DropManager)->DescribeBusDropCaches() : std::wstring(L"no bot manager"));
             if (Aboard < BotsAboard.Bots.Num() || Aboard == 0)
             {
                 return;

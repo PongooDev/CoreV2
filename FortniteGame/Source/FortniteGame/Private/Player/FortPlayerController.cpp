@@ -3037,6 +3037,23 @@ UFortQuestManager* AFortPlayerController::GetQuestManager(ESubGame SubGame) cons
     return AthenaQuestManager ? AthenaQuestManager : PlayerInfo->GetCampaignQuestManager();
 }
 
+UFortMinigameManager* AFortPlayerController::GetMinigameManager(ESubGame SubGame) const
+{
+    // 10.40 slot 0x365 (0x19A3050): MyPlayerInfo's MinigameManagers entry for the sub game (Invalid: the current one).
+    const uint8_t SubGameValue = static_cast<uint8_t>(SubGame);
+    UFunction* const Function = SubGameValue != Reflection::InvalidEnumValue ? FindStaticFunction_GetMinigameManager() : nullptr;
+    if (!Function)
+    {
+        return nullptr;
+    }
+    Reflection::FParams Params(Function);
+    if (!Params.Set(L"SubGame", SubGameValue) || !Params.Call(const_cast<AFortPlayerController*>(this)))
+    {
+        return nullptr;
+    }
+    return Params.Take<UFortMinigameManager*>(L"ReturnValue");
+}
+
 UFortSchematicItem* AFortPlayerController::GetSchematicForItem(const UFortItemDefinition* ItemDefinition)
 {
     if (!Natives::AFortPlayerController_GetSchematicForItem && !Finder::ResolveCraftingLive())

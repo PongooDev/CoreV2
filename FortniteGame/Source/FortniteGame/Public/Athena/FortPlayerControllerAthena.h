@@ -219,6 +219,8 @@ public:
     static void SendEarnedEliminationEvent(AFortPlayerStateAthena* KillerPlayerState, AFortPawn* EliminatedPawn);
     // FortPlayerControllerAthenaDeath.cpp: the player's own Death stat event, from OnPawnDied.
     void SendDeathStatEvent(AFortPawn* DeadPawn, APawn* KillerPawn, const FGameplayTagContainer& DamageTags);
+    // FortPlayerControllerAthenaDeath.cpp: the death in the player's island game (Minigame.Stat.Deaths), from OnPawnDied.
+    void SendMinigameDeathStatEvent(APawn* KillerPawn, const FGameplayTagContainer& DamageTags);
     // AFortPlayerControllerZone's: the report of the player's last death, which ClientOnPawnDied sends.
     DefineUStructProperty(FFortPlayerDeathReport, PlayerDeathReport)
     // 1.10: the player's report of their match (AthenaPlayerMatchReport.h), made in BeginPlay on the server too.

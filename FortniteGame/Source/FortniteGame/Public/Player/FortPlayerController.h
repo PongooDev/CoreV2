@@ -23,6 +23,7 @@ class AFortSprayDecalInstance;
 class UFortHero;
 class UFortItemDefinition;
 class UFortMcpProfileCampaign;
+class UFortMinigameManager;
 class UFortMontageItemDefinitionBase;
 class UFortPersonalVehicleItem;
 class UFortQuestManager;
@@ -250,6 +251,7 @@ public:
     DefineUFunction(TogglePersonalVehicle)
     DefineUFunction(IsPersonalVehicleAvailable)
     DefineUFunction(GetQuestManager)
+    DefineUFunction(GetMinigameManager)
 
     bool InitializeMcpProfile(const void* OnComplete);
     void ActivateSlot(EFortQuickBars InQuickBar, int32_t Slot, float ActivateDelay, bool bUpdatePreviousFocusedSlot, bool bForceExecution = false);
@@ -383,6 +385,8 @@ public:
     // The player's quest manager of a sub game, or with ESubGame::Invalid of the current one (Battle Royale's in Battle
     // Royale), as the game's own stat event senders ask for it.
     UFortQuestManager* GetQuestManager(ESubGame SubGame) const;
+    // The player's island game stat sender of a sub game (6.20+, null before), as AFortGameMode::Killed asks for it.
+    UFortMinigameManager* GetMinigameManager(ESubGame SubGame) const;
     UFortSchematicItem* GetSchematicForItem(const UFortItemDefinition* ItemDefinition);
     // Match stats (FortPlayerControllerMatchStats.cpp): the player's end-of-match screen gets their stats once they are
     // out of the match (1.10: once their place is final, which its stats hold), and from 1.11 their team's place once

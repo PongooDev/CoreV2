@@ -18,6 +18,8 @@
 #include "GameplayTagContainer.h"
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
+#include "Minigame/FortMinigame.h"
+#include "Minigame/FortMinigameManager.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "Packed.h"
@@ -52,6 +54,15 @@ namespace
 {
     // 7.20 (Release-7.20, CL-4727874): a bleed-out's elimination distance is the knock's (OnPawnDied).
     constexpr uint32_t BleedOutKeepsKnockDistanceChangelist = 4727874;
+
+    // 8.20's island games (#583): AFortMinigame::AddMinigamePlayer (0x13185B0) moves a player who joins a game under way
+    // to spectate by killing their pawn as SilentSwitchingToSpectate, then sends ClientClearDeathNotification; the kill
+    // feed calls it switching to spectate (KillFeedSwitchingToSpectate). Only 8.20's EDeathCause has the value.
+    bool IsSwitchingToSpectate(uint8_t DeathCause)
+    {
+        static const uint8_t SilentSwitchingToSpectate = EDeathCause::StaticEnumInfo().FindValue(L"SilentSwitchingToSpectate");
+        return SilentSwitchingToSpectate != Reflection::InvalidEnumValue && DeathCause == SilentSwitchingToSpectate;
+    }
 
     // A team game: the game mode's bSquadPlay up to 4.2. 4.4 drops it and reads the playlist instead: its team win
     // (4.4.2 0xA74DB0, RemoveFromAlivePlayers' last call) checks "cmp [CurrentPlaylistData + MaxTeamSize], 1; jle".
@@ -304,6 +315,38 @@ void AFortPlayerControllerAthena::SendDeathStatEvent(AFortPawn* DeadPawn, APawn*
     }
     TargetTags.AppendTags(DamageTags);
     QuestManager->SendNamedStatEvent(L"Death", reinterpret_cast<UObject*>(KillerPawn), TargetTags, DamageTags, 1, false);
+#endif
+}
+
+// The player's death in their island game: a MinigameDynamicEvent with Minigame.Stat.Deaths to their minigame manager,
+// which its NotifyStatEvent counts for MinigameStat_PlayerDeaths (StatEvent MinigameDynamicEvent, target tags
+// ALL(Minigame.Stat.Deaths), source tags NONE(Gameplay.Damage.MinigameClassSlotSwitchSuicide): the damage's tags go with
+// the source). That count, the game's PlayerDeathsStatFilter in RoundStats, is what AFortMinigame::IsPlayerOutOfLives
+// (10.40 0x17354A0) holds against GetMaxLivesForPlayer (the settings machine's Spawns), and the scoreboard's
+// "Eliminated". No code left in 10.40 or 11.00 sends it: their global tag (10.40's +0x1978) is only ever initialised,
+// and no SendStatEventWithTags caller passes it. 🟡 Core's: the stripped handler is taken to be the sender, the one
+// stripped step of the pawn's death before both respawn checks, with the minigame manager's own source and context tags.
+void AFortPlayerControllerAthena::SendMinigameDeathStatEvent(APawn* KillerPawn, const FGameplayTagContainer& DamageTags)
+{
+#if WITH_SERVER_CODE
+    static const uint8_t MinigameDynamicEvent = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"MinigameDynamicEvent");
+    static const FName DeathsTagName(L"Minigame.Stat.Deaths", FNAME_Find);
+    if (MinigameDynamicEvent == Reflection::InvalidEnumValue || DeathsTagName.IsNone() || !UFortMinigameManager::HasStatEvents())
+    {
+        return;
+    }
+    UFortMinigameManager* const MinigameManager = GetMinigameManager(ESubGame::GetAthena());
+    if (!MinigameManager)
+    {
+        return;
+    }
+    FGameplayTagContainer SourceTags;
+    FGameplayTagContainer ContextTags;
+    MinigameManager->GetSourceAndContextTags(SourceTags, ContextTags);
+    SourceTags.AppendTags(DamageTags);
+    FGameplayTagContainer TargetTags;
+    TargetTags.AddTag(FGameplayTag{ DeathsTagName });
+    MinigameManager->SendStatEventWithTags(MinigameDynamicEvent, reinterpret_cast<UObject*>(KillerPawn), TargetTags, SourceTags, ContextTags, 1);
 #endif
 }
 
@@ -632,6 +675,18 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     {
         TimerWorld->GetTimerManager().ClearTimer(*reinterpret_cast<FTimerHandle*>(reinterpret_cast<uint8_t*>(DiedPawn) + Natives::AFortPlayerPawn_PawnDiedTimerHandleOffset));
     }
+#if WITH_SERVER_CODE
+    // The death in the player's island game (#886), before anything asks whether the player comes back: the Zone's
+    // handler below (its PrepareDeathReport gives the death report's respawn time only when the game mode's
+    // IsRespawningAllowed says yes, 10.40 0x19F9560), then the pawn's death handler right after this one
+    // (AFortPlayerPawnAthena slot 0x21D, 0x1271640: slot 0x24D, which calls this handler, then OnDeathServer, slot 0x141,
+    // 0x1271C70). The island game's answer counts this death among the spawns spent. A switch to spectating isn't one.
+    if (AFortPawn* const DyingPawn = MyFortPawn; !DyingPawn || !AFortPlayerStateAthena::HasToDeathCause()
+        || !IsSwitchingToSpectate(AFortPlayerStateAthena::ToDeathCause(DyingPawn, DamageTags, DyingPawn->bIsDBNO)))
+    {
+        SendMinigameDeathStatEvent(Instigator && Instigator != this ? Instigator->GetPawn() : nullptr, DamageTags);
+    }
+#endif
     // 1.9 0x42DB20. Zone's handler first: the death report and ClientOnPawnDied, the inventory drop and where the
     // controller stands (Core's, PawnDiedInventoryDropCall).
     if (Natives::AFortPlayerControllerZone_OnPawnDiedWithPawn)
@@ -845,14 +900,10 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     {
         return;
     }
-    // 8.20's island games (#583): AFortMinigame::AddMinigamePlayer (0x13185B0) moves a player who joins a game under way
-    // to spectate by killing their pawn as SilentSwitchingToSpectate, then sends ClientClearDeathNotification; the kill
-    // feed calls it switching to spectate (KillFeedSwitchingToSpectate). It is no elimination: taking the player out of
-    // the match here gave them Battle Royale's end (the match stats and its leave) while the island went on. They stay
-    // in it and come back with the game's other players after the game (AFortMinigame::PostGameResetPlayers).
-    // Only 8.20's EDeathCause has the value.
-    static const uint8_t SilentSwitchingToSpectate = EDeathCause::StaticEnumInfo().FindValue(L"SilentSwitchingToSpectate");
-    if (SilentSwitchingToSpectate != Reflection::InvalidEnumValue && DeathCause == SilentSwitchingToSpectate)
+    // The switch to spectating an island game (#583) is no elimination: taking the player out of the match here gave
+    // them Battle Royale's end (the match stats and its leave) while the island went on. They stay in it and come back
+    // with the game's other players after the game (AFortMinigame::PostGameResetPlayers).
+    if (IsSwitchingToSpectate(DeathCause))
     {
         UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s switches to spectating the island's game, still in the match"), *GetName());
         return;
@@ -886,6 +937,17 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
             ? static_cast<FFortPlayerDeathReport&>(PlayerDeathReport).ServerTimeForRespawn - World->GetTimeSeconds() : -1.0f;
         UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s respawns, the playlist brings its players back (the death report's countdown: %.1f s; spectating from %.0f s)"), *GetName(),
             RespawnIn, GameMode->bAllowSpectateAfterDeath ? SpectateFirstDelay : -1.0f);
+        return;
+    }
+    // The island game's own no (#886): AFortAthenaMutator_RespawnLocation's FortGameStateAthena_IsRespawningAllowed (10.40
+    // slot 0xF2, 0x12FF6A0) refuses a player of a game past PreGame whom AFortMinigame::CanPlayerRespawn (0x1722820)
+    // refuses: out of its spawns (IsPlayerOutOfLives: Minigame.Stat.Deaths at MaxLivesForPlayer) with no team to move
+    // to (Spectator). Like the switch to spectating above, that is no elimination: the player spectates the game and
+    // comes back with its other players after it (AFortMinigame::PostGameResetPlayers).
+    if (AFortMinigame* const Minigame = AFortMinigame::FindStaticFunction_CanPlayerRespawn() ? GetMinigame() : nullptr;
+        Minigame && Minigame->CurrentState != EFortMinigameState::GetPreGame() && !Minigame->CanPlayerRespawn(AthenaState))
+    {
+        UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s is out of %s's spawns and spectates its game, still in the match"), *GetName(), *Minigame->GetName());
         return;
     }
     AthenaState->SecondsAlive = Natives::AFortPlayerStateAthena_GetSecondsAlive(AthenaState);

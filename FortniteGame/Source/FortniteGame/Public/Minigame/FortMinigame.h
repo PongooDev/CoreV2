@@ -323,6 +323,11 @@ public:
     void NotifyStatEvent(uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
         const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count);
     int32_t GetBucketForPlayerState(const AFortPlayerState* PlayerState) const;
+    // Intact native (7.20+; 10.40 0x1722820): yes before the game leaves PreGame; else the player must be in PlayerArray
+    // and not out of their spawns (IsPlayerOutOfLives), or have a team to move to then (GetTeamToSwapToWhenOutOfSpawns).
+    // The Creative respawn mutator's IsRespawningAllowed asks it (#886).
+    DefineUFunction(CanPlayerRespawn)
+    bool CanPlayerRespawn(const AFortPlayerState* InPlayerState) const;
     // 8.30+ AssignPlayersToBuckets (8.51 CL-6165369 0x147F140, from SetMinigameState's Setup at 0x14A62C3; 8.30 0x13D8FE0)
     // walks the players (in random order for a team game: GetRandomlyOrderedPlayers 0x1490490) and puts none of them in
     // a bucket: the stripped add left only the team read and the "No PlayerState" warnings. Every bucket kept no

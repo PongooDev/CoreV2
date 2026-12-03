@@ -537,6 +537,17 @@ int32_t AFortMinigame::GetBucketForPlayerState(const AFortPlayerState* PlayerSta
     return Params.Take<int32_t>(L"ReturnValue");
 }
 
+bool AFortMinigame::CanPlayerRespawn(const AFortPlayerState* InPlayerState) const
+{
+    UFunction* const Function = FindStaticFunction_CanPlayerRespawn();
+    Reflection::FParams Params(Function, true);
+    if (!Function || !Params.Set(L"InPlayerState", reinterpret_cast<UObject*>(const_cast<AFortPlayerState*>(InPlayerState))) || !Params.Call(const_cast<AFortMinigame*>(this)))
+    {
+        return true;
+    }
+    return Params.Take<bool>(L"ReturnValue");
+}
+
 void AFortMinigame::NotifyStatEvent(uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
     const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count)
 {
@@ -1556,6 +1567,10 @@ void AFortMinigame::PostGameResetPlayers()
     const FName CameraName = Member_MinigameEndCameraBehavior.IsAvailable() ? static_cast<FName>(MinigameEndCameraBehavior) : FName();
     const FString Camera = CameraName.IsNone() ? FString(L"MinigameEnd") : CameraName.ToString();
     const FText* Text = Member_ClientMinigameEndedText.IsAvailable() ? &GetMember_ClientMinigameEndedText() : nullptr;
+    // A player out of the game's spawns (#886) is still dead, with no respawn coming (the pawn's death handler sets
+    // bPlayerIsWaiting only for one); the game's end brings them back too, before the trip back or the restart's start.
+    AFortGameModeAthena* const GameMode = APlayerController::HasPlayerIsWaiting() ? AFortGameModeAthena::GetCurrent(this) : nullptr;
+    int32_t Restarted = 0;
     int32_t Teams = 0;
     int32_t Travelling = 0;
     int32_t Players = 0;
@@ -1576,6 +1591,11 @@ void AFortMinigame::PostGameResetPlayers()
         }
         AActor* Owner = reinterpret_cast<AActor*>(PlayerState)->GetOwner();
         AFortPlayerControllerAthena* Controller = Owner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Owner)) : nullptr;
+        if (GameMode && Controller && !Controller->GetPawn() && !Controller->bPlayerIsWaiting)
+        {
+            GameMode->RestartPlayer(reinterpret_cast<AController*>(Controller));
+            ++Restarted;
+        }
         if (Controller)
         {
             ClearPlayerInventory(Controller);
@@ -1620,8 +1640,8 @@ void AFortMinigame::PostGameResetPlayers()
             reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation);
         }
     }
-    Log::Info(L"Minigame: {} resets its {} players after the game ({} of them spectators until now): {} back on their team, {}", GetName().ToStdString(), Players, Spectators, Teams,
-        bRestartPending ? std::wstring(L"none sent back: the game restarts")
+    Log::Info(L"Minigame: {} resets its {} players after the game ({} of them spectators until now, {} out of its spawns): {} back on their team, {}", GetName().ToStdString(), Players,
+        Spectators, Restarted, Teams, bRestartPending ? std::wstring(L"none sent back: the game restarts")
                         : std::format(L"{} sent back to {} through the travel screen", Travelling, bToPreGameLocation ? L"where they were before it" : L"the island's start"));
 #endif
 }

@@ -89,7 +89,9 @@
 // like a numbered one (Hatch, 1).
 // Without server-asset volumes every volume gets a place, so two more Season 11 sources follow the plot tags:
 // - A volume with no location tags (11.00's FortPoiVolume_POI_CampCod, a second Camp Cod) takes the subject its actor
-//   name ends with and the plots tagged with it.
+//   name ends with and the plots tagged with it. So does one whose own tag no plot carries: 11.01 renamed the tag of
+//   FortPoiVolume_UnNamed_SnowConeTruck to Athena.Location.UnnamedPOI.SnowCone, but its plot still has 11.00's
+//   Athena.Location.UnnamedPOI.SnowConeTruck.
 // - The landmarks no plot is tagged for are found in the running world (FindSeason11Landmark): the full map's discovery
 //   mask region of the volume's DiscoverMinimapBitId, or the landmark's own actors on the island's terrain tiles. Each is
 //   sized from its own CurrentFortPoiVolumeSize and stands over the landmark as its brush does over its origin.
@@ -183,6 +185,14 @@ namespace
         int32_t Number = 0;
     };
 
+    // The place a Season 11 volume's actor is named for: FortPoiVolume_POI_CampCod -> CampCod.
+    std::wstring NamedPlaceOf(const AFortPoiVolume* Volume)
+    {
+        const std::wstring ActorName = Volume->GetName().ToStdString();
+        const size_t Underscore = ActorName.rfind(L'_');
+        return Underscore != std::wstring::npos ? ActorName.substr(Underscore + 1) : std::wstring();
+    }
+
     FSubject SubjectOf(const AFortPoiVolume* Volume, bool bMapPoiData)
     {
         for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
@@ -213,10 +223,9 @@ namespace
             }
         }
         // Season 11: a volume without tags is named for its place (FortPoiVolume_POI_CampCod).
-        const std::wstring ActorName = Volume->GetName().ToStdString();
-        if (bMapPoiData && Volume->LocationTags.Num() == 0 && ActorName.rfind(L'_') != std::wstring::npos)
+        if (bMapPoiData && Volume->LocationTags.Num() == 0)
         {
-            return { ActorName.substr(ActorName.rfind(L'_') + 1) };
+            return { NamedPlaceOf(Volume) };
         }
         return {};
     }
@@ -942,12 +951,12 @@ namespace
                 Resolved.Source += std::format(L"{}the plots the world settings tag {}", Resolved.Source.empty() ? L"" : L" and ", Tag.TagName.ToStdString());
             }
         }
-        if (Data.bMapPoiData && Volume->LocationTags.Num() == 0)
+        if (const std::wstring NamedPlace = Data.bMapPoiData && Resolved.Places.Num() == 0 ? Lower(NamedPlaceOf(Volume)) : std::wstring(); NamedPlace.size() > 1 && !IsNumber(NamedPlace))
         {
             for (const TPair<FName, TArray<FPlace>>& Plots : Data.TaggedPlots)
             {
                 const std::wstring Tag = Plots.Key.ToStdString();
-                if (Lower(Tag.substr(Tag.rfind(L'.') + 1)) == Key)
+                if (Lower(Tag.substr(Tag.rfind(L'.') + 1)) == NamedPlace)
                 {
                     Resolved.Places.Append(Plots.Value);
                     Resolved.Source = std::format(L"its name: the plots the world settings tag {}", Tag);

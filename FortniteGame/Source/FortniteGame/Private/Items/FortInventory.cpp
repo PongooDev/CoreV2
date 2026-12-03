@@ -99,7 +99,7 @@ void AFortInventory::AddWorldItem(UFortWorldItem* WorldItem)
 #endif
 }
 
-void AFortInventory::UpdateWorldItemCount(UFortWorldItem* WorldItem, int32_t NewCount)
+void AFortInventory::UpdateWorldItemCount(UFortWorldItem* WorldItem, int32_t NewCount, bool bResetRegenCooldown)
 {
 #if WITH_SERVER_CODE
     if (!WorldItem)
@@ -107,7 +107,7 @@ void AFortInventory::UpdateWorldItemCount(UFortWorldItem* WorldItem, int32_t New
         return;
     }
 
-    WorldItem->SetNumInStack(NewCount);
+    WorldItem->SetNumInStack(NewCount, bResetRegenCooldown);
     HandleInventoryLocalUpdate();
 #endif
 }

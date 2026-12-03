@@ -411,15 +411,26 @@ void UFortWorldItem::SetOwningControllerForTemporaryItem(AFortPlayerController* 
     Params.Call(this);
 }
 
-bool UFortWorldItem::SetNumInStack(int32_t NewCount)
+bool UFortWorldItem::SetNumInStack(int32_t NewCount, bool bResetRegenCooldown)
 {
     if (Natives::UFortWorldItem_SetNumInStackIndex < 0 && !Finder::ResolveWorldItemSetNumInStackLive(UFortAmmoItemDefinition::RegenCooldownOffset(), ItemEntryOffset()))
     {
         return false;
     }
 
-    using FSetNumInStack = bool (*)(UFortWorldItem* This, int32_t NewCount);
-    return reinterpret_cast<FSetNumInStack>((*reinterpret_cast<void* const* const*>(this))[Natives::UFortWorldItem_SetNumInStackIndex])(this, NewCount);
+    // A build whose function has no bResetRegenCooldown ignores it.
+    using FSetNumInStack = bool (*)(UFortWorldItem* This, int32_t NewCount, bool bResetRegenCooldown);
+    return reinterpret_cast<FSetNumInStack>((*reinterpret_cast<void* const* const*>(this))[Natives::UFortWorldItem_SetNumInStackIndex])(this, NewCount, bResetRegenCooldown);
+}
+
+int32_t UFortWorldItem::GetMaxStackRegen()
+{
+    if (Natives::UFortWorldItem_GetMaxStackRegenIndex >= 0)
+    {
+        return CallVirtual<int32_t>(this, Natives::UFortWorldItem_GetMaxStackRegenIndex);
+    }
+    const UFortItemDefinition* Definition = static_cast<FFortItemEntry&>(ItemEntry).ItemDefinition;
+    return Definition ? static_cast<int32_t>(Definition->MaxStackSize) : 0;
 }
 
 ptrdiff_t UFortWorldItem::ItemEntryOffset()

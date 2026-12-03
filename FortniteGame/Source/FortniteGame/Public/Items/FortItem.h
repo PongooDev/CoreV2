@@ -128,7 +128,12 @@ public:
     DefineUFunction(SetOwningControllerForTemporaryItem)
 
     void SetOwningControllerForTemporaryItem(AFortPlayerController* InController);
-    bool SetNumInStack(int32_t NewCount);
+    // bResetRegenCooldown: the recharge timer of an item with a BaseRegenCooldown starts, or takes the new count's time
+    // (11.01 0x1869D50's third parameter; the recharge itself passes true). Without it a running timer goes on as it is.
+    bool SetNumInStack(int32_t NewCount, bool bResetRegenCooldown = true);
+    // How many the item recharges up to: its stack size with the owner's ItemRegenMaxStack (Rucksack, Phased and Confused).
+    // Its definition's MaxStackSize where the slot isn't known.
+    int32_t GetMaxStackRegen();
     bool SetLoadedAmmo(int32_t NewLoadedAmmo);
     bool SetDurability(float NewDurability);
 

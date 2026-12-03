@@ -13300,6 +13300,35 @@ bool Finder::ResolveWorldItemSetNumInStackLive(ptrdiff_t RegenCooldownOffset, pt
     return true;
 }
 
+bool Finder::ResolveWorldItemMaxStackRegenLive()
+{
+    if (Natives::UFortWorldItem_GetMaxStackRegenIndex >= 0)
+    {
+        return true;
+    }
+    // SetNumInStack (11.01 CL-9728272 0x1869D50, 11.00 CL-9603448 0x1868DB0) ends in its only call of
+    // UpdateRegenCooldownTimer (0x1870C10, 0x186FC70), which compares GetNumInStack with GetMaxStackRegen first: after two
+    // calls of the owner's getter, the first slot past SetNumInStack's is GetMaxStackRegen's (0x97 to SetNumInStack's 0x94).
+    const int32_t SetNumInStack = Natives::UFortWorldItem_SetNumInStackIndex;
+    void** const WorldItemVTable = CdoVTable(L"/Script/FortniteGame.FortWorldItem");
+    const uintptr_t Function = SetNumInStack >= 0 ? VTableEntry(WorldItemVTable, SetNumInStack) : 0;
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Function ? DirectCalls(Function, FunctionEnd(Function)) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t UpdateTimer = Calls.empty() ? 0 : Calls.back().second;
+    const uintptr_t End = UpdateTimer ? std::min(FunctionEnd(UpdateTimer), UpdateTimer + 0x100) : 0;
+    for (uintptr_t Call = End > UpdateTimer ? FindVirtualCall(UpdateTimer, End) : 0; Call; Call = FindVirtualCall(Call + 1, End))
+    {
+        const int32_t Slot = VirtualSlot(Call);
+        if (Slot > SetNumInStack && Slot <= SetNumInStack + 8 && VTableEntry(WorldItemVTable, Slot))
+        {
+            Natives::UFortWorldItem_GetMaxStackRegenIndex = Slot;
+            Log::Info(L"Finder: UFortWorldItem::GetMaxStackRegen is slot 0x{:X}", Slot);
+            return true;
+        }
+    }
+    Log::Error(L"Finder: UFortWorldItem::GetMaxStackRegen slot not found");
+    return false;
+}
+
 bool Finder::ResolveItemEntryStateLive()
 {
     if (Natives::FFortItemEntry_SetStateValue && Natives::FFortItemEntry_MarkDirty)

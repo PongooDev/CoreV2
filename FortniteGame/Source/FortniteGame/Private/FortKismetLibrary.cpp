@@ -187,6 +187,47 @@ void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventor
 #endif
 }
 
+void UFortKismetLibrary::AddRegenItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, const UFortWorldItemDefinition* RegenItemDefinition, int32_t NumberToGive, bool bNotifyPlayer, bool bResetRegenCooldown)
+{
+#if WITH_SERVER_CODE
+    // Save the World's hero perks give ability charges with it: Grenade Generation (grenades for eliminations), In and
+    // Outlander (Phase Shift charges) and the Cool Customer team perk. GiveItemToInventoryOwner can't: a recharging stack
+    // takes no more items (CanStackWith's BaseRegenCooldown test).
+    AFortPlayerController* PlayerController = Cast<AFortPlayerController>(InventoryOwner.GetObject());
+    AFortInventory* Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
+    if (!Inventory || !RegenItemDefinition || NumberToGive <= 0)
+    {
+        return;
+    }
+    // Best guess, no build has the body. Only a stack the player has gets more, up to what it recharges to: the last
+    // charge's use leaves the stack at 0 (RemoveInventoryItem), so without one the hero hasn't the ability.
+    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        UFortWorldItem* const WorldItem = Instances[Index];
+        FFortItemEntry* const Entry = WorldItem ? &static_cast<FFortItemEntry&>(WorldItem->ItemEntry) : nullptr;
+        if (!Entry || static_cast<UFortItemDefinition*>(Entry->ItemDefinition) != RegenItemDefinition)
+        {
+            continue;
+        }
+        const int32_t Count = Entry->Count;
+        const int32_t MaxStack = WorldItem->GetMaxStackRegen();
+        const int32_t Added = FMath::Min(NumberToGive, MaxStack - Count);
+        if (Added > 0)
+        {
+            Inventory->UpdateWorldItemCount(WorldItem, Count + Added, bResetRegenCooldown);
+            if (bNotifyPlayer)
+            {
+                Entry->AddNewItemCount(Added, true);
+            }
+        }
+        UE_LOG(LogFortKismetLibrary, Log, TEXT("AddRegenItemToInventoryOwner: %s gets %d of %d %s, %d + %d of %d"), *PlayerController->GetName(), FMath::Max(Added, 0), NumberToGive, *RegenItemDefinition->GetName(), Count, FMath::Max(Added, 0), MaxStack);
+        return;
+    }
+    UE_LOG(LogFortKismetLibrary, Log, TEXT("AddRegenItemToInventoryOwner: %s has no %s"), *PlayerController->GetName(), *RegenItemDefinition->GetName());
+#endif
+}
+
 void UFortKismetLibrary::K2_GiveItemToPlayer(AFortPlayerController* PlayerController, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer, int32_t Level, bool bLoadFullClip, bool bDropOverflow)
 {
 #if WITH_SERVER_CODE
@@ -816,6 +857,19 @@ DEFINE_FUNCTION(UFortKismetLibrary::execGiveItemToInventoryOwner)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortKismetLibrary::execAddRegenItemToInventoryOwner)
+{
+    P_GET_TINTERFACE(IFortInventoryOwnerInterface, Z_Param_InventoryOwner);
+    P_GET_OBJECT(UFortWorldItemDefinition, Z_Param_RegenItemDefinition);
+    P_GET_PROPERTY(UIntProperty, Z_Param_NumberToGive);
+    P_GET_UBOOL(Z_Param_bNotifyPlayer);
+    P_GET_UBOOL(Z_Param_bResetRegenCooldown);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    AddRegenItemToInventoryOwner(Z_Param_InventoryOwner, Z_Param_RegenItemDefinition, Z_Param_NumberToGive, Z_Param_bNotifyPlayer, Z_Param_bResetRegenCooldown);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortKismetLibrary::execK2_GiveItemToPlayer)
 {
     P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerController);
@@ -1135,6 +1189,22 @@ void UFortKismetLibrary::HookNatives()
             Hooks::RedirectCall(L"UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue", RemoveByIntStateCall, reinterpret_cast<void*>(&K2_RemoveItemsFromPlayerByIntStateValue));
         }
         Log::Info(L"Finder: UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue (0x{:X}) {}", Body - Finder::ImageBase(), bStripped ? L"is stripped, restored" : L"is native in this build");
+    }
+
+    // 11.00+ (CL-9603448 exec 0x1FEBCC0, 11.01 0x1FECE70): the exec reads its five parameters and calls the shared empty function.
+    UFunction* const AddRegenItem = Packed::Changelist() >= 9562734 ? FindStaticFunction_AddRegenItemToInventoryOwner() : nullptr;
+    if (uint8_t* const AddRegenItemCall = AddRegenItem ? Finder::ImplementationCall(AddRegenItem) : nullptr)
+    {
+        const bool bStripped = Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(AddRegenItemCall), 1, 5));
+        if (bStripped)
+        {
+            AddRegenItem->SetNativeFunc(&execAddRegenItemToInventoryOwner);
+            if (Finder::ResolveWorldItemSetNumInStackLive(UFortAmmoItemDefinition::RegenCooldownOffset(), UFortWorldItem::ItemEntryOffset()))
+            {
+                Finder::ResolveWorldItemMaxStackRegenLive();
+            }
+        }
+        Log::Info(L"Finder: UFortKismetLibrary::AddRegenItemToInventoryOwner {}", bStripped ? L"is stripped, restored" : L"is native in this build");
     }
 
     // 6.00's Shadow Stones (#400). A stone's GA_Consume_SpookyMist applies GE_CBGA_SpookyMist at its montage's notify and

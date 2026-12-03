@@ -34,6 +34,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(GetAIDirector)
     DefineUFunction(GetAIGoalManager)
     DefineUFunction(GiveItemToInventoryOwner)
+    DefineUFunction(AddRegenItemToInventoryOwner)
     DefineUFunction(K2_GiveItemToPlayer)
     DefineUFunction(K2_GiveItemToAllPlayers)
     DefineUFunction(K2_RemoveItemFromPlayer)
@@ -73,6 +74,9 @@ public:
     // PickupInstigatorHandle from 9.20: a Creative device's tracked item (UFortPickupInstigatorRegistryComponent).
     static void GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer, int32_t Level = 1, bool bLoadFullClip = false, bool bDropOverflow = false,
         int32_t PickupInstigatorHandle = -1);
+    // NumberToGive more of an item that recharges (a hero ability's charges), up to what it recharges to.
+    // bResetRegenCooldown from 8.20: the next charge's time starts again.
+    static void AddRegenItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, const UFortWorldItemDefinition* RegenItemDefinition, int32_t NumberToGive, bool bNotifyPlayer, bool bResetRegenCooldown);
     static void K2_GiveItemToPlayer(AFortPlayerController* PlayerController, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer, int32_t Level = 1, bool bLoadFullClip = false, bool bDropOverflow = false);
     static void K2_GiveItemToAllPlayers(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer);
     // bForceRemoval (3.2 added it): an item its definition keeps at 0 (3.3's Remote Explosives detonator) goes too.
@@ -142,6 +146,7 @@ public:
     DECLARE_FUNCTION(execGetAIDirector);
     DECLARE_FUNCTION(execGetAIGoalManager);
     DECLARE_FUNCTION(execGiveItemToInventoryOwner);
+    DECLARE_FUNCTION(execAddRegenItemToInventoryOwner);
     DECLARE_FUNCTION(execK2_GiveItemToPlayer);
     DECLARE_FUNCTION(execK2_GiveItemToAllPlayers);
     DECLARE_FUNCTION(execK2_RemoveItemFromPlayer);

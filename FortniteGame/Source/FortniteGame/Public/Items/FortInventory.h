@@ -39,7 +39,7 @@ public:
     void ClearShuttingDown();
     UFortWorldItem* FindWorldItem(const FGuid& ItemGuid);
     void AddWorldItem(UFortWorldItem* WorldItem);
-    void UpdateWorldItemCount(UFortWorldItem* WorldItem, int32_t NewCount);
+    void UpdateWorldItemCount(UFortWorldItem* WorldItem, int32_t NewCount, bool bResetRegenCooldown = true);
     void UpdateWorldItemLoadedAmmo(UFortWorldItem* WorldItem, int32_t NewLoadedAmmo);
     void RemoveWorldItem(UFortWorldItem* WorldItem);
     void RemoveWorldItemCount(UFortWorldItem* WorldItem, int32_t Count);

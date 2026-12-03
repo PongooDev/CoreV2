@@ -779,6 +779,8 @@ namespace Finder
     bool ResolveInventoryLive();
     bool ResolveBackpackLive(ptrdiff_t PrimaryPickupItemEntryOffset, ptrdiff_t WorldItemEntryOffset);
     bool ResolveWorldItemSetNumInStackLive(ptrdiff_t RegenCooldownOffset, ptrdiff_t ItemEntryOffset);
+    // UFortWorldItem::GetMaxStackRegen's slot, from UpdateRegenCooldownTimer. Needs SetNumInStack's slot.
+    bool ResolveWorldItemMaxStackRegenLive();
     bool ResolveItemEntryStateLive();
     bool ResolveNeverPersistItemDefinitionLive();
     bool ResolveDisassemblyLive(UFunction* ServerDisassembleInventoryItem, UObject* PlayerControllerDefault);

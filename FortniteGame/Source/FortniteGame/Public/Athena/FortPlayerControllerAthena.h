@@ -546,8 +546,8 @@ public:
     // As 7.10 has them (0xC84F20, the same check as ServerLoadPlotForPortal's, and 0xC84E10), where a build strips them.
     bool ServerLoadPlotForPortalFromMnemonic_Validate(AFortAthenaCreativePortal* Portal, const FString& Mnemonic);
     void ServerLoadPlotForPortalFromMnemonic_Implementation(AFortAthenaCreativePortal* Portal, const FString& Mnemonic);
-    // Whether the player may publish (an enabled Support-A-Creator creator on Core-Backend): bIsAllowedToPublish, which
-    // the island menu shows Publish Island for. Asked as the player comes into a Creative match.
+    // Whether the player may publish (an enabled Support-A-Creator creator, or an account the admin allows, on
+    // Core-Backend): bIsAllowedToPublish, which the island menu shows Publish Island for. Asked at InitializeMcpProfile.
     void QueryPublishingPermission();
     // Core's: the published island Volume holds put on the player's Creative island history (Core-Backend's
     // /core/api/creative/history), as they arrive on it. Nothing for an island without a code.

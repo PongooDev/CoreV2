@@ -706,10 +706,15 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortalFromMnemonic_Implementa
 void AFortPlayerControllerAthena::QueryPublishingPermission()
 {
 #if WITH_SERVER_CODE
-    // Core-Backend's /core/api/creative/publishing: an enabled Support-A-Creator creator may publish (the links service's
-    // CreateLink takes no one else's island). The server code that set bIsAllowedToPublish is stripped from 7.10 (only
-    // the constructor writes it, 0xC525AD).
-    const FUniqueNetIdRepl* UserId = Member_bIsAllowedToPublish.IsAvailable() ? UniqueIdOf(this) : nullptr;
+    // Core-Backend's /core/api/creative/publishing: an enabled Support-A-Creator creator, or an account the admin lets
+    // publish (the links service's CreateLink takes no one else). The server code that set bIsAllowedToPublish is
+    // stripped from 7.10 (only the constructor writes it, 0xC525AD); Epic's server most likely had it from the profiles
+    // InitializeMcpProfile queries, which is where Core asks. The client reads it once, as the island menu is built:
+    // 10.40's UFortCreativePublishOptions::NativeConstruct (0xFFFF8008964562A0; 11.00 0x7FF6FC1F62E0) shows Publish for it
+    // and PublishingEnabledForWhitelistedAccounts, else Epic's Creative FAQ button. That menu (CreativeMyIslandModal) is
+    // made when AthenaInventoryPanel is constructed, a child of AthenaHUDMenu's NamedContentSwitcher, so with the HUD:
+    // asked when the player claimed their rift (at Possess, 4.6 s after Login on the #482 server), it came too late.
+    const FUniqueNetIdRepl* UserId = Member_bIsAllowedToPublish.IsAvailable() && IsCreativeMatch(this) ? UniqueIdOf(this) : nullptr;
     if (!UserId || !UserId->IsValid() || (!FindStaticFunction_PublishMyCurrentCreativePlot() && !FindStaticFunction_PublishCreativePlot()))
     {
         return;
@@ -728,11 +733,15 @@ void AFortPlayerControllerAthena::QueryPublishingPermission()
             {
                 return;
             }
+            if (Controller->bIsAllowedToPublish == bAllowed)
+            {
+                return;
+            }
             Controller->bIsAllowedToPublish = bAllowed;
             Controller->ForceNetUpdate();
             if (bAllowed)
             {
-                Log::Info(L"Creative: {} may publish islands (creator code {})", PlayerNameOf(Controller), Creator);
+                Log::Info(L"Creative: {} may publish islands (as {})", PlayerNameOf(Controller), Creator);
             }
         });
     });

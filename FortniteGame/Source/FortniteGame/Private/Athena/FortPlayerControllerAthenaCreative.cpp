@@ -630,8 +630,12 @@ void AFortPlayerControllerAthena::ClaimCreativePortal()
     {
         return;
     }
-    // 7.10's Publish Island is for the players who may publish (FortPlayerControllerAthenaCreativeIslands.cpp).
-    QueryPublishingPermission();
+    // Asked at InitializeMcpProfile already; again only when that answer didn't allow it (the backend was unreachable, or
+    // the admin has since allowed the player).
+    if (Member_bIsAllowedToPublish.IsAvailable() && !bIsAllowedToPublish)
+    {
+        QueryPublishingPermission();
+    }
     AFortCreativePortalManager* Manager = AFortCreativePortalManager::Get(this);
     AFortAthenaCreativePortal* Portal = Manager ? Manager->ClaimPortal(this) : nullptr;
     if (!Portal)

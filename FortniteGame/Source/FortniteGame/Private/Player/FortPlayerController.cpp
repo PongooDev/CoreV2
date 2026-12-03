@@ -459,6 +459,9 @@ bool AFortPlayerController::InitializeMcpProfile(const void* OnComplete)
             if (AFortPlayerControllerAthena* AthenaController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(this)))
             {
                 AthenaController->SetupBackpackSize();
+                // Creative's bIsAllowedToPublish, asked while the profiles are set up so it reaches the client before its
+                // island menu is built (FortPlayerControllerAthenaCreativeIslands.cpp).
+                AthenaController->QueryPublishingPermission();
             }
             GiveStartingItems(AthenaGameMode->StartingItems);
         }

@@ -6,6 +6,7 @@
 #include "Engine/AssetManager.h"
 #include "Engine/DataTable.h"
 #include "Engine/Engine.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Finder.h"
 #include "GameFramework/Pawn.h"
 #include "Hooks.h"
@@ -18,10 +19,20 @@
 
 namespace
 {
-    // The object a cosmetic table row names: the asset manager's asset of that primary asset type and name (the rows
-    // say "AthenaCharacter:cid_565_athena_commando_f_rockclimber"; names compare without case), loaded.
+    // The object a cosmetic table row names, loaded: the asset manager's path for the id (UAssetManager::GetPrimaryAssetPath
+    // through UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId), else its listed asset of that primary
+    // asset type and name (the rows say "AthenaCharacter:cid_565_athena_commando_f_rockclimber"; names compare without
+    // case).
     UObject* LoadPrimaryAsset(const FPrimaryAssetId& AssetId)
     {
+        if (AssetId.IsValid())
+        {
+            const FString AssetPath = UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(AssetId);
+            if (UObject* Loaded = AssetPath.Len() > 0 ? LoadObject<UObject>(nullptr, *AssetPath) : nullptr)
+            {
+                return Loaded;
+            }
+        }
         // Asset names are unique across the cosmetic types (CID_, Pickaxe_ID_, Glider_ID_...), so one map holds every
         // listed type's.
         static TArray<FName> ListedTypes;
@@ -90,9 +101,11 @@ namespace
     }
 
     // Up to Count distinct rows of a cosmetic table, each drawn by its Weight from the rows not yet drawn, loaded.
-    TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int32_t Count)
+    // OutWeightedRows: the table's rows with weight, -1 when the table didn't load.
+    TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int32_t Count, int32_t& OutWeightedRows)
     {
         TArray<UObject*> Picked;
+        OutWeightedRows = -1;
         UDataTable* Table = Count > 0 ? Cast<UDataTable>(TableAsset.LoadSynchronous()) : nullptr;
         if (!Table)
         {
@@ -109,6 +122,7 @@ namespace
                 TotalWeight += Row->Weight;
             }
         }
+        OutWeightedRows = Rows.Num();
         while (Picked.Num() < Count && Rows.Num() > 0 && TotalWeight > 0.0f)
         {
             float Draw = FMath::FRand() * TotalWeight;
@@ -235,7 +249,8 @@ bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FF
     {
         const int32_t MaxCount = GetEmotesMaxCount();
         // Without an emote skill set, every row (Pheobe_Cosmetic_Emotes has fewer than EmotesMaxCount's 30).
-        const TArray<UObject*> Emotes = PickWeightedCosmetics(EmotesDataTable, MaxCount >= 0 ? MaxCount : 0x7FFFFFFF);
+        int32_t WeightedRows = -1;
+        const TArray<UObject*> Emotes = PickWeightedCosmetics(EmotesDataTable, MaxCount >= 0 ? MaxCount : 0x7FFFFFFF, WeightedRows);
         TArray<UObject*>& Dances = OutLoadout.Dances;
         Dances.Reset();
         for (UObject* Emote : Emotes)
@@ -244,6 +259,14 @@ bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FF
             {
                 Dances.Add(Emote);
             }
+        }
+        static bool bLoggedEmotes = false;
+        if (!bLoggedEmotes)
+        {
+            bLoggedEmotes = true;
+            const TAssetPtr<UObject>& Table = EmotesDataTable;
+            Log::Info(L"Phoebe: {}'s emotes from {}: {} row(s) with weight, {} drawn and loaded, {} of them dances (EmotesMaxCount {})", GetName().ToStdString(),
+                Table.ToStringReference().ToString().ToStdString(), WeightedRows, Emotes.Num(), Dances.Num(), MaxCount);
         }
     }
     return Character || Pickaxe;

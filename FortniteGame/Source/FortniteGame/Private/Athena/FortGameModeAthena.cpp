@@ -1372,6 +1372,10 @@ namespace
         bool bLoggedLength = false;
         // The running countdown was set to AppliedSeconds.
         bool bCountdownSet = false;
+        // The world time the warmup's Setup step began: from 11.00 the game holds its warmup there while the player
+        // bots spawn (AFortAthenaMutator_Bots pauses it until OnAllBotsSpawned or UnpauseWarmupFailSafe), and only then
+        // starts the countdown. -1 until seen.
+        float SetupStepStart = -1.0f;
         bool bWarnedNoWarmupLength = false;
         // The admin panel has the player bots off in the match's mode (Core-Backend #352), said once.
         bool bLoggedBotsModeOff = false;
@@ -1791,7 +1795,7 @@ namespace
             {
                 Log::Info(L"Battle Royale: the warmup lasts {} s (the backend's), {}", Watch.WarmupSeconds,
                     bEarly ? std::format(L"{:.0f} s once the match's players are all in", std::min(Watch.GameEarly, Duration))
-                        : std::wstring(bBots ? L"in full while the player bots come in" : L"in full while late players can still join"));
+                        : std::wstring(bBots ? L"in full, counted from its start while the player bots come in" : L"in full while late players can still join"));
             }
             else if (bBots)
             {
@@ -1809,12 +1813,19 @@ namespace
         }
 
         // UpdateWarmupPhase (1.9 0x43D9A0) sets the countdown once, when the warmup starts: one that started before the
-        // backend answered takes the backend's length from its start.
+        // backend answered takes the backend's length from its start. With player bots (11.00+) the countdown only
+        // starts once they have all spawned, after the Setup step the warmup was held in, so the backend's length is
+        // counted from the Setup step's start; the bots keep at least the game's early countdown for their warmup.
         if (!Watch.bCountdownSet && Watch.AppliedSeconds > 0 && GameState->GamePhase == EAthenaGamePhase::GetWarmup() && AFortGameStateAthena::HasWarmupCountdown() && GameState->WarmupCountdownEndTime >= 0.0f)
         {
             Watch.bCountdownSet = true;
-            const float End = std::max(GameState->WarmupCountdownStartTime + static_cast<float>(Watch.AppliedSeconds), Now + 1.0f);
-            Log::Info(L"Battle Royale: the warmup's countdown ends in {:.0f} s (was {:.0f} s)", End - Now, GameState->WarmupCountdownEndTime - Now);
+            const bool bFromSetup = bBots && Watch.SetupStepStart >= 0.0f && Watch.SetupStepStart < GameState->WarmupCountdownStartTime;
+            const float Start = bFromSetup ? Watch.SetupStepStart : GameState->WarmupCountdownStartTime;
+            const float Least = bFromSetup ? std::max(Watch.GameEarly, 1.0f) : 1.0f;
+            const float End = std::max(Start + static_cast<float>(Watch.AppliedSeconds), Now + Least);
+            Log::Info(L"Battle Royale: the warmup's countdown ends in {:.0f} s (was {:.0f} s){}", End - Now, GameState->WarmupCountdownEndTime - Now,
+                bFromSetup ? std::format(L", {} s from the warmup's start {:.0f} s ago, {:.0f} s of it spent while the player bots spawned", Watch.AppliedSeconds, Now - Start,
+                    GameState->WarmupCountdownStartTime - Start) : std::wstring());
             GameState->WarmupCountdownEndTime = End;
         }
     }
@@ -2373,6 +2384,27 @@ namespace
         }
         const bool bWarmup = GameState->GamePhase == EAthenaGamePhase::GetWarmup();
         SetGameModeTimer(GameMode, Watch->ReportTimer, bWarmup ? WarmupReportInterval : WarmupAskInterval, &ReportWarmupOnTimer);
+    }
+
+    // A new game phase step: the Setup step's start is kept (the warmup's start while it is held for the player bots),
+    // and the Warmup step's countdown takes the backend's length at once.
+    void WarmupStepChanged(AFortGameModeAthena* GameMode, uint8_t Step)
+    {
+        std::shared_ptr<FWarmupWatch> Watch = WarmupOf(GameMode);
+        AFortGameStateAthena* GameState = Watch ? AthenaGameStateOf(GameMode) : nullptr;
+        UWorld* World = GameMode->GetWorld();
+        if (!GameState || !World || GameState->GamePhase != EAthenaGamePhase::GetWarmup())
+        {
+            return;
+        }
+        if (Step == EAthenaGamePhaseStep::GetSetup() && Watch->SetupStepStart < 0.0f)
+        {
+            Watch->SetupStepStart = World->GetTimeSeconds();
+        }
+        else if (Step == EAthenaGamePhaseStep::GetWarmup())
+        {
+            UpdateWarmup(GameMode, *Watch);
+        }
     }
 
     // A new game phase: the server keeps its room and length up, and the backend hears of it at once (after the report
@@ -3513,6 +3545,10 @@ void AFortGameModeAthena::HandleGamePhaseStepChanged()
 {
 #if WITH_SERVER_CODE
     ReportGamePhaseStep(L"the game state's step changed");
+    if (AFortGameStateAthena* WarmupGameState = AthenaGameStateOf(this); WarmupGameState && AFortGameStateAthena::HasGamePhaseStep())
+    {
+        WarmupStepChanged(this, static_cast<uint8_t>(WarmupGameState->GamePhaseStep));
+    }
     // Food Fight (6.30): the same broadcast is the one the Barrier mutator's own OnGamePhaseStepChanged hears (its
     // BeginPlay binds it); its server part, which the build doesn't have, runs from here.
     AFortGameStateAthena* StepGameState = AthenaGameStateOf(this);

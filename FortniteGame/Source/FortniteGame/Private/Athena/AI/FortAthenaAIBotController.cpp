@@ -3,6 +3,7 @@
 #include "AI/Navigation/NavigationSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
+#include "Athena/AI/FortAthenaBTService_PickUpLoot.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -22,6 +23,10 @@
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Kismet/GameplayStatics.h"
+#include "Items/FortInventoryOwnerInterface.h"
+#include "Items/FortPickup.h"
+#include "FortGlobals.h"
+#include "Weapons/FortWeapon.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Pawns/FortPawn.h"
@@ -34,7 +39,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
-#include "Weapons/FortWeapon.h"
+#include "UObject/UObjectIterator.h"
 
 #include <cstring>
 
@@ -129,6 +134,20 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     // picks a weapon.
     AFortPawn* BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
     AFortWeapon* Equipped = BotPawn && PickaxeWeapon ? BotPawn->EquipWeaponDefinition(PickaxeWeapon, PickaxeGuid.IsValid() ? PickaxeGuid : FGuid::NewGuid()) : nullptr;
+    // The body cleared SlotItems; what it gave goes back in them (the pickaxe in the first).
+    UpdateSlotItems();
+
+    // A player's gets GAS_AthenaPlayer as its pawn is possessed (AFortPlayerController::Possess, Core's
+    // InitializePlayerGameplayAbilities, where 8.00+ compiled the Battle Royale grant out); nothing gives a bot's player
+    // state any, so the tree's interact search (the pawn's Gameplay.Action.Player.InteractSearch ability, CL-9562734
+    // 0x1AE14D0 from UFortAthenaBTTask_Interact), sprint and jump found no ability. Best guess at Epic's site: the bot's
+    // configure, where its pawn is set up.
+    static UClass* const AbilitySystemInterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
+    UObject* const StateObject = reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState));
+    if (BotPawn && StateObject && AbilitySystemInterfaceClass && Natives::UObject_GetInterfaceAddress && Natives::UFortGlobals_ApplyHeroEffectsAndAbilitiesCampaignOnly)
+    {
+        UFortGlobals::InitializePlayerGameplayAbilities(static_cast<IAbilitySystemInterface*>(Natives::UObject_GetInterfaceAddress(StateObject, AbilitySystemInterfaceClass)));
+    }
 
     // The look: the configure step's loadout step (11.00 CL-9562734 0x108F030) made the hero from CosmeticLoadoutBC's
     // character (GetOrInitializeHero 0x10991A0) and gave the pawn the loadout, but nothing puts the hero's parts on the
@@ -564,6 +583,358 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
 #endif
 }
 
+namespace
+{
+#if WITH_SERVER_CODE
+    // FFortBotInventoryInfo (11.00 0x18; 21.40 names the two bytes ItemType and WeaponType).
+    struct FFortBotInventoryInfo
+    {
+        UFortItemDefinition* ItemDefinition;
+        UFortWorldItem* FortItem;
+        uint8_t ItemType;
+        uint8_t WeaponType;
+        uint8_t Pad[6];
+    };
+    static_assert(sizeof(FFortBotInventoryInfo) == 0x18);
+
+    class EFortWeaponType
+    {
+        DefineUnrealEnum(EFortWeaponType, FortniteGame)
+        DefineUEnumValue(None)
+        DefineUEnumValue(RangedAny)
+        DefineUEnumValue(Pistol)
+        DefineUEnumValue(Shotgun)
+        DefineUEnumValue(Rifle)
+        DefineUEnumValue(SMG)
+        DefineUEnumValue(Sniper)
+        DefineUEnumValue(GrenadeLauncher)
+        DefineUEnumValue(RocketLauncher)
+        DefineUEnumValue(Bow)
+        DefineUEnumValue(Minigun)
+        DefineUEnumValue(LMG)
+        DefineUEnumValue(BiplaneGun)
+        DefineUEnumValue(MeleeAny)
+        DefineUEnumValue(Harvesting)
+    };
+
+    UProperty* SlotItemsProperty()
+    {
+        static UProperty* const Property = AFortAthenaAIBotController::StaticClass() ? AFortAthenaAIBotController::StaticClass()->FindPropertyByName(FName(L"SlotItems", FNAME_Find)) : nullptr;
+        return Property && Property->ElementSize == sizeof(FFortBotInventoryInfo) ? Property : nullptr;
+    }
+
+    UFortItemDefinition* DefinitionOf(UFortWorldItem* Item)
+    {
+        return Item ? static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition) : nullptr;
+    }
+
+    bool IsHarvestingTool(const UFortItemDefinition* Definition)
+    {
+        static UClass* const MeleeClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
+        return Definition && ((MeleeClass && reinterpret_cast<const UObject*>(Definition)->IsA(MeleeClass))
+            || static_cast<uint8_t>(Definition->ItemType) == static_cast<uint8_t>(EFortItemType::GetWeaponHarvest()));
+    }
+
+    // The weapon type the bot's weapon pick scores a slot by (CL-9562734 0x1096AD0 reads it at +0x11), from the
+    // definition's Weapon.* tags: the natives' own lookup wasn't found.
+    uint8_t WeaponTypeOf(const UFortItemDefinition* Definition)
+    {
+        if (IsHarvestingTool(Definition))
+        {
+            return EFortWeaponType::GetHarvesting();
+        }
+        const struct
+        {
+            const wchar_t* Prefix;
+            EFortWeaponType (*Type)();
+        } Rules[] = {
+            { L"Weapon.Ranged.Pistol", &EFortWeaponType::GetPistol },
+            { L"Weapon.Ranged.Shotgun", &EFortWeaponType::GetShotgun },
+            { L"Weapon.Ranged.Assault", &EFortWeaponType::GetRifle },
+            { L"Weapon.Ranged.SMG", &EFortWeaponType::GetSMG },
+            { L"Weapon.Ranged.Sniper", &EFortWeaponType::GetSniper },
+            { L"Weapon.Ranged.Heavy.Grenade_Launcher", &EFortWeaponType::GetGrenadeLauncher },
+            { L"Weapon.Ranged.Heavy.Rocket_Launcher", &EFortWeaponType::GetRocketLauncher },
+            { L"Weapon.Ranged.Crossbow", &EFortWeaponType::GetBow },
+            { L"Weapon.Ranged.Minigun", &EFortWeaponType::GetMinigun },
+            { L"Weapon.Ranged.LMG", &EFortWeaponType::GetLMG },
+            { L"Weapon.Ranged.Biplane", &EFortWeaponType::GetBiplaneGun },
+            { L"Weapon.Ranged", &EFortWeaponType::GetRangedAny },
+            { L"Weapon.Melee", &EFortWeaponType::GetMeleeAny },
+        };
+        const FGameplayTagContainer& Tags = Definition->GameplayTags;
+        for (const auto& Rule : Rules)
+        {
+            for (const FGameplayTag& Tag : Tags.GameplayTags)
+            {
+                if (Tag.TagName.ToStdString().starts_with(Rule.Prefix))
+                {
+                    return Rule.Type();
+                }
+            }
+        }
+        return EFortWeaponType::GetNone();
+    }
+
+    // What goes in a slot: weapons, the consumables among them (11.00's are weapon definitions) and the pickaxe.
+    bool TakesSlot(const UFortItemDefinition* Definition)
+    {
+        UClass* const WeaponClass = UFortWeaponItemDefinition::StaticClass();
+        return Definition && WeaponClass && reinterpret_cast<const UObject*>(Definition)->IsA(WeaponClass);
+    }
+
+    void TossAtFeet(AFortPawn* Pawn, const FFortItemEntry& Entry)
+    {
+        UWorld* const World = Pawn ? Pawn->GetWorld() : nullptr;
+        const FVector Location = Pawn ? Pawn->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
+        if (AFortPickup* const Pickup = World ? AFortPickup::CreatePickup(World, Entry, &Location) : nullptr)
+        {
+            Pickup->PawnWhoDroppedPickup = Pawn;
+            Pickup->TossPickup(Location, Pawn, 0);
+        }
+    }
+#endif
+}
+
+void AFortAthenaAIBotController::UpdateSlotItems()
+{
+#if WITH_SERVER_CODE
+    UProperty* const Property = SlotItemsProperty();
+    AFortInventory* const BotInventory = Inventory;
+    if (!Property || !BotInventory)
+    {
+        return;
+    }
+    FFortBotInventoryInfo* const Slots = Property->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
+    const int32_t SlotCount = Property->ArrayDim;
+    std::memset(Slots, 0, sizeof(FFortBotInventoryInfo) * static_cast<size_t>(SlotCount));
+    TArray<UFortWorldItem*> Ordered;
+    const TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances;
+    for (int32_t Pass = 0; Pass < 2; ++Pass)
+    {
+        for (UFortWorldItem* Item : Instances)
+        {
+            const UFortItemDefinition* Definition = DefinitionOf(Item);
+            if (TakesSlot(Definition) && IsHarvestingTool(Definition) == (Pass == 0))
+            {
+                Ordered.Add(Item);
+            }
+        }
+    }
+    std::wstring Described;
+    for (int32_t Index = 0; Index < Ordered.Num() && Index < SlotCount; ++Index)
+    {
+        UFortItemDefinition* const Definition = DefinitionOf(Ordered[Index]);
+        FFortBotInventoryInfo& Slot = Slots[Index];
+        Slot.ItemDefinition = Definition;
+        Slot.FortItem = Ordered[Index];
+        Slot.ItemType = static_cast<uint8_t>(Definition->ItemType);
+        Slot.WeaponType = WeaponTypeOf(Definition);
+        Described += std::format(L"{}{} (type {})", Described.empty() ? L"" : L", ", reinterpret_cast<UObject*>(Definition)->GetName().ToStdString(), static_cast<int32_t>(Slot.WeaponType));
+    }
+    static int32_t Logged = 0;
+    if (Logged < 6 && Ordered.Num() > 1)
+    {
+        ++Logged;
+        Log::Info(L"Phoebe: {}'s slots: {}", GetName().ToStdString(), Described);
+    }
+#endif
+}
+
+bool AFortAthenaAIBotController::SwapForBetterItem(UFortWorldItem* NewItem)
+{
+#if WITH_SERVER_CODE
+    UProperty* const Property = SlotItemsProperty();
+    AFortInventory* const BotInventory = Inventory;
+    const UFortItemDefinition* const NewDefinition = DefinitionOf(NewItem);
+    if (!Property || !BotInventory || !TakesSlot(NewDefinition) || IsHarvestingTool(NewDefinition))
+    {
+        return true;
+    }
+    // A player has five slots besides the pickaxe; so does the bot (the first of SlotItems holds the pickaxe).
+    const int32_t Free = Property->ArrayDim - 1;
+    int32_t Taken = 0;
+    UFortWorldItem* Worst = nullptr;
+    const TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances;
+    for (UFortWorldItem* Item : Instances)
+    {
+        const UFortItemDefinition* Definition = Item != NewItem ? DefinitionOf(Item) : nullptr;
+        if (!TakesSlot(Definition) || IsHarvestingTool(Definition))
+        {
+            continue;
+        }
+        ++Taken;
+        if (!Worst || Definition->GetRarity() < DefinitionOf(Worst)->GetRarity())
+        {
+            Worst = Item;
+        }
+    }
+    if (Taken < Free)
+    {
+        return true;
+    }
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    const bool bBetter = Worst && NewDefinition->GetRarity() > DefinitionOf(Worst)->GetRarity();
+    UFortWorldItem* const Out = bBetter ? Worst : NewItem;
+    UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(EntryStruct->GetStructureSize());
+    FFortItemEntry* const Copy = reinterpret_cast<FFortItemEntry*>(Storage.GetData());
+    EntryStruct->InitializeStruct(Copy);
+    EntryStruct->CopyScriptStruct(Copy, &static_cast<FFortItemEntry&>(Out->ItemEntry));
+    AFortWeapon* const Held = BotPawn ? static_cast<AFortWeapon*>(BotPawn->CurrentWeapon) : nullptr;
+    if (Held && static_cast<FGuid>(Held->ItemEntryGuid) == static_cast<FGuid>(Copy->ItemGuid))
+    {
+        BotPawn->RemoveAbilityWeapon(Held);
+    }
+    BotInventory->RemoveWorldItem(Out);
+    TossAtFeet(BotPawn, *Copy);
+    EntryStruct->DestroyStruct(Copy);
+    return bBetter;
+#else
+    return true;
+#endif
+}
+
+bool AFortAthenaAIBotController::RemoveInventoryItem(const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const BotInventory = Inventory;
+    UFortWorldItem* const WorldItem = Role == ROLE_Authority && BotInventory && FCoreAthenaBotManager::HasNativePlayerBots() ? BotInventory->FindWorldItem(ItemGuid) : nullptr;
+    if (!WorldItem)
+    {
+        return false;
+    }
+    FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
+    UFortItemDefinition* const Definition = ItemEntry.ItemDefinition;
+    const int32_t Remaining = Count < 0 ? 0 : FMath::Max(static_cast<int32_t>(ItemEntry.Count) - Count, 0);
+    if (Remaining <= 0)
+    {
+        BotInventory->RemoveWorldItem(WorldItem);
+        UpdateSlotItems();
+    }
+    else
+    {
+        BotInventory->UpdateWorldItemCount(WorldItem, Remaining);
+    }
+    static int32_t Logged = 0;
+    if (Logged < 8)
+    {
+        ++Logged;
+        Log::Info(L"Phoebe: {} uses {} {} ({} left)", GetName().ToStdString(), Count < 0 ? std::wstring(L"all its") : std::to_wstring(Count),
+            Definition ? reinterpret_cast<UObject*>(Definition)->GetName().ToStdString() : std::wstring(L"None"), Remaining);
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool AFortAthenaAIBotController::RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval)
+{
+    AFortAthenaAIBotController* const Bot = reinterpret_cast<AFortAthenaAIBotController*>(static_cast<uint8_t*>(InventoryOwner) - InventoryOwnerInterfaceOffset);
+    return Bot->RemoveInventoryItem(ItemGuid, Count, bForceRemoveFromQuickBars, bForceRemoval);
+}
+
+void AFortAthenaAIBotController::HookInventoryOwner()
+{
+#if WITH_SERVER_CODE
+    UObject* const BotDefault = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    void* const InventoryOwner = BotDefault && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(BotDefault, UFortInventoryOwnerInterface::StaticClass()) : nullptr;
+    const int32_t RemoveIndex = Natives::IFortInventoryOwnerInterface_RemoveInventoryItemIndex;
+    if (!InventoryOwner || RemoveIndex < 0)
+    {
+        Log::Info(L"Finder: AFortAthenaAIBotController's IFortInventoryOwnerInterface not found (RemoveInventoryItem slot {}), bots keep what they use", RemoveIndex);
+        return;
+    }
+    InventoryOwnerInterfaceOffset = reinterpret_cast<uint8_t*>(InventoryOwner) - reinterpret_cast<uint8_t*>(BotDefault);
+    void* const Stripped = (*reinterpret_cast<void***>(InventoryOwner))[RemoveIndex];
+    if (!Finder::BodyIs(reinterpret_cast<uintptr_t>(Stripped), { 0x32, 0xC0, 0xC3 }))
+    {
+        Log::Info(L"Finder: AFortAthenaAIBotController::RemoveInventoryItem (interface +0x{:X}, slot 0x{:X}) isn't the stripped stub, left as it is", InventoryOwnerInterfaceOffset, RemoveIndex);
+        return;
+    }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* const Class = *It;
+        UObject* const ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** const InterfaceVTable = ClassDefault ? *reinterpret_cast<void***>(reinterpret_cast<uint8_t*>(ClassDefault) + InventoryOwnerInterfaceOffset) : nullptr;
+        if (InterfaceVTable && InterfaceVTable[RemoveIndex] == Stripped)
+        {
+            Hooks::SwapVTable(L"AFortAthenaAIBotController::RemoveInventoryItem", InterfaceVTable, RemoveIndex, reinterpret_cast<void*>(&RemoveInventoryItemHK));
+        }
+    }
+#endif
+}
+
+void AFortAthenaAIBotController::DropItemsOnDeathCall(const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory, int32_t Unused)
+{
+    if (Items)
+    {
+        DropItemsOnDeath(*Items, DeadPawn, InInventory);
+    }
+}
+
+void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>& Items, AFortPawn* DeadPawn, AFortInventory* InInventory)
+{
+#if WITH_SERVER_CODE
+    // The handler runs for every bot controller's pawn; Core's backport bots (8.20-10.40) drop theirs themselves.
+    UWorld* const World = DeadPawn ? DeadPawn->GetWorld() : nullptr;
+    if (!World || !InInventory || Items.Num() == 0 || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    // A death on the warmup island drops nothing, as a player's (AFortPlayerControllerAthena::DropInventoryOnDeath).
+    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    if (!GameState || GameState->GamePhase <= EAthenaGamePhase::GetWarmup())
+    {
+        return;
+    }
+    const FVector DeathLocation = DeadPawn->GetTransform().GetLocation();
+    const std::vector<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(DeadPawn, DeathLocation, Items.Num());
+    UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(EntryStruct->GetStructureSize());
+    FFortItemEntry* const Copy = reinterpret_cast<FFortItemEntry*>(Storage.GetData());
+    int32_t Dropped = 0;
+    std::wstring Described;
+    for (int32_t Index = 0; Index < Items.Num(); ++Index)
+    {
+        UFortWorldItem* const Item = Items[Index];
+        if (!Item || InInventory->FindWorldItem(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid) != Item)
+        {
+            continue;
+        }
+        EntryStruct->InitializeStruct(Copy);
+        EntryStruct->CopyScriptStruct(Copy, &static_cast<FFortItemEntry&>(Item->ItemEntry));
+        InInventory->RemoveWorldItem(Item);
+        if (AFortPickup* const Pickup = AFortPickup::CreatePickup(World, *Copy, &DeathLocation))
+        {
+            Pickup->PawnWhoDroppedPickup = DeadPawn;
+            if (!Spots.empty())
+            {
+                Pickup->TossOntoFloor(Spots[static_cast<size_t>(Index) % Spots.size()], DeadPawn);
+            }
+            if (++Dropped <= 6)
+            {
+                const UFortItemDefinition* const Definition = Copy->ItemDefinition;
+                Described += std::format(L"{}{} {}", Described.empty() ? L"" : L", ", static_cast<int32_t>(Copy->Count),
+                    Definition ? reinterpret_cast<const UObject*>(Definition)->GetName().ToStdString() : std::wstring(L"None"));
+            }
+        }
+        EntryStruct->DestroyStruct(Copy);
+    }
+    static int32_t Logged = 0;
+    if (Logged < 5)
+    {
+        ++Logged;
+        AActor* const Owner = InInventory->GetOwner();
+        Log::Info(L"Phoebe: {} drops {} of {} item(s) on death: {}", Owner ? Owner->GetName().ToStdString() : std::wstring(L"a bot"), Dropped, Items.Num(),
+            Described.empty() ? std::wstring(L"none") : Described);
+    }
+#endif
+}
+
 bool AFortAthenaAIBotController::ExitAircraftCall(AFortAthenaAIBotController* This)
 {
     return This->ExitAircraft();
@@ -581,6 +952,23 @@ void AFortAthenaAIBotController::HookCallSites()
     if (Natives::AFortAthenaAIBotController_ExitAircraftCall && Natives::AFortAthenaAIBotController_ExitAircraft)
     {
         Hooks::RedirectCall(L"AFortAthenaAIBotController::ExitAircraft", Natives::AFortAthenaAIBotController_ExitAircraftCall, reinterpret_cast<void*>(&ExitAircraftCall));
+    }
+    // Looting's compiled-out pieces. What they run checks for Epic's own bots, so a build on Core's backport (whose bots
+    // are this class too) is left as it was.
+    UClass* const PickUpLootClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaBTService_PickUpLoot");
+    UClass* const ServiceClass = FindObject<UClass>(nullptr, L"/Script/AIModule.BTService");
+    UObject* const PickUpLootDefault = PickUpLootClass ? PickUpLootClass->GetDefaultObject(false) : nullptr;
+    UObject* const ServiceDefault = ServiceClass ? ServiceClass->GetDefaultObject(false) : nullptr;
+    if (PickUpLootDefault && Member_PlayerBotPawn.IsAvailable() && Member_Inventory.IsAvailable()
+        && Finder::ResolvePhoebeLootLive(*reinterpret_cast<void***>(PickUpLootDefault), ServiceDefault ? *reinterpret_cast<void***>(ServiceDefault) : nullptr, 0x70,
+            Member_PlayerBotPawn.GetOffsetChecked(), Member_Inventory.GetOffsetChecked()))
+    {
+        if (Natives::AFortAthenaAIBotController_DropItemsOnDeathCall)
+        {
+            Hooks::RedirectCall(L"AFortAthenaAIBotController::DropItemsOnDeath", Natives::AFortAthenaAIBotController_DropItemsOnDeathCall, reinterpret_cast<void*>(&DropItemsOnDeathCall));
+        }
+        UFortAthenaBTService_PickUpLoot::HookObserver();
+        HookInventoryOwner();
     }
     if (!Member_CachedBotManager.IsAvailable() || !Member_BotPlayerName.IsAvailable())
     {

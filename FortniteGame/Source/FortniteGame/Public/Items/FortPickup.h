@@ -10,6 +10,7 @@
 #include "UObject/Stack.h"
 
 class AFortAIPawn;
+class AFortAthenaAIBotController;
 class AFortInventory;
 class AFortPawn;
 class AFortPickup;
@@ -240,6 +241,8 @@ public:
 private:
     void GivePickupToPlayer(AFortPlayerController* PlayerController);
     void GivePickupToAI(AFortAIPawn* AIPawn, IFortInventoryOwnerInterface* InventoryOwner);
+    // To one of Epic's player bots (11.00+), through its controller's Inventory and SlotItems.
+    void GivePickupToBot(AFortAthenaAIBotController* Bot);
     // The give's call of the pickup's virtual once its items went to InventoryOwner. AFortPickup's is empty; 9.00+
     // AFortGameModePickup_Wax adds its AmountOfTokens to the owner's tokens there, AFortPickupBackpack shows "Backpack
     // Retrieved!". Nothing where Finder::ResolvePickupGiveLive didn't prove the slot.

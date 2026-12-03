@@ -11,6 +11,7 @@ class AFortInventory;
 class AFortPawn;
 class AFortPlayerPawnAthena;
 class UFortAthenaAIBotInventoryItems;
+class UFortWorldItem;
 class UFunction;
 class UWorld;
 
@@ -45,6 +46,28 @@ public:
     // PlaceBotsInAircraft): weapons held and fired, emotes (AFortPawn::EmoteCount), deaths and respawns. BT_Phoebe_Warmup
     // has no building service (BuildConstruction runs only in BT_Phoebe's gameplay branch), so building isn't counted.
     static void LogWarmupSummary(UWorld* World);
+    // The bot's quick slots (FFortBotInventoryInfo SlotItems[6], 11.00 +0x350): what its weapon pick (CL-9562734
+    // 0x1096AD0, then EquipWeaponDefinition 0x1093CB0), the healing and the loot evaluators read. Nothing in 11.00 writes
+    // them besides the constructor and SetStartupInventory's clear, so a bot never had a weapon to pick. Core's name
+    // (21.40 has the member, not the writer): every weapon-like item of Inventory into a slot, the pickaxe first, with
+    // its EFortItemType and its EFortWeaponType from its Weapon.* tags. Logs a bot's first few changes.
+    void UpdateSlotItems();
+    // A picked-up item for a bot with all six slots taken (Core's name): swaps out the lowest-rarity non-pickaxe slot's
+    // item, tossed at the bot's feet as a player's swap drops it, when NewItem's rarity is higher. True when NewItem has
+    // a slot after it.
+    bool SwapForBetterItem(UFortWorldItem* NewItem);
+    // What the bot controller's pawn-death handler (Natives::AFortAthenaAIBotController_DropItemsOnDeathCall) hands the
+    // compiled-out drop (Core's name): the droppable items it gathered (bCanBeDropped and its drop rule), the dead
+    // PlayerBotPawn and the bot's Inventory. Each item leaves the inventory as a pickup tossed onto the floor around the
+    // body, as a player's death drop (AFortPlayerControllerAthena::DropInventoryOnDeath) does.
+    static void DropItemsOnDeath(const TArray<UFortWorldItem*>& Items, AFortPawn* DeadPawn, AFortInventory* InInventory);
+    // IFortInventoryOwnerInterface::RemoveInventoryItem: the bot controller's slot (CL-9562734 interface +0x330, slot 0x17)
+    // is the stripped `xor al, al; ret`, so a reload took no ammo and a used consumable stayed (and a weapon's or
+    // consumable's use that asks for the removal failed). Restored as AFortAIPawn's: Count taken off the item's stack, the
+    // item gone at zero (Count < 0: all of it), then UpdateSlotItems. Logs the first few uses.
+    bool RemoveInventoryItem(const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval);
+    // Swaps the interface slot in the bot controller classes' vtables where it is the stub.
+    static void HookInventoryOwner();
 
     // Has the bot's controller hear its pawn's death through OnPossesedPawnDied (AFortPawn::OnDied), where the build has
     // Epic's own bots but no such UFunction (11.00). Bound once per pawn (AddUniqueDynamic).
@@ -52,6 +75,8 @@ public:
 
     DefineUProperty(AFortPlayerPawnAthena*, PlayerBotPawn)
     DefineUProperty(UObject*, CachedBotManager)
+    // The interaction UFortAthenaBTService_PickUpLoot fills for the loot the bot reached (its ReceivingActor).
+    DefineUProperty(UObject*, InteractContextInfo)
     DefineUProperty(FString, BotPlayerName)
     static bool HasBotPlayerName() { return StaticClass() && Member_BotPlayerName.IsAvailable(); }
     static int32_t BotPlayerNameOffset() { return Member_BotPlayerName.GetOffsetChecked(); }
@@ -98,6 +123,9 @@ private:
     void BindBotPawnLanded();
 
     static bool ExitAircraftCall(AFortAthenaAIBotController* This);
+    static void DropItemsOnDeathCall(const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory, int32_t Unused);
+    static bool RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval);
+    static inline ptrdiff_t InventoryOwnerInterfaceOffset = -1;
     static void SetStartupInventoryCall(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory);
     static inline void (*SetStartupInventoryOG)(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory) = nullptr;
 };

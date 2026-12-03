@@ -338,6 +338,20 @@ namespace Natives
     // configure step (0x13C6EC0). Finder::ResolveBotBrainActivationLive.
     inline void (*AFortAthenaAIBotController_StartBehaviorTree)(AActor* This, UObject* InBehaviorTree) = nullptr;
     inline ptrdiff_t UFortServerBotManagerAthena_CanActivateBotsBrainOffset = -1;
+    // 11.00: FAILootOctree::AddLootActor (21.40's name; CL-9562734 0x1230E40, CL-9603448 0x1231500): this is the bot
+    // manager's loot octree (+0x510, UFortServerBotManagerAthena_LootOctreeOffset), EntryType ELootElementType (Pickup
+    // 0, Chest 1, SupplyDrop 2), EntryState 0. Adds nothing for an actor already in. Its only caller left is
+    // UpdateSupplyDropStatus (0x13D3E60). Finder::ResolvePhoebeLootLive.
+    inline void (*FAILootOctree_AddLootActor)(void* Octree, AActor* LootActor, uint8_t EntryType, uint8_t EntryState) = nullptr;
+    inline ptrdiff_t UFortServerBotManagerAthena_LootOctreeOffset = -1;
+    // 11.00: UFortAthenaBTService_PickUpLoot::OnBecomeRelevant's lea of the observer it binds to
+    // AIEvaluator_Loot_InteractionExecutionStatus (CL-9562734 0x126C4D5, CL-9603448 0x126CB95): the shared
+    // `mov al, 1; ret`. Finder::ResolvePhoebeLootLive.
+    inline uint8_t* UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea = nullptr;
+    // 11.00: the bot controller's pawn-death handler's call (CL-9562734 0x109F55B in 0x109F430, CL-9603448 0x109FC1B)
+    // that hands the droppable items it gathered, PlayerBotPawn and Inventory to the shared empty function.
+    // Finder::ResolvePhoebeLootLive.
+    inline uint8_t* AFortAthenaAIBotController_DropItemsOnDeathCall = nullptr;
     // What AFortGameMode::SpawnDefaultPawnFor_Implementation binds a player's start spot with when they have no home
     // actor yet (6.02 0x1244330, 6.10 0x128B260, 6.20 0x130D950): Finder::ResolveSetHomeActorLive.
     inline void (*AFortPlayerState_SetHomeActor)(AFortPlayerState* This, AActor* NewHomeActor) = nullptr;

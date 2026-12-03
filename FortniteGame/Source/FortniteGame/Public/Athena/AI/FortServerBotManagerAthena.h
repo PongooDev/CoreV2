@@ -17,6 +17,7 @@ class AFortAthenaMutator_Bots;
 class AFortGameModeAthena;
 class AFortGameStateAthena;
 class AFortPoiVolume;
+class AActor;
 
 // 11.00's FCachedPOIVolumeLocations (0x20): a POI volume and the places its FindLocationsAroundPOIQuery sampled in it.
 // The bus drop (CL-9562734 0x13BF280) takes the next sampled place, or the volume's own location without one.
@@ -109,6 +110,11 @@ public:
     // The bus drop caches, for the logs: POI volumes with places, BattleBus entries with volumes, foundations left.
     std::wstring DescribeBusDropCaches();
 
+    // The loot octree the bots' UFortAthenaAIBotEvaluator_Loot searches (FAILootOctree at
+    // Natives::UFortServerBotManagerAthena_LootOctreeOffset): Natives::FAILootOctree_AddLootActor with EntryType
+    // ELootElementType Pickup (0) or Chest (1). False where the build's add wasn't found.
+    bool AddLootActor(AActor* LootActor, uint8_t EntryType);
+
 private:
     void CacheBusDropFoundations();
     // 12.41's SetBotMutator (CL-12905909 0x19E65F0 -> 0x19C9080/0x19C9230) fills each BattleBusTagQueryPOIList /
@@ -118,5 +124,14 @@ private:
     // (0x10A7F00, placed by the first pick) sends every later pick, and the free fall's, through the leader's marker
     // (0x109AD20 -> 0x13BEE80), which finds no cached volume and leaves the destination at FLT_MAX.
     void CacheBusDropPOIs();
+    // 11.00 adds only supply drops to the octree (UpdateSupplyDropStatus, CL-9562734 0x13D3E60, is AddLootActor's only
+    // caller in 11.00 and 12.41), so UFortAthenaAIBotEvaluator_Loot's gather (0x123C800, the octree alone) found no chest,
+    // ammo box or pickup and no bot ever looted. Epic's registration is compiled out (21.40 does it in
+    // UAthenaAIServiceLoot, whose OnStart and MovingLoots track the world's loot). Core's name and best guess at Epic's
+    // site: as the manager takes its bot mutator (SetBotMutator, where 12.41 sets up the bots' map data), the world's
+    // searchable containers (a Treasure, Ammo or Llama SearchLootTierGroup, not floor loot) and pickups, and every pickup
+    // spawned after (UWorld::OnActorSpawned: floor loot, chest loot, drops).
+    void PopulateLootOctree();
+    static void OnLootActorSpawned(AActor* Actor);
     static void GetBotNameCall(UFortServerBotManagerAthena* This, FString& OutName);
 };

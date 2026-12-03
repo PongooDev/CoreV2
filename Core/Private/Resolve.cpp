@@ -22220,6 +22220,157 @@ bool Finder::ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTabl
     return true;
 }
 
+bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset)
+{
+    static bool bSearched = false;
+    static bool bResolved = false;
+    if (bSearched)
+    {
+        return bResolved;
+    }
+    bSearched = true;
+    const auto Disp32 = [](uintptr_t Address) { return *reinterpret_cast<const int32_t*>(Address); };
+
+    // FAILootOctree::AddLootActor: of the functions with the "AILootOctree" scope (Add, Remove, the loot evaluator's
+    // gather), the one UFortServerBotManagerAthena::UpdateSupplyDropStatus (CL-9562734 0x13D3E60) calls as
+    // `lea rcx, [rdi+510h]; xor r9d, r9d; mov r8b, 2 (SupplyDrop); mov rdx, r10; call` (0x13D3FF1).
+    {
+        std::vector<uintptr_t> Owners;
+        for (const uintptr_t Ref : Finder::StringRefs("AILootOctree"))
+        {
+            const uintptr_t Owner = Finder::FunctionStart(Ref);
+            if (Owner && std::find(Owners.begin(), Owners.end(), Owner) == Owners.end())
+            {
+                Owners.push_back(Owner);
+            }
+        }
+        uintptr_t Found = 0;
+        ptrdiff_t FoundOffset = -1;
+        int32_t Matches = 0;
+        for (const uintptr_t Owner : Owners)
+        {
+            for (const uintptr_t Call : Finder::CallsTo(Owner, false))
+            {
+                const uintptr_t Begin = Call - 0x18;
+                const uintptr_t SupplyDropType = FindInstruction(Begin, Call, { 0x41, 0xB0, 0x02 });
+                // lea rcx, [reg+disp32] (not off rsp or rbp).
+                uintptr_t Lea = 0;
+                for (uintptr_t At = Begin; At + 7 <= Call && !Lea; ++At)
+                {
+                    if ((Byte(At) & 0xFE) == 0x48 && Byte(At + 1) == 0x8D && (Byte(At + 2) & 0xF8) == 0x88 && (Byte(At + 2) & 0x07) != 0x04 && (Byte(At + 2) & 0x07) != 0x05)
+                    {
+                        Lea = At;
+                    }
+                }
+                if (SupplyDropType && Lea && Disp32(Lea + 3) > 0)
+                {
+                    ++Matches;
+                    Found = Owner;
+                    FoundOffset = Disp32(Lea + 3);
+                }
+            }
+        }
+        if (Matches == 1)
+        {
+            Natives::FAILootOctree_AddLootActor = reinterpret_cast<decltype(Natives::FAILootOctree_AddLootActor)>(Found);
+            Natives::UFortServerBotManagerAthena_LootOctreeOffset = FoundOffset;
+            Log::Info(L"Finder: FAILootOctree::AddLootActor at 0x{:X}, the bot manager's loot octree at +0x{:X}", Found - Finder::ImageBase(), FoundOffset);
+        }
+        else
+        {
+            Log::Info(L"Finder: FAILootOctree::AddLootActor not found ({} candidates), Epic's bots find no chests or pickups", Matches);
+        }
+    }
+
+    // UFortAthenaBTService_PickUpLoot::OnBecomeRelevant (CL-9562734 slot 0x52, 0x126C2B0) binds two blackboard observers:
+    // the loot object's (0x126DAC0) and AIEvaluator_Loot_InteractionExecutionStatus's, which is the shared
+    // `mov al, 1; ret` (EBlackboardNotificationResult::ContinueObserving with nothing before it).
+    {
+        uintptr_t Found = 0;
+        int32_t Matches = 0;
+        for (int32_t Slot = 0; PickUpLootVTable && Slot < Slots; ++Slot)
+        {
+            const uintptr_t Function = reinterpret_cast<uintptr_t>(PickUpLootVTable[Slot]);
+            if (!IsInText(Function) || (ServiceVTable && reinterpret_cast<uintptr_t>(ServiceVTable[Slot]) == Function) || Finder::FunctionStart(Function) != Function)
+            {
+                continue;
+            }
+            for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Function))
+            {
+                if (IsInText(Taken) && Byte(Taken) == 0xB0 && Byte(Taken + 1) == 0x01 && Byte(Taken + 2) == 0xC3)
+                {
+                    ++Matches;
+                    Found = Lea;
+                }
+            }
+        }
+        if (Matches == 1)
+        {
+            Natives::UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea = reinterpret_cast<uint8_t*>(Found);
+            Log::Info(L"Finder: UFortAthenaBTService_PickUpLoot (0x{:X}) binds its interaction status observer at 0x{:X}", Finder::FunctionStart(Found) - Finder::ImageBase(),
+                Found - Finder::ImageBase());
+        }
+        else
+        {
+            Log::Info(L"Finder: UFortAthenaBTService_PickUpLoot's interaction status observer not found ({} candidates), Epic's bots don't open what they reach", Matches);
+        }
+    }
+
+    // The bot controller's pawn-death handler (CL-9562734 0x109F430; its "Death" is the bot manager's dead-bot reason):
+    // `mov r8, [rbp+468h] (Inventory); mov rdx, [rbp+3F0h] (PlayerBotPawn); ...; xor r9d, r9d; lea rcx, [rsp+20h]
+    // (the items); call` the shared empty function (0x109F55B).
+    {
+        std::vector<uintptr_t> Handlers;
+        for (const uintptr_t Ref : PlayerBotPawnOffset > 0 && InventoryOffset > 0 ? Finder::StringRefs(L"Death") : std::vector<uintptr_t>{})
+        {
+            const uintptr_t Handler = Finder::FunctionStart(Ref);
+            if (Handler && std::find(Handlers.begin(), Handlers.end(), Handler) == Handlers.end() && Finder::ReadsMemberAt(Handler, PlayerBotPawnOffset)
+                && Finder::ReadsMemberAt(Handler, InventoryOffset))
+            {
+                Handlers.push_back(Handler);
+            }
+        }
+        uintptr_t Found = 0;
+        int32_t Matches = 0;
+        for (const uintptr_t Handler : Handlers)
+        {
+            for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Handler))
+            {
+                if (!IsSharedEmptyBody(Target))
+                {
+                    continue;
+                }
+                bool bInventory = false;
+                bool bPawn = false;
+                for (uintptr_t At = Call - 0x28; At + 7 <= Call; ++At)
+                {
+                    // mov r8, [reg+disp32] / mov rdx, [reg+disp32].
+                    bInventory = bInventory || ((Byte(At) & 0xFE) == 0x4C && Byte(At + 1) == 0x8B && (Byte(At + 2) & 0xF8) == 0x80 && Disp32(At + 3) == InventoryOffset);
+                    bPawn = bPawn || ((Byte(At) & 0xFE) == 0x48 && Byte(At + 1) == 0x8B && (Byte(At + 2) & 0xF8) == 0x90 && Disp32(At + 3) == PlayerBotPawnOffset);
+                }
+                if (bInventory && bPawn && FindInstruction(Call - 0x8, Call, { 0x45, 0x33, 0xC9 }))
+                {
+                    ++Matches;
+                    Found = Call;
+                }
+            }
+        }
+        if (Matches == 1)
+        {
+            Natives::AFortAthenaAIBotController_DropItemsOnDeathCall = reinterpret_cast<uint8_t*>(Found);
+            Log::Info(L"Finder: the bot controller's death handler (0x{:X}) drops its items through the shared empty function at 0x{:X}", Finder::FunctionStart(Found) - Finder::ImageBase(),
+                Found - Finder::ImageBase());
+        }
+        else
+        {
+            Log::Info(L"Finder: the bot controller's death drop not found ({} candidates), Epic's bots drop nothing", Matches);
+        }
+    }
+
+    bResolved = Natives::FAILootOctree_AddLootActor || Natives::UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea || Natives::AFortAthenaAIBotController_DropItemsOnDeathCall;
+    return bResolved;
+}
+
 uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset)
 {
     // 11.00 CL-9562734 0x1095850, the bot controller's name step (the configure's loadout step 0x108F030 calls it): with

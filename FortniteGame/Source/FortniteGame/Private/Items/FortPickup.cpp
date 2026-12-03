@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Items/FortPickup.h"
+#include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Components/SceneComponent.h"
@@ -1336,6 +1338,10 @@ void AFortPickup::GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, boo
     {
         GivePickupToPlayer(PlayerController);
     }
+    else if (AFortAthenaAIBotController* Bot = FCoreAthenaBotManager::HasNativePlayerBots() ? Cast<AFortAthenaAIBotController>(OwnerObject) : nullptr)
+    {
+        GivePickupToBot(Bot);
+    }
     OnPickupGivenTo(InventoryOwner);
     if (bTellOwner)
     {
@@ -1562,6 +1568,74 @@ void AFortPickup::BroadcastOnPickup()
     *reinterpret_cast<UFortWorldItemDefinition**>(Parms + Parameters[2]->GetOffset_ForInternal()) = ItemDefinition;
     *reinterpret_cast<FVector*>(Parms + Parameters[3]->GetOffset_ForInternal()) = Location;
     Delegate.ProcessMulticastDelegate(Parms);
+#endif
+}
+
+void AFortPickup::GivePickupToBot(AFortAthenaAIBotController* Bot)
+{
+#if WITH_SERVER_CODE
+    // Epic's player bot (11.00+) keeps its items in its controller's Inventory (its IFortInventoryOwnerInterface's
+    // GetWorldInventory, CL-9562734 0x109BA70) and picks its weapons from SlotItems. What doesn't fit, and a weapon its
+    // slots have no room for and isn't better than theirs, lands at its feet.
+    AFortInventory* const Inventory = Bot->Inventory;
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Bot->Pawn)));
+    if (!Inventory || !BotPawn)
+    {
+        return;
+    }
+    const FVector Location = BotPawn->GetTransform().GetLocation();
+    UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(EntryStruct->GetStructureSize());
+    FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
+    UFortWeaponItemDefinition* NewWeapon = nullptr;
+    UFortWorldItem* NewWeaponItem = nullptr;
+    std::wstring Described;
+    for (FFortItemEntry* Entry : GetPickupEntries(this))
+    {
+        std::vector<UFortWorldItem*> NewItems;
+        const int32_t Given = Inventory->AddWorldItemCopy(nullptr, *Entry, Entry->Count, -1, &NewItems);
+        if (Given < Entry->Count)
+        {
+            EntryStruct->InitializeStruct(DropEntry);
+            EntryStruct->CopyScriptStruct(DropEntry, Entry);
+            DropEntry->Count = Entry->Count - Given;
+            if (AFortPickup* Pickup = CreatePickup(GetWorld(), *DropEntry, &Location))
+            {
+                Pickup->TossPickup(Location, BotPawn, 0);
+            }
+            EntryStruct->DestroyStruct(DropEntry);
+        }
+        for (UFortWorldItem* Item : NewItems)
+        {
+            if (!Bot->SwapForBetterItem(Item))
+            {
+                continue;
+            }
+            UFortWeaponItemDefinition* Definition = Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition));
+            if (!NewWeaponItem && Definition && Cast<UFortWeaponRangedItemDefinition>(reinterpret_cast<UObject*>(Definition)))
+            {
+                NewWeapon = Definition;
+                NewWeaponItem = Item;
+            }
+        }
+        const UFortItemDefinition* Definition = Entry->ItemDefinition;
+        Described += std::format(L"{}{} {}", Described.empty() ? L"" : L", ", Given, Definition ? reinterpret_cast<const UObject*>(Definition)->GetName().ToStdString() : std::wstring(L"None"));
+    }
+    Bot->UpdateSlotItems();
+
+    // A bot holding its pickaxe takes the first gun it picks up in hand. Best guess: the build's own pick from SlotItems
+    // (CL-9562734 0x1093C90) runs from the evaluators' attack and loot steps, so until then it ran about with the pickaxe.
+    AFortWeapon* const Held = BotPawn->CurrentWeapon;
+    const bool bHoldsMelee = !Held || !Cast<UFortWeaponRangedItemDefinition>(reinterpret_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Held->WeaponData)));
+    AFortWeapon* const Equipped = NewWeapon && bHoldsMelee ? BotPawn->EquipWeaponDefinition(NewWeapon, static_cast<FFortItemEntry&>(NewWeaponItem->ItemEntry).ItemGuid) : nullptr;
+    static int32_t Logged = 0;
+    if (Logged < 8)
+    {
+        ++Logged;
+        Log::Info(L"Phoebe: {} picks up {} ({}){}", Bot->GetName().ToStdString(), Described, GetName().ToStdString(),
+            Equipped ? L", and takes " + reinterpret_cast<UObject*>(NewWeapon)->GetName().ToStdString() + L" in hand" : std::wstring());
+    }
 #endif
 }
 

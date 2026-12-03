@@ -7,7 +7,10 @@
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPoiVolume.h"
+#include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
+#include "Items/FortPickup.h"
+#include "Engine/World.h"
 #include "Containers/Set.h"
 #include "Engine/DataTable.h"
 #include "GameFramework/PlayerState.h"
@@ -32,6 +35,10 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
     {
         CacheBusDropFoundations();
         CacheBusDropPOIs();
+    }
+    if (InBotMutator && FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        PopulateLootOctree();
     }
 #endif
 }
@@ -427,5 +434,92 @@ std::wstring UFortServerBotManagerAthena::DescribeBusDropCaches()
         GetMember_CachedBuildingFoundations().Num());
 #else
     return std::wstring();
+#endif
+}
+
+bool UFortServerBotManagerAthena::AddLootActor(AActor* LootActor, uint8_t EntryType)
+{
+#if WITH_SERVER_CODE
+    const ptrdiff_t Offset = Natives::UFortServerBotManagerAthena_LootOctreeOffset;
+    if (!Natives::FAILootOctree_AddLootActor || Offset <= 0 || !LootActor)
+    {
+        return false;
+    }
+    Natives::FAILootOctree_AddLootActor(reinterpret_cast<uint8_t*>(this) + Offset, LootActor, EntryType, 0);
+    return true;
+#else
+    return false;
+#endif
+}
+
+namespace
+{
+#if WITH_SERVER_CODE
+    // ELootElementType (11.00): Pickup 0, Chest 1, SupplyDrop 2.
+    constexpr uint8_t LootElementPickup = 0;
+    constexpr uint8_t LootElementChest = 1;
+
+    // The manager whose octree new pickups go in (one per match) and the world its handler is bound to.
+    TWeakObjectPtr<UFortServerBotManagerAthena> LootOctreeManager;
+    TWeakObjectPtr<UWorld> LootOctreeWorld;
+
+    // A container a player searches for loot: a chest, an ammo box or a llama, by its tier group (the floor loot's
+    // containers spawn pickups and are never searched).
+    bool IsSearchedForLoot(ABuildingContainer* Container)
+    {
+        if (!Container || Container->IsPendingKill() || Container->bDestroyed)
+        {
+            return false;
+        }
+        const std::wstring Group = static_cast<FName>(Container->SearchLootTierGroup).ToStdString();
+        return Group.find(L"FloorLoot") == std::wstring::npos
+            && (Group.find(L"Treasure") != std::wstring::npos || Group.find(L"Ammo") != std::wstring::npos || Group.find(L"Llama") != std::wstring::npos);
+    }
+#endif
+}
+
+void UFortServerBotManagerAthena::PopulateLootOctree()
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = CachedGameMode;
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    if (!World || !Natives::FAILootOctree_AddLootActor || Natives::UFortServerBotManagerAthena_LootOctreeOffset <= 0)
+    {
+        return;
+    }
+    int32_t Containers = 0;
+    int32_t Pickups = 0;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), ABuildingContainer::StaticClass()))
+    {
+        if (IsSearchedForLoot(reinterpret_cast<ABuildingContainer*>(Actor)) && AddLootActor(Actor, LootElementChest))
+        {
+            ++Containers;
+        }
+    }
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), AFortPickup::StaticClass()))
+    {
+        if (Actor && !Actor->IsPendingKill() && AddLootActor(Actor, LootElementPickup))
+        {
+            ++Pickups;
+        }
+    }
+    LootOctreeManager = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
+    if (LootOctreeWorld.Get() != World)
+    {
+        LootOctreeWorld = TWeakObjectPtr<UWorld>(World);
+        World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor) { OnLootActorSpawned(Actor); }));
+    }
+    Log::Info(L"Battle Royale bots: {}'s loot octree has the world's {} chests, ammo boxes and llamas and {} pickups; new pickups join it as they spawn", GetName().ToStdString(), Containers, Pickups);
+#endif
+}
+
+void UFortServerBotManagerAthena::OnLootActorSpawned(AActor* Actor)
+{
+#if WITH_SERVER_CODE
+    UFortServerBotManagerAthena* const Manager = LootOctreeManager.Get();
+    if (Manager && Actor && reinterpret_cast<UObject*>(Actor)->IsA(AFortPickup::StaticClass()))
+    {
+        Manager->AddLootActor(Actor, LootElementPickup);
+    }
 #endif
 }

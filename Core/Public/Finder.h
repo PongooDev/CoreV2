@@ -589,6 +589,10 @@ namespace Finder
     // From 11.00: the bot controller's exit from the bus (Natives), the call after `cmp al, 4` in the blackboard observer
     // that one of UFortAthenaBTService_JumpOffBus's own (not ParentVTable's) slots binds. False where not found.
     bool ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTable, int32_t Slots);
+    // From 11.00: what Phoebe's looting needs where the build compiled it out (Natives::FAILootOctree_AddLootActor and the
+    // bot manager's octree offset, UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea,
+    // AFortAthenaAIBotController_DropItemsOnDeathCall). Each is looked for on its own and logged; false when none is found.
+    bool ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset);
     // From 11.00: the bot controller's name step's call to the bot manager's name pick, where that pick is stripped to
     // emptying the name (CL-9562734 0x10958A2 into 0x13BEE60). Null where not found or not stripped.
     uint8_t* BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset);

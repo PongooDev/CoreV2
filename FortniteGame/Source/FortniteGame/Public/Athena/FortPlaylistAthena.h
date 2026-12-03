@@ -85,6 +85,10 @@ public:
     // playlist with teams of 20 at most as Teams of 20, and one with bigger teams as 50v50.
     DefineUProperty(int32_t, MaxTeamSize)
     static bool HasMaxTeamSize() { return Member_MaxTeamSize.IsAvailable(); }
+    // The teams of the match, and the players of a squad in them (4 in a large team game's teams of 20 to 50).
+    DefineUProperty(int32_t, MaxTeamCount)
+    DefineUProperty(int32_t, MaxSquadSize)
+    static bool HasTeamSizes() { return HasMaxTeamSize() && HasMaxPlayers() && Member_MaxTeamCount.IsAvailable() && Member_MaxSquadSize.IsAvailable(); }
     // The most players in the match: 100 on every Battle Royale playlist of these seasons, 4 on Playground (5.10's
     // Playlist_Playground: 4 teams of up to 4, MaxPlayers 4). Battle Royale's player bots fill no further (CoreV2 #374).
     DefineUProperty(int32_t, MaxPlayers)

@@ -359,6 +359,10 @@ namespace Natives
     // configure step (0x13C6EC0). Finder::ResolveBotBrainActivationLive.
     inline void (*AFortAthenaAIBotController_StartBehaviorTree)(AActor* This, UObject* InBehaviorTree) = nullptr;
     inline ptrdiff_t UFortServerBotManagerAthena_CanActivateBotsBrainOffset = -1;
+    // 11.00+: the bot manager's team and squad of the last bot it placed (AFortTeamInfoAthena*, uint8; Core's names; CL-9603448
+    // and CL-9728272 +0xEB8, +0xEC0): the next bot joins them while the team has room. Finder::ResolveBotTeamLive.
+    inline ptrdiff_t UFortServerBotManagerAthena_LastBotTeamOffset = -1;
+    inline ptrdiff_t UFortServerBotManagerAthena_LastBotSquadOffset = -1;
     // 11.00: FAILootOctree::AddLootActor (21.40's name; CL-9562734 0x1230E40, CL-9603448 0x1231500): this is the bot
     // manager's loot octree (+0x510, UFortServerBotManagerAthena_LootOctreeOffset), EntryType ELootElementType (Pickup
     // 0, Chest 1, SupplyDrop 2), EntryState 0. Adds nothing for an actor already in. Its only caller left is

@@ -1068,6 +1068,11 @@ void FCoreAthenaBotManager::SetFillAnswered(const std::vector<std::wstring>& Acc
     FillAnsweredAccounts.insert(AccountIds.begin(), AccountIds.end());
 }
 
+bool FCoreAthenaBotManager::IsFillPlayer(const std::wstring& AccountId) const
+{
+    return FillAnsweredAccounts.contains(AccountId) && std::find(Settings.NoFillAccounts.begin(), Settings.NoFillAccounts.end(), AccountId) == Settings.NoFillAccounts.end();
+}
+
 FCoreAIBotSkills FCoreAthenaBotManager::SkillsForLevel(int32_t Level)
 {
     // Core's levels 🟡 (8.30's FAIBotSkills values and 21.40's aiming skill sets don't ship): level 1 reacts slowly,

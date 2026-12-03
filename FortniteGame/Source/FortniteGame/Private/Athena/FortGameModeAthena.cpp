@@ -2616,6 +2616,60 @@ int32_t AFortGameModeAthena::GetNumTeams()
     return State && State->NumTeams > 0 ? static_cast<int32_t>(State->NumTeams) : 0;
 }
 
+namespace
+{
+    // The game state of a match whose HUD shows each team's players left (Epic's own bots, 11.00+); null for any other.
+    AFortGameStateAthena* LargeTeamGameStateOf(const AFortGameModeAthena* GameMode)
+    {
+        UWorld* const World = FCoreAthenaBotManager::HasNativePlayerBots() && GameMode ? GameMode->GetWorld() : nullptr;
+        AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+        return GameState && AFortGameStateAthena::HasTeamXPlayersLeft() && AFortGameStateAthena::HasLargeTeamGame() && GameState->bIsLargeTeamGame ? GameState : nullptr;
+    }
+}
+
+void AFortGameModeAthena::UpdateTeamXPlayersLeft()
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = HasTeamAlivePlayers() ? LargeTeamGameStateOf(this) : nullptr;
+    UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    if (!Playlist || !UFortPlaylistAthena::HasTeamSizes())
+    {
+        return;
+    }
+    TArray<int32_t>& TeamXPlayersLeft = GameState->GetMember_TeamXPlayersLeft();
+    const int32_t Teams = FMath::Clamp(static_cast<int32_t>(Playlist->MaxTeamCount), 0, 100);
+    if (TeamXPlayersLeft.Num() < Teams)
+    {
+        TeamXPlayersLeft.AddZeroed(Teams - TeamXPlayersLeft.Num());
+    }
+    bool bChanged = false;
+    for (int32_t Index = 0; Index < TeamXPlayersLeft.Num(); ++Index)
+    {
+        const int32_t PlayersLeft = GetTeamAlivePlayers(Index);
+        bChanged = bChanged || TeamXPlayersLeft[Index] != PlayersLeft;
+        TeamXPlayersLeft[Index] = PlayersLeft;
+    }
+    if (bChanged)
+    {
+        GameState->ForceNetUpdate();
+    }
+#endif
+}
+
+std::wstring AFortGameModeAthena::DescribeTeamXPlayersLeft() const
+{
+    std::wstring Text;
+    if (AFortGameStateAthena* const GameState = LargeTeamGameStateOf(this))
+    {
+        for (const int32_t PlayersLeft : GameState->GetMember_TeamXPlayersLeft())
+        {
+            Text += std::format(L"{}{}", Text.empty() ? L", " : L" : ", PlayersLeft);
+        }
+        Text += Text.empty() ? L"" : L" on the teams";
+    }
+    return Text;
+}
+
 std::vector<std::pair<uint8_t, std::wstring>> AFortGameModeAthena::GetTeamReservations()
 {
     std::vector<std::pair<uint8_t, std::wstring>> Players;

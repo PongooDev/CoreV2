@@ -3,6 +3,7 @@
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyBase.h"
 #include "Containers/Array.h"
 #include "Reflection.h"
+#include "UObject/WeakObjectPtr.h"
 
 class AFortGameModeAthena;
 
@@ -48,6 +49,8 @@ public:
     static AFortAthenaMutator_Bots* SpawnPhoebeMutator(AFortGameModeAthena* GameMode, int32_t NumBots);
     // BP_Phoebe_Mutator_C, Epic's bots mutator that Chapter 2's playlists place (11.00+); null on builds without it.
     static UClass* GetPlaylistPhoebeMutatorClass();
+    // Core's: whether this is the mutator SpawnPhoebeMutator placed on a playlist Epic gave no bots (11.00+).
+    bool IsForced() const;
     // Core's: what a forced mutator of 11.00+ will spawn, or why it spawns nothing, for the log.
     std::wstring DescribeSpawningInfos() const;
 
@@ -59,6 +62,7 @@ public:
     static void HookWarmupUnpause();
 
 private:
+    static inline TWeakObjectPtr<AFortAthenaMutator_Bots> ForcedMutator;
     static void OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This);
     static void UnpauseWarmupFailSafeHK(AFortAthenaMutator_Bots* This);
     static inline void (*OnAllBotsSpawnedOG)(AFortAthenaMutator_Bots* This) = nullptr;

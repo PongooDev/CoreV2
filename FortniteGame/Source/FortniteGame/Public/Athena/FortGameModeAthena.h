@@ -124,6 +124,15 @@ public:
     DefineUProperty(int32_t, TeamAlivePlayers)
     static bool HasTeamAlivePlayers() { return Member_TeamAlivePlayers.IsAvailable(); }
     int32_t GetTeamAlivePlayers(int32_t TeamIndex) { return TeamIndex >= 0 && TeamIndex < 100 ? (&GetMember_TeamAlivePlayers())[TeamIndex] : 0; }
+    // 11.00+, with Epic's own bots in a large team game: the game state's TeamXPlayersLeft (the HUD's "yours : theirs") is
+    // TeamAlivePlayers. AddToAlivePlayers and RemoveFromAlivePlayers (CL-9603448 0x12CFFC0, 0x12F5DD0) count a player into
+    // both, but AddToAliveBots and RemoveFromAliveBots (0x12CFE90, 0x12F5BF0) count a bot only into TeamAlivePlayers,
+    // TeamsLeft and PlayerBotsLeft: no large team playlist of 11.00 has bots. Where Epic later counts them wasn't seen (21.40
+    // has AFortGameStateAthena::AddTeamXPlayersLeftIfNeeded). Both bodies are intact, so this follows them instead: after a
+    // bot's configure and the tick after a bot's death.
+    void UpdateTeamXPlayersLeft();
+    // For the log: ", 20 : 20 on the teams", or nothing outside a large team game.
+    std::wstring DescribeTeamXPlayersLeft() const;
     // The playlist's (3.2's Teams of 20: teams of several squads), and 50v50's squads. A large
     // team game's new pawns have bTeamMembersAlwaysRelevant (FinishRestartPlayer, 3.2 0x9B6310), unless it is 50v50.
     DefineUProperty(bool, bIsLargeTeamGame)

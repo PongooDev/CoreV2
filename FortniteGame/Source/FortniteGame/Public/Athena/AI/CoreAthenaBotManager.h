@@ -135,6 +135,8 @@ public:
     // The players a warmup answer was for (the report's accountIds): the backend has said whether their party fills, so
     // their teams may take bots (PlayerTeamSlots). CoreV2 #330.
     void SetFillAnswered(const std::vector<std::wstring>& AccountIds);
+    // Whether a warmup answer has covered the player and their party plays with Fill: their squad may take bots.
+    bool IsFillPlayer(const std::wstring& AccountId) const;
     const FCoreAthenaBotSettings& GetSettings() const { return Settings; }
     // Bot names and registered players (CoreV2 #446): the names bots take first this match (the first CheckedBotNames of
     // its shuffled order of the list), which the warmup report asks the backend about until it answers; and

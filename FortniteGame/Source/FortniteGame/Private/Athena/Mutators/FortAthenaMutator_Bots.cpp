@@ -52,6 +52,11 @@ UClass* AFortAthenaMutator_Bots::GetPlaylistPhoebeMutatorClass()
     return LoadObject<UClass>(nullptr, PhoebeMutatorClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
 }
 
+bool AFortAthenaMutator_Bots::IsForced() const
+{
+    return ForcedMutator.Get() == this;
+}
+
 std::wstring AFortAthenaMutator_Bots::DescribeSpawningInfos() const
 {
 #if WITH_SERVER_CODE
@@ -114,6 +119,8 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
             Log::Error(L"Battle Royale bots: {} didn't spawn", PlaylistMutatorClass->GetName().ToStdString());
             return nullptr;
         }
+        // Before its BeginPlay, which hands it to the server bot manager (SetBotMutator).
+        ForcedMutator = TWeakObjectPtr<AFortAthenaMutator_Bots>(Mutator);
         UGameplayStatics::FinishSpawningActor(Mutator, SpawnTransform);
         // The spawning policy manager learns of the playlist modifiers' mutators from the game state
         // (IGameplayMutatorObserverInterface); this one isn't a modifier's, so it is handed over as the manager's
@@ -222,7 +229,7 @@ void AFortAthenaMutator_Bots::OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This)
     UWorld* World = bAllSpawned ? This->GetWorld() : nullptr;
     if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
     {
-        Log::Info(L"Battle Royale bots: {} has all its bots, the warmup goes on", reinterpret_cast<UObject*>(This)->GetName().ToStdString());
+        Log::Info(L"Battle Royale bots: {} has all its bots, the warmup goes on{}", reinterpret_cast<UObject*>(This)->GetName().ToStdString(), GameMode->DescribeTeamXPlayersLeft());
         GameMode->UnpauseWarmup();
         CheckForBotBrainActivation(GameMode);
     }

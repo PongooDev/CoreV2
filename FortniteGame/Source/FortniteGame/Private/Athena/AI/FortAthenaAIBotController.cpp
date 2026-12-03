@@ -173,6 +173,12 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
             PickaxeWeapon ? reinterpret_cast<UObject*>(PickaxeWeapon)->GetName().ToStdString() : L"none", Equipped ? L"in hand" : L"not equipped");
     }
 
+    UObject* const Manager = Member_CachedBotManager.IsAvailable() ? static_cast<UObject*>(CachedBotManager) : nullptr;
+    if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
+    {
+        reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->OnBotConfigured(this);
+    }
+
     FBotWarmupStats& Stats = BotWarmupStats();
     bool bAlreadyConfigured = false;
     Stats.Configured.Add(GetFName(), &bAlreadyConfigured);
@@ -1528,6 +1534,7 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
         {
             if (AFortGameModeAthena* Athena = static_cast<AFortGameModeAthena*>(WeakGameMode.Get()))
             {
+                Athena->UpdateTeamXPlayersLeft();
                 Athena->SendPlacementUpdateStatEvents();
             }
         }));

@@ -9,16 +9,22 @@
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerStateAthena.h"
+#include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
+#include "FortTeamInfo.h"
 #include "Items/FortPickup.h"
 #include "Engine/World.h"
+#include "Containers/Map.h"
 #include "Containers/Set.h"
 #include "Engine/DataTable.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/Actor.h"
+#include "Finder.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
@@ -47,6 +53,7 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
         CacheSupportedItemTags();
         PopulateLootOctree();
         StartSupplyDropStatusUpdates();
+        PickNextBotTeam();
     }
 #endif
 }
@@ -259,6 +266,166 @@ void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* 
         Log::Info(L"Battle Royale bots: {}'s player state {}", reinterpret_cast<UObject*>(Bot)->GetName().ToStdString(),
             bAssigned ? std::format(L"has the id {}", State->UniqueId.ToString().ToStdString()) : std::wstring(L"got no id (no CreateUniquePlayerId): it can't join its squad's map"));
     }
+#endif
+}
+
+bool UFortServerBotManagerAthena::FillsPlayersTeams() const
+{
+#if WITH_SERVER_CODE
+    const AFortAthenaMutator_Bots* const BotMutator = IsAvailable() ? static_cast<AFortAthenaMutator_Bots*>(CachedBotMutator) : nullptr;
+    AFortGameStateAthena* const GameState = BotMutator && BotMutator->IsForced() ? static_cast<AFortGameStateAthena*>(CachedGameState) : nullptr;
+    UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    return Playlist && UFortPlaylistAthena::HasTeamSizes() && AFortPlayerStateAthena::HasSquadId() && AFortTeamInfo::HasTeamMembers() && Playlist->MaxTeamCount > 1
+        && Playlist->MaxTeamSize > Playlist->MaxSquadSize && Playlist->MaxTeamCount * Playlist->MaxTeamSize <= Playlist->MaxPlayers && Finder::ResolveBotTeamLive();
+#else
+    return false;
+#endif
+}
+
+void UFortServerBotManagerAthena::PickNextBotTeam()
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = IsAvailable() ? static_cast<AFortGameModeAthena*>(CachedGameMode) : nullptr;
+    if (!GameMode || !FillsPlayersTeams())
+    {
+        return;
+    }
+    AFortGameStateAthena* const GameState = CachedGameState;
+    UFortPlaylistAthena* const Playlist = GameState->GetCurrentPlaylist();
+    const int32_t FirstTeam = EFortTeam::GetHumanPvP_Team1();
+    // The places kept for the match's players, those still loading in included.
+    TMap<uint8_t, int32_t> Reserved;
+    for (const auto& [Team, Id] : GameMode->GetTeamReservations())
+    {
+        ++Reserved.FindOrAdd(Team);
+    }
+    AFortTeamInfo* NextTeam = nullptr;
+    int32_t NextTeamSize = 0;
+    int32_t PlayersLoading = 0;
+    int32_t TeamsWithRoom = 0;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), AFortTeamInfo::StaticClass()))
+    {
+        AFortTeamInfo* const Team = reinterpret_cast<AFortTeamInfo*>(Actor);
+        const uint8_t TeamNumber = static_cast<uint8_t>(Team->Team);
+        const TArray<AController*>& Members = Team->TeamMembers;
+        if (TeamNumber < FirstTeam || TeamNumber >= FirstTeam + Playlist->MaxTeamCount || Members.Num() >= Playlist->MaxTeamSize)
+        {
+            continue;
+        }
+        ++TeamsWithRoom;
+        int32_t Players = 0;
+        for (AController* const Member : Members)
+        {
+            Players += Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Member)) ? 1 : 0;
+        }
+        const int32_t* const Places = Reserved.Find(TeamNumber);
+        const int32_t Loading = FMath::Max((Places ? *Places : 0) - Players, 0);
+        const int32_t Size = Members.Num() + Loading;
+        if (!NextTeam || Size < NextTeamSize || (Size == NextTeamSize && TeamNumber < static_cast<uint8_t>(NextTeam->Team)))
+        {
+            NextTeam = Team;
+            NextTeamSize = Size;
+            PlayersLoading = Loading;
+        }
+    }
+    static TWeakObjectPtr<UFortServerBotManagerAthena> LoggedFor;
+    if (LoggedFor.Get() != this)
+    {
+        LoggedFor = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
+        Log::Info(L"Battle Royale bots: {} shares its bots out over {}'s {} teams of {}, in squads of {} ({} with room now, the first bot joins {})", reinterpret_cast<UObject*>(this)->GetName().ToStdString(),
+            Playlist->PlaylistNameText(), static_cast<int32_t>(Playlist->MaxTeamCount), static_cast<int32_t>(Playlist->MaxTeamSize), static_cast<int32_t>(Playlist->MaxSquadSize), TeamsWithRoom,
+            NextTeam ? EFortTeam{ static_cast<uint8_t>(NextTeam->Team) }.ToString() : std::wstring(L"the team the build finds"));
+    }
+    if (!NextTeam)
+    {
+        return;
+    }
+
+    // The squad: a player's with room whose players all play with Fill (the places matchmaking would have filled with
+    // players), else one of the team's bots' with room, else a new one, counting down from 255 as late players' do (the
+    // match assignment's count up from 1).
+    struct FSquad
+    {
+        int32_t Members = 0;
+        bool bPlayers = false;
+        bool bFill = true;
+    };
+    const FCoreAthenaBotManager* const CoreBotManager = FCoreAthenaBotManager::Get();
+    TMap<uint8_t, FSquad> TeamSquads;
+    TSet<uint8_t> UsedSquads;
+    for (APlayerState* const PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+        const uint8_t SquadId = State ? static_cast<uint8_t>(State->SquadId) : 0;
+        if (SquadId == 0)
+        {
+            continue;
+        }
+        UsedSquads.Add(SquadId);
+        if (static_cast<uint8_t>(State->TeamIndex) != static_cast<uint8_t>(NextTeam->Team))
+        {
+            continue;
+        }
+        FSquad& Squad = TeamSquads.FindOrAdd(SquadId);
+        ++Squad.Members;
+        if (Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwner())))
+        {
+            Squad.bPlayers = true;
+            Squad.bFill = Squad.bFill && CoreBotManager && State->UniqueId.IsValid() && CoreBotManager->IsFillPlayer(State->UniqueId.ToString().ToStdString());
+        }
+    }
+    uint8_t NextSquad = 0;
+    bool bNextSquadHasPlayers = false;
+    for (const TPair<uint8_t, FSquad>& Pair : TeamSquads)
+    {
+        // A player still loading in may belong to any of the team's players' squads.
+        const int32_t Members = Pair.Value.Members + (Pair.Value.bPlayers ? PlayersLoading : 0);
+        if (Members < Playlist->MaxSquadSize && Pair.Value.bFill && (NextSquad == 0 || (Pair.Value.bPlayers && !bNextSquadHasPlayers)))
+        {
+            NextSquad = Pair.Key;
+            bNextSquadHasPlayers = Pair.Value.bPlayers;
+        }
+    }
+    for (int32_t Candidate = 255; NextSquad == 0 && Candidate > 0; --Candidate)
+    {
+        NextSquad = UsedSquads.Contains(static_cast<uint8_t>(Candidate)) ? 0 : static_cast<uint8_t>(Candidate);
+    }
+    *reinterpret_cast<AFortTeamInfo**>(reinterpret_cast<uint8_t*>(this) + Natives::UFortServerBotManagerAthena_LastBotTeamOffset) = NextTeam;
+    *(reinterpret_cast<uint8_t*>(this) + Natives::UFortServerBotManagerAthena_LastBotSquadOffset) = NextSquad;
+#endif
+}
+
+void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bot)
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = Bot && IsAvailable() && FCoreAthenaBotManager::HasNativePlayerBots() ? static_cast<AFortGameModeAthena*>(CachedGameMode) : nullptr;
+    if (!GameMode)
+    {
+        return;
+    }
+    GameMode->UpdateTeamXPlayersLeft();
+    AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Bot)->PlayerState)));
+    if (!State || !FillsPlayersTeams())
+    {
+        return;
+    }
+    AFortTeamInfo* const Team = State->PlayerTeam;
+    // The team's AddToTeam (0x17AF4C0) leaves a bot out of its AFortTeamPrivateInfo (bIsABot), where the clients read
+    // their squadmates' health.
+    if (AFortTeamPrivateInfo* const TeamPrivate = AFortPlayerState::HasPlayerTeamPrivate() ? static_cast<AFortTeamPrivateInfo*>(State->PlayerTeamPrivate) : nullptr)
+    {
+        TeamPrivate->AddPlayerState(State);
+    }
+    // The clients' squad list, in the warmup already and again after a respawn (a death takes the bot out of it).
+    static_cast<AFortGameStateAthena*>(CachedGameState)->AddPlayerStateToGameMemberInfo(State);
+    static int32_t Logged = 0;
+    if (Logged < 4 || !Team)
+    {
+        ++Logged;
+        Log::Info(L"Battle Royale bots: {} {} (squad {}){}", State->GetPlayerName().ToStdString(), Team ? L"joins " + EFortTeam{ static_cast<uint8_t>(Team->Team) }.ToString() : std::wstring(L"has no team"),
+            static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)), GameMode->DescribeTeamXPlayersLeft());
+    }
+    PickNextBotTeam();
 #endif
 }
 

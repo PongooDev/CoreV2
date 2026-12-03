@@ -192,6 +192,11 @@ public:
     // named (the controller's name step), before the build sets the name a client files under the id.
     void AssignBotUniqueId(AFortAthenaAIBotController* Bot, const FString& Name);
 
+    // The end of a bot's configure step (Core's name; from AFortAthenaAIBotController::SetStartupInventory, a respawned
+    // bot's too): the HUD's team counts, and with Core's forced bots in full teams the bot's place in its squad and the
+    // next bot's team (PickNextBotTeam).
+    void OnBotConfigured(AFortAthenaAIBotController* Bot);
+
     // The drop pick's branch without POI places (CL-9562734 0x13C35A0, Core's name): a random CachedBuildingFoundations
     // entry's location, the entry removed (RemoveAtSwap) so no two bots get the same one. False when none is left.
     bool PickBusDropFoundation(FVector& OutLocation);
@@ -232,6 +237,17 @@ public:
     static void HookLootEvaluatorCall(uint8_t* Call);
 
 private:
+    // Whether Core's forced bots fill a match that has no more places than its teams (Team Rumble's 2 teams of 20 for 40
+    // players, 50v50, Teams of 20), so the players' teams need bots too. Epic's playlists with bots (solo, duos, squads)
+    // have 100 teams for 100 players.
+    bool FillsPlayersTeams() const;
+    // The next bot's team and squad. A bot joins as its controller begins play (CL-9603448 0x13C6DF0): the manager's last
+    // team while that has fewer than the playlist's MaxTeamSize, else (0x13C2020, 0x12F01C0) a team no player is on and
+    // whose size is below the game mode's MaxTeamSize (a map option, 1 without it: an empty team). In Team Rumble that
+    // was 20 bots on the other team, and "No more team for this Bot" for the other 19, which stayed without a team. Epic
+    // gave no such playlist bots in 11.00, so where its later builds choose isn't known: Core sets the manager's last team
+    // (Finder::ResolveBotTeamLive) to the team with the fewest players and bots before each bot, and the build places it.
+    void PickNextBotTeam();
     void CacheBusDropFoundations();
     // 12.41's SetBotMutator (CL-12905909 0x19E65F0 -> 0x19C9080/0x19C9230) fills each BattleBusTagQueryPOIList /
     // SecondaryBattleBusTagQueryPOIList entry's ValidPOIVolumeList with the world's AFortPoiVolumes its POIFilterQuery

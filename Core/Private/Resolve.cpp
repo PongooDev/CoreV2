@@ -23076,6 +23076,50 @@ bool Finder::ResolveBotRestartInAirLive(void** SpawnInAirVTable, void** ParentVT
     return true;
 }
 
+bool Finder::ResolveBotTeamLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UFortServerBotManagerAthena_LastBotTeamOffset > 0;
+    }
+    bSearched = true;
+
+    // The manager's team step (CL-9603448 0x13C6DF0, CL-9728272 0x13C78B0), one reference to its log in both:
+    // cmp qword ptr [rbx+0EB8h], 0; jz; mov rcx, rsi; call (the player state); test rax, rax; jz; movzx r9d, byte ptr
+    // [rbx+0EC0h]; mov rdx, rax; mov r8, [rbx+0EB8h]; mov rcx, [rbx+60h]; call PlaceBotOnTeam.
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(L"No more team for this Bot:%s");
+    const uintptr_t Function = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+    const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+    int32_t Matches = 0;
+    int32_t Team = -1;
+    int32_t Squad = -1;
+    for (uintptr_t At = Function; Function && At + 0x40 <= End; ++At)
+    {
+        const bool bTest = Byte(At) == 0x48 && Byte(At + 1) == 0x83 && (Byte(At + 2) & 0xF8) == 0xB8 && Byte(At + 7) == 0x00 && Byte(At + 8) == 0x74;
+        for (uintptr_t Site = At + 10; bTest && Site < At + 0x28; ++Site)
+        {
+            if (Byte(Site) == 0x44 && Byte(Site + 1) == 0x0F && Byte(Site + 2) == 0xB6 && (Byte(Site + 3) & 0xF8) == 0x88 && Byte(Site + 8) == 0x48 && Byte(Site + 9) == 0x8B
+                && Byte(Site + 10) == 0xD0 && Byte(Site + 11) == 0x4C && Byte(Site + 12) == 0x8B && (Byte(Site + 13) & 0xF8) == 0x80
+                && *reinterpret_cast<const int32_t*>(Site + 14) == *reinterpret_cast<const int32_t*>(At + 3))
+            {
+                ++Matches;
+                Team = *reinterpret_cast<const int32_t*>(At + 3);
+                Squad = *reinterpret_cast<const int32_t*>(Site + 4);
+            }
+        }
+    }
+    if (Matches != 1 || Team <= 0 || Squad <= 0)
+    {
+        Log::Info(L"Finder: the bot manager's last bot team not found ({} reference(s) to its log, {} candidate(s)), Core's forced bots take the teams the build gives them", Refs.size(), Matches);
+        return false;
+    }
+    Natives::UFortServerBotManagerAthena_LastBotTeamOffset = Team;
+    Natives::UFortServerBotManagerAthena_LastBotSquadOffset = Squad;
+    Log::Info(L"Finder: the bot manager's team step 0x{:X} keeps its last bot's team at +0x{:X}, the squad at +0x{:X}", Function - Finder::ImageBase(), Team, Squad);
+    return true;
+}
+
 bool Finder::ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset)
 {
     static bool bSearched = false;

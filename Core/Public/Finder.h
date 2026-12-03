@@ -626,6 +626,9 @@ namespace Finder
     // From 11.00: the bot controller's behavior tree start and the bot manager's bCanActivateBotsBrain offset it reads
     // (Natives), off the configure step's "Can't configure player bots if no BotMutator set" log. False where not found.
     bool ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset);
+    // From 11.00: where the bot manager keeps the team and squad of the last bot it placed (Natives), off the team step's
+    // "No more team for this Bot:%s" log. False where not found.
+    bool ResolveBotTeamLive();
     bool ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsAliveOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t DeathInfoDBNOOffset, ptrdiff_t TeamMembersOffset);
     // AFortGameModeAthena::StartEndGamePhase (Natives) where the pawn-death handler is intact (1.8), by its "%s won the
     // match!" log; kept as ResolveAthenaPawnDiedLive found it where that ran.

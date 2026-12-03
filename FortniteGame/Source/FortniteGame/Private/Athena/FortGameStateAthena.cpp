@@ -5,6 +5,7 @@
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/Mutators/FortAthenaMutator.h"
@@ -539,6 +540,26 @@ namespace
         }
     };
 
+    // Whether a player is in the bot's squad.
+    bool IsInPlayersSquad(const AFortGameStateAthena* GameState, AActor* Bot)
+    {
+        const AController* const Controller = Bot ? Cast<AController>(reinterpret_cast<UObject*>(Bot)) : nullptr;
+        const AFortPlayerStateAthena* const State = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+        if (!State || static_cast<uint8_t>(State->SquadId) == 0)
+        {
+            return false;
+        }
+        for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+        {
+            const AFortPlayerStateAthena* const Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+            if (Other && static_cast<uint8_t>(Other->SquadId) == static_cast<uint8_t>(State->SquadId) && Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Other->GetOwner())))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Core's drop fallback for one bot still aboard: the exit UFortAthenaBTService_JumpOffBus runs, with what Core restores
     // after it (AFortAthenaAIBotController::ExitAircraft). False when it stays.
     bool ExitBotFromAircraft(AActor* Controller)
@@ -550,12 +571,12 @@ namespace
 
     // Core's fallback (owner-approved): one FTimerManager timer per bot still aboard, each at its own random time between
     // From and To (world seconds), through the same exit.
-    void ScheduleFallbackExits(UWorld* World, float From, float To)
+    void ScheduleFallbackExits(UWorld* World, const TArray<TWeakObjectPtr<AActor>>& Bots, float From, float To)
     {
         const float Now = World->GetTimeSeconds();
-        for (int32_t Index = 0; Index < BotsAboard.Bots.Num(); ++Index)
+        for (int32_t Index = 0; Index < Bots.Num(); ++Index)
         {
-            const TWeakObjectPtr<AActor> Weak = BotsAboard.Bots[Index];
+            const TWeakObjectPtr<AActor> Weak = Bots[Index];
             const float JumpAt = From + FMath::FRand() * std::max(0.0f, To - From);
             FTimerHandle Handle;
             World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Weak]()
@@ -723,10 +744,22 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     const bool bFallback = BotsAboard.SquadMembers < BotsAboard.Bots.Num();
     if (bFallback)
     {
-        ScheduleFallbackExits(World, DropStart + 0.5f, DropEnd - 1.0f);
+        ScheduleFallbackExits(World, BotsAboard.Bots, DropStart + 0.5f, DropEnd - 1.0f);
     }
     else
     {
+        // A player's squadmates (UFortServerBotManagerAthena::PickNextBotTeam): the player is in the squad's map before
+        // them, so GetSquadLeader (CL-9603448 0x109B150), which ends at the first member that isn't a bot, gives them no
+        // leader and their evaluators no spot.
+        TArray<TWeakObjectPtr<AActor>> PlayersSquadmates;
+        for (const TWeakObjectPtr<AActor>& Weak : BotsAboard.Bots)
+        {
+            if (IsInPlayersSquad(this, Weak.Get()))
+            {
+                PlayersSquadmates.Add(Weak);
+            }
+        }
+        ScheduleFallbackExits(World, PlayersSquadmates, DropStart + 0.5f, DropEnd - 1.0f);
         // Every bot is in its squad's map, but if none has left on its own a third into the drop (their evaluators found
         // no spot after all), the fallback takes the rest out over the remaining drop.
         const float Third = DropStart + (DropEnd - DropStart) / 3.0f;
@@ -740,12 +773,12 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
             Log::Info(L"Battle Royale bots: a third into the drop {} of {} bots are aboard; {}: {}; {}", Aboard, BotsAboard.Bots.Num(), FirstBot ? FirstBot->GetName().ToStdString() : L"no bot",
                 FirstBot ? DescribeBotDrop(FirstBot) : std::wstring(), DropManager && UFortServerBotManagerAthena::StaticClass() && DropManager->IsA(UFortServerBotManagerAthena::StaticClass())
                     ? reinterpret_cast<UFortServerBotManagerAthena*>(DropManager)->DescribeBusDropCaches() : std::wstring(L"no bot manager"));
-            if (Aboard < BotsAboard.Bots.Num() || Aboard == 0)
+            if (Aboard < BotsAboard.Bots.Num() - BotsAboard.LeftByFallback || Aboard == 0)
             {
                 return;
             }
             Log::Info(L"Battle Royale bots: a third into the drop none of the {} bots left through its own jump service, so Core's fallback takes them out over the rest of the drop", Aboard);
-            ScheduleFallbackExits(World, World->GetTimeSeconds() + 0.5f, DropEnd - 1.0f);
+            ScheduleFallbackExits(World, BotsAboard.Bots, World->GetTimeSeconds() + 0.5f, DropEnd - 1.0f);
         }), std::max(0.1f, Third - Now), false);
     }
     FTimerHandle EndHandle;

@@ -3,6 +3,7 @@
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "Heroes/FortHero.h"
@@ -540,6 +541,16 @@ void AFortPlayerStateAthena::SetKillScore(int32_t NewKillScore)
             {
                 Log::Info(L"Score Royale: {} has {} eliminations, {} points from them (score {} -> {})", GetPlayerName().ToStdString(), static_cast<int32_t>(KillScore),
                     static_cast<int32_t>(TotalPlayerScore) - ScoreBefore, ScoreBefore, static_cast<int32_t>(TotalPlayerScore));
+            }
+        }
+        // The player state's native OnKillScoreChanged (21.40's FIntStateChange) is what Gun Game's mutator hears the
+        // change from; its server binding is stripped with the rest of its server half (10.40 binds it only on clients,
+        // for the HUD), so the mutator is told here.
+        if (Role == ROLE_Authority)
+        {
+            if (AFortAthenaMutator_GG* GunGame = AFortAthenaMutator_GG::GetCurrent(GetWorld()))
+            {
+                GunGame->OnKillScoreChanged(this, NewKillScore);
             }
         }
 #endif

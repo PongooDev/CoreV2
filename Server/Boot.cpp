@@ -35,6 +35,7 @@
 #include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
+#include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_LoadoutSwap.h"
@@ -573,6 +574,8 @@ static void InstallHooks()
             AFortAthenaMutator_GiveItemsAtGamePhaseStep::HookNatives();
             // 9.30's Swap: each rotation's loadout, stripped from SetLoadout (#731).
             AFortAthenaMutator_LoadoutSwap::HookNatives();
+            // 10.40's Arsenal (Gun Game): the tier weapons, the server half of OnGamePhaseChanged and the kill handler (#888).
+            AFortAthenaMutator_GG::HookNatives();
             // 10.40's The Combine: the player's control type, stripped from DetermineControlType (#850).
             AFortAthenaMutator_Crucible::HookNatives();
             // 8.40's Food Fight: Deep Fried: the lava stops at the mascots (#614).

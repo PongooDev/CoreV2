@@ -3,6 +3,7 @@
 #include "AIController.h"
 #include "Athena/AI/CoreAthenaBotController.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AI/FortAthenaAIBotNameData.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortAthenaSupplyDrop.h"
@@ -111,16 +112,6 @@ void UFortServerBotManagerAthena::GetBotName(FString& OutName)
     const UProperty* const DefaultTableProperty = NameData && NameDataClass && NameData->IsA(NameDataClass) ? NameDataClass->FindPropertyByName(FName(L"DefaultNameDataTable", FNAME_Find)) : nullptr;
     TAssetPtr<UObject>* const DefaultTable = DefaultTableProperty ? reinterpret_cast<TAssetPtr<UObject>*>(reinterpret_cast<uint8_t*>(NameData) + DefaultTableProperty->GetOffset_ForInternal()) : nullptr;
     UDataTable* const Table = DefaultTable ? Cast<UDataTable>(DefaultTable->LoadSynchronous()) : nullptr;
-    if (!Table)
-    {
-        static bool bLogged = false;
-        if (!bLogged)
-        {
-            bLogged = true;
-            Log::Info(L"Battle Royale bots: {} has no bot name table ({}), so the bots keep the build's own names", GetName().ToStdString(), NameData ? NameData->GetName().ToStdString() : std::wstring(L"no name data"));
-        }
-        return;
-    }
 
     // Names already given this match (the manager lives for one match).
     static TWeakObjectPtr<UFortServerBotManagerAthena> NamesFor;
@@ -132,17 +123,41 @@ void UFortServerBotManagerAthena::GetBotName(FString& OutName)
     }
     TArray<const FString*> Free;
     TArray<const FString*> All;
-    for (auto& Pair : Table->GetRowMap())
+    auto AddName = [&](const FString& Name)
     {
-        const FString& Name = reinterpret_cast<const FBotNameRow*>(Pair.Value)->Name;
         if (Name.Len() == 0)
         {
-            continue;
+            return;
         }
         All.Add(&Name);
         if (!UsedNames.Contains(Name))
         {
             Free.Add(&Name);
+        }
+    };
+    if (Table)
+    {
+        for (auto& Pair : Table->GetRowMap())
+        {
+            AddName(reinterpret_cast<const FBotNameRow*>(Pair.Value)->Name);
+        }
+    }
+    // The table is stripped from the PC paks (bStripFromClientBuilds); without Core's server-assets pak it doesn't load,
+    // so Core's baked copy of it stands in.
+    const bool bBaked = All.Num() == 0;
+    if (bBaked)
+    {
+        for (const FString& Name : FortAthenaAIBotNameData::GetBakedDefaultNameDataTable())
+        {
+            AddName(Name);
+        }
+        static bool bLogged = false;
+        if (!bLogged)
+        {
+            bLogged = true;
+            Log::Info(L"Battle Royale bots: {} has no bot names from {} ({}), so the bots take Core's baked PhoebeNames_NA ({} names)", GetName().ToStdString(),
+                NameData ? NameData->GetName().ToStdString() : std::wstring(L"no name data"), Table ? std::format(L"{} has no rows", Table->GetName().ToStdString()) : std::wstring(L"its default table didn't load"),
+                All.Num());
         }
     }
     const TArray<const FString*>& Pool = Free.Num() > 0 ? Free : All;
@@ -154,7 +169,8 @@ void UFortServerBotManagerAthena::GetBotName(FString& OutName)
     UsedNames.Add(OutName);
     if (UsedNames.Num() <= 3)
     {
-        Log::Info(L"Battle Royale bots: {} names a bot {} from {} ({} names, {} still free)", GetName().ToStdString(), OutName.ToStdString(), Table->GetName().ToStdString(), All.Num(),
+        Log::Info(L"Battle Royale bots: {} names a bot {} from {} ({} names, {} still free)", GetName().ToStdString(), OutName.ToStdString(),
+            bBaked ? std::wstring(L"Core's baked PhoebeNames_NA") : Table->GetName().ToStdString(), All.Num(),
             Free.Num() - 1);
     }
 #endif

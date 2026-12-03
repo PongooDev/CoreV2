@@ -593,6 +593,10 @@ namespace Finder
     // bot manager's octree offset, UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea,
     // AFortAthenaAIBotController_DropItemsOnDeathCall). Each is looked for on its own and logged; false when none is found.
     bool ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset);
+    // From 11.00: the offset on the bot's pawn of the multicast delegate UFortAthenaBTService_ManageWeapon's
+    // OnBecomeRelevant (BecomeRelevant) adds its targeting handler to: mov r15, [rsi+PlayerBotPawn]; ...; add r15, imm32
+    // (CL-9562734 0x12442C3/0x12442EC, CL-9603448 0x1244983/0x12449AC). Zero where not found.
+    ptrdiff_t BotPawnWeaponDelegateOffset(uintptr_t BecomeRelevant, ptrdiff_t PlayerBotPawnOffset);
     // From 11.00: the bot controller's name step's call to the bot manager's name pick, where that pick is stripped to
     // emptying the name (CL-9562734 0x10958A2 into 0x13BEE60). Null where not found or not stripped.
     uint8_t* BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset);

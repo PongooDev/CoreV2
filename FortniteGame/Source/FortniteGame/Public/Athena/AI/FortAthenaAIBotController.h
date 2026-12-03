@@ -74,6 +74,8 @@ public:
     static void BindPossessedPawnDied(AController* Controller, AFortPawn* Pawn);
 
     DefineUProperty(AFortPlayerPawnAthena*, PlayerBotPawn)
+    static bool HasPlayerBotPawn() { return StaticClass() && Member_PlayerBotPawn.IsAvailable(); }
+    static int32_t PlayerBotPawnOffset() { return Member_PlayerBotPawn.GetOffsetChecked(); }
     DefineUProperty(UObject*, CachedBotManager)
     // The interaction UFortAthenaBTService_PickUpLoot fills for the loot the bot reached (its ReceivingActor).
     DefineUProperty(UObject*, InteractContextInfo)

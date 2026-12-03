@@ -5,6 +5,7 @@
 #include "AIController.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Building/BuildingContainer.h"
 #include "Athena/FortAthenaAircraft.h"
 #include "Athena/FortGameModeAthena.h"
@@ -1007,6 +1008,12 @@ void FCoreAthenaBotManager::HandlePlaylistLoaded()
             Log::Info(L"Battle Royale bots: the match's playlist placed its own Phoebe ({}), so Core's forced {} goes", Mutator->GetName().ToStdString(), Forced->GetName().ToStdString());
             NativeBotMutator = static_cast<const UObject*>(nullptr);
             Forced->K2_DestroyActor();
+            // Its EndPlay emptied the shared server bot manager's bus drop caches.
+            UObject* const Manager = Athena->GetServerBotManager();
+            if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
+            {
+                reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->RefillBusDropCaches();
+            }
             return;
         }
     }

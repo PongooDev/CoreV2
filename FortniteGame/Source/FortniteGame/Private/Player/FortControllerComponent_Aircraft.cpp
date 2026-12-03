@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AI/FortAthenaBTService_ManageWeapon.h"
 #include "Configuration.h"
 #include "Finder.h"
 #include "GameFramework/PlayerController.h"
@@ -95,6 +96,7 @@ void UFortControllerComponent_Aircraft::HookVTables()
         {
             Finder::ResolveBotExitAircraftLive(*reinterpret_cast<void***>(JumpServiceDefault), ServiceDefault ? *reinterpret_cast<void***>(ServiceDefault) : nullptr, 0x70);
             AFortAthenaAIBotController::HookCallSites();
+            UFortAthenaBTService_ManageWeapon::HookVTables();
         }
     }
     UFunction* const JumpFunction = AircraftClass ? FindStaticFunction_ServerAttemptAircraftJump() : nullptr;

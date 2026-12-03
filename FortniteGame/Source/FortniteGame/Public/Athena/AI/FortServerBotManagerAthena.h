@@ -104,6 +104,11 @@ public:
     // The drop pick's branch without POI places (CL-9562734 0x13C35A0, Core's name): a random CachedBuildingFoundations
     // entry's location, the entry removed (RemoveAtSwap) so no two bots get the same one. False when none is left.
     bool PickBusDropFoundation(FVector& OutLocation);
+    // AFortAthenaMutator_Bots::EndPlay (CL-9562734 0x13E8EA0) empties the game mode's server bot manager's drop caches
+    // (0x13BB9A0: CachedValidPOIVolumeLocations, CachedBuildingFoundations), whichever bots mutator ends; the manager
+    // is shared, so Core's forced Phoebe mutator ending as the playlist places its own left the match's bots with none
+    // (owner's Server_log_5280). Refills what is empty, as SetBotMutator fills them.
+    void RefillBusDropCaches();
     // Core's backstop pick: a place of a random cached POI volume (CachedValidPOIVolumeLocations), else
     // PickBusDropFoundation. Says in OutSource where it came from, or why there was none.
     bool PickBusDropSpot(FVector& OutLocation, std::wstring& OutSource);

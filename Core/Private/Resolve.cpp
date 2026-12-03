@@ -22371,6 +22371,23 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
     return bResolved;
 }
 
+ptrdiff_t Finder::BotPawnWeaponDelegateOffset(uintptr_t BecomeRelevant, ptrdiff_t PlayerBotPawnOffset)
+{
+    const uintptr_t End = IsInText(BecomeRelevant) && Finder::FunctionStart(BecomeRelevant) == BecomeRelevant ? Finder::FunctionEnd(BecomeRelevant) : 0;
+    const int32_t Pawn = static_cast<int32_t>(PlayerBotPawnOffset);
+    // mov r15, [rsi+PlayerBotPawn] (4C 8B BE disp32), then add r15, imm32 (49 81 C7 imm32) within the next few instructions.
+    const uintptr_t Load = End && PlayerBotPawnOffset > 0 ? FindInstruction(BecomeRelevant, End, { 0x4C, 0x8B, 0xBE, Pawn & 0xFF, (Pawn >> 8) & 0xFF, (Pawn >> 16) & 0xFF, (Pawn >> 24) & 0xFF }) : 0;
+    const uintptr_t Add = Load ? FindInstruction(Load + 7, std::min(Load + 0x60, End), { 0x49, 0x81, 0xC7 }) : 0;
+    const int32_t Offset = Add ? *reinterpret_cast<const int32_t*>(Add + 3) : 0;
+    if (Offset <= 0 || Offset > 0x10000)
+    {
+        Log::Info(L"Finder: UFortAthenaBTService_ManageWeapon's pawn delegate not found (0x{:X}), its stale handlers stay on the bots' pawns", BecomeRelevant ? BecomeRelevant - Finder::ImageBase() : 0);
+        return 0;
+    }
+    Log::Info(L"Finder: UFortAthenaBTService_ManageWeapon::OnBecomeRelevant (0x{:X}) adds its handler to the bot pawn's delegate at +0x{:X}", BecomeRelevant - Finder::ImageBase(), Offset);
+    return Offset;
+}
+
 uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset)
 {
     // 11.00 CL-9562734 0x1095850, the bot controller's name step (the configure's loadout step 0x108F030 calls it): with

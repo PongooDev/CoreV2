@@ -385,6 +385,17 @@ void UFortServerBotManagerAthena::CacheBusDropPOIs()
 #endif
 }
 
+void UFortServerBotManagerAthena::RefillBusDropCaches()
+{
+#if WITH_SERVER_CODE
+    if (HasBusDropCaches() && FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        CacheBusDropFoundations();
+        CacheBusDropPOIs();
+    }
+#endif
+}
+
 bool UFortServerBotManagerAthena::PickBusDropSpot(FVector& OutLocation, std::wstring& OutSource)
 {
 #if WITH_SERVER_CODE
@@ -394,6 +405,10 @@ bool UFortServerBotManagerAthena::PickBusDropSpot(FVector& OutLocation, std::wst
         return false;
     }
     TArray<FCachedPOIVolumeLocations>& Cached = GetMember_CachedValidPOIVolumeLocations();
+    if (Cached.Num() == 0 && GetMember_CachedBuildingFoundations().Num() == 0)
+    {
+        RefillBusDropCaches();
+    }
     if (Cached.Num() > 0)
     {
         FCachedPOIVolumeLocations& Entry = Cached[FMath::Min(static_cast<int32_t>(FMath::FRand() * Cached.Num()), Cached.Num() - 1)];

@@ -583,6 +583,9 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
     {
         reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->CheckForBotBrainActivation();
+        // The bots' JumpOffBus evaluators pick from these as the bus flies; a bots mutator that ended since
+        // (AFortAthenaMutator_Bots::EndPlay) emptied them.
+        reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->RefillBusDropCaches();
     }
     AFortAthenaAIBotController::LogWarmupSummary(GetWorld());
     static const FName IsInBusKey(L"AIEvaluator_Global_IsInBus");

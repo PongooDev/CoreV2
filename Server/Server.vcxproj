@@ -242,6 +242,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Components\ShapeComponent.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Components\SphereComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\BuildingPropMusicPlayer.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\BuildingPropPlaygroundMusicPlayer.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\BuildingProp_AISpawner.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\BuildingProp_CreaturePlacer.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\BuildingProp_LockDevice.h" />
@@ -513,6 +514,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortSchematicItemDefinition.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigame.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameItemListComponent.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameLogicComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameScoreRegistry.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameStatFilter.h" />
@@ -640,6 +642,7 @@
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\SceneComponent.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\SphereComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\BuildingPropMusicPlayer.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\BuildingPropPlaygroundMusicPlayer.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\BuildingProp_AISpawner.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\BuildingProp_CreaturePlacer.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\BuildingProp_LockDevice.cpp" />
@@ -839,6 +842,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortSchematicItemDefinition.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigame.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameItemListComponent.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameLogicComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameManager.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameScoreRegistry.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameStatFilter.cpp" />

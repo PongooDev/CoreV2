@@ -62,6 +62,7 @@
 #include "Athena/AI/AthenaAISense_Hearing.h"
 #include "Camera/FortPlayerCameraZone.h"
 #include "Building/BuildingPropMusicPlayer.h"
+#include "Building/BuildingPropPlaygroundMusicPlayer.h"
 #include "Building/BuildingProp_CreaturePlacer.h"
 #include "Building/BuildingProp_CaptureArea.h"
 #include "Building/BuildingProp_CaptureItemSpawner.h"
@@ -627,6 +628,9 @@ static void InstallHooks()
             ABuildingProp_CaptureItemSpawner::HookNatives();
             // 7.40+ Creative: the radio's track and playback options (StartSongForOptionsChange, stripped).
             ABuildingPropMusicPlayer::HookNatives();
+            // 11.00+ Creative: the radio's "Play During ..." options and its play and stop channels (OnMinigameStateChanged,
+            // PlayReceiver, StopReceiver, stripped).
+            ABuildingPropPlaygroundMusicPlayer::HookNatives();
             // 9.10 Creative: device and prop options (SetPropertyOverrideValues, stripped).
             UFortActorOptionsComponent::HookCallSites();
             // 9.20+ Creative (#714): the devices' channels (trigger to receiver messages, stripped).

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Building/BuildingPropMusicPlayer.h"
+#include "Building/BuildingPropPlaygroundMusicPlayer.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Log.h"
@@ -127,6 +128,10 @@ void ABuildingPropMusicPlayer::BindWorld(UWorld* World)
             if (ABuildingPropMusicPlayer* Spawned = WeakRadio.Get())
             {
                 Spawned->StartPlayingByDefault();
+                if (ABuildingPropPlaygroundMusicPlayer* PlaygroundRadio = Cast<ABuildingPropPlaygroundMusicPlayer>(Spawned))
+                {
+                    PlaygroundRadio->BindPlaybackEvents();
+                }
             }
         }));
     }));

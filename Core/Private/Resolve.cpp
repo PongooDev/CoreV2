@@ -16257,6 +16257,93 @@ int32_t Finder::StartDBNOIndex(ptrdiff_t IsDBNOOffset)
     return Index;
 }
 
+int32_t Finder::HandleDeathIndex(ptrdiff_t IsDBNOOffset, ptrdiff_t SpecContextOffset, bool& bOutTakesSpec)
+{
+    static bool bSearched = false;
+    static int32_t FoundIndex = -1;
+    static bool bTakesSpec = false;
+    if (bSearched)
+    {
+        bOutTakesSpec = bTakesSpec;
+        return FoundIndex;
+    }
+    bSearched = true;
+    bOutTakesSpec = false;
+
+    // 21.40's AFortPawn::HandleDeath by its arguments and its place by the DBNO virtuals (the name is a best guess). 4.1's
+    // UFortCheatManager::DBNO calls it ("call [rax+930h]"). AFortPlayerPawn's is the only function of its vtable that calls
+    // StartDBNO's slot: 4.2 slot 0x126 (0xEF4A10), 6.20 0x135 (0x1226C40), 8.30 0x13B (0x15E8FB0), 11.01 0x141 (0x1ABE010).
+    const int32_t StartDBNO = SpecContextOffset > 0 ? StartDBNOIndex(IsDBNOOffset) : -1;
+    void** PawnVTable = CdoVTable(L"/Script/FortniteGame.FortPlayerPawn");
+    const int32_t Index = StartDBNO >= 0 ? FirstVTableIndexWhere(PawnVTable, [StartDBNO](uintptr_t Entry)
+    {
+        const uintptr_t End = Finder::FunctionStart(Entry) == Entry ? Finder::FunctionEnd(Entry) : 0;
+        for (uintptr_t Site = End ? FindVirtualCall(Entry, End) : 0; Site; Site = FindVirtualCall(Site + 1, End))
+        {
+            if ((Byte(Site + 1) & 0x38) == 0x10 && VirtualSlot(Site) == StartDBNO)
+            {
+                return true;
+            }
+        }
+        return false;
+    }) : -1;
+    const uintptr_t Function = VTableEntry(PawnVTable, Index);
+    if (!Function)
+    {
+        Log::Error(L"Finder: AFortPawn::HandleDeath not found (StartDBNO slot {})", StartDBNO);
+        return -1;
+    }
+
+    // It first copies the effect's context handle (its shared pointer, +8 and +10h), from r9 or the register r9 was moved
+    // to. 4.2 takes the handle: "mov r12, r9; ...; mov rax, [r12+8]; ...; mov rax, [r12+10h]". 4.5 on take the spec, with
+    // the handle at EffectContext (+278h): 4.5 "mov rbx, [r9+288h]; ...; mov rax, [r9+280h]", 11.01 the same from r13.
+    const uintptr_t CopyEnd = std::min(Finder::FunctionEnd(Function), Function + 0x200);
+    const auto Loads = [Function, CopyEnd](int32_t Register, int32_t Displacement)
+    {
+        // mov r64, [Register+Displacement], with a SIB byte for rsp's and r12's encoding.
+        const bool bDisp8 = Displacement < 0x80;
+        for (uintptr_t Site = Function; Site + 8 <= CopyEnd; ++Site)
+        {
+            if ((Byte(Site) & 0xFB) != (0x48 | (Register >> 3)) || Byte(Site + 1) != 0x8B || (Byte(Site + 2) & 0xC7) != ((bDisp8 ? 0x40 : 0x80) | (Register & 7)))
+            {
+                continue;
+            }
+            const bool bSib = (Register & 7) == 4;
+            const uintptr_t Operand = Site + 3 + (bSib ? 1 : 0);
+            if ((!bSib || Byte(Site + 3) == 0x24) && (bDisp8 ? static_cast<int32_t>(Byte(Operand)) : *reinterpret_cast<const int32_t*>(Operand)) == Displacement)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    int32_t Saved = -1;
+    for (uintptr_t Site = Function; Saved < 0 && Site + 3 <= std::min(CopyEnd, Function + 0x80); ++Site)
+    {
+        // mov r64, r9.
+        if ((Byte(Site) & 0xFB) == 0x49 && Byte(Site + 1) == 0x8B && (Byte(Site + 2) & 0xC7) == 0xC1)
+        {
+            Saved = ((Byte(Site) & 4) << 1) | ((Byte(Site + 2) >> 3) & 7);
+        }
+    }
+    const auto CopiesHandleAt = [&Loads, Saved](int32_t Offset)
+    {
+        return (Loads(9, Offset + 8) && Loads(9, Offset + 0x10)) || (Saved >= 0 && Loads(Saved, Offset + 8) && Loads(Saved, Offset + 0x10));
+    };
+    const bool bSpec = CopiesHandleAt(static_cast<int32_t>(SpecContextOffset));
+    if (bSpec == CopiesHandleAt(0))
+    {
+        Log::Error(L"Finder: AFortPawn::HandleDeath (slot 0x{:X}, 0x{:X}) takes neither an effect context handle nor an effect spec Core knows", Index, Function - Finder::ImageBase());
+        return -1;
+    }
+    FoundIndex = Index;
+    bTakesSpec = bSpec;
+    bOutTakesSpec = bSpec;
+    Log::Info(L"Finder: AFortPawn::HandleDeath is slot 0x{:X} (AFortPlayerPawn's 0x{:X}), its effect is {}", Index, Function - Finder::ImageBase(),
+        bSpec ? L"the FGameplayEffectSpec" : L"the FGameplayEffectContextHandle");
+    return Index;
+}
+
 bool Finder::ResolveDecoSpawnedLive()
 {
     static bool bSearched = false;

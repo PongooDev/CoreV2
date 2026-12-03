@@ -564,6 +564,10 @@ namespace Finder
     bool ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOffset);
     // AFortPlayerPawn::StartDBNO's slot in AFortPlayerPawnAthena's vtable (the function that sets bIsDBNO), or -1.
     int32_t StartDBNOIndex(ptrdiff_t IsDBNOOffset);
+    // The slot of AFortPawn::HandleDeath(float, const FGameplayTagContainer&, effect, AController*, AActor*), which knocks
+    // a player's pawn down, or -1. bOutTakesSpec: the effect is the whole const FGameplayEffectSpec& (4.5 to 11.01), not
+    // its const FGameplayEffectContextHandle&. SpecContextOffset: FGameplayEffectSpec::EffectContext's. Searched once.
+    int32_t HandleDeathIndex(ptrdiff_t IsDBNOOffset, ptrdiff_t SpecContextOffset, bool& bOutTakesSpec);
     // UStatManager::GetStatValue, which the end-of-match screen's stats are read with (Natives::UStatManager_GetStatValue).
     bool ResolveMatchStatsLive();
     // From 5.30: Score Royale's scoring of a tagged event on the player state (Natives::

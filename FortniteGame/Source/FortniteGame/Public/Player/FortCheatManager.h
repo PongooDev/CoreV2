@@ -24,6 +24,7 @@ enum class ECheatMovement : uint8_t;
 class UFortCheatManager : public UCheatManager
 {
     DefineUnrealClass(UFortCheatManager, FortniteGame)
+    DefineUFunction(DBNO)
     DefineUFunction(GiveWeapon)
     DefineUFunction(GiveAmmo)
     DefineUFunction(GiveTrap)
@@ -148,6 +149,8 @@ public:
     // "cheat teleport": the pawn goes where the player looks; UCheatManager::Teleport's override. 5.21 and 5.30 compile it
     // out (#370), where 5.10 and before have no override and run UCheatManager's.
     void Teleport();
+    // The player goes down where the mode lets them (a teammate stands), else they die. 4.2 compiles it out (#859).
+    void DBNO();
     // Toggles the controller's bCraftFree and says which it is. 4.2 compiles it out (#312).
     void CraftFree();
     // The controller's OverriddenBackpackSize. 4.2 compiles it out (#312).
@@ -423,6 +426,7 @@ private:
     static void FlyHK(UFortCheatManager* This);
     static void GodHK(UFortCheatManager* This);
     static void TeleportHK(UFortCheatManager* This);
+    static void DBNOHK(UFortCheatManager* This);
 
 public:
     // Core's natives for the game's Blueprint delegates the cheats bind, added at boot (UClass::AddNativeFunction, from

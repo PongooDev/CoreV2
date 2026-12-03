@@ -7447,6 +7447,70 @@ void UFortCheatManager::Teleport()
 #endif
 }
 
+void UFortCheatManager::DBNO()
+{
+#if WITH_SERVER_CODE
+    // 4.1's (0xF1EC30): an effect context with the player as instigator and a fatal hit, the death event to the pawn's
+    // ability system, HandleDeath with no damage and no tags, then the damage cue. The body is compiled out from 4.2, so a
+    // later build's own steps are a best guess; its AFortPawn::Die(FGameplayTagContainer, ...) still runs the same ones but
+    // the event (11.01 0x1AA7690). HandleDeath and StartDBNO, the build's, decide between going down and dying.
+    APlayerController* PlayerController = GetOuterAPlayerController();
+    AFortPawn* Pawn = PlayerController ? Cast<AFortPawn>(PlayerController->GetPawn()) : nullptr;
+    UAbilitySystemComponent* AbilitySystem = Pawn && Pawn->Role == ROLE_Authority ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
+    if (!AbilitySystem)
+    {
+        return;
+    }
+    if (!AFortPawn::HasHandleDeath())
+    {
+        UE_LOG(LogFortCheats, Warning, TEXT("DBNO: AFortPawn::HandleDeath isn't known on this build, so %s stays up"), *GetNameSafe(Pawn));
+        return;
+    }
+    Reflection::FParams Context(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:MakeEffectContext"), true);
+    if (!Context.Call(reinterpret_cast<UObject*>(AbilitySystem)))
+    {
+        return;
+    }
+    // The handle's shared FFortGameplayEffectContext follows its vtable. MakeEffectContext names the ability system's owner
+    // (the player state) and the pawn; Epic's then calls AddInstigator(PlayerController, Pawn).
+    const void* ContextHandle = Context.GetAddress(L"ReturnValue");
+    uint8_t* ContextData = ContextHandle ? static_cast<uint8_t* const*>(ContextHandle)[1] : nullptr;
+    const UScriptStruct* ContextStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.FortGameplayEffectContext");
+    if (!ContextData || !ContextStruct)
+    {
+        return;
+    }
+    if (const UProperty* Instigator = ContextStruct->FindPropertyByName(FName(L"Instigator", FNAME_Find)))
+    {
+        *reinterpret_cast<FWeakObjectPtr*>(ContextData + Instigator->GetOffset_ForInternal()) = reinterpret_cast<UObject*>(PlayerController);
+    }
+    if (const UProperty* FatalHit = ContextStruct->FindPropertyByName(FName(L"bIsFatalHit", FNAME_Find)))
+    {
+        *reinterpret_cast<bool*>(ContextData + FatalHit->GetOffset_ForInternal()) = true;
+    }
+
+    // HandleGameplayEvent with an empty payload.
+    const FName DiedTag(L"Event.Damage.Died", FNAME_Find);
+    Reflection::FParams Event(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:SendGameplayEventToActor"), true);
+    if (!DiedTag.IsNone() && Event.Set(L"Actor", reinterpret_cast<AActor*>(Pawn)) && Event.Set(L"EventTag", FGameplayTag{ DiedTag }))
+    {
+        Event.Call(UAbilitySystemBlueprintLibrary::StaticClass()->GetDefaultObject());
+    }
+
+    const bool bHandled = Pawn->HandleDeath(0.0f, FGameplayTagContainer(), ContextHandle, reinterpret_cast<AController*>(PlayerController), reinterpret_cast<AActor*>(Pawn));
+    UE_LOG(LogFortCheats, Log, TEXT("DBNO: %s's HandleDeath %s: DBNO %s, dying %s"), *GetNameSafe(Pawn), bHandled ? TEXT("ran") : TEXT("got no effect spec, nothing done"),
+        Pawn->bIsDBNO ? TEXT("yes") : TEXT("no"), Pawn->bIsDying ? TEXT("yes") : TEXT("no"));
+
+    // UAbilitySystemComponent::ExecuteGameplayCue (4.1 0x52D690) isn't a UFunction: the multicast it ends in is.
+    const FName DamageCue(L"GameplayCue.Damage", FNAME_Find);
+    Reflection::FParams Cue(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:NetMulticast_InvokeGameplayCueExecuted"), true);
+    if (bHandled && !DamageCue.IsNone() && Cue.Set(L"GameplayCueTag", FGameplayTag{ DamageCue }) && Cue.CopyStruct(L"EffectContext", ContextHandle))
+    {
+        Cue.Call(reinterpret_cast<UObject*>(AbilitySystem));
+    }
+#endif
+}
+
 void UFortCheatManager::CraftFree()
 {
 #if WITH_SERVER_CODE
@@ -7579,6 +7643,11 @@ void UFortCheatManager::TeleportHK(UFortCheatManager* This)
     This->Teleport();
 }
 
+void UFortCheatManager::DBNOHK(UFortCheatManager* This)
+{
+    This->DBNO();
+}
+
 DEFINE_FUNCTION(UFortCheatManager::execCraftFree)
 {
     P_FINISH;
@@ -7689,14 +7758,14 @@ namespace
 
     // Each UFortCheatManager class's vtable slot Index, where the base class's holds the shared empty function (an
     // override compiled out of this build), gets Hook.
-    void RestoreStubbedOverride(UClass* BaseClass, int32_t Index, void* Hook, const wchar_t* Name)
+    bool RestoreStubbedOverride(UClass* BaseClass, int32_t Index, void* Hook, const wchar_t* Name)
     {
         UObject* const Default = BaseClass->GetDefaultObject(false);
         void** const DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
         void* const Original = DefaultVTable && Index >= 0 ? DefaultVTable[Index] : nullptr;
         if (!Original || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Original)))
         {
-            return;
+            return false;
         }
         for (TObjectIterator<UClass> It; It; ++It)
         {
@@ -7708,6 +7777,7 @@ namespace
                 Hooks::SwapVTable(Name, VTable, Index, Hook);
             }
         }
+        return true;
     }
 }
 
@@ -7848,6 +7918,12 @@ void UFortCheatManager::HookNatives()
     RestoreStubbedOverride(StaticClass(), Finder::ImplementationIndex(FindStaticFunction_God()), reinterpret_cast<void*>(&GodHK), L"UFortCheatManager::God");
     // So is UFortCheatManager::Teleport on 5.21 and 5.30 (#370); before, the slot is UCheatManager's own and stays.
     RestoreStubbedOverride(StaticClass(), Finder::ImplementationIndex(FindStaticFunction_Teleport()), reinterpret_cast<void*>(&TeleportHK), L"UFortCheatManager::Teleport");
+    // And UFortCheatManager::DBNO from 4.2 on (#859): execDBNO jumps to its slot (4.1 0x87, 4.2 0x86, 11.00 0x9A).
+    if (RestoreStubbedOverride(StaticClass(), Finder::ImplementationIndex(FindStaticFunction_DBNO()), reinterpret_cast<void*>(&DBNOHK), L"UFortCheatManager::DBNO"))
+    {
+        // Looked for now so the boot log says whether the cheat has what it runs.
+        AFortPawn::HasHandleDeath();
+    }
     Finder::ResolveAssetManagerLive();
 
 #if WITH_SERVER_CODE

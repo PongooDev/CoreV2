@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/PlayerState.h"
+#include "GameplayEffect.h"
 #include "GameThread.h"
 #include "Log.h"
 #include "Natives.h"
@@ -93,6 +94,56 @@ void AFortPawn::ForceKillWithReason(const FGameplayTag& DeathReason, AController
         LastHitBy = nullptr;
     }
     Die(DeathReason, KillerController, KillerActor);
+}
+
+namespace
+{
+    // Finder::HandleDeathIndex with this build's offsets.
+    int32_t HandleDeathIndex(bool& bOutTakesSpec)
+    {
+        static UProperty* ContextProperty = FGameplayEffectSpec::StaticStruct() ? FGameplayEffectSpec::StaticStruct()->FindPropertyByName(FName(L"EffectContext", FNAME_Find)) : nullptr;
+        return Finder::HandleDeathIndex(AFortPawn::IsDBNOOffset(), ContextProperty ? ContextProperty->GetOffset_ForInternal() : -1, bOutTakesSpec);
+    }
+}
+
+bool AFortPawn::HasHandleDeath()
+{
+    bool bTakesSpec = false;
+    return HandleDeathIndex(bTakesSpec) >= 0;
+}
+
+bool AFortPawn::HandleDeath(float Damage, const FGameplayTagContainer& DamageTags, const void* EffectContext, AController* InstigatedBy, AActor* DamageCauser)
+{
+    bool bTakesSpec = false;
+    const int32_t Index = HandleDeathIndex(bTakesSpec);
+    if (Index < 0 || !EffectContext)
+    {
+        return false;
+    }
+    using FHandleDeath = void (*)(AFortPawn*, float, const FGameplayTagContainer*, const void*, AController*, AActor*);
+    const FHandleDeath Function = reinterpret_cast<FHandleDeath>((*reinterpret_cast<void***>(this))[Index]);
+    if (!bTakesSpec)
+    {
+        Function(this, Damage, &DamageTags, EffectContext, InstigatedBy, DamageCauser);
+        return true;
+    }
+    // No effect killed the pawn: the spec is the base UGameplayEffect's (no modifiers, never applied) around the context, as
+    // the game's own AFortPawn::Die makes it (6.20 0x12146F0, 11.01 0x1AA7690), at FGameplayEffectSpec's default level.
+    Reflection::FParams Outgoing(FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:MakeOutgoingSpec"), true);
+    if (!Outgoing.Set(L"GameplayEffectClass", UGameplayEffect::StaticClass()) || !Outgoing.Set(L"Level", -1.0f) || !Outgoing.CopyStruct(L"Context", EffectContext)
+        || !Outgoing.Call(reinterpret_cast<UObject*>(static_cast<UAbilitySystemComponent*>(AbilitySystemComponent))))
+    {
+        return false;
+    }
+    // The handle's first member is its spec. Outgoing keeps it alive over the call.
+    const void* SpecHandle = Outgoing.GetAddress(L"ReturnValue");
+    const void* Spec = SpecHandle ? *static_cast<const void* const*>(SpecHandle) : nullptr;
+    if (!Spec)
+    {
+        return false;
+    }
+    Function(this, Damage, &DamageTags, Spec, InstigatedBy, DamageCauser);
+    return true;
 }
 
 bool AFortPawn::LaunchCharacterJump(const FVector& LaunchVelocity, bool bXYOverride, bool bZOverride, bool bIgnoreFallDamage, bool bPlayFeedbackEvent)

@@ -141,6 +141,11 @@ public:
     void Die(const FGameplayTag& DeathReason, AController* KillerController, AActor* KillerActor);
     // ForceKill's death with DeathReason kept: Die's ForceKill flow where HasDie, else the build's ForceKill.
     void ForceKillWithReason(const FGameplayTag& DeathReason, AController* KillerController, AActor* KillerActor);
+    // AFortPawn::HandleDeath, what a pawn out of health runs: a player's goes down (StartDBNO) where the mode lets it, any
+    // other dies. EffectContext: a const FGameplayEffectContextHandle*. Only where Finder::HandleDeathIndex found the slot;
+    // false (logged) when the build's takes an effect spec and none could be made.
+    static bool HasHandleDeath();
+    bool HandleDeath(float Damage, const FGameplayTagContainer& DamageTags, const void* EffectContext, AController* InstigatedBy, AActor* DamageCauser);
     // ACharacter::LaunchCharacter with the pawn's own handling of the jump (its fall damage and feedback event), by its
     // UFunction (from 4.0); false where the build has none.
     bool LaunchCharacterJump(const FVector& LaunchVelocity, bool bXYOverride, bool bZOverride, bool bIgnoreFallDamage, bool bPlayFeedbackEvent);

@@ -185,6 +185,26 @@ Before submitting code:
 
 **Pull requests may be declined when they are inaccurate, untested, overly broad, unrelated to the reported issue, or harmful to other supported versions.**
 
+## ❤️ Support Core
+
+Core is an open-source ecosystem consisting of multiple interconnected projects.
+
+If you find Core useful or appreciate the work that goes into its development, consider supporting the project through GitHub Sponsors.
+
+Your contributions help support the continued development and maintenance of the entire Core ecosystem, including:
+
+- Core gameserver development.
+- Backend infrastructure and services.
+- Core Launcher development.
+- Server assets and related infrastructure.
+- Bug fixes, improvements and future development.
+
+All contributions are voluntary. Sponsorship does not provide exclusive functionality, paid features or additional access.
+
+**Support Core:** https://github.com/sponsors/PongooDev
+
+Thank you for supporting Core! ❤️
+
 ## Credits
 
 - **PongooDev** — project creator and primary maintainer

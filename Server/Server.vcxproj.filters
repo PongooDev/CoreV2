@@ -1816,6 +1816,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigame.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Minigame</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameItemListComponent.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Minigame</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameManager.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Minigame</Filter>
     </ClInclude>
@@ -2766,6 +2769,9 @@
       <Filter>FortniteGame\Source\FortniteGame\Private\Items</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigame.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Minigame</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameItemListComponent.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Minigame</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameManager.cpp">

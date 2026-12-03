@@ -979,6 +979,31 @@ namespace
     }
 }
 
+bool AFortPlayerController::ResolveInventoryChangedEvents()
+{
+    static const bool bFound = []
+    {
+        UClass* const Class = StaticClass();
+        UObject* const Default = Class && Member_WorldInventory.IsAvailable() ? Class->GetDefaultObject(false) : nullptr;
+        const ptrdiff_t Offset = Default ? Finder::InventoryChangedEventsOffset(Default, Member_WorldInventory.GetOffsetChecked()) : -1;
+        // The default object has it as Epic's constructor left it.
+        if (Offset <= 0 || Offset >= Class->GetPropertiesSize() || !FMulticastDelegateBase::IsDefaultConstructedAt(reinterpret_cast<const uint8_t*>(Default) + Offset))
+        {
+            UE_LOG(LogFort, Error, TEXT("Finder: AFortPlayerController::InventoryChangedEvents not found (+0x%llX)"), static_cast<long long>(Offset));
+            return false;
+        }
+        Natives::AFortPlayerController_InventoryChangedEvents = Offset;
+        UE_LOG(LogFort, Log, TEXT("Finder: AFortPlayerController::InventoryChangedEvents +0x%llX"), static_cast<long long>(Offset));
+        return true;
+    }();
+    return bFound;
+}
+
+AFortPlayerController::FInventoryChangedEvent* AFortPlayerController::GetWorldInventoryChangedEvent()
+{
+    return ResolveInventoryChangedEvents() ? reinterpret_cast<FInventoryChangedEvent*>(reinterpret_cast<uint8_t*>(this) + Natives::AFortPlayerController_InventoryChangedEvents) : nullptr;
+}
+
 void AFortPlayerController::ReconnectWorldInventory(AFortInventory* InWorldInventory)
 {
 #if WITH_SERVER_CODE

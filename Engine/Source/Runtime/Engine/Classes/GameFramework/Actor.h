@@ -106,6 +106,7 @@ public:
     // UE 4.24 (11.00) reflects it as K2_GetComponentsByClass; GetComponentsByClass is C++-only from then on.
     DefineUFunction(K2_GetComponentsByClass)
     DefineUFunction(GetDistanceTo)
+    DefineUFunction(IsOverlappingActor)
 
     ENetRole GetRemoteRole() const { return RemoteRole; }
     AActor* GetOwner() const { return Owner; }
@@ -147,6 +148,7 @@ public:
     FVector GetVelocity() const;
     // The distance between the two actors' locations, in cm; 0 without OtherActor.
     float GetDistanceTo(const AActor* OtherActor) const;
+    bool IsOverlappingActor(const AActor* Other) const;
     float GetNetPriority(const FVector& ViewPos, const FVector& ViewDir, AActor* Viewer, AActor* ViewTarget, UActorChannel* InChannel, float Time, bool bLowBandwidth);
     bool GetNetDormancy(const FVector& ViewPos, const FVector& ViewDir, AActor* Viewer, AActor* ViewTarget, UActorChannel* InChannel, float Time, bool bLowBandwidth);
     bool IsNetRelevantFor(const AActor* RealViewer, const AActor* ViewTarget, const FVector& SrcLocation) const;

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Building/BuildingProp_CaptureArea.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "Hooks.h"
@@ -8,8 +9,12 @@
 #include "Items/FortPickup.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Minigame/FortMinigameItemListComponent.h"
 #include "Packed.h"
+#include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
+#include "ReflectionParams.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 
 #include <cstring>
@@ -95,6 +100,171 @@ void ABuildingProp_CaptureArea::RemoveItemsFromPlayer(const TArray<UFortWorldIte
 #endif
 }
 
+// 11.00's natives of the three are folded execs that only step their parameters (Bind and Unbind 0x7FF6FA365FB0,
+// UnbindAll 0x7FF6F8F350E0). What is left of Epic's is InventoryChangedHandlesMap, a FDelegateHandle per player controller,
+// and the event the handler calls, so the delegate is the controller's native one for its inventory's changes.
+void ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent(AFortPlayerController* PlayerController)
+{
+#if WITH_SERVER_CODE
+    ForgetDestroyedControllers();
+    FInventoryChangedHandlesMap& Handles = GetInventoryChangedHandlesMap();
+    AFortPlayerController::FInventoryChangedEvent* const InventoryChangedEvent = PlayerController ? PlayerController->GetWorldInventoryChangedEvent() : nullptr;
+    if (!InventoryChangedEvent || Handles.Contains(PlayerController))
+    {
+        return;
+    }
+    const FDelegateHandle Handle = InventoryChangedEvent->AddUObject(this, &ABuildingProp_CaptureArea::OnControllerInventoryChanged, PlayerController);
+    if (Handle.IsValid())
+    {
+        Handles.Add(PlayerController, FCaptureHandle{ Handle });
+        UE_LOG(LogFortCaptureArea, Log, TEXT("ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent: %s watches %s's inventory"), *GetName(), *PlayerController->GetName());
+    }
+#endif
+}
+
+void ABuildingProp_CaptureArea::UnbindToControllerInventoryChangedEvent(AFortPlayerController* PlayerController)
+{
+#if WITH_SERVER_CODE
+    FInventoryChangedHandlesMap& Handles = GetInventoryChangedHandlesMap();
+    const FCaptureHandle* const CaptureHandle = PlayerController ? Handles.Find(PlayerController) : nullptr;
+    if (!CaptureHandle)
+    {
+        return;
+    }
+    if (AFortPlayerController::FInventoryChangedEvent* InventoryChangedEvent = PlayerController->GetWorldInventoryChangedEvent())
+    {
+        InventoryChangedEvent->Remove(CaptureHandle->Handle);
+    }
+    Handles.Remove(PlayerController);
+#endif
+}
+
+void ABuildingProp_CaptureArea::UnbindAllControllersToInventoryChangedEvent()
+{
+#if WITH_SERVER_CODE
+    FInventoryChangedHandlesMap& Handles = GetInventoryChangedHandlesMap();
+    for (const TPair<AFortPlayerController*, FCaptureHandle>& Pair : Handles)
+    {
+        // The map is a UPROPERTY: a controller the garbage collector took is null here.
+        AFortPlayerController::FInventoryChangedEvent* const InventoryChangedEvent = Pair.Key ? Pair.Key->GetWorldInventoryChangedEvent() : nullptr;
+        if (InventoryChangedEvent)
+        {
+            InventoryChangedEvent->Remove(Pair.Value.Handle);
+        }
+    }
+    Handles.Empty();
+#endif
+}
+
+void ABuildingProp_CaptureArea::OnOverlappedPlayerInventoryValidated(AFortPlayerController* PlayerController)
+{
+    Reflection::FParams Params(StaticFunction_OnOverlappedPlayerInventoryValidated());
+    Params.Set(L"PlayerController", PlayerController);
+    Params.Call(this);
+}
+
+// A controller destroyed inside the area (a player who leaves the game) takes its delegate with it, but the Blueprint
+// doesn't unbind it: the pawn has no controller any more when its overlap ends.
+void ABuildingProp_CaptureArea::ForgetDestroyedControllers()
+{
+    FInventoryChangedHandlesMap& Handles = GetInventoryChangedHandlesMap();
+    TArray<TPair<AFortPlayerController*, FCaptureHandle>> Live;
+    for (const TPair<AFortPlayerController*, FCaptureHandle>& Pair : Handles)
+    {
+        if (TWeakObjectPtr<AFortPlayerController>(Pair.Key).IsValid())
+        {
+            Live.Add(Pair);
+        }
+    }
+    if (Live.Num() == Handles.Num())
+    {
+        return;
+    }
+    // Rebuilt, as a null key no longer has the hash it was added with.
+    Handles.Empty();
+    for (const TPair<AFortPlayerController*, FCaptureHandle>& Pair : Live)
+    {
+        Handles.Add(Pair.Key, Pair.Value);
+    }
+}
+
+void ABuildingProp_CaptureArea::OnControllerInventoryChanged(const TArray<const UFortItem*>& AddedItems, const TArray<const UFortItem*>& RemovedItems, const TArray<const UFortItem*>& ChangedItems, AFortPlayerController* PlayerController)
+{
+#if WITH_SERVER_CODE
+    // Core's guess: only an item of the filter's that the player gained counts. The Blueprint captures everything it finds
+    // each time it is asked, so with ConsumeItemOnScoring off any other change (a shot's ammo, another pickup) would score
+    // the held items again. Losing one needs nothing: UpdatePlayerCapture checks the inventory as its time runs out.
+    if (AddedItems.Num() == 0)
+    {
+        return;
+    }
+    const TArray<UActorComponent*> ItemLists = GetComponentsByClass(UFortMinigameItemListComponent::StaticClass());
+    bool bGained = false;
+    for (const UActorComponent* ItemList : ItemLists)
+    {
+        const TArray<UFortWorldItemDefinition*> ContainedItems = static_cast<const UFortMinigameItemListComponent*>(ItemList)->GetContainedItems();
+        for (const UFortItem* Item : AddedItems)
+        {
+            UFortWorldItemDefinition* const ItemDefinition = Item ? static_cast<UFortWorldItemDefinition*>(Item->GetItemDefinitionBP()) : nullptr;
+            bGained |= ItemDefinition && ContainedItems.Contains(ItemDefinition);
+        }
+    }
+    UWorld* const World = bGained ? GetWorld() : nullptr;
+    if (World)
+    {
+        // Core's: on the next tick. The broadcast comes from inside the grant or pickup, which still uses the new item, and
+        // the capture can take it.
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &ABuildingProp_CaptureArea::ValidateOverlappedPlayerInventory, TWeakObjectPtr<AFortPlayerController>(PlayerController)));
+    }
+#endif
+}
+
+void ABuildingProp_CaptureArea::ValidateOverlappedPlayerInventory(TWeakObjectPtr<AFortPlayerController> WeakPlayerController)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = WeakPlayerController.Get();
+    if (!PlayerController || !GetInventoryChangedHandlesMap().Contains(PlayerController))
+    {
+        return;
+    }
+    // The Blueprint's end of overlap needs the pawn's controller, so a player eliminated inside the area is still bound.
+    const AFortPawn* const Pawn = PlayerController->MyFortPawn;
+    if (!Pawn || !IsOverlappingActor(Pawn))
+    {
+        UnbindToControllerInventoryChangedEvent(PlayerController);
+        return;
+    }
+    UE_LOG(LogFortCaptureArea, Log, TEXT("ABuildingProp_CaptureArea::OnOverlappedPlayerInventoryValidated: %s checks %s again"), *GetName(), *PlayerController->GetName());
+    OnOverlappedPlayerInventoryValidated(PlayerController);
+#endif
+}
+
+DEFINE_FUNCTION(ABuildingProp_CaptureArea::execBindToControllerInventoryChangedEvent)
+{
+    P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerController);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<ABuildingProp_CaptureArea*>(Context)->BindToControllerInventoryChangedEvent(Z_Param_PlayerController);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(ABuildingProp_CaptureArea::execUnbindToControllerInventoryChangedEvent)
+{
+    P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerController);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<ABuildingProp_CaptureArea*>(Context)->UnbindToControllerInventoryChangedEvent(Z_Param_PlayerController);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(ABuildingProp_CaptureArea::execUnbindAllControllersToInventoryChangedEvent)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<ABuildingProp_CaptureArea*>(Context)->UnbindAllControllersToInventoryChangedEvent();
+    P_NATIVE_END;
+}
+
 int32_t ABuildingProp_CaptureArea::CaptureItemsFromPickupCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPickup* Pickup, int32_t& AddedScore)
 {
     return This->CaptureItemsFromPickup(ItemsToCapture, Pickup, AddedScore);
@@ -142,6 +312,30 @@ namespace
         return Site;
     }
 
+    // An exec that ends in the shared empty function: its last call, or the tail jump of one without a frame (no parameters;
+    // it has no unwind entry, so no FunctionEnd: 0x7FF6F8F350E0 is P_FINISH and the jump, 0x19 bytes).
+    bool ExecRunsStub(UFunction* Function)
+    {
+        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+        if (!Exec)
+        {
+            return false;
+        }
+        if (Finder::FunctionEnd(Exec))
+        {
+            const auto Calls = Finder::DecodedDirectCalls(Exec);
+            return !Calls.empty() && Finder::IsStubFunction(Calls.back().second);
+        }
+        for (uintptr_t Site = Exec; Site < Exec + 0x20; ++Site)
+        {
+            if (*reinterpret_cast<const uint8_t*>(Site) == 0xE9)
+            {
+                return Finder::IsStubFunction(Finder::RelativeTarget(Site, 1, 5));
+            }
+        }
+        return false;
+    }
+
     void RedirectStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t), void* Body, const wchar_t* Name)
     {
         if (!Function)
@@ -161,6 +355,34 @@ namespace
 #endif
 }
 
+void ABuildingProp_CaptureArea::HookInventoryChangedNatives()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Bind = FindStaticFunction_BindToControllerInventoryChangedEvent();
+    UFunction* const Unbind = FindStaticFunction_UnbindToControllerInventoryChangedEvent();
+    UFunction* const UnbindAll = FindStaticFunction_UnbindAllControllersToInventoryChangedEvent();
+    if (!Bind || !Unbind || !UnbindAll || !FindStaticFunction_OnOverlappedPlayerInventoryValidated() || !Member_InventoryChangedHandlesMap.IsAvailable() || !UFortMinigameItemListComponent::StaticClass())
+    {
+        Log::Error(L"Finder: ABuildingProp_CaptureArea's inventory changed event isn't reflected as expected, not restored");
+        return;
+    }
+    // All three or none: they share InventoryChangedHandlesMap.
+    if (!ExecRunsStub(Bind) || !ExecRunsStub(Unbind) || !ExecRunsStub(UnbindAll))
+    {
+        Log::Info(L"Finder: ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent is native in this build");
+        return;
+    }
+    if (!AFortPlayerController::ResolveInventoryChangedEvents() || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    Bind->SetNativeFunc(&execBindToControllerInventoryChangedEvent);
+    Unbind->SetNativeFunc(&execUnbindToControllerInventoryChangedEvent);
+    UnbindAll->SetNativeFunc(&execUnbindAllControllersToInventoryChangedEvent);
+    Log::Info(L"Hook ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent, UnbindToControllerInventoryChangedEvent and UnbindAllControllersToInventoryChangedEvent: native");
+#endif
+}
+
 void ABuildingProp_CaptureArea::HookCallSites()
 {
 #if WITH_SERVER_CODE
@@ -175,5 +397,6 @@ void ABuildingProp_CaptureArea::HookCallSites()
         reinterpret_cast<void*>(&CaptureItemsFromPlayerCall), L"ABuildingProp_CaptureArea::CaptureItemsFromPlayer");
     RedirectStrippedBody(FindStaticFunction_RemoveItemsFromPlayer(), [](uintptr_t Target) { return Finder::IsStubFunction(Target); },
         reinterpret_cast<void*>(&RemoveItemsFromPlayerCall), L"ABuildingProp_CaptureArea::RemoveItemsFromPlayer");
+    HookInventoryChangedNatives();
 #endif
 }

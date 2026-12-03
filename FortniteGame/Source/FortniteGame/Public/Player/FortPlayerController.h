@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/Map.h"
+#include "Delegates/Delegate.h"
 #include "Engine/NetSerialization.h"
 #include "FortRewardReport.h"
 #include "GameFramework/PlayerController.h"
@@ -21,6 +22,7 @@ class IFortInventoryOwnerInterface;
 class AFortQuickBars;
 class AFortSprayDecalInstance;
 class UFortHero;
+class UFortItem;
 class UFortItemDefinition;
 class UFortMcpProfileCampaign;
 class UFortMinigameManager;
@@ -278,6 +280,12 @@ public:
     // A rejoining player's world (or storm shield) inventory, kept by their world profile since they left, becomes this
     // controller's again (UFortMcpProfileWorld::BindToPlayerController hands it over).
     void ReconnectWorldInventory(AFortInventory* InWorldInventory);
+    // The World entry of Epic's InventoryChangedEvents (one per EFortInventoryType): the game broadcasts it with the items
+    // added, removed and changed, from inside every AFortInventory::HandleInventoryLocalUpdate that has any. Null where the
+    // member wasn't found.
+    using FInventoryChangedEvent = TMulticastDelegate<const TArray<const UFortItem*>&, const TArray<const UFortItem*>&, const TArray<const UFortItem*>&>;
+    FInventoryChangedEvent* GetWorldInventoryChangedEvent();
+    static bool ResolveInventoryChangedEvents();
     void ReconnectOutpostInventory(AFortInventory* InOutpostInventory);
     void GiveStartingItems(const TStructArray<FItemAndCount>& Items);
     void TryAddToQuickBar(UFortWorldItem* Item);

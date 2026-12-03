@@ -1416,6 +1416,8 @@ namespace Natives
     // 5.0: CachedNumItems, then CachedNumItemsToConsiderForWriting (int32 each), for the inlined MarkArrayDirty.
     inline ptrdiff_t FFastArraySerializer_CachedNumItems = -1;
     inline ptrdiff_t AFortPlayerController_InventoryOwnerInterface = -1;
+    // AFortPlayerController::InventoryChangedEvents (unreflected): the World inventory's, the first of the array.
+    inline ptrdiff_t AFortPlayerController_InventoryChangedEvents = -1;
     inline ptrdiff_t UAbilitySystemComponent_GameplayTagAssetInterface = -1;
     inline int32_t IGameplayTagAssetInterface_HasAllMatchingGameplayTagsIndex = -1;
     inline int32_t IGameplayTagAssetInterface_GetOwnedGameplayTagsIndex = -1;

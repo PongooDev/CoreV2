@@ -104,6 +104,13 @@ float AActor::GetDistanceTo(const AActor* OtherActor) const
     return Params.Call(const_cast<AActor*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
 }
 
+bool AActor::IsOverlappingActor(const AActor* Other) const
+{
+    Reflection::FParams Params(StaticFunction_IsOverlappingActor());
+    Params.Set(L"Other", const_cast<AActor*>(Other));
+    return Params.Call(const_cast<AActor*>(this)) && Params.Take<bool>(L"ReturnValue");
+}
+
 void AActor::SetReplicates(bool bInReplicates)
 {
     Reflection::FParams Params(StaticFunction_SetReplicates());

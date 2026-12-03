@@ -613,7 +613,8 @@ static void InstallHooks()
             ABuildingProp_CreaturePlacer::HookVTables();
             // 11.00 Creative: the Lock Device (LockObject, stripped).
             ABuildingProp_LockDevice::HookVTables();
-            // 11.00 Creative: the Capture Area's item capture (CaptureItemsFromPickup / FromPlayer, RemoveItemsFromPlayer, stripped).
+            // 11.00 Creative: the Capture Area's item capture (CaptureItemsFromPickup / FromPlayer, RemoveItemsFromPlayer, stripped) and its
+            // watch on the inventories of the players inside (BindToControllerInventoryChangedEvent, stripped).
             ABuildingProp_CaptureArea::HookCallSites();
             // 7.40+ Creative: the radio's track and playback options (StartSongForOptionsChange, stripped).
             ABuildingPropMusicPlayer::HookNatives();

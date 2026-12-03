@@ -11073,6 +11073,33 @@ bool Finder::ResolveCrucibleMutatorLive(ptrdiff_t DetermineControlTypeTimerHandl
     return true;
 }
 
+ptrdiff_t Finder::InventoryChangedEventsOffset(UObject* PlayerControllerDefault, ptrdiff_t WorldInventoryOffset)
+{
+    // The inventory tells its owner it changed through an IFortInventoryOwnerInterface slot (11.00 CL-9603448:
+    // AFortInventory::HandleInventoryLocalUpdate 0x18424C0, call [rax+90h]). The player controller's (0x1B122D0) is the
+    // slot that compares the inventory with WorldInventory and hands it the World entry of InventoryChangedEvents to
+    // broadcast: cmp rdx, [rcx+1120h]; jnz; lea rdx, [rcx+1138h]; this is the interface, +0x570.
+    const ptrdiff_t InterfaceOffset = Natives::AFortPlayerController_InventoryOwnerInterface;
+    void** const InterfaceVTable = PlayerControllerDefault && InterfaceOffset > 0 ? *reinterpret_cast<void***>(reinterpret_cast<uint8_t*>(PlayerControllerDefault) + InterfaceOffset) : nullptr;
+    for (int32_t Index = 0; InterfaceVTable && Index < 0x40; ++Index)
+    {
+        const uintptr_t Function = VTableEntry(InterfaceVTable, Index);
+        if (!Function)
+        {
+            break;
+        }
+        for (uintptr_t Compare = FindInstruction(Function, Function + 0x40, { 0x48, 0x3B, 0x91 }); Compare; Compare = FindInstruction(Compare + 1, Function + 0x40, { 0x48, 0x3B, 0x91 }))
+        {
+            const uintptr_t Event = InterfaceOffset + *reinterpret_cast<const int32_t*>(Compare + 3) == WorldInventoryOffset ? FindInstruction(Compare + 7, Compare + 0x18, { 0x48, 0x8D, 0x91 }) : 0;
+            if (Event)
+            {
+                return InterfaceOffset + *reinterpret_cast<const int32_t*>(Event + 3);
+            }
+        }
+    }
+    return -1;
+}
+
 bool Finder::ResolvePickupGivenLive()
 {
     // IFortInventoryOwnerInterface's OnPickupPreGiven and OnPickupPostGiven, two neighbouring slots. 8.50's player

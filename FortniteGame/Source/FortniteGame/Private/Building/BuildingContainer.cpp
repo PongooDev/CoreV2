@@ -91,6 +91,10 @@ namespace
         Entry.SetStateValue(EFortItemEntryState::GetDurabilityInitialized(), 1);
     }
 
+    // The chance the world's containers rolled their random upgrade with, by the container's own tier group: the world is
+    // rolled with the default odds, before the match's playlist is known (ABuildingContainer::RollAthenaLootAgain).
+    TMap<FName, float> RolledRandomUpgradeChances;
+
     int32_t FloorLootContainers = 0;
     int32_t FloorLootPickups = 0;
     int32_t FloorLootLoadedWeapons = 0;
@@ -220,6 +224,110 @@ FName ABuildingContainer::GetSearchLootTierGroup()
     const FName TierGroup = SearchLootTierGroup;
     AFortGameModeAthena* AthenaGameMode = AFortGameModeAthena::GetCurrent(this);
     return AthenaGameMode ? AthenaGameMode->RedirectLootTierGroup(TierGroup) : TierGroup;
+}
+
+bool ABuildingContainer::HasPotentialRandomUpgrades()
+{
+    return Natives::ABuildingContainer_ApplyRandomUpgrade && Member_PotentialRandomUpgrades.IsAvailable() && FRandomUpgradeData::IsAvailable() && GetMember_PotentialRandomUpgrades().Num() > 0;
+}
+
+bool ABuildingContainer::IsRandomUpgradeApplied()
+{
+    if (!HasPotentialRandomUpgrades())
+    {
+        return false;
+    }
+    const FName TierGroup = SearchLootTierGroup;
+    TStructArray<FRandomUpgradeData>& Upgrades = PotentialRandomUpgrades;
+    for (int32_t Index = 0; Index < Upgrades.Num(); ++Index)
+    {
+        if (TierGroup == static_cast<FName>(Upgrades[Index].LootTierGroupIfApplied))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+float ABuildingContainer::GetRandomUpgradeChance()
+{
+    // As the game's roll (11.01 0x14C9680) reads them: each enabled upgrade in turn, a percent against a roll of 0 to 100.
+    float NoneChance = 1.0f;
+    TStructArray<FRandomUpgradeData>& Upgrades = PotentialRandomUpgrades;
+    for (int32_t Index = 0; Index < Upgrades.Num(); ++Index)
+    {
+        FRandomUpgradeData& Upgrade = Upgrades[Index];
+        if (Upgrade.Enabled.GetValueAtLevel(0.0f) > 0.0f)
+        {
+            NoneChance *= 1.0f - FMath::Clamp(Upgrade.ChanceToApplyPerContainer.GetValueAtLevel(0.0f) / 100.0f, 0.0f, 1.0f);
+        }
+    }
+    return 1.0f - NoneChance;
+}
+
+void ABuildingContainer::ApplyRandomUpgrade()
+{
+    if (!HasPotentialRandomUpgrades() || IsRandomUpgradeApplied())
+    {
+        return;
+    }
+    const FName OwnGroup = SearchLootTierGroup;
+    RolledRandomUpgradeChances.FindOrAdd(OwnGroup) = GetRandomUpgradeChance();
+    Natives::ABuildingContainer_ApplyRandomUpgrade(this, true);
+}
+
+void ABuildingContainer::ApplyRandomUpgradeAgain(float RolledChance)
+{
+    // The playlist's odds can be others than the ones rolled with (11.00: 2% and 10%, Playground 40% and 40%, Solid Gold
+    // 100%). A container that missed rolls again only as often as leaves the world at the playlist's odds; an upgraded one
+    // keeps its upgrade, as SelectMeshSet has no way back from a mesh set (no playlist of 11.00 or 11.01 has lower odds).
+    const float Chance = GetRandomUpgradeChance();
+    if (Chance <= RolledChance || IsRandomUpgradeApplied())
+    {
+        return;
+    }
+    if (FMath::FRand() * (1.0f - RolledChance) * Chance <= Chance - RolledChance)
+    {
+        Natives::ABuildingContainer_ApplyRandomUpgrade(this, true);
+    }
+}
+
+void ABuildingContainer::LogRandomUpgrades(UWorld* World)
+{
+    struct FGroupCount
+    {
+        int32_t Containers = 0;
+        int32_t Upgraded = 0;
+        int32_t WithMesh = 0;
+        float Chance = 0.0f;
+        ABuildingContainer* First = nullptr;
+    };
+    TMap<UClass*, FGroupCount> Classes;
+    for (TObjectIterator<ABuildingContainer> It; It; ++It)
+    {
+        ABuildingContainer* Container = *It;
+        if (Container->GetWorld() != World || Container->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || Container->bDestroyed
+            || !Container->HasPotentialRandomUpgrades())
+        {
+            continue;
+        }
+        FGroupCount& Count = Classes.FindOrAdd(Container->GetClass());
+        Count.Chance = Container->GetRandomUpgradeChance();
+        ++Count.Containers;
+        if (Container->IsRandomUpgradeApplied())
+        {
+            ++Count.Upgraded;
+            Count.WithMesh += Container->AltMeshIdx != -1 ? 1 : 0;
+            Count.First = Count.First ? Count.First : Container;
+        }
+    }
+    for (const auto& Entry : Classes)
+    {
+        const FGroupCount& Count = Entry.Value;
+        UE_LOG(LogFortBuilding, Log, TEXT("Rare containers: %d of %d %s (%.1f%%, odds %.1f%%), %d with the rare mesh, first %s (%s)"), Count.Upgraded, Count.Containers, *Entry.Key->GetName(),
+            100.0f * static_cast<float>(Count.Upgraded) / static_cast<float>(Count.Containers), 100.0f * Count.Chance, Count.WithMesh, *GetNameSafe(Count.First),
+            Count.First ? *static_cast<FName>(Count.First->ContainerLootTierKey).ToString() : TEXT("-"));
+    }
 }
 
 bool ABuildingContainer::StartsAlreadySearched()
@@ -609,6 +717,11 @@ void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
         {
             continue;
         }
+        if (Container->HasPotentialRandomUpgrades())
+        {
+            const float* RolledChance = RolledRandomUpgradeChances.Find(static_cast<FName>(Container->SearchLootTierGroup));
+            Container->ApplyRandomUpgradeAgain(RolledChance ? *RolledChance : 0.0f);
+        }
         FName PickedKey;
         int32_t LootTier = -1;
         UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, Container->GetSearchLootTierGroup(), WorldLevel, -1, Container->StaticGameplayTags);
@@ -666,6 +779,7 @@ void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
     }
     UE_LOG(LogFortBuilding, Log, TEXT("Loot rolled again (loot level %d): %d containers' tiers (%d drop nothing now, searched and hidden); floor loot: %d pickups removed, %d containers spawned %d pickups (%d loaded weapons, %d weapons' ammo)"),
         WorldLevel, Containers, Emptied, Removed, FloorLootContainers, FloorLootPickups, FloorLootLoadedWeapons, FloorLootWeaponAmmo);
+    LogRandomUpgrades(World);
     FloorLootContainers = 0;
     FloorLootPickups = 0;
     FloorLootLoadedWeapons = 0;
@@ -736,6 +850,15 @@ void ABuildingContainer::InitializeTierGroupData(EFortBuildingPersistentState St
         // With bDestroyContainerOnSearch set, HideContainer takes its destroy branch.
         HideContainer();
         return;
+    }
+
+    // Core's: the game's own PostUpdate rolls the random upgrade after this function, and only once the playlist's data is
+    // loaded, which comes after the world is created; the server code that rolled the waiting containers then and chose
+    // their tier again (this function's bInitializeAgain) is stripped. It is rolled here instead, ahead of the tier that
+    // picks the mesh set; the clients get that from ReplicatedLootTier and AltMeshIdx (OnRep_LootTier, 11.01 0x14D89F0).
+    if (State == EFortBuildingPersistentState::GetNew())
+    {
+        ApplyRandomUpgrade();
     }
 
     // Battle Royale rolls its own groups (Loot_Treasure -> Loot_AthenaTreasure, Loot_Ammo -> Loot_AthenaAmmoLarge). With
@@ -1130,6 +1253,7 @@ void ABuildingContainer::LogWorldContainers(UWorld* World)
     const int32_t DestroyedActors = NetDriver ? NetDriver->DestroyedStartupOrDormantActors.Num() : -1;
     UE_LOG(LogFortBuilding, Log, TEXT("World containers: %d (%d with a loot tier); tiered %d: %d with a mesh, %d initially dormant, first without a mesh %s in %s; %d destroyed startup or dormant actors to send"),
         Containers, WithLootTier, Tiered, TieredWithMesh, TieredDormant, *GetNameSafe(FirstWithoutMesh), FirstWithoutMesh ? *GetNameSafe(FirstWithoutMesh->GetOutermost()) : TEXT("-"), DestroyedActors);
+    LogRandomUpgrades(World);
     // The floor loot this world's creation spawned. A Battle Royale server loads its map again for every match
     // (AFortGameSessionDedicated::Restart after the match, or when the matchmaking service drops it), and each world
     // spawns its own: the counts start again for the next one.

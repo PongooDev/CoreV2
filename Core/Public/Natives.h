@@ -1450,6 +1450,9 @@ namespace Natives
     inline int32_t ABuildingContainer_ModifyLootDropsIndex = -1;
     inline int32_t ABuildingContainer_HideContainerIndex = -1;
     inline int32_t ABuildingContainer_InitializeTierGroupDataIndex = -1;
+    // From 11.00: rolls PotentialRandomUpgrades and puts the one that hits in SearchLootTierGroup (bRoll false: marks the
+    // container rolled without one).
+    inline bool (*ABuildingContainer_ApplyRandomUpgrade)(void* This, bool bRoll) = nullptr;
     inline uintptr_t ABuildingContainer_PostLoad = 0;
     inline int32_t ABuildingContainer_PostLoadIndex = -1;
     inline bool ABuildingContainer_bPostLoadStripped = false;

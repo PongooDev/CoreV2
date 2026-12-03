@@ -19093,6 +19093,29 @@ bool Finder::ResolveBuildingLootLive()
     Natives::ABuildingContainer_bSpawnLootTakesSourceTypeFlag = bSpawnLootTakesSourceTypeFlag;
     Natives::ABuildingContainer_bSpawnLootTakesSpawnSource = bSpawnLootTakesSpawnSource;
     Natives::ABuildingContainer_ModifyLootDropsIndex = ModifyLootDropsIndex;
+    // The container's PostUpdate (11.01 CL-9728272 0x14DA200) calls the random upgrade roll (0x14C9680) after
+    // InitializeTierGroupData, once the playlist's data is loaded: the only function it calls that reads
+    // PotentialRandomUpgrades, reached by a tail jump (0x14DA310). Builds before 11.00 have no such member.
+    const UProperty* RandomUpgrades = ContainerClass ? ContainerClass->FindPropertyByName(FName(L"PotentialRandomUpgrades", FNAME_Find)) : nullptr;
+    if (RandomUpgrades && ContainerPostUpdate)
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectBranches(ContainerPostUpdate))
+        {
+            if (IsInText(Target) && Finder::ReadsMemberAt(Target, RandomUpgrades->GetOffset_ForInternal()))
+            {
+                Natives::ABuildingContainer_ApplyRandomUpgrade = reinterpret_cast<decltype(Natives::ABuildingContainer_ApplyRandomUpgrade)>(Target);
+                break;
+            }
+        }
+        if (Natives::ABuildingContainer_ApplyRandomUpgrade)
+        {
+            Log::Info(L"Finder: the containers' random upgrade roll is 0x{:X}", reinterpret_cast<uintptr_t>(Natives::ABuildingContainer_ApplyRandomUpgrade) - Finder::ImageBase());
+        }
+        else
+        {
+            Log::Error(L"Finder: the containers' random upgrade roll not found, no rare chests or ammo boxes");
+        }
+    }
     Log::Info(L"Finder: building loot: PostUpdate slot 0x{:X} ({}), SetMeshSet slot 0x{:X}, IsAlreadySearched slot 0x{:X}, SpawnLoot slot 0x{:X} (takes {}), ModifyLootDrops slot 0x{:X}, InitializeTierGroupData slot {}, HideContainer slot 0x{:X}, PostLoad slot 0x{:X} ({}), ModifyStat slot 0x{:X}, UpdateActorRecord 0x{:X}",
         PostUpdateIndex, bPostUpdateSelectsMeshSet ? L"native" : L"stripped", SetMeshSetIndex, IsAlreadySearchedIndex, SpawnLootIndex,
         bSpawnLootTakesSpawnSource ? L"the searcher, a source type and a spawn source" : bSpawnLootTakesSourceTypeFlag ? L"the searcher and a source type" : L"the searcher", ModifyLootDropsIndex,

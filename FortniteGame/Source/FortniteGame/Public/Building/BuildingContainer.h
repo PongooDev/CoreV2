@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Building/BuildingSMActor.h"
+#include "GameplayEffect.h"
 #include "Math/Rotator.h"
 #include "Math/Vector.h"
 #include "UObject/Stack.h"
@@ -22,6 +23,19 @@ public:
     DefineUProperty(uint32_t, SearchAnimationCount)
 };
 
+// From 11.00: another loot tier group a container may roll instead of its own (Tiered_Chest_Athena's and
+// Tiered_Ammo_Athena's Loot_ApolloTreasure_Rare and Loot_ApolloAmmoBox_Rare, the rare chest and ammo box).
+struct FRandomUpgradeData
+{
+    DefineUnrealStruct(FRandomUpgradeData, FortniteGame)
+
+public:
+    DefineUProperty(FName, LootTierGroupIfApplied)
+    DefineUStructProperty(FScalableFloat, ChanceToApplyPerContainer)
+    DefineUStructProperty(FScalableFloat, Enabled)
+    static bool IsAvailable() { return StaticStruct() && Member_LootTierGroupIfApplied.IsAvailable() && Member_ChanceToApplyPerContainer.IsAvailable() && Member_Enabled.IsAvailable(); }
+};
+
 class ABuildingContainer : public ABuildingSMActor
 {
     DefineUnrealClass(ABuildingContainer, FortniteGame)
@@ -29,6 +43,7 @@ class ABuildingContainer : public ABuildingSMActor
 
 public:
     DefineUProperty(FName, SearchLootTierGroup)
+    DefineUStructArrayProperty(FRandomUpgradeData, PotentialRandomUpgrades)
     DefineUStructProperty(FChosenQuotaInfo, SearchLootTierChosenQuotaInfo)
     DefineUProperty(FName, ContainerLootTierKey)
     DefineUProperty(UFortWorldItemDefinition*, LootTestingData)
@@ -76,6 +91,13 @@ private:
     void SetSearched(AFortPawn* Searcher);
     void UpdateReplicatedLootTier();
     FName GetSearchLootTierGroup();
+    bool HasPotentialRandomUpgrades();
+    bool IsRandomUpgradeApplied();
+    // 0 to 1, from the odds AthenaGameData has now.
+    float GetRandomUpgradeChance();
+    void ApplyRandomUpgrade();
+    void ApplyRandomUpgradeAgain(float RolledChance);
+    static void LogRandomUpgrades(UWorld* World);
     bool StartsAlreadySearched();
     float& SavedReservedRandomValue();
     void SpawnFloorLoot();

@@ -203,6 +203,13 @@ public:
     // (11.00 AFortMinigame::StartMinigameCountdown 0x18A24C0) and has no time limit (SetMinigameState's InProgress, 0x189EFD0).
     DefineOptionalUProperty(bool, bCuratedHub)
     DefineOptionalUProperty(bool, bAutoLoadFromRestrictedPlotDefinition)
+    // 7.10+: a featured island space's index into UFortRuntimeOptions::CuratedLinkCodes (-1 on every other volume). The
+    // component's BeginPlay loads that code (11.00 CL-9562734 IDB 0x7FF6F9C57220: index >= 0, the options' code lookup,
+    // then the mnemonic load), else, with bAutoLoadFromRestrictedPlotDefinition, its plot's title file. 10.40's and
+    // 11.00's CP_Island_GroupMaster have six: FortVolumeActor17-20 (Featured_Temperate_Medium1-4, FeaturedIsland1-4.island)
+    // and FortVolumeActor21-22 (a code only).
+    DefineOptionalUProperty(int32_t, LinkCodeNumberToAutoLoad)
+    static bool HasCuratedHub() { return Member_bCuratedHub.IsAvailable(); }
     // Broadcast by OnPlotLoadComplete (11.00 CL-9562734 0x1752430, +0x180) with the load's result.
     DefineUProperty(FMulticastScriptDelegate, OnFinishedReadingCloudFiles)
     static bool HasOnFinishedReadingCloudFiles() { return Member_OnFinishedReadingCloudFiles.IsAvailable(); }
@@ -291,21 +298,32 @@ public:
     // The game's own (Natives::UFortLevelSaveComponent_ResetLevelRecord): the record back to the volume's playset's.
     void ResetLevelRecord();
 
-    // Core's default for the curated hub (11.00's FortHubVolume) when the playlist has no featured hub (PlaylistCuratedHub):
-    // the component's BeginPlay then runs BeginRestrictedPlotLoad with S11_Hub_01, whose InitialSaveFileName is empty, so
-    // the title file step fails ("No title save file found: .") and the hub keeps only its playset's level. Epic's servers
-    // always had a featured hub there. The hub gets its playset's own record instead (PID_Playset_30x30_Composed_Hub_01:
-    // the terrace, rocks, trees, rifts and the settings machine that blocks building), as LoadFromDefault gives an island
-    // whose title file doesn't exist ("No existing cloud save and default title cloud save file doesn't exist.").
-    // Binds the handler on each such hub component of World, as its level is shown (its BeginPlay has queued the load).
-    static void BindCuratedHubDefault(UObject* WorldContextObject);
-    // The bound handler: on the restricted load's enumerate_title_file_not_found, LoadCuratedHubFromDefault on the next tick.
-    void HandleCuratedHubLoaded(bool bSucceeded, const FString& ErrorCode);
+    // Core's defaults for the hub's island spaces that Epic's servers always filled, bound as their level is shown (their
+    // BeginPlay has queued what it loads):
+    // - the curated hub (11.00's FortHubVolume) when the playlist has no featured hub (PlaylistCuratedHub): its BeginPlay
+    //   runs BeginRestrictedPlotLoad with S11_Hub_01, whose InitialSaveFileName is empty, so the title file step fails
+    //   ("No title save file found: .") and the hub keeps only its playset's level. It gets its playset's own record
+    //   (PID_Playset_30x30_Composed_Hub_01: the terrace, rocks, trees and the settings machine that blocks building), as
+    //   LoadFromDefault gives an island whose title file doesn't exist;
+    // - a featured island space (LinkCodeNumberToAutoLoad >= 0) whose index is past the CuratedLinkCodes the backend
+    //   gave: FortVolumeActor17-20 ask for FeaturedIsland1-4.island, which no backend has (enumerate_title_file_not_found),
+    //   and FortVolumeActor21-22 load nothing. A featured rift opens only on a loaded island (the rift's state update,
+    //   11.00 IDB 0x7FF6F97A0A50: bPortalOpen from the component's bIsLoaded, or from the volume's streamed playset), so
+    //   such rifts stayed shut and invisible. Epic's hotfix had a code for each; Core's backend has as many as are
+    //   published. Such a space loads a featured code again (CuratedLinkCodes[index % count]) or, with none at all, its
+    //   plot's own record (LoadFeaturedIslandFallback).
+    static void BindRestrictedPlotDefaults(UObject* WorldContextObject);
+    // The bound handler: on the restricted load's enumerate_title_file_not_found, the default on the next tick.
+    void HandleRestrictedPlotLoaded(bool bSucceeded, const FString& ErrorCode);
     // ResetLevelRecord, the record's NotifyFinishedRead(true), then BeginRestrictedPlotLoad's last steps: the queue's
-    // ApplySaveToWorldAsync(false) with OnPlotLoadComplete as completion. No save timer: the hub has no owner.
-    void LoadCuratedHubFromDefault();
+    // ApplySaveToWorldAsync(false) with OnPlotLoadComplete as completion. No save timer: the space has no owner.
+    void LoadRestrictedPlotFromDefault();
+    // A featured island space with no code of its own: a featured code by its index, else its plot's own record.
+    void LoadFeaturedIslandFallback();
     // Whether this is a curated hub that loads its plot definition with no title file.
     bool UsesCuratedHubDefault() const;
+    // Whether this is a featured island space whose BeginPlay found no code for its index.
+    bool LacksFeaturedCode() const;
     // The island's file, as the game names it (0xF476E0): islands/personal/<owner's account id>/<plot item id>.island.
     FString GetCloudSaveFileName() const;
     // Its checkpoint, the island menu's backup (7.10's "islands/personal/%s/%s.%s" with "checkpoint.island", 0xF76CE0).

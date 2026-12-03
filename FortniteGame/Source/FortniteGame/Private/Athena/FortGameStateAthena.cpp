@@ -895,11 +895,13 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
     // 11.00+ Creative: CP_Island_GroupMaster's AthenaNavSystemConfigOverride makes a new navigation system as the level
     // comes in (UAthenaNavSystem::SpawnMissingInvokerNavigationData). The playlist's streaming levels tell when they are shown,
     // as they tell Epic's AFortGameState::OnFinishedShowingAdditionalPlaylistLevel (bound by StartStreamingAdditionalPlaylistLevel,
-    // CL-9603448 0x16FD2A0; the handler 0x16F1DF0 only broadcasts once all are shown). The same moment binds the curated
-    // hub's default load (UFortLevelSaveComponent::BindCuratedHubDefault): CP_Island_GroupMaster's FortHubVolume has begun
-    // its restricted plot load by then.
-    UClass* const AthenaNavSystemClass = UFortPlaylistAthena::HasEnableCreativeMode() && Playlist->bEnableCreativeMode ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystem") : nullptr;
-    if (!AthenaNavSystemClass || !AthenaNavSystemClass->FindPropertyByName(FName(L"bSupportRuntimeNavmeshDisabling", FNAME_Find)) || !Finder::ResolveClassFunctionMap())
+    // CL-9603448 0x16FD2A0; the handler 0x16F1DF0 only broadcasts once all are shown). The same moment binds the hub's
+    // island spaces' default loads (UFortLevelSaveComponent::BindRestrictedPlotDefaults, 10.40+): CP_Island_GroupMaster's
+    // FortHubVolume and featured island spaces have begun their loads by then.
+    const bool bCreative = UFortPlaylistAthena::HasEnableCreativeMode() && Playlist->bEnableCreativeMode;
+    UClass* const AthenaNavSystemClass = bCreative ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystem") : nullptr;
+    const bool bInvokerNavigation = AthenaNavSystemClass && AthenaNavSystemClass->FindPropertyByName(FName(L"bSupportRuntimeNavmeshDisabling", FNAME_Find));
+    if (!bCreative || !(bInvokerNavigation || UFortLevelSaveComponent::HasCuratedHub()) || !Finder::ResolveClassFunctionMap())
     {
         return;
     }
@@ -926,7 +928,7 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
             }
         }
     }
-    Log::Info(L"Creative navigation: {} of {}'s {} levels tell the navigation system when they are shown", Bound, Playlist->PlaylistNameText(), PackageNames.Num());
+    Log::Info(L"Creative: {} of {}'s {} levels tell the navigation system and the hub's island spaces when they are shown", Bound, Playlist->PlaylistNameText(), PackageNames.Num());
 #endif
 }
 
@@ -934,7 +936,7 @@ void AFortGameStateAthena::OnAdditionalPlaylistLevelShown()
 {
 #if WITH_SERVER_CODE
     UAthenaNavSystem::SpawnMissingInvokerNavigationData(GetWorld());
-    UFortLevelSaveComponent::BindCuratedHubDefault(this);
+    UFortLevelSaveComponent::BindRestrictedPlotDefaults(this);
 #endif
 }
 

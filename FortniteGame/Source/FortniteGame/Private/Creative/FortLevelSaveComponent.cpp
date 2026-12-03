@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameInstance.h"
+#include "FortRuntimeOptions.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
@@ -880,15 +881,18 @@ void UFortLevelSaveComponent::ResetLevelRecord()
 
 namespace
 {
-    // Core's native on UFortLevelSaveComponent with OnFinishedReadingCloudFiles' signature (HandleCuratedHubLoaded).
-    UFunction* CuratedHubLoadedHandler = nullptr;
+    // Core's native on UFortLevelSaveComponent with OnFinishedReadingCloudFiles' signature (HandleRestrictedPlotLoaded).
+    UFunction* RestrictedPlotLoadedHandler = nullptr;
+    // The featured island spaces with no restricted load to wait for whose fallback is already queued: the playlist's
+    // levels each tell when they are shown.
+    TSet<const UFortLevelSaveComponent*> FeaturedFallbacksQueued;
 
-    DEFINE_FUNCTION(ExecHandleCuratedHubLoaded)
+    DEFINE_FUNCTION(ExecHandleRestrictedPlotLoaded)
     {
         bool bSucceeded = false;
         FString ErrorCode;
         uint8_t* const Locals = Natives::FFrame_Locals >= 0 ? P_STACK.Locals : nullptr;
-        for (const UField* Field = Locals && CuratedHubLoadedHandler ? static_cast<UField*>(CuratedHubLoadedHandler->Children) : nullptr; Field; Field = Field->Next)
+        for (const UField* Field = Locals && RestrictedPlotLoadedHandler ? static_cast<UField*>(RestrictedPlotLoadedHandler->Children) : nullptr; Field; Field = Field->Next)
         {
             if (!Field->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
             {
@@ -908,8 +912,19 @@ namespace
         }
         P_FINISH;
         P_NATIVE_BEGIN;
-        static_cast<UFortLevelSaveComponent*>(Context)->HandleCuratedHubLoaded(bSucceeded, ErrorCode);
+        static_cast<UFortLevelSaveComponent*>(Context)->HandleRestrictedPlotLoaded(bSucceeded, ErrorCode);
         P_NATIVE_END;
+    }
+
+    const TArray<FString>* FeaturedCodes()
+    {
+        UFortRuntimeOptions* Options = UFortRuntimeOptions::HasCuratedLinkCodes() ? UFortRuntimeOptions::GetMutable() : nullptr;
+        if (!Options)
+        {
+            return nullptr;
+        }
+        TArray<FString>& Codes = Options->CuratedLinkCodes;
+        return &Codes;
     }
 }
 
@@ -921,13 +936,25 @@ bool UFortLevelSaveComponent::UsesCuratedHubDefault() const
         && reinterpret_cast<UFortCreativeRealEstatePlotItemDefinition*>(Definition)->InitialSaveFileName.IsEmpty();
 }
 
-void UFortLevelSaveComponent::BindCuratedHubDefault(UObject* WorldContextObject)
+bool UFortLevelSaveComponent::LacksFeaturedCode() const
+{
+    const TArray<FString>* Codes = FeaturedCodes();
+    if (!Codes || !Member_LinkCodeNumberToAutoLoad.IsAvailable() || bCuratedHub)
+    {
+        return false;
+    }
+    const int32_t Index = LinkCodeNumberToAutoLoad;
+    return Index >= 0 && Index >= Codes->Num();
+}
+
+void UFortLevelSaveComponent::BindRestrictedPlotDefaults(UObject* WorldContextObject)
 {
 #if WITH_SERVER_CODE
     // 10.40 and 11.00 reflect bCuratedHub; 10.40's hub (FortVolumeActor_Hub_2) has no restricted plot to load.
     UClass* const Class = StaticClass();
     UClass* const VolumeClass = AFortVolume::StaticClass();
-    if (!WorldContextObject || !Class || !VolumeClass || !HasOnFinishedReadingCloudFiles() || !AppliesSaveAsQueueStep()
+    UWorld* const World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    if (!World || !Class || !VolumeClass || !HasCuratedHub() || !HasOnFinishedReadingCloudFiles() || !AppliesSaveAsQueueStep()
         || !Natives::UFortLevelSaveComponent_ResetLevelRecord || !Natives::ULevelSaveRecord_NotifyFinishedRead)
     {
         return;
@@ -935,47 +962,82 @@ void UFortLevelSaveComponent::BindCuratedHubDefault(UObject* WorldContextObject)
     for (AActor* Volume : UGameplayStatics::GetAllActorsOfClass(WorldContextObject, VolumeClass))
     {
         UFortLevelSaveComponent* const Component = GetForVolume(Volume);
-        if (!Component || Volume->Role != ROLE_Authority || Component->bIsLoaded || !Component->UsesCuratedHubDefault())
+        if (!Component || Volume->Role != ROLE_Authority || Component->bIsLoaded)
         {
             continue;
         }
-        if (!CuratedHubLoadedHandler)
-        {
-            const UProperty* Reading = Class->FindPropertyByName(FName(L"OnFinishedReadingCloudFiles", FNAME_Find));
-            const UFunction* Signature = Reading && Reading->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-                ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Reading)->SignatureFunction) : nullptr;
-            CuratedHubLoadedHandler = Signature && Finder::ResolveClassFunctionMap() ? Class->AddNativeFunction(L"HandleCuratedHubLoaded", &ExecHandleCuratedHubLoaded, Signature) : nullptr;
-            if (!CuratedHubLoadedHandler)
-            {
-                Log::Error(L"Creative: the curated hub's default load can't be bound (OnFinishedReadingCloudFiles' signature or UClass::FuncMap not found)");
-                return;
-            }
-        }
-        FMulticastScriptDelegate& Reading = Component->OnFinishedReadingCloudFiles;
-        if (Reading.IsAlreadyBound(Component, CuratedHubLoadedHandler->GetFName()))
+        const bool bHub = Component->UsesCuratedHubDefault();
+        const bool bFeatured = !bHub && Component->LacksFeaturedCode();
+        if (!bHub && !bFeatured)
         {
             continue;
         }
-        Reading.AddUniqueDynamic(Component, CuratedHubLoadedHandler->GetFName());
         UObject* const Definition = Component->RestrictedPlotDefinition;
-        Log::Info(L"Creative: {} is the curated hub, its plot {} has no title file; the hub loads its playset's record if no featured hub loads",
-            Volume->GetName().ToStdString(), Definition->GetName().ToStdString());
+        const std::wstring VolumeName = Volume->GetName().ToStdString();
+        // The BeginPlay's restricted load (the hub, FortVolumeActor17-20) fails at its title file: wait for it.
+        if (bHub || (Definition && Component->bAutoLoadFromRestrictedPlotDefinition))
+        {
+            if (!RestrictedPlotLoadedHandler)
+            {
+                const UProperty* Reading = Class->FindPropertyByName(FName(L"OnFinishedReadingCloudFiles", FNAME_Find));
+                const UFunction* Signature = Reading && Reading->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+                    ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Reading)->SignatureFunction) : nullptr;
+                RestrictedPlotLoadedHandler = Signature && Finder::ResolveClassFunctionMap()
+                    ? Class->AddNativeFunction(L"HandleRestrictedPlotLoaded", &ExecHandleRestrictedPlotLoaded, Signature) : nullptr;
+                if (!RestrictedPlotLoadedHandler)
+                {
+                    Log::Error(L"Creative: the hub's island spaces' default loads can't be bound (OnFinishedReadingCloudFiles' signature or UClass::FuncMap not found)");
+                    return;
+                }
+            }
+            FMulticastScriptDelegate& Reading = Component->OnFinishedReadingCloudFiles;
+            if (Reading.IsAlreadyBound(Component, RestrictedPlotLoadedHandler->GetFName()))
+            {
+                continue;
+            }
+            Reading.AddUniqueDynamic(Component, RestrictedPlotLoadedHandler->GetFName());
+            if (bHub)
+            {
+                Log::Info(L"Creative: {} is the curated hub, its plot {} has no title file; the hub loads its playset's record if no featured hub loads",
+                    VolumeName, Definition->GetName().ToStdString());
+            }
+            else
+            {
+                Log::Info(L"Creative: the featured island space {} has no code (index {} of {}); if its plot {}'s title file doesn't load, it loads a featured code or the plot's own record",
+                    VolumeName, static_cast<int32_t>(Component->LinkCodeNumberToAutoLoad), FeaturedCodes()->Num(), Definition->GetName().ToStdString());
+            }
+            continue;
+        }
+        // FortVolumeActor21-22: a code only, so their BeginPlay queued nothing.
+        if (FeaturedFallbacksQueued.Contains(Component))
+        {
+            continue;
+        }
+        FeaturedFallbacksQueued.Add(Component);
+        const FWeakObjectPtr WeakComponent(Component);
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakComponent]()
+        {
+            if (UFortLevelSaveComponent* This = static_cast<UFortLevelSaveComponent*>(WeakComponent.Get()))
+            {
+                This->LoadFeaturedIslandFallback();
+            }
+        }));
     }
 #endif
 }
 
-void UFortLevelSaveComponent::HandleCuratedHubLoaded(bool bSucceeded, const FString& ErrorCode)
+void UFortLevelSaveComponent::HandleRestrictedPlotLoaded(bool bSucceeded, const FString& ErrorCode)
 {
 #if WITH_SERVER_CODE
     // The restricted load's title file step: OnPlotLoadComplete runs twice on its failure (CloudLoadFinished's call, then
     // the queue's completion, after which the queue empties itself), so the handler unbinds and the load starts on the
     // next tick, with the queue idle.
-    if (bSucceeded || ErrorCode.ToStdString() != L"enumerate_title_file_not_found" || !CuratedHubLoadedHandler)
+    if (bSucceeded || ErrorCode.ToStdString() != L"enumerate_title_file_not_found" || !RestrictedPlotLoadedHandler)
     {
         return;
     }
     FMulticastScriptDelegate& Reading = OnFinishedReadingCloudFiles;
-    Reading.RemoveDynamic(this, CuratedHubLoadedHandler->GetFName());
+    Reading.RemoveDynamic(this, RestrictedPlotLoadedHandler->GetFName());
     AActor* const Volume = GetOwner();
     UWorld* const World = Volume ? Volume->GetWorld() : nullptr;
     if (!World)
@@ -985,15 +1047,54 @@ void UFortLevelSaveComponent::HandleCuratedHubLoaded(bool bSucceeded, const FStr
     const FWeakObjectPtr WeakThis(this);
     World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis]()
     {
-        if (UFortLevelSaveComponent* This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get()))
+        UFortLevelSaveComponent* This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
+        if (!This)
         {
-            This->LoadCuratedHubFromDefault();
+            return;
+        }
+        if (This->bCuratedHub)
+        {
+            This->LoadRestrictedPlotFromDefault();
+        }
+        else
+        {
+            This->LoadFeaturedIslandFallback();
         }
     }));
 #endif
 }
 
-void UFortLevelSaveComponent::LoadCuratedHubFromDefault()
+void UFortLevelSaveComponent::LoadFeaturedIslandFallback()
+{
+#if WITH_SERVER_CODE
+    AActor* const Volume = GetOwner();
+    const std::wstring VolumeName = Volume ? Volume->GetName().ToStdString() : std::wstring(L"?");
+    const TArray<FString>* Codes = FeaturedCodes();
+    if (bIsLoaded || !Codes || !Member_LinkCodeNumberToAutoLoad.IsAvailable())
+    {
+        return;
+    }
+    // A featured code again, by the space's index: what the component's BeginPlay does with its own (the mnemonic load
+    // with the space's owner, none). A player can still put another island in through the rift's Enter Code.
+    const int32_t Index = LinkCodeNumberToAutoLoad;
+    if (Codes->Num() > 0 && Index >= 0 && Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic)
+    {
+        const FString Code = (*Codes)[Index % Codes->Num()];
+        Log::Info(L"Creative: the featured island space {} (index {}) has no code of its own, so it loads the featured island {} ({} featured)",
+            VolumeName, Index, Code.ToStdString(), Codes->Num());
+        LoadPlotFromMnemonic(AccountIdOfOwner, Code);
+        return;
+    }
+    if (RestrictedPlotDefinition)
+    {
+        LoadRestrictedPlotFromDefault();
+        return;
+    }
+    Log::Warning(L"Creative: the featured island space {} (index {}) has no code and no plot of its own, so its rift stays shut: publish an island for it", VolumeName, Index);
+#endif
+}
+
+void UFortLevelSaveComponent::LoadRestrictedPlotFromDefault()
 {
 #if WITH_SERVER_CODE
     AFortVolume* const Volume = GetVolume();
@@ -1007,15 +1108,16 @@ void UFortLevelSaveComponent::LoadCuratedHubFromDefault()
     ULevelSaveRecord* const Record = LevelRecord;
     if (!Record)
     {
-        Log::Error(L"Creative: {}'s playset gave no record, so the hub keeps only its level", VolumeName);
+        Log::Error(L"Creative: {}'s playset gave no record, so it keeps only its level", VolumeName);
         return;
     }
     Record->NotifyFinishedRead(true);
-    LogIslandApply(this, L"is the curated hub with no featured hub, its playset's record goes to the world");
+    LogIslandApply(this, bCuratedHub ? L"is the curated hub with no featured hub, its playset's record goes to the world"
+        : L"is a featured island space with no featured island, its playset's record goes to the world");
     LogIslandApplyLater(this);
     Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &ULevelSaveBaseComponent::ApplySaveToWorldAsync, false));
     Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(this, &UFortLevelSaveComponent::OnPlotLoadComplete));
-    Log::Info(L"Creative: {} has no title file for its plot, so the hub loads its playset's own record ({})", VolumeName, Record->GetName().ToStdString());
+    Log::Info(L"Creative: {} has no title file for its plot, so it loads its playset's own record ({})", VolumeName, Record->GetName().ToStdString());
 #endif
 }
 

@@ -73,6 +73,16 @@ public:
     // Epic's own bots but no such UFunction (11.00). Bound once per pawn (AddUniqueDynamic).
     static void BindPossessedPawnDied(AController* Controller, AFortPawn* Pawn);
 
+    // The bot eliminated KilledPawn (Core's name, after 21.40's killer-side OnPlayerPawnKilledByBot /
+    // OnAIPawnKilledByBot, which 11.00 doesn't reflect). Its blackboard gets AIEvaluator_Global_LastKillPosition (where
+    // KilledPawn died) and AIEvaluator_Global_LastKillTime (the world's TimeSeconds), which
+    // UFortAthenaAIBotEvaluator_DanceOnKill's Evaluate (CL-9603448 0x1247410) reads: a fresh kill within its skill set's
+    // distance lets BT_Phoebe's "Can DanceOnKill?" play an emote. 11.00's blackboard init (CL-9603448 0x109D3B0,
+    // CL-9562734 0x109CCF0) caches both key ids and nothing reads them: the writer was compiled out with its call site,
+    // so bots never emoted after an elimination. Best guess at Epic's moment: the victim's death handling, which knows
+    // the killer (AFortPlayerControllerAthena::OnPawnDied for players, OnPossesedPawnDied for bots).
+    void OnPawnKilledByBot(AFortPawn* KilledPawn);
+
     DefineUProperty(AFortPlayerPawnAthena*, PlayerBotPawn)
     static bool HasPlayerBotPawn() { return StaticClass() && Member_PlayerBotPawn.IsAvailable(); }
     static int32_t PlayerBotPawnOffset() { return Member_PlayerBotPawn.GetOffsetChecked(); }

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Building/BuildingContainer.h"
 #include "AbilitySystemBlueprintLibrary.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
@@ -960,6 +961,11 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
             {
                 HideContainer();
             }
+        }
+        // Epic's player bots (11.00+) stop looking for it (UFortServerBotManagerAthena::RemoveLootActor).
+        if (UFortServerBotManagerAthena* const BotManager = bAthena ? UFortServerBotManagerAthena::GetServerBotManager(this) : nullptr)
+        {
+            BotManager->RemoveLootActor(this);
         }
     }
 

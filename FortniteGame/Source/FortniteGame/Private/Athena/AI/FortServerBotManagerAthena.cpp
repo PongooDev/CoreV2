@@ -35,6 +35,7 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
     {
         CacheBusDropFoundations();
         CacheBusDropPOIs();
+        CacheOnGroundPOIs();
     }
     if (InBotMutator && FCoreAthenaBotManager::HasNativePlayerBots())
     {
@@ -287,7 +288,27 @@ namespace
 #endif
 }
 
-void UFortServerBotManagerAthena::CacheBusDropPOIs()
+void UFortServerBotManagerAthena::GetShapedPOIVolumes(TArray<AFortPoiVolume*>& OutVolumes) const
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = CachedGameMode;
+    UClass* const VolumeClass = AFortPoiVolume::StaticClass();
+    if (!GameMode || !VolumeClass)
+    {
+        return;
+    }
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), VolumeClass))
+    {
+        AFortPoiVolume* const Volume = static_cast<AFortPoiVolume*>(Actor);
+        if (Volume && Volume->GetFallbackBox().IsValid)
+        {
+            OutVolumes.Add(Volume);
+        }
+    }
+#endif
+}
+
+bool UFortServerBotManagerAthena::CachePOIVolumeLocations(AFortPoiVolume* Volume)
 {
 #if WITH_SERVER_CODE
     // Epic's places come from EQS_Phoebe_FindLocationInPOI (FindLocationsAroundPOIQuery), run when the lists are set up.
@@ -297,25 +318,69 @@ void UFortServerBotManagerAthena::CacheBusDropPOIs()
     // without its root, so every volume keeps at least MinPlaces places (its foundations again, a little apart).
     constexpr int32_t MinPlaces = 24;
     TArray<FCachedPOIVolumeLocations>& Cached = GetMember_CachedValidPOIVolumeLocations();
-    AFortGameModeAthena* const GameMode = CachedGameMode;
-    UClass* const VolumeClass = AFortPoiVolume::StaticClass();
-    if (!HasBusDropPOIs() || Cached.Num() > 0 || !GameMode || !VolumeClass)
+    for (const FCachedPOIVolumeLocations& Existing : Cached)
+    {
+        if (Existing.POIVolume == Volume)
+        {
+            return true;
+        }
+    }
+    const FBox Box = Volume ? Volume->GetFallbackBox() : FBox();
+    if (!Box.IsValid)
+    {
+        return false;
+    }
+    TArray<FVector> Inside;
+    for (ABuildingFoundation* Foundation : GetMember_CachedBuildingFoundations())
+    {
+        const FVector Location = Foundation ? reinterpret_cast<AActor*>(Foundation)->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
+        if (Foundation && IsInsideBox(Box, Location))
+        {
+            Inside.Add(Location);
+        }
+    }
+    if (Inside.Num() == 0)
+    {
+        return false;
+    }
+    const int32_t Own = Inside.Num();
+    for (int32_t Index = 0; Inside.Num() < MinPlaces; ++Index)
+    {
+        // Kept inside the box: a squad's followers find their leader's volume by the place (0x13BEE80).
+        const FVector From = Inside[Index % Own];
+        Inside.Add(FVector(FMath::Clamp(From.X + (FMath::FRand() - 0.5f) * 3000.0f, Box.Min.X, Box.Max.X),
+            FMath::Clamp(From.Y + (FMath::FRand() - 0.5f) * 3000.0f, Box.Min.Y, Box.Max.Y), From.Z));
+    }
+    // Shuffled: the pick hands out a volume's places in order, and the EQS's came in no particular one.
+    for (int32_t Index = Inside.Num() - 1; Index > 0; --Index)
+    {
+        const int32_t Other = FMath::Min(static_cast<int32_t>(FMath::FRand() * (Index + 1)), Index);
+        const FVector Swap = Inside[Index];
+        Inside[Index] = Inside[Other];
+        Inside[Other] = Swap;
+    }
+    FCachedPOIVolumeLocations& Added = Cached[Cached.AddZeroed()];
+    Added.POIVolume = Volume;
+    Added.Locations = Inside;
+    Added.NextLocationIndex = 0;
+    return true;
+#else
+    return false;
+#endif
+}
+
+void UFortServerBotManagerAthena::CacheBusDropPOIs()
+{
+#if WITH_SERVER_CODE
+    TArray<FCachedPOIVolumeLocations>& Cached = GetMember_CachedValidPOIVolumeLocations();
+    if (!HasBusDropPOIs() || Cached.Num() > 0 || !CachedGameMode)
     {
         return;
     }
-    const TArray<ABuildingFoundation*>& Foundations = GetMember_CachedBuildingFoundations();
     TArray<AFortPoiVolume*> Volumes;
-    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), VolumeClass))
-    {
-        AFortPoiVolume* const Volume = static_cast<AFortPoiVolume*>(Actor);
-        if (Volume && Volume->GetFallbackBox().IsValid)
-        {
-            Volumes.Add(Volume);
-        }
-    }
+    GetShapedPOIVolumes(Volumes);
     int32_t Entries = 0;
     int32_t EntriesWithVolumes = 0;
-    int32_t Places = 0;
     TStructArray<FBattleBusPOI>* const Lists[] = { &GetMember_BattleBusTagQueryPOIList(), &GetMember_SecondaryBattleBusTagQueryPOIList() };
     for (TStructArray<FBattleBusPOI>* List : Lists)
     {
@@ -328,60 +393,81 @@ void UFortServerBotManagerAthena::CacheBusDropPOIs()
             Valid.Reset();
             for (AFortPoiVolume* Volume : Volumes)
             {
-                if (!MatchesTagQuery(Volume->GetMember_LocationTags(), Query))
+                if (MatchesTagQuery(Volume->GetMember_LocationTags(), Query) && CachePOIVolumeLocations(Volume))
                 {
-                    continue;
+                    Valid.Add(Volume);
                 }
-                bool bCached = false;
-                for (const FCachedPOIVolumeLocations& Existing : Cached)
-                {
-                    bCached = bCached || Existing.POIVolume == Volume;
-                }
-                if (!bCached)
-                {
-                    const FBox Box = Volume->GetFallbackBox();
-                    TArray<FVector> Inside;
-                    for (ABuildingFoundation* Foundation : Foundations)
-                    {
-                        const FVector Location = Foundation ? reinterpret_cast<AActor*>(Foundation)->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
-                        if (Foundation && IsInsideBox(Box, Location))
-                        {
-                            Inside.Add(Location);
-                        }
-                    }
-                    if (Inside.Num() == 0)
-                    {
-                        continue;
-                    }
-                    const int32_t Own = Inside.Num();
-                    for (int32_t Index = 0; Inside.Num() < MinPlaces; ++Index)
-                    {
-                        // Kept inside the box: a squad's followers find their leader's volume by the place (0x13BEE80).
-                        const FVector From = Inside[Index % Own];
-                        Inside.Add(FVector(FMath::Clamp(From.X + (FMath::FRand() - 0.5f) * 3000.0f, Box.Min.X, Box.Max.X),
-                            FMath::Clamp(From.Y + (FMath::FRand() - 0.5f) * 3000.0f, Box.Min.Y, Box.Max.Y), From.Z));
-                    }
-                    // Shuffled: the pick hands out a volume's places in order, and the EQS's came in no particular one.
-                    for (int32_t Index = Inside.Num() - 1; Index > 0; --Index)
-                    {
-                        const int32_t Other = FMath::Min(static_cast<int32_t>(FMath::FRand() * (Index + 1)), Index);
-                        const FVector Swap = Inside[Index];
-                        Inside[Index] = Inside[Other];
-                        Inside[Other] = Swap;
-                    }
-                    FCachedPOIVolumeLocations& Added = Cached[Cached.AddZeroed()];
-                    Added.POIVolume = Volume;
-                    Added.Locations = Inside;
-                    Added.NextLocationIndex = 0;
-                    Places += Inside.Num();
-                }
-                Valid.Add(Volume);
             }
             EntriesWithVolumes += Valid.Num() > 0 ? 1 : 0;
         }
     }
+    int32_t Places = 0;
+    for (const FCachedPOIVolumeLocations& Entry : Cached)
+    {
+        Places += Entry.Locations.Num();
+    }
     Log::Info(L"Battle Royale bots: {} drops its bots at {} of {} bus POI entries ({} POI volumes, {} places from their foundations)", GetName().ToStdString(), EntriesWithVolumes,
         Entries, Cached.Num(), Places);
+#endif
+}
+
+void UFortServerBotManagerAthena::CacheOnGroundPOIs()
+{
+#if WITH_SERVER_CODE
+    if (!HasOnGroundPOIs() || !CachedGameMode)
+    {
+        return;
+    }
+    // AFortAthenaMutator_Bots::EndPlay (0x13BB9A0) empties CachedValidPOIVolumeLocations but not this list, so a refill
+    // gives the volumes already listed their places again.
+    TStructArray<FNavigationPOI>& List = GetMember_OnGroundTagQueryPOIList();
+    TArray<AFortPoiVolume*> Volumes;
+    int32_t EntriesWithVolumes = 0;
+    int32_t Filled = 0;
+    int32_t Unplaced = 0;
+    for (int32_t EntryIndex = 0; EntryIndex < List.Num(); ++EntryIndex)
+    {
+        FNavigationPOI& Entry = List[EntryIndex];
+        TArray<AFortPoiVolume*>& Valid = Entry.GetMember_ValidPOIVolumeList();
+        if (Valid.Num() > 0)
+        {
+            for (AFortPoiVolume* Volume : Valid)
+            {
+                CachePOIVolumeLocations(Volume);
+            }
+            ++EntriesWithVolumes;
+            continue;
+        }
+        if (Volumes.Num() == 0)
+        {
+            GetShapedPOIVolumes(Volumes);
+        }
+        // The pick tests each entry's IsEnabled itself, so disabled entries are filled too. A volume whose actor bounds
+        // stay at the origin is left out: every bot would pick the same one, whatever its distance.
+        const FGameplayTagQuery& Query = Entry.GetMember_POIFilterQuery();
+        for (AFortPoiVolume* Volume : Volumes)
+        {
+            if (!MatchesTagQuery(Volume->GetMember_LocationTags(), Query))
+            {
+                continue;
+            }
+            if (Volume->RestoreActorBounds() && CachePOIVolumeLocations(Volume))
+            {
+                Valid.Add(Volume);
+            }
+            else
+            {
+                ++Unplaced;
+            }
+        }
+        Filled += Valid.Num() > 0 ? 1 : 0;
+        EntriesWithVolumes += Valid.Num() > 0 ? 1 : 0;
+    }
+    if (Filled > 0 || Unplaced > 0 || List.Num() == 0)
+    {
+        Log::Info(L"Battle Royale bots: {}: {} of {} on-ground POI entries have volumes ({} filled now; {} matching volumes left out without actor bounds or foundations; {} POI volumes cached)",
+            GetName().ToStdString(), EntriesWithVolumes, List.Num(), Filled, Unplaced, GetMember_CachedValidPOIVolumeLocations().Num());
+    }
 #endif
 }
 
@@ -392,6 +478,7 @@ void UFortServerBotManagerAthena::RefillBusDropCaches()
     {
         CacheBusDropFoundations();
         CacheBusDropPOIs();
+        CacheOnGroundPOIs();
     }
 #endif
 }
@@ -467,6 +554,68 @@ bool UFortServerBotManagerAthena::AddLootActor(AActor* LootActor, uint8_t EntryT
 #endif
 }
 
+bool UFortServerBotManagerAthena::RemoveLootActor(AActor* LootActor)
+{
+#if WITH_SERVER_CODE
+    const ptrdiff_t Offset = Natives::UFortServerBotManagerAthena_LootOctreeOffset;
+    if (!Natives::FAILootOctree_RemoveLootActor || Offset <= 0 || !LootActor || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return false;
+    }
+    Natives::FAILootOctree_RemoveLootActor(reinterpret_cast<uint8_t*>(this) + Offset, LootActor);
+    static int32_t Logged = 0;
+    if (Logged < 3)
+    {
+        ++Logged;
+        Log::Info(L"Battle Royale bots: {} leaves {}'s loot octree ({})", reinterpret_cast<UObject*>(LootActor)->GetName().ToStdString(), GetName().ToStdString(),
+            reinterpret_cast<UObject*>(LootActor)->IsA(AFortPickup::StaticClass()) ? L"destroyed" : L"searched");
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+void UFortServerBotManagerAthena::BindLootActorDestroyed(AActor* LootActor)
+{
+#if WITH_SERVER_CODE
+    if (!Natives::FAILootOctree_RemoveLootActor || !AActor::HasOnDestroyed() || !LootActor)
+    {
+        return;
+    }
+    if (!LootActorDestroyedFunction)
+    {
+        static bool bTried = false;
+        if (bTried)
+        {
+            return;
+        }
+        bTried = true;
+        // The broadcast calls each bound UFunction through ProcessEvent: Core's native goes on the manager's class, bound
+        // with the manager, with OnDestroyed's signature.
+        const UProperty* Property = AActor::StaticClass()->FindPropertyByName(FName(L"OnDestroyed"));
+        const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        LootActorDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"OnLootActorDestroyed", &execOnLootActorDestroyed, Signature) : nullptr;
+        if (!LootActorDestroyedFunction)
+        {
+            Log::Warning(L"Battle Royale bots: the loot octree can't hear its pickups' OnDestroyed, so taken pickups stay in it");
+            return;
+        }
+    }
+    LootActor->OnDestroyed.AddUniqueDynamic(reinterpret_cast<UObject*>(this), LootActorDestroyedFunction->GetFName());
+#endif
+}
+
+DEFINE_FUNCTION(UFortServerBotManagerAthena::execOnLootActorDestroyed)
+{
+    P_GET_OBJECT(AActor, DestroyedActor);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortServerBotManagerAthena*>(Context)->RemoveLootActor(DestroyedActor);
+    P_NATIVE_END;
+}
+
 namespace
 {
 #if WITH_SERVER_CODE
@@ -515,6 +664,7 @@ void UFortServerBotManagerAthena::PopulateLootOctree()
     {
         if (Actor && !Actor->IsPendingKill() && AddLootActor(Actor, LootElementPickup))
         {
+            BindLootActorDestroyed(Actor);
             ++Pickups;
         }
     }
@@ -532,9 +682,9 @@ void UFortServerBotManagerAthena::OnLootActorSpawned(AActor* Actor)
 {
 #if WITH_SERVER_CODE
     UFortServerBotManagerAthena* const Manager = LootOctreeManager.Get();
-    if (Manager && Actor && reinterpret_cast<UObject*>(Actor)->IsA(AFortPickup::StaticClass()))
+    if (Manager && Actor && reinterpret_cast<UObject*>(Actor)->IsA(AFortPickup::StaticClass()) && Manager->AddLootActor(Actor, LootElementPickup))
     {
-        Manager->AddLootActor(Actor, LootElementPickup);
+        Manager->BindLootActorDestroyed(Actor);
     }
 #endif
 }

@@ -22288,6 +22288,7 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
             }
         }
         uintptr_t Found = 0;
+        uintptr_t FoundCaller = 0;
         ptrdiff_t FoundOffset = -1;
         int32_t Matches = 0;
         for (const uintptr_t Owner : Owners)
@@ -22309,6 +22310,7 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
                 {
                     ++Matches;
                     Found = Owner;
+                    FoundCaller = Finder::FunctionStart(Call);
                     FoundOffset = Disp32(Lea + 3);
                 }
             }
@@ -22322,6 +22324,46 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
         else
         {
             Log::Info(L"Finder: FAILootOctree::AddLootActor not found ({} candidates), Epic's bots find no chests or pickups", Matches);
+        }
+
+        // FAILootOctree::RemoveLootActor: the other "AILootOctree" function UpdateSupplyDropStatus calls on the same
+        // octree, `lea rcx, [rdi+510h]; mov rdx, r10; call` (CL-9562734 0x13D401C -> 0x124BE00, CL-9603448 0x13D46DC ->
+        // 0x124C4C0), for a supply drop that moves again.
+        uintptr_t Remove = 0;
+        int32_t RemoveMatches = 0;
+        for (const uintptr_t Owner : Natives::FAILootOctree_AddLootActor && FoundCaller ? Owners : std::vector<uintptr_t>{})
+        {
+            if (Owner == Found)
+            {
+                continue;
+            }
+            for (const uintptr_t Call : Finder::CallsTo(Owner, false))
+            {
+                if (Finder::FunctionStart(Call) != FoundCaller)
+                {
+                    continue;
+                }
+                bool bOctree = false;
+                for (uintptr_t At = Call - 0x10; At + 7 <= Call && !bOctree; ++At)
+                {
+                    bOctree = (Byte(At) & 0xFE) == 0x48 && Byte(At + 1) == 0x8D && (Byte(At + 2) & 0xF8) == 0x88 && (Byte(At + 2) & 0x07) != 0x04 && (Byte(At + 2) & 0x07) != 0x05
+                        && Disp32(At + 3) == FoundOffset;
+                }
+                if (bOctree)
+                {
+                    ++RemoveMatches;
+                    Remove = Owner;
+                }
+            }
+        }
+        if (RemoveMatches == 1)
+        {
+            Natives::FAILootOctree_RemoveLootActor = reinterpret_cast<decltype(Natives::FAILootOctree_RemoveLootActor)>(Remove);
+            Log::Info(L"Finder: FAILootOctree::RemoveLootActor at 0x{:X}", Remove - Finder::ImageBase());
+        }
+        else if (Natives::FAILootOctree_AddLootActor)
+        {
+            Log::Info(L"Finder: FAILootOctree::RemoveLootActor not found ({} candidates), taken pickups and opened chests stay in the bots' loot octree", RemoveMatches);
         }
     }
 

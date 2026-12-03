@@ -1289,6 +1289,32 @@ FBox AFortPoiVolume::GetFallbackBox() const
     return Found != FallbackBoxes().end() ? Found->second : FBox();
 }
 
+bool AFortPoiVolume::RestoreActorBounds()
+{
+    const FBox Box = GetFallbackBox();
+    UFortPoiCollisionComponent* const Collision = PoiCollisionComp;
+    if (!Box.IsValid || !Collision)
+    {
+        return false;
+    }
+    FVector Origin;
+    FVector Extent;
+    GetActorBounds(false, Origin, Extent);
+    if (Box.IsInside(Origin) && Extent.SizeSquared() > 1.0f)
+    {
+        return true;
+    }
+    Collision->GetBounds() = FBoxSphereBounds(Box);
+    GetActorBounds(false, Origin, Extent);
+    static int32_t Logged = 0;
+    if (Logged < 2)
+    {
+        ++Logged;
+        Log::Info(L"POI: {} ({}) takes its box as its actor bounds: centre {}, extent {}", GetName().ToStdString(), DescribeLocationTags(), Describe(Origin), Describe(Extent));
+    }
+    return Box.IsInside(Origin);
+}
+
 int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
 {
 #if WITH_SERVER_CODE

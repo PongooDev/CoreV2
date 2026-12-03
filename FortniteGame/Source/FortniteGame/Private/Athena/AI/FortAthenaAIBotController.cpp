@@ -275,6 +275,13 @@ namespace
         return SetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Set(L"BoolValue", bValue) && Params.Call(Blackboard);
     }
 
+    bool SetBlackboardFloat(UObject* Blackboard, const FName& KeyName, float Value)
+    {
+        UFunction* const SetValueAsFloat = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsFloat")) : nullptr;
+        Reflection::FParams Params(SetValueAsFloat, true);
+        return SetValueAsFloat && Params.Set(L"KeyName", KeyName) && Params.Set(L"FloatValue", Value) && Params.Call(Blackboard);
+    }
+
     // A vector key that was never set reads FAISystem::InvalidLocation (FLT_MAX in each component).
     bool IsUnsetLocation(const FVector& Location)
     {
@@ -1228,6 +1235,13 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
         Stats.WarmupDeathsByBots += KillerOwner && KillerOwner->IsA(StaticClass()) ? 1 : 0;
         Stats.WarmupDeathsByPlayers += Cast<AFortPlayerControllerAthena>(KillerOwner) ? 1 : 0;
     }
+    if (KillerState && KillerState != PlayerState && !bEnvironmentDeath)
+    {
+        if (AFortAthenaAIBotController* const KillerBot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(KillerState->GetOwner())))
+        {
+            KillerBot->OnPawnKilledByBot(DeadPawn);
+        }
+    }
     if (bInMatch && KillerState && KillerState != PlayerState && !bEnvironmentDeath
         && static_cast<uint8_t>(KillerState->TeamIndex) != static_cast<uint8_t>(PlayerState->TeamIndex))
     {
@@ -1254,6 +1268,34 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     }
     Log::Info(L"Battle Royale bots: {}'s death is stored (cause {}, {})", PlayerState->GetPlayerName().ToStdString(), static_cast<int32_t>(DeathInfo.DeathCause),
         KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName().ToStdString() : (Eliminator ? L"eliminated by " + Eliminator->GetName().ToStdString() : std::wstring(L"nobody's elimination")));
+#endif
+}
+
+void AFortAthenaAIBotController::OnPawnKilledByBot(AFortPawn* KilledPawn)
+{
+#if WITH_SERVER_CODE
+    static UClass* const DanceOnKillClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEvaluator_DanceOnKill");
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    UWorld* const World = KilledPawn && DanceOnKillClass && FCoreAthenaBotManager::HasNativePlayerBots() ? Self->GetWorld() : nullptr;
+    UObject* const Blackboard = World && reinterpret_cast<APawn*>(KilledPawn) != GetPawn() ? BlackboardOf(Self) : nullptr;
+    if (!Blackboard)
+    {
+        return;
+    }
+    // Key ids by name (UBlackboardComponent::GetKeyID inside the setters); a blackboard without the key is left alone.
+    static const FName LastKillPositionKey(L"AIEvaluator_Global_LastKillPosition");
+    static const FName LastKillTimeKey(L"AIEvaluator_Global_LastKillTime");
+    const FVector KillPosition = KilledPawn->GetTransform().GetLocation();
+    const float KillTime = World->GetTimeSeconds();
+    const bool bPosition = SetBlackboardVector(Self, LastKillPositionKey, KillPosition);
+    const bool bTime = SetBlackboardFloat(Blackboard, LastKillTimeKey, KillTime);
+    static int32_t Logged = 0;
+    if (Logged < 3 || !bPosition || !bTime)
+    {
+        ++Logged;
+        Log::Info(L"Battle Royale bots: {} eliminated {}: DanceOnKill's last kill at ({:.0f}, {:.0f}, {:.0f}){}, {:.1f} s{}", GetName().ToStdString(), KilledPawn->GetName().ToStdString(),
+            KillPosition.X, KillPosition.Y, KillPosition.Z, bPosition ? L"" : L" (not set)", KillTime, bTime ? L"" : L" (not set)");
+    }
 #endif
 }
 

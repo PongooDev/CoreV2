@@ -48,6 +48,13 @@ public:
 
     // The box RestorePoiVolumes gave it (invalid for a volume it didn't shape).
     FBox GetFallbackBox() const;
+    // Core's: AActor::GetActorBounds (11.00 CL-9562734 0x3034600, slot GetComponentsBoundingBox) adds up the registered
+    // primitives' Bounds. A volume Core shaped has one, PoiCollisionComp, whose bounds (UFortPoiCollisionComponent keeps
+    // USceneComponent::CalcBounds) are its location, the world origin without the cooked-out root, so every such volume
+    // was at the origin to UFortAthenaAIBotEvaluator_SelectNextPOI's nearest-volume pick (0x124C6C0). PoiCollisionComp's
+    // Bounds become the box; nothing recomputes them for a static component that doesn't move. True when the volume's
+    // actor bounds hold its box.
+    bool RestoreActorBounds();
 
     std::wstring DescribeLocationTags() const;
 };

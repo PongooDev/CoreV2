@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
@@ -774,6 +775,15 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
             UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s's death is stored by the player state's own store (cause %d, at (%.0f, %.0f, %.0f), circumstance %d)"), *GetName(),
                 static_cast<int32_t>(DeathCause), DeathLocation.X, DeathLocation.Y, DeathLocation.Z, FDeathInfo::HasDeathCircumstance() ? static_cast<int32_t>(DeathInfo.DeathCircumstance) : 0);
         }
+    }
+
+    // An elimination by one of Epic's player bots: its DanceOnKill keys (AFortAthenaAIBotController::OnPawnKilledByBot).
+    // Not a death to the storm or a fall, which names whoever hurt the player last.
+    AController* const BotEliminator = Downer ? Downer : Instigator;
+    if (AFortAthenaAIBotController* const KillerBot = DeathCause != EDeathCause::GetOutsideSafeZone() && DeathCause != EDeathCause::GetFallDamage()
+            ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(BotEliminator)) : nullptr)
+    {
+        KillerBot->OnPawnKilledByBot(DeadPawn);
     }
 
     UWorld* World = GetWorld();

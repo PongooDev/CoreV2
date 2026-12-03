@@ -344,6 +344,10 @@ namespace Natives
     // UpdateSupplyDropStatus (0x13D3E60). Finder::ResolvePhoebeLootLive.
     inline void (*FAILootOctree_AddLootActor)(void* Octree, AActor* LootActor, uint8_t EntryType, uint8_t EntryState) = nullptr;
     inline ptrdiff_t UFortServerBotManagerAthena_LootOctreeOffset = -1;
+    // 11.00: FAILootOctree::RemoveLootActor (21.40's name; CL-9562734 0x124BE00, CL-9603448 0x124C4C0): takes the actor's
+    // element out by its object index (ActorToOctreeId), nothing for an actor not in it. Its only caller left is
+    // UpdateSupplyDropStatus (a supply drop that moves again). Finder::ResolvePhoebeLootLive.
+    inline void (*FAILootOctree_RemoveLootActor)(void* Octree, AActor* LootActor) = nullptr;
     // 11.00: UFortAthenaBTService_PickUpLoot::OnBecomeRelevant's lea of the observer it binds to
     // AIEvaluator_Loot_InteractionExecutionStatus (CL-9562734 0x126C4D5, CL-9603448 0x126CB95): the shared
     // `mov al, 1; ret`. Finder::ResolvePhoebeLootLive.

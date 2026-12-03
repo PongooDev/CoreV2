@@ -8,6 +8,7 @@
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
+#include "UObject/Stack.h"
 
 #include <string>
 
@@ -42,6 +43,19 @@ public:
     DefineUProperty(TArray<AFortPoiVolume*>, ValidPOIVolumeList)
 };
 
+// 11.00's FNavigationPOI (0x78): a place a landed bot may travel to next. UFortAthenaAIBotEvaluator_SelectNextPOI's
+// OnInit (CL-9562734 0x12414C0) copies the manager's OnGroundTagQueryPOIList, and its pick (0x124C6C0) takes, of the
+// enabled entries' ValidPOIVolumeList volumes the bot hasn't been to, the nearest by actor bounds the storm won't reach
+// first, then a cached place of it (0x13BF280) as NextPOI. ValidPOIVolumeList is Transient: the Blueprint can't fill it.
+struct FNavigationPOI
+{
+    DefineUnrealStruct(FNavigationPOI, FortniteGame)
+
+public:
+    DefineUProperty(FGameplayTagQuery, POIFilterQuery)
+    DefineUProperty(TArray<AFortPoiVolume*>, ValidPOIVolumeList)
+};
+
 // The game mode's player bot manager (8.20+; 10.40's Phoebe subclass is BP_PhoebeManager_C). Its constructor (10.40
 // CL-9380822 0x128FE90) registers its UpdatePrePhysics/UpdatePostPhysics tick functions with the level it is in, so it
 // is made with the game mode as its outer. SpawnBot (0x12B1C50) refuses to configure a bot without CachedGameMode or
@@ -67,6 +81,8 @@ public:
     {
         return HasBusDropCaches() && FBattleBusPOI::StaticStruct() && Member_BattleBusTagQueryPOIList.IsAvailable() && Member_SecondaryBattleBusTagQueryPOIList.IsAvailable();
     }
+    DefineUStructArrayProperty(FNavigationPOI, OnGroundTagQueryPOIList)
+    static bool HasOnGroundPOIs() { return HasBusDropCaches() && FNavigationPOI::StaticStruct() && Member_OnGroundTagQueryPOIList.IsAvailable(); }
 
     // The bots mutator the manager serves, and the places its bots drop at (12.41 CL-12905909 0x1999D5F0 from
     // AFortAthenaMutator_Bots::BeginPlay; in 11.00 the stripped CreateServerBotManager call took its place).
@@ -119,6 +135,13 @@ public:
     // Natives::UFortServerBotManagerAthena_LootOctreeOffset): Natives::FAILootOctree_AddLootActor with EntryType
     // ELootElementType Pickup (0) or Chest (1). False where the build's add wasn't found.
     bool AddLootActor(AActor* LootActor, uint8_t EntryType);
+    // Natives::FAILootOctree_RemoveLootActor on the same octree. 11.00 keeps only UpdateSupplyDropStatus's removal of a
+    // supply drop that moves again; whatever removed taken pickups and opened chests is compiled out (21.40 tracks them
+    // in UAthenaAIServiceLoot, with RemoveInvalidChestFromOctreeProbability, a property 11.00's manager has and nothing
+    // reads). Core's best guess at Epic's moments: a pickup as it is destroyed (PopulateLootOctree binds AActor::
+    // OnDestroyed as it adds one) and a container once searched (ABuildingContainer::SpawnLoot). Without it each bot
+    // walked to every taken pickup and opened chest once before its evaluator's own blacklist dropped it.
+    bool RemoveLootActor(AActor* LootActor);
 
     // The match's server bot manager for an object in its world (Core's name; 11.00 reflects it as
     // AFortGameModeAthena::ServerBotManager and UAthenaAISystem::PlayerBotManager). UFortAthenaAIBotEvaluator_Loot's
@@ -138,6 +161,18 @@ private:
     // (0x10A7F00, placed by the first pick) sends every later pick, and the free fall's, through the leader's marker
     // (0x109AD20 -> 0x13BEE80), which finds no cached volume and leaves the destination at FLT_MAX.
     void CacheBusDropPOIs();
+    // The places CacheBusDropPOIs gives a POI volume (its foundations, at least MinPlaces of them) as a
+    // CachedValidPOIVolumeLocations entry. True when the volume has one, already or now.
+    bool CachePOIVolumeLocations(AFortPoiVolume* Volume);
+    // The world's POI volumes Core could shape (AFortPoiVolume::GetFallbackBox).
+    void GetShapedPOIVolumes(TArray<AFortPoiVolume*>& OutVolumes) const;
+    // OnGroundTagQueryPOIList's ValidPOIVolumeList (Core's name and best guess: no 11.00 code fills it, and its setup
+    // most likely went with CreateServerBotManager, as the bus lists' did, CacheBusDropPOIs). Each entry's empty list gets
+    // the shaped volumes its POIFilterQuery matches, given their box as actor bounds (AFortPoiVolume::RestoreActorBounds,
+    // the pick's distance) and cached places (the pick's destination, 0x13BF280). Run before any bot's SelectNextPOI
+    // evaluator copies the list (SetBotMutator, RefillBusDropCaches). Without it the pick found no volume (0x1234840,
+    // POINavigation Failed): bots never left their landing spot for another named location.
+    void CacheOnGroundPOIs();
     // 11.00 adds only supply drops to the octree (UpdateSupplyDropStatus, CL-9562734 0x13D3E60, is AddLootActor's only
     // caller in 11.00 and 12.41), so UFortAthenaAIBotEvaluator_Loot's gather (0x123C800, the octree alone) found no chest,
     // ammo box or pickup and no bot ever looted. Epic's registration is compiled out (21.40 does it in
@@ -147,5 +182,9 @@ private:
     // spawned after (UWorld::OnActorSpawned: floor loot, chest loot, drops).
     void PopulateLootOctree();
     static void OnLootActorSpawned(AActor* Actor);
+    // Core's native on the manager's class, bound to each pickup's AActor::OnDestroyed as it joins the octree.
+    void BindLootActorDestroyed(AActor* LootActor);
+    DECLARE_FUNCTION(execOnLootActorDestroyed);
+    static inline UFunction* LootActorDestroyedFunction = nullptr;
     static void GetBotNameCall(UFortServerBotManagerAthena* This, FString& OutName);
 };

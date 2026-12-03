@@ -22603,6 +22603,57 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
         }
     }
 
+    // The manager's LastNewPickupLootTime: in the loot evaluator's interaction-status observer (one of the functions with
+    // the "AddLootElementToBlacklist: Loot already present" log; CL-9562734 0x1244460), `or dword ptr [reg+Flags], 1`,
+    // then within a few instructions `mov r32, [reg+disp32]` straight into `mov [reg+Flags+4], r32`: the flags' next
+    // member keeps the manager's value.
+    if (Natives::FAILootOctree_AddLootActor)
+    {
+        ptrdiff_t Found = -1;
+        int32_t Matches = 0;
+        std::vector<uintptr_t> Observers;
+        for (const uintptr_t Ref : Finder::StringRefs(L"UFortAthenaAIBotEvaluator_Loot::AddLootElementToBlacklist: Loot already present in temporary blacklist"))
+        {
+            const uintptr_t Observer = Finder::FunctionStart(Ref);
+            if (Observer && std::find(Observers.begin(), Observers.end(), Observer) == Observers.end())
+            {
+                Observers.push_back(Observer);
+            }
+        }
+        for (const uintptr_t Observer : Observers)
+        {
+            const uintptr_t End = Finder::FunctionEnd(Observer);
+            for (uintptr_t Or = Observer; Or + 7 <= End; ++Or)
+            {
+                // 83 /1 with a disp32 base (not rsp/rbp), imm8 1.
+                if (Byte(Or) != 0x83 || (Byte(Or + 1) & 0xF8) != 0x88 || (Byte(Or + 1) & 0x07) == 0x04 || (Byte(Or + 1) & 0x07) == 0x05 || Byte(Or + 6) != 0x01)
+                {
+                    continue;
+                }
+                const int32_t Flags = Disp32(Or + 2);
+                for (uintptr_t Load = Or + 7; Load + 12 <= std::min(Or + 0x30, End); ++Load)
+                {
+                    // mov r32, [reg+disp32]; mov [reg+Flags+4], r32 (same register).
+                    if (Byte(Load) == 0x8B && (Byte(Load + 1) & 0xC0) == 0x80 && (Byte(Load + 1) & 0x07) != 0x04 && Byte(Load + 6) == 0x89 && (Byte(Load + 7) & 0xC0) == 0x80
+                        && (Byte(Load + 7) & 0x38) == (Byte(Load + 1) & 0x38) && (Byte(Load + 7) & 0x07) != 0x04 && Disp32(Load + 8) == Flags + 4 && Disp32(Load + 2) > 0)
+                    {
+                        ++Matches;
+                        Found = Disp32(Load + 2);
+                    }
+                }
+            }
+        }
+        if (Matches == 1)
+        {
+            Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset = Found;
+            Log::Info(L"Finder: the bot manager's LastNewPickupLootTime at +0x{:X}", Found);
+        }
+        else
+        {
+            Log::Info(L"Finder: the bot manager's LastNewPickupLootTime not found ({} candidates), bots leave a searched chest's drops behind", Matches);
+        }
+    }
+
     // UFortAthenaBTService_PickUpLoot::OnBecomeRelevant (CL-9562734 slot 0x52, 0x126C2B0) binds two blackboard observers:
     // the loot object's (0x126DAC0) and AIEvaluator_Loot_InteractionExecutionStatus's, which is the shared
     // `mov al, 1; ret` (EBlackboardNotificationResult::ContinueObserving with nothing before it).

@@ -572,7 +572,7 @@ bool UFortServerBotManagerAthena::RemoveLootActor(AActor* LootActor)
     {
         ++Logged;
         Log::Info(L"Battle Royale bots: {} leaves {}'s loot octree ({})", reinterpret_cast<UObject*>(LootActor)->GetName().ToStdString(), GetName().ToStdString(),
-            reinterpret_cast<UObject*>(LootActor)->IsA(ABuildingContainer::StaticClass()) ? L"searched" : L"destroyed");
+            reinterpret_cast<UObject*>(LootActor)->IsA(ABuildingContainer::StaticClass()) ? L"searched" : L"destroyed or moved");
     }
     return true;
 #else
@@ -705,11 +705,49 @@ void UFortServerBotManagerAthena::OnLootActorSpawned(AActor* Actor)
         if (Manager->AddLootActor(Actor, LootElementPickup))
         {
             Manager->BindLootActorDestroyed(Actor);
+            Manager->UpdateLastNewPickupLootTime();
         }
     }
     else if (SupplyDropClass && reinterpret_cast<UObject*>(Actor)->IsA(SupplyDropClass))
     {
         Manager->AddCachedSupplyDrop(Actor);
+    }
+#endif
+}
+
+void UFortServerBotManagerAthena::UpdateLastNewPickupLootTime()
+{
+#if WITH_SERVER_CODE
+    const ptrdiff_t Offset = Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset;
+    AFortGameModeAthena* const GameMode = CachedGameMode;
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    if (Offset <= 0 || !World)
+    {
+        return;
+    }
+    *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(this) + Offset) = World->GetTimeSeconds();
+#endif
+}
+
+void UFortServerBotManagerAthena::OnPickupTossEnded(AActor* Pickup)
+{
+#if WITH_SERVER_CODE
+    UFortServerBotManagerAthena* const Manager = LootOctreeManager.Get();
+    if (!Manager || !Pickup || Pickup->IsPendingKill() || !Natives::FAILootOctree_RemoveLootActor)
+    {
+        return;
+    }
+    // AddLootActor adds nothing for an actor already in, so the element is taken out and put back where the pickup lies.
+    Manager->RemoveLootActor(Pickup);
+    if (Manager->AddLootActor(Pickup, LootElementPickup))
+    {
+        Manager->UpdateLastNewPickupLootTime();
+        static int32_t Logged = 0;
+        if (Logged < 3)
+        {
+            ++Logged;
+            Log::Info(L"Battle Royale bots: {} came to rest and is new loot in {}'s octree", reinterpret_cast<UObject*>(Pickup)->GetName().ToStdString(), Manager->GetName().ToStdString());
+        }
     }
 #endif
 }

@@ -198,6 +198,10 @@ public:
     // OnDestroyed as it adds one) and a container once searched (ABuildingContainer::SpawnLoot). Without it each bot
     // walked to every taken pickup and opened chest once before its evaluator's own blacklist dropped it.
     bool RemoveLootActor(AActor* LootActor);
+    // A tossed pickup came to rest (AFortPickup::OnServerStopCallback): its octree element moves to where it lies, and it
+    // counts as new loot (UpdateLastNewPickupLootTime). 21.40's UAthenaAIServiceLoot tracks moving loot (MovingLoots,
+    // MovingLootOctreeUpdateDistanceThreshold); 11.00 has none of it.
+    static void OnPickupTossEnded(AActor* Pickup);
 
     // The match's server bot manager for an object in its world (Core's name; 11.00 reflects it as
     // AFortGameModeAthena::ServerBotManager and UAthenaAISystem::PlayerBotManager). UFortAthenaAIBotEvaluator_Loot's
@@ -240,6 +244,13 @@ private:
     // Binds OnLootActorSpawned to the world's actor spawns once per world, for this manager.
     void BindLootActorSpawned(UWorld* World);
     static void OnLootActorSpawned(AActor* Actor);
+    // LastNewPickupLootTime (21.40's UAthenaAIServiceLoot member; 11.00 keeps it unreflected on the manager at
+    // Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset, +0xD70) = the world's time. Nothing in 11.00
+    // writes it: Epic's writer went with the pickups' octree registration. UFortAthenaAIBotEvaluator_Loot's
+    // interaction-status observer (CL-9562734 0x1244460), on a searched chest or supply drop, keeps the value and waits
+    // without picking a new target; its update (slot 73, 0x1248B60) rescans as soon as the value passes the kept one. With
+    // it never written the bot left the chest's drops behind until its time or distance rescan, by then elsewhere.
+    void UpdateLastNewPickupLootTime();
     // SupportedItemTags from BotItemDataTable (Core's name and best guess: nothing in 11.00 or 12.41 reads the table,
     // FFortBotItemDataTableRow's struct has no native user, and SupportedItemTags is written only by the constructor and
     // BeginDestroy's reset, 0x13BDF60). Each supported row's Tag, with its parents, as FGameplayTagContainer::AddTag

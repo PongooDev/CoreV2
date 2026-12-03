@@ -2,6 +2,7 @@
 #include "Items/FortPickup.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Components/SceneComponent.h"
@@ -946,6 +947,10 @@ void AFortPickup::OnServerStopCallback(const FHitResult& Hit)
     if (Role == ROLE_Authority && (!Member_bCombinePickupsWhenTossCompletes.IsAvailable() || bCombinePickupsWhenTossCompletes))
     {
         CombinePickups();
+    }
+    if (Role == ROLE_Authority && Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset > 0)
+    {
+        UFortServerBotManagerAthena::OnPickupTossEnded(this);
     }
 #endif
 }

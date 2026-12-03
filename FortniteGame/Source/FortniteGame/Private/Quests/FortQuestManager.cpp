@@ -1672,9 +1672,14 @@ namespace
                         bMatches = Item == TargetItem;
                     }
 
-                    // The row's condition is evaluated against the event's target, the player and the zone.
+                    // The row's condition is evaluated against the event's target, the player and the zone, also for an
+                    // event without a target: the player's AthenaRank holds complete_athena_friend ("SquadFriend.Count > 0",
+                    // "Play matches with a friend") and the win rows ("Athena.Rank == 1"), which counted every match while
+                    // a target-less event skipped its condition. 11.00 CL-9562734's UFortQuestManager::
+                    // CanProgressQuestInCurrentZone (0x1BB5170) builds the condition context (0x1B7B4B0) with no target
+                    // object and evaluates the rows' conditions, as the XP events' do here.
                     const FString& Condition = Row ? static_cast<FString&>(Row->Condition) : FString();
-                    if (bMatches && TargetObject && Row && Condition.Len() > 0)
+                    if (bMatches && Row && Condition.Len() > 0)
                     {
                         if (!Conditions)
                         {
@@ -1687,7 +1692,10 @@ namespace
                         {
                             Log::Warning(L"Failed to evaluate quest condition {}: {}!", ConditionText, Evaluator.GetError());
                         }
-                        bMatches = Holds.value_or(false);
+                        // A target-less event whose condition names a variable Core's context lacks (STW's Mission.Wave,
+                        // Mission.TimeElapsed: Epic's context reads the mission, Core's doesn't) still counts, as before
+                        // target-less events had their conditions evaluated, so no older build's objective stops counting.
+                        bMatches = Holds.value_or(!TargetObject);
                     }
                     if (!bMatches)
                     {

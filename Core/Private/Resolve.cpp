@@ -21355,6 +21355,33 @@ bool Finder::ResolveGameMemberAddedLive(ptrdiff_t OwningGameStateOffset)
     return true;
 }
 
+bool Finder::ResolveGameMemberRemovedLive(ptrdiff_t OwningGameStateOffset)
+{
+    static bool bSearched = false;
+    if (Natives::FGameMemberInfo_PreReplicatedRemove || bSearched)
+    {
+        return Natives::FGameMemberInfo_PreReplicatedRemove != nullptr;
+    }
+    bSearched = true;
+
+    // 11.00 (CL-9562734 0x1337690, CL-9603448 0x1337D50): mov rbx, [rdx+OwningGameState]; lea rdx, [rcx+MemberUniqueId];
+    // movzx esi, [rcx+TeamIndex]; movzx ebp, [rcx+SquadId]; mov rcx, rbx; call the game state's player state lookup by
+    // unique id, which is also the first call of NotifyGameMemberAdded (CL-9562734 0x13335C0, CL-9603448 0x1333C80).
+    const uintptr_t Handle = OwningGameStateOffset > 0 ? FunctionOf(L"%s: Didn't find existing player state with UniqueId: %s, in team: %d, and in squad: %d") : 0;
+    const uintptr_t Lookup = Handle ? FirstCall(Handle) : 0;
+    const int32_t Owner = static_cast<int32_t>(OwningGameStateOffset);
+    const uintptr_t Remove = Lookup ? UniqueFunction({ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x20,
+        0x48, 0x8B, 0x9A, Owner & 0xFF, (Owner >> 8) & 0xFF, (Owner >> 16) & 0xFF, (Owner >> 24) & 0xFF, 0x48, 0x8D, 0x51, -1, 0x0F, 0xB6, 0x71, -1, 0x0F, 0xB6, 0x69, -1, 0x48, 0x8B, 0xCB, 0xE8 }) : 0;
+    if (!Remove || Finder::RelativeTarget(Remove + 0x2A, 1, 5) != Lookup)
+    {
+        Log::Info(L"Finder: no FGameMemberInfo::PreReplicatedRemove of 11.00's shape, a member taken out stays in the server's team and squad maps");
+        return false;
+    }
+    Natives::FGameMemberInfo_PreReplicatedRemove = reinterpret_cast<decltype(Natives::FGameMemberInfo_PreReplicatedRemove)>(Remove);
+    Log::Info(L"Finder: FGameMemberInfo::PreReplicatedRemove at 0x{:X}", Remove - Finder::ImageBase());
+    return true;
+}
+
 namespace
 {
     // "Opcode ModRM disp32" at Site, addressing [base + disp32] (ModRM mod 10, no SIB byte), with ModRM's reg field Reg

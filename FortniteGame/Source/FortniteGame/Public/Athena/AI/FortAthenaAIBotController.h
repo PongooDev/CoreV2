@@ -43,7 +43,7 @@ public:
     static void HookCallSite(uint8_t* Call);
 
     // Core's: what the warmup's bots did, logged once as they board the aircraft (AFortGameStateAthena::
-    // PlaceBotsInAircraft): weapons held and fired, emotes (AFortPawn::EmoteCount), deaths and respawns. BT_Phoebe_Warmup
+    // PlaceBotsInAircraft): weapons held and fired, bots with emotes, deaths and respawns. BT_Phoebe_Warmup
     // has no building service (BuildConstruction runs only in BT_Phoebe's gameplay branch), so building isn't counted.
     static void LogWarmupSummary(UWorld* World);
     // The bot's quick slots (FFortBotInventoryInfo SlotItems[6], 11.00 +0x350): what its weapon pick (CL-9562734

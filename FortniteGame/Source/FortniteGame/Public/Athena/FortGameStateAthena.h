@@ -389,6 +389,9 @@ public:
     // another squad or team is removed first, as the clients only hear of added and removed items. Nothing on a build
     // without the array, for a player state without a valid UniqueId, or when the player has no squad yet.
     void AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena* PlayerState);
+    // The other way (Core's name): PlayerState's item out of the array, and out of the server's team and squad maps
+    // through the item's own remove (FGameMemberInfo::PreReplicatedRemove). Nothing where the remove wasn't found.
+    void RemovePlayerStateFromGameMemberInfo(AFortPlayerStateAthena* PlayerState);
 
     // AFortGameStateAthena::GetAircraftIndex (11.00 CL-9562734 0x1323840): with OpposingAirCraftForEachTeam the player
     // state's team less the playlist's DefaultFirstTeam, else 0.

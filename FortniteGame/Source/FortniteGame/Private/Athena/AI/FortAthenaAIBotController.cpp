@@ -1335,6 +1335,11 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     // SendPlacementUpdateStatEvents).
     if (bInMatch)
     {
+        // Epic's 11.00 bots aren't game members; Core's PlaceBotsInAircraft makes them so for GetSquadLeader. The bot
+        // manager's PerformDeadBotsCleanup (CL-9562734 0x13C8600, CL-9603448 0x13C8CC0) keeps a dead bot while its squad's
+        // map (filled from those members) holds any player state, so with the bot itself in it no bot was ever destroyed
+        // ("NumDestroyed = 0"). The dead bot leaves its squad: a squad's dead bots go once none of it is left.
+        GameState->RemovePlayerStateFromGameMemberInfo(PlayerState);
         const FWeakObjectPtr WeakGameMode(GameMode);
         World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakGameMode]()
         {
@@ -1392,9 +1397,6 @@ void AFortAthenaAIBotController::LogWarmupSummary(UWorld* World)
     int32_t WithRanged = 0;
     int32_t RangedInHand = 0;
     int32_t Fired = 0;
-    int32_t Emoted = 0;
-    int32_t Emotes = 0;
-    UObject* ExampleEmote = nullptr;
     UObject* ExampleWeapon = nullptr;
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), StaticClass()))
     {
@@ -1405,14 +1407,10 @@ void AFortAthenaAIBotController::LogWarmupSummary(UWorld* World)
             continue;
         }
         ++Bots;
+        // Whether a bot emoted isn't counted: UFortAthenaBTTask_PlayEmote (CL-9562734 0x1261570, its play 0x1271AE0)
+        // gives the pawn's ability system the dance's ability and activates it once, which leaves AFortPawn::EmoteCount
+        // and LastEmoteItemDef (ServerPlayEmoteItem's) alone. The engine log's emote props show bots emoting.
         WithEmotes += FFortAthenaLoadout::HasDances() && Bot->CosmeticLoadoutBC.Dances.Num() > 0 ? 1 : 0;
-        const int32_t EmoteCount = BotPawn->EmoteCount;
-        if (EmoteCount > 0)
-        {
-            ++Emoted;
-            Emotes += EmoteCount;
-            ExampleEmote = ExampleEmote ? ExampleEmote : static_cast<UObject*>(BotPawn->LastEmoteItemDef);
-        }
         // The weapons the pawn has had in hand (a weapon actor is made as one is equipped): a ranged one whose magazine
         // isn't full has been fired (or is being reloaded after firing).
         bool bRanged = false;
@@ -1433,9 +1431,8 @@ void AFortAthenaAIBotController::LogWarmupSummary(UWorld* World)
         RangedInHand += Held && RangedClass && reinterpret_cast<UObject*>(Held)->IsA(RangedClass) ? 1 : 0;
         Fired += bFired ? 1 : 0;
     }
-    Log::Info(L"Phoebe: the warmup as the bus is boarded: {} bots; {} have had a ranged weapon in hand ({} hold one now, e.g. {}), {} fired one; {} have emotes, {} emoted ({} emotes, e.g. {}); "
+    Log::Info(L"Phoebe: the warmup as the bus is boarded: {} bots; {} have had a ranged weapon in hand ({} hold one now, e.g. {}), {} fired one; {} have emotes; "
         L"{} died in the warmup ({} to bots, {} to players), {} respawned there ({} in all); building isn't part of BT_Phoebe_Warmup",
-        Bots, WithRanged, RangedInHand, ExampleWeapon ? ExampleWeapon->GetName().ToStdString() : L"none", Fired, WithEmotes, Emoted, Emotes,
-        ExampleEmote ? ExampleEmote->GetName().ToStdString() : L"none", Stats.WarmupDeaths, Stats.WarmupDeathsByBots, Stats.WarmupDeathsByPlayers, Stats.WarmupRespawns, Stats.Respawns);
+        Bots, WithRanged, RangedInHand, ExampleWeapon ? ExampleWeapon->GetName().ToStdString() : L"none", Fired, WithEmotes, Stats.WarmupDeaths, Stats.WarmupDeathsByBots, Stats.WarmupDeathsByPlayers, Stats.WarmupRespawns, Stats.Respawns);
 #endif
 }

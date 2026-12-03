@@ -1114,6 +1114,9 @@ namespace Natives
     // FGameMemberInfo::PostReplicatedAdd(const FGameMemberInfoArray&) with AFortGameStateAthena::HandleGameMemberAdded
     // inlined (8.20 0xEAE8D0, 8.30 0xF536C0): the item's player state into the game state's native team and squad maps.
     inline void (*FGameMemberInfo_PostReplicatedAdd)(void* Item, void* InArraySerializer) = nullptr;
+    // FGameMemberInfo::PreReplicatedRemove(const FGameMemberInfoArray&) (11.00 CL-9562734 0x1337690, CL-9603448
+    // 0x1337D50): the item's player state out of the team and squad maps, unless it is bIsDisconnected.
+    inline void (*FGameMemberInfo_PreReplicatedRemove)(void* Item, void* InArraySerializer) = nullptr;
     inline void (*AFortPlayerControllerAthena_SetTeamPlace)(AFortPlayerControllerAthena* This, int32_t Place) = nullptr;
     inline int32_t (*AFortPlayerStateAthena_GetSecondsAlive)(AFortPlayerStateAthena* This) = nullptr;
     // The death cause up to 3.3 (1.9.1 0x43AE20), on the pawn.

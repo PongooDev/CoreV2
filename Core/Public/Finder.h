@@ -845,6 +845,9 @@ namespace Finder
     // FGameMemberInfo::PostReplicatedAdd (Natives::FGameMemberInfo_PostReplicatedAdd), by HandleGameMemberAdded's log
     // line, where it reads the array's OwningGameState (OwningGameStateOffset) off its second parameter.
     bool ResolveGameMemberAddedLive(ptrdiff_t OwningGameStateOffset);
+    // FGameMemberInfo::PreReplicatedRemove (Natives::FGameMemberInfo_PreReplicatedRemove), from 11.00: the function
+    // that reads OwningGameState off its second parameter and first calls what NotifyGameMemberAdded first calls.
+    bool ResolveGameMemberRemovedLive(ptrdiff_t OwningGameStateOffset);
     // From 5.40 (The Getaway): AFortSpecialActorReplicationInfo::AddActorToReplicationList and the constructor and
     // destructor of the FSpecialActorInitData it takes, from AFortAthenaExitCraftSpawner::RegisterSpawnerSpecialActor
     // (the "%s_%s" function that stores Add's id into SpawnerSpecialActorIDOffset), and RemoveActorFromReplicationList,

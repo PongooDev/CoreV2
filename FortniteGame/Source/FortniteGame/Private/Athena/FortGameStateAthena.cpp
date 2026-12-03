@@ -538,6 +538,8 @@ namespace
     {
         int32_t Aboard = 0;
         int32_t Left = 0;
+        // A bot still aboard: its evaluator's spot never came in reach along this match's flight path, or it got none.
+        std::wstring FirstAboard;
         for (const TWeakObjectPtr<AActor>& Weak : BotsAboard.Bots)
         {
             AActor* const Controller = Weak.Get();
@@ -547,11 +549,12 @@ namespace
                 continue;
             }
             ++Aboard;
+            FirstAboard = FirstAboard.empty() ? L" (" + Controller->GetName().ToStdString() + L": " + DescribeBotDrop(Controller) + L")" : FirstAboard;
             Left += ExitBotFromAircraft(Controller) ? 1 : 0;
         }
         BotsAboard.LeftOnTheirOwn = BotsAboard.Bots.Num() - Aboard - BotsAboard.LeftByFallback;
-        Log::Info(L"Battle Royale bots: {}: {} left the bus through their own jump service, {} through Core's fallback ({} refused); {} still aboard, {} of them forced out now",
-            When, BotsAboard.LeftOnTheirOwn, BotsAboard.LeftByFallback, BotsAboard.FallbackFailed, Aboard, Left);
+        Log::Info(L"Battle Royale bots: {}: {} left the bus through their own jump service, {} through Core's fallback ({} refused); {} still aboard{}, {} of them forced out now",
+            When, BotsAboard.LeftOnTheirOwn, BotsAboard.LeftByFallback, BotsAboard.FallbackFailed, Aboard, FirstAboard, Left);
     }
 #endif
 }
@@ -811,6 +814,42 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
     }
     ForceNetUpdate();
     Log::Info(L"Battle Royale: {} is a game member in squad {} of team {} ({} members)", PlayerState->GetPlayerName().ToStdString(), SquadId, TeamIndex, Members.Num());
+#endif
+}
+
+void AFortGameStateAthena::RemovePlayerStateFromGameMemberInfo(AFortPlayerStateAthena* PlayerState)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || !PlayerState || !HasGameMemberInfoArray() || !PlayerState->UniqueId.IsValid()
+        || !Finder::ResolveGameMemberRemovedLive(FGameMemberInfoArray::OwningGameStateOffset()))
+    {
+        return;
+    }
+    FGameMemberInfoArray& MemberInfo = GameMemberInfoArray;
+    if (static_cast<AFortGameStateAthena*>(MemberInfo.OwningGameState) != this)
+    {
+        return;
+    }
+    TStructArray<FGameMemberInfo>& Members = MemberInfo.Members;
+    const FString Id = PlayerState->UniqueId.ToString();
+    int32_t Removed = 0;
+    for (int32_t Index = Members.Num() - 1; Index >= 0; --Index)
+    {
+        FGameMemberInfo& Member = Members[Index];
+        const FUniqueNetIdRepl& MemberUniqueId = Member.MemberUniqueId;
+        if (MemberUniqueId.ToString() != Id)
+        {
+            continue;
+        }
+        Natives::FGameMemberInfo_PreReplicatedRemove(&Member, &MemberInfo);
+        Members.RemoveAt(Index);
+        ++Removed;
+    }
+    if (Removed > 0)
+    {
+        MemberInfo.MarkArrayDirty();
+        ForceNetUpdate();
+    }
 #endif
 }
 

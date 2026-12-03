@@ -2,6 +2,7 @@
 
 #include "Engine/NetSerialization.h"
 #include "GameFramework/OnlineReplStructs.h"
+#include "GameplayTagContainer.h"
 #include "GameFramework/Info.h"
 #include "Internationalization/Text.h"
 #include "Math/Rotator.h"
@@ -314,6 +315,11 @@ public:
     DefineUProperty(TArray<UClass*>, TrackedStats)
     DefineUFunction(NotifyStatEvent)
     DefineUFunction(GetBucketForPlayerState)
+    // Intact natives, read as the end-condition check (10.40 CheckEndConditionsInternal 0x1723060 -> 0x1734730 ->
+    // EvaluateStatQuery 0x1729820) reads the counts, for the counted-stat log (#879).
+    DefineUFunction(GetStatForPlayer)
+    DefineUFunction(GetStatForPlayerBucket)
+    DefineUFunction(GetEndConditionValueForStatIfAny)
     void NotifyStatEvent(uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
         const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count);
     int32_t GetBucketForPlayerState(const AFortPlayerState* PlayerState) const;
@@ -363,6 +369,19 @@ private:
     static inline int32_t (*FindOrAddBucketOG)(AFortMinigame* This, AFortPlayerState* PlayerState) = nullptr;
     static void AssignPlayersToBucketsCall(AFortMinigame* This);
     static int32_t FindOrAddBucketCall(AFortMinigame* This, AFortPlayerState* PlayerState);
+public:
+    // #879: the HUD options the settings machine's UpdateGameMode writes on its island's minigame (UIExtensionTags,
+    // whose OnRep DoRep_UIExtensionTags 0x1727EC0 rebuilds UIExtensions on a client; ScoreboardStats; MinigameMapWidget),
+    // logged after each settings apply.
+    DefineUProperty(FGameplayTagContainer, UIExtensionTags)
+    DefineUProperty(TArray<UClass*>, ScoreboardStats)
+    DefineUProperty(uint8_t, MinigameMapWidget)
+    static void LogHUDSettingsFor(AActor* SettingsMachine);
+
+private:
+    // #879: each counted stat with the counts and the end condition the end-condition check compares them with.
+    void LogCountedStat(AFortPlayerState* PlayerState, UClass* Filter, int32_t BucketIndex);
+    static inline int32_t UnmatchedKillsLogged = 0;
     static void NotifyStatEventCall(AFortMinigame* This, uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
         const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count);
     // AdvanceState once Transitioning has no player still teleporting (or bForce, the failsafe's).

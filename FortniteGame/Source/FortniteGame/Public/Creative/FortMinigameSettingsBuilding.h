@@ -15,6 +15,7 @@ public:
     DefineUProperty(UFortCreativeVolumeLinkComponent*, CreativeLinkComponent)
     // 9.00 and later: the machine's volume, replicated (OnRep_SettingsVolume).
     DefineUProperty(AFortVolume*, SettingsVolume)
+    static bool HasSettingsVolume() { return Member_SettingsVolume.IsAvailable(); }
 
     static void HookVTables();
 

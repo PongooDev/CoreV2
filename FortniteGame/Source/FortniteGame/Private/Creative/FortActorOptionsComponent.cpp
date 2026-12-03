@@ -7,6 +7,7 @@
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Minigame/FortMinigame.h"
 #include "Natives.h"
 #include "Player/FortPlayerController.h"
 #include "UObject/Class.h"
@@ -125,6 +126,7 @@ bool UFortActorOptionsComponent::SetPropertyOverrideValues(const TMap<FString, F
     Owner->ForceNetUpdate();
     OnAnyPropertyChanged.ProcessMulticastDelegate(nullptr);
     UE_LOG(LogFortCreative, Log, TEXT("SetPropertyOverrideValues: %s takes %d option value(s)"), *Owner->GetName(), NewOptions.Num());
+    AFortMinigame::LogHUDSettingsFor(Owner);
     if (FPropertyOverrideData::IsRestored())
     {
         // The device's values reach a client only if every shared id is in its island's list, and apply only through the

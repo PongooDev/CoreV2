@@ -880,7 +880,22 @@ void AFortPawn::MovingEmoteStopped()
     {
         bMovingEmoteForwardOnly = false;
     }
+    OnRep_MovingEmote();
 #endif
+}
+
+// 11.01 (CL-9728272) gave bMovingEmote and EmoteWalkSpeed rep notifies, both AFortPlayerPawn's 0x1AAE620 (slots 0x155 and
+// 0x156; AFortPawn's are empty): it picks the movement style again (0x1AEAC50, not on a simulated proxy), which writes the
+// speed getter's value (slot 0x121, EmoteWalkSpeed while bMovingEmote is set) to the movement component's MaxWalkSpeed.
+// The owning client's speed changes with the replicated values from that build, so the server, which sets them, runs the
+// notify too and keeps the same speed. No build has the server's setters to show Epic's call.
+void AFortPawn::OnRep_MovingEmote()
+{
+    if (UFunction* Function = FindStaticFunction_OnRep_MovingEmote())
+    {
+        Reflection::FParams Params(Function);
+        Params.Call(this);
+    }
 }
 
 DEFINE_FUNCTION(AFortPawn::execMovingEmoteStopped)

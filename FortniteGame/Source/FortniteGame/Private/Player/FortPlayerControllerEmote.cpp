@@ -157,6 +157,7 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
                 Pawn->bMovingEmoteForwardOnly = Dance->bMoveForwardOnly;
             }
             Pawn->EmoteWalkSpeed = Dance->WalkForwardSpeed;
+            Pawn->OnRep_MovingEmote();
             if (Dance->bMovingEmote)
             {
                 Log::Info(L"Emote: {} is a traversal emote (walk speed {}{})", EmoteAsset->GetName().ToStdString(), Dance->WalkForwardSpeed,

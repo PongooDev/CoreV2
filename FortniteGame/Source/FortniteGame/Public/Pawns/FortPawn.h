@@ -61,6 +61,8 @@ class AFortPawn : public APawn
     DefineUFunction(SetGravityMultiplier)
     DefineUFunction(SetMovementSpeedMultiplier)
     DefineUFunction(MovingEmoteStopped)
+    // 11.01 (CL-9728272) on.
+    DefineUFunction(OnRep_MovingEmote)
 
 public:
     DefineUProperty(AFortWeapon*, CurrentWeapon)
@@ -217,6 +219,8 @@ public:
 
     // GAB_Emote_Generic's K2_OnEndAbility calls it as every emote ends: the pawn's moving-emote state is cleared.
     void MovingEmoteStopped();
+    // The notify of bMovingEmote and EmoteWalkSpeed, nothing on a build without it (before 11.01).
+    void OnRep_MovingEmote();
     DECLARE_FUNCTION(execMovingEmoteStopped);
     // 8.00 on: MovingEmoteStopped's exec reaches the shared stub; Core's body replaces it.
     static void HookEmoteNatives();

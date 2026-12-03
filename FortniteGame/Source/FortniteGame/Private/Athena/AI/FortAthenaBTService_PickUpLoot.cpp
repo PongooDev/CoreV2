@@ -86,6 +86,12 @@ uint8_t UFortAthenaBTService_PickUpLoot::OnInteractionExecutionStatusChanged(UAc
             }
             return ContinueObserving;
         }
+        static int32_t Given = 0;
+        if (Given < 8)
+        {
+            ++Given;
+            Log::Info(L"Phoebe: {} reached {} and takes it", Bot->GetName().ToStdString(), Target->GetName().ToStdString());
+        }
         Pickup->GivePickupTo(InventoryOwner, true);
     }
 #endif

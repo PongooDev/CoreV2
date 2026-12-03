@@ -4407,6 +4407,15 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
         {
             OrphanedServerCheckTime = 0.0f;
         }
+        // A dead bot's controller goes in PerformDeadBotsCleanup (CL-9603448 0x13C8CC0), and AController::Destroyed
+        // calls Logout, whose "Logout called on final player.  Restarting session." ends the match when GetNumPlayers
+        // (NumPlayers + NumTravellingPlayers) is 0: the second bot death ended a headless match 199 s in. One
+        // travelling player stands in for the player a real match has; nothing travels on a headless test server.
+        if (AGameMode::HasNumPlayers() && NumTravellingPlayers <= 0)
+        {
+            NumTravellingPlayers = 1;
+            Log::Info(L"Battle Royale bots: -CoreBotMatch: GetNumPlayers counts one travelling player, so a bot's Logout doesn't restart the session");
+        }
         return true;
     }
     return Natives::AFortGameModeAthena_NumReadyPlayers && Natives::AFortGameModeAthena_NumReadyPlayers(this) >= WarmupRequiredPlayerCount;

@@ -13,10 +13,12 @@
 #include "Creative/FortCreativePortalManager.h"
 #include "Creative/FortLevelSaveComponent.h"
 #include "Creative/FortVolume.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameInstance.h"
 #include "FortGameModeZone.h"
+#include "FortGlobals.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerState.h"
@@ -1168,29 +1170,88 @@ void AFortPlayerControllerAthena::ResetCreativeMovementState()
         }
     }
 
-    // Creative flight (#512): AFortPlayerControllerGameplay's StartFly (7.30 0x14384F0) puts the pawn in MOVE_Flying. Its
-    // check while flying, OnVerifyAllowedToFly on VerifyAllowedToFlyTimerHandle (every UFortGlobals::
-    // FlyVerificationInterval), is stripped (7.30 and 7.40 bind an empty function), so nothing stops it. The game's own
+    // Creative flight (#512): a new pawn wouldn't be flying.
+    if (StopCreativeFlight())
+    {
+        Log::Info(L"Creative: {} stops flying (ServerCreativeStopFly, ClientCreativeStopFly)", PlayerNameOf(this));
+    }
+#endif
+}
+
+bool AFortPlayerControllerAthena::IsCreativeFlying()
+{
+    APawn* const Pawn = GetPawn();
+    ACharacter* const Character = Pawn ? Cast<ACharacter>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
+    UCharacterMovementComponent* const Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr;
+    constexpr uint8_t MOVE_Flying = 5;
+    return Movement && Movement->MovementMode == MOVE_Flying;
+}
+
+bool AFortPlayerControllerAthena::StopCreativeFlight()
+{
+#if WITH_SERVER_CODE
+    // AFortPlayerControllerGameplay's StartFly (7.30 0x14384F0) puts the pawn in MOVE_Flying. The game's own
     // ServerCreativeStopFly_Implementation (7.30 0x1436500: a Creative game's StopFly 0x14389C0, MOVE_Falling, the fly
     // tags off, OnCreativeFlyChangedDelegate, the timer cleared) runs here, and ClientCreativeStopFly (the same body) on
     // the player's client, whose movement leads its pawn's.
     UObject* const Self = reinterpret_cast<UObject*>(this);
     UFunction* const ServerStopFly = Self->FindFunction(FName(L"ServerCreativeStopFly", FNAME_Find));
     UFunction* const ClientStopFly = ServerStopFly ? Self->FindFunction(FName(L"ClientCreativeStopFly", FNAME_Find)) : nullptr;
-    APawn* const Pawn = ClientStopFly ? GetPawn() : nullptr;
-    ACharacter* const Character = Pawn ? Cast<ACharacter>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
-    UCharacterMovementComponent* const Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr;
-    constexpr uint8_t MOVE_Flying = 5;
-    if (!Movement || Movement->MovementMode != MOVE_Flying)
+    if (!ClientStopFly || !IsCreativeFlying())
     {
-        return;
+        return false;
     }
     Reflection::FParams ServerParams(ServerStopFly, true);
     ServerParams.Call(this);
     Reflection::FParams ClientParams(ClientStopFly, true);
     ClientParams.Call(this);
-    Log::Info(L"Creative: {} stops flying (ServerCreativeStopFly, ClientCreativeStopFly)", PlayerNameOf(this));
+    return true;
+#else
+    return false;
 #endif
+}
+
+void AFortPlayerControllerAthena::OnVerifyAllowedToFly()
+{
+#if WITH_SERVER_CODE
+    // StartFly (10.40 0x943A75A0) sets VerifyAllowedToFlyTimerHandle once, UFortGlobals::FlyVerificationInterval on
+    // (10.40 GameSingleton +0xA4), on authority only; this method is what it binds. 7.30, 10.40 and 11.00 (checked) all
+    // compiles it out (its exec and the bound method are the shared empty function), so no body survives. Core's, from
+    // 10.40's own pieces: the owning client's check (10.40 0x943B7B10: a Creative game, !IsAllowedToFly and the pawn in
+    // MOVE_Flying -> StopFly and ServerCreativeStopFly) runs here on the server, and the timer is set again while the
+    // player may still fly. IsAllowedToFly (10.40 0x943AFE60) is the game's: false once the volume manager has the
+    // player in no volume they can create in, no fly item and no mutator allowing it.
+    if (Role != ROLE_Authority || !IsCreativeFlying())
+    {
+        return;
+    }
+    Reflection::FParams Allowed(FindStaticFunction_IsAllowedToFly(), true);
+    if (!Allowed.Call(this))
+    {
+        return;
+    }
+    if (!Allowed.Take<bool>(L"ReturnValue"))
+    {
+        if (StopCreativeFlight())
+        {
+            Log::Info(L"Creative: {} may no longer fly here and stops flying (OnVerifyAllowedToFly)", PlayerNameOf(this));
+        }
+        return;
+    }
+    UObject* const Globals = GEngine->GameSingleton;
+    const float Interval = Globals && Globals->IsA(UFortGlobals::StaticClass()) ? static_cast<UFortGlobals*>(Globals)->FlyVerificationInterval : 0.0f;
+    UWorld* const World = Interval > 0.0f ? GetWorld() : nullptr;
+    if (World)
+    {
+        World->GetTimerManager().SetTimer(GetMember_VerifyAllowedToFlyTimerHandle(), FTimerDelegate::CreateUObject(this, &AFortPlayerControllerAthena::OnVerifyAllowedToFly),
+            Interval, false);
+    }
+#endif
+}
+
+void AFortPlayerControllerAthena::OnVerifyAllowedToFlyHK(AFortPlayerControllerAthena* This)
+{
+    This->OnVerifyAllowedToFly();
 }
 
 void AFortPlayerControllerAthena::MoveToolRemoved()
@@ -1769,6 +1830,28 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         {
             Log::Error(L"Finder: AFortPlayerControllerAthena's Creative flight OnReps weren't found (OnRep_FlyingModifierIndex {}, OnRep_IsFlightSprinting {}), so flight speed and sprint stay the client's only",
                 FindStaticFunction_OnRep_FlyingModifierIndex() ? L"found" : L"missing", FindStaticFunction_OnRep_IsFlightSprinting() ? L"found" : L"missing");
+        }
+    }
+
+    // 7.30: Creative flight's check (#889). StartFly binds the stripped OnVerifyAllowedToFly into its timer with a lea;
+    // Core's takes its place there. Earlier builds have neither the UFunction nor the handle.
+    if (FindStaticFunction_OnVerifyAllowedToFly() && Member_VerifyAllowedToFlyTimerHandle.IsAvailable())
+    {
+        const std::vector<uint8_t*> Binds = FindStaticFunction_IsAllowedToFly() && FTimerManager::ResolveNatives()
+            ? Finder::VerifyAllowedToFlyTimerBinds(Member_VerifyAllowedToFlyTimerHandle.GetOffsetChecked()) : std::vector<uint8_t*>();
+        for (uint8_t* Bind : Binds)
+        {
+            Hooks::RedirectAddress(L"AFortPlayerControllerGameplay::OnVerifyAllowedToFly (VerifyAllowedToFlyTimerHandle)", Bind, reinterpret_cast<void*>(&OnVerifyAllowedToFlyHK));
+        }
+        if (Binds.empty())
+        {
+            Log::Error(L"Finder: StartFly's bind of AFortPlayerControllerGameplay::OnVerifyAllowedToFly wasn't found (VerifyAllowedToFlyTimerHandle +0x{:X}), so flight goes on where the player may no longer fly",
+                Member_VerifyAllowedToFlyTimerHandle.GetOffsetChecked());
+        }
+        else
+        {
+            Log::Info(L"Finder: StartFly binds AFortPlayerControllerGameplay::OnVerifyAllowedToFly at {} place(s) (VerifyAllowedToFlyTimerHandle +0x{:X}), restored",
+                Binds.size(), Member_VerifyAllowedToFlyTimerHandle.GetOffsetChecked());
         }
     }
 

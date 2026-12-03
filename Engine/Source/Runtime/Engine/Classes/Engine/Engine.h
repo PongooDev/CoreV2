@@ -28,6 +28,8 @@ class UEngine : public UObject
     DefineUProperty(float, NetClientTicksPerSecond)
     DefineUProperty(UAssetManager*, AssetManager)
     DefineUProperty(UClass*, NavigationSystemClass)
+    // The game's singleton (Fortnite's UFortGlobals, which UFortGlobals::Get returns).
+    DefineUProperty(UObject*, GameSingleton)
     DefineNativeMember(FOnNetworkFailure, NetworkFailureEvent, UEngine_NetworkFailureEvent)
 
 public:

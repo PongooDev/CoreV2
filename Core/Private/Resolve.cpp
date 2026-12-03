@@ -21197,6 +21197,43 @@ uint8_t* Finder::ResolveItemCollectorSelectionSetupLive(void** CollectorVTable, 
     return Site;
 }
 
+std::vector<uint8_t*> Finder::VerifyAllowedToFlyTimerBinds(ptrdiff_t HandleOffset)
+{
+    // 10.40 (CL-9380822) AFortPlayerControllerGameplay's StartFly (0x943A75A0), on authority:
+    //   lea rax, nullsub_2 (0x943A77D4; the stripped OnVerifyAllowedToFly, the delegate instance's method)
+    //   lea rdx, [rdi+1EC8h] (VerifyAllowedToFlyTimerHandle, 0xA3 bytes on), call FTimerManager::InternalSetTimer
+    // Each `lea rdx, [r64+HandleOffset]` with InternalSetTimer called within 0x40 bytes, and the last stub lea in the
+    // 0x140 bytes before it.
+    std::vector<uint8_t*> Binds;
+    const auto SetTimer = reinterpret_cast<uintptr_t>(Natives::FTimerManager_InternalSetTimer);
+    if (!SetTimer || HandleOffset <= 0)
+    {
+        return Binds;
+    }
+    for (const auto& [Begin, End] : Finder::ExecutableSections())
+    {
+        for (uintptr_t Site = Begin; Site + 7 <= End; ++Site)
+        {
+            // 48/49 8D, ModRM mod 2 reg 2 (rdx), base not rsp/r12 (SIB)
+            if ((Byte(Site) != 0x48 && Byte(Site) != 0x49) || Byte(Site + 1) != 0x8D || (Byte(Site + 2) & 0xF8) != 0x90 || (Byte(Site + 2) & 7) == 4
+                || *reinterpret_cast<const int32_t*>(Site + 3) != static_cast<int32_t>(HandleOffset) || !CallWithin(Site + 7, 0x40, SetTimer))
+            {
+                continue;
+            }
+            for (uintptr_t Lea = Site - 7; Lea >= Begin && Lea + 0x140 > Site; --Lea)
+            {
+                if ((Byte(Lea) == 0x48 || Byte(Lea) == 0x4C) && Byte(Lea + 1) == 0x8D && (Byte(Lea + 2) & 0xC7) == 0x05
+                    && Finder::IsStubFunction(Finder::RelativeTarget(Lea, 3, 7)))
+                {
+                    Binds.push_back(reinterpret_cast<uint8_t*>(Lea));
+                    break;
+                }
+            }
+        }
+    }
+    return Binds;
+}
+
 uint8_t* Finder::SpawnMachineResurrectionTimerBind(UObject* SpawnMachineDefault, UClass* InteractInterface, ptrdiff_t ResurrectionStartDelayOffset)
 {
     // 8.30 (CL-5793395): ABuildingGameplayActorSpawnMachine's IFortInteractInterface::ServerOnAttemptInteract (interface

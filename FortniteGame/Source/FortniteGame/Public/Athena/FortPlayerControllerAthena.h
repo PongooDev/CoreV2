@@ -2,6 +2,7 @@
 
 #include "UObject/AssetPtr.h"
 #include "Containers/Array.h"
+#include "Engine/EngineTypes.h"
 #include "Internationalization/Text.h"
 #include "Items/FortItemDefinition.h"
 #include "Math/Rotator.h"
@@ -418,6 +419,18 @@ public:
     // Modulator's GE_Toy_SpeedAdjust comes off the player state's ability system, and a flying player stops flying through
     // the game's own ServerCreativeStopFly and ClientCreativeStopFly (#512). Nothing where the build has neither.
     void ResetCreativeMovementState();
+    // Whether the pawn is in MOVE_Flying, as Creative flight (StartFly) puts it.
+    bool IsCreativeFlying();
+    // Core's: a flying player stops through the game's own ServerCreativeStopFly and ClientCreativeStopFly (#512). False
+    // where the pawn isn't flying or the build has neither.
+    bool StopCreativeFlight();
+    // AFortPlayerControllerGameplay's (7.30+) check while flying, which StartFly binds into VerifyAllowedToFlyTimerHandle
+    // (FortPlayerControllerAthenaCreative.cpp). Restored where StartFly's bind takes the stripped method (#889).
+    DefineUFunction(OnVerifyAllowedToFly)
+    DefineUFunction(IsAllowedToFly)
+    DefineUProperty(FTimerHandle, VerifyAllowedToFlyTimerHandle)
+    void OnVerifyAllowedToFly();
+    static void OnVerifyAllowedToFlyHK(AFortPlayerControllerAthena* This);
     // Athena_PlayerController's RevokeItem calls it right after it takes the Creative phone (K2_RemoveItemFromPlayer of
     // WID_CreativeTool): on leaving every island (OnLeaveVolume), on losing edit (HandlePermissions) and from
     // RevokeCreativeTool. Its exec is the shared empty one on 7.20 to 8.00, and no build has the body. Core's (#554): where

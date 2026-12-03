@@ -12,6 +12,8 @@ struct FActiveGameplayEffectHandle;
 class UFortGlobals : public UObject
 {
     DefineUnrealClass(UFortGlobals, FortniteGame)
+    // From 7.30: how long Creative flight goes between checks (AFortPlayerControllerGameplay::OnVerifyAllowedToFly).
+    DefineOptionalUProperty(float, FlyVerificationInterval)
 
 public:
     static void ApplyHeroEffectsAndAbilities(UFortHero* Hero, IAbilitySystemInterface* AbilitySystem, TArray<FActiveGameplayEffectHandle>& OutEffectHandles, FScriptArray& OutAbilitySetHandles);

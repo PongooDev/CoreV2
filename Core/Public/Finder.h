@@ -840,6 +840,10 @@ namespace Finder
     // ServerOnAttemptInteract that binds the reboot's timer (before FTimerManager::InternalSetTimer, whose rate is read
     // off ResurrectionStartDelayOffset). Null where it isn't found or isn't stripped.
     uint8_t* SpawnMachineResurrectionTimerBind(UObject* SpawnMachineDefault, UClass* InteractInterface, ptrdiff_t ResurrectionStartDelayOffset);
+    // From 7.30: the `lea r64, [stub]` sites that bind the stripped AFortPlayerControllerGameplay::OnVerifyAllowedToFly
+    // into VerifyAllowedToFlyTimerHandle (HandleOffset) as StartFly puts the pawn in MOVE_Flying (10.40 0x943A75A0 binds
+    // at 0x943A77D4, then lea rdx, [rdi+1EC8h] and FTimerManager::InternalSetTimer). Empty where none is found.
+    std::vector<uint8_t*> VerifyAllowedToFlyTimerBinds(ptrdiff_t HandleOffset);
     // AFortGameModeAthena::AddToAlivePlayers (Natives::AFortGameModeAthena_AddToAlivePlayers), by its log line.
     bool ResolveAddToAlivePlayersLive();
     // FGameMemberInfo::PostReplicatedAdd (Natives::FGameMemberInfo_PostReplicatedAdd), by HandleGameMemberAdded's log

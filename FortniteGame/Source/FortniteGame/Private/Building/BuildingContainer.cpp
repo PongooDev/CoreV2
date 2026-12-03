@@ -345,8 +345,15 @@ namespace
                 Pickup->TossPickup(FinalLocation, nullptr, 0);
                 SpawnedPickups.Emplace(Pickup);
                 ++FloorLootPickups;
-                // 11.00+: a floor weapon's ammo lies beside it (Chapter 2's floor loot tiers drop the weapon alone).
-                if (AFortPickup* Ammo = UFortKismetLibrary::HasCreateTossAmmoPickup() ? SpawnWeaponAmmo(World, WorldItemDefinition, Spot.Tags, FinalLocation, FloorLootSourceTypeFlag(), 0) : nullptr)
+                // 11.00+: a floor weapon's ammo lies beside it (Chapter 2's floor loot tiers drop the weapon alone). The
+                // build's function (CL-9562734 0x17D8720) spawns the ammo at Location and tosses it with Location as its
+                // final position too, so AFortPickupAthena's toss (vtable +0x6E8, 0x1857270) sends it 512 away in a random
+                // direction at Location's height. FinalLocation is the floor itself: the pickup started with half its
+                // collision in the ground and its toss ran along it, and some ammo fell through. It starts where the
+                // pickup's root rests over the weapon's spot instead (its capsule's half height, 80).
+                constexpr float PickupHalfHeight = 80.0f;
+                const FVector AmmoLocation(FinalLocation.X, FinalLocation.Y, Spot.Base.Z + PickupHalfHeight);
+                if (AFortPickup* Ammo = UFortKismetLibrary::HasCreateTossAmmoPickup() ? SpawnWeaponAmmo(World, WorldItemDefinition, Spot.Tags, AmmoLocation, FloorLootSourceTypeFlag(), 0) : nullptr)
                 {
                     SpawnedPickups.Emplace(Ammo);
                     ++FloorLootPickups;

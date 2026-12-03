@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Finder.h"
 #include "Log.h"
+#include "UObject/Class.h"
 #include "../../ThirdParty/MinHook/src/hde/hde64.h"
 
 #include <algorithm>
@@ -955,6 +956,25 @@ std::vector<int32_t> Finder::DecodedVirtualCallDisplacements(uintptr_t Function)
         }
     });
     return Displacements;
+}
+
+int32_t Finder::InterfaceImplementationIndex(UFunction* Function)
+{
+    int32_t Index = -1;
+    int32_t Calls = 0;
+    ForEachInstruction(Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0, [&](uintptr_t, const hde64s& Instruction)
+    {
+        // call qword ptr [reg], [reg+disp8] or [reg+disp32]: FF /2, not rip-relative (mod 0, rm 5) or SIB.
+        if (Instruction.opcode != 0xFF || !(Instruction.flags & F_MODRM) || Instruction.modrm_reg != 2 || Instruction.modrm_mod == 3 || Instruction.modrm_rm == 4
+            || (Instruction.modrm_mod == 0 && Instruction.modrm_rm == 5))
+        {
+            return;
+        }
+        const int32_t Displacement = Instruction.modrm_mod == 0 ? 0 : Instruction.modrm_mod == 1 ? static_cast<int8_t>(Instruction.disp.disp8) : static_cast<int32_t>(Instruction.disp.disp32);
+        Index = Displacement >= 0 && Displacement % 8 == 0 ? Displacement / 8 : -1;
+        ++Calls;
+    });
+    return Calls == 1 ? Index : -1;
 }
 
 std::vector<uintptr_t> Finder::RipReferencesTo(uintptr_t Target)

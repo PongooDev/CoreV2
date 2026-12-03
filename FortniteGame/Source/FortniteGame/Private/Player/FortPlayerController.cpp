@@ -35,6 +35,7 @@
 #include "Items/FortInventory.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
+#include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Items/FortQuickBars.h"
 #include "Finder.h"
 #include "GameFramework/Character.h"
@@ -2043,6 +2044,10 @@ bool AFortPlayerController::DropInventoryItem(const FGuid& ItemGuid, int32_t Cou
     // A drop takes the item even where its definition would keep it at 0 (3.3's Remote Explosives): the player drops
     // the whole stack.
     bool bDropped = false;
+    if (DropCount >= ItemEntry.Count)
+    {
+        UFortPickupInstigatorRegistryComponent::ReleaseTrackedIndex(ItemEntry);
+    }
     if (RemoveInventoryItem(ItemGuid, DropCount, false, true))
     {
         bDropped = TossDropPickup(*DropEntry, TossOverrideData) != nullptr;
@@ -2333,6 +2338,26 @@ AFortPickup* AFortPlayerController::SpawnDropPickup(const FFortItemEntry& ItemEn
     {
         return nullptr;
     }
+#if WITH_SERVER_CODE
+    // 11.00: a Creative device's tracked item drops as its drop preset's class, marked as a dropped one, so the device isn't
+    // told of a new item (AFortPickupCreative, 11.01 0x1374370: NotifyPickupDropped instead of NotifyPickupSpawned). The
+    // build's function (0x1B3C380) gives no class, and its AFortPickupAthena doesn't report to the registry.
+    const int32_t TrackedIndex = UFortPickupInstigatorRegistryComponent::GetTrackedIndex(ItemEntry);
+    const UFortPickupInstigatorRegistryComponent* const Registry = TrackedIndex != INDEX_NONE ? UFortPickupInstigatorRegistryComponent::Get(static_cast<APlayerState*>(PlayerState)) : nullptr;
+    if (UClass* const DroppedPickupClass = Registry ? Registry->GetDroppedPickupClass(TrackedIndex) : nullptr)
+    {
+        UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
+        TArray<uint8_t> EntryStorage;
+        EntryStorage.AddZeroed(EntryStruct->GetStructureSize());
+        FFortItemEntry* const DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
+        EntryStruct->InitializeStruct(DropEntry);
+        EntryStruct->CopyScriptStruct(DropEntry, &ItemEntry);
+        DropEntry->SetStateValue(EFortItemEntryState::GetFromDroppedPickup(), 1);
+        AFortPickup* const Pickup = AFortPickup::CreatePickup(GetWorld(), *DropEntry, SpawnLocation, SpawnRotation, nullptr, DroppedPickupClass);
+        EntryStruct->DestroyStruct(DropEntry);
+        return Pickup;
+    }
+#endif
     return CallVirtual<AFortPickup*>(this, Natives::AFortPlayerController_SpawnDropPickupIndex, &ItemEntry, SpawnLocation, SpawnRotation);
 }
 
@@ -2394,6 +2419,13 @@ bool AFortPlayerController::RemoveInventoryItem(const FGuid& ItemGuid, int32_t C
             Bars->ServerRemoveItemInternal(ItemGuid, false, bForceRemoveFromQuickBars);
         }
         Inventory->RemoveWorldItem(WorldItem);
+        // 11.00, best guess (nothing calls NotifyItemRemoved any more): a Creative device's tracked item that is gone without
+        // becoming a pickup (ReleaseTrackedIndex), so the device can bring it back.
+        const int32_t TrackedIndex = UFortPickupInstigatorRegistryComponent::GetTrackedIndex(ItemEntry);
+        if (UFortPickupInstigatorRegistryComponent* const Registry = TrackedIndex != INDEX_NONE ? UFortPickupInstigatorRegistryComponent::Get(static_cast<APlayerState*>(PlayerState)) : nullptr)
+        {
+            Registry->NotifyItemRemoved(TrackedIndex, this, ItemEntry);
+        }
     }
     else
     {

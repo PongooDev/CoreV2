@@ -33,6 +33,7 @@ class UKismetSystemLibrary : public UObject
     DefineUFunction(LoadAsset)
     DefineUFunction(CapsuleOverlapActors)
     DefineUFunction(GetSoftObjectReferenceFromPrimaryAssetId)
+    DefineUFunction(GetPrimaryAssetIdFromObject)
 
 public:
     // The actors of ActorClassFilter (any when null) with a component of one of ObjectTypes (EObjectTypeQuery values:
@@ -62,4 +63,6 @@ public:
     // The object path ("/Game/Package.Asset") the asset manager has for a primary asset, empty when it has none or the
     // build has no such function (UE 4.17 on; the result's soft path read in 4.19's layout).
     static FString GetSoftObjectReferenceFromPrimaryAssetId(const FPrimaryAssetId& PrimaryAssetId);
+    // Object's own id (UObject::GetPrimaryAssetId), none for null or where the build has no such function.
+    static FPrimaryAssetId GetPrimaryAssetIdFromObject(UObject* Object);
 };

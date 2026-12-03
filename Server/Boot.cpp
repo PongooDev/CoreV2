@@ -64,6 +64,7 @@
 #include "Building/BuildingPropMusicPlayer.h"
 #include "Building/BuildingProp_CreaturePlacer.h"
 #include "Building/BuildingProp_CaptureArea.h"
+#include "Building/BuildingProp_CaptureItemSpawner.h"
 #include "Building/BuildingProp_LockDevice.h"
 #include "Building/BuildingProp_DeimosSpawner.h"
 #include "Building/BuildingRift.h"
@@ -74,6 +75,7 @@
 #include "Creative/FortMinigameSettingsBuilding.h"
 #include "Creative/FortVolumeTimeOfDayComponent.h"
 #include "Minigame/FortMinigame.h"
+#include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Minigame/FortMinigameItemListComponent.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "OnlineSubsystemImpl.h"
@@ -619,6 +621,10 @@ static void InstallHooks()
             ABuildingProp_CaptureArea::HookCallSites();
             // 11.00 Creative: the devices' item lists (AddItem, AddItemsFromSpawnParams, RemoveItem, ClearItems, stripped).
             UFortMinigameItemListComponent::HookNatives();
+            // 11.00 Creative: what becomes of a device's items (AddPickupInstigator, stripped), for the Capture Item Spawner's team, score,
+            // drop and respawn (its item count, stripped).
+            UFortPickupInstigatorRegistryComponent::HookNatives();
+            ABuildingProp_CaptureItemSpawner::HookNatives();
             // 7.40+ Creative: the radio's track and playback options (StartSongForOptionsChange, stripped).
             ABuildingPropMusicPlayer::HookNatives();
             // 9.10 Creative: device and prop options (SetPropertyOverrideValues, stripped).

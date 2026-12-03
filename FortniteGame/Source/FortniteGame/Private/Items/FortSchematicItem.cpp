@@ -23,6 +23,11 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
+void FFortItemQuantityPair::SetItemDefinition(UFortItemDefinition* InItemDefinition)
+{
+    ItemPrimaryAssetId = UKismetSystemLibrary::GetPrimaryAssetIdFromObject(reinterpret_cast<UObject*>(InItemDefinition));
+}
+
 UFortItemDefinition* FFortItemQuantityPair::LoadItemDefinition() const
 {
     if (Member_ItemDefinition.IsAvailable())

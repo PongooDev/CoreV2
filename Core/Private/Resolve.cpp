@@ -18731,6 +18731,36 @@ bool Finder::ExecRunsStub(UFunction* Function)
     return false;
 }
 
+uint8_t* Finder::ItemListAddPickupInstigatorCall(UFunction* OnRepItemListData, UFunction* AddPickupInstigator)
+{
+    const uintptr_t AddExec = AddPickupInstigator ? reinterpret_cast<uintptr_t>(AddPickupInstigator->GetNativeFunc()) : 0;
+    const auto AddCalls = IsInText(AddExec) ? Finder::DecodedDirectCalls(AddExec) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t Stripped = AddCalls.empty() ? 0 : AddCalls.back().second;
+    if (!Finder::BodyIs(Stripped, { 0xB8, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3 }))
+    {
+        return nullptr;
+    }
+    // 11.01 CL-9728272: execOnRep_ItemListData 0x2042950 (P_FINISH, no unwind entry) jumps to 0x1895620, which binds the
+    // callback 0x1891160 (lea rax) and loads the items; the callback calls AddPickupInstigator's 0x78E220 at 0x1891215.
+    const uintptr_t OnRepExec = OnRepItemListData ? reinterpret_cast<uintptr_t>(OnRepItemListData->GetNativeFunc()) : 0;
+    uintptr_t OnRep = 0;
+    for (uintptr_t Site = OnRepExec; IsInText(OnRepExec) && Site < OnRepExec + 0x20 && !OnRep; ++Site)
+    {
+        OnRep = Byte(Site) == 0xE9 && IsInText(Finder::RelativeTarget(Site, 1, 5)) ? Finder::RelativeTarget(Site, 1, 5) : 0;
+    }
+    for (const auto& [Site, Taken] : OnRep ? Finder::DecodedAddressesTaken(OnRep) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        for (const auto& [Call, Target] : IsInText(Taken) ? Finder::DecodedDirectCalls(Taken) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Target == Stripped)
+            {
+                return reinterpret_cast<uint8_t*>(Call);
+            }
+        }
+    }
+    return nullptr;
+}
+
 // A stripped body that still calls UObject::GetWorld and drops the result, and otherwise only calls Super (or nothing).
 // 2.4.2 leaves these: ABuildingContainer::SpawnLoot is `if (Role == ROLE_Authority) GetWorld(); return false;`
 // (0x4B29A0) and its PostUpdate calls the stripped ABuildingSMActor::PostUpdate (0x4AA8B0), then tail-jumps to

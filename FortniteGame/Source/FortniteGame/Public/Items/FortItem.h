@@ -29,6 +29,8 @@ class EFortItemEntryState
     DefineUEnumValue(CraftAndSlotTarget)
     // 4.0+: the entry's GenericAttributeValues hold its gadget's tracked attributes.
     DefineUEnumValue(GenericAttributeValueSet)
+    // 9.10+: the tracked index of a Creative device's item (UFortPickupInstigatorRegistryComponent).
+    DefineUEnumValue(PickupInstigatorHandle)
 };
 
 struct FFortItemEntryStateValue
@@ -50,6 +52,8 @@ public:
     static ptrdiff_t DurabilityOffset();
 
     int32_t GetIntValue(EFortItemEntryState StateType) const;
+    // False without such a state, which GetIntValue's 0 can't tell.
+    bool FindIntValue(EFortItemEntryState StateType, int32_t& OutIntValue) const;
     void SetStateValue(EFortItemEntryState StateType, int32_t IntValue);
     bool RemoveStateValue(EFortItemEntryState StateType);
     bool ShouldShowItemToast() const;

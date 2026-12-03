@@ -4,9 +4,11 @@
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "Hooks.h"
+#include "Items/FortInventory.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
+#include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Minigame/FortMinigameItemListComponent.h"
@@ -17,6 +19,7 @@
 #include "TimerManager.h"
 #include "UObject/Class.h"
 
+#include <algorithm>
 #include <cstring>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCaptureArea, Log, All);
@@ -43,7 +46,16 @@ int32_t ABuildingProp_CaptureArea::CaptureItemsFromPickup(const TArray<UFortWorl
         return 0;
     }
     const int32_t Captured = Entry.Count > 0 ? Entry.Count : 1;
-    UE_LOG(LogFortCaptureArea, Log, TEXT("ABuildingProp_CaptureArea::CaptureItemsFromPickup: %s captured %d %s"), *GetName(), Captured, *ItemDefinition->GetName());
+    // A Capture Item Spawner's item: its score on top of the area's, and its device is told before the Blueprint destroys
+    // the pickup, so it announces a capture and not a return.
+    const int32_t TrackedIndex = UFortPickupInstigatorRegistryComponent::GetTrackedIndex(Entry);
+    UFortPickupInstigatorRegistryComponent* const Registry = TrackedIndex != INDEX_NONE ? UFortPickupInstigatorRegistryComponent::Get(this) : nullptr;
+    if (FPickupInstigator* const PickupInstigator = Registry ? Registry->FindInstigator(TrackedIndex) : nullptr)
+    {
+        AddedScore = PickupInstigator->InstigatorData.ScoreValue * Captured;
+        Registry->NotifyPickupCaptured(TrackedIndex, Pickup);
+    }
+    UE_LOG(LogFortCaptureArea, Log, TEXT("ABuildingProp_CaptureArea::CaptureItemsFromPickup: %s captured %d %s, its device adds %d"), *GetName(), Captured, *ItemDefinition->GetName(), AddedScore);
     return Captured;
 #else
     return 0;
@@ -60,22 +72,60 @@ int32_t ABuildingProp_CaptureArea::CaptureItemsFromPlayer(bool bRemoveOnFound, c
     }
     // Core's guess: every item of the filter's the player holds counts; ConsumeItemOnScoring takes them.
     int32_t Captured = 0;
+    UFortPickupInstigatorRegistryComponent* const Registry = UFortPickupInstigatorRegistryComponent::Get(this);
     for (UFortWorldItemDefinition* ItemDefinition : ItemsToCapture)
     {
         if (!ItemDefinition)
         {
             continue;
         }
+        if (Registry)
+        {
+            AddedScore += CaptureTrackedItemsFromPlayer(Registry, ItemDefinition, PlayerController);
+        }
         Captured += bRemoveOnFound ? UFortKismetLibrary::K2_RemoveItemFromPlayer(PlayerController, ItemDefinition, -1, true) : PlayerController->GetItemQuantity(ItemDefinition);
     }
     if (Captured > 0)
     {
-        UE_LOG(LogFortCaptureArea, Log, TEXT("ABuildingProp_CaptureArea::CaptureItemsFromPlayer: %s captured %d item(s) from %s%s"), *GetName(), Captured, *PlayerController->GetName(), bRemoveOnFound ? TEXT(", taken") : TEXT(""));
+        UE_LOG(LogFortCaptureArea, Log, TEXT("ABuildingProp_CaptureArea::CaptureItemsFromPlayer: %s captured %d item(s) from %s%s, their devices add %d"), *GetName(), Captured, *PlayerController->GetName(), bRemoveOnFound ? TEXT(", taken") : TEXT(""), AddedScore);
     }
     return Captured;
 #else
     return 0;
 #endif
+}
+
+// Core's: what CaptureItemsFromPickup does for a pickup, for the player's items of one definition.
+int32_t ABuildingProp_CaptureArea::CaptureTrackedItemsFromPlayer(UFortPickupInstigatorRegistryComponent* Registry, const UFortWorldItemDefinition* ItemDefinition, AFortPlayerController* PlayerController)
+{
+    int32_t AddedScore = 0;
+#if WITH_SERVER_CODE
+    AFortInventory* const Inventory = PlayerController->WorldInventory;
+    TArray<UFortWorldItem*> TrackedItems;
+    if (Inventory)
+    {
+        const TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+        for (UFortWorldItem* Item : Instances)
+        {
+            const FFortItemEntry* const Entry = Item ? &static_cast<FFortItemEntry&>(Item->ItemEntry) : nullptr;
+            if (Entry && static_cast<UFortItemDefinition*>(Entry->ItemDefinition) == ItemDefinition && UFortPickupInstigatorRegistryComponent::GetTrackedIndex(*Entry) != INDEX_NONE)
+            {
+                TrackedItems.Add(Item);
+            }
+        }
+    }
+    for (UFortWorldItem* Item : TrackedItems)
+    {
+        const FFortItemEntry& Entry = Item->ItemEntry;
+        const int32_t TrackedIndex = UFortPickupInstigatorRegistryComponent::GetTrackedIndex(Entry);
+        if (FPickupInstigator* const PickupInstigator = Registry->FindInstigator(TrackedIndex))
+        {
+            AddedScore += PickupInstigator->InstigatorData.ScoreValue * std::max<int32_t>(Entry.Count, 1);
+            Registry->NotifyItemCaptured(TrackedIndex, PlayerController, Entry);
+        }
+    }
+#endif
+    return AddedScore;
 }
 
 void ABuildingProp_CaptureArea::RemoveItemsFromPlayer(const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController)

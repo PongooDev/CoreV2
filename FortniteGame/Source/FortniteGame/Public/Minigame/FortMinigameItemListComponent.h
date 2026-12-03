@@ -2,6 +2,8 @@
 
 #include "Components/ActorComponent.h"
 #include "Containers/Array.h"
+#include "Items/FortPickupInstigator.h"
+#include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Stack.h"
@@ -9,12 +11,19 @@
 class AFortPlayerController;
 class UFortWorldItemDefinition;
 
-// One item of a device's list: what it is and how many. Its ItemOptionData and TrackedIndex keep the struct's defaults.
+// One item of a device's list: what it is and how many. ItemOptionData keeps the struct's default: the item options are
+// those of UFortAmmoItemDefinition and UFortCreativeGadgetItemDefinition::ItemOptions, which no asset of 11.00 sets, so
+// nothing ever reaches SetPropertyOverridesForItem (stripped too). TrackedIndex isn't saved.
 struct FMinigameItemData
 {
     DefineUnrealStruct(FMinigameItemData, FortniteGame)
     DefineUProperty(TAssetPtr<UFortWorldItemDefinition>, ItemDefinition)
     DefineUProperty(int32_t, ItemQuantity)
+    DefineUStructProperty(FPropertyOverrideData, ItemOptionData)
+    DefineUProperty(int32_t, TrackedIndex)
+
+public:
+    static bool HasTracking() { return Member_ItemOptionData.IsAvailable() && Member_TrackedIndex.IsAvailable(); }
 };
 
 struct FMinigameSpawnerSpawnParams
@@ -33,12 +42,15 @@ class UFortMinigameItemListComponent : public UActorComponent
 {
     DefineUnrealClass(UFortMinigameItemListComponent, FortniteGame)
     DefineUStructArrayProperty(FMinigameItemData, ItemListData)
+    DefineUStructProperty(FPickupInstigatorData, BaseInstigatorData)
+    DefineUProperty(bool, bAllowItemTracking)
     DefineUFunction(AddItem)
     DefineUFunction(AddItemsFromSpawnParams)
     DefineUFunction(RemoveItem)
     DefineUFunction(ClearItems)
     DefineUFunction(GetContainedItems)
     DefineUFunction(OnRep_ItemListData)
+    DefineUFunction(SetBaseInstigatorData)
 
 public:
     // The new item's index, INDEX_NONE without an item.
@@ -48,12 +60,22 @@ public:
     void ClearItems();
     TArray<UFortWorldItemDefinition*> GetContainedItems() const;
     void OnRep_ItemListData();
+    // What the device says of each of its items (the Capture Item Spawner's team, affiliation, colour, score and drop
+    // preset, set with its options). False without item tracking.
+    bool SetBaseInstigatorData(const FPickupInstigatorData& InstigatorData);
+
+    // IFortPickupInstigator.
+    bool GetInstigatorData_Implementation(FPickupInstigatorData& InstigatorData, int32_t ItemIndex) const;
+    void SetTrackedIndex_Implementation(int32_t TrackedIndex, int32_t ItemIndex);
 
     DECLARE_FUNCTION(execAddItem);
     DECLARE_FUNCTION(execRemoveItem);
     DECLARE_FUNCTION(execClearItems);
 
     static void HookNatives();
+    static bool IsRestored() { return bRestored; }
+    // For UFortPickupInstigatorRegistryComponent::HookNatives: the list's side of the item tracking, all of it or none.
+    static bool HookPickupInstigator();
 
 private:
     // Core's names.
@@ -63,4 +85,10 @@ private:
 
     static void AddItemsFromSpawnParamsCall(UFortMinigameItemListComponent* This, const TStructArray<FMinigameSpawnerSpawnParams>& ItemSpawnParams);
     static void ClearItemsCall(UFortMinigameItemListComponent* This);
+    static bool SetBaseInstigatorDataCall(UFortMinigameItemListComponent* This, const FPickupInstigatorData& InstigatorData);
+    static bool GetInstigatorDataHK(IFortPickupInstigator* Interface, FPickupInstigatorData& InstigatorData, int32_t ItemIndex);
+    static void SetTrackedIndexHK(IFortPickupInstigator* Interface, int32_t TrackedIndex, int32_t ItemIndex);
+
+    static inline bool bRestored = false;
+    static inline ptrdiff_t PickupInstigatorInterfaceOffset = 0;
 };

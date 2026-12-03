@@ -10,6 +10,7 @@
 #include "Items/FortInventory.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
+#include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
@@ -124,6 +125,7 @@ void AFortPlayerPawnAthena::StartDBNO()
         const int32_t Count = ItemEntry.Count;
         EntryStruct->InitializeStruct(DropEntry);
         EntryStruct->CopyScriptStruct(DropEntry, &ItemEntry);
+        UFortPickupInstigatorRegistryComponent::ReleaseTrackedIndex(ItemEntry);
         if (PlayerController->RemoveInventoryItem(Drops[Index], Count, false, true))
         {
             if (AFortPickup* Pickup = PlayerController->SpawnDropPickup(*DropEntry, &DownLocation, nullptr))

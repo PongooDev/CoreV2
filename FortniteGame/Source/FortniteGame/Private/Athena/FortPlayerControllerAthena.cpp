@@ -17,6 +17,7 @@
 #include "Items/FortInventory.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
+#include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Items/FortQuickBars.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
@@ -375,6 +376,7 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
         AFortPlayerControllerZone::KeepGadgetTrackedAttributes(Drops[Index], DeadPawn);
         EntryStruct->InitializeStruct(DropEntry);
         EntryStruct->CopyScriptStruct(DropEntry, &ItemEntry);
+        UFortPickupInstigatorRegistryComponent::ReleaseTrackedIndex(ItemEntry);
         if (RemoveInventoryItem(ItemGuid, Count, false, true))
         {
             if (AFortPickup* Pickup = SpawnDropPickup(*DropEntry, &DeathLocation, nullptr))

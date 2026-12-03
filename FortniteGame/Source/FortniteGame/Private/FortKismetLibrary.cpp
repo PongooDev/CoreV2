@@ -18,6 +18,7 @@
 #include "FortAssetManager.h"
 #include "FortGameData.h"
 #include "Items/FortPickup.h"
+#include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Math/Rotator.h"
 #include "Math/UnrealMathUtility.h"
 #include "Missions/FortItemCollectedParams.h"
@@ -74,7 +75,7 @@ namespace
     }
 }
 
-void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer, int32_t Level, bool bLoadFullClip, bool bDropOverflow)
+void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer, int32_t Level, bool bLoadFullClip, bool bDropOverflow, int32_t PickupInstigatorHandle)
 {
 #if WITH_SERVER_CODE
     AFortPlayerController* PlayerController = Cast<AFortPlayerController>(InventoryOwner.GetObject());
@@ -98,6 +99,7 @@ void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventor
     std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
     FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
     FFortItemEntry::Construct(ItemEntry, ItemDefinition, NumberToGive, Level);
+    UFortPickupInstigatorRegistryComponent::SetTrackedIndex(*ItemEntry, PickupInstigatorHandle);
 
     // The game's give keeps a backpack-limited item (a weapon, a trap) past the backpack's size, marked as overflow. A
     // cheat's (#188) gives only what fits, as a pickup does (GiveItemEntry): the overflow is measured for those items
@@ -140,6 +142,7 @@ void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventor
             {
                 WorldItem->SetOwningControllerForTemporaryItem(PlayerController);
             }
+            UFortPickupInstigatorRegistryComponent::SetTrackedIndex(NewEntry, PickupInstigatorHandle);
             Inventory->AddWorldItem(WorldItem);
             if (PlayerController)
             {
@@ -165,7 +168,8 @@ void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventor
             ItemEntry->LoadFullClip();
         }
         const FVector Location = Pawn->GetTransform().GetLocation();
-        if (AFortPickup* Pickup = AFortPickup::CreatePickup(PlayerController->GetWorld(), *ItemEntry, &Location))
+        const bool bTracked = UFortPickupInstigatorRegistryComponent::GetTrackedIndex(*ItemEntry) != INDEX_NONE;
+        if (AFortPickup* Pickup = bTracked ? PlayerController->SpawnDropPickup(*ItemEntry, &Location, nullptr) : AFortPickup::CreatePickup(PlayerController->GetWorld(), *ItemEntry, &Location))
         {
             Pickup->TossPickup(Location, Pawn, 0);
         }
@@ -755,17 +759,18 @@ DEFINE_FUNCTION(UFortKismetLibrary::execGiveItemToInventoryOwner)
         P_GET_PROPERTY(UIntProperty, Z_Param_ItemLevelParam);
         Z_Param_ItemLevel = Z_Param_ItemLevelParam;
     }
-    // 9.20 (CL-6822798) adds PickupInstigatorHandle after it, so the same crash came back. The stripped native's use of
-    // it is unknown (nothing left in the build reads it on a give): it is read and not used.
+    // 9.20 (CL-6822798) adds PickupInstigatorHandle after it, so the same crash came back. It is the tracked index of a
+    // device's item (the Capture Item Spawner's flag), used where the registry is restored (11.00).
+    int32_t Z_Param_PickupInstigatorHandle = -1;
     static const bool bHasPickupInstigatorHandle = StaticFunction_GiveItemToInventoryOwner()->FindPropertyByName(FName(L"PickupInstigatorHandle", FNAME_Find)) != nullptr;
     if (bHasPickupInstigatorHandle)
     {
-        P_GET_PROPERTY(UIntProperty, Z_Param_PickupInstigatorHandle);
-        (void)Z_Param_PickupInstigatorHandle;
+        P_GET_PROPERTY(UIntProperty, Z_Param_PickupInstigatorHandleParam);
+        Z_Param_PickupInstigatorHandle = Z_Param_PickupInstigatorHandleParam;
     }
     P_FINISH;
     P_NATIVE_BEGIN;
-    GiveItemToInventoryOwner(Z_Param_InventoryOwner, Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_bNotifyPlayer, Z_Param_ItemLevel);
+    GiveItemToInventoryOwner(Z_Param_InventoryOwner, Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_bNotifyPlayer, Z_Param_ItemLevel, false, false, Z_Param_PickupInstigatorHandle);
     P_NATIVE_END;
 }
 

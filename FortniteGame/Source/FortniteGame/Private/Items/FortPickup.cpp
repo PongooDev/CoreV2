@@ -23,6 +23,7 @@
 #include "Items/FortInventory.h"
 #include "Items/FortInventoryOwnerInterface.h"
 #include "Items/FortItemDefinition.h"
+#include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Items/FortQuickBars.h"
 #include "Log.h"
 #include "Missions/FortItemCollectedParams.h"
@@ -1471,7 +1472,8 @@ void AFortPickup::GivePickupToPlayer(AFortPlayerController* PlayerController)
             LeftoverDefinition ? LeftoverDefinition->GetName().ToStdString() : L"None", static_cast<int32_t>(Leftover->Count));
 
         const FVector Location = Pawn->GetTransform().GetLocation();
-        if (AFortPickup* Pickup = CreatePickup(GetWorld(), *Leftover, &Location, nullptr, OptionalOwnerID != -1 ? PlayerController : nullptr))
+        const bool bTracked = UFortPickupInstigatorRegistryComponent::GetTrackedIndex(*Leftover) != INDEX_NONE;
+        if (AFortPickup* Pickup = bTracked ? PlayerController->SpawnDropPickup(*Leftover, &Location, nullptr) : CreatePickup(GetWorld(), *Leftover, &Location, nullptr, OptionalOwnerID != -1 ? PlayerController : nullptr))
         {
             Pickup->SetOptionalMissionGuid(OptionalMissionGuid);
             Pickup->TossPickup(Location, Pawn, 0);

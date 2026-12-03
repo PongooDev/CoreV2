@@ -37,6 +37,13 @@ FString UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(const FPr
     return Result && !Result->ObjectID.AssetPathName.IsNone() ? Result->ObjectID.AssetPathName.ToString() : FString();
 }
 
+FPrimaryAssetId UKismetSystemLibrary::GetPrimaryAssetIdFromObject(UObject* Object)
+{
+    UFunction* Function = Object ? FindStaticFunction_GetPrimaryAssetIdFromObject() : nullptr;
+    Reflection::FParams Params(Function);
+    return Function && Params.Set(L"Object", Object) && Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<FPrimaryAssetId>(L"ReturnValue") : FPrimaryAssetId();
+}
+
 bool UKismetSystemLibrary::DoesImplementInterface(UObject* TestObject, UClass* Interface)
 {
     Reflection::FParams Params(StaticFunction_DoesImplementInterface());

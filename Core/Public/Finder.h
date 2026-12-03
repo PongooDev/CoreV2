@@ -204,6 +204,9 @@ namespace Finder
     std::vector<std::pair<uintptr_t, uintptr_t>> DecodedRipReferences(uintptr_t Function);
     // The displacements of the function's calls through a register's memory (call qword ptr [reg+disp]), in order.
     std::vector<int32_t> DecodedVirtualCallDisplacements(uintptr_t Function);
+    // The slot an interface's BlueprintNativeEvent exec calls in the object's interface vtable: its one call through a
+    // register, the first slot's (call [rax]) too, which ImplementationIndex doesn't see. -1 without one.
+    int32_t InterfaceImplementationIndex(UFunction* Function);
     // The modrm bytes of the instructions anywhere in the executable sections that address Target rip-relatively.
     std::vector<uintptr_t> RipReferencesTo(uintptr_t Target);
     // Whether an instruction of the function's pieces addresses memory at [reg+Displacement] (disp32, not off rbp): a
@@ -821,6 +824,9 @@ namespace Finder
     uint8_t* StrippedBodyCall(UFunction* Function, bool (*Stripped)(uintptr_t));
     // Whether the native's exec ends in a stub (IsStubFunction): its last call, or the tail jump of one without a frame.
     bool ExecRunsStub(UFunction* Function);
+    // UFortMinigameItemListComponent::OnRep_ItemListData's loaded callback's call of the stripped
+    // UFortPickupInstigatorRegistryComponent::AddPickupInstigator ("return INDEX_NONE"). Null when it isn't stripped.
+    uint8_t* ItemListAddPickupInstigatorCall(UFunction* OnRepItemListData, UFunction* AddPickupInstigator);
     bool IsGetWorldStub(uintptr_t Function, uintptr_t Super);
     // The stripped ABuildingContainer::SpawnLoot that logs its call before IsGetWorldStub's body; 0 when the build has none.
     uintptr_t LoggedSpawnLootStub();

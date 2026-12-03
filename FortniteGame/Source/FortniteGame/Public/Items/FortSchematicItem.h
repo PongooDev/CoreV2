@@ -30,6 +30,9 @@ struct FFortItemQuantityPair
 
     // The item, loaded, from whichever of the two the build reflects.
     UFortItemDefinition* LoadItemDefinition() const;
+    // 10.40+.
+    static bool HasItemPrimaryAssetId() { return Member_ItemPrimaryAssetId.IsAvailable(); }
+    void SetItemDefinition(UFortItemDefinition* InItemDefinition);
 
 private:
     DefineUProperty(TAssetPtr<UFortItemDefinition>, ItemDefinition)

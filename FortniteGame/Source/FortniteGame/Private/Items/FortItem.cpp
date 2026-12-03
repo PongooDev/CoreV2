@@ -69,15 +69,22 @@ ptrdiff_t FFortItemEntry::DurabilityOffset()
 
 int32_t FFortItemEntry::GetIntValue(EFortItemEntryState StateType) const
 {
+    int32_t IntValue = 0;
+    return FindIntValue(StateType, IntValue) ? IntValue : 0;
+}
+
+bool FFortItemEntry::FindIntValue(EFortItemEntryState StateType, int32_t& OutIntValue) const
+{
     const TStructArray<FFortItemEntryStateValue>& Values = StateValues;
     for (int32_t Index = 0; Index < Values.Num(); ++Index)
     {
         if (Values[Index].StateType == StateType)
         {
-            return Values[Index].IntValue;
+            OutIntValue = Values[Index].IntValue;
+            return true;
         }
     }
-    return 0;
+    return false;
 }
 
 void FFortItemEntry::SetStateValue(EFortItemEntryState StateType, int32_t IntValue)

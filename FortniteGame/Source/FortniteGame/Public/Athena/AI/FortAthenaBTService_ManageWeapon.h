@@ -12,7 +12,8 @@
 // removal from the pawn's delegate is compiled out of the client build: every relevance left a handler pointing at node
 // memory that the tree later frees and reuses (RunBehavior subtrees, restarts). The pawn's next weapon targeting change
 // broadcast it and read garbage as the weak pointer (CoreV2 #881: EXCEPTION_ACCESS_VIOLATION reading 0x3f895168 in
-// FWeakObjectPtr::Get from 0x1246C20, broadcast from the weapon's targeting setter via 0x1242EE0).
+// FWeakObjectPtr::Get from 0x1246C20, broadcast from the weapon's targeting setter via 0x1242EE0). 11.01 does the removal
+// itself, so HookVTables leaves it alone there.
 class UFortAthenaBTService_ManageWeapon : public UObject
 {
     DefineUnrealClass(UFortAthenaBTService_ManageWeapon, FortniteGame)

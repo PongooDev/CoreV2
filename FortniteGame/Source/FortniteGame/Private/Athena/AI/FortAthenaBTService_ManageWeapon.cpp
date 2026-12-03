@@ -107,6 +107,19 @@ void UFortAthenaBTService_ManageWeapon::HookVTables()
         return;
     }
     void* const Cease = VTable[OnCeaseRelevantSlot];
+    // 11.01 (CL-9728272) has the removal: OnCeaseRelevant (0x12459A0) ends by jumping to 0x12355B0, which takes the handler
+    // off the delegate (lea rcx, [rax+1650h]) of the pawn the node memory now keeps (+0x10). 11.00's only clears the memory.
+    const uintptr_t Removal = Finder::TraceFind(reinterpret_cast<uintptr_t>(Cease), 64, [](uintptr_t Instruction)
+    {
+        const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Instruction);
+        return Code[0] == 0x48 && Code[1] == 0x8D && (Code[2] & 0xF8) == 0x88 && Code[2] != 0x8C && *reinterpret_cast<const int32_t*>(Code + 3) == PawnDelegateOffset;
+    });
+    if (Removal)
+    {
+        Log::Info(L"Finder: UFortAthenaBTService_ManageWeapon::OnCeaseRelevant (0x{:X}) removes its pawn handler itself (0x{:X}); left as it is",
+            reinterpret_cast<uintptr_t>(Cease) - Finder::ImageBase(), Removal - Finder::ImageBase());
+        return;
+    }
     OnCeaseRelevantOG = reinterpret_cast<decltype(OnCeaseRelevantOG)>(Cease);
     int32_t Restored = 0;
     for (TObjectIterator<UClass> It; It; ++It)

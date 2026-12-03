@@ -2,6 +2,7 @@
 
 #include "Building/BuildingSMActor.h"
 
+class AActor;
 class AFortPawn;
 class UObject;
 
@@ -25,4 +26,8 @@ public:
     // own door code then opens it (3.1 0xA87F30: the swing away from the pawn, its collision and nav link, the timers)
     // or closes an open one. False when the wall refused it or the build's interface slot wasn't found.
     bool ServerOnAttemptInteract(AFortPawn* RequestingPawn);
+    // From 11.00: the door's own open/close (Natives::ABuildingWall_SetDoorOpen), as the wall's interaction calls it,
+    // with no interaction checks. DoorOpener is who the door swings away from (none: its default side). False when
+    // the build's function wasn't found.
+    bool SetDoorOpen(bool bOpen, AActor* DoorOpener);
 };

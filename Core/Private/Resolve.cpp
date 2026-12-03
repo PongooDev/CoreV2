@@ -20900,6 +20900,47 @@ bool Finder::ResolveServerOnAttemptInteractLive()
     return true;
 }
 
+bool Finder::ResolveSetDoorOpenLive(UObject* Wall, ptrdiff_t DoorComponentOffset)
+{
+    if (Natives::ABuildingWall_SetDoorOpen)
+    {
+        return true;
+    }
+    static bool bTried = false;
+    if (bTried)
+    {
+        return false;
+    }
+    bTried = true;
+
+    // 11.00 (CL-9603448): the wall's ServerOnAttemptInteract (0x1534740, interface slot 7) calls the door function
+    // (0x1534D90) with the toggled state and the pawn; it opens with cmp byte ptr [rcx+Role], 3 and then
+    // cmp qword ptr [rcx+DoorComponent], 0 (48 83 B9 disp32 00). No other direct call there reads DoorComponent.
+    static UClass* InteractInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface");
+    void* Interface = Wall && InteractInterface && DoorComponentOffset > 0 && ResolveServerOnAttemptInteractLive() ? Natives::UObject_GetInterfaceAddress(Wall, InteractInterface) : nullptr;
+    void** InterfaceVTable = Interface ? *reinterpret_cast<void***>(Interface) : nullptr;
+    const uintptr_t Interact = VTableEntry(InterfaceVTable, Natives::IFortInteractInterface_ServerOnAttemptInteractIndex);
+    const uintptr_t InteractEnd = Interact ? Finder::FunctionEnd(Interact) : 0;
+    const int32_t Offset = static_cast<int32_t>(DoorComponentOffset);
+    uintptr_t Door = 0;
+    for (const auto& [Call, Target] : InteractEnd ? Finder::DirectCalls(Interact, InteractEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (IsInText(Target) && FindInstruction(Target, Target + 0x60, { 0x48, 0x83, 0xB9, Offset & 0xFF, (Offset >> 8) & 0xFF, (Offset >> 16) & 0xFF, (Offset >> 24) & 0xFF, 0x00 }))
+        {
+            Door = Target;
+            break;
+        }
+    }
+    if (!Door)
+    {
+        Log::Error(L"Finder: ABuildingWall's door open/close not found (interact 0x{:X})", Interact ? Interact - Finder::ImageBase() : 0);
+        return false;
+    }
+    Natives::ABuildingWall_SetDoorOpen = reinterpret_cast<decltype(Natives::ABuildingWall_SetDoorOpen)>(Door);
+    Log::Info(L"Finder: ABuildingWall's door open/close at 0x{:X}", Door - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveItemCollectorGrantOutputLive(UObject* CollectorDefault, UClass* InteractInterface)
 {
     if (Natives::ABuildingItemCollectorActor_GrantOutputDelegateVTable)

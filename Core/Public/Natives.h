@@ -1122,6 +1122,11 @@ namespace Natives
     // FGameMemberInfo::PreReplicatedRemove(const FGameMemberInfoArray&) (11.00 CL-9562734 0x1337690, CL-9603448
     // 0x1337D50): the item's player state out of the team and squad maps, unless it is bIsDisconnected.
     inline void (*FGameMemberInfo_PreReplicatedRemove)(void* Item, void* InArraySerializer) = nullptr;
+    // From 11.00 (Finder::ResolveSetDoorOpenLive): the wall's door open/close (CL-9603448 0x1534D90), which its
+    // IFortInteractInterface::ServerOnAttemptInteract calls with the toggled state and the interacting pawn: on the
+    // authority with a DoorComponent it sets bDoorOpen and bLocalDoorOpen, swings the door away from DoorOpener (none:
+    // the default side), sets the door's collision, nav link and close timers. 21.40's PDB exports no name for it.
+    inline void (*ABuildingWall_SetDoorOpen)(void* This, bool bOpen, AActor* DoorOpener) = nullptr;
     inline void (*AFortPlayerControllerAthena_SetTeamPlace)(AFortPlayerControllerAthena* This, int32_t Place) = nullptr;
     inline int32_t (*AFortPlayerStateAthena_GetSecondsAlive)(AFortPlayerStateAthena* This) = nullptr;
     // The death cause up to 3.3 (1.9.1 0x43AE20), on the pawn.

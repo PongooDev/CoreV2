@@ -100,3 +100,17 @@ bool ABuildingWall::ServerOnAttemptInteract(AFortPawn* RequestingPawn)
     return false;
 #endif
 }
+
+bool ABuildingWall::SetDoorOpen(bool bOpen, AActor* DoorOpener)
+{
+#if WITH_SERVER_CODE
+    if (!IsDoor() || !Finder::ResolveSetDoorOpenLive(reinterpret_cast<UObject*>(this), Member_DoorComponent.GetOffsetChecked()))
+    {
+        return false;
+    }
+    Natives::ABuildingWall_SetDoorOpen(this, bOpen, DoorOpener);
+    return true;
+#else
+    return false;
+#endif
+}

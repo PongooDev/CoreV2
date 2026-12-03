@@ -341,13 +341,20 @@ bool AFortNavigationGraph::ResolveNatives()
     // Two functions log the full queue; RequestRegistration(this, NavData, bTriggerRegistrationProcessing) is the one that
     // spills NavData (mov [rsp+10h], rdx) in its prologue, the other registers every nav data actor in the world.
     uintptr_t RequestRegistration = 0;
-    for (const uintptr_t Ref : Finder::StringRefs(L"Navigation System: registration queue full!"))
+    const std::vector<uintptr_t> QueueFullRefs = Finder::StringRefs(L"Navigation System: registration queue full!");
+    for (const uintptr_t Ref : QueueFullRefs)
     {
         const uintptr_t Function = Finder::FunctionStart(Ref);
         if (Function && !RequestRegistration && FindPattern(Function, Function + 0x10, { 0x48, 0x89, 0x54, 0x24, 0x10 }))
         {
             RequestRegistration = Function;
         }
+    }
+    if (!RequestRegistration && QueueFullRefs.size() == 1)
+    {
+        // UE 4.24 has only the virtual RequestRegistrationDeferred(NavData) (11.01 CL-9728272 0x390C7D0), which queues the
+        // data for the navigation system's next tick and has no use for the third argument.
+        RequestRegistration = Finder::FunctionStart(QueueFullRefs.front());
     }
 
     if (!InitializeGrid || !GridOriginStore || !UpdateDirtyBlocksEnd || !ClearDirtyFlag || !BlockLinksAdd || !BlockCellsLoad || !CellIndexBody || (!PathSearchBody && !bConstructPathSearch) || !FloodFill || !RequestRegistration)

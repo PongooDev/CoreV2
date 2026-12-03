@@ -361,11 +361,13 @@ static void InstallHooks()
     // 8.30+ (CL-5793395): the static meshes' navigation collision (UNavCollision::CreateOnServer, #792), which the
     // navigation octree reads as InitializeActorsForPlay registers the map's components, also after Listen. From the game
     // thread's first frame (below) it came after the first map's, which kept Athena_Terrain's meshes irrelevant.
+    // 10.40+'s The Combine (#883): the course's item spawners spawn their pickups from their BeginPlay.
     if (Configuration::Get().IsBattleRoyale())
     {
         UWorld::OnBeforeBeginPlay = [](UWorld*)
         {
             ABuildingFoundation::HookNatives();
+            UFortKismetLibrary::HookSpawnPickupNatives();
             AFortAthenaVehicleSpawner::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();
             if (Packed::Changelist() >= 5793395)

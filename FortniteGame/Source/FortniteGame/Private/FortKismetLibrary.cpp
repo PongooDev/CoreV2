@@ -1082,6 +1082,73 @@ void UFortKismetLibrary::HookNatives()
         Hooks::RedirectCall(L"AFortPlayerControllerGameplay::StartGhostMode -> UFortKismetLibrary::GiveItemToInventoryOwner", GiveItemCall, reinterpret_cast<void*>(&GiveItemToInventoryOwnerHK));
     }
 
+    // 10.00+'s TrySmartConsumeResources, the B.R.U.T.E.'s Shield Overcharge cost (ShieldBoostResourceCost, 200): it takes
+    // the wood, stone and metal with an inlined K2_RemoveItemFromPlayer whose inner call reaches the stripped native, so
+    // the overcharge started without taking any materials.
+    if (UFunction* TrySmartConsumeResourcesFunction = FindStaticFunction_TrySmartConsumeResources())
+    {
+        for (uint8_t* RemoveCall : Finder::TrySmartConsumeResourcesRemoveCalls(TrySmartConsumeResourcesFunction))
+        {
+            Hooks::RedirectCall(L"UFortKismetLibrary::TrySmartConsumeResources -> UFortKismetLibrary::K2_RemoveItemFromPlayer", RemoveCall, reinterpret_cast<void*>(&K2_RemoveItemFromPlayerHK));
+        }
+    }
+#endif
+
+    for (const auto& [Function, Native, Name] : {
+             std::tuple{ StaticFunction_GetAIDirector(), &execGetAIDirector, L"UFortKismetLibrary::GetAIDirector" },
+             std::tuple{ StaticFunction_GetAIGoalManager(), &execGetAIGoalManager, L"UFortKismetLibrary::GetAIGoalManager" },
+             std::tuple{ StaticFunction_GiveItemToInventoryOwner(), &execGiveItemToInventoryOwner, L"UFortKismetLibrary::GiveItemToInventoryOwner" },
+             std::tuple{ StaticFunction_K2_GiveItemToPlayer(), &execK2_GiveItemToPlayer, L"UFortKismetLibrary::K2_GiveItemToPlayer" },
+             std::tuple{ StaticFunction_K2_GiveItemToAllPlayers(), &execK2_GiveItemToAllPlayers, L"UFortKismetLibrary::K2_GiveItemToAllPlayers" },
+             std::tuple{ StaticFunction_K2_RemoveItemFromPlayer(), &execK2_RemoveItemFromPlayer, L"UFortKismetLibrary::K2_RemoveItemFromPlayer" },
+             // From 5.40 (CL-4352937) only; older builds have no such UFunction.
+             std::tuple{ FindStaticFunction_K2_RemoveItemFromPlayerByGuid(), &execK2_RemoveItemFromPlayerByGuid, L"UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid" },
+             // From 7.30 only.
+             std::tuple{ FindStaticFunction_K2_RemoveFortItemFromPlayer(), &execK2_RemoveFortItemFromPlayer, L"UFortKismetLibrary::K2_RemoveFortItemFromPlayer" },
+             std::tuple{ StaticFunction_K2_RemoveItemFromAllPlayers(), &execK2_RemoveItemFromAllPlayers, L"UFortKismetLibrary::K2_RemoveItemFromAllPlayers" } })
+    {
+        if (Function)
+        {
+            Function->SetNativeFunc(Native);
+            Log::Info(L"Hook {}: native", Name);
+        }
+    }
+
+#if WITH_SERVER_CODE
+    // Only where the build's exec calls a stub (6.21's calls the shared empty function); a build with the body keeps it.
+    if (UFunction* GiveBuildingResource = FindStaticFunction_K2_GiveBuildingResource())
+    {
+        uint8_t* NativeCall = Finder::ImplementationCall(GiveBuildingResource);
+        if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+        {
+            GiveBuildingResource->SetNativeFunc(&execK2_GiveBuildingResource);
+            Log::Info(L"Hook UFortKismetLibrary::K2_GiveBuildingResource: native");
+        }
+        else
+        {
+            Log::Info(L"Finder: UFortKismetLibrary::K2_GiveBuildingResource is native in this build");
+        }
+    }
+#endif
+
+    HookSpawnPickupNatives();
+}
+
+void UFortKismetLibrary::HookSpawnPickupNatives()
+{
+    // 10.40 / 11.00's The Combine (#883): the course's BGA_Crucible_ItemSpawner spawns its items with
+    // K2_SpawnPickupInWorld from its ReceiveBeginPlay. A server's first map begins play inside LoadMap, before the boot's
+    // game-thread queue runs HookNatives, so on the map players join first those calls reached the stripped native and
+    // the course had none of its 10 pickups; only the map's next load (after the match) had them. Restored from
+    // UWorld::ListenHK instead, before the map's actors begin play; HookNatives' later call does nothing once this has run.
+    static bool bHooked = false;
+    if (bHooked || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    bHooked = true;
+
+#if WITH_SERVER_CODE
     // 6.01's Disco Domination. A player who dies while the mode still respawns its players leaves a share of each ammo
     // stack where they fell (Disco.AmmoDropPercent), and keeps the rest with everything else they held: the Disco
     // mutator's AFortGameModeAthena_OnPawnDeathBeforeRespawning spawns those pickups with K2_SpawnPickupInWorld, a call
@@ -1113,56 +1180,15 @@ void UFortKismetLibrary::HookNatives()
         Hooks::RedirectCall(L"AFortAthenaMutator_Barrier::AFortGameModeAthena_OnPawnDeathBeforeRespawning -> UFortKismetLibrary::K2_SpawnPickupInWorld", SpawnPickupCall,
             reinterpret_cast<void*>(&K2_SpawnPickupInWorldCall));
     }
-
-    // 10.00+'s TrySmartConsumeResources, the B.R.U.T.E.'s Shield Overcharge cost (ShieldBoostResourceCost, 200): it takes
-    // the wood, stone and metal with an inlined K2_RemoveItemFromPlayer whose inner call reaches the stripped native, so
-    // the overcharge started without taking any materials.
-    if (UFunction* TrySmartConsumeResourcesFunction = FindStaticFunction_TrySmartConsumeResources())
-    {
-        for (uint8_t* RemoveCall : Finder::TrySmartConsumeResourcesRemoveCalls(TrySmartConsumeResourcesFunction))
-        {
-            Hooks::RedirectCall(L"UFortKismetLibrary::TrySmartConsumeResources -> UFortKismetLibrary::K2_RemoveItemFromPlayer", RemoveCall, reinterpret_cast<void*>(&K2_RemoveItemFromPlayerHK));
-        }
-    }
 #endif
 
-    for (const auto& [Function, Native, Name] : {
-             std::tuple{ StaticFunction_GetAIDirector(), &execGetAIDirector, L"UFortKismetLibrary::GetAIDirector" },
-             std::tuple{ StaticFunction_GetAIGoalManager(), &execGetAIGoalManager, L"UFortKismetLibrary::GetAIGoalManager" },
-             std::tuple{ StaticFunction_GiveItemToInventoryOwner(), &execGiveItemToInventoryOwner, L"UFortKismetLibrary::GiveItemToInventoryOwner" },
-             std::tuple{ StaticFunction_K2_GiveItemToPlayer(), &execK2_GiveItemToPlayer, L"UFortKismetLibrary::K2_GiveItemToPlayer" },
-             std::tuple{ StaticFunction_K2_GiveItemToAllPlayers(), &execK2_GiveItemToAllPlayers, L"UFortKismetLibrary::K2_GiveItemToAllPlayers" },
-             std::tuple{ StaticFunction_K2_RemoveItemFromPlayer(), &execK2_RemoveItemFromPlayer, L"UFortKismetLibrary::K2_RemoveItemFromPlayer" },
-             // From 5.40 (CL-4352937) only; older builds have no such UFunction.
-             std::tuple{ FindStaticFunction_K2_RemoveItemFromPlayerByGuid(), &execK2_RemoveItemFromPlayerByGuid, L"UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid" },
-             // From 7.30 only.
-             std::tuple{ FindStaticFunction_K2_RemoveFortItemFromPlayer(), &execK2_RemoveFortItemFromPlayer, L"UFortKismetLibrary::K2_RemoveFortItemFromPlayer" },
-             std::tuple{ StaticFunction_K2_RemoveItemFromAllPlayers(), &execK2_RemoveItemFromAllPlayers, L"UFortKismetLibrary::K2_RemoveItemFromAllPlayers" },
-             std::tuple{ StaticFunction_K2_SpawnPickupInWorld(), &execK2_SpawnPickupInWorld, L"UFortKismetLibrary::K2_SpawnPickupInWorld" } })
+    if (UFunction* SpawnPickupInWorld = StaticFunction_K2_SpawnPickupInWorld())
     {
-        if (Function)
-        {
-            Function->SetNativeFunc(Native);
-            Log::Info(L"Hook {}: native", Name);
-        }
+        SpawnPickupInWorld->SetNativeFunc(&execK2_SpawnPickupInWorld);
+        Log::Info(L"Hook UFortKismetLibrary::K2_SpawnPickupInWorld: native");
     }
 
 #if WITH_SERVER_CODE
-    // Only where the build's exec calls a stub (6.21's calls the shared empty function); a build with the body keeps it.
-    if (UFunction* GiveBuildingResource = FindStaticFunction_K2_GiveBuildingResource())
-    {
-        uint8_t* NativeCall = Finder::ImplementationCall(GiveBuildingResource);
-        if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
-        {
-            GiveBuildingResource->SetNativeFunc(&execK2_GiveBuildingResource);
-            Log::Info(L"Hook UFortKismetLibrary::K2_GiveBuildingResource: native");
-        }
-        else
-        {
-            Log::Info(L"Finder: UFortKismetLibrary::K2_GiveBuildingResource is native in this build");
-        }
-    }
-
     // Only where the build's exec calls a stub: 8.51's (0x1A3B000) and 9.00's (0x1B0FCD0) return the shared return-0
     // stub's result, so 9.00's Creative Item Spawner, which spawns through it, got no pickup.
     if (UFunction* SpawnPickupWithClass = FindStaticFunction_K2_SpawnPickupInWorldWithClass())

@@ -148,6 +148,9 @@ public:
     DECLARE_FUNCTION(execK2_GiveBuildingResource);
 
     static void HookNatives();
+    // The pickup spawn natives and the mutators' calls to them, once, before the first map's actors begin play
+    // (UWorld::ListenHK); HookNatives calls it too, for the worlds that don't listen through it.
+    static void HookSpawnPickupNatives();
 
 private:
     static bool HasForceRemoval();

@@ -4457,6 +4457,11 @@ void AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerClass
     Manager->SetBotMutator(InBotMutator);
     Log::Info(L"Battle Royale bots: the game mode made its server bot manager {} for {}", reinterpret_cast<UObject*>(Manager)->GetName().ToStdString(),
         InBotMutator ? reinterpret_cast<UObject*>(InBotMutator)->GetName().ToStdString() : std::wstring(L"no mutator"));
+    // The world's AI system began play before the playlist's bots mutator made the manager (StartPlay's link found none).
+    if (UAthenaAISystem* const AISystem = FCoreAthenaBotManager::HasNativePlayerBots() ? UAthenaAISystem::Get(GetWorld()) : nullptr)
+    {
+        AISystem->SetPlayerBotManager(Manager);
+    }
     SpawnSpawningPolicyManager();
 #endif
 }

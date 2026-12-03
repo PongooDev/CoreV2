@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "AI/Navigation/NavigationSystem.h"
+#include "Athena/AI/AthenaAISystem.h"
+#include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/AI/FortAthenaBTService_PickUpLoot.h"
@@ -299,6 +301,51 @@ namespace
     {
         return FVector(A.X - B.X, A.Y - B.Y, 0.0f).Size();
     }
+
+    class EFortCustomMovement
+    {
+        DefineUnrealEnum(EFortCustomMovement, FortniteGame)
+        DefineUEnumValue(Parachuting)
+        DefineUEnumValue(Skydiving)
+    };
+
+    // MOVE_Custom with the skydive or the glide (11.00: Parachuting 3, Skydiving 4; SurfaceSwimming 10 is custom too).
+    bool IsSkydivingOrGliding(int32_t Mode, int32_t CustomMode)
+    {
+        static const uint8_t Parachuting = EFortCustomMovement::GetParachuting();
+        static const uint8_t Skydiving = EFortCustomMovement::GetSkydiving();
+        return Mode == 6 && CustomMode != Reflection::InvalidEnumValue && (CustomMode == Parachuting || CustomMode == Skydiving);
+    }
+
+    // UNavigationSystemV1::FindPathToLocationSynchronously for the controller's agent (diagnostic): "complete 1234 cm (9
+    // points)", "partial ...", "no path" or "not asked".
+    std::wstring DescribePath(AActor* Controller, const FVector& Start, const FVector& End, UClass* FilterClass)
+    {
+        UClass* const NavSystemClass = UNavigationSystem::StaticClass();
+        UObject* const NavSystemDefault = NavSystemClass ? NavSystemClass->GetDefaultObject(false) : nullptr;
+        UFunction* const FindPath = NavSystemDefault ? NavSystemDefault->FindFunction(FName(L"FindPathToLocationSynchronously")) : nullptr;
+        Reflection::FParams Params(FindPath, true);
+        if (!FindPath || !Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", reinterpret_cast<UObject*>(Controller)) || !Params.Set(L"PathStart", Start)
+            || !Params.Set(L"PathEnd", End) || !Params.Set(L"PathfindingContext", Controller) || !Params.Set(L"FilterClass", FilterClass) || !Params.Call(NavSystemDefault))
+        {
+            return L"not asked";
+        }
+        UObject* const Path = Params.Take<UObject*>(L"ReturnValue");
+        // UNavigationPath's IsValid, IsPartial and GetPathLength.
+        const auto Ask = [Path]<typename T>(const wchar_t* Name, T Default) -> T
+        {
+            UFunction* const Function = Path ? Path->FindFunction(FName(Name)) : nullptr;
+            Reflection::FParams Result(Function, true);
+            return Function && Result.Call(Path) ? Result.Take<T>(L"ReturnValue") : Default;
+        };
+        if (!Path || !Ask(L"IsValid", false))
+        {
+            return Path ? L"no path" : L"no path object";
+        }
+        static UProperty* const PointsProperty = Path->GetClass()->FindPropertyByName(FName(L"PathPoints", FNAME_Find));
+        const int32_t Points = PointsProperty ? PointsProperty->ContainerPtrToValuePtr<TArray<FVector>>(Path)->Num() : -1;
+        return std::format(L"{} {:.0f} cm ({} points)", Ask(L"IsPartial", false) ? L"partial" : L"complete", Ask(L"GetPathLength", -1.0f), Points);
+    }
 #endif
 }
 
@@ -554,6 +601,20 @@ void AFortAthenaAIBotController::LogLootState()
         Enum(L"AIEvaluator_POINavigation_ExecutionStatus"), Enum(L"AIEvaluator_Patrol_ExecutionStatus"), Enum(L"AIEvaluator_Storm_ExecutionStatus"),
         BlackboardBool(Blackboard, FName(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey")), Items,
         HeldData ? reinterpret_cast<UObject*>(HeldData)->GetName().ToStdString() : std::wstring(L"nothing"));
+    // The way BT_Phoebe_Loot's FortAthenaBTTask_BotMoveTo asks for (NavFilter_Phoebe), and with no filter.
+    if (BotPawn && !IsUnsetLocation(LootDestination))
+    {
+        static UClass* const PhoebeFilter = FindObject<UClass>(nullptr, L"/Game/Athena/AI/Phoebe/NavFilter/NavFilter_Phoebe.NavFilter_Phoebe_C");
+        const FVector Start = reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation();
+        UObject* const WorldContext = reinterpret_cast<UObject*>(GetWorld());
+        FVector Projected;
+        const bool bStartOn = UNavigationSystem::K2_ProjectPointToNavigation(WorldContext, Start, Projected, nullptr, FVector(0.0f, 0.0f, 0.0f));
+        const bool bEndOn = UNavigationSystem::K2_ProjectPointToNavigation(WorldContext, LootDestination, Projected, nullptr, FVector(0.0f, 0.0f, 0.0f));
+        Log::Info(L"Phoebe: {}'s way to its loot, {:.0f} m from ({:.0f}, {:.0f}, {:.0f}): start {} the navmesh, destination {} it; NavFilter_Phoebe {}: {}; no filter: {}; {}", GetName().ToStdString(),
+            FVector(LootDestination.X - Start.X, LootDestination.Y - Start.Y, LootDestination.Z - Start.Z).Size() / 100.0f, Start.X, Start.Y, Start.Z, bStartOn ? L"on" : L"off",
+            bEndOn ? L"on" : L"off", PhoebeFilter ? L"loaded" : L"not loaded", PhoebeFilter ? DescribePath(Self, Start, LootDestination, PhoebeFilter) : std::wstring(L"not asked"),
+            DescribePath(Self, Start, LootDestination, nullptr), UAthenaNavSystem::DescribeNavigationData(GetWorld()));
+    }
 #endif
 }
 
@@ -577,6 +638,9 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
     const bool bStateLanded = bHasStateFlag && State->bHasEverSkydivedFromBusAndLanded;
     const int32_t Jumped = BlackboardBool(Blackboard, HasEverJumpedKey);
     const int32_t Landed = BlackboardBool(Blackboard, HasEverJumpedAndLandedKey);
+    UCharacterMovementComponent* const TouchdownMovement = static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement);
+    const int32_t TouchdownMode = TouchdownMovement ? static_cast<int32_t>(TouchdownMovement->MovementMode) : -1;
+    const int32_t TouchdownCustomMode = TouchdownMovement ? static_cast<int32_t>(TouchdownMovement->CustomMovementMode) : -1;
     static int32_t Logged = 0;
     const bool bLog = Logged < 5;
     if (bLog)
@@ -586,11 +650,10 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
         const FVector Destination = BlackboardVector(Self, JumpOffBusDestinationKey());
         FVector OnNavMesh;
         const bool bOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Location, OnNavMesh, nullptr, FVector(200.0f, 200.0f, 500.0f));
-        UCharacterMovementComponent* const Movement = static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement);
         Log::Info(L"Phoebe: {} landed at ({:.0f}, {:.0f}, {:.0f}, {} the navmesh), {:.0f} m from its spot; as the build left them: jumped key {}, landed key {}, player state landed {}; game phase {}, movement {}/{} as it touches down, behavior tree {}",
             GetName().ToStdString(), Location.X, Location.Y, Location.Z, bOnNavMesh ? L"on" : L"off", IsUnsetLocation(Destination) ? -1.0f : HorizontalDistance(Location, Destination) / 100.0f,
-            Jumped, Landed, bHasStateFlag ? (bStateLanded ? 1 : 0) : -1, BlackboardEnum(Blackboard, GamePhaseKey), Movement ? static_cast<int32_t>(Movement->MovementMode) : -1,
-            Movement ? static_cast<int32_t>(Movement->CustomMovementMode) : -1, IsBrainRunning(Self) ? L"running" : L"stopped");
+            Jumped, Landed, bHasStateFlag ? (bStateLanded ? 1 : 0) : -1, BlackboardEnum(Blackboard, GamePhaseKey), TouchdownMode, TouchdownCustomMode,
+            IsBrainRunning(Self) ? L"running" : L"stopped");
     }
     if (Jumped == 0)
     {
@@ -616,13 +679,27 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
         FTimerHandle LootStateHandle;
         GetWorld()->GetTimerManager().SetTimer(LootStateHandle, FTimerDelegate::CreateLambda([WeakBot]()
         {
-            if (AFortAthenaAIBotController* const Bot = static_cast<AFortAthenaAIBotController*>(reinterpret_cast<AActor*>(WeakBot.Get())))
+            AFortAthenaAIBotController* const Bot = static_cast<AFortAthenaAIBotController*>(reinterpret_cast<AActor*>(WeakBot.Get()));
+            if (!Bot)
             {
-                Bot->LogLootState();
+                return;
+            }
+            Bot->LogLootState();
+            int32_t Others = 0;
+            for (AActor* const Other : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(Bot), StaticClass()))
+            {
+                if (Others < 3 && Other != reinterpret_cast<AActor*>(Bot) && !IsUnsetLocation(BlackboardVector(Other, FName(L"AIEvaluator_Loot_Destination"))))
+                {
+                    ++Others;
+                    reinterpret_cast<AFortAthenaAIBotController*>(Other)->LogLootState();
+                }
             }
         }), 30.0f, false);
     }
-    if (UWorld* const World = GetWorld())
+    // Only a landing out of the skydive or the glide: a later landing (a jump, a fall, water's SurfaceSwimming, custom 10)
+    // is left in the mode the build gives it.
+    UWorld* const World = GetWorld();
+    if (World && IsSkydivingOrGliding(TouchdownMode, TouchdownCustomMode))
     {
         const TWeakObjectPtr<AActor> WeakSelf(Self);
         FTimerHandle Handle;
@@ -642,7 +719,7 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
             // Still in the skydive or glide mode on the ground: the walk the landing should have left it in
             // (UCharacterMovementComponent::SetMovementMode, intact), so the tree's MoveTo can drive it.
             bool bWalked = false;
-            if (Mode == 6)
+            if (IsSkydivingOrGliding(Mode, CustomMode))
             {
                 static UFunction* const SetMovementModeFunction = FindObject<UFunction>(nullptr, L"/Script/Engine.CharacterMovementComponent:SetMovementMode");
                 Reflection::FParams ModeParams(SetMovementModeFunction, true);
@@ -1031,6 +1108,7 @@ void AFortAthenaAIBotController::HookCallSites()
     {
         Hooks::RedirectCall(L"AFortAthenaAIBotController::ExitAircraft", Natives::AFortAthenaAIBotController_ExitAircraftCall, reinterpret_cast<void*>(&ExitAircraftCall));
     }
+    UAthenaAISystem::HookStartPlay();
     // Looting's compiled-out pieces. What they run checks for Epic's own bots, so a build on Core's backport (whose bots
     // are this class too) is left as it was.
     UClass* const PickUpLootClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaBTService_PickUpLoot");

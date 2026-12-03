@@ -369,6 +369,22 @@ namespace Natives
     // stores the server bot manager in CachedServerManager from a call to the shared `xor eax, eax; ret` (0x124076B,
     // CL-9603448 0x1240E2B; the behavior tree component in rcx). Finder::LootEvaluatorServerBotManagerCall.
     inline uint8_t* UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall = nullptr;
+    // 11.00: UAthenaAISystem::StartPlay (CL-9603448 0x104E8B0) gets the server bot manager from a getter stripped to the
+    // shared `xor eax, eax; ret` (call at 0x104E936), stores it in PlayerBotManager, binds the manager's two delegates (+0xE78,
+    // broadcast by the manager's bot removal once no bot is left; +0xE90, broadcast with the bot's controller by its configure
+    // step 0x13C7580) to UpdateNavigationLocks (21.40's name; 0x10511F0) and runs it. With neither Athena AI nor a manager it locks the navigation (NavBuildingLockFlags |=
+    // UAthenaAISystem_NavBuildingLock, the octree lock |= UAthenaAISystem_NavOctreeLock), sets the system's
+    // SupportedAgentsMask to none and unregisters every navigation data (ai.athena.SupportRuntimeNavmeshDisabling).
+    // Finder::ResolveAthenaAISystemBotManagerLive.
+    inline uint8_t* UAthenaAISystem_StartPlayBotManagerCall = nullptr;
+    inline void (*UAthenaAISystem_UpdateNavigationLocks)(void* This) = nullptr;
+    inline uint8_t UAthenaAISystem_NavBuildingLock = 0;
+    inline uint8_t UAthenaAISystem_NavOctreeLock = 0;
+    inline ptrdiff_t UFortServerBotManagerAthena_PlayerBotsEmptiedDelegateOffset = -1;
+    inline ptrdiff_t UFortServerBotManagerAthena_PlayerBotsAddedDelegateOffset = -1;
+    // UNavigationSystemV1::SetSupportedAgentsMask (CL-9603448 0x390CC20) and RegisterNavData's slot (0x71).
+    inline void (*UNavigationSystem_SetSupportedAgentsMask)(void* This, const uint32_t* InSupportedAgentsMask) = nullptr;
+    inline int32_t UNavigationSystem_RegisterNavDataIndex = -1;
     // What AFortGameMode::SpawnDefaultPawnFor_Implementation binds a player's start spot with when they have no home
     // actor yet (6.02 0x1244330, 6.10 0x128B260, 6.20 0x130D950): Finder::ResolveSetHomeActorLive.
     inline void (*AFortPlayerState_SetHomeActor)(AFortPlayerState* This, AActor* NewHomeActor) = nullptr;

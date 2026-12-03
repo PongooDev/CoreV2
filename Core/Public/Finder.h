@@ -598,6 +598,13 @@ namespace Finder
     // From 11.00: the stripped server bot manager getter UFortAthenaAIBotEvaluator_Loot's own slots call right before
     // storing its result at CachedServerManagerOffset (Natives::UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall).
     uint8_t* LootEvaluatorServerBotManagerCall(void** LootVTable, void** ParentVTable, int32_t Slots, int32_t CachedServerManagerOffset);
+    // From 11.00: UAthenaAISystem::StartPlay's link to the server bot manager, found in its own (not ParentVTable's) slots by
+    // the stripped getter call whose result goes to PlayerBotManagerOffset, and what goes with it (Natives::
+    // UAthenaAISystem_StartPlayBotManagerCall, UAthenaAISystem_UpdateNavigationLocks and its no-AI lock bits, the manager's
+    // two delegate offsets, UNavigationSystem_SetSupportedAgentsMask, and RegisterNavData's slot off NavSystemVTable's
+    // ProcessRegistrationCandidates). False when the link or UpdateNavigationLocks isn't found.
+    bool ResolveAthenaAISystemBotManagerLive(void** VTable, void** ParentVTable, int32_t Slots, int32_t PlayerBotManagerOffset, int32_t AIControllersOffset, void** NavSystemVTable,
+        int32_t SupportedAgentsMaskOffset);
     bool ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset);
     // From 11.00: the offset on the bot's pawn of the multicast delegate UFortAthenaBTService_ManageWeapon's
     // OnBecomeRelevant (BecomeRelevant) adds its targeting handler to: mov r15, [rsi+PlayerBotPawn]; ...; add r15, imm32

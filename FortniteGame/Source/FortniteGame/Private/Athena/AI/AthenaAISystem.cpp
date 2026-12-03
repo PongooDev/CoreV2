@@ -1,15 +1,23 @@
 #include "pch.h"
 #include "Athena/AI/AthenaAISystem.h"
+#include "AI/Navigation/NavigationSystem.h"
 #include "Athena/AI/AthenaAIController.h"
+#include "Athena/AI/AthenaNavSystem.h"
+#include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Delegates/Delegate.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "Hooks.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Templates/Casts.h"
+#include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
+#include <chrono>
 #include <vector>
 
 namespace
@@ -171,5 +179,140 @@ void UAthenaAISystem::WatchGarbageCollection()
     Log::Info(L"Battle Royale AI: {}'s pending-kill Athena AI controllers leave its list as each garbage collection begins (FCoreUObjectDelegates::GetPreGarbageCollectDelegate: "
         L"UAthenaAISystem::UnregisterManagedController){}", GetName().ToStdString(),
         AAthenaAIController::HasManagedTickIndex() ? L"" : L", by their own index only: AAthenaAIController::ManagedTickIndex wasn't found");
+#endif
+}
+
+void UAthenaAISystem::HookStartPlay()
+{
+#if WITH_SERVER_CODE
+    static bool bHooked = false;
+    if (bHooked || !StaticClass() || !Member_PlayerBotManager.IsAvailable() || !HasAIControllers() || !UFortServerBotManagerAthena::IsAvailable()
+        || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    bHooked = true;
+    Finder::ResolveNavigationSystemLive();
+    UObject* const Default = StaticClass()->GetDefaultObject(false);
+    UClass* const ParentClass = StaticClass()->GetSuperClass();
+    UObject* const ParentDefault = ParentClass ? ParentClass->GetDefaultObject(false) : nullptr;
+    UClass* const NavSystemClass = UNavigationSystem::StaticClass();
+    UObject* const NavSystemDefault = NavSystemClass ? NavSystemClass->GetDefaultObject(false) : nullptr;
+    const UProperty* const MaskProperty = NavSystemClass ? NavSystemClass->FindPropertyByName(FName(L"SupportedAgentsMask", FNAME_Find)) : nullptr;
+    if (!Default || !Finder::ResolveAthenaAISystemBotManagerLive(*reinterpret_cast<void***>(Default), ParentDefault ? *reinterpret_cast<void***>(ParentDefault) : nullptr, 0x60,
+            static_cast<int32_t>(Member_PlayerBotManager.GetOffsetChecked()), static_cast<int32_t>(AIControllersOffset()),
+            NavSystemDefault ? *reinterpret_cast<void***>(NavSystemDefault) : nullptr, MaskProperty ? MaskProperty->GetOffset_ForInternal() : -1))
+    {
+        return;
+    }
+    Hooks::RedirectCall(L"UAthenaAISystem::StartPlay GetServerBotManager", Natives::UAthenaAISystem_StartPlayBotManagerCall,
+        reinterpret_cast<void*>(&UFortServerBotManagerAthena::GetServerBotManager));
+#endif
+}
+
+void UAthenaAISystem::SetPlayerBotManager(UFortServerBotManagerAthena* Manager)
+{
+#if WITH_SERVER_CODE
+    HookStartPlay();
+    if (!Manager || !Member_PlayerBotManager.IsAvailable() || !Natives::UAthenaAISystem_UpdateNavigationLocks || PlayerBotManager)
+    {
+        return;
+    }
+    UWorld* const World = Cast<UWorld>(GetOuter());
+    UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
+    if (NavSys)
+    {
+        RestoreNavigation(NavSys);
+    }
+    PlayerBotManager = Manager;
+    uint8_t* const ManagerBytes = reinterpret_cast<uint8_t*>(Manager);
+    int32_t Bound = 0;
+    if (Natives::UFortServerBotManagerAthena_PlayerBotsEmptiedDelegateOffset > 0)
+    {
+        FSimpleMulticastDelegate* const Emptied = reinterpret_cast<FSimpleMulticastDelegate*>(ManagerBytes + Natives::UFortServerBotManagerAthena_PlayerBotsEmptiedDelegateOffset);
+        Bound += Emptied->AddUObject(this, &UAthenaAISystem::UpdateNavigationLocks).IsValid() ? 1 : 0;
+    }
+    if (Natives::UFortServerBotManagerAthena_PlayerBotsAddedDelegateOffset > 0)
+    {
+        TMulticastDelegate<AActor*>* const Configured = reinterpret_cast<TMulticastDelegate<AActor*>*>(ManagerBytes + Natives::UFortServerBotManagerAthena_PlayerBotsAddedDelegateOffset);
+        Bound += Configured->AddUObject(this, &UAthenaAISystem::OnPlayerBotConfigured).IsValid() ? 1 : 0;
+    }
+    UpdateNavigationLocks();
+    Log::Info(L"Battle Royale bots: {} takes {} as its PlayerBotManager ({} of its 2 delegates call UpdateNavigationLocks); {}", GetName().ToStdString(),
+        reinterpret_cast<UObject*>(Manager)->GetName().ToStdString(), Bound, UAthenaNavSystem::DescribeNavigationData(World));
+#endif
+}
+
+void UAthenaAISystem::UpdateNavigationLocks()
+{
+#if WITH_SERVER_CODE
+    if (Natives::UAthenaAISystem_UpdateNavigationLocks)
+    {
+        Natives::UAthenaAISystem_UpdateNavigationLocks(this);
+    }
+#endif
+}
+
+void UAthenaAISystem::OnPlayerBotConfigured(AActor*)
+{
+    UpdateNavigationLocks();
+}
+
+void UAthenaAISystem::RestoreNavigation(UNavigationSystem* NavSys)
+{
+#if WITH_SERVER_CODE
+    ANavigationData* const NavData = NavSys->GetDefaultNavDataInstance();
+    TArray<ANavigationData*>& Registered = NavSys->NavDataSet;
+    if (!NavData || reinterpret_cast<UObject*>(NavData)->IsPendingKill() || Registered.Contains(NavData))
+    {
+        return;
+    }
+    static const UProperty* const MaskProperty = UNavigationSystem::StaticClass() ? UNavigationSystem::StaticClass()->FindPropertyByName(FName(L"SupportedAgentsMask", FNAME_Find)) : nullptr;
+    if (!MaskProperty || !Natives::UNavigationSystem_SetSupportedAgentsMask || Natives::UNavigationSystem_RegisterNavDataIndex < 0)
+    {
+        Log::Info(L"Battle Royale bots: {}'s navigation data {} stays unregistered (SupportedAgentsMask {}, SetSupportedAgentsMask {}, RegisterNavData slot {})", NavSys->GetName().ToStdString(),
+            reinterpret_cast<UObject*>(NavData)->GetName().ToStdString(), MaskProperty != nullptr, Natives::UNavigationSystem_SetSupportedAgentsMask != nullptr,
+            Natives::UNavigationSystem_RegisterNavDataIndex);
+        return;
+    }
+    // The data's agent: its NavDataConfig's name among the system's SupportedAgents (ApplySupportedAgentsFilter's copy of
+    // the class default's list, AthenaNavMesh-Phoebe's "Phoebe" at index 3 in 11.00).
+    const FName AgentName = static_cast<FNavDataConfig&>(NavData->NavDataConfig).Name;
+    TStructArray<FNavDataConfig>& Agents = NavSys->SupportedAgents;
+    int32_t AgentIndex = -1;
+    for (int32_t Index = 0; Index < Agents.Num() && AgentIndex < 0; ++Index)
+    {
+        AgentIndex = static_cast<FName>(Agents[Index].Name) == AgentName ? Index : -1;
+    }
+    if (AgentIndex < 0 || AgentIndex > 15)
+    {
+        Log::Info(L"Battle Royale bots: {}'s agent {} isn't among {}'s {} supported agents, so it stays unregistered", reinterpret_cast<UObject*>(NavData)->GetName().ToStdString(),
+            AgentName.ToString().ToStdString(), NavSys->GetName().ToStdString(), Agents.Num());
+        return;
+    }
+    uint32_t& Mask = *MaskProperty->ContainerPtrToValuePtr<uint32_t>(NavSys);
+    // As UpdateNavigationLocks builds a mask (btr 1Fh): the agents' bits only.
+    const uint32_t OldMask = Mask;
+    const uint32_t NewMask = (OldMask | (1u << AgentIndex)) & 0x7FFFFFFFu;
+    Natives::UNavigationSystem_SetSupportedAgentsMask(NavSys, &NewMask);
+    const int32_t Result = CallVirtual<int32_t>(NavSys, Natives::UNavigationSystem_RegisterNavDataIndex, NavData);
+    // The locks the no-AI step added, cleared without RemoveNavigationBuildLock's RebuildAll (the cooked tiles stay), then
+    // the octree, as the system's own unlock (0x1130D50) does it: lock cleared, ConditionalPopulateNavOctree.
+    const uint8_t OldBuildLock = NavSys->NavBuildingLockFlags;
+    if (Natives::UNavigationSystem_NavBuildingLockFlags >= 0 && Natives::UAthenaAISystem_NavBuildingLock)
+    {
+        NavSys->NavBuildingLockFlags = static_cast<uint8_t>(OldBuildLock & ~Natives::UAthenaAISystem_NavBuildingLock);
+    }
+    double OctreeMs = -1.0;
+    if (Natives::UNavigationSystem_bNavOctreeLock >= 0 && Natives::UAthenaAISystem_NavOctreeLock && (NavSys->NavOctreeLockFlags & Natives::UAthenaAISystem_NavOctreeLock))
+    {
+        NavSys->NavOctreeLockFlags = static_cast<uint8_t>(NavSys->NavOctreeLockFlags & ~Natives::UAthenaAISystem_NavOctreeLock);
+        const auto Started = std::chrono::steady_clock::now();
+        NavSys->ConditionalPopulateNavOctree();
+        OctreeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Started).count();
+    }
+    Log::Info(L"Battle Royale bots: {} registers {} again (agent {} {}, SupportedAgentsMask 0x{:X} -> 0x{:X}, RegisterNavData {}), build lock 0x{:X} -> 0x{:X}, octree {}",
+        NavSys->GetName().ToStdString(), reinterpret_cast<UObject*>(NavData)->GetName().ToStdString(), AgentIndex, AgentName.ToString().ToStdString(), OldMask, NewMask, Result,
+        OldBuildLock, static_cast<int32_t>(NavSys->NavBuildingLockFlags), OctreeMs < 0.0 ? std::wstring(L"not locked") : std::format(L"unlocked and populated in {:.0f} ms", OctreeMs));
 #endif
 }

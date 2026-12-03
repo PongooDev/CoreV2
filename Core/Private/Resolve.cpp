@@ -22295,6 +22295,146 @@ uint8_t* Finder::LootEvaluatorServerBotManagerCall(void** LootVTable, void** Par
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+bool Finder::ResolveAthenaAISystemBotManagerLive(void** VTable, void** ParentVTable, int32_t Slots, int32_t PlayerBotManagerOffset, int32_t AIControllersOffset, void** NavSystemVTable,
+    int32_t SupportedAgentsMaskOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UAthenaAISystem_UpdateNavigationLocks != nullptr;
+    }
+    bSearched = true;
+    const auto Disp32 = [](uintptr_t Address) { return *reinterpret_cast<const int32_t*>(Address); };
+
+    // UAthenaAISystem::StartPlay (own slot; CL-9603448 0x104E8B0, call at 0x104E936): `call [rax+148h] (GetWorld); mov rcx,
+    // rax; call <shared xor eax, eax; ret>; test rax, rax; jz; ...; mov [rbx+200h], rax (PlayerBotManager); lea rsi,
+    // [rax+0E78h]` (the manager's first delegate), the delegate instance's `lea rax, UpdateNavigationLocks` (0x10511F0),
+    // then `mov rdi, [rbx+200h]; ...; add rdi, 0E90h` (its second delegate), and the function ends in
+    // `jmp UpdateNavigationLocks`.
+    uintptr_t Call = 0;
+    uintptr_t Store = 0;
+    int32_t Matches = 0;
+    for (int32_t Slot = 0; VTable && PlayerBotManagerOffset > 0 && Slot < Slots; ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Slot]);
+        if (!IsInText(Function) || (ParentVTable && reinterpret_cast<uintptr_t>(ParentVTable[Slot]) == Function) || Finder::FunctionStart(Function) != Function)
+        {
+            continue;
+        }
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Function))
+        {
+            if (!IsInText(Target) || Byte(Target) != 0x33 || Byte(Target + 1) != 0xC0 || Byte(Target + 2) != 0xC3)
+            {
+                continue;
+            }
+            // mov [reg+disp32], rax within the next 0x20 bytes (past test rax, rax; jz).
+            for (uintptr_t At = Site + 5; At + 7 <= Site + 5 + 0x20; ++At)
+            {
+                if ((Byte(At) & 0xFE) == 0x48 && Byte(At + 1) == 0x89 && (Byte(At + 2) & 0xF8) == 0x80 && (Byte(At + 2) & 0x07) != 0x04 && Disp32(At + 3) == PlayerBotManagerOffset)
+                {
+                    ++Matches;
+                    Call = Site;
+                    Store = At;
+                    break;
+                }
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: UAthenaAISystem::StartPlay's server bot manager link not found ({} candidates), runtime navmesh disabling keeps the bots' navigation off", Matches);
+        return false;
+    }
+    const uintptr_t End = Finder::FunctionEnd(Finder::FunctionStart(Call));
+    // lea r64, [rax+disp32] right after the store: the manager's first delegate.
+    int32_t FirstDelegate = 0;
+    uintptr_t FirstLea = 0;
+    for (uintptr_t At = Store + 7; At + 7 <= Store + 7 + 0x10 && !FirstLea; ++At)
+    {
+        if ((Byte(At) & 0xFB) == 0x48 && Byte(At + 1) == 0x8D && (Byte(At + 2) & 0xC7) == 0x80)
+        {
+            FirstLea = At;
+            FirstDelegate = Disp32(At + 3);
+        }
+    }
+    // The first lea rax, [rip+rel32] after it of code (the one before is the delegate instance's vtable): the function the
+    // delegate instance calls.
+    uintptr_t FunctionLea = 0;
+    uintptr_t Update = 0;
+    for (uintptr_t Lea = FirstLea ? FindInstruction(FirstLea + 7, std::min(FirstLea + 0x60, End), { 0x48, 0x8D, 0x05 }) : 0; Lea && !Update;
+         Lea = FindInstruction(Lea + 7, std::min(FirstLea + 0x60, End), { 0x48, 0x8D, 0x05 }))
+    {
+        const uintptr_t Target = Lea + 7 + Disp32(Lea + 3);
+        FunctionLea = IsInText(Target) && Finder::FunctionStart(Target) == Target ? Lea : 0;
+        Update = FunctionLea ? Target : 0;
+    }
+    // add r64, imm32 after the first delegate's binding: the second delegate.
+    int32_t SecondDelegate = 0;
+    for (uintptr_t At = FunctionLea; At && At + 7 <= std::min(FunctionLea + 0x100, End) && !SecondDelegate; ++At)
+    {
+        if ((Byte(At) & 0xFE) == 0x48 && Byte(At + 1) == 0x81 && (Byte(At + 2) & 0xF8) == 0xC0)
+        {
+            SecondDelegate = Disp32(At + 3);
+        }
+    }
+    // UpdateNavigationLocks reads AIControllers.Num() (cmp dword ptr [rdi+1D8h], 0).
+    if (!IsInText(Update) || Finder::FunctionStart(Update) != Update || AIControllersOffset <= 0 || !Finder::ReadsMemberAt(Update, AIControllersOffset + 8)
+        || FirstDelegate <= 0 || SecondDelegate - FirstDelegate != 0x18)
+    {
+        Log::Info(L"Finder: UAthenaAISystem::StartPlay's bot manager link at 0x{:X}, but its UpdateNavigationLocks or the manager's delegates weren't read (0x{:X}, +0x{:X}, +0x{:X})",
+            Call - Finder::ImageBase(), Update ? Update - Finder::ImageBase() : 0, FirstDelegate, SecondDelegate);
+        return false;
+    }
+
+    // In UpdateNavigationLocks, with neither AI nor a bot manager: `or byte ptr [rbx+398h], 10h` (NavBuildingLockFlags'
+    // custom lock), `or byte ptr [rbx+2F8h], 1` (the octree lock), then SetSupportedAgentsMask(0) (`mov eax, [rdx];
+    // mov [rcx+88h], eax; jmp ApplySupportedAgentsFilter`, CL-9603448 0x390CC20) and UnregisterUnusedNavData.
+    const uintptr_t UpdateEnd = Finder::FunctionEnd(Update);
+    for (uintptr_t At = Update; At + 8 <= UpdateEnd; ++At)
+    {
+        if (Byte(At) != 0x80 || (Byte(At + 1) & 0xF8) != 0x88 || (Byte(At + 1) & 0x07) == 0x04)
+        {
+            continue;
+        }
+        const ptrdiff_t Displacement = Disp32(At + 2);
+        if (Displacement == Natives::UNavigationSystem_NavBuildingLockFlags)
+        {
+            Natives::UAthenaAISystem_NavBuildingLock = Byte(At + 6);
+        }
+        else if (Displacement == Natives::UNavigationSystem_bNavOctreeLock)
+        {
+            Natives::UAthenaAISystem_NavOctreeLock = Byte(At + 6);
+        }
+    }
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Update))
+    {
+        if (SupportedAgentsMaskOffset > 0 && IsInText(Target) && Byte(Target) == 0x8B && Byte(Target + 1) == 0x02 && Byte(Target + 2) == 0x89 && Byte(Target + 3) == 0x81
+            && Disp32(Target + 4) == SupportedAgentsMaskOffset && Byte(Target + 8) == 0xE9)
+        {
+            Natives::UNavigationSystem_SetSupportedAgentsMask = reinterpret_cast<decltype(Natives::UNavigationSystem_SetSupportedAgentsMask)>(Target);
+        }
+    }
+    // RegisterNavData: the first virtual call on the system in ProcessRegistrationCandidates (CL-9603448 slot 0x62,
+    // 0x39074A0: `call [rax+388h]`, slot 0x71, its result compared with RegistrationSuccessful).
+    const uintptr_t Process = NavSystemVTable && Natives::UNavigationSystem_ProcessRegistrationCandidatesIndex >= 0 && Natives::UNavigationSystem_SpawnMissingNavigationDataIndex >= 0
+        ? reinterpret_cast<uintptr_t>(NavSystemVTable[Natives::UNavigationSystem_ProcessRegistrationCandidatesIndex]) : 0;
+    const uintptr_t VirtualCall = IsInText(Process) ? FindInstruction(Process, std::min(Process + 0x100, Finder::FunctionEnd(Process)), { 0xFF, 0x90 }) : 0;
+    const int32_t RegisterSlot = VirtualCall && Disp32(VirtualCall + 2) % 8 == 0 ? Disp32(VirtualCall + 2) / 8 : -1;
+    // 4.24 declares RegisterNavData right before SpawnMissingNavigationData.
+    Natives::UNavigationSystem_RegisterNavDataIndex = RegisterSlot > 0 && RegisterSlot + 1 == Natives::UNavigationSystem_SpawnMissingNavigationDataIndex ? RegisterSlot : -1;
+
+    Natives::UAthenaAISystem_StartPlayBotManagerCall = reinterpret_cast<uint8_t*>(Call);
+    Natives::UAthenaAISystem_UpdateNavigationLocks = reinterpret_cast<decltype(Natives::UAthenaAISystem_UpdateNavigationLocks)>(Update);
+    Natives::UFortServerBotManagerAthena_PlayerBotsEmptiedDelegateOffset = FirstDelegate;
+    Natives::UFortServerBotManagerAthena_PlayerBotsAddedDelegateOffset = SecondDelegate;
+    Log::Info(L"Finder: UAthenaAISystem::StartPlay (0x{:X}) links the server bot manager through the stripped getter at 0x{:X}; UpdateNavigationLocks 0x{:X} (no-AI locks: build 0x{:X}, octree 0x{:X}), "
+        L"the manager's delegates +0x{:X} and +0x{:X}; SetSupportedAgentsMask 0x{:X}, RegisterNavData slot 0x{:X}",
+        Finder::FunctionStart(Call) - Finder::ImageBase(), Call - Finder::ImageBase(), Update - Finder::ImageBase(), Natives::UAthenaAISystem_NavBuildingLock, Natives::UAthenaAISystem_NavOctreeLock,
+        FirstDelegate, SecondDelegate, Natives::UNavigationSystem_SetSupportedAgentsMask ? reinterpret_cast<uintptr_t>(Natives::UNavigationSystem_SetSupportedAgentsMask) - Finder::ImageBase() : 0,
+        Natives::UNavigationSystem_RegisterNavDataIndex);
+    return true;
+}
+
 bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset)
 {
     static bool bSearched = false;

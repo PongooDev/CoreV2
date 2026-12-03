@@ -41,6 +41,10 @@ public:
     void InitializeInventory();
     // Redirects the configure step's call (Finder::BotControllerSetStartupInventoryCall) to SetStartupInventory.
     static void HookCallSite(uint8_t* Call);
+    // 10.40 (no CosmeticLoadoutBC): SetStartupInventory (0xFA9010) only keeps its argument, and the configure step is also
+    // inlined in UFortServerBotManagerAthena::SpawnBot. Both calls are redirected for BindPossessedPawnDied alone, the body
+    // stays the build's. For The Combine, the only mode that has Epic's bots there.
+    static void HookConfigureCalls();
 
     // Core's: what the warmup's bots did, logged once as they board the aircraft (AFortGameStateAthena::
     // PlaceBotsInAircraft): weapons held and fired, bots with emotes, deaths and respawns. BT_Phoebe_Warmup

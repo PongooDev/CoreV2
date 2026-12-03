@@ -549,6 +549,9 @@ namespace Finder
     // AFortAthenaAIBotController::SetStartupInventory's call in the bot manager's configure step, which PostActorSpawn
     // calls (11.00+). Null when not found.
     uint8_t* BotControllerSetStartupInventoryCall(uintptr_t PostActorSpawn, int32_t StartupInventoryOffset);
+    // 10.40: the same calls in the configure step and in UFortServerBotManagerAthena::SpawnBot, which has it inlined. Empty
+    // when not found.
+    std::vector<uint8_t*> BotManagerSetStartupInventoryCalls(int32_t StartupInventoryOffset);
     // 11.00+: the pieces that let Phoebe's warmup pause end (Natives::AFortGameModeAthena_PauseWarmupOffset and the bots
     // mutator's). False on a build without Phoebe's pause.
     bool ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset);

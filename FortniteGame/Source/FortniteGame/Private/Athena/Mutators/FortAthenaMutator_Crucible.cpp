@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/AI/AthenaNavSystem.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Engine/World.h"
@@ -114,6 +115,8 @@ void AFortAthenaMutator_Crucible::HookNatives()
     {
         Finder::ResolveBotBrainActivationLive(BehaviorTree->GetOffset_ForInternal());
     }
+    // The course bots' eliminations on 10.40; 11.00 has the same call redirected with its bots' inventory.
+    AFortAthenaAIBotController::HookConfigureCalls();
 #endif
 }
 

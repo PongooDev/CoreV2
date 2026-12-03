@@ -15055,6 +15055,42 @@ uint8_t* Finder::BotControllerSetStartupInventoryCall(uintptr_t PostActorSpawn, 
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+std::vector<uint8_t*> Finder::BotManagerSetStartupInventoryCalls(int32_t StartupInventoryOffset)
+{
+    // 10.40 (CL-9380822) logs this in the configure step (0x12AA150, call 0x12AA2CE) and in SpawnBot (0x12B1C50, call
+    // 0x12B2099); both end in AFortAthenaAIBotController::SetStartupInventory (0xFA9010), whose body is test rdx, rdx;
+    // jz +7; mov [rcx+4B0h], rdx (StartupInventory); ret.
+    std::vector<uint8_t*> Calls;
+    uintptr_t Found = 0;
+    for (const uintptr_t Ref : StartupInventoryOffset > 0 ? Finder::StringRefs(L"Can't configure player bots if no BotMutator set") : std::vector<uintptr_t>())
+    {
+        const uintptr_t Configure = Finder::FunctionStart(Ref);
+        for (const auto& [Site, Target] : Configure ? Finder::DecodedDirectCalls(Configure) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            const bool bSetsStartupInventory = IsInText(Target) && Byte(Target) == 0x48 && Byte(Target + 1) == 0x85 && Byte(Target + 2) == 0xD2 && Byte(Target + 3) == 0x74
+                && Byte(Target + 5) == 0x48 && Byte(Target + 6) == 0x89 && Byte(Target + 7) == 0x91 && *reinterpret_cast<const int32_t*>(Target + 8) == StartupInventoryOffset;
+            if (!bSetsStartupInventory || Byte(Site) != 0xE8 || std::find(Calls.begin(), Calls.end(), reinterpret_cast<uint8_t*>(Site)) != Calls.end())
+            {
+                continue;
+            }
+            if (Found && Target != Found)
+            {
+                Log::Info(L"Finder: the bot manager's SetStartupInventory calls have two targets (0x{:X}, 0x{:X}), none is used", Found - Finder::ImageBase(), Target - Finder::ImageBase());
+                return {};
+            }
+            Found = Target;
+            Calls.push_back(reinterpret_cast<uint8_t*>(Site));
+            Log::Info(L"Finder: the bot manager's 0x{:X} calls AFortAthenaAIBotController::SetStartupInventory (0x{:X}) at 0x{:X}", Configure - Finder::ImageBase(),
+                Target - Finder::ImageBase(), Site - Finder::ImageBase());
+        }
+    }
+    if (Calls.empty())
+    {
+        Log::Info(L"Finder: the bot manager's SetStartupInventory calls not found, The Combine's bots don't count as eliminations");
+    }
+    return Calls;
+}
+
 bool Finder::ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset)
 {
     static bool bSearched = false;

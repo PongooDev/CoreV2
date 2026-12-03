@@ -843,7 +843,10 @@ bool FCoreAthenaBotManager::HasNativePlayerBots()
 
 void FCoreAthenaBotManager::BindNativeBotPawnDied(AController* Controller, AFortPawn* Pawn)
 {
-    AFortAthenaAIBotController::BindPossessedPawnDied(Controller, Pawn);
+    if (HasNativePlayerBots())
+    {
+        AFortAthenaAIBotController::BindPossessedPawnDied(Controller, Pawn);
+    }
 }
 
 FCoreAthenaBotManager::FProcessIo FCoreAthenaBotManager::ProcessIo()

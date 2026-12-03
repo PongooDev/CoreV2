@@ -1305,13 +1305,37 @@ void AFortAthenaAIBotController::HookCallSites()
 
 void AFortAthenaAIBotController::SetStartupInventoryCall(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory)
 {
-    This->SetStartupInventory(InStartupInventory);
+    if (HasStartupInventory())
+    {
+        This->SetStartupInventory(InStartupInventory);
+    }
+    else
+    {
+        SetStartupInventoryOG(This, InStartupInventory);
+    }
+    // Every bot of Epic's bot manager is configured with its pawn possessed, whenever it spawns: The Combine's come after the
+    // last phase change, where the game mode binds the match's pawns (#882).
+    BindPossessedPawnDied(This, Cast<AFortPawn>(reinterpret_cast<UObject*>(This->GetPawn())));
 }
 
 void AFortAthenaAIBotController::HookCallSite(uint8_t* Call)
 {
     SetStartupInventoryOG = reinterpret_cast<decltype(SetStartupInventoryOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5));
     Hooks::RedirectCall(L"AFortAthenaAIBotController::SetStartupInventory", Call, reinterpret_cast<void*>(&SetStartupInventoryCall));
+}
+
+void AFortAthenaAIBotController::HookConfigureCalls()
+{
+#if WITH_SERVER_CODE
+    if (!StaticClass() || HasStartupInventory() || SetStartupInventoryOG || !Member_StartupInventory.IsAvailable())
+    {
+        return;
+    }
+    for (uint8_t* Call : Finder::BotManagerSetStartupInventoryCalls(StartupInventoryOffset()))
+    {
+        HookCallSite(Call);
+    }
+#endif
 }
 
 namespace
@@ -1347,10 +1371,11 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
     // bot manager's dead-bot bookkeeping, takes no damage information), and the server stores no bot's elimination:
     // ClientReportKill has no caller left, and the only DeathInfo store with bInitialized is the knock's (0x13A6BE0,
     // bDBNO true). 21.40 does it in OnPossesedPawnDied, a UFUNCTION 11.00 doesn't have, bound to OnDied in OnPossess
-    // (intact, so not hooked): Core adds it to the class and binds it where the game mode binds the match's pawns.
-    // Only on builds running Epic's own bots; Core's backport stores its bots' deaths itself.
+    // (intact, so not hooked): Core adds it to the class and binds it in the bot manager's configure step, right after the
+    // possession (SetStartupInventoryCall), and where the game mode binds the match's pawns. For Epic's own bots only:
+    // Core's backport has controllers of this class too and stores its bots' deaths itself.
     AFortAthenaAIBotController* Bot = Pawn ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)) : nullptr;
-    if (!Bot || !FCoreAthenaBotManager::HasNativePlayerBots() || !AFortPlayerStateAthena::HasSetDeathInfo())
+    if (!Bot || FCoreAthenaBotManager::IsBotPawn(reinterpret_cast<UObject*>(Pawn)) || !AFortPlayerStateAthena::HasSetDeathInfo())
     {
         return;
     }

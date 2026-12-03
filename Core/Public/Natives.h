@@ -315,6 +315,15 @@ namespace Natives
     inline void (*AFortAthenaMutator_Bots_UnpauseWarmupFailSafe)(AFortAthenaMutator_Bots* This) = nullptr;
     inline uint8_t* AFortAthenaMutator_Bots_UnpauseWarmupFailSafeBinding = nullptr;
     inline int32_t AFortAthenaMutator_Bots_OnAllBotsSpawnedIndex = -1;
+    // 11.00 (CL-9603448 0x13F5670, CL-9562734 0x13F4FB0; named by its own log), Finder::ResolvePhoebeInitializeMMRInfosLive:
+    // builds the mutator's ELO spawning infos and bot count (the playlist's MaxPlayers less the reserved players).
+    // BeginPlay (slot 0x61, 0x13E33A0) runs it at once only with reserved players or -nomcp, otherwise binds it to the
+    // match assignment broadcast (AFortGameSessionDedicatedAthena slot 0x111, 0x1941770). Only -CoreBotMatch calls it.
+    inline void (*AFortAthenaMutator_Bots_InitializeMMRInfos)(AFortAthenaMutator_Bots* This) = nullptr;
+    // The mutator's count of the match assignment's players (+0x438 in both CLs; BeginPlay reads it from the game
+    // session's reservations), the `cmp [rcx+disp32], reg; jg` at InitializeMMRInfos' start. Its spawn check (0x13F6330)
+    // spawns no bot while it is 0 (without -nomcp), and the bot count is the playlist's MaxPlayers less it.
+    inline ptrdiff_t AFortAthenaMutator_Bots_AssignedPlayersOffset = -1;
     // 11.00 (CL-9603448), where UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation is stripped:
     // what AFortGameModeAthena::FinishRestartPlayer (0x12DD630) reads for a player who jumped, the component's jump flag
     // (+0xF2; 10.40's AFortPlayerController +0x616) and the controller's jump rotation (+0x608, 12 bytes; the same

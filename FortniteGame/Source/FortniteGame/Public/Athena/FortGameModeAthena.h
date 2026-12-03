@@ -138,6 +138,10 @@ public:
     // Gone in 7.20 (CL-4727874), with the failed assignment's handler ("Failed match assignment, restarting session.").
     DefineUProperty(float, FailedMatchAssignmentTimeout)
     static bool HasFailedMatchAssignmentTimeout() { return Member_FailedMatchAssignmentTimeout.IsAvailable(); }
+    // Config: HandleMatchHasStarted (11.00 CL-9603448 slot 0x107, 0x12E51C0) arms OnCheckForOrphanedServer after it when
+    // the match starts with no players and it is above 0; the check then ends the match ("Server detected to have been
+    // orphaned").
+    DefineUProperty(float, OrphanedServerCheckTime)
     DefineUProperty(UObject*, AISettings)
     static bool HasAISettings() { return Member_AISettings.IsAvailable(); }
     static ptrdiff_t AISettingsOffset() { return HasAISettings() ? Member_AISettings.GetOffsetChecked() : -1; }

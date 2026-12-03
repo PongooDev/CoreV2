@@ -549,6 +549,9 @@ namespace Finder
     // 11.00+: the pieces that let Phoebe's warmup pause end (Natives::AFortGameModeAthena_PauseWarmupOffset and the bots
     // mutator's). False on a build without Phoebe's pause.
     bool ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset);
+    // 11.00+: AFortAthenaMutator_Bots::InitializeMMRInfos (Natives::AFortAthenaMutator_Bots_InitializeMMRInfos), for the
+    // bots-only test match (-CoreBotMatch). False on a build without it.
+    bool ResolvePhoebeInitializeMMRInfosLive();
     bool ResolveAthenaMenuHero();
     bool ResolveAthenaHUDPawnBinding();
     bool ResolveMcpProfileQuery();

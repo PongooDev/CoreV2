@@ -15112,6 +15112,38 @@ bool Finder::ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset)
     return true;
 }
 
+bool Finder::ResolvePhoebeInitializeMMRInfosLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortAthenaMutator_Bots_InitializeMMRInfos != nullptr;
+    }
+    bSearched = true;
+    // Its first log (CL-9603448 0x13F56BD, CL-9562734 0x13F4FFD): the one reference to the string in both builds.
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(L"Phoebe:InitializeMMRInfos: You can't initilize Bots Spawning infos if Match ASsignement is not ready!");
+    const uintptr_t Initialize = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+    // `cmp [rcx+438h], r14d; jg` (44 39 B1 38 04 00 00 7F): the assigned players, tested before that log.
+    ptrdiff_t AssignedOffset = -1;
+    for (uintptr_t At = Initialize; At && At + 8 <= Initialize + 0x40 && AssignedOffset < 0; ++At)
+    {
+        const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
+        if ((Code[0] & 0xF0) == 0x40 && Code[1] == 0x39 && (Code[2] & 0xC7) == 0x81 && Code[7] == 0x7F)
+        {
+            AssignedOffset = *reinterpret_cast<const int32_t*>(At + 3);
+        }
+    }
+    if (!Initialize || AssignedOffset <= 0)
+    {
+        Log::Info(L"Finder: AFortAthenaMutator_Bots::InitializeMMRInfos not found ({} reference(s) to its log, assigned players +0x{:X})", Refs.size(), AssignedOffset);
+        return false;
+    }
+    Natives::AFortAthenaMutator_Bots_InitializeMMRInfos = reinterpret_cast<decltype(Natives::AFortAthenaMutator_Bots_InitializeMMRInfos)>(Initialize);
+    Natives::AFortAthenaMutator_Bots_AssignedPlayersOffset = AssignedOffset;
+    Log::Info(L"Finder: AFortAthenaMutator_Bots::InitializeMMRInfos at 0x{:X}, assigned players +0x{:X}", Initialize - Finder::ImageBase(), AssignedOffset);
+    return true;
+}
+
 namespace
 {
     std::vector<uint8_t*> StrippedStatEventCalls;

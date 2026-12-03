@@ -1404,6 +1404,8 @@ namespace
         int32_t StartRoom = -1;
         int32_t SessionRoomChecks = 0;
         FTimerHandle SessionRoomTimer;
+        // -CoreBotMatch with Epic's own bots (testing only): the bus start just before the warmup's countdown ends.
+        FTimerHandle BotMatchAircraftTimer;
     };
 
     std::string NarrowId(const std::wstring& Id)
@@ -2387,6 +2389,29 @@ namespace
         SetGameModeTimer(GameMode, Watch->ReportTimer, bWarmup ? WarmupReportInterval : WarmupAskInterval, &ReportWarmupOnTimer);
     }
 
+    // Testing only (-CoreBotMatch, a headless bots-only match) with Epic's own bots: at the countdown's end
+    // UpdateWarmupPhase (11.00 CL-9603448 0x13100A0) restarts the session when GetNumPlayers is 0, so the bus starts a
+    // second before it, through the StartAircraftPhase the warmup's end calls (0x130AEC0). Armed at the GetReady step,
+    // when the countdown's end is final.
+    void StartBotMatchAircraftBeforeWarmupEnd(AFortGameModeAthena* GameMode, FWarmupWatch& Watch, AFortGameStateAthena* GameState, float Now)
+    {
+        if (!Configuration::Get().bBotMatch || !FCoreAthenaBotManager::HasNativePlayerBots() || !Natives::AFortGameModeAthena_StartAircraftPhase
+            || !AFortGameStateAthena::HasWarmupCountdown() || GameState->WarmupCountdownEndTime <= 0.0f)
+        {
+            return;
+        }
+        SetGameModeTimer(GameMode, Watch.BotMatchAircraftTimer, std::max(GameState->WarmupCountdownEndTime - Now - 1.0f, 0.1f), [](AFortGameModeAthena* Athena)
+        {
+            AFortGameStateAthena* State = AthenaGameStateOf(Athena);
+            if (!State || State->GamePhase != EAthenaGamePhase::GetWarmup() || Athena->GetNumConnectedPlayers() > 0)
+            {
+                return;
+            }
+            Log::Info(L"Battle Royale bots: -CoreBotMatch: the bus leaves with no players, before the warmup's end restarts an empty session");
+            Natives::AFortGameModeAthena_StartAircraftPhase(Athena, false);
+        });
+    }
+
     // A new game phase step: the Setup step's start is kept (the warmup's start while it is held for the player bots),
     // and the Warmup step's countdown takes the backend's length at once.
     void WarmupStepChanged(AFortGameModeAthena* GameMode, uint8_t Step)
@@ -2405,6 +2430,10 @@ namespace
         else if (Step == EAthenaGamePhaseStep::GetWarmup())
         {
             UpdateWarmup(GameMode, *Watch);
+        }
+        else if (Step == EAthenaGamePhaseStep::GetGetReady())
+        {
+            StartBotMatchAircraftBeforeWarmupEnd(GameMode, *Watch, GameState, World->GetTimeSeconds());
         }
     }
 
@@ -4319,14 +4348,57 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
         return false;
     }
     AFortGameStateAthena* GameState = AthenaGameStateOf(this);
+    // Testing only (-CoreBotMatch, a headless bots-only match) with Epic's own bots: nobody is assigned, so the world's
+    // playlist (the map URL's playlistId) is set as OnGivenMatchAssignment's SetCurrentPlaylistId would, which places
+    // its Phoebe mutator, and the match starts with no ready players.
+    const bool bBotMatch = Configuration::Get().bBotMatch && FCoreAthenaBotManager::HasNativePlayerBots();
+    if (bBotMatch && GameState && !GameState->bPlaylistDataIsLoaded && !GameState->bPlaylistDataIsActivelyLoading && CurrentPlaylistId >= 0)
+    {
+        static FWeakObjectPtr PlaylistSetFor;
+        if (PlaylistSetFor.Get() != GameState)
+        {
+            PlaylistSetFor = FWeakObjectPtr(GameState);
+            Log::Info(L"Battle Royale bots: -CoreBotMatch: a match of Epic's bots only, on the world's playlist {}", static_cast<int32_t>(CurrentPlaylistId));
+            GameState->SetCurrentPlaylistId(static_cast<int32_t>(CurrentPlaylistId));
+        }
+    }
     if (!GameState || !GameState->bPlaylistDataIsLoaded)
     {
         return false;
+    }
+    // The bots mutator's BeginPlay waits for the match assignment's broadcast to build its spawning infos and bot count
+    // (InitializeMMRInfos), and spawns nothing while the assignment has no players. With no assignment the mutator is
+    // given the one player a match needs (the bots fill the rest of the playlist's MaxPlayers) and run here once the
+    // playlist is in.
+    if (bBotMatch && Finder::ResolvePhoebeInitializeMMRInfosLive())
+    {
+        static FWeakObjectPtr MMRInfosFor;
+        if (MMRInfosFor.Get() != GameState)
+        {
+            MMRInfosFor = FWeakObjectPtr(GameState);
+            for (AActor* Mutator : UGameplayStatics::GetAllActorsOfClass(this, AFortAthenaMutator_Bots::StaticClass()))
+            {
+                int32_t& AssignedPlayers = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(Mutator) + Natives::AFortAthenaMutator_Bots_AssignedPlayersOffset);
+                AssignedPlayers = std::max(AssignedPlayers, 1);
+                Log::Info(L"Battle Royale bots: -CoreBotMatch: {} builds its spawning infos with no match assignment ({} assigned player)", Mutator->GetName().ToStdString(), AssignedPlayers);
+                Natives::AFortAthenaMutator_Bots_InitializeMMRInfos(reinterpret_cast<AFortAthenaMutator_Bots*>(Mutator));
+            }
+        }
     }
     AFortVolumeManager* VolumeManager = static_cast<AFortVolumeManager*>(GameState->VolumeManager);
     if (!GameState->AreAllAdditionalPlaylistLevelsLoaded() || !GameState->AreAllAdditionalPlaylistLevelsVisible() || (VolumeManager && VolumeManager->AreIslandsLoading()))
     {
         return false;
+    }
+    if (bBotMatch)
+    {
+        // A match that starts with no players is an orphaned server to HandleMatchHasStarted, whose check then ends it
+        // OrphanedServerCheckTime later (10 minutes into a headless 11.00 match), mid-match; at 0 it isn't armed.
+        if (Member_OrphanedServerCheckTime.IsAvailable())
+        {
+            OrphanedServerCheckTime = 0.0f;
+        }
+        return true;
     }
     return Natives::AFortGameModeAthena_NumReadyPlayers && Natives::AFortGameModeAthena_NumReadyPlayers(this) >= WarmupRequiredPlayerCount;
 #else

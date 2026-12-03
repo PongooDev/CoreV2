@@ -8,7 +8,9 @@
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPoiVolume.h"
+#include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
 #include "Items/FortPickup.h"
@@ -88,6 +90,67 @@ void UFortServerBotManagerAthena::CheckForBotBrainActivation()
     AFortGameModeAthena* const GameMode = CachedGameMode;
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
     Log::Info(L"Battle Royale navigation: {}", UAthenaNavSystem::DescribeNavigationData(World));
+#endif
+}
+
+void UFortServerBotManagerAthena::SetPlayerBotsRestartLeft()
+{
+#if WITH_SERVER_CODE
+    AFortAthenaMutator_Bots* const BotMutator = IsAvailable() ? static_cast<AFortAthenaMutator_Bots*>(CachedBotMutator) : nullptr;
+    const ptrdiff_t PlayerBotsOffset = Natives::UFortServerBotManagerAthena_PlayerBotsOffset;
+    const ptrdiff_t RestartLeftOffset = Natives::UFortServerBotManagerAthena_PlayerBotsRestartLeftOffset;
+    if (!BotMutator || !BotMutator->bSpawnInAir || PlayerBotsOffset <= 0 || RestartLeftOffset <= 0 || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    // The restarted bots' trees must be allowed to run. A bot without a bus spot gets one from its free fall
+    // (UFortAthenaAIBotEvaluator_FreeFalling, 11.01 0x1247F80 -> 0x13C10F0): a bus drop POI volume whose actor bounds are
+    // within the mutator's MaxAroundBotDistanceToSearchPOIToLand, so the volumes need their bounds.
+    CheckForBotBrainActivation();
+    RefillBusDropCaches();
+    int32_t Volumes = 0;
+    if (HasBusDropCaches())
+    {
+        for (const FCachedPOIVolumeLocations& Entry : GetMember_CachedValidPOIVolumeLocations())
+        {
+            Volumes += Entry.POIVolume && Entry.POIVolume->RestoreActorBounds() ? 1 : 0;
+        }
+    }
+    const TArray<FFortServerBotInfo>& PlayerBots = *reinterpret_cast<const TArray<FFortServerBotInfo>*>(reinterpret_cast<const uint8_t*>(this) + PlayerBotsOffset);
+    TArray<FFortServerBotInfo>& PlayerBotsRestartLeft = *reinterpret_cast<TArray<FFortServerBotInfo>*>(reinterpret_cast<uint8_t*>(this) + RestartLeftOffset);
+    PlayerBotsRestartLeft.Reset();
+    TArray<AActor*> Bots;
+    for (const FFortServerBotInfo& Info : PlayerBots)
+    {
+        if (Info.BotController && Info.BotController->PrepareRestartInAir())
+        {
+            PlayerBotsRestartLeft.Add(Info);
+            Bots.Add(reinterpret_cast<AActor*>(Info.BotController));
+        }
+    }
+    AFortGameStateAthena* const GameState = CachedGameState;
+    const int32_t SquadMembers = GameState ? GameState->AddBotsToSquads(Bots) : 0;
+    Log::Info(L"Battle Royale bots: {} spawns its bots in the air: {} of {} bots wait for the players' restart to leave the warmup island ({} in their squad's map, {} POI volumes to land at)",
+        reinterpret_cast<UObject*>(BotMutator)->GetName().ToStdString(), PlayerBotsRestartLeft.Num(), PlayerBots.Num(), SquadMembers, Volumes);
+#endif
+}
+
+void UFortServerBotManagerAthena::RemovePlayerBotRestartLeft(const AFortAthenaAIBotController* BotController)
+{
+#if WITH_SERVER_CODE
+    const ptrdiff_t RestartLeftOffset = Natives::UFortServerBotManagerAthena_PlayerBotsRestartLeftOffset;
+    if (RestartLeftOffset <= 0)
+    {
+        return;
+    }
+    TArray<FFortServerBotInfo>& PlayerBotsRestartLeft = *reinterpret_cast<TArray<FFortServerBotInfo>*>(reinterpret_cast<uint8_t*>(this) + RestartLeftOffset);
+    for (int32_t Index = PlayerBotsRestartLeft.Num() - 1; Index >= 0; --Index)
+    {
+        if (PlayerBotsRestartLeft[Index].BotController == BotController)
+        {
+            PlayerBotsRestartLeft.RemoveAt(Index);
+        }
+    }
 #endif
 }
 

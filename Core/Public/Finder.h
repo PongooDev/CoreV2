@@ -592,6 +592,10 @@ namespace Finder
     // From 11.00: the bot controller's exit from the bus (Natives), the call after `cmp al, 4` in the blackboard observer
     // that one of UFortAthenaBTService_JumpOffBus's own (not ParentVTable's) slots binds. False where not found.
     bool ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTable, int32_t Slots);
+    // From 11.00: the bot manager's PlayerBots and PlayerBotsRestartLeft and the stripped call in the bots' restart in the
+    // air (Natives), off the call AFortAthenaMutator_SpawnInAir's own (not ParentVTable's) slots make on the game mode's
+    // ServerBotManager. All three or none.
+    bool ResolveBotRestartInAirLive(void** SpawnInAirVTable, void** ParentVTable, int32_t Slots, int32_t ServerBotManagerOffset, int32_t PlayerBotPawnOffset);
     // From 11.00: what Phoebe's looting needs where the build compiled it out (Natives::FAILootOctree_AddLootActor and the
     // bot manager's octree offset, UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea,
     // AFortAthenaAIBotController_DropItemsOnDeathCall). Each is looked for on its own and logged; false when none is found.

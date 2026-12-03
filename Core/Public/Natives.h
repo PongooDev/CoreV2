@@ -340,6 +340,17 @@ namespace Natives
     inline bool (*AFortAthenaAIBotController_ExitAircraft)(AActor* This) = nullptr;
     // The observer's call to it (CL-9562734 0x1244958), which Core redirects to AFortAthenaAIBotController::ExitAircraft.
     inline uint8_t* AFortAthenaAIBotController_ExitAircraftCall = nullptr;
+    // 11.00+: the bots of a playlist that skips the aircraft (Finder::ResolveBotRestartInAirLive; 11.01 CL-9728272).
+    // AFortAthenaMutator_SpawnInAir's restart override (slot 0xEF, 0x1446F50) places a restarted player in the air, then
+    // has the bot manager (0x13CC220; 21.40 keeps its SpawnAllRemainingBotsAroundPlayersTimerHandle and
+    // MaxNumberOfBotsToSpawnAroundPlayer) restart a share of PlayerBotsRestartLeft (+0x50) around that player. What is
+    // left after 10 s restarts at the mutator's own places (0x13CEE20). Nothing in 11.00 or 11.01 fills
+    // PlayerBotsRestartLeft.
+    inline ptrdiff_t UFortServerBotManagerAthena_PlayerBotsOffset = -1;
+    inline ptrdiff_t UFortServerBotManagerAthena_PlayerBotsRestartLeftOffset = -1;
+    // The third UFortGameDeathPenalty call (the penalty, PlayerBotPawn) of the bot's restart both use (0x10A7200, call
+    // 0x10A72C1), after the restart and before the pawn is moved to its place: stripped to the shared empty function.
+    inline uint8_t* AFortAthenaAIBotController_RestartInAirPenaltyCall = nullptr;
     // 11.00: the bot controller's behavior tree start (CL-9562734 0x10A90D0; Core's name, 21.40 keeps its
     // StopBehaviorTree): keeps InBehaviorTree (null: the kept BehaviorTree), and runs it (AAIController::RunBehaviorTree)
     // only while CachedBotManager is null or has bCanActivateBotsBrain (+0x3D0, 21.40's UAthenaAIServicePlayerBots name),

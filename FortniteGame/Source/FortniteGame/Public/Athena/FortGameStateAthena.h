@@ -404,6 +404,9 @@ public:
     // As the drop ends, Epic's player bots still aboard leave through their own UFortAthenaBTService_JumpOffBus, as
     // OnAircraftExitedDropZone forces the players out (Core's name). Nothing where the build has no native bots.
     void JumpBotsOffAircraft();
+    // The bots' squads where they leave the warmup without a bus (PlaceBotsInAircraft gives them theirs otherwise): each in
+    // its team's squad and the squad's map. How many are in the map.
+    int32_t AddBotsToSquads(const TArray<AActor*>& Bots);
 
     // From 6.20: AddManagedCharacterMovementComponent and RemoveManagedCharacterMovementComponent hand a character's
     // movement to the active AI mutator before AFortGameState's own list; the mutator's two are stripped, and their

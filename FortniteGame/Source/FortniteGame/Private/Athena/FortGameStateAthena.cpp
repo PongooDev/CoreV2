@@ -484,6 +484,61 @@ namespace
     };
     FBotsAboard BotsAboard;
 
+    // The bots' squads as they leave the warmup: where the game gave a team's bots none, a teammate's, else one clear of
+    // the match's squads, counting down from 255 as late players' do.
+    struct FBotSquads
+    {
+        TMap<uint8_t, uint8_t> TeamSquads;
+        uint8_t NextFreeSquad = 255;
+
+        static bool IsInUse(const AFortGameStateAthena* GameState, uint8_t Squad)
+        {
+            for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+            {
+                const AFortPlayerStateAthena* const Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+                if (Other && static_cast<uint8_t>(Other->SquadId) == Squad)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // The bot in its squad's map: UFortAthenaAIBotEvaluator_JumpOffBus (CL-9562734 0x124C4F0) picks a spot only for its
+        // squad's leader, AFortAthenaAIBotController::GetSquadLeader (0x109AA90), which walks the game state's squad map
+        // (+0x14A8, by SquadId). The server fills that map only through FGameMemberInfo's add (0x1337690; Core's
+        // AddPlayerStateToGameMemberInfo for the players), so with the bots never game members every bot's leader was
+        // null, no bot got a spot and none jumped on its own. UFortAthenaAIBotEvaluator_FreeFalling asks for the leader
+        // too when it picks the spot of a bot that had no bus. True once the bot is in the map.
+        bool Add(AFortGameStateAthena* GameState, AFortPlayerStateAthena* State)
+        {
+            if (!AFortPlayerStateAthena::HasSquadId() || !AFortGameStateAthena::HasGameMemberInfoArray())
+            {
+                return false;
+            }
+            const uint8_t Team = static_cast<uint8_t>(State->TeamIndex);
+            if (static_cast<uint8_t>(State->SquadId) == 0)
+            {
+                const uint8_t* const Shared = TeamSquads.Find(Team);
+                uint8_t Squad = Shared ? *Shared : 0;
+                for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+                {
+                    const AFortPlayerStateAthena* const Other = Squad == 0 ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState)) : nullptr;
+                    Squad = Other && Other != State && static_cast<uint8_t>(Other->TeamIndex) == Team ? static_cast<uint8_t>(Other->SquadId) : Squad;
+                }
+                while (Squad == 0 && NextFreeSquad > 0)
+                {
+                    Squad = IsInUse(GameState, NextFreeSquad) ? 0 : NextFreeSquad;
+                    --NextFreeSquad;
+                }
+                TeamSquads.Add(Team, Squad);
+                State->SquadId = Squad;
+            }
+            GameState->AddPlayerStateToGameMemberInfo(State);
+            return State->UniqueId.IsValid() && static_cast<uint8_t>(State->SquadId) != 0 && Natives::FGameMemberInfo_PostReplicatedAdd;
+        }
+    };
+
     // Core's drop fallback for one bot still aboard: the exit UFortAthenaBTService_JumpOffBus runs, with what Core restores
     // after it (AFortAthenaAIBotController::ExitAircraft). False when it stays.
     bool ExitBotFromAircraft(AActor* Controller)
@@ -602,22 +657,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     int32_t Bots = 0;
     int32_t InBus = 0;
     int32_t Restarted = 0;
-    // The squad a team's bots share where the game gave them none: a teammate's, else one clear of the match's squads,
-    // counting down from 255 as late players' do.
-    TMap<uint8_t, uint8_t> TeamSquads;
-    uint8_t NextFreeSquad = 255;
-    const auto SquadInUse = [this](uint8_t Squad)
-    {
-        for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(PlayerArray))
-        {
-            const AFortPlayerStateAthena* const Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
-            if (Other && static_cast<uint8_t>(Other->SquadId) == Squad)
-            {
-                return true;
-            }
-        }
-        return false;
-    };
+    FBotSquads Squads;
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(this, BotControllerClass))
     {
         AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
@@ -640,34 +680,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         }
         ++Boarded;
         BotsAboard.Bots.Add(TWeakObjectPtr<AActor>(Actor));
-        // The bot in its squad's map: UFortAthenaAIBotEvaluator_JumpOffBus (CL-9562734 0x124C4F0) picks a spot only for its
-        // squad's leader, AFortAthenaAIBotController::GetSquadLeader (0x109AA90), which walks the game state's squad map
-        // (+0x14A8, by SquadId). The server fills that map only through FGameMemberInfo's add (0x1337690; Core's
-        // AddPlayerStateToGameMemberInfo for the players), so with the bots never game members every bot's leader was
-        // null, no bot got a spot and none jumped on its own.
-        if (AFortPlayerStateAthena::HasSquadId() && HasGameMemberInfoArray())
-        {
-            const uint8_t Team = static_cast<uint8_t>(State->TeamIndex);
-            if (static_cast<uint8_t>(State->SquadId) == 0)
-            {
-                const uint8_t* const Shared = TeamSquads.Find(Team);
-                uint8_t Squad = Shared ? *Shared : 0;
-                for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(PlayerArray))
-                {
-                    const AFortPlayerStateAthena* const Other = Squad == 0 ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState)) : nullptr;
-                    Squad = Other && Other != State && static_cast<uint8_t>(Other->TeamIndex) == Team ? static_cast<uint8_t>(Other->SquadId) : Squad;
-                }
-                while (Squad == 0 && NextFreeSquad > 0)
-                {
-                    Squad = SquadInUse(NextFreeSquad) ? 0 : NextFreeSquad;
-                    --NextFreeSquad;
-                }
-                TeamSquads.Add(Team, Squad);
-                State->SquadId = Squad;
-            }
-            AddPlayerStateToGameMemberInfo(State);
-            BotsAboard.SquadMembers += State->UniqueId.IsValid() && static_cast<uint8_t>(State->SquadId) != 0 && Natives::FGameMemberInfo_PostReplicatedAdd ? 1 : 0;
-        }
+        BotsAboard.SquadMembers += Squads.Add(this, State) ? 1 : 0;
         // AIEvaluator_Global_IsInBus: the exit (CL-9562734 0x10945E0) and the forced exit (0x10A6400) clear it and
         // GetSquadLeader (0x109AA90) reads it, but nothing in 11.00 sets it (the boarding of bots is gone with it). The two
         // HasEverJumped keys start clear with it, as on MarvelcoCode's working server.
@@ -741,6 +754,21 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         bFallback ? L"not every bot is in its squad's map, so Core's fallback takes each bot out at its own random time over the drop"
                   : L"each bot jumps at the spot its own JumpOffBus evaluator picks");
 #endif
+}
+
+int32_t AFortGameStateAthena::AddBotsToSquads(const TArray<AActor*>& Bots)
+{
+    int32_t Members = 0;
+#if WITH_SERVER_CODE
+    FBotSquads Squads;
+    for (AActor* Bot : Bots)
+    {
+        AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Bot));
+        AFortPlayerStateAthena* const State = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+        Members += State && Squads.Add(this, State) ? 1 : 0;
+    }
+#endif
+    return Members;
 }
 
 void AFortGameStateAthena::JumpBotsOffAircraft()

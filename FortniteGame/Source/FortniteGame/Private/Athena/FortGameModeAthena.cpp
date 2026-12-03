@@ -3575,6 +3575,14 @@ void AFortGameModeAthena::HandleGamePhaseChanged()
 {
 #if WITH_SERVER_CODE
     FMatchEvents& Events = MatchEventsOf(this);
+    // From the warmup to the safe zones without a tick in between: SkipAircraft (11.01 0x12E9CA0) restarts the players as
+    // soon as this broadcast returns, so the bots' part can't wait for the next tick.
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(this);
+    UObject* const BotManager = GameState && GameState->GamePhase == EAthenaGamePhase::GetSafeZones() && Events.HandledPhase <= EAthenaGamePhase::GetWarmup() ? GetServerBotManager() : nullptr;
+    if (BotManager && UFortServerBotManagerAthena::StaticClass() && BotManager->IsA(UFortServerBotManagerAthena::StaticClass()))
+    {
+        reinterpret_cast<UFortServerBotManagerAthena*>(BotManager)->SetPlayerBotsRestartLeft();
+    }
     if (!Events.PhaseTimer.IsValid())
     {
         SetGameModeTimer(this, Events.PhaseTimer, NextTickDelay, &AfterGamePhaseChanged);

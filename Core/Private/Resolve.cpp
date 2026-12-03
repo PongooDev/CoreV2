@@ -22903,6 +22903,90 @@ uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t B
     return reinterpret_cast<uint8_t*>(Lea + 7);
 }
 
+bool Finder::ResolveBotRestartInAirLive(void** SpawnInAirVTable, void** ParentVTable, int32_t Slots, int32_t ServerBotManagerOffset, int32_t PlayerBotPawnOffset)
+{
+    static bool bSearched = false;
+    static bool bResolved = false;
+    if (bSearched)
+    {
+        return bResolved;
+    }
+    bSearched = true;
+
+    const auto FindInFunction = [](uintptr_t Function, std::initializer_list<int32_t> Pattern) -> uintptr_t
+    {
+        for (const auto& [Begin, End] : Finder::FunctionChunks(Function))
+        {
+            if (const uintptr_t Site = FindInstruction(Begin, End, Pattern))
+            {
+                return Site;
+            }
+        }
+        return 0;
+    };
+    const auto CallsOf = [](uintptr_t Function)
+    {
+        return IsInText(Function) && Finder::FunctionStart(Function) == Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    };
+
+    // The mutator's restart override (11.01 CL-9728272 0x1446F50): mov rcx, [rax+1288h] (ServerBotManager); test rcx, rcx;
+    // jz; lea r8, [rsp+60h]; mov rdx, rbx; call 0x13CC220.
+    uintptr_t AroundPlayer = 0;
+    for (int32_t Slot = 0; SpawnInAirVTable && ParentVTable && Slot < Slots && !AroundPlayer; ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(SpawnInAirVTable[Slot]);
+        if (!IsInText(Function) || reinterpret_cast<uintptr_t>(ParentVTable[Slot]) == Function || Finder::FunctionStart(Function) != Function)
+        {
+            continue;
+        }
+        const uintptr_t Site = FindInFunction(Function, { 0x48, 0x8B, -1, ServerBotManagerOffset & 0xFF, (ServerBotManagerOffset >> 8) & 0xFF, (ServerBotManagerOffset >> 16) & 0xFF,
+            (ServerBotManagerOffset >> 24) & 0xFF, 0x48, 0x85, 0xC9, 0x74 });
+        for (const auto& [Call, Target] : Site ? CallsOf(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (!AroundPlayer && Call > Site && Call < Site + 0x20)
+            {
+                AroundPlayer = Target;
+            }
+        }
+    }
+
+    // 0x13CC220: mov eax, [r14+58h] (PlayerBotsRestartLeft's count); test eax, eax; jle; cmp eax, [r14+38h] (PlayerBots');
+    // jg. Its entries are 16 bytes (shl r64, 4).
+    const uintptr_t Counts = AroundPlayer ? FindInFunction(AroundPlayer, { 0x8B, -1, -1, 0x85, 0xC0, 0x0F, 0x8E, -1, -1, -1, -1, 0x41, 0x3B, -1, -1, 0x0F, 0x8F }) : 0;
+    const bool bCounts = Counts && (Byte(Counts + 1) & 0xF8) == 0x40 && (Byte(Counts + 13) & 0xF8) == 0x40 && FindInFunction(AroundPlayer, { 0x48, 0xC1, -1, 0x04 });
+    const ptrdiff_t RestartLeft = bCounts ? static_cast<ptrdiff_t>(Byte(Counts + 2)) - 8 : -1;
+    const ptrdiff_t PlayerBots = bCounts ? static_cast<ptrdiff_t>(Byte(Counts + 14)) - 8 : -1;
+
+    // The bot's restart it calls (0x10A7200): mov rdx, [rbx+3F0h] (PlayerBotPawn); mov rcx, rsi; call the empty function.
+    uintptr_t Penalty = 0;
+    int32_t Matches = 0;
+    for (const auto& [Call, Restart] : CallsOf(AroundPlayer))
+    {
+        for (const auto& [Site, Target] : CallsOf(Restart))
+        {
+            if (Finder::IsStubFunction(Target) && Byte(Site - 10) == 0x48 && Byte(Site - 9) == 0x8B && (Byte(Site - 8) & 0xF8) == 0x90
+                && *reinterpret_cast<const int32_t*>(Site - 7) == PlayerBotPawnOffset && Byte(Site - 3) == 0x48 && Byte(Site - 2) == 0x8B && (Byte(Site - 1) & 0xF8) == 0xC8 && Site != Penalty)
+            {
+                ++Matches;
+                Penalty = Site;
+            }
+        }
+    }
+    if (Matches != 1 || RestartLeft <= 0 || PlayerBots <= 0 || RestartLeft == PlayerBots)
+    {
+        Log::Info(L"Finder: the player bots' restart in the air not found (around a player 0x{:X}, PlayerBots {}, PlayerBotsRestartLeft {}, {} stripped calls), bots stay on the warmup island where a playlist skips the aircraft",
+            AroundPlayer ? AroundPlayer - Finder::ImageBase() : 0, PlayerBots, RestartLeft, Matches);
+        return false;
+    }
+    Natives::UFortServerBotManagerAthena_PlayerBotsOffset = PlayerBots;
+    Natives::UFortServerBotManagerAthena_PlayerBotsRestartLeftOffset = RestartLeft;
+    Natives::AFortAthenaAIBotController_RestartInAirPenaltyCall = reinterpret_cast<uint8_t*>(Penalty);
+    Log::Info(L"Finder: the bot manager restarts its PlayerBotsRestartLeft (+0x{:X}, PlayerBots +0x{:X}) around a player placed in the air (0x{:X}); the bots' restart's stripped call is at 0x{:X}",
+        RestartLeft, PlayerBots, AroundPlayer - Finder::ImageBase(), Penalty - Finder::ImageBase());
+    bResolved = true;
+    return true;
+}
+
 bool Finder::ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset)
 {
     static bool bSearched = false;

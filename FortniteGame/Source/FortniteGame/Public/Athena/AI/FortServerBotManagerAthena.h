@@ -84,6 +84,15 @@ public:
     DefineUProperty(FVector, LastLocation)
 };
 
+// 21.40's name; 0x10 in 11.00 and 11.01 (21.40 adds DeathTimeStamp). An entry of the manager's unreflected PlayerBots and
+// PlayerBotsRestartLeft.
+struct FFortServerBotInfo
+{
+    AFortAthenaAIBotController* BotController;
+    const AFortPoiVolume* SelectedPoiVolume;
+};
+static_assert(sizeof(FFortServerBotInfo) == 0x10);
+
 // The game mode's player bot manager (8.20+; 10.40's Phoebe subclass is BP_PhoebeManager_C). Its constructor (10.40
 // CL-9380822 0x128FE90) registers its UpdatePrePhysics/UpdatePostPhysics tick functions with the level it is in, so it
 // is made with the game mode as its outer. SpawnBot (0x12B1C50) refuses to configure a bot without CachedGameMode or
@@ -151,6 +160,16 @@ public:
     // spawned or not, and never jumped off the bus. Once set, bots configured later start theirs in the configure step.
     void CheckForBotBrainActivation();
     bool CanActivateBotsBrain() const;
+
+    // 11.00+: a playlist whose bots mutator has bSpawnInAir skips the aircraft (AFortGameModeAthena::SkipAircraft, 11.01
+    // CL-9728272 0x12E9CA0), which restarts only the AFortPlayerControllerAthena. The bots follow through
+    // PlayerBotsRestartLeft (Natives): each player AFortAthenaMutator_SpawnInAir places has bots restarted around them, the
+    // rest restart at the mutator's places 10 s later. Nothing left in the build fills the list, so the bots stayed on the
+    // warmup island and fought there. Fills it with the living bots (Core's name; Epic's site wasn't found) as the phase
+    // leaves the warmup for the safe zones, which SkipAircraft sets right before it restarts the players.
+    void SetPlayerBotsRestartLeft();
+    // A bot that died before its restart: its controller is on its way out, and the list keeps plain pointers.
+    void RemovePlayerBotRestartLeft(const AFortAthenaAIBotController* BotController);
 
     // 11.00+: the bot names (PhoebeNameDataAsset: a default table, a China one, and one per matchmaking region; rows
     // FFortAthenaAIBotNameDataTableRow::Name) and whether the region's list is used.

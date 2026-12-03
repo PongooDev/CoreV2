@@ -217,11 +217,17 @@ void AFortAthenaAIBotController::InitializeInventory()
 namespace
 {
 #if WITH_SERVER_CODE
-    // AAIController::BrainComponent's UBrainComponent::IsRunning.
-    bool IsBrainRunning(AActor* Controller)
+    // AAIController::BrainComponent.
+    UObject* BrainOf(AActor* Controller)
     {
         static UProperty* const BrainProperty = AAIController::StaticClass() ? AAIController::StaticClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
-        UObject* const Brain = BrainProperty && Controller ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Controller) + BrainProperty->GetOffset_ForInternal()) : nullptr;
+        return BrainProperty && Controller ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Controller) + BrainProperty->GetOffset_ForInternal()) : nullptr;
+    }
+
+    // UBrainComponent::IsRunning.
+    bool IsBrainRunning(AActor* Controller)
+    {
+        UObject* const Brain = BrainOf(Controller);
         UFunction* const IsRunning = Brain ? Brain->FindFunction(FName(L"IsRunning")) : nullptr;
         Reflection::FParams Params(IsRunning, true);
         return IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue");
@@ -412,6 +418,97 @@ bool AFortAthenaAIBotController::ExitAircraft()
     TrackFreeFall();
 #endif
     return true;
+}
+
+bool AFortAthenaAIBotController::PrepareRestartInAir()
+{
+#if WITH_SERVER_CODE
+    static const FName HasEverJumpedKey(L"AIEvaluator_Global_HasEverJumpedFromBusKey");
+    static const FName HasEverJumpedAndLandedKey(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey");
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    if (!BotPawn || BotPawn->bIsDying)
+    {
+        return false;
+    }
+    UObject* const Brain = BrainOf(Self);
+    UFunction* const StopLogic = Brain ? Brain->FindFunction(FName(L"StopLogic")) : nullptr;
+    Reflection::FParams StopParams(StopLogic, true);
+    if (StopLogic)
+    {
+        StopParams.Call(Brain);
+    }
+    BotPawn->bCanBeDamaged = false;
+    // UFortAthenaAIBotEvaluator_FreeFalling (11.01 0x1247F80) does nothing while the player state has
+    // bHasEverSkydivedFromBus, which a glide in the warmup sets; UFortControllerComponent_Aircraft::EnterAircraft clears
+    // both for a bot that takes the bus.
+    AFortPlayerStateZone* const State = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    if (State && AFortPlayerStateZone::HasEverSkydivedFromBus())
+    {
+        State->bHasEverSkydivedFromBus = false;
+    }
+    if (State && AFortPlayerStateZone::HasEverSkydivedFromBusAndLanded())
+    {
+        State->bHasEverSkydivedFromBusAndLanded = false;
+    }
+    UObject* const Blackboard = BlackboardOf(Self);
+    SetBlackboardBool(Blackboard, HasEverJumpedKey, false);
+    SetBlackboardBool(Blackboard, HasEverJumpedAndLandedKey, false);
+    return true;
+#else
+    return false;
+#endif
+}
+
+void AFortAthenaAIBotController::RestartInAir()
+{
+#if WITH_SERVER_CODE
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    AActor* const BotPawn = reinterpret_cast<AActor*>(static_cast<AFortPlayerPawnAthena*>(PlayerBotPawn));
+    UWorld* const World = GetWorld();
+    if (!BotPawn || !World)
+    {
+        return;
+    }
+    BotPawn->bCanBeDamaged = true;
+    const int32_t ItemsTaken = ResetToStartingItems();
+    if (!IsBrainRunning(Self) && Natives::AFortAthenaAIBotController_StartBehaviorTree)
+    {
+        Natives::AFortAthenaAIBotController_StartBehaviorTree(Self, nullptr);
+    }
+    BotPawn->ForceNetUpdate();
+    BindBotPawnLanded();
+    TrackFreeFall();
+    // Log only: a line per bot, once its pawn is at its place and its tree has picked its spot.
+    const TWeakObjectPtr<AActor> WeakSelf(Self);
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakSelf, ItemsTaken]()
+    {
+        static const FName DiveDestinationKey(L"AIEvaluator_Dive_Destination");
+        AActor* const BotActor = WeakSelf.Get();
+        AFortAthenaAIBotController* const Bot = static_cast<AFortAthenaAIBotController*>(BotActor);
+        AFortPlayerPawnAthena* const FallingPawn = Bot ? static_cast<AFortPlayerPawnAthena*>(Bot->PlayerBotPawn) : nullptr;
+        if (!FallingPawn)
+        {
+            return;
+        }
+        const FVector Location = reinterpret_cast<AActor*>(FallingPawn)->GetTransform().GetLocation();
+        const FVector Dive = BlackboardVector(BotActor, DiveDestinationKey);
+        Log::Info(L"Phoebe: {} left the warmup island in the air: at ({:.0f}, {:.0f}, {:.0f}), skydiving {}, {}, {} warmup item(s) taken, behavior tree {}", Bot->GetName().ToStdString(),
+            Location.X, Location.Y, Location.Z, AFortPlayerPawnAthena::HasIsSkydiving() && FallingPawn->bIsSkydiving ? L"yes" : L"no",
+            IsUnsetLocation(Dive) ? std::wstring(L"no spot yet") : std::format(L"its spot {:.0f} m away at ({:.0f}, {:.0f}, {:.0f})", HorizontalDistance(Location, Dive) / 100.0f, Dive.X, Dive.Y, Dive.Z),
+            ItemsTaken, IsBrainRunning(BotActor) ? L"running" : L"stopped");
+    }), 1.0f, false);
+#endif
+}
+
+void AFortAthenaAIBotController::RestartInAirPenaltyCall(UObject* DeathPenalty, AFortPlayerPawnAthena* BotPawn)
+{
+    AController* const Controller = BotPawn ? static_cast<AController*>(reinterpret_cast<APawn*>(BotPawn)->Controller) : nullptr;
+    if (AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)))
+    {
+        Bot->RestartInAir();
+    }
 }
 
 FVector AFortAthenaAIBotController::EnsureBusDropDestination()
@@ -896,6 +993,50 @@ void AFortAthenaAIBotController::UpdateSlotItems()
 #endif
 }
 
+int32_t AFortAthenaAIBotController::ResetToStartingItems()
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const BotInventory = Inventory;
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    if (Role != ROLE_Authority || !BotInventory || !BotPawn)
+    {
+        return 0;
+    }
+    UFortAthenaAIBotInventoryItems* const StartupItems = Cast<UFortAthenaAIBotInventoryItems>(StartupInventory);
+    UFortWorldItem* Pickaxe = nullptr;
+    TArray<UFortWorldItem*> WarmupItems;
+    for (UFortWorldItem* Item : static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances)
+    {
+        UFortItemDefinition* const Definition = DefinitionOf(Item);
+        if (IsHarvestingTool(Definition))
+        {
+            Pickaxe = Pickaxe ? Pickaxe : Item;
+        }
+        else if (Item && !(StartupItems && static_cast<TArray<UFortItemDefinition*>&>(StartupItems->Items).Contains(Definition)))
+        {
+            WarmupItems.Add(Item);
+        }
+    }
+    for (UFortWorldItem* Item : WarmupItems)
+    {
+        AFortWeapon* const Held = BotPawn->CurrentWeapon;
+        if (Held && static_cast<FGuid>(Held->ItemEntryGuid) == static_cast<FGuid>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid))
+        {
+            BotPawn->RemoveAbilityWeapon(Held);
+        }
+        BotInventory->RemoveWorldItem(Item);
+    }
+    UpdateSlotItems();
+    if (UFortWeaponItemDefinition* const PickaxeWeapon = Cast<UFortWeaponItemDefinition>(DefinitionOf(Pickaxe)))
+    {
+        BotPawn->EquipWeaponDefinition(PickaxeWeapon, static_cast<FFortItemEntry&>(Pickaxe->ItemEntry).ItemGuid);
+    }
+    return WarmupItems.Num();
+#else
+    return 0;
+#endif
+}
+
 bool AFortAthenaAIBotController::SwapForBetterItem(UFortWorldItem* NewItem)
 {
 #if WITH_SERVER_CODE
@@ -1108,6 +1249,18 @@ void AFortAthenaAIBotController::HookCallSites()
     {
         Hooks::RedirectCall(L"AFortAthenaAIBotController::ExitAircraft", Natives::AFortAthenaAIBotController_ExitAircraftCall, reinterpret_cast<void*>(&ExitAircraftCall));
     }
+    // The bots' restart where the playlist skips the aircraft: without the redirect the list stays empty.
+    UClass* const SpawnInAirClass = AFortGameModeAthena::HasServerBotManager() && HasPlayerBotPawn() ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_SpawnInAir") : nullptr;
+    UClass* const MutatorClass = SpawnInAirClass ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaMutator") : nullptr;
+    UObject* const SpawnInAirDefault = SpawnInAirClass ? SpawnInAirClass->GetDefaultObject(false) : nullptr;
+    UObject* const MutatorDefault = MutatorClass ? MutatorClass->GetDefaultObject(false) : nullptr;
+    if (SpawnInAirDefault && MutatorDefault
+        && Finder::ResolveBotRestartInAirLive(*reinterpret_cast<void***>(SpawnInAirDefault), *reinterpret_cast<void***>(MutatorDefault), 0x130, AFortGameModeAthena::ServerBotManagerOffset(),
+            PlayerBotPawnOffset())
+        && !Hooks::RedirectCall(L"AFortAthenaAIBotController::RestartInAir", Natives::AFortAthenaAIBotController_RestartInAirPenaltyCall, reinterpret_cast<void*>(&RestartInAirPenaltyCall)))
+    {
+        Natives::UFortServerBotManagerAthena_PlayerBotsRestartLeftOffset = -1;
+    }
     UAthenaAISystem::HookStartPlay();
     // Looting's compiled-out pieces. What they run checks for Epic's own bots, so a build on Core's backport (whose bots
     // are this class too) is left as it was.
@@ -1229,6 +1382,11 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
 #if WITH_SERVER_CODE
     AFortPawn* DeadPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(DamagedActor));
     AFortPlayerStateAthena* PlayerState = AthenaStateOf(this);
+    UObject* const Manager = Member_CachedBotManager.IsAvailable() ? static_cast<UObject*>(CachedBotManager) : nullptr;
+    if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
+    {
+        reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->RemovePlayerBotRestartLeft(this);
+    }
     if (!DeadPawn || !PlayerState)
     {
         return;

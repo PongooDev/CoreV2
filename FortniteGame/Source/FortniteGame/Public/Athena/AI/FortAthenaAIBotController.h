@@ -103,6 +103,21 @@ public:
     // so BT_Phoebe goes on with its free fall (Dive, Glide; the Glide task sets HasEverJumpedFromBusAndLanded as it lands)
     // and its gameplay branch. True when the bot left the bus.
     bool ExitAircraft();
+    // 11.00+, where the playlist skips the aircraft (UFortServerBotManagerAthena::SetPlayerBotsRestartLeft): the bot waits
+    // up to 10 s on the warmup island for its restart. Its brain stops and it takes no damage until then, and what a glide
+    // in the warmup left is cleared as boarding the bus does. Best guess: Epic's server most likely destroyed the warmup
+    // pawn, as StartAircraftPhase does a player's (the restart, 11.01 CL-9728272 0x10A7200, turns the pawn class's
+    // AutoPossessAI off around it, for a fresh spawn); Core keeps the pawn, as the bus exit does. False for a bot without
+    // a living pawn.
+    bool PrepareRestartInAir();
+    // From the restart's stripped UFortGameDeathPenalty call (Natives::AFortAthenaAIBotController_RestartInAirPenaltyCall):
+    // the bot is restarted and skydiving (AFortAthenaMutator_SpawnInAir), its pawn is moved to its place next. The call's
+    // function is unknown; after the health's and the shield's, best guess the inventory's. The warmup's items go
+    // (ResetToStartingItems), the bot takes damage again, and its tree runs again (for ExitAircraft's reasons).
+    void RestartInAir();
+    // AFortPlayerControllerAthena::ResetToStartingItems for a bot (Core's): all but its pickaxe and StartupInventory's
+    // items goes, and the pickaxe is in hand. How many went.
+    int32_t ResetToStartingItems();
     // Redirects UFortAthenaBTService_JumpOffBus's observer call (Natives::AFortAthenaAIBotController_ExitAircraftCall) to
     // ExitAircraft, and the bot controller's name step's call to the stripped name pick (Finder::BotPlayerNameCall) to
     // UFortServerBotManagerAthena::GetBotName. Nothing where they aren't found.
@@ -138,6 +153,7 @@ private:
     void BindBotPawnLanded();
 
     static bool ExitAircraftCall(AFortAthenaAIBotController* This);
+    static void RestartInAirPenaltyCall(UObject* DeathPenalty, AFortPlayerPawnAthena* BotPawn);
     static void DropItemsOnDeathCall(const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory, int32_t Unused);
     static bool RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval);
     static inline ptrdiff_t InventoryOwnerInterfaceOffset = -1;

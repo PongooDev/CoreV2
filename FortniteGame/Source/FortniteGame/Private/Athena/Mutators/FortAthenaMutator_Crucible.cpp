@@ -115,9 +115,14 @@ void AFortAthenaMutator_Crucible::HookNatives()
     {
         Finder::ResolveBotBrainActivationLive(BehaviorTree->GetOffset_ForInternal());
     }
-    // The course bots' eliminations on 10.40; 11.00 has the same call redirected with its bots' inventory.
+    // The course bots' eliminations on 10.40 (11.00's aren't reported: AFortAthenaAIBotController::BindPossessedPawnDied).
     AFortAthenaAIBotController::HookConfigureCalls();
 #endif
+}
+
+bool AFortAthenaMutator_Crucible::IsInWorld(const UObject* WorldContextObject)
+{
+    return StaticClass() && WorldContextObject && UGameplayStatics::GetAllActorsOfClass(WorldContextObject, StaticClass()).Num() > 0;
 }
 
 void AFortAthenaMutator_Crucible::ActivateCourseBotBrains(AFortGameModeAthena* GameMode)
@@ -125,7 +130,7 @@ void AFortAthenaMutator_Crucible::ActivateCourseBotBrains(AFortGameModeAthena* G
 #if WITH_SERVER_CODE
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
     UObject* const Manager = World && StaticClass() && UFortServerBotManagerAthena::StaticClass() ? GameMode->GetServerBotManager() : nullptr;
-    if (!Manager || !Manager->IsA(UFortServerBotManagerAthena::StaticClass()) || UGameplayStatics::GetAllActorsOfClass(GameMode, StaticClass()).Num() == 0)
+    if (!Manager || !Manager->IsA(UFortServerBotManagerAthena::StaticClass()) || !IsInWorld(GameMode))
     {
         return;
     }

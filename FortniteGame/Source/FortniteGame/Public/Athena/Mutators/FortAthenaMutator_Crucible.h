@@ -42,6 +42,9 @@ public:
     // start, from the game phase change, before the spawners' first SpawnNow.
     static void ActivateCourseBotBrains(AFortGameModeAthena* GameMode);
 
+    // Whether the world is The Combine's: its playlist's modifiers placed this mutator. Core's name.
+    static bool IsInWorld(const UObject* WorldContextObject);
+
 private:
     // Registers the joined player as the run's participant, then their control type from their player state's Platform,
     // into CurrentControlType.

@@ -12,6 +12,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Containers/Set.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -1319,8 +1320,8 @@ void AFortAthenaAIBotController::SetStartupInventoryCall(AFortAthenaAIBotControl
     {
         SetStartupInventoryOG(This, InStartupInventory);
     }
-    // Every bot of Epic's bot manager is configured with its pawn possessed, whenever it spawns: The Combine's come after the
-    // last phase change, where the game mode binds the match's pawns (#882).
+    // Every bot of Epic's bot manager is configured with its pawn possessed, whenever it spawns: 10.40's Combine bots come
+    // after the last phase change, where the game mode binds the match's pawns (#882).
     BindPossessedPawnDied(This, Cast<AFortPawn>(reinterpret_cast<UObject*>(This->GetPawn())));
 }
 
@@ -1400,11 +1401,26 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
             ? L"added: a bot's death is stored in its player state (the kill feed)" : L"couldn't be added (no OnDied signature or UClass::FuncMap): bots' deaths have no kill feed line");
         return PossesedPawnDiedFunction != nullptr;
     }();
-    if (bAdded)
+    FMulticastScriptDelegate& OnDied = Pawn->OnDied;
+    if (!bAdded || OnDied.IsAlreadyBound(Bot, PossesedPawnDiedFunction->GetFName()))
     {
-        FMulticastScriptDelegate& OnDied = Pawn->OnDied;
-        OnDied.AddUniqueDynamic(Bot, PossesedPawnDiedFunction->GetFName());
+        return;
     }
+    // Chapter 2's Combine reports no course bot's elimination, 10.40's does: footage of 4 November 2019 (11.10) has neither
+    // the kill feed line nor "ELIMINATED", Season X's has both (#882). No client rule was found that hides it, so it was the
+    // server's; 11.00 and 11.01 doing as 11.10 is a best guess. The course goes on without this handler: each
+    // AthenaCrucibleSpawner binds its own OnDied_Bind to the pawn, which triggers its linked spawners.
+    if (FCoreAthenaBotManager::HasNativePlayerBots() && AFortAthenaMutator_Crucible::IsInWorld(reinterpret_cast<UObject*>(Pawn)))
+    {
+        static bool bLogged = false;
+        if (!bLogged)
+        {
+            bLogged = true;
+            Log::Info(L"The Combine: the course bots' deaths aren't reported (no kill feed line, no elimination), as in Chapter 2");
+        }
+        return;
+    }
+    OnDied.AddUniqueDynamic(Bot, PossesedPawnDiedFunction->GetFName());
 #endif
 }
 

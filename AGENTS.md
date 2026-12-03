@@ -51,15 +51,26 @@ The owner wants this gameserver built the way Epic built Fortnite's server. Shor
 - **Accuracy first.** Preserve each build as Epic shipped it. Keep the build's own bugs; fix them only if they make the game unplayable. From 8.30 the player bots are Epic's own (Phoebe), so Core's bot backport only gets needed fixes.
 - **Unreal Engine code.** Write it like Epic's code: TArray, TMap, TSet, FString, FName, TFunction, TOptional, not std:: containers. Convert std:: containers in code you touch. Keep it clean and readable.
 - **Comments only where they help the next agent:** addresses, why a gate exists, non-obvious engine facts. No explanations written for the owner.
+- **Best guesses are approved.** If Epic's exact function or call site can't be found after a short search, ship the fix at the best-guess place, from the game's own trigger, with a comment saying what Epic likely calls. Never stop at "found the cause but not where to put it".
+- **Resolve dynamically.** Read values at runtime from the build's own data (finders, reflected properties, world actors, tags, map data) instead of hardcoding coordinates, IDs or offsets, so fixes carry to later builds. A fixed value is a last resort, with a comment saying why.
+- **Backend answers from real state.** Core-Backend routes build their responses from accounts, profiles, parties and bans, as Epic's services did; constants only where Epic's answer never varied.
 - **Doubtful reports get little effort.** Build behaviour, things never in the game, and things not confirmed broken get a short comment asking the reporter to confirm on Core with the build and logs, or are closed as the build's own behaviour. Spend agent time only on confirmed, Core-caused problems.
 
 ## Safety
 - **Don't break older builds.** Every change must keep 1.1+ working: gate on classes, properties and finders existing, keep finders additive (old patterns first), and keep fallbacks.
 - **No CoreClient.dll fixes.**
-- **No Fortnite client launches** unless the owner OKs it. **No full-match runs.** Headless server boots via `Core-Docs/Tools/run_server_dev.py` on a test backend port are fine; never use 5595.
+- **No Fortnite client launches** unless the owner OKs it. **No full-match runs** (the only exception was the owner's 2026-12-03 11.00 Phoebe accuracy workflow, now finished). Headless server boots via the core MCP's `boot_test_server` (or `Core-Docs/Tools/run_server_dev.py`) on a test backend port are fine; never use 5595.
 - **Report honestly.** Say what was only checked statically and what a live match still has to confirm.
 
 ## Workflow
+- **Starting a coordinator session** (including on another Claude account):
+  - read `D:\CoreWork\HANDOFF.md`, especially the "11.00 unstrip queue" and the latest Phoebe entries;
+  - run the core MCP's `project_status`;
+  - recreate the Issue/PR watch cron. It is session-only, so it doesn't survive a new session. The prompt and schedule are in the `core-issue-triage` skill, section 7.
+- **Agents:**
+  - one standard subagent per issue, with a worktree under `D:\CoreWork` and a brief that points at `D:\CoreWork\agent-rules.md`;
+  - builds and boots only through the core MCP, at most 3 builds at once;
+  - the coordinator reviews, deploys (`deploy_main_build`), restarts the backend (`restart_backend`), and comments on and closes issues.
 - **Don't wait on Core-Backend CI.** Agents push and report without waiting for the push's CI run. The coordinator checks the run afterwards and gets a red run fixed.
 <!-- END CLAUDE.md copy -->
 

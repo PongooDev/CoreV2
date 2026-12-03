@@ -11,6 +11,7 @@
 #include "Log.h"
 #include "Natives.h"
 #include "Player/FortPlayerState.h"
+#include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
@@ -36,6 +37,17 @@ void AFortAthenaMutator_Crucible::DetermineControlType()
     if (!PlayerState)
     {
         return;
+    }
+    // 🟡 Inferred: RegisterParticipant (10.40 0x12DF7A0, 11.00 CL-9562734 0x1426E70) has no caller left but its exec,
+    // so the run had no participant: UploadStats (from TriggerCourseFinish) sent nothing and the best times were never
+    // retrieved (Core-Backend #481). It stores the controller and its player state's unique id, then retrieves the
+    // participant's 18 crucible_* stats; it returns at once without a unique id or once a participant is set. This timer
+    // is the one that waits on the joined player, so it registers them here.
+    if (UFunction* const Register = FindStaticFunction_RegisterParticipant())
+    {
+        Reflection::FParams Params(Register);
+        Params.Set(L"AthenaPC", reinterpret_cast<UObject*>(Controller));
+        Params.Call(this);
     }
     // 🟡 Inferred (21.40 keeps only DetermineControlTypeTimerHandle): the mapping is the build's own, from
     // GetCurrentControlState's client branch (11.00 0x141C620): AND or IOS is Touch, XBL, PSN or SWT Gamepad, any other

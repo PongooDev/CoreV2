@@ -27,6 +27,7 @@ class AFortAthenaMutator_Crucible : public AFortAthenaMutator
 public:
     DefineUProperty(EFortCrucibleControlType, CurrentControlType)
     DefineUProperty(float, LatestServerTime)
+    DefineUFunction(RegisterParticipant)
 
     // Puts DetermineControlType into the timer FortGameModeAthena_OnPostLogin binds (10.40+). Logged once at boot.
     static void HookNatives();
@@ -42,7 +43,8 @@ public:
     static void ActivateCourseBotBrains(AFortGameModeAthena* GameMode);
 
 private:
-    // The registered player's control type from their player state's Platform, into CurrentControlType.
+    // Registers the joined player as the run's participant, then their control type from their player state's Platform,
+    // into CurrentControlType.
     void DetermineControlType();
     static void DetermineControlTypeHK(AFortAthenaMutator_Crucible* This);
 

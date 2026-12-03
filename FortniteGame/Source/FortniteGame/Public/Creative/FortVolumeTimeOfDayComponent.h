@@ -21,7 +21,7 @@ class EAthenaTimeOfDayOverride
 };
 
 // The light, sky light, fog and post-process a time of day manager is told to use instead of its day phases' (9.30+;
-// the post-process actor class 10.00+). The manager replicates it (DirectOverrides) and each client's
+// the post-process actor class 10.00+, the fog's start distance 11.01+). The manager replicates it (DirectOverrides) and each client's
 // OnRep_DirectOverrides applies it (intact).
 struct FTimeOfDayDirectOverrides
 {
@@ -32,13 +32,16 @@ struct FTimeOfDayDirectOverrides
     DefineBitfieldUProperty(bOverrideSkyLightColor)
     DefineBitfieldUProperty(bOverrideFogDensity)
     DefineBitfieldUProperty(bOverrideFogColor)
+    DefineBitfieldUProperty(bOverrideFogStartDistance)
     DefineUProperty(float, OverriddenLightIntensity)
     DefineUProperty(FLinearColor, OverriddenLightColor)
     DefineUProperty(float, OverriddenSkyLightIntensity)
     DefineUProperty(FLinearColor, OverriddenSkyLightColor)
     DefineUProperty(float, OverriddenFogDensity)
+    DefineOptionalUProperty(float, OverriddenFogStartDistance)
     DefineUProperty(FLinearColor, OverriddenFogColor)
     DefineOptionalUProperty(UClass*, OverriddenPostProcessActorClass)
+    static bool HasFogStartDistance() { return Member_bOverrideFogStartDistance.IsAvailable() && Member_OverriddenFogStartDistance.IsAvailable(); }
 };
 
 // The sky, sun and fog of a world, or of one Creative island (UFortVolumeTimeOfDayComponent's own).
@@ -86,10 +89,11 @@ public:
     // conversion of the settings to the light's and sky light's intensity and colour, the fog's density and colour and,
     // 10.00+, the post-process actor class (PostProcessOverrideActorClasses, filled by its constructor). Clears every
     // output first and sets those whose setting isn't NoOverride. 9.30's takes no PostProcessActorClass (the extra
-    // argument is ignored). Returns 2 when it overrides any, 0 otherwise.
+    // argument is ignored). From 11.01 (CL-9728272 slot 0x121 0x144CF50) it takes the fog's start distance after its
+    // density, as FTimeOfDayDirectOverrides has it. Returns 2 when it overrides any, 0 otherwise.
     static bool HasShouldOverrideLighting();
     uint8_t FortGameStateAthena_ShouldOverrideLighting(TOptional<float>& LightIntensity, TOptional<FLinearColor>& LightColor, TOptional<float>& SkyLightIntensity,
-        TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<FLinearColor>& FogColor, UClass*& PostProcessActorClass);
+        TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<float>& FogStartDistance, TOptional<FLinearColor>& FogColor, UClass*& PostProcessActorClass);
 };
 
 struct FFortVolumeTimeOfDayConfig

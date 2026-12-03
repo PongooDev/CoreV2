@@ -59,12 +59,18 @@ bool AFortAthenaMutator_TODOverride::HasShouldOverrideLighting()
 }
 
 uint8_t AFortAthenaMutator_TODOverride::FortGameStateAthena_ShouldOverrideLighting(TOptional<float>& LightIntensity, TOptional<FLinearColor>& LightColor,
-    TOptional<float>& SkyLightIntensity, TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<FLinearColor>& FogColor, UClass*& PostProcessActorClass)
+    TOptional<float>& SkyLightIntensity, TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<float>& FogStartDistance, TOptional<FLinearColor>& FogColor,
+    UClass*& PostProcessActorClass)
 {
     PostProcessActorClass = nullptr;
     if (!HasShouldOverrideLighting())
     {
         return 0;
+    }
+    if (FTimeOfDayDirectOverrides::HasFogStartDistance())
+    {
+        return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldOverrideLightingIndex, &LightIntensity, &LightColor, &SkyLightIntensity, &SkyLightColor,
+            &FogDensity, &FogStartDistance, &FogColor, &PostProcessActorClass);
     }
     return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldOverrideLightingIndex, &LightIntensity, &LightColor, &SkyLightIntensity, &SkyLightColor,
         &FogDensity, &FogColor, &PostProcessActorClass);
@@ -120,10 +126,11 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
     TOptional<float> SkyLightIntensity;
     TOptional<FLinearColor> SkyLightColor;
     TOptional<float> FogDensity;
+    TOptional<float> FogStartDistance;
     TOptional<FLinearColor> FogColor;
     UClass* PostProcessActorClass = nullptr;
     const bool bOverridesLighting = bCanOverrideLighting
-        && TODMutator->FortGameStateAthena_ShouldOverrideLighting(LightIntensity, LightColor, SkyLightIntensity, SkyLightColor, FogDensity, FogColor, PostProcessActorClass) != 0;
+        && TODMutator->FortGameStateAthena_ShouldOverrideLighting(LightIntensity, LightColor, SkyLightIntensity, SkyLightColor, FogDensity, FogStartDistance, FogColor, PostProcessActorClass) != 0;
     // FTimeOfDayDirectOverrides is plain data (WithZeroConstructor): zeroed, it overrides nothing.
     TArray<uint8_t> OverridesData;
     if (bCanOverrideLighting)
@@ -222,6 +229,11 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
         Overrides->OverriddenSkyLightColor = SkyLightColor.IsSet() ? SkyLightColor.GetValue() : FLinearColor{};
         Overrides->bOverrideFogDensity = FogDensity.IsSet();
         Overrides->OverriddenFogDensity = FogDensity.IsSet() ? FogDensity.GetValue() : 0.0f;
+        if (FTimeOfDayDirectOverrides::HasFogStartDistance())
+        {
+            Overrides->bOverrideFogStartDistance = FogStartDistance.IsSet();
+            Overrides->OverriddenFogStartDistance = FogStartDistance.IsSet() ? FogStartDistance.GetValue() : 0.0f;
+        }
         Overrides->bOverrideFogColor = FogColor.IsSet();
         Overrides->OverriddenFogColor = FogColor.IsSet() ? FogColor.GetValue() : FLinearColor{};
         Overrides->OverriddenPostProcessActorClass = PostProcessActorClass;

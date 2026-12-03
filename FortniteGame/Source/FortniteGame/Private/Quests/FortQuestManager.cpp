@@ -1231,6 +1231,9 @@ namespace
         FName RowName;
         int32_t Count = 0;
         int32_t TimesGranted = 0;
+        // 21.40's FXPEventState::bDisabled: the row earns nothing in this match (a once-a-day accolade already earned
+        // today).
+        bool bDisabled = false;
     };
     TArray<FXPEventState> XPEventStates;
 
@@ -1258,7 +1261,59 @@ namespace
         return nullptr;
     }
 
-    FXPEventState& XPEventStateOf(UFortPlayerControllerAthenaXPComponent* XPComponent, FName RowName)
+    // 11.00's daily punch card, the athena item MedalsPunchCard:dailypunchcard: medal_punch_list holds the template ids of
+    // the medals that punched it today, "" for a punch not made yet. The backend starts a new day's card empty.
+    class UFortMedalsPunchCardItem : public UObject
+    {
+        DefineUnrealClass(UFortMedalsPunchCardItem, FortniteGame)
+
+    public:
+        DefineUProperty(TArray<FString>, medal_punch_list)
+    };
+
+    UFortAccoladeItemDefinition* LoadAccolade(const FPrimaryAssetId& Accolade);
+
+    // Whether the player already earned a once-a-day accolade (UFortAccoladeItemDefinition::bOnlyAllowOncePerDay,
+    // 11.00's AccoladeId_FirstMatchOfDay) today: it is on the daily punch card of the athena profile the quest manager is
+    // bound to. The client finds the card the same way (CL-9562734 RVA 0x3B62420: the profile's items by the template id
+    // MedalsPunchCard:dailypunchcard, RVA 0x3B537E0); the server's profile makes its items with itself as their outer.
+    // 🟡 Epic's server check is compiled out of 11.00; 21.40 disables the row in its XPEventState (bDisabled,
+    // UFortQuestManagerComponent_Athena::InitializeXpTableState), which is where Core puts it.
+    bool IsOnceADayAccoladeEarnedToday(UFortQuestManager* QuestManager, const FPrimaryAssetId& Accolade)
+    {
+        if (!UFortAccoladeItemDefinition::HasOnlyAllowOncePerDay() || !UFortMedalsPunchCardItem::StaticClass())
+        {
+            return false;
+        }
+        UObject* Profile = static_cast<FWeakObjectPtr&>(QuestManager->BoundProfile).Get();
+        UFortAccoladeItemDefinition* Definition = Profile ? LoadAccolade(Accolade) : nullptr;
+        if (!Definition || !Definition->bOnlyAllowOncePerDay)
+        {
+            return false;
+        }
+        // The card's entries are the match report's template ids ("Accolades:AccoladeId_FirstMatchOfDay"): their name.
+        const std::wstring Name = Accolade.PrimaryAssetName.ToString().ToStdString();
+        for (TObjectIterator<UFortMedalsPunchCardItem> It; It; ++It)
+        {
+            if (It->GetOuter() != Profile)
+            {
+                continue;
+            }
+            const TArray<FString>& Punches = It->medal_punch_list;
+            for (const FString& Punch : Punches)
+            {
+                const std::wstring Entry = Punch.ToStdString();
+                const size_t Colon = Entry.find(L':');
+                if (_wcsicmp((Colon == std::wstring::npos ? Entry : Entry.substr(Colon + 1)).c_str(), Name.c_str()) == 0)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    FXPEventState& XPEventStateOf(UFortQuestManager* QuestManager, UFortPlayerControllerAthenaXPComponent* XPComponent, FName RowName, const FPrimaryAssetId& Accolade)
     {
         const FWeakObjectPtr Weak(XPComponent);
         for (FXPEventState& State : XPEventStates)
@@ -1268,7 +1323,15 @@ namespace
                 return State;
             }
         }
-        const int32_t Index = XPEventStates.Add(FXPEventState{ Weak, RowName, 0, 0 });
+        FXPEventState NewState{ Weak, RowName, 0, 0 };
+        NewState.bDisabled = IsOnceADayAccoladeEarnedToday(QuestManager, Accolade);
+        if (NewState.bDisabled)
+        {
+            Log::Info(L"XP events: {} already earned {} today (the daily punch card holds it), {} is off for the match",
+                XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(), Accolade.PrimaryAssetName.ToString().ToStdString(),
+                RowName.ToString().ToStdString());
+        }
+        const int32_t Index = XPEventStates.Add(NewState);
         return XPEventStates[Index];
     }
 
@@ -1481,8 +1544,8 @@ namespace
                     continue;
                 }
             }
-            FXPEventState& State = XPEventStateOf(XPComponent, Pair.Key);
-            if (Row->bOnceOnly && State.TimesGranted > 0)
+            FXPEventState& State = XPEventStateOf(QuestManager, XPComponent, Pair.Key, Accolade);
+            if (State.bDisabled || (Row->bOnceOnly && State.TimesGranted > 0))
             {
                 continue;
             }

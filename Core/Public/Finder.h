@@ -811,6 +811,12 @@ namespace Finder
     bool ResolveAbilityWeaponLive(ptrdiff_t CurrentWeaponListOffset, ptrdiff_t LastEquippedWeaponGuidOffset);
     bool ResolveWeaponAmmoLive(ptrdiff_t AmmoCountOffset, ptrdiff_t ItemEntryGuidOffset);
     bool IsStubFunction(uintptr_t Function);
+    // The function's one direct call whose target Stripped accepts; null with none or several.
+    uint8_t* StrippedCallIn(uintptr_t Function, bool (*Stripped)(uintptr_t));
+    // StrippedCallIn for an exec: its call of the native's stripped body.
+    uint8_t* StrippedBodyCall(UFunction* Function, bool (*Stripped)(uintptr_t));
+    // Whether the native's exec ends in a stub (IsStubFunction): its last call, or the tail jump of one without a frame.
+    bool ExecRunsStub(UFunction* Function);
     bool IsGetWorldStub(uintptr_t Function, uintptr_t Super);
     // The stripped ABuildingContainer::SpawnLoot that logs its call before IsGetWorldStub's body; 0 when the build has none.
     uintptr_t LoggedSpawnLootStub();

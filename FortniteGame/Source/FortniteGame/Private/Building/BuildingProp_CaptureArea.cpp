@@ -288,54 +288,6 @@ namespace
         return Function && std::memcmp(reinterpret_cast<const void*>(Function), Bytes.begin(), Bytes.size()) == 0;
     }
 
-    // The exec's direct call into its stripped body: the one call whose target Stripped accepts.
-    uint8_t* StrippedBodyCall(UFunction* Function, bool (*Stripped)(uintptr_t))
-    {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        const uintptr_t End = Exec ? Finder::FunctionEnd(Exec) : 0;
-        if (!Exec || !End || End - Exec > 0x300)
-        {
-            return nullptr;
-        }
-        uint8_t* Site = nullptr;
-        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Exec))
-        {
-            if (Stripped(Target))
-            {
-                if (Site)
-                {
-                    return nullptr;
-                }
-                Site = reinterpret_cast<uint8_t*>(Call);
-            }
-        }
-        return Site;
-    }
-
-    // An exec that ends in the shared empty function: its last call, or the tail jump of one without a frame (no parameters;
-    // it has no unwind entry, so no FunctionEnd: 0x7FF6F8F350E0 is P_FINISH and the jump, 0x19 bytes).
-    bool ExecRunsStub(UFunction* Function)
-    {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        if (!Exec)
-        {
-            return false;
-        }
-        if (Finder::FunctionEnd(Exec))
-        {
-            const auto Calls = Finder::DecodedDirectCalls(Exec);
-            return !Calls.empty() && Finder::IsStubFunction(Calls.back().second);
-        }
-        for (uintptr_t Site = Exec; Site < Exec + 0x20; ++Site)
-        {
-            if (*reinterpret_cast<const uint8_t*>(Site) == 0xE9)
-            {
-                return Finder::IsStubFunction(Finder::RelativeTarget(Site, 1, 5));
-            }
-        }
-        return false;
-    }
-
     void RedirectStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t), void* Body, const wchar_t* Name)
     {
         if (!Function)
@@ -343,7 +295,7 @@ namespace
             Log::Error(L"Finder: {} not found", Name);
             return;
         }
-        uint8_t* const Call = StrippedBodyCall(Function, Stripped);
+        uint8_t* const Call = Finder::StrippedBodyCall(Function, Stripped);
         if (!Call)
         {
             Log::Info(L"Finder: {} is native in this build", Name);
@@ -367,7 +319,7 @@ void ABuildingProp_CaptureArea::HookInventoryChangedNatives()
         return;
     }
     // All three or none: they share InventoryChangedHandlesMap.
-    if (!ExecRunsStub(Bind) || !ExecRunsStub(Unbind) || !ExecRunsStub(UnbindAll))
+    if (!Finder::ExecRunsStub(Bind) || !Finder::ExecRunsStub(Unbind) || !Finder::ExecRunsStub(UnbindAll))
     {
         Log::Info(L"Finder: ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent is native in this build");
         return;

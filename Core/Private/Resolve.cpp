@@ -18683,6 +18683,54 @@ bool Finder::IsStubFunction(uintptr_t Function)
         || Finder::BodyIs(Function, { 0x0F, 0x57, 0xC0, 0xC3 });
 }
 
+uint8_t* Finder::StrippedCallIn(uintptr_t Function, bool (*Stripped)(uintptr_t))
+{
+    uint8_t* Site = nullptr;
+    for (const auto& [Call, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (Stripped(Target))
+        {
+            if (Site)
+            {
+                return nullptr;
+            }
+            Site = reinterpret_cast<uint8_t*>(Call);
+        }
+    }
+    return Site;
+}
+
+uint8_t* Finder::StrippedBodyCall(UFunction* Function, bool (*Stripped)(uintptr_t))
+{
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    const uintptr_t End = Exec ? Finder::FunctionEnd(Exec) : 0;
+    return End && End - Exec <= 0x300 ? StrippedCallIn(Exec, Stripped) : nullptr;
+}
+
+bool Finder::ExecRunsStub(UFunction* Function)
+{
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    if (!Exec)
+    {
+        return false;
+    }
+    if (Finder::FunctionEnd(Exec))
+    {
+        const auto Calls = Finder::DecodedDirectCalls(Exec);
+        return !Calls.empty() && Finder::IsStubFunction(Calls.back().second);
+    }
+    // One without parameters has no unwind entry, so no FunctionEnd: 11.00's shared one (CL-9603448 0x7FF6F8F350E0) is
+    // P_FINISH and the jump, 0x19 bytes.
+    for (uintptr_t Site = Exec; Site < Exec + 0x20; ++Site)
+    {
+        if (Byte(Site) == 0xE9)
+        {
+            return Finder::IsStubFunction(Finder::RelativeTarget(Site, 1, 5));
+        }
+    }
+    return false;
+}
+
 // A stripped body that still calls UObject::GetWorld and drops the result, and otherwise only calls Super (or nothing).
 // 2.4.2 leaves these: ABuildingContainer::SpawnLoot is `if (Role == ROLE_Authority) GetWorld(); return false;`
 // (0x4B29A0) and its PostUpdate calls the stripped ABuildingSMActor::PostUpdate (0x4AA8B0), then tail-jumps to

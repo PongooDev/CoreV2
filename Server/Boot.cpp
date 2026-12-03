@@ -74,6 +74,7 @@
 #include "Creative/FortMinigameSettingsBuilding.h"
 #include "Creative/FortVolumeTimeOfDayComponent.h"
 #include "Minigame/FortMinigame.h"
+#include "Minigame/FortMinigameItemListComponent.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "OnlineSubsystemImpl.h"
 #include "OnlineVoiceImpl.h"
@@ -616,6 +617,8 @@ static void InstallHooks()
             // 11.00 Creative: the Capture Area's item capture (CaptureItemsFromPickup / FromPlayer, RemoveItemsFromPlayer, stripped) and its
             // watch on the inventories of the players inside (BindToControllerInventoryChangedEvent, stripped).
             ABuildingProp_CaptureArea::HookCallSites();
+            // 11.00 Creative: the devices' item lists (AddItem, AddItemsFromSpawnParams, RemoveItem, ClearItems, stripped).
+            UFortMinigameItemListComponent::HookNatives();
             // 7.40+ Creative: the radio's track and playback options (StartSongForOptionsChange, stripped).
             ABuildingPropMusicPlayer::HookNatives();
             // 9.10 Creative: device and prop options (SetPropertyOverrideValues, stripped).

@@ -352,6 +352,10 @@ namespace Natives
     // that hands the droppable items it gathered, PlayerBotPawn and Inventory to the shared empty function.
     // Finder::ResolvePhoebeLootLive.
     inline uint8_t* AFortAthenaAIBotController_DropItemsOnDeathCall = nullptr;
+    // 11.00: UFortAthenaAIBotEvaluator_Loot's initialisation (own slot 0x48; CL-9562734 0x12405B0, CL-9603448 0x1240C70)
+    // stores the server bot manager in CachedServerManager from a call to the shared `xor eax, eax; ret` (0x124076B,
+    // CL-9603448 0x1240E2B; the behavior tree component in rcx). Finder::LootEvaluatorServerBotManagerCall.
+    inline uint8_t* UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall = nullptr;
     // What AFortGameMode::SpawnDefaultPawnFor_Implementation binds a player's start spot with when they have no home
     // actor yet (6.02 0x1244330, 6.10 0x128B260, 6.20 0x130D950): Finder::ResolveSetHomeActorLive.
     inline void (*AFortPlayerState_SetHomeActor)(AFortPlayerState* This, AActor* NewHomeActor) = nullptr;

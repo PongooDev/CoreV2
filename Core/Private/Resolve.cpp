@@ -22220,6 +22220,49 @@ bool Finder::ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTabl
     return true;
 }
 
+uint8_t* Finder::LootEvaluatorServerBotManagerCall(void** LootVTable, void** ParentVTable, int32_t Slots, int32_t CachedServerManagerOffset)
+{
+    // CL-9562734 0x12405B0 (slot 0x48): mov rcx, rbx (the behavior tree component); call the shared `xor eax, eax; ret`;
+    // mov rcx, [rdi+48h]; mov [rdi+270h], rax (CachedServerManager).
+    uintptr_t Found = 0;
+    int32_t Matches = 0;
+    for (int32_t Slot = 0; LootVTable && CachedServerManagerOffset > 0 && Slot < Slots; ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(LootVTable[Slot]);
+        if (!IsInText(Function) || (ParentVTable && reinterpret_cast<uintptr_t>(ParentVTable[Slot]) == Function) || Finder::FunctionStart(Function) != Function)
+        {
+            continue;
+        }
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Function))
+        {
+            if (!IsInText(Target) || Byte(Target) != 0x33 || Byte(Target + 1) != 0xC0 || Byte(Target + 2) != 0xC3)
+            {
+                continue;
+            }
+            // mov [reg+disp32], rax within the next instructions.
+            bool bStores = false;
+            for (uintptr_t At = Call + 5; At + 7 <= Call + 5 + 0x10 && !bStores; ++At)
+            {
+                bStores = (Byte(At) & 0xFE) == 0x48 && Byte(At + 1) == 0x89 && (Byte(At + 2) & 0xF8) == 0x80 && (Byte(At + 2) & 0x07) != 0x04
+                    && *reinterpret_cast<const int32_t*>(At + 3) == CachedServerManagerOffset;
+            }
+            if (bStores)
+            {
+                ++Matches;
+                Found = Call;
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: UFortAthenaAIBotEvaluator_Loot's server bot manager call not found ({} candidates), its loot search has no octree", Matches);
+        return nullptr;
+    }
+    Log::Info(L"Finder: UFortAthenaAIBotEvaluator_Loot (0x{:X}) takes its CachedServerManager from the stripped getter call at 0x{:X}", Finder::FunctionStart(Found) - Finder::ImageBase(),
+        Found - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Found);
+}
+
 bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset)
 {
     static bool bSearched = false;

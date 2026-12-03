@@ -120,6 +120,9 @@ private:
     // state's bHasEverSkydivedFromBusAndLanded; whichever the build didn't set is set here, so the gameplay branch runs.
     // Logs the first five landings with the tree's keys.
     void OnBotPawnLanded();
+    // Diagnostic, 30 s after the match's first landing: what the bot's loot evaluator holds (CachedServerManager,
+    // LootingSkillSet, CurrentLootActor), its loot and branch keys, its items and what it holds.
+    void LogLootState();
     DECLARE_FUNCTION(execOnBotPawnLanded);
     static inline UFunction* BotPawnLandedFunction = nullptr;
     void BindBotPawnLanded();

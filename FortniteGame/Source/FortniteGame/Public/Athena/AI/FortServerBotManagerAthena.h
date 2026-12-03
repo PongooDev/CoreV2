@@ -120,6 +120,15 @@ public:
     // ELootElementType Pickup (0) or Chest (1). False where the build's add wasn't found.
     bool AddLootActor(AActor* LootActor, uint8_t EntryType);
 
+    // The match's server bot manager for an object in its world (Core's name; 11.00 reflects it as
+    // AFortGameModeAthena::ServerBotManager and UAthenaAISystem::PlayerBotManager). UFortAthenaAIBotEvaluator_Loot's
+    // initialisation gets its CachedServerManager from a getter stripped to `xor eax, eax; ret`
+    // (Natives::UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall), so it stayed null and the evaluator's gather
+    // (CL-9562734 0x123C800, which needs it for the loot octree) returned at once: no bot ever picked loot.
+    static UFortServerBotManagerAthena* GetServerBotManager(const UObject* WorldContextObject);
+    // Redirects the evaluator's call to GetServerBotManager.
+    static void HookLootEvaluatorCall(uint8_t* Call);
+
 private:
     void CacheBusDropFoundations();
     // 12.41's SetBotMutator (CL-12905909 0x19E65F0 -> 0x19C9080/0x19C9230) fills each BattleBusTagQueryPOIList /

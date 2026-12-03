@@ -494,6 +494,62 @@ DEFINE_FUNCTION(AFortAthenaAIBotController::execOnBotPawnLanded)
     P_NATIVE_END;
 }
 
+void AFortAthenaAIBotController::LogLootState()
+{
+#if WITH_SERVER_CODE
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    UObject* const Blackboard = BlackboardOf(Self);
+    const auto ObjectKey = [Blackboard](const wchar_t* Key) -> std::wstring
+    {
+        UFunction* const GetValueAsObject = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsObject")) : nullptr;
+        Reflection::FParams Params(GetValueAsObject, true);
+        UObject* const Value = GetValueAsObject && Params.Set(L"KeyName", FName(Key)) && Params.Call(Blackboard) ? Params.Take<UObject*>(L"ReturnValue") : nullptr;
+        return Value ? Value->GetName().ToStdString() : std::wstring(L"none");
+    };
+    const auto Enum = [Blackboard](const wchar_t* Key) { return BlackboardEnum(Blackboard, FName(Key)); };
+    const FVector LootDestination = BlackboardVector(Self, FName(L"AIEvaluator_Loot_Destination"));
+
+    // The loot evaluator among the controller's AIEvaluators, and what it holds.
+    static UClass* const LootEvaluatorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEvaluator_Loot");
+    static UProperty* const EvaluatorsProperty = StaticClass()->FindPropertyByName(FName(L"AIEvaluators", FNAME_Find));
+    UObject* Evaluator = nullptr;
+    int32_t EvaluatorCount = 0;
+    if (EvaluatorsProperty && LootEvaluatorClass)
+    {
+        const TArray<UObject*>& Evaluators = *EvaluatorsProperty->ContainerPtrToValuePtr<TArray<UObject*>>(this);
+        EvaluatorCount = Evaluators.Num();
+        for (UObject* Candidate : Evaluators)
+        {
+            Evaluator = !Evaluator && Candidate && Candidate->IsA(LootEvaluatorClass) ? Candidate : Evaluator;
+        }
+    }
+    const auto EvaluatorObject = [Evaluator](const wchar_t* Name) -> std::wstring
+    {
+        UProperty* const Property = Evaluator ? Evaluator->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        UObject* const Value = Property ? *Property->ContainerPtrToValuePtr<UObject*>(Evaluator) : nullptr;
+        return !Property ? std::wstring(L"?") : Value ? Value->GetName().ToStdString() : std::wstring(L"none");
+    };
+    static UProperty* const ControllerLootActor = StaticClass()->FindPropertyByName(FName(L"CurrentLootActor", FNAME_Find));
+    UObject* const LootActor = ControllerLootActor ? *ControllerLootActor->ContainerPtrToValuePtr<UObject*>(this) : nullptr;
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    AFortWeapon* const Held = BotPawn ? static_cast<AFortWeapon*>(BotPawn->CurrentWeapon) : nullptr;
+    UFortWeaponItemDefinition* const HeldData = Held ? static_cast<UFortWeaponItemDefinition*>(Held->WeaponData) : nullptr;
+    AFortInventory* const BotInventory = Inventory;
+    const int32_t Items = BotInventory ? static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances.Num() : -1;
+    Log::Info(L"Phoebe: {}'s looting 30 s after the first landing: loot evaluator {} ({} evaluators; CachedServerManager {}, LootingSkillSet {}, CurrentLootActor {}); "
+        L"controller CurrentLootActor {}; blackboard Loot_ExecutionStatus {}, Loot_Destination {}, Loot_Object {}, Loot_InteractionExecutionStatus {}, Loot_MovementState {}, "
+        L"AlertLevel {}, POINavigation {}, Patrol {}, Storm {}, landed key {}; {} item(s), holding {}",
+        GetName().ToStdString(), Evaluator ? Evaluator->GetName().ToStdString() : std::wstring(L"none"), EvaluatorCount, EvaluatorObject(L"CachedServerManager"),
+        EvaluatorObject(L"LootingSkillSet"), EvaluatorObject(L"CurrentLootActor"), LootActor ? LootActor->GetName().ToStdString() : std::wstring(L"none"),
+        Enum(L"AIEvaluator_Loot_ExecutionStatus"),
+        IsUnsetLocation(LootDestination) ? std::wstring(L"unset") : std::format(L"({:.0f}, {:.0f}, {:.0f})", LootDestination.X, LootDestination.Y, LootDestination.Z),
+        ObjectKey(L"AIEvaluator_Loot_Object"), Enum(L"AIEvaluator_Loot_InteractionExecutionStatus"), Enum(L"AIEvaluator_Loot_MovementState"), Enum(L"AIEvaluator_Global_AlertLevel"),
+        Enum(L"AIEvaluator_POINavigation_ExecutionStatus"), Enum(L"AIEvaluator_Patrol_ExecutionStatus"), Enum(L"AIEvaluator_Storm_ExecutionStatus"),
+        BlackboardBool(Blackboard, FName(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey")), Items,
+        HeldData ? reinterpret_cast<UObject*>(HeldData)->GetName().ToStdString() : std::wstring(L"nothing"));
+#endif
+}
+
 void AFortAthenaAIBotController::OnBotPawnLanded()
 {
 #if WITH_SERVER_CODE
@@ -544,6 +600,21 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
     }
     // AFortPawn::OnPawnLanded is broadcast from ACharacter::Landed, which UCharacterMovementComponent::ProcessLanded calls
     // before SetPostLandedPhysics leaves the glide: the mode it lands in shows half a second later.
+    // One bot's looting, 30 s after the match's first landing (diagnostic).
+    static bool bLootStateScheduled = false;
+    if (!bLootStateScheduled && GetWorld())
+    {
+        bLootStateScheduled = true;
+        const TWeakObjectPtr<AActor> WeakBot(Self);
+        FTimerHandle LootStateHandle;
+        GetWorld()->GetTimerManager().SetTimer(LootStateHandle, FTimerDelegate::CreateLambda([WeakBot]()
+        {
+            if (AFortAthenaAIBotController* const Bot = static_cast<AFortAthenaAIBotController*>(reinterpret_cast<AActor*>(WeakBot.Get())))
+            {
+                Bot->LogLootState();
+            }
+        }), 30.0f, false);
+    }
     if (UWorld* const World = GetWorld())
     {
         const TWeakObjectPtr<AActor> WeakSelf(Self);
@@ -969,6 +1040,19 @@ void AFortAthenaAIBotController::HookCallSites()
         }
         UFortAthenaBTService_PickUpLoot::HookObserver();
         HookInventoryOwner();
+    }
+    UClass* const LootEvaluatorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEvaluator_Loot");
+    UClass* const MovementEvaluatorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEvaluator_Movement");
+    UObject* const LootEvaluatorDefault = LootEvaluatorClass ? LootEvaluatorClass->GetDefaultObject(false) : nullptr;
+    UObject* const MovementEvaluatorDefault = MovementEvaluatorClass ? MovementEvaluatorClass->GetDefaultObject(false) : nullptr;
+    UProperty* const CachedServerManagerProperty = LootEvaluatorClass ? LootEvaluatorClass->FindPropertyByName(FName(L"CachedServerManager", FNAME_Find)) : nullptr;
+    if (LootEvaluatorDefault && CachedServerManagerProperty)
+    {
+        if (uint8_t* const Call = Finder::LootEvaluatorServerBotManagerCall(*reinterpret_cast<void***>(LootEvaluatorDefault),
+                MovementEvaluatorDefault ? *reinterpret_cast<void***>(MovementEvaluatorDefault) : nullptr, 0x70, CachedServerManagerProperty->GetOffset_ForInternal()))
+        {
+            UFortServerBotManagerAthena::HookLootEvaluatorCall(Call);
+        }
     }
     if (!Member_CachedBotManager.IsAvailable() || !Member_BotPlayerName.IsAvailable())
     {

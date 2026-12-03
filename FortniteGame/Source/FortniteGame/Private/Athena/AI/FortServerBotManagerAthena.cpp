@@ -538,3 +538,19 @@ void UFortServerBotManagerAthena::OnLootActorSpawned(AActor* Actor)
     }
 #endif
 }
+
+UFortServerBotManagerAthena* UFortServerBotManagerAthena::GetServerBotManager(const UObject* WorldContextObject)
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = WorldContextObject && FCoreAthenaBotManager::HasNativePlayerBots() ? AFortGameModeAthena::GetCurrent(WorldContextObject) : nullptr;
+    UObject* const Manager = GameMode ? GameMode->GetServerBotManager() : nullptr;
+    return Manager && StaticClass() && Manager->IsA(StaticClass()) ? reinterpret_cast<UFortServerBotManagerAthena*>(Manager) : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
+void UFortServerBotManagerAthena::HookLootEvaluatorCall(uint8_t* Call)
+{
+    Hooks::RedirectCall(L"UFortServerBotManagerAthena::GetServerBotManager", Call, reinterpret_cast<void*>(&GetServerBotManager));
+}

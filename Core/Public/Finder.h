@@ -592,6 +592,9 @@ namespace Finder
     // From 11.00: what Phoebe's looting needs where the build compiled it out (Natives::FAILootOctree_AddLootActor and the
     // bot manager's octree offset, UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea,
     // AFortAthenaAIBotController_DropItemsOnDeathCall). Each is looked for on its own and logged; false when none is found.
+    // From 11.00: the stripped server bot manager getter UFortAthenaAIBotEvaluator_Loot's own slots call right before
+    // storing its result at CachedServerManagerOffset (Natives::UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall).
+    uint8_t* LootEvaluatorServerBotManagerCall(void** LootVTable, void** ParentVTable, int32_t Slots, int32_t CachedServerManagerOffset);
     bool ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset);
     // From 11.00: the offset on the bot's pawn of the multicast delegate UFortAthenaBTService_ManageWeapon's
     // OnBecomeRelevant (BecomeRelevant) adds its targeting handler to: mov r15, [rsi+PlayerBotPawn]; ...; add r15, imm32

@@ -169,6 +169,34 @@ void UFortActorOptionsComponent::PostFinishSpawning_Implementation()
     OnPropertiesLoaded.ProcessMulticastDelegate(nullptr);
 }
 
+// Core's name (#879). 10.40's BeginPlay (0x150A730; 11.00's the same at 0x166A440) gives PlayerOptionData its knob
+// defaults and SetBaseTarget(Owner, 1) only when IFortPropertyOverrideReplProvider::GetPropertyOverrideRepl (slot 3,
+// 0x16527F0) returns a list. Its other branch (0x150A83F) is stripped to a Cast of the game state, so nothing gives the
+// owner its target later. An IFortVolumeAccessor owner's list comes from its GetVolume, and the settings machine's
+// (0xDB3E10) is SettingsVolume, still unset while its components begin play: its options then had no target, so its
+// GAME and UI values never reached its properties, and its UpdateGameMode and UpdateEndConditions gave the island game
+// the Blueprint's defaults (no end condition, the default HUD).
+void UFortActorOptionsComponent::InitializeBaseTarget()
+{
+    AActor* const Owner = GetOwner();
+    if (!Owner || Owner->Role != ROLE_Authority || !FPropertyOverrideData::IsRestored() || !FPropertyOverrideData::HasSetBaseTarget())
+    {
+        return;
+    }
+    FPropertyOverrideData& OptionData = GetMember_PlayerOptionData();
+    UObject* const BaseObject = OptionData.BaseObject;
+    if (BaseObject)
+    {
+        return;
+    }
+    UPlaylistUserOptions* const Options = PlayerOptions;
+    OptionData.SetPropertyOverrides(Options, false);
+    OptionData.SetBaseTarget(Owner, 1);
+    UObject* const MutableObject = OptionData.MutableObject;
+    UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s's options take it as their target (%s), as BeginPlay had no list for them"), *Owner->GetName(),
+        MutableObject ? *MutableObject->GetName() : TEXT("none"));
+}
+
 void UFortActorOptionsComponent::PostFinishSpawning_ImplementationHK(void* LevelSaveSpawnable)
 {
     reinterpret_cast<UFortActorOptionsComponent*>(static_cast<uint8_t*>(LevelSaveSpawnable) - LevelSaveSpawnableOffset)->PostFinishSpawning_Implementation();

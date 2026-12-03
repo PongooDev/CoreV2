@@ -37,6 +37,10 @@ public:
     // PlayerOptionData, which it does after the owner's BeginPlay.
     void PostFinishSpawning_Implementation();
 
+    // BeginPlay's authority half (PlayerOptionData's knob defaults and its target, the owner), for an owner that had no
+    // GetPropertyOverrideRepl list at BeginPlay: called once it has one. See the .cpp.
+    void InitializeBaseTarget();
+
     // 9.10's options: see the .cpp.
     static void HookCallSites();
 

@@ -970,6 +970,9 @@ namespace Natives
     // (0x258).
     inline void* (*FPropertyOverrideData_ApplyPropertyOverrideToObject)(void* This, void* Result, void* PropertyOverride, void* Target) = nullptr;
     inline bool (*FPropertyOverrideData_ApplyPropertyOverridesToTarget)(void* This) = nullptr;
+    // SetBaseTarget (Core's name; 10.40 0x1661050: OverrideMode, BaseObject, MutableObject cleared, then a tail jump to
+    // ApplyPropertyOverridesToTarget), the device options' BeginPlay's last call.
+    inline bool (*FPropertyOverrideData_SetBaseTarget)(void* This, void* Target, uint8_t OverrideMode) = nullptr;
     inline bool (*FPropertyOverrideMk2_ImportPropertyData)(const void* PropertyData, void* Property, void* Target) = nullptr;
     inline int32_t UPlaylistUserOptionBase_GetDefaultOptionValueOffset = -1;
     inline uintptr_t LevelSave_CreateTemplate = 0;

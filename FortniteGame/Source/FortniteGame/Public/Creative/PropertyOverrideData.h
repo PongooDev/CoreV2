@@ -143,6 +143,9 @@ public:
     bool RemovePropertyOverride(const FString& PropertyName, const FString& PropertyScope);
     // The values put into the target (the game's 9.30 0x155DDB0: GetMutableTarget inline, then each unscoped override).
     bool ApplyPropertyOverridesToTarget();
+    // The game's (see Natives::FPropertyOverrideData_SetBaseTarget): the object the values go into, then all of them put in.
+    bool SetBaseTarget(UObject* Target, uint8_t InOverrideMode);
+    static bool HasSetBaseTarget();
 
     // Whether 9.30's restoration is in (the device options' SetPropertyOverrideValues then calls it).
     static bool IsRestored() { return bRestored; }

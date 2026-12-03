@@ -452,6 +452,16 @@ bool FPropertyOverrideData::ApplyPropertyOverridesToTarget()
     return Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget && Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget(this);
 }
 
+bool FPropertyOverrideData::SetBaseTarget(UObject* Target, uint8_t InOverrideMode)
+{
+    return Natives::FPropertyOverrideData_SetBaseTarget && Natives::FPropertyOverrideData_SetBaseTarget(this, Target, InOverrideMode);
+}
+
+bool FPropertyOverrideData::HasSetBaseTarget()
+{
+    return Natives::FPropertyOverrideData_SetBaseTarget != nullptr;
+}
+
 bool FPropertyOverrideData::SetPropertyOverridesCall(void* This, const void* NewOptions, bool bClobberExisting)
 {
     return SetPropertyOverridesFromMapCall(static_cast<FPropertyOverrideData*>(This), *static_cast<const TMap<FString, FString>*>(NewOptions), bClobberExisting);
@@ -808,6 +818,7 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
         return;
     }
     Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget = reinterpret_cast<decltype(Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget)>(ApplyToTarget);
+    Natives::FPropertyOverrideData_SetBaseTarget = reinterpret_cast<decltype(Natives::FPropertyOverrideData_SetBaseTarget)>(OptionsBeginPlay.SetBaseTarget);
     Natives::FPropertyOverrideData_ApplyPropertyOverrideToObject = reinterpret_cast<decltype(Natives::FPropertyOverrideData_ApplyPropertyOverrideToObject)>(ApplyToObject);
     Natives::FPropertyOverrideMk2_ImportPropertyData = reinterpret_cast<decltype(Natives::FPropertyOverrideMk2_ImportPropertyData)>(ImportPropertyData);
     // GetOptionValueFromName_Internal, GetOptionValueNameFromValue_Internal, GetDefaultOptionValue_Internal (21.40's order).
@@ -833,10 +844,10 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
 
     const uintptr_t Base = Finder::ImageBase();
     Log::Info(L"Finder: FPropertyOverrideData's writers are stripped, restored at 7 calls (island +0x{:X}/+0x{:X}, volume link +0x{:X}/+0x{:X}, BeginPlay +0x{:X} and "
-        L"+0x{:X}, remove +0x{:X}); ApplyPropertyOverridesToTarget +0x{:X}, ApplyPropertyOverrideToObject +0x{:X}, ImportPropertyData +0x{:X}, "
+        L"+0x{:X}, remove +0x{:X}); SetBaseTarget +0x{:X}, ApplyPropertyOverridesToTarget +0x{:X}, ApplyPropertyOverrideToObject +0x{:X}, ImportPropertyData +0x{:X}, "
         L"GetDefaultOptionValue_Internal vtable +0x{:X}",
         Island.RevertToDefaults - Base, Island.SetPropertyOverrides - Base, Link.RevertToDefaults - Base, Link.SetPropertyOverrides - Base,
-        MutatorListBeginPlay.SetPropertyOverrides - Base, OptionsBeginPlay.SetPropertyOverrides - Base, RemoveSite - Base, ApplyToTarget - Base,
-        ApplyToObject - Base, ImportPropertyData - Base, Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset);
+        MutatorListBeginPlay.SetPropertyOverrides - Base, OptionsBeginPlay.SetPropertyOverrides - Base, RemoveSite - Base, OptionsBeginPlay.SetBaseTarget - Base,
+        ApplyToTarget - Base, ApplyToObject - Base, ImportPropertyData - Base, Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset);
 #endif
 }

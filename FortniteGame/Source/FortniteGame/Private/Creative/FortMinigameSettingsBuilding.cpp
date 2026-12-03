@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Creative/FortMinigameSettingsBuilding.h"
 #include "Containers/Set.h"
+#include "Creative/FortActorOptionsComponent.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
@@ -68,13 +69,23 @@ void AFortMinigameSettingsBuilding::BeginPlayHK(AFortMinigameSettingsBuilding* T
 #if WITH_SERVER_CODE
     UFortCreativeVolumeLinkComponent* const Link = This->CreativeLinkComponent;
     AFortVolume* const Volume = Link ? static_cast<AFortVolume*>(Link->LinkedVolume) : nullptr;
-    if (!Volume || This->SettingsVolume == Volume)
+    if (!Volume)
     {
         return;
     }
-    // For the clients only: their OnRep also binds the minigame's start/end to the volume's state (0x1991590), which the
-    // server's own minigame flow sets.
-    This->SettingsVolume = Volume;
-    This->ForceNetUpdate();
+    if (This->SettingsVolume != Volume)
+    {
+        // For the clients only: their OnRep also binds the minigame's start/end to the volume's state (0x1991590), which
+        // the server's own minigame flow sets.
+        This->SettingsVolume = Volume;
+        This->ForceNetUpdate();
+    }
+    // 10.40+ (#879): SettingsVolume is the machine's IFortVolumeAccessor volume, so only now does its options' BeginPlay
+    // getter find the island's list. Their BeginPlay ran inside BeginPlayOG without one and skipped their target; the
+    // island record's PostFinishSpawning, which comes after, then puts the saved values into the machine.
+    for (UActorComponent* Component : This->GetComponentsByClass(UFortActorOptionsComponent::StaticClass()))
+    {
+        static_cast<UFortActorOptionsComponent*>(Component)->InitializeBaseTarget();
+    }
 #endif
 }

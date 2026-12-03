@@ -9,12 +9,23 @@
 #include <cstddef>
 #include <cstdint>
 
-// UE 4.24's FTexture2DMipMap (Engine/Public/TextureResource.h): the mip's size, then its FByteBulkData.
+// UE 4.24's FTexture2DMipMap (Engine/Public/TextureResource.h): the mip's size, then its bulk data, an FByteBulkData or
+// the FCompactByteBulkData below.
 struct FTexture2DMipMap
 {
     int32_t SizeX;
     int32_t SizeY;
     int32_t SizeZ;
+};
+
+// FTexture2DMipMap::FCompactByteBulkData, what Chapter 2's clients have (11.01: constructor 0x365A420, read by the mip's
+// Serialize 0x366AF90, GetCopy 0x36654A0). The four bytes before TexelData are padding nothing writes.
+struct FCompactByteBulkData
+{
+    int32_t OffsetInFile;
+    uint32_t BulkDataSize;
+    uint32_t BulkDataFlags;
+    uint8_t* TexelData;
 };
 
 // UE 4.24's FTexturePlatformData (Engine/Public/TextureResource.h): the cooked size, format and mips (a
@@ -62,7 +73,9 @@ public:
     // until its render resource takes them, which a server that never renders doesn't make. The FByteBulkData after the
     // mip's size (4.24: vtable, BulkDataFlags, ElementCount, offset and size on disk, alignment, then the allocation) is
     // read from its data, not by offsets: the first int32 equal to the mip's pixel count for a one-byte format, then the
-    // first pointer after it that can be read for that many bytes. Null when there is none.
+    // first pointer after it that can be read for that many bytes. Null when there is none. A compact mip is read by its
+    // layout: searched, its flags and the uninitialised padding were one pointer (0x7FEC00000048 on 11.01), which read as
+    // pixels whenever the padding was the heap's high half (11.01's Mount F8 then stood at the middle of the map).
     const uint8_t* GetTopMipBytes(int32_t& OutSizeX, int32_t& OutSizeY) const
     {
         const FTexturePlatformData* Data = GetPlatformData();
@@ -78,6 +91,13 @@ public:
         }
         const int32_t Count = Mip->SizeX * Mip->SizeY;
         const uint8_t* Bytes = reinterpret_cast<const uint8_t*>(Mip);
+        const FCompactByteBulkData* Compact = reinterpret_cast<const FCompactByteBulkData*>(Bytes + ((sizeof(FTexture2DMipMap) + 7) & ~size_t(7)));
+        if (Compact->BulkDataSize == static_cast<uint32_t>(Count))
+        {
+            OutSizeX = Mip->SizeX;
+            OutSizeY = Mip->SizeY;
+            return Compact->TexelData && Finder::IsReadable(Compact->TexelData, static_cast<size_t>(Count)) ? Compact->TexelData : nullptr;
+        }
         for (size_t CountAt = sizeof(FTexture2DMipMap); CountAt + sizeof(int32_t) <= SearchSize; CountAt += sizeof(int32_t))
         {
             if (*reinterpret_cast<const int32_t*>(Bytes + CountAt) != Count)

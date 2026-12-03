@@ -40,6 +40,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(K2_RemoveItemFromPlayerByGuid)
     DefineUFunction(K2_RemoveFortItemFromPlayer)
     DefineUFunction(K2_RemoveItemFromAllPlayers)
+    DefineUFunction(K2_RemoveItemsFromPlayerByIntStateValue)
     DefineUFunction(K2_SpawnPickupInWorld)
     DefineUFunction(K2_SpawnPickupInWorldWithClass)
     DefineUFunction(GetSafeZoneLocation)
@@ -81,6 +82,8 @@ public:
     // 7.30 added it: as K2_RemoveItemFromPlayerByGuid, for the stack Item is.
     static int32_t K2_RemoveFortItemFromPlayer(AFortPlayerController* PlayerController, UFortItem* Item, int32_t AmountToRemove, bool bForceRemoval = false);
     static void K2_RemoveItemFromAllPlayers(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, int32_t AmountToRemove);
+    // 10.30 added it: every stack whose StateType (EFortItemEntryState) state has StateValue. Returns how many items went.
+    static int32_t K2_RemoveItemsFromPlayerByIntStateValue(AFortPlayerController* PlayerController, uint8_t StateType, int32_t StateValue, bool bForceRemoval);
     // The building resource item of a resource type (the game data's wood, stone, metal or permanite item), or null.
     static UFortWorldItemDefinition* K2_GetResourceItemDefinition(uint8_t ResourceType);
     // ResourceAmount of a building resource (EFortResourceType) for Controller, as a harvest gives it.

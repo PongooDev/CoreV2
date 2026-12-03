@@ -24,7 +24,9 @@
 #include "Missions/FortItemCollectedParams.h"
 #include "Items/FortQuickBars.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortPlayerController.h"
@@ -36,6 +38,8 @@
 #include <vector>
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortKismetLibrary, Log, All);
 
 void UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface> AbilitySystemInterfaceActor, UFortAbilitySet* AbilitySet, UObject* OverrideSourceObject, FFortAbilitySetHandle& OutHandle)
 {
@@ -291,6 +295,44 @@ int32_t UFortKismetLibrary::K2_RemoveFortItemFromPlayer(AFortPlayerController* P
     // once worn, and it stayed in the inventory at 0 (#587).
     UFortWorldItem* WorldItem = Cast<UFortWorldItem>(Item);
     return WorldItem ? K2_RemoveItemFromPlayerByGuid(PlayerController, static_cast<FFortItemEntry&>(WorldItem->ItemEntry).ItemGuid, AmountToRemove, bForceRemoval) : 0;
+#else
+    return 0;
+#endif
+}
+
+int32_t UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue(AFortPlayerController* PlayerController, uint8_t StateType, int32_t StateValue, bool bForceRemoval)
+{
+#if WITH_SERVER_CODE
+    // Stripped as K2_RemoveItemFromPlayerByGuid was: 11.01's native (CL-9728272 0x174EA40) only checks for a controller and a
+    // state around the shared return-0 stub. The Class Designer (BP_Creative_ClassSettings) takes its class's items with it,
+    // by their PickupInstigatorHandle, as a player leaves the class and before it gives them again on a respawn.
+    AFortInventory* Inventory = PlayerController && StateType != 0 ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
+    if (!Inventory || !AFortPlayerController::HasInventoryRemovalHook())
+    {
+        return 0;
+    }
+    // Collected first: a removal changes the inventory's item list.
+    TArray<FGuid> Matching;
+    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        FFortItemEntry* Entry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        int32_t Value = 0;
+        if (Entry && Entry->FindIntValue(EFortItemEntryState{ StateType }, Value) && Value == StateValue)
+        {
+            Matching.Add(Entry->ItemGuid);
+        }
+    }
+    int32_t Removed = 0;
+    for (const FGuid& ItemGuid : Matching)
+    {
+        Removed += K2_RemoveItemFromPlayerByGuid(PlayerController, ItemGuid, -1, bForceRemoval);
+    }
+    if (Removed > 0)
+    {
+        UE_LOG(LogFortKismetLibrary, Log, TEXT("K2_RemoveItemsFromPlayerByIntStateValue: %s loses %d item(s) whose state %d is %d"), *PlayerController->GetName(), Removed, StateType, StateValue);
+    }
+    return Removed;
 #else
     return 0;
 #endif
@@ -1074,6 +1116,25 @@ void UFortKismetLibrary::HookNatives()
         {
             Hooks::RedirectCall(L"UFortKismetLibrary::K2_RemoveItemFromPlayer", reinterpret_cast<uint8_t*>(Site), reinterpret_cast<void*>(&K2_RemoveItemFromPlayerHK));
         }
+    }
+
+    // 11.00+, with the classes' item handles. Only the exec's call: the folded native is another UFunction's too (11.01's
+    // second caller, 0x1FF9800).
+    UFunction* const RemoveByIntState = Packed::Changelist() >= 9562734 ? FindStaticFunction_K2_RemoveItemsFromPlayerByIntStateValue() : nullptr;
+    if (uint8_t* const RemoveByIntStateCall = RemoveByIntState ? Finder::ImplementationCall(RemoveByIntState) : nullptr)
+    {
+        // test rcx, rcx; jz; test dl, dl; jz; movzx edx, dl; jmp <stub>
+        const uintptr_t Body = Finder::RelativeTarget(reinterpret_cast<uintptr_t>(RemoveByIntStateCall), 1, 5);
+        bool bStripped = Finder::IsStubFunction(Body);
+        for (uintptr_t At = Body; !bStripped && At < Body + 0x18; ++At)
+        {
+            bStripped = *reinterpret_cast<const uint8_t*>(At) == 0xE9 && Finder::IsStubFunction(Finder::RelativeTarget(At, 1, 5));
+        }
+        if (bStripped)
+        {
+            Hooks::RedirectCall(L"UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue", RemoveByIntStateCall, reinterpret_cast<void*>(&K2_RemoveItemsFromPlayerByIntStateValue));
+        }
+        Log::Info(L"Finder: UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue (0x{:X}) {}", Body - Finder::ImageBase(), bStripped ? L"is stripped, restored" : L"is native in this build");
     }
 
     // 6.00's Shadow Stones (#400). A stone's GA_Consume_SpookyMist applies GE_CBGA_SpookyMist at its montage's notify and

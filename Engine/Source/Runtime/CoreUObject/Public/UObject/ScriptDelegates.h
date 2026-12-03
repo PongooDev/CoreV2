@@ -82,6 +82,17 @@ public:
         return FunctionName;
     }
 
+    // Epic's ProcessDelegate: the bound object's function, through FindFunction and ProcessEvent, with Parameters (the
+    // signature's parameter struct). Nothing when it isn't bound (Epic's generated ExecuteIfBound checks that first).
+    void ProcessDelegate(void* Parameters) const
+    {
+        UObject* ObjectPtr = FunctionName.IsNone() ? nullptr : Object.Get();
+        if (UFunction* Function = ObjectPtr ? ObjectPtr->FindFunction(FunctionName) : nullptr)
+        {
+            ObjectPtr->ProcessEvent(Function, Parameters);
+        }
+    }
+
     bool operator==(const TScriptDelegate& Other) const
     {
         return Object == Other.Object && FunctionName == Other.FunctionName;

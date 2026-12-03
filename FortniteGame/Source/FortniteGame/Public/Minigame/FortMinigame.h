@@ -39,7 +39,17 @@ class EFortMinigameState
     DefineUEnumValue(Setup)
     DefineUEnumValue(Transitioning)
     DefineUEnumValue(PostGameReset)
+    // 11.00 (CL-9603448): a round's end with more rounds to play; the game's end is PostGameEnd or PostGameAbandon.
+    DefineUEnumValue(PostRoundEnd)
     static bool HasTransitioning() { return StaticEnumInfo().FindValue(L"Transitioning") != Reflection::InvalidEnumValue; }
+};
+
+// My Island's "Revert Class To Default When" (11.00+: Round Ended, Game Ended, the default, or Player Eliminated).
+class EFortMinigameClassResetType
+{
+    DefineUnrealEnum(EFortMinigameClassResetType, FortniteGame)
+    DefineUEnumValue(RoundEnd)
+    DefineUEnumValue(GameEnd)
 };
 
 // A player of a Creative game (from 7.00), in the game's PlayerArray. 7.40 (CL-5046157) reads
@@ -65,6 +75,11 @@ public:
     DefineUProperty(FVector, LocationBeforeMinigameStarted)
     DefineUProperty(FRotator, RotationBeforeMinigameStarted)
     DefineUProperty(bool, bIsLocationBeforeGameStartedBlocked)
+    // 11.00+: the player's class (0 is the Class Designer's and Class Selector's 1; EFortMinigameClassSlot::None without one).
+    // AFortAthenaMutator_PlayerClassSettings reads it (11.01 0x143D330) for each setting it answers about the player.
+    DefineUProperty(uint8_t, ClassSlotIndex)
+    DefineUProperty(float, LastClassSwitchTime)
+    static int32_t GetClassSlotIndexOffset() { return HasUniquePlayerId() && Member_ClassSlotIndex.IsAvailable() && Member_LastClassSwitchTime.IsAvailable() ? static_cast<int32_t>(Member_ClassSlotIndex.GetOffsetChecked()) : -1; }
     static bool HasResetData() { return Member_bHasValidResetData.IsAvailable() && Member_TeamBeforeMinigameStarted.IsAvailable() && Member_LocationBeforeMinigameStarted.IsAvailable()
         && Member_RotationBeforeMinigameStarted.IsAvailable() && Member_bIsLocationBeforeGameStartedBlocked.IsAvailable(); }
 };
@@ -345,6 +360,31 @@ public:
     void AddPlayerToBucket(const AFortPlayerState* PlayerState, int32_t BucketIndex);
     DECLARE_FUNCTION(execHandleStateChangedForTransition);
 
+    // 11.00+ Creative classes (the Class Designer's settings and items, taken at a Class Selector). What reads a player's
+    // class is intact; what changes it is stripped (12.41 too), so these bodies are Core's best guess. 11.01 CL-9728272:
+    // execSetClassSlotForPlayer 0x2035B70 reads its parameters and calls "return false", CancelPendingClassSlotChange has a
+    // shared exec that runs the empty function (0x1F4B030), RefreshGameRulesPreview another (0xA15690).
+    static constexpr uint8_t ClassSlotNone = 0xFF; // EFortMinigameClassSlot::None
+    DefineUFunction(SetClassSlotForPlayer)
+    DefineUFunction(CancelPendingClassSlotChange)
+    DefineUFunction(RefreshGameRulesPreview)
+    DefineUFunction(GetDefaultClassSlot)
+    DefineUProperty(EFortMinigameState, PreviousState)
+    DefineUProperty(EFortMinigameClassResetType, ClassResetType)
+    DefineUProperty(FMulticastScriptDelegate, OnPlayerClassApplied)
+    DefineUProperty(FMulticastScriptDelegate, OnPlayerClassRemoved)
+    // The Class Selector's: the player gets the class after ClassSwitchDelay seconds in its area. bRespawnPlayer is its
+    // "Respawn Player on Switch", bResetCurrentVitals its "Restore Health and Shields on Switch".
+    bool SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay);
+    // The Class Selector's, as the player leaves its area.
+    void CancelPendingClassSlotChange(AFortPlayerState* PlayerState, uint8_t PendingClassSlot);
+    // The Class Designer's and Team Settings & Inventory's, as their options change: SetupGameRules for the preview, so the
+    // game's teams and classes (TeamArray, ClassSlotArray: the names and items the devices show) are there before it starts.
+    void RefreshGameRulesPreview();
+    uint8_t GetDefaultClassSlot(const AFortPlayerState* PlayerState);
+    DECLARE_FUNCTION(execCancelPendingClassSlotChange);
+    DECLARE_FUNCTION(execRefreshGameRulesPreview);
+
     DECLARE_FUNCTION(execTeleportPlayersToStartLocations);
     DECLARE_FUNCTION(execClearPlayerInventories);
     DECLARE_FUNCTION(execClearPlayerInventory);
@@ -360,6 +400,21 @@ public:
 
 private:
     static void BindGameEvents(AFortMinigame* Minigame);
+    // Core's name for SetClassSlotForPlayer's step once the delay is over.
+    bool ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals);
+    // Core's name for 11.01 0x187E210, which asks the mutators for the player's default class and, with its call of
+    // SetClassSlotForPlayer stripped, drops it. Its two callers are intact: AddMinigamePlayer, for a player without a class
+    // who joins a game under way, and the respawn (0x188F600), where the class resets on an elimination.
+    void SetDefaultClassSlotForPlayer(AFortPlayerState* PlayerState, bool bResetCurrentVitals);
+    // Core's: the game's start gives each player without a class their default one, and the end of a round or of the game
+    // takes the classes as ClassResetType says. Nothing in the image reads ClassResetType but the respawn above.
+    void HandleStateChangedForClassSlots(uint8_t NewState);
+    static bool SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay);
+    static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
+    static void HookClassSlotNatives();
+    static inline bool bClassSlotsRestored = false;
+    static inline void (*SetupGameRules)(AFortMinigame* This, bool bPreview) = nullptr;
+
     static inline UFunction* ClearPlayerInventoriesFunction = nullptr;
     static inline UFunction* HandleStateChangedForWarmupFunction = nullptr;
     static inline UFunction* HandleVolumeStateChangedForResetFunction = nullptr;

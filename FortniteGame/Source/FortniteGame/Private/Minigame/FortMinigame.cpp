@@ -16,7 +16,9 @@
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -43,6 +45,8 @@
 #include <utility>
 #include <vector>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameClasses, Log, All);
+
 namespace
 {
     TWeakObjectPtr<UWorld> InventoryResetWorld;
@@ -58,6 +62,29 @@ namespace
         FTimerHandle Handle;
     };
     TArray<FTransitionFailsafe> TransitionFailsafes;
+
+    // 11.00+: the class changes waiting for their ClassSwitchDelay, one per player. Core's: the build has no member left for
+    // them (FMinigamePlayer's one timer is the teleport's).
+    struct FPendingClassSlotChange
+    {
+        TWeakObjectPtr<AFortMinigame> Minigame;
+        TWeakObjectPtr<AFortPlayerState> PlayerState;
+        uint8_t ClassSlot;
+        FTimerHandle Handle;
+    };
+    TArray<FPendingClassSlotChange> PendingClassSlotChanges;
+
+    int32_t FindPendingClassSlotChange(const AFortMinigame* Minigame, const AFortPlayerState* PlayerState)
+    {
+        for (int32_t Index = 0; Index < PendingClassSlotChanges.Num(); ++Index)
+        {
+            if (PendingClassSlotChanges[Index].Minigame.Get() == Minigame && PendingClassSlotChanges[Index].PlayerState.Get() == PlayerState)
+            {
+                return Index;
+            }
+        }
+        return INDEX_NONE;
+    }
 
     // The build's shared empty exec: the one exec many UFunctions have is the empty native the build gives the
     // server-only UFunctions it strips (7.00 0x1470620, 7.10 0x14BB380 for those without parameters and 0x14D99A0 for
@@ -83,19 +110,20 @@ namespace
     // Epic's start of an island game respawned its players (#581): AFortGameModeAthena::RestartPlayer, whose last step
     // gives the new pawn the health and shield the island's mutators answer (My Island's starting health and shield).
     // Core moves the same pawn instead, so that step runs as each player reaches their start.
-    void ApplyStartingHealthAndShield(AFortMinigame* Minigame, AController* Controller)
+    bool ApplyStartingHealthAndShield(AFortMinigame* Minigame, AController* Controller)
     {
         UWorld* const World = Minigame ? Minigame->GetWorld() : nullptr;
         AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
         if (!GameState || !GameState->ApplyMutatorHealthAndShield(Controller))
         {
-            return;
+            return false;
         }
         const AFortPawn* const Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Controller->GetPawn()));
         const APlayerState* const PlayerState = static_cast<APlayerState*>(Controller->PlayerState);
         Log::Info(L"Minigame: {}'s player {} starts with the island's health and shield ({:.0f}/{:.0f}, shield {:.0f}/{:.0f})", Minigame->GetName().ToStdString(),
             PlayerState ? PlayerState->GetPlayerName().ToStdString() : std::wstring(L"?"), Pawn ? Pawn->GetHealth() : 0.0f, Pawn ? Pawn->GetMaxHealth() : 0.0f,
             Pawn ? Pawn->GetShield() : 0.0f, Pawn ? Pawn->GetMaxShield() : 0.0f);
+        return true;
     }
 }
 
@@ -1341,6 +1369,7 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
     {
         return;
     }
+    HandleStateChangedForClassSlots(NewState);
     if (NewState == EFortMinigameState::GetSetup())
     {
         // Core's moment for ClearPlayerInventory at a game's start: Setup comes before anyone is sent to their start,
@@ -1643,6 +1672,324 @@ void AFortMinigame::PostGameResetPlayers()
     Log::Info(L"Minigame: {} resets its {} players after the game ({} of them spectators until now, {} out of its spawns): {} back on their team, {}", GetName().ToStdString(), Players,
         Spectators, Restarted, Teams, bRestartPending ? std::wstring(L"none sent back: the game restarts")
                         : std::format(L"{} sent back to {} through the travel screen", Travelling, bToPreGameLocation ? L"where they were before it" : L"the island's start"));
+#endif
+}
+
+bool AFortMinigame::SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay)
+{
+#if WITH_SERVER_CODE
+    FMinigamePlayer* const Player = Role == ROLE_Authority ? FindMinigamePlayer(PlayerState) : nullptr;
+    if (!Player)
+    {
+        return false;
+    }
+    const int32_t Pending = FindPendingClassSlotChange(this, PlayerState);
+    if (Pending != INDEX_NONE)
+    {
+        CancelPendingClassSlotChange(PlayerState, PendingClassSlotChanges[Pending].ClassSlot);
+    }
+    if (Player->ClassSlotIndex == NewClassSlot)
+    {
+        return false;
+    }
+    UWorld* const World = GetWorld();
+    if (ClassSwitchDelay <= 0.0f || !World)
+    {
+        return ApplyClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals);
+    }
+    const TWeakObjectPtr<AFortMinigame> WeakThis(this);
+    const TWeakObjectPtr<AFortPlayerState> WeakPlayerState(PlayerState);
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis, WeakPlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals]()
+    {
+        AFortMinigame* const Minigame = WeakThis.Get();
+        AFortPlayerState* const Player = WeakPlayerState.Get();
+        const int32_t Index = Minigame && Player ? FindPendingClassSlotChange(Minigame, Player) : INDEX_NONE;
+        if (Index != INDEX_NONE)
+        {
+            PendingClassSlotChanges.RemoveAtSwap(Index);
+            Minigame->ApplyClassSlotForPlayer(Player, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals);
+        }
+    }), ClassSwitchDelay, false);
+    PendingClassSlotChanges.Add(FPendingClassSlotChange{ WeakThis, WeakPlayerState, NewClassSlot, Handle });
+    UE_LOG(LogFortMinigameClasses, Log, TEXT("SetClassSlotForPlayer: %s gets class %d in %.1f s"), *PlayerState->GetPlayerName(), NewClassSlot, ClassSwitchDelay);
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool AFortMinigame::ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals)
+{
+#if WITH_SERVER_CODE
+    FMinigamePlayer* Player = FindMinigamePlayer(PlayerState);
+    const uint8_t OldClassSlot = Player ? static_cast<uint8_t>(Player->ClassSlotIndex) : NewClassSlot;
+    if (OldClassSlot == NewClassSlot)
+    {
+        return false;
+    }
+    struct FOnPlayerClassChangedParms
+    {
+        AFortPlayerState* PlayerState;
+        uint8_t ClassSlotIndex;
+    };
+    // The Class Designer takes its items back here (RemoveItemsFromPlayer), before a respawn could drop them.
+    if (OldClassSlot != ClassSlotNone)
+    {
+        FOnPlayerClassChangedParms Parms{ PlayerState, OldClassSlot };
+        static_cast<FMulticastScriptDelegate&>(OnPlayerClassRemoved).ProcessMulticastDelegate(&Parms);
+        Player = FindMinigamePlayer(PlayerState);
+        if (!Player)
+        {
+            return false;
+        }
+    }
+    Player->ClassSlotIndex = NewClassSlot;
+    Player->LastClassSwitchTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+    PlayerArray.MarkItemDirty(*Player);
+    ForceNetUpdate();
+
+    // The respawn is the pawn's death as Gameplay.Damage.MinigameClassSlotSwitchSuicide, which the respawn's class reset
+    // (11.01 0x188F600) and MinigameStat_PlayerDeaths leave out. It comes before OnPlayerClassApplied: the Class Designer's
+    // handler gives its items to a pawn that isn't dying, else to the new one it is told of.
+    AFortPlayerPawn* const Pawn = PlayerState->GetCurrentPawn();
+    AController* const Controller = Pawn ? static_cast<AController*>(reinterpret_cast<APawn*>(Pawn)->Controller) : nullptr;
+    const FGameplayTag SwitchSuicide{ FName(L"Gameplay.Damage.MinigameClassSlotSwitchSuicide", FNAME_Find) };
+    if (bRespawnPlayer && Pawn && !SwitchSuicide.TagName.IsNone())
+    {
+        Pawn->ForceKillWithReason(SwitchSuicide, nullptr, nullptr);
+    }
+    else if (Pawn && Controller && !Pawn->bIsDying)
+    {
+        // The new class's health and shield; without bResetCurrentVitals only its maximums.
+        const float Health = Pawn->GetHealth();
+        const float Shield = Pawn->GetShield();
+        if (ApplyStartingHealthAndShield(this, Controller) && !bResetCurrentVitals)
+        {
+            Pawn->SetHealth(FMath::Min(Health, Pawn->GetMaxHealth()));
+            Pawn->SetShield(FMath::Min(Shield, Pawn->GetMaxShield()));
+        }
+    }
+    UE_LOG(LogFortMinigameClasses, Log, TEXT("SetClassSlotForPlayer: %s goes from class %d to %d%s"), *PlayerState->GetPlayerName(), OldClassSlot, NewClassSlot, bRespawnPlayer ? TEXT(" and respawns") : TEXT(""));
+
+    if (NewClassSlot != ClassSlotNone)
+    {
+        FOnPlayerClassChangedParms Parms{ PlayerState, NewClassSlot };
+        static_cast<FMulticastScriptDelegate&>(OnPlayerClassApplied).ProcessMulticastDelegate(&Parms);
+    }
+    struct FOnClassSlotChangeCompleteParms
+    {
+        AFortPlayerState* PlayerState;
+        uint8_t ClassSlotIndex;
+        uint8_t OldClassSlotIndex;
+    } CompleteParms{ PlayerState, NewClassSlot, OldClassSlot };
+    OnComplete.ProcessDelegate(&CompleteParms);
+    return true;
+#else
+    return false;
+#endif
+}
+
+void AFortMinigame::CancelPendingClassSlotChange(AFortPlayerState* PlayerState, uint8_t PendingClassSlot)
+{
+#if WITH_SERVER_CODE
+    const int32_t Index = PlayerState ? FindPendingClassSlotChange(this, PlayerState) : INDEX_NONE;
+    if (Index == INDEX_NONE || PendingClassSlotChanges[Index].ClassSlot != PendingClassSlot)
+    {
+        return;
+    }
+    if (UWorld* const World = GetWorld())
+    {
+        World->GetTimerManager().ClearTimer(PendingClassSlotChanges[Index].Handle);
+    }
+    PendingClassSlotChanges.RemoveAtSwap(Index);
+    UE_LOG(LogFortMinigameClasses, Log, TEXT("CancelPendingClassSlotChange: %s doesn't get class %d"), *PlayerState->GetPlayerName(), PendingClassSlot);
+#endif
+}
+
+uint8_t AFortMinigame::GetDefaultClassSlot(const AFortPlayerState* PlayerState)
+{
+    Reflection::FParams Params(FindStaticFunction_GetDefaultClassSlot(), true);
+    return Params.Set(L"PlayerState", reinterpret_cast<UObject*>(const_cast<AFortPlayerState*>(PlayerState))) && Params.Call(this) ? Params.Take<uint8_t>(L"ReturnValue") : ClassSlotNone;
+}
+
+void AFortMinigame::SetDefaultClassSlotForPlayer(AFortPlayerState* PlayerState, bool bResetCurrentVitals)
+{
+    SetClassSlotForPlayer(PlayerState, GetDefaultClassSlot(PlayerState), FScriptDelegate(), false, bResetCurrentVitals, 0.0f);
+}
+
+void AFortMinigame::HandleStateChangedForClassSlots(uint8_t NewState)
+{
+#if WITH_SERVER_CODE
+    if (!bClassSlotsRestored)
+    {
+        return;
+    }
+    // OnRep_CurrentState (11.01 0x1894F90) writes PreviousState after its broadcast. The state after Setup is the first with
+    // the mutators on and the players on their teams, which a default class goes by, and nobody is sent to their start yet.
+    const uint8_t LastState = PreviousState;
+    const bool bStarting = LastState == EFortMinigameState::GetSetup() && NewState != EFortMinigameState::GetSetup();
+    const bool bEnding = NewState == EFortMinigameState::GetPostGameReset();
+    const bool bRoundEnded = LastState == EFortMinigameState::GetPostRoundEnd();
+    const uint8_t ResetType = ClassResetType;
+    const bool bRevert = bEnding && (ResetType == EFortMinigameClassResetType::GetRoundEnd() || (!bRoundEnded && ResetType == EFortMinigameClassResetType::GetGameEnd()));
+    if (!bStarting && !bEnding)
+    {
+        return;
+    }
+    for (AFortPlayerState* PlayerState : GetParticipatingPlayers())
+    {
+        const FMinigamePlayer* const Player = FindMinigamePlayer(PlayerState);
+        if (!Player)
+        {
+            continue;
+        }
+        if (bStarting)
+        {
+            // A class taken before the game (a Class Selector that is on then) stays.
+            if (Player->ClassSlotIndex == ClassSlotNone)
+            {
+                SetDefaultClassSlotForPlayer(PlayerState, true);
+            }
+            continue;
+        }
+        const int32_t Pending = FindPendingClassSlotChange(this, PlayerState);
+        if (Pending != INDEX_NONE)
+        {
+            CancelPendingClassSlotChange(PlayerState, PendingClassSlotChanges[Pending].ClassSlot);
+        }
+        if (bRevert)
+        {
+            // No class until the next start gives the default one: the mutators it comes from go off with the game.
+            SetClassSlotForPlayer(PlayerState, ClassSlotNone, FScriptDelegate(), false, false, 0.0f);
+        }
+    }
+#endif
+}
+
+void AFortMinigame::RefreshGameRulesPreview()
+{
+#if WITH_SERVER_CODE
+    // Only before the game: SetupGameRules empties TeamArray, which holds a running game's round wins.
+    if (Role == ROLE_Authority && SetupGameRules && CurrentState == EFortMinigameState::GetPreGame())
+    {
+        SetupGameRules(this, true);
+        // Each device asks on its own as an island loads, so only the first is logged.
+        static bool bLogged = false;
+        if (!bLogged)
+        {
+            bLogged = true;
+            UE_LOG(LogFortMinigameClasses, Log, TEXT("RefreshGameRulesPreview: %s has its rules' preview"), *GetName());
+        }
+    }
+#endif
+}
+
+bool AFortMinigame::SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay)
+{
+    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, ClassSwitchDelay);
+}
+
+void AFortMinigame::SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState)
+{
+    // The new pawn's health and shield follow on their own: the restart's last step, or the joining player's arrival.
+    This->SetDefaultClassSlotForPlayer(PlayerState, false);
+}
+
+DEFINE_FUNCTION(AFortMinigame::execCancelPendingClassSlotChange)
+{
+    P_GET_OBJECT(AFortPlayerState, Z_Param_PlayerState);
+    P_GET_PROPERTY(UByteProperty, Z_Param_PendingClassSlot);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->CancelPendingClassSlotChange(Z_Param_PlayerState, Z_Param_PendingClassSlot);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortMinigame::execRefreshGameRulesPreview)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->RefreshGameRulesPreview();
+    P_NATIVE_END;
+}
+
+void AFortMinigame::HookClassSlotNatives()
+{
+#if WITH_SERVER_CODE
+    UFunction* const SetClassSlot = FindStaticFunction_SetClassSlotForPlayer();
+    UFunction* const CancelPending = FindStaticFunction_CancelPendingClassSlotChange();
+    UFunction* const RefreshPreview = FindStaticFunction_RefreshGameRulesPreview();
+    if (Packed::Changelist() < 9562734 || !SetClassSlot || !CancelPending || !RefreshPreview)
+    {
+        return;
+    }
+
+    // Its one caller left is SetMinigameState's Setup, with bPreview false. With it true it runs the mutators'
+    // FortMinigame_PreviewGameRules, the disabled ones' too, instead of FortMinigame_SetupGameRules (11.01 0x18A2040).
+    const auto RulesRefs = Finder::StringRefs(L"AFortMinigame::SetupGameRules - The desired number of teams exceeds the number of teams permitted by the playlist");
+    const uintptr_t Rules = RulesRefs.size() == 1 ? Finder::FunctionStart(RulesRefs[0]) : 0;
+    if (!Finder::ExecRunsStub(RefreshPreview))
+    {
+        Log::Info(L"Finder: AFortMinigame::RefreshGameRulesPreview isn't stripped in this build, left alone");
+    }
+    else if (Rules)
+    {
+        SetupGameRules = reinterpret_cast<decltype(SetupGameRules)>(Rules);
+        RefreshPreview->SetNativeFunc(&execRefreshGameRulesPreview);
+        Log::Info(L"Hook AFortMinigame::RefreshGameRulesPreview: native (SetupGameRules 0x{:X})", Rules - Finder::ImageBase());
+    }
+    else
+    {
+        Log::Error(L"Finder: AFortMinigame::SetupGameRules not found ({} references of its warning), so the devices' class and team previews stay empty", RulesRefs.size());
+    }
+
+    uint8_t* const SetCall = Finder::StrippedBodyCall(SetClassSlot, &Finder::IsStubFunction);
+    const int32_t ClassSlotOffset = FMinigamePlayer::GetClassSlotIndexOffset();
+    const bool bReflected = ClassSlotOffset >= 0 && Member_PlayerArray.IsAvailable() && FMinigamePlayer::HasTeleportingOrRespawning() && Member_PreviousState.IsAvailable()
+        && Member_ClassResetType.IsAvailable() && Member_OnPlayerClassApplied.IsAvailable() && Member_OnPlayerClassRemoved.IsAvailable() && FindStaticFunction_GetDefaultClassSlot();
+    if (!SetCall || !Finder::ExecRunsStub(CancelPending))
+    {
+        Log::Info(L"Finder: AFortMinigame::SetClassSlotForPlayer and CancelPendingClassSlotChange aren't both stripped in this build, left alone");
+        return;
+    }
+    if (!bReflected)
+    {
+        Log::Error(L"Finder: AFortMinigame's class members aren't as expected (ClassSlotIndex {}), so Creative classes aren't restored", ClassSlotOffset);
+        return;
+    }
+    Hooks::RedirectCall(L"AFortMinigame::SetClassSlotForPlayer", SetCall, reinterpret_cast<void*>(&SetClassSlotForPlayerCall));
+    CancelPending->SetNativeFunc(&execCancelPendingClassSlotChange);
+    bClassSlotsRestored = true;
+
+    // AddMinigamePlayer's call (11.01 0x187BD8A): cmp byte ptr [Player+ClassSlotIndex], 0FFh; jnz; mov rdx, PlayerState;
+    // mov rcx, this; call. The respawn's is the function's only other caller (0x188F830).
+    uint8_t* const AddCall = FindStaticFunction_AddMinigamePlayer() ? Finder::ImplementationCall(FindStaticFunction_AddMinigamePlayer()) : nullptr;
+    const uintptr_t AddBody = AddCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(AddCall), 1, 5) : 0;
+    uintptr_t SetDefault = 0;
+    for (const auto& [Call, Target] : AddBody ? Finder::DecodedDirectCalls(AddBody) : decltype(Finder::DecodedDirectCalls(0))())
+    {
+        const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Call) - 12;
+        if (Code[0] == 0x80 && (Code[1] & 0xF8) == 0x78 && Code[2] == ClassSlotOffset && Code[3] == 0xFF && Code[4] == 0x75)
+        {
+            SetDefault = Target;
+        }
+    }
+    const auto DefaultCalls = SetDefault ? Finder::CallsTo(SetDefault, false) : decltype(Finder::CallsTo(0, false))();
+    int32_t Redirected = 0;
+    if (DefaultCalls.size() == 2)
+    {
+        for (const uintptr_t Call : DefaultCalls)
+        {
+            Redirected += Hooks::RedirectCall(L"AFortMinigame's default class (stripped SetClassSlotForPlayer)", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&SetDefaultClassSlotForPlayerCall)) ? 1 : 0;
+        }
+    }
+    Log::Info(L"Finder: AFortMinigame::SetClassSlotForPlayer (call at 0x{:X}) and CancelPendingClassSlotChange are stripped, restored; the default class 0x{:X} at {} of {} calls",
+        reinterpret_cast<uintptr_t>(SetCall) - Finder::ImageBase(), SetDefault ? SetDefault - Finder::ImageBase() : 0, Redirected, DefaultCalls.size());
+    if (Redirected != 2)
+    {
+        Log::Error(L"Finder: AFortMinigame's default class isn't restored for players who join or respawn");
+    }
 #endif
 }
 
@@ -2003,6 +2350,7 @@ void AFortMinigame::HookNatives()
     // #581: the starting health and shield a game's start gives (ApplyStartingHealthAndShield), found here to be logged.
     if (StaticClass())
     {
+        HookClassSlotNatives();
         Finder::ResolveRestartHealthAndShieldLive();
     }
 

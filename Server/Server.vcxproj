@@ -484,6 +484,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayMessageComponentBase.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayMessageDispatcherComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayReceiverMessageComponent.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortCreativeKeyLockComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayTriggerMessageComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortVolumeTimeOfDayComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortMinigameSettingsBuilding.h" />
@@ -819,6 +820,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayMessageComponentBase.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayMessageDispatcherComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayReceiverMessageComponent.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortCreativeKeyLockComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayTriggerMessageComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortVolumeTimeOfDayComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortMinigameSettingsBuilding.cpp" />

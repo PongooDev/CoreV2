@@ -1,0 +1,127 @@
+#include "pch.h"
+#include "Creative/FortCreativeKeyLockComponent.h"
+#include "Finder.h"
+#include "FortKismetLibrary.h"
+#include "GameFramework/Pawn.h"
+#include "Hooks.h"
+#include "Log.h"
+#include "Logging/LogMacros.h"
+#include "Packed.h"
+#include "Player/FortPlayerController.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortCreativeKeyLock, Log, All);
+
+// 11.01 CL-9728272 keeps only the first and the last line of Unlock (0x1634910, 12.41's is the same): the authority check
+// and "return CurrentState == UNLOCKED". Nothing took the keys or opened the lock, so the Conditional Button never worked.
+// Lock (0x16290A0) is gutted the same way, but nothing calls it: the Blueprint locks with Reset (0x16308A0), which is
+// intact, as are the options' setters.
+// Best guess, from the device's option texts: with "Consume Key Items" the keys are taken, in batches unless "All Key Items
+// Required at Once" (which "only has an effect" then); without it the whole quantity has to be held. The Blueprint's
+// RemainingKeysChanged animates each batch, so one press delivers all the player has.
+bool UFortCreativeKeyLockComponent::Unlock(APawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    AActor* const Owner = GetOwner();
+    if (!Owner || Owner->Role != ROLE_Authority || !Pawn)
+    {
+        return false;
+    }
+    if (CurrentState == ECreativeKeyLockState::LOCKED)
+    {
+        TArray<FGuid> KeyItems;
+        bool bUnlimited = false;
+        const int32_t Held = GetHeldKeys(Pawn, KeyItems, bUnlimited);
+        const bool bConsume = ShouldConsumeKeys();
+        const bool bInBatches = bConsume && !bRequireAllKeysAtOnce;
+        const int32_t Wanted = bInBatches ? RemainingKeysToUnlockAmount : RequiredKeysToUnlockAmount;
+        if (!bUnlimited && Held < (bInBatches ? 1 : Wanted))
+        {
+            UE_LOG(LogFortCreativeKeyLock, Log, TEXT("UFortCreativeKeyLockComponent::Unlock: %s stays locked, %s has %d of %d key(s)"), *Owner->GetName(), *Pawn->GetName(), Held, Wanted);
+            return false;
+        }
+
+        int32_t Delivered = bUnlimited ? Wanted : FMath::Min(Held, Wanted);
+        if (bConsume && !bUnlimited)
+        {
+            AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(static_cast<AController*>(Pawn->Controller));
+            int32_t Taken = 0;
+            for (int32_t Index = 0; Index < KeyItems.Num() && Taken < Delivered; ++Index)
+            {
+                Taken += UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(PlayerController, KeyItems[Index], Delivered - Taken, true);
+            }
+            Delivered = Taken;
+        }
+        RemainingKeysToUnlockAmount = FMath::Max(Wanted - Delivered, 0);
+        if (RemainingKeysToUnlockAmount == 0)
+        {
+            CurrentState = ECreativeKeyLockState::UNLOCKED;
+        }
+        // As Reset does; the clients' OnReps broadcast the events. Core's: the update is forced, as the Blueprint's Reset
+        // locks it again soon after.
+        Owner->FlushNetDormancy();
+        Owner->ForceNetUpdate();
+        UE_LOG(LogFortCreativeKeyLock, Log, TEXT("UFortCreativeKeyLockComponent::Unlock: %s gives %s %d of %d key(s)%s, %d left"), *Pawn->GetName(), *Owner->GetName(), Delivered, Wanted,
+            bUnlimited ? TEXT(" (unlimited)") : bConsume ? TEXT("") : TEXT(" (kept)"), static_cast<int32_t>(RemainingKeysToUnlockAmount));
+    }
+    return CurrentState == ECreativeKeyLockState::UNLOCKED;
+#else
+    return false;
+#endif
+}
+
+int32_t UFortCreativeKeyLockComponent::GetHeldKeys(APawn* Pawn, TArray<FGuid>& OutKeyItems, bool& bOutUnlimited)
+{
+    return GetHeldKeysOG(this, Pawn, &OutKeyItems, &bOutUnlimited);
+}
+
+bool UFortCreativeKeyLockComponent::UnlockCall(UFortCreativeKeyLockComponent* This, APawn* Pawn)
+{
+    return This->Unlock(Pawn);
+}
+
+void UFortCreativeKeyLockComponent::HookNatives()
+{
+#if WITH_SERVER_CODE
+    // 11.00 on, as the other devices: 10.20 to 10.40 have the class too and keep the build's behaviour.
+    if (Packed::Changelist() < 9562734 || !StaticClass())
+    {
+        return;
+    }
+    // The native an exec calls last, and that call.
+    const auto BodyCall = [](UFunction* Function)
+    {
+        const auto Calls = Function ? Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(Function->GetNativeFunc())) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+        return Calls.empty() ? std::pair<uintptr_t, uintptr_t>() : Calls.back();
+    };
+    const auto [UnlockSite, UnlockBody] = BodyCall(FindStaticFunction_Unlock());
+    const uintptr_t HasKeysBody = BodyCall(FindStaticFunction_BlueprintHasKeysToInteract()).second;
+    const uintptr_t SetConsumeBody = BodyCall(FindStaticFunction_SetShouldConsumeKey()).second;
+    // BlueprintHasKeysToInteract (11.01 0x1618660) calls the count (0x16201E0), then frees the stacks' array;
+    // SetShouldConsumeKey (0x16323C0) is "mov [rcx+128h], dl; ret".
+    const auto HasKeysCalls = HasKeysBody ? Finder::DecodedDirectCalls(HasKeysBody) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t HeldKeys = HasKeysCalls.size() == 2 ? HasKeysCalls.front().second : 0;
+    const uint8_t* const SetConsume = reinterpret_cast<const uint8_t*>(SetConsumeBody);
+    if (!UnlockBody || !HeldKeys || !SetConsume || SetConsume[0] != 0x88 || SetConsume[1] != 0x91 || SetConsume[6] != 0xC3 || !Member_CurrentState.IsAvailable()
+        || !Member_RequiredKeysToUnlockAmount.IsAvailable() || !Member_RemainingKeysToUnlockAmount.IsAvailable() || !Member_bRequireAllKeysAtOnce.IsAvailable())
+    {
+        Log::Error(L"Finder: UFortCreativeKeyLockComponent isn't as expected (Unlock {}, key count {}, SetShouldConsumeKey {}), the Conditional Button isn't restored", UnlockBody != 0, HeldKeys != 0, SetConsume != nullptr);
+        return;
+    }
+    // A whole Unlock has to count the keys.
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(UnlockBody))
+    {
+        if (Target == HeldKeys)
+        {
+            Log::Info(L"Finder: UFortCreativeKeyLockComponent::Unlock (0x{:X}) is native in this build", UnlockBody - Finder::ImageBase());
+            return;
+        }
+    }
+    GetHeldKeysOG = reinterpret_cast<decltype(GetHeldKeysOG)>(HeldKeys);
+    ShouldConsumeKeysOffset = *reinterpret_cast<const int32_t*>(SetConsume + 2);
+    Hooks::RedirectCall(L"UFortCreativeKeyLockComponent::Unlock", reinterpret_cast<uint8_t*>(UnlockSite), reinterpret_cast<void*>(&UnlockCall));
+    Log::Info(L"Finder: UFortCreativeKeyLockComponent::Unlock (0x{:X}, call at 0x{:X}) is stripped, restored (key count 0x{:X}, bShouldConsumeKeys +0x{:X})",
+        UnlockBody - Finder::ImageBase(), UnlockSite - Finder::ImageBase(), HeldKeys - Finder::ImageBase(), ShouldConsumeKeysOffset);
+#endif
+}

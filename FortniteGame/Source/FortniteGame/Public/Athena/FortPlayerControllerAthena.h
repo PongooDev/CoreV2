@@ -408,11 +408,29 @@ public:
     // loses every item that can be dropped (UFortWorldItemDefinition::bCanBeDropped) and isn't one of the game mode's
     // StartingItems. What can't be dropped stays: the pickaxe, the building pieces, the edit tool and the Creative phone,
     // which the island's read-only state takes and gives back on its own (Athena_PlayerController's HandlePermissions).
-    // The image has no caller or binding of it left (a Final, non-Blueprint UFunction); its callers here are a Creative
+    // 7.x images have no caller or binding of it left (a Final, non-Blueprint UFunction); its callers here are a Creative
     // game's reset of its players (AFortMinigame::ClearPlayerInventory) and the trip back to the hub
     // (PostLobbyIslandTeleport). Returns how many stacks went.
     DefineUFunction(ClearDroppableItems)
     int32_t ClearDroppableItems();
+    // Creative's Team Settings & Inventory (Trap_Floor_GameStartingInventory) calls these before it gives a player its
+    // items, at the game's start and on a respawn, and every client build strips them (12.41 too), so the bodies are Core's
+    // best guess. Its Grant Behavior is "Clear Inventory" (the default, ClearDroppableItems), "Clear Items"
+    // (RemoveDroppableItems, from 10.00) or "Keep Inventory" (neither). Later Creative devices have "Clear Resources" beside
+    // "Clear Items", so "Clear Items" keeps the building materials here and takes everything else ClearDroppableItems does.
+    // Its Grant Condition "Only When Empty" asks HasItems (from 10.00), whose ExcludedItemTypes are the materials, the
+    // pickaxe, the building pieces, the edit tool and the phone. The Player Checkpoint (Device_Floor_PlayerCheckpoint) calls
+    // ClearDroppableItems too, where it resets the inventory.
+    DefineUFunction(RemoveDroppableItems)
+    int32_t RemoveDroppableItems();
+    DefineUFunction(HasItems)
+    bool HasItems(const TArray<EFortItemType>& ExcludedItemTypes);
+    // Core's: what ClearDroppableItems and RemoveDroppableItems share.
+    int32_t RemoveDroppableInventory(bool bKeepResources);
+    DECLARE_FUNCTION(execClearDroppableItems);
+    DECLARE_FUNCTION(execRemoveDroppableItems);
+    static bool HasItemsCall(AFortPlayerControllerAthena* This, const TArray<EFortItemType>& ExcludedItemTypes);
+    static void HookDroppableItemNatives();
     // Core's (no Epic function by this name): what a Creative player's new pawn would not have carried over, where the
     // build's stripped respawns are replaced by moving the same pawn (a game's start and end, through
     // AFortMinigame::ClearPlayerInventory, and the trip back to the hub, PostLobbyIslandTeleport). The Movement

@@ -29,10 +29,12 @@
 #include "Items/FortItemDefinition.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
 #include "McpProfile.h"
 #include "Minigame/FortMinigame.h"
 #include "Natives.h"
 #include "Online/FortMcpProfileCreative.h"
+#include "Packed.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
@@ -49,6 +51,8 @@
 #include <set>
 #include <utility>
 #include <vector>
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortCreativeInventory, Log, All);
 
 namespace
 {
@@ -1075,8 +1079,18 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
 
 int32_t AFortPlayerControllerAthena::ClearDroppableItems()
 {
+    return RemoveDroppableInventory(false);
+}
+
+int32_t AFortPlayerControllerAthena::RemoveDroppableItems()
+{
+    return RemoveDroppableInventory(true);
+}
+
+int32_t AFortPlayerControllerAthena::RemoveDroppableInventory(bool bKeepResources)
+{
 #if WITH_SERVER_CODE
-    // Core's reconstruction: 7.10 and 7.20 strip the body (the exec is the shared empty one, 7.20 0x83BA30).
+    // Core's reconstruction: 7.10 and 7.20 strip ClearDroppableItems' body (the exec is the shared empty one, 7.20 0x83BA30).
     AFortInventory* Inventory = Role == ROLE_Authority ? static_cast<AFortInventory*>(WorldInventory) : nullptr;
     if (!Inventory || !AFortPlayerController::HasInventoryRemovalHook())
     {
@@ -1098,25 +1112,116 @@ int32_t AFortPlayerControllerAthena::ClearDroppableItems()
     };
 
     // The whole stack of each, collected first: a removal changes the inventory's item list.
-    std::vector<std::pair<FGuid, int32_t>> Removals;
-    FFortItemList& ItemList = Inventory->Inventory;
-    TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
+    TArray<FGuid> Removals;
+    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
         FFortItemEntry* Entry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
         UFortWorldItemDefinition* ItemDefinition = Entry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr;
-        if (ItemDefinition && ItemDefinition->bCanBeDropped && !IsStartingItem(ItemDefinition))
+        if (ItemDefinition && ItemDefinition->bCanBeDropped && !IsStartingItem(ItemDefinition)
+            && !(bKeepResources && static_cast<EFortItemType>(ItemDefinition->ItemType) == EFortItemType::GetWorldResource()))
         {
-            Removals.emplace_back(Entry->ItemGuid, static_cast<int32_t>(Entry->Count));
+            Removals.Add(Entry->ItemGuid);
         }
     }
-    for (const auto& [ItemGuid, Count] : Removals)
+    for (const FGuid& ItemGuid : Removals)
     {
-        RemoveInventoryItem(ItemGuid, Count, true, true);
+        if (UFortWorldItem* WorldItem = Inventory->FindWorldItem(ItemGuid))
+        {
+            RemoveInventoryItem(ItemGuid, static_cast<int32_t>(static_cast<FFortItemEntry&>(WorldItem->ItemEntry).Count), true, true);
+        }
     }
-    return static_cast<int32_t>(Removals.size());
+    return Removals.Num();
 #else
     return 0;
+#endif
+}
+
+bool AFortPlayerControllerAthena::HasItems(const TArray<EFortItemType>& ExcludedItemTypes)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* Inventory = WorldInventory;
+    if (!Inventory)
+    {
+        return false;
+    }
+    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        FFortItemEntry* Entry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        UFortItemDefinition* ItemDefinition = Entry ? static_cast<UFortItemDefinition*>(Entry->ItemDefinition) : nullptr;
+        if (ItemDefinition && Entry->Count > 0 && !ExcludedItemTypes.Contains(ItemDefinition->ItemType))
+        {
+            UE_LOG(LogFortCreativeInventory, Log, TEXT("HasItems: %s has %d %s"), *GetName(), static_cast<int32_t>(Entry->Count), *ItemDefinition->GetName());
+            return true;
+        }
+    }
+    UE_LOG(LogFortCreativeInventory, Log, TEXT("HasItems: %s has none"), *GetName());
+#endif
+    return false;
+}
+
+bool AFortPlayerControllerAthena::HasItemsCall(AFortPlayerControllerAthena* This, const TArray<EFortItemType>& ExcludedItemTypes)
+{
+    return This->HasItems(ExcludedItemTypes);
+}
+
+DEFINE_FUNCTION(AFortPlayerControllerAthena::execClearDroppableItems)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    AFortPlayerControllerAthena* const This = static_cast<AFortPlayerControllerAthena*>(Context);
+    const int32_t Removed = This->ClearDroppableItems();
+    UE_LOG(LogFortCreativeInventory, Log, TEXT("ClearDroppableItems: %s loses %d items to a device"), *This->GetName(), Removed);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortPlayerControllerAthena::execRemoveDroppableItems)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    AFortPlayerControllerAthena* const This = static_cast<AFortPlayerControllerAthena*>(Context);
+    const int32_t Removed = This->RemoveDroppableItems();
+    UE_LOG(LogFortCreativeInventory, Log, TEXT("RemoveDroppableItems: %s loses %d items to a device and keeps the building materials"), *This->GetName(), Removed);
+    P_NATIVE_END;
+}
+
+void AFortPlayerControllerAthena::HookDroppableItemNatives()
+{
+#if WITH_SERVER_CODE
+    // 11.00 on, as the other Creative devices: 10.40 and older keep the build's. No ClearInventorySpaces (stripped too,
+    // 11.01 exec 0x1E934E0): neither the image nor a package of 11.00 or 11.01 calls it.
+    UFunction* const Clear = FindStaticFunction_ClearDroppableItems();
+    UFunction* const Remove = FindStaticFunction_RemoveDroppableItems();
+    UFunction* const Has = FindStaticFunction_HasItems();
+    if (Packed::Changelist() < 9562734 || !Clear || !Remove || !Has)
+    {
+        return;
+    }
+    if (!AFortPlayerController::HasInventoryRemovalHook())
+    {
+        Log::Error(L"Finder: AFortPlayerControllerAthena::ClearDroppableItems and RemoveDroppableItems need the inventory removal hook, not restored");
+    }
+    else if (!Finder::ExecRunsStub(Clear) || !Finder::ExecRunsStub(Remove))
+    {
+        Log::Info(L"Finder: AFortPlayerControllerAthena::ClearDroppableItems and RemoveDroppableItems aren't both stripped in this build, left alone");
+    }
+    else
+    {
+        Clear->SetNativeFunc(&execClearDroppableItems);
+        Remove->SetNativeFunc(&execRemoveDroppableItems);
+        Log::Info(L"Hook AFortPlayerControllerAthena::ClearDroppableItems and RemoveDroppableItems: native");
+    }
+    // Its exec (11.01 0x1E465E0) steps the array and frees it after the call, so only the call changes.
+    if (uint8_t* const Call = Finder::StrippedBodyCall(Has, &Finder::IsStubFunction))
+    {
+        Hooks::RedirectCall(L"AFortPlayerControllerAthena::HasItems", Call, reinterpret_cast<void*>(&HasItemsCall));
+        Log::Info(L"Finder: AFortPlayerControllerAthena::HasItems's body (call at 0x{:X}) is stripped, restored", reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
+    }
+    else
+    {
+        Log::Info(L"Finder: AFortPlayerControllerAthena::HasItems has no stripped body in this build, left alone");
+    }
 #endif
 }
 
@@ -1928,6 +2033,8 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
             Log::Info(L"Finder: AFortPlayerControllerAthena::MoveToolRemoved is native in this build (exec +0x{:X})", reinterpret_cast<uintptr_t>(Exec) - Finder::ImageBase());
         }
     }
+
+    HookDroppableItemNatives();
 
     // ServerLoadPlotForPortal_Implementation (7.00 0xC65E80) is the game's, but for the rift's half of the load: once it
     // has the player's id (0x1285700) it calls the shared empty function with the rift, the id and the plot item

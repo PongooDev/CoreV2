@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Pawns/FortPawn.h"
+#include "Abilities/GameplayAbility.h"
+#include "AbilitySystemComponent.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Finder.h"
 #include "Engine/NetConnection.h"
@@ -10,6 +12,7 @@
 #include "GameFramework/PlayerState.h"
 #include "GameplayEffect.h"
 #include "GameThread.h"
+#include "Items/FortItemDefinition.h"
 #include "Log.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
@@ -923,15 +926,80 @@ float AFortPawn::SetCheatMoveSpeed(float Speed)
 // (AFortPlayerController::ServerPlayEmoteItem_Implementation) and GAB_Emote_Generic's K2_OnEndAbility clears them with
 // MovingEmoteStopped, after EmoteStopped. Its exec (8.00 0x86D830, 8.20 0x91C600, 8.30 0x9C6030) steps the frame and
 // tail-jumps to the shared empty function, so the pawn kept walking at emote speed after every traversal emote.
-void AFortPawn::MovingEmoteStopped()
+void AFortPawn::SetMovingEmote(const UFortMontageItemDefinitionBase* Emote)
 {
 #if WITH_SERVER_CODE
-    bMovingEmote = false;
+    UClass* const DanceClass = UAthenaDanceItemDefinition::StaticClass();
+    const UAthenaDanceItemDefinition* const Dance = Emote && DanceClass && UAthenaDanceItemDefinition::HasMovingEmote() && Emote->IsA(DanceClass)
+        ? static_cast<const UAthenaDanceItemDefinition*>(Emote) : nullptr;
+    bMovingEmote = Dance && Dance->bMovingEmote;
     if (Member_bMovingEmoteForwardOnly.IsAvailable())
     {
-        bMovingEmoteForwardOnly = false;
+        bMovingEmoteForwardOnly = Dance && UAthenaDanceItemDefinition::HasMoveForwardOnly() && Dance->bMoveForwardOnly;
+    }
+    if (Dance)
+    {
+        EmoteWalkSpeed = Dance->WalkForwardSpeed;
     }
     OnRep_MovingEmote();
+#endif
+}
+
+namespace
+{
+    // The emote (its spec's source object) of the newest emote ability still active on AbilitySystem that was given after
+    // EndingAbility, or null. Every emote is given in a spec of its own, whose handle comes from an increasing counter.
+    const UFortMontageItemDefinitionBase* FindNewerActiveEmote(UAbilitySystemComponent* AbilitySystem, const UGameplayAbility* EndingAbility)
+    {
+        UClass* const MontageItemClass = UFortMontageItemDefinitionBase::StaticClass();
+        if (!AbilitySystem || !EndingAbility || !MontageItemClass)
+        {
+            return nullptr;
+        }
+
+        // The ending ability's spec is still there in K2_OnEndAbility, which reads its source object.
+        int32_t EndingHandle = INDEX_NONE;
+        int32_t NewestHandle = INDEX_NONE;
+        const UFortMontageItemDefinitionBase* NewestEmote = nullptr;
+        TStructArray<FGameplayAbilitySpec>& Items = AbilitySystem->ActivatableAbilities.Items;
+        for (int32_t Index = 0; Index < Items.Num(); ++Index)
+        {
+            FGameplayAbilitySpec& Spec = Items[Index];
+            const FGameplayAbilitySpecHandle Handle = Spec.Handle;
+            const TArray<UGameplayAbility*>& ReplicatedInstances = Spec.ReplicatedInstances;
+            const TArray<UGameplayAbility*>& NonReplicatedInstances = Spec.NonReplicatedInstances;
+            UGameplayAbility* const Ending = const_cast<UGameplayAbility*>(EndingAbility);
+            if (ReplicatedInstances.Contains(Ending) || NonReplicatedInstances.Contains(Ending))
+            {
+                EndingHandle = Handle.Handle;
+                continue;
+            }
+            const uint8_t ActiveCount = Spec.ActiveCount;
+            UObject* const SourceObject = Spec.SourceObject;
+            if (ActiveCount > 0 && Handle.Handle > NewestHandle && SourceObject && SourceObject->IsA(MontageItemClass))
+            {
+                NewestHandle = Handle.Handle;
+                NewestEmote = static_cast<const UFortMontageItemDefinitionBase*>(SourceObject);
+            }
+        }
+        return EndingHandle != INDEX_NONE && NewestHandle > EndingHandle ? NewestEmote : nullptr;
+    }
+}
+
+// An emote replaced by another ends after the new one has started: the new montage interrupts the old one's
+// (UFortAbilityTask_PlayMontageWaitTarget, 9.00 0xDE96F0, broadcasts Cancelled), and GAB_Emote_Generic then waits its
+// montage's GetDefaultBlendOutTime (a Delay, 8.00 to 11.10) before K2_EndAbility. Clearing the state then stopped the new
+// traversal emote from moving (#904), so it stays the newer emote's. Epic's body is in no build.
+void AFortPawn::MovingEmoteStopped(const UGameplayAbility* EndingAbility)
+{
+#if WITH_SERVER_CODE
+    const UFortMontageItemDefinitionBase* const NewerEmote = FindNewerActiveEmote(AbilitySystemComponent, EndingAbility);
+    SetMovingEmote(NewerEmote);
+    if (NewerEmote && bMovingEmote)
+    {
+        Log::Info(L"Emote: {}'s last emote ended, {} keeps it moving (walk speed {})", GetName().ToStdString(), NewerEmote->GetName().ToStdString(),
+            static_cast<float>(EmoteWalkSpeed));
+    }
 #endif
 }
 
@@ -953,7 +1021,9 @@ DEFINE_FUNCTION(AFortPawn::execMovingEmoteStopped)
 {
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<AFortPawn*>(Context)->MovingEmoteStopped();
+    // A Blueprint's call runs in the caller's frame, whose Object is the ability (a ProcessEvent call's is the pawn).
+    UObject* const Caller = P_STACK.Object;
+    static_cast<AFortPawn*>(Context)->MovingEmoteStopped(Caller && Caller->IsA(UGameplayAbility::StaticClass()) ? static_cast<UGameplayAbility*>(Caller) : nullptr);
     P_NATIVE_END;
 }
 
@@ -968,7 +1038,7 @@ bool AFortPawn::HasTraversalEmotes()
 void AFortPawn::HookEmoteNatives()
 {
     UFunction* Function = FindStaticFunction_MovingEmoteStopped();
-    if (!Function || !HasTraversalEmotes())
+    if (!Function || !HasTraversalEmotes() || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
     {
         return;
     }

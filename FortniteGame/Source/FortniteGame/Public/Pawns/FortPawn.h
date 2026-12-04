@@ -13,7 +13,9 @@
 class AFortWeapon;
 class UAbilitySystemComponent;
 class UAnimSequenceBase;
+class UFortMontageItemDefinitionBase;
 class UFortWeaponItemDefinition;
+class UGameplayAbility;
 
 // A row of a pawn's stats table (AFortPawn::PawnStatHandle). Battle Royale's pawn moves at its speeds
 // (AFortPlayerPawnAthena::GetMovementSpeed, 1.7.2 0x41E9D0, 1.8 0x428410, 1.8.1 0x41EF10), flying included.
@@ -222,8 +224,11 @@ public:
     // CurrentMovementStyle where that isn't found.
     void SetCurrentMovementStyle(uint8_t NewStyle);
 
-    // GAB_Emote_Generic's K2_OnEndAbility calls it as every emote ends: the pawn's moving-emote state is cleared.
-    void MovingEmoteStopped();
+    // The pawn's moving-emote state made Emote's (8.00 on): a traversal dance's settings, none for any other emote or null.
+    void SetMovingEmote(const UFortMontageItemDefinitionBase* Emote);
+    // GAB_Emote_Generic's K2_OnEndAbility calls it as every emote ends: the pawn's moving-emote state is cleared, or stays
+    // a newer emote's. EndingAbility is the caller (the UFunction has no parameters; its exec reads it from the frame).
+    void MovingEmoteStopped(const UGameplayAbility* EndingAbility);
     // The notify of bMovingEmote and EmoteWalkSpeed, nothing on a build without it (before 11.01).
     void OnRep_MovingEmote();
     DECLARE_FUNCTION(execMovingEmoteStopped);

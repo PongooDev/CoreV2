@@ -4,6 +4,8 @@
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "BackendRequest.h"
+#include "Creative/FortActorOptionsComponent.h"
+#include "Creative/FortMinigameSettingsBuilding.h"
 #include "Creative/FortVolume.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -256,6 +258,12 @@ void ULevelSaveBaseComponent::StopPeriodicSaveTimer()
 bool ULevelSaveBaseComponent::RegisterCreationToRollback(AActor* Actor)
 {
     Reflection::FParams Params(FindStaticFunction_RegisterCreationToRollback(), true);
+    return Params.Set(L"Actor", reinterpret_cast<UObject*>(Actor)) && Params.Call(this);
+}
+
+bool ULevelSaveBaseComponent::RegisterNewActor(AActor* Actor)
+{
+    Reflection::FParams Params(FindStaticFunction_RegisterNewActor(), true);
     return Params.Set(L"Actor", reinterpret_cast<UObject*>(Actor)) && Params.Call(this);
 }
 
@@ -798,6 +806,7 @@ void UFortLevelSaveComponent::FinalizeDownload(const std::string& Contents)
         FinishPlotLoad(false, L"read_failed");
         return;
     }
+    BindRecordSpawned();
     Record->NotifyFinishedRead(true);
     if (AppliesSaveAsQueueStep())
     {
@@ -823,6 +832,7 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     Log::Info(L"Creative: No cloud save found. Loading default record for user {} cloudsave={} - {}.", AccountIdOfOwner.ToString().ToStdString(),
         GetCloudSaveFileName().ToStdString(), Status);
     ResetLevelRecord();
+    BindRecordSpawned();
     if (AppliesSaveAsQueueStep())
     {
         // 10.40+ as the game's own (11.00 CL-9562734 0x174D590; 10.40 0x161DF50): the record's read ended, then the
@@ -843,6 +853,17 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     // settings of its own kept the last island's (#794, 10.10; a 10.40 default load broadcast no OnSettingsChanged, so
     // the volume kept the last island's time of day override). Back to the defaults before the record is applied, by
     // the list's own writer.
+    ResetIslandSettings();
+    LogIslandApply(this, L"is new, its playset's record goes to the world");
+    ApplySaveToWorld();
+    LogIslandApply(this, L"was handed to the volume manager");
+    LogIslandApplyLater(this);
+    FinishPlotLoad(true, L"");
+#endif
+}
+
+void UFortLevelSaveComponent::ResetIslandSettings()
+{
     AActor* const Volume = GetOwner();
     const TArray<UActorComponent*> Lists = Volume && UFortMutatorListComponent::StaticClass() && UFortMutatorListComponent::FindStaticFunction_SetPropertyOverrides()
         ? Volume->GetComponentsByClass(UFortMutatorListComponent::StaticClass()) : TArray<UActorComponent*>();
@@ -850,11 +871,122 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     {
         static_cast<UFortMutatorListComponent*>(Lists[0])->SetPropertyOverrides(TMap<FString, FString>());
     }
-    LogIslandApply(this, L"is new, its playset's record goes to the world");
-    ApplySaveToWorld();
-    LogIslandApply(this, L"was handed to the volume manager");
-    LogIslandApplyLater(this);
-    FinishPlotLoad(true, L"");
+}
+
+namespace
+{
+    // Core's native on UFortLevelSaveComponent with FinishSpawningDelegate's signature.
+    UFunction* RecordSpawnedHandler = nullptr;
+
+    DEFINE_FUNCTION(ExecHandleRecordSpawned)
+    {
+        P_FINISH;
+        P_NATIVE_BEGIN;
+        static_cast<UFortLevelSaveComponent*>(Context)->HandleRecordSpawned();
+        P_NATIVE_END;
+    }
+}
+
+void UFortLevelSaveComponent::BindRecordSpawned()
+{
+#if WITH_SERVER_CODE
+    // 8.50 and later; before it the record keeps the machine among its other actors (8.20), and Core leaves it alone.
+    UClass* const RecordClass = ULevelSaveRecord::StaticClass();
+    ULevelSaveRecord* const Record = LevelRecord;
+    if (!Record || !RecordClass || !ULevelSaveRecord::HasVolumeInfoActorRecords() || !AFortMinigameSettingsBuilding::StaticClass())
+    {
+        return;
+    }
+    if (!RecordSpawnedHandler)
+    {
+        const UProperty* Spawning = RecordClass->FindPropertyByName(FName(L"FinishSpawningDelegate", FNAME_Find));
+        const UFunction* Signature = Spawning && Spawning->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Spawning)->SignatureFunction) : nullptr;
+        RecordSpawnedHandler = Signature && Finder::ResolveClassFunctionMap()
+            ? StaticClass()->AddNativeFunction(L"HandleRecordSpawned", &ExecHandleRecordSpawned, Signature) : nullptr;
+        if (!RecordSpawnedHandler)
+        {
+            Log::Error(L"Creative: an island saved without its settings machine stays without one (FinishSpawningDelegate's signature or UClass::FuncMap not found)");
+            return;
+        }
+    }
+    FMulticastScriptDelegate& Spawned = Record->FinishSpawningDelegate;
+    Spawned.AddUniqueDynamic(this, RecordSpawnedHandler->GetFName());
+#endif
+}
+
+void UFortLevelSaveComponent::HandleRecordSpawned()
+{
+#if WITH_SERVER_CODE
+    // Once per load (a game's rollback spawns from the record too), and on the next tick: the record is still busy inside
+    // its broadcast, when RegisterNewActor (11.01 0x1898A30) only puts an actor aside until the next write.
+    ULevelSaveRecord* const Record = LevelRecord;
+    AActor* const Owner = GetOwner();
+    UWorld* const World = Owner ? Owner->GetWorld() : nullptr;
+    if (!Record || !World || !RecordSpawnedHandler)
+    {
+        return;
+    }
+    FMulticastScriptDelegate& Spawned = Record->FinishSpawningDelegate;
+    Spawned.RemoveDynamic(this, RecordSpawnedHandler->GetFName());
+    const FWeakObjectPtr WeakThis(this);
+    const FWeakObjectPtr WeakRecord(Record);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, WeakRecord]()
+    {
+        UFortLevelSaveComponent* const This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
+        const UObject* const SpawnedRecord = WeakRecord.Get();
+        if (This && SpawnedRecord && static_cast<ULevelSaveRecord*>(This->LevelRecord) == SpawnedRecord)
+        {
+            This->RestoreSettingsMachine();
+        }
+    }));
+#endif
+}
+
+// Core's (#910). The island menu's GAME and UI tabs (EUFortMatchmakingKnobsDataSource GameMode and UISettings) both read
+// the island's settings machine: UFortMatchmakingKnobsModal::SetListDataSource (11.01 0x3CE7F70) sends both to
+// SetInScrimmage (0x3CE7230), which takes UFortMinigameVolumeComponent::CurrentMinigameSettingsMachine's options. An island
+// without a machine leaves both with no options of their own, so they show the same list and change nothing.
+// The machine only comes from the island's record (VolumeInfoActorRecords): a new island's is its playset's LevelSaveRecord's.
+// The client paks strip those records, so a new island on a server without the server assets pak got ResetLevelRecord's
+// empty one (11.10 0x18C5020: no playset record, ConstructNewLevelRecord), and every save since has no machine either; the
+// saves of 8.50+ islands that 8.20 to 8.40 wrote (#661) lack it the same way. Such an island gets a machine with the default
+// settings, which its record takes, so its next save has it. Epic's server had every record and no place for this.
+void UFortLevelSaveComponent::RestoreSettingsMachine()
+{
+#if WITH_SERVER_CODE
+    AFortVolume* const Volume = GetVolume();
+    ULevelSaveRecord* const Record = LevelRecord;
+    if (!Volume || !Record || Volume->VolumeState == EVolumeState::ReadOnly || AFortMinigameSettingsBuilding::GetForVolume(Volume))
+    {
+        return;
+    }
+    const FScriptMap& VolumeInfo = Record->VolumeInfoActorRecords;
+    const int32_t RecordsBefore = VolumeInfo.Num();
+    const std::wstring Island = GetCloudSaveFileName().ToStdString();
+    // The settings live in the volume's mutator list, where the last island's are left when no machine brings its own.
+    ResetIslandSettings();
+    AFortMinigameSettingsBuilding* const Machine = AFortMinigameSettingsBuilding::SpawnForVolume(Volume);
+    if (!Machine)
+    {
+        Log::Error(L"Creative: the island {} in {} has no settings machine and none could be spawned, so its GAME and UI settings stay empty", Island, Volume->GetName().ToStdString());
+        return;
+    }
+    // As the record's spawner ends an actor's spawn: the options apply and tell the machine (OnPropertiesLoaded).
+    if (FPropertyOverrideData::IsRestored())
+    {
+        for (UActorComponent* Component : Machine->GetComponentsByClass(UFortActorOptionsComponent::StaticClass()))
+        {
+            static_cast<UFortActorOptionsComponent*>(Component)->PostFinishSpawning_Implementation();
+        }
+    }
+    // The volume manager registers the actors that enter the volume; this one by hand where it didn't.
+    if (VolumeInfo.Num() <= RecordsBefore)
+    {
+        RegisterNewActor(Machine);
+    }
+    Log::Info(L"Creative: the island {} in {} was saved without its settings machine ({} in its record), so it gets one with the default settings: {} ({} in its record now, "
+        L"so its next save keeps it)", Island, Volume->GetName().ToStdString(), RecordsBefore, Machine->GetName().ToStdString(), VolumeInfo.Num());
 #endif
 }
 

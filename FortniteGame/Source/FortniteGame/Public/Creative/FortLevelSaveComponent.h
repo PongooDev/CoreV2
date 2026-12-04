@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Containers/ScriptMap.h"
 #include "Containers/UnrealString.h"
 #include "GameFramework/OnlineReplStructs.h"
 #include "Internationalization/Text.h"
@@ -138,6 +139,11 @@ class ULevelSaveRecord : public UObject
     DefineUnrealClass(ULevelSaveRecord, FortniteGame)
 
 public:
+    // Broadcast once the record's actors are spawned (the component's OnFinishSpawning is bound to it).
+    DefineUProperty(FMulticastScriptDelegate, FinishSpawningDelegate)
+    // 8.50+ (by actor name; 21.40 by FGuid): the island's settings machine, apart from its other actors.
+    DefineUProperty(FScriptMap, VolumeInfoActorRecords)
+    static bool HasVolumeInfoActorRecords() { return Member_VolumeInfoActorRecords.IsAvailable() && Member_FinishSpawningDelegate.IsAvailable(); }
     // The record from a saved file's bytes (Natives::ULevelSaveRecord_ReadFromBuffer). False without the native or
     // when the bytes don't read.
     bool ReadFromBuffer(const std::string& Bytes);
@@ -158,6 +164,7 @@ class ULevelSaveBaseComponent : public UActorComponent
     DefineUFunction(StartPeriodicSaveTimer)
     DefineUFunction(StopPeriodicSaveTimer)
     DefineUFunction(RegisterCreationToRollback)
+    DefineUFunction(RegisterNewActor)
 
 public:
     // 7.00: the record is applied as soon as it is read (OnFinishedRecordRead). 7.10 (CL-4667333) drops it, and its
@@ -176,6 +183,9 @@ public:
     // An actor made during a game, which the island's rollback after the game destroys (the volume's clear: an AI pawn is
     // killed). False where the build has no RegisterCreationToRollback.
     bool RegisterCreationToRollback(AActor* Actor);
+    // The game's own: the actor into the record (AddActorToSave; a settings machine into VolumeInfoActorRecords), as the
+    // volume manager does for an actor that enters the volume (11.01 HandleActorEnteredVolume 0x1563F90).
+    bool RegisterNewActor(AActor* Actor);
     static bool HasRegisterCreationToRollback() { return FindStaticFunction_RegisterCreationToRollback() != nullptr; }
     // Whether the record the component reads is applied by the read's own end (7.00 with bApplySaveAfterLoad).
     bool AppliesSaveAfterLoad() const { return Member_bApplySaveAfterLoad.IsAvailable() && bApplySaveAfterLoad; }
@@ -290,6 +300,10 @@ public:
     // (11.00 CL-9562734 0x174D590): ResetLevelRecord, the record's NotifyFinishedRead(true), CloudLoadFinished; the
     // queue's ApplySaveToWorldAsync step applies it.
     void LoadFromDefault(uint32_t Status);
+    // Core's (#910, 8.50+): a player's island whose record has no settings machine gets one. Bound to the record's
+    // FinishSpawningDelegate before it is applied; see RestoreSettingsMachine.
+    void BindRecordSpawned();
+    void HandleRecordSpawned();
     // Whether the build ends an island's load as BeginRestrictedPlotLoad does (10.40+): the record applied by the queue's
     // ApplySaveToWorldAsync step after the cloud load, OnPlotLoadComplete as the queue's completion.
     static bool AppliesSaveAsQueueStep();
@@ -370,6 +384,9 @@ private:
     // The island's owner and its PlotPermissions, with the players' names, for the permissions log line.
     std::wstring DescribePlotPermissions() const;
     void FinishPlotLoad(bool bSucceeded, const std::wstring& ErrorCode);
+    void RestoreSettingsMachine();
+    // The island settings (the volume's mutator list) back to their defaults, by the list's own writer.
+    void ResetIslandSettings();
     // The loaded island's last save, with its checkin (the game's own cloud save, as the component's EndPlay calls it).
     void CheckInLoadedPlot();
 };

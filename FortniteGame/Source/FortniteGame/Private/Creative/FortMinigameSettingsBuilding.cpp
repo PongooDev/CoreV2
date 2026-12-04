@@ -2,11 +2,69 @@
 #include "Creative/FortMinigameSettingsBuilding.h"
 #include "Containers/Set.h"
 #include "Creative/FortActorOptionsComponent.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
+#include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+
+namespace
+{
+    // The build's Blueprint machine: the one already loaded (every island and hub spawns it), else by its path, the same
+    // in 8.50 to 11.10; nothing native refers to the class.
+    UClass* GetSettingsMachineClass()
+    {
+        UClass* const NativeClass = AFortMinigameSettingsBuilding::StaticClass();
+        for (TObjectIterator<UClass> It; It; ++It)
+        {
+            if (NativeClass && *It != NativeClass && It->IsChildOf(NativeClass) && It->GetName() == FString(L"MinigameSettingsMachine_C"))
+            {
+                return *It;
+            }
+        }
+        UClass* const Loaded = LoadObject<UClass>(nullptr, L"/Game/Athena/Items/Gameplay/MinigameSettingsControl/MinigameSettingsMachine.MinigameSettingsMachine_C");
+        return Loaded && NativeClass && Loaded->IsChildOf(NativeClass) ? Loaded : nullptr;
+    }
+}
+
+AFortMinigameSettingsBuilding* AFortMinigameSettingsBuilding::GetForVolume(AFortVolume* Volume)
+{
+    AFortVolumeManager* const Manager = Volume && StaticClass() ? AFortVolumeManager::Get(Volume) : nullptr;
+    if (!Manager)
+    {
+        return nullptr;
+    }
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Volume, StaticClass()))
+    {
+        if (Manager->GetVolumeForActor(Actor) == Volume)
+        {
+            return static_cast<AFortMinigameSettingsBuilding*>(Actor);
+        }
+    }
+    return nullptr;
+}
+
+AFortMinigameSettingsBuilding* AFortMinigameSettingsBuilding::SpawnForVolume(AFortVolume* Volume)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = Volume ? Volume->GetWorld() : nullptr;
+    UClass* const MachineClass = World ? GetSettingsMachineClass() : nullptr;
+    if (!MachineClass)
+    {
+        return nullptr;
+    }
+    FActorSpawnParameters SpawnInfo;
+    SpawnInfo.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    FTransform SpawnTransform;
+    SpawnTransform.SetLocation(Volume->GetTransform().GetLocation());
+    return static_cast<AFortMinigameSettingsBuilding*>(World->SpawnActor(MachineClass, &SpawnTransform, SpawnInfo));
+#else
+    return nullptr;
+#endif
+}
 
 void AFortMinigameSettingsBuilding::HookVTables()
 {

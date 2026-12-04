@@ -7,6 +7,7 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Athena/Tutorial/FortAthenaTutorialBase.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
 #include "Finder.h"
@@ -285,6 +286,11 @@ void AFortPlayerControllerAthena::GiveLoadoutPickaxe()
     {
         return;
     }
+    // The client's primary bar has one harvesting slot, and the tutorial's pickaxe (GiveTutorialPickaxe) is in it.
+    if (AFortAthenaTutorialManager::IsInWorld(this) && FindPickaxeEntry(nullptr))
+    {
+        return;
+    }
     UFortKismetLibrary::K2_GiveItemToPlayer(this, Pickaxe, 1, false);
     UE_LOG(LogFort, Log, TEXT("GiveLoadoutPickaxe: %s gets %s"), *GetName(), *Pickaxe->GetName());
 
@@ -297,16 +303,65 @@ void AFortPlayerControllerAthena::GiveLoadoutPickaxe()
     {
         return;
     }
-    TArray<UFortWorldItem*>& Instances = WorldInventory->Inventory.ItemInstances;
+    if (const FFortItemEntry* const Entry = FindPickaxeEntry(Pickaxe))
+    {
+        ClientEquipItem(Entry->ItemGuid, true);
+    }
+#endif
+}
+
+const FFortItemEntry* AFortPlayerControllerAthena::FindPickaxeEntry(const UFortWorldItemDefinition* Pickaxe)
+{
+    AFortInventory* const Inventory = WorldInventory;
+    if (!Inventory)
+    {
+        return nullptr;
+    }
+    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
-        FFortItemEntry& Entry = Instances[Index]->ItemEntry;
-        if (static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == Pickaxe)
+        const FFortItemEntry* const Entry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        const UFortItemDefinition* const Definition = Entry ? static_cast<UFortItemDefinition*>(Entry->ItemDefinition) : nullptr;
+        if (Definition && (Pickaxe ? Definition == Pickaxe : Definition->ItemType == EFortItemType::GetWeaponHarvest()))
         {
-            ClientEquipItem(Entry.ItemGuid, true);
-            return;
+            return Entry;
         }
     }
+    return nullptr;
+}
+
+void AFortPlayerControllerAthena::GiveTutorialPickaxe()
+{
+#if WITH_SERVER_CODE
+    // #912: the tutorial's player spawned in build mode and couldn't leave it. The client's AFortAthenaTutorialManager puts
+    // Gameplay.Status.DisableSwitchQuickbar on the player as soon as the pawn is there, and AFortQuickBarsAthena then refuses
+    // every slot of the bar that isn't focused (11.10 CL-9901083 0x13D62A0). Possess's pickaxe came after that, with the
+    // StartingItems' wall holding the building bar's focus. Epic's own place for it isn't in the build; here it is the
+    // inventory's first item, and equipped before there is a pawn. The athena profile isn't in at login, so it is the class
+    // default's pickaxe and not the player's own.
+    UWorld* const World = GetWorld();
+    UFortWorldItemDefinition* const Pickaxe = Role == ROLE_Authority && World && WorldInventory && !HasQuickBars()
+        && FindStaticFunction_ClientEquipItem() && AFortAthenaTutorialManager::IsInWorld(this) ? GetLoadoutPickaxe() : nullptr;
+    if (!Pickaxe || FindPickaxeEntry(nullptr))
+    {
+        return;
+    }
+    UFortKismetLibrary::K2_GiveItemToPlayer(this, Pickaxe, 1, false);
+    UE_LOG(LogFort, Log, TEXT("Tutorial: %s gets %s before its pawn"), *GetName(), *Pickaxe->GetName());
+
+    // An RPC sent during Login is lost (#533): the player has no connection yet. The client keeps the guid until its
+    // quickbars have the item (ClientEquipItem_Implementation, 0x136B900).
+    const TWeakObjectPtr<AFortPlayerControllerAthena> WeakThis(this);
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis]()
+    {
+        AFortPlayerControllerAthena* const Controller = WeakThis.Get();
+        if (const FFortItemEntry* const Entry = Controller ? Controller->FindPickaxeEntry(nullptr) : nullptr)
+        {
+            Controller->ClientEquipItem(Entry->ItemGuid, true);
+            UE_LOG(LogFort, Log, TEXT("Tutorial: %s's client equips the pickaxe (pawn: %s)"), *Controller->GetName(), *GetNameSafe(reinterpret_cast<UObject*>(Controller->GetPawn())));
+        }
+    }), 0.1f, false);
 #endif
 }
 

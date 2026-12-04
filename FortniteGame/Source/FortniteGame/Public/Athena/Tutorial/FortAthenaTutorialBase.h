@@ -13,8 +13,10 @@ class AFortPawn;
 // Completed, each with steps. The server side is intact in the client builds but for AFortAthenaTutorial_Ambush's handlers
 // (11.10 CL-9901083, read in the IDB):
 // - The manager's BeginPlay (0x148B6F0) pauses the storm and puts the game phase at EndGame, which the match's start takes back to
-//   Warmup; the warmup's end leaves it at None (bSkipAircraft, 0x13281A0), with no restart of the player. Its Tick (0x14AA4E0) makes itself and the tutorials the player's and puts
-//   the pawn on Athena_Tutorial_Spawn_Point.
+//   Warmup; the warmup's end skips the aircraft (bSkipAircraft, 0x13281A0) for SafeZones and possesses the same pawn again. Its Tick
+//   (0x14AA4E0) makes itself and the tutorials the player's and puts the pawn on Athena_Tutorial_Spawn_Point.
+// - The client's manager (0x1492B10) puts Gameplay.Status.DisableSwitchQuickbar and others on the player once the pawn is there, and the
+//   lessons take them off one by one: the player has to be on the primary bar before that (GiveTutorialPickaxe).
 // - Server_OnClientReadyToStartMatch (0x14A8B90), which the client sends once it's in, starts the first tutorial (0x1493680). Each
 //   tutorial's end starts the next.
 // - A step ends (0x14935D0) with the client's OnClientStepCompleted_Server, with a screen's Server_OnTutorialScreenCompleted, or on the
@@ -37,6 +39,15 @@ public:
 private:
     static void OnStartTutorial_ServerHK(AFortAthenaTutorialBase* This);
     static void OnStopTutorial_ServerHK(AFortAthenaTutorialBase* This);
+};
+
+class AFortAthenaTutorialManager : public AActor
+{
+    DefineUnrealClass(AFortAthenaTutorialManager, FortniteGame)
+
+public:
+    // Whether the world is the tutorial's: its level places the manager. Core's name.
+    static bool IsInWorld(const UObject* WorldContextObject);
 };
 
 // The lesson with the enemy. Step 0: the player reaches the marker. Step 1: the enemy comes up, its first shot accurate. Step 2: the

@@ -279,6 +279,10 @@ public:
     UFortHero* SetupHero();
     void SetupBackpackSize();
     void GiveLoadoutPickaxe();
+    // The guided tutorial's pickaxe (10.20 to 11.11), given at login, ahead of the StartingItems. Core's name.
+    void GiveTutorialPickaxe();
+    // The inventory's first item of the definition, or of any harvesting tool for none. Core's name.
+    const FFortItemEntry* FindPickaxeEntry(const UFortWorldItemDefinition* Pickaxe);
     // Takes back what the player picked up in warmup: the inventory is the game mode's StartingItems again.
     void ResetToStartingItems();
 

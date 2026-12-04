@@ -3,6 +3,7 @@
 #include "Finder.h"
 #include "GameFramework/Controller.h"
 #include "Hooks.h"
+#include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Pawns/FortAIPawn.h"
@@ -81,6 +82,11 @@ void AFortAthenaTutorialBase::HookVTables()
     }
     Log::Info(L"Finder: the tutorials' empty server start (slot 0x{:X}) and stop (0x{:X}) log {} starts and {} ends", Index + ServerStartSlot, Index + ServerStopSlot, Starts, Stops);
 #endif
+}
+
+bool AFortAthenaTutorialManager::IsInWorld(const UObject* WorldContextObject)
+{
+    return StaticClass() && WorldContextObject && UGameplayStatics::GetAllActorsOfClass(WorldContextObject, StaticClass()).Num() > 0;
 }
 
 void AFortAthenaTutorial_Ambush::SetAIPaused(bool bPaused)

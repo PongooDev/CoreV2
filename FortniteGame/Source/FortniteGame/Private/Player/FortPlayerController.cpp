@@ -464,6 +464,7 @@ bool AFortPlayerController::InitializeMcpProfile(const void* OnComplete)
                 // Creative's bIsAllowedToPublish, asked while the profiles are set up so it reaches the client before its
                 // island menu is built (FortPlayerControllerAthenaCreativeIslands.cpp).
                 AthenaController->QueryPublishingPermission();
+                AthenaController->GiveTutorialPickaxe();
             }
             GiveStartingItems(AthenaGameMode->StartingItems);
         }

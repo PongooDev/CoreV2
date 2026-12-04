@@ -462,8 +462,8 @@ void AFortWorldManager::ServerTickLoadingOrCreatingWorld()
                             Selected = Weight > 0.0f && Roll < Weight ? Index : -1;
                             Roll -= Weight;
                         }
-                        const TAssetPtr<UFortMissionInfo>& SelectedInfo = Selected >= 0 ? static_cast<const TAssetPtr<UFortMissionInfo>&>((*PossibleMissions)[Selected].MissionInfo) : TAssetPtr<UFortMissionInfo>();
-                        if (UFortMissionInfo* Info = Selected >= 0 ? SelectedInfo.LoadSynchronous() : nullptr)
+                        // Loaded in place: 1.10+ (UE 4.19) holds a soft pointer 8 bytes longer than Core's type, so a copy's path is empty.
+                        if (UFortMissionInfo* Info = Selected >= 0 ? static_cast<const TAssetPtr<UFortMissionInfo>&>((*PossibleMissions)[Selected].MissionInfo).LoadSynchronous() : nullptr)
                         {
                             Generated.Add(Info);
                         }

@@ -864,6 +864,17 @@ DEFINE_FUNCTION(AFortGameModeZone::execOnPlayerSpawnPadQueryFinished)
     P_NATIVE_END;
 }
 
+UClass* AFortGameModeZone::GetTeammateReviveGameplayEffectOverride()
+{
+    UFunction* const Function = FindFunction(FName(L"GetTeammateReviveGameplayEffectOverride", FNAME_Find));
+    if (!Function)
+    {
+        return nullptr;
+    }
+    Reflection::FParams Params(Function, true);
+    return Params.Call(this) ? Params.Take<UClass*>(L"ReturnValue") : nullptr;
+}
+
 void AFortGameModeZone::GetStartingItems(TStructArray<FItemAndCount>& OutItems, bool bInitialSpawn, AController* Controller)
 {
     if (HasGetStartingItems())

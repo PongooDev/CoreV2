@@ -50,6 +50,9 @@ public:
     static bool HasGetStartingItems() { return Natives::AFortGameModeZone_GetStartingItemsIndex >= 0; }
     void GetStartingItems(TStructArray<FItemAndCount>& OutItems, bool bInitialSpawn, AController* Controller);
 
+    // 9.00+, a Blueprint event (BP_GameModeOutpost): the effect a teammate's revive uses instead of the pawn's, or null.
+    UClass* GetTeammateReviveGameplayEffectOverride();
+
     // The build's own virtual (Core's name): the controller's VoiceChatChannel for its team, squad and mutators as they are
     // now. Only where Finder::ResolveVoiceChatChannelLive found the slot.
     static bool HasUpdateVoiceChatChannel() { return Natives::AFortGameModeZone_UpdateVoiceChatChannelIndex >= 0; }

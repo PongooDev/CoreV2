@@ -13,6 +13,7 @@ class AFortPlayerControllerPvE : public AFortPlayerControllerZone
     DefineUStructProperty(FQuickBar, CachedSecondaryQuickBarRecord)
     DefineUFunction(ClientUpdateQuickBarRecordsCache)
     DefineUFunction(ServerUpdateQuickBarRecordsCache)
+    DefineUFunction(RefreshHarvestingWeapon)
 
 public:
     static bool HasQuickBarRecordsCache() { return Member_CachedPrimaryQuickBarRecord.IsAvailable() && Member_CachedSecondaryQuickBarRecord.IsAvailable(); }
@@ -21,10 +22,14 @@ public:
     // 8.20+: the client's layout, as AFortPlayerController's in 7.40 and 8.00. The _Implementation is stripped.
     void ServerUpdateQuickBarRecordsCache_Implementation(const FQuickBar& PrimaryQuickBarRecord, const FQuickBar& SecondaryQuickBarRecord);
     void ClientUpdateQuickBarRecordsCache(const FQuickBar& PrimaryQuickBarRecord, const FQuickBar& SecondaryQuickBarRecord);
+    // 9.10+: the harvesting tool for the player's HarvestingTool attribute as it is now (a wargame's stat clamp).
+    void RefreshHarvestingWeapon();
 
     static void HookVTables();
 
 private:
+    DECLARE_FUNCTION(execRefreshHarvestingWeapon);
+    static void HookNatives();
     static void ServerTriggerSetupTeleportCameraEvent_ImplementationHK(AFortPlayerControllerPvE* This);
     static void HookQuickBarRecordVTables();
     static void ServerUpdateQuickBarRecordsCache_ImplementationHK(AFortPlayerControllerPvE* This, const FQuickBar& PrimaryQuickBarRecord, const FQuickBar& SecondaryQuickBarRecord);

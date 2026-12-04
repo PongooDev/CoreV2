@@ -2,11 +2,16 @@
 #include "Player/FortPlayerControllerPvE.h"
 #include "Finder.h"
 #include "Hooks.h"
+#include "Items/FortInventory.h"
+#include "Items/FortItem.h"
+#include "Items/FortItemDefinition.h"
 #include "Log.h"
 #include "Natives.h"
+#include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
+#include "Weapons/FortWeapon.h"
 
 void AFortPlayerControllerPvE::ServerTriggerSetupTeleportCameraEvent_Implementation()
 {
@@ -29,10 +34,70 @@ void AFortPlayerControllerPvE::ClientUpdateQuickBarRecordsCache(const FQuickBar&
     Params.Call(this);
 }
 
+void AFortPlayerControllerPvE::RefreshHarvestingWeapon()
+{
+#if WITH_SERVER_CODE
+    // Its one caller is Mission_Outpost's IronCityUpdateDifficulty, as a wargame starts: after ResetGameplayAttributes(false)
+    // on every pawn, which clamps the attributes to the wargame's row of CombatStatClampsPerTheater, HarvestingTool among
+    // them. Best guess, no build has the body: the tool becomes the one for the clamped level.
+    AFortPawn* const HeldPawn = MyFortPawn;
+    AFortWeapon* const Held = HeldPawn && AFortPawn::HasCurrentWeapon() ? static_cast<AFortWeapon*>(HeldPawn->CurrentWeapon) : nullptr;
+    const FGuid HeldItem = Held ? static_cast<FGuid&>(Held->ItemEntryGuid) : FGuid();
+    AFortInventory* const Inventory = WorldInventory;
+    const bool bHeldItem = Held && Inventory && Inventory->FindWorldItem(HeldItem);
+
+    ApplyHarvestingTool();
+
+    // The tool in the player's hand was replaced: they hold the new one.
+    if (!bHeldItem || Inventory->FindWorldItem(HeldItem) || !FindStaticFunction_ClientEquipItem())
+    {
+        return;
+    }
+    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        FFortItemEntry* const Entry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        const UFortItemDefinition* const Definition = Entry ? static_cast<UFortItemDefinition*>(Entry->ItemDefinition) : nullptr;
+        if (Definition && Definition->ItemType == EFortItemType::GetWeaponHarvest())
+        {
+            ClientEquipItem(Entry->ItemGuid, true);
+            break;
+        }
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortPlayerControllerPvE::execRefreshHarvestingWeapon)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortPlayerControllerPvE*>(Context)->RefreshHarvestingWeapon();
+    P_NATIVE_END;
+}
+
+void AFortPlayerControllerPvE::HookNatives()
+{
+#if WITH_SERVER_CODE
+    // 9.10+ (11.01 CL-9728272: exec 0xA15690, a tail jump to the shared empty function 0x3C8520).
+    UFunction* const Refresh = FindStaticFunction_RefreshHarvestingWeapon();
+    if (!Refresh)
+    {
+        return;
+    }
+    const bool bStripped = Finder::ExecRunsStub(Refresh);
+    if (bStripped)
+    {
+        Refresh->SetNativeFunc(&execRefreshHarvestingWeapon);
+    }
+    Log::Info(L"Finder: AFortPlayerControllerPvE::RefreshHarvestingWeapon {}", bStripped ? L"is stripped, restored" : L"is native in this build");
+#endif
+}
+
 void AFortPlayerControllerPvE::HookVTables()
 {
 #if WITH_SERVER_CODE
     HookQuickBarRecordVTables();
+    HookNatives();
 
     // Builds before 8.00 declare the RPC on AFortPlayerControllerZone (the lookup finds it through the super class),
     // which restores it there.

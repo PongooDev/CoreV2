@@ -11,6 +11,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameMode.h"
+#include "FortGameModeZone.h"
 #include "FortGameState.h"
 #include "GameFramework/Controller.h"
 #include "Hooks.h"
@@ -145,11 +146,12 @@ namespace
     }
 }
 
-void AFortPlayerPawn::ResetGameplayAttributes()
+void AFortPlayerPawn::ResetGameplayAttributes(bool bIgnoreStatClamp)
 {
     if (Finder::ResolveResetGameplayAttributesLive())
     {
-        CallVirtual<void>(this, Natives::AFortPlayerPawn_ResetGameplayAttributesIndex);
+        // A build whose function has no bIgnoreStatClamp ignores it.
+        CallVirtual<void>(this, Natives::AFortPlayerPawn_ResetGameplayAttributesIndex, bIgnoreStatClamp);
     }
 }
 
@@ -281,6 +283,16 @@ void AFortPlayerPawn::ReviveFromDBNO(AController* EventInstigator)
 
     const bool bSelfRevive = EventInstigator == static_cast<AController*>(Controller);
     UClass* ReviveEffect = bSelfRevive ? static_cast<UClass*>(SelfReviveGameplayEffect) : static_cast<UClass*>(TeammateReviveGameplayEffect);
+    // 9.00+: the zone's game mode may have its own effect for a teammate's revive. BP_GameModeOutpost's is GE_IronCity_Revive
+    // during a wargame: half of the health and shield instead of all of it. No native code of the shipping builds asks for
+    // it, so this is the best guess at Epic's place.
+    UWorld* const ReviveWorld = bSelfRevive ? nullptr : GetWorld();
+    AFortGameModeZone* const ZoneGameMode = ReviveWorld ? Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(ReviveWorld->GetAuthGameMode())) : nullptr;
+    if (UClass* const OverrideEffect = ZoneGameMode ? ZoneGameMode->GetTeammateReviveGameplayEffectOverride() : nullptr)
+    {
+        UE_LOG(LogFort, Log, TEXT("ReviveFromDBNO: %s is revived with %s's %s"), *GetNameSafe(this), *GetNameSafe(ZoneGameMode), *GetNameSafe(OverrideEffect));
+        ReviveEffect = OverrideEffect;
+    }
     if (!ReviveEffect)
     {
         UE_LOG(LogFort, Warning, TEXT("ReviveFromDBNO: %s has no %s revive effect"), *GetNameSafe(this), bSelfRevive ? TEXT("self") : TEXT("teammate"));

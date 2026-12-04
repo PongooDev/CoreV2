@@ -659,12 +659,14 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     // Phoebe's warmup goes on (UFortServerBotManagerAthena::CheckForBotBrainActivation), at the latest here.
     AFortGameModeAthena* const GameMode = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr));
     UObject* const Manager = GameMode ? GameMode->GetServerBotManager() : nullptr;
-    if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
+    UFortServerBotManagerAthena* const BotManager = Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass())
+        ? reinterpret_cast<UFortServerBotManagerAthena*>(Manager) : nullptr;
+    if (BotManager)
     {
-        reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->CheckForBotBrainActivation();
+        BotManager->CheckForBotBrainActivation();
         // The bots' JumpOffBus evaluators pick from these as the bus flies; a bots mutator that ended since
         // (AFortAthenaMutator_Bots::EndPlay) emptied them.
-        reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->RefillBusDropCaches();
+        BotManager->RefillBusDropCaches();
     }
     AFortAthenaAIBotController::LogWarmupSummary(GetWorld());
     static const FName IsInBusKey(L"AIEvaluator_Global_IsInBus");
@@ -678,6 +680,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     int32_t Bots = 0;
     int32_t InBus = 0;
     int32_t Restarted = 0;
+    int32_t Thankful = 0;
     FBotSquads Squads;
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(this, BotControllerClass))
     {
@@ -700,6 +703,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
             continue;
         }
         ++Boarded;
+        Thankful += BotManager && BotManager->ScheduleThankBusDriver(Actor) ? 1 : 0;
         BotsAboard.Bots.Add(TWeakObjectPtr<AActor>(Actor));
         BotsAboard.SquadMembers += Squads.Add(this, State) ? 1 : 0;
         // AIEvaluator_Global_IsInBus: the exit (CL-9562734 0x10945E0) and the forced exit (0x10A6400) clear it and
@@ -724,8 +728,8 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         // from its root so it picks the bus branch.
         Restarted += bInBus && RestartBrainOf(Actor) ? 1 : 0;
     }
-    Log::Info(L"Battle Royale bots: {} of {} player bots boarded the aircraft, {} with AIEvaluator_Global_IsInBus set, {} behavior trees restarted on the bus branch, {} in their squad's map",
-        Boarded, Bots, InBus, Restarted, BotsAboard.SquadMembers);
+    Log::Info(L"Battle Royale bots: {} of {} player bots boarded the aircraft, {} with AIEvaluator_Global_IsInBus set, {} behavior trees restarted on the bus branch, {} in their squad's map, {} will thank the bus driver",
+        Boarded, Bots, InBus, Restarted, BotsAboard.SquadMembers, Thankful);
 
     // At the drop's end any bot still aboard is forced out, as OnAircraftExitedDropZone (CL-9562734 0x12EB080) does for the
     // players only. Fallback (owner-approved) when a bot isn't in its squad's map (no unique id, or no FGameMemberInfo add

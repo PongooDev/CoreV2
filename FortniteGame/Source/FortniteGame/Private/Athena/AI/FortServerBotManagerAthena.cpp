@@ -144,6 +144,35 @@ void UFortServerBotManagerAthena::SetPlayerBotsRestartLeft()
 #endif
 }
 
+bool UFortServerBotManagerAthena::ScheduleThankBusDriver(AActor* Bot)
+{
+#if WITH_SERVER_CODE
+    UFunction* const ThankBusDriver = AFortAthenaAIBotController::FindStaticFunction_ThankBusDriver();
+    AFortGameModeAthena* const GameMode = IsAvailable() ? static_cast<AFortGameModeAthena*>(CachedGameMode) : nullptr;
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    if (!ThankBusDriver || !World || !Member_ThankBusDriverProbability.IsAvailable() || !Member_ThankBusDriverMinTime.IsAvailable() || !Member_ThankBusDriverMaxTime.IsAvailable()
+        || FMath::FRand() >= GetMember_ThankBusDriverProbability().GetValueAtLevel(0.0f))
+    {
+        return false;
+    }
+    const float MinTime = GetMember_ThankBusDriverMinTime().GetValueAtLevel(0.0f);
+    const float MaxTime = GetMember_ThankBusDriverMaxTime().GetValueAtLevel(0.0f);
+    const float Delay = MinTime + std::max(MaxTime - MinTime, 0.0f) * FMath::FRand();
+    const TWeakObjectPtr<AActor> WeakBot(Bot);
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakBot, ThankBusDriver]()
+    {
+        if (AActor* const Thankful = WeakBot.Get())
+        {
+            Reflection::FParams(ThankBusDriver, true).Call(reinterpret_cast<UObject*>(Thankful));
+        }
+    }), std::max(Delay, 0.1f), false);
+    return true;
+#else
+    return false;
+#endif
+}
+
 void UFortServerBotManagerAthena::RemovePlayerBotRestartLeft(const AFortAthenaAIBotController* BotController)
 {
 #if WITH_SERVER_CODE

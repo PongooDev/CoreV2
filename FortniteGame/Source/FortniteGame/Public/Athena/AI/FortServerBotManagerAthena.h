@@ -196,6 +196,14 @@ public:
     // next bot's team (PickNextBotTeam).
     void OnBotConfigured(AFortAthenaAIBotController* Bot);
 
+    // 11.10+ (Phoebe_ManagerData's Phoebe.ThankBusDriver* rows): some of the bots thank the bus driver while on the bus.
+    // Nothing in the client image reads the three values or calls AFortAthenaAIBotController::ThankBusDriver, which
+    // isn't stripped; Core's name for what Epic's boarding of the bots most likely did.
+    DefineUStructProperty(FScalableFloat, ThankBusDriverProbability)
+    DefineUStructProperty(FScalableFloat, ThankBusDriverMinTime)
+    DefineUStructProperty(FScalableFloat, ThankBusDriverMaxTime)
+    bool ScheduleThankBusDriver(AActor* Bot);
+
     // The drop pick's branch without POI places (CL-9562734 0x13C35A0, Core's name): a random CachedBuildingFoundations
     // entry's location, the entry removed (RemoveAtSwap) so no two bots get the same one. False when none is left.
     bool PickBusDropFoundation(FVector& OutLocation);

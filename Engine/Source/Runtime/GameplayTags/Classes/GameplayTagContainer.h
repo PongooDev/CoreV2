@@ -93,6 +93,22 @@ struct FGameplayTagContainer
         return false;
     }
 
+    // The tags here that match any tag of the other container, as UE's Filter.
+    FGameplayTagContainer Filter(const FGameplayTagContainer& OtherContainer) const
+    {
+        FGameplayTagContainer ResultContainer;
+        for (const FGameplayTag& Tag : GameplayTags)
+        {
+            FGameplayTagContainer TagWithParents;
+            TagWithParents.AddTag(Tag);
+            if (TagWithParents.HasAny(OtherContainer))
+            {
+                ResultContainer.AppendTags(TagWithParents);
+            }
+        }
+        return ResultContainer;
+    }
+
     TArray<FGameplayTag> GameplayTags;
     TArray<FGameplayTag> ParentTags;
 };

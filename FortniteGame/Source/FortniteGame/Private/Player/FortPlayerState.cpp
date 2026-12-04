@@ -1,7 +1,5 @@
 #include "pch.h"
 #include "Player/FortPlayerState.h"
-#include "AbilitySystemBlueprintLibrary.h"
-#include "AbilitySystemComponent.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -13,7 +11,6 @@
 #include "Finder.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
-#include "Cosmetics/AthenaCosmeticItemDefinition.h"
 #include "Cosmetics/GameDataCosmetics.h"
 #include "Hooks.h"
 #include "Log.h"
@@ -24,7 +21,6 @@
 #include "ReflectionParams.h"
 #include "StatManager.h"
 #include "Templates/Casts.h"
-#include "UObject/WeakObjectPtr.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
@@ -175,84 +171,6 @@ void AFortPlayerState::ApplyCharacterCustomization(AFortPlayerPawn* Pawn)
     const auto PartOf = [this, NumTypes](EFortCustomPartType PartType) { return PartType < NumTypes && HasCharacterParts() ? GetCharacterPart(PartType) : nullptr; };
     UE_LOG(LogFort, Log, TEXT("ApplyCharacterCustomization: %s wears %s, %s, backpack %s"), *GetName(), *GetNameSafe(PartOf(EFortCustomPartType::GetHead())),
         *GetNameSafe(PartOf(EFortCustomPartType::GetBody())), *GetNameSafe(PartOf(EFortCustomPartType::GetBackpack())));
-    ApplyCosmeticMetaTags();
-#endif
-}
-
-void AFortPlayerState::ApplyCosmeticMetaTags()
-{
-#if WITH_SERVER_CODE
-    // The "while wearing" challenges never counted: their objectives ask for the cosmetic's tag in the event's source tags
-    // (11.11's killingblow_athena_player_8ball: Cosmetics.QuestsMetaData.Outfit.CrazyEight; 21 rows in 11.10), and the Alter
-    // Ego quest abilities (GA_Quest_AlterEgo_Parent, T_Skin) for it on the player. UFortQuestManager::GetSourceAndContextTags
-    // (CL-10082788 0x1C001B0) takes the source tags from the player state's ability system (0x1B47DC0), and nothing in the
-    // client image puts the cosmetics' tags there: the gatherer, 0x1B419B0 (an item's MetaTags, then its active variants'),
-    // is only called by AFortAthenaMutator_Wax and by the part swaps of slot 0xE9 (0x1BCC6F0). Epic's server most likely
-    // did it as the pawn took its cosmetics, so Core does it here. The variants' own tags aren't read: no challenge of
-    // these builds needs them but StreetRacerDriftRemix_B's.
-    AFortPlayerControllerAthena* const Controller = Role == ROLE_Authority && UAthenaCosmeticItemDefinition::HasMetaTags() && UAbilitySystemComponent::CanAddLooseGameplayTags()
-        ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner())) : nullptr;
-    FFortAthenaLoadout* const Loadout = Controller ? Controller->GetCosmeticLoadout() : nullptr;
-    UAbilitySystemComponent* const AbilitySystem = Loadout ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(reinterpret_cast<AActor*>(this)) : nullptr;
-    if (!AbilitySystem)
-    {
-        return;
-    }
-
-    FGameplayTagContainer MetaTags;
-    const auto AppendMetaTags = [&MetaTags](UObject* Item)
-    {
-        if (Item && Item->IsA(UAthenaCosmeticItemDefinition::StaticClass()))
-        {
-            MetaTags.AppendTags(static_cast<UAthenaCosmeticItemDefinition*>(Item)->MetaTags);
-        }
-    };
-    AppendMetaTags(static_cast<UAthenaCharacterItemDefinition*>(Loadout->Character));
-    AppendMetaTags(static_cast<UAthenaPickaxeItemDefinition*>(Loadout->Pickaxe));
-    AppendMetaTags(FFortAthenaLoadout::HasGlider() ? static_cast<UAthenaGliderItemDefinition*>(Loadout->Glider) : nullptr);
-    AppendMetaTags(FFortAthenaLoadout::HasBackpack() ? static_cast<UObject*>(Loadout->Backpack) : nullptr);
-    AppendMetaTags(FFortAthenaLoadout::HasSkyDiveContrail() ? static_cast<UObject*>(Loadout->SkyDiveContrail) : nullptr);
-
-    // The tags each player's ability system has from here, so a second call (a respawn, another outfit) counts none twice.
-    struct FAppliedTags
-    {
-        FWeakObjectPtr AbilitySystem;
-        FGameplayTagContainer Tags;
-    };
-    static TArray<FAppliedTags> AppliedTags;
-    const FWeakObjectPtr WeakAbilitySystem(AbilitySystem);
-    FGameplayTagContainer OldTags;
-    for (int32_t Index = AppliedTags.Num() - 1; Index >= 0; --Index)
-    {
-        const bool bThisPlayers = AppliedTags[Index].AbilitySystem == WeakAbilitySystem;
-        if (bThisPlayers)
-        {
-            OldTags = AppliedTags[Index].Tags;
-        }
-        if (bThisPlayers || !AppliedTags[Index].AbilitySystem.Get())
-        {
-            AppliedTags.RemoveAtSwap(Index);
-        }
-    }
-    for (const FGameplayTag& Tag : OldTags.GameplayTags)
-    {
-        if (!MetaTags.GameplayTags.Contains(Tag))
-        {
-            AbilitySystem->AddLooseGameplayTag(Tag, -1);
-        }
-    }
-    for (const FGameplayTag& Tag : MetaTags.GameplayTags)
-    {
-        if (!OldTags.GameplayTags.Contains(Tag))
-        {
-            AbilitySystem->AddLooseGameplayTag(Tag);
-            UE_LOG(LogFort, Log, TEXT("ApplyCosmeticMetaTags: %s wears %s"), *GetName(), *Tag.TagName.ToString());
-        }
-    }
-    if (MetaTags.Num() > 0)
-    {
-        AppliedTags.Add({ WeakAbilitySystem, MetaTags });
-    }
 #endif
 }
 

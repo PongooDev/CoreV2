@@ -346,7 +346,6 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortAssetManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameData.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\GameDataBR.h" />
-    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Cosmetics\AthenaCosmeticItemDefinition.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Cosmetics\GameDataCosmetics.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\GameDataSTW.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameInstance.h" />

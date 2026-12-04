@@ -178,9 +178,6 @@ public:
     void ApplyCharacterCustomization(AFortPlayerPawn* Pawn);
     // Whether the build has ApplyCharacterCustomization (1.9 on).
     static bool CanApplyCharacterCustomization();
-    // 9.30+: the tags of the cosmetics the player wears (UAthenaCosmeticItemDefinition::MetaTags) on their ability system,
-    // in place of those of the cosmetics they wore before. Core's name; 21.40 gathers them in AFortPlayerPawn::GatherMetaTags.
-    void ApplyCosmeticMetaTags();
     // OnRep_CharacterParts, or 10.00's OnRep_CharacterData, which takes its place.
     void OnRep_CharacterParts();
     // The player pawn whose player state this is (1.9: AFortPlayerState::GetCurrentPawn), or null.

@@ -41,6 +41,32 @@ public:
     DefineUFunction(StartSprayFadeOutDueToNewPlacement)
 };
 
+namespace
+{
+    // The quest tags a cosmetic has among its GameplayTags (Cosmetics.QuestsMetaData.*). From 9.00 the build has the same
+    // filter (CL-10082788 0x16158E0): it puts those of the worn outfit, pickaxe, glider, back bling and contrail on the
+    // player (AFortPawn::AddCosmeticGameplayTagsToAbilityComponent 0x1AD72E0, as AFortPlayerControllerZone::Possess gives
+    // the pawn its loadout: the same in 9.00, 9.30 and 10.40) and a wrap's on its weapon's or vehicle's user, so the "while
+    // wearing" challenges need nothing here. An emote isn't worn: its tags go with its event.
+    void SendCosmeticStatEvent(UFortQuestManager* QuestManager, EFortQuestObjectiveStatEvent Type, UFortItemDefinition* Cosmetic)
+    {
+        FGameplayTagContainer QuestsMetaData;
+        QuestsMetaData.AddTag(FGameplayTag{ FName(L"Cosmetics.QuestsMetaData") });
+        const FGameplayTagContainer& CosmeticTags = Cosmetic->GameplayTags;
+        const FGameplayTagContainer QuestTags = CosmeticTags.Filter(QuestsMetaData);
+
+        FGameplayTagContainer SourceTags;
+        FGameplayTagContainer ContextTags;
+        QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+        SourceTags.AppendTags(QuestTags);
+        QuestManager->SendStatEvent(Type, Cosmetic, CosmeticTags, SourceTags, ContextTags, 1, false);
+        for (const FGameplayTag& Tag : QuestTags.GameplayTags)
+        {
+            Log::Info(L"Emote: {}'s stat event has the source tag {}", Cosmetic->GetName().ToStdString(), Tag.TagName.ToStdString());
+        }
+    }
+}
+
 // 1.9 (CL-3757339) strips the play half of AFortPlayerController::ServerPlayEmoteItem_Implementation, the RPC the
 // emote wheel sends (#141). 1.8.2 (CL-3741772) loads the emote's montage, then calls its play body (0x84F000 ->
 // 0x82CD40), which gives the pawn's ability system UFortGameData::EmoteGameplayAbility with the emote as the spec's
@@ -179,7 +205,9 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
 // AFortPlayerController::GetQuestManager's slot +0x1710) send Interact, Visit, Land, Damage, kills and WaveComplete only,
 // and GAB_Emote_Generic sends nothing. It went with the stripped play body above, so the dance is sent here, as the
 // other senders send theirs: the current sub game's quest manager (GetQuestManager(ESubGame::Invalid), Battle Royale's
-// in Battle Royale), the emote as the target with its tags, the player's source and context tags, once.
+// in Battle Royale), the emote as the target with its tags, the player's source and context tags, once. 🟡 Best guess:
+// the emote's own quest tags are source tags too. Showtime's "dance with Keep It Mello" (7.30 on, dance_location_festivus_01
+// to _03) asks for the emote's Cosmetics.QuestsMetaData.Festivus.MellowMedly there, beside the place's tag.
 void AFortPlayerController::SendEmoteStatEvent(UFortMontageItemDefinitionBase* EmoteAsset)
 {
 #if WITH_SERVER_CODE
@@ -193,7 +221,7 @@ void AFortPlayerController::SendEmoteStatEvent(UFortMontageItemDefinitionBase* E
     UFortQuestManager* QuestManager = Configuration::Get().IsBattleRoyale() ? PlayerInfo->GetAthenaQuestManager() : PlayerInfo->GetCampaignQuestManager();
     if (QuestManager)
     {
-        QuestManager->SendItemStatEvent(Emote, EmoteAsset, 1);
+        SendCosmeticStatEvent(QuestManager, Emote, EmoteAsset);
     }
 #endif
 }
@@ -389,7 +417,7 @@ void AFortPlayerController::SendSprayStatEvent(UAthenaSprayItemDefinition* Spray
     UFortQuestManager* QuestManager = Configuration::Get().IsBattleRoyale() ? PlayerInfo->GetAthenaQuestManager() : PlayerInfo->GetCampaignQuestManager();
     if (QuestManager)
     {
-        QuestManager->SendItemStatEvent(Spray, SprayAsset, 1);
+        SendCosmeticStatEvent(QuestManager, Spray, SprayAsset);
     }
 #endif
 }

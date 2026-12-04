@@ -279,16 +279,21 @@ int32_t AFortInventory::GetOverflowAmount(const FFortItemEntry& ItemEntry, bool 
 
 bool AFortInventory::IsBackpackFull()
 {
+    return GetBackpackSpace() <= 0;
+}
+
+int32_t AFortInventory::GetBackpackSpace()
+{
     if (Natives::AFortInventory_InventoryInterfaceOffset < 0 && !Finder::ResolveBackpackLive(AFortPickup::PrimaryPickupItemEntryOffset(), UFortWorldItem::ItemEntryOffset()))
     {
-        return false;
+        return MaxWorldItemStacks;
     }
 
     using FGetItems = int32_t (*)(void* This);
     void* Interface = reinterpret_cast<uint8_t*>(this) + Natives::AFortInventory_InventoryInterfaceOffset;
     void* const* VTable = *reinterpret_cast<void* const* const*>(Interface);
     const int32_t NumItems = reinterpret_cast<FGetItems>(VTable[Natives::IFortInventoryInterface_GetNumItemsIndex])(Interface);
-    return NumItems >= reinterpret_cast<FGetItems>(VTable[Natives::IFortInventoryInterface_GetMaxItemsIndex])(Interface);
+    return reinterpret_cast<FGetItems>(VTable[Natives::IFortInventoryInterface_GetMaxItemsIndex])(Interface) - NumItems;
 }
 
 bool AFortInventory::CanStackWith(UFortWorldItem* Item, const FFortItemEntry& ItemEntry, float MaxDurability)

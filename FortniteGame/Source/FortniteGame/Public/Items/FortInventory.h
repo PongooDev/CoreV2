@@ -48,6 +48,8 @@ public:
     int32_t GetMaxStackSize(const UFortItemDefinition* ItemDefinition);
     int32_t GetOverflowAmount(const FFortItemEntry& ItemEntry, bool bForce);
     bool IsBackpackFull();
+    // The free item slots left, from the same two interface functions. MaxWorldItemStacks where they weren't found.
+    int32_t GetBackpackSpace();
     // Whether ItemEntry's items can go on Item's stack (MaxDurability: the entry's definition's at its level).
     bool CanStackWith(UFortWorldItem* Item, const FFortItemEntry& ItemEntry, float MaxDurability);
     int32_t AddItemStacks(const FFortItemEntry& ItemEntry, int32_t Count, int32_t MaxNewItems, bool bBackpack, bool bKeepOverflow,

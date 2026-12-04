@@ -429,6 +429,17 @@ public:
     int32_t RemoveDroppableItems();
     DefineUFunction(HasItems)
     bool HasItems(const TArray<EFortItemType>& ExcludedItemTypes);
+    // From 11.10, for Creative's Item Granter (BP_Creative_ItemGranter), every client build strips them: its On-Grant Action
+    // "Clear Resources" is ReduceDroppableResources(1.0), its Grant Condition "Only If Space" wants GetInventorySpace above
+    // 0, and with "All Items" it gives at most that many. Best guesses: the resources are the building materials that can
+    // be dropped, each stack loses that part of its count, rounded up, the starting wood too; the space is the free item
+    // slots of the player's inventory.
+    DefineUFunction(ReduceDroppableResources)
+    int32_t ReduceDroppableResources(float ReductionPercentage);
+    DefineUFunction(GetInventorySpace)
+    int32_t GetInventorySpace();
+    static void ReduceDroppableResourcesCall(AFortPlayerControllerAthena* This, float ReductionPercentage);
+    static int32_t GetInventorySpaceCall(AFortPlayerControllerAthena* This);
     // Core's: what ClearDroppableItems and RemoveDroppableItems share.
     int32_t RemoveDroppableInventory(bool bKeepResources);
     DECLARE_FUNCTION(execClearDroppableItems);

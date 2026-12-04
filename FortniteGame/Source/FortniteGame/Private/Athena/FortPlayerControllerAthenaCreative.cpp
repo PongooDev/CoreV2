@@ -1162,6 +1162,60 @@ bool AFortPlayerControllerAthena::HasItems(const TArray<EFortItemType>& Excluded
     return false;
 }
 
+int32_t AFortPlayerControllerAthena::ReduceDroppableResources(float ReductionPercentage)
+{
+    int32_t Removed = 0;
+#if WITH_SERVER_CODE
+    AFortInventory* Inventory = Role == ROLE_Authority ? static_cast<AFortInventory*>(WorldInventory) : nullptr;
+    const float Percentage = FMath::Clamp(ReductionPercentage, 0.0f, 1.0f);
+    if (!Inventory || Percentage <= 0.0f)
+    {
+        return 0;
+    }
+    // Collected first: a removal changes the inventory's item list.
+    TArray<TPair<FGuid, int32_t>> Removals;
+    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        FFortItemEntry* Entry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        UFortWorldItemDefinition* ItemDefinition = Entry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr;
+        if (ItemDefinition && ItemDefinition->bCanBeDropped && static_cast<EFortItemType>(ItemDefinition->ItemType) == EFortItemType::GetWorldResource())
+        {
+            const int32_t Count = -FMath::FloorToInt(static_cast<float>(static_cast<int32_t>(Entry->Count)) * -Percentage);
+            if (Count > 0)
+            {
+                Removals.Add(TPair<FGuid, int32_t>{ Entry->ItemGuid, Count });
+            }
+        }
+    }
+    for (const TPair<FGuid, int32_t>& Removal : Removals)
+    {
+        RemoveInventoryItem(Removal.Key, Removal.Value, true, true);
+        Removed += Removal.Value;
+    }
+#endif
+    return Removed;
+}
+
+int32_t AFortPlayerControllerAthena::GetInventorySpace()
+{
+    AFortInventory* Inventory = WorldInventory;
+    return Inventory ? FMath::Max(Inventory->GetBackpackSpace(), 0) : 0;
+}
+
+void AFortPlayerControllerAthena::ReduceDroppableResourcesCall(AFortPlayerControllerAthena* This, float ReductionPercentage)
+{
+    const int32_t Removed = This->ReduceDroppableResources(ReductionPercentage);
+    UE_LOG(LogFortCreativeInventory, Log, TEXT("ReduceDroppableResources: %s loses %d building materials (%.0f%%) to a device"), *This->GetName(), Removed, ReductionPercentage * 100.0f);
+}
+
+int32_t AFortPlayerControllerAthena::GetInventorySpaceCall(AFortPlayerControllerAthena* This)
+{
+    const int32_t Space = This->GetInventorySpace();
+    UE_LOG(LogFortCreativeInventory, Log, TEXT("GetInventorySpace: %s has room for %d items"), *This->GetName(), Space);
+    return Space;
+}
+
 bool AFortPlayerControllerAthena::HasItemsCall(AFortPlayerControllerAthena* This, const TArray<EFortItemType>& ExcludedItemTypes)
 {
     return This->HasItems(ExcludedItemTypes);
@@ -1223,6 +1277,30 @@ void AFortPlayerControllerAthena::HookDroppableItemNatives()
     {
         Log::Info(L"Finder: AFortPlayerControllerAthena::HasItems has no stripped body in this build, left alone");
     }
+    // The Item Granter's, from 11.10 (CL-9901083: execs 0x1F66C40 and 0x20F59E0 call the shared empty function 0x3CB610
+    // and the shared "return 0" 0x3CB620). RemoveDroppableTaggedItems, new beside them, is stripped too, but neither the
+    // image nor a package calls it.
+    const auto RestoreCall = [](const wchar_t* Name, UFunction* Function, void* Body)
+    {
+        if (!Function)
+        {
+            return;
+        }
+        if (uint8_t* const Call = Finder::StrippedBodyCall(Function, &Finder::IsStubFunction))
+        {
+            Hooks::RedirectCall(Name, Call, Body);
+            Log::Info(L"Finder: {}'s body (call at 0x{:X}) is stripped, restored", Name, reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
+        }
+        else
+        {
+            Log::Info(L"Finder: {} has no stripped body in this build, left alone", Name);
+        }
+    };
+    if (AFortPlayerController::HasInventoryRemovalHook())
+    {
+        RestoreCall(L"AFortPlayerControllerAthena::ReduceDroppableResources", FindStaticFunction_ReduceDroppableResources(), reinterpret_cast<void*>(&ReduceDroppableResourcesCall));
+    }
+    RestoreCall(L"AFortPlayerControllerAthena::GetInventorySpace", FindStaticFunction_GetInventorySpace(), reinterpret_cast<void*>(&GetInventorySpaceCall));
 #endif
 }
 

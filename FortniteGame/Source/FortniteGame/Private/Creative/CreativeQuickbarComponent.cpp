@@ -1,14 +1,17 @@
 #include "pch.h"
 #include "Creative/CreativeQuickbarComponent.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
 #include <format>
+#include <vector>
 
 void UCreativeQuickbarComponent::ServerAddToQuickBar_Implementation(const TArray<AActor*>& Actors, int32_t DesiredSlotIndex)
 {
@@ -33,6 +36,30 @@ void UCreativeQuickbarComponent::ServerAddToQuickBar_ImplementationHK(UCreativeQ
     This->ServerAddToQuickBar_Implementation(Actors, DesiredSlotIndex);
 }
 
+UCreativeQuickbarComponent* UCreativeQuickbarComponent::CreateFor(AActor* Controller, UClass* Class)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = Controller ? Controller->GetWorld() : nullptr;
+    if (!World || !Class || !Class->IsChildOf(StaticClass()) || !RegisterComponentWithWorld)
+    {
+        return nullptr;
+    }
+    UCreativeQuickbarComponent* const Component = NewObject<UCreativeQuickbarComponent>(reinterpret_cast<UObject*>(Controller), Class);
+    if (Component)
+    {
+        Reflection::FParams Params(Component->FindFunction(FName(L"SetIsReplicated", FNAME_Find)), true);
+        if (Params.Set(L"ShouldReplicate", true))
+        {
+            Params.Call(Component);
+        }
+        RegisterComponentWithWorld(Component, World, nullptr);
+    }
+    return Component;
+#else
+    return nullptr;
+#endif
+}
+
 void UCreativeQuickbarComponent::RestoreStrippedServerFunctions()
 {
 #if WITH_SERVER_CODE
@@ -42,6 +69,9 @@ void UCreativeQuickbarComponent::RestoreStrippedServerFunctions()
     {
         return;
     }
+    const std::vector<uintptr_t> Registers = Finder::StringRefs(L"RegisterComponentWithWorld: (%s) Already registered. Aborting.");
+    RegisterComponentWithWorld = reinterpret_cast<decltype(RegisterComponentWithWorld)>(Registers.empty() ? 0 : Finder::FunctionStart(Registers.front()));
+    Log::Info(L"Finder: UActorComponent::RegisterComponentWithWorld 0x{:X}", RegisterComponentWithWorld ? reinterpret_cast<uintptr_t>(RegisterComponentWithWorld) - Finder::ImageBase() : 0);
     // 9.40: execServerAddToQuickBar 0x1BDFCC0 calls slot 0x7B (+0x3D8), the shared empty function 0x36A620 in
     // UCreativeQuickbarComponent's vtable (0x46B6320); its _Validate (slot 0x7A) returns true.
     const int32_t Index = Finder::ImplementationIndex(Function);

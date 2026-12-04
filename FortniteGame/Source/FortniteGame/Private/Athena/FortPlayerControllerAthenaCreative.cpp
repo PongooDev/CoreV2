@@ -1537,6 +1537,32 @@ DEFINE_FUNCTION(AFortPlayerControllerAthena::execGrantCreativePhoneItemDefLoaded
     P_NATIVE_END;
 }
 
+void AFortPlayerControllerAthena::CreateCreativeQuickbarComponent()
+{
+#if WITH_SERVER_CODE
+    // Restored (Epic's function name isn't known): 11.01 and 11.10 never read CreativeQuickbarClass, so nothing makes the component
+    // the server replicates (11.10 CL-9901083 keeps its load handle at +0x2088 and its destruction in EndPlay, 0x1B8A230).
+    // A client without it has no Creative quickbar, though the phone has its slot there. 11.10 is the first build whose
+    // quickbar is on by default (IsCreativeQuickbarEnabled: the cvar the controller's constructor reads, 0x61A2038, is 1; 11.01's
+    // 0x67265D4 is 0, which leaves it to the account's "fortnite:creative:CreativeQuickbar" token).
+    if (Role != ROLE_Authority || !Member_CreativeQuickbarClass.IsAvailable() || !Member_CreativeQuickbarComponent.IsAvailable() || CreativeQuickbarComponent)
+    {
+        return;
+    }
+    Reflection::FParams Enabled(FindStaticFunction_IsCreativeQuickbarEnabled(), true);
+    if (!Enabled.Call(this) || !Enabled.Take<bool>(L"ReturnValue"))
+    {
+        return;
+    }
+    // Core's: loaded at once where Epic's waits for the streamable manager, as the phone below.
+    const TAssetSubclassOf<UClass>& QuickbarClass = CreativeQuickbarClass;
+    UObject* const Quickbar = UCreativeQuickbarComponent::CreateFor(this, QuickbarClass.LoadSynchronous());
+    CreativeQuickbarComponent = Quickbar;
+    ForceNetUpdate();
+    Log::Info(L"Creative: {} gets the Creative quickbar ({})", PlayerNameOf(this), Quickbar ? Quickbar->GetName().ToStdString() : std::wstring(L"not made"));
+#endif
+}
+
 void AFortPlayerControllerAthena::HandleCreativeModeEnabledChanged(bool bIsEnabled)
 {
 #if WITH_SERVER_CODE
@@ -1569,6 +1595,7 @@ void AFortPlayerControllerAthena::HandleCreativeModeEnabledChanged(bool bIsEnabl
         }
         return;
     }
+    CreateCreativeQuickbarComponent();
     // Core's: the definition loads at once on the game thread where Epic's waits for the streamable manager; the grant is
     // the game's own callback either way.
     if (PhoneReference.LoadSynchronous())

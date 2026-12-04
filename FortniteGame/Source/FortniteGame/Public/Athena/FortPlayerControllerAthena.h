@@ -483,6 +483,11 @@ public:
     DefineUFunction(IsCreativeModeEnabled)
     DefineUProperty(TAssetPtr<UFortWorldItemDefinition>, CreativeMoveToolItemDefinition)
     DefineUProperty(FMulticastScriptDelegate, OnCreativeModeEnabledChangedDelegate)
+    // 9.40+ (AFortPlayerControllerGameplay's): the prefab quickbar (BP_CreativeQuickbarComponent), replicated to its player.
+    DefineUFunction(IsCreativeQuickbarEnabled)
+    DefineUProperty(TAssetSubclassOf<UClass>, CreativeQuickbarClass)
+    DefineUProperty(UObject*, CreativeQuickbarComponent)
+    void CreateCreativeQuickbarComponent();
     void GrantCreativePhoneItemDefLoadedCallback();
     DECLARE_FUNCTION(execGrantCreativePhoneItemDefLoadedCallback);
     // Core's handler of OnCreativeModeEnabledChangedDelegate (bound at each Possess): the phone's load as the creative

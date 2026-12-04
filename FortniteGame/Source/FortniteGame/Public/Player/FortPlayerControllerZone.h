@@ -37,6 +37,10 @@ class AFortPlayerControllerZone : public AFortPlayerController
     DefineUnrealClass(AFortPlayerControllerZone, FortniteGame)
     // 11.10+ (replicated), instead of bShouldShowLeecherMessage.
     DefineUProperty(ELeecherStatus, PlayerLeecherStatus)
+    // Replicated: the match's voice channel the client joins (OnRep_VoiceChatChannel; none when empty), which the game mode
+    // sets (AFortGameModeZone::UpdateVoiceChatChannel). The client leaves the old one and asks for the new one's token.
+    DefineUProperty(FString, VoiceChatChannel)
+    static ptrdiff_t VoiceChatChannelOffset() { return Member_VoiceChatChannel.IsAvailable() ? Member_VoiceChatChannel.GetOffsetChecked() : -1; }
     static bool HasPlayerLeecherStatus() { return Member_PlayerLeecherStatus.IsAvailable(); }
     DefineUFunction(ServerTriggerSetupTeleportCameraEvent)
     DefineUFunction(ServerBeginGameplayVote)

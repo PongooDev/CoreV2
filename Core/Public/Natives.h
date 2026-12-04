@@ -187,6 +187,9 @@ namespace Natives
     // IModularFeatures::Get (Core's Features/ModularFeatures.cpp: the static FModularFeatures), from the game's own lookups
     // of its "VoiceChatToken" feature (Finder::ResolveModularFeaturesLive). 7.00 0x16F3FC0, 6.31 0x1703DE0, 7.10 0x174B6F0.
     inline IModularFeatures& (*IModularFeatures_Get)() = nullptr;
+    // 11.00+: the game mode asks for the feature as "VivoxVoiceChatToken" (or "GVoiceVoiceChatToken", by [VoiceChatManager]
+    // VoiceChatImplementation; 11.01 CL-9728272 0x16EAB90). The interface is 8.20's. Finder::ResolveModularFeaturesLive.
+    inline bool bVivoxVoiceChatTokenFeature = false;
     // FThreadHeartBeat::GetNoInit, SuspendHeartBeat and ResumeHeartBeat (Finder::ResolveThreadHeartBeat). 9.10 CL-6573057
     // 0x1D7DF90, 0x1D8B200, 0x1D88E00; 9.01 0x1CE1F90, 0x1CEEFD0, 0x1CECBC0; 3.3 0x11FBA90, 0x120B100, 0x1207340.
     inline FThreadHeartBeat* (*FThreadHeartBeat_GetNoInit)() = nullptr;
@@ -1347,6 +1350,8 @@ namespace Natives
     // 8.50: AFortGameModeAthena's (0xFA3A20, slot 0x190): StartingItems, then each mutator's
     // FortGameModeAthena_GetInventoryOverride. Finder::ResolveGetStartingItemsLive.
     inline int32_t AFortGameModeZone_GetStartingItemsIndex = -1;
+    // The game mode's UpdateVoiceChatChannel (Core's name; 11.01 slot 0x184, 0x16FB0D0). Finder::ResolveVoiceChatChannelLive.
+    inline int32_t AFortGameModeZone_UpdateVoiceChatChannelIndex = -1;
     // 9.01: Wick's Bounty's FortGameStateAthena_OnClientPawnLoaded (slot 0x116, 0x110ABF0). Finder::ResolveWaxOnClientPawnLoadedLive.
     inline int32_t AFortAthenaMutator_Wax_OnClientPawnLoadedIndex = -1;
     // AFortAthenaVehicle::ForceSeatSinglePawn (9.30 CL-7095426 slot 0x10B, 0x10CF850). Finder::VehicleForceSeatSinglePawnSlot.

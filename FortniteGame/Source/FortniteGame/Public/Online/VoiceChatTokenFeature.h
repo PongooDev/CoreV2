@@ -3,6 +3,7 @@
 #include "Containers/UnrealString.h"
 #include "Features/IModularFeature.h"
 #include "Misc/Optional.h"
+#include "Natives.h"
 #include "UObject/NameTypes.h"
 
 // What a server's AFortGameModeZone (and its subclasses) asks for its players' Vivox access tokens: the modular
@@ -65,12 +66,15 @@ struct FVoiceChatChannel3dProperties
 // AFortGameModeZone's answer to ServerVoiceChatRequestJoinToken (8.30 0x12354D0, 8.20 0x117BE00, the same 0x422-byte
 // body on 8.40) calls slot 1 as GenerateClientJoinToken(account id, channel, NonPositional, unset 3D properties) and
 // sends the FString it returns with ClientVoiceChatSendJoinToken. 21.40 keeps the slot order with delegates added.
+// 11.01 (CL-9728272 0x16EAB90) and 11.10 (the call at 0x170FD3F) make the same call, for "s-" + the channel and under the feature name
+// "VivoxVoiceChatToken".
 class IVoiceChatTokenFeatureWithChannelType : public IModularFeature
 {
 public:
     static FName GetModularFeatureName()
     {
-        return IVoiceChatTokenFeature::GetModularFeatureName();
+        static const FName FeatureName(L"VivoxVoiceChatToken");
+        return Natives::bVivoxVoiceChatTokenFeature ? FeatureName : IVoiceChatTokenFeature::GetModularFeatureName();
     }
 
     virtual FString GenerateClientLoginToken(const FString& PlayerName) = 0;

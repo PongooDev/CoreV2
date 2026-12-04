@@ -872,6 +872,14 @@ void AFortGameModeZone::GetStartingItems(TStructArray<FItemAndCount>& OutItems, 
     }
 }
 
+void AFortGameModeZone::UpdateVoiceChatChannel(AFortPlayerControllerZone* PlayerController)
+{
+    if (HasUpdateVoiceChatChannel())
+    {
+        CallVirtual<void>(this, Natives::AFortGameModeZone_UpdateVoiceChatChannelIndex, PlayerController);
+    }
+}
+
 void AFortGameModeZone::OnZoneEnd()
 {
     if (Natives::AFortGameModeZone_OnZoneEndIndex >= 0)

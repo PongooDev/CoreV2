@@ -29,6 +29,7 @@
 #include "Creative/FortVolume.h"
 #include "UObject/UnrealType.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Player/FortPlayerControllerZone.h"
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
@@ -47,6 +48,7 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameClasses, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameStats, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameVoice, Log, All);
 
 namespace
 {
@@ -1619,6 +1621,11 @@ void AFortMinigame::PostGameResetPlayers()
         {
             ++Teams;
         }
+        else if (bVoiceRestored)
+        {
+            // As SetTeamOrRefreshVoiceChannel does at the start: no team change to take them off the game's channel.
+            RefreshVoiceForPlayer(PlayerState);
+        }
         AActor* Owner = reinterpret_cast<AActor*>(PlayerState)->GetOwner();
         AFortPlayerControllerAthena* Controller = Owner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Owner)) : nullptr;
         if (GameMode && Controller && !Controller->GetPawn() && !Controller->bPlayerIsWaiting)
@@ -1998,6 +2005,115 @@ void AFortMinigame::HookLapTimeNative()
     }
     LapTime->SetNativeFunc(&execSetLapTimeStat);
     Log::Info(L"Hook AFortMinigame::SetLapTimeStat: native");
+#endif
+}
+
+void AFortMinigame::RefreshVoiceForPlayer(AFortPlayerState* PlayerState)
+{
+#if WITH_SERVER_CODE
+    AFortGameModeZone* const GameMode = Role == ROLE_Authority ? AFortGameModeAthena::GetCurrent(this) : nullptr;
+    AActor* const Owner = PlayerState ? reinterpret_cast<AActor*>(PlayerState)->GetOwner() : nullptr;
+    AFortPlayerControllerZone* const PlayerController = Owner ? Cast<AFortPlayerControllerZone>(reinterpret_cast<UObject*>(Owner)) : nullptr;
+    if (!GameMode || !PlayerController)
+    {
+        return;
+    }
+    const FString OldChannel = PlayerController->VoiceChatChannel;
+    GameMode->UpdateVoiceChatChannel(PlayerController);
+    const FString NewChannel = PlayerController->VoiceChatChannel;
+    UE_LOG(LogFortMinigameVoice, Log, TEXT("RefreshVoiceForPlayer: %s's voice channel is %s (was %s)"), *PlayerState->GetPlayerName(), *NewChannel, *OldChannel);
+#endif
+}
+
+void AFortMinigame::RefreshVoiceForPlayers()
+{
+    const TArray<AFortPlayerState*> Players = GetParticipatingPlayers();
+    for (AFortPlayerState* PlayerState : Players)
+    {
+        RefreshVoiceForPlayer(PlayerState);
+    }
+}
+
+void AFortMinigame::K2_ExitedVolumeEvent_Implementation(AFortPlayerState* LeftPlayerState)
+{
+#if WITH_SERVER_CODE
+    // On the next tick: the channel's mutators come from the island the volume manager has the player on, and whether it
+    // has let go of them by this event wasn't read.
+    UWorld* const World = LeftPlayerState ? GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    const TWeakObjectPtr<AFortMinigame> WeakThis(this);
+    const TWeakObjectPtr<AFortPlayerState> WeakPlayerState(LeftPlayerState);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, WeakPlayerState]()
+    {
+        if (AFortMinigame* const Minigame = WeakThis.Get())
+        {
+            Minigame->RefreshVoiceForPlayer(WeakPlayerState.Get());
+        }
+    }));
+#endif
+}
+
+DEFINE_FUNCTION(AFortMinigame::execRefreshVoiceForPlayer)
+{
+    P_GET_OBJECT(AFortPlayerState, Z_Param_PlayerState);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->RefreshVoiceForPlayer(Z_Param_PlayerState);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortMinigame::execRefreshVoiceForPlayers)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->RefreshVoiceForPlayers();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortMinigame::execK2_ExitedVolumeEvent)
+{
+    P_GET_OBJECT(AFortPlayerState, Z_Param_LeftPlayerState);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->K2_ExitedVolumeEvent_Implementation(Z_Param_LeftPlayerState);
+    P_NATIVE_END;
+}
+
+void AFortMinigame::HookVoiceNatives()
+{
+#if WITH_SERVER_CODE
+    UFunction* const ForPlayer = FindStaticFunction_RefreshVoiceForPlayer();
+    UFunction* const ForPlayers = FindStaticFunction_RefreshVoiceForPlayers();
+    if (!ForPlayer || !ForPlayers)
+    {
+        return;
+    }
+    if (!Finder::ExecRunsStub(ForPlayer) || !Finder::ExecRunsStub(ForPlayers))
+    {
+        Log::Info(L"Finder: AFortMinigame::RefreshVoiceForPlayer isn't stripped in this build, left alone");
+        return;
+    }
+    if (!FindStaticFunction_GetParticipatingPlayers() || !Finder::ResolveVoiceChatChannelLive(AFortPlayerControllerZone::VoiceChatChannelOffset()))
+    {
+        Log::Error(L"Hook AFortMinigame::RefreshVoiceForPlayer: not restored (GetParticipatingPlayers or the game mode's channel update not found), so a Creative game's voice chat only follows team changes");
+        return;
+    }
+    ForPlayer->SetNativeFunc(&execRefreshVoiceForPlayer);
+    ForPlayers->SetNativeFunc(&execRefreshVoiceForPlayers);
+    bVoiceRestored = true;
+
+    UFunction* const Exited = FindStaticFunction_K2_ExitedVolumeEvent();
+    const int32_t ExitedIndex = Exited ? Finder::ImplementationIndex(Exited) : -1;
+    const UObject* const Default = StaticClass()->GetDefaultObject();
+    const bool bExitedEmpty = ExitedIndex >= 0 && Default && Finder::IsStubFunction(reinterpret_cast<uintptr_t>((*reinterpret_cast<void* const* const*>(Default))[ExitedIndex]));
+    if (bExitedEmpty)
+    {
+        Exited->SetNativeFunc(&execK2_ExitedVolumeEvent);
+    }
+    Log::Info(L"Hook AFortMinigame::RefreshVoiceForPlayer, RefreshVoiceForPlayers: native; K2_ExitedVolumeEvent (slot 0x{:X}) {}", ExitedIndex, bExitedEmpty ? L"native" : L"left alone");
 #endif
 }
 
@@ -2440,6 +2556,7 @@ void AFortMinigame::HookNatives()
     {
         HookClassSlotNatives();
         HookLapTimeNative();
+        HookVoiceNatives();
         Finder::ResolveRestartHealthAndShieldLive();
     }
 

@@ -9,6 +9,7 @@ class APlayerController;
 class UPlayer;
 struct FUniqueNetIdRepl;
 class AFortAIGoalManager;
+class AFortPlayerControllerZone;
 class AFortVisibilityManager;
 class UEnvQueryInstanceBlueprintWrapper;
 struct FFortPlayerSpawnPadPlacementData;
@@ -48,6 +49,11 @@ public:
     // where Finder::ResolveGetStartingItemsLive found the slot (builds with the Endgame mutator).
     static bool HasGetStartingItems() { return Natives::AFortGameModeZone_GetStartingItemsIndex >= 0; }
     void GetStartingItems(TStructArray<FItemAndCount>& OutItems, bool bInitialSpawn, AController* Controller);
+
+    // The build's own virtual (Core's name): the controller's VoiceChatChannel for its team, squad and mutators as they are
+    // now. Only where Finder::ResolveVoiceChatChannelLive found the slot.
+    static bool HasUpdateVoiceChatChannel() { return Natives::AFortGameModeZone_UpdateVoiceChatChannelIndex >= 0; }
+    void UpdateVoiceChatChannel(AFortPlayerControllerZone* PlayerController);
 
     APawn* SpawnDefaultPawnFor_Implementation(AController* NewPlayer, AActor* StartSpot);
     // 21.40's names for the zone's own pad spawn, whose bodies the client builds strip (SpawnDefaultPawnFor_Implementation

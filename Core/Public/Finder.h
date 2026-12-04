@@ -834,6 +834,9 @@ namespace Finder
     // AFortGameModeZone::GetStartingItems' slot (Natives::AFortGameModeZone_GetStartingItemsIndex): Battle Royale's game mode's
     // override, the one virtual that copies StartingItems.
     bool ResolveGetStartingItemsLive(ptrdiff_t StartingItemsOffset);
+    // AFortGameModeZone::UpdateVoiceChatChannel's slot (Natives::AFortGameModeZone_UpdateVoiceChatChannelIndex): the virtual
+    // that takes a player controller's VoiceChatChannel and calls the slot before its own, the channel's generator.
+    bool ResolveVoiceChatChannelLive(ptrdiff_t VoiceChatChannelOffset);
     // AFortAthenaMutator_Wax's FortGameStateAthena_OnClientPawnLoaded (Natives::AFortAthenaMutator_Wax_OnClientPawnLoadedIndex):
     // the slot of the one function binding CommonDeadPawn. False on builds without Wick's Bounty.
     bool ResolveWaxOnClientPawnLoadedLive();

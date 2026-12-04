@@ -151,7 +151,7 @@ namespace
         }
         RegisteredFeature = Feature;
 
-        const FName FeatureName = IVoiceChatTokenFeature::GetModularFeatureName();
+        const FName FeatureName = FeatureType::GetModularFeatureName();
         IModularFeatures& ModularFeatures = IModularFeatures::Get();
         ModularFeatures.RegisterModularFeature(FeatureName, Feature);
 

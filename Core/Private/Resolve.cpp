@@ -11363,6 +11363,34 @@ bool Finder::ResolveGetStartingItemsLive(ptrdiff_t StartingItemsOffset)
     return true;
 }
 
+bool Finder::ResolveVoiceChatChannelLive(ptrdiff_t VoiceChatChannelOffset)
+{
+    // 11.01 CL-9728272 0x16FB0D0 (11.10 0x1720210, slot 0x184 in both, no override): VoiceChatChannel = bDisableVoiceChat ?
+    // FString() : GenerateVoiceChatChannel(PlayerController), the slot before it (AFortGameModeAthena's 0x12DF130 asks the
+    // mutators, then the squad). The controller's login (slot 0x182) and the game mode's team change (AFortGameModeAthena
+    // 0x12D1760) call it.
+    if (Natives::AFortGameModeZone_UpdateVoiceChatChannelIndex >= 0)
+    {
+        return true;
+    }
+    void** ZoneVTable = VoiceChatChannelOffset > 0 ? CdoVTable(L"/Script/FortniteGame.FortGameModeZone") : nullptr;
+    const int32_t Offset = static_cast<int32_t>(VoiceChatChannelOffset);
+    const int32_t Found = FirstVTableIndexWhere(ZoneVTable, [Offset](uintptr_t Function)
+    {
+        return Finder::TakesMemberAddressAt(Function, Offset);
+    });
+    const uintptr_t Update = VTableEntry(ZoneVTable, Found);
+    const std::vector<int32_t> Calls = Update ? Finder::DecodedVirtualCallDisplacements(Update) : std::vector<int32_t>();
+    if (Calls.size() != 1 || Calls[0] != (Found - 1) * static_cast<int32_t>(sizeof(void*)))
+    {
+        Log::Info(L"Finder: AFortGameModeZone::UpdateVoiceChatChannel not found (slot 0x{:X} takes VoiceChatChannel +0x{:X}, {} virtual calls)", Found, VoiceChatChannelOffset, Calls.size());
+        return false;
+    }
+    Natives::AFortGameModeZone_UpdateVoiceChatChannelIndex = Found;
+    Log::Info(L"Finder: AFortGameModeZone::UpdateVoiceChatChannel is slot 0x{:X} (0x{:X})", Found, Update - Finder::ImageBase());
+    return true;
+}
+
 uint8_t* Finder::AthenaCreateAIDirectorSuperCall(ptrdiff_t AISettingsOffset)
 {
     // 6.20 (CL-4497486) gives Battle Royale an AI of its own for the Fortnitemares Cube Monsters (the Deimos playlists'
@@ -26234,7 +26262,15 @@ bool Finder::ResolveModularFeaturesLive()
     //   call IModularFeatures::Get; xor r8d, r8d; ...; mov r9, [rax]; call [r9+10h]              implementation 0 (0xEE071A)
     // 6.31 (0x1703DE0) and 7.10 (0x174B6F0) are the same. The function that is called right before both slots is Get, and
     // those slots (1 and 2) are where Features/IModularFeatures.h has the two, so its RegisterModularFeature (3) is too.
-    const std::vector<uintptr_t> Refs = Finder::StringRefs("VoiceChatToken");
+    std::vector<uintptr_t> Refs = Finder::StringRefs("VoiceChatToken");
+    // 11.00+ (read in 11.01 and 11.10): the join's answer (11.01 0x16EAB90; 11.10 the function with the call at 0x170FD3F) looks it up by the voice
+    // implementation's name, with the same two calls. 10.10 to 10.40 have no "VoiceChatToken" either, but their interface
+    // hasn't been read, so they are left alone.
+    if (Refs.empty() && Packed::Changelist() >= 9562734)
+    {
+        Refs = Finder::StringRefs("VivoxVoiceChatToken");
+        Natives::bVivoxVoiceChatTokenFeature = !Refs.empty();
+    }
     if (Refs.empty())
     {
         Log::Info(L"Finder: the game never looks up a \"VoiceChatToken\" modular feature on this build (Vivox's in-match voice came in 1.7.2)");

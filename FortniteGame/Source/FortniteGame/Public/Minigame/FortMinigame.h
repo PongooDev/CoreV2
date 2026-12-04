@@ -400,6 +400,23 @@ public:
     void SetLapTimeStat(AFortPlayerController* PlayerController, float LapTimeSeconds);
     DECLARE_FUNCTION(execSetLapTimeStat);
 
+    // Stripped natives (11.01 CL-9728272 execs 0x1E47000 and 0xA15690, into the shared empty function; 9.00, 11.10 too). A player's voice
+    // channel in a game is the island's Voice Chat setting's (CreativeMutator_VoiceChat: the game's team, everyone in the
+    // game, or none) from Setup to InProgress, the whole server's otherwise. SetTeamForPlayer's team change updates it;
+    // Minigame_PlayerCreated's SetupTeams calls these where no team changes (SetTeamOrRefreshVoiceChannel).
+    DefineUFunction(RefreshVoiceForPlayer)
+    DefineUFunction(RefreshVoiceForPlayers)
+    void RefreshVoiceForPlayer(AFortPlayerState* PlayerState);
+    void RefreshVoiceForPlayers();
+    DECLARE_FUNCTION(execRefreshVoiceForPlayer);
+    DECLARE_FUNCTION(execRefreshVoiceForPlayers);
+    // A BlueprintNativeEvent whose native body is empty (11.01 slot 0xC1): NativeExitedVolumeEvent (0x1892A20) calls it
+    // right after RemoveMinigamePlayer. Core's: a player who leaves a game and is on the same team as before it has no team
+    // change to take them off the game's voice channel.
+    DefineUFunction(K2_ExitedVolumeEvent)
+    void K2_ExitedVolumeEvent_Implementation(AFortPlayerState* LeftPlayerState);
+    DECLARE_FUNCTION(execK2_ExitedVolumeEvent);
+
     DECLARE_FUNCTION(execTeleportPlayersToStartLocations);
     DECLARE_FUNCTION(execClearPlayerInventories);
     DECLARE_FUNCTION(execClearPlayerInventory);
@@ -430,6 +447,8 @@ private:
     static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
     static void HookClassSlotNatives();
     static void HookLapTimeNative();
+    static void HookVoiceNatives();
+    static inline bool bVoiceRestored = false;
     static inline bool bClassSlotsRestored = false;
     static inline void (*SetupGameRules)(AFortMinigame* This, bool bPreview) = nullptr;
 

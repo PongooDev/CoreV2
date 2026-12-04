@@ -23,7 +23,8 @@ public:
     DECLARE_FUNCTION(execBossKilled);
     DECLARE_FUNCTION(execAllPlayersDied);
 
-    // Core's: logs a mission event of the boss zone, so one server log shows how far the fight went.
+    // Core's: logs a mission event of the boss zone, so one server log shows how far the fight went, and with the weak
+    // points' and horns' events what health each has left.
     static void LogMissionEvent(const AFortMission* Mission, const FFortMissionEvent& MissionEvent);
 
     static void HookNatives();
@@ -33,5 +34,6 @@ private:
     static inline bool bHasBossGameState = false;
 
     void SendAnalytics(const wchar_t* Outcome);
+    FString DescribeBossParts() const;
     void CountPlayers(int32_t& OutPlayersAlive, int32_t& OutTotalPlayers) const;
 };

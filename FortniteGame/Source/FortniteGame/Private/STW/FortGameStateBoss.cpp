@@ -1,12 +1,16 @@
 #include "pch.h"
 #include "STW/FortGameStateBoss.h"
+#include "Building/BuildingActor.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Missions/FortMission.h"
+#include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
+#include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
@@ -101,6 +105,26 @@ void AFortGameStateBoss::SendAnalytics(const wchar_t* Outcome)
         PlayersAlive, TotalPlayers);
 }
 
+// The boss's weak points and horns are buildings attached to his pawn (the Storm King's BGA_DUDEBRO_WeakPoint, _Horn); the
+// 0/0 ones are his building blockers.
+FString AFortGameStateBoss::DescribeBossParts() const
+{
+    FString Parts;
+    const TArray<AActor*> Buildings = UGameplayStatics::GetAllActorsOfClass(this, ABuildingActor::StaticClass());
+    for (int32_t Index = 0; Index < Buildings.Num(); ++Index)
+    {
+        Reflection::FParams Params(Buildings[Index]->FindFunction(FName(L"GetAttachParentActor", FNAME_Find)), true);
+        AActor* Parent = Params.Call(Buildings[Index]) ? Params.Take<AActor*>(L"ReturnValue") : nullptr;
+        if (!Cast<AFortAIPawn>(Parent))
+        {
+            continue;
+        }
+        const ABuildingActor* Part = static_cast<ABuildingActor*>(Buildings[Index]);
+        Parts += FString::Printf(TEXT("%s%.0f/%.0f"), Parts.IsEmpty() ? TEXT("; parts' health ") : TEXT(", "), Part->GetHealth(), Part->GetMaxHealth());
+    }
+    return Parts;
+}
+
 void AFortGameStateBoss::LogMissionEvent(const AFortMission* Mission, const FFortMissionEvent& MissionEvent)
 {
 #if WITH_SERVER_CODE
@@ -112,7 +136,9 @@ void AFortGameStateBoss::LogMissionEvent(const AFortMission* Mission, const FFor
         return;
     }
     ++Fight.LoggedEvents;
-    UE_LOG(LogFortBossFight, Log, TEXT("%s: mission event %s"), *Mission->GetName(), *MissionEvent.EventType.ToString());
+    const FString EventType = MissionEvent.EventType.ToString();
+    const bool bPartEvent = EventType.StartsWith(TEXT("Weakpoint")) || EventType.StartsWith(TEXT("Horn")) || EventType == TEXT("DBNOBegin");
+    UE_LOG(LogFortBossFight, Log, TEXT("%s: mission event %s%s"), *Mission->GetName(), *EventType, bPartEvent ? *GameState->DescribeBossParts() : TEXT(""));
 #endif
 }
 

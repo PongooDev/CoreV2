@@ -21,7 +21,7 @@
 #include <memory>
 #include <vector>
 
-void UCreativeQuickbarComponent::GiveSlotItem(AFortPlayerControllerAthena* FortPC, UFortCreativeUserPrefabItemDefinition* Definition)
+bool UCreativeQuickbarComponent::GiveSlotItem(AFortPlayerControllerAthena* FortPC, UFortCreativeUserPrefabItemDefinition* Definition, FGuid& OutItemGuid)
 {
 #if WITH_SERVER_CODE
     AFortInventory* const Inventory = FortPC->WorldInventory;
@@ -47,12 +47,95 @@ void UCreativeQuickbarComponent::GiveSlotItem(AFortPlayerControllerAthena* FortP
     if (UFortWorldItem* const Item = Find())
     {
         FFortItemEntry& Entry = Item->ItemEntry;
-        if (Entry.GetIntValue(EFortItemEntryState::GetCreativeUserPrefabHasContent()) == 0)
+        // 11.20 has no such state: an item in the slot is its content.
+        if (EFortItemEntryState::GetCreativeUserPrefabHasContent() != Reflection::InvalidEnumValue && Entry.GetIntValue(EFortItemEntryState::GetCreativeUserPrefabHasContent()) == 0)
         {
             Entry.SetStateValue(EFortItemEntryState::GetCreativeUserPrefabHasContent(), 1);
         }
+        OutItemGuid = Entry.ItemGuid;
+        return true;
     }
 #endif
+    return false;
+}
+
+void UCreativeQuickbarComponent::ClientAddToQuickBarComplete(int32_t SlotPutIn, const FGuid& ItemGuid, const UFortItemDefinition* Playset)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientAddToQuickBarComplete(), true);
+    if (!Params.Set(L"SlotPutIn", SlotPutIn))
+    {
+        return;
+    }
+    // 11.20 (CL-10297577 0x16E0390): the client puts the item with this guid in the slot, with the playset it stands for, and
+    // gives back what was there (0x16FEF20); it waits for the item where it hasn't come yet.
+    if (HasItemRequests())
+    {
+        Params.Set(L"ItemGuid", ItemGuid);
+        Params.Set(L"Playset", Playset);
+        Params.Set(L"UseDelayedAddToQuickbar", true);
+    }
+    Params.Call(this);
+}
+
+const wchar_t* UCreativeQuickbarComponent::GivePlaysetItem(const UFortItemDefinition* ItemDefinition, int32_t SlotIndex, FGuid& OutItemGuid)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerControllerAthena* const FortPC = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    AFortInventory* const Inventory = FortPC ? static_cast<AFortInventory*>(FortPC->WorldInventory) : nullptr;
+    UFortWorldItemDefinition* const SlotDefinition = Member_QuickbarSlotPlaysetItemDefinition.IsAvailable() ? static_cast<UFortWorldItemDefinition*>(QuickbarSlotPlaysetItemDefinition) : nullptr;
+    if (!Inventory || !SlotDefinition)
+    {
+        return L"the player has no inventory or this build no playset item";
+    }
+    const TArray<UFortCreativeUserPrefabItemDefinition*>& Slots = QuickbarSlotItemDefinitions;
+    if (!ItemDefinition || SlotIndex < 0 || SlotIndex >= Slots.Num())
+    {
+        return L"no item or no such slot";
+    }
+    if (!FortPC->IsCreativeModeEnabledOnServer())
+    {
+        return L"no edit rights here";
+    }
+    // Every slot's playset is an item of the same definition, so the new one is the one that wasn't there.
+    TArray<FGuid> Before;
+    for (UFortWorldItem* Instance : static_cast<TArray<UFortWorldItem*>&>(Inventory->Inventory.ItemInstances))
+    {
+        if (Instance)
+        {
+            Before.Add(static_cast<FFortItemEntry&>(Instance->ItemEntry).ItemGuid);
+        }
+    }
+    UFortKismetLibrary::K2_GiveItemToPlayer(FortPC, SlotDefinition, 1, false, -1);
+    for (UFortWorldItem* Instance : static_cast<TArray<UFortWorldItem*>&>(Inventory->Inventory.ItemInstances))
+    {
+        FFortItemEntry* const Entry = Instance ? &static_cast<FFortItemEntry&>(Instance->ItemEntry) : nullptr;
+        const FGuid Guid = Entry ? static_cast<FGuid>(Entry->ItemGuid) : FGuid();
+        if (Entry && static_cast<UFortItemDefinition*>(Entry->ItemDefinition) == SlotDefinition && !Before.Contains(Guid))
+        {
+            OutItemGuid = Guid;
+            return nullptr;
+        }
+    }
+    return L"the item wasn't given";
+#else
+    return L"";
+#endif
+}
+
+void UCreativeQuickbarComponent::ServerAddItemToQuickBar_Implementation(const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid)
+{
+    // Core's (no build has the body): the Creative menu's prefab or prop for a quickbar slot. PreviousItemGuid, the slot's item
+    // now, is the client's to give back once the new one is in (ServerRemoveInventoryItem).
+    FGuid ItemGuid;
+    const wchar_t* const Refusal = GivePlaysetItem(ItemDefinition, DesiredSlotIndex, ItemGuid);
+    Log::Info(L"Creative quickbar: {} puts {} from the menu in slot {}{}{}", GetNameSafe(reinterpret_cast<UObject*>(GetOwner())).ToStdString(),
+        GetNameSafe(reinterpret_cast<const UObject*>(ItemDefinition)).ToStdString(), DesiredSlotIndex, Refusal ? L": refused, " : L"", Refusal ? Refusal : L"");
+    ClientAddToQuickBarComplete(Refusal ? -1 : DesiredSlotIndex, ItemGuid, Refusal ? nullptr : ItemDefinition);
+}
+
+void UCreativeQuickbarComponent::ServerAddItemToQuickBar_ImplementationHK(UCreativeQuickbarComponent* This, const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid)
+{
+    This->ServerAddItemToQuickBar_Implementation(ItemDefinition, DesiredSlotIndex, PreviousItemGuid);
 }
 
 void UCreativeQuickbarComponent::UpdateSlotItems(bool bGive)
@@ -73,7 +156,8 @@ void UCreativeQuickbarComponent::UpdateSlotItems(bool bGive)
         }
         if (bGive)
         {
-            GiveSlotItem(FortPC, Definition);
+            FGuid ItemGuid;
+            GiveSlotItem(FortPC, Definition, ItemGuid);
         }
         else
         {
@@ -83,7 +167,7 @@ void UCreativeQuickbarComponent::UpdateSlotItems(bool bGive)
 #endif
 }
 
-const wchar_t* UCreativeQuickbarComponent::AddToSlot(const TArray<AActor*>& Actors, int32_t SlotIndex)
+const wchar_t* UCreativeQuickbarComponent::AddToSlot(const TArray<AActor*>& Actors, int32_t SlotIndex, FGuid& OutItemGuid)
 {
 #if WITH_SERVER_CODE
     AFortPlayerControllerAthena* const FortPC = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
@@ -92,7 +176,7 @@ const wchar_t* UCreativeQuickbarComponent::AddToSlot(const TArray<AActor*>& Acto
     {
         return L"the player has no content manager";
     }
-    if (!Member_QuickbarSlotItemDefinitions.IsAvailable() || EFortItemEntryState::GetCreativeUserPrefabHasContent() == Reflection::InvalidEnumValue)
+    if (!Member_QuickbarSlotItemDefinitions.IsAvailable() || (EFortItemEntryState::GetCreativeUserPrefabHasContent() == Reflection::InvalidEnumValue && !HasItemRequests()))
     {
         return L"this build's slot items weren't found";
     }
@@ -118,8 +202,7 @@ const wchar_t* UCreativeQuickbarComponent::AddToSlot(const TArray<AActor*>& Acto
         return L"the phone can't copy the selection";
     }
     Manager->SetContent(Definition->UserSaveContentName, std::move(Content));
-    GiveSlotItem(FortPC, Definition);
-    return nullptr;
+    return GiveSlotItem(FortPC, Definition, OutItemGuid) ? nullptr : L"the slot's item wasn't given";
 #else
     return L"";
 #endif
@@ -131,15 +214,12 @@ void UCreativeQuickbarComponent::ServerAddToQuickBar_Implementation(const TArray
     // and the slot, plays its effect, and keeps a ULevelSaveRecord of the selection (CurrentQuickbarRequestSaveRecord) for
     // the slot's thumbnail until ClientAddToQuickBarComplete (0x163A7E0) says which slot took it. The slot itself fills with
     // the item.
-    const wchar_t* const Refusal = AddToSlot(Actors, DesiredSlotIndex);
+    FGuid ItemGuid;
+    const wchar_t* const Refusal = AddToSlot(Actors, DesiredSlotIndex, ItemGuid);
     const int32_t SlotPutIn = Refusal ? -1 : DesiredSlotIndex;
     Log::Info(L"Creative quickbar: {} adds {} actor(s) (the first {}) to slot {}: answered {}{}{}", GetNameSafe(reinterpret_cast<UObject*>(GetOwner())).ToStdString(), Actors.Num(),
         GetNameSafe(Actors.Num() > 0 ? reinterpret_cast<UObject*>(Actors[0]) : nullptr).ToStdString(), DesiredSlotIndex, SlotPutIn, Refusal ? L", " : L"", Refusal ? Refusal : L"");
-    Reflection::FParams Params(FindStaticFunction_ClientAddToQuickBarComplete(), true);
-    if (Params.Set(L"SlotPutIn", SlotPutIn))
-    {
-        Params.Call(this);
-    }
+    ClientAddToQuickBarComplete(SlotPutIn, ItemGuid, nullptr);
 }
 
 void UCreativeQuickbarComponent::ServerAddToQuickBar_ImplementationHK(UCreativeQuickbarComponent* This, const TArray<AActor*>& Actors, int32_t DesiredSlotIndex)
@@ -184,6 +264,32 @@ void UCreativeQuickbarComponent::RestoreStrippedServerFunctions()
     RegisterComponentWithWorld = reinterpret_cast<decltype(RegisterComponentWithWorld)>(Registers.empty() ? 0 : Finder::FunctionStart(Registers.front()));
     Log::Info(L"Finder: UActorComponent::RegisterComponentWithWorld 0x{:X}", RegisterComponentWithWorld ? reinterpret_cast<uintptr_t>(RegisterComponentWithWorld) - Finder::ImageBase() : 0);
     UFortCreativeUserPrefabItemDefinition::RestoreStrippedServerFunctions();
+    if (HasItemRequests())
+    {
+        // 11.20 (CL-10297577): slot 0x7B, the shared empty function.
+        UFunction* const AddItem = FindStaticFunction_ServerAddItemToQuickBar();
+        const int32_t AddItemIndex = Finder::ImplementationIndex(AddItem);
+        UObject* const AddItemDefault = AddItemIndex >= 0 ? ComponentClass->GetDefaultObject(false) : nullptr;
+        void* const AddItemStub = AddItemDefault ? (*reinterpret_cast<void***>(AddItemDefault))[AddItemIndex] : nullptr;
+        if (!AddItemStub || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(AddItemStub)))
+        {
+            Log::Info(L"Finder: UCreativeQuickbarComponent::ServerAddItemToQuickBar_Implementation (slot 0x{:X}) isn't stripped in this build, or not found", AddItemIndex);
+        }
+        else
+        {
+            for (TObjectIterator<UClass> It; It; ++It)
+            {
+                UClass* const Class = *It;
+                UObject* const ClassDefault = Class->IsChildOf(ComponentClass) ? Class->GetDefaultObject(false) : nullptr;
+                void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+                if (VTable && VTable[AddItemIndex] == AddItemStub)
+                {
+                    Hooks::SwapVTable(L"UCreativeQuickbarComponent::ServerAddItemToQuickBar_Implementation", VTable, AddItemIndex,
+                        reinterpret_cast<void*>(&ServerAddItemToQuickBar_ImplementationHK));
+                }
+            }
+        }
+    }
     // 9.40: execServerAddToQuickBar 0x1BDFCC0 calls slot 0x7B (+0x3D8), the shared empty function 0x36A620 in
     // UCreativeQuickbarComponent's vtable (0x46B6320); its _Validate (slot 0x7A) returns true.
     const int32_t Index = Finder::ImplementationIndex(Function);

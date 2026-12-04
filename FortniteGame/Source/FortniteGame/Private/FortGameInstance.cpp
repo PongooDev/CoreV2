@@ -6,6 +6,8 @@
 #include "Log.h"
 #include "Natives.h"
 #include "Packed.h"
+#include "SidecarSys.h"
+#include "UObject/UObjectGlobals.h"
 
 void UFortGameInstance::Init()
 {
@@ -13,6 +15,17 @@ void UFortGameInstance::Init()
 
 #if UE_SERVER
     TooltipManager = nullptr;
+
+    // 11.10 (CL-9901083) keeps no NewObject<USidecarSys> in the client: 11.01's Init makes the sidecar (USidecarSys::StaticClass
+    // 0xC7C9A0 called at 0x16C485D, stored in SidecarSys +0x410), 11.10's USidecarSys::StaticClass (0xC91DC0) has no caller but
+    // its registration. Without it the server's islands don't load ("no_sidecar") or save (PongooDev/CoreV2#911).
+    if (HasSidecarSys() && !static_cast<USidecarSys*>(SidecarSys) && USidecarSys::StaticClass())
+    {
+        USidecarSys* const Sidecar = NewObject<USidecarSys>(this, USidecarSys::StaticClass());
+        SidecarSys = Sidecar;
+        Log::Info(L"UFortGameInstance::Init: the sidecar (USidecarSys) is stripped in this build, restored: {}, its USidecarDss {}",
+            Sidecar ? Sidecar->GetName().ToStdString() : std::wstring(L"not made"), Sidecar && Sidecar->SidecarDss ? L"made" : L"none");
+    }
 #endif
 }
 

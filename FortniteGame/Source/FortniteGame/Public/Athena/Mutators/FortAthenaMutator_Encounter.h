@@ -6,6 +6,7 @@
 
 class AActor;
 class ABuildingRift;
+class AFortAIPawn;
 class AController;
 class UFortAIEncounterInfo;
 
@@ -17,9 +18,19 @@ class UFortAIEncounterInfo;
 class AFortAthenaMutator_Encounter : public AInfo
 {
     DefineUnrealClass(AFortAthenaMutator_Encounter, FortniteGame)
+    DefineUFunction(HandleAISpawned)
     DefineUFunction(HandleRiftDying)
 
 public:
+    DefineUProperty(UFortAIEncounterInfo*, CurrentEncounter)
+    // The loot tier group the encounter's enemies drop from in place of their own (11.10's Isle of the Storm:
+    // Mutator_FrogStalker_C's Loot_FrogStalker). None: their own.
+    DefineUProperty(FName, LootTierGroupOverride)
+
+    // The encounter spawned SpawnedEnemy, which takes the mutator's loot tier group.
+    void HandleAISpawned(UFortAIEncounterInfo* Encounter, AFortAIPawn* SpawnedEnemy);
+    DECLARE_FUNCTION(execHandleAISpawned);
+
     // A rift of the encounter ran out of health. Its blueprint has bDelayDeath (BP_DeimosRift_C), so
     // ABuildingRift::ShouldDie_Implementation (10.20 0x142FCC0) keeps it alive, sets its cosmetic state to ShouldDie
     // and broadcasts OnBuildingRiftBlockedShouldDieDelegate, which the encounter passes on to this. The mutator is what

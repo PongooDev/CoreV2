@@ -173,6 +173,10 @@ public:
     static bool HasLootDropRows() { return Member_BaseLootDropRows.IsAvailable() && Member_LootDropModifierRows.IsAvailable(); }
     DefineUProperty(FGameplayTagContainer, ModifierTags)
     DefineUProperty(FGameplayTagContainer, GameContextTags)
+    // For the log: its EFortEncounterState (4 Active, 5 ReplacingRifts) and its rifts.
+    DefineOptionalUProperty(uint8_t, EncounterState)
+    DefineOptionalUProperty(int32_t, NumRiftsToUse)
+    DefineOptionalUProperty(int32_t, NumRiftsUsed)
 
     // Queues the group's enemies with the AI director, at SpawnLocation (native, BlueprintCallable). False when the build
     // has no such function.

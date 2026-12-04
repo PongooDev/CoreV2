@@ -27,6 +27,7 @@
 #include <vector>
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/WeakObjectPtr.h"
 
 IFortInventoryOwnerInterface* AFortAIPawn::GetInventoryOwner()
 {
@@ -172,6 +173,46 @@ bool AFortAIPawn::RemoveInventoryItem(const FGuid& ItemGuid, int32_t Count, bool
 #else
     return false;
 #endif
+}
+
+namespace
+{
+    // Core's: a pending spawn's LootDropData is Epic's place for a pawn's loot, but Core works it out as the pawn dies
+    // (HandleDeathHK), so the override is kept here until then.
+    struct FLootTierGroupOverride
+    {
+        FWeakObjectPtr Pawn;
+        FName TierGroup;
+    };
+    TArray<FLootTierGroupOverride> LootTierGroupOverrides;
+}
+
+void AFortAIPawn::SetLootTierGroupOverride(FName TierGroup)
+{
+    for (int32_t Index = LootTierGroupOverrides.Num() - 1; Index >= 0; --Index)
+    {
+        const UObject* Pawn = LootTierGroupOverrides[Index].Pawn.Get();
+        if (!Pawn || Pawn == this)
+        {
+            LootTierGroupOverrides.RemoveAt(Index);
+        }
+    }
+    if (!TierGroup.IsNone())
+    {
+        LootTierGroupOverrides.Add({ FWeakObjectPtr(this), TierGroup });
+    }
+}
+
+FName AFortAIPawn::GetLootTierGroupOverride() const
+{
+    for (const FLootTierGroupOverride& Override : LootTierGroupOverrides)
+    {
+        if (Override.Pawn.Get() == this)
+        {
+            return Override.TierGroup;
+        }
+    }
+    return FName();
 }
 
 void AFortAIPawn::DropLoot(const FFortAIPawnLootDropData& LootDropData, const FGameplayTagContainer& DamageTags)
@@ -373,6 +414,10 @@ void AFortAIPawn::HandleDeathHK(AFortAIPawn* This, float Damage, const FGameplay
         FGameplayTagContainer AITags;
         Encounter->GetAIPawnLootDropTags(This, AITags);
         Encounter->GetAIPawnLootDropData(AITags, LootDropData);
+        if (const FName TierGroup = This->GetLootTierGroupOverride(); !TierGroup.IsNone())
+        {
+            LootDropData.WorldItemTierGroup = TierGroup;
+        }
     }
     HandleDeathOG(This, Damage, DamageTags, Momentum, HitInfo, Arg5);
     if (Encounter)

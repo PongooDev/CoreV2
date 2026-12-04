@@ -21,6 +21,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
+#include "Athena/Mutators/FortAthenaMutator_Encounter.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
@@ -29,11 +30,13 @@
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingGameplayActorSpawnMachine.h"
 #include "Building/BuildingPropMusicPlayer.h"
+#include "Building/BuildingRift.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortLootPackage.h"
 #include "Minigame/FortMinigame.h"
 #include "Minigame/FortMinigameState.h"
+#include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Misc/CommandLine.h"
@@ -394,6 +397,8 @@ namespace
         bool bGatedVehiclesTaken = false;
         // Creative's hub, logged once its levels are in.
         FTimerHandle CreativeHubTimer;
+        // What the calendar put on the island, logged once the playlist's actors have asked for it (ReportIslandEvent).
+        FTimerHandle IslandEventTimer;
         // The playlist context tags SetPlaylistContextTags put in the game mode's GameContextTags, which the next
         // playlist's replace.
         std::vector<FName> PlaylistContextTagNames;
@@ -2978,6 +2983,80 @@ namespace
     // How often the match's playlist is looked for where the game state broadcasts nothing when it has it (before 4.4).
     constexpr float MatchPlaylistCheckInterval = 0.5f;
     constexpr float CreativeHubLogDelay = 30.0f;
+    // 11.10's props ask the calendar up to 3 s after the playlist is ready (Apollo_StandardCar_01's delays).
+    constexpr float IslandEventLogDelay = 15.0f;
+    // The encounter's first obelisks and enemies are out by then.
+    constexpr float IslandEncounterLogDelay = 45.0f;
+
+    // For the log only: what a Fortnitemares (HW2019 in 11.10's calendar) put on the island, all of it by the map's own
+    // Blueprints, the sky they chose and the encounter mutators' encounters. Nothing on a map with none of them. Before the
+    // match starts an encounter stays in state 2 (InitializingRiftManager) without rifts: it looks for their places once the
+    // navigation's InitialLock is gone, which UAthenaNavSystem releases as the match leaves WaitingToStart (11.10 0x114C910).
+    // The sky changes then too (BP_Dadbro_Scripting waits for the match to be ready).
+    void ReportIslandEvent(AFortGameModeAthena* Athena, const wchar_t* When)
+    {
+        struct FEventActor
+        {
+            const wchar_t* ClassName;
+            const wchar_t* Text;
+            int32_t Count = 0;
+        };
+        FEventActor EventActors[] = {
+            { L"BP_HauntedObject_Rework_C", L"haunted furniture" },
+            { L"BP_Deimos_PropSpawner_C", L"props with a zombie" },
+            { L"BP_CalendarProps_C", L"groups of decorations" },
+            { L"Apollo_Ghost_Spawner_C", L"ghost spawners" },
+        };
+        FName Names[std::size(EventActors)];
+        for (size_t Index = 0; Index < std::size(EventActors); ++Index)
+        {
+            Names[Index] = FName(EventActors[Index].ClassName, FNAME_Find);
+        }
+        UWorld* World = Athena->GetWorld();
+        UClass* const EncounterClass = AFortAthenaMutator_Encounter::StaticClass();
+        std::wstring Encounters;
+        int32_t Total = 0;
+        int32_t Rifts = 0;
+        int32_t Enemies = 0;
+        for (TObjectIterator<AActor> It; It; ++It)
+        {
+            AActor* Actor = *It;
+            if (Actor->GetWorld() != World || Actor->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || Actor->IsPendingKill())
+            {
+                continue;
+            }
+            const FName ClassName = Actor->GetClass()->GetFName();
+            for (size_t Index = 0; Index < std::size(EventActors); ++Index)
+            {
+                if (!Names[Index].IsNone() && ClassName == Names[Index])
+                {
+                    ++EventActors[Index].Count;
+                    ++Total;
+                }
+            }
+            if (EncounterClass && Actor->IsA(EncounterClass))
+            {
+                ++Total;
+                UFortAIEncounterInfo* Encounter = static_cast<AFortAthenaMutator_Encounter*>(Actor)->CurrentEncounter;
+                Encounters += Encounter ? std::format(L", {}'s encounter is in state {} with {} of {} rifts used", Actor->GetName().ToStdString(), Encounter->EncounterState, Encounter->NumRiftsUsed,
+                    Encounter->NumRiftsToUse) : std::format(L", {}'s encounter isn't started", Actor->GetName().ToStdString());
+            }
+            Rifts += ABuildingRift::StaticClass() && Actor->IsA(ABuildingRift::StaticClass()) ? 1 : 0;
+            Enemies += AFortAIPawn::StaticClass() && Actor->IsA(AFortAIPawn::StaticClass()) ? 1 : 0;
+        }
+        if (Total == 0)
+        {
+            return;
+        }
+        std::wstring Text;
+        for (const FEventActor& EventActor : EventActors)
+        {
+            Text += std::format(L"{}{} {}", Text.empty() ? L"" : L", ", EventActor.Count, EventActor.Text);
+        }
+        AFortGameState* GameState = reinterpret_cast<AFortGameState*>(AthenaGameStateOf(Athena));
+        UObject* TimeOfDayManager = GameState ? reinterpret_cast<UObject*>(static_cast<AFortTimeOfDayManager*>(GameState->FortTimeOfDayManager)) : nullptr;
+        Log::Info(L"Battle Royale: the island's event, {}: {}{}; {} rifts and {} AI pawns in the world; sky {}", When, Text, Encounters, Rifts, Enemies, TimeOfDayManager ? TimeOfDayManager->GetClass()->GetName().ToStdString() : std::wstring(L"none"));
+    }
 
     // Before 4.4: Epic applies the match's playlist's tables in the game mode's OnGivenMatchAssignment (to 3.3) or its
     // OnPlaylistDataLoaded (3.5 to 4.2), virtual functions the game session and the game state call, which those builds
@@ -3531,6 +3610,7 @@ namespace
             SpawnMapLlamas(Athena);
             LockBotFilledTeamsForMatchAbandon(Athena);
             Athena->StartTimeElapsedStatEvents();
+            ReportIslandEvent(Athena, L"as the bus is under way");
             // 8.30: the Reboot Vans' places, before anyone can use one.
             ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(Athena->GetWorld());
             ClearGameModeTimer(Athena, Events.PlaylistTimer);
@@ -3967,6 +4047,16 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
     if (AFortPlayerControllerAthena::IsCreativeMatch(this) && !Events.CreativeHubTimer.IsValid())
     {
         SetGameModeTimer(this, Events.CreativeHubTimer, CreativeHubLogDelay, [](AFortGameModeAthena* GameMode) { AFortCreativePortalManager::LogHub(GameMode); });
+    }
+    if (!Events.IslandEventTimer.IsValid())
+    {
+        SetGameModeTimer(this, Events.IslandEventTimer, IslandEventLogDelay, [](AFortGameModeAthena* GameMode)
+        {
+            ReportIslandEvent(GameMode, L"as the match's playlist is in");
+            FTimerHandle& Timer = MatchEventsOf(GameMode).IslandEventTimer;
+            Timer.Invalidate();
+            SetGameModeTimer(GameMode, Timer, IslandEncounterLogDelay, [](AFortGameModeAthena* Athena) { ReportIslandEvent(Athena, L"a minute later"); });
+        });
     }
     TakeGatedPlacedVehicles(this);
     if (!Events.PlaylistTimer.IsValid())

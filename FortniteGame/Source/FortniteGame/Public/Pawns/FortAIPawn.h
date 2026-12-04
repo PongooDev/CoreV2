@@ -54,6 +54,11 @@ public:
     // LootDropDenialQuery matches the damage tags of. Nothing on builds without loot drop rows.
     void DropLoot(const FFortAIPawnLootDropData& LootDropData, const FGameplayTagContainer& DamageTags);
 
+    // The loot tier group the pawn's world items drop from when it dies, in place of its loot drop data's
+    // (AFortAthenaMutator_Encounter::HandleAISpawned). None: its own.
+    void SetLootTierGroupOverride(FName TierGroup);
+    FName GetLootTierGroupOverride() const;
+
     // 5.30+ (CoreV2 #493, #503, #504): up to AmmoQuantity rounds go straight into the pawn's current weapon's magazine
     // (the weapon's ModAmmo, up to a full one), and a weapon equipped without an item gets one in the pawn's own
     // inventory, which its fire ability's durability cost looks for. The Creative Gunner (7.10's AITurretPawn_C, 7.20's

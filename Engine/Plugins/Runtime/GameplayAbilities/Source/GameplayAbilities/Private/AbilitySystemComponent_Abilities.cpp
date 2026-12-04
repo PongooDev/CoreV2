@@ -436,6 +436,50 @@ FString UAbilitySystemComponent::DescribeActivationFailure(const FGameplayAbilit
     return FString(Description.c_str());
 }
 
+const FGameplayAbilityTargetDataHandle* UAbilitySystemComponent::FindReplicatedTargetData(const UGameplayAbility* Ability)
+{
+    if (!Ability || !UGameplayAbility::HasCurrentActivationInfo() || !Finder::ResolveReplicatedTargetDataLive())
+    {
+        return nullptr;
+    }
+
+    // FGameplayAbilityReplicatedDataContainer::InUseData: TArray<TPair<FGameplayAbilitySpecHandleAndPredictionKey,
+    // TSharedRef<FAbilityReplicatedDataCache>>> (Find: 11.11 0x9EAEC0, 24-byte elements).
+    struct FKeyDataPair
+    {
+        FGameplayAbilitySpecHandle AbilityHandle;
+        int32_t PredictionKeyAtCreation;
+        const uint8_t* Cache;
+        void* SharedReferenceCount;
+    };
+    static_assert(sizeof(FKeyDataPair) == 24);
+    const TArray<FKeyDataPair>& InUseData = *reinterpret_cast<const TArray<FKeyDataPair>*>(reinterpret_cast<const uint8_t*>(this) + Natives::UAbilitySystemComponent_AbilityTargetDataMap);
+    const FGameplayAbilityActivationInfo& ActivationInfo = Ability->CurrentActivationInfo;
+    const FPredictionKey& PredictionKey = ActivationInfo.PredictionKeyWhenActivated;
+    const int32_t ActivationKey = PredictionKey.Current;
+    for (const FKeyDataPair& Pair : InUseData)
+    {
+        if (Pair.PredictionKeyAtCreation != ActivationKey || !Pair.Cache)
+        {
+            continue;
+        }
+        const FGameplayAbilitySpec* const Spec = FindAbilitySpecFromHandle(Pair.AbilityHandle);
+        const UGameplayAbility* const SpecAbility = Spec ? static_cast<UGameplayAbility*>(Spec->Ability) : nullptr;
+        if (!SpecAbility || SpecAbility->GetClass() != Ability->GetClass())
+        {
+            continue;
+        }
+        // After TargetData come ApplicationTag (an FGameplayTag) and bTargetConfirmed, which consuming the data clears.
+        const FGameplayAbilityTargetDataHandle* const TargetData = reinterpret_cast<const FGameplayAbilityTargetDataHandle*>(Pair.Cache + Natives::FAbilityReplicatedDataCache_TargetData);
+        const bool bTargetConfirmed = reinterpret_cast<const uint8_t*>(TargetData + 1)[sizeof(FGameplayTag)] != 0;
+        if (bTargetConfirmed)
+        {
+            return TargetData;
+        }
+    }
+    return nullptr;
+}
+
 void UAbilitySystemComponent::HookVTables()
 {
     if (!Finder::ResolveAbilitySystemLive())

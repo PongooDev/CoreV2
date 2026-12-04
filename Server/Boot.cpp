@@ -129,6 +129,7 @@
 #include "FortKismetLibrary.h"
 #include "Abilities/FortAbilitySystemComponent.h"
 #include "Abilities/FortGameplayAbility.h"
+#include "Abilities/FortGameplayAbility_RangedWeapon.h"
 #include "Abilities/FortGameplayAbilityAthena_PeriodicItemGrant.h"
 #include "Missions/FortMissionLibrary.h"
 #include "AbilitySystemComponent.h"
@@ -464,6 +465,8 @@ static void InstallHooks()
         UFortVisibilityComponent::HookVTables();
         UAbilitySystemComponent::HookVTables();
         UFortAbilitySystemComponent::HookCallSites();
+        // The shots' hit markers (8.30 on), bound as each player possesses a pawn.
+        UFortGameplayAbility_RangedWeapon::CanConfirmTargetData();
         UFortKismetLibrary::HookNatives();
         ABuildingSMActor::HookVTables();
         ABuildingContainer::HookVTables();

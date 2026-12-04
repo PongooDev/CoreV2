@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Abilities/GameplayAbilityTargetTypes.h"
 #include "AttributeSet.h"
 #include "Delegates/Delegate.h"
 #include "GameplayAbilitySpec.h"
@@ -29,6 +30,11 @@ public:
     // Called on server whenever a GE is applied to self. This includes instant and duration based GEs (Epic's comment).
     // Unreflected: only where ResolveNatives found it (HasOnGameplayEffectApplied).
     DefineNativeObject(FOnGameplayEffectAppliedDelegate, OnGameplayEffectAppliedDelegateToSelf, UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf)
+    // DECLARE_MULTICAST_DELEGATE_OneParam(FGenericAbilityDelegate, UGameplayAbility*).
+    using FGenericAbilityDelegate = TMulticastDelegate<UGameplayAbility*>;
+    // Called with any ability that commits (NotifyAbilityCommit, CommitAbility's last call). Unreflected: only where
+    // Finder::ResolveReplicatedTargetDataLive found it.
+    DefineNativeObject(FGenericAbilityDelegate, AbilityCommittedCallbacks, UAbilitySystemComponent_AbilityCommittedCallbacks)
     DefineUStructProperty(FActiveGameplayEffectsContainer, ActiveGameplayEffects)
     DefineUStructProperty(FGameplayAbilitySpecContainer, ActivatableAbilities)
     DefineUProperty(AActor*, OwnerActor)
@@ -102,6 +108,11 @@ public:
     void ServerSetInputReleased(FGameplayAbilitySpecHandle AbilityHandle);
     void ClientActivateAbilityFailed(FGameplayAbilitySpecHandle AbilityToActivate, int16_t PredictionKey);
     void InternalServerTryActiveAbility(FGameplayAbilitySpecHandle AbilityToActivate, bool InputPressed, const FPredictionKey& PredictionKey, const FGameplayEventData* TriggerEventData);
+
+    // The target data the client sent for the ability's current activation (ServerSetReplicatedTargetData) and the ability
+    // hasn't consumed yet (ConsumeClientReplicatedTargetData), or null. Core's: the ability's own spec handle is
+    // unreflected, so the cache is found by its activation's prediction key and its spec's ability.
+    const FGameplayAbilityTargetDataHandle* FindReplicatedTargetData(const UGameplayAbility* Ability);
 
     void IncrementAbilityListLock();
     void DecrementAbilityListLock();

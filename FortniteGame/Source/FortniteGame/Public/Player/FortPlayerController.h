@@ -221,6 +221,8 @@ public:
     DefineUFunction(GivePlayerAmmo)
     DefineUFunction(SwapQuickBarFocus)
     DefineUFunction(ClientReportDamagedResourceBuilding)
+    // From 8.30: the server's answer to a gun's shot (UFortGameplayAbility_RangedWeapon::ConfirmTargetData).
+    DefineUFunction(ClientConfirmTargetData)
     DefineUFunction(ClientExecuteInventoryItem)
     DefineUFunction(ClientEquipItem)
     DefineUFunction(SetRotatePawnToCamera)
@@ -259,6 +261,8 @@ public:
     void ActivateSlot(EFortQuickBars InQuickBar, int32_t Slot, float ActivateDelay, bool bUpdatePreviousFocusedSlot, bool bForceExecution = false);
     void GivePlayerAmmo(int32_t AmmoCount);
     void SwapQuickBarFocus(EFortQuickBars InQuickBar, int32_t SlotOverride = -1, bool bForceExecution = false);
+    // The client shows the hit markers of its shot UniqueId, all but those at HitReplaces' indices.
+    void ClientConfirmTargetData(uint16_t UniqueId, bool bSuccess, const TArray<uint8_t>& HitReplaces);
     void ClientReportDamagedResourceBuilding(ABuildingSMActor* BuildingSMActor, uint8_t PotentialResourceType, int32_t PotentialResourceCount, bool bDestroyed, bool bJustHitWeakspot);
     // bActivateSlotAfterSettingFocused (3.5): the client sends ServerExecuteInventoryItem for the item it focused and
     // equipped. A server slot activation sets it (ServerActivateSlotInternal_Implementation 3.5.2 0xD08860 -> 0xD09920

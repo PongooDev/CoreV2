@@ -15,6 +15,12 @@ struct FPredictionKey
     }
 };
 
+struct FGameplayAbilityActivationInfo
+{
+    DefineUnrealStruct(FGameplayAbilityActivationInfo, GameplayAbilities)
+    DefineUStructProperty(FPredictionKey, PredictionKeyWhenActivated)
+};
+
 class UAbilitySystemComponent;
 
 struct FScopedPredictionWindow

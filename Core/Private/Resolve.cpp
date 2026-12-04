@@ -12256,6 +12256,99 @@ bool Finder::ResolveAbilitySystemLive()
     return MissingCount == 0;
 }
 
+bool Finder::ResolveReplicatedTargetDataLive()
+{
+    static bool bTried = false;
+    static bool bFound = false;
+    if (bTried)
+    {
+        return bFound;
+    }
+    bTried = true;
+
+    UClass* const AbilitySystemClass = UAbilitySystemComponent::StaticClass();
+    UObject* const AbilitySystemDefault = AbilitySystemClass ? AbilitySystemClass->GetDefaultObject() : nullptr;
+    void** const AbilitySystemVTable = AbilitySystemDefault ? *reinterpret_cast<void***>(AbilitySystemDefault) : nullptr;
+    void** const AbilityVTable = CdoVTable(L"/Script/GameplayAbilities.GameplayAbility");
+    const auto LastVirtualCall = [](uintptr_t Function)
+    {
+        int32_t Index = -1;
+        const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+        for (uintptr_t Site = End > Function ? FindVirtualCall(Function, End) : 0; Site; Site = FindVirtualCall(Site + 1, End))
+        {
+            Index = VirtualSlot(Site) >= 0 ? VirtualSlot(Site) : Index;
+        }
+        return Index;
+    };
+
+    // K2_CommitAbility's last virtual call is CommitAbility, whose last one is the ability system's NotifyAbilityCommit: add
+    // rcx, AbilityCommittedCallbacks; jmp Broadcast (8.30 CL-5793395 0x7CD110, 0x7B90B0, slot 0xBC 0x7CF2A0; 11.11 CL-10082788
+    // 0x9B86E0, 0x9A4300, slot 0xBD 0x9BA8C0). 9.00 CL-6337466 (0x824D00) has a sub rsp, 28h before the add.
+    const int32_t K2CommitIndex = ImplementationIndex(FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.GameplayAbility:K2_CommitAbility"));
+    const uintptr_t Commit = VTableEntry(AbilityVTable, LastVirtualCall(VTableEntry(AbilityVTable, K2CommitIndex)));
+    const uintptr_t Notify = VTableEntry(AbilitySystemVTable, LastVirtualCall(Commit));
+    ptrdiff_t Committed = -1;
+    if (Notify)
+    {
+        for (uintptr_t Site = Notify; Site < Notify + 0x10 && Committed < 0; ++Site)
+        {
+            const bool bAddThis = Byte(Site) == 0x48 && Byte(Site + 1) == 0x81 && Byte(Site + 2) == 0xC1;
+            Committed = bAddThis && (Byte(Site + 7) == 0xE9 || Byte(Site + 7) == 0xE8) ? *reinterpret_cast<const int32_t*>(Site + 3) : -1;
+        }
+        Committed = Committed < 0 ? Finder::LastBroadcastDelegateOffset(Notify) : Committed;
+    }
+
+    // ServerSetReplicatedTargetData_Implementation (8.30 0x7DB480, 11.11 0x9C67F0) takes the cache off the map (lea rcx,
+    // [this+Map]; call FindOrAdd) and tests its TargetData's Num (cmp dword ptr [rax+28h], 0), which is 0x20 into the handle.
+    // ServerSetReplicatedTargetDataCancelled_Implementation takes it off the same map.
+    const auto MapOf = [AbilitySystemVTable](const wchar_t* FunctionPath, ptrdiff_t* OutNumOffset)
+    {
+        const uintptr_t Function = VTableEntry(AbilitySystemVTable, ImplementationIndex(FindObject<UFunction>(nullptr, FunctionPath)));
+        const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+        for (uintptr_t Site = Function; Site + 7 <= End; ++Site)
+        {
+            const uint8_t ModRm = Byte(Site + 2);
+            const bool bMemberLea = (Byte(Site) == 0x48 || Byte(Site) == 0x49) && Byte(Site + 1) == 0x8D && (ModRm & 0xF8) == 0x88 && (ModRm & 0x07) != 4
+                && !(Byte(Site) == 0x48 && (ModRm & 0x07) == 5);
+            if (bMemberLea)
+            {
+                const uintptr_t Num = OutNumOffset ? FindInstruction(Site + 7, std::min(Site + 0x60, End), { 0x83, 0x78, -1, 0x00 }) : 0;
+                if (Num)
+                {
+                    *OutNumOffset = Byte(Num + 2);
+                }
+                return static_cast<ptrdiff_t>(*reinterpret_cast<const int32_t*>(Site + 3));
+            }
+        }
+        return static_cast<ptrdiff_t>(-1);
+    };
+    ptrdiff_t NumOffset = -1;
+    const ptrdiff_t Map = MapOf(L"/Script/GameplayAbilities.AbilitySystemComponent:ServerSetReplicatedTargetData", &NumOffset);
+    const ptrdiff_t CancelledMap = MapOf(L"/Script/GameplayAbilities.AbilitySystemComponent:ServerSetReplicatedTargetDataCancelled", nullptr);
+
+    // The default object has both as Epic's constructor left them: an unbound delegate, and a map with nothing in use.
+    const ptrdiff_t Size = AbilitySystemClass ? AbilitySystemClass->GetPropertiesSize() : 0;
+    const uint8_t* const Default = reinterpret_cast<const uint8_t*>(AbilitySystemDefault);
+    const bool bCommitted = Default && Committed > 0 && Committed < Size && FMulticastDelegateBase::IsDefaultConstructedAt(Default + Committed);
+    const bool bMap = Default && Map > 0 && Map < Size && Map == CancelledMap && NumOffset >= 0x20 && !*reinterpret_cast<const uint64_t*>(Default + Map)
+        && !*reinterpret_cast<const int32_t*>(Default + Map + 8);
+    bFound = bCommitted && bMap;
+    if (bFound)
+    {
+        Natives::UAbilitySystemComponent_AbilityCommittedCallbacks = Committed;
+        Natives::UAbilitySystemComponent_AbilityTargetDataMap = Map;
+        Natives::FAbilityReplicatedDataCache_TargetData = NumOffset - 0x20;
+        Log::Info(L"Finder: UAbilitySystemComponent::AbilityCommittedCallbacks +0x{:X} (NotifyAbilityCommit 0x{:X}), AbilityTargetDataMap +0x{:X}, its caches' TargetData +0x{:X}",
+            Committed, Notify - Finder::ImageBase(), Map, NumOffset - 0x20);
+    }
+    else
+    {
+        Log::Error(L"Finder: the replicated target data not found (AbilityCommittedCallbacks +0x{:X}{}, AbilityTargetDataMap +0x{:X} and +0x{:X}{}, its TargetData's Num +0x{:X}): no shot's hit markers are confirmed",
+            Committed, bCommitted ? L"" : L" refused", Map, CancelledMap, bMap ? L"" : L" refused", NumOffset);
+    }
+    return bFound;
+}
+
 bool Finder::ResolveGameModeZoneLive()
 {
     MissingCount = 0;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GameplayPrediction.h"
 #include "GameplayTagContainer.h"
 #include "UObject/Object.h"
 
@@ -18,6 +19,9 @@ public:
     DefineUProperty(FGameplayTagContainer, AbilityTags)
     DefineUProperty(FGameplayTagContainer, ActivationBlockedTags)
     DefineUProperty(FGameplayTagContainer, ActivationRequiredTags)
+    // This activation's, of an instanced ability.
+    DefineUStructProperty(FGameplayAbilityActivationInfo, CurrentActivationInfo)
+    static bool HasCurrentActivationInfo() { return Member_CurrentActivationInfo.IsAvailable(); }
     DefineUProperty(uint8_t, NetExecutionPolicy)
     DefineUProperty(uint8_t, InstancingPolicy)
     // The montage the ability plays (Epic's SetCurrentMontage, which UAbilitySystemComponent::PlayMontage calls), what

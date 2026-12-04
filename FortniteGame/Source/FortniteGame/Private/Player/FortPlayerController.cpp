@@ -2,6 +2,7 @@
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Abilities/FortAbilityKit.h"
+#include "Abilities/FortGameplayAbility_RangedWeapon.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
@@ -567,6 +568,12 @@ void AFortPlayerController::Possess(APawn* InPawn)
     {
         AddCheats(true);
         UE_LOG(LogFort, Log, TEXT("Possess: %s has cheat manager %s"), *GetNameSafe(this), *GetNameSafe(static_cast<UObject*>(CheatManager)));
+    }
+
+    // 8.30 on: the player's shots are confirmed to their client, whichever pawn they shoot from.
+    if (AFortPawn* const ShootingPawn = Role == ROLE_Authority ? Cast<AFortPawn>(reinterpret_cast<UObject*>(InPawn)) : nullptr)
+    {
+        UFortGameplayAbility_RangedWeapon::BindConfirmTargetData(ShootingPawn->AbilitySystemComponent);
     }
 
     // The Guided Missile (#396): the missile is a pawn the player flies (AFortRemoteControlledPawnAthena, a Battle Royale
@@ -3208,6 +3215,16 @@ void AFortPlayerController::SwapQuickBarFocus(EFortQuickBars InQuickBar, int32_t
         Bars->SwapQuickBarFocus(InQuickBar, SlotOverride, bForceExecution);
     }
 #endif
+}
+
+void AFortPlayerController::ClientConfirmTargetData(uint16_t UniqueId, bool bSuccess, const TArray<uint8_t>& HitReplaces)
+{
+    // No thunk for this client RPC is left (11.11 CL-10082788: nothing reads its name global, 0x67F9480).
+    Reflection::FParams Params(StaticFunction_ClientConfirmTargetData(), true);
+    Params.Set(L"UniqueId", UniqueId);
+    Params.Set(L"bSuccess", bSuccess);
+    Params.Set(L"HitReplaces", HitReplaces);
+    Params.Call(this);
 }
 
 void AFortPlayerController::ClientReportDamagedResourceBuilding(ABuildingSMActor* BuildingSMActor, uint8_t PotentialResourceType, int32_t PotentialResourceCount, bool bDestroyed, bool bJustHitWeakspot)

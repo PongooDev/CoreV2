@@ -292,6 +292,9 @@ namespace Finder
     bool ResolveReplicationLive();
     bool ResolveGameModeZoneLive();
     bool ResolveAbilitySystemLive();
+    // UAbilitySystemComponent's AbilityCommittedCallbacks and AbilityTargetDataMap, once (game thread; logged), on builds
+    // whose AFortPlayerController has ClientConfirmTargetData (8.30 on), the only user.
+    bool ResolveReplicatedTargetDataLive();
     int32_t ImplementationIndex(UFunction* Function);
     // ImplementationIndex for an exec that calls a non-virtual wrapper which calls the virtual: 8.30's (UE 4.23's)
     // AController::Possess / UnPossess call OnPossess / OnUnPossess. The wrapper's one virtual call's slot, or -1.

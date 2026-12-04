@@ -9,11 +9,19 @@
 
 // The MCP commands are found, not required: a build without one has the caller report it, where a missing function
 // stopped the server at the end of every mission (#279).
-bool UFortMcpProfileCampaign::EarnScore(const FString& MatchmakingSessionId, const TArray<FAccountIdAndScore>& PlayersAndScores)
+bool UFortMcpProfileCampaign::EarnScore(const FString& MatchmakingSessionId, const TStructArray<FAccountIdAndScore>& PlayersAndScores)
 {
     Reflection::FParams Params(FindStaticFunction_EarnScore(), true);
+    TStructArray<FAccountIdAndScore>* const ScoresParameter = Params.Get<TStructArray<FAccountIdAndScore>>(L"PlayersAndScores");
+    if (!ScoresParameter)
+    {
+        return false;
+    }
     Params.Set(L"MatchmakingSessionId", MatchmakingSessionId);
-    Params.Set(L"PlayersAndScores", PlayersAndScores);
+    for (int32_t Index = 0; Index < PlayersAndScores.Num(); ++Index)
+    {
+        FAccountIdAndScore::StaticStruct()->CopyScriptStruct(&ScoresParameter->AddDefaulted(), &PlayersAndScores[Index]);
+    }
     return Params.Call(this);
 }
 

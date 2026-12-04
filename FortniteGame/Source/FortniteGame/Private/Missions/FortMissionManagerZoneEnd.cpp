@@ -18,6 +18,7 @@
 #include "Natives.h"
 #include "Online/FortMcpProfileCampaign.h"
 #include "Player/FortPlayerController.h"
+#include "Player/FortPlayerControllerZone.h"
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
 #include "Templates/Casts.h"
@@ -137,6 +138,13 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
             }
 
             SyncMissionRewardItems(PlayerController);
+            // 11.10: the results screen's badge waits while it is NotReady (11.10 0x3FD9D30, polled by 0x3FD4BE0). The check
+            // behind it (AFortMission's Leecher members, which no native reads) is stripped, and it leaves private matches
+            // alone (bAreNonpublicMatchesLeecherExempt), which a Core mission is.
+            if (AFortPlayerControllerZone* const ZoneController = AFortPlayerControllerZone::HasPlayerLeecherStatus() ? Cast<AFortPlayerControllerZone>(PlayerController) : nullptr)
+            {
+                ZoneController->PlayerLeecherStatus = ELeecherStatus::GetNonLeecher();
+            }
             FFortRewardReport& Report = PlayerController->LatestRewardReport;
             Report.bIsFinalized = true;
             PlayerController->ForceNetUpdate();
@@ -200,7 +208,7 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
     // waits for EarnScore if an EndPrimaryMission gets there first).
     // 5.21 has neither: EndMatch carries each player's EndPrimaryMission data and score (FAccountIdAndMatchEndData), so
     // the scores are taken first and go in the players' entries.
-    TArray<FAccountIdAndScore> PlayersAndScores;
+    TStructArray<FAccountIdAndScore> PlayersAndScores;
     if (AFortGameMode* FortGameMode = World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
     {
         FortGameMode->SetBadgeScores();
@@ -211,9 +219,10 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
         if (bEndMatch)
         {
             FAccountIdAndScore* Score = nullptr;
-            for (FAccountIdAndScore& Entry : PlayersAndScores)
+            for (int32_t Index = 0; Index < PlayersAndScores.Num() && !Score; ++Index)
             {
-                Score = !Score && !Pending.AccountId.IsEmpty() && _wcsicmp(*Entry.AccountId, *Pending.AccountId) == 0 ? &Entry : Score;
+                const FString& ScoredId = PlayersAndScores[Index].AccountId;
+                Score = !Pending.AccountId.IsEmpty() && _wcsicmp(*ScoredId, *Pending.AccountId) == 0 ? &PlayersAndScores[Index] : nullptr;
             }
             if (!Score)
             {
@@ -237,6 +246,7 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
         }
         FMemory::Free(Pending.EarnedBadges.GetData());
     }
+    PlayersAndScores.Empty();
     UFortMissionLibrary::ExecuteMissionEvent(this, FName(L"EndOfZone", FNAME_Find), nullptr);
 
     if (AFortGameStateZone* GameState = World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr)

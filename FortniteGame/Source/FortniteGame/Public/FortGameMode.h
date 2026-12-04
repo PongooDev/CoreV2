@@ -3,6 +3,7 @@
 #include "GameFramework/GameMode.h"
 #include "GameplayTagContainer.h"
 #include "Items/FortQuickBars.h"
+#include "StructArray.h"
 #include "UObject/AssetPtr.h"
 
 class AActor;
@@ -91,7 +92,7 @@ public:
     void SetBadgeScores();
     // Scores the players and grants it. Before 5.21 the game sends it as EarnScore; 5.21 (EndMatch) has no such send,
     // so the scores go in OutPlayersAndScores for EndMatch to carry.
-    void SendEarnScore(TArray<FAccountIdAndScore>* OutPlayersAndScores = nullptr);
+    void SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAndScores = nullptr);
     UFortSharedMissionLists* GetSharedMissionLists();
     // The location tags of where Actor is (Battle Royale's POI volumes: Athena.Location.POI.FlushFactory...), added to
     // OutTags, as the stat senders add them to their events. Nothing on builds before 3.0 or outside Battle Royale.
@@ -114,7 +115,7 @@ public:
 
     static bool ShouldPlayerEarnScore(AFortPlayerController* PlayerController);
     static int32_t GetPlayerBadgesScore(AFortPlayerController* PlayerController);
-    static void SendEarnScoreCommand(AFortPlayerController* SendingPlayer, const TArray<FAccountIdAndScore>& PlayersAndScores);
+    static void SendEarnScoreCommand(AFortPlayerController* SendingPlayer, const TStructArray<FAccountIdAndScore>& PlayersAndScores);
 
     static void Hook();
     static void HookCallSites();

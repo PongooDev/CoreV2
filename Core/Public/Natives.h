@@ -855,7 +855,9 @@ namespace Natives
     // 5.21's SendEarnScore (slot 0x140, 0xE07650) is these two steps: the players' scores (0xDF6220, an out
     // TArray<FAccountIdAndScore>) and the score grant (slot 0x13A, 0xE0E460: PlayersAndScores, bIsFinal). Its EarnScore
     // send is gone, as EndMatch carries each player's score.
-    inline void (*AFortGameMode_GetPlayersAndScores)(AFortGameMode* This, FScriptArray* OutPlayersAndScores) = nullptr;
+    // 11.10 (CL-9901083 0x1708880) also takes what each score category is multiplied by (stats 29, 31 and 30, by the leecher
+    // multipliers of AFortMission that go with them); SendEarnScore (0x1712B30) passes 1 for each. Older builds read only two.
+    inline void (*AFortGameMode_GetPlayersAndScores)(AFortGameMode* This, FScriptArray* OutPlayersAndScores, float CombatScoreMultiplier, float BuildingScoreMultiplier, float UtilityScoreMultiplier) = nullptr;
     inline int32_t AFortGameMode_GrantScoreRewardIndex = -1;
     inline void* (*AFortGameMode_MakeEarnScoreContext)(void* Result, void* Players) = nullptr;
     inline void (*TArray_FAccountIdAndScore_ResizeGrow)(FScriptArray* Array, int32_t OldNum) = nullptr;
@@ -1072,6 +1074,8 @@ namespace Natives
     inline void (*AFortPlayerPawn_TryToAutoPickupWeapon)(AFortPlayerPawn* This, AFortPickup* Pickup) = nullptr;
     inline APlayerController* (*AFortPlayerPawn_AutoPickupLocalPlayerController)(UWorld* World, bool bArg1, bool bArg2) = nullptr;
     inline ptrdiff_t AFortPlayerPawn_DBNOTimerHandle = -1;
+    // 11.10+: the DBNO bit's setter as a virtual (-1 before).
+    inline int32_t AFortPawn_SetIsDBNOIndex = -1;
     inline void (*AFortPawn_ForgetPawnForAllAI)(AFortPawn* This) = nullptr;
     inline int32_t AFortPlayerControllerZone_OnPawnRevivedIndex = -1;
     inline int32_t AFortPlayerControllerZone_ApplyResurrectDurabilityPenaltyIndex = -1;

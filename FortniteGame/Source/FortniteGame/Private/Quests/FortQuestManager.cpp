@@ -2407,6 +2407,10 @@ void UFortQuestManager::SendEndMatch(const FString& MatchmakingSessionId, const 
     Entry.TotalScore = TotalScore;
     Entry.bCriticalMatchBonus = bCriticalMatchBonus;
     Entry.NumMissionPoints = NumMissionPoints;
+    if (FAccountIdAndMatchEndData::HasMissionLeechScaling())
+    {
+        Entry.MissionLeechScaling = 1.0f;
+    }
     if (Account->EndMatch(PlayersAndMatchEndData, MatchmakingSessionId, MissionName, MissionStatus, DifficultyIncreaseTier))
     {
         Log::Info(L"EndMatch: {} {} for {}: total score {}, critical match bonus {}, {} mission points, {} badge type(s), {} item cache(s), difficulty increase tier {}", MissionName.ToStdString(), MissionStatus.ToStdString(),

@@ -25,9 +25,19 @@ public:
     static bool HasServerTimeForRespawn() { return Member_ServerTimeForRespawn.IsAvailable(); }
 };
 
+// 11.10+.
+struct ELeecherStatus
+{
+    DefineUnrealEnum(ELeecherStatus, FortniteGame)
+    DefineUEnumValue(NonLeecher)
+};
+
 class AFortPlayerControllerZone : public AFortPlayerController
 {
     DefineUnrealClass(AFortPlayerControllerZone, FortniteGame)
+    // 11.10+ (replicated), instead of bShouldShowLeecherMessage.
+    DefineUProperty(ELeecherStatus, PlayerLeecherStatus)
+    static bool HasPlayerLeecherStatus() { return Member_PlayerLeecherStatus.IsAvailable(); }
     DefineUFunction(ServerTriggerSetupTeleportCameraEvent)
     DefineUFunction(ServerBeginGameplayVote)
     DefineUFunction(ServerSubmitGameplayVote)

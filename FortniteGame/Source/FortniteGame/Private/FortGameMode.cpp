@@ -202,7 +202,7 @@ void AFortGameMode::SetBadgeScores()
     }
 }
 
-void AFortGameMode::SendEarnScore(TArray<FAccountIdAndScore>* OutPlayersAndScores)
+void AFortGameMode::SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAndScores)
 {
     const bool bScoresForEndMatch = Natives::AFortGameMode_GetPlayersAndScores && Natives::AFortGameMode_GrantScoreRewardIndex >= 0;
     if (Natives::AFortGameMode_SendEarnScoreIndex < 0 && !bScoresForEndMatch)
@@ -239,17 +239,20 @@ void AFortGameMode::SendEarnScore(TArray<FAccountIdAndScore>* OutPlayersAndScore
         // 5.21's SendEarnScore(bIsFinal) (slot 0x140, 0xE07650) has the scores built (0xDF6220) and granted (slot 0x13A,
         // the ExperienceDelta placeholders the earnScore notifications fill), and sends nothing: each player's score
         // goes in their EndMatch entry (AFortMissionManager::OnZoneEnd).
-        TArray<FAccountIdAndScore> PlayersAndScores;
-        Natives::AFortGameMode_GetPlayersAndScores(this, reinterpret_cast<FScriptArray*>(&PlayersAndScores));
-        CallVirtual<void>(this, Natives::AFortGameMode_GrantScoreRewardIndex, static_cast<const TArray<FAccountIdAndScore>*>(&PlayersAndScores), true);
-        for (const FAccountIdAndScore& Entry : PlayersAndScores)
+        TStructArray<FAccountIdAndScore> PlayersAndScores;
+        Natives::AFortGameMode_GetPlayersAndScores(this, &PlayersAndScores, 1.0f, 1.0f, 1.0f);
+        CallVirtual<void>(this, Natives::AFortGameMode_GrantScoreRewardIndex, static_cast<const TStructArray<FAccountIdAndScore>*>(&PlayersAndScores), true);
+        for (int32_t Index = 0; Index < PlayersAndScores.Num(); ++Index)
         {
-            Log::Info(L"SendEarnScore: {} total score {}, critical match bonus {} (for EndMatch)", Entry.AccountId.ToStdString(), Entry.TotalScore, Entry.bCriticalMatchBonus);
+            const FAccountIdAndScore& Entry = PlayersAndScores[Index];
+            Log::Info(L"SendEarnScore: {} total score {}, critical match bonus {} (for EndMatch)", static_cast<const FString&>(Entry.AccountId).ToStdString(), static_cast<int32_t>(Entry.TotalScore),
+                static_cast<bool>(Entry.bCriticalMatchBonus));
         }
         if (OutPlayersAndScores)
         {
-            *OutPlayersAndScores = std::move(PlayersAndScores);
+            std::swap(static_cast<FScriptArray&>(*OutPlayersAndScores), static_cast<FScriptArray&>(PlayersAndScores));
         }
+        PlayersAndScores.Empty();
         return;
     }
 
@@ -280,7 +283,7 @@ int32_t AFortGameMode::GetPlayerBadgesScore(AFortPlayerController* PlayerControl
 #endif
 }
 
-void AFortGameMode::SendEarnScoreCommand(AFortPlayerController* SendingPlayer, const TArray<FAccountIdAndScore>& PlayersAndScores)
+void AFortGameMode::SendEarnScoreCommand(AFortPlayerController* SendingPlayer, const TStructArray<FAccountIdAndScore>& PlayersAndScores)
 {
 #if WITH_SERVER_CODE
     UFortRegisteredPlayerInfo* PlayerInfo = SendingPlayer ? static_cast<UFortRegisteredPlayerInfo*>(SendingPlayer->MyPlayerInfo) : nullptr;
@@ -296,9 +299,11 @@ void AFortGameMode::SendEarnScoreCommand(AFortPlayerController* SendingPlayer, c
         Log::Error(L"EarnScore: {} has no EarnScore command, {} players get no score", AccountProfile->GetClass()->GetName().ToStdString(), PlayersAndScores.Num());
         return;
     }
-    for (const FAccountIdAndScore& Entry : PlayersAndScores)
+    for (int32_t Index = 0; Index < PlayersAndScores.Num(); ++Index)
     {
-        Log::Info(L"EarnScore: {} total score {}, critical match bonus {}", Entry.AccountId.ToStdString(), Entry.TotalScore, Entry.bCriticalMatchBonus);
+        const FAccountIdAndScore& Entry = PlayersAndScores[Index];
+        Log::Info(L"EarnScore: {} total score {}, critical match bonus {}", static_cast<const FString&>(Entry.AccountId).ToStdString(), static_cast<int32_t>(Entry.TotalScore),
+            static_cast<bool>(Entry.bCriticalMatchBonus));
     }
 #endif
 }
@@ -347,7 +352,7 @@ void* AFortGameMode::MakeEarnScoreContextCall(void* Result, void* Players)
     FScriptArray* const PlayersAndScores = std::exchange(PendingPlayersAndScores, nullptr);
     if (View && View->Num > 0 && View->Data && View->Data[0] && PlayersAndScores)
     {
-        SendEarnScoreCommand(View->Data[0], *reinterpret_cast<const TArray<FAccountIdAndScore>*>(PlayersAndScores));
+        SendEarnScoreCommand(View->Data[0], *static_cast<const TStructArray<FAccountIdAndScore>*>(PlayersAndScores));
     }
 #endif
     return Context;

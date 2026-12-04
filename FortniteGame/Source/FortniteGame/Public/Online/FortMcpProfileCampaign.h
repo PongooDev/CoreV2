@@ -8,14 +8,14 @@
 struct FFortQuestEarnedBadgeData;
 class UFortCampaignHeroLoadoutItem;
 
+// 0x18 up to 10.40; 11.00 puts IndividualContribution between TotalScore and bCriticalMatchBonus (0x20).
 struct FAccountIdAndScore
 {
-    FString AccountId;
-    int32_t TotalScore = 0;
-    bool bCriticalMatchBonus = false;
+    DefineUnrealStruct(FAccountIdAndScore, FortniteGame)
+    DefineUProperty(FString, AccountId)
+    DefineUProperty(int32_t, TotalScore)
+    DefineUProperty(bool, bCriticalMatchBonus)
 };
-
-static_assert(sizeof(FAccountIdAndScore) == 0x18);
 
 // One player's part of EndMatch (5.21, 0x170 bytes): what EndPrimaryMission sent for them, plus the score EarnScore
 // sent. The world save's fields after NumMissionPoints (TheaterNum, TheaterItemUpdate, OutpostNum, OutpostItemUpdate,
@@ -33,6 +33,9 @@ struct FAccountIdAndMatchEndData
     DefineUProperty(int32_t, TotalScore)
     DefineUProperty(bool, bCriticalMatchBonus)
     DefineUProperty(int32_t, NumMissionPoints)
+    // 11.10+ (+0x17C): what the mission's rewards are multiplied by for a player who leeched.
+    DefineUProperty(float, MissionLeechScaling)
+    static bool HasMissionLeechScaling() { return Member_MissionLeechScaling.IsAvailable(); }
 };
 
 struct FFortSavedModeLoadout
@@ -55,7 +58,7 @@ public:
     // Whether the build ends a mission with EndMatch (5.21), which replaced EndPrimaryMission and EarnScore's send.
     static bool HasEndMatch() { return FindStaticFunction_EndMatch() != nullptr; }
     // Sends EarnScore as the dedicated server; false when the build has no such command.
-    bool EarnScore(const FString& MatchmakingSessionId, const TArray<FAccountIdAndScore>& PlayersAndScores);
+    bool EarnScore(const FString& MatchmakingSessionId, const TStructArray<FAccountIdAndScore>& PlayersAndScores);
     // Sends EndPrimaryMission as the dedicated server. Advance (TArray<FFortQuestObjectiveCompletion>) is moved into the
     // command and left empty. DifficultyIncreaseTier is sent where the function has it (2.5+), EarnedItemCaches (the
     // template ids of the item caches the player picked up) where it has that (4.0+).

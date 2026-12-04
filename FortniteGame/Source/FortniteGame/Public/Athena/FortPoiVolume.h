@@ -56,5 +56,9 @@ public:
     // actor bounds hold its box.
     bool RestoreActorBounds();
 
+    // The middle of the place Tag names: its volume's box (Epic's brush or the one RestorePoiVolumes gave it; the largest
+    // volume with the tag), else the plots the world settings tag with it (9.00+). False when the map has neither.
+    static bool FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, FVector& OutLocation);
+
     std::wstring DescribeLocationTags() const;
 };

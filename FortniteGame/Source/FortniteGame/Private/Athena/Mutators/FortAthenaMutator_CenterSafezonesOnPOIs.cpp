@@ -3,6 +3,7 @@
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortPoiVolume.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -17,9 +18,71 @@ namespace
     // EFortMutatorReturnValue: the answer that ends the game mode's loop over its mutators.
     constexpr uint8_t MutatorNoAnswer = 0;
     constexpr uint8_t MutatorAnswered = 2;
+
+    void MoveWithinRadius(FVector& Location, float WithinRadius)
+    {
+        if (WithinRadius > 0.0f)
+        {
+            const float Angle = FMath::FRand() * 6.2831853f;
+            const float Distance = std::sqrt(FMath::FRand()) * WithinRadius;
+            Location.X += std::cos(Angle) * Distance;
+            Location.Y += std::sin(Angle) * Distance;
+        }
+    }
 }
 
-bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseLocation(const FLocationPOIList& Entry, const FVector& PreviousLocation, FVector& OutLocation)
+bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseLocation(int32_t SafeZoneIndex, const FVector& PreviousLocation, FVector& OutLocation) const
+{
+    const FTaggedPOIList* const Tagged = Member_CenterSafezonesOnPOITag.IsAvailable() ? GetCenterSafezonesOnPOITag().Find(SafeZoneIndex) : nullptr;
+    const FLocationPOIList* const Literal = GetCenterSafezonesOnLiteralLocation().Find(SafeZoneIndex);
+    return (Tagged && ChooseTaggedLocation(*Tagged, OutLocation)) || (Literal && ChooseLiteralLocation(*Literal, PreviousLocation, OutLocation));
+}
+
+bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseTaggedLocation(const FTaggedPOIList& Entry, FVector& OutLocation) const
+{
+    if (Entry.Enabled.GetValueAtLevel(0.0f) <= 0.0f)
+    {
+        return false;
+    }
+    if (FMath::FRand() > Entry.ChanceToApply.GetValueAtLevel(0.0f))
+    {
+        Log::Info(L"Storm circles: {}'s chance ({:.2f}) puts this match on none of its tagged places", GetName().ToStdString(), Entry.ChanceToApply.GetValueAtLevel(0.0f));
+        return false;
+    }
+    // Only the places this map has: the list names the Season X map's, and Apollo has three of them (Pleasant Park, Retail Row
+    // and Salty Springs).
+    TArray<int32_t> Candidates;
+    TArray<FVector> Locations;
+    int32_t Enabled = 0;
+    const TStructArray<FCenterOnTaggedPOI>& List = Entry.List;
+    for (int32_t Index = 0; Index < List.Num(); ++Index)
+    {
+        if (List[Index].Enabled.GetValueAtLevel(0.0f) <= 0.0f)
+        {
+            continue;
+        }
+        ++Enabled;
+        FVector Location;
+        if (AFortPoiVolume::FindTaggedLocation(GetWorld(), List[Index].TagForPOI, Location))
+        {
+            Candidates.Add(Index);
+            Locations.Add(Location);
+        }
+    }
+    if (Candidates.Num() == 0)
+    {
+        Log::Info(L"Storm circles: none of {}'s {} tagged places ({} enabled) is on this map", GetName().ToStdString(), List.Num(), Enabled);
+        return false;
+    }
+    const int32_t Chosen = FMath::Rand() % Candidates.Num();
+    const FCenterOnTaggedPOI& Place = List[Candidates[Chosen]];
+    Log::Info(L"Storm circles: {} chooses {} of the {} places this map has ({} listed, {} enabled)", GetName().ToStdString(), Place.TagForPOI.TagName.ToStdString(), Candidates.Num(), List.Num(), Enabled);
+    OutLocation = Locations[Chosen];
+    MoveWithinRadius(OutLocation, Place.WithinRadius.GetValueAtLevel(0.0f));
+    return true;
+}
+
+bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseLiteralLocation(const FLocationPOIList& Entry, const FVector& PreviousLocation, FVector& OutLocation)
 {
     if (Entry.Enabled.GetValueAtLevel(0.0f) <= 0.0f || FMath::FRand() > Entry.ChanceToApply.GetValueAtLevel(0.0f))
     {
@@ -44,14 +107,7 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseLocation(const FLocationPOI
     {
         OutLocation = OutLocation + PreviousLocation;
     }
-    const float WithinRadius = Chosen.WithinRadius.GetValueAtLevel(0.0f);
-    if (WithinRadius > 0.0f)
-    {
-        const float Angle = FMath::FRand() * 6.2831853f;
-        const float Distance = std::sqrt(FMath::FRand()) * WithinRadius;
-        OutLocation.X += std::cos(Angle) * Distance;
-        OutLocation.Y += std::sin(Angle) * Distance;
-    }
+    MoveWithinRadius(OutLocation, Chosen.WithinRadius.GetValueAtLevel(0.0f));
     return true;
 }
 
@@ -66,12 +122,22 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
     {
         return false;
     }
-    FLocationMap& Entries = GetCenterSafezonesOnLiteralLocation();
-    const FLocationPOIList* const First = Entries.Find(0);
-    FVector Location(0.0f, 0.0f, 0.0f);
-    if (!First || !ChooseLocation(*First, Location, Location))
+    // The first circle with an entry: the Storm King's is 0, Arsenal's 1 (0 is the whole map there).
+    int32_t FirstIndex = INT32_MAX;
+    for (const auto& Entry : GetCenterSafezonesOnLiteralLocation())
     {
-        // Core's: the places given by POI tag (CenterSafezonesOnPOITag) aren't restored, the circles stay the map's.
+        FirstIndex = FMath::Min(FirstIndex, Entry.Key);
+    }
+    if (Member_CenterSafezonesOnPOITag.IsAvailable())
+    {
+        for (const auto& Entry : GetCenterSafezonesOnPOITag())
+        {
+            FirstIndex = FMath::Min(FirstIndex, Entry.Key);
+        }
+    }
+    FVector Location(0.0f, 0.0f, 0.0f);
+    if (!ChooseLocation(FirstIndex, Location, Location))
+    {
         Log::Info(L"Storm circles: {} has no place for the first circle, they are drawn as the map has them", GetName().ToStdString());
         return false;
     }
@@ -84,11 +150,10 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
     Natives::AFortGameModeAthena_CenterSafeZoneLocations(GameMode, Location, true, bAll);
     TArray<FVector>& Locations = GameMode->SafeZoneLocations;
     FVector Previous = Location;
-    for (int32_t Index = 1; !bAll && Index < Locations.Num(); ++Index)
+    for (int32_t Index = FMath::Max(FirstIndex, 0) + 1; !bAll && Index < Locations.Num(); ++Index)
     {
-        const FLocationPOIList* const Entry = Entries.Find(Index);
         FVector Chosen;
-        if (Entry && ChooseLocation(*Entry, Previous, Chosen))
+        if (ChooseLocation(Index, Previous, Chosen))
         {
             Chosen.Z = MapZ;
             Locations[Index] = Chosen;
@@ -151,6 +216,7 @@ void AFortAthenaMutator_CenterSafezonesOnPOIs::HookVTables()
     UObject* const Default = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
     if (!Default || !Member_CenterSafezonesOnLiteralLocation.IsAvailable() || !FLocationPOIList::StaticStruct()
         || FLocationPOIList::StaticStruct()->GetPropertiesSize() != static_cast<int32_t>(sizeof(FLocationPOIList))
+        || (Member_CenterSafezonesOnPOITag.IsAvailable() && (!FTaggedPOIList::StaticStruct() || FTaggedPOIList::StaticStruct()->GetPropertiesSize() != static_cast<int32_t>(sizeof(FTaggedPOIList))))
         || !Finder::ResolveStormMutatorLive(AFortGameModeAthena::SafeZoneLocationsInitializedOffset()))
     {
         return;

@@ -1329,6 +1329,68 @@ bool AFortPoiVolume::RestoreActorBounds()
     return Box.IsInside(Origin);
 }
 
+bool AFortPoiVolume::FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, FVector& OutLocation)
+{
+#if WITH_SERVER_CODE
+    if (!World || !StaticClass() || Tag.TagName.IsNone())
+    {
+        return false;
+    }
+    float LargestArea = -1.0f;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, StaticClass()))
+    {
+        AFortPoiVolume* const Volume = static_cast<AFortPoiVolume*>(Actor);
+        if (!Volume || !Volume->LocationTags.GameplayTags.Contains(Tag))
+        {
+            continue;
+        }
+        FBox Box = Volume->GetFallbackBox();
+        if (!Box.IsValid)
+        {
+            // Epic's own brush. A volume Core couldn't place has a stand-in of no size (GiveUnplacedBrushComponent).
+            UPrimitiveComponent* const Brush = Volume->GetBrushComponent();
+            if (!Brush || Brush->GetBounds().BoxExtent.X < 1.0f)
+            {
+                continue;
+            }
+            Box = FBox(Brush->GetBounds().Origin - Brush->GetBounds().BoxExtent, Brush->GetBounds().Origin + Brush->GetBounds().BoxExtent);
+        }
+        const float Area = Box.GetExtent().X * Box.GetExtent().Y;
+        if (Area > LargestArea)
+        {
+            LargestArea = Area;
+            OutLocation = Box.GetCenter();
+        }
+    }
+    if (LargestArea >= 0.0f)
+    {
+        return true;
+    }
+    AFortWorldSettings* const Settings = AFortWorldSettings::HasBuildingFoundationTags() ? Cast<AFortWorldSettings>(reinterpret_cast<UObject*>(World->GetWorldSettings(false, false))) : nullptr;
+    if (!Settings)
+    {
+        return false;
+    }
+    FBox Plots;
+    TStructArray<FBuildingFoundationStreamingData>& StreamingData = Settings->BuildingFoundationStreamingData;
+    for (int32_t Index = 0; Index < StreamingData.Num(); ++Index)
+    {
+        FGameplayTagContainer& Tags = StreamingData[Index].GameplayTags;
+        if (Tags.GameplayTags.Contains(Tag))
+        {
+            Plots += static_cast<FVector>(StreamingData[Index].FoundationLocation);
+        }
+    }
+    if (Plots.IsValid)
+    {
+        OutLocation = Plots.GetCenter();
+    }
+    return Plots.IsValid != 0;
+#else
+    return false;
+#endif
+}
+
 int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
 {
 #if WITH_SERVER_CODE

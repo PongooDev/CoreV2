@@ -1270,6 +1270,57 @@ void UFortKismetLibrary::HookNatives()
     HookSpawnPickupNatives();
 }
 
+void UFortKismetLibrary::ChangeTeam(AActor* PlayerToSwitch, AActor* Instigator, uint8_t NewTeam, const FGameplayTagContainer& ChangeTeamTags)
+{
+#if WITH_SERVER_CODE
+    // Epic's body is in no build Core has. Best guess: the game mode's AttemptChangeTeam, which ServerSetTeam_Implementation
+    // and AFortMinigame::SetTeamForPlayer ask for too; the first kills the pawn after it, which this function has no
+    // parameters for. Who asked and the tags (the mutator's are empty) were likely for its events.
+    AFortPlayerController* Controller = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(PlayerToSwitch));
+    if (APawn* const Pawn = Controller ? nullptr : Cast<APawn>(reinterpret_cast<UObject*>(PlayerToSwitch)))
+    {
+        Controller = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller)));
+    }
+    AFortGameModeAthena* const GameMode = Controller ? AFortGameModeAthena::GetCurrent(Controller) : nullptr;
+    if (!GameMode || Natives::AFortGameMode_AttemptChangeTeamIndex < 0)
+    {
+        return;
+    }
+    const bool bChanged = CallVirtual<bool>(GameMode, Natives::AFortGameMode_AttemptChangeTeamIndex, Controller, static_cast<uint32_t>(NewTeam));
+    Log::Info(L"ChangeTeam: {} {} team {}", Controller->GetName().ToStdString(), bChanged ? L"is now on" : L"couldn't change to", static_cast<int32_t>(NewTeam));
+#endif
+}
+
+namespace
+{
+    // The native as the game calls it: ChangeTeamTags by value, so the callee frees it, which is all the build's own still does.
+    void (*ChangeTeamOG)(AActor* PlayerToSwitch, AActor* Instigator, uint8_t NewTeam, FGameplayTagContainer* ChangeTeamTags) = nullptr;
+
+    void ChangeTeamCall(AActor* PlayerToSwitch, AActor* Instigator, uint8_t NewTeam, FGameplayTagContainer* ChangeTeamTags)
+    {
+        UFortKismetLibrary::ChangeTeam(PlayerToSwitch, Instigator, NewTeam, *ChangeTeamTags);
+        ChangeTeamOG(PlayerToSwitch, Instigator, NewTeam, ChangeTeamTags);
+    }
+}
+
+void UFortKismetLibrary::HookChangeTeam()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Function = FindStaticFunction_ChangeTeam();
+    const std::vector<uintptr_t> Calls = Function ? Finder::ChangeTeamCalls(Function) : std::vector<uintptr_t>();
+    if (Calls.empty() || !Finder::ResolveAttemptChangeTeamLive(FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerControllerAthena:ServerSetTeam")))
+    {
+        return;
+    }
+    ChangeTeamOG = reinterpret_cast<decltype(ChangeTeamOG)>(Finder::RelativeTarget(Calls[0], 1, 5));
+    for (const uintptr_t Call : Calls)
+    {
+        Hooks::RedirectCall(L"UFortKismetLibrary::ChangeTeam (stripped)", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&ChangeTeamCall));
+    }
+    Log::Info(L"Finder: UFortKismetLibrary::ChangeTeam (0x{:X}) is stripped, restored at its {} calls", reinterpret_cast<uintptr_t>(ChangeTeamOG) - Finder::ImageBase(), Calls.size());
+#endif
+}
+
 void UFortKismetLibrary::HookSpawnPickupNatives()
 {
     // 10.40 / 11.00's The Combine (#883): the course's BGA_Crucible_ItemSpawner spawns its items with

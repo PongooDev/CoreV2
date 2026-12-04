@@ -48,6 +48,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(PickLootDrops)
     DefineUFunction(PickLootDropsWithNamedWeights)
     DefineUFunction(GetActorTeam)
+    DefineUFunction(ChangeTeam)
     DefineUFunction(GetTeamAffiliation)
     DefineUFunction(K2_GiveBuildingResource)
     DefineUFunction(TrySmartConsumeResources)
@@ -161,6 +162,12 @@ public:
     // The pickup spawn natives and the mutators' calls to them, once, before the first map's actors begin play
     // (UWorld::ListenHK); HookNatives calls it too, for the worlds that don't listen through it.
     static void HookSpawnPickupNatives();
+    // 9.20 on: ChangeTeam below, where the build's own is stripped.
+    static void HookChangeTeam();
+
+    // Moves a player (their controller or pawn) to NewTeam without a death: 9.30's Tag, whose mutator
+    // (AFortAthenaMutator_Tag, CL-9380822 0x1336D80, 0x132AF90) makes its two teams with it, and Blueprints.
+    static void ChangeTeam(AActor* PlayerToSwitch, AActor* Instigator, uint8_t NewTeam, const FGameplayTagContainer& ChangeTeamTags);
 
 private:
     static bool HasForceRemoval();

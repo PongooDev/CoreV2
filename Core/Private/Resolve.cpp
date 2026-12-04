@@ -25743,6 +25743,52 @@ bool Finder::ResolveTeamChangeLive()
     return true;
 }
 
+bool Finder::ResolveAttemptChangeTeamLive(UFunction* ServerSetTeam)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortGameMode_AttemptChangeTeamIndex >= 0;
+    }
+    bSearched = true;
+    // AFortPlayerControllerAthena::ServerSetTeam_Implementation (CL-9380822 0x1253370, CL-10082788 0x13922D0): the playlist's
+    // teams, the mode's respawning (IsRespawningAllowed), AttemptChangeTeam (slot 0x160, 0x161), then the pawn's ForceKill.
+    // AFortGameMode declares AttemptChangeTeam, two more and SetTeam before AttemptChangeTeamInfoForController (0x164, 0x165).
+    const uintptr_t Exec = ServerSetTeam ? reinterpret_cast<uintptr_t>(ServerSetTeam->GetNativeFunc()) : 0;
+    const std::vector<int32_t> ExecCalls = Exec ? Finder::DecodedVirtualCallDisplacements(Exec) : std::vector<int32_t>();
+    void** const ControllerVTable = CdoVTable(L"/Script/FortniteGame.FortPlayerControllerAthena");
+    if (ExecCalls.empty() || !ControllerVTable || !Finder::ResolveTeamChangeLive())
+    {
+        return false;
+    }
+    const int32_t Slot = Natives::AFortGameMode_AttemptChangeTeamInfoForControllerIndex - 4;
+    const uintptr_t Implementation = VTableEntry(ControllerVTable, ExecCalls.back() / 8);
+    const std::vector<int32_t> Calls = Implementation ? Finder::DecodedVirtualCallDisplacements(Implementation) : std::vector<int32_t>();
+    if (std::find(Calls.begin(), Calls.end(), Slot * 8) == Calls.end())
+    {
+        Log::Error(L"Finder: AFortGameMode::AttemptChangeTeam not found (ServerSetTeam_Implementation 0x{:X} has no call of slot 0x{:X}), no mutator or Blueprint can move a player to another team",
+            Implementation ? Implementation - Finder::ImageBase() : 0, Slot);
+        return false;
+    }
+    Natives::AFortGameMode_AttemptChangeTeamIndex = Slot;
+    Log::Info(L"Finder: AFortGameMode::AttemptChangeTeam is slot 0x{:X} (ServerSetTeam_Implementation 0x{:X})", Slot, Implementation - Finder::ImageBase());
+    return true;
+}
+
+std::vector<uintptr_t> Finder::ChangeTeamCalls(UFunction* ChangeTeam)
+{
+    // CL-7095426 0x1528FA0, CL-9380822 0x1601990 and CL-10082788 0x1772500, 0x2F bytes: push rbx; sub rsp, 20h; mov rcx, [r9+10h]; mov rbx, r9;
+    // test rcx, rcx; jz; call FMemory::Free; mov rcx, [rbx]; ...; jmp FMemory::Free: the two arrays of ChangeTeamTags.
+    const auto FreesTagsOnly = [](uintptr_t Function)
+    {
+        const uintptr_t Body = Byte(Function) == 0x40 ? Function + 1 : Function;
+        const uintptr_t End = Finder::FunctionStart(Function) == Function ? Finder::FunctionEnd(Function) : 0;
+        return End && End - Function <= 0x30 && FindInstruction(Body, End, { 0x53, 0x48, 0x83, 0xEC, 0x20, 0x49, 0x8B, 0x49, 0x10, 0x49, 0x8B, 0xD9, 0x48, 0x85, 0xC9, 0x74, 0x05, 0xE8 }) == Body;
+    };
+    uint8_t* const ExecCall = Finder::StrippedBodyCall(ChangeTeam, +FreesTagsOnly);
+    return ExecCall ? Finder::CallsTo(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ExecCall), 1, 5), false) : std::vector<uintptr_t>();
+}
+
 bool Finder::ResolveTeamRemoveLive()
 {
     static bool bSearched = false;

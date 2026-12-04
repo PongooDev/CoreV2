@@ -1302,6 +1302,10 @@ namespace Natives
     // controller in the team's AFortTeamInfo and its player state on the team. It takes any controller whose player
     // state is an AFortPlayerState, so Battle Royale's player bots join their team with it: Finder::ResolveTeamChangeLive.
     inline int32_t AFortGameMode_AttemptChangeTeamInfoForControllerIndex = -1;
+    // AFortGameMode::AttemptChangeTeam(AFortPlayerController* Controller, uint8 Team)'s slot (9.30 to 11.11, four before the
+    // last; CL-9380822 0x160, 0x11B5940; 21.40's name): a player's change of teams in a match, as
+    // AFortPlayerControllerAthena::ServerSetTeam_Implementation asks for it: Finder::ResolveAttemptChangeTeamLive.
+    inline int32_t AFortGameMode_AttemptChangeTeamIndex = -1;
     // AFortTeamInfo::RemoveFromTeam(AController* Controller) (4.2 0xCEDDC0, 21.40's name): takes the controller out of
     // TeamMembers, clears its player state's team (SetPlayerTeam(nullptr)) and has the team's AFortTeamPrivateInfo drop
     // the player's entries (4.2 0xFB3750), which the squad bar and the teammate markers read. A controller that isn't in

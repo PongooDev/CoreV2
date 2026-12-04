@@ -726,6 +726,12 @@ namespace Finder
     // AFortGameMode::AttemptChangeTeamInfoForController's slot (Natives::AFortGameMode_AttemptChangeTeamInfoForControllerIndex),
     // from PlacePlayerOnTeam, for Battle Royale's player bots: they join their team as a player does.
     bool ResolveTeamChangeLive();
+    // AFortGameMode::AttemptChangeTeam's slot (Natives::AFortGameMode_AttemptChangeTeamIndex), four before the one of
+    // ResolveTeamChangeLive and called by ServerSetTeam_Implementation, which the exec's last virtual call gives.
+    bool ResolveAttemptChangeTeamLive(UFunction* ServerSetTeam);
+    // The calls to the stripped UFortKismetLibrary::ChangeTeam (its exec's and the mutators'), whose body only frees the tag
+    // container it takes by value. Empty on a build that keeps it or has none.
+    std::vector<uintptr_t> ChangeTeamCalls(UFunction* ChangeTeam);
     // AFortTeamInfo::RemoveFromTeam (Natives::AFortTeamInfo_RemoveFromTeam), from its log line, for Battle Royale's player
     // bots: one leaving the match leaves its team as a player changing teams does.
     bool ResolveTeamRemoveLive();

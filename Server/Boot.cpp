@@ -603,6 +603,8 @@ static void InstallHooks()
             {
                 FFortMutatorIterator::IsAvailable();
             }
+            // 9.20 on: a player's change of teams (9.30's Tag makes its two teams with it).
+            UFortKismetLibrary::HookChangeTeam();
             // 9.21 on, Horde Rush: each area's enemies drop from the area's loot tier group.
             AFortAthenaMutator_Mash::HookNatives();
             // 10.40's Arsenal (Gun Game): the tier weapons, the server half of OnGamePhaseChanged and the kill handler (#888).

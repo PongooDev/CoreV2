@@ -627,6 +627,10 @@ private:
 public:
 
     static void HookCallSites();
+    // PawnPendingDestroy (9.00 slot 0xD6, 11.11 slot 0xD7), in the safe zones phase, where the player may not respawn: their
+    // pawn is destroyed without having died (it fell out of the world), so they leave the match. 9.00 makes
+    // RemoveFromAlivePlayers' call itself; 10.40 and 11.11 strip a call of the game mode's with the player alone.
+    static void PawnPendingDestroyRemovalCall(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* PlayerController);
     // Restores the pawn-death handler (OnPawnDied) and the Athena part of PrepareDeathReport where the build strips them
     // (1.9.1), and ServerSuicide (7.40).
     static void HookVTables();

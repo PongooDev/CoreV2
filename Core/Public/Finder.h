@@ -659,6 +659,9 @@ namespace Finder
     // ammo while the mode respawns its players. SpawnPickupInWorld: the UFunction, still with the game's exec. Null on
     // builds without the mutator or its CachedPercentAmmoToDrop.
     uint8_t* DiscoPawnDeathSpawnPickupCall(UFunction* SpawnPickupInWorld);
+    // AFortPlayerControllerAthena::PawnPendingDestroy's call that takes a player whose pawn is destroyed without dying out of the
+    // match, where it is stripped (10.40, 11.11). Null on a build that keeps it (9.00).
+    uint8_t* PawnPendingDestroyRemovalCall();
     // The calls to the stripped AFortGameModeAthena::ClearArea: where AFortAthenaMutator_Disco puts a dance floor down, in
     // AAthenaCapturePoint's Tick and where AFortAthenaMutator_DeimosSurvival puts its objective down. Empty on a build that
     // keeps the function (9.00) or has no dance floors.

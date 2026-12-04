@@ -17289,6 +17289,25 @@ namespace
     }
 }
 
+uint8_t* Finder::PawnPendingDestroyRemovalCall()
+{
+    // The call is the first after the log line (CL-10082788 0x138BDBA, CL-9380822 0x124D52A: mov rdx, PlayerController; mov rcx,
+    // GameMode; call the shared empty function); 9.00 (CL-6337466 0x1089E62) calls RemoveFromAlivePlayers there.
+    for (const uintptr_t StringRef : Finder::StringRefs(L"Removing %s from alive players, pawn was destroyed without dying"))
+    {
+        const uintptr_t Function = Finder::FunctionStart(StringRef);
+        const uintptr_t FunctionEnd = Function ? Finder::FunctionEnd(Function) : 0;
+        for (const auto& [Site, Target] : FunctionEnd ? Finder::DirectCalls(Function, FunctionEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Site > StringRef && Site < StringRef + 0x50 && Finder::IsStubFunction(Target))
+            {
+                return reinterpret_cast<uint8_t*>(Site);
+            }
+        }
+    }
+    return nullptr;
+}
+
 std::vector<uint8_t*> Finder::ClearAreaCalls()
 {
     // 9.00 (CL-6337466 0x100EEF0) keeps the function and its three callers; 10.40 (CL-9380822 0x12E5DCE, 0x1155230, 0x12E4EDE)

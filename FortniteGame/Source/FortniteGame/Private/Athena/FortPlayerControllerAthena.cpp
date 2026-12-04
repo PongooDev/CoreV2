@@ -606,9 +606,26 @@ void AFortPlayerControllerAthena::ClientReportPhaseFound(const FString& Phase)
     }
 }
 
+void AFortPlayerControllerAthena::PawnPendingDestroyRemovalCall(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* PlayerController)
+{
+#if WITH_SERVER_CODE
+    if (!GameMode || !PlayerController || !Natives::AFortGameModeAthena_RemoveFromAlivePlayers)
+    {
+        return;
+    }
+    Log::Info(L"PawnPendingDestroy: {}'s pawn is destroyed without dying, the player is out of the match", PlayerController->GetName().ToStdString());
+    // 9.00's own arguments (CL-6337466 0x1089E43): nobody's kill, FallDamage, and the win check runs.
+    Natives::AFortGameModeAthena_RemoveFromAlivePlayers(GameMode, PlayerController, nullptr, nullptr, nullptr, EDeathCause::GetFallDamage(), false);
+#endif
+}
+
 void AFortPlayerControllerAthena::HookCallSites()
 {
 #if WITH_SERVER_CODE
+    if (uint8_t* const Call = Finder::PawnPendingDestroyRemovalCall())
+    {
+        Hooks::RedirectCall(L"AFortPlayerControllerAthena::PawnPendingDestroy RemoveFromAlivePlayers", Call, reinterpret_cast<void*>(&PawnPendingDestroyRemovalCall));
+    }
     // The end-of-match screen's stats (AFortPlayerController::SendMatchStatsForPlayer) are read with the StatManager's
     // getter: found now, on a build whose screen takes them, so the log tells at the start.
     if (FindStaticFunction_ClientSendMatchStatsForPlayer())

@@ -84,14 +84,13 @@ public:
     DefineUProperty(FVector, LastLocation)
 };
 
-// 21.40's name; 0x10 in 11.00 and 11.01 (21.40 adds DeathTimeStamp). An entry of the manager's unreflected PlayerBots and
-// PlayerBotsRestartLeft.
+// An entry of the manager's PlayerBots and PlayerBotsRestartLeft: 0x10 in 11.00 and 11.01 (the controller, then 21.40's
+// SelectedPoiVolume, unreflected there), 0x18 from 11.10 (CL-9901083), most likely 21.40's DeathTimeStamp.
 struct FFortServerBotInfo
 {
-    AFortAthenaAIBotController* BotController;
-    const AFortPoiVolume* SelectedPoiVolume;
+    DefineUnrealStruct(FFortServerBotInfo, FortniteGame)
+    DefineUProperty(AFortAthenaAIBotController*, BotController)
 };
-static_assert(sizeof(FFortServerBotInfo) == 0x10);
 
 // The game mode's player bot manager (8.20+; 10.40's Phoebe subclass is BP_PhoebeManager_C). Its constructor (10.40
 // CL-9380822 0x128FE90) registers its UpdatePrePhysics/UpdatePostPhysics tick functions with the level it is in, so it

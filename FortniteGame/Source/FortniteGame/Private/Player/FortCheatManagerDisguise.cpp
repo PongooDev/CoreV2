@@ -1527,8 +1527,7 @@ void UFortCheatManager::Skin(const FString& Arguments)
         }
         else if (AFortPlayerPawn* PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())))
         {
-            const TWeakObjectPtr<UFortHero>& OwnHero = PlayerPawn->Hero;
-            Hero = OwnHero.Get();
+            Hero = PlayerPawn->GetHero();
             if (Hero)
             {
                 PlayerState->SetHeroType(Hero);
@@ -1785,7 +1784,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
                 }
             }
             AFortPlayerPawn* OwnPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Original));
-            const TWeakObjectPtr<UFortHero> OwnHero = OwnPawn ? static_cast<const TWeakObjectPtr<UFortHero>&>(OwnPawn->Hero) : TWeakObjectPtr<UFortHero>();
+            const TWeakObjectPtr<UFortHero> OwnHero = OwnPawn ? TWeakObjectPtr<UFortHero>(OwnPawn->GetHero()) : TWeakObjectPtr<UFortHero>();
             if (!AFortGameModeAthena::GetCurrent(PlayerController) && OwnHero.IsValid())
             {
                 PlayerController->ApplyHeroAbilityKitItems(Hero);

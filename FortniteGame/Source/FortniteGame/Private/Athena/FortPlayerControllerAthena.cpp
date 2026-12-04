@@ -329,6 +329,12 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     {
         return;
     }
+    // 11.10+: the pawn's bShouldDropItemsOnDeath, which the bots' own death handler asks too (CL-9901083 0x10BB10E).
+    const AFortPlayerPawnAthena* const DeadAthenaPawn = AFortPlayerPawnAthena::HasShouldDropItemsOnDeath() ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DeadPawn)) : nullptr;
+    if (DeadAthenaPawn && !DeadAthenaPawn->bShouldDropItemsOnDeath)
+    {
+        return;
+    }
 
     // From 6.01 the game state's mutators have a say in each item (ShouldDropItem; 21.40's death drop asks
     // ShouldDropOrDestroyByItemType the same way): Playground's "Drop Items When Eliminated" set to Off is its

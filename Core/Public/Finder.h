@@ -605,7 +605,7 @@ namespace Finder
     // From 11.00: the bot manager's PlayerBots and PlayerBotsRestartLeft and the stripped call in the bots' restart in the
     // air (Natives), off the call AFortAthenaMutator_SpawnInAir's own (not ParentVTable's) slots make on the game mode's
     // ServerBotManager. All three or none.
-    bool ResolveBotRestartInAirLive(void** SpawnInAirVTable, void** ParentVTable, int32_t Slots, int32_t ServerBotManagerOffset, int32_t PlayerBotPawnOffset);
+    bool ResolveBotRestartInAirLive(void** SpawnInAirVTable, void** ParentVTable, int32_t Slots, int32_t ServerBotManagerOffset, int32_t PlayerBotPawnOffset, int32_t BotInfoSize);
     // From 11.00: what Phoebe's looting needs where the build compiled it out (Natives::FAILootOctree_AddLootActor and the
     // bot manager's octree offset, UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea,
     // AFortAthenaAIBotController_DropItemsOnDeathCall). Each is looked for on its own and logged; false when none is found.

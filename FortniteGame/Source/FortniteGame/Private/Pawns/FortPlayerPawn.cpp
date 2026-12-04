@@ -30,6 +30,7 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <algorithm>
@@ -231,6 +232,16 @@ ptrdiff_t AFortPlayerPawn::LastEquippedWeaponGUIDOffset()
     return Member_LastEquippedWeaponOrGadgetGUID.GetOffsetChecked();
 }
 
+UFortHero* AFortPlayerPawn::GetHero() const
+{
+    static const bool bWeak = []()
+    {
+        const UProperty* const Property = StaticClass() ? StaticClass()->FindPropertyByName(FName(L"Hero", FNAME_Find)) : nullptr;
+        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UWeakObjectProperty);
+    }();
+    return bWeak ? GetMember_Hero().Get() : reinterpret_cast<UFortHero* const&>(GetMember_Hero());
+}
+
 void AFortPlayerPawn::ReviveFromDBNO(AController* EventInstigator)
 {
 #if WITH_SERVER_CODE
@@ -298,7 +309,14 @@ void AFortPlayerPawn::ReviveFromDBNO(AController* EventInstigator)
         return;
     }
 
-    bIsDBNO = false;
+    if (Natives::AFortPawn_SetIsDBNOIndex >= 0)
+    {
+        CallVirtual<void>(this, Natives::AFortPawn_SetIsDBNOIndex, false);
+    }
+    else
+    {
+        bIsDBNO = false;
+    }
     bPlayedDying = false;
 
     // The revive effect (GE_Athena_Revive) overrides Healing with "ReviveHeal": what takes the pawn to the revive health.

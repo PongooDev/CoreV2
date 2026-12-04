@@ -93,6 +93,11 @@ public:
     DefineUProperty(FGameplayTag, EventReviveTag)
     // The hero the pawn plays (set with the controller's hero; not replicated).
     DefineUProperty(TWeakObjectPtr<UFortHero>, Hero)
+    // 11.10 (CL-9901083, +0x18B8) keeps it as a plain object pointer, of the same size.
+    UFortHero* GetHero() const;
+    // 11.10+: ServerPlayEmoteItem's number.
+    DefineUProperty(float, EmoteRandomNum)
+    static bool HasEmoteRandomNum() { return Member_EmoteRandomNum.IsAvailable(); }
     // EFortPawnStasisMode: the pawn may not act while it is anything but None.
     DefineUProperty(uint8_t, StasisMode)
     // From 3.5: set while the player's controller takes this pawn back from the remote-controlled pawn they flew (the

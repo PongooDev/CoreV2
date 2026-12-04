@@ -123,16 +123,18 @@ void UFortServerBotManagerAthena::SetPlayerBotsRestartLeft()
             Volumes += Entry.POIVolume && Entry.POIVolume->RestoreActorBounds() ? 1 : 0;
         }
     }
-    const TArray<FFortServerBotInfo>& PlayerBots = *reinterpret_cast<const TArray<FFortServerBotInfo>*>(reinterpret_cast<const uint8_t*>(this) + PlayerBotsOffset);
-    TArray<FFortServerBotInfo>& PlayerBotsRestartLeft = *reinterpret_cast<TArray<FFortServerBotInfo>*>(reinterpret_cast<uint8_t*>(this) + RestartLeftOffset);
-    PlayerBotsRestartLeft.Reset();
+    const TStructArray<FFortServerBotInfo>& PlayerBots = *reinterpret_cast<const TStructArray<FFortServerBotInfo>*>(reinterpret_cast<const uint8_t*>(this) + PlayerBotsOffset);
+    TStructArray<FFortServerBotInfo>& PlayerBotsRestartLeft = *reinterpret_cast<TStructArray<FFortServerBotInfo>*>(reinterpret_cast<uint8_t*>(this) + RestartLeftOffset);
+    PlayerBotsRestartLeft.Empty();
     TArray<AActor*> Bots;
-    for (const FFortServerBotInfo& Info : PlayerBots)
+    for (int32_t Index = 0; Index < PlayerBots.Num(); ++Index)
     {
-        if (Info.BotController && Info.BotController->PrepareRestartInAir())
+        AFortAthenaAIBotController* const BotController = PlayerBots[Index].BotController;
+        if (BotController && BotController->PrepareRestartInAir())
         {
-            PlayerBotsRestartLeft.Add(Info);
-            Bots.Add(reinterpret_cast<AActor*>(Info.BotController));
+            // The whole entry: plain data, some of it unreflected, which CopyScriptStruct would leave out.
+            memcpy(&PlayerBotsRestartLeft.AddDefaulted(), &PlayerBots[Index], TStructArray<FFortServerBotInfo>::ElementSize());
+            Bots.Add(reinterpret_cast<AActor*>(BotController));
         }
     }
     AFortGameStateAthena* const GameState = CachedGameState;
@@ -150,7 +152,7 @@ void UFortServerBotManagerAthena::RemovePlayerBotRestartLeft(const AFortAthenaAI
     {
         return;
     }
-    TArray<FFortServerBotInfo>& PlayerBotsRestartLeft = *reinterpret_cast<TArray<FFortServerBotInfo>*>(reinterpret_cast<uint8_t*>(this) + RestartLeftOffset);
+    TStructArray<FFortServerBotInfo>& PlayerBotsRestartLeft = *reinterpret_cast<TStructArray<FFortServerBotInfo>*>(reinterpret_cast<uint8_t*>(this) + RestartLeftOffset);
     for (int32_t Index = PlayerBotsRestartLeft.Num() - 1; Index >= 0; --Index)
     {
         if (PlayerBotsRestartLeft[Index].BotController == BotController)

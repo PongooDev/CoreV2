@@ -565,7 +565,12 @@ std::vector<uint8_t*> Finder::GoalManagerGetCurrentCalls(void** GoalManagerVTabl
     OutDirectorCalls.clear();
     OutEncounterCalls.clear();
     std::vector<uint8_t*> Result;
-    const auto AnchorReferences = Finder::StringRefs(L"%s failed due to NULL WorldContextObject.  Without WorldContextObject, cannot find Goal Manager!  Assignment Identifier: %s.");
+    auto AnchorReferences = Finder::StringRefs(L"%s failed due to NULL WorldContextObject.  Without WorldContextObject, cannot find Goal Manager!  Assignment Identifier: %s.");
+    if (AnchorReferences.empty())
+    {
+        // 11.10 (CL-9901083, 0x10B3B10) words it with nullptr.
+        AnchorReferences = Finder::StringRefs(L"%s failed due to nullptr WorldContextObject.  Without WorldContextObject, cannot find Goal Manager!  Assignment Identifier: %s.");
+    }
     const uintptr_t Anchor = AnchorReferences.empty() ? 0 : Finder::FunctionStart(AnchorReferences.front());
     const uintptr_t AnchorEnd = Anchor ? Finder::FunctionEnd(Anchor) : 0;
 

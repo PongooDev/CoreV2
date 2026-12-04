@@ -113,6 +113,10 @@ public:
     // the In-Between. The build strips it (FortPlayerPawnAthena.cpp); Core's body is inferred.
     void ForceReviveFromDBNO();
 
+    // 11.10+ (edited per pawn class).
+    DefineUProperty(bool, bShouldDropItemsOnDeath)
+    static bool HasShouldDropItemsOnDeath() { return Member_bShouldDropItemsOnDeath.IsAvailable(); }
+
     // FortPlayerPawnAthena.cpp: ForceReviveFromDBNO's exec and its stripped call, then the pickup natives
     // (HookPickupNatives).
     static void HookNatives();

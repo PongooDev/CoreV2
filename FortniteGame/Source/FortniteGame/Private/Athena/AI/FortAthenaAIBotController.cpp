@@ -1263,7 +1263,7 @@ void AFortAthenaAIBotController::HookCallSites()
     UObject* const MutatorDefault = MutatorClass ? MutatorClass->GetDefaultObject(false) : nullptr;
     if (SpawnInAirDefault && MutatorDefault
         && Finder::ResolveBotRestartInAirLive(*reinterpret_cast<void***>(SpawnInAirDefault), *reinterpret_cast<void***>(MutatorDefault), 0x130, AFortGameModeAthena::ServerBotManagerOffset(),
-            PlayerBotPawnOffset())
+            PlayerBotPawnOffset(), FFortServerBotInfo::StaticStruct() ? FFortServerBotInfo::StaticStruct()->GetStructureSize() : 0)
         && !Hooks::RedirectCall(L"AFortAthenaAIBotController::RestartInAir", Natives::AFortAthenaAIBotController_RestartInAirPenaltyCall, reinterpret_cast<void*>(&RestartInAirPenaltyCall)))
     {
         Natives::UFortServerBotManagerAthena_PlayerBotsRestartLeftOffset = -1;

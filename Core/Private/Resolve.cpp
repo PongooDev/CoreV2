@@ -15892,6 +15892,25 @@ bool Finder::ResolveMcpProfileQuery()
 
 namespace
 {
+    // AFortPawn::SetIsDBNO, the bit's setter (7.40+), where the build has it as a virtual: 11.10 (CL-9901083) slot 0x145,
+    // 0x1B14FD0 (movzx r8d, byte ptr [rcx+6B2h]; ...; mov [rcx+6B2h], r8b, then the change's two delegates).
+    // AFortPlayerPawnAthena's override (0x13C46E0) picks the pawn's movement style after it. -1 where it isn't one.
+    int32_t ResolveSetIsDBNOIndex(ptrdiff_t IsDBNOOffset)
+    {
+        static bool bSearched = false;
+        if (!bSearched && IsDBNOOffset > 0)
+        {
+            bSearched = true;
+            const int32_t Offset = static_cast<int32_t>(IsDBNOOffset);
+            Natives::AFortPawn_SetIsDBNOIndex = FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortPlayerPawn"), [Offset](uintptr_t Entry)
+            {
+                return IsInText(Entry) && FindInstruction(Entry, Entry + 0x14, { 0x44, 0x0F, 0xB6, 0x81, Offset & 0xFF, (Offset >> 8) & 0xFF, (Offset >> 16) & 0xFF, (Offset >> 24) & 0xFF })
+                    && FindInstruction(Entry, Entry + 0x30, { 0x44, 0x88, 0x81, Offset & 0xFF, (Offset >> 8) & 0xFF, (Offset >> 16) & 0xFF, (Offset >> 24) & 0xFF });
+            });
+        }
+        return Natives::AFortPawn_SetIsDBNOIndex;
+    }
+
     // 7.40 (CL-5046157) makes bIsDBNO a bit (+0x7CF, bit 0) and sets it through a setter that also broadcasts the DBNO
     // state (0x13B1670: movzx r8d, byte ptr [rcx+7CFh]; ...; and r8b, 0FEh; or r8b, dl; mov [rcx+7CFh], r8b), which
     // StartDBNO calls with true: mov dl, 1; mov rcx, rdi; call (0x13DDB51, the Athena pawn's 0xDDFFC3). Where Site is
@@ -15899,6 +15918,20 @@ namespace
     // is a whole byte store 1 to it instead ("mov byte ptr [reg+IsDBNOOffset], 1"), which the callers still look for.
     int32_t DBNOSetCallPawnRegister(uintptr_t Site, ptrdiff_t IsDBNOOffset)
     {
+        // 11.10's virtual setter: mov dl, 1; ...; call [rax+0A28h] (AFortPlayerPawnAthena's StartDBNO 0x13C6096, this from
+        // r15; AFortPlayerPawn's 0x1B19C34, from rdi).
+        if (Byte(Site) == 0xFF && Byte(Site + 1) == 0x90 && FindInstruction(Site - 0x18, Site, { 0xB2, 0x01 }))
+        {
+            const int32_t SetterIndex = ResolveSetIsDBNOIndex(IsDBNOOffset);
+            for (uintptr_t Move = Site - 3; SetterIndex >= 0 && VirtualSlot(Site) == SetterIndex && Move + 0x20 >= Site; --Move)
+            {
+                if ((Byte(Move) & 0xFE) == 0x48 && Byte(Move + 1) == 0x8B && (Byte(Move + 2) & 0xF8) == 0xC8)
+                {
+                    return (Byte(Move + 2) & 0x07) | ((Byte(Move) & 0x01) << 3);
+                }
+            }
+            return -1;
+        }
         const uintptr_t Target = Byte(Site) == 0xE8 ? Finder::RelativeTarget(Site, 1, 5) : 0;
         bool bSetter = false;
         for (uintptr_t Store = Target; IsInText(Target) && Store + 6 <= Target + 0x30 && !bSetter; ++Store)
@@ -16083,7 +16116,7 @@ bool Finder::ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOf
                     {
                         continue;
                     }
-                    const uintptr_t Lea = FindInstruction(Call, std::min(End, Call + 0x200), { 0x48, 0x8D, 0x90 | PawnRegister });
+                    const uintptr_t Lea = FindInstruction(Call, std::min(End, Call + 0x200), { PawnRegister >= 8 ? 0x49 : 0x48, 0x8D, 0x90 | (PawnRegister & 0x07) });
                     if (Lea)
                     {
                         TimerOffset = *reinterpret_cast<const int32_t*>(Lea + 3);
@@ -21131,8 +21164,9 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
             const uint8_t Opcode = Byte(Site);
             const uint8_t ModRm = Byte(Site + 1);
             const uint8_t Base = ModRm & 0x07;
-            // cmp byte ptr [reg], 1
+            // cmp byte ptr [reg], 1; from r13 it takes a displacement (11.10 CL-9901083 0x187D932: 41 80 7D 00 01)
             bChecksType |= Opcode == 0x80 && (ModRm & 0xF8) == 0x38 && Base != 0x04 && Base != 0x05 && Byte(Site + 2) == 0x01;
+            bChecksType |= Opcode == 0x80 && ModRm == 0x7D && Byte(Site - 1) == 0x41 && Byte(Site + 2) == 0x00 && Byte(Site + 3) == 0x01;
             // cmp [reg + disp32], reg8 (or an imm8)
             bChecksPickedUp |= (Opcode == 0x38 || Opcode == 0x80) && (ModRm & 0xC0) == 0x80 && Base != 0x04 && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(PickedUpDisplacement);
         }
@@ -21488,7 +21522,9 @@ uint8_t* Finder::ResolveItemCollectorSelectionSetupLive(void** CollectorVTable, 
         {
             const uintptr_t Function = VTableEntry(CollectorVTable, Index);
             const uintptr_t FunctionEnd = IsInText(Function) ? Finder::FunctionEnd(Function) : 0;
-            if (!FunctionEnd || FunctionEnd <= Function || FunctionEnd - Function > 0x1000)
+            // BeginPlay stores the handle itself. 11.10 (CL-9901083) has an EndPlay (slot 0x62, 0x14F2310) that reads it too,
+            // which AActor's slot 0xB9 tail-jumps to.
+            if (!FunctionEnd || FunctionEnd <= Function || FunctionEnd - Function > 0x1000 || !ReadsHandle(Function))
             {
                 continue;
             }
@@ -22559,6 +22595,18 @@ bool Finder::ResolveAircraftJumpLive()
     const bool bShape = Site && (Byte(Site + 9) & 0xF0) == 0x40 && (Byte(Site + 11) & 0xC7) == 0x80 && (Byte(Site + 21) & 0xC0) == 0x80;
     if (!bShape)
     {
+        // 11.10 CL-9901083 (0x12FAF3C) keeps the controller in r14, and the flag's jump is a near one: test rax,rax; jz;
+        // cmp [rax+0F2h],r15b; jz near; movsd xmm1,[r14+608h].
+        const uintptr_t Near = End > Finish ? FindInstruction(Finish, End, { 0x48, 0x85, 0xC0, 0x0F, 0x84, -1, -1, -1, -1, 0x44, 0x38, -1, -1, -1, -1, -1, 0x0F, 0x84, -1, -1, -1, -1, 0xF2, -1, 0x0F, 0x10 }) : 0;
+        if (Near && (Byte(Near + 11) & 0xC7) == 0x80 && (Byte(Near + 23) & 0xFE) == 0x40 && (Byte(Near + 26) & 0xC0) == 0x80 && (Byte(Near + 26) & 0x07) != 0x04)
+        {
+            Natives::UFortControllerComponent_Aircraft_JumpedOffset = *reinterpret_cast<const int32_t*>(Near + 12);
+            Natives::AFortPlayerController_AircraftJumpRotationOffset = *reinterpret_cast<const int32_t*>(Near + 27);
+            Log::Info(L"Finder: AFortGameModeAthena::FinishRestartPlayer (0x{:X}) reads the aircraft component's jump flag +0x{:X} and the controller's jump rotation +0x{:X}",
+                Finish - Finder::ImageBase(), Natives::UFortControllerComponent_Aircraft_JumpedOffset, Natives::AFortPlayerController_AircraftJumpRotationOffset);
+            bResolved = true;
+            return true;
+        }
         Log::Warning(L"Finder: AFortGameModeAthena::FinishRestartPlayer's aircraft jump check not found (FinishRestartPlayer 0x{:X}), a jump keeps the spawn's rotation",
             Finish ? Finish - Finder::ImageBase() : 0);
         return false;
@@ -22732,6 +22780,30 @@ bool Finder::ResolveAthenaAISystemBotManagerLive(void** VTable, void** ParentVTa
             }
         }
     }
+    // 11.10 CL-9901083 moved the link out of StartPlay (slot 0x4B, 0x1069630) into a function of its own (0x105F930, getter
+    // at 0x105F945, store at 0x105F962), which the navigation's unlock for the playlist calls (0x114CA55):
+    // call [rax+148h] (GetWorld); mov rcx, rax; call <shared xor eax, eax; ret>; test rax, rax; jz near; ...
+    for (uintptr_t At = Matches == 0 && PlayerBotManagerOffset > 0 ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), { 0x48, 0x8B, 0xC8, 0xE8, -1, -1, -1, -1, 0x48, 0x85, 0xC0, 0x0F, 0x84 }) : 0; At;
+         At = FindInstruction(At + 1, Finder::TextEnd(), { 0x48, 0x8B, 0xC8, 0xE8, -1, -1, -1, -1, 0x48, 0x85, 0xC0, 0x0F, 0x84 }))
+    {
+        const uintptr_t Target = Finder::RelativeTarget(At + 3, 1, 5);
+        if (!IsInText(Target) || Byte(Target) != 0x33 || Byte(Target + 1) != 0xC0 || Byte(Target + 2) != 0xC3)
+        {
+            continue;
+        }
+        for (uintptr_t Set = At + 17; Set + 7 <= At + 3 + 5 + 0x20; ++Set)
+        {
+            // mov [reg+PlayerBotManager], rax, then lea r64, [rax+disp32] of the manager's first delegate.
+            if ((Byte(Set) & 0xFE) == 0x48 && Byte(Set + 1) == 0x89 && (Byte(Set + 2) & 0xF8) == 0x80 && (Byte(Set + 2) & 0x07) != 0x04 && Disp32(Set + 3) == PlayerBotManagerOffset
+                && (Byte(Set + 7) & 0xFB) == 0x48 && Byte(Set + 8) == 0x8D && (Byte(Set + 9) & 0xC7) == 0x80)
+            {
+                ++Matches;
+                Call = At + 3;
+                Store = Set;
+                break;
+            }
+        }
+    }
     if (Matches != 1)
     {
         Log::Info(L"Finder: UAthenaAISystem::StartPlay's server bot manager link not found ({} candidates), runtime navmesh disabling keeps the bots' navigation off", Matches);
@@ -22819,7 +22891,7 @@ bool Finder::ResolveAthenaAISystemBotManagerLive(void** VTable, void** ParentVTa
     Natives::UAthenaAISystem_UpdateNavigationLocks = reinterpret_cast<decltype(Natives::UAthenaAISystem_UpdateNavigationLocks)>(Update);
     Natives::UFortServerBotManagerAthena_PlayerBotsEmptiedDelegateOffset = FirstDelegate;
     Natives::UFortServerBotManagerAthena_PlayerBotsAddedDelegateOffset = SecondDelegate;
-    Log::Info(L"Finder: UAthenaAISystem::StartPlay (0x{:X}) links the server bot manager through the stripped getter at 0x{:X}; UpdateNavigationLocks 0x{:X} (no-AI locks: build 0x{:X}, octree 0x{:X}), "
+    Log::Info(L"Finder: UAthenaAISystem (0x{:X}) links the server bot manager through the stripped getter at 0x{:X}; UpdateNavigationLocks 0x{:X} (no-AI locks: build 0x{:X}, octree 0x{:X}), "
         L"the manager's delegates +0x{:X} and +0x{:X}; SetSupportedAgentsMask 0x{:X}, RegisterNavData slot 0x{:X}",
         Finder::FunctionStart(Call) - Finder::ImageBase(), Call - Finder::ImageBase(), Update - Finder::ImageBase(), Natives::UAthenaAISystem_NavBuildingLock, Natives::UAthenaAISystem_NavOctreeLock,
         FirstDelegate, SecondDelegate, Natives::UNavigationSystem_SetSupportedAgentsMask ? reinterpret_cast<uintptr_t>(Natives::UNavigationSystem_SetSupportedAgentsMask) - Finder::ImageBase() : 0,
@@ -23024,8 +23096,15 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
         for (const uintptr_t Ref : PlayerBotPawnOffset > 0 && InventoryOffset > 0 ? Finder::StringRefs(L"Death") : std::vector<uintptr_t>{})
         {
             const uintptr_t Handler = Finder::FunctionStart(Ref);
-            if (Handler && std::find(Handlers.begin(), Handlers.end(), Handler) == Handlers.end() && Finder::ReadsMemberAt(Handler, PlayerBotPawnOffset)
-                && Finder::ReadsMemberAt(Handler, InventoryOffset))
+            // 11.10 CL-9901083 (0x10BB0D0) asks the dead pawn's bShouldDropItemsOnDeath first, so both reads are from rbp (mov
+            // r8, [rbp+468h]; mov rdx, [rbp+3F0h]), which ReadsMemberAt takes for the frame.
+            const auto ReadsFromFrame = [Handler](uint8_t Rex, uint8_t ModRm, int32_t Offset)
+            {
+                return FindInstruction(Handler, Finder::FunctionEnd(Handler), { Rex, 0x8B, ModRm, Offset & 0xFF, (Offset >> 8) & 0xFF, (Offset >> 16) & 0xFF, (Offset >> 24) & 0xFF }) != 0;
+            };
+            if (Handler && std::find(Handlers.begin(), Handlers.end(), Handler) == Handlers.end()
+                && (Finder::ReadsMemberAt(Handler, PlayerBotPawnOffset) || ReadsFromFrame(0x48, 0x95, PlayerBotPawnOffset))
+                && (Finder::ReadsMemberAt(Handler, InventoryOffset) || ReadsFromFrame(0x4C, 0x85, InventoryOffset)))
             {
                 Handlers.push_back(Handler);
             }
@@ -23115,7 +23194,7 @@ uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t B
     return reinterpret_cast<uint8_t*>(Lea + 7);
 }
 
-bool Finder::ResolveBotRestartInAirLive(void** SpawnInAirVTable, void** ParentVTable, int32_t Slots, int32_t ServerBotManagerOffset, int32_t PlayerBotPawnOffset)
+bool Finder::ResolveBotRestartInAirLive(void** SpawnInAirVTable, void** ParentVTable, int32_t Slots, int32_t ServerBotManagerOffset, int32_t PlayerBotPawnOffset, int32_t BotInfoSize)
 {
     static bool bSearched = false;
     static bool bResolved = false;
@@ -23166,8 +23245,19 @@ bool Finder::ResolveBotRestartInAirLive(void** SpawnInAirVTable, void** ParentVT
     // jg. Its entries are 16 bytes (shl r64, 4).
     const uintptr_t Counts = AroundPlayer ? FindInFunction(AroundPlayer, { 0x8B, -1, -1, 0x85, 0xC0, 0x0F, 0x8E, -1, -1, -1, -1, 0x41, 0x3B, -1, -1, 0x0F, 0x8F }) : 0;
     const bool bCounts = Counts && (Byte(Counts + 1) & 0xF8) == 0x40 && (Byte(Counts + 13) & 0xF8) == 0x40 && FindInFunction(AroundPlayer, { 0x48, 0xC1, -1, 0x04 });
-    const ptrdiff_t RestartLeft = bCounts ? static_cast<ptrdiff_t>(Byte(Counts + 2)) - 8 : -1;
-    const ptrdiff_t PlayerBots = bCounts ? static_cast<ptrdiff_t>(Byte(Counts + 14)) - 8 : -1;
+    ptrdiff_t RestartLeft = bCounts ? static_cast<ptrdiff_t>(Byte(Counts + 2)) - 8 : -1;
+    ptrdiff_t PlayerBots = bCounts ? static_cast<ptrdiff_t>(Byte(Counts + 14)) - 8 : -1;
+    if (!bCounts && AroundPlayer && BotInfoSize == 0x18)
+    {
+        // 11.10 CL-9901083 (0x13EA030, at 0x13EA1E6): the manager is in rsi, so no REX on the compare, and the entries are 24
+        // bytes (lea r, [r+r*2]; shl r, 3): mov eax, [rsi+58h]; test eax, eax; jle; cmp eax, [rsi+38h]; jg.
+        const uintptr_t Counts24 = FindInFunction(AroundPlayer, { 0x8B, -1, -1, 0x85, 0xC0, 0x0F, 0x8E, -1, -1, -1, -1, 0x3B, -1, -1, 0x0F, 0x8F });
+        if (Counts24 && (Byte(Counts24 + 1) & 0xF8) == 0x40 && (Byte(Counts24 + 12) & 0xF8) == 0x40 && FindInFunction(AroundPlayer, { 0x48, 0xC1, -1, 0x03 }))
+        {
+            RestartLeft = static_cast<ptrdiff_t>(Byte(Counts24 + 2)) - 8;
+            PlayerBots = static_cast<ptrdiff_t>(Byte(Counts24 + 13)) - 8;
+        }
+    }
 
     // The bot's restart it calls (0x10A7200): mov rdx, [rbx+3F0h] (PlayerBotPawn); mov rcx, rsi; call the empty function.
     uintptr_t Penalty = 0;

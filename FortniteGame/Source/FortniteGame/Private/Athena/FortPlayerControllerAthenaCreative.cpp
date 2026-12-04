@@ -42,6 +42,7 @@
 #include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 #include "Weapons/FortWeapon.h"
 
 #include <algorithm>
@@ -1998,7 +1999,14 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                 }
             }
         }
+        // 11.10 (CL-9901083) drops AFortPlayerControllerAthena::OnCreativeModeEnabledChanged: the delegate's own signature has
+        // the same parameter.
         UFunction* Signature = FindStaticFunction_OnCreativeModeEnabledChanged();
+        const UProperty* const DelegateProperty = Signature ? nullptr : StaticClass()->FindPropertyByName(FName(L"OnCreativeModeEnabledChangedDelegate", FNAME_Find));
+        if (DelegateProperty && DelegateProperty->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty))
+        {
+            Signature = static_cast<const UMulticastDelegateProperty*>(DelegateProperty)->SignatureFunction;
+        }
         if (bStripped && Signature && FindStaticFunction_IsCreativeModeEnabled() && Member_CreativeMoveToolItemDefinition.IsAvailable() && Member_OnCreativeModeEnabledChangedDelegate.IsAvailable())
         {
             Grant->SetNativeFunc(&execGrantCreativePhoneItemDefLoadedCallback);

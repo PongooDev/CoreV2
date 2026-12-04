@@ -17845,6 +17845,34 @@ int32_t Finder::VehicleSeatWeaponOnPawnEnterSeatSlot(ptrdiff_t WeaponSeatDefinit
     return Index;
 }
 
+uintptr_t Finder::VehicleSeatWeaponSetOverride(int32_t OnPawnExitSeatSlot, ptrdiff_t WeaponSeatDefinitionsOffset)
+{
+    // OnPawnExitSeat 11.01 (CL-9728272) 0x13FAA10, UnEquipVehicleWeapon 0x1405050, SetVehicleSeatWeaponOverride 0x1401D50;
+    // 11.10 (CL-9901083) 0x14187B0, 0x1422E40, 0x141FB20; 10.40 (CL-9380822) 0x12AA860, 0x12B5060, 0x12B0DD0.
+    void** const VTable = CdoVTable(L"/Script/FortniteGame.FortVehicleSeatWeaponComponent");
+    const uintptr_t Exit = VTable && OnPawnExitSeatSlot >= 0 ? VTableEntry(VTable, OnPawnExitSeatSlot) : 0;
+    const auto ExitCalls = Exit ? Finder::DecodedDirectCalls(Exit) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+    if (ExitCalls.size() != 1 || Finder::IsStubFunction(ExitCalls[0].second))
+    {
+        return 0;
+    }
+    uintptr_t Found = 0;
+    for (const uintptr_t Site : Finder::CallsTo(ExitCalls[0].second, false))
+    {
+        const uintptr_t Caller = Finder::FunctionStart(Site);
+        if (!Caller || Caller == Exit || Caller == Found)
+        {
+            continue;
+        }
+        if (Found || !ContainsDisp32(Caller, Finder::FunctionEnd(Caller), static_cast<int32_t>(WeaponSeatDefinitionsOffset)))
+        {
+            return 0;
+        }
+        Found = Caller;
+    }
+    return Found;
+}
+
 bool Finder::ReachesVirtualSlot(uintptr_t Function, int32_t Slot)
 {
     if (!IsInText(Function) || Slot < 0)

@@ -599,6 +599,8 @@ static void InstallHooks()
             // ... and the pickups it walks over, stripped.
             AFortCharacterVehicle_Ostrich::HookNatives();
             AFortPlayerController::HookForceEquipValidWeaponVTables();
+            // ... and an ability's own weapon for the seat (EquipVehicleWeapon, stripped).
+            UFortGameplayAbility::HookVehicleWeaponNative();
             AFortOctopusVehicle::HookCallSites();
             Finder::ResolveAthenaHeroLive();
             ABuildingTrap::HookVTables();
@@ -659,6 +661,15 @@ static void InstallHooks()
             AFortGameModeAthena::HookMatchAssignmentVTables();
             UNetDriver::AddPreReplicationCallback(&AFortPlayerController::ReplicateServerFinishedLoadingAfterGameState);
             UCharacterMovementComponent::HookServerMove(L"/Script/FortniteGame.FortMovementComp_CharacterAthena");
+        }
+        else
+        {
+            // 9.10+ Save the World: the R.O.S.I.E. turrets' guns, given and taken back as Battle Royale's vehicle seats' are
+            // above, and War R.O.S.I.E.'s energy gun.
+            UFortVehicleSeatWeaponComponent::HookVTables();
+            AFortAthenaVehicle::HookVehicleInterfaceVTables();
+            AFortPlayerController::HookForceEquipValidWeaponVTables();
+            UFortGameplayAbility::HookVehicleWeaponNative();
         }
         if (SuspendHeartBeat.IsSuspended())
         {

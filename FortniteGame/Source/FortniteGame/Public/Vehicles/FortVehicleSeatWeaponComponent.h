@@ -80,6 +80,10 @@ public:
     void OnPawnEnterSeat(const IFortVehicleInterface* Vehicle, int32_t SeatIdx, bool bFlag);
     // Gives the pawn the seat's weapon as a temporary item and equips it (UnEquipVehicleWeapon, intact, takes it back).
     void EquipVehicleWeapon(AFortPawn* FortPawn, FWeaponSeatDefinition& WeaponSeatDefinition, int32_t ItemLevel);
+    // Swaps the seat's weapon for another (21.40's name; the parameters are the build's). The build's own sets the definition's
+    // VehicleWeaponOverride and takes the pawn's current one back; its EquipVehicleWeapon is compiled out and follows here.
+    void SetVehicleSeatWeaponOverride(const IFortVehicleInterface* Vehicle, AFortPawn* Pawn, UFortWeaponItemDefinition* WeaponOverride, int32_t SeatIdx, int32_t ItemLevel);
+    static bool HasSetVehicleSeatWeaponOverride() { return SetVehicleSeatWeaponOverrideOG != nullptr; }
     // The build's own (9.10 CL-6573057 slot 0x7B, 0x1155090): UnEquipVehicleWeapon for each of the seat's definitions.
     void OnPawnExitSeat(const IFortVehicleInterface* Vehicle, AFortPawn* Pawn, int32_t SeatIdx);
 
@@ -94,5 +98,8 @@ private:
     static inline TMap<void**, FOnPawnEnterSeatFunction> OnPawnEnterSeatOGs;
     // 21.40 has OnPawnExitSeat right after OnPawnEnterSeat (slots 146, 147), as 9.10 and 9.20 do (0x7A, 0x7B).
     static inline int32_t OnPawnEnterSeatIndex = -1;
+    using FSetVehicleSeatWeaponOverrideFunction = void (*)(UFortVehicleSeatWeaponComponent* This, const IFortVehicleInterface* Vehicle, AFortPawn* Pawn,
+        UFortWeaponItemDefinition* WeaponOverride, int32_t SeatIdx, int32_t ItemLevel);
+    static inline FSetVehicleSeatWeaponOverrideFunction SetVehicleSeatWeaponOverrideOG = nullptr;
     static void OnPawnEnterSeatHK(UFortVehicleSeatWeaponComponent* This, const IFortVehicleInterface* Vehicle, int32_t SeatIdx, bool bFlag);
 };

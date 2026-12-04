@@ -153,6 +153,17 @@ void AFortPlayerPawn::ResetGameplayAttributes()
     }
 }
 
+AActor* AFortPlayerPawn::GetVehicleActor() const
+{
+    UFunction* Function = FindStaticFunction_GetVehicleActor();
+    if (!Function)
+    {
+        return nullptr;
+    }
+    Reflection::FParams Params(Function);
+    return Params.Call(const_cast<AFortPlayerPawn*>(this)) ? Params.Take<AActor*>(L"ReturnValue") : nullptr;
+}
+
 bool AFortPlayerPawn::IsUsingPersonalVehicle() const
 {
     UFunction* Function = FindStaticFunction_IsUsingPersonalVehicle();

@@ -306,6 +306,9 @@ namespace Finder
     // 9.10+: UFortVehicleSeatWeaponComponent::OnPawnEnterSeat's slot, the one short function that walks WeaponSeatDefinitions and
     // stores ActiveSeatIdx. -1 when none or several do.
     int32_t VehicleSeatWeaponOnPawnEnterSeatSlot(ptrdiff_t WeaponSeatDefinitionsOffset, ptrdiff_t ActiveSeatIdxOffset);
+    // UFortVehicleSeatWeaponComponent::SetVehicleSeatWeaponOverride: the one function besides OnPawnExitSeat (in OnPawnExitSeatSlot)
+    // that calls UnEquipVehicleWeapon, OnPawnExitSeat's only call. 0 when not found.
+    uintptr_t VehicleSeatWeaponSetOverride(int32_t OnPawnExitSeatSlot, ptrdiff_t WeaponSeatDefinitionsOffset);
     // 9.10+: IFortVehicleInterface::OnExitVehicle's slot in a vehicle's interface vtable, the slot after OnEnterVehicle
     // (the one that reaches the seat weapon component's OnPawnEnterSeat, SeatWeaponEnterSlot) sharing a helper with it.
     // -1 when not found.

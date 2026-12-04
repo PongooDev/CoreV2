@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Abilities/FortGameplayAbility.h"
+#include "Athena/FortAthenaVehicle.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
@@ -8,11 +9,13 @@
 #include "Log.h"
 #include "Natives.h"
 #include "Pawns/FortPawn.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
+#include "Vehicles/FortVehicleSeatWeaponComponent.h"
 #include "Weapons/FortWeapon.h"
 
 #include <format>
@@ -201,6 +204,65 @@ DEFINE_FUNCTION(UFortGameplayAbility::execEquipAbilityWeapon)
     P_NATIVE_BEGIN;
     static_cast<UFortGameplayAbility*>(Context)->EquipAbilityWeapon(Z_Param_WeaponDefinition, Z_Param_ItemLevel);
     P_NATIVE_END;
+}
+
+// Save the World's R.O.S.I.E. (MountedTurret_STW_C) with War R.O.S.I.E.'s commander perk: its seat gives the normal gun
+// (MountedTurret_Weapon_STW, the seat weapon component's), and GA_Trap_EnergyMountedTurret_STW, 0.1 s after the gunner got
+// in, asks this for MountedTurret_EnergyWeapon_STW in seat 0. The only Blueprint caller on 11.01. The exec (11.01
+// CL-9728272 0x1F30350) calls the shared empty function. Best guess: Epic's body hands the three parameters to the
+// vehicle's SetVehicleSeatWeaponOverride, which takes the same three (IFortVehicleInterface slot 52);
+// OnPawnExitSeat then takes the energy gun back as it does the normal one.
+void UFortGameplayAbility::EquipVehicleWeapon(UFortWeaponItemDefinition* WeaponDefinition, int32_t SeatIndex, int32_t ItemLevel)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(GetActivatingPawn()));
+    if (!Pawn || Pawn->Role != ROLE_Authority || !WeaponDefinition)
+    {
+        return;
+    }
+    AFortAthenaVehicle* const Vehicle = Cast<AFortAthenaVehicle>(reinterpret_cast<UObject*>(Pawn->GetVehicleActor()));
+    Log::Info(L"Vehicle weapon: {} asks for {} in seat {} of {} for {}", GetName().ToStdString(), WeaponDefinition->GetName().ToStdString(), SeatIndex,
+        Vehicle ? Vehicle->GetName().ToStdString() : std::wstring(L"no vehicle"), Pawn->GetName().ToStdString());
+    if (Vehicle)
+    {
+        Vehicle->SetVehicleSeatWeaponOverride(WeaponDefinition, SeatIndex, ItemLevel);
+    }
+#endif
+}
+
+DEFINE_FUNCTION(UFortGameplayAbility::execEquipVehicleWeapon)
+{
+    P_GET_OBJECT(UFortWeaponItemDefinition, Z_Param_WeaponDefinition);
+    P_GET_PROPERTY(UIntProperty, Z_Param_SeatIndex);
+    P_GET_PROPERTY(UIntProperty, Z_Param_ItemLevel);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortGameplayAbility*>(Context)->EquipVehicleWeapon(Z_Param_WeaponDefinition, Z_Param_SeatIndex, Z_Param_ItemLevel);
+    P_NATIVE_END;
+}
+
+void UFortGameplayAbility::HookVehicleWeaponNative()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Function = FindStaticFunction_EquipVehicleWeapon();
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    bool bExecCallsStub = false;
+    for (const auto& [Site, Target] : Exec ? Finder::DecodedDirectCalls(Exec) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
+    {
+        bExecCallsStub = bExecCallsStub || Finder::IsStubFunction(Target);
+    }
+    if (!bExecCallsStub)
+    {
+        return;
+    }
+    if (!UFortVehicleSeatWeaponComponent::HasSetVehicleSeatWeaponOverride() || AFortAthenaVehicle::OnExitVehicleSlot() < 0 || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        Log::Error(L"Finder: UFortGameplayAbility::EquipVehicleWeapon is stripped and the seat weapon's SetVehicleSeatWeaponOverride wasn't found, so War R.O.S.I.E.'s turret keeps its normal gun");
+        return;
+    }
+    Function->SetNativeFunc(&execEquipVehicleWeapon);
+    Log::Info(L"Hook UFortGameplayAbility::EquipVehicleWeapon: native");
+#endif
 }
 
 void UFortGameplayAbility::HookNatives()

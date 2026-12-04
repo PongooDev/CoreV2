@@ -289,6 +289,24 @@ UFortVehicleSeatWeaponComponent* AFortAthenaVehicle::GetSeatWeaponComponent(int3
     return Result ? Cast<UFortVehicleSeatWeaponComponent>(*Result) : nullptr;
 }
 
+// 11.01 (CL-9728272) interface slot 52, 0x17C5270: on the authority, the seat's weapon component's
+// SetVehicleSeatWeaponOverride with the pawn in the seat. The build's reaches the component's own body, whose
+// EquipVehicleWeapon is compiled out, so Core goes through the component's method.
+void AFortAthenaVehicle::SetVehicleSeatWeaponOverride(UFortWeaponItemDefinition* WeaponOverride, int32_t SeatIdx, int32_t ItemLevel)
+{
+#if WITH_SERVER_CODE
+    UFortVehicleSeatWeaponComponent* const WeaponComponent = Role == ROLE_Authority && OnExitVehicleIndex >= 0 ? GetSeatWeaponComponent(SeatIdx) : nullptr;
+    Reflection::FParams Params(FindStaticFunction_GetPawnAtSeat(), true);
+    if (!WeaponComponent || !Params.Set<int32_t>(L"SeatIdx", SeatIdx) || !Params.Call(this))
+    {
+        return;
+    }
+    UObject** const Pawn = Params.Get<UObject*>(L"ReturnValue");
+    const IFortVehicleInterface* const Vehicle = reinterpret_cast<const IFortVehicleInterface*>(reinterpret_cast<uint8_t*>(this) + VehicleInterfaceOffset);
+    WeaponComponent->SetVehicleSeatWeaponOverride(Vehicle, Pawn ? Cast<AFortPawn>(*Pawn) : nullptr, WeaponOverride, SeatIdx, ItemLevel);
+#endif
+}
+
 bool AFortAthenaVehicle::HasForceSeatSinglePawn()
 {
     static const int32_t Index = StaticClass() ? Finder::VehicleForceSeatSinglePawnSlot() : -1;

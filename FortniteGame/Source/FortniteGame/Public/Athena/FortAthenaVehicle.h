@@ -10,6 +10,7 @@ class AFortPawn;
 class AFortPlayerPawn;
 class IFortVehicleInterface;
 class UFortVehicleSeatWeaponComponent;
+class UFortWeaponItemDefinition;
 
 // The physics state a vehicle's driver sends the server (4.2-5.0: 0x40 bytes). The driver's client fills it from its
 // body (4.1 0xA381C0): Translation and Rotation are the body's ComponentToWorld, LinearVelocity is
@@ -46,6 +47,7 @@ class AFortAthenaVehicle : public APawn
     DefineUStructProperty(FReplicatedAthenaVehicleInputState, ReplicatedInputParams)
     DefineUFunction(IsAsleep)
     DefineUFunction(GetSeatWeaponComponent)
+    DefineUFunction(GetPawnAtSeat)
 
 public:
     // Broadcast when the vehicle runs out of health (DeadVehicle, InTags, EventInstigator, DamageCauser), and when its
@@ -64,6 +66,8 @@ public:
     // (9.10+): the seat's weapon component takes back the weapon its seat gave.
     void OnExitVehicle(AFortPawn* Pawn, int32_t SeatIdx);
     UFortVehicleSeatWeaponComponent* GetSeatWeaponComponent(int32_t SeatIndex) const;
+    // IFortVehicleInterface::SetVehicleSeatWeaponOverride (21.40's name and signature; the pawn is the seat's).
+    void SetVehicleSeatWeaponOverride(UFortWeaponItemDefinition* WeaponOverride, int32_t SeatIdx, int32_t ItemLevel);
     // The build's own (unreflected; 21.40's name and signature): seats the pawn in SeatIdx (-1: the seat the vehicle's seat
     // component picks for it) when CanForcePawnToSeat allows. The Air Royale mutator's SeatPlayer seats through it.
     // False where it refused or the slot wasn't found (HasForceSeatSinglePawn).

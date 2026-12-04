@@ -14,6 +14,9 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 
+#include <format>
+#include <string>
+
 namespace
 {
     // IFortVehicleInterface::GetPawnAtSeat's slot in the interface vtable (10.10 CL-7955722: 170, the +0x550 that
@@ -196,6 +199,30 @@ void UFortVehicleSeatWeaponComponent::EquipVehicleWeapon(AFortPawn* FortPawn, FW
 #endif
 }
 
+// 11.01 (CL-9728272) 0x1401D50: for each of the seat's definitions it stores VehicleWeaponOverride and, with a pawn in the
+// seat, logs "Calling UnEquipVehicleWeapon and EquipVehicleWeapon." (DebugVehicleWeaponAttachment), but only
+// UnEquipVehicleWeapon (0x1405050, without its ForceEquipValidWeapon) is left. Nothing reads ItemLevel any more.
+void UFortVehicleSeatWeaponComponent::SetVehicleSeatWeaponOverride(const IFortVehicleInterface* Vehicle, AFortPawn* Pawn, UFortWeaponItemDefinition* WeaponOverride,
+    int32_t SeatIdx, int32_t ItemLevel)
+{
+#if WITH_SERVER_CODE
+    if (!Vehicle || !SetVehicleSeatWeaponOverrideOG)
+    {
+        return;
+    }
+    SetVehicleSeatWeaponOverrideOG(this, Vehicle, Pawn, WeaponOverride, SeatIdx, ItemLevel);
+    TStructArray<FWeaponSeatDefinition>& Definitions = GetMember_WeaponSeatDefinitions();
+    for (int32_t Index = 0; Pawn && Index < Definitions.Num(); ++Index)
+    {
+        FWeaponSeatDefinition& Definition = Definitions[Index];
+        if (Definition.SeatIndex == SeatIdx)
+        {
+            EquipVehicleWeapon(Pawn, Definition, ItemLevel);
+        }
+    }
+#endif
+}
+
 void UFortVehicleSeatWeaponComponent::OnPawnExitSeat(const IFortVehicleInterface* Vehicle, AFortPawn* Pawn, int32_t SeatIdx)
 {
     if (OnPawnExitSeatSlot() >= 0)
@@ -260,6 +287,9 @@ void UFortVehicleSeatWeaponComponent::HookVTables()
         }
     }
     OnPawnEnterSeatIndex = Index;
+    const uintptr_t SetOverride = Finder::VehicleSeatWeaponSetOverride(OnPawnExitSeatSlot(), Member_WeaponSeatDefinitions.GetOffsetChecked());
+    SetVehicleSeatWeaponOverrideOG = reinterpret_cast<FSetVehicleSeatWeaponOverrideFunction>(SetOverride);
+    Log::Info(L"Finder: UFortVehicleSeatWeaponComponent::SetVehicleSeatWeaponOverride {}", SetOverride ? std::format(L"at 0x{:X}", SetOverride - Finder::ImageBase()) : std::wstring(L"none"));
     Log::Info(L"Finder: UFortVehicleSeatWeaponComponent::EquipVehicleWeapon is stripped: OnPawnEnterSeat (slot 0x{:X}) equips the seat's weapon after the build's, in {} vtables; IFortVehicleInterface::GetPawnAtSeat slot {}",
         Index, Swapped, GetPawnAtSeatIndex);
 #endif

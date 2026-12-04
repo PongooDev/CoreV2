@@ -80,6 +80,7 @@ class UFortGameplayAbility : public UGameplayAbility
 {
     DefineUnrealClass(UFortGameplayAbility, FortniteGame)
     DefineUFunction(EquipAbilityWeapon)
+    DefineUFunction(EquipVehicleWeapon)
     DefineUFunction(GetActivatingPawn)
     DefineUFunction(BP_GetGameplayEffectContainer)
 
@@ -103,6 +104,8 @@ public:
     AFortPawn* GetActivatingPawn() const;
     void EquipAbilityWeapon(UFortWeaponItemDefinition* WeaponDefinition, int32_t ItemLevel);
     void RemoveAbilityWeapon();
+    // 9.10+: gives the ability's pawn another weapon for the vehicle seat it sits in.
+    void EquipVehicleWeapon(UFortWeaponItemDefinition* WeaponDefinition, int32_t SeatIndex, int32_t ItemLevel);
 
     TWeakObjectPtr<UFortWorldItem>& GetAbilityGrantedWeaponItem() const;
     // AbilityGrantedWeapon, the weapon EquipAbilityWeapon equipped; null where the build's EndAbility cleanup doesn't read
@@ -110,8 +113,11 @@ public:
     TWeakObjectPtr<AFortWeapon>* GetAbilityGrantedWeapon() const;
 
     static void HookNatives();
+    // After UFortVehicleSeatWeaponComponent::HookVTables and AFortAthenaVehicle::HookVehicleInterfaceVTables.
+    static void HookVehicleWeaponNative();
 
     DECLARE_FUNCTION(execEquipAbilityWeapon);
+    DECLARE_FUNCTION(execEquipVehicleWeapon);
 
 private:
     static inline void (*EndAbilityCleanupOG)(UFortGameplayAbility* This) = nullptr;

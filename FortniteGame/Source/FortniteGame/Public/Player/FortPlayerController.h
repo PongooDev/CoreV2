@@ -328,7 +328,7 @@ public:
     // A gadget with bDropAllOnEquip (4.1's Infinity Gauntlet) makes its taker drop everything else (#297): the pickup's
     // LocalOnAttemptInteract sends ServerDropAllItems(the gadget) before ServerHandlePickup, and the gadget's
     // ApplyGadgetData calls DropAllItems on the server. 4.1 strips both bodies.
-    void DropAllItems(const UFortItemDefinition* IgnoreItemDef, bool bIgnoreBuildingMaterials = false);
+    void DropAllItems(const UFortItemDefinition* IgnoreItemDef, bool bIgnoreBuildingMaterials = false, const UFortItemDefinition* AdditionalIgnoreItemDef = nullptr, bool bSpawnPickups = true);
     void ServerDropAllItems_Implementation(const UFortItemDefinition* IgnoreItemDef);
     void DropSpecificItem(const UFortItemDefinition* DropItemDef);
     void TossSpecificItem(const UFortItemDefinition* DropItemDef, const FFortPickupTossOverrideData& TossOverrideData);

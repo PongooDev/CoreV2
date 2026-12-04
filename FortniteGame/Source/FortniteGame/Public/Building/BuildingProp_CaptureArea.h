@@ -39,7 +39,9 @@ class ABuildingProp_CaptureArea : public ABuildingSMActor
 
 public:
     int32_t CaptureItemsFromPickup(const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPickup* Pickup, int32_t& AddedScore);
-    int32_t CaptureItemsFromPlayer(bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t& AddedScore);
+    // AmountToRemove: how many at most, -1 for all. 11.20 (CL-10297577) on: 1 as a player scores by standing in the area, -1
+    // as they deliver.
+    int32_t CaptureItemsFromPlayer(bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t AmountToRemove, int32_t& AddedScore);
     void RemoveItemsFromPlayer(const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController);
 
     void BindToControllerInventoryChangedEvent(AFortPlayerController* PlayerController);
@@ -60,7 +62,7 @@ private:
     FInventoryChangedHandlesMap& GetInventoryChangedHandlesMap() const { return Reflection::AccessMember<FInventoryChangedHandlesMap>(this, Member_InventoryChangedHandlesMap); }
 
     // The score the devices of the player's tracked items add.
-    int32_t CaptureTrackedItemsFromPlayer(UFortPickupInstigatorRegistryComponent* Registry, const UFortWorldItemDefinition* ItemDefinition, AFortPlayerController* PlayerController);
+    int32_t CaptureTrackedItemsFromPlayer(UFortPickupInstigatorRegistryComponent* Registry, const UFortWorldItemDefinition* ItemDefinition, AFortPlayerController* PlayerController, int32_t MaxItems);
     // Core's names: no build has Epic's handler.
     void OnControllerInventoryChanged(const TArray<const UFortItem*>& AddedItems, const TArray<const UFortItem*>& RemovedItems, const TArray<const UFortItem*>& ChangedItems, AFortPlayerController* PlayerController);
     void ValidateOverlappedPlayerInventory(TWeakObjectPtr<AFortPlayerController> WeakPlayerController);
@@ -69,5 +71,6 @@ private:
 
     static int32_t CaptureItemsFromPickupCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPickup* Pickup, int32_t& AddedScore);
     static int32_t CaptureItemsFromPlayerCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t& AddedScore);
+    static int32_t CaptureItemsFromPlayerAmountCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t AmountToRemove, int32_t& AddedScore);
     static void RemoveItemsFromPlayerCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController);
 };

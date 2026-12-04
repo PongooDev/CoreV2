@@ -13,7 +13,7 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
-void ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation(uint8_t NewMinigameState)
+void ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation(AFortMinigame* Minigame, uint8_t NewMinigameState)
 {
 #if WITH_SERVER_CODE
     // 10.40 0x13C8300: "if (NewMinigameState == Setup && bEnableCreativeCreatureSpawners) SpawnRift();" (the call goes to
@@ -28,12 +28,24 @@ void ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation(uint8_t N
         SpawnRift();
     }
 #endif
-    MinigameStateChangedOriginal(this, NewMinigameState);
+    if (bStateChangedPassesMinigame)
+    {
+        reinterpret_cast<void (*)(ABuildingProp_CreaturePlacer*, AFortMinigame*, uint8_t)>(MinigameStateChangedOriginal)(this, Minigame, NewMinigameState);
+    }
+    else
+    {
+        reinterpret_cast<void (*)(ABuildingProp_CreaturePlacer*, uint8_t)>(MinigameStateChangedOriginal)(this, NewMinigameState);
+    }
 }
 
 void ABuildingProp_CreaturePlacer::MinigameStateChangedHK(ABuildingProp_CreaturePlacer* This, uint8_t NewMinigameState)
 {
-    This->MinigameStateChanged_Implementation(NewMinigameState);
+    This->MinigameStateChanged_Implementation(nullptr, NewMinigameState);
+}
+
+void ABuildingProp_CreaturePlacer::MinigameStateChangedOfMinigameHK(ABuildingProp_CreaturePlacer* This, AFortMinigame* Minigame, uint8_t NewMinigameState)
+{
+    This->MinigameStateChanged_Implementation(Minigame, NewMinigameState);
 }
 
 bool ABuildingProp_CreaturePlacer::FindStrippedSpawnRift(uintptr_t Function, uint8_t& OutSpawnState)
@@ -60,14 +72,17 @@ bool ABuildingProp_CreaturePlacer::FindStrippedSpawnRift(uintptr_t Function, uin
 
 bool ABuildingProp_CreaturePlacer::IsSwitchOnOnly(uintptr_t Function)
 {
-    // 11.01 0x14FD8E0: "cmp byte ptr [rcx+bEnabledOnGameState], 0; jz; cmp dl, [rcx+GameStateEnable]; jnz".
+    // 11.01 0x14FD8E0: "cmp byte ptr [rcx+bEnabledOnGameState], 0; jz; cmp dl, [rcx+GameStateEnable]; jnz". 11.20 (CL-10297577
+    // 0x15C84C0) has the state in r8b, after the minigame.
     if (!Function || !Member_bEnabledOnGameState.IsAvailable() || !Member_GameStateEnable.IsAvailable())
     {
         return false;
     }
     const uint8_t* Code = reinterpret_cast<const uint8_t*>(Function);
+    const uint8_t* const StateTest = bStateChangedPassesMinigame ? Code + 10 : Code + 9;
     return Code[0] == 0x80 && Code[1] == 0xB9 && *reinterpret_cast<const int32_t*>(Code + 2) == Member_bEnabledOnGameState.GetOffsetChecked() && Code[6] == 0x00 && Code[7] == 0x74
-        && Code[9] == 0x3A && Code[10] == 0x91 && *reinterpret_cast<const int32_t*>(Code + 11) == Member_GameStateEnable.GetOffsetChecked() && Code[15] == 0x75;
+        && (!bStateChangedPassesMinigame || Code[9] == 0x44) && StateTest[0] == 0x3A && StateTest[1] == (bStateChangedPassesMinigame ? 0x81 : 0x91)
+        && *reinterpret_cast<const int32_t*>(StateTest + 2) == Member_GameStateEnable.GetOffsetChecked() && StateTest[6] == 0x75;
 }
 
 void ABuildingProp_CreaturePlacer::HookVTables()
@@ -88,6 +103,7 @@ void ABuildingProp_CreaturePlacer::HookVTables()
         return;
     }
     const uintptr_t Implementation = reinterpret_cast<uintptr_t>(VTable[Index]);
+    bStateChangedPassesMinigame = StateChanged->FindPropertyByName(FName(L"Minigame", FNAME_Find)) != nullptr;
     if (Packed::Changelist() >= 9562734 && IsSwitchOnOnly(Implementation))
     {
         SpawnRiftState = EFortMinigameState::GetSetup();
@@ -102,8 +118,8 @@ void ABuildingProp_CreaturePlacer::HookVTables()
         Log::Info(L"Hook ABuildingProp_CreaturePlacer::MinigameStateChanged: not restored, ABuildingProp_AISpawner::SpawnRift isn't restored in this build");
         return;
     }
-    Hooks::SwapVTable(L"ABuildingProp_CreaturePlacer::MinigameStateChanged", VTable, Index, reinterpret_cast<void*>(&MinigameStateChangedHK),
-        reinterpret_cast<void**>(&MinigameStateChangedOriginal));
+    Hooks::SwapVTable(L"ABuildingProp_CreaturePlacer::MinigameStateChanged", VTable, Index,
+        bStateChangedPassesMinigame ? reinterpret_cast<void*>(&MinigameStateChangedOfMinigameHK) : reinterpret_cast<void*>(&MinigameStateChangedHK), &MinigameStateChangedOriginal);
     Log::Info(L"Finder: ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation (slot 0x{:X}) lost its SpawnRift call (state {}), restored through ABuildingProp_AISpawner::SpawnRift",
         Index, SpawnRiftState);
 #endif

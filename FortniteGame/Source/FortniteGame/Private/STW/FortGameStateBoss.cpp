@@ -74,9 +74,13 @@ void AFortGameStateBoss::BossSpawned()
 #endif
 }
 
-void AFortGameStateBoss::BossKilled()
+void AFortGameStateBoss::BossKilled(const AController* InstigatingController)
 {
 #if WITH_SERVER_CODE
+    if (InstigatingController)
+    {
+        UE_LOG(LogFortBossFight, Log, TEXT("BossKilled: by %s"), *InstigatingController->GetName());
+    }
     SendAnalytics(TEXT("BossKilled"));
 #endif
 }
@@ -152,9 +156,19 @@ DEFINE_FUNCTION(AFortGameStateBoss::execBossSpawned)
 
 DEFINE_FUNCTION(AFortGameStateBoss::execBossKilled)
 {
+    // 11.20 (CL-10297577 0x20E3040) passes who killed him, with what and the damage's tags.
+    static const bool bHasInstigator = StaticFunction_BossKilled()->FindPropertyByName(FName(L"InstigatingController", FNAME_Find)) != nullptr;
+    const AController* Z_Param_InstigatingController = nullptr;
+    if (bHasInstigator)
+    {
+        P_GET_OBJECT(AController, Z_Param_InstigatingControllerParam);
+        P_GET_OBJECT(AActor, Z_Param_DamageCausingActor);
+        P_GET_STRUCT(FGameplayTagContainer, Z_Param_DamageTags);
+        Z_Param_InstigatingController = Z_Param_InstigatingControllerParam;
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<AFortGameStateBoss*>(Context)->BossKilled();
+    static_cast<AFortGameStateBoss*>(Context)->BossKilled(Z_Param_InstigatingController);
     P_NATIVE_END;
 }
 

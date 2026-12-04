@@ -146,6 +146,12 @@ void ABuildingPropPlaygroundMusicPlayer::BindPlaybackEvents()
 
 DEFINE_FUNCTION(ABuildingPropPlaygroundMusicPlayer::execOnMinigameStateChanged)
 {
+    // 11.20 (CL-10297577) passes the minigame first.
+    static const bool bHasMinigame = StaticFunction_OnMinigameStateChanged()->FindPropertyByName(FName(L"Minigame", FNAME_Find)) != nullptr;
+    if (bHasMinigame)
+    {
+        P_GET_OBJECT(AFortMinigame, Z_Param_Minigame);
+    }
     P_GET_PROPERTY(UByteProperty, Z_Param_NewMinigameState);
     P_FINISH;
     P_NATIVE_BEGIN;

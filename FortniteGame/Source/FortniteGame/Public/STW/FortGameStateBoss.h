@@ -3,6 +3,7 @@
 #include "FortGameState.h"
 #include "UObject/Stack.h"
 
+class AController;
 class AFortMission;
 struct FFortMissionEvent;
 
@@ -17,7 +18,7 @@ class AFortGameStateBoss : public AFortGameStateZone
 
 public:
     void BossSpawned();
-    void BossKilled();
+    void BossKilled(const AController* InstigatingController = nullptr);
     void AllPlayersDied();
     DECLARE_FUNCTION(execBossSpawned);
     DECLARE_FUNCTION(execBossKilled);

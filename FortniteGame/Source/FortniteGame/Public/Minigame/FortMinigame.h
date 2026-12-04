@@ -292,6 +292,8 @@ public:
     DefineUProperty(FText, ClientMinigameEndedText)
     DefineUProperty(EFortMinigamePostGameSpawnLocationSetting, PostGameSpawnLocationSetting)
     void AdvanceState();
+    // 11.20 (CL-10297577): the state delegates, the minigame's and its devices', pass the minigame before the state.
+    static bool StateChangedPassesMinigame();
     // Core's native for StateChangedDelegate on 8.20: Setup resets the players' inventories, Transitioning sends them to
     // their start (TransitionPlayersToMinigameStart), PostGameReset runs PostGameResetPlayers.
     void HandleStateChangedForTransition(uint8_t NewState);

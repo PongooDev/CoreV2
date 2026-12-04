@@ -2194,7 +2194,7 @@ void AFortPlayerController::TossSpecificItem(const UFortItemDefinition* DropItem
 // and bIgnoreBuildingMaterials and tail-jumps to the empty function. GA_Blade_InitialEquip calls it as the Infinity
 // Blade is pulled from the stone, before it gives AGID_Sword, so the puller kept their inventory (#633).
 // bIgnoreBuildingMaterials keeps the wood, stone and metal (UFortResourceItemDefinition) as well.
-void AFortPlayerController::DropAllItems(const UFortItemDefinition* IgnoreItemDef, bool bIgnoreBuildingMaterials)
+void AFortPlayerController::DropAllItems(const UFortItemDefinition* IgnoreItemDef, bool bIgnoreBuildingMaterials, const UFortItemDefinition* AdditionalIgnoreItemDef, bool bSpawnPickups)
 {
 #if WITH_SERVER_CODE
     AFortInventory* Inventory = Role == ROLE_Authority ? static_cast<AFortInventory*>(WorldInventory) : nullptr;
@@ -2211,7 +2211,7 @@ void AFortPlayerController::DropAllItems(const UFortItemDefinition* IgnoreItemDe
     {
         FFortItemEntry* ItemEntry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
         const UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
-        if (ItemDefinition && ItemDefinition != IgnoreItemDef && ItemDefinition->bCanBeDropped && ItemEntry->Count > 0
+        if (ItemDefinition && ItemDefinition != IgnoreItemDef && ItemDefinition != AdditionalIgnoreItemDef && ItemDefinition->bCanBeDropped && ItemEntry->Count > 0
             && !(bIgnoreBuildingMaterials && ResourceClass && ItemDefinition->IsA(ResourceClass)))
         {
             Drops.Add(ItemEntry->ItemGuid);
@@ -2225,10 +2225,19 @@ void AFortPlayerController::DropAllItems(const UFortItemDefinition* IgnoreItemDe
         if (WorldItem)
         {
             FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
-            ServerSpawnInventoryDrop_Implementation(ItemGuid, static_cast<int32_t>(ItemEntry.Count));
+            const int32_t Count = ItemEntry.Count;
+            if (bSpawnPickups)
+            {
+                ServerSpawnInventoryDrop_Implementation(ItemGuid, Count);
+            }
+            else
+            {
+                RemoveInventoryItem(ItemGuid, Count, true);
+            }
         }
     }
-    UE_LOG(LogFort, Log, TEXT("DropAllItems: %s dropped %d items, keeping %s%s"), *GetName(), Drops.Num(), IgnoreItemDef ? *IgnoreItemDef->GetName() : TEXT("nothing"),
+    UE_LOG(LogFort, Log, TEXT("DropAllItems: %s %s %d items, keeping %s%s%s%s"), *GetName(), bSpawnPickups ? TEXT("dropped") : TEXT("lost"), Drops.Num(),
+        IgnoreItemDef ? *IgnoreItemDef->GetName() : TEXT("nothing"), AdditionalIgnoreItemDef ? TEXT(", ") : TEXT(""), AdditionalIgnoreItemDef ? *AdditionalIgnoreItemDef->GetName() : TEXT(""),
         bIgnoreBuildingMaterials ? TEXT(" and the building materials") : TEXT(""));
 #endif
 }
@@ -3284,16 +3293,31 @@ DEFINE_FUNCTION(AFortPlayerController::execTossSpecificItem)
 DEFINE_FUNCTION(AFortPlayerController::execDropAllItems)
 {
     static const bool bHasIgnoreBuildingMaterials = StaticFunction_DropAllItems()->FindPropertyByName(FName(L"bIgnoreBuildingMaterials", FNAME_Find)) != nullptr;
+    // 11.20 (CL-10297577 0x21D4640) adds a second item to keep and whether the items drop as pickups.
+    static const bool bHasAdditionalIgnore = StaticFunction_DropAllItems()->FindPropertyByName(FName(L"AdditionalIgnoreItemDef", FNAME_Find)) != nullptr;
+    static const bool bHasSpawnPickups = StaticFunction_DropAllItems()->FindPropertyByName(FName(L"bSpawnPickups", FNAME_Find)) != nullptr;
     P_GET_OBJECT(UFortItemDefinition, Z_Param_IgnoreItemDef);
+    const UFortItemDefinition* Z_Param_AdditionalIgnoreItemDef = nullptr;
+    if (bHasAdditionalIgnore)
+    {
+        P_GET_OBJECT(UFortItemDefinition, Z_Param_AdditionalIgnoreItemDefParam);
+        Z_Param_AdditionalIgnoreItemDef = Z_Param_AdditionalIgnoreItemDefParam;
+    }
     bool Z_Param_bIgnoreBuildingMaterials = false;
     if (bHasIgnoreBuildingMaterials)
     {
         P_GET_UBOOL(Z_Param_bIgnoreBuildingMaterialsParam);
         Z_Param_bIgnoreBuildingMaterials = Z_Param_bIgnoreBuildingMaterialsParam;
     }
+    bool Z_Param_bSpawnPickups = true;
+    if (bHasSpawnPickups)
+    {
+        P_GET_UBOOL(Z_Param_bSpawnPickupsParam);
+        Z_Param_bSpawnPickups = Z_Param_bSpawnPickupsParam;
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<AFortPlayerController*>(Context)->DropAllItems(Z_Param_IgnoreItemDef, Z_Param_bIgnoreBuildingMaterials);
+    static_cast<AFortPlayerController*>(Context)->DropAllItems(Z_Param_IgnoreItemDef, Z_Param_bIgnoreBuildingMaterials, Z_Param_AdditionalIgnoreItemDef, Z_Param_bSpawnPickups);
     P_NATIVE_END;
 }
 

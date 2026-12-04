@@ -1370,6 +1370,18 @@ bool AFortMinigame::SetTeamForPlayer(AFortPlayerState* PlayerState, uint8_t NewT
     return ReturnValue && *ReturnValue;
 }
 
+bool AFortMinigame::StateChangedPassesMinigame()
+{
+    static const bool bPasses = []()
+    {
+        const UProperty* const Property = StaticClass()->FindPropertyByName(FName(L"StateChangedDelegate"));
+        const UStruct* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        return Signature && Signature->FindPropertyByName(FName(L"Minigame", FNAME_Find));
+    }();
+    return bPasses;
+}
+
 void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
 {
 #if WITH_SERVER_CODE
@@ -1427,6 +1439,10 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
 
 DEFINE_FUNCTION(AFortMinigame::execHandleStateChangedForTransition)
 {
+    if (StateChangedPassesMinigame())
+    {
+        P_GET_OBJECT(AFortMinigame, Z_Param_Minigame);
+    }
     P_GET_PROPERTY(UByteProperty, Z_Param_NewState);
     P_FINISH;
     P_NATIVE_BEGIN;
@@ -2221,6 +2237,10 @@ DEFINE_FUNCTION(AFortMinigame::execRespawnMinigamePlayers)
 
 DEFINE_FUNCTION(AFortMinigame::execHandleStateChangedForWarmup)
 {
+    if (StateChangedPassesMinigame())
+    {
+        P_GET_OBJECT(AFortMinigame, Z_Param_Minigame);
+    }
     P_GET_PROPERTY(UByteProperty, Z_Param_NewState);
     P_FINISH;
     P_NATIVE_BEGIN;

@@ -3,6 +3,7 @@
 #include "Building/BuildingProp_AISpawner.h"
 
 class AController;
+class AFortMinigame;
 class UFortGameplayTriggerMessageComponent;
 
 // Creative's Creature Placer device (BP_CreaturePlacer, 10.10 on): one creature from an ABuildingProp_AISpawner rift.
@@ -21,7 +22,8 @@ public:
     // Sends the device's "creature eliminated" channel.
     DefineOptionalUProperty(UFortGameplayTriggerMessageComponent*, CreatureKilledTransmitComponent)
 
-    void MinigameStateChanged_Implementation(uint8_t NewMinigameState);
+    // Minigame: 11.20 (CL-10297577) on, null before.
+    void MinigameStateChanged_Implementation(AFortMinigame* Minigame, uint8_t NewMinigameState);
 
     static void HookVTables();
     // After UFortGameplayMessageDispatcherComponent::HookMessageComponents, which restores what the call sends through.
@@ -29,6 +31,7 @@ public:
 
 private:
     static void MinigameStateChangedHK(ABuildingProp_CreaturePlacer* This, uint8_t NewMinigameState);
+    static void MinigameStateChangedOfMinigameHK(ABuildingProp_CreaturePlacer* This, AFortMinigame* Minigame, uint8_t NewMinigameState);
     // NotifyAIPawnKilled's lost CreatureKilledTransmitComponent->SendTriggerMessage(Killer).
     static void SendCreatureKilledMessageCall(UFortGameplayTriggerMessageComponent* TransmitComponent, AController* Killer);
     // The state the build's body spawns the rift on (10.40: EFortMinigameState::Setup); false where the body has no
@@ -37,6 +40,7 @@ private:
     // 11.00 on: the body is only the switch on, 10.40's spawn is gone without a trace.
     static bool IsSwitchOnOnly(uintptr_t Function);
 
-    static inline void (*MinigameStateChangedOriginal)(ABuildingProp_CreaturePlacer*, uint8_t) = nullptr;
+    static inline void* MinigameStateChangedOriginal = nullptr;
+    static inline bool bStateChangedPassesMinigame = false;
     static inline uint8_t SpawnRiftState = 0;
 };

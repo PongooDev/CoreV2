@@ -62,7 +62,7 @@ int32_t ABuildingProp_CaptureArea::CaptureItemsFromPickup(const TArray<UFortWorl
 #endif
 }
 
-int32_t ABuildingProp_CaptureArea::CaptureItemsFromPlayer(bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t& AddedScore)
+int32_t ABuildingProp_CaptureArea::CaptureItemsFromPlayer(bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t AmountToRemove, int32_t& AddedScore)
 {
     AddedScore = 0;
 #if WITH_SERVER_CODE
@@ -79,11 +79,17 @@ int32_t ABuildingProp_CaptureArea::CaptureItemsFromPlayer(bool bRemoveOnFound, c
         {
             continue;
         }
+        const int32_t Remaining = AmountToRemove < 0 ? INT32_MAX : AmountToRemove - Captured;
+        if (Remaining <= 0)
+        {
+            break;
+        }
         if (Registry)
         {
-            AddedScore += CaptureTrackedItemsFromPlayer(Registry, ItemDefinition, PlayerController);
+            AddedScore += CaptureTrackedItemsFromPlayer(Registry, ItemDefinition, PlayerController, Remaining);
         }
-        Captured += bRemoveOnFound ? UFortKismetLibrary::K2_RemoveItemFromPlayer(PlayerController, ItemDefinition, -1, true) : PlayerController->GetItemQuantity(ItemDefinition);
+        Captured += bRemoveOnFound ? UFortKismetLibrary::K2_RemoveItemFromPlayer(PlayerController, ItemDefinition, AmountToRemove < 0 ? -1 : Remaining, true)
+            : FMath::Min(PlayerController->GetItemQuantity(ItemDefinition), Remaining);
     }
     if (Captured > 0)
     {
@@ -96,7 +102,7 @@ int32_t ABuildingProp_CaptureArea::CaptureItemsFromPlayer(bool bRemoveOnFound, c
 }
 
 // Core's: what CaptureItemsFromPickup does for a pickup, for the player's items of one definition.
-int32_t ABuildingProp_CaptureArea::CaptureTrackedItemsFromPlayer(UFortPickupInstigatorRegistryComponent* Registry, const UFortWorldItemDefinition* ItemDefinition, AFortPlayerController* PlayerController)
+int32_t ABuildingProp_CaptureArea::CaptureTrackedItemsFromPlayer(UFortPickupInstigatorRegistryComponent* Registry, const UFortWorldItemDefinition* ItemDefinition, AFortPlayerController* PlayerController, int32_t MaxItems)
 {
     int32_t AddedScore = 0;
 #if WITH_SERVER_CODE
@@ -118,9 +124,11 @@ int32_t ABuildingProp_CaptureArea::CaptureTrackedItemsFromPlayer(UFortPickupInst
     {
         const FFortItemEntry& Entry = Item->ItemEntry;
         const int32_t TrackedIndex = UFortPickupInstigatorRegistryComponent::GetTrackedIndex(Entry);
-        if (FPickupInstigator* const PickupInstigator = Registry->FindInstigator(TrackedIndex))
+        const int32_t Count = FMath::Min(FMath::Max<int32_t>(Entry.Count, 1), MaxItems);
+        if (FPickupInstigator* const PickupInstigator = Count > 0 ? Registry->FindInstigator(TrackedIndex) : nullptr)
         {
-            AddedScore += PickupInstigator->InstigatorData.ScoreValue * std::max<int32_t>(Entry.Count, 1);
+            MaxItems -= Count;
+            AddedScore += PickupInstigator->InstigatorData.ScoreValue * Count;
             Registry->NotifyItemCaptured(TrackedIndex, PlayerController, Entry);
         }
     }
@@ -322,7 +330,12 @@ int32_t ABuildingProp_CaptureArea::CaptureItemsFromPickupCall(ABuildingProp_Capt
 
 int32_t ABuildingProp_CaptureArea::CaptureItemsFromPlayerCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t& AddedScore)
 {
-    return This->CaptureItemsFromPlayer(bRemoveOnFound, ItemsToCapture, PlayerController, AddedScore);
+    return This->CaptureItemsFromPlayer(bRemoveOnFound, ItemsToCapture, PlayerController, -1, AddedScore);
+}
+
+int32_t ABuildingProp_CaptureArea::CaptureItemsFromPlayerAmountCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t AmountToRemove, int32_t& AddedScore)
+{
+    return This->CaptureItemsFromPlayer(bRemoveOnFound, ItemsToCapture, PlayerController, AmountToRemove, AddedScore);
 }
 
 void ABuildingProp_CaptureArea::RemoveItemsFromPlayerCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController)
@@ -395,8 +408,12 @@ void ABuildingProp_CaptureArea::HookCallSites()
     }
     RedirectStrippedBody(FindStaticFunction_CaptureItemsFromPickup(), [](uintptr_t Target) { return BodyIs(Target, { 0x41, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 }); },
         reinterpret_cast<void*>(&CaptureItemsFromPickupCall), L"ABuildingProp_CaptureArea::CaptureItemsFromPickup");
-    RedirectStrippedBody(FindStaticFunction_CaptureItemsFromPlayer(), [](uintptr_t Target) { return BodyIs(Target, { 0x48, 0x8B, 0x44, 0x24, 0x28, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 }); },
-        reinterpret_cast<void*>(&CaptureItemsFromPlayerCall), L"ABuildingProp_CaptureArea::CaptureItemsFromPlayer");
+    // 11.20 (CL-10297577 0x15BA8E0): AmountToRemove comes before AddedScore, so the stub writes through [rsp+30h].
+    UFunction* const FromPlayer = FindStaticFunction_CaptureItemsFromPlayer();
+    const bool bHasAmount = FromPlayer && FromPlayer->FindPropertyByName(FName(L"AmountToRemove", FNAME_Find));
+    RedirectStrippedBody(FromPlayer, [](uintptr_t Target) { return BodyIs(Target, { 0x48, 0x8B, 0x44, 0x24, 0x28, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 })
+            || BodyIs(Target, { 0x48, 0x8B, 0x44, 0x24, 0x30, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 }); },
+        bHasAmount ? reinterpret_cast<void*>(&CaptureItemsFromPlayerAmountCall) : reinterpret_cast<void*>(&CaptureItemsFromPlayerCall), L"ABuildingProp_CaptureArea::CaptureItemsFromPlayer");
     RedirectStrippedBody(FindStaticFunction_RemoveItemsFromPlayer(), [](uintptr_t Target) { return Finder::IsStubFunction(Target); },
         reinterpret_cast<void*>(&RemoveItemsFromPlayerCall), L"ABuildingProp_CaptureArea::RemoveItemsFromPlayer");
     HookInventoryChangedNatives();

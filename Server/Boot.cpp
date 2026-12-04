@@ -445,12 +445,6 @@ static void InstallHooks()
         if (Configuration::Get().IsBattleRoyale())
         {
             FCommandLine::AddSwitch(L"EnableMMS");
-            // Before the game session builds its matchmaking buckets from them (#809).
-            UWorld* World = GWorld;
-            if (AFortGameMode* GameMode = World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->AuthorityGameMode)) : nullptr)
-            {
-                GameMode->SetPlaylistsToServe();
-            }
         }
         FCommandLine::RestoreSwitch(L"EnableMMS");
         // The bots-only test match (-CoreBotMatch) has nobody in it but the replay recorder's spectator, whose logout

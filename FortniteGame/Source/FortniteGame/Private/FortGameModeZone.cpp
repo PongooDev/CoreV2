@@ -324,6 +324,8 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
     // warmup starts) runs after this one (SubclassFinishWorldInitializationHK).
     if (AFortGameModeAthena* Athena = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
     {
+        // Before bWorldIsReady, which the session waits for, then builds its matchmaking buckets from them (CoreV2 #809).
+        SetPlaylistsToServe();
         AFortGameMode::FinishWorldInitialization(WorldManager);
         Athena->ApplyContainerSpawnPercents();
         Athena->SpawnVendingMachines();

@@ -72,40 +72,27 @@ void AFortGameMode::SetPlaylistsToServe()
 
     UWorld* World = GetWorld();
     const FString MapPackage = World ? World->GetOutermost()->GetName() : FString();
-    // Both lists are config properties, which Epic's server ini set on AFortGameMode's class default object: each class
-    // default below it copies them from its parent's as it is made, and each game mode from its class default as it is
-    // spawned (config properties are in the class's PostConstructLink). The server restarts its world in place after each
-    // match, and the new world's game mode, whose game session registers again, had the class default's empty lists: the
-    // next registration was "<netcl>:0:NA:**" with no exclusion, on the Combine's map too (Core-Backend #480). So the lists
-    // go on this game mode and on every class default from its class up to AFortGameMode, as the ini's would be, which
-    // also covers a Blueprint game mode class made again when the world is.
-    TArray<AFortGameMode*> Targets;
-    Targets.Add(this);
-    for (UClass* Class = GetClass(); Class && Class->IsChildOf(AFortGameMode::StaticClass()); Class = Class->GetSuperClass())
-    {
-        if (UObject* Default = Class->GetDefaultObject(false))
-        {
-            Targets.Add(static_cast<AFortGameMode*>(Default));
-        }
-    }
+    // Epic's server ini set both lists (config properties) on AFortGameMode's class default object before any Blueprint
+    // game mode class loaded. Set on the class defaults afterwards, they don't reach the game modes spawned next: a cooked
+    // Blueprint class copies its arrays by a list of elements made as it loads (UBlueprintGeneratedClass::
+    // InitPropertiesFromCustomList, 11.10 CL-9901083 0x3147860, arrays 0x31472D0), when both were empty. The server
+    // restarts its world after each match, and that world's session registered with no exclusion (CoreV2 #907). So each
+    // world's game mode gets them.
     for (const FPlaylistMap& Entry : PlaylistMaps)
     {
         const bool bOnItsMap = MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0;
-        for (AFortGameMode* Target : Targets)
+        TArray<FString>& List = bOnItsMap ? GetMember_PlaylistsToServe() : GetMember_PlaylistsToExclude();
+        bool bListed = false;
+        for (int32_t Index = 0; Index < List.Num() && !bListed; ++Index)
         {
-            TArray<FString>& List = bOnItsMap ? Target->GetMember_PlaylistsToServe() : Target->GetMember_PlaylistsToExclude();
-            bool bListed = false;
-            for (int32_t Index = 0; Index < List.Num() && !bListed; ++Index)
-            {
-                bListed = _wcsicmp(*List[Index], Entry.PlaylistName) == 0;
-            }
-            if (!bListed)
-            {
-                List.Add(FString(Entry.PlaylistName));
-            }
+            bListed = _wcsicmp(*List[Index], Entry.PlaylistName) == 0;
         }
-        Log::Info(L"Matchmaking: {} {} ({}), on {}; {} class defaults from {} up keep it for the game modes after a restart", bOnItsMap ? L"this server serves only" : L"this server excludes",
-            Entry.PlaylistName, Entry.MapPackage, MapPackage.Len() > 0 ? MapPackage.ToStdString() : L"no map", Targets.Num() - 1, GetClass()->GetName().ToStdString());
+        if (!bListed)
+        {
+            List.Add(FString(Entry.PlaylistName));
+        }
+        Log::Info(L"Matchmaking: {} {} ({}), on {}", bOnItsMap ? L"this server serves only" : L"this server excludes", Entry.PlaylistName, Entry.MapPackage,
+            MapPackage.Len() > 0 ? MapPackage.ToStdString() : L"no map");
     }
 }
 

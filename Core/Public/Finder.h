@@ -659,6 +659,10 @@ namespace Finder
     // ammo while the mode respawns its players. SpawnPickupInWorld: the UFunction, still with the game's exec. Null on
     // builds without the mutator or its CachedPercentAmmoToDrop.
     uint8_t* DiscoPawnDeathSpawnPickupCall(UFunction* SpawnPickupInWorld);
+    // The calls to the stripped AFortGameModeAthena::ClearArea: where AFortAthenaMutator_Disco puts a dance floor down, in
+    // AAthenaCapturePoint's Tick and where AFortAthenaMutator_DeimosSurvival puts its objective down. Empty on a build that
+    // keeps the function (9.00) or has no dance floors.
+    std::vector<uint8_t*> ClearAreaCalls();
     // From 6.31 (Team Rumble): the two calls to the stripped UFortKismetLibrary::K2_SpawnPickupInWorld in
     // AFortAthenaMutator_ItemDropOnDeath's AFortGameModeAthena_OnPawnDeathBeforeRespawning, which drop a dead player's
     // ammo and the mutator's ItemsToDrop (materials). Empty on builds without the mutator.

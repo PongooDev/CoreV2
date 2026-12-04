@@ -17289,6 +17289,58 @@ namespace
     }
 }
 
+std::vector<uint8_t*> Finder::ClearAreaCalls()
+{
+    // 9.00 (CL-6337466 0x100EEF0) keeps the function and its three callers; 10.40 (CL-9380822 0x12E5DCE, 0x1155230, 0x12E4EDE)
+    // and 11.11 (CL-10082788 0x14512BC, 0x1292340, 0x1450645) call the shared empty function there. Each is the one stub call of
+    // its function: the two mutators' name a handler they bind to what they put down, and the capture point's is its Tick, the
+    // one function of its own that has any.
+    std::vector<uint8_t*> Calls;
+    const auto AddStubCall = [&Calls](uintptr_t Function)
+    {
+        const uintptr_t FunctionEnd = Function && Finder::FunctionStart(Function) == Function ? Finder::FunctionEnd(Function) : 0;
+        uintptr_t Stub = 0;
+        int32_t StubCalls = 0;
+        for (const auto& [Site, Target] : FunctionEnd ? Finder::DirectCalls(Function, FunctionEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Finder::IsStubFunction(Target))
+            {
+                Stub = Site;
+                ++StubCalls;
+            }
+        }
+        if (StubCalls == 1)
+        {
+            Calls.push_back(reinterpret_cast<uint8_t*>(Stub));
+        }
+        return StubCalls == 1;
+    };
+    for (const wchar_t* Handler : { L"&AFortAthenaMutator_Disco::OnCaptureLock", L"&AFortAthenaMutator_DeimosSurvival::OnBuildingActorDestroyed" })
+    {
+        for (const uintptr_t StringRef : Finder::StringRefs(Handler))
+        {
+            if (AddStubCall(Finder::FunctionStart(StringRef)))
+            {
+                break;
+            }
+        }
+    }
+    UClass* const CapturePointClass = Calls.empty() ? nullptr : FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaCapturePoint");
+    UObject* const CapturePointDefault = CapturePointClass ? CapturePointClass->GetDefaultObject(false) : nullptr;
+    UObject* const ParentDefault = CapturePointDefault && CapturePointClass->GetSuperClass() ? CapturePointClass->GetSuperClass()->GetDefaultObject(false) : nullptr;
+    void** const OwnVTable = CapturePointDefault ? *reinterpret_cast<void***>(CapturePointDefault) : nullptr;
+    void** const ParentVTable = ParentDefault ? *reinterpret_cast<void***>(ParentDefault) : nullptr;
+    for (int32_t Slot = 1; OwnVTable && ParentVTable && Slot < 0x140; ++Slot)
+    {
+        const uintptr_t Own = VTableEntry(OwnVTable, Slot);
+        if (Own && Own != VTableEntry(ParentVTable, Slot) && AddStubCall(Own))
+        {
+            break;
+        }
+    }
+    return Calls;
+}
+
 uint8_t* Finder::DiscoPawnDeathSpawnPickupCall(UFunction* SpawnPickupInWorld)
 {
     // 6.01's Disco Domination. While its players respawn, a dead one leaves a share of each ammo stack behind:

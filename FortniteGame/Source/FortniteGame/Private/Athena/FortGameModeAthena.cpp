@@ -28,6 +28,7 @@
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Building/BGAConsumableSpawner.h"
 #include "Building/BuildingContainer.h"
+#include "Building/BuildingFoundation.h"
 #include "Building/BuildingGameplayActorSpawnMachine.h"
 #include "Building/BuildingPropMusicPlayer.h"
 #include "Building/BuildingRift.h"
@@ -75,6 +76,7 @@
 #include "FortZoneTheme.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Kismet/KismetTextLibrary.h"
 #include "Log.h"
 #include "Natives.h"
@@ -4672,8 +4674,132 @@ bool AFortGameModeAthena::ReadyToStartMatch_ImplementationHK(AFortGameModeAthena
     return This->ReadyToStartMatch_Implementation();
 }
 
+#if WITH_SERVER_CODE
+namespace
+{
+    // 9.00's game mode keeps these in unreflected members (+0xA10 the timer, +0xA18 what is left to clear, +0xA28 what stays).
+    struct FAreaClearing
+    {
+        FTimerHandle TimerHandle;
+        TArray<FWeakObjectPtr> BuildingsToClear;
+        TArray<FWeakObjectPtr> ActorsToKeep;
+    };
+    FAreaClearing AreaClearing;
+
+    void ClearNextBuilding(AFortGameModeAthena* GameMode)
+    {
+        while (AreaClearing.BuildingsToClear.Num() > 0)
+        {
+            const int32_t Last = AreaClearing.BuildingsToClear.Num() - 1;
+            ABuildingActor* const Building = Cast<ABuildingActor>(AreaClearing.BuildingsToClear[Last].Get());
+            AreaClearing.BuildingsToClear.RemoveAt(Last);
+            if (!Building || Building->IsPendingKill() || Building->bDestroyed)
+            {
+                continue;
+            }
+            if (Natives::ABuildingActor_DieIndex < 0)
+            {
+                Finder::ResolveBuildingRestorationLive(ABuildingSMActor::EditingPlayerOffset());
+            }
+            if (Natives::ABuildingActor_DieIndex >= 0)
+            {
+                Building->Die(FGameplayTag{ FName(L"Gameplay.Effect.InstantDeath.StructuralSupport") }, nullptr, reinterpret_cast<AActor*>(GameMode));
+            }
+            else
+            {
+                Building->K2_DestroyActor();
+            }
+            break;
+        }
+    }
+}
+#endif
+
+void AFortGameModeAthena::ClearArea(const FClearAreaParams& Area, AActor* Keep)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = GetWorld();
+    if (!World || Area.Radius <= 0.0f || Area.HalfHeight <= 0.0f)
+    {
+        return;
+    }
+    AreaClearing.ActorsToKeep.AddUnique(FWeakObjectPtr(reinterpret_cast<UObject*>(Keep)));
+    TArray<AActor*> ActorsToKeep;
+    for (const FWeakObjectPtr& Kept : AreaClearing.ActorsToKeep)
+    {
+        if (UObject* const Object = Kept.Get())
+        {
+            ActorsToKeep.Add(reinterpret_cast<AActor*>(Object));
+        }
+    }
+    // 🟡 The build overlaps with the collision channel 14, which Core has no call for: every object type, for the buildings
+    // among what it finds. Core's: no plot (its whole streamed building would go with it) and nothing invulnerable.
+    TArray<uint8_t> ObjectTypes;
+    for (uint8_t ObjectType = 0; ObjectType < 32; ++ObjectType)
+    {
+        ObjectTypes.Add(ObjectType);
+    }
+    const TArray<AActor*> Found = UKismetSystemLibrary::CapsuleOverlapActors(reinterpret_cast<UObject*>(this), Area.Location, Area.Radius, Area.HalfHeight, ObjectTypes, ABuildingActor::StaticClass(),
+        ActorsToKeep);
+    int32_t Added = 0;
+    for (AActor* const Actor : Found)
+    {
+        ABuildingActor* const Building = Cast<ABuildingActor>(reinterpret_cast<UObject*>(Actor));
+        if (!Building || Building->bDestroyed || (ABuildingFoundation::StaticClass() && Building->IsA(ABuildingFoundation::StaticClass())) || (ABuildingActor::HasInvulnerable() && Building->bIsInvulnerable)
+            || static_cast<const FGameplayTagContainer&>(Building->StaticGameplayTags).HasAny(Area.ExclusionTags) || AreaClearing.BuildingsToClear.Contains(FWeakObjectPtr(Building)))
+        {
+            continue;
+        }
+        AreaClearing.BuildingsToClear.Add(FWeakObjectPtr(Building));
+        ++Added;
+    }
+    Log::Info(L"ClearArea: {} buildings make room for {} at ({:.0f}, {:.0f}, {:.0f}), {:.0f} around and {:.0f} up and down", Added, Keep ? Keep->GetName().ToStdString() : std::wstring(L"nothing"),
+        Area.Location.X, Area.Location.Y, Area.Location.Z, Area.Radius, Area.HalfHeight);
+    if (AreaClearing.BuildingsToClear.Num() == 0)
+    {
+        AreaClearing.ActorsToKeep.Empty();
+        return;
+    }
+    if (AreaClearing.TimerHandle.IsValid())
+    {
+        return;
+    }
+    const TWeakObjectPtr<AFortGameModeAthena> WeakThis(this);
+    World->GetTimerManager().SetTimer(AreaClearing.TimerHandle, FTimerDelegate::CreateLambda([WeakThis]()
+    {
+        AFortGameModeAthena* const GameMode = WeakThis.Get();
+        if (GameMode)
+        {
+            ClearNextBuilding(GameMode);
+        }
+        else
+        {
+            AreaClearing.BuildingsToClear.Empty();
+        }
+        if (AreaClearing.BuildingsToClear.Num() == 0)
+        {
+            UWorld* const TimerWorld = GameMode ? GameMode->GetWorld() : nullptr;
+            (TimerWorld ? TimerWorld->GetTimerManager() : FTimerManager::Fallback()).ClearTimer(AreaClearing.TimerHandle);
+            AreaClearing.ActorsToKeep.Empty();
+        }
+    }), 0.05f, true);
+#endif
+}
+
+void AFortGameModeAthena::ClearAreaCall(AFortGameModeAthena* GameMode, const FClearAreaParams& Area, AActor* Keep)
+{
+    if (GameMode)
+    {
+        GameMode->ClearArea(Area, Keep);
+    }
+}
+
 void AFortGameModeAthena::HookCallSites()
 {
+    for (uint8_t* const Call : Finder::ClearAreaCalls())
+    {
+        Hooks::RedirectCall(L"AFortGameModeAthena::ClearArea", Call, reinterpret_cast<void*>(&ClearAreaCall));
+    }
     // StartAircraftPhase's per-player cleanup after the warmup pawn is destroyed is stripped (a call to the shared empty
     // function), so the warmup island's loot went onto the aircraft (#86). 2.2 compiles in the call it took on 1.8.1 and
     // later (AFortPlayerController::ActivateSlot), which removes nothing, so the loot went onto the aircraft again (#190).

@@ -2,6 +2,8 @@
 
 #include "FortGameModeZone.h"
 #include "GameplayEffect.h"
+#include "GameplayTagContainer.h"
+#include "Math/Vector.h"
 #include "UObject/Stack.h"
 
 #include <cstdint>
@@ -52,6 +54,17 @@ class EForceKickAfterDeathMode
 
 // Battle Royale's game mode (from 1.7.2; Athena_GameMode_C on Athena_Terrain). Its flow (warmup, aircraft, safe zones,
 // end game) is native; what the shipping exe stripped from it is restored here (Core-Docs Athena-Gameplay-1.7.2.md).
+// What AFortGameModeAthena::ClearArea clears: the upright capsule at Location. Core's name; the defaults are the callers'.
+struct FClearAreaParams
+{
+    FVector Location;
+    float HalfHeight = 5000.0f;
+    float Radius = 256.0f;
+    // A building with one of these stays.
+    FGameplayTagContainer ExclusionTags;
+};
+static_assert(offsetof(FClearAreaParams, ExclusionTags) == 0x18);
+
 class AFortGameModeAthena : public AFortGameModeZone
 {
     DefineUnrealClass(AFortGameModeAthena, FortniteGame)
@@ -244,6 +257,12 @@ public:
     // (21.40 has UAthenaAIServicePlayerBots::UnpauseWarmupFailSafe). Clears the bit (Finder::GameModePauseWarmupBit).
     void UnpauseWarmup();
     static void CreateServerBotManagerCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
+
+    // Makes room for what a mode puts down: the buildings in Area die, one every 0.05 s, but Keep and what was put down before
+    // it while the clearing goes on. 9.00's own (CL-6337466 0x100EEF0, its timer's 0x100FA80), stripped by 10.40, where Disco
+    // Domination's dance floors came down inside the trees and houses of their spot. The name is the one it traces with.
+    void ClearArea(const FClearAreaParams& Area, AActor* Keep);
+    static void ClearAreaCall(AFortGameModeAthena* GameMode, const FClearAreaParams& Area, AActor* Keep);
 
     // 4.2 0xA19780: whether the match's playlist brings its players back after they die (EAthenaRespawnType), and with
     // InfiniteRespawnExceptStorm not one the storm killed (PlayerState's DeathInfo). The pawn's death handler (4.2

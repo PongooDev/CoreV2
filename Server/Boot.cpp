@@ -614,7 +614,7 @@ static void InstallHooks()
             AFortMinigame::HookNatives();
             // Creative's creature spawner (8.00 on, #566): its rift, the rift's RiftCreated event and the settings its knobs pick.
             ABuildingProp_DeimosSpawner::HookVTables();
-            // 10.40 Creative (#847): the creature placer's rift as its game sets up.
+            // 10.40+ Creative (#847): the creature placer's rift as its game sets up.
             ABuildingProp_CreaturePlacer::HookVTables();
             // 11.00 Creative: the Lock Device (LockObject, stripped).
             ABuildingProp_LockDevice::HookVTables();
@@ -638,6 +638,8 @@ static void InstallHooks()
             UFortActorOptionsComponent::HookCallSites();
             // 9.20+ Creative (#714): the devices' channels (trigger to receiver messages, stripped).
             UFortGameplayMessageDispatcherComponent::HookMessageComponents();
+            // 10.31+ Creative: the creature placer's channel as its creature is eliminated (SendTriggerMessage, stripped).
+            ABuildingProp_CreaturePlacer::HookCallSites();
             AAthenaCreativeRift::HookVTables();
             // 8.00+ Creative (#596): an island's Time of Day setting, its own time of day manager.
             UFortVolumeTimeOfDayComponent::HookVTables();

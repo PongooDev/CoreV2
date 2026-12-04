@@ -1,10 +1,17 @@
 #include "pch.h"
 #include "Building/BuildingProp_CreaturePlacer.h"
+#include "Creative/FortGameplayTriggerMessageComponent.h"
 #include "Finder.h"
+#include "GameFramework/Controller.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
+#include "Minigame/FortMinigame.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "UObject/Class.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
 void ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation(uint8_t NewMinigameState)
 {
@@ -13,6 +20,9 @@ void ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation(uint8_t N
     // nullsub_2), then a placer not enabled on the game's state turns its rift off (AAthenaCreativeRift 0xF8A430) until
     // its Turn On receiver. The spawn is Core's restored SpawnRift, before the build's own body runs the rest. Core's: one
     // rift at a time, as MinigameEnded destroys only the one it has (DestroyRift).
+    // 11.00 on (11.01 0x14FD8E0): only "if (bEnabledOnGameState && NewMinigameState == GameStateEnable) switch the rift on"
+    // is left, and nothing in the native code or BP_CreaturePlacer spawns the rift any more. Best guess: 10.40's spawn.
+    // OnOverrideAssetsLoaded (0x1500610) is whole and leaves the new rift off until that switch or Turn On.
     if (NewMinigameState == SpawnRiftState && bEnableCreativeCreatureSpawners && Role == ROLE_Authority && !CreativeRift)
     {
         SpawnRift();
@@ -48,6 +58,18 @@ bool ABuildingProp_CreaturePlacer::FindStrippedSpawnRift(uintptr_t Function, uin
     return false;
 }
 
+bool ABuildingProp_CreaturePlacer::IsSwitchOnOnly(uintptr_t Function)
+{
+    // 11.01 0x14FD8E0: "cmp byte ptr [rcx+bEnabledOnGameState], 0; jz; cmp dl, [rcx+GameStateEnable]; jnz".
+    if (!Function || !Member_bEnabledOnGameState.IsAvailable() || !Member_GameStateEnable.IsAvailable())
+    {
+        return false;
+    }
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Function);
+    return Code[0] == 0x80 && Code[1] == 0xB9 && *reinterpret_cast<const int32_t*>(Code + 2) == Member_bEnabledOnGameState.GetOffsetChecked() && Code[6] == 0x00 && Code[7] == 0x74
+        && Code[9] == 0x3A && Code[10] == 0x91 && *reinterpret_cast<const int32_t*>(Code + 11) == Member_GameStateEnable.GetOffsetChecked() && Code[15] == 0x75;
+}
+
 void ABuildingProp_CreaturePlacer::HookVTables()
 {
 #if WITH_SERVER_CODE
@@ -65,7 +87,12 @@ void ABuildingProp_CreaturePlacer::HookVTables()
         Log::Error(L"Finder: ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation slot not found");
         return;
     }
-    if (!FindStrippedSpawnRift(reinterpret_cast<uintptr_t>(VTable[Index]), SpawnRiftState))
+    const uintptr_t Implementation = reinterpret_cast<uintptr_t>(VTable[Index]);
+    if (Packed::Changelist() >= 9562734 && IsSwitchOnOnly(Implementation))
+    {
+        SpawnRiftState = EFortMinigameState::GetSetup();
+    }
+    else if (!FindStrippedSpawnRift(Implementation, SpawnRiftState))
     {
         Log::Info(L"Finder: ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation (slot 0x{:X}) spawns no rift in this build", Index);
         return;
@@ -79,5 +106,57 @@ void ABuildingProp_CreaturePlacer::HookVTables()
         reinterpret_cast<void**>(&MinigameStateChangedOriginal));
     Log::Info(L"Finder: ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation (slot 0x{:X}) lost its SpawnRift call (state {}), restored through ABuildingProp_AISpawner::SpawnRift",
         Index, SpawnRiftState);
+#endif
+}
+
+// 10.31 0x13C9E90, 10.40 0x13C8C80, 11.01 0x14FE4E0: "if (CreatureKilledTransmitComponent && Killer)", then a tail jump into
+// the shared empty function. AFortAIPawn's damage (11.01 0x1A6D060) calls it through the rift (AAthenaCreativeRift 0x10737B0
+// -> ParentTrap) as the pawn's health runs out, with the damage's instigating controller: a player's, an AI's, or none for
+// the storm or a fall, which the build's own check drops.
+void ABuildingProp_CreaturePlacer::SendCreatureKilledMessageCall(UFortGameplayTriggerMessageComponent* TransmitComponent, AController* Killer)
+{
+#if WITH_SERVER_CODE
+    const AActor* Placer = TransmitComponent->GetOwner();
+    UE_LOG(LogFortBuilding, Log, TEXT("ABuildingProp_CreaturePlacer::NotifyAIPawnKilled: %s's creature was eliminated by %s"), Placer ? *Placer->GetName() : TEXT("None"), *Killer->GetName());
+    TransmitComponent->SendTriggerMessage(Killer);
+#endif
+}
+
+void ABuildingProp_CreaturePlacer::HookCallSites()
+{
+#if WITH_SERVER_CODE
+    UClass* Class = StaticClass();
+    UFunction* DestroyRiftFunction = Class ? FindStaticFunction_DestroyRift() : nullptr;
+    if (!DestroyRiftFunction || !Member_CreatureKilledTransmitComponent.IsAvailable())
+    {
+        return;
+    }
+    UFunction* SendTriggerMessage = UFortGameplayTriggerMessageComponent::StaticClass() ? UFortGameplayTriggerMessageComponent::FindStaticFunction_SendTriggerMessage() : nullptr;
+    if (!SendTriggerMessage || SendTriggerMessage->GetNativeFunc() != &UFortGameplayTriggerMessageComponent::execSendTriggerMessage)
+    {
+        Log::Info(L"Hook ABuildingProp_CreaturePlacer::NotifyAIPawnKilled: not restored, SendTriggerMessage isn't restored in this build");
+        return;
+    }
+    // NotifyAIPawnKilled comes a few virtuals after DestroyRift (BuildingProp_AISpawner.cpp): the one reading the component.
+    UObject* Default = Class->GetDefaultObject(false);
+    void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    const int32_t DestroyRiftSlot = Finder::ImplementationIndex(DestroyRiftFunction);
+    for (int32_t Index = DestroyRiftSlot + 1; VTable && DestroyRiftSlot >= 0 && Index <= DestroyRiftSlot + 6; ++Index)
+    {
+        // "mov rcx, [rcx+CreatureKilledTransmitComponent]; test rcx, rcx; jz; test r8, r8; jz; mov rdx, r8; jmp nullsub"
+        uint8_t* Code = static_cast<uint8_t*>(VTable[Index]);
+        if (Code[0] == 0x48 && Code[1] == 0x8B && Code[2] == 0x89 && *reinterpret_cast<const int32_t*>(Code + 3) == Member_CreatureKilledTransmitComponent.GetOffsetChecked()
+            && Code[7] == 0x48 && Code[8] == 0x85 && Code[9] == 0xC9 && Code[10] == 0x74 && Code[12] == 0x4D && Code[13] == 0x85 && Code[14] == 0xC0 && Code[15] == 0x74
+            && Code[17] == 0x49 && Code[18] == 0x8B && Code[19] == 0xD0 && Code[20] == 0xE9 && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Code + 20), 1, 5)))
+        {
+            if (Hooks::RedirectCall(L"ABuildingProp_CreaturePlacer::NotifyAIPawnKilled -> UFortGameplayTriggerMessageComponent::SendTriggerMessage", Code + 20, reinterpret_cast<void*>(&SendCreatureKilledMessageCall)))
+            {
+                Log::Info(L"Finder: ABuildingProp_CreaturePlacer::NotifyAIPawnKilled (slot 0x{:X}) lost its SendTriggerMessage call (+0x{:X}), restored",
+                    Index, reinterpret_cast<uintptr_t>(Code + 20) - Finder::ImageBase());
+            }
+            return;
+        }
+    }
+    Log::Info(L"Finder: ABuildingProp_CreaturePlacer::NotifyAIPawnKilled has no stripped SendTriggerMessage call in this build");
 #endif
 }

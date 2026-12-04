@@ -15,7 +15,11 @@ class UFortMinigameStatFilter : public UObject
 
 public:
     DefineUFunction(Matches)
+    DefineUFunction(Accumulate)
     // A BlueprintNativeEvent: called through ProcessEvent, so a filter Blueprint's override answers.
     bool Matches(uint8_t InStatEvent, UObject* InTargetObject, AFortPlayerController* InPlayerController, const FGameplayTagContainer& InTargetTags,
         const FGameplayTagContainer& InSourceTags, const FGameplayTagContainer& InContextTags) const;
+    // Another BlueprintNativeEvent (8.30+): the count that A and B make together. Their sum, but a time's
+    // (MinigameStat_Time) is the lower one above 0.
+    int32_t Accumulate(int32_t A, int32_t B) const;
 };

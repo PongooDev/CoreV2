@@ -46,6 +46,7 @@
 #include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameClasses, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameStats, Log, All);
 
 namespace
 {
@@ -1914,6 +1915,81 @@ DEFINE_FUNCTION(AFortMinigame::execRefreshGameRulesPreview)
     P_NATIVE_END;
 }
 
+void AFortMinigame::SetLapTimeStat(AFortPlayerController* PlayerController, float LapTimeSeconds)
+{
+#if WITH_SERVER_CODE
+    UClass* const Filter = LapTimeStatFilter;
+    AFortPlayerState* const PlayerState = PlayerController
+        ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(static_cast<AController*>(PlayerController)->PlayerState))) : nullptr;
+    if (!PlayerState || !Filter || !Filter->IsChildOf(UFortMinigameStatFilter::StaticClass()) || !CanChangeStats(this, Role, CurrentState))
+    {
+        return;
+    }
+    // In milliseconds, as NotifyStatEvent makes the completion time (11.01 0x1893488). 0 is a time the filter doesn't have.
+    const int32_t LapTime = FMath::RoundToInt(LapTimeSeconds * 1000.0f);
+    if (LapTime <= 0)
+    {
+        return;
+    }
+
+    const UFortMinigameStatFilter* const FilterDefault = static_cast<const UFortMinigameStatFilter*>(Filter->GetDefaultObject());
+    const auto KeepBest = [this, Filter, FilterDefault, LapTime](UFunction* Get, UFunction* Set, auto&& SetOwner)
+    {
+        Reflection::FParams GetParams(Get, true);
+        if (!SetOwner(GetParams) || !GetParams.Set(L"InFilter", Filter) || !GetParams.Call(this))
+        {
+            return -1;
+        }
+        const int32_t Best = FilterDefault->Accumulate(GetParams.Take<int32_t>(L"ReturnValue"), LapTime);
+        Reflection::FParams SetParams(Set, true);
+        return SetOwner(SetParams) && SetParams.Set(L"InFilter", Filter) && SetParams.Set(L"InValue", Best) && SetParams.Call(this) ? Best : -1;
+    };
+    const int32_t PlayerBest = KeepBest(FindStaticFunction_GetStatForPlayer(), FindStaticFunction_SetStatForPlayer(),
+        [PlayerState](Reflection::FParams& Params) { return Params.Set(L"InPlayer", reinterpret_cast<UObject*>(PlayerState)); });
+    const int32_t BucketIndex = GetBucketForPlayerState(PlayerState);
+    const int32_t BucketBest = BucketIndex == -1 ? -1 : KeepBest(FindStaticFunction_GetStatForPlayerBucket(), FindStaticFunction_SetStatForPlayerBucket(),
+        [BucketIndex](Reflection::FParams& Params) { return Params.Set(L"BucketIndex", BucketIndex); });
+    const int32_t GroupBest = KeepBest(FindStaticFunction_GetStatForGroup(), FindStaticFunction_SetStatForGroup(), [](Reflection::FParams&) { return true; });
+    UE_LOG(LogFortMinigameStats, Log, TEXT("SetLapTimeStat: %s's lap took %d ms (best %d, bucket %d's %d, the game's %d)"), *PlayerState->GetPlayerName(), LapTime, PlayerBest,
+        BucketIndex, BucketBest, GroupBest);
+#endif
+}
+
+DEFINE_FUNCTION(AFortMinigame::execSetLapTimeStat)
+{
+    P_GET_OBJECT(AFortPlayerController, Z_Param__PlayerController);
+    P_GET_PROPERTY(UFloatProperty, Z_Param__LapTimeSeconds);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->SetLapTimeStat(Z_Param__PlayerController, Z_Param__LapTimeSeconds);
+    P_NATIVE_END;
+}
+
+void AFortMinigame::HookLapTimeNative()
+{
+#if WITH_SERVER_CODE
+    UFunction* const LapTime = FindStaticFunction_SetLapTimeStat();
+    if (Packed::Changelist() < 9562734 || !LapTime)
+    {
+        return;
+    }
+    if (!Finder::StrippedBodyCall(LapTime, &Finder::IsStubFunction))
+    {
+        Log::Info(L"Finder: AFortMinigame::SetLapTimeStat isn't stripped in this build, left alone");
+        return;
+    }
+    if (!Member_LapTimeStatFilter.IsAvailable() || !UFortMinigameStatFilter::StaticClass() || !UFortMinigameStatFilter::FindStaticFunction_Accumulate()
+        || !FindStaticFunction_GetBucketForPlayerState() || !FindStaticFunction_GetStatForPlayer() || !FindStaticFunction_SetStatForPlayer()
+        || !FindStaticFunction_GetStatForPlayerBucket() || !FindStaticFunction_SetStatForPlayerBucket() || !FindStaticFunction_GetStatForGroup() || !FindStaticFunction_SetStatForGroup())
+    {
+        Log::Error(L"Hook AFortMinigame::SetLapTimeStat: not restored (the filter or the stats' natives not found), so the Timer device's lap times count nothing");
+        return;
+    }
+    LapTime->SetNativeFunc(&execSetLapTimeStat);
+    Log::Info(L"Hook AFortMinigame::SetLapTimeStat: native");
+#endif
+}
+
 void AFortMinigame::HookClassSlotNatives()
 {
 #if WITH_SERVER_CODE
@@ -2351,6 +2427,7 @@ void AFortMinigame::HookNatives()
     if (StaticClass())
     {
         HookClassSlotNatives();
+        HookLapTimeNative();
         Finder::ResolveRestartHealthAndShieldLive();
     }
 

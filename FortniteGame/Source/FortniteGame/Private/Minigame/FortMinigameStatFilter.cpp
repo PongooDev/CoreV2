@@ -16,3 +16,13 @@ bool UFortMinigameStatFilter::Matches(uint8_t InStatEvent, UObject* InTargetObje
     }
     return Params.Take<bool>(L"ReturnValue");
 }
+
+int32_t UFortMinigameStatFilter::Accumulate(int32_t A, int32_t B) const
+{
+    Reflection::FParams Params(FindStaticFunction_Accumulate(), true);
+    if (!Params.Set(L"A", A) || !Params.Set(L"B", B) || !Params.Call(const_cast<UFortMinigameStatFilter*>(this)))
+    {
+        return A;
+    }
+    return Params.Take<int32_t>(L"ReturnValue");
+}

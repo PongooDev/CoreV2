@@ -385,6 +385,20 @@ public:
     DECLARE_FUNCTION(execCancelPendingClassSlotChange);
     DECLARE_FUNCTION(execRefreshGameRulesPreview);
 
+    // 11.00+: a player's lap, from the Timer device (Toy_Floor_Siren: its lap time options and "set lap time" channel).
+    // execSetLapTimeStat reads its parameters and calls the shared empty function (11.01 CL-9728272 0x1E58130, the call at
+    // 0x1E581DF). 10.00-10.40 have it too, not checked. Best guess: LapTimeStatFilter (Minigame_PlayerCreated's
+    // MinigameStat_LapTime) keeps the best lap of the player, their bucket and the game, in milliseconds as its FormatStat
+    // reads it, through the intact natives.
+    DefineUProperty(UClass*, LapTimeStatFilter)
+    DefineUFunction(SetLapTimeStat)
+    DefineUFunction(GetStatForGroup)
+    DefineUFunction(SetStatForPlayer)
+    DefineUFunction(SetStatForPlayerBucket)
+    DefineUFunction(SetStatForGroup)
+    void SetLapTimeStat(AFortPlayerController* PlayerController, float LapTimeSeconds);
+    DECLARE_FUNCTION(execSetLapTimeStat);
+
     DECLARE_FUNCTION(execTeleportPlayersToStartLocations);
     DECLARE_FUNCTION(execClearPlayerInventories);
     DECLARE_FUNCTION(execClearPlayerInventory);
@@ -412,6 +426,7 @@ private:
     static bool SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay);
     static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
     static void HookClassSlotNatives();
+    static void HookLapTimeNative();
     static inline bool bClassSlotsRestored = false;
     static inline void (*SetupGameRules)(AFortMinigame* This, bool bPreview) = nullptr;
 

@@ -10781,6 +10781,93 @@ bool Finder::ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive()
     return true;
 }
 
+bool Finder::ResolveMutatorIteratorLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::FFortMutatorIterator_Next != nullptr;
+    }
+    bSearched = true;
+    // The game's loop over the mutators of an actor's surroundings. Its stat's name is in the step to a context's mutators
+    // (CL-10082788 0x13939F0, CL-9380822 0x121EF50, CL-6337466 0x1063FF0), which begins with the context's first mutator:
+    // xor edx, edx; mov rcx, this; call Next. Next (0x1393B90, 0x121F0B0, 0x1064150) tells the last mutator that it is done
+    // and the new one whose turn it is through the same slot (call qword ptr [rax+disp32]; 0xCE, 0xCD, 0xC6), and jumps back
+    // to the step once the context has no more.
+    for (const uintptr_t StringRef : Finder::StringRefs(L"STAT_Fort_Mutator_Iterator"))
+    {
+        const uintptr_t StartContext = Finder::FunctionStart(StringRef);
+        const uintptr_t StartContextEnd = StartContext ? Finder::FunctionEnd(StartContext) : 0;
+        for (const auto& [Site, Next] : StartContextEnd ? Finder::DirectCalls(StartContext, StartContextEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            const uintptr_t NextEnd = Next != StartContext && Finder::FunctionStart(Next) == Next ? Finder::FunctionEnd(Next) : 0;
+            if (NextEnd < Next + 5 || Byte(NextEnd - 5) != 0xE9 || RelativeTarget(NextEnd - 5, 1, 5) != StartContext)
+            {
+                continue;
+            }
+            for (uintptr_t Call = Next; Call + 6 <= NextEnd; ++Call)
+            {
+                if (Byte(Call) == 0xFF && Byte(Call + 1) == 0x90 && *reinterpret_cast<const int32_t*>(Call + 2) > 0 && *reinterpret_cast<const int32_t*>(Call + 2) % 8 == 0)
+                {
+                    Natives::AFortAthenaMutator_ApplyContextActorIndex = *reinterpret_cast<const int32_t*>(Call + 2) / 8;
+                    Natives::FFortMutatorIterator_StartContext = reinterpret_cast<decltype(Natives::FFortMutatorIterator_StartContext)>(StartContext);
+                    Natives::FFortMutatorIterator_Next = reinterpret_cast<decltype(Natives::FFortMutatorIterator_Next)>(Next);
+                    Log::Info(L"Finder: the mutator iterator: next context 0x{:X}, next mutator 0x{:X}, AFortAthenaMutator::ApplyContextActor slot 0x{:X}", StartContext - Finder::ImageBase(),
+                        Next - Finder::ImageBase(), Natives::AFortAthenaMutator_ApplyContextActorIndex);
+                    return true;
+                }
+            }
+        }
+    }
+    Log::Info(L"Finder: the mutator iterator not found");
+    return false;
+}
+
+bool Finder::ResolveAdjustResourcesEarnedLive(ptrdiff_t ResourcesEarnedMultiplierOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortAthenaMutator_AdjustResourcesEarnedIndex >= 0;
+    }
+    void** const MutatorVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator");
+    void** const EarnedVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_ResourcesEarned");
+    if (!MutatorVTable || !EarnedVTable || ResourcesEarnedMultiplierOffset <= 0)
+    {
+        return false;
+    }
+    bSearched = true;
+    // AFortAthenaMutator_ResourcesEarned's one override: movss xmm0, [rcx+ResourcesEarnedMultiplier]; mov al, 2; mulss xmm0,
+    // [the amount]; movss [the amount], xmm0; ret. The amount is r8, after the pawn, in CL-10082788 (slot 0x151, 0x146C8B0),
+    // CL-9380822 (0x149) and CL-6922310 (0x132), and rdx, without one, in CL-6337466 (0x12F, 0x1105F20).
+    for (int32_t Slot = 1; Slot < 0x200; ++Slot)
+    {
+        const uintptr_t Own = VTableEntry(EarnedVTable, Slot);
+        const uintptr_t Base = VTableEntry(MutatorVTable, Slot);
+        if (!Own || !Base)
+        {
+            break;
+        }
+        if (Own == Base || *reinterpret_cast<const uint32_t*>(Own) != 0x81100FF3 || *reinterpret_cast<const int32_t*>(Own + 4) != static_cast<int32_t>(ResourcesEarnedMultiplierOffset)
+            || Byte(Own + 8) != 0xB0 || Byte(Own + 9) != 0x02)
+        {
+            continue;
+        }
+        const bool bTakesPawn = Byte(Own + 10) == 0xF3 && Byte(Own + 11) == 0x41 && Byte(Own + 12) == 0x0F && Byte(Own + 13) == 0x59 && Byte(Own + 14) == 0x00;
+        const bool bAmountOnly = Byte(Own + 10) == 0xF3 && Byte(Own + 11) == 0x0F && Byte(Own + 12) == 0x59 && Byte(Own + 13) == 0x02;
+        if (bTakesPawn || bAmountOnly)
+        {
+            Natives::AFortAthenaMutator_AdjustResourcesEarnedIndex = Slot;
+            Natives::AFortAthenaMutator_AdjustResourcesEarnedTakesPawn = bTakesPawn;
+            Log::Info(L"Finder: AFortAthenaMutator's FortGameStateAthena_AdjustResourcesEarned is slot 0x{:X} (AFortAthenaMutator_ResourcesEarned's 0x{:X}, {})", Slot, Own - Finder::ImageBase(),
+                bTakesPawn ? L"pawn and amount" : L"the amount alone");
+            return true;
+        }
+    }
+    Log::Error(L"Finder: AFortAthenaMutator's FortGameStateAthena_AdjustResourcesEarned not found, Creative's Harvest Multiplier does nothing");
+    return false;
+}
+
 bool Finder::ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffset)
 {
     static bool bSearched = false;

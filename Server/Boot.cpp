@@ -589,6 +589,12 @@ static void InstallHooks()
             // 6.31 on: the slot the eliminations of Team Rumble and the other respawn modes are scored by, found here so a
             // boot's log says whether it is (#906).
             AFortAthenaMutator::HasOnPostEarnedKill();
+            // 9.00 on: the slot of Creative's Harvest Multiplier and the mutator loop that reaches it, found here so a boot's log
+            // says whether it works.
+            if (Finder::ResolveAdjustResourcesEarnedLive(AFortAthenaMutator_ResourcesEarned::ResourcesEarnedMultiplierOffset()))
+            {
+                FFortMutatorIterator::IsAvailable();
+            }
             // 10.40's Arsenal (Gun Game): the tier weapons, the server half of OnGamePhaseChanged and the kill handler (#888).
             AFortAthenaMutator_GG::HookNatives();
             // 10.40's The Combine: the player's control type, stripped from DetermineControlType (#850).

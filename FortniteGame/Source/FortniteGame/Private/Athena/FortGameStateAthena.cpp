@@ -271,6 +271,30 @@ void AFortGameStateAthena::ModifyNamedWeights(const UObject* WorldContextObject,
     }
 }
 
+void AFortGameStateAthena::AdjustResourcesEarned(APawn* Pawn, float& ResourcesEarned)
+{
+#if WITH_SERVER_CODE
+    if (!Pawn || !AFortAthenaMutator_ResourcesEarned::StaticClass() || !FFortMutatorIterator::IsAvailable())
+    {
+        return;
+    }
+    const float Earned = ResourcesEarned;
+    for (FFortMutatorIterator It(reinterpret_cast<const AActor*>(Pawn), this); It; ++It)
+    {
+        if (It->FortGameStateAthena_AdjustResourcesEarned(Pawn, ResourcesEarned) == 2)
+        {
+            break;
+        }
+    }
+    static bool bLogged = false;
+    if (!bLogged && ResourcesEarned != Earned)
+    {
+        bLogged = true;
+        Log::Info(L"AdjustResourcesEarned: {}'s hit earns {:.2f} resources, not {:.2f}, by the match's harvest multiplier", Pawn->GetName().ToStdString(), ResourcesEarned, Earned);
+    }
+#endif
+}
+
 bool AFortGameStateAthena::ApplyMutatorHealthAndShield(AController* Controller)
 {
 #if WITH_SERVER_CODE

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Building/BuildingSMActor.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortGameStateAthena.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Building/BuildingContainer.h"
@@ -298,6 +299,7 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
     UAbilitySystemComponent* AbilitySystemComponent = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(InstigatorPawn);
     int32_t ResourceCount = 0;
     float ResourcesPerHealth = 0.0f;
+    bool bEarnsResources = true;
     if (ResourceItem)
     {
         if (MaxResourcesToSpawn < 0)
@@ -321,6 +323,13 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
             {
                 Amount = Harvested;
             }
+        }
+        // 🟡 The call's place is a best guess: after the player's own harvest bonus, before the fraction is carried over.
+        UWorld* const AmountWorld = GetWorld();
+        if (AFortGameStateAthena* const GameState = AmountWorld ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(AmountWorld->GetGameState())) : nullptr)
+        {
+            GameState->AdjustResourcesEarned(InstigatorPawn, Amount);
+            bEarnsResources = Amount > 0.0f;
         }
         Amount += ResourceRemainder();
         ResourceCount = static_cast<int32_t>(Amount);
@@ -350,7 +359,7 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
     {
         bDestroyed = true;
         UAthenaNavSystem::AddDirtyArea(this);
-        ResourceCount = FMath::Max(ResourceCount, ResourceItem && ResourcesPerHealth != 0.0f ? 1 : 0);
+        ResourceCount = FMath::Max(ResourceCount, ResourceItem && ResourcesPerHealth != 0.0f && bEarnsResources ? 1 : 0);
 
         const FName LootTierKey = DestructionLootTierKey;
         if (!LootTierKey.IsNone() && bDropDestructionLoot)

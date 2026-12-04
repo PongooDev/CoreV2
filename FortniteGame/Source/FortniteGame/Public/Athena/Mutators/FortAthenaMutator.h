@@ -5,6 +5,7 @@
 #include "GameFramework/Info.h"
 #include "GameplayEffect.h"
 #include "Reflection.h"
+#include "UObject/WeakObjectPtr.h"
 
 #include <map>
 
@@ -56,9 +57,53 @@ public:
     // whose last player died waits for the match's end for its place. Returns the slot's answer, 0 where the build has no slot.
     uint8_t FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied(bool& bOutShouldDefer, AController* Controller);
 
+    // 21.40's FortGameStateAthena_AdjustResourcesEarned: the resources Pawn's hit on a building earns (9.00 passes the
+    // amount alone). Returns the slot's answer, 0 where the build has no slot.
+    uint8_t FortGameStateAthena_AdjustResourcesEarned(APawn* Pawn, float& ResourcesEarned);
+
     // Core's: Count of ItemDefinition to each player still in the match (the game mode's AlivePlayers) and each of
     // Core's player bots, for the give-items mutators. Returns the players given it.
     int32_t GiveItemToAllPlayers(UFortWorldItemDefinition* ItemDefinition, int32_t Count) const;
+};
+
+// The game's own loop over the mutators that may have a say about an actor, for the calls of it that went with the server
+// code: the island the actor is on (its settings, then its game's), then the match's. Each of them is told the actor
+// (ApplyContextActor) while it is the current one, which the team and class settings answer by. The layout is 9.00's to
+// 11.11's (CL-10082788's constructor 0x1365710; 9.00 and 10.40 have it inline). Core's name; the game's stat for it is
+// STAT_Fort_Mutator_Iterator.
+class FFortMutatorIterator
+{
+public:
+    FFortMutatorIterator(const AActor* Actor, AFortGameStateAthena* GameState);
+    ~FFortMutatorIterator();
+    FFortMutatorIterator(const FFortMutatorIterator&) = delete;
+    FFortMutatorIterator& operator=(const FFortMutatorIterator&) = delete;
+
+    static bool IsAvailable();
+
+    explicit operator bool() const { return Current != nullptr; }
+    AFortAthenaMutator* operator->() const { return Current; }
+    FFortMutatorIterator& operator++();
+
+private:
+    TArray<AActor*> Contexts;
+    FWeakObjectPtr ContextActor;
+    int32_t ContextIndex = 0;
+    int32_t MutatorIndex = 0;
+    TArray<AFortAthenaMutator*> Mutators;
+    AFortAthenaMutator* Current = nullptr;
+    bool bOnlyActive = true;
+};
+static_assert(sizeof(FFortMutatorIterator) == 0x40);
+
+// Scales what a hit on a building earns: Creative's Harvest Multiplier (CreativeMutator_HarvestRate_C, 9.00 on), 0 to 10.
+class AFortAthenaMutator_ResourcesEarned : public AFortAthenaMutator
+{
+    DefineUnrealClass(AFortAthenaMutator_ResourcesEarned, FortniteGame)
+
+public:
+    DefineUProperty(float, ResourcesEarnedMultiplier)
+    static ptrdiff_t ResourcesEarnedMultiplierOffset() { return StaticClass() && Member_ResourcesEarnedMultiplier.IsAvailable() ? Member_ResourcesEarnedMultiplier.GetOffsetChecked() : -1; }
 };
 
 // Team Rumble's mutator (6.31's Playlist_Respawn_24, RespawnMutator_C). Its FortGameStateAthena_OnPostEarnedKill scores

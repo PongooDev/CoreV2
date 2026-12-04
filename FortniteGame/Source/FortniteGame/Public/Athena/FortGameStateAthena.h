@@ -319,6 +319,11 @@ public:
     // FortGameStateAthena_ModifyNamedWeights): 8.51's live event mutator's (the Unvaulting's winner). Empty without any.
     void ModifyNamedWeights(TMap<FName, float>& NamedWeights) const;
     static void ModifyNamedWeights(const UObject* WorldContextObject, TMap<FName, float>& NamedWeights);
+    // What Pawn's hit on a building earns, as the mutators have it: Creative's Harvest Multiplier (9.00+), and a team's or
+    // class's. 21.40 names the mutators' side, FortGameStateAthena_AdjustResourcesEarned; the game state's own went with the
+    // harvest it was called from (ABuildingSMActor::AttemptSpawnResources). As its neighbours do it (AdjustMaxWorldResource,
+    // CL-10082788 0x133C120), the first mutator that answers is the last asked.
+    void AdjustResourcesEarned(APawn* Pawn, float& ResourcesEarned);
     // The gravity a new pawn gets (7.30 CL-4834550 0xD4D100, which AFortGameModeAthena::FinishRestartPlayer, 0xD1A0B0,
     // asks before it gives a restarted player's pawn SetGravityJumpMultipliers): the first of the list's mutators that
     // answers, here its active gravity mutators. False when none does, or the build has none.

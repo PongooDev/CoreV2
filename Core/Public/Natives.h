@@ -787,6 +787,16 @@ namespace Natives
     // own generation from the current SafeZonePhase on, with bAll every location at the centre itself; then
     // bSafeZoneLocationsInitialized. The storm mutators' calls pass true for the flag before bAll.
     inline void (*AFortGameModeAthena_CenterSafeZoneLocations)(AFortGameModeAthena* This, const FVector& Center, bool bKeepCenter, bool bAll) = nullptr;
+    // The game's loop over the mutators of an actor's surroundings (FFortMutatorIterator, its name Core's): the step to a
+    // context's mutators (CL-10082788 0x13939F0) and to one of them (0x1393B90), which leave Current null at the end.
+    inline void (*FFortMutatorIterator_StartContext)(void* This, int32_t ContextIndex) = nullptr;
+    inline void (*FFortMutatorIterator_Next)(void* This, int32_t MutatorIndex) = nullptr;
+    // AFortAthenaMutator::ApplyContextActor (21.40's name; CL-10082788 slot 0xCE): void (Mutator, const AActor*). -1 where not found.
+    inline int32_t AFortAthenaMutator_ApplyContextActorIndex = -1;
+    // AFortAthenaMutator's FortGameStateAthena_AdjustResourcesEarned (21.40's name; CL-10082788 slot 0x151): char (Mutator,
+    // APawn*, float&), in 9.00 char (Mutator, float&); 2 answers. -1 where not found.
+    inline int32_t AFortAthenaMutator_AdjustResourcesEarnedIndex = -1;
+    inline bool AFortAthenaMutator_AdjustResourcesEarnedTakesPawn = false;
     inline int32_t IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex = -1;
     inline void (*UFortQueryItemType_Goal_SetContextHelper)(void* ContextData, const FScriptArray& Goals) = nullptr;
     inline ptrdiff_t UNavigationSystem_NavBuildingLockFlags = -1;

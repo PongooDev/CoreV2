@@ -831,6 +831,12 @@ namespace Finder
     // AFortAthenaMutator's FortGameModeAthena_InitializeSafeZoneLocations and BeginPlay slots and the game mode's
     // AFortGameModeAthena_CenterSafeZoneLocations, off AFortAthenaMutator_Storm, which keeps both.
     bool ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffset);
+    // The game's loop over an actor's mutators (Natives::FFortMutatorIterator_StartContext and _Next) and
+    // AFortAthenaMutator's ApplyContextActor slot.
+    bool ResolveMutatorIteratorLive();
+    // AFortAthenaMutator's FortGameStateAthena_AdjustResourcesEarned slot, and whether it takes the pawn, off
+    // AFortAthenaMutator_ResourcesEarned's override.
+    bool ResolveAdjustResourcesEarnedLive(ptrdiff_t ResourcesEarnedMultiplierOffset);
     // Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter, off the game mode's OnPlaylistDataLoaded (11.00+).
     bool ResolveFlightPathWithCenterLive(ptrdiff_t FlightPathInitializedOffset);
     bool ResolvePickupGivenLive();

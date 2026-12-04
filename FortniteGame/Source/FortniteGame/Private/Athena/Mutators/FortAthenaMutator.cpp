@@ -5,6 +5,7 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Creative/FortVolume.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "FortTeamInfo.h"
@@ -84,6 +85,60 @@ uint8_t AFortAthenaMutator::FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnP
     }
 #endif
     return 0;
+}
+
+uint8_t AFortAthenaMutator::FortGameStateAthena_AdjustResourcesEarned(APawn* Pawn, float& ResourcesEarned)
+{
+#if WITH_SERVER_CODE
+    if (Finder::ResolveAdjustResourcesEarnedLive(AFortAthenaMutator_ResourcesEarned::ResourcesEarnedMultiplierOffset()))
+    {
+        return Natives::AFortAthenaMutator_AdjustResourcesEarnedTakesPawn ? CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_AdjustResourcesEarnedIndex, Pawn, &ResourcesEarned)
+            : CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_AdjustResourcesEarnedIndex, &ResourcesEarned);
+    }
+#endif
+    return 0;
+}
+
+bool FFortMutatorIterator::IsAvailable()
+{
+    return Finder::ResolveMutatorIteratorLive();
+}
+
+FFortMutatorIterator::FFortMutatorIterator(const AActor* Actor, AFortGameStateAthena* GameState)
+    : ContextActor(reinterpret_cast<const UObject*>(Actor))
+{
+#if WITH_SERVER_CODE
+    if (!IsAvailable() || !GameState)
+    {
+        return;
+    }
+    // CL-10082788 0x1365710: the actor's own contexts where it is an IFortMutatorContext, else the volume it is in; then the
+    // game state. No pawn or controller is one.
+    AFortVolumeManager* const VolumeManager = Actor && AFortVolumeManager::StaticClass() ? AFortVolumeManager::Get(reinterpret_cast<const UObject*>(Actor)) : nullptr;
+    if (AFortVolume* const Volume = VolumeManager ? VolumeManager->GetVolumeForActor(Actor) : nullptr)
+    {
+        Contexts.Add(Volume);
+    }
+    Contexts.Add(GameState);
+    Natives::FFortMutatorIterator_StartContext(this, 0);
+#endif
+}
+
+FFortMutatorIterator::~FFortMutatorIterator()
+{
+    if (Current)
+    {
+        CallVirtual<void>(Current, Natives::AFortAthenaMutator_ApplyContextActorIndex, static_cast<const AActor*>(nullptr));
+    }
+}
+
+FFortMutatorIterator& FFortMutatorIterator::operator++()
+{
+    if (Current)
+    {
+        Natives::FFortMutatorIterator_Next(this, MutatorIndex + 1);
+    }
+    return *this;
 }
 
 int32_t AFortAthenaMutator::GiveItemToAllPlayers(UFortWorldItemDefinition* ItemDefinition, int32_t Count) const

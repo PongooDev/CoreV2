@@ -1,0 +1,169 @@
+#include "pch.h"
+#include "STW/FortGameStateBoss.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "Log.h"
+#include "Logging/LogMacros.h"
+#include "Missions/FortMission.h"
+#include "Pawns/FortPawn.h"
+#include "Player/FortPlayerController.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/UObjectIterator.h"
+#include "UObject/WeakObjectPtr.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortBossFight, Log, All);
+
+namespace
+{
+    // 21.40's AFortGameStateBoss::FightStats (FFortBossFightStats) and bSentAnalytics. Kept here: the old builds' class
+    // has 0x10 unreflected bytes of its own, and what they hold isn't known.
+    struct FBossFight
+    {
+        TWeakObjectPtr<AFortGameStateBoss> GameState;
+        float StartTime = 0.0f;
+        bool bSentAnalytics = false;
+        int32_t LoggedEvents = 0;
+    };
+    FBossFight Fight;
+
+    FBossFight& GetFight(AFortGameStateBoss* GameState)
+    {
+        if (Fight.GameState.Get() != GameState)
+        {
+            Fight = FBossFight();
+            Fight.GameState = GameState;
+        }
+        return Fight;
+    }
+}
+
+void AFortGameStateBoss::CountPlayers(int32_t& OutPlayersAlive, int32_t& OutTotalPlayers) const
+{
+    OutPlayersAlive = 0;
+    OutTotalPlayers = 0;
+    for (TObjectIterator<AFortPlayerController> It; It; ++It)
+    {
+        AFortPlayerController* PlayerController = *It;
+        if (PlayerController->GetWorld() != GetWorld() || PlayerController->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject))
+        {
+            continue;
+        }
+        ++OutTotalPlayers;
+        AFortPawn* Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(PlayerController->Pawn)));
+        OutPlayersAlive += Pawn && !Pawn->IsDead() ? 1 : 0;
+    }
+}
+
+void AFortGameStateBoss::BossSpawned()
+{
+#if WITH_SERVER_CODE
+    FBossFight& Current = GetFight(this);
+    UWorld* World = GetWorld();
+    Current.StartTime = World ? World->GetTimeSeconds() : 0.0f;
+    Current.bSentAnalytics = false;
+    int32_t PlayersAlive = 0;
+    int32_t TotalPlayers = 0;
+    CountPlayers(PlayersAlive, TotalPlayers);
+    UE_LOG(LogFortBossFight, Log, TEXT("BossSpawned: the fight starts at %.1f, difficulty %.1f, %d of %d player(s) alive"), Current.StartTime,
+        static_cast<float>(GameDifficulty), PlayersAlive, TotalPlayers);
+#endif
+}
+
+void AFortGameStateBoss::BossKilled()
+{
+#if WITH_SERVER_CODE
+    SendAnalytics(TEXT("BossKilled"));
+#endif
+}
+
+void AFortGameStateBoss::AllPlayersDied()
+{
+#if WITH_SERVER_CODE
+    SendAnalytics(TEXT("AllPlayersDied"));
+#endif
+}
+
+// Epic sent the fight's stats to its analytics here, once per fight. Core has no such service, so they go to the log.
+void AFortGameStateBoss::SendAnalytics(const wchar_t* Outcome)
+{
+    FBossFight& Current = GetFight(this);
+    if (Current.bSentAnalytics)
+    {
+        return;
+    }
+    Current.bSentAnalytics = true;
+    UWorld* World = GetWorld();
+    int32_t PlayersAlive = 0;
+    int32_t TotalPlayers = 0;
+    CountPlayers(PlayersAlive, TotalPlayers);
+    UE_LOG(LogFortBossFight, Log, TEXT("%s: after %.1f s, %d of %d player(s) alive"), Outcome, (World ? World->GetTimeSeconds() : 0.0f) - Current.StartTime,
+        PlayersAlive, TotalPlayers);
+}
+
+void AFortGameStateBoss::LogMissionEvent(const AFortMission* Mission, const FFortMissionEvent& MissionEvent)
+{
+#if WITH_SERVER_CODE
+    UWorld* World = Mission && bHasBossGameState ? Mission->GetWorld() : nullptr;
+    AFortGameStateBoss* GameState = World ? Cast<AFortGameStateBoss>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    constexpr int32_t MaxLoggedEvents = 500;
+    if (!GameState || GetFight(GameState).LoggedEvents >= MaxLoggedEvents)
+    {
+        return;
+    }
+    ++Fight.LoggedEvents;
+    UE_LOG(LogFortBossFight, Log, TEXT("%s: mission event %s"), *Mission->GetName(), *MissionEvent.EventType.ToString());
+#endif
+}
+
+DEFINE_FUNCTION(AFortGameStateBoss::execBossSpawned)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortGameStateBoss*>(Context)->BossSpawned();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortGameStateBoss::execBossKilled)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortGameStateBoss*>(Context)->BossKilled();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortGameStateBoss::execAllPlayersDied)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortGameStateBoss*>(Context)->AllPlayersDied();
+    P_NATIVE_END;
+}
+
+void AFortGameStateBoss::HookNatives()
+{
+    // 11.10 (CL-9901083): the three share one exec (0xA22DA0: P_FINISH and a jump to the shared empty function 0x3CB610),
+    // in 11.01 (CL-9728272) too.
+    bHasBossGameState = StaticClass() != nullptr;
+    if (!bHasBossGameState)
+    {
+        return;
+    }
+    auto Restore = [](UFunction* Function, FNativeFuncPtr Exec, const wchar_t* Name)
+    {
+        if (!Function)
+        {
+            return;
+        }
+        if (!Finder::ExecRunsStub(Function))
+        {
+            Log::Info(L"Finder: AFortGameStateBoss::{} is native in this build", Name);
+            return;
+        }
+        Function->SetNativeFunc(Exec);
+        Log::Info(L"Hook AFortGameStateBoss::{}: native", Name);
+    };
+    Restore(FindStaticFunction_BossSpawned(), &execBossSpawned, TEXT("BossSpawned"));
+    Restore(FindStaticFunction_BossKilled(), &execBossKilled, TEXT("BossKilled"));
+    Restore(FindStaticFunction_AllPlayersDied(), &execAllPlayersDied, TEXT("AllPlayersDied"));
+}

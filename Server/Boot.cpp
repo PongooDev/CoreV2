@@ -113,6 +113,7 @@
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
+#include "STW/FortGameStateBoss.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortPlayerController.h"
@@ -548,6 +549,8 @@ static void InstallHooks()
         UFortMissionTimerComponent::HookNatives();
         AFortMissionStormShield::HookNatives();
         AFortMissionStormSafeZone::HookNatives();
+        // The Storm King's fight reports (Mission_DUDEBRO).
+        AFortGameStateBoss::HookNatives();
         if (Configuration::Get().IsBattleRoyale())
         {
             // The Athena AI controllers' sight (#605), before the first one is made.

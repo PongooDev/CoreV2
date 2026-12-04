@@ -13,6 +13,7 @@
 #include "Missions/FortMissionLibrary.h"
 #include "Missions/FortMissionManager.h"
 #include "Player/FortPlayerController.h"
+#include "STW/FortGameStateBoss.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectIterator.h"
 #include "ReflectionParams.h"
@@ -356,6 +357,7 @@ void AFortMission::BlueprintCustomHandleMissionEvent(const FFortMissionEvent& Mi
 
 void AFortMission::CustomHandleMissionEvent(const FFortMissionEvent& MissionEvent)
 {
+    AFortGameStateBoss::LogMissionEvent(this, MissionEvent);
     CustomHandleMissionEventOG(this, MissionEvent);
 
 #if WITH_SERVER_CODE

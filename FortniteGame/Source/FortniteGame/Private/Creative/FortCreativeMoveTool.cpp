@@ -109,6 +109,17 @@ namespace
         return Value > 0.0f ? 1.0f : (Value < 0.0f ? -1.0f : 0.0f);
     }
 
+    // Where the player looks: the rotation their moves set (UCharacterMovementComponent::ServerMove_Implementation, 11.10
+    // CL-9901083 0x31AD4E0). Only through the getter: Fortnite's controllers override SetControlRotation (0x193D760, in the
+    // protected code) and keep the rotation scrambled, so AController::ControlRotation holds another one (11.11 with yaw 137
+    // set: the member says 291.7). The phone's own camera transform (0x1DD5870) asks the pawn's GetBaseAimRotation, which on
+    // the server is this view once the client has sent its camera.
+    FRotator ServerViewRotation(AFortPlayerControllerAthena* FortPC)
+    {
+        Reflection::FParams Params(reinterpret_cast<UObject*>(FortPC)->FindFunction(FName(L"GetControlRotation", FNAME_Find)), true);
+        return Params.Call(reinterpret_cast<UObject*>(FortPC)) ? Params.Take<FRotator>(L"ReturnValue") : FRotator();
+    }
+
     // 8.51 0x1850950: the building grid point nearest Location (512 across, 384 up).
     FVector SnapToBuildingGrid(const FVector& Location)
     {
@@ -983,13 +994,23 @@ std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent
         Content->Bounds += LocalBox.TransformBy(Transform);
         Content->Actors.Add(FCreativeUserContent::FSavedActor{ std::move(Template), Transform });
     }
-    const FRotator& View = FortPC->ControlRotation;
+    const FRotator View = ServerViewRotation(FortPC);
     Content->Yaw = View.Yaw;
     return Content;
 }
 
 bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content)
 {
+    // What the phone holds goes first: the client let go of it on its side (11.10 0x1DDDFF0). Cancelled, as HandleExitReleased
+    // (0x1DD10E0) and putting the phone away (0x1DC6FD0) do, so the behaviour's ExitCreativeInteraction destroys a copy that
+    // wasn't placed and brings a cut prop back (0x1DC8980, 0x1DC88D0). Without bExited its EndCreativeInteraction leaves the
+    // copy standing where it was held (#915).
+    if (static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
+    {
+        Reflection::FParams Clear(FindStaticFunction_ServerClearMovementMode(), true);
+        Clear.Set(L"bExited", true);
+        Clear.Call(this);
+    }
     APawn* const Pawn = FortPC->GetPawn();
     AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(static_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
     AFortVolumeManager* const VolumeManager = GameState ? static_cast<AFortVolumeManager*>(GameState->VolumeManager) : nullptr;
@@ -999,20 +1020,13 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     {
         return false;
     }
-    // What the phone holds goes first, as the client's ClientExecute did on its side (11.10 0x1DDDFF0) and as the build's
-    // own ServerAddItemToMoveTool does (0x1DDB190).
-    if (static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
-    {
-        Reflection::FParams Clear(FindStaticFunction_ServerClearMovementMode(), true);
-        Clear.Call(this);
-    }
     FFlashCountedActorInfo& Cut = CutActors;
     Cut.Actors.Empty();
     Cut.FlashCounter = static_cast<int8_t>(Cut.FlashCounter + 1);
 
     // Core's: Epic's place for the spawned record isn't known. The content stands before the player, turned with them since
     // they saved it, its near side a little away; the phone then moves it with the view.
-    const FRotator& View = FortPC->ControlRotation;
+    const FRotator View = ServerViewRotation(FortPC);
     float Turn = View.Yaw - Content.Yaw;
     if (Content.bRequiresGridPlacement)
     {
@@ -1080,6 +1094,9 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
         }
         return false;
     }
+    const FVector Stands = static_cast<FTransform&>(SelectionToWorld).Translation;
+    Log::Info(L"Creative phone: {} at ({:.0f}, {:.0f}, {:.0f}) looks pitch {:.0f} yaw {:.0f}: {} actor(s) stand at ({:.0f}, {:.0f}, {:.0f})", NameOf(reinterpret_cast<UObject*>(Pawn)),
+        Origin.X, Origin.Y, Origin.Z, View.Pitch, View.Yaw, Copies.Num(), Stands.X, Stands.Y, Stands.Z);
     if (UFunction* const Complete = FindStaticFunction_ClientAddItemToMoveToolComplete())
     {
         Reflection::FParams Params(Complete, true);
@@ -1134,10 +1151,6 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
     if (!FortPC || !FortPC->GetPawn() || !PlaysetToSpawn)
     {
         Refusal = L"no player or no prefab";
-    }
-    else if (bClientNeedsToWaitForReplication())
-    {
-        Refusal = L"the last copy isn't there yet";
     }
     else if (!FortPC->IsCreativeModeEnabledOnServer())
     {

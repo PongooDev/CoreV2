@@ -138,9 +138,10 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
             }
 
             SyncMissionRewardItems(PlayerController);
-            // 11.10: the results screen's badge waits while it is NotReady (11.10 0x3FD9D30, polled by 0x3FD4BE0). The check
-            // behind it (AFortMission's Leecher members, which no native reads) is stripped, and it leaves private matches
-            // alone (bAreNonpublicMatchesLeecherExempt), which a Core mission is.
+            // 11.10: the results screen's badge waits while it is NotReady (11.10 0x3FD9D30, polled by 0x3FD4BE0). In the
+            // image only AFortPlayerControllerZone's constructor writes it, so the leecher check is stripped. Core has none:
+            // nobody is a leecher (best guess). AFortMission::bAreNonpublicMatchesLeecherExempt is no reason for it, its
+            // constructor (0x18D2CB0) leaves it false.
             if (AFortPlayerControllerZone* const ZoneController = AFortPlayerControllerZone::HasPlayerLeecherStatus() ? Cast<AFortPlayerControllerZone>(PlayerController) : nullptr)
             {
                 ZoneController->PlayerLeecherStatus = ELeecherStatus::GetNonLeecher();

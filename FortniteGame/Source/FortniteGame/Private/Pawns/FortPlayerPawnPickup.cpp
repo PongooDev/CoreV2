@@ -535,4 +535,10 @@ void AFortPlayerPawnAthena::HookPickupNatives()
         const UFortRuntimeOptions* RuntimeOptions = UFortRuntimeOptions::Get();
         Log::Info(L"Pickup: auto pickup: UFortRuntimeOptions::bAutoPickupConsumables is {} (a hotfix may change it)", RuntimeOptions && RuntimeOptions->bAutoPickupConsumables);
     }
+    else if (UFortRuntimeOptions::HasAthenaAutoPickupStackables())
+    {
+        const UFortRuntimeOptions* RuntimeOptions = UFortRuntimeOptions::Get();
+        Finder::ResolvePickupIsAllowedToAutoPickUpLive(UFortRuntimeOptions::AthenaAutoPickupStackablesOffset());
+        Log::Info(L"Pickup: auto pickup: UFortRuntimeOptions::bAthenaAutoPickupStackables is {} (a hotfix may change it)", RuntimeOptions && RuntimeOptions->bAthenaAutoPickupStackables);
+    }
 }

@@ -21587,6 +21587,39 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
     return true;
 }
 
+bool Finder::ResolvePickupIsAllowedToAutoPickUpLive(ptrdiff_t AutoPickupStackablesOffset)
+{
+    static bool bSearched = false;
+    if (bSearched || AutoPickupStackablesOffset <= 0)
+    {
+        return Natives::AFortPickup_IsAllowedToAutoPickUpItemOnServerIndex >= 0;
+    }
+    bSearched = true;
+    UClass* PickupClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPickup");
+    UObject* PickupDefault = PickupClass ? PickupClass->GetDefaultObject() : nullptr;
+    void** VTable = PickupDefault ? *reinterpret_cast<void***>(PickupDefault) : nullptr;
+    // The one virtual of the pickup that reads the option (CL-10082788 slot 0xCB, 0x188E420: cmp byte ptr [rax+0C31h], sil).
+    for (int32_t Index = 0x80; VTable && Index < 0x120; ++Index)
+    {
+        const uintptr_t Entry = VTableEntry(VTable, Index);
+        const uintptr_t EntryEnd = Entry && !Finder::IsStubFunction(Entry) ? Finder::FunctionEnd(Entry) : 0;
+        for (uintptr_t Site = Entry + 2; Site + 4 <= EntryEnd; ++Site)
+        {
+            const uint8_t Opcode = Byte(Site - 2);
+            const uint8_t ModRm = Byte(Site - 1);
+            if (*reinterpret_cast<const int32_t*>(Site) == static_cast<int32_t>(AutoPickupStackablesOffset) && (ModRm & 0xC0) == 0x80 && (ModRm & 0x07) != 0x04
+                && (Opcode == 0x38 || Opcode == 0x3A || Opcode == 0x80 || Opcode == 0xB6))
+            {
+                Natives::AFortPickup_IsAllowedToAutoPickUpItemOnServerIndex = Index;
+                Log::Info(L"Finder: AFortPickup::IsAllowedToAutoPickUpItemOnServer is slot 0x{:X} (0x{:X})", Index, Entry - Finder::ImageBase());
+                return true;
+            }
+        }
+    }
+    Log::Error(L"Finder: AFortPickup::IsAllowedToAutoPickUpItemOnServer not found (bAthenaAutoPickupStackables at +0x{:X}), no stackable item is picked up by walking over it", AutoPickupStackablesOffset);
+    return false;
+}
+
 bool Finder::PickupCanInteractAllowsNoPawn()
 {
     static const bool bAllowsNoPawn = []

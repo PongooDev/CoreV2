@@ -54,6 +54,10 @@ public:
     // pickup lets the server auto pick up (AFortPickup::IsAllowedToAutoPickUpItemOnServer).
     DefineUProperty(bool, bAutoPickupConsumables)
     static bool HasAutoPickupConsumables() { return Member_bAutoPickupConsumables.IsAvailable(); }
+    // 11.10+, in bAutoPickupConsumables' place (11.10 +0xC21, 11.11 +0xC31): consumables and weapons that stack (grenades, fish).
+    DefineUProperty(bool, bAthenaAutoPickupStackables)
+    static bool HasAthenaAutoPickupStackables() { return Member_bAthenaAutoPickupStackables.IsAvailable(); }
+    static ptrdiff_t AthenaAutoPickupStackablesOffset() { return HasAthenaAutoPickupStackables() ? Member_bAthenaAutoPickupStackables.GetOffsetChecked() : -1; }
     // 10.40 (+0xBB8, config; the constructor 0x1C92AE0 sets "NoBernieNo"): the frontend shows the black hole when
     // UFortGameUserSettings' UserPreferredFrontend equals it (0x15BF010), and ClientReportPhaseFound saves it there.
     DefineUProperty(FString, RockyRidgeFlags)

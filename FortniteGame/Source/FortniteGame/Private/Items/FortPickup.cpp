@@ -893,6 +893,13 @@ bool AFortPickup::AskCanInteract(AFortPlayerPawn* RequestingPawn, AFortPlayerCon
 
 bool AFortPickup::IsAllowedToAutoPickUpItemOnServer(const AFortPlayerController* PlayerController)
 {
+    // 11.10+: the build's own rule is whole (CL-10082788 0x188E420, slot 0xCB): ammo, ingredients, traps and resources; and, while
+    // bAthenaAutoPickupStackables is set, a consumable or weapon whose stack is more than one, where the controller has a stack of it
+    // that isn't full.
+    if (UFortRuntimeOptions::HasAthenaAutoPickupStackables() && Finder::ResolvePickupIsAllowedToAutoPickUpLive(UFortRuntimeOptions::AthenaAutoPickupStackablesOffset()))
+    {
+        return CallVirtual<bool>(this, Natives::AFortPickup_IsAllowedToAutoPickUpItemOnServerIndex, PlayerController);
+    }
     // 1.8.1's overlap (0x42A570) takes ammo, traps and resources: its "bt 0x108002" is EFortItemType 1, 15 and 20, which
     // are Ammo, Trap and WorldResource in 1.8.1 and 1.8.2 (both have Consumable at 6). They are compared by name here.
     const UFortItemDefinition* ItemDefinition = static_cast<FFortItemEntry&>(PrimaryPickupItemEntry).ItemDefinition;

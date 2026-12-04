@@ -654,6 +654,8 @@ namespace Natives
     inline void (*AFortPickup_SetPickupTarget)(AFortPickup* Pickup, AFortPawn* PickupTarget, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound) = nullptr;
     // The pickup's IFortInteractInterface::CanInteract(const FInteractionType&) slot, in the interface's own vtable.
     inline int32_t IFortInteractInterface_CanInteractIndex = -1;
+    // bool AFortPickup::IsAllowedToAutoPickUpItemOnServer(const AFortPlayerController*), where the build has it whole (11.10+).
+    inline int32_t AFortPickup_IsAllowedToAutoPickUpItemOnServerIndex = -1;
     // IFortInteractInterface::ServerOnAttemptInteract(const FInteractionType&)'s slot in the interface's own vtable.
     inline int32_t IFortInteractInterface_ServerOnAttemptInteractIndex = -1;
     // From 3.5 (Finder::ResolveItemCollectorGrantOutputLive): the vtable of the timer delegate instance that

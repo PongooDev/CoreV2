@@ -66,8 +66,8 @@ struct FVoiceChatChannel3dProperties
 // AFortGameModeZone's answer to ServerVoiceChatRequestJoinToken (8.30 0x12354D0, 8.20 0x117BE00, the same 0x422-byte
 // body on 8.40) calls slot 1 as GenerateClientJoinToken(account id, channel, NonPositional, unset 3D properties) and
 // sends the FString it returns with ClientVoiceChatSendJoinToken. 21.40 keeps the slot order with delegates added.
-// 11.01 (CL-9728272 0x16EAB90) and 11.10 (the call at 0x170FD3F) make the same call, for "s-" + the channel and under the feature name
-// "VivoxVoiceChatToken".
+// From 10.00 (CL-7704164 0x1586B30; 10.40 0x15B8B20, 11.01 0x16EAB90, 11.10 the call at 0x170FD3F) the feature's name is
+// "VivoxVoiceChatToken"; the call is the same, for "s-" + the channel (as 9.21 to 9.41 already ask).
 class IVoiceChatTokenFeatureWithChannelType : public IModularFeature
 {
 public:

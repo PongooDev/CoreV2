@@ -187,7 +187,7 @@ namespace Natives
     // IModularFeatures::Get (Core's Features/ModularFeatures.cpp: the static FModularFeatures), from the game's own lookups
     // of its "VoiceChatToken" feature (Finder::ResolveModularFeaturesLive). 7.00 0x16F3FC0, 6.31 0x1703DE0, 7.10 0x174B6F0.
     inline IModularFeatures& (*IModularFeatures_Get)() = nullptr;
-    // 11.00+: the game mode asks for the feature as "VivoxVoiceChatToken" (or "GVoiceVoiceChatToken", by [VoiceChatManager]
+    // 10.00+: the game mode asks for the feature as "VivoxVoiceChatToken" (or "GVoiceVoiceChatToken", by [VoiceChatManager]
     // VoiceChatImplementation; 11.01 CL-9728272 0x16EAB90). The interface is 8.20's. Finder::ResolveModularFeaturesLive.
     inline bool bVivoxVoiceChatTokenFeature = false;
     // FThreadHeartBeat::GetNoInit, SuspendHeartBeat and ResumeHeartBeat (Finder::ResolveThreadHeartBeat). 9.10 CL-6573057

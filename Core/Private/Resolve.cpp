@@ -26263,10 +26263,10 @@ bool Finder::ResolveModularFeaturesLive()
     // 6.31 (0x1703DE0) and 7.10 (0x174B6F0) are the same. The function that is called right before both slots is Get, and
     // those slots (1 and 2) are where Features/IModularFeatures.h has the two, so its RegisterModularFeature (3) is too.
     std::vector<uintptr_t> Refs = Finder::StringRefs("VoiceChatToken");
-    // 11.00+ (read in 11.01 and 11.10): the join's answer (11.01 0x16EAB90; 11.10 the function with the call at 0x170FD3F) looks it up by the voice
-    // implementation's name, with the same two calls. 10.10 to 10.40 have no "VoiceChatToken" either, but their interface
-    // hasn't been read, so they are left alone.
-    if (Refs.empty() && Packed::Changelist() >= 9562734)
+    // 10.00+: the join's answer (10.00 CL-7704164 0x1586B30, 10.40 0x15B8B20, 11.01 0x16EAB90; 11.10 the function with the
+    // call at 0x170FD3F) looks it up by the voice implementation's name, with the same two calls. No build has both names:
+    // 9.41 still asks for "VoiceChatToken".
+    if (Refs.empty())
     {
         Refs = Finder::StringRefs("VivoxVoiceChatToken");
         Natives::bVivoxVoiceChatTokenFeature = !Refs.empty();

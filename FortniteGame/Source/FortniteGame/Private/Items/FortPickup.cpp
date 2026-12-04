@@ -229,6 +229,30 @@ namespace
             || (AthenaGadget != Reflection::InvalidEnumValue && ItemType == AthenaGadget);
     }
 
+    // Nothing in the exe broadcasts AFortPlayerControllerAthena::OnItemDroppedDueToOverflow (11.01 CL-9728272 +0x27F8): the
+    // stripped give that dropped the item for a pickup did. A pickup already flying in when the player fires the Grappler
+    // or throws the Shadow Bomb swaps that item out while its ability still blocks changing equipment and interacting.
+    // Best guess: every swap tells it, a held interact's too (its ability is left the same way), right after the drop.
+    void BroadcastItemDroppedDueToOverflow(AFortPlayerController* PlayerController, UFortWorldItem* ItemDropped, const UFortItemDefinition* Definition)
+    {
+        AFortPlayerControllerAthena* AthenaController = AFortPlayerControllerAthena::HasItemDroppedDueToOverflow() ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerController)) : nullptr;
+        if (!AthenaController)
+        {
+            return;
+        }
+        const FMulticastScriptDelegate& Delegate = AthenaController->OnItemDroppedDueToOverflow;
+        if (!Delegate.IsBound())
+        {
+            return;
+        }
+        Log::Info(L"OnItemDroppedDueToOverflow: {}'s abilities hear that its {} was swapped out", PlayerController->GetName().ToStdString(), Definition->GetName().ToStdString());
+        struct
+        {
+            UFortWorldItem* ItemDropped;
+        } Parms{ ItemDropped };
+        Delegate.ProcessMulticastDelegate(&Parms);
+    }
+
     // From 7.40 (CL-5046157) the quickbars are the client's alone, so the server has no focused slot: the item a full
     // backpack gives up is the one the client names (ServerHandlePickupWithSwap's Swap, kept in the pickup's
     // PickupLocationData.PickupGuid), or else the held one (GivePickupToPlayer). It is dropped as a focused slot's item is where the server has quickbars, under
@@ -269,6 +293,7 @@ namespace
         }
         Log::Info(L"Battle Royale: {} swaps {} for {} ({})", PlayerController->GetName().ToStdString(), SwapDefinition->GetName().ToStdString(), ItemDefinition->GetName().ToStdString(),
             bHoldSwap ? L"held interact: its held item" : L"the item its client named");
+        BroadcastItemDroppedDueToOverflow(PlayerController, SwapItem, SwapDefinition);
         OutDroppedDefinition = SwapDefinition;
         return true;
     }
@@ -346,6 +371,7 @@ namespace
             return -1;
         }
         Log::Info(L"Battle Royale: {} swaps {} for {} in quickbar slot {} (slot 0 is the harvesting tool's)", PlayerController->GetName().ToStdString(), FocusedDefinition->GetName().ToStdString(), ItemDefinition->GetName().ToStdString(), FocusedSlot);
+        BroadcastItemDroppedDueToOverflow(PlayerController, FocusedItem, FocusedDefinition);
         OutDroppedDefinition = FocusedDefinition;
         return FocusedSlot;
     }

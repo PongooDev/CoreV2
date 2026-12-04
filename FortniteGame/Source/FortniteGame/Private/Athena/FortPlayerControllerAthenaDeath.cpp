@@ -839,7 +839,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     if (AFortAthenaAIBotController* const KillerBot = DeathCause != EDeathCause::GetOutsideSafeZone() && DeathCause != EDeathCause::GetFallDamage()
             ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(BotEliminator)) : nullptr)
     {
-        KillerBot->OnPawnKilledByBot(DeadPawn);
+        KillerBot->OnPawnKilledByBot(DeadPawn, false);
     }
 
     UWorld* World = GetWorld();

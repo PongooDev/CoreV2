@@ -87,7 +87,9 @@ public:
     // CL-9562734 0x109CCF0) caches both key ids and nothing reads them: the writer was compiled out with its call site,
     // so bots never emoted after an elimination. Best guess at Epic's moment: the victim's death handling, which knows
     // the killer (AFortPlayerControllerAthena::OnPawnDied for players, OnPossesedPawnDied for bots).
-    void OnPawnKilledByBot(AFortPawn* KilledPawn);
+    // From 11.10 AIEvaluator_Global_LastKillVictimWasABot too: Evaluate (CL-9901083 0x125F180) picks the skill set's
+    // DanceOnKillChanceToDanceOnBots or ...OnPlayers by it, and no native writes it.
+    void OnPawnKilledByBot(AFortPawn* KilledPawn, bool bVictimIsABot);
 
     DefineUProperty(AFortPlayerPawnAthena*, PlayerBotPawn)
     static bool HasPlayerBotPawn() { return StaticClass() && Member_PlayerBotPawn.IsAvailable(); }

@@ -1522,7 +1522,7 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     {
         if (AFortAthenaAIBotController* const KillerBot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(KillerState->GetOwner())))
         {
-            KillerBot->OnPawnKilledByBot(DeadPawn);
+            KillerBot->OnPawnKilledByBot(DeadPawn, true);
         }
     }
     if (bInMatch && KillerState && KillerState != PlayerState && !bEnvironmentDeath
@@ -1560,7 +1560,7 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
 #endif
 }
 
-void AFortAthenaAIBotController::OnPawnKilledByBot(AFortPawn* KilledPawn)
+void AFortAthenaAIBotController::OnPawnKilledByBot(AFortPawn* KilledPawn, bool bVictimIsABot)
 {
 #if WITH_SERVER_CODE
     static UClass* const DanceOnKillClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEvaluator_DanceOnKill");
@@ -1574,10 +1574,12 @@ void AFortAthenaAIBotController::OnPawnKilledByBot(AFortPawn* KilledPawn)
     // Key ids by name (UBlackboardComponent::GetKeyID inside the setters); a blackboard without the key is left alone.
     static const FName LastKillPositionKey(L"AIEvaluator_Global_LastKillPosition");
     static const FName LastKillTimeKey(L"AIEvaluator_Global_LastKillTime");
+    static const FName LastKillVictimWasABotKey(L"AIEvaluator_Global_LastKillVictimWasABot");
     const FVector KillPosition = KilledPawn->GetTransform().GetLocation();
     const float KillTime = World->GetTimeSeconds();
     const bool bPosition = SetBlackboardVector(Self, LastKillPositionKey, KillPosition);
     const bool bTime = SetBlackboardFloat(Blackboard, LastKillTimeKey, KillTime);
+    SetBlackboardBool(Blackboard, LastKillVictimWasABotKey, bVictimIsABot);
     static int32_t Logged = 0;
     if (Logged < 3 || !bPosition || !bTime)
     {

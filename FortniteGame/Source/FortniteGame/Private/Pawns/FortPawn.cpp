@@ -59,6 +59,18 @@ void AFortPawn::ForceKill(const FGameplayTag& DeathReason, AController* KillerCo
     Params.Call(this);
 }
 
+bool AFortPawn::HasDamageDoneTrackers()
+{
+    static const bool bHas = []()
+    {
+        const UScriptStruct* const SourceStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.DamageDoneSourceInfo");
+        const UScriptStruct* const TargetStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.DamageDoneTargetInfo");
+        return Member_TotalDamageDoneTrackers.IsAvailable() && Member_TargetDamageDoneTrackers.IsAvailable() && SourceStruct && TargetStruct
+            && SourceStruct->GetStructureSize() == sizeof(FDamageDoneSourceInfo) && TargetStruct->GetStructureSize() == sizeof(FDamageDoneTargetInfo);
+    }();
+    return bHas;
+}
+
 bool AFortPawn::HasDie()
 {
     return Finder::ForceKillDieIndex() >= 0;

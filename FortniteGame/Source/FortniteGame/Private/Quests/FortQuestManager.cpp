@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Quests/FortQuestManager.h"
+#include "AbilitySystemComponent.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -32,6 +33,7 @@
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Pawns/FortPlayerPetRepState.h"
+#include "Packed.h"
 #include "Weapons/FortWeapon.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
@@ -2008,6 +2010,10 @@ void UFortQuestManager::BindPawnDidDamage(APawn* PlayerPawn)
     if (Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty))
     {
         Property->ContainerPtrToValuePtr<FMulticastScriptDelegate>(Pawn)->AddUniqueDynamic(this, HandlePawnDidDamageFunction->GetFName());
+        if (AFortPawn* const FortPawn = Cast<AFortPawn>(Pawn))
+        {
+            BindDamageDone(FortPawn->AbilitySystemComponent);
+        }
     }
 #endif
 }
@@ -2027,7 +2033,136 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
     {
         return;
     }
-    SendDamageEvent(DamagedActor, Count, DamageCauser);
+    // AFortPawn's damage handling (11.20 CL-10297577 slot 0x140, 0x1BBCFB0) has the dealer's pawn record the hit (slot 0x1A0,
+    // 0x1BDBAD0, at 0x1BBD336) before it broadcasts OnDidDamage (0x1BBE7D5), so what the pawn recorded against pawns since the
+    // last hit has this one's tags: Gameplay.Damage.Physical.Explosive, Gameplay.Damage.Critical, DamageDone.Above.
+    FGameplayTagContainer DamageTags;
+    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(GetOuter());
+    AFortPlayerController* const PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+    AFortPawn* const Pawn = PlayerController && AFortPawn::HasDamageDoneTrackers() ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
+    if (Pawn)
+    {
+        const FGameplayTag VehicleTag{ FName(L"Athena.Vehicle") };
+        TArray<FDamageDoneTargetInfo>& Trackers = Pawn->TargetDamageDoneTrackers;
+        for (int32_t Index = Trackers.Num() - 1; Index >= 0; --Index)
+        {
+            if (Trackers[Index].TrackedTargetTags.HasTag(VehicleTag))
+            {
+                continue;
+            }
+            for (const FDamageDoneSourceInfo& Source : Trackers[Index].TrackedSourceData)
+            {
+                DamageTags.AppendTags(Source.TrackedSourceTags);
+            }
+            Trackers.RemoveAt(Index);
+        }
+    }
+    SendDamageEvent(DamagedActor, Count, DamageCauser, DamageTags);
+#endif
+}
+
+void UFortQuestManager::BindDamageDone(UAbilitySystemComponent* AbilitySystem)
+{
+#if WITH_SERVER_CODE
+    // Epic's flush of the records went with the stat events: nothing in 11.20 (CL-10297577) reads them. The quest manager's config
+    // DamageEventFlushDelaySeconds and BuildingEventFlushDelaySeconds say it waited a little between flushes; here the
+    // ability system's own broadcast after each effect it applied runs it, which the record comes just before.
+    static TArray<TWeakObjectPtr<UAbilitySystemComponent>> Bound;
+    if (!AbilitySystem || !AFortPawn::HasDamageDoneTrackers() || !UAbilitySystemComponent::HasOnGameplayEffectApplied())
+    {
+        return;
+    }
+    for (int32_t Index = Bound.Num() - 1; Index >= 0; --Index)
+    {
+        UAbilitySystemComponent* const Other = Bound[Index].Get();
+        if (Other == AbilitySystem)
+        {
+            return;
+        }
+        if (!Other)
+        {
+            Bound.RemoveAtSwap(Index);
+        }
+    }
+    const FDelegateHandle Handle = AbilitySystem->OnGameplayEffectAppliedDelegateToTarget.AddLambda(
+        [WeakThis = TWeakObjectPtr<UFortQuestManager>(this)](UAbilitySystemComponent*, const FGameplayEffectSpec&, FActiveGameplayEffectHandle)
+        {
+            UFortQuestManager* const QuestManager = WeakThis.Get();
+            UFortRegisteredPlayerInfo* const PlayerInfo = QuestManager ? Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter()) : nullptr;
+            AFortPlayerController* const PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+            if (AFortPawn* Pawn = PlayerController ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr)
+            {
+                QuestManager->FlushDamageDone(Pawn);
+            }
+        });
+    if (Handle.IsValid())
+    {
+        Bound.Add(TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem));
+    }
+#endif
+}
+
+void UFortQuestManager::FlushDamageDone(AFortPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    TArray<FDamageDoneTargetInfo>& Targets = Pawn->TargetDamageDoneTrackers;
+    TArray<FDamageDoneSourceInfo>& Totals = Pawn->TotalDamageDoneTrackers;
+    if (Targets.Num() == 0 && Totals.Num() == 0)
+    {
+        return;
+    }
+    // Copied first: an event can end the match, and the pawn with it.
+    struct FDamageEvent
+    {
+        FGameplayTagContainer TargetTags;
+        FGameplayTagContainer SourceTags;
+        int32_t Count;
+    };
+    TArray<FDamageEvent> Events;
+    const FGameplayTag VehicleTag{ FName(L"Athena.Vehicle") };
+    const FGameplayTag BuildingTag{ FName(L"DamageDone.Building") };
+    // A vehicle's entry is only there with an opponent in it (AFortAthenaVehicle's damage handling, 0x1363690).
+    for (const FDamageDoneTargetInfo& Target : Targets)
+    {
+        if (!Target.TrackedTargetTags.HasTag(VehicleTag))
+        {
+            continue;
+        }
+        for (const FDamageDoneSourceInfo& Source : Target.TrackedSourceData)
+        {
+            Events.Add(FDamageEvent{ Target.TrackedTargetTags, Source.TrackedSourceTags, FMath::RoundToInt(Source.DamageAmount) });
+        }
+    }
+    // Damage to a building is recorded by its grouping alone (ABuildingActor's, 0x1571990); the other groupings' hits have
+    // their events already.
+    for (const FDamageDoneSourceInfo& Total : Totals)
+    {
+        if (Total.TrackedSourceTags.HasTag(BuildingTag))
+        {
+            Events.Add(FDamageEvent{ FGameplayTagContainer(), Total.TrackedSourceTags, FMath::RoundToInt(Total.DamageAmount) });
+        }
+    }
+    Targets.Empty();
+    Totals.Empty();
+    for (const FDamageEvent& Event : Events)
+    {
+        if (Event.Count <= 0)
+        {
+            continue;
+        }
+        FGameplayTagContainer SourceTags;
+        FGameplayTagContainer ContextTags;
+        GetSourceAndContextTags(SourceTags, ContextTags);
+        SourceTags.AppendTags(Event.SourceTags);
+        AppendLocationTags(SourceTags);
+        static bool bLogged = false;
+        if (!bLogged)
+        {
+            bLogged = true;
+            Log::Info(L"Quests: the first recorded damage event for {}: {} against {}", GetName().ToStdString(), Event.Count, Event.TargetTags.Num() > 0 ? L"a vehicle" : L"a player's building");
+        }
+        SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), nullptr, Event.TargetTags, SourceTags, ContextTags, Event.Count, false);
+    }
 #endif
 }
 
@@ -2044,7 +2179,7 @@ void UFortQuestManager::SendDamageEventFor(AController* Dealer, AActor* DamagedA
 #endif
 }
 
-void UFortQuestManager::SendDamageEvent(AActor* DamagedActor, int32_t Count, AActor* DamageCauser)
+void UFortQuestManager::SendDamageEvent(AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags)
 {
 #if WITH_SERVER_CODE
     UObject* const Victim = reinterpret_cast<UObject*>(DamagedActor);
@@ -2052,6 +2187,7 @@ void UFortQuestManager::SendDamageEvent(AActor* DamagedActor, int32_t Count, AAc
     FGameplayTagContainer SourceTags;
     FGameplayTagContainer ContextTags;
     GetSourceAndContextTags(SourceTags, ContextTags);
+    SourceTags.AppendTags(DamageTags);
     FGameplayTagContainer TargetTags;
     static UFunction* const OwnedTags = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
     if (OwnedTags)
@@ -2337,6 +2473,22 @@ void UFortQuestManager::SendStatEvent(EFortQuestObjectiveStatEvent Type, UObject
     }
 }
 
+void UFortQuestManager::AppendLocationTags(FGameplayTagContainer& Tags) const
+{
+#if WITH_SERVER_CODE
+    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(GetOuter());
+    AFortPlayerController* const PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+    APawn* const Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+    UWorld* const World = Pawn ? PlayerController->GetWorld() : nullptr;
+    if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
+    {
+        FGameplayTagContainer Location;
+        GameMode->GetPoiTagsFor(reinterpret_cast<AActor*>(Pawn), Location);
+        Tags.AppendTags(Location);
+    }
+#endif
+}
+
 void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const FGameplayTagContainer& AdditionalSourceTags, const FGameplayTagContainer& TargetTags, bool& QuestActive, bool& QuestCompleted,
     int32_t Count)
 {
@@ -2351,6 +2503,13 @@ void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const 
     FGameplayTagContainer ContextTags;
     GetSourceAndContextTags(SourceTags, ContextTags);
     SourceTags.AppendTags(AdditionalSourceTags);
+    // 11.20 (CL-10297577): the daily challenges' catch_item_fishing_lazy, _slurpy and _sweaty (Athena.Location.* as a source tag)
+    // and the feat catch_fish_sunnyshores are sent by BGA_Athena_FlopperSpawn_Parent with FlopperSpawn's tags alone, so the
+    // places came with the stripped send. Older chapters' events are left as they were.
+    if (Packed::Changelist() >= 9562734)
+    {
+        AppendLocationTags(SourceTags);
+    }
     bLastEventMatchedObjective = false;
     bLastEventCompletedObjective = false;
     SendStatEvent(EFortQuestObjectiveStatEvent::GetComplexCustom(), TargetObject, TargetTags, SourceTags, ContextTags, Count, false);

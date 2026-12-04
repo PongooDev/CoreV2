@@ -82,8 +82,10 @@ struct FFortQuestEarnedBadgeData
 };
 
 class AActor;
+class AFortPawn;
 class AFortPlayerController;
 class APawn;
+class UAbilitySystemComponent;
 class UFortHero;
 class UFortItemDefinition;
 class UFortMcpProfileCampaign;
@@ -213,6 +215,8 @@ public:
     // Damage a player did to an actor their pawn's OnDidDamage doesn't tell of, as HandlePawnDidDamage sends a pawn's (11.10's
     // Storm King weak points). Nothing where the build sends its Damage events itself, or for a dealer who is no player.
     static void SendDamageEventFor(AController* Dealer, AActor* DamagedActor, float Damage, AActor* DamageCauser);
+    // The places the player's pawn stands in (Athena.Location.*), as the game's senders give the source's.
+    void AppendLocationTags(FGameplayTagContainer& Tags) const;
     // 7.10 on (Final, BlueprintAuthorityOnly, Blueprint-callable; 7.10's SendComplexCustomStatEven): a ComplexCustom
     // stat event at TargetObject with TargetTags, from the player's own source tags and AdditionalSourceTags, in the player's context. 7.30 adds the
     // out parameters QuestActive and QuestCompleted. The build's native keeps only the tags' gathering (Core restores the
@@ -235,7 +239,13 @@ private:
     // OnDidDamage, bound as the pawn is possessed (InitializeQuestAbilities' trigger), sends it.
     void BindPawnDidDamage(APawn* PlayerPawn);
     void HandlePawnDidDamage(AActor* DamagedActor, float Damage, AActor* DamageCauser);
-    void SendDamageEvent(AActor* DamagedActor, int32_t Count, AActor* DamageCauser);
+    // DamageTags: the damage's own tags (explosive, critical, from above), where the pawn recorded them.
+    void SendDamageEvent(AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags = FGameplayTagContainer());
+    // Core's names. What the player's pawn recorded of damage to something that isn't a pawn of its own OnDidDamage (a player's
+    // building, a vehicle with an opponent in it) as Damage events, and the records emptied, as each effect of the player's
+    // ability system has been applied.
+    void BindDamageDone(UAbilitySystemComponent* AbilitySystem);
+    void FlushDamageDone(AFortPawn* Pawn);
     DECLARE_FUNCTION(execHandlePawnDidDamage);
     static inline UFunction* HandlePawnDidDamageFunction = nullptr;
     static inline UFunction* HandleQuestsUpdatedFunction = nullptr;

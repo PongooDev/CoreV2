@@ -1582,6 +1582,8 @@ namespace Natives
     // DelegateToSelf (...ToTarget between them): ApplyGameplayEffectSpecToSelf broadcasts it for every effect applied,
     // instant ones too (10.40 0x32DA650: lea rcx, [r12+1A0h]; call Broadcast; then the instigator's +1B8h).
     inline ptrdiff_t UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf = -1;
+    // The delegate right after it: the instigator's, for every effect it applies to anyone.
+    inline ptrdiff_t UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToTarget = -1;
     // Finder::ResolveReplicatedTargetDataLive, all unreflected (8.30 on): UAbilitySystemComponent::AbilityCommittedCallbacks,
     // which its virtual NotifyAbilityCommit broadcasts (8.30 +0x2A0, 11.11 +0x278); AbilityTargetDataMap (8.30 +0x560, 11.11
     // +0x538); and FAbilityReplicatedDataCache's TargetData (+8, after its vtable).

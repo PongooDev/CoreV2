@@ -30,6 +30,9 @@ public:
     // Called on server whenever a GE is applied to self. This includes instant and duration based GEs (Epic's comment).
     // Unreflected: only where ResolveNatives found it (HasOnGameplayEffectApplied).
     DefineNativeObject(FOnGameplayEffectAppliedDelegate, OnGameplayEffectAppliedDelegateToSelf, UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf)
+    // Called on server whenever a GE is applied to someone else. This includes instant and duration based GEs (Epic's
+    // comment). Found with it.
+    DefineNativeObject(FOnGameplayEffectAppliedDelegate, OnGameplayEffectAppliedDelegateToTarget, UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToTarget)
     // DECLARE_MULTICAST_DELEGATE_OneParam(FGenericAbilityDelegate, UGameplayAbility*).
     using FGenericAbilityDelegate = TMulticastDelegate<UGameplayAbility*>;
     // Called with any ability that commits (NotifyAbilityCommit, CommitAbility's last call). Unreflected: only where

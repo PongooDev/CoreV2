@@ -72,6 +72,7 @@ bool UAbilitySystemComponent::ResolveNatives()
         && FMulticastDelegateBase::IsDefaultConstructedAt(reinterpret_cast<const uint8_t*>(AbilitySystemDefault) + AppliedDelegate + HeapDelegateSize))
     {
         Natives::UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf = AppliedDelegate;
+        Natives::UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToTarget = AppliedDelegate + HeapDelegateSize;
     }
 
     // FActiveGameplayEffectsContainer::InternalUpdateNumericalAttribute (5.30 0x65EC10, 4.4 0x5D07F0, 3.2 0x536AB0, 1.8.1

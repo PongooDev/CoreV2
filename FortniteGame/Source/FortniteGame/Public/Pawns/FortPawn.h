@@ -42,6 +42,22 @@ struct FDamagerInfo
     DefineUProperty(int32_t, DamageAmount)
 };
 
+// What a pawn's hits add up to by the damage's tags (11.00 on): AFortPawn::RecordDamage, which keeps of the damage's tags those
+// UFortGameData::DamageDoneQuest_AllowedTags has, and of the target's those DamageDoneTargetQuest_AllowedTags has.
+struct FDamageDoneSourceInfo
+{
+    FGameplayTagContainer TrackedSourceTags;
+    float DamageAmount = 0.0f;
+};
+
+struct FDamageDoneTargetInfo
+{
+    FGameplayTagContainer TrackedTargetTags;
+    TArray<FDamageDoneSourceInfo> TrackedSourceData;
+};
+
+static_assert(sizeof(FDamageDoneSourceInfo) == 0x28 && sizeof(FDamageDoneTargetInfo) == 0x30);
+
 class AFortPawn : public APawn
 {
     DefineUnrealClass(AFortPawn, FortniteGame)
@@ -98,6 +114,10 @@ public:
     DefineUProperty(UFortHealthSet*, HealthSet)
     // What the pawn's IAbilitySystemInterface returns (its player state's, for a player).
     DefineUProperty(UAbilitySystemComponent*, AbilitySystemComponent)
+    // By grouping (DamageDone.Total, .Player, .AI, .Building, .Vehicle), and by target and source tags.
+    DefineUProperty(TArray<FDamageDoneSourceInfo>, TotalDamageDoneTrackers)
+    DefineUProperty(TArray<FDamageDoneTargetInfo>, TargetDamageDoneTrackers)
+    static bool HasDamageDoneTrackers();
     // The pawn's FFortPawnStats row. Not replicated: each machine reads its own copy.
     DefineUStructProperty(FDataTableRowHandle, PawnStatHandle)
     // Its player state's movement attributes, for a player (replicated with the player state).

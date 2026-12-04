@@ -14,6 +14,7 @@
 #include "Components/BrushComponent.h"
 #include "Components/SceneComponent.h"
 #include "Containers/Map.h"
+#include "Containers/Set.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/Texture2D.h"
@@ -22,6 +23,7 @@
 #include "FortWorldSettings.h"
 #include "Finder.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Math/Quat.h"
 #include "Math/Transform.h"
@@ -69,7 +71,7 @@
 //    Athena.Location.Quest.Visit.IceCreamTruck.NN).
 // 2. Arena cameras: the AFortArenaCamera spectator cameras whose CameraZone is one of the volume's tags, or whose name
 //    holds the subject's words (arenaCam_TiltedTowers3). On 3.0 they are in an on-demand sublevel of the persistent map,
-//    which Core loads (not into the world) to read them.
+//    which Core loads (not into the world) to read them. The place is the plots the middle of the cameras stands in.
 // 3. Levels: the plots (ABuildingFoundation streaming boxes) whose streamed level's name holds the subject's first word
 //    (Athena_SUB_3x3_GasStation_a for GasStation, Athena_URB_3x3_TacoStand_a for TacoShop, Athena_REM_3x3_Crab_a for
 //    Crab). A match that lies inside another match is the same place (a gas station plot inside a gas-station POI plot),
@@ -77,11 +79,12 @@
 // Numbered volumes take the n-th match in order of position (X, then Y): nothing in the data says which number is which,
 // and the quests only count different ones. A volume with nothing in the data naming it isn't placed, and is logged.
 //
-// Season 11 (11.00+, the builds with map discovery: UFortControllerComponent_MapDiscoverability) has a source before
-// all of these, the persistent map's own POI data: AFortWorldSettings::BuildingFoundationStreamingData lists every plot
-// with the location tags of the POI it belongs to (9.00+ has the tags; Core reads them from 11.00 only, so older builds
-// keep the name-based placement above). A volume whose tag is there takes the plots carrying it: 11.00's PowerDam six
-// plots by the dam, CampCod eight, the BaseCamps three each, BeachBus and MountainVault one, where the names matched
+// From 9.00 there is a source before all of these, the persistent map's own POI data:
+// AFortWorldSettings::BuildingFoundationStreamingData lists every plot with the location tags of the volumes it is in. A
+// volume whose tag is there takes the plots carrying it (9.00's Paradise Palms, Frosty Flights, Polar Peak and the others
+// no level is named for, beside the 13 with cameras). Season 11 (11.00+, the builds with map discovery:
+// UFortControllerComponent_MapDiscoverability) has nothing else for most: 11.00's PowerDam takes six plots by the dam,
+// CampCod eight, the BaseCamps three each, BeachBus and MountainVault one, where the names matched
 // plots all over the map. The full map ("M") reveals each discovered POI by DiscoverMinimapBitId in
 // Apollo_Terrain_Minimap_Discoverabilty (a G8 mask, one value per POI); every tagged plot of the 245 checked lies in its
 // POI's region of that mask, so the two agree, and the mask's regions are the reveal areas around the POIs (they tile
@@ -96,7 +99,13 @@
 //   mask region of the volume's DiscoverMinimapBitId, or the landmark's own actors on the island's terrain tiles. Each is
 //   sized from its own CurrentFortPoiVolumeSize and stands over the landmark as its brush does over its origin.
 // The size is the volume's brush (its UModel bounds, at scale 1: the scale is lost with the component), or what it
-// covers when that is larger.
+// covers when that is larger. From 10.0 the volume has its own size saved (CurrentFortPoiVolumeSize), which gives the
+// scale back, and with it the spot where it holds its own plots and no other (FitToPlots).
+//
+// How close it comes: the server assets paks of 3.0 to 10.40 have the brush components, so the boxes can be laid over
+// Epic's. The area a box shares with Epic's over the area of both, the mean of the named places (0 for one not placed):
+// 6.21 and 7.10 0.44 and 0.40; 9.00 0.64 (its 21 places as 10.00 has them); 10.x 0.70 for what has tagged plots, worked
+// out from 9.00's plots and 10.00's and 10.31's saved sizes. Season 11 has no Epic's to compare with.
 namespace
 {
     // A place in the world the data ties to a subject.
@@ -115,10 +124,14 @@ namespace
     {
         std::wstring Source;
         TArray<FPlace> Places;
-        // Arena cameras: their spread is the place, standing on the lowest of them.
+        // Arena cameras: the place stands on the lowest of them.
         bool bFromCameras = false;
+        // The spread of the arena cameras named for the place, whatever it was found by.
+        FBox Cameras;
         // The world settings' plot tags: Epic's own grouping, so plots far apart are still one place (a biome).
         bool bFromMapData = false;
+        // The plot tag that gave the place, none where it isn't one tag.
+        FName PlotTag;
         // A Season 11 landmark: Places holds the one point it stands on.
         bool bFromLandmark = false;
     };
@@ -325,17 +338,27 @@ namespace
         }
     };
 
+    // A plot of the world settings' BuildingFoundationStreamingData: where its foundation stands and its location tags.
+    struct FMapPlot
+    {
+        FVector Location;
+        const FGameplayTagContainer* Tags = nullptr;
+    };
+
     // What the world holds that can name a volume's place.
     struct FWorldData
     {
+        UWorld* World = nullptr;
         // Every streamed plot, with its level's asset name and that name's words.
         std::vector<std::pair<FPlace, std::vector<std::wstring>>> Plots;
         std::vector<FCamera> Cameras;
         // Building actors by the last segment of each of their StaticGameplayTags (lower case), for the subjects asked.
         std::map<std::wstring, TArray<FPlace>> TaggedActors;
         std::wstring CameraSource;
-        // 11.00+: the plots by the location tags the world settings give them.
+        // 9.00+: the plots by the location tags the world settings give them.
         TMap<FName, TArray<FPlace>> TaggedPlots;
+        // Every plot the world settings list, tagged or not, as a volume's shape was tested against them (FitToPlots).
+        TArray<FMapPlot> MapPlots;
         // Season 11's sources are used (UsesMapPoiData).
         bool bMapPoiData = false;
         // Season 11: the actors of the island's terrain tiles, and the full map's discovery mask.
@@ -366,8 +389,9 @@ namespace
     void GatherPlots(UWorld* World, FWorldData& Data)
     {
         // By foundation name: where the world settings put that name, and its tags (a name repeats across sublevels).
-        TMap<FName, TArray<TPair<FVector, const FGameplayTagContainer*>>> PlotTags;
-        AFortWorldSettings* Settings = UsesMapPoiData() ? Cast<AFortWorldSettings>(reinterpret_cast<UObject*>(World->GetWorldSettings(false, false))) : nullptr;
+        TMap<FName, TArray<int32_t>> PlotTags;
+        TSet<int32_t> Untaken;
+        AFortWorldSettings* Settings = AFortWorldSettings::HasBuildingFoundationTags() ? Cast<AFortWorldSettings>(reinterpret_cast<UObject*>(World->GetWorldSettings(false, false))) : nullptr;
         if (Settings)
         {
             TStructArray<FBuildingFoundationStreamingData>& StreamingData = Settings->BuildingFoundationStreamingData;
@@ -375,9 +399,11 @@ namespace
             {
                 FBuildingFoundationStreamingData& Entry = StreamingData[Index];
                 FGameplayTagContainer& Tags = Entry.GameplayTags;
+                Data.MapPlots.Add({ Entry.FoundationLocation, &Tags });
                 if (Tags.Num() > 0)
                 {
-                    PlotTags.FindOrAdd(Entry.FoundationName).Add(TPair<FVector, const FGameplayTagContainer*>{ Entry.FoundationLocation, &Tags });
+                    PlotTags.FindOrAdd(Entry.FoundationName).Add(Index);
+                    Untaken.Add(Index);
                 }
             }
         }
@@ -394,10 +420,15 @@ namespace
             FPlace Plot{ Name, PlotBox(Foundation, Foundation->GetTransform()), Location };
             Plot.bFoundation = true;
             const FGameplayTagContainer* Tags = nullptr;
-            const TArray<TPair<FVector, const FGameplayTagContainer*>>* Entries = PlotTags.Find(Foundation->GetFName());
+            const TArray<int32_t>* Entries = PlotTags.Find(Foundation->GetFName());
             for (int32_t Index = 0; Entries && Index < Entries->Num() && !Tags; ++Index)
             {
-                Tags = ((*Entries)[Index].Key - Location).SizeSquared() <= 100.0f * 100.0f ? (*Entries)[Index].Value : nullptr;
+                const FMapPlot& MapPlot = Data.MapPlots[(*Entries)[Index]];
+                if ((MapPlot.Location - Location).SizeSquared() <= 100.0f * 100.0f)
+                {
+                    Tags = MapPlot.Tags;
+                    Untaken.Remove((*Entries)[Index]);
+                }
             }
             Plot.bTagged = Tags != nullptr;
             for (int32_t Index = 0; Tags && Index < Tags->GameplayTags.Num(); ++Index)
@@ -405,6 +436,17 @@ namespace
                 Data.TaggedPlots.FindOrAdd(Tags->GameplayTags[Index].TagName).Add(Plot);
             }
             Data.Plots.push_back({ Plot, Words(Name) });
+        }
+        // A tagged plot that streams no level now (9.00's The Block, whose level changes): its foundation's location.
+        for (const int32_t Index : Untaken)
+        {
+            const FMapPlot& MapPlot = Data.MapPlots[Index];
+            FPlace Place{ L"a plot without a level", FBox(MapPlot.Location, MapPlot.Location), MapPlot.Location };
+            Place.bTagged = true;
+            for (const FGameplayTag& Tag : MapPlot.Tags->GameplayTags)
+            {
+                Data.TaggedPlots.FindOrAdd(Tag.TagName).Add(Place);
+            }
         }
     }
 
@@ -649,9 +691,55 @@ namespace
         return 0;
     }
 
-    // Mount F8 and Stumpy Ridge are areas, not props: the centroid of their region of the discovery mask. Z: Mount F8's
-    // climbing flags (Soccer_Corner_Flag) on its summit, the highest in the region; Stumpy Ridge's ground, the median
-    // height of the terrain actors in the region (stumps, pines, rocks). Without the mask: Mount F8's highest flag on its
+    // The highest point of the landscape on a terrain tile (Mount F8 is on F8, Mount H7 on H7): the tile's plot walked with
+    // line traces, then the ground around the highest.
+    bool FindTileSummit(const FWorldData& Data, const std::wstring& Tile, FVector& OutSummit)
+    {
+        const std::wstring TileName = TerrainTilePrefix(Data.World) + Tile;
+        const auto Plot = std::find_if(Data.Plots.begin(), Data.Plots.end(), [&TileName](const auto& Entry)
+        {
+            const std::wstring& Name = Entry.first.Name;
+            return Name.starts_with(TileName) && (Name.size() == TileName.size() || Name[TileName.size()] == L'_');
+        });
+        if (Plot == Data.Plots.end())
+        {
+            return false;
+        }
+        bool bFound = false;
+        const auto Walk = [&Data, &OutSummit, &bFound](const FBox& Area, float Step)
+        {
+            for (float X = Area.Min.X; X <= Area.Max.X; X += Step)
+            {
+                for (float Y = Area.Min.Y; Y <= Area.Max.Y; Y += Step)
+                {
+                    FVector Hit;
+                    UObject* HitActor = nullptr;
+                    UObject* HitComponent = nullptr;
+                    const bool bHit = UKismetSystemLibrary::LineTraceSingle(reinterpret_cast<UObject*>(Data.World), FVector(X, Y, 100000.0f), FVector(X, Y, -100000.0f), 0, false, false, Hit,
+                        HitActor, HitComponent);
+                    const bool bLandscape = bHit && HitActor && HitActor->GetClass()->GetName().ToStdString().starts_with(L"Landscape");
+                    if (bLandscape && (!bFound || Hit.Z > OutSummit.Z))
+                    {
+                        OutSummit = Hit;
+                        bFound = true;
+                    }
+                }
+            }
+        };
+        constexpr float CoarseStep = 512.0f;
+        Walk(Plot->first.Box, CoarseStep);
+        if (bFound)
+        {
+            const FVector Around(CoarseStep, CoarseStep, 0.0f);
+            const FVector Coarse = OutSummit;
+            Walk(FBox(Coarse - Around, Coarse + Around), CoarseStep / 8.0f);
+        }
+        return bFound;
+    }
+
+    // Stumpy Ridge is an area, not a prop: the centroid of its region of the discovery mask, on the median height of the
+    // terrain actors in the region (stumps, pines, rocks). Mount F8, where its landscape gave no summit (FindTileSummit):
+    // the highest climbing flag (Soccer_Corner_Flag) in its region. Without the mask: Mount F8's highest flag on its
     // own tile (the mountains are named for the 8x8 terrain tiles), the middle of Stumpy Ridge's tree stumps.
     bool FindMaskRegionLandmark(const AFortPoiVolume* Volume, const std::wstring& Key, const FSubject& Subject, const FWorldData& Data, FVector& OutLocation, std::wstring& OutSource)
     {
@@ -690,9 +778,9 @@ namespace
                 }
             }
             const FTerrainActor* TopFlag = bMountain ? Highest(Flags) : nullptr;
-            OutLocation.Z = TopFlag ? TopFlag->Location.Z : MedianZ(Inside);
-            OutSource = std::format(L"discovery mask region {} ({} pixels), Z {} of the {} terrain actors in it", BitId, Count,
-                TopFlag ? L"the highest climbing flag" : L"the median", Inside.Num());
+            OutLocation = TopFlag ? TopFlag->Location : FVector(OutLocation.X, OutLocation.Y, MedianZ(Inside));
+            OutSource = std::format(L"discovery mask region {} ({} pixels), {} of the {} terrain actors in it", BitId, Count,
+                TopFlag ? L"the highest climbing flag" : L"its middle on the median height", Inside.Num());
             return true;
         }
 
@@ -716,6 +804,13 @@ namespace
     bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, FVector& OutLocation, std::wstring& OutSource)
     {
         const std::wstring Key = Lower(Subject.Name);
+        // The mountains named for their terrain tile: the volume is 40 m wide, so it stands on the summit itself, not on the
+        // props near it (11.11: Mount F8's highest flag is 2,500 from its summit, Mount H7's highest snow effect 3,100).
+        if (Key.size() == 7 && Key.starts_with(L"mount") && FindTileSummit(Data, Subject.Name.substr(5), OutLocation))
+        {
+            OutSource = std::format(L"the landscape's highest point on tile {}", Subject.Name.substr(5));
+            return true;
+        }
         if (Key == L"mountf8" || Key == L"stumpyridge")
         {
             return FindMaskRegionLandmark(Volume, Key, Subject, Data, OutLocation, OutSource);
@@ -941,20 +1036,78 @@ namespace
         return std::format(L"({:.0f}, {:.0f}, {:.0f})", V.X, V.Y, V.Z);
     }
 
+    bool HasTagUnder(const AFortPoiVolume* Volume, const wchar_t* Parent)
+    {
+        return std::any_of(Volume->LocationTags.GameplayTags.begin(), Volume->LocationTags.GameplayTags.end(), [Parent](const FGameplayTag& Tag) { return Tag.TagName.ToStdString().starts_with(Parent); });
+    }
+
+    // Whether a plot is a tile of the island's terrain, not a place on it: <persistent map>_Sub_A1 (Season 11), Sublevel_X0Y0
+    // (the maps before it).
+    bool IsTerrainTile(const FWorldData& Data, const FPlace& Place)
+    {
+        return Place.Name.starts_with(L"Sublevel_X") || Place.Name.starts_with(TerrainTilePrefix(Data.World));
+    }
+
+    // The plots the world settings tag with the volume's location tags.
+    void AddTaggedPlots(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+    {
+        for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
+        {
+            if (const TArray<FPlace>* Plots = Data.TaggedPlots.Find(Tag.TagName))
+            {
+                // With plots of two tags, neither tag's plots say where the volume ends (FitToPlots).
+                Resolved.PlotTag = Resolved.Places.Num() == 0 ? Tag.TagName : FName();
+                Resolved.Places.Append(*Plots);
+                Resolved.Source += std::format(L"{}the plots the world settings tag {}", Resolved.Source.empty() ? L"" : L" and ", Tag.TagName.ToStdString());
+            }
+        }
+        Resolved.bFromMapData = Resolved.Places.Num() > 0;
+    }
+
+    // The spread of the arena cameras named for a volume, without the odd one out. Returns the first one's name.
+    std::wstring FindCameras(const AFortPoiVolume* Volume, const std::vector<std::wstring>& SubjectWords, const FWorldData& Data, FBox& OutSpread, std::wstring& OutSource)
+    {
+        std::vector<FCamera> Named;
+        for (const FCamera& Camera : Data.Cameras)
+        {
+            const bool bZone = !Camera.Zone.IsNone()
+                && std::any_of(Volume->LocationTags.GameplayTags.begin(), Volume->LocationTags.GameplayTags.end(), [&Camera](const FGameplayTag& Tag) { return Tag.TagName == Camera.Zone; });
+            if (bZone || ContainsSequence(Words(Camera.Name), SubjectWords))
+            {
+                Named.push_back(Camera);
+            }
+        }
+        if (Named.empty())
+        {
+            return std::wstring();
+        }
+        const std::vector<FCamera> Cluster = CameraCluster(Named);
+        for (const FCamera& Camera : Cluster)
+        {
+            OutSpread += Camera.Location;
+        }
+        OutSource = std::format(L"{} of {} arena cameras ({})", Cluster.size(), Named.size(), Data.CameraSource);
+        return Cluster.front().Name;
+    }
+
     // Finds where the data puts a volume, or says why it can't (Reason).
     FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, std::wstring& Reason)
     {
         FResolved Resolved;
         const std::wstring Key = Lower(Subject.Name);
-        const std::vector<std::wstring> SubjectWords = Words(Subject.Name);
-
-        for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
+        std::vector<std::wstring> SubjectWords = Words(Subject.Name);
+        // TheBlock is named for its block: "the" names 8.x's and 9.x's TheFarmstead plots, across the island from it.
+        if (SubjectWords.size() > 1 && SubjectWords.front() == L"the")
         {
-            if (const TArray<FPlace>* Plots = Data.TaggedPlots.Find(Tag.TagName))
-            {
-                Resolved.Places.Append(*Plots);
-                Resolved.Source += std::format(L"{}the plots the world settings tag {}", Resolved.Source.empty() ? L"" : L" and ", Tag.TagName.ToStdString());
-            }
+            SubjectWords.erase(SubjectWords.begin());
+        }
+
+        // Before Season 11 a biome's plots come last: 9.00's two jungles share their tag, so it doesn't say which is which,
+        // and its desert, jungle and lava plots have the biome in their name.
+        const bool bNameFirst = !Data.bMapPoiData && HasTagUnder(Volume, L"Athena.Location.Biome.");
+        if (!bNameFirst)
+        {
+            AddTaggedPlots(Volume, Data, Resolved);
         }
         if (const std::wstring NamedPlace = Data.bMapPoiData && Resolved.Places.Num() == 0 ? Lower(NamedPlaceOf(Volume)) : std::wstring(); NamedPlace.size() > 1 && !IsNumber(NamedPlace))
         {
@@ -964,6 +1117,7 @@ namespace
                 if (Lower(Tag.substr(Tag.rfind(L'.') + 1)) == NamedPlace)
                 {
                     Resolved.Places.Append(Plots.Value);
+                    Resolved.PlotTag = Plots.Key;
                     Resolved.Source = std::format(L"its name: the plots the world settings tag {}", Tag);
                     break;
                 }
@@ -972,6 +1126,8 @@ namespace
         if (Resolved.Places.Num() > 0)
         {
             Resolved.bFromMapData = true;
+            std::wstring CameraSource;
+            FindCameras(Volume, SubjectWords, Data, Resolved.Cameras, CameraSource);
             return Resolved;
         }
 
@@ -996,26 +1152,29 @@ namespace
 
         if (Resolved.Places.Num() == 0)
         {
-            std::vector<FCamera> Named;
-            for (const FCamera& Camera : Data.Cameras)
+            std::wstring CameraSource;
+            const std::wstring First = FindCameras(Volume, SubjectWords, Data, Resolved.Cameras, CameraSource);
+            if (Resolved.Cameras.IsValid)
             {
-                const bool bZone = !Camera.Zone.IsNone()
-                    && std::any_of(Volume->LocationTags.GameplayTags.begin(), Volume->LocationTags.GameplayTags.end(), [&Camera](const FGameplayTag& Tag) { return Tag.TagName == Camera.Zone; });
-                if (bZone || ContainsSequence(Words(Camera.Name), SubjectWords))
+                // The cameras are somewhere in their place, not around it: its width is the plots' their middle stands in (6.21:
+                // Tilted Towers' Athena_POI_City_001). Their height is kept, the volumes reach far above and below the plots.
+                FBox Place = Resolved.Cameras;
+                const FVector Middle = Place.GetCenter();
+                FBox Held;
+                for (const auto& [Plot, PlotWords] : Data.Plots)
                 {
-                    Named.push_back(Camera);
+                    if (!IsTerrainTile(Data, Plot) && Middle.X > Plot.Box.Min.X && Middle.X < Plot.Box.Max.X && Middle.Y > Plot.Box.Min.Y && Middle.Y < Plot.Box.Max.Y)
+                    {
+                        Held += Plot.Box;
+                        CameraSource += std::format(L" in {}", Plot.Name);
+                    }
                 }
-            }
-            if (!Named.empty())
-            {
-                const std::vector<FCamera> Cluster = CameraCluster(Named);
-                FBox Spread;
-                for (const FCamera& Camera : Cluster)
+                if (Held.IsValid)
                 {
-                    Spread += Camera.Location;
+                    Place = FBox(FVector(Held.Min.X, Held.Min.Y, Place.Min.Z), FVector(Held.Max.X, Held.Max.Y, Place.Max.Z));
                 }
-                Resolved.Source = std::format(L"{} of {} arena cameras ({})", Cluster.size(), Named.size(), Data.CameraSource);
-                Resolved.Places.Add({ Cluster.front().Name, Spread });
+                Resolved.Source = CameraSource;
+                Resolved.Places.Add({ First, Place });
                 Resolved.bFromCameras = true;
             }
         }
@@ -1050,6 +1209,31 @@ namespace
             }
         }
 
+        // A named location whose own level has its other word: Paradise Palms' Athena_POI_Palms_001, Flush Factory's
+        // Athena_POI_ToiletFactory_001, the Tomato Temple's Athena_POI_Temple_001.
+        if (Resolved.Places.Num() == 0 && Subject.Number == 0 && SubjectWords.size() > 1 && HasTagUnder(Volume, L"Athena.Location.POI."))
+        {
+            for (const auto& [Plot, PlotWords] : Data.Plots)
+            {
+                if (std::find(PlotWords.begin(), PlotWords.end(), L"poi") != PlotWords.end() && std::find(PlotWords.begin(), PlotWords.end(), SubjectWords.back()) != PlotWords.end())
+                {
+                    Resolved.Places.Add(Plot);
+                }
+            }
+            Resolved.Places = Innermost(Resolved.Places);
+            Resolved.Source = std::format(L"plots of levels named *POI*{}*", SubjectWords.back());
+        }
+
+        if (Resolved.Places.Num() == 0 && bNameFirst)
+        {
+            Resolved.Source.clear();
+            AddTaggedPlots(Volume, Data, Resolved);
+            if (Resolved.Places.Num() > 0)
+            {
+                return Resolved;
+            }
+        }
+
         if (Resolved.Places.Num() == 0)
         {
             Reason = std::format(L"no actor tagged *.{}, no arena camera named {} and no streamed level named *{}*", Subject.Name, Subject.Name, SubjectWords.empty() ? Subject.Name : SubjectWords.front());
@@ -1071,6 +1255,92 @@ namespace
             Resolved.Source += std::format(L", no. {} of {} by position", Subject.Number, Count);
         }
         return Resolved;
+    }
+
+    // How much a volume's saved size (CurrentFortPoiVolumeSize) is larger than its brush: the brush component's scale, which
+    // the cook took with the component. 1 without a saved size (before 10.0) or a brush. A scale that isn't the same on
+    // every axis comes out as their mean.
+    float BrushScaleOf(const AFortPoiVolume* Volume, const FVector& BrushExtent)
+    {
+        const float Size = Volume->CurrentFortPoiVolumeSize;
+        const float BrushSize = 4.0f * BrushExtent.SizeSquared();
+        return Size > 0.0f && BrushSize > 0.0f ? std::sqrt(Size / BrushSize) : 1.0f;
+    }
+
+    // Where a volume of this half size stands so that it holds the plots the world settings tag with Tag and no other. The
+    // tags were baked from the volumes: a plot has a volume's tag when its foundation's location was inside it. 11.11's map
+    // proves it: each of its named places and landmarks with tagged plots has such a spot at its own size, some only a few
+    // metres wide. It is the one nearest InOutCentre, the middle of the plots (10.x's volumes, whose brushes the server assets
+    // have, are mostly within 20 m of it). False when there is none (the biomes, which aren't boxes).
+    bool FitToPlots(const FWorldData& Data, const FName& Tag, const FVector& Extent, FVector& InOutCentre)
+    {
+        FBox Holds;
+        TArray<FVector> Others;
+        for (const FMapPlot& Plot : Data.MapPlots)
+        {
+            if (Plot.Tags->GameplayTags.Contains(FGameplayTag(Tag)))
+            {
+                Holds += Plot.Location;
+            }
+            else
+            {
+                Others.Add(Plot.Location);
+            }
+        }
+        // The centres from which the volume reaches every plot of its own.
+        const FVector Low = Holds.Max - Extent;
+        const FVector High = Holds.Min + Extent;
+        if (!Holds.IsValid || Low.X > High.X || Low.Y > High.Y)
+        {
+            return false;
+        }
+        const FVector Middle(FMath::Clamp(InOutCentre.X, Low.X, High.X), FMath::Clamp(InOutCentre.Y, Low.Y, High.Y), 0.0f);
+        const auto IsFree = [&Others, &Extent](float X, float Y)
+        {
+            return std::none_of(Others.begin(), Others.end(), [&](const FVector& Other) { return std::fabs(Other.X - X) < Extent.X && std::fabs(Other.Y - Y) < Extent.Y; });
+        };
+        // The nearest free centre has each coordinate at the middle's, at an end of the range, or where another plot just leaves
+        // the volume.
+        TArray<float> Xs;
+        TArray<float> Ys;
+        for (const FVector& End : { Middle, Low, High })
+        {
+            Xs.Add(End.X);
+            Ys.Add(End.Y);
+        }
+        for (const FVector& Other : Others)
+        {
+            for (const float Side : { -1.0f, 1.0f })
+            {
+                const float X = Other.X + Side * (Extent.X + 1.0f);
+                const float Y = Other.Y + Side * (Extent.Y + 1.0f);
+                if (X >= Low.X && X <= High.X)
+                {
+                    Xs.Add(X);
+                }
+                if (Y >= Low.Y && Y <= High.Y)
+                {
+                    Ys.Add(Y);
+                }
+            }
+        }
+        bool bFound = false;
+        float Nearest = 0.0f;
+        for (const float X : Xs)
+        {
+            for (const float Y : Ys)
+            {
+                const float Distance = std::hypot(X - Middle.X, Y - Middle.Y);
+                if ((!bFound || Distance < Nearest) && IsFree(X, Y))
+                {
+                    bFound = true;
+                    Nearest = Distance;
+                    InOutCentre.X = X;
+                    InOutCentre.Y = Y;
+                }
+            }
+        }
+        return bFound;
     }
 
     // UModel::Bounds, the brush's bounds in the volume's space (an FBoxSphereBounds: Origin, BoxExtent, SphereRadius).
@@ -1441,6 +1711,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     const ptrdiff_t BoundsOffset = ModelBoundsOffset(Models);
 
     FWorldData Data;
+    Data.World = World;
     Data.bMapPoiData = bMapPoiData;
     GatherPlots(World, Data);
     GatherCameras(World, Data);
@@ -1464,7 +1735,6 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     int32_t Shaped = 0;
     int32_t Unplaced = 0;
     int32_t Overlapping = 0;
-    const std::wstring TilePrefix = TerrainTilePrefix(World);
     for (AFortPoiVolume* Volume : Shapeless)
     {
         const std::wstring Name = Volume->GetName().ToStdString();
@@ -1490,23 +1760,25 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             BrushExtent = FVector(Bounds[3], Bounds[4], Bounds[5]);
         }
         // The world settings also tag the terrain tile (32768 x 32768) a place's ground is on: 11.00's BeachsideMansion (A4)
-        // and HollyHedges (B5), from 11.10 SaltySprings (D4) and MountainMeadow (E7) too. Beside its own plots the tile only
-        // says where the place is, unless the volume is larger than two of them (the biomes).
-        const auto IsTerrainTile = [&TilePrefix](const FPlace& Place) { return Place.Name.starts_with(TilePrefix); };
-        const bool bLeaveOutTiles = Resolved.bFromMapData && std::any_of(Resolved.Places.begin(), Resolved.Places.end(), [&IsTerrainTile, &BrushExtent](const FPlace& Place)
+        // and HollyHedges (B5), from 11.10 SaltySprings (D4) and MountainMeadow (E7) too; 9.00's pirate camps. Beside its own
+        // plots the tile only says where the place is, unless the volume is larger than two of them (Season 11's biomes). A
+        // volume with nothing but tiles has their foundations' locations inside it (9.00's snow face), not all of them.
+        const bool bTilesArePoints = Resolved.bFromMapData && std::any_of(Resolved.Places.begin(), Resolved.Places.end(), [&Data, &BrushExtent](const FPlace& Place)
         {
             const FVector Tile = Place.Box.GetExtent();
-            return IsTerrainTile(Place) && BrushExtent.X > 0.0f && BrushExtent.X * BrushExtent.Y < Tile.X * Tile.Y * 2.0f;
-        }) && !std::all_of(Resolved.Places.begin(), Resolved.Places.end(), IsTerrainTile);
+            return IsTerrainTile(Data, Place) && BrushExtent.X > 0.0f && BrushExtent.X * BrushExtent.Y < Tile.X * Tile.Y * 2.0f;
+        });
+        const bool bOnlyTiles = std::all_of(Resolved.Places.begin(), Resolved.Places.end(), [&Data](const FPlace& Place) { return IsTerrainTile(Data, Place); });
         FBox Covered;
         std::wstring PlaceNames;
         for (const FPlace& Place : Resolved.Places)
         {
-            if (bLeaveOutTiles && IsTerrainTile(Place))
+            const bool bPoint = bTilesArePoints && IsTerrainTile(Data, Place);
+            if (bPoint && !bOnlyTiles)
             {
                 continue;
             }
-            Covered += Place.Box;
+            Covered += bPoint ? FBox(Place.Origin, Place.Origin) : Place.Box;
             PlaceNames += (PlaceNames.empty() ? L"" : L" + ") + Place.Name;
         }
         const FVector Reach = Covered.GetExtent();
@@ -1526,22 +1798,39 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
                 Resolved.Places.Num(), Groups, Reach.X * 2.0f, Reach.Y * 2.0f, bBrushKnown ? Describe(BrushExtent) : std::wstring(L"(unknown)"));
             continue;
         }
-        const FVector Extent(std::max(BrushExtent.X, Reach.X), std::max(BrushExtent.Y, Reach.Y), BrushExtent.Z > 0.0f ? BrushExtent.Z : std::max(Reach.Z, 1000.0f));
-        const FVector Centre = Covered.GetCenter();
+        FVector Extent(std::max(BrushExtent.X, Reach.X), std::max(BrushExtent.Y, Reach.Y), BrushExtent.Z > 0.0f ? BrushExtent.Z : std::max(Reach.Z, 1000.0f));
+        FVector Centre = Covered.GetCenter();
+        const float BrushScale = BrushScaleOf(Volume, BrushExtent);
+        const FVector OwnExtent = BrushExtent * BrushScale;
+        const bool bSizeKnown = bBrushKnown && Volume->CurrentFortPoiVolumeSize > 0.0f;
+        const bool bFitted = Resolved.bFromMapData && bSizeKnown && !Resolved.PlotTag.IsNone() && FitToPlots(Data, Resolved.PlotTag, OwnExtent, Centre);
+        if (bFitted)
+        {
+            Extent = OwnExtent;
+        }
         // It stands on what it covers: from half its height below the base to one and a half above. Arena cameras stand
         // above the ground, so a box from cameras reaches a full height below the lowest.
         const float Base = Covered.Min.Z;
         const float Below = Resolved.bFromCameras ? Extent.Z : Extent.Z * 0.5f;
         FBox Box(FVector(Centre.X - Extent.X, Centre.Y - Extent.Y, Base - Below), FVector(Centre.X + Extent.X, Centre.Y + Extent.Y, Base + Extent.Z * 1.5f));
+        // Before 10.0 the size isn't known, and a place can be wider than its plots (Snobby Shores' mansions), so it also has
+        // the cameras' own box, a full height below the lowest.
+        if (Resolved.Cameras.IsValid && !bFitted)
+        {
+            const FVector Middle = Resolved.Cameras.GetCenter();
+            const FVector Spread = Resolved.Cameras.GetExtent();
+            const FVector Half(std::max(BrushExtent.X, Spread.X), std::max(BrushExtent.Y, Spread.Y), Extent.Z);
+            const float Lowest = Resolved.Cameras.Min.Z;
+            Box += FBox(FVector(Middle.X - Half.X, Middle.Y - Half.Y, Lowest - Half.Z), FVector(Middle.X + Half.X, Middle.Y + Half.Y, Lowest + Half.Z * 1.5f));
+        }
         if (Resolved.bFromLandmark)
         {
-            // Its brush grown to its own size (CurrentFortPoiVolumeSize as the scaled XY area), standing over the landmark
-            // as the brush stands over the volume's origin (the mountains' brushes reach 20,376 below and 4,940 above it).
-            const float Size = Volume->CurrentFortPoiVolumeSize;
-            const float Scale = bBrushKnown && Size > 0.0f ? std::sqrt(Size / (4.0f * BrushExtent.X * BrushExtent.Y)) : 1.0f;
-            const FVector Half = bBrushKnown ? FVector(BrushExtent.X * Scale, BrushExtent.Y * Scale, BrushExtent.Z) : FVector(5000.0f, 5000.0f, 5000.0f);
+            // At its own size, standing over the landmark as the brush stands over the volume's origin (the mountains' brushes
+            // reach 20,376 below and 4,940 above it). Without the brush's bounds: the cube of that size.
+            const float CubeHalf = std::sqrt(std::max(static_cast<float>(Volume->CurrentFortPoiVolumeSize), 0.0f) / 12.0f);
+            const FVector Half = bBrushKnown ? OwnExtent : FVector(CubeHalf, CubeHalf, CubeHalf);
             const FVector Landmark = Resolved.Places[0].Box.Min;
-            const float MidZ = Landmark.Z + BrushOrigin.Z;
+            const float MidZ = Landmark.Z + BrushOrigin.Z * BrushScale;
             Box = FBox(FVector(Landmark.X - Half.X, Landmark.Y - Half.Y, MidZ - Half.Z), FVector(Landmark.X + Half.X, Landmark.Y + Half.Y, MidZ + Half.Z));
         }
         const float LargeGameVolume = Volume->LargeGameVolume;

@@ -3570,7 +3570,7 @@ void FCoreAthenaBotManager::NotifyTeamWon(uint8_t Team, AFortPlayerControllerAth
         AthenaState->Place = 1;
         if (Natives::AFortPlayerStateAthena_GetSecondsAlive && std::find(Alive.begin(), Alive.end(), Player) != Alive.end())
         {
-            AthenaState->SecondsAlive = Natives::AFortPlayerStateAthena_GetSecondsAlive(AthenaState);
+            AthenaState->SecondsAlive = AthenaState->GetSecondsAlive();
         }
         AthenaState->ForceNetUpdate();
         Player->ClientNotifyTeamWon(FinisherPawn, FinishingWeapon, DeathCause);

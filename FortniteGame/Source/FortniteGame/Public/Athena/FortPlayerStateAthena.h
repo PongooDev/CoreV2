@@ -263,6 +263,14 @@ public:
     static bool HasHostilePlayersDamaged() { return Member_HostilePlayersDamaged.IsAvailable(); }
     // Set when the player is eliminated or wins.
     DefineUProperty(int32_t, SecondsAlive)
+    // From 8.40: the world time the game mode's restart of the player gave them their pawn, out of the bus and as a
+    // respawn (11.10 CL-9901083 0x12FAEC0, its only two writes; 8.40 to 11.01 have the same two).
+    DefineUProperty(int32_t, TimeOfPawnCreation)
+    static bool HasTimeOfPawnCreation() { return Member_TimeOfPawnCreation.IsAvailable(); }
+    // How long the player has been alive in the match, which each caller stores in SecondsAlive. The game's own up to
+    // 8.30; from 8.40 its count is compiled out, and Core's adds the time since the pawn's creation to the lives before.
+    int32_t GetSecondsAlive();
+    static void HookSecondsAliveCalls();
     // From 1.10, replicated to every client.
     DefineUStructProperty(FPlayerBannerInfo, Banner)
     DefineUFunction(ClientReportKill)
@@ -307,6 +315,7 @@ public:
     // Whether the match is a tournament's: its playlist a Showdown one (UFortPlaylist::IsShowdownPlaylist).
     bool IsTournamentMatch();
 
+    static int32_t GetSecondsAliveCall(AFortPlayerStateAthena* This);
     static ptrdiff_t PlaceOffset() { return Member_Place.GetOffsetChecked(); }
     static ptrdiff_t SecondsAliveOffset() { return Member_SecondsAlive.GetOffsetChecked(); }
     static ptrdiff_t DeathInfoOffset() { return Member_DeathInfo.GetOffsetChecked(); }

@@ -1167,6 +1167,9 @@ namespace Natives
     inline void (*ABuildingWall_SetDoorOpen)(void* This, bool bOpen, AActor* DoorOpener) = nullptr;
     inline void (*AFortPlayerControllerAthena_SetTeamPlace)(AFortPlayerControllerAthena* This, int32_t Place) = nullptr;
     inline int32_t (*AFortPlayerStateAthena_GetSecondsAlive)(AFortPlayerStateAthena* This) = nullptr;
+    // From 8.40: the calls of it that store what it returns in SecondsAlive, the solo win's and the team placement's
+    // (11.10 CL-9901083 0x1320011, 0x1320623). None where it still counts the time itself.
+    inline uint8_t* AFortPlayerStateAthena_StrippedGetSecondsAliveCalls[4] = {};
     // The death cause up to 3.3 (1.9.1 0x43AE20), on the pawn.
     inline uint8_t (*AFortPlayerPawn_GetDeathCause)(AFortPawn* This, const FGameplayTagContainer& DamageTags, bool bWasDBNO) = nullptr;
     // From 3.5 it is 21.40's static AFortPlayerStateAthena::ToDeathCause (3.5.1 0xA754E0, 3.6 0xA835B0, 4.0 0xAA41A0,

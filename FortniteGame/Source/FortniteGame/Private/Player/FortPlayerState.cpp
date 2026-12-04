@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Player/FortPlayerState.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
@@ -411,6 +412,60 @@ uint8_t AFortPlayerStateAthena::InlinedToDeathCause(const FGameplayTagContainer&
         }
     }
     return EDeathCause::GetUnspecified();
+}
+
+int32_t AFortPlayerStateAthena::GetSecondsAlive()
+{
+#if WITH_SERVER_CODE
+    if (Natives::AFortPlayerStateAthena_StrippedGetSecondsAliveCalls[0] == nullptr || !HasTimeOfPawnCreation())
+    {
+        return Natives::AFortPlayerStateAthena_GetSecondsAlive ? Natives::AFortPlayerStateAthena_GetSecondsAlive(this) : static_cast<int32_t>(SecondsAlive);
+    }
+    // The team placement asks for each player of the team: one who is out keeps the time they went out with.
+    AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    UWorld* const World = GetWorld();
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (!Controller || !Controller->bMarkedAlive || !GameState)
+    {
+        return SecondsAlive;
+    }
+    // Not out of the bus yet, or a mode without one: from the aircraft phase's start, as 8.30 counts for everybody.
+    const int32_t AircraftStart = AFortGameStateAthena::HasAircraftStartTime() ? static_cast<int32_t>(static_cast<float>(GameState->AircraftStartTime)) : 0;
+    const int32_t Start = std::max<int32_t>(TimeOfPawnCreation, AircraftStart);
+    const int32_t Now = static_cast<int32_t>(World->GetTimeSeconds());
+    if (Start <= 0 || Now <= Start)
+    {
+        return SecondsAlive;
+    }
+    // Core's: the time returned is stored, so the next count starts here. The game writes the time again for most
+    // respawns, but not for each (0x12FB4D2), and a win can ask twice.
+    TimeOfPawnCreation = Now;
+    return SecondsAlive + (Now - Start);
+#else
+    return SecondsAlive;
+#endif
+}
+
+int32_t AFortPlayerStateAthena::GetSecondsAliveCall(AFortPlayerStateAthena* This)
+{
+    return This->GetSecondsAlive();
+}
+
+void AFortPlayerStateAthena::HookSecondsAliveCalls()
+{
+#if WITH_SERVER_CODE
+    if (!HasTimeOfPawnCreation())
+    {
+        return;
+    }
+    for (uint8_t* const Call : Natives::AFortPlayerStateAthena_StrippedGetSecondsAliveCalls)
+    {
+        if (Call)
+        {
+            Hooks::RedirectCall(L"AFortPlayerStateAthena::GetSecondsAlive", Call, reinterpret_cast<void*>(&GetSecondsAliveCall));
+        }
+    }
+#endif
 }
 
 void AFortPlayerStateAthena::ClearDeathInfo()

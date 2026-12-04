@@ -23935,6 +23935,27 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
     Natives::AFortGameModeAthena_StartEndGamePhase = reinterpret_cast<decltype(Natives::AFortGameModeAthena_StartEndGamePhase)>(SoloWin);
     Natives::AFortPlayerControllerAthena_SetTeamPlace = reinterpret_cast<decltype(Natives::AFortPlayerControllerAthena_SetTeamPlace)>(SetTeamPlace);
     Natives::AFortPlayerStateAthena_GetSecondsAlive = reinterpret_cast<decltype(Natives::AFortPlayerStateAthena_GetSecondsAlive)>(GetSecondsAlive);
+    // Up to 8.30 (0xF9B050) it returns SecondsAlive once that is set, else the time since the match started. From 8.40 the
+    // count is compiled out and only "mov eax, [rcx + SecondsAlive]; ret" is left (11.10 CL-9901083 0x13B05D0).
+    if (Byte(GetSecondsAlive) == 0x8B && Byte(GetSecondsAlive + 1) == 0x81 && *reinterpret_cast<const int32_t*>(GetSecondsAlive + 2) == SecondsAliveOffset && Byte(GetSecondsAlive + 6) == 0xC3)
+    {
+        size_t NumCalls = 0;
+        for (const uintptr_t Call : Finder::CallsTo(GetSecondsAlive, false))
+        {
+            // The team placement compares the player's outlived count with -1 before the store (0x1320628).
+            bool bStores = false;
+            for (uintptr_t Store = Call + 5; Store <= Call + 5 + 9 && !bStores; ++Store)
+            {
+                bStores = IsDisp32Access(Store, 0x89, 0, SecondsAliveOffset);
+            }
+            if (bStores && NumCalls < std::size(Natives::AFortPlayerStateAthena_StrippedGetSecondsAliveCalls))
+            {
+                Natives::AFortPlayerStateAthena_StrippedGetSecondsAliveCalls[NumCalls++] = reinterpret_cast<uint8_t*>(Call);
+            }
+        }
+        Log::Info(L"Finder: AFortPlayerStateAthena::GetSecondsAlive (0x{:X}) only returns SecondsAlive, {} calls store it (first 0x{:X})", Rva(GetSecondsAlive), NumCalls,
+            Rva(reinterpret_cast<uintptr_t>(Natives::AFortPlayerStateAthena_StrippedGetSecondsAliveCalls[0])));
+    }
     if (bStaticDeathCause)
     {
         Natives::AFortPlayerStateAthena_ToDeathCause = reinterpret_cast<decltype(Natives::AFortPlayerStateAthena_ToDeathCause)>(GetDeathCause);

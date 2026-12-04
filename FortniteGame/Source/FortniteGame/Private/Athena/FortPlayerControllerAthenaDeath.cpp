@@ -479,6 +479,7 @@ void AFortPlayerControllerAthena::HookVTables()
         return;
     }
     SwapStripped(L"AFortPlayerControllerAthena::OnPawnDied", Index, Natives::AFortPlayerControllerZone_OnPawnDiedWithPawn ? reinterpret_cast<void*>(&OnPawnDiedWithPawnHK) : reinterpret_cast<void*>(&OnPawnDiedHK));
+    AFortPlayerStateAthena::HookSecondsAliveCalls();
     // The player state's own store of a death, which the restored handler hands its FDeathInfo to (OnPawnDied). From
     // 6.01 only: every reader of a stored death was read in 6.01's and 6.02's images, no older build's, and bInitialized
     // (from 4.4) changes what each of them does. Older builds keep the report written field by field. 6.01 to 6.22 are
@@ -924,6 +925,11 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     }
     if (bRespawning)
     {
+        // From 8.40 the respawn starts TimeOfPawnCreation over, so this life's time is added now.
+        if (AFortPlayerStateAthena::HasTimeOfPawnCreation())
+        {
+            AthenaState->SecondsAlive = AthenaState->GetSecondsAlive();
+        }
         // Still in the match: the elimination is the killer's, not the player's way out of it (Core's match results; a
         // bot that did it counts it too).
         GameMode->NoteRespawnDeath(AthenaState, KillerState);
@@ -950,7 +956,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s is out of %s's spawns and spectates its game, still in the match"), *GetName(), *Minigame->GetName());
         return;
     }
-    AthenaState->SecondsAlive = Natives::AFortPlayerStateAthena_GetSecondsAlive(AthenaState);
+    AthenaState->SecondsAlive = AthenaState->GetSecondsAlive();
     if (Natives::AFortPlayerControllerAthena_CountTeammatesOut)
     {
         // What the player outlived (a native count of the player state, copied with it by 1.9 0x450360). 1.9 sets the

@@ -708,7 +708,7 @@ void AFortAthenaAIBotController::LogLootState()
     // The way BT_Phoebe_Loot's FortAthenaBTTask_BotMoveTo asks for (NavFilter_Phoebe), and with no filter.
     if (BotPawn && !IsUnsetLocation(LootDestination))
     {
-        static UClass* const PhoebeFilter = FindObject<UClass>(nullptr, L"/Game/Athena/AI/Phoebe/NavFilter/NavFilter_Phoebe.NavFilter_Phoebe_C");
+        UClass* const PhoebeFilter = FindObject<UClass>(nullptr, L"/Game/Athena/AI/Phoebe/NavFilter/NavFilter_Phoebe.NavFilter_Phoebe_C");
         const FVector Start = reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation();
         UObject* const WorldContext = reinterpret_cast<UObject*>(GetWorld());
         FVector Projected;

@@ -271,10 +271,13 @@ namespace
 
     void OnMedConsumableEffectApplied(UAbilitySystemComponent* AbilitySystem, const FGameplayEffectSpec& Spec)
     {
-        static UClass* ParentClass = nullptr;
+        // Weak: the class can be collected with the match's map and loaded again at another address.
+        static TWeakObjectPtr<UClass> LoadedParentClass;
+        UClass* ParentClass = LoadedParentClass.Get();
         if (!ParentClass)
         {
             ParentClass = FindObject<UClass>(nullptr, L"/Game/Athena/Items/Consumables/Parents/GA_Athena_MedConsumable_Parent.GA_Athena_MedConsumable_Parent_C");
+            LoadedParentClass = ParentClass;
         }
         UObject* Ability = ParentClass ? GetEffectAbility(Spec) : nullptr;
         UGameplayEffect* Effect = Spec.Def;

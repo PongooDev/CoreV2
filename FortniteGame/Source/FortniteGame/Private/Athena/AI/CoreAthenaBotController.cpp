@@ -128,8 +128,9 @@ namespace
     }
 
     // An asset the bots keep a pointer to across garbage collections and matches (an outfit, emote, weapon or class):
-    // rooted, so the collector never frees it under Core's caches, the map reload after a match included. Never a
-    // world's object: a rooted one would keep its world alive.
+    // rooted, so the collector never frees it under Core's caches, the map reload after a match included. Every static
+    // pointer to a /Game/ asset or class needs it (#447: 9.10's MakeOutgoingSpec, 0x8A80E9, read a freed
+    // GE_Melee_GenericDamage_C in the second match). Never a world's object: a rooted one would keep its world alive.
     template <class T>
     T* KeepLoaded(T* Asset)
     {
@@ -842,7 +843,7 @@ namespace
     // The pickaxe's damage effect.
     UClass* MeleeDamageEffect()
     {
-        static UClass* Effect = LoadObject<UClass>(nullptr, L"/Game/Abilities/Weapons/Melee/GE_Melee_GenericDamage.GE_Melee_GenericDamage_C");
+        static UClass* Effect = KeepLoaded(LoadObject<UClass>(nullptr, L"/Game/Abilities/Weapons/Melee/GE_Melee_GenericDamage.GE_Melee_GenericDamage_C"));
         return Effect;
     }
 
@@ -1605,6 +1606,7 @@ void FCoreAthenaBotController::ResetForNewMatch()
     HotDrop = FVector();
     bHasHotDrop = false;
     CueTags.clear();
+    ImpactCueTags.clear();
     WeaponFireWorks.clear();
     ShotStats = FBotShotStats();
 }
@@ -3727,9 +3729,9 @@ int32_t FCoreAthenaBotController::MaterialKindOf(const UFortItemDefinition* Defi
     {
         if (UFortGameData* GameData = UFortAssetManager::Get().GetGameData())
         {
-            Resources[0] = GameData->GetWoodItemDefinition();
-            Resources[1] = GameData->GetStoneItemDefinition();
-            Resources[2] = GameData->GetMetalItemDefinition();
+            Resources[0] = KeepLoaded(GameData->GetWoodItemDefinition());
+            Resources[1] = KeepLoaded(GameData->GetStoneItemDefinition());
+            Resources[2] = KeepLoaded(GameData->GetMetalItemDefinition());
         }
     }
     if (!Definition)
@@ -7158,7 +7160,7 @@ bool FCoreAthenaBotController::ApplyWeaponDamageEffect(UObject* TargetActor, AFo
     // damage source deals 0 (what phase 4 saw); the ability fills it with the weapon, and so does Core here. The damage
     // then goes the game's own way: the target's health, its damage response (the hit's numbers and direction, the
     // pawn's Damagers), and for a pawn its death or DBNO with the bot's controller as the instigator.
-    static UClass* RangedEffect = LoadObject<UClass>(nullptr, L"/Game/Abilities/Weapons/Ranged/GE_Ranged_GenericDamage.GE_Ranged_GenericDamage_C");
+    static UClass* RangedEffect = KeepLoaded(LoadObject<UClass>(nullptr, L"/Game/Abilities/Weapons/Ranged/GE_Ranged_GenericDamage.GE_Ranged_GenericDamage_C"));
     static UFunction* MakeContext = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:MakeEffectContext");
     static UFunction* MakeSpec = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:MakeOutgoingSpec");
     static UFunction* ApplyToTarget = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:BP_ApplyGameplayEffectSpecToTarget");
@@ -8553,7 +8555,7 @@ namespace
     // effects read (Default.DBNO.InitialHealth, BleedDamage, BleedTick), or Default when it hasn't the row.
     float AthenaGameDataValue(const wchar_t* Row, float Default)
     {
-        static UObject* Table = LoadObject<UObject>(nullptr, L"/Game/Athena/Balance/DataTables/AthenaGameData.AthenaGameData");
+        static UObject* Table = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/Balance/DataTables/AthenaGameData.AthenaGameData"));
         static UFunction* Evaluate = FindObject<UFunction>(nullptr, L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow");
         static UClass* LibraryClass = FindObject<UClass>(nullptr, L"/Script/Engine.DataTableFunctionLibrary");
         UObject* Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
@@ -8584,7 +8586,7 @@ namespace
     bool HasDBNOAbilityActive(AFortPlayerPawnAthena* Pawn)
     {
         UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
-        static UClass* DBNOAbility = LoadObject<UClass>(nullptr, L"/Game/Abilities/NPC/Generic/GAB_AthenaDBNO.GAB_AthenaDBNO_C");
+        static UClass* DBNOAbility = KeepLoaded(LoadObject<UClass>(nullptr, L"/Game/Abilities/NPC/Generic/GAB_AthenaDBNO.GAB_AthenaDBNO_C"));
         FGameplayAbilitySpec* Spec = AbilitySystem && DBNOAbility ? AbilitySystem->FindAbilitySpecFromClass(DBNOAbility) : nullptr;
         return Spec && Spec->ActiveCount > 0;
     }
@@ -8637,7 +8639,7 @@ void FCoreAthenaBotController::EnterDBNO(AFortPlayerStateAthena* InDowner, float
         Natives::AFortPlayerPawn_UpdateDBNOInteractCollision(reinterpret_cast<AFortPawn*>(Pawn));
     }
     UAbilitySystemComponent* AbilitySystem = static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent);
-    static UClass* DBNOAbility = LoadObject<UClass>(nullptr, L"/Game/Abilities/NPC/Generic/GAB_AthenaDBNO.GAB_AthenaDBNO_C");
+    static UClass* DBNOAbility = KeepLoaded(LoadObject<UClass>(nullptr, L"/Game/Abilities/NPC/Generic/GAB_AthenaDBNO.GAB_AthenaDBNO_C"));
     bool bAbility = false;
     if (AbilitySystem && DBNOAbility && DBNOAbility->IsChildOf(UGameplayAbility::StaticClass()))
     {
@@ -9936,7 +9938,7 @@ void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* Killer
             Tags.GameplayTags.Add(FGameplayTag{ DBNOTag });
             Natives::UAbilitySystemComponent_CancelAbilities(AbilitySystem, &Tags, nullptr, nullptr);
         }
-        static UClass* BleedEffect = LoadObject<UClass>(nullptr, L"/Game/Athena/MappedEffects/GE_Athena_DBNO_Bleed.GE_Athena_DBNO_Bleed_C");
+        static UClass* BleedEffect = KeepLoaded(LoadObject<UClass>(nullptr, L"/Game/Athena/MappedEffects/GE_Athena_DBNO_Bleed.GE_Athena_DBNO_Bleed_C"));
         if (AbilitySystem && BleedEffect)
         {
             AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(BleedEffect, nullptr, -1);

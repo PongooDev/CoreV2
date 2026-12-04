@@ -28,6 +28,11 @@ struct FCoreUObjectDelegates
     static FSimpleMulticastDelegate* GetPreGarbageCollectDelegate();
 };
 
+// Whether the engine has made its first UObject. Before that (1.1 to 1.9: Core's hooks install in DllMain, before the
+// exe's static initialisers) StaticFindObject and StaticLoadObject answer null without calling the engine, whose critical
+// sections may not be constructed, and log the name (Reflection::ReportEarlyLookup).
+bool UObjectInitialized();
+
 UObject* StaticFindObject(UClass* Class, UObject* InOuter, const wchar_t* Name, bool ExactClass = false);
 UObject* StaticLoadObject(UClass* Class, UObject* InOuter, const wchar_t* Name, const wchar_t* Filename = nullptr, uint32_t LoadFlags = LOAD_None, void* Sandbox = nullptr, bool bAllowObjectReconciliation = true, const FLinkerInstancingContext* InstancingContext = nullptr);
 UObject* StaticConstructObject_Internal(UClass* Class, UObject* InOuter = nullptr, FName Name = FName(), EObjectFlags SetFlags = RF_NoFlags, EInternalObjectFlags InternalSetFlags = EInternalObjectFlags::None, UObject* Template = nullptr, bool bCopyTransientsFromClassDefaults = false, void* InstanceGraph = nullptr, bool bAssumeTemplateIsArchetype = false);
@@ -53,11 +58,13 @@ T* NewObject(UObject* Outer, UClass* Class, FName Name = FName(), EObjectFlags F
 template <class T>
 const T* GetDefault()
 {
-    return static_cast<const T*>(T::StaticClass()->GetDefaultObject());
+    UClass* Class = T::StaticClass();
+    return Class ? static_cast<const T*>(Class->GetDefaultObject()) : nullptr;
 }
 
 template <class T>
 T* GetMutableDefault()
 {
-    return static_cast<T*>(T::StaticClass()->GetDefaultObject());
+    UClass* Class = T::StaticClass();
+    return Class ? static_cast<T*>(Class->GetDefaultObject()) : nullptr;
 }

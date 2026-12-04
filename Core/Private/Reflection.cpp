@@ -7,6 +7,8 @@
 #include "UObject/UObjectGlobals.h"
 #include "Log.h"
 
+#include <algorithm>
+#include <mutex>
 #include <vector>
 
 namespace
@@ -39,6 +41,21 @@ namespace
     {
         const UStruct* Struct = Owner();
         return Struct ? Struct->GetName().ToStdString() : L"<missing type>";
+    }
+}
+
+void Reflection::ReportEarlyLookup(const wchar_t* Kind, const wchar_t* Name)
+{
+    // Not TSet<FString>: the engine's allocator may not exist yet either.
+    static std::mutex Mutex;
+    static std::vector<std::wstring> Reported;
+
+    std::wstring Lookup = std::format(L"{} {}", Kind, Name ? Name : L"(null)");
+    std::scoped_lock Lock(Mutex);
+    if (std::find(Reported.begin(), Reported.end(), Lookup) == Reported.end())
+    {
+        Log::Error(L"Early lookup: {} was asked for before the engine has it, answered as not found; look it up later (first use or the game thread's first frame)", Lookup);
+        Reported.push_back(std::move(Lookup));
     }
 }
 
@@ -91,6 +108,10 @@ bool Reflection::FMemberInfo::Resolve()
     const UStruct* Struct = Owner();
     if (!Struct)
     {
+        if (!UObjectInitialized())
+        {
+            ReportEarlyLookup(L"member", Name);
+        }
         return false;
     }
 
@@ -190,7 +211,7 @@ Reflection::FFunctionInfo::FFunctionInfo(FOwnerGetter InOwner, const wchar_t* In
 
 UFunction* Reflection::FFunctionInfo::Get()
 {
-    if (!Find())
+    if (!Find() && UObjectInitialized())
     {
         Log::Fatal(L"Function {}::{} is not available", OwnerName(Owner), Name);
     }
@@ -204,6 +225,10 @@ UFunction* Reflection::FFunctionInfo::Find()
         if (const UStruct* Struct = Owner(); Struct && Struct->GetClass()->HasAnyCastFlag(CASTCLASS_UClass))
         {
             Function = static_cast<const UClass*>(Struct)->FindFunctionByName(FName(Name, FNAME_Find));
+        }
+        else if (!UObjectInitialized())
+        {
+            ReportEarlyLookup(L"function", Name);
         }
     }
     return Function;
@@ -219,6 +244,11 @@ UEnum* Reflection::FEnumInfo::Get()
     if (!Enum)
     {
         const std::wstring Path = std::format(L"/Script/{}.{}", Package, Name);
+        if (!UObjectInitialized())
+        {
+            ReportEarlyLookup(L"enum", Path.c_str());
+            return nullptr;
+        }
         UEnum* Found = FindObject<UEnum>(nullptr, Path.c_str());
         if (!Found)
         {

@@ -3,19 +3,41 @@
 #include "Delegates/Delegate.h"
 #include "Finder.h"
 #include "Natives.h"
+#include "Reflection.h"
+#include "UObject/UObjectArray.h"
 
 FSimpleMulticastDelegate* FCoreUObjectDelegates::GetPreGarbageCollectDelegate()
 {
     return Finder::ResolvePreGarbageCollectLive() ? static_cast<FSimpleMulticastDelegate*>(Natives::FCoreUObjectDelegates_PreGarbageCollect) : nullptr;
 }
 
+bool UObjectInitialized()
+{
+    static constinit bool bInitialized = false;
+    if (!bInitialized) [[unlikely]]
+    {
+        bInitialized = Natives::GUObjectArray && Natives::GUObjectArray->GetObjectArrayNum() > 0;
+    }
+    return bInitialized;
+}
+
 UObject* StaticFindObject(UClass* Class, UObject* InOuter, const wchar_t* Name, bool ExactClass)
 {
+    if (!UObjectInitialized()) [[unlikely]]
+    {
+        Reflection::ReportEarlyLookup(L"object", Name);
+        return nullptr;
+    }
     return Natives::StaticFindObject(Class, InOuter, Name, ExactClass);
 }
 
 UObject* StaticLoadObject(UClass* Class, UObject* InOuter, const wchar_t* Name, const wchar_t* Filename, uint32_t LoadFlags, void* Sandbox, bool bAllowObjectReconciliation, const FLinkerInstancingContext* InstancingContext)
 {
+    if (!UObjectInitialized()) [[unlikely]]
+    {
+        Reflection::ReportEarlyLookup(L"object", Name);
+        return nullptr;
+    }
     // 8.30 (CL-5793395) added InstancingContext and passes it on to StaticLoadObjectInternal; older builds ignore the
     // extra argument.
     return Natives::StaticLoadObject(Class, InOuter, Name, Filename, LoadFlags, Sandbox, bAllowObjectReconciliation, InstancingContext);

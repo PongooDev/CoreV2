@@ -34,6 +34,10 @@ struct alignas(8) FName
 
     FName(const wchar_t* Name, EFindName FindType = FNAME_Add);
 
+    // Whether the exe's static initialisers are far enough for names: the first of them to allocate creates GMalloc. Names
+    // work from there on, before the first UObject exists. Before it, FName(Name) is None and ToString is empty.
+    static bool GetIsInitialized();
+
     FString ToString() const;
     std::wstring ToStdString() const;
 

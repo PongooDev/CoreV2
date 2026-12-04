@@ -101,7 +101,7 @@ void UFortAssetManager::Hook()
     // 8.30 on (the game features came with it); the class's own StartInitialLoading slot, before UEngine::Init runs it.
     // 1.1-1.9 boot Core before the engine has made any object, and StaticFindObject faults there (#615); those builds
     // have no game features.
-    if (!Natives::GUObjectArray || Natives::GUObjectArray->GetObjectArrayNum() == 0)
+    if (!UObjectInitialized())
     {
         return;
     }

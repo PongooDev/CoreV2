@@ -146,6 +146,11 @@ namespace Reflection
 
     bool ResolveAll();
 
+    // One error line per name for a lookup made before the engine can answer it (UObjectInitialized,
+    // FName::GetIsInitialized). The caller gets "not found", which nothing here keeps: the same lookup works later. A
+    // caller that keeps the answer itself (static const bool) stays wrong, so the line is always a mistake to move.
+    void ReportEarlyLookup(const wchar_t* Kind, const wchar_t* Name);
+
     template <typename T>
     T& AccessMember(const void* Object, FMemberInfo& Member)
     {

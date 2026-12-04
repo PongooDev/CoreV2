@@ -15600,7 +15600,7 @@ namespace
     {
         // GetSourceAndContextTags is looked up by reflection, which needs the objects (a build that boots Core before
         // the engine has none yet, and such builds keep their stat events).
-        if (!Natives::GUObjectArray || Natives::GUObjectArray->GetObjectArrayNum() == 0)
+        if (!UObjectInitialized())
         {
             Log::Info(L"Finder: no objects yet, stripped stat events not looked for");
             return false;

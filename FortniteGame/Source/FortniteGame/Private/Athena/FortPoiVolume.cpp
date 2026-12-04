@@ -496,11 +496,16 @@ namespace
         return Package ? Package->GetName().ToStdString() : std::wstring();
     }
 
+    std::wstring TerrainTilePrefix(UWorld* World)
+    {
+        const std::wstring WorldPackage = WorldPackageName(World);
+        return WorldPackage.substr(WorldPackage.rfind(L'/') + 1) + L"_Sub_";
+    }
+
     // Season 11's terrain tiles: the loaded streaming levels named <persistent map>_Sub_<tile>.
     void GatherTerrain(UWorld* World, FWorldData& Data)
     {
-        const std::wstring WorldPackage = WorldPackageName(World);
-        const std::wstring TilePrefix = WorldPackage.substr(WorldPackage.rfind(L'/') + 1) + L"_Sub_";
+        const std::wstring TilePrefix = TerrainTilePrefix(World);
         for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
         {
             ULevel* Level = Streaming ? static_cast<ULevel*>(Streaming->LoadedLevel) : nullptr;
@@ -1397,6 +1402,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     int32_t Shaped = 0;
     int32_t Unplaced = 0;
     int32_t Overlapping = 0;
+    const std::wstring TilePrefix = TerrainTilePrefix(World);
     for (AFortPoiVolume* Volume : Shapeless)
     {
         const std::wstring Name = Volume->GetName().ToStdString();
@@ -1421,10 +1427,23 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             BrushOrigin = FVector(Bounds[0], Bounds[1], Bounds[2]);
             BrushExtent = FVector(Bounds[3], Bounds[4], Bounds[5]);
         }
+        // The world settings also tag the terrain tile (32768 x 32768) a place's ground is on: 11.00's BeachsideMansion (A4)
+        // and HollyHedges (B5), from 11.10 SaltySprings (D4) and MountainMeadow (E7) too. Beside its own plots the tile only
+        // says where the place is, unless the volume is larger than two of them (the biomes).
+        const auto IsTerrainTile = [&TilePrefix](const FPlace& Place) { return Place.Name.starts_with(TilePrefix); };
+        const bool bLeaveOutTiles = Resolved.bFromMapData && std::any_of(Resolved.Places.begin(), Resolved.Places.end(), [&IsTerrainTile, &BrushExtent](const FPlace& Place)
+        {
+            const FVector Tile = Place.Box.GetExtent();
+            return IsTerrainTile(Place) && BrushExtent.X > 0.0f && BrushExtent.X * BrushExtent.Y < Tile.X * Tile.Y * 2.0f;
+        }) && !std::all_of(Resolved.Places.begin(), Resolved.Places.end(), IsTerrainTile);
         FBox Covered;
         std::wstring PlaceNames;
         for (const FPlace& Place : Resolved.Places)
         {
+            if (bLeaveOutTiles && IsTerrainTile(Place))
+            {
+                continue;
+            }
             Covered += Place.Box;
             PlaceNames += (PlaceNames.empty() ? L"" : L" + ") + Place.Name;
         }

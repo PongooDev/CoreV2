@@ -18,7 +18,6 @@ class AFortVolume;
 class AFortVolumeManager;
 class AFortPlayerControllerAthena;
 class UFortCreativeUserPrefabItemDefinition;
-class UFortPlaysetItemDefinition;
 class ULevel;
 struct FCreativeUserContent;
 
@@ -194,7 +193,7 @@ public:
     // selection is (ServerDuplicateStartInteracting), then ClientAddItemToMoveToolComplete (11.00+).
     bool AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content);
     // 11.00+: a prefab from the Creative menu, spawned and taken the same way.
-    void ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UFortPlaysetItemDefinition* PlaysetToSpawn);
+    void ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn);
     // 9.10+.
     void ServerClearQuickBarSlot_Implementation(int32_t DesiredSlotIndex);
 
@@ -206,9 +205,9 @@ private:
     void CalculateBounds(FTransform& OutSelectionToWorld, FBox& OutSelectionSpaceActorsBounds);
     AActor* SpawnActorWithTransform(AActor* ActorToSpawn, FTransform TargetTransform, bool bAllowGravity, bool bAllowOverlap, bool bIgnoreStructuralIssues,
         bool bForPreviewing);
-    static void ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UFortPlaysetItemDefinition* PlaysetToSpawn);
-    // The playset's own record (LevelSaveRecord) as content; null without one.
-    std::shared_ptr<FCreativeUserContent> ReadPlaysetContent(UFortPlaysetItemDefinition* Playset);
+    static void ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn);
+    // The own record of the menu's playset or prop as content; null without one.
+    std::shared_ptr<FCreativeUserContent> ReadPlaysetContent(UObject* Item);
     // The actor a level save record describes, with the record's properties (bForPreviewing: off the structural grid).
     static AActor* SpawnActorFromTemplate(UWorld* World, const FActorTemplateRecord& Template, const FTransform& TargetTransform, ULevel* Level, AFortPlayerController* Controller,
         AFortVolumeManager* VolumeManager, bool bForPreviewing);

@@ -994,8 +994,6 @@ std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent
         Content->Bounds += LocalBox.TransformBy(Transform);
         Content->Actors.Add(FCreativeUserContent::FSavedActor{ std::move(Template), Transform });
     }
-    const FRotator View = ServerViewRotation(FortPC);
-    Content->Yaw = View.Yaw;
     return Content;
 }
 
@@ -1024,15 +1022,11 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     Cut.Actors.Empty();
     Cut.FlashCounter = static_cast<int8_t>(Cut.FlashCounter + 1);
 
-    // Core's: Epic's place for the spawned record isn't known. The content stands before the player, turned with them since
-    // they saved it, its near side a little away; the phone then moves it with the view.
+    // Core's: Epic's place for the spawned record isn't known. The content stands before the player, its near side a little
+    // away, and keeps the rotation it was saved with, as a copy from the world does (ServerDuplicateStartInteracting gives it
+    // the original's transform). With grid snap on the phone never turns it: 11.10's drag (0x1DDF340) takes the rotation of
+    // SelectionToWorldAtDragStart and snaps the place alone, so a turn given here stayed off the grid (#915).
     const FRotator View = ServerViewRotation(FortPC);
-    float Turn = View.Yaw - Content.Yaw;
-    if (Content.bRequiresGridPlacement)
-    {
-        Turn = std::round(Turn / 90.0f) * 90.0f;
-    }
-    const FQuat TurnRotation = FRotator(0.0f, Turn, 0.0f).Quaternion();
     const FVector Extent = Content.Bounds.GetExtent();
     const FVector Forward = View.Quaternion().RotateVector(FVector(1.0f, 0.0f, 0.0f));
     const float Distance = 300.0f + std::sqrt(Extent.X * Extent.X + Extent.Y * Extent.Y);
@@ -1041,7 +1035,7 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     {
         Centre = Origin;
     }
-    FVector Pivot = Centre - TurnRotation.RotateVector(Content.Bounds.GetCenter());
+    FVector Pivot = Centre - Content.Bounds.GetCenter();
     if (Content.bRequiresGridPlacement)
     {
         Pivot = SnapToBuildingGrid(Pivot);
@@ -1056,8 +1050,7 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     for (const FCreativeUserContent::FSavedActor& Saved : Content.Actors)
     {
         FTransform Transform = Saved.Transform;
-        Transform.Translation = Pivot + TurnRotation.RotateVector(Transform.Translation);
-        Transform.Rotation = TurnRotation * Transform.Rotation;
+        Transform.Translation = Pivot + Transform.Translation;
         AActor* const Copy = SpawnActorFromTemplate(GetWorld(), *Saved.Template, Transform, Level, FortPC, VolumeManager, true);
         if (!Copy)
         {
@@ -1108,9 +1101,18 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     return true;
 }
 
-std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(UFortPlaysetItemDefinition* Playset)
+std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(UObject* Item)
 {
-    const ULevelSaveRecord* const Record = Playset ? Playset->GetLevelSaveRecord() : nullptr;
+    // 11.00 to 11.11 send the playset itself. 11.20 (CL-10297577) sends the menu's UFortItemDefinition: a prefab's grenade
+    // (PlaysetToSpawn) or a prop (UFortPlaysetPropItemDefinition, its one actor in ActorSaveRecord).
+    const auto ObjectMember = [](UObject* Object, const wchar_t* Name) -> UObject*
+    {
+        const UProperty* const Member = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        return Member ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Object) + Member->GetOffset_ForInternal()) : nullptr;
+    };
+    UObject* const PlaysetObject = !Item || Item->IsA(UFortPlaysetItemDefinition::StaticClass()) ? Item : ObjectMember(Item, L"PlaysetToSpawn");
+    UFortPlaysetItemDefinition* const Playset = PlaysetObject && PlaysetObject->IsA(UFortPlaysetItemDefinition::StaticClass()) ? static_cast<UFortPlaysetItemDefinition*>(PlaysetObject) : nullptr;
+    const ULevelSaveRecord* const Record = Playset ? Playset->GetLevelSaveRecord() : static_cast<ULevelSaveRecord*>(ObjectMember(Item, L"ActorSaveRecord"));
     const UScriptStruct* const InstanceStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorInstanceRecord");
     const UScriptStruct* const TemplateStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorTemplateRecord");
     if (!Record || !ULevelSaveRecord::HasActorInstanceRecords() || !InstanceStruct || InstanceStruct->GetStructureSize() != sizeof(FActorInstanceRecord)
@@ -1137,15 +1139,15 @@ std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(
         Content->Bounds += FBox(Location - FVector(256.0f, 256.0f, 0.0f), Location + FVector(256.0f, 256.0f, 384.0f));
     }
     // A playset's level is made on the building grid, from its origin.
-    Content->bRequiresGridPlacement = true;
+    Content->bRequiresGridPlacement = Playset != nullptr;
     if (NumLeftOut > 0)
     {
-        Log::Info(L"Creative phone: {} goes without {} of {}'s {} actors, no building actors", NameOf(this), NumLeftOut, NameOf(reinterpret_cast<UObject*>(Playset)), Instances.Num());
+        Log::Info(L"Creative phone: {} goes without {} of {}'s {} actors, no building actors", NameOf(this), NumLeftOut, NameOf(Item), Instances.Num());
     }
     return Content->Actors.Num() > 0 ? Content : nullptr;
 }
 
-void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UFortPlaysetItemDefinition* PlaysetToSpawn)
+void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn)
 {
     const wchar_t* Refusal = nullptr;
     if (!FortPC || !FortPC->GetPawn() || !PlaysetToSpawn)
@@ -1162,7 +1164,7 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
         Refusal = !Content ? L"its record has nothing to spawn" : !AddContentToMoveTool(FortPC, *Content) ? L"the phone didn't take it" : nullptr;
     }
     const TStructArray<FCreativeSelectedActorInfo>& Held = SelectedActors;
-    Log::Info(L"Creative phone: {} takes the prefab {} from the menu: {}", GetNameSafe(reinterpret_cast<UObject*>(FortPC)).ToStdString(), NameOf(reinterpret_cast<UObject*>(PlaysetToSpawn)),
+    Log::Info(L"Creative phone: {} takes the prefab {} from the menu: {}", GetNameSafe(reinterpret_cast<UObject*>(FortPC)).ToStdString(), NameOf(PlaysetToSpawn),
         Refusal ? std::wstring(L"refused, ") + Refusal : std::format(L"{} actor(s) selected", Held.Num()));
     // The build's own body always ends with it, and the menu waits for it.
     if (Refusal)
@@ -1175,7 +1177,7 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
     }
 }
 
-void AFortCreativeMoveTool::ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UFortPlaysetItemDefinition* PlaysetToSpawn)
+void AFortCreativeMoveTool::ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn)
 {
     This->ServerAddItemToMoveTool_Implementation(FortPC, PlaysetToSpawn);
 }

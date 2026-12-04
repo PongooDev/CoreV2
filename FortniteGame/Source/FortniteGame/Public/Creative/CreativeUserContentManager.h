@@ -30,8 +30,6 @@ struct FCreativeUserContent
     TArray<FSavedActor> Actors;
     // The actors' box from the pivot.
     FBox Bounds;
-    // The player's yaw as they saved it (the record's Rotation).
-    float Yaw = 0.0f;
     // A building piece is in it, so the pivot is on the building grid (the record's bRequiresGridPlacement).
     bool bRequiresGridPlacement = false;
 };

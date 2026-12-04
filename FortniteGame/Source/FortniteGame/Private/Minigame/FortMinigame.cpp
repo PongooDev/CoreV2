@@ -1073,9 +1073,15 @@ void AFortMinigame::DelayedTeleportPlayer(AFortPlayerControllerAthena* PlayerCon
     {
         // 8.20's OnClientFinishTeleportingForMinigame (0x1334160) is the end for both: it looks for the floor under the
         // pawn and skydives it when there is none, clears the player's teleport, resets their DeathInfo, holds them in
-        // stasis before InProgress, and broadcasts OnPawnTeleportedForMinigame.
+        // stasis before InProgress, and broadcasts OnPawnTeleportedForMinigame. 11.11's (CL-10082788 0x18BF9D0) looks for no
+        // floor: it skydives the pawn while the controller's bNextRespawnInAir is set and has it walk otherwise, so a start in the
+        // sky stood there and then fell. The stasis' end skydives a skydiver again itself (0x1AF7F30).
         if (bMoved)
         {
+            if (AFortPlayerControllerAthena::HasNextRespawnInAir())
+            {
+                PlayerController->bNextRespawnInAir = bSkydive;
+            }
             OnClientFinishTeleportingForMinigame(PlayerPawn);
         }
         else
@@ -1083,8 +1089,8 @@ void AFortMinigame::DelayedTeleportPlayer(AFortPlayerControllerAthena* PlayerCon
             ClearTeleportForMinigame(PlayerPawn);
         }
         APlayerState* ArrivedState = static_cast<APlayerState*>(reinterpret_cast<AController*>(PlayerController)->PlayerState);
-        Log::Info(L"Minigame: {}'s player {} {} their start ({:.0f}, {:.0f}, {:.0f})", GetName().ToStdString(), ArrivedState ? ArrivedState->GetPlayerName().ToStdString() : std::wstring(L"?"),
-            bMoved ? L"arrives at" : L"couldn't be moved to", Location.X, Location.Y, Location.Z);
+        Log::Info(L"Minigame: {}'s player {} {} their start ({:.0f}, {:.0f}, {:.0f}){}", GetName().ToStdString(), ArrivedState ? ArrivedState->GetPlayerName().ToStdString() : std::wstring(L"?"),
+            bMoved ? L"arrives at" : L"couldn't be moved to", Location.X, Location.Y, Location.Z, bSkydive ? L", in the air" : L"");
         AdvanceTransitionNextTick();
         return;
     }

@@ -387,6 +387,10 @@ public:
     // then moves the pawn. bDelayedTeleporting holds the rift's Blueprint off the player meanwhile (BGA_IslandPortal
     // returns at once for a controller that has it), and RespawnPlayerAfterDeath clears it (7.20 0xD60080).
     DefineUProperty(bool, bDelayedTeleporting)
+    // 8.20+ (replicated): whether the player's next start is in the air. A death's respawn sets it (11.11 0x12F2D21); a Creative
+    // game's start is AFortMinigame::DelayedTeleportPlayer's.
+    DefineUProperty(bool, bNextRespawnInAir)
+    static bool HasNextRespawnInAir() { return Member_bNextRespawnInAir.IsAvailable(); }
     DefineUProperty(FText, ClientIslandTravelText)
     DefineUProperty(FText, ClientTravelToCreativeHubText)
     DefineUFunction(ClientStartRespawnPreparation)

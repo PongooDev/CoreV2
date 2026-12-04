@@ -1,17 +1,21 @@
 #include "pch.h"
 #include "DeployableBases/FortDeployableBaseLibrary.h"
 #include "AbilitySystemComponent.h"
+#include "Building/BuildingTrapDefender.h"
 #include "DeployableBases/FortDeployableBaseManager.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameState.h"
 #include "FortKismetLibrary.h"
+#include "GameFramework/GameModeBase.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
 #include "Natives.h"
+#include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "StructArray.h"
@@ -240,6 +244,77 @@ void UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories(UObje
 #endif
 }
 
+// Best guess: the name's "reset" is the revive's health and the inventories' (ResetDeployableBaseHordePlayerInventories runs
+// after it); the respawn is the game mode's own.
+void UFortDeployableBaseLibrary::ForceDeployableBaseHordePlayersToResetAndRespawn(UObject* WorldContextObject)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    AGameModeBase* const GameMode = World ? reinterpret_cast<AGameModeBase*>(World->GetAuthGameMode()) : nullptr;
+    for (AFortPlayerController* PlayerController : PlayerControllersOf(WorldContextObject))
+    {
+        AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<AFortPawn*>(PlayerController->MyFortPawn)));
+        if (Pawn && !Pawn->IsPendingKill() && !Pawn->IsDead())
+        {
+            if (Pawn->bIsDBNO)
+            {
+                Pawn->ManualReviveFromDBNO();
+                Log::Info(L"Horde: the tier is over, {} is {}", PlayerController->GetName().ToStdString(), Pawn->bIsDBNO ? L"still down" : L"up again");
+            }
+        }
+        else if (GameMode)
+        {
+            GameMode->RestartPlayer(reinterpret_cast<AController*>(PlayerController));
+            Log::Info(L"Horde: the tier is over, {} comes back as {}", PlayerController->GetName().ToStdString(), GetNameSafe(static_cast<AFortPawn*>(PlayerController->MyFortPawn)).ToStdString());
+        }
+    }
+#endif
+}
+
+// Best guess: each post's own ClearCurrentDefender (Trap_Floor_Defender_Master_C), what a player's taking the defender back runs.
+void UFortDeployableBaseLibrary::ForceClearAllDefenders(UObject* WorldContextObject)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    int32_t Cleared = 0;
+    for (TObjectIterator<ABuildingTrapDefender> It; World && It; ++It)
+    {
+        if (It->GetWorld() != World || It->IsPendingKill() || !static_cast<AFortAIPawn*>(It->DefenderPawn))
+        {
+            continue;
+        }
+        Reflection::FParams Params(It->FindFunction(FName(L"ClearCurrentDefender", FNAME_Find)));
+        Params.Set(L"bForceKillDefender", false);
+        Cleared += Params.Call(*It) ? 1 : 0;
+    }
+    Log::Info(L"Horde: the tier is over, {} defender(s) leave", Cleared);
+#endif
+}
+
+DEFINE_FUNCTION(UFortDeployableBaseLibrary::execForceDeployableBaseHordePlayersToResetAndRespawn)
+{
+    FExecParms Parms(TheStack, StaticFunction_ForceDeployableBaseHordePlayersToResetAndRespawn());
+    UObject** WorldContextObject = Parms.Find<UObject*>(L"WorldContextObject");
+    P_NATIVE_BEGIN;
+    if (WorldContextObject)
+    {
+        ForceDeployableBaseHordePlayersToResetAndRespawn(*WorldContextObject);
+    }
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortDeployableBaseLibrary::execForceClearAllDefenders)
+{
+    FExecParms Parms(TheStack, StaticFunction_ForceClearAllDefenders());
+    UObject** WorldContextObject = Parms.Find<UObject*>(L"WorldContextObject");
+    P_NATIVE_BEGIN;
+    if (WorldContextObject)
+    {
+        ForceClearAllDefenders(*WorldContextObject);
+    }
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortDeployableBaseLibrary::execSetupDeployableBaseCombatZoneInventoriesOnPlayers)
 {
     FExecParms Parms(TheStack, StaticFunction_SetupDeployableBaseCombatZoneInventoriesOnPlayers());
@@ -293,7 +368,9 @@ void UFortDeployableBaseLibrary::HookNatives()
     for (const auto& [Function, Native, Name] : {
              std::tuple{ FindStaticFunction_SetupDeployableBaseCombatZoneInventoriesOnPlayers(), &execSetupDeployableBaseCombatZoneInventoriesOnPlayers, L"UFortDeployableBaseLibrary::SetupDeployableBaseCombatZoneInventoriesOnPlayers" },
              std::tuple{ FindStaticFunction_GrantPlayersCompletedWaveRewards(), &execGrantPlayersCompletedWaveRewards, L"UFortDeployableBaseLibrary::GrantPlayersCompletedWaveRewards" },
-             std::tuple{ FindStaticFunction_ResetDeployableBaseHordePlayerInventories(), &execResetDeployableBaseHordePlayerInventories, L"UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories" } })
+             std::tuple{ FindStaticFunction_ResetDeployableBaseHordePlayerInventories(), &execResetDeployableBaseHordePlayerInventories, L"UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories" },
+             std::tuple{ FindStaticFunction_ForceDeployableBaseHordePlayersToResetAndRespawn(), &execForceDeployableBaseHordePlayersToResetAndRespawn, L"UFortDeployableBaseLibrary::ForceDeployableBaseHordePlayersToResetAndRespawn" },
+             std::tuple{ FindStaticFunction_ForceClearAllDefenders(), &execForceClearAllDefenders, L"UFortDeployableBaseLibrary::ForceClearAllDefenders" } })
     {
         uint8_t* Call = Function ? Finder::ImplementationCall(Function) : nullptr;
         if (!Call || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))

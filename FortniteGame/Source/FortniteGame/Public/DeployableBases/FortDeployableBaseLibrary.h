@@ -7,9 +7,11 @@
 class AFortPlayerController;
 class UFortWorldItemDefinition;
 
-// Challenge the Horde's Blueprint helpers. 5.0 strips the server side of three of them (their execs call the shared
-// empty function after reading the parameters): the combat zone's starting loot, the loot of each wave won, and the reset
-// of the players' combat zone inventories. Core restores those three; the rest stay the build's.
+// Challenge the Horde's Blueprint helpers. 5.0 strips the server side of these (their execs call the shared empty function
+// after reading the parameters; the three without any share 0x1366AA0): the combat zone's starting loot, the loot of each
+// wave won, and at a tier's end the reset of the players' combat zone inventories, the return of downed and dead players and
+// the defenders' leaving. Core restores those. SetDeployableBaseMatchJoinability (0x1366B10: no joining during a tier) is
+// stripped too and stays so: it only told Epic's matchmaking. The rest are the build's.
 class UFortDeployableBaseLibrary : public UObject
 {
     DefineUnrealClass(UFortDeployableBaseLibrary, FortniteGame)
@@ -17,6 +19,8 @@ class UFortDeployableBaseLibrary : public UObject
     DefineUFunction(GrantPlayersCompletedWaveRewards)
     DefineUFunction(ResetDeployableBaseHordePlayerInventories)
     DefineUFunction(IsWorldItemDefValidToPersistForDeployableBasePlayerInventory)
+    DefineUFunction(ForceDeployableBaseHordePlayersToResetAndRespawn)
+    DefineUFunction(ForceClearAllDefenders)
     // The tier's wave modifiers: AFortGameStateZone::HookApplyTieredModifierSet.
     DefineUFunction(ApplyTieredModifierSet)
 
@@ -31,10 +35,16 @@ public:
     // player's inventory, before a tier and after it.
     static void ResetDeployableBaseHordePlayerInventories(UObject* WorldContextObject);
     static bool IsWorldItemDefValidToPersistForDeployableBasePlayerInventory(const UFortWorldItemDefinition* ItemDefinition);
+    // A tier's end: downed players get up and dead ones come back, before the mission teleports everyone to their plots.
+    static void ForceDeployableBaseHordePlayersToResetAndRespawn(UObject* WorldContextObject);
+    // A tier's end: every defender post lets its defender go.
+    static void ForceClearAllDefenders(UObject* WorldContextObject);
 
     DECLARE_FUNCTION(execSetupDeployableBaseCombatZoneInventoriesOnPlayers);
     DECLARE_FUNCTION(execGrantPlayersCompletedWaveRewards);
     DECLARE_FUNCTION(execResetDeployableBaseHordePlayerInventories);
+    DECLARE_FUNCTION(execForceDeployableBaseHordePlayersToResetAndRespawn);
+    DECLARE_FUNCTION(execForceClearAllDefenders);
 
     static void HookNatives();
 };

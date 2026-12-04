@@ -3485,12 +3485,42 @@ namespace
     // short and OnMatchAbandonTimeout kicked it (CoreV2 #758). Core's: the tick after the aircraft phase's GamePhaseChanged,
     // before the timeout, a team whose players and Core bots make the playlist's MaxTeamSize gets the state its full count
     // gives it, TeamLocked. A team that lost a member (RemovedPartyMembers, 9.30 on) or has no bot keeps Epic's state.
-    void LockBotFilledTeamsForMatchAbandon(AFortGameModeAthena* Athena)
+    //
+    // Outside the Showdown playlists the process is off (HandleCurrentPlaylistLoaded), but 11.11 (CL-10082788)
+    // StartMatchAbandonProcess (0x1323170) no longer reads bEnableMatchAbandonProcess for them: it asks the match's
+    // tournament (0x1A8F550, its own setting or the runtime option, 0x1AA8080) and runs when there is none. Every No Fill or
+    // short team was CanAbandon and kicked 15 s into the aircraft, with no dialog to answer. There every CanAbandon player
+    // is TeamLocked, which OnMatchAbandonTimeout (0x130C6B0) leaves in the match.
+    void LockTeamsForMatchAbandon(AFortGameModeAthena* Athena)
     {
         AFortGameStateAthena* GameState = AthenaGameStateOf(Athena);
         const FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
         UFortPlaylistAthena* Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
-        if (!AFortPlayerStateAthena::HasMatchAbandonState() || !BotManager || !Playlist || !UFortPlaylistAthena::HasMaxTeamSize())
+        if (!AFortPlayerStateAthena::HasMatchAbandonState() || !Playlist)
+        {
+            return;
+        }
+        if (!Playlist->IsShowdownPlaylist())
+        {
+            int32_t Locked = 0;
+            for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+            {
+                AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+                if (AthenaState && AthenaState->MatchAbandonState == EMatchAbandonState::GetCanAbandon())
+                {
+                    AthenaState->MatchAbandonState = EMatchAbandonState::GetTeamLocked();
+                    AthenaState->ForceNetUpdate();
+                    ++Locked;
+                }
+            }
+            if (Locked > 0)
+            {
+                Log::Info(L"Match abandon: the build ran the process for {} though it is off; its {} players in short teams are TeamLocked, so they stay",
+                    Playlist->PlaylistNameText(), Locked);
+            }
+            return;
+        }
+        if (!BotManager || !UFortPlaylistAthena::HasMaxTeamSize())
         {
             return;
         }
@@ -3608,7 +3638,7 @@ namespace
                 ApplySpawnPercents(Athena);
             }
             SpawnMapLlamas(Athena);
-            LockBotFilledTeamsForMatchAbandon(Athena);
+            LockTeamsForMatchAbandon(Athena);
             Athena->StartTimeElapsedStatEvents();
             ReportIslandEvent(Athena, L"as the bus is under way");
             // 8.30: the Reboot Vans' places, before anyone can use one.
@@ -3987,6 +4017,7 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
         // was kicked with no dialog to answer (logs758/r3). Epic's Showdown playlists are also the ones without squad fill
         // (bAllowSquadFillOption false, bEnforceFullSquadInUI). So the process runs, as configured, in the Showdown
         // playlists (IsShowdownPlaylist) and is off for any other match.
+        // 11.11 (CL-10082788) reads the option only in a tournament's match: LockTeamsForMatchAbandon covers the others.
         if (UFortPlaylistAthena* MatchPlaylist = AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr)
         {
             UFortRuntimeOptions* RuntimeOptions = UFortRuntimeOptions::HasEnableMatchAbandonProcess() ? UFortRuntimeOptions::GetMutable() : nullptr;

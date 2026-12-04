@@ -210,6 +210,9 @@ public:
     // The pickup's own IFortInteractInterface::CanInteract for a simple interaction (a press, or walking over it) by
     // RequestingPawn: false once it is picked up or flying into another pickup, and whatever its class adds.
     bool CanInteract(AFortPlayerPawn* RequestingPawn);
+    // Core's: the same question for the player driving a character vehicle that walks over the pickup (Vehicle, which they
+    // possess). CanInteract refuses the vehicle itself, as it does any pawn that drives.
+    bool CanInteractFromVehicle(AFortPlayerPawn* Vehicle, AFortPlayerController* Driver);
     // Whether walking over the pickup takes it on the server (21.40's, the virtual takes the requesting controller).
     bool IsAllowedToAutoPickUpItemOnServer(const AFortPlayerController* PlayerController);
     // bDestroyPickup (9.10+): false keeps the pickup in the world, as AFortPickupCreative::GivePickupToPawn(Pawn, false)
@@ -240,6 +243,7 @@ public:
 
 private:
     void GivePickupToPlayer(AFortPlayerController* PlayerController);
+    bool AskCanInteract(AFortPlayerPawn* RequestingPawn, AFortPlayerController* RequestingController, AFortPlayerPawn* InteractingPawn);
     void GivePickupToAI(AFortAIPawn* AIPawn, IFortInventoryOwnerInterface* InventoryOwner);
     // To one of Epic's player bots (11.00+), through its controller's Inventory and SlotItems.
     void GivePickupToBot(AFortAthenaAIBotController* Bot);

@@ -855,6 +855,8 @@ namespace Finder
     bool ResolveDurabilityLive(UFunction* ServerModDurability, UObject* PlayerControllerDefault, ptrdiff_t EntryDurabilityOffset, ptrdiff_t PendingDestroyDueToDurabilityOffset, uint8_t PendingDestroyDueToDurabilityMask);
     bool ResolveWeaponPendingDestroyLive(ptrdiff_t PendingDestroyOffset, uint8_t PendingDestroyMask);
     bool ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset);
+    // Whether AFortPickup's CanInteract null-checks the interaction's pawn, so a player controller alone may ask it.
+    bool PickupCanInteractAllowsNoPawn();
     // IFortInteractInterface::ServerOnAttemptInteract's interface slot and UObject::GetInterfaceAddress.
     bool ResolveServerOnAttemptInteractLive();
     // From 11.00: ABuildingWall's door open/close (Natives::ABuildingWall_SetDoorOpen), the direct call in Wall's

@@ -21183,6 +21183,35 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
     return true;
 }
 
+bool Finder::PickupCanInteractAllowsNoPawn()
+{
+    static const bool bAllowsNoPawn = []
+    {
+        UClass* InteractInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface");
+        UClass* PickupClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPickup");
+        UObject* PickupDefault = PickupClass ? PickupClass->GetDefaultObject() : nullptr;
+        void* Interface = PickupDefault && InteractInterface && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(PickupDefault, InteractInterface) : nullptr;
+        const uintptr_t CanInteract = Interface && Natives::IFortInteractInterface_CanInteractIndex >= 0 ? VTableEntry(*static_cast<void***>(Interface), Natives::IFortInteractInterface_CanInteractIndex) : 0;
+        const uintptr_t End = CanInteract ? Finder::FunctionEnd(CanInteract) : 0;
+        // 11.01 0x185611B: test r13, r13; jz; movzx eax, byte ptr [r13 + bLocalIsSkydiving's]; test al, 1.
+        for (uintptr_t Site = CanInteract; Site && Site + 15 <= End; ++Site)
+        {
+            const uint8_t Rex = Byte(Site);
+            const uint8_t Register = Byte(Site + 2) & 0x07;
+            const uintptr_t Load = Site + (Rex == 0x4D ? 6 : 5);
+            if ((Rex == 0x48 || Rex == 0x4D) && Byte(Site + 1) == 0x85 && Byte(Site + 2) == (0xC0 | Register << 3 | Register) && Byte(Site + 3) == 0x74
+                && (Rex == 0x48 || Byte(Site + 5) == 0x41) && Byte(Load) == 0x0F && Byte(Load + 1) == 0xB6 && Byte(Load + 2) == (0x80 | Register) && Byte(Load + 7) == 0xA8 && Byte(Load + 8) == 0x01)
+            {
+                Log::Info(L"Finder: AFortPickup's CanInteract (+0x{:X}) null-checks the interaction's pawn (+0x{:X}), a controller alone may ask it", CanInteract - Finder::ImageBase(), Site - Finder::ImageBase());
+                return true;
+            }
+        }
+        Log::Info(L"Finder: AFortPickup's CanInteract (+0x{:X}) has no null check of the interaction's pawn that Core knows", CanInteract ? CanInteract - Finder::ImageBase() : 0);
+        return false;
+    }();
+    return bAllowsNoPawn;
+}
+
 bool Finder::ResolveServerOnAttemptInteractLive()
 {
     if (Natives::IFortInteractInterface_ServerOnAttemptInteractIndex >= 0 && Natives::UObject_GetInterfaceAddress)

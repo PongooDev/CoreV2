@@ -129,6 +129,7 @@
 #include "AbilitySystemComponent.h"
 #include "VivoxVoiceChatToken.h"
 #include "Vehicles/FortCharacterVehicle.h"
+#include "Vehicles/FortCharacterVehicle_Ostrich.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 #include "Weapons/FortWeaponRangedMountedCannon.h"
 
@@ -595,6 +596,8 @@ static void InstallHooks()
             AFortAthenaVehicle::HookVehicleInterfaceVTables();
             // 10.00+'s B.R.U.T.E.: the same step in AFortCharacterVehicle's OnExitVehicle and seat change (#787).
             AFortCharacterVehicle::HookVehicleInterfaceVTables(AFortAthenaVehicle::OnExitVehicleSlot());
+            // ... and the pickups it walks over, stripped.
+            AFortCharacterVehicle_Ostrich::HookNatives();
             AFortPlayerController::HookForceEquipValidWeaponVTables();
             AFortOctopusVehicle::HookCallSites();
             Finder::ResolveAthenaHeroLive();

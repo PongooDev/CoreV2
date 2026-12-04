@@ -33,6 +33,7 @@
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerController.h"
+#include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -574,6 +575,10 @@ namespace
         DefineUProperty(FWeakObjectPtr, RequestingPawn)
         DefineUProperty(FWeakObjectPtr, InteractComponent)
         DefineUProperty(FVector, InteractPoint)
+        // From 9.30 at the latest: whose interaction it is when it has no pawn (or none of its own).
+        DefineUProperty(FWeakObjectPtr, RequestingPlayerController)
+        static bool HasRequestingPlayerController() { return Member_RequestingPlayerController.IsAvailable(); }
+        static ptrdiff_t RequestingPlayerControllerOffset() { return Member_RequestingPlayerController.GetOffsetChecked(); }
 
         static ptrdiff_t RequestingPawnOffset() { return Member_RequestingPawn.GetOffsetChecked(); }
         static ptrdiff_t InteractComponentOffset() { return Member_InteractComponent.GetOffsetChecked(); }
@@ -787,8 +792,35 @@ void AFortPickup::SetPickupTarget(AFortPawn* PickupTarget, float InFlyTime, cons
 
 bool AFortPickup::CanInteract(AFortPlayerPawn* RequestingPawn)
 {
+    return RequestingPawn && AskCanInteract(RequestingPawn, nullptr, RequestingPawn);
+}
+
+bool AFortPickup::CanInteractFromVehicle(AFortPlayerPawn* Vehicle, AFortPlayerController* Driver)
+{
+    if (!Vehicle || !Driver)
+    {
+        return false;
+    }
+    // 11.01's CanInteract (0x1855FD0) refuses a pawn that IsDrivingVehicle (slot 0x1F6, which a character vehicle answers
+    // with true), but it also takes an interaction that has only the RequestingPlayerController: the inventory owner
+    // (0x17490F0) and the owner's id (0x1863370) come from it, and what it asks the pawn is behind a null check.
+    if (FInteractionType::HasRequestingPlayerController() && Finder::PickupCanInteractAllowsNoPawn())
+    {
+        return AskCanInteract(nullptr, Driver, Vehicle);
+    }
+    // Core's, where that null check wasn't found (11.10's 0x187D910 is compiled differently, 10.x's wasn't read): the same
+    // questions asked here, without the team and cost AFortPickupCreative's own override asks about.
+    const FFortItemEntry& Entry = PrimaryPickupItemEntry;
+    AFortInventory* Inventory = static_cast<AFortInventory*>(Driver->WorldInventory);
+    const AFortPlayerState* DriverState = Cast<AFortPlayerState>(static_cast<APlayerState*>(Driver->PlayerState));
+    const bool bDriversToTake = OptionalOwnerID == -1 || (DriverState && OptionalOwnerID == DriverState->WorldPlayerId);
+    return !bPickedUp && bDriversToTake && Inventory && Inventory->GetOverflowAmount(Entry, false) < Entry.Count;
+}
+
+bool AFortPickup::AskCanInteract(AFortPlayerPawn* RequestingPawn, AFortPlayerController* RequestingController, AFortPlayerPawn* InteractingPawn)
+{
     static UClass* InteractInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface");
-    if (!RequestingPawn || !InteractInterface || !Finder::ResolvePickupCanInteractLive(PickedUpOffset()))
+    if (!InteractInterface || !Finder::ResolvePickupCanInteractLive(PickedUpOffset()))
     {
         return false;
     }
@@ -816,10 +848,17 @@ bool AFortPickup::CanInteract(AFortPlayerPawn* RequestingPawn)
     Interaction->RequestingPawn = FWeakObjectPtr(RequestingPawn);
     Interaction->InteractComponent = FWeakObjectPtr();
     Interaction->InteractPoint = FVector(0.0f, 0.0f, 0.0f);
-    const ptrdiff_t SecondPawn = FInteractionType::RequestingPawnOffset() + static_cast<ptrdiff_t>(sizeof(FWeakObjectPtr));
+    ptrdiff_t SecondPawn = FInteractionType::RequestingPawnOffset() + static_cast<ptrdiff_t>(sizeof(FWeakObjectPtr));
+    // Where RequestingPlayerController follows the pawn, the second pointer comes after it (11.01 +0x14). Creative's pickup
+    // reads the pawn there (AFortPickupCreative's CanInteract, 11.01 0x134DBD0, asks its team and its cost) and refuses none.
+    if (FInteractionType::HasRequestingPlayerController() && FInteractionType::RequestingPlayerControllerOffset() == SecondPawn)
+    {
+        Interaction->RequestingPlayerController = FWeakObjectPtr(RequestingController);
+        SecondPawn += sizeof(FWeakObjectPtr);
+    }
     if (FInteractionType::InteractComponentOffset() - SecondPawn == static_cast<ptrdiff_t>(sizeof(FWeakObjectPtr)))
     {
-        *reinterpret_cast<FWeakObjectPtr*>(Storage.data() + SecondPawn) = FWeakObjectPtr(RequestingPawn);
+        *reinterpret_cast<FWeakObjectPtr*>(Storage.data() + SecondPawn) = FWeakObjectPtr(InteractingPawn);
     }
     const bool bCanInteract = CallVirtual<bool>(Interface, Natives::IFortInteractInterface_CanInteractIndex, static_cast<const void*>(Interaction));
     InteractionStruct->DestroyStruct(Interaction);

@@ -31,6 +31,7 @@
 #include "Online/FortMcpProfileWorld.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Pawns/FortPlayerPetRepState.h"
 #include "Weapons/FortWeapon.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
@@ -1567,6 +1568,61 @@ namespace
         }
     }
 
+    // The player's pet reacts to the stat events its StimuliBanks name (#903), each through its stat row. The quest system
+    // had this (FPetResponseFromQuestSystem), and it went with the stripped SendStatEventWithTags: 11.01 calls
+    // ServerTriggerResponse only to pet the pet, 6.00 nowhere. Best guess of its place; its name (Core's) wasn't found.
+    void TriggerPetResponses(AFortPlayerController* PlayerController, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags)
+    {
+        if (!AFortPlayerPawn::HasPetState() || !AFortPlayerPetRepState::IsAvailable())
+        {
+            return;
+        }
+        AFortPlayerPawn* Pawn = PlayerController ? Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<AFortPawn*>(PlayerController->MyFortPawn))) : nullptr;
+        AFortPlayerPetRepState* PetState = Pawn ? static_cast<AFortPlayerPetRepState*>(Pawn->PetState) : nullptr;
+        UAthenaPetItemDefinition* PetItemDef = PetState ? static_cast<UAthenaPetItemDefinition*>(PetState->PetItemDef) : nullptr;
+        if (!PetItemDef)
+        {
+            return;
+        }
+        const TArray<UFortPetStimuliBank*>& StimuliBanks = PetItemDef->StimuliBanks;
+        for (UFortPetStimuliBank* StimuliBank : StimuliBanks)
+        {
+            if (!StimuliBank)
+            {
+                continue;
+            }
+            TStructArray<FPetResponseFromQuestSystem>& QuestTriggers = StimuliBank->QuestTriggers;
+            for (int32_t Index = 0; Index < QuestTriggers.Num(); ++Index)
+            {
+                FPetResponseFromQuestSystem& Response = QuestTriggers[Index];
+                const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Response.ObjectiveStatHandle, L"PetStimuliBank");
+                if (!RowMatches(Row, Type, TargetTags, SourceTags, ContextTags))
+                {
+                    continue;
+                }
+                // "Athena.Rank == 1" for the win, "Item.Rarity >= 4" for the chameleon's collected items.
+                const FString& Condition = Row->Condition;
+                if (Condition.Len() > 0)
+                {
+                    const std::wstring ConditionText = Condition.ToStdString();
+                    const FConditionContext Conditions = MakeConditionContext(TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
+                    if (!FConditionEvaluator(ConditionText, Conditions).Evaluate().value_or(false))
+                    {
+                        continue;
+                    }
+                }
+                PetState->ServerTriggerResponse(Response);
+                static bool bLoggedFirstUse = false;
+                if (!bLoggedFirstUse)
+                {
+                    bLoggedFirstUse = true;
+                    Log::Info(L"Pets: {} had response {} triggered for {} s (first of the server)", PetItemDef->GetName().ToStdString(),
+                        static_cast<FGameplayTag&>(Response.ResponseTag).TagName.ToStdString(), static_cast<float>(Response.ResponseDuration));
+                }
+            }
+        }
+    }
+
     // 1.9.1 0x8CAC40 (SendStatEventWithTags): every active quest's objectives of its current stage that listen to the
     // event (its stat row or an alternative, an item event's item, or the custom stat itself, and the row's condition)
     // add the event's count to the quest manager's pending progress for their BackendName, once per name; the player's
@@ -2440,6 +2496,10 @@ void UFortQuestManager::Hook()
         Finder::ResolvePlayerStateWeakSpotCount();
         Finder::ResolvePlayerStateKillStreak();
         Finder::ResolvePlayerStateLastKillDistance();
+        if (AFortPlayerPawn::HasPetState() && AFortPlayerPetRepState::IsAvailable())
+        {
+            Log::Info(L"Pets: the equipped pet's responses to stat events are restored (UFortPetStimuliBank::QuestTriggers)");
+        }
     }
     if (!Natives::UFortQuestManager_bStatEventsStripped)
     {
@@ -2584,6 +2644,23 @@ void UFortQuestManager::SendStatEventWithTagsHK(UFortQuestManager* This, const v
             }
         }
     }
+    // A Battle Royale player bot's elimination carries the bot's tags as a player's would (its class for "Eliminate
+    // players", the killer's weapon for "... with a shotgun").
+    const bool bKillEvent = Type == EFortQuestObjectiveStatEvent::GetKill() || Type == EFortQuestObjectiveStatEvent::GetKillContribution()
+        || Type == EFortQuestObjectiveStatEvent::GetTeamKill();
+    const bool bBotKillEvent = bKillEvent && FCoreAthenaBotManager::IsBotPawn(TargetObject);
+    FGameplayTagContainer EventTargetTags = TargetTags;
+    FGameplayTagContainer EventSourceTags = SourceTags;
+    if (bBotKillEvent)
+    {
+        FCoreAthenaBotManager::NoteNativeKillEvent(TargetObject, Type);
+        FCoreAthenaBotManager::AddKillEventTags(TargetObject, reinterpret_cast<AController*>(PlayerControllerOf(PlayerInfo)), EventTargetTags, EventSourceTags);
+    }
+    // Core's choice: before the checks below, which are about quest progress. A pet's response moves none.
+    if (Type != EFortQuestObjectiveStatEvent::GetCustom())
+    {
+        TriggerPetResponses(PlayerControllerOf(PlayerInfo), Type, TargetObject, EventTargetTags, EventSourceTags, ContextTags);
+    }
     // Playground (bIgnoreDefaultQuests): the match advances no challenge, so nothing reaches the profile (CoreV2 #344).
     // Creative (Playlist_PlaygroundV2) sets it too, yet has challenges of its own (#676): 7.10's
     // AFortGameStateAthena::GetAthenaPlaylistContextTags (0xC6A870) gives an ignoring playlist its GameplayTagContainer
@@ -2603,20 +2680,10 @@ void UFortQuestManager::SendStatEventWithTagsHK(UFortQuestManager* This, const v
         return;
     }
     // A Battle Royale player bot's elimination counts for quests only when the admin panel says so (CoreV2 #233), and
-    // never on the warmup island (the bot comes back there, as players do). The event carries the bot's tags as a
-    // player's would (its class for "Eliminate players", the killer's weapon for "... with a shotgun").
-    const bool bKillEvent = Type == EFortQuestObjectiveStatEvent::GetKill() || Type == EFortQuestObjectiveStatEvent::GetKillContribution()
-        || Type == EFortQuestObjectiveStatEvent::GetTeamKill();
-    FGameplayTagContainer EventTargetTags = TargetTags;
-    FGameplayTagContainer EventSourceTags = SourceTags;
-    if (bKillEvent && FCoreAthenaBotManager::IsBotPawn(TargetObject))
+    // never on the warmup island (the bot comes back there, as players do).
+    if (bBotKillEvent && (FCoreAthenaBotManager::IsWarmup() || !FCoreAthenaBotManager::ShouldCountQuestEvent(TargetObject)))
     {
-        FCoreAthenaBotManager::NoteNativeKillEvent(TargetObject, Type);
-        if (FCoreAthenaBotManager::IsWarmup() || !FCoreAthenaBotManager::ShouldCountQuestEvent(TargetObject))
-        {
-            return;
-        }
-        FCoreAthenaBotManager::AddKillEventTags(TargetObject, reinterpret_cast<AController*>(PlayerControllerOf(PlayerInfo)), EventTargetTags, EventSourceTags);
+        return;
     }
     // The warmup island moves no challenge (CanMakeQuestProgression, #475): a weapon picked up, a chest opened or a player
     // eliminated there before the aircraft goes nowhere, not to the profile and not to the client's quest display.

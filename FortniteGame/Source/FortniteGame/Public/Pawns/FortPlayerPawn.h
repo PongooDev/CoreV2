@@ -8,6 +8,7 @@
 
 class AController;
 class AFortPickup;
+class AFortPlayerPetRepState;
 class UFortHero;
 class UFortItem;
 class UFortWorldItemDefinition;
@@ -121,6 +122,10 @@ public:
     // the landing pops the top one (10.31 0x198C3B0 does it and clears the flag).
     DefineUProperty(TArray<UAthenaGliderItemDefinition*>, GliderOverrideStack)
     DefineUProperty(bool, bResetGliderOverrideOnLanding)
+
+    // From 6.00: the equipped pet's server side (null without a pet).
+    DefineUProperty(AFortPlayerPetRepState*, PetState)
+    static bool HasPetState() { return Member_PetState.IsAvailable(); }
 
     // Epic's getter (5.41 0x11820E0). False where the build has no remote-controlled pawns.
     bool IsBeingRepossessed() const { return Member_bBeingRepossessed.IsAvailable() && bBeingRepossessed; }

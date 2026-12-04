@@ -204,6 +204,10 @@ public:
     // dedicated session's squads, which the match assignment's teams[i] made squad i + 1 (0x738440).
     DefineUProperty(uint8_t, SquadId)
     static bool HasSquadId() { return Member_SquadId.IsAvailable(); }
+    // 11.11+: a bot's own id (replicated). The player state's id virtual (11.20 slot 0xE8, 0x144DFB0) returns it in place of
+    // UniqueId for a bIsABot player state.
+    DefineUStructProperty(FUniqueNetIdRepl, BotUniqueId)
+    static bool HasBotUniqueId() { return Member_BotUniqueId.IsAvailable(); }
     // 1.10: the other teams' players the player knocked down (the DBNO handling adds to it), and those they hit (the
     // hit's stat, 0x43D8E0, adds each to the set), for the end-of-match screen's Downs and Assists.
     DefineUProperty(int32_t, DownScore)

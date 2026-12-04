@@ -1382,6 +1382,9 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
     // (intact, so not hooked): Core adds it to the class and binds it in the bot manager's configure step, right after the
     // possession (SetStartupInventoryCall), and where the game mode binds the match's pawns. For Epic's own bots only:
     // Core's backport has controllers of this class too and stores its bots' deaths itself.
+    // 11.20 (CL-10297577) has the UFUNCTION (0x113D200) and binds it in OnPossess (0x113D2B0), but the client's body only
+    // picks whom the dead bot spectates and runs the dead-bot handler 11.00 bound natively (0x113B6B0): still no DeathInfo,
+    // ClientReportKill or kill (#916). That body stays; Core's half is a second function beside it on the same delegate.
     AFortAthenaAIBotController* Bot = Pawn ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)) : nullptr;
     if (!Bot || FCoreAthenaBotManager::IsBotPawn(reinterpret_cast<UObject*>(Pawn)) || !AFortPlayerStateAthena::HasSetDeathInfo())
     {
@@ -1390,15 +1393,13 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
     static const bool bAdded = []
     {
         UClass* Class = StaticClass();
-        if (Class->FindFunctionByName(FName(L"OnPossesedPawnDied", FNAME_Find)))
-        {
-            return false;
-        }
+        const bool bBuildHasFunction = Class->FindFunctionByName(FName(L"OnPossesedPawnDied", FNAME_Find)) != nullptr;
+        const wchar_t* const FunctionName = bBuildHasFunction ? L"CoreOnPossesedPawnDied" : L"OnPossesedPawnDied";
         const UProperty* Property = AFortPawn::StaticClass()->FindPropertyByName(FName(L"OnDied"));
         const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
             ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-        PossesedPawnDiedFunction = Signature ? Class->AddNativeFunction(L"OnPossesedPawnDied", &execOnPossesedPawnDied, Signature) : nullptr;
-        Log::Info(L"Battle Royale bots: AFortAthenaAIBotController::OnPossesedPawnDied {}", PossesedPawnDiedFunction
+        PossesedPawnDiedFunction = Signature ? Class->AddNativeFunction(FunctionName, &execOnPossesedPawnDied, Signature) : nullptr;
+        Log::Info(L"Battle Royale bots: AFortAthenaAIBotController::{} {}{}", FunctionName, bBuildHasFunction ? L"(the build's own OnPossesedPawnDied stores no death) " : L"", PossesedPawnDiedFunction
             ? L"added: a bot's death is stored in its player state (the kill feed)" : L"couldn't be added (no OnDied signature or UClass::FuncMap): bots' deaths have no kill feed line");
         return PossesedPawnDiedFunction != nullptr;
     }();

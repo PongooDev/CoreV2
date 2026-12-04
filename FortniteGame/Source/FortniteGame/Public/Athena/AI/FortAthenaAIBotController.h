@@ -76,7 +76,7 @@ public:
     static void HookInventoryOwner();
 
     // Has the bot's controller hear its pawn's death through OnPossesedPawnDied (AFortPawn::OnDied), where the build has
-    // Epic's own bots but no such UFunction (11.00). Bound once per pawn (AddUniqueDynamic).
+    // Epic's own bots (beside the build's own function of that name from 11.20). Bound once per pawn (AddUniqueDynamic).
     static void BindPossessedPawnDied(AController* Controller, AFortPawn* Pawn);
 
     // The bot eliminated KilledPawn (Core's name, after 21.40's killer-side OnPlayerPawnKilledByBot /

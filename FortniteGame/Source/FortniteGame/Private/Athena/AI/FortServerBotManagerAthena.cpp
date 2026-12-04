@@ -290,12 +290,18 @@ void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* 
     static int32_t NextBotId = 0;
     const std::wstring Id = std::format(L"PhoebeBot{}{}", ++NextBotId, Name.Len() > 0 ? Name.ToStdString() : reinterpret_cast<UObject*>(Bot)->GetName().ToStdString());
     const bool bAssigned = FCoreAthenaBotController::MakeUniqueId(State, Id);
+    AFortPlayerStateAthena* const AthenaState = bAssigned && AFortPlayerStateAthena::HasBotUniqueId() ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State)) : nullptr;
+    if (AthenaState)
+    {
+        FUniqueNetIdRepl::StaticStruct()->CopyScriptStruct(&AthenaState->GetMember_BotUniqueId(), &State->GetMember_UniqueId());
+        AthenaState->ForceNetUpdate();
+    }
     static int32_t Logged = 0;
     if (Logged < 2 || !bAssigned)
     {
         ++Logged;
         Log::Info(L"Battle Royale bots: {}'s player state {}", reinterpret_cast<UObject*>(Bot)->GetName().ToStdString(),
-            bAssigned ? std::format(L"has the id {}", State->UniqueId.ToString().ToStdString()) : std::wstring(L"got no id (no CreateUniquePlayerId): it can't join its squad's map"));
+            bAssigned ? std::format(L"has the id {}{}", State->UniqueId.ToString().ToStdString(), AthenaState ? L" (its BotUniqueId too)" : L"") : std::wstring(L"got no id (no CreateUniquePlayerId): it can't join its squad's map"));
     }
 #endif
 }

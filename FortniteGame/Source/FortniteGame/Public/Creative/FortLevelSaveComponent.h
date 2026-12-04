@@ -298,6 +298,8 @@ public:
     // Whether the island's playset comes with its plot (bLoadPlaysetFromPlot: the stream component streams the plot's).
     bool LoadsPlaysetFromPlot() const { return Member_bLoadPlaysetFromPlot.IsAvailable() && bLoadPlaysetFromPlot; }
 
+    // Once the island's record is in the volume manager's spawn queue: a player's goes ahead of the published ones (#918).
+    void PrioritizePlayersRecord();
     // Restored (7.00 strips it with the server's half of the rifts; its log lines are left in the build, unreferenced):
     // loads UserId's island PlotItem into the volume, as steps on the volume's task queue, the way the game's own
     // restricted plot load (BeginRestrictedPlotLoad, 0xF363B0) queues a featured island: the volume emptied, the plot's

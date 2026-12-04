@@ -224,8 +224,23 @@ void ULevelSaveBaseComponent::ApplySaveToWorld()
 
 FMulticastScriptDelegate* ULevelSaveBaseComponent::ApplySaveToWorldAsync(bool bComplexShouldSpawn)
 {
-    return Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync
+    FMulticastScriptDelegate* const Spawned = Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync
         ? static_cast<FMulticastScriptDelegate*>(Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync(this, bComplexShouldSpawn)) : nullptr;
+    if (UFortLevelSaveComponent* const FortComponent = Cast<UFortLevelSaveComponent>(static_cast<UObject*>(this)))
+    {
+        FortComponent->PrioritizePlayersRecord();
+    }
+    return Spawned;
+}
+
+void UFortLevelSaveComponent::PrioritizePlayersRecord()
+{
+    AActor* const Volume = GetOwner();
+    AFortVolumeManager* const Manager = Volume && static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot) ? AFortVolumeManager::Get(Volume) : nullptr;
+    if (Manager)
+    {
+        Manager->PrioritizeLevelRecord(LevelRecord);
+    }
 }
 
 const TAssetPtr<UObject>* UFortCreativeRealEstatePlotItem::GetBasePlayset() const
@@ -1199,6 +1214,7 @@ void UFortLevelSaveComponent::FinalizeDownload(const std::string& Contents)
     {
         LogIslandApply(this, L"is read, its record goes to the world");
         ApplySaveToWorld();
+        PrioritizePlayersRecord();
         LogIslandApply(this, L"was handed to the volume manager");
         LogIslandApplyLater(this);
     }
@@ -1238,6 +1254,7 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     ResetIslandSettings();
     LogIslandApply(this, L"is new, its playset's record goes to the world");
     ApplySaveToWorld();
+    PrioritizePlayersRecord();
     LogIslandApply(this, L"was handed to the volume manager");
     LogIslandApplyLater(this);
     FinishPlotLoad(true, L"");

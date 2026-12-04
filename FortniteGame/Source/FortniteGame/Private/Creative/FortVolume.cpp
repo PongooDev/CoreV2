@@ -1,8 +1,10 @@
 #include "pch.h"
 #include "Creative/FortVolume.h"
 #include "AsyncTaskQueue.h"
+#include "Creative/FortLevelSaveComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "Kismet/GameplayStatics.h"
+#include "Log.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -195,16 +197,70 @@ bool AFortVolumeManager::AreIslandsLoading() const
     return Result && *Result;
 }
 
-FString AFortVolumeManager::DescribeLevelRecordQueue() const
+namespace
 {
-    // TQueue's node: NextNode, then the item (TWeakObjectPtr<ULevelSaveRecord>, bool bComplexShouldSpawn). Tail is the
-    // consumed node; the items follow it.
+    // The volume manager's TQueue's node: NextNode, then the item (TWeakObjectPtr<ULevelSaveRecord>, bool
+    // bComplexShouldSpawn). Tail is the consumed node; the items follow it.
     struct FRecordNode
     {
         FRecordNode* NextNode;
         FWeakObjectPtr Record;
         bool bComplexShouldSpawn;
     };
+}
+
+void AFortVolumeManager::PrioritizeLevelRecord(const ULevelSaveRecord* Record)
+{
+#if WITH_SERVER_CODE
+    if (!Record || Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
+    {
+        return;
+    }
+    const FRecordNode* const Tail = *reinterpret_cast<FRecordNode* const*>(reinterpret_cast<const uint8_t*>(this) + Natives::AFortVolumeManager_LevelRecordQueueTail);
+    TArray<FRecordNode*> Nodes;
+    int32_t From = -1;
+    for (FRecordNode* Node = Tail ? Tail->NextNode : nullptr; Node && From < 0; Node = Node->NextNode)
+    {
+        if (Node->Record.Get() == reinterpret_cast<const UObject*>(Record))
+        {
+            From = Nodes.Num();
+        }
+        Nodes.Add(Node);
+    }
+    // The first is spawning. After it, the first published or featured island (no player's plot) gives way: players'
+    // islands, and prefabs, which have no UFortLevelSaveComponent, keep their turn.
+    int32_t To = -1;
+    for (int32_t Index = 1; Index < From && To < 0; ++Index)
+    {
+        const UObject* const Queued = Nodes[Index]->Record.Get();
+        const UFortLevelSaveComponent* const Component = Queued ? UFortLevelSaveComponent::GetForVolume(Cast<AActor>(Queued->GetOuter())) : nullptr;
+        if (Component && !static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot))
+        {
+            To = Index;
+        }
+    }
+    if (To < 0)
+    {
+        return;
+    }
+    // The items move, the nodes stay: each is a weak pointer and a flag, and the manager binds a record only as it starts
+    // (11.10 CL-9901083: ApplyLevelSaveToWorld 0x156CBF0, FinishedSpawningCurrentLevelRecord 0x157AEF0), all on the game
+    // thread.
+    const FWeakObjectPtr Moved = Nodes[From]->Record;
+    const bool bMovedComplexShouldSpawn = Nodes[From]->bComplexShouldSpawn;
+    for (int32_t Index = From; Index > To; --Index)
+    {
+        Nodes[Index]->Record = Nodes[Index - 1]->Record;
+        Nodes[Index]->bComplexShouldSpawn = Nodes[Index - 1]->bComplexShouldSpawn;
+    }
+    Nodes[To]->Record = Moved;
+    Nodes[To]->bComplexShouldSpawn = bMovedComplexShouldSpawn;
+    Log::Info(L"Creative: a player's island ({}) spawns before {} published island(s) that were queued first", Record->GetName().ToStdString(), From - To);
+#endif
+}
+
+FString AFortVolumeManager::DescribeLevelRecordQueue() const
+{
     if (Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
     {
         return TEXT("not found");

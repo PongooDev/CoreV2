@@ -18,8 +18,11 @@ class AFortVisibilityManager;
 class IAbilitySystemInterface;
 class AFortWorldManager;
 class UBuildingStructuralSupportSystem;
+class AFortGlobalEnvironmentAbilityActor;
+class UFortGameplayModifierItemDefinition;
 class UFortMissionGenerator;
 class UFortZoneTheme;
+struct FFortBuildingRandomList;
 struct FFortMissionManagerRecord;
 
 class EFortGameplayState
@@ -146,6 +149,57 @@ public:
     }
 };
 
+// Which of the zone's active gameplay modifiers; -1 is none.
+struct FActiveGameplayModifierHandle
+{
+    int32_t Handle = -1;
+
+    bool operator==(const FActiveGameplayModifierHandle& Other) const { return Handle == Other.Handle; }
+};
+
+static_assert(sizeof(FActiveGameplayModifierHandle) == 4);
+
+// One of the zone's gameplay modifiers: the mission's, an alert's, a playlist's or a wave's (the HUD's modifier icons).
+struct FActiveGameplayModifier
+{
+    DefineUnrealStruct(FActiveGameplayModifier, FortniteGame)
+
+public:
+    DefineUProperty(UFortGameplayModifierItemDefinition*, ModifierDef)
+    DefineUProperty(FActiveGameplayModifierHandle, ModifierHandle)
+    // As registered: the world record's and the playlist's with 0. No native code reads it.
+    DefineUProperty(int32_t, Expiration)
+
+    static bool IsAvailable() { return Member_ModifierDef.IsAvailable() && Member_ModifierHandle.IsAvailable() && Member_Expiration.IsAvailable(); }
+};
+
+struct FActiveGameplayModifierArray
+{
+    DefineUnrealStruct(FActiveGameplayModifierArray, FortniteGame)
+
+public:
+    DefineUStructArrayProperty(FActiveGameplayModifier, Items)
+    // The constructor sets it (5.0, 7.40 and 11.10): UnregisterGameplayModifier takes back what the modifier gave.
+    DefineUProperty(bool, bSupportRuntimeModifierShutdown)
+
+    static bool IsAvailable() { return Member_Items.IsAvailable() && Member_bSupportRuntimeModifierShutdown.IsAvailable(); }
+    static ptrdiff_t ShutdownOffset() { return Member_bSupportRuntimeModifierShutdown.GetOffsetChecked(); }
+};
+
+// A row of a tiered modifier set (the TieredModifierSets table): from wave WaveNumber on, a modifier rolled from the loot
+// tier group, for ModifierDuration waves (0: until the mission takes it back).
+struct FTieredModifierSetData
+{
+    DefineUnrealStruct(FTieredModifierSetData, FortniteGame)
+
+public:
+    DefineUProperty(int32_t, WaveNumber)
+    DefineUProperty(int32_t, ModifierDuration)
+    DefineUProperty(FName, ModifierLootTierGroup)
+
+    static bool IsAvailable() { return Member_WaveNumber.IsAvailable() && Member_ModifierDuration.IsAvailable() && Member_ModifierLootTierGroup.IsAvailable(); }
+};
+
 class AFortGameState : public AGameState
 {
     DefineUnrealClass(AFortGameState, FortniteGame)
@@ -240,6 +294,21 @@ public:
     // The actors call it once their ability system is ready. False where the build has no such function (1.x).
     bool OnAbilitySystemInterfaceReadyForPersistentGameplayEffects(IAbilitySystemInterface* AbilitySystemInterface);
 
+    DefineUStructProperty(FActiveGameplayModifierArray, ActiveGameplayModifiers)
+    DefineUProperty(AFortGlobalEnvironmentAbilityActor*, GlobalEnvironmentAbilityActor)
+    DefineUFunction(RegisterGameplayModifier)
+    DefineUFunction(UnregisterGameplayModifier)
+    DefineUFunction(OnWaveBasedModifiersAppliedMulticast)
+    // The game's own, through their UFunctions. Registering spawns the modifier's mutators and shows it in the HUD, but
+    // gives it to no actor that is already there.
+    FActiveGameplayModifierHandle RegisterGameplayModifier(UFortGameplayModifierItemDefinition* InModifierToRegister, int32_t Expiration);
+    void UnregisterGameplayModifier(const FActiveGameplayModifierHandle& InHandleToUnregister);
+    // 5.0+: the wave's modifiers. AFortMission::ApplyTieredModifierSet (Frostnite, each wave, the first is 0) and
+    // UFortDeployableBaseLibrary's (Challenge the Horde, the first is 1) call it, and both calls are stripped.
+    void ApplyTieredModifierSet(const TStructArray<FTieredModifierSetData>& ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
+        FFortBuildingRandomList* ModifiersRRV, TArray<FActiveGameplayModifierHandle>& OutAppliedModifiers);
+    static void HookApplyTieredModifierSet();
+
     // The gameplay votes' server side (5.0+, used from 5.10), which the build strips. 5.0-5.21: ServerBeginGameplayVote
     // keeps only its refusal of a second vote of a type (CL-4240749 0xE1DCF0), ServerSubmitGameplayVote and
     // ServerEndGameplayVote are the shared empty function. From 5.30 Begin takes an FFortVoteConfig, and 6.00-6.20 strip
@@ -253,6 +322,12 @@ public:
     static bool AreGameplayVotesStripped();
 
 private:
+    static void ApplyTieredModifierSetCall(AFortGameStateZone* This, const TStructArray<FTieredModifierSetData>* ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
+        FFortBuildingRandomList* ModifiersRRV, TArray<FActiveGameplayModifierHandle>* OutAppliedModifiers);
+    // Gives the modifiers with these handles to the actors whose ability systems were ready before they were registered.
+    // How many actors were asked.
+    int32_t ApplyGameplayModifiersToReadyActors(const TArray<FActiveGameplayModifierHandle>& Handles);
+
     FVoteData* FindGameplayVote(EFortVoteType VoteType);
     // The new vote both Begins make, every player in the zone a voter who hasn't voted; null when a vote of that type is
     // in progress or locked out.

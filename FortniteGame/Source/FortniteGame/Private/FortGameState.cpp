@@ -1,20 +1,32 @@
 #include "pch.h"
 #include "FortGameState.h"
+#include "AI/FortAIEncounterInfo.h"
+#include "Building/BuildingActor.h"
+#include "Building/BuildingSMActor.h"
+#include "DeployableBases/FortDeployableBaseLibrary.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/PlayerState.h"
+#include "Hooks.h"
+#include "Items/FortItem.h"
+#include "Items/FortItemDefinition.h"
+#include "Items/FortLootPackage.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Log.h"
+#include "Missions/FortMission.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UI/FrontEnd/FortMissionGenerator.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <algorithm>
 #include <map>
+#include <vector>
 
 void AFortGameState::SpawnMissionManager(const FFortMissionManagerRecord& MissionManagerRecord)
 {
@@ -180,6 +192,226 @@ bool AFortGameStateZone::OnAbilitySystemInterfaceReadyForPersistentGameplayEffec
     }
     Natives::AFortGameStateZone_OnAbilitySystemInterfaceReadyForPersistentGameplayEffects(this, AbilitySystemInterface);
     return true;
+}
+
+FActiveGameplayModifierHandle AFortGameStateZone::RegisterGameplayModifier(UFortGameplayModifierItemDefinition* InModifierToRegister, int32_t Expiration)
+{
+    Reflection::FParams Params(FindStaticFunction_RegisterGameplayModifier());
+    if (!Params.Set(L"InModifierToRegister", InModifierToRegister) || !Params.Set(L"Expiration", Expiration) || !Params.Call(this))
+    {
+        return {};
+    }
+    return Params.Take<FActiveGameplayModifierHandle>(L"ReturnValue");
+}
+
+void AFortGameStateZone::UnregisterGameplayModifier(const FActiveGameplayModifierHandle& InHandleToUnregister)
+{
+    Reflection::FParams Params(FindStaticFunction_UnregisterGameplayModifier());
+    if (Params.Set(L"InHandleToUnregister", InHandleToUnregister))
+    {
+        Params.Call(this);
+    }
+}
+
+int32_t AFortGameStateZone::ApplyGameplayModifiersToReadyActors(const TArray<FActiveGameplayModifierHandle>& Handles)
+{
+#if WITH_SERVER_CODE
+    // As AFortGameStateAthena::UpdatePlaylistDependentData does after it registers a playlist's (11.10 0x135DD00): only the
+    // new handles, from the global environment ability actor, to the player pawns there are. A wave's modifiers are for
+    // enemies, buildings and the environment actor itself too (GM_HarvestingDisable); each modifier's delivery requirements
+    // choose. An actor whose ability system isn't there yet gets them when it is ready.
+    static UClass* const AbilitySystemInterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
+    UObject* const EnvironmentActor = reinterpret_cast<UObject*>(static_cast<AFortGlobalEnvironmentAbilityActor*>(GlobalEnvironmentAbilityActor));
+    if (Handles.Num() == 0 || !EnvironmentActor || !AbilitySystemInterfaceClass
+        || !Finder::ResolveApplyGameplayModifierLive(Member_ActiveGameplayModifiers.GetOffsetChecked() + FActiveGameplayModifierArray::ShutdownOffset()))
+    {
+        return 0;
+    }
+    IAbilitySystemInterface* const Source = static_cast<IAbilitySystemInterface*>(Natives::UObject_GetInterfaceAddress(EnvironmentActor, AbilitySystemInterfaceClass));
+    if (!Source)
+    {
+        return 0;
+    }
+
+    TArray<UObject*> Targets;
+    Targets.Add(EnvironmentActor);
+    UWorld* const World = GetWorld();
+    for (TObjectIterator<AFortPawn> It; It; ++It)
+    {
+        if (static_cast<UAbilitySystemComponent*>(It->AbilitySystemComponent) && It->GetWorld() == World && !It->IsPendingKill())
+        {
+            Targets.Add(reinterpret_cast<UObject*>(*It));
+        }
+    }
+    for (TObjectIterator<ABuildingActor> It; It; ++It)
+    {
+        if (static_cast<UAbilitySystemComponent*>(It->AbilitySystemComponent) && It->GetWorld() == World && !It->IsPendingKill())
+        {
+            Targets.Add(reinterpret_cast<UObject*>(*It));
+        }
+    }
+
+    FActiveGameplayModifierArray& Active = ActiveGameplayModifiers;
+    TStructArray<FActiveGameplayModifier>& Items = Active.Items;
+    const bool bSupportShutdown = Active.bSupportRuntimeModifierShutdown;
+    for (UObject* const Target : Targets)
+    {
+        IAbilitySystemInterface* const TargetInterface = static_cast<IAbilitySystemInterface*>(Natives::UObject_GetInterfaceAddress(Target, AbilitySystemInterfaceClass));
+        for (int32_t Index = 0; TargetInterface && Index < Items.Num(); ++Index)
+        {
+            const FActiveGameplayModifierHandle ItemHandle = Items[Index].ModifierHandle;
+            if (Handles.Contains(ItemHandle))
+            {
+                Natives::FActiveGameplayModifier_ApplyModifierToAbilitySystemInterface(&Items[Index], Source, TargetInterface, bSupportShutdown);
+            }
+        }
+    }
+    return Targets.Num();
+#else
+    return 0;
+#endif
+}
+
+// Best guess: no build Core supports has a body. AFortMission::ApplyTieredModifierSet (7.40 0x1200720, 11.10 0x18D8D30) and
+// UFortDeployableBaseLibrary's (5.0 0xDB01A0, 7.40 0x1006340, 11.10 0x1C5B7F0) end in a call of the shared empty function
+// with these parameters; the name is theirs.
+// - The loot groups (MTG.*, HMTG.*) are in MutatorTierData and MutatorPackages, two of the game data's own loot tables.
+// - Nothing native reads a modifier's Expiration, so the modifiers whose waves are over end here, at the next wave's call.
+// - bDeferTemporaryModifiers is true on the waves with a Mini-Boss (TieredWaveSets), except in Frostnite's Cold Chaos and Big
+//   Fort, whose ApplyWaveModifiers passes false. So it is taken as: those waves have no modifiers that last a number of
+//   waves. Epic kept them in DeferredGameplayModifiers for a later wave, but no shipped mission has such modifiers past such
+//   a wave (it is the last one of a Horde tier), so here they end.
+void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifierSetData>& ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
+    FFortBuildingRandomList* ModifiersRRV, TArray<FActiveGameplayModifierHandle>& OutAppliedModifiers)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority)
+    {
+        return;
+    }
+
+    const auto AddName = [](FString& Names, UFortGameplayModifierItemDefinition* Modifier)
+    {
+        if (!Names.IsEmpty())
+        {
+            Names += L", ";
+        }
+        Names += GetNameSafe(Modifier);
+    };
+
+    TArray<FActiveGameplayModifierHandle> Ended;
+    FString EndedNames;
+    TStructArray<FActiveGameplayModifier>& Items = static_cast<FActiveGameplayModifierArray&>(ActiveGameplayModifiers).Items;
+    for (int32_t Index = 0; Index < Items.Num(); ++Index)
+    {
+        const int32_t Expiration = Items[Index].Expiration;
+        if (Expiration > 0 && (bDeferTemporaryModifiers || Expiration <= WaveNum))
+        {
+            Ended.Add(Items[Index].ModifierHandle);
+            AddName(EndedNames, Items[Index].ModifierDef);
+        }
+    }
+    for (const FActiveGameplayModifierHandle& Handle : Ended)
+    {
+        UnregisterGameplayModifier(Handle);
+    }
+
+    // The mission's or the deployable base manager's random variable (InitializeModifiersRRV, OnPreHordeTierStart: 2000
+    // numbers from a seed, the tier's own on some Horde layouts). Random numbers until one is set.
+    FFortBuildingRandomList* const RandomList = ModifiersRRV && ModifiersRRV->Values && ModifiersRRV->Num > 0 && ModifiersRRV->Num <= ModifiersRRV->ArrayNum && ModifiersRRV->Index >= 0 ? ModifiersRRV : nullptr;
+    const int32_t ZoneLevel = WorldLevel;
+    const FGameplayTagContainer ContextTags;
+    TArray<FActiveGameplayModifierHandle> Applied;
+    TArray<UFortGameplayModifierItemDefinition*> ModifiersApplied;
+    FString AppliedNames;
+    for (int32_t Index = 0; Index < ModifierSetData.Num(); ++Index)
+    {
+        const FTieredModifierSetData& Row = ModifierSetData[Index];
+        const int32_t Duration = Row.ModifierDuration;
+        if (Row.WaveNumber != WaveNum || (bDeferTemporaryModifiers && Duration > 0))
+        {
+            continue;
+        }
+
+        const FName TierGroup = Row.ModifierLootTierGroup;
+        std::vector<FFortLootTierRow> TierRows;
+        float TotalWeight = 0.0f;
+        FName LootTierKey;
+        int32_t LootTier = -1;
+        TStructArray<FFortItemEntry> LootDrops{};
+        UFortLootTier::GetLootTierRows(TierRows, TotalWeight, TierGroup, ZoneLevel, -1, ContextTags, ELootQuotaLevel::GetUnlimited());
+        if (UFortLootTier::PickLootTierFromRows(LootTierKey, LootTier, TotalWeight, TierRows, RandomList))
+        {
+            UFortLootPackage::PickLootDrops(LootDrops, ZoneLevel, LootTierKey, nullptr, ContextTags, false, false, nullptr, RandomList);
+        }
+        if (LootDrops.Num() == 0)
+        {
+            Log::Warning(L"ApplyTieredModifierSet: wave {}: nothing rolled from {} ({} tier row(s))", WaveNum, TierGroup.ToStdString(), TierRows.size());
+        }
+        for (int32_t Drop = 0; Drop < LootDrops.Num(); ++Drop)
+        {
+            UFortGameplayModifierItemDefinition* const Modifier = Cast<UFortGameplayModifierItemDefinition>(static_cast<UFortItemDefinition*>(LootDrops[Drop].ItemDefinition));
+            const FActiveGameplayModifierHandle Handle = Modifier ? RegisterGameplayModifier(Modifier, Duration > 0 ? WaveNum + Duration : 0) : FActiveGameplayModifierHandle{};
+            if (Handle.Handle == -1)
+            {
+                continue;
+            }
+            Applied.Add(Handle);
+            OutAppliedModifiers.Add(Handle);
+            ModifiersApplied.Add(Modifier);
+            AddName(AppliedNames, Modifier);
+        }
+        LootDrops.Empty();
+    }
+
+    const int32_t Targets = ApplyGameplayModifiersToReadyActors(Applied);
+    if (ModifiersApplied.Num() > 0)
+    {
+        // Each player's announcement of the new modifiers.
+        Reflection::FParams Params(FindStaticFunction_OnWaveBasedModifiersAppliedMulticast());
+        if (Params.Set(L"ModifiersApplied", ModifiersApplied))
+        {
+            Params.Call(this);
+        }
+    }
+    if (Ended.Num() > 0 || Applied.Num() > 0)
+    {
+        Log::Info(L"ApplyTieredModifierSet: tier {} wave {}{}: started [{}], given to {} ready actor(s), ended [{}], {} active", Tier, WaveNum, bDeferTemporaryModifiers ? L" (temporary ones deferred)" : L"",
+            AppliedNames.ToStdString(), Targets, EndedNames.ToStdString(), Items.Num());
+    }
+#endif
+}
+
+void AFortGameStateZone::ApplyTieredModifierSetCall(AFortGameStateZone* This, const TStructArray<FTieredModifierSetData>* ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
+    FFortBuildingRandomList* ModifiersRRV, TArray<FActiveGameplayModifierHandle>* OutAppliedModifiers)
+{
+    if (This && ModifierSetData && OutAppliedModifiers)
+    {
+        This->ApplyTieredModifierSet(*ModifierSetData, Tier, WaveNum, bDeferTemporaryModifiers, ModifiersRRV, *OutAppliedModifiers);
+    }
+}
+
+void AFortGameStateZone::HookApplyTieredModifierSet()
+{
+#if WITH_SERVER_CODE
+    // 3.0 to 4.5 have the library's without bDeferTemporaryModifiers, for a Horde that wasn't out yet.
+    for (const auto& [Function, Name] : { std::pair{ AFortMission::FindStaticFunction_ApplyTieredModifierSet(), L"AFortMission::ApplyTieredModifierSet" },
+             std::pair{ UFortDeployableBaseLibrary::FindStaticFunction_ApplyTieredModifierSet(), L"UFortDeployableBaseLibrary::ApplyTieredModifierSet" } })
+    {
+        if (!Function || !Function->FindPropertyByName(FName(L"bDeferTemporaryModifiers", FNAME_Find)))
+        {
+            continue;
+        }
+        uint8_t* const Call = Finder::SharedEmptyCallInImplementation(Function);
+        if (!Call || !FTieredModifierSetData::IsAvailable() || !FActiveGameplayModifier::IsAvailable() || !FActiveGameplayModifierArray::IsAvailable() || !Member_ActiveGameplayModifiers.IsAvailable()
+            || !Member_GlobalEnvironmentAbilityActor.IsAvailable() || !FindStaticFunction_RegisterGameplayModifier() || !FindStaticFunction_UnregisterGameplayModifier())
+        {
+            Log::Error(L"Finder: AFortGameStateZone::ApplyTieredModifierSet: {}'s stripped call {}, its waves have no modifiers", Name, Call ? L"found, but a member is missing" : L"not found");
+            continue;
+        }
+        Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&ApplyTieredModifierSetCall));
+    }
+#endif
 }
 
 // Mission Control (5.10's patch notes: the new mission activation and voting replaces the Difficulty Pylon on Retrieve

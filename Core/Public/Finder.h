@@ -510,6 +510,9 @@ namespace Finder
     // STAT_Fort_GameStateZoneApplyingPersistentEffects scope, and UObject::GetInterfaceAddress, which its callers need for
     // an actor's IAbilitySystemInterface. False without either (1.x builds have no stat names).
     bool ResolvePersistentGameplayEffectsLive();
+    // Natives::FActiveGameplayModifier_ApplyModifierToAbilitySystemInterface, the call in that function's loop over the
+    // modifiers, which passes the game state's bSupportRuntimeModifierShutdown (at ShutdownOffset).
+    bool ResolveApplyGameplayModifierLive(ptrdiff_t ShutdownOffset);
     bool ResolvePoiVolumeLive();
     // AFortAthenaMapInfo::PickSupplyDropLocation and SpawnSupplyDropAtLocation (Natives), from 3.3. LlamaClassOffset:
     // AFortAthenaMapInfo's LlamaClass.

@@ -14891,6 +14891,34 @@ bool Finder::ResolvePersistentGameplayEffectsLive()
     return true;
 }
 
+bool Finder::ResolveApplyGameplayModifierLive(ptrdiff_t ShutdownOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::FActiveGameplayModifier_ApplyModifierToAbilitySystemInterface != nullptr;
+    }
+    bSearched = true;
+    const uintptr_t Ready = ResolvePersistentGameplayEffectsLive() ? reinterpret_cast<uintptr_t>(Natives::AFortGameStateZone_OnAbilitySystemInterfaceReadyForPersistentGameplayEffects) : 0;
+    const uintptr_t ReadyEnd = Ready ? Finder::FunctionEnd(Ready) : 0;
+
+    // movzx r9d, byte ptr [GameState + ShutdownOffset]; mov r8, Target; mov rdx, Source; mov rcx, Modifier; call
+    // (5.0 0xE004F0, 7.40 0x1051900, 11.10 0x1749D10).
+    const int32_t Offset = static_cast<int32_t>(ShutdownOffset);
+    const auto Bytes = [Offset](int32_t Index) { return (Offset >> (8 * Index)) & 0xFF; };
+    const uintptr_t Load = ReadyEnd && ShutdownOffset > 0 ? FindInstruction(Ready, ReadyEnd, { 0x44, 0x0F, 0xB6, -1, Bytes(0), Bytes(1), Bytes(2), Bytes(3) }) : 0;
+    const uintptr_t Call = Load && (Byte(Load + 3) & 0x38) == 0x08 ? FindRawCall(Load + 8, Load + 0x18) : 0;
+    const uintptr_t Apply = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
+    if (!IsInText(Apply) || Finder::FunctionStart(Apply) != Apply)
+    {
+        Log::Error(L"Finder: FActiveGameplayModifier::ApplyModifierToAbilitySystemInterface not found (bSupportRuntimeModifierShutdown +0x{:X} {})", ShutdownOffset, Load ? L"read" : L"not read");
+        return false;
+    }
+    Natives::FActiveGameplayModifier_ApplyModifierToAbilitySystemInterface = reinterpret_cast<decltype(Natives::FActiveGameplayModifier_ApplyModifierToAbilitySystemInterface)>(Apply);
+    Log::Info(L"Finder: FActiveGameplayModifier::ApplyModifierToAbilitySystemInterface at 0x{:X}", Apply - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveFlightPathLive(ptrdiff_t FlightPathInitializedOffset)
 {
     static bool bSearched = false;

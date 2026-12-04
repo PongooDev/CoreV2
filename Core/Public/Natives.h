@@ -22,6 +22,7 @@ class UFortAbilitySystemComponent;
 class UAthenaAIPerceptionManager;
 class UAthenaMarkerComponent;
 class AAthenaAIController;
+struct FActiveGameplayModifier;
 struct FGameplayAbilityActivationInfo;
 struct FGameplayAbilityRepSharedAnim;
 struct FWeakObjectPtr;
@@ -978,6 +979,11 @@ namespace Natives
     // whose ability system is ready, from the game state's global environment ability actor. Null where the build has no
     // stat name to find it by (1.x).
     inline void (*AFortGameStateZone_OnAbilitySystemInterfaceReadyForPersistentGameplayEffects)(AFortGameStateZone* This, IAbilitySystemInterface* AbilitySystemInterface) = nullptr;
+    // Finder::ResolveApplyGameplayModifierLive. FActiveGameplayModifier::ApplyModifierToAbilitySystemInterface (5.0 0xDE85B0,
+    // 5.41 0xE6AC60, 7.40 0x103A130, 11.10 0x17399C0): what that function does with each modifier. Source is the global
+    // environment ability actor; with bSupportRuntimeModifierShutdown the modifier remembers what it gave, so
+    // UnregisterGameplayModifier takes it back.
+    inline void (*FActiveGameplayModifier_ApplyModifierToAbilitySystemInterface)(FActiveGameplayModifier* This, IAbilitySystemInterface* Source, IAbilitySystemInterface* Target, bool bSupportRuntimeModifierShutdown) = nullptr;
     inline int32_t AFortPlayerController_GetOrInitializeHeroIndex = -1;
     inline int32_t AFortPlayerController_DecoSpawnedIndex = -1;
     // From 7.40 (Finder::ResolveCreateBuildingAndSpawnDecoLive): the call in AFortDecoTool::ServerCreateBuildingAndSpawnDeco_

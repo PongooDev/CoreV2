@@ -17,6 +17,8 @@ class UFortDeployableBaseLibrary : public UObject
     DefineUFunction(GrantPlayersCompletedWaveRewards)
     DefineUFunction(ResetDeployableBaseHordePlayerInventories)
     DefineUFunction(IsWorldItemDefValidToPersistForDeployableBasePlayerInventory)
+    // The tier's wave modifiers: AFortGameStateZone::HookApplyTieredModifierSet.
+    DefineUFunction(ApplyTieredModifierSet)
 
 public:
     // Each player gets the loot of the tier's starting tier groups (the layout's loot set, StartOfCollectionItemTierGroups:

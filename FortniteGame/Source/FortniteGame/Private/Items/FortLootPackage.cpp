@@ -27,6 +27,11 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortLootQuota, Log, All);
 
 namespace
 {
+    float RollFrom(FFortBuildingRandomList* RandomList)
+    {
+        return RandomList ? RandomList->Next() : FMath::FRand();
+    }
+
     UFortGameData* GetGameData()
     {
         return UFortAssetManager::Get().GetGameData();
@@ -218,7 +223,7 @@ bool UFortLootTier::PickLootTierFromRows(FName& OutLootTierKey, int32_t& OutLoot
         return false;
     }
 
-    float Roll = (RandomList ? RandomList->Next() : FMath::FRand()) * TotalWeight;
+    float Roll = RollFrom(RandomList) * TotalWeight;
     for (const FFortLootTierRow& Row : Rows)
     {
         const float Weight = Row.LootTierData->Weight;
@@ -265,7 +270,7 @@ bool UFortLootTier::ShouldDropLoot(FName LootTierKey, const wchar_t* ContextStri
     return NumLootPackageDrops > 0.0f && Roll <= NumLootPackageDrops;
 }
 
-bool UFortLootTier::GetLootPackageCategoryCounts(const FFortLootTierData& TierData, int32_t NumLootDrops, std::vector<std::pair<int32_t, int32_t>>& OutCategoryCounts)
+bool UFortLootTier::GetLootPackageCategoryCounts(const FFortLootTierData& TierData, int32_t NumLootDrops, std::vector<std::pair<int32_t, int32_t>>& OutCategoryCounts, FFortBuildingRandomList* RandomList)
 {
     OutCategoryCounts.clear();
     const TArray<int32_t>& Weights = TierData.LootPackageCategoryWeightArray;
@@ -324,7 +329,7 @@ bool UFortLootTier::GetLootPackageCategoryCounts(const FFortLootTierData& TierDa
     {
         while (TotalWeight > 0)
         {
-            int32_t Pick = FMath::RoundToInt(static_cast<float>(TotalWeight) * FMath::FRand());
+            int32_t Pick = FMath::RoundToInt(static_cast<float>(TotalWeight) * RollFrom(RandomList));
             size_t Selected = 0;
             while (Selected + 1 < CategoryWeights.size() && Pick > CategoryWeights[Selected].second)
             {
@@ -382,7 +387,7 @@ FName FChosenQuotaInfo::GetLootTierKey() const
     return Key;
 }
 
-bool UFortLootPackage::PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop, int32_t WorldLevel, FName LootTierKey, UAbilitySystemComponent* AbilitySystemComponent, const FGameplayTagContainer& ContextTags, bool bAllowBonusDrops, bool bPreview, const TMap<FName, float>* NamedWeightsMap)
+bool UFortLootPackage::PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop, int32_t WorldLevel, FName LootTierKey, UAbilitySystemComponent* AbilitySystemComponent, const FGameplayTagContainer& ContextTags, bool bAllowBonusDrops, bool bPreview, const TMap<FName, float>* NamedWeightsMap, FFortBuildingRandomList* RandomList)
 {
     if (LootTierKey.IsNone())
     {
@@ -409,7 +414,7 @@ bool UFortLootPackage::PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop
             const float Fraction = NumLootPackageDrops - static_cast<float>(NumLootDrops);
             if (Fraction > 0.00001f)
             {
-                NumLootDrops += Fraction >= FMath::FRand() ? 1 : 0;
+                NumLootDrops += Fraction >= RollFrom(RandomList) ? 1 : 0;
             }
         }
         UE_LOG(LogFortLoot, Verbose, TEXT("Actual number of loot drops is: %i"), NumLootDrops);
@@ -421,7 +426,7 @@ bool UFortLootPackage::PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop
         }
         else
         {
-            UFortLootTier::GetLootPackageCategoryCounts(*TierData, NumLootDrops, CategoryCounts);
+            UFortLootTier::GetLootPackageCategoryCounts(*TierData, NumLootDrops, CategoryCounts, RandomList);
         }
 
         const bool bAllowBonus = !bPreview && bAllowBonusDrops && TierData->bAllowBonusLootDrops;
@@ -430,7 +435,7 @@ bool UFortLootPackage::PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop
             UE_LOG(LogFortLoot, Verbose, TEXT("Dropping %i loot packages from drop category %i"), Count, Category);
             for (int32_t Drop = 0; Drop < Count; ++Drop)
             {
-                PickLootDropsFromLootPackage(OutLootToDrop, LootPackage, WorldLevel, Category, AbilitySystemComponent, ContextTags, bAllowBonus, NamedWeightsMap);
+                PickLootDropsFromLootPackage(OutLootToDrop, LootPackage, WorldLevel, Category, AbilitySystemComponent, ContextTags, bAllowBonus, NamedWeightsMap, RandomList);
             }
         }
     }
@@ -465,7 +470,7 @@ bool UFortLootPackage::PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop
     return bDroppedAny;
 }
 
-void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>& OutLootToDrop, FName LootPackageName, int32_t WorldLevel, int32_t LootPackageCategory, UAbilitySystemComponent* AbilitySystemComponent, const FGameplayTagContainer& ContextTags, bool bAllowBonusDrops, const TMap<FName, float>* NamedWeightsMap)
+void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>& OutLootToDrop, FName LootPackageName, int32_t WorldLevel, int32_t LootPackageCategory, UAbilitySystemComponent* AbilitySystemComponent, const FGameplayTagContainer& ContextTags, bool bAllowBonusDrops, const TMap<FName, float>* NamedWeightsMap, FFortBuildingRandomList* RandomList)
 {
     UFortGameData* GameData = GetGameData();
     if (!GameData)
@@ -532,7 +537,7 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
         UE_LOG(LogFortLoot, Warning, TEXT("%s"), Message.c_str());
     }
 
-    float Roll = FMath::FRand() * TotalWeight;
+    float Roll = RollFrom(RandomList) * TotalWeight;
     FFortLootPackageData* Selected = nullptr;
     for (FFortLootPackageData* Row : Rows)
     {
@@ -556,7 +561,7 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
             const FName CalledPackage(*LootPackageCall);
             for (int32_t Call = 0; Call < Count; ++Call)
             {
-                PickLootDropsFromLootPackage(OutLootToDrop, CalledPackage, WorldLevel, -1, AbilitySystemComponent, ContextTags, false, NamedWeightsMap);
+                PickLootDropsFromLootPackage(OutLootToDrop, CalledPackage, WorldLevel, -1, AbilitySystemComponent, ContextTags, false, NamedWeightsMap, RandomList);
             }
         }
         else if (Selected->ItemDefinition.ToStringReference().IsNull())
@@ -612,7 +617,7 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
         SourceTags.AppendTags(ContextTags);
         if (RollBonusChance(AbilitySystemComponent, PlayerAttribute(L"DoubleLootRollChance", DoubleLootRollChance), SourceTags))
         {
-            PickLootDropsFromLootPackage(OutLootToDrop, LootPackageName, WorldLevel, LootPackageCategory, AbilitySystemComponent, ContextTags, false, NamedWeightsMap);
+            PickLootDropsFromLootPackage(OutLootToDrop, LootPackageName, WorldLevel, LootPackageCategory, AbilitySystemComponent, ContextTags, false, NamedWeightsMap, RandomList);
         }
     }
 }

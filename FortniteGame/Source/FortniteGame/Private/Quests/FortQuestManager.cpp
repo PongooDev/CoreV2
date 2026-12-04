@@ -1577,6 +1577,10 @@ namespace
         {
             return;
         }
+        // Logged here, not in Hook(): on an exe without a packer (1.1 to 1.9) that runs before the exe's static
+        // initialisers, where any reflection lookup (StaticFindObject) crashes.
+        static const bool bLogged = (Log::Info(L"Pets: the equipped pet's responses to stat events are restored (UFortPetStimuliBank::QuestTriggers)"), true);
+        (void)bLogged;
         AFortPlayerPawn* Pawn = PlayerController ? Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<AFortPawn*>(PlayerController->MyFortPawn))) : nullptr;
         AFortPlayerPetRepState* PetState = Pawn ? static_cast<AFortPlayerPetRepState*>(Pawn->PetState) : nullptr;
         UAthenaPetItemDefinition* PetItemDef = PetState ? static_cast<UAthenaPetItemDefinition*>(PetState->PetItemDef) : nullptr;
@@ -2517,10 +2521,6 @@ void UFortQuestManager::Hook()
         Finder::ResolvePlayerStateWeakSpotCount();
         Finder::ResolvePlayerStateKillStreak();
         Finder::ResolvePlayerStateLastKillDistance();
-        if (AFortPlayerPawn::HasPetState() && AFortPlayerPetRepState::IsAvailable())
-        {
-            Log::Info(L"Pets: the equipped pet's responses to stat events are restored (UFortPetStimuliBank::QuestTriggers)");
-        }
     }
     if (!Natives::UFortQuestManager_bStatEventsStripped)
     {

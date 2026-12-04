@@ -5187,7 +5187,25 @@ namespace
                 GoalManagerCalls.push_back(reinterpret_cast<uint8_t*>(Call));
             }
         }
+        // 11.20 (CL-10297577 0x17D7C70) doesn't ask for the goal manager any more (HasBuildingOctreeManager). The slot then
+        // comes from UEngine::GetWorldFromContextObject (0x387F9D0), whose only virtual call on the object is
+        // mov rax, [rdx]; call [rax+slot].
+        if (GetWorldSlot < 0 && GoalManagerCalls.empty())
+        {
+            const uintptr_t FromContext = FunctionOf(L"No world was found for object (%s) passed in to UEngine::GetWorldFromContextObject().");
+            const uintptr_t FromContextEnd = FromContext ? Finder::FunctionEnd(FromContext) : 0;
+            const uintptr_t Site = FromContextEnd ? FindInstruction(FromContext, FromContextEnd, { 0x48, 0x8B, 0x02, 0xFF, 0x90, -1, -1, 0x00, 0x00 }) : 0;
+            GetWorldSlot = Site ? VirtualSlot(Site + 3) : -1;
+        }
         return GetWorldSlot;
+    }
+
+    // 11.20 (CL-10297577) took the building octree out of the goal manager: AFortGameModeZone::BuildingOctreeManager, which
+    // the game mode's own PostInitializeComponents (0x17EC260) makes on the server too. ChoosePlayerStart tests that member
+    // where 11.11's asked AFortAIGoalManager::GetCurrent for it.
+    bool HasBuildingOctreeManager()
+    {
+        return !Finder::StringRefs(L"FortBuildingOctreeManager").empty();
     }
 
     // FUniqueNetId's IsValid and ToString slots, -1 where not found. The server's game mode, match results and MCP
@@ -5545,6 +5563,10 @@ namespace
         if (GoalManagerCalls.size() == 3 || GoalManagerCalls.size() == 4)
         {
             Sites::ChoosePlayerStartGoalManagerCalls = std::move(GoalManagerCalls);
+        }
+        else if (GoalManagerCalls.empty() && HasBuildingOctreeManager())
+        {
+            Log::Info(L"Finder: AFortGameModeZone::ChoosePlayerStart asks the game mode's BuildingOctreeManager, not the goal manager");
         }
         else
         {

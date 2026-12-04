@@ -13,6 +13,9 @@ struct FAircraftFlightInfo
     DefineUProperty(FRotator, FlightStartRotation)
     DefineUProperty(float, FlightSpeed)
     DefineUProperty(float, TimeTillFlightEnd)
+    // When its players may jump, seconds into the flight.
+    DefineUProperty(float, TimeTillDropStart)
+    DefineUProperty(float, TimeTillDropEnd)
 };
 
 // Battle Royale's battle bus (from 1.7.2; AthenaAircraft_C). While it flies it is the start spot of every player in it

@@ -908,6 +908,9 @@ namespace Natives
     // AFortGameModeAthena::OnPlaylistDataLoaded (0xA1BE40). Null on 3.5 to 4.1, whose StartAircraftPhase builds them too.
     inline bool (*AFortAthenaMapInfo_IsMapInfoValidForAircraft)(AFortAthenaMapInfo* This) = nullptr;
     inline void (*AFortAthenaMapInfo_InitializeFlightPath)(AFortAthenaMapInfo* This, AFortGameStateAthena* GameState) = nullptr;
+    // The same from 11.00 (Finder::ResolveFlightPathWithCenterLive; CL-9901083 0x12AAD60, CL-9728272 0x12A6000) with the
+    // parameters OnPlaylistDataLoaded and the mutators that redo the paths pass: false, 0, 0 and 360 (names are Core's).
+    inline void (*AFortAthenaMapInfo_InitializeFlightPathWithCenter)(AFortAthenaMapInfo* This, AFortGameStateAthena* GameState, bool bUseFirstCircle, float AngleMin, float Deviation, float AngleMax) = nullptr;
     // 3.5 to 4.5 (Finder::ResolveSetCurrentPlaylistIdLive): AFortGameStateAthena::SetCurrentPlaylistId (4.1 0xA6DD20,
     // 4.2 0xA592E0, 4.5 0xA7FF10), which gives the game state the game mode's playlist and loads its assets
     // (OnPlaylistDataLoaded follows). 4.1's AFortGameModeAthena::InitGameState (0xA2B880) calls it at the world's start;

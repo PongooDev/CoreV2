@@ -112,6 +112,7 @@ public:
     // only while it is false, and set it. 4.2 builds them only in OnPlaylistDataLoaded (0xA1BE40).
     DefineUProperty(bool, bFlightPathInitialized)
     static bool HasFlightPathInitialized() { return Member_bFlightPathInitialized.IsAvailable(); }
+    static ptrdiff_t FlightPathInitializedOffset() { return Member_bFlightPathInitialized.IsAvailable() ? Member_bFlightPathInitialized.GetOffsetChecked() : -1; }
     // Where StartAircraftPhase no longer builds the aircraft paths (4.2): OnPlaylistDataLoaded's build of them, while
     // bFlightPathInitialized is false and the map info is valid for an aircraft (AFortAthenaMapInfo::
     // InitializeFlightPath with the game state). For a match whose playlist never loads (the bots-only test match), and

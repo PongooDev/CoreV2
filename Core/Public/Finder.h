@@ -828,6 +828,8 @@ namespace Finder
     // AFortAthenaMutator's FortGameModeAthena_InitializeSafeZoneLocations and BeginPlay slots and the game mode's
     // AFortGameModeAthena_CenterSafeZoneLocations, off AFortAthenaMutator_Storm, which keeps both.
     bool ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffset);
+    // Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter, off the game mode's OnPlaylistDataLoaded (11.00+).
+    bool ResolveFlightPathWithCenterLive(ptrdiff_t FlightPathInitializedOffset);
     bool ResolvePickupGivenLive();
     // AFortGameModeZone::GetStartingItems' slot (Natives::AFortGameModeZone_GetStartingItemsIndex): Battle Royale's game mode's
     // override, the one virtual that copies StartingItems.

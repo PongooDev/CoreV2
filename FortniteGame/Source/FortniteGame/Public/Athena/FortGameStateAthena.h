@@ -32,6 +32,12 @@ class EAthenaGamePhase
 };
 
 // What the timer under the minimap counts down to (from 3.0): AFortGameStateAthena::GamePhaseStep.
+class EAirCraftBehavior
+{
+    DefineUnrealEnum(EAirCraftBehavior, FortniteGame)
+    DefineUEnumValue(FlyTowardFirstCircleCenter)
+};
+
 class EAthenaGamePhaseStep
 {
     DefineUnrealEnum(EAthenaGamePhaseStep, FortniteGame)

@@ -1,9 +1,13 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
 #include "Athena/AI/AthenaNavSystem.h"
+#include "AI/Navigation/NavigationData.h"
+#include "AI/Navigation/NavigationSystem.h"
+#include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Building/BuildingActor.h"
+#include "Building/BuildingRift.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Controller.h"
@@ -53,6 +57,82 @@ void AFortAthenaMutator_DadBro::StartListening()
 #endif
 }
 
+void AFortAthenaMutator_DadBro::ReportSummons(AFortAIPawn* DadBro)
+{
+#if WITH_SERVER_CODE
+    // GAB_DADBRO_Summon may run from the first weak point destroyed (K2_CanActivateAbility), and no fiend comes before. Its
+    // EQS_EncounterDADBROSummonLocation is a grid of 6000 around the current circle's centre (SafeZoneLocations[SafeZonePhase],
+    // UFortQueryContext_AthenaCurrentSafeZoneCenter 0x10EED20), each point projected onto the navmesh from 3000 under the
+    // centre to 10000 over it and kept 1500 or more away: as many as it can have, before its ground tests.
+    UWorld* const World = GetWorld();
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
+    if (!World || !GameMode)
+    {
+        return;
+    }
+    const TArray<FVector>& Locations = GameMode->SafeZoneLocations;
+    const int32_t Phase = GameMode->SafeZonePhase;
+    if (Phase >= 0 && Phase < Locations.Num())
+    {
+        const FVector Center = Locations[Phase];
+        UNavigationSystem* const NavSys = World->GetNavigationSystem();
+        ANavigationData* const NavData = NavSys ? NavSys->GetDefaultNavDataInstance() : nullptr;
+        int32_t Points = 0;
+        int32_t OnNavMesh = 0;
+        for (float X = -3000.0f; X <= 3000.0f; X += 1200.0f)
+        {
+            for (float Y = -3000.0f; Y <= 3000.0f; Y += 1200.0f)
+            {
+                if (X * X + Y * Y < 1500.0f * 1500.0f)
+                {
+                    continue;
+                }
+                ++Points;
+                FVector Projected;
+                OnNavMesh += NavData && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), FVector(Center.X + X, Center.Y + Y, Center.Z + 3500.0f), Projected, NavData, FVector(50.0f, 50.0f, 6500.0f)) ? 1 : 0;
+            }
+        }
+        Log::Info(L"Storm King: his summons look for places around ({:.0f}, {:.0f}, {:.0f}), circle {}: {} of {} points have navmesh; they start with the first weak point destroyed", Center.X, Center.Y,
+            Center.Z, Phase, OnNavMesh, Points);
+    }
+    // The summons' rifts and fiends as they spawn, the first few of each.
+    constexpr int32_t MaxReported = 6;
+    const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));
+    const FWeakObjectPtr WeakDadBro(reinterpret_cast<UObject*>(DadBro));
+    World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([WeakThis, WeakDadBro, Rifts = 0, Fiends = 0](AActor* Actor) mutable
+    {
+        UObject* const Object = reinterpret_cast<UObject*>(Actor);
+        if (!WeakThis.Get() || Object == WeakDadBro.Get())
+        {
+            return;
+        }
+        const bool bRift = Cast<ABuildingRift>(Object) != nullptr;
+        if (!bRift && !Cast<AFortAIPawn>(Object))
+        {
+            return;
+        }
+        int32_t& Count = bRift ? Rifts : Fiends;
+        if (++Count <= MaxReported)
+        {
+            const FVector Location = Actor->GetTransform().GetLocation();
+            Log::Info(L"Storm King: {} {} of the fight, {}, at ({:.0f}, {:.0f}, {:.0f})", bRift ? L"rift" : L"fiend", Count, Object->GetName().ToStdString(), Location.X, Location.Y, Location.Z);
+        }
+    }));
+#endif
+}
+
+void AFortAthenaMutator_DadBro::HandleWeakPointDamaged(AActor* WeakPoint, float Damage, AController* InstigatedBy, AActor* DamageCauser)
+{
+#if WITH_SERVER_CODE
+    UFortQuestManager::SendDamageEventFor(InstigatedBy, WeakPoint, Damage, DamageCauser);
+    ABuildingActor* const Building = Cast<ABuildingActor>(reinterpret_cast<UObject*>(WeakPoint));
+    if (Building && Damage > 0.0f && Building->GetHealth() <= 0.0f)
+    {
+        Log::Info(L"Storm King: {} is at no health, hit by {}", Building->GetName().ToStdString(), InstigatedBy ? InstigatedBy->GetName().ToStdString() : std::wstring(L"nobody"));
+    }
+#endif
+}
+
 void AFortAthenaMutator_DadBro::HandleDadBroSpawned(AFortAIPawn* DadBro)
 {
 #if WITH_SERVER_CODE
@@ -75,6 +155,7 @@ void AFortAthenaMutator_DadBro::HandleDadBroSpawned(AFortAIPawn* DadBro)
     const FVector Location = DadBro->GetTransform().GetLocation();
     Log::Info(L"Storm King: {} is here at ({:.0f}, {:.0f}, {:.0f}), with {} weak points and horns whose damage counts for the challenge; {}", DadBro->GetName().ToStdString(), Location.X, Location.Y, Location.Z,
         WeakPoints, UAthenaNavSystem::DescribeNavigationData(GetWorld()));
+    ReportSummons(DadBro);
 #endif
 }
 
@@ -91,6 +172,12 @@ void AFortAthenaMutator_DadBro::ReportPhase(uint8_t GamePhase) const
         return;
     }
     Log::Info(L"Storm King: game phase {}, he is {}", GamePhase, State);
+    UWorld* const World = GamePhase == EAthenaGamePhase::GetAircraft() ? GetWorld() : nullptr;
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (AFortAthenaMapInfo* const MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr)
+    {
+        Log::Info(L"Storm King: the bus, from where he comes up: {}", MapInfo->DescribeFlightPath(DadBroSpawnLocation));
+    }
 #endif
 }
 
@@ -115,7 +202,7 @@ DEFINE_FUNCTION(AFortAthenaMutator_DadBro::execHandleWeakPointDamaged)
     P_GET_STRUCT(FVector, Z_Param_Momentum);
     P_FINISH;
     P_NATIVE_BEGIN;
-    UFortQuestManager::SendDamageEventFor(Z_Param_InstigatedBy, Z_Param_DamagedActor, Z_Param_Damage, Z_Param_DamageCauser);
+    static_cast<AFortAthenaMutator_DadBro*>(Context)->HandleWeakPointDamaged(Z_Param_DamagedActor, Z_Param_Damage, Z_Param_InstigatedBy, Z_Param_DamageCauser);
     P_NATIVE_END;
 }
 

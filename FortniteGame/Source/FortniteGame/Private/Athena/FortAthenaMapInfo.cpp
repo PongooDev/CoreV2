@@ -17,6 +17,8 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <algorithm>
+#include <cmath>
+#include <format>
 #include <vector>
 
 namespace
@@ -30,6 +32,34 @@ bool AFortAthenaMapInfo::HasLlamas()
 {
     return Member_LlamaClass.IsAvailable() && Member_LlamaQuantityMin.IsAvailable() && Member_LlamaQuantityMax.IsAvailable()
         && Finder::ResolveSupplyDropSpawnLive(Member_LlamaClass.GetOffsetChecked());
+}
+
+std::wstring AFortAthenaMapInfo::DescribeFlightPath(const FVector& Point) const
+{
+    TStructArray<FAircraftFlightInfo>* const Paths = HasFlightInfos() ? &GetMember_FlightInfos() : nullptr;
+    if (!Paths || Paths->Num() == 0)
+    {
+        return L"no path";
+    }
+    const FAircraftFlightInfo& Flight = (*Paths)[0];
+    const FVector Start = Flight.FlightStartLocation;
+    const FRotator Rotation = Flight.FlightStartRotation;
+    const float Speed = Flight.FlightSpeed;
+    const float Yaw = Rotation.Yaw * 3.14159265f / 180.0f;
+    const FVector Direction(std::cos(Yaw), std::sin(Yaw), 0.0f);
+    const auto DistanceAt = [&](float Seconds)
+    {
+        const float X = Start.X + Direction.X * Speed * Seconds - Point.X;
+        const float Y = Start.Y + Direction.Y * Speed * Seconds - Point.Y;
+        return std::sqrt(X * X + Y * Y) / 100.0f;
+    };
+    const float FlightEnd = Flight.TimeTillFlightEnd;
+    const float Along = Speed > 0.0f ? ((Point.X - Start.X) * Direction.X + (Point.Y - Start.Y) * Direction.Y) / Speed : 0.0f;
+    const float Nearest = std::clamp(Along, 0.0f, std::max(FlightEnd, 0.0f));
+    const float DropStart = Flight.TimeTillDropStart;
+    const float DropEnd = Flight.TimeTillDropEnd;
+    return std::format(L"it starts at ({:.0f}, {:.0f}, {:.0f}) yaw {:.0f} and passes {:.0f} m away after {:.0f} s; the drop starts {:.0f} m away after {:.0f} s and ends {:.0f} m away after {:.0f} s", Start.X, Start.Y, Start.Z,
+        static_cast<float>(Rotation.Yaw), DistanceAt(Nearest), Nearest, DistanceAt(DropStart), DropStart, DistanceAt(DropEnd), DropEnd);
 }
 
 float AFortAthenaMapInfo::GetAircraftFlightHeight()

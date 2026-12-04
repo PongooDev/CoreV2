@@ -75,6 +75,11 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
         Log::Info(L"Storm circles: {} has no place for the first circle, they are drawn as the map has them", GetName().ToStdString());
         return false;
     }
+    // The height stays the map's, as the circles the map draws have it and as AFortAthenaMutator_Storm leaves it (0x1473960
+    // gives X and Y alone). The place's own (the Storm King's is 3456) breaks what is looked for from the circle's centre
+    // down: EQS_EncounterDADBROSummonLocation's grid reaches 3000 under it, and the island's ground is at -2000.
+    const float MapZ = MapInfo->GetTransform().GetLocation().Z;
+    Location.Z = MapZ;
     const bool bAll = UseFirstEntryForAllSafezones.GetValueAtLevel(0.0f) > 0.0f;
     Natives::AFortGameModeAthena_CenterSafeZoneLocations(GameMode, Location, true, bAll);
     TArray<FVector>& Locations = GameMode->SafeZoneLocations;
@@ -85,6 +90,7 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
         FVector Chosen;
         if (Entry && ChooseLocation(*Entry, Previous, Chosen))
         {
+            Chosen.Z = MapZ;
             Locations[Index] = Chosen;
             Previous = Chosen;
         }
@@ -95,6 +101,17 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
     }
     Log::Info(L"Storm circles: {} centres {} of {} circles on ({:.0f}, {:.0f}, {:.0f})", GetName().ToStdString(), bAll ? Locations.Num() : FMath::Min(Locations.Num(), 1), Locations.Num(),
         Location.X, Location.Y, Location.Z);
+    // With FlyTowardFirstCircleCenter the bus's path is made around the first circle (InitializeFlightPath 0x12AAD60 reads
+    // SafeZoneLocations[1]), in the game mode's OnPlaylistDataLoaded, before the playlist's modifiers spawn this mutator. So
+    // it is made again, as AFortAthenaMutator_SpecialEvent (0x1473860) does after it moved the circles.
+    const uint8_t TowardFirstCircle = EAirCraftBehavior::GetFlyTowardFirstCircleCenter();
+    if (GameMode->bFlightPathInitialized && TowardFirstCircle != Reflection::InvalidEnumValue && GameState->AirCraftBehavior == TowardFirstCircle
+        && GameState->GamePhase < EAthenaGamePhase::GetAircraft() && Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter)
+    {
+        const std::wstring Before = MapInfo->DescribeFlightPath(Location);
+        Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter(MapInfo, GameState, false, 0.0f, 0.0f, 360.0f);
+        Log::Info(L"Storm circles: the bus's path is made again around them: {} (was: {})", MapInfo->DescribeFlightPath(Location), Before);
+    }
     return true;
 #else
     return false;
@@ -151,6 +168,7 @@ void AFortAthenaMutator_CenterSafezonesOnPOIs::HookVTables()
         Log::Info(L"Finder: AFortAthenaMutator_CenterSafezonesOnPOIs centres the storm circles itself in this build");
         return;
     }
+    Finder::ResolveFlightPathWithCenterLive(AFortGameModeAthena::FlightPathInitializedOffset());
     BeginPlaySuper = reinterpret_cast<decltype(BeginPlaySuper)>(MutatorVTable[BeginPlayIndex]);
     Hooks::SwapVTable(L"AFortAthenaMutator_CenterSafezonesOnPOIs::BeginPlay", VTable, BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK));
     Hooks::SwapVTable(L"AFortAthenaMutator_CenterSafezonesOnPOIs::FortGameModeAthena_InitializeSafeZoneLocations", VTable, InitializeIndex, reinterpret_cast<void*>(&InitializeSafeZoneLocationsHK));

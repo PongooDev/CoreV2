@@ -44,6 +44,9 @@ private:
     // sends the records as Damage quest events is stripped (UFortQuestManager::HandlePawnDidDamage), and the dealer's
     // OnDidDamage is for pawns only, so the weak points' own OnDamaged (the same parameters) stands in here.
     void HandleDadBroSpawned(AFortAIPawn* DadBro);
+    void HandleWeakPointDamaged(AActor* WeakPoint, float Damage, AController* InstigatedBy, AActor* DamageCauser);
+    // Logs whether his summons find a place, and the rifts and fiends as they come.
+    void ReportSummons(AFortAIPawn* DadBro);
     DECLARE_FUNCTION(execHandleDadBroSpawned);
     DECLARE_FUNCTION(execHandleWeakPointDamaged);
     static inline UFunction* HandleDadBroSpawnedFunction = nullptr;

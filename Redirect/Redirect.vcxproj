@@ -518,6 +518,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_Aircraft.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortClientSettingsRecord.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortLocalPlayer.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_Ghost.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortPlayerController.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortPlayerControllerDeployableBase.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortPlayerControllerOutpost.h" />
@@ -815,6 +816,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortCheatManager.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_Aircraft.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortCheatManagerDisguise.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_Ghost.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerController.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerControllerBuilding.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerControllerDeployableBase.cpp" />

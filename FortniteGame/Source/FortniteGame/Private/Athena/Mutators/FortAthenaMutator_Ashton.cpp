@@ -209,6 +209,11 @@ DEFINE_FUNCTION(AFortAthenaMutator_Ashton::execOnPickupSpawnedAndReady)
     P_NATIVE_END;
 }
 
+bool AFortAthenaMutator_Ashton::ResolveLooseGameplayTags()
+{
+    return StaticClass() && Finder::ResolveAshtonTeamTagLive(Member_VillainTeamTag.IsAvailable() ? Member_VillainTeamTag.GetOffsetChecked() : -1, Member_HeroTeamTag.IsAvailable() ? Member_HeroTeamTag.GetOffsetChecked() : -1);
+}
+
 void AFortAthenaMutator_Ashton::HookNatives()
 {
 #if WITH_SERVER_CODE
@@ -233,7 +238,7 @@ void AFortAthenaMutator_Ashton::HookNatives()
     // The win (MutatorControlled), which Core's bots' removal asks as RemoveFromAlivePlayers does a player's.
     Finder::ResolveCheckWinConditionOnPlayerRemovalLive();
     // The team tags, which Core's bots take as a player's client pawn report gives them.
-    Finder::ResolveAshtonTeamTagLive(Member_VillainTeamTag.IsAvailable() ? Member_VillainTeamTag.GetOffsetChecked() : -1, Member_HeroTeamTag.IsAvailable() ? Member_HeroTeamTag.GetOffsetChecked() : -1);
+    ResolveLooseGameplayTags();
 
     Finder::FAshtonMutatorSites Sites;
     const ptrdiff_t RespawnsRemaining = Member_NumVillainRespawnsRemaining.IsAvailable() ? Member_NumVillainRespawnsRemaining.GetOffsetChecked() : -1;

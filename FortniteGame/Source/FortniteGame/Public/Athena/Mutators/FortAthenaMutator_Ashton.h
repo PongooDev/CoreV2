@@ -96,6 +96,9 @@ public:
     // when the ability system lacks it; the caller adds it once per player state. True when it went on.
     bool AddTeamTag(AFortPlayerStateAthena* PlayerState) const;
 
+    // UAbilitySystemComponent::AddLooseGameplayTag's parts, which the build only shows in this class; for Save the World too.
+    static bool ResolveLooseGameplayTags();
+
     // The stripped calls, where the build has them (Finder::ResolveAshtonMutatorLive), and the pickup's and the game mode's
     // calls the mode needs. Logged once at boot.
     static void HookNatives();

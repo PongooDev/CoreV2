@@ -80,6 +80,7 @@ body:
         - "11.00"
         - "11.01"
         - "11.10"
+        - "11.11"
         - Other (say which below)
     validations:
       required: true

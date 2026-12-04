@@ -14283,14 +14283,35 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
         return false;
     }
     const uintptr_t End = Finder::FunctionEnd(Function);
-    // The earner: lea r64, [rdx+disp32] at APlayerController's size (REX.W, 8D, mod 10, r/m rdx), so the parameter is the
-    // killer's player controller. A build whose override takes something else isn't called with one.
-    bool bTakesController = false;
-    for (uintptr_t At = Function; At + 7 <= End && !bTakesController; ++At)
+    // The earner's team interface: lea r64, [rdx+disp32] (REX.W, 8D, mod 10, r/m rdx). At APlayerController's size the
+    // parameter is the killer's player controller (6.31). Where it isn't, it is whichever of the killer's pawn and player
+    // state has a vtable there whose GetTeam (slot 5) is code: 11.01 CL-9728272 (0x144C680, slot 0xF8) and 11.10 CL-9901083
+    // (0x146E1E0, slot 0xFB) read AFortPawn's, "lea rsi, [rdx+628h]", right after ACharacter's members.
+    int32_t InterfaceOffset = -1;
+    for (uintptr_t At = Function; At + 7 <= End && InterfaceOffset != static_cast<int32_t>(PlayerControllerSize); ++At)
     {
-        bTakesController = (Byte(At) & 0xFB) == 0x48 && Byte(At + 1) == 0x8D && (Byte(At + 2) & 0xC7) == 0x82
-            && *reinterpret_cast<const int32_t*>(At + 3) == static_cast<int32_t>(PlayerControllerSize);
+        if ((Byte(At) & 0xFB) == 0x48 && Byte(At + 1) == 0x8D && (Byte(At + 2) & 0xC7) == 0x82)
+        {
+            const int32_t Offset = *reinterpret_cast<const int32_t*>(At + 3);
+            InterfaceOffset = InterfaceOffset < 0 || Offset == static_cast<int32_t>(PlayerControllerSize) ? Offset : InterfaceOffset;
+        }
     }
+    const uintptr_t ImageBase = Finder::ImageBase();
+    const uintptr_t ImageEnd = ImageBase + reinterpret_cast<const IMAGE_NT_HEADERS*>(ImageBase + reinterpret_cast<const IMAGE_DOS_HEADER*>(ImageBase)->e_lfanew)->OptionalHeader.SizeOfImage;
+    const auto HasInterfaceThere = [InterfaceOffset, ImageBase, ImageEnd](const wchar_t* ClassPath)
+    {
+        UClass* const Class = FindObject<UClass>(nullptr, ClassPath);
+        const uint8_t* const Default = Class ? reinterpret_cast<const uint8_t*>(Class->GetDefaultObject()) : nullptr;
+        if (!Default || InterfaceOffset <= 0 || InterfaceOffset % 8 != 0 || InterfaceOffset + 8 > Class->GetPropertiesSize())
+        {
+            return false;
+        }
+        const uintptr_t VTable = *reinterpret_cast<const uintptr_t*>(Default + InterfaceOffset);
+        return VTable % 8 == 0 && VTable >= ImageBase && VTable + 0x30 <= ImageEnd && IsInText(*reinterpret_cast<const uintptr_t*>(VTable + 0x28));
+    };
+    const bool bTakesController = InterfaceOffset > 0 && InterfaceOffset == static_cast<int32_t>(PlayerControllerSize);
+    const bool bPawn = !bTakesController && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerPawnAthena");
+    const bool bPlayerState = !bTakesController && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerStateAthena");
     // The team's CurrentTeamScore: the override's one inc dword ptr [reg+disp32] (FF /0, mod 10, no SIB).
     int32_t ScoreOffset = -1;
     int32_t Increments = 0;
@@ -14302,16 +14323,18 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
             ++Increments;
         }
     }
-    if (!bTakesController || Increments != 1 || ScoreOffset <= 0)
+    if ((!bTakesController && bPawn == bPlayerState) || Increments != 1 || ScoreOffset <= 0)
     {
-        Log::Error(L"Finder: AFortAthenaMutator_TDM's FortGameStateAthena_OnPostEarnedKill (0x{:X}) doesn't read its earner as a player controller (+0x{:X}: {}) or has {} score increments (1 expected), Team Rumble's eliminations aren't scored",
-            Function - Finder::ImageBase(), static_cast<int32_t>(PlayerControllerSize), bTakesController ? L"yes" : L"no", Increments);
+        Log::Error(L"Finder: AFortAthenaMutator_TDM's FortGameStateAthena_OnPostEarnedKill (0x{:X}) reads its earner's team at +0x{:X}, which is {} (a player controller's is at +0x{:X}), or has {} score increments (1 expected), Team Rumble's eliminations aren't scored",
+            Function - Finder::ImageBase(), InterfaceOffset, bPawn ? L"both a pawn's and a player state's" : L"neither a pawn's nor a player state's", static_cast<int32_t>(PlayerControllerSize), Increments);
         return false;
     }
+    Natives::AFortAthenaMutator_OnPostEarnedKillTakesPawn = bPawn;
+    Natives::AFortAthenaMutator_OnPostEarnedKillTakesPlayerState = bPlayerState;
     Natives::AFortAthenaMutator_OnPostEarnedKillIndex = Index;
     Natives::AFortTeamInfoAthena_CurrentTeamScore = ScoreOffset;
-    Log::Info(L"Finder: AFortAthenaMutator::FortGameStateAthena_OnPostEarnedKill is slot 0x{:X} (AFortAthenaMutator_TDM's 0x{:X} adds the killer controller's kill to its team's CurrentTeamScore, +0x{:X})",
-        Index, Function - Finder::ImageBase(), ScoreOffset);
+    Log::Info(L"Finder: AFortAthenaMutator::FortGameStateAthena_OnPostEarnedKill is slot 0x{:X} (AFortAthenaMutator_TDM's 0x{:X} adds the kill to the killer {}'s team's CurrentTeamScore, +0x{:X})",
+        Index, Function - Finder::ImageBase(), bPawn ? L"pawn" : bPlayerState ? L"player state" : L"controller", ScoreOffset);
     return true;
 }
 

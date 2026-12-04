@@ -1021,9 +1021,9 @@ void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayer
     {
         return;
     }
-    // 6.31 hands the mutators the killer's controller. A player bot's is a stock AAIController, which the TDM mutator's
-    // override can't read a team from, so Team Rumble's mutator scores a bot's kill by Core's copy of it.
-    AFortPlayerController* const KillerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(KillerPlayerState->GetOwner()));
+    // The killer's controller (6.31), pawn (11.01, 11.10) or player state, as the build's mutators take it. Without one (6.31
+    // and a player bot, whose stock AAIController has no team) Team Rumble's mutator scores the kill by Core's copy.
+    AActor* const KillEarner = AFortAthenaMutator::GetKillEarner(KillerPlayerState);
     UClass* const TdmClass = AFortAthenaMutator_TDM::StaticClass();
     // Each active mutator of the list, as the game state's other loops over it ask them (OnPlaylistTimerTicked, 6.31
     // 0xCAF640: skip a null one or one whose IsMutatorActive is false). A copy, as a mutator's answer may change the list.
@@ -1038,9 +1038,9 @@ void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayer
             continue;
         }
         bTeamScores = bTeamScores || (TdmClass && Mutators[Index]->IsA(TdmClass));
-        if (KillerController)
+        if (KillEarner)
         {
-            Mutator->FortGameStateAthena_OnPostEarnedKill(KillerController);
+            Mutator->FortGameStateAthena_OnPostEarnedKill(KillEarner);
         }
         else if (TdmClass && Mutators[Index]->IsA(TdmClass))
         {
@@ -1053,6 +1053,7 @@ void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayer
     {
         return;
     }
+    // Solo, duos and squads (bIsTwoTeamTDM off) have only the killer's team's own score and the high score below.
     Log::Info(L"OnPostEarnedKill: {} (team {}) earned a kill; the mutators' team scores are {} and {} of {}", KillerPlayerState->GetPlayerName().ToStdString(),
         static_cast<int32_t>(static_cast<uint8_t>(KillerPlayerState->TeamIndex)), static_cast<int32_t>(MutatorGenericInt_0), static_cast<int32_t>(MutatorGenericInt_1),
         static_cast<int32_t>(MutatorGenericInt_2));

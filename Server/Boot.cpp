@@ -585,6 +585,9 @@ static void InstallHooks()
             AFortAthenaMutator_GiveItemsAtGamePhaseStep::HookNatives();
             // 9.30's Swap: each rotation's loadout, stripped from SetLoadout (#731).
             AFortAthenaMutator_LoadoutSwap::HookNatives();
+            // 6.31 on: the slot the eliminations of Team Rumble and the other respawn modes are scored by, found here so a
+            // boot's log says whether it is (#906).
+            AFortAthenaMutator::HasOnPostEarnedKill();
             // 10.40's Arsenal (Gun Game): the tier weapons, the server half of OnGamePhaseChanged and the kill handler (#888).
             AFortAthenaMutator_GG::HookNatives();
             // 10.40's The Combine: the player's control type, stripped from DetermineControlType (#850).

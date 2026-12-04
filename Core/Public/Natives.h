@@ -940,6 +940,9 @@ namespace Natives
     // of a kill through it, and Team Rumble's scores it. Nothing in the client build calls it; the server's call was
     // stripped with its kill handling. -1 where not found.
     inline int32_t AFortAthenaMutator_OnPostEarnedKillIndex = -1;
+    // With it: whether it takes the killer's pawn (11.01, 11.10) or player state (21.40) in place of the controller.
+    inline bool AFortAthenaMutator_OnPostEarnedKillTakesPawn = false;
+    inline bool AFortAthenaMutator_OnPostEarnedKillTakesPlayerState = false;
     // Where Finder::ResolveShouldOverrideLightingLive finds it (9.30+): the slot of AFortAthenaMutator_TODOverride's
     // FortGameStateAthena_ShouldOverrideLighting (21.40's name; 9.30 0x119, 10.40 0x11D). -1 where not found.
     inline int32_t AFortAthenaMutator_ShouldOverrideLightingIndex = -1;

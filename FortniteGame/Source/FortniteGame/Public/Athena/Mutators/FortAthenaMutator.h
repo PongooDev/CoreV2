@@ -34,14 +34,16 @@ public:
     DefineBitfieldUProperty(bMutatorActive)
     static bool HasMutatorActive() { return Member_bMutatorActive.IsAvailable(); }
 
-    // 21.40's FortGameStateAthena_OnPostEarnedKill: a player earned a kill. 21.40 passes their player state; 6.31
-    // passes their controller (Finder::ResolveOnPostEarnedKillLive checks that the override reads it as one).
+    // 21.40's FortGameStateAthena_OnPostEarnedKill: a player earned a kill. 21.40 passes their player state, 6.31 to 9.00 their
+    // controller, 11.01 and 11.10 their pawn (Finder::ResolveOnPostEarnedKillLive reads which from the override):
+    // GetKillEarner is the one the build takes, null without one.
     // AFortAthenaMutator's does nothing. 6.31's Team Rumble (AFortAthenaMutator_TDM, 0xD3C1B0) adds the kill to the
     // killer team's AFortTeamInfoAthena CurrentTeamScore and to the game state's MutatorGenericInt_0 or _1, the scores
     // its HUD shows. Nothing in the client build calls it: the server's call was stripped with the kill handling.
     // Server only; nothing on a build where the slot isn't found.
     static bool HasOnPostEarnedKill();
-    void FortGameStateAthena_OnPostEarnedKill(AFortPlayerController* KillerController);
+    static AActor* GetKillEarner(AFortPlayerStateAthena* KillerPlayerState);
+    void FortGameStateAthena_OnPostEarnedKill(AActor* KillEarner);
 
     // 21.40's FortGameModeAthena_CheckWinConditionOnPlayerRemoval (8.50/8.51 slot 0xD2): the mutator's say on the win as
     // someone leaves the match, which AFortGameModeAthena::RemoveFromAlivePlayers asks (2 ends its loop and its own
@@ -70,9 +72,9 @@ public:
     // Whether it keeps the two teams' scores in the game state's MutatorGenericInt_0 and _1.
     DefineUProperty(bool, bIsTwoTeamTDM)
 
-    // A kill by Core's player bot, which the override can't take. The override reads the earner's team from its
-    // controller (AFortPlayerController's team member interface), and a bot's controller is a stock AAIController,
-    // which has none. Epic's 6.31 has no AI players to ask for. So this does what 0xD3C1B0 does, with the bot's team
+    // A kill whose earner the override can't take: by Core's player bot where it takes a player controller (a bot's is a
+    // stock AAIController, which has no team member interface; Epic's 6.31 has no AI players to ask for), or by someone
+    // whose pawn is gone by now where it takes that. So this does what 0xD3C1B0 does, with the earner's team
     // and its AFortTeamInfoAthena (the player state's PlayerTeam): one more on its CurrentTeamScore, copied with
     // bIsTwoTeamTDM to MutatorGenericInt_0 for HumanPvP_Team1 or _1 for the other team. Core's.
     void ScoreBotKill(AFortGameStateAthena* GameState, AFortPlayerStateAthena* KillerPlayerState);

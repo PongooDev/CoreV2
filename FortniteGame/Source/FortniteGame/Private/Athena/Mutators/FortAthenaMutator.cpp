@@ -30,12 +30,35 @@ bool AFortAthenaMutator::HasOnPostEarnedKill()
 #endif
 }
 
-void AFortAthenaMutator::FortGameStateAthena_OnPostEarnedKill(AFortPlayerController* KillerController)
+AActor* AFortAthenaMutator::GetKillEarner(AFortPlayerStateAthena* KillerPlayerState)
 {
 #if WITH_SERVER_CODE
-    if (HasOnPostEarnedKill() && KillerController)
+    if (!KillerPlayerState || !HasOnPostEarnedKill())
     {
-        CallVirtual<void>(this, Natives::AFortAthenaMutator_OnPostEarnedKillIndex, KillerController);
+        return nullptr;
+    }
+    if (Natives::AFortAthenaMutator_OnPostEarnedKillTakesPlayerState)
+    {
+        return reinterpret_cast<AActor*>(KillerPlayerState);
+    }
+    UObject* const Owner = reinterpret_cast<UObject*>(KillerPlayerState->GetOwner());
+    if (Natives::AFortAthenaMutator_OnPostEarnedKillTakesPawn)
+    {
+        AController* const Controller = Cast<AController>(Owner);
+        return reinterpret_cast<AActor*>(Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr);
+    }
+    return reinterpret_cast<AActor*>(Cast<AFortPlayerController>(Owner));
+#else
+    return nullptr;
+#endif
+}
+
+void AFortAthenaMutator::FortGameStateAthena_OnPostEarnedKill(AActor* KillEarner)
+{
+#if WITH_SERVER_CODE
+    if (HasOnPostEarnedKill() && KillEarner)
+    {
+        CallVirtual<void>(this, Natives::AFortAthenaMutator_OnPostEarnedKillIndex, KillEarner);
     }
 #endif
 }

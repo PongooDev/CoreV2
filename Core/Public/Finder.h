@@ -476,9 +476,10 @@ namespace Finder
     // From 6.31 (Team Rumble): the slot of AFortAthenaMutator's FortGameStateAthena_OnPostEarnedKill and
     // AFortTeamInfoAthena's CurrentTeamScore (Natives). The slot is the one that is an empty function in
     // AFortAthenaMutator's vtable and, in AFortAthenaMutator_TDM's, a function that writes both of the game state's
-    // MutatorGenericInt_0 and MutatorGenericInt_1 (the two teams' scores). That function must read its parameter as a
-    // player controller (the interface at PlayerControllerSize, APlayerController's size), and its one increment is
-    // the score. False where there is none, or more than one.
+    // MutatorGenericInt_0 and MutatorGenericInt_1 (the two teams' scores). That function's parameter is a player
+    // controller (it reads the interface at PlayerControllerSize, APlayerController's size), a pawn (11.01, 11.10) or a
+    // player state (21.40), by whose team interface it reads (Natives), and its one increment is the score. False where
+    // there is none, or more than one.
     bool ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptrdiff_t MutatorGenericInt1Offset, ptrdiff_t PlayerControllerSize);
     // From 9.30 (the Creative island's light and fog settings): the slot of AFortAthenaMutator_TODOverride's
     // FortGameStateAthena_ShouldOverrideLighting (Natives), the one override of AFortAthenaMutator's vtable that reads

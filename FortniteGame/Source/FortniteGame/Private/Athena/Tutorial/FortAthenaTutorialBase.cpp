@@ -1,0 +1,197 @@
+#include "pch.h"
+#include "Athena/Tutorial/FortAthenaTutorialBase.h"
+#include "Finder.h"
+#include "GameFramework/Controller.h"
+#include "Hooks.h"
+#include "Log.h"
+#include "Natives.h"
+#include "Pawns/FortAIPawn.h"
+#include "Pawns/FortPawn.h"
+#include "ReflectionParams.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
+
+namespace
+{
+    // The tutorials' virtuals past AActor's, the same from 10.20 to 11.11, counted from OnClientStepCompleted_Server_Implementation:
+    // the number of steps, the server start, the server's step, the server stop.
+    constexpr int32_t ServerStartSlot = 2;
+    constexpr int32_t ServerStepSlot = 3;
+    constexpr int32_t ServerStopSlot = 4;
+
+    void** DefaultVTable(const wchar_t* ClassPath)
+    {
+        UClass* const Class = FindObject<UClass>(nullptr, ClassPath);
+        UObject* const Default = Class ? Class->GetDefaultObject(false) : nullptr;
+        return Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    }
+}
+
+bool AFortAthenaTutorialBase::CompleteCurrentStep()
+{
+    UFunction* const Function = FindStaticFunction_OnClientStepCompleted_Server();
+    if (Role != ROLE_Authority || !Function || !bExecuting)
+    {
+        return false;
+    }
+    Reflection::FParams Params(Function);
+    return Params.Set(L"StepIndex", static_cast<int32_t>(CurrentStepIndex)) && Params.Call(this);
+}
+
+void AFortAthenaTutorialBase::OnStartTutorial_ServerHK(AFortAthenaTutorialBase* This)
+{
+    Log::Info(L"Tutorial: {} starts", This->GetName().ToStdString());
+}
+
+void AFortAthenaTutorialBase::OnStopTutorial_ServerHK(AFortAthenaTutorialBase* This)
+{
+    Log::Info(L"Tutorial: {} is completed", This->GetName().ToStdString());
+}
+
+void AFortAthenaTutorialBase::HookVTables()
+{
+#if WITH_SERVER_CODE
+    UFunction* const StepCompleted = StaticClass() ? FindStaticFunction_OnClientStepCompleted_Server() : nullptr;
+    const int32_t Index = StepCompleted ? Finder::ImplementationIndex(StepCompleted) : -1;
+    void** const BaseVTable = Index >= 0 ? DefaultVTable(L"/Script/FortniteGame.FortAthenaTutorialBase") : nullptr;
+    const auto IsStub = [Index](void** VTable, int32_t Slot) { return Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index + Slot])); };
+    // 9.10 to 9.30 have the class with other virtuals and no finished tutorial: Completed came with 9.40.
+    if (!BaseVTable || !FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaTutorial_Completed")
+        || !IsStub(BaseVTable, ServerStartSlot) || IsStub(BaseVTable, ServerStepSlot) || !IsStub(BaseVTable, ServerStopSlot))
+    {
+        return;
+    }
+    static constexpr const wchar_t* Tutorials[] = { L"Look", L"Move", L"Harvest", L"Pickup", L"Shoot", L"Ambush", L"Heal", L"Build", L"Chest", L"Scoping", L"Completed" };
+    int32_t Starts = 0;
+    int32_t Stops = 0;
+    for (const wchar_t* Tutorial : Tutorials)
+    {
+        const std::wstring Name = std::wstring(L"AFortAthenaTutorial_") + Tutorial;
+        void** const VTable = DefaultVTable((L"/Script/FortniteGame.FortAthenaTutorial_" + std::wstring(Tutorial)).c_str());
+        // The ones with a server start or stop of their own (Look, Harvest, Pickup and Ambush; Shoot, and Ambush from 11.10) keep it.
+        if (VTable && IsStub(VTable, ServerStartSlot))
+        {
+            Starts += Hooks::SwapVTable(Name + L" server start", VTable, Index + ServerStartSlot, reinterpret_cast<void*>(&OnStartTutorial_ServerHK)) ? 1 : 0;
+        }
+        if (VTable && IsStub(VTable, ServerStopSlot))
+        {
+            Stops += Hooks::SwapVTable(Name + L" server stop", VTable, Index + ServerStopSlot, reinterpret_cast<void*>(&OnStopTutorial_ServerHK)) ? 1 : 0;
+        }
+    }
+    Log::Info(L"Finder: the tutorials' empty server start (slot 0x{:X}) and stop (0x{:X}) log {} starts and {} ends", Index + ServerStartSlot, Index + ServerStopSlot, Starts, Stops);
+#endif
+}
+
+void AFortAthenaTutorial_Ambush::SetAIPaused(bool bPaused)
+{
+    // The turret's: the Blueprint passes it on to the pawn (FortAthenaTutorial_9_Ambush_C, Tutorial_AITurretPawn_C's IsPaused). The Phoebe
+    // enemy (from 11.10, UFortRuntimeOptions' bEnableBotsInTutorial, off in the build) isn't paused here.
+    UFunction* const Function = GetClass()->FindFunctionByName(FName(L"OnSetAIPaused", FNAME_Find));
+    if (Function)
+    {
+        Reflection::FParams Params(Function);
+        if (Params.Set(L"bPaused", bPaused))
+        {
+            Params.Call(this);
+        }
+    }
+}
+
+void AFortAthenaTutorial_Ambush::HandleOnPlayerDamaged(AActor* DamagedActor, float Damage, AController* InstigatedBy)
+{
+#if WITH_SERVER_CODE
+    const int32_t Step = CurrentStepIndex;
+    // The binding outlives the lesson, and a fall isn't the enemy's shot.
+    if (Role != ROLE_Authority || !bExecuting || Step < 1 || !InstigatedBy || InstigatedBy == GetOwner())
+    {
+        return;
+    }
+    AFortPawn* const Player = Cast<AFortPawn>(DamagedActor);
+    // From 11.00 the lesson's damages stand in for the weapon's: the first shot's on a full player, none more while the enemy is
+    // paused for the health screen, then each shot's. 10.40 and earlier have neither, so the weapon's own count.
+    if (Player && Member_AiFirstShotDamage.IsAvailable() && Member_AiDamage.IsAvailable())
+    {
+        RealPlayerHealth = Step == 1 ? 100.0f - AiFirstShotDamage : Step == 2 ? RealPlayerHealth : RealPlayerHealth - AiDamage;
+        if (RealPlayerHealth > 0.0f && !Player->bIsDying)
+        {
+            Player->SetHealth(RealPlayerHealth);
+        }
+    }
+    Log::Info(L"Tutorial: the ambush's enemy hit the player for {:.0f}, health {:.0f} (step {})", Damage, Player ? Player->GetHealth() : 0.0f, Step);
+    if (Step == 1)
+    {
+        SetAIPaused(true);
+        CompleteCurrentStep();
+    }
+#endif
+}
+
+void AFortAthenaTutorial_Ambush::HandleOnAIDummyDied(AActor* DamagedActor)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || !bExecuting || CurrentStepIndex < 1)
+    {
+        return;
+    }
+    Log::Info(L"Tutorial: the ambush's enemy {} is down (step {})", DamagedActor ? DamagedActor->GetName().ToStdString() : L"?", static_cast<int32_t>(CurrentStepIndex));
+    // A player who shoots first can have it down before the health screen: what is left of the lesson's steps ends with it.
+    for (int32_t Step = CurrentStepIndex; bExecuting && CurrentStepIndex == Step && CompleteCurrentStep(); ++Step)
+    {
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortAthenaTutorial_Ambush::execHandleOnPlayerDamaged)
+{
+    P_GET_OBJECT(AActor, Z_Param_DamagedActor);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_Damage);
+    P_GET_OBJECT(AController, Z_Param_InstigatedBy);
+    P_GET_OBJECT(AActor, Z_Param_DamageCauser);
+    P_GET_STRUCT(FVector, Z_Param_HitLocation);
+    P_GET_OBJECT(UObject, Z_Param_HitComponent);
+    P_GET_PROPERTY(UNameProperty, Z_Param_BoneName);
+    P_GET_STRUCT(FVector, Z_Param_Momentum);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaTutorial_Ambush*>(Context)->HandleOnPlayerDamaged(Z_Param_DamagedActor, Z_Param_Damage, Z_Param_InstigatedBy);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortAthenaTutorial_Ambush::execHandleOnAIDummyDied)
+{
+    P_GET_OBJECT(AActor, Z_Param_DamagedActor);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_Damage);
+    P_GET_OBJECT(AController, Z_Param_InstigatedBy);
+    P_GET_OBJECT(AActor, Z_Param_DamageCauser);
+    P_GET_STRUCT(FVector, Z_Param_HitLocation);
+    P_GET_OBJECT(UObject, Z_Param_HitComponent);
+    P_GET_PROPERTY(UNameProperty, Z_Param_BoneName);
+    P_GET_STRUCT(FVector, Z_Param_Momentum);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaTutorial_Ambush*>(Context)->HandleOnAIDummyDied(Z_Param_DamagedActor);
+    P_NATIVE_END;
+}
+
+void AFortAthenaTutorial_Ambush::HookNatives()
+{
+#if WITH_SERVER_CODE
+    // 10.10 to 11.11 (10.40 CL-9380822 read too): both, and HandleOnAIDummyDamaged, share one exec that ends in the shared empty function (11.10 0x1F33E90 ->
+    // 0x3CB610). Nothing shows what the enemy's OnDamaged was for, so that one stays empty.
+    UFunction* const PlayerDamaged = StaticClass() ? FindStaticFunction_HandleOnPlayerDamaged() : nullptr;
+    UFunction* const DummyDied = StaticClass() ? FindStaticFunction_HandleOnAIDummyDied() : nullptr;
+    if (!PlayerDamaged || !DummyDied || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    if (!Finder::ExecRunsStub(PlayerDamaged) || !Finder::ExecRunsStub(DummyDied))
+    {
+        Log::Info(L"Finder: AFortAthenaTutorial_Ambush's handlers are native in this build");
+        return;
+    }
+    PlayerDamaged->SetNativeFunc(&execHandleOnPlayerDamaged);
+    DummyDied->SetNativeFunc(&execHandleOnAIDummyDied);
+    Log::Info(L"Finder: AFortAthenaTutorial_Ambush::HandleOnPlayerDamaged and HandleOnAIDummyDied are stripped, restored");
+#endif
+}

@@ -421,6 +421,9 @@
     <Filter Include="FortniteGame\Source\FortniteGame\Private\Athena\Mutators">
       <UniqueIdentifier>{91b5cebf-1085-4482-be81-a4d16450fb02}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Source\FortniteGame\Private\Athena\Tutorial">
+      <UniqueIdentifier>{5723ce52-1a89-47ff-a96a-1110898c92aa}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Private\Building">
       <UniqueIdentifier>{06dde8c1-b13d-45d5-95fe-53de8adcfb45}</UniqueIdentifier>
     </Filter>
@@ -504,6 +507,9 @@
     </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena\Mutators">
       <UniqueIdentifier>{a7643fe8-5f33-4942-8b5a-8c2815168704}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena\Tutorial">
+      <UniqueIdentifier>{75a19c1a-8bb8-4285-aaae-20cf56f7a0ab}</UniqueIdentifier>
     </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Building">
       <UniqueIdentifier>{ffddc8eb-8aca-41ff-a603-0bf55e5b1c91}</UniqueIdentifier>
@@ -1672,6 +1678,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\Mutators\FortAthenaMutator_DadBro.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\Mutators</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\Tutorial\FortAthenaTutorialBase.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\Tutorial</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\Mutators\FortAthenaMutator_GG.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\Mutators</Filter>
     </ClInclude>
@@ -2686,6 +2695,9 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\Mutators\FortAthenaMutator_DadBro.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena\Mutators</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\Tutorial\FortAthenaTutorialBase.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena\Tutorial</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\Mutators\FortAthenaMutator_GG.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena\Mutators</Filter>

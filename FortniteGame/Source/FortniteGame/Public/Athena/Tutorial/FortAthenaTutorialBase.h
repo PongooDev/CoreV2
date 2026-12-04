@@ -1,0 +1,70 @@
+#pragma once
+
+#include "GameFramework/Actor.h"
+#include "Reflection.h"
+#include "UObject/Stack.h"
+
+class AController;
+class AFortAIPawn;
+class AFortPawn;
+
+// The guided tutorial (Playlist_Tutorial_1, CoreV2 #912), finished from 10.20 on. The level places one
+// AFortAthenaTutorialManager and a tutorial per lesson: Look, Move, Harvest, Pickup, Shoot, Ambush, Heal, Build, Chest, Scoping and
+// Completed, each with steps. The server side is intact in the client builds but for AFortAthenaTutorial_Ambush's handlers
+// (11.10 CL-9901083, read in the IDB):
+// - The manager's BeginPlay (0x148B6F0) pauses the storm and puts the game phase at EndGame, which the match's start takes back to
+//   Warmup; the warmup's end leaves it at None (bSkipAircraft, 0x13281A0), with no restart of the player. Its Tick (0x14AA4E0) makes itself and the tutorials the player's and puts
+//   the pawn on Athena_Tutorial_Spawn_Point.
+// - Server_OnClientReadyToStartMatch (0x14A8B90), which the client sends once it's in, starts the first tutorial (0x1493680). Each
+//   tutorial's end starts the next.
+// - A step ends (0x14935D0) with the client's OnClientStepCompleted_Server, with a screen's Server_OnTutorialScreenCompleted, or on the
+//   server itself (targets and shelves destroyed, the Look timer).
+class AFortAthenaTutorialBase : public AActor
+{
+    DefineUnrealClass(AFortAthenaTutorialBase, FortniteGame)
+    DefineUFunction(OnClientStepCompleted_Server)
+
+public:
+    DefineUProperty(bool, bExecuting)
+    DefineUProperty(int32_t, CurrentStepIndex)
+
+    // Ends the running step, through the build's own OnClientStepCompleted_Server, which runs here on the authority.
+    bool CompleteCurrentStep();
+
+    // The tutorials' start and end in the log: their server start and stop virtuals are the shared empty function in most of them.
+    static void HookVTables();
+
+private:
+    static void OnStartTutorial_ServerHK(AFortAthenaTutorialBase* This);
+    static void OnStopTutorial_ServerHK(AFortAthenaTutorialBase* This);
+};
+
+// The lesson with the enemy. Step 0: the player reaches the marker. Step 1: the enemy comes up, its first shot accurate. Step 2: the
+// "you lost health" screen. Step 3: the enemy fights until it's down, and its loot is the next lesson's medkit and shield.
+class AFortAthenaTutorial_Ambush : public AFortAthenaTutorialBase
+{
+    DefineUnrealClass(AFortAthenaTutorial_Ambush, FortniteGame)
+    DefineUFunction(HandleOnPlayerDamaged)
+    DefineUFunction(HandleOnAIDummyDied)
+
+public:
+    DefineUProperty(AFortAIPawn*, SpawnedAIPawn)
+    // From 11.00: 25 and 13 (the constructor, 11.10 0x1485A10).
+    DefineUProperty(float, AiFirstShotDamage)
+    DefineUProperty(float, AiDamage)
+
+    // Stripped (the build binds them to the player's OnDamaged and the enemy's OnDied). Best guesses from what is left: nothing else
+    // ends steps 1 and 3 or reads the two damages, and the build resumes the enemy at step 3 (0x14A8CC0) without ever pausing it.
+    void HandleOnPlayerDamaged(AActor* DamagedActor, float Damage, AController* InstigatedBy);
+    void HandleOnAIDummyDied(AActor* DamagedActor);
+    DECLARE_FUNCTION(execHandleOnPlayerDamaged);
+    DECLARE_FUNCTION(execHandleOnAIDummyDied);
+
+    static void HookNatives();
+
+private:
+    void SetAIPaused(bool bPaused);
+
+    // 21.40's private member of the class, unreflected (11.10 +0x33C, 100 in the constructor). A server plays one tutorial at a time.
+    static inline float RealPlayerHealth = 100.0f;
+};

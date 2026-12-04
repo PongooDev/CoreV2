@@ -35,6 +35,7 @@
 #include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
 #include "Athena/Mutators/FortAthenaMutator_CenterSafezonesOnPOIs.h"
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
+#include "Athena/Tutorial/FortAthenaTutorialBase.h"
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
@@ -579,6 +580,9 @@ static void InstallHooks()
             AFortAthenaMutator_Encounter::HookNatives();
             // 11.10's Storm King: the team's place only at the end, his weak points' challenge (#905).
             AFortAthenaMutator_DadBro::HookNatives();
+            // 10.20+'s guided tutorial: the ambush's stripped handlers, and each lesson in the log (#912).
+            AFortAthenaTutorial_Ambush::HookNatives();
+            AFortAthenaTutorialBase::HookVTables();
             // The storm circles on given places (9.40+; 11.10's on the Storm King), stripped but for their data (#905).
             AFortAthenaMutator_CenterSafezonesOnPOIs::HookVTables();
             // 9.00+ deploy-to-vehicle mutators (9.30's Storm Chasers Driftboard): the bus jump's vehicle and its seating (#728).

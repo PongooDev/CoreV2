@@ -44,7 +44,7 @@ public:
     DefineUProperty(FVector, WorldPositionOffset)
     DefineUProperty(FVector, WorldNormal)
     DefineUProperty(UFortItemDefinition*, ItemDefinition)
-    DefineUProperty(int32_t, ItemCount)
+    DefineOptionalUProperty(int32_t, ItemCount) // 9.20+
     DefineUProperty(TAssetPtr<UClass>, MarkedActorClass)
     DefineUProperty(TAssetPtr<AActor>, MarkedActor)
 };

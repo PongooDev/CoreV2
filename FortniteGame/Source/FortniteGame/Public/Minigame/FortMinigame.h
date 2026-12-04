@@ -374,8 +374,9 @@ public:
     DefineUProperty(FMulticastScriptDelegate, OnPlayerClassApplied)
     DefineUProperty(FMulticastScriptDelegate, OnPlayerClassRemoved)
     // The Class Selector's: the player gets the class after ClassSwitchDelay seconds in its area. bRespawnPlayer is its
-    // "Respawn Player on Switch", bResetCurrentVitals its "Restore Health and Shields on Switch".
-    bool SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay);
+    // "Respawn Player on Switch", bResetCurrentVitals its "Restore Health and Shields on Switch". 11.10 (CL-9901083) adds
+    // bClearAllItems in front of the delay.
+    bool SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay);
     // The Class Selector's, as the player leaves its area.
     void CancelPendingClassSlotChange(AFortPlayerState* PlayerState, uint8_t PendingClassSlot);
     // The Class Designer's and Team Settings & Inventory's, as their options change: SetupGameRules for the preview, so the
@@ -415,7 +416,7 @@ public:
 private:
     static void BindGameEvents(AFortMinigame* Minigame);
     // Core's name for SetClassSlotForPlayer's step once the delay is over.
-    bool ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals);
+    bool ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems);
     // Core's name for 11.01 0x187E210, which asks the mutators for the player's default class and, with its call of
     // SetClassSlotForPlayer stripped, drops it. Its two callers are intact: AddMinigamePlayer, for a player without a class
     // who joins a game under way, and the respawn (0x188F600), where the class resets on an elimination.
@@ -424,6 +425,8 @@ private:
     // takes the classes as ClassResetType says. Nothing in the image reads ClassResetType but the respawn above.
     void HandleStateChangedForClassSlots(uint8_t NewState);
     static bool SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay);
+    // 11.10's arguments (call at 0x20729CB).
+    static bool SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay);
     static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
     static void HookClassSlotNatives();
     static void HookLapTimeNative();

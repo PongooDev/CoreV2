@@ -1676,7 +1676,7 @@ void AFortMinigame::PostGameResetPlayers()
 #endif
 }
 
-bool AFortMinigame::SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay)
+bool AFortMinigame::SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay)
 {
 #if WITH_SERVER_CODE
     FMinigamePlayer* const Player = Role == ROLE_Authority ? FindMinigamePlayer(PlayerState) : nullptr;
@@ -1696,12 +1696,12 @@ bool AFortMinigame::SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t
     UWorld* const World = GetWorld();
     if (ClassSwitchDelay <= 0.0f || !World)
     {
-        return ApplyClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals);
+        return ApplyClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems);
     }
     const TWeakObjectPtr<AFortMinigame> WeakThis(this);
     const TWeakObjectPtr<AFortPlayerState> WeakPlayerState(PlayerState);
     FTimerHandle Handle;
-    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis, WeakPlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals]()
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis, WeakPlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems]()
     {
         AFortMinigame* const Minigame = WeakThis.Get();
         AFortPlayerState* const Player = WeakPlayerState.Get();
@@ -1709,7 +1709,7 @@ bool AFortMinigame::SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t
         if (Index != INDEX_NONE)
         {
             PendingClassSlotChanges.RemoveAtSwap(Index);
-            Minigame->ApplyClassSlotForPlayer(Player, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals);
+            Minigame->ApplyClassSlotForPlayer(Player, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems);
         }
     }), ClassSwitchDelay, false);
     PendingClassSlotChanges.Add(FPendingClassSlotChange{ WeakThis, WeakPlayerState, NewClassSlot, Handle });
@@ -1720,7 +1720,7 @@ bool AFortMinigame::SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t
 #endif
 }
 
-bool AFortMinigame::ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals)
+bool AFortMinigame::ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems)
 {
 #if WITH_SERVER_CODE
     FMinigamePlayer* Player = FindMinigamePlayer(PlayerState);
@@ -1744,6 +1744,12 @@ bool AFortMinigame::ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8
         {
             return false;
         }
+    }
+    // Best guess: everything the player holds goes as their class does, before the new one gives its items.
+    AActor* const ClassOwner = bClearAllItems ? reinterpret_cast<AActor*>(PlayerState)->GetOwner() : nullptr;
+    if (AFortPlayerControllerAthena* const ClassController = ClassOwner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ClassOwner)) : nullptr)
+    {
+        ClearPlayerInventory(ClassController);
     }
     Player->ClassSlotIndex = NewClassSlot;
     Player->LastClassSwitchTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
@@ -1816,7 +1822,7 @@ uint8_t AFortMinigame::GetDefaultClassSlot(const AFortPlayerState* PlayerState)
 
 void AFortMinigame::SetDefaultClassSlotForPlayer(AFortPlayerState* PlayerState, bool bResetCurrentVitals)
 {
-    SetClassSlotForPlayer(PlayerState, GetDefaultClassSlot(PlayerState), FScriptDelegate(), false, bResetCurrentVitals, 0.0f);
+    SetClassSlotForPlayer(PlayerState, GetDefaultClassSlot(PlayerState), FScriptDelegate(), false, bResetCurrentVitals, false, 0.0f);
 }
 
 void AFortMinigame::HandleStateChangedForClassSlots(uint8_t NewState)
@@ -1862,7 +1868,7 @@ void AFortMinigame::HandleStateChangedForClassSlots(uint8_t NewState)
         if (bRevert)
         {
             // No class until the next start gives the default one: the mutators it comes from go off with the game.
-            SetClassSlotForPlayer(PlayerState, ClassSlotNone, FScriptDelegate(), false, false, 0.0f);
+            SetClassSlotForPlayer(PlayerState, ClassSlotNone, FScriptDelegate(), false, false, false, 0.0f);
         }
     }
 #endif
@@ -1888,7 +1894,12 @@ void AFortMinigame::RefreshGameRulesPreview()
 
 bool AFortMinigame::SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay)
 {
-    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, ClassSwitchDelay);
+    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, false, ClassSwitchDelay);
+}
+
+bool AFortMinigame::SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay)
+{
+    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems, ClassSwitchDelay);
 }
 
 void AFortMinigame::SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState)
@@ -2034,7 +2045,8 @@ void AFortMinigame::HookClassSlotNatives()
         Log::Error(L"Finder: AFortMinigame's class members aren't as expected (ClassSlotIndex {}), so Creative classes aren't restored", ClassSlotOffset);
         return;
     }
-    Hooks::RedirectCall(L"AFortMinigame::SetClassSlotForPlayer", SetCall, reinterpret_cast<void*>(&SetClassSlotForPlayerCall));
+    const bool bClearItemsParameter = SetClassSlot->FindPropertyByName(FName(L"bClearAllItems", FNAME_Find)) != nullptr;
+    Hooks::RedirectCall(L"AFortMinigame::SetClassSlotForPlayer", SetCall, bClearItemsParameter ? reinterpret_cast<void*>(&SetClassSlotForPlayerClearItemsCall) : reinterpret_cast<void*>(&SetClassSlotForPlayerCall));
     CancelPending->SetNativeFunc(&execCancelPendingClassSlotChange);
     bClassSlotsRestored = true;
 

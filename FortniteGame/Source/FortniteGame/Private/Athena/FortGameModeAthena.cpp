@@ -22,6 +22,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
+#include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
@@ -922,6 +923,11 @@ void AFortGameModeAthena::GiveMutatorStartingItems(AController* NewPlayer, bool 
     AFortPlayerController* PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(NewPlayer));
     UWorld* World = GetWorld();
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    // 10.40's Arsenal answers it by giving the weapons itself.
+    if (AFortAthenaMutator_GG* GunGame = PlayerController ? AFortAthenaMutator_GG::GetCurrent(World) : nullptr)
+    {
+        GunGame->FortGameModeAthena_GetInventoryOverride(bInitialSpawn, NewPlayer);
+    }
     const bool bWax = AFortAthenaMutator_Wax::GetCurrent(World) != nullptr;
     if (!PlayerController || !AFortGameModeZone::HasGetStartingItems() || !(bWax || AFortAthenaMutator_InventoryOverride::HasActiveLoadouts(GameState)))
     {

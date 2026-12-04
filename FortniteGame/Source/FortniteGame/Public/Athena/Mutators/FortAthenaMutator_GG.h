@@ -6,6 +6,7 @@
 #include "Reflection.h"
 #include "UObject/Stack.h"
 
+class AController;
 class AFortPlayerStateAthena;
 class UFortWeaponItemDefinition;
 class UWorld;
@@ -62,8 +63,12 @@ public:
     // The match's Gun Game mutator, among the game state's GameplayMutators; null outside Gun Game.
     static AFortAthenaMutator_GG* GetCurrent(UWorld* World);
 
+    // The mutator's answer to the game mode's GetStartingItems (AFortGameModeAthena::GiveMutatorStartingItems): the first
+    // tier's weapons as the player leaves the bus (bInitialSpawn). The build's override (11.11 0x143C540) is emptied.
+    void FortGameModeAthena_GetInventoryOverride(bool bInitialSpawn, AController* Controller);
+
     // The game state's phase changed (its OnGamePhaseChanged, which BeginPlay binds on every machine). The build's body
-    // does nothing on the authority; the server's: from SafeZones, every player's tier weapons.
+    // does nothing on the authority; Core's: from SafeZones, the tier weapons of whoever has none yet.
     void OnGamePhaseChanged(uint8_t Phase);
     DECLARE_FUNCTION(execOnGamePhaseChanged);
 

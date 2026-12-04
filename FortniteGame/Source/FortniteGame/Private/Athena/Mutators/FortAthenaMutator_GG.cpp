@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
+#include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
 #include "Items/FortInventoryOwnerInterface.h"
 #include "Items/FortItemDefinition.h"
@@ -127,10 +128,13 @@ void AFortAthenaMutator_GG::GetWeaponsAtElim(int32_t Elim, TArray<UFortWeaponIte
 void AFortAthenaMutator_GG::AwardWeapons(AFortPlayerStateAthena* PlayerState)
 {
 #if WITH_SERVER_CODE
-    // 🟡 Inferred: 21.40 keeps the class's layout (PlayerData, PendingAwards) and not the server's code. The weapons are
-    // the ones the player's HUD names for their KillScore (the client's lookup), and PlayerData records them, as the
-    // build's own ShouldDropItem override reads it. The old tier's weapons go first; the new ones come loaded, and the
-    // game's ShouldHaveInfiniteAmmo override (UseInfiniteAmmo) keeps them loaded.
+    // The weapons are the ones the player's HUD names for their KillScore (the client's lookup), and PlayerData records
+    // them, as the build's own ShouldDropItem override reads it. They are given at once: 11.11's class has no list of
+    // awards that wait. 21.40's PendingAwards came later (11.11's class ends at 0x3D0 with bInOvertime and bGameIsOver,
+    // and its destructor, 0x1430070, frees no array after the two weapon delegates).
+    // 🟡 Inferred: the old tier's weapons go first; the new ones come loaded, and the game's ShouldHaveInfiniteAmmo
+    // override (UseInfiniteAmmo) keeps them loaded. Only a server build, or a capture of the inventory's changes at an
+    // elimination, would say more.
     const int32_t Elim = GetAwardElimForPlayer(PlayerState);
     TArray<UFortWeaponItemDefinition*> Weapons;
     GetWeaponsAtElim(Elim, Weapons);
@@ -191,12 +195,25 @@ void AFortAthenaMutator_GG::AwardWeapons(AFortPlayerStateAthena* PlayerState)
 #endif
 }
 
+void AFortAthenaMutator_GG::FortGameModeAthena_GetInventoryOverride(bool bInitialSpawn, AController* Controller)
+{
+#if WITH_SERVER_CODE
+    // 11.11's override is emptied but still shows what it did (0x143C540, slot 0x114): nothing unless bInitialSpawn, then
+    // the controller's pawn cast to AFortPlayerPawnAthena, and Handled. It adds nothing to the starting items, so it gave
+    // the pawn the first tier's weapons itself.
+    if (bNativesRestored && bInitialSpawn && Controller && Role == ROLE_Authority)
+    {
+        AwardWeapons(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))));
+    }
+#endif
+}
+
 void AFortAthenaMutator_GG::OnGamePhaseChanged(uint8_t Phase)
 {
 #if WITH_SERVER_CODE
-    // 🟡 Inferred: the stripped server half gives each player their tier's weapons once the bus has dropped them
-    // (SafeZones), after the aircraft phase has taken the warmup's items (ResetToStartingItems). The build's body only
-    // runs off the authority (the intro messages), so on the server nothing of it is lost here.
+    // Core's own: whoever has no weapons yet once the bus is gone (Core's player bots, which have no GetStartingItems of
+    // the game mode's). A player got theirs as they left it (FortGameModeAthena_GetInventoryOverride) and keeps them here.
+    // The build's body only runs off the authority (the intro messages).
     const uint8_t SafeZones = EAthenaGamePhase::GetSafeZones();
     UWorld* World = Role == ROLE_Authority && SafeZones != Reflection::InvalidEnumValue && Phase == SafeZones ? GetWorld() : nullptr;
     AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
@@ -219,13 +236,14 @@ void AFortAthenaMutator_GG::OnGamePhaseChanged(uint8_t Phase)
 void AFortAthenaMutator_GG::OnKillScoreChanged(AFortPlayerStateAthena* PlayerState, int32_t NewKillScore)
 {
 #if WITH_SERVER_CODE
-    // 🟡 Inferred: the clients' handler of the player state's OnKillScoreChanged names the next weapon (0x1308890),
-    // and 21.40's mutator binds a (AFortPlayerStateAthena*, int32) delegate; the server's handler gives it. Before
-    // SafeZones the phase change gives every player their tier anyway.
+    // The clients' handler of the player state's OnKillScoreChanged names the next weapon (0x1308890), and 21.40's mutator
+    // binds a (AFortPlayerStateAthena*, int32) delegate; the server's handler gives it. Nothing else can: of the mutator's
+    // answers to an elimination (FortGameStateAthena_OnPostEarnedKill and the game mode's pawn deaths) 11.11's class
+    // overrides none. A player who hasn't left the bus yet gets their tier then.
     UWorld* World = bNativesRestored && PlayerState && Role == ROLE_Authority ? GetWorld() : nullptr;
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     const uint8_t SafeZones = EAthenaGamePhase::GetSafeZones();
-    if (!GameState || SafeZones == Reflection::InvalidEnumValue || GameState->GamePhase < SafeZones)
+    if (!GameState || SafeZones == Reflection::InvalidEnumValue || (GameState->GamePhase < SafeZones && !GetPlayerData().Find(PlayerState)))
     {
         return;
     }

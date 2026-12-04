@@ -1745,6 +1745,15 @@ namespace Natives
     // load of a published island by its code (0xF7EF90, the function that logs "Attempting to load plot from mnemonic
     // %s"; its BeginPlay, 0xF5E610, calls it for the featured rifts' CuratedLinkCodes): (this, the user's id, the code).
     inline void (*UFortLevelSaveComponent_LoadPlotFromMnemonic)(UObject* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic) = nullptr;
+    // 11.10 (CL-9901083) keeps only its client answer (0x1773A10: "not_authorized" broadcast on OnStartPlotLoadForUser) and
+    // strips the rest (11.01 0x174FD90); see UFortLevelSaveComponent::HookLoadPlotFromMnemonic. What the restored load
+    // takes from the build: UFortLevelSaveComponent::ClearLevelRecordAsync (11.10 0x175F020, "Clearing level record
+    // async."), AFortVolume::SetVolumeStateAsync (0x1579D00, what BeginRestrictedPlotLoad 0x175D600 queues first) and
+    // UAsyncTaskQueue::IsEmpty (0x125BCB0, CloudLoadFinished's check).
+    inline bool UFortLevelSaveComponent_LoadPlotFromMnemonicStripped = false;
+    inline void* (*UFortLevelSaveComponent_ClearLevelRecordAsync)(UObject* This) = nullptr;
+    inline void* (*AFortVolume_SetVolumeStateAsync)(UObject* This, uint8_t NewState) = nullptr;
+    inline bool (*UAsyncTaskQueue_IsEmpty)(const UObject* This) = nullptr;
     // From 7.30 (CL-4834550), UFortLevelSaveComponent::HookPermissions: the end of an island's permissions change, the
     // game's own (21.40's UPlayspaceComponent_CreativeToolsPermission::OnModifyCreativePlotPermissionsComplete; 7.30
     // 0x108EE70, 7.40 0x10B6800, the function that logs "Error changing perms %s"): the MCP command's result and the new

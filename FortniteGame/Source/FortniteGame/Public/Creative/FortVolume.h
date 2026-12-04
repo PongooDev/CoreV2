@@ -107,6 +107,10 @@ public:
     // actors and returns OnFinishVolumeClear, which it broadcasts once they are gone; null elsewhere.
     FMulticastScriptDelegate* ClearVolumeOnServer();
 
+    // The queue step that sets VolumeState and tells the state's listeners (the game's own, done at once: null).
+    FMulticastScriptDelegate* SetVolumeStateAsync(uint8_t NewState);
+
+    static int32_t VolumeStateOffset() { return Member_VolumeState.IsAvailable() ? Member_VolumeState.GetOffsetChecked() : -1; }
     // TaskQueue's and OnFinishVolumeClear's offsets (-1 without them), for the finders of the two natives.
     static int32_t TaskQueueOffset();
     static int32_t OnFinishVolumeClearOffset();

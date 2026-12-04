@@ -21,6 +21,11 @@ FMulticastScriptDelegate* AFortVolume::ClearVolumeOnServer()
     return Natives::AFortVolume_ClearVolumeOnServer ? static_cast<FMulticastScriptDelegate*>(Natives::AFortVolume_ClearVolumeOnServer(this)) : nullptr;
 }
 
+FMulticastScriptDelegate* AFortVolume::SetVolumeStateAsync(uint8_t NewState)
+{
+    return Natives::AFortVolume_SetVolumeStateAsync ? static_cast<FMulticastScriptDelegate*>(Natives::AFortVolume_SetVolumeStateAsync(this, NewState)) : nullptr;
+}
+
 int32_t AFortVolume::TaskQueueOffset()
 {
     return Member_TaskQueue.IsAvailable() ? Member_TaskQueue.GetOffsetChecked() : -1;

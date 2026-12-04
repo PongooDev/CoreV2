@@ -50,6 +50,11 @@ void UAsyncTaskQueue::Start(FOnQueueComplete&& OnComplete)
     Natives::UAsyncTaskQueue_StartWithCompletion(this, &OnComplete);
 }
 
+bool UAsyncTaskQueue::IsEmpty() const
+{
+    return Natives::UAsyncTaskQueue_IsEmpty && Natives::UAsyncTaskQueue_IsEmpty(this);
+}
+
 int32_t UAsyncTaskQueue::CurrentTaskOffset()
 {
     return Member_CurrentTask.IsAvailable() ? Member_CurrentTask.GetOffsetChecked() : -1;

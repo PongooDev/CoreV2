@@ -16,6 +16,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Kismet/KismetTextLibrary.h"
 #include "Log.h"
 #include "GameThread.h"
@@ -27,16 +28,23 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/PrimaryAssetId.h"
 #include "UObject/Stack.h"
 #include "UObject/UnrealType.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtr.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
+#include <cwctype>
 #include <format>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <Windows.h>
 
 namespace
 {
@@ -57,7 +65,7 @@ namespace
         }
         const UObject* Record = Component->LevelRecord;
         Log::Info(L"Creative: {}'s island {} {}: record {}, volume {} (VolumeState {}); the volume manager's record queue: {}",
-            Component->AccountIdOfOwner.ToString().ToStdString(), Component->GetCloudSaveFileName().ToStdString(), Moment,
+            Component->AccountIdOfOwner.ToString().ToStdString(), Component->DescribeLoadedIsland(), Moment,
             Record ? Record->GetName().ToStdString() : L"none", Owner->GetName().ToStdString(), Volume ? static_cast<int32_t>(Volume->VolumeState) : -1,
             Manager->DescribeLevelRecordQueue().ToStdString());
     }
@@ -445,6 +453,104 @@ FString UFortLevelSaveComponent::GetCheckpointFileName() const
     return FString(std::format(L"islands/personal/{}/{}.checkpoint.island", Owner.ToString().ToStdString(), Plot->GetItemId().ToStdString()).c_str());
 }
 
+namespace
+{
+    // The components whose link is being asked for (the restored load): the queue is empty while its last step runs.
+    TSet<const UFortLevelSaveComponent*> PendingLinkQueries;
+
+    void BroadcastResult(const FMulticastScriptDelegate& Delegate, bool bSucceeded, const std::wstring& ErrorCode)
+    {
+        FAsyncTaskResultStorage Result(bSucceeded, ErrorCode);
+        if (Result.IsValid())
+        {
+            Delegate.ProcessMulticastDelegate(&Result.Get());
+        }
+    }
+
+    // The first "Name": "..." of a JSON object, unescaped (BackendRequest::JsonField leaves a string's escapes in and ends
+    // it at an escaped quote).
+    FString LinkText(const std::string& Json, const char* Name)
+    {
+        size_t At = Json.find("\"" + std::string(Name) + "\":");
+        At = At == std::string::npos ? At : Json.find_first_not_of(" \t\r\n", At + std::strlen(Name) + 3);
+        if (At == std::string::npos || Json[At] != '"')
+        {
+            return FString();
+        }
+        FString Text;
+        std::string Utf8;
+        const auto Flush = [&Utf8, &Text]()
+        {
+            const int32_t Length = Utf8.empty() ? 0 : MultiByteToWideChar(CP_UTF8, 0, Utf8.data(), static_cast<int32_t>(Utf8.size()), nullptr, 0);
+            if (Length > 0)
+            {
+                std::wstring Wide(Length, L'\0');
+                MultiByteToWideChar(CP_UTF8, 0, Utf8.data(), static_cast<int32_t>(Utf8.size()), Wide.data(), Length);
+                Text += Wide.c_str();
+            }
+            Utf8.clear();
+        };
+        for (++At; At < Json.size() && Json[At] != '"'; ++At)
+        {
+            if (Json[At] != '\\' || At + 1 >= Json.size())
+            {
+                Utf8.push_back(Json[At]);
+                continue;
+            }
+            const char Escape = Json[++At];
+            if (Escape == 'u' && At + 4 < Json.size())
+            {
+                Flush();
+                Text += static_cast<wchar_t>(std::strtoul(Json.substr(At + 1, 4).c_str(), nullptr, 16));
+                At += 4;
+            }
+            else
+            {
+                Utf8.push_back(Escape == 'n' ? '\n' : Escape == 't' ? '\t' : Escape == 'r' ? '\r' : Escape);
+            }
+        }
+        Flush();
+        return Text;
+    }
+
+    // The links service's path of a code, which may name a version ("1234-5678-9012?v=3", 11.01 0x1758AE0); empty for
+    // anything else a client sent.
+    FString LinkPath(const FString& Mnemonic)
+    {
+        FString Code = Mnemonic;
+        FString Version;
+        Mnemonic.Split(L"?v=", &Code, &Version);
+        bool bValid = !Code.IsEmpty() && Code.Len() <= 64 && Version.Len() <= 9;
+        for (int32_t Index = 0; bValid && Index < Code.Len(); ++Index)
+        {
+            const wchar_t Character = (*Code)[Index];
+            bValid = Character < 0x80 && (std::iswalnum(Character) || Character == L'-' || Character == L'_');
+        }
+        for (int32_t Index = 0; bValid && Index < Version.Len(); ++Index)
+        {
+            bValid = (*Version)[Index] >= L'0' && (*Version)[Index] <= L'9';
+        }
+        return !bValid ? FString() : Version.IsEmpty() ? FString::Printf(L"/links/api/fn/mnemonic/%s", *Code)
+            : FString::Printf(L"/links/api/fn/mnemonic/%s?v=%s", *Code, *Version);
+    }
+
+    // The plot template a link's islandType names ("CreativePlot:temperate_medium"), from the asset manager.
+    UFortCreativeRealEstatePlotItemDefinition* FindPlotDefinition(const FString& IslandType)
+    {
+        FString Type;
+        FString Name;
+        if (!UFortCreativeRealEstatePlotItemDefinition::StaticClass() || !IslandType.Split(L":", &Type, &Name))
+        {
+            return nullptr;
+        }
+        FPrimaryAssetId AssetId;
+        AssetId.PrimaryAssetType.Name = FName(*Type);
+        AssetId.PrimaryAssetName = FName(*Name);
+        const FString Path = UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(AssetId);
+        return Path.IsEmpty() ? nullptr : Cast<UFortCreativeRealEstatePlotItemDefinition>(LoadObject<UObject>(nullptr, *Path));
+    }
+}
+
 void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserId, const FString& Mnemonic)
 {
 #if WITH_SERVER_CODE
@@ -453,7 +559,275 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
         Log::Error(L"Creative: the island {} can't load: UFortLevelSaveComponent's mnemonic load wasn't found", Mnemonic.ToStdString());
         return;
     }
-    Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic(this, UserId, Mnemonic);
+    if (!Natives::UFortLevelSaveComponent_LoadPlotFromMnemonicStripped)
+    {
+        Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic(this, UserId, Mnemonic);
+        return;
+    }
+    AFortVolume* const Volume = GetVolume();
+    AActor* const VolumeActor = reinterpret_cast<AActor*>(Volume);
+    const std::wstring Code = Mnemonic.ToStdString();
+    Log::Info(L"Creative: Attempting to load plot from mnemonic {} into {}", Code, VolumeActor ? VolumeActor->GetName().ToStdString() : std::wstring(L"no volume"));
+    UAsyncTaskQueue* const Queue = Volume && VolumeActor->Role == ROLE_Authority ? Volume->GetTaskQueue() : nullptr;
+    // EBackupSaveState::InProgress: a checkpoint is being restored here.
+    const bool bBusy = Queue && (!Queue->IsEmpty() || PendingLinkQueries.Contains(this) || (Member_RestoringState.IsAvailable() && RestoringState == 1));
+    const wchar_t* const Error = !Queue ? L"not_authorized" : LinkPath(Mnemonic).IsEmpty() ? L"invalid_mnemonic" : bBusy ? L"queue_busy" : nullptr;
+    if (Error)
+    {
+        Log::Warning(L"Creative: Rejecting plot load for mnemonic {}: {}", Code, Error);
+        BroadcastResult(OnStartPlotLoadForUser, false, Error);
+        return;
+    }
+
+    // The player's island the volume had is saved and checked in first.
+    if (static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot))
+    {
+        CheckInLoadedPlot();
+    }
+    StopPeriodicSaveTimer();
+    bIsLoaded = false;
+    BroadcastResult(OnStartPlotLoadForUser, true, L"");
+
+    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::ClearLevelRecordAsync));
+    Queue->Add(Volume, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Volume, &AFortVolume::SetVolumeStateAsync, uint8_t{ EVolumeState::ReadOnly }));
+    Queue->Add(Volume, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Volume, &AFortVolume::ClearVolumeOnServer));
+    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::SetAllowVolumeSavingAsync, false));
+    LoadedPlot = nullptr;
+    LoadedPlotInstanceId = FString();
+    SetLoadedLinkData(std::string());
+    if (UScriptStruct* const NetIdStruct = FUniqueNetIdRepl::StaticStruct())
+    {
+        // A published island has no owner here: everyone may play it, and nobody's edits are saved.
+        FUniqueNetIdRepl& Owner = AccountIdOfOwner;
+        NetIdStruct->DestroyStruct(&Owner);
+        NetIdStruct->InitializeStruct(&Owner);
+    }
+    VolumeActor->ForceNetUpdate();
+    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::QueryLinkByMnemonicAsync, FString(Mnemonic)));
+    Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(this, &UFortLevelSaveComponent::OnPlotLoadComplete));
+#endif
+}
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::ClearLevelRecordAsync()
+{
+    return Natives::UFortLevelSaveComponent_ClearLevelRecordAsync ? static_cast<FMulticastScriptDelegate*>(Natives::UFortLevelSaveComponent_ClearLevelRecordAsync(this)) : nullptr;
+}
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::SetAllowVolumeSavingAsync(bool bAllowSaving)
+{
+    if (AFortVolume* const Volume = AFortVolume::HasNeverAllowSaving() ? GetVolume() : nullptr)
+    {
+        Volume->bNeverAllowSaving = !bAllowSaving;
+    }
+    return nullptr;
+}
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::QueryLinkByMnemonicAsync(FString Mnemonic)
+{
+#if WITH_SERVER_CODE
+    // 11.01 asks the online subsystem's links service; Core asks its backend's itself, as for the DSS (SidecarSys.cpp).
+    PendingLinkQueries.Add(this);
+    const FWeakObjectPtr WeakThis(this);
+    const std::wstring Code = Mnemonic.ToStdString();
+    BackendRequest::GetJson(std::format(L"link of the island {}", Code), LinkPath(Mnemonic).ToStdString(), FFortMcpConfig::DedicatedServerClientId,
+        FFortMcpConfig::DedicatedServerClientSecret, [WeakThis, Component = this, Code](uint32_t Status, const std::string& Body)
+    {
+        GameThread::Enqueue([WeakThis, Component, Code, Status, Body]()
+        {
+            PendingLinkQueries.Remove(Component);
+            if (UFortLevelSaveComponent* const This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get()))
+            {
+                This->QueryLinkByMnemonicComplete(Code, Status, Body);
+            }
+        });
+    });
+    return &static_cast<FMulticastScriptDelegate&>(OnFinishedReadingMnemonicLink);
+#else
+    return nullptr;
+#endif
+}
+
+void UFortLevelSaveComponent::QueryLinkByMnemonicComplete(const std::wstring& Mnemonic, uint32_t Status, const std::string& LinkJson)
+{
+#if WITH_SERVER_CODE
+    AFortVolume* const Volume = GetVolume();
+    UAsyncTaskQueue* const Queue = Volume ? Volume->GetTaskQueue() : nullptr;
+    const bool bFound = Status == 200 && !LinkJson.empty();
+    const FString IslandType = bFound ? LinkText(LinkJson, "islandType") : FString();
+    const FString FilePath = bFound ? LinkText(LinkJson, "_filePath") : FString();
+    UFortCreativeRealEstatePlotItemDefinition* const Definition = IslandType.IsEmpty() ? nullptr : FindPlotDefinition(IslandType);
+    const wchar_t* const Error = !Queue ? L"invalid_owner" : !bFound || FilePath.IsEmpty() ? L"invalid_link_entry" : IslandType.IsEmpty() ? L"missing_island_type"
+        : !Definition ? L"invalid_plot_definition" : nullptr;
+    if (Error)
+    {
+        Log::Error(L"Creative: QueryLinkByMnemonic failed {} ({}, HTTP {}, islandType \"{}\")", Error, Mnemonic, Status, IslandType.ToStdString());
+        // As 11.01: CloudLoadFinished empties the queue and ends the load, then the step itself ends.
+        FinishPlotLoad(false, Error);
+        BroadcastResult(OnFinishedReadingMnemonicLink, false, Error);
+        return;
+    }
+    SetLoadedLinkData(LinkJson);
+    reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
+    Log::Info(L"Creative: the island {} is {} on {}", Mnemonic, FilePath.ToStdString(), IslandType.ToStdString());
+    if (!QueuePlayset(Queue, Volume, &static_cast<const TAssetPtr<UObject>&>(Definition->BasePlayset)))
+    {
+        Log::Warning(L"Creative: {} streams no playset for the island {}", reinterpret_cast<AActor*>(Volume)->GetName().ToStdString(), Mnemonic);
+    }
+    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadFromMnemonicLinkAsync, FString(FilePath)));
+    // 11.01 queues one more step after the apply (0x15755C0 calls 0x15754B0), which OnPlotLoadComplete's Ready state runs too.
+    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &ULevelSaveBaseComponent::ApplySaveToWorldAsync, false));
+    BroadcastResult(OnFinishedReadingMnemonicLink, true, L"");
+#endif
+}
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromMnemonicLinkAsync(FString FilePath)
+{
+#if WITH_SERVER_CODE
+    // USidecarDss::DssDownload's request (11.01 0xC77C10; stripped with it in 11.10): the file as it is, without its lock.
+    const FWeakObjectPtr WeakThis(this);
+    const std::wstring File = FilePath.ToStdString();
+    Log::Info(L"Creative: Loading cloud save {} from {}", DescribeLoadedIsland(), File);
+    BackendRequest::GetJson(std::format(L"DSS download of {}", File), std::format(L"/api/dss/v1/{}/{}", CreativeAppName, File), FFortMcpConfig::DedicatedServerClientId,
+        FFortMcpConfig::DedicatedServerClientSecret, [WeakThis, File](uint32_t Status, const std::string& Body)
+    {
+        GameThread::Enqueue([WeakThis, File, Status, Body]()
+        {
+            UFortLevelSaveComponent* const This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
+            if (!This)
+            {
+                return;
+            }
+            if (Status != 200)
+            {
+                Log::Error(L"Creative: Failed to read user file {} with error HTTP {}!", File, Status);
+                This->FinishPlotLoad(false, L"download_failed");
+                return;
+            }
+            if (Body.empty())
+            {
+                This->LoadFromDefault(Status);
+                return;
+            }
+            This->FinalizeDownload(Body);
+        });
+    });
+    return &static_cast<FMulticastScriptDelegate&>(OnFinishedLoadingCloudFiles);
+#else
+    return nullptr;
+#endif
+}
+
+void UFortLevelSaveComponent::SetLoadedLinkData(const std::string& LinkJson)
+{
+#if WITH_SERVER_CODE
+    if (!Member_LoadedLinkData.IsAvailable() || !FCreativeLoadedLinkData::HasLocalizedDescription() || !FCreativeLoadedLinkData::HasCreator() || !FLocalizedStringPair::StaticStruct())
+    {
+        return;
+    }
+    // The members 11.01's fills, from the link and its metadata; the alt_* texts (other locales) and the video are left
+    // out, as Core-Backend's links have none.
+    FCreativeLoadedLinkData& Link = LoadedLinkData;
+    const FString Locale = LinkText(LinkJson, "locale");
+    const auto SetText = [&Locale](TStructArray<FLocalizedStringPair>& Pairs, const FString& Text)
+    {
+        Pairs.Empty();
+        if (!Locale.IsEmpty() && !Text.IsEmpty())
+        {
+            FLocalizedStringPair& Pair = Pairs.AddDefaulted();
+            Pair.Locale = Locale;
+            Pair.TextLiteral = Text;
+        }
+    };
+    SetText(Link.LinkTitle, LinkText(LinkJson, "title"));
+    SetText(Link.LinkTagline, LinkText(LinkJson, "tagline"));
+    SetText(Link.IslandIntroduction, LinkText(LinkJson, "introduction"));
+    const FString Creator = LinkText(LinkJson, "creatorName");
+    const FString SupportCode = LinkText(LinkJson, "supportCode");
+    const FString OriginalAuthor = LinkText(LinkJson, "originalAuthor");
+    Link.Mnemonic = LinkText(LinkJson, "mnemonic");
+    Link.Version = LinkJson.empty() ? -1 : std::atoi(BackendRequest::JsonField(LinkJson, "version").c_str());
+    Link.CreatorName = Creator;
+    Link.SupportCode = SupportCode.IsEmpty() ? Creator : SupportCode;
+    Link.LinkYoutubeId = FString();
+    Link.ImageUrl = LinkText(LinkJson, "image_url");
+    Link.IslandType = LinkText(LinkJson, "islandType");
+    Link.QuestContextTag = LinkText(LinkJson, "questContextTag");
+    Link.AccountId = OriginalAuthor.IsEmpty() ? LinkText(LinkJson, "accountId") : OriginalAuthor;
+#endif
+}
+
+std::wstring UFortLevelSaveComponent::DescribeLoadedIsland() const
+{
+    return (static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot) ? GetCloudSaveFileName() : GetLoadedMnemonic()).ToStdString();
+}
+
+void UFortLevelSaveComponent::LoadPlotFromMnemonicHK(UFortLevelSaveComponent* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic)
+{
+    This->LoadPlotFromMnemonic(UserId, Mnemonic);
+}
+
+void UFortLevelSaveComponent::HookLoadPlotFromMnemonic()
+{
+#if WITH_SERVER_CODE
+    // The load with its body refuses a bad code ("invalid_mnemonic") and reads the link ("Starting
+    // QueryLinkByMnemonicComplete"); 11.10's and 11.11's exes have neither string, and the function only says "not_authorized".
+    const uintptr_t Load = reinterpret_cast<uintptr_t>(Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic);
+    const std::vector<uintptr_t> Refusals = Load ? Finder::StringRefs(L"not_authorized") : std::vector<uintptr_t>();
+    if (std::none_of(Refusals.begin(), Refusals.end(), [Load](uintptr_t Reference) { return Finder::FunctionStart(Reference) == Load; })
+        || !Finder::StringRefs(L"invalid_mnemonic").empty() || !Finder::StringRefs(L"Starting QueryLinkByMnemonicComplete").empty())
+    {
+        return;
+    }
+    const auto FunctionReferencing = [](const wchar_t* Text)
+    {
+        const std::vector<uintptr_t> Refs = Finder::StringRefs(Text);
+        return Refs.empty() ? uintptr_t{ 0 } : Finder::FunctionStart(Refs.front());
+    };
+    const uintptr_t Clear = FunctionReferencing(L"Clearing level record async.");
+    Natives::UFortLevelSaveComponent_ClearLevelRecordAsync = reinterpret_cast<decltype(Natives::UFortLevelSaveComponent_ClearLevelRecordAsync)>(Clear);
+    // SetVolumeStateAsync: the step BeginRestrictedPlotLoad binds that writes VolumeState (mov [rcx+VolumeState], dl).
+    const uintptr_t RestrictedLoad = FunctionReferencing(L"Attempting to load playset plot for restricted plot");
+    const int32_t StateOffset = AFortVolume::VolumeStateOffset();
+    for (const auto& [Site, Taken] : RestrictedLoad && StateOffset > 0 ? Finder::DecodedAddressesTaken(RestrictedLoad) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        const uintptr_t End = Finder::FunctionStart(Taken) == Taken ? Finder::FunctionEnd(Taken) : 0;
+        for (uintptr_t At = Taken; End && End - Taken < 0x100 && At + 6 <= End && !Natives::AFortVolume_SetVolumeStateAsync; ++At)
+        {
+            const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(At);
+            if (Bytes[0] == 0x88 && Bytes[1] == 0x91 && *reinterpret_cast<const int32_t*>(Bytes + 2) == StateOffset)
+            {
+                Natives::AFortVolume_SetVolumeStateAsync = reinterpret_cast<decltype(Natives::AFortVolume_SetVolumeStateAsync)>(Taken);
+            }
+        }
+    }
+    // UAsyncTaskQueue::IsEmpty: CloudLoadFinished's call of mov rax, [rcx+Tail]; mov rcx, [rax]; test rcx, rcx; sete al; ret.
+    const uintptr_t LoadFinished = FunctionReferencing(L"CloudLoad finished loading with result: %s");
+    for (const auto& [Site, Target] : LoadFinished ? Finder::DecodedDirectCalls(LoadFinished) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        constexpr uint8_t Rest[] = { 0x48, 0x8B, 0x08, 0x48, 0x85, 0xC9, 0x0F, 0x94, 0xC0, 0xC3 };
+        const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Target);
+        if (Finder::IsReadable(Bytes, 4 + sizeof(Rest)) && Bytes[0] == 0x48 && Bytes[1] == 0x8B && Bytes[2] == 0x41 && std::memcmp(Bytes + 4, Rest, sizeof(Rest)) == 0)
+        {
+            Natives::UAsyncTaskQueue_IsEmpty = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_IsEmpty)>(Target);
+        }
+    }
+    const bool bRestored = AppliesSaveAsQueueStep() && Clear && Natives::AFortVolume_SetVolumeStateAsync && Natives::UAsyncTaskQueue_IsEmpty && Natives::ULevelSaveRecord_ReadFromBuffer;
+    int32_t Calls = 0;
+    for (const uintptr_t Site : bRestored ? Finder::CallsTo(Load, false) : std::vector<uintptr_t>())
+    {
+        Calls += Hooks::RedirectCall(L"UFortLevelSaveComponent::LoadPlotFromMnemonic", reinterpret_cast<uint8_t*>(Site), reinterpret_cast<void*>(&LoadPlotFromMnemonicHK)) ? 1 : 0;
+    }
+    Natives::UFortLevelSaveComponent_LoadPlotFromMnemonicStripped = bRestored;
+    const auto Address = [](uintptr_t Function) { return Function ? Function - Finder::ImageBase() : 0; };
+    const std::wstring Parts = std::format(L"ClearLevelRecordAsync 0x{:X}, AFortVolume::SetVolumeStateAsync 0x{:X}, UAsyncTaskQueue::IsEmpty 0x{:X}", Address(Clear),
+        Address(reinterpret_cast<uintptr_t>(Natives::AFortVolume_SetVolumeStateAsync)), Address(reinterpret_cast<uintptr_t>(Natives::UAsyncTaskQueue_IsEmpty)));
+    if (!Calls)
+    {
+        Log::Error(L"Finder: UFortLevelSaveComponent::LoadPlotFromMnemonic (0x{:X}) is stripped and {}, so featured rifts don't load: {}", Address(Load),
+            bRestored ? L"its call in BeginPlay wasn't found" : L"a part of its restored load is missing", Parts);
+        return;
+    }
+    Log::Info(L"Finder: UFortLevelSaveComponent::LoadPlotFromMnemonic (0x{:X}) is stripped, restored in its {} call(s): {}", Address(Load), Calls, Parts);
 #endif
 }
 
@@ -622,6 +996,8 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
     UpdateLoadedLinkDataFromPlot();
     UpdatePlotPermissionsFromPlot();
     bIsLoaded = false;
+    // A published island entered at this rift before left the volume unsavable (LoadPlotFromMnemonic, the build's own too).
+    SetAllowVolumeSavingAsync(true);
     reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
 
     Log::Info(L"Creative: Attempting to load playset plot for user {}, cloudsave={}.", User, GetCloudSaveFileName().ToStdString());
@@ -636,44 +1012,10 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
     // clear: the step the game's reset starts with (0xD83860, ServerClearVolume; OnFinishVolumeClear once the deferred
     // destroys are done).
     Queue->Add(reinterpret_cast<UObject*>(Volume), UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Volume, &AFortVolume::ClearVolumeOnServer));
-    // The island's own level, as BeginRestrictedPlotLoad queues a featured island's (bLoadPlaysetFromPlot): a playset the
-    // stream component already holds is set again (it is loaded), another one replaces the streamed one (the old level
-    // out, the plot's playset loaded and the volume's, its level in).
-    UPlaysetLevelStreamComponent* Stream = UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume));
-    if (Stream && LoadsPlaysetFromPlot())
-    {
-        const TAssetPtr<UObject>* Playset = PlotItem->GetBasePlayset();
-        const std::wstring PlaysetPath = Playset && Playset->ToStringReference().IsValid() ? Playset->ToStringReference().ToString().ToStdString() : std::wstring();
-        UObject* Current = Stream->CurrentPlayset;
-        if (Current && !PlaysetPath.empty() && _wcsicmp(Current->GetPathName().ToStdString().c_str(), PlaysetPath.c_str()) == 0)
-        {
-            Stream->SetPlayset(Current);
-        }
-        else
-        {
-            if (Current)
-            {
-                Queue->Add(reinterpret_cast<UObject*>(Stream),
-                    UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Stream, &UPlaysetLevelStreamComponent::UnloadPlaysetAsyncNoCallback));
-            }
-            if (Natives::UFortLevelSaveComponent_LoadPlaysetAsyncTakesPlayset)
-            {
-                // 7.10+: the plot's playset is the step's payload, as BeginRestrictedPlotLoad binds it (7.20 0x1068AF0).
-                const FSoftObjectPtr PlaysetToLoad = Playset ? FSoftObjectPtr(*Playset) : FSoftObjectPtr();
-                Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadPlaysetAsync, PlaysetToLoad));
-            }
-            else
-            {
-                Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadPlaysetAsync));
-            }
-            Queue->Add(reinterpret_cast<UObject*>(Stream),
-                UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Stream, &UPlaysetLevelStreamComponent::LoadPlaysetAsyncNoCallback));
-        }
-    }
-    else
+    if (!QueuePlayset(Queue, Volume, PlotItem->GetBasePlayset()))
     {
         Log::Warning(L"Creative: {}'s island streams no playset: the volume {} has {}", User, Volume->GetName().ToStdString(),
-            !Stream ? L"no UPlaysetLevelStreamComponent" : L"bLoadPlaysetFromPlot off");
+            !UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume)) ? L"no UPlaysetLevelStreamComponent" : L"bLoadPlaysetFromPlot off");
     }
     // Then the island's file: its end (CloudLoadFinished) finds the queue empty and finishes the load.
     Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadFromDssAsync));
@@ -691,6 +1033,43 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
         Queue->Start();
     }
 #endif
+}
+
+bool UFortLevelSaveComponent::QueuePlayset(UAsyncTaskQueue* Queue, AFortVolume* Volume, const TAssetPtr<UObject>* Playset)
+{
+    // The island's own level, as BeginRestrictedPlotLoad queues a featured island's (bLoadPlaysetFromPlot): a playset the
+    // stream component already holds is set again (it is loaded), another one replaces the streamed one (the old level
+    // out, the plot's playset loaded and the volume's, its level in).
+    UPlaysetLevelStreamComponent* const Stream = UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume));
+    if (!Stream || !LoadsPlaysetFromPlot())
+    {
+        return false;
+    }
+    const std::wstring PlaysetPath = Playset && Playset->ToStringReference().IsValid() ? Playset->ToStringReference().ToString().ToStdString() : std::wstring();
+    UObject* const Current = Stream->CurrentPlayset;
+    if (Current && !PlaysetPath.empty() && _wcsicmp(Current->GetPathName().ToStdString().c_str(), PlaysetPath.c_str()) == 0)
+    {
+        Stream->SetPlayset(Current);
+        return true;
+    }
+    if (Current)
+    {
+        Queue->Add(reinterpret_cast<UObject*>(Stream),
+            UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Stream, &UPlaysetLevelStreamComponent::UnloadPlaysetAsyncNoCallback));
+    }
+    if (Natives::UFortLevelSaveComponent_LoadPlaysetAsyncTakesPlayset)
+    {
+        // 7.10+: the plot's playset is the step's payload, as BeginRestrictedPlotLoad binds it (7.20 0x1068AF0).
+        const FSoftObjectPtr PlaysetToLoad = Playset ? FSoftObjectPtr(*Playset) : FSoftObjectPtr();
+        Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadPlaysetAsync, PlaysetToLoad));
+    }
+    else
+    {
+        Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadPlaysetAsync));
+    }
+    Queue->Add(reinterpret_cast<UObject*>(Stream),
+        UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Stream, &UPlaysetLevelStreamComponent::LoadPlaysetAsyncNoCallback));
+    return true;
 }
 
 FMulticastScriptDelegate* UFortLevelSaveComponent::LoadPlaysetAsync()
@@ -790,7 +1169,7 @@ void UFortLevelSaveComponent::FinalizeDownload(const std::string& Contents)
 {
 #if WITH_SERVER_CODE
     const std::wstring User = AccountIdOfOwner.ToString().ToStdString();
-    const std::wstring File = GetCloudSaveFileName().ToStdString();
+    const std::wstring File = DescribeLoadedIsland();
     Log::Info(L"Creative: Successfully downloaded {} - {}.", File, User);
     // A new record of the volume's for the island (the last one goes with its bindings), read from the file, then the
     // read's own end: the records tidied and OnFinishedRead, which the component answers (OnFinishedRecordRead:
@@ -806,7 +1185,10 @@ void UFortLevelSaveComponent::FinalizeDownload(const std::string& Contents)
         FinishPlotLoad(false, L"read_failed");
         return;
     }
-    BindRecordSpawned();
+    if (static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot))
+    {
+        BindRecordSpawned();
+    }
     Record->NotifyFinishedRead(true);
     if (AppliesSaveAsQueueStep())
     {
@@ -1259,20 +1641,24 @@ void UFortLevelSaveComponent::FinishPlotLoad(bool bSucceeded, const std::wstring
     // The game's own end of a load: CloudLoadFinished(Result) broadcasts OnFinishedLoadingCloudFiles (the queue's step
     // ends) and, the queue empty, finishes it (bIsLoaded, the volume Ready, the rift told). The island is then saved on
     // the component's timer, by the game's own SaveOutLevelRecord (0xF5B8F0: the DSS upload).
+    UFortCreativeRealEstatePlotItem* const Plot = LoadedPlot;
+    // Named first: CloudLoadFinished empties the link of a load that failed.
+    const std::wstring Island = DescribeLoadedIsland();
     FAsyncTaskResultStorage Result(bSucceeded, ErrorCode);
     Reflection::FParams Params(FindStaticFunction_CloudLoadFinished(), true);
     if (Result.IsValid() && Params.CopyStruct(L"Result", &Result.Get()))
     {
         Params.Call(this);
     }
-    if (bSucceeded)
+    // A published island isn't saved.
+    if (bSucceeded && Plot)
     {
         StartPeriodicSaveTimer();
         // 7.10's island menu offers Restore by the checkpoint's date (PongooDev/CoreV2#488).
         RefreshCheckpointDate();
     }
-    Log::Info(L"Creative: {}'s island {} {}", AccountIdOfOwner.ToString().ToStdString(), GetCloudSaveFileName().ToStdString(),
-        bSucceeded ? (bIsLoaded ? L"is loaded; it saves to the DSS on the volume's timer and as the volume goes read-only for a game"
+    Log::Info(L"Creative: {}'s island {} {}", AccountIdOfOwner.ToString().ToStdString(), Island,
+        bSucceeded ? (bIsLoaded && !Plot ? L"is loaded" : bIsLoaded ? L"is loaded; it saves to the DSS on the volume's timer and as the volume goes read-only for a game"
             : L"is read, but the volume's queue has steps left, so the load isn't finished") : (L"didn't load: " + ErrorCode).c_str());
 #endif
 }

@@ -47,6 +47,9 @@ public:
     // queue's completion list, then the start above.
     void Start(FOnQueueComplete&& OnComplete);
 
+    // Whether no step waits (the game's own; a step that is running has left the queue). False where it wasn't found.
+    bool IsEmpty() const;
+
     // UAsyncTaskQueue::CurrentTask's offset (-1 without it), for the finder of Start.
     static int32_t CurrentTaskOffset();
 };

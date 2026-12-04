@@ -899,6 +899,7 @@ void AFortPlayerControllerAthena::HookCreativeIslandTools()
     // The component's mnemonic load, which a code at a rift and the featured rifts use.
     Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic = reinterpret_cast<decltype(Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic)>(
         FunctionReferencing(L"Attempting to load plot from mnemonic %s"));
+    UFortLevelSaveComponent::HookLoadPlotFromMnemonic();
 
     // ServerLoadPlotForPortalFromMnemonic: 7.10's body is the game's but for the rift's load, a call to the shared empty
     // function with the rift, the player's id and the code (0xC84EA0, after the id from 0x12C45F0). Where the whole body

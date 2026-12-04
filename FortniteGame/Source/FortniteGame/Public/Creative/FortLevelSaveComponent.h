@@ -17,6 +17,7 @@
 class AActor;
 class AFortPlayerController;
 class AFortVolume;
+class UAsyncTaskQueue;
 class UFortCreativeRealEstatePlotItem;
 
 // The result the island's async steps report (7.00's FAsyncTaskResult): bSucceeded, and an ErrorCode and ErrorMessage.
@@ -71,6 +72,19 @@ public:
     DefineRenamedUProperty(FString, LinkTaglineString, LinkTagline)
     DefineRenamedUProperty(FString, IslandIntroductionString, IslandIntroduction)
     DefineOptionalUProperty(FString, LinkYoutubeId)
+    DefineUProperty(FString, CreatorName)
+    DefineUProperty(FString, SupportCode)
+    DefineUProperty(int32_t, Version)
+    DefineUProperty(FString, ImageUrl)
+    DefineUProperty(FString, IslandType)
+    DefineUProperty(FString, QuestContextTag)
+    DefineUProperty(FString, AccountId)
+    // The rest of the link as 11.01's SetLoadedLinkData fills it.
+    static bool HasCreator()
+    {
+        return Member_CreatorName.IsAvailable() && Member_SupportCode.IsAvailable() && Member_Version.IsAvailable() && Member_ImageUrl.IsAvailable()
+            && Member_IslandType.IsAvailable() && Member_QuestContextTag.IsAvailable() && Member_AccountId.IsAvailable();
+    }
     static bool HasLocalizedDescription() { return Member_LinkTitle.IsAvailable() && Member_LinkTagline.IsAvailable() && Member_IslandIntroduction.IsAvailable(); }
     static bool HasStringDescription() { return Member_LinkTitleString.IsAvailable() && Member_LinkTaglineString.IsAvailable() && Member_IslandIntroductionString.IsAvailable(); }
 };
@@ -206,6 +220,8 @@ class UFortLevelSaveComponent : public ULevelSaveComponent
 
 public:
     DefineUProperty(FMulticastScriptDelegate, OnStartPlotLoadForUser)
+    // 7.10+: the end of an island code's link query.
+    DefineUProperty(FMulticastScriptDelegate, OnFinishedReadingMnemonicLink)
     DefineUProperty(FMulticastScriptDelegate, OnFinishedLoadingCloudFiles)
     DefineUProperty(UObject*, RestrictedPlotDefinition)
     DefineUProperty(bool, bLoadPlaysetFromPlot)
@@ -345,7 +361,20 @@ public:
     // 7.10's (0xF7EF90, "Attempting to load plot from mnemonic %s"): a published island by its code, loaded for UserId
     // on the volume's queue (the links service's link, its playset, its file from the DSS), as the game's own featured
     // rifts load theirs (the component's BeginPlay, 0xF5E610).
+    // Restored where the build strips it (11.10+, HookLoadPlotFromMnemonic), as 11.01's (CL-9728272 0x174FD90): the checks,
+    // then the volume's queue empties the volume and asks for the link, whose answer (QueryLinkByMnemonicComplete) queues
+    // the playset, the file and the record's apply. The island has no owner and isn't saved.
     void LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserId, const FString& Mnemonic);
+    // Finds whether the build strips it, and then sends the component's BeginPlay (the featured rifts) to Core's.
+    static void HookLoadPlotFromMnemonic();
+    // Its steps: 11.01's QueryLinkByMnemonicAsync (0x1758AE0, answered by 0x1753C00), LoadFromDssAsync's half for a link
+    // (0x174ED00: the link's _filePath downloaded, not checked out), the record's clear, and bNeverAllowSaving (0x175D4A0).
+    FMulticastScriptDelegate* QueryLinkByMnemonicAsync(FString Mnemonic);
+    FMulticastScriptDelegate* LoadFromMnemonicLinkAsync(FString FilePath);
+    FMulticastScriptDelegate* ClearLevelRecordAsync();
+    FMulticastScriptDelegate* SetAllowVolumeSavingAsync(bool bAllowSaving);
+    // The loaded island for the log: its owner's file, or the published island's code.
+    std::wstring DescribeLoadedIsland() const;
     // Core's (PongooDev/CoreV2#488): the checkpoint's date from the DSS into LastCheckpointDateUtc, as the island loads,
     // so the island menu offers Restore for a backup made in an earlier match.
     void RefreshCheckpointDate();
@@ -384,6 +413,12 @@ private:
     // The island's owner and its PlotPermissions, with the players' names, for the permissions log line.
     std::wstring DescribePlotPermissions() const;
     void FinishPlotLoad(bool bSucceeded, const std::wstring& ErrorCode);
+    // The volume's playset replaced by Playset, as steps on its queue. False when the volume streams none.
+    bool QueuePlayset(UAsyncTaskQueue* Queue, AFortVolume* Volume, const TAssetPtr<UObject>* Playset);
+    void QueryLinkByMnemonicComplete(const std::wstring& Mnemonic, uint32_t Status, const std::string& LinkJson);
+    // The links service's link into LoadedLinkData (11.01 0x1757780), emptied for no link (0x175A520).
+    void SetLoadedLinkData(const std::string& LinkJson);
+    static void LoadPlotFromMnemonicHK(UFortLevelSaveComponent* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic);
     void RestoreSettingsMachine();
     // The island settings (the volume's mutator list) back to their defaults, by the list's own writer.
     void ResetIslandSettings();

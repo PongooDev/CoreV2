@@ -1996,9 +1996,22 @@ void AFortPlayerController::ServerExecuteInventoryItem_Implementation(const FGui
 #endif
 }
 
-void AFortPlayerController::ServerSpawnInventoryDrop_Implementation(const FGuid& ItemGuid, int32_t Count)
+void AFortPlayerController::ServerSpawnInventoryDrop_Implementation(const FGuid& ItemGuid, int32_t Count, bool bTrash)
 {
 #if WITH_SERVER_CODE
+    if (bTrash)
+    {
+        // Best guess: what may be dropped may be trashed, and it leaves the inventory without a pickup.
+        AFortInventory* const Inventory = WorldInventory;
+        UFortWorldItem* const WorldItem = Inventory ? Inventory->FindWorldItem(ItemGuid) : nullptr;
+        FFortItemEntry* const ItemEntry = WorldItem ? &static_cast<FFortItemEntry&>(WorldItem->ItemEntry) : nullptr;
+        UFortWorldItemDefinition* const ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
+        if (ItemDefinition && ItemDefinition->bCanBeDropped && Count > 0)
+        {
+            RemoveInventoryItem(ItemGuid, std::min(Count, static_cast<int32_t>(ItemEntry->Count)), false, true);
+        }
+        return;
+    }
     DropInventoryItem(ItemGuid, Count, false);
 #endif
 }
@@ -2913,9 +2926,12 @@ void AFortPlayerController::HookVTables()
         Log::Error(L"Finder: AFortPlayerController::ServerCheat_Implementation slot not found");
     }
 
+    UFunction* const AttemptDrop = FindStaticFunction_ServerSpawnInventoryDrop() ? nullptr : StaticFunction_ServerAttemptInventoryDrop();
+    void* const DropImplementation = AttemptDrop && AttemptDrop->FindPropertyByName(FName(L"bTrash", FNAME_Find)) ? reinterpret_cast<void*>(&ServerAttemptInventoryDrop_ImplementationHK)
+        : reinterpret_cast<void*>(&ServerSpawnInventoryDrop_ImplementationHK);
     for (const auto& [Function, Implementation, Name] : {
              std::tuple{ StaticFunction_ServerExecuteInventoryItem(), reinterpret_cast<void*>(&ServerExecuteInventoryItem_ImplementationHK), L"AFortPlayerController::ServerExecuteInventoryItem_Implementation" },
-             std::tuple{ FindStaticFunction_ServerSpawnInventoryDrop() ? StaticFunction_ServerSpawnInventoryDrop() : StaticFunction_ServerAttemptInventoryDrop(), reinterpret_cast<void*>(&ServerSpawnInventoryDrop_ImplementationHK), L"AFortPlayerController::ServerSpawnInventoryDrop_Implementation" },
+             std::tuple{ FindStaticFunction_ServerSpawnInventoryDrop() ? StaticFunction_ServerSpawnInventoryDrop() : StaticFunction_ServerAttemptInventoryDrop(), DropImplementation, L"AFortPlayerController::ServerSpawnInventoryDrop_Implementation" },
              std::tuple{ StaticFunction_ServerSpotActor(), reinterpret_cast<void*>(&ServerSpotActor_ImplementationHK), L"AFortPlayerController::ServerSpotActor_Implementation" },
          })
     {
@@ -3727,6 +3743,11 @@ void AFortPlayerController::ServerRemoveInventoryStateValue_ImplementationHK(AFo
 void AFortPlayerController::ServerSpawnInventoryDrop_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, int32_t Count)
 {
     This->ServerSpawnInventoryDrop_Implementation(ItemGuid, Count);
+}
+
+void AFortPlayerController::ServerAttemptInventoryDrop_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, int32_t Count, bool bTrash)
+{
+    This->ServerSpawnInventoryDrop_Implementation(ItemGuid, Count, bTrash);
 }
 
 void AFortPlayerController::HookClientNatives()

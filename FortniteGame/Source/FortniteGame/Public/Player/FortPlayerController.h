@@ -312,7 +312,8 @@ public:
     // the account has no hero loadout, so the homebase gadgets apply instead.
     bool ApplyHeroLoadoutGadgetsAndItems();
     void ServerExecuteInventoryItem_Implementation(const FGuid& ItemGuid);
-    void ServerSpawnInventoryDrop_Implementation(const FGuid& ItemGuid, int32_t Count);
+    // bTrash: 11.10's ServerAttemptInventoryDrop (CL-9901083) can ask for the item to be destroyed instead.
+    void ServerSpawnInventoryDrop_Implementation(const FGuid& ItemGuid, int32_t Count, bool bTrash = false);
     // The stripped drop's body, Core's split of it: DropInventoryItem takes Count of the item out of the inventory and
     // tosses it, bIgnoreCanBeDropped skipping the definition's bCanBeDropped (cheat forcedrop); TossDropPickup is the
     // part after the item has left the inventory, a pickup of DropEntry tossed from the pawn as the player's drop
@@ -362,7 +363,9 @@ public:
     void ServerUpgradeBuildingActor_Implementation(ABuildingActor* BuildingActorToUpgrade, int32_t NewUpgradeLevel);
     void FortClientPlaySoundAtLocation(UObject* Sound, const FVector& Location, float VolumeMultiplier, float PitchMultiplier);
     // Emotes (FortPlayerControllerEmote.cpp): 1.9 strips the emote RPC's play body; Core's follows 1.8.2's.
-    void ServerPlayEmoteItem_Implementation(UFortMontageItemDefinitionBase* EmoteAsset);
+    // EmoteRandomNumber: 11.10's (CL-9901083); the client's PlayEmoteItem (0x1B604A0) draws it, keeps it in its pawn's
+    // EmoteRandomNum and sends it, for the emote ability's pick of a montage section (PickCosmeticDrivenSectionByName).
+    void ServerPlayEmoteItem_Implementation(UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber = 0.0f);
     // 3.0: the dance's EFortQuestObjectiveStatEvent::Emote, which the stripped play body sent.
     void SendEmoteStatEvent(UFortMontageItemDefinitionBase* EmoteAsset);
     // Save the World's emotes (/dance, the emote wheel): 1.9 strips ServerEmote's load callback; Core's plays the emote.
@@ -471,6 +474,7 @@ private:
     static void TrySetHeroImplementationHK(AFortPlayerController* This, UFortHero* NewHero, bool bSendToServer, bool bUnused);
     static void ServerExecuteInventoryItem_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid);
     static void ServerSpawnInventoryDrop_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, int32_t Count);
+    static void ServerAttemptInventoryDrop_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, int32_t Count, bool bTrash);
     static void ServerDropAllItems_ImplementationHK(AFortPlayerController* This, const UFortItemDefinition* IgnoreItemDef);
     // The FGuids by value: the caller's copies, passed by address.
     static void ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, const FGuid& TargetItemGuid, const FGuid& SourceItemGuid);
@@ -486,8 +490,9 @@ private:
     static void ServerEndEditingBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToStopEditing);
     static void ServerRepairBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToRepair);
     static void ServerUpgradeBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingActor* BuildingActorToUpgrade, int32_t NewUpgradeLevel);
-    static inline void (*ServerPlayEmoteItem_ImplementationOG)(AFortPlayerController* This, UFortMontageItemDefinitionBase* EmoteAsset) = nullptr;
-    static void ServerPlayEmoteItem_ImplementationHK(AFortPlayerController* This, UFortMontageItemDefinitionBase* EmoteAsset);
+    // EmoteRandomNumber is only there on 11.10+: older builds pass nothing in its register.
+    static inline void (*ServerPlayEmoteItem_ImplementationOG)(AFortPlayerController* This, UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber) = nullptr;
+    static void ServerPlayEmoteItem_ImplementationHK(AFortPlayerController* This, UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber);
     static void ServerEmote_ImplementationHK(AFortPlayerController* This, const FName& AssetName);
     static void ServerPlaySprayItem_ImplementationHK(AFortPlayerController* This, UAthenaSprayItemDefinition* SprayAsset);
     // The sprays this player has placed that are neither gone nor fading, oldest first, in ActiveSprayInstances.

@@ -53,12 +53,12 @@ public:
 // player's Athena profile through MCP, which 1.8.2 does only when the controller has one (0x41D780): consumable emotes
 // play without being spent. 1.1 to 1.8.2 keep their own body and are left alone.
 
-void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemDefinitionBase* EmoteAsset)
+void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber)
 {
 #if WITH_SERVER_CODE
     // The part 1.9 and 1.9.1 keep: EmoteAsset->Animation.LoadSynchronous(). 1.10's slot is the shared empty function,
     // so the load is done here too (a loaded montage's is a lookup).
-    ServerPlayEmoteItem_ImplementationOG(this, EmoteAsset);
+    ServerPlayEmoteItem_ImplementationOG(this, EmoteAsset, EmoteRandomNumber);
     if (!EmoteAsset)
     {
         return;
@@ -87,6 +87,10 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
     if (!AbilitySystem)
     {
         return;
+    }
+    if (AFortPlayerPawn* const EmotePawn = AFortPlayerPawn::HasEmoteRandomNum() ? Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn)) : nullptr)
+    {
+        EmotePawn->EmoteRandomNum = EmoteRandomNumber;
     }
 
     // CanPerformAction: a pawn that isn't in stasis and whose ability system doesn't block the tag (Athena's override adds
@@ -729,7 +733,7 @@ void AFortPlayerController::ServerEmote_ImplementationHK(AFortPlayerController* 
     This->ServerEmote_Implementation(AssetName);
 }
 
-void AFortPlayerController::ServerPlayEmoteItem_ImplementationHK(AFortPlayerController* This, UFortMontageItemDefinitionBase* EmoteAsset)
+void AFortPlayerController::ServerPlayEmoteItem_ImplementationHK(AFortPlayerController* This, UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber)
 {
-    This->ServerPlayEmoteItem_Implementation(EmoteAsset);
+    This->ServerPlayEmoteItem_Implementation(EmoteAsset, AFortPlayerPawn::HasEmoteRandomNum() ? EmoteRandomNumber : 0.0f);
 }

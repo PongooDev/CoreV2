@@ -52,6 +52,17 @@ uint8_t AFortAthenaMutator::FortGameModeAthena_CheckWinConditionOnPlayerRemoval(
     return 0;
 }
 
+uint8_t AFortAthenaMutator::FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied(bool& bOutShouldDefer, AController* Controller)
+{
+#if WITH_SERVER_CODE
+    if (Finder::ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive())
+    {
+        return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex, &bOutShouldDefer, Controller);
+    }
+#endif
+    return 0;
+}
+
 int32_t AFortAthenaMutator::GiveItemToAllPlayers(UFortWorldItemDefinition* ItemDefinition, int32_t Count) const
 {
 #if WITH_SERVER_CODE

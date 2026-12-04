@@ -1013,6 +1013,15 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
         Log::Info(L"Battle Royale bots: the playlist's own Phoebe ({}) runs the match's bots", PlaylistMutators[0]->GetName().ToStdString());
         return;
     }
+    // One team against the AI (11.10's Storm King and Horde Rush, whose mutators give the team its place at the end): Epic
+    // gave these no bots, and the mode can't carry them. The playlist has one team, the players', and the bots' spawner
+    // wants a team of its own for each ("No more team for this Bot"); the only navmesh is the Fiends', around the
+    // objective, so a bot that lands off it stands there until the storm has it (#905, live: 15 of 15 bots).
+    if (Athena->ShouldDeferPlayerTeamPlacementOnPawnDied(nullptr))
+    {
+        Log::Info(L"Battle Royale bots: the match is one team against the AI, with no place for player bots: none are forced");
+        return;
+    }
     constexpr int32_t FullMatchBots = 100;
     if (!AFortAthenaMutator_Bots::SpawnPhoebeMutator(Athena, Settings.Count > 0 ? Settings.Count : FullMatchBots))
     {

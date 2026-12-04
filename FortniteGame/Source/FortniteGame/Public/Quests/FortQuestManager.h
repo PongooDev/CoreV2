@@ -210,6 +210,9 @@ public:
     // An actor's own gameplay tags (IGameplayTagAssetInterface::GetOwnedGameplayTags: a player pawn's Homebase.Class...),
     // as the game's senders give a target's.
     static void AppendOwnedGameplayTags(UObject* Actor, FGameplayTagContainer& Tags);
+    // Damage a player did to an actor their pawn's OnDidDamage doesn't tell of, as HandlePawnDidDamage sends a pawn's (11.10's
+    // Storm King weak points). Nothing where the build sends its Damage events itself, or for a dealer who is no player.
+    static void SendDamageEventFor(AController* Dealer, AActor* DamagedActor, float Damage, AActor* DamageCauser);
     // 7.10 on (Final, BlueprintAuthorityOnly, Blueprint-callable; 7.10's SendComplexCustomStatEven): a ComplexCustom
     // stat event at TargetObject with TargetTags, from the player's own source tags and AdditionalSourceTags, in the player's context. 7.30 adds the
     // out parameters QuestActive and QuestCompleted. The build's native keeps only the tags' gathering (Core restores the
@@ -232,6 +235,7 @@ private:
     // OnDidDamage, bound as the pawn is possessed (InitializeQuestAbilities' trigger), sends it.
     void BindPawnDidDamage(APawn* PlayerPawn);
     void HandlePawnDidDamage(AActor* DamagedActor, float Damage, AActor* DamageCauser);
+    void SendDamageEvent(AActor* DamagedActor, int32_t Count, AActor* DamageCauser);
     DECLARE_FUNCTION(execHandlePawnDidDamage);
     static inline UFunction* HandlePawnDidDamageFunction = nullptr;
     static inline UFunction* HandleQuestsUpdatedFunction = nullptr;

@@ -820,6 +820,10 @@ namespace Finder
     // (Natives::AFortAthenaMutator_CheckWinConditionOnPlayerRemovalIndex), off RemoveFromAlivePlayers' call to it. Needs
     // the pawn-death handler's finder first; false where it isn't found.
     bool ResolveCheckWinConditionOnPlayerRemovalLive();
+    // The slot right after it (21.40 has the two next to each other), FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied
+    // (Natives::AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex), where the Storm King's mutator
+    // answers it. False on a build without that mutator.
+    bool ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive();
     bool ResolvePickupGivenLive();
     // AFortGameModeZone::GetStartingItems' slot (Natives::AFortGameModeZone_GetStartingItemsIndex): Battle Royale's game mode's
     // override, the one virtual that copies StartingItems.

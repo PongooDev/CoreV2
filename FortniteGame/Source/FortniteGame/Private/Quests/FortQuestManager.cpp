@@ -2019,11 +2019,32 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
 {
 #if WITH_SERVER_CODE
     const int32_t Count = static_cast<int32_t>(Damage + 0.5f);
-    APawn* const Victim = Cast<APawn>(reinterpret_cast<UObject*>(DamagedActor));
-    if (Count <= 0 || !Victim)
+    if (Count <= 0 || !Cast<APawn>(reinterpret_cast<UObject*>(DamagedActor)))
     {
         return;
     }
+    SendDamageEvent(DamagedActor, Count, DamageCauser);
+#endif
+}
+
+void UFortQuestManager::SendDamageEventFor(AController* Dealer, AActor* DamagedActor, float Damage, AActor* DamageCauser)
+{
+#if WITH_SERVER_CODE
+    const int32_t Count = static_cast<int32_t>(Damage + 0.5f);
+    AFortPlayerController* const PlayerController = HandlePawnDidDamageFunction && DamagedActor && Count > 0 ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Dealer)) : nullptr;
+    UFortRegisteredPlayerInfo* const PlayerInfo = PlayerController ? static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo) : nullptr;
+    if (UFortQuestManager* const QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr)
+    {
+        QuestManager->SendDamageEvent(DamagedActor, Count, DamageCauser);
+    }
+#endif
+}
+
+void UFortQuestManager::SendDamageEvent(AActor* DamagedActor, int32_t Count, AActor* DamageCauser)
+{
+#if WITH_SERVER_CODE
+    UObject* const Victim = reinterpret_cast<UObject*>(DamagedActor);
+    APawn* const VictimPawn = Cast<APawn>(Victim);
     FGameplayTagContainer SourceTags;
     FGameplayTagContainer ContextTags;
     GetSourceAndContextTags(SourceTags, ContextTags);
@@ -2032,12 +2053,12 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
     if (OwnedTags)
     {
         Reflection::FParams Params(OwnedTags, true);
-        if (Params.Call(reinterpret_cast<UObject*>(Victim)))
+        if (Params.Call(Victim))
         {
             TargetTags.AppendTags(Params.Take<FGameplayTagContainer>(L"TagContainer"));
         }
     }
-    AFortPlayerController* const VictimController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Victim->Controller)));
+    AFortPlayerController* const VictimController = VictimPawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(VictimPawn->Controller))) : nullptr;
     UFortRegisteredPlayerInfo* const VictimInfo = VictimController ? static_cast<UFortRegisteredPlayerInfo*>(VictimController->MyPlayerInfo) : nullptr;
     if (UFortQuestManager* const VictimQuests = VictimInfo ? VictimInfo->GetAthenaQuestManager() : nullptr)
     {
@@ -2049,7 +2070,7 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
     UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(GetOuter());
     AFortPlayerController* const PlayerController = PlayerInfo ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(PlayerControllerOf(PlayerInfo))) : nullptr;
     // Core's bots: their outfit's hero class, as their kills read it.
-    FCoreAthenaBotManager::AddKillEventTags(reinterpret_cast<UObject*>(Victim), reinterpret_cast<AController*>(PlayerController), TargetTags, SourceTags);
+    FCoreAthenaBotManager::AddKillEventTags(Victim, reinterpret_cast<AController*>(PlayerController), TargetTags, SourceTags);
     AFortWeapon* const Weapon = Cast<AFortWeapon>(reinterpret_cast<UObject*>(DamageCauser));
     if (UFortWeaponItemDefinition* WeaponData = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) : nullptr)
     {
@@ -2065,7 +2086,7 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
         SourceTags.AppendTags(DealerLocation);
         TargetTags.AppendTags(VictimLocation);
     }
-    SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), reinterpret_cast<UObject*>(Victim), TargetTags, SourceTags, ContextTags, Count, false);
+    SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), Victim, TargetTags, SourceTags, ContextTags, Count, false);
 #endif
 }
 

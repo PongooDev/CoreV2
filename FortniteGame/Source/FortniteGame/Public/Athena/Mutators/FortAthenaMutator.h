@@ -8,6 +8,7 @@
 
 #include <map>
 
+class AController;
 class AFortGameStateAthena;
 class AFortPawn;
 class AFortPlayerController;
@@ -48,6 +49,10 @@ public:
     // player nor the killer. Returns the slot's answer, 0 where the build has no slot.
     uint8_t FortGameModeAthena_CheckWinConditionOnPlayerRemoval(AFortPlayerControllerAthena* Player, APlayerState* KillerPlayerState, int32_t PlayersLeft, APawn* FinisherPawn,
         const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause);
+
+    // 21.40's FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied (from 11.10, CL-9901083 slot 0xE1): whether a team
+    // whose last player died waits for the match's end for its place. Returns the slot's answer, 0 where the build has no slot.
+    uint8_t FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied(bool& bOutShouldDefer, AController* Controller);
 
     // Core's: Count of ItemDefinition to each player still in the match (the game mode's AlivePlayers) and each of
     // Core's player bots, for the give-items mutators. Returns the players given it.

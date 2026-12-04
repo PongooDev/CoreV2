@@ -10748,6 +10748,39 @@ bool Finder::ResolveCheckWinConditionOnPlayerRemovalLive()
     return true;
 }
 
+bool Finder::ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive()
+{
+    static bool bSearched = false;
+    // The Storm King's class first: a build without it isn't searched for the slot before either.
+    void** const DadBroVTable = bSearched ? nullptr : CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_DadBro");
+    if (!DadBroVTable || !Finder::ResolveCheckWinConditionOnPlayerRemovalLive())
+    {
+        return Natives::AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex >= 0;
+    }
+    bSearched = true;
+    // 11.10 (CL-9901083) adds the slot, right after CheckWinConditionOnPlayerRemoval (0xE0), for the two modes of one team
+    // against the AI: the Storm King's AFortAthenaMutator_DadBro and Horde Rush's AFortAthenaMutator_Mash share its
+    // override (0x1409F60: mov byte ptr [rdx], 1; mov al, 2; ret), every other mutator has AFortAthenaMutator's "no
+    // answer" (0x3CB7A0). 11.01 (CL-9728272) has no such override in any slot. Its caller went with the pawn-death handler.
+    void** const MutatorVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator");
+    if (!MutatorVTable)
+    {
+        return false;
+    }
+    const int32_t Index = Natives::AFortAthenaMutator_CheckWinConditionOnPlayerRemovalIndex + 1;
+    const uintptr_t Base = VTableEntry(MutatorVTable, Index);
+    const uintptr_t Own = VTableEntry(DadBroVTable, Index);
+    static constexpr uint8_t DefersBody[] = { 0xC6, 0x02, 0x01, 0xB0, 0x02, 0xC3 };
+    if (!Base || !Own || !Finder::IsStubFunction(Base) || std::memcmp(reinterpret_cast<const void*>(Own), DefersBody, sizeof(DefersBody)) != 0)
+    {
+        Log::Error(L"Finder: AFortAthenaMutator's FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied isn't slot 0x{:X}, a team out of a one-team mode takes its place as it goes out", Index);
+        return false;
+    }
+    Natives::AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex = Index;
+    Log::Info(L"Finder: AFortAthenaMutator's FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied is slot 0x{:X} (AFortAthenaMutator_DadBro's 0x{:X})", Index, Own - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveAshtonMutatorLive(ptrdiff_t VillainLeaderPCOffset, ptrdiff_t VillainLeaderItemDefOffset, ptrdiff_t VillainItemDefsOffset, ptrdiff_t RespawnsRemainingOffset, FAshtonMutatorSites& OutSites)
 {
     // 8.50 (CL-6058028), Endgame. The intact code around three stripped calls:

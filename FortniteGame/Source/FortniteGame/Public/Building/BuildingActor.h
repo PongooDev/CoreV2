@@ -76,6 +76,9 @@ public:
     DefineUProperty(float, CullDistance)
     DefineUProperty(float, BaselineScale)
     DefineUProperty(FMulticastScriptDelegate, OnDied)
+    // Broadcast for each hit, with AFortPawn::OnDidDamage's parameters.
+    DefineUProperty(FMulticastScriptDelegate, OnDamaged)
+    static bool HasOnDamaged() { return Member_OnDamaged.IsAvailable(); }
     DefineBitfieldUProperty(bPlayerPlaced)
     static bool HasPlayerPlaced() { return Member_bPlayerPlaced.IsAvailable(); }
     DefineBitfieldUProperty(bFireBuiltAndDestroyedEvents)

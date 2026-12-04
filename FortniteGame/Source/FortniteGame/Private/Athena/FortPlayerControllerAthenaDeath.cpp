@@ -969,7 +969,15 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         CallVirtual<void>(this, Natives::AFortPlayerControllerAthena_UpdateTeamMembersIndex);
     }
     const bool bTeamOut = IsTeamOut();
-    if (bTeamOut)
+    // 11.10's one team against the AI (the Storm King, Horde Rush): TeamsLeft is 1 as that team goes out, so a lost fight
+    // was a win. Its place is the end's: 2 from the mutator's CheckWinConditionOnPlayerRemoval below (the game mode's end
+    // without a winner, CL-9901083 0x13013F0), which only places a team that has none, or 1 with the boss dead (0x1301A30).
+    const bool bDeferPlace = bTeamOut && GameMode->ShouldDeferPlayerTeamPlacementOnPawnDied(this);
+    if (bDeferPlace)
+    {
+        UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s was the last of the team, whose place the match's mutator gives at its end"), *GetName());
+    }
+    else if (bTeamOut)
     {
         Natives::AFortPlayerControllerAthena_SetTeamPlace(this, GameState->TeamsLeft);
     }

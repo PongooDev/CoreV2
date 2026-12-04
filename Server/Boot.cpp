@@ -33,6 +33,7 @@
 #include "Athena/FortAthenaExitCraftSpawner.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
+#include "Athena/Mutators/FortAthenaMutator_DadBro.h"
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
@@ -576,6 +577,8 @@ static void InstallHooks()
             AFortAthenaMutator_Wax::HookNatives();
             // 10.10's Retail Row Rift Zone: the encounter mutator kills the rifts it is told of (#792).
             AFortAthenaMutator_Encounter::HookNatives();
+            // 11.10's Storm King: the team's place only at the end, his weak points' challenge (#905).
+            AFortAthenaMutator_DadBro::HookNatives();
             // 9.00+ deploy-to-vehicle mutators (9.30's Storm Chasers Driftboard): the bus jump's vehicle and its seating (#728).
             AFortAthenaMutator_DeployToVehicle::HookVTables();
             // 8.00+ LTM items: the give-items mutators' natives (Food Fight's glider and grappler, Gun Game, Air Royale; #643).

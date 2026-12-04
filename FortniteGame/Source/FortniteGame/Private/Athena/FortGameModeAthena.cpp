@@ -20,6 +20,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
+#include "Athena/Mutators/FortAthenaMutator_DadBro.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
@@ -3672,6 +3673,10 @@ void AFortGameModeAthena::HandleGamePhaseChanged()
     {
         reinterpret_cast<UFortServerBotManagerAthena*>(BotManager)->SetPlayerBotsRestartLeft();
     }
+    if (const AFortAthenaMutator_DadBro* const DadBro = GameState ? AFortAthenaMutator_DadBro::GetCurrent(this) : nullptr)
+    {
+        DadBro->ReportPhase(GameState->GamePhase);
+    }
     if (!Events.PhaseTimer.IsValid())
     {
         SetGameModeTimer(this, Events.PhaseTimer, NextTickDelay, &AfterGamePhaseChanged);
@@ -3845,6 +3850,25 @@ TArray<UObject*>* AFortGameModeAthena::GetGameplayMutatorList() const
     return List ? &List->GetMember_Mutators() : nullptr;
 }
 
+bool AFortGameModeAthena::ShouldDeferPlayerTeamPlacementOnPawnDied(AController* Controller) const
+{
+#if WITH_SERVER_CODE
+    // As the game mode asks its mutators (CheckWinConditionOnPlayerRemoval, CL-9901083 0x12F1750): the first 2 answers.
+    const TArray<UObject*>* const Mutators = Finder::ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive() ? GetGameplayMutatorList() : nullptr;
+    for (int32_t Index = 0; Mutators && Index < Mutators->Num(); ++Index)
+    {
+        AFortAthenaMutator* const Mutator = Cast<AFortAthenaMutator>((*Mutators)[Index]);
+        bool bShouldDefer = false;
+        if (Mutator && (!AFortAthenaMutator::HasMutatorActive() || Mutator->bMutatorActive)
+            && Mutator->FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied(bShouldDefer, Controller) == 2)
+        {
+            return bShouldDefer;
+        }
+    }
+#endif
+    return false;
+}
+
 void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContainer* PlaylistContextTags)
 {
 #if WITH_SERVER_CODE
@@ -3870,6 +3894,10 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
             UFortPlaylistAthena* Playlist = GameState->GetCurrentPlaylist();
             Log::Info(L"PLAYLIST: {}'s mutators: {} answer for the game mode, {} for the game state{}", Playlist ? Playlist->PlaylistNameText() : std::wstring(L"the playlist"),
                 ModeMutators, StateMutators, AFortGameStateAthena::HasAllowRespawning() ? (GameState->bAllowRespawning ? L"; bAllowRespawning is set" : L"; bAllowRespawning isn't set") : L"");
+        }
+        if (AFortAthenaMutator_DadBro* const DadBro = AFortAthenaMutator_DadBro::GetCurrent(this))
+        {
+            DadBro->StartListening();
         }
         // The match abandon process (9.20 on, CoreV2 #758) marks a short team CanAbandon, and its timeout kicks the team
         // unless each player answered Continue. The answer comes only from FortTournamentAbandonMatchDialog (9.30 on),

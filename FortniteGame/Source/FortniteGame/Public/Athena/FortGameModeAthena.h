@@ -214,6 +214,9 @@ public:
     DefineUProperty(UFortMutatorListComponent*, MutatorListComponent)
     static bool HasMutatorListComponent() { return Member_MutatorListComponent.IsAvailable(); }
     TArray<UObject*>* GetGameplayMutatorList() const;
+    // Whether a mutator of the game mode has the place of a team that just went out wait for the match's end
+    // (AFortAthenaMutator::FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied). The name is Core's.
+    bool ShouldDeferPlayerTeamPlacementOnPawnDied(AController* Controller) const;
 
     // The player bot manager (8.20+, a UFortServerBotManagerAthena), which AFortAthenaMutator_Bots' BeginPlay has the game
     // mode make (CreateServerBotManager).

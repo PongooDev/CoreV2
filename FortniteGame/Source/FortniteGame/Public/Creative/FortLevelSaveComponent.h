@@ -157,6 +157,11 @@ public:
     DefineUProperty(FMulticastScriptDelegate, FinishSpawningDelegate)
     // 8.50+ (by actor name; 21.40 by FGuid): the island's settings machine, apart from its other actors.
     DefineUProperty(FScriptMap, VolumeInfoActorRecords)
+    // The templates the record's actors share, by id (int32, FActorTemplateRecord), and the actors by name (FName,
+    // FActorInstanceRecord, whose layout here is 11.00's).
+    DefineUProperty(FScriptMap, TemplateRecords)
+    DefineUProperty(FScriptMap, ActorInstanceRecords)
+    static bool HasActorInstanceRecords() { return Member_TemplateRecords.IsAvailable() && Member_ActorInstanceRecords.IsAvailable(); }
     static bool HasVolumeInfoActorRecords() { return Member_VolumeInfoActorRecords.IsAvailable() && Member_FinishSpawningDelegate.IsAvailable(); }
     // The record from a saved file's bytes (Natives::ULevelSaveRecord_ReadFromBuffer). False without the native or
     // when the bytes don't read.
@@ -165,6 +170,16 @@ public:
     // OnFinishedRead broadcast, which the component that made the record answers (ULevelSaveBaseComponent::
     // OnFinishedRecordRead: bValidRecord, and on 7.00 the record applied when bApplySaveAfterLoad).
     void NotifyFinishedRead(bool bSucceeded);
+};
+
+// A prefab, gallery or island. From 7.00 its cooked asset holds the record of its actors.
+class UFortPlaysetItemDefinition : public UObject
+{
+    DefineUnrealClass(UFortPlaysetItemDefinition, FortniteGame)
+
+public:
+    DefineUProperty(ULevelSaveRecord*, LevelSaveRecord)
+    ULevelSaveRecord* GetLevelSaveRecord() const { return Member_LevelSaveRecord.IsAvailable() ? LevelSaveRecord : nullptr; }
 };
 
 // A volume's record of its actors (from 6.20): it keeps the record, saves it on a timer (TimeBetweenSaves) and applies

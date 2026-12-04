@@ -31,6 +31,8 @@ class EFortItemEntryState
     DefineUEnumValue(GenericAttributeValueSet)
     // 9.10+: the tracked index of a Creative device's item (UFortPickupInstigatorRegistryComponent).
     DefineUEnumValue(PickupInstigatorHandle)
+    // 9.40+: a Creative quickbar slot's item holds something.
+    DefineUEnumValue(CreativeUserPrefabHasContent)
 };
 
 struct FFortItemEntryStateValue

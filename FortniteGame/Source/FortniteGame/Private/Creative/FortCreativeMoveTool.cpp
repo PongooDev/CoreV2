@@ -1,8 +1,11 @@
 #include "pch.h"
 #include "Creative/FortCreativeMoveTool.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortPlayerControllerAthena.h"
 #include "Building/BuildingSMActor.h"
 #include "Components/PrimitiveComponent.h"
+#include "Creative/CreativeUserContentManager.h"
+#include "Creative/FortLevelSaveComponent.h"
 #include "Creative/FortVolume.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
@@ -262,7 +265,8 @@ namespace
         return Hits;
     }
 
-    void SwapStubInSubclasses(UFunction* Function, void* Replacement, const wchar_t* Name)
+    // MaxBodySize: for a body with only its server half compiled out, the most bytes what is left of it takes.
+    void SwapStubInSubclasses(UFunction* Function, void* Replacement, const wchar_t* Name, size_t MaxBodySize = 0)
     {
         UClass* ToolClass = AFortCreativeMoveTool::StaticClass();
         const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
@@ -274,7 +278,8 @@ namespace
             return;
         }
         void* const Stub = DefaultVTable[Index];
-        if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Stub)))
+        const uintptr_t Body = reinterpret_cast<uintptr_t>(Stub);
+        if (!Finder::IsStubFunction(Body) && (MaxBodySize == 0 || Finder::FunctionEnd(Body) <= Body || Finder::FunctionEnd(Body) - Body > MaxBodySize))
         {
             Log::Info(L"Finder: AFortCreativeMoveTool::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
             return;
@@ -347,7 +352,12 @@ UClass* FActorTemplateRecord::GetActorClass() const
     FWeakObjectPtr Weak;
     static_assert(sizeof(Weak) == sizeof(ActorClassWeak));
     std::memcpy(&Weak, ActorClassWeak, sizeof(Weak));
-    return Cast<UClass>(Weak.Get());
+    if (UClass* const Class = Cast<UClass>(Weak.Get()))
+    {
+        return Class;
+    }
+    // A saved record's class may have gone with its last actor.
+    return ActorClassPath.IsNone() ? nullptr : LoadObject<UClass>(nullptr, *ActorClassPath.ToString());
 }
 
 bool& AFortCreativeMoveTool::bClientNeedsToWaitForReplication() const
@@ -600,6 +610,46 @@ void AFortCreativeMoveTool::StartInteracting(const TArray<AActor*>& Actors)
     }
 }
 
+AActor* AFortCreativeMoveTool::SpawnActorFromTemplate(UWorld* World, const FActorTemplateRecord& Template, const FTransform& TargetTransform, ULevel* Level, AFortPlayerController* Controller,
+    AFortVolumeManager* VolumeManager, bool bForPreviewing)
+{
+    UClass* const TemplateClass = Template.GetActorClass();
+    AActor* Spawned = nullptr;
+    if (World && TemplateClass)
+    {
+        FActorSpawnParameters SpawnParameters;
+        SpawnParameters.Instigator = Controller->GetPawn();
+        SpawnParameters.OverrideLevel = Level;
+        SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        SpawnParameters.bNoFail = true;
+        SpawnParameters.bDeferConstruction = true;
+        Spawned = World->SpawnActor(TemplateClass, &TargetTransform, SpawnParameters);
+    }
+    ABuildingSMActor* SpawnedBuilding = Cast<ABuildingSMActor>(static_cast<UObject*>(Spawned));
+    if (bForPreviewing && SpawnedBuilding)
+    {
+        SpawnedBuilding->bRegisterWithStructuralGrid = false;
+        SpawnedBuilding->bIsForPreviewing = true;
+    }
+    if (Spawned)
+    {
+        reinterpret_cast<void (*)(AActor*, const FTransform*, const FActorTemplateRecord*, void*)>(Natives::LevelSave_ApplyTemplate)(Spawned, &TargetTransform, &Template, nullptr);
+    }
+    if (SpawnedBuilding)
+    {
+        reinterpret_cast<void (*)(AActor*)>(Natives::ABuildingSMActor_ApplySavedSupportStatus)(SpawnedBuilding);
+        // Set opposite first: SetMirrored does nothing when the flag already matches.
+        const bool bMirrored = TargetTransform.Scale3D.X < 0.0f;
+        SpawnedBuilding->bMirrored = !bMirrored;
+        CallVirtual<void>(SpawnedBuilding, Natives::ABuildingSMActor_SetMirroredIndex, bMirrored);
+    }
+    if (VolumeManager)
+    {
+        VolumeManager->ResaveActor(Spawned);
+    }
+    return Spawned;
+}
+
 AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTransform TargetTransform, bool bAllowGravity, bool bAllowOverlap, bool bIgnoreStructuralIssues,
     bool bForPreviewing)
 {
@@ -764,40 +814,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
 
         FActorTemplateRecord Template;
         reinterpret_cast<void (*)(AActor*, FActorTemplateRecord*, int64_t)>(Natives::LevelSave_CreateTemplate)(ActorToSpawn, &Template, 0);
-        UWorld* World = ActorToSpawn->GetWorld();
-        UClass* TemplateClass = Template.GetActorClass();
-        if (World && TemplateClass)
-        {
-            FActorSpawnParameters SpawnParameters;
-            SpawnParameters.Instigator = Controller->GetPawn();
-            SpawnParameters.OverrideLevel = Level;
-            SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-            SpawnParameters.bNoFail = true;
-            SpawnParameters.bDeferConstruction = true;
-            Spawned = World->SpawnActor(TemplateClass, &TargetTransform, SpawnParameters);
-        }
-        ABuildingSMActor* SpawnedBuilding = Cast<ABuildingSMActor>(static_cast<UObject*>(Spawned));
-        if (bForPreviewing && SpawnedBuilding)
-        {
-            SpawnedBuilding->bRegisterWithStructuralGrid = false;
-            SpawnedBuilding->bIsForPreviewing = true;
-        }
-        if (Spawned)
-        {
-            reinterpret_cast<void (*)(AActor*, const FTransform*, const FActorTemplateRecord*, void*)>(Natives::LevelSave_ApplyTemplate)(Spawned, &TargetTransform, &Template, nullptr);
-        }
-        if (SpawnedBuilding)
-        {
-            reinterpret_cast<void (*)(AActor*)>(Natives::ABuildingSMActor_ApplySavedSupportStatus)(SpawnedBuilding);
-            // Set opposite first: SetMirrored does nothing when the flag already matches.
-            const bool bMirrored = TargetTransform.Scale3D.X < 0.0f;
-            SpawnedBuilding->bMirrored = !bMirrored;
-            CallVirtual<void>(SpawnedBuilding, Natives::ABuildingSMActor_SetMirroredIndex, bMirrored);
-        }
-        if (VolumeManager)
-        {
-            VolumeManager->ResaveActor(Spawned);
-        }
+        Spawned = SpawnActorFromTemplate(ActorToSpawn->GetWorld(), Template, TargetTransform, Level, Controller, VolumeManager, bForPreviewing);
         static UClass* LevelDuplicatable = ClassByPath(L"/Script/FortniteGame.LevelDuplicatable");
         if (Spawned && LevelDuplicatable && UKismetSystemLibrary::DoesImplementInterface(Spawned, LevelDuplicatable))
         {
@@ -921,6 +938,233 @@ void AFortCreativeMoveTool::ServerDuplicateStartInteracting_Implementation(const
     bClientNeedsToProcessNewlyPlacedActors = true;
     CameraToWorldAtDragStart() = DragStart;
     StartInteracting(Copies);
+}
+
+std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent(AFortPlayerControllerAthena* FortPC, const TArray<AActor*>& Actors)
+{
+    if (Actors.Num() <= 0 || !Natives::LevelSave_CreateTemplate || !Natives::LevelSave_ApplyTemplate)
+    {
+        return nullptr;
+    }
+    for (AActor* Actor : Actors)
+    {
+        // A behaviour takes only what the player may edit on their island. Each actor is asked: DetermineActorMoveMode
+        // doesn't ask any of them for a selection of several (11.10 0x1DC7340).
+        if (!IsLive(Actor) || !IsChildOf(Actor, ABuildingActor::StaticClass()) || !GetInteractionBehaviorForActor(Actor))
+        {
+            Log::Info(L"Creative phone: {} can't save {} ({}): {}", NameOf(this), NameOf(Actor), ClassNameOf(Actor),
+                !IsLive(Actor) || !IsChildOf(Actor, ABuildingActor::StaticClass()) ? L"it isn't a building actor" : L"no interaction behaviour takes it");
+            return nullptr;
+        }
+    }
+    std::shared_ptr<FCreativeUserContent> Content = std::make_shared<FCreativeUserContent>();
+    FVector Pivot;
+    for (AActor* Actor : Actors)
+    {
+        Pivot = Pivot + Actor->GetTransform().Translation;
+        Content->bRequiresGridPlacement = Content->bRequiresGridPlacement || IsChildOf(GetInteractionBehaviorForActor(Actor), UMoveBuildingsOnGrid::StaticClass());
+    }
+    Pivot = Pivot * (1.0f / static_cast<float>(Actors.Num()));
+    if (Content->bRequiresGridPlacement)
+    {
+        Pivot = SnapToBuildingGrid(Pivot);
+    }
+    for (AActor* Actor : Actors)
+    {
+        std::shared_ptr<FActorTemplateRecord> Template = std::make_shared<FActorTemplateRecord>();
+        reinterpret_cast<void (*)(AActor*, FActorTemplateRecord*, int64_t)>(Natives::LevelSave_CreateTemplate)(Actor, Template.get(), 0);
+        FTransform Transform = Actor->GetTransform();
+        FBox LocalBox;
+        if (!MeshBoundsOf(Actor, LocalBox))
+        {
+            LocalBox = ComponentsBoundingBoxInLocalSpace(Actor, false);
+        }
+        Transform.Translation = Transform.Translation - Pivot;
+        Content->Bounds += LocalBox.TransformBy(Transform);
+        Content->Actors.Add(FCreativeUserContent::FSavedActor{ std::move(Template), Transform });
+    }
+    const FRotator& View = FortPC->ControlRotation;
+    Content->Yaw = View.Yaw;
+    return Content;
+}
+
+bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content)
+{
+    APawn* const Pawn = FortPC->GetPawn();
+    AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(static_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
+    AFortVolumeManager* const VolumeManager = GameState ? static_cast<AFortVolumeManager*>(GameState->VolumeManager) : nullptr;
+    const FVector Origin = Pawn ? Pawn->GetTransform().Translation : FVector();
+    AFortVolume* const Volume = Pawn && IsLive(VolumeManager) ? VolumeManager->GetVolumeForLocation(Origin) : nullptr;
+    if (!Volume || Content.Actors.Num() <= 0)
+    {
+        return false;
+    }
+    // What the phone holds goes first, as the client's ClientExecute did on its side (11.10 0x1DDDFF0) and as the build's
+    // own ServerAddItemToMoveTool does (0x1DDB190).
+    if (static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
+    {
+        Reflection::FParams Clear(FindStaticFunction_ServerClearMovementMode(), true);
+        Clear.Call(this);
+    }
+    FFlashCountedActorInfo& Cut = CutActors;
+    Cut.Actors.Empty();
+    Cut.FlashCounter = static_cast<int8_t>(Cut.FlashCounter + 1);
+
+    // Core's: Epic's place for the spawned record isn't known. The content stands before the player, turned with them since
+    // they saved it, its near side a little away; the phone then moves it with the view.
+    const FRotator& View = FortPC->ControlRotation;
+    float Turn = View.Yaw - Content.Yaw;
+    if (Content.bRequiresGridPlacement)
+    {
+        Turn = std::round(Turn / 90.0f) * 90.0f;
+    }
+    const FQuat TurnRotation = FRotator(0.0f, Turn, 0.0f).Quaternion();
+    const FVector Extent = Content.Bounds.GetExtent();
+    const FVector Forward = View.Quaternion().RotateVector(FVector(1.0f, 0.0f, 0.0f));
+    const float Distance = 300.0f + std::sqrt(Extent.X * Extent.X + Extent.Y * Extent.Y);
+    FVector Centre = Origin + Forward * Distance;
+    if (VolumeManager->GetVolumeForLocation(Centre) != Volume)
+    {
+        Centre = Origin;
+    }
+    FVector Pivot = Centre - TurnRotation.RotateVector(Content.Bounds.GetCenter());
+    if (Content.bRequiresGridPlacement)
+    {
+        Pivot = SnapToBuildingGrid(Pivot);
+    }
+
+    UPlaysetLevelStreamComponent* const LevelStream = UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume));
+    ULevelStreaming* const Streamed = LevelStream ? static_cast<ULevelStreaming*>(static_cast<UObject*>(LevelStream->StreamedLevel)) : nullptr;
+    ULevel* const Level = Streamed ? static_cast<ULevel*>(Streamed->LoadedLevel) : nullptr;
+    TArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
+    Placed.Reset();
+    TArray<AActor*> Copies;
+    for (const FCreativeUserContent::FSavedActor& Saved : Content.Actors)
+    {
+        FTransform Transform = Saved.Transform;
+        Transform.Translation = Pivot + TurnRotation.RotateVector(Transform.Translation);
+        Transform.Rotation = TurnRotation * Transform.Rotation;
+        AActor* const Copy = SpawnActorFromTemplate(GetWorld(), *Saved.Template, Transform, Level, FortPC, VolumeManager, true);
+        if (!Copy)
+        {
+            UClass* const CopyClass = Saved.Template->GetActorClass();
+            Log::Info(L"Creative phone: {} can't spawn a {} from the quickbar", NameOf(this), CopyClass ? CopyClass->GetName().ToStdString() : Saved.Template->ActorClassPath.ToString().ToStdString());
+            continue;
+        }
+        CallVirtual<void>(Copy, Natives::ABuildingActor_ResolveCollisionTouchesIndex);
+        // The pair the client reports once the copy has replicated; nothing on the island is its original.
+        Placed.Add(FOriginalAndSpawnedPair{ Copy, Copy });
+        Copies.Add(Copy);
+    }
+    if (Copies.Num() <= 0)
+    {
+        return false;
+    }
+    NumberOfReplicatedSelectedActors() = 0;
+    bClientNeedsToWaitForReplication() = true;
+    bClientNeedsToProcessNewlyPlacedActors = true;
+    // The server's own of it (11.10 0x1DD5870 on a dedicated server): the pawn's place and view.
+    FTransform Camera;
+    Camera.Translation = Origin;
+    Camera.Rotation = View.Quaternion();
+    CameraToWorldAtDragStart() = Camera;
+    StartInteracting(Copies);
+    if (!static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
+    {
+        Log::Info(L"Creative phone: {} spawned {} actor(s) from the quickbar, but no interaction behaviour takes them", NameOf(this), Copies.Num());
+        Placed.Reset();
+        bClientNeedsToWaitForReplication() = false;
+        for (AActor* Copy : Copies)
+        {
+            Copy->Destroy(true, true);
+        }
+        return false;
+    }
+    if (UFunction* const Complete = FindStaticFunction_ClientAddItemToMoveToolComplete())
+    {
+        Reflection::FParams Params(Complete, true);
+        if (Params.Set(L"FortPC", FortPC))
+        {
+            Params.Call(this);
+        }
+    }
+    return true;
+}
+
+std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(UFortPlaysetItemDefinition* Playset)
+{
+    const ULevelSaveRecord* const Record = Playset ? Playset->GetLevelSaveRecord() : nullptr;
+    const UScriptStruct* const InstanceStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorInstanceRecord");
+    const UScriptStruct* const TemplateStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorTemplateRecord");
+    if (!Record || !ULevelSaveRecord::HasActorInstanceRecords() || !InstanceStruct || InstanceStruct->GetStructureSize() != sizeof(FActorInstanceRecord)
+        || !TemplateStruct || TemplateStruct->GetStructureSize() != sizeof(FActorTemplateRecord))
+    {
+        return nullptr;
+    }
+    std::shared_ptr<FCreativeUserContent> Content = std::make_shared<FCreativeUserContent>();
+    const TMap<int32_t, FActorTemplateRecord>& Templates = reinterpret_cast<const TMap<int32_t, FActorTemplateRecord>&>(Record->TemplateRecords);
+    const TMap<FName, FActorInstanceRecord>& Instances = reinterpret_cast<const TMap<FName, FActorInstanceRecord>&>(Record->ActorInstanceRecords);
+    int32_t NumLeftOut = 0;
+    for (const TPair<FName, FActorInstanceRecord>& Pair : Instances)
+    {
+        const FActorTemplateRecord* const Template = Templates.Find(Pair.Value.TemplateRecordID);
+        // The phone moves building actors only.
+        if (!Template || !Template->GetActorClass() || !Template->GetActorClass()->IsChildOf(ABuildingActor::StaticClass()))
+        {
+            ++NumLeftOut;
+            continue;
+        }
+        Content->Actors.Add(FCreativeUserContent::FSavedActor{ std::shared_ptr<const FActorTemplateRecord>(std::shared_ptr<void>(), Template), Pair.Value.RelativeTransform });
+        // Half a building cell each way: the actors' own boxes aren't known before they spawn.
+        const FVector Location = Pair.Value.RelativeTransform.Translation;
+        Content->Bounds += FBox(Location - FVector(256.0f, 256.0f, 0.0f), Location + FVector(256.0f, 256.0f, 384.0f));
+    }
+    // A playset's level is made on the building grid, from its origin.
+    Content->bRequiresGridPlacement = true;
+    if (NumLeftOut > 0)
+    {
+        Log::Info(L"Creative phone: {} goes without {} of {}'s {} actors, no building actors", NameOf(this), NumLeftOut, NameOf(reinterpret_cast<UObject*>(Playset)), Instances.Num());
+    }
+    return Content->Actors.Num() > 0 ? Content : nullptr;
+}
+
+void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UFortPlaysetItemDefinition* PlaysetToSpawn)
+{
+    const wchar_t* Refusal = nullptr;
+    if (!FortPC || !FortPC->GetPawn() || !PlaysetToSpawn)
+    {
+        Refusal = L"no player or no prefab";
+    }
+    else if (bClientNeedsToWaitForReplication())
+    {
+        Refusal = L"the last copy isn't there yet";
+    }
+    else if (!FortPC->IsCreativeModeEnabledOnServer())
+    {
+        Refusal = L"no edit rights here";
+    }
+    else
+    {
+        const std::shared_ptr<FCreativeUserContent> Content = ReadPlaysetContent(PlaysetToSpawn);
+        Refusal = !Content ? L"its record has nothing to spawn" : !AddContentToMoveTool(FortPC, *Content) ? L"the phone didn't take it" : nullptr;
+    }
+    const TStructArray<FCreativeSelectedActorInfo>& Held = SelectedActors;
+    Log::Info(L"Creative phone: {} takes the prefab {} from the menu: {}", GetNameSafe(reinterpret_cast<UObject*>(FortPC)).ToStdString(), NameOf(reinterpret_cast<UObject*>(PlaysetToSpawn)),
+        Refusal ? std::wstring(L"refused, ") + Refusal : std::format(L"{} actor(s) selected", Held.Num()));
+    // The build's own body always ends with it, and the menu waits for it.
+    if (Refusal)
+    {
+        Reflection::FParams Params(FindStaticFunction_ClientAddItemToMoveToolComplete(), true);
+        if (Params.Set(L"FortPC", FortPC))
+        {
+            Params.Call(this);
+        }
+    }
+}
+
+void AFortCreativeMoveTool::ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UFortPlaysetItemDefinition* PlaysetToSpawn)
+{
+    This->ServerAddItemToMoveTool_Implementation(FortPC, PlaysetToSpawn);
 }
 
 void AFortCreativeMoveTool::ServerSpawnActorWithTransform_Implementation(AActor* ActorToSpawn, const FTransform& TargetTransform, bool bAllowOverlap, bool bAllowGravity,
@@ -1078,6 +1322,12 @@ void AFortCreativeMoveTool::RestoreStrippedServerFunctions()
     if (UFunction* AddToQuickBar = FindStaticFunction_ServerAddToQuickBar())
     {
         SwapStubInSubclasses(AddToQuickBar, reinterpret_cast<void*>(&ServerAddToQuickBar_ImplementationHK), L"ServerAddToQuickBar");
+    }
+    // 11.00+: the Creative menu's "place now" for a prefab. 11.10 (CL-9901083) 0x1DDB190, 0x60 bytes, clears the movement
+    // mode, duplicates the playset's LevelSaveRecord and answers: what spawned the duplicate is compiled out.
+    if (UFunction* AddItemToMoveTool = FindStaticFunction_ServerAddItemToMoveTool(); AddItemToMoveTool && FindStaticFunction_ClientAddItemToMoveToolComplete())
+    {
+        SwapStubInSubclasses(AddItemToMoveTool, reinterpret_cast<void*>(&ServerAddItemToMoveTool_ImplementationHK), L"ServerAddItemToMoveTool", 0x100);
     }
     if (UFunction* ClearQuickBarSlot = FindStaticFunction_ServerClearQuickBarSlot(); ClearQuickBarSlot && FindStaticFunction_ClientClearQuickBarSlotComplete())
     {

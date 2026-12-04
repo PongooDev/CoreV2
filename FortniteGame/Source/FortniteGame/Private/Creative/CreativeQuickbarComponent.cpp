@@ -1,31 +1,142 @@
 #include "pch.h"
 #include "Creative/CreativeQuickbarComponent.h"
+#include "Athena/FortPlayerControllerAthena.h"
+#include "Creative/CreativeUserContentManager.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortKismetLibrary.h"
 #include "GameFramework/Actor.h"
 #include "Hooks.h"
+#include "Items/FortInventory.h"
+#include "Items/FortItem.h"
 #include "Log.h"
+#include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
 #include <format>
+#include <memory>
 #include <vector>
+
+void UCreativeQuickbarComponent::GiveSlotItem(AFortPlayerControllerAthena* FortPC, UFortCreativeUserPrefabItemDefinition* Definition)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const Inventory = FortPC->WorldInventory;
+    const auto Find = [Inventory, Definition]() -> UFortWorldItem*
+    {
+        if (Inventory)
+        {
+            TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+            for (UFortWorldItem* Instance : Instances)
+            {
+                if (Instance && static_cast<UFortItemDefinition*>(Instance->ItemEntry.ItemDefinition) == Definition)
+                {
+                    return Instance;
+                }
+            }
+        }
+        return nullptr;
+    };
+    if (!Find())
+    {
+        UFortKismetLibrary::K2_GiveItemToPlayer(FortPC, Definition, 1, false, -1);
+    }
+    if (UFortWorldItem* const Item = Find())
+    {
+        FFortItemEntry& Entry = Item->ItemEntry;
+        if (Entry.GetIntValue(EFortItemEntryState::GetCreativeUserPrefabHasContent()) == 0)
+        {
+            Entry.SetStateValue(EFortItemEntryState::GetCreativeUserPrefabHasContent(), 1);
+        }
+    }
+#endif
+}
+
+void UCreativeQuickbarComponent::UpdateSlotItems(bool bGive)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerControllerAthena* const FortPC = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    UCreativeUserContentManager* const Manager = FortPC ? FortPC->GetCreativeUserContentManager() : nullptr;
+    if (!Manager || !Member_QuickbarSlotItemDefinitions.IsAvailable())
+    {
+        return;
+    }
+    const TArray<UFortCreativeUserPrefabItemDefinition*>& Definitions = QuickbarSlotItemDefinitions;
+    for (UFortCreativeUserPrefabItemDefinition* Definition : Definitions)
+    {
+        if (!Definition || !Manager->FindContent(Definition->UserSaveContentName))
+        {
+            continue;
+        }
+        if (bGive)
+        {
+            GiveSlotItem(FortPC, Definition);
+        }
+        else
+        {
+            UFortKismetLibrary::K2_RemoveItemFromPlayer(FortPC, Definition, -1, true);
+        }
+    }
+#endif
+}
+
+const wchar_t* UCreativeQuickbarComponent::AddToSlot(const TArray<AActor*>& Actors, int32_t SlotIndex)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerControllerAthena* const FortPC = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    UCreativeUserContentManager* const Manager = FortPC ? FortPC->GetCreativeUserContentManager() : nullptr;
+    if (!Manager)
+    {
+        return L"the player has no content manager";
+    }
+    if (!Member_QuickbarSlotItemDefinitions.IsAvailable() || EFortItemEntryState::GetCreativeUserPrefabHasContent() == Reflection::InvalidEnumValue)
+    {
+        return L"this build's slot items weren't found";
+    }
+    const TArray<UFortCreativeUserPrefabItemDefinition*>& Definitions = QuickbarSlotItemDefinitions;
+    UFortCreativeUserPrefabItemDefinition* const Definition = SlotIndex >= 0 && SlotIndex < Definitions.Num() ? Definitions[SlotIndex] : nullptr;
+    if (!Definition)
+    {
+        return L"no such slot";
+    }
+    if (!FortPC->IsCreativeModeEnabledOnServer())
+    {
+        return L"no edit rights here";
+    }
+    AFortPawn* const Pawn = FortPC->MyFortPawn;
+    AFortCreativeMoveTool* const Phone = Pawn ? Cast<AFortCreativeMoveTool>(static_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))) : nullptr;
+    if (!Phone)
+    {
+        return L"the phone isn't in hand";
+    }
+    std::shared_ptr<FCreativeUserContent> Content = Phone->SaveActorsToContent(FortPC, Actors);
+    if (!Content)
+    {
+        return L"the phone can't copy the selection";
+    }
+    Manager->SetContent(Definition->UserSaveContentName, std::move(Content));
+    GiveSlotItem(FortPC, Definition);
+    return nullptr;
+#else
+    return L"";
+#endif
+}
 
 void UCreativeQuickbarComponent::ServerAddToQuickBar_Implementation(const TArray<AActor*>& Actors, int32_t DesiredSlotIndex)
 {
-    // Core's (no build has the body), as AFortCreativeMoveTool::ServerAddToQuickBar_Implementation before 9.40: the client
-    // keeps its own ULevelSaveRecord of the selection (CurrentQuickbarRequestSaveRecord) until ClientAddToQuickBarComplete
-    // says which slot took it. The prefab item is the profile's (MCP), so the server answers with the slot it was asked
-    // for when the selection is still there.
-    bool bSelectionValid = Actors.Num() > 0;
-    for (AActor* Actor : Actors)
-    {
-        bSelectionValid = bSelectionValid && Actor && !Actor->IsPendingKill();
-    }
+    // Core's (no build has the body). The client (PopulateQuickbarSlotFromSelection, 11.10 0x16506E0) sends the selection
+    // and the slot, plays its effect, and keeps a ULevelSaveRecord of the selection (CurrentQuickbarRequestSaveRecord) for
+    // the slot's thumbnail until ClientAddToQuickBarComplete (0x163A7E0) says which slot took it. The slot itself fills with
+    // the item.
+    const wchar_t* const Refusal = AddToSlot(Actors, DesiredSlotIndex);
+    const int32_t SlotPutIn = Refusal ? -1 : DesiredSlotIndex;
+    Log::Info(L"Creative quickbar: {} adds {} actor(s) (the first {}) to slot {}: answered {}{}{}", GetNameSafe(reinterpret_cast<UObject*>(GetOwner())).ToStdString(), Actors.Num(),
+        GetNameSafe(Actors.Num() > 0 ? reinterpret_cast<UObject*>(Actors[0]) : nullptr).ToStdString(), DesiredSlotIndex, SlotPutIn, Refusal ? L", " : L"", Refusal ? Refusal : L"");
     Reflection::FParams Params(FindStaticFunction_ClientAddToQuickBarComplete(), true);
-    if (Params.Set(L"SlotPutIn", bSelectionValid ? DesiredSlotIndex : -1))
+    if (Params.Set(L"SlotPutIn", SlotPutIn))
     {
         Params.Call(this);
     }
@@ -36,15 +147,15 @@ void UCreativeQuickbarComponent::ServerAddToQuickBar_ImplementationHK(UCreativeQ
     This->ServerAddToQuickBar_Implementation(Actors, DesiredSlotIndex);
 }
 
-UCreativeQuickbarComponent* UCreativeQuickbarComponent::CreateFor(AActor* Controller, UClass* Class)
+UActorComponent* UCreativeQuickbarComponent::CreateFor(AActor* Controller, UClass* Class)
 {
 #if WITH_SERVER_CODE
     UWorld* const World = Controller ? Controller->GetWorld() : nullptr;
-    if (!World || !Class || !Class->IsChildOf(StaticClass()) || !RegisterComponentWithWorld)
+    if (!World || !Class || !Class->IsChildOf(UActorComponent::StaticClass()) || !RegisterComponentWithWorld)
     {
         return nullptr;
     }
-    UCreativeQuickbarComponent* const Component = NewObject<UCreativeQuickbarComponent>(reinterpret_cast<UObject*>(Controller), Class);
+    UActorComponent* const Component = NewObject<UActorComponent>(reinterpret_cast<UObject*>(Controller), Class);
     if (Component)
     {
         Reflection::FParams Params(Component->FindFunction(FName(L"SetIsReplicated", FNAME_Find)), true);
@@ -72,6 +183,7 @@ void UCreativeQuickbarComponent::RestoreStrippedServerFunctions()
     const std::vector<uintptr_t> Registers = Finder::StringRefs(L"RegisterComponentWithWorld: (%s) Already registered. Aborting.");
     RegisterComponentWithWorld = reinterpret_cast<decltype(RegisterComponentWithWorld)>(Registers.empty() ? 0 : Finder::FunctionStart(Registers.front()));
     Log::Info(L"Finder: UActorComponent::RegisterComponentWithWorld 0x{:X}", RegisterComponentWithWorld ? reinterpret_cast<uintptr_t>(RegisterComponentWithWorld) - Finder::ImageBase() : 0);
+    UFortCreativeUserPrefabItemDefinition::RestoreStrippedServerFunctions();
     // 9.40: execServerAddToQuickBar 0x1BDFCC0 calls slot 0x7B (+0x3D8), the shared empty function 0x36A620 in
     // UCreativeQuickbarComponent's vtable (0x46B6320); its _Validate (slot 0x7A) returns true.
     const int32_t Index = Finder::ImplementationIndex(Function);

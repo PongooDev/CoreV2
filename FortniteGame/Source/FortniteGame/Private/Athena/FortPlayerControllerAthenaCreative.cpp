@@ -9,6 +9,7 @@
 #include "Athena/PhysicsObject.h"
 #include "Creative/FortAthenaCreativePortal.h"
 #include "Creative/CreativeQuickbarComponent.h"
+#include "Creative/CreativeUserContentManager.h"
 #include "Creative/FortCreativeMoveTool.h"
 #include "Creative/FortCreativePortalManager.h"
 #include "Creative/FortLevelSaveComponent.h"
@@ -1558,9 +1559,33 @@ void AFortPlayerControllerAthena::CreateCreativeQuickbarComponent()
     const TAssetSubclassOf<UClass>& QuickbarClass = CreativeQuickbarClass;
     UObject* const Quickbar = UCreativeQuickbarComponent::CreateFor(this, QuickbarClass.LoadSynchronous());
     CreativeQuickbarComponent = Quickbar;
+    // The content manager's creation is stripped the same way (11.10: the controller's EndPlay, 0x1373AC0, destroys it). The
+    // client needs its own before the first slot fills, for the thumbnail.
+    UClass* const ManagerClass = UCreativeUserContentManager::StaticClass();
+    if (ManagerClass && Member_CreativeUserContentManager.IsAvailable() && !CreativeUserContentManager)
+    {
+        CreativeUserContentManager = UCreativeQuickbarComponent::CreateFor(this, ManagerClass);
+    }
     ForceNetUpdate();
-    Log::Info(L"Creative: {} gets the Creative quickbar ({})", PlayerNameOf(this), Quickbar ? Quickbar->GetName().ToStdString() : std::wstring(L"not made"));
+    Log::Info(L"Creative: {} gets the Creative quickbar ({}, its content manager {})", PlayerNameOf(this), Quickbar ? Quickbar->GetName().ToStdString() : std::wstring(L"not made"),
+        GetCreativeUserContentManager() ? L"made" : L"not made");
 #endif
+}
+
+UCreativeQuickbarComponent* AFortPlayerControllerAthena::GetCreativeQuickbarComponent() const
+{
+    return Member_CreativeQuickbarComponent.IsAvailable() ? Cast<UCreativeQuickbarComponent>(static_cast<UObject*>(CreativeQuickbarComponent)) : nullptr;
+}
+
+UCreativeUserContentManager* AFortPlayerControllerAthena::GetCreativeUserContentManager() const
+{
+    return Member_CreativeUserContentManager.IsAvailable() ? Cast<UCreativeUserContentManager>(static_cast<UObject*>(CreativeUserContentManager)) : nullptr;
+}
+
+bool AFortPlayerControllerAthena::IsCreativeModeEnabledOnServer()
+{
+    Reflection::FParams Params(FindStaticFunction_IsCreativeModeEnabled(), true);
+    return Params.Call(this) && Params.Take<bool>(L"ReturnValue");
 }
 
 void AFortPlayerControllerAthena::HandleCreativeModeEnabledChanged(bool bIsEnabled)
@@ -1571,8 +1596,16 @@ void AFortPlayerControllerAthena::HandleCreativeModeEnabledChanged(bool bIsEnabl
         return;
     }
     const TAssetPtr<UFortWorldItemDefinition>& PhoneReference = CreativeMoveToolItemDefinition;
+    const auto UpdateSlotItems = [this](bool bGive)
+    {
+        if (UCreativeQuickbarComponent* const Quickbar = GetCreativeQuickbarComponent())
+        {
+            Quickbar->UpdateSlotItems(bGive);
+        }
+    };
     if (!bIsEnabled)
     {
+        UpdateSlotItems(false);
         // As 8.51's RevokeItem (K2_RemoveItemFromPlayer, all of them, forced).
         if (UFortWorldItemDefinition* Phone = GetCreativeMoveToolItemDefinition(PhoneReference))
         {
@@ -1596,6 +1629,7 @@ void AFortPlayerControllerAthena::HandleCreativeModeEnabledChanged(bool bIsEnabl
         return;
     }
     CreateCreativeQuickbarComponent();
+    UpdateSlotItems(true);
     // Core's: the definition loads at once on the game thread where Epic's waits for the streamable manager; the grant is
     // the game's own callback either way.
     if (PhoneReference.LoadSynchronous())

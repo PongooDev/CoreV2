@@ -10,11 +10,17 @@
 #include "UObject/ScriptDelegates.h"
 #include "Weapons/FortWeapon.h"
 
+#include <memory>
+
 class AActor;
 class AFortPlayerController;
 class AFortVolume;
 class AFortVolumeManager;
+class AFortPlayerControllerAthena;
 class UFortCreativeUserPrefabItemDefinition;
+class UFortPlaysetItemDefinition;
+class ULevel;
+struct FCreativeUserContent;
 
 // The phone's ways of moving a selection (Creative, from 7.00).
 class UObjectInteractionBehavior : public UActorComponent
@@ -109,6 +115,20 @@ struct FActorTemplateRecord
     uint32_t DataHash = 0;
 };
 
+// A level save record's actor: the template it spawns and where, from the record's centre (11.10 CL-9901083's spawner
+// 0x18CAA60 steps by 0x60 and reads TemplateRecordID, ActorId and the transform).
+struct alignas(16) FActorInstanceRecord
+{
+    uint64_t RecordID = 0;
+    int32_t TemplateRecordID = 0;
+    int32_t Padding = 0;
+    FName ActorId;
+    uint64_t Unknown = 0;
+    FTransform RelativeTransform;
+    uint64_t UnknownTail[2] = {};
+};
+
+static_assert(offsetof(FActorInstanceRecord, ActorId) == 0x10 && offsetof(FActorInstanceRecord, RelativeTransform) == 0x20 && sizeof(FActorInstanceRecord) == 0x60);
 static_assert(sizeof(FActorTemplateRecord::FComponentRecord) == 0x40);
 static_assert(sizeof(FActorTemplateRecord) == 0x58);
 
@@ -130,6 +150,8 @@ class AFortCreativeMoveTool : public AFortWeapon
     DefineUFunction(RemoteClientsUpdateSelectedActors)
     DefineUFunction(MulticastSetCollisionForActor)
     DefineUFunction(HandleCopyPickupPressed)
+    DefineUFunction(ClientAddItemToMoveToolComplete)
+    DefineUFunction(ServerAddItemToMoveTool)
 
 public:
     DefineUProperty(UObjectInteractionBehavior*, ActiveMovementMode)
@@ -165,6 +187,14 @@ public:
         bool bIgnoreStructuralIssues, bool bForPreviewing);
     void ServerSpawnSelectedActorsWithTransform_Implementation(bool bAllowOverlap, bool bAllowGravity, bool bIgnoreStructuralIssues, bool bForPreviewing);
     void ServerAddToQuickBar_Implementation(const TArray<AActor*>& Actors, int32_t DesiredSlotIndex);
+    // The selection as a quickbar slot's content (what the client's own, 11.10 0x1DD9CE0, writes to a ULevelSaveRecord), or
+    // null when the phone couldn't copy it.
+    std::shared_ptr<FCreativeUserContent> SaveActorsToContent(AFortPlayerControllerAthena* FortPC, const TArray<AActor*>& Actors);
+    // Restored with the server's use of the slots: the content's actors spawned before the player and taken as a copied
+    // selection is (ServerDuplicateStartInteracting), then ClientAddItemToMoveToolComplete (11.00+).
+    bool AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content);
+    // 11.00+: a prefab from the Creative menu, spawned and taken the same way.
+    void ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UFortPlaysetItemDefinition* PlaysetToSpawn);
     // 9.10+.
     void ServerClearQuickBarSlot_Implementation(int32_t DesiredSlotIndex);
 
@@ -176,6 +206,12 @@ private:
     void CalculateBounds(FTransform& OutSelectionToWorld, FBox& OutSelectionSpaceActorsBounds);
     AActor* SpawnActorWithTransform(AActor* ActorToSpawn, FTransform TargetTransform, bool bAllowGravity, bool bAllowOverlap, bool bIgnoreStructuralIssues,
         bool bForPreviewing);
+    static void ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UFortPlaysetItemDefinition* PlaysetToSpawn);
+    // The playset's own record (LevelSaveRecord) as content; null without one.
+    std::shared_ptr<FCreativeUserContent> ReadPlaysetContent(UFortPlaysetItemDefinition* Playset);
+    // The actor a level save record describes, with the record's properties (bForPreviewing: off the structural grid).
+    static AActor* SpawnActorFromTemplate(UWorld* World, const FActorTemplateRecord& Template, const FTransform& TargetTransform, ULevel* Level, AFortPlayerController* Controller,
+        AFortVolumeManager* VolumeManager, bool bForPreviewing);
     UObjectInteractionBehavior* DetermineActorMoveMode(const TArray<AActor*>& Actors);
     UObjectInteractionBehavior* GetInteractionBehaviorForActor(AActor* Actor);
     uint8_t GetSelectionPropertyForActors();

@@ -161,6 +161,9 @@ struct FAthenaQuickChatActiveEntry
     UObject* GetContextObject() const;
 };
 
+class UCreativeQuickbarComponent;
+class UCreativeUserContentManager;
+
 // Battle Royale's player controller (from 1.7.2; Athena_PlayerController_C).
 class AFortPlayerControllerAthena : public AFortPlayerController
 {
@@ -487,7 +490,13 @@ public:
     DefineUFunction(IsCreativeQuickbarEnabled)
     DefineUProperty(TAssetSubclassOf<UClass>, CreativeQuickbarClass)
     DefineUProperty(UObject*, CreativeQuickbarComponent)
+    // 9.00+: what the quickbar's slots hold, made with it.
+    DefineUProperty(UObject*, CreativeUserContentManager)
     void CreateCreativeQuickbarComponent();
+    UCreativeQuickbarComponent* GetCreativeQuickbarComponent() const;
+    UCreativeUserContentManager* GetCreativeUserContentManager() const;
+    // IsCreativeModeEnabled: the player may edit the island they are on.
+    bool IsCreativeModeEnabledOnServer();
     void GrantCreativePhoneItemDefLoadedCallback();
     DECLARE_FUNCTION(execGrantCreativePhoneItemDefLoadedCallback);
     // Core's handler of OnCreativeModeEnabledChangedDelegate (bound at each Possess): the phone's load as the creative

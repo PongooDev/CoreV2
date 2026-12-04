@@ -473,9 +473,15 @@ void UFortServerBotManagerAthena::GetBotNameCall(UFortServerBotManagerAthena* Th
     }
 }
 
-void UFortServerBotManagerAthena::HookGetBotNameCall(uint8_t* Call)
+void UFortServerBotManagerAthena::GetBotNameAndAccountIdCall(UFortServerBotManagerAthena* This, FString& OutName, FString& OutAccountId)
 {
-    Hooks::RedirectCall(L"UFortServerBotManagerAthena::GetBotName", Call, reinterpret_cast<void*>(&GetBotNameCall));
+    OutAccountId.Reset();
+    GetBotNameCall(This, OutName);
+}
+
+void UFortServerBotManagerAthena::HookGetBotNameCall(uint8_t* Call, bool bTakesAccountId)
+{
+    Hooks::RedirectCall(L"UFortServerBotManagerAthena::GetBotName", Call, bTakesAccountId ? reinterpret_cast<void*>(&GetBotNameAndAccountIdCall) : reinterpret_cast<void*>(&GetBotNameCall));
 }
 
 bool UFortServerBotManagerAthena::PickBusDropFoundation(FVector& OutLocation)

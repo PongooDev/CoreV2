@@ -1303,9 +1303,10 @@ void AFortAthenaAIBotController::HookCallSites()
     {
         return;
     }
-    if (uint8_t* const Call = Finder::BotPlayerNameCall(Member_CachedBotManager.GetOffsetChecked(), Member_BotPlayerName.GetOffsetChecked()))
+    bool bTakesAccountId = false;
+    if (uint8_t* const Call = Finder::BotPlayerNameCall(Member_CachedBotManager.GetOffsetChecked(), Member_BotPlayerName.GetOffsetChecked(), bTakesAccountId))
     {
-        UFortServerBotManagerAthena::HookGetBotNameCall(Call);
+        UFortServerBotManagerAthena::HookGetBotNameCall(Call, bTakesAccountId);
     }
 #endif
 }

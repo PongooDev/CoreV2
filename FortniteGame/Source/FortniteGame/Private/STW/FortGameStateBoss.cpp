@@ -195,7 +195,8 @@ void AFortGameStateBoss::HookNatives()
         {
             return;
         }
-        if (!Finder::ExecRunsStub(Function))
+        // 11.20's BossKilled frees its tag parameter after the call, so the stub's call isn't its exec's last.
+        if (!Finder::ExecRunsStub(Function) && !Finder::StrippedBodyCall(Function, &Finder::IsStubFunction))
         {
             Log::Info(L"Finder: AFortGameStateBoss::{} is native in this build", Name);
             return;

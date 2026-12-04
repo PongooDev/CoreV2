@@ -13611,7 +13611,8 @@ bool Finder::ResolveWorldItemSetNumInStackLive(ptrdiff_t RegenCooldownOffset, pt
             const uint8_t ModRm = Byte(Site + 2);
             bLoadsItemEntry = Site + 7 <= End && (ModRm & 0xC0) == 0x80 && (ModRm & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Site + 3) == ItemEntryOffset;
         }
-        return bLoadsItemEntry && FindInstruction(Function, End, { 0x80, 0x38, 0x03 }) != 0;
+        // 11.20 (CL-10297577 0x1986C50): cmp byte ptr [rax+0F0h], 3 in one instruction.
+        return bLoadsItemEntry && (FindInstruction(Function, End, { 0x80, 0x38, 0x03 }) != 0 || FindInstruction(Function, End, { 0x80, 0xB8, -1, -1, 0x00, 0x00, 0x03 }) != 0);
     };
     const auto IsSetNumInStackSlot = [WorldItemVTable, &IsSetNumInStackBody](int32_t Slot)
     {
@@ -14565,6 +14566,15 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
             InterfaceOffset = InterfaceOffset < 0 || Offset == static_cast<int32_t>(PlayerControllerSize) ? Offset : InterfaceOffset;
         }
     }
+    // 11.20 (CL-10297577 0x150F760) keeps the earner in rsi first: "mov rsi, rdx; ...; lea rcx, [rsi+628h]".
+    const uintptr_t KeepsEarner = InterfaceOffset < 0 ? FindInstruction(Function, std::min(Function + 0x20, End), { 0x48, 0x8B, 0xF2 }) : 0;
+    for (uintptr_t At = KeepsEarner; At && At + 7 <= End && InterfaceOffset < 0; ++At)
+    {
+        if ((Byte(At) & 0xFB) == 0x48 && Byte(At + 1) == 0x8D && (Byte(At + 2) & 0xC7) == 0x86)
+        {
+            InterfaceOffset = *reinterpret_cast<const int32_t*>(At + 3);
+        }
+    }
     const uintptr_t ImageBase = Finder::ImageBase();
     const uintptr_t ImageEnd = ImageBase + reinterpret_cast<const IMAGE_NT_HEADERS*>(ImageBase + reinterpret_cast<const IMAGE_DOS_HEADER*>(ImageBase)->e_lfanew)->OptionalHeader.SizeOfImage;
     const auto HasInterfaceThere = [InterfaceOffset, ImageBase, ImageEnd](const wchar_t* ClassPath)
@@ -15439,6 +15449,21 @@ uint8_t* Finder::BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerCl
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+namespace
+{
+    // 11.20 (CL-10297577 0x151CD90): the item's PostActorSpawn is only movss xmm2, [rcx+Skill]; jmp to the body it shares with
+    // UBotELOSpawningInfo's (0x151CBF0, which starts with test rdx, rdx). Returns that body, 0 for any other function.
+    uintptr_t PlayerBotPostActorSpawnBody(uintptr_t Function, int32_t SkillOffset)
+    {
+        if (!Finder::BodyIs(Function, { 0xF3, 0x0F, 0x10, 0x91 }) || *reinterpret_cast<const int32_t*>(Function + 4) != SkillOffset || Byte(Function + 8) != 0xE9)
+        {
+            return 0;
+        }
+        const uintptr_t Body = Finder::RelativeTarget(Function + 8, 1, 5);
+        return IsInText(Body) && Finder::BodyIs(Body, { 0x48, 0x85, 0xD2 }) ? Body : 0;
+    }
+}
+
 int32_t Finder::PlayerBotPostActorSpawnIndex(int32_t SkillOffset, int32_t StartupInventoryOffset)
 {
     // 11.00 CL-9562734 slot 0x55 (0x14571E0), CL-9603448 the same slot (0x1457950): test rdx, rdx; jz; ...
@@ -15451,6 +15476,12 @@ int32_t Finder::PlayerBotPostActorSpawnIndex(int32_t SkillOffset, int32_t Startu
     for (int32_t Index = 0; ItemVTable && ParentVTable && SkillOffset > 0 && StartupInventoryOffset > 0 && Index < 0x100; ++Index)
     {
         const uintptr_t Own = VTableEntry(ItemVTable, Index);
+        if (Own && Own != VTableEntry(ParentVTable, Index) && PlayerBotPostActorSpawnBody(Own, SkillOffset))
+        {
+            ++Matches;
+            Found = Index;
+            continue;
+        }
         if (!Own || Own == VTableEntry(ParentVTable, Index) || Byte(Own) != 0x48 || Byte(Own + 1) != 0x85 || Byte(Own + 2) != 0xD2)
         {
             continue;
@@ -15475,6 +15506,10 @@ uint8_t* Finder::BotControllerSetStartupInventoryCall(uintptr_t PostActorSpawn, 
     // PostActorSpawn calls the bot manager's configure step (11.00 CL-9562734 0x13C6EC0), which calls
     // AFortAthenaAIBotController::SetStartupInventory (0x109D700, call 0x13C7036): push rdi; sub rsp, 30h; mov rdi, rcx;
     // test rdx, rdx; jz +7; mov [rcx+498h], rdx (StartupInventory).
+    if (PostActorSpawn && Finder::BodyIs(PostActorSpawn, { 0xF3, 0x0F, 0x10, 0x91 }))
+    {
+        PostActorSpawn = PlayerBotPostActorSpawnBody(PostActorSpawn, *reinterpret_cast<const int32_t*>(PostActorSpawn + 4));
+    }
     uintptr_t Found = 0;
     int32_t Matches = 0;
     for (const auto& [ConfigureSite, Configure] : PostActorSpawn ? Finder::DecodedDirectCalls(PostActorSpawn) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
@@ -17918,6 +17953,38 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
             }
         }
     }
+    // The stripped handler 11.00 on binds, below.
+    const auto PayloadLeas = [](uintptr_t Candidate)
+    {
+        std::vector<uintptr_t> Found;
+        for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Candidate))
+        {
+            const uint8_t* Body = reinterpret_cast<const uint8_t*>(Taken);
+            if (IsInText(Taken) && IsInText(Taken + 12) && Body[0] == 0x49 && Body[1] == 0x8B && Body[2] == 0x09 && Body[3] == 0x48 && Body[4] == 0x85
+                && Body[5] == 0xC9 && Body[6] == 0x0F && Body[7] == 0x85 && Body[12] == 0xC3)
+            {
+                Found.push_back(Lea);
+            }
+        }
+        return Found;
+    };
+    // 11.20 (CL-10297577 0x1C52BE0) reads the Num through r13 again (cmp dword ptr [r13+7A0h], 0), and another of
+    // ApplyGadgetData's calls (0xA35040, the ability system's) reads something at the same offset plainly and binds nothing.
+    if (Candidates == 1 && Leas.empty() && PayloadLeas(Function).empty())
+    {
+        uintptr_t Binder = 0;
+        int32_t Binders = 0;
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(ApplyGadgetData))
+        {
+            if (Target != Function && Target != Binder && IsInText(Target) && Finder::FunctionStart(Target) == Target && Finder::ReadsMemberAt(Target, TrackedAttributesNum, true)
+                && !PayloadLeas(Target).empty())
+            {
+                Binder = Target;
+                ++Binders;
+            }
+        }
+        Function = Binders == 1 ? Binder : Function;
+    }
     if (Candidates != 1)
     {
         Log::Error(L"Finder: AFortPlayerControllerZone::ApplyGadgetItemAttributeSet not found ({} of ApplyGadgetData's calls at 0x{:X} read the tracked attributes' Num +0x{:X})",
@@ -17931,15 +17998,7 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
     // address. Looked for only where no shared empty function is bound.
     if (Leas.empty())
     {
-        for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Function))
-        {
-            const uint8_t* Body = reinterpret_cast<const uint8_t*>(Taken);
-            if (IsInText(Taken) && IsInText(Taken + 12) && Body[0] == 0x49 && Body[1] == 0x8B && Body[2] == 0x09 && Body[3] == 0x48 && Body[4] == 0x85
-                && Body[5] == 0xC9 && Body[6] == 0x0F && Body[7] == 0x85 && Body[12] == 0xC3)
-            {
-                Leas.push_back(Lea);
-            }
-        }
+        Leas = PayloadLeas(Function);
         Bind.bAttributePayload = !Leas.empty();
     }
     if (Leas.empty())
@@ -23736,7 +23795,12 @@ ptrdiff_t Finder::BotPawnWeaponDelegateOffset(uintptr_t BecomeRelevant, ptrdiff_
     const uintptr_t End = IsInText(BecomeRelevant) && Finder::FunctionStart(BecomeRelevant) == BecomeRelevant ? Finder::FunctionEnd(BecomeRelevant) : 0;
     const int32_t Pawn = static_cast<int32_t>(PlayerBotPawnOffset);
     // mov r15, [rsi+PlayerBotPawn] (4C 8B BE disp32), then add r15, imm32 (49 81 C7 imm32) within the next few instructions.
-    const uintptr_t Load = End && PlayerBotPawnOffset > 0 ? FindInstruction(BecomeRelevant, End, { 0x4C, 0x8B, 0xBE, Pawn & 0xFF, (Pawn >> 8) & 0xFF, (Pawn >> 16) & 0xFF, (Pawn >> 24) & 0xFF }) : 0;
+    uintptr_t Load = End && PlayerBotPawnOffset > 0 ? FindInstruction(BecomeRelevant, End, { 0x4C, 0x8B, 0xBE, Pawn & 0xFF, (Pawn >> 8) & 0xFF, (Pawn >> 16) & 0xFF, (Pawn >> 24) & 0xFF }) : 0;
+    // 11.20 (CL-10297577 0x13143F0) has the controller in r14: mov r15, [r14+PlayerBotPawn] (0x13147E2).
+    if (!Load && End && PlayerBotPawnOffset > 0)
+    {
+        Load = FindInstruction(BecomeRelevant, End, { 0x4D, 0x8B, 0xBE, Pawn & 0xFF, (Pawn >> 8) & 0xFF, (Pawn >> 16) & 0xFF, (Pawn >> 24) & 0xFF });
+    }
     const uintptr_t Add = Load ? FindInstruction(Load + 7, std::min(Load + 0x60, End), { 0x49, 0x81, 0xC7 }) : 0;
     const int32_t Offset = Add ? *reinterpret_cast<const int32_t*>(Add + 3) : 0;
     if (Offset <= 0 || Offset > 0x10000)
@@ -23748,8 +23812,9 @@ ptrdiff_t Finder::BotPawnWeaponDelegateOffset(uintptr_t BecomeRelevant, ptrdiff_
     return Offset;
 }
 
-uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset)
+uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset, bool& bOutTakesAccountId)
 {
+    bOutTakesAccountId = false;
     // 11.00 CL-9562734 0x1095850, the bot controller's name step (the configure's loadout step 0x108F030 calls it): with
     // a CachedBotManager and neither bot name cvar set, mov rcx, [r15+CachedBotManager] ... lea rdx, [r15+BotPlayerName];
     // call 0x13BEE60, the manager's name pick, whose body is only BotPlayerName.Reset(). With the name still empty the
@@ -23762,6 +23827,22 @@ uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t B
     const bool bManager = Function && CachedBotManagerOffset > 0
         && FindInstruction(Function, Lea ? Lea : Window, { 0x48, 0x8B, -1, Manager & 0xFF, (Manager >> 8) & 0xFF, (Manager >> 16) & 0xFF, (Manager >> 24) & 0xFF }) != 0;
     const uintptr_t Pick = Lea && (Byte(Lea + 2) & 0x38) == 0x10 ? Finder::RelativeTarget(Lea + 7, 1, 5) : 0;
+    // 11.20 (CL-10297577 0x1130B10): the pick (call 0x147C520 at 0x1130BD2, 0xC2 bytes in) also gives an account id for the bot,
+    // lea r8, [rsp+40h] before it; its body empties both. An id left empty keeps the one made from the name
+    // (BotsUniqueIDUseValidAccountID).
+    if (!Lea && Function && BotPlayerNameOffset > 0)
+    {
+        const uintptr_t WithId = FindInstruction(Function, Function + 0x100, { 0x49, 0x8D, 0x97, Name & 0xFF, (Name >> 8) & 0xFF, (Name >> 16) & 0xFF, (Name >> 24) & 0xFF, 0xE8 });
+        const uintptr_t PickWithId = WithId ? Finder::RelativeTarget(WithId + 7, 1, 5) : 0;
+        if (IsInText(PickWithId) && Finder::BodyIs(PickWithId, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x7A, 0x0C, 0x00, 0x49, 0x8B, 0xD8, 0x48, 0x8B, 0xC2, 0xC7, 0x42, 0x08, 0x00, 0x00, 0x00, 0x00 })
+            && FindInstruction(Function, WithId, { 0x49, 0x8B, 0x8F, Manager & 0xFF, (Manager >> 8) & 0xFF, (Manager >> 16) & 0xFF, (Manager >> 24) & 0xFF }))
+        {
+            bOutTakesAccountId = true;
+            Log::Info(L"Finder: the bot controller's name step 0x{:X} calls the bot manager's name pick 0x{:X} (stripped: it only empties the name and the account id) at 0x{:X}", Function - Finder::ImageBase(),
+                PickWithId - Finder::ImageBase(), WithId + 7 - Finder::ImageBase());
+            return reinterpret_cast<uint8_t*>(WithId + 7);
+        }
+    }
     // A leaf without unwind data: cmp dword [rdx+0Ch], 0; mov rax, rdx; mov dword [rdx+8], 0 (FString::Reset of the out name).
     const bool bStripped = IsInText(Pick) && Finder::BodyIs(Pick, { 0x83, 0x7A, 0x0C, 0x00, 0x48, 0x8B, 0xC2, 0xC7, 0x42, 0x08, 0x00, 0x00, 0x00, 0x00 });
     if (!bManager || !bStripped)
@@ -24549,6 +24630,11 @@ bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathC
                 for (uintptr_t Site = AfterCause; Site + 7 <= Limit && !Copy; ++Site)
                 {
                     Copy = (Byte(Site) & 0xFB) == 0x48 && IsDisp32Access(Site + 1, 0x89, -1, DeathInfoOffset) ? Site : 0;
+                }
+                // 11.20 (CL-10297577 0x14635D0) has the player state in r15: "mov [r15+1240h], rax" (0x1463D27).
+                for (uintptr_t Site = AfterCause; Site + 7 <= Limit && !Copy; ++Site)
+                {
+                    Copy = (Byte(Site) & 0xFB) == 0x49 && IsDisp32Access(Site + 1, 0x89, -1, DeathInfoOffset) ? Site : 0;
                 }
                 uintptr_t Initialize = 0;
                 for (uintptr_t Site = Copy; Site && Site + 7 <= std::min(Limit, Copy + 0x80) && !Initialize; ++Site)

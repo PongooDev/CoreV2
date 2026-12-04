@@ -636,7 +636,7 @@ namespace Finder
     ptrdiff_t BotPawnWeaponDelegateOffset(uintptr_t BecomeRelevant, ptrdiff_t PlayerBotPawnOffset);
     // From 11.00: the bot controller's name step's call to the bot manager's name pick, where that pick is stripped to
     // emptying the name (CL-9562734 0x10958A2 into 0x13BEE60). Null where not found or not stripped.
-    uint8_t* BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset);
+    uint8_t* BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset, bool& bOutTakesAccountId);
     // From 11.00: the bot controller's behavior tree start and the bot manager's bCanActivateBotsBrain offset it reads
     // (Natives), off the configure step's "Can't configure player bots if no BotMutator set" log. False where not found.
     bool ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset);

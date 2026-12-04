@@ -180,7 +180,7 @@ public:
     // own fallback.
     void GetBotName(FString& OutName);
     // Redirects the controller's name step's call (Finder::BotPlayerNameCall) to GetBotName.
-    static void HookGetBotNameCall(uint8_t* Call);
+    static void HookGetBotNameCall(uint8_t* Call, bool bTakesAccountId);
 
     // The bot's UniqueId (Core's name; 21.40 keeps a separate AFortPlayerStateAthena::BotUniqueId, 11.00 has neither).
     // 11.00's team and squad maps (game state +0x1470/+0x14A8) are filled only by id: AFortGameStateAthena::
@@ -312,4 +312,6 @@ private:
     DECLARE_FUNCTION(execOnLootActorDestroyed);
     static inline UFunction* LootActorDestroyedFunction = nullptr;
     static void GetBotNameCall(UFortServerBotManagerAthena* This, FString& OutName);
+    // 11.20 on.
+    static void GetBotNameAndAccountIdCall(UFortServerBotManagerAthena* This, FString& OutName, FString& OutAccountId);
 };

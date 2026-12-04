@@ -573,8 +573,33 @@ namespace
                 Sites = { RevertSite, SetSite, Calls[Index + 2].second };
                 break;
             }
+            // 11.20 (CL-10297577 0x142F0E0) sorts the options into a map of its own between the two (0x1411AB0).
+            if (Index + 3 < Calls.size() && IsVoidStub(RevertTarget) && !IsFalseStub(SetTarget) && IsFalseStub(Calls[Index + 2].second) && PassesMember(RevertSite, MemberOffset)
+                && PassesMember(Calls[Index + 2].first, MemberOffset))
+            {
+                Sites = { RevertSite, Calls[Index + 2].first, Calls[Index + 3].second };
+                break;
+            }
         }
         return Sites;
+    }
+
+    // The one call Function makes of the shared return-false function on the member at MemberOffset, or 0.
+    uintptr_t FindFalseStubSite(uintptr_t Function, int32_t MemberOffset, int32_t MaxBack)
+    {
+        uintptr_t Found = 0;
+        for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (IsFalseStub(Target) && PassesMember(Site, MemberOffset, MaxBack))
+            {
+                if (Found)
+                {
+                    return 0;
+                }
+                Found = Site;
+            }
+        }
+        return Found;
     }
 
     struct FBeginPlaySites
@@ -787,6 +812,13 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
         }
     }
 
+    // 11.20 (CL-10297577) has no SetPropertyOverrides(FPropertyOverrideData) any more (the volume link's), and two new writers of
+    // one option each: AddOrUpdatePropertyOverrides (0x1402E20, SetPropertyOverrides(TMap, true) without the revert) and
+    // RemovePropertyOverride (0x1428570).
+    const uintptr_t AddSite = FindFalseStubSite(ExecImplementation(L"/Script/FortniteGame.FortMutatorListComponent:AddOrUpdatePropertyOverrides"), PropertyOverrideArrayOffset, 16);
+    const uintptr_t ListRemoveSite = FindFalseStubSite(ExecImplementation(L"/Script/FortniteGame.FortMutatorListComponent:RemovePropertyOverride"), PropertyOverrideArrayOffset, 16);
+    const bool bHasSingleWriters = AddSite && ListRemoveSite;
+
     uintptr_t RemoveSite = 0;
     const uintptr_t RemoveOverrides = ExecImplementation(L"/Script/FortniteGame.FortActorOptionsComponent:RemovePropertyOverrides");
     for (const auto& [Site, Target] : RemoveOverrides ? Finder::DecodedDirectCalls(RemoveOverrides) : std::vector<std::pair<uintptr_t, uintptr_t>>())
@@ -807,7 +839,7 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     const uintptr_t ApplyToObject = LastCallTarget(ApplyToTarget);
     const uintptr_t ImportPropertyData = LastCallTarget(LastCallTarget(ApplyToObject));
 
-    if (!Island.SetPropertyOverrides || !Link.SetPropertyOverrides || !RemoveSite || !OptionsBeginPlay.SetPropertyOverrides || !MutatorListBeginPlay.SetPropertyOverrides
+    if (!Island.SetPropertyOverrides || (!Link.SetPropertyOverrides && !bHasSingleWriters) || !RemoveSite || !OptionsBeginPlay.SetPropertyOverrides || !MutatorListBeginPlay.SetPropertyOverrides
         || !ApplyToTarget || !ApplyToObject || !ImportPropertyData || GetOptionValueFromNameOffset < 0)
     {
         Log::Error(L"Finder: FPropertyOverrideData's writers are stripped, but their restoration is missing a part (island {}, volume link {}, remove {}, "
@@ -828,10 +860,22 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
         reinterpret_cast<void*>(&RevertToDefaultsCall));
     Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(Island.SetPropertyOverrides),
         reinterpret_cast<void*>(&SetPropertyOverridesFromMapCall));
-    Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides(FPropertyOverrideData) -> FPropertyOverrideData::RevertToDefaults",
-        reinterpret_cast<uint8_t*>(Link.RevertToDefaults), reinterpret_cast<void*>(&RevertToDefaultsCall));
-    Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides(FPropertyOverrideData) -> FPropertyOverrideData::SetPropertyOverrides",
-        reinterpret_cast<uint8_t*>(Link.SetPropertyOverrides), reinterpret_cast<void*>(&SetPropertyOverridesFromDataCall));
+    if (Link.SetPropertyOverrides)
+    {
+        Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides(FPropertyOverrideData) -> FPropertyOverrideData::RevertToDefaults",
+            reinterpret_cast<uint8_t*>(Link.RevertToDefaults), reinterpret_cast<void*>(&RevertToDefaultsCall));
+        Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides(FPropertyOverrideData) -> FPropertyOverrideData::SetPropertyOverrides",
+            reinterpret_cast<uint8_t*>(Link.SetPropertyOverrides), reinterpret_cast<void*>(&SetPropertyOverridesFromDataCall));
+    }
+    if (bHasSingleWriters)
+    {
+        Hooks::RedirectCall(L"UFortMutatorListComponent::AddOrUpdatePropertyOverrides -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(AddSite),
+            reinterpret_cast<void*>(&SetPropertyOverridesFromMapCall));
+        Hooks::RedirectCall(L"UFortMutatorListComponent::RemovePropertyOverride -> FPropertyOverrideData::RemovePropertyOverride", reinterpret_cast<uint8_t*>(ListRemoveSite),
+            reinterpret_cast<void*>(&RemovePropertyOverrideCall));
+        Log::Info(L"Finder: UFortMutatorListComponent's writers of one option are stripped, restored (add or update +0x{:X}, remove +0x{:X})", AddSite - Finder::ImageBase(),
+            ListRemoveSite - Finder::ImageBase());
+    }
     Hooks::RedirectCall(L"UFortMutatorListComponent::BeginPlay -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(MutatorListBeginPlay.SetPropertyOverrides),
         reinterpret_cast<void*>(&SetPropertyOverridesFromOptionsCall));
     Hooks::RedirectCall(L"UFortActorOptionsComponent::BeginPlay -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(OptionsBeginPlay.SetPropertyOverrides),
@@ -846,7 +890,8 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     Log::Info(L"Finder: FPropertyOverrideData's writers are stripped, restored at 7 calls (island +0x{:X}/+0x{:X}, volume link +0x{:X}/+0x{:X}, BeginPlay +0x{:X} and "
         L"+0x{:X}, remove +0x{:X}); SetBaseTarget +0x{:X}, ApplyPropertyOverridesToTarget +0x{:X}, ApplyPropertyOverrideToObject +0x{:X}, ImportPropertyData +0x{:X}, "
         L"GetDefaultOptionValue_Internal vtable +0x{:X}",
-        Island.RevertToDefaults - Base, Island.SetPropertyOverrides - Base, Link.RevertToDefaults - Base, Link.SetPropertyOverrides - Base,
+        Island.RevertToDefaults - Base, Island.SetPropertyOverrides - Base, Link.RevertToDefaults ? Link.RevertToDefaults - Base : 0,
+        Link.SetPropertyOverrides ? Link.SetPropertyOverrides - Base : 0,
         MutatorListBeginPlay.SetPropertyOverrides - Base, OptionsBeginPlay.SetPropertyOverrides - Base, RemoveSite - Base, OptionsBeginPlay.SetBaseTarget - Base,
         ApplyToTarget - Base, ApplyToObject - Base, ImportPropertyData - Base, Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset);
 #endif

@@ -320,11 +320,15 @@ void UFortActorOptionsComponent::HookCallSites()
         const int32_t CanHaveNoOverride = UPlaylistUserOptionBase::CanHaveNoOverrideOffset();
         const std::initializer_list<int32_t> Body = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x80, 0xB9, CanHaveNoOverride & 0xFF, (CanHaveNoOverride >> 8) & 0xFF, 0x00, 0x00, 0x00,
             0x48, 0x8B, 0xDA, 0x74, -1, 0x41, 0x83, 0x78, 0x08, 0x01, 0x7F };
+        // 11.20 (CL-10297577 0x186ED00) adds bAllowNoOverride, tested first: test r9b, r9b; jz.
+        const std::initializer_list<int32_t> BodyAllowNoOverride = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xDA, 0x45, 0x84, 0xC9, 0x74, -1, 0x80, 0xB9, CanHaveNoOverride & 0xFF,
+            (CanHaveNoOverride >> 8) & 0xFF, 0x00, 0x00, 0x00, 0x74, -1, 0x41, 0x83, 0x78, 0x08, 0x01, 0x7F };
         UFunction* NameFromValue = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.PlaylistUserOptionBase:GetOptionValueNameFromValue");
         const uintptr_t Exec = NameFromValue ? reinterpret_cast<uintptr_t>(NameFromValue->GetNativeFunc()) : 0;
         for (const auto& [Site, Target] : Exec ? Finder::DecodedDirectCalls(Exec) : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
-            const std::vector<int32_t> Slots = FindCode(Target, Target + Body.size(), Body) == Target ? Finder::DecodedVirtualCallDisplacements(Target) : std::vector<int32_t>();
+            const bool bNameFromValue = FindCode(Target, Target + Body.size(), Body) == Target || FindCode(Target, Target + BodyAllowNoOverride.size(), BodyAllowNoOverride) == Target;
+            const std::vector<int32_t> Slots = bNameFromValue ? Finder::DecodedVirtualCallDisplacements(Target) : std::vector<int32_t>();
             if (Slots.size() == 1 && Slots[0] > static_cast<int32_t>(sizeof(void*)))
             {
                 GetOptionValueFromNameOffset = Slots[0] - static_cast<int32_t>(sizeof(void*));

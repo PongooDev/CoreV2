@@ -1324,6 +1324,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\GameDataBR.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Cosmetics\AthenaCosmeticItemDefinition.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Cosmetics</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Cosmetics\GameDataCosmetics.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Cosmetics</Filter>
     </ClInclude>

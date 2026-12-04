@@ -824,6 +824,9 @@ namespace Finder
     // (Natives::AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex), where the Storm King's mutator
     // answers it. False on a build without that mutator.
     bool ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive();
+    // AFortAthenaMutator's FortGameModeAthena_InitializeSafeZoneLocations and BeginPlay slots and the game mode's
+    // AFortGameModeAthena_CenterSafeZoneLocations, off AFortAthenaMutator_Storm, which keeps both.
+    bool ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffset);
     bool ResolvePickupGivenLive();
     // AFortGameModeZone::GetStartingItems' slot (Natives::AFortGameModeZone_GetStartingItemsIndex): Battle Royale's game mode's
     // override, the one virtual that copies StartingItems.

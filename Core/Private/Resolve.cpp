@@ -10781,6 +10781,73 @@ bool Finder::ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive()
     return true;
 }
 
+bool Finder::ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortGameModeAthena_CenterSafeZoneLocations != nullptr;
+    }
+    bSearched = true;
+    void** const MutatorVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator");
+    void** const StormVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_Storm");
+    if (!MutatorVTable || !StormVTable || SafeZoneLocationsInitializedOffset <= 0)
+    {
+        return false;
+    }
+    // AFortAthenaMutator_Storm's BeginPlay (CL-9901083 0x14614F0, CL-9728272 0x143FD10): push rbx; sub rsp, 20h; mov rbx,
+    // rcx; call AFortAthenaMutator::BeginPlay; mov rax, [rbx+GameMode]; cmp [rax+bSafeZoneLocationsInitialized], 0; jz;
+    // mov rcx, rbx; add rsp, 20h; pop rbx; jmp its centring (0x1473960). Its FortGameModeAthena_InitializeSafeZoneLocations
+    // (0x14683C0): sub rsp, 28h; call the centring; neg al; sbb al, al; and al, 2; add rsp, 28h; ret. The centring ends in
+    // the game mode's function (0x13042A0), its last call, which sets bSafeZoneLocationsInitialized.
+    const int32_t Initialized = static_cast<int32_t>(SafeZoneLocationsInitializedOffset);
+    int32_t BeginPlayIndex = -1;
+    int32_t InitializeIndex = -1;
+    uintptr_t Centring = 0;
+    for (int32_t Slot = 0; Slot < 0x160 && (BeginPlayIndex < 0 || InitializeIndex < 0); ++Slot)
+    {
+        const uintptr_t Own = VTableEntry(StormVTable, Slot);
+        if (!Own || Own == VTableEntry(MutatorVTable, Slot))
+        {
+            continue;
+        }
+        if (BeginPlayIndex < 0 && Byte(Own) == 0x40 && Byte(Own + 1) == 0x53 && Byte(Own + 9) == 0xE8 && Byte(Own + 21) == 0x80 && Byte(Own + 22) == 0xB8
+            && *reinterpret_cast<const int32_t*>(Own + 23) == Initialized && Byte(Own + 27) == 0x00 && Byte(Own + 38) == 0xE9
+            && RelativeTarget(Own + 9, 1, 5) == VTableEntry(MutatorVTable, Slot))
+        {
+            BeginPlayIndex = Slot;
+            Centring = RelativeTarget(Own + 38, 1, 5);
+        }
+        else if (Centring && Byte(Own) == 0x48 && Byte(Own + 1) == 0x83 && Byte(Own + 2) == 0xEC && Byte(Own + 4) == 0xE8 && RelativeTarget(Own + 4, 1, 5) == Centring)
+        {
+            InitializeIndex = Slot;
+        }
+    }
+    const uintptr_t CentringEnd = Centring ? Finder::FunctionEnd(Centring) : 0;
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = CentringEnd ? Finder::DirectCalls(Centring, CentringEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    // The game mode's function is the call with bKeepCenter in r8b: mov r8b, 1; call; mov al, 1 (the centring's yes).
+    uintptr_t Center = 0;
+    for (const auto& [Site, Target] : Calls)
+    {
+        if (Byte(Site + 5) == 0xB0 && Byte(Site + 6) == 0x01)
+        {
+            Center = Target;
+        }
+    }
+    if (BeginPlayIndex < 0 || InitializeIndex < 0 || !Center)
+    {
+        Log::Info(L"Finder: AFortAthenaMutator_Storm's BeginPlay (slot 0x{:X}), FortGameModeAthena_InitializeSafeZoneLocations (slot 0x{:X}) and the game mode's centring (0x{:X}) not all found, so no mutator centres the storm circles on its locations",
+            BeginPlayIndex, InitializeIndex, Center ? Center - Finder::ImageBase() : 0);
+        return false;
+    }
+    Natives::AFortAthenaMutator_BeginPlayIndex = BeginPlayIndex;
+    Natives::AFortAthenaMutator_InitializeSafeZoneLocationsIndex = InitializeIndex;
+    Natives::AFortGameModeAthena_CenterSafeZoneLocations = reinterpret_cast<decltype(Natives::AFortGameModeAthena_CenterSafeZoneLocations)>(Center);
+    Log::Info(L"Finder: AFortAthenaMutator's BeginPlay is slot 0x{:X}, FortGameModeAthena_InitializeSafeZoneLocations slot 0x{:X}; the game mode centres its safe zone locations at 0x{:X}", BeginPlayIndex,
+        InitializeIndex, Center - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveAshtonMutatorLive(ptrdiff_t VillainLeaderPCOffset, ptrdiff_t VillainLeaderItemDefOffset, ptrdiff_t VillainItemDefsOffset, ptrdiff_t RespawnsRemainingOffset, FAshtonMutatorSites& OutSites)
 {
     // 8.50 (CL-6058028), Endgame. The intact code around three stripped calls:

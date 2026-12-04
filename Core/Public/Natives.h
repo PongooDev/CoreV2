@@ -775,6 +775,14 @@ namespace Natives
     // AFortAthenaMutator's FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied (21.40's name; from 11.10, CL-9901083
     // slot 0xE1): char (Mutator, bool& bOutShouldDefer, AController*); 2 answers. -1 where not found.
     inline int32_t AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex = -1;
+    // AFortAthenaMutator's FortGameModeAthena_InitializeSafeZoneLocations (21.40's name; CL-9901083 slot 0xDC, CL-9728272
+    // 0xDC): char (Mutator); 2 answers. And its BeginPlay (slot 0x61). -1 where not found.
+    inline int32_t AFortAthenaMutator_InitializeSafeZoneLocationsIndex = -1;
+    inline int32_t AFortAthenaMutator_BeginPlayIndex = -1;
+    // The game mode's safe zone locations made around a centre (CL-9901083 0x13042A0; the name is Core's): the map info's
+    // own generation from the current SafeZonePhase on, with bAll every location at the centre itself; then
+    // bSafeZoneLocationsInitialized. The storm mutators' calls pass true for the flag before bAll.
+    inline void (*AFortGameModeAthena_CenterSafeZoneLocations)(AFortGameModeAthena* This, const FVector& Center, bool bKeepCenter, bool bAll) = nullptr;
     inline int32_t IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex = -1;
     inline void (*UFortQueryItemType_Goal_SetContextHelper)(void* ContextData, const FScriptArray& Goals) = nullptr;
     inline ptrdiff_t UNavigationSystem_NavBuildingLockFlags = -1;

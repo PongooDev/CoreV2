@@ -61,6 +61,9 @@ public:
     DefineUProperty(AFortSafeZoneIndicator*, SafeZoneIndicator)
     // Each safe zone's center, picked when the storm starts (index: the phase).
     DefineUProperty(TArray<FVector>, SafeZoneLocations)
+    // Whether they are made (the mutators are asked for them first, FortGameModeAthena_InitializeSafeZoneLocations).
+    DefineUProperty(bool, bSafeZoneLocationsInitialized)
+    static ptrdiff_t SafeZoneLocationsInitializedOffset() { return Member_bSafeZoneLocationsInitialized.IsAvailable() ? Member_bSafeZoneLocationsInitialized.GetOffsetChecked() : -1; }
     // Whether the storm circle is there (the game mode spawned it, SafeZonePhase 0), and whether its phases are held.
     DefineUProperty(bool, bSafeZoneActive)
     DefineUProperty(bool, bSafeZonePaused)

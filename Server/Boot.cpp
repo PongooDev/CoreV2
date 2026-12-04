@@ -33,6 +33,7 @@
 #include "Athena/FortAthenaExitCraftSpawner.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
+#include "Athena/Mutators/FortAthenaMutator_CenterSafezonesOnPOIs.h"
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
@@ -579,6 +580,8 @@ static void InstallHooks()
             AFortAthenaMutator_Encounter::HookNatives();
             // 11.10's Storm King: the team's place only at the end, his weak points' challenge (#905).
             AFortAthenaMutator_DadBro::HookNatives();
+            // The storm circles on given places (9.40+; 11.10's on the Storm King), stripped but for their data (#905).
+            AFortAthenaMutator_CenterSafezonesOnPOIs::HookVTables();
             // 9.00+ deploy-to-vehicle mutators (9.30's Storm Chasers Driftboard): the bus jump's vehicle and its seating (#728).
             AFortAthenaMutator_DeployToVehicle::HookVTables();
             // 8.00+ LTM items: the give-items mutators' natives (Food Fight's glider and grappler, Gun Game, Air Royale; #643).

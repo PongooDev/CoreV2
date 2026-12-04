@@ -41,6 +41,7 @@
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_LoadoutSwap.h"
+#include "Athena/Mutators/FortAthenaMutator_Mash.h"
 #include "Athena/Mutators/FortAthenaMutator_Goose.h"
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "FortMissionTimerComponent.h"
@@ -595,6 +596,8 @@ static void InstallHooks()
             {
                 FFortMutatorIterator::IsAvailable();
             }
+            // 9.21 on, Horde Rush: each area's enemies drop from the area's loot tier group.
+            AFortAthenaMutator_Mash::HookNatives();
             // 10.40's Arsenal (Gun Game): the tier weapons, the server half of OnGamePhaseChanged and the kill handler (#888).
             AFortAthenaMutator_GG::HookNatives();
             // 10.40's The Combine: the player's control type, stripped from DetermineControlType (#850).

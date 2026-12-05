@@ -44,6 +44,14 @@ class EFortMinigameState
     static bool HasTransitioning() { return StaticEnumInfo().FindValue(L"Transitioning") != Reflection::InvalidEnumValue; }
 };
 
+// My Island's "Join in Progress" (10.20+: Spectate, JoinImmediately "Spawn", JoinOnNextRound "Spawn On Next Round").
+class EJoinInProgress
+{
+    DefineUnrealEnum(EJoinInProgress, FortniteGame)
+    // Looked up without the missing-enum error older builds would log.
+    static bool HasJoinOnNextRound();
+};
+
 // My Island's "Revert Class To Default When" (11.00+: Round Ended, Game Ended, the default, or Player Eliminated).
 class EFortMinigameClassResetType
 {

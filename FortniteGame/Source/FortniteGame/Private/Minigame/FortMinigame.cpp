@@ -36,6 +36,7 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -128,6 +129,11 @@ namespace
             Pawn ? Pawn->GetShield() : 0.0f, Pawn ? Pawn->GetMaxShield() : 0.0f);
         return true;
     }
+}
+
+bool EJoinInProgress::HasJoinOnNextRound()
+{
+    return FindObject<UEnum>(nullptr, L"/Script/FortniteGame.EJoinInProgress") && StaticEnumInfo().FindValue(L"JoinOnNextRound") != Reflection::InvalidEnumValue;
 }
 
 TArray<AFortPlayerState*> AFortMinigame::GetParticipatingPlayers()
@@ -1319,14 +1325,24 @@ int32_t AFortMinigame::ReturnSpectatorsToGame()
     {
         return 0;
     }
-    // Copied first: RemoveMinigamePlayer changes the list.
-    std::vector<AFortPlayerState*> Spectators;
+    // 10.20+ (EJoinInProgress::JoinOnNextRound; read on 10.40 0x1745390 and 11.20 0x1987000): a restart's PreGame adds the
+    // spectators back itself, when the island's Join in Progress is "Spawn On Next Round" or a new game begins
+    // (CurrentRound 1), and keeps them spectating through the rounds otherwise. Only a game that ends without a restart
+    // is left to this.
+    static const bool bGameReturnsSpectators = EJoinInProgress::HasJoinOnNextRound();
+    if (bGameReturnsSpectators && IsRestartPending())
+    {
+        return 0;
+    }
+    // Copied first: RemoveMinigamePlayer changes the list. From 8.30 an entry keeps the player's UniquePlayerId, not the
+    // player state (PlayerStateOf), so 8.30 to 11.20 never found a spectator here and kept them spectating for good.
+    TArray<AFortPlayerState*> Spectators;
     TStructArray<FMinigamePlayer>& Entries = SpectatingPlayerArray.Players;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
-        if (AFortPlayerState* PlayerState = static_cast<AFortPlayerState*>(Entries[Index].PlayerState))
+        if (AFortPlayerState* PlayerState = PlayerStateOf(Entries[Index]))
         {
-            Spectators.push_back(PlayerState);
+            Spectators.Add(PlayerState);
         }
     }
     int32_t Returned = 0;

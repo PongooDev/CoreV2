@@ -466,6 +466,13 @@ static void InstallHooks()
         UFortVisibilityComponent::HookVTables();
         UAbilitySystemComponent::HookVTables();
         UFortAbilitySystemComponent::HookCallSites();
+        // The quests' Ability events, bound as each player possesses a pawn, and the waves their conditions ask for (1.1 to
+        // 1.9's own SendStatEventWithTags reads those itself).
+        Finder::ResolveAbilityCommittedCallbacksLive();
+        if (Natives::UFortQuestManager_bStatEventsStripped)
+        {
+            Finder::ResolveMissionLastWaveLive();
+        }
         // The shots' hit markers (8.30 on), bound as each player possesses a pawn.
         UFortGameplayAbility_RangedWeapon::CanConfirmTargetData();
         UFortKismetLibrary::HookNatives();

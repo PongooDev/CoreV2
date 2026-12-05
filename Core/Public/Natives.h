@@ -1587,8 +1587,11 @@ namespace Natives
     inline ptrdiff_t UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf = -1;
     // The delegate right after it: the instigator's, for every effect it applies to anyone.
     inline ptrdiff_t UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToTarget = -1;
-    // Finder::ResolveReplicatedTargetDataLive, all unreflected (8.30 on): UAbilitySystemComponent::AbilityCommittedCallbacks,
-    // which its virtual NotifyAbilityCommit broadcasts (8.30 +0x2A0, 11.11 +0x278); AbilityTargetDataMap (8.30 +0x560, 11.11
+    // AFortMission::LastTier, LastWaveComplete right after it (unreflected; 21.40's names): the last wave OnWaveCompleted was called for.
+    inline ptrdiff_t AFortMission_LastTier = -1;
+    // Unreflected, Finder::ResolveAbilityCommittedCallbacksLive: UAbilitySystemComponent::AbilityCommittedCallbacks, which its
+    // virtual NotifyAbilityCommit broadcasts (6.21 +0x2B8, 8.30 +0x2A0, 11.11 +0x278). Finder::ResolveReplicatedTargetDataLive
+    // (8.30 on): AbilityTargetDataMap (8.30 +0x560, 11.11
     // +0x538); and FAbilityReplicatedDataCache's TargetData (+8, after its vtable).
     inline ptrdiff_t UAbilitySystemComponent_AbilityCommittedCallbacks = -1;
     inline ptrdiff_t UAbilitySystemComponent_AbilityTargetDataMap = -1;

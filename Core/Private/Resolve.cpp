@@ -8160,6 +8160,54 @@ bool Finder::ResolveMissionGenerationLive()
     return true;
 }
 
+bool Finder::ResolveMissionLastWaveLive()
+{
+    static bool bTried = false;
+    if (bTried)
+    {
+        return Natives::AFortMission_LastTier > 0;
+    }
+    bTried = true;
+
+    // AFortMission::OnWaveCompleted keeps the tier and the wave it was called with in two unreflected ints side by side
+    // before it sends the WaveComplete events: mov [r13+LastTier], esi; mov [r13+LastTier+4], edi (6.21 CL-4526925 0x108FB72,
+    // +0x6AC; 7.10 CL-4667333 0x10B6FD2, +0x6B4; 11.11 CL-10082788 0x18ED772, +0x61C; 11.20 CL-10297577 0x19AF9F2, +0x624).
+    UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortMission:OnWaveCompleted");
+    UClass* const MissionClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortMission");
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Function ? Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(Function->GetNativeFunc())) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t WaveCompleted = Calls.empty() ? 0 : Calls.back().second;
+    const uintptr_t End = IsInText(WaveCompleted) ? Finder::FunctionEnd(WaveCompleted) : 0;
+    const ptrdiff_t Size = MissionClass ? MissionClass->GetPropertiesSize() : 0;
+    // mov dword ptr [reg+disp32], reg: its length, the object's register and the offset.
+    const auto IntStore = [End](uintptr_t Site, int32_t& Object, int32_t& Offset)
+    {
+        const int32_t Rex = (Byte(Site) & 0xF8) == 0x40 ? Byte(Site) : 0;
+        const uintptr_t Opcode = Site + (Rex ? 1 : 0);
+        const uint8_t ModRm = Byte(Opcode + 1);
+        if (Opcode + 6 > End || Byte(Opcode) != 0x89 || (Rex & 8) || (ModRm & 0xC0) != 0x80 || (ModRm & 7) == 4)
+        {
+            return 0;
+        }
+        Object = (ModRm & 7) | ((Rex & 1) << 3);
+        Offset = *reinterpret_cast<const int32_t*>(Opcode + 2);
+        return static_cast<int32_t>(Opcode + 6 - Site);
+    };
+    for (uintptr_t Site = WaveCompleted; End && Site + 12 <= End; ++Site)
+    {
+        int32_t Objects[2] = {};
+        int32_t Offsets[2] = {};
+        const int32_t Length = IntStore(Site, Objects[0], Offsets[0]);
+        if (Length && IntStore(Site + Length, Objects[1], Offsets[1]) && Objects[0] == Objects[1] && Offsets[0] > 0x100 && Offsets[1] == Offsets[0] + 4 && Offsets[1] + 4 <= Size)
+        {
+            Natives::AFortMission_LastTier = Offsets[0];
+            Log::Info(L"Finder: AFortMission::LastTier +0x{:X} and LastWaveComplete +0x{:X} (OnWaveCompleted 0x{:X})", Offsets[0], Offsets[1], WaveCompleted - Finder::ImageBase());
+            return true;
+        }
+    }
+    Log::Error(L"Finder: AFortMission::LastTier and LastWaveComplete not found (OnWaveCompleted 0x{:X}): no quest on a Horde, Storm Shield or Frostnite wave counts", WaveCompleted ? WaveCompleted - Finder::ImageBase() : 0);
+    return false;
+}
+
 bool Finder::ResolveZoneEndLive(ptrdiff_t MissionInfoOffset, ptrdiff_t ZoneFinishedOffset, ptrdiff_t ZoneCompletedOffset, ptrdiff_t EndOfZoneRemainTimeOffset, ptrdiff_t ActiveSpawnPadOffset, ptrdiff_t GameplayStateOffset)
 {
     // 5.21 ends a mission with UFortMcpProfileCampaign::EndMatch, for every player at once, and RemoveParticipantAccount
@@ -12278,13 +12326,12 @@ bool Finder::ResolveAbilitySystemLive()
     return MissingCount == 0;
 }
 
-bool Finder::ResolveReplicatedTargetDataLive()
+bool Finder::ResolveAbilityCommittedCallbacksLive()
 {
     static bool bTried = false;
-    static bool bFound = false;
     if (bTried)
     {
-        return bFound;
+        return Natives::UAbilitySystemComponent_AbilityCommittedCallbacks > 0;
     }
     bTried = true;
 
@@ -12305,7 +12352,8 @@ bool Finder::ResolveReplicatedTargetDataLive()
 
     // K2_CommitAbility's last virtual call is CommitAbility, whose last one is the ability system's NotifyAbilityCommit: add
     // rcx, AbilityCommittedCallbacks; jmp Broadcast (8.30 CL-5793395 0x7CD110, 0x7B90B0, slot 0xBC 0x7CF2A0; 11.11 CL-10082788
-    // 0x9B86E0, 0x9A4300, slot 0xBD 0x9BA8C0). 9.00 CL-6337466 (0x824D00) has a sub rsp, 28h before the add.
+    // 0x9B86E0, 0x9A4300, slot 0xBD 0x9BA8C0). 9.00 CL-6337466 (0x824D00) has a sub rsp, 28h before the add. 6.21 CL-4526925
+    // has the same three (0x656B80, 0x640500, slot 0xBB 0x658ED0: +0x2B8).
     const int32_t K2CommitIndex = ImplementationIndex(FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.GameplayAbility:K2_CommitAbility"));
     const uintptr_t Commit = VTableEntry(AbilityVTable, LastVirtualCall(VTableEntry(AbilityVTable, K2CommitIndex)));
     const uintptr_t Notify = VTableEntry(AbilitySystemVTable, LastVirtualCall(Commit));
@@ -12319,6 +12367,34 @@ bool Finder::ResolveReplicatedTargetDataLive()
         }
         Committed = Committed < 0 ? Finder::LastBroadcastDelegateOffset(Notify) : Committed;
     }
+
+    // The default object has it as Epic's constructor left it: unbound.
+    const ptrdiff_t Size = AbilitySystemClass ? AbilitySystemClass->GetPropertiesSize() : 0;
+    if (!AbilitySystemDefault || Committed <= 0 || Committed >= Size || !FMulticastDelegateBase::IsDefaultConstructedAt(reinterpret_cast<const uint8_t*>(AbilitySystemDefault) + Committed))
+    {
+        Log::Error(L"Finder: UAbilitySystemComponent::AbilityCommittedCallbacks not found (CommitAbility 0x{:X}, NotifyAbilityCommit 0x{:X}, +0x{:X}): no Ability quest events",
+            Commit ? Commit - Finder::ImageBase() : 0, Notify ? Notify - Finder::ImageBase() : 0, Committed);
+        return false;
+    }
+    Natives::UAbilitySystemComponent_AbilityCommittedCallbacks = Committed;
+    Log::Info(L"Finder: UAbilitySystemComponent::AbilityCommittedCallbacks +0x{:X} (NotifyAbilityCommit 0x{:X})", Committed, Notify - Finder::ImageBase());
+    return true;
+}
+
+bool Finder::ResolveReplicatedTargetDataLive()
+{
+    static bool bTried = false;
+    static bool bFound = false;
+    if (bTried)
+    {
+        return bFound;
+    }
+    bTried = true;
+
+    const bool bCommitted = Finder::ResolveAbilityCommittedCallbacksLive();
+    UClass* const AbilitySystemClass = UAbilitySystemComponent::StaticClass();
+    UObject* const AbilitySystemDefault = AbilitySystemClass ? AbilitySystemClass->GetDefaultObject() : nullptr;
+    void** const AbilitySystemVTable = AbilitySystemDefault ? *reinterpret_cast<void***>(AbilitySystemDefault) : nullptr;
 
     // ServerSetReplicatedTargetData_Implementation (8.30 0x7DB480, 11.11 0x9C67F0) takes the cache off the map (lea rcx,
     // [this+Map]; call FindOrAdd) and tests its TargetData's Num (cmp dword ptr [rax+28h], 0), which is 0x20 into the handle.
@@ -12348,25 +12424,22 @@ bool Finder::ResolveReplicatedTargetDataLive()
     const ptrdiff_t Map = MapOf(L"/Script/GameplayAbilities.AbilitySystemComponent:ServerSetReplicatedTargetData", &NumOffset);
     const ptrdiff_t CancelledMap = MapOf(L"/Script/GameplayAbilities.AbilitySystemComponent:ServerSetReplicatedTargetDataCancelled", nullptr);
 
-    // The default object has both as Epic's constructor left them: an unbound delegate, and a map with nothing in use.
+    // The default object has the map as Epic's constructor left it, with nothing in use.
     const ptrdiff_t Size = AbilitySystemClass ? AbilitySystemClass->GetPropertiesSize() : 0;
     const uint8_t* const Default = reinterpret_cast<const uint8_t*>(AbilitySystemDefault);
-    const bool bCommitted = Default && Committed > 0 && Committed < Size && FMulticastDelegateBase::IsDefaultConstructedAt(Default + Committed);
     const bool bMap = Default && Map > 0 && Map < Size && Map == CancelledMap && NumOffset >= 0x20 && !*reinterpret_cast<const uint64_t*>(Default + Map)
         && !*reinterpret_cast<const int32_t*>(Default + Map + 8);
     bFound = bCommitted && bMap;
     if (bFound)
     {
-        Natives::UAbilitySystemComponent_AbilityCommittedCallbacks = Committed;
         Natives::UAbilitySystemComponent_AbilityTargetDataMap = Map;
         Natives::FAbilityReplicatedDataCache_TargetData = NumOffset - 0x20;
-        Log::Info(L"Finder: UAbilitySystemComponent::AbilityCommittedCallbacks +0x{:X} (NotifyAbilityCommit 0x{:X}), AbilityTargetDataMap +0x{:X}, its caches' TargetData +0x{:X}",
-            Committed, Notify - Finder::ImageBase(), Map, NumOffset - 0x20);
+        Log::Info(L"Finder: UAbilitySystemComponent::AbilityTargetDataMap +0x{:X}, its caches' TargetData +0x{:X}", Map, NumOffset - 0x20);
     }
     else
     {
         Log::Error(L"Finder: the replicated target data not found (AbilityCommittedCallbacks +0x{:X}{}, AbilityTargetDataMap +0x{:X} and +0x{:X}{}, its TargetData's Num +0x{:X}): no shot's hit markers are confirmed",
-            Committed, bCommitted ? L"" : L" refused", Map, CancelledMap, bMap ? L"" : L" refused", NumOffset);
+            Natives::UAbilitySystemComponent_AbilityCommittedCallbacks, bCommitted ? L"" : L" refused", Map, CancelledMap, bMap ? L"" : L" refused", NumOffset);
     }
     return bFound;
 }

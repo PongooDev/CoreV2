@@ -189,7 +189,7 @@ public:
     void BindQuestsUpdated();
     static void HookNatives();
     // Server: the player's ability system, for the Damage events of what their pawn recorded (6.00 on, sent in the match from
-    // 7.40) and the Ability event (8.30 on), once per ability system. Nothing where the build or Core lacks the parts.
+    // 7.40) and the Ability event, once per ability system. Nothing where the build or Core lacks the parts.
     void BindDamageDone(UAbilitySystemComponent* AbilitySystem);
     void BindAbilityCommitted(UAbilitySystemComponent* AbilitySystem);
     // Whether one of the player's current quests has an objective for this event (the lists RegisterCurrentQuests fills).

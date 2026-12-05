@@ -2,17 +2,33 @@
 #include "FortMissionTimerComponent.h"
 #include "Finder.h"
 #include "Engine/EngineTypes.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Missions/FortMission.h"
+#include "Missions/FortMissionInfo.h"
+#include "Player/FortPlayerController.h"
+#include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/WeakObjectPtr.h"
 
 #include <algorithm>
 #include <cstring>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMissionTimer, Log, All);
+
+namespace
+{
+    // SetMissionTimeElapsedTimer's own exec, which the restored one calls first.
+    FNativeFuncPtr SetMissionTimeElapsedTimerNative = nullptr;
+    // The timers that send their quests' events (21.40's QuestTimeElapsedTimerHandle is a member; unreflected here).
+    TArray<TWeakObjectPtr<UFortMissionTimerComponent>> QuestTimeElapsedTimers;
+}
 
 void UFortMissionTimerComponent::PauseMissionTimer()
 {
@@ -42,6 +58,81 @@ float UFortMissionTimerComponent::GetMissionTimerTimeRemaining() const
 {
     Reflection::FParams Params(StaticFunction_GetMissionTimerTimeRemaining());
     return Params.Call(const_cast<UFortMissionTimerComponent*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}
+
+float UFortMissionTimerComponent::GetMissionTimerTimeElapsed() const
+{
+    UFunction* const Function = FindStaticFunction_GetMissionTimerTimeElapsed();
+    Reflection::FParams Params(Function, true);
+    return Function && Params.Call(const_cast<UFortMissionTimerComponent*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}
+
+void UFortMissionTimerComponent::StartQuestTimeElapsedTimer()
+{
+#if WITH_SERVER_CODE
+    AActor* const Owner = GetOwner();
+    UWorld* const World = Owner && Owner->Role == ROLE_Authority && static_cast<bool>(bUpdateQuestsTimeElapsed) ? Owner->GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    for (int32_t Index = QuestTimeElapsedTimers.Num() - 1; Index >= 0; --Index)
+    {
+        UFortMissionTimerComponent* const Other = QuestTimeElapsedTimers[Index].Get();
+        if (Other == this)
+        {
+            return;
+        }
+        if (!Other)
+        {
+            QuestTimeElapsedTimers.RemoveAtSwap(Index);
+        }
+    }
+    QuestTimeElapsedTimers.Add(TWeakObjectPtr<UFortMissionTimerComponent>(this));
+
+    // 🟡 No data of the build names the interval. The rows ask for at least 15, 30 and 45 minutes, so a minute is exact enough.
+    constexpr float QuestTimeElapsedInterval = 60.0f;
+    FTimerHandle QuestTimeElapsedTimerHandle;
+    World->GetTimerManager().SetTimer(QuestTimeElapsedTimerHandle, FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<UFortMissionTimerComponent>(this)]()
+    {
+        if (UFortMissionTimerComponent* const Timer = WeakThis.Get())
+        {
+            Timer->SendQuestTimeElapsed();
+        }
+    }), QuestTimeElapsedInterval, true);
+    Log::Info(L"Quests: {}'s elapsed time moves its players' quests, one TimeElapsed event each {} s", Owner->GetName().ToStdString(), QuestTimeElapsedInterval);
+#endif
+}
+
+void UFortMissionTimerComponent::SendQuestTimeElapsed()
+{
+#if WITH_SERVER_CODE
+    AFortMission* const Mission = Cast<AFortMission>(reinterpret_cast<UObject*>(GetOwner()));
+    UFortMissionInfo* const Info = Mission ? static_cast<UFortMissionInfo*>(Mission->MissionInfo) : nullptr;
+    const EFortQuestObjectiveStatEvent Type{ EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"TimeElapsed") };
+    if (!Info || static_cast<uint8_t>(Type) == Reflection::InvalidEnumValue || Mission->MissionStatus != EFortMissionStatus::GetInProgress() || !IsMissionTimerSet() || IsMissionTimerPaused())
+    {
+        return;
+    }
+    // As the mission's other event, OnWaveCompleted's WaveComplete (11.20 CL-10297577 0x19AF9B0): the mission, its info's tags, and
+    // each player's own source and context tags.
+    for (AFortPlayerController* const PlayerController : Mission->GetParticipatingMissionControllers())
+    {
+        if (UFortQuestManager* const QuestManager = PlayerController ? PlayerController->GetQuestManager(ESubGame::GetCampaign()) : nullptr)
+        {
+            FGameplayTagContainer SourceTags;
+            FGameplayTagContainer ContextTags;
+            QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+            QuestManager->SendStatEvent(Type, reinterpret_cast<UObject*>(Mission), Info->MissionTags, SourceTags, ContextTags, 1, false);
+        }
+    }
+#endif
+}
+
+DEFINE_FUNCTION(UFortMissionTimerComponent::execSetMissionTimeElapsedTimer)
+{
+    SetMissionTimeElapsedTimerNative(Context, TheStack, Z_Param__Result);
+    static_cast<UFortMissionTimerComponent*>(Context)->StartQuestTimeElapsedTimer();
 }
 
 int32_t FMissionTimerData::TimerDelegateOffset()
@@ -141,6 +232,18 @@ bool UFortMissionTimerComponent::CanAddOrRemoveTime()
 
 void UFortMissionTimerComponent::HookNatives()
 {
+    // 7.10 (CL-4667333) on: SetMissionTimeElapsedTimer starts the timer (7.10 0xFBF530, 11.20 CL-10297577 0x1847260) and stops
+    // there. 21.40 has a lambda in it and a QuestTimeElapsedTimerHandle, which PauseMissionTimer and UnpauseMissionTimer still
+    // pause and resume here with bUpdateQuestsTimeElapsed (11.20 0x1842094, 0x184C7C5) though nothing starts it: the quests'
+    // timer went with the server code. Only the exec calls the function.
+    UFunction* const ElapsedTimer = HasUpdateQuestsTimeElapsed() && FindStaticFunction_GetMissionTimerTimeElapsed() ? FindStaticFunction_SetMissionTimeElapsedTimer() : nullptr;
+    if (ElapsedTimer && !SetMissionTimeElapsedTimerNative)
+    {
+        SetMissionTimeElapsedTimerNative = ElapsedTimer->GetNativeFunc();
+        ElapsedTimer->SetNativeFunc(&execSetMissionTimeElapsedTimer);
+        Log::Info(L"Hook UFortMissionTimerComponent::SetMissionTimeElapsedTimer: its quests' TimeElapsed events are restored");
+    }
+
     // 9.00 (CL-6337466): AddOrRemoveTime's exec (0x1A68420, folded with UFortCheatManager::execEncounterSetDifficultyLevel)
     // steps the float and calls an empty function (0x32B4B0), so Wargames' Time Cheats (TimeCollectible_C) took no time
     // off the wave's defense timer.

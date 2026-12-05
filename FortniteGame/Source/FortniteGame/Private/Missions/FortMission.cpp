@@ -434,6 +434,29 @@ DEFINE_FUNCTION(AFortMission::execBlueprintCustomHandleMissionEvent)
     StepEventParms(TheStack, StaticFunction_BlueprintCustomHandleMissionEvent());
 }
 
+bool AFortMission::GetMissionTimeElapsed(float& OutTimeElapsed) const
+{
+    if (!UFortMissionTimerComponent::FindStaticFunction_GetMissionTimerTimeElapsed())
+    {
+        return false;
+    }
+    UFortMissionTimerComponent* Timer = Member_TimerElapsedComponent.IsAvailable() ? static_cast<UFortMissionTimerComponent*>(TimerElapsedComponent) : nullptr;
+    if (!Timer && UFortMissionTimerComponent::HasUpdateQuestsTimeElapsed())
+    {
+        for (UActorComponent* const Component : GetComponentsByClass(UFortMissionTimerComponent::StaticClass()))
+        {
+            UFortMissionTimerComponent* const Candidate = static_cast<UFortMissionTimerComponent*>(Component);
+            if (Candidate && static_cast<bool>(Candidate->bUpdateQuestsTimeElapsed))
+            {
+                Timer = Candidate;
+                break;
+            }
+        }
+    }
+    OutTimeElapsed = Timer ? Timer->GetMissionTimerTimeElapsed() : 0.0f;
+    return Timer != nullptr;
+}
+
 void AFortMission::HookNatives()
 {
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())

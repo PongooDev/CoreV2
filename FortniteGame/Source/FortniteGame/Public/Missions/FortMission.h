@@ -61,6 +61,11 @@ public:
     DefineUProperty(UFortMissionTimerComponent*, TimerComponent)
 
     static bool HasTimerComponent() { return Member_TimerComponent.IsAvailable(); }
+    // 6.20: the timer that counts up (a Blueprint sets it, SetTimerElapsedComponent).
+    DefineOptionalUProperty(UFortMissionTimerComponent*, TimerElapsedComponent)
+    // The time on TimerElapsedComponent, else on the timer that moves the quests (Core's: 11.20's Mission_Starlight sets no
+    // TimerElapsedComponent). False without either.
+    bool GetMissionTimeElapsed(float& OutTimeElapsed) const;
 
     bool IsPrimaryMission() const;
     static ptrdiff_t MissionInfoOffset();

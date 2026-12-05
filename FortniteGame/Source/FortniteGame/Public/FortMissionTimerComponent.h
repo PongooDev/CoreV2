@@ -42,6 +42,8 @@ class UFortMissionTimerComponent : public UActorComponent
     DefineUFunction(IsMissionTimerSet)
     DefineUFunction(IsMissionTimerPaused)
     DefineUFunction(GetMissionTimerTimeRemaining)
+    DefineUFunction(GetMissionTimerTimeElapsed)
+    DefineUFunction(SetMissionTimeElapsedTimer)
     DefineUFunction(AddOrRemoveTime)
 
 public:
@@ -52,12 +54,16 @@ public:
     // 9.00: a Blueprint delegate (TimerComponent, TimeAdded) for time added to or taken off a running timer.
     DefineUProperty(FMulticastScriptDelegate, OnMissionTimerTimeAddedOrRemoved)
     DefineUStructProperty(FMissionTimerData, TimerData)
+    // 7.10: this timer's elapsed time moves quests (Frostnite's "Survive for 30 minutes"; 11.x's dungeons set it too).
+    DefineBitfieldUProperty(bUpdateQuestsTimeElapsed)
+    static bool HasUpdateQuestsTimeElapsed() { return Member_bUpdateQuestsTimeElapsed.IsAvailable(); }
 
     void PauseMissionTimer();
     void UnpauseMissionTimer();
     bool IsMissionTimerSet() const;
     bool IsMissionTimerPaused() const;
     float GetMissionTimerTimeRemaining() const;
+    float GetMissionTimerTimeElapsed() const;
 
     // 9.00: moves the running timer's end by TimeToAdd seconds (Wargames' Time Cheats take time off the wave's
     // defense timer). Stripped from the build's server code (the exec calls an empty function).
@@ -65,6 +71,12 @@ public:
     DECLARE_FUNCTION(execAddOrRemoveTime);
     // Whether Core's AddOrRemoveTime can run in this build (8.20+, with 9.00's TimerData layout).
     static bool CanAddOrRemoveTime();
+
+    // The quests' part of SetMissionTimeElapsedTimer, which starts a timer that counts up: with bUpdateQuestsTimeElapsed the
+    // mission's players get TimeElapsed stat events while it runs.
+    void StartQuestTimeElapsedTimer();
+    void SendQuestTimeElapsed();
+    DECLARE_FUNCTION(execSetMissionTimeElapsedTimer);
 
     static void HookNatives();
 };

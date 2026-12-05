@@ -1,6 +1,6 @@
 #include "pch.h"
 #include "Quests/FortQuestManager.h"
-#include "Abilities/FortGameplayAbility_RangedWeapon.h"
+#include "Abilities/GameplayAbility.h"
 #include "AbilitySystemComponent.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
@@ -11,6 +11,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/GameDataBR.h"
 #include "Athena/Mutators/FortAthenaMutator.h"
+#include "Building/BuildingActor.h"
 #include "Configuration.h"
 #include "Containers/ScriptArray.h"
 #include "Engine/DataTable.h"
@@ -27,6 +28,7 @@
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Missions/FortMission.h"
 #include "Natives.h"
 #include "Online/FortMcpProfileAthena.h"
 #include "Online/FortMcpProfileCampaign.h"
@@ -389,6 +391,8 @@ namespace
     struct FConditionContext
     {
         std::unordered_map<std::wstring, double> Numbers;
+        // The enum a number is a value of: the condition names its enumerators ("Item.Rarity >= Rare", 7.10's "Sturdy").
+        std::unordered_map<std::wstring, Reflection::FEnumInfo*> Enums;
         std::unordered_map<std::wstring, const FGameplayTagContainer*> Tags;
     };
 
@@ -609,10 +613,15 @@ namespace
                 return *Left->Number != 0.0;
             }
 
-            const std::optional<FOperand> Right = ParseOperand();
+            std::optional<FOperand> Right = ParseOperand();
             if (!Right)
             {
                 return std::nullopt;
+            }
+            if (const auto Enum = Context.Enums.find(Lower(Left->Token)); Enum != Context.Enums.end() && !Right->Number)
+            {
+                const uint8_t Value = Enum->second->FindValue(Right->Token.c_str());
+                Right->Number = Value != Reflection::InvalidEnumValue ? std::optional<double>(Value) : std::nullopt;
             }
             if (!Left->Number || !Right->Number)
             {
@@ -638,8 +647,10 @@ namespace
     // victim's AFortPoiVolume tags) and the building resources collected ("Target.Tags HasTag Building.Resource.Wood").
     // The squadmates the player's client called friends (SquadFriend.Count, SquadPcbFriend.Count: 7.30's (0x1461F50) reads
     // the player state's FriendsInSquad.Num() and FriendsInSquadAtPartnerCafe.Num(), filled by ServerSendSquadFriend), which
-    // complete_athena_friend asks for ("SquadFriend.Count > 0"). Variables that need the game's own getters Core doesn't
-    // have (Pawn.Level, Building.*, Mission.*, Account.*, Team.Size) are left out, so conditions on them don't hold.
+    // complete_athena_friend asks for ("SquadFriend.Count > 0"). The target's own: a building's Building.Level (11.20 0x1C85C90:
+    // its level counted from 1), a mission's Mission.Tier and Mission.Wave (what OnWaveCompleted last kept, +0x624 and +0x628)
+    // and Mission.TimeElapsed (its TimerElapsedComponent's). Left out, so conditions on them don't hold, as no granted quest of
+    // any build asks for them: Pawn.Level, Team.Size and Account.*.
     // 11.00's XP table also asks for the players left and the playlist's team size (Athena.PlayersLeft == 50 &&
     // Athena.MaxTeamSize < 5: the Survivor medals), the event's context tags (Context.Tags), and the player's weak spot
     // streak, elimination streak and last elimination's distance (Athena.WeakSpotCount, Athena.KillStreak,
@@ -656,8 +667,29 @@ namespace
         else if (UFortItemDefinition* Item = Cast<UFortItemDefinition>(TargetObject))
         {
             Context.Tags[L"item.tags"] = &static_cast<FGameplayTagContainer&>(Item->GameplayTags);
+            static Reflection::FEnumInfo TierEnum(L"FortniteGame", L"EFortItemTier");
+            static Reflection::FEnumInfo RarityEnum(L"FortniteGame", L"EFortRarity");
             Context.Numbers[L"item.tier"] = static_cast<uint8_t>(Item->Tier);
+            Context.Enums[L"item.tier"] = &TierEnum;
             Context.Numbers[L"item.rarity"] = Item->GetRarity();
+            Context.Enums[L"item.rarity"] = &RarityEnum;
+        }
+        else if (ABuildingActor* Building = Cast<ABuildingActor>(TargetObject))
+        {
+            Context.Numbers[L"building.level"] = static_cast<int32_t>(Building->CurrentBuildingLevel) + 1;
+        }
+        else if (AFortMission* Mission = Cast<AFortMission>(TargetObject))
+        {
+            if (Finder::ResolveMissionLastWaveLive())
+            {
+                const int32_t* const LastTier = reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(Mission) + Natives::AFortMission_LastTier);
+                Context.Numbers[L"mission.tier"] = LastTier[0];
+                Context.Numbers[L"mission.wave"] = LastTier[1];
+            }
+            if (float TimeElapsed = 0.0f; Mission->GetMissionTimeElapsed(TimeElapsed))
+            {
+                Context.Numbers[L"mission.timeelapsed"] = TimeElapsed;
+            }
         }
 
         if (AFortPlayerStateAthena* PlayerState = PlayerController ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr)
@@ -946,6 +978,35 @@ namespace
         }
         const int32_t Index = QuestsUpdatedThisMatch.Add(FQuestsUpdatedThisMatch{ WeakQuestManager, WeakGameMode, {} });
         return QuestsUpdatedThisMatch[Index].QuestNames;
+    }
+
+    // The TimeElapsed objectives a player's quest manager moved in a mission. True the first time.
+    struct FTimeElapsedCounted
+    {
+        FWeakObjectPtr QuestManager;
+        FWeakObjectPtr Mission;
+        FName BackendName;
+    };
+    TArray<FTimeElapsedCounted> TimeElapsedCounted;
+
+    bool NoteTimeElapsedCounted(UFortQuestManager* QuestManager, UObject* Mission, FName BackendName)
+    {
+        const FWeakObjectPtr WeakQuestManager(QuestManager);
+        const FWeakObjectPtr WeakMission(Mission);
+        for (int32_t Index = TimeElapsedCounted.Num() - 1; Index >= 0; --Index)
+        {
+            const FTimeElapsedCounted& Counted = TimeElapsedCounted[Index];
+            if (Counted.QuestManager == WeakQuestManager && Counted.Mission == WeakMission && Counted.BackendName == BackendName)
+            {
+                return false;
+            }
+            if (!Counted.QuestManager.Get() || !Counted.Mission.Get())
+            {
+                TimeElapsedCounted.RemoveAtSwap(Index);
+            }
+        }
+        TimeElapsedCounted.Add(FTimeElapsedCounted{ WeakQuestManager, WeakMission, BackendName });
+        return true;
     }
 
     // 1.9.1 0x8BC420.
@@ -1834,6 +1895,7 @@ namespace
             : Type == EFortQuestObjectiveStatEvent::GetCollect() ? static_cast<uint8_t>(EFortQuestObjectiveItemEvent::GetCollect()) : NoItemEvent;
         std::optional<FConditionContext> Conditions;
         static std::unordered_set<std::wstring> ReportedConditions;
+        static const uint8_t TimeElapsed = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"TimeElapsed");
         TArray<FName>* UpdatedThisMatch = nullptr;
 
         std::vector<FName> Processed;
@@ -1917,12 +1979,17 @@ namespace
                         {
                             Log::Warning(L"Failed to evaluate quest condition {}: {}!", ConditionText, Evaluator.GetError());
                         }
-                        // A target-less event whose condition names a variable Core's context lacks (STW's Mission.Wave,
-                        // Mission.TimeElapsed: Epic's context reads the mission, Core's doesn't) still counts, as before
+                        // A target-less event whose condition names a variable the context lacks still counts, as before
                         // target-less events had their conditions evaluated, so no older build's objective stops counting.
                         bMatches = Holds.value_or(!TargetObject);
                     }
                     if (!bMatches)
+                    {
+                        continue;
+                    }
+                    // "Survive for 30 minutes in the Week 1 Frostnite Challenge 3 times": once a mission, though the mission's
+                    // event comes again each minute after its 30th (UFortMissionTimerComponent::SendQuestTimeElapsed).
+                    if (Type == TimeElapsed && TargetObject && !NoteTimeElapsedCounted(This, TargetObject, BackendName))
                     {
                         continue;
                     }
@@ -2484,21 +2551,69 @@ void UFortQuestManager::SendDamageEvent(AActor* DamagedActor, int32_t Count, AAc
 bool UFortQuestManager::HasQuestsListeningTo(uint8_t Type) const
 {
     const ptrdiff_t ListsOffset = Natives::UFortQuestManager_StatEventQuestsOffset;
-    return ListsOffset >= 0 && Type < EFortQuestObjectiveStatEvent::GetMax_None()
-        && reinterpret_cast<const TArray<UFortQuestItem*>*>(reinterpret_cast<uintptr_t>(this) + ListsOffset)[Type].Num() > 0;
+    if (ListsOffset >= 0)
+    {
+        return Type < EFortQuestObjectiveStatEvent::GetMax_None()
+            && reinterpret_cast<const TArray<UFortQuestItem*>*>(reinterpret_cast<uintptr_t>(this) + ListsOffset)[Type].Num() > 0;
+    }
+#if WITH_SERVER_CODE
+    // Before 7.40 there are no lists: the current quests' rows, each definition's answer kept.
+    if (!HasCurrentQuests() || Type == Reflection::InvalidEnumValue)
+    {
+        return false;
+    }
+    static TMap<FName, uint64_t> ListensTo;
+    const TArray<UFortQuestItem*>& Quests = const_cast<UFortQuestManager*>(this)->CurrentQuests;
+    for (UFortQuestItem* const Quest : Quests)
+    {
+        UFortQuestItemDefinitionObjectives* const Definition = Quest && Quest->quest_state == EFortQuestState::GetActive() ? Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition()) : nullptr;
+        if (!Definition)
+        {
+            continue;
+        }
+        uint64_t* Types = ListensTo.Find(Definition->GetFName());
+        if (!Types)
+        {
+            uint64_t Found = 0;
+            TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
+            for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
+            {
+                if (const FFortQuestObjectiveStatTableRow* const Row = StatRowOf(Objectives[Index].ObjectiveStatHandle, L"UFortQuestManager::HasQuestsListeningTo"))
+                {
+                    Found |= uint64_t{ 1 } << (static_cast<uint8_t>(Row->Type) & 63);
+                }
+                TStructArray<FDataTableRowHandle>& Alternatives = Objectives[Index].AlternativeStatHandles;
+                for (int32_t Alternative = 0; Alternative < Alternatives.Num(); ++Alternative)
+                {
+                    if (const FFortQuestObjectiveStatTableRow* const Row = StatRowOf(Alternatives[Alternative], L"UFortQuestManager::HasQuestsListeningTo"))
+                    {
+                        Found |= uint64_t{ 1 } << (static_cast<uint8_t>(Row->Type) & 63);
+                    }
+                }
+            }
+            Types = &ListensTo.Add(Definition->GetFName(), Found);
+        }
+        if (*Types >> (Type & 63) & 1)
+        {
+            return true;
+        }
+    }
+#endif
+    return false;
 }
 
 // The Ability event: "use throwable items", "use a Storm Flip" and the like (8.20 to 11.11's ability_athena_thrown_*, target
 // Athena.Quests.Ability.Thrown.*, which the throwing abilities have among their AbilityTags; 11.20's Blueprints send a
-// ComplexCustom one themselves) and Stonewood's hoverboard quest. No build has a sender of it, not even 1.8.2 (CL-3741772),
+// ComplexCustom one themselves), and in Save the World Stonewood's "Ride your Hoverboard" (Gameplay.Action.Player.PersonalVehicle,
+// GA_Hoverboard's tag) and the hero class quests' Bull Rush, B.A.S.E., Throwing Stars, Mantis Leap and fragments
+// (Abilities.Constructor.BullRush and the like, each the ability's own tag). No build has a sender of it, not even 1.8.2 (CL-3741772),
 // whose other senders are whole: it was the server's alone. 🟡 Sent as the ability commits, which a throw does once, as the
 // item leaves the hand (GA_ThrowConsumable, GA_Athena_Grenade_WithTrajectory): a throw that is cancelled doesn't count.
-// 8.30 on, where Core finds AbilityCommittedCallbacks.
 void UFortQuestManager::BindAbilityCommitted(UAbilitySystemComponent* AbilitySystem)
 {
 #if WITH_SERVER_CODE
     static TArray<TWeakObjectPtr<UAbilitySystemComponent>> Bound;
-    if (!AbilitySystem || Natives::UFortQuestManager_StatEventQuestsOffset < 0 || !UFortGameplayAbility_RangedWeapon::CanConfirmTargetData())
+    if (!AbilitySystem || !Finder::ResolveAbilityCommittedCallbacksLive())
     {
         return;
     }

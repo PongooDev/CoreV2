@@ -292,7 +292,9 @@ namespace Finder
     bool ResolveReplicationLive();
     bool ResolveGameModeZoneLive();
     bool ResolveAbilitySystemLive();
-    // UAbilitySystemComponent's AbilityCommittedCallbacks and AbilityTargetDataMap, once (game thread; logged), on builds
+    // Natives::UAbilitySystemComponent_AbilityCommittedCallbacks, once (game thread, after the engine's start; logged).
+    bool ResolveAbilityCommittedCallbacksLive();
+    // That and UAbilitySystemComponent's AbilityTargetDataMap, once (game thread; logged), on builds
     // whose AFortPlayerController has ClientConfirmTargetData (8.30 on), the only user.
     bool ResolveReplicatedTargetDataLive();
     int32_t ImplementationIndex(UFunction* Function);
@@ -813,6 +815,8 @@ namespace Finder
     std::vector<uint8_t*> GoalManagerGetCurrentCalls(void** GoalManagerVTable, void** DirectorVTable, int32_t GoalManagerSize, int32_t DirectorSize, int32_t ActorSize, int32_t GetWorldIndex, int32_t EncounterAssignmentsOffset, uintptr_t& OutStub, std::vector<uint8_t*>& OutDirectorCalls, std::vector<uint8_t*>& OutEncounterCalls);
     uint8_t* FirstCallInImplementation(UFunction* Function, uintptr_t Target);
     uint8_t* ImplementationCall(UFunction* Function);
+    // Natives::AFortMission_LastTier, once (game thread, after the engine's start; logged).
+    bool ResolveMissionLastWaveLive();
     bool ResolveZoneEndLive(ptrdiff_t MissionInfoOffset, ptrdiff_t ZoneFinishedOffset, ptrdiff_t ZoneCompletedOffset, ptrdiff_t EndOfZoneRemainTimeOffset, ptrdiff_t ActiveSpawnPadOffset, ptrdiff_t GameplayStateOffset);
     bool ResolveInventoryOwnerLive(UFunction* ServerRemoveInventoryItem, UObject* PlayerControllerDefault, ptrdiff_t WorldInventoryOffset);
     // AFortPlayerController::InventoryChangedEvents (Natives::AFortPlayerController_InventoryChangedEvents), from the player

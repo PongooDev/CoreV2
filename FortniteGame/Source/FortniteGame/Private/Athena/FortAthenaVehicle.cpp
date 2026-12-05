@@ -82,21 +82,16 @@ namespace
             const float DriverTurn = AngleBetween(InState.Rotation, Last.Rotation);
             if (Gap >= NewDriveGap || ServerDrift > MaxServerDrift || ServerTurn > MaxServerTurn || DriverStep > MaxDriverStep || DriverTurn > MaxDriverTurn)
             {
-                if (Last.Logged < MaxLoggedPhysicsJumps)
+                if (Last.Logged <= MaxLoggedPhysicsJumps)
                 {
-                    ++Last.Logged;
+                    // The last one says so, so a log that stops here isn't read as the vehicle having stopped (#927: a
+                    // ride's exit looked like one because the limit had been reached).
+                    const bool bLast = ++Last.Logged == MaxLoggedPhysicsJumps;
                     AActor* Owner = Vehicle->GetOwner();
-                    UE_LOG(LogVehicles, Warning, TEXT("ServerUpdatePhysicsParams: %s from %s after %.2fs: since the last state the server moved it %.0f and turned it %.0f deg (up %.2f), the driver moves it %.0f and turns it %.0f deg (up %.2f) to (%.0f, %.0f, %.0f), velocity (%.0f, %.0f, %.0f)"),
+                    UE_LOG(LogVehicles, Warning, TEXT("ServerUpdatePhysicsParams: %s from %s after %.2fs: since the last state the server moved it %.0f and turned it %.0f deg (up %.2f), the driver moves it %.0f and turns it %.0f deg (up %.2f) to (%.0f, %.0f, %.0f), velocity (%.0f, %.0f, %.0f)%s"),
                         *Vehicle->GetName(), Owner ? *Owner->GetName() : TEXT("no owner"), Gap, ServerDrift, ServerTurn, UpZ(Current.Rotation), DriverStep, DriverTurn, UpZ(InState.Rotation),
-                        InState.Translation.X, InState.Translation.Y, InState.Translation.Z, InState.LinearVelocity.X, InState.LinearVelocity.Y, InState.LinearVelocity.Z);
-                }
-                else if (Last.Logged == MaxLoggedPhysicsJumps)
-                {
-                    // Said once, so a log that stops here isn't read as the vehicle having stopped (#927: a ride's exit
-                    // looked like one because the limit had been reached).
-                    ++Last.Logged;
-                    UE_LOG(LogVehicles, Warning, TEXT("ServerUpdatePhysicsParams: %s's jumps are no longer logged past %d, so what happens after this line is not in the log"),
-                        *Vehicle->GetName(), MaxLoggedPhysicsJumps);
+                        InState.Translation.X, InState.Translation.Y, InState.Translation.Z, InState.LinearVelocity.X, InState.LinearVelocity.Y, InState.LinearVelocity.Z,
+                        bLast ? TEXT(", the last of these logged for this vehicle") : TEXT(""));
                 }
             }
         }

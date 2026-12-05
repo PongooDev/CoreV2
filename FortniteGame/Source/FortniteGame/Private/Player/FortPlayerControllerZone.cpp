@@ -2,10 +2,10 @@
 #include "Player/FortPlayerControllerZone.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
-#include "Components/SceneComponent.h"
 #include "Abilities/GameplayAbility.h"
 #include "AttributeSet.h"
 #include "Abilities/FortAbilitySet.h"
+#include "Components/SceneComponent.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -734,6 +734,26 @@ namespace
         State += std::format(L", {} abilities in all", Abilities);
         return State;
     }
+
+    // The same state, logged later: the exit's ability chain runs over its own frames and a hold can last longer than half
+    // a second, so one instant after the request can't say whether the seat was given up. Only "VehicleStateLocal none" is
+    // conclusive; a vehicle's name means the exit had not finished by then.
+    void LogExitVehicleStateLater(AFortPlayerControllerZone* Controller, float Delay)
+    {
+        UWorld* const World = Controller ? Controller->GetWorld() : nullptr;
+        if (!World)
+        {
+            return;
+        }
+        FTimerHandle Handle;
+        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AFortPlayerControllerZone>(Controller), Delay]()
+        {
+            if (AFortPlayerControllerZone* const StillThere = WeakThis.Get())
+            {
+                Log::Info(L"#927 diagnostic: {} {:.1f}s after ServerAttemptExitVehicle: {}", StillThere->GetName().ToStdString(), Delay, DescribeExitVehicleState(StillThere));
+            }
+        }), Delay, false);
+    }
 }
 
 void AFortPlayerControllerZone::HookExitVehicleDiagnosticVTables()
@@ -769,19 +789,8 @@ void AFortPlayerControllerZone::ServerAttemptExitVehicle_ImplementationHK(AFortP
     ServerAttemptExitVehicle_ImplementationOG(This);
     Log::Info(L"#927 diagnostic: {} after ServerAttemptExitVehicle: {}", This->GetName().ToStdString(), DescribeExitVehicleState(This));
     // The game's exit finishes a frame or more later: its ability chain ends with ServerOnExitVehicle, which empties the
-    // pawn's VehicleStateLocal after the vehicle's OnExitVehicle has run. Logged half a second later, so the log says
-    // whether the rider really left the seat, which the two instants above can't (#927).
-    UWorld* const World = This->GetWorld();
-    if (!World)
-    {
-        return;
-    }
-    FTimerHandle Handle;
-    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AFortPlayerControllerZone>(This)]()
-    {
-        if (AFortPlayerControllerZone* const Controller = WeakThis.Get())
-        {
-            Log::Info(L"#927 diagnostic: {} half a second after ServerAttemptExitVehicle: {}", Controller->GetName().ToStdString(), DescribeExitVehicleState(Controller));
-        }
-    }), 0.5f, false);
+    // pawn's VehicleStateLocal after the vehicle's OnExitVehicle has run. Two samples, so a slow exit isn't mistaken for a
+    // seat never given up, and the first log says which (#927).
+    LogExitVehicleStateLater(This, 0.5f);
+    LogExitVehicleStateLater(This, 3.0f);
 }

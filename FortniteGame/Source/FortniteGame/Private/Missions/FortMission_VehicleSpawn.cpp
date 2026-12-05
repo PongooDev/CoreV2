@@ -295,7 +295,14 @@ void AFortMission_VehicleSpawn::HookVTables()
     // slots, so BeginPlay is below it.
     UFunction* MissionTimerSet = AFortMission::StaticClass() ? AFortMission::StaticClass()->FindFunctionByName(FName(L"MissionTimerSet", FNAME_Find)) : nullptr;
     const int32_t MissionSlot = MissionTimerSet ? Finder::ImplementationIndex(MissionTimerSet) : -1;
-    const int32_t BeginPlayIndex = MissionSlot > 0 ? Finder::StrippedSuperOverrideIndex(VTable, ActorVTable, MissionSlot) : -1;
+    int32_t BeginPlayIndex = MissionSlot > 0 ? Finder::StrippedSuperOverrideIndex(VTable, ActorVTable, MissionSlot) : -1;
+    if (BeginPlayIndex < 0 && MissionSlot > 0 && Finder::ExecRunsStub(Destroyed))
+    {
+        // 8.30 and 9.00 (packed): BeginPlay is moved code, but the class's server code is stripped as on 9.21+ (9.00's
+        // VehicleDestroyed exec 0x19AB3D0 is the shared one-parameter stepping stub), so its one override is the jump.
+        UObject* ParentDefault = AFortMission::StaticClass()->GetDefaultObject(false);
+        BeginPlayIndex = Finder::StrippedMovedOverrideIndex(VTable, ParentDefault ? *reinterpret_cast<void***>(ParentDefault) : nullptr, MissionSlot);
+    }
     if (!Destroyed || !Signature || BeginPlayIndex < 0)
     {
         Log::Error(L"Finder: AFortMission_VehicleSpawn::BeginPlay not found (MissionTimerSet slot 0x{:X}, VehicleDestroyed {}, query signature {}), Save the World's placed hoverboards don't spawn",

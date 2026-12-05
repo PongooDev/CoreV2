@@ -26711,6 +26711,30 @@ int32_t Finder::StrippedSuperOverrideIndex(void** VTable, void** ActorVTable, in
     return Found;
 }
 
+int32_t Finder::StrippedMovedOverrideIndex(void** VTable, void** ParentVTable, int32_t Slots)
+{
+    // A packed exe may have moved the stripped override (HasMovedCode): 9.00's AFortMission_VehicleSpawn::BeginPlay,
+    // slot 0x60 0xD75520, is a lone `jmp` into the moved code (0x6493E47, the packer's guard chain), which doesn't
+    // lead back to AActor::BeginPlay where a scan can follow it (8.30: 0x11F7570 jmp 0x63658FE). Its class overrides no
+    // other slot of its parent's below Slots there, so the one override, when it is that jump, is the stripped one.
+    int32_t Found = -1;
+    for (int32_t Index = 1; HasMovedCode() && VTable && ParentVTable && Index < Slots; ++Index)
+    {
+        const uintptr_t Entry = VTableEntry(VTable, Index);
+        const uintptr_t ParentEntry = VTableEntry(ParentVTable, Index);
+        if (Entry == ParentEntry || IsCoreFunction(Entry) || IsCoreFunction(ParentEntry))
+        {
+            continue;
+        }
+        if (Found >= 0 || !Entry || Byte(Entry) != 0xE9 || !IsInMovedCode(RelativeTarget(Entry, 1, 5)))
+        {
+            return -1;
+        }
+        Found = Index;
+    }
+    return Found;
+}
+
 bool Finder::ResolveManagedCharacterMovementLive(void** GameStateVTable, FManagedCharacterMovementSites& OutSites)
 {
     // AFortGameStateAthena's AddManagedCharacterMovementComponent and RemoveManagedCharacterMovementComponent (6.20 slots

@@ -965,6 +965,10 @@ namespace Finder
     // The slot below Slots where VTable holds a stripped override of ActorVTable's: a lone `jmp` to AActor's own entry
     // (9.40's AFortAthenaVehicleSpawner::BeginPlay). -1 where no slot, or more than one, is.
     int32_t StrippedSuperOverrideIndex(void** VTable, void** ActorVTable, int32_t Slots);
+    // StrippedSuperOverrideIndex where a packed exe moved the override (8.30 and 9.00's AFortMission_VehicleSpawn::BeginPlay):
+    // the one slot below Slots where VTable differs from ParentVTable's, when it is a lone `jmp` into the moved code.
+    // -1 elsewhere, or where VTable overrides any other slot below Slots.
+    int32_t StrippedMovedOverrideIndex(void** VTable, void** ParentVTable, int32_t Slots);
     // A bind of a spawner timer's method: the `lea rax, [method]` site and the timer handle's offset in the spawner
     // (the `lea rdx, [reg+handle]` InternalSetTimer is called with).
     struct FExitCraftSpawnerTimerBind

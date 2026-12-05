@@ -48,6 +48,7 @@
 #include "FortMissionTimerComponent.h"
 #include "Missions/FortMissionStormSafeZone.h"
 #include "Missions/FortMissionStormShield.h"
+#include "Missions/FortMission_VehicleSpawn.h"
 #include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortAthenaVehicleSpawner.h"
 #include "Athena/NightNightBase.h"
@@ -558,6 +559,11 @@ static void InstallHooks()
         UFortMissionTimerComponent::HookNatives();
         AFortMissionStormShield::HookNatives();
         AFortMissionStormSafeZone::HookNatives();
+        // Save the World's placed hoverboards (Mission_VehiclePlacement).
+        if (!Configuration::Get().IsBattleRoyale())
+        {
+            AFortMission_VehicleSpawn::HookVTables();
+        }
         // The Storm King's fight reports (Mission_DUDEBRO).
         AFortGameStateBoss::HookNatives();
         // The dungeons' ghosts (Mission_Starlight).

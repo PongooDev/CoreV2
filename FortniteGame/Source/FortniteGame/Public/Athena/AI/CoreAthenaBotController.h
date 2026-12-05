@@ -714,11 +714,12 @@ private:
     // DeathSpot, its spot around the body (AFortPlayerControllerAthena::GetInventoryDropSpots).
     void DropItem(UFortItemDefinition* Definition, int32_t Count, int32_t LoadedAmmo, const FVector* DeathSpot = nullptr);
     void DropInventory();
-    // What the bot holds, in the bot's own replicated AFortInventory (AFortAthenaAIBotController::Inventory, 8.20+): the
-    // inventory its controller hands out as an inventory owner (8.51's IFortInventoryOwnerInterface, which the bot
-    // controller implements), and the one a spectating player's HUD reads for the followed player (8.51's
-    // UAthenaSpectatorBuildCountBase takes a world item list, UAthenaRemotePlayerViewData the materials). The brain keeps
-    // the bot's items itself, so every change of them is mirrored into it (#937), from the moment the bot has its pawn.
+    // What the bot holds, in the bot's own replicated AFortInventory (AFortAthenaAIBotController::Inventory, Net from
+    // 8.20): the inventory its controller hands out as the inventory owner it is (Core restores that
+    // IFortInventoryOwnerInterface slot on 11.00+), and the one a spectating player's HUD reads for the followed player
+    // (8.51's UAthenaSpectatorBuildCountBase takes a world item list, UAthenaRemotePlayerViewData the materials). The
+    // brain keeps the bot's items itself, so every change of them is mirrored into it (#937), from the moment the bot has
+    // its pawn.
     // Nothing before 8.20, where Core's bot is a plain AAIController with no such inventory.
     void SyncSpectatorInventory();
     // That inventory, spawned on first use the way a player controller's world inventory is; null where the build has

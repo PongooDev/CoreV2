@@ -2427,7 +2427,12 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
             Entry.Count = Item.Count;
             Entry.LoadedAmmo = Item.LoadedAmmo;
             BotInventory->AddWorldItem(WorldItem);
-            SpectatorItems.Add(Item);
+            // A refusing inventory (no AFortInventory_InitializeExistingItem on the build, or the game turning the entry
+            // down) leaves the item out and says nothing: recording it anyway would add another row on every sync.
+            if (BotInventory->FindWorldItem(Item.Guid))
+            {
+                SpectatorItems.Add(Item);
+            }
             continue;
         }
         if (!Held)

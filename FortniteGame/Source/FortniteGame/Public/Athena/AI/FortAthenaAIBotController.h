@@ -26,6 +26,7 @@ class AFortAthenaAIBotController : public AAIController
 public:
     DefineUProperty(AFortInventory*, Inventory)
     DefineUProperty(UObject*, StartupInventory)
+    DefineOptionalUProperty(UObject*, CacheInventoryDigestedSkillSet)
     DefineUStructProperty(FFortAthenaLoadout, CosmeticLoadoutBC)
     static bool HasStartupInventory() { return StaticClass() && Member_Inventory.IsAvailable() && Member_StartupInventory.IsAvailable() && Member_CosmeticLoadoutBC.IsAvailable(); }
     static int32_t StartupInventoryOffset() { return Member_StartupInventory.GetOffsetChecked(); }
@@ -55,13 +56,20 @@ public:
     // The bot's quick slots (FFortBotInventoryInfo SlotItems[6], 11.00 +0x350): what its weapon pick (CL-9562734
     // 0x1096AD0, then EquipWeaponDefinition 0x1093CB0), the healing and the loot evaluators read. Nothing in 11.00 writes
     // them besides the constructor and SetStartupInventory's clear, so a bot never had a weapon to pick. Core's name
-    // (21.40 has the member, not the writer): every weapon-like item of Inventory into a slot, the pickaxe first, with
-    // its EFortItemType and its EFortWeaponType from its Weapon.* tags. Logs a bot's first few changes.
+    // (21.40 has the member, not the writer): items that left Inventory leave their slot, the weapon-like ones in none get
+    // the slot FindSlotFor gives, the pickaxe first. Logs a few bots' slots.
     void UpdateSlotItems();
-    // A picked-up item for a bot with all six slots taken (Core's name): swaps out the lowest-rarity non-pickaxe slot's
-    // item, tossed at the bot's feet as a player's swap drops it, when NewItem's rarity is higher. True when NewItem has
-    // a slot after it.
+    // A picked-up item for the bot's slots (Core's name): it goes to the slot FindSlotFor gives, what was there to its next
+    // one; the one left over is tossed at the bot's feet as a player's swap drops it. True when NewItem has a slot after it.
     bool SwapForBetterItem(UFortWorldItem* NewItem);
+    // The slot Item belongs in, or -1 when the bot doesn't want it. The loot evaluator decides with the same rules which
+    // pickups a bot goes for (11.11 CL-10082788 0x10CC870, which returns the slot too; the writer that used it is compiled
+    // out): a slot that wants Item more than what it holds (InventorySlotPreference: 0 the pickaxe, 1 SMG, pistol or
+    // shotgun, 2 shotgun or rifle, 3 rifle, 4 sniper or a consumable, 5 a consumable), no weapon with the ammo of one it
+    // has unless better, else a free slot, else the worst of those it is better than. The slots have to be laid out that
+    // way: filled in the order things were picked up, the evaluator wanted the weapon the bot had just dropped for want of
+    // room, and the bot took and dropped it about once a second for good (#917).
+    int32_t FindSlotFor(UFortWorldItem* Item) const;
     // What the bot controller's pawn-death handler (Natives::AFortAthenaAIBotController_DropItemsOnDeathCall) hands the
     // compiled-out drop (Core's name): the droppable items it gathered (bCanBeDropped and its drop rule), the dead
     // PlayerBotPawn and the bot's Inventory. Each item leaves the inventory as a pickup tossed onto the floor around the
@@ -132,6 +140,9 @@ public:
     static void HookCallSites();
 
 private:
+    // Puts Item in its slot and moves on what was there; the item that ends up without one, null when all have theirs.
+    UFortWorldItem* PlaceInSlots(UFortWorldItem* Item);
+
     // 21.40's AFortAthenaAIBotController::OnPossesedPawnDied (a UFUNCTION bound to the pawn's OnDied in OnPossess): the
     // bot's player state stores its death as a player's does (FDeathInfo through the player state's own store), which
     // replicates as OnRep_DeathInfo, the clients' kill feed line, and the eliminator's client hears ClientReportKill.

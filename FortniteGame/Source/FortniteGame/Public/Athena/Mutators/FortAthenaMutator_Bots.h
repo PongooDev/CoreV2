@@ -49,6 +49,14 @@ public:
     static AFortAthenaMutator_Bots* SpawnPhoebeMutator(AFortGameModeAthena* GameMode, int32_t NumBots);
     // BP_Phoebe_Mutator_C, Epic's bots mutator that Chapter 2's playlists place (11.00+); null on builds without it.
     static UClass* GetPlaylistPhoebeMutatorClass();
+    // Core's, once per process as a match's world starts: the asset registry learns of Phoebe's tables. ApplyTableOverrides
+    // (11.00+, named by its log; 11.11 CL-10082788 0x1402E10) puts the playlist's override tables over Phoebe's own
+    // (PhoebeSpawning_Override_Solo: Phoebe_GamePhaseSkillSet_Override_Solo) and finds each through
+    // UAssetManager::GetAssetDataForPath (0x311EE80), so through the asset registry. The client's doesn't list what only
+    // the server had, the override was refused ("Unable to override table ...") and Solo's bots played with the default's
+    // aggressiveness of 75 % from the first circle instead of Solo's 25 %: most were dead three minutes after the drop
+    // (#917). Epic's server had a registry of its own.
+    static void RegisterTables();
     // Core's: whether this is the mutator SpawnPhoebeMutator placed on a playlist Epic gave no bots (11.00+).
     bool IsForced() const;
     // Core's: what a forced mutator of 11.00+ will spawn, or why it spawns nothing, for the log.

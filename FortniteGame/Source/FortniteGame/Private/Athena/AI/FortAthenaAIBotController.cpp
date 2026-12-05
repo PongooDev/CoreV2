@@ -935,6 +935,72 @@ namespace
         return EFortWeaponType::GetNone();
     }
 
+    // FBotSlotDescription (11.00 0x20): what UFortAthenaAIBotInventoryDigestedSkillSet::InventorySlotPreference wants in each
+    // slot, best first.
+    struct FBotSlotDescription
+    {
+        TArray<uint8_t> ItemTypePreference;
+        TArray<uint8_t> WeaponPreference;
+    };
+    static_assert(sizeof(FBotSlotDescription) == 0x20);
+
+    // How much a slot wants an item, 0 the most and 0xFFFFFFFF not at all, as the build ranks them (11.11 0x10C5140): a
+    // weapon's item types stand for the slot's weapon types.
+    uint32_t SlotPreferenceOf(const UObject* SkillSet, int32_t SlotIndex, uint8_t ItemType, uint8_t WeaponType)
+    {
+        static UClass* const SkillSetClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotInventoryDigestedSkillSet");
+        static UProperty* const Property = SkillSetClass ? SkillSetClass->FindPropertyByName(FName(L"InventorySlotPreference", FNAME_Find)) : nullptr;
+        if (!SkillSet || !Property || Property->ElementSize != sizeof(FBotSlotDescription) || SlotIndex >= Property->ArrayDim)
+        {
+            return UINT32_MAX;
+        }
+        const FBotSlotDescription& Slot = Property->ContainerPtrToValuePtr<FBotSlotDescription>(SkillSet)[SlotIndex];
+        uint32_t Preference = 0;
+        for (const uint8_t Type : Slot.ItemTypePreference)
+        {
+            if (Type == static_cast<uint8_t>(EFortItemType::GetWeapon()) || Type == static_cast<uint8_t>(EFortItemType::GetWeaponMelee())
+                || Type == static_cast<uint8_t>(EFortItemType::GetWeaponRanged()) || Type == static_cast<uint8_t>(EFortItemType::GetWeaponHarvest()))
+            {
+                for (const uint8_t Weapon : Slot.WeaponPreference)
+                {
+                    if (Weapon == WeaponType)
+                    {
+                        return Preference;
+                    }
+                    ++Preference;
+                }
+                continue;
+            }
+            if (Type == ItemType)
+            {
+                return Preference;
+            }
+            ++Preference;
+        }
+        return UINT32_MAX;
+    }
+
+    // UFortWorldItem's comparison (11.11 slot 0x7F, 0x186E000), then the rarity as the build's loot check breaks a tie:
+    // above 0 when Item is the better one.
+    int32_t CompareItems(UFortWorldItem* Item, UFortWorldItem* Other)
+    {
+        const auto RatingOf = [](UFortWorldItem* WorldItem)
+        {
+            static UFunction* const GetRating = UFortItem::StaticClass()->FindFunctionByName(FName(L"GetRating", FNAME_Find));
+            Reflection::FParams Params(GetRating);
+            return GetRating && Params.Call(reinterpret_cast<UObject*>(WorldItem)) ? Params.Take<int32_t>(L"ReturnValue") : 0;
+        };
+        const bool bConsumable = static_cast<uint8_t>(DefinitionOf(Item)->ItemType) == static_cast<uint8_t>(EFortItemType::GetConsumable());
+        const int32_t Rating = bConsumable ? 0 : RatingOf(Item) - RatingOf(Other);
+        return Rating != 0 ? Rating : static_cast<int32_t>(static_cast<uint8_t>(DefinitionOf(Item)->GetRarity())) - static_cast<int32_t>(static_cast<uint8_t>(DefinitionOf(Other)->GetRarity()));
+    }
+
+    FName AmmoPathOf(const UFortItemDefinition* Definition)
+    {
+        const UFortWeaponItemDefinition* const Weapon = Cast<UFortWeaponItemDefinition>(const_cast<UFortItemDefinition*>(Definition));
+        return Weapon ? reinterpret_cast<const FSoftObjectPtr::FSoftObjectPath*>(&Weapon->AmmoData.ToStringReference())->AssetPathName : FName();
+    }
+
     // What goes in a slot: weapons, the consumables among them (11.00's are weapon definitions) and the pickaxe.
     bool TakesSlot(const UFortItemDefinition* Definition)
     {
@@ -955,6 +1021,91 @@ namespace
 #endif
 }
 
+int32_t AFortAthenaAIBotController::FindSlotFor(UFortWorldItem* Item) const
+{
+#if WITH_SERVER_CODE
+    UProperty* const Property = SlotItemsProperty();
+    const UFortItemDefinition* const Definition = DefinitionOf(Item);
+    if (!Property || !Definition)
+    {
+        return -1;
+    }
+    const FFortBotInventoryInfo* const Slots = Property->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
+    const uint8_t ItemType = static_cast<uint8_t>(Definition->ItemType);
+    const uint8_t WeaponType = WeaponTypeOf(Definition);
+    const FName AmmoPath = AmmoPathOf(Definition);
+    int32_t FreeSlot = -1;
+    int32_t WorseSlot = -1;
+    for (int32_t Index = 0; Index < Property->ArrayDim; ++Index)
+    {
+        const FFortBotInventoryInfo& Slot = Slots[Index];
+        if (!Slot.FortItem)
+        {
+            FreeSlot = FreeSlot < 0 ? Index : FreeSlot;
+            continue;
+        }
+        if (Slot.ItemDefinition == Definition)
+        {
+            return -1;
+        }
+        const uint32_t SlotPreference = SlotPreferenceOf(CacheInventoryDigestedSkillSet, Index, Slot.ItemType, Slot.WeaponType);
+        const uint32_t Preference = SlotPreferenceOf(CacheInventoryDigestedSkillSet, Index, ItemType, WeaponType);
+        if (Preference < SlotPreference)
+        {
+            return Index;
+        }
+        if (Slot.ItemType != ItemType)
+        {
+            continue;
+        }
+        const bool bBetter = CompareItems(Item, Slot.FortItem) > 0 && Preference == SlotPreference;
+        if (AmmoPath == AmmoPathOf(Slot.ItemDefinition))
+        {
+            return bBetter ? Index : -1;
+        }
+        if (bBetter && (WorseSlot < 0 || CompareItems(Slot.FortItem, Slots[WorseSlot].FortItem) < 0))
+        {
+            WorseSlot = Index;
+        }
+    }
+    return FreeSlot >= 0 ? FreeSlot : WorseSlot;
+#else
+    return -1;
+#endif
+}
+
+UFortWorldItem* AFortAthenaAIBotController::PlaceInSlots(UFortWorldItem* Item)
+{
+#if WITH_SERVER_CODE
+    UProperty* const Property = SlotItemsProperty();
+    if (!Property)
+    {
+        return nullptr;
+    }
+    FFortBotInventoryInfo* const Slots = Property->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
+    // Every item that is moved left its slot to one the slot prefers, so this ends; the limit is only a guard.
+    for (int32_t Moves = 0; Item && Moves < 32; ++Moves)
+    {
+        const int32_t Index = FindSlotFor(Item);
+        if (Index < 0)
+        {
+            return Item;
+        }
+        FFortBotInventoryInfo& Slot = Slots[Index];
+        UFortWorldItem* const Displaced = Slot.FortItem;
+        UFortItemDefinition* const Definition = DefinitionOf(Item);
+        Slot.ItemDefinition = Definition;
+        Slot.FortItem = Item;
+        Slot.ItemType = static_cast<uint8_t>(Definition->ItemType);
+        Slot.WeaponType = WeaponTypeOf(Definition);
+        Item = Displaced;
+    }
+    return Item;
+#else
+    return nullptr;
+#endif
+}
+
 void AFortAthenaAIBotController::UpdateSlotItems()
 {
 #if WITH_SERVER_CODE
@@ -965,37 +1116,49 @@ void AFortAthenaAIBotController::UpdateSlotItems()
         return;
     }
     FFortBotInventoryInfo* const Slots = Property->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
-    const int32_t SlotCount = Property->ArrayDim;
-    std::memset(Slots, 0, sizeof(FFortBotInventoryInfo) * static_cast<size_t>(SlotCount));
-    TArray<UFortWorldItem*> Ordered;
     const TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances;
+    TArray<UFortWorldItem*> Held;
+    for (int32_t Index = 0; Index < Property->ArrayDim; ++Index)
+    {
+        if (Slots[Index].FortItem && Instances.Contains(Slots[Index].FortItem))
+        {
+            Held.Add(Slots[Index].FortItem);
+        }
+        else
+        {
+            std::memset(&Slots[Index], 0, sizeof(FFortBotInventoryInfo));
+        }
+    }
     for (int32_t Pass = 0; Pass < 2; ++Pass)
     {
         for (UFortWorldItem* Item : Instances)
         {
             const UFortItemDefinition* Definition = DefinitionOf(Item);
-            if (TakesSlot(Definition) && IsHarvestingTool(Definition) == (Pass == 0))
+            if (TakesSlot(Definition) && IsHarvestingTool(Definition) == (Pass == 0) && !Held.Contains(Item))
             {
-                Ordered.Add(Item);
+                PlaceInSlots(Item);
             }
         }
     }
-    std::wstring Described;
-    for (int32_t Index = 0; Index < Ordered.Num() && Index < SlotCount; ++Index)
-    {
-        UFortItemDefinition* const Definition = DefinitionOf(Ordered[Index]);
-        FFortBotInventoryInfo& Slot = Slots[Index];
-        Slot.ItemDefinition = Definition;
-        Slot.FortItem = Ordered[Index];
-        Slot.ItemType = static_cast<uint8_t>(Definition->ItemType);
-        Slot.WeaponType = WeaponTypeOf(Definition);
-        Described += std::format(L"{}{} (type {})", Described.empty() ? L"" : L", ", reinterpret_cast<UObject*>(Definition)->GetName().ToStdString(), static_cast<int32_t>(Slot.WeaponType));
-    }
     static int32_t Logged = 0;
-    if (Logged < 6 && Ordered.Num() > 1)
+    if (Logged < 12)
     {
-        ++Logged;
-        Log::Info(L"Phoebe: {}'s slots: {}", GetName().ToStdString(), Described);
+        std::wstring Described;
+        int32_t Taken = 0;
+        for (int32_t Index = 0; Index < Property->ArrayDim; ++Index)
+        {
+            if (Slots[Index].FortItem)
+            {
+                ++Taken;
+                Described += std::format(L"{}{}: {} (type {})", Described.empty() ? L"" : L", ", Index, reinterpret_cast<UObject*>(Slots[Index].ItemDefinition)->GetName().ToStdString(),
+                    static_cast<int32_t>(Slots[Index].WeaponType));
+            }
+        }
+        if (Taken > 2)
+        {
+            ++Logged;
+            Log::Info(L"Phoebe: {}'s slots: {}", GetName().ToStdString(), Described);
+        }
     }
 #endif
 }
@@ -1047,45 +1210,38 @@ int32_t AFortAthenaAIBotController::ResetToStartingItems()
 bool AFortAthenaAIBotController::SwapForBetterItem(UFortWorldItem* NewItem)
 {
 #if WITH_SERVER_CODE
-    UProperty* const Property = SlotItemsProperty();
     AFortInventory* const BotInventory = Inventory;
     const UFortItemDefinition* const NewDefinition = DefinitionOf(NewItem);
-    if (!Property || !BotInventory || !TakesSlot(NewDefinition) || IsHarvestingTool(NewDefinition))
+    if (!SlotItemsProperty() || !BotInventory || !TakesSlot(NewDefinition) || IsHarvestingTool(NewDefinition))
     {
         return true;
     }
-    // A player has five slots besides the pickaxe; so does the bot (the first of SlotItems holds the pickaxe).
-    const int32_t Free = Property->ArrayDim - 1;
-    int32_t Taken = 0;
-    UFortWorldItem* Worst = nullptr;
-    const TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances;
-    for (UFortWorldItem* Item : Instances)
+    // More of a stack it holds.
+    const FFortBotInventoryInfo* const Slots = SlotItemsProperty()->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
+    for (int32_t Index = 0; Index < SlotItemsProperty()->ArrayDim; ++Index)
     {
-        const UFortItemDefinition* Definition = Item != NewItem ? DefinitionOf(Item) : nullptr;
-        if (!TakesSlot(Definition) || IsHarvestingTool(Definition))
+        if (Slots[Index].FortItem == NewItem)
         {
-            continue;
-        }
-        ++Taken;
-        if (!Worst || Definition->GetRarity() < DefinitionOf(Worst)->GetRarity())
-        {
-            Worst = Item;
+            return true;
         }
     }
-    if (Taken < Free)
+    UFortWorldItem* const Out = PlaceInSlots(NewItem);
+    if (!Out)
     {
         return true;
     }
     AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
-    const bool bBetter = Worst && NewDefinition->GetRarity() > DefinitionOf(Worst)->GetRarity();
-    UFortWorldItem* const Out = bBetter ? Worst : NewItem;
+    if (!BotPawn || IsHarvestingTool(DefinitionOf(Out)))
+    {
+        return Out != NewItem;
+    }
     UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
     TArray<uint8_t> Storage;
     Storage.AddZeroed(EntryStruct->GetStructureSize());
     FFortItemEntry* const Copy = reinterpret_cast<FFortItemEntry*>(Storage.GetData());
     EntryStruct->InitializeStruct(Copy);
     EntryStruct->CopyScriptStruct(Copy, &static_cast<FFortItemEntry&>(Out->ItemEntry));
-    AFortWeapon* const Held = BotPawn ? static_cast<AFortWeapon*>(BotPawn->CurrentWeapon) : nullptr;
+    AFortWeapon* const Held = BotPawn->CurrentWeapon;
     if (Held && static_cast<FGuid>(Held->ItemEntryGuid) == static_cast<FGuid>(Copy->ItemGuid))
     {
         BotPawn->RemoveAbilityWeapon(Held);
@@ -1093,7 +1249,7 @@ bool AFortAthenaAIBotController::SwapForBetterItem(UFortWorldItem* NewItem)
     BotInventory->RemoveWorldItem(Out);
     TossAtFeet(BotPawn, *Copy);
     EntryStruct->DestroyStruct(Copy);
-    return bBetter;
+    return Out != NewItem;
 #else
     return true;
 #endif
@@ -1120,8 +1276,11 @@ bool AFortAthenaAIBotController::RemoveInventoryItem(const FGuid& ItemGuid, int3
     {
         BotInventory->UpdateWorldItemCount(WorldItem, Remaining);
     }
-    static int32_t Logged = 0;
-    if (Logged < 8)
+    // Ammo goes with every reload; a consumable (a heal) has its own count.
+    static int32_t LoggedAmmo = 0;
+    static int32_t LoggedItems = 0;
+    int32_t& Logged = TakesSlot(Definition) ? LoggedItems : LoggedAmmo;
+    if (Logged < (TakesSlot(Definition) ? 20 : 3))
     {
         ++Logged;
         Log::Info(L"Phoebe: {} uses {} {} ({} left)", GetName().ToStdString(), Count < 0 ? std::wstring(L"all its") : std::to_wstring(Count),
@@ -1228,7 +1387,7 @@ void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>&
         EntryStruct->DestroyStruct(Copy);
     }
     static int32_t Logged = 0;
-    if (Logged < 5)
+    if (Logged < 20)
     {
         ++Logged;
         AActor* const Owner = InInventory->GetOwner();

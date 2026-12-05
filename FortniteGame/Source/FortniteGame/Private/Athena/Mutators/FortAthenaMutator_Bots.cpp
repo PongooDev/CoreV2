@@ -14,8 +14,11 @@
 #include "Natives.h"
 #include "Engine/World.h"
 #include "Math/Transform.h"
+#include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
+#include "UObject/ScriptInterface.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
@@ -50,6 +53,57 @@ UClass* AFortAthenaMutator_Bots::GetPlaylistPhoebeMutatorClass()
     // Not cached: the Blueprint class goes with the garbage collection after a match's map is left, and a kept pointer then
     // named another object (the next match spawned Bridge_Railing_01_C in its place).
     return LoadObject<UClass>(nullptr, PhoebeMutatorClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+}
+
+void AFortAthenaMutator_Bots::RegisterTables()
+{
+#if WITH_SERVER_CODE
+    static bool bDone = false;
+    UClass* const MutatorClass = bDone ? nullptr : GetPlaylistPhoebeMutatorClass();
+    UObject* const MutatorDefault = MutatorClass ? MutatorClass->GetDefaultObject(false) : nullptr;
+    UProperty* const TablesProperty = MutatorDefault ? MutatorClass->FindPropertyByName(FName(L"AllPossibleOverrideTables", FNAME_Find)) : nullptr;
+    UClass* const HelpersClass = TablesProperty ? FindObject<UClass>(nullptr, L"/Script/AssetRegistry.AssetRegistryHelpers") : nullptr;
+    if (!HelpersClass)
+    {
+        return;
+    }
+    bDone = true;
+    Reflection::FParams RegistryParams(HelpersClass->FindFunctionByName(FName(L"GetAssetRegistry", FNAME_Find)), true);
+    UObject* const Registry = RegistryParams.Call(HelpersClass->GetDefaultObject()) ? RegistryParams.Take<FScriptInterface>(L"ReturnValue").GetObject() : nullptr;
+    // IAssetRegistry's own functions: the object's class doesn't list its interfaces' ones.
+    UFunction* const GetAssetByObjectPath = Registry ? FindObject<UFunction>(nullptr, L"/Script/AssetRegistry.AssetRegistry:GetAssetByObjectPath") : nullptr;
+    UFunction* const ScanPathsSynchronous = Registry ? FindObject<UFunction>(nullptr, L"/Script/AssetRegistry.AssetRegistry:ScanPathsSynchronous") : nullptr;
+    if (!GetAssetByObjectPath || !ScanPathsSynchronous)
+    {
+        Log::Warning(L"Phoebe: no asset registry to learn of the bots' override tables ({}), they play with the default ones", Registry ? Registry->GetName().ToStdString() : std::wstring(L"none"));
+        return;
+    }
+    const TArray<FSoftObjectPtr::FSoftObjectPath>& Tables = *TablesProperty->ContainerPtrToValuePtr<TArray<FSoftObjectPtr::FSoftObjectPath>>(MutatorDefault);
+    const auto CountKnown = [&]()
+    {
+        int32_t Known = 0;
+        for (const FSoftObjectPtr::FSoftObjectPath& Table : Tables)
+        {
+            Reflection::FParams Params(GetAssetByObjectPath, true);
+            Params.Set(L"ObjectPath", Table.AssetPathName);
+            // FAssetData's first member is its ObjectPath, none for an asset the registry doesn't have.
+            Known += Params.Call(Registry) && *static_cast<const FName*>(Params.GetAddress(L"ReturnValue")) != FName() ? 1 : 0;
+        }
+        return Known;
+    };
+    const int32_t KnownBefore = CountKnown();
+    if (KnownBefore < Tables.Num())
+    {
+        // Phoebe's folder: the mutator Blueprint's, with the tables below it.
+        const std::wstring MutatorPath(PhoebeMutatorClassPath);
+        TArray<FString> Paths;
+        Paths.Add(FString(MutatorPath.substr(0, MutatorPath.rfind(L'/')).c_str()));
+        Reflection::FParams Params(ScanPathsSynchronous, true);
+        Params.Set(L"InPaths", Paths);
+        Params.Call(Registry);
+    }
+    Log::Info(L"Phoebe: the asset registry knows {} of the bots' {} override tables ({} before its scan of them)", CountKnown(), Tables.Num(), KnownBefore);
+#endif
 }
 
 bool AFortAthenaMutator_Bots::IsForced() const

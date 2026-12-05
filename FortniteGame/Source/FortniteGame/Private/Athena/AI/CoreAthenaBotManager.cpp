@@ -562,6 +562,10 @@ void FCoreAthenaBotManager::Create(AFortGameModeAthena* GameMode)
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Started).count(), bMovementStyle, bSkydive, bTeams, bSquadBar, bSquadBarEntries);
         FCoreAthenaBotController::LogStartingPickaxe(GameMode);
     }
+    if (HasNativePlayerBots())
+    {
+        AFortAthenaMutator_Bots::RegisterTables();
+    }
     Log::Info(L"Battle Royale bots: the bots' update is {}", Instance->PrimaryManagerTick.GetTickFunction()
         ? L"the manager's tick function, registered with the match's level while it has bots" : L"a world timer (this build's FTickFunction registration wasn't found)");
     BotKills.clear();

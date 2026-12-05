@@ -278,6 +278,29 @@ void AFortAthenaVehicle::OnExitVehicle(AFortPawn* Pawn, int32_t SeatIdx)
 #endif
 }
 
+// A seat change (11.20 CL-10297577: the seat component's 0x16C4A20 empties the old seat, the seat code 0x1369580 seats the
+// pawn and runs AFortPlayerPawn::OnRep_InVehicle 0x1BCF660) tells the vehicle through its interface: PostPawnExitSeat
+// (slot 52, 0x189C570; slot 51 is SetVehicleSeatWeaponOverride, as in 21.40) with the pawn and the seat it left, then
+// OnEnterVehicle (slot 14), whose helper (0x18991F0) calls OnPawnEnterSeat only on the new seat's own weapon component.
+// The build's PostPawnExitSeat only plays the old seat's exit sound. The motorboat's passenger seats have no weapon
+// component, so a driver who moved to the back kept the boat's weapon item and weapon, and their return to the driver seat gave
+// nothing ("the seat's last one ... was never taken back", #934). OnRep_InVehicle also calls it after a pawn leaves the
+// vehicle, after OnExitVehicle, which has taken the weapon back by then.
+void AFortAthenaVehicle::PostPawnExitSeat(AFortPawn* Pawn, int32_t SeatIdx)
+{
+#if WITH_SERVER_CODE
+    UFortVehicleSeatWeaponComponent* const WeaponComponent = Role == ROLE_Authority && Pawn ? GetSeatWeaponComponent(SeatIdx) : nullptr;
+    if (!WeaponComponent || !WeaponComponent->HasGrantedWeapon(SeatIdx))
+    {
+        return;
+    }
+    const IFortVehicleInterface* const Vehicle = reinterpret_cast<const IFortVehicleInterface*>(reinterpret_cast<uint8_t*>(this) + VehicleInterfaceOffset);
+    WeaponComponent->OnPawnExitSeat(Vehicle, Pawn, SeatIdx);
+    Log::Info(L"Vehicle weapon: {} moves out of seat {} of {}; its {} takes back what the seat gave", Pawn->GetName().ToStdString(), SeatIdx,
+        GetName().ToStdString(), WeaponComponent->GetName().ToStdString());
+#endif
+}
+
 UFortVehicleSeatWeaponComponent* AFortAthenaVehicle::GetSeatWeaponComponent(int32_t SeatIndex) const
 {
     Reflection::FParams Params(FindStaticFunction_GetSeatWeaponComponent(), true);
@@ -328,6 +351,15 @@ void AFortAthenaVehicle::OnExitVehicleHK(IFortVehicleInterface* This, AFortPawn*
     reinterpret_cast<AFortAthenaVehicle*>(reinterpret_cast<uint8_t*>(This) - VehicleInterfaceOffset)->OnExitVehicle(Pawn, SeatIdx);
 }
 
+void AFortAthenaVehicle::PostPawnExitSeatHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx)
+{
+    if (const FOnExitVehicleFunction* Original = PostPawnExitSeatOGs.Find(*reinterpret_cast<void***>(This)))
+    {
+        (*Original)(This, Pawn, SeatIdx);
+    }
+    reinterpret_cast<AFortAthenaVehicle*>(reinterpret_cast<uint8_t*>(This) - VehicleInterfaceOffset)->PostPawnExitSeat(Pawn, SeatIdx);
+}
+
 void AFortAthenaVehicle::HookVehicleInterfaceVTables()
 {
 #if WITH_SERVER_CODE
@@ -354,6 +386,16 @@ void AFortAthenaVehicle::HookVehicleInterfaceVTables()
     }
     VehicleInterfaceOffset = Interface - reinterpret_cast<uint8_t*>(Default);
     OnExitVehicleIndex = Index;
+    // The slot the B.R.U.T.E.'s code calls HandleSeatChange (FortCharacterVehicle.cpp): the short one past OnExitVehicle that
+    // shares its exit sound helper (11.20 0x18A41A0). 11.20's starts with the pawn's null check (test rdx, rdx); a slot
+    // without it is left alone.
+    int32_t SeatLeftIndex = Finder::VehicleHandleSeatChangeSlot(*reinterpret_cast<void***>(Interface), Index);
+    const uintptr_t SeatLeft = SeatLeftIndex >= 0 ? reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(Interface))[SeatLeftIndex]) : 0;
+    static constexpr uint8_t TestPawn[] = { 0x48, 0x85, 0xD2 };
+    if (!SeatLeft || std::memcmp(reinterpret_cast<const void*>(SeatLeft), TestPawn, sizeof(TestPawn)) != 0)
+    {
+        SeatLeftIndex = -1;
+    }
 
     int32_t Swapped = 0;
     int32_t Intact = 0;
@@ -375,10 +417,16 @@ void AFortAthenaVehicle::HookVehicleInterfaceVTables()
         }
         OnExitVehicleOGs.Add(VTable, reinterpret_cast<FOnExitVehicleFunction>(ClassExit));
         Hooks::SwapVTable(L"AFortAthenaVehicle::OnExitVehicle", VTable, Index, reinterpret_cast<void*>(&OnExitVehicleHK));
+        void* const ClassSeatLeft = SeatLeftIndex >= 0 ? VTable[SeatLeftIndex] : nullptr;
+        if (ClassSeatLeft && ClassSeatLeft != reinterpret_cast<void*>(&PostPawnExitSeatHK))
+        {
+            PostPawnExitSeatOGs.Add(VTable, reinterpret_cast<FOnExitVehicleFunction>(ClassSeatLeft));
+            Hooks::SwapVTable(L"AFortAthenaVehicle::PostPawnExitSeat", VTable, SeatLeftIndex, reinterpret_cast<void*>(&PostPawnExitSeatHK));
+        }
         ++Swapped;
     }
-    Log::Info(L"Finder: AFortAthenaVehicle::OnExitVehicle (interface slot {}) doesn't tell the seat's weapon component: restored in {} interface vtables, {} still do",
-        Index, Swapped, Intact);
+    Log::Info(L"Finder: AFortAthenaVehicle::OnExitVehicle (interface slot {}) and PostPawnExitSeat (slot {}) don't tell the seat's weapon component: restored in {} interface vtables, {} still do",
+        Index, SeatLeftIndex, Swapped, Intact);
 #endif
 }
 

@@ -65,6 +65,9 @@ public:
     // IFortVehicleInterface::OnExitVehicle (21.40's name and signature), restored where its seat weapon step is stripped
     // (9.10+): the seat's weapon component takes back the weapon its seat gave.
     void OnExitVehicle(AFortPawn* Pawn, int32_t SeatIdx);
+    // IFortVehicleInterface::PostPawnExitSeat (21.40's name and signature), restored where it runs after a seat change and
+    // the seat's weapon step is stripped (11.20): the old seat's weapon component takes back the weapon its seat gave.
+    void PostPawnExitSeat(AFortPawn* Pawn, int32_t SeatIdx);
     UFortVehicleSeatWeaponComponent* GetSeatWeaponComponent(int32_t SeatIndex) const;
     // IFortVehicleInterface::SetVehicleSeatWeaponOverride (21.40's name and signature; the pawn is the seat's).
     void SetVehicleSeatWeaponOverride(UFortWeaponItemDefinition* WeaponOverride, int32_t SeatIdx, int32_t ItemLevel);
@@ -84,10 +87,12 @@ private:
     using FOnExitVehicleFunction = void (*)(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx);
     // Each class's own, by its interface vtable.
     static inline TMap<void**, FOnExitVehicleFunction> OnExitVehicleOGs;
+    static inline TMap<void**, FOnExitVehicleFunction> PostPawnExitSeatOGs;
     // IFortVehicleInterface's offset in the vehicle (9.10 and 9.20: +0x3B8).
     static inline ptrdiff_t VehicleInterfaceOffset = 0;
     static inline int32_t OnExitVehicleIndex = -1;
     static void OnExitVehicleHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx);
+    static void PostPawnExitSeatHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx);
     static void ServerUpdatePhysicsParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);
     static void ServerMove_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);
     static void ServerUpdateInputParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehicleInputState& InState);

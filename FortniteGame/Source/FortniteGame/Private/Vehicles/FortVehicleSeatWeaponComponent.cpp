@@ -231,6 +231,23 @@ void UFortVehicleSeatWeaponComponent::OnPawnExitSeat(const IFortVehicleInterface
     }
 }
 
+bool UFortVehicleSeatWeaponComponent::HasGrantedWeapon(int32_t SeatIdx)
+{
+    if (!FWeaponSeatDefinition::HasGrantedWeapon())
+    {
+        return false;
+    }
+    TStructArray<FWeaponSeatDefinition>& Definitions = GetMember_WeaponSeatDefinitions();
+    for (int32_t Index = 0; Index < Definitions.Num(); ++Index)
+    {
+        if (Definitions[Index].SeatIndex == SeatIdx && Definitions[Index].GetVehicleGrantedWeaponItem().Get())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void UFortVehicleSeatWeaponComponent::OnPawnEnterSeatHK(UFortVehicleSeatWeaponComponent* This, const IFortVehicleInterface* Vehicle, int32_t SeatIdx, bool bFlag)
 {
     This->OnPawnEnterSeat(Vehicle, SeatIdx, bFlag);

@@ -86,6 +86,8 @@ public:
     static bool HasSetVehicleSeatWeaponOverride() { return SetVehicleSeatWeaponOverrideOG != nullptr; }
     // The build's own (9.10 CL-6573057 slot 0x7B, 0x1155090): UnEquipVehicleWeapon for each of the seat's definitions.
     void OnPawnExitSeat(const IFortVehicleInterface* Vehicle, AFortPawn* Pawn, int32_t SeatIdx);
+    // Whether one of the seat's definitions still holds the item EquipVehicleWeapon gave.
+    bool HasGrantedWeapon(int32_t SeatIdx);
 
     static void HookVTables();
     // OnPawnEnterSeat's and OnPawnExitSeat's slots once HookVTables restored EquipVehicleWeapon, else -1.

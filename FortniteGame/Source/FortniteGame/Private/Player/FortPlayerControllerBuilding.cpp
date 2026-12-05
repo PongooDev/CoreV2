@@ -19,9 +19,11 @@
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Missions/FortMissionStormSafeZone.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "Pawns/FortPawn.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "Perception/AISense_Hearing.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortPlayerState.h"
@@ -413,6 +415,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
         CallVirtual<void>(Placed, Natives::ABuildingActor_PostInitializeSpawnedBuildingActorIndex, EFortBuildingInitializationReason::Spawned);
         LogPlacedPieceBuildUp(Placed, FortPlayerState);
         UAthenaNavSystem::AddDirtyArea(Placed);
+        AFortMissionStormSafeZone::NotifyPlayerPlacedBuildingActor(Placed, Cast<AFortPlayerPawn>(static_cast<AFortPawn*>(MyFortPawn)));
         return Placed;
     };
     // The game mode scores a piece with its builder; Battle Royale's gives it the builder's team there (#120).

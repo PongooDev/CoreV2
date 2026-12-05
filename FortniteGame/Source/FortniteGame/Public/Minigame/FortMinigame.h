@@ -307,6 +307,15 @@ public:
     // Core's native for StateChangedDelegate on 8.20: Setup resets the players' inventories, Transitioning sends them to
     // their start (TransitionPlayersToMinigameStart), PostGameReset runs PostGameResetPlayers.
     void HandleStateChangedForTransition(uint8_t NewState);
+    // 10.20+: the island's Join in Progress (GAME tab, GameSettingsOption_JoinInProgress: Spectate 0, Spawn -1, Spawn On
+    // Next Round 1, EJoinInProgress's values) into the game's own JoinInProgressType, which AddMinigamePlayer (11.20
+    // 0x195D296) and SetMinigameState's PreGame (0x1987181) read and nothing in the build writes but the constructor (-1).
+    void ApplyJoinInProgressSetting();
+    static void ResolveJoinInProgressType();
+    // JoinInProgressType's offset: inside an unreflected FCreativeIslandMatchmakingSettings (11.20 +0xA28, the type +0xA38;
+    // 11.11 +0xA20), read from the two readers. -1 where the build has no such field.
+    static inline int32_t JoinInProgressTypeOffset = -1;
+    DefineUProperty(bool, bAllowJoinInProgress)
     // Core's name for Transitioning's stripped case: each player not starting where they stand goes to the start
     // DetermineSpawnLocation picks, through the travel screen (MinigameStartCameraBehavior, ClientMinigameStartedText);
     // once none is still teleporting, AdvanceState (WaitingForCameras).

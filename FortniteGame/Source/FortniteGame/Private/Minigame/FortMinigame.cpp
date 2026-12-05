@@ -1529,6 +1529,7 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
     HandleStateChangedForClassSlots(NewState);
     if (NewState == EFortMinigameState::GetSetup())
     {
+        ApplyJoinInProgressSetting();
         // Core's moment for ClearPlayerInventory at a game's start: Setup comes before anyone is sent to their start,
         // where the Game Starting Inventory gives its items (OnPawnTeleportedForMinigame). The stripped caller is gone.
         // A later round of the same game: PostGameReset already reset its players as the round's Round Settings say.
@@ -1997,6 +1998,82 @@ uint8_t AFortMinigame::GetDefaultClassSlot(const AFortPlayerState* PlayerState)
 void AFortMinigame::SetDefaultClassSlotForPlayer(AFortPlayerState* PlayerState, bool bResetCurrentVitals)
 {
     SetClassSlotForPlayer(PlayerState, GetDefaultClassSlot(PlayerState), FScriptDelegate(), false, bResetCurrentVitals, false, 0.0f);
+}
+
+void AFortMinigame::ApplyJoinInProgressSetting()
+{
+#if WITH_SERVER_CODE
+    // Best guess of Epic's source: the build fills JoinInProgressType nowhere (server code; 21.40's struct around it also
+    // has MmsType and MmsPrivacy, the published island's matchmaking, which Core's islands don't have). The island's own
+    // option is taken at each game's Setup, so a change made between games counts from the next one.
+    if (JoinInProgressTypeOffset < 0 || !AFortMinigameSettingsBuilding::HasJoinInProgress())
+    {
+        return;
+    }
+    AFortMinigameSettingsBuilding* const Machine = AFortMinigameSettingsBuilding::GetForVolume(static_cast<AFortVolume*>(Volume));
+    if (!Machine)
+    {
+        return;
+    }
+    const int32_t Setting = Machine->JoinInProgress;
+    int32_t& JoinInProgressType = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(this) + JoinInProgressTypeOffset);
+    if (JoinInProgressType == Setting)
+    {
+        return;
+    }
+    const uint8_t SpectateValue = EJoinInProgress::StaticEnumInfo().FindValue(L"Spectate");
+    const uint8_t NextRoundValue = EJoinInProgress::StaticEnumInfo().FindValue(L"JoinOnNextRound");
+    const wchar_t* const Name = Setting == -1 ? L"Spawn" : (Setting == SpectateValue ? L"Spectate" : (Setting == NextRoundValue ? L"Spawn On Next Round" : L"unknown"));
+    Log::Info(L"Minigame: {} takes its island's Join in Progress for this game: {} ({}, was {})", GetName().ToStdString(), Name, Setting, JoinInProgressType);
+    JoinInProgressType = Setting;
+#endif
+}
+
+void AFortMinigame::ResolveJoinInProgressType()
+{
+#if WITH_SERVER_CODE
+    // 10.20+ (EJoinInProgress::JoinOnNextRound): AddMinigamePlayer spectates a joiner unless the type is JoinImmediately
+    // (cmp [reg+X], -1; 11.20 0x195D296, 11.11 0x18A6EC6), SetMinigameState's PreGame re-adds spectators when it is
+    // JoinOnNextRound (cmp [reg+X], 1; 11.20 0x1987181, 11.11 0x18CBF41). SetMinigameState is AssignPlayersToBuckets' one
+    // caller. The field is the one both test, past the reflected bAllowJoinInProgress and inside the class.
+    UClass* const Class = StaticClass();
+    UFunction* const AddFunction = FindStaticFunction_AddMinigamePlayer();
+    if (!Class || !AddFunction || !EJoinInProgress::HasJoinOnNextRound() || !AFortMinigameSettingsBuilding::HasJoinInProgress() || !Member_bAllowJoinInProgress.IsAvailable())
+    {
+        return;
+    }
+    uint8_t* const AddCall = Finder::ImplementationCall(AddFunction);
+    const uintptr_t AddBody = AddCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(AddCall), 1, 5) : 0;
+    const auto AssignRefs = Finder::StringRefs(L"AFortMinigame::AssignPlayersToBuckets - No World!");
+    const uintptr_t Assign = AssignRefs.size() == 1 ? Finder::FunctionStart(AssignRefs[0]) : 0;
+    const auto AssignCalls = Assign ? Finder::CallsTo(Assign, false) : decltype(Finder::CallsTo(0, false))();
+    const uintptr_t SetState = AssignCalls.size() == 1 ? Finder::FunctionStart(AssignCalls[0]) : 0;
+    const int32_t Low = static_cast<int32_t>(Member_bAllowJoinInProgress.GetOffsetChecked());
+    const int32_t High = Class->GetPropertiesSize() - static_cast<int32_t>(sizeof(int32_t));
+    TArray<int32_t> Candidates;
+    if (AddBody && SetState)
+    {
+        const std::vector<int32_t> NextRoundTests = Finder::DecodedMemberCompareDisplacements(SetState, 1);
+        for (const int32_t Displacement : Finder::DecodedMemberCompareDisplacements(AddBody, -1))
+        {
+            if (Displacement > Low && Displacement <= High && std::find(NextRoundTests.begin(), NextRoundTests.end(), Displacement) != NextRoundTests.end())
+            {
+                Candidates.AddUnique(Displacement);
+            }
+        }
+    }
+    if (Candidates.Num() == 1)
+    {
+        JoinInProgressTypeOffset = Candidates[0];
+        Log::Info(L"Finder: AFortMinigame's JoinInProgressType +0x{:X} (AddMinigamePlayer 0x{:X}, SetMinigameState 0x{:X}): the island's Join in Progress is taken at each game's Setup",
+            JoinInProgressTypeOffset, AddBody - Finder::ImageBase(), SetState - Finder::ImageBase());
+    }
+    else
+    {
+        Log::Error(L"Finder: AFortMinigame's JoinInProgressType not found (AddMinigamePlayer {}, SetMinigameState {}, {} candidates), so every player who joins a game in progress spawns",
+            AddBody ? L"found" : L"not found", SetState ? L"found" : L"not found", Candidates.Num());
+    }
+#endif
 }
 
 void AFortMinigame::HandleStateChangedForClassSlots(uint8_t NewState)
@@ -2810,6 +2887,10 @@ void AFortMinigame::HookNatives()
     // #581: the starting health and shield a game's start gives (ApplyStartingHealthAndShield), found here to be logged.
     if (StaticClass())
     {
+        if (HandleStateChangedForTransitionFunction)
+        {
+            ResolveJoinInProgressType();
+        }
         HookClassSlotNatives();
         HookLapTimeNative();
         HookVoiceNatives();

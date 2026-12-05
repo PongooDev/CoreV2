@@ -958,6 +958,32 @@ std::vector<int32_t> Finder::DecodedVirtualCallDisplacements(uintptr_t Function)
     return Displacements;
 }
 
+std::vector<int32_t> Finder::DecodedMemberCompareDisplacements(uintptr_t Function, int32_t Immediate)
+{
+    std::vector<int32_t> Displacements;
+    ForEachInstruction(Function, [&](uintptr_t, const hde64s& Instruction)
+    {
+        if ((Instruction.opcode != 0x83 && Instruction.opcode != 0x81) || !(Instruction.flags & F_MODRM) || Instruction.modrm_reg != 7 || Instruction.modrm_mod != 2
+            || Instruction.rex_w || Instruction.p_66)
+        {
+            return;
+        }
+        // [reg+disp32]; a SIB form only with a base and no index, never rsp or rbp as the base.
+        const bool bSib = Instruction.modrm_rm == 4;
+        const int32_t Base = bSib ? (Instruction.sib_base | (Instruction.rex_b << 3)) : (Instruction.modrm_rm | (Instruction.rex_b << 3));
+        if ((bSib && (!(Instruction.flags & F_SIB) || Instruction.sib_index != 4 || Instruction.rex_x)) || Base == 4 || Base == 5)
+        {
+            return;
+        }
+        const int32_t Value = Instruction.opcode == 0x83 ? static_cast<int8_t>(Instruction.imm.imm8) : static_cast<int32_t>(Instruction.imm.imm32);
+        if (Value == Immediate)
+        {
+            Displacements.push_back(static_cast<int32_t>(Instruction.disp.disp32));
+        }
+    });
+    return Displacements;
+}
+
 int32_t Finder::InterfaceImplementationIndex(UFunction* Function)
 {
     int32_t Index = -1;

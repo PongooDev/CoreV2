@@ -16,6 +16,10 @@ public:
     // 9.00 and later: the machine's volume, replicated (OnRep_SettingsVolume).
     DefineUProperty(AFortVolume*, SettingsVolume)
     static bool HasSettingsVolume() { return Member_SettingsVolume.IsAvailable(); }
+    // The GAME tab's Join in Progress, as the option's values (9.00+; EJoinInProgress's from 10.20). Its Blueprint's
+    // UpdateJoinInProgress only writes the minigame's replicated bAllowJoinInProgress (JoinInProgress != 0).
+    DefineUProperty(int32_t, JoinInProgress)
+    static bool HasJoinInProgress() { return Member_JoinInProgress.IsAvailable(); }
 
     // The island's machine on the server, whose UFortMinigameVolumeComponent::CurrentMinigameSettingsMachine only clients
     // set (see HookVTables). Null when the island has none.

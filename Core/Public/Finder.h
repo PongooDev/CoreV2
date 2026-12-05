@@ -204,6 +204,10 @@ namespace Finder
     std::vector<std::pair<uintptr_t, uintptr_t>> DecodedRipReferences(uintptr_t Function);
     // The displacements of the function's calls through a register's memory (call qword ptr [reg+disp]), in order.
     std::vector<int32_t> DecodedVirtualCallDisplacements(uintptr_t Function);
+    // The displacements of the function's `cmp dword ptr [reg+disp32], Immediate` (83 /7 ib or 81 /7 id; not off rsp or
+    // rbp), in order: an unreflected int member the function tests against a constant (11.20 AFortMinigame::AddMinigamePlayer
+    // 0x195D296: cmp dword ptr [rdi+0A38h], 0FFFFFFFFh).
+    std::vector<int32_t> DecodedMemberCompareDisplacements(uintptr_t Function, int32_t Immediate);
     // The slot an interface's BlueprintNativeEvent exec calls in the object's interface vtable: its one call through a
     // register, the first slot's (call [rax]) too, which ImplementationIndex doesn't see. -1 without one.
     int32_t InterfaceImplementationIndex(UFunction* Function);

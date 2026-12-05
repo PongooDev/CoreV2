@@ -39,10 +39,6 @@ public:
     DefineUProperty(TArray<UClass*>, ChildClassesAtLimit)
     DefineUProperty(TArray<UClass*>, ParentClassesAtLimit)
 
-    // Epic's (8.51 0x125ADF0; 9.00 has no copy): whether NewActors, net of ActorsToRemove, add an actor of a class at
-    // its limit.
-    bool CanAddActors(const TArray<AActor*>& NewActors, const TArray<AActor*>& ActorsToRemove) const;
-
     static ptrdiff_t ChildClassesAtLimitOffset() { return Member_ChildClassesAtLimit.IsAvailable() ? Member_ChildClassesAtLimit.GetOffsetChecked() : -1; }
     static ptrdiff_t ParentClassesAtLimitOffset() { return Member_ParentClassesAtLimit.IsAvailable() ? Member_ParentClassesAtLimit.GetOffsetChecked() : -1; }
 };
@@ -63,23 +59,13 @@ public:
     DefineUProperty(FMemoryBudget, GlobalBudget)
     DefineUStructProperty(FFortCreativeClassInstanceTracker, ClassTracker)
 
-    // Epic's (8.51 0x125A360, the one-actor form of 0x125A3F0; 9.00 has no copy): whether the island can take NewActor
-    // in place of ActorsToRemove. Without removals it is the build's own CanAddActors (9.00 0x12F6B50).
-    bool CanAddActor(AActor* NewActor, const TArray<AActor*>& ActorsToRemove) const;
-    bool CanAddActors(const TArray<AActor*>& NewActors, const TArray<AActor*>& ActorsToRemove) const;
-
-    // 8.51 0x126ECA0 (the asset cost, intact in 9.00 as 0x130D3B0): the asset's memory cost from the build's cost table.
-    static int32_t CostUsedByAsset(const TArray<FName>& ActorId);
-    // The instance cost the budget check adds per actor (from the same table, else Creative.FixedInstanceCost).
-    static int32_t InstanceCostOf(const TArray<FName>& ActorId);
-    // 8.51 0x1149FC0 (FCreativeActorId from an actor): its class's name, and a static mesh actor's mesh name.
-    static TArray<FName> MakeActorId(const AActor* Actor);
+    // Epic's (9.00 0x12F6AD0 and 0x12F6B50, 9.10 0x136E9F0 and 0x136EA70): whether the island can take the new actors,
+    // by class limits and their costs. 9.00 to 9.21 have no replacement form (8.51's 0x125A360 took actors to remove):
+    // the actor cost's only callers are these, AddActor and RemoveActor.
+    bool CanAddActor(AActor* NewActor) const;
+    bool CanAddActors(const TArray<AActor*>& NewActors) const;
 
     static ptrdiff_t ClassTrackerOffset() { return Member_ClassTracker.IsAvailable() ? Member_ClassTracker.GetOffsetChecked() : -1; }
-
-private:
-    // The tracker's unreflected TMap<FCreativeActorId, int32> of asset instance counts, after GlobalBudget (+0x20).
-    const int32_t* FindAssetInstances(const TArray<FName>& ActorId) const;
 };
 
 // A Creative island's space (from 7.00; FortVolumeActor_Base_C in Athena_Playground): its playset (the island's own

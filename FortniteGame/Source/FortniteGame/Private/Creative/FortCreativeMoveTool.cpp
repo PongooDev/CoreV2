@@ -782,20 +782,16 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
             Log::Info(L"Creative phone: {} can't copy {}: no island volume at ({:.0f}, {:.0f}, {:.0f})", NameOf(this), ClassNameOf(ActorToSpawn), Top.X, Top.Y, Top.Z);
             return nullptr;
         }
-        TArray<AActor*> ActorsToRemove;
-        for (ABuildingActor* Existing : ExistingBuildings)
-        {
-            ActorsToRemove.Add(IsChildOf(Existing, AActor::StaticClass()) ? static_cast<AActor*>(Existing) : nullptr);
-        }
+        // 8.51's body passed ExistingBuildings to its replacement check (0x125A360); 9.00+ have only the new-actor check.
         const FFortCreativeBudgetTracker& Budget = Volume->BudgetTracker;
-        const bool bCanAfford = Budget.CanAddActor(ActorToSpawn, ActorsToRemove);
+        const bool bCanAfford = Budget.CanAddActor(ActorToSpawn);
         UPlaysetLevelStreamComponent* LevelStream = UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume));
         ULevelStreaming* Streamed = LevelStream ? static_cast<ULevelStreaming*>(static_cast<UObject*>(LevelStream->StreamedLevel)) : nullptr;
         Level = Streamed ? static_cast<ULevel*>(Streamed->LoadedLevel) : nullptr;
         if (!bCanAfford)
         {
             Log::Info(L"Creative phone: {} can't copy {}: the island's budget refused it ({} existing building(s) to replace, preview {})", NameOf(this), ClassNameOf(ActorToSpawn),
-                ActorsToRemove.Num(), bForPreviewing);
+                ExistingBuildings.Num(), bForPreviewing);
             return Finish();
         }
     }

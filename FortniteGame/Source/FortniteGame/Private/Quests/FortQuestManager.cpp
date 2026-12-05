@@ -242,7 +242,93 @@ namespace
     public:
         DefineUStructArrayProperty(FFortUpdatedObjectiveStat, UpdatedObjectiveStats)
         static bool HasUpdatedObjectiveStats() { return Member_UpdatedObjectiveStats.IsAvailable(); }
+        // 7.30: (Controller, QuestDef, BackendName, CompletionCount, ObjectiveCompleted, QuestCompleted), broadcast by the
+        // UpdatedObjectiveStats setter. 11.00 on, the Athena XP component's QuestObjectiveUpdated listens.
+        DefineUProperty(FMulticastScriptDelegate, OnQuestObjectiveStateChanged)
+        static bool HasQuestObjectiveStateChanged() { return Member_OnQuestObjectiveStateChanged.IsAvailable(); }
     };
+
+    // 11.00 (CL-9603448) to 11.20: the same setter (11.20 0x1C4A460) then broadcasts the controller's
+    // OnQuestObjectiveStateChanged, with QuestCompleted when the quest item says so or its objectives' counts, with the
+    // new one, are all there (0x1C9B090, ObjectiveCompletionCount of them if set). The Athena XP component's
+    // QuestObjectiveUpdated (0x145E5C0, intact) listens: for a completed quest whose first reward is the season's XP
+    // item it adds the "Quest Complete" XP event (OnXPEvent's 0x145B370), the only thing that moves the client's
+    // in-match XP bar (UAthenaXPBarWidget::OnXPEvent adds each event's XP, 0x3D34A90). Its binding went with the server
+    // code (RegisterWithQuestManager binds it). Only a quest that wasn't complete before the update is broadcast: Epic's
+    // completed quest took no more stat events, Core's stays active until the profile's answer.
+    void BroadcastQuestObjectiveStateChanged(AFortPlayerController* PlayerController, UFortQuestItem* Quest, UFortQuestItemDefinitionObjectives* Definition, FName BackendName,
+        int32_t Count, int32_t PreviousCount, bool bObjectiveCompleted, bool bQuestStateCompleted)
+    {
+        static const UProperty* const Property = AFortPlayerControllerQuests::HasQuestObjectiveStateChanged() && UFortPlayerControllerAthenaXPComponent::FindStaticFunction_QuestObjectiveUpdated()
+            ? AFortPlayerControllerQuests::StaticClass()->FindPropertyByName(FName(L"OnQuestObjectiveStateChanged", FNAME_Find)) : nullptr;
+        UFunction* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        if (!Signature)
+        {
+            return;
+        }
+        AFortPlayerControllerQuests* Controller = reinterpret_cast<AFortPlayerControllerQuests*>(PlayerController);
+        UFortItemDefinition* const QuestDefinition = reinterpret_cast<UFortItemDefinition*>(Definition);
+        TStructArray<FFortUpdatedObjectiveStat>& Updated = Controller->UpdatedObjectiveStats;
+        const auto CountOf = [&](FName Name, bool bBefore)
+        {
+            if (Name == BackendName)
+            {
+                return bBefore ? PreviousCount : Count;
+            }
+            for (int32_t Index = 0; Index < Updated.Num(); ++Index)
+            {
+                if (Updated[Index].Quest == QuestDefinition && Updated[Index].BackendName == Name)
+                {
+                    return static_cast<int32_t>(Updated[Index].StatValue);
+                }
+            }
+            return Quest->GetCompletionCount(Name);
+        };
+        const int32_t CompletionCount = UFortQuestItemDefinitionObjectives::HasObjectiveCompletionCount() ? static_cast<int32_t>(Definition->ObjectiveCompletionCount) : 0;
+        const auto AreObjectivesDone = [&](bool bBefore)
+        {
+            TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
+            int32_t Done = 0;
+            for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
+            {
+                Done += CountOf(Objectives[Index].BackendName, bBefore) >= static_cast<int32_t>(Objectives[Index].Count) ? 1 : 0;
+            }
+            return Objectives.Num() > 0 && Done >= (CompletionCount > 0 ? CompletionCount : Objectives.Num());
+        };
+        if (bQuestStateCompleted || AreObjectivesDone(true))
+        {
+            return;
+        }
+        const bool bQuestCompleted = AreObjectivesDone(false);
+        UFortPlayerControllerAthenaXPComponent* XPComponent = nullptr;
+        if (AFortPlayerControllerAthena* AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() ? Cast<AFortPlayerControllerAthena>(PlayerController) : nullptr)
+        {
+            XPComponent = static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent);
+        }
+        // QuestObjectiveUpdated's event takes RestedXPRemaining from the quest manager's own rested XP bookkeeping, which
+        // went with the server code (Core keeps it in FRestedXPState): a quest's XP takes no Supercharged XP, so the
+        // component's RestXP stays what it was.
+        const int32_t RestXP = XPComponent && UFortPlayerControllerAthenaXPComponent::HasRestXP() ? static_cast<int32_t>(XPComponent->RestXP) : -1;
+        Reflection::FParams Params(Signature, true);
+        Params.Set(L"Controller", PlayerController);
+        Params.Set(L"QuestDef", QuestDefinition);
+        Params.Set(L"BackendName", BackendName);
+        Params.Set(L"CompletionCount", Count);
+        Params.Set(L"ObjectiveCompleted", bObjectiveCompleted);
+        Params.Set(L"QuestCompleted", bQuestCompleted);
+        const FMulticastScriptDelegate& Delegate = Controller->OnQuestObjectiveStateChanged;
+        Delegate.ProcessMulticastDelegate(Params.GetData());
+        if (RestXP >= 0)
+        {
+            XPComponent->RestXP = RestXP;
+        }
+        if (bQuestCompleted)
+        {
+            Log::Info(L"Quests: {} completed {} in the match (OnQuestObjectiveStateChanged{})", PlayerController->GetName().ToStdString(), QuestDefinition->GetName().ToStdString(),
+                XPComponent ? L", the XP component's QuestObjectiveUpdated adds its XP event" : L"");
+        }
+    }
 
     // The objective's new count shows on the player's client, as SendStatEventWithTags gives it (1.9 0x866A00, 1.9.1
     // 0x869010: the entry for the quest and objective, else a new one). 4.4.2 keeps it unchanged (0xFC0690: find by Quest
@@ -280,36 +366,37 @@ namespace
         Stat->StatValue = Count;
         PlayerController->ForceNetUpdate();
 
-        UFunction* SelfCompletedUpdatedQuest = UFortQuestManager::FindStaticFunction_SelfCompletedUpdatedQuest();
         UFortQuestItemDefinitionObjectives* Definition = Cast<UFortQuestItemDefinitionObjectives>(QuestDefinition);
-        if (!SelfCompletedUpdatedQuest || !QuestManager || DeltaChange <= 0 || !Definition)
+        if (!QuestManager || DeltaChange <= 0 || !Definition)
         {
             return;
         }
         TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
-        for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
+        FFortMcpQuestObjectiveInfo* Objective = nullptr;
+        for (int32_t Index = 0; Index < Objectives.Num() && !Objective; ++Index)
         {
-            FFortMcpQuestObjectiveInfo& Objective = Objectives[Index];
-            if (Objective.BackendName != BackendName)
-            {
-                continue;
-            }
-            if (FFortMcpQuestObjectiveInfo::HasHidden() && Objective.bHidden)
-            {
-                return;
-            }
-            const uint8_t State = static_cast<uint8_t>(Quest->quest_state);
+            Objective = Objectives[Index].BackendName == BackendName ? &Objectives[Index] : nullptr;
+        }
+        if (!Objective || (FFortMcpQuestObjectiveInfo::HasHidden() && Objective->bHidden))
+        {
+            return;
+        }
+        const bool bObjectiveCompleted = static_cast<int32_t>(Objective->Count) <= Count;
+        const uint8_t State = static_cast<uint8_t>(Quest->quest_state);
+        const bool bQuestStateCompleted = State == static_cast<uint8_t>(EFortQuestState::GetCompleted()) || State == static_cast<uint8_t>(EFortQuestState::GetClaimed());
+        if (UFunction* SelfCompletedUpdatedQuest = UFortQuestManager::FindStaticFunction_SelfCompletedUpdatedQuest())
+        {
             Reflection::FParams Params(SelfCompletedUpdatedQuest, true);
             Params.Set(L"QuestOwner", PlayerController);
             Params.Set(L"QuestDef", static_cast<const UFortItemDefinition*>(QuestDefinition));
             Params.Set(L"BackendName", BackendName);
             Params.Set(L"CompletionCount", Count);
             Params.Set(L"DeltaChange", DeltaChange);
-            Params.Set(L"ObjectiveCompleted", static_cast<int32_t>(Objective.Count) <= Count);
-            Params.Set(L"QuestCompleted", State == static_cast<uint8_t>(EFortQuestState::GetCompleted()) || State == static_cast<uint8_t>(EFortQuestState::GetClaimed()));
+            Params.Set(L"ObjectiveCompleted", bObjectiveCompleted);
+            Params.Set(L"QuestCompleted", bQuestStateCompleted);
             Params.Call(QuestManager);
-            return;
         }
+        BroadcastQuestObjectiveStateChanged(PlayerController, Quest, Definition, BackendName, Count, Count - DeltaChange, bObjectiveCompleted, bQuestStateCompleted);
     }
 
     class UFortMcpProfileSubgame : public UObject
@@ -2753,6 +2840,14 @@ void UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager(UFortQuest
     XPGranted.AddUniqueDynamic(this, XPEventFunction->GetFName());
     FMulticastScriptDelegate& XpDeltas = QuestManager->OnXpValueDeltasUpdate;
     XpDeltas.AddUniqueDynamic(this, XpUpdatedFunction->GetFName());
+    // The controller's quest updates (BroadcastQuestObjectiveStateChanged): a quest completed in the match adds its XP event.
+    UFunction* const QuestObjectiveUpdatedFunction = FindStaticFunction_QuestObjectiveUpdated();
+    UObject* const Owner = GetOuter();
+    if (QuestObjectiveUpdatedFunction && AFortPlayerControllerQuests::HasQuestObjectiveStateChanged() && Owner && Owner->IsA(AFortPlayerControllerQuests::StaticClass()))
+    {
+        FMulticastScriptDelegate& QuestObjectiveStateChanged = static_cast<AFortPlayerControllerQuests*>(Owner)->OnQuestObjectiveStateChanged;
+        QuestObjectiveStateChanged.AddUniqueDynamic(this, QuestObjectiveUpdatedFunction->GetFName());
+    }
     if (!bRegisteredWithQuestManager)
     {
         bRegisteredWithQuestManager = true;

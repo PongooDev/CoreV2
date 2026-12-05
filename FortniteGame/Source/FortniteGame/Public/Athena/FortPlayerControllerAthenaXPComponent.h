@@ -81,6 +81,8 @@ class UFortPlayerControllerAthenaXPComponent : public UObject
     DefineUFunction(OnXpUpdated)
     DefineUFunction(InitRestedXp)
     DefineUFunction(OnMatchResultsReported)
+    // Bound to the controller's OnQuestObjectiveStateChanged (FortQuestManager.cpp, RegisterWithQuestManager).
+    DefineUFunction(QuestObjectiveUpdated)
 
 public:
     DefineUStructArrayProperty(FAthenaAccolades, PlayerAccolades)
@@ -93,8 +95,9 @@ public:
     static bool IsAvailable() { return StaticClass() && Member_PlayerAccolades.IsAvailable() && Member_TotalXpEarned.IsAvailable(); }
     static bool HasRestXP() { return Member_RestXP.IsAvailable(); }
 
-    // Server: binds OnXPEvent and OnXpUpdated to the quest manager's XP delegates and sets bRegisteredWithQuestManager
-    // (FortQuestManager.cpp, where the delegates are).
+    // Server: binds OnXPEvent and OnXpUpdated to the quest manager's XP delegates, QuestObjectiveUpdated to the
+    // controller's OnQuestObjectiveStateChanged, and sets bRegisteredWithQuestManager (FortQuestManager.cpp, where the
+    // delegates are).
     void RegisterWithQuestManager(UFortQuestManager* QuestManager);
     // Server: the Supercharged XP the match's XP events took (EndBattleRoyaleGame's RestedXPAccum); TotalXpEarned
     // includes it.

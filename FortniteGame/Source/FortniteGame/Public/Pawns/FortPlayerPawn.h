@@ -153,8 +153,9 @@ public:
     // Its end (the next slot: 5.30 0x117ECE0, 5.40 0x118B9E0), when the interaction completes or is let go:
     // CancelAbilities with that tag, which stops the montage.
     void StopItemInteractionAbility();
-    // 1.8's revive (0x7FF160), restored where the build strips ServerReviveFromDBNO_Implementation (1.8.1).
-    void ServerReviveFromDBNO_Implementation(AController* EventInstigator);
+    // 1.8's revive (0x7FF160), restored where the build strips ServerReviveFromDBNO_Implementation (1.8.1). The vtable
+    // swap passes no effect; 11.00's ManualReviveFromDBNO passes its ReviveGameplayEffectsOverride.
+    void ServerReviveFromDBNO_Implementation(AController* EventInstigator, UClass* ReviveGameplayEffectOverride = nullptr);
     // 9.10+ (21.40's signature): the weapon or gadget EquipLastWeapon goes back to. A definition's ServerExecute calls it
     // when one is equipped; 9.10 strips it.
     void SetLastEquippedWeaponOrGadget(const UFortItem* Item, const UFortWorldItemDefinition* ItemDefinition);
@@ -211,7 +212,8 @@ public:
 
     // 8.30+: the server gets a downed player up (GenMission_TieredWaves' DoTeamRespawn at a wave's end, which 9.00's
     // Wargames turn on). Stripped from the build's server code.
-    void ManualReviveFromDBNO();
+    // 11.00 (CL-9603448) adds the parameter: the effect the revive applies instead of the pawn's own.
+    void ManualReviveFromDBNO(UClass* ReviveGameplayEffectsOverride = nullptr);
     DECLARE_FUNCTION(execManualReviveFromDBNO);
     static void HookManualReviveNative();
 
@@ -249,7 +251,12 @@ private:
     static inline void (*ForceOpenParachuteAndOverrideGliderOG)(AFortPlayerPawn* This, const UAthenaGliderItemDefinition* InGliderOverride, bool bInResetGliderOverrideOnLanding,
         bool bForceIntoGliderRedeploy) = nullptr;
 
-    void ReviveFromDBNO(AController* EventInstigator);
+    void ReviveFromDBNO(AController* EventInstigator, UClass* ReviveGameplayEffectOverride);
+
+    // Set once Core's ServerReviveFromDBNO_Implementation is in the build's vtables (HookVTables).
+    static inline bool bServerReviveRestored = false;
+    // 11.00+: ManualReviveFromDBNO's UFunction has its effect parameter, which the exec steps.
+    static inline bool bManualReviveTakesEffect = false;
 
     static void ServerReviveFromDBNO_ImplementationHK(AFortPlayerPawn* This, AController* EventInstigator);
     static void SetLastEquippedWeaponOrGadgetHK(AFortPlayerPawn* This, const UFortItem* Item, const UFortWorldItemDefinition* ItemDefinition);

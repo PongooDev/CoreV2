@@ -191,19 +191,9 @@ void UFortControllerComponent_Ghost::ReviveAndBecomeGhosted()
     }
     if (Pawn->bIsDBNO)
     {
-        Pawn->ManualReviveFromDBNO();
-        UAbilitySystemComponent* const AbilitySystem = Pawn->AbilitySystemComponent;
-        UClass* const Effect = DBNOToGhostReviveGameplayEffect;
-        UObject* const AbilitySystemObject = AbilitySystem;
-        Reflection::FParams Context(AbilitySystemObject ? AbilitySystemObject->FindFunction(FName(L"MakeEffectContext", FNAME_Find)) : nullptr, true);
-        if (Effect && Context.Call(AbilitySystemObject))
-        {
-            Reflection::FParams Apply(AbilitySystemObject->FindFunction(FName(L"BP_ApplyGameplayEffectToSelf", FNAME_Find)), true);
-            if (Apply.Set(L"GameplayEffectClass", Effect) && Apply.Set(L"Level", 1.0f) && Apply.CopyStruct(L"EffectContext", Context.GetAddress(L"ReturnValue")))
-            {
-                Apply.Call(AbilitySystemObject);
-            }
-        }
+        // The ghost's revive effect is the revive's own: GE_Ghost_ExitDBNO is a GE_Generic_Revive without its modifiers (no
+        // heal), the kind of effect 11.00's ManualReviveFromDBNO takes in place of the pawn's (ReviveGameplayEffectsOverride).
+        Pawn->ManualReviveFromDBNO(DBNOToGhostReviveGameplayEffect);
     }
     StartGhostMode();
 #endif

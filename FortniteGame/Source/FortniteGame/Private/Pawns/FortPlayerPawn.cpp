@@ -268,7 +268,7 @@ UFortHero* AFortPlayerPawn::GetHero() const
     return bWeak ? GetMember_Hero().Get() : reinterpret_cast<UFortHero* const&>(GetMember_Hero());
 }
 
-void AFortPlayerPawn::ReviveFromDBNO(AController* EventInstigator)
+void AFortPlayerPawn::ReviveFromDBNO(AController* EventInstigator, UClass* ReviveGameplayEffectOverride)
 {
 #if WITH_SERVER_CODE
     // 1.8's AFortPlayerPawn::ServerReviveFromDBNO_Implementation (0x7FF160), step by step.
@@ -305,6 +305,12 @@ void AFortPlayerPawn::ReviveFromDBNO(AController* EventInstigator)
     {
         UE_LOG(LogFort, Log, TEXT("ReviveFromDBNO: %s is revived with %s's %s"), *GetNameSafe(this), *GetNameSafe(ZoneGameMode), *GetNameSafe(OverrideEffect));
         ReviveEffect = OverrideEffect;
+    }
+    // 11.00+: the effect ManualReviveFromDBNO's caller gave, over the pawn's own (21.40 keeps the parameter).
+    if (ReviveGameplayEffectOverride)
+    {
+        UE_LOG(LogFort, Log, TEXT("ReviveFromDBNO: %s is revived with the caller's %s"), *GetNameSafe(this), *GetNameSafe(ReviveGameplayEffectOverride));
+        ReviveEffect = ReviveGameplayEffectOverride;
     }
     if (!ReviveEffect)
     {
@@ -485,10 +491,10 @@ void AFortPlayerPawn::ReviveFromDBNO(AController* EventInstigator)
 #endif
 }
 
-void AFortPlayerPawn::ServerReviveFromDBNO_Implementation(AController* EventInstigator)
+void AFortPlayerPawn::ServerReviveFromDBNO_Implementation(AController* EventInstigator, UClass* ReviveGameplayEffectOverride)
 {
     UE_LOG(LogFort, Log, TEXT("ServerReviveFromDBNO: %s revives %s"), *GetNameSafe(EventInstigator), *GetNameSafe(this));
-    ReviveFromDBNO(EventInstigator);
+    ReviveFromDBNO(EventInstigator, ReviveGameplayEffectOverride);
 
     AFortPlayerPawnAthena* AthenaPawn = Cast<AFortPlayerPawnAthena>(this);
     if (!AthenaPawn || bIsDBNO)
@@ -613,6 +619,7 @@ void AFortPlayerPawn::HookVTables()
         if (VTable && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
         {
             Hooks::SwapVTable(L"AFortPlayerPawn::ServerReviveFromDBNO_Implementation", VTable, Index, reinterpret_cast<void*>(&ServerReviveFromDBNO_ImplementationHK));
+            bServerReviveRestored = true;
         }
     }
     Log::Info(L"DBNO revive: {}", AFortPlayerStateAthena::HasDeathInfoSquadStates()
@@ -924,18 +931,26 @@ void AFortPlayerPawn::PopFootstepBankOverrideHK(AFortPlayerPawn* This, int32_t P
     This->PopFootstepBankOverride(Priority, InFootstepBankOverride);
 }
 
-void AFortPlayerPawn::ManualReviveFromDBNO()
+void AFortPlayerPawn::ManualReviveFromDBNO(UClass* ReviveGameplayEffectsOverride)
 {
 #if WITH_SERVER_CODE
     // 🟡 The body is inferred, as AFortPlayerPawnAthena::ForceReviveFromDBNO's: a revive nobody performs is the build's
     // own revive with the pawn's own controller as the reviver (a self revive), through the ReviveFromDBNO UFunction
     // (ProcessEvent of ServerReviveFromDBNO, which on the server runs its _Implementation in place: Core's restored one
-    // where the build strips it, 9.00 among them).
+    // where the build strips it, 9.00 among them). 11.00's effect override can't go through the RPC's parameters, so a
+    // revive with one calls Core's restored _Implementation itself (stripped in every build that has the override).
     if (Role != ROLE_Authority || !bIsDBNO)
     {
         return;
     }
     AController* const PawnController = static_cast<AController*>(Controller);
+    if (ReviveGameplayEffectsOverride && PawnController && bServerReviveRestored)
+    {
+        ServerReviveFromDBNO_Implementation(PawnController, ReviveGameplayEffectsOverride);
+        UE_LOG(LogFort, Log, TEXT("ManualReviveFromDBNO: %s %s (with %s)"), *GetName(), bIsDBNO ? TEXT("is still down (its controller's revive was refused)") : TEXT("is up"),
+            *GetNameSafe(ReviveGameplayEffectsOverride));
+        return;
+    }
     static UFunction* const Revive = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:ReviveFromDBNO");
     Reflection::FParams Params(Revive, true);
     if (!PawnController || !Revive || !Params.Set(L"EventInstigator", PawnController) || !Params.Call(this))
@@ -950,9 +965,17 @@ void AFortPlayerPawn::ManualReviveFromDBNO()
 
 DEFINE_FUNCTION(AFortPlayerPawn::execManualReviveFromDBNO)
 {
+    // 11.00 on, the build's own exec (11.11 0x1E7C8D0) steps the effect before calling the stub. A Blueprint's call
+    // (11.20 GenMission_TieredWaves' DoTeamRespawn passes nullptr) has the parameter in its bytecode, which an exec that
+    // doesn't step it leaves for the VM to run as the next statement.
+    UClass* Z_Param_ReviveGameplayEffectsOverride = nullptr;
+    if (bManualReviveTakesEffect)
+    {
+        P_STACK.StepCompiledIn<UObjectPropertyBase>(&Z_Param_ReviveGameplayEffectsOverride);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<AFortPlayerPawn*>(Context)->ManualReviveFromDBNO();
+    static_cast<AFortPlayerPawn*>(Context)->ManualReviveFromDBNO(Z_Param_ReviveGameplayEffectsOverride);
     P_NATIVE_END;
 }
 
@@ -998,8 +1021,10 @@ void AFortPlayerPawn::HookManualReviveNative()
         Log::Info(L"Finder: AFortPlayerPawn::ManualReviveFromDBNO is native in this build (exec +0x{:X})", Exec ? Exec - Finder::ImageBase() : 0);
         return;
     }
+    bManualReviveTakesEffect = Function->NumParms > 0;
     Function->SetNativeFunc(&execManualReviveFromDBNO);
-    Log::Info(L"Hook AFortPlayerPawn::ManualReviveFromDBNO: native (the build's exec +0x{:X} calls the stub +0x{:X})", Exec - Finder::ImageBase(), ExecNative - Finder::ImageBase());
+    Log::Info(L"Hook AFortPlayerPawn::ManualReviveFromDBNO: native (the build's exec +0x{:X} calls the stub +0x{:X}){}", Exec - Finder::ImageBase(), ExecNative - Finder::ImageBase(),
+        bManualReviveTakesEffect ? L", with its revive effect override" : L"");
 }
 
 void AFortPlayerPawn::UpdateGameStateModifiedGravity(float GravityMultiplier)

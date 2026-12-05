@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Athena/AthenaMarkerComponent.h"
+#include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Configuration.h"
@@ -29,21 +31,97 @@ DEFINE_LOG_CATEGORY_STATIC(LogAthenaMarker, Log, All);
 void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClientMarkerRequest& MarkerRequest)
 {
 #if WITH_SERVER_CODE
+    if (AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(GetOwner())))
+    {
+        AddBotMarker(Bot, MarkerRequest);
+        return;
+    }
     AFortPlayerControllerAthena* Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
     AFortPlayerState* MarkerOwner = Controller ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
     if (!MarkerOwner)
     {
         return;
     }
-    const int32_t OwnerPlayerID = reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId;
     const TArray<UAthenaMarkerComponent*> Squad = GetSquadMarkerComponents();
     for (UAthenaMarkerComponent* Squadmate : Squad)
     {
-        Squadmate->ClientAddMarker(MarkerRequest, MarkerOwner, OwnerPlayerID);
+        Squadmate->ClientAddMarker(MarkerRequest, MarkerOwner);
     }
+    TellSquadBots(MarkerOwner, MarkerRequest);
     UE_LOG(LogAthenaMarker, Log, TEXT("ServerAddMapMarker: %s marks type %d at (%.0f, %.0f, %.0f) for %d squadmate(s)"), *Controller->GetName(),
         static_cast<int32_t>(MarkerRequest.MarkerType), MarkerRequest.WorldPosition.X, MarkerRequest.WorldPosition.Y, MarkerRequest.WorldPosition.Z, Squad.Num());
     SendMarkerStatEvent(Controller, MarkerRequest);
+#endif
+}
+
+void UAthenaMarkerComponent::AddBotMarker(AFortAthenaAIBotController* Bot, const FFortClientMarkerRequest& MarkerRequest)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerState* const MarkerOwner = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Bot->PlayerState)));
+    if (!MarkerOwner || !FCoreAthenaBotManager::HasNativePlayerBots() || !UFortWorldMarker::IsAvailable() || !Member_MarkerStream.IsAvailable())
+    {
+        return;
+    }
+    // One marker of a type each, as the local add keeps one Location marker (more of the others only for the HUD).
+    TArray<UFortWorldMarker*>& Stream = MarkerStream;
+    for (int32_t Index = Stream.Num() - 1; Index >= 0; --Index)
+    {
+        if (!Stream[Index] || Stream[Index]->Data.MarkerType == MarkerRequest.MarkerType)
+        {
+            Stream.RemoveAt(Index);
+        }
+    }
+    UFortWorldMarker* const Marker = NewObject<UFortWorldMarker>(this, UFortWorldMarker::StaticClass());
+    if (!Marker)
+    {
+        return;
+    }
+    Marker->MarkerComponent = this;
+    FillMarkerData(Marker->Data, MarkerRequest, MarkerOwner);
+    Stream.Add(Marker);
+    TellSquadBots(MarkerOwner, MarkerRequest);
+    static int32_t Logged = 0;
+    if (Logged < 12)
+    {
+        ++Logged;
+        const AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(MarkerOwner));
+        UE_LOG(LogAthenaMarker, Log, TEXT("ServerAddMapMarker: %s marks type %d at (%.0f, %.0f, %.0f) for its squad %d"), *Bot->GetName(), static_cast<int32_t>(MarkerRequest.MarkerType),
+            MarkerRequest.WorldPosition.X, MarkerRequest.WorldPosition.Y, MarkerRequest.WorldPosition.Z, AthenaState ? static_cast<int32_t>(static_cast<uint8_t>(AthenaState->SquadId)) : -1);
+    }
+#endif
+}
+
+void UAthenaMarkerComponent::TellSquadBots(AFortPlayerState* MarkerOwner, const FFortClientMarkerRequest& MarkerRequest) const
+{
+#if WITH_SERVER_CODE
+    static UClass* const BotClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
+    static UFunction* const OnServerMarkerAdded = BotClass ? BotClass->FindFunctionByName(FName(L"OnServerMarkerAdded", FNAME_Find)) : nullptr;
+    const AFortPlayerStateAthena* const OwnerState = OnServerMarkerAdded && FCoreAthenaBotManager::HasNativePlayerBots() ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(MarkerOwner)) : nullptr;
+    UWorld* const World = OwnerState ? MarkerOwner->GetWorld() : nullptr;
+    AGameStateBase* const GameState = World ? World->GetGameState() : nullptr;
+    if (!GameState)
+    {
+        return;
+    }
+    const TArray<APlayerState*>& PlayerArray = GameState->PlayerArray;
+    for (APlayerState* PlayerState : PlayerArray)
+    {
+        const AFortPlayerStateAthena* const Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+        if (!Other || Other == OwnerState || Other->TeamIndex != OwnerState->TeamIndex || Other->SquadId != OwnerState->SquadId)
+        {
+            continue;
+        }
+        UObject* const Bot = reinterpret_cast<UObject*>(Other->GetOwner());
+        if (Bot && Bot->IsA(BotClass))
+        {
+            Reflection::FParams Params(OnServerMarkerAdded, true);
+            if (FFortWorldMarkerData* const MarkerData = static_cast<FFortWorldMarkerData*>(Params.GetAddress(L"MarkerData")))
+            {
+                FillMarkerData(*MarkerData, MarkerRequest, MarkerOwner);
+                Params.Call(Bot);
+            }
+        }
+    }
 #endif
 }
 
@@ -114,31 +192,34 @@ TArray<UAthenaMarkerComponent*> UAthenaMarkerComponent::GetSquadMarkerComponents
 
 // The squadmate's copy of the marker as the owner's client filled it: the owner and its id, the request's type and
 // vectors, the marked actor and its class, and the item when it is a pickup.
-void UAthenaMarkerComponent::ClientAddMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner, int32_t OwnerPlayerID)
+void UAthenaMarkerComponent::FillMarkerData(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner)
 {
-    Reflection::FParams Params(StaticFunction_ClientAddMarker(), true);
-    FFortWorldMarkerData* MarkerData = static_cast<FFortWorldMarkerData*>(Params.GetAddress(L"MarkerData"));
-    if (!MarkerData)
-    {
-        return;
-    }
-    MarkerData->MarkerID = FMarkerID{ OwnerPlayerID, MarkerRequest.InstanceID };
-    MarkerData->Owner = MarkerOwner;
-    MarkerData->MarkerType = MarkerRequest.MarkerType;
-    MarkerData->WorldPosition = MarkerRequest.WorldPosition;
-    MarkerData->WorldPositionOffset = MarkerRequest.WorldPositionOffset;
-    MarkerData->WorldNormal = MarkerRequest.WorldNormal;
+    MarkerData.MarkerID = FMarkerID{ reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId, MarkerRequest.InstanceID };
+    MarkerData.Owner = MarkerOwner;
+    MarkerData.MarkerType = MarkerRequest.MarkerType;
+    MarkerData.WorldPosition = MarkerRequest.WorldPosition;
+    MarkerData.WorldPositionOffset = MarkerRequest.WorldPositionOffset;
+    MarkerData.WorldNormal = MarkerRequest.WorldNormal;
     if (AActor* MarkedActor = MarkerRequest.MarkedActor)
     {
-        MarkerData->GetMember_MarkedActor().SetPath(MarkedActor->GetPathName());
-        MarkerData->GetMember_MarkedActorClass().SetPath(MarkedActor->GetClass()->GetPathName());
+        MarkerData.GetMember_MarkedActor().SetPath(MarkedActor->GetPathName());
+        MarkerData.GetMember_MarkedActorClass().SetPath(MarkedActor->GetClass()->GetPathName());
         if (AFortPickup* Pickup = Cast<AFortPickup>(reinterpret_cast<UObject*>(MarkedActor)))
         {
-            MarkerData->ItemDefinition = Pickup->PrimaryPickupItemEntry.ItemDefinition;
-            MarkerData->ItemCount = Pickup->PrimaryPickupItemEntry.Count;
+            MarkerData.ItemDefinition = Pickup->PrimaryPickupItemEntry.ItemDefinition;
+            MarkerData.ItemCount = Pickup->PrimaryPickupItemEntry.Count;
         }
     }
-    Params.Call(this);
+}
+
+void UAthenaMarkerComponent::ClientAddMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner)
+{
+    Reflection::FParams Params(StaticFunction_ClientAddMarker(), true);
+    if (FFortWorldMarkerData* MarkerData = static_cast<FFortWorldMarkerData*>(Params.GetAddress(L"MarkerData")))
+    {
+        FillMarkerData(*MarkerData, MarkerRequest, MarkerOwner);
+        Params.Call(this);
+    }
 }
 
 void UAthenaMarkerComponent::ClientCancelMarker(FMarkerID MarkerID)

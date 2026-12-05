@@ -2046,7 +2046,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     {
         if (UFortWeaponItemDefinition* PickaxeWeapon = GetPickaxeWeapon())
         {
-            EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, FGuid::NewGuid()); });
+            EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, PickaxeItemGuid()); });
             bPickaxeEquipped = EquippedWeapon.Get() != nullptr;
         }
         if (!WeaponList.empty())
@@ -2054,6 +2054,9 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
             EquipWeapon(BestWeaponIndex());
         }
     }
+    // The bot's inventory holds what it has from its first pawn on: a spectator of a bot that hasn't looted yet reads
+    // its pickaxe here (#937).
+    SyncSpectatorInventory();
 
     if (bSkydive && Natives::AFortPlayerPawnAthena_BeginSkydiving)
     {
@@ -2298,7 +2301,16 @@ AFortInventory* FCoreAthenaBotController::SpectatorInventory()
         }
     }
 #endif
-    return SpectatorInventoryPtr;
+    return SpectatorInventoryPtr.Get();
+}
+
+FGuid FCoreAthenaBotController::PickaxeItemGuid()
+{
+    if (!SpectatorPickaxeGuid.IsValid())
+    {
+        SpectatorPickaxeGuid = FGuid::NewGuid();
+    }
+    return SpectatorPickaxeGuid;
 }
 
 void FCoreAthenaBotController::SyncSpectatorInventory()
@@ -2313,15 +2325,11 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
     // kind. A player's resource item is in its inventory once it has any of it and stays at nothing once spent, so a
     // material's guid stays once made; the brain keys the healing items by definition, which is what their guids are
     // kept for here.
-    std::vector<FCoreAthenaBotSpectatorItem> Wanted;
-    Wanted.reserve(WeaponList.size() + Consumables.size() + 4);
+    TArray<FCoreAthenaBotSpectatorItem> Wanted;
+    Wanted.Reserve(static_cast<int32_t>(WeaponList.size() + Consumables.size() + 4));
     if (UFortWeaponItemDefinition* const Pickaxe = GetPickaxeWeapon())
     {
-        if (!SpectatorPickaxeGuid.IsValid())
-        {
-            SpectatorPickaxeGuid = FGuid::NewGuid();
-        }
-        Wanted.push_back({ static_cast<UFortItemDefinition*>(Pickaxe), SpectatorPickaxeGuid, 1, 0 });
+        Wanted.Add({ static_cast<UFortItemDefinition*>(Pickaxe), PickaxeItemGuid(), 1, 0 });
     }
     for (const FCoreAthenaBotWeapon& Weapon : WeaponList)
     {
@@ -2329,7 +2337,7 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
         {
             continue;
         }
-        Wanted.push_back({ static_cast<UFortItemDefinition*>(Weapon.WeaponDefinition), Weapon.ItemGuid, 1, Weapon.LoadedAmmo });
+        Wanted.Add({ static_cast<UFortItemDefinition*>(Weapon.WeaponDefinition), Weapon.ItemGuid, 1, Weapon.LoadedAmmo });
     }
     for (const auto& Consumable : Consumables)
     {
@@ -2337,12 +2345,12 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
         {
             continue;
         }
-        FGuid& Guid = SpectatorConsumableGuids[Consumable.first];
-        if (!Guid.IsValid())
+        FGuid* const Guid = &SpectatorConsumableGuids.FindOrAdd(Consumable.first);
+        if (!Guid->IsValid())
         {
-            Guid = FGuid::NewGuid();
+            *Guid = FGuid::NewGuid();
         }
-        Wanted.push_back({ Consumable.first, Guid, Consumable.second, 0 });
+        Wanted.Add({ Consumable.first, *Guid, Consumable.second, 0 });
     }
     UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
     UFortItemDefinition* const ResourceItems[3] = { GameData ? static_cast<UFortItemDefinition*>(GameData->GetWoodItemDefinition()) : nullptr,
@@ -2358,11 +2366,11 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
         {
             SpectatorMaterialGuids[Kind] = FGuid::NewGuid();
         }
-        Wanted.push_back({ ResourceItems[Kind], SpectatorMaterialGuids[Kind], Materials[Kind] > 0 ? Materials[Kind] : 0, 0 });
+        Wanted.Add({ ResourceItems[Kind], SpectatorMaterialGuids[Kind], Materials[Kind] > 0 ? Materials[Kind] : 0, 0 });
     }
 
     // What left the bot's hands leaves its inventory, as the game's own list drops it.
-    for (size_t Index = 0; Index < SpectatorItems.size();)
+    for (int32_t Index = 0; Index < SpectatorItems.Num();)
     {
         const FGuid Guid = SpectatorItems[Index].Guid;
         bool bKept = false;
@@ -2380,7 +2388,7 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
             continue;
         }
         BotInventory->RemoveWorldItem(BotInventory->FindWorldItem(Guid));
-        SpectatorItems.erase(SpectatorItems.begin() + static_cast<ptrdiff_t>(Index));
+        SpectatorItems.RemoveAt(Index);
     }
 
     // What it took on goes in, and the rest is brought up to what the brain has (a stack's count, a magazine), each as
@@ -2411,12 +2419,22 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
             Entry.Count = Item.Count;
             Entry.LoadedAmmo = Item.LoadedAmmo;
             BotInventory->AddWorldItem(WorldItem);
-            SpectatorItems.push_back(Item);
+            SpectatorItems.Add(Item);
             continue;
         }
         if (!Held)
         {
-            SpectatorItems.push_back(Item);
+            // The inventory holds the item but the mirror lost track of it (a guid the brain reused): it takes the
+            // brain's count and magazine back, so the next sync compares them.
+            if (WorldItem->ItemEntry.Count != Item.Count)
+            {
+                BotInventory->UpdateWorldItemCount(WorldItem, Item.Count);
+            }
+            if (WorldItem->ItemEntry.LoadedAmmo != Item.LoadedAmmo)
+            {
+                BotInventory->UpdateWorldItemLoadedAmmo(WorldItem, Item.LoadedAmmo);
+            }
+            SpectatorItems.Add(Item);
             continue;
         }
         if (Held->Count != Item.Count)
@@ -2434,7 +2452,7 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
     static int32_t Logged = 0;
     if (Logged++ < 3)
     {
-        Log::Info(L"Battle Royale bots: {} holds {} item(s) in its own inventory ({} wood, {} stone, {} metal)", BotName, SpectatorItems.size(), Materials[0], Materials[1], Materials[2]);
+        Log::Info(L"Battle Royale bots: {} holds {} item(s) in its own inventory ({} wood, {} stone, {} metal)", BotName, SpectatorItems.Num(), Materials[0], Materials[1], Materials[2]);
     }
 #endif
 }
@@ -2443,15 +2461,15 @@ void FCoreAthenaBotController::ClearSpectatorInventory()
 {
 #if WITH_SERVER_CODE
     // Only one this bot already has: a bot that never held anything has none to clear, and none is made for it here.
-    for (const FCoreAthenaBotSpectatorItem& Item : SpectatorItems)
+    if (AFortInventory* const BotInventory = SpectatorInventoryPtr.Get())
     {
-        if (SpectatorInventoryPtr)
+        for (const FCoreAthenaBotSpectatorItem& Item : SpectatorItems)
         {
-            SpectatorInventoryPtr->RemoveWorldItem(SpectatorInventoryPtr->FindWorldItem(Item.Guid));
+            BotInventory->RemoveWorldItem(BotInventory->FindWorldItem(Item.Guid));
         }
     }
-    SpectatorItems.clear();
-    SpectatorConsumableGuids.clear();
+    SpectatorItems.Empty();
+    SpectatorConsumableGuids.Empty();
     for (int32_t Kind = 0; Kind < 3; ++Kind)
     {
         SpectatorMaterialGuids[Kind] = FGuid();
@@ -5175,7 +5193,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
             if (UFortWeaponItemDefinition* PickaxeWeapon = GetPickaxeWeapon())
             {
                 StopFiring();
-                EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, FGuid::NewGuid()); });
+                EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, PickaxeItemGuid()); });
                 bPickaxeEquipped = true;
                 EquippedIndex = -1;
             }
@@ -7172,7 +7190,7 @@ void FCoreAthenaBotController::EquipPickaxe()
     }
     StopFiring();
     CancelReload();
-    EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, FGuid::NewGuid()); });
+    EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, PickaxeItemGuid()); });
     bPickaxeEquipped = true;
     EquippedIndex = -1;
 #endif
@@ -9980,7 +9998,7 @@ void FCoreAthenaBotController::CancelHeal()
     {
         if (UFortWeaponItemDefinition* PickaxeWeapon = GetPickaxeWeapon())
         {
-            EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, FGuid::NewGuid()); });
+            EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, PickaxeItemGuid()); });
             bPickaxeEquipped = true;
             EquippedIndex = -1;
         }

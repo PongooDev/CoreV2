@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Math/Vector.h"
 #include "Misc/Guid.h"
 #include "UObject/NameTypes.h"
@@ -714,14 +716,17 @@ private:
     void DropInventory();
     // What the bot holds, in the bot's own replicated AFortInventory (AFortAthenaAIBotController::Inventory, 8.20+): the
     // inventory its controller hands out as an inventory owner (8.51's IFortInventoryOwnerInterface, which the bot
-    // controller implements and whose RemoveInventoryItem Core restores), and the one a spectating player's HUD reads for
-    // the followed player (8.51's UAthenaSpectatorBuildCountBase takes a world item list, UAthenaRemotePlayerViewData the
-    // materials). The brain keeps the bot's items itself, so every change of them is mirrored into it (#937). Nothing
-    // before 8.20, where Core's bot is a plain AAIController with no such inventory.
+    // controller implements), and the one a spectating player's HUD reads for the followed player (8.51's
+    // UAthenaSpectatorBuildCountBase takes a world item list, UAthenaRemotePlayerViewData the materials). The brain keeps
+    // the bot's items itself, so every change of them is mirrored into it (#937), from the moment the bot has its pawn.
+    // Nothing before 8.20, where Core's bot is a plain AAIController with no such inventory.
     void SyncSpectatorInventory();
     // That inventory, spawned on first use the way a player controller's world inventory is; null where the build has
     // none (before 8.20).
     AFortInventory* SpectatorInventory();
+    // The guid the bot's pickaxe has as an item, in its inventory and in its hand (one item, as a player's is): made the
+    // first time it is asked for.
+    FGuid PickaxeItemGuid();
     // Everything the mirror holds leaves it: the bot starts over (a death's drop, a respawn, the bus).
     void ClearSpectatorInventory();
     // What the playlist's AFortAthenaMutator_ItemDropOnDeath leaves where a player who comes back died (CoreV2 #537).
@@ -853,12 +858,12 @@ private:
         int32_t Count = 0;
         int32_t LoadedAmmo = 0;
     };
-    std::vector<FCoreAthenaBotSpectatorItem> SpectatorItems;
-    std::map<UFortItemDefinition*, FGuid> SpectatorConsumableGuids;
+    TArray<FCoreAthenaBotSpectatorItem> SpectatorItems;
+    TMap<UFortItemDefinition*, FGuid> SpectatorConsumableGuids;
     FGuid SpectatorMaterialGuids[3];
     FGuid SpectatorPickaxeGuid;
-    // The bot's inventory, looked for once (null where the build has none).
-    AFortInventory* SpectatorInventoryPtr = nullptr;
+    // The bot's inventory, looked for once (none where the build has none).
+    TWeakObjectPtr<AFortInventory> SpectatorInventoryPtr;
     bool bSpectatorInventoryLooked = false;
     // DefensiveBuilding's CanBuildNextTimeDelay and the bunker perk's cooldown: no build of that kind before these times.
     float NextDefensiveBuildTime = 0.0f;

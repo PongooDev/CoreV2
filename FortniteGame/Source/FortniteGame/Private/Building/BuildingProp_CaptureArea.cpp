@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Building/BuildingProp_CaptureArea.h"
+#include "Creative/CaptureComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
@@ -398,6 +399,117 @@ void ABuildingProp_CaptureArea::HookInventoryChangedNatives()
 #endif
 }
 
+bool ABuildingProp_CaptureArea::RemovePlayerInsideArea(AFortPlayerController* PlayerController)
+{
+    bool bRemoved = false;
+    TArray<FCaptureAreaTeamInfo>& TeamsInfo = CaptureAreaTeamsInfo;
+    for (int32_t TeamIndex = TeamsInfo.Num() - 1; TeamIndex >= 0; --TeamIndex)
+    {
+        TArray<AFortPlayerController*>& Players = TeamsInfo[TeamIndex].Players;
+        for (int32_t Index = Players.Num() - 1; Index >= 0; --Index)
+        {
+            AFortPlayerController* const Player = Players[Index];
+            if (!Player || Player == PlayerController || reinterpret_cast<UObject*>(Player)->IsPendingKill())
+            {
+                Players.RemoveAt(Index);
+                bRemoved = true;
+            }
+        }
+        if (Players.Num() == 0)
+        {
+            TeamsInfo.RemoveAt(TeamIndex);
+        }
+    }
+    return bRemoved;
+}
+
+void ABuildingProp_CaptureArea::NotifyTeamsInfoChanged()
+{
+    UObject* const Object = reinterpret_cast<UObject*>(this);
+    if (UFunction* const Function = Object->FindFunction(FName(L"OnTeamsInfoChanged", FNAME_Find)))
+    {
+        Object->ProcessEvent(Function, nullptr);
+    }
+}
+
+void ABuildingProp_CaptureArea::RegisterPlayerInsideArea(AFortPlayerController* PlayerInside)
+{
+#if WITH_SERVER_CODE
+    if (!PlayerInside || Role != ROLE_Authority)
+    {
+        return;
+    }
+    // Once, and under the team they have now.
+    RemovePlayerInsideArea(PlayerInside);
+    // The team the Blueprint compares with (GetActorTeam).
+    const uint8_t Team = UFortKismetLibrary::GetActorTeam(PlayerInside);
+    TArray<FCaptureAreaTeamInfo>& TeamsInfo = CaptureAreaTeamsInfo;
+    int32_t TeamIndex = 0;
+    while (TeamIndex < TeamsInfo.Num() && TeamsInfo[TeamIndex].InsideTeamIndex != Team)
+    {
+        ++TeamIndex;
+    }
+    if (TeamIndex == TeamsInfo.Num())
+    {
+        TeamsInfo.AddDefaulted();
+        TeamsInfo[TeamIndex].InsideTeamIndex = Team;
+    }
+    TeamsInfo[TeamIndex].Players.Add(PlayerInside);
+    Log::Info(L"Capture area {}: {} of team {} is in it, {} team(s)", GetName().ToStdString(), PlayerInside->GetName().ToStdString(), Team, TeamsInfo.Num());
+    NotifyTeamsInfoChanged();
+#endif
+}
+
+void ABuildingProp_CaptureArea::UnregisterPlayerInsideArea(AFortPlayerController* OldPlayerInside)
+{
+#if WITH_SERVER_CODE
+    if (Role == ROLE_Authority && RemovePlayerInsideArea(OldPlayerInside))
+    {
+        NotifyTeamsInfoChanged();
+    }
+#endif
+}
+
+DEFINE_FUNCTION(ABuildingProp_CaptureArea::execRegisterPlayerInsideArea)
+{
+    P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerInside);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    reinterpret_cast<ABuildingProp_CaptureArea*>(Context)->RegisterPlayerInsideArea(Z_Param_PlayerInside);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(ABuildingProp_CaptureArea::execUnregisterPlayerInsideArea)
+{
+    P_GET_OBJECT(AFortPlayerController, Z_Param_OldPlayerInside);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    reinterpret_cast<ABuildingProp_CaptureArea*>(Context)->UnregisterPlayerInsideArea(Z_Param_OldPlayerInside);
+    P_NATIVE_END;
+}
+
+void ABuildingProp_CaptureArea::HookTeamsInfoNatives()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Register = FindStaticFunction_RegisterPlayerInsideArea();
+    UFunction* const Unregister = Register ? FindStaticFunction_UnregisterPlayerInsideArea() : nullptr;
+    if (!Unregister || !Finder::ExecRunsStub(Register) || !Finder::ExecRunsStub(Unregister))
+    {
+        return;
+    }
+    UScriptStruct* const TeamInfoStruct = FCaptureAreaTeamInfo::StaticStruct();
+    if (!Member_CaptureAreaTeamsInfo.IsAvailable() || !TeamInfoStruct || TeamInfoStruct->GetStructureSize() != sizeof(FCaptureAreaTeamInfo) || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        Log::Error(L"Finder: ABuildingProp_CaptureArea's CaptureAreaTeamsInfo isn't reflected as expected, no Capture Area can be taken");
+        return;
+    }
+    Register->SetNativeFunc(&execRegisterPlayerInsideArea);
+    Unregister->SetNativeFunc(&execUnregisterPlayerInsideArea);
+    Log::Info(L"Hook ABuildingProp_CaptureArea::RegisterPlayerInsideArea and UnregisterPlayerInsideArea: native");
+    UCaptureComponent::HookNatives();
+#endif
+}
+
 void ABuildingProp_CaptureArea::HookCallSites()
 {
 #if WITH_SERVER_CODE
@@ -417,5 +529,6 @@ void ABuildingProp_CaptureArea::HookCallSites()
     RedirectStrippedBody(FindStaticFunction_RemoveItemsFromPlayer(), [](uintptr_t Target) { return Finder::IsStubFunction(Target); },
         reinterpret_cast<void*>(&RemoveItemsFromPlayerCall), L"ABuildingProp_CaptureArea::RemoveItemsFromPlayer");
     HookInventoryChangedNatives();
+    HookTeamsInfoNatives();
 #endif
 }

@@ -19,6 +19,17 @@ struct FCaptureHandle
 };
 static_assert(sizeof(FCaptureHandle) == 0x08);
 
+// The players of one team in the area (11.20 on).
+struct FCaptureAreaTeamInfo
+{
+    DefineUnrealStruct(FCaptureAreaTeamInfo, FortniteGame)
+
+public:
+    TArray<AFortPlayerController*> Players;
+    uint8_t InsideTeamIndex = 0;
+};
+static_assert(sizeof(FCaptureAreaTeamInfo) == 0x18);
+
 // Creative's Capture Area (BP_Creative_CaptureArea). With an item filter (its PickupItemList's GetContainedItems) the
 // Blueprint scores a dropped pickup through CaptureItemsFromPickup (and destroys the pickup when it returns more than 0),
 // a player who walks in through CaptureItemsFromPlayer (bRemoveOnFound = ConsumeItemOnScoring), and at the end of a
@@ -36,8 +47,20 @@ class ABuildingProp_CaptureArea : public ABuildingSMActor
     DefineUFunction(UnbindToControllerInventoryChangedEvent)
     DefineUFunction(UnbindAllControllersToInventoryChangedEvent)
     DefineUFunction(OnOverlappedPlayerInventoryValidated)
+    DefineUFunction(RegisterPlayerInsideArea)
+    DefineUFunction(UnregisterPlayerInsideArea)
 
 public:
+    DefineUProperty(TArray<FCaptureAreaTeamInfo>, CaptureAreaTeamsInfo)
+
+    // 11.20 on: the Blueprint reports each player who walks in and out, and works out who takes the area
+    // (TryToUpdateCaptureState, with UCaptureComponent) as OnTeamsInfoChanged tells it that CaptureAreaTeamsInfo changed. Both
+    // are the shared empty function in the build (CL-10297577, exec 0x1F5CB90).
+    void RegisterPlayerInsideArea(AFortPlayerController* PlayerInside);
+    void UnregisterPlayerInsideArea(AFortPlayerController* OldPlayerInside);
+    DECLARE_FUNCTION(execRegisterPlayerInsideArea);
+    DECLARE_FUNCTION(execUnregisterPlayerInsideArea);
+
     int32_t CaptureItemsFromPickup(const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPickup* Pickup, int32_t& AddedScore);
     // AmountToRemove: how many at most, -1 for all. 11.20 (CL-10297577) on: 1 as a player scores by standing in the area, -1
     // as they deliver.
@@ -68,6 +91,10 @@ private:
     void ValidateOverlappedPlayerInventory(TWeakObjectPtr<AFortPlayerController> WeakPlayerController);
     void ForgetDestroyedControllers();
     static void HookInventoryChangedNatives();
+    // Takes the player, and whoever is gone, out of their team's list; true when one was in it.
+    bool RemovePlayerInsideArea(AFortPlayerController* PlayerController);
+    void NotifyTeamsInfoChanged();
+    static void HookTeamsInfoNatives();
 
     static int32_t CaptureItemsFromPickupCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPickup* Pickup, int32_t& AddedScore);
     static int32_t CaptureItemsFromPlayerCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t& AddedScore);

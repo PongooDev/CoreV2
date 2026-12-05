@@ -26,6 +26,7 @@
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
+#include "Athena/Mutators/FortAthenaMutator_WarmupMovie.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Building/BGAConsumableSpawner.h"
 #include "Building/BuildingContainer.h"
@@ -1521,6 +1522,8 @@ namespace
         // The game's warmup keeps its shorter countdown for a nearly full match: the match can't grow (no late joining)
         // or is of full size (MatchCapacity).
         bool bEarlyCountdown = false;
+        // The playlist's trailer (AFortAthenaMutator_WarmupMovie) has the warmup: the game's lengths, no late joining.
+        bool bMovieWarmup = false;
         bool bLoggedLength = false;
         // The running countdown was set to AppliedSeconds.
         bool bCountdownSet = false;
@@ -1924,30 +1927,43 @@ namespace
             Watch.GameDuration = GameMode->WarmupCountdownDuration;
             Watch.GameEarly = GameMode->WarmupEarlyCountdownDuration;
         }
-        const bool bGame = Watch.WarmupSeconds <= 0;
-        const float Duration = bGame ? Watch.GameDuration : static_cast<float>(Watch.WarmupSeconds);
+        // Chapter 2's intro (#931): its players wait in the trailer's waiting screen through the warmup, and its
+        // FortGameModeAthena_ShouldAdjustWarmupTime ends the countdown once the assigned players are in (UpdateWarmupPhase
+        // asks it only while the countdown is longer than WarmupEarlyCountdownDuration). The backend's length and the bots'
+        // full warmup below kept them there up to two minutes before the trailer, so the game's lengths stay.
+        const bool bMovie = AFortAthenaMutator_WarmupMovie::GetCurrent(GameMode) != nullptr;
+        const int32_t WarmupSeconds = bMovie ? 0 : Watch.WarmupSeconds;
+        const bool bMovieChanged = bMovie != Watch.bMovieWarmup;
+        Watch.bMovieWarmup = bMovie;
+        const bool bGame = WarmupSeconds <= 0;
+        const float Duration = bGame ? Watch.GameDuration : static_cast<float>(WarmupSeconds);
         const int32_t Capacity = MatchCapacity(GameMode);
-        const bool bClosed = Watch.bUnsupported || (Watch.bAnswered && !Watch.bLateJoin);
+        const bool bClosed = bMovie || Watch.bUnsupported || (Watch.bAnswered && !Watch.bLateJoin);
         // With player bots on, the warmup is in full whatever the players (CoreV2 #256): the match fills with bots, which
         // come in one at a time over it, and a countdown shortened to 15 s brought them all in a burst that hung the server.
         const FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
-        const bool bBots = (BotManager && BotManager->ShouldKeepFullWarmup()) || FCoreAthenaBotManager::HasNativeBotsInMatch(GameMode);
+        const bool bBots = !bMovie && ((BotManager && BotManager->ShouldKeepFullWarmup()) || FCoreAthenaBotManager::HasNativeBotsInMatch(GameMode));
         const bool bEarly = !bBots && (bClosed || (AFortGameModeAthena::HasMaxPlayerCount() && Capacity > 0 && GameMode->MaxPlayerCount >= Capacity));
         GameMode->WarmupCountdownDuration = Duration;
         GameMode->WarmupEarlyCountdownDuration = bEarly ? std::min(Watch.GameEarly, Duration) : Duration;
 
-        if (!Watch.bLoggedLength || Watch.WarmupSeconds != Watch.AppliedSeconds || bEarly != Watch.bEarlyCountdown)
+        if (!Watch.bLoggedLength || bMovieChanged || WarmupSeconds != Watch.AppliedSeconds || bEarly != Watch.bEarlyCountdown)
         {
-            if (Watch.WarmupSeconds != Watch.AppliedSeconds)
+            if (WarmupSeconds != Watch.AppliedSeconds)
             {
                 Watch.bCountdownSet = bGame;
             }
             Watch.bLoggedLength = true;
-            Watch.AppliedSeconds = Watch.WarmupSeconds;
+            Watch.AppliedSeconds = WarmupSeconds;
             Watch.bEarlyCountdown = bEarly;
-            if (!bGame)
+            if (bMovie)
             {
-                Log::Info(L"Battle Royale: the warmup lasts {} s (the backend's), {}", Watch.WarmupSeconds,
+                Log::Info(L"Battle Royale: the warmup is the game's {:.0f} s for the playlist's trailer, which ends it once the match's players are in (FortGameModeAthena_ShouldAdjustWarmupTime); no late players",
+                    Watch.GameDuration);
+            }
+            else if (!bGame)
+            {
+                Log::Info(L"Battle Royale: the warmup lasts {} s (the backend's), {}", WarmupSeconds,
                     bEarly ? std::format(L"{:.0f} s once the match's players are all in", std::min(Watch.GameEarly, Duration))
                         : std::wstring(bBots ? L"in full, counted from its start while the player bots come in" : L"in full while late players can still join"));
             }
@@ -2395,7 +2411,7 @@ namespace
         {
             ApplyWarmupLength(GameMode, GameState, Watch, World->GetTimeSeconds());
         }
-        if (bWarmup && Watch.bOpen)
+        if (bWarmup && Watch.bOpen && !Watch.bMovieWarmup)
         {
             OpenMatch(GameMode, Watch);
         }

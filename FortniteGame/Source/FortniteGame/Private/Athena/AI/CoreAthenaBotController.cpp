@@ -2284,20 +2284,28 @@ AFortInventory* FCoreAthenaBotController::SpectatorInventory()
 #if WITH_SERVER_CODE
     if (!bSpectatorInventoryLooked)
     {
-        bSpectatorInventoryLooked = true;
         // 8.20+: Epic's bot controller, which owns the AFortInventory a spectating player's HUD reads for the bot (the
         // world inventory of the inventory owner its controller is). Older builds give a bot a plain AAIController, which
-        // owns none, and the class has no Inventory member where it isn't reflected.
-        AAIController* const BotController = Controller.Get();
-        UClass* const BotClass = AFortAthenaAIBotController::HasInventory() ? AFortAthenaAIBotController::StaticClass() : nullptr;
-        if (BotController && BotClass && reinterpret_cast<UObject*>(BotController)->IsA(BotClass))
+        // owns none, and the class has no Inventory member where it isn't reflected: there is never one to look for.
+        if (!AFortAthenaAIBotController::HasInventory())
         {
-            AFortAthenaAIBotController* const EpicBot = reinterpret_cast<AFortAthenaAIBotController*>(BotController);
-            if (!EpicBot->Inventory)
+            bSpectatorInventoryLooked = true;
+        }
+        else
+        {
+            AAIController* const BotController = Controller.Get();
+            if (BotController && reinterpret_cast<UObject*>(BotController)->IsA(AFortAthenaAIBotController::StaticClass()))
             {
-                EpicBot->InitializeInventory();
+                AFortAthenaAIBotController* const EpicBot = reinterpret_cast<AFortAthenaAIBotController*>(BotController);
+                if (!EpicBot->Inventory)
+                {
+                    EpicBot->InitializeInventory();
+                }
+                SpectatorInventoryPtr = EpicBot->Inventory;
             }
-            SpectatorInventoryPtr = EpicBot->Inventory;
+            // Latched only once there is one: the first sync can come before the controller has its world or its
+            // authority, where InitializeInventory makes nothing, and the next one has to try again.
+            bSpectatorInventoryLooked = SpectatorInventoryPtr.Get() != nullptr;
         }
     }
 #endif

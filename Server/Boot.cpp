@@ -706,6 +706,10 @@ static void InstallHooks()
         }
         else
         {
+            // Save the World's hoverboards (the zones' JackalVehicle_Campaign_C and the personal one): the driver's state,
+            // stripped from the server as in Battle Royale (11.x AFortPhysicsPawn::ServerMove_Implementation, slot 0xEC).
+            // Without it the server's board never moved: the rider was stuck on it and left it where they got on (#927).
+            AFortAthenaVehicle::HookVTables();
             // 9.10+ Save the World: the R.O.S.I.E. turrets' guns, given and taken back as Battle Royale's vehicle seats' are
             // above, and War R.O.S.I.E.'s energy gun.
             UFortVehicleSeatWeaponComponent::HookVTables();

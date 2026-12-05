@@ -43,6 +43,7 @@ class AFortPlayerControllerZone : public AFortPlayerController
     static ptrdiff_t VoiceChatChannelOffset() { return Member_VoiceChatChannel.IsAvailable() ? Member_VoiceChatChannel.GetOffsetChecked() : -1; }
     static bool HasPlayerLeecherStatus() { return Member_PlayerLeecherStatus.IsAvailable(); }
     DefineUFunction(ServerTriggerSetupTeleportCameraEvent)
+    DefineUFunction(ServerAttemptExitVehicle)
     DefineUFunction(ServerBeginGameplayVote)
     DefineUFunction(ServerSubmitGameplayVote)
     DefineUFunction(ServerEndGameplayVote)
@@ -69,6 +70,9 @@ public:
     void ServerAcknowledgePossession_Implementation(APawn* P);
 
     static void HookVTables();
+    // TEMPORARY (#927 diagnostic, owner OK'd 2026-12-05; remove with the #927 fix): logs the rider's vehicle abilities and
+    // AthenaInVehicle state around the intact ServerAttemptExitVehicle_Implementation, which is left to run unchanged.
+    static void HookExitVehicleDiagnosticVTables();
 
     // 4.0+ gadgets with tracked attributes (7.20's Glider item: its charges). ApplyGadgetItemAttributeSet binds this
     // to each tracked attribute's change delegate (the ability system's RegisterGameplayAttributeEvent): the item keeps
@@ -105,6 +109,9 @@ private:
     void DestroyGadgetTrackedAttributeItem(const FGuid& ItemGuid, const UFortGadgetItemDefinition* GadgetItemDefinition);
 
     static void ServerTriggerSetupTeleportCameraEvent_ImplementationHK(AFortPlayerControllerZone* This);
+    // TEMPORARY (#927 diagnostic).
+    static inline void (*ServerAttemptExitVehicle_ImplementationOG)(AFortPlayerControllerZone* This) = nullptr;
+    static void ServerAttemptExitVehicle_ImplementationHK(AFortPlayerControllerZone* This);
     // Where the game state's vote functions are stripped (AFortGameStateZone::AreGameplayVotesStripped), the three
     // _Implementations, which only pass the player's net id to them, call Core's.
     static void HookGameplayVoteVTables();

@@ -2,6 +2,7 @@
 #include "Player/FortPlayerControllerZone.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
+#include "Abilities/GameplayAbility.h"
 #include "AttributeSet.h"
 #include "Abilities/FortAbilitySet.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
@@ -9,6 +10,8 @@
 #include "Finder.h"
 #include "FortGameState.h"
 #include "FortRuntimeOptions.h"
+#include "GameplayAbilitySpec.h"
+#include "GameplayTagContainer.h"
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
@@ -17,6 +20,7 @@
 #include "Log.h"
 #include "Missions/FortMissionLibrary.h"
 #include "Natives.h"
+#include "Pawns/FortPawn.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortPlayerState.h"
 #include "Templates/Casts.h"
@@ -25,6 +29,9 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
+
+#include <format>
+#include <string>
 
 void AFortPlayerControllerZone::ServerTriggerSetupTeleportCameraEvent_Implementation()
 {
@@ -664,4 +671,86 @@ void AFortPlayerControllerZone::HookVTables()
 void AFortPlayerControllerZone::ServerTriggerSetupTeleportCameraEvent_ImplementationHK(AFortPlayerControllerZone* This)
 {
     This->ServerTriggerSetupTeleportCameraEvent_Implementation();
+}
+
+// TEMPORARY (#927 diagnostic, owner OK'd 2026-12-05; remove with the #927 fix). Save the World riders couldn't leave a
+// hoverboard. The exit is ability driven (11.10, all intact): the board's JackalExit sends ServerAttemptExitVehicle, whose
+// implementation removes the rider's effects with Gameplay.Action.Player.AthenaInVehicle (GE_AthenaInVehicle, applied by
+// GA_AthenaEnterVehicle on the way in); GA_AthenaInVehicle (triggered while the tag is present) then ends and activates
+// GA_AthenaExitVehicle, which calls ServerOnExitVehicle. This logs that state before and after the build's own function.
+namespace
+{
+    std::wstring DescribeExitVehicleState(AFortPlayerControllerZone* Controller)
+    {
+        AFortPawn* Pawn = Cast<AFortPawn>(static_cast<APawn*>(Controller->Pawn));
+        UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
+        if (!AbilitySystem)
+        {
+            return Pawn ? L"its pawn has no ability system" : L"no pawn";
+        }
+
+        FGameplayTagContainer InVehicleTag;
+        InVehicleTag.AddTag(FGameplayTag{ FName(L"Gameplay.Action.Player.AthenaInVehicle") });
+        std::wstring State = std::format(L"pawn {}, ASC {}: AthenaInVehicle tag {}", reinterpret_cast<UObject*>(Pawn)->GetName().ToStdString(),
+            reinterpret_cast<UObject*>(AbilitySystem)->GetName().ToStdString(), AbilitySystem->HasAllMatchingGameplayTags(InVehicleTag) ? L"present" : L"absent");
+
+        UClass* InVehicleEffect = FindObject<UClass>(nullptr, L"/Game/Athena/DrivableVehicles/GE_AthenaInVehicle.GE_AthenaInVehicle_C");
+        State += InVehicleEffect ? std::format(L", GE_AthenaInVehicle active {}", AbilitySystem->GetGameplayEffectCount(InVehicleEffect, nullptr, true))
+                                 : std::wstring(L", GE_AthenaInVehicle not loaded");
+
+        int32_t Abilities = 0;
+        TStructArray<FGameplayAbilitySpec>& Items = AbilitySystem->ActivatableAbilities.Items;
+        for (int32_t Index = 0; Index < Items.Num(); ++Index)
+        {
+            FGameplayAbilitySpec& Spec = Items[Index];
+            UGameplayAbility* Ability = Spec.Ability;
+            ++Abilities;
+            if (!Ability)
+            {
+                continue;
+            }
+            const std::wstring ClassName = reinterpret_cast<UObject*>(Ability)->GetClass()->GetName().ToStdString();
+            if (ClassName.find(L"Vehicle") != std::wstring::npos)
+            {
+                const uint8_t ActiveCount = Spec.ActiveCount;
+                State += std::format(L", {} (active {})", ClassName, ActiveCount);
+            }
+        }
+        State += std::format(L", {} abilities in all", Abilities);
+        return State;
+    }
+}
+
+void AFortPlayerControllerZone::HookExitVehicleDiagnosticVTables()
+{
+    UFunction* ExitFunction = FindStaticFunction_ServerAttemptExitVehicle();
+    UObject* ZoneDefault = ExitFunction ? StaticClass()->GetDefaultObject(false) : nullptr;
+    void** ZoneVTable = ZoneDefault ? *reinterpret_cast<void***>(ZoneDefault) : nullptr;
+    const int32_t Index = ZoneVTable ? Finder::ImplementationIndex(ExitFunction) : -1;
+    if (Index < 0 || !ZoneVTable[Index] || ZoneVTable[Index] == Natives::SharedEmptyFunction)
+    {
+        return;
+    }
+
+    ServerAttemptExitVehicle_ImplementationOG = reinterpret_cast<decltype(ServerAttemptExitVehicle_ImplementationOG)>(ZoneVTable[Index]);
+    int32_t Swapped = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == reinterpret_cast<void*>(ServerAttemptExitVehicle_ImplementationOG))
+        {
+            Swapped += Hooks::SwapVTable(L"AFortPlayerControllerZone::ServerAttemptExitVehicle_Implementation (TEMPORARY #927 diagnostic)", VTable, Index,
+                reinterpret_cast<void*>(&ServerAttemptExitVehicle_ImplementationHK)) ? 1 : 0;
+        }
+    }
+    Log::Info(L"Finder: AFortPlayerControllerZone::ServerAttemptExitVehicle_Implementation slot 0x{:X}: TEMPORARY #927 diagnostic in {} controller classes", Index, Swapped);
+}
+
+void AFortPlayerControllerZone::ServerAttemptExitVehicle_ImplementationHK(AFortPlayerControllerZone* This)
+{
+    Log::Info(L"#927 diagnostic: {} asks to leave its vehicle; before: {}", This->GetName().ToStdString(), DescribeExitVehicleState(This));
+    ServerAttemptExitVehicle_ImplementationOG(This);
+    Log::Info(L"#927 diagnostic: {} after ServerAttemptExitVehicle: {}", This->GetName().ToStdString(), DescribeExitVehicleState(This));
 }

@@ -58,6 +58,9 @@ void UFortGlobals::EquipGenericPlayerAbilitySet(IAbilitySystemInterface* Ability
     const int32_t Index = OutAbilitySetHandles.AddZeroed(1, HandleSize);
     FFortAbilitySetHandle& Handle = *reinterpret_cast<FFortAbilitySetHandle*>(static_cast<uint8_t*>(OutAbilitySetHandles.GetData()) + static_cast<size_t>(Index) * HandleSize);
     UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface>(AbilitySystem->_getUObject(), AbilitySystem), GenericPlayerAbilitySet, nullptr, Handle);
+    // TEMPORARY (#927 diagnostic, owner OK'd 2026-12-05; remove with the #927 fix): which ability system gets the set.
+    UE_LOG(LogFort, Log, TEXT("EquipGenericPlayerAbilitySet (TEMPORARY #927 diagnostic): %s on %s (owner %s, %d abilities)"), *GetNameSafe(GenericPlayerAbilitySet),
+        *GetNameSafe(reinterpret_cast<UObject*>(AbilitySystemComponent)), *GetNameSafe(OwnerActor), static_cast<const TArray<UClass*>&>(GenericPlayerAbilitySet->GameplayAbilities).Num());
 #endif
 }
 

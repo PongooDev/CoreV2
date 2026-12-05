@@ -51,6 +51,7 @@
 #include "Creative/FortVolume.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "BackendRequest.h"
+#include "Packed.h"
 #include "Building/BuildingSMActor.h"
 #include "Configuration.h"
 #include "CoreGlobals.h"
@@ -1316,6 +1317,130 @@ namespace
     {
         return MatchResults && MatchResults->GameMode.Get() == GameMode ? MatchResults.get() : nullptr;
     }
+}
+
+namespace
+{
+    // The event window a player's match counts for, as Core-Backend answered, and the place its tiers are told up to.
+    struct FTournamentPlayer
+    {
+        FWeakObjectPtr PlayerState;
+        // Each tier's place (reached at it or better) and its points.
+        TArray<TPair<int32_t, int32_t>> PlacementTiers;
+        int32_t ReportedPlace = INT32_MAX;
+    };
+    TArray<FTournamentPlayer> TournamentPlayers;
+
+    // The answer's "placementTiers": [{"keyValue": 25, "pointsEarned": 60}, ...].
+    TArray<TPair<int32_t, int32_t>> JsonPlacementTiers(const std::string& Json)
+    {
+        TArray<TPair<int32_t, int32_t>> Tiers;
+        for (size_t Key = Json.find("\"keyValue\""); Key != std::string::npos; Key = Json.find("\"keyValue\"", Key + 1))
+        {
+            const std::string Tier = Json.substr(Key, Json.find('}', Key) - Key);
+            Tiers.Add(TPair<int32_t, int32_t>(std::atoi(BackendRequest::JsonField(Tier, "keyValue").c_str()), std::atoi(BackendRequest::JsonField(Tier, "pointsEarned").c_str())));
+        }
+        return Tiers;
+    }
+}
+
+// Epic's game server had the ids from its match assignment: "match.option.events.tournamentid" and ".windowid", or each
+// player's division window in "match.option.player.divisions" (11.11's assignment handler 0x1974EB0, intact), and its
+// sender of ClientNotifyMatchEntered is compiled out of the client builds. Core can't send those options: the handler
+// declines an assignment whose window isn't in the server's own tournament manager ("MMS - cannot find event window"),
+// whose list only a signed-in player's frontend downloads. So the window is asked for here. 🟡 As the player logs in is
+// Core's place for it: the client's HUD looks at the ids once, as its match's playlist is in.
+void AFortGameModeAthena::NotifyMatchEntered(AFortPlayerController* Player, const FString& AccountId)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* PlayerState = Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState))) : nullptr;
+    const std::wstring Id = AccountId.ToStdString();
+    if (!PlayerState || !IsAccountId(Id) || !AFortPlayerStateAthena::TakesMatchEnteredWindow() || !PlayerState->IsTournamentMatch())
+    {
+        return;
+    }
+    std::string NarrowAccountId;
+    std::transform(Id.begin(), Id.end(), std::back_inserter(NarrowAccountId), [](wchar_t Digit) { return static_cast<char>(Digit); });
+    const FWeakObjectPtr WeakPlayerState(PlayerState);
+    const FWeakObjectPtr WeakGameMode(this);
+    BackendRequest::PostJson(L"Tournament window of a player", L"/fortnite/api/game/v2/battleroyale/matchentered",
+        std::format("{{\"playlistId\":{},\"accountId\":\"{}\",\"build\":{}}}", static_cast<int32_t>(CurrentPlaylistId), NarrowAccountId, Packed::Changelist()),
+        FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakPlayerState, WeakGameMode, Id](uint32_t Status, const std::string& Body)
+    {
+        GameThread::Enqueue([WeakPlayerState, WeakGameMode, Id, Answer = Status == 200 ? Body : std::string()]()
+        {
+            AFortPlayerStateAthena* EnteredState = static_cast<AFortPlayerStateAthena*>(WeakPlayerState.Get());
+            AFortGameModeAthena* Athena = static_cast<AFortGameModeAthena*>(WeakGameMode.Get());
+            const std::string EventId = BackendRequest::JsonField(Answer, "eventId");
+            const std::string EventWindowId = BackendRequest::JsonField(Answer, "eventWindowId");
+            if (!EnteredState || !Athena)
+            {
+                return;
+            }
+            if (EventId.empty() || EventWindowId.empty() || EventId == "null" || EventWindowId == "null")
+            {
+                Log::Warning(L"Tournament: the backend has no event window for {} in this match, so their client shows no scoring HUD", Id);
+                return;
+            }
+            const std::wstring WideEventId(EventId.begin(), EventId.end());
+            const std::wstring WideWindowId(EventWindowId.begin(), EventWindowId.end());
+            EnteredState->ClientNotifyMatchEntered(FString(WideEventId.c_str()), FString(WideWindowId.c_str()));
+
+            for (int32_t Index = TournamentPlayers.Num() - 1; Index >= 0; --Index)
+            {
+                if (!TournamentPlayers[Index].PlayerState.Get())
+                {
+                    TournamentPlayers.RemoveAt(Index);
+                }
+            }
+            FTournamentPlayer Entered;
+            Entered.PlayerState = WeakPlayerState;
+            Entered.PlacementTiers = JsonPlacementTiers(Answer);
+            // A player back in a running match has had the tiers reached so far.
+            AFortGameStateAthena* GameState = AthenaGameStateOf(Athena);
+            if (GameState && GameState->GamePhase >= EAthenaGamePhase::GetAircraft())
+            {
+                Entered.ReportedPlace = GameState->TeamsLeft;
+            }
+            Log::Info(L"Tournament: {} plays for {} of {}, their client is told (ClientNotifyMatchEntered); {} placement tiers", Id, WideWindowId, WideEventId, Entered.PlacementTiers.Num());
+            TournamentPlayers.Add(Entered);
+        });
+    });
+#endif
+}
+
+// 🟡 The sender of ClientReportTournamentPlacementPointsScored is compiled out too. The tiers are told when the client
+// itself told them before 10.30: from the bus on, as the teams left come down to each (10.20's OnTeamPlacementChanged); a
+// team that is out keeps its place.
+void AFortGameModeAthena::ReportTournamentPlacement()
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* GameState = TournamentPlayers.Num() > 0 ? AthenaGameStateOf(this) : nullptr;
+    if (!GameState || GameState->GamePhase < EAthenaGamePhase::GetAircraft() || !AFortPlayerControllerAthena::FindStaticFunction_ClientReportTournamentPlacementPointsScored())
+    {
+        return;
+    }
+    for (FTournamentPlayer& Player : TournamentPlayers)
+    {
+        AFortPlayerStateAthena* PlayerState = static_cast<AFortPlayerStateAthena*>(Player.PlayerState.Get());
+        AFortPlayerControllerAthena* Controller = PlayerState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+        const int32_t FinalPlace = PlayerState ? static_cast<int32_t>(PlayerState->Place) : 0;
+        const int32_t Place = FinalPlace > 0 ? FinalPlace : static_cast<int32_t>(GameState->TeamsLeft);
+        if (!Controller || Place <= 0 || Place >= Player.ReportedPlace)
+        {
+            continue;
+        }
+        for (const TPair<int32_t, int32_t>& Tier : Player.PlacementTiers)
+        {
+            if (Place <= Tier.Key && Tier.Key < Player.ReportedPlace)
+            {
+                Controller->ClientReportTournamentPlacementPointsScored(Tier.Key, Tier.Value);
+                Log::Info(L"Tournament: {} reached the top {}, {} points (ClientReportTournamentPlacementPointsScored)", PlayerState->GetPlayerName().ToStdString(), Tier.Key, Tier.Value);
+            }
+        }
+        Player.ReportedPlace = Place;
+    }
+#endif
 }
 
 void AFortGameModeAthena::StartMatchResults()
@@ -3648,6 +3773,7 @@ namespace
             SpawnMapLlamas(Athena);
             LockTeamsForMatchAbandon(Athena);
             Athena->StartTimeElapsedStatEvents();
+            Athena->ReportTournamentPlacement();
             ReportIslandEvent(Athena, L"as the bus is under way");
             // 8.30: the Reboot Vans' places, before anyone can use one.
             ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(Athena->GetWorld());

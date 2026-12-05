@@ -316,6 +316,15 @@ public:
     // managers ask the backend for the event window's history again (UFortTournamentManager::HandleXmppReceived).
     DefineUFunction(ClientNotifyTournamentStatsFinal)
     void ClientNotifyTournamentStatsFinal();
+    // ClientNotifyMatchEntered (reliable; 9.20 on with these parameters, 8.20 to 9.10 one string, EventIds): the event and
+    // window the player's match counts for. The client's _Implementation (11.11 CL-10082788 0x13AB820) has the tournament
+    // manager keep them (0x1AC2C20, with UFortRuntimeOptions' bUsePlayingEventIds, on as shipped) until it is back in the
+    // frontend (0x1AA49F0). From 9.40 UAthenaHUDBase has the scoring HUDs itself, and 11.11's playlists name none: as the match's
+    // playlist is in (11.11 0x3B3F280), it adds ArenaTournamentUIExtensions (ArenaScoringHUD) for a division event's window
+    // and TournamentUIExtensions (ShowdownScoringHUD) for any other, only with both ids (0x1A91C10), and looks only once.
+    DefineUFunction(ClientNotifyMatchEntered)
+    static bool TakesMatchEnteredWindow();
+    void ClientNotifyMatchEntered(const FString& EventId, const FString& EventWindowId);
     // Whether the match is a tournament's: its playlist a Showdown one (UFortPlaylist::IsShowdownPlaylist).
     bool IsTournamentMatch();
 

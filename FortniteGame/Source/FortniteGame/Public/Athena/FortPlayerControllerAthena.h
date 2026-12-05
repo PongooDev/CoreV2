@@ -248,12 +248,18 @@ public:
     // menu, whose frontend (0x3D336D0) then shows RockyRidgePath (FrontEnd_RockyRidge). Any other Phase does nothing. The
     // exe has no thunk for it: its server-side caller is stripped (ANightNightBase::ReturnToNight).
     DefineUFunction(ClientReportPhaseFound)
+    // ClientReportTournamentPlacementPointsScored (reliable, 10.30 on): the placement tier the player's team just reached
+    // and its points. With UFortRuntimeOptions' bUseServerTournamentPlacementNotifications (on as shipped: 11.11's
+    // constructor 0x1E3FB7D) the scoring HUD no longer works placements out from TeamsLeft (11.11 0x400BD10) and shows only
+    // these (0x4017F40: the points go on the window's score, then its "Placement" alert).
+    DefineUFunction(ClientReportTournamentPlacementPointsScored)
 
     static bool HasMatchReport() { return Member_MatchReport.IsAvailable(); }
     static bool HasSquadMembers() { return Member_SquadMembers.IsAvailable(); }
     UAthenaPlayerMatchReport* GetMatchReport();
     void ClientSendMatchStatsForPlayer(const FAthenaMatchStats& Stats);
     void ClientReportPhaseFound(const FString& Phase);
+    void ClientReportTournamentPlacementPointsScored(int32_t Placement, int32_t PointsEarned);
     void ClientSendTeamStatsForPlayer(const FAthenaMatchTeamStats& TeamStats);
     // Result null: no rewards (MCP's EndBattleRoyaleGame, which answered with them, has no caller left).
     void ClientSendEndBattleRoyaleMatchForPlayer(bool bSuccess, const FAthenaRewardResult* Result);

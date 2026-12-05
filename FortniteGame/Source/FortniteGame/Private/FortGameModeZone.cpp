@@ -773,6 +773,11 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
         }
     }
 
+    if (AFortGameModeAthena* Athena = FortPlayerController && UniqueId.IsValid() ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)) : nullptr)
+    {
+        Athena->NotifyMatchEntered(FortPlayerController, UniqueId.ToString());
+    }
+
     AFortPlayerStateOutpost* OutpostPlayerState = Cast<AFortPlayerStateOutpost>(reinterpret_cast<UObject*>(PlayerState));
     if (OutpostPlayerState && Cast<AFortGameModeOutpost>(reinterpret_cast<UObject*>(this)) && (Natives::AFortPlayerStateOutpost_bIsOutpostOwner > 0 || Finder::ResolveOutpostOwnerLive()))
     {

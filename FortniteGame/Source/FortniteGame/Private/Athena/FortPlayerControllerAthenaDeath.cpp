@@ -262,6 +262,7 @@ void AFortGameModeAthena::SendPlacementUpdateStatEvents()
             QuestManager->SendNamedStatEvent(L"PlacementUpdate", nullptr, NoTags, NoTags, 1, false);
         }
     }
+    ReportTournamentPlacement();
 }
 
 void AFortGameModeAthena::SendRankStatEvent(AFortPlayerControllerAthena* Controller)

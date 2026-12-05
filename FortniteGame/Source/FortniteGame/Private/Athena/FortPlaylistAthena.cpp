@@ -90,6 +90,11 @@ bool UFortPlaylist::IsPlaylistNamed(FName Name) const
 
 bool UFortPlaylist::IsShowdownPlaylist() const
 {
+    UClass* AthenaClass = UFortPlaylistAthena::StaticClass();
+    if (AthenaClass && UFortPlaylistAthena::HasIsTournament() && IsA(AthenaClass) && static_cast<const UFortPlaylistAthena*>(this)->bIsTournament)
+    {
+        return true;
+    }
     // CL-4480234 0x11A7750: the playlist name against the three, without case (towlower), each its EFortShowdownMatchType.
     // 6.20's (CL-4497486 0x11E9D90) compares three more after them, Fortnitemares' tournament playlists (CoreV2 #427: a
     // Playlist_Deimos_SoloShow match sent no eliminations, so its players saw no elimination points). The ShowdownAlt

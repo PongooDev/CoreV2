@@ -305,6 +305,11 @@ public:
     // Core's: every player still in the match hears that the count of players left changed (a PlacementUpdate event:
     // 11.00's Survivor medals), after a player or player bot is out.
     void SendPlacementUpdateStatEvents();
+    // A tournament's match (9.20 on): asks Core-Backend for the event window the player who logs in plays for, and tells
+    // their client (AFortPlayerStateAthena::ClientNotifyMatchEntered).
+    void NotifyMatchEntered(AFortPlayerController* Player, const FString& AccountId);
+    // Tells each tournament player the placement tiers their team has reached since the last call (10.30 on).
+    void ReportTournamentPlacement();
     // Core's: a player's match is over (their team has a place): their AthenaRank event (11.00's Medal_FirstMatchOfTheDay),
     // flushed; the backend counts the placement challenges from the results (IsCountedFromResults holds them back).
     void SendRankStatEvent(AFortPlayerControllerAthena* Controller);

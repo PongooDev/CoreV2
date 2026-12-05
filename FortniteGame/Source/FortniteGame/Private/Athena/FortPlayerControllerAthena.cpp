@@ -661,6 +661,15 @@ void AFortPlayerControllerAthena::ClientReportPhaseFound(const FString& Phase)
     }
 }
 
+void AFortPlayerControllerAthena::ClientReportTournamentPlacementPointsScored(int32_t Placement, int32_t PointsEarned)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientReportTournamentPlacementPointsScored());
+    if (Params.Set(L"Placement", Placement) && Params.Set(L"PointsEarned", PointsEarned))
+    {
+        Params.Call(this);
+    }
+}
+
 void AFortPlayerControllerAthena::PawnPendingDestroyRemovalCall(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* PlayerController)
 {
 #if WITH_SERVER_CODE

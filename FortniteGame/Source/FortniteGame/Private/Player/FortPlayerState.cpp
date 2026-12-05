@@ -565,6 +565,21 @@ void AFortPlayerStateAthena::ClientNotifyTournamentStatsFinal()
     }
 }
 
+bool AFortPlayerStateAthena::TakesMatchEnteredWindow()
+{
+    UFunction* Function = FindStaticFunction_ClientNotifyMatchEntered();
+    return Function && Function->FindPropertyByName(FName(L"EventWindowId", FNAME_Find));
+}
+
+void AFortPlayerStateAthena::ClientNotifyMatchEntered(const FString& EventId, const FString& EventWindowId)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientNotifyMatchEntered(), true);
+    if (Params.Set(L"EventId", EventId) && Params.Set(L"EventWindowId", EventWindowId))
+    {
+        Params.Call(this);
+    }
+}
+
 bool AFortPlayerStateAthena::IsTournamentMatch()
 {
     UWorld* World = GetWorld();

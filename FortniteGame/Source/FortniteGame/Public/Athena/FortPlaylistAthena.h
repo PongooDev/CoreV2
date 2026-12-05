@@ -114,7 +114,8 @@ public:
     // and Core-Backend scores their matches for the event they play in), and their server tells their players the team's
     // eliminations and when its stats are final (AFortPlayerStateAthena::ClientReportTeamKill and
     // ClientNotifyTournamentStatsFinal). The name is Core's; no build before 6.10 has the three Showdown playlists, none
-    // before 6.20 the Fortnitemares ones.
+    // before 6.20 the Fortnitemares ones. From 6.20 bIsTournament marks them all, and the later ones (7.40's and Season X's
+    // Trios, 8.20's Playlist_ShowdownTournament_*), so it is asked first.
     bool IsShowdownPlaylist() const;
 };
 
@@ -164,6 +165,9 @@ public:
     DefineUProperty(FName, PlaylistName)
     static bool HasPlaylistName() { return Member_PlaylistName.IsAvailable(); }
     DefineUProperty(int32_t, PlaylistId)
+    // From 6.20: a tournament's or the Arena's playlist (IsShowdownPlaylist).
+    DefineUProperty(bool, bIsTournament)
+    static bool HasIsTournament() { return Member_bIsTournament.IsAvailable(); }
     // Overrides the world settings' MapWorldScale when above 0 (AFortInGameMapManager).
     DefineOptionalUProperty(float, MapScaleOverride)
     // EAirCraftBehavior (1: OpposingAirCraftForEachTeam), which the game state takes with the playlist.

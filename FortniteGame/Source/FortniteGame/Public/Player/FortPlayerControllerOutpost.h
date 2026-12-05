@@ -20,6 +20,9 @@ class AFortPlayerControllerOutpost : public AFortPlayerControllerZone
 {
     DefineUnrealClass(AFortPlayerControllerOutpost, FortniteGame)
     DefineUFunction(ServerLeaveOutpostAsParty)
+    // 10.00+: the owner's Leave sends ServerCleanUpOnExit (UFortOutpostContext::CleanUpOnExit) instead.
+    DefineUFunction(ServerCleanUpOnExit)
+    DefineUFunction(OnCleanUpOnExit)
     DefineUFunction(ServeMoveItemToStorageVault)
     DefineUFunction(ServeMoveItemFromStorageVault)
     // 1.10 corrects the names' spelling.
@@ -45,6 +48,8 @@ public:
     DefineUProperty(TArray<FFortDepositedResources>, PostDepositedResources)
 
     void ServerLeaveOutpostAsParty_Implementation();
+    void ServerCleanUpOnExit_Implementation();
+    void OnCleanUpOnExit();
     void ServeMoveItemToStorageVault_Implementation(const FFortItemEntry& NewlyStoredItem);
     void ServeMoveItemFromStorageVault_Implementation(const FFortItemEntry& NewlyCollectedItem);
     void ServerDisintegrateItem_Implementation(const FGuid& ItemGuid, int32_t Count);
@@ -68,6 +73,7 @@ private:
     static void DepositPOSTResource_Completed(UObject* Object, const void* Result);
 
     static void ServerLeaveOutpostAsParty_ImplementationHK(AFortPlayerControllerOutpost* This);
+    static void ServerCleanUpOnExit_ImplementationHK(AFortPlayerControllerOutpost* This);
     static void ServeMoveItemToStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyStoredItem);
     static void ServeMoveItemFromStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyCollectedItem);
     static void ServerDisintegrateItem_ImplementationHK(AFortPlayerControllerOutpost* This, const FGuid& ItemGuid, int32_t Count);

@@ -171,6 +171,25 @@ void AFortPlayerControllerOutpost::ServerLeaveOutpostAsParty_Implementation()
 #endif
 }
 
+void AFortPlayerControllerOutpost::ServerCleanUpOnExit_Implementation()
+{
+#if WITH_SERVER_CODE
+    // 10.00+ LeaveButton: the owner's confirmed Leave with Party calls UFortOutpostContext::CleanUpOnExit (11.20 0x7D3550,
+    // only while IsOutpostOwner), which sends this. 11.20's body is the shared empty stub (vtable 0x5041B80 slot 0x448);
+    // its OnCleanUpOnExit thunk has no caller left. BP_PlayerControllerOutpost's OnCleanUpOnExit does the leave: it
+    // force-quits a running defense (Mission_Outpost::ForceQuitActiveDefense), or sets the zone's completion result and
+    // calls LeaveOutpostAsParty (whose ServerLeaveOutpostAsParty is restored above). Best guess: the body is only the event.
+    UE_LOG(LogFort, Log, TEXT("ServerCleanUpOnExit: %s leaves the outpost (OnCleanUpOnExit)"), *GetName());
+    OnCleanUpOnExit();
+#endif
+}
+
+void AFortPlayerControllerOutpost::OnCleanUpOnExit()
+{
+    Reflection::FParams Params(StaticFunction_OnCleanUpOnExit());
+    Params.Call(this);
+}
+
 void AFortPlayerControllerOutpost::ServeMoveItemToStorageVault_Implementation(const FFortItemEntry& NewlyStoredItem)
 {
 #if WITH_SERVER_CODE
@@ -477,6 +496,7 @@ void AFortPlayerControllerOutpost::HookVTables()
 {
     for (const auto& [Function, Implementation, Name] : {
              std::tuple{ StaticFunction_ServerLeaveOutpostAsParty(), reinterpret_cast<void*>(&ServerLeaveOutpostAsParty_ImplementationHK), L"AFortPlayerControllerOutpost::ServerLeaveOutpostAsParty_Implementation" },
+             std::tuple{ FindStaticFunction_ServerCleanUpOnExit() && FindStaticFunction_OnCleanUpOnExit() ? StaticFunction_ServerCleanUpOnExit() : nullptr, reinterpret_cast<void*>(&ServerCleanUpOnExit_ImplementationHK), L"AFortPlayerControllerOutpost::ServerCleanUpOnExit_Implementation" },
              std::tuple{ FindStaticFunction_ServeMoveItemToStorageVault() ? StaticFunction_ServeMoveItemToStorageVault() : StaticFunction_ServerMoveItemToStorageVault(), reinterpret_cast<void*>(&ServeMoveItemToStorageVault_ImplementationHK), L"AFortPlayerControllerOutpost::ServeMoveItemToStorageVault_Implementation" },
              std::tuple{ FindStaticFunction_ServeMoveItemFromStorageVault() ? StaticFunction_ServeMoveItemFromStorageVault() : StaticFunction_ServerMoveItemFromStorageVault(), reinterpret_cast<void*>(&ServeMoveItemFromStorageVault_ImplementationHK), L"AFortPlayerControllerOutpost::ServeMoveItemFromStorageVault_Implementation" },
              std::tuple{ FindStaticFunction_ServerDisintegrateItem(), reinterpret_cast<void*>(&ServerDisintegrateItem_ImplementationHK), L"AFortPlayerControllerOutpost::ServerDisintegrateItem_Implementation" },
@@ -485,7 +505,8 @@ void AFortPlayerControllerOutpost::HookVTables()
              std::tuple{ StaticFunction_ServerUpgradePOST(), reinterpret_cast<void*>(&ServerUpgradePOST_ImplementationHK), L"AFortPlayerControllerOutpost::ServerUpgradePOST_Implementation" },
          })
     {
-        // 10.10 (CL-7955722) removes the Fabricator (ServerDisintegrateItem, ServerFabricateItem).
+        // 10.10 (CL-7955722) removes the Fabricator (ServerDisintegrateItem, ServerFabricateItem); ServerCleanUpOnExit is
+        // there from 10.00.
         if (!Function)
         {
             Log::Info(L"{}: not in this build", Name);
@@ -514,6 +535,11 @@ void AFortPlayerControllerOutpost::HookVTables()
 void AFortPlayerControllerOutpost::ServerLeaveOutpostAsParty_ImplementationHK(AFortPlayerControllerOutpost* This)
 {
     This->ServerLeaveOutpostAsParty_Implementation();
+}
+
+void AFortPlayerControllerOutpost::ServerCleanUpOnExit_ImplementationHK(AFortPlayerControllerOutpost* This)
+{
+    This->ServerCleanUpOnExit_Implementation();
 }
 
 void AFortPlayerControllerOutpost::ServeMoveItemToStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyStoredItem)

@@ -1204,17 +1204,26 @@ int32_t AFortPlayerControllerAthena::GetInventorySpace()
     return Inventory ? FMath::Max(Inventory->GetBackpackSpace(), 0) : 0;
 }
 
-void AFortPlayerControllerAthena::ReduceDroppableResourcesCall(AFortPlayerControllerAthena* This, float ReductionPercentage)
+DEFINE_FUNCTION(AFortPlayerControllerAthena::execReduceDroppableResources)
 {
-    const int32_t Removed = This->ReduceDroppableResources(ReductionPercentage);
-    UE_LOG(LogFortCreativeInventory, Log, TEXT("ReduceDroppableResources: %s loses %d building materials (%.0f%%) to a device"), *This->GetName(), Removed, ReductionPercentage * 100.0f);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_ReductionPercentage);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    AFortPlayerControllerAthena* const This = static_cast<AFortPlayerControllerAthena*>(Context);
+    const int32_t Removed = This->ReduceDroppableResources(Z_Param_ReductionPercentage);
+    UE_LOG(LogFortCreativeInventory, Log, TEXT("ReduceDroppableResources: %s loses %d building materials (%.0f%%) to a device"), *This->GetName(), Removed, Z_Param_ReductionPercentage * 100.0f);
+    P_NATIVE_END;
 }
 
-int32_t AFortPlayerControllerAthena::GetInventorySpaceCall(AFortPlayerControllerAthena* This)
+DEFINE_FUNCTION(AFortPlayerControllerAthena::execGetInventorySpace)
 {
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    AFortPlayerControllerAthena* const This = static_cast<AFortPlayerControllerAthena*>(Context);
     const int32_t Space = This->GetInventorySpace();
     UE_LOG(LogFortCreativeInventory, Log, TEXT("GetInventorySpace: %s has room for %d items"), *This->GetName(), Space);
-    return Space;
+    *static_cast<int32_t*>(RESULT_PARAM) = Space;
+    P_NATIVE_END;
 }
 
 bool AFortPlayerControllerAthena::HasItemsCall(AFortPlayerControllerAthena* This, const TArray<EFortItemType>& ExcludedItemTypes)
@@ -1280,17 +1289,25 @@ void AFortPlayerControllerAthena::HookDroppableItemNatives()
     }
     // The Item Granter's, from 11.10 (CL-9901083: execs 0x1F66C40 and 0x20F59E0 call the shared empty function 0x3CB610
     // and the shared "return 0" 0x3CB620). RemoveDroppableTaggedItems, new beside them, is stripped too, but neither the
-    // image nor a package calls it.
-    const auto RestoreCall = [](const wchar_t* Name, UFunction* Function, void* Body)
+    // image nor a package calls it. The UFunctions get Core's natives; the execs' calls stay: the linker folded
+    // ReduceDroppableResources' with those of 30 other functions on 11.11 (CL-10082788 0x1F6ACB0) and 36 on 11.20
+    // (CL-10297577 0x1F81560), UCaptureComponent's setters, AFortPlayerPawn::UpdateGameStateModifiedGravity and
+    // AFortPlayerControllerZone::SetVehicleFuel among them.
+    if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
+    {
+        Log::Error(L"Finder: FFrame::Step not found, AFortPlayerControllerAthena::ReduceDroppableResources and GetInventorySpace aren't restored");
+        return;
+    }
+    const auto RestoreNative = [](const wchar_t* Name, UFunction* Function, FNativeFuncPtr Native)
     {
         if (!Function)
         {
             return;
         }
-        if (uint8_t* const Call = Finder::StrippedBodyCall(Function, &Finder::IsStubFunction))
+        if (Finder::StrippedBodyCall(Function, &Finder::IsStubFunction))
         {
-            Hooks::RedirectCall(Name, Call, Body);
-            Log::Info(L"Finder: {}'s body (call at 0x{:X}) is stripped, restored", Name, reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
+            Function->SetNativeFunc(Native);
+            Log::Info(L"Hook {}: native", Name);
         }
         else
         {
@@ -1299,9 +1316,9 @@ void AFortPlayerControllerAthena::HookDroppableItemNatives()
     };
     if (AFortPlayerController::HasInventoryRemovalHook())
     {
-        RestoreCall(L"AFortPlayerControllerAthena::ReduceDroppableResources", FindStaticFunction_ReduceDroppableResources(), reinterpret_cast<void*>(&ReduceDroppableResourcesCall));
+        RestoreNative(L"AFortPlayerControllerAthena::ReduceDroppableResources", FindStaticFunction_ReduceDroppableResources(), &execReduceDroppableResources);
     }
-    RestoreCall(L"AFortPlayerControllerAthena::GetInventorySpace", FindStaticFunction_GetInventorySpace(), reinterpret_cast<void*>(&GetInventorySpaceCall));
+    RestoreNative(L"AFortPlayerControllerAthena::GetInventorySpace", FindStaticFunction_GetInventorySpace(), &execGetInventorySpace);
 #endif
 }
 

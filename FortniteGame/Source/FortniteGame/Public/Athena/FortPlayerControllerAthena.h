@@ -455,8 +455,8 @@ public:
     int32_t ReduceDroppableResources(float ReductionPercentage);
     DefineUFunction(GetInventorySpace)
     int32_t GetInventorySpace();
-    static void ReduceDroppableResourcesCall(AFortPlayerControllerAthena* This, float ReductionPercentage);
-    static int32_t GetInventorySpaceCall(AFortPlayerControllerAthena* This);
+    DECLARE_FUNCTION(execReduceDroppableResources);
+    DECLARE_FUNCTION(execGetInventorySpace);
     // Core's: what ClearDroppableItems and RemoveDroppableItems share.
     int32_t RemoveDroppableInventory(bool bKeepResources);
     DECLARE_FUNCTION(execClearDroppableItems);

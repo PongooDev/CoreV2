@@ -60,7 +60,12 @@ void AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap(UPrimitiveCompon
 
 void AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlapHK(AFortCharacterVehicle_Ostrich* This, UPrimitiveComponent* OverlappedComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32_t OtherBodyIndex, bool bFromSweep, const void* SweepResult)
 {
-    This->OnPickupCapsuleBeginOverlap(OverlappedComp, OtherActor, OtherComp, OtherBodyIndex, bFromSweep, SweepResult);
+    // The linker folded its exec with AFortRemoteControlledPawnAthena::BeginCapsuleOverlap's, the Guided Missile's, which is
+    // stripped too (11.11 CL-10082788 0x1F62530, 11.20 CL-10297577 0x2048010).
+    if (reinterpret_cast<UObject*>(This)->IsA(StaticClass()))
+    {
+        This->OnPickupCapsuleBeginOverlap(OverlappedComp, OtherActor, OtherComp, OtherBodyIndex, bFromSweep, SweepResult);
+    }
 }
 
 void AFortCharacterVehicle_Ostrich::HookNatives()

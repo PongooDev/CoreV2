@@ -1,0 +1,59 @@
+#pragma once
+
+#include "GameFramework/Actor.h"
+#include "UObject/ScriptDelegates.h"
+#include "UObject/Stack.h"
+
+class AFortPlayerControllerZone;
+class UWorld;
+
+// The holding dome a Save the World zone keeps its players in until all of them are in (11.20's dungeons:
+// PlayerStartupController_C, which Mission_PlayerHoldingArea finds among its mission actors, binds StartCommencing to
+// OnAllInCountdownInitiated and waits DelayAfterFirstInTime for; StartCommencing shortens its timer to
+// AllInCountdownTime). 7.00 to 11.20 reflect the class. The client builds lack its server half: OnAllPlayersLoadedIn
+// only logs, OnPlayerLoadedIn and the registration are gone, and GetNumPlayersExpected / GetNumPlayersStillWaitingFor
+// are the shared empty execs, so nothing ever told the holding area that everyone was in (#935).
+class AFortPlayerStartupController : public AActor
+{
+    DefineUnrealClass(AFortPlayerStartupController, FortniteGame)
+
+public:
+    DefineUProperty(float, ContainmentTimer)
+    DefineUProperty(float, AllInCountdownTime)
+    DefineUProperty(FMulticastScriptDelegate, OnAllInCountdownInitiated)
+    DefineUFunction(GetNumPlayersCurrentlyReady)
+    DefineUFunction(GetNumPlayersExpected)
+    DefineUFunction(GetNumPlayersStillWaitingFor)
+    DefineUFunction(HandleAllInCountdownInitiated)
+    DefineUFunction(OnAllPlayersLoadedIn_BP)
+    DefineUFunction(OnPlayerLoadedIn_BP)
+
+    // Before the engine starts: the stripped OnAllPlayersLoadedIn (string scan only, no reflection).
+    static void Hook();
+    // In the live phase: NumPlayersReady's offset and the two count natives.
+    static void HookNatives();
+    // OnAllPlayersLoadedIn is restored and NumPlayersReady is known.
+    static bool IsRestored();
+
+    // The zone's placed controller, or null (the game mode's GetPlayerStartupController reads a weak pointer only the
+    // stripped registration set).
+    static AFortPlayerStartupController* Find(UWorld* World);
+
+    // A player has loaded in and begun play.
+    void OnPlayerLoadedIn(AFortPlayerControllerZone* NewPlayerPC);
+    void OnAllPlayersLoadedIn();
+    void DropContainmentTimeToAllInCountdownTime();
+
+    int32_t GetNumPlayersCurrentlyReady() const;
+    int32_t GetNumPlayersExpected() const;
+    int32_t GetNumPlayersStillWaitingFor() const;
+
+private:
+    int32_t* NumPlayersReadyPtr() const;
+
+    static void OnAllPlayersLoadedInHK(AFortPlayerStartupController* This);
+    static inline void (*OnAllPlayersLoadedInOG)(AFortPlayerStartupController* This) = nullptr;
+
+    DECLARE_FUNCTION(execGetNumPlayersExpected);
+    DECLARE_FUNCTION(execGetNumPlayersStillWaitingFor);
+};

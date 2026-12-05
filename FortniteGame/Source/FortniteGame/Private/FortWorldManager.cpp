@@ -17,6 +17,7 @@
 #include "FortTheaterInfo.h"
 #include "FortZoneTheme.h"
 #include "Finder.h"
+#include "FortPlayerStartupController.h"
 #include "FortWorldRecord.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
@@ -36,6 +37,7 @@
 #include "Online/FortLobbyBeaconHost.h"
 #include "Online/FortMcpProfileWorld.h"
 #include "Player/FortPlayerController.h"
+#include "Player/FortPlayerControllerZone.h"
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
 #include "STW/FortGameModeEndless.h"
@@ -1300,6 +1302,15 @@ void AFortWorldManager::SendNewPlayerEventHK(AFortPlayerController* PlayerContro
     if (GameMode && Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(GameMode)) && !Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(GameMode)))
     {
         UFortNewPlayerHasBegunPlayParams::SendNewPlayerHasBegunPlay(PlayerController);
+
+        // The zone's holding dome counts the player in (11.20's dungeons): once everyone is, the holding area's
+        // countdown drops to AllInCountdownTime instead of waiting out DelayAfterFirstInTime (#935).
+        AFortPlayerControllerZone* ZonePlayerController = Cast<AFortPlayerControllerZone>(reinterpret_cast<UObject*>(PlayerController));
+        AFortPlayerStartupController* StartupController = ZonePlayerController && AFortPlayerStartupController::IsRestored() ? AFortPlayerStartupController::Find(World) : nullptr;
+        if (StartupController)
+        {
+            StartupController->OnPlayerLoadedIn(ZonePlayerController);
+        }
     }
 
     // Frostnite (7.10's AFortGameModeEndless) starts its primary mission once a player has begun play.

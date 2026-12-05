@@ -60,6 +60,7 @@
 #include "Athena/FortPoiManager.h"
 #include "Misc/CommandLine.h"
 #include "FortVisibilityComponent.h"
+#include "FortPlayerStartupController.h"
 #include "FortWorldManager.h"
 #include "GameThread.h"
 #include "McpProfileGroup.h"
@@ -406,6 +407,7 @@ static void InstallHooks()
     AFortGameMode::Hook();
     AFortGameModeZone::Hook();
     AFortWorldManager::Hook();
+    AFortPlayerStartupController::Hook();
     AFortPlayerController::Hook();
     AFortPlayerState::Hook();
     AFortPlayerControllerOutpost::Hook();
@@ -482,6 +484,7 @@ static void InstallHooks()
         ABuildingActor::HookVTables();
         UFortMissionLibrary::HookNatives();
         AFortMission::HookNatives();
+        AFortPlayerStartupController::HookNatives();
         AFortMission_RiftSpawners::HookNatives();
         UFortGameplayAbility::HookNatives();
         UFortGameplayAbilityAthena_PeriodicItemGrant::HookNatives();

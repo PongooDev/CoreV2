@@ -895,7 +895,8 @@ namespace
     }
 
     // The weapon type the bot's weapon pick scores a slot by (CL-9562734 0x1096AD0 reads it at +0x11), from the
-    // definition's Weapon.* tags: the natives' own lookup wasn't found.
+    // definition's Weapon.* tags, as the build's own lookup does (11.11 0x1DF4490). Tag names compare without case: a name's
+    // text has the case it was first registered in.
     uint8_t WeaponTypeOf(const UFortItemDefinition* Definition)
     {
         if (IsHarvestingTool(Definition))
@@ -926,7 +927,7 @@ namespace
         {
             for (const FGameplayTag& Tag : Tags.GameplayTags)
             {
-                if (Tag.TagName.ToStdString().starts_with(Rule.Prefix))
+                if (Tag.TagName.ToString().StartsWith(Rule.Prefix))
                 {
                     return Rule.Type();
                 }

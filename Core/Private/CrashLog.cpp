@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <csignal>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -39,6 +41,15 @@ namespace
     // server kept running. So the line says it may be either, and these have their own count, so reports the game
     // survives can't use up the crashes' lines.
     constexpr DWORD EngineErrorReportCode = 1;
+    // Later engines raise a code of their own for each kind, with a pointer to an FAssertInfo { const TCHAR* ErrorMessage;
+    // int32 NumStackFramesToIgnore; } as the one argument: 11.11 CL-10082788's fatal errors are 0x4000 (0x2344C70), its GPU
+    // crashes 0x8000 (0x23463C0). An 11.10 server ended with nothing in its log for it (CoreV2 #922). 🟡 Not seen in a
+    // build: 0x2000 for an ensure, and UE 4.22's and 4.23's 2 (a failed check) and 3 (a GPU crash).
+    constexpr DWORD EngineEnsureCode = 0x2000;
+    constexpr DWORD EngineFatalErrorCode = 0x4000;
+    constexpr DWORD EngineGPUCrashCode = 0x8000;
+    constexpr DWORD EngineOldAssertCode = 2;
+    constexpr DWORD EngineOldGPUCrashCode = 3;
     // MSVC's C++ throw. Core catches none, so one Core throws ends the process.
     constexpr DWORD CppExceptionCode = 0xE06D7363;
 
@@ -54,6 +65,26 @@ namespace
         return Record->NumberParameters >= 4 && CoreBase && Record->ExceptionInformation[3] == CoreBase;
     }
 
+    // Only these: Windows raises other low codes of its own (RPC's errors) and catches them.
+    bool IsFatalEngineError(const EXCEPTION_RECORD* Record)
+    {
+        switch (Record->ExceptionCode)
+        {
+        case EngineFatalErrorCode:
+        case EngineGPUCrashCode:
+        case EngineOldAssertCode:
+        case EngineOldGPUCrashCode:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    bool IsSurvivableEngineReport(const EXCEPTION_RECORD* Record)
+    {
+        return Record->ExceptionCode == EngineErrorReportCode || Record->ExceptionCode == EngineEnsureCode;
+    }
+
     bool IsCrash(const EXCEPTION_RECORD* Record)
     {
         switch (Record->ExceptionCode)
@@ -66,13 +97,16 @@ namespace
             return true;
 #if WITH_SERVER_CODE
         case EXCEPTION_STACK_OVERFLOW:
-        case EngineErrorReportCode:
             return true;
         case CppExceptionCode:
             return IsThrownByCore(Record);
 #endif
         default:
+#if WITH_SERVER_CODE
+            return IsFatalEngineError(Record) || IsSurvivableEngineReport(Record);
+#else
             return false;
+#endif
         }
     }
 
@@ -85,6 +119,39 @@ namespace
     [[maybe_unused]] bool IsOtherError(const EXCEPTION_RECORD* Record)
     {
         return (Record->ExceptionCode & 0xC0000000) == 0xC0000000;
+    }
+
+    // Memory that may be anything is read without faulting.
+    template <typename T>
+    bool SafeRead(uintptr_t Address, T& Out)
+    {
+        SIZE_T Read = 0;
+        return Address >= 0x10000 && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(Address), &Out, sizeof(T), &Read) && Read == sizeof(T);
+    }
+
+    std::wstring ReadText(uintptr_t Address)
+    {
+        constexpr size_t MaxLength = 2048;
+        std::wstring Text;
+        wchar_t Character = 0;
+        while (Text.size() < MaxLength && SafeRead(Address + Text.size() * sizeof(wchar_t), Character) && Character)
+        {
+            Text += Character;
+        }
+        return Text;
+    }
+
+    // An engine report's message: the argument is an FAssertInfo, whose first member is the text.
+    std::wstring EngineErrorMessage(const EXCEPTION_RECORD* Record)
+    {
+        uintptr_t Text = 0;
+        if (Record->NumberParameters < 1 || !SafeRead(static_cast<uintptr_t>(Record->ExceptionInformation[0]), Text))
+        {
+            return {};
+        }
+        std::wstring Message = ReadText(Text);
+        std::replace_if(Message.begin(), Message.end(), [](wchar_t Character) { return Character == L'\r' || Character == L'\n'; }, L' ');
+        return Message.empty() ? Message : L": " + Message;
     }
 
     std::wstring ModuleName(HMODULE Module)
@@ -146,6 +213,14 @@ namespace
             return L" (stack overflow)";
         case EngineErrorReportCode:
             return L" (engine error report: a fatal error, or an ensure or hang report the game carries on from; FortniteGame.log says which)";
+        case EngineEnsureCode:
+            return L" (engine ensure, the game carries on from it)" + EngineErrorMessage(Record);
+        case EngineFatalErrorCode:
+        case EngineOldAssertCode:
+            return L" (the engine's fatal error, which ends the process)" + EngineErrorMessage(Record);
+        case EngineGPUCrashCode:
+        case EngineOldGPUCrashCode:
+            return L" (the engine's GPU crash, which ends the process)" + EngineErrorMessage(Record);
 #if WITH_SERVER_CODE
         case CppExceptionCode:
             return DescribeCppException(Record);
@@ -164,14 +239,6 @@ namespace
     // is pending kill. An actor channel's actor is named with it.
     constexpr int32_t MaxObjectStackSlots = 512;
     constexpr int32_t MaxListedObjects = 40;
-
-    // Memory that may be anything is read without faulting.
-    template <typename T>
-    bool SafeRead(uintptr_t Address, T& Out)
-    {
-        SIZE_T Read = 0;
-        return Address >= 0x10000 && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(Address), &Out, sizeof(T), &Read) && Read == sizeof(T);
-    }
 
     // A live object's address is the one its InternalIndex's entry of GUObjectArray holds (UObjectBase: the vtable,
     // ObjectFlags, then InternalIndex at +0xC); a freed object's entry is empty or another object's.
@@ -271,43 +338,10 @@ namespace
     }
 #endif
 
-    LONG CALLBACK OnException(PEXCEPTION_POINTERS Pointers)
+    // The stack from the context's frame, unwound with the modules' unwind data (RtlVirtualUnwind); a frame without any
+    // (a leaf, or code without .pdata) returns to the address at the top of its stack.
+    void AppendStack(std::wstring& Text, CONTEXT Context)
     {
-        const EXCEPTION_RECORD* Record = Pointers ? Pointers->ExceptionRecord : nullptr;
-        if (!Record || !Pointers->ContextRecord || bInHandler)
-        {
-            return EXCEPTION_CONTINUE_SEARCH;
-        }
-        const bool bCrash = IsCrash(Record);
-#if WITH_SERVER_CODE
-        const bool bOtherError = !bCrash && IsOtherError(Record);
-#else
-        const bool bOtherError = false;
-#endif
-        std::atomic<int>& Logged = Record->ExceptionCode == EngineErrorReportCode ? LoggedEngineErrorReports : bCrash ? LoggedExceptions : LoggedOtherExceptions;
-        if ((!bCrash && !bOtherError) || Logged.fetch_add(1) >= MaxLoggedExceptions)
-        {
-            return EXCEPTION_CONTINUE_SEARCH;
-        }
-        bInHandler = true;
-
-        // Logged when raised, before any handler: one the game catches and survives is logged too, hence "exception",
-        // and only the first few are.
-        std::wstring Text = std::format(L"Exception 0x{:08X}{} at {} (thread {})", Record->ExceptionCode, KindOf(Record), Describe(reinterpret_cast<DWORD64>(Record->ExceptionAddress)), GetCurrentThreadId());
-        if ((Record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || Record->ExceptionCode == EXCEPTION_IN_PAGE_ERROR) && Record->NumberParameters >= 2)
-        {
-            const ULONG_PTR Operation = Record->ExceptionInformation[0];
-            Text += std::format(L", {} 0x{:X}", Operation == 0 ? L"reading" : Operation == 8 ? L"executing" : L"writing", Record->ExceptionInformation[1]);
-            MEMORY_BASIC_INFORMATION Page = {};
-            if (VirtualQuery(reinterpret_cast<const void*>(Record->ExceptionInformation[1]), &Page, sizeof(Page)))
-            {
-                Text += std::format(L" (page protection 0x{:X}, state 0x{:X})", Page.Protect, Page.State);
-            }
-        }
-
-        // The stack from the faulting frame, unwound with the modules' unwind data (RtlVirtualUnwind); a frame without
-        // any (a leaf, or code without .pdata) returns to the address at the top of its stack.
-        CONTEXT Context = *Pointers->ContextRecord;
         for (int Frame = 0; Frame < MaxFrames && Context.Rip; ++Frame)
         {
             Text += std::format(L"\n    #{:02} {}", Frame, Describe(Context.Rip));
@@ -329,6 +363,85 @@ namespace
                 Context.Rsp += sizeof(DWORD64);
             }
         }
+    }
+
+#if WITH_SERVER_CODE
+    // The C runtime ends the process without raising anything a vectored handler sees: abort() (std::terminate's end, so
+    // an exception leaving a noexcept function or a joinable std::thread destroyed too), a pure virtual call and an
+    // invalid parameter go to these handlers or to __fastfail. Core has its own copy of the runtime (/MT), and these are
+    // its handlers; the game's runtime is ucrtbase.dll, whose abort() Install sets the same handler for.
+    std::atomic<int> LoggedRuntimeErrors = 0;
+
+    __declspec(noinline) void LogRuntimeError(const std::wstring& What)
+    {
+        if (bInHandler || LoggedRuntimeErrors.fetch_add(1) >= MaxLoggedExceptions)
+        {
+            return;
+        }
+        bInHandler = true;
+        CONTEXT Context = {};
+        RtlCaptureContext(&Context);
+        std::wstring Text = std::format(L"{} (thread {})", What, GetCurrentThreadId());
+        AppendStack(Text, Context);
+        Log::Error(L"{}", Text);
+        bInHandler = false;
+    }
+
+    // abort() ends the process after this returns.
+    void __cdecl OnAbort(int)
+    {
+        LogRuntimeError(L"The process is ending: abort() or std::terminate was called");
+    }
+
+    void __cdecl OnPurecall()
+    {
+        LogRuntimeError(L"A pure virtual function was called");
+        // _purecall calls abort() after this returns.
+    }
+
+    void __cdecl OnInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t)
+    {
+        LogRuntimeError(L"A C runtime function was given an invalid parameter");
+        // What the runtime does without a handler.
+        __fastfail(FAST_FAIL_INVALID_ARG);
+    }
+#endif
+
+    LONG CALLBACK OnException(PEXCEPTION_POINTERS Pointers)
+    {
+        const EXCEPTION_RECORD* Record = Pointers ? Pointers->ExceptionRecord : nullptr;
+        if (!Record || !Pointers->ContextRecord || bInHandler)
+        {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        const bool bCrash = IsCrash(Record);
+#if WITH_SERVER_CODE
+        const bool bOtherError = !bCrash && IsOtherError(Record);
+#else
+        const bool bOtherError = false;
+#endif
+        std::atomic<int>& Logged = IsSurvivableEngineReport(Record) ? LoggedEngineErrorReports : bCrash ? LoggedExceptions : LoggedOtherExceptions;
+        if ((!bCrash && !bOtherError) || Logged.fetch_add(1) >= MaxLoggedExceptions)
+        {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        bInHandler = true;
+
+        // Logged when raised, before any handler: one the game catches and survives is logged too, hence "exception",
+        // and only the first few are.
+        std::wstring Text = std::format(L"Exception 0x{:08X}{} at {} (thread {})", Record->ExceptionCode, KindOf(Record), Describe(reinterpret_cast<DWORD64>(Record->ExceptionAddress)), GetCurrentThreadId());
+        if ((Record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || Record->ExceptionCode == EXCEPTION_IN_PAGE_ERROR) && Record->NumberParameters >= 2)
+        {
+            const ULONG_PTR Operation = Record->ExceptionInformation[0];
+            Text += std::format(L", {} 0x{:X}", Operation == 0 ? L"reading" : Operation == 8 ? L"executing" : L"writing", Record->ExceptionInformation[1]);
+            MEMORY_BASIC_INFORMATION Page = {};
+            if (VirtualQuery(reinterpret_cast<const void*>(Record->ExceptionInformation[1]), &Page, sizeof(Page)))
+            {
+                Text += std::format(L" (page protection 0x{:X}, state 0x{:X})", Page.Protect, Page.State);
+            }
+        }
+
+        AppendStack(Text, *Pointers->ContextRecord);
 
         // 1.9.1's moved code (Finder::HasMovedCode) has no unwind data and jumps through the stack, so the walk above
         // can stop at its first frame: the module addresses near the top of the stack show where the fault came from.
@@ -353,7 +466,7 @@ namespace
         Log::Error(L"{}", Text);
 #if WITH_SERVER_CODE
         // A fault in code (not a stack overflow, which leaves no room for it, nor a report the code raised itself).
-        if (bCrash && Record->ExceptionCode != EXCEPTION_STACK_OVERFLOW && Record->ExceptionCode != EngineErrorReportCode && Record->ExceptionCode != CppExceptionCode)
+        if (bCrash && Record->ExceptionCode != EXCEPTION_STACK_OVERFLOW && !IsSurvivableEngineReport(Record) && !IsFatalEngineError(Record) && Record->ExceptionCode != CppExceptionCode)
         {
             LogObjects(&Fault);
         }
@@ -370,6 +483,20 @@ void CrashLog::Install()
     // stack to log it with.
     ULONG StackGuarantee = 64 * 1024;
     SetThreadStackGuarantee(&StackGuarantee);
+    std::signal(SIGABRT, &OnAbort);
+    _set_purecall_handler(&OnPurecall);
+    _set_invalid_parameter_handler(&OnInvalidParameter);
+    using FSignal = _crt_signal_t(__cdecl*)(int, _crt_signal_t);
+    HMODULE GameRuntime = GetModuleHandleW(L"ucrtbase.dll");
+    if (const FSignal GameSignal = GameRuntime ? reinterpret_cast<FSignal>(GetProcAddress(GameRuntime, "signal")) : nullptr)
+    {
+        // A handler the game set itself stays.
+        const _crt_signal_t Previous = GameSignal(SIGABRT, &OnAbort);
+        if (Previous != SIG_DFL && Previous != SIG_ERR)
+        {
+            GameSignal(SIGABRT, Previous);
+        }
+    }
 #endif
     if (!AddVectoredExceptionHandler(1, &OnException))
     {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Containers/ScriptMap.h"
 #include "Engine/NetSerialization.h"
 #include "GameFramework/OnlineReplStructs.h"
 #include "GameplayTagContainer.h"
@@ -23,6 +24,7 @@ class AFortPlayerStateAthena;
 class AFortVolume;
 class APawn;
 class UFunction;
+class UFortWorldItemDefinition;
 class UWorld;
 
 // A Creative game's state (7.10: PreGame, Warmup, InProgress, PostGameEnd, PostGameAbandon).
@@ -396,6 +398,24 @@ public:
     DECLARE_FUNCTION(execCancelPendingClassSlotChange);
     DECLARE_FUNCTION(execRefreshGameRulesPreview);
 
+    // 10.00+ rounds (CL-7704164): CurrentRound, and what a game's Round Settings device (AFortCreativeRoundSettings,
+    // BP_RoundSettings) carries into the next round. AFortAthenaMutator_RoundSettings writes the round's device's options
+    // here at each Setup (its slot +0x698, 11.20 CL-10297577 0x14DCB00 -> 0x16FD880; -1 is "Don't Override"); nothing
+    // in the client builds reads them back (11.20: only the constructor 0x1956040 touches +0x690..+0x6F0), so their use
+    // went with the stripped PostGameResetPlayers / ClearPlayerInventory. PostGameReset (11.20 0x197C2E0) has advanced
+    // CurrentRound before it sets the state, so CurrentRound > 1 there means another round of the same game follows.
+    DefineUProperty(int32_t, CurrentRound)
+    DefineUProperty(bool, bKeepItemsBetweenRounds)
+    DefineUProperty(float, PercentageOfResourcesKeptBetweenRounds)
+    DefineUProperty(bool, bReloadAndRestockWeaponsEachRound)
+    // TMap<UFortWorldItemDefinition*, int32>.
+    DefineUProperty(FScriptMap, RestockAmmoAmounts)
+    DefineUProperty(int32_t, DefaultRestockAmmoAmount)
+    static bool HasRoundCarryOver() { return Member_CurrentRound.IsAvailable() && Member_bKeepItemsBetweenRounds.IsAvailable() && Member_PercentageOfResourcesKeptBetweenRounds.IsAvailable()
+        && Member_bReloadAndRestockWeaponsEachRound.IsAvailable() && Member_RestockAmmoAmounts.IsAvailable() && Member_DefaultRestockAmmoAmount.IsAvailable(); }
+    // Another round of the same game follows (or has begun): the post-game reset of a round that isn't the last.
+    bool IsBetweenRounds() const { return HasRoundCarryOver() && CurrentRound > 1; }
+
     // 11.00+: a player's lap, from the Timer device (Toy_Floor_Siren: its lap time options and "set lap time" channel).
     // execSetLapTimeStat reads its parameters and calls the shared empty function (11.01 CL-9728272 0x1E58130, the call at
     // 0x1E581DF). 10.00-10.40 have it too, not checked. Best guess: LapTimeStatFilter (Minigame_PlayerCreated's
@@ -457,6 +477,11 @@ private:
     static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
     static void HookClassSlotNatives();
     static void HookLapTimeNative();
+    // The Round Settings device's carry-over for one player at PostGameReset (see IsBetweenRounds). False when the round
+    // keeps nothing, and the full reset runs.
+    bool ResetInventoryForNextRound(AFortPlayerControllerAthena* PlayerController);
+    // bReloadAndRestockWeaponsEachRound: every weapon reloaded and its ammo restocked by RestockAmmoAmounts.
+    void ReloadAndRestockWeapons(AFortPlayerControllerAthena* PlayerController);
     static void HookVoiceNatives();
     static inline bool bVoiceRestored = false;
     static inline bool bClassSlotsRestored = false;

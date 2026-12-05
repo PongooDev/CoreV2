@@ -89,6 +89,8 @@ public:
     DefineUProperty(UFortWorldItemDefinition*, WoodItemDefinition)
     DefineUProperty(UFortWorldItemDefinition*, MetalItemDefinition)
     DefineUProperty(UFortWorldItemDefinition*, PermaniteItemDefinition)
+    // 11.20 (CL-10297577): Chapter 2's gold bars (EFortResourceType::GoldCurrency), a soft pointer like the others.
+    DefineUProperty(UFortWorldItemDefinition*, GoldCurrencyItemDefinition)
     // Save the World's BluGlo (BluGloWorldItemData, a never-persist world item).
     DefineUProperty(UFortWorldItemDefinition*, BluGloItemDefinition)
 
@@ -102,6 +104,7 @@ private:
     static inline Reflection::FMemberInfo Member_WoodItemDefinitionPath{ &StaticReflectionOwner, TEXT("WoodItemDefinition"), sizeof(TAssetPtr<UFortWorldItemDefinition>), Reflection::EMemberKind::Value, nullptr, Reflection::SoftPathGrowth<TAssetPtr<UFortWorldItemDefinition>> };
     static inline Reflection::FMemberInfo Member_MetalItemDefinitionPath{ &StaticReflectionOwner, TEXT("MetalItemDefinition"), sizeof(TAssetPtr<UFortWorldItemDefinition>), Reflection::EMemberKind::Value, nullptr, Reflection::SoftPathGrowth<TAssetPtr<UFortWorldItemDefinition>> };
     static inline Reflection::FMemberInfo Member_PermaniteItemDefinitionPath{ &StaticReflectionOwner, TEXT("PermaniteItemDefinition"), sizeof(TAssetPtr<UFortWorldItemDefinition>), Reflection::EMemberKind::Value, nullptr, Reflection::SoftPathGrowth<TAssetPtr<UFortWorldItemDefinition>> };
+    static inline Reflection::FMemberInfo Member_GoldCurrencyItemDefinitionPath{ &StaticReflectionOwner, TEXT("GoldCurrencyItemDefinition"), sizeof(TAssetPtr<UFortWorldItemDefinition>), Reflection::EMemberKind::Value, nullptr, Reflection::SoftPathGrowth<TAssetPtr<UFortWorldItemDefinition>> };
     static inline Reflection::FMemberInfo Member_BluGloItemDefinitionPath{ &StaticReflectionOwner, TEXT("BluGloItemDefinition"), sizeof(TAssetPtr<UFortWorldItemDefinition>), Reflection::EMemberKind::Value, nullptr, Reflection::SoftPathGrowth<TAssetPtr<UFortWorldItemDefinition>> };
 
     UFortWorldItemDefinition* GetItemDefinitionMember(Reflection::FMemberInfo& SoftMember, Reflection::FMemberInfo& ObjectMember) const;
@@ -112,6 +115,7 @@ public:
     UFortWorldItemDefinition* GetWoodItemDefinition() const { return GetItemDefinitionMember(Member_WoodItemDefinitionPath, Member_WoodItemDefinition); }
     UFortWorldItemDefinition* GetMetalItemDefinition() const { return GetItemDefinitionMember(Member_MetalItemDefinitionPath, Member_MetalItemDefinition); }
     UFortWorldItemDefinition* GetPermaniteItemDefinition() const { return GetItemDefinitionMember(Member_PermaniteItemDefinitionPath, Member_PermaniteItemDefinition); }
+    UFortWorldItemDefinition* GetGoldCurrencyItemDefinition() const { return GetItemDefinitionMember(Member_GoldCurrencyItemDefinitionPath, Member_GoldCurrencyItemDefinition); }
     UFortWorldItemDefinition* GetBluGloItemDefinition() const { return GetItemDefinitionMember(Member_BluGloItemDefinitionPath, Member_BluGloItemDefinition); }
     // The curve a tossed pickup flies along (AFortPickup::GetRandomFlyTime), loaded from its path on 6.30+.
     UCurveVector* GetPickupSplineCurve() const;

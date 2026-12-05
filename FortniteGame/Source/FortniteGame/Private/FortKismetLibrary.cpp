@@ -544,6 +544,12 @@ UFortWorldItemDefinition* UFortKismetLibrary::K2_GetResourceItemDefinition(uint8
     {
         return GameData->GetPermaniteItemDefinition();
     }
+    // 11.20's Round Settings device gives gold per round through K2_GiveBuildingResource (BP_RoundSettings' HandleInWarmup).
+    static const uint8_t GoldCurrency = EFortResourceType::StaticEnumInfo().FindValue(L"GoldCurrency");
+    if (GoldCurrency != Reflection::InvalidEnumValue && ResourceType == GoldCurrency)
+    {
+        return GameData->GetGoldCurrencyItemDefinition();
+    }
     return nullptr;
 }
 

@@ -4,6 +4,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameModeZone.h"
+#include "FortKismetLibrary.h"
 #include "GameplayTagContainer.h"
 #include "Hooks.h"
 #include "GameFramework/Character.h"
@@ -28,6 +29,7 @@
 #include "Creative/FortMinigameSettingsBuilding.h"
 #include "Creative/FortVolume.h"
 #include "UObject/UnrealType.h"
+#include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerControllerZone.h"
 #include "Player/FortPlayerState.h"
@@ -39,6 +41,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Weapons/FortWeapon.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -311,10 +314,14 @@ void AFortMinigame::ClearPlayerInventory(AFortPlayerControllerAthena* PlayerCont
     {
         return;
     }
-    const int32_t Removed = PlayerController->ClearDroppableItems();
-    if (Removed > 0)
+    // Between two rounds of one game the Round Settings device's options decide what stays (ResetInventoryForNextRound).
+    if (!ResetInventoryForNextRound(PlayerController))
     {
-        Log::Info(L"Minigame: {} loses {} items as {}'s inventory is reset", PlayerController->GetName().ToStdString(), Removed, GetName().ToStdString());
+        const int32_t Removed = PlayerController->ClearDroppableItems();
+        if (Removed > 0)
+        {
+            Log::Info(L"Minigame: {} loses {} items as {}'s inventory is reset", PlayerController->GetName().ToStdString(), Removed, GetName().ToStdString());
+        }
     }
     // The game's start and end move each player's same pawn (Core's RespawnMinigamePlayers, the post-game place), where
     // Epic's stripped respawn gave a new one: a Movement Modulator's speed and flight don't come along, and the damage
@@ -336,6 +343,112 @@ void AFortMinigame::ClearPlayerInventory(AFortPlayerControllerAthena* PlayerCont
             ApplyStartingHealthAndShield(this, reinterpret_cast<AController*>(PlayerController));
         }
     }
+#endif
+}
+
+bool AFortMinigame::ResetInventoryForNextRound(AFortPlayerControllerAthena* PlayerController)
+{
+#if WITH_SERVER_CODE
+    // Best guess at Epic's stripped reset between rounds, from the device's option texts ("Allows players keep their items
+    // from this round to the next", "Percentage of resources to carry into the next round", "Player's weapons reloaded
+    // and restocked each round") and the controller's own pair for it, RemoveDroppableItems (everything but the building
+    // materials, 10.00+) and ReduceDroppableResources (the materials by a share). A round whose device keeps nothing
+    // (the defaults: No, 0%) gets the game's full reset as before.
+    if (!IsBetweenRounds() || !Member_CurrentState.IsAvailable() || CurrentState != EFortMinigameState::GetPostGameReset())
+    {
+        return false;
+    }
+    const bool bKeepItems = bKeepItemsBetweenRounds;
+    const float ResourcesKept = FMath::Clamp(static_cast<float>(PercentageOfResourcesKeptBetweenRounds), 0.0f, 1.0f);
+    const bool bRestock = bReloadAndRestockWeaponsEachRound;
+    if (!bKeepItems && ResourcesKept <= 0.0f)
+    {
+        if (bRestock)
+        {
+            // Nothing is kept to reload; the full reset runs.
+            Log::Info(L"Minigame: {}'s round {} keeps no items, so {} has no weapons to restock", GetName().ToStdString(), static_cast<int32_t>(CurrentRound), PlayerController->GetName().ToStdString());
+        }
+        return false;
+    }
+    const int32_t ItemsRemoved = bKeepItems ? 0 : PlayerController->RemoveDroppableItems();
+    const int32_t ResourcesRemoved = ResourcesKept < 1.0f ? PlayerController->ReduceDroppableResources(1.0f - ResourcesKept) : 0;
+    Log::Info(L"Minigame: {} goes into round {} of {} with {} ({} items removed), {:.0f}% of their building materials ({} removed)", PlayerController->GetName().ToStdString(),
+        static_cast<int32_t>(CurrentRound), GetName().ToStdString(), bKeepItems ? L"their items" : L"none of their items", ItemsRemoved, ResourcesKept * 100.0f, ResourcesRemoved);
+    if (bRestock && bKeepItems)
+    {
+        ReloadAndRestockWeapons(PlayerController);
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+void AFortMinigame::ReloadAndRestockWeapons(AFortPlayerControllerAthena* PlayerController)
+{
+#if WITH_SERVER_CODE
+    // Best guess: each weapon's magazine is filled (FFortItemEntry::LoadFullClip, the held weapon's AmmoCount with it) and
+    // its ammo is given once per ammo type: RestockAmmoAmounts' count for it (BP_RoundSettings: light 50, medium 30,
+    // shells 30, heavy 10, rockets 10), else DefaultRestockAmmoAmount (5).
+    AFortInventory* const Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
+    if (!Inventory)
+    {
+        return;
+    }
+    const AFortPawn* const Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn()));
+    AFortWeapon* const HeldWeapon = Pawn && AFortPawn::HasCurrentWeapon() ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
+    const FScriptMap& Amounts = RestockAmmoAmounts;
+    const FScriptMapLayout AmountsLayout = FScriptMap::GetScriptLayout(sizeof(UFortWorldItemDefinition*), alignof(UFortWorldItemDefinition*), sizeof(int32_t), alignof(int32_t));
+    const int32_t DefaultAmount = DefaultRestockAmmoAmount;
+    TArray<UFortWorldItemDefinition*> Restocked;
+    int32_t Reloaded = 0;
+    int32_t AmmoGiven = 0;
+    // Copied first: giving ammo changes the item list.
+    const TArray<UFortWorldItem*> Instances = Inventory->Inventory.ItemInstances;
+    for (UFortWorldItem* const WorldItem : Instances)
+    {
+        FFortItemEntry* const Entry = WorldItem ? &static_cast<FFortItemEntry&>(WorldItem->ItemEntry) : nullptr;
+        UFortWeaponItemDefinition* const Weapon = Entry ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr;
+        if (!Weapon)
+        {
+            continue;
+        }
+        // LoadFullClip fills the entry in place; SetLoadedAmmo then replicates the change from the old count.
+        const int32_t LoadedBefore = Entry->LoadedAmmo;
+        if (Entry->LoadFullClip())
+        {
+            const int32_t Full = Entry->LoadedAmmo;
+            Entry->LoadedAmmo = LoadedBefore;
+            WorldItem->SetLoadedAmmo(Full);
+            if (HeldWeapon && static_cast<FGuid>(HeldWeapon->ItemEntryGuid) == static_cast<FGuid>(Entry->ItemGuid))
+            {
+                HeldWeapon->AmmoCount = static_cast<int32_t>(Entry->LoadedAmmo);
+            }
+            ++Reloaded;
+        }
+        UFortWorldItemDefinition* const Ammo = Cast<UFortAmmoItemDefinition>(reinterpret_cast<UObject*>(static_cast<const TAssetPtr<UFortWorldItemDefinition>&>(Weapon->AmmoData).LoadSynchronous()));
+        if (!Ammo || Restocked.Contains(Ammo))
+        {
+            continue;
+        }
+        Restocked.Add(Ammo);
+        int32_t Amount = DefaultAmount;
+        for (int32_t Index = 0; Index < Amounts.GetMaxIndex(); ++Index)
+        {
+            const uint8_t* const Pair = Amounts.IsValidIndex(Index) ? Amounts.GetData(Index, AmountsLayout) : nullptr;
+            if (Pair && *reinterpret_cast<UFortWorldItemDefinition* const*>(Pair) == Ammo)
+            {
+                Amount = *reinterpret_cast<const int32_t*>(Pair + AmountsLayout.ValueOffset);
+            }
+        }
+        if (Amount > 0)
+        {
+            UFortKismetLibrary::K2_GiveItemToPlayer(reinterpret_cast<AFortPlayerController*>(PlayerController), Ammo, Amount, false);
+            AmmoGiven += Amount;
+        }
+    }
+    Log::Info(L"Minigame: {} reloads {} of {}'s weapons and restocks {} ammo of {} types for the next round", GetName().ToStdString(), Reloaded, PlayerController->GetName().ToStdString(),
+        AmmoGiven, Restocked.Num());
 #endif
 }
 
@@ -1411,6 +1524,12 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
     {
         // Core's moment for ClearPlayerInventory at a game's start: Setup comes before anyone is sent to their start,
         // where the Game Starting Inventory gives its items (OnPawnTeleportedForMinigame). The stripped caller is gone.
+        // A later round of the same game: PostGameReset already reset its players as the round's Round Settings say.
+        if (IsBetweenRounds())
+        {
+            Log::Info(L"Minigame: {} sets up round {}; its players keep what the last round's reset left them", GetName().ToStdString(), static_cast<int32_t>(CurrentRound));
+            return;
+        }
         int32_t Reset = 0;
         for (AFortPlayerState* PlayerState : GetParticipatingPlayers())
         {

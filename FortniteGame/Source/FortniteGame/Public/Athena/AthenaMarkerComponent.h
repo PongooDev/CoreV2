@@ -4,9 +4,17 @@
 #include "Math/Vector.h"
 #include "UObject/AssetPtr.h"
 
+class AFortAthenaAIBotController;
 class AFortPlayerControllerAthena;
 class AFortPlayerState;
 class UFortItemDefinition;
+
+class EFortWorldMarkerType
+{
+    DefineUnrealEnum(EFortWorldMarkerType, FortniteGame)
+    DefineUEnumValue(Location)
+    DefineUEnumValue(Enemy)
+};
 
 // A marker's id: its owner's PlayerId and the owner's running count of markers (8.00+, 8 bytes).
 struct FMarkerID
@@ -49,6 +57,19 @@ public:
     DefineUProperty(TAssetPtr<AActor>, MarkedActor)
 };
 
+class UAthenaMarkerComponent;
+
+// A marker as its component keeps it in MarkerStream.
+class UFortWorldMarker : public UObject
+{
+    DefineUnrealClass(UFortWorldMarker, FortniteGame)
+
+public:
+    DefineUProperty(UAthenaMarkerComponent*, MarkerComponent)
+    DefineUStructProperty(FFortWorldMarkerData, Data)
+    static bool IsAvailable() { return StaticClass() && Member_MarkerComponent.IsAvailable() && Member_Data.IsAvailable(); }
+};
+
 // Battle Royale's map and world markers (8.00+), a component of each AFortPlayerControllerAthena (MarkerComponent).
 // The owner's client places a marker itself and asks the server to show it to the squad: ServerAddMapMarker, then
 // ClientAddMarker on each squadmate's component; ServerRemoveMapMarker, then ClientCancelMarker.
@@ -68,9 +89,22 @@ public:
     static void HookVTables();
 
 private:
+    DefineUProperty(TArray<UFortWorldMarker*>, MarkerStream)
     // The squadmates' marker components: the other human players of the owner's team and squad.
     TArray<UAthenaMarkerComponent*> GetSquadMarkerComponents() const;
-    void ClientAddMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner, int32_t OwnerPlayerID);
+    // Epic's player bots (11.00+) lead their squads by map marker. The squad's leader (GetSquadLeader, 11.11 CL-10082788
+    // 0x10B8F00) marks where it jumps (0x12671D0) and each place it goes next (0x1267D70), and the others read the marker of
+    // type Location off its MarkerStream (0x10B9190) for their own jump, glide and next place. The local add that fills
+    // MarkerStream (0x1417C90) is for player controllers only, so a bot's marker got there through the stripped server half
+    // or not at all: every bot but the leader stayed on the bus until the drop's end and then went its own way (#921).
+    void AddBotMarker(AFortAthenaAIBotController* Bot, const FFortClientMarkerRequest& MarkerRequest);
+    void SetBotLocationMarker(const FFortClientMarkerRequest& MarkerRequest);
+    // The squad's bots hear of a marker (AFortAthenaAIBotController::OnServerMarkerAdded, 11.11 0x10C0940): an enemy that a
+    // squadmate, player or bot, marked is a threat to them. Its sender is this component's native event (+0xE0), which went
+    // with the server half too.
+    void TellSquadBots(AFortPlayerState* MarkerOwner, const FFortClientMarkerRequest& MarkerRequest) const;
+    static void FillMarkerData(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
+    void ClientAddMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
     void ClientCancelMarker(FMarkerID MarkerID);
     // The marking player's AthenaMarker stat event, for a marked pickup.
     static void SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const FFortClientMarkerRequest& MarkerRequest);

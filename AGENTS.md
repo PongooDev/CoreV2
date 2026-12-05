@@ -64,14 +64,26 @@ The owner wants this gameserver built the way Epic built Fortnite's server. Shor
 
 ## Workflow
 - **Starting a coordinator session** (including on another Claude account):
-  - read `D:\CoreWork\HANDOFF.md`, especially the "11.00 unstrip queue" and the latest Phoebe entries;
+  - read `D:\CoreWork\HANDOFF.md`: the newest "STATE SNAPSHOT" bullet first, then the running agents' entries and the "Accuracy pass" section;
   - run the core MCP's `project_status`;
   - recreate the Issue/PR watch cron. It is session-only, so it doesn't survive a new session. The prompt and schedule are in the `core-issue-triage` skill, section 7.
 - **Agents:**
   - one standard subagent per issue, with a worktree under `D:\CoreWork` and a brief that points at `D:\CoreWork\agent-rules.md`;
   - builds and boots only through the core MCP, at most 3 builds at once;
   - the coordinator reviews, deploys (`deploy_main_build`), restarts the backend (`restart_backend`), and comments on and closes issues.
+- **Nothing to do means unstrip.** If a check finds no issues or PRs to work on and no agents are running, start the next unstrip item without asking:
+  - one agent, on the top not-done item of the "11.00 unstrip queue" in `D:\CoreWork\HANDOFF.md`;
+  - if the queue is empty, that agent refills it from a fresh strip diff, ranked by gameplay impact, and restores the top item;
+  - if the queue and the refill have nothing left worth restoring, the same loop makes Core's own code more accurate (owner, 2026-12-04): one area per agent, from the "Accuracy pass" section of `HANDOFF.md`. Same rules as any change: behaviour players have now doesn't get worse, and older builds keep working.
+- **Delete troll issues and comments, and hate,** in all four repos (owner, 2026-12-03). Only clear cases: an angry, blunt or badly written report of a real problem stays. Tell the owner what was deleted and who wrote it.
 - **Don't wait on Core-Backend CI.** Agents push and report without waiting for the push's CI run. The coordinator checks the run afterwards and gets a red run fixed.
+- **HANDOFF as you go.** Every agent keeps its own `HANDOFF.md` entry current: findings, hashes, half-done work and the exact next step. When usage runs low (owner, 2026-12-05), write after every step, not only at the end, and say so in every brief. The coordinator keeps a state snapshot there: what's deployed, which agents run, open issues, live checks still owed.
+- **Check before restoring or replacing a function:**
+  - its exec may be shared by many functions: give the UFunction its own native rather than redirecting a call inside the exec;
+  - a native replacement must step every parameter the build's UFunction has;
+  - don't call what intact code already calls (scores counted twice).
+
+  `AGENTS.md` section 8 has the cases.
 <!-- END CLAUDE.md copy -->
 
 ## 2. Operating rules on the owner's PC
@@ -364,6 +376,27 @@ Each of these happened in this repo and had to be reverted or redone.
     worktree and branch when done; record unfinished work in `HANDOFF.md`, never in a pushed WIP branch.
 14. **Unsafe test runs.** An agent launched a client unasked; two agents booted test servers at once; copied
     build folders raised stuck firewall prompts. **Do** follow section 2 exactly.
+
+15. **A call redirected inside a shared exec (6419c09f).** The linker folds identical execs: 31 functions on 11.11
+    and 37 on 11.20 shared ReduceDroppableResources' exec, so redirecting the call inside it ran Core's body for all
+    of them on the wrong object (the Capture Area's setters among them; e617c6a8). **Do** check how many UFunctions
+    point at an exec before patching inside it, and give the UFunction its own native (`SetNativeFunc`) when it's
+    shared. The same fold put the B.R.U.T.E.'s pickup and the Guided Missile's overlap on one exec: check the class.
+16. **UObjects dropped so that their destructor runs game code during garbage collection (#922, dd5d9e39).** A
+    bot's replaced UFortWorldMarker was let go uncancelled. Its destructor looks up the marked actor by path, which is
+    a fatal error inside GC, and an 11.10 Squads server died a minute in (fixed in 750899b4). **Do** reuse or
+    properly cancel such objects. The log showed nothing because Core's crash handler ignored the engine's fatal
+    code 0x4000 (b2b98ea9 logs it now). **A server that ends with exit code 3 and no CrashLog line is a fatal
+    engine error or an abort:** look for "Exception 0x00004000" in a newer log.
+17. **A native replacement that doesn't step every parameter (d067809c).** 11.00 added a parameter to
+    ManualReviveFromDBNO. Core's exec didn't step it, so a Blueprint call left the parameter's bytecode for the VM
+    to run as the next instruction. **Do** compare the UFunction's parameters in each build's SDK with what the exec
+    steps (`NumParms`), and gate the extra `P_GET`.
+18. **Calling what intact code already calls.** Area G's first draft called OnMinigameStatChanged from Core, but
+    the intact NotifyStatEvent already loops over the mutators. Every elimination's score would have counted twice
+    (reverted before the push). **Do** check every caller of a function, inline loops included, before adding one.
+19. **Reading a player's AController::ControlRotation.** Fortnite keeps it scrambled. **Do** use
+    `GetControlRotation()`.
 
 ## 9. Tools: MCP servers
 

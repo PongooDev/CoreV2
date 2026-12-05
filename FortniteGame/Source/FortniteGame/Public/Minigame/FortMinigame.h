@@ -418,9 +418,10 @@ public:
 
     // 11.00+: a player's lap, from the Timer device (Toy_Floor_Siren: its lap time options and "set lap time" channel).
     // execSetLapTimeStat reads its parameters and calls the shared empty function (11.01 CL-9728272 0x1E58130, the call at
-    // 0x1E581DF). 10.00-10.40 have it too, not checked. Best guess: LapTimeStatFilter (Minigame_PlayerCreated's
-    // MinigameStat_LapTime) keeps the best lap of the player, their bucket and the game, in milliseconds as its FormatStat
-    // reads it, through the intact natives.
+    // 0x1E581DF). 10.00-10.40 have it too, not checked. LapTimeStatFilter (Minigame_PlayerCreated's MinigameStat_LapTime,
+    // a MinigameStat_Time) counts milliseconds (FormatStat: FromMilliseconds) and its Accumulate keeps the smaller of two
+    // positive times (11.11's and 11.20's paks), so the best lap is kept through the intact Get/SetStatFor*. Best guess:
+    // for the player, their bucket and the game, as NotifyStatEvent's completion time sets those three.
     DefineUProperty(UClass*, LapTimeStatFilter)
     DefineUFunction(SetLapTimeStat)
     DefineUFunction(GetStatForGroup)
@@ -429,6 +430,18 @@ public:
     DefineUFunction(SetStatForGroup)
     void SetLapTimeStat(AFortPlayerController* PlayerController, float LapTimeSeconds);
     DECLARE_FUNCTION(execSetLapTimeStat);
+
+    // 11.20 (CL-10297577): the "Time Alive" stat (Scoreboard Win Condition / scoreboard column), MinigameStat_TimeAlive: a
+    // MinigameStat_Time in milliseconds whose Compare ranks 0 (no time: never eliminated) above any time, then the longer.
+    // execSetTimeAliveStat steps (PlayerController, TimeAliveSeconds) and calls the shared empty function (exec 0x1F72380,
+    // folded with SetLapTimeStat's and an editor-only one), and nothing calls it any more. 21.40 calls it from
+    // OnFortPlayerDied (a UFunction 11.20 doesn't have) and later adds AccumulateTimeAliveForAlivePlayer.
+    DefineUProperty(UClass*, TimeAliveStatFilter)
+    DefineUProperty(UClass*, PlayerDeathsStatFilter)
+    DefineUFunction(SetTimeAliveStat)
+    DefineUFunction(GetRuntime)
+    void SetTimeAliveStat(AFortPlayerController* PlayerController, float TimeAliveSeconds);
+    DECLARE_FUNCTION(execSetTimeAliveStat);
 
     // Stripped natives (11.01 CL-9728272 execs 0x1E47000 and 0xA15690, into the shared empty function; 9.00, 11.10 too). A player's voice
     // channel in a game is the island's Voice Chat setting's (CreativeMutator_VoiceChat: the game's team, everyone in the
@@ -477,6 +490,9 @@ private:
     static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
     static void HookClassSlotNatives();
     static void HookLapTimeNative();
+    // Core's moment for SetTimeAliveStat: the player's death as the game counts it (PlayerDeathsStatFilter in NotifyStatEvent).
+    void RecordTimeAliveOnDeath(AFortPlayerState* PlayerState);
+    static inline bool bTimeAliveRestored = false;
     // The Round Settings device's carry-over for one player at PostGameReset (see IsBetweenRounds). False when the round
     // keeps nothing, and the full reset runs.
     bool ResetInventoryForNextRound(AFortPlayerControllerAthena* PlayerController);

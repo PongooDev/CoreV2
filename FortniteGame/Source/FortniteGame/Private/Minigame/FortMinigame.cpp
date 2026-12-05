@@ -70,8 +70,9 @@ namespace
     };
     TArray<FTransitionFailsafe> TransitionFailsafes;
 
-    // 11.00+: the class changes waiting for their ClassSwitchDelay, one per player. Core's: the build has no member left for
-    // them (FMinigamePlayer's one timer is the teleport's).
+    // 11.00+: the class changes waiting for their ClassSwitchDelay, one per player: 21.40's AFortMinigame::PendingClassChanges
+    // (TMap<FUniqueNetIdRepl, TTuple<uint8, FTimerHandle>>, after EndGameTimer). 11.x keeps that pair unreflected (11.20's
+    // 0x58 bytes at +0x638), so Core keeps its own list instead of guessing the TMap's layout.
     struct FPendingClassSlotChange
     {
         TWeakObjectPtr<AFortMinigame> Minigame;
@@ -471,6 +472,8 @@ DEFINE_FUNCTION(AFortMinigame::execClearPlayerInventory)
 
 void FFortMinigameGroupStats::AddStat(UClass* Filter, int32_t Value)
 {
+    // As 8.20's intact add (CL-5625478 0x1319650, under AddStatToPlayer 0x1319700 and AddStatToGroup 0x13196E0): the
+    // filter's entry gets Value added, a new entry starts at Value; no Accumulate.
     TStructArray<FFortMinigameStat>& Entries = Stats;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
@@ -731,6 +734,10 @@ void AFortMinigame::NotifyStatEvent(uint8_t Type, UObject* TargetObject, AFortPl
                 }
             }
             LogCountedStat(PlayerState, Filter, BucketIndex);
+            if (bTimeAliveRestored && PlayerState && Filter == static_cast<UClass*>(PlayerDeathsStatFilter))
+            {
+                RecordTimeAliveOnDeath(PlayerState);
+            }
         }
         // #879: the first kills that no tracked stat takes, with what the game tracks.
         if (!Matched && Type == EFortQuestObjectiveStatEvent::GetKill() && UnmatchedKillsLogged++ < 5)
@@ -1909,11 +1916,14 @@ bool AFortMinigame::ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8
             return false;
         }
     }
-    // Best guess: everything the player holds goes as their class does, before the new one gives its items.
+    // The Class Selector's "Clear Items On Switch" ("which items should be removed from the player's inventory when the
+    // class switch is applied", a yes/no): the droppable items go before the new class gives its own. Only the items:
+    // health and shield follow bResetCurrentVitals below.
     AActor* const ClassOwner = bClearAllItems ? reinterpret_cast<AActor*>(PlayerState)->GetOwner() : nullptr;
     if (AFortPlayerControllerAthena* const ClassController = ClassOwner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ClassOwner)) : nullptr)
     {
-        ClearPlayerInventory(ClassController);
+        const int32_t Removed = ClassController->ClearDroppableItems();
+        UE_LOG(LogFortMinigameClasses, Log, TEXT("SetClassSlotForPlayer: %s loses %d items with the class switch"), *PlayerState->GetPlayerName(), Removed);
     }
     Player->ClassSlotIndex = NewClassSlot;
     Player->LastClassSwitchTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
@@ -2162,6 +2172,91 @@ void AFortMinigame::HookLapTimeNative()
     }
     LapTime->SetNativeFunc(&execSetLapTimeStat);
     Log::Info(L"Hook AFortMinigame::SetLapTimeStat: native");
+
+    // 11.20: the Time Alive stat beside it (their exec is the same folded one, so the UFunction gets Core's native).
+    UFunction* const TimeAlive = FindStaticFunction_SetTimeAliveStat();
+    if (!TimeAlive)
+    {
+        return;
+    }
+    if (!Finder::StrippedBodyCall(TimeAlive, &Finder::IsStubFunction))
+    {
+        Log::Info(L"Finder: AFortMinigame::SetTimeAliveStat isn't stripped in this build, left alone");
+        return;
+    }
+    if (!Member_TimeAliveStatFilter.IsAvailable() || !Member_PlayerDeathsStatFilter.IsAvailable() || !FindStaticFunction_GetRuntime() || !FindStaticFunction_GetParticipatingPlayers())
+    {
+        Log::Error(L"Hook AFortMinigame::SetTimeAliveStat: not restored (TimeAliveStatFilter, PlayerDeathsStatFilter or GetRuntime not found), so the Time Alive stat stays empty");
+        return;
+    }
+    TimeAlive->SetNativeFunc(&execSetTimeAliveStat);
+    bTimeAliveRestored = true;
+    Log::Info(L"Hook AFortMinigame::SetTimeAliveStat: native, set as the game counts a player's elimination{}", NotifyStatEventOG ? L"" : L" (NotifyStatEvent's adds aren't restored: no elimination reaches it)");
+#endif
+}
+
+void AFortMinigame::SetTimeAliveStat(AFortPlayerController* PlayerController, float TimeAliveSeconds)
+{
+#if WITH_SERVER_CODE
+    UClass* const Filter = TimeAliveStatFilter;
+    AFortPlayerState* const PlayerState = PlayerController
+        ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(static_cast<AController*>(PlayerController)->PlayerState))) : nullptr;
+    if (!PlayerState || !Filter || !CanChangeStats(this, Role, CurrentState))
+    {
+        return;
+    }
+    // Milliseconds, as MinigameStat_Time's FormatStat reads them; 0 is MinigameStat_TimeAlive's "never eliminated".
+    const int32_t TimeAlive = FMath::Max(FMath::RoundToInt(TimeAliveSeconds * 1000.0f), 1);
+    Reflection::FParams PlayerParams(FindStaticFunction_SetStatForPlayer(), true);
+    if (!PlayerParams.Set(L"InPlayer", reinterpret_cast<UObject*>(PlayerState)) || !PlayerParams.Set(L"InFilter", Filter) || !PlayerParams.Set(L"InValue", TimeAlive) || !PlayerParams.Call(this))
+    {
+        return;
+    }
+    // Best guess: a bucket (a team) has a time once none of its players is left without one, the time of the last of
+    // them; until then it ranks as still standing.
+    const int32_t BucketIndex = GetBucketForPlayerState(PlayerState);
+    bool bBucketDone = BucketIndex != -1;
+    for (AFortPlayerState* Other : GetParticipatingPlayers())
+    {
+        if (!bBucketDone || !Other || Other == PlayerState || GetBucketForPlayerState(Other) != BucketIndex)
+        {
+            continue;
+        }
+        Reflection::FParams GetParams(FindStaticFunction_GetStatForPlayer(), true);
+        bBucketDone = GetParams.Set(L"InPlayer", reinterpret_cast<UObject*>(Other)) && GetParams.Set(L"InFilter", Filter) && GetParams.Call(this) && GetParams.Take<int32_t>(L"ReturnValue") > 0;
+    }
+    if (bBucketDone)
+    {
+        Reflection::FParams BucketParams(FindStaticFunction_SetStatForPlayerBucket(), true);
+        bBucketDone = BucketParams.Set(L"BucketIndex", BucketIndex) && BucketParams.Set(L"InFilter", Filter) && BucketParams.Set(L"InValue", TimeAlive) && BucketParams.Call(this);
+    }
+    UE_LOG(LogFortMinigameStats, Log, TEXT("SetTimeAliveStat: %s was alive for %d ms%s"), *PlayerState->GetPlayerName(), TimeAlive, bBucketDone ? TEXT(", the last of their bucket") : TEXT(""));
+#endif
+}
+
+DEFINE_FUNCTION(AFortMinigame::execSetTimeAliveStat)
+{
+    P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerController);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_TimeAliveSeconds);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->SetTimeAliveStat(Z_Param_PlayerController, Z_Param_TimeAliveSeconds);
+    P_NATIVE_END;
+}
+
+void AFortMinigame::RecordTimeAliveOnDeath(AFortPlayerState* PlayerState)
+{
+#if WITH_SERVER_CODE
+    // Best guess for the stripped caller: the elimination as the game counts it (PlayerDeathsStatFilter), with the game's
+    // own runtime (GetRuntime, intact), as 21.40's OnFortPlayerDied does. A player eliminated again keeps the later time.
+    AActor* const Owner = reinterpret_cast<AActor*>(PlayerState)->GetOwner();
+    AFortPlayerController* const Controller = Owner ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Owner)) : nullptr;
+    Reflection::FParams Runtime(FindStaticFunction_GetRuntime(), true);
+    if (!Controller || !Runtime.Call(this))
+    {
+        return;
+    }
+    SetTimeAliveStat(Controller, Runtime.Take<float>(L"ReturnValue"));
 #endif
 }
 

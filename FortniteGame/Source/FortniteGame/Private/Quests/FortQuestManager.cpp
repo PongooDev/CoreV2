@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Quests/FortQuestManager.h"
+#include "Abilities/FortGameplayAbility_RangedWeapon.h"
 #include "AbilitySystemComponent.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
@@ -73,6 +74,9 @@ namespace
     // brought one to its count (SendComplexCustomStatEvent's QuestActive and QuestCompleted, 7.30 on).
     bool bLastEventMatchedObjective = false;
     bool bLastEventCompletedObjective = false;
+    // Set while a timer's flush of the pawn's recorded damage runs (UFortQuestManager::BindDamageDone): the pawn plays on, so
+    // its events are saved as the others are.
+    bool bInTimedDamageFlush = false;
 
     // Whether the match's playlist keeps its players' quests where they are (Playground's bIgnoreDefaultQuests, CoreV2
     // #344). False before 3.5, whose playlists aren't data assets.
@@ -1240,6 +1244,49 @@ namespace
     };
     TArray<FXPEventState> XPEventStates;
 
+    // What the match keeps of its players for the XP table's rows: the bOnceOnly rows already earned by someone, who
+    // eliminated whom, and how often a player knocked down or eliminated another. By game mode, so a later match starts over.
+    struct FMatchXPState
+    {
+        struct FTakedowns
+        {
+            FWeakObjectPtr Player;
+            FWeakObjectPtr Opponent;
+            int32_t Count = 0;
+        };
+
+        FWeakObjectPtr GameMode;
+        TArray<FName> OnceOnlyEarned;
+        TArray<FTakedowns> Eliminations;
+        TArray<FTakedowns> DownsAndEliminations;
+
+        static int32_t& CountOf(TArray<FTakedowns>& List, const UObject* Player, const UObject* Opponent)
+        {
+            const FWeakObjectPtr WeakPlayer(const_cast<UObject*>(Player));
+            const FWeakObjectPtr WeakOpponent(const_cast<UObject*>(Opponent));
+            for (FTakedowns& Entry : List)
+            {
+                if (Entry.Player == WeakPlayer && Entry.Opponent == WeakOpponent)
+                {
+                    return Entry.Count;
+                }
+            }
+            return List[List.Add(FTakedowns{ WeakPlayer, WeakOpponent, 0 })].Count;
+        }
+    };
+
+    FMatchXPState& MatchXPStateOf(const AFortPlayerController* PlayerController)
+    {
+        static FMatchXPState State;
+        const FWeakObjectPtr GameMode(reinterpret_cast<UObject*>(AFortGameModeAthena::GetCurrent(const_cast<AFortPlayerController*>(PlayerController))));
+        if (!(State.GameMode == GameMode))
+        {
+            State = FMatchXPState();
+            State.GameMode = GameMode;
+        }
+        return State;
+    }
+
     // A player's Supercharged XP in the match. 11.00's quest manager keeps it unreflected beside the rested XP InitRestedXp
     // reads (+0x7DC): the season's RestedXpMultiplier (+0x7E8, which 0x1BC61F0 sets from the bound profile's
     // GetActiveSeasonDefinition) and the rested XP the match used (+0x7E4, which QuestObjectiveUpdated subtracts).
@@ -1498,8 +1545,9 @@ namespace
     // A row whose event matches (its type, all its target, source and context tags, none of its excluded context tags,
     // and its condition) counts the event: a row with a CountThreshhold earns its accolade once the count reaches it (a
     // medal tier), one without earns it at each event, up to MaxCount times. 🟡 These rules are Core's reading of the
-    // row's fields (Epic's function isn't in any build on hand), and bOnceOnly (Splash_First_*, a first time ever) is
-    // taken as once a match.
+    // row's fields (Epic's function isn't in any build on hand). bOnceOnly is once in the match, for the first player of all
+    // who gets there: its accolades (Splash_First_*) say "First player in the match to touch the ground", "... to get an
+    // Elim" (11.11's and 11.20's AccoladeId_018_First_Landing, _017_First_Elimination and the other twelve).
     void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags,
         const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count)
     {
@@ -1515,6 +1563,7 @@ namespace
         // then. Registering again changes nothing.
         XPComponent->RegisterWithQuestManager(QuestManager);
         ForgetGoneXPComponents();
+        FMatchXPState& Match = MatchXPStateOf(PlayerController);
         std::optional<FConditionContext> Conditions;
         static std::unordered_set<std::wstring> ReportedConditions;
         TArray<FName> EarnedEvents;
@@ -1548,7 +1597,8 @@ namespace
                 }
             }
             FXPEventState& State = XPEventStateOf(QuestManager, XPComponent, Pair.Key, Accolade);
-            if (State.bDisabled || (Row->bOnceOnly && State.TimesGranted > 0))
+            const bool bOnceOnly = Row->bOnceOnly;
+            if (State.bDisabled || (bOnceOnly && Match.OnceOnlyEarned.Contains(Pair.Key)))
             {
                 continue;
             }
@@ -1560,6 +1610,10 @@ namespace
             if (bEarned)
             {
                 ++State.TimesGranted;
+                if (bOnceOnly)
+                {
+                    Match.OnceOnlyEarned.Add(Pair.Key);
+                }
                 EarnedEvents.Add(Pair.Key);
                 EarnedAccolades.Add(Accolade);
             }
@@ -1567,6 +1621,94 @@ namespace
         for (int32_t Index = 0; Index < EarnedEvents.Num(); ++Index)
         {
             GrantXPEvent(QuestManager, XPComponent, EarnedEvents[Index], EarnedAccolades[Index]);
+        }
+    }
+
+    // A Custom row of the XP table, which is earned by its name: it has no tags of its own, and its sender decides.
+    void SendCustomXPEvent(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, const FGameplayTagContainer& ContextTags, const wchar_t* RowName)
+    {
+        AFortPlayerControllerAthena* AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() && UFortQuestManager::HasXPDelegates()
+            ? Cast<AFortPlayerControllerAthena>(PlayerController) : nullptr;
+        UFortPlayerControllerAthenaXPComponent* XPComponent = AthenaController ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr;
+        UDataTable* Table = XPComponent ? QuestEventXPTable() : nullptr;
+        const FName Name(RowName, FNAME_Find);
+        const FFortQuestObjectiveStatXPTableRow* Row = Table && !Name.IsNone() ? Table->FindRow<FFortQuestObjectiveStatXPTableRow>(Name, L"SendCustomXPEvent", false) : nullptr;
+        if (!Row)
+        {
+            return;
+        }
+        const FPrimaryAssetId Accolade = Row->AccoladePrimaryAssetId;
+        if (static_cast<uint8_t>(Row->Type) != EFortQuestObjectiveStatEvent::GetCustom() || !Accolade.IsValid() || !ContextTags.HasAll(Row->ContextTags) || ContextTags.HasAny(Row->ExcludeContextTags))
+        {
+            return;
+        }
+        FXPEventState& State = XPEventStateOf(QuestManager, XPComponent, Name, Accolade);
+        const int32_t MaxCount = Row->MaxCount;
+        if (State.bDisabled || (MaxCount > 0 && State.TimesGranted >= MaxCount))
+        {
+            return;
+        }
+        ++State.TimesGranted;
+        GrantXPEvent(QuestManager, XPComponent, Name, Accolade);
+    }
+
+    // The accolades for a way of eliminating (11.00 on), Custom rows of the XP table that no Blueprint and no code of the
+    // build sends. 🟡 Their senders went with Epic's server; what each is for is its accolade's own text: No Scope "Elim an
+    // opponent by hip-firing a scoped weapon" (the Feat eliminations_no_ads asks the Kill event for the same: source tags
+    // without Gameplay.Status.IsTargeting), Watch Your Step "Elim an opponent with falling damage", Payback "Elim someone who
+    // Eliminated you in the match", Stay Down "Knock or Elim the same player twice in the match". Finishing a knocked down
+    // player (the DownOrElim event's Quest.Metadata.Player.Finished, 11.11 0x13B5622) is the same takedown and counts once.
+    void CheckForTakedownXPEvents(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags,
+        const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags)
+    {
+        static const uint8_t Death = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"Death");
+        static const uint8_t DownOrElim = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"DownOrElim");
+        const uint8_t Kill = EFortQuestObjectiveStatEvent::GetKill();
+        if (DownOrElim == Reflection::InvalidEnumValue || (Type != Kill && Type != DownOrElim && Type != Death))
+        {
+            return;
+        }
+        const APawn* const OtherPawn = Cast<APawn>(TargetObject);
+        const UObject* const Other = OtherPawn ? reinterpret_cast<const UObject*>(static_cast<APlayerState*>(OtherPawn->PlayerState)) : nullptr;
+        const UObject* const Player = reinterpret_cast<const UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState));
+        const auto Has = [](const FGameplayTagContainer& Tags, const wchar_t* Name)
+        {
+            const FGameplayTag Tag{ FName(Name, FNAME_Find) };
+            return !Tag.TagName.IsNone() && Tags.HasTag(Tag);
+        };
+        FMatchXPState& Match = MatchXPStateOf(PlayerController);
+        if (Type == Death)
+        {
+            // The player's own death, its target the killer's pawn (AFortPlayerControllerAthena::SendDeathStatEvent).
+            if (Player && Other && Player != Other)
+            {
+                ++FMatchXPState::CountOf(Match.Eliminations, Other, Player);
+            }
+            return;
+        }
+        if (!Has(TargetTags, L"Homebase.Class"))
+        {
+            return;
+        }
+        if (Type == DownOrElim)
+        {
+            if (Player && Other && Player != Other && !Has(TargetTags, L"Quest.Metadata.Player.Finished") && ++FMatchXPState::CountOf(Match.DownsAndEliminations, Player, Other) == 2)
+            {
+                SendCustomXPEvent(QuestManager, PlayerController, ContextTags, L"Splash_StayDown");
+            }
+            return;
+        }
+        if (Has(SourceTags, L"Weapon.Meta.Scoped") && !Has(SourceTags, L"Gameplay.Status.IsTargeting"))
+        {
+            SendCustomXPEvent(QuestManager, PlayerController, ContextTags, L"Splash_NoScope");
+        }
+        if (Has(SourceTags, L"Gameplay.Damage.Environment.Falling"))
+        {
+            SendCustomXPEvent(QuestManager, PlayerController, ContextTags, L"Splash_WatchYourStep");
+        }
+        if (Player && Other && FMatchXPState::CountOf(Match.Eliminations, Other, Player) > 0)
+        {
+            SendCustomXPEvent(QuestManager, PlayerController, ContextTags, L"Splash_Payback");
         }
     }
 
@@ -1652,6 +1794,7 @@ namespace
         if (PlayerController && !bCustom)
         {
             CheckForXPTriggerOnStatEvent(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
+            CheckForTakedownXPEvents(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags);
         }
         if (!PlayerController || !UFortQuestManager::HasCurrentQuests())
         {
@@ -1745,7 +1888,8 @@ namespace
                     {
                         if (!Conditions)
                         {
-                            Conditions = MakeConditionContext(TargetObject, PlayerController, SourceTags, TargetTags);
+                            // 11.10's Creative event (CL-9901083, eliminate_fiends_hyena_z): "Context.Tags HasTag Creative.LTM.Hyena_Z || ...".
+                            Conditions = MakeConditionContext(TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
                         }
                         const std::wstring ConditionText = Condition.ToStdString();
                         FConditionEvaluator Evaluator(ConditionText, *Conditions);
@@ -1934,6 +2078,35 @@ void UFortQuestManager::BindQuestsUpdated()
 #endif
 }
 
+TStructArray<FFortAbilitySetHandle>& UFortQuestManager::GetEquippedQuestAbilities()
+{
+    if (Member_EquippedQuestAbilities.IsAvailable())
+    {
+        return EquippedQuestAbilities;
+    }
+    struct FEquippedQuestAbilities
+    {
+        FWeakObjectPtr QuestManager;
+        TStructArray<FFortAbilitySetHandle>* Handles;
+    };
+    static TArray<FEquippedQuestAbilities> AllEquipped;
+    for (int32_t Index = AllEquipped.Num() - 1; Index >= 0; --Index)
+    {
+        UObject* const QuestManager = AllEquipped[Index].QuestManager.Get();
+        if (QuestManager == this)
+        {
+            return *AllEquipped[Index].Handles;
+        }
+        if (!QuestManager)
+        {
+            AllEquipped[Index].Handles->Empty();
+            delete AllEquipped[Index].Handles;
+            AllEquipped.RemoveAtSwap(Index);
+        }
+    }
+    return *AllEquipped[AllEquipped.Add(FEquippedQuestAbilities{ FWeakObjectPtr(this), new TStructArray<FFortAbilitySetHandle>() })].Handles;
+}
+
 void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
 {
 #if WITH_SERVER_CODE
@@ -1941,11 +2114,11 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
     // last pawn's sets come off first (the sets go on the player state's ability system, which outlives the pawn), then
     // every active current quest's set goes on. 21.40 hands the sets out through OnInitializeQuestAbilities and
     // QuestGABindingData instead; 11.00 has neither, only EquippedQuestAbilities.
-    if (!HasCurrentQuests() || !Member_EquippedQuestAbilities.IsAvailable() || !UFortQuestItemDefinitionObjectives::HasQuestAbilitySet())
+    if (!HasCurrentQuests() || !UFortQuestItemDefinitionObjectives::HasQuestAbilitySet())
     {
         return;
     }
-    TStructArray<FFortAbilitySetHandle>& Equipped = EquippedQuestAbilities;
+    TStructArray<FFortAbilitySetHandle>& Equipped = GetEquippedQuestAbilities();
     UFunction* const Unequip = UFortKismetLibrary::FindStaticFunction_UnequipFortAbilitySet();
     for (int32_t Index = Equipped.Num() - 1; Index >= 0; --Index)
     {
@@ -2018,9 +2191,9 @@ void UFortQuestManager::BindPawnDidDamage(APawn* PlayerPawn)
 #endif
 }
 
-// 11.00 sends no Damage stat event: Chapter 2 batched them in the quest manager (DamageEventFlushDelaySeconds) and the
-// batching went with the server code, while none of the build's 20 calls of the stripped typed wrapper is a Damage one
-// (CL-9603448 +0x1BD44F0). 🟡 Epic's exact sender wasn't found; the dealer's pawn's OnDidDamage, which the game broadcasts
+// 10.30 (CL-8569414) on send no Damage stat event: the player controller's flush of the pawn's recorded damage, which 10.20
+// still has (BindDamageDone), moved into the quest manager (BuildingEventFlushDelaySeconds is new beside it) and went with the
+// server code; none of 10.40's 15 or 11.00's 20 calls of the stripped typed wrapper is a Damage one. 🟡 Core sends them at the hit: the dealer's pawn's OnDidDamage, which the game broadcasts
 // for every hit the pawn deals, carries what the rows read: the target is the damaged pawn (its owned tags and, for a
 // player, their quest manager's source tags, Homebase.Class among them), the source the dealer's source tags, the
 // weapon's item tags (Weapon.Ranged.*, Rarity.*) and the places both stand (GetPoiTagsFor), the count the damage. The
@@ -2061,14 +2234,21 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
 #endif
 }
 
+// The pawn adds up the damage it deals by tags (AFortPawn's record, 9.00 slot 0x198, 10.40 0x193C5C0) and a flush sends one
+// Damage event per entry. Up to 10.20 (CL-8456527) the flush is AFortPlayerController's and whole (9.00 CL-6337466 0x17B45E0),
+// but only the pawn's death and end still call it (0x1383CBB, 0x17AF9F9). The quest manager's config
+// DamageEventFlushDelaySeconds (7.40 CL-5046157 on, 5 seconds) is the delay of Epic's other call, which nothing reads any
+// more: a hit's flush follows it by that long, so "deal damage" challenges move while the player lives. From 10.30 nothing of
+// the flush is left and Core's FlushDamageDone runs at once.
+// 🟡 Epic's server set its timer where it recorded the hit. Here the ability system's own broadcast after each effect it
+// applied does, which the record comes just before.
 void UFortQuestManager::BindDamageDone(UAbilitySystemComponent* AbilitySystem)
 {
 #if WITH_SERVER_CODE
-    // Epic's flush of the records went with the stat events: nothing in 11.20 (CL-10297577) reads them. The quest manager's config
-    // DamageEventFlushDelaySeconds and BuildingEventFlushDelaySeconds say it waited a little between flushes; here the
-    // ability system's own broadcast after each effect it applied runs it, which the record comes just before.
     static TArray<TWeakObjectPtr<UAbilitySystemComponent>> Bound;
-    if (!AbilitySystem || !AFortPawn::HasDamageDoneTrackers() || !UAbilitySystemComponent::HasOnGameplayEffectApplied())
+    const bool bNativeFlush = Member_DamageEventFlushDelaySeconds.IsAvailable() && AFortPawn::HasDamageDone()
+        && Finder::ResolveFlushDamageDoneLive(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage()));
+    if (!AbilitySystem || (!bNativeFlush && (!HandlePawnDidDamageFunction || !AFortPawn::HasDamageDoneTrackers())) || !UAbilitySystemComponent::HasOnGameplayEffectApplied())
     {
         return;
     }
@@ -2085,20 +2265,58 @@ void UFortQuestManager::BindDamageDone(UAbilitySystemComponent* AbilitySystem)
         }
     }
     const FDelegateHandle Handle = AbilitySystem->OnGameplayEffectAppliedDelegateToTarget.AddLambda(
-        [WeakThis = TWeakObjectPtr<UFortQuestManager>(this)](UAbilitySystemComponent*, const FGameplayEffectSpec&, FActiveGameplayEffectHandle)
+        [WeakThis = TWeakObjectPtr<UFortQuestManager>(this), bNativeFlush](UAbilitySystemComponent*, const FGameplayEffectSpec&, FActiveGameplayEffectHandle)
         {
             UFortQuestManager* const QuestManager = WeakThis.Get();
             UFortRegisteredPlayerInfo* const PlayerInfo = QuestManager ? Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter()) : nullptr;
             AFortPlayerController* const PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
-            if (AFortPawn* Pawn = PlayerController ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr)
+            AFortPawn* const Pawn = PlayerController ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
+            if (!Pawn)
             {
-                QuestManager->FlushDamageDone(Pawn);
+                return;
             }
+            if (bNativeFlush)
+            {
+                FlushDamageDoneWhenDue(QuestManager, PlayerController, Pawn);
+                return;
+            }
+            QuestManager->FlushDamageDone(Pawn);
         });
     if (Handle.IsValid())
     {
         Bound.Add(TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem));
     }
+#endif
+}
+
+void UFortQuestManager::FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, AFortPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    static TArray<FWeakObjectPtr> DueFlushes;
+    const FWeakObjectPtr WeakController(reinterpret_cast<UObject*>(PlayerController));
+    UWorld* const World = PlayerController->GetWorld();
+    if (!World || Pawn->DamageDone.Num() == 0 || DueFlushes.Contains(WeakController))
+    {
+        return;
+    }
+    DueFlushes.Add(WeakController);
+    FTimerHandle FlushTimerHandle;
+    World->GetTimerManager().SetTimer(FlushTimerHandle, FTimerDelegate::CreateLambda([WeakController]()
+    {
+        DueFlushes.RemoveSingle(WeakController);
+        if (UObject* const Controller = WeakController.Get())
+        {
+            bInTimedDamageFlush = true;
+            Natives::AFortPlayerController_FlushDamageDone(reinterpret_cast<AFortPlayerController*>(Controller));
+            bInTimedDamageFlush = false;
+            static bool bLogged = false;
+            if (!bLogged)
+            {
+                bLogged = true;
+                Log::Info(L"Quests: the first timed flush of recorded damage, for {}", Controller->GetName().ToStdString());
+            }
+        }
+    }), std::max<float>(QuestManager->DamageEventFlushDelaySeconds, 0.1f), false);
 #endif
 }
 
@@ -2120,7 +2338,6 @@ void UFortQuestManager::FlushDamageDone(AFortPawn* Pawn)
     };
     TArray<FDamageEvent> Events;
     const FGameplayTag VehicleTag{ FName(L"Athena.Vehicle") };
-    const FGameplayTag BuildingTag{ FName(L"DamageDone.Building") };
     // A vehicle's entry is only there with an opponent in it (AFortAthenaVehicle's damage handling, 0x1363690).
     for (const FDamageDoneTargetInfo& Target : Targets)
     {
@@ -2133,14 +2350,13 @@ void UFortQuestManager::FlushDamageDone(AFortPawn* Pawn)
             Events.Add(FDamageEvent{ Target.TrackedTargetTags, Source.TrackedSourceTags, FMath::RoundToInt(Source.DamageAmount) });
         }
     }
-    // Damage to a building is recorded by its grouping alone (ABuildingActor's, 0x1571990); the other groupings' hits have
-    // their events already.
+    // The groupings (DamageDone.Total, .Player, .AI, .PlayerWithDiamond, .Building, .Vehicle) are events of their own, with the
+    // grouping as their only source tag and no target tags, as 10.20's flush (0x1A0C5D5) and those before it send them: "deal
+    // damage to opponent's structures", to Fiends, to an opponent with the jewel. A hit's own event has none of these tags, so
+    // no objective counts both.
     for (const FDamageDoneSourceInfo& Total : Totals)
     {
-        if (Total.TrackedSourceTags.HasTag(BuildingTag))
-        {
-            Events.Add(FDamageEvent{ FGameplayTagContainer(), Total.TrackedSourceTags, FMath::RoundToInt(Total.DamageAmount) });
-        }
+        Events.Add(FDamageEvent{ FGameplayTagContainer(), Total.TrackedSourceTags, FMath::RoundToInt(Total.DamageAmount) });
     }
     Targets.Empty();
     Totals.Empty();
@@ -2153,13 +2369,20 @@ void UFortQuestManager::FlushDamageDone(AFortPawn* Pawn)
         FGameplayTagContainer SourceTags;
         FGameplayTagContainer ContextTags;
         GetSourceAndContextTags(SourceTags, ContextTags);
-        SourceTags.AppendTags(Event.SourceTags);
-        AppendLocationTags(SourceTags);
+        if (Event.TargetTags.Num() == 0)
+        {
+            SourceTags = Event.SourceTags;
+        }
+        else
+        {
+            SourceTags.AppendTags(Event.SourceTags);
+            AppendLocationTags(SourceTags);
+        }
         static bool bLogged = false;
         if (!bLogged)
         {
             bLogged = true;
-            Log::Info(L"Quests: the first recorded damage event for {}: {} against {}", GetName().ToStdString(), Event.Count, Event.TargetTags.Num() > 0 ? L"a vehicle" : L"a player's building");
+            Log::Info(L"Quests: the first recorded damage event for {}: {} against {}", GetName().ToStdString(), Event.Count, Event.TargetTags.Num() > 0 ? std::wstring(L"a vehicle") : DescribeDamageTags(Event.SourceTags).ToStdString());
         }
         SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), nullptr, Event.TargetTags, SourceTags, ContextTags, Event.Count, false);
     }
@@ -2227,6 +2450,69 @@ void UFortQuestManager::SendDamageEvent(AActor* DamagedActor, int32_t Count, AAc
         TargetTags.AppendTags(VictimLocation);
     }
     SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), Victim, TargetTags, SourceTags, ContextTags, Count, false);
+
+    // 10.30 (CL-8569414, in Damage_OLD's place) on: "Deal combined damage with your squad or duo" (squaddamage_squad_duo) counts
+    // everyone's hits for each of them. 🟡 No sender is left; it went with Damage's. To the team, as the build's other team
+    // events: 10.30's row asks for more than one on the team only, and 10.31 had to keep Team Rumble out ("Athena.MaxTeamSize <5").
+    static const uint8_t SquadDamage = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"SquadDamage");
+    if (SquadDamage != Reflection::InvalidEnumValue && Cast<AFortPlayerPawn>(Victim))
+    {
+        SendTeamStatEvent(SquadDamage, PlayerController, Victim, TargetTags, SourceTags, ContextTags, Count, false);
+    }
+#endif
+}
+
+bool UFortQuestManager::HasQuestsListeningTo(uint8_t Type) const
+{
+    const ptrdiff_t ListsOffset = Natives::UFortQuestManager_StatEventQuestsOffset;
+    return ListsOffset >= 0 && Type < EFortQuestObjectiveStatEvent::GetMax_None()
+        && reinterpret_cast<const TArray<UFortQuestItem*>*>(reinterpret_cast<uintptr_t>(this) + ListsOffset)[Type].Num() > 0;
+}
+
+// The Ability event: "use throwable items", "use a Storm Flip" and the like (8.20 to 11.11's ability_athena_thrown_*, target
+// Athena.Quests.Ability.Thrown.*, which the throwing abilities have among their AbilityTags; 11.20's Blueprints send a
+// ComplexCustom one themselves) and Stonewood's hoverboard quest. No build has a sender of it, not even 1.8.2 (CL-3741772),
+// whose other senders are whole: it was the server's alone. 🟡 Sent as the ability commits, which a throw does once, as the
+// item leaves the hand (GA_ThrowConsumable, GA_Athena_Grenade_WithTrajectory): a throw that is cancelled doesn't count.
+// 8.30 on, where Core finds AbilityCommittedCallbacks.
+void UFortQuestManager::BindAbilityCommitted(UAbilitySystemComponent* AbilitySystem)
+{
+#if WITH_SERVER_CODE
+    static TArray<TWeakObjectPtr<UAbilitySystemComponent>> Bound;
+    if (!AbilitySystem || Natives::UFortQuestManager_StatEventQuestsOffset < 0 || !UFortGameplayAbility_RangedWeapon::CanConfirmTargetData())
+    {
+        return;
+    }
+    for (int32_t Index = Bound.Num() - 1; Index >= 0; --Index)
+    {
+        UAbilitySystemComponent* const Other = Bound[Index].Get();
+        if (Other == AbilitySystem)
+        {
+            return;
+        }
+        if (!Other)
+        {
+            Bound.RemoveAtSwap(Index);
+        }
+    }
+    const FDelegateHandle Handle = AbilitySystem->AbilityCommittedCallbacks.AddLambda([WeakThis = TWeakObjectPtr<UFortQuestManager>(this)](UGameplayAbility* Ability)
+    {
+        UFortQuestManager* const QuestManager = WeakThis.Get();
+        const EFortQuestObjectiveStatEvent Type{ EFortQuestObjectiveStatEvent::GetAbility() };
+        if (!QuestManager || !Ability || !QuestManager->HasQuestsListeningTo(static_cast<uint8_t>(Type)))
+        {
+            return;
+        }
+        FGameplayTagContainer SourceTags;
+        FGameplayTagContainer ContextTags;
+        QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+        const FGameplayTagContainer TargetTags = Ability->AbilityTags;
+        QuestManager->SendStatEvent(Type, reinterpret_cast<UObject*>(Ability), TargetTags, SourceTags, ContextTags, 1, false);
+    });
+    if (Handle.IsValid())
+    {
+        Bound.Add(TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem));
+    }
 #endif
 }
 
@@ -2264,11 +2550,9 @@ void UFortQuestManager::HookInitializeQuestAbilities()
         Log::Info(L"Finder: UFortQuestManager::InitializeQuestAbilities is native in this build (exec +0x{:X})", Exec - Finder::ImageBase());
         return;
     }
-    if (!Member_EquippedQuestAbilities.IsAvailable() || !UFortQuestItemDefinitionObjectives::HasQuestAbilitySet() || !UFortKismetLibrary::FindStaticFunction_EquipFortAbilitySet()
-        || !Natives::UObject_GetInterfaceAddress)
+    if (!UFortQuestItemDefinitionObjectives::HasQuestAbilitySet() || !UFortKismetLibrary::FindStaticFunction_EquipFortAbilitySet() || !Natives::UObject_GetInterfaceAddress)
     {
-        // 10.40 (CL-9380822) has the stripped UFunction but no EquippedQuestAbilities to keep the handles in.
-        Log::Info(L"Finder: UFortQuestManager::InitializeQuestAbilities is stripped (exec +0x{:X}) and not restored here: the build has no EquippedQuestAbilities", Exec - Finder::ImageBase());
+        Log::Info(L"Finder: UFortQuestManager::InitializeQuestAbilities is stripped (exec +0x{:X}) and not restored here: the build's quests have no ability sets", Exec - Finder::ImageBase());
         return;
     }
     Function->SetNativeFunc(&execInitializeQuestAbilities);
@@ -2278,6 +2562,7 @@ void UFortQuestManager::HookInitializeQuestAbilities()
         ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(DidDamage)->SignatureFunction) : nullptr;
     if (DidDamageSignature && !Finder::StrippedQuestStatEventCallsSend(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage())))
     {
+        // 10.30 (CL-8569414) on: 10.20's flush of the pawn's recorded damage (AFortPlayerController's, see BindDamageDone) is gone.
         HandlePawnDidDamageFunction = StaticClass()->AddNativeFunction(L"HandlePawnDidDamage", &execHandlePawnDidDamage, DidDamageSignature);
     }
     Log::Info(L"Hook UFortQuestManager::InitializeQuestAbilities: native (the build's exec +0x{:X} calls the shared empty function +0x{:X}); Damage events from the pawn's OnDidDamage: {}",
@@ -2289,6 +2574,11 @@ void UFortQuestManager::HookNatives()
 {
 #if WITH_SERVER_CODE
     HookInitializeQuestAbilities();
+    // Looked up here, so the boot log says it (BindDamageDone uses it from the first player on).
+    if (Member_DamageEventFlushDelaySeconds.IsAvailable())
+    {
+        Finder::ResolveFlushDamageDoneLive(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage()));
+    }
     // InitQuests' register step is compiled out of the client builds with no call left in its place, so Core's runs from
     // the delegate UpdateQuests broadcasts right after it: 7.40 0x149EA96 (profile changed) and 0x148572E call
     // InitQuests (0x14994C0) then UpdateQuests (0x1483260, which broadcasts OnQuestsUpdated at its end, 0x14838F0);
@@ -2569,6 +2859,12 @@ void UFortQuestManager::SendNamedStatEvent(const wchar_t* Type, UObject* TargetO
 void UFortQuestManager::AppendOwnedGameplayTags(UObject* Actor, FGameplayTagContainer& Tags)
 {
     static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
+    // Calling an interface's function on an object without the interface crashes (UFunction::Invoke passes its null address).
+    static UClass* const Interface = FindObject<UClass>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface");
+    if (Actor && Interface && Natives::UObject_GetInterfaceAddress && !Natives::UObject_GetInterfaceAddress(Actor, Interface))
+    {
+        return;
+    }
     Reflection::FParams Params(Function, true);
     if (Actor && Function && Params.Call(Actor))
     {
@@ -2920,7 +3216,7 @@ void UFortQuestManager::SendStatEventWithTagsHK(UFortQuestManager* This, const v
     // with the native tag Deimos.Spawner too (0xD27D74), lets Deimos.Spawner through DamageDoneTargetQuest_AllowedTags,
     // and asks for Deimos.Spawner and Gameplay.Damage in the row.
     const AFortPlayerControllerAthena* PlayerController = reinterpret_cast<AFortPlayerControllerAthena*>(PlayerControllerOf(PlayerInfo));
-    const bool bPawnDamageDone = Type == EFortQuestObjectiveStatEvent::GetDamage() && TargetObject && PlayerController
+    const bool bPawnDamageDone = !bInTimedDamageFlush && Type == EFortQuestObjectiveStatEvent::GetDamage() && TargetObject && PlayerController
         && TargetObject == reinterpret_cast<UObject*>(PlayerController->GetPawn());
     const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
     bool bInMatch = false;

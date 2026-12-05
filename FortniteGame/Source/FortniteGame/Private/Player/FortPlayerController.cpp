@@ -618,6 +618,11 @@ void AFortPlayerController::Possess(APawn* InPawn)
         if (UFortQuestManager* QuestManager = GetQuestManager(ESubGame::GetInvalid()))
         {
             QuestManager->BindQuestsUpdated();
+            if (AFortPawn* const PlayedPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(InPawn)))
+            {
+                QuestManager->BindDamageDone(PlayedPawn->AbilitySystemComponent);
+                QuestManager->BindAbilityCommitted(PlayedPawn->AbilitySystemComponent);
+            }
             // 11.00: the match's XP events go to the player's XP component, and its client's XP bar shows once it's registered.
             AFortPlayerControllerAthena* AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(this)) : nullptr;
             if (UFortPlayerControllerAthenaXPComponent* XPComponent = AthenaController ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr)

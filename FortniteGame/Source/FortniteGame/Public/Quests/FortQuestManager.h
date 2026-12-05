@@ -177,6 +177,8 @@ public:
     DefineUProperty(FMulticastScriptDelegate, OnXpValueDeltasUpdate)
     // 11.00: the ability sets of the current quests (UFortQuestItemDefinition::QuestAbilitySet) on the player's pawn.
     DefineUStructArrayProperty(FFortAbilitySetHandle, EquippedQuestAbilities)
+    // 7.40 on (config, 5 seconds): how long the server let a player's hits add up before their Damage events.
+    DefineUProperty(float, DamageEventFlushDelaySeconds)
 
     // 7.40 on, server: InitQuests' InitObjectivesAndRegister step (21.40's stat name) puts each quest in the lists of
     // the stat events its current objectives listen to; the native senders' listener check sends nothing for a type
@@ -186,7 +188,13 @@ public:
     // The player's quest manager (AFortPlayerController::Possess): its lists now, and again after each InitQuests.
     void BindQuestsUpdated();
     static void HookNatives();
-    // Server (11.00 on): takes the equipped quest ability sets off and equips the QuestAbilitySet of each active current
+    // Server: the player's ability system, for the Damage events of what their pawn recorded (6.00 on, sent in the match from
+    // 7.40) and the Ability event (8.30 on), once per ability system. Nothing where the build or Core lacks the parts.
+    void BindDamageDone(UAbilitySystemComponent* AbilitySystem);
+    void BindAbilityCommitted(UAbilitySystemComponent* AbilitySystem);
+    // Whether one of the player's current quests has an objective for this event (the lists RegisterCurrentQuests fills).
+    bool HasQuestsListeningTo(uint8_t Type) const;
+    // Server (10.20 on): takes the equipped quest ability sets off and equips the QuestAbilitySet of each active current
     // quest on PlayerPawn's ability system: the alter ego styles' outfit challenges, "crouch near an enemy", "deal damage
     // after hiding", the Unfused carry/throw/destroy ones and the feats that need to know a recent bus jump or revive.
     void InitializeQuestAbilities(APawn* PlayerPawn);
@@ -235,17 +243,19 @@ private:
     DECLARE_FUNCTION(execHandleQuestsUpdated);
     DECLARE_FUNCTION(execInitializeQuestAbilities);
     static void HookInitializeQuestAbilities();
-    // 11.00: no Damage stat event is left (none of the stripped wrapper's calls sends one). Core's handler of the pawn's
+    // EquippedQuestAbilities, or Core's own list for 10.20 to 10.40, whose quest manager reflects none.
+    TStructArray<FFortAbilitySetHandle>& GetEquippedQuestAbilities();
+    // 10.30 on: no Damage stat event is left (none of the stripped wrapper's calls sends one). Core's handler of the pawn's
     // OnDidDamage, bound as the pawn is possessed (InitializeQuestAbilities' trigger), sends it.
     void BindPawnDidDamage(APawn* PlayerPawn);
     void HandlePawnDidDamage(AActor* DamagedActor, float Damage, AActor* DamageCauser);
     // DamageTags: the damage's own tags (explosive, critical, from above), where the pawn recorded them.
     void SendDamageEvent(AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags = FGameplayTagContainer());
-    // Core's names. What the player's pawn recorded of damage to something that isn't a pawn of its own OnDidDamage (a player's
-    // building, a vehicle with an opponent in it) as Damage events, and the records emptied, as each effect of the player's
-    // ability system has been applied.
-    void BindDamageDone(UAbilitySystemComponent* AbilitySystem);
+    // Core's names. The Damage events of what the player's pawn recorded: from 10.30 Core's flush, which leaves out the hits on
+    // pawns OnDidDamage tells of, as each effect of the player's ability system has been applied; before, the build's own
+    // (AFortPlayerController's), DamageEventFlushDelaySeconds after the first hit.
     void FlushDamageDone(AFortPawn* Pawn);
+    static void FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, AFortPawn* Pawn);
     DECLARE_FUNCTION(execHandlePawnDidDamage);
     static inline UFunction* HandlePawnDidDamageFunction = nullptr;
     static inline UFunction* HandleQuestsUpdatedFunction = nullptr;

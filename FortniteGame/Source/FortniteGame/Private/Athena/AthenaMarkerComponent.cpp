@@ -129,7 +129,8 @@ void UAthenaMarkerComponent::TellSquadBots(AFortPlayerState* MarkerOwner, const 
 // Rarity.Uncommon/Rare/VeryRare) has no sender left: none of the build's typed stat event calls is AthenaMarker (CL-9603448's
 // 20 calls of the stripped wrapper +0x1BD44F0 carry Kill, KillContribution, Visit, Land, Interact, Heal, PlaceTrap,
 // DownOrElim, StormPhase, WaveComplete, DistanceTraveled, the vehicle ones and ComplexCustom). 🟡 Epic's went with the
-// stripped server half above: a marked pickup is the target, its item's tags (the rarity among them) the target tags.
+// stripped server half above: a marked pickup is the target, its item's tags (the rarity among them) the target tags; any
+// other marked actor is the target with its own tags (10.30's "Mark a chest": Building.Type.Container.TreasureChest).
 void UAthenaMarkerComponent::SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const FFortClientMarkerRequest& MarkerRequest)
 {
 #if WITH_SERVER_CODE
@@ -139,14 +140,23 @@ void UAthenaMarkerComponent::SendMarkerStatEvent(AFortPlayerControllerAthena* Co
     UFortItemDefinition* ItemDefinition = Pickup ? static_cast<UFortItemDefinition*>(Pickup->PrimaryPickupItemEntry.ItemDefinition) : nullptr;
     UFortRegisteredPlayerInfo* PlayerInfo = Controller->MyPlayerInfo;
     UFortQuestManager* QuestManager = PlayerInfo && Configuration::Get().IsBattleRoyale() ? PlayerInfo->GetAthenaQuestManager() : nullptr;
-    if (static_cast<uint8_t>(AthenaMarker) == Reflection::InvalidEnumValue || !ItemDefinition || !QuestManager)
+    if (static_cast<uint8_t>(AthenaMarker) == Reflection::InvalidEnumValue || !MarkedActor || (Pickup && !ItemDefinition) || !QuestManager)
     {
         return;
+    }
+    FGameplayTagContainer TargetTags;
+    if (ItemDefinition)
+    {
+        TargetTags = ItemDefinition->GameplayTags;
+    }
+    else
+    {
+        UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(MarkedActor), TargetTags);
     }
     FGameplayTagContainer SourceTags;
     FGameplayTagContainer ContextTags;
     QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
-    QuestManager->SendStatEvent(AthenaMarker, reinterpret_cast<UObject*>(Pickup), ItemDefinition->GameplayTags, SourceTags, ContextTags, 1, false);
+    QuestManager->SendStatEvent(AthenaMarker, reinterpret_cast<UObject*>(MarkedActor), TargetTags, SourceTags, ContextTags, 1, false);
 #endif
 }
 

@@ -118,6 +118,10 @@ public:
     DefineUProperty(TArray<FDamageDoneSourceInfo>, TotalDamageDoneTrackers)
     DefineUProperty(TArray<FDamageDoneTargetInfo>, TargetDamageDoneTrackers)
     static bool HasDamageDoneTrackers();
+    // The same by weapon and grouping (FDamageDoneInfo, laid out as FDamageDoneSourceInfo), 3.0 on: what the player controller's
+    // flush sends up to 10.20.
+    DefineUProperty(TArray<FDamageDoneSourceInfo>, DamageDone)
+    static bool HasDamageDone() { return Member_DamageDone.IsAvailable(); }
     // The pawn's FFortPawnStats row. Not replicated: each machine reads its own copy.
     DefineUStructProperty(FDataTableRowHandle, PawnStatHandle)
     // Its player state's movement attributes, for a player (replicated with the player state).

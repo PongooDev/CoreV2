@@ -535,6 +535,9 @@ namespace Finder
     // last write to edx before the call): 11.00's 20 load Kill, KillContribution, Visit, Land, Interact, Heal, PlaceTrap,
     // DownOrElim, StormPhase, WaveComplete, DistanceTraveled, the vehicle events and ComplexCustom, and no Damage.
     bool StrippedQuestStatEventCallsSend(uint8_t Type);
+    // Natives::AFortPlayerController_FlushDamageDone, once (logged): the function holding the stripped calls that send Damage
+    // with empty target tags of its own. False where the build has none of them (10.30 on).
+    bool ResolveFlushDamageDoneLive(uint8_t DamageType);
     // And the calls to the shared empty function in place of the stripped static team sender (6.00's TeamInteract): the
     // event's type, the instigating player controller, then the target, three tag containers, count and flush.
     const std::vector<uint8_t*>& StrippedQuestTeamStatEventCalls();

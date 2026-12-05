@@ -141,6 +141,19 @@ namespace
         // Popup_RevivedTeammate, AccoladeId_022_RevivePlayer, and revive_athena_player_swimming ask for it).
         FGameplayTagContainer TargetTags;
         UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(Revived), TargetTags);
+        // 9.40's "Revive a Friend in different matches" (revive_athena_player_friend) asks for a friend among the squadmates
+        // (ServerSendSquadFriend), as its "assist a friend" does of the eliminations' own senders.
+        const FName FriendTag(L"Quest.Metadata.InitiatorIsSquadFriend", FNAME_Find);
+        AFortPlayerStateAthena* const ReviverState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Reviver->PlayerState)));
+        AFortPlayerStateAthena* const RevivedState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<APawn*>(Revived)->PlayerState)));
+        if (!FriendTag.IsNone() && ReviverState && RevivedState && AFortPlayerStateAthena::HasFriendsInSquad())
+        {
+            const TArray<AFortPlayerStateAthena*>& Friends = ReviverState->FriendsInSquad;
+            if (Friends.Contains(RevivedState))
+            {
+                SourceTags.AddTag(FGameplayTag{ FriendTag });
+            }
+        }
         QuestManager->SendStatEvent(RevivePlayer, Revived, TargetTags, SourceTags, ContextTags, 1, false);
 #endif
     }

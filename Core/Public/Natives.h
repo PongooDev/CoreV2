@@ -871,6 +871,9 @@ namespace Natives
     // empty function in place of the typed wrapper (Finder::StrippedQuestStatEventCalls). Core sends the events itself.
     inline void (*UFortQuestManager_SendCustomStatEvent)(UFortQuestManager* This, const void* ObjectiveStat, int32_t Count, bool bForceFlush) = nullptr;
     inline bool UFortQuestManager_bStatEventsStripped = false;
+    // 6.00 to 10.20: sends a Damage event for each entry of the controller's pawn's recorded damage and empties it
+    // (9.00 0x17B45E0; Finder::ResolveFlushDamageDoneLive).
+    inline void (*AFortPlayerController_FlushDamageDone)(AFortPlayerController* This) = nullptr;
     // 7.40 on: UFortQuestManager's unreflected per-stat-event quest lists (TArray, Max_None of them, indexed by
     // EFortQuestObjectiveStatEvent), whose Num the listener check reads (Finder::ResolveQuestStatEventListenersLive).
     inline ptrdiff_t UFortQuestManager_StatEventQuestsOffset = -1;

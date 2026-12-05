@@ -15695,6 +15695,8 @@ namespace
 {
     std::vector<uint8_t*> StrippedStatEventCalls;
     std::vector<uint8_t*> StrippedTeamStatEventCalls;
+    // Of the first, those whose empty target tags are a local at [rsp+40h]: the flush of a pawn's recorded damage (IsStatEventCall).
+    std::vector<uint8_t*> StrippedDamageFlushCalls;
     // The vtable slot of the quest manager getter the senders call through (AFortPlayerController::GetQuestManager), a
     // player controller's slot: no game mode function is ever called there.
     int32_t StrippedStatEventsGetterSlot = -1;
@@ -15819,6 +15821,23 @@ namespace
             if (bReachesSite)
             {
                 return bTypeInCl;
+            }
+        }
+        return false;
+    }
+
+    // Whether the last immediate loaded into the type argument (mov dl, imm8 or mov edx, imm32) before the call is Type.
+    bool StatEventCallLoadsType(uintptr_t Site, uint8_t Type)
+    {
+        for (uintptr_t Address = Site - 2; Address + 0x40 > Site; --Address)
+        {
+            if (Byte(Address) == 0xB2 && Address + 2 <= Site)
+            {
+                return Byte(Address + 1) == Type;
+            }
+            if (Byte(Address) == 0xBA && Address + 5 <= Site && *reinterpret_cast<const uint32_t*>(Address + 1) < 0x100)
+            {
+                return *reinterpret_cast<const uint32_t*>(Address + 1) == Type;
             }
         }
         return false;
@@ -15962,6 +15981,7 @@ namespace
 
         StrippedStatEventCalls = std::move(Calls);
         StrippedTeamStatEventCalls = std::move(TeamCalls);
+        StrippedDamageFlushCalls = LocalFifthSlotCalls;
         StrippedStatEventsGetterSlot = GetterDisplacement % 8 == 0 ? GetterDisplacement / 8 : -1;
         Natives::UFortQuestManager_SendCustomStatEvent = reinterpret_cast<decltype(Natives::UFortQuestManager_SendCustomStatEvent)>(SendCustomStatEvent);
         Natives::UFortQuestManager_bStatEventsStripped = true;
@@ -15993,32 +16013,44 @@ const std::vector<uint8_t*>& Finder::StrippedQuestStatEventCalls()
     return StrippedStatEventCalls;
 }
 
-bool Finder::StrippedQuestStatEventCallsSend(uint8_t Type)
+bool Finder::ResolveFlushDamageDoneLive(uint8_t DamageType)
 {
-    for (uint8_t* Call : StrippedStatEventCalls)
+    static bool bSearched = false;
+    if (Natives::AFortPlayerController_FlushDamageDone || bSearched)
+    {
+        return Natives::AFortPlayerController_FlushDamageDone != nullptr;
+    }
+    bSearched = true;
+
+    // AFortPlayerController's (9.00 CL-6337466 0x17B45E0): GetQuestManager(Invalid) and the listener check, then DamageDone's
+    // entries (from 8.00 as Damage_OLD, 0x17B4715), TotalDamageDoneTrackers' (0x17B4885) and TargetDamageDoneTrackers'
+    // (0x17B4A04) as unflushed events about the pawn, and the arrays emptied. Called with the controller alone, from
+    // PawnPendingDestroy (0x17AF9F9) and AFortGameModeZone::Killed (0x1383CBB).
+    uintptr_t Flush = 0;
+    for (const uint8_t* Call : StrippedDamageFlushCalls)
     {
         const uintptr_t Site = reinterpret_cast<uintptr_t>(Call);
-        for (uintptr_t Address = Site - 2; Address + 0x40 > Site; --Address)
+        const uintptr_t Function = StatEventCallLoadsType(Site, DamageType) ? FunctionStart(Site) : 0;
+        if (Function && Flush && Function != Flush)
         {
-            if (Byte(Address) == 0xB2 && Address + 2 <= Site)
-            {
-                if (Byte(Address + 1) == Type)
-                {
-                    return true;
-                }
-                break;
-            }
-            if (Byte(Address) == 0xBA && Address + 5 <= Site && *reinterpret_cast<const uint32_t*>(Address + 1) < 0x100)
-            {
-                if (*reinterpret_cast<const uint32_t*>(Address + 1) == Type)
-                {
-                    return true;
-                }
-                break;
-            }
+            Log::Error(L"Finder: AFortPlayerController's recorded damage flush is ambiguous (0x{:X}, 0x{:X}), it runs only as a pawn dies", Flush - ImageBase(), Function - ImageBase());
+            return false;
         }
+        Flush = Function ? Function : Flush;
     }
-    return false;
+    if (!Flush)
+    {
+        Log::Info(L"Finder: no recorded damage flush in this build");
+        return false;
+    }
+    Natives::AFortPlayerController_FlushDamageDone = reinterpret_cast<decltype(Natives::AFortPlayerController_FlushDamageDone)>(Flush);
+    Log::Info(L"Finder: AFortPlayerController's recorded damage flush at 0x{:X}", Flush - ImageBase());
+    return true;
+}
+
+bool Finder::StrippedQuestStatEventCallsSend(uint8_t Type)
+{
+    return std::any_of(StrippedStatEventCalls.begin(), StrippedStatEventCalls.end(), [Type](const uint8_t* Call) { return StatEventCallLoadsType(reinterpret_cast<uintptr_t>(Call), Type); });
 }
 
 const std::vector<uint8_t*>& Finder::StrippedQuestTeamStatEventCalls()

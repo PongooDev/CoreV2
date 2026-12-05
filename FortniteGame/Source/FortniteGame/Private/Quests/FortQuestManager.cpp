@@ -38,6 +38,7 @@
 #include "Weapons/FortWeapon.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
+#include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -690,6 +691,24 @@ namespace
             if (Natives::AFortPlayerStateAthena_LastKillDistance > 0)
             {
                 Context.Numbers[L"athena.killdistance"] = *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_LastKillDistance);
+            }
+            // Before 11.00 no code left writes it for a player's elimination (6.21's +0xD34, 7.10's +0xD64, 9.00's +0xDA4 are only
+            // read): 11.00's death handling, which sends DownOrElim too, does, as the two pawns' distance in metres (11.11
+            // 0x13B5347). "Eliminate an opponent from at least 50m away" and "from less than 5m away" ask for it. The Kill
+            // event's target is AFortGameModeZone::Killed's dead pawn (its r9: 6.21 0xEFA412, 7.10 0xF04E22, 9.00 0x138377B,
+            // 10.40 0x159CCD6). A driver or a passenger still possesses their own pawn, a B.R.U.T.E.'s driver the mech they sit
+            // in; one who flies a Guided Missile possesses the missile, so their own pawn is the one it names.
+            static const bool bWritesLastKillDistance = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"DownOrElim") != Reflection::InvalidEnumValue;
+            const APawn* const DeadPawn = bWritesLastKillDistance ? nullptr : Cast<APawn>(TargetObject);
+            AFortPawn* KillerPawn = DeadPawn ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
+            if (AFortRemoteControlledPawnAthena* const Missile = Cast<AFortRemoteControlledPawnAthena>(reinterpret_cast<UObject*>(KillerPawn)))
+            {
+                KillerPawn = AFortRemoteControlledPawnAthena::HasControllingPlayerPawn() ? Cast<AFortPawn>(static_cast<FWeakObjectPtr>(Missile->ControllingPlayerPawn).Get()) : nullptr;
+            }
+            if (KillerPawn && AFortPawn::FindStaticFunction_IsDead() && !KillerPawn->IsDead())
+            {
+                constexpr float CentimetresToMetres = 0.01f;
+                Context.Numbers[L"athena.killdistance"] = KillerPawn->GetDistanceTo(DeadPawn) * CentimetresToMetres;
             }
             // Team Rumble's score medals (TeamRumble_Medal_ScoreMedal*, "Athena.TeamScore >= 50"): the player's team's
             // score, which CL-9562734's context reads from the controller's team info (movd xmm0, [rbx+370h] at 0x1B7BD79,

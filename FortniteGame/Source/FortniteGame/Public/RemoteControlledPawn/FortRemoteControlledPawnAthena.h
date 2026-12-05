@@ -10,4 +10,9 @@
 class AFortRemoteControlledPawnAthena : public AFortPlayerPawnAthena
 {
     DefineUnrealClass(AFortRemoteControlledPawnAthena, FortniteGame)
+
+public:
+    // The player's own pawn, which waits where they fired it (TWeakObjectPtr<AFortPlayerPawnAthena>).
+    DefineUProperty(FWeakObjectPtr, ControllingPlayerPawn)
+    static bool HasControllingPlayerPawn() { return Member_ControllingPlayerPawn.IsAvailable(); }
 };

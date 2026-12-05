@@ -28,6 +28,7 @@ public:
     DefineUProperty(UObject*, StartupInventory)
     DefineOptionalUProperty(UObject*, CacheInventoryDigestedSkillSet)
     DefineUStructProperty(FFortAthenaLoadout, CosmeticLoadoutBC)
+    static bool HasInventory() { return StaticClass() && Member_Inventory.IsAvailable(); }
     static bool HasStartupInventory() { return StaticClass() && Member_Inventory.IsAvailable() && Member_StartupInventory.IsAvailable() && Member_CosmeticLoadoutBC.IsAvailable(); }
     static int32_t StartupInventoryOffset() { return Member_StartupInventory.GetOffsetChecked(); }
 

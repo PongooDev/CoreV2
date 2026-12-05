@@ -19,6 +19,7 @@ class ABuildingContainer;
 class ABuildingSMActor;
 class AFortAthenaAircraft;
 class AFortGameModeAthena;
+class AFortInventory;
 class AFortPawn;
 class AFortPickup;
 class AFortPlayerPawnAthena;
@@ -711,6 +712,18 @@ private:
     // DeathSpot, its spot around the body (AFortPlayerControllerAthena::GetInventoryDropSpots).
     void DropItem(UFortItemDefinition* Definition, int32_t Count, int32_t LoadedAmmo, const FVector* DeathSpot = nullptr);
     void DropInventory();
+    // What the bot holds, in the bot's own replicated AFortInventory (AFortAthenaAIBotController::Inventory, 8.20+): the
+    // inventory its controller hands out as an inventory owner (8.51's IFortInventoryOwnerInterface, which the bot
+    // controller implements and whose RemoveInventoryItem Core restores), and the one a spectating player's HUD reads for
+    // the followed player (8.51's UAthenaSpectatorBuildCountBase takes a world item list, UAthenaRemotePlayerViewData the
+    // materials). The brain keeps the bot's items itself, so every change of them is mirrored into it (#937). Nothing
+    // before 8.20, where Core's bot is a plain AAIController with no such inventory.
+    void SyncSpectatorInventory();
+    // That inventory, spawned on first use the way a player controller's world inventory is; null where the build has
+    // none (before 8.20).
+    AFortInventory* SpectatorInventory();
+    // Everything the mirror holds leaves it: the bot starts over (a death's drop, a respawn, the bus).
+    void ClearSpectatorInventory();
     // What the playlist's AFortAthenaMutator_ItemDropOnDeath leaves where a player who comes back died (CoreV2 #537).
     void DropItemsOnDeathBeforeRespawning();
     void ApplyStartingHealth();
@@ -831,6 +844,22 @@ private:
     // Set when the building's resource spawn credited the bot during a swing.
     bool bHarvestCredited = false;
     int32_t Materials[3] = {};
+    // What the bot's AFortInventory holds, as SyncSpectatorInventory last left it: one entry per item, with the guid it
+    // has there (a weapon's is the brain's own, the pickaxe's, a healing item's and a material's are kept beside it).
+    struct FCoreAthenaBotSpectatorItem
+    {
+        UFortItemDefinition* Definition = nullptr;
+        FGuid Guid;
+        int32_t Count = 0;
+        int32_t LoadedAmmo = 0;
+    };
+    std::vector<FCoreAthenaBotSpectatorItem> SpectatorItems;
+    std::map<UFortItemDefinition*, FGuid> SpectatorConsumableGuids;
+    FGuid SpectatorMaterialGuids[3];
+    FGuid SpectatorPickaxeGuid;
+    // The bot's inventory, looked for once (null where the build has none).
+    AFortInventory* SpectatorInventoryPtr = nullptr;
+    bool bSpectatorInventoryLooked = false;
     // DefensiveBuilding's CanBuildNextTimeDelay and the bunker perk's cooldown: no build of that kind before these times.
     float NextDefensiveBuildTime = 0.0f;
     float NextBunkerTime = 0.0f;

@@ -9,6 +9,7 @@
 #include "Abilities/GameplayAbility.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingSMActor.h"
@@ -51,6 +52,7 @@
 #include "Heroes/FortHero.h"
 #include "Heroes/FortHeroType.h"
 #include "Kismet/GameplayStatics.h"
+#include "Items/FortInventory.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
@@ -2274,6 +2276,190 @@ void FCoreAthenaBotController::DestroyController(AAIController* AIController)
         !BotState ? L"no player state" : Players <= 0 ? L"its player state destroyed first" : L"the game mode's Logout takes its player state", Players);
 }
 
+AFortInventory* FCoreAthenaBotController::SpectatorInventory()
+{
+#if WITH_SERVER_CODE
+    if (!bSpectatorInventoryLooked)
+    {
+        bSpectatorInventoryLooked = true;
+        // 8.20+: Epic's bot controller, which owns the AFortInventory a spectating player's HUD reads for the bot (the
+        // world inventory of the inventory owner its controller is). Older builds give a bot a plain AAIController, which
+        // owns none, and the class has no Inventory member where it isn't reflected.
+        AAIController* const BotController = Controller.Get();
+        UClass* const BotClass = AFortAthenaAIBotController::HasInventory() ? AFortAthenaAIBotController::StaticClass() : nullptr;
+        if (BotController && BotClass && reinterpret_cast<UObject*>(BotController)->IsA(BotClass))
+        {
+            AFortAthenaAIBotController* const EpicBot = reinterpret_cast<AFortAthenaAIBotController*>(BotController);
+            if (!EpicBot->Inventory)
+            {
+                EpicBot->InitializeInventory();
+            }
+            SpectatorInventoryPtr = EpicBot->Inventory;
+        }
+    }
+#endif
+    return SpectatorInventoryPtr;
+}
+
+void FCoreAthenaBotController::SyncSpectatorInventory()
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const BotInventory = SpectatorInventory();
+    if (!BotInventory)
+    {
+        return;
+    }
+    // What the bot has now: its pickaxe, each weapon by the guid the brain gave it, each healing item and each material
+    // kind. A player's resource item is in its inventory once it has any of it and stays at nothing once spent, so a
+    // material's guid stays once made; the brain keys the healing items by definition, which is what their guids are
+    // kept for here.
+    std::vector<FCoreAthenaBotSpectatorItem> Wanted;
+    Wanted.reserve(WeaponList.size() + Consumables.size() + 4);
+    if (UFortWeaponItemDefinition* const Pickaxe = GetPickaxeWeapon())
+    {
+        if (!SpectatorPickaxeGuid.IsValid())
+        {
+            SpectatorPickaxeGuid = FGuid::NewGuid();
+        }
+        Wanted.push_back({ static_cast<UFortItemDefinition*>(Pickaxe), SpectatorPickaxeGuid, 1, 0 });
+    }
+    for (const FCoreAthenaBotWeapon& Weapon : WeaponList)
+    {
+        if (!Weapon.WeaponDefinition || !Weapon.ItemGuid.IsValid())
+        {
+            continue;
+        }
+        Wanted.push_back({ static_cast<UFortItemDefinition*>(Weapon.WeaponDefinition), Weapon.ItemGuid, 1, Weapon.LoadedAmmo });
+    }
+    for (const auto& Consumable : Consumables)
+    {
+        if (!Consumable.first || Consumable.second <= 0)
+        {
+            continue;
+        }
+        FGuid& Guid = SpectatorConsumableGuids[Consumable.first];
+        if (!Guid.IsValid())
+        {
+            Guid = FGuid::NewGuid();
+        }
+        Wanted.push_back({ Consumable.first, Guid, Consumable.second, 0 });
+    }
+    UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
+    UFortItemDefinition* const ResourceItems[3] = { GameData ? static_cast<UFortItemDefinition*>(GameData->GetWoodItemDefinition()) : nullptr,
+        GameData ? static_cast<UFortItemDefinition*>(GameData->GetStoneItemDefinition()) : nullptr,
+        GameData ? static_cast<UFortItemDefinition*>(GameData->GetMetalItemDefinition()) : nullptr };
+    for (int32_t Kind = 0; Kind < 3; ++Kind)
+    {
+        if (!ResourceItems[Kind] || (Materials[Kind] <= 0 && !SpectatorMaterialGuids[Kind].IsValid()))
+        {
+            continue;
+        }
+        if (!SpectatorMaterialGuids[Kind].IsValid())
+        {
+            SpectatorMaterialGuids[Kind] = FGuid::NewGuid();
+        }
+        Wanted.push_back({ ResourceItems[Kind], SpectatorMaterialGuids[Kind], Materials[Kind] > 0 ? Materials[Kind] : 0, 0 });
+    }
+
+    // What left the bot's hands leaves its inventory, as the game's own list drops it.
+    for (size_t Index = 0; Index < SpectatorItems.size();)
+    {
+        const FGuid Guid = SpectatorItems[Index].Guid;
+        bool bKept = false;
+        for (const FCoreAthenaBotSpectatorItem& Item : Wanted)
+        {
+            if (Item.Guid == Guid)
+            {
+                bKept = true;
+                break;
+            }
+        }
+        if (bKept)
+        {
+            ++Index;
+            continue;
+        }
+        BotInventory->RemoveWorldItem(BotInventory->FindWorldItem(Guid));
+        SpectatorItems.erase(SpectatorItems.begin() + static_cast<ptrdiff_t>(Index));
+    }
+
+    // What it took on goes in, and the rest is brought up to what the brain has (a stack's count, a magazine), each as
+    // the game's own inventory changes an item: SetNumInStack and SetLoadedAmmo, then the local update.
+    for (const FCoreAthenaBotSpectatorItem& Item : Wanted)
+    {
+        FCoreAthenaBotSpectatorItem* Held = nullptr;
+        for (FCoreAthenaBotSpectatorItem& Other : SpectatorItems)
+        {
+            if (Other.Guid == Item.Guid)
+            {
+                Held = &Other;
+                break;
+            }
+        }
+        UFortWorldItem* WorldItem = BotInventory->FindWorldItem(Item.Guid);
+        if (!WorldItem)
+        {
+            // A temporary item instance, its entry the guid, count and magazine the bot has, added as the item list
+            // holds it (the same way the bot's startup inventory is made).
+            WorldItem = Cast<UFortWorldItem>(Item.Definition->CreateTemporaryItemInstanceBP(Item.Count, -1));
+            if (!WorldItem)
+            {
+                continue;
+            }
+            FFortItemEntry& Entry = WorldItem->ItemEntry;
+            Entry.ItemGuid = Item.Guid;
+            Entry.Count = Item.Count;
+            Entry.LoadedAmmo = Item.LoadedAmmo;
+            BotInventory->AddWorldItem(WorldItem);
+            SpectatorItems.push_back(Item);
+            continue;
+        }
+        if (!Held)
+        {
+            SpectatorItems.push_back(Item);
+            continue;
+        }
+        if (Held->Count != Item.Count)
+        {
+            BotInventory->UpdateWorldItemCount(WorldItem, Item.Count);
+            Held->Count = Item.Count;
+        }
+        if (Held->LoadedAmmo != Item.LoadedAmmo)
+        {
+            BotInventory->UpdateWorldItemLoadedAmmo(WorldItem, Item.LoadedAmmo);
+            Held->LoadedAmmo = Item.LoadedAmmo;
+        }
+    }
+    // A line so the bot's items reaching that inventory can be checked from a server log (#937).
+    static int32_t Logged = 0;
+    if (Logged++ < 3)
+    {
+        Log::Info(L"Battle Royale bots: {} holds {} item(s) in its own inventory ({} wood, {} stone, {} metal)", BotName, SpectatorItems.size(), Materials[0], Materials[1], Materials[2]);
+    }
+#endif
+}
+
+void FCoreAthenaBotController::ClearSpectatorInventory()
+{
+#if WITH_SERVER_CODE
+    // Only one this bot already has: a bot that never held anything has none to clear, and none is made for it here.
+    for (const FCoreAthenaBotSpectatorItem& Item : SpectatorItems)
+    {
+        if (SpectatorInventoryPtr)
+        {
+            SpectatorInventoryPtr->RemoveWorldItem(SpectatorInventoryPtr->FindWorldItem(Item.Guid));
+        }
+    }
+    SpectatorItems.clear();
+    SpectatorConsumableGuids.clear();
+    for (int32_t Kind = 0; Kind < 3; ++Kind)
+    {
+        SpectatorMaterialGuids[Kind] = FGuid();
+    }
+    SpectatorPickaxeGuid = FGuid();
+#endif
+}
+
 void FCoreAthenaBotController::ClearInventory()
 {
     WeaponList.clear();
@@ -2287,6 +2473,7 @@ void FCoreAthenaBotController::ClearInventory()
     EquippedIndex = -1;
     EquippedWeapon = nullptr;
     bPickaxeEquipped = false;
+    ClearSpectatorInventory();
 }
 
 void FCoreAthenaBotController::TickWarmup(float Now, float DeltaSeconds)
@@ -5669,6 +5856,8 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
     {
         return false;
     }
+    // What the bot holds, in the inventory a spectator reads for it (#937).
+    SyncSpectatorInventory();
     return true;
 #else
     return false;
@@ -7311,6 +7500,7 @@ void FCoreAthenaBotController::OnResourcesHarvested(ABuildingSMActor* Building, 
     // A player's materials stop at the item's stack size (999 on 3.x).
     const int32_t MaxStack = ResourceItem->MaxStackSize > 0 ? static_cast<int32_t>(ResourceItem->MaxStackSize) : 999;
     Materials[Kind] = std::min(Materials[Kind] + Count, MaxStack);
+    SyncSpectatorInventory();
     static int32_t Logged = 0;
     if (Logged++ < 8 || bDestroyed)
     {
@@ -8295,6 +8485,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
         NameOf(reinterpret_cast<UObject*>(Building)), Building->DescribeTeamsForEditDiagnostic());
     UAthenaNavSystem::AddDirtyArea(Building);
     Materials[Kind] -= BuildingPieceCost;
+    SyncSpectatorInventory();
     ++PiecesBuilt;
     static int32_t Logged = 0;
     if (Logged++ < 24)
@@ -9608,6 +9799,8 @@ void FCoreAthenaBotController::DropInventory()
     {
         Log::Info(L"Battle Royale bots: {} keeps {} items, the game state's mutators say so, and drops {}", BotName, Kept, Drops.size());
     }
+    // What it dropped left its inventory; what a mutator kept stays in it.
+    SyncSpectatorInventory();
     HarvestTarget = nullptr;
     EquippedIndex = -1;
 #endif
@@ -9684,6 +9877,7 @@ bool FCoreAthenaBotController::Heal(float Now)
         {
             Consumables.erase(HealingItem);
         }
+        SyncSpectatorInventory();
         CancelHeal();
         NextHealCheck = Now + 0.5f;
         return true;
@@ -10116,6 +10310,8 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     Materials[0] = KeptMaterials[0];
     Materials[1] = KeptMaterials[1];
     Materials[2] = KeptMaterials[2];
+    // ClearInventory emptied the mirror; what the bot kept comes back into it.
+    SyncSpectatorInventory();
     CurrentTarget = nullptr;
     LastAttacker = nullptr;
     Downer = nullptr;

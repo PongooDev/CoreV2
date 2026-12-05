@@ -3146,10 +3146,17 @@ void FCoreAthenaBotController::FreeFalling(float Now)
     {
         DiveHeading = Direction;
     }
-    if (AAIController* AIController = Controller.Get(); AIController && (bWantsDive != bDiving || Now >= NextShotTime))
+    // The view the movement reads is the controller's control rotation (8.51 0x14EC3A0, the view from 0x14EA340), which
+    // AAIController turns to its focal point. The point lies 1 km ahead and follows each turn of the heading. 10 m ahead
+    // and set once a second, it fell behind a bot at the skydive's 15 m/s within the second, and over the spot it stayed
+    // the old way after the heading turned: the bot looked back (the dot under 0.4), took the passive control's 1200 u/s
+    // for most of its fall and landed long after the players (CoreV2 #925).
+    const bool bHeadingTurned = DiveHeading.SizeSquared() > 0.01f && (DiveHeading | FocalHeading) < 0.996f;
+    if (AAIController* AIController = Controller.Get(); AIController && (bWantsDive != bDiving || bHeadingTurned || Now >= NextShotTime))
     {
         NextShotTime = Now + 1.0f;
-        AIController->SetFocalPoint(FVector(Location.X + DiveHeading.X * 1000.0f, Location.Y + DiveHeading.Y * 1000.0f, Location.Z));
+        FocalHeading = DiveHeading;
+        AIController->SetFocalPoint(FVector(Location.X + DiveHeading.X * 100000.0f, Location.Y + DiveHeading.Y * 100000.0f, Location.Z));
         if (bWantsDive && !bDiving)
         {
             Log::Info(L"Battle Royale bots: {} dives at {:.0f} m up, {:.0f} m from its spot", BotName, Height / 100.0f, Distance / 100.0f);

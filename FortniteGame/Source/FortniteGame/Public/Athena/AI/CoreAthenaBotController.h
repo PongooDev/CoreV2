@@ -1047,6 +1047,8 @@ private:
     // Skydiving: diving (the skydive's active control), and the heading it dives along.
     bool bDiving = false;
     FVector DiveHeading;
+    // The heading the controller's focal point was last put along.
+    FVector FocalHeading;
     // The bot was put in a vortex and lands past it.
     bool bLeavingVortex = false;
     // The fall's progress down: the lowest the pawn has been (0 time: not measured yet) and when it got there; how often

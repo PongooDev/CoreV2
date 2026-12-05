@@ -19509,6 +19509,32 @@ uint8_t* Finder::StrippedBodyCall(UFunction* Function, bool (*Stripped)(uintptr_
     return End && End - Exec <= 0x300 ? StrippedCallIn(Exec, Stripped) : nullptr;
 }
 
+ptrdiff_t Finder::GhostAbilityEndedDelegateOffset(UFunction* HandleAbilityEnded)
+{
+    const uintptr_t Exec = HandleAbilityEnded ? reinterpret_cast<uintptr_t>(HandleAbilityEnded->GetNativeFunc()) : 0;
+    const auto Calls = IsInText(Exec) && Finder::FunctionEnd(Exec) ? Finder::DecodedDirectCalls(Exec) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    // The exec ends with the struct parameter's destructor where the build gives it one.
+    for (auto It = Calls.rbegin(); It != Calls.rend(); ++It)
+    {
+        const uintptr_t Body = It->second;
+        const uintptr_t End = Finder::FunctionStart(Body) == Body ? Finder::FunctionEnd(Body) : 0;
+        ptrdiff_t Offset = -1;
+        for (uintptr_t Site = Body; End && Site + 12 <= End; ++Site)
+        {
+            // rcx from any register but rsp and r12, which need another byte.
+            if ((Byte(Site) == 0x48 || Byte(Site) == 0x49) && Byte(Site + 1) == 0x8D && (Byte(Site + 2) & 0xF8) == 0x88 && Byte(Site + 2) != 0x8C && Byte(Site + 7) == 0xE8)
+            {
+                Offset = *reinterpret_cast<const int32_t*>(Site + 3);
+            }
+        }
+        if (Offset > 0)
+        {
+            return Offset;
+        }
+    }
+    return -1;
+}
+
 bool Finder::ExecRunsStub(UFunction* Function)
 {
     const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;

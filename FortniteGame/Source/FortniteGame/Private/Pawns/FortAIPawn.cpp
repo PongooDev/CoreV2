@@ -232,8 +232,11 @@ void AFortAIPawn::DropLoot(const FFortAIPawnLootDropData& LootDropData, const FG
 
     // The item cache (the account item drop) has its own switch, which nothing left in the client exe reads.
     const UFortRuntimeOptions* Options = UFortRuntimeOptions::Get();
-    const bool bEnemyItemCacheDrops = Options && UFortRuntimeOptions::HasSTWEnemyItemCacheDrops() && Options->bEnableSTWEnemyItemCacheDrops;
     UWorld* World = GetWorld();
+    // So has the game mode: the dungeons, Frostnite, Challenge the Horde and the Mythic Storm King give none.
+    const AFortGameModeZone* const GameMode = World ? Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+    const bool bEnemyItemCacheDrops = Options && UFortRuntimeOptions::HasSTWEnemyItemCacheDrops() && Options->bEnableSTWEnemyItemCacheDrops
+        && (!GameMode || GameMode->AllowsEnemyAIItemCacheLootDrops());
     AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     const int32_t WorldLevel = GameState ? static_cast<int32_t>(GameState->WorldLevel) : 0;
     const FVector Location = GetTransform().GetLocation();
@@ -372,6 +375,58 @@ void AFortAIPawn::GiveAmmo(int32_t AmmoQuantity)
 #endif
 }
 
+void AFortAIPawn::RegisterAdditionalGameplayModifiers(const TArray<UFortGameplayModifierItemDefinition*>& ModifierDefinitions)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority)
+    {
+        return;
+    }
+    int32_t Applied = 0;
+    for (UFortGameplayModifierItemDefinition* const Modifier : ModifierDefinitions)
+    {
+        if (!Modifier)
+        {
+            continue;
+        }
+        if (Member_AdditionalModifierDefinitions.IsAvailable())
+        {
+            AdditionalModifierDefinitions.Add(Modifier);
+        }
+        Applied += AFortGameStateZone::ApplyModifierToActor(Modifier, reinterpret_cast<UObject*>(this), reinterpret_cast<UObject*>(this)) ? 1 : 0;
+    }
+    ForceNetUpdate();
+    Log::Info(L"AFortAIPawn::RegisterAdditionalGameplayModifiers: {} of {} modifiers on {}", Applied, ModifierDefinitions.Num(), GetName().ToStdString());
+#endif
+}
+
+void AFortAIPawn::SetDisplayName(const FText& Name)
+{
+#if WITH_SERVER_CODE
+    if (Role == ROLE_Authority && HasDisplayName())
+    {
+        DisplayName = Name;
+        ForceNetUpdate();
+    }
+#endif
+}
+
+void AFortAIPawn::RegisterAdditionalGameplayModifiersCall(UObject* This, const TArray<UFortGameplayModifierItemDefinition*>* ModifierDefinitions)
+{
+    if (AFortAIPawn* const Pawn = ModifierDefinitions ? Cast<AFortAIPawn>(This) : nullptr)
+    {
+        Pawn->RegisterAdditionalGameplayModifiers(*ModifierDefinitions);
+    }
+}
+
+void AFortAIPawn::SetDisplayNameCall(UObject* This, const FText* Name)
+{
+    if (AFortAIPawn* const Pawn = Name ? Cast<AFortAIPawn>(This) : nullptr)
+    {
+        Pawn->SetDisplayName(*Name);
+    }
+}
+
 DEFINE_FUNCTION(AFortAIPawn::execGiveAmmo)
 {
     P_GET_PROPERTY(UIntProperty, Z_Param_AmmoQuantity);
@@ -384,6 +439,16 @@ DEFINE_FUNCTION(AFortAIPawn::execGiveAmmo)
 void AFortAIPawn::HookNatives()
 {
 #if WITH_SERVER_CODE
+    for (const auto& [Function, Name, Body] : { std::tuple{ FindStaticFunction_RegisterAdditionalGameplayModifiers(), L"AFortAIPawn::RegisterAdditionalGameplayModifiers", reinterpret_cast<void*>(&RegisterAdditionalGameplayModifiersCall) },
+             std::tuple{ FindStaticFunction_SetDisplayName(), L"AFortAIPawn::SetDisplayName", reinterpret_cast<void*>(&SetDisplayNameCall) } })
+    {
+        uint8_t* const Call = Function && (Natives::FFrame_Step || Finder::ResolveScriptFrame()) ? Finder::ImplementationCall(Function) : nullptr;
+        if (Call && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
+        {
+            Hooks::RedirectCall(Name, Call, Body);
+        }
+    }
+
     // GiveAmmo came with 5.30 (no earlier SDK has it). Its exec steps the int and calls the shared empty function
     // (6.31 0x14EDA70, 7.00 0x14BF390, 7.10 0x150AB80: nullsub_2).
     UFunction* const Function = FindStaticFunction_GiveAmmo();

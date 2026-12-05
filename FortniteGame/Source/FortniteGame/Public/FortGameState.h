@@ -10,6 +10,7 @@
 #include "Misc/DateTime.h"
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
+#include "UObject/Stack.h"
 
 class AFortMissionManager;
 class AFortPlayerState;
@@ -299,6 +300,8 @@ public:
     DefineUFunction(RegisterGameplayModifier)
     DefineUFunction(UnregisterGameplayModifier)
     DefineUFunction(OnWaveBasedModifiersAppliedMulticast)
+    // 11.20+.
+    DefineUFunction(SetWorldLootLevel)
     // The game's own, through their UFunctions. Registering spawns the modifier's mutators and shows it in the HUD, but
     // gives it to no actor that is already there.
     FActiveGameplayModifierHandle RegisterGameplayModifier(UFortGameplayModifierItemDefinition* InModifierToRegister, int32_t Expiration);
@@ -308,6 +311,15 @@ public:
     void ApplyTieredModifierSet(const TStructArray<FTieredModifierSetData>& ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
         FFortBuildingRandomList* ModifiersRRV, TArray<FActiveGameplayModifierHandle>& OutAppliedModifiers);
     static void HookApplyTieredModifierSet();
+    // One modifier's persistent effects and ability sets from Source on Target, as its delivery requirements allow, without
+    // making it one of the zone's. False when the build's function or an ability system is missing.
+    static bool ApplyModifierToActor(UFortGameplayModifierItemDefinition* Modifier, UObject* Source, UObject* Target);
+
+    // The level the zone's loot is picked at, which UFortKismetLibrary::GetLootLevel reads (11.20 CL-10297577 +0x2C4). Its
+    // exec (0x1F81FE0) calls the shared empty function. Mission_Starlight raises it by 1 in a dungeon's third and fourth area.
+    void SetWorldLootLevel(int32_t NewLootLevel);
+    DECLARE_FUNCTION(execSetWorldLootLevel);
+    static void HookNatives();
 
     // The gameplay votes' server side (5.0+, used from 5.10), which the build strips. 5.0-5.21: ServerBeginGameplayVote
     // keeps only its refusal of a second vote of a type (CL-4240749 0xE1DCF0), ServerSubmitGameplayVote and

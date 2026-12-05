@@ -5,9 +5,11 @@
 #include "Abilities/FortPlayerAttrSet.h"
 #include "Building/BuildingSMActor.h"
 #include "Engine/DataTable.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "FortGameModeZone.h"
 #include "FortWorldManager.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
@@ -401,6 +403,13 @@ bool UFortLootPackage::PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop
         return false;
     }
 
+    // The zone's own weights for a pick that brings none.
+    if (!NamedWeightsMap && FFortLootPackageData::HasNamedWeightMult() && Natives::GWorld && *Natives::GWorld)
+    {
+        const AFortGameModeZone* const GameMode = Cast<AFortGameModeZone>(reinterpret_cast<UObject*>((*Natives::GWorld)->GetAuthGameMode()));
+        NamedWeightsMap = GameMode ? GameMode->GetZoneLootNamedWeights() : nullptr;
+    }
+
     const int32_t NumBefore = OutLootToDrop.Num();
     const FName LootPackage = bPreview ? static_cast<FName>(TierData->LootPreviewPackage) : static_cast<FName>(TierData->LootPackage);
     const float NumLootPackageDrops = TierData->NumLootPackageDrops;
@@ -483,7 +492,8 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
     // NamedWeightMult GW.DrumGun) have Weight 0 and get AthenaGameData's GW.DrumGun (0.85) once it is unvaulted, and
     // Frostnite's supply drops' TrapPatrolWard 0 takes its rows out either way.
     const bool bNamedWeights = NamedWeightsMap && NamedWeightsMap->Num() > 0 && FFortLootPackageData::HasNamedWeightMult();
-    const auto RowWeight = [NamedWeightsMap, bNamedWeights](FFortLootPackageData& Row)
+    // The named weight takes the row out when it isn't above 0 (the dungeons' -10000 for ingredients).
+    const auto RowWeight = [NamedWeightsMap, bNamedWeights](FFortLootPackageData& Row, bool* bOutTakenOut = nullptr)
     {
         const float Weight = Row.Weight;
         if (!bNamedWeights)
@@ -500,7 +510,11 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
         {
             if (Pair.Key == NamedWeightMult)
             {
-                return Pair.Value;
+                if (bOutTakenOut)
+                {
+                    *bOutTakenOut = Pair.Value <= 0.0f;
+                }
+                return FMath::Max(Pair.Value, 0.0f);
             }
         }
         return Weight;
@@ -508,6 +522,7 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
 
     std::vector<FFortLootPackageData*> Rows;
     float TotalWeight = 0.0f;
+    bool bAnyTakenOut = false;
     for (UDataTable* Table : GameData->GetLootPackageDataTables())
     {
         UScriptStruct* RowStruct = Table->RowStruct;
@@ -520,13 +535,20 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
             FFortLootPackageData* Row = reinterpret_cast<FFortLootPackageData*>(Pair.Value);
             if (Row && PackageRowMatches(*Row, LootPackageName, LootPackageCategory, ContextTags, WorldLevel))
             {
-                Rows.push_back(Row);
-                TotalWeight += RowWeight(*Row);
+                bool bTakenOut = false;
+                const float Weight = RowWeight(*Row, &bTakenOut);
+                bAnyTakenOut |= bTakenOut;
+                if (!bTakenOut)
+                {
+                    Rows.push_back(Row);
+                    TotalWeight += Weight;
+                }
             }
         }
     }
 
-    if (TotalWeight == 0.0f)
+    // With every row taken out the package gives nothing.
+    if (TotalWeight == 0.0f && !bAnyTakenOut)
     {
         std::wstring Message = std::format(L"Loot Package {} has no valid weights with the following data:\nLootPackageCategory: {}\nWorldLevel: {}\nTags: ", LootPackageName.ToStdString(), LootPackageCategory, WorldLevel);
         const TArray<FGameplayTag>& Tags = ContextTags.GameplayTags;

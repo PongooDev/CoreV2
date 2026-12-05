@@ -486,6 +486,7 @@ static void InstallHooks()
         AFortPlayerControllerDeployableBase::HookVTables();
         UFortDeployableBaseLibrary::HookNatives();
         AFortGameStateZone::HookApplyTieredModifierSet();
+        AFortGameStateZone::HookNatives();
         AFortQuickBars::HookVTables();
         AFortPickup::HookVTables();
         AFortPickup::HookNatives();

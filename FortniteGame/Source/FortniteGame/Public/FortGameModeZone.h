@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Containers/Map.h"
+#include "Containers/ScriptMap.h"
 #include "FortGameMode.h"
 #include "UObject/ScriptDelegates.h"
 #include "UObject/Stack.h"
@@ -26,8 +28,18 @@ struct FItemAndCount
 class AFortGameModeZone : public AFortGameMode
 {
     DefineUnrealClass(AFortGameModeZone, FortniteGame)
+    DefineBitfieldUProperty(bAllowEnemyAIItemCacheLootDrops)
 
 public:
+    // The named weights of every loot pick in the zone (the dungeons': no ingredients, no Ward traps). Nothing in the
+    // client exe reads it but its setter.
+    DefineUProperty(FScriptMap, ZoneLootNamedWeightsMapOverride)
+    const TMap<FName, float>* GetZoneLootNamedWeights() const
+    {
+        return Member_ZoneLootNamedWeightsMapOverride.IsAvailable() ? reinterpret_cast<const TMap<FName, float>*>(&GetMember_ZoneLootNamedWeightsMapOverride()) : nullptr;
+    }
+    // Whether an enemy may drop an item cache.
+    bool AllowsEnemyAIItemCacheLootDrops() const { return !Member_bAllowEnemyAIItemCacheLootDrops.IsAvailable() || bAllowEnemyAIItemCacheLootDrops; }
     DefineUProperty(AFortAIDirector*, AIDirector)
     DefineUProperty(AFortAIGoalManager*, AIGoalManager)
     DefineUProperty(AActor*, ActiveSpawnPad)

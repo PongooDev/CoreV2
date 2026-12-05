@@ -878,6 +878,11 @@ namespace Finder
     uint8_t* StrippedCallIn(uintptr_t Function, bool (*Stripped)(uintptr_t));
     // StrippedCallIn for an exec: its call of the native's stripped body.
     uint8_t* StrippedBodyCall(UFunction* Function, bool (*Stripped)(uintptr_t));
+    // The multicast delegate UFortControllerComponent_Ghost::HandleAbilityEnded unbinds itself from, in the component's
+    // player controller: lea rcx, [controller + offset]; call Compact, the last such lea of its body (11.20 CL-10297577 0x16832D0,
+    // +0x1090). -1 when it isn't there.
+    ptrdiff_t GhostAbilityEndedDelegateOffset(UFunction* HandleAbilityEnded);
+
     // Whether the native's exec ends in a stub (IsStubFunction): its last call, or the tail jump of one without a frame.
     bool ExecRunsStub(UFunction* Function);
     // UFortMinigameItemListComponent::OnRep_ItemListData's loaded callback's call of the stripped

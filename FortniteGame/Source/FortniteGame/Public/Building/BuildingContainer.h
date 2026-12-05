@@ -61,6 +61,8 @@ public:
     DefineUProperty(float, LootTossSpeed_Athena)
     DefineUProperty(float, LootTossConeHalfAngle_Athena)
     DefineBitfieldUProperty(bStartAlreadySearched_Athena)
+    // The dungeons' treasure urns: the loot is tossed out, as Battle Royale's is.
+    DefineBitfieldUProperty(bForceTossLootOnSpawn)
     // From 3.2: PostUpdate keeps the random list's next value here for InitializeTierGroupData's show roll.
     DefineUProperty(float, SavedReservedRandomValueResult)
 
@@ -99,6 +101,9 @@ private:
     void ApplyRandomUpgradeAgain(float RolledChance);
     static void LogRandomUpgrades(UWorld* World);
     bool StartsAlreadySearched();
+    // Save the World's: the game mode has no loot in containers of this class (AFortGameModePvE).
+    bool StartsAlreadySearchedInZone();
+    bool TossesLoot();
     float& SavedReservedRandomValue();
     void SpawnFloorLoot();
     // True when the floor loot waits for the container's level to be shown (OnFloorLootLevelShown).

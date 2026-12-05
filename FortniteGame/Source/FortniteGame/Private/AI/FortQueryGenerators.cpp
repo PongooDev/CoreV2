@@ -7,6 +7,7 @@
 #include "Natives.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
+#include "Player/FortControllerComponent_Ghost.h"
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -211,7 +212,8 @@ void UFortAIAssignment::AddValidGoalsForAIToEQI(AFortAIController* AI, AFortAIPa
     for (int32_t Index = 0; Index < Goals.Num(); ++Index)
     {
         const uint8_t* Goal = static_cast<const uint8_t*>(Goals.GetData()) + static_cast<size_t>(Index) * GoalSize;
-        if (Natives::FFortAIGoal_CanAIUse(Goal, AI->GetGoalUser(reinterpret_cast<UObject*>(static_cast<AController*>(AI))), Settings))
+        if (Natives::FFortAIGoal_CanAIUse(Goal, AI->GetGoalUser(reinterpret_cast<UObject*>(static_cast<AController*>(AI))), Settings)
+            && !UFortControllerComponent_Ghost::IsIgnoredByAI(reinterpret_cast<const FWeakObjectPtr*>(Goal)->Get()))
         {
             AddGoalItem(QueryInstance, reinterpret_cast<AActor*>(reinterpret_cast<const FWeakObjectPtr*>(Goal)->Get()), this, Goal);
         }

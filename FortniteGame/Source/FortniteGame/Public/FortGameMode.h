@@ -44,6 +44,9 @@ public:
         return Offset > 0 && Member_bWorldIsReady.GetByteMask() == 1 ? Offset : -1;
     }
     DefineUProperty(UClass*, MissionManagerClass)
+    // 11.20+, the dungeons': a searched container's loot is tossed out, not given to the searcher.
+    DefineUProperty(bool, bContainersForceTossLoot)
+    static bool HasContainersForceTossLoot() { return Member_bContainersForceTossLoot.IsAvailable(); }
     DefineUProperty(FGameplayTagContainer, GameContextTags)
     DefineUProperty(UFortSharedMissionLists*, SharedMissionLists)
     // From 1.7.2 (Battle Royale's quickbars: one harvest and five weapon slots, then the building pieces).

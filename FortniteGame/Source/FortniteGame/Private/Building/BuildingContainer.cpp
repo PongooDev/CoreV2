@@ -30,6 +30,7 @@
 #include "Perception/AISense_Hearing.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
+#include "STW/FortGameModePvE.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -335,6 +336,31 @@ bool ABuildingContainer::StartsAlreadySearched()
     // Nothing in 1.7.2 reads bStartAlreadySearched_Athena (+0x1078 bit 6) any more; only the constructor (0x457940) sets
     // the toss defaults.
     return Member_bStartAlreadySearched_Athena.IsAvailable() && bStartAlreadySearched_Athena && AFortGameModeAthena::GetCurrent(this);
+}
+
+bool ABuildingContainer::StartsAlreadySearchedInZone()
+{
+    UWorld* const World = AFortGameModePvE::HasBuildingContainersStartAlreadySearched() ? GetWorld() : nullptr;
+    AFortGameModePvE* const GameMode = World ? Cast<AFortGameModePvE>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+    if (!GameMode || !GameMode->bBuildingContainersStartAlreadySearched)
+    {
+        return false;
+    }
+    for (const TSubclassOf<ABuildingContainer>& ContainerClass : GameMode->BuildingContainersThatRequireSearching)
+    {
+        if (static_cast<UClass*>(ContainerClass) && IsA(ContainerClass))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ABuildingContainer::TossesLoot()
+{
+    UWorld* const World = GetWorld();
+    AFortGameMode* const GameMode = World && AFortGameMode::HasContainersForceTossLoot() ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+    return (Member_bForceTossLootOnSpawn.IsAvailable() && bForceTossLootOnSpawn) || (GameMode && GameMode->bContainersForceTossLoot);
 }
 
 FVector ABuildingContainer::GetAthenaTossForward()
@@ -924,6 +950,17 @@ void ABuildingContainer::InitializeTierGroupData(EFortBuildingPersistentState St
             HideContainer();
             ContainerLootTierKey = FName();
         }
+        // It has its mesh and stands where it would, with nothing in it.
+        else if (!bAthena && !static_cast<FName>(ContainerLootTierKey).IsNone() && StartsAlreadySearchedInZone())
+        {
+            ContainerLootTierKey = FName();
+            SetSearched(nullptr);
+            AFortWorldManager* WorldManager = GetWorldManager();
+            if (bPersistToWorld && WorldManager)
+            {
+                UpdateActorRecord(WorldManager, EFortBuildingPersistentState::GetSearched(), AltMeshIdx != -1);
+            }
+        }
         UE_LOG(LogFortBuilding, Verbose, TEXT("ABuildingContainer::PostUpdate() on new container Container: %s, ContainerLootTierKey: %s, AltMeshIdx: %d"), *GetName(), *static_cast<FName>(ContainerLootTierKey).ToString(), static_cast<int32_t>(AltMeshIdx));
     }
     else
@@ -1023,7 +1060,8 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
             AFortPlayerController* LooterController = Looter ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Looter->Controller))) : nullptr;
             ModifyLootDrops(LootDrops, LooterController);
             AFortPickup::CombineItemEntries(LootDrops, LooterController ? static_cast<AFortInventory*>(LooterController->WorldInventory) : nullptr);
-            const FVector FinalLocation = bAthena ? GetAthenaLootFinalLocation() : FVector(0.0f, 0.0f, 0.0f);
+            const bool bToss = bAthena || TossesLoot();
+            const FVector FinalLocation = bToss ? GetAthenaLootFinalLocation() : FVector(0.0f, 0.0f, 0.0f);
             HighestRarity = 0;
             for (int32_t Index = 0; Index < LootDrops.Num(); ++Index)
             {
@@ -1046,7 +1084,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                 }
                 if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, PickupSourceTypeFlags, InPickupSpawnSource))
                 {
-                    if (bAthena)
+                    if (bToss)
                     {
                         Pickup->TossFromContainer(FinalLocation, GetAthenaLootTossVelocity());
                     }

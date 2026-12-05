@@ -272,6 +272,67 @@ int32_t AFortGameStateZone::ApplyGameplayModifiersToReadyActors(const TArray<FAc
 #endif
 }
 
+bool AFortGameStateZone::ApplyModifierToActor(UFortGameplayModifierItemDefinition* Modifier, UObject* Source, UObject* Target)
+{
+#if WITH_SERVER_CODE
+    static UClass* const AbilitySystemInterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
+    UScriptStruct* const ModifierStruct = FActiveGameplayModifier::StaticStruct();
+    if (!Modifier || !Source || !Target || !AbilitySystemInterfaceClass || !ModifierStruct || !FActiveGameplayModifier::IsAvailable() || !FActiveGameplayModifierArray::IsAvailable()
+        || !Member_ActiveGameplayModifiers.IsAvailable() || !Finder::ResolveApplyGameplayModifierLive(Member_ActiveGameplayModifiers.GetOffsetChecked() + FActiveGameplayModifierArray::ShutdownOffset()))
+    {
+        return false;
+    }
+    IAbilitySystemInterface* const SourceInterface = static_cast<IAbilitySystemInterface*>(Natives::UObject_GetInterfaceAddress(Source, AbilitySystemInterfaceClass));
+    IAbilitySystemInterface* const TargetInterface = static_cast<IAbilitySystemInterface*>(Natives::UObject_GetInterfaceAddress(Target, AbilitySystemInterfaceClass));
+    if (!SourceInterface || !TargetInterface)
+    {
+        return false;
+    }
+    // Without bSupportRuntimeModifierShutdown the function only reads the entry's ModifierDef (11.20 0x17D3760).
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(ModifierStruct->GetStructureSize());
+    FActiveGameplayModifier* const Entry = reinterpret_cast<FActiveGameplayModifier*>(Storage.GetData());
+    Entry->ModifierDef = Modifier;
+    Natives::FActiveGameplayModifier_ApplyModifierToAbilitySystemInterface(Entry, SourceInterface, TargetInterface, false);
+    return true;
+#else
+    return false;
+#endif
+}
+
+void AFortGameStateZone::SetWorldLootLevel(int32_t NewLootLevel)
+{
+#if WITH_SERVER_CODE
+    if (Role == ROLE_Authority && WorldLevel != NewLootLevel)
+    {
+        Log::Info(L"AFortGameStateZone::SetWorldLootLevel: {} to {}", static_cast<int32_t>(WorldLevel), NewLootLevel);
+        WorldLevel = NewLootLevel;
+        ForceNetUpdate();
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortGameStateZone::execSetWorldLootLevel)
+{
+    P_GET_PROPERTY(UIntProperty, Z_Param_NewLootLevel);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortGameStateZone*>(Context)->SetWorldLootLevel(Z_Param_NewLootLevel);
+    P_NATIVE_END;
+}
+
+void AFortGameStateZone::HookNatives()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Function = FindStaticFunction_SetWorldLootLevel();
+    if (Function && (Natives::FFrame_Step || Finder::ResolveScriptFrame()) && Finder::ExecRunsStub(Function))
+    {
+        Function->SetNativeFunc(&execSetWorldLootLevel);
+        Log::Info(L"Hook AFortGameStateZone::SetWorldLootLevel: native");
+    }
+#endif
+}
+
 // Best guess: no build Core supports has a body. AFortMission::ApplyTieredModifierSet (7.40 0x1200720, 11.10 0x18D8D30) and
 // UFortDeployableBaseLibrary's (5.0 0xDB01A0, 7.40 0x1006340, 11.10 0x1C5B7F0) end in a call of the shared empty function
 // with these parameters; the name is theirs.

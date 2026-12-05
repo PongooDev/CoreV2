@@ -5,6 +5,7 @@
 #include "Engine/DataTable.h"
 #include "GameFramework/Pawn.h"
 #include "GameplayTagContainer.h"
+#include "Internationalization/Text.h"
 #include "StructArray.h"
 #include "Misc/Guid.h"
 #include "UObject/ScriptDelegates.h"
@@ -112,6 +113,9 @@ public:
     DefineUProperty(FGameplayTagContainer, GameplayTags)
     DefineUStructArrayProperty(FDamagerInfo, Damagers)
     DefineUProperty(UFortHealthSet*, HealthSet)
+    // The name over the pawn's health bar, replicated.
+    DefineUProperty(FText, DisplayName)
+    static bool HasDisplayName() { return Member_DisplayName.IsAvailable(); }
     // What the pawn's IAbilitySystemInterface returns (its player state's, for a player).
     DefineUProperty(UAbilitySystemComponent*, AbilitySystemComponent)
     // By grouping (DamageDone.Total, .Player, .AI, .Building, .Vehicle), and by target and source tags.

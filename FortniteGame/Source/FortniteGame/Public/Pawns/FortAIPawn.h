@@ -19,8 +19,13 @@ class AFortAIPawn : public AFortPawn
     DefineUnrealClass(AFortAIPawn, FortniteGame)
     // 5.30+.
     DefineUFunction(GiveAmmo)
+    // 11.10+.
+    DefineUFunction(RegisterAdditionalGameplayModifiers)
+    DefineUFunction(SetDisplayName)
 
 public:
+    // What a mission gave the pawn beside its encounter's SpawnModifierDefinitions, replicated.
+    DefineUProperty(TArray<UFortGameplayModifierItemDefinition*>, AdditionalModifierDefinitions)
     // A defender's: the player who placed it (its post's summoner) and the post it stands at.
     DefineUProperty(AFortPlayerStateZone*, PlayerManager)
     DefineUProperty(ABuildingTrapDefender*, DefenderTrap)
@@ -70,6 +75,12 @@ public:
     void GiveAmmo(int32_t AmmoQuantity);
     DECLARE_FUNCTION(execGiveAmmo);
 
+    // Best guesses from what surrounds them (11.20 CL-10297577, execs 0x1F5FD60 and 0x1FB2B60 call the shared empty function;
+    // Mission_Starlight's bosses and mini-bosses call them as they spawn). The modifiers go on at once, from the pawn itself,
+    // as the pawn gives itself its SpawnModifierDefinitions when its ability system is ready (0x1B6E0F0).
+    void RegisterAdditionalGameplayModifiers(const TArray<UFortGameplayModifierItemDefinition*>& ModifierDefinitions);
+    void SetDisplayName(const FText& Name);
+
     static void HookNatives();
     static void HookVTables();
 
@@ -79,6 +90,10 @@ private:
     static void HandleDeathHK(AFortAIPawn* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, const void* HitInfo, void* Arg5);
     static inline void (*HandleDeathOG)(AFortAIPawn* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, const void* HitInfo, void* Arg5) = nullptr;
     static void HookDeathVTables();
+
+    // At the empty function's calls in the execs, which other classes' natives may share.
+    static void RegisterAdditionalGameplayModifiersCall(UObject* This, const TArray<UFortGameplayModifierItemDefinition*>* ModifierDefinitions);
+    static void SetDisplayNameCall(UObject* This, const FText* Name);
 
     static bool RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars);
 

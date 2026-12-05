@@ -208,11 +208,12 @@ void ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(UWorld* World)
         bRebootEnabled = Enabled.Take<bool>(L"ReturnValue");
     }
     const bool bRepData = bRebootEnabled && AFortGameStateAthena::HasSpawnMachineRepData() && Member_SpawnMachineState.IsAvailable() && Member_IndexIntoGameState.IsAvailable();
-    FSpawnMachineRepDataArray& RepData = GameState->SpawnMachineRepData;
-    TStructArray<FSpawnMachineRepData>& Items = RepData.SpawnMachineRepDataArray;
+    // 8.00 and older have no SpawnMachineRepData (#939): the member is read only where it exists.
+    FSpawnMachineRepDataArray* RepData = bRepData ? &static_cast<FSpawnMachineRepDataArray&>(GameState->SpawnMachineRepData) : nullptr;
+    TStructArray<FSpawnMachineRepData>* Items = RepData ? &static_cast<TStructArray<FSpawnMachineRepData>&>(RepData->SpawnMachineRepDataArray) : nullptr;
     // Once a match: only this fills the array. IndexIntoGameState starts at 0 (the van's constructor, 0x1046BF0, leaves it),
     // so an empty array is what says no van has an item yet.
-    const bool bList = bRepData && Items.Num() == 0;
+    const bool bList = Items && Items->Num() == 0;
 
     const TArray<AActor*> Vans = UGameplayStatics::GetAllActorsOfClass(World, Class);
     int32_t Set = 0;
@@ -233,11 +234,11 @@ void ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(UWorld* World)
         }
         if (bList)
         {
-            const int32_t Index = Items.Num();
-            FSpawnMachineRepData& Item = Items.AddDefaulted();
+            const int32_t Index = Items->Num();
+            FSpawnMachineRepData& Item = Items->AddDefaulted();
             Item.Location = SpawnMachine->GetTransform().GetLocation();
             Item.SpawnMachineState = SpawnMachine->SpawnMachineState;
-            RepData.MarkItemDirty(Item);
+            RepData->MarkItemDirty(Item);
             SpawnMachine->IndexIntoGameState = Index;
             ++Listed;
         }

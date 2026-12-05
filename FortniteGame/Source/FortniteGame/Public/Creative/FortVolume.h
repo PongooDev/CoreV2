@@ -2,6 +2,7 @@
 
 #include "Building/BuildingActor.h"
 #include "Components/ActorComponent.h"
+#include "Creative/PropertyOverrideData.h"
 #include "GameFramework/Info.h"
 #include "GameplayTagContainer.h"
 #include "Reflection.h"
@@ -136,6 +137,18 @@ class UFortCreativeVolumeLinkComponent : public UActorComponent
 public:
     DefineUProperty(AFortVolume*, LinkedVolume)
     static bool HasLinkedVolume() { return Member_LinkedVolume.IsAvailable(); }
+    // The island's settings as its record saved them with the settings machine.
+    DefineUStructProperty(FPropertyOverrideData, LinkedVolumeProperties)
+
+    // ILevelSaveSpawnable: once the island's record has spawned the settings machine, the island takes the settings saved with
+    // it. 11.11 (CL-10082788 0x17070A0) gives them to the volume's mutator list, without the knobs that are switched off;
+    // 11.20 (CL-10297577) has the shared empty function in its slot, so every island came up with the defaults.
+    void PostFinishSpawning_Implementation();
+    static void HookPostFinishSpawning();
+
+private:
+    static void PostFinishSpawning_ImplementationHK(void* LevelSaveSpawnable);
+    static inline int32_t LevelSaveSpawnableOffset = -1;
 };
 
 // The match's island spaces (one per world, from 7.00): which volume an actor is in, and the resets and saves of each.

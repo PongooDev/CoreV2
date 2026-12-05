@@ -202,6 +202,28 @@ void UFortActorOptionsComponent::PostFinishSpawning_ImplementationHK(void* Level
     reinterpret_cast<UFortActorOptionsComponent*>(static_cast<uint8_t*>(LevelSaveSpawnable) - LevelSaveSpawnableOffset)->PostFinishSpawning_Implementation();
 }
 
+void** UFortActorOptionsComponent::FindLevelSaveSpawnableVTable(UClass* ComponentClass, int32_t& OutOffset)
+{
+    // ILevelSaveSpawnable is the first interface after UActorComponent (21.40's order): its four _Implementation functions,
+    // then _getUObject, a thunk back to the component (sub rcx, <the interface's offset>; jmp).
+    UObject* const Default = ComponentClass ? ComponentClass->GetDefaultObject(false) : nullptr;
+    OutOffset = (UActorComponent::StaticClass()->GetPropertiesSize() + 7) & ~7;
+    void** const* VTableAddress = reinterpret_cast<void** const*>(reinterpret_cast<uint8_t*>(Default) + OutOffset);
+    void** VTable = Default && Finder::IsReadable(VTableAddress, sizeof(void*)) ? *VTableAddress : nullptr;
+    const auto IsCode = [](const void* Address)
+    {
+        return reinterpret_cast<uintptr_t>(Address) >= Finder::TextBegin() && reinterpret_cast<uintptr_t>(Address) < Finder::TextEnd();
+    };
+    bool bShape = VTable && Finder::IsReadable(VTable, 5 * sizeof(void*));
+    for (int32_t Index = 0; bShape && Index < 5; ++Index)
+    {
+        bShape = IsCode(VTable[Index]);
+    }
+    const uint8_t* GetUObject = bShape ? static_cast<const uint8_t*>(VTable[4]) : nullptr;
+    bShape = GetUObject && GetUObject[0] == 0x48 && GetUObject[1] == 0x81 && GetUObject[2] == 0xE9 && *reinterpret_cast<const int32_t*>(GetUObject + 3) == OutOffset;
+    return bShape ? VTable : nullptr;
+}
+
 // 9.30 (CL-7095426) strips UFortActorOptionsComponent's ILevelSaveSpawnable::PostFinishSpawning_Implementation: its slot
 // (+0x10, which Execute_PostFinishSpawning 0x1E66A10 calls) in the options' interface vtable 0x4633668 is the shared empty
 // function 0x363610, where 9.21 has 0x13CBAC0. Saved device options and island settings then loaded into PlayerOptionData
@@ -218,23 +240,9 @@ void UFortActorOptionsComponent::HookPostFinishSpawning()
             L"so loaded device options stay unapplied", Default != nullptr, UFortRuntimeOptions::HasMatchmakingKnobs(), Member_OnPropertiesLoaded.IsAvailable());
         return;
     }
-    // ILevelSaveSpawnable is the first interface after UActorComponent (21.40's order): its four _Implementation functions,
-    // then _getUObject, a thunk back to the component (sub rcx, <the interface's offset>; jmp).
-    const int32_t Offset = (ComponentClass->GetPropertiesSize() + 7) & ~7;
-    void** const* VTableAddress = reinterpret_cast<void** const*>(reinterpret_cast<uint8_t*>(Default) + Offset);
-    void** VTable = Finder::IsReadable(VTableAddress, sizeof(void*)) ? *VTableAddress : nullptr;
-    const auto IsCode = [](const void* Address)
-    {
-        return reinterpret_cast<uintptr_t>(Address) >= Finder::TextBegin() && reinterpret_cast<uintptr_t>(Address) < Finder::TextEnd();
-    };
-    bool bShape = VTable && Finder::IsReadable(VTable, 5 * sizeof(void*));
-    for (int32_t Index = 0; bShape && Index < 5; ++Index)
-    {
-        bShape = IsCode(VTable[Index]);
-    }
-    const uint8_t* GetUObject = bShape ? static_cast<const uint8_t*>(VTable[4]) : nullptr;
-    bShape = GetUObject && GetUObject[0] == 0x48 && GetUObject[1] == 0x81 && GetUObject[2] == 0xE9 && *reinterpret_cast<const int32_t*>(GetUObject + 3) == Offset;
-    if (!bShape)
+    int32_t Offset = 0;
+    void** const VTable = FindLevelSaveSpawnableVTable(StaticClass(), Offset);
+    if (!VTable)
     {
         Log::Error(L"Finder: UFortActorOptionsComponent's ILevelSaveSpawnable vtable not found at +0x{:X}, so loaded device options stay unapplied", Offset);
         return;
@@ -405,6 +413,7 @@ void UFortActorOptionsComponent::HookCallSites()
     if (FPropertyOverrideData::IsRestored())
     {
         HookPostFinishSpawning();
+        UFortCreativeVolumeLinkComponent::HookPostFinishSpawning();
     }
 #endif
 }

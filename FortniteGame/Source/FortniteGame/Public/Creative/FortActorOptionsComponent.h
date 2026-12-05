@@ -41,6 +41,10 @@ public:
     // GetPropertyOverrideRepl list at BeginPlay: called once it has one. See the .cpp.
     void InitializeBaseTarget();
 
+    // A component class's vtable of ILevelSaveSpawnable, its first interface, and where the interface is in it. Null when that
+    // isn't there.
+    static void** FindLevelSaveSpawnableVTable(UClass* ComponentClass, int32_t& OutOffset);
+
     // 9.10's options: see the .cpp.
     static void HookCallSites();
 

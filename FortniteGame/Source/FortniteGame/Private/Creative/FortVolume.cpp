@@ -1,8 +1,13 @@
 #include "pch.h"
 #include "Creative/FortVolume.h"
 #include "AsyncTaskQueue.h"
+#include "Athena/Mutators/FortMutatorListComponent.h"
+#include "Creative/FortActorOptionsComponent.h"
 #include "Creative/FortLevelSaveComponent.h"
+#include "Finder.h"
+#include "FortRuntimeOptions.h"
 #include "GameFramework/PlayerState.h"
+#include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Natives.h"
@@ -302,4 +307,50 @@ bool AFortPlayerStartCreative::HasTag(const wchar_t* Tag) const
         }
     }
     return false;
+}
+
+void UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation()
+{
+#if WITH_SERVER_CODE
+    AFortVolume* const Volume = LinkedVolume;
+    const UFortRuntimeOptions* const RuntimeOptions = UFortRuntimeOptions::Get();
+    const TArray<UActorComponent*> Lists = Volume ? Volume->GetComponentsByClass(UFortMutatorListComponent::StaticClass()) : TArray<UActorComponent*>();
+    if (Lists.Num() == 0 || (RuntimeOptions && RuntimeOptions->bDisableAllKnobs))
+    {
+        return;
+    }
+    TMap<FString, FString> Settings;
+    const FPropertyOverrideData& Saved = GetMember_LinkedVolumeProperties();
+    for (const FPropertyOverrideMk2& PropertyOverride : Saved.PropertyOverrides)
+    {
+        const FString ScopedName = PropertyOverride.GetScopedName();
+        if (!RuntimeOptions || RuntimeOptions->IsMatchmakingKnobEnabled(ScopedName))
+        {
+            Settings.Add(ScopedName, PropertyOverride.PropertyData);
+        }
+    }
+    static_cast<UFortMutatorListComponent*>(Lists[0])->SetPropertyOverrides(Settings);
+    Log::Info(L"Creative: {}'s settings machine gives the island its {} saved setting(s)", Volume->GetName().ToStdString(), Settings.Num());
+#endif
+}
+
+void UFortCreativeVolumeLinkComponent::PostFinishSpawning_ImplementationHK(void* LevelSaveSpawnable)
+{
+    reinterpret_cast<UFortCreativeVolumeLinkComponent*>(static_cast<uint8_t*>(LevelSaveSpawnable) - LevelSaveSpawnableOffset)->PostFinishSpawning_Implementation();
+}
+
+void UFortCreativeVolumeLinkComponent::HookPostFinishSpawning()
+{
+#if WITH_SERVER_CODE
+    int32_t Offset = 0;
+    void** const VTable = StaticClass() && Member_LinkedVolumeProperties.IsAvailable() && HasLinkedVolume() && UFortRuntimeOptions::HasMatchmakingKnobs() && UFortMutatorListComponent::StaticClass()
+        && UFortMutatorListComponent::FindStaticFunction_SetPropertyOverrides() ? UFortActorOptionsComponent::FindLevelSaveSpawnableVTable(StaticClass(), Offset) : nullptr;
+    if (!VTable || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[2])))
+    {
+        return;
+    }
+    LevelSaveSpawnableOffset = Offset;
+    Hooks::SwapVTable(L"UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation", VTable, 2, reinterpret_cast<void*>(&PostFinishSpawning_ImplementationHK));
+    Log::Info(L"Finder: UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation is stripped (ILevelSaveSpawnable +0x{:X}): restored, so a loaded island has its saved settings", Offset);
+#endif
 }

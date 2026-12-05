@@ -8,7 +8,6 @@
 #include "Missions/FortMission.h"
 #include "Missions/FortMissionLibrary.h"
 #include "Missions/FortMissionManager.h"
-#include "Missions/FortNewPlayerHasBegunPlayParams.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
 #include "UObject/WeakObjectPtr.h"
@@ -39,8 +38,8 @@ void AFortGameModeEndless::HandleNewPlayerHasBegunPlay(AFortPlayerController* Pl
     {
         return;
     }
-    // The mission's own NewPlayerHasBegunPlay (its starting inventory, #516), which the client build doesn't send.
-    UFortNewPlayerHasBegunPlayParams::SendNewPlayerHasBegunPlay(PlayerController);
+    // The mission's own NewPlayerHasBegunPlay (its starting inventory, #516) went out just before, from
+    // AFortWorldManager::SendNewPlayerEventHK.
     PlayerBegunPlayIn = this;
     StartPrimaryMission();
 #endif

@@ -29,6 +29,7 @@
 #include "Items/FortQuickBars.h"
 #include "Missions/FortMission.h"
 #include "Missions/FortMissionLibrary.h"
+#include "Missions/FortNewPlayerHasBegunPlayParams.h"
 #include "Missions/FortSharedMissionLists.h"
 #include "Natives.h"
 #include "Online/FortGameSession.h"
@@ -1291,6 +1292,16 @@ void AFortWorldManager::SendNewPlayerEventHK(AFortPlayerController* PlayerContro
     SendNewPlayerEventOG(PlayerController);
 
 #if WITH_SERVER_CODE
+    // Save the World's NewPlayerHasBegunPlay, whose sender the client builds lack (see SendNewPlayerHasBegunPlay). Its
+    // handlers: 11.20's Mission_PlayerHoldingArea (starts the dungeons' "Waiting for players" timer, whose end sends
+    // ActivatePrimary, #935), Mission_Starlight and Frostnite's Mission_Endless (starting inventory), Mission_Outpost and
+    // IronCityMission_Tiki. Battle Royale and Creative have no such mission.
+    AGameModeBase* GameMode = World ? World->GetAuthGameMode() : nullptr;
+    if (GameMode && Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(GameMode)) && !Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(GameMode)))
+    {
+        UFortNewPlayerHasBegunPlayParams::SendNewPlayerHasBegunPlay(PlayerController);
+    }
+
     // Frostnite (7.10's AFortGameModeEndless) starts its primary mission once a player has begun play.
     if (AFortGameModeEndless* EndlessGameMode = World ? Cast<AFortGameModeEndless>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
     {

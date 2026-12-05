@@ -3,6 +3,7 @@
 #include "Missions/FortMissionLibrary.h"
 #include "Items/FortItemDefinition.h"
 #include "Player/FortPlayerController.h"
+#include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -52,8 +53,9 @@ void UFortItemCollectedParams::SendItemCollected(AFortPlayerController* Collecte
     // A building material's Collect is the harvest's: ABuildingSMActor::AttemptSpawnResources sends it as the pickaxe
     // hit gains the materials. Materials picked up or given ("Harvest Stone building resources with a pickaxe",
     // collect_building_resources_stone: Collect, target Building.Resource.Stone, which StoneItemData's own tags carry)
-    // don't count (#652).
-    if (Cast<UFortResourceItemDefinition>(CollectedItemDefinition))
+    // don't count (#652). A rescued survivor is a resource item too (SurvivorItemData), but nothing that is gathered: its
+    // Collect is what the survivor quests and 11.20's weekly task (stw_stormkinghard_weekly_005) count.
+    if (Cast<UFortResourceItemDefinition>(CollectedItemDefinition) && UFortResourceItemDefinition::GetAccumulatingStatType(CollectedItemDefinition) != EFortReplicatedStat::GetNone())
     {
         return;
     }

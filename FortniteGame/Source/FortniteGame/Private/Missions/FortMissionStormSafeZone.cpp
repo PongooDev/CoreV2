@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Missions/FortMissionStormSafeZone.h"
+#include "Athena/FortGameModeAthena.h"
 #include "Building/BuildingActor.h"
 #include "Finder.h"
 #include "Kismet/GameplayStatics.h"
@@ -47,7 +48,10 @@ void AFortMissionStormSafeZone::NotifyPlayerPlacedBuildingActor(ABuildingActor* 
     // (ServerCreateBuildingActor_Implementation) is stripped with it, so Core calls it where Core places a player's piece.
     // "In radius": within SafeZoneRadius of the zone's location, as a sphere (the zone's mesh is scaled from that radius,
     // GetConvertedSafeZoneRadius = SafeZoneRadius * RadiusToWorldScaleConversion, 11.20 0x1BC6D00).
-    if (!BuildingPlaced || !FindStaticFunction_OnPlayerPlacedBuildingActorInRadius() || !HasSafeZoneRadius() || !BuildingPlaced->GetRootComponent())
+    // Save the World only: Battle Royale and Creative have no storm safe zones, and the actor search below would run for
+    // every piece placed there.
+    if (!BuildingPlaced || !FindStaticFunction_OnPlayerPlacedBuildingActorInRadius() || !HasSafeZoneRadius() || !BuildingPlaced->GetRootComponent()
+        || AFortGameModeAthena::GetCurrent(BuildingPlaced))
     {
         return;
     }

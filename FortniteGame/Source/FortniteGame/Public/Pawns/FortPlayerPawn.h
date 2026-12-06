@@ -11,6 +11,7 @@ class AFortPickup;
 class AFortPlayerPetRepState;
 class UFortHero;
 class UFortItem;
+class UFortPersonalVehicleItem;
 class UFortWorldItemDefinition;
 class UFortMontageItemDefinitionBase;
 class UAthenaGliderItemDefinition;
@@ -141,6 +142,9 @@ public:
     // 3.0 and later: whether the pawn rides its personal vehicle (movement style PersonalVehicle, which the pawn sets while
     // it has Gameplay.Action.Player.PersonalVehicle). False where the build has no such function.
     bool IsUsingPersonalVehicle() const;
+    // 3.0 and later (21.40's name; stripped with TogglePersonalVehicle_Implementation, which calls it): mounts or
+    // dismounts the personal vehicle VehicleItem, through its PersonalVehicleAbility.
+    void TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* VehicleItem);
     AActor* GetVehicleActor() const;
     // A long interaction's animation (holding interact on a container or a downed teammate), which the controller's
     // long-interaction start asks of its pawn after OnStartLongInteract unless that skips it: the pawn's virtual (5.30

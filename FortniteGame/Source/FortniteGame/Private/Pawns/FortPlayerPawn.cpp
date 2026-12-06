@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Abilities/GameplayAbility.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "Configuration.h"
@@ -17,6 +18,8 @@
 #include "Hooks.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
+#include "Items/FortPersonalVehicleItem.h"
+#include "Items/FortPersonalVehicleItemDefinition.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Missions/FortMissionLibrary.h"
@@ -188,6 +191,99 @@ bool AFortPlayerPawn::IsUsingPersonalVehicle() const
     }
     Reflection::FParams Params(Function);
     return Params.Call(const_cast<AFortPlayerPawn*>(this)) && Params.Take<bool>(L"ReturnValue");
+}
+
+// 21.40's AFortPlayerPawn::TogglePersonalVehicle (non-virtual; its signature isn't exported, the parameters are a best
+// guess): the controller's TogglePersonalVehicle_Implementation hands the ride to the pawn. Compiled out of every client
+// build with the RPC's body (FortPlayerControllerPersonalVehicle.cpp). 21.40 keeps the ride's spec handle on the pawn
+// (PersonalVehicleAbilitySpecHandle, unreflected); Core finds the ride's spec by its ability instead, so the pawn's
+// layout isn't needed. Each ride gets its own spec (see below, #302): the graph's other way off, activating it again while
+// riding (state 2), isn't used, as retriggering a spec that is removed after its activation would clear it under the
+// activation.
+void AFortPlayerPawn::TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* VehicleItem)
+{
+#if WITH_SERVER_CODE
+    UFortPersonalVehicleItemDefinition* VehicleDefinition = VehicleItem ? Cast<UFortPersonalVehicleItemDefinition>(reinterpret_cast<UObject*>(VehicleItem->GetItemDefinitionBP())) : nullptr;
+    UClass* AbilityClass = VehicleDefinition ? VehicleDefinition->PersonalVehicleAbility.LoadSynchronous() : nullptr;
+    if (!AbilityClass || !AbilityClass->IsChildOf(UGameplayAbility::StaticClass()))
+    {
+        Log::Warning(L"PersonalVehicle: {} asked for its personal vehicle, but its profile has none with an ability ({})", GetName().ToStdString(),
+            VehicleItem ? VehicleItem->GetName().ToStdString() : std::wstring(L"no item"));
+        return;
+    }
+
+    UAbilitySystemComponent* AbilitySystem = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(this);
+    if (!AbilitySystem)
+    {
+        return;
+    }
+
+    // The ride going on: the vehicle ability's spec with an active instance.
+    UObject* const AbilityDefault = AbilityClass->GetDefaultObject();
+    UGameplayAbility* RidingInstance = nullptr;
+    TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
+    for (int32_t Index = 0; Index < Specs.Num() && !RidingInstance; ++Index)
+    {
+        FGameplayAbilitySpec& Spec = Specs[Index];
+        UGameplayAbility* const SpecAbility = Spec.Ability;
+        const uint8_t ActiveCount = Spec.ActiveCount;
+        if (SpecAbility != AbilityDefault || ActiveCount == 0)
+        {
+            continue;
+        }
+        TArray<UGameplayAbility*>& ReplicatedInstances = Spec.ReplicatedInstances;
+        TArray<UGameplayAbility*>& NonReplicatedInstances = Spec.NonReplicatedInstances;
+        for (TArray<UGameplayAbility*>* Instances : { &ReplicatedInstances, &NonReplicatedInstances })
+        {
+            for (UGameplayAbility* Instance : *Instances)
+            {
+                if (Instance && !RidingInstance)
+                {
+                    RidingInstance = Instance;
+                }
+            }
+        }
+    }
+
+    if (!bOn)
+    {
+        // Off: cancel the ride. K2_OnEndAbility(bWasCancelled) cleans up (effect, attachment, delegates) and puts the graph
+        // back in its idle state, on the server and on the rider's client; the ride's spec goes with the activation.
+        if (RidingInstance)
+        {
+            RidingInstance->K2_CancelAbility();
+            Log::Info(L"PersonalVehicle: {} dismounts {}", GetName().ToStdString(), AbilityClass->GetName().ToStdString());
+        }
+        return;
+    }
+    if (RidingInstance)
+    {
+        return;
+    }
+
+    // On: a new spec for each ride, FGameplayAbilitySpec(the ability's default object, level 1, no input, the vehicle item),
+    // given and activated once, so it is removed when the ride ends (#302). A spec kept between rides keeps its instance and
+    // the graph's state in it: damage or a weapon equip (OnPawnDamaged, OnEquippedWeapon -> ForceDismount) ends the ride on
+    // the server only, the rider's client then ends its instance without bWasCancelled and leaves it in the riding state,
+    // and from then on every activation the server starts is ended at once by the client's instance, which dismounts
+    // instead. A new instance starts idle on both.
+    UScriptStruct* SpecStruct = FGameplayAbilitySpec::StaticStruct();
+    TArray<uint8_t> SpecStorage;
+    SpecStorage.AddZeroed(SpecStruct->GetStructureSize());
+    SpecStruct->InitializeStruct(SpecStorage.GetData());
+    FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.GetData());
+    FGameplayAbilitySpecHandle NewHandle;
+    NewHandle.GenerateNewHandle();
+    Spec.Handle = NewHandle;
+    Spec.Ability = static_cast<UGameplayAbility*>(AbilityDefault);
+    Spec.Level = 1;
+    Spec.InputID = INDEX_NONE;
+    Spec.SourceObject = VehicleItem;
+    const FGameplayAbilitySpecHandle Handle = AbilitySystem->GiveAbilityAndActivateOnce(Spec);
+    SpecStruct->DestroyStruct(SpecStorage.GetData());
+    Log::Info(L"PersonalVehicle: {} mounts {} ({}){}", GetName().ToStdString(), AbilityClass->GetName().ToStdString(), VehicleItem->GetName().ToStdString(),
+        Handle.IsValid() ? L"" : L" (activation failed)");
+#endif
 }
 
 namespace

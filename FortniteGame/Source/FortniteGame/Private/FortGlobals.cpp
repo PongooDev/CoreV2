@@ -61,7 +61,21 @@ void UFortGlobals::EquipGenericPlayerAbilitySet(IAbilitySystemInterface* Ability
 #endif
 }
 
-void UFortGlobals::InitializePlayerGameplayAbilities(IAbilitySystemInterface* PlayerStateOrProxy)
+namespace
+{
+    // One line per reason, for a bot's grant (OwnerFallback is set only by the bots' call).
+    void LogGrantSkipped(AActor* OwnerFallback, const TCHAR* Reason)
+    {
+        static TSet<FString> Logged;
+        if (OwnerFallback && !Logged.Contains(Reason))
+        {
+            Logged.Add(Reason);
+            UE_LOG(LogFort, Warning, TEXT("InitializePlayerGameplayAbilities: %s got no abilities: %s"), *GetNameSafe(OwnerFallback), Reason);
+        }
+    }
+}
+
+void UFortGlobals::InitializePlayerGameplayAbilities(IAbilitySystemInterface* PlayerStateOrProxy, AActor* OwnerFallback)
 {
 #if WITH_SERVER_CODE
     // 8.00 (CL-5203069): AFortGameState::ApplyHomebaseEffectsOnPlayerSetup (0x1053430) calls ApplyHeroEffectsAndAbilities
@@ -70,12 +84,21 @@ void UFortGlobals::InitializePlayerGameplayAbilities(IAbilitySystemInterface* Pl
     // 7.30 (0xFF45F0) made the call in every mode. Save the World still gets the set from ApplyHeroEffectsAndAbilities.
     if (!Natives::UFortGlobals_ApplyHeroEffectsAndAbilitiesCampaignOnly || !PlayerStateOrProxy)
     {
+        LogGrantSkipped(OwnerFallback, !PlayerStateOrProxy ? TEXT("no ability system interface") : TEXT("the campaign-only finder isn't set"));
         return;
     }
     UAbilitySystemComponent* AbilitySystemComponent = PlayerStateOrProxy->GetAbilitySystemComponent();
+    // A player's ability system has its owner set when its pawn is possessed. A Phoebe bot's is possessed by the AI
+    // controller, which may not set it (best guess: the 11.21 bots' grant returned here), so the bot's player state
+    // (OwnerFallback) stands for it: GiveAbility needs no actor info.
     AActor* OwnerActor = AbilitySystemComponent ? AbilitySystemComponent->OwnerActor : nullptr;
-    if (!OwnerActor || OwnerActor->Role != ROLE_Authority)
+    if (!OwnerActor)
     {
+        OwnerActor = OwnerFallback;
+    }
+    if (!AbilitySystemComponent || !OwnerActor || OwnerActor->Role != ROLE_Authority)
+    {
+        LogGrantSkipped(OwnerFallback, !AbilitySystemComponent ? TEXT("no ability system component") : !OwnerActor ? TEXT("the ability system has no OwnerActor") : TEXT("its owner isn't authoritative"));
         return;
     }
 
@@ -102,6 +125,7 @@ void UFortGlobals::InitializePlayerGameplayAbilities(IAbilitySystemInterface* Pl
     }
     if (!PlayerAbilitySet)
     {
+        LogGrantSkipped(OwnerFallback, TEXT("the game data has no player ability set"));
         return;
     }
 

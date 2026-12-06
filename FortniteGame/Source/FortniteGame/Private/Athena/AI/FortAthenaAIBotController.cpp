@@ -149,7 +149,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     UObject* const StateObject = reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState));
     if (BotPawn && StateObject && AbilitySystemInterfaceClass && Natives::UObject_GetInterfaceAddress && Natives::UFortGlobals_ApplyHeroEffectsAndAbilitiesCampaignOnly)
     {
-        UFortGlobals::InitializePlayerGameplayAbilities(static_cast<IAbilitySystemInterface*>(Natives::UObject_GetInterfaceAddress(StateObject, AbilitySystemInterfaceClass)));
+        UFortGlobals::InitializePlayerGameplayAbilities(static_cast<IAbilitySystemInterface*>(Natives::UObject_GetInterfaceAddress(StateObject, AbilitySystemInterfaceClass)), Cast<AActor>(StateObject));
     }
 
     // The look: the configure step's loadout step (11.00 CL-9562734 0x108F030) made the hero from CosmeticLoadoutBC's

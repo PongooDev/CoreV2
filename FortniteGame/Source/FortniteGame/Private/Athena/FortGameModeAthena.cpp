@@ -6,6 +6,7 @@
 #include "Athena/AI/AthenaAISystem.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/CoreGalileoMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
 #include "Athena/FortAthenaAircraft.h"
 #include "Athena/FortAthenaMapInfo.h"
@@ -4195,6 +4196,8 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
     if (PlaylistContextTags)
     {
         SetPlaylistContextTags(*PlaylistContextTags);
+        // 11.30's Star Wars event: its playlists' match servers were the show's mesh Edges (Athena/CoreGalileoMeshRoot.h).
+        FCoreGalileoMeshRoot::SetUp(this, *PlaylistContextTags);
     }
     // The game state broadcasts it right after the playlist's modifiers registered (OnPlaylistDataLoadCompleted, 6.01
     // 0xC1C6A0, after UpdatePlaylistDependentData), so their mutators have taken the match's property overrides.
@@ -4713,6 +4716,7 @@ void AFortGameModeAthena::HookVTables()
 {
     AddDelegateHandlers();
     FCoreSnowMeshRoot::AddNatives();
+    FCoreGalileoMeshRoot::AddNatives();
     // IsRespawningAllowed's own slot (from 6.01), on a Battle Royale server: only a build whose game state reflects
     // bAllowRespawning is looked at.
     if (Configuration::Get().IsBattleRoyale() && StaticClass() && AFortGameStateAthena::HasAllowRespawning())

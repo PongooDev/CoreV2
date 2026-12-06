@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "FortGameModeZone.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/CoreGalileoMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPoiManager.h"
@@ -347,6 +348,8 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         // "leaf" is an Inner node.
         if (FindObject<UClass>(nullptr, L"/Game/Athena/Prototype/Blueprints/CalendarProps/BP_CalendarDynamicPOISelect.BP_CalendarDynamicPOISelect_C"))
         {
+            // 11.30's Star Wars event leaves its match's world an Edge (Athena/CoreGalileoMeshRoot.h).
+            FCoreGalileoMeshRoot::ResetMeshNode(Athena);
             if (AFortGameSession* Session = Cast<AFortGameSession>(reinterpret_cast<UObject*>(static_cast<AGameSession*>(Athena->GameSession))))
             {
                 Session->SetMeshNodeType(FString(L"leaf"));

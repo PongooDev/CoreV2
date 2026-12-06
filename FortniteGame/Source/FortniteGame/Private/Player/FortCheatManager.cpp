@@ -2855,7 +2855,14 @@ void UFortCheatManager::SpawnBot(const FString& Arguments)
             BotData->bOverrideSkillLevel = true;
             BotData->SkillLevel = Item->Skill;
             BotData->bOverrideSkillSets = true;
-            BotData->SkillSets = Item->SkillSets;
+            if (UFortAthenaAIBotCustomizationData::HasSkillSetOverrideClasses())
+            {
+                BotData->SkillSetOverrideClasses = Item->SkillSetOverrideClasses;
+            }
+            else
+            {
+                BotData->SkillSets = Item->SkillSets;
+            }
             BotData->bOverrideStartupInventory = Item->StartupInventory != nullptr;
             BotData->StartupInventory = Item->StartupInventory;
             Mutator->CacheBotData = reinterpret_cast<UObject*>(BotData);

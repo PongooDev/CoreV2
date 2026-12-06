@@ -784,8 +784,8 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
             return nullptr;
         }
         // 8.51's body passed ExistingBuildings to its replacement check (0x125A360); 9.00+ have only the new-actor check.
-        const FFortCreativeBudgetTracker& Budget = Volume->BudgetTracker;
-        const bool bCanAfford = Budget.CanAddActor(ActorToSpawn);
+        const FFortCreativeBudgetTracker* Budget = Volume->GetBudgetTracker();
+        const bool bCanAfford = Budget && Budget->CanAddActor(ActorToSpawn);
         UPlaysetLevelStreamComponent* LevelStream = UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume));
         ULevelStreaming* Streamed = LevelStream ? static_cast<ULevelStreaming*>(static_cast<UObject*>(LevelStream->StreamedLevel)) : nullptr;
         Level = Streamed ? static_cast<ULevel*>(Streamed->LoadedLevel) : nullptr;

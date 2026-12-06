@@ -164,6 +164,14 @@ DEFINE_FUNCTION(UCaptureComponent::execSetCaptureState)
 DEFINE_FUNCTION(UCaptureComponent::execUpdateCaptureSpeed)
 {
     P_GET_PROPERTY(UIntProperty, Z_Param_NumOfPlayers);
+    // 11.30 (CL-10708866) added NumOfEmotingPlayers (with CaptureSpeedBoostEmoting); it is stepped, and the speed stays
+    // the players' as before: the emoting boost's rule isn't known.
+    UFunction* const Function = FindStaticFunction_UpdateCaptureSpeed();
+    if (Function && Function->NumParms > 1)
+    {
+        P_GET_PROPERTY(UIntProperty, Z_Param_NumOfEmotingPlayers);
+        (void)Z_Param_NumOfEmotingPlayers;
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     static_cast<UCaptureComponent*>(Context)->UpdateCaptureSpeed(Z_Param_NumOfPlayers);

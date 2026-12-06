@@ -180,7 +180,8 @@ namespace
     };
 
     // A row of the objective stat table (Quests/ObjectiveStatTable): the event type and the tags the event must have, as
-    // comma-separated names, and a condition on the event's target, the player and the zone.
+    // comma-separated names, and a condition on the event's target, the player and the zone. 11.30 (CL-10708866) on,
+    // the cooked row holds the tags as containers instead (TargetTagContainer..., 21.40's layout; the FStrings are gone).
     struct FFortQuestObjectiveStatTableRow
     {
         DefineUnrealStruct(FFortQuestObjectiveStatTableRow, FortniteGame)
@@ -188,7 +189,11 @@ namespace
         DefineUProperty(FString, TargetTags)
         DefineUProperty(FString, SourceTags)
         DefineUProperty(FString, ContextTags)
+        DefineUProperty(FGameplayTagContainer, TargetTagContainer)
+        DefineUProperty(FGameplayTagContainer, SourceTagContainer)
+        DefineUProperty(FGameplayTagContainer, ContextTagContainer)
         DefineUProperty(FString, Condition)
+        static bool HasTagContainers() { return Member_TargetTagContainer.IsAvailable(); }
     };
 
     // One objective of a quest definition.
@@ -985,6 +990,15 @@ namespace
         if (!Row || static_cast<uint8_t>(Row->Type) != Type)
         {
             return false;
+        }
+        // 11.30 on: the row's own containers, matched as the parsed names are (every row tag, parents matching). Epic's
+        // check is likely FFortQuestObjectiveStatTableRow::AreRequirementsSatisfied (21.40), not found in 11.30.
+        if (FFortQuestObjectiveStatTableRow::HasTagContainers())
+        {
+            const FGameplayTagContainer& RowTarget = Row->TargetTagContainer;
+            const FGameplayTagContainer& RowSource = Row->SourceTagContainer;
+            const FGameplayTagContainer& RowContext = Row->ContextTagContainer;
+            return TargetTags.HasAll(RowTarget) && SourceTags.HasAll(RowSource) && ContextTags.HasAll(RowContext);
         }
         const FRowTags& Tags = RowTagsOf(Row);
         return HasAllTags(Tags.Target, TargetTags) && HasAllTags(Tags.Source, SourceTags) && HasAllTags(Tags.Context, ContextTags);

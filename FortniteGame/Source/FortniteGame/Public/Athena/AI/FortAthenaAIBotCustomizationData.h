@@ -73,6 +73,9 @@ public:
     DefineBitfieldUProperty(bOverrideStartupInventory)
     DefineUProperty(float, SkillLevel)
     DefineUProperty(TArray<UObject*>, SkillSets)
+    // 11.30 (CL-10708866) on, in SkillSets' place: skill set classes (TArray<TSubclassOf<UFortAthenaAIBotSkillSet>>).
+    DefineUProperty(TArray<UClass*>, SkillSetOverrideClasses)
+    static bool HasSkillSetOverrideClasses() { return Member_SkillSetOverrideClasses.IsAvailable(); }
     DefineUProperty(UObject*, StartupInventory)
     // The look SpawnBot's configure step gives the bot (a UFortAthenaAIBotCharacterCustomization), when overridden.
     DefineBitfieldUProperty(bOverrideCharacterCustomization)
@@ -81,6 +84,6 @@ public:
     static bool IsAvailable()
     {
         return StaticClass() && Member_PawnClass.IsAvailable() && Member_bOverrideSkillLevel.IsAvailable() && Member_bOverrideSkillSets.IsAvailable()
-            && Member_bOverrideStartupInventory.IsAvailable() && Member_SkillLevel.IsAvailable() && Member_SkillSets.IsAvailable() && Member_StartupInventory.IsAvailable();
+            && Member_bOverrideStartupInventory.IsAvailable() && Member_SkillLevel.IsAvailable() && (Member_SkillSets.IsAvailable() || Member_SkillSetOverrideClasses.IsAvailable()) && Member_StartupInventory.IsAvailable();
     }
 };

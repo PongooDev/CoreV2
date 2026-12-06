@@ -68,6 +68,15 @@ public:
     static ptrdiff_t ClassTrackerOffset() { return Member_ClassTracker.IsAvailable() ? Member_ClassTracker.GetOffsetChecked() : -1; }
 };
 
+// The volume's object tracking (11.30 CL-10708866 on): the island's budget moved here from AFortVolume.
+class UFortVolumeObjectTrackingComponent : public UObject
+{
+    DefineUnrealClass(UFortVolumeObjectTrackingComponent, FortniteGame)
+
+public:
+    DefineUStructProperty(FFortCreativeBudgetTracker, BudgetTracker)
+};
+
 // A Creative island's space (from 7.00; FortVolumeActor_Base_C in Athena_Playground): its playset (the island's own
 // level, streamed by its UPlaysetLevelStreamComponent), its UFortLevelSaveComponent (what was built on it) and the
 // rifts linked to it.
@@ -86,6 +95,18 @@ public:
     DefineUProperty(TArray<AFortAthenaCreativePortal*>, LinkedPortals)
     static bool HasLinkedPortals() { return Member_LinkedPortals.IsAvailable(); }
     DefineUStructProperty(FFortCreativeBudgetTracker, BudgetTracker)
+    DefineUProperty(UFortVolumeObjectTrackingComponent*, ObjectTrackingComponent)
+
+    // The island's budget: the volume's own until 11.21, its ObjectTrackingComponent's from 11.30. Null without either.
+    const FFortCreativeBudgetTracker* GetBudgetTracker() const
+    {
+        if (Member_BudgetTracker.IsAvailable())
+        {
+            return &GetMember_BudgetTracker();
+        }
+        UFortVolumeObjectTrackingComponent* Tracking = Member_ObjectTrackingComponent.IsAvailable() ? static_cast<UFortVolumeObjectTrackingComponent*>(ObjectTrackingComponent) : nullptr;
+        return Tracking ? &Tracking->GetMember_BudgetTracker() : nullptr;
+    }
 
     // The volume's task queue, which its island's loads and resets run on (the game's own getter, 7.00 0xD8F7A0: TaskQueue,
     // made on first use). Null where the build's getter wasn't found.

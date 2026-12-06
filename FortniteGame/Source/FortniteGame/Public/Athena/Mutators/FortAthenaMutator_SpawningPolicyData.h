@@ -34,6 +34,8 @@ public:
     // 11.00+: what the item's bots are configured with (its spawned-actor override, CL-9562734 0x14571E0).
     DefineOptionalUProperty(float, Skill)
     DefineOptionalUProperty(TArray<UObject*>, SkillSets)
+    // 11.30 (CL-10708866) on: skill set classes instead of instances (TArray<TSubclassOf<UFortAthenaAIBotSkillSet>>).
+    DefineOptionalUProperty(TArray<UClass*>, SkillSetOverrideClasses)
     DefineOptionalUProperty(UObject*, StartupInventory)
     // 11.00+: the bots' cosmetics (Phoebe_CosmeticSettings, a UFortAthenaAIBotCosmeticData) and each library's weight
     // (phoebe_cosmetic_data's cosmeticlibrary.weight.default at the library's index).

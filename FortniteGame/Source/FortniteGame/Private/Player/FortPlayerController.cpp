@@ -2511,12 +2511,14 @@ bool AFortPlayerController::HandleItemZeroDurability(const FGuid& ItemGuid)
         Weapon->DestroyedDueToDurability();
     }
     const bool bRemoved = RemoveInventoryItem(ItemGuid, -1, true);
-    if (bEquipped && Weapon->IsA(AFortWeaponRanged::StaticClass()))
+    UWorld* const World = bEquipped && Weapon->IsA(AFortWeaponRanged::StaticClass()) ? GetWorld() : nullptr;
+    if (World)
     {
-        // Once, on the next tick (Epic's FTimerManager::SetTimerForNextTick): this runs inside the gun's fire ability,
-        // whose ApplyCost wore the weapon out (AFortWeapon::UseWeaponDurability), so ending that ability here would end it
-        // in the middle of its own commit.
-        GameThread::Enqueue([PlayerController = TWeakObjectPtr<AFortPlayerController>(this), BrokenWeapon = TWeakObjectPtr<AFortWeapon>(Weapon)]()
+        // Once, on the timer manager's next tick (best guess: 21.40 names no lambda of this function, so Epic's exact
+        // deferral isn't known): this runs inside the gun's fire ability, whose ApplyCost wore the weapon out
+        // (AFortWeapon::UseWeaponDurability), so ending that ability here would end it in the middle of its own commit.
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([PlayerController = TWeakObjectPtr<AFortPlayerController>(this),
+            BrokenWeapon = TWeakObjectPtr<AFortWeapon>(Weapon)]()
         {
             AFortPlayerController* Controller = PlayerController.Get();
             AFortWeapon* Broken = BrokenWeapon.Get();
@@ -2525,7 +2527,7 @@ bool AFortPlayerController::HandleItemZeroDurability(const FGuid& ItemGuid)
             {
                 Controller->EndWeaponAbilities(Broken);
             }
-        });
+        }));
     }
     return bRemoved;
 #else

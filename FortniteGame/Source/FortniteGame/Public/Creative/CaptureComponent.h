@@ -29,6 +29,7 @@ class UCaptureComponent : public UActorComponent
     DefineUFunction(OnRep_CaptureProgress)
     DefineUFunction(OnRep_CaptureState)
     DefineUFunction(SetCaptureSpeedBoost)
+    DefineUFunction(SetCaptureSpeedBoostEmoting)
     DefineUFunction(SetCaptureState)
     DefineUFunction(SetCaptureTime)
     DefineUFunction(SetNeutralizingTime)
@@ -43,6 +44,7 @@ public:
     DefineUProperty(float, ProgressReverseSpeed)
     DefineUProperty(int32_t, CurrentCaptureSpeed)
     DefineUProperty(float, CaptureSpeedBoost)
+    DefineUProperty(float, CaptureSpeedBoostEmoting)
     DefineUProperty(int32_t, NeutralizingTime)
     DefineUProperty(float, CaptureTime)
     DefineUProperty(float, CaptureTimeCurrent)
@@ -57,11 +59,12 @@ public:
     void SetCaptureState(uint8_t NewCaptureState, uint8_t TriggerTeamIndex);
     // The progress jumps, on the clients too: they don't smooth it (SmoothProgressState) until the timer runs.
     void ForceCaptureProgress(float NewCaptureProgress);
-    // How many of the capturing team's players are in the area.
-    void UpdateCaptureSpeed(int32_t NumOfPlayers);
+    // How many of the capturing team's players are in the area, and (11.30 on) how many of them emote.
+    void UpdateCaptureSpeed(int32_t NumOfPlayers, int32_t NumOfEmotingPlayers);
 
     DECLARE_FUNCTION(execForceCaptureProgress);
     DECLARE_FUNCTION(execSetCaptureSpeedBoost);
+    DECLARE_FUNCTION(execSetCaptureSpeedBoostEmoting);
     DECLARE_FUNCTION(execSetCaptureState);
     DECLARE_FUNCTION(execSetCaptureTime);
     DECLARE_FUNCTION(execSetNeutralizingTime);
@@ -76,6 +79,8 @@ private:
     void TickCapture(float DeltaTime);
     void BroadcastCaptureProgress();
     void UpdateSmoothProgressState();
+    // 11.30's unreflected count of emoting capturers (nullptr before 11.30).
+    int32_t* GetNumOfEmotingPlayersSlot() const;
 
     static void TickComponentHK(UCaptureComponent* This, float DeltaTime, int32_t TickType, void* ThisTickFunction);
     static inline void (*TickComponentOG)(UCaptureComponent* This, float DeltaTime, int32_t TickType, void* ThisTickFunction) = nullptr;

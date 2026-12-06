@@ -85,14 +85,36 @@ void UCaptureComponent::UpdateSmoothProgressState()
     }
 }
 
-void UCaptureComponent::UpdateCaptureSpeed(int32_t NumOfPlayers)
+int32_t* UCaptureComponent::GetNumOfEmotingPlayersSlot() const
+{
+    // 11.30 (CL-10708866) added CaptureSpeedBoostEmoting and 8 unreflected bytes after SmoothProgressState (the timer handle moved
+    // from 0x250 to 0x258). Best guess: Epic's stripped UpdateCaptureSpeed keeps the emoting count there, as CurrentCaptureSpeed
+    // keeps the players'. Taken from the reflected neighbours, only when that room exists.
+    if (!Member_CaptureSpeedBoostEmoting.IsAvailable())
+    {
+        return nullptr;
+    }
+    constexpr int32_t SlotAlignment = static_cast<int32_t>(alignof(int32_t));
+    const int32_t Slot = (Member_SmoothProgressState.GetOffsetChecked() + static_cast<int32_t>(sizeof(uint8_t)) + SlotAlignment - 1) & ~(SlotAlignment - 1);
+    if (Slot + static_cast<int32_t>(sizeof(FTimerHandle)) > Member_SnapCaptureProgressTimerHandle.GetOffsetChecked())
+    {
+        return nullptr;
+    }
+    return reinterpret_cast<int32_t*>(reinterpret_cast<uintptr_t>(this) + Slot);
+}
+
+void UCaptureComponent::UpdateCaptureSpeed(int32_t NumOfPlayers, int32_t NumOfEmotingPlayers)
 {
 #if WITH_SERVER_CODE
     // The capture power: the owner's players add theirs to the decay (UpdateProgressReverseSpeed 0x16FF4A0 reads it). "No Boost"
-    // is 0.
+    // is 0 (11.30's Blueprint passes at least 1).
     if (HasAuthority())
     {
         CurrentCaptureSpeed = CaptureSpeedBoost > 0.0f ? FMath::Max(NumOfPlayers, 1) : 1;
+        if (int32_t* const NumOfEmoting = GetNumOfEmotingPlayersSlot())
+        {
+            *NumOfEmoting = FMath::Max(NumOfEmotingPlayers, 0);
+        }
     }
 #endif
 }
@@ -113,7 +135,11 @@ void UCaptureComponent::TickCapture(float DeltaTime)
         return;
     }
     const float Boost = CaptureSpeedBoost;
-    const float Speed = bCapturing || bNeutralizing ? 1.0f + (Boost > 0.0f ? static_cast<float>(CurrentCaptureSpeed - 1) * (Boost - 1.0f) : 0.0f)
+    // "Take Control Faster while Emoting" (11.30, No Boost = 1): how much each emoting team member increases the rate; best guess,
+    // added on top of the players' boost.
+    const int32_t* const NumOfEmoting = GetNumOfEmotingPlayersSlot();
+    const float EmotingBoost = NumOfEmoting ? static_cast<float>(*NumOfEmoting) * FMath::Max(static_cast<float>(CaptureSpeedBoostEmoting) - 1.0f, 0.0f) : 0.0f;
+    const float Speed = bCapturing || bNeutralizing ? 1.0f + (Boost > 0.0f ? static_cast<float>(CurrentCaptureSpeed - 1) * (Boost - 1.0f) : 0.0f) + EmotingBoost
         : FMath::Max(static_cast<float>(ProgressDecaySpeed), 0.0f) + ProgressReverseSpeed;
     // A neutralization runs the progress of the owning team down to 0, a capture from 0 up to 1.
     const float Duration = bCapturing || bDecapturing ? static_cast<float>(CaptureTime) : static_cast<float>(NeutralizingTime);
@@ -164,17 +190,17 @@ DEFINE_FUNCTION(UCaptureComponent::execSetCaptureState)
 DEFINE_FUNCTION(UCaptureComponent::execUpdateCaptureSpeed)
 {
     P_GET_PROPERTY(UIntProperty, Z_Param_NumOfPlayers);
-    // 11.30 (CL-10708866) added NumOfEmotingPlayers (with CaptureSpeedBoostEmoting); it is stepped, and the speed stays
-    // the players' as before: the emoting boost's rule isn't known.
+    // 11.30 (CL-10708866) added NumOfEmotingPlayers (with CaptureSpeedBoostEmoting).
+    int32_t NumOfEmotingPlayers = 0;
     UFunction* const Function = FindStaticFunction_UpdateCaptureSpeed();
     if (Function && Function->NumParms > 1)
     {
         P_GET_PROPERTY(UIntProperty, Z_Param_NumOfEmotingPlayers);
-        (void)Z_Param_NumOfEmotingPlayers;
+        NumOfEmotingPlayers = Z_Param_NumOfEmotingPlayers;
     }
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<UCaptureComponent*>(Context)->UpdateCaptureSpeed(Z_Param_NumOfPlayers);
+    static_cast<UCaptureComponent*>(Context)->UpdateCaptureSpeed(Z_Param_NumOfPlayers, NumOfEmotingPlayers);
     P_NATIVE_END;
 }
 
@@ -184,6 +210,15 @@ DEFINE_FUNCTION(UCaptureComponent::execSetCaptureSpeedBoost)
     P_FINISH;
     P_NATIVE_BEGIN;
     static_cast<UCaptureComponent*>(Context)->CaptureSpeedBoost = Z_Param_NewCaptureSpeedBoost;
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UCaptureComponent::execSetCaptureSpeedBoostEmoting)
+{
+    P_GET_PROPERTY(UFloatProperty, Z_Param_NewCaptureSpeedBoostEmoting);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UCaptureComponent*>(Context)->CaptureSpeedBoostEmoting = Z_Param_NewCaptureSpeedBoostEmoting;
     P_NATIVE_END;
 }
 
@@ -286,6 +321,16 @@ void UCaptureComponent::HookNatives()
     for (const auto& [Function, Native] : Functions)
     {
         Function->SetNativeFunc(Native);
+    }
+    // 11.30 on: its setter shares the floats' empty exec (11.30 execSetProgressDecaySpeed 0x2198300 -> the empty function).
+    if (UFunction* const Emoting = FindStaticFunction_SetCaptureSpeedBoostEmoting(); Emoting && Member_CaptureSpeedBoostEmoting.IsAvailable())
+    {
+        const uint8_t* const NativeCall = Finder::ImplementationCall(Emoting);
+        if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+        {
+            Emoting->SetNativeFunc(&execSetCaptureSpeedBoostEmoting);
+            Log::Info(L"Finder: UCaptureComponent::SetCaptureSpeedBoostEmoting is stripped, restored (emoting count {})", static_cast<UCaptureComponent*>(Default)->GetNumOfEmotingPlayersSlot() ? L"kept" : L"not kept");
+        }
     }
     Log::Info(L"Finder: UCaptureComponent's setters and the authority's part of TickComponent (slot 0x{:X}) are stripped, restored", TickIndex);
 #endif

@@ -37,6 +37,7 @@
 #include "Athena/Mutators/FortAthenaMutator.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
+#include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Engine/AssetManager.h"
 #include "Engine/DataTable.h"
@@ -2171,6 +2172,40 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
 #endif
 }
 
+void FCoreAthenaBotController::FollowSpecialEventInvincibility(AFortPlayerPawnAthena* Pawn)
+{
+#if WITH_SERVER_CODE
+    // 7.30's concert (BP_FestivusManager) makes everyone invincible for the show with ToggleAllPlayersInvincibility(true),
+    // and at its end turns it off and rifts everyone out with TeleportAllPlayers. The mutator's check (0xDE6FA0, from its
+    // Tick while GamePhase is Aircraft or SafeZones) walks only World's player controllers, so a bot's pawn, possessed by
+    // an AAIController, stayed damageable: the bots killed each other during the show, and a body lying dead at its end
+    // (APawn::UnPossessed cleared its PlayerState) went into TeleportingPawns, every AFortPlayerPawnAthena in the PawnList.
+    // The mutator's teleport step (0xDE7790) leaves an entry without an AFortPlayerStateAthena at the front without
+    // removing it, so the queue stopped there; Core's respawn destroyed the body, and once the GC freed it the step read
+    // the freed pawn (0xDE7800, CoreV2 #942). The bot's pawn follows the flag here as a player's does from that check.
+    // Asked once: the class (7.20+) and its member don't come and go, and a lookup that fails isn't cached.
+    static const bool bHasInvincibility = AFortAthenaMutator_SpecialEvent::HasPlayersAreInvincible();
+    if (!Pawn || !bHasInvincibility)
+    {
+        return;
+    }
+    UWorld* const World = Pawn->GetWorld();
+    AFortAthenaMutator_SpecialEvent* const SpecialEvent = AFortAthenaMutator_SpecialEvent::GetCurrent(World);
+    AFortGameStateAthena* const GameState = SpecialEvent ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (!GameState || (GameState->GamePhase != EAthenaGamePhase::GetAircraft() && GameState->GamePhase != EAthenaGamePhase::GetSafeZones()))
+    {
+        return;
+    }
+    const bool bCanBeDamaged = !SpecialEvent->bPlayersAreInvincible;
+    if (static_cast<bool>(Pawn->bCanBeDamaged) != bCanBeDamaged)
+    {
+        Pawn->bCanBeDamaged = bCanBeDamaged;
+        Log::Info(L"Battle Royale bots: {} can {} be damaged, the special event's players are {}", BotName, bCanBeDamaged ? L"again" : L"no longer",
+            bCanBeDamaged ? L"no longer invincible" : L"invincible");
+    }
+#endif
+}
+
 void FCoreAthenaBotController::EnterAircraft(AFortAthenaAircraft* InAircraft, float InJumpTime, float InLatestJumpTime)
 {
     BoardedAircraft = FWeakObjectPtr(reinterpret_cast<UObject*>(InAircraft));
@@ -2917,6 +2952,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         Manager->RemoveFromAliveBots(this, Killer ? Killer : BotKiller ? BotKiller : Downer.Get());
         return;
     }
+    FollowSpecialEventInvincibility(Pawn);
     // Put in a skydive by the game from the ground: a rift's (GA_Rift_Athena_Skydive, PlayerAbilityClasses). 21.40's
     // UFortAthenaAIBotEvaluator_FreeFalling steers whenever the pawn skydives or glides, so the bot falls as it does
     // after the bus (FreeFalling), the game opening its glider, and lands near where the rift took it up.

@@ -736,6 +736,9 @@ private:
     // A new pawn's share of the match's playlist that the game gives a player's at its restart and possession: the game
     // state's persistent gameplay modifiers and its gravity mutator's gravity (CoreV2 #534). Nothing the build lacks.
     void ApplyGameStateModifiers(AFortPlayerPawnAthena* Pawn);
+    // A live event's invincibility (AFortAthenaMutator_SpecialEvent's bPlayersAreInvincible) on the bot's pawn, as the
+    // mutator's own check puts it on a player's (CoreV2 #942).
+    void FollowSpecialEventInvincibility(AFortPlayerPawnAthena* Pawn);
     // The bot stops shooting: the shot's fire input is let go (EndShot) and a held fire cue goes (RemoveWeaponFireCue).
     void StopFiring();
     // One shot's fire input let go (the pawn's PawnStopFire, the game's fire ability's input release). A gun held

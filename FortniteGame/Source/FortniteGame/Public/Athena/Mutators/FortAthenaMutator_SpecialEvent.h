@@ -5,6 +5,8 @@
 #include "Reflection.h"
 #include "UObject/NameTypes.h"
 
+class UWorld;
+
 // The live events' mutator (Mutator.SpecialEvent: Athena_GameMode's SpecialEventModifier, from 7.20). 8.51's Unvaulting
 // (BP_SnowScripting's SetLootWeights, on OnRep_UnvaultedItemName) gives it the vote's winner as a named weight for the
 // containers' loot: NamedWeightForContainerLootRoll (GW.DrumGun) and WeightForContainerLootRoll (AthenaGameData's
@@ -17,6 +19,15 @@ class AFortAthenaMutator_SpecialEvent : public AFortAthenaMutator
 public:
     DefineUProperty(FName, NamedWeightForContainerLootRoll)
     DefineUProperty(float, WeightForContainerLootRoll)
+
+    // ToggleAllPlayersInvincibility's flag (7.30 0xDE3540 stores it, then 0xDE6FA0 applies it): the mutator's check, also run
+    // from its Tick every PlayerInvincibilityCheckFrequency while the game state's GamePhase is Aircraft or SafeZones, sets
+    // bCanBeDamaged = !bPlayersAreInvincible on the pawns of World's PlayerControllerList cast to AFortPlayerControllerAthena.
+    DefineUProperty(bool, bPlayersAreInvincible)
+    static bool HasPlayersAreInvincible() { return StaticClass() && Member_bPlayersAreInvincible.IsAvailable(); }
+    // The match's special event mutator: in the game state's mutator list, or the game mode's (Athena_GameMode's
+    // SpecialEventModifier). Null without one or before the class exists (7.20).
+    static AFortAthenaMutator_SpecialEvent* GetCurrent(UWorld* World);
 
     static bool HasContainerLootRollWeight() { return StaticClass() && Member_NamedWeightForContainerLootRoll.IsAvailable() && Member_WeightForContainerLootRoll.IsAvailable(); }
 

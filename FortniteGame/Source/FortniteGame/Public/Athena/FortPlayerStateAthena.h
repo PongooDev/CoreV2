@@ -179,6 +179,11 @@ public:
     DefineUProperty(EFortTeam, TeamIndex)
     // Set when the player's team is out of the match (the teams left, for each player of it: 0x44A870) or has won (1).
     DefineUProperty(int32_t, Place)
+    // The team's score and its place among the teams, which the game mode's team score update gives each member
+    // (9.41 0x1137D10, from AFortGameModeAthena's Tick; the playlist's ScoringRule 3 or 6). RepNotify.
+    DefineUProperty(int32_t, TeamScore)
+    DefineUProperty(int32_t, TeamScorePlacement)
+    static bool HasTeamScore() { return Member_TeamScore.IsAvailable() && Member_TeamScorePlacement.IsAvailable(); }
     // Other teams' players the player eliminated: Kills up to 1.7.2, KillScore from 1.8 (GetKills). 1.7.2's death
     // handler adds to Kills (0x437DB0); 1.8's adds to nothing (KillScore's only writer copies another player state's,
     // 0x4216C0), so Core counts 1.8's kills itself (CountsKills; AFortGameModeAthena's results).

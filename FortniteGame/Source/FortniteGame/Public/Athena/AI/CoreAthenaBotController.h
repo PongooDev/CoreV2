@@ -355,6 +355,9 @@ public:
     static bool MakeUniqueId(APlayerState* State, const std::wstring& Id);
 
     void Tick(float Now, float DeltaSeconds);
+    // The bot's team's score and place onto its player state (TeamScore, TeamScorePlacement), as the game mode's team
+    // score update gives a player's (CoreV2 #953).
+    void TakeTeamScore();
 
     // A slow update named (CoreV2 #427): the steps of this frame's update that ran the game's code on what the bot does
     // (an equip, a hit, a piece built, an item dropped or picked up), each with its time and the bytes the server read

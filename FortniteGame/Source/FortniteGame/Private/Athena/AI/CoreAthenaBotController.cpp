@@ -2924,6 +2924,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
 {
 #if WITH_SERVER_CODE
     LastTickTime = Now;
+    TakeTeamScore();
     AFortPlayerPawnAthena* Pawn = GetPawn();
     // A held fire cue whose trigger time ran out, whatever the bot went on to do.
     if (!FireCueTag.IsNone() && Now >= FireCueUntil)
@@ -3239,6 +3240,46 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             bPathFollowing ? std::format(L"on a path ({} paths, {} failed)", PathRequests, PathFailures) : std::format(L"steering ({} paths, {} failed, {})", PathRequests, PathFailures, SteerReason), Pawn->GetHealth(), Pawn->GetShield(),
             WeaponList.size(), EquippedWeapon.Get() ? NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : std::wstring(L"nothing"),
             EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0, Target ? NameOf(Target) : std::wstring(L"none"), bHasVisualLineOfSightOnTarget ? L" (in sight)" : L"", ShotsFired, NativeShots, ContainersSearched, Jumps, DoorsOpened, Reloads, WeaponSwitches, Heals, Consumables.size(), Swings, Materials[0], Materials[1], Materials[2], BlockedShots, GoalChanges, POIsVisited, Hunts, BotsIgnored);
+    }
+#endif
+}
+
+void FCoreAthenaBotController::TakeTeamScore()
+{
+#if WITH_SERVER_CODE
+    // The game mode's team score update (9.41 0x1137D10, every AFortGameModeAthena Tick through 0x116A180, for the
+    // playlist's ScoringRule 3 or 6) ranks the teams by their CurrentTeamScore and, where a team's score or place changed,
+    // gives them to its members' player states, then keeps them on the team info as PrevTeamScore and PrevPlacement. It
+    // only writes members whose controller is an AFortPlayerControllerAthena (9.41 0x11681B9; 11.21 0x138FB69 still),
+    // and Core's bots have AI controllers, so their TeamScore stayed 0. Wick's Bounty's score bar reads each team
+    // leader's TeamScore (GetWaxUI_Info, 9.41 0x1279520): a bot-led team drew no arrow, and the player's own bar stayed
+    // empty while a bot teammate led. The update is intact game code that runs every tick and calls nothing a bot
+    // passes through, so the bot takes the values the update kept on its team, in its own update. Before the update's
+    // first write the team's are 0, as the player state's are.
+    const ptrdiff_t CurrentTeamScore = Natives::AFortTeamInfoAthena_CurrentTeamScore;
+    AFortPlayerStateAthena* State = CurrentTeamScore > 0 ? GetPlayerState() : nullptr;
+    if (!State || !AFortPlayerStateAthena::HasTeamScore())
+    {
+        return;
+    }
+    UClass* const TeamInfoAthenaClass = AFortTeamInfoAthena::StaticClass();
+    const AFortTeamInfo* Team = static_cast<AFortTeamInfo*>(State->PlayerTeam);
+    if (!Team || !TeamInfoAthenaClass || !reinterpret_cast<const UObject*>(Team)->IsA(TeamInfoAthenaClass))
+    {
+        return;
+    }
+    // 21.40's AFortTeamInfoAthena: CurrentTeamScore, PrevTeamScore, PrevPlacement, one int each (9.41 +0x398, +0x39C,
+    // +0x3A0, the offsets 0x1137D10 reads and writes).
+    const int32_t* const Scores = reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(Team) + CurrentTeamScore);
+    const int32_t PrevTeamScore = Scores[1];
+    const int32_t PrevPlacement = Scores[2];
+    if (State->TeamScore != PrevTeamScore)
+    {
+        State->TeamScore = PrevTeamScore;
+    }
+    if (State->TeamScorePlacement != PrevPlacement)
+    {
+        State->TeamScorePlacement = PrevPlacement;
     }
 #endif
 }

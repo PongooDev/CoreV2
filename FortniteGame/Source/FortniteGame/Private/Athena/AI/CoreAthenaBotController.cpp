@@ -146,22 +146,18 @@ namespace
     }
 
     // A soft reference's path, once in OutPaths, for loading ahead (FCoreAthenaBotManager's background loads).
-    void AddSoftPath(const FStringAssetReference& Reference, std::vector<std::wstring>& OutPaths)
+    void AddSoftPath(const FStringAssetReference& Reference, TArray<std::wstring>& OutPaths)
     {
         if (!Reference.IsValid())
         {
             return;
         }
-        std::wstring Path = Reference.ToString().ToStdString();
-        if (std::find(OutPaths.begin(), OutPaths.end(), Path) == OutPaths.end())
-        {
-            OutPaths.push_back(std::move(Path));
-        }
+        OutPaths.AddUnique(Reference.ToString().ToStdString());
     }
 
     // The paths of Object's soft object or class member Name (TSoftObjectPtr, TSoftClassPtr, or an array of them), read
     // through its property: nothing where the build's class has no such member.
-    void AddSoftMemberPaths(UObject* Object, const wchar_t* Name, std::vector<std::wstring>& OutPaths)
+    void AddSoftMemberPaths(UObject* Object, const wchar_t* Name, TArray<std::wstring>& OutPaths)
     {
         UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
         if (!Property)
@@ -270,9 +266,9 @@ namespace
     FVector HotDrop;
     bool bHasHotDrop = false;
     // The fire cue each weapon ability sends (the abilities are the match's).
-    std::map<const UObject*, FName> CueTags;
+    TMap<const UObject*, FName> CueTags;
     // The impact cue each weapon ability sends with a shot's hit (its EffectContainers' ImpactCues).
-    std::map<const UObject*, FName> ImpactCueTags;
+    TMap<const UObject*, FName> ImpactCueTags;
 
     // The weapon's fire ability: the spec the bot's ability system has for its PrimaryAbilitySpecHandle, or, for a weapon
     // whose ability the bot's ability system wasn't given (no spec for its handle), the weapon data's PrimaryFireAbility
@@ -381,28 +377,29 @@ namespace
     public:
         explicit FStructValue(UScriptStruct* InStruct)
             : Struct(InStruct)
-            , Storage(InStruct ? static_cast<size_t>(InStruct->GetStructureSize()) : 0, 0)
+            , Storage()
         {
             if (Struct)
             {
-                Struct->InitializeStruct(Storage.data());
+                Storage.AddZeroed(Struct->GetStructureSize());
+                Struct->InitializeStruct(Storage.GetData());
             }
         }
         ~FStructValue()
         {
             if (Struct)
             {
-                Struct->DestroyStruct(Storage.data());
+                Struct->DestroyStruct(Storage.GetData());
             }
         }
         FStructValue(const FStructValue&) = delete;
         FStructValue& operator=(const FStructValue&) = delete;
 
-        void* Get() { return Struct ? Storage.data() : nullptr; }
+        void* Get() { return Struct ? Storage.GetData() : nullptr; }
 
     private:
         UScriptStruct* Struct;
-        std::vector<uint8_t> Storage;
+        TArray<uint8_t> Storage;
     };
 
     // EMovementMode: walking on the ground.
@@ -422,7 +419,7 @@ namespace
 
     // Whether the game's own fire works for a weapon (1), doesn't (0), or isn't known yet (absent): learnt from the
     // first shot with it, for every bot.
-    std::map<UFortWeaponItemDefinition*, int32_t> WeaponFireWorks;
+    TMap<UFortWeaponItemDefinition*, int32_t> WeaponFireWorks;
 
     // UMovementComponent::GetMaxSpeed (BlueprintPure): what the pawn's movement walks at now (Fortnite's movement
     // component reads the pawn's movement set for its movement style).
@@ -509,7 +506,7 @@ namespace
         };
         const FRawArray& Array = *reinterpret_cast<const FRawArray*>(reinterpret_cast<uint8_t*>(Profile) + Responses->GetOffset_ForInternal());
         const int32_t Size = SetupStruct->GetStructureSize();
-        std::vector<std::pair<uint8_t, std::wstring>> TraceChannels;
+        TArray<std::pair<uint8_t, std::wstring>> TraceChannels;
         std::wstring Listed;
         for (int32_t Index = 0; Index < Array.Num; ++Index)
         {
@@ -520,11 +517,11 @@ namespace
             Listed += std::format(L"{}{} {}{}", Listed.empty() ? L"" : L", ", Channel, Name, bTrace ? L" (trace)" : L"");
             if (bTrace)
             {
-                TraceChannels.emplace_back(Channel, Name);
+                TraceChannels.Add({ Channel, Name });
             }
         }
         std::sort(TraceChannels.begin(), TraceChannels.end());
-        for (size_t Index = 0; Index < TraceChannels.size(); ++Index)
+        for (int32_t Index = 0; Index < TraceChannels.Num(); ++Index)
         {
             std::wstring Lower = TraceChannels[Index].second;
             std::transform(Lower.begin(), Lower.end(), Lower.begin(), ::towlower);
@@ -703,7 +700,7 @@ namespace
         // The build's own outfits: what the asset manager lists as the primary asset type "AthenaCharacter" (the
         // locker's list), CID_*_Athena_Commando_*; loaded and kept when a bot is dressed in one. The default outfits
         // when the list is empty.
-        static std::vector<std::wstring> OutfitPaths;
+        static TArray<std::wstring> OutfitPaths;
         static bool bListed = false;
         if (!bListed)
         {
@@ -717,15 +714,15 @@ namespace
                     const std::wstring Name = AssetDataList[Index].AssetName.ToString().ToStdString();
                     if (Name.starts_with(L"CID_") && Name.find(L"_Athena_Commando_") != std::wstring::npos)
                     {
-                        OutfitPaths.push_back(AssetDataList[Index].ObjectPath.ToString().ToStdString());
+                        OutfitPaths.Add(AssetDataList[Index].ObjectPath.ToString().ToStdString());
                     }
                 }
             }
-            Log::Info(L"Battle Royale bots: {} outfits for the bots to wear", OutfitPaths.size());
+            Log::Info(L"Battle Royale bots: {} outfits for the bots to wear", OutfitPaths.Num());
         }
-        for (int32_t Attempt = 0; Attempt < 3 && !OutfitPaths.empty(); ++Attempt)
+        for (int32_t Attempt = 0; Attempt < 3 && OutfitPaths.Num() > 0; ++Attempt)
         {
-            const std::wstring& Path = OutfitPaths[static_cast<size_t>(FMath::Rand()) % OutfitPaths.size()];
+            const std::wstring& Path = OutfitPaths[FMath::Rand() % OutfitPaths.Num()];
             if (UAthenaCharacterItemDefinition* Character = LoadObject<UAthenaCharacterItemDefinition>(nullptr, Path.c_str()); Character && static_cast<UFortHeroType*>(Character->HeroDefinition))
             {
                 // Kept, as the bot keeps it for the whole match (LoadoutCharacter) and only its pawn's loadout refers to
@@ -736,7 +733,7 @@ namespace
                 return KeepLoaded(Character);
             }
         }
-        static std::vector<UAthenaCharacterItemDefinition*> Characters;
+        static TArray<UAthenaCharacterItemDefinition*> Characters;
         static bool bLoaded = false;
         if (!bLoaded)
         {
@@ -752,12 +749,12 @@ namespace
             {
                 if (UAthenaCharacterItemDefinition* Character = KeepLoaded(LoadObject<UAthenaCharacterItemDefinition>(nullptr, Path)))
                 {
-                    Characters.push_back(Character);
+                    Characters.Add(Character);
                 }
             }
-            Log::Info(L"Battle Royale bots: {} default outfits for the bots", Characters.size());
+            Log::Info(L"Battle Royale bots: {} default outfits for the bots", Characters.Num());
         }
-        return Characters.empty() ? nullptr : Characters[static_cast<size_t>(FMath::Rand()) % Characters.size()];
+        return Characters.Num() == 0 ? nullptr : Characters[FMath::Rand() % Characters.Num()];
     }
 
     // A random cosmetic of the build's own: what the asset manager lists as the primary asset type AssetType (the
@@ -765,9 +762,9 @@ namespace
     // the build lists none.
     UObject* RandomCosmetic(const wchar_t* AssetType)
     {
-        static std::map<std::wstring, std::vector<std::wstring>> Lists;
-        auto [Found, bNew] = Lists.try_emplace(AssetType);
-        std::vector<std::wstring>& Paths = Found->second;
+        static TMap<FString, TArray<std::wstring>> Lists;
+        const bool bNew = !Lists.Contains(AssetType);
+        TArray<std::wstring>& Paths = Lists.FindOrAdd(AssetType);
         if (bNew)
         {
             UAssetManager* AssetManager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
@@ -780,15 +777,15 @@ namespace
                     std::wstring Path = AssetDataList[Index].ObjectPath.ToString().ToStdString();
                     if (Path.find(L"Umbrella") == std::wstring::npos)
                     {
-                        Paths.push_back(std::move(Path));
+                        Paths.Add(std::move(Path));
                     }
                 }
             }
-            Log::Info(L"Battle Royale bots: {} {} for the bots", Paths.size(), AssetType);
+            Log::Info(L"Battle Royale bots: {} {} for the bots", Paths.Num(), AssetType);
         }
-        for (int32_t Attempt = 0; Attempt < 3 && !Paths.empty(); ++Attempt)
+        for (int32_t Attempt = 0; Attempt < 3 && Paths.Num() > 0; ++Attempt)
         {
-            if (UObject* Cosmetic = LoadObject<UObject>(nullptr, Paths[static_cast<size_t>(FMath::Rand()) % Paths.size()].c_str()))
+            if (UObject* Cosmetic = LoadObject<UObject>(nullptr, Paths[FMath::Rand() % Paths.Num()].c_str()))
             {
                 return KeepLoaded(Cosmetic);
             }
@@ -1131,8 +1128,27 @@ namespace
     constexpr int32_t MaxHuntersPerPlayer = 3;
 
     // A bot carries up to this many guns (a player's five quickbar slots, two kept for healing items).
-    constexpr size_t MaxWeapons = 3;
-    constexpr size_t MaxConsumableKinds = 2;
+    constexpr int32_t MaxWeapons = 3;
+    constexpr int32_t MaxConsumableKinds = 2;
+
+    // A held count (ammo, healing items), added at 0 when new. The map stays in key order, the pointer order the bots'
+    // item choices and their death drop go through it in.
+    int32_t& HeldCount(TMap<UFortItemDefinition*, int32_t>& Counts, UFortItemDefinition* Definition)
+    {
+        if (int32_t* Count = Counts.Find(Definition))
+        {
+            return *Count;
+        }
+        Counts.Add(Definition, 0);
+        Counts.KeySort([](const UFortItemDefinition* A, const UFortItemDefinition* B) { return A < B; });
+        return *Counts.Find(Definition);
+    }
+
+    int32_t FindHeldCount(const TMap<UFortItemDefinition*, int32_t>& Counts, UFortItemDefinition* Definition)
+    {
+        const int32_t* Count = Counts.Find(Definition);
+        return Count ? *Count : 0;
+    }
 
     void ReadWeaponStats(FCoreAthenaBotWeapon& Weapon)
     {
@@ -1407,15 +1423,16 @@ namespace
             return;
         }
         UScriptStruct* SpecStruct = FGameplayAbilitySpec::StaticStruct();
-        std::vector<uint8_t> SpecStorage(SpecStruct->GetStructureSize(), 0);
-        SpecStruct->InitializeStruct(SpecStorage.data());
-        FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.data());
+        TArray<uint8_t> SpecStorage;
+        SpecStorage.AddZeroed(SpecStruct->GetStructureSize());
+        SpecStruct->InitializeStruct(SpecStorage.GetData());
+        FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.GetData());
         Spec.Handle = NewHandle;
         Spec.Ability = static_cast<UGameplayAbility*>(AbilityClass->GetDefaultObject());
         Spec.Level = 1;
         Spec.InputID = INDEX_NONE;
         AbilitySystem->GiveAbility(Spec);
-        SpecStruct->DestroyStruct(SpecStorage.data());
+        SpecStruct->DestroyStruct(SpecStorage.GetData());
     }
 
     void GivePlayerAbilities(UAbilitySystemComponent* AbilitySystem)
@@ -1614,9 +1631,9 @@ void FCoreAthenaBotController::ResetForNewMatch()
 {
     HotDrop = FVector();
     bHasHotDrop = false;
-    CueTags.clear();
-    ImpactCueTags.clear();
-    WeaponFireWorks.clear();
+    CueTags.Empty();
+    ImpactCueTags.Empty();
+    WeaponFireWorks.Empty();
     ShotStats = FBotShotStats();
 }
 
@@ -1769,7 +1786,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     // replicates: OnRep_CustomizationLoadout) and the player state (the outfit's hero gives it its character parts).
     UObject* HeroObject = nullptr;
     // The outfit's own parts, as SetHeroType gives them to the player state.
-    std::vector<UCustomCharacterPart*> HeroParts;
+    TArray<UCustomCharacterPart*> HeroParts;
     UFortHeroType* HeroType = nullptr;
     if (Pawn->HasCustomizationLoadout())
     {
@@ -1821,7 +1838,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
             const EFortCustomPartType NumTypes = EFortCustomPartType::GetNumTypes();
             for (uint8_t PartType = 0; NumTypes != Reflection::InvalidEnumValue && PartType < NumTypes; ++PartType)
             {
-                HeroParts.push_back(State->GetCharacterPart(EFortCustomPartType{ PartType }));
+                HeroParts.Add(State->GetCharacterPart(EFortCustomPartType{ PartType }));
             }
         }
     }
@@ -1932,7 +1949,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     // The outfit's parts on the player state and the pawn, as a player's hero gets them (Core runs the stripped
     // AFortPlayerStateAthena override for players in TrySetHeroImplementation; a bot's controller isn't a player's):
     // without them clients drew the bots without their outfit.
-    if (AFortPlayerStateAthena* State = GetPlayerState(); State && !Pawn->HasCustomizationLoadout() && !HeroParts.empty())
+    if (AFortPlayerStateAthena* State = GetPlayerState(); State && !Pawn->HasCustomizationLoadout() && HeroParts.Num() > 0)
     {
         // 1.7.2 has no ApplyCharacterCustomization: a player's parts are SetHeroType's alone, set in Possess with the
         // pawn there (AFortPlayerControllerAthena::SetupHero). The bot's were set before its possession; the possessed
@@ -1947,7 +1964,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
         // default parts") and every bot wore F_Med_Head1 and F_Med_Soldier_01. The outfit's parts go back on, and the
         // back bling's, then to the pawn and every client (OnRep_CharacterParts).
         bool bChanged = false;
-        for (size_t PartType = 0; PartType < HeroParts.size(); ++PartType)
+        for (int32_t PartType = 0; PartType < HeroParts.Num(); ++PartType)
         {
             UCustomCharacterPart*& Part = State->GetCharacterPart(EFortCustomPartType{ static_cast<uint8_t>(PartType) });
             if (HeroParts[PartType] && Part != HeroParts[PartType])
@@ -2063,7 +2080,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
             EquippedWeapon = TimedStep(*this, L"equip", PickaxeWeapon, [&] { return Pawn->EquipWeaponDefinition(PickaxeWeapon, PickaxeItemGuid()); });
             bPickaxeEquipped = EquippedWeapon.Get() != nullptr;
         }
-        if (!WeaponList.empty())
+        if (WeaponList.Num() > 0)
         {
             EquipWeapon(BestWeaponIndex());
         }
@@ -2389,7 +2406,7 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
     // material's guid stays once made; the brain keys the healing items by definition, which is what their guids are
     // kept for here.
     TArray<FCoreAthenaBotSpectatorItem> Wanted;
-    Wanted.Reserve(static_cast<int32_t>(WeaponList.size() + Consumables.size() + 4));
+    Wanted.Reserve(WeaponList.Num() + Consumables.Num() + 4);
     if (UFortWeaponItemDefinition* const Pickaxe = GetPickaxeWeapon())
     {
         Wanted.Add({ static_cast<UFortItemDefinition*>(Pickaxe), PickaxeItemGuid(), 1, 0 });
@@ -2402,18 +2419,18 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
         }
         Wanted.Add({ static_cast<UFortItemDefinition*>(Weapon.WeaponDefinition), Weapon.ItemGuid, 1, Weapon.LoadedAmmo });
     }
-    for (const auto& Consumable : Consumables)
+    for (const TPair<UFortItemDefinition*, int32_t>& Consumable : Consumables)
     {
-        if (!Consumable.first || Consumable.second <= 0)
+        if (!Consumable.Key || Consumable.Value <= 0)
         {
             continue;
         }
-        FGuid* const Guid = &SpectatorConsumableGuids.FindOrAdd(Consumable.first);
+        FGuid* const Guid = &SpectatorConsumableGuids.FindOrAdd(Consumable.Key);
         if (!Guid->IsValid())
         {
             *Guid = FGuid::NewGuid();
         }
-        Wanted.Add({ Consumable.first, *Guid, Consumable.second, 0 });
+        Wanted.Add({ Consumable.Key, *Guid, Consumable.Value, 0 });
     }
     UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
     UFortItemDefinition* const ResourceItems[3] = { GameData ? static_cast<UFortItemDefinition*>(GameData->GetWoodItemDefinition()) : nullptr,
@@ -2548,9 +2565,9 @@ void FCoreAthenaBotController::ClearSpectatorInventory()
 
 void FCoreAthenaBotController::ClearInventory()
 {
-    WeaponList.clear();
-    Ammo.clear();
-    Consumables.clear();
+    WeaponList.Empty();
+    Ammo.Empty();
+    Consumables.Empty();
     Materials[0] = Materials[1] = Materials[2] = 0;
     HarvestTarget = nullptr;
     HealingItem = nullptr;
@@ -2888,9 +2905,9 @@ void FCoreAthenaBotController::AddUpdateStep(std::wstring What, double Ms, const
             return;
         }
     }
-    if (UpdateSteps.size() < 16)
+    if (UpdateSteps.Num() < 16)
     {
-        UpdateSteps.push_back({ std::move(What), Ms, Io });
+        UpdateSteps.Add({ std::move(What), Ms, Io });
     }
 }
 
@@ -2900,11 +2917,11 @@ void FCoreAthenaBotController::LogSlowUpdate(double UpdateMs, const FCoreProcess
     // as one equipped a picked-up weapon, started a bandage, built or broke a piece; another PC took 40 to 78 ms for such
     // a piece. The line names the steps that took the time and what each read from the game's files (a synchronous load
     // reads them).
-    std::vector<FUpdateStep> Steps = UpdateSteps;
+    TArray<FUpdateStep> Steps = UpdateSteps;
     std::sort(Steps.begin(), Steps.end(), [](const FUpdateStep& A, const FUpdateStep& B) { return A.Ms > B.Ms; });
     std::wstring Listed;
     double StepsMs = 0.0;
-    for (size_t Index = 0; Index < Steps.size(); ++Index)
+    for (int32_t Index = 0; Index < Steps.Num(); ++Index)
     {
         StepsMs += Steps[Index].Ms;
         if (Index < 4)
@@ -3238,8 +3255,8 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         Log::Info(L"Battle Royale bots: {} at ({:.0f}, {:.0f}, {:.0f}) {}s, speed {:.0f} (max {:.0f}), mode {}, style {}, {}: {:.0f} health, {:.0f} shield, {} weapons, holding {} ({} loaded), target {}{}, {} shots ({} the game's), {} searched, {} jumps, {} doors, {} reloads, {} weapon changes, {} heals ({} healing items), {} swings, {}/{}/{} materials, {} shots stopped by walls, {} goal changes, {} POIs reached, {} hunts, {} bots let be", BotName,
             LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z, Intent, Velocity.Size(), MaxSpeedOf(Movement), Movement ? static_cast<int32_t>(Movement->MovementMode) : -1, static_cast<int32_t>(Pawn->CurrentMovementStyle),
             bPathFollowing ? std::format(L"on a path ({} paths, {} failed)", PathRequests, PathFailures) : std::format(L"steering ({} paths, {} failed, {})", PathRequests, PathFailures, SteerReason), Pawn->GetHealth(), Pawn->GetShield(),
-            WeaponList.size(), EquippedWeapon.Get() ? NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : std::wstring(L"nothing"),
-            EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0, Target ? NameOf(Target) : std::wstring(L"none"), bHasVisualLineOfSightOnTarget ? L" (in sight)" : L"", ShotsFired, NativeShots, ContainersSearched, Jumps, DoorsOpened, Reloads, WeaponSwitches, Heals, Consumables.size(), Swings, Materials[0], Materials[1], Materials[2], BlockedShots, GoalChanges, POIsVisited, Hunts, BotsIgnored);
+            WeaponList.Num(), EquippedWeapon.Get() ? NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : std::wstring(L"nothing"),
+            EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0, Target ? NameOf(Target) : std::wstring(L"none"), bHasVisualLineOfSightOnTarget ? L" (in sight)" : L"", ShotsFired, NativeShots, ContainersSearched, Jumps, DoorsOpened, Reloads, WeaponSwitches, Heals, Consumables.Num(), Swings, Materials[0], Materials[1], Materials[2], BlockedShots, GoalChanges, POIsVisited, Hunts, BotsIgnored);
     }
 #endif
 }
@@ -3312,8 +3329,8 @@ void FCoreAthenaBotController::JumpOffBus(float Now)
     const FVector Start(BusLocation.X + RandomRange(-300.0f, 300.0f), BusLocation.Y + RandomRange(-300.0f, 300.0f), BusLocation.Z - 500.0f);
 
     // Where to land: loot near the bus's path, or a spot on the ground below it (21.40's _FreeFalling picks a POI).
-    const std::vector<FCoreAthenaBotLoot>& LootList = Manager->GetLoot();
-    std::vector<FVector> Near;
+    const TArray<FCoreAthenaBotLoot>& LootList = Manager->GetLoot();
+    TArray<FVector> Near;
     const bool bHotDrop = Configuration::Get().bBotHotDrop && bHasHotDrop;
     for (const FCoreAthenaBotLoot& Entry : LootList)
     {
@@ -3321,16 +3338,16 @@ void FCoreAthenaBotController::JumpOffBus(float Now)
         const bool bInSpot = bHasLandingSpot && Dist2D(Entry.Location, LandingSpot) < LandingRadius;
         if (Entry.bWeapon && (bHasLandingSpot ? bInSpot : bHotDrop ? Dist2D(Entry.Location, HotDrop) < 8000.0f : Dist2D(Entry.Location, Start) < 20000.0f))
         {
-            Near.push_back(Entry.Location);
+            Near.Add(Entry.Location);
         }
     }
-    if (Near.empty() && bHasLandingSpot)
+    if (Near.Num() == 0 && bHasLandingSpot)
     {
         DropTarget = LandingSpot;
     }
-    else if (!Near.empty())
+    else if (Near.Num() > 0)
     {
-        DropTarget = Near[static_cast<size_t>(FMath::Rand()) % Near.size()];
+        DropTarget = Near[FMath::Rand() % Near.Num()];
         if (Configuration::Get().bBotHotDrop && !bHasHotDrop)
         {
             HotDrop = DropTarget;
@@ -3510,7 +3527,7 @@ void FCoreAthenaBotController::FreeFalling(float Now)
             if (!EquippedWeapon.Get())
             {
                 EquipPickaxe();
-                if (!WeaponList.empty())
+                if (WeaponList.Num() > 0)
                 {
                     EquipWeapon(BestWeaponIndex());
                 }
@@ -3603,7 +3620,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
         float Distance;
         bool bDowned;
     };
-    std::vector<FCandidate> Candidates;
+    TArray<FCandidate> Candidates;
     bool bHasStandingCandidate = false;
     AFortPawn* Previous = CurrentTarget.Get();
     // CoreV2 #452: on the warmup island a bot fights only bots. The game mode's bAllowDamageInWarmup lets players hurt
@@ -3667,7 +3684,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
         bHasStandingCandidate = bHasStandingCandidate || !bDowned;
         float Sorted = Distance + (bDowned ? 2000.0f : 0.0f) + (OtherBot ? 1500.0f : 0.0f);
         Sorted *= Other == Previous ? 0.7f : 1.0f;
-        Candidates.push_back({ Other, Sorted, bDowned });
+        Candidates.Add({ Other, Sorted, bDowned });
     }
     // A Cube Monster (an AI pawn the game's attitude says is hostile to this bot: team Monster against the HumanPvP teams)
     // that comes close, or that is the one hitting it, is fought like an enemy (CoreV2 #446: the bots let the fiends and
@@ -3690,7 +3707,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
                 continue;
             }
             bHasStandingCandidate = true;
-            Candidates.push_back({ Monster, (Distance + MonsterThreatRange) * (Monster == Previous ? 0.7f : 1.0f), false });
+            Candidates.Add({ Monster, (Distance + MonsterThreatRange) * (Monster == Previous ? 0.7f : 1.0f), false });
         }
     }
     // Don't thirst a knocked enemy right away: while a standing enemy is also in reach, drop a downed one the bot should
@@ -3698,7 +3715,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     // lone downed enemy, or one past its grace with no reviver, stays, so it is still finished eventually (CoreV2 #233).
     if (bHasStandingCandidate)
     {
-        std::erase_if(Candidates, [this, Now](const FCandidate& Candidate) { return Candidate.bDowned && ShouldDeferThirst(Candidate.Pawn, Now); });
+        Candidates.RemoveAll([this, Now](const FCandidate& Candidate) { return Candidate.bDowned && ShouldDeferThirst(Candidate.Pawn, Now); });
     }
     std::sort(Candidates.begin(), Candidates.end(), [](const FCandidate& A, const FCandidate& B) { return A.Distance < B.Distance; });
 
@@ -3723,7 +3740,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     AFortPawn* NewTarget = nullptr;
     bool bInSight = false;
     const FVector Eye(Location.X, Location.Y, Location.Z + 60.0f);
-    for (size_t Index = 0; Index < Candidates.size() && Index < 3 && !NewTarget; ++Index)
+    for (int32_t Index = 0; Index < Candidates.Num() && Index < 3 && !NewTarget; ++Index)
     {
         const FVector TargetLocation = LocationOf(Candidates[Index].Pawn);
         if (HasClearShot(Pawn, Eye, FVector(TargetLocation.X, TargetLocation.Y, TargetLocation.Z + 40.0f), Candidates[Index].Pawn))
@@ -3820,8 +3837,7 @@ bool FCoreAthenaBotController::ShouldDeferThirst(AFortPawn* Downed, float Now) c
 
 bool FCoreAthenaBotController::HasAmmoFor(const FCoreAthenaBotWeapon& Weapon) const
 {
-    const auto Found = Ammo.find(Weapon.AmmoDefinition);
-    return Weapon.LoadedAmmo > 0 || (Found != Ammo.end() && Found->second > 0);
+    return Weapon.LoadedAmmo > 0 || FindHeldCount(Ammo, Weapon.AmmoDefinition) > 0;
 }
 
 bool FCoreAthenaBotController::HasUsableWeapon() const
@@ -3834,7 +3850,7 @@ int32_t FCoreAthenaBotController::BestWeaponIndex() const
     // Out of a fight (21.40's DistanceEffectivenessNoThreat at DefaultWeaponSelectionDistance): the weapon for a mid-range
     // fight, the likeliest next one.
     const int32_t Index = WeaponIndexForRange(DefaultWeaponSelectionDistance);
-    return Index >= 0 ? Index : WeaponList.empty() ? -1 : 0;
+    return Index >= 0 ? Index : WeaponList.Num() == 0 ? -1 : 0;
 }
 
 float FCoreAthenaBotController::DistanceEffectiveness(const FCoreAthenaBotWeapon& Weapon, float Distance)
@@ -3863,7 +3879,7 @@ int32_t FCoreAthenaBotController::WeaponIndexForRange(float Distance) const
     // EquipBestWeapon: the most effective weapon with ammo; a loaded one wins a near tie (no reload before its first shot).
     int32_t Best = -1;
     float BestScore = -1.0f;
-    for (size_t Index = 0; Index < WeaponList.size(); ++Index)
+    for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
     {
         const FCoreAthenaBotWeapon& Weapon = WeaponList[Index];
         if (!HasAmmoFor(Weapon))
@@ -3890,7 +3906,7 @@ int32_t FCoreAthenaBotController::WeaponSlotFor(UFortWeaponItemDefinition* Defin
         return -2;
     }
     const FCoreAthenaBotWeapon& Found = GetWeaponInfo(Definition);
-    for (size_t Index = 0; Index < WeaponList.size(); ++Index)
+    for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
     {
         const FCoreAthenaBotWeapon& Held = WeaponList[Index];
         if (Held.WeaponDefinition == Definition)
@@ -3902,13 +3918,13 @@ int32_t FCoreAthenaBotController::WeaponSlotFor(UFortWeaponItemDefinition* Defin
             return IsBetterWeapon(Found, Held) ? static_cast<int32_t>(Index) : -2;
         }
     }
-    if (WeaponList.size() < MaxWeapons)
+    if (WeaponList.Num() < MaxWeapons)
     {
         return -1;
     }
     int32_t Worst = -2;
     float WorstPriority = TypePriority(Found.Type);
-    for (size_t Index = 0; Index < WeaponList.size(); ++Index)
+    for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
     {
         const float Priority = TypePriority(WeaponList[Index].Type);
         if (Priority < WorstPriority)
@@ -3922,6 +3938,7 @@ int32_t FCoreAthenaBotController::WeaponSlotFor(UFortWeaponItemDefinition* Defin
 
 const FCoreAthenaBotWeapon& FCoreAthenaBotController::GetWeaponInfo(UFortWeaponItemDefinition* Definition)
 {
+    // std::map kept: callers hold the returned reference while other weapons are added, and Core's TMap moves its values.
     static std::map<UFortWeaponItemDefinition*, FCoreAthenaBotWeapon> Cache;
     auto [Found, bNew] = Cache.try_emplace(Definition);
     if (bNew && Definition)
@@ -3943,6 +3960,7 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     // A consumable is a ranged weapon that is its own ammo (Athena_Bandage's AmmoData is Athena_Bandage); what it gives
     // and how long it takes are its fire ability's blueprint defaults (the game's ability can't run for a bot: it isn't
     // an inventory owner, the same refusal as its guns).
+    // std::map kept, as GetWeaponInfo's: Core's TMap copies its values in, and a unique_ptr can't be copied.
     static std::map<UFortItemDefinition*, std::unique_ptr<FCoreAthenaBotConsumable>> Cache;
     auto [Found, bNew] = Cache.try_emplace(Definition);
     if (!bNew)
@@ -3995,8 +4013,8 @@ bool FCoreAthenaBotController::WantsPickup(UFortItemDefinition* Definition, bool
     if (bConsumable)
     {
         const FCoreAthenaBotConsumable* Info = GetConsumableInfo(Definition);
-        const auto Held = Consumables.find(Definition);
-        return Info && (Held != Consumables.end() ? Held->second < Info->MaxStackSize : Consumables.size() < MaxConsumableKinds || ConsumableToSwapFor(Definition));
+        const int32_t* Held = Consumables.Find(Definition);
+        return Info && (Held ? *Held < Info->MaxStackSize : Consumables.Num() < MaxConsumableKinds || ConsumableToSwapFor(Definition));
     }
     // Materials (wood, stone, metal on the floor: a chest's or an eliminated player's) up to the stack a player holds
     // (CoreV2 #252: searched houses kept their floor loot).
@@ -4006,10 +4024,9 @@ bool FCoreAthenaBotController::WantsPickup(UFortItemDefinition* Definition, bool
     }
     // Ammo for its guns, a reserve of 120; with a free weapon slot, a little of the other kinds too, for the gun it
     // finds next (a player sweeps an ammo box's spill whole).
-    const auto Reserve = Ammo.find(Definition);
-    const int32_t Held = Reserve != Ammo.end() ? Reserve->second : 0;
+    const int32_t Held = FindHeldCount(Ammo, Definition);
     const bool bForItsGuns = std::any_of(WeaponList.begin(), WeaponList.end(), [Definition](const FCoreAthenaBotWeapon& Weapon) { return Weapon.AmmoDefinition == Definition; });
-    return Cast<UFortAmmoItemDefinition>(Definition) && (bForItsGuns ? Held < 120 : WeaponList.size() < MaxWeapons && Held < 30);
+    return Cast<UFortAmmoItemDefinition>(Definition) && (bForItsGuns ? Held < 120 : WeaponList.Num() < MaxWeapons && Held < 30);
 }
 
 UFortItemDefinition* FCoreAthenaBotController::ConsumableToSwapFor(UFortItemDefinition* Definition)
@@ -4021,7 +4038,7 @@ UFortItemDefinition* FCoreAthenaBotController::ConsumableToSwapFor(UFortItemDefi
     // that restores nothing at the bot's health and shield gives way to one that restores something: this is the held
     // kind (null when there is none, or the new kind restores nothing either).
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || Consumables.size() < MaxConsumableKinds || Consumables.count(Definition))
+    if (!Pawn || Consumables.Num() < MaxConsumableKinds || Consumables.Contains(Definition))
     {
         return nullptr;
     }
@@ -4038,11 +4055,11 @@ UFortItemDefinition* FCoreAthenaBotController::ConsumableToSwapFor(UFortItemDefi
     {
         return nullptr;
     }
-    for (const auto& [HeldDefinition, Count] : Consumables)
+    for (const TPair<UFortItemDefinition*, int32_t>& Held : Consumables)
     {
-        if (HeldDefinition != HealingItem && GainNow(GetConsumableInfo(HeldDefinition)) <= 0.0f)
+        if (Held.Key != HealingItem && GainNow(GetConsumableInfo(Held.Key)) <= 0.0f)
         {
-            return HeldDefinition;
+            return Held.Key;
         }
     }
     return nullptr;
@@ -4079,13 +4096,13 @@ void FCoreAthenaBotController::EquipWeapon(int32_t Index)
 {
 #if WITH_SERVER_CODE
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || Index < 0 || Index >= static_cast<int32_t>(WeaponList.size()))
+    if (!Pawn || Index < 0 || Index >= WeaponList.Num())
     {
         return;
     }
     StopFiring();
     CancelReload();
-    FCoreAthenaBotWeapon& Entry = WeaponList[static_cast<size_t>(Index)];
+    FCoreAthenaBotWeapon& Entry = WeaponList[Index];
     AFortWeapon* Weapon = TimedStep(*this, L"equip", Entry.WeaponDefinition, [&] { return Pawn->EquipWeaponDefinition(Entry.WeaponDefinition, Entry.ItemGuid); });
     if (!Weapon)
     {
@@ -4119,17 +4136,17 @@ bool FCoreAthenaBotController::IsInCombat(float Now) const
 
 void FCoreAthenaBotController::StartReload(float Now)
 {
-    if (EquippedIndex < 0 || EquippedIndex >= static_cast<int32_t>(WeaponList.size()))
+    if (EquippedIndex < 0 || EquippedIndex >= WeaponList.Num())
     {
         return;
     }
-    const FCoreAthenaBotWeapon& Entry = WeaponList[static_cast<size_t>(EquippedIndex)];
+    const FCoreAthenaBotWeapon& Entry = WeaponList[EquippedIndex];
     const int32_t Missing = Entry.ClipSize - Entry.LoadedAmmo;
     float Time = Entry.ReloadTime;
     if (Entry.bReloadIndividualBullets && Entry.ClipSize > 0)
     {
         // A shell at a time 🟡 (ReloadTime taken as a full magazine's).
-        Time = Entry.ReloadTime * static_cast<float>(std::min(Missing, std::max(Ammo[Entry.AmmoDefinition], 1))) / static_cast<float>(Entry.ClipSize);
+        Time = Entry.ReloadTime * static_cast<float>(std::min(Missing, std::max(HeldCount(Ammo, Entry.AmmoDefinition), 1))) / static_cast<float>(Entry.ClipSize);
     }
     StopFiring();
     ReloadIndex = EquippedIndex;
@@ -4158,7 +4175,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
     // reloading from the bot's own ammo (no player controller's inventory to reload from) when the magazine is empty, or
     // out of a fight when it isn't full, and changing to a weapon with ammo.
     AFortWeapon* Weapon = EquippedWeapon.Get();
-    if (bPickaxeEquipped || EquippedIndex < 0 || EquippedIndex >= static_cast<int32_t>(WeaponList.size()))
+    if (bPickaxeEquipped || EquippedIndex < 0 || EquippedIndex >= WeaponList.Num())
     {
         if (HasUsableWeapon())
         {
@@ -4166,7 +4183,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         }
         return;
     }
-    FCoreAthenaBotWeapon& Entry = WeaponList[static_cast<size_t>(EquippedIndex)];
+    FCoreAthenaBotWeapon& Entry = WeaponList[EquippedIndex];
     if (!Weapon)
     {
         EquipWeapon(EquippedIndex);
@@ -4184,7 +4201,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         else if (Now >= ReloadUntil)
         {
             CancelReload();
-            int32_t& Reserve = Ammo[Entry.AmmoDefinition];
+            int32_t& Reserve = HeldCount(Ammo, Entry.AmmoDefinition);
             const int32_t Loaded = std::min(Reserve, std::max(Entry.ClipSize - Entry.LoadedAmmo, 0));
             if (Loaded > 0)
             {
@@ -4206,7 +4223,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         const int32_t ForRange = WeaponIndexForRange(Distance);
         if (ForRange >= 0 && ForRange != EquippedIndex)
         {
-            const FCoreAthenaBotWeapon& Next = WeaponList[static_cast<size_t>(ForRange)];
+            const FCoreAthenaBotWeapon& Next = WeaponList[ForRange];
             // A loaded weapon that suits the range about as well stays out: only a clearly better one is worth the swap,
             // which keeps a target at the edge of two guns' ranges from swapping them back and forth.
             if (Entry.LoadedAmmo == 0 || DistanceEffectiveness(Next, Distance) > DistanceEffectiveness(Entry, Distance) + 0.1f)
@@ -4225,8 +4242,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         }
     }
 
-    const auto Reserve = Ammo.find(Entry.AmmoDefinition);
-    const bool bHasReserve = Reserve != Ammo.end() && Reserve->second > 0;
+    const bool bHasReserve = FindHeldCount(Ammo, Entry.AmmoDefinition) > 0;
     if (Entry.LoadedAmmo <= 0)
     {
         if (bHasReserve)
@@ -4248,11 +4264,10 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
             StartReload(Now);
             return;
         }
-        for (size_t Index = 0; Index < WeaponList.size(); ++Index)
+        for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
         {
             const FCoreAthenaBotWeapon& Other = WeaponList[Index];
-            const auto OtherReserve = Ammo.find(Other.AmmoDefinition);
-            if (static_cast<int32_t>(Index) != EquippedIndex && Other.LoadedAmmo < Other.ClipSize && OtherReserve != Ammo.end() && OtherReserve->second > 0)
+            if (Index != EquippedIndex && Other.LoadedAmmo < Other.ClipSize && FindHeldCount(Ammo, Other.AmmoDefinition) > 0)
             {
                 NextWeaponSwitch = Now + 1.0f;
                 EquipWeapon(static_cast<int32_t>(Index));
@@ -4280,7 +4295,7 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
         return;
     }
     PlayFireMontage();
-    FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < static_cast<int32_t>(WeaponList.size()) ? &WeaponList[static_cast<size_t>(EquippedIndex)] : nullptr;
+    FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
     // CoreV2 #452: a bot's warmup brawl is for show. Its shots and swings still play and show their fire and hit cues,
     // but take no health from another bot or a player: the game mode's bAllowDamageInWarmup is the players' own damage,
     // and a bot's hit there is Core's. So neither the game's fire (its ability hits and damages by itself) nor the pawn's
@@ -4289,26 +4304,27 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
 
     // The game's own shot where its fire works for the weapon (or isn't known yet): its ability aims along the
     // controller's rotation (the focal point, with the aim error in it), spends the ammo, hits and shows the shot.
-    const auto Known = Held ? WeaponFireWorks.find(Held->WeaponDefinition) : WeaponFireWorks.end();
+    const int32_t* Known = Held ? WeaponFireWorks.Find(Held->WeaponDefinition) : nullptr;
+    const bool bFireKnown = Known != nullptr;
     // Once one weapon's ability refuses a bot (3.0: no inventory owner), none is tried again.
     static bool bGameFireRefused = false;
-    const bool bTryGameFire = !bWarmupBrawl && !bGameFireRefused && Weapon && Held && Weapon->AmmoCount > 0 && (Known == WeaponFireWorks.end() || Known->second == 1);
+    const bool bTryGameFire = !bWarmupBrawl && !bGameFireRefused && Weapon && Held && Weapon->AmmoCount > 0 && (!bFireKnown || *Known == 1);
     if (bTryGameFire)
     {
         const int32_t AmmoBefore = Weapon->AmmoCount;
         if (ActivateWeaponFire(Weapon))
         {
             ++NativeShots;
-            if (Known == WeaponFireWorks.end() && WeaponFireCheckTime <= 0.0f)
+            if (!bFireKnown && WeaponFireCheckTime <= 0.0f)
             {
                 WeaponFireAmmoBefore = AmmoBefore;
                 WeaponFireCheckTime = Manager->GetGameMode()->GetWorld()->GetTimeSeconds() + 0.35f;
             }
             return;
         }
-        if (Known == WeaponFireWorks.end())
+        if (!bFireKnown)
         {
-            WeaponFireWorks[Held->WeaponDefinition] = 0;
+            WeaponFireWorks.Add(Held->WeaponDefinition, 0);
             bGameFireRefused = true;
             Log::Info(L"Battle Royale bots: {}'s {} didn't activate its fire ability: Core fires the bots' weapons and sends their fire cue", BotName, NameOf(Held->WeaponDefinition));
         }
@@ -4586,8 +4602,8 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
     UObject* Definition = Weapon ? reinterpret_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)) : nullptr;
     // The weapons whose shot can't be made the game's way (logged once each): Core traces theirs.
-    static std::map<const UObject*, bool> Refused;
-    if (!Definition || !AbilitySystem || Refused.contains(Definition))
+    static TSet<const UObject*> Refused;
+    if (!Definition || !AbilitySystem || Refused.Contains(Definition))
     {
         return false;
     }
@@ -4611,7 +4627,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     if (!bForShow && (!Ability || !ContainerStruct || !SpecStruct || !TargetSpecsProperty || !TargetSpecsProperty->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) || !GetEffectContext
         || !AbilityLibrary || ExplodeTag.IsNone()))
     {
-        Refused[Definition] = true;
+        Refused.Add(Definition);
         Log::Warning(L"Battle Royale bots: {}'s {} has projectile {}, but its shot can't be made the game's way (fire ability {}, containers {}, specs {}, GetEffectContext {}, Explode tag {}): Core traces it",
             BotName, NameOf(Definition), NameOf(reinterpret_cast<UObject*>(ProjectileClass)), NameOf(AbilityObject), ContainerStruct ? L"found" : L"missing",
             SpecStruct && TargetSpecsProperty ? L"found" : L"missing", GetEffectContext ? L"found" : L"missing", ExplodeTag.IsNone() ? L"missing" : L"found");
@@ -4636,7 +4652,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
         if (!Ability->BP_GetGameplayEffectContainer(FGameplayTag{ Tags[Index] }, Container.Get())
             || !UFortKismetLibrary::MakeGameplayEffectContainerSpecFromAbilityComponent(Container.Get(), AbilitySystem, 1, Specs[Index]->Get()))
         {
-            Refused[Definition] = true;
+            Refused.Add(Definition);
             Log::Warning(L"Battle Royale bots: {}'s fire ability {} made no spec of its {} container (BP_GetGameplayEffectContainer, MakeGameplayEffectContainerSpecFromAbilityComponent): Core traces {}'s shots",
                 BotName, NameOf(AbilityObject), Tags[Index].ToString().ToStdString(), NameOf(Definition));
             return false;
@@ -4658,7 +4674,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     // An explosion without an effect would be for show only; Core's traced shot deals the damage then.
     if (!bForShow && Effects[0] + Effects[1] == 0)
     {
-        Refused[Definition] = true;
+        Refused.Add(Definition);
         Log::Warning(L"Battle Royale bots: {}'s fire ability {} gives its projectile no hit or explosion effect: Core traces {}'s shots", BotName, NameOf(AbilityObject), NameOf(Definition));
         return false;
     }
@@ -4670,8 +4686,9 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     AActor* Projectile = UFortKismetLibrary::SpawnProjectile(ProjectileClass, reinterpret_cast<AActor*>(Weapon), SpawnLocation, Rotation, Rotation, HitSpec.Get(), ExplodeSpec.Get(),
         true, HomingTarget, 0.0f, 1.0f, 0.0f);
     // Logged once each: a weapon's first rocket for show and its first one in the match.
-    static std::map<std::pair<const UObject*, bool>, int32_t> Logged;
-    int32_t& Count = Logged[{ Definition, bForShow }];
+    // Keyed by the definition, with its low bit for bForShow (objects are aligned, so it is free).
+    static TMap<uintptr_t, int32_t> Logged;
+    int32_t& Count = Logged.FindOrAdd(reinterpret_cast<uintptr_t>(Definition) | (bForShow ? 1 : 0));
     if (!Projectile)
     {
         if (Count++ < 2)
@@ -4862,8 +4879,8 @@ void FCoreAthenaBotController::PlayWeaponFireCue(AFortWeapon* Weapon, const FVec
         }
         return;
     }
-    auto Found = CueTags.find(Ability);
-    if (Found == CueTags.end())
+    const FName* Found = CueTags.Find(Ability);
+    if (!Found)
     {
         FName Tag(L"GameplayCue.Weapons.Activation", FNAME_Find);
         UProperty* CueProperty = Ability->GetClass()->FindPropertyByName(FName(L"WeaponFireCue", FNAME_Find));
@@ -4875,10 +4892,10 @@ void FCoreAthenaBotController::PlayWeaponFireCue(AFortWeapon* Weapon, const FVec
                 Tag = Cues.GameplayTags[0].TagName;
             }
         }
-        Found = CueTags.emplace(Ability, Tag).first;
+        Found = &CueTags.Add(Ability, Tag);
         Log::Info(L"Battle Royale bots: {}'s fire cue is {}", NameOf(Ability), Tag.ToString().ToStdString());
     }
-    if (Found->second.IsNone())
+    if (Found->IsNone())
     {
         return;
     }
@@ -4889,19 +4906,19 @@ void FCoreAthenaBotController::PlayWeaponFireCue(AFortWeapon* Weapon, const FVec
     // (Where the cue can't be added, the executed one goes out as before.)
     if (UsesPersistentFireFX(Weapon))
     {
-        if (FireCueTag == Found->second && FireCueAbilitySystem.Get())
+        if (FireCueTag == *Found && FireCueAbilitySystem.Get())
         {
             return;
         }
         RemoveWeaponFireCue();
-        if (AddWeaponFireCue(Weapon, Found->second, ImpactLocation))
+        if (AddWeaponFireCue(Weapon, *Found, ImpactLocation))
         {
             return;
         }
     }
 
     Reflection::FParams Params(Multicast, true);
-    Params.Set(L"GameplayCueTag", FGameplayTag{ Found->second });
+    Params.Set(L"GameplayCueTag", FGameplayTag{ *Found });
     uint8_t* CueParameters = static_cast<uint8_t*>(Params.GetAddress(L"GameplayCueParameters"));
     if (!CueParameters)
     {
@@ -5018,8 +5035,8 @@ void FCoreAthenaBotController::PlayWeaponImpactCue(AFortWeapon* Weapon, const FV
         }
         return;
     }
-    auto Found = ImpactCueTags.find(Ability);
-    if (Found == ImpactCueTags.end())
+    const FName* Found = ImpactCueTags.Find(Ability);
+    if (!Found)
     {
         // UFortGameplayAbility::EffectContainers (a fixed array): the first container's first impact cue. A ranged
         // ability without one sends GameplayCue.Impact.Physical, as GA_Ranged_GenericDamage does.
@@ -5041,10 +5058,10 @@ void FCoreAthenaBotController::PlayWeaponImpactCue(AFortWeapon* Weapon, const FV
         {
             Tag = FName(L"GameplayCue.Impact.Physical", FNAME_Find);
         }
-        Found = ImpactCueTags.emplace(Ability, Tag).first;
+        Found = &ImpactCueTags.Add(Ability, Tag);
         Log::Info(L"Battle Royale bots: {}'s impact cue (its tracer) is {}", NameOf(Ability), Tag.IsNone() ? std::wstring(L"none") : Tag.ToString().ToStdString());
     }
-    if (Found->second.IsNone())
+    if (Found->IsNone())
     {
         return;
     }
@@ -5059,7 +5076,7 @@ void FCoreAthenaBotController::PlayWeaponImpactCue(AFortWeapon* Weapon, const FV
         return;
     }
     Reflection::FParams Params(Multicast, true);
-    Params.Set(L"GameplayCueTag", FGameplayTag{ Found->second });
+    Params.Set(L"GameplayCueTag", FGameplayTag{ *Found });
     uint8_t* CueParameters = static_cast<uint8_t*>(Params.GetAddress(L"GameplayCueParameters"));
     if (!CueParameters)
     {
@@ -5158,14 +5175,14 @@ void FCoreAthenaBotController::CheckWeaponFireResult(float Now)
     }
     WeaponFireCheckTime = 0.0f;
     AFortWeapon* Weapon = EquippedWeapon.Get();
-    const FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < static_cast<int32_t>(WeaponList.size()) ? &WeaponList[static_cast<size_t>(EquippedIndex)] : nullptr;
-    if (!Weapon || !Held || WeaponFireWorks.contains(Held->WeaponDefinition))
+    const FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
+    if (!Weapon || !Held || WeaponFireWorks.Contains(Held->WeaponDefinition))
     {
         return;
     }
     const int32_t AmmoNow = Weapon->AmmoCount;
     const bool bWorks = AmmoNow < WeaponFireAmmoBefore;
-    WeaponFireWorks[Held->WeaponDefinition] = bWorks ? 1 : 0;
+    WeaponFireWorks.Add(Held->WeaponDefinition, bWorks ? 1 : 0);
     Log::Info(L"Battle Royale bots: {}'s first shot with {}: the game's fire {} ({} -> {} loaded, active ability {})", BotName, NameOf(Held->WeaponDefinition),
         bWorks ? L"works, the game fires it" : L"spent no ammo, Core fires it", WeaponFireAmmoBefore, AmmoNow, NameOf(static_cast<UObject*>(Weapon->ActiveAbility)));
 }
@@ -5352,7 +5369,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     // A player aims down sights with a gun beyond arm's reach, not while reloading.
     SetTargeting(bCanFire && bArmed && !bPickaxeEquipped && ReloadUntil <= 0.0f && Distance > 400.0f && FacingError() < 45.0f);
     // A player turns to face a target before shooting at it.
-    const FCoreAthenaBotWeapon* Ready = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < static_cast<int32_t>(WeaponList.size()) ? &WeaponList[static_cast<size_t>(EquippedIndex)] : nullptr;
+    const FCoreAthenaBotWeapon* Ready = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
     const bool bGunReady = bPickaxeEquipped || (Now >= EquipReadyTime && (!Ready || Now >= Ready->ReadyTime));
     const bool bReady = Now >= TargetAcquiredTime + AIBotSkills.MaxTrackingReactionTime && Now >= NextShotTime && bGunReady && ReloadUntil <= 0.0f && FacingError() < 20.0f;
     const bool bLoaded = bPickaxeEquipped ? Distance < 250.0f : (EquippedWeapon.Get() && EquippedWeapon.Get()->AmmoCount > 0);
@@ -5380,7 +5397,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
                 EquippedWeapon.Get() ? NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : std::wstring(L"nothing"), EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0);
         }
         FireUntil = Now + 0.12f;
-        FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < static_cast<int32_t>(WeaponList.size()) ? &WeaponList[static_cast<size_t>(EquippedIndex)] : nullptr;
+        FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
         // Never faster than the gun itself (its stats row's FiringRate: a pump's or a bolt's delay is in it), with the
         // bot's level-based spacing on top of that.
         const float WeaponInterval = bPickaxeEquipped ? 0.8f : Held && Held->FiringRate > 0.0f ? 1.0f / Held->FiringRate : 0.5f;
@@ -5604,9 +5621,9 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
 
 namespace
 {
-    std::vector<UFortMontageItemDefinitionBase*>& BotEmotes()
+    TArray<UFortMontageItemDefinitionBase*>& BotEmotes()
     {
-        static std::vector<UFortMontageItemDefinitionBase*> EmoteAssets;
+        static TArray<UFortMontageItemDefinitionBase*> EmoteAssets;
         static bool bLoaded = false;
         // 1.7.2 has no UFortMontageItemDefinitionBase (its emotes are ServerEmote's): no emotes for the bots there.
         if (!bLoaded && UFortMontageItemDefinitionBase::StaticClass())
@@ -5617,7 +5634,7 @@ namespace
             {
                 if (UFortMontageItemDefinitionBase* Emote = KeepLoaded(LoadObject<UFortMontageItemDefinitionBase>(nullptr, Path)))
                 {
-                    EmoteAssets.push_back(Emote);
+                    EmoteAssets.Add(Emote);
                 }
             }
         }
@@ -5701,11 +5718,11 @@ void FCoreAthenaBotController::PreloadAssets()
     {
         KeepLoaded(EmoteAbility->LoadSynchronous());
     }
-    Log::Info(L"Battle Royale bots: {} emotes loaded up front ({:.0f} ms)", BotEmotes().size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Started).count());
+    Log::Info(L"Battle Royale bots: {} emotes loaded up front ({:.0f} ms)", BotEmotes().Num(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Started).count());
 #endif
 }
 
-void FCoreAthenaBotController::GetPreloadAssetPaths(std::vector<std::wstring>& OutPaths)
+void FCoreAthenaBotController::GetPreloadAssetPaths(TArray<std::wstring>& OutPaths)
 {
 #if WITH_SERVER_CODE
     // PreloadAssets' heavy part, for loading in the background: the emotes' montages and the emote ability (the emotes'
@@ -5752,7 +5769,7 @@ void FCoreAthenaBotController::SetLoadout(const FCoreAthenaBotLoadout& Loadout)
     BackpackDefinition = Loadout.Backpack;
 }
 
-void FCoreAthenaBotController::GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, const AFortGameModeAthena* GameMode, std::vector<std::wstring>& OutPaths)
+void FCoreAthenaBotController::GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, const AFortGameModeAthena* GameMode, TArray<std::wstring>& OutPaths)
 {
 #if WITH_SERVER_CODE
     // What the bot's spawn loads (SpawnPawnAt): the outfit's hero names its specializations softly, which the look hero
@@ -5778,7 +5795,7 @@ void FCoreAthenaBotController::GetLoadoutAssetPaths(const FCoreAthenaBotLoadout&
 #endif
 }
 
-void FCoreAthenaBotController::GetSpecializationPartPaths(UObject* Specialization, std::vector<std::wstring>& OutPaths)
+void FCoreAthenaBotController::GetSpecializationPartPaths(UObject* Specialization, TArray<std::wstring>& OutPaths)
 {
 #if WITH_SERVER_CODE
     UClass* SpecializationClass = UFortHeroSpecialization::HasCharacterParts() ? UFortHeroSpecialization::StaticClass() : nullptr;
@@ -5798,13 +5815,13 @@ void FCoreAthenaBotController::GetSpecializationPartPaths(UObject* Specializatio
 bool FCoreAthenaBotController::PlayEmote(float Now, float Duration)
 {
 #if WITH_SERVER_CODE
-    std::vector<UFortMontageItemDefinitionBase*>& EmoteAssets = BotEmotes();
+    TArray<UFortMontageItemDefinitionBase*>& EmoteAssets = BotEmotes();
     AFortPlayerPawnAthena* Pawn = GetPawn();
     UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
     TAssetSubclassOf<UGameplayAbility>* EmoteAbility = EmoteGameplayAbility();
     UClass* AbilityClass = EmoteAbility ? EmoteAbility->LoadSynchronous() : nullptr;
     UGameplayAbility* Ability = AbilityClass && AbilityClass->IsChildOf(UGameplayAbility::StaticClass()) ? static_cast<UGameplayAbility*>(AbilityClass->GetDefaultObject()) : nullptr;
-    if (!AbilitySystem || !Ability || EmoteAssets.empty())
+    if (!AbilitySystem || !Ability || EmoteAssets.Num() == 0)
     {
         return false;
     }
@@ -5824,20 +5841,21 @@ bool FCoreAthenaBotController::PlayEmote(float Now, float Duration)
     {
         return false;
     }
-    UFortMontageItemDefinitionBase* Emote = EmoteAssets[static_cast<size_t>(FMath::Rand()) % EmoteAssets.size()];
+    UFortMontageItemDefinitionBase* Emote = EmoteAssets[FMath::Rand() % EmoteAssets.Num()];
     KeepLoaded(Emote->Animation.LoadSynchronous());
     StopFiring();
     UScriptStruct* SpecStruct = FGameplayAbilitySpec::StaticStruct();
-    std::vector<uint8_t> SpecStorage(SpecStruct->GetStructureSize(), 0);
-    SpecStruct->InitializeStruct(SpecStorage.data());
-    FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.data());
+    TArray<uint8_t> SpecStorage;
+    SpecStorage.AddZeroed(SpecStruct->GetStructureSize());
+    SpecStruct->InitializeStruct(SpecStorage.GetData());
+    FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.GetData());
     Spec.Handle = NewHandle;
     Spec.Ability = Ability;
     Spec.Level = 1;
     Spec.InputID = INDEX_NONE;
     Spec.SourceObject = Emote;
     const FGameplayAbilitySpecHandle Handle = AbilitySystem->GiveAbilityAndActivateOnce(Spec);
-    SpecStruct->DestroyStruct(SpecStorage.data());
+    SpecStruct->DestroyStruct(SpecStorage.GetData());
     // Whether the ability ran: a given-once ability that activated is still on the ability system (until it ends).
     const bool bPlaying = Handle.IsValid() && AbilitySystem->FindAbilitySpecFromHandle(Handle) != nullptr;
     static int32_t Logged = 0;
@@ -5920,13 +5938,13 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         // A new kind with both kinds taken: the one that restores nothing now is dropped for it, as a player swaps it.
         if (UFortItemDefinition* Swapped = ConsumableToSwapFor(Definition))
         {
-            const int32_t SwappedCount = Consumables[Swapped];
-            Consumables.erase(Swapped);
+            const int32_t SwappedCount = HeldCount(Consumables, Swapped);
+            Consumables.Remove(Swapped);
             DropItem(Swapped, SwappedCount, 0);
             Log::Info(L"Battle Royale bots: {} swaps its {} {} for {}", BotName, SwappedCount, NameOf(Swapped), NameOf(Definition));
         }
         // As many as the stack holds; the rest stays on the floor.
-        int32_t& Held = Consumables[Definition];
+        int32_t& Held = HeldCount(Consumables, Definition);
         const int32_t Taken = std::min(Count, std::max(Consumable->MaxStackSize - Held, 0));
         Held += Taken;
         if (Taken < Count)
@@ -5946,27 +5964,27 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         Weapon.ItemGuid = FGuid::NewGuid();
         Weapon.LoadedAmmo = std::max(LoadedAmmo, 0);
         // A weapon found empty with no ammo to go with it gets a magazine 🟡.
-        if (Weapon.LoadedAmmo == 0 && Ammo[Weapon.AmmoDefinition] == 0)
+        if (Weapon.LoadedAmmo == 0 && HeldCount(Ammo, Weapon.AmmoDefinition) == 0)
         {
-            Ammo[Weapon.AmmoDefinition] += std::max(Weapon.ClipSize, 10);
+            HeldCount(Ammo, Weapon.AmmoDefinition) += std::max(Weapon.ClipSize, 10);
         }
         // A full inventory swaps: the weapon it replaces drops where the bot stands, as a player's does.
-        int32_t Index = static_cast<int32_t>(WeaponList.size());
+        int32_t Index = WeaponList.Num();
         if (Slot >= 0)
         {
-            const FCoreAthenaBotWeapon& Replaced = WeaponList[static_cast<size_t>(Slot)];
+            const FCoreAthenaBotWeapon& Replaced = WeaponList[Slot];
             Log::Info(L"Battle Royale bots: {} swaps its {} {} for a {} {}", BotName, RarityName(Replaced.Rarity), NameOf(Replaced.WeaponDefinition), RarityName(Weapon.Rarity), NameOf(WeaponDefinition));
             DropItem(Replaced.WeaponDefinition, 1, Replaced.LoadedAmmo);
-            WeaponList[static_cast<size_t>(Slot)] = Weapon;
+            WeaponList[Slot] = Weapon;
             Index = Slot;
         }
         else
         {
-            WeaponList.push_back(Weapon);
+            WeaponList.Add(Weapon);
         }
         EquippedIndex = -1;
         EquipWeapon(Index);
-        Log::Info(L"Battle Royale bots: {} picks up {} ({}, {} loaded, {} ammo held)", BotName, NameOf(WeaponDefinition), WeaponTypeName(Weapon.Type), Weapon.LoadedAmmo, Ammo[Weapon.AmmoDefinition]);
+        Log::Info(L"Battle Royale bots: {} picks up {} ({}, {} loaded, {} ammo held)", BotName, NameOf(WeaponDefinition), WeaponTypeName(Weapon.Type), Weapon.LoadedAmmo, HeldCount(Ammo, Weapon.AmmoDefinition));
     }
     else if (const int32_t Kind = MaterialKindOf(Definition); Kind >= 0)
     {
@@ -5982,7 +6000,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
     }
     else if (Cast<UFortAmmoItemDefinition>(Definition))
     {
-        Ammo[Definition] += Count;
+        HeldCount(Ammo, Definition) += Count;
         Log::Info(L"Battle Royale bots: {} picks up {} {}", BotName, Count, NameOf(Definition));
     }
     else
@@ -6252,7 +6270,7 @@ void FCoreAthenaBotController::Wander(float Now)
         // other, and moved as one).
         if (bByPlayer)
         {
-            std::vector<FVector> Taken{ Around };
+            TArray<FVector> Taken{ Around };
             for (const FCoreAthenaBotController* Teammate : Manager->TeammatesOf(this))
             {
                 FVector TheirGoal;
@@ -6260,10 +6278,10 @@ void FCoreAthenaBotController::Wander(float Now)
                 {
                     continue;
                 }
-                Taken.push_back(LocationOf(Teammate->GetPawn()));
+                Taken.Add(LocationOf(Teammate->GetPawn()));
                 if (Teammate->GetWanderGoal(TheirGoal))
                 {
-                    Taken.push_back(TheirGoal);
+                    Taken.Add(TheirGoal);
                 }
             }
             float BestSpacing = -1.0f;
@@ -6389,7 +6407,7 @@ bool FCoreAthenaBotController::Investigate(float Now)
     AFortPlayerPawnAthena* Pawn = GetPawn();
     const int32_t Armed = static_cast<int32_t>(std::count_if(WeaponList.begin(), WeaponList.end(), [this](const FCoreAthenaBotWeapon& Weapon) { return HasAmmoFor(Weapon); }));
     // A bot on a player's team stays with its players: it fights what comes to them rather than going hunting.
-    if (!Pawn || Armed < 2 || !Manager->PlayerTeammatesOf(this).empty())
+    if (!Pawn || Armed < 2 || Manager->PlayerTeammatesOf(this).Num() > 0)
     {
         HuntTarget = nullptr;
         return false;
@@ -6460,7 +6478,7 @@ bool FCoreAthenaBotController::SelectNextPOI(float Now)
         return false;
     }
     // A bot on a player's team goes where its players go (StayWithTeam): the next spot is theirs to choose.
-    if (!Manager->PlayerTeammatesOf(this).empty())
+    if (Manager->PlayerTeammatesOf(this).Num() > 0)
     {
         ClearNextDestination();
         return false;
@@ -6501,15 +6519,15 @@ bool FCoreAthenaBotController::SelectNextPOI(float Now)
         }
         NextPOISearch = Now + 3.0f;
         // Where it is now counts as looted.
-        if (const int32_t Here = Manager->FindPOIAt(Location); Here >= 0 && std::find(VisitedPOIs.begin(), VisitedPOIs.end(), Here) == VisitedPOIs.end())
+        if (const int32_t Here = Manager->FindPOIAt(Location); Here >= 0 && !VisitedPOIs.Contains(Here))
         {
-            VisitedPOIs.push_back(Here);
+            VisitedPOIs.Add(Here);
         }
         int32_t Next = -1;
         for (FCoreAthenaBotController* Teammate : Manager->TeammatesOf(this))
         {
             if (Teammate->GetState() == ECoreAthenaBotState::Landed && Teammate->GetNextPOI() >= 0
-                && std::find(VisitedPOIs.begin(), VisitedPOIs.end(), Teammate->GetNextPOI()) == VisitedPOIs.end())
+                && !VisitedPOIs.Contains(Teammate->GetNextPOI()))
             {
                 Next = Teammate->GetNextPOI();
                 break;
@@ -6525,7 +6543,7 @@ bool FCoreAthenaBotController::SelectNextPOI(float Now)
             return false;
         }
         NextPOI = Next;
-        VisitedPOIs.push_back(Next);
+        VisitedPOIs.Add(Next);
         POITravelStartTime = Now;
         // A spot on the ground near its middle (the volume's centre can be in the air or inside a building).
         if (!Manager->FindGroundNear(Spot->Location, Spot->Radius * 0.25f, POIDestination))
@@ -7088,14 +7106,14 @@ void FCoreAthenaBotController::LogMovementDiagnostics()
 
 bool FCoreAthenaBotController::IsUnreachable(const void* Object) const
 {
-    return Object && std::find(Unreachable.begin(), Unreachable.end(), Object) != Unreachable.end();
+    return Object && Unreachable.Contains(Object);
 }
 
 void FCoreAthenaBotController::MarkUnreachable(const void* Object)
 {
     if (Object && !IsUnreachable(Object))
     {
-        Unreachable.push_back(Object);
+        Unreachable.Add(Object);
     }
 }
 
@@ -7158,14 +7176,14 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
     // (a free slot, or one below epic: the community list, bots look for better loot).
     AFortPlayerPawnAthena* Pawn = GetPawn();
     bool bWantsAmmo = false;
-    bool bWantsBetter = WeaponList.size() < MaxWeapons;
+    bool bWantsBetter = WeaponList.Num() < MaxWeapons;
     for (const FCoreAthenaBotWeapon& Weapon : WeaponList)
     {
-        const auto Found = Ammo.find(Weapon.AmmoDefinition);
-        bWantsAmmo = bWantsAmmo || Found == Ammo.end() || Found->second < 60;
+        const int32_t* Found = Ammo.Find(Weapon.AmmoDefinition);
+        bWantsAmmo = bWantsAmmo || !Found || *Found < 60;
         bWantsBetter = bWantsBetter || Weapon.Rarity < EpicRarity;
     }
-    const bool bWantsChest = bWantsAmmo || bWantsBetter || Consumables.empty();
+    const bool bWantsChest = bWantsAmmo || bWantsBetter || Consumables.Num() == 0;
     ABuildingContainer* Target = ContainerTarget.Get();
     if (Target && (Target->IsPendingKill() || Target->bDestroyed || Target->IsAlreadySearched(reinterpret_cast<AFortPawn*>(Pawn))))
     {
@@ -7665,12 +7683,12 @@ bool FCoreAthenaBotController::FindBuildingInTheWay(float Now)
     // seldom the one towards its goal: the goal's way alone found nothing to break), then the way to its goal.
     const FVector Ahead = WayAhead(Now, Location);
     const FVector ToGoal = Direction2D(Location, MoveGoal);
-    std::vector<FVector> Ways;
+    TArray<FVector> Ways;
     for (const FVector& Way : { Ahead, ToGoal })
     {
         if (Way.SizeSquared() > 0.01f && std::none_of(Ways.begin(), Ways.end(), [&Way](const FVector& Other) { return (Other - Way).SizeSquared() < 0.01f; }))
         {
-            Ways.push_back(Way);
+            Ways.Add(Way);
         }
     }
     // Ahead, and a little to each side, at knee, chest and head height.
@@ -7976,7 +7994,7 @@ bool FCoreAthenaBotController::FreeItself(float Now, const wchar_t* Why)
     // A stuck player doesn't walk back and forth: they break the wall that holds them in, break the floor to get down,
     // or build up and over what they can't walk up (Chapter 2's bots ramp up hills and out of holes the same way).
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || !bHasMoveGoal || IsInCombat(Now) || HarvestTarget.Get() || !BuildQueue.Descriptors.empty() || Pawn->bIsDBNO)
+    if (!Pawn || !bHasMoveGoal || IsInCombat(Now) || HarvestTarget.Get() || BuildQueue.Descriptors.Num() > 0 || Pawn->bIsDBNO)
     {
         return false;
     }
@@ -8040,7 +8058,7 @@ bool FCoreAthenaBotController::BuildWayUp(float Now, const FVector& Location)
     {
         return false;
     }
-    const std::vector<FCoreAthenaBotBuildDescriptor> Descriptors = {
+    const TArray<FCoreAthenaBotBuildDescriptor> Descriptors = {
         { { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::RampForward },
         { { 1, 0, 1 }, ECoreOrientedConstructionBuildingType::RampForward },
     };
@@ -8050,7 +8068,7 @@ bool FCoreAthenaBotController::BuildWayUp(float Now, const FVector& Location)
         return false;
     }
     // The upper ramp only on top of the first: alone it would hang in the air, out of reach.
-    if (BuildQueue.Descriptors.front().Location[2] != 0)
+    if (BuildQueue.Descriptors[0].Location[2] != 0)
     {
         ClearBuildingQueue();
         return false;
@@ -8106,7 +8124,7 @@ bool FCoreAthenaBotController::DefensiveBuilding(float Now, AFortPawn* Attacker)
     // often) the wall with a ramp up to it behind, as Chapter 2's bots do. Not on the warmup island (nobody can be hurt
     // there), nor where the place isn't clear (a house's wall, anyone's piece).
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || !Attacker || Now < NextDefensiveBuildTime || !BuildQueue.Descriptors.empty() || State != ECoreAthenaBotState::Landed || !Pawn->bCanBeDamaged || Pawn->bIsDBNO
+    if (!Pawn || !Attacker || Now < NextDefensiveBuildTime || BuildQueue.Descriptors.Num() > 0 || State != ECoreAthenaBotState::Landed || !Pawn->bCanBeDamaged || Pawn->bIsDBNO
         || Natives::ABuildingActor_InitializeBuildingActorIndex < 0 || Natives::ABuildingActor_PostInitializeSpawnedBuildingActorIndex < 0)
     {
         return false;
@@ -8129,13 +8147,13 @@ bool FCoreAthenaBotController::DefensiveBuilding(float Now, AFortPawn* Attacker)
         return false;
     }
     // One of the weighted lists.
-    std::vector<FCoreAthenaBotBuildDescriptor> Descriptors;
-    Descriptors.push_back({ { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::WallForward });
+    TArray<FCoreAthenaBotBuildDescriptor> Descriptors;
+    Descriptors.Add({ { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::WallForward });
     const float TotalWeight = Skills.WallListWeight + Skills.WallAndRampListWeight;
     const bool bWallAndRamp = TotalWeight > 0.0f && FMath::FRand() * TotalWeight >= Skills.WallListWeight;
     if (bWallAndRamp)
     {
-        Descriptors.push_back({ { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::RampForward });
+        Descriptors.Add({ { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::RampForward });
     }
     if (!StartBuildingQueue(Now, Shooter, Descriptors, 0.0f, Skills.DelayBetweenBuildPieces, 0.0f, Skills.DelayBetweenBuildPieces, 0.0f, bWallAndRamp ? L"a wall and a ramp" : L"a wall"))
     {
@@ -8163,7 +8181,7 @@ bool FCoreAthenaBotController::Bunker(float Now, AFortPawn* Threat, bool bUnknow
     // evaluator's HealingStatusKey) and, at OddsToBeUsedAgainstUnknownThreat, when an enemy it hadn't seen shoots it;
     // the perk's cooldown keeps it to now and then.
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || Now < NextBunkerTime || !BuildQueue.Descriptors.empty() || State != ECoreAthenaBotState::Landed || !Pawn->bCanBeDamaged || Pawn->bIsDBNO
+    if (!Pawn || Now < NextBunkerTime || BuildQueue.Descriptors.Num() > 0 || State != ECoreAthenaBotState::Landed || !Pawn->bCanBeDamaged || Pawn->bIsDBNO
         || Natives::ABuildingActor_InitializeBuildingActorIndex < 0 || Natives::ABuildingActor_PostInitializeSpawnedBuildingActorIndex < 0)
     {
         return false;
@@ -8187,7 +8205,7 @@ bool FCoreAthenaBotController::Bunker(float Now, AFortPawn* Threat, bool bUnknow
     {
         Towards = LastSeenTargetLocation;
     }
-    std::vector<FCoreAthenaBotBuildDescriptor> Descriptors = {
+    TArray<FCoreAthenaBotBuildDescriptor> Descriptors = {
         { { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::WallForward },
         { { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::WallLeft },
         { { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::WallRight },
@@ -8197,11 +8215,11 @@ bool FCoreAthenaBotController::Bunker(float Now, AFortPawn* Threat, bool bUnknow
     const bool bRoof = FMath::FRand() < Skills.OddsToUseRoofBuilding;
     if (bRamp)
     {
-        Descriptors.push_back({ { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::RampForward });
+        Descriptors.Add({ { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::RampForward });
     }
     if (bRoof)
     {
-        Descriptors.push_back({ { 0, 0, 1 }, ECoreOrientedConstructionBuildingType::Roof });
+        Descriptors.Add({ { 0, 0, 1 }, ECoreOrientedConstructionBuildingType::Roof });
     }
     if (!StartBuildingQueue(Now, Towards, Descriptors, Skills.InitialBuildDelay, Skills.SamePieceBuildDelay, Skills.SamePieceBuildDelayRandomDeviation, Skills.DifferentPieceBuildDelay,
             Skills.DifferentPieceBuildDelayRandomDeviation, bUnknownThreat ? L"a box (shot by an enemy it hadn't seen)" : L"a box to heal in"))
@@ -8209,7 +8227,7 @@ bool FCoreAthenaBotController::Bunker(float Now, AFortPawn* Threat, bool bUnknow
         return false;
     }
     // A box is three walls at least (a house's wall may be the fourth).
-    const size_t Walls = static_cast<size_t>(std::count_if(BuildQueue.Descriptors.begin(), BuildQueue.Descriptors.end(), [](const FCoreAthenaBotBuildDescriptor& Descriptor) { return IsWallPiece(Descriptor.BuildingType); }));
+    const int32_t Walls = static_cast<int32_t>(std::count_if(BuildQueue.Descriptors.begin(), BuildQueue.Descriptors.end(), [](const FCoreAthenaBotBuildDescriptor& Descriptor) { return IsWallPiece(Descriptor.BuildingType); }));
     if (Walls < 3)
     {
         ClearBuildingQueue();
@@ -8219,7 +8237,7 @@ bool FCoreAthenaBotController::Bunker(float Now, AFortPawn* Threat, bool bUnknow
     // Under fire it stays in the box a little after the last piece; healing, until the item is used (Heal holds it).
     if (bUnknownThreat)
     {
-        HideEndTime = Now + Skills.InitialBuildDelay + static_cast<float>(BuildQueue.Descriptors.size()) * Skills.DifferentPieceBuildDelay + RandomRange(2.0f, 4.0f);
+        HideEndTime = Now + Skills.InitialBuildDelay + static_cast<float>(BuildQueue.Descriptors.Num()) * Skills.DifferentPieceBuildDelay + RandomRange(2.0f, 4.0f);
     }
     static int32_t Logged = 0;
     if (Logged++ < 12)
@@ -8232,12 +8250,12 @@ bool FCoreAthenaBotController::Bunker(float Now, AFortPawn* Threat, bool bUnknow
 #endif
 }
 
-bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towards, const std::vector<FCoreAthenaBotBuildDescriptor>& Descriptors, float InitialDelay, float SameDelay,
+bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towards, const TArray<FCoreAthenaBotBuildDescriptor>& Descriptors, float InitialDelay, float SameDelay,
     float SameDeviation, float DifferentDelay, float DifferentDeviation, const wchar_t* Reason, bool bToUnstick)
 {
 #if WITH_SERVER_CODE
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || Descriptors.empty() || IsBuildingRestricted())
+    if (!Pawn || Descriptors.Num() == 0 || IsBuildingRestricted())
     {
         return false;
     }
@@ -8279,19 +8297,19 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
     Queue.bToUnstick = bToUnstick;
     // The pieces whose place is clear now, as many as it can pay for (the placement reads the queue's frame).
     BuildQueue = std::move(Queue);
-    std::vector<FCoreAthenaBotBuildDescriptor> Clear;
+    TArray<FCoreAthenaBotBuildDescriptor> Clear;
     for (const FCoreAthenaBotBuildDescriptor& Descriptor : Descriptors)
     {
-        if (static_cast<int32_t>(Clear.size() + 1) * BuildingPieceCost > Materials[Kind])
+        if ((Clear.Num() + 1) * BuildingPieceCost > Materials[Kind])
         {
             break;
         }
         if (IsPiecePlaceClear(Descriptor))
         {
-            Clear.push_back(Descriptor);
+            Clear.Add(Descriptor);
         }
     }
-    if (Clear.empty())
+    if (Clear.Num() == 0)
     {
         BuildQueue = FCoreAthenaBotBuildingQueue();
         return false;
@@ -8318,7 +8336,7 @@ void FCoreAthenaBotController::ClearBuildingQueue()
 bool FCoreAthenaBotController::TickBuildingQueue(float Now)
 {
 #if WITH_SERVER_CODE
-    if (BuildQueue.Descriptors.empty())
+    if (BuildQueue.Descriptors.Num() == 0)
     {
         return false;
     }
@@ -8326,7 +8344,7 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
     AFortPlayerPawnAthena* Pawn = GetPawn();
     UCharacterMovementComponent* Movement = Pawn ? static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement : nullptr;
     const FVector Location = LocationOf(Pawn);
-    if (!Pawn || !Movement || State != ECoreAthenaBotState::Landed || Pawn->bIsDBNO || Movement->MovementMode != MoveWalking || NextBuildPiece >= BuildQueue.Descriptors.size()
+    if (!Pawn || !Movement || State != ECoreAthenaBotState::Landed || Pawn->bIsDBNO || Movement->MovementMode != MoveWalking || NextBuildPiece >= BuildQueue.Descriptors.Num()
         || Location.X < BuildQueue.CellMinX || Location.X >= BuildQueue.CellMinX + BuildingCellSize || Location.Y < BuildQueue.CellMinY || Location.Y >= BuildQueue.CellMinY + BuildingCellSize)
     {
         ClearBuildingQueue();
@@ -8387,7 +8405,7 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
             Log::Info(L"Battle Royale bots: {} leaves out a {} of {} (its place isn't clear or it can't pay)", BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
         }
     }
-    if (NextBuildPiece >= BuildQueue.Descriptors.size() || Materials[BuildQueue.MaterialKind] < BuildingPieceCost)
+    if (NextBuildPiece >= BuildQueue.Descriptors.Num() || Materials[BuildQueue.MaterialKind] < BuildingPieceCost)
     {
         ClearBuildingQueue();
         return true;
@@ -9506,7 +9524,7 @@ bool FCoreAthenaBotController::StayWithTeam(float Now)
             TeammateLocation = Other;
         }
     }
-    for (FCoreAthenaBotController* Teammate : Best < 1e9f ? std::vector<FCoreAthenaBotController*>() : Manager->TeammatesOf(this))
+    for (FCoreAthenaBotController* Teammate : Best < 1e9f ? TArray<FCoreAthenaBotController*>() : Manager->TeammatesOf(this))
     {
         if (Teammate->GetState() != ECoreAthenaBotState::Landed || Teammate->IsDBNO() || !Teammate->GetPawn())
         {
@@ -9693,7 +9711,7 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
     // back and forth against walls, hills and in basements for a long time. Turning away from a wall for a second, the
     // path and the steering taking turns, or the detour and back moved them more than the 60 cm below between two
     // looks, so that check never counted up, and the one above needs 15 s and a goal 10 m away).
-    const bool bBusy = HarvestTarget.Get() || !BuildQueue.Descriptors.empty();
+    const bool bBusy = HarvestTarget.Get() || BuildQueue.Descriptors.Num() > 0;
     if (bMoving && !bBusy && !IsInCombat(Now))
     {
         if (ConfineSince < 0.0f || Dist2D(Location, ConfineAnchor) > 250.0f)
@@ -9824,8 +9842,9 @@ void FCoreAthenaBotController::DropItem(UFortItemDefinition* Definition, int32_t
         return;
     }
     const FVector Location = LocationOf(Pawn);
-    std::vector<uint8_t> Storage(EntryStruct->GetStructureSize(), 0);
-    FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(Storage.data());
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(EntryStruct->GetStructureSize());
+    FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(Storage.GetData());
     FFortItemEntry::Construct(Entry, Definition, Count, 0);
     Entry->LoadedAmmo = LoadedAmmo;
     // Spread around where the bot fell, as a player's death drop lands: each item at its own angle (the golden angle
@@ -9899,48 +9918,37 @@ void FCoreAthenaBotController::DropInventory()
         int32_t Count;
         int32_t LoadedAmmo;
     };
-    std::vector<FBotDrop> Drops;
+    TArray<FBotDrop> Drops;
     const auto AddDrop = [&Drops](UFortItemDefinition* Definition, int32_t Count, int32_t LoadedAmmo)
     {
         if (Definition && Count > 0)
         {
-            Drops.push_back({ Definition, Count, LoadedAmmo });
+            Drops.Add({ Definition, Count, LoadedAmmo });
         }
     };
-    for (auto Weapon = WeaponList.begin(); Weapon != WeaponList.end();)
+    WeaponList.RemoveAll([&](const FCoreAthenaBotWeapon& Weapon)
     {
-        if (ShouldDrop(Weapon->WeaponDefinition))
+        if (!ShouldDrop(Weapon.WeaponDefinition))
         {
-            AddDrop(Weapon->WeaponDefinition, 1, Weapon->LoadedAmmo);
-            Weapon = WeaponList.erase(Weapon);
+            return false;
         }
-        else
-        {
-            ++Weapon;
-        }
-    }
-    for (auto Stack = Ammo.begin(); Stack != Ammo.end();)
+        AddDrop(Weapon.WeaponDefinition, 1, Weapon.LoadedAmmo);
+        return true;
+    });
+    for (TMap<UFortItemDefinition*, int32_t>* Stacks : { &Ammo, &Consumables })
     {
-        if (ShouldDrop(Stack->first))
+        TArray<UFortItemDefinition*> Dropped;
+        for (const TPair<UFortItemDefinition*, int32_t>& Stack : *Stacks)
         {
-            AddDrop(Stack->first, Stack->second, 0);
-            Stack = Ammo.erase(Stack);
+            if (ShouldDrop(Stack.Key))
+            {
+                AddDrop(Stack.Key, Stack.Value, 0);
+                Dropped.Add(Stack.Key);
+            }
         }
-        else
+        for (UFortItemDefinition* Definition : Dropped)
         {
-            ++Stack;
-        }
-    }
-    for (auto Stack = Consumables.begin(); Stack != Consumables.end();)
-    {
-        if (ShouldDrop(Stack->first))
-        {
-            AddDrop(Stack->first, Stack->second, 0);
-            Stack = Consumables.erase(Stack);
-        }
-        else
-        {
-            ++Stack;
+            Stacks->Remove(Definition);
         }
     }
     UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
@@ -9954,17 +9962,17 @@ void FCoreAthenaBotController::DropInventory()
             Materials[Kind] = 0;
         }
     }
-    if (AFortPlayerPawnAthena* Pawn = GetPawn(); Pawn && !Drops.empty())
+    if (AFortPlayerPawnAthena* Pawn = GetPawn(); Pawn && Drops.Num() > 0)
     {
-        const std::vector<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Pawn), LocationOf(Pawn), static_cast<int32_t>(Drops.size()));
-        for (size_t Index = 0; Index < Drops.size() && Index < Spots.size(); ++Index)
+        const std::vector<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Pawn), LocationOf(Pawn), Drops.Num());
+        for (int32_t Index = 0; Index < Drops.Num() && Index < static_cast<int32_t>(Spots.size()); ++Index)
         {
             DropItem(Drops[Index].Definition, Drops[Index].Count, Drops[Index].LoadedAmmo, &Spots[Index]);
         }
     }
     if (Kept > 0)
     {
-        Log::Info(L"Battle Royale bots: {} keeps {} items, the game state's mutators say so, and drops {}", BotName, Kept, Drops.size());
+        Log::Info(L"Battle Royale bots: {} keeps {} items, the game state's mutators say so, and drops {}", BotName, Kept, Drops.Num());
     }
     // What it dropped left its inventory; what a mutator kept stays in it.
     SyncSpectatorInventory();
@@ -10040,16 +10048,16 @@ bool FCoreAthenaBotController::Heal(float Now)
         LastHealthShield = Pawn->GetHealth() + Pawn->GetShield();
         ++Heals;
         Log::Info(L"Battle Royale bots: {} uses {}: {:.0f} health, {:.0f} shield (was {:.0f}, {:.0f})", BotName, NameOf(HealingItem), Pawn->GetHealth(), Pawn->GetShield(), Health, Shield);
-        if (--Consumables[HealingItem] <= 0)
+        if (--HeldCount(Consumables, HealingItem) <= 0)
         {
-            Consumables.erase(HealingItem);
+            Consumables.Remove(HealingItem);
         }
         SyncSpectatorInventory();
         CancelHeal();
         NextHealCheck = Now + 0.5f;
         return true;
     }
-    if (Now < NextHealCheck || Consumables.empty() || IsInCombat(Now))
+    if (Now < NextHealCheck || Consumables.Num() == 0 || IsInCombat(Now))
     {
         return false;
     }
@@ -10070,9 +10078,10 @@ bool FCoreAthenaBotController::Heal(float Now)
     const float MaxShield = std::max(Pawn->GetMaxShield(), 1.0f);
     UFortItemDefinition* Best = nullptr;
     float BestScore = 0.0f;
-    for (const auto& [Definition, Count] : Consumables)
+    for (const TPair<UFortItemDefinition*, int32_t>& Held : Consumables)
     {
-        const FCoreAthenaBotConsumable* Info = Count > 0 ? GetConsumableInfo(Definition) : nullptr;
+        UFortItemDefinition* const Definition = Held.Key;
+        const FCoreAthenaBotConsumable* Info = Held.Value > 0 ? GetConsumableInfo(Definition) : nullptr;
         if (!Info)
         {
             continue;
@@ -10176,9 +10185,9 @@ bool FCoreAthenaBotController::LootHealing(float Now)
     {
         return Info && ((Info->Health > 0.0f && Health < std::min(Info->HealthCap, MaxHealth) - 5.0f) || (Info->Shield > 0.0f && Shield < std::min(Info->ShieldCap, MaxShield) - 5.0f));
     };
-    for (const auto& [Definition, Count] : Consumables)
+    for (const TPair<UFortItemDefinition*, int32_t>& Held : Consumables)
     {
-        if (Count > 0 && Helps(GetConsumableInfo(Definition)))
+        if (Held.Value > 0 && Helps(GetConsumableInfo(Held.Key)))
         {
             return false;
         }
@@ -10509,14 +10518,29 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     PlayerBotPawn = nullptr;
     // What the game state's mutators kept through the death (DropInventory: Team Rumble keeps everything) comes back with
     // the bot, as a respawned player still holds theirs (CoreV2 #537); the rest was dropped where it fell.
-    std::vector<FCoreAthenaBotWeapon> KeptWeapons = std::move(WeaponList);
-    std::map<UFortItemDefinition*, int32_t> KeptAmmo = std::move(Ammo);
-    std::map<UFortItemDefinition*, int32_t> KeptConsumables = std::move(Consumables);
+    // Core's TMap can't be moved: the counts are copied out in their order and back.
+    TArray<FCoreAthenaBotWeapon> KeptWeapons = std::move(WeaponList);
+    TArray<TPair<UFortItemDefinition*, int32_t>> KeptAmmo;
+    TArray<TPair<UFortItemDefinition*, int32_t>> KeptConsumables;
+    for (const TPair<UFortItemDefinition*, int32_t>& Stack : Ammo)
+    {
+        KeptAmmo.Add(Stack);
+    }
+    for (const TPair<UFortItemDefinition*, int32_t>& Stack : Consumables)
+    {
+        KeptConsumables.Add(Stack);
+    }
     const int32_t KeptMaterials[3] = { Materials[0], Materials[1], Materials[2] };
     ClearInventory();
     WeaponList = std::move(KeptWeapons);
-    Ammo = std::move(KeptAmmo);
-    Consumables = std::move(KeptConsumables);
+    for (const TPair<UFortItemDefinition*, int32_t>& Stack : KeptAmmo)
+    {
+        Ammo.Add(Stack.Key, Stack.Value);
+    }
+    for (const TPair<UFortItemDefinition*, int32_t>& Stack : KeptConsumables)
+    {
+        Consumables.Add(Stack.Key, Stack.Value);
+    }
     Materials[0] = KeptMaterials[0];
     Materials[1] = KeptMaterials[1];
     Materials[2] = KeptMaterials[2];

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "FortGameModeZone.h"
 #include "GameFramework/Info.h"
 #include "GameplayEffect.h"
@@ -244,7 +245,7 @@ public:
     // of each of the bot's ammo stacks (Ammo, what it holds of each), then ItemsToDrop's entries (up to
     // MaxAmmoTypeDrops of the ammo ones and MaxResourceTypeDrops of the resource ones, picked at random, every other one)
     // at NumberToDrop each, all spawned at the pawn. Core's.
-    void DropBotItemsOnDeath(AFortPawn* DeadPawn, const std::map<UFortItemDefinition*, int32_t>& Ammo) const;
+    void DropBotItemsOnDeath(AFortPawn* DeadPawn, const TMap<UFortItemDefinition*, int32_t>& Ammo) const;
 };
 
 // A gravity mutator's movement values (FGravityMovementData; 0x14 bytes in every SDK from 6.01 to 8.00).

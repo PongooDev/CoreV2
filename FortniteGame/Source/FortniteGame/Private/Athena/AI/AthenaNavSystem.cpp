@@ -19,6 +19,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Containers/Array.h"
 
 #include <algorithm>
 #include <array>
@@ -665,18 +666,18 @@ namespace
         // the rest of the match (never saved as the base map's).
         std::unordered_set<uint64_t> Changed;
         std::unordered_set<uint64_t> Touched;
-        std::vector<FBox> PendingDirtyAreas;
+        TArray<FBox> PendingDirtyAreas;
         // The tile data at each looked-at tile when Core last looked, to tell the engine's new tiles.
         std::unordered_map<uint64_t, std::vector<const void*>> Seen;
         // Core's tile data in the navmesh, kept alive while it is there.
         std::unordered_map<const void*, FTileData> InMesh;
         // The last match's, freed one match later (its navmesh may outlive its world for a while).
-        std::vector<FTileData> Retired;
+        TArray<FTileData> Retired;
         std::unordered_set<uint64_t> LastActive;
         std::unordered_map<uint64_t, double> LeftActive;
-        std::vector<FWeakObjectPtr> Invokers;
-        std::vector<uint64_t> PreloadQueue;
-        size_t PreloadNext = 0;
+        TArray<FWeakObjectPtr> Invokers;
+        TArray<uint64_t> PreloadQueue;
+        int32_t PreloadNext = 0;
         bool bPreloadStarted = false;
         bool bPreloadDone = false;
         double PreloadStarted = 0.0;
@@ -847,7 +848,7 @@ namespace
             Log::Warning(L"Battle Royale navigation: dtNavMesh::addTile refused a cached tile (status 0x{:X}): the navmesh cache is dropped and starts over", Status);
             TileCache.Base.clear();
             TileCache.Unwritten.clear();
-            TileCache.PreloadQueue.clear();
+            TileCache.PreloadQueue.Reset();
             TileCache.bWriteFresh = true;
         }
     }
@@ -909,13 +910,13 @@ namespace
             int32_t Size;
         };
         // Reused: thousands of tiles are looked at each time, nearly all unchanged.
-        static std::vector<FPresentTile> Tiles;
+        static TArray<FPresentTile> Tiles;
         static std::vector<const void*> Present;
-        Tiles.clear();
+        Tiles.Reset();
         Present.clear();
         ForEachTileAt(TileCache.DetourNavMesh, TileKeyX(Key), TileKeyY(Key), [](int32_t Layer, const uint8_t* Data, int32_t Size)
         {
-            Tiles.push_back({ Layer, Data, Size });
+            Tiles.Add({ Layer, Data, Size });
             Present.push_back(Data);
         });
         std::sort(Present.begin(), Present.end());
@@ -1054,7 +1055,7 @@ namespace
     void KeepCachedTilesActive(std::unordered_set<uint64_t>& Active)
     {
         int32_t Budget = TileCacheAddsPerScan;
-        std::erase_if(TileCache.Invokers, [](const FWeakObjectPtr& Invoker) { return !Invoker.Get(); });
+        TileCache.Invokers.RemoveAll([](const FWeakObjectPtr& Invoker) { return !Invoker.Get(); });
         for (const FWeakObjectPtr& Invoker : TileCache.Invokers)
         {
             const AActor* Actor = reinterpret_cast<const AActor*>(Invoker.Get());
@@ -1146,10 +1147,10 @@ namespace
     void ResetTileCacheForNewMatch()
     {
         FlushTileCache(true);
-        TileCache.Retired.clear();
+        TileCache.Retired.Reset();
         for (auto& [Data, Tile] : TileCache.InMesh)
         {
-            TileCache.Retired.push_back(std::move(Tile));
+            TileCache.Retired.Add(std::move(Tile));
         }
         TileCache.InMesh.clear();
         TileCache.bDisabled = false;
@@ -1161,12 +1162,12 @@ namespace
         TileCache.Latest.clear();
         TileCache.Changed.clear();
         TileCache.Touched.clear();
-        TileCache.PendingDirtyAreas.clear();
+        TileCache.PendingDirtyAreas.Reset();
         TileCache.Seen.clear();
         TileCache.LastActive.clear();
         TileCache.LeftActive.clear();
-        TileCache.Invokers.clear();
-        TileCache.PreloadQueue.clear();
+        TileCache.Invokers.Reset();
+        TileCache.PreloadQueue.Reset();
         TileCache.PreloadNext = 0;
         TileCache.bPreloadStarted = false;
         TileCache.bPreloadDone = false;
@@ -1321,7 +1322,7 @@ namespace
             }
             for (auto& [Data, Tile] : TileCache.InMesh)
             {
-                TileCache.Retired.push_back(std::move(Tile));
+                TileCache.Retired.Add(std::move(Tile));
             }
             TileCache.InMesh.clear();
             TileCache.Seen.clear();
@@ -1355,7 +1356,7 @@ namespace
             {
                 MarkDirtyTiles(Area);
             }
-            TileCache.PendingDirtyAreas.clear();
+            TileCache.PendingDirtyAreas.Reset();
         }
         if (!TileCache.bRead)
         {
@@ -1377,11 +1378,11 @@ namespace
         {
             TileCache.bPreloadStarted = true;
             TileCache.PreloadStarted = Now;
-            TileCache.PreloadQueue.clear();
-            TileCache.PreloadQueue.reserve(TileCache.Base.size());
+            TileCache.PreloadQueue.Reset();
+            TileCache.PreloadQueue.Reserve(static_cast<int32_t>(TileCache.Base.size()));
             for (const auto& [Key, Layers] : TileCache.Base)
             {
-                TileCache.PreloadQueue.push_back(Key);
+                TileCache.PreloadQueue.Add(Key);
             }
             TileCache.PreloadNext = 0;
         }
@@ -1389,7 +1390,7 @@ namespace
         {
             const double Started = NowMs();
             ++TileCache.PreloadFrames;
-            for (int32_t Added = 0; Added < TileCachePreloadPerFrame && TileCache.PreloadNext < TileCache.PreloadQueue.size(); ++TileCache.PreloadNext)
+            for (int32_t Added = 0; Added < TileCachePreloadPerFrame && TileCache.PreloadNext < TileCache.PreloadQueue.Num(); ++TileCache.PreloadNext)
             {
                 const uint64_t Key = TileCache.PreloadQueue[TileCache.PreloadNext];
                 const FTileLayers* Cached = CachedTile(Key);
@@ -1408,11 +1409,10 @@ namespace
                 }
             }
             TileCache.PreloadAddMs += NowMs() - Started;
-            if (TileCache.PreloadNext >= TileCache.PreloadQueue.size())
+            if (TileCache.PreloadNext >= TileCache.PreloadQueue.Num())
             {
                 TileCache.bPreloadDone = true;
-                TileCache.PreloadQueue.clear();
-                TileCache.PreloadQueue.shrink_to_fit();
+                TileCache.PreloadQueue.Empty();
                 Log::Info(L"Battle Royale navigation: {} cached tiles loaded in {:.0f} ms ({:.0f} ms adding, over {} frames){}", TileCache.PreloadAdded, Now - TileCache.PreloadStarted, TileCache.PreloadAddMs,
                     TileCache.PreloadFrames, TileCache.PreloadFailed ? std::format(L", {} refused", TileCache.PreloadFailed) : std::wstring());
             }
@@ -1678,7 +1678,7 @@ void UAthenaNavSystem::RegisterNavigationInvoker(AActor* Invoker)
     if (UNavigationSystem* NavSys = World ? World->GetNavigationSystem() : nullptr)
     {
         NavSys->RegisterNavigationInvoker(Invoker, InvokerGenerationRadius, InvokerRemovalRadius);
-        TileCache.Invokers.emplace_back(reinterpret_cast<UObject*>(Invoker));
+        TileCache.Invokers.Emplace(reinterpret_cast<UObject*>(Invoker));
         KeepCachedTilesActiveForNewInvoker(Invoker);
     }
 }
@@ -1686,7 +1686,7 @@ void UAthenaNavSystem::RegisterNavigationInvoker(AActor* Invoker)
 void UAthenaNavSystem::AddDirtyArea(const AActor* Actor)
 {
     // Before the navmesh exists too (the warmup's structures), up to a bound (modes without bots never take them).
-    if (!Actor || TileCache.bDisabled || (!TileCache.bParamsKnown && TileCache.PendingDirtyAreas.size() >= 4096))
+    if (!Actor || TileCache.bDisabled || (!TileCache.bParamsKnown && TileCache.PendingDirtyAreas.Num() >= 4096))
     {
         return;
     }
@@ -1702,7 +1702,7 @@ void UAthenaNavSystem::AddDirtyArea(const AActor* Actor)
     }
     else
     {
-        TileCache.PendingDirtyAreas.push_back(Area);
+        TileCache.PendingDirtyAreas.Add(Area);
     }
 }
 

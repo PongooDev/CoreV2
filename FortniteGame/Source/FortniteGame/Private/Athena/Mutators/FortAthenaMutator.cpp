@@ -351,7 +351,7 @@ bool AFortAthenaMutator_InventoryOverride::GetInventoryOverrideForBot(bool bInit
 #endif
 }
 
-void AFortAthenaMutator_ItemDropOnDeath::DropBotItemsOnDeath(AFortPawn* DeadPawn, const std::map<UFortItemDefinition*, int32_t>& Ammo) const
+void AFortAthenaMutator_ItemDropOnDeath::DropBotItemsOnDeath(AFortPawn* DeadPawn, const TMap<UFortItemDefinition*, int32_t>& Ammo) const
 {
 #if WITH_SERVER_CODE
     if (!DeadPawn || !HasItemsToDrop() || !UFortItemDefinition::StaticClass())
@@ -380,9 +380,9 @@ void AFortAthenaMutator_ItemDropOnDeath::DropBotItemsOnDeath(AFortPawn* DeadPawn
     const float PercentAmmo = PercentAmmoToDrop.GetValueAtLevel(0.0f);
     if (PercentAmmo > 0.0f)
     {
-        for (const auto& [AmmoDefinition, Count] : Ammo)
+        for (const TPair<UFortItemDefinition*, int32_t>& Stack : Ammo)
         {
-            Drop(AmmoDefinition, static_cast<int32_t>(static_cast<float>(Count) * PercentAmmo));
+            Drop(Stack.Key, static_cast<int32_t>(static_cast<float>(Stack.Value) * PercentAmmo));
         }
     }
 

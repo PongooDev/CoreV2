@@ -1781,12 +1781,7 @@ namespace
         // "Fill players' teams with bots", and the players whose party plays without fill (a backend from before the
         // setting sends neither: off).
         OutSettings.bFillPlayerTeams = BackendRequest::JsonField(Bots, "teams") == "true";
-        // FCoreAthenaBotSettings keeps std:: containers until the bot manager's own pass.
-        OutSettings.NoFillAccounts.clear();
-        for (const FString& Id : JsonStringArray(Bots, "noFill"))
-        {
-            OutSettings.NoFillAccounts.push_back(Id.ToStdString());
-        }
+        OutSettings.NoFillAccounts = JsonStringArray(Bots, "noFill");
         return OutSettings.Count > 0 || OutSettings.bFillPlayerTeams;
     }
 
@@ -1851,7 +1846,7 @@ namespace
         FCoreAthenaBotManager* NamesManager = FCoreAthenaBotManager::Get();
         if (NamesManager && !NamesManager->HasTakenBotNames())
         {
-            for (const std::wstring& Name : NamesManager->CandidateBotNames())
+            for (const FString& Name : NamesManager->CandidateBotNames())
             {
                 BotNames += std::format("{}\"{}\"", BotNames.empty() ? "" : ",", NarrowId(Name));
             }

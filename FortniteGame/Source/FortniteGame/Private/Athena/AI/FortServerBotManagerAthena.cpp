@@ -408,7 +408,7 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
         if (Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwner())))
         {
             Squad.bPlayers = true;
-            Squad.bFill = Squad.bFill && CoreBotManager && State->UniqueId.IsValid() && CoreBotManager->IsFillPlayer(State->UniqueId.ToString().ToStdString());
+            Squad.bFill = Squad.bFill && CoreBotManager && State->UniqueId.IsValid() && CoreBotManager->IsFillPlayer(State->UniqueId.ToString());
         }
     }
     uint8_t NextSquad = 0;

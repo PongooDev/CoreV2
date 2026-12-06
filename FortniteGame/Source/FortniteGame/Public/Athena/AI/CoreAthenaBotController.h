@@ -8,9 +8,7 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cstdint>
-#include <map>
 #include <string>
-#include <vector>
 
 struct FItemAndCount;
 struct FGameplayTagContainer;
@@ -152,7 +150,7 @@ struct FCoreAthenaBotBuildDescriptor
 // there, the forward axis, the material).
 struct FCoreAthenaBotBuildingQueue
 {
-    std::vector<FCoreAthenaBotBuildDescriptor> Descriptors;
+    TArray<FCoreAthenaBotBuildDescriptor> Descriptors;
     float InitialBuildDelay = 0.0f;
     float SamePieceBuildDelay = 0.0f;
     float SamePieceBuildDelayRandomDeviation = 0.0f;
@@ -364,7 +362,7 @@ public:
     // from the game's files meanwhile (a synchronous load). BeginUpdateSteps clears them as the manager starts the bot's
     // update; AddUpdateStep keeps a step's own time (a step inside another counts in its own, not in the outer's);
     // LogSlowUpdate names the biggest when the manager finds the update slow.
-    void BeginUpdateSteps() { UpdateSteps.clear(); }
+    void BeginUpdateSteps() { UpdateSteps.Reset(); }
     // What this frame's steps read and faulted in, together.
     FCoreProcessIo GetUpdateStepsIo() const
     {
@@ -447,14 +445,14 @@ public:
     // Logs the bots' pickaxe as the world starts, on a build without pickaxe cosmetics.
     static void LogStartingPickaxe(const AFortGameModeAthena* GameMode);
     // PreloadAssets' heavy assets (the emotes' montages and the emote ability), for loading in the background instead.
-    static void GetPreloadAssetPaths(std::vector<std::wstring>& OutPaths);
+    static void GetPreloadAssetPaths(TArray<std::wstring>& OutPaths);
     // A loadout chosen at random (ChooseLoadout), the one a bot wears (SetLoadout, before its first pawn; SpawnPawnAt
     // chooses one itself for a bot that has none), and what its spawn would load, for loading ahead: the outfit hero's
     // specializations and the pickaxe's weapon (GetLoadoutAssetPaths), then a loaded specialization's character parts.
     static FCoreAthenaBotLoadout ChooseLoadout();
     void SetLoadout(const FCoreAthenaBotLoadout& Loadout);
-    static void GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, const AFortGameModeAthena* GameMode, std::vector<std::wstring>& OutPaths);
-    static void GetSpecializationPartPaths(UObject* Specialization, std::vector<std::wstring>& OutPaths);
+    static void GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, const AFortGameModeAthena* GameMode, TArray<std::wstring>& OutPaths);
+    static void GetSpecializationPartPaths(UObject* Specialization, TArray<std::wstring>& OutPaths);
     // A new match (FCoreAthenaBotManager::Create): the last match's per-match state is dropped (the hot drop spot,
     // the weapons' fire cues and whether the game's fire works for them).
     static void ResetForNewMatch();
@@ -477,7 +475,7 @@ private:
         double Ms = 0.0;
         FCoreProcessIo Io;
     };
-    std::vector<FUpdateStep> UpdateSteps;
+    TArray<FUpdateStep> UpdateSteps;
 
     // The warmup island (Core's: 8.30's bots spawned after the bus). Players there stand around, look about, walk a
     // little and dance; the bots also brawl there, but a bot's hit during a warmup brawl takes no health (#452). One
@@ -703,7 +701,7 @@ private:
     bool Bunker(float Now, AFortPawn* Threat, bool bUnknownThreat);
     // Starts a build: the origin cell is the bot's, forward the grid axis nearest the way to Towards. Pieces the bot can't
     // afford or whose place isn't clear are left out; false when none is left.
-    bool StartBuildingQueue(float Now, const FVector& Towards, const std::vector<FCoreAthenaBotBuildDescriptor>& Descriptors, float InitialDelay, float SameDelay, float SameDeviation,
+    bool StartBuildingQueue(float Now, const FVector& Towards, const TArray<FCoreAthenaBotBuildDescriptor>& Descriptors, float InitialDelay, float SameDelay, float SameDeviation,
         float DifferentDelay, float DifferentDeviation, const wchar_t* Reason, bool bToUnstick = false);
     // UFortAthenaAIBotBuildingComponent's tick: the next piece once its delay is up. True while a build is under way (the
     // bot stands and holds fire: UFortAthenaBTTask_Build's BlockWeaponActions).
@@ -832,10 +830,11 @@ private:
     bool bHasVisualLineOfSightOnTarget = false;
     FVector LastKnownPosition;
 
-    std::vector<FCoreAthenaBotWeapon> WeaponList;
-    std::map<UFortItemDefinition*, int32_t> Ammo;
+    TArray<FCoreAthenaBotWeapon> WeaponList;
+    // Kept in key (pointer) order, which the item choices and the death drop go through them in (HeldCount).
+    TMap<UFortItemDefinition*, int32_t> Ammo;
     // Healing and shield items carried, and the one in use.
-    std::map<UFortItemDefinition*, int32_t> Consumables;
+    TMap<UFortItemDefinition*, int32_t> Consumables;
     UFortItemDefinition* HealingItem = nullptr;
     float HealUntil = 0.0f;
     float NextHealCheck = 0.0f;
@@ -887,7 +886,7 @@ private:
     // UFortAthenaAIBotBuildingComponent: the build under way (BuildQueue), the next piece's index, when the last piece went
     // up (LastBuildTime) and the wait before the next (DelayBeforeNextBuildPiece).
     FCoreAthenaBotBuildingQueue BuildQueue;
-    size_t NextBuildPiece = 0;
+    int32_t NextBuildPiece = 0;
     float LastBuildTime = 0.0f;
     float DelayBeforeNextBuildPiece = 0.0f;
     // The bunker's HideEndTime: the bot stays in its box until then (unless the storm comes).
@@ -1026,7 +1025,7 @@ private:
     float ObjectiveClosestTime = 0.0f;
     TWeakObjectPtr<ABuildingContainer> ContainerTarget;
     // Loot and containers the bot gave up on (out of reach: above or below it, or it got stuck on the way).
-    std::vector<const void*> Unreachable;
+    TArray<const void*> Unreachable;
     // When the bot set off for its loot or container target: one it hasn't reached in a while is out of reach.
     float LootTargetTime = 0.0f;
     float LastLootPursuit = 0.0f;
@@ -1137,7 +1136,7 @@ private:
     int32_t Hunts = 0;
     // SelectNextPOI: the spots the bot has been to or looted, the one it heads for, where on the ground, and when it
     // looks for the next.
-    std::vector<int32_t> VisitedPOIs;
+    TArray<int32_t> VisitedPOIs;
     int32_t NextPOI = -1;
     FVector POIDestination;
     float NextPOISearch = 0.0f;

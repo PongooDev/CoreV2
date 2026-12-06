@@ -8,13 +8,13 @@
 #include "UObject/Stack.h"
 #include "UObject/WeakObjectPtr.h"
 
+#include "Containers/Array.h"
+#include "Containers/Map.h"
+#include "Containers/UnrealString.h"
+
 #include <cstdint>
-#include <deque>
-#include <map>
 #include <memory>
-#include <set>
 #include <string>
-#include <vector>
 
 class ABuildingContainer;
 class AController;
@@ -49,7 +49,7 @@ struct FCoreAthenaBotSettings
     // players whose party fills are bots'. NoFillAccounts: the match's players whose party doesn't (the party leader's
     // matchmaking ticket's player.option.fillTeam=false, Squad Fill on No Fill), whose teams get none.
     bool bFillPlayerTeams = false;
-    std::vector<std::wstring> NoFillAccounts;
+    TArray<FString> NoFillAccounts;
 };
 
 // A weapon, ammo or healing item pickup lying on the floor, as the bots' loot search sees it (refreshed every few
@@ -136,13 +136,13 @@ public:
     // their teams may take bots (PlayerTeamSlots). CoreV2 #330.
     void SetFillAnswered(const TArray<FString>& AccountIds);
     // Whether a warmup answer has covered the player and their party plays with Fill: their squad may take bots.
-    bool IsFillPlayer(const std::wstring& AccountId) const;
+    bool IsFillPlayer(const FString& AccountId) const;
     const FCoreAthenaBotSettings& GetSettings() const { return Settings; }
     // Bot names and registered players (CoreV2 #446): the names bots take first this match (the first CheckedBotNames of
     // its shuffled order of the list), which the warmup report asks the backend about until it answers; and
     // the backend's answer, the ones a registered account has as its display name (compared without case). A backend
     // from before it answers nothing, and the bots then only pass over the names of the players in the match.
-    std::vector<std::wstring> CandidateBotNames();
+    TArray<FString> CandidateBotNames();
     static constexpr int32_t CheckedBotNames = 160;
     bool HasTakenBotNames() const { return bHasTakenBotNames; }
     void SetTakenBotNames(const TArray<FString>& Names);
@@ -182,10 +182,10 @@ public:
     // side of their own while it was paused, so with one player in, all of them went to the other side (50 bots, the
     // player's side empty) and "Fill players' teams with bots" gave the player's squad none: no bot teammates at all.
     bool HasSquadsInTeams() const { return GetTeamSize() > MaxSquadSize && PlaylistTeams >= 2; }
-    std::vector<FCoreAthenaBotController*> TeammatesOf(const FCoreAthenaBotController* Bot) const;
+    TArray<FCoreAthenaBotController*> TeammatesOf(const FCoreAthenaBotController* Bot) const;
     // A bot's teammates who are players (a bot on a player's team, "Fill players' teams with bots"; in a large team game,
     // in a player's squad): their pawns, of the ones still in the match.
-    std::vector<AFortPlayerPawnAthena*> PlayerTeammatesOf(const FCoreAthenaBotController* Bot) const;
+    TArray<AFortPlayerPawnAthena*> PlayerTeammatesOf(const FCoreAthenaBotController* Bot) const;
     // The map marker a player teammate of the bot placed (AFortPlayerStateAthena::MapIndicatorPos, the squad's marker on
     // the map and compass: in a large team game, a player of the bot's squad), the one nearest the bot when several
     // have one: its world X and Y, and the player's name. False when none has one.
@@ -257,17 +257,17 @@ public:
     void PostTeamChange();
 
     // Server: the enemies a bot can fight, and the loot it can take (shared by every bot each tick).
-    const std::vector<TWeakObjectPtr<AFortPawn>>& GetEnemyPawns() const { return EnemyPawns; }
+    const TArray<TWeakObjectPtr<AFortPawn>>& GetEnemyPawns() const { return EnemyPawns; }
     // The world's AI pawns that are alive (AFortAIPawn: 6.20-6.22's Cube Monsters, Deimos_Fiend and Deimos_Brute), for a
     // bot to fight back at one hostile to it (IsHostileTo). Empty where a match has none, and where the build has no
     // UFortKismetLibrary::GetTeamAffiliation to ask the attitude with.
-    const std::vector<TWeakObjectPtr<AFortPawn>>& GetMonsterPawns() const { return MonsterPawns; }
+    const TArray<TWeakObjectPtr<AFortPawn>>& GetMonsterPawns() const { return MonsterPawns; }
     // The game's own attitude (UFortKismetLibrary::GetTeamAffiliation) of a bot's pawn towards Other is Hostile.
     static bool IsHostileTo(const AFortPawn* BotPawn, const AFortPawn* Other);
-    const std::vector<FCoreAthenaBotLoot>& GetLoot() const { return Loot; }
+    const TArray<FCoreAthenaBotLoot>& GetLoot() const { return Loot; }
     void ForgetLoot(AFortPickup* Pickup);
     // The island's unsearched chests and ammo boxes, and a container a bot searched (its loot is looked for next tick).
-    const std::vector<FCoreAthenaBotContainer>& GetContainers() const { return Containers; }
+    const TArray<FCoreAthenaBotContainer>& GetContainers() const { return Containers; }
     void OnContainerSearched(ABuildingContainer* Container);
     // Navigation for the bots (Core's UAthenaNavSystem): whether the invoker navmesh is up.
     bool HasNavigation() const { return bHasNavigation; }
@@ -289,7 +289,7 @@ public:
     // The POIs (the landing spots, from the world's AFortPoiVolumes and its chest clusters, gathered at the bus): 21.40's
     // UFortAthenaAIBotEvaluator_SelectNextPOI::FindNextBestPOI, the best spot near From the bot hasn't been to, with
     // loot left and inside the next safe zone (-1: none); the spot Location is in (-1: none); and a spot by its index.
-    int32_t FindNextBestPOI(const FVector& From, const std::vector<int32_t>& Visited) const;
+    int32_t FindNextBestPOI(const FVector& From, const TArray<int32_t>& Visited) const;
     int32_t FindPOIAt(const FVector& Location) const;
     const FCoreAthenaBotLandingSpot* GetPOI(int32_t Index) const;
     // How many bots are heading for Target (FCoreAthenaBotController::Investigate), other than Except.
@@ -386,8 +386,9 @@ private:
     // "Fill players' teams with bots": each player's team (duos and squads; in a large team game, a player's squad) whose
     // players' parties all fill, and the places in it no player has (the players in it and those its reservations still
     // bring), for bots. A team waits until a warmup answer has covered each of its players in the match (SetFillAnswered).
-    // Keyed by SquadKey: the team, and the squad in a large team game.
-    std::map<uint16_t, int32_t> PlayerTeamSlots() const;
+    // Keyed by SquadKey: the team, and the squad in a large team game, in key order. Filled into OutSlots (emptied first):
+    // Core's TMap can't be copied or moved.
+    void PlayerTeamSlots(TMap<uint16_t, int32_t>& OutSlots) const;
     static uint16_t SquadKey(uint8_t Team, uint8_t Squad) { return static_cast<uint16_t>(Team | Squad << 8); }
     uint16_t SquadKeyOf(const FCoreAthenaBotController* Bot) const;
     // The bots alive on players' teams (bPlayersTeams) or on teams of their own.
@@ -396,7 +397,7 @@ private:
     void UpdatePlayerTeamBots(float Now);
     // Where a bot that follows its player's drop lands (CoreV2 #446): in the player's area, at another building's loot,
     // apart from the spots in Taken (the player's and its squadmate bots').
-    FVector SquadDropSpot(const FVector& PlayerLocation, const std::vector<FVector>& Taken, int32_t BotIndex) const;
+    FVector SquadDropSpot(const FVector& PlayerLocation, const TArray<FVector>& Taken, int32_t BotIndex) const;
     // AFortGameModeZone::ReplicateHealthAndShield for the players' teams' bots: their pawns' health and shield on their
     // player states, for their squadmates' squad bar. The game's own pass (every game mode tick) gives a controller
     // that isn't a player's 0 health, so this runs after it, as the frame's actors replicate.
@@ -408,10 +409,10 @@ private:
     void ReadPlaylistTeams();
     int32_t MatchCapacity() const;
     // One bot more, a player's team first (TeamSlots), else on a team of its own while fewer than Wanted are.
-    bool SpawnNextBot(int32_t Wanted, const std::map<uint16_t, int32_t>& TeamSlots, float Now);
+    bool SpawnNextBot(int32_t Wanted, const TMap<uint16_t, int32_t>& TeamSlots, float Now);
     // A player (not a bot) has a pawn on the island.
     bool HasHumanSpawned() const;
-    void RemoveSurplusBots(int32_t Wanted, const std::map<uint16_t, int32_t>& TeamSlots);
+    void RemoveSurplusBots(int32_t Wanted, const TMap<uint16_t, int32_t>& TeamSlots);
     bool RegisterBot(float Now, uint8_t Team, uint8_t Squad, bool bPlayersTeam);
     // 21.40's GetNextBotTeamAndSquadId: the team of the next bot on a team of its own (in a large team game, the team with
     // the fewest players and a bots' squad in it with room), false when none has room; and GetNextUniqueSquadID, a squad
@@ -443,10 +444,11 @@ private:
     void AssignLandingSpots(float Now);
     void InitializeNavigation();
     void LogSummary(float Now);
-    std::set<uint8_t> HumanTeams() const;
+    // The teams, each once and in ascending order.
+    TArray<uint8_t> HumanTeams() const;
     // A player (not a bot) still connected, in the match or out of it and spectating.
     bool HasPlayersConnected() const;
-    std::set<uint8_t> AliveTeams(bool bIncludeHumans) const;
+    TArray<uint8_t> AliveTeams(bool bIncludeHumans) const;
 
     FWeakObjectPtr GameMode;
     FWeakObjectPtr CurrentAircraft;
@@ -460,18 +462,18 @@ private:
     bool bSettingsEnabled = false;
     FCoreAthenaBotSettings Settings;
     // The players whose fill choice a warmup answer has given (SetFillAnswered).
-    std::set<std::wstring> FillAnsweredAccounts;
-    std::vector<std::unique_ptr<FCoreAthenaBotController>> PlayerBots;
+    TSet<FString> FillAnsweredAccounts;
+    TArray<std::unique_ptr<FCoreAthenaBotController>> PlayerBots;
     int32_t NextBotIndex = 0;
     // This match's shuffled order of the name list.
-    std::vector<int32_t> NameOrder;
+    TArray<int32_t> NameOrder;
     void ShuffleBotNames();
     // The next place in that order (with its round's suffix) a bot's name is looked for at, the registered players' names
-    // the backend gave (lower case), and whether it has.
+    // the backend gave (FString's match ignores case), and whether it has.
     int32_t NextNameSlot = 0;
-    std::set<std::wstring> TakenBotNames;
+    TSet<FString> TakenBotNames;
     bool bHasTakenBotNames = false;
-    std::vector<FVector> WarmupSpots;
+    TArray<FVector> WarmupSpots;
     uint8_t LastPhase = 0xFF;
     bool bAircraftStarted = false;
     bool bMatchEnded = false;
@@ -515,12 +517,12 @@ private:
     bool bBotMatchPlaylistSet = false;
     bool bBotMatchStarted = false;
     bool bBotMatchAircraftStarted = false;
-    std::vector<TWeakObjectPtr<AFortPawn>> EnemyPawns;
-    std::vector<TWeakObjectPtr<AFortPawn>> MonsterPawns;
+    TArray<TWeakObjectPtr<AFortPawn>> EnemyPawns;
+    TArray<TWeakObjectPtr<AFortPawn>> MonsterPawns;
     float NextMonsterRefresh = 0.0f;
-    std::vector<FCoreAthenaBotLoot> Loot;
-    std::vector<FCoreAthenaBotContainer> Containers;
-    std::vector<FCoreAthenaBotLandingSpot> LandingSpots;
+    TArray<FCoreAthenaBotLoot> Loot;
+    TArray<FCoreAthenaBotContainer> Containers;
+    TArray<FCoreAthenaBotLandingSpot> LandingSpots;
     bool bLandingAssigned = false;
     bool bHasFlightSample = false;
     FVector FlightSample;
@@ -554,26 +556,27 @@ private:
     double LootRefreshMsMax = 0.0;
     double BotTickMsMax = 0.0;
     std::wstring SlowestBotTick;
-    std::map<UFortWeaponItemDefinition*, bool> GunDefinitions;
+    TMap<UFortWeaponItemDefinition*, bool> GunDefinitions;
     struct FBotHit
     {
         TWeakObjectPtr<AFortPawn> Victim;
         TWeakObjectPtr<AFortPlayerStateAthena> Attacker;
         float Time = 0.0f;
     };
-    std::vector<FBotHit> BotHits;
+    TArray<FBotHit> BotHits;
     // When each currently downed pawn (player or bot) went DBNO, kept up to date in RefreshEnemies.
     struct FDBNODown
     {
         TWeakObjectPtr<AFortPawn> Pawn;
         float DownedAt = 0.0f;
     };
-    std::vector<FDBNODown> DBNODowned;
-    std::deque<FBotLoadoutLoad> LoadoutLoads;
-    std::map<int32_t, FAsyncLoadRequest> AsyncLoadRequests;
+    TArray<FDBNODown> DBNODowned;
+    // Oldest first (a bot takes the front one).
+    TArray<FBotLoadoutLoad> LoadoutLoads;
+    TMap<int32_t, FAsyncLoadRequest> AsyncLoadRequests;
     int32_t NextAsyncLoadId = 1;
     int32_t NextLoadoutId = 1;
     float LastLoadoutStart = -1.0f;
     int32_t LoadoutsLogged = 0;
-    std::vector<FWeakObjectPtr> HeldAssets;
+    TArray<FWeakObjectPtr> HeldAssets;
 };

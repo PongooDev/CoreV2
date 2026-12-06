@@ -228,7 +228,7 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     // Default.VendingMachine.DropLootOnGroundBool row) it lands on the floor in front of it instead of flying to the player.
     const FTransform Transform = GetTransform();
     const FVector LocalSpawn = LootSpawnLocation;
-    const FVector SpawnLocation = Transform.TransformPosition(LocalSpawn);
+    FVector SpawnLocation = Transform.TransformPosition(LocalSpawn);
     constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
     const FRotator TossRotation = LootTossDirection;
     FVector LocalDirection(std::cos(TossRotation.Yaw * DegreesToRadians), std::sin(TossRotation.Yaw * DegreesToRadians), 0.0f);
@@ -239,6 +239,30 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     }
     const float ConeHalfAngle = std::clamp(static_cast<float>(LootTossConeHalfAngle), 0.0f, 90.0f) * DegreesToRadians;
     AFortPawn* Pawn = PlayerController->MyFortPawn;
+
+    // LootSpawnLocation is inside the machine and the floor: (0, 50, 20) is short of the front of
+    // SM_VendingMachineQuest's collision, and the pickup's own capsule (radius 30, half height 80: AFortPickup's
+    // constructor) started 60 into the ground, so its toss was blocked from the start and the items dropped where they
+    // spawned, half inside the machine (#944, 5.40). As for the containers' loot (ABuildingContainer::
+    // GetAthenaLootSpawnLocation, #90), the output leaves from that point moved out to just past the front of the
+    // collector's collision, no lower than where the pickup rests on the collector's floor. The server code that placed
+    // it is not in any client build; this is a best guess at Epic's spawn point.
+    constexpr float PickupRadius = 30.0f;
+    constexpr float PickupHalfHeight = 80.0f;
+    FVector Forward = Transform.Rotation.RotateVector(LocalDirection);
+    Forward.Z = 0.0f;
+    const float ForwardSize = std::sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);
+    Forward = ForwardSize > 0.0f ? Forward * (1.0f / ForwardSize) : FVector(0.0f, 1.0f, 0.0f);
+    FVector BoundsOrigin;
+    FVector BoundsExtent;
+    GetActorBounds(true, BoundsOrigin, BoundsExtent);
+    if (BoundsExtent.X > 0.0f || BoundsExtent.Y > 0.0f)
+    {
+        const float Front = (BoundsOrigin | Forward) + FMath::Abs(Forward.X) * BoundsExtent.X + FMath::Abs(Forward.Y) * BoundsExtent.Y;
+        SpawnLocation = SpawnLocation + Forward * std::max(Front + PickupRadius - (SpawnLocation | Forward), 0.0f);
+    }
+    const float FloorZ = Transform.GetLocation().Z;
+    SpawnLocation.Z = std::max(SpawnLocation.Z, FloorZ + PickupHalfHeight);
 
     std::vector<uint8_t> DefinedStorage;
     std::vector<FFortItemEntry*> Entries;
@@ -270,8 +294,8 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
             continue;
         }
         const float Yaw = (FMath::FRand() * 2.0f - 1.0f) * ConeHalfAngle;
-        const FVector Direction(LocalDirection.X * std::cos(Yaw) - LocalDirection.Y * std::sin(Yaw), LocalDirection.X * std::sin(Yaw) + LocalDirection.Y * std::cos(Yaw), 0.0f);
-        const FVector Floor = Transform.TransformPosition(FVector(Direction.X * (std::abs(LocalSpawn.Y) + 100.0f), Direction.Y * (std::abs(LocalSpawn.Y) + 100.0f), 0.0f));
+        const FVector Direction(Forward.X * std::cos(Yaw) - Forward.Y * std::sin(Yaw), Forward.X * std::sin(Yaw) + Forward.Y * std::cos(Yaw), 0.0f);
+        const FVector Floor(SpawnLocation.X + Direction.X * 100.0f, SpawnLocation.Y + Direction.Y * 100.0f, FloorZ);
         if (bTossOnGround)
         {
             Pickup->TossOntoFloor(Floor, Pawn);

@@ -17450,6 +17450,28 @@ uint8_t* Finder::PawnDiedInventoryDropCall()
         if (StubCalls.size() == 1)
         {
             Log::Info(L"Finder: AFortPlayerControllerZone's pawn-death handler is slot 0x{:X} (0x{:X}), its inventory drop is stripped at 0x{:X}", Index, Function - Finder::ImageBase(), StubCalls[0] - Finder::ImageBase());
+            // A virtual call names DropItemsOnPawnDestruction's slot; ShouldDropItemsBasedOnTags is the next (21.40's
+            // order). Its body opens by testing the reason (11.20 0x1C41038: test edx, edx; a Logout always drops).
+            const int32_t DropSlot = Byte(StubCalls[0]) == 0xFF ? VirtualSlot(StubCalls[0]) : -1;
+            const uintptr_t TagCheck = DropSlot >= 0 ? VTableEntry(ZoneVTable, DropSlot + 1) : 0;
+            if (TagCheck && reinterpret_cast<void*>(TagCheck) != Natives::SharedEmptyFunction && FindInstruction(TagCheck, TagCheck + 0x30, { 0x85, 0xD2 }))
+            {
+                Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex = DropSlot + 1;
+                Log::Info(L"Finder: AFortPlayerController::DropItemsOnPawnDestruction is slot 0x{:X}, ShouldDropItemsBasedOnTags slot 0x{:X} (0x{:X})", DropSlot, DropSlot + 1, TagCheck - Finder::ImageBase());
+            }
+            for (const uintptr_t BackpackRef : Finder::StringRefs(L"Removing %d items from inventory on death"))
+            {
+                const int32_t BackpackIndex = FirstVTableIndex(ZoneVTable, Finder::FunctionStart(BackpackRef));
+                if (BackpackIndex >= 0)
+                {
+                    Natives::AFortPlayerController_HandleBackpackDropIndex = BackpackIndex;
+                    break;
+                }
+            }
+            if (Natives::AFortPlayerController_HandleBackpackDropIndex >= 0)
+            {
+                Log::Info(L"Finder: AFortPlayerController::HandleBackpackDrop is slot 0x{:X}", Natives::AFortPlayerController_HandleBackpackDropIndex);
+            }
             return reinterpret_cast<uint8_t*>(StubCalls[0]);
         }
     }

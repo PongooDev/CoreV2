@@ -513,6 +513,8 @@ static void InstallHooks()
         UFortMcpProfileWorld::HookVTables();
         AFortGameSession::HookVTables();
         AFortPlayerController::HookReconnectVTables();
+        // The pawn-death handler's stripped death drop: Battle Royale's and Save the World's.
+        AFortPlayerController::HookDropItemsOnPawnDestruction();
         AFortAIGoalManager::HookCallSites();
         AFortAIGoalManager::HookNatives();
         UFortAIEncounterInfo::HookCallSites();

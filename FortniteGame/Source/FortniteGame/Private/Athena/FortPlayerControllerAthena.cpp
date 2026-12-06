@@ -369,10 +369,10 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
 {
 #if WITH_SERVER_CODE
     // An eliminated player's loot went with them (#89): the pawn-death handler's inventory drop (1.7.2 0x864F55, before
-    // the death report and the elimination) is stripped. The only drop on death left is Save the World's backpack
-    // (AFortPlayerController slot 0x2C0, 0x80DB20, "Removing %d items from inventory on death": one backpack pickup
-    // sized by the game mode's DeathPenaltyData), which nothing calls either, and Battle Royale's Anthem_DeathPenalty
-    // (respawn delays only) would leave it empty. Battle Royale drops each item as its own pickup: whole stacks of what
+    // the death report and the elimination) is stripped (21.40's AFortPlayerController::DropItemsOnPawnDestruction). Save
+    // the World's (AFortPlayerController::DropItemsOnPawnDestruction here) adds the backpack (HandleBackpackDrop, 1.7.2
+    // slot 0x2C0 0x80DB20: one backpack pickup sized by the game mode's DeathPenaltyData), which Battle Royale's
+    // Anthem_DeathPenalty (respawn delays only) would leave empty. Battle Royale drops each item as its own pickup: whole stacks of what
     // bCanBeDropped allows, so not the pickaxe or the edit tool, nor the building pieces (UFortBuildingItemDefinition's
     // constructor 0x6249D0 clears it), with the weapons' loaded ammo. bDropOnDeath is not the rule: in 1.7.2's content
     // only Athena_Shields sets it, and in 11.20's the consumables, traps and some gadgets do but no gun. The warmup island respawns the player with what they hold, so nothing drops until the
@@ -726,11 +726,7 @@ void AFortPlayerControllerAthena::HookCallSites()
             : (AFortGameStateAthena::HasMutatorListComponent() ? UFortMutatorListComponent::MutatorsOffset() : -1));
     }
 #endif
-
-    if (uint8_t* Call = Finder::PawnDiedInventoryDropCall())
-    {
-        Hooks::RedirectCall(L"AFortPlayerControllerZone pawn-death inventory drop", Call, reinterpret_cast<void*>(&PawnDiedInventoryDropCall));
-    }
+    // The pawn-death handler's stripped drop is redirected in both modes: AFortPlayerController::HookDropItemsOnPawnDestruction.
 }
 
 void AFortPlayerControllerAthena::PawnDiedInventoryDropCall(AFortPlayerController* Controller, void* Unused, const FGameplayTagContainer* DamageTags, AFortPawn* DeadPawn, bool* bOutDroppedBackpack)

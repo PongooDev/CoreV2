@@ -190,6 +190,12 @@ public:
     DefineBitfieldUProperty(bDropOnDBNO)
     static bool HasDropOnDBNO() { return Member_bDropOnDBNO.IsAvailable(); }
     bool ShouldDropOnDBNO() const { return Member_bDropOnDBNO.IsAvailable() && bDropOnDBNO; }
+    // The item leaves its carrier when they die, whether or not it can be dropped by hand (21.40: read by the stripped
+    // AFortPlayerController::DropItemsOnPawnDestruction; 11.20 has no reader of its bit). 11.20's Save the World data:
+    // BluGloWorldItemData, BluGloOnboardingWorldItemData (bCanBeDropped off), the LeftyAndRighty weapons (DestroyOnDrop).
+    // Battle Royale's death drop goes by bCanBeDropped instead (AFortPlayerControllerAthena::DropInventoryOnDeath).
+    DefineBitfieldUProperty(bDropOnDeath)
+    bool ShouldDropOnDeath() const { return Member_bDropOnDeath.IsAvailable() && bDropOnDeath; }
     // Focusing the item's quickbar slot activates (equips) it. True where the build doesn't reflect the flag.
     bool ShouldActivateWhenFocused() const { return !Member_bShouldActivateWhenFocused.IsAvailable() || bShouldActivateWhenFocused; }
 

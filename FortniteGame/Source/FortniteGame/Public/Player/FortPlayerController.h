@@ -15,6 +15,7 @@ struct FUniqueNetIdRepl;
 
 class AFortInventory;
 class AFortPawn;
+class AFortPlayerPawn;
 class AFortPickup;
 class AFortWeapon;
 class APawn;
@@ -36,6 +37,7 @@ class UAthenaSprayItemDefinition;
 class UFortWorldItem;
 class UStatManager;
 struct FFortItemEntry;
+struct FGameplayTagContainer;
 struct FFortPickupTossOverrideData;
 struct FItemDefinitionAndCount;
 struct FItemAndCount;
@@ -394,6 +396,18 @@ public:
     // persists it at 0 (UFortWorldItemDefinition::ShouldPersistInInventoryWhenFinalStackEmpty) out of the inventory too.
     bool RemoveInventoryItem(const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval = false);
     AFortPickup* SpawnDropPickup(const FFortItemEntry& ItemEntry, const FVector* SpawnLocation, const FRotator* SpawnRotation);
+    // 21.40's AFortPlayerController::EPawnDestructionReason.
+    enum class EPawnDestructionReason : uint8_t
+    {
+        Death,
+        Logout,
+    };
+    // 21.40's virtual (slot 886; 11.20 slot 0x358), the shared empty function in every client build. Save the World's
+    // death drop; Battle Royale's controllers drop their own way (AFortPlayerControllerAthena::DropInventoryOnDeath).
+    void DropItemsOnPawnDestruction(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags, AFortPawn* Pawn, bool* bOutDroppedBackpack);
+    // The build's own (intact) virtuals the drop asks; true / false where the build's slot isn't known.
+    bool ShouldDropItemsBasedOnTags(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags);
+    bool HandleBackpackDrop(AFortPlayerPawn* Pawn);
     bool ModDurability(const FGuid& ItemGuid, float DurabilityMod, bool bForceSet);
     bool HandleItemZeroDurability(const FGuid& ItemGuid);
     bool DisassembleInventoryItem(const FGuid& ItemGuid, int32_t Count = 1);
@@ -432,6 +446,8 @@ public:
     static void HookVTables();
     // After UFortMcpProfileWorld::HookVTables resolves the bind's reconnect slots.
     static void HookReconnectVTables();
+    // The stripped death drop in AFortPlayerControllerZone's pawn-death handler (both modes).
+    static void HookDropItemsOnPawnDestruction();
     static void HookBuildingVTables();
     static void HookEmoteVTables();
     static void HookSprayVTables();
@@ -516,6 +532,7 @@ private:
     static void ReconnectOutpostInventoryHK(AFortPlayerController* This, AFortInventory* InOutpostInventory);
     // 7.40's quickbar RPCs, swapped in where their slot is a stub.
     static void HookQuickBarRecordVTables();
+    static void DropItemsOnPawnDestructionCall(AFortPlayerController* Controller, EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags, AFortPawn* Pawn, bool* bOutDroppedBackpack);
     static void ServerUpdateQuickBarRecordsCache_ImplementationHK(AFortPlayerController* This, const FQuickBar& PrimaryQuickBarRecord, const FQuickBar& SecondaryQuickBarRecord);
     static void ServerAcknowledgeDelayedQuickBarAction_ImplementationHK(AFortPlayerController* This, const TArray<uint16_t>& ProcessedActionIds);
     static void ServerAcknowledgeDelayedQuickBarActionContainer_ImplementationHK(AFortPlayerController* This, const TArray<uint32_t>& ProcessedActionIds);

@@ -2404,6 +2404,128 @@ AFortPickup* AFortPlayerController::SpawnDropPickup(const FFortItemEntry& ItemEn
     return CallVirtual<AFortPickup*>(this, Natives::AFortPlayerController_SpawnDropPickupIndex, &ItemEntry, SpawnLocation, SpawnRotation);
 }
 
+void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags, AFortPawn* Pawn, bool* bOutDroppedBackpack)
+{
+#if WITH_SERVER_CODE
+    // Stripped in every client build (11.20 slot 0x358: the shared empty function; AFortPlayerControllerZone's pawn-death
+    // handler 0x1C67990 calls it at 0x1C67B34 with Death, MyFortPawn and its death report's bDroppedBackpack). No build
+    // keeps the body, so its flow is a best guess from what is left around it: the intact ShouldDropItemsBasedOnTags (the
+    // next slot) and HandleBackpackDrop, which nothing calls any more, and the definitions' bDropOnDeath / bDropOnLogout,
+    // which nothing reads (21.40 adds ShouldAlwaysDropItemOnDeathOrLogout(const UFortWorldItem*, bool) for them). The
+    // items flagged leave as whole stacks, each its own pickup tossed around the pawn, as Core's other death drops.
+    // Only the Death call reaches here (the Logout callers, 11.20 0x17E94DE / 0x1C2DE7C, keep the stub).
+    if (bOutDroppedBackpack)
+    {
+        *bOutDroppedBackpack = false;
+    }
+    AFortInventory* Inventory = WorldInventory;
+    if (Role != ROLE_Authority || !Pawn || !Inventory || Reason != EPawnDestructionReason::Death || !ShouldDropItemsBasedOnTags(Reason, DamageTags))
+    {
+        return;
+    }
+
+    TArray<FGuid> Drops;
+    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        FFortItemEntry* ItemEntry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        const UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
+        if (ItemDefinition && ItemDefinition->ShouldDropOnDeath() && ItemEntry->Count > 0)
+        {
+            Drops.Add(ItemEntry->ItemGuid);
+        }
+    }
+
+    int32_t Dropped = 0;
+    int32_t Destroyed = 0;
+    if (Drops.Num() > 0)
+    {
+        const FVector DeathLocation = Pawn->GetTransform().GetLocation();
+        const std::vector<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Pawn), DeathLocation, Drops.Num());
+        UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
+        TArray<uint8_t> EntryStorage;
+        EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+        FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
+        for (int32_t Index = 0; Index < Drops.Num(); ++Index)
+        {
+            UFortWorldItem* WorldItem = Inventory->FindWorldItem(Drops[Index]);
+            if (!WorldItem)
+            {
+                continue;
+            }
+            FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
+            const int32_t Count = ItemEntry.Count;
+            EntryStruct->InitializeStruct(DropEntry);
+            EntryStruct->CopyScriptStruct(DropEntry, &ItemEntry);
+            UFortPickupInstigatorRegistryComponent::ReleaseTrackedIndex(ItemEntry);
+            if (RemoveInventoryItem(Drops[Index], Count, false, true))
+            {
+                const UFortWorldItemDefinition* const DropDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(DropEntry->ItemDefinition));
+                if (DropDefinition && DropDefinition->ShouldDestroyOnDrop(Count))
+                {
+                    ++Destroyed;
+                }
+                else if (AFortPickup* Pickup = SpawnDropPickup(*DropEntry, &DeathLocation, nullptr))
+                {
+                    Pickup->PawnWhoDroppedPickup = Pawn;
+                    Pickup->TossOntoFloor(Spots[Index], Pawn);
+                    ++Dropped;
+                }
+            }
+            EntryStruct->DestroyStruct(DropEntry);
+        }
+    }
+
+    // The game mode's DeathPenaltyData decides what goes into the backpack (11.20: every Percent*ToDrop is 0, the
+    // UFortGameDeathPenalty constructor's 0x178E850 default, so it drops none).
+    const bool bDroppedBackpack = HandleBackpackDrop(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn)));
+    if (bOutDroppedBackpack)
+    {
+        *bOutDroppedBackpack = bDroppedBackpack;
+    }
+    if (Drops.Num() > 0 || bDroppedBackpack)
+    {
+        UE_LOG(LogFort, Log, TEXT("DropItemsOnPawnDestruction: %s died and dropped %d of %d items (bDropOnDeath)%s%s"), *GetName(), Dropped, Drops.Num(),
+            Destroyed > 0 ? *FString::Printf(TEXT(", %d destroyed by their DropBehavior"), Destroyed) : TEXT(""), bDroppedBackpack ? TEXT(", and a backpack") : TEXT(""));
+    }
+#endif
+}
+
+bool AFortPlayerController::ShouldDropItemsBasedOnTags(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags)
+{
+    // Before 2.5 the stripped drop is a direct call, which names no slot: no tag stops the drop there.
+    return Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex < 0 || !DamageTags
+        || CallVirtual<bool>(this, Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex, static_cast<int32_t>(Reason), DamageTags);
+}
+
+bool AFortPlayerController::HandleBackpackDrop(AFortPlayerPawn* Pawn)
+{
+    return Pawn && Natives::AFortPlayerController_HandleBackpackDropIndex >= 0 && CallVirtual<bool>(this, Natives::AFortPlayerController_HandleBackpackDropIndex, Pawn);
+}
+
+void AFortPlayerController::DropItemsOnPawnDestructionCall(AFortPlayerController* Controller, EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags, AFortPawn* Pawn, bool* bOutDroppedBackpack)
+{
+    if (!Controller)
+    {
+        return;
+    }
+    // Battle Royale's controllers drop their own way, and move to their body there.
+    if (Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)))
+    {
+        AFortPlayerControllerAthena::PawnDiedInventoryDropCall(Controller, nullptr, DamageTags, Pawn, bOutDroppedBackpack);
+        return;
+    }
+    Controller->DropItemsOnPawnDestruction(Reason, DamageTags, Pawn, bOutDroppedBackpack);
+}
+
+void AFortPlayerController::HookDropItemsOnPawnDestruction()
+{
+    if (uint8_t* Call = Finder::PawnDiedInventoryDropCall())
+    {
+        Hooks::RedirectCall(L"AFortPlayerControllerZone pawn-death inventory drop", Call, reinterpret_cast<void*>(&DropItemsOnPawnDestructionCall));
+    }
+}
+
 bool AFortPlayerController::RemoveInventoryItem(const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval)
 {
     void* InventoryOwner = reinterpret_cast<uint8_t*>(this) + Natives::AFortPlayerController_InventoryOwnerInterface;

@@ -667,6 +667,8 @@ public:
     // -1 from 7.40 (CL-5046157), which drops the controller's TeamMembers and SquadMembers.
     static ptrdiff_t TeamMembersOffset() { return Member_TeamMembers.IsAvailable() ? Member_TeamMembers.GetOffsetChecked() : -1; }
     static bool HasTeamMembers() { return Member_TeamMembers.IsAvailable(); }
+    // The stripped death drop of an Athena controller (AFortPlayerController::DropItemsOnPawnDestructionCall sends it here).
+    static void PawnDiedInventoryDropCall(AFortPlayerController* Controller, void* Unused, const FGameplayTagContainer* DamageTags, AFortPawn* DeadPawn, bool* bOutDroppedBackpack);
     static ptrdiff_t PlayerDeathReportOffset() { return Member_PlayerDeathReport.GetOffsetChecked(); }
     // -1 before 8.00 (CL-5203069), which adds the controller's MarkerComponent.
     static ptrdiff_t MarkerComponentOffset() { return Member_MarkerComponent.IsAvailable() ? Member_MarkerComponent.GetOffsetChecked() : -1; }
@@ -708,7 +710,6 @@ private:
     UMcpProfile* GetCreativeProfile() const;
     bool TeleportPawnTo(const FVector& Location, const FRotator& Rotation, const wchar_t* Where);
 
-    static void PawnDiedInventoryDropCall(AFortPlayerController* Controller, void* Unused, const FGameplayTagContainer* DamageTags, AFortPawn* DeadPawn, bool* bOutDroppedBackpack);
 
     // FortPlayerControllerAthenaDeath.cpp: 1.9's AFortPlayerControllerAthena::OnPawnDied (0x42DB20), which 1.9.1 strips.
     // DiedPawn: the pawn the handler is given from 9.00 (21.40's signature), null before.

@@ -950,7 +950,9 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     // slot 0xF2, 0x12FF6A0) refuses a player of a game past PreGame whom AFortMinigame::CanPlayerRespawn (0x1722820)
     // refuses: out of its spawns (IsPlayerOutOfLives: Minigame.Stat.Deaths at MaxLivesForPlayer) with no team to move
     // to (Spectator). Like the switch to spectating above, that is no elimination: the player spectates the game and
-    // comes back with its other players after it (AFortMinigame::PostGameResetPlayers).
+    // comes back with its other players after it (AFortMinigame::PostGameResetPlayers). The game's own
+    // PawnPendingDestroy still takes them out of AlivePlayers when the pawn goes (IsRespawningAllowed refuses them); the
+    // reset adds them back (#952).
     if (AFortMinigame* const Minigame = AFortMinigame::FindStaticFunction_CanPlayerRespawn() ? GetMinigame() : nullptr;
         Minigame && Minigame->CurrentState != EFortMinigameState::GetPreGame() && !Minigame->CanPlayerRespawn(AthenaState))
     {

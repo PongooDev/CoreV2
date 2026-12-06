@@ -1435,6 +1435,28 @@ uint8_t AFortMinigame::GetSpawnLocationSetting(const AFortPlayerState* PlayerSta
     return Setting ? *Setting : static_cast<uint8_t>(SpawnLocationSetting);
 }
 
+namespace
+{
+    // Back in the match before the restart. A player who spent the game dead, out of its spawns (#886) or switched to
+    // spectating (#583), was taken out of AlivePlayers when their pawn went: AFortPlayerControllerAthena::PawnPendingDestroy
+    // (11.10 CL-9901083 0x1389000) removes a still-marked-alive player whom the game mode's IsRespawningAllowed refuses
+    // (#952). Nothing in the build adds them back for a minigame: AddToAlivePlayers (0x12EDB10) is called only by
+    // HandleStartingNewPlayer, PostTeamChange (when the team changes, which the reset's same team doesn't) and the Reboot
+    // Van's delegate. Left out, they stayed out of PlayersLeft, TeamsLeft and TeamXPlayersLeft (the client's dead HUD and
+    // spectating menu after Return to Island) and their later deaths skipped the death handler. Best guess at Epic's
+    // place: the stripped post-game reset, as Core's Reboot Van reconstruction does after its restart.
+    void RestartPlayerInMatch(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* Controller)
+    {
+        if (!Controller->bMarkedAlive && Finder::ResolveAddToAlivePlayersLive())
+        {
+            Natives::AFortGameModeAthena_AddToAlivePlayers(GameMode, Controller);
+            Log::Info(L"Minigame: {} is back among the alive players ({}) before the restart", Controller->GetName().ToStdString(),
+                Controller->bMarkedAlive ? L"added" : L"not added: no team");
+        }
+        GameMode->RestartPlayer(reinterpret_cast<AController*>(Controller));
+    }
+}
+
 int32_t AFortMinigame::ReturnSpectatorsToGame()
 {
 #if WITH_SERVER_CODE
@@ -1485,7 +1507,7 @@ int32_t AFortMinigame::ReturnSpectatorsToGame()
         // mutator's IsRespawningAllowed says no to a player outside PlayerArray while it is in progress).
         if (!Controller->GetPawn())
         {
-            GameMode->RestartPlayer(reinterpret_cast<AController*>(Controller));
+            RestartPlayerInMatch(GameMode, Controller);
         }
         ++Returned;
     }
@@ -1795,7 +1817,7 @@ void AFortMinigame::PostGameResetPlayers()
         AFortPlayerControllerAthena* Controller = Owner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Owner)) : nullptr;
         if (GameMode && Controller && !Controller->GetPawn() && !Controller->bPlayerIsWaiting)
         {
-            GameMode->RestartPlayer(reinterpret_cast<AController*>(Controller));
+            RestartPlayerInMatch(GameMode, Controller);
             ++Restarted;
         }
         if (Controller)

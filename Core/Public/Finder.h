@@ -785,8 +785,9 @@ namespace Finder
     // have it: CL-4395664 to CL-4573279, UNetReplicationGraphConnection::NotifyActorChannelCleanedUp's ChannelMap lookup, its
     // remove and the stores that clear the info it found (6.00 to 6.10's 0x20 byte info or 6.20's 0x30 byte one), and
     // UReplicationGraph::NotifyActorTearOff's lookup in the map 0x50 before that one and its tear-off flag store at
-    // that info's flags (5.40, CL-4352937, #943: 6.00's code, its tear-off a bool store at the flags + 1). On 4.1 and
-    // 4.2 (CL-4053532, CL-4072250; UE 4.20, #477) Natives::FPerConnectionActorInfoMap_
+    // that info's flags (5.40, CL-4352937, #943: 6.00's code, its tear-off a bool store at the flags + 1; 5.30 and 5.41
+    // the same, 5.10 and 5.21 with their own clear after the remove). On 3.5.1 to 4.2 and 4.4 to 5.0 (UE 4.20, #477;
+    // the info by value up to 4.2, by pointer from 4.4) Natives::FPerConnectionActorInfoMap_
     // FindId and _RemoveId in its place: the lookup the graph's NotifyActorFullyDormantForConnection and
     // NotifyActorTearOff make in the connection's map, and the removal UNetReplicationGraphConnection::
     // NotifyActorChannelCleanedUp makes from it. Anything else leaves the build as it is and says so once.

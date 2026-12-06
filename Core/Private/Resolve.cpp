@@ -25219,7 +25219,22 @@ namespace
     //   the graph's RemoveNetworkActor: no call of either
     // 4.2 (CL-4072250) is the same code at other addresses: ReplicateActorListsForConnection 0x6E4790 (the dormant skip
     // 0x6E50D1), NotifyActorFullyDormantForConnection 0x6DB590, NotifyActorTearOff 0x6DB610, NotifyActorChannelCleanedUp
-    // 0x6DA890, FindId 0x6D5460, Remove 0x6E1A80, RemoveNetworkActor 0x6E30A0.
+    // 0x6DA890, FindId 0x6D5460, Remove 0x6E1A80, RemoveNetworkActor 0x6E30A0. So are 3.5.1 (CL-4000805: 0x6C3560,
+    // 0x6C35E0, 0x6C2AC0, FindId 0x6BDD70, Remove 0x6C95B0), 3.5.2 (CL-4008490: 0x6C62E0, 0x6C6360, 0x6C5840, 0x6C09D0,
+    // 0x6CC8E0), 3.6 (CL-4019403: 0x6CF700, 0x6CF780, 0x6CEC60, 0x6C9E10, 0x2008E70) and 4.0 (CL-4039451: 0x6EAC00,
+    // 0x6EAC80, 0x6EA160, 0x6E50B0, 0x6F0A70). 3.0 to 3.3 have no graph.
+    // 4.4 to 5.0 keep the info by pointer, a 0x18 byte element (the map's TSet::Remove(FSetElementId) frees it: 4.4
+    // 0x70D7EB), with the same lookup and the same one removal. 4.4 (CL-4117433):
+    //   NotifyActorFullyDormantForConnection 0x707A60: lea rbx, [rcx+30h]; call FindId (0x28465C0); lea rdx, [rax+rax*2];
+    //     ...; mov rcx, [rax] (the info); mov byte ptr [rcx+20h], 1
+    //   NotifyActorTearOff 0x707AF0: lea rcx, [rdi+30h]; call FindId; ...; mov byte ptr [rax+21h], 1
+    //   NotifyActorChannelCleanedUp 0x706D60: lea r15, [rcx+30h]; ...; test byte ptr [rsi+30h], 4; jz; mov qword ptr
+    //     [rax], 0 (the info's Channel); ...; mov rcx, [rbp+..]; mov edx, r8d; call Remove (0x70D750: lea rdx, [rdi+rdi*2])
+    // 4.4.2 (CL-4132537) is the same at 0x70FD90, 0x70FE20, 0x70F090 (FindId 0x1BFE740, Remove 0x715960). 4.5
+    // (CL-4159770: 0x6F7880, 0x6F7910, 0x6F6B50, FindId 0x221CFA0, Remove 0x6FD5A0), 4.5.1 (CL-4166199: 0x6F6760,
+    // 0x6F67F0, 0x6F5A30, 0x6F1280, 0x6FC2A0) and 5.0 (CL-4204761: 0x78CF20, 0x78CFB0, 0x78C470, 0x2F0640, 0x7943D0)
+    // moved the two flags to +0x1D and +0x1E; their NotifyActorChannelCleanedUp walks the map for the channel's info
+    // instead of looking it up, with the same dormant test, Channel clear and removal.
     // Returns why not, or null with Natives::UNetReplicationGraphConnection_ActorMapOffset, FPerConnectionActorInfoMap_
     // FindId and FPerConnectionActorInfoMap_RemoveId set.
     const wchar_t* ResolveReplicationGraphActorInfo420(void** GraphVTable)
@@ -25273,6 +25288,21 @@ namespace
             return false;
         };
 
+        // lea r64, [r64+r64*2] (the same register twice): the index of a 0x18 byte element, times 3.
+        const auto TimesThree = [](uintptr_t Begin, uintptr_t End)
+        {
+            for (uintptr_t Address = Begin; Address + 4 <= End; ++Address)
+            {
+                const uint8_t Rex = Byte(Address);
+                const uint8_t Sib = Byte(Address + 3);
+                if ((Rex & 0xF8) == 0x48 && ((Rex >> 1) & 1) == (Rex & 1) && Byte(Address + 1) == 0x8D && (Byte(Address + 2) & 0xC7) == 0x04 && (Sib >> 6) == 1 && ((Sib >> 3) & 7) == (Sib & 7))
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+
         uintptr_t DormantEnd = 0;
         const uintptr_t Dormant = Override(DriverVTable, GraphVTable, L"UReplicationDriver::NotifyActorFullyDormantForConnection", DormantEnd);
         if (!Dormant)
@@ -25287,10 +25317,14 @@ namespace
             break;
         }
         constexpr int32_t InfoElementSize = 0x38;
-        constexpr ptrdiff_t DormantFlagOffset = 0x20;
-        if (MapOffset <= 0 || !FindId || !IsInText(FindId) || !ElementSize(Dormant, DormantEnd, InfoElementSize) || !HasFlagStore(Dormant, DormantEnd, DormantFlagOffset))
+        // 4.1 and 4.2 keep the info by value, 4.4 to 5.0 by pointer (a 0x18 byte element), with the flags at 4.1's place
+        // (4.4) or at +0x1D (4.5 on).
+        const bool bInfoByValue = ElementSize(Dormant, DormantEnd, InfoElementSize);
+        const bool bInfoByPointer = !bInfoByValue && TimesThree(Dormant, DormantEnd);
+        const ptrdiff_t DormantFlagOffset = bInfoByPointer && HasFlagStore(Dormant, DormantEnd, 0x1D) ? 0x1D : 0x20;
+        if (MapOffset <= 0 || !FindId || !IsInText(FindId) || (!bInfoByValue && !bInfoByPointer) || !HasFlagStore(Dormant, DormantEnd, DormantFlagOffset))
         {
-            return L"the graph's NotifyActorFullyDormantForConnection isn't 4.1's or 4.2's";
+            return L"the graph's NotifyActorFullyDormantForConnection isn't 4.1's, 4.4's or 4.5's";
         }
 
         uintptr_t TearOffEnd = 0;
@@ -25304,7 +25338,7 @@ namespace
         }
         if (!bTearOffLookup || !HasFlagStore(TearOff, TearOffEnd, DormantFlagOffset + 1))
         {
-            return L"the graph's NotifyActorTearOff isn't 4.1's or 4.2's";
+            return L"the graph's NotifyActorTearOff isn't 4.1's, 4.4's or 4.5's";
         }
 
         uintptr_t CleanedUpEnd = 0;
@@ -25312,16 +25346,33 @@ namespace
             L"UReplicationConnectionDriver::NotifyActorChannelCleanedUp", CleanedUpEnd);
         const auto [CleanedUpLea, CleanedUpMapOffset] = CleanedUp ? MapLea(CleanedUp, CleanedUpEnd) : std::pair<uintptr_t, ptrdiff_t>{ 0, -1 };
         // test byte ptr [r64+disp8], 4 (UChannel::Dormant); jz rel8 to the removal: mov rcx, [rbp+disp8]; call Remove. Before
-        // it, the dormant branch clears the info's Channel: mov qword ptr [rcx+rax+8], 0.
+        // it, the dormant branch clears the info's Channel: mov qword ptr [rcx+rax+8], 0. By pointer: mov qword ptr [r64], 0,
+        // and the removal passes the index itself: mov rcx, [rbp+disp8]; mov edx, r32; call Remove.
         const uintptr_t DormantTest = CleanedUpLea ? FindInstruction(CleanedUpLea, CleanedUpEnd, { 0xF6, -1, -1, 0x04, 0x74 }) : 0;
         const uintptr_t Removal = DormantTest && (Byte(DormantTest + 1) & 0xF8) == 0x40 && (Byte(DormantTest + 1) & 7) != 4 ? DormantTest + 6 + static_cast<int8_t>(Byte(DormantTest + 5)) : 0;
-        const bool bChannelCleared = Removal > DormantTest && FindInstruction(DormantTest + 6, Removal, { 0x48, 0xC7, 0x44, -1, 0x08, 0x00, 0x00, 0x00, 0x00 }) != 0;
-        const uintptr_t RemoveId = bChannelCleared && Removal + 9 <= CleanedUpEnd && Byte(Removal) == 0x48 && Byte(Removal + 1) == 0x8B && Byte(Removal + 2) == 0x4D && Byte(Removal + 4) == 0xE8
-            ? Finder::RelativeTarget(Removal + 4, 1, 5) : 0;
-        const uintptr_t RemoveIdEnd = RemoveId && IsInText(RemoveId) && Finder::FunctionStart(RemoveId) == RemoveId ? Finder::FunctionEnd(RemoveId) : 0;
-        if (CleanedUpMapOffset != MapOffset || RemoveIdEnd <= RemoveId || RemoveIdEnd - RemoveId > 0x200 || RemoveId == FindId || !ElementSize(RemoveId, RemoveIdEnd, InfoElementSize))
+        uintptr_t ChannelCleared = 0;
+        uintptr_t RemoveCall = 0;
+        if (Removal > DormantTest && Removal + 9 <= CleanedUpEnd && Byte(Removal) == 0x48 && Byte(Removal + 1) == 0x8B && Byte(Removal + 2) == 0x4D)
         {
-            return L"the connection's NotifyActorChannelCleanedUp isn't 4.1's or 4.2's";
+            if (bInfoByValue)
+            {
+                ChannelCleared = FindInstruction(DormantTest + 6, Removal, { 0x48, 0xC7, 0x44, -1, 0x08, 0x00, 0x00, 0x00, 0x00 });
+                RemoveCall = Byte(Removal + 4) == 0xE8 ? Removal + 4 : 0;
+            }
+            else
+            {
+                // mov qword ptr [rax], 0 in every by-pointer build checked.
+                ChannelCleared = FindInstruction(DormantTest + 6, Removal, { 0x48, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00 });
+                RemoveCall = Byte(Removal + 4) == 0x8B && (Byte(Removal + 5) & 0xF8) == 0xD0 && Byte(Removal + 6) == 0xE8 ? Removal + 6
+                    : Byte(Removal + 4) == 0x41 && Byte(Removal + 5) == 0x8B && (Byte(Removal + 6) & 0xF8) == 0xD0 && Byte(Removal + 7) == 0xE8 ? Removal + 7 : 0;
+            }
+        }
+        const uintptr_t RemoveId = ChannelCleared && RemoveCall ? Finder::RelativeTarget(RemoveCall, 1, 5) : 0;
+        const uintptr_t RemoveIdEnd = RemoveId && IsInText(RemoveId) && Finder::FunctionStart(RemoveId) == RemoveId ? Finder::FunctionEnd(RemoveId) : 0;
+        if (CleanedUpMapOffset != MapOffset || RemoveIdEnd <= RemoveId || RemoveIdEnd - RemoveId > 0x200 || RemoveId == FindId
+            || !(bInfoByValue ? ElementSize(RemoveId, RemoveIdEnd, InfoElementSize) : TimesThree(RemoveId, RemoveIdEnd)))
+        {
+            return L"the connection's NotifyActorChannelCleanedUp isn't 4.1's, 4.4's or 4.5's";
         }
 
         // A build whose graph takes the infos out itself (as UE 4.22's RemoveNetworkActor does) needs nothing.
@@ -25330,14 +25381,14 @@ namespace
         const std::vector<std::pair<uintptr_t, uintptr_t>> RemoveActorCalls = RemoveActor ? Finder::DirectCalls(RemoveActor, RemoveActorEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
         if (!RemoveActor || std::any_of(RemoveActorCalls.begin(), RemoveActorCalls.end(), [FindId, RemoveId](const auto& Call) { return Call.second == FindId || Call.second == RemoveId; }))
         {
-            return L"the graph's RemoveNetworkActor isn't 4.1's or 4.2's";
+            return L"the graph's RemoveNetworkActor isn't 4.1's, 4.4's or 4.5's";
         }
 
         Natives::UNetReplicationGraphConnection_ActorMapOffset = MapOffset;
         Natives::FPerConnectionActorInfoMap_FindId = reinterpret_cast<decltype(Natives::FPerConnectionActorInfoMap_FindId)>(FindId);
         Natives::FPerConnectionActorInfoMap_RemoveId = reinterpret_cast<decltype(Natives::FPerConnectionActorInfoMap_RemoveId)>(RemoveId);
-        Log::Info(L"Finder: the replication graph's per-connection actor infos (UE 4.20): ActorInfoMap +0x{:X}, its FindId 0x{:X} and Remove 0x{:X} (NotifyActorFullyDormantForConnection 0x{:X}, NotifyActorTearOff 0x{:X}, NotifyActorChannelCleanedUp 0x{:X})",
-            MapOffset, FindId - Finder::ImageBase(), RemoveId - Finder::ImageBase(), Dormant - Finder::ImageBase(), TearOff - Finder::ImageBase(), CleanedUp - Finder::ImageBase());
+        Log::Info(L"Finder: the replication graph's per-connection actor infos ({}): ActorInfoMap +0x{:X}, its FindId 0x{:X} and Remove 0x{:X} (NotifyActorFullyDormantForConnection 0x{:X}, NotifyActorTearOff 0x{:X}, NotifyActorChannelCleanedUp 0x{:X})",
+            bInfoByValue ? L"UE 4.20, by value" : L"by pointer", MapOffset, FindId - Finder::ImageBase(), RemoveId - Finder::ImageBase(), Dormant - Finder::ImageBase(), TearOff - Finder::ImageBase(), CleanedUp - Finder::ImageBase());
         return nullptr;
     }
 }
@@ -25380,11 +25431,16 @@ bool Finder::ResolveReplicationGraphActorInfoLive(void** GraphVTable)
     // info's stores) and RemoveNetworkActor (0x7BA980) leaves the connections alone too; only its NotifyActorTearOff
     // (0x7B2530) differs: it looks up the same ActorMap (lea rcx, [rdi+30h]; call 0x306A10) but sets bTearOff as a whole
     // bool after the flags, mov byte ptr [rax+1Eh], 1, for a connection whose info has a channel, and queues the actor on
-    // the connection. Its Playground respawn at a dead pawn's address never reached the player. Any other build before
-    // 6.00 or after 6.31 was never looked at, and one whose code differs (8.30's engine does this itself) keeps what it has.
+    // the connection. Its Playground respawn at a dead pawn's address never reached the player. 5.30 (CL-4305896:
+    // NotifyActorChannelCleanedUp 0x7A88D0, FindId 0x302050, Remove 0x321840, NotifyActorTearOff 0x7A9320) and 5.41
+    // (CL-4363240: 0x7B2030, 0x306E90, 0x326800, 0x7B2A80) are 5.40's code. 5.10 (CL-4240749: 0x7920A0, FindId 0x2EF530,
+    // Remove 0x30ECF0, NotifyActorTearOff 0x792AE0) and 5.21 (CL-4288479: 0x79A5B0) have 5.40's maps, lookup, remove and
+    // tear-off, but clear the info after the remove in their own way (below). None of their RemoveNetworkActors calls
+    // either. Any other build before 6.00 or after 6.31 was never looked at, and one whose code differs (8.30's engine
+    // does this itself) keeps what it has.
     constexpr uint32_t FirstVerifiedChangelist = 4395664;
     constexpr uint32_t LastVerifiedChangelist = 4573279;
-    constexpr uint32_t UE421EarlierVerifiedChangelists[] = { 4352937 };
+    constexpr uint32_t UE421EarlierVerifiedChangelists[] = { 4240749, 4288479, 4305896, 4352937, 4363240 };
     constexpr ptrdiff_t MapSize = 0x50;
     const uint32_t Changelist = Packed::Changelist();
     const auto LeftAsIs = [Changelist](const wchar_t* Why)
@@ -25402,8 +25458,9 @@ bool Finder::ResolveReplicationGraphActorInfoLive(void** GraphVTable)
         return false;
     }
     // UE 4.20 (CoreV2 #477): 4.1's and 4.2's graphs leave the same infos behind, in a map of another shape
-    // (ResolveReplicationGraphActorInfo420). The other UE 4.20 builds with a graph (3.4 to 4.5) weren't looked at.
-    constexpr uint32_t UE420VerifiedChangelists[] = { 4053532, 4072250 };
+    // (ResolveReplicationGraphActorInfo420), as do 3.5.1 to 4.0 (the same code) and 4.4 to 5.0 (the info by pointer).
+    // 3.4 has no copy; 4.4.1 (CL-4127312) and 5.0.1 (CL-4214610) have no IDB and weren't looked at.
+    constexpr uint32_t UE420VerifiedChangelists[] = { 4053532, 4072250, 4000805, 4008490, 4019403, 4039451, 4117433, 4132537, 4159770, 4166199, 4204761 };
     if (std::find(std::begin(UE420VerifiedChangelists), std::end(UE420VerifiedChangelists), Changelist) != std::end(UE420VerifiedChangelists))
     {
         const wchar_t* Why = ResolveReplicationGraphActorInfo420(GraphVTable);
@@ -25412,7 +25469,7 @@ bool Finder::ResolveReplicationGraphActorInfoLive(void** GraphVTable)
     const bool bEarlierVerified = std::find(std::begin(UE421EarlierVerifiedChangelists), std::end(UE421EarlierVerifiedChangelists), Changelist) != std::end(UE421EarlierVerifiedChangelists);
     if (!bEarlierVerified && (Changelist < FirstVerifiedChangelist || Changelist > LastVerifiedChangelist))
     {
-        return LeftAsIs(L"only 4.1, 4.2 (CL-4053532, CL-4072250), 5.40 (CL-4352937) and 6.00 to 6.31 (CL-4395664 to CL-4573279) were checked");
+        return LeftAsIs(L"only 3.5.1 to 5.0 (but 4.4.1 and 5.0.1), 5.10 (CL-4240749), 5.21, 5.30, 5.40, 5.41 and 6.00 to 6.31 (CL-4395664 to CL-4573279) were checked");
     }
 
     const std::vector<uintptr_t> CleanedUpRefs = Finder::StringRefs(L"UNetReplicationGraphConnection_NotifyActorChannelCleanedUp");
@@ -25471,9 +25528,18 @@ bool Finder::ResolveReplicationGraphActorInfoLive(void** GraphVTable)
             InfoFlagsOffset = 0x28;
         }
     }
+    // 5.10 and 5.21 keep the info's Channel unless the channel was closed for dormancy, and mark it closed otherwise:
+    // test byte ptr [r64+disp8], 4 (UChannel::Dormant); jz rel8; mov [r64], r64; jmp rel8; mov byte ptr [r64+1Fh], 1.
+    // Their info is 5.40's (flags +0x1D, bTearOff a bool at +0x1E).
+    else if (bEarlierVerified && RemoveSite + 5 + 15 <= CleanedUpEnd && AfterRemove[0] == 0xF6 && (AfterRemove[1] & 0xF8) == 0x40 && (AfterRemove[1] & 7) != 4
+        && AfterRemove[3] == 0x04 && AfterRemove[4] == 0x74 && IsStore(AfterRemove + 6, true, 0) && AfterRemove[9] == 0xEB
+        && AfterRemove[11] == 0xC6 && (AfterRemove[12] & 0xF8) == 0x40 && (AfterRemove[12] & 7) != 4 && AfterRemove[13] == 0x1F && AfterRemove[14] == 0x01)
+    {
+        InfoFlagsOffset = 0x1D;
+    }
     if (ChannelMapOffset < MapSize || !bRemoveArguments || InfoFlagsOffset < 0 || !FindId || !Remove || Remove == FindId)
     {
-        return LeftAsIs(L"NotifyActorChannelCleanedUp isn't 6.00's or 6.20's");
+        return LeftAsIs(L"NotifyActorChannelCleanedUp isn't 5.10's, 6.00's or 6.20's");
     }
 
     // UReplicationGraph::NotifyActorTearOff: the graph's override of the driver's pure virtual of that name.

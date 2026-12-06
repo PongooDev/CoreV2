@@ -92,7 +92,7 @@ bool UWorld::Listen(FURL& InURL)
 
     // Core (CoreV2 #412, #477): the replication graph's connections forget whatever they still hold at the address of
     // each actor this world spawns (UReplicationGraph::HandleActorSpawned), on the builds whose graph leaves a destroyed
-    // actor's info with them and whose code for it the finder knows (4.1, 4.2, 5.40, 6.00 to 6.31). The handler goes with the
+    // actor's info with them and whose code for it the finder knows (3.5.1 to 5.0, 5.10 to 5.41, 6.00 to 6.31). The handler goes with the
     // world; a net driver without a replication graph, and a graph of another build, get none.
     if (UReplicationGraph* Graph = NetDriver->HasReplicationDriver() ? Cast<UReplicationGraph>(reinterpret_cast<UObject*>(static_cast<UReplicationDriver*>(NetDriver->ReplicationDriver))) : nullptr;
         Graph && UReplicationGraph::HasConnections() && Finder::ResolveReplicationGraphActorInfoLive(*reinterpret_cast<void***>(Graph)))

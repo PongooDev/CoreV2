@@ -599,8 +599,8 @@ namespace Natives
     // Remove, the one NotifyActorChannelCleanedUp calls on the ChannelMap beside it).
     inline ptrdiff_t UNetReplicationGraphConnection_ActorMapOffset = -1;
     inline int32_t (*FPerConnectionActorInfoMap_RemoveByKey)(void* Map, const void* Key) = nullptr;
-    // UE 4.20's (4.1 CL-4053532, 4.2 CL-4072250): the infos are the map's values (TMap<AActor*,
-    // FConnectionReplicationActorInfo>), and the build has no remove-by-key of that type, only its two halves:
+    // UE 4.20's (3.5.1 to 4.2): the infos are the map's values (TMap<AActor*, FConnectionReplicationActorInfo>; 4.4 to
+    // 5.0 TSharedPtr<FConnectionReplicationActorInfo>), and the build has no remove-by-key of that type, only its two halves:
     // TSet::FindId (the lookup NotifyActorTearOff and NotifyActorFullyDormantForConnection make; the FSetElementId, an
     // int32 index, -1 for none, comes back through a return pointer) and TSet::Remove(FSetElementId) (the removal
     // NotifyActorChannelCleanedUp's iterator makes).

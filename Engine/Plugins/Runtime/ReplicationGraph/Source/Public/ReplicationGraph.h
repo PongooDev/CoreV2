@@ -49,13 +49,14 @@ public:
     // channel is still closing stays alive in the ChannelMap, which shares it, until the channel is cleaned up, as in
     // 8.30. Like 8.30's, Connections only, not PendingConnections.
     //
-    // UE 4.20's (4.1 and 4.2, CoreV2 #477) keeps the info by value in a TMap<AActor*, FConnectionReplicationActorInfo>
+    // UE 4.20's (3.5.1 to 4.2, CoreV2 #477) keeps the info by value in a TMap<AActor*, FConnectionReplicationActorInfo>
+    // (4.4 to 5.0 by pointer, a TSharedPtr, in the same map)
     // and takes it out only when a channel that wasn't closed for dormancy is cleaned up (UNetReplicationGraphConnection::
     // NotifyActorChannelCleanedUp, 4.1 0x6EFAC0); its RemoveNetworkActor (0x6F7940) leaves the connections alone. There the
     // build has no remove-by-key of that map, so its FindId and TSet::Remove(FSetElementId) do it, the two halves of one.
     //
-    // Returns how many connections had an entry, or -1 where nothing was done: a build whose code isn't what 4.1, 4.2, 5.40 or
-    // 6.00 to 6.31 have (Finder::ResolveReplicationGraphActorInfoLive) keeps its maps untouched.
+    // Returns how many connections had an entry, or -1 where nothing was done: a build whose code isn't what 3.5.1 to 5.0, 5.10 to
+    // 5.41 or 6.00 to 6.31 have (Finder::ResolveReplicationGraphActorInfoLive) keeps its maps untouched.
     int32_t RemoveActorInfoFromConnections(AActor* Actor);
 
     // Core's (CoreV2 #412): the same step for each actor the world spawns, on a server whose net driver has a

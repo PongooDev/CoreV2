@@ -18,6 +18,22 @@ bool UGameInstance::IsDedicatedServerInstance() const
     return WorldContext ? WorldContext->RunAsDedicated : false;
 }
 
+void UGameInstance::RegisterReferencedObject(UObject* ObjectToReference)
+{
+    if (ObjectToReference && Member_ReferencedObjects.IsAvailable())
+    {
+        ReferencedObjects.AddUnique(ObjectToReference);
+    }
+}
+
+void UGameInstance::UnregisterReferencedObject(UObject* ObjectToReference)
+{
+    if (ObjectToReference && Member_ReferencedObjects.IsAvailable())
+    {
+        ReferencedObjects.RemoveSingle(ObjectToReference);
+    }
+}
+
 TSharedPtr<const FUniqueNetId> UGameInstance::GetGameSessionId() const
 {
     TSharedPtr<const FUniqueNetId> SessionId;

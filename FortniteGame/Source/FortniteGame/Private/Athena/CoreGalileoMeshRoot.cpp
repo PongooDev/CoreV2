@@ -4,6 +4,7 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Containers/Array.h"
+#include "Engine/GameInstance.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -49,6 +50,9 @@ namespace
         bool bLeadUpDone = false;
         FTimerHandle StepTimer;
         FTimerHandle LeadUpTimer;
+        // The GALCD and GAL watchers, held by the game instance's ReferencedObjects while the match runs.
+        TArray<TWeakObjectPtr<UObject>> Watchers;
+        TWeakObjectPtr<UObject> WatcherOwner;
     };
     FGalileoShow Show;
 
@@ -136,9 +140,17 @@ TArray<FCoreGalileoMeshRoot::FShowStep> FCoreGalileoMeshRoot::Steps;
 void FCoreGalileoMeshRoot::ResetMeshNode(AFortGameModeAthena* GameMode)
 {
 #if WITH_SERVER_CODE
-    if (!bCoreMadeEdge && !Show.GameMode.Get())
+    if (!bCoreMadeEdge && !Show.GameMode.Get() && Show.Watchers.Num() == 0)
     {
         return;
+    }
+    // What the watchers' SetReadyToDestroy does: the game instance lets them go.
+    if (UGameInstance* GameInstance = reinterpret_cast<UGameInstance*>(Show.WatcherOwner.Get()))
+    {
+        for (const TWeakObjectPtr<UObject>& Watcher : Show.Watchers)
+        {
+            GameInstance->UnregisterReferencedObject(Watcher.Get());
+        }
     }
     UMeshNetworkSubsystem* Mesh = bCoreMadeEdge && GameMode ? UMeshNetworkSubsystem::Get(GameMode) : nullptr;
     if (Mesh && Mesh->GetMeshNetworkNodeType() == EMeshNetworkNodeType::Edge)
@@ -235,6 +247,13 @@ void FCoreGalileoMeshRoot::SetUp(AFortGameModeAthena* GameMode, const FGameplayT
     // The calendar's lead-up and show, through the game's own watcher (UFortAsyncAction_CalendarEventWatcher, which
     // broadcasts again whenever the calendar is fetched: a running match hears an admin's "Start now" within seconds,
     // AFortGameModeAthena::AskEventCalendarRevision).
+    // WatchCalendarEvent (11.30 0x1CA1380) makes the watcher in the transient package and nothing references it: a
+    // Blueprint's async node keeps it in its frame. Unreferenced, the first garbage collection took both (the 2026-12-06
+    // match: GALCD's lead-up ran from Activate, GAL's start 3 minutes later never came through), and Activate binds
+    // the seasonal event manager's delegate weakly, so silently. UBlueprintAsyncActionBase::RegisterWithGameInstance
+    // keeps them the way Epic's C++ callers do.
+    UGameInstance* GameInstance = static_cast<UGameInstance*>(GameMode->GetWorld()->OwningGameInstance);
+    Show.WatcherOwner = reinterpret_cast<UObject*>(GameInstance);
     UClass* WatcherClass = FindObject<UClass>(nullptr, WatcherClassPath);
     UObject* WatcherDefault = WatcherClass ? WatcherClass->GetDefaultObject() : nullptr;
     int32_t Watched = 0;
@@ -246,6 +265,11 @@ void FCoreGalileoMeshRoot::SetUp(AFortGameModeAthena* GameMode, const FGameplayT
             continue;
         }
         UObject* Watcher = Params.Take<UObject*>(L"ReturnValue");
+        if (Watcher && GameInstance)
+        {
+            GameInstance->RegisterReferencedObject(Watcher);
+            Show.Watchers.Add(TWeakObjectPtr<UObject>(Watcher));
+        }
         for (const wchar_t* DelegateName : { L"OnEventActive", L"OnEventUpdated" })
         {
             if (FMulticastScriptDelegate* Delegate = BlueprintMember<FMulticastScriptDelegate>(Watcher, DelegateName))

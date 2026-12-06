@@ -17,8 +17,15 @@ public:
     DefineNativeMember(FWorldContext*, WorldContext, UGameInstance_WorldContext)
     DefineNativeMember(FTimerManager*, TimerManager, UGameInstance_TimerManager)
     DefineUProperty(TArray<ULocalPlayer*>, LocalPlayers)
+    // A UPROPERTY, so what it holds survives garbage collection (5.0+; earlier builds don't reflect it).
+    DefineUProperty(TArray<UObject*>, ReferencedObjects)
 
     bool IsDedicatedServerInstance() const;
+
+    // Epic's UGameInstance::RegisterReferencedObject / UnregisterReferencedObject (UBlueprintAsyncActionBase::
+    // RegisterWithGameInstance and SetReadyToDestroy use them). Nothing on builds without ReferencedObjects.
+    void RegisterReferencedObject(UObject* ObjectToReference);
+    void UnregisterReferencedObject(UObject* ObjectToReference);
 
     FTimerManager& GetTimerManager() const { return *TimerManager; }
 

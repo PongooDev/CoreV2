@@ -12,10 +12,11 @@ class IFortVehicleInterface;
 class UFortVehicleSeatWeaponComponent;
 class UFortWeaponItemDefinition;
 
-// The physics state a vehicle's driver sends the server (4.2-5.0: 0x40 bytes). The driver's client fills it from its
-// body (4.1 0xA381C0): Translation and Rotation are the body's ComponentToWorld, LinearVelocity is
-// GetPhysicsLinearVelocity and AngularVelocity is GetPhysicsAngularVelocityInRadians (radians per second). 4.4.2 and
-// 4.5 send Rotation encoded (see ReceivedRotation in FortAthenaVehicle.cpp).
+// The physics state a vehicle's driver sends the server: FReplicatedAthenaVehiclePhysicsState to 8.40,
+// FReplicatedPhysicsPawnState from 8.50, the same 0x40 bytes and offsets in every SDK from 4.2 to 11.21. The driver's
+// client fills it from its body (4.1 0xA381C0): Translation and Rotation are the body's ComponentToWorld,
+// LinearVelocity is GetPhysicsLinearVelocity and AngularVelocity is GetPhysicsAngularVelocityInRadians (radians per
+// second). 4.4.2 to 11.20 send Rotation encoded (see ReceivedRotation in FortAthenaVehicle.cpp).
 struct alignas(16) FReplicatedAthenaVehiclePhysicsState
 {
     FVector Translation;

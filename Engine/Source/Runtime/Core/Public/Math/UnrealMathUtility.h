@@ -63,6 +63,11 @@ struct FMath
         return std::atan2(Y, X);
     }
 
+    static float Acos(float Value)
+    {
+        return std::acos(Clamp(Value, -1.0f, 1.0f));
+    }
+
     static float Sqrt(float Value)
     {
         return std::sqrt(Value);

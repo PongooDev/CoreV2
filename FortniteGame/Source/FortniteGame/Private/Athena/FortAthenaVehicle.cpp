@@ -6,6 +6,7 @@
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
 #include "Math/Rotator.h"
 #include "Math/Transform.h"
 #include "Natives.h"
@@ -18,10 +19,7 @@
 #include "UObject/UObjectIterator.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 
-#include <algorithm>
-#include <cmath>
 #include <cstring>
-#include <unordered_map>
 
 DEFINE_LOG_CATEGORY_STATIC(LogVehicles, Log, All);
 
@@ -39,7 +37,7 @@ namespace
         float ServerTime = 0.0f;
         int32_t Logged = 0;
     };
-    std::unordered_map<const AFortAthenaVehicle*, FAppliedPhysicsState> AppliedPhysicsStates;
+    TMap<const AFortAthenaVehicle*, FAppliedPhysicsState> AppliedPhysicsStates;
 
     constexpr int32_t MaxLoggedPhysicsJumps = 40;
     constexpr float MaxServerDrift = 100.0f;
@@ -51,8 +49,8 @@ namespace
     // The angle between two rotations, in degrees.
     float AngleBetween(const FQuat& A, const FQuat& B)
     {
-        const float Dot = std::min(1.0f, std::fabs(A.X * B.X + A.Y * B.Y + A.Z * B.Z + A.W * B.W));
-        return 2.0f * std::acos(Dot) * (180.0f / 3.14159265f);
+        const float Dot = FMath::Min(1.0f, FMath::Abs(A.X * B.X + A.Y * B.Y + A.Z * B.Z + A.W * B.W));
+        return 2.0f * FMath::Acos(Dot) * (180.0f / 3.14159265f);
     }
 
     // How upright a rotation leaves the vehicle: its up axis's Z (1 upright, 0 on its side, -1 upside down).
@@ -66,15 +64,14 @@ namespace
         UWorld* World = Vehicle->GetWorld();
         const float Now = World ? World->GetTimeSeconds() : 0.0f;
         const FTransform Current = Vehicle->GetTransform();
-        if (AppliedPhysicsStates.size() > 256)
+        if (AppliedPhysicsStates.Num() > 256)
         {
-            AppliedPhysicsStates.clear();
+            AppliedPhysicsStates.Empty();
         }
 
-        auto Found = AppliedPhysicsStates.find(Vehicle);
-        if (Found != AppliedPhysicsStates.end())
+        if (FAppliedPhysicsState* Found = AppliedPhysicsStates.Find(Vehicle))
         {
-            FAppliedPhysicsState& Last = Found->second;
+            FAppliedPhysicsState& Last = *Found;
             const float Gap = Now - Last.ServerTime;
             const float ServerDrift = (Current.Translation - Last.Translation).Size();
             const float ServerTurn = AngleBetween(Current.Rotation, Last.Rotation);
@@ -96,7 +93,7 @@ namespace
             }
         }
 
-        FAppliedPhysicsState& Applied = AppliedPhysicsStates[Vehicle];
+        FAppliedPhysicsState& Applied = AppliedPhysicsStates.FindOrAdd(Vehicle);
         Applied.Translation = InState.Translation;
         Applied.Rotation = InState.Rotation;
         Applied.ServerTime = Now;
@@ -107,6 +104,11 @@ namespace
     // 0x578247B, both behind the obfuscated sender whose call to ServerUpdatePhysicsParams is at 4.4.2 0xE02069 and
     // 4.5 0x56E1D38) normalizes it and then sends X + 2.5, Y * 0.3, Z - 2 and W * -1.2; the struct's NetSerialize
     // (4.5 0xA41140) carries the four floats unchanged. Translation and the velocities are sent as they are.
+    // The same four steps on the normalized quaternion's lanes, in the same obfuscated sender (the one with the
+    // 0x4EC4EC4F divide), through 9.20's ServerMove too: 7.40 0x6444356 / 0x644434E / 0x65F6206 / 0x655A832,
+    // 8.51 0x65ECBF8 / 0x1708462 / 0x6490658 / 0x6499F76, 9.00 0x66AA25C / 0x66AA28E / 0x66AA285 / 0x66AA297,
+    // 11.20 0x7AB8843 / 0x7AB883A / 0x7AB885F / 0x7AB8868 (X, Y, Z, W). They are literals in the client's code, with
+    // no reflected counterpart to read them from.
     constexpr float SentRotationXOffset = 2.5f;
     constexpr float SentRotationYScale = 0.3f;
     constexpr float SentRotationZOffset = -2.0f;
@@ -126,16 +128,7 @@ namespace
             Rotation.W = Sent.W / SentRotationWScale;
         }
 
-        const float SizeSquared = Rotation.X * Rotation.X + Rotation.Y * Rotation.Y + Rotation.Z * Rotation.Z + Rotation.W * Rotation.W;
-        if (SizeSquared <= 1e-8f)
-        {
-            return FQuat();
-        }
-        const float Scale = 1.0f / std::sqrt(SizeSquared);
-        Rotation.X *= Scale;
-        Rotation.Y *= Scale;
-        Rotation.Z *= Scale;
-        Rotation.W *= Scale;
+        Rotation.Normalize();
         return Rotation;
     }
 }

@@ -941,6 +941,35 @@ namespace
         return ECoreAthenaBotWeaponType::Other;
     }
 
+    // Whether a bot fights with this weapon. Phoebe only fights with what has a weapon type: 11.00's slot scoring takes
+    // EFortWeaponType from the definition's Weapon.Ranged.* / Weapon.Melee.* tags (FortAthenaAIBotController.cpp
+    // WeaponTypeOf, the build's own lookup at 11.11 0x1DF4490), and 21.40's
+    // UFortAthenaAIBotInventoryDigestedSkillSet::GetWeaponEffectiveness keys its range curves by those tags. A traversal or
+    // utility item has none (the Grappler, WID_Hook_Gun_VR_Ore_T03: Item.Consumable.HookGun, Weapon.Meta.MiscWrapped), so it
+    // is never a bot's weapon. The game's own kill feed (AFortPlayerStateAthena::ToDeathCause) reads the same tags from
+    // Season 1 on (Core's bots' kill feed reads them on every build); a definition without tags keeps Core's old behaviour.
+    bool IsFightingWeapon(const UFortWeaponItemDefinition* Definition)
+    {
+        if (!Definition)
+        {
+            return false;
+        }
+        const FGameplayTagContainer& Tags = Definition->GameplayTags;
+        if (Tags.GameplayTags.Num() == 0)
+        {
+            return true;
+        }
+        for (const FGameplayTag& Tag : Tags.GameplayTags)
+        {
+            const FString TagName = Tag.TagName.ToString();
+            if (TagName.StartsWith(L"Weapon.Ranged") || TagName.StartsWith(L"Weapon.Melee"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     const wchar_t* WeaponTypeName(ECoreAthenaBotWeaponType Type)
     {
         switch (Type)
@@ -3955,6 +3984,11 @@ int32_t FCoreAthenaBotController::WeaponSlotFor(UFortWeaponItemDefinition* Defin
     {
         return -2;
     }
+    // A traversal or utility item (the Grappler) is no gun of the bot's (IsFightingWeapon): it leaves it on the floor.
+    if (!IsFightingWeapon(Definition))
+    {
+        return -2;
+    }
     const FCoreAthenaBotWeapon& Found = GetWeaponInfo(Definition);
     for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
     {
@@ -5372,6 +5406,12 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     // With the storm closing in (ShouldHeadForSafeZone), it fights on the way: it keeps heading in, shooting, instead
     // of standing (or chasing) in the storm (CoreV2 #233).
     const bool bRunningIn = bHeadingForSafeZone && Storm(Now);
+    // Out of the equipped gun's reach (its stats row's MaxActualRange, EquipMaxDistance; ManageWeapon has already taken
+    // out the gun that suits the range best): Phoebe moves into its weapon's range before it shoots (21.40
+    // UFortAthenaAIBotEvaluator_RangeAttack::EvaluateMoveToRangePosition, then EvaluateWeaponFiring), so a bot whose only
+    // gun is a shotgun closes in instead of firing it at a target 30 m away (CoreV2 #972).
+    const FCoreAthenaBotWeapon* const Equipped = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
+    const bool bOutOfReach = bArmed && Equipped && Distance > Equipped->EquipMaxDistance;
     if (bRunningIn)
     {
         if (!bArmed && !bPickaxeEquipped)
@@ -5393,9 +5433,9 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         }
         MoveTowards(TargetLocation, Now, 80.0f);
     }
-    else if (Distance > 2500.0f)
+    else if (Distance > 2500.0f || bOutOfReach)
     {
-        MoveTowards(TargetLocation, Now, 1500.0f);
+        MoveTowards(TargetLocation, Now, bOutOfReach ? FMath::Min(1500.0f, Equipped->MaxPreferredRange) : 1500.0f);
     }
     else
     {
@@ -5448,7 +5488,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         FVector BlockedAt;
         bLauncherTooClose = !HasClearShot(Pawn, Eye, FVector(TargetLocation.X, TargetLocation.Y, TargetLocation.Z + 20.0f), Target, &Blocker, &BlockedAt) && (BlockedAt - Eye).Size() < 600.0f;
     }
-    if (bReady && bLoaded && bCanFire && !bFiring && !bLauncherTooClose)
+    if (bReady && bLoaded && bCanFire && !bFiring && !bLauncherTooClose && !bOutOfReach)
     {
         FireShot(Target, Distance);
         bFiring = true;

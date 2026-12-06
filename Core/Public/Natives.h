@@ -452,6 +452,8 @@ namespace Natives
     inline void (*UAbilitySystemComponent_MarkAbilitySpecDirty)(UAbilitySystemComponent* This, FGameplayAbilitySpec& Spec) = nullptr;
     inline void (*UAbilitySystemComponent_IncrementAbilityListLock)(UAbilitySystemComponent* This) = nullptr;
     inline void (*UAbilitySystemComponent_DecrementAbilityListLock)(UAbilitySystemComponent* This) = nullptr;
+    // AbilityScopeLockCount, for builds that inline every IncrementAbilityListLock (11.31); 0 when the native is found.
+    inline int32_t UAbilitySystemComponent_AbilityScopeLockCount = 0;
     // GiveAbilityAndActivateOnce(const FGameplayAbilitySpec&) returns its handle through Result, and the static counter
     // FGameplayAbilitySpecHandle::GenerateNewHandle takes handles from (Finder::ResolveAbilitySpecLive).
     inline FGameplayAbilitySpecHandle* (*UAbilitySystemComponent_GiveAbilityAndActivateOnce)(UAbilitySystemComponent* This, FGameplayAbilitySpecHandle* Result, const FGameplayAbilitySpec& Spec) = nullptr;

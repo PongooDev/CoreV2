@@ -6286,8 +6286,39 @@ namespace
         }
 
         const uint8_t* Count = reinterpret_cast<const uint8_t*>(&LockCount);
-        const uintptr_t Increment = LockCount > 0 ? UniqueFunction({ 0xFF, 0x81, Count[0], Count[1], Count[2], Count[3], 0xC3 }) : 0;
-        Require(L"UAbilitySystemComponent::IncrementAbilityListLock", Natives::UAbilitySystemComponent_IncrementAbilityListLock, IsFunctionEntry(Increment) ? Increment : 0);
+        const std::initializer_list<int32_t> IncrementBody = { 0xFF, 0x81, Count[0], Count[1], Count[2], Count[3], 0xC3 };
+        uintptr_t Increment = LockCount > 0 ? UniqueFunction(IncrementBody) : 0;
+        // 11.31 (CL-10800459): the body may also end another function (its inlined lock at a tail), so of several matches
+        // take the only one that starts a function.
+        int32_t IncrementEntries = 0;
+        for (uintptr_t Site = !Increment && LockCount > 0 ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), IncrementBody) : 0; Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), IncrementBody))
+        {
+            if (IsFunctionEntry(Site) && ++IncrementEntries == 1)
+            {
+                Increment = Site;
+            }
+        }
+        Increment = IncrementEntries > 1 ? 0 : Increment;
+        if (IsFunctionEntry(Increment))
+        {
+            Natives::UAbilitySystemComponent_IncrementAbilityListLock = reinterpret_cast<decltype(Natives::UAbilitySystemComponent_IncrementAbilityListLock)>(Increment);
+        }
+        else
+        {
+            // Epic's body is only AbilityScopeLockCount++; when the build inlined every use, Core does the same at the
+            // counter's offset (UAbilitySystemComponent::IncrementAbilityListLock).
+            Natives::UAbilitySystemComponent_IncrementAbilityListLock = nullptr;
+            Natives::UAbilitySystemComponent_AbilityScopeLockCount = LockCount;
+            if (LockCount > 0)
+            {
+                Log::Info(L"Finder: UAbilitySystemComponent::IncrementAbilityListLock isn't one function ({} entries), Core increments AbilityScopeLockCount +0x{:X} itself", IncrementEntries, LockCount);
+            }
+            else
+            {
+                Log::Error(L"Finder: UAbilitySystemComponent::IncrementAbilityListLock not found");
+                ++MissingCount;
+            }
+        }
         const uintptr_t Decrement = LockCount > 0 ? UniqueFunction({ 0x83, 0xA9, Count[0], Count[1], Count[2], Count[3], 0x01 }) : 0;
         Require(L"UAbilitySystemComponent::DecrementAbilityListLock", Natives::UAbilitySystemComponent_DecrementAbilityListLock, Decrement ? Finder::FunctionStart(Decrement) : 0);
     }

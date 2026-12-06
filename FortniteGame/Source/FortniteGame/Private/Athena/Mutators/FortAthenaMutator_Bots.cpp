@@ -234,6 +234,10 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
         Mutator->BotSpawningDataItems.Add(Item);
     }
     Mutator->ServerBotManagerClass = ManagerClass;
+    if (AFortGameModeAthena::HasServerBotManagerClass() && !GameMode->ServerBotManagerClass)
+    {
+        GameMode->ServerBotManagerClass = ManagerClass;
+    }
     Mutator->GetMember_BasePlacementQuery().SetPath(BaseQuery->GetPathName());
     UGameplayStatics::FinishSpawningActor(Mutator, SpawnTransform);
     UObject* Manager = GameMode->GetServerBotManager();

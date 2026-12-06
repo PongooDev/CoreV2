@@ -26,8 +26,10 @@ class AFortAthenaMutator_Bots : public AFortAthenaMutator_SpawningPolicyEQS
 
 public:
     DefineUProperty(TArray<UObject*>, BotSpawningDataItems)
-    DefineUProperty(UClass*, ServerBotManagerClass)
-    static bool IsAvailable() { return StaticClass() && Member_BotSpawningDataItems.IsAvailable() && Member_ServerBotManagerClass.IsAvailable(); }
+    // 8.20 to 11.30; 11.31 (CL-10800459) moved it to AFortGameModeAthena::ServerBotManagerClass.
+    DefineOptionalUProperty(UClass*, ServerBotManagerClass)
+    static bool IsAvailable() { return StaticClass() && Member_BotSpawningDataItems.IsAvailable(); }
+    static bool HasServerBotManagerClass() { return Member_ServerBotManagerClass.IsAvailable(); }
     static int32_t ServerBotManagerClassOffset() { return Member_ServerBotManagerClass.GetOffsetChecked(); }
     // 11.00+: the bot customization SpawnBot reuses (made on its first call, PawnClass set on every call).
     DefineOptionalUProperty(UObject*, CacheBotData)

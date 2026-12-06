@@ -362,7 +362,12 @@ bool UAbilitySystemComponent::SetActiveGameplayEffectLevelUsingQuery(UClass* Eff
 
 void UAbilitySystemComponent::IncrementAbilityListLock()
 {
-    Natives::UAbilitySystemComponent_IncrementAbilityListLock(this);
+    if (Natives::UAbilitySystemComponent_IncrementAbilityListLock)
+    {
+        Natives::UAbilitySystemComponent_IncrementAbilityListLock(this);
+        return;
+    }
+    ++*reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(this) + Natives::UAbilitySystemComponent_AbilityScopeLockCount);
 }
 
 void UAbilitySystemComponent::DecrementAbilityListLock()

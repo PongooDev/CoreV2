@@ -243,6 +243,9 @@ public:
     UObject* GetServerBotManager() const { return Member_ServerBotManager.IsAvailable() ? static_cast<UObject*>(ServerBotManager) : nullptr; }
     static bool HasServerBotManager() { return Member_ServerBotManager.IsAvailable(); }
     static int32_t ServerBotManagerOffset() { return Member_ServerBotManager.GetOffsetChecked(); }
+    // 11.31+ (CL-10800459 +0x1018): the manager's class, which earlier builds kept on AFortAthenaMutator_Bots.
+    DefineOptionalUProperty(UClass*, ServerBotManagerClass)
+    static bool HasServerBotManagerClass() { return Member_ServerBotManagerClass.IsAvailable(); }
     // Stripped (8.30, 10.40): AFortAthenaMutator_Bots::BeginPlay calls it with its ServerBotManagerClass and itself
     // (10.40 CL-9380822 0x12C58E3, a call to the shared empty function), then reads ServerBotManager. The name is Core's:
     // the manager's class is gone by 21.40 and the build keeps no name for the call.

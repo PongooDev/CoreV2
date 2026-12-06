@@ -5022,7 +5022,7 @@ void AFortGameModeAthena::HookCallSites()
     if (UFortServerBotManagerAthena::IsAvailable() && AFortAthenaMutator_Bots::IsAvailable() && Member_ServerBotManager.IsAvailable())
     {
         bool bReturnsManager = false;
-        if (uint8_t* Call = Finder::BotMutatorCreateServerBotManagerCall(AFortAthenaMutator_Bots::ServerBotManagerClassOffset(), Member_ServerBotManager.GetOffsetChecked(), &bReturnsManager))
+        if (uint8_t* Call = !AFortAthenaMutator_Bots::HasServerBotManagerClass() ? nullptr : Finder::BotMutatorCreateServerBotManagerCall(AFortAthenaMutator_Bots::ServerBotManagerClassOffset(), Member_ServerBotManager.GetOffsetChecked(), &bReturnsManager))
         {
             Hooks::RedirectCall(L"AFortAthenaMutator_Bots::BeginPlay CreateServerBotManager", Call,
                 bReturnsManager ? reinterpret_cast<void*>(&CreateServerBotManagerReturnCall) : reinterpret_cast<void*>(&CreateServerBotManagerCall));

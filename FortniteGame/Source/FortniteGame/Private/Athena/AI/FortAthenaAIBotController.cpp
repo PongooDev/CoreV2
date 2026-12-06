@@ -1586,6 +1586,64 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
 #endif
 }
 
+DEFINE_FUNCTION(AFortAthenaAIBotController::execCoreOnFortPlayerDied)
+{
+    // OnFortPlayerDied's one parameter (9.41: FortPlayerPawnAthena), the pawn that died.
+    UObject* DeadPawn = nullptr;
+    UProperty* Property = P_STACK.Locals && CoreFortPlayerDiedFunction ? CoreFortPlayerDiedFunction->FindPropertyByName(FName(L"FortPlayerPawnAthena", FNAME_Find)) : nullptr;
+    if (!Property && P_STACK.Locals && CoreFortPlayerDiedFunction)
+    {
+        Property = static_cast<UProperty*>(static_cast<UField*>(CoreFortPlayerDiedFunction->Children));
+    }
+    if (Property && Property->ElementSize == sizeof(UObject*))
+    {
+        DeadPawn = *Property->ContainerPtrToValuePtr<UObject*>(P_STACK.Locals);
+    }
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    FCoreAthenaBotManager* const Manager = FCoreAthenaBotManager::Get();
+    if (FCoreAthenaBotController* const Bot = Manager && DeadPawn ? Manager->FindBot(DeadPawn) : nullptr)
+    {
+        Bot->OnFortPlayerDied(Cast<AFortPlayerPawnAthena>(DeadPawn));
+    }
+    P_NATIVE_END;
+}
+
+bool AFortAthenaAIBotController::BindCoreBotFortPlayerDied(AController* Controller, AFortPlayerPawnAthena* Pawn)
+{
+#if WITH_SERVER_CODE
+    // A player's death is stored by the controller's own handler (AFortPlayerControllerAthena::OnPawnDied, Core's restored
+    // one) before the pawn broadcasts OnFortPlayerDied (9.41 CL-7609292 0x11E1EB0: a pawn without a player controller
+    // goes straight to the broadcast, then AFortPawn's own death and OnDied). Core's bots see their death later, from their
+    // update, so what the broadcast's listeners read of the death (Wick's Bounty's CommonDeadPawn: DeathInfo.Downer) wasn't
+    // there yet. The broadcast calls its listeners in the order they were bound (0x56D9CB0 walks the list from the first).
+    AFortAthenaAIBotController* Bot = Pawn && AFortPlayerPawnAthena::HasOnFortPlayerDied() ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)) : nullptr;
+    if (!Bot)
+    {
+        return false;
+    }
+    static const bool bAdded = []
+    {
+        const UProperty* Property = AFortPlayerPawnAthena::StaticClass()->FindPropertyByName(FName(L"OnFortPlayerDied", FNAME_Find));
+        const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        CoreFortPlayerDiedFunction = Signature ? StaticClass()->AddNativeFunction(L"CoreOnFortPlayerDied", &execCoreOnFortPlayerDied, Signature) : nullptr;
+        Log::Info(L"Battle Royale bots: AFortAthenaAIBotController::CoreOnFortPlayerDied {}", CoreFortPlayerDiedFunction
+            ? L"added: a bot's eliminator is in its death info before its pawn's OnFortPlayerDied listeners hear the death" : L"couldn't be added (no OnFortPlayerDied signature)");
+        return CoreFortPlayerDiedFunction != nullptr;
+    }();
+    if (!bAdded)
+    {
+        return false;
+    }
+    FMulticastScriptDelegate& OnFortPlayerDied = Pawn->OnFortPlayerDied;
+    OnFortPlayerDied.AddUniqueDynamic(Bot, CoreFortPlayerDiedFunction->GetFName());
+    return true;
+#else
+    return false;
+#endif
+}
+
 void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AController* InstigatedBy)
 {
 #if WITH_SERVER_CODE

@@ -7,8 +7,6 @@
 #include "GameFramework/Info.h"
 #include "GameplayEffect.h"
 
-#include <vector>
-
 class AAthenaBarrierFlag;
 class AAthenaBigBaseWall;
 class AFortAthenaMutator_Fill;
@@ -100,9 +98,9 @@ public:
     // ApplyCharacterCustomization (0x133D8A0) asks the game state's mutators (its GatherCustomCharacterPartOverrides,
     // slot 0x106, 0xCA0000) only for a player state a player controller owns, so a player bot's parts never had them.
     // Core asks this one by the team for a bot.
-    void FortGameStateAthena_GatherCustomCharacterPartOverrides(uint8_t TeamNum, std::vector<UCustomCharacterPart*>& OutParts) const;
+    void FortGameStateAthena_GatherCustomCharacterPartOverrides(uint8_t TeamNum, TArray<UCustomCharacterPart*>& OutParts) const;
     // The same from every Barrier mutator among the game state's GameplayMutators (none outside Food Fight).
-    static void GatherCustomCharacterPartOverrides(UWorld* World, uint8_t TeamNum, std::vector<UCustomCharacterPart*>& OutParts);
+    static void GatherCustomCharacterPartOverrides(UWorld* World, uint8_t TeamNum, TArray<UCustomCharacterPart*>& OutParts);
 
     // The Barrier mutators among the game mode's GameplayMutators.
     static void ForEachBarrierMutator(AFortGameModeAthena* GameMode, void (*Visit)(AFortAthenaMutator_Barrier*, AFortGameModeAthena*, uint8_t), uint8_t GamePhaseStep);

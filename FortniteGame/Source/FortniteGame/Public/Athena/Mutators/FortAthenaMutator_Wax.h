@@ -1,9 +1,25 @@
 #pragma once
 
 #include "Athena/Mutators/FortAthenaMutator.h"
+#include "GameplayTagContainer.h"
+#include "StructArray.h"
 
 class AController;
+class AFortPlayerPawnAthena;
+class UAthenaCharacterItemDefinition;
+class UCustomCharacterPart;
 class UWorld;
+
+// One gender's suit (OverrideParts; Mutator_Wax_C: CP_Athena_Body_M_AssassinSuit / CP_Body_Commando_F_AssassinSuit, and for
+// a headless outfit a head and Hat_None as DefaultParts).
+struct FWaxPartOverrideData
+{
+    DefineUnrealStruct(FWaxPartOverrideData, FortniteGame)
+    // EFortCustomGender, compared with the outfit hero's UFortWorkerType::Gender.
+    DefineUProperty(uint8_t, Gender)
+    DefineUProperty(TArray<UCustomCharacterPart*>, PartsToSwapIn)
+    DefineUProperty(TArray<UCustomCharacterPart*>, DefaultParts)
+};
 
 // 9.01's Wick's Bounty (Playlist_Wax_Solo, _Duos, _Squads; Mutator_Wax_C). Each player's tokens and lives are an entry
 // of the mutator's PlayerData (FWaxPlayerDataEntry: CurrentTokens, CurrentLives, TokenBasedPlacement). 9.01 (CL-6428087)
@@ -38,4 +54,19 @@ public:
 
     // From 9.01: the slot of FortGameStateAthena_OnClientPawnLoaded. Nothing on builds without the mutator.
     static void HookNatives();
+
+    // 21.40's FortGameStateAthena_GatherCustomCharacterPartOverrides: the suit a wearer of Character puts on over its
+    // outfit's parts (each part takes the place of the part of its type). The build's own (9.41 CL-7609292 slot 0x120,
+    // 0x1270040) takes the player controller and reads the outfit from its CosmeticLoadoutPC: AFortPlayerState's
+    // ApplyCharacterCustomization asks the game state's mutators only for a player state a player controller owns, so a
+    // player bot never wore the suit. Core asks this one with the bot's outfit. As the build's: nothing unless
+    // ShouldSwapSkins (Wax.SuitBoolean), nothing for an outfit with one of SkinMetaTagsToSkip among its MetaTags (John Wick
+    // himself), else the OverrideParts entry of the hero's gender: its DefaultParts for a Cosmetics.MetaTags.Trait.Headless
+    // outfit, then its PartsToSwapIn.
+    void FortGameStateAthena_GatherCustomCharacterPartOverrides(UAthenaCharacterItemDefinition* Character, TArray<UCustomCharacterPart*>& OutParts) const;
+
+private:
+    DefineUStructProperty(FScalableFloat, ShouldSwapSkins)
+    DefineUProperty(FGameplayTagContainer, SkinMetaTagsToSkip)
+    DefineUStructArrayProperty(FWaxPartOverrideData, OverrideParts)
 };

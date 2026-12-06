@@ -1976,9 +1976,13 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
         }
         // The playlist's mutators' parts over the outfit's, as a player's ApplyCharacterCustomization takes them from the
         // game state (its GatherCustomCharacterPartOverrides), which it asks only for a player controller's player
-        // state: 6.30's Food Fight hats, the team's burger or tomato (CoreV2 #451).
-        std::vector<UCustomCharacterPart*> OverrideParts;
+        // state: 6.30's Food Fight hats, the team's burger or tomato (CoreV2 #451), and 9.41's Wick's Bounty suits (#950).
+        TArray<UCustomCharacterPart*> OverrideParts;
         AFortAthenaMutator_Barrier::GatherCustomCharacterPartOverrides(World, static_cast<uint8_t>(State->TeamIndex), OverrideParts);
+        if (const AFortAthenaMutator_Wax* Wax = AFortAthenaMutator_Wax::GetCurrent(World))
+        {
+            Wax->FortGameStateAthena_GatherCustomCharacterPartOverrides(reinterpret_cast<UAthenaCharacterItemDefinition*>(LoadoutCharacter), OverrideParts);
+        }
         for (UCustomCharacterPart* Part : OverrideParts)
         {
             const EFortCustomPartType PartType = static_cast<EFortCustomPartType>(Part->CharacterPartType);
@@ -2038,8 +2042,11 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     bGivenFirstSpawnItems = true;
     // 9.01's Wick's Bounty binds the token payout (CommonDeadPawn) to a new pawn when its client says the pawn has loaded
     // (ServerClientPawnLoaded, through the game state's FortGameStateAthena_OnClientPawnLoaded); a bot has no client.
+    // Core's own listener first (AFortAthenaAIBotController::BindCoreBotFortPlayerDied), so CommonDeadPawn finds the
+    // eliminator in the bot's death info, as it does a player's.
     if (AFortAthenaMutator_Wax* Wax = AFortAthenaMutator_Wax::GetCurrent(World))
     {
+        AFortAthenaAIBotController::BindCoreBotFortPlayerDied(reinterpret_cast<AController*>(AIController), Pawn);
         Wax->FortGameStateAthena_OnClientPawnLoaded(reinterpret_cast<AController*>(AIController));
     }
 
@@ -2947,15 +2954,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
     }
     if (bDead)
     {
-        AFortPlayerStateAthena* BotKiller = Pawn ? Manager->LastBotAttackerOf(Pawn) : nullptr;
-        AFortPlayerStateAthena* Killer = Pawn ? KillerOf(Pawn, GetPlayerState()) : nullptr;
-        // The pawn may be gone already (or its damagers cleared): whoever hurt it last, within 15 s.
-        if (!Killer && LastAttacker.Get() && Now - LastAttackerTime < 15.0f)
-        {
-            Killer = LastAttacker.Get();
-        }
-        // Bled out while down: the one who knocked it is its eliminator.
-        Manager->RemoveFromAliveBots(this, Killer ? Killer : BotKiller ? BotKiller : Downer.Get());
+        Manager->RemoveFromAliveBots(this, GetEliminator(Pawn, Now));
         return;
     }
     FollowSpecialEventInvincibility(Pawn);
@@ -10222,6 +10221,44 @@ void FCoreAthenaBotController::FollowTeammateDrop(const FVector& Where, const FV
     }
 }
 
+AFortPlayerStateAthena* FCoreAthenaBotController::GetEliminator(AFortPlayerPawnAthena* DeadPawn, float Now)
+{
+    AFortPlayerStateAthena* BotKiller = DeadPawn ? Manager->LastBotAttackerOf(DeadPawn) : nullptr;
+    AFortPlayerStateAthena* Killer = DeadPawn ? KillerOf(DeadPawn, GetPlayerState()) : nullptr;
+    // The pawn may be gone already (or its damagers cleared): whoever hurt it last, within 15 s.
+    if (!Killer && LastAttacker.Get() && Now - LastAttackerTime < 15.0f)
+    {
+        Killer = LastAttacker.Get();
+    }
+    // Bled out while down: the one who knocked it is its eliminator.
+    return Killer ? Killer : BotKiller ? BotKiller : Downer.Get();
+}
+
+void FCoreAthenaBotController::OnFortPlayerDied(AFortPlayerPawnAthena* DeadPawn)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* PlayerState = GetPlayerState();
+    if (!DeadPawn || DeadPawn != GetPawn() || !PlayerState || State == ECoreAthenaBotState::Dead || !AFortPlayerStateAthena::HasEliminator() || !FDeathInfo::HasDowner())
+    {
+        return;
+    }
+    AFortPlayerStateAthena* const Eliminator = GetEliminator(DeadPawn, LastTickTime);
+    FDeathInfo& DeathInfo = PlayerState->DeathInfo;
+    DeathInfo.FinisherOrDowner = Eliminator ? Eliminator : PlayerState;
+    DeathInfo.Downer = reinterpret_cast<AActor*>(Eliminator);
+    if (FDeathInfo::HasDeathLocation())
+    {
+        DeathInfo.DeathLocation = DeadPawn->GetTransform().GetLocation();
+    }
+    if (FDeathInfo::HasInitialized())
+    {
+        DeathInfo.bInitialized = true;
+    }
+    Log::Info(L"Battle Royale bots: {}'s pawn died, its death info names {} before the death is broadcast", BotName,
+        Eliminator ? Eliminator->GetPlayerName().ToStdString() : std::wstring(L"nobody"));
+#endif
+}
+
 void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* KillerState)
 {
 #if WITH_SERVER_CODE
@@ -10283,6 +10320,11 @@ void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* Killer
     {
         FDeathInfo& DeathInfo = PlayerState->DeathInfo;
         DeathInfo.FinisherOrDowner = KillerState ? KillerState : PlayerState;
+        // The eliminator as Downer too (from 9.00), as Core's player death handler stores it (OnFortPlayerDied did already).
+        if (FDeathInfo::HasDowner())
+        {
+            DeathInfo.Downer = reinterpret_cast<AActor*>(KillerState);
+        }
         DeathInfo.bDBNO = false;
         if (Pawn && AFortPawn::HasDeathTags() && AFortPlayerStateAthena::HasToDeathCause())
         {
@@ -10459,6 +10501,10 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     {
         FDeathInfo& DeathInfo = PlayerState->DeathInfo;
         DeathInfo.FinisherOrDowner = nullptr;
+        if (FDeathInfo::HasDowner())
+        {
+            DeathInfo.Downer = nullptr;
+        }
         DeathInfo.bDBNO = false;
         if (FDeathInfo::HasDistance())
         {

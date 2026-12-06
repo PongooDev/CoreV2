@@ -378,6 +378,15 @@ public:
 
     // The pawn died: Core's OnPossesedPawnDied (21.40's AFortAthenaAIBotController::OnPossesedPawnDied).
     void OnPossesedPawnDied(AFortPlayerStateAthena* KillerState);
+    // Who eliminated the bot whose pawn just died: the last damager that was a player or another team's bot, else whoever
+    // hurt it last within 15 s, else (a bleed-out) whoever knocked it.
+    AFortPlayerStateAthena* GetEliminator(AFortPlayerPawnAthena* DeadPawn, float Now);
+    // The pawn's OnFortPlayerDied (AFortAthenaAIBotController::BindCoreBotFortPlayerDied), heard first in its broadcast:
+    // the eliminator goes in the death info (Downer and FinisherOrDowner, bInitialized) as a player's death handler stores
+    // it before the broadcast, so the broadcast's listeners read it. Core's: 9.41's Wick's Bounty binds CommonDeadPawn
+    // there, which pays the dead bot's tokens to DeathInfo.Downer and else drops them as a pickup (CoreV2 #950). The rest of
+    // the death is the bot's update's (OnPossesedPawnDied).
+    void OnFortPlayerDied(AFortPlayerPawnAthena* DeadPawn);
     // Out of the match, a bot a player eliminated spectates that player, as an eliminated player's SpectateOnDeath does
     // (21.40's AFortAthenaAIBotController::OnBeginSpectating): its player state in theirs' Spectators, so their HUD counts
     // it. Bots have no client, so there's no camera: only the replicated state. It watches for 20 to 120 seconds, or

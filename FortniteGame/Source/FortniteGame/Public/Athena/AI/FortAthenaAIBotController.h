@@ -87,6 +87,9 @@ public:
     // Has the bot's controller hear its pawn's death through OnPossesedPawnDied (AFortPawn::OnDied), where the build has
     // Epic's own bots (beside the build's own function of that name from 11.20). Bound once per pawn (AddUniqueDynamic).
     static void BindPossessedPawnDied(AController* Controller, AFortPawn* Pawn);
+    // A Core backport bot's controller hears its pawn's OnFortPlayerDied (FCoreAthenaBotController::OnFortPlayerDied).
+    // Bound before anything else on the new pawn, so it runs first in the broadcast. False where it can't be bound.
+    static bool BindCoreBotFortPlayerDied(AController* Controller, AFortPlayerPawnAthena* Pawn);
 
     // The bot eliminated KilledPawn (Core's name, after 21.40's killer-side OnPlayerPawnKilledByBot /
     // OnAIPawnKilledByBot, which 11.00 doesn't reflect). Its blackboard gets AIEvaluator_Global_LastKillPosition (where
@@ -150,6 +153,9 @@ private:
     void OnPossesedPawnDied(AActor* DamagedActor, AController* InstigatedBy);
     DECLARE_FUNCTION(execOnPossesedPawnDied);
     static inline UFunction* PossesedPawnDiedFunction = nullptr;
+    // Core's CoreOnFortPlayerDied, a native with OnFortPlayerDied's signature (BindCoreBotFortPlayerDied).
+    DECLARE_FUNCTION(execCoreOnFortPlayerDied);
+    static inline UFunction* CoreFortPlayerDiedFunction = nullptr;
 
     // Core's backstop where the bot's JumpOffBus evaluator left AIEvaluator_JumpOffBus_Destination unset (FLT_MAX): a
     // place of the manager's bus drop POIs, else a foundation (UFortServerBotManagerAthena::PickBusDropSpot), written to

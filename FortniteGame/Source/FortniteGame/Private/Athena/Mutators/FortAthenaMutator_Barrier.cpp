@@ -129,7 +129,7 @@ FTimerHandle& FBarrierTeamState::GetHealthCheckTimerHandle()
     return *reinterpret_cast<FTimerHandle*>(reinterpret_cast<uint8_t*>(this) + Size - sizeof(FTimerHandle));
 }
 
-void AFortAthenaMutator_Barrier::FortGameStateAthena_GatherCustomCharacterPartOverrides(uint8_t TeamNum, std::vector<UCustomCharacterPart*>& OutParts) const
+void AFortAthenaMutator_Barrier::FortGameStateAthena_GatherCustomCharacterPartOverrides(uint8_t TeamNum, TArray<UCustomCharacterPart*>& OutParts) const
 {
     // As the build's own (0xD36460): the team's food (Team_0_State's for its TeamNum, else Team_1_State's), nothing for
     // MAX, else that food's FoodHeadData[FoodTeam].PartsToSwapIn, which take the place of the parts of their type.
@@ -147,12 +147,12 @@ void AFortAthenaMutator_Barrier::FortGameStateAthena_GatherCustomCharacterPartOv
     {
         if (Parts[Index])
         {
-            OutParts.push_back(Parts[Index]);
+            OutParts.Add(Parts[Index]);
         }
     }
 }
 
-void AFortAthenaMutator_Barrier::GatherCustomCharacterPartOverrides(UWorld* World, uint8_t TeamNum, std::vector<UCustomCharacterPart*>& OutParts)
+void AFortAthenaMutator_Barrier::GatherCustomCharacterPartOverrides(UWorld* World, uint8_t TeamNum, TArray<UCustomCharacterPart*>& OutParts)
 {
     AFortGameStateAthena* GameState = World && StaticClass() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     const TArray<UObject*>* MutatorList = GameState ? GameState->GetGameplayMutatorList() : nullptr;

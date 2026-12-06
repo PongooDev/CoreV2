@@ -89,6 +89,9 @@ class UAthenaCharacterItemDefinition : public UFortItemDefinition
 
 public:
     DefineUProperty(UFortHeroType*, HeroDefinition)
+    // UAthenaCosmeticItemDefinition's (from 9.00): Cosmetics.MetaTags.* (Theme.Assassin, Trait.Headless ...).
+    DefineUProperty(FGameplayTagContainer, MetaTags)
+    static bool HasMetaTags() { return Member_MetaTags.IsAvailable(); }
 };
 
 // A Battle Royale pickaxe (from 1.8; DefaultPickaxe, Pickaxe_ID_*): the harvesting tool it gives.

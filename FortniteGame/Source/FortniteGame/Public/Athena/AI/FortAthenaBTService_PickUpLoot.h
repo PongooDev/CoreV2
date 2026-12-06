@@ -23,8 +23,9 @@ public:
     // container or takes a pickup for a bot, so the interaction never did anything: the server half of the observer is
     // compiled out (Core's name; 21.40 moved looting into UAthenaAIServiceLoot). Restored: on ExecutionSuccess, the
     // context's ReceivingActor is searched (a container's IFortInteractInterface::ServerOnAttemptInteract, Core's
-    // ABuildingContainer::ServerOnAttemptInteract) or given to the bot (AFortPickup::GivePickupTo with the bot controller
-    // as the inventory owner). Returns EBlackboardNotificationResult::ContinueObserving, as the build's does.
+    // ABuildingContainer::ServerOnAttemptInteract), opened (a supply drop: its IFortInteractInterface::ServerOnAttemptInteract
+    // with the FInteractionType a player's ServerAttemptInteract builds from the context) or given to the bot
+    // (AFortPickup::GivePickupTo with the bot controller as the inventory owner). Returns EBlackboardNotificationResult::ContinueObserving, as the build's does.
     uint8_t OnInteractionExecutionStatusChanged(UActorComponent* Blackboard, UObject* OwnerComp);
     // Points OnBecomeRelevant's lea of the stub at OnInteractionExecutionStatusChanged
     // (Natives::UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea).

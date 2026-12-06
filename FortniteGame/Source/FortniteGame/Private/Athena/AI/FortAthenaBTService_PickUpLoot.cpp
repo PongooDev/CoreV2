@@ -2,8 +2,10 @@
 #include "Athena/AI/FortAthenaBTService_PickUpLoot.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/FortAthenaSupplyDrop.h"
 #include "Building/BuildingContainer.h"
 #include "Components/ActorComponent.h"
+#include "Finder.h"
 #include "GameFramework/Pawn.h"
 #include "Hooks.h"
 #include "Items/FortInventoryOwnerInterface.h"
@@ -16,6 +18,9 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/WeakObjectPtr.h"
+
+#include <cstring>
 
 namespace
 {
@@ -40,6 +45,80 @@ namespace
         static UClass* const ContextClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractContextInfo");
         static UProperty* const ReceivingActor = ContextClass ? ContextClass->FindPropertyByName(FName(L"ReceivingActor", FNAME_Find)) : nullptr;
         return ContextInfo && ReceivingActor && ContextInfo->IsA(ContextClass) ? *ReceivingActor->ContainerPtrToValuePtr<AActor*>(ContextInfo) : nullptr;
+    }
+
+    // A UFortInteractContextInfo member's address (null without the member).
+    template <typename T>
+    const T* ContextMember(UObject* ContextInfo, const wchar_t* Name)
+    {
+        UProperty* const Property = ContextInfo ? ContextInfo->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        return Property ? Property->ContainerPtrToValuePtr<T>(ContextInfo) : nullptr;
+    }
+
+    // The actor's IFortInteractInterface::ServerOnAttemptInteract(const FInteractionType&), with the FInteractionType a
+    // player's AFortPlayerController::ServerAttemptInteract builds from the same UFortInteractContextInfo: IT_LongPress
+    // for a held interaction (RequiredDuration > 0), else IT_Simple; the pawn; the context's component and point. 11.20's
+    // ABuildingActor implementation (0x1583200, interface slot 7) runs CanInteract (0x155DD20: an IT_Simple on an actor
+    // whose interaction time is above 0 is refused) and then BlueprintOnInteract(Pawn). Both read the pawn from the
+    // unreflected weak pointer just before InteractComponent (+0x14 on 11.20, after RequestingPlayerController), so it
+    // goes there too. RequestingPlayerController stays null: a bot has no player controller.
+    bool ServerAttemptInteract(AActor* ReceivingActor, AFortPawn* InteractingPawn, UObject* ContextInfo)
+    {
+        constexpr uint8_t InteractSimple = 1;
+        constexpr uint8_t InteractLongPress = 2;
+        static UClass* const InteractInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface");
+        static UScriptStruct* const InteractionStruct = []() -> UScriptStruct*
+        {
+            UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortInteractInterface:ServerOnAttemptInteract");
+            UProperty* const Param = Function ? Function->FindPropertyByName(FName(L"InteractType", FNAME_Find)) : nullptr;
+            return Param && Param->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) ? static_cast<UStructProperty*>(Param)->Struct : nullptr;
+        }();
+        const auto Offset = [](const wchar_t* Name)
+        {
+            UProperty* const Member = InteractionStruct ? InteractionStruct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+            return Member ? Member->GetOffset_ForInternal() : -1;
+        };
+        static const int32_t Size = InteractionStruct ? InteractionStruct->GetStructureSize() : -1;
+        static const int32_t TypeOffset = Offset(L"InteractionType");
+        static const int32_t PawnOffset = Offset(L"RequestingPawn");
+        static const int32_t ControllerOffset = Offset(L"RequestingPlayerController");
+        static const int32_t ComponentOffset = Offset(L"InteractComponent");
+        static const int32_t PointOffset = Offset(L"InteractPoint");
+        if (!InteractInterface || Size <= 0 || Size > 0x80 || TypeOffset < 0 || PawnOffset < 0 || ComponentOffset < 0 || !Natives::UObject_GetInterfaceAddress
+            || !Finder::ResolveServerOnAttemptInteractLive())
+        {
+            return false;
+        }
+        void* const Interface = Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(ReceivingActor), InteractInterface);
+        if (!Interface)
+        {
+            return false;
+        }
+
+        const float* const RequiredDuration = ContextMember<float>(ContextInfo, L"RequiredDuration");
+        UObject* const* const InteractComponent = ContextMember<UObject*>(ContextInfo, L"InteractComponent");
+        const FVector* const InteractPoint = ContextMember<FVector>(ContextInfo, L"InteractPoint");
+
+        alignas(8) uint8_t InteractType[0x80] = {};
+        InteractType[TypeOffset] = RequiredDuration && *RequiredDuration > 0.0f ? InteractLongPress : InteractSimple;
+        const FWeakObjectPtr Pawn(reinterpret_cast<UObject*>(InteractingPawn));
+        std::memcpy(InteractType + PawnOffset, &Pawn, sizeof(Pawn));
+        const int32_t UnreflectedPawnOffset = ComponentOffset - static_cast<int32_t>(sizeof(Pawn));
+        const int32_t AfterReflectedPawn = (ControllerOffset > PawnOffset ? ControllerOffset : PawnOffset) + static_cast<int32_t>(sizeof(Pawn));
+        if (UnreflectedPawnOffset >= AfterReflectedPawn)
+        {
+            std::memcpy(InteractType + UnreflectedPawnOffset, &Pawn, sizeof(Pawn));
+        }
+        const FWeakObjectPtr Component(InteractComponent ? *InteractComponent : nullptr);
+        std::memcpy(InteractType + ComponentOffset, &Component, sizeof(Component));
+        if (PointOffset >= 0 && InteractPoint)
+        {
+            std::memcpy(InteractType + PointOffset, InteractPoint, sizeof(FVector));
+        }
+
+        using FServerOnAttemptInteract = bool (*)(void* This, const void* InteractType);
+        void** const VTable = *static_cast<void***>(Interface);
+        return reinterpret_cast<FServerOnAttemptInteract>(VTable[Natives::IFortInteractInterface_ServerOnAttemptInteractIndex])(Interface, InteractType);
     }
 #endif
 }
@@ -70,6 +149,18 @@ uint8_t UFortAthenaBTService_PickUpLoot::OnInteractionExecutionStatusChanged(UAc
         {
             ++Searches;
             Log::Info(L"Phoebe: {} searches {}{}", Bot->GetName().ToStdString(), Target->GetName().ToStdString(), bLoot ? L"" : L" (nothing came out: already searched)");
+        }
+    }
+    else if (UClass* const SupplyDropClass = AFortAthenaSupplyDrop::StaticClass(); SupplyDropClass && reinterpret_cast<UObject*>(Target)->IsA(SupplyDropClass))
+    {
+        // A supply drop (or Supply Llama) is no container: the player's interaction opens it through the drop's
+        // ABuildingActor interact, BlueprintOnInteract -> OpenSupplyDrop (which ignores an already opened drop).
+        static int32_t SupplyDrops = 0;
+        const bool bOpened = ServerAttemptInteract(Target, BotPawn, Bot->InteractContextInfo);
+        if (SupplyDrops < 8)
+        {
+            ++SupplyDrops;
+            Log::Info(L"Phoebe: {} opens supply drop {}{}", Bot->GetName().ToStdString(), Target->GetName().ToStdString(), bOpened ? L"" : L" (the drop refused the interaction)");
         }
     }
     else if (AFortPickup* const Pickup = Cast<AFortPickup>(reinterpret_cast<UObject*>(Target)))

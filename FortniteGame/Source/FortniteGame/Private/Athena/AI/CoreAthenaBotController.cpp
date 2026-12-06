@@ -4604,9 +4604,11 @@ FVector FCoreAthenaBotController::ApplyWeaponSpread(FCoreAthenaBotWeapon& Weapon
             Multiplier *= Spread.AthenaJumpingFallingSpreadMultiplier;
         }
     }
-    // The reticle spread is the cone's half-angle in degrees 🟡 (the client's trace that draws a player's bullet in it
-    // isn't read; UE's VRandCone takes the half-angle).
-    const float HalfAngleDegrees = FMath::Max(Weapon.CurrentReticleSpread * Multiplier, 0.0f);
+    // The reticle spread is the cone's full angle in degrees, so the half-angle is half of it: the HUD's reticle (9.00 IDB
+    // 0xFFFF8008277E81E0, 11.30 the same) draws its circle at tan(Spread * 0.5 * Multiplier * PI/180) / tan(FOV/2) of the
+    // half screen, and the shotgun's consistent pellet pattern (0xFFFF80082598AE60, called at 0xFFFF8008259A1A97) takes
+    // its radius as the spread curve's middle times PI/360. A bot's shot lands inside the circle a player's reticle shows.
+    const float HalfAngleDegrees = FMath::Max(Weapon.CurrentReticleSpread * Multiplier * 0.5f, 0.0f);
     return FMath::VRandCone(Direction, HalfAngleDegrees * (3.14159265f / 180.0f));
 }
 

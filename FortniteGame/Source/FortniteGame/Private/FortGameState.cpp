@@ -395,7 +395,7 @@ void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifi
         }
 
         const FName TierGroup = Row.ModifierLootTierGroup;
-        std::vector<FFortLootTierRow> TierRows;
+        TArray<FFortLootTierRow> TierRows;
         float TotalWeight = 0.0f;
         FName LootTierKey;
         int32_t LootTier = -1;
@@ -407,7 +407,7 @@ void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifi
         }
         if (LootDrops.Num() == 0)
         {
-            Log::Warning(L"ApplyTieredModifierSet: wave {}: nothing rolled from {} ({} tier row(s))", WaveNum, TierGroup.ToStdString(), TierRows.size());
+            Log::Warning(L"ApplyTieredModifierSet: wave {}: nothing rolled from {} ({} tier row(s))", WaveNum, TierGroup.ToStdString(), TierRows.Num());
         }
         for (int32_t Drop = 0; Drop < LootDrops.Num(); ++Drop)
         {

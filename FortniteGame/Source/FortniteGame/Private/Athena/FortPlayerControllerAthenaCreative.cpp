@@ -1699,8 +1699,9 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
         return;
     }
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    std::vector<uint8_t> Storage(EntryStruct->GetStructureSize(), 0);
-    FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(Storage.data());
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+    FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(Storage.GetData());
     EntryStruct->InitializeStruct(Entry);
     EntryStruct->CopyScriptStruct(Entry, &CreativeItem);
     const int32_t Count = std::max<int32_t>(1, Entry->Count);

@@ -119,8 +119,9 @@ UFortWorldItem* AFortAIPawn::ReturnItemToPlayerManager(UFortWorldItem* Item, int
     if (Given < Count)
     {
         UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-        std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-        FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+        TArray<uint8_t> EntryStorage;
+        EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+        FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
         EntryStruct->InitializeStruct(DropEntry);
         EntryStruct->CopyScriptStruct(DropEntry, &Entry);
         DropEntry->Count = Count - Given;

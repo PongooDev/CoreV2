@@ -426,8 +426,9 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     const std::vector<FVector> Spots = GetInventoryDropSpots(DeadPawn, DeathLocation, DropCount);
 
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-    FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+    FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
     int32_t Dropped = 0;
     for (int32_t Index = 0; Index < DropCount; ++Index)
     {

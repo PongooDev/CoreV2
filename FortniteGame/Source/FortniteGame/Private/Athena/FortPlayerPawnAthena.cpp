@@ -168,8 +168,9 @@ void AFortPlayerPawnAthena::StartDBNO()
     const FVector DownLocation = GetTransform().GetLocation();
     const std::vector<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(this), DownLocation, static_cast<int32_t>(Drops.size()));
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-    FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+    FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
     for (size_t Index = 0; Index < Drops.size(); ++Index)
     {
         UFortWorldItem* WorldItem = Inventory->FindWorldItem(Drops[Index]);

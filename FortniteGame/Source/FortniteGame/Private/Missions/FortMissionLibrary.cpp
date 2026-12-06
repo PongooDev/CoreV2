@@ -288,8 +288,9 @@ AFortPickup* UFortMissionLibrary::SpawnMissionItemPickupInWorld(UObject* WorldCo
     }
 
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-    FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+    FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
     FFortItemEntry::Construct(ItemEntry, ItemDefinition, NumberToSpawn, 0);
 
     const FRotator SpawnRotation = Direction.Rotation();

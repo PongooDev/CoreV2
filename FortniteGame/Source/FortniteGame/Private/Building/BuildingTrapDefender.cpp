@@ -157,8 +157,9 @@ void ABuildingTrapDefender::SupplyDefender(const UFortWorldItem* WeaponToGive, i
         if (Taken > 0)
         {
             UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-            std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-            FFortItemEntry* AmmoEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+            TArray<uint8_t> EntryStorage;
+            EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+            FFortItemEntry* AmmoEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
             FFortItemEntry::Construct(AmmoEntry, AmmoDefinition, Taken, 0);
             AmmoHeld += DefenderInventory->AddWorldItemCopy(nullptr, *AmmoEntry, Taken, -1);
             EntryStruct->DestroyStruct(AmmoEntry);

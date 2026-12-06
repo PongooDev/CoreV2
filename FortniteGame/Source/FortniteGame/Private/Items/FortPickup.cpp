@@ -867,8 +867,9 @@ bool AFortPickup::AskCanInteract(AFortPlayerPawn* RequestingPawn, AFortPlayerCon
     // As FInteractionType's constructor builds it for AFortPlayerPawnAthena's overlap (1.8.1 0x5DC180): the type, the
     // pawn, no component and no point. From 1.7.2 an unreflected weak pointer sits between the pawn and the component,
     // and the constructor points it at the pawn too.
-    std::vector<uint8_t> Storage(InteractionStruct->GetStructureSize(), 0);
-    FInteractionType* Interaction = reinterpret_cast<FInteractionType*>(Storage.data());
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(static_cast<int32_t>(InteractionStruct->GetStructureSize()));
+    FInteractionType* Interaction = reinterpret_cast<FInteractionType*>(Storage.GetData());
     InteractionStruct->InitializeStruct(Interaction);
     Interaction->InteractionType = Simple;
     Interaction->RequestingPawn = FWeakObjectPtr(RequestingPawn);
@@ -884,7 +885,7 @@ bool AFortPickup::AskCanInteract(AFortPlayerPawn* RequestingPawn, AFortPlayerCon
     }
     if (FInteractionType::InteractComponentOffset() - SecondPawn == static_cast<ptrdiff_t>(sizeof(FWeakObjectPtr)))
     {
-        *reinterpret_cast<FWeakObjectPtr*>(Storage.data() + SecondPawn) = FWeakObjectPtr(InteractingPawn);
+        *reinterpret_cast<FWeakObjectPtr*>(Storage.GetData() + SecondPawn) = FWeakObjectPtr(InteractingPawn);
     }
     const bool bCanInteract = CallVirtual<bool>(Interface, Natives::IFortInteractInterface_CanInteractIndex, static_cast<const void*>(Interaction));
     InteractionStruct->DestroyStruct(Interaction);
@@ -1533,8 +1534,9 @@ void AFortPickup::GivePickupToPlayer(AFortPlayerController* PlayerController)
             continue;
         }
 
-        std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-        FFortItemEntry* Leftover = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+        TArray<uint8_t> EntryStorage;
+        EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+        FFortItemEntry* Leftover = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
         EntryStruct->InitializeStruct(Leftover);
         EntryStruct->CopyScriptStruct(Leftover, Entry);
         Leftover->Count = Entry->Count - Given;
@@ -1730,8 +1732,9 @@ void AFortPickup::GivePickupToAI(AFortAIPawn* AIPawn, IFortInventoryOwnerInterfa
     AFortWeapon* OldWeapon = AIPawn->CurrentWeapon;
     const FVector Location = AIPawn->GetTransform().GetLocation();
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-    FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+    FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
     const auto TossEntry = [&](const FFortItemEntry& Entry, int32_t Count)
     {
         EntryStruct->InitializeStruct(DropEntry);

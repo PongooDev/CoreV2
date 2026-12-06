@@ -26,8 +26,9 @@ AFortPickup* AFortAthenaSupplyDrop::SpawnPickup(UFortWorldItemDefinition* ItemDe
     }
 
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-    FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+    FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
     FFortItemEntry::Construct(ItemEntry, ItemDefinition, NumberToSpawn, 0);
     // A supply drop's weapons come loaded (#85), as they did through K2_SpawnPickupInWorld before 1.10.
     ItemEntry->LoadFullClip();
@@ -67,8 +68,9 @@ AFortPickup* AFortAthenaSupplyDrop::SpawnPickupFromItemEntry(UFortWorldItemDefin
 
     // The rolled entry as it is (its level from the loot level), NumberToSpawn of it, for ItemDefinition.
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-    FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+    FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
     EntryStruct->InitializeStruct(ItemEntry);
     EntryStruct->CopyScriptStruct(ItemEntry, &InItemEntry);
     ItemEntry->ItemDefinition = ItemDefinition;
@@ -141,19 +143,20 @@ DEFINE_FUNCTION(AFortAthenaSupplyDrop::execSpawnPickupFromItemEntry)
 {
     // InItemEntry is the build's FFortItemEntry (its size from reflection), stepped into storage of its own.
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-    EntryStruct->InitializeStruct(EntryStorage.data());
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+    EntryStruct->InitializeStruct(EntryStorage.GetData());
     P_GET_OBJECT(UFortWorldItemDefinition, Z_Param_ItemDefinition);
-    P_STACK.StepCompiledIn<UStructProperty>(EntryStorage.data());
+    P_STACK.StepCompiledIn<UStructProperty>(EntryStorage.GetData());
     P_GET_PROPERTY(UIntProperty, Z_Param_NumberToSpawn);
     P_GET_OBJECT(AFortPawn, Z_Param_TriggeringPawn);
     P_GET_STRUCT(FVector, Z_Param_Position);
     P_GET_STRUCT(FVector, Z_Param_Direction);
     P_FINISH;
     P_NATIVE_BEGIN;
-    *static_cast<AFortPickup**>(RESULT_PARAM) = static_cast<AFortAthenaSupplyDrop*>(Context)->SpawnPickupFromItemEntry(Z_Param_ItemDefinition, *reinterpret_cast<const FFortItemEntry*>(EntryStorage.data()), Z_Param_NumberToSpawn, Z_Param_TriggeringPawn, Z_Param_Position, Z_Param_Direction);
+    *static_cast<AFortPickup**>(RESULT_PARAM) = static_cast<AFortAthenaSupplyDrop*>(Context)->SpawnPickupFromItemEntry(Z_Param_ItemDefinition, *reinterpret_cast<const FFortItemEntry*>(EntryStorage.GetData()), Z_Param_NumberToSpawn, Z_Param_TriggeringPawn, Z_Param_Position, Z_Param_Direction);
     P_NATIVE_END;
-    EntryStruct->DestroyStruct(EntryStorage.data());
+    EntryStruct->DestroyStruct(EntryStorage.GetData());
 }
 
 DEFINE_FUNCTION(AFortAthenaSupplyDrop::execSpawnPickup)

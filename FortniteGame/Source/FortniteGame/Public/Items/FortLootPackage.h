@@ -134,11 +134,11 @@ class UFortLootTier
 {
 public:
     static int32_t FindLootTierFromKey(FName LootTierKey);
-    static void GetLootTierRows(std::vector<FFortLootTierRow>& OutRows, float& OutTotalWeight, FName TierGroupName, int32_t WorldLevel, int32_t LootTier, const FGameplayTagContainer& ContextTags, uint8_t QuotaLevel);
-    static bool PickLootTierFromRows(FName& OutLootTierKey, int32_t& OutLootTier, float TotalWeight, const std::vector<FFortLootTierRow>& Rows, FFortBuildingRandomList* RandomList);
-    static bool PickLootTierForQuotaLevel(FName& OutLootTierKey, int32_t& OutLootTier, const std::vector<FFortLootTierRow>& Rows, uint8_t QuotaLevel, FFortBuildingRandomList* RandomList);
+    static void GetLootTierRows(TArray<FFortLootTierRow>& OutRows, float& OutTotalWeight, FName TierGroupName, int32_t WorldLevel, int32_t LootTier, const FGameplayTagContainer& ContextTags, uint8_t QuotaLevel);
+    static bool PickLootTierFromRows(FName& OutLootTierKey, int32_t& OutLootTier, float TotalWeight, const TArray<FFortLootTierRow>& Rows, FFortBuildingRandomList* RandomList);
+    static bool PickLootTierForQuotaLevel(FName& OutLootTierKey, int32_t& OutLootTier, const TArray<FFortLootTierRow>& Rows, uint8_t QuotaLevel, FFortBuildingRandomList* RandomList);
     static bool ShouldDropLoot(FName LootTierKey, const wchar_t* ContextString);
-    static bool GetLootPackageCategoryCounts(const FFortLootTierData& TierData, int32_t NumLootDrops, std::vector<std::pair<int32_t, int32_t>>& OutCategoryCounts, FFortBuildingRandomList* RandomList = nullptr);
+    static bool GetLootPackageCategoryCounts(const FFortLootTierData& TierData, int32_t NumLootDrops, TArray<TPair<int32_t, int32_t>>& OutCategoryCounts, FFortBuildingRandomList* RandomList = nullptr);
 };
 
 class UFortLootLevel

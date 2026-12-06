@@ -255,14 +255,15 @@ namespace
         }
         else
         {
-            std::vector<uint8_t> OutHit(HitSize, 0);
+            TArray<uint8_t> OutHit;
+            OutHit.AddZeroed(static_cast<int32_t>(HitSize));
             // FHitResult's constructor leaves Time at 1 (and the weak pointers unset).
-            *reinterpret_cast<float*>(OutHit.data() + 8) = 1.0f;
+            *reinterpret_cast<float*>(OutHit.GetData() + 8) = 1.0f;
             const FWeakObjectPtr None;
-            std::memcpy(OutHit.data() + ActorProperty->GetOffset_ForInternal(), &None, sizeof(None));
+            std::memcpy(OutHit.GetData() + ActorProperty->GetOffset_ForInternal(), &None, sizeof(None));
             using FSingleTrace = bool (*)(UWorld*, void*, const FVector*, const FVector*, uint8_t, const void*, const void*);
-            reinterpret_cast<FSingleTrace>(Natives::UWorld_LineTraceSingleByChannel)(World, OutHit.data(), &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams);
-            Hits.push_back(Read(OutHit.data()));
+            reinterpret_cast<FSingleTrace>(Natives::UWorld_LineTraceSingleByChannel)(World, OutHit.GetData(), &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams);
+            Hits.push_back(Read(OutHit.GetData()));
             Hits.back().bHit = Hits.back().Actor != nullptr;
         }
         // ~FCollisionQueryParams: its ignored components' and actors' heap allocations.

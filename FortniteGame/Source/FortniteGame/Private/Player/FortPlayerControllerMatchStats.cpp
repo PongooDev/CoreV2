@@ -449,8 +449,9 @@ void AFortPlayerController::SendEndBattleRoyaleMatchForPlayer(const std::string&
         return;
     }
 
-    std::vector<uint8_t> ResultStorage(ResultStruct->GetStructureSize(), 0);
-    FAthenaRewardResult* Result = reinterpret_cast<FAthenaRewardResult*>(ResultStorage.data());
+    TArray<uint8_t> ResultStorage;
+    ResultStorage.AddZeroed(static_cast<int32_t>(ResultStruct->GetStructureSize()));
+    FAthenaRewardResult* Result = reinterpret_cast<FAthenaRewardResult*>(ResultStorage.GetData());
     ResultStruct->InitializeStruct(Result);
     const auto Int = [](const std::string& Json, const char* Name) { return std::atoi(BackendRequest::JsonField(Json, Name).c_str()); };
     const auto Wide = [](const std::string& Text) { return std::wstring(Text.begin(), Text.end()); };

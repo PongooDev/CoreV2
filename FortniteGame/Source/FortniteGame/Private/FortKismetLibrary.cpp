@@ -100,8 +100,9 @@ void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventor
     }
 
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-    FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+    FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
     FFortItemEntry::Construct(ItemEntry, ItemDefinition, NumberToGive, Level);
     UFortPickupInstigatorRegistryComponent::SetTrackedIndex(*ItemEntry, PickupInstigatorHandle);
 
@@ -659,7 +660,7 @@ AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldWithClass(UObject* WorldCo
 
 bool UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(FName& OutLootTierKey, int32_t& OutLootTier, FName TierGroupName, int32_t WorldLevel, int32_t ForcedLootTier, const FGameplayTagContainer& ContextTags)
 {
-    std::vector<FFortLootTierRow> Rows;
+    TArray<FFortLootTierRow> Rows;
     float TotalWeight = 0.0f;
     UFortLootTier::GetLootTierRows(Rows, TotalWeight, TierGroupName, WorldLevel, -1, ContextTags, ELootQuotaLevel::GetUnlimited());
 
@@ -668,38 +669,38 @@ bool UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(FName& OutLootT
         struct FTierGroup
         {
             int32_t LootTier;
-            std::vector<FFortLootTierRow> Rows;
+            TArray<FFortLootTierRow> Rows;
             float Weight;
         };
-        std::vector<FTierGroup> Groups;
+        TArray<FTierGroup> Groups;
         for (const FFortLootTierRow& Row : Rows)
         {
             const int32_t LootTier = Row.LootTierData->LootTier;
-            auto Group = std::find_if(Groups.begin(), Groups.end(), [LootTier](const FTierGroup& Existing) { return Existing.LootTier == LootTier; });
+            FTierGroup* Group = std::find_if(Groups.begin(), Groups.end(), [LootTier](const FTierGroup& Existing) { return Existing.LootTier == LootTier; });
             if (Group == Groups.end())
             {
-                Groups.push_back({ LootTier, { Row }, Row.LootTierData->Weight });
+                Groups.Add({ LootTier, { Row }, Row.LootTierData->Weight });
             }
             else
             {
-                Group->Rows.push_back(Row);
+                Group->Rows.Add(Row);
                 Group->Weight += Row.LootTierData->Weight;
             }
         }
 
-        Rows.clear();
+        Rows.Reset();
         TotalWeight = 0.0f;
         int32_t LootTier = ForcedLootTier;
         do
         {
-            auto Group = std::find_if(Groups.begin(), Groups.end(), [LootTier](const FTierGroup& Existing) { return Existing.LootTier == LootTier; });
-            if (Group != Groups.end() && !Group->Rows.empty())
+            const FTierGroup* Group = std::find_if(Groups.begin(), Groups.end(), [LootTier](const FTierGroup& Existing) { return Existing.LootTier == LootTier; });
+            if (Group != Groups.end() && Group->Rows.Num() > 0)
             {
                 Rows = Group->Rows;
                 TotalWeight = Group->Weight;
             }
             --LootTier;
-        } while (LootTier >= 0 && Rows.empty());
+        } while (LootTier >= 0 && Rows.Num() == 0);
     }
 
     return UFortLootTier::PickLootTierFromRows(OutLootTierKey, OutLootTier, TotalWeight, Rows, nullptr);

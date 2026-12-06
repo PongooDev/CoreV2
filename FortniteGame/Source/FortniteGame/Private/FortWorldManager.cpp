@@ -391,8 +391,9 @@ void AFortWorldManager::ServerTickLoadingOrCreatingWorld()
             AFortGameMode* GameMode = World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
 
             UScriptStruct* RecordStruct = FFortMissionManagerRecord::StaticStruct();
-            std::vector<uint8_t> RecordStorage(RecordStruct->GetStructureSize(), 0);
-            FFortMissionManagerRecord* Record = reinterpret_cast<FFortMissionManagerRecord*>(RecordStorage.data());
+            TArray<uint8_t> RecordStorage;
+            RecordStorage.AddZeroed(static_cast<int32_t>(RecordStruct->GetStructureSize()));
+            FFortMissionManagerRecord* Record = reinterpret_cast<FFortMissionManagerRecord*>(RecordStorage.GetData());
             FFortMissionManagerRecord::Construct(Record, GameMode ? static_cast<UClass*>(GameMode->MissionManagerClass) : nullptr);
             RecordStruct->CopyScriptStruct(&static_cast<FFortMissionManagerRecord&>(MissionManagerRecord), Record);
             RecordStruct->DestroyStruct(Record);
@@ -729,7 +730,7 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
     struct FQuotaBuilding
     {
         ABuildingSMActor* Building = nullptr;
-        std::vector<FFortLootTierRow> LootTierRows;
+        TArray<FFortLootTierRow> LootTierRows;
     };
 
     UWorld* World = GetWorld();
@@ -798,7 +799,7 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
             const int32_t Index = static_cast<int32_t>((static_cast<float>(Candidates.size()) - 0.0000099999997f) * Roll);
             FQuotaBuilding& Candidate = Candidates[Index];
             ABuildingSMActor* Building = Candidate.Building;
-            if (Candidate.LootTierRows.empty())
+            if (Candidate.LootTierRows.Num() == 0)
             {
                 float TotalWeight = 0.0f;
                 UFortLootTier::GetLootTierRows(Candidate.LootTierRows, TotalWeight, Building->GetQuotaLootTierGroup(), WorldLevel, -1, Building->StaticGameplayTags, NumQuotaLevels);
@@ -806,7 +807,7 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
 
             FName LootTierKey;
             int32_t LootTier = 0;
-            if (Candidate.LootTierRows.empty())
+            if (Candidate.LootTierRows.Num() == 0)
             {
                 Building->OnQuotaNotChosen();
             }

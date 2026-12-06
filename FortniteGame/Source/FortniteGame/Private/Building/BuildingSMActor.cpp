@@ -377,8 +377,9 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
                 }
 
                 const FVector Location = SpawnLocation();
-                std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-                FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+                TArray<uint8_t> EntryStorage;
+                EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+                FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
                 FFortItemEntry::Construct(Entry, ItemDefinition, LootDrops[Index].Count, 0);
                 Entry->SetStateValue(EFortItemEntryState::GetDoNotShowSpawnParticles(), 1);
                 if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, *Entry, &Location, &SpawnRotation))
@@ -412,8 +413,9 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
     }
     else if (ResourceCount > 0)
     {
-        std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-        FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+        TArray<uint8_t> EntryStorage;
+        EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+        FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
         FFortItemEntry::Construct(Entry, ResourceItem, ResourceCount, 0);
         const FVector Location = SpawnLocation();
         Entry->SetStateValue(EFortItemEntryState::GetDoNotShowSpawnParticles(), 1);

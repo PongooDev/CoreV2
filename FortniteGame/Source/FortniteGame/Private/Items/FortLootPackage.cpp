@@ -149,7 +149,7 @@ int32_t UFortLootTier::FindLootTierFromKey(FName LootTierKey)
     return TierData ? static_cast<int32_t>(TierData->LootTier) : -1;
 }
 
-void UFortLootTier::GetLootTierRows(std::vector<FFortLootTierRow>& OutRows, float& OutTotalWeight, FName TierGroupName, int32_t WorldLevel, int32_t LootTier, const FGameplayTagContainer& ContextTags, uint8_t QuotaLevel)
+void UFortLootTier::GetLootTierRows(TArray<FFortLootTierRow>& OutRows, float& OutTotalWeight, FName TierGroupName, int32_t WorldLevel, int32_t LootTier, const FGameplayTagContainer& ContextTags, uint8_t QuotaLevel)
 {
     OutTotalWeight = 0.0f;
     UFortGameData* GameData = GetGameData();
@@ -211,14 +211,14 @@ void UFortLootTier::GetLootTierRows(std::vector<FFortLootTierRow>& OutRows, floa
             FFortLootTierData* Row = reinterpret_cast<FFortLootTierData*>(Pair.Value);
             if (Row && Matches(*Row))
             {
-                OutRows.push_back({ Pair.Key, Row });
+                OutRows.Add({ Pair.Key, Row });
                 OutTotalWeight += Row->Weight;
             }
         }
     }
 }
 
-bool UFortLootTier::PickLootTierFromRows(FName& OutLootTierKey, int32_t& OutLootTier, float TotalWeight, const std::vector<FFortLootTierRow>& Rows, FFortBuildingRandomList* RandomList)
+bool UFortLootTier::PickLootTierFromRows(FName& OutLootTierKey, int32_t& OutLootTier, float TotalWeight, const TArray<FFortLootTierRow>& Rows, FFortBuildingRandomList* RandomList)
 {
     if (std::fabs(TotalWeight) <= 0.00000001f)
     {
@@ -240,15 +240,15 @@ bool UFortLootTier::PickLootTierFromRows(FName& OutLootTierKey, int32_t& OutLoot
     return false;
 }
 
-bool UFortLootTier::PickLootTierForQuotaLevel(FName& OutLootTierKey, int32_t& OutLootTier, const std::vector<FFortLootTierRow>& Rows, uint8_t QuotaLevel, FFortBuildingRandomList* RandomList)
+bool UFortLootTier::PickLootTierForQuotaLevel(FName& OutLootTierKey, int32_t& OutLootTier, const TArray<FFortLootTierRow>& Rows, uint8_t QuotaLevel, FFortBuildingRandomList* RandomList)
 {
-    std::vector<FFortLootTierRow> QuotaRows;
+    TArray<FFortLootTierRow> QuotaRows;
     float TotalWeight = 0.0f;
     for (const FFortLootTierRow& Row : Rows)
     {
         if (Row.LootTierData && Row.LootTierData->QuotaLevel == QuotaLevel)
         {
-            QuotaRows.push_back(Row);
+            QuotaRows.Add(Row);
             TotalWeight += Row.LootTierData->Weight;
         }
     }
@@ -272,9 +272,9 @@ bool UFortLootTier::ShouldDropLoot(FName LootTierKey, const wchar_t* ContextStri
     return NumLootPackageDrops > 0.0f && Roll <= NumLootPackageDrops;
 }
 
-bool UFortLootTier::GetLootPackageCategoryCounts(const FFortLootTierData& TierData, int32_t NumLootDrops, std::vector<std::pair<int32_t, int32_t>>& OutCategoryCounts, FFortBuildingRandomList* RandomList)
+bool UFortLootTier::GetLootPackageCategoryCounts(const FFortLootTierData& TierData, int32_t NumLootDrops, TArray<TPair<int32_t, int32_t>>& OutCategoryCounts, FFortBuildingRandomList* RandomList)
 {
-    OutCategoryCounts.clear();
+    OutCategoryCounts.Reset();
     const TArray<int32_t>& Weights = TierData.LootPackageCategoryWeightArray;
     const TArray<int32_t>& Mins = TierData.LootPackageCategoryMinArray;
     const TArray<int32_t>& Maxs = TierData.LootPackageCategoryMaxArray;
@@ -300,7 +300,7 @@ bool UFortLootTier::GetLootPackageCategoryCounts(const FFortLootTierData& TierDa
     {
         if (Mins[Category] > 0)
         {
-            OutCategoryCounts.emplace_back(Category, Mins[Category]);
+            OutCategoryCounts.Add({ Category, Mins[Category] });
             NumDropped += Mins[Category];
         }
     }
@@ -309,7 +309,7 @@ bool UFortLootTier::GetLootPackageCategoryCounts(const FFortLootTierData& TierDa
         UE_LOG(LogFortLoot, Warning, TEXT("Requested %i loot drops but minimum drops is %i for loot package %s"), NumLootDrops, NumDropped, *TierData.LootPackage.ToString());
     }
 
-    std::vector<std::pair<int32_t, int32_t>> CategoryWeights;
+    TArray<TPair<int32_t, int32_t>> CategoryWeights;
     int32_t TotalWeight = 0;
     for (int32_t Category = 0; Category < Weights.Num(); ++Category)
     {
@@ -323,7 +323,7 @@ bool UFortLootTier::GetLootPackageCategoryCounts(const FFortLootTierData& TierDa
         if (Max < 0 || (Count ? *Count : 0) < Max)
         {
             TotalWeight += Weight;
-            CategoryWeights.emplace_back(Category, Weight);
+            CategoryWeights.Add({ Category, Weight });
         }
     }
 
@@ -332,20 +332,19 @@ bool UFortLootTier::GetLootPackageCategoryCounts(const FFortLootTierData& TierDa
         while (TotalWeight > 0)
         {
             int32_t Pick = FMath::RoundToInt(static_cast<float>(TotalWeight) * RollFrom(RandomList));
-            size_t Selected = 0;
-            while (Selected + 1 < CategoryWeights.size() && Pick > CategoryWeights[Selected].second)
+            int32_t Selected = 0;
+            while (Selected + 1 < CategoryWeights.Num() && Pick > CategoryWeights[Selected].Value)
             {
-                Pick -= CategoryWeights[Selected].second;
+                Pick -= CategoryWeights[Selected].Value;
                 ++Selected;
             }
 
-            const int32_t Category = CategoryWeights[Selected].first;
+            const int32_t Category = CategoryWeights[Selected].Key;
             const int32_t Max = Maxs[Category];
             int32_t* Count = FindCount(Category);
             if (!Count)
             {
-                OutCategoryCounts.emplace_back(Category, 0);
-                Count = &OutCategoryCounts.back().second;
+                Count = &OutCategoryCounts[OutCategoryCounts.Add({ Category, 0 })].Value;
             }
             ++*Count;
             ++NumDropped;
@@ -358,8 +357,8 @@ bool UFortLootTier::GetLootPackageCategoryCounts(const FFortLootTierData& TierDa
                 }
                 if (*Count >= Max)
                 {
-                    TotalWeight -= CategoryWeights[Selected].second;
-                    CategoryWeights.erase(CategoryWeights.begin() + Selected);
+                    TotalWeight -= CategoryWeights[Selected].Value;
+                    CategoryWeights.RemoveAt(Selected);
                 }
             }
 
@@ -428,10 +427,10 @@ bool UFortLootPackage::PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop
         }
         UE_LOG(LogFortLoot, Verbose, TEXT("Actual number of loot drops is: %i"), NumLootDrops);
 
-        std::vector<std::pair<int32_t, int32_t>> CategoryCounts;
+        TArray<TPair<int32_t, int32_t>> CategoryCounts;
         if (bPreview)
         {
-            CategoryCounts.emplace_back(0, 1);
+            CategoryCounts.Add({ 0, 1 });
         }
         else
         {

@@ -7326,11 +7326,13 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
     const FVector ContainerLocation = LocationOf(Target);
     if (Dist2D(ContainerLocation, Location) < 190.0f && std::fabs(ContainerLocation.Z - Location.Z) < 250.0f)
     {
-        // A player holds the interact for the search's time (its SearchSpeed curve, 🟡 1.5 s for a bot).
+        // A player holds the interact for the search's time, the container's GetSearchTime (its SearchSpeed row). 1.5 s
+        // where the build has no SearchSpeed or the row isn't found (Core's 🟡, kept so a bot never searches at once).
         StopMoving();
         if (SearchUntil <= 0.0f)
         {
-            SearchUntil = Now + 1.5f;
+            const float SearchTime = Target->GetSearchTime();
+            SearchUntil = Now + (SearchTime > 0.0f ? SearchTime : 1.5f);
             FaceTowards(ContainerLocation, Now, 1.5f);
             return true;
         }

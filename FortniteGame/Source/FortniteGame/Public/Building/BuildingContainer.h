@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Building/BuildingSMActor.h"
+#include "Engine/CurveTable.h"
 #include "GameplayEffect.h"
 #include "Math/Rotator.h"
 #include "Math/Vector.h"
@@ -56,6 +57,8 @@ public:
     DefineBitfieldUProperty(bDestroyContainerOnSearch)
     DefineUProperty(float, LootedWeaponsDurabilityModifier)
     DefineUStructProperty(FFortSearchBounceData, SearchBounceData)
+    // The search's time in seconds; the build's PostLoad points its table at the game data's.
+    DefineUStructProperty(FCurveTableRowHandle, SearchSpeed)
     // From 1.7.2 (Battle Royale): loot is tossed onto the ground, and floor loot is out from the start.
     DefineUProperty(FRotator, LootTossDirection_Athena)
     DefineUProperty(float, LootTossSpeed_Athena)
@@ -80,6 +83,9 @@ public:
     // searcher without a player controller (Battle Royale's player bots, #233). True when loot came out.
     bool ServerOnAttemptInteract(AFortPawn* InteractingPawn);
     bool IsAlreadySearched(AFortPawn* Looter);
+    // 21.40's ABuildingContainer::GetSearchTime (virtual; 11.30 0x1734600): SearchSpeed's row at 0, 0 without one.
+    float GetSearchTime();
+    static bool HasSearchSpeed() { return Member_SearchSpeed.IsAvailable(); }
 
     static void HookVTables();
     static void LogWorldContainers(UWorld* World);

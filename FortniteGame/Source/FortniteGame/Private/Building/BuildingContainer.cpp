@@ -177,6 +177,17 @@ bool ABuildingContainer::IsAlreadySearched(AFortPawn* Looter)
     return ContainerSlot<bool (*)(ABuildingContainer*, AFortPawn*)>(this, Natives::ABuildingContainer_IsAlreadySearchedIndex - Natives::ABuildingContainer_SpawnLootIndex)(this, Looter);
 }
 
+float ABuildingContainer::GetSearchTime()
+{
+    // 11.30 0x1734600: SearchSpeed.Eval(0, "ABuildingContainer::GetSearchTime") when the handle finds its row, else 0.
+    float SearchTime = 0.0f;
+    if (HasSearchSpeed())
+    {
+        SearchSpeed.Eval(0.0f, &SearchTime, TEXT("ABuildingContainer::GetSearchTime"));
+    }
+    return SearchTime;
+}
+
 void ABuildingContainer::ModifyLootDrops(TStructArray<FFortItemEntry>& LootDrops, AFortPlayerController* Looter)
 {
     // The slot after SpawnLoot, two after it from 7.30 (Finder::ResolveBuildingLootLive).

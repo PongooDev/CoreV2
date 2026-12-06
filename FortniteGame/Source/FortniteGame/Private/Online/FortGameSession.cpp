@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Online/FortGameSession.h"
+#include "Online/FortPartyBeaconHost.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
@@ -85,6 +86,39 @@ void AFortGameSession::OnVerifyAuthCompleteHK(AFortGameSession* This, bool bWasS
 void AFortGameSession::AllowFriendsToJoin()
 {
 #if WITH_SERVER_CODE
+    // The beacon host first: registering with the matchmaking service paused it (RegisterWithMMS, 9.10 CL-6573057
+    // 0x1649FE0, and 11.20 alike, right after "Dedicated Server Ready!") and nothing in the build unpauses it, so a friend's
+    // ConnectToReservationBeaconForJoinPartyToGame timed out on the beacon port (Core-Backend #490). Epic's Creative
+    // servers were likely mesh nodes (OnServerMatchAssignment keeps invites only on one), which never register (the MMS step runs only without a mesh node type, 9.10 0x164FA30), and
+    // pause it only when the world's owner leaves (11.20 0x17BFE90). The session's beacon host is the live
+    // AFortOnlineBeaconHost its unreflected BeaconHost member holds, just before ReservationBeaconHost.
+    if (HasReservationBeacon() && AFortOnlineBeaconHost::StaticClass() && Finder::ResolveBeaconPauseLive())
+    {
+        TArray<AOnlineBeaconHost*> Hosts;
+        for (TObjectIterator<AFortOnlineBeaconHost> It; It; ++It)
+        {
+            Hosts.Add(*It);
+        }
+        AOnlineBeaconHost* const* Member = reinterpret_cast<AOnlineBeaconHost* const*>(&GetMember_ReservationBeaconHost());
+        AOnlineBeaconHost* BeaconHost = nullptr;
+        for (int32_t Back = 1; Back <= 4 && !BeaconHost; ++Back)
+        {
+            if (Hosts.Contains(Member[-Back]))
+            {
+                BeaconHost = Member[-Back];
+            }
+        }
+        if (BeaconHost)
+        {
+            BeaconHost->PauseBeaconRequests(false);
+            Log::Info(L"Creative: the game session's beacon host {} takes reservation requests again", BeaconHost->GetName().ToStdString());
+        }
+        else
+        {
+            Log::Warning(L"Creative: the game session's beacon host wasn't found ({} beacon hosts), so friends can't join through the reservation beacon", Hosts.Num());
+        }
+    }
+
     // NAME_GameSession, the session the dedicated server made (AFortGameSessionDedicated::CreateDedicatedSession).
     const FName SessionName(L"GameSession");
     FJoinabilitySettings Settings;
@@ -106,6 +140,11 @@ void AFortGameSession::AllowFriendsToJoin()
     UpdateSessionJoinability(SessionName, Settings.bPublicSearchable, true, true, false);
     Log::Info(L"Creative: the game session is open to the players' friends again (invites, join via presence{})", SessionSettings ? L" and join in progress" : L"; join in progress stays off, no session settings");
 #endif
+}
+
+void AOnlineBeaconHost::PauseBeaconRequests(bool bPause)
+{
+    Natives::AOnlineBeacon_PauseBeaconRequests(this, bPause);
 }
 
 void AFortGameSession::SetMeshNodeType(const FString& NodeType)

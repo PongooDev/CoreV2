@@ -20182,6 +20182,33 @@ bool Finder::ResolveSessionJoinabilityLive(ptrdiff_t MaxPlayersOffset)
     return true;
 }
 
+bool Finder::ResolveBeaconPauseLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AOnlineBeacon_PauseBeaconRequests != nullptr;
+    }
+    bSearched = true;
+
+    // AOnlineBeacon::PauseBeaconRequests(bool) (9.10 CL-6573057 0x16637A0, 11.20 0x1A3A310) logs "All Beacon Requests
+    // Paused." or "...Resumed."; the game session's inlined copies (RegisterWithMMS 9.10 0x1649FE0, Restart 0x1667310)
+    // only pause, so the one function with the "Resumed." reference, which also has a "Paused." one, is it.
+    const std::vector<uintptr_t> Resumed = Finder::StringRefs(L"All Beacon Requests Resumed.");
+    const std::vector<uintptr_t> Paused = Finder::StringRefs(L"All Beacon Requests Paused.");
+    const uintptr_t Function = Resumed.size() == 1 ? Finder::FunctionStart(Resumed.front()) : 0;
+    const bool bPausesToo = Function && std::any_of(Paused.begin(), Paused.end(), [Function](uintptr_t Ref) { return Finder::FunctionStart(Ref) == Function; });
+    if (!bPausesToo)
+    {
+        Log::Warning(L"Finder: AOnlineBeacon::PauseBeaconRequests not found ({} \"Resumed.\" references), so a Creative server's reservation beacon stays paused",
+            Resumed.size());
+        return false;
+    }
+    Natives::AOnlineBeacon_PauseBeaconRequests = reinterpret_cast<decltype(Natives::AOnlineBeacon_PauseBeaconRequests)>(Function);
+    Log::Info(L"Finder: AOnlineBeacon::PauseBeaconRequests 0x{:X}", Function - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveHarvestLive(ptrdiff_t AllowResourceDropOffset, uint8_t AllowResourceDropMask)
 {
     if (Natives::ABuildingSMActor_AttemptSpawnResourcesIndex >= 0)

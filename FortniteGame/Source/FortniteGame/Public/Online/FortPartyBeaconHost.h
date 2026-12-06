@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Misc/CoreMiscDefines.h"
 #include "GameFramework/Actor.h"
 #include "Math/UnrealMathUtility.h"
 #include "Templates/Sorting.h"
@@ -115,4 +116,23 @@ public:
     DefineUProperty(UPartyBeaconState*, State)
 
     static bool IsReflected() { return Member_State.IsAvailable() && UPartyBeaconState::IsReflected(); }
+};
+
+// OnlineSubsystemUtils' AOnlineBeaconHost: the actor whose beacon net driver listens on the beacon port (BEACONPORT,
+// 15000), and to which the game session registers its host objects (the AFortPartyBeaconHost above). The game session
+// keeps it in a member the builds don't reflect (AFortGameSession's BeaconHost: 9.10 +0x2A8, 11.20 +0x280).
+class AOnlineBeaconHost : public AActor
+{
+    DefineUnrealClass(AOnlineBeaconHost, OnlineSubsystemUtils)
+
+public:
+    // AOnlineBeacon's: while paused, the net driver has no world (UNetDriver::SetWorld(nullptr)), so nothing ticks it and
+    // a client's connection is never answered (it times out); unpausing gives it the beacon's world again.
+    void PauseBeaconRequests(bool bPause);
+};
+
+// The game session's beacon host (AFortGameSession::InitHostBeacon spawns it: 9.10 CL-6573057 0x1657620).
+class AFortOnlineBeaconHost : public AOnlineBeaconHost
+{
+    DefineUnrealClass(AFortOnlineBeaconHost, FortniteGame)
 };

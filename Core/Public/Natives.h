@@ -54,6 +54,7 @@ class UFortMissionInfo;
 struct FFortMissionManagerRecord;
 class AFortGameModeZone;
 class AFortLobbyBeaconHost;
+class AOnlineBeaconHost;
 class AFortPlayerController;
 class UFortPickupInstigatorRegistryComponent;
 class AFortPlayerControllerAthena;
@@ -1337,6 +1338,10 @@ namespace Natives
     inline int32_t AGameSession_UpdateSessionJoinabilityIndex = -1;
     inline TSharedPtr<IOnlineSession, ESPMode::ThreadSafe>* (*Online_GetSessionInterface)(TSharedPtr<IOnlineSession, ESPMode::ThreadSafe>* Result, const UWorld* World, FName SubsystemName) = nullptr;
     inline int32_t IOnlineSession_GetSessionSettingsIndex = -1;
+    // Finder::ResolveBeaconPauseLive, for joins through a Creative server's reservation beacon (Core-Backend #490):
+    // AOnlineBeacon::PauseBeaconRequests(bool) (9.10 CL-6573057 0x16637A0, 11.20 0x1A3A310), the only function logging
+    // "All Beacon Requests Resumed.".
+    inline void (*AOnlineBeacon_PauseBeaconRequests)(AOnlineBeaconHost* This, bool bPause) = nullptr;
     // AFortTeamPrivateInfo::SetHealthAndShield (3.5.1 0xF83CB0, 21.40's name): the player state's CurrentHealth, MaxHealth,
     // CurrentShield and MaxShield into its team's replicated RepData (marking the changed items dirty), which squadmates'
     // squad bars read. The game mode's ReplicateHealthAndShield calls it for every player state each tick; Battle

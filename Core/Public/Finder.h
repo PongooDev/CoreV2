@@ -558,6 +558,8 @@ namespace Finder
     // Natives::AGameSession_GetSessionJoinabilityIndex and UpdateSessionJoinabilityIndex, Online_GetSessionInterface and
     // IOnlineSession_GetSessionSettingsIndex. MaxPlayersOffset is AGameSession::MaxPlayers'.
     bool ResolveSessionJoinabilityLive(ptrdiff_t MaxPlayersOffset);
+    // Natives::AOnlineBeacon_PauseBeaconRequests.
+    bool ResolveBeaconPauseLive();
     bool ResolveAthenaHeroLive();
     uint8_t* AircraftPhasePlayerCleanupCall(ptrdiff_t QuickBarsOffset);
     // AFortAthenaMutator_Bots::BeginPlay's stripped call that has the game mode make its server bot manager (8.20+).

@@ -27439,7 +27439,14 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
     // FFortCreativeBudgetTracker: the asset cost lookup (0x130D3B0) logs its miss; the cost table is the global it
     // addresses twice (lea rcx, then add rcx, [rip+X]). CanAddActors (0x12F6B50) calls the actor cost (0x130D260), which
     // calls the asset cost, and reads the class tracker's ChildClassesAtLimit and ParentClassesAtLimit.
-    const std::vector<uintptr_t> CostLogs = Finder::StringRefs(L"FFortCreativeBudgetTracker: Could not find asset memory costs for '%s'");
+    std::vector<uintptr_t> CostLogs = Finder::StringRefs(L"FFortCreativeBudgetTracker: Could not find asset memory costs for '%s'");
+    if (CostLogs.empty())
+    {
+        // 11.30 (CL-10708866 0x195A860) reworks the budget into typed budgets (FFortCreativeBudgetTracker::Budgets) and
+        // drops "memory" from the log; CanAddActors (0x19564C0), the actor cost (0x195A590) and the cost table
+        // (0x67ECFD0, addressed three times) keep their shapes and the class tracker's offsets.
+        CostLogs = Finder::StringRefs(L"FFortCreativeBudgetTracker: Could not find asset  costs for '%s'");
+    }
     const uintptr_t AssetCost = CostLogs.empty() ? 0 : Finder::FunctionStart(CostLogs.front());
     const FCalls AssetCostRefs = AssetCost ? Finder::DecodedRipReferences(AssetCost) : FCalls{};
     for (const auto& [Instruction, Global] : AssetCostRefs)

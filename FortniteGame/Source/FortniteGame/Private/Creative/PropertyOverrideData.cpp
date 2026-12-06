@@ -624,6 +624,56 @@ namespace
         return Found;
     }
 
+    // Whether the 3-byte instruction Pattern sits within the MaxBack bytes before Site (the call's argument setup).
+    bool SetsUpWith(uintptr_t Site, const uint8_t (&Pattern)[3], int32_t MaxBack = 16)
+    {
+        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+        for (int32_t Back = 3; Back <= MaxBack; ++Back)
+        {
+            if (Code[-Back] == Pattern[0] && Code[-Back + 1] == Pattern[1] && Code[-Back + 2] == Pattern[2])
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    struct FAddOrUpdateSites
+    {
+        uintptr_t SetFromMap = 0;
+        uintptr_t SetFromUserOptions = 0;
+    };
+
+    // UFortMutatorListComponent::AddOrUpdatePropertyOverrides' calls of the shared return-false function on
+    // PropertyOverrideArray. 11.20 (CL-10297577 0x1402E20) has one, SetPropertyOverrides(TMap, true). 11.30 (CL-10708866
+    // 0x1595790) follows it with SetPropertyOverrides(UserOptions, false) when UserOptions is set (mov rdx, [rbx+0D8h];
+    // xor r8d, r8d), which fills the options the map doesn't name from the island's user options, as BeginPlay does.
+    FAddOrUpdateSites FindAddOrUpdateSites(uintptr_t Function, int32_t MemberOffset)
+    {
+        FAddOrUpdateSites Sites;
+        Sites.SetFromMap = FindFalseStubSite(Function, MemberOffset, 16);
+        if (Sites.SetFromMap)
+        {
+            return Sites;
+        }
+        static constexpr uint8_t MovR8bOne[3] = { 0x41, 0xB0, 0x01 };
+        static constexpr uint8_t XorR8d[3] = { 0x45, 0x33, 0xC0 };
+        TArray<uintptr_t> Calls;
+        for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (IsFalseStub(Target) && PassesMember(Site, MemberOffset, 16))
+            {
+                Calls.Add(Site);
+            }
+        }
+        if (Calls.Num() == 2 && SetsUpWith(Calls[0], MovR8bOne) && SetsUpWith(Calls[1], XorR8d))
+        {
+            Sites.SetFromMap = Calls[0];
+            Sites.SetFromUserOptions = Calls[1];
+        }
+        return Sites;
+    }
+
     struct FBeginPlaySites
     {
         uintptr_t SetPropertyOverrides = 0;
@@ -837,7 +887,9 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     // 11.20 (CL-10297577) has no SetPropertyOverrides(FPropertyOverrideData) any more (the volume link's), and two new writers of
     // one option each: AddOrUpdatePropertyOverrides (0x1402E20, SetPropertyOverrides(TMap, true) without the revert) and
     // RemovePropertyOverride (0x1428570).
-    const uintptr_t AddSite = FindFalseStubSite(ExecImplementation(L"/Script/FortniteGame.FortMutatorListComponent:AddOrUpdatePropertyOverrides"), PropertyOverrideArrayOffset, 16);
+    const FAddOrUpdateSites AddSites = FindAddOrUpdateSites(ExecImplementation(L"/Script/FortniteGame.FortMutatorListComponent:AddOrUpdatePropertyOverrides"),
+        PropertyOverrideArrayOffset);
+    const uintptr_t AddSite = AddSites.SetFromMap;
     const uintptr_t ListRemoveSite = FindFalseStubSite(ExecImplementation(L"/Script/FortniteGame.FortMutatorListComponent:RemovePropertyOverride"), PropertyOverrideArrayOffset, 16);
     const bool bHasSingleWriters = AddSite && ListRemoveSite;
 
@@ -893,6 +945,11 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     {
         Hooks::RedirectCall(L"UFortMutatorListComponent::AddOrUpdatePropertyOverrides -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(AddSite),
             reinterpret_cast<void*>(&SetPropertyOverridesFromMapCall));
+        if (AddSites.SetFromUserOptions)
+        {
+            Hooks::RedirectCall(L"UFortMutatorListComponent::AddOrUpdatePropertyOverrides -> FPropertyOverrideData::SetPropertyOverrides(UserOptions)",
+                reinterpret_cast<uint8_t*>(AddSites.SetFromUserOptions), reinterpret_cast<void*>(&SetPropertyOverridesFromOptionsCall));
+        }
         Hooks::RedirectCall(L"UFortMutatorListComponent::RemovePropertyOverride -> FPropertyOverrideData::RemovePropertyOverride", reinterpret_cast<uint8_t*>(ListRemoveSite),
             reinterpret_cast<void*>(&RemovePropertyOverrideCall));
         Log::Info(L"Finder: UFortMutatorListComponent's writers of one option are stripped, restored (add or update +0x{:X}, remove +0x{:X})", AddSite - Finder::ImageBase(),

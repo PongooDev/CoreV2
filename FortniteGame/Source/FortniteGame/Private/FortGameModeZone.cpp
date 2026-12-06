@@ -632,7 +632,7 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         Outpost->KeepStructureLimit();
     }
     // Challenge the Horde and Build the Fort (5.0): their game mode's own FinishWorldInitialization runs next.
-    AFortDeployableBaseManager::WatchHorde(this);
+    AFortDeployableBaseManager::LogWorldInitialization(this);
 #endif
 }
 

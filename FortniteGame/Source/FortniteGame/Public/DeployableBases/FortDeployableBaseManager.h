@@ -94,9 +94,8 @@ public:
     static bool ResolveWorldInitialization(void* GameModeFinish);
 
     // Core's Challenge the Horde log (no game code is changed): the manager's state when the game mode finishes the
-    // world's initialization, then the Horde mission's tiers and waves, its storm shields and the manager's plots and
-    // pending players as they change, once a second until the zone ends.
-    static void WatchHorde(AFortGameModeZone* GameMode);
+    // world's initialization.
+    static void LogWorldInitialization(AFortGameModeZone* GameMode);
 
 private:
     // The stripped piece: a plot of DeployableBasePlotClass at each of the world's PlacementActor.DeployableBasePlot

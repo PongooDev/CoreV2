@@ -4,23 +4,17 @@
 #include "Finder.h"
 #include "FortGameModeZone.h"
 #include "Log.h"
-#include "Missions/FortMission.h"
-#include "Missions/FortMissionInfo.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
-#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/ObjectMacros.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
-#include "UObject/WeakObjectPtr.h"
 
 #include <algorithm>
 #include <initializer_list>
 #include <vector>
 #include <format>
-#include <memory>
-#include <optional>
 #include <unordered_map>
 
 bool AFortDeployableBaseManager::WorldInitializedBit(int32_t& OutOffset, uint8_t& OutMask)
@@ -65,33 +59,11 @@ namespace
         DefineUProperty(FGameplayTagContainer, StaticGameplayTags)
     };
 
-    class AFortMissionStormShieldHorde : public AActor
-    {
-        DefineUnrealClass(AFortMissionStormShield, FortniteGame)
-
-    public:
-        // 9.00 drops both (ReplicatedRadius and RadiusGrowthData instead): the log reads them as 0 there.
-        DefineOptionalUProperty(float, Radius)
-        DefineOptionalUProperty(float, InitialRadius)
-    };
-
     const UProperty* FindProperty(const UObject* Object, const wchar_t* Name, EClassCastFlags Kind)
     {
         const UClass* Class = Object ? Object->GetClass() : nullptr;
         const UProperty* Property = Class ? Class->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
         return Property && Property->GetClass()->HasAnyCastFlag(Kind) ? Property : nullptr;
-    }
-
-    std::optional<int32_t> IntOf(const UObject* Object, const wchar_t* Name)
-    {
-        const UProperty* Property = FindProperty(Object, Name, CASTCLASS_UIntProperty);
-        return Property ? std::optional<int32_t>(*Property->ContainerPtrToValuePtr<int32_t>(Object)) : std::nullopt;
-    }
-
-    std::optional<bool> BoolOf(const UObject* Object, const wchar_t* Name)
-    {
-        const UBoolProperty* Property = static_cast<const UBoolProperty*>(FindProperty(Object, Name, CASTCLASS_UBoolProperty));
-        return Property ? std::optional<bool>(Property->GetPropertyValue_InContainer(Object)) : std::nullopt;
     }
 
     // The game state's AFortGameStateDeployableBase::DeployableBaseManager, or null outside a deployable base zone.
@@ -120,151 +92,9 @@ namespace
         return Count;
     }
 
-    struct FHordeWatch
-    {
-        FWeakObjectPtr GameMode;
-        int32_t Plots = -1;
-        int32_t PendingPlayers = -1;
-        bool bWorldInitialized = false;
-        FWeakObjectPtr Mission;
-        int32_t Tier = 0;
-        int32_t Wave = 0;
-        bool bWaveRunning = false;
-        uint8_t MissionStatus = 0xFF;
-        std::unordered_map<const void*, float> ShieldRadii;
-    };
-
-    // The primary mission that runs tiered waves (GenMission_TieredWaves: Mission_ChallengeTheHorde) or the fort build.
-    AFortMission* HordeMissionOf(UWorld* World)
-    {
-        for (TObjectIterator<AFortMission> It; It; ++It)
-        {
-            if (It->GetWorld() == World && !It->IsPendingKill() && It->IsPrimaryMission())
-            {
-                return *It;
-            }
-        }
-        return nullptr;
-    }
-
-    void CheckManager(FHordeWatch& Watch, UWorld* World)
-    {
-        bool bDeployableBaseZone = false;
-        AFortDeployableBaseManager* Manager = ManagerOf(World, bDeployableBaseZone);
-        if (!Manager)
-        {
-            return;
-        }
-        FDeployableBaseArray& Array = Manager->DeployableBaseArray;
-        TStructArray<FDeployableBaseInstance>& Plots = Array.DeployableBases;
-        TStructArray<FPendingDeployableBaseUser>& Pending = Manager->PendingUsers;
-        const bool bInitialized = Manager->bWorldInitialized;
-        if (Plots.Num() != Watch.Plots || Pending.Num() != Watch.PendingPlayers || bInitialized != Watch.bWorldInitialized)
-        {
-            Log::Info(L"Horde: deployable base manager: {} plot(s) of {} expected, {} player(s) waiting for a plot, world initialized {}", Plots.Num(),
-                static_cast<int32_t>(Manager->NumExpectedPlots), Pending.Num(), bInitialized);
-            Watch.Plots = Plots.Num();
-            Watch.PendingPlayers = Pending.Num();
-            Watch.bWorldInitialized = bInitialized;
-        }
-    }
-
-    void CheckMission(FHordeWatch& Watch, UWorld* World)
-    {
-        AFortMission* Mission = static_cast<AFortMission*>(Watch.Mission.Get());
-        if (!Mission)
-        {
-            Mission = HordeMissionOf(World);
-            Watch.Mission = Mission;
-            if (!Mission)
-            {
-                return;
-            }
-            Log::Info(L"Horde: primary mission {} ({})", Mission->GetName().ToStdString(), NameOf(reinterpret_cast<UObject*>(static_cast<UFortMissionInfo*>(Mission->MissionInfo))));
-        }
-
-        const EFortMissionStatus Status = Mission->MissionStatus;
-        if (static_cast<uint8_t>(Status) != Watch.MissionStatus)
-        {
-            Watch.MissionStatus = static_cast<uint8_t>(Status);
-            if (Status == EFortMissionStatus::GetInProgress())
-            {
-                Log::Info(L"Horde: mission {} started", Mission->GetName().ToStdString());
-            }
-        }
-
-        const std::optional<int32_t> Tier = IntOf(Mission, L"Tier");
-        const std::optional<int32_t> Wave = IntOf(Mission, L"Wave");
-        const std::optional<bool> bWaveRunning = BoolOf(Mission, L"bWaveRunning");
-        if (!Tier || !Wave || !bWaveRunning)
-        {
-            return;
-        }
-        if (*Tier != Watch.Tier)
-        {
-            Log::Info(L"Horde: tier {} (was {})", *Tier, Watch.Tier);
-        }
-        if (*bWaveRunning && !Watch.bWaveRunning)
-        {
-            Log::Info(L"Horde: wave {} of tier {} started", *Wave, *Tier);
-        }
-        else if (!*bWaveRunning && Watch.bWaveRunning)
-        {
-            // GenMission_TieredWaves calls AFortMission::OnWaveCompleted(Tier, Wave, Result) as the wave ends; the build's
-            // native sends each participant's quest manager a WaveComplete stat with Mission.Tier and Mission.Wave.
-            Log::Info(L"Horde: wave {} of tier {} ended; AFortMission::OnWaveCompleted sends WaveComplete (Stat.Mission.Primary.Horde, Mission.Tier {}, Mission.Wave {})",
-                Watch.Wave, Watch.Tier, Watch.Tier, Watch.Wave);
-        }
-        Watch.Tier = *Tier;
-        Watch.Wave = *Wave;
-        Watch.bWaveRunning = *bWaveRunning;
-    }
-
-    void CheckStormShields(FHordeWatch& Watch, UWorld* World)
-    {
-        for (TObjectIterator<AFortMissionStormShieldHorde> It; It; ++It)
-        {
-            if (It->GetWorld() != World || It->IsPendingKill())
-            {
-                continue;
-            }
-            const float InitialRadius = It->InitialRadius;
-            auto [Known, bNew] = Watch.ShieldRadii.try_emplace(*It, InitialRadius);
-            if (bNew || Known->second != InitialRadius)
-            {
-                Known->second = InitialRadius;
-                Log::Info(L"Horde: storm shield {} reset to radius {:.0f} (now {:.0f}) for wave {} of tier {}", It->GetName().ToStdString(), InitialRadius,
-                    static_cast<float>(It->Radius), Watch.Wave, Watch.Tier);
-            }
-        }
-    }
-
-    // Core's Horde log: what the manager, the primary mission's waves and the storm shields are at, once a second on a
-    // timer on the world's timer manager, until the zone ends. Logging only, with no Epic counterpart, so it stays on
-    // the timer. The waves run in the mission blueprint (GenMission_TieredWaves), whose only call into native code as a
-    // wave ends (AFortMission::OnWaveCompleted) is intact, so there is nothing stripped to restore there. Its wave events
-    // (5.30's OnTierStarted, OnWaveStarted, OnWaveDefenseSucceeded, OnWaveDefenseFailed) are the blueprint's own
-    // dispatchers, which Epic's C++ never binds: their signatures exist only once the mission blueprint loads, after
-    // boot, when Core can no longer add a native (UClass::AddNativeFunction). The manager's OnDeployableBasePlotsSpawned
-    // fires only in its world initialization, which is logged already; the players waiting for a plot and the storm
-    // shields' radius reset have no event at all.
-    void Watch(std::shared_ptr<FHordeWatch> State)
-    {
-        AFortGameModeZone* GameMode = static_cast<AFortGameModeZone*>(State->GameMode.Get());
-        UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
-        if (!World)
-        {
-            return;
-        }
-        CheckManager(*State, World);
-        CheckMission(*State, World);
-        CheckStormShields(*State, World);
-        FTimerHandle WatchTimerHandle;
-        World->GetTimerManager().SetTimer(WatchTimerHandle, FTimerDelegate::CreateLambda([State]() { Watch(State); }), 1.0f, false);
-    }
 }
 
-void AFortDeployableBaseManager::WatchHorde(AFortGameModeZone* GameMode)
+void AFortDeployableBaseManager::LogWorldInitialization(AFortGameModeZone* GameMode)
 {
 #if WITH_SERVER_CODE
     UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
@@ -293,10 +123,12 @@ void AFortDeployableBaseManager::WatchHorde(AFortGameModeZone* GameMode)
             NameOf(static_cast<UClass*>(Manager->DeployableBasePlotClass)), NameOf(static_cast<UFortDeployableBaseSkillTreeUnlocks*>(Manager->SupportedSkillTreeBasedUnlocks)),
             Plots.Num(), Expected, Placements, Pending.Num());
     }
-
-    auto State = std::make_shared<FHordeWatch>();
-    State->GameMode = GameMode;
-    Watch(State);
+    // What follows is logged where the game itself runs it, not watched: the manager's plots and waiting players in
+    // OnWorldInitialized, the mission's status in AFortMissionManager::OnMissionStatusChange, a tier's start, a won wave
+    // and a tier's end in UFortDeployableBaseLibrary's restored natives (stripped from 5.0; 11.20 CL-10297577 execs
+    // 0x20A1170, 0x209FD70, 0x209F0E0 call the empty stub 0x44C000), and the wave's WaveComplete in the quest manager
+    // (AFortMission::OnWaveCompleted 0x19AF9B0, intact). A wave's start and the storm shields' radius reset are the
+    // mission blueprint's own, with no native to log from.
 #endif
 }
 

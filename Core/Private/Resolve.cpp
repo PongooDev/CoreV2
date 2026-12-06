@@ -25348,10 +25348,16 @@ bool Finder::ResolveReplicationGraphActorInfoLive(void** GraphVTable)
     //       6.20 to 6.31: mov [rdi+24h], r15d; mov [rdi+18h], r15 (a 0x30 byte info, flags at +0x28, as 8.30's)
     //   NotifyActorTearOff: lea rcx, [rsi+30h] (the ActorMap, 0x50 before the ChannelMap: one TMap); call the same
     //     FindId; ...; or byte ptr [rax+<the flags>], 2
-    // 6.20's RemoveNetworkActor (0x74A3D0) still doesn't take the connections' infos out. A build before 6.00 or after
-    // 6.31 was never looked at, and one whose code differs (8.30's engine does this itself) keeps what it has.
+    // 6.20's RemoveNetworkActor (0x74A3D0) still doesn't take the connections' infos out. 5.40 (CL-4352937, #943) has
+    // 6.00's NotifyActorChannelCleanedUp (0x7B1AE0: lea r14, [rcx+80h]; FindId 0x306A10; Remove 0x326380; the 0x20 byte
+    // info's stores) and RemoveNetworkActor (0x7BA980) leaves the connections alone too; only its NotifyActorTearOff
+    // (0x7B2530) differs: it looks up the same ActorMap (lea rcx, [rdi+30h]; call 0x306A10) but sets bTearOff as a whole
+    // bool after the flags, mov byte ptr [rax+1Eh], 1, for a connection whose info has a channel, and queues the actor on
+    // the connection. Its Playground respawn at a dead pawn's address never reached the player. Any other build before
+    // 6.00 or after 6.31 was never looked at, and one whose code differs (8.30's engine does this itself) keeps what it has.
     constexpr uint32_t FirstVerifiedChangelist = 4395664;
     constexpr uint32_t LastVerifiedChangelist = 4573279;
+    constexpr uint32_t UE421EarlierVerifiedChangelists[] = { 4352937 };
     constexpr ptrdiff_t MapSize = 0x50;
     const uint32_t Changelist = Packed::Changelist();
     const auto LeftAsIs = [Changelist](const wchar_t* Why)
@@ -25376,9 +25382,10 @@ bool Finder::ResolveReplicationGraphActorInfoLive(void** GraphVTable)
         const wchar_t* Why = ResolveReplicationGraphActorInfo420(GraphVTable);
         return Why ? LeftAsIs(Why) : true;
     }
-    if (Changelist < FirstVerifiedChangelist || Changelist > LastVerifiedChangelist)
+    const bool bEarlierVerified = std::find(std::begin(UE421EarlierVerifiedChangelists), std::end(UE421EarlierVerifiedChangelists), Changelist) != std::end(UE421EarlierVerifiedChangelists);
+    if (!bEarlierVerified && (Changelist < FirstVerifiedChangelist || Changelist > LastVerifiedChangelist))
     {
-        return LeftAsIs(L"only 4.1, 4.2 (CL-4053532, CL-4072250) and 6.00 to 6.31 (CL-4395664 to CL-4573279) were checked");
+        return LeftAsIs(L"only 4.1, 4.2 (CL-4053532, CL-4072250), 5.40 (CL-4352937) and 6.00 to 6.31 (CL-4395664 to CL-4573279) were checked");
     }
 
     const std::vector<uintptr_t> CleanedUpRefs = Finder::StringRefs(L"UNetReplicationGraphConnection_NotifyActorChannelCleanedUp");
@@ -25463,16 +25470,18 @@ bool Finder::ResolveReplicationGraphActorInfoLive(void** GraphVTable)
             break;
         }
     }
-    // or byte ptr [r64+<the info's flags>], 2: bTearOff.
+    // or byte ptr [r64+<the info's flags>], 2: bTearOff. 5.40's 0x20 byte info keeps it as a bool after the flags:
+    // mov byte ptr [r64+1Eh], 1.
     bool bTearOffFlag = false;
     for (uintptr_t Address = TearOff; Address + 4 <= TearOffEnd && !bTearOffFlag; ++Address)
     {
         const uint8_t* Code = reinterpret_cast<const uint8_t*>(Address);
-        bTearOffFlag = Code[0] == 0x80 && (Code[1] & 0xF8) == 0x48 && Code[2] == InfoFlagsOffset && Code[3] == 0x02;
+        bTearOffFlag = (Code[0] == 0x80 && (Code[1] & 0xF8) == 0x48 && Code[2] == InfoFlagsOffset && Code[3] == 0x02)
+            || (bEarlierVerified && InfoFlagsOffset == 0x1D && Code[0] == 0xC6 && (Code[1] & 0xF8) == 0x40 && (Code[1] & 7) != 4 && Code[2] == InfoFlagsOffset + 1 && Code[3] == 0x01);
     }
     if (ActorMapOffset <= 0 || ActorMapOffset != ChannelMapOffset - MapSize || !bTearOffFlag)
     {
-        return LeftAsIs(L"the graph's NotifyActorTearOff isn't 6.00's or 6.20's");
+        return LeftAsIs(L"the graph's NotifyActorTearOff isn't 5.40's, 6.00's or 6.20's");
     }
 
     Natives::UNetReplicationGraphConnection_ActorMapOffset = ActorMapOffset;

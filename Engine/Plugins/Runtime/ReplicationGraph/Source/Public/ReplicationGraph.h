@@ -54,7 +54,7 @@ public:
     // NotifyActorChannelCleanedUp, 4.1 0x6EFAC0); its RemoveNetworkActor (0x6F7940) leaves the connections alone. There the
     // build has no remove-by-key of that map, so its FindId and TSet::Remove(FSetElementId) do it, the two halves of one.
     //
-    // Returns how many connections had an entry, or -1 where nothing was done: a build whose code isn't what 4.1, 4.2 or
+    // Returns how many connections had an entry, or -1 where nothing was done: a build whose code isn't what 4.1, 4.2, 5.40 or
     // 6.00 to 6.31 have (Finder::ResolveReplicationGraphActorInfoLive) keeps its maps untouched.
     int32_t RemoveActorInfoFromConnections(AActor* Actor);
 

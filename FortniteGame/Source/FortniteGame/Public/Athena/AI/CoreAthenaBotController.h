@@ -282,6 +282,9 @@ struct FCoreAthenaBotWeapon
     // Its last shot, and how far the reticle spread has cooled since (a shotgun's pellets all come from one moment).
     float LastFireTime = -1.0f;
     float LastSpreadUpdateTime = -1.0f;
+    // A playlist's weapon whose magazine refills without ammo (the Swap mutator's ItemsWithInfiniteAmmo, as its
+    // FortGameStateAthena_ShouldHaveInfiniteAmmo answers for a player's weapon).
+    bool bInfiniteAmmo = false;
 };
 
 // A healing or shield item (21.40's UFortAthenaAIBotEvaluator_Heal uses them), from its fire ability's blueprint
@@ -321,7 +324,10 @@ public:
     bool IsAlive() const { return State != ECoreAthenaBotState::Dead; }
     const std::wstring& GetBotName() const { return BotName; }
     // An item a playlist grants (a mutator's loadout or give-items list) into the bot's inventory: false when it stays out.
-    bool GiveGrantedItem(UFortItemDefinition* Definition, int32_t Count);
+    bool GiveGrantedItem(UFortItemDefinition* Definition, int32_t Count, bool bInfiniteAmmo = false);
+    // A playlist's removal of an item from its players (AFortAthenaMutator_LoadoutSwap::RemoveItems): every one of it the
+    // bot holds goes, nothing dropped. False when it held none.
+    bool RemoveGrantedItem(UFortItemDefinition* Definition);
     int32_t GetKills() const { return Kills; }
     // The enemy the bot is fighting, the opponent it is heading for (Investigate), and the POI it is travelling to (an
     // index into the manager's spots, or -1).
@@ -589,6 +595,8 @@ private:
 
     bool HasUsableWeapon() const;
     bool HasAmmoFor(const FCoreAthenaBotWeapon& Weapon) const;
+    // Ammo to reload the weapon from: its reserve, or none needed (bInfiniteAmmo).
+    bool HasReserveFor(const FCoreAthenaBotWeapon& Weapon) const;
     int32_t BestWeaponIndex() const;
     // 21.40's AFortAthenaAIBotController::EquipBestWeapon: the weapon most effective at a target this far
     // (UFortAthenaAIBotInventoryDigestedSkillSet::EquipWeaponInfo's DistanceEffectivenessWithThreat), so a shotgun or SMG

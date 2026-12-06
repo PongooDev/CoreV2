@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_LoadoutSwap.h"
+#include "Athena/AI/CoreAthenaBotController.h"
+#include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Finder.h"
@@ -81,6 +83,15 @@ void AFortAthenaMutator_LoadoutSwap::RemoveItems()
             }
         }
     }
+    // Core's player bots (8.30 to 10.40) aren't in AlivePlayers (their controllers are stock AAIControllers), so they lose
+    // the old kit here, as each player does (CoreV2 #964).
+    if (FCoreAthenaBotManager* Bots = FCoreAthenaBotManager::Get())
+    {
+        for (int32_t Index = 0; Index < ToRemove.Num(); ++Index)
+        {
+            Bots->RemoveItemFromBots(ToRemove[Index]);
+        }
+    }
 #endif
 }
 
@@ -115,6 +126,45 @@ void AFortAthenaMutator_LoadoutSwap::AddNextItems()
             // DesiredSlot.
             UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface>(PlayerController, nullptr), ItemDefinition, Count == -1 ? 1 : Count, false, 1, true);
         }
+    }
+    // Core's player bots get the same kit (CoreV2 #964: they kept only their pickaxes). Their brain holds one gun of each
+    // kind, three at most (FCoreAthenaBotController::WeaponSlotFor), so a loadout's extra guns stay out. A weapon of
+    // ItemsWithInfiniteAmmo reloads without ammo, as the build's FortGameStateAthena_ShouldHaveInfiniteAmmo override
+    // answers for a player's. Kept for a bot that boards the aircraft after this (GiveCurrentLoadoutToBot).
+    const TArray<UFortWorldItemDefinition*>& InfiniteAmmo = ItemsWithInfiniteAmmo;
+    GrantingMutator = TWeakObjectPtr<AFortAthenaMutator_LoadoutSwap>(this);
+    BotGrants.Empty();
+    for (int32_t Index = 0; Index < Items.Num(); ++Index)
+    {
+        const FPlayerLoudoutEntry& Entry = Items[Index];
+        UFortWorldItemDefinition* ItemDefinition = Entry.ItemToGrant;
+        const int32_t Count = static_cast<int32_t>(Entry.NumberOfItemsToGrant.GetValueAtLevel(LoadoutCurveLevel));
+        if (ItemDefinition && (Count > 0 || Count == -1))
+        {
+            BotGrants.Add({ ItemDefinition, Count == -1 ? 1 : Count, InfiniteAmmo.Contains(ItemDefinition) });
+        }
+    }
+    if (FCoreAthenaBotManager* Bots = FCoreAthenaBotManager::Get())
+    {
+        for (const FBotGrant& Grant : BotGrants)
+        {
+            Bots->GiveItemToBots(Grant.ItemDefinition, Grant.Count, Grant.bInfiniteAmmo);
+        }
+    }
+#endif
+}
+
+void AFortAthenaMutator_LoadoutSwap::GiveCurrentLoadoutToBot(FCoreAthenaBotController* Bot)
+{
+#if WITH_SERVER_CODE
+    AFortAthenaMutator_LoadoutSwap* Mutator = GrantingMutator.Get();
+    if (!Bot || !Mutator || Mutator->IsPendingKill())
+    {
+        return;
+    }
+    for (const FBotGrant& Grant : BotGrants)
+    {
+        Bot->GiveGrantedItem(Grant.ItemDefinition, Grant.Count, Grant.bInfiniteAmmo);
     }
 #endif
 }

@@ -4,8 +4,10 @@
 #include "GameplayEffect.h"
 #include "Reflection.h"
 #include "StructArray.h"
+#include "UObject/WeakObjectPtr.h"
 
 class UFortWorldItemDefinition;
+class FCoreAthenaBotController;
 
 // One item of a swap loadout (Epic's spelling): NumberOfItemsToGrant of ItemToGrant, -1 for a weapon with infinite ammo.
 struct FPlayerLoudoutEntry
@@ -40,6 +42,11 @@ public:
     // Finds SetLoadout and its callers and restores its stripped calls (9.30). Logged once at boot.
     static void HookNatives();
 
+    // Core's: the loadout AddNextItems gave last, to a Core player bot whose inventory was emptied after it (boarding the
+    // aircraft: the loadout of GamePhaseToStart Aircraft is given at the phase change, before the bots' manager boards
+    // them on its next update, where a player's warmup items went in StartAircraftPhase, before the change).
+    static void GiveCurrentLoadoutToBot(FCoreAthenaBotController* Bot);
+
 private:
     // 21.40's unreflected CurrentLoadoutIndex, the int after ItemsWithInfiniteAmmo (9.30 +0x348).
     int32_t GetCurrentLoadoutIndex() const;
@@ -56,4 +63,13 @@ private:
     void AddNextItems();
 
     static inline void (*BuildSetLoadout)(AFortAthenaMutator_LoadoutSwap*, int32_t) = nullptr;
+
+    struct FBotGrant
+    {
+        UFortWorldItemDefinition* ItemDefinition;
+        int32_t Count;
+        bool bInfiniteAmmo;
+    };
+    static inline TWeakObjectPtr<AFortAthenaMutator_LoadoutSwap> GrantingMutator;
+    static inline TArray<FBotGrant> BotGrants;
 };

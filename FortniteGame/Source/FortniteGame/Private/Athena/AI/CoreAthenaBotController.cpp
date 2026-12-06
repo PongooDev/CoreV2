@@ -38,6 +38,7 @@
 #include "Athena/Mutators/FortAthenaMutator.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
+#include "Athena/Mutators/FortAthenaMutator_LoadoutSwap.h"
 #include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Engine/AssetManager.h"
@@ -2253,6 +2254,8 @@ void FCoreAthenaBotController::EnterAircraft(AFortAthenaAircraft* InAircraft, fl
     PlayerBotPawn = nullptr;
     // The warmup's pickups don't come along (ResetToStartingItems takes a player's).
     ClearInventory();
+    // The Swap playlist's first loadout, given as the phase changed, before this (CoreV2 #964).
+    AFortAthenaMutator_LoadoutSwap::GiveCurrentLoadoutToBot(this);
     SetTargeting(false);
     CurrentTarget = nullptr;
     WarmupRespawnTime = -1.0f;
@@ -3842,7 +3845,12 @@ bool FCoreAthenaBotController::ShouldDeferThirst(AFortPawn* Downed, float Now) c
 
 bool FCoreAthenaBotController::HasAmmoFor(const FCoreAthenaBotWeapon& Weapon) const
 {
-    return Weapon.LoadedAmmo > 0 || FindHeldCount(Ammo, Weapon.AmmoDefinition) > 0;
+    return Weapon.LoadedAmmo > 0 || HasReserveFor(Weapon);
+}
+
+bool FCoreAthenaBotController::HasReserveFor(const FCoreAthenaBotWeapon& Weapon) const
+{
+    return Weapon.bInfiniteAmmo || FindHeldCount(Ammo, Weapon.AmmoDefinition) > 0;
 }
 
 bool FCoreAthenaBotController::HasUsableWeapon() const
@@ -4151,7 +4159,8 @@ void FCoreAthenaBotController::StartReload(float Now)
     if (Entry.bReloadIndividualBullets && Entry.ClipSize > 0)
     {
         // A shell at a time 🟡 (ReloadTime taken as a full magazine's).
-        Time = Entry.ReloadTime * static_cast<float>(std::min(Missing, std::max(HeldCount(Ammo, Entry.AmmoDefinition), 1))) / static_cast<float>(Entry.ClipSize);
+        const int32_t Shells = Entry.bInfiniteAmmo ? Missing : std::min(Missing, std::max(HeldCount(Ammo, Entry.AmmoDefinition), 1));
+        Time = Entry.ReloadTime * static_cast<float>(Shells) / static_cast<float>(Entry.ClipSize);
     }
     StopFiring();
     ReloadIndex = EquippedIndex;
@@ -4206,11 +4215,14 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         else if (Now >= ReloadUntil)
         {
             CancelReload();
-            int32_t& Reserve = HeldCount(Ammo, Entry.AmmoDefinition);
-            const int32_t Loaded = std::min(Reserve, std::max(Entry.ClipSize - Entry.LoadedAmmo, 0));
+            const int32_t Missing = std::max(Entry.ClipSize - Entry.LoadedAmmo, 0);
+            const int32_t Loaded = Entry.bInfiniteAmmo ? Missing : std::min(HeldCount(Ammo, Entry.AmmoDefinition), Missing);
             if (Loaded > 0)
             {
-                Reserve -= Loaded;
+                if (!Entry.bInfiniteAmmo)
+                {
+                    HeldCount(Ammo, Entry.AmmoDefinition) -= Loaded;
+                }
                 Entry.LoadedAmmo += Loaded;
                 Weapon->AmmoCount = Entry.LoadedAmmo;
                 Weapon->ForceNetUpdate();
@@ -4247,7 +4259,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         }
     }
 
-    const bool bHasReserve = FindHeldCount(Ammo, Entry.AmmoDefinition) > 0;
+    const bool bHasReserve = HasReserveFor(Entry);
     if (Entry.LoadedAmmo <= 0)
     {
         if (bHasReserve)
@@ -4272,7 +4284,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
         {
             const FCoreAthenaBotWeapon& Other = WeaponList[Index];
-            if (Index != EquippedIndex && Other.LoadedAmmo < Other.ClipSize && FindHeldCount(Ammo, Other.AmmoDefinition) > 0)
+            if (Index != EquippedIndex && Other.LoadedAmmo < Other.ClipSize && HasReserveFor(Other))
             {
                 NextWeaponSwitch = Now + 1.0f;
                 EquipWeapon(static_cast<int32_t>(Index));
@@ -6020,7 +6032,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
 #endif
 }
 
-bool FCoreAthenaBotController::GiveGrantedItem(UFortItemDefinition* Definition, int32_t Count)
+bool FCoreAthenaBotController::GiveGrantedItem(UFortItemDefinition* Definition, int32_t Count, bool bInfiniteAmmo)
 {
 #if WITH_SERVER_CODE
     // The weapons come loaded, as a granted weapon does; a gun the bot has no free slot for stays out (a grant adds, it
@@ -6031,7 +6043,66 @@ bool FCoreAthenaBotController::GiveGrantedItem(UFortItemDefinition* Definition, 
         return false;
     }
     const int32_t LoadedAmmo = Weapon ? GetWeaponInfo(Weapon).ClipSize : 0;
-    return GiveItem(Definition, Count, LoadedAmmo);
+    if (!GiveItem(Definition, Count, LoadedAmmo))
+    {
+        return false;
+    }
+    if (Weapon && bInfiniteAmmo)
+    {
+        for (FCoreAthenaBotWeapon& Held : WeaponList)
+        {
+            Held.bInfiniteAmmo |= Held.WeaponDefinition == Weapon;
+        }
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool FCoreAthenaBotController::RemoveGrantedItem(UFortItemDefinition* Definition)
+{
+#if WITH_SERVER_CODE
+    if (!Definition)
+    {
+        return false;
+    }
+    const FGuid EquippedGuid = !bPickaxeEquipped && WeaponList.IsValidIndex(EquippedIndex) ? WeaponList[EquippedIndex].ItemGuid : FGuid();
+    const int32_t RemovedWeapons = WeaponList.RemoveAll([Definition](const FCoreAthenaBotWeapon& Weapon) { return Weapon.WeaponDefinition == Definition; });
+    int32_t Removed = RemovedWeapons + Ammo.Remove(Definition) + Consumables.Remove(Definition);
+    if (const int32_t Kind = MaterialKindOf(Definition); Kind >= 0 && Materials[Kind] > 0)
+    {
+        Materials[Kind] = 0;
+        ++Removed;
+    }
+    if (Removed == 0)
+    {
+        return false;
+    }
+    if (HealingItem == Definition)
+    {
+        HealingItem = nullptr;
+    }
+    if (RemovedWeapons > 0)
+    {
+        CancelReload();
+        EquippedIndex = -1;
+        for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
+        {
+            if (WeaponList[Index].ItemGuid == EquippedGuid)
+            {
+                EquippedIndex = Index;
+            }
+        }
+        // The gun in its hands went: the pickaxe comes out until a weapon is given or found (ManageWeapon).
+        if (EquippedIndex < 0 && !bPickaxeEquipped)
+        {
+            EquippedWeapon = nullptr;
+            EquipPickaxe();
+        }
+    }
+    SyncSpectatorInventory();
+    return true;
 #else
     return false;
 #endif

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameFramework/Actor.h"
+#include "UObject/AssetPtr.h"
 
 class UClass;
 
@@ -12,6 +13,26 @@ struct FNavDataConfig
     DefineUProperty(float, AgentRadius)
     DefineUProperty(float, AgentHeight)
     DefineUProperty(FName, Name)
+
+private:
+    // UE 4.23 (10.10 CL-7955722 on) keeps the agent's class in the config property NavDataClass, a TSoftClassPtr, and
+    // leaves NavigationDataClass a transient that stays null on a server (10.40's SupportedAgents all read null there).
+    static inline Reflection::FMemberInfo Member_NavDataClass{ &StaticReflectionOwner, TEXT("NavDataClass"), sizeof(TAssetSubclassOf<UObject>), Reflection::EMemberKind::Value, nullptr,
+        Reflection::SoftPathGrowth<TAssetSubclassOf<UObject>> };
+
+public:
+    // FNavDataConfig::GetNavDataClass: NavDataClass where the build has it, NavigationDataClass before.
+    UClass* GetNavDataClass() const
+    {
+        if (Member_NavDataClass.IsAvailable())
+        {
+            if (UClass* Loaded = Reflection::AccessMember<TAssetSubclassOf<UObject>>(this, Member_NavDataClass).LoadSynchronous())
+            {
+                return Loaded;
+            }
+        }
+        return NavigationDataClass;
+    }
 };
 
 class ANavigationData : public AActor

@@ -57,6 +57,8 @@ namespace
     bool bTried = false;
     // The bots path on a navmesh the match's levels brought built (6.20's Deimos playlists), not on Core's own.
     bool bLevelNavData = false;
+    // The bots build on the agent's registered navmesh, which its level brought (10.10 to 10.40), not on Core's own.
+    bool bAdoptedNavData = false;
     FWeakObjectPtr NavDataPtr;
 
     double NowMs()
@@ -87,7 +89,7 @@ namespace
         for (int32_t Index = 0; Index < Agents.Num(); ++Index)
         {
             FNavDataConfig& Agent = Agents[Index];
-            UClass* DataClass = Agent.NavigationDataClass;
+            UClass* DataClass = Agent.GetNavDataClass();
             const float Radius = Agent.AgentRadius;
             Log::Info(L"Battle Royale navigation: agent {} {}: {}, radius {:.0f}, height {:.0f}", Index, static_cast<FName>(Agent.Name).ToString().ToStdString(), NameOf(DataClass), Radius, static_cast<float>(Agent.AgentHeight));
             if (!DataClass || !RecastClass || !DataClass->IsChildOf(RecastClass))
@@ -737,12 +739,15 @@ namespace
         return Count;
     }
 
-    // A registered recast navmesh of Agent's that came built with its level (its tiles are there before any generation
-    // ran), and how many tiles it has; null when the world has none.
-    ANavigationData* FindBuiltNavData(UNavigationSystem* NavSys, FNavDataConfig& Agent, int32_t& OutTiles)
+    // A registered recast navmesh of Agent's that came built over the island with its level (its tiles are there before
+    // any generation ran), and how many tiles it has; null when the world has none. OutAgentNavData is the agent's
+    // registered recast navmesh that isn't built over the island (10.10 to 10.40's Athena_Nav_Mall AthenaNavMesh-Deimos:
+    // 2.3 MB of tiles in 10.40's server-assets pak, against 81.6 MB for 6.20's island-wide Deimos_Gameplay).
+    ANavigationData* FindBuiltNavData(UNavigationSystem* NavSys, FNavDataConfig& Agent, const FBox& IslandBounds, int32_t& OutTiles, ANavigationData*& OutAgentNavData)
     {
         static UClass* RecastClass = ARecastNavMesh::StaticClass();
         OutTiles = 0;
+        OutAgentNavData = nullptr;
         // The navmesh's Detour mesh (GetRecastMesh) is read through offsets this finds once.
         if (!Finder::ResolveRecastNavMeshLive())
         {
@@ -759,16 +764,53 @@ namespace
                 || (std::fabs(Config.AgentRadius - Agent.AgentRadius) < 1.0f && std::fabs(Config.AgentHeight - Agent.AgentHeight) < 1.0f);
             const uint8_t* DetourNavMesh = static_cast<const uint8_t*>(reinterpret_cast<ARecastNavMesh*>(NavData)->GetRecastMesh());
             const int32_t Tiles = bSameAgent ? CountBuiltTiles(DetourNavMesh) : 0;
+            // Built over the island: a tenth of the island's tile columns at least (Core's bound; an island-wide
+            // navmesh has one or more layers in most of them, a point of interest's a few hundred).
+            const float TileSize = ARecastNavMesh::HasTileSettings() ? static_cast<float>(reinterpret_cast<ARecastNavMesh*>(NavData)->TileSizeUU) : 0.0f;
+            const FVector IslandSize = IslandBounds.Max - IslandBounds.Min;
+            const int32_t MinTiles = TileSize > 1.0f ? (std::max)(1, static_cast<int32_t>(std::ceil(IslandSize.X / TileSize) * std::ceil(IslandSize.Y / TileSize) / 10.0f)) : 1;
             Log::Info(L"Battle Royale navigation: the world has {} for agent {} (radius {:.0f}, height {:.0f}){}", NameOf(reinterpret_cast<UObject*>(NavData)),
                 static_cast<FName>(Config.Name).ToString().ToStdString(), static_cast<float>(Config.AgentRadius), static_cast<float>(Config.AgentHeight),
-                !bSameAgent ? std::wstring(L", not the bots'") : DetourNavMesh ? std::format(L", {} tiles built", Tiles) : std::wstring(L", no Detour navmesh yet"));
-            if (Tiles > 0)
+                !bSameAgent ? std::wstring(L", not the bots'") : DetourNavMesh ? std::format(L", {} tiles built ({} cover the island)", Tiles, MinTiles) : std::wstring(L", no Detour navmesh yet"));
+            if (Tiles >= MinTiles)
             {
                 OutTiles = Tiles;
                 return NavData;
             }
+            if (bSameAgent && !OutAgentNavData)
+            {
+                OutAgentNavData = NavData;
+            }
         }
         return nullptr;
+    }
+
+    // A navmesh's tile jobs, set before its generator is made.
+    void UseTileGenerationSettings(ANavigationData* NavData)
+    {
+        // Each tile's geometry gathered on the game thread as its job is made (FRecastTileGenerator::Setup's GatherGeometry,
+        // the engine's default), the build itself still on a worker thread, a few jobs at once. FortNavMesh gathers it on the tile
+        // jobs' worker threads (bDoFullyAsyncNavDataGathering), and with lazy gathering a landscape component's slice for a
+        // tile is written into the component's one shared FNavigationRelevantData (3.1's DoAsyncGeometryGathering 0x1E3F3B0:
+        // GatherGeometrySlice, StoreCollisionCache appending to its CollisionData, then emptying it). Two jobs over the same
+        // component (any two neighbouring tiles) race on it: the second append breaks the first's header, and
+        // FNavigationRelevantData::IsCollisionDataValid (0x1E1D190) logs "NavOctree element has corrupted collision data!
+        // Owner:LandscapeHeightfieldCollisionComponent_N Bounds:IsValid=false" (402 times in one 3.1 match) and the tile is
+        // built without the ground. A tile emptied by the other job before its append loses the ground without the error.
+        if (ARecastNavMesh::HasTileGenerationSettings())
+        {
+            ARecastNavMesh* RecastNavMesh = reinterpret_cast<ARecastNavMesh*>(NavData);
+            const bool bWasAsync = RecastNavMesh->bDoFullyAsyncNavDataGathering;
+            const int32_t WasJobs = RecastNavMesh->MaxSimultaneousTileGenerationJobsCount;
+            RecastNavMesh->bDoFullyAsyncNavDataGathering = false;
+            RecastNavMesh->MaxSimultaneousTileGenerationJobsCount = std::clamp(WasJobs, 1, MaxTileGenerationJobs);
+            Log::Info(L"Battle Royale navigation: {} gathers tile geometry on the game thread (was {}), {} tile jobs at once (was {})", NameOf(NavData),
+                bWasAsync ? L"on the jobs' threads" : L"on the game thread", static_cast<int32_t>(RecastNavMesh->MaxSimultaneousTileGenerationJobsCount), WasJobs);
+        }
+        else
+        {
+            Log::Warning(L"Battle Royale navigation: {} has no tile generation settings; its landscape tiles may be built without the ground", NameOf(NavData));
+        }
     }
 
     bool HasTileAt(const uint8_t* NavMesh, uint64_t Key)
@@ -1410,6 +1452,7 @@ void UAthenaNavSystem::ResetForNewMatch()
     bReady = false;
     bTried = false;
     bLevelNavData = false;
+    bAdoptedNavData = false;
     NavDataPtr = FWeakObjectPtr();
     ResetTileCacheForNewMatch();
 }
@@ -1443,7 +1486,7 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds
         return false;
     }
     FNavDataConfig& Agent = NavSys->SupportedAgents[AgentIndex];
-    UClass* DataClass = Agent.NavigationDataClass;
+    UClass* DataClass = Agent.GetNavDataClass();
 
     // 6.20's Fortnitemares (the Deimos playlists): their additional level, Deimos_Gameplay, brings the island's navmesh
     // built for this agent (AthenaNavMesh-Fiend, 51,211 tiles in the CL's Core-ServerAssets pak; the PC cook's copy of the
@@ -1454,7 +1497,8 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds
     // would drop its built tiles away from the bots (a match measured 35 of the 35 fragments on it as the first bot
     // spawned, none 30 s later), so the bots path on that navmesh, as it is: no navmesh of Core's, no tile cache.
     int32_t LevelTiles = 0;
-    if (ANavigationData* LevelNavData = FindBuiltNavData(NavSys, Agent, LevelTiles))
+    ANavigationData* AgentNavData = nullptr;
+    if (ANavigationData* LevelNavData = FindBuiltNavData(NavSys, Agent, IslandBounds, LevelTiles, AgentNavData))
     {
         NavDataPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(LevelNavData));
         bLevelNavData = true;
@@ -1490,6 +1534,29 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds
         return false;
     }
 
+    // 10.10 to 10.40: Athena_Nav_Mall's AthenaNavMesh-Deimos is registered for the agent already (one of the player's
+    // size, radius 34 height 110), built around the Mall only, so a navmesh of Core's for the same agent would be refused
+    // (UNavigationSystemV1::RegisterNavData: RegistrationFailed_AgentAlreadySupported) and the bots had no navigation.
+    // The bots build on that navmesh instead, around their invokers: made dynamic here, and its generator is made again
+    // with the invoker flag set by the navigation system's RebuildAll (ANavigationData::RebuildAll's
+    // ConditionalConstructGenerator) as the lock is released in Tick. Epic's 10.40 Battle Royale server bots aren't Core's,
+    // so this is Core's best match of 8.30's invoker navigation on the build's own navmesh.
+    if (AgentNavData)
+    {
+        if (ANavigationData::HasRuntimeGeneration())
+        {
+            Log::Info(L"Battle Royale navigation: {} runtime generation {} -> dynamic", NameOf(AgentNavData), static_cast<int32_t>(AgentNavData->RuntimeGeneration));
+            AgentNavData->RuntimeGeneration = RuntimeDynamic;
+        }
+        UseTileGenerationSettings(AgentNavData);
+        NavDataPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(AgentNavData));
+        bAdoptedNavData = true;
+        bInitialized = true;
+        Log::Info(L"Battle Royale navigation: {} is agent {}'s registered navmesh, not built over the island: the bots build its tiles around them ({:.0f} ms)", NameOf(AgentNavData),
+            AgentIndex, NowMs() - Started);
+        return true;
+    }
+
     // The navmesh, as AFortNavigationGraph::FindOrSpawn spawns the Zone's graph: the agent's class and config, made
     // dynamic (the runtime tiles need a generator), then registered.
     FActorSpawnParameters SpawnInfo;
@@ -1507,29 +1574,7 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds
         Log::Info(L"Battle Royale navigation: {} runtime generation {} -> dynamic", NameOf(NavData), static_cast<int32_t>(NavData->RuntimeGeneration));
         NavData->RuntimeGeneration = RuntimeDynamic;
     }
-    // Each tile's geometry gathered on the game thread as its job is made (FRecastTileGenerator::Setup's GatherGeometry,
-    // the engine's default), the build itself still on a worker thread, a few jobs at once. FortNavMesh gathers it on the tile
-    // jobs' worker threads (bDoFullyAsyncNavDataGathering), and with lazy gathering a landscape component's slice for a
-    // tile is written into the component's one shared FNavigationRelevantData (3.1's DoAsyncGeometryGathering 0x1E3F3B0:
-    // GatherGeometrySlice, StoreCollisionCache appending to its CollisionData, then emptying it). Two jobs over the same
-    // component (any two neighbouring tiles) race on it: the second append breaks the first's header, and
-    // FNavigationRelevantData::IsCollisionDataValid (0x1E1D190) logs "NavOctree element has corrupted collision data!
-    // Owner:LandscapeHeightfieldCollisionComponent_N Bounds:IsValid=false" (402 times in one 3.1 match) and the tile is
-    // built without the ground. A tile emptied by the other job before its append loses the ground without the error.
-    if (ARecastNavMesh::HasTileGenerationSettings())
-    {
-        ARecastNavMesh* RecastNavMesh = reinterpret_cast<ARecastNavMesh*>(NavData);
-        const bool bWasAsync = RecastNavMesh->bDoFullyAsyncNavDataGathering;
-        const int32_t WasJobs = RecastNavMesh->MaxSimultaneousTileGenerationJobsCount;
-        RecastNavMesh->bDoFullyAsyncNavDataGathering = false;
-        RecastNavMesh->MaxSimultaneousTileGenerationJobsCount = std::clamp(WasJobs, 1, MaxTileGenerationJobs);
-        Log::Info(L"Battle Royale navigation: {} gathers tile geometry on the game thread (was {}), {} tile jobs at once (was {})", NameOf(NavData),
-            bWasAsync ? L"on the jobs' threads" : L"on the game thread", static_cast<int32_t>(RecastNavMesh->MaxSimultaneousTileGenerationJobsCount), WasJobs);
-    }
-    else
-    {
-        Log::Warning(L"Battle Royale navigation: {} has no tile generation settings; its landscape tiles may be built without the ground", NameOf(NavData));
-    }
+    UseTileGenerationSettings(NavData);
     NavSys->RequestRegistration(NavData, true);
     NavDataPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(NavData));
     Log::Info(L"Battle Royale navigation: {} for agent {} over the island, registering ({:.0f} ms)", NameOf(NavData), AgentIndex, NowMs() - Started);
@@ -1580,7 +1625,8 @@ void UAthenaNavSystem::Tick(UWorld* World)
     // left out runs here, the navigation system's own.
     const bool bWasLocked = NavSys->IsNavigationBuildingLocked();
     NavSys->ReleaseInitialBuildingLock();
-    const bool bRebuildLeftOut = !bWasLocked && ARecastNavMesh::HasNavMeshOriginOffset();
+    // An adopted navmesh is always rebuilt: that remakes its generator with the invoker flag (see InitializeForBots).
+    const bool bRebuildLeftOut = bAdoptedNavData || (!bWasLocked && ARecastNavMesh::HasNavMeshOriginOffset());
     if (bRebuildLeftOut)
     {
         NavSys->RebuildAll();

@@ -2,17 +2,13 @@
 #include "Player/FortPlayerControllerZone.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
-#include "Abilities/GameplayAbility.h"
 #include "AttributeSet.h"
 #include "Abilities/FortAbilitySet.h"
-#include "Components/SceneComponent.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameState.h"
 #include "FortRuntimeOptions.h"
-#include "GameplayAbilitySpec.h"
-#include "GameplayTagContainer.h"
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
@@ -21,8 +17,6 @@
 #include "Log.h"
 #include "Missions/FortMissionLibrary.h"
 #include "Natives.h"
-#include "Pawns/FortPawn.h"
-#include "Pawns/FortPlayerPawn.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortPlayerState.h"
 #include "Templates/Casts.h"
@@ -31,9 +25,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
-
-#include <format>
-#include <string>
 
 void AFortPlayerControllerZone::ServerTriggerSetupTeleportCameraEvent_Implementation()
 {
@@ -673,124 +664,4 @@ void AFortPlayerControllerZone::HookVTables()
 void AFortPlayerControllerZone::ServerTriggerSetupTeleportCameraEvent_ImplementationHK(AFortPlayerControllerZone* This)
 {
     This->ServerTriggerSetupTeleportCameraEvent_Implementation();
-}
-
-// TEMPORARY (#927 diagnostic, owner OK'd 2026-12-05; remove with the #927 fix). Save the World riders couldn't leave a
-// hoverboard. The exit is ability driven (11.10, all intact): the board's JackalExit sends ServerAttemptExitVehicle, whose
-// implementation removes the rider's effects with Gameplay.Action.Player.AthenaInVehicle (GE_AthenaInVehicle, applied by
-// GA_AthenaEnterVehicle on the way in); GA_AthenaInVehicle (triggered while the tag is present) then ends and activates
-// GA_AthenaExitVehicle, which calls ServerOnExitVehicle. This logs that state before and after the build's own function.
-namespace
-{
-    std::wstring DescribeExitVehicleState(AFortPlayerControllerZone* Controller)
-    {
-        AFortPawn* Pawn = Cast<AFortPawn>(static_cast<APawn*>(Controller->Pawn));
-        UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
-        if (!AbilitySystem)
-        {
-            return Pawn ? L"its pawn has no ability system" : L"no pawn";
-        }
-
-        FGameplayTagContainer InVehicleTag;
-        InVehicleTag.AddTag(FGameplayTag{ FName(L"Gameplay.Action.Player.AthenaInVehicle") });
-        std::wstring State = std::format(L"pawn {}, ASC {}: AthenaInVehicle tag {}", reinterpret_cast<UObject*>(Pawn)->GetName().ToStdString(),
-            reinterpret_cast<UObject*>(AbilitySystem)->GetName().ToStdString(), AbilitySystem->HasAllMatchingGameplayTags(InVehicleTag) ? L"present" : L"absent");
-
-        UClass* InVehicleEffect = FindObject<UClass>(nullptr, L"/Game/Athena/DrivableVehicles/GE_AthenaInVehicle.GE_AthenaInVehicle_C");
-        State += InVehicleEffect ? std::format(L", GE_AthenaInVehicle active {}", AbilitySystem->GetGameplayEffectCount(InVehicleEffect, nullptr, true))
-                                 : std::wstring(L", GE_AthenaInVehicle not loaded");
-
-        // The seat the game's own exit clears last: AFortPlayerPawn::ServerOnExitVehicle empties VehicleStateLocal only
-        // after the vehicle's OnExitVehicle has run. A rider still in it is still seated, whatever the effects say.
-        AFortPlayerPawn* const Rider = Cast<AFortPlayerPawn>(Pawn);
-        AActor* const SeatedIn = Rider && AFortPlayerPawn::HasVehicleStateLocal() ? Rider->VehicleStateLocal.Vehicle : nullptr;
-        State += SeatedIn ? std::format(L", VehicleStateLocal {}", reinterpret_cast<UObject*>(SeatedIn)->GetName().ToStdString()) : std::wstring(L", VehicleStateLocal none");
-        if (USceneComponent* const Root = Pawn->GetRootComponent())
-        {
-            if (UObject* const AttachedTo = reinterpret_cast<UObject*>(Root->AttachParent))
-            {
-                State += std::format(L", attached to {}", AttachedTo->GetName().ToStdString());
-            }
-        }
-
-        int32_t Abilities = 0;
-        TStructArray<FGameplayAbilitySpec>& Items = AbilitySystem->ActivatableAbilities.Items;
-        for (int32_t Index = 0; Index < Items.Num(); ++Index)
-        {
-            FGameplayAbilitySpec& Spec = Items[Index];
-            UGameplayAbility* Ability = Spec.Ability;
-            ++Abilities;
-            if (!Ability)
-            {
-                continue;
-            }
-            const std::wstring ClassName = reinterpret_cast<UObject*>(Ability)->GetClass()->GetName().ToStdString();
-            if (ClassName.find(L"Vehicle") != std::wstring::npos)
-            {
-                const uint8_t ActiveCount = Spec.ActiveCount;
-                State += std::format(L", {} (active {})", ClassName, ActiveCount);
-            }
-        }
-        State += std::format(L", {} abilities in all", Abilities);
-        return State;
-    }
-
-    // The same state, logged later: the exit's ability chain runs over its own frames and a hold can last longer than half
-    // a second, so one instant after the request can't say whether the seat was given up. Only "VehicleStateLocal none" is
-    // conclusive; a vehicle's name means the exit had not finished by then.
-    void LogExitVehicleStateLater(AFortPlayerControllerZone* Controller, float Delay)
-    {
-        UWorld* const World = Controller ? Controller->GetWorld() : nullptr;
-        if (!World)
-        {
-            return;
-        }
-        FTimerHandle Handle;
-        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AFortPlayerControllerZone>(Controller), Delay]()
-        {
-            if (AFortPlayerControllerZone* const StillThere = WeakThis.Get())
-            {
-                Log::Info(L"#927 diagnostic: {} {:.1f}s after ServerAttemptExitVehicle: {}", StillThere->GetName().ToStdString(), Delay, DescribeExitVehicleState(StillThere));
-            }
-        }), Delay, false);
-    }
-}
-
-void AFortPlayerControllerZone::HookExitVehicleDiagnosticVTables()
-{
-    UFunction* ExitFunction = FindStaticFunction_ServerAttemptExitVehicle();
-    UObject* ZoneDefault = ExitFunction ? StaticClass()->GetDefaultObject(false) : nullptr;
-    void** ZoneVTable = ZoneDefault ? *reinterpret_cast<void***>(ZoneDefault) : nullptr;
-    const int32_t Index = ZoneVTable ? Finder::ImplementationIndex(ExitFunction) : -1;
-    if (Index < 0 || !ZoneVTable[Index] || ZoneVTable[Index] == Natives::SharedEmptyFunction)
-    {
-        return;
-    }
-
-    ServerAttemptExitVehicle_ImplementationOG = reinterpret_cast<decltype(ServerAttemptExitVehicle_ImplementationOG)>(ZoneVTable[Index]);
-    int32_t Swapped = 0;
-    for (TObjectIterator<UClass> It; It; ++It)
-    {
-        UClass* Class = *It;
-        UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
-        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-        if (VTable && VTable[Index] == reinterpret_cast<void*>(ServerAttemptExitVehicle_ImplementationOG))
-        {
-            Swapped += Hooks::SwapVTable(L"AFortPlayerControllerZone::ServerAttemptExitVehicle_Implementation (TEMPORARY #927 diagnostic)", VTable, Index,
-                reinterpret_cast<void*>(&ServerAttemptExitVehicle_ImplementationHK)) ? 1 : 0;
-        }
-    }
-    Log::Info(L"Finder: AFortPlayerControllerZone::ServerAttemptExitVehicle_Implementation slot 0x{:X}: TEMPORARY #927 diagnostic in {} controller classes", Index, Swapped);
-}
-
-void AFortPlayerControllerZone::ServerAttemptExitVehicle_ImplementationHK(AFortPlayerControllerZone* This)
-{
-    Log::Info(L"#927 diagnostic: {} asks to leave its vehicle; before: {}", This->GetName().ToStdString(), DescribeExitVehicleState(This));
-    ServerAttemptExitVehicle_ImplementationOG(This);
-    Log::Info(L"#927 diagnostic: {} after ServerAttemptExitVehicle: {}", This->GetName().ToStdString(), DescribeExitVehicleState(This));
-    // The game's exit finishes a frame or more later: its ability chain ends with ServerOnExitVehicle, which empties the
-    // pawn's VehicleStateLocal after the vehicle's OnExitVehicle has run. Two samples, so a slow exit isn't mistaken for a
-    // seat never given up, and the first log says which (#927).
-    LogExitVehicleStateLater(This, 0.5f);
-    LogExitVehicleStateLater(This, 3.0f);
 }

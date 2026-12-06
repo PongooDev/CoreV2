@@ -719,8 +719,6 @@ static void InstallHooks()
             AFortAthenaVehicle::HookVehicleInterfaceVTables();
             AFortPlayerController::HookForceEquipValidWeaponVTables();
             UFortGameplayAbility::HookVehicleWeaponNative();
-            // TEMPORARY (#927 diagnostic, owner OK'd 2026-12-05; remove with the #927 fix).
-            AFortPlayerControllerZone::HookExitVehicleDiagnosticVTables();
         }
         if (SuspendHeartBeat.IsSuspended())
         {

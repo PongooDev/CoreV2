@@ -1290,6 +1290,43 @@ namespace
         return *reinterpret_cast<UObject* const*>(Value);
     }
 
+    // How long a weapon just taken out stays unable to fire: AFortWeapon's equip (11.30 0x892AFD4B0) sets
+    // bIsEquippingWeapon and starts EquippingTimerHandle for what the pawn's PlayAnimMontage(EquipAnimation,
+    // EquipAnimRate) returns, and ACharacter::PlayAnimMontage takes Montage_Play's default MontageLength (11.30's
+    // callers all pass 0), so the timer is the montage's SequenceLength whatever the rate. 0.5 s, Core's old guess, for
+    // a weapon without an equip montage; past 5 s the montage isn't an equip (no Battle Royale weapon's is that long).
+    float EquipTimeOf(AFortWeapon* Weapon)
+    {
+        constexpr float DefaultEquipTime = 0.5f;
+        UObject* Montage = ObjectOf(reinterpret_cast<UObject*>(Weapon), L"EquipAnimation");
+        UAnimMontage* AnimMontage = Montage ? Cast<UAnimMontage>(Montage) : nullptr;
+        const float Length = AnimMontage ? AnimMontage->GetMember_SequenceLength() : 0.0f;
+        return Length > 0.0f && Length <= 5.0f ? Length : DefaultEquipTime;
+    }
+
+    // An individual-bullet reload of Shells shells: AFortWeapon's reload play rate (11.30 0x892AEEDC0) plays the
+    // ReloadAnimation's start, loop and end sections (0, 1, 2) with the loop once per bullet of a full magazine
+    // (GetBulletsPerClip) in ReloadTime, and the loop repeats only for the shells loaded. 0 when the montage hasn't
+    // the three sections.
+    float IndividualReloadTimeOf(AFortWeapon* Weapon, float ReloadTime, int32_t ClipSize, int32_t Shells)
+    {
+        UObject* Montage = ObjectOf(reinterpret_cast<UObject*>(Weapon), L"ReloadAnimation");
+        UAnimMontage* AnimMontage = Montage ? Cast<UAnimMontage>(Montage) : nullptr;
+        if (!AnimMontage || !AnimMontage->IsValidSectionIndex(2) || ClipSize <= 0)
+        {
+            return 0.0f;
+        }
+        const float Start = AnimMontage->GetSectionLength(0);
+        const float Loop = AnimMontage->GetSectionLength(1);
+        const float End = AnimMontage->GetSectionLength(2);
+        const float FullMagazine = Start + Loop * static_cast<float>(ClipSize) + End;
+        if (Start < 0.0f || Loop <= 0.0f || End < 0.0f || FullMagazine <= 0.0f)
+        {
+            return 0.0f;
+        }
+        return ReloadTime * (Start + Loop * static_cast<float>(Shells) + End) / FullMagazine;
+    }
+
     int32_t BulletsPerClip(AFortWeapon* Weapon)
     {
         UFunction* Function = Weapon ? AFortWeapon::FindStaticFunction_GetBulletsPerClip() : nullptr;
@@ -4130,8 +4167,8 @@ void FCoreAthenaBotController::EquipWeapon(int32_t Index)
     EquippedWeapon = Weapon;
     EquippedIndex = Index;
     bPickaxeEquipped = false;
-    // A player can't fire a gun until it's out (its equip animation, about half a second 🟡).
-    EquipReadyTime = LastTickTime + 0.5f;
+    // A player can't fire a gun until it's out: the weapon's own equip time (EquipTimeOf).
+    EquipReadyTime = LastTickTime + EquipTimeOf(Weapon);
 #endif
 }
 
@@ -4158,9 +4195,14 @@ void FCoreAthenaBotController::StartReload(float Now)
     float Time = Entry.ReloadTime;
     if (Entry.bReloadIndividualBullets && Entry.ClipSize > 0)
     {
-        // A shell at a time 🟡 (ReloadTime taken as a full magazine's).
+        // A shell at a time; ReloadTime is a full magazine's (IndividualReloadTimeOf). Without the montage's sections,
+        // the shells' share of it.
         const int32_t Shells = Entry.bInfiniteAmmo ? Missing : std::min(Missing, std::max(HeldCount(Ammo, Entry.AmmoDefinition), 1));
-        Time = Entry.ReloadTime * static_cast<float>(Shells) / static_cast<float>(Entry.ClipSize);
+        Time = IndividualReloadTimeOf(EquippedWeapon.Get(), Entry.ReloadTime, Entry.ClipSize, Shells);
+        if (Time <= 0.0f)
+        {
+            Time = Entry.ReloadTime * static_cast<float>(Shells) / static_cast<float>(Entry.ClipSize);
+        }
     }
     StopFiring();
     ReloadIndex = EquippedIndex;

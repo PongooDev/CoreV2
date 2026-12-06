@@ -263,7 +263,7 @@ struct FCoreAthenaBotWeapon
     float FiringRate = 2.0f;
     float ReloadTime = 1.6f;
     // EFortWeaponReloadType::ReloadIndividualBullets: a pump shotgun or a revolver loads its shells one at a time, so a
-    // partial reload takes its share of ReloadTime.
+    // partial reload is shorter than ReloadTime (a full magazine's).
     bool bReloadIndividualBullets = false;
     ECoreAthenaBotWeaponType Type = ECoreAthenaBotWeaponType::Other;
     // The stats row's AI ranges (FFortBaseWeaponStats::MinPreferredRange, MaxPreferredRange, MaxActualRange): where the
@@ -608,7 +608,7 @@ private:
     // Where a weapon found on the floor would go: -1 a free slot, an index the weapon it replaces, -2 not wanted.
     int32_t WeaponSlotFor(UFortWeaponItemDefinition* Definition) const;
     void EquipWeapon(int32_t Index);
-    // The held weapon's reload: its stats row's ReloadTime (a share of it for a partial individual-bullet reload).
+    // The held weapon's reload: its stats row's ReloadTime (less for a partial individual-bullet reload).
     void StartReload(float Now);
     void CancelReload();
     // In a fight: an enemy in sight, or hurt in the last few seconds (outside the storm).

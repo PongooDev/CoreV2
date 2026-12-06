@@ -24097,6 +24097,52 @@ uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t B
             return reinterpret_cast<uint8_t*>(WithId + 7);
         }
     }
+    // 11.30 (CL-10708866 0x1292940) has no "Unable to retrieve..." string: the step names the bot by its UFortBotNameSettings
+    // (EBotNamingMode; a game participant's default is RealName). It is the only function with the ANSI literals "NPC" (an
+    // Override name left empty) and "_{0}" (bAddPlayerIDSuffix). RealName calls the same stripped pick with an account
+    // id, the controller in rsi: mov rcx, [rsi+CachedBotManager] ... lea rdx, [rsi+BotPlayerName]; call 0x16148C0 (at
+    // 0x1292C83). Left empty, the name fell to the step's Anonymous mode for every bot.
+    if (!Function && BotPlayerNameOffset > 0 && CachedBotManagerOffset > 0)
+    {
+        uintptr_t Step = 0;
+        int32_t Steps = 0;
+        const std::vector<uintptr_t> SuffixRefs = Finder::StringRefs("_{0}");
+        for (const uintptr_t NpcRef : Finder::StringRefs("NPC"))
+        {
+            const uintptr_t Candidate = Finder::FunctionStart(NpcRef);
+            const bool bBoth = Candidate && std::any_of(SuffixRefs.begin(), SuffixRefs.end(), [Candidate](uintptr_t Ref) { return Finder::FunctionStart(Ref) == Candidate; });
+            if (bBoth && Candidate != Step)
+            {
+                Step = Candidate;
+                ++Steps;
+            }
+        }
+        const uintptr_t End = Steps == 1 ? Finder::FunctionEnd(Step) : 0;
+        uintptr_t WithId = 0;
+        for (const int32_t Rex : { 0x48, 0x49 })
+        {
+            // lea rdx, [base+BotPlayerName] (ModRM 10 010 bbb), then the call.
+            for (uintptr_t At = End ? Step : 0; !WithId && At;)
+            {
+                At = FindInstruction(At, End, { Rex, 0x8D, -1, Name & 0xFF, (Name >> 8) & 0xFF, (Name >> 16) & 0xFF, (Name >> 24) & 0xFF, 0xE8 });
+                WithId = At && (Byte(At + 2) & 0xF8) == 0x90 ? At : 0;
+                At = At ? At + 1 : 0;
+            }
+        }
+        const uintptr_t PickWithId = WithId ? Finder::RelativeTarget(WithId + 7, 1, 5) : 0;
+        const bool bManagerLoad = WithId && (FindInstruction(Step, WithId, { 0x48, 0x8B, -1, Manager & 0xFF, (Manager >> 8) & 0xFF, (Manager >> 16) & 0xFF, (Manager >> 24) & 0xFF })
+            || FindInstruction(Step, WithId, { 0x49, 0x8B, -1, Manager & 0xFF, (Manager >> 8) & 0xFF, (Manager >> 16) & 0xFF, (Manager >> 24) & 0xFF }));
+        if (bManagerLoad && IsInText(PickWithId)
+            && Finder::BodyIs(PickWithId, { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x83, 0x7A, 0x0C, 0x00, 0x49, 0x8B, 0xD8, 0x48, 0x8B, 0xC2, 0xC7, 0x42, 0x08, 0x00, 0x00, 0x00, 0x00 }))
+        {
+            bOutTakesAccountId = true;
+            Log::Info(L"Finder: the bot controller's name step 0x{:X} (UFortBotNameSettings) calls the bot manager's name pick 0x{:X} (stripped: it only empties the name and the account id) at 0x{:X}",
+                Step - Finder::ImageBase(), PickWithId - Finder::ImageBase(), WithId + 7 - Finder::ImageBase());
+            return reinterpret_cast<uint8_t*>(WithId + 7);
+        }
+        Log::Info(L"Finder: the bot controller's UFortBotNameSettings name step not found ({} candidate(s), 0x{:X}, pick 0x{:X})", Steps, Step ? Step - Finder::ImageBase() : 0,
+            PickWithId ? PickWithId - Finder::ImageBase() : 0);
+    }
     // A leaf without unwind data: cmp dword [rdx+0Ch], 0; mov rax, rdx; mov dword [rdx+8], 0 (FString::Reset of the out name).
     const bool bStripped = IsInText(Pick) && Finder::BodyIs(Pick, { 0x83, 0x7A, 0x0C, 0x00, 0x48, 0x8B, 0xC2, 0xC7, 0x42, 0x08, 0x00, 0x00, 0x00, 0x00 });
     if (!bManager || !bStripped)

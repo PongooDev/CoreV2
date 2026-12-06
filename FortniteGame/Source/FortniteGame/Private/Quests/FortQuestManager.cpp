@@ -966,6 +966,36 @@ namespace
         return Added;
     }
 
+    // The row's tag names: its parsed FStrings before 11.30, its containers' tags from 11.30 (CL-10708866 dropped the
+    // FStrings, so reading them is a fatal "member not available").
+    FRowTags RowTagNamesOf(const FFortQuestObjectiveStatTableRow* Row)
+    {
+        if (!FFortQuestObjectiveStatTableRow::HasTagContainers())
+        {
+            return RowTagsOf(Row);
+        }
+        const auto NamesOf = [](const FGameplayTagContainer& Container)
+        {
+            TArray<FName> Names;
+            for (const FGameplayTag& Tag : Container.GameplayTags)
+            {
+                Names.Add(Tag.TagName);
+            }
+            return Names;
+        };
+        FRowTags Tags;
+        Tags.Target = NamesOf(Row->TargetTagContainer);
+        Tags.Source = NamesOf(Row->SourceTagContainer);
+        Tags.Context = NamesOf(Row->ContextTagContainer);
+        return Tags;
+    }
+
+    bool IsOnlyTag(const TArray<FName>& Names, const wchar_t* Tag)
+    {
+        const FName Wanted(Tag, FNAME_Find);
+        return Names.Num() == 1 && !Wanted.IsNone() && Names[0] == Wanted;
+    }
+
     bool HasAllTags(const TArray<FName>& Wanted, const FGameplayTagContainer& Tags)
     {
         return std::all_of(Wanted.begin(), Wanted.end(), [&Tags](FName Name)
@@ -1272,17 +1302,13 @@ namespace
         const uint8_t Type = static_cast<uint8_t>(Row->Type);
         if (Type == EFortQuestObjectiveStatEvent::GetKill())
         {
-            const FString& SourceTags = Row->SourceTags;
             const FString& Condition = Row->Condition;
-            const FString& TargetTags = Row->TargetTags;
-            const TArray<FName> Targets = ParseTagNames(TargetTags);
-            const bool bPlayerTarget = Targets.Num() == 1 && Targets[0] == FName(L"Homebase.Class", FNAME_Find);
-            return SourceTags.ToStdString() == L"Homebase.Class" && bPlayerTarget && Condition.Len() == 0;
+            const FRowTags Tags = RowTagNamesOf(Row);
+            return IsOnlyTag(Tags.Source, L"Homebase.Class") && IsOnlyTag(Tags.Target, L"Homebase.Class") && Condition.Len() == 0;
         }
         // A Creative match has no results (no place), so its AthenaRank (context Athena.Creative) is the quest manager's
         // (AFortGameModeAthena::SendCreativeRankStatEvent, #676).
-        const FString& ContextTags = Row->ContextTags;
-        return EFortQuestObjectiveStatEvent{ Type }.ToString().ends_with(L"AthenaRank") && !EqualsIgnoreCase(ContextTags.ToStdString(), L"Athena.Creative");
+        return EFortQuestObjectiveStatEvent{ Type }.ToString().ends_with(L"AthenaRank") && !IsOnlyTag(RowTagNamesOf(Row).Context, L"Athena.Creative");
     }
 
     // The pending progress of the objectives Core-Backend counts from the match's results is held back, not sent, and

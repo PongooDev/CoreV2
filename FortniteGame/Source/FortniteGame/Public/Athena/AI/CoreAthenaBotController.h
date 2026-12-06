@@ -1013,6 +1013,10 @@ private:
     FVector ProgressGoal;
     float ProgressDistance = -1.0f;
     float ProgressSince = 0.0f;
+    // FreeItself already tried since the bot last came nearer (once per stretch without progress), and how many give-ups
+    // in a row near the same spot on the way into the safe zone (each walks a longer detour, side to side).
+    bool bFreedSinceProgress = false;
+    int32_t StormGiveUpsInARow = 0;
     // Where the bot has been held, within a couple of metres, since when (-1: it is moving on): twitching back and forth
     // against a wall moves it more than the 60 cm check between two looks, and isn't caught by that.
     FVector ConfineAnchor;

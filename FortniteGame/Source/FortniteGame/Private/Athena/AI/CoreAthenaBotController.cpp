@@ -6323,13 +6323,15 @@ bool FCoreAthenaBotController::ShouldHeadForSafeZone(float Now) const
     // The storm's edge closes in from where it is to the next circle by SafeZoneFinishShrinkTime (it waits, then
     // shrinks at a steady pace): a bot inside the circle now that heads straight in, getting there by then, stays ahead
     // of it all the way. So it sets off once the time left is what the run takes: at a pace below a sprint's (paths
-    // aren't straight) 🟡, with 15 s to spare 🟡. A circle that finished closing has its next one set at the next phase.
+    // aren't straight: 3-3.5 m/s over whole runs to the circle in CoreV2 #968's 5.40 log, sprinting at 4.1 with stops at
+    // walls; at 4 m/s, 50v50's 600 s shrink, its edge at 3.8 m/s, caught them from behind) 🟡, with 15 s to spare 🟡.
+    // A circle that finished closing has its next one set at the next phase.
     const float Finish = Manager->GetSafeZoneFinishShrinkTime();
     if (Finish <= Now || Finish - Now > 1800.0f)
     {
         return false;
     }
-    constexpr float RunSpeed = 400.0f;
+    constexpr float RunSpeed = 300.0f;
     constexpr float Spare = 15.0f;
     return Now + Remaining / RunSpeed + Spare >= Finish;
 }
@@ -9775,8 +9777,6 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
         SearchUntil = 0.0f;
         NextContainerSearch = Now + 6.0f;
         const bool bAgain = Now - LastGiveUpTime < 30.0f && Dist2D(Location, LastGiveUpLocation) < 1500.0f;
-        LastGiveUpTime = Now;
-        LastGiveUpLocation = Location;
         if (bAgain && Goal == ECoreAthenaBotGoal::TravelToPOI && NextPOI >= 0)
         {
             const FCoreAthenaBotLandingSpot* Spot = Manager->GetPOI(NextPOI);
@@ -9791,13 +9791,39 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
         }
         // The detour: 7 m off to a side or back, away from the way that didn't go.
         const FVector Away = bHasMoveGoal ? Direction2D(MoveGoal, Location) : FVector();
-        const float Angle = Away.SizeSquared() > 0.01f ? std::atan2(Away.Y, Away.X) + RandomRange(-1.6f, 1.6f) : RandomRange(0.0f, 6.2831853f);
+        float Angle = Away.SizeSquared() > 0.01f ? std::atan2(Away.Y, Away.X) + RandomRange(-1.6f, 1.6f) : RandomRange(0.0f, 6.2831853f);
+        float DetourDistance = 700.0f;
+        float DetourSeconds = 3.0f;
+        // The safe zone is the one goal it can't give up: stuck again near the same spot on its way in, it goes round
+        // the cliff, pit or building that holds it, 15 m to one side, then 30 m to the other, then 45 m, side to side. The 7 m detour
+        // led back onto the same legs into the same trap (CoreV2 #968, 5.40 50v50: 14 bots held 1.5-5 minutes at one
+        // spot heading for the circle, all dead to the storm within 3 s; 7 and 5 more at two other spots). 21.40's
+        // _Movement does the same with its unstuck steering attempts (HandleUnstuckSteering, each a new direction).
+        if (Goal == ECoreAthenaBotGoal::Storm && Away.SizeSquared() > 0.01f)
+        {
+            const bool bStuckHereBefore = Now - LastGiveUpTime < 60.0f && Dist2D(Location, LastGiveUpLocation) < 2500.0f;
+            StormGiveUpsInARow = bStuckHereBefore ? StormGiveUpsInARow + 1 : 1;
+            if (StormGiveUpsInARow > 1)
+            {
+                const int32_t Step = std::min(StormGiveUpsInARow - 1, 3);
+                const float Turn = (StormGiveUpsInARow % 2 == 0 ? 1.0f : -1.0f) * RandomRange(1.2f, 1.9f);
+                const FVector Ahead = Direction2D(Location, MoveGoal);
+                Angle = std::atan2(Ahead.Y, Ahead.X) + Turn;
+                DetourDistance = 1500.0f * Step;
+                DetourSeconds = 3.0f + 3.0f * Step;
+                Log::Info(L"Battle Royale bots: {} is stuck on its way into the safe zone again ({}) and goes {:.0f} m round ({:.0f} degrees off its way)", BotName, Why,
+                    DetourDistance / 100.0f, Turn * 57.29578f);
+            }
+        }
+        LastGiveUpTime = Now;
+        LastGiveUpLocation = Location;
         bHasWanderGoal = true;
-        WanderGoal = FVector(Location.X + std::cos(Angle) * 700.0f, Location.Y + std::sin(Angle) * 700.0f, Location.Z);
-        NextWanderTime = Now + 3.0f;
-        // On its way somewhere far (a POI, a player), it walks the detour first, then sets off again.
-        DetourUntil = Now + 3.0f;
+        WanderGoal = FVector(Location.X + std::cos(Angle) * DetourDistance, Location.Y + std::sin(Angle) * DetourDistance, Location.Z);
+        NextWanderTime = Now + DetourSeconds;
+        // On its way somewhere far (a POI, a player, the circle), it walks the detour first, then sets off again.
+        DetourUntil = Now + DetourSeconds;
         ProgressDistance = -1.0f;
+        bFreedSinceProgress = false;
     };
     // Moving but getting no nearer (circling an obstacle, sliding along a wall, paths that end where it stands) isn't
     // caught by the 60 cm check below: 15 s without coming 3 m nearer to a goal over 10 m away counts as stuck too.
@@ -9809,12 +9835,15 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
             ProgressGoal = MoveGoal;
             ProgressDistance = GoalDistance;
             ProgressSince = Now;
+            bFreedSinceProgress = false;
         }
-        else if (GoalDistance > 1000.0f && Now - ProgressSince > 8.0f && FreeItself(Now, L"no nearer in 8 s"))
+        else if (GoalDistance > 1000.0f && Now - ProgressSince > 8.0f && !bFreedSinceProgress && FreeItself(Now, L"no nearer in 8 s"))
         {
             // Walking about on a roof with no way down, or along a cliff it can't get up: through it, or up it (8 s; it
-            // gave up only after 15).
-            ProgressDistance = -1.0f;
+            // gave up only after 15). Once: still no nearer 15 s after it, it gives up. Starting the count again after
+            // each ramp or break, it never did, and built and broke its way round the same spot for minutes (CoreV2 #968).
+            bFreedSinceProgress = true;
+            ProgressSince = Now;
             LastStuckCheckLocation = Location;
             return;
         }
@@ -9846,9 +9875,16 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
             ConfineSince = -1.0f;
             StuckChecks = 0;
             LastStuckCheckLocation = Location;
-            if (!FreeItself(Now, L"held in one place"))
+            // No nearer to where it's going for 15 s and a ramp or a break already tried: it gives up rather than build
+            // again (CoreV2 #968: ramps built every 10-20 s held 14 bots at one spot until the storm took them).
+            const bool bNoProgress = bFreedSinceProgress && ProgressDistance >= 0.0f && Now - ProgressSince > 15.0f;
+            if (bNoProgress || !FreeItself(Now, L"held in one place"))
             {
                 GiveUp(L"held in one place");
+            }
+            else
+            {
+                bFreedSinceProgress = true;
             }
             return;
         }

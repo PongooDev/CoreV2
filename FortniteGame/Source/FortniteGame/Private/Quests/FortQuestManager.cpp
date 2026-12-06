@@ -13,7 +13,10 @@
 #include "Athena/Mutators/FortAthenaMutator.h"
 #include "Building/BuildingActor.h"
 #include "Configuration.h"
+#include "Containers/Map.h"
 #include "Containers/ScriptArray.h"
+#include "Containers/Set.h"
+#include "Containers/UnrealString.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -52,13 +55,9 @@
 
 #include <algorithm>
 #include <cwctype>
-#include <deque>
 #include <optional>
 #include <string>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
-#include <vector>
 
 namespace
 {
@@ -67,7 +66,7 @@ namespace
     // Battle Royale quest managers holding progress from events that asked for no flush. Each is saved by a one-off
     // timer on the world's timer manager, SaveDelay seconds after its first such event, as 21.40's UFortQuestManager
     // flushes its batched stat events from a timer (DamageEventFlushDelaySeconds and the others).
-    std::vector<FWeakObjectPtr> DueSaves;
+    TArray<FWeakObjectPtr> DueSaves;
     constexpr float SaveDelay = 5.0f;
 
     // Whether the last event Core's SendStatEventWithTags took flushed (it asked to, or it completed an objective), for
@@ -118,9 +117,12 @@ namespace
         }
     }
 
+    // Stat names and the counts held back or sent for them, in the pending progress's order.
+    using FStatCounts = TArray<TPair<FString, int32_t>>;
+
     void SaveStatEvents(UFortQuestManager* QuestManager);
-    std::vector<std::pair<std::wstring, int32_t>> HoldStatsCountedFromResults(UFortQuestManager* QuestManager);
-    void RestoreHeldStats(UFortQuestManager* QuestManager, const std::vector<std::pair<std::wstring, int32_t>>& Held);
+    FStatCounts HoldStatsCountedFromResults(UFortQuestManager* QuestManager);
+    void RestoreHeldStats(UFortQuestManager* QuestManager, const FStatCounts& Held);
 #endif
 
     // The quest manager's flush: its pending progress goes to its profile as UpdateQuests, nothing is sent when none is
@@ -129,7 +131,7 @@ namespace
     void SaveProgress(UFortQuestManager* QuestManager)
     {
 #if WITH_SERVER_CODE
-        const std::vector<std::pair<std::wstring, int32_t>> Held = HoldStatsCountedFromResults(QuestManager);
+        const FStatCounts Held = HoldStatsCountedFromResults(QuestManager);
         if (!Natives::UFortQuestManager_FlushStatEvents)
         {
             SaveStatEvents(QuestManager);
@@ -147,15 +149,15 @@ namespace
     void SaveWhenDue(UWorld* World, UFortQuestManager* QuestManager)
     {
         const FWeakObjectPtr Weak(QuestManager);
-        if (!World || std::find(DueSaves.begin(), DueSaves.end(), Weak) != DueSaves.end())
+        if (!World || DueSaves.Contains(Weak))
         {
             return;
         }
-        DueSaves.push_back(Weak);
+        DueSaves.Add(Weak);
         FTimerHandle SaveTimerHandle;
         World->GetTimerManager().SetTimer(SaveTimerHandle, FTimerDelegate::CreateLambda([Weak]()
         {
-            std::erase(DueSaves, Weak);
+            DueSaves.RemoveSingle(Weak);
             if (UFortQuestManager* DueQuestManager = static_cast<UFortQuestManager*>(Weak.Get()))
             {
                 SaveProgress(DueQuestManager);
@@ -474,14 +476,38 @@ namespace
         return Text;
     }
 
-    // The variables a condition can name, lower case (names are case-insensitive, as FNames are).
+    // The variables a condition can name, lower case (names are case-insensitive, as FNames are, and as FString keys
+    // are). Not copyable (Core's TMap isn't): MakeConditionContext fills one in place.
     struct FConditionContext
     {
-        std::unordered_map<std::wstring, double> Numbers;
+        TMap<FString, double> Numbers;
         // The enum a number is a value of: the condition names its enumerators ("Item.Rarity >= Rare", 7.10's "Sturdy").
-        std::unordered_map<std::wstring, Reflection::FEnumInfo*> Enums;
-        std::unordered_map<std::wstring, const FGameplayTagContainer*> Tags;
+        TMap<FString, Reflection::FEnumInfo*> Enums;
+        TMap<FString, const FGameplayTagContainer*> Tags;
     };
+
+    // A set of strings matched with case, for what a std::wstring set kept apart (Core's FString == ignores case).
+    struct FCaseSensitiveStringKeyFuncs
+    {
+        using KeyInitType = const FString&;
+        static constexpr bool bAllowDuplicateKeys = false;
+
+        static KeyInitType GetSetKey(const FString& Element)
+        {
+            return Element;
+        }
+
+        static bool Matches(KeyInitType A, KeyInitType B)
+        {
+            return wcscmp(*A, *B) == 0;
+        }
+
+        static uint32_t GetKeyHash(KeyInitType Key)
+        {
+            return FCrc::MemCrc_DEPRECATED(*Key, Key.Len() * static_cast<int32_t>(sizeof(wchar_t)));
+        }
+    };
+    using FCaseSensitiveStringSet = TSet<FString, FCaseSensitiveStringKeyFuncs>;
 
     // The quest conditions' expressions (FortQuestFilterExpressionEvaluator): numbers and variables compared with == !=
     // < <= > >=, a tag variable's HasTag, joined with && || ! (AND OR NOT) and parentheses. A variable the context
@@ -635,13 +661,13 @@ namespace
             {
                 Operand.Number = Value;
             }
-            else if (const auto Number = Context.Numbers.find(Key); Number != Context.Numbers.end())
+            else if (const double* Number = Context.Numbers.Find(FString(Key)))
             {
-                Operand.Number = Number->second;
+                Operand.Number = *Number;
             }
-            else if (const auto Tags = Context.Tags.find(Key); Tags != Context.Tags.end())
+            else if (const FGameplayTagContainer* const* Tags = Context.Tags.Find(FString(Key)))
             {
-                Operand.Tags = Tags->second;
+                Operand.Tags = *Tags;
             }
             return Operand;
         }
@@ -705,9 +731,9 @@ namespace
             {
                 return std::nullopt;
             }
-            if (const auto Enum = Context.Enums.find(Lower(Left->Token)); Enum != Context.Enums.end() && !Right->Number)
+            if (Reflection::FEnumInfo* const* Enum = Context.Enums.Find(FString(Lower(Left->Token))); Enum && !Right->Number)
             {
-                const uint8_t Value = Enum->second->FindValue(Right->Token.c_str());
+                const uint8_t Value = (*Enum)->FindValue(Right->Token.c_str());
                 Right->Number = Value != Reflection::InvalidEnumValue ? std::optional<double>(Value) : std::nullopt;
             }
             if (!Left->Number || !Right->Number)
@@ -743,73 +769,72 @@ namespace
     // streak, elimination streak and last elimination's distance (Athena.WeakSpotCount, Athena.KillStreak,
     // Athena.KillDistance: CL-9562734's context 0x1B7B4B0 reads them from the player state), and the team's score
     // (Athena.TeamScore, from the team info).
-    FConditionContext MakeConditionContext(UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& TargetTags,
-        const FGameplayTagContainer* ContextTags = nullptr)
+    void MakeConditionContext(FConditionContext& Context, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& SourceTags,
+        const FGameplayTagContainer& TargetTags, const FGameplayTagContainer* ContextTags = nullptr)
     {
-        FConditionContext Context;
         if (AFortPawn* Pawn = Cast<AFortPawn>(TargetObject))
         {
-            Context.Tags[L"pawn.tags"] = &static_cast<FGameplayTagContainer&>(reinterpret_cast<AFortPawnQuests*>(Pawn)->GameplayTags);
+            Context.Tags.FindOrAdd(L"pawn.tags") = &static_cast<FGameplayTagContainer&>(reinterpret_cast<AFortPawnQuests*>(Pawn)->GameplayTags);
         }
         else if (UFortItemDefinition* Item = Cast<UFortItemDefinition>(TargetObject))
         {
-            Context.Tags[L"item.tags"] = &static_cast<FGameplayTagContainer&>(Item->GameplayTags);
+            Context.Tags.FindOrAdd(L"item.tags") = &static_cast<FGameplayTagContainer&>(Item->GameplayTags);
             static Reflection::FEnumInfo TierEnum(L"FortniteGame", L"EFortItemTier");
             static Reflection::FEnumInfo RarityEnum(L"FortniteGame", L"EFortRarity");
-            Context.Numbers[L"item.tier"] = static_cast<uint8_t>(Item->Tier);
-            Context.Enums[L"item.tier"] = &TierEnum;
-            Context.Numbers[L"item.rarity"] = Item->GetRarity();
-            Context.Enums[L"item.rarity"] = &RarityEnum;
+            Context.Numbers.FindOrAdd(L"item.tier") = static_cast<uint8_t>(Item->Tier);
+            Context.Enums.FindOrAdd(L"item.tier") = &TierEnum;
+            Context.Numbers.FindOrAdd(L"item.rarity") = Item->GetRarity();
+            Context.Enums.FindOrAdd(L"item.rarity") = &RarityEnum;
         }
         else if (ABuildingActor* Building = Cast<ABuildingActor>(TargetObject))
         {
-            Context.Numbers[L"building.level"] = static_cast<int32_t>(Building->CurrentBuildingLevel) + 1;
+            Context.Numbers.FindOrAdd(L"building.level") = static_cast<int32_t>(Building->CurrentBuildingLevel) + 1;
         }
         else if (AFortMission* Mission = Cast<AFortMission>(TargetObject))
         {
             if (Finder::ResolveMissionLastWaveLive())
             {
                 const int32_t* const LastTier = reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(Mission) + Natives::AFortMission_LastTier);
-                Context.Numbers[L"mission.tier"] = LastTier[0];
-                Context.Numbers[L"mission.wave"] = LastTier[1];
+                Context.Numbers.FindOrAdd(L"mission.tier") = LastTier[0];
+                Context.Numbers.FindOrAdd(L"mission.wave") = LastTier[1];
             }
             if (float TimeElapsed = 0.0f; Mission->GetMissionTimeElapsed(TimeElapsed))
             {
-                Context.Numbers[L"mission.timeelapsed"] = TimeElapsed;
+                Context.Numbers.FindOrAdd(L"mission.timeelapsed") = TimeElapsed;
             }
         }
 
         if (AFortPlayerStateAthena* PlayerState = PlayerController ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr)
         {
-            Context.Numbers[L"athena.rank"] = static_cast<int32_t>(PlayerState->Place);
+            Context.Numbers.FindOrAdd(L"athena.rank") = static_cast<int32_t>(PlayerState->Place);
             if (AFortPlayerStateAthena::HasKillScore())
             {
-                Context.Numbers[L"athena.kills"] = static_cast<int32_t>(PlayerState->KillScore);
+                Context.Numbers.FindOrAdd(L"athena.kills") = static_cast<int32_t>(PlayerState->KillScore);
             }
             if (AFortPlayerStateAthena::HasFriendsInSquad())
             {
-                Context.Numbers[L"squadfriend.count"] = PlayerState->FriendsInSquad.Num();
+                Context.Numbers.FindOrAdd(L"squadfriend.count") = PlayerState->FriendsInSquad.Num();
             }
             if (AFortPlayerStateAthena::HasFriendsInSquadAtPartnerCafe())
             {
-                Context.Numbers[L"squadpcbfriend.count"] = PlayerState->FriendsInSquadAtPartnerCafe.Num();
+                Context.Numbers.FindOrAdd(L"squadpcbfriend.count") = PlayerState->FriendsInSquadAtPartnerCafe.Num();
             }
             // 11.00's Popup_WeakSpotStreak (ComplexCustom with Quest.Metadata.HitWeakSpot, "Athena.WeakSpotcount == 5",
             // AccoladeId_066_WeakSpotsInARow) reads the run ABuildingSMActor::OnDamageServer keeps on the player state.
             if (Natives::AFortPlayerStateAthena_WeakSpotCount > 0)
             {
-                Context.Numbers[L"athena.weakspotcount"] = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_WeakSpotCount);
+                Context.Numbers.FindOrAdd(L"athena.weakspotcount") = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_WeakSpotCount);
             }
             // The elimination medals: Athena.KillStreak (2 to 6: AccoladeId_002_DoubleKill to _006_MonsterKill;
             // AFortGameModeAthena::AddKillStreak) and Athena.KillDistance (100 to 250+ metres, and quests'
             // "Athena.KillDistance>=50"): LastKillDistance, which the dead pawn's death handling sets on the killer's.
             if (Natives::AFortPlayerStateAthena_KillStreak > 0)
             {
-                Context.Numbers[L"athena.killstreak"] = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_KillStreak);
+                Context.Numbers.FindOrAdd(L"athena.killstreak") = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_KillStreak);
             }
             if (Natives::AFortPlayerStateAthena_LastKillDistance > 0)
             {
-                Context.Numbers[L"athena.killdistance"] = *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_LastKillDistance);
+                Context.Numbers.FindOrAdd(L"athena.killdistance") = *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_LastKillDistance);
             }
             // Before 11.00 no code left writes it for a player's elimination (6.21's +0xD34, 7.10's +0xD64, 9.00's +0xDA4 are only
             // read): 11.00's death handling, which sends DownOrElim too, does, as the two pawns' distance in metres (11.11
@@ -827,7 +852,7 @@ namespace
             if (KillerPawn && AFortPawn::FindStaticFunction_IsDead() && !KillerPawn->IsDead())
             {
                 constexpr float CentimetresToMetres = 0.01f;
-                Context.Numbers[L"athena.killdistance"] = KillerPawn->GetDistanceTo(DeadPawn) * CentimetresToMetres;
+                Context.Numbers.FindOrAdd(L"athena.killdistance") = KillerPawn->GetDistanceTo(DeadPawn) * CentimetresToMetres;
             }
             // Team Rumble's score medals (TeamRumble_Medal_ScoreMedal*, "Athena.TeamScore >= 50"): the player's team's
             // score, which CL-9562734's context reads from the controller's team info (movd xmm0, [rbx+370h] at 0x1B7BD79,
@@ -837,13 +862,13 @@ namespace
             if (TeamInfoAthenaClass && reinterpret_cast<UObject*>(TeamInfo)->IsA(TeamInfoAthenaClass) && AFortAthenaMutator::HasOnPostEarnedKill()
                 && Natives::AFortTeamInfoAthena_CurrentTeamScore > 0)
             {
-                Context.Numbers[L"athena.teamscore"] = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(TeamInfo) + Natives::AFortTeamInfoAthena_CurrentTeamScore);
+                Context.Numbers.FindOrAdd(L"athena.teamscore") = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(TeamInfo) + Natives::AFortTeamInfoAthena_CurrentTeamScore);
             }
         }
         UWorld* World = PlayerController ? PlayerController->GetWorld() : nullptr;
         if (UObject* GameMode = World ? reinterpret_cast<UObject*>(World->GetAuthGameMode()) : nullptr)
         {
-            Context.Numbers[L"player.count"] = reinterpret_cast<AGameModeBaseQuests*>(GameMode)->GetNumPlayers();
+            Context.Numbers.FindOrAdd(L"player.count") = reinterpret_cast<AGameModeBaseQuests*>(GameMode)->GetNumPlayers();
         }
         UObject* GameState = World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
         if (GameState)
@@ -853,39 +878,38 @@ namespace
             const FName RowName = Handle.RowName;
             if (const FGameDifficultyInfo* Info = Table && !RowName.IsNone() ? Table->FindRow<FGameDifficultyInfo>(RowName, L"AFortGameStateZone::GetZoneDifficultyInfo", false) : nullptr)
             {
-                Context.Numbers[L"zone.difficulty"] = static_cast<float>(Info->Difficulty);
-                Context.Numbers[L"zone.contentaccountlevel"] = static_cast<int32_t>(Info->ContentAccountLevel);
+                Context.Numbers.FindOrAdd(L"zone.difficulty") = static_cast<float>(Info->Difficulty);
+                Context.Numbers.FindOrAdd(L"zone.contentaccountlevel") = static_cast<int32_t>(Info->ContentAccountLevel);
             }
         }
         if (AFortGameStateAthena* AthenaState = GameState ? Cast<AFortGameStateAthena>(GameState) : nullptr)
         {
-            Context.Numbers[L"athena.playersleft"] = static_cast<int32_t>(AthenaState->PlayersLeft);
+            Context.Numbers.FindOrAdd(L"athena.playersleft") = static_cast<int32_t>(AthenaState->PlayersLeft);
             UFortPlaylistAthena* Playlist = AFortGameStateAthena::HasCurrentPlaylist() ? AthenaState->GetCurrentPlaylist() : nullptr;
             if (Playlist)
             {
-                Context.Numbers[L"athena.maxteamsize"] = static_cast<int32_t>(Playlist->MaxTeamSize);
+                Context.Numbers.FindOrAdd(L"athena.maxteamsize") = static_cast<int32_t>(Playlist->MaxTeamSize);
             }
         }
-        Context.Tags[L"source.tags"] = &SourceTags;
-        Context.Tags[L"target.tags"] = &TargetTags;
+        Context.Tags.FindOrAdd(L"source.tags") = &SourceTags;
+        Context.Tags.FindOrAdd(L"target.tags") = &TargetTags;
         if (ContextTags)
         {
-            Context.Tags[L"context.tags"] = ContextTags;
+            Context.Tags.FindOrAdd(L"context.tags") = ContextTags;
         }
-        return Context;
     }
 
     // A stat row's tags. Rows the game cached (bIsCached) were parsed the same way; Core parses each row once.
     struct FRowTags
     {
-        std::vector<FName> Target;
-        std::vector<FName> Source;
-        std::vector<FName> Context;
+        TArray<FName> Target;
+        TArray<FName> Source;
+        TArray<FName> Context;
     };
 
-    std::vector<FName> ParseTagNames(const FString& Names)
+    TArray<FName> ParseTagNames(const FString& Names)
     {
-        std::vector<FName> Result;
+        TArray<FName> Result;
         std::wstring Text = Names.ToStdString();
         size_t Start = 0;
         while (Start <= Text.size())
@@ -897,7 +921,7 @@ namespace
             if (!Name.empty())
             {
                 // A name no tag has can't match any event's tags.
-                Result.push_back(FName(Name.c_str(), FNAME_Find));
+                Result.Add(FName(Name.c_str(), FNAME_Find));
             }
             if (Comma == std::wstring::npos)
             {
@@ -913,28 +937,31 @@ namespace
     // the next match, its rows at new addresses, often ones another row had before (#274). Keyed by address, such a row
     // took the other row's tags: the first match counted the Forbidden location danced at, and in a later match on the
     // same server a dance or visit at a different location could match no objective, or the wrong one.
+    // The key ignores case (FString's): rows whose texts differ only in case parse to the same tags, FNAME_Find ignoring
+    // case. The reference lasts until the next row is added (the caller reads it at once).
     const FRowTags& RowTagsOf(const FFortQuestObjectiveStatTableRow* Row)
     {
-        static std::unordered_map<std::wstring, FRowTags> Cache;
+        static TMap<FString, FRowTags> Cache;
         const FString& TargetTags = Row->TargetTags;
         const FString& SourceTags = Row->SourceTags;
         const FString& ContextTags = Row->ContextTags;
-        std::wstring Key = TargetTags.ToStdString();
+        FString Key = TargetTags;
         Key += L'\n';
-        Key += SourceTags.ToStdString();
+        Key += SourceTags;
         Key += L'\n';
-        Key += ContextTags.ToStdString();
-        auto [Found, bAdded] = Cache.try_emplace(std::move(Key));
-        if (bAdded)
+        Key += ContextTags;
+        if (const FRowTags* Found = Cache.Find(Key))
         {
-            Found->second.Target = ParseTagNames(TargetTags);
-            Found->second.Source = ParseTagNames(SourceTags);
-            Found->second.Context = ParseTagNames(ContextTags);
+            return *Found;
         }
-        return Found->second;
+        FRowTags& Added = Cache.FindOrAdd(Key);
+        Added.Target = ParseTagNames(TargetTags);
+        Added.Source = ParseTagNames(SourceTags);
+        Added.Context = ParseTagNames(ContextTags);
+        return Added;
     }
 
-    bool HasAllTags(const std::vector<FName>& Wanted, const FGameplayTagContainer& Tags)
+    bool HasAllTags(const TArray<FName>& Wanted, const FGameplayTagContainer& Tags)
     {
         return std::all_of(Wanted.begin(), Wanted.end(), [&Tags](FName Name)
         {
@@ -985,21 +1012,21 @@ namespace
     // 0x630450).
     AFortPlayerController* PlayerControllerOf(UFortRegisteredPlayerInfo* PlayerInfo)
     {
-        static std::unordered_map<UFortRegisteredPlayerInfo*, FWeakObjectPtr> Known;
-        if (const auto Found = Known.find(PlayerInfo); Found != Known.end())
+        static TMap<UFortRegisteredPlayerInfo*, FWeakObjectPtr> Known;
+        if (const FWeakObjectPtr* Found = Known.Find(PlayerInfo))
         {
-            AFortPlayerController* Cached = static_cast<AFortPlayerController*>(Found->second.Get());
+            AFortPlayerController* Cached = static_cast<AFortPlayerController*>(Found->Get());
             if (Cached && static_cast<UFortRegisteredPlayerInfo*>(Cached->MyPlayerInfo) == PlayerInfo)
             {
                 return Cached;
             }
-            Known.erase(Found);
+            Known.Remove(PlayerInfo);
         }
         for (TObjectIterator<AFortPlayerController> It; It; ++It)
         {
             if (static_cast<UFortRegisteredPlayerInfo*>(It->MyPlayerInfo) == PlayerInfo)
             {
-                Known[PlayerInfo] = FWeakObjectPtr(*It);
+                Known.FindOrAdd(PlayerInfo) = FWeakObjectPtr(*It);
                 return *It;
             }
         }
@@ -1011,13 +1038,20 @@ namespace
     struct FSaveRequests
     {
         FWeakObjectPtr QuestManager;
-        std::deque<std::vector<std::pair<std::wstring, int32_t>>> Requests;
+        // Oldest first.
+        TArray<FStatCounts> Requests;
     };
-    std::vector<FSaveRequests> SavesInFlight;
+    TArray<FSaveRequests> SavesInFlight;
 
     FSaveRequests* SaveRequestsOf(UFortQuestManager* QuestManager, bool bAdd)
     {
-        std::erase_if(SavesInFlight, [](const FSaveRequests& Saves) { return !Saves.QuestManager.Get(); });
+        for (int32_t Index = SavesInFlight.Num() - 1; Index >= 0; --Index)
+        {
+            if (!SavesInFlight[Index].QuestManager.Get())
+            {
+                SavesInFlight.RemoveAt(Index);
+            }
+        }
         const FWeakObjectPtr Weak(QuestManager);
         for (FSaveRequests& Saves : SavesInFlight)
         {
@@ -1026,7 +1060,7 @@ namespace
                 return &Saves;
             }
         }
-        return bAdd ? &SavesInFlight.emplace_back(FSaveRequests{ Weak, {} }) : nullptr;
+        return bAdd ? &SavesInFlight[SavesInFlight.Add(FSaveRequests{ Weak, {} })] : nullptr;
     }
 
     // The bAthenaUpdateObjectiveOncePerMatch quests (5.40) a quest manager moved in the current match, by definition
@@ -1106,7 +1140,7 @@ namespace
             {
                 for (const auto& [Name, Advanced] : Request)
                 {
-                    Count += EqualsIgnoreCase(Name, StatName) ? Advanced : 0;
+                    Count += EqualsIgnoreCase(Name.ToStdString(), StatName) ? Advanced : 0;
                 }
             }
         }
@@ -1149,9 +1183,9 @@ namespace
     // such progress is held back here instead, not sent, and stays pending, which the client shows, until the quest is
     // completed; the match's server goes with its quest managers, which clears what never completed. Returns the held
     // back progress, which the caller puts back once the rest is sent.
-    std::vector<std::pair<std::wstring, int32_t>> UpdateStatsForSingleMatchQuests(UFortQuestManager* QuestManager)
+    FStatCounts UpdateStatsForSingleMatchQuests(UFortQuestManager* QuestManager)
     {
-        std::vector<std::pair<std::wstring, int32_t>> Held;
+        FStatCounts Held;
         if (!UFortQuestItemDefinitionObjectives::HasSingleMatch())
         {
             return Held;
@@ -1190,7 +1224,7 @@ namespace
                 {
                     if (EqualsIgnoreCase(static_cast<FString&>(Pending[PendingIndex].StatName).ToStdString(), StatName))
                     {
-                        Held.emplace_back(StatName, static_cast<int32_t>(Pending[PendingIndex].Count));
+                        Held.Add({ FString(StatName), static_cast<int32_t>(Pending[PendingIndex].Count) });
                         Pending.RemoveAt(PendingIndex);
                     }
                 }
@@ -1199,11 +1233,11 @@ namespace
         return Held;
     }
 
-    void RestoreHeldStats(UFortQuestManager* QuestManager, const std::vector<std::pair<std::wstring, int32_t>>& Held)
+    void RestoreHeldStats(UFortQuestManager* QuestManager, const FStatCounts& Held)
     {
         for (const auto& [StatName, Count] : Held)
         {
-            FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName);
+            FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName.ToStdString());
             Entry.Count = Entry.Count + Count;
         }
     }
@@ -1227,8 +1261,8 @@ namespace
             const FString& SourceTags = Row->SourceTags;
             const FString& Condition = Row->Condition;
             const FString& TargetTags = Row->TargetTags;
-            const std::vector<FName> Targets = ParseTagNames(TargetTags);
-            const bool bPlayerTarget = Targets.size() == 1 && Targets[0] == FName(L"Homebase.Class", FNAME_Find);
+            const TArray<FName> Targets = ParseTagNames(TargetTags);
+            const bool bPlayerTarget = Targets.Num() == 1 && Targets[0] == FName(L"Homebase.Class", FNAME_Find);
             return SourceTags.ToStdString() == L"Homebase.Class" && bPlayerTarget && Condition.Len() == 0;
         }
         // A Creative match has no results (no place), so its AthenaRank (context Athena.Creative) is the quest manager's
@@ -1244,9 +1278,9 @@ namespace
     // server's count (UpdatedObjectiveStats), went from 2/3 or 3/3 back to 1/3 at the next elimination (#366). Held, it
     // counts up through the match, and the match's results move the profile. A name is held only when every active
     // quest's objective of that name is counted from the results, so a name another objective counts still goes.
-    std::vector<std::pair<std::wstring, int32_t>> HoldStatsCountedFromResults(UFortQuestManager* QuestManager)
+    FStatCounts HoldStatsCountedFromResults(UFortQuestManager* QuestManager)
     {
-        std::vector<std::pair<std::wstring, int32_t>> Held;
+        FStatCounts Held;
         UFortRegisteredPlayerInfo* PlayerInfo = QuestManager ? Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter()) : nullptr;
         if (!PlayerInfo || PlayerInfo->GetAthenaQuestManager() != QuestManager || !UFortQuestManager::HasCurrentQuests() || !Configuration::Get().IsBattleRoyale())
         {
@@ -1263,7 +1297,7 @@ namespace
             std::transform(Text.begin(), Text.end(), Text.begin(), [](wchar_t Character) { return static_cast<wchar_t>(std::towlower(Character)); });
             return Text;
         };
-        std::unordered_map<std::wstring, bool> FromResults;
+        TMap<FString, bool> FromResults;
         const TArray<UFortQuestItem*>& Quests = QuestManager->CurrentQuests;
         for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
         {
@@ -1278,8 +1312,15 @@ namespace
             for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
             {
                 const bool bFromResults = IsCountedFromResults(Objectives[Index], DefinitionName.c_str());
-                auto [Found, bAdded] = FromResults.try_emplace(Lower(static_cast<FName>(Objectives[Index].BackendName).ToString().ToStdString()), bFromResults);
-                Found->second = Found->second && bFromResults;
+                const FString Key(Lower(static_cast<FName>(Objectives[Index].BackendName).ToString().ToStdString()));
+                if (bool* Found = FromResults.Find(Key))
+                {
+                    *Found = *Found && bFromResults;
+                }
+                else
+                {
+                    FromResults.Add(Key, bFromResults);
+                }
             }
         }
 
@@ -1287,16 +1328,17 @@ namespace
         for (int32_t Index = Pending.Num() - 1; Index >= 0; --Index)
         {
             const std::wstring StatName = static_cast<FString&>(Pending[Index].StatName).ToStdString();
-            const auto Found = FromResults.find(Lower(StatName));
-            if (Found == FromResults.end() || !Found->second)
+            const bool* Found = FromResults.Find(FString(Lower(StatName)));
+            if (!Found || !*Found)
             {
                 continue;
             }
-            Held.emplace_back(StatName, static_cast<int32_t>(Pending[Index].Count));
-            Text += std::format(L"{}{}:{}", Text.empty() ? L"" : L", ", StatName, Held.back().second);
+            const int32_t HeldCount = static_cast<int32_t>(Pending[Index].Count);
+            Held.Add({ FString(StatName), HeldCount });
+            Text += std::format(L"{}{}:{}", Text.empty() ? L"" : L", ", StatName, HeldCount);
             Pending.RemoveAt(Index);
         }
-        if (!Held.empty())
+        if (Held.Num() > 0)
         {
             Log::Info(L"SaveStatEvents for {}: {} held back, the backend counts them from the match's results", QuestManager->GetName().ToStdString(), Text);
         }
@@ -1310,18 +1352,18 @@ namespace
         UFortQuestManager* QuestManager = static_cast<UFortQuestManager*>(Object);
         const bool bSuccess = Result && *static_cast<const uint8_t*>(Result) != 0;
         FSaveRequests* Saves = QuestManager ? SaveRequestsOf(QuestManager, false) : nullptr;
-        if (!Saves || Saves->Requests.empty())
+        if (!Saves || Saves->Requests.Num() == 0)
         {
             return;
         }
-        const std::vector<std::pair<std::wstring, int32_t>> Request = std::move(Saves->Requests.front());
-        Saves->Requests.pop_front();
+        const FStatCounts Request = std::move(Saves->Requests[0]);
+        Saves->Requests.RemoveAt(0);
         if (!bSuccess)
         {
-            Log::Warning(L"UpdateQuests for {} failed, {} update(s) placed back into the queue", QuestManager->GetName().ToStdString(), Request.size());
+            Log::Warning(L"UpdateQuests for {} failed, {} update(s) placed back into the queue", QuestManager->GetName().ToStdString(), Request.Num());
             for (const auto& [StatName, Count] : Request)
             {
-                FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName);
+                FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName.ToStdString());
                 Entry.Count = Entry.Count + Count;
             }
         }
@@ -1343,19 +1385,21 @@ namespace
             return;
         }
         // As ProcessPendingStatEvents (3.0 0xEC9030) does first.
-        const std::vector<std::pair<std::wstring, int32_t>> Held = UpdateStatsForSingleMatchQuests(QuestManager);
+        const FStatCounts Held = UpdateStatsForSingleMatchQuests(QuestManager);
         if (Pending.Num() == 0)
         {
             RestoreHeldStats(QuestManager, Held);
             return;
         }
 
-        std::vector<std::pair<std::wstring, int32_t>> Request;
+        FStatCounts Request;
         std::wstring Text;
         for (int32_t Index = 0; Index < Pending.Num(); ++Index)
         {
-            Request.emplace_back(static_cast<FString&>(Pending[Index].StatName).ToStdString(), static_cast<int32_t>(Pending[Index].Count));
-            Text += std::format(L"{}{}:{}", Text.empty() ? L"" : L", ", Request.back().first, Request.back().second);
+            const FString& StatName = static_cast<FString&>(Pending[Index].StatName);
+            const int32_t Count = static_cast<int32_t>(Pending[Index].Count);
+            Request.Add({ StatName, Count });
+            Text += std::format(L"{}{}:{}", Text.empty() ? L"" : L", ", *StatName, Count);
         }
         Log::Info(L"SaveStatEvents for {}: {}", QuestManager->GetName().ToStdString(), Text);
 
@@ -1366,14 +1410,14 @@ namespace
         FSaveRequests* Saves = bAnswered ? SaveRequestsOf(QuestManager, true) : nullptr;
         if (Saves)
         {
-            Saves->Requests.push_back(Request);
+            Saves->Requests.Add(Request);
         }
         FScriptArray& Advance = Pending;
         if (!Profile->UpdateQuests(Advance, QuestManager, &OnStatEventsSaved))
         {
             if (Saves)
             {
-                Saves->Requests.pop_back();
+                Saves->Requests.RemoveAt(Saves->Requests.Num() - 1);
             }
             Log::Error(L"SaveStatEvents for {}: UpdateQuests couldn't be sent", QuestManager->GetName().ToStdString());
         }
@@ -1731,8 +1775,9 @@ namespace
         XPComponent->RegisterWithQuestManager(QuestManager);
         ForgetGoneXPComponents();
         FMatchXPState& Match = MatchXPStateOf(PlayerController);
-        std::optional<FConditionContext> Conditions;
-        static std::unordered_set<std::wstring> ReportedConditions;
+        FConditionContext Conditions;
+        bool bConditionsMade = false;
+        static FCaseSensitiveStringSet ReportedConditions;
         TArray<FName> EarnedEvents;
         TArray<FPrimaryAssetId> EarnedAccolades;
         for (auto& Pair : Table->GetRowMap())
@@ -1747,15 +1792,17 @@ namespace
             const FString& Condition = Row->Condition;
             if (Condition.Len() > 0)
             {
-                if (!Conditions)
+                if (!bConditionsMade)
                 {
-                    Conditions = MakeConditionContext(TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
+                    MakeConditionContext(Conditions, TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
+                    bConditionsMade = true;
                 }
                 const std::wstring ConditionText = Condition.ToStdString();
-                FConditionEvaluator Evaluator(ConditionText, *Conditions);
+                FConditionEvaluator Evaluator(ConditionText, Conditions);
                 const std::optional<bool> Holds = Evaluator.Evaluate();
-                if (!Holds && ReportedConditions.insert(ConditionText).second)
+                if (!Holds && !ReportedConditions.Contains(FString(ConditionText)))
                 {
+                    ReportedConditions.Add(FString(ConditionText));
                     Log::Warning(L"Failed to evaluate XP event condition {}: {}!", ConditionText, Evaluator.GetError());
                 }
                 if (!Holds.value_or(false))
@@ -1920,7 +1967,8 @@ namespace
                 if (Condition.Len() > 0)
                 {
                     const std::wstring ConditionText = Condition.ToStdString();
-                    const FConditionContext Conditions = MakeConditionContext(TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
+                    FConditionContext Conditions;
+                    MakeConditionContext(Conditions, TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
                     if (!FConditionEvaluator(ConditionText, Conditions).Evaluate().value_or(false))
                     {
                         continue;
@@ -1980,12 +2028,13 @@ namespace
         const uint8_t NoItemEvent = EFortQuestObjectiveItemEvent::GetMax_None();
         const uint8_t ItemEvent = Type == EFortQuestObjectiveStatEvent::GetCraft() ? static_cast<uint8_t>(EFortQuestObjectiveItemEvent::GetCraft())
             : Type == EFortQuestObjectiveStatEvent::GetCollect() ? static_cast<uint8_t>(EFortQuestObjectiveItemEvent::GetCollect()) : NoItemEvent;
-        std::optional<FConditionContext> Conditions;
-        static std::unordered_set<std::wstring> ReportedConditions;
+        FConditionContext Conditions;
+        bool bConditionsMade = false;
+        static FCaseSensitiveStringSet ReportedConditions;
         static const uint8_t TimeElapsed = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"TimeElapsed");
         TArray<FName>* UpdatedThisMatch = nullptr;
 
-        std::vector<FName> Processed;
+        TArray<FName> Processed;
         bool bMatchedObjective = false;
         const TArray<UFortQuestItem*>& Quests = This->CurrentQuests;
         for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
@@ -2020,7 +2069,7 @@ namespace
                     continue;
                 }
                 const FName BackendName = Objective.BackendName;
-                const bool bProcessed = std::find(Processed.begin(), Processed.end(), BackendName) != Processed.end();
+                const bool bProcessed = Processed.Contains(BackendName);
                 const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Objective.ObjectiveStatHandle, DefinitionName.c_str());
                 if (!bProcessed)
                 {
@@ -2054,16 +2103,18 @@ namespace
                     const FString& Condition = Row ? static_cast<FString&>(Row->Condition) : FString();
                     if (bMatches && Row && Condition.Len() > 0)
                     {
-                        if (!Conditions)
+                        if (!bConditionsMade)
                         {
                             // 11.10's Creative event (CL-9901083, eliminate_fiends_hyena_z): "Context.Tags HasTag Creative.LTM.Hyena_Z || ...".
-                            Conditions = MakeConditionContext(TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
+                            MakeConditionContext(Conditions, TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
+                            bConditionsMade = true;
                         }
                         const std::wstring ConditionText = Condition.ToStdString();
-                        FConditionEvaluator Evaluator(ConditionText, *Conditions);
+                        FConditionEvaluator Evaluator(ConditionText, Conditions);
                         const std::optional<bool> Holds = Evaluator.Evaluate();
-                        if (!Holds && ReportedConditions.insert(ConditionText).second)
+                        if (!Holds && !ReportedConditions.Contains(FString(ConditionText)))
                         {
+                            ReportedConditions.Add(FString(ConditionText));
                             Log::Warning(L"Failed to evaluate quest condition {}: {}!", ConditionText, Evaluator.GetError());
                         }
                         // A target-less event whose condition names a variable the context lacks still counts, as before
@@ -2109,7 +2160,7 @@ namespace
                 FFortQuestObjectiveCompletion* Entry = bProcessed ? FindPending(This, StatName) : nullptr;
                 if (!bProcessed)
                 {
-                    Processed.push_back(BackendName);
+                    Processed.Add(BackendName);
                     Entry = &AddPending(This, StatName);
                     Entry->Count = Entry->Count + (bOncePerMatch ? 1 : Count);
                     if (bOncePerMatch && UpdatedThisMatch)
@@ -2133,12 +2184,12 @@ namespace
         }
 
         TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, bMatchedObjective ? L"matched" : L"no matching objective");
-        if (!Processed.empty())
+        if (Processed.Num() > 0)
         {
-            Log::Info(L"SendStatEvent for {}: {} objective(s) listening to event {}{}", This->GetName().ToStdString(), Processed.size(),
+            Log::Info(L"SendStatEvent for {}: {} objective(s) listening to event {}{}", This->GetName().ToStdString(), Processed.Num(),
                 bCustom ? static_cast<FName>(CustomStat->RowName).ToString().ToStdString() : EFortQuestObjectiveStatEvent{ Type }.ToString(), bFlush ? L" (flushed)" : L"");
         }
-        bLastEventFlushed = bFlush && !Processed.empty();
+        bLastEventFlushed = bFlush && Processed.Num() > 0;
         if (bLastEventFlushed && !Cast<AFortPlayerControllerAthena>(PlayerController))
         {
             SaveStatEvents(This);

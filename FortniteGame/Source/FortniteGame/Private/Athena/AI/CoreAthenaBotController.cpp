@@ -1116,6 +1116,12 @@ namespace
     // stimulus until its max age, and the bot aims at and closes in on its last known position meanwhile (21.40's
     // GetLastKnownPosition). Core's 🟡: 5 s.
     constexpr float TargetMemoryAge = 5.0f;
+    // The sight sense's view cone (CoreV2 #938): Phoebe's BP_PhoebePlayerController AISenseConfig_Sight has
+    // PeripheralVisionAngleDegrees 45, the half-angle either side of where the bot looks; Phoebe's assets don't ship
+    // before 10.40, so the value is fixed here. Closer than SightAutoSuccessRange an enemy is noticed whichever way the
+    // bot looks (Core's 🟡: 3 m, footsteps right behind it).
+    constexpr float SightPeripheralVisionAngle = 45.0f;
+    constexpr float SightAutoSuccessRange = 300.0f;
     // A hostile AI pawn (6.20-6.22's Cube Monsters) is fought within this distance, or from as far as the bot sees when it
     // is the one hitting it (CoreV2 #446, Core's 🟡: 25 m, a fiend's dash). Sorted this much farther than a player or a
     // bot, so one of those within the same distance stays the target.
@@ -3586,6 +3592,19 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
         if (Distance > AIBotSkills.SightRange)
         {
             continue;
+        }
+        // Seen only inside its view cone, as 8.30's sight sense sees (UAISenseConfig_Sight's peripheral angle): it spotted
+        // and turned on enemies behind it at once (CoreV2 #938). The enemy it is fighting stays perceived, and whoever
+        // hurts it is found by the damage check below.
+        if (bHasFacingYaw && Other != Previous && Distance > SightAutoSuccessRange)
+        {
+            const FVector ToOther = Direction2D(Location, LocationOf(Other));
+            float OffAxis = std::atan2(ToOther.Y, ToOther.X) * (180.0f / 3.1415926535897932f) - FacingYaw;
+            OffAxis = std::fabs(std::fmod(OffAxis + 540.0f, 360.0f) - 180.0f);
+            if (ToOther.SizeSquared() > 0.01f && OffAxis > SightPeripheralVisionAngle)
+            {
+                continue;
+            }
         }
         // Players come first: after the bus, a bot is passed by unless it is after this one (or the roll says fight), and
         // sorted 15 m farther than a player (on the warmup island every bot is fair game and players are left out, #452).
@@ -6079,6 +6098,15 @@ bool FCoreAthenaBotController::Storm(float Now)
     {
         return false;
     }
+    // Given up on the way in (TryToUnstuck's GiveUp: held in one place, no nearer in 15 s), it walks the detour first, as
+    // ChooseGoal has it walk one for any other goal. Storm ran ahead of ChooseGoal and set the same goal again, so
+    // the give-up did nothing: whole squads ran the same path round a basement or a pit until the storm took them
+    // (CoreV2 #936, 8.51 log: 30 bots held 1-6 minutes, all heading for the circle).
+    if (Now < DetourUntil && bHasWanderGoal)
+    {
+        MoveTowards(WanderGoal, Now, 100.0f);
+        return true;
+    }
     // A point well inside the circle on the bot's side of it.
     const FVector Inward = Direction2D(Center, Location);
     const FVector Goal(Center.X + Inward.X * Radius * 0.4f, Center.Y + Inward.Y * Radius * 0.4f, Location.Z);
@@ -7615,7 +7643,7 @@ bool FCoreAthenaBotController::FindBuildingInTheWay(float Now)
                 }
                 ABuildingSMActor* Building = HitActor ? Cast<ABuildingSMActor>(HitActor) : nullptr;
                 // Not a chest or an ammo box: the bot searches those.
-                if (Building && !Cast<ABuildingContainer>(HitActor) && !Building->bDestroyed && Building->GetHealth() > 0.0f && !IsUnreachable(Building))
+                if (Building && !Cast<ABuildingContainer>(HitActor) && !Building->bDestroyed && Building->GetHealth() > 0.0f && !IsUnreachable(Building) && !IsTeamRamp(Building))
                 {
                     HarvestTarget = Building;
                     HarvestTargetTime = Now;
@@ -7658,7 +7686,7 @@ bool FCoreAthenaBotController::BreakDownFromRoof(float Now, const FVector& Below
         return false;
     }
     ABuildingSMActor* Building = HitActor ? Cast<ABuildingSMActor>(HitActor) : nullptr;
-    if (!Building || Cast<ABuildingContainer>(HitActor) || Building->bDestroyed || Building->GetHealth() <= 0.0f || IsUnreachable(Building))
+    if (!Building || Cast<ABuildingContainer>(HitActor) || Building->bDestroyed || Building->GetHealth() <= 0.0f || IsUnreachable(Building) || IsTeamRamp(Building))
     {
         return false;
     }
@@ -7853,6 +7881,31 @@ namespace
     }
 }
 
+bool FCoreAthenaBotController::IsTeamRamp(ABuildingSMActor* Building) const
+{
+#if WITH_SERVER_CODE
+    // A player doesn't pickaxe the ramp they or a teammate just built to get out: the bots built their climb-out ramp,
+    // walked into it or stood under it, and broke it as what held them in, again and again (8.51 log: 111 of their
+    // break-throughs were their squad's PBWA_*_StairW, seconds after they placed it). A ramp is a build tool stair
+    // piece, of the classes the bots place (PlayerBuildingClass); the team is the one the piece was given (BuildPiece,
+    // ScoreBuildingConstruction).
+    AFortPlayerStateAthena* PlayerState = GetPlayerState();
+    if (!Building || !PlayerState || !Building->bPlayerPlaced || static_cast<uint8_t>(Building->Team) != static_cast<uint8_t>(PlayerState->TeamIndex))
+    {
+        return false;
+    }
+    for (int32_t MaterialKind = 0; MaterialKind < 3; ++MaterialKind)
+    {
+        UClass* RampClass = PlayerBuildingClass(1, MaterialKind);
+        if (RampClass && reinterpret_cast<UObject*>(Building)->IsA(RampClass))
+        {
+            return true;
+        }
+    }
+#endif
+    return false;
+}
+
 FVector FCoreAthenaBotController::WayAhead(float Now, const FVector& Location) const
 {
     if (AAIController* AIController = Controller.Get(); AIController && bPathFollowing)
@@ -7980,7 +8033,7 @@ bool FCoreAthenaBotController::BreakUpThroughCeiling(float Now, const FVector& L
         return false;
     }
     ABuildingSMActor* Building = HitActor ? Cast<ABuildingSMActor>(HitActor) : nullptr;
-    if (!Building || Cast<ABuildingContainer>(HitActor) || Building->bDestroyed || Building->GetHealth() <= 0.0f || IsUnreachable(Building))
+    if (!Building || Cast<ABuildingContainer>(HitActor) || Building->bDestroyed || Building->GetHealth() <= 0.0f || IsUnreachable(Building) || IsTeamRamp(Building))
     {
         return false;
     }

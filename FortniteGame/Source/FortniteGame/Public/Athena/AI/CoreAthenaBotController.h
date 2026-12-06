@@ -1022,6 +1022,8 @@ private:
     float LastContainerPursuit = 0.0f;
     bool IsUnreachable(const void* Object) const;
     void MarkUnreachable(const void* Object);
+    // A ramp of its own team's (its climb-out ramp, a teammate's): never what it breaks to get unstuck (CoreV2 #936).
+    bool IsTeamRamp(ABuildingSMActor* Building) const;
     // A pickup or container a bot teammate is going for: the squad loots apart instead of all going for one (CoreV2 #275).
     bool IsTakenByTeammate(const void* Object) const;
     // A bot on a player's team stays within reach of them: what it loots on its own lies within this of its nearest

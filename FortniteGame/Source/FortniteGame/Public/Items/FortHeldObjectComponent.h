@@ -1,0 +1,117 @@
+#pragma once
+
+#include "Components/ActorComponent.h"
+#include "Math/Rotator.h"
+#include "Math/Vector.h"
+#include "Reflection.h"
+#include "UObject/AssetPtr.h"
+#include "UObject/ScriptDelegates.h"
+#include "UObject/Stack.h"
+#include "UObject/WeakObjectPtr.h"
+
+class AController;
+class AFortPlayerController;
+class AFortPlayerPawn;
+class AFortWeapon;
+class UFortWeaponItemDefinition;
+class UFortWorldItem;
+class UPrimitiveComponent;
+class UProjectileMovementComponent;
+
+class EHeldObjectState
+{
+    DefineUnrealEnum(EHeldObjectState, FortniteGame)
+    DefineUEnumValue(Unheld)
+    DefineUEnumValue(Held)
+    DefineUEnumValue(Thrown)
+    DefineUEnumValue(Placed)
+    DefineUEnumValue(Dropped)
+};
+
+// Where the object left its holder and how it moves from there, for the clients (RepIncrement counts each release).
+struct FHeldObjectMovementReplicatedData
+{
+    DefineUnrealStruct(FHeldObjectMovementReplicatedData, FortniteGame)
+
+public:
+    DefineUProperty(uint8_t, RepIncrement)
+    DefineUProperty(FVector, DetachLocation)
+    DefineUProperty(FRotator, DetachRotation)
+    DefineUProperty(FVector, MovementVelocity)
+};
+
+// A building actor a player carries, throws, drops or places (11.30 CL-10708866 on: BGA_HeldObject_Parent, the Sneaky
+// Snowman's B_HeldObject_Snowball). The Blueprint's BlueprintOnInteract calls PickupHeldObject; WID_HeldObject_Component's
+// abilities call ThrowHeldObject and OnThrowComplete (GA_HeldObject_Throw_Component), PlaceHeldObject
+// (GA_HeldObject_Place_Component) and DropHeldObject (GA_HeldObject_Component_Passive's cancelled end). The getters,
+// CanInteract, OnRep_OwningPawn and BeginPlay (which binds HandleOwnerDestroyed and HandleOwnerAsBuildingActorDestroyed)
+// are intact; those eight are stripped (11.30: execs ending in the shared empty function 0x...92b85450, 0x...915f4130,
+// 0x...92d2f4b0, 0x...92c50ee0), so nothing could be picked up.
+class UFortHeldObjectComponent : public UActorComponent
+{
+    DefineUnrealClass(UFortHeldObjectComponent, FortniteGame)
+    DefineUFunction(CanInteract)
+    DefineUFunction(DropHeldObject)
+    DefineUFunction(GetGravityScale)
+    DefineUFunction(GetMaxSpeed)
+    DefineUFunction(HandleOwnerAsBuildingActorDestroyed)
+    DefineUFunction(HandleOwnerDestroyed)
+    DefineUFunction(OnRep_OwningPawn)
+    DefineUFunction(OnThrowComplete)
+    DefineUFunction(OnWeaponUnequipped)
+    DefineUFunction(PickupHeldObject)
+    DefineUFunction(PlaceHeldObject)
+    DefineUFunction(ThrowHeldObject)
+
+public:
+    DefineUProperty(TAssetPtr<UFortWeaponItemDefinition>, EquippedWeaponItemDefinition)
+    DefineUProperty(FVector, AttachmentOffset)
+    DefineUProperty(FMulticastScriptDelegate, OnHeldObjectPickedUp)
+    DefineUProperty(FMulticastScriptDelegate, OnHeldObjectPlaced)
+    DefineUProperty(FMulticastScriptDelegate, OnHeldObjectDropped)
+    DefineUProperty(FMulticastScriptDelegate, OnHeldObjectThrown)
+    DefineUProperty(FMulticastScriptDelegate, OnHeldObjectDestroy)
+    DefineUProperty(uint32_t, ReplicateAttachToOwningPawn)
+    DefineBitfieldUProperty(bDroppedFromWeaponSwap)
+    DefineUProperty(EHeldObjectState, HeldObjectState)
+    DefineUProperty(TWeakObjectPtr<AFortPlayerPawn>, OwningPawn)
+    DefineUProperty(TWeakObjectPtr<AFortPlayerPawn>, PreviousOwningPawn)
+    DefineUStructProperty(FHeldObjectMovementReplicatedData, HeldObjectMovementReplicatedData)
+    DefineUProperty(TWeakObjectPtr<UFortWorldItem>, GrantedWeaponItem)
+    DefineUProperty(TWeakObjectPtr<AFortWeapon>, GrantedWeapon)
+    DefineUProperty(UProjectileMovementComponent*, ProjectileMovementComponent)
+
+    void PickupHeldObject(AFortPlayerPawn* PlayerPawn);
+    void ThrowHeldObject(const FVector& DetachLocation, const FRotator& ThrowDirection);
+    void DropHeldObject();
+    void PlaceHeldObject();
+    void OnThrowComplete();
+    void OnWeaponUnequipped();
+    void HandleOwnerDestroyed(AActor* DestroyedActor);
+    void HandleOwnerAsBuildingActorDestroyed(AActor* DamagedActor, float Damage, AController* InstigatedBy, AActor* DamageCauser, const FVector& HitLocation, UPrimitiveComponent* FHitComponent,
+        FName BoneName, const FVector& Momentum);
+
+    bool CanInteract(const AFortPlayerPawn* RequestingPawn) const;
+    float GetMaxSpeed() const;
+    float GetGravityScale() const;
+    bool IsHeld() const { return HeldObjectState == EHeldObjectState::GetHeld(); }
+
+    DECLARE_FUNCTION(execPickupHeldObject);
+    DECLARE_FUNCTION(execThrowHeldObject);
+    DECLARE_FUNCTION(execDropHeldObject);
+    DECLARE_FUNCTION(execPlaceHeldObject);
+    DECLARE_FUNCTION(execOnThrowComplete);
+    DECLARE_FUNCTION(execOnWeaponUnequipped);
+    DECLARE_FUNCTION(execHandleOwnerDestroyed);
+    DECLARE_FUNCTION(execHandleOwnerAsBuildingActorDestroyed);
+
+    static void HookNatives();
+
+private:
+    // Core's names (21.40 names no such steps). The holder lets go of the object: it leaves the pawn with Velocity, and the
+    // pawn's granted weapon goes.
+    void DetachFromOwningPawn(const FVector& DetachLocation, const FRotator& DetachRotation, const FVector& Velocity, EHeldObjectState NewState);
+    void RemoveGrantedWeapon(AFortPlayerController* Controller);
+    void OnRep_OwningPawn();
+    AFortPlayerController* GetOwningController() const;
+};

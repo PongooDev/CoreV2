@@ -158,6 +158,15 @@ void AActor::AttachToActor(AActor* Parent, EAttachmentRule LocationRule, EAttach
     Params.Call(this);
 }
 
+void AActor::DetachFromActor(EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule)
+{
+    Reflection::FParams Params(StaticFunction_K2_DetachFromActor(), true);
+    Params.Set(L"LocationRule", LocationRule);
+    Params.Set(L"RotationRule", RotationRule);
+    Params.Set(L"ScaleRule", ScaleRule);
+    Params.Call(this);
+}
+
 void AActor::K2_DestroyActor()
 {
     Reflection::FParams Params(StaticFunction_K2_DestroyActor());

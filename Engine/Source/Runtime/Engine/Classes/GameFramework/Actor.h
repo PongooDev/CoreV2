@@ -101,6 +101,7 @@ public:
     DefineUFunction(SetActorHiddenInGame)
     DefineUFunction(SetActorTickEnabled)
     DefineUFunction(K2_AttachToActor)
+    DefineUFunction(K2_DetachFromActor)
     DefineUFunction(K2_DestroyActor)
     DefineUFunction(GetComponentsByClass)
     // UE 4.24 (11.00) reflects it as K2_GetComponentsByClass; GetComponentsByClass is C++-only from then on.
@@ -139,6 +140,8 @@ public:
     void SetActorTickEnabled(bool bEnabled);
     // The actor's root follows Parent's root from now on. Clients attach it too when the actor replicates its movement.
     void AttachToActor(AActor* Parent, EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule);
+    // The actor's root stops following its parent. EDetachmentRule has AttachmentRule's values (KeepRelative, KeepWorld).
+    void DetachFromActor(EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule);
     void K2_DestroyActor();
     // Server: the world's DestroyActor (AActor::Destroy, Natives::AActor_Destroy): what K2_DestroyActor does for an actor
     // whose class doesn't override it. A controller's K2_DestroyActor does nothing, so a controller goes through this.

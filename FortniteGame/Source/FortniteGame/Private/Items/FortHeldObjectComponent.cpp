@@ -1,0 +1,390 @@
+#include "pch.h"
+#include "Items/FortHeldObjectComponent.h"
+#include "Finder.h"
+#include "FortKismetLibrary.h"
+#include "GameFramework/Actor.h"
+#include "GameFramework/ProjectileMovementComponent.h"
+#include "Items/FortInventory.h"
+#include "Items/FortItem.h"
+#include "Items/FortItemDefinition.h"
+#include "Log.h"
+#include "Natives.h"
+#include "Pawns/FortPlayerPawn.h"
+#include "Player/FortPlayerController.h"
+#include "ReflectionParams.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/ScriptInterface.h"
+#include "UObject/UObjectGlobals.h"
+
+AFortPlayerController* UFortHeldObjectComponent::GetOwningController() const
+{
+    AFortPlayerPawn* Pawn = OwningPawn.Get();
+    return Pawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
+}
+
+bool UFortHeldObjectComponent::CanInteract(const AFortPlayerPawn* RequestingPawn) const
+{
+    Reflection::FParams Params(StaticFunction_CanInteract(), true);
+    Params.Set(L"RequestingPawn", const_cast<AFortPlayerPawn*>(RequestingPawn));
+    return Params.Call(const_cast<UFortHeldObjectComponent*>(this)) && Params.Take<bool>(L"ReturnValue");
+}
+
+float UFortHeldObjectComponent::GetMaxSpeed() const
+{
+    Reflection::FParams Params(StaticFunction_GetMaxSpeed());
+    return Params.Call(const_cast<UFortHeldObjectComponent*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}
+
+float UFortHeldObjectComponent::GetGravityScale() const
+{
+    Reflection::FParams Params(StaticFunction_GetGravityScale());
+    return Params.Call(const_cast<UFortHeldObjectComponent*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}
+
+// Intact: with an owning pawn it turns the object's collision off (TurnOffCollisionSettings), without one back on. The
+// server doesn't get the call from replication, so each change of OwningPawn makes it.
+void UFortHeldObjectComponent::OnRep_OwningPawn()
+{
+    Reflection::FParams Params(StaticFunction_OnRep_OwningPawn());
+    Params.Call(this);
+}
+
+void UFortHeldObjectComponent::PickupHeldObject(AFortPlayerPawn* PlayerPawn)
+{
+#if WITH_SERVER_CODE
+    AActor* HeldActor = GetOwner();
+    AFortPlayerController* Controller = PlayerPawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(PlayerPawn->Controller))) : nullptr;
+    if (!HeldActor || !Controller || !CanInteract(PlayerPawn))
+    {
+        return;
+    }
+
+    // HandleEquippedWeaponItemDefLoaded's item: BeginPlay started loading it, so it is normally in memory already.
+    UFortWeaponItemDefinition* WeaponDefinition = static_cast<TAssetPtr<UFortWeaponItemDefinition>&>(EquippedWeaponItemDefinition).LoadSynchronous();
+    if (!WeaponDefinition)
+    {
+        Log::Warning(L"Held object: {} has no weapon to hand {}", HeldActor->GetName().ToStdString(), Controller->GetName().ToStdString());
+        return;
+    }
+
+    // The projectile stops moving the object while it rides on the pawn.
+    if (UProjectileMovementComponent* Projectile = ProjectileMovementComponent)
+    {
+        Projectile->Velocity = FVector();
+        Projectile->SetUpdatedComponent(nullptr);
+    }
+
+    PreviousOwningPawn = OwningPawn;
+    OwningPawn = TWeakObjectPtr<AFortPlayerPawn>(PlayerPawn);
+    HeldObjectState = EHeldObjectState::GetHeld();
+    bDroppedFromWeaponSwap = false;
+
+    // GetHeldObjectAttachedToPlayer finds the object among the pawn's attached actors, so the throw and place abilities need
+    // it attached. AttachmentOffset is from the pawn's root.
+    const FTransform PawnTransform = PlayerPawn->GetTransform();
+    HeldActor->SetActorLocationAndRotation(PawnTransform.GetLocation() + AttachmentOffset, PlayerPawn->GetActorRotation(), false, true);
+    HeldActor->AttachToActor(PlayerPawn, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld);
+    ReplicateAttachToOwningPawn = ReplicateAttachToOwningPawn + 1;
+    OnRep_OwningPawn();
+
+    UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface>(Controller, nullptr), WeaponDefinition, 1, false);
+    AFortInventory* Inventory = static_cast<AFortInventory*>(Controller->WorldInventory);
+    UFortWorldItem* GrantedItem = nullptr;
+    if (Inventory)
+    {
+        TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances;
+        for (int32_t Index = 0; Index < Instances.Num() && !GrantedItem; ++Index)
+        {
+            if (Instances[Index] && static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry).ItemDefinition) == WeaponDefinition)
+            {
+                GrantedItem = Instances[Index];
+            }
+        }
+    }
+    GrantedWeaponItem = TWeakObjectPtr<UFortWorldItem>(GrantedItem);
+    AFortWeapon* Weapon = GrantedItem ? PlayerPawn->EquipWeaponDefinition(WeaponDefinition, static_cast<FFortItemEntry&>(GrantedItem->ItemEntry).ItemGuid) : nullptr;
+    GrantedWeapon = TWeakObjectPtr<AFortWeapon>(Weapon);
+
+    static_cast<FMulticastScriptDelegate&>(OnHeldObjectPickedUp).ProcessMulticastDelegate(nullptr);
+    HeldActor->FlushNetDormancy();
+    HeldActor->ForceNetUpdate();
+#endif
+}
+
+void UFortHeldObjectComponent::RemoveGrantedWeapon(AFortPlayerController* Controller)
+{
+#if WITH_SERVER_CODE
+    UFortWorldItem* Item = GrantedWeaponItem.Get();
+    GrantedWeaponItem = TWeakObjectPtr<UFortWorldItem>();
+    GrantedWeapon = TWeakObjectPtr<AFortWeapon>();
+    if (!Controller || !Item)
+    {
+        return;
+    }
+    Controller->RemoveInventoryItem(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid, -1, true, true);
+    Controller->ForceEquipValidWeapon();
+#endif
+}
+
+void UFortHeldObjectComponent::DetachFromOwningPawn(const FVector& DetachLocation, const FRotator& DetachRotation, const FVector& Velocity, EHeldObjectState NewState)
+{
+#if WITH_SERVER_CODE
+    AActor* HeldActor = GetOwner();
+    if (!HeldActor)
+    {
+        return;
+    }
+    HeldActor->DetachFromActor(EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld);
+    HeldActor->SetActorLocationAndRotation(DetachLocation, DetachRotation, false, true);
+
+    // The projectile carries it from here, under the held object's own gravity (GetGravityZ divides it back out).
+    if (UProjectileMovementComponent* Projectile = ProjectileMovementComponent)
+    {
+        Projectile->SetUpdatedComponent(HeldActor->GetRootComponent());
+        const float GravityScale = GetGravityScale();
+        if (GravityScale > 0.0f)
+        {
+            Projectile->ProjectileGravityScale = GravityScale;
+        }
+        Projectile->Velocity = Velocity;
+    }
+
+    FHeldObjectMovementReplicatedData& Movement = HeldObjectMovementReplicatedData;
+    Movement.RepIncrement = static_cast<uint8_t>(Movement.RepIncrement + 1);
+    Movement.DetachLocation = DetachLocation;
+    Movement.DetachRotation = DetachRotation;
+    Movement.MovementVelocity = Velocity;
+
+    HeldObjectState = NewState;
+    PreviousOwningPawn = OwningPawn;
+    OwningPawn = TWeakObjectPtr<AFortPlayerPawn>();
+    OnRep_OwningPawn();
+    HeldActor->FlushNetDormancy();
+    HeldActor->ForceNetUpdate();
+#endif
+}
+
+void UFortHeldObjectComponent::ThrowHeldObject(const FVector& DetachLocation, const FRotator& ThrowDirection)
+{
+#if WITH_SERVER_CODE
+    if (!IsHeld())
+    {
+        return;
+    }
+    // GetInstigator answers PreviousOwningPawn from here on, so the thrower is who the hit is from. The weapon stays until
+    // the throw ability's OnThrowComplete, or the ability would end under its own montage.
+    // The projectile clamps to its own MaxSpeed; HeldObjectThrownData's (Default.Snowball.MaxSpeed) is the throw's.
+    const float Speed = GetMaxSpeed();
+    if (UProjectileMovementComponent* Projectile = ProjectileMovementComponent; Projectile && Speed > 0.0f)
+    {
+        Projectile->MaxSpeed = Speed;
+    }
+    DetachFromOwningPawn(DetachLocation, ThrowDirection, ThrowDirection.Vector() * Speed, EHeldObjectState::GetThrown());
+    static_cast<FMulticastScriptDelegate&>(OnHeldObjectThrown).ProcessMulticastDelegate(nullptr);
+#endif
+}
+
+void UFortHeldObjectComponent::OnThrowComplete()
+{
+#if WITH_SERVER_CODE
+    // After the throw the object has no owner, so the thrower is PreviousOwningPawn.
+    if (IsHeld() || !GrantedWeaponItem.Get())
+    {
+        return;
+    }
+    AFortPlayerPawn* Thrower = PreviousOwningPawn.Get();
+    RemoveGrantedWeapon(Thrower ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Thrower->Controller))) : nullptr);
+#endif
+}
+
+void UFortHeldObjectComponent::DropHeldObject()
+{
+#if WITH_SERVER_CODE
+    AActor* HeldActor = GetOwner();
+    if (!IsHeld() || !HeldActor)
+    {
+        return;
+    }
+    // Detached first: taking the weapon ends GA_HeldObject_Component_Passive, whose cancelled end calls DropHeldObject again.
+    AFortPlayerController* Controller = GetOwningController();
+    const FTransform Transform = HeldActor->GetTransform();
+    DetachFromOwningPawn(Transform.GetLocation(), HeldActor->GetActorRotation(), FVector(), EHeldObjectState::GetDropped());
+    RemoveGrantedWeapon(Controller);
+    static_cast<FMulticastScriptDelegate&>(OnHeldObjectDropped).ProcessMulticastDelegate(nullptr);
+#endif
+}
+
+void UFortHeldObjectComponent::PlaceHeldObject()
+{
+#if WITH_SERVER_CODE
+    // Best guess: 21.40's PlaceHeldObject traces for a spot first (PerformPlacementTrace, ValidateDetachLocation), which this
+    // build doesn't have; the object is set down where it is carried and settles under gravity.
+    AActor* HeldActor = GetOwner();
+    if (!IsHeld() || !HeldActor)
+    {
+        return;
+    }
+    // Detached first: taking the weapon ends GA_HeldObject_Component_Passive, whose cancelled end calls DropHeldObject again.
+    AFortPlayerController* Controller = GetOwningController();
+    const FTransform Transform = HeldActor->GetTransform();
+    DetachFromOwningPawn(Transform.GetLocation(), HeldActor->GetActorRotation(), FVector(), EHeldObjectState::GetPlaced());
+    RemoveGrantedWeapon(Controller);
+    static_cast<FMulticastScriptDelegate&>(OnHeldObjectPlaced).ProcessMulticastDelegate(nullptr);
+#endif
+}
+
+void UFortHeldObjectComponent::OnWeaponUnequipped()
+{
+#if WITH_SERVER_CODE
+    if (IsHeld())
+    {
+        bDroppedFromWeaponSwap = true;
+        DropHeldObject();
+    }
+#endif
+}
+
+void UFortHeldObjectComponent::HandleOwnerDestroyed(AActor* DestroyedActor)
+{
+#if WITH_SERVER_CODE
+    // The held object went: its holder loses the weapon it gave.
+    if (IsHeld())
+    {
+        AFortPlayerController* Controller = GetOwningController();
+        OwningPawn = TWeakObjectPtr<AFortPlayerPawn>();
+        HeldObjectState = EHeldObjectState::GetUnheld();
+        RemoveGrantedWeapon(Controller);
+    }
+    static_cast<FMulticastScriptDelegate&>(OnHeldObjectDestroy).ProcessMulticastDelegate(nullptr);
+#endif
+}
+
+void UFortHeldObjectComponent::HandleOwnerAsBuildingActorDestroyed(AActor* DamagedActor, float Damage, AController* InstigatedBy, AActor* DamageCauser, const FVector& HitLocation,
+    UPrimitiveComponent* FHitComponent, FName BoneName, const FVector& Momentum)
+{
+    HandleOwnerDestroyed(DamagedActor);
+}
+
+DEFINE_FUNCTION(UFortHeldObjectComponent::execPickupHeldObject)
+{
+    P_GET_OBJECT(AFortPlayerPawn, Z_Param_PlayerPawn);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->PickupHeldObject(Z_Param_PlayerPawn);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortHeldObjectComponent::execThrowHeldObject)
+{
+    P_GET_STRUCT(FVector, Z_Param_DetachLocation);
+    P_GET_STRUCT(FRotator, Z_Param_ThrowDirection);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->ThrowHeldObject(Z_Param_DetachLocation, Z_Param_ThrowDirection);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortHeldObjectComponent::execDropHeldObject)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->DropHeldObject();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortHeldObjectComponent::execPlaceHeldObject)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->PlaceHeldObject();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortHeldObjectComponent::execOnThrowComplete)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->OnThrowComplete();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortHeldObjectComponent::execOnWeaponUnequipped)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->OnWeaponUnequipped();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortHeldObjectComponent::execHandleOwnerDestroyed)
+{
+    P_GET_OBJECT(AActor, Z_Param_DestroyedActor);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->HandleOwnerDestroyed(Z_Param_DestroyedActor);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortHeldObjectComponent::execHandleOwnerAsBuildingActorDestroyed)
+{
+    P_GET_OBJECT(AActor, Z_Param_DamagedActor);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_Damage);
+    P_GET_OBJECT(AController, Z_Param_InstigatedBy);
+    P_GET_OBJECT(AActor, Z_Param_DamageCauser);
+    P_GET_STRUCT(FVector, Z_Param_HitLocation);
+    P_GET_OBJECT(UPrimitiveComponent, Z_Param_FHitComponent);
+    P_GET_PROPERTY(UNameProperty, Z_Param_BoneName);
+    P_GET_STRUCT(FVector, Z_Param_Momentum);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->HandleOwnerAsBuildingActorDestroyed(Z_Param_DamagedActor, Z_Param_Damage, Z_Param_InstigatedBy, Z_Param_DamageCauser, Z_Param_HitLocation,
+        Z_Param_FHitComponent, Z_Param_BoneName, Z_Param_Momentum);
+    P_NATIVE_END;
+}
+
+void UFortHeldObjectComponent::HookNatives()
+{
+#if WITH_SERVER_CODE
+    // 11.20 (CL-10297577) adds the class in an earlier shape (no HeldObjectState, OnRep_OwningPawn or OnThrowComplete;
+    // OnRep_HeldObjectThrownReplicatedData) that this restoration doesn't cover; 11.30 (CL-10708866) has the shape
+    // above and the first content using it (the Sneaky Snowman's snowball).
+    if (!StaticClass() || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    struct FRestore
+    {
+        UFunction* Function;
+        FNativeFuncPtr Native;
+    };
+    const FRestore Restores[] = {
+        { FindStaticFunction_PickupHeldObject(), &execPickupHeldObject },
+        { FindStaticFunction_ThrowHeldObject(), &execThrowHeldObject },
+        { FindStaticFunction_DropHeldObject(), &execDropHeldObject },
+        { FindStaticFunction_PlaceHeldObject(), &execPlaceHeldObject },
+        { FindStaticFunction_OnThrowComplete(), &execOnThrowComplete },
+        { FindStaticFunction_OnWeaponUnequipped(), &execOnWeaponUnequipped },
+        { FindStaticFunction_HandleOwnerDestroyed(), &execHandleOwnerDestroyed },
+        { FindStaticFunction_HandleOwnerAsBuildingActorDestroyed(), &execHandleOwnerAsBuildingActorDestroyed },
+    };
+    if (!FindStaticFunction_CanInteract() || !FindStaticFunction_OnRep_OwningPawn() || !FindStaticFunction_GetMaxSpeed() || !FindStaticFunction_GetGravityScale()
+        || !Member_EquippedWeaponItemDefinition.IsAvailable() || !Member_OwningPawn.IsAvailable() || !Member_PreviousOwningPawn.IsAvailable() || !Member_HeldObjectState.IsAvailable()
+        || !Member_GrantedWeaponItem.IsAvailable() || !Member_GrantedWeapon.IsAvailable() || !Member_ProjectileMovementComponent.IsAvailable() || !FHeldObjectMovementReplicatedData::StaticStruct())
+    {
+        Log::Info(L"Finder: UFortHeldObjectComponent has the pre-11.30 shape (no HeldObjectState or OnRep_OwningPawn); left as it is");
+        return;
+    }
+    int32_t Restored = 0;
+    for (const FRestore& Restore : Restores)
+    {
+        // Each one's exec steps its parameters and ends in the build's empty function; a build with the body keeps it.
+        if (Restore.Function && Finder::ExecRunsStub(Restore.Function))
+        {
+            Restore.Function->SetNativeFunc(Restore.Native);
+            ++Restored;
+        }
+    }
+    Log::Info(L"Finder: UFortHeldObjectComponent's held object natives: {} of {} stripped, restored (natives)", Restored, static_cast<int32_t>(std::size(Restores)));
+#endif
+}

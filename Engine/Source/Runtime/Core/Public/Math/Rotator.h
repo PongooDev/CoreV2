@@ -19,6 +19,8 @@ struct FRotator
     }
 
     FQuat Quaternion() const;
+    // The unit direction the rotation faces (roll ignored).
+    FVector Vector() const;
 };
 
 static_assert(sizeof(FRotator) == 0xC);
@@ -27,6 +29,16 @@ inline FRotator FVector::Rotation() const
 {
     constexpr float RadiansToDegrees = 180.0f / 3.1415926535897932f;
     return FRotator(FMath::Atan2(Z, FMath::Sqrt(X * X + Y * Y)) * RadiansToDegrees, FMath::Atan2(Y, X) * RadiansToDegrees, 0.0f);
+}
+
+inline FVector FRotator::Vector() const
+{
+    constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
+    const float CP = std::cos(Pitch * DegreesToRadians);
+    const float SP = std::sin(Pitch * DegreesToRadians);
+    const float CY = std::cos(Yaw * DegreesToRadians);
+    const float SY = std::sin(Yaw * DegreesToRadians);
+    return FVector(CP * CY, CP * SY, SP);
 }
 
 // 4.16's FRotator::Quaternion.

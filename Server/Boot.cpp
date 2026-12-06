@@ -134,6 +134,7 @@
 #include "Abilities/FortGameplayAbility.h"
 #include "Abilities/FortGameplayAbility_RangedWeapon.h"
 #include "Abilities/FortGameplayAbilityAthena_PeriodicItemGrant.h"
+#include "Items/FortHeldObjectComponent.h"
 #include "Missions/FortMissionLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "VivoxVoiceChatToken.h"
@@ -488,6 +489,7 @@ static void InstallHooks()
         AFortMission_RiftSpawners::HookNatives();
         UFortGameplayAbility::HookNatives();
         UFortGameplayAbilityAthena_PeriodicItemGrant::HookNatives();
+        UFortHeldObjectComponent::HookNatives();
         AFortPlayerController::HookVTables();
         AFortPlayerControllerZone::HookVTables();
         // Each player's own camera cache (#567), before ServerUpdateCamera and the replication graph read it.

@@ -12,6 +12,7 @@ public:
     DefineUProperty(float, MaxSpeed)
     DefineUProperty(float, Bounciness)
     DefineUProperty(float, Friction)
+    DefineUProperty(float, ProjectileGravityScale)
     // Broadcast by HandleImpact on each bounce (FOnProjectileBounceDelegate: the hit and the velocity before it), before
     // the bounce's velocity is checked against the stop threshold.
     DefineUProperty(FMulticastScriptDelegate, OnProjectileBounce)

@@ -74,8 +74,9 @@ void UFortQueryContext_EncounterPrimaryAssignmentGoals::ProvideContext(void* Que
             if (AFortAIGoalManager* GoalManager = AFortAIGoalManager::GetCurrent(QueryOwner))
             {
                 UScriptStruct* IdentifierStruct = FFortAIAssignmentIdentifier::StaticStruct();
-                std::vector<uint8_t> IdentifierStorage(IdentifierStruct->GetStructureSize(), 0);
-                FFortAIAssignmentIdentifier* PrimaryIdentifier = reinterpret_cast<FFortAIAssignmentIdentifier*>(IdentifierStorage.data());
+                TArray<uint8_t> IdentifierStorage;
+                IdentifierStorage.AddZeroed(IdentifierStruct->GetStructureSize());
+                FFortAIAssignmentIdentifier* PrimaryIdentifier = reinterpret_cast<FFortAIAssignmentIdentifier*>(IdentifierStorage.GetData());
                 IdentifierStruct->InitializeStruct(PrimaryIdentifier);
                 PrimaryIdentifier->AssignmentType = EAssignmentType::GetEncounter();
                 PrimaryIdentifier->AssignmentTeam = EFortTeam::GetMonster();
@@ -163,10 +164,12 @@ void UFortQueryContext_AllGoals::ProvideContext(void* QueryInstance, void* Conte
     SetGoalContext(ContextData, Goals);
 
     // Core's diagnostics: what a pawn class's all-goals context held, once per pawn class and outcome.
-    static std::set<std::wstring> Logged;
+    static TSet<FString> Logged;
     const std::wstring PawnClass = Pawn ? reinterpret_cast<UObject*>(Pawn)->GetClass()->GetName().ToStdString() : std::wstring(L"none");
-    if (Logged.size() < 200 && Logged.insert(PawnClass + (Goals.Num() ? L"|some" : L"|none")).second)
+    const FString LogKey(PawnClass + (Goals.Num() ? L"|some" : L"|none"));
+    if (Logged.Num() < 200 && !Logged.Contains(LogKey))
     {
+        Logged.Add(LogKey);
         Log::Info(L"UFortQueryContext_AllGoals: {}'s goal context: {} goals from its encounter's and the world's assignments", PawnClass, Goals.Num());
     }
 #endif

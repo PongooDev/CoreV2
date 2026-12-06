@@ -1027,8 +1027,9 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
 
         if (UFortWorldItemDefinition* TestingData = LootTestingData)
         {
-            std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-            FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+            TArray<uint8_t> EntryStorage;
+            EntryStorage.AddZeroed(EntryStruct->GetStructureSize());
+            FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
             FFortItemEntry::Construct(Entry, TestingData, 1, 0);
             ApplyLootedDurability(*Entry, TestingData, LootedWeaponsDurabilityModifier);
             if (bAthena)
@@ -1175,7 +1176,7 @@ void ABuildingContainer::HookVTables()
     const uintptr_t StrippedPostUpdate = Natives::ABuildingSMActor_bPostUpdateStripped ? Natives::ABuildingSMActor_PostUpdate : 0;
     const uintptr_t StrippedPostLoad = Natives::ABuildingContainer_bPostLoadStripped ? Natives::ABuildingContainer_PostLoad : 0;
     const int32_t InitializeTierGroupDataIndex = Natives::ABuildingContainer_InitializeTierGroupDataIndex;
-    std::vector<uintptr_t> RedirectedPostUpdates;
+    TArray<uintptr_t> RedirectedPostUpdates;
     const uintptr_t LoggedSpawnLootStub = Finder::LoggedSpawnLootStub();
     const auto IsStrippedSpawnLoot = [LoggedSpawnLootStub](uintptr_t Function)
     {
@@ -1229,9 +1230,9 @@ void ABuildingContainer::HookVTables()
                 Hooks::SwapVTable(L"ABuildingContainer::InitializeTierGroupData", VTable, InitializeTierGroupDataIndex, reinterpret_cast<void*>(&InitializeTierGroupDataHK));
             }
             const uintptr_t PostUpdateEnd = StrippedPostUpdate && PostUpdate >= Finder::TextBegin() && PostUpdate < Finder::TextEnd() ? Finder::FunctionEnd(PostUpdate) : 0;
-            if (PostUpdateEnd && std::find(RedirectedPostUpdates.begin(), RedirectedPostUpdates.end(), PostUpdate) == RedirectedPostUpdates.end())
+            if (PostUpdateEnd && !RedirectedPostUpdates.Contains(PostUpdate))
             {
-                RedirectedPostUpdates.push_back(PostUpdate);
+                RedirectedPostUpdates.Add(PostUpdate);
                 for (const auto& [Site, Target] : Finder::DirectCalls(PostUpdate, PostUpdateEnd))
                 {
                     if (Target == StrippedPostUpdate)

@@ -106,9 +106,9 @@ void ABuildingTrapDefender::SupplyDefender(const UFortWorldItem* WeaponToGive, i
     {
         FFortItemEntry& Entry = Weapon->ItemEntry;
         const FGuid PlayerGuid = Entry.ItemGuid;
-        std::vector<UFortWorldItem*> NewItems;
+        TArray<UFortWorldItem*> NewItems;
         DefenderInventory->AddWorldItemCopy(nullptr, Entry, Entry.Count, 1, &NewItems);
-        Weapon = NewItems.empty() ? nullptr : NewItems.front();
+        Weapon = NewItems.Num() == 0 ? nullptr : NewItems[0];
         if (Weapon)
         {
             Manager->RemoveInventoryItem(PlayerGuid, -1, true);

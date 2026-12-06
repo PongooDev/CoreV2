@@ -1672,7 +1672,7 @@ void AFortPickup::GivePickupToBot(AFortAthenaAIBotController* Bot)
     std::wstring Described;
     for (FFortItemEntry* Entry : GetPickupEntries(this))
     {
-        std::vector<UFortWorldItem*> NewItems;
+        TArray<UFortWorldItem*> NewItems;
         const int32_t Given = Inventory->AddWorldItemCopy(nullptr, *Entry, Entry->Count, -1, &NewItems);
         if (Given < Entry->Count)
         {
@@ -1749,17 +1749,17 @@ void AFortPickup::GivePickupToAI(AFortAIPawn* AIPawn, IFortInventoryOwnerInterfa
     UFortWorldItem* WeaponItem = nullptr;
     for (FFortItemEntry* Entry : GetPickupEntries(this))
     {
-        std::vector<UFortWorldItem*> NewItems;
+        TArray<UFortWorldItem*> NewItems;
         const int32_t Given = Inventory->AddWorldItemCopy(nullptr, *Entry, Entry->Count, -1, &NewItems);
         if (Given < Entry->Count)
         {
             TossEntry(*Entry, Entry->Count - Given);
         }
         UFortWeaponItemDefinition* Definition = Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition));
-        if (!WeaponItem && Definition && !NewItems.empty())
+        if (!WeaponItem && Definition && NewItems.Num() > 0)
         {
             WeaponDefinition = Definition;
-            WeaponItem = NewItems.front();
+            WeaponItem = NewItems[0];
         }
     }
     if (!WeaponItem)

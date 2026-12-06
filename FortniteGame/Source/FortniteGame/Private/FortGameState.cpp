@@ -517,26 +517,26 @@ int32_t AFortGameStateZone::GetVoteResult(EFortVoteArbitratorType VoteArbitrator
     }
 
     // The voters per decision (-1, not voted, is a decision too: it can be the majority, and then there's no result).
-    std::map<int32_t, int32_t> VotesPerDecision;
+    TMap<int32_t, int32_t> VotesPerDecision;
     for (int32_t Index = 0; Index < Voters.Num(); ++Index)
     {
-        ++VotesPerDecision[Voters[Index].VoteDecision];
+        ++VotesPerDecision.FindOrAdd(Voters[Index].VoteDecision);
     }
     if (VoteArbitratorType == EFortVoteArbitratorType::GetMajority())
     {
         int32_t NumMajorities = 0;
         int32_t Result = -1;
-        for (const auto& [Decision, Count] : VotesPerDecision)
+        for (const auto& Votes : VotesPerDecision)
         {
-            if (static_cast<int64_t>(Count) * NumVoteOptions > Voters.Num())
+            if (static_cast<int64_t>(Votes.Value) * NumVoteOptions > Voters.Num())
             {
                 ++NumMajorities;
-                Result = Decision;
+                Result = Votes.Key;
             }
         }
         return NumMajorities == 1 ? Result : -1;
     }
-    if (VoteArbitratorType == EFortVoteArbitratorType::GetUnanimous() && VotesPerDecision.size() == 1)
+    if (VoteArbitratorType == EFortVoteArbitratorType::GetUnanimous() && VotesPerDecision.Num() == 1)
     {
         return Voters[0].VoteDecision;
     }

@@ -1709,12 +1709,12 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
     {
         Entry->LoadFullClip();
     }
-    std::vector<UFortWorldItem*> NewItems;
+    TArray<UFortWorldItem*> NewItems;
     const int32_t Added = Inventory->AddWorldItemCopy(this, *Entry, Count, Count, &NewItems);
     EntryStruct->DestroyStruct(Entry);
-    if (Added > 0 && !NewItems.empty() && NewItems.front())
+    if (Added > 0 && NewItems.Num() > 0 && NewItems[0])
     {
-        const FFortItemEntry& NewEntry = NewItems.front()->ItemEntry;
+        const FFortItemEntry& NewEntry = NewItems[0]->ItemEntry;
         ClientCycleQuickBarToCreativeItem(NewEntry.ItemGuid, Definition);
     }
     Log::Info(L"Creative: {} takes {} x{} from the Creative inventory ({} added)", PlayerNameOf(this), Definition->GetName().ToStdString(), Count, Added);

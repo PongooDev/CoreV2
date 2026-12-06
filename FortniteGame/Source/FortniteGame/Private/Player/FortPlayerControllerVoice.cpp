@@ -257,7 +257,7 @@ void AFortPlayerController::UpdateTeamTalking()
         return;
     }
 
-    static std::unordered_set<const AFortPlayerStateAthena*> Shown;
+    static TSet<const AFortPlayerStateAthena*> Shown;
     const APlayerState* const LocalState = Controller->PlayerState;
     const TArray<AFortPlayerStateAthena*>& TeamMembers = AFortPlayerControllerAthena::HasSquadMembers() ? Controller->GetMember_SquadMembers() : Controller->GetMember_TeamMembers();
     for (int32_t Index = 0; Index < TeamMembers.Num(); ++Index)
@@ -272,8 +272,9 @@ void AFortPlayerController::UpdateTeamTalking()
         if (Member->bIsTalking != bTalking)
         {
             Member->bIsTalking = bTalking;
-            if (bTalking && Shown.insert(Member).second)
+            if (bTalking && !Shown.Contains(Member))
             {
+                Shown.Add(Member);
                 Log::Info(L"Voice chat: the team list shows {} ({}) talking", Member->GetPlayerName().ToStdString(), Member->UniqueId.ToString().ToStdString());
             }
         }

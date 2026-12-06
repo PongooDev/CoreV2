@@ -108,13 +108,13 @@ UFortWorldItem* AFortAIPawn::ReturnItemToPlayerManager(UFortWorldItem* Item, int
     int32_t Given = 0;
     if (ManagerInventory)
     {
-        std::vector<UFortWorldItem*> NewItems;
+        TArray<UFortWorldItem*> NewItems;
         Given = ManagerInventory->AddWorldItemCopy(Manager, Entry, Count, -1, &NewItems);
         for (UFortWorldItem* NewItem : NewItems)
         {
             Manager->TryAddToQuickBar(NewItem);
         }
-        Returned = NewItems.empty() ? nullptr : NewItems.front();
+        Returned = NewItems.Num() == 0 ? nullptr : NewItems[0];
     }
     if (Given < Count)
     {

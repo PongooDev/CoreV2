@@ -159,9 +159,10 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
 
     // FGameplayAbilitySpec(Ability's default object, level 1, no input, EmoteAsset), with a new handle.
     UScriptStruct* SpecStruct = FGameplayAbilitySpec::StaticStruct();
-    std::vector<uint8_t> SpecStorage(SpecStruct->GetStructureSize(), 0);
-    SpecStruct->InitializeStruct(SpecStorage.data());
-    FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.data());
+    TArray<uint8_t> SpecStorage;
+    SpecStorage.AddZeroed(SpecStruct->GetStructureSize());
+    SpecStruct->InitializeStruct(SpecStorage.GetData());
+    FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.GetData());
     FGameplayAbilitySpecHandle NewHandle;
     NewHandle.GenerateNewHandle();
     Spec.Handle = NewHandle;
@@ -170,7 +171,7 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
     Spec.InputID = INDEX_NONE;
     Spec.SourceObject = EmoteAsset;
     const FGameplayAbilitySpecHandle Handle = AbilitySystem->GiveAbilityAndActivateOnce(Spec);
-    SpecStruct->DestroyStruct(SpecStorage.data());
+    SpecStruct->DestroyStruct(SpecStorage.GetData());
 
     if (Handle.IsValid())
     {
@@ -366,9 +367,10 @@ void AFortPlayerController::ServerPlaySprayItem_Implementation(UAthenaSprayItemD
 
     // FGameplayAbilitySpec(Ability's default object, level 1, no input, SprayAsset), with a new handle.
     UScriptStruct* SpecStruct = FGameplayAbilitySpec::StaticStruct();
-    std::vector<uint8_t> SpecStorage(SpecStruct->GetStructureSize(), 0);
-    SpecStruct->InitializeStruct(SpecStorage.data());
-    FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.data());
+    TArray<uint8_t> SpecStorage;
+    SpecStorage.AddZeroed(SpecStruct->GetStructureSize());
+    SpecStruct->InitializeStruct(SpecStorage.GetData());
+    FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.GetData());
     FGameplayAbilitySpecHandle NewHandle;
     NewHandle.GenerateNewHandle();
     Spec.Handle = NewHandle;
@@ -377,7 +379,7 @@ void AFortPlayerController::ServerPlaySprayItem_Implementation(UAthenaSprayItemD
     Spec.InputID = INDEX_NONE;
     Spec.SourceObject = SprayAsset;
     const FGameplayAbilitySpecHandle Handle = AbilitySystem->GiveAbilityAndActivateOnce(Spec);
-    SpecStruct->DestroyStruct(SpecStorage.data());
+    SpecStruct->DestroyStruct(SpecStorage.GetData());
 
     if (!Handle.IsValid())
     {

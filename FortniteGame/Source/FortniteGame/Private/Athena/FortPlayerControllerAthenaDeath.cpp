@@ -83,17 +83,28 @@ namespace
 
     // The spectate timer's handle for each controller that died: 1.9 keeps it on the controller (+0x32B0, a native
     // FTimerHandle no build reflects), so a later death's timer replaces the last one's.
-    std::vector<std::pair<TWeakObjectPtr<AFortPlayerControllerAthena>, FTimerHandle>> SpectateOnDeathTimerHandles;
+    struct FSpectateOnDeathTimer
+    {
+        TWeakObjectPtr<AFortPlayerControllerAthena> Owner;
+        FTimerHandle Handle;
+    };
+    TArray<FSpectateOnDeathTimer> SpectateOnDeathTimerHandles;
 
     FTimerHandle* FindSpectateOnDeathTimerHandle(AFortPlayerControllerAthena* Controller)
     {
-        std::erase_if(SpectateOnDeathTimerHandles, [](const auto& Entry) { return !Entry.first.Get(true); });
-        const TWeakObjectPtr<AFortPlayerControllerAthena> WeakController(Controller);
-        for (auto& [Owner, Handle] : SpectateOnDeathTimerHandles)
+        for (int32_t Index = SpectateOnDeathTimerHandles.Num() - 1; Index >= 0; --Index)
         {
-            if (Owner == WeakController)
+            if (!SpectateOnDeathTimerHandles[Index].Owner.Get(true))
             {
-                return &Handle;
+                SpectateOnDeathTimerHandles.RemoveAt(Index);
+            }
+        }
+        const TWeakObjectPtr<AFortPlayerControllerAthena> WeakController(Controller);
+        for (FSpectateOnDeathTimer& Entry : SpectateOnDeathTimerHandles)
+        {
+            if (Entry.Owner == WeakController)
+            {
+                return &Entry.Handle;
             }
         }
         return nullptr;
@@ -102,7 +113,7 @@ namespace
     FTimerHandle& SpectateOnDeathTimerHandleOf(AFortPlayerControllerAthena* Controller)
     {
         FTimerHandle* Found = FindSpectateOnDeathTimerHandle(Controller);
-        return Found ? *Found : SpectateOnDeathTimerHandles.emplace_back(TWeakObjectPtr<AFortPlayerControllerAthena>(Controller), FTimerHandle()).second;
+        return Found ? *Found : SpectateOnDeathTimerHandles[SpectateOnDeathTimerHandles.Add({ TWeakObjectPtr<AFortPlayerControllerAthena>(Controller), FTimerHandle() })].Handle;
     }
 
     AFortPlayerStateAthena* AthenaStateOf(AController* Controller)
@@ -742,13 +753,14 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         // The fields start from the player state's, so one this handler leaves alone is stored as it was.
         const bool bSetDeathInfo = AFortPlayerStateAthena::HasSetDeathInfo();
         FDeathInfo& StoredDeathInfo = AthenaState->DeathInfo;
-        std::vector<uint8_t> NewDeathInfo;
+        TArray<uint8_t> NewDeathInfo;
         if (bSetDeathInfo)
         {
-            const uint8_t* const Stored = reinterpret_cast<const uint8_t*>(&StoredDeathInfo);
-            NewDeathInfo.assign(Stored, Stored + FDeathInfo::StaticStruct()->GetStructureSize());
+            const int32_t Size = FDeathInfo::StaticStruct()->GetStructureSize();
+            NewDeathInfo.AddUninitialized(Size);
+            std::memcpy(NewDeathInfo.GetData(), &StoredDeathInfo, Size);
         }
-        FDeathInfo& DeathInfo = bSetDeathInfo ? *reinterpret_cast<FDeathInfo*>(NewDeathInfo.data()) : StoredDeathInfo;
+        FDeathInfo& DeathInfo = bSetDeathInfo ? *reinterpret_cast<FDeathInfo*>(NewDeathInfo.GetData()) : StoredDeathInfo;
         if (DeadPawn && AFortPlayerStateAthena::HasToDeathCause())
         {
             DeathCause = AFortPlayerStateAthena::ToDeathCause(DeadPawn, DamageTags, DeadPawn->bIsDBNO);

@@ -111,7 +111,7 @@ void ABuildingActor::HookVTables()
     // Classes that inherit it get the hook in their vtable; the ones that override it (ABuildingGameplayActor's, 2.5
     // 0xA2B950) call it as Super, or jump to it, and those calls get it instead.
     PostInitializeComponentsOG = reinterpret_cast<decltype(PostInitializeComponentsOG)>(PostInitialize);
-    std::vector<uintptr_t> Overrides;
+    TArray<uintptr_t> Overrides;
     for (TObjectIterator<UClass> It; It; ++It)
     {
         UClass* Class = *It;
@@ -122,14 +122,14 @@ void ABuildingActor::HookVTables()
         {
             Hooks::SwapVTable(L"ABuildingActor::PostInitializeComponents", VTable, Index, reinterpret_cast<void*>(&PostInitializeComponentsHK));
         }
-        else if (Entry && Entry != reinterpret_cast<uintptr_t>(&PostInitializeComponentsHK) && std::find(Overrides.begin(), Overrides.end(), Entry) == Overrides.end())
+        else if (Entry && Entry != reinterpret_cast<uintptr_t>(&PostInitializeComponentsHK) && !Overrides.Contains(Entry))
         {
-            Overrides.push_back(Entry);
+            Overrides.Add(Entry);
         }
     }
     for (const uintptr_t Site : Finder::CallsTo(PostInitialize, true))
     {
-        if (std::find(Overrides.begin(), Overrides.end(), Finder::FunctionStart(Site)) != Overrides.end())
+        if (Overrides.Contains(Finder::FunctionStart(Site)))
         {
             Hooks::RedirectCall(L"ABuildingActor::PostInitializeComponents (Super)", reinterpret_cast<uint8_t*>(Site), reinterpret_cast<void*>(&PostInitializeComponentsHK));
         }

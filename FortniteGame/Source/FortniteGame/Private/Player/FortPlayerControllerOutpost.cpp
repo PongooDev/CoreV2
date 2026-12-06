@@ -238,7 +238,7 @@ void AFortPlayerControllerOutpost::ServeMoveItemFromStorageVault_Implementation(
         return;
     }
 
-    std::vector<UFortWorldItem*> NewItems;
+    TArray<UFortWorldItem*> NewItems;
     const int32_t Collected = Inventory->AddWorldItemCopy(this, ItemEntry, Count, -1, &NewItems);
     for (UFortWorldItem* NewItem : NewItems)
     {

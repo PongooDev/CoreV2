@@ -43,7 +43,7 @@ namespace
     struct FSpawnedConsumables
     {
         FWeakObjectPtr World;
-        std::vector<FWeakObjectPtr> Actors;
+        TArray<FWeakObjectPtr> Actors;
     };
     FSpawnedConsumables Spawned;
 
@@ -55,7 +55,7 @@ namespace
         int32_t Actors = 0;
         int32_t Unplaced = 0;
         int32_t OnSpawner = 0;
-        std::map<std::wstring, int32_t> ByClass;
+        TMap<FString, int32_t> ByClass;
     };
     FSpawnTally Tally;
 
@@ -63,7 +63,7 @@ namespace
     // come while the first roll's queries are still running, as in a -CoreBotMatch on a playlist with its own tables (6.22
     // Team Terror, 4 s after the world's roll): their late ends would spawn the new roll's consumables a second time and
     // count in the new roll's tally, so only the spawner's current query is taken.
-    std::map<const UObject*, FWeakObjectPtr> CurrentQueries;
+    TMap<const UObject*, FWeakObjectPtr> CurrentQueries;
 
     void LogTallyWhenDone()
     {
@@ -71,10 +71,11 @@ namespace
         {
             return;
         }
+        Tally.ByClass.KeySort([](const FString& A, const FString& B) { return std::wcscmp(*A, *B) < 0; });
         std::wstring Classes;
-        for (const auto& [Name, Count] : Tally.ByClass)
+        for (const auto& Entry : Tally.ByClass)
         {
-            Classes += std::format(L"{}{} x{}", Classes.empty() ? L"" : L", ", Name, Count);
+            Classes += std::format(L"{}{} x{}", Classes.empty() ? L"" : L", ", *Entry.Key, Entry.Value);
         }
         Log::Info(L"Battle Royale: {} BGA consumable spawners spawned {} building gameplay actors ({}), {} on a spawner without query points, {} without a place",
             Tally.Spawners, Tally.Actors, Classes.empty() ? std::wstring(L"none") : Classes, Tally.OnSpawner, Tally.Unplaced);
@@ -153,9 +154,11 @@ void ABGAConsumableSpawner::SpawnWorldConsumables(UWorld* World)
         }
     }
     Spawned.World = World;
-    Spawned.Actors.clear();
-    CurrentQueries.clear();
-    Tally = FSpawnTally();
+    Spawned.Actors.Empty();
+    CurrentQueries.Empty();
+    // TMap can't be copied or moved, so the tally is reset field by field.
+    Tally.Spawners = Tally.Actors = Tally.Unplaced = Tally.OnSpawner = 0;
+    Tally.ByClass.Empty();
     Tally.Pending = 1;
 
     AFortGameState* GameState = Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState()));
@@ -208,7 +211,7 @@ void ABGAConsumableSpawner::SpawnConsumables(int32_t WorldLevel)
     // Where: the placement query's points around the spawner, best (random) score first.
     UEnvQuery* Query = QueryTemplate;
     UEnvQueryInstanceBlueprintWrapper* QueryInstance = Query ? UEnvQueryManager::RunEQSQuery(this, Query, this, EEnvQueryRunMode::AllMatching, nullptr) : nullptr;
-    CurrentQueries[this] = FWeakObjectPtr(QueryInstance);
+    CurrentQueries.FindOrAdd(this) = FWeakObjectPtr(QueryInstance);
     ++Tally.Pending;
     if (!QueryInstance)
     {
@@ -252,8 +255,8 @@ void ABGAConsumableSpawner::OnQueryFinished(UEnvQueryInstanceBlueprintWrapper* Q
 {
 #if WITH_SERVER_CODE
     // An earlier roll's query, ended after the roll again: that roll's consumables are gone, and so is its tally.
-    const auto Current = CurrentQueries.find(this);
-    if (QueryInstance && (Current == CurrentQueries.end() || Current->second.Get() != reinterpret_cast<UObject*>(QueryInstance)))
+    const FWeakObjectPtr* Current = CurrentQueries.Find(this);
+    if (QueryInstance && (!Current || Current->Get() != reinterpret_cast<UObject*>(QueryInstance)))
     {
         return;
     }
@@ -300,9 +303,9 @@ void ABGAConsumableSpawner::OnQueryFinished(UEnvQueryInstanceBlueprintWrapper* Q
             {
                 continue;
             }
-            Spawned.Actors.emplace_back(Consumable);
+            Spawned.Actors.Add(FWeakObjectPtr(Consumable));
             ++Tally.Actors;
-            ++Tally.ByClass[ConsumableClass->GetName().ToStdString()];
+            ++Tally.ByClass.FindOrAdd(ConsumableClass->GetName());
         }
     }
     LogTallyWhenDone();

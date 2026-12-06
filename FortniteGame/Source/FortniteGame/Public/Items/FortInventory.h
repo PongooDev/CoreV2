@@ -43,7 +43,7 @@ public:
     void UpdateWorldItemLoadedAmmo(UFortWorldItem* WorldItem, int32_t NewLoadedAmmo);
     void RemoveWorldItem(UFortWorldItem* WorldItem);
     void RemoveWorldItemCount(UFortWorldItem* WorldItem, int32_t Count);
-    int32_t AddWorldItemCopy(AFortPlayerController* Owner, const FFortItemEntry& Source, int32_t Count, int32_t MaxNewItems, std::vector<UFortWorldItem*>* OutNewItems = nullptr);
+    int32_t AddWorldItemCopy(AFortPlayerController* Owner, const FFortItemEntry& Source, int32_t Count, int32_t MaxNewItems, TArray<UFortWorldItem*>* OutNewItems = nullptr);
 
     int32_t GetMaxStackSize(const UFortItemDefinition* ItemDefinition);
     int32_t GetOverflowAmount(const FFortItemEntry& ItemEntry, bool bForce);

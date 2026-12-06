@@ -30,15 +30,17 @@ void UFortMissionInfo::GenerateMissionDifficultyOptions(FFortGeneratedDifficulty
     const size_t GameModeOffset = Align(ForceOffset + sizeof(bool), alignof(FWeakObjectPtr));
     const size_t DataOffset = Align(GameModeOffset + sizeof(FWeakObjectPtr), alignof(UObject*));
 
-    std::vector<uint8_t> Params(DataOffset + sizeof(UObject*), 0);
-    *reinterpret_cast<float*>(Params.data() + DifficultyOffset) = GameDifficulty;
-    *reinterpret_cast<bool*>(Params.data() + ForceOffset) = true;
-    new (Params.data() + GameModeOffset) FWeakObjectPtr(reinterpret_cast<UObject*>(GameMode));
-    *reinterpret_cast<UObject**>(Params.data() + DataOffset) = GenerationData;
+    TArray<uint8_t> Params;
+    Params.AddZeroed(static_cast<int32_t>(DataOffset + sizeof(UObject*)));
+    *reinterpret_cast<float*>(Params.GetData() + DifficultyOffset) = GameDifficulty;
+    *reinterpret_cast<bool*>(Params.GetData() + ForceOffset) = true;
+    new (Params.GetData() + GameModeOffset) FWeakObjectPtr(reinterpret_cast<UObject*>(GameMode));
+    *reinterpret_cast<UObject**>(Params.GetData() + DataOffset) = GenerationData;
 
-    std::vector<uint8_t> Result(OptionsSize, 0);
-    Natives::UFortMissionInfo_GenerateMissionDifficultyOptions(this, Result.data(), RandomStream, Params.data());
-    OptionsStruct->CopyScriptStruct(&OutOptions, Result.data());
-    OptionsStruct->DestroyStruct(Result.data());
-    OptionsStruct->DestroyStruct(Params.data());
+    TArray<uint8_t> Result;
+    Result.AddZeroed(static_cast<int32_t>(OptionsSize));
+    Natives::UFortMissionInfo_GenerateMissionDifficultyOptions(this, Result.GetData(), RandomStream, Params.GetData());
+    OptionsStruct->CopyScriptStruct(&OutOptions, Result.GetData());
+    OptionsStruct->DestroyStruct(Result.GetData());
+    OptionsStruct->DestroyStruct(Params.GetData());
 }

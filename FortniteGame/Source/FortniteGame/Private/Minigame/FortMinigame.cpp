@@ -60,7 +60,12 @@ namespace
 
     // 7.40+ (#542): the players a game's start reset as it sent them to their start, which its InProgress reset skips
     // (RespawnMinigamePlayers, ClearPlayerInventories).
-    std::vector<std::pair<TWeakObjectPtr<AFortMinigame>, TWeakObjectPtr<AFortPlayerControllerAthena>>> PlayersResetForStart;
+    struct FPlayerResetForStart
+    {
+        TWeakObjectPtr<AFortMinigame> Minigame;
+        TWeakObjectPtr<AFortPlayerControllerAthena> Controller;
+    };
+    TArray<FPlayerResetForStart> PlayersResetForStart;
 
     // 8.20: each game's Transitioning failsafe timer (TransitionPlayersToMinigameStart), cleared as the game advances.
     struct FTransitionFailsafe
@@ -288,10 +293,10 @@ void AFortMinigame::ClearPlayerInventories()
             continue;
         }
         // Reset already as the start sent them (7.40+): what the start's devices gave them on arrival stays.
-        const bool bResetAtStart = bInProgress && std::find_if(PlayersResetForStart.begin(), PlayersResetForStart.end(), [this, Controller](const auto& Entry)
+        const bool bResetAtStart = bInProgress && std::any_of(PlayersResetForStart.begin(), PlayersResetForStart.end(), [this, Controller](const FPlayerResetForStart& Entry)
         {
-            return Entry.first.Get() == this && Entry.second.Get() == Controller;
-        }) != PlayersResetForStart.end();
+            return Entry.Minigame.Get() == this && Entry.Controller.Get() == Controller;
+        });
         if (bResetAtStart)
         {
             ++ResetAtStart;
@@ -300,7 +305,13 @@ void AFortMinigame::ClearPlayerInventories()
         ClearPlayerInventory(Controller);
         ++Cleared;
     }
-    std::erase_if(PlayersResetForStart, [this](const auto& Entry) { return !Entry.first.IsValid() || Entry.first.Get() == this; });
+    for (int32_t Index = PlayersResetForStart.Num() - 1; Index >= 0; --Index)
+    {
+        if (!PlayersResetForStart[Index].Minigame.IsValid() || PlayersResetForStart[Index].Minigame.Get() == this)
+        {
+            PlayersResetForStart.RemoveAt(Index);
+        }
+    }
     Log::Info(L"Minigame: {} resets the inventories of {} of its {} players{}", GetName().ToStdString(), Cleared, Players.Num(),
         ResetAtStart ? std::format(L" ({} reset as they were sent to their start)", ResetAtStart) : std::wstring());
 #endif
@@ -981,7 +992,7 @@ void AFortMinigame::RespawnMinigamePlayers()
         if (AthenaController && ClearPlayerInventoriesFunction)
         {
             ClearPlayerInventory(AthenaController);
-            PlayersResetForStart.emplace_back(this, AthenaController);
+            PlayersResetForStart.Add({ this, AthenaController });
         }
         // 7.40: held where they stand through the travel screen (a skydiver is held as it arrives, DelayedTeleportPlayer).
         if (bClientAcknowledged && StartTeleportForMinigameStart(Controller, Pawn, Location, Rotation, !bSkydive))
@@ -1055,11 +1066,11 @@ AFortPlayerState* AFortMinigame::PlayerStateOf(const FMinigamePlayer& Entry) con
     {
         return nullptr;
     }
-    const std::wstring Id = EntryId.ToString().ToStdString();
+    const FString Id = EntryId.ToString();
     for (APlayerState* Candidate : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
     {
         const FUniqueNetIdRepl& CandidateId = Candidate ? static_cast<const FUniqueNetIdRepl&>(Candidate->UniqueId) : EntryId;
-        if (Candidate && CandidateId.IsValid() && CandidateId.ToString().ToStdString() == Id)
+        if (Candidate && CandidateId.IsValid() && std::wcscmp(*CandidateId.ToString(), *Id) == 0)
         {
             return Cast<AFortPlayerState>(reinterpret_cast<UObject*>(Candidate));
         }

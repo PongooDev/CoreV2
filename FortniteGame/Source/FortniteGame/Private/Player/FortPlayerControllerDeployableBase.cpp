@@ -114,7 +114,7 @@ bool AFortPlayerControllerDeployableBase::MoveItemFromPlot(ADeployableBasePlot* 
         return false;
     }
 
-    std::vector<UFortWorldItem*> NewItems;
+    TArray<UFortWorldItem*> NewItems;
     const int32_t Moved = Inventory->AddWorldItemCopy(this, ItemEntry, Moving, -1, &NewItems);
     for (UFortWorldItem* NewItem : NewItems)
     {

@@ -179,7 +179,7 @@ void AFortInventory::RemoveWorldItemCount(UFortWorldItem* WorldItem, int32_t Cou
 #endif
 }
 
-int32_t AFortInventory::AddWorldItemCopy(AFortPlayerController* Owner, const FFortItemEntry& Source, int32_t Count, int32_t MaxNewItems, std::vector<UFortWorldItem*>* OutNewItems)
+int32_t AFortInventory::AddWorldItemCopy(AFortPlayerController* Owner, const FFortItemEntry& Source, int32_t Count, int32_t MaxNewItems, TArray<UFortWorldItem*>* OutNewItems)
 {
 #if WITH_SERVER_CODE
     UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Source.ItemDefinition));
@@ -190,8 +190,9 @@ int32_t AFortInventory::AddWorldItemCopy(AFortPlayerController* Owner, const FFo
 
     const bool bBackpack = Owner && static_cast<AFortInventory*>(Owner->WorldInventory) == this;
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    std::vector<uint8_t> EntryStorage(EntryStruct->GetStructureSize(), 0);
-    FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.data());
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(EntryStruct->GetStructureSize());
+    FFortItemEntry* ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
     EntryStruct->InitializeStruct(ItemEntry);
     EntryStruct->CopyScriptStruct(ItemEntry, &Source);
     ItemEntry->Count = Count;
@@ -227,7 +228,7 @@ int32_t AFortInventory::AddWorldItemCopy(AFortPlayerController* Owner, const FFo
             AddWorldItem(WorldItem);
             if (OutNewItems)
             {
-                OutNewItems->push_back(WorldItem);
+                OutNewItems->Add(WorldItem);
             }
             return WorldItem;
         });

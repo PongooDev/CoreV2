@@ -251,9 +251,9 @@ private:
     void HandlePawnDidDamage(AActor* DamagedActor, float Damage, AActor* DamageCauser);
     // DamageTags: the damage's own tags (explosive, critical, from above), where the pawn recorded them.
     void SendDamageEvent(AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags = FGameplayTagContainer());
-    // Core's names. The Damage events of what the player's pawn recorded: from 10.30 Core's flush, which leaves out the hits on
-    // pawns OnDidDamage tells of, as each effect of the player's ability system has been applied; before, the build's own
-    // (AFortPlayerController's), DamageEventFlushDelaySeconds after the first hit.
+    // Core's names (21.40 names none). The Damage events of what the player's pawn recorded: from 10.30 Core's flush,
+    // which leaves out the hits on pawns OnDidDamage tells of, as each effect of the player's ability system has been
+    // applied; before, the build's own (AFortPlayerController's), DamageEventFlushDelaySeconds after the first hit.
     void FlushDamageDone(AFortPawn* Pawn);
     static void FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, AFortPawn* Pawn);
     DECLARE_FUNCTION(execHandlePawnDidDamage);

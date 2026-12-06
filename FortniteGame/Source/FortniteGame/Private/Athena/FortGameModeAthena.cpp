@@ -4927,7 +4927,7 @@ void AFortGameModeAthena::ClearArea(const FClearAreaParams& Area, AActor* Keep)
 {
 #if WITH_SERVER_CODE
     UWorld* const World = GetWorld();
-    if (!World || Area.Radius <= 0.0f || Area.HalfHeight <= 0.0f)
+    if (!World || Area.CapsuleRadius <= 0.0f || Area.CapsuleHalfHeight <= 0.0f)
     {
         return;
     }
@@ -4947,14 +4947,14 @@ void AFortGameModeAthena::ClearArea(const FClearAreaParams& Area, AActor* Keep)
     {
         ObjectTypes.Add(ObjectType);
     }
-    const TArray<AActor*> Found = UKismetSystemLibrary::CapsuleOverlapActors(reinterpret_cast<UObject*>(this), Area.Location, Area.Radius, Area.HalfHeight, ObjectTypes, ABuildingActor::StaticClass(),
+    const TArray<AActor*> Found = UKismetSystemLibrary::CapsuleOverlapActors(reinterpret_cast<UObject*>(this), Area.Location, Area.CapsuleRadius, Area.CapsuleHalfHeight, ObjectTypes, ABuildingActor::StaticClass(),
         ActorsToKeep);
     int32_t Added = 0;
     for (AActor* const Actor : Found)
     {
         ABuildingActor* const Building = Cast<ABuildingActor>(reinterpret_cast<UObject*>(Actor));
         if (!Building || Building->bDestroyed || (ABuildingFoundation::StaticClass() && Building->IsA(ABuildingFoundation::StaticClass())) || (ABuildingActor::HasInvulnerable() && Building->bIsInvulnerable)
-            || static_cast<const FGameplayTagContainer&>(Building->StaticGameplayTags).HasAny(Area.ExclusionTags) || AreaClearing.BuildingsToClear.Contains(FWeakObjectPtr(Building)))
+            || static_cast<const FGameplayTagContainer&>(Building->StaticGameplayTags).HasAny(Area.IgnoreTags) || AreaClearing.BuildingsToClear.Contains(FWeakObjectPtr(Building)))
         {
             continue;
         }
@@ -4962,7 +4962,7 @@ void AFortGameModeAthena::ClearArea(const FClearAreaParams& Area, AActor* Keep)
         ++Added;
     }
     Log::Info(L"ClearArea: {} buildings make room for {} at ({:.0f}, {:.0f}, {:.0f}), {:.0f} around and {:.0f} up and down", Added, Keep ? Keep->GetName().ToStdString() : std::wstring(L"nothing"),
-        Area.Location.X, Area.Location.Y, Area.Location.Z, Area.Radius, Area.HalfHeight);
+        Area.Location.X, Area.Location.Y, Area.Location.Z, Area.CapsuleRadius, Area.CapsuleHalfHeight);
     if (AreaClearing.BuildingsToClear.Num() == 0)
     {
         AreaClearing.ActorsToKeep.Empty();

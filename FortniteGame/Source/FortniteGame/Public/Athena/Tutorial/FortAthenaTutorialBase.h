@@ -47,7 +47,7 @@ class AFortAthenaTutorialManager : public AActor
     DefineUnrealClass(AFortAthenaTutorialManager, FortniteGame)
 
 public:
-    // Whether the world is the tutorial's: its level places the manager. Core's name.
+    // Whether the world is the tutorial's: its level places the manager. Core's name (21.40 names none).
     static bool IsInWorld(const UObject* WorldContextObject);
 };
 

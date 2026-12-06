@@ -33,7 +33,7 @@ public:
     void PlayReceiver(AController* TriggerInstigator);
     void StopReceiver(AController* TriggerInstigator);
     void OnMinigameStateChanged(uint8_t NewMinigameState);
-    // Core's name for BeginPlay's stripped server half (see the .cpp).
+    // Core's name (21.40 names none) for BeginPlay's stripped server half (see the .cpp).
     void BindPlaybackEvents();
 
     DECLARE_FUNCTION(execOnMinigameStateChanged);

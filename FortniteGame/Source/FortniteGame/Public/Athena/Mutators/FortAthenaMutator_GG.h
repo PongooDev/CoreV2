@@ -74,7 +74,7 @@ public:
 
     // A player's KillScore changed (AFortPlayerStateAthena::SetKillScore, server): their new tier's weapons. 21.40 has
     // the handler's delegate type (TBaseUObjectMethodDelegateInstance<AFortAthenaMutator_GG, void(AFortPlayerStateAthena*,
-    // int)>), not its name; this and the private helpers below are Core's names.
+    // int)>), not its name; this and the private helpers below are Core's names (21.40 names none).
     void OnKillScoreChanged(AFortPlayerStateAthena* PlayerState, int32_t NewKillScore);
 
     // Restores OnGamePhaseChanged's server half (its native) where the build has the class.

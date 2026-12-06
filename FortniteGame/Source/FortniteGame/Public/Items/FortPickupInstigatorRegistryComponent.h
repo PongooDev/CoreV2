@@ -87,7 +87,9 @@ public:
     void NotifyItemRemoved(int32_t TrackedIndex, APlayerController* PlayerController, const FFortItemEntry& ItemEntry);
     void NotifyPickupCaptured(int32_t TrackedIndex, AFortPickup* Pickup);
 
-    // Core's names. The tracked index an item entry carries, INDEX_NONE without one or where the registry isn't restored.
+    // Core's names (21.40's are IFortPickupInstigator's per-item-index Get/SetTrackedIndex, FortPickupInstigator.h;
+    // these read the entry). The tracked index an item entry carries, INDEX_NONE without one or where the registry
+    // isn't restored.
     static int32_t GetTrackedIndex(const FFortItemEntry& ItemEntry);
     static void SetTrackedIndex(FFortItemEntry& ItemEntry, int32_t TrackedIndex);
     // The index leaves an entry whose item is about to become a pickup, so its removal isn't the item's end.

@@ -32,7 +32,7 @@ bool UFortCreativeKeyLockComponent::Unlock(APawn* Pawn)
     {
         TArray<FGuid> KeyItems;
         bool bUnlimited = false;
-        const int32_t Held = GetHeldKeys(Pawn, KeyItems, bUnlimited);
+        const int32_t Held = GetKeyAmountOnPossessionOfThePlayer(Pawn, KeyItems, bUnlimited);
         const bool bConsume = ShouldConsumeKeys();
         const bool bInBatches = bConsume && !bRequireAllKeysAtOnce;
         const int32_t Wanted = bInBatches ? RemainingKeysToUnlockAmount : RequiredKeysToUnlockAmount;
@@ -71,9 +71,9 @@ bool UFortCreativeKeyLockComponent::Unlock(APawn* Pawn)
 #endif
 }
 
-int32_t UFortCreativeKeyLockComponent::GetHeldKeys(APawn* Pawn, TArray<FGuid>& OutKeyItems, bool& bOutUnlimited)
+int32_t UFortCreativeKeyLockComponent::GetKeyAmountOnPossessionOfThePlayer(APawn* Pawn, TArray<FGuid>& OutKeyItems, bool& bOutUnlimited)
 {
-    return GetHeldKeysOG(this, Pawn, &OutKeyItems, &bOutUnlimited);
+    return GetKeyAmountOnPossessionOfThePlayerOG(this, Pawn, &OutKeyItems, &bOutUnlimited);
 }
 
 bool UFortCreativeKeyLockComponent::UnlockCall(UFortCreativeKeyLockComponent* This, APawn* Pawn)
@@ -118,7 +118,7 @@ void UFortCreativeKeyLockComponent::HookNatives()
             return;
         }
     }
-    GetHeldKeysOG = reinterpret_cast<decltype(GetHeldKeysOG)>(HeldKeys);
+    GetKeyAmountOnPossessionOfThePlayerOG = reinterpret_cast<decltype(GetKeyAmountOnPossessionOfThePlayerOG)>(HeldKeys);
     ShouldConsumeKeysOffset = *reinterpret_cast<const int32_t*>(SetConsume + 2);
     Hooks::RedirectCall(L"UFortCreativeKeyLockComponent::Unlock", reinterpret_cast<uint8_t*>(UnlockSite), reinterpret_cast<void*>(&UnlockCall));
     Log::Info(L"Finder: UFortCreativeKeyLockComponent::Unlock (0x{:X}, call at 0x{:X}) is stripped, restored (key count 0x{:X}, bShouldConsumeKeys +0x{:X})",

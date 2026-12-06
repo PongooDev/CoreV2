@@ -160,12 +160,13 @@ public:
     void CheckForBotBrainActivation();
     bool CanActivateBotsBrain() const;
 
-    // 11.00+: a playlist whose bots mutator has bSpawnInAir skips the aircraft (AFortGameModeAthena::SkipAircraft, 11.01
-    // CL-9728272 0x12E9CA0), which restarts only the AFortPlayerControllerAthena. The bots follow through
-    // PlayerBotsRestartLeft (Natives): each player AFortAthenaMutator_SpawnInAir places has bots restarted around them, the
-    // rest restart at the mutator's places 10 s later. Nothing left in the build fills the list, so the bots stayed on the
-    // warmup island and fought there. Fills it with the living bots (Core's name; Epic's site wasn't found) as the phase
-    // leaves the warmup for the safe zones, which SkipAircraft sets right before it restarts the players.
+    // 11.00+: a playlist whose bots mutator has bSpawnInAir skips the aircraft (AFortGameModeAthena::SkipAircraft,
+    // 11.01 CL-9728272 0x12E9CA0), which restarts only the AFortPlayerControllerAthena. The bots follow through
+    // PlayerBotsRestartLeft (Natives): each player AFortAthenaMutator_SpawnInAir places has bots restarted around them,
+    // the rest restart at the mutator's places 10 s later. Nothing left in the build fills the list, so the bots stayed
+    // on the warmup island and fought there. Fills it with the living bots (Core's name, 21.40 names none; Epic's site
+    // wasn't found) as the phase leaves the warmup for the safe zones, which SkipAircraft sets right before it restarts
+    // the players.
     void SetPlayerBotsRestartLeft();
     // A bot that died before its restart: its controller is on its way out, and the list keeps plain pointers.
     void RemovePlayerBotRestartLeft(const AFortAthenaAIBotController* BotController);
@@ -173,11 +174,11 @@ public:
     // 11.00+: the bot names (PhoebeNameDataAsset: a default table, a China one, and one per matchmaking region; rows
     // FFortAthenaAIBotNameDataTableRow::Name) and whether the region's list is used.
     DefineUProperty(TAssetPtr<UObject>, BotNameDataAsset)
-    // The bot's name from the manager's name lists (Core's name: 21.40's isn't exported). 11.00's (CL-9562734 0x13BEE60)
-    // only empties OutName, so the controller's name step (0x1095850) fell back to the outfit's display name ("Turk vs
-    // Riptide", "Eternal Voyager"). Restored: a row of BotNameDataAsset's default table no bot of this match has yet,
-    // drawn at random (any row once every name is taken). Left empty when the table doesn't load, which keeps the build's
-    // own fallback.
+    // The bot's name from the manager's name lists (Core's name: 21.40's isn't exported; its ReservePlayerName only
+    // marks a name taken). 11.00's (CL-9562734 0x13BEE60) only empties OutName, so the controller's name step
+    // (0x1095850) fell back to the outfit's display name ("Turk vs Riptide", "Eternal Voyager"). Restored: a row of
+    // BotNameDataAsset's default table no bot of this match has yet, drawn at random (any row once every name is
+    // taken). Left empty when the table doesn't load, which keeps the build's own fallback.
     void GetBotName(FString& OutName);
     // Redirects the controller's name step's call (Finder::BotPlayerNameCall) to GetBotName.
     static void HookGetBotNameCall(uint8_t* Call, bool bTakesAccountId);
@@ -195,21 +196,22 @@ public:
     // states), so no bot was ever knocked down.
     void AssignBotUniqueId(AFortAthenaAIBotController* Bot, const FString& Name);
 
-    // The end of a bot's configure step (Core's name; from AFortAthenaAIBotController::SetStartupInventory, a respawned
-    // bot's too): the HUD's team counts, and with Core's forced bots in full teams the bot's place in its squad and the
-    // next bot's team (PickNextBotTeam).
+    // The end of a bot's configure step (Core's name, 21.40 names none; from
+    // AFortAthenaAIBotController::SetStartupInventory, a respawned bot's too): the HUD's team counts, and with Core's
+    // forced bots in full teams the bot's place in its squad and the next bot's team (PickNextBotTeam).
     void OnBotConfigured(AFortAthenaAIBotController* Bot);
 
     // 11.10+ (Phoebe_ManagerData's Phoebe.ThankBusDriver* rows): some of the bots thank the bus driver while on the bus.
     // Nothing in the client image reads the three values or calls AFortAthenaAIBotController::ThankBusDriver, which
-    // isn't stripped; Core's name for what Epic's boarding of the bots most likely did.
+    // isn't stripped; Core's name (21.40 names none) for what Epic's boarding of the bots most likely did.
     DefineUStructProperty(FScalableFloat, ThankBusDriverProbability)
     DefineUStructProperty(FScalableFloat, ThankBusDriverMinTime)
     DefineUStructProperty(FScalableFloat, ThankBusDriverMaxTime)
     bool ScheduleThankBusDriver(AActor* Bot);
 
-    // The drop pick's branch without POI places (CL-9562734 0x13C35A0, Core's name): a random CachedBuildingFoundations
-    // entry's location, the entry removed (RemoveAtSwap) so no two bots get the same one. False when none is left.
+    // The drop pick's branch without POI places (CL-9562734 0x13C35A0, Core's name; 21.40's
+    // FindRandomClosestBuildingFoundation picks near a location instead): a random CachedBuildingFoundations entry's
+    // location, the entry removed (RemoveAtSwap) so no two bots get the same one. False when none is left.
     bool PickBusDropFoundation(FVector& OutLocation);
     // AFortAthenaMutator_Bots::EndPlay (CL-9562734 0x13E8EA0) empties the game mode's server bot manager's drop caches
     // (0x13BB9A0: CachedValidPOIVolumeLocations, CachedBuildingFoundations), whichever bots mutator ends; the manager
@@ -245,7 +247,7 @@ public:
     // MovingLootOctreeUpdateDistanceThreshold); 11.00 has none of it.
     static void OnPickupTossEnded(AActor* Pickup);
 
-    // The match's server bot manager for an object in its world (Core's name; 11.00 reflects it as
+    // The match's server bot manager for an object in its world (Core's name, 21.40 names none; 11.00 reflects it as
     // AFortGameModeAthena::ServerBotManager and UAthenaAISystem::PlayerBotManager). UFortAthenaAIBotEvaluator_Loot's
     // initialisation gets its CachedServerManager from a getter stripped to `xor eax, eax; ret`
     // (Natives::UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall), so it stayed null and the evaluator's gather
@@ -279,10 +281,11 @@ private:
     bool CachePOIVolumeLocations(AFortPoiVolume* Volume);
     // The world's POI volumes Core could shape (AFortPoiVolume::GetFallbackBox).
     void GetShapedPOIVolumes(TArray<AFortPoiVolume*>& OutVolumes) const;
-    // OnGroundTagQueryPOIList's ValidPOIVolumeList (Core's name and best guess: no 11.00 code fills it, and its setup
-    // most likely went with CreateServerBotManager, as the bus lists' did, CacheBusDropPOIs). Each entry's empty list gets
-    // the shaped volumes its POIFilterQuery matches, given their box as actor bounds (AFortPoiVolume::RestoreActorBounds,
-    // the pick's distance) and cached places (the pick's destination, 0x13BF280). Run before any bot's SelectNextPOI
+    // OnGroundTagQueryPOIList's ValidPOIVolumeList (Core's name and best guess; 21.40's CacheValidPOIVolumes and
+    // CacheMovingOnGroundPOILocations split the job differently. No 11.00 code fills it, and its setup most likely went
+    // with CreateServerBotManager, as the bus lists' did, CacheBusDropPOIs). Each entry's empty list gets the shaped
+    // volumes its POIFilterQuery matches, given their box as actor bounds (AFortPoiVolume::RestoreActorBounds, the
+    // pick's distance) and cached places (the pick's destination, 0x13BF280). Run before any bot's SelectNextPOI
     // evaluator copies the list (SetBotMutator, RefillBusDropCaches). Without it the pick found no volume (0x1234840,
     // POINavigation Failed): bots never left their landing spot for another named location.
     void CacheOnGroundPOIs();
@@ -304,11 +307,13 @@ private:
     // without picking a new target; its update (slot 73, 0x1248B60) rescans as soon as the value passes the kept one. With
     // it never written the bot left the chest's drops behind until its time or distance rescan, by then elsewhere.
     void UpdateLastNewPickupLootTime();
-    // SupportedItemTags from BotItemDataTable (Core's name and best guess: nothing in 11.00 or 12.41 reads the table,
-    // FFortBotItemDataTableRow's struct has no native user, and SupportedItemTags is written only by the constructor and
-    // BeginDestroy's reset, 0x13BDF60). Each supported row's Tag, with its parents, as FGameplayTagContainer::AddTag
-    // adds them. Run as the manager takes its bot mutator, before any bot spawns or loots.
-    void CacheSupportedItemTags();
+    // SupportedItemTags from BotItemDataTable (21.40's UAthenaAIServicePlayerBots::BuildSupportedItemList, the class
+    // that holds both there; Core's best guess at the body and site: nothing in 11.00 or 12.41 reads the table,
+    // FFortBotItemDataTableRow's struct has no native user, and SupportedItemTags is written only by the constructor
+    // and BeginDestroy's reset, 0x13BDF60). Each supported row's Tag, with its parents, as
+    // FGameplayTagContainer::AddTag adds them. Run as the manager takes its bot mutator, before any bot spawns or
+    // loots.
+    void BuildSupportedItemList();
     // Core's best guess at Epic's site for UpdateSupplyDropStatus's timer (SetBotMutator, where 12.41 sets up the bots'
     // map data): the world's supply drops join CachedSupplyDrops, later ones as they spawn (OnLootActorSpawned), and a
     // looping FTimerManager timer at SupplyDropStatusUpdateRate runs UpdateSupplyDropStatus.

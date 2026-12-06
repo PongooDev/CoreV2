@@ -408,10 +408,11 @@ public:
         return FindStaticFunction_GetDeathInfo() != nullptr && HasEliminator() && FDeathInfo::HasInitialized();
     }
 
-    // The death info as the player state's constructor has it, every field, replicated at once. The build writes it inline
-    // (Core's name): AFortPlayerControllerAthena::RespawnPlayerAfterDeath once the player is back (6.20 0xCB3DA4, 6.00
-    // 0xC67506) and the player state's Reset (6.20 0xCE5452); nothing else in 6.00 or 6.20 clears bInitialized. With no
-    // FinisherOrDowner the change writes no kill feed line (OnRep_DeathInfo, 6.20 0xCDAA90, reads that first).
+    // The death info as the player state's constructor has it, every field, replicated at once. The build writes it
+    // inline (Core's name; 21.40 names none): AFortPlayerControllerAthena::RespawnPlayerAfterDeath once the player is
+    // back (6.20 0xCB3DA4, 6.00 0xC67506) and the player state's Reset (6.20 0xCE5452); nothing else in 6.00 or 6.20
+    // clears bInitialized. With no FinisherOrDowner the change writes no kill feed line (OnRep_DeathInfo, 6.20
+    // 0xCDAA90, reads that first).
     void ClearDeathInfo();
 
     // Who eliminated the player (DeathInfo, 1.8): nullptr while they're in the match or DBNO, themselves when nobody did.

@@ -44,7 +44,8 @@ public:
     // StartInitialLoading (0x11A4B30) readies only the Frontend (its server branch is compiled out), so the server
     // never browsed to its map: Core's StartInitialLoading readies DedicatedServer on the server.
     void StartInitialLoading();
-    // The build's setter of a feature's state in FeatureInfos (8.30 0x11871F0, Core's name), which broadcasts it.
+    // The build's setter of a feature's state in FeatureInfos (8.30 0x11871F0, Core's name; 21.40 names none), which
+    // broadcasts it.
     void SetGameFeatureState(uint8_t Feature, uint8_t State, bool bBroadcast);
     static void Hook();
 

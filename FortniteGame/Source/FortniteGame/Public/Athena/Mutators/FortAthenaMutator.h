@@ -67,11 +67,11 @@ public:
     int32_t GiveItemToAllPlayers(UFortWorldItemDefinition* ItemDefinition, int32_t Count) const;
 };
 
-// The game's own loop over the mutators that may have a say about an actor, for the calls of it that went with the server
-// code: the island the actor is on (its settings, then its game's), then the match's. Each of them is told the actor
-// (ApplyContextActor) while it is the current one, which the team and class settings answer by. The layout is 9.00's to
-// 11.11's (CL-10082788's constructor 0x1365710; 9.00 and 10.40 have it inline). Core's name; the game's stat for it is
-// STAT_Fort_Mutator_Iterator.
+// The game's own loop over the mutators that may have a say about an actor, for the calls of it that went with the
+// server code: the island the actor is on (its settings, then its game's), then the match's. Each of them is told the
+// actor (ApplyContextActor) while it is the current one, which the team and class settings answer by. The layout is
+// 9.00's to 11.11's (CL-10082788's constructor 0x1365710; 9.00 and 10.40 have it inline). Core's name (21.40 names
+// none); the game's stat for it is STAT_Fort_Mutator_Iterator.
 class FFortMutatorIterator
 {
 public:

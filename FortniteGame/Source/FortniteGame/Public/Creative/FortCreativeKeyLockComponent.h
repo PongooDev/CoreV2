@@ -34,14 +34,15 @@ public:
     static void HookNatives();
 
 private:
-    // Core's name for the unnamed native BlueprintHasKeysToInteract counts with (intact): how many keys Pawn's inventory
-    // holds and their stacks. bOutUnlimited: the game gives it that item without end (infinite resources or ammo).
-    int32_t GetHeldKeys(APawn* Pawn, TArray<FGuid>& OutKeyItems, bool& bOutUnlimited);
+    // The native BlueprintHasKeysToInteract counts with (intact; 21.40's name, seen through its lambda; the parameters
+    // are this build's): how many keys Pawn's inventory holds and their stacks. bOutUnlimited: the game gives it that
+    // item without end (infinite resources or ammo).
+    int32_t GetKeyAmountOnPossessionOfThePlayer(APawn* Pawn, TArray<FGuid>& OutKeyItems, bool& bOutUnlimited);
     // Unreflected; SetShouldConsumeKey writes it.
     bool ShouldConsumeKeys() const { return *(reinterpret_cast<const bool*>(this) + ShouldConsumeKeysOffset); }
 
     static bool UnlockCall(UFortCreativeKeyLockComponent* This, APawn* Pawn);
 
-    static inline int32_t (*GetHeldKeysOG)(UFortCreativeKeyLockComponent* This, APawn* Pawn, TArray<FGuid>* OutKeyItems, bool* bOutUnlimited) = nullptr;
+    static inline int32_t (*GetKeyAmountOnPossessionOfThePlayerOG)(UFortCreativeKeyLockComponent* This, APawn* Pawn, TArray<FGuid>* OutKeyItems, bool* bOutUnlimited) = nullptr;
     static inline ptrdiff_t ShouldConsumeKeysOffset = -1;
 };

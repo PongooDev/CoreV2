@@ -44,7 +44,7 @@ public:
     static void HookNatives();
 
 private:
-    // Core's name: a timer's grant of ItemsToGrant's pair at Index.
+    // Core's name (21.40 names none): a timer's grant of ItemsToGrant's pair at Index.
     void AwardItem(int32_t Index);
     FScriptMapLayout GetItemsToGrantLayout() const;
 };

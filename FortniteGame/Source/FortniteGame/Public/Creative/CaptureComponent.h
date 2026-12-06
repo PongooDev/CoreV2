@@ -72,7 +72,7 @@ public:
 
 private:
     bool HasAuthority() const;
-    // Core's name: the authority's part of the tick.
+    // Core's name (21.40 names none): the authority's part of the tick.
     void TickCapture(float DeltaTime);
     void BroadcastCaptureProgress();
     void UpdateSmoothProgressState();

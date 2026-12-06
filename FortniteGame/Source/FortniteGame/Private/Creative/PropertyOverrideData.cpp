@@ -387,10 +387,11 @@ bool FPropertyOverrideData::SetPropertyOverrides(const UPlaylistUserOptions* Use
     return PropertyOverrides.Num() > 0;
 }
 
-// 9.21 0x150F5F0 (Core's name; Epic's is not in the 21.40 symbols): Other's overrides of one scope, the ones not set here
-// yet unless bClobberExisting. UFortActorOptionsComponent's IFortPropertyOverrideProvider::GetPropertyOverrideData (9.21
-// 0x13C0A20, 10.40 0x1515440) calls it with false; the class and team settings mutators collect their devices' options
-// through it (AFortAthenaMutator_PlayerClassSettings::AddDataSourceForPlayerClass, 10.40 0x12F2C40, then 0x12F38F0).
+// 9.21 0x150F5F0 (Epic's name: 21.40 has its lambda, capturing PropertyScope; the other parameters are a guess):
+// Other's overrides of one scope, the ones not set here yet unless bClobberExisting. UFortActorOptionsComponent's
+// IFortPropertyOverrideProvider::GetPropertyOverrideData (9.21 0x13C0A20, 10.40 0x1515440) calls it with false; the
+// class and team settings mutators collect their devices' options through it
+// (AFortAthenaMutator_PlayerClassSettings::AddDataSourceForPlayerClass, 10.40 0x12F2C40, then 0x12F38F0).
 bool FPropertyOverrideData::SetPropertyOverridesForScope(const FString& PropertyScope, const FPropertyOverrideData& Other, bool bClobberExisting)
 {
     UObject* Target = GetMutableTarget(true);

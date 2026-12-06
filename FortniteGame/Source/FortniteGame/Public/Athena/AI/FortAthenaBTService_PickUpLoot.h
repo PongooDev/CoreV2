@@ -18,14 +18,16 @@ class UFortAthenaBTService_PickUpLoot : public UObject
 public:
     DefineUProperty(FName, InteractionExecutionStatusName)
 
-    // The observer OnBecomeRelevant (0x126C2B0) binds to the interaction status, with the bot's UBehaviorTreeComponent as
-    // its payload. The build binds the shared `mov al, 1; ret` there, and nothing else in 11.00 or 12.41 opens a
+    // The observer OnBecomeRelevant (0x126C2B0) binds to the interaction status, with the bot's UBehaviorTreeComponent
+    // as its payload. The build binds the shared `mov al, 1; ret` there, and nothing else in 11.00 or 12.41 opens a
     // container or takes a pickup for a bot, so the interaction never did anything: the server half of the observer is
-    // compiled out (Core's name; 21.40 moved looting into UAthenaAIServiceLoot). Restored: on ExecutionSuccess, the
-    // context's ReceivingActor is searched (a container's IFortInteractInterface::ServerOnAttemptInteract, Core's
-    // ABuildingContainer::ServerOnAttemptInteract), opened (a supply drop: its IFortInteractInterface::ServerOnAttemptInteract
-    // with the FInteractionType a player's ServerAttemptInteract builds from the context) or given to the bot
-    // (AFortPickup::GivePickupTo with the bot controller as the inventory owner). Returns EBlackboardNotificationResult::ContinueObserving, as the build's does.
+    // compiled out (named as 21.40's UFortAthenaBTService_Interact observer of its status key; 21.40's PickUpLoot moved
+    // looting into UAthenaAIServiceLoot). Restored: on ExecutionSuccess, the context's ReceivingActor is searched (a
+    // container's IFortInteractInterface::ServerOnAttemptInteract, Core's ABuildingContainer::ServerOnAttemptInteract),
+    // opened (a supply drop: its IFortInteractInterface::ServerOnAttemptInteract with the FInteractionType a player's
+    // ServerAttemptInteract builds from the context) or given to the bot (AFortPickup::GivePickupTo with the bot
+    // controller as the inventory owner). Returns EBlackboardNotificationResult::ContinueObserving, as the build's
+    // does.
     uint8_t OnInteractionExecutionStatusChanged(UActorComponent* Blackboard, UObject* OwnerComp);
     // Points OnBecomeRelevant's lea of the stub at OnInteractionExecutionStatusChanged
     // (Natives::UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea).

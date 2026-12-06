@@ -78,7 +78,7 @@ public:
     static bool HookPickupInstigator();
 
 private:
-    // Core's names.
+    // Core's names (21.40 names none).
     int32_t AddItemData(const FString& ItemPath, int32_t ItemQuantity);
     void ItemListChanged();
     void ResaveOwner();

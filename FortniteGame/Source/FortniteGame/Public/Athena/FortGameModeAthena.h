@@ -55,16 +55,17 @@ class EForceKickAfterDeathMode
 
 // Battle Royale's game mode (from 1.7.2; Athena_GameMode_C on Athena_Terrain). Its flow (warmup, aircraft, safe zones,
 // end game) is native; what the shipping exe stripped from it is restored here (Core-Docs Athena-Gameplay-1.7.2.md).
-// What AFortGameModeAthena::ClearArea clears: the upright capsule at Location. Core's name; the defaults are the callers'.
+// What AFortGameModeAthena::ClearArea clears: the upright capsule at Location. Epic's struct and member names (21.40);
+// the defaults are the callers'.
 struct FClearAreaParams
 {
     FVector Location;
-    float HalfHeight = 5000.0f;
-    float Radius = 256.0f;
+    float CapsuleHalfHeight = 5000.0f;
+    float CapsuleRadius = 256.0f;
     // A building with one of these stays.
-    FGameplayTagContainer ExclusionTags;
+    FGameplayTagContainer IgnoreTags;
 };
-static_assert(offsetof(FClearAreaParams, ExclusionTags) == 0x18);
+static_assert(offsetof(FClearAreaParams, IgnoreTags) == 0x18);
 
 class AFortGameModeAthena : public AFortGameModeZone
 {
@@ -248,7 +249,8 @@ public:
     void CreateServerBotManager(UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
     // 11.00 (CL-9603448): the actor that ticks the spawning policies (Phoebe's spawning). Epic's server spawns it into
     // SpawningPolicyManager; 11.00's client build has no writer of the member but the constructor, so nothing spawns it
-    // and no bot ever spawns. Core spawns it with the server bot manager (SpawnSpawningPolicyManager, Core's name).
+    // and no bot ever spawns. Core spawns it with the server bot manager (SpawnSpawningPolicyManager, Core's name;
+    // 21.40 names none).
     DefineUProperty(UObject*, SpawningPolicyManager)
     UObject* GetSpawningPolicyManager() const { return Member_SpawningPolicyManager.IsAvailable() ? static_cast<UObject*>(SpawningPolicyManager) : nullptr; }
     void SpawnSpawningPolicyManager();

@@ -65,8 +65,9 @@ public:
     // 9.00+, a Blueprint event (BP_GameModeOutpost): the effect a teammate's revive uses instead of the pawn's, or null.
     UClass* GetTeammateReviveGameplayEffectOverride();
 
-    // The build's own virtual (Core's name): the controller's VoiceChatChannel for its team, squad and mutators as they are
-    // now. Only where Finder::ResolveVoiceChatChannelLive found the slot.
+    // The build's own virtual (Core's name; 21.40's GenerateVoiceChatChannel returns the FString instead): the
+    // controller's VoiceChatChannel for its team, squad and mutators as they are now. Only where
+    // Finder::ResolveVoiceChatChannelLive found the slot.
     static bool HasUpdateVoiceChatChannel() { return Natives::AFortGameModeZone_UpdateVoiceChatChannelIndex >= 0; }
     void UpdateVoiceChatChannel(AFortPlayerControllerZone* PlayerController);
 

@@ -69,9 +69,10 @@ public:
     static ptrdiff_t LootTableNameOffset();
     static ptrdiff_t DeployAltitudeOffset();
 
-    // The mutator's pickup timer spawns a pickup with this (Core's name; its call at 8.40 0xFF5E94 goes to the shared
-    // return-zero function). Deferred, so the pickup's BeginPlay, which starts its fall, has its loot table, height
-    // and look: ForcedLootTableName where the class sets one, else Info's table, and the DisplayData entry for it.
+    // The mutator's pickup timer spawns a pickup with this (Core's name, 21.40 names none; its call at 8.40 0xFF5E94
+    // goes to the shared return-zero function). Deferred, so the pickup's BeginPlay, which starts its fall, has its
+    // loot table, height and look: ForcedLootTableName where the class sets one, else Info's table, and the DisplayData
+    // entry for it.
     static AAthenaGoosePickup* SpawnGoosePickup(UWorld* World, const FGoosePickupSpawnInfo& Info);
 
     void OnRep_DisplayIndex();

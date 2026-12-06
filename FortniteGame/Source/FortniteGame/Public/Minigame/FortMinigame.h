@@ -316,9 +316,9 @@ public:
     // 11.11 +0xA20), read from the two readers. -1 where the build has no such field.
     static inline int32_t JoinInProgressTypeOffset = -1;
     DefineUProperty(bool, bAllowJoinInProgress)
-    // Core's name for Transitioning's stripped case: each player not starting where they stand goes to the start
-    // DetermineSpawnLocation picks, through the travel screen (MinigameStartCameraBehavior, ClientMinigameStartedText);
-    // once none is still teleporting, AdvanceState (WaitingForCameras).
+    // Core's name (21.40 names none) for Transitioning's stripped case: each player not starting where they stand goes
+    // to the start DetermineSpawnLocation picks, through the travel screen (MinigameStartCameraBehavior,
+    // ClientMinigameStartedText); once none is still teleporting, AdvanceState (WaitingForCameras).
     void TransitionPlayersToMinigameStart();
     // Restored native (8.20 strips it): each player gets their team from before the game back, loses the game's items,
     // and goes back as PostGameSpawnLocationSetting says (PreGameLocation: where they were; IslandStart: the island's
@@ -364,15 +364,16 @@ public:
     // The Creative respawn mutator's IsRespawningAllowed asks it (#886).
     DefineUFunction(CanPlayerRespawn)
     bool CanPlayerRespawn(const AFortPlayerState* InPlayerState) const;
-    // 8.30+ AssignPlayersToBuckets (8.51 CL-6165369 0x147F140, from SetMinigameState's Setup at 0x14A62C3; 8.30 0x13D8FE0)
-    // walks the players (in random order for a team game: GetRandomlyOrderedPlayers 0x1490490) and puts none of them in
-    // a bucket: the stripped add left only the team read and the "No PlayerState" warnings. Every bucket kept no
-    // PlayerIds, GetBucketForPlayerState gave -1 for every player, AssignTeamsFromBuckets (0x147F380) moved nobody, and a
-    // Team-scope end condition ("Creature Eliminations To Win", the settings machine's UpdateEndConditions) never
-    // counted. AddMinigamePlayer (0x147C330) lost the same add for a player joining a game under way: it picks the
-    // bucket (Core's name FindOrAddBucket, 0x147EFE0: by team when NumTeams is -1, the smallest for a team game, else the first
-    // empty one, else a new one) and drops it. Core's restore runs the build's bodies, then adds each player's id to
-    // the bucket FindOrAddBucket picks.
+    // 8.30+ AssignPlayersToBuckets (8.51 CL-6165369 0x147F140, from SetMinigameState's Setup at 0x14A62C3; 8.30
+    // 0x13D8FE0) walks the players (in random order for a team game: GetRandomlyOrderedPlayers 0x1490490) and puts none
+    // of them in a bucket: the stripped add left only the team read and the "No PlayerState" warnings. Every bucket
+    // kept no PlayerIds, GetBucketForPlayerState gave -1 for every player, AssignTeamsFromBuckets (0x147F380) moved
+    // nobody, and a Team-scope end condition ("Creature Eliminations To Win", the settings machine's
+    // UpdateEndConditions) never counted. AddMinigamePlayer (0x147C330) lost the same add for a player joining a game
+    // under way: it picks the bucket (Core's name FindOrAddBucket, 0x147EFE0: by team when NumTeams is -1, the smallest
+    // for a team game, else the first empty one, else a new one; 21.40 reworked the buckets into
+    // GetBestAvailableTeamBucket and AssignPlayerToAvailableBucket) and drops it. Core's restore runs the build's
+    // bodies, then adds each player's id to the bucket FindOrAddBucket picks.
     DefineUProperty(int32_t, NumTeams)
     DefineUProperty(bool, bTeamMinigame)
     DefineUStructArrayProperty(FMinigamePlayerBucket, PlayerBuckets)
@@ -484,11 +485,12 @@ public:
 
 private:
     static void BindGameEvents(AFortMinigame* Minigame);
-    // Core's name for SetClassSlotForPlayer's step once the delay is over.
+    // Core's name (21.40 names none) for SetClassSlotForPlayer's step once the delay is over.
     bool ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems);
-    // Core's name for 11.01 0x187E210, which asks the mutators for the player's default class and, with its call of
-    // SetClassSlotForPlayer stripped, drops it. Its two callers are intact: AddMinigamePlayer, for a player without a class
-    // who joins a game under way, and the respawn (0x188F600), where the class resets on an elimination.
+    // Core's name (21.40's GetDefaultClassSlot only returns the class) for 11.01 0x187E210, which asks the mutators for
+    // the player's default class and, with its call of SetClassSlotForPlayer stripped, drops it. Its two callers are
+    // intact: AddMinigamePlayer, for a player without a class who joins a game under way, and the respawn (0x188F600),
+    // where the class resets on an elimination.
     void SetDefaultClassSlotForPlayer(AFortPlayerState* PlayerState, bool bResetCurrentVitals);
     // Core's: the game's start gives each player without a class their default one, and the end of a round or of the game
     // takes the classes as ClassResetType says. Nothing in the image reads ClassResetType but the respawn above.

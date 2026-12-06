@@ -50,7 +50,7 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
     }
     if (InBotMutator && FCoreAthenaBotManager::HasNativePlayerBots())
     {
-        CacheSupportedItemTags();
+        BuildSupportedItemList();
         PopulateLootOctree();
         StartSupplyDropStatusUpdates();
         PickNextBotTeam();
@@ -1041,7 +1041,7 @@ void UFortServerBotManagerAthena::OnPickupTossEnded(AActor* Pickup)
 #endif
 }
 
-void UFortServerBotManagerAthena::CacheSupportedItemTags()
+void UFortServerBotManagerAthena::BuildSupportedItemList()
 {
 #if WITH_SERVER_CODE
     if (!HasSupportedItemTags())

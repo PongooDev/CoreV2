@@ -163,13 +163,15 @@ public:
     UObject* FindAssignment(const FFortAIAssignmentIdentifier& Identifier, UObject* EncounterInfo);
     FAIAssignmentInfo* GetAssignmentInfo(AFortAIController* AI);
 
-    // The goals Pawn's AI can take from the assignments Pawn can use: its encounter's, then the world's, as goal items of
-    // QueryInstance (6.20 CL-4497486 0xAC6B20, UFortQueryGenerator_AssignmentGoal's) or added to OutGoals (0xAC6A20,
-    // UFortQueryContext_AllGoals'). Core's names: the 21.40 PDB doesn't name these.
+    // The goals Pawn's AI can take from the assignments Pawn can use: its encounter's, then the world's, as goal items
+    // of QueryInstance (6.20 CL-4497486 0xAC6B20, UFortQueryGenerator_AssignmentGoal's) or added to OutGoals (0xAC6A20,
+    // UFortQueryContext_AllGoals'). Core's names, after 21.40's per-assignment UFortAIAssignment::AddValidGoalsForAI
+    // and AddValidGoalsForAIToEQI, which these walk the assignments for (21.40 names no manager-level function).
     void AddValidGoalsForAIToEQI(AFortAIPawn* Pawn, void* QueryInstance);
     void AddValidGoalsForAI(AFortAIPawn* Pawn, TArray<FFortAIAssignmentGoalInfo>& OutGoals);
-    // UFortBTContext_SuppressGoalUpdate's (6.20 0xAD2850, Core's name): while suppressed, goal query results only wait in
-    // the AI's LastQueryResult; lifting it handles the one that came, if the AI still has its pawn.
+    // UFortBTContext_SuppressGoalUpdate's (6.20 0xAD2850, Core's name; 21.40 names none): while suppressed, goal query
+    // results only wait in the AI's LastQueryResult; lifting it handles the one that came, if the AI still has its
+    // pawn.
     void SuppressGoalUpdates(AFortAIController* AI, bool bSuppress);
     // The build's own (Finder::ResolveGoalDetectionLive): adds or removes the AI's FAIAssignmentInfo.
     void RegisterAIForGoalDetection(AFortAIController* AI);

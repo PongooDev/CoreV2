@@ -274,7 +274,8 @@ public:
     static inline UFunction* AdditionalPlaylistLevelShownHandler = nullptr;
     DECLARE_FUNCTION(execOnAdditionalPlaylistLevelShown);
     // Whether every one of the game state's playlist's AdditionalLevels is in AdditionalPlaylistLevelsStreamed (true
-    // with none, or no playlist; Core's name). 6.20's Deimos_Gameplay brings the island's navmesh with it.
+    // with none, or no playlist; Core's name; 21.40 names none). 6.20's Deimos_Gameplay brings the island's navmesh
+    // with it.
     bool HasStreamedAdditionalPlaylistLevels() const;
     // 3.5: the playlist's bIsLargeTeamGame, on the game state (the game mode's before 3.5, with bFiftyFiftySquadPlay,
     // which 3.5 dropped).
@@ -329,7 +330,8 @@ public:
     // answers, here its active gravity mutators. False when none does, or the build has none.
     bool GetMutatorGravityData(FGravityMovementData& OutData) const;
     // The health and shield a restarted player's pawn gets from the mutators (the game's own step at the end of
-    // AFortGameModeAthena::RestartPlayer): Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield. Core's name.
+    // AFortGameModeAthena::RestartPlayer): Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield. Core's name
+    // (21.40 has only the mutators' FortGameStateAthena_GetMutatorTrackedHealthAndShield).
     bool ApplyMutatorHealthAndShield(AController* Controller);
     // From 6.30 (Food Fight's OpposingAirCraftForEachTeam): a bus path for each of the playlist's teams, in their order,
     // and the line between them, along which the Barrier mutator's wall stands. Replicated.
@@ -403,8 +405,9 @@ public:
     // another squad or team is removed first, as the clients only hear of added and removed items. Nothing on a build
     // without the array, for a player state without a valid UniqueId, or when the player has no squad yet.
     void AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena* PlayerState);
-    // The other way (Core's name): PlayerState's item out of the array, and out of the server's team and squad maps
-    // through the item's own remove (FGameMemberInfo::PreReplicatedRemove). Nothing where the remove wasn't found.
+    // The other way (Core's name; 21.40 names none): PlayerState's item out of the array, and out of the server's team
+    // and squad maps through the item's own remove (FGameMemberInfo::PreReplicatedRemove). Nothing where the remove
+    // wasn't found.
     void RemovePlayerStateFromGameMemberInfo(AFortPlayerStateAthena* PlayerState);
 
     // AFortGameStateAthena::GetAircraftIndex (11.00 CL-9562734 0x1323840): with OpposingAirCraftForEachTeam the player
@@ -413,10 +416,12 @@ public:
     // AFortGameStateAthena::GetAircraft (0x1323700): Aircrafts[AircraftIndex], null outside it.
     AFortAthenaAircraft* GetAircraft(int32_t AircraftIndex) const;
     // Epic's player bots (11.00+, Phoebe) aboard their team's aircraft, as PlacePlayersInAircraft boards the players
-    // (Core's name for the bots' half of it). Nothing where the build has no native bots.
+    // (Core's name for the bots' half of it; 21.40's is UAthenaAIServicePlayerBots::PlacePlayerBotsInAircraft, kept
+    // here as it walks the game state's aircraft and member maps). Nothing where the build has no native bots.
     void PlaceBotsInAircraft();
     // As the drop ends, Epic's player bots still aboard leave through their own UFortAthenaBTService_JumpOffBus, as
-    // OnAircraftExitedDropZone forces the players out (Core's name). Nothing where the build has no native bots.
+    // OnAircraftExitedDropZone forces the players out (Core's name; 21.40's is UAthenaAIServicePlayerBots::
+    // ForceAllExitAircraft, kept beside PlaceBotsInAircraft). Nothing where the build has no native bots.
     void JumpBotsOffAircraft();
     // The bots' squads where they leave the warmup without a bus (PlaceBotsInAircraft gives them theirs otherwise): each in
     // its team's squad and the squad's map. How many are in the map.

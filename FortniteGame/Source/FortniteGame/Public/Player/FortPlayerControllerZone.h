@@ -79,13 +79,14 @@ public:
     // BindGadgetAttributeChangeDelegate).
     void OnGadgetTrackedAttributeChanged(float NewValue, const void* ModCallbackData);
 
-    // Core's name: the gadget item's tracked attributes, read from the pawn's ability system into its entry
-    // (GenericAttributeValues, GenericAttributeValueSet) before the item leaves the inventory, where the build keeps no
-    // handler that does it on every change (OnGadgetTrackedAttributeChanged isn't restored). Returns whether it wrote them.
+    // Core's name (21.40's ApplyCurrentAttributeValueToPickupItemEntry is the pickup's side): the gadget item's tracked
+    // attributes, read from the pawn's ability system into its entry (GenericAttributeValues, GenericAttributeValueSet)
+    // before the item leaves the inventory, where the build keeps no handler that does it on every change
+    // (OnGadgetTrackedAttributeChanged isn't restored). Returns whether it wrote them.
     static bool KeepGadgetTrackedAttributes(UFortWorldItem* Item, AFortPawn* Pawn);
 
-    // Core's name: on the controller's new pawn, the gadget data of each world inventory gadget with tracked attributes
-    // whose attribute set was never applied (it isn't in the controller's set of applied items), as
+    // Core's name (21.40 names none): on the controller's new pawn, the gadget data of each world inventory gadget with
+    // tracked attributes whose attribute set was never applied (it isn't in the controller's set of applied items), as
     // UFortGadgetItemDefinition::OnItemInstanceAdded applies it when the item comes with a pawn; after a respawn, the
     // gadget data of each kept one whose ability set the death took (RemoveGadgetData first). Returns how many.
     int32_t ApplyInventoryGadgetData();

@@ -37,7 +37,8 @@ public:
     DefineBitfieldUProperty(bPlayingByDefault)
 
     void StartSongForOptionsChange();
-    // Core's name for BeginPlay's stripped server half (see the .cpp): a radio that plays by default starts its song now.
+    // Core's name (21.40 names none) for BeginPlay's stripped server half (see the .cpp): a radio that plays by default
+    // starts its song now.
     void StartPlayingByDefault();
     // The world's radios from now on (UWorld::OnActorSpawned), the next tick after each spawns.
     static void BindWorld(UWorld* World);

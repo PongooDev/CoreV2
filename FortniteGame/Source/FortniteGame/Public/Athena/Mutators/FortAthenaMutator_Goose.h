@@ -43,9 +43,10 @@ struct FPlaneSquadInfoArray : public FFastArraySerializer
 // sleeping one, else a new one; teleported into the sky and entered). IsRespawningAllowed (slot 0xE5) is the squad's
 // PlanesRemaining, OnVehicleDied gives a squad with lives left another plane, OnVehicleStolen gives the robbed squad one.
 //
-// What it doesn't have is SpawnPlane (Core's name; 0xFF2460): the build keeps only its loop over SpawnedVehicles for
-// the asleep plane furthest along X, and returns null. So no plane was ever spawned: OnPlaylistLoaded parked none,
-// SeatPlayer found none ("How did we get here?!") and left the pawn on the ground, and a respawn had no plane either.
+// What it doesn't have is SpawnPlane (Core's name, 21.40 names none; 0xFF2460): the build keeps only its loop over
+// SpawnedVehicles for the asleep plane furthest along X, and returns null. So no plane was ever spawned:
+// OnPlaylistLoaded parked none, SeatPlayer found none ("How did we get here?!") and left the pawn on the ground, and a
+// respawn had no plane either.
 class AFortAthenaMutator_Goose : public AInfo
 {
     DefineUnrealClass(AFortAthenaMutator_Goose, FortniteGame)

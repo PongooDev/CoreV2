@@ -60,8 +60,9 @@ public:
     // (21.40 has the member, not the writer): items that left Inventory leave their slot, the weapon-like ones in none get
     // the slot FindSlotFor gives, the pickaxe first. Logs a few bots' slots.
     void UpdateSlotItems();
-    // A picked-up item for the bot's slots (Core's name): it goes to the slot FindSlotFor gives, what was there to its next
-    // one; the one left over is tossed at the bot's feet as a player's swap drops it. True when NewItem has a slot after it.
+    // A picked-up item for the bot's slots (Core's name; 21.40 names none): it goes to the slot FindSlotFor gives, what
+    // was there to its next one; the one left over is tossed at the bot's feet as a player's swap drops it. True when
+    // NewItem has a slot after it.
     bool SwapForBetterItem(UFortWorldItem* NewItem);
     // The slot Item belongs in, or -1 when the bot doesn't want it. The loot evaluator decides with the same rules which
     // pickups a bot goes for (11.11 CL-10082788 0x10CC870, which returns the slot too; the writer that used it is compiled
@@ -72,9 +73,9 @@ public:
     // room, and the bot took and dropped it about once a second for good (#917).
     int32_t FindSlotFor(UFortWorldItem* Item) const;
     // What the bot controller's pawn-death handler (Natives::AFortAthenaAIBotController_DropItemsOnDeathCall) hands the
-    // compiled-out drop (Core's name): the droppable items it gathered (bCanBeDropped and its drop rule), the dead
-    // PlayerBotPawn and the bot's Inventory. Each item leaves the inventory as a pickup tossed onto the floor around the
-    // body, as a player's death drop (AFortPlayerControllerAthena::DropInventoryOnDeath) does.
+    // compiled-out drop (Core's name; 21.40 names none): the droppable items it gathered (bCanBeDropped and its drop
+    // rule), the dead PlayerBotPawn and the bot's Inventory. Each item leaves the inventory as a pickup tossed onto the
+    // floor around the body, as a player's death drop (AFortPlayerControllerAthena::DropInventoryOnDeath) does.
     static void DropItemsOnDeath(const TArray<UFortWorldItem*>& Items, AFortPawn* DeadPawn, AFortInventory* InInventory);
     // IFortInventoryOwnerInterface::RemoveInventoryItem: the bot controller's slot (CL-9562734 interface +0x330, slot 0x17)
     // is the stripped `xor al, al; ret`, so a reload took no ammo and a used consumable stayed (and a weapon's or
@@ -113,15 +114,16 @@ public:
     static bool HasBotPlayerName() { return StaticClass() && Member_BotPlayerName.IsAvailable(); }
     static int32_t BotPlayerNameOffset() { return Member_BotPlayerName.GetOffsetChecked(); }
 
-    // 11.00: the bot's exit from the bus (Natives::AFortAthenaAIBotController_ExitAircraft; Core's name), then what the
-    // client build leaves out after it. The exit restarts the bot at the aircraft (the game mode's
-    // RestartPlayerAtPlayerStart -> FinishRestartPlayer -> Possess of the pawn it already has), and that re-possession
-    // undoes what UFortControllerComponent_Aircraft::ExitAircraft began: ACharacter::Restart puts the movement back to its
-    // default mode (no skydive, so no glider), and AAIController::OnUnPossess cleans up the brain (the tree stops, so the
-    // bot never moves again). Core's best guess at Epic's server steps there: AFortPlayerPawn::BeginSkydiving(true) on
+    // 11.00: the bot's exit from the bus (Natives::AFortAthenaAIBotController_ExitAircraft; Core's name: 21.40 exits in
+    // UFortAthenaAIBotEvaluator_JumpOffBus::ExitAircraft, a class 11.00's exit isn't on), then what the client build
+    // leaves out after it. The exit restarts the bot at the aircraft (the game mode's RestartPlayerAtPlayerStart ->
+    // FinishRestartPlayer -> Possess of the pawn it already has), and that re-possession undoes what
+    // UFortControllerComponent_Aircraft::ExitAircraft began: ACharacter::Restart puts the movement back to its default
+    // mode (no skydive, so no glider), and AAIController::OnUnPossess cleans up the brain (the tree stops, so the bot
+    // never moves again). Core's best guess at Epic's server steps there: AFortPlayerPawn::BeginSkydiving(true) on
     // PlayerBotPawn, then the tree again (Natives::AFortAthenaAIBotController_StartBehaviorTree) when it isn't running,
-    // so BT_Phoebe goes on with its free fall (Dive, Glide; the Glide task sets HasEverJumpedFromBusAndLanded as it lands)
-    // and its gameplay branch. True when the bot left the bus.
+    // so BT_Phoebe goes on with its free fall (Dive, Glide; the Glide task sets HasEverJumpedFromBusAndLanded as it
+    // lands) and its gameplay branch. True when the bot left the bus.
     bool ExitAircraft();
     // 11.00+, where the playlist skips the aircraft (UFortServerBotManagerAthena::SetPlayerBotsRestartLeft): the bot waits
     // up to 10 s on the warmup island for its restart. Its brain stops and it takes no damage until then, and what a glide

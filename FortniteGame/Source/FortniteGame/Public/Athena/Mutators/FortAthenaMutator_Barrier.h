@@ -122,7 +122,7 @@ private:
     // other; the mascot's destroyed delegate, the team's CheckHealthThreshold timer and the HUD's objective entry.
     void SpawnObjectives(AFortGameModeAthena* GameMode, const FVector& SafeZoneCenter, int32_t SafeZoneIndex);
     void SpawnObjective(FBarrierTeamState& TeamState, const FVector& Location, float HeadYaw, int32_t ObjectId);
-    // Core's names, like the spawning functions'.
+    // Core's names (21.40 names none), like the spawning functions'.
     // Deep Fried (a Fill mutator in the playlist): the restaurants' floors ObjectiveZOffset building levels over the ground,
     // under ObjectiveMaxSpawnHeight, at one height (ObjectivesSpawnSameHeight) or at most ObjectiveMaxZDiff apart.
     void PlaceFloatingObjectives(float (&InOutLevelZ)[2]) const;

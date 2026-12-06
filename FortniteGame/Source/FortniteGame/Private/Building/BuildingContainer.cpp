@@ -65,10 +65,11 @@ namespace
 
     // From 11.00 a looted weapon's ammo is a pickup of its own beside it, which the build's
     // UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation spawns; the server code that called it
-    // (the container's search, the floor loot) is Core's. Nothing before 11.00, whose loot tiers drop the ammo.
+    // (the container's search, the floor loot) is Core's. Nothing before 11.00, whose loot tiers drop the ammo, nor while
+    // Athena.bAmmoDroppedFromContainersForWeaponPickup is off (UFortKismetLibrary::ShouldTossAmmoForWeaponPickup).
     AFortPickup* SpawnWeaponAmmo(UWorld* World, UFortWorldItemDefinition* ItemDefinition, const FGameplayTagContainer& SourceTags, const FVector& Location, uint8_t SourceTypeFlag, uint8_t SpawnSource)
     {
-        if (!UFortKismetLibrary::HasCreateTossAmmoPickup())
+        if (!UFortKismetLibrary::ShouldTossAmmoForWeaponPickup())
         {
             return nullptr;
         }
@@ -487,7 +488,7 @@ namespace
                 // pickup's root rests over the weapon's spot instead (its capsule's half height, 80).
                 constexpr float PickupHalfHeight = 80.0f;
                 const FVector AmmoLocation(FinalLocation.X, FinalLocation.Y, Spot.Base.Z + PickupHalfHeight);
-                if (AFortPickup* Ammo = UFortKismetLibrary::HasCreateTossAmmoPickup() ? SpawnWeaponAmmo(World, WorldItemDefinition, Spot.Tags, AmmoLocation, FloorLootSourceTypeFlag(), 0) : nullptr)
+                if (AFortPickup* Ammo = UFortKismetLibrary::ShouldTossAmmoForWeaponPickup() ? SpawnWeaponAmmo(World, WorldItemDefinition, Spot.Tags, AmmoLocation, FloorLootSourceTypeFlag(), 0) : nullptr)
                 {
                     SpawnedPickups.Emplace(Ammo);
                     ++FloorLootPickups;

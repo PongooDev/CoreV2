@@ -27,6 +27,7 @@
 #include "Finder.h"
 #include "GameplayCueInterface.h"
 #include "GameplayTagContainer.h"
+#include "HAL/IConsoleManager.h"
 #include "Athena/FortAthenaLowGravZone.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -2824,11 +2825,15 @@ void FCoreAthenaBotController::RespawnInWarmup(float Now)
 {
 #if WITH_SERVER_CODE
     // The warmup pawn is gone (fell out of the world): a new one a few seconds later at a warmup spot, with nothing but
-    // the pickaxe, as the game restarts a player there (a new pawn at a FortPlayerStartWarmup).
+    // the pickaxe, as the game restarts a player there (a new pawn at a FortPlayerStartWarmup). How much later is the
+    // build's console variable Athena.FortAthenaPawnWarmupRespawnTime (6.21 to 11.20 have it, 2 s in 11.20 at RVA
+    // 0x6405730; its reader is server code no client build has, so Core's best guess is that it is this delay). 3 s,
+    // Core's, where the build has no such variable.
+    static IConsoleVariable* PawnWarmupRespawnTime = IConsoleManager::Get().FindConsoleVariable(L"Athena.FortAthenaPawnWarmupRespawnTime");
     AFortPlayerPawnAthena* Pawn = GetPawn();
     if (WarmupRespawnTime < 0.0f)
     {
-        WarmupRespawnTime = Now + 3.0f;
+        WarmupRespawnTime = Now + (PawnWarmupRespawnTime ? FMath::Max(PawnWarmupRespawnTime->GetFloat(), 0.0f) : 3.0f);
         ++WarmupDeaths;
         StopFiring();
         StopEmote();

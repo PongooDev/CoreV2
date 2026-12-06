@@ -42,8 +42,9 @@ AFortPickup* AFortAthenaSupplyDrop::SpawnPickup(UFortWorldItemDefinition* ItemDe
     {
         Pickup->TossPickup(Position, TriggeringPawn, 0);
         // From 11.00 a weapon's ammo comes as a pickup of its own, as many as the game data gives a supply drop
-        // (Building.Type.Container.SupplyDrop) or a llama (SupplyLlama); nothing before 11.00 or for other items.
-        UFortWeaponItemDefinition* WeaponDefinition = UFortKismetLibrary::HasCreateTossAmmoPickup() ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(ItemDefinition)) : nullptr;
+        // (Building.Type.Container.SupplyDrop) or a llama (SupplyLlama); nothing before 11.00, for other items, or while
+        // Athena.bAmmoDroppedFromContainersForWeaponPickup is off.
+        UFortWeaponItemDefinition* WeaponDefinition = UFortKismetLibrary::ShouldTossAmmoForWeaponPickup() ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(ItemDefinition)) : nullptr;
         if (WeaponDefinition)
         {
             const uint8_t Container = AFortPickup::HasPickupSourceTypeFlags() ? static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetContainer()) : 0;

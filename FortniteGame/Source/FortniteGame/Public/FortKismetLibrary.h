@@ -116,6 +116,12 @@ public:
     // the pickup it spawned (seen through the world's OnActorSpawned), else null; null where the build has no such function.
     // Whether the build has it (11.00+), looked up once.
     static bool HasCreateTossAmmoPickup();
+    // Whether a container's weapon pickup gets its ammo pickup now: the build has the function above and its console
+    // variable Athena.bAmmoDroppedFromContainersForWeaponPickup ("containers (treasure chests, supply drops, etc) drop
+    // ammo as pickups when a weapon pickup is made") is on. Default 1 (11.20 CL-10297577: the bool at
+    // RVA 0x6404F20, registered at RVA 0x1755D0, read nowhere else); its only reader, the server's container loot, is compiled out, so
+    // Core's callers ask it, read each time so a hotfix's [ConsoleVariables] counts. Core's name.
+    static bool ShouldTossAmmoForWeaponPickup();
     static AFortPickup* CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(UObject* WorldContextObject, const UFortWeaponItemDefinition* WeaponItemDefinition, const FGameplayTagContainer& SourceTags, const FVector& Location, uint8_t SourceTypeFlag, uint8_t SpawnSource);
     static bool PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop, FName TierGroupName, int32_t WorldLevel, int32_t ForcedLootTier);
     // The game's own GetSafeZoneLocation (6.30 0xFA82D0, in the build): the Battle Royale game mode's SafeZoneLocations

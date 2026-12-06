@@ -9,6 +9,7 @@
 #include "Building/BuildingSMActor.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "HAL/IConsoleManager.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
 #include "Items/FortInventoryOwnerInterface.h"
@@ -778,6 +779,16 @@ bool UFortKismetLibrary::HasCreateTossAmmoPickup()
 {
     static const bool bHas = FindStaticFunction_CreateTossAmmoPickupForWeaponItemDefinitionAtLocation() != nullptr;
     return bHas;
+}
+
+bool UFortKismetLibrary::ShouldTossAmmoForWeaponPickup()
+{
+    if (!HasCreateTossAmmoPickup())
+    {
+        return false;
+    }
+    static IConsoleVariable* AmmoDroppedFromContainers = IConsoleManager::Get().FindConsoleVariable(L"Athena.bAmmoDroppedFromContainersForWeaponPickup");
+    return !AmmoDroppedFromContainers || AmmoDroppedFromContainers->GetInt() != 0;
 }
 
 AFortPickup* UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(UObject* WorldContextObject, const UFortWeaponItemDefinition* WeaponItemDefinition, const FGameplayTagContainer& SourceTags, const FVector& Location, uint8_t SourceTypeFlag, uint8_t SpawnSource)

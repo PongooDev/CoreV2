@@ -9842,7 +9842,9 @@ void FCoreAthenaBotController::DropItem(UFortItemDefinition* Definition, int32_t
     AFortGameModeAthena* GameMode = Manager->GetGameMode();
     UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-    if (!Pawn || !World || !Definition || Count <= 0 || !EntryStruct)
+    // What the definition's DropBehavior destroys leaves no pickup, as a player's drop.
+    const UFortWorldItemDefinition* const WorldDefinition = Cast<UFortWorldItemDefinition>(Definition);
+    if (!Pawn || !World || !Definition || Count <= 0 || !EntryStruct || (WorldDefinition && WorldDefinition->ShouldDestroyOnDrop(Count)))
     {
         return;
     }

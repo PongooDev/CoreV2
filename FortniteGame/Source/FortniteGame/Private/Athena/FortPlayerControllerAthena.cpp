@@ -375,7 +375,7 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     // (respawn delays only) would leave it empty. Battle Royale drops each item as its own pickup: whole stacks of what
     // bCanBeDropped allows, so not the pickaxe or the edit tool, nor the building pieces (UFortBuildingItemDefinition's
     // constructor 0x6249D0 clears it), with the weapons' loaded ammo. bDropOnDeath is not the rule: in 1.7.2's content
-    // only Athena_Shields sets it. The warmup island respawns the player with what they hold, so nothing drops until the
+    // only Athena_Shields sets it, and in 11.20's the consumables, traps and some gadgets do but no gun. The warmup island respawns the player with what they hold, so nothing drops until the
     // aircraft, when a death is an elimination (0x437C30 takes the player out of the alive players after Warmup).
     UWorld* World = DeadPawn && Role == ROLE_Authority ? GetWorld() : nullptr;
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
@@ -394,8 +394,10 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     // From 6.01 the game state's mutators have a say in each item (ShouldDropItem; 21.40's death drop asks
     // ShouldDropOrDestroyByItemType the same way): Playground's "Drop Items When Eliminated" set to Off is its
     // CreativeMutator_ItemDropOverride's DropAllItemsOverride at ForceKeep, and the player respawns with what they held.
-    // What can't be dropped at all still isn't.
-    std::vector<UFortWorldItem*> Drops;
+    // What can't be dropped at all still isn't. The definition's bIgnoreRespawningForDroppingAsPickup (the Creative flag,
+    // the Infinity Blade) is the mutator's to read: 11.20's ItemDropOverride answer (0x9F4FE60, IDB) drops such an item
+    // even at ForceKeep.
+    TArray<UFortWorldItem*> Drops;
     int32_t Kept = 0;
     FFortItemList& ItemList = Inventory->Inventory;
     TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
@@ -408,7 +410,7 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
         {
             if (ShouldDropItem(ItemDefinition, true))
             {
-                Drops.push_back(WorldItem);
+                Drops.Add(WorldItem);
             }
             else
             {
@@ -422,7 +424,7 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     }
 
     const FVector DeathLocation = DeadPawn->GetTransform().GetLocation();
-    const int32_t DropCount = static_cast<int32_t>(Drops.size());
+    const int32_t DropCount = Drops.Num();
     const std::vector<FVector> Spots = GetInventoryDropSpots(DeadPawn, DeathLocation, DropCount);
 
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
@@ -430,6 +432,7 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
     FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
     int32_t Dropped = 0;
+    int32_t Destroyed = 0;
     for (int32_t Index = 0; Index < DropCount; ++Index)
     {
         FFortItemEntry& ItemEntry = Drops[Index]->ItemEntry;
@@ -441,7 +444,13 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
         UFortPickupInstigatorRegistryComponent::ReleaseTrackedIndex(ItemEntry);
         if (RemoveInventoryItem(ItemGuid, Count, false, true))
         {
-            if (AFortPickup* Pickup = SpawnDropPickup(*DropEntry, &DeathLocation, nullptr))
+            // What the definition's DropBehavior destroys leaves the inventory without a pickup.
+            const UFortWorldItemDefinition* const DropDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(DropEntry->ItemDefinition));
+            if (DropDefinition && DropDefinition->ShouldDestroyOnDrop(Count))
+            {
+                ++Destroyed;
+            }
+            else if (AFortPickup* Pickup = SpawnDropPickup(*DropEntry, &DeathLocation, nullptr))
             {
                 Pickup->PawnWhoDroppedPickup = DeadPawn;
                 Pickup->TossOntoFloor(Spots[Index], DeadPawn);
@@ -450,7 +459,8 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
         }
         EntryStruct->DestroyStruct(DropEntry);
     }
-    UE_LOG(LogFort, Log, TEXT("DropInventoryOnDeath: %s dropped %d of %d items"), *GetName(), Dropped, DropCount);
+    UE_LOG(LogFort, Log, TEXT("DropInventoryOnDeath: %s dropped %d of %d items%s"), *GetName(), Dropped, DropCount,
+        Destroyed > 0 ? *FString::Printf(TEXT(", %d destroyed by their DropBehavior"), Destroyed) : TEXT(""));
 #endif
 }
 

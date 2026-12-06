@@ -128,11 +128,40 @@ public:
     }
 };
 
+// What a drop does with an item (from 3.2): DropAsPickup (0, the default), DestroyOnDrop, DropAsPickupDestroyOnEmpty.
+class EWorldItemDropBehavior
+{
+    DefineUnrealEnum(EWorldItemDropBehavior, FortniteGame)
+    DefineUEnumValue(DestroyOnDrop)
+    DefineUEnumValue(DropAsPickupDestroyOnEmpty)
+};
+
 class UFortWorldItemDefinition : public UFortItemDefinition
 {
     DefineUnrealClass(UFortWorldItemDefinition, FortniteGame)
 
 public:
+    // From 3.2. Reads as DropAsPickup where the build doesn't reflect it.
+    DefineOptionalUProperty(EWorldItemDropBehavior, DropBehavior)
+    // 21.40 has it as a virtual (UFortWorldItemDefinition vtable slot 183); 11.20's body is the one-byte read 0xA220030
+    // (IDB, folded with other classes' getters), so the member is read directly.
+    EWorldItemDropBehavior GetDropBehavior() const { return DropBehavior; }
+    // Whether a drop of Count of this item destroys it instead of leaving a pickup (Core's name). The server drops that
+    // asked GetDropBehavior are compiled out with the drops themselves (11.20: the getter's direct calls are HUD code);
+    // Core's drops ask here. 11.20's data: AGID_SpookyMist, AGID_NightNight,
+    // AGID_Ghost, AGID_SmokeBomb and AGID_InvisibilityPowerup (droppable gadgets), their D_ decos, Save the World's
+    // ability weapons (LeftyAndRighty, GoinCommando/Constructor) and WID_CrucibleAmbushTutorial are DestroyOnDrop;
+    // Athena_C4, Athena_SmokeBomb and Athena_SneakySnowman are DropAsPickupDestroyOnEmpty (best guess: an empty stack,
+    // as the C4 detonator kept at 0 by bPersistInInventoryWhenFinalStackEmpty, leaves no pickup).
+    bool ShouldDestroyOnDrop(int32_t Count) const
+    {
+        if (!Member_DropBehavior.IsAvailable())
+        {
+            return false;
+        }
+        const uint8_t Behavior = GetDropBehavior();
+        return Behavior == EWorldItemDropBehavior::GetDestroyOnDrop() || (Count <= 0 && Behavior == EWorldItemDropBehavior::GetDropAsPickupDestroyOnEmpty());
+    }
     // From 4.x (the Infinity Gauntlet's SpecialActor.Jim.Pickup): the special actor a pickup of this item is on the map.
     // 8.50's Endgame stones' (SpecialActor.Ashton.Object.P.Pickup) name their stone under the mutator's
     // StoneDataList GameplayTag.

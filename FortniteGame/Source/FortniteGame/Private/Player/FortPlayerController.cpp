@@ -2076,7 +2076,15 @@ bool AFortPlayerController::DropInventoryItem(const FGuid& ItemGuid, int32_t Cou
     }
     if (RemoveInventoryItem(ItemGuid, DropCount, false, true))
     {
-        bDropped = TossDropPickup(*DropEntry, TossOverrideData) != nullptr;
+        if (ItemDefinition->ShouldDestroyOnDrop(DropCount))
+        {
+            UE_LOG(LogFort, Log, TEXT("Drop: %s drops %d %s, destroyed (its DropBehavior)"), *GetName(), DropCount, *ItemDefinition->GetName());
+            bDropped = true;
+        }
+        else
+        {
+            bDropped = TossDropPickup(*DropEntry, TossOverrideData) != nullptr;
+        }
     }
     EntryStruct->DestroyStruct(DropEntry);
     return bDropped;

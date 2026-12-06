@@ -183,7 +183,8 @@ void AFortPlayerPawnAthena::StartDBNO()
         EntryStruct->InitializeStruct(DropEntry);
         EntryStruct->CopyScriptStruct(DropEntry, &ItemEntry);
         UFortPickupInstigatorRegistryComponent::ReleaseTrackedIndex(ItemEntry);
-        if (PlayerController->RemoveInventoryItem(Drops[Index], Count, false, true))
+        const UFortWorldItemDefinition* const DropDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(DropEntry->ItemDefinition));
+        if (PlayerController->RemoveInventoryItem(Drops[Index], Count, false, true) && !(DropDefinition && DropDefinition->ShouldDestroyOnDrop(Count)))
         {
             if (AFortPickup* Pickup = PlayerController->SpawnDropPickup(*DropEntry, &DownLocation, nullptr))
             {

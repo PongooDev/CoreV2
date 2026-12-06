@@ -1371,7 +1371,12 @@ void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>&
         EntryStruct->InitializeStruct(Copy);
         EntryStruct->CopyScriptStruct(Copy, &static_cast<FFortItemEntry&>(Item->ItemEntry));
         InInventory->RemoveWorldItem(Item);
-        if (AFortPickup* const Pickup = AFortPickup::CreatePickup(World, *Copy, &DeathLocation))
+        const UFortWorldItemDefinition* const DropDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Copy->ItemDefinition));
+        if (DropDefinition && DropDefinition->ShouldDestroyOnDrop(Copy->Count))
+        {
+            // Destroyed by its DropBehavior, as a player's death drop does.
+        }
+        else if (AFortPickup* const Pickup = AFortPickup::CreatePickup(World, *Copy, &DeathLocation))
         {
             Pickup->PawnWhoDroppedPickup = DeadPawn;
             if (!Spots.empty())

@@ -104,4 +104,9 @@ private:
     // The end of TeleportPlayerToLinkedVolume, at once or once the travel screen is up: the pawn onto the island, its
     // link to it, the rift's skydive for an arrival in the air (bInAir) and OnPlayerPawnTeleported.
     void FinishTeleportToLinkedVolume(AFortPlayerPawn* PlayerPawn, AFortVolume* Volume, const FVector& Location, const FRotator& Rotation, bool bInAir, const wchar_t* What);
+
+public:
+    // Core's: the players on the rift's island (the volume manager's, Except left out) go back to the hub through the
+    // build's own ServerTeleportToPlaygroundLobbyIsland, before the island they stand on is cleared for another one.
+    void ReturnIslandPlayersToHub(const AFortPlayerState* Except, const wchar_t* Why);
 };

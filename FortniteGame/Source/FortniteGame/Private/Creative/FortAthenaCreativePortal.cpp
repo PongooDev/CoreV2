@@ -334,6 +334,26 @@ void AFortAthenaCreativePortal::FinishTeleportToLinkedVolume(AFortPlayerPawn* Pl
 #endif
 }
 
+void AFortAthenaCreativePortal::ReturnIslandPlayersToHub(const AFortPlayerState* Except, const wchar_t* Why)
+{
+#if WITH_SERVER_CODE
+    AFortVolume* Island = LinkedVolume;
+    AFortVolumeManager* VolumeManager = Island && Role == ROLE_Authority ? AFortVolumeManager::Get(this) : nullptr;
+    const TArray<AController*> Players = VolumeManager ? VolumeManager->GetAllPlayersInVolume(Island) : TArray<AController*>();
+    for (AController* Controller : Players)
+    {
+        AFortPlayerControllerAthena* Player = Controller && !Controller->IsPendingKill() ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)) : nullptr;
+        APlayerState* State = Player ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
+        if (!State || State == reinterpret_cast<const APlayerState*>(Except) || State->IsPendingKill())
+        {
+            continue;
+        }
+        Log::Info(L"Creative: {} leaves the island {} for the hub: {}", State->GetPlayerName().ToStdString(), Island->GetName().ToStdString(), Why);
+        Player->ServerTeleportToPlaygroundLobbyIsland_Implementation();
+    }
+#endif
+}
+
 void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem)
 {
 #if WITH_SERVER_CODE
@@ -347,6 +367,11 @@ void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, 
             !static_cast<AFortVolume*>(LinkedVolume) ? L"it has no linked volume" : L"its volume has no UFortLevelSaveComponent");
         return;
     }
+    // The island space is cleared for the new island (the load's first step), so whoever still stands on the old one
+    // goes back to the hub first (#955). The rift's server half is compiled out of every build (the stripped call in
+    // ServerLoadPlotForPortal_Implementation); the rift keeps a TeleportingPlayersText status for it (11.10 +0x7F0).
+    // Best guess at Epic's place: here, before the load starts.
+    ReturnIslandPlayersToHub(nullptr, L"its rift's owner picked another island");
     // Shut while the island loads: CloudLoadFinished opens it (the rift's FinishedReadingCloudFiles, 0xBAF020).
     bPortalOpen = false;
     if (UFunction* OnRep = FindStaticFunction_OnRep_PortalOpen())
@@ -381,6 +406,8 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
             !static_cast<AFortVolume*>(LinkedVolume) ? L"it has no linked volume" : L"its volume has no UFortLevelSaveComponent");
         return;
     }
+    // As for a player's island: the old island's players go back to the hub before its space is cleared (#955).
+    ReturnIslandPlayersToHub(nullptr, L"its rift's owner picked another island");
     // Shut while the island loads, as for a player's island: the load's end opens it.
     bPortalOpen = false;
     if (UFunction* OnRep = FindStaticFunction_OnRep_PortalOpen())
@@ -660,20 +687,7 @@ void AFortCreativePortalManager::ReleasePlayerPortal(AFortPlayerState* PlayerSta
         // compiled out: 8.20 (CL-5625478) has ServerReleasePortal / ServerTeleportToPlaygroundLobbyIsland as nullsubs
         // (slots 0x427 / 0x455), and nothing in the reset (ResetVolumeAndLevelRecord 0x102DB00) or the portal's
         // OnUnloadPlotComplete (0xE1F790) moves a pawn, so they were left standing in the emptied island.
-        AFortVolume* Island = Portal->LinkedVolume;
-        AFortVolumeManager* VolumeManager = Island ? AFortVolumeManager::Get(Portal) : nullptr;
-        const TArray<AController*> Players = VolumeManager ? VolumeManager->GetAllPlayersInVolume(Island) : TArray<AController*>();
-        for (AController* Controller : Players)
-        {
-            AFortPlayerControllerAthena* Player = Controller && !Controller->IsPendingKill() ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)) : nullptr;
-            APlayerState* State = Player ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
-            if (!State || State == reinterpret_cast<APlayerState*>(PlayerState) || State->IsPendingKill())
-            {
-                continue;
-            }
-            Log::Info(L"Creative: {} leaves the island {} for the hub: its owner gave up the rift (left the game or released it)", State->GetPlayerName().ToStdString(), Island->GetName().ToStdString());
-            Player->ServerTeleportToPlaygroundLobbyIsland_Implementation();
-        }
+        Portal->ReturnIslandPlayersToHub(PlayerState, L"its owner gave up the rift (left the game or released it)");
         if (UFortLevelSaveComponent* SaveComponent = Portal->GetLevelSaveComponent())
         {
             SaveComponent->UnloadPlotForUser();

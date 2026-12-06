@@ -27,6 +27,7 @@
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortAthenaMutator_WarmupMovie.h"
+#include "Athena/Tutorial/FortAthenaTutorialBase.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Building/BGAConsumableSpawner.h"
 #include "Building/BuildingContainer.h"
@@ -1931,7 +1932,11 @@ namespace
         // FortGameModeAthena_ShouldAdjustWarmupTime ends the countdown once the assigned players are in (UpdateWarmupPhase
         // asks it only while the countdown is longer than WarmupEarlyCountdownDuration). The backend's length and the bots'
         // full warmup below kept them there up to two minutes before the trailer, so the game's lengths stay.
-        const bool bMovie = AFortAthenaMutator_WarmupMovie::GetCurrent(GameMode) != nullptr;
+        // The guided tutorial (CoreV2 #941) is one player's: its ambush lesson holds the player in its camera until the enemy's
+        // first hit, which only came once the warmup was over, and the backend's length with the bots' full warmup (its game
+        // mode has a server bot manager for the lesson's enemy, though no bots come) made that a minute. The game's lengths stay.
+        const bool bTutorial = AFortAthenaTutorialManager::IsInWorld(GameMode);
+        const bool bMovie = bTutorial || AFortAthenaMutator_WarmupMovie::GetCurrent(GameMode) != nullptr;
         const int32_t WarmupSeconds = bMovie ? 0 : Watch.WarmupSeconds;
         const bool bMovieChanged = bMovie != Watch.bMovieWarmup;
         Watch.bMovieWarmup = bMovie;
@@ -1956,7 +1961,11 @@ namespace
             Watch.bLoggedLength = true;
             Watch.AppliedSeconds = WarmupSeconds;
             Watch.bEarlyCountdown = bEarly;
-            if (bMovie)
+            if (bTutorial)
+            {
+                Log::Info(L"Battle Royale: the warmup is the game's for the tutorial: {:.0f} s, {:.0f} s once its player is in", Watch.GameDuration, std::min(Watch.GameEarly, Watch.GameDuration));
+            }
+            else if (bMovie)
             {
                 Log::Info(L"Battle Royale: the warmup is the game's {:.0f} s for the playlist's trailer, which ends it once the match's players are in (FortGameModeAthena_ShouldAdjustWarmupTime); no late players",
                     Watch.GameDuration);

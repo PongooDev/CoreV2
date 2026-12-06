@@ -7,6 +7,7 @@
 class AController;
 class AFortAIPawn;
 class AFortPawn;
+class UFortItemDefinition;
 
 // The guided tutorial (Playlist_Tutorial_1, CoreV2 #912), finished from 10.20 on. The level places one
 // AFortAthenaTutorialManager and a tutorial per lesson: Look, Move, Harvest, Pickup, Shoot, Ambush, Heal, Build, Chest, Scoping and
@@ -60,6 +61,9 @@ class AFortAthenaTutorial_Ambush : public AFortAthenaTutorialBase
 
 public:
     DefineUProperty(AFortAIPawn*, SpawnedAIPawn)
+    // The gate wall (BlockerWallAmbush, an AFortStaticMeshActor): ExecuteTutorialStep (11.20 0x15366E0) takes it away at step 0 and
+    // puts it back behind the player at step 1.
+    DefineOptionalUProperty(AActor*, BlockerAmbush)
     // From 11.00: 25 and 13 (the constructor, 11.10 0x1485A10).
     DefineUProperty(float, AiFirstShotDamage)
     DefineUProperty(float, AiDamage)
@@ -78,4 +82,20 @@ private:
 
     // 21.40's private member of the class, unreflected (11.10 +0x33C, 100 in the constructor). A server plays one tutorial at a time.
     static inline float RealPlayerHealth = 100.0f;
+};
+
+// The building lesson. Its client start (11.20 0x15476E0, OnStartTutorial_Client_Implementation) binds the player's wood count and
+// waits for InitialQuantityOfWood = the wood the player has + 500: steps 5 and 6 end when wood is spent, step 7 once the player has
+// less than that. Nothing in the build gives the 500: the server start (OnStartTutorial, slot 0xC6) is the shared empty function.
+class AFortAthenaTutorial_Build : public AFortAthenaTutorialBase
+{
+    DefineUnrealClass(AFortAthenaTutorial_Build, FortniteGame)
+
+public:
+    DefineOptionalUProperty(UFortItemDefinition*, WoodItemDef)
+    // Reflected from some build after 11.20 (21.40 has it); 11.20 keeps it unreflected at +0x360, 500 in the constructor (0x1528880).
+    DefineOptionalUProperty(int32_t, InitialQuantityOfWood)
+
+    // Stripped server start: gives the player the lesson's wood.
+    void OnStartTutorial();
 };

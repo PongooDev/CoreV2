@@ -1,13 +1,16 @@
 #include "pch.h"
 #include "Athena/Tutorial/FortAthenaTutorialBase.h"
 #include "Finder.h"
+#include "FortKismetLibrary.h"
 #include "GameFramework/Controller.h"
 #include "Hooks.h"
+#include "Items/FortItemDefinition.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
+#include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -43,6 +46,10 @@ bool AFortAthenaTutorialBase::CompleteCurrentStep()
 void AFortAthenaTutorialBase::OnStartTutorial_ServerHK(AFortAthenaTutorialBase* This)
 {
     Log::Info(L"Tutorial: {} starts", This->GetName().ToStdString());
+    if (AFortAthenaTutorial_Build* const Build = Cast<AFortAthenaTutorial_Build>(This))
+    {
+        Build->OnStartTutorial();
+    }
 }
 
 void AFortAthenaTutorialBase::OnStopTutorial_ServerHK(AFortAthenaTutorialBase* This)
@@ -141,10 +148,35 @@ void AFortAthenaTutorial_Ambush::HandleOnAIDummyDied(AActor* DamagedActor)
         return;
     }
     Log::Info(L"Tutorial: the ambush's enemy {} is down (step {})", DamagedActor ? DamagedActor->GetName().ToStdString() : L"?", static_cast<int32_t>(CurrentStepIndex));
+    // The gate the lesson closed behind the player at step 1 opens again for the loot (CoreV2 #941): nothing left in the build takes
+    // it away, so it was the stripped handler's, undoing step 0's way (ExecuteTutorialStep, 11.20 0x15366E0).
+    if (AActor* const Blocker = BlockerAmbush)
+    {
+        Blocker->SetActorHiddenInGame(true);
+        Blocker->SetActorEnableCollision(false);
+    }
     // A player who shoots first can have it down before the health screen: what is left of the lesson's steps ends with it.
     for (int32_t Step = CurrentStepIndex; bExecuting && CurrentStepIndex == Step && CompleteCurrentStep(); ++Step)
     {
     }
+#endif
+}
+
+void AFortAthenaTutorial_Build::OnStartTutorial()
+{
+#if WITH_SERVER_CODE
+    // CoreV2 #941: the lesson's build prompt came up with no wood. 🟡 Best guess of the stripped body from what the client waits for
+    // (AFortAthenaTutorial_Build's class comment): the lesson's wood, given to the player the lesson belongs to.
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(GetOwner());
+    UFortWorldItemDefinition* const Wood = Cast<UFortWorldItemDefinition>(WoodItemDef);
+    // The client's own start adds 500 whatever the member says (11.20 0x15476E0), so a build without it gives that.
+    const int32_t Quantity = InitialQuantityOfWood > 0 ? static_cast<int32_t>(InitialQuantityOfWood) : 500;
+    if (Role != ROLE_Authority || !PlayerController || !Wood)
+    {
+        return;
+    }
+    UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, Wood, Quantity, true);
+    Log::Info(L"Tutorial: {} gives {} {} {} for the building lesson", GetName().ToStdString(), PlayerController->GetName().ToStdString(), Quantity, Wood->GetName().ToStdString());
 #endif
 }
 

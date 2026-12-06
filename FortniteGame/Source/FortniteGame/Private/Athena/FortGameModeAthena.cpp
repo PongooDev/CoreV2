@@ -5122,10 +5122,13 @@ void AFortGameModeAthena::CreateServerBotManagerCall(AFortGameModeAthena* GameMo
 UObject* AFortGameModeAthena::CreateServerBotManagerReturnCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass)
 {
     UObject* const Manager = GameMode ? GameMode->CreateServerBotManager(InServerBotManagerClass, nullptr) : nullptr;
+#if WITH_SERVER_CODE
+    // FortServerBotManagerAthena.cpp is built into Core.dll only.
     if (Manager)
     {
         static_cast<UFortServerBotManagerAthena*>(Manager)->StartBotMutatorServicesNextTick();
     }
+#endif
     return Manager;
 }
 

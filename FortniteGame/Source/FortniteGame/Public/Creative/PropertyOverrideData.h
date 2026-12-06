@@ -177,6 +177,7 @@ private:
     FWeakObjectPtr& GetReplProviderObj() const;
 
     static bool SetPropertyOverridesFromMapCall(FPropertyOverrideData* This, const TMap<FString, FString>& NewOptions, bool bClobberExisting);
+    static bool SetIslandPropertyOverridesFromMapCall(FPropertyOverrideData* This, const TMap<FString, FString>& NewOptions, bool bClobberExisting);
     static bool SetPropertyOverridesFromDataCall(FPropertyOverrideData* This, const FPropertyOverrideData& Other, bool bClobberExisting);
     static bool SetPropertyOverridesForScopeCall(FPropertyOverrideData* This, const FString& PropertyScope, const FPropertyOverrideData& Other, bool bClobberExisting);
     static bool SetPropertyOverridesFromOptionsCall(FPropertyOverrideData* This, const UPlaylistUserOptions* UserOptions, bool bClobberExisting);

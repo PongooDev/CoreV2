@@ -473,6 +473,27 @@ bool FPropertyOverrideData::SetPropertyOverridesFromMapCall(FPropertyOverrideDat
     return This && This->SetPropertyOverrides(NewOptions, bClobberExisting);
 }
 
+// The island's own writer (UFortMutatorListComponent::SetPropertyOverrides: the My Island settings from
+// AFortPlayerController::ServerUpdateGameplayOptions_Implementation and the saved ones from the volume link). Logged
+// (#960): which island takes how many settings, so a live log shows whether a change reached the island's list.
+bool FPropertyOverrideData::SetIslandPropertyOverridesFromMapCall(FPropertyOverrideData* This, const TMap<FString, FString>& NewOptions, bool bClobberExisting)
+{
+    const bool bResult = SetPropertyOverridesFromMapCall(This, NewOptions, bClobberExisting);
+    const int32_t ListOffset = UFortMutatorListComponent::PropertyOverrideArrayOffset();
+    const UActorComponent* const List = This && ListOffset >= 0 ? reinterpret_cast<const UActorComponent*>(reinterpret_cast<const uint8_t*>(This) - ListOffset) : nullptr;
+    const AActor* const Owner = List ? List->GetOwner() : nullptr;
+    FString TimeOfDay;
+    for (const TPair<FString, FString>& Option : NewOptions)
+    {
+        if (Option.Key.Contains(TEXT("TimeOfDay")))
+        {
+            TimeOfDay += FString::Printf(TEXT(" %s=%s"), *Option.Key, *Option.Value);
+        }
+    }
+    UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s's island settings take %d value(s)%s"), Owner ? *Owner->GetName() : TEXT("an island"), NewOptions.Num(), *TimeOfDay);
+    return bResult;
+}
+
 bool FPropertyOverrideData::SetPropertyOverridesFromDataCall(FPropertyOverrideData* This, const FPropertyOverrideData& Other, bool bClobberExisting)
 {
     return This && This->SetPropertyOverrides(Other, bClobberExisting);
@@ -860,7 +881,7 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides -> FPropertyOverrideData::RevertToDefaults", reinterpret_cast<uint8_t*>(Island.RevertToDefaults),
         reinterpret_cast<void*>(&RevertToDefaultsCall));
     Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(Island.SetPropertyOverrides),
-        reinterpret_cast<void*>(&SetPropertyOverridesFromMapCall));
+        reinterpret_cast<void*>(&SetIslandPropertyOverridesFromMapCall));
     if (Link.SetPropertyOverrides)
     {
         Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides(FPropertyOverrideData) -> FPropertyOverrideData::RevertToDefaults",

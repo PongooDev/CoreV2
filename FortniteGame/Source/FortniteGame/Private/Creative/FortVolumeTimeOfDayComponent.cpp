@@ -116,6 +116,9 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
         ? Cast<AFortAthenaMutator_TODOverride>(MutatorList->GetMutatorByClass(AFortAthenaMutator_TODOverride::StaticClass())) : nullptr;
     if (!TODMutator)
     {
+        // #960: a list without it can't take the Time of Day setting.
+        UE_LOG(LogFortCreative, Warning, TEXT("MutatorSettingsChanged: %s's mutator list %s has no time of day mutator (%d mutators)"), *Volume->GetName(),
+            MutatorList ? *MutatorList->GetName() : TEXT("none"), MutatorList && UFortMutatorListComponent::HasMutators() ? MutatorList->Mutators.Num() : -1);
         return;
     }
 

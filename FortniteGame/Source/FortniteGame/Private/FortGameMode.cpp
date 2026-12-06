@@ -303,17 +303,21 @@ void AFortGameMode::Hook()
 void AFortGameMode::HookCallSites()
 {
     Finder::FEarnScoreCallSites Sites;
+    // The senders read the total score stat with lea edx, [r8+TotalScore]: 27 up to 11.21, 28 from 11.30 (CL-10708866),
+    // whose EFortReplicatedStat gained a value before BuildingsBuilt.
+    const uint8_t TotalScore = static_cast<uint8_t>(EFortReplicatedStat::GetTotalScore());
+    const int32_t TotalScoreStat = TotalScore > 0 && TotalScore < 0x80 ? TotalScore : 0x1B;
     if (UFortMcpProfileCampaign::HasEndMatch())
     {
         // 5.21: SendEarnScore's scores are built by a callee, whose gate and badges score are the same stripped stubs.
-        if (Finder::ResolveMatchEndScoresLive(Sites))
+        if (Finder::ResolveMatchEndScoresLive(Sites, TotalScoreStat))
         {
             Hooks::RedirectCall(L"AFortGameMode::SendEarnScore scores -> ShouldPlayerEarnScore", Sites.GateCall, reinterpret_cast<void*>(&ShouldPlayerEarnScore));
             Hooks::RedirectCall(L"AFortGameMode::SendEarnScore scores -> GetPlayerBadgesScore", Sites.ScoreCall, reinterpret_cast<void*>(&GetPlayerBadgesScore));
         }
         return;
     }
-    if (!Finder::ResolveEarnScoreLive(AFortPlayerController::CriticalMatchBonusOffset(), Sites))
+    if (!Finder::ResolveEarnScoreLive(AFortPlayerController::CriticalMatchBonusOffset(), Sites, TotalScoreStat))
     {
         return;
     }

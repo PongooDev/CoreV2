@@ -457,9 +457,9 @@ namespace Finder
     bool ResolveRecastNavMeshLive();
     bool ResolveOutpostOwnerLive();
     bool ResolveBadgeScoresLive();
-    bool ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScoreCallSites& OutSites);
+    bool ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScoreCallSites& OutSites, int32_t TotalScoreStat = 0x1B);
     // 5.21 (EndMatch): AFortGameMode::SendEarnScore's score builder and grant; OutSites gets the gate and score calls.
-    bool ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites);
+    bool ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites, int32_t TotalScoreStat = 0x1B);
     bool ResolveLeaveOutpostLive();
     bool ResolveOutpostMcpRequestLive();
     bool ResolveResetGameplayAttributesLive();
@@ -563,7 +563,7 @@ namespace Finder
     bool ResolveAthenaHeroLive();
     uint8_t* AircraftPhasePlayerCleanupCall(ptrdiff_t QuickBarsOffset);
     // AFortAthenaMutator_Bots::BeginPlay's stripped call that has the game mode make its server bot manager (8.20+).
-    uint8_t* BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerClassOffset, int32_t ServerBotManagerOffset);
+    uint8_t* BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerClassOffset, int32_t ServerBotManagerOffset, bool* bOutReturnsManager = nullptr);
     // UFortAthenaMutator_PlayerBotSpawningPolicyData::PostActorSpawn's vtable slot (11.00+): the item's own slot that
     // reads Skill and StartupInventory. -1 when no single slot does.
     int32_t PlayerBotPostActorSpawnIndex(int32_t SkillOffset, int32_t StartupInventoryOffset);

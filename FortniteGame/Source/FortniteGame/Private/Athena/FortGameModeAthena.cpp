@@ -5017,9 +5017,11 @@ void AFortGameModeAthena::HookCallSites()
     }
     if (UFortServerBotManagerAthena::IsAvailable() && AFortAthenaMutator_Bots::IsAvailable() && Member_ServerBotManager.IsAvailable())
     {
-        if (uint8_t* Call = Finder::BotMutatorCreateServerBotManagerCall(AFortAthenaMutator_Bots::ServerBotManagerClassOffset(), Member_ServerBotManager.GetOffsetChecked()))
+        bool bReturnsManager = false;
+        if (uint8_t* Call = Finder::BotMutatorCreateServerBotManagerCall(AFortAthenaMutator_Bots::ServerBotManagerClassOffset(), Member_ServerBotManager.GetOffsetChecked(), &bReturnsManager))
         {
-            Hooks::RedirectCall(L"AFortAthenaMutator_Bots::BeginPlay CreateServerBotManager", Call, reinterpret_cast<void*>(&CreateServerBotManagerCall));
+            Hooks::RedirectCall(L"AFortAthenaMutator_Bots::BeginPlay CreateServerBotManager", Call,
+                bReturnsManager ? reinterpret_cast<void*>(&CreateServerBotManagerReturnCall) : reinterpret_cast<void*>(&CreateServerBotManagerCall));
         }
         if (Member_SpawningPolicyManager.IsAvailable() && AFortAthenaSpawningPolicyManager::IsAvailable())
         {
@@ -5029,7 +5031,7 @@ void AFortGameModeAthena::HookCallSites()
     }
 }
 
-void AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator)
+UObject* AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator)
 {
 #if WITH_SERVER_CODE
     // The manager goes in the game mode's level (its outer), where its constructor registers its tick functions. One per
@@ -5043,13 +5045,16 @@ void AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerClass
         if (!Manager)
         {
             Log::Error(L"Battle Royale bots: the game mode couldn't make its server bot manager ({})", ManagerClass->GetName().ToStdString());
-            return;
+            return nullptr;
         }
         ServerBotManager = reinterpret_cast<UObject*>(Manager);
     }
     Manager->CachedGameMode = this;
     Manager->CachedGameState = AthenaGameStateOf(this);
-    Manager->SetBotMutator(InBotMutator);
+    if (InBotMutator)
+    {
+        Manager->SetBotMutator(InBotMutator);
+    }
     Log::Info(L"Battle Royale bots: the game mode made its server bot manager {} for {}", reinterpret_cast<UObject*>(Manager)->GetName().ToStdString(),
         InBotMutator ? reinterpret_cast<UObject*>(InBotMutator)->GetName().ToStdString() : std::wstring(L"no mutator"));
     // The world's AI system began play before the playlist's bots mutator made the manager (StartPlay's link found none).
@@ -5058,6 +5063,9 @@ void AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerClass
         AISystem->SetPlayerBotManager(Manager);
     }
     SpawnSpawningPolicyManager();
+    return reinterpret_cast<UObject*>(Manager);
+#else
+    return GetServerBotManager();
 #endif
 }
 
@@ -5105,6 +5113,11 @@ void AFortGameModeAthena::CreateServerBotManagerCall(AFortGameModeAthena* GameMo
     {
         GameMode->CreateServerBotManager(InServerBotManagerClass, InBotMutator);
     }
+}
+
+UObject* AFortGameModeAthena::CreateServerBotManagerReturnCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass)
+{
+    return GameMode ? GameMode->CreateServerBotManager(InServerBotManagerClass, nullptr) : nullptr;
 }
 
 void AFortGameModeAthena::AircraftPhasePlayerCleanupCall(AController* Controller, uint8_t InQuickBar, int32_t Slot, float ActivateDelay, bool bUpdatePreviousFocusedSlot)

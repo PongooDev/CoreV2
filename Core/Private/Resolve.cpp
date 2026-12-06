@@ -6114,6 +6114,20 @@ namespace
                 ++Filters;
             }
         }
+        // 11.30 (CL-10708866) compares with r14b and stores the immediate (0x...31C2254 in the IDB): cmp [GIsClient], r14b
+        // (44 38 35); jnz; cmp [GIsServer], r14b; jz; mov byte ptr [rbx+1F0h], 1, the first form with REX.R bytes.
+        const std::initializer_list<int32_t> RexFilterPattern = { 0x44, 0x38, -1, -1, -1, -1, -1, 0x75, -1, 0x44, 0x38, -1, -1, -1, -1, -1, 0x74, -1, 0xC6, -1, -1, -1, 0x00, 0x00, 0x01 };
+        for (uintptr_t Site = Filters == 0 && IsClient && IsServer ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), RexFilterPattern) : 0; Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), RexFilterPattern))
+        {
+            const bool bReadsFlags = (Byte(Site + 2) & 0xC7) == 0x05 && Finder::RelativeTarget(Site, 3, 7) == IsClient
+                && (Byte(Site + 11) & 0xC7) == 0x05 && Finder::RelativeTarget(Site + 9, 3, 7) == IsServer;
+            const bool bStoresMember = (Byte(Site + 19) & 0xC0) == 0x80 && (Byte(Site + 19) & 0x38) == 0x00 && (Byte(Site + 19) & 0x07) != 0x04;
+            if (bReadsFlags && bStoresMember)
+            {
+                Sites::LinkerFilterClientButNotServer = reinterpret_cast<uint8_t*>(Site + 18);
+                ++Filters;
+            }
+        }
         if (Filters != 1)
         {
             Log::Error(L"Finder: FLinker::FLinker FilterClientButNotServer store not found ({} matches)", Filters);
@@ -12867,7 +12881,7 @@ bool Finder::ResolveBadgeScoresLive()
     return true;
 }
 
-bool Finder::ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScoreCallSites& OutSites)
+bool Finder::ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScoreCallSites& OutSites, int32_t TotalScoreStat)
 {
     const auto IsStub = [](uintptr_t Target, uint8_t Opcode)
     {
@@ -12878,10 +12892,10 @@ bool Finder::ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScore
     // GetStat 27) and calls one 32 C0 C3 stub (the earn gate) and one 33 C0 C3 stub (the badges score). 0x135 on 1.1 and
     // 1.2, 0x139 on 1.7.2, which has no "Sending EarnScore command via account" log line to anchor on.
     void** GameModeVTable = CdoVTable(L"/Script/FortniteGame.FortGameMode");
-    const int32_t Index = FirstVTableIndexWhere(GameModeVTable, [&IsStub](uintptr_t Entry)
+    const int32_t Index = FirstVTableIndexWhere(GameModeVTable, [&IsStub, TotalScoreStat](uintptr_t Entry)
     {
         const uintptr_t EntryEnd = Finder::FunctionStart(Entry) == Entry ? Finder::FunctionEnd(Entry) : 0;
-        if (EntryEnd <= Entry || EntryEnd - Entry > 0x2000 || !FindInstruction(Entry, EntryEnd, { 0x41, 0x8D, 0x50, 0x1B }))
+        if (EntryEnd <= Entry || EntryEnd - Entry > 0x2000 || !FindInstruction(Entry, EntryEnd, { 0x41, 0x8D, 0x50, TotalScoreStat }))
         {
             return false;
         }
@@ -12982,7 +12996,7 @@ bool Finder::ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScore
         }
     }
 
-    const uintptr_t TotalScoreLoad = End ? FindInstruction(Function, End, { 0x41, 0x8D, 0x50, 0x1B }) : 0;
+    const uintptr_t TotalScoreLoad = End ? FindInstruction(Function, End, { 0x41, 0x8D, 0x50, TotalScoreStat }) : 0;
     const int32_t GetStatIndex = TotalScoreLoad ? VirtualSlot(FindVirtualCall(TotalScoreLoad + 4, TotalScoreLoad + 0x10)) : -1;
 
     if (Index < 0 || GateCount != 1 || ScoreCount != 1 || !GrowCall || !ContextCall || GetStatIndex < 0)
@@ -13003,7 +13017,7 @@ bool Finder::ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScore
     return true;
 }
 
-bool Finder::ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites)
+bool Finder::ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites, int32_t TotalScoreStat)
 {
     const auto IsStub = [](uintptr_t Target, uint8_t Opcode)
     {
@@ -13028,7 +13042,7 @@ bool Finder::ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites)
         for (const auto& [Call, Target] : Finder::DirectCalls(Entry, EntryEnd))
         {
             const uintptr_t TargetEnd = IsInText(Target) && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
-            if (TargetEnd <= Target || TargetEnd - Target > 0x2000 || !FindInstruction(Target, TargetEnd, { 0x41, 0x8D, 0x50, 0x1B }))
+            if (TargetEnd <= Target || TargetEnd - Target > 0x2000 || !FindInstruction(Target, TargetEnd, { 0x41, 0x8D, 0x50, TotalScoreStat }))
             {
                 continue;
             }
@@ -13058,7 +13072,7 @@ bool Finder::ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites)
         GateCall = IsStub(Target, 0x32) ? Call : GateCall;
         ScoreCall = IsStub(Target, 0x33) ? Call : ScoreCall;
     }
-    const uintptr_t TotalScoreLoad = Scores ? FindInstruction(Scores, ScoresEnd, { 0x41, 0x8D, 0x50, 0x1B }) : 0;
+    const uintptr_t TotalScoreLoad = Scores ? FindInstruction(Scores, ScoresEnd, { 0x41, 0x8D, 0x50, TotalScoreStat }) : 0;
     const int32_t GetStatIndex = TotalScoreLoad ? VirtualSlot(FindVirtualCall(TotalScoreLoad + 4, TotalScoreLoad + 0x10)) : -1;
     if (Index < 0 || !GateCall || !ScoreCall || GetStatIndex < 0)
     {
@@ -14521,7 +14535,12 @@ bool Finder::ResolveShouldDropItemLive(ptrdiff_t GameplayMutatorsOffset)
         // mov rdx, rsi; mov rcx, rdi; call (the game state's 0x12209E0).
         const uintptr_t Args1040 = Args ? 0 : UniqueFunction({ 0x4C, 0x39, 0x04, 0xD0, 0x75, -1, 0x4D, 0x8B, 0xCE, 0x48, 0x89, 0x5C, 0x24, 0x20,
             0x4C, 0x8B, 0xC5, 0x48, 0x8B, 0xD6, 0x48, 0x8B, 0xCF, 0xE8 });
-        const uintptr_t Override = Args ? Finder::FunctionStart(Args) : Args1040 ? Finder::FunctionStart(Args1040) : 0;
+        // 11.30 (CL-10708866, slot 0x366, 0x...1FD9460 in the IDB) keeps this in rdi, drop in r14 and the game state in rsi:
+        // ...; cmp [rax+rdx*8], r8; jnz; mov r9, rdi; mov [rsp+20h], rbx; mov r8, rbp; mov rdx, r14; mov rcx, rsi; call, then
+        // asks a second object (this+0x220's) the same.
+        const uintptr_t Args1130 = Args || Args1040 ? 0 : UniqueFunction({ 0x4C, 0x39, 0x04, 0xD0, 0x75, -1, 0x4C, 0x8B, 0xCF, 0x48, 0x89, 0x5C, 0x24, 0x20,
+            0x4C, 0x8B, 0xC5, 0x49, 0x8B, 0xD6, 0x48, 0x8B, 0xCE, 0xE8 });
+        const uintptr_t Override = Args ? Finder::FunctionStart(Args) : Args1040 ? Finder::FunctionStart(Args1040) : Args1130 ? Finder::FunctionStart(Args1130) : 0;
         const int32_t Slot = FirstVTableIndex(AthenaVTable, Override);
         if (Slot >= 0 && Finder::IsReadable(ControllerVTable + Slot, sizeof(void*))
             && IsSharedEmptyBody(reinterpret_cast<uintptr_t>(ControllerVTable[Slot])))
@@ -15081,6 +15100,7 @@ bool Finder::ResolveLootDataTablesLive(ptrdiff_t GameDataLootTierDataTablesOffse
         int32_t SplitPackageIndex = -1;
         int32_t SplitTierCount = 0;
         int32_t SplitPackageCount = 0;
+        TArray<int32_t> SplitPackageSlots;
         for (int32_t Slot = 0; Slot < Slots; ++Slot)
         {
             const uintptr_t Athena = reinterpret_cast<uintptr_t>(AthenaVTable[Slot]);
@@ -15099,7 +15119,15 @@ bool Finder::ResolveLootDataTablesLive(ptrdiff_t GameDataLootTierDataTablesOffse
             {
                 SplitPackageIndex = Slot;
                 ++SplitPackageCount;
+                SplitPackageSlots.Add(Slot);
             }
+        }
+        // 11.30 (CL-10708866): two more Athena overrides over empty slots (0x16B, 0x16C) touch +0x218 of other objects; the
+        // packages getter is the one declared right after the tiers one (0x135, 0x136).
+        if (SplitTierCount == 1 && SplitPackageCount > 1 && SplitPackageSlots.Contains(SplitTierIndex + 1))
+        {
+            SplitPackageIndex = SplitTierIndex + 1;
+            SplitPackageCount = 1;
         }
         if (SplitTierCount == 1 && SplitPackageCount == 1)
         {
@@ -15474,7 +15502,7 @@ uint8_t* Finder::AircraftPhasePlayerCleanupCall(ptrdiff_t QuickBarsOffset)
     return nullptr;
 }
 
-uint8_t* Finder::BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerClassOffset, int32_t ServerBotManagerOffset)
+uint8_t* Finder::BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerClassOffset, int32_t ServerBotManagerOffset, bool* bOutReturnsManager)
 {
     // AFortAthenaMutator_Bots::BeginPlay (10.40 CL-9380822 0x12C58B0, slot 0x60) has the game mode make the server bot
     // manager: mov rcx, [rbp+250h] (CachedGameMode); mov rdx, [rbp+410h] (ServerBotManagerClass); mov r8, rbp; call the
@@ -15512,13 +15540,43 @@ uint8_t* Finder::BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerCl
             }
         }
     }
+    // 11.30 (CL-10708866 BeginPlay 0x...204A270, slot 0x62): mov rcx, [r14+250h]; mov rdx, [r14+410h]
+    // (ServerBotManagerClass, 49 8B 96); call a body cut to mov rax, [rcx+12E0h]; ret (ServerBotManager), whose result
+    // BeginPlay hands to SetBotMutator.
+    bool bReturnsManager = false;
+    for (int32_t Index = 0; Matches == 0 && BotsVTable && ParentVTable && ServerBotManagerClassOffset > 0 && ServerBotManagerOffset > 0 && Index < 0x140; ++Index)
+    {
+        const uintptr_t Own = VTableEntry(BotsVTable, Index);
+        if (!Own || Own == VTableEntry(ParentVTable, Index))
+        {
+            continue;
+        }
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Own))
+        {
+            const bool bReturnsMember = IsInText(Target) && Byte(Target) == 0x48 && Byte(Target + 1) == 0x8B && Byte(Target + 2) == 0x81
+                && *reinterpret_cast<const int32_t*>(Target + 3) == ServerBotManagerOffset && Byte(Target + 7) == 0xC3;
+            const bool bClassArgument = (Byte(Site - 7) & 0xF8) == 0x48 && Byte(Site - 6) == 0x8B && (Byte(Site - 5) & 0xF8) == 0x90 && (Byte(Site - 5) & 0x07) != 0x04
+                && *reinterpret_cast<const int32_t*>(Site - 4) == ServerBotManagerClassOffset;
+            if (bReturnsMember && bClassArgument)
+            {
+                ++Matches;
+                Found = Site;
+                FoundSlot = Index;
+                bReturnsManager = true;
+            }
+        }
+    }
+    if (bOutReturnsManager)
+    {
+        *bOutReturnsManager = bReturnsManager;
+    }
     if (Matches != 1)
     {
         Log::Info(L"Finder: AFortAthenaMutator_Bots::BeginPlay's CreateServerBotManager call not found ({} candidates)", Matches);
         return nullptr;
     }
-    Log::Info(L"Finder: AFortAthenaMutator_Bots::BeginPlay (slot 0x{:X}, 0x{:X}) has the game mode make its server bot manager through the shared empty function at 0x{:X}",
-        FoundSlot, VTableEntry(BotsVTable, FoundSlot) - Finder::ImageBase(), Found - Finder::ImageBase());
+    Log::Info(L"Finder: AFortAthenaMutator_Bots::BeginPlay (slot 0x{:X}, 0x{:X}) has the game mode make its server bot manager through {} at 0x{:X}",
+        FoundSlot, VTableEntry(BotsVTable, FoundSlot) - Finder::ImageBase(), bReturnsManager ? L"a getter that returns it" : L"the shared empty function", Found - Finder::ImageBase());
     return reinterpret_cast<uint8_t*>(Found);
 }
 
@@ -23941,6 +23999,35 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
                 }
             }
         }
+        // 11.30 (CL-10708866, 0x...1CB5190 in the IDB) takes the dead pawn as its argument: mov r8, [r14+488h]; xor r9d, r9d;
+        // lea rcx, [rbp+...] (the items); mov rdx, r15 (the pawn); call the shared empty function (0x...1CB52E7).
+        std::vector<uintptr_t> ArgumentHandlers;
+        for (const uintptr_t Ref : Matches == 0 && InventoryOffset > 0 ? Finder::StringRefs(L"Death") : std::vector<uintptr_t>{})
+        {
+            const uintptr_t Handler = Finder::FunctionStart(Ref);
+            if (Handler && std::find(ArgumentHandlers.begin(), ArgumentHandlers.end(), Handler) == ArgumentHandlers.end() && Finder::ReadsMemberAt(Handler, InventoryOffset))
+            {
+                ArgumentHandlers.push_back(Handler);
+            }
+        }
+        for (const uintptr_t Handler : ArgumentHandlers)
+        {
+            for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Handler))
+            {
+                bool bInventory = false;
+                bool bPawnRegister = false;
+                for (uintptr_t At = Call - 0x20; IsSharedEmptyBody(Target) && At + 7 <= Call; ++At)
+                {
+                    bInventory = bInventory || ((Byte(At) & 0xFE) == 0x4C && Byte(At + 1) == 0x8B && (Byte(At + 2) & 0xF8) == 0x80 && Disp32(At + 3) == InventoryOffset);
+                }
+                bPawnRegister = IsSharedEmptyBody(Target) && (Byte(Call - 3) & 0xFA) == 0x48 && Byte(Call - 2) == 0x8B && (Byte(Call - 1) & 0xF8) == 0xD0;
+                if (bInventory && bPawnRegister && FindInstruction(Call - 0x18, Call, { 0x45, 0x33, 0xC9 }))
+                {
+                    ++Matches;
+                    Found = Call;
+                }
+            }
+        }
         if (Matches == 1)
         {
             Natives::AFortAthenaAIBotController_DropItemsOnDeathCall = reinterpret_cast<uint8_t*>(Found);
@@ -24178,7 +24265,13 @@ bool Finder::ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset)
     uintptr_t Found = 0;
     ptrdiff_t FlagOffset = -1;
     int32_t Matches = 0;
-    for (const uintptr_t Ref : BehaviorTreeOffset > 0 ? Finder::StringRefs(L"Can't configure player bots if no BotMutator set") : std::vector<uintptr_t>())
+    // 11.30 (CL-10708866) logs "...if no GameMode set" there instead (0x...202D560 in the IDB, start call 0x...202D716).
+    std::vector<uintptr_t> ConfigureRefs = BehaviorTreeOffset > 0 ? Finder::StringRefs(L"Can't configure player bots if no BotMutator set") : std::vector<uintptr_t>();
+    if (ConfigureRefs.empty() && BehaviorTreeOffset > 0)
+    {
+        ConfigureRefs = Finder::StringRefs(L"Can't configure player bots if no GameMode set");
+    }
+    for (const uintptr_t Ref : ConfigureRefs)
     {
         const uintptr_t Configure = Finder::FunctionStart(Ref);
         for (const auto& [Site, Target] : Configure ? Finder::DecodedDirectCalls(Configure) : std::vector<std::pair<uintptr_t, uintptr_t>>())

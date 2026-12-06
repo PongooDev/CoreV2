@@ -246,7 +246,9 @@ public:
     // Stripped (8.30, 10.40): AFortAthenaMutator_Bots::BeginPlay calls it with its ServerBotManagerClass and itself
     // (10.40 CL-9380822 0x12C58E3, a call to the shared empty function), then reads ServerBotManager. The name is Core's:
     // the manager's class is gone by 21.40 and the build keeps no name for the call.
-    void CreateServerBotManager(UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
+    // 11.30 (CL-10708866): BeginPlay calls it with the class only and takes the manager back, its body cut to "return
+    // ServerBotManager"; BeginPlay then hands itself to the manager (SetBotMutator, intact there), so InBotMutator is null.
+    UObject* CreateServerBotManager(UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
     // 11.00 (CL-9603448): the actor that ticks the spawning policies (Phoebe's spawning). Epic's server spawns it into
     // SpawningPolicyManager; 11.00's client build has no writer of the member but the constructor, so nothing spawns it
     // and no bot ever spawns. Core spawns it with the server bot manager (SpawnSpawningPolicyManager, Core's name;
@@ -260,6 +262,7 @@ public:
     // (21.40 has UAthenaAIServicePlayerBots::UnpauseWarmupFailSafe). Clears the bit (Finder::GameModePauseWarmupBit).
     void UnpauseWarmup();
     static void CreateServerBotManagerCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
+    static UObject* CreateServerBotManagerReturnCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass);
 
     // Makes room for what a mode puts down: the buildings in Area die, one every 0.05 s, but Keep and what was put down before
     // it while the clearing goes on. 9.00's own (CL-6337466 0x100EEF0, its timer's 0x100FA80), stripped by 10.40, where Disco

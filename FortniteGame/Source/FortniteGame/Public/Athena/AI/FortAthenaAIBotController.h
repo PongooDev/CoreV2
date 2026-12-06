@@ -131,9 +131,14 @@ public:
     // a living pawn.
     bool PrepareRestartInAir();
     // From the restart's stripped UFortGameDeathPenalty call (Natives::AFortAthenaAIBotController_RestartInAirPenaltyCall):
-    // the bot is restarted and skydiving (AFortAthenaMutator_SpawnInAir), its pawn is moved to its place next. The call's
-    // function is unknown; after the health's and the shield's, best guess the inventory's. The warmup's items go
-    // (ResetToStartingItems), the bot takes damage again, and its tree runs again (for ExitAircraft's reasons).
+    // the bot is restarted and skydiving (AFortAthenaMutator_SpawnInAir), its pawn is moved to its place next. 11.20
+    // (CL-10297577): the restart (0x1142D60) gets the game mode's UFortGameDeathPenalty (0x17A48A0) and runs its health
+    // restore (0x17C3AE0, reads bUseRegenHealthOnRespawn +0x90), its shield restore (0x17C4C40), then the stripped call
+    // (0x1142E21, the shared empty function) on PlayerBotPawn. The bus exit (0x112F660) runs the same three, the third
+    // stripped too (0x112F867), so it is the third respawn restore (UFortGameDeathPenalty's next fields:
+    // PercentStaminaOnRespawn, RespawnDurabilityPenalty), not an item reset. Core only uses its moment: the warmup's
+    // items go (ResetToStartingItems, Core's), the bot takes damage again, and its tree runs again (for ExitAircraft's
+    // reasons).
     void RestartInAir();
     // AFortPlayerControllerAthena::ResetToStartingItems for a bot (Core's): all but its pickaxe and StartupInventory's
     // items goes, and the pickaxe is in hand. How many went.

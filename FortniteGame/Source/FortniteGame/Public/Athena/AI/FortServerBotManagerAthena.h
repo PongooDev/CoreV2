@@ -232,6 +232,13 @@ public:
     // reads). Core's best guess at Epic's moments: a pickup as it is destroyed (PopulateLootOctree binds AActor::
     // OnDestroyed as it adds one) and a container once searched (ABuildingContainer::SpawnLoot). Without it each bot
     // walked to every taken pickup and opened chest once before its evaluator's own blacklist dropped it.
+    // Checked on 11.20 (CL-10297577): Add (0x1302060) and Remove (0x131B320) are still only called by
+    // UpdateSupplyDropStatus (0x1491DE0). The evaluator's gather (0x12DF080) takes every element in range, filtered only
+    // by its blacklists; its evaluate (0x12DB100) blacklists for good an element whose EntryState (element +0xD, set by
+    // the add) is 1, and checks a pickup's item but never a container's searched state; no other user of the octree's id
+    // map (+0x420) writes the state. So an opened chest left in the octree draws each bot once, and taking it out at the
+    // search is the build's only way to stop that. RemoveInvalidChestFromOctreeProbability is 0 on 11.20, so Epic's later
+    // service most likely kept such chests in with state 1 instead: either way bots don't walk to them.
     bool RemoveLootActor(AActor* LootActor);
     // A tossed pickup came to rest (AFortPickup::OnServerStopCallback): its octree element moves to where it lies, and it
     // counts as new loot (UpdateLastNewPickupLootTime). 21.40's UAthenaAIServiceLoot tracks moving loot (MovingLoots,

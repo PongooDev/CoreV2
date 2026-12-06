@@ -2301,9 +2301,39 @@ void FCoreAthenaBotManager::PlaceBotOnTeam(FCoreAthenaBotController* Bot)
     {
         State->SquadId = Bot->GetSquad();
     }
+    AFortGameStateAthena* GameState = AthenaGameStateOf(Athena);
+    // A bot on a team of its own outside a large team game has no squad from the manager, and AddPlayerStateToGameMemberInfo
+    // leaves a squad 0 out, so it was never in the server's team and squad maps (GameMemberInfoArray's add fills them).
+    // Code reading a team's players from those maps never saw a bot team: 9.41's Wick's Bounty sums a team's tokens and
+    // picks its top player from the team map (the mutator's team score, 0x126CC50: TopPlayerInSquadID), and builds
+    // TeamLeadersInOrder and the top three map/compass markers (First/Second/ThirdPlaceIfAboveThreshold, 0x12826C0) from
+    // that, so no bot team reached the Top Bounties board or a marker (CoreV2 #951). As the game gives every player a
+    // squad: a teammate's, else one clear of the match's squads, counting down from 255 as Core's late players' do. A bot
+    // on a player's team waits for its player's (the update's team sync). Only where the game keeps those maps (7.40+).
+    if (GameState && Bot->GetSquad() == 0 && AFortPlayerStateAthena::HasSquadId() && AFortGameStateAthena::HasGameMemberInfoArray() && static_cast<uint8_t>(State->SquadId) == 0)
+    {
+        uint8_t Squad = 0;
+        TSet<uint8_t> Used;
+        for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+        {
+            const AFortPlayerStateAthena* const Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+            const uint8_t OtherSquad = Other && Other != State ? static_cast<uint8_t>(Other->SquadId) : 0;
+            if (OtherSquad == 0)
+            {
+                continue;
+            }
+            Used.Add(OtherSquad);
+            Squad = Squad == 0 && static_cast<uint8_t>(Other->TeamIndex) == Team ? OtherSquad : Squad;
+        }
+        for (uint32_t Candidate = 255; Squad == 0 && !Bot->IsOnPlayersTeam() && Candidate > 0; --Candidate)
+        {
+            Squad = Used.Contains(static_cast<uint8_t>(Candidate)) ? 0 : static_cast<uint8_t>(Candidate);
+        }
+        State->SquadId = Squad;
+    }
     State->ForceNetUpdate();
     // 7.40: the squad for the clients' squad maps too (GameMemberInfoArray), as a player's.
-    if (AFortGameStateAthena* GameState = AthenaGameStateOf(Athena))
+    if (GameState)
     {
         GameState->AddPlayerStateToGameMemberInfo(State);
     }

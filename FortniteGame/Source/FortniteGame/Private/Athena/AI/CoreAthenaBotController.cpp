@@ -2277,6 +2277,13 @@ void FCoreAthenaBotController::Destroy()
         {
             Natives::AFortTeamInfo_RemoveFromTeam(TeamInfo, reinterpret_cast<AController*>(AIController));
         }
+        // Out of the game members (and the server's team and squad maps) PlaceBotOnTeam put it in, as a leaving player.
+        AFortGameModeAthena* GameMode = PlayerState ? Manager->GetGameMode() : nullptr;
+        UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
+        if (AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr)
+        {
+            GameState->RemovePlayerStateFromGameMemberInfo(PlayerState);
+        }
         if (TeamInfo && AFortTeamInfo::HasTeamMembers())
         {
             TArray<AController*>& Members = TeamInfo->GetMember_TeamMembers();

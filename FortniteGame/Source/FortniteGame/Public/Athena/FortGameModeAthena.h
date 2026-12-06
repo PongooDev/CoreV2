@@ -2,6 +2,7 @@
 
 #include "FortGameModeZone.h"
 #include "GameplayEffect.h"
+#include "Containers/Map.h"
 #include "GameplayTagContainer.h"
 #include "Math/Vector.h"
 #include "UObject/Stack.h"
@@ -193,7 +194,7 @@ public:
     // The players the match has places for, by team: each reservation's players (the reservation beacon's, the assigned
     // parties' and the late ones Core reserved) with their EFortTeam (HumanPvP_Team1 for beacon team 0) and account id,
     // those still loading in included. Empty without a beacon.
-    std::vector<std::pair<uint8_t, std::wstring>> GetTeamReservations();
+    TArray<TPair<uint8_t, FString>> GetTeamReservations();
     static bool HasWarmupLength() { return Member_WarmupCountdownDuration.IsAvailable() && Member_WarmupEarlyCountdownDuration.IsAvailable(); }
 
     // Where a Battle Royale server starts: the Battle Royale zone theme's map and playlist

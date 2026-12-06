@@ -256,6 +256,52 @@ public:
         ArrayNum -= Count;
     }
 
+    // Epic's RemoveAll: every element Predicate holds for goes, the order of the rest kept. How many went.
+    template <typename PREDICATE_CLASS>
+    int32_t RemoveAll(const PREDICATE_CLASS& Predicate)
+    {
+        int32_t WriteIndex = 0;
+        for (int32_t ReadIndex = 0; ReadIndex < ArrayNum; ++ReadIndex)
+        {
+            if (Predicate(Data[ReadIndex]))
+            {
+                continue;
+            }
+            if (WriteIndex != ReadIndex)
+            {
+                Data[WriteIndex] = std::move(Data[ReadIndex]);
+            }
+            ++WriteIndex;
+        }
+        const int32_t Removed = ArrayNum - WriteIndex;
+        for (int32_t Index = WriteIndex; Index < ArrayNum; ++Index)
+        {
+            Data[Index].~T();
+        }
+        ArrayNum = WriteIndex;
+        return Removed;
+    }
+
+    // Epic's Insert of one element at Index (the ones from there move up).
+    int32_t Insert(const T& Item, int32_t Index)
+    {
+        InsertDefaulted(Index);
+        Data[Index] = Item;
+        return Index;
+    }
+
+    // Epic's Last: the element IndexFromTheEnd from the end.
+    T& Last(int32_t IndexFromTheEnd = 0) { return Data[ArrayNum - IndexFromTheEnd - 1]; }
+    const T& Last(int32_t IndexFromTheEnd = 0) const { return Data[ArrayNum - IndexFromTheEnd - 1]; }
+
+    // Epic's Pop: the last element, taken out.
+    T Pop()
+    {
+        T Result = std::move(Data[ArrayNum - 1]);
+        RemoveAt(ArrayNum - 1);
+        return Result;
+    }
+
     void Reset()
     {
         for (int32_t Index = 0; Index < ArrayNum; ++Index)

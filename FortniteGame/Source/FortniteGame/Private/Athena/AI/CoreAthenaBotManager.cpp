@@ -1063,12 +1063,12 @@ std::vector<std::wstring> FCoreAthenaBotManager::CandidateBotNames()
     return Names;
 }
 
-void FCoreAthenaBotManager::SetTakenBotNames(const std::vector<std::wstring>& Names)
+void FCoreAthenaBotManager::SetTakenBotNames(const TArray<FString>& Names)
 {
     TakenBotNames.clear();
-    for (const std::wstring& Name : Names)
+    for (const FString& Name : Names)
     {
-        TakenBotNames.insert(LowerName(Name));
+        TakenBotNames.insert(LowerName(Name.ToStdString()));
     }
     if (!bHasTakenBotNames)
     {
@@ -1077,9 +1077,12 @@ void FCoreAthenaBotManager::SetTakenBotNames(const std::vector<std::wstring>& Na
     bHasTakenBotNames = true;
 }
 
-void FCoreAthenaBotManager::SetFillAnswered(const std::vector<std::wstring>& AccountIds)
+void FCoreAthenaBotManager::SetFillAnswered(const TArray<FString>& AccountIds)
 {
-    FillAnsweredAccounts.insert(AccountIds.begin(), AccountIds.end());
+    for (const FString& AccountId : AccountIds)
+    {
+        FillAnsweredAccounts.insert(AccountId.ToStdString());
+    }
 }
 
 bool FCoreAthenaBotManager::IsFillPlayer(const std::wstring& AccountId) const
@@ -1859,7 +1862,7 @@ std::map<uint16_t, int32_t> FCoreAthenaBotManager::PlayerTeamSlots() const
     for (const auto& [Team, Id] : Athena->GetTeamReservations())
     {
         const auto Found = bSquads ? Players.end() : Players.find(SquadKey(Team, 0));
-        if (Found != Players.end() && Found->second.insert(Id).second)
+        if (Found != Players.end() && Found->second.insert(Id.ToStdString()).second)
         {
             ++InMatch;
         }
@@ -2171,7 +2174,7 @@ bool FCoreAthenaBotManager::GetNextBotTeamAndSquadId(uint8_t& OutTeam, uint8_t& 
     }
     for (const auto& [Team, Id] : Athena->GetTeamReservations())
     {
-        Players[Team].insert(Id);
+        Players[Team].insert(Id.ToStdString());
     }
     int32_t Fewest = TeamSize;
     for (int32_t Index = 0; Index < NumTeams; ++Index)

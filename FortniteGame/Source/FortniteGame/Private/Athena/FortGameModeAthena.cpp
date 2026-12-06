@@ -245,16 +245,16 @@ namespace
         const float MaxFraction = ToFraction(MaxSpawnPercent.GetValueAtLevel(0.0f));
         const float SpawnFraction = MinFraction + (std::max(MaxFraction, MinFraction) - MinFraction) * FMath::FRand();
 
-        std::vector<ABuildingContainer*> Containers;
+        TArray<ABuildingContainer*> Containers;
         for (TObjectIterator<ABuildingContainer> It; It; ++It)
         {
             ABuildingContainer* Container = *It;
             if (Container->GetWorld() == World && !Container->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) && Container->IsA(ContainerClass) && !Container->bDestroyed)
             {
-                Containers.push_back(Container);
+                Containers.Add(Container);
             }
         }
-        const int32_t Placed = static_cast<int32_t>(Containers.size());
+        const int32_t Placed = Containers.Num();
         const int32_t Kept = static_cast<int32_t>(std::lround(static_cast<float>(Placed) * SpawnFraction));
         for (int32_t Index = Placed - 1; Index > 0; --Index)
         {
@@ -407,7 +407,7 @@ namespace
         FTimerHandle IslandEventTimer;
         // The playlist context tags SetPlaylistContextTags put in the game mode's GameContextTags, which the next
         // playlist's replace.
-        std::vector<FName> PlaylistContextTagNames;
+        TArray<FName> PlaylistContextTagNames;
     };
 
     // A delegate's work runs the tick after the game's broadcast, outside the game function that broadcast it (the
@@ -982,7 +982,7 @@ namespace
         int32_t Place = 0;
         // Who eliminated the player (their account id), on a build whose server doesn't count kills (1.8): empty while
         // the player is alive or was out by the storm or a fall.
-        std::wstring EliminatedBy;
+        FString EliminatedBy;
         // The player's last death that kept them in the match, as their player state stored it: one on the warmup island
         // (6.30's island hurts, #452), or one the playlist brought them back from (Team Rumble, Playground). It isn't an
         // elimination out of the match, so its eliminator isn't taken while the stored death is still that one.
@@ -1008,7 +1008,7 @@ namespace
     struct FMatchResults
     {
         FWeakObjectPtr GameMode;
-        std::map<std::wstring, FMatchPlayer> Players;
+        TMap<FString, FMatchPlayer> Players;
         // Whether the backend should count a place 1 as the win: the build doesn't report its winners itself.
         bool bCountWins = false;
         // The match's own id, new for each match, so the backend pays its V-Bucks rewards once (Core-Backend #100).
@@ -1021,9 +1021,22 @@ namespace
         return !Id.empty() && Id.size() <= 64 && std::all_of(Id.begin(), Id.end(), [](wchar_t Character) { return std::iswxdigit(Character) != 0; });
     }
 
+    bool IsAccountId(const FString& Id)
+    {
+        return !Id.IsEmpty() && Id.Len() <= 64 && std::all_of(*Id, *Id + Id.Len(), [](wchar_t Character) { return std::iswxdigit(Character) != 0; });
+    }
+
+    // An account id as the backend's JSON has it (hex digits only).
+    std::string NarrowId(const FString& Id)
+    {
+        std::string Result;
+        std::transform(*Id, *Id + Id.Len(), std::back_inserter(Result), [](wchar_t Character) { return static_cast<char>(Character); });
+        return Result;
+    }
+
     // The end-of-match rewards of the players just reported who are still here, from the backend's answer to the report
     // ({results: [{accountId, ...}]}, one object per player it gave something): each player's own object, or none.
-    void SendMatchRewards(AFortGameModeAthena* GameMode, const std::vector<std::wstring>& Reported, const std::string& Answer)
+    void SendMatchRewards(AFortGameModeAthena* GameMode, const TArray<FString>& Reported, const std::string& Answer)
     {
         UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
         AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
@@ -1035,14 +1048,13 @@ namespace
         for (APlayerState* PlayerState : GameState->PlayerArray)
         {
             AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
-            const std::wstring AccountId = AthenaState ? AthenaState->UniqueId.ToString().ToStdString() : std::wstring();
+            const FString AccountId = AthenaState ? AthenaState->UniqueId.ToString() : FString();
             AFortPlayerController* Controller = AthenaState ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(AthenaState->GetOwner())) : nullptr;
-            if (!Controller || std::find(Reported.begin(), Reported.end(), AccountId) == Reported.end())
+            if (!Controller || !Reported.Contains(AccountId))
             {
                 continue;
             }
-            std::string Id;
-            std::transform(AccountId.begin(), AccountId.end(), std::back_inserter(Id), [](wchar_t Digit) { return static_cast<char>(Digit); });
+            const std::string Id = NarrowId(AccountId);
             const size_t Start = Answer.find(AccountKey + Id + "\"");
             const size_t Next = Start == std::string::npos ? std::string::npos : Answer.find(AccountKey, Start + AccountKey.size());
             Controller->SendEndBattleRoyaleMatchForPlayer(Start == std::string::npos ? std::string() : Answer.substr(Start, Next == std::string::npos ? std::string::npos : Next - Start));
@@ -1056,7 +1068,7 @@ namespace
     // client builds. Core's report is battleroyale/recordresults, which Core-Backend scores for the event a Showdown
     // playlist's match plays in (tournaments/showdown.js; the matchmaking assignment names no tournament, so the server
     // has none to put in Epic's report): once it has the reported players' match, each still here is told.
-    void NotifyTournamentStatsFinal(AFortGameModeAthena* GameMode, const std::vector<std::wstring>& Reported)
+    void NotifyTournamentStatsFinal(AFortGameModeAthena* GameMode, const TArray<FString>& Reported)
     {
         if (!AFortPlayerStateAthena::FindStaticFunction_ClientNotifyTournamentStatsFinal())
         {
@@ -1073,15 +1085,14 @@ namespace
         for (APlayerState* PlayerState : GameState->PlayerArray)
         {
             AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
-            const std::wstring AccountId = AthenaState ? AthenaState->UniqueId.ToString().ToStdString() : std::wstring();
-            if (AthenaState && Cast<AFortPlayerController>(reinterpret_cast<UObject*>(AthenaState->GetOwner()))
-                && std::find(Reported.begin(), Reported.end(), AccountId) != Reported.end())
+            const FString AccountId = AthenaState ? AthenaState->UniqueId.ToString() : FString();
+            if (AthenaState && Cast<AFortPlayerController>(reinterpret_cast<UObject*>(AthenaState->GetOwner())) && Reported.Contains(AccountId))
             {
                 AthenaState->ClientNotifyTournamentStatsFinal();
                 ++Told;
             }
         }
-        Log::Info(L"Tournament: {} reported players' stats are final in {}, {} told (ClientNotifyTournamentStatsFinal)", Reported.size(),
+        Log::Info(L"Tournament: {} reported players' stats are final in {}, {} told (ClientNotifyTournamentStatsFinal)", Reported.Num(),
             Playlist->PlaylistNameText(), Told);
     }
 
@@ -1113,12 +1124,12 @@ namespace
     // time alive, place and, where the server doesn't count kills, who eliminated them.
     FMatchPlayer* UpdateMatchPlayer(FMatchResults& Results, AFortPlayerStateAthena* AthenaState)
     {
-        const std::wstring AccountId = AthenaState ? AthenaState->UniqueId.ToString().ToStdString() : std::wstring();
+        const FString AccountId = AthenaState ? AthenaState->UniqueId.ToString() : FString();
         if (!IsAccountId(AccountId))
         {
             return nullptr;
         }
-        FMatchPlayer& Player = Results.Players[AccountId];
+        FMatchPlayer& Player = Results.Players.FindOrAdd(AccountId);
         if (Player.bReported)
         {
             return nullptr;
@@ -1134,10 +1145,10 @@ namespace
             Player.PlayersOutlived = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(AthenaState) + Natives::AFortPlayerStateAthena_PlayersOutlived);
         }
         Player.Place = std::max<int32_t>(AthenaState->Place, 0);
-        if (!AFortPlayerStateAthena::CountsKills() && Player.EliminatedBy.empty() && !IsStayingDeath(Player, AthenaState))
+        if (!AFortPlayerStateAthena::CountsKills() && Player.EliminatedBy.IsEmpty() && !IsStayingDeath(Player, AthenaState))
         {
             AFortPlayerStateAthena* Eliminator = AthenaState->GetEliminator();
-            const std::wstring EliminatorId = Eliminator && Eliminator != AthenaState ? Eliminator->UniqueId.ToString().ToStdString() : std::wstring();
+            const FString EliminatorId = Eliminator && Eliminator != AthenaState ? Eliminator->UniqueId.ToString() : FString();
             if (IsAccountId(EliminatorId))
             {
                 Player.EliminatedBy = EliminatorId;
@@ -1211,20 +1222,21 @@ namespace
         for (APlayerState* PlayerState : PlayerArray)
         {
             AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
-            const std::wstring AccountId = AthenaState ? AthenaState->UniqueId.ToString().ToStdString() : std::wstring();
-            const auto Found = IsAccountId(AccountId) ? Results.Players.find(AccountId) : Results.Players.end();
-            if (Found == Results.Players.end() || Found->second.bReported)
+            const FString AccountId = AthenaState ? AthenaState->UniqueId.ToString() : FString();
+            FMatchPlayer* const Found = IsAccountId(AccountId) ? Results.Players.Find(AccountId) : nullptr;
+            if (!Found || Found->bReported)
             {
                 continue;
             }
-            FMatchPlayer& Player = Found->second;
+            FMatchPlayer& Player = *Found;
             if (!AFortPlayerStateAthena::CountsKills())
             {
                 // With the eliminations of players who came back (a respawn playlist's), which EliminatedBy doesn't have.
-                const int32_t Kills = static_cast<int32_t>(std::count_if(Results.Players.begin(), Results.Players.end(), [&](const auto& Other)
+                int32_t Kills = Player.RespawnKills;
+                for (const auto& [OtherId, Other] : Results.Players)
                 {
-                    return Other.second.EliminatedBy == AccountId && Other.second.Team != Player.Team;
-                })) + Player.RespawnKills;
+                    Kills += Other.EliminatedBy == AccountId && Other.Team != Player.Team ? 1 : 0;
+                }
                 // With the kills the player's "cheat killscore" added (Core-Backend #145), and the player bots they
                 // eliminated (CoreV2 #233; bots have no account, so they aren't among the match's players here).
                 AthenaState->SetKillScore(std::max(Kills + UFortCheatManager::KillScoreOffset(AthenaState) + FCoreAthenaBotManager::BotKillsOf(AthenaState), 0));
@@ -1255,7 +1267,7 @@ namespace
 
         std::string Body;
         int32_t Count = 0;
-        std::vector<std::wstring> Reported;
+        TArray<FString> Reported;
         for (auto& [AccountId, Player] : Results.Players)
         {
             if (Player.bReported || Player.Place == 0)
@@ -1263,15 +1275,14 @@ namespace
                 continue;
             }
             Player.bReported = true;
-            Reported.push_back(AccountId);
-            std::string Id;
-            std::transform(AccountId.begin(), AccountId.end(), std::back_inserter(Id), [](wchar_t Digit) { return static_cast<char>(Digit); });
+            Reported.Add(AccountId);
+            const std::string Id = NarrowId(AccountId);
             Body += std::format("{}{{\"accountId\":\"{}\",\"place\":{},\"kills\":{},\"botKills\":{},\"secondsAlive\":{}{}{}{}}}", Count++ > 0 ? "," : "",
                 Id, Player.Place, std::max(Player.Kills, 0), Player.BotKills, std::max(Player.SecondsAlive, 0),
                 Player.PlayersOutlived >= 0 ? std::format(",\"playersOutlived\":{}", Player.PlayersOutlived) : std::string(),
                 Player.Side ? std::format(",\"side\":\"{}\"", Player.Side) : std::string(),
                 Player.AccoladeXp >= 0 ? std::format(",\"accoladeXp\":{},\"accolades\":[{}]", Player.AccoladeXp, Player.Accolades) : std::string());
-            Log::Info(L"Battle Royale: {} placed {} with {} kills, {} s alive", AccountId, Player.Place, Player.Kills, Player.SecondsAlive);
+            Log::Info(L"Battle Royale: {} placed {} with {} kills, {} s alive", *AccountId, Player.Place, Player.Kills, Player.SecondsAlive);
         }
 
         // The end-of-match screen of each player still here whose place is final, its kills counted above: their stats
@@ -1280,9 +1291,9 @@ namespace
         for (APlayerState* PlayerState : PlayerArray)
         {
             AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
-            const std::wstring AccountId = AthenaState ? AthenaState->UniqueId.ToString().ToStdString() : std::wstring();
-            const auto Found = IsAccountId(AccountId) ? Results.Players.find(AccountId) : Results.Players.end();
-            if (Found != Results.Players.end() && Found->second.bReported)
+            const FString AccountId = AthenaState ? AthenaState->UniqueId.ToString() : FString();
+            const FMatchPlayer* const Found = IsAccountId(AccountId) ? Results.Players.Find(AccountId) : nullptr;
+            if (Found && Found->bReported)
             {
                 if (AFortPlayerController* Controller = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(AthenaState->GetOwner())))
                 {
@@ -1506,10 +1517,10 @@ namespace
         bool bLateJoin = false;
         bool bOpen = false;
         int32_t MaxPlayers = 0;
-        std::vector<std::vector<std::wstring>> Parties;
+        TArray<TArray<FString>> Parties;
         // The match's players whose party plays without fill (the answer's noFill: the party leader's
         // player.option.fillTeam=false), who don't share a squad with others.
-        std::set<std::wstring> NoFill;
+        TSet<FString> NoFill;
         // Storm Destruction (CoreV2 #395): the answer's share of matches that get the mega storm (-1: none sent), and
         // whether this match has rolled for it (RollMegaStorm).
         int32_t MegaStormPercent = -1;
@@ -1542,13 +1553,13 @@ namespace
         bool bOpened = false;
         bool bWarnedNoReservations = false;
         bool bWarnedNoTeam = false;
-        std::set<std::wstring> LateIds;
-        std::set<std::wstring> Settled;
+        TSet<FString> LateIds;
+        TSet<FString> Settled;
         // 1.11: the squads Core gave late players (PlaceLatePlayerInSquad).
-        std::set<uint8_t> LateSquads;
+        TSet<uint8_t> LateSquads;
         // A large team game's late players who fill and the players' squad with room they were reserved a place by
         // (ReserveLatePlayers), which they join once the game has placed them on its team.
-        std::map<std::wstring, uint8_t> FillSquads;
+        TMap<FString, uint8_t> FillSquads;
 
         // The room the game gave the game session before its match was assigned (KeepSessionRoom), and whether the
         // session has been given it back.
@@ -1563,6 +1574,20 @@ namespace
         FTimerHandle BotMatchAircraftTimer;
     };
 
+    // The backend's party (its "parties") that has the player, or null. Account ids are the backend's lower-case hex
+    // everywhere (the logins' UniqueIds and its answers), so FString's case-insensitive == matches as std::wstring's did.
+    const TArray<FString>* PartyOf(const FWarmupWatch& Watch, const FString& Id)
+    {
+        for (const TArray<FString>& Members : Watch.Parties)
+        {
+            if (Members.Contains(Id))
+            {
+                return &Members;
+            }
+        }
+        return nullptr;
+    }
+
     std::string NarrowId(const std::wstring& Id)
     {
         std::string Result;
@@ -1576,9 +1601,9 @@ namespace
     }
 
     // The answer's "parties": [["<accountId>", ...], ...].
-    std::vector<std::vector<std::wstring>> JsonParties(const std::string& Json)
+    TArray<TArray<FString>> JsonParties(const std::string& Json)
     {
-        std::vector<std::vector<std::wstring>> Parties;
+        TArray<TArray<FString>> Parties;
         const size_t Key = Json.find("\"parties\"");
         size_t Index = Key == std::string::npos ? std::string::npos : Json.find('[', Key);
         int32_t Depth = 0;
@@ -1589,7 +1614,7 @@ namespace
             {
                 if (++Depth == 2)
                 {
-                    Parties.emplace_back();
+                    Parties.AddDefaulted();
                 }
             }
             else if (Character == ']')
@@ -1606,7 +1631,7 @@ namespace
                 {
                     break;
                 }
-                Parties.back().push_back(WidenId(Json.substr(Index + 1, End - Index - 1)));
+                Parties[Parties.Num() - 1].Add(FString(WidenId(Json.substr(Index + 1, End - Index - 1)).c_str()));
                 Index = End;
             }
         }
@@ -1648,9 +1673,9 @@ namespace
     // island and in PlayerArray with a valid UniqueId while no connection gave an account id: the bots didn't count them
     // (101 in the match) and the warmup report never named them, so no answer gave their fill choice and their team got
     // no bot. Each player is counted once, by either.
-    std::vector<std::wstring> ConnectedAccounts(AFortGameModeAthena* GameMode)
+    TArray<FString> ConnectedAccounts(AFortGameModeAthena* GameMode)
     {
-        std::vector<std::wstring> Ids;
+        TArray<FString> Ids;
         UWorld* World = GameMode->GetWorld();
         UNetDriver* Driver = World && UNetConnection::HasPlayerID() ? World->GetNetDriver() : nullptr;
         int32_t Connections = 0;
@@ -1665,9 +1690,9 @@ namespace
                 // Shortened: the log is shared in issues.
                 const std::wstring Shown = Id.size() > 8 ? Id.substr(0, 4) + L"..." + Id.substr(Id.size() - 4) : Id;
                 ConnectionIds += std::format(L"{}{}", ConnectionIds.empty() ? L"" : L", ", !Connection ? L"none" : !bValid ? L"invalid" : Id.empty() ? L"empty" : Shown);
-                if (IsAccountId(Id) && std::find(Ids.begin(), Ids.end(), Id) == Ids.end())
+                if (IsAccountId(Id))
                 {
-                    Ids.push_back(Id);
+                    Ids.AddUnique(FString(Id.c_str()));
                 }
             }
         }
@@ -1676,7 +1701,7 @@ namespace
         {
             return Ids;
         }
-        const size_t FromConnections = Ids.size();
+        const int32_t FromConnections = Ids.Num();
         for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
         {
             AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
@@ -1684,28 +1709,28 @@ namespace
             {
                 continue;
             }
-            const std::wstring Id = AthenaState->UniqueId.IsValid() ? AthenaState->UniqueId.ToString().ToStdString() : std::wstring();
-            if (IsAccountId(Id) && std::find(Ids.begin(), Ids.end(), Id) == Ids.end())
+            const FString Id = AthenaState->UniqueId.IsValid() ? AthenaState->UniqueId.ToString() : FString();
+            if (IsAccountId(Id))
             {
-                Ids.push_back(Id);
+                Ids.AddUnique(Id);
             }
         }
         // Once: why the connections missed a player (the next match's log says which part didn't give their id).
         static bool bLoggedMissed = false;
-        if (Ids.size() > FromConnections && !bLoggedMissed)
+        if (Ids.Num() > FromConnections && !bLoggedMissed)
         {
             bLoggedMissed = true;
             Log::Warning(L"Battle Royale: {} players are in the game state but not among the connections' ids (net driver {}, PlayerID {}, {} client connections: {}); "
-                L"they count from their player states", Ids.size() - FromConnections, Driver ? L"found" : World && World->GetNetDriver() ? L"found" : L"none",
+                L"they count from their player states", Ids.Num() - FromConnections, Driver ? L"found" : World && World->GetNetDriver() ? L"found" : L"none",
                 UNetConnection::HasPlayerID() ? L"found" : L"not found", Connections, ConnectionIds.empty() ? L"-" : ConnectionIds);
         }
         return Ids;
     }
 
     // A JSON object's array of strings Key: ["<accountId>", ...] (none when it isn't there).
-    std::vector<std::wstring> JsonStringArray(const std::string& Json, const char* Key)
+    TArray<FString> JsonStringArray(const std::string& Json, const char* Key)
     {
-        std::vector<std::wstring> Values;
+        TArray<FString> Values;
         const std::string Quoted = std::format("\"{}\"", Key);
         const size_t Found = Json.find(Quoted);
         const size_t Open = Found == std::string::npos ? std::string::npos : Json.find_first_not_of(" \t\r\n:", Found + Quoted.size());
@@ -1724,7 +1749,7 @@ namespace
             {
                 break;
             }
-            Values.push_back(WidenId(Json.substr(Index + 1, End - Index - 1)));
+            Values.Add(FString(WidenId(Json.substr(Index + 1, End - Index - 1)).c_str()));
             Index = End;
         }
         return Values;
@@ -1756,7 +1781,12 @@ namespace
         // "Fill players' teams with bots", and the players whose party plays without fill (a backend from before the
         // setting sends neither: off).
         OutSettings.bFillPlayerTeams = BackendRequest::JsonField(Bots, "teams") == "true";
-        OutSettings.NoFillAccounts = JsonStringArray(Bots, "noFill");
+        // FCoreAthenaBotSettings keeps std:: containers until the bot manager's own pass.
+        OutSettings.NoFillAccounts.clear();
+        for (const FString& Id : JsonStringArray(Bots, "noFill"))
+        {
+            OutSettings.NoFillAccounts.push_back(Id.ToStdString());
+        }
         return OutSettings.Count > 0 || OutSettings.bFillPlayerTeams;
     }
 
@@ -1807,11 +1837,11 @@ namespace
 
     void WarmupAnswered(const std::shared_ptr<FWarmupWatch>& Watch);
 
-    void ReportWarmup(const std::shared_ptr<FWarmupWatch>& Watch, const std::wstring& Phase, const std::vector<std::wstring>& AccountIds, float SecondsLeft,
+    void ReportWarmup(const std::shared_ptr<FWarmupWatch>& Watch, const std::wstring& Phase, const TArray<FString>& AccountIds, float SecondsLeft,
         const std::string& Playlist, bool bMatchPlaylist)
     {
         std::string Ids;
-        for (const std::wstring& Id : AccountIds)
+        for (const FString& Id : AccountIds)
         {
             Ids += std::format("{}\"{}\"", Ids.empty() ? "" : ",", NarrowId(Id));
         }
@@ -1840,7 +1870,7 @@ namespace
             const bool bLateJoin = bAnswered && BackendRequest::JsonField(Body, "lateJoin") == "true";
             const bool bOpen = bAnswered && BackendRequest::JsonField(Body, "open") == "true";
             const int32_t MaxPlayers = bAnswered ? std::clamp(std::atoi(BackendRequest::JsonField(Body, "maxPlayers").c_str()), 0, 1000) : 0;
-            auto Parties = bAnswered ? JsonParties(Body) : std::vector<std::vector<std::wstring>>();
+            TArray<TArray<FString>> Parties = bAnswered ? JsonParties(Body) : TArray<TArray<FString>>();
             FCoreAthenaBotSettings BotSettings;
             // A mode the admin panel has the bots off in gets none, whatever the bots block (Core-Backend #352; the backend
             // sends none then too).
@@ -1849,10 +1879,10 @@ namespace
             const bool bBots = bAnswered && !bModeOff && JsonBots(Body, BotSettings);
             // The bot names registered players have (CoreV2 #446; a backend from before it sends no takenBotNames).
             const bool bTakenBotNames = bAnswered && Body.find("\"takenBotNames\"") != std::string::npos;
-            std::vector<std::wstring> TakenBotNames = bTakenBotNames ? JsonStringArray(Body, "takenBotNames") : std::vector<std::wstring>();
+            TArray<FString> TakenBotNames = bTakenBotNames ? JsonStringArray(Body, "takenBotNames") : TArray<FString>();
             // The match's no-fill players (Core-Backend's top-level noFill, #242; a backend from before it sends them only
             // in the bots block).
-            std::vector<std::wstring> NoFill = bAnswered ? JsonStringArray(Body, "noFill") : std::vector<std::wstring>();
+            TArray<FString> NoFill = bAnswered ? JsonStringArray(Body, "noFill") : TArray<FString>();
             // The share of matches with Storm Destruction (CoreV2 #395; a backend from before it sends none).
             const std::string StormPercent = bAnswered ? BackendRequest::JsonField(Body, "stormDestructionPercent") : std::string();
             const int32_t MegaStormPercent = !StormPercent.empty() && std::isdigit(static_cast<unsigned char>(StormPercent[0]))
@@ -1892,7 +1922,11 @@ namespace
                     Watch->bOpen = bOpen;
                     Watch->MaxPlayers = MaxPlayers;
                     Watch->Parties = std::move(Parties);
-                    Watch->NoFill = std::set<std::wstring>(NoFill.begin(), NoFill.end());
+                    Watch->NoFill.Empty();
+                    for (const FString& Id : NoFill)
+                    {
+                        Watch->NoFill.Add(Id);
+                    }
                     Watch->MegaStormPercent = MegaStormPercent;
                 }
                 WarmupAnswered(Watch);
@@ -2088,7 +2122,7 @@ namespace
     // So once the game has placed them they join their party's squad when a member of it is on their team, as the
     // assignment puts a party in one squad, else a squad of their own. The assignment's squads count up from 1 and its
     // players may still be loading, so Core's count down from 255, clear of them. Returns whether the player is placed.
-    bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& Watch, const std::wstring& Id, APlayerController* Controller)
+    bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& Watch, const FString& Id, APlayerController* Controller)
     {
         if (!AFortPlayerStateAthena::HasSquadId())
         {
@@ -2106,11 +2140,17 @@ namespace
             return true;
         }
 
-        const auto Party = std::find_if(Watch.Parties.begin(), Watch.Parties.end(), [&](const std::vector<std::wstring>& Members) { return std::find(Members.begin(), Members.end(), Id) != Members.end(); });
-        std::set<uint8_t> Used = Watch.LateSquads;
+        const TArray<FString>* const Party = PartyOf(Watch, Id);
+        TSet<uint8_t> Used;
+        for (const uint8_t LateSquad : Watch.LateSquads)
+        {
+            Used.Add(LateSquad);
+        }
         uint8_t Squad = 0;
         // A large team game's player who fills: the players' squad ReserveLatePlayers found them, when it's on their team.
-        const auto Fill = Watch.FillSquads.find(Id);
+        const uint8_t* const FoundFill = Watch.FillSquads.Find(Id);
+        const bool bHasFill = FoundFill != nullptr;
+        const uint8_t FillSquad = FoundFill ? *FoundFill : 0;
         bool bFillSquadThere = false;
         const TArray<APlayerState*>& PlayerArray = GameState->PlayerArray;
         for (APlayerState* PlayerState : PlayerArray)
@@ -2121,36 +2161,35 @@ namespace
             {
                 continue;
             }
-            Used.insert(OtherSquad);
-            const std::wstring OtherId = Other->UniqueId.ToString().ToStdString();
-            if (Squad == 0 && Party != Watch.Parties.end() && Other->TeamIndex == State->TeamIndex && std::find(Party->begin(), Party->end(), OtherId) != Party->end())
+            Used.Add(OtherSquad);
+            if (Squad == 0 && Party && Other->TeamIndex == State->TeamIndex && Party->Contains(Other->UniqueId.ToString()))
             {
                 Squad = OtherSquad;
             }
-            bFillSquadThere = bFillSquadThere || (Fill != Watch.FillSquads.end() && OtherSquad == Fill->second && Other->TeamIndex == State->TeamIndex);
+            bFillSquadThere = bFillSquadThere || (bHasFill && OtherSquad == FillSquad && Other->TeamIndex == State->TeamIndex);
         }
         if (Squad == 0 && bFillSquadThere)
         {
-            Squad = Fill->second;
+            Squad = FillSquad;
         }
-        if (Fill != Watch.FillSquads.end())
+        if (bHasFill)
         {
-            Watch.FillSquads.erase(Fill);
+            Watch.FillSquads.Remove(Id);
         }
         for (uint32_t Candidate = 255; Squad == 0 && Candidate > 0; --Candidate)
         {
-            Squad = Used.contains(static_cast<uint8_t>(Candidate)) ? 0 : static_cast<uint8_t>(Candidate);
+            Squad = Used.Contains(static_cast<uint8_t>(Candidate)) ? 0 : static_cast<uint8_t>(Candidate);
         }
         if (Squad == 0)
         {
-            Log::Warning(L"Battle Royale: no squad is free for {}, so they have none", Id);
+            Log::Warning(L"Battle Royale: no squad is free for {}, so they have none", *Id);
             return true;
         }
-        Watch.LateSquads.insert(Squad);
+        Watch.LateSquads.Add(Squad);
         State->SquadId = Squad;
         State->ForceNetUpdate();
         GameState->AddPlayerStateToGameMemberInfo(State);
-        Log::Info(L"Battle Royale: {} is in squad {} on {}", Id, Squad, static_cast<EFortTeam>(State->TeamIndex).ToString());
+        Log::Info(L"Battle Royale: {} is in squad {} on {}", *Id, Squad, static_cast<EFortTeam>(State->TeamIndex).ToString());
         return true;
     }
 
@@ -2161,12 +2200,12 @@ namespace
     // tie, the team with the fewest players. Its squad is kept for PlaceLatePlayerInSquad; the beacon's team (0 for HumanPvP_Team1) is
     // returned, or INDEX_NONE (another kind of playlist, 50v50's two even sides among them, a player who doesn't fill, or
     // no such squad): the team the beacon state picks.
-    int32_t FindFillSquad(AFortGameModeAthena* GameMode, FWarmupWatch& Watch, UPartyBeaconState* BeaconState, const std::wstring& Id, int32_t PartySize)
+    int32_t FindFillSquad(AFortGameModeAthena* GameMode, FWarmupWatch& Watch, UPartyBeaconState* BeaconState, const FString& Id, int32_t PartySize)
     {
         AFortGameStateAthena* GameState = AthenaGameStateOf(GameMode);
         const int32_t SquadSize = FCoreAthenaBotManager::MaxSquadSize;
         if (!GameState || !AFortPlayerStateAthena::HasSquadId() || BeaconState->NumPlayersPerTeam <= SquadSize || BeaconState->NumTeams <= 2
-            || Watch.NoFill.contains(Id))
+            || Watch.NoFill.Contains(Id))
         {
             return INDEX_NONE;
         }
@@ -2177,7 +2216,8 @@ namespace
         };
         const FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
         const uint8_t FirstTeam = EFortTeam::GetHumanPvP_Team1();
-        std::map<std::pair<uint8_t, uint8_t>, FSquad> Squads;
+        // Keyed team << 8 | squad, sorted below so ties go to the lowest team and squad.
+        TMap<uint16_t, FSquad> Squads;
         for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
         {
             AFortPlayerStateAthena* Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
@@ -2186,24 +2226,25 @@ namespace
             {
                 continue;
             }
-            FSquad& Squad = Squads[{ static_cast<uint8_t>(Other->TeamIndex), static_cast<uint8_t>(Other->SquadId) }];
+            FSquad& Squad = Squads.FindOrAdd(static_cast<uint16_t>(static_cast<uint8_t>(Other->TeamIndex) << 8 | static_cast<uint8_t>(Other->SquadId)));
             ++Squad.Players;
-            Squad.bNoFill = Squad.bNoFill || Watch.NoFill.contains(Other->UniqueId.ToString().ToStdString());
+            Squad.bNoFill = Squad.bNoFill || Watch.NoFill.Contains(Other->UniqueId.ToString());
         }
+        Squads.KeySort([](uint16_t A, uint16_t B) { return A < B; });
         // The late players already sent to a squad and still loading count in it.
         for (const auto& [Pending, PendingSquad] : Watch.FillSquads)
         {
             for (auto& [Key, Squad] : Squads)
             {
-                Squad.Players += Pending != Id && Key.second == PendingSquad ? 1 : 0;
+                Squad.Players += Pending != Id && static_cast<uint8_t>(Key & 0xFF) == PendingSquad ? 1 : 0;
             }
         }
-        std::pair<uint8_t, uint8_t> Best{ 0, 0 };
+        uint16_t Best = 0;
         int32_t BestPlayers = 0;
         int32_t BestTeamPlayers = 0;
         for (const auto& [Key, Squad] : Squads)
         {
-            const int32_t Team = static_cast<int32_t>(Key.first) - FirstTeam;
+            const int32_t Team = static_cast<int32_t>(Key >> 8) - FirstTeam;
             const int32_t TeamPlayers = Team >= 0 ? BeaconState->GetNumPlayersOnTeam(Team) : BeaconState->NumPlayersPerTeam;
             if (Squad.bNoFill || Squad.Players + PartySize > SquadSize || TeamPlayers + PartySize > BeaconState->NumPlayersPerTeam)
             {
@@ -2220,9 +2261,11 @@ namespace
         {
             return INDEX_NONE;
         }
-        Watch.FillSquads[Id] = Best.second;
-        Log::Info(L"Battle Royale: {} fills squad {} on {} ({} players in it)", Id, Best.second, EFortTeam{ Best.first }.ToString(), BestPlayers);
-        return static_cast<int32_t>(Best.first) - FirstTeam;
+        const uint8_t BestTeam = static_cast<uint8_t>(Best >> 8);
+        const uint8_t BestSquad = static_cast<uint8_t>(Best & 0xFF);
+        Watch.FillSquads.FindOrAdd(Id) = BestSquad;
+        Log::Info(L"Battle Royale: {} fills squad {} on {} ({} players in it)", *Id, BestSquad, EFortTeam{ BestTeam }.ToString(), BestPlayers);
+        return static_cast<int32_t>(BestTeam) - FirstTeam;
     }
 
     // Gives each player who joined during the warmup a team. Battle Royale's clients never talk to the beacon, so only
@@ -2248,30 +2291,30 @@ namespace
             return;
         }
 
-        std::vector<std::pair<std::wstring, UNetConnection*>> Unsettled;
+        TArray<TPair<FString, UNetConnection*>> Unsettled;
         for (UNetConnection* Connection : static_cast<TArray<UNetConnection*>&>(Driver->ClientConnections))
         {
-            const std::wstring Id = Connection && Connection->PlayerID.IsValid() ? Connection->PlayerID.ToString().ToStdString() : std::wstring();
+            const FString Id = Connection && Connection->PlayerID.IsValid() ? Connection->PlayerID.ToString() : FString();
             // After the bus has left a new player is turned away ("Match has started"): only those who came before.
-            if (IsAccountId(Id) && !Watch.Settled.contains(Id) && (bWarmup || Watch.LateIds.contains(Id)))
+            if (IsAccountId(Id) && !Watch.Settled.Contains(Id) && (bWarmup || Watch.LateIds.Contains(Id)))
             {
-                Unsettled.emplace_back(Id, Connection);
+                Unsettled.Add({ Id, Connection });
             }
         }
-        if (Unsettled.empty())
+        if (Unsettled.Num() == 0)
         {
             return;
         }
 
         TStructArray<FPartyReservation>& Reservations = State->GetMember_Reservations();
-        std::map<std::wstring, int32_t> ReservationOf;
+        TMap<FString, int32_t> ReservationOf;
         for (int32_t Index = 0; Index < Reservations.Num(); ++Index)
         {
             FPartyReservation& Reservation = Reservations[Index];
             TStructArray<FPlayerReservation>& Members = Reservation.GetMember_PartyMembers();
             for (int32_t Member = 0; Member < Members.Num(); ++Member)
             {
-                ReservationOf[Members[Member].UniqueId.ToString().ToStdString()] = Index;
+                ReservationOf.FindOrAdd(Members[Member].UniqueId.ToString()) = Index;
             }
         }
 
@@ -2279,43 +2322,43 @@ namespace
         {
             APlayerController* const Controller = static_cast<APlayerController*>(Connection->PlayerController);
             const bool bJoined = Controller != nullptr;
-            if (ReservationOf.contains(Id))
+            if (ReservationOf.Contains(Id))
             {
-                if (bJoined && (!Watch.LateIds.contains(Id) || PlaceLatePlayerInSquad(GameMode, Watch, Id, Controller)))
+                if (bJoined && (!Watch.LateIds.Contains(Id) || PlaceLatePlayerInSquad(GameMode, Watch, Id, Controller)))
                 {
-                    Watch.Settled.insert(Id);
+                    Watch.Settled.Add(Id);
                 }
                 continue;
             }
             if (bJoined)
             {
                 // In the game before Core saw them: PickTeam has run.
-                Watch.Settled.insert(Id);
-                Log::Warning(L"Battle Royale: {} joined without a reservation, so PickTeam made them a Spectator", Id);
+                Watch.Settled.Add(Id);
+                Log::Warning(L"Battle Royale: {} joined without a reservation, so PickTeam made them a Spectator", *Id);
                 continue;
             }
-            Watch.LateIds.insert(Id);
+            Watch.LateIds.Add(Id);
 
             // Shooting Test #1 (playlist 15, Core-Backend #189) keeps squads' 100 teams of 4 in the server's team table, and
             // from 2.4.2 matchmaking splits parties into a team each: a party-mate's reservation of one is a solo team,
             // which a late player doesn't join.
             const bool bSoloReservations = GameMode->CurrentPlaylistId == 15;
             int32_t Index = -1;
-            const auto Party = std::find_if(Watch.Parties.begin(), Watch.Parties.end(), [&](const std::vector<std::wstring>& Members) { return std::find(Members.begin(), Members.end(), Id) != Members.end(); });
-            for (const std::wstring& Member : Party != Watch.Parties.end() ? *Party : std::vector<std::wstring>())
+            const TArray<FString>* const Party = PartyOf(Watch, Id);
+            for (const FString& Member : Party ? *Party : TArray<FString>())
             {
-                const auto Found = ReservationOf.find(Member);
-                if (Found != ReservationOf.end() && State->GetNumPlayersOnTeam(Reservations[Found->second].TeamNum) < State->NumPlayersPerTeam
-                    && !(bSoloReservations && Reservations[Found->second].GetMember_PartyMembers().Num() < 2))
+                const int32_t* const Found = ReservationOf.Find(Member);
+                if (Found && State->GetNumPlayersOnTeam(Reservations[*Found].TeamNum) < State->NumPlayersPerTeam
+                    && !(bSoloReservations && Reservations[*Found].GetMember_PartyMembers().Num() < 2))
                 {
-                    Index = Found->second;
+                    Index = *Found;
                     break;
                 }
             }
             if (Index < 0)
             {
                 // A large team game's player who fills (Teams of 20, #242): a players' squad with room, on its team.
-                const int32_t FillTeam = FindFillSquad(GameMode, Watch, State, Id, Party != Watch.Parties.end() ? static_cast<int32_t>(Party->size()) : 1);
+                const int32_t FillTeam = FindFillSquad(GameMode, Watch, State, Id, Party ? Party->Num() : 1);
                 // The new reservation is on no team until it has one, so the teams' counts leave it out.
                 Index = Reservations.Num();
                 FPartyReservation& Reservation = Reservations.AddDefaulted();
@@ -2330,7 +2373,7 @@ namespace
                     if (!Watch.bWarnedNoTeam)
                     {
                         Watch.bWarnedNoTeam = true;
-                        Log::Warning(L"Battle Royale: none of the {} teams has room, so {} has no team", State->NumTeams, Id);
+                        Log::Warning(L"Battle Royale: none of the {} teams has room, so {} has no team", State->NumTeams, *Id);
                     }
                     continue;
                 }
@@ -2342,7 +2385,7 @@ namespace
                 IdStruct->CopyScriptStruct(&Member.GetMember_UniqueId(), &Connection->GetMember_PlayerID());
             }
             FPartyReservation& Reservation = Reservations[Index];
-            ReservationOf[Id] = Index;
+            ReservationOf.FindOrAdd(Id) = Index;
             Log::Info(L"Battle Royale: {} joins in the warmup on HumanPvP_Team{} (beacon team {}, {} of its party there)", Id, Reservation.TeamNum + 1, Reservation.TeamNum,
                 Reservation.GetMember_PartyMembers().Num());
         }
@@ -2396,7 +2439,14 @@ namespace
     // get their squad).
     bool HasUnsettledLatePlayers(const FWarmupWatch& Watch)
     {
-        return std::any_of(Watch.LateIds.begin(), Watch.LateIds.end(), [&](const std::wstring& Id) { return !Watch.Settled.contains(Id); });
+        for (const FString& Id : Watch.LateIds)
+        {
+            if (!Watch.Settled.Contains(Id))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     void UpdateLatePlayers(AFortGameModeAthena* GameMode);
@@ -2478,17 +2528,17 @@ namespace
         {
             Watch->bOpen = false;
         }
-        std::vector<std::wstring> Accounts = ConnectedAccounts(GameMode);
+        TArray<FString> Accounts = ConnectedAccounts(GameMode);
         // Epic's own bots are asked for as the match's playlist loads (RequestNativeBotSettings), before its players
         // connect: the backend finds the match, and its mode's, custom key's and tournament's bots, by the players assigned
         // to it.
-        if (Accounts.empty() && Watch->bMatchPlaylist && FCoreAthenaBotManager::HasNativePlayerBots())
+        if (Accounts.Num() == 0 && Watch->bMatchPlaylist && FCoreAthenaBotManager::HasNativePlayerBots())
         {
-            for (const std::pair<uint8_t, std::wstring>& Reservation : GameMode->GetTeamReservations())
+            for (const TPair<uint8_t, FString>& Reservation : GameMode->GetTeamReservations())
             {
-                if (IsAccountId(Reservation.second))
+                if (IsAccountId(Reservation.Value))
                 {
-                    Accounts.push_back(Reservation.second);
+                    Accounts.Add(Reservation.Value);
                 }
             }
         }
@@ -2765,7 +2815,7 @@ int32_t AFortGameModeAthena::GetMatchCapacity()
 
 int32_t AFortGameModeAthena::GetNumConnectedPlayers()
 {
-    return static_cast<int32_t>(ConnectedAccounts(this).size());
+    return ConnectedAccounts(this).Num();
 }
 
 int32_t AFortGameModeAthena::GetPlayersPerTeam()
@@ -2834,9 +2884,9 @@ std::wstring AFortGameModeAthena::DescribeTeamXPlayersLeft() const
     return Text;
 }
 
-std::vector<std::pair<uint8_t, std::wstring>> AFortGameModeAthena::GetTeamReservations()
+TArray<TPair<uint8_t, FString>> AFortGameModeAthena::GetTeamReservations()
 {
-    std::vector<std::pair<uint8_t, std::wstring>> Players;
+    TArray<TPair<uint8_t, FString>> Players;
     UPartyBeaconState* State = UPartyBeaconState::IsReflected() ? BeaconStateOf(this) : nullptr;
     if (!State)
     {
@@ -2856,7 +2906,7 @@ std::vector<std::pair<uint8_t, std::wstring>> AFortGameModeAthena::GetTeamReserv
         {
             if (Members[Member].UniqueId.IsValid())
             {
-                Players.emplace_back(static_cast<uint8_t>(FirstTeam + Reservation.TeamNum), Members[Member].UniqueId.ToString().ToStdString());
+                Players.Add({ static_cast<uint8_t>(FirstTeam + Reservation.TeamNum), Members[Member].UniqueId.ToString() });
             }
         }
     }
@@ -2905,7 +2955,7 @@ namespace
     {
         const wchar_t* Path;
         UScriptStruct* Struct = nullptr;
-        std::vector<std::pair<FName, uint8_t*>> Rows;
+        TArray<TPair<FName, uint8_t*>> Rows;
     };
     FDefaultLootRows DefaultTierRows{ L"/Game/Items/Datatables/AthenaLootTierData_Client.AthenaLootTierData_Client" };
     FDefaultLootRows DefaultPackageRows{ L"/Game/Items/Datatables/AthenaLootPackages_Client.AthenaLootPackages_Client" };
@@ -2940,7 +2990,7 @@ namespace
                 uint8_t* Copy = static_cast<uint8_t*>(FMemory::Malloc(Struct->GetStructureSize()));
                 Struct->InitializeStruct(Copy);
                 Struct->CopyScriptStruct(Copy, Pair.Value);
-                Defaults->Rows.emplace_back(Pair.Key, Copy);
+                Defaults->Rows.Add({ Pair.Key, Copy });
             }
         }
     }
@@ -2970,15 +3020,15 @@ namespace
         {
             return 0;
         }
-        std::unordered_set<FName> Present;
+        TSet<FName> Present;
         for (auto& Pair : Table->GetRowMap())
         {
-            Present.insert(Key(*reinterpret_cast<RowType*>(Pair.Value)));
+            Present.Add(Key(*reinterpret_cast<RowType*>(Pair.Value)));
         }
         int32_t Added = 0;
         for (const auto& [RowName, Row] : Defaults.Rows)
         {
-            if (Present.contains(Key(*reinterpret_cast<RowType*>(Row))) || Table->FindRowUnchecked(RowName))
+            if (Present.Contains(Key(*reinterpret_cast<RowType*>(Row))) || Table->FindRowUnchecked(RowName))
             {
                 continue;
             }
@@ -3252,7 +3302,7 @@ namespace
     {
         FWeakObjectPtr GameMode;
         // Each player state's team at the last check.
-        std::map<const UObject*, uint8_t> Teams;
+        TMap<const UObject*, uint8_t> Teams;
         bool bLoggedPlaylist = false;
     };
 
@@ -3287,14 +3337,16 @@ namespace
         FTeamSwitchWatch& Watch = TeamSwitches;
         if (Watch.GameMode.Get() != GameMode)
         {
-            Watch = FTeamSwitchWatch();
+            // Core's TMap can't be copied or moved, so the watch is reset field by field.
+            Watch.Teams.Empty();
+            Watch.bLoggedPlaylist = false;
             Watch.GameMode = FWeakObjectPtr(GameMode);
         }
         AFortGameStateAthena* GameState = AthenaGameStateOf(GameMode);
         UFortPlaylistAthena* Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
         if (!Playlist || !Playlist->bAllowTeamSwitching)
         {
-            Watch.Teams.clear();
+            Watch.Teams.Empty();
             return;
         }
         if (!Watch.bLoggedPlaylist)
@@ -3303,22 +3355,21 @@ namespace
             Log::Info(L"Battle Royale: the playlist allows team switching, so a player who changes teams joins the new team's squad");
         }
         const uint8_t Spectator = EFortTeam::GetSpectator();
-        std::vector<AFortPlayerStateAthena*> States;
+        TArray<AFortPlayerStateAthena*> States;
         for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
         {
             if (AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState)))
             {
-                States.push_back(AthenaState);
+                States.Add(AthenaState);
             }
         }
-        std::map<const UObject*, uint8_t> Teams;
         bool bSwitched = false;
         for (AFortPlayerStateAthena* State : States)
         {
             const uint8_t Team = static_cast<uint8_t>(State->TeamIndex);
-            Teams[State] = Team;
-            const auto Known = Watch.Teams.find(State);
-            if (Known == Watch.Teams.end() || Known->second == Team || Known->second == Spectator || Team == Spectator)
+            const uint8_t* const KnownTeam = Watch.Teams.Find(State);
+            const uint8_t Known = KnownTeam ? *KnownTeam : Spectator;
+            if (!KnownTeam || Known == Team || Known == Spectator || Team == Spectator)
             {
                 continue;
             }
@@ -3326,7 +3377,7 @@ namespace
             const auto IsPlayer = [](AFortPlayerStateAthena* Other) { return Cast<APlayerController>(reinterpret_cast<UObject*>(Other->GetOwner())) != nullptr; };
             uint8_t Squad = 0;
             uint8_t BotSquad = 0;
-            std::set<uint8_t> Used;
+            TSet<uint8_t> Used;
             for (AFortPlayerStateAthena* Other : States)
             {
                 const uint8_t OtherSquad = static_cast<uint8_t>(Other->SquadId);
@@ -3334,7 +3385,7 @@ namespace
                 {
                     continue;
                 }
-                Used.insert(OtherSquad);
+                Used.Add(OtherSquad);
                 if (static_cast<uint8_t>(Other->TeamIndex) != Team)
                 {
                     continue;
@@ -3348,7 +3399,7 @@ namespace
             Squad = Squad ? Squad : BotSquad;
             for (uint32_t Candidate = 255; Squad == 0 && Candidate > 0; --Candidate)
             {
-                Squad = Used.contains(static_cast<uint8_t>(Candidate)) ? 0 : static_cast<uint8_t>(Candidate);
+                Squad = Used.Contains(static_cast<uint8_t>(Candidate)) ? 0 : static_cast<uint8_t>(Candidate);
             }
             if (Squad == 0)
             {
@@ -3367,10 +3418,15 @@ namespace
                     Joined += Other == State ? 0 : 1;
                 }
             }
-            Log::Info(L"Battle Royale: {} switched from {} to {}, so they leave squad {} for squad {}{}", State->GetPlayerName().ToStdString(), EFortTeam{ Known->second }.ToString(),
+            Log::Info(L"Battle Royale: {} switched from {} to {}, so they leave squad {} for squad {}{}", State->GetPlayerName().ToStdString(), EFortTeam{ Known }.ToString(),
                 EFortTeam{ Team }.ToString(), OldSquad, Squad, Joined > 0 ? std::format(L" ({} of the team's bots join it too)", Joined) : std::wstring());
         }
-        Watch.Teams = std::move(Teams);
+        // Each player state's team now (the states gone since drop out).
+        Watch.Teams.Empty();
+        for (AFortPlayerStateAthena* State : States)
+        {
+            Watch.Teams.Add(State, static_cast<uint8_t>(State->TeamIndex));
+        }
         // The game's SetTeam (6.00 0xE8C990) took the player out of the alive players without a win check
         // (PreTeamChange, 0xC2C980) and put them back on the new team (PostTeamChange, 0xC2C4C0): the bots' manager
         // counts the teams again, and checks no win (#411's log: a switch to the bots' team ended the match).
@@ -4090,18 +4146,18 @@ void AFortGameModeAthena::SetPlaylistContextTags(const FGameplayTagContainer& Pl
     FGameplayTagContainer Kept;
     for (const FGameplayTag& Tag : Context.GameplayTags)
     {
-        if (std::find(Events.PlaylistContextTagNames.begin(), Events.PlaylistContextTagNames.end(), Tag.TagName) == Events.PlaylistContextTagNames.end())
+        if (!Events.PlaylistContextTagNames.Contains(Tag.TagName))
         {
             Kept.AddTag(Tag);
         }
     }
     Kept.AppendTags(PlaylistContextTags);
     Context = Kept;
-    Events.PlaylistContextTagNames.clear();
+    Events.PlaylistContextTagNames.Reset();
     std::wstring Names;
     for (const FGameplayTag& Tag : PlaylistContextTags.GameplayTags)
     {
-        Events.PlaylistContextTagNames.push_back(Tag.TagName);
+        Events.PlaylistContextTagNames.Add(Tag.TagName);
         Names += (Names.empty() ? L"" : L", ") + Tag.TagName.ToStdString();
     }
     Log::Info(L"Quests: the match's playlist {} gives its quest events the context tags [{}] (the game state's GetAthenaPlaylistContextTags), {} tag(s) with their parents in the game mode's "
@@ -4300,12 +4356,12 @@ void AFortGameModeAthena::NoteWarmupDeath(AFortPlayerStateAthena* PlayerState)
     // comes back there and stays in the match, so the killer the death stored isn't their eliminator in the match's
     // results (EliminatedBy, which the kills are counted from where the server doesn't count them).
     FMatchResults* Results = PlayerState ? MatchResultsOf(this) : nullptr;
-    const std::wstring AccountId = Results ? PlayerState->UniqueId.ToString().ToStdString() : std::wstring();
+    const FString AccountId = Results ? PlayerState->UniqueId.ToString() : FString();
     if (!IsAccountId(AccountId))
     {
         return;
     }
-    FMatchPlayer& Player = Results->Players[AccountId];
+    FMatchPlayer& Player = Results->Players.FindOrAdd(AccountId);
     NoteStayingDeath(Player, PlayerState);
     AFortPlayerStateAthena* Eliminator = Player.StayingDeathEliminator;
     Log::Info(L"Battle Royale: {} died on the warmup island (by {}): no elimination, they come back there", PlayerState->GetPlayerName().ToStdString(),
@@ -4325,15 +4381,15 @@ void AFortGameModeAthena::NoteRespawnDeath(AFortPlayerStateAthena* PlayerState, 
     {
         return;
     }
-    const std::wstring AccountId = PlayerState->UniqueId.ToString().ToStdString();
+    const FString AccountId = PlayerState->UniqueId.ToString();
     if (IsAccountId(AccountId))
     {
-        NoteStayingDeath(Results->Players[AccountId], PlayerState);
+        NoteStayingDeath(Results->Players.FindOrAdd(AccountId), PlayerState);
     }
-    const std::wstring KillerId = KillerPlayerState ? KillerPlayerState->UniqueId.ToString().ToStdString() : std::wstring();
+    const FString KillerId = KillerPlayerState ? KillerPlayerState->UniqueId.ToString() : FString();
     if (IsAccountId(KillerId))
     {
-        FMatchPlayer& Killer = Results->Players[KillerId];
+        FMatchPlayer& Killer = Results->Players.FindOrAdd(KillerId);
         ++Killer.RespawnKills;
         Log::Info(L"Battle Royale: {} eliminated {}, who comes back ({} such eliminations)", KillerPlayerState->GetPlayerName().ToStdString(), PlayerState->GetPlayerName().ToStdString(),
             Killer.RespawnKills);
@@ -4413,7 +4469,7 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
             return;
         }
         // The team's players still here (a controller that left is gone already), each kicked from spectating.
-        std::vector<AFortPlayerControllerAthena*> Players;
+        TArray<AFortPlayerControllerAthena*> Players;
         for (TObjectIterator<AFortPlayerControllerAthena> It; It; ++It)
         {
             AFortPlayerControllerAthena* Controller = *It;
@@ -4421,7 +4477,7 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
                 ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState))) : nullptr;
             if (State && static_cast<uint8_t>(State->TeamIndex) == Team)
             {
-                Players.push_back(Controller);
+                Players.Add(Controller);
             }
         }
         const FText Reason = UKismetTextLibrary::Conv_StringToText(FString(L"You were removed from the match after being eliminated."));
@@ -4430,7 +4486,7 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
         {
             Kicked += Session->KickPlayer(reinterpret_cast<APlayerController*>(Controller), Reason) ? 1 : 0;
         }
-        Log::Info(L"QueueTeamForServerRemoval: team [{}]'s {} of {} players kicked from spectating", EFortTeam{ Team }.ToString(), Kicked, Players.size());
+        Log::Info(L"QueueTeamForServerRemoval: team [{}]'s {} of {} players kicked from spectating", EFortTeam{ Team }.ToString(), Kicked, Players.Num());
     }), std::max(KickTime, 0.01f), false);
 #endif
 }
@@ -5253,20 +5309,25 @@ void AFortGameModeAthena::OnGivenMatchAssignment(bool bSuccess, const void* Matc
     // of its bucket's ":" fields as an FName, "PlaylistName: %s") and its game session sets only CurrentBucketId and
     // MatchmakingRegionId from it (0x101DC90), so the name is read from that bucket the same way and set with the game's
     // own SetCurrentPlaylistName (0xE40340).
-    const std::wstring Bucket = static_cast<FString&>(CurrentBucketId).ToStdString();
-    std::vector<std::wstring> Fields;
-    for (size_t Begin = 0; Begin <= Bucket.size();)
+    // The bucket's ":" fields, empty ones dropped (FString::ParseIntoArray with InCullEmpty).
+    const FString& Bucket = static_cast<FString&>(CurrentBucketId);
+    TArray<FString> Fields;
+    for (int32_t Begin = 0; Begin <= Bucket.Len();)
     {
-        const size_t End = std::min(Bucket.find(L':', Begin), Bucket.size());
+        int32_t End = Begin;
+        while (End < Bucket.Len() && (*Bucket)[End] != L':')
+        {
+            ++End;
+        }
         if (End > Begin)
         {
-            Fields.push_back(Bucket.substr(Begin, End - Begin));
+            Fields.Add(Bucket.Mid(Begin, End - Begin));
         }
         Begin = End + 1;
     }
-    if (Fields.size() >= 6 && Natives::AFortGameMode_SetCurrentPlaylistName)
+    if (Fields.Num() >= 6 && Natives::AFortGameMode_SetCurrentPlaylistName)
     {
-        Natives::AFortGameMode_SetCurrentPlaylistName(this, FName(Fields[5].c_str()));
+        Natives::AFortGameMode_SetCurrentPlaylistName(this, FName(*Fields[5]));
     }
     const FName PlaylistName = CurrentPlaylistName;
     const std::wstring PlaylistText = PlaylistName.IsNone() ? std::to_wstring(static_cast<int32_t>(CurrentPlaylistId)) : PlaylistName.ToStdString();

@@ -87,9 +87,9 @@ namespace
         return Result;
     }
 
-    std::vector<std::wstring> SplitWords(std::wstring_view Line)
+    TArray<std::wstring> SplitWords(std::wstring_view Line)
     {
-        std::vector<std::wstring> Words;
+        TArray<std::wstring> Words;
         for (size_t Start = 0; Start < Line.size();)
         {
             while (Start < Line.size() && std::iswspace(Line[Start]))
@@ -107,7 +107,7 @@ namespace
                 std::erase_if(Word, [](wchar_t Char) { return Char == L'"' || Char == L'\''; });
                 if (!Word.empty())
                 {
-                    Words.push_back(std::move(Word));
+                    Words.Add(std::move(Word));
                 }
             }
             Start = End;
@@ -196,9 +196,9 @@ namespace
     }
 
     // The heroes and outfits the asset manager lists (the primary asset types "Hero" and "AthenaCharacter"), loaded or not.
-    std::vector<std::pair<std::wstring, std::wstring>> ListHeroAssets()
+    TArray<std::pair<std::wstring, std::wstring>> ListHeroAssets()
     {
-        std::vector<std::pair<std::wstring, std::wstring>> Assets;
+        TArray<std::pair<std::wstring, std::wstring>> Assets;
         UAssetManager* Manager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
         for (const wchar_t* Type : { L"Hero", L"AthenaCharacter" })
         {
@@ -209,7 +209,7 @@ namespace
             }
             for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
             {
-                Assets.emplace_back(AssetDataList[Index].AssetName.ToString().ToStdString(), AssetDataList[Index].ObjectPath.ToString().ToStdString());
+                Assets.Emplace(AssetDataList[Index].AssetName.ToString().ToStdString(), AssetDataList[Index].ObjectPath.ToString().ToStdString());
             }
         }
         return Assets;
@@ -217,25 +217,25 @@ namespace
 
     // Where the game keeps a hero or an outfit of this name: Battle Royale's outfits and heroes, and Save the World's
     // heroes by class (HID_Ninja_007_R_T01 under /Game/Heroes/Ninja/ItemDefinition).
-    std::vector<std::wstring> GuessHeroPaths(const std::wstring& Name)
+    TArray<std::wstring> GuessHeroPaths(const std::wstring& Name)
     {
         const std::wstring Wanted = Lower(Name);
-        std::vector<std::wstring> Paths;
+        TArray<std::wstring> Paths;
         if (Wanted.starts_with(L"cid_"))
         {
-            Paths.push_back(L"/Game/Athena/Items/Cosmetics/Characters/" + Name);
+            Paths.Add(L"/Game/Athena/Items/Cosmetics/Characters/" + Name);
         }
         if (Wanted.starts_with(L"hid_"))
         {
-            Paths.push_back(L"/Game/Athena/Heroes/" + Name);
+            Paths.Add(L"/Game/Athena/Heroes/" + Name);
             const size_t ClassEnd = Name.find(L'_', 4);
             if (ClassEnd != std::wstring::npos)
             {
-                Paths.push_back(L"/Game/Heroes/" + Name.substr(4, ClassEnd - 4) + L"/ItemDefinition/" + Name);
+                Paths.Add(L"/Game/Heroes/" + Name.substr(4, ClassEnd - 4) + L"/ItemDefinition/" + Name);
             }
             for (const wchar_t* HeroClass : { L"Commando", L"Constructor", L"Ninja", L"Outlander" })
             {
-                Paths.push_back(std::wstring(L"/Game/Heroes/") + HeroClass + L"/ItemDefinition/" + Name);
+                Paths.Add(std::wstring(L"/Game/Heroes/") + HeroClass + L"/ItemDefinition/" + Name);
             }
         }
         return Paths;
@@ -268,7 +268,7 @@ namespace
         // The asset manager's heroes and outfits, by name or (shortest first) part of it.
         const std::wstring Wanted = Lower(Query);
         const std::wstring WantedSimplified = Simplified(Query);
-        const std::vector<std::pair<std::wstring, std::wstring>> Assets = ListHeroAssets();
+        const TArray<std::pair<std::wstring, std::wstring>> Assets = ListHeroAssets();
         const std::pair<std::wstring, std::wstring>* Partial = nullptr;
         for (const auto& Asset : Assets)
         {
@@ -328,21 +328,21 @@ namespace
 
     // The kits of every slot of the hero's specializations (its perks, abilities and their upgrades), as at its highest
     // level: a slot's kit replaces the one it names as removed.
-    std::vector<UFortAbilityKit*> SpecializationKits(const TArray<UFortHeroSpecialization*>& Specializations)
+    TArray<UFortAbilityKit*> SpecializationKits(const TArray<UFortHeroSpecialization*>& Specializations)
     {
-        std::vector<UFortAbilityKit*> Granted;
-        std::vector<UFortAbilityKit*> Removed;
+        TArray<UFortAbilityKit*> Granted;
+        TArray<UFortAbilityKit*> Removed;
         for (UFortHeroSpecialization* Specialization : Specializations)
         {
             if (!Specialization)
             {
                 continue;
             }
-            std::vector<TStructArray<FFortSpecializationSlot>*> SlotArrays{ &static_cast<TStructArray<FFortSpecializationSlot>&>(Specialization->SpecializationSlots) };
+            TArray<TStructArray<FFortSpecializationSlot>*> SlotArrays{ &static_cast<TStructArray<FFortSpecializationSlot>&>(Specialization->SpecializationSlots) };
             // 8.00 dropped UFortHeroSpecialization::TacticalAbilitySlots (the hero loadout's tactical slots replace it).
             if (UFortHeroSpecialization::HasTacticalAbilitySlots())
             {
-                SlotArrays.push_back(&static_cast<TStructArray<FFortSpecializationSlot>&>(Specialization->TacticalAbilitySlots));
+                SlotArrays.Add(&static_cast<TStructArray<FFortSpecializationSlot>&>(Specialization->TacticalAbilitySlots));
             }
             for (TStructArray<FFortSpecializationSlot>* Slots : SlotArrays)
             {
@@ -353,16 +353,16 @@ namespace
                     const TAssetPtr<UFortAbilityKit>& RemovedKit = Slot.RemovedAbilityKit;
                     if (UFortAbilityKit* Kit = GrantedKit.LoadSynchronous(); Kit && std::find(Granted.begin(), Granted.end(), Kit) == Granted.end())
                     {
-                        Granted.push_back(Kit);
+                        Granted.Add(Kit);
                     }
                     if (UFortAbilityKit* Kit = RemovedKit.LoadSynchronous())
                     {
-                        Removed.push_back(Kit);
+                        Removed.Add(Kit);
                     }
                 }
             }
         }
-        std::erase_if(Granted, [&Removed](UFortAbilityKit* Kit) { return std::find(Removed.begin(), Removed.end(), Kit) != Removed.end(); });
+        Granted.RemoveAll([&Removed](UFortAbilityKit* Kit) { return std::find(Removed.begin(), Removed.end(), Kit) != Removed.end(); });
         return Granted;
     }
 
@@ -413,7 +413,7 @@ namespace
     }
 
     // UFortKismetLibrary::EquipFortAbilitySet on the player state's ability system, keeping the handle to take it off.
-    bool EquipKit(AFortPlayerState* PlayerState, UFortAbilitySet* Kit, std::vector<uint8_t>& OutHandle)
+    bool EquipKit(AFortPlayerState* PlayerState, UFortAbilitySet* Kit, TArray<uint8_t>& OutHandle)
     {
         UFunction* Equip = UFortKismetLibrary::FindStaticFunction_EquipFortAbilitySet();
         UScriptStruct* HandleStruct = FFortAbilitySetHandle::StaticStruct();
@@ -432,39 +432,40 @@ namespace
         {
             return false;
         }
-        OutHandle.assign(HandleStruct->GetStructureSize(), 0);
-        HandleStruct->InitializeStruct(OutHandle.data());
+        OutHandle.Reset();
+        OutHandle.AddZeroed(HandleStruct->GetStructureSize());
+        HandleStruct->InitializeStruct(OutHandle.GetData());
         if (const void* Returned = Params.GetAddress(L"ReturnValue"))
         {
-            HandleStruct->CopyScriptStruct(OutHandle.data(), Returned);
+            HandleStruct->CopyScriptStruct(OutHandle.GetData(), Returned);
         }
         return true;
     }
 
-    void UnequipKit(std::vector<uint8_t>& Handle)
+    void UnequipKit(TArray<uint8_t>& Handle)
     {
         UScriptStruct* HandleStruct = FFortAbilitySetHandle::StaticStruct();
-        if (Handle.empty() || !HandleStruct)
+        if (Handle.Num() == 0 || !HandleStruct)
         {
             return;
         }
         if (UFunction* Unequip = UFortKismetLibrary::FindStaticFunction_UnequipFortAbilitySet())
         {
             Reflection::FParams Params(Unequip, true);
-            if (Params.CopyStruct(L"AbilitySetHandle", Handle.data()))
+            if (Params.CopyStruct(L"AbilitySetHandle", Handle.GetData()))
             {
                 Params.Call(UFortKismetLibrary::StaticClass()->GetDefaultObject());
             }
         }
-        HandleStruct->DestroyStruct(Handle.data());
-        Handle.clear();
+        HandleStruct->DestroyStruct(Handle.GetData());
+        Handle.Reset();
     }
 
     // Every kit a hero brings (its specializations' perks and abilities, and its class's own): what "cheat disguise" gives
     // a player pawn's disguise.
-    std::vector<UFortAbilityKit*> HeroKits(UFortHeroType* HeroType, UFortHero* Hero)
+    TArray<UFortAbilityKit*> HeroKits(UFortHeroType* HeroType, UFortHero* Hero)
     {
-        std::vector<UFortAbilityKit*> Kits = SpecializationKits(Hero->Specializations);
+        TArray<UFortAbilityKit*> Kits = SpecializationKits(Hero->Specializations);
         // 8.00 dropped UFortHeroType::AbilityKits: the hero loadout system grants the class's kits there.
         if (UFortHeroType::HasAbilityKits())
         {
@@ -474,7 +475,7 @@ namespace
                 const TAssetPtr<UFortAbilityKit>& InherentKit = ClassKits[Index].InherentAbilityKit;
                 if (UFortAbilityKit* Kit = InherentKit.LoadSynchronous(); Kit && std::find(Kits.begin(), Kits.end(), Kit) == Kits.end())
                 {
-                    Kits.push_back(Kit);
+                    Kits.Add(Kit);
                 }
             }
         }
@@ -487,11 +488,11 @@ namespace
         TWeakObjectPtr<AFortPlayerController> Controller;
         std::wstring HeroTypePath;
     };
-    std::vector<FSkin> Skins;
+    TArray<FSkin> Skins;
 
     FSkin* FindSkin(const AFortPlayerController* PlayerController)
     {
-        std::erase_if(Skins, [](const FSkin& Skin) { return !Skin.Controller.IsValid(); });
+        Skins.RemoveAll([](const FSkin& Skin) { return !Skin.Controller.IsValid(); });
         auto Found = std::find_if(Skins.begin(), Skins.end(), [PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
         return Found != Skins.end() ? &*Found : nullptr;
     }
@@ -744,7 +745,7 @@ namespace
         // The prop, the carrier, the puppet or the possessed pawn.
         TWeakObjectPtr<AActor> Actor;
         std::wstring Name;
-        std::vector<TWeakObjectPtr<AActor>> HiddenWeapons;
+        TArray<TWeakObjectPtr<AActor>> HiddenWeapons;
         // Possessed: where the disguise last stood, and the player's own pawn as it was.
         FVector LastLocation;
         float LastFeet = 0.0f;
@@ -756,7 +757,7 @@ namespace
         ENetRole OriginalRemoteRole = ROLE_AutonomousProxy;
         // Possessed: the hero kits equipped on the player state, and in Save the World the player's own hero, whose
         // gadgets come back at the end.
-        std::vector<std::vector<uint8_t>> KitHandles;
+        TArray<TArray<uint8_t>> KitHandles;
         bool bGaveGadgets = false;
         TWeakObjectPtr<UFortHero> OwnHero;
         // Puppet: its half height (its capsule centre over the player's feet) and the movement mode it shows.
@@ -765,9 +766,9 @@ namespace
         // The actors whose OnDestroyed (and a pawn's OnDied and OnWeaponEquippedDelegate) tell the player's cheat manager
         // (BindDisguise): the controller, the player's own pawn and the disguise.
         TWeakObjectPtr<UFortCheatManager> CheatManager;
-        std::vector<TWeakObjectPtr<AActor>> BoundActors;
+        TArray<TWeakObjectPtr<AActor>> BoundActors;
     };
-    std::vector<FDisguise> Disguises;
+    TArray<FDisguise> Disguises;
     bool bWatchingDisguises = false;
 
     FDisguise* FindDisguise(const AFortPlayerController* PlayerController)
@@ -793,7 +794,7 @@ namespace
         if (Weapon && !Weapon->bHidden)
         {
             Weapon->SetActorHiddenInGame(true);
-            Disguise.HiddenWeapons.emplace_back(Weapon);
+            Disguise.HiddenWeapons.Emplace(Weapon);
         }
     }
 
@@ -806,7 +807,7 @@ namespace
                 Hidden->SetActorHiddenInGame(false);
             }
         }
-        Disguise.HiddenWeapons.clear();
+        Disguise.HiddenWeapons.Reset();
     }
 
     UCharacterMovementComponent* MovementOf(APawn* Pawn)
@@ -857,7 +858,7 @@ namespace
         FRotator Rotation;
         ULONGLONG GiveUpAt = 0;
     };
-    std::vector<FKeptView> KeptViews;
+    TArray<FKeptView> KeptViews;
     bool bWatchingKeptViews = false;
     constexpr ULONGLONG KeepViewMs = 5000;
 
@@ -869,7 +870,7 @@ namespace
     void WatchKeptViews()
     {
         const ULONGLONG Now = GetTickCount64();
-        std::erase_if(KeptViews, [Now](const FKeptView& Kept)
+        KeptViews.RemoveAll([Now](const FKeptView& Kept)
         {
             AFortPlayerController* PlayerController = Kept.Controller.Get();
             APawn* Pawn = Kept.Pawn.Get();
@@ -884,7 +885,7 @@ namespace
             reinterpret_cast<AControllerFunctions*>(PlayerController)->SetViewRotation(Kept.Rotation);
             return true;
         });
-        bWatchingKeptViews = !KeptViews.empty() && GameThread::Enqueue(&WatchKeptViews);
+        bWatchingKeptViews = KeptViews.Num() > 0 && GameThread::Enqueue(&WatchKeptViews);
     }
 
     // Possesses the pawn the way a disguise does: AFortPlayerController::Possess then keeps the player's hero,
@@ -903,8 +904,8 @@ namespace
             return;
         }
         reinterpret_cast<AControllerFunctions*>(PlayerController)->SetViewRotation(View);
-        std::erase_if(KeptViews, [PlayerController](const FKeptView& Kept) { return Kept.Controller.Get() == PlayerController; });
-        FKeptView& Kept = KeptViews.emplace_back();
+        KeptViews.RemoveAll([PlayerController](const FKeptView& Kept) { return Kept.Controller.Get() == PlayerController; });
+        FKeptView& Kept = KeptViews[KeptViews.Emplace()];
         Kept.Controller = TWeakObjectPtr<AFortPlayerController>(PlayerController);
         Kept.Pawn = TWeakObjectPtr<APawn>(Pawn);
         Kept.Rotation = View;
@@ -918,11 +919,11 @@ namespace
     // Takes a possessed disguise's hero kits off, and in Save the World gives the player's own hero's gadgets back.
     void TakeHeroKitsOff(FDisguise& Disguise)
     {
-        for (std::vector<uint8_t>& Handle : Disguise.KitHandles)
+        for (TArray<uint8_t>& Handle : Disguise.KitHandles)
         {
             UnequipKit(Handle);
         }
-        Disguise.KitHandles.clear();
+        Disguise.KitHandles.Reset();
         AFortPlayerController* PlayerController = Disguise.Controller.Get();
         UFortHero* OwnHero = Disguise.OwnHero.Get();
         if (PlayerController && Disguise.bGaveGadgets && OwnHero)
@@ -1163,7 +1164,7 @@ namespace
 
     // Actor's OnDestroyed (a pawn's OnDied and, with bWeapons, OnWeaponEquippedDelegate too) calls the cheat manager's
     // Destroyed, Died and WeaponEquipped natives.
-    void BindActorEnds(UFortCheatManager* CheatManager, AActor* Actor, UFunction* Destroyed, UFunction* Died, UFunction* WeaponEquipped, std::vector<TWeakObjectPtr<AActor>>& BoundActors)
+    void BindActorEnds(UFortCheatManager* CheatManager, AActor* Actor, UFunction* Destroyed, UFunction* Died, UFunction* WeaponEquipped, TArray<TWeakObjectPtr<AActor>>& BoundActors)
     {
         if (!CheatManager || !Actor)
         {
@@ -1180,10 +1181,10 @@ namespace
                 OnWeaponEquipped.AddUniqueDynamic(CheatManager, WeaponEquipped->GetFName());
             }
         }
-        BoundActors.emplace_back(Actor);
+        BoundActors.Emplace(Actor);
     }
 
-    void UnbindActorEnds(UFortCheatManager* CheatManager, UFunction* Destroyed, UFunction* Died, UFunction* WeaponEquipped, std::vector<TWeakObjectPtr<AActor>>& BoundActors)
+    void UnbindActorEnds(UFortCheatManager* CheatManager, UFunction* Destroyed, UFunction* Died, UFunction* WeaponEquipped, TArray<TWeakObjectPtr<AActor>>& BoundActors)
     {
         for (const TWeakObjectPtr<AActor>& Known : std::exchange(BoundActors, {}))
         {
@@ -1225,7 +1226,7 @@ namespace
     // checked and followed.
     void WatchDisguises()
     {
-        for (size_t Index = 0; Index < Disguises.size();)
+        for (size_t Index = 0; Index < Disguises.Num();)
         {
             if (CheckDisguise(Disguises[Index]))
             {
@@ -1234,10 +1235,10 @@ namespace
             }
             else
             {
-                Disguises.erase(Disguises.begin() + static_cast<ptrdiff_t>(Index));
+                Disguises.RemoveAt(static_cast<int32_t>(Index));
             }
         }
-        bWatchingDisguises = !Disguises.empty() && GameThread::Enqueue(&WatchDisguises);
+        bWatchingDisguises = Disguises.Num() > 0 && GameThread::Enqueue(&WatchDisguises);
     }
 
     void FollowDisguises();
@@ -1245,7 +1246,7 @@ namespace
     // On the next tick after one of the game's notices: the disguises it may have ended end.
     void CheckDisguises()
     {
-        for (size_t Index = 0; Index < Disguises.size();)
+        for (size_t Index = 0; Index < Disguises.Num();)
         {
             if (CheckDisguise(Disguises[Index]))
             {
@@ -1254,7 +1255,7 @@ namespace
             else
             {
                 UnbindDisguise(Disguises[Index]);
-                Disguises.erase(Disguises.begin() + static_cast<ptrdiff_t>(Index));
+                Disguises.RemoveAt(static_cast<int32_t>(Index));
             }
         }
         FollowDisguises();
@@ -1262,7 +1263,7 @@ namespace
 
     void QueueDisguiseCheck(const UObject* WorldContextObject)
     {
-        if (!Disguises.empty())
+        if (Disguises.Num() > 0)
         {
             UFortCheatManager::QueueForNextTick(WorldContextObject, bCheckingDisguises, &CheckDisguises);
         }
@@ -1298,7 +1299,7 @@ namespace
         }
     }
 
-    // The disguise just added (Disguises.back()) ends by the game's notices, or the fallback watches it.
+    // The disguise just added (Disguises.Last()) ends by the game's notices, or the fallback watches it.
     void StartWatchingDisguises()
     {
         if (!CanBindDisguises())
@@ -1309,14 +1310,14 @@ namespace
             }
             return;
         }
-        BindDisguise(Disguises.back());
+        BindDisguise(Disguises.Last());
         FollowDisguises();
     }
 
     void EndDisguiseAt(size_t Index)
     {
         UnbindDisguise(Disguises[Index]);
-        Disguises.erase(Disguises.begin() + static_cast<ptrdiff_t>(Index));
+        Disguises.RemoveAt(static_cast<int32_t>(Index));
         FollowDisguises();
     }
 
@@ -1495,8 +1496,8 @@ namespace
 void UFortCheatManager::Skin(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    if (Words.size() != 1)
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    if (Words.Num() != 1)
     {
         Reply(TEXT("Usage: skin <HID or CID | reset> (\"skin HID_Ninja_007_R_T01\", \"skin CID_005_Athena_Commando_M_Default\", or its path)"));
         return;
@@ -1518,7 +1519,7 @@ void UFortCheatManager::Skin(const FString& Arguments)
     if (Lower(Query) == L"reset" || Lower(Query) == L"default" || Lower(Query) == L"off")
     {
         // The player's own look: Battle Royale's hero (SetupHero sets it again), else the hero their pawn plays.
-        std::erase_if(Skins, [PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
+        Skins.RemoveAll([PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
         AFortPlayerControllerAthena* AthenaController = AFortGameModeAthena::GetCurrent(PlayerController) ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerController)) : nullptr;
         UFortHero* Hero = nullptr;
         if (AthenaController && AthenaController->PlaysBattleRoyaleHeroes())
@@ -1560,7 +1561,7 @@ void UFortCheatManager::Skin(const FString& Arguments)
     FSkin* Skin = FindSkin(PlayerController);
     if (!Skin)
     {
-        Skin = &Skins.emplace_back();
+        Skin = &Skins[Skins.Emplace()];
         Skin->Controller = TWeakObjectPtr<AFortPlayerController>(PlayerController);
     }
     Skin->HeroTypePath = HeroType->GetPathName().ToStdString();
@@ -1597,7 +1598,7 @@ void UFortCheatManager::RestoreKeptView(AFortPlayerController* PlayerController,
 #if WITH_SERVER_CODE
     // The acknowledgement has just set AcknowledgedPawn: the client's restart is behind it, so the view it had before the
     // disguise or possession goes back (PossessForDisguise). An acknowledgement of another pawn ends the wait as well.
-    std::erase_if(KeptViews, [PlayerController, AcknowledgedPawn](const FKeptView& Kept)
+    KeptViews.RemoveAll([PlayerController, AcknowledgedPawn](const FKeptView& Kept)
     {
         AFortPlayerController* const Controller = Kept.Controller.Get();
         APawn* const Pawn = Kept.Pawn.Get();
@@ -1624,8 +1625,8 @@ void UFortCheatManager::Disguise(const FString& Arguments)
     constexpr float MinScale = 0.05f;
     constexpr float MaxScale = 20.0f;
     const FString Usage = TEXT("Usage: disguise <class, path or static mesh> [scale], a scale from 0.05 to 20 (\"disguise Bathroom_ToiletBowl01\", \"disguise HuskPawn\", \"disguise PlayerPawn_Ninja [HID]\"); \"undisguise\" ends it");
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    if (Words.empty() || Words.size() > 2)
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    if (Words.Num() == 0 || Words.Num() > 2)
     {
         Reply(Usage);
         return;
@@ -1638,7 +1639,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
     // The second word is a scale, or (a player pawn class) the hero whose abilities it brings.
     float Scale = 1.0f;
     std::wstring NamedHero;
-    if (Words.size() == 2)
+    if (Words.Num() == 2)
     {
         wchar_t* End = nullptr;
         const float Number = std::wcstof(Words[1].c_str(), &End);
@@ -1776,10 +1777,10 @@ void UFortCheatManager::Disguise(const FString& Arguments)
         {
             for (UFortAbilityKit* Kit : HeroKits(HeroType, Hero))
             {
-                std::vector<uint8_t> Handle;
+                TArray<uint8_t> Handle;
                 if (EquipKit(PlayerState, Kit, Handle))
                 {
-                    Disguise.KitHandles.push_back(std::move(Handle));
+                    Disguise.KitHandles.Add(std::move(Handle));
                     ++Equipped;
                 }
             }
@@ -1793,7 +1794,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
                 bGadgets = true;
             }
         }
-        Disguises.push_back(std::move(Disguise));
+        Disguises.Add(std::move(Disguise));
         StartWatchingDisguises();
 
         UE_LOG(LogFortDisguise, Log, TEXT("Disguise: %s plays %s (%s) with %s's %d kits%s"), *GetNameSafe(PlayerController), *DisguisePawn->GetName(), *Class->GetPathName(),
@@ -1851,7 +1852,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
         Original->ForceNetUpdate();
         Disguise.Actor = TWeakObjectPtr<AActor>(Puppet);
         MovePuppet(Disguise, Original, Puppet);
-        Disguises.push_back(std::move(Disguise));
+        Disguises.Add(std::move(Disguise));
         StartWatchingDisguises();
 
         UE_LOG(LogFortDisguise, Log, TEXT("Disguise: %s walks as the puppet %s (%s)"), *GetNameSafe(PlayerController), *Puppet->GetName(), *Class->GetPathName());
@@ -1902,7 +1903,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
     Original->ForceNetUpdate();
     Disguise.Kind = EDisguiseKind::Prop;
     Disguise.Actor = TWeakObjectPtr<AActor>(Prop);
-    Disguises.push_back(std::move(Disguise));
+    Disguises.Add(std::move(Disguise));
     StartWatchingDisguises();
 
     UE_LOG(LogFortDisguise, Log, TEXT("Disguise: %s is the prop %s (%s%s), attached to %s"), *GetNameSafe(PlayerController), *Prop->GetName(),
@@ -1932,7 +1933,7 @@ void UFortCheatManager::Undisguise(const FString& Arguments)
     {
         EndShownDisguise(*Disguise);
     }
-    EndDisguiseAt(static_cast<size_t>(Disguise - Disguises.data()));
+    EndDisguiseAt(static_cast<size_t>(Disguise - Disguises.GetData()));
     Reply(bEnded ? FString::Printf(TEXT("You are no longer disguised as %s"), Name.c_str())
                  : FString::Printf(TEXT("Your own pawn is gone, so you stay %s"), Name.c_str()));
 #endif
@@ -1970,7 +1971,7 @@ namespace
         double ChangedAt = 0.0;
         std::chrono::steady_clock::time_point Started;
     };
-    std::vector<FScaleReplication> ScaleReplications;
+    TArray<FScaleReplication> ScaleReplications;
     constexpr auto ScaleReplicationMinTime = std::chrono::seconds(3);
     constexpr auto ScaleReplicationMaxTime = std::chrono::seconds(10);
     constexpr double ScaleResendTime = 1.0;
@@ -2037,7 +2038,7 @@ namespace
     void TickScaleReplications()
     {
         const auto Now = std::chrono::steady_clock::now();
-        std::erase_if(ScaleReplications, [Now](const FScaleReplication& Entry)
+        ScaleReplications.RemoveAll([Now](const FScaleReplication& Entry)
         {
             AActor* Actor = Entry.Actor.Get();
             USceneComponent* Root = Entry.Root.Get();
@@ -2064,7 +2065,7 @@ namespace
                 static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Elapsed).count()), Sent, Viewers);
             return true;
         });
-        if (ScaleReplications.empty())
+        if (ScaleReplications.Num() == 0)
         {
             StopScaleReplicationTimer();
         }
@@ -2104,7 +2105,7 @@ namespace
             {
                 Component->SetIsReplicated(true);
             }
-            ScaleReplications.push_back({ TWeakObjectPtr<AActor>(Actor), TWeakObjectPtr<USceneComponent>(Root), bStopReplicating, ChangedAt, std::chrono::steady_clock::now() });
+            ScaleReplications.Add({ TWeakObjectPtr<AActor>(Actor), TWeakObjectPtr<USceneComponent>(Root), bStopReplicating, ChangedAt, std::chrono::steady_clock::now() });
             StartScaleReplicationTimer(Actor);
         }
         else if (Known == ScaleReplications.end())
@@ -2127,18 +2128,18 @@ void UFortCheatManager::SetScale(const FString& Arguments)
     // so its feet stay on the floor. Until it respawns.
     constexpr float MinScale = 0.1f;
     constexpr float MaxScale = 10.0f;
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const bool bReset = Words.size() == 1 && (Lower(Words[0]) == L"reset" || Lower(Words[0]) == L"off");
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const bool bReset = Words.Num() == 1 && (Lower(Words[0]) == L"reset" || Lower(Words[0]) == L"off");
     float Scale[3] = { 1.0f, 1.0f, 1.0f };
-    bool bValid = bReset || Words.size() == 1 || Words.size() == 3;
-    for (size_t Index = 0; bValid && !bReset && Index < Words.size(); ++Index)
+    bool bValid = bReset || Words.Num() == 1 || Words.Num() == 3;
+    for (size_t Index = 0; bValid && !bReset && Index < Words.Num(); ++Index)
     {
         wchar_t* End = nullptr;
         const float Value = std::wcstof(Words[Index].c_str(), &End);
         bValid = End && End != Words[Index].c_str() && *End == L'\0' && std::isfinite(Value) && Value >= MinScale && Value <= MaxScale;
         Scale[Index] = Value;
     }
-    if (bValid && !bReset && Words.size() == 1)
+    if (bValid && !bReset && Words.Num() == 1)
     {
         Scale[1] = Scale[0];
         Scale[2] = Scale[0];
@@ -2171,7 +2172,7 @@ void UFortCheatManager::SetScale(const FString& Arguments)
     ReplicateScale(Pawn);
     UE_LOG(LogFortDisguise, Log, TEXT("SetScale: %s's %s at %g x %g x %g"), *GetNameSafe(PlayerController), *GetNameSafe(Pawn), Scale[0], Scale[1], Scale[2]);
     Reply(bReset ? FString(TEXT("Your size is your own again"))
-                 : Words.size() == 1 ? FString::Printf(TEXT("Scale set to %g (setscale reset: your own size; a respawn resets it too)"), Scale[0])
+                 : Words.Num() == 1 ? FString::Printf(TEXT("Scale set to %g (setscale reset: your own size; a respawn resets it too)"), Scale[0])
                                      : FString::Printf(TEXT("Scale set to %g x %g x %g (setscale reset: your own size; a respawn resets it too)"), Scale[0], Scale[1], Scale[2]));
 #endif
 }
@@ -2186,7 +2187,7 @@ namespace
     // The look a player state gives the pawn it plays (SetHeroType's): its character parts and gender.
     struct FLook
     {
-        std::vector<UCustomCharacterPart*> Parts;
+        TArray<UCustomCharacterPart*> Parts;
         uint8_t Gender = 0;
     };
 
@@ -2212,13 +2213,13 @@ namespace
         // The actors whose OnDestroyed (and a pawn's OnDied) tell the possessor's cheat manager (BindPossession): both
         // controllers, the possessed pawn and the possessor's parked one.
         TWeakObjectPtr<UFortCheatManager> CheatManager;
-        std::vector<TWeakObjectPtr<AActor>> BoundActors;
+        TArray<TWeakObjectPtr<AActor>> BoundActors;
         // The possessor's own look, given back when the possession ends: meanwhile their player state (which the pawn
         // takes) wears the owner's.
         std::optional<FLook> PossessorLook;
         bool bOwnerSpectating = false;
     };
-    std::vector<FPossession> Possessions;
+    TArray<FPossession> Possessions;
     bool bWatchingPossessions = false;
     constexpr ULONGLONG PossessionViewCheckMs = 1000;
 
@@ -2228,7 +2229,7 @@ namespace
         const EFortCustomPartType NumTypes = EFortCustomPartType::GetNumTypes();
         for (uint8_t PartType = 0; NumTypes != Reflection::InvalidEnumValue && PartType < NumTypes; ++PartType)
         {
-            Look.Parts.push_back(PlayerState->GetCharacterPart(EFortCustomPartType{ PartType }));
+            Look.Parts.Add(PlayerState->GetCharacterPart(EFortCustomPartType{ PartType }));
         }
         Look.Gender = PlayerState->CharacterGender;
         return Look;
@@ -2238,7 +2239,7 @@ namespace
     // server dresses its own copy of the pawn the same way (its mesh and anim class).
     void Wear(AFortPlayerState* PlayerState, const FLook& Look)
     {
-        for (size_t PartType = 0; PartType < Look.Parts.size(); ++PartType)
+        for (size_t PartType = 0; PartType < Look.Parts.Num(); ++PartType)
         {
             PlayerState->GetCharacterPart(EFortCustomPartType{ static_cast<uint8_t>(PartType) }) = Look.Parts[PartType];
         }
@@ -2536,12 +2537,12 @@ namespace
     void WatchPossessions()
     {
         const ULONGLONG Now = GetTickCount64();
-        for (size_t Index = 0; Index < Possessions.size();)
+        for (size_t Index = 0; Index < Possessions.Num();)
         {
             FPossession& Possession = Possessions[Index];
             if (!CheckPossession(Possession))
             {
-                Possessions.erase(Possessions.begin() + static_cast<ptrdiff_t>(Index));
+                Possessions.RemoveAt(static_cast<int32_t>(Index));
                 continue;
             }
             Possession.Parking.LastLocation = ActorLocation(Possession.Possessed.Get());
@@ -2552,13 +2553,13 @@ namespace
             }
             ++Index;
         }
-        bWatchingPossessions = !Possessions.empty() && GameThread::Enqueue(&WatchPossessions);
+        bWatchingPossessions = Possessions.Num() > 0 && GameThread::Enqueue(&WatchPossessions);
     }
 
     // The view timer runs while there is a possession, and stops (its rate 0 clears it) once there is none.
     void KeepPossessionViews()
     {
-        AFortPlayerController* Possessor = Possessions.empty() ? nullptr : Possessions.front().Possessor.Get();
+        AFortPlayerController* Possessor = Possessions.Num() == 0 ? nullptr : Possessions[0].Possessor.Get();
         UWorld* World = Possessor ? Possessor->GetWorld() : nullptr;
         UWorld* TimerWorld = PossessionViewWorld.Get();
         if (World == TimerWorld && (World != nullptr) == PossessionViewHandle.IsValid())
@@ -2586,7 +2587,7 @@ namespace
     // On the next tick after one of the game's notices: the possessions it may have ended end.
     void CheckPossessions()
     {
-        for (size_t Index = 0; Index < Possessions.size();)
+        for (size_t Index = 0; Index < Possessions.Num();)
         {
             if (CheckPossession(Possessions[Index]))
             {
@@ -2595,7 +2596,7 @@ namespace
             else
             {
                 UnbindPossession(Possessions[Index]);
-                Possessions.erase(Possessions.begin() + static_cast<ptrdiff_t>(Index));
+                Possessions.RemoveAt(static_cast<int32_t>(Index));
             }
         }
         KeepPossessionViews();
@@ -2603,13 +2604,13 @@ namespace
 
     void QueuePossessionCheck(const UObject* WorldContextObject)
     {
-        if (!Possessions.empty())
+        if (Possessions.Num() > 0)
         {
             UFortCheatManager::QueueForNextTick(WorldContextObject, bCheckingPossessions, &CheckPossessions);
         }
     }
 
-    // The possession just added (Possessions.back()) ends by the game's notices, or the fallback watches it.
+    // The possession just added (Possessions.Last()) ends by the game's notices, or the fallback watches it.
     void StartWatchingPossessions()
     {
         if (!CanBindPossessions())
@@ -2620,14 +2621,14 @@ namespace
             }
             return;
         }
-        BindPossession(Possessions.back());
+        BindPossession(Possessions.Last());
         KeepPossessionViews();
     }
 
     void EndPossessionAt(size_t Index)
     {
         UnbindPossession(Possessions[Index]);
-        Possessions.erase(Possessions.begin() + static_cast<ptrdiff_t>(Index));
+        Possessions.RemoveAt(static_cast<int32_t>(Index));
         KeepPossessionViews();
     }
 }
@@ -2793,7 +2794,7 @@ void UFortCheatManager::PossessPlayer(const FString& Arguments)
         const FString PreviousName = Previous->OwnerName;
         AFortPlayerController* PreviousOwner = Previous->Owner.Get();
         EndPossession(*Previous);
-        EndPossessionAt(static_cast<size_t>(Previous - Possessions.data()));
+        EndPossessionAt(static_cast<size_t>(Previous - Possessions.GetData()));
         if (PreviousOwner)
         {
             Tell(PreviousOwner, FString::Printf(TEXT("%s gave your pawn back"), *PlayerNameOf(PlayerController)));
@@ -2880,11 +2881,11 @@ void UFortCheatManager::PossessPlayer(const FString& Arguments)
 
     SpectatePawn(Owner, Target);
     Possession.bOwnerSpectating = true;
-    Possessions.push_back(std::move(Possession));
+    Possessions.Add(std::move(Possession));
     StartWatchingPossessions();
 
     UE_LOG(LogFortDisguise, Log, TEXT("PossessPlayer: %s controls %s's pawn %s (own pawn %s parked)"), *GetNameSafe(PlayerController), *OwnerName, *GetNameSafe(Target), *GetNameSafe(OwnPawn));
-    Tell(Owner, FString::Printf(TEXT("%s controls your pawn for now: you watch it until they give it back"), *Possessions.back().PossessorName));
+    Tell(Owner, FString::Printf(TEXT("%s controls your pawn for now: you watch it until they give it back"), *Possessions.Last().PossessorName));
     Reply(FString::Printf(TEXT("You control %s's pawn while they watch; it can't be hurt meanwhile. \"unpossess\" gives it back and you're yourself again where you stood"), *OwnerName));
 #endif
 }
@@ -2905,7 +2906,7 @@ void UFortCheatManager::Unpossess(const FString& Arguments)
     const FString PossessorName = Possession->PossessorName;
     AFortPlayerController* Owner = Possession->Owner.Get();
     EndPossession(*Possession);
-    EndPossessionAt(static_cast<size_t>(Possession - Possessions.data()));
+    EndPossessionAt(static_cast<size_t>(Possession - Possessions.GetData()));
     if (Owner)
     {
         Tell(Owner, FString::Printf(TEXT("%s gave your pawn back"), *PossessorName));
@@ -3052,9 +3053,9 @@ namespace
     FOwnDisguise Own;
 
     // Every disguise this client turned the collision of off.
-    std::vector<TWeakObjectPtr<AActor>> Quieted;
+    TArray<TWeakObjectPtr<AActor>> Quieted;
     // The parked pawns of players playing a player pawn disguise, whose collision comes back when they do.
-    std::vector<TWeakObjectPtr<AActor>> Parked;
+    TArray<TWeakObjectPtr<AActor>> Parked;
 
     // Other players' puppets (simulated here), carried on their hidden pawns (#154).
     struct FOtherPuppet
@@ -3064,7 +3065,7 @@ namespace
         float HalfHeight = 0.0f;
         bool bMovementStopped = false;
     };
-    std::vector<FOtherPuppet> OtherPuppets;
+    TArray<FOtherPuppet> OtherPuppets;
 
     // A camera mode Core moved back, as it was.
     struct FCameraAdjustment
@@ -3073,12 +3074,12 @@ namespace
         bool bThirdPerson = false;
         bool bAdjusted = false;
         float ForwardDistance = 0.0f;
-        std::vector<FVector> Offsets;
+        TArray<FVector> Offsets;
         FVector High;
         FVector Mid;
         FVector Low;
     };
-    std::vector<FCameraAdjustment> CameraAdjustments;
+    TArray<FCameraAdjustment> CameraAdjustments;
     float AppliedBack = 0.0f;
     float AppliedUp = 0.0f;
     FVector AppliedScale(1.0f, 1.0f, 1.0f);
@@ -3126,7 +3127,7 @@ namespace
                 size_t Next = 0;
                 const auto Restore = [&Adjustment, &Next](FInterpOffsetData& Sample)
                 {
-                    if (Next < Adjustment.Offsets.size())
+                    if (Next < Adjustment.Offsets.Num())
                     {
                         Sample.ViewOffset = Adjustment.Offsets[Next++];
                     }
@@ -3149,7 +3150,7 @@ namespace
                 Offsets.OffsetLow = Adjustment.Low;
             }
         }
-        CameraAdjustments.clear();
+        CameraAdjustments.Reset();
         AppliedBack = 0.0f;
         AppliedUp = 0.0f;
         AppliedScale = FVector(1.0f, 1.0f, 1.0f);
@@ -3179,7 +3180,7 @@ namespace
             const auto Raise = [&Adjustment, PawnUp](FInterpOffsetData& Sample)
             {
                 const FVector Offset = Sample.ViewOffset;
-                Adjustment.Offsets.push_back(Offset);
+                Adjustment.Offsets.Add(Offset);
                 Sample.ViewOffset = FVector(Offset.X, Offset.Y, Offset.Z + PawnUp);
             };
             ForEachSample(ThirdPerson->ViewTargetSpaceViewOffset, Raise);
@@ -3192,7 +3193,7 @@ namespace
                 ForEachSample(ThirdPerson->CameraSpaceViewOffset, [&Adjustment, Far](FInterpOffsetData& Sample)
                 {
                     const FVector Offset = Sample.ViewOffset;
-                    Adjustment.Offsets.push_back(Offset);
+                    Adjustment.Offsets.Add(Offset);
                     Sample.ViewOffset = FVector(Offset.X * Far, Offset.Y * Far, Offset.Z * Far);
                 });
             }
@@ -3209,7 +3210,7 @@ namespace
             Offsets.OffsetLow = FVector(Adjustment.Low.X * Far - Back, Adjustment.Low.Y * Far, Adjustment.Low.Z * Scale.Z + Up);
         }
         // A mode with neither (the death camera...) is kept as it is, and remembered so it isn't looked at again.
-        CameraAdjustments.push_back(std::move(Adjustment));
+        CameraAdjustments.Add(std::move(Adjustment));
     }
 
     // Every camera mode the player's camera blends is moved to the pawn's scale and back and up, the ones it starts
@@ -3324,7 +3325,7 @@ namespace
     // A parked pawn played again (its player undisguised) collides again here.
     void UnparkCollision(AActor* LocalPawn)
     {
-        std::erase_if(Parked, [LocalPawn](const TWeakObjectPtr<AActor>& Weak)
+        Parked.RemoveAll([LocalPawn](const TWeakObjectPtr<AActor>& Weak)
         {
             AActor* Pawn = Weak.Get();
             if (!Pawn)
@@ -3353,16 +3354,16 @@ namespace
         TWeakObjectPtr<AActor> Pawn;
         FVector Scale;
     };
-    std::vector<FOtherScale> OtherScales;
+    TArray<FOtherScale> OtherScales;
 
     void NoteOtherScale(AActor* Pawn)
     {
-        std::erase_if(OtherScales, [](const FOtherScale& Known) { return !Known.Pawn.IsValid(); });
+        OtherScales.RemoveAll([](const FOtherScale& Known) { return !Known.Pawn.IsValid(); });
         const FVector Scale = Pawn->GetActorScale3D();
         auto Known = std::find_if(OtherScales.begin(), OtherScales.end(), [Pawn](const FOtherScale& Entry) { return Entry.Pawn.Get() == Pawn; });
         if (Known == OtherScales.end())
         {
-            OtherScales.push_back({ TWeakObjectPtr<AActor>(Pawn), FVector(1.0f, 1.0f, 1.0f) });
+            OtherScales.Add({ TWeakObjectPtr<AActor>(Pawn), FVector(1.0f, 1.0f, 1.0f) });
             Known = OtherScales.end() - 1;
         }
         if (std::fabs(Scale.X - Known->Scale.X) > 0.01f || std::fabs(Scale.Y - Known->Scale.Y) > 0.01f || std::fabs(Scale.Z - Known->Scale.Z) > 0.01f)
@@ -3374,7 +3375,7 @@ namespace
 
     void ScanDisguises(UWorld* World, APawn* LocalPawn)
     {
-        std::erase_if(Quieted, [](const TWeakObjectPtr<AActor>& Actor) { return !Actor.IsValid(); });
+        Quieted.RemoveAll([](const TWeakObjectPtr<AActor>& Actor) { return !Actor.IsValid(); });
         AActor* OwnFound = nullptr;
         const auto Consider = [&OwnFound, LocalPawn](AActor* Actor, AActor* Owner)
         {
@@ -3382,7 +3383,7 @@ namespace
             if (!bKnown)
             {
                 Actor->SetActorEnableCollision(false);
-                Quieted.emplace_back(Actor);
+                Quieted.Emplace(Actor);
                 UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: %s is %s's disguise; no collision here"), *Actor->GetName(), *Owner->GetName());
             }
             if (LocalPawn && Owner == static_cast<AActor*>(LocalPawn) && (!OwnFound || IsA(Actor, APawn::StaticClass())))
@@ -3393,7 +3394,7 @@ namespace
             else if (Owner != static_cast<AActor*>(LocalPawn) && IsA(Actor, ACharacter::StaticClass()) && static_cast<ENetRole>(Actor->Role) == ROLE_SimulatedProxy
                 && std::none_of(OtherPuppets.begin(), OtherPuppets.end(), [Actor](const FOtherPuppet& Known) { return Known.Puppet.Get() == Actor; }))
             {
-                FOtherPuppet& Other = OtherPuppets.emplace_back();
+                FOtherPuppet& Other = OtherPuppets[OtherPuppets.Emplace()];
                 Other.Puppet = TWeakObjectPtr<AActor>(Actor);
                 Other.Pawn = TWeakObjectPtr<APawn>(static_cast<APawn*>(Owner));
                 Other.HalfHeight = HalfHeightOf(Actor);
@@ -3416,7 +3417,7 @@ namespace
                 if (std::none_of(Parked.begin(), Parked.end(), [Pawn](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Pawn; }))
                 {
                     Pawn->SetActorEnableCollision(false);
-                    Parked.emplace_back(Pawn);
+                    Parked.Emplace(Pawn);
                     UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: %s waits parked under %s, its player's disguise; no collision here"), *Pawn->GetName(), *Owner->GetName());
                 }
                 continue;
@@ -3457,7 +3458,7 @@ namespace
     // Blueprint. A puppet the server doesn't attach is left to the server's updates, as before.
     void FollowOtherPuppets()
     {
-        std::erase_if(OtherPuppets, [](const FOtherPuppet& Other) { return !Other.Puppet.IsValid() || !Other.Pawn.IsValid(); });
+        OtherPuppets.RemoveAll([](const FOtherPuppet& Other) { return !Other.Puppet.IsValid() || !Other.Pawn.IsValid(); });
         for (FOtherPuppet& Other : OtherPuppets)
         {
             AActor* Puppet = Other.Puppet.Get();
@@ -3547,7 +3548,7 @@ namespace
         {
             ApplyCamera(PlayerController, Back, Up, OwnScale);
         }
-        else if (!CameraAdjustments.empty())
+        else if (CameraAdjustments.Num() > 0)
         {
             RestoreCamera();
         }
@@ -3578,7 +3579,7 @@ namespace
         const ULONGLONG Now = GetTickCount64();
         AActor* Played = PlayerController ? static_cast<AActor*>(PlayerController->GetPawn()) : nullptr;
         const bool bOwnParked = Played && std::any_of(Parked.begin(), Parked.end(), [Played](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Played; });
-        if (!Parked.empty() && (bOwnParked || Now >= NextScan))
+        if (Parked.Num() > 0 && (bOwnParked || Now >= NextScan))
         {
             UnparkCollision(Played);
         }
@@ -3600,7 +3601,7 @@ namespace
         {
             OwnScale = FVector(1.0f, 1.0f, 1.0f);
         }
-        if (!OtherPuppets.empty())
+        if (OtherPuppets.Num() > 0)
         {
             FollowOtherPuppets();
         }
@@ -3643,8 +3644,8 @@ void UFortCheatManager::StartDisguiseView()
 bool UFortCheatManager::RunDisguiseViewCommand(APlayerController* PlayerController, const FString& Msg)
 {
 #if !UE_SERVER
-    const std::vector<std::wstring> Words = SplitWords(Msg.ToStdString());
-    if (Words.empty() || Lower(Words[0]) != L"disguiseview")
+    const TArray<std::wstring> Words = SplitWords(Msg.ToStdString());
+    if (Words.Num() == 0 || Lower(Words[0]) != L"disguiseview")
     {
         return false;
     }
@@ -3664,7 +3665,7 @@ bool UFortCheatManager::RunDisguiseViewCommand(APlayerController* PlayerControll
     std::optional<float> Back;
     std::optional<float> Up;
     bool bValid = false;
-    if (Words.size() == 2)
+    if (Words.Num() == 2)
     {
         const std::wstring Wanted = Lower(Words[1]);
         if (Wanted == L"back")
@@ -3683,12 +3684,12 @@ bool UFortCheatManager::RunDisguiseViewCommand(APlayerController* PlayerControll
             bValid = true;
         }
     }
-    else if ((Words.size() == 3 || Words.size() == 4) && Lower(Words[1]) == L"back")
+    else if ((Words.Num() == 3 || Words.Num() == 4) && Lower(Words[1]) == L"back")
     {
         Chosen = EDisguiseView::Back;
         Back = Number(Words[2], MaxChosenBack);
-        Up = Words.size() == 4 ? Number(Words[3], MaxChosenUp) : ChosenUp;
-        bValid = Back && (Words.size() == 3 || Up);
+        Up = Words.Num() == 4 ? Number(Words[3], MaxChosenUp) : ChosenUp;
+        bValid = Back && (Words.Num() == 3 || Up);
     }
     FString Message;
     if (!bValid)

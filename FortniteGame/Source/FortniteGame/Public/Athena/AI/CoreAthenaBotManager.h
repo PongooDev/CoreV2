@@ -134,7 +134,7 @@ public:
     void SetSettings(bool bEnabled, const FCoreAthenaBotSettings& InSettings, bool bMatchPlaylist);
     // The players a warmup answer was for (the report's accountIds): the backend has said whether their party fills, so
     // their teams may take bots (PlayerTeamSlots). CoreV2 #330.
-    void SetFillAnswered(const std::vector<std::wstring>& AccountIds);
+    void SetFillAnswered(const TArray<FString>& AccountIds);
     // Whether a warmup answer has covered the player and their party plays with Fill: their squad may take bots.
     bool IsFillPlayer(const std::wstring& AccountId) const;
     const FCoreAthenaBotSettings& GetSettings() const { return Settings; }
@@ -145,7 +145,7 @@ public:
     std::vector<std::wstring> CandidateBotNames();
     static constexpr int32_t CheckedBotNames = 160;
     bool HasTakenBotNames() const { return bHasTakenBotNames; }
-    void SetTakenBotNames(const std::vector<std::wstring>& Names);
+    void SetTakenBotNames(const TArray<FString>& Names);
     bool IsEnabled() const { return bEnabled; }
     // Whether the warmup keeps its full length (CoreV2 #256): the bots come in over it, one at a time, so the game's early
     // countdown (15 s once the match's players are all in) would leave them no room. Bots on (the backend's bots block).

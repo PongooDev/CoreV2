@@ -126,9 +126,9 @@ namespace
 
     // Every asset of the primary asset types (DefaultGame.ini's PrimaryAssetTypesToScan: "Weapon", "Ammo", "Trap",
     // "Gadget", "Ingredient", "Food", "WorldItem"...).
-    std::vector<FCheatAsset> ListAssets(std::initializer_list<const wchar_t*> PrimaryAssetTypes)
+    TArray<FCheatAsset> ListAssets(std::initializer_list<const wchar_t*> PrimaryAssetTypes)
     {
-        std::vector<FCheatAsset> Assets;
+        TArray<FCheatAsset> Assets;
         UAssetManager* Manager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
         for (const wchar_t* Type : PrimaryAssetTypes)
         {
@@ -140,7 +140,7 @@ namespace
             for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
             {
                 const FAssetData& AssetData = AssetDataList[Index];
-                Assets.push_back({ AssetData.ObjectPath.ToString().ToStdString(), AssetData.AssetName.ToString().ToStdString(), AssetData.AssetClass.ToString().ToStdString() });
+                Assets.Add({ AssetData.ObjectPath.ToString().ToStdString(), AssetData.AssetName.ToString().ToStdString(), AssetData.AssetClass.ToString().ToStdString() });
             }
         }
         return Assets;
@@ -148,7 +148,7 @@ namespace
 
     // The asset a cheat's item name means: its exact name or path, the name without its prefix (WID_, TID_, G_...), or a
     // part of it, this game's items (Battle Royale's /Athena/ ones or Save the World's) and the shortest name first.
-    const FCheatAsset* FindAsset(const std::vector<FCheatAsset>& Assets, std::wstring_view Query, bool bBattleRoyale)
+    const FCheatAsset* FindAsset(const TArray<FCheatAsset>& Assets, std::wstring_view Query, bool bBattleRoyale)
     {
         std::wstring_view Trimmed = Query;
         while (!Trimmed.empty() && (Trimmed.front() == L' ' || Trimmed.front() == L'"'))
@@ -267,20 +267,23 @@ namespace
             }
         }
 
-        std::vector<FCheatAsset> Assets = ListAssets(PrimaryAssetTypes);
-        std::set<std::wstring> Listed;
+        TArray<FCheatAsset> Assets = ListAssets(PrimaryAssetTypes);
+        // Lower case, so FString's case-insensitive match is the old std::set's.
+        TSet<FString> Listed;
         for (const FCheatAsset& Asset : Assets)
         {
-            Listed.insert(Lower(Asset.Path));
+            Listed.Add(FString(Lower(Asset.Path).c_str()));
         }
         if (UFortWorldItemDefinition::StaticClass())
         {
             for (TObjectIterator<UFortWorldItemDefinition> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
             {
                 std::wstring Path = It->GetPathName().ToStdString();
-                if (Listed.insert(Lower(Path)).second)
+                bool bAlreadyListed = false;
+                Listed.Add(FString(Lower(Path).c_str()), &bAlreadyListed);
+                if (!bAlreadyListed)
                 {
-                    Assets.push_back({ std::move(Path), It->GetName().ToStdString() });
+                    Assets.Add({ std::move(Path), It->GetName().ToStdString() });
                 }
             }
         }
@@ -355,9 +358,9 @@ namespace
 
     // Objects of the class in the world, not class defaults or archetypes.
     template <typename T>
-    std::vector<T*> WorldObjects(const UWorld* World)
+    TArray<T*> WorldObjects(const UWorld* World)
     {
-        std::vector<T*> Objects;
+        TArray<T*> Objects;
         if (!T::StaticClass())
         {
             return Objects;
@@ -366,7 +369,7 @@ namespace
         {
             if (It->GetWorld() == World)
             {
-                Objects.push_back(*It);
+                Objects.Add(*It);
             }
         }
         return Objects;
@@ -386,9 +389,9 @@ namespace
     }
 
     // The line's words, split at spaces and tabs.
-    std::vector<std::wstring> SplitWords(std::wstring_view Line)
+    TArray<std::wstring> SplitWords(std::wstring_view Line)
     {
-        std::vector<std::wstring> Words;
+        TArray<std::wstring> Words;
         for (size_t Start = 0; Start < Line.size();)
         {
             while (Start < Line.size() && std::iswspace(Line[Start]))
@@ -402,7 +405,7 @@ namespace
             }
             if (End > Start)
             {
-                Words.emplace_back(Line.substr(Start, End - Start));
+                Words.Emplace(Line.substr(Start, End - Start));
             }
             Start = End;
         }
@@ -428,8 +431,8 @@ namespace
     {
         OutMaterial = -1;
         OutLevel = -1;
-        const std::vector<std::wstring> Words = SplitWords(Arguments);
-        if (Words.empty() || Words.size() > 2)
+        const TArray<std::wstring> Words = SplitWords(Arguments);
+        if (Words.Num() == 0 || Words.Num() > 2)
         {
             return false;
         }
@@ -518,7 +521,7 @@ namespace
     // "cheat buildwith" (#155): the level each player's last buildwith chose (0-based). Save the World builds a level only
     // up to its player's MaxBuildLevel attribute (HasRequiredBuildingLevel, 1.9 0x843E00), which their research raises;
     // the cheat lets them build up to the level it chose.
-    std::vector<std::pair<TWeakObjectPtr<AFortPlayerController>, int32_t>> BuildWithLevels;
+    TArray<std::pair<TWeakObjectPtr<AFortPlayerController>, int32_t>> BuildWithLevels;
 
     // The Blueprint plots ("LF_Athena_POI_80x80": ABuildingFoundation children, a POI's or a mission's plot) sit in these
     // content folders (9.00 CL-6337466 and 8.51 CL-6165369 paks; Battle Royale's first). There is no asset registry to ask,
@@ -618,7 +621,7 @@ namespace
 
         if (Query.front() == L'/')
         {
-            std::vector<std::wstring> Paths;
+            TArray<std::wstring> Paths;
             const size_t Slash = Query.rfind(L'/');
             if (Query.find(L'.', Slash) == std::wstring::npos)
             {
@@ -627,10 +630,10 @@ namespace
             }
             else
             {
-                Paths.push_back(Query);
+                Paths.Add(Query);
                 if (!Lower(Query).ends_with(L"_c"))
                 {
-                    Paths.push_back(Query + L"_C");
+                    Paths.Add(Query + L"_C");
                 }
             }
             for (const std::wstring& Path : Paths)
@@ -701,9 +704,9 @@ namespace
     }
 
     // The missions of the world's mission manager (Save the World), the primary ones first.
-    std::vector<AFortMission*> CurrentMissions(const UObject* WorldContextObject)
+    TArray<AFortMission*> CurrentMissions(const UObject* WorldContextObject)
     {
-        std::vector<AFortMission*> Missions;
+        TArray<AFortMission*> Missions;
         UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
         AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
         AFortMissionManager* MissionManager = GameState ? static_cast<AFortMissionManager*>(GameState->MissionManager) : nullptr;
@@ -715,7 +718,7 @@ namespace
         {
             if (Mission)
             {
-                Missions.push_back(Mission);
+                Missions.Add(Mission);
             }
         }
         std::stable_partition(Missions.begin(), Missions.end(), [](const AFortMission* Mission) { return Mission->IsPrimaryMission(); });
@@ -848,10 +851,11 @@ namespace
 
     // One asset per item family, the name up to its rarity (WID_Assault_Auto_Athena of WID_Assault_Auto_Athena_R_Ore_T03):
     // the rarest, then the highest tier.
-    std::vector<FCheatAsset> BestOfEachFamily(const std::vector<FCheatAsset>& Assets)
+    TArray<FCheatAsset> BestOfEachFamily(const TArray<FCheatAsset>& Assets)
     {
         static constexpr const wchar_t* Rarities[] = { L"_C_", L"_UC_", L"_R_", L"_VR_", L"_SR_" };
-        std::map<std::wstring, std::tuple<int32_t, std::wstring, const FCheatAsset*>> Families;
+        // Keyed by the lower-case family, sorted below as the std::map before it was.
+        TMap<FString, std::tuple<int32_t, std::wstring, const FCheatAsset*>> Families;
         for (const FCheatAsset& Asset : Assets)
         {
             size_t Split = std::wstring::npos;
@@ -867,16 +871,22 @@ namespace
             }
             const std::wstring Family = Lower(Asset.Name.substr(0, Split));
             const std::wstring Rest = Split == std::wstring::npos ? std::wstring() : Asset.Name.substr(Split);
-            auto [It, bAdded] = Families.try_emplace(Family, Rarity, Rest, &Asset);
-            if (!bAdded && std::tie(Rarity, Rest) > std::tie(std::get<0>(It->second), std::get<1>(It->second)))
+            const FString FamilyKey(Family.c_str());
+            std::tuple<int32_t, std::wstring, const FCheatAsset*>* Known = Families.Find(FamilyKey);
+            if (!Known)
             {
-                It->second = { Rarity, Rest, &Asset };
+                Families.Add(FamilyKey, { Rarity, Rest, &Asset });
+            }
+            else if (std::tie(Rarity, Rest) > std::tie(std::get<0>(*Known), std::get<1>(*Known)))
+            {
+                *Known = { Rarity, Rest, &Asset };
             }
         }
-        std::vector<FCheatAsset> Result;
+        Families.KeySort([](const FString& A, const FString& B) { return wcscmp(*A, *B) < 0; });
+        TArray<FCheatAsset> Result;
         for (const auto& [Family, Best] : Families)
         {
-            Result.push_back(*std::get<2>(Best));
+            Result.Add(*std::get<2>(Best));
         }
         return Result;
     }
@@ -986,25 +996,25 @@ namespace
     // "<name or path> [count] [level]": the trailing numbers come off, the rest is the item (#169).
     std::tuple<std::wstring, int32_t, int32_t> ParseItemArguments(const FString& Arguments)
     {
-        std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-        std::vector<int32_t> Numbers;
-        while (Words.size() > 1 && Numbers.size() < 2)
+        TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+        TArray<int32_t> Numbers;
+        while (Words.Num() > 1 && Numbers.Num() < 2)
         {
             wchar_t* End = nullptr;
-            const long Parsed = std::wcstol(Words.back().c_str(), &End, 10);
-            if (!End || End == Words.back().c_str() || *End != L'\0')
+            const long Parsed = std::wcstol(Words.Last().c_str(), &End, 10);
+            if (!End || End == Words.Last().c_str() || *End != L'\0')
             {
                 break;
             }
-            Numbers.insert(Numbers.begin(), static_cast<int32_t>(std::clamp<long>(Parsed, 0, 1000000)));
-            Words.pop_back();
+            Numbers.Insert(static_cast<int32_t>(std::clamp<long>(Parsed, 0, 1000000)), 0);
+            Words.Pop();
         }
         std::wstring Name;
         for (const std::wstring& Word : Words)
         {
             Name += (Name.empty() ? L"" : L" ") + Word;
         }
-        return { Name, Numbers.size() > 0 ? Numbers[0] : 0, Numbers.size() > 1 ? Numbers[1] : 0 };
+        return { Name, Numbers.Num() > 0 ? Numbers[0] : 0, Numbers.Num() > 1 ? Numbers[1] : 0 };
     }
 
     // Every primary asset type an item is listed under (DefaultGame.ini's PrimaryAssetTypesToScan).
@@ -1213,14 +1223,14 @@ void UFortCheatManager::GiveAmmo(const FString& AmmoNameAndAmount)
 #if WITH_SERVER_CODE
     // "AmmoDataBulletsHeavy 1000", the CheatScript sections' form. Without a name ("giveammo", "giveammo 100"; #155,
     // PongooDev/Core's form), the ammo the held weapon fires (its definition's AmmoData).
-    const std::vector<std::wstring> Words = SplitWords(AmmoNameAndAmount.ToStdString());
+    const TArray<std::wstring> Words = SplitWords(AmmoNameAndAmount.ToStdString());
     std::wstring Name;
     int32_t Amount = 0;
-    for (size_t Index = 0; Index < Words.size(); ++Index)
+    for (size_t Index = 0; Index < Words.Num(); ++Index)
     {
         wchar_t* End = nullptr;
         const long Parsed = std::wcstol(Words[Index].c_str(), &End, 10);
-        if (Index + 1 == Words.size() && End && End != Words[Index].c_str() && *End == L'\0')
+        if (Index + 1 == Words.Num() && End && End != Words[Index].c_str() && *End == L'\0')
         {
             Amount = static_cast<int32_t>(std::clamp<long>(Parsed, 0, 1000000));
         }
@@ -1255,7 +1265,7 @@ void UFortCheatManager::GiveAmmo(const FString& AmmoNameAndAmount)
     }
     else
     {
-        const std::vector<FCheatAsset> Assets = ListAssets({ L"Ammo" });
+        const TArray<FCheatAsset> Assets = ListAssets({ L"Ammo" });
         const FCheatAsset* Asset = FindAsset(Assets, Name, AFortGameModeAthena::GetCurrent(PlayerController) != nullptr);
         Ammo = Asset ? LoadItem(Asset->Path) : nullptr;
         if (!Ammo)
@@ -1323,12 +1333,12 @@ void UFortCheatManager::GiveWeapons(FName Tag)
     // Weapons proper (WID_, not consumables, building pieces, test guns, pickaxes or hero ability weapons), this game's
     // only: Battle Royale's about 20 families, Save the World's about 70, each in every rarity, material and tier.
     const bool bBattleRoyale = AFortGameModeAthena::GetCurrent(PlayerController) != nullptr;
-    std::vector<FCheatAsset> Weapons;
+    TArray<FCheatAsset> Weapons;
     for (FCheatAsset& Asset : ListAssets({ L"Weapon" }))
     {
         if (IsAthenaAsset(Asset) == bBattleRoyale && Lower(Asset.Name).starts_with(L"wid_") && Lower(Asset.Path).find(L"/items/weapons/") != std::wstring::npos)
         {
-            Weapons.push_back(std::move(Asset));
+            Weapons.Add(std::move(Asset));
         }
     }
 
@@ -1357,12 +1367,12 @@ void UFortCheatManager::GiveAllTraps(int32_t NumItems)
     }
 
     const bool bBattleRoyale = AFortGameModeAthena::GetCurrent(PlayerController) != nullptr;
-    std::vector<FCheatAsset> Traps;
+    TArray<FCheatAsset> Traps;
     for (FCheatAsset& Asset : ListAssets({ L"Trap" }))
     {
         if (IsAthenaAsset(Asset) == bBattleRoyale)
         {
-            Traps.push_back(std::move(Asset));
+            Traps.Add(std::move(Asset));
         }
     }
     int32_t Given = 0;
@@ -1648,7 +1658,7 @@ void UFortCheatManager::SpawnAIGroup(const FString& SpawnGroupName, bool bFromEx
         return;
     }
 
-    const std::vector<FCheatAsset> Assets = ListAssets({ L"FortAISpawnGroup" });
+    const TArray<FCheatAsset> Assets = ListAssets({ L"FortAISpawnGroup" });
     const FCheatAsset* Asset = FindAsset(Assets, SpawnGroupName.ToStdString(), false);
     UFortAISpawnGroup* SpawnGroup = Asset ? LoadAsset<UFortAISpawnGroup>(Asset->Path) : nullptr;
     if (!SpawnGroup)
@@ -1690,7 +1700,7 @@ void UFortCheatManager::SendMissionEvent(const FString& MissionEventName)
     // Only frees its string in shipping builds. Mission events (the mission manager's MissionEventNames: "ItemCollected",
     // "MissionParTimeHit", the missions' own) go to every mission through the library, as Blueprints send them.
     const std::wstring EventName = Trim(MissionEventName.ToStdString());
-    if (EventName.empty() || !UFortMissionLibrary::FindStaticFunction_ExecuteMissionEvent() || CurrentMissions(GetPlayerController()).empty())
+    if (EventName.empty() || !UFortMissionLibrary::FindStaticFunction_ExecuteMissionEvent() || CurrentMissions(GetPlayerController()).Num() == 0)
     {
         Reply(TEXT("SendMissionEvent needs Save the World's missions and an event name"));
         return;
@@ -1705,12 +1715,12 @@ void UFortCheatManager::LoadMission(const FString& MissionName)
 #if WITH_SERVER_CODE
     // Only frees its string in shipping builds. The zone loads its missions through UFortMissionLibrary::LoadMission
     // (AFortWorldManager does the same with its mission records).
-    if (CurrentMissions(GetPlayerController()).empty() || !UFortMissionLibrary::FindStaticFunction_LoadMission())
+    if (CurrentMissions(GetPlayerController()).Num() == 0 || !UFortMissionLibrary::FindStaticFunction_LoadMission())
     {
         Reply(TEXT("LoadMission needs Save the World's mission manager"));
         return;
     }
-    const std::vector<FCheatAsset> Assets = ListAssets({ L"FortMissionInfo" });
+    const TArray<FCheatAsset> Assets = ListAssets({ L"FortMissionInfo" });
     const FCheatAsset* Asset = FindAsset(Assets, MissionName.ToStdString(), false);
     UFortMissionInfo* MissionInfo = Asset ? LoadAsset<UFortMissionInfo>(Asset->Path) : nullptr;
     if (!MissionInfo)
@@ -1759,8 +1769,8 @@ void UFortCheatManager::TeleportToMissionActor()
 void UFortCheatManager::DumpAllActiveMissions()
 {
 #if WITH_SERVER_CODE
-    const std::vector<AFortMission*> Missions = CurrentMissions(GetPlayerController());
-    if (Missions.empty())
+    const TArray<AFortMission*> Missions = CurrentMissions(GetPlayerController());
+    if (Missions.Num() == 0)
     {
         Reply(TEXT("No missions (Save the World only)"));
         return;
@@ -1823,18 +1833,18 @@ void UFortCheatManager::ToggleInvincibleCornerstones()
 #if WITH_SERVER_CODE
     // Empty in shipping builds. Each team's cornerstone (base destruction PvP) has bInvincible, replicated.
     AFortPlayerController* PlayerController = GetPlayerController();
-    const std::vector<AFortPvPBaseCornerstone*> Cornerstones = WorldObjects<AFortPvPBaseCornerstone>(PlayerController ? PlayerController->GetWorld() : nullptr);
-    if (Cornerstones.empty())
+    const TArray<AFortPvPBaseCornerstone*> Cornerstones = WorldObjects<AFortPvPBaseCornerstone>(PlayerController ? PlayerController->GetWorld() : nullptr);
+    if (Cornerstones.Num() == 0)
     {
         Reply(TEXT("No cornerstones in this match (base destruction PvP only)"));
         return;
     }
-    const bool bInvincible = !Cornerstones.front()->bInvincible;
+    const bool bInvincible = !Cornerstones[0]->bInvincible;
     for (AFortPvPBaseCornerstone* Cornerstone : Cornerstones)
     {
         Cornerstone->SetInvincible(bInvincible);
     }
-    Reply(FString::Printf(TEXT("%d cornerstones %s"), static_cast<int32_t>(Cornerstones.size()), bInvincible ? TEXT("invincible") : TEXT("vulnerable")));
+    Reply(FString::Printf(TEXT("%d cornerstones %s"), static_cast<int32_t>(Cornerstones.Num()), bInvincible ? TEXT("invincible") : TEXT("vulnerable")));
 #endif
 }
 
@@ -1843,8 +1853,8 @@ void UFortCheatManager::SetCapturePercentage(float NewCapturePercentage)
 #if WITH_SERVER_CODE
     // Only reads its argument in shipping builds. Sets every capture point's progress, which replicates.
     AFortPlayerController* PlayerController = GetPlayerController();
-    const std::vector<ABuildingCapturePointActor*> CapturePoints = WorldObjects<ABuildingCapturePointActor>(PlayerController ? PlayerController->GetWorld() : nullptr);
-    if (CapturePoints.empty())
+    const TArray<ABuildingCapturePointActor*> CapturePoints = WorldObjects<ABuildingCapturePointActor>(PlayerController ? PlayerController->GetWorld() : nullptr);
+    if (CapturePoints.Num() == 0)
     {
         Reply(TEXT("No capture points in this match"));
         return;
@@ -1854,7 +1864,7 @@ void UFortCheatManager::SetCapturePercentage(float NewCapturePercentage)
     {
         CapturePoint->SetCapturePercentage(Percentage);
     }
-    Reply(FString::Printf(TEXT("%d capture points at %.0f%%"), static_cast<int32_t>(CapturePoints.size()), Percentage * 100.0f));
+    Reply(FString::Printf(TEXT("%d capture points at %.0f%%"), static_cast<int32_t>(CapturePoints.Num()), Percentage * 100.0f));
 #endif
 }
 
@@ -1915,7 +1925,7 @@ void UFortCheatManager::ListCoreCheats(const FString& Filter)
     const bool bBattleRoyale = AFortGameModeAthena::GetCurrent(PlayerController) != nullptr;
     UClass* Class = GetClass();
 
-    std::vector<const FCoreCheat*> Shown;
+    TArray<const FCoreCheat*> Shown;
     for (const FCoreCheat& Cheat : CoreCheats)
     {
         if (!bAll && Cheat.Mode != ECheatMode::Both && (Cheat.Mode == ECheatMode::BattleRoyale) != bBattleRoyale)
@@ -1931,16 +1941,16 @@ void UFortCheatManager::ListCoreCheats(const FString& Filter)
         {
             continue;
         }
-        Shown.push_back(&Cheat);
+        Shown.Add(&Cheat);
     }
 
-    if (Shown.empty())
+    if (Shown.Num() == 0)
     {
         Reply(TEXT("Nothing matches; \"cheat corecheats all\" lists every one"));
         return;
     }
     Reply(FString::Printf(TEXT("Core cheats (%d): \"cheat <command>\"; \"set\" and \"toggle\" are optional; end with /Player/ to target someone"),
-        static_cast<int32_t>(Shown.size())));
+        static_cast<int32_t>(Shown.Num())));
     const wchar_t* Category = nullptr;
     for (const FCoreCheat* Cheat : Shown)
     {
@@ -1962,15 +1972,15 @@ void UFortCheatManager::SpawnActor(const FString& Arguments)
     // it at that size too.
     constexpr float MinScale = 0.01f;
     constexpr float MaxScale = 100.0f;
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
     const FString Usage = TEXT("Usage: spawnactor <class, path, LF_ plot or mesh path> [scale | x y z], a scale from 0.01 to 100 (\"spawnactor Tiered_Chest_6_Parent 3\", \"spawnactor LF_Athena_POI_80x80\", a static mesh by its path: \"spawnactor /Game/.../SM_Foo.SM_Foo 2\")");
-    if (Words.empty() || Words.size() == 3 || Words.size() > 4)
+    if (Words.Num() == 0 || Words.Num() == 3 || Words.Num() > 4)
     {
         Reply(Usage);
         return;
     }
     float Scale[3] = { 1.0f, 1.0f, 1.0f };
-    for (size_t Index = 1; Index < Words.size(); ++Index)
+    for (size_t Index = 1; Index < Words.Num(); ++Index)
     {
         wchar_t* End = nullptr;
         const float Value = std::wcstof(Words[Index].c_str(), &End);
@@ -1981,13 +1991,13 @@ void UFortCheatManager::SpawnActor(const FString& Arguments)
         }
         Scale[Index - 1] = Value;
     }
-    if (Words.size() == 2)
+    if (Words.Num() == 2)
     {
         Scale[1] = Scale[0];
         Scale[2] = Scale[0];
     }
     const FVector Scale3D(Scale[0], Scale[1], Scale[2]);
-    const FString ScaleText = Words.size() == 2 ? FString::Printf(TEXT("%g"), Scale[0]) : FString::Printf(TEXT("%g x %g x %g"), Scale[0], Scale[1], Scale[2]);
+    const FString ScaleText = Words.Num() == 2 ? FString::Printf(TEXT("%g"), Scale[0]) : FString::Printf(TEXT("%g x %g x %g"), Scale[0], Scale[1], Scale[2]);
 
     AFortPlayerController* PlayerController = GetPlayerController();
     APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
@@ -2457,15 +2467,15 @@ void UFortCheatManager::TpActor(const FString& Arguments)
 #if WITH_SERVER_CODE
     // #146. The actors are those whose class (or a parent class) has the name or part of it, or whose own name has it;
     // a path means that class and its subclasses. Index 1 is the nearest, 2 the next, and so on.
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
     const FString Usage = TEXT("Usage: tpactor <class, name or path> [n], n 1 for the nearest (the default), 2 for the next (\"tpactor Tiered_Chest\", \"tpactor BuildingContainer 3\")");
-    if (Words.empty() || Words.size() > 2)
+    if (Words.Num() == 0 || Words.Num() > 2)
     {
         Reply(Usage);
         return;
     }
     int32_t Wanted = 1;
-    if (Words.size() == 2)
+    if (Words.Num() == 2)
     {
         wchar_t* End = nullptr;
         const long Value = std::wcstol(Words[1].c_str(), &End, 10);
@@ -2491,7 +2501,7 @@ void UFortCheatManager::TpActor(const FString& Arguments)
     }
 
     const std::wstring& Query = Words[0];
-    std::vector<AActor*> Matches;
+    TArray<AActor*> Matches;
     const auto IsCandidate = [&](const AActor* Actor)
     {
         // Not the player's own pawn or what it carries, nor what has no place in the world (infos, controllers).
@@ -2509,7 +2519,7 @@ void UFortCheatManager::TpActor(const FString& Arguments)
         {
             if (IsCandidate(Actor))
             {
-                Matches.push_back(Actor);
+                Matches.Add(Actor);
             }
         }
     }
@@ -2522,31 +2532,30 @@ void UFortCheatManager::TpActor(const FString& Arguments)
             return;
         }
         // Each class is checked once: its name or a parent's, up to AActor.
-        std::map<UClass*, bool> ClassMatches;
+        TMap<UClass*, bool> ClassMatches;
         const auto ClassMatch = [&](UClass* Class)
         {
-            const auto Found = ClassMatches.find(Class);
-            if (Found != ClassMatches.end())
+            if (const bool* Found = ClassMatches.Find(Class))
             {
-                return Found->second;
+                return *Found;
             }
             bool bMatch = false;
             for (UClass* Super = Class; Super && !bMatch; Super = Super == AActor::StaticClass() ? nullptr : Super->GetSuperClass())
             {
                 bMatch = Simplified(Super->GetName().ToStdString()).find(Term) != std::wstring::npos;
             }
-            ClassMatches.emplace(Class, bMatch);
+            ClassMatches.Add(Class, bMatch);
             return bMatch;
         };
         for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Pawn, AActor::StaticClass()))
         {
             if (IsCandidate(Actor) && (ClassMatch(Actor->GetClass()) || Simplified(Actor->GetName().ToStdString()).find(Term) != std::wstring::npos))
             {
-                Matches.push_back(Actor);
+                Matches.Add(Actor);
             }
         }
     }
-    if (Matches.empty())
+    if (Matches.Num() == 0)
     {
         Reply(FString::Printf(TEXT("No actor in the world matches '%s' (give part of its class or its name)"), Query.c_str()));
         return;
@@ -2563,11 +2572,11 @@ void UFortCheatManager::TpActor(const FString& Arguments)
     };
     if (std::any_of(Matches.begin(), Matches.end(), HasBounds))
     {
-        std::erase_if(Matches, [&HasBounds](AActor* Actor) { return !HasBounds(Actor); });
+        Matches.RemoveAll([&HasBounds](AActor* Actor) { return !HasBounds(Actor); });
     }
-    if (Wanted > static_cast<int32_t>(Matches.size()))
+    if (Wanted > static_cast<int32_t>(Matches.Num()))
     {
-        Reply(FString::Printf(TEXT("Only %d actors match '%s'"), static_cast<int32_t>(Matches.size()), Query.c_str()));
+        Reply(FString::Printf(TEXT("Only %d actors match '%s'"), static_cast<int32_t>(Matches.Num()), Query.c_str()));
         return;
     }
 
@@ -2576,11 +2585,11 @@ void UFortCheatManager::TpActor(const FString& Arguments)
     {
         return FMath::Square(Location.X - PawnLocation.X) + FMath::Square(Location.Y - PawnLocation.Y) + FMath::Square(Location.Z - PawnLocation.Z);
     };
-    std::vector<std::pair<float, AActor*>> ByDistance;
-    ByDistance.reserve(Matches.size());
+    TArray<std::pair<float, AActor*>> ByDistance;
+    ByDistance.Reserve(Matches.Num());
     for (AActor* Actor : Matches)
     {
-        ByDistance.emplace_back(DistanceSquared(Actor->GetTransform().GetLocation()), Actor);
+        ByDistance.Emplace(DistanceSquared(Actor->GetTransform().GetLocation()), Actor);
     }
     std::nth_element(ByDistance.begin(), ByDistance.begin() + (Wanted - 1), ByDistance.end(),
         [](const auto& A, const auto& B) { return A.first < B.first; });
@@ -2627,7 +2636,7 @@ void UFortCheatManager::TpActor(const FString& Arguments)
     {
         bTeleported = Pawn->TeleportTo(FVector(Destination.X, Destination.Y, Destination.Z + 100.0f * static_cast<float>(Attempt)), Rotation);
     }
-    const FString What = FString::Printf(TEXT("%s (%s), %d of %d matching"), *Target->GetName(), *Target->GetClass()->GetName(), Wanted, static_cast<int32_t>(Matches.size()));
+    const FString What = FString::Printf(TEXT("%s (%s), %d of %d matching"), *Target->GetName(), *Target->GetClass()->GetName(), Wanted, static_cast<int32_t>(Matches.Num()));
     if (!bTeleported)
     {
         Reply(FString::Printf(TEXT("Can't teleport on top of %s: there's no room there"), *What));
@@ -2770,13 +2779,13 @@ void UFortCheatManager::SpawnBot(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
     constexpr int32_t MaxBots = 50;
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
     int32_t Count = 1;
-    if (!Words.empty())
+    if (Words.Num() > 0)
     {
         wchar_t* End = nullptr;
         const long Value = std::wcstol(Words[0].c_str(), &End, 10);
-        if (Words.size() > 1 || !End || *End != L'\0' || Value < 1)
+        if (Words.Num() > 1 || !End || *End != L'\0' || Value < 1)
         {
             Reply(FString::Printf(TEXT("Usage: spawnbot [count], 1 to %d Phoebe bots around you (\"spawnbot 10\"; or bot)"), MaxBots));
             return;
@@ -2932,7 +2941,7 @@ void UFortCheatManager::Bring(const FString& Arguments)
     }
 
     // Bots too (#827): a bot's controller is an AI controller, not an AFortPlayerController, so the targets are controllers.
-    std::vector<AController*> Targets;
+    TArray<AController*> Targets;
     if (Lower(Name) == L"all")
     {
         UWorld* World = PlayerController->GetWorld();
@@ -2944,10 +2953,10 @@ void UFortCheatManager::Bring(const FString& Arguments)
             AController* Controller = PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
             if (Controller && reinterpret_cast<UObject*>(Controller) != reinterpret_cast<UObject*>(PlayerController))
             {
-                Targets.push_back(Controller);
+                Targets.Add(Controller);
             }
         }
-        if (Targets.empty())
+        if (Targets.Num() == 0)
         {
             Reply(TEXT("There's nobody else to bring"));
             return;
@@ -2967,7 +2976,7 @@ void UFortCheatManager::Bring(const FString& Arguments)
             Reply(TEXT("That's you"));
             return;
         }
-        Targets.push_back(Target);
+        Targets.Add(Target);
     }
 
     // In front of the player, facing them: one 200 units out, several spread over an arc, more in rows behind.
@@ -2987,7 +2996,7 @@ void UFortCheatManager::Bring(const FString& Arguments)
             continue;
         }
         const int32_t Row = Placed / PerRow;
-        const int32_t InRow = std::min<int32_t>(PerRow, static_cast<int32_t>(Targets.size()) - Row * PerRow);
+        const int32_t InRow = std::min<int32_t>(PerRow, static_cast<int32_t>(Targets.Num()) - Row * PerRow);
         const float Offset = (static_cast<float>(Placed % PerRow) - static_cast<float>(InRow - 1) * 0.5f) * ArcStep;
         if (TeleportNextTo(TargetPawn, Pawn, 200.0f + 120.0f * static_cast<float>(Row), Yaw + Offset, Yaw + Offset + 180.0f))
         {
@@ -3002,7 +3011,7 @@ void UFortCheatManager::Bring(const FString& Arguments)
     UE_LOG(LogFortCheats, Log, TEXT("Bring: %s brought %s (not: %s)"), *GetNameSafe(PlayerController), Brought.c_str(), Skipped.c_str());
     if (Brought.empty())
     {
-        Reply(FString::Printf(TEXT("Brought nobody: %s %s no live pawn or no room by you"), Skipped.c_str(), Targets.size() == 1 ? TEXT("has") : TEXT("have")));
+        Reply(FString::Printf(TEXT("Brought nobody: %s %s no live pawn or no room by you"), Skipped.c_str(), Targets.Num() == 1 ? TEXT("has") : TEXT("have")));
         return;
     }
     Reply(Skipped.empty() ? FString::Printf(TEXT("Brought %s"), Brought.c_str())
@@ -3014,7 +3023,7 @@ void UFortCheatManager::Bring(const FString& Arguments)
 namespace
 {
     // "cheat nocooldown" (#148): the players whose ability and gadget cooldowns end as soon as they start.
-    std::vector<TWeakObjectPtr<AFortPlayerController>> NoCooldownPlayers;
+    TArray<TWeakObjectPtr<AFortPlayerController>> NoCooldownPlayers;
     bool bClearingCooldowns = false;
 
     bool HasNoCooldown(const AFortPlayerController* PlayerController)
@@ -3025,14 +3034,14 @@ namespace
 
     // The ability systems a player's abilities are granted on: the player state's (the hero's, the gadgets' and the
     // player's own) and the pawn's when it has another.
-    std::vector<UAbilitySystemComponent*> PlayerAbilitySystems(AFortPlayerController* PlayerController)
+    TArray<UAbilitySystemComponent*> PlayerAbilitySystems(AFortPlayerController* PlayerController)
     {
-        std::vector<UAbilitySystemComponent*> AbilitySystems;
+        TArray<UAbilitySystemComponent*> AbilitySystems;
         const auto AddAbilitySystem = [&AbilitySystems](UAbilitySystemComponent* AbilitySystem)
         {
             if (AbilitySystem && std::find(AbilitySystems.begin(), AbilitySystems.end(), AbilitySystem) == AbilitySystems.end())
             {
-                AbilitySystems.push_back(AbilitySystem);
+                AbilitySystems.Add(AbilitySystem);
             }
         };
         if (AFortPlayerState* PlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))))
@@ -3053,11 +3062,11 @@ namespace
     // before it reaches the server. How many ability systems it went through.
     int32_t ClearCooldowns(AFortPlayerController* PlayerController)
     {
-        const std::vector<UAbilitySystemComponent*> AbilitySystems = PlayerAbilitySystems(PlayerController);
+        const TArray<UAbilitySystemComponent*> AbilitySystems = PlayerAbilitySystems(PlayerController);
         for (UAbilitySystemComponent* AbilitySystem : AbilitySystems)
         {
             // The classes first: removing an effect can change what the ability system grants.
-            std::vector<UClass*> Cooldowns;
+            TArray<UClass*> Cooldowns;
             TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
             for (int32_t Index = 0; Index < Specs.Num(); ++Index)
             {
@@ -3065,7 +3074,7 @@ namespace
                 UClass* Cooldown = Ability ? static_cast<UClass*>(Ability->CooldownGameplayEffectClass) : nullptr;
                 if (Cooldown && std::find(Cooldowns.begin(), Cooldowns.end(), Cooldown) == Cooldowns.end())
                 {
-                    Cooldowns.push_back(Cooldown);
+                    Cooldowns.Add(Cooldown);
                 }
             }
             for (UClass* Cooldown : Cooldowns)
@@ -3073,15 +3082,15 @@ namespace
                 AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(Cooldown);
             }
         }
-        return static_cast<int32_t>(AbilitySystems.size());
+        return static_cast<int32_t>(AbilitySystems.Num());
     }
 
     // The items the player's abilities spend as their cost when they commit (#155): an Item cost of a UFortGameplayAbility
     // that is an ammo item (GA_Generic_BotTurret: one AmmoDataBotTurret). A gadget's or a hero ability's charges are such
     // an item's count, with or without a RegenCooldown. A consumable spending itself isn't a charge, so it stays out.
-    std::vector<UFortItemDefinition*> AbilityChargeItems(AFortPlayerController* PlayerController)
+    TArray<UFortItemDefinition*> AbilityChargeItems(AFortPlayerController* PlayerController)
     {
-        std::vector<UFortItemDefinition*> Items;
+        TArray<UFortItemDefinition*> Items;
         if (!UFortGameplayAbility::HasAbilityCosts())
         {
             return Items;
@@ -3105,7 +3114,7 @@ namespace
                     if (Item && static_cast<uint8_t>(Cost.CostSource) == ItemCost && Cast<UFortAmmoItemDefinition>(Item)
                         && std::find(Items.begin(), Items.end(), Item) == Items.end())
                     {
-                        Items.push_back(Item);
+                        Items.Add(Item);
                     }
                 }
             }
@@ -3115,7 +3124,7 @@ namespace
 
     // A stack of uses nocooldown keeps full (#148, #155): an ammo item with a RegenCooldown (AmmoDataBotTurret: 240 s),
     // or one of the player's abilities' Item costs (AbilityChargeItems).
-    bool IsAbilityCharge(const UFortItemDefinition* Definition, const std::vector<UFortItemDefinition*>& ChargeItems)
+    bool IsAbilityCharge(const UFortItemDefinition* Definition, const TArray<UFortItemDefinition*>& ChargeItems)
     {
         const UFortAmmoItemDefinition* AmmoDefinition = Cast<UFortAmmoItemDefinition>(Definition);
         return Definition && ((AmmoDefinition && AmmoDefinition->GetRegenCooldown() > 0.0f)
@@ -3124,7 +3133,7 @@ namespace
 
     // The ability charge items each nocooldown player has had (#155), so one whose last charge was spent and that left the
     // inventory with it comes back.
-    std::vector<std::pair<TWeakObjectPtr<AFortPlayerController>, std::vector<TWeakObjectPtr<UFortWorldItemDefinition>>>> KnownChargeItems;
+    TArray<std::pair<TWeakObjectPtr<AFortPlayerController>, TArray<TWeakObjectPtr<UFortWorldItemDefinition>>>> KnownChargeItems;
 
     // Recharges the player's gadgets and ability charges (#148, #155): every stack of uses an ability spends is full.
     // Those are the items the player's abilities spend as an Item cost (AbilityChargeItems), and every ammo item with a
@@ -3145,13 +3154,13 @@ namespace
         auto Known = std::find_if(KnownChargeItems.begin(), KnownChargeItems.end(), [PlayerController](const auto& Entry) { return Entry.first.Get() == PlayerController; });
         if (Known == KnownChargeItems.end())
         {
-            KnownChargeItems.emplace_back(PlayerController, std::vector<TWeakObjectPtr<UFortWorldItemDefinition>>());
+            KnownChargeItems.Emplace(PlayerController, TArray<TWeakObjectPtr<UFortWorldItemDefinition>>());
             Known = KnownChargeItems.end() - 1;
         }
-        std::vector<TWeakObjectPtr<UFortWorldItemDefinition>>& Had = Known->second;
+        TArray<TWeakObjectPtr<UFortWorldItemDefinition>>& Had = Known->second;
 
-        const std::vector<UFortItemDefinition*> ChargeItems = AbilityChargeItems(PlayerController);
-        std::vector<UFortWorldItemDefinition*> Present;
+        const TArray<UFortItemDefinition*> ChargeItems = AbilityChargeItems(PlayerController);
+        TArray<UFortWorldItemDefinition*> Present;
         int32_t Recharged = 0;
         FFortItemList& ItemList = Inventory->Inventory;
         TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
@@ -3170,10 +3179,10 @@ namespace
             }
             if (UFortWorldItemDefinition* WorldDefinition = Cast<UFortWorldItemDefinition>(Definition))
             {
-                Present.push_back(WorldDefinition);
+                Present.Add(WorldDefinition);
                 if (std::none_of(Had.begin(), Had.end(), [WorldDefinition](const TWeakObjectPtr<UFortWorldItemDefinition>& Item) { return Item.Get() == WorldDefinition; }))
                 {
-                    Had.emplace_back(WorldDefinition);
+                    Had.Emplace(WorldDefinition);
                 }
             }
             const int32_t Full = std::max(Inventory->GetMaxStackSize(Definition), 1);
@@ -3185,7 +3194,7 @@ namespace
         }
 
         // A charge item its last use took out of the inventory comes back as a full stack, while an ability still spends it.
-        std::erase_if(Had, [](const TWeakObjectPtr<UFortWorldItemDefinition>& Item) { return !Item.Get(); });
+        Had.RemoveAll([](const TWeakObjectPtr<UFortWorldItemDefinition>& Item) { return !Item.Get(); });
         for (const TWeakObjectPtr<UFortWorldItemDefinition>& Item : Had)
         {
             UFortWorldItemDefinition* Definition = Item.Get();
@@ -3212,7 +3221,7 @@ namespace
         TWeakObjectPtr<UAbilitySystemComponent> AbilitySystem;
         FDelegateHandle Handle;
     };
-    std::vector<FCooldownBinding> CooldownBindings;
+    TArray<FCooldownBinding> CooldownBindings;
 
     // The cooldowns added since the last tick, to take off.
     struct FAddedCooldown
@@ -3221,7 +3230,7 @@ namespace
         TWeakObjectPtr<UAbilitySystemComponent> AbilitySystem;
         FActiveGameplayEffectHandle Handle;
     };
-    std::vector<FAddedCooldown> AddedCooldowns;
+    TArray<FAddedCooldown> AddedCooldowns;
     bool bRemovingAddedCooldowns = false;
 
     // Whether Effect is the cooldown of one of AbilitySystem's abilities (its CooldownGameplayEffectClass, as
@@ -3266,7 +3275,7 @@ namespace
         {
             return;
         }
-        AddedCooldowns.push_back({ Player, TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem), Handle });
+        AddedCooldowns.Add({ Player, TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem), Handle });
         UFortCheatManager::QueueForNextTick(PlayerController, bRemovingAddedCooldowns, &RemoveAddedCooldowns);
     }
 
@@ -3278,7 +3287,7 @@ namespace
         {
             return false;
         }
-        std::erase_if(CooldownBindings, [](const FCooldownBinding& Binding) { return !Binding.Player.Get() || !Binding.AbilitySystem.Get(); });
+        CooldownBindings.RemoveAll([](const FCooldownBinding& Binding) { return !Binding.Player.Get() || !Binding.AbilitySystem.Get(); });
         bool bBound = true;
         for (UAbilitySystemComponent* AbilitySystem : PlayerAbilitySystems(PlayerController))
         {
@@ -3300,14 +3309,14 @@ namespace
                 bBound = false;
                 continue;
             }
-            CooldownBindings.push_back({ Player, TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem), Handle });
+            CooldownBindings.Add({ Player, TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem), Handle });
         }
         return bBound;
     }
 
     void UnbindCooldownRemoval(AFortPlayerController* PlayerController)
     {
-        std::erase_if(CooldownBindings, [PlayerController](const FCooldownBinding& Binding)
+        CooldownBindings.RemoveAll([PlayerController](const FCooldownBinding& Binding)
         {
             if (Binding.Player.Get() && Binding.Player.Get() != PlayerController)
             {
@@ -3328,8 +3337,8 @@ namespace
     // build where Core has no RemoveInventoryItem.
     void TickNoCooldown()
     {
-        std::erase_if(NoCooldownPlayers, [](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
-        std::erase_if(KnownChargeItems, [](const auto& Entry) { return !HasNoCooldown(Entry.first.Get()); });
+        NoCooldownPlayers.RemoveAll([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
+        KnownChargeItems.RemoveAll([](const auto& Entry) { return !HasNoCooldown(Entry.first.Get()); });
         const bool bClearEveryFrame = !UAbilitySystemComponent::HasOnActiveGameplayEffectAdded();
         const bool bRechargeEveryFrame = !AFortPlayerController::HasInventoryRemovalHook();
         for (const TWeakObjectPtr<AFortPlayerController>& Known : NoCooldownPlayers)
@@ -3343,7 +3352,7 @@ namespace
                 RechargeGadgets(Known.Get());
             }
         }
-        bClearingCooldowns = !NoCooldownPlayers.empty() && (bClearEveryFrame || bRechargeEveryFrame) && GameThread::Enqueue(&TickNoCooldown);
+        bClearingCooldowns = NoCooldownPlayers.Num() > 0 && (bClearEveryFrame || bRechargeEveryFrame) && GameThread::Enqueue(&TickNoCooldown);
     }
 
     bool NeedsNoCooldownTick()
@@ -3384,9 +3393,9 @@ bool UFortCheatManager::KeepsAbilityCharge(AFortPlayerController* PlayerControll
 void UFortCheatManager::NoCooldown(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const std::wstring Word = Words.empty() ? std::wstring() : Lower(Words[0]);
-    if (Words.size() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const std::wstring Word = Words.Num() == 0 ? std::wstring() : Lower(Words[0]);
+    if (Words.Num() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
     {
         Reply(TEXT("Usage: nocooldown [on | off], no cooldown on your abilities and gadgets; without on or off it toggles"));
         return;
@@ -3403,10 +3412,10 @@ void UFortCheatManager::NoCooldown(const FString& Arguments)
     }
 
     const bool bEnable = Word.empty() ? !HasNoCooldown(PlayerController) : Word == L"on";
-    std::erase_if(NoCooldownPlayers, [PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get() || Known.Get() == PlayerController; });
+    NoCooldownPlayers.RemoveAll([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get() || Known.Get() == PlayerController; });
     if (bEnable)
     {
-        NoCooldownPlayers.emplace_back(PlayerController);
+        NoCooldownPlayers.Emplace(PlayerController);
     }
     // The game's own flag (replicated), so it says the same as Core.
     if (PlayerController->HasNoCoolDownFlag())
@@ -3415,7 +3424,7 @@ void UFortCheatManager::NoCooldown(const FString& Arguments)
     }
     if (!bEnable)
     {
-        std::erase_if(KnownChargeItems, [PlayerController](const auto& Entry) { return Entry.first.Get() == PlayerController; });
+        KnownChargeItems.RemoveAll([PlayerController](const auto& Entry) { return Entry.first.Get() == PlayerController; });
         UnbindCooldownRemoval(PlayerController);
         Reply(TEXT("No cooldown OFF: the next ability or gadget you use cools down and spends its charge again"));
         return;
@@ -3440,19 +3449,19 @@ namespace
     // "cheat stoptimer" (#186): the world whose mission timers stay stopped, and the timers Core paused there, so resuming
     // unpauses only those (one the mission paused itself stays paused).
     TWeakObjectPtr<UWorld> TimerStoppedWorld;
-    std::vector<TWeakObjectPtr<UFortMissionTimerComponent>> StoppedTimers;
+    TArray<TWeakObjectPtr<UFortMissionTimerComponent>> StoppedTimers;
     bool bStoppingTimers = false;
 
     // The countdowns of the world's missions and of their active objectives (SetObjectiveTimer's), the primary mission's
     // first.
-    std::vector<UFortMissionTimerComponent*> MissionTimers(const UObject* WorldContextObject)
+    TArray<UFortMissionTimerComponent*> MissionTimers(const UObject* WorldContextObject)
     {
-        std::vector<UFortMissionTimerComponent*> Timers;
+        TArray<UFortMissionTimerComponent*> Timers;
         for (AFortMission* Mission : CurrentMissions(WorldContextObject))
         {
             if (UFortMissionTimerComponent* Timer = AFortMission::HasTimerComponent() ? static_cast<UFortMissionTimerComponent*>(Mission->TimerComponent) : nullptr)
             {
-                Timers.push_back(Timer);
+                Timers.Add(Timer);
             }
             if (!AFortObjectiveBase::HasTimerComponent())
             {
@@ -3462,7 +3471,7 @@ namespace
             {
                 if (UFortMissionTimerComponent* Timer = Objective ? static_cast<UFortMissionTimerComponent*>(Objective->TimerComponent) : nullptr)
                 {
-                    Timers.push_back(Timer);
+                    Timers.Add(Timer);
                 }
             }
         }
@@ -3484,20 +3493,20 @@ namespace
         }
         if (std::none_of(StoppedTimers.begin(), StoppedTimers.end(), [Timer](const TWeakObjectPtr<UFortMissionTimerComponent>& Known) { return Known.Get() == Timer; }))
         {
-            StoppedTimers.emplace_back(Timer);
+            StoppedTimers.Emplace(Timer);
         }
         return true;
     }
 
     // Pauses every countdown that runs. Returns the timers it paused.
-    std::vector<UFortMissionTimerComponent*> StopMissionTimers(const UObject* WorldContextObject)
+    TArray<UFortMissionTimerComponent*> StopMissionTimers(const UObject* WorldContextObject)
     {
-        std::vector<UFortMissionTimerComponent*> Stopped;
+        TArray<UFortMissionTimerComponent*> Stopped;
         for (UFortMissionTimerComponent* Timer : MissionTimers(WorldContextObject))
         {
             if (StopMissionTimer(Timer))
             {
-                Stopped.push_back(Timer);
+                Stopped.Add(Timer);
             }
         }
         return Stopped;
@@ -3514,8 +3523,8 @@ namespace
     UFunction* StoppedMissionTimerUpdated = nullptr;
     FDelegateHandle StoppedWorldSpawnHandle;
     TWeakObjectPtr<UWorld> StoppedSpawnWorld;
-    std::vector<TWeakObjectPtr<UFortMissionTimerComponent>> BoundTimers;
-    std::vector<TWeakObjectPtr<UFortMissionTimerComponent>> UpdatedTimers;
+    TArray<TWeakObjectPtr<UFortMissionTimerComponent>> BoundTimers;
+    TArray<TWeakObjectPtr<UFortMissionTimerComponent>> UpdatedTimers;
     bool bStoppingUpdatedTimers = false;
 
     void StopUpdatedTimers()
@@ -3539,7 +3548,7 @@ namespace
         }
         FMulticastScriptDelegate& Updated = Timer->OnMissionTimerComponentUpdated;
         Updated.AddUniqueDynamic(Timer, StoppedMissionTimerUpdated->GetFName());
-        BoundTimers.emplace_back(Timer);
+        BoundTimers.Emplace(Timer);
     }
 
     // Whether the world's countdowns stop as they start (the timer components' and the world's delegates are there):
@@ -3554,7 +3563,7 @@ namespace
         if (StoppedSpawnWorld.Get() != World)
         {
             StoppedWorldSpawnHandle = FDelegateHandle();
-            std::erase_if(BoundTimers, [](const TWeakObjectPtr<UFortMissionTimerComponent>& Known) { return !Known.Get(); });
+            BoundTimers.RemoveAll([](const TWeakObjectPtr<UFortMissionTimerComponent>& Known) { return !Known.Get(); });
         }
         if (!StoppedWorldSpawnHandle.IsValid())
         {
@@ -3608,7 +3617,7 @@ namespace
         }
         StoppedWorldSpawnHandle = FDelegateHandle();
         StoppedSpawnWorld = TWeakObjectPtr<UWorld>();
-        UpdatedTimers.clear();
+        UpdatedTimers.Reset();
     }
 
     // The fallback, every frame on the game thread while the timers are stopped, where the delegates aren't there (the
@@ -3623,7 +3632,7 @@ namespace
         }
         else
         {
-            StoppedTimers.clear();
+            StoppedTimers.Reset();
         }
         bStoppingTimers = World && GameThread::Enqueue(&TickStopTimers);
     }
@@ -3639,9 +3648,9 @@ namespace
 void UFortCheatManager::StopTimer(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const std::wstring Word = Words.empty() ? std::wstring() : Lower(Words[0]);
-    if (Words.size() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const std::wstring Word = Words.Num() == 0 ? std::wstring() : Lower(Words[0]);
+    if (Words.Num() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
     {
         Reply(TEXT("Usage: stoptimer [on | off], the mission's countdown stops (resumetimer: it runs on); without on or off it toggles"));
         return;
@@ -3652,7 +3661,7 @@ void UFortCheatManager::StopTimer(const FString& Arguments)
     {
         return;
     }
-    if (CurrentMissions(World).empty())
+    if (CurrentMissions(World).Num() == 0)
     {
         // Battle Royale's storm is run by the game mode against the safe zone's shrink times; these builds have no pause
         // for it (the safe zone's SetSafeZonePausedForPreview came much later), so there is nothing the game would stop.
@@ -3688,7 +3697,7 @@ void UFortCheatManager::StopTimer(const FString& Arguments)
             }
             ++Resumed;
         }
-        StoppedTimers.clear();
+        StoppedTimers.Reset();
         UnbindStoppedWorld(World);
         TimerStoppedWorld = TWeakObjectPtr<UWorld>();
         UE_LOG(LogFortCheats, Log, TEXT("StopTimer: off, %d mission timers resumed"), Resumed);
@@ -3703,20 +3712,20 @@ void UFortCheatManager::StopTimer(const FString& Arguments)
         UnbindStoppedWorld(Previous);
     }
     TimerStoppedWorld = World;
-    const std::vector<UFortMissionTimerComponent*> Stopped = StopMissionTimers(World);
+    const TArray<UFortMissionTimerComponent*> Stopped = StopMissionTimers(World);
     const bool bBound = BindStoppedWorld(World);
     if (!bBound && !bStoppingTimers)
     {
         bStoppingTimers = GameThread::Enqueue(&TickStopTimers);
     }
-    UE_LOG(LogFortCheats, Log, TEXT("StopTimer: on, %d mission timers paused (%s)"), static_cast<int32_t>(Stopped.size()),
+    UE_LOG(LogFortCheats, Log, TEXT("StopTimer: on, %d mission timers paused (%s)"), static_cast<int32_t>(Stopped.Num()),
         bBound ? TEXT("countdowns stop as they start") : TEXT("countdowns stop every frame"));
-    if (Stopped.empty())
+    if (Stopped.Num() == 0)
     {
         Reply(TEXT("Mission timer stopped: no countdown runs now, and one that starts stops too (resumetimer: it runs on)"));
         return;
     }
-    const float Remaining = UFortMissionTimerComponent::FindStaticFunction_GetMissionTimerTimeRemaining() ? Stopped.front()->GetMissionTimerTimeRemaining() : -1.0f;
+    const float Remaining = UFortMissionTimerComponent::FindStaticFunction_GetMissionTimerTimeRemaining() ? Stopped[0]->GetMissionTimerTimeRemaining() : -1.0f;
     Reply(Remaining >= 0.0f ? FString::Printf(TEXT("Mission timer stopped at %s; it can't run out until resumetimer, which runs it on from there"), *TimeText(Remaining))
                             : FString(TEXT("Mission timer stopped; it can't run out until resumetimer, which runs it on from there")));
 #endif
@@ -3725,7 +3734,7 @@ void UFortCheatManager::StopTimer(const FString& Arguments)
 void UFortCheatManager::ResumeTimer(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
-    if (!SplitWords(Arguments.ToStdString()).empty())
+    if (SplitWords(Arguments.ToStdString()).Num() > 0)
     {
         Reply(TEXT("Usage: resumetimer, the mission's countdown runs on from where stoptimer stopped it"));
         return;
@@ -3744,7 +3753,7 @@ DEFINE_FUNCTION(UFortCheatManager::execHandleStoppedMissionTimerUpdated)
     UWorld* const World = TimerStoppedWorld.Get();
     if (World && Timer->GetWorld() == World)
     {
-        UpdatedTimers.emplace_back(Timer);
+        UpdatedTimers.Emplace(Timer);
         QueueForNextTick(Timer, bStoppingUpdatedTimers, &StopUpdatedTimers);
     }
 #endif
@@ -3755,7 +3764,7 @@ DEFINE_FUNCTION(UFortCheatManager::execHandleStoppedMissionTimerUpdated)
 namespace
 {
     // "cheat infinitemag" (#149): the players whose magazine never empties.
-    std::vector<TWeakObjectPtr<AFortPlayerController>> InfiniteMagPlayers;
+    TArray<TWeakObjectPtr<AFortPlayerController>> InfiniteMagPlayers;
 
     bool bTickingWeaponCheats = false;
 
@@ -3767,7 +3776,7 @@ namespace
 
     // "cheat infiniteammo" (#155): the players who asked for the game's bInfiniteAmmo on its own. infinitemag sets the
     // flag too, so it stays on while either has it.
-    std::vector<TWeakObjectPtr<AFortPlayerController>> InfiniteAmmoPlayers;
+    TArray<TWeakObjectPtr<AFortPlayerController>> InfiniteAmmoPlayers;
 
     bool HasInfiniteAmmo(const AFortPlayerController* PlayerController)
     {
@@ -3776,7 +3785,7 @@ namespace
     }
 
     // "cheat infiniteconsumables" (#155): the players whose consumables aren't used up, until they turn it off.
-    std::vector<TWeakObjectPtr<AFortPlayerController>> InfiniteConsumablesPlayers;
+    TArray<TWeakObjectPtr<AFortPlayerController>> InfiniteConsumablesPlayers;
 
     bool HasInfiniteConsumables(const AFortPlayerController* PlayerController)
     {
@@ -3903,10 +3912,10 @@ namespace
         TWeakObjectPtr<AFortPlayerController> Player;
         TWeakObjectPtr<UFortCheatManager> CheatManager;
         TWeakObjectPtr<AFortPawn> Pawn;
-        std::vector<TWeakObjectPtr<AFortWeapon>> Weapons;
+        TArray<TWeakObjectPtr<AFortWeapon>> Weapons;
     };
-    std::vector<FInfiniteMagBinding> InfiniteMagBindings;
-    std::vector<TWeakObjectPtr<AFortPlayerController>> MagazinesToFill;
+    TArray<FInfiniteMagBinding> InfiniteMagBindings;
+    TArray<TWeakObjectPtr<AFortPlayerController>> MagazinesToFill;
     bool bFillingMagazines = false;
 
     UFortCheatManager* CheatManagerOf(AFortPlayerController* PlayerController)
@@ -3932,7 +3941,7 @@ namespace
         FInfiniteMagBinding* Binding = FindInfiniteMagBinding(PlayerController);
         if (!Binding)
         {
-            Binding = &InfiniteMagBindings.emplace_back();
+            Binding = &InfiniteMagBindings[InfiniteMagBindings.Emplace()];
             Binding->Player = PlayerController;
             Binding->CheatManager = CheatManager;
         }
@@ -3951,20 +3960,20 @@ namespace
                 Equipped.AddUniqueDynamic(CheatManager, InfiniteMagWeaponEquipped->GetFName());
             }
         }
-        std::erase_if(Binding->Weapons, [](const TWeakObjectPtr<AFortWeapon>& Known) { return !Known.Get(); });
+        Binding->Weapons.RemoveAll([](const TWeakObjectPtr<AFortWeapon>& Known) { return !Known.Get(); });
         AFortWeapon* Weapon = Pawn ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
         if (Weapon && std::none_of(Binding->Weapons.begin(), Binding->Weapons.end(), [Weapon](const TWeakObjectPtr<AFortWeapon>& Known) { return Known.Get() == Weapon; }))
         {
             FMulticastScriptDelegate& AmmoChanged = Weapon->OnLocalAmmoChanged;
             AmmoChanged.AddUniqueDynamic(CheatManager, InfiniteMagAmmoChanged->GetFName());
-            Binding->Weapons.emplace_back(Weapon);
+            Binding->Weapons.Emplace(Weapon);
         }
         return true;
     }
 
     void UnbindInfiniteMag(AFortPlayerController* PlayerController)
     {
-        std::erase_if(InfiniteMagBindings, [PlayerController](FInfiniteMagBinding& Binding)
+        InfiniteMagBindings.RemoveAll([PlayerController](FInfiniteMagBinding& Binding)
         {
             if (Binding.Player.Get() && Binding.Player.Get() != PlayerController)
             {
@@ -4011,7 +4020,7 @@ namespace
         }
         if (std::none_of(MagazinesToFill.begin(), MagazinesToFill.end(), [PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; }))
         {
-            MagazinesToFill.emplace_back(PlayerController);
+            MagazinesToFill.Emplace(PlayerController);
         }
         UFortCheatManager::QueueForNextTick(PlayerController, bFillingMagazines, &FillQueuedMagazines);
     }
@@ -4044,7 +4053,7 @@ namespace
 
     // The players one of whose kept attributes (maximum health and shield, Battle Royale's row speed) changed: each is
     // set back on the next tick (KeepChangedAttributes), out of the effect application that changed it.
-    std::vector<TWeakObjectPtr<AFortPlayerController>> ChangedAttributePlayers;
+    TArray<TWeakObjectPtr<AFortPlayerController>> ChangedAttributePlayers;
     bool bKeepingChangedAttributes = false;
     void KeepChangedAttributes();
 
@@ -4057,7 +4066,7 @@ namespace
         }
         if (std::none_of(ChangedAttributePlayers.begin(), ChangedAttributePlayers.end(), [PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; }))
         {
-            ChangedAttributePlayers.emplace_back(PlayerController);
+            ChangedAttributePlayers.Emplace(PlayerController);
         }
         UFortCheatManager::QueueForNextTick(PlayerController, bKeepingChangedAttributes, &KeepChangedAttributes);
     }
@@ -4207,11 +4216,11 @@ namespace
         TWeakObjectPtr<AFortPawn> Pawn;
         float Multiplier = 1.0f;
         // FActiveGameplayEffectHandle (an int32 handle and a bool, 8 bytes) of each effect Core applied.
-        std::vector<uint64_t> Handles;
+        TArray<uint64_t> Handles;
         // Battle Royale's speed: RunSpeed's change on the ability system its effects are on (KeepRowSpeed).
         FAttributeChangeBinding RunSpeedChange;
     };
-    std::vector<FAttributeBoost> AttributeBoosts;
+    TArray<FAttributeBoost> AttributeBoosts;
 
     constexpr int32_t BoostCurveLevels = 100;
     // The move speed effect gives at most about 2x a stack, so "speed 1000" (#155) takes about a thousand.
@@ -4313,14 +4322,14 @@ namespace
     struct FBoostCurve
     {
         const FScalableFloat* Magnitude = nullptr;
-        std::vector<float> Values;
+        TArray<float> Values;
         float Min = 1.0f;
         float Max = 1.0f;
 
         bool Load(const FScalableFloat* InMagnitude)
         {
             Magnitude = InMagnitude;
-            Values.clear();
+            Values.Reset();
             for (int32_t Level = 0; Level <= BoostCurveLevels; ++Level)
             {
                 const std::optional<float> Value = ValueAtLevel(*Magnitude, static_cast<float>(Level));
@@ -4328,7 +4337,7 @@ namespace
                 {
                     return false;
                 }
-                Values.push_back(*Value);
+                Values.Add(*Value);
             }
             Min = *std::min_element(Values.begin(), Values.end());
             Max = *std::max_element(Values.begin(), Values.end());
@@ -4337,7 +4346,7 @@ namespace
 
         std::optional<float> LevelFor(float Wanted) const
         {
-            for (int32_t Level = 0; Level < static_cast<int32_t>(Values.size()) - 1; ++Level)
+            for (int32_t Level = 0; Level < static_cast<int32_t>(Values.Num()) - 1; ++Level)
             {
                 float Low = Values[Level];
                 float High = Values[Level + 1];
@@ -4421,7 +4430,7 @@ namespace
                 Params.Call(AbilitySystem);
             }
         }
-        Boost.Handles.clear();
+        Boost.Handles.Reset();
     }
 
     // Applies one effect at the level to the ability system; the handle of the active effect, or nullopt.
@@ -4499,7 +4508,7 @@ namespace
             {
                 return FString::Printf(TEXT("the ability system wouldn't apply the %s effect"), Name);
             }
-            Boost.Handles.push_back(*Handle);
+            Boost.Handles.Add(*Handle);
         }
         UE_LOG(LogFortCheats, Log, TEXT("%s: %s, %s: %d effects at level %.3f (%.3f each), %.3fx before"), Name, *GetNameSafe(Boost.Player.Get()), Stage.What, Count, *Level, Each, Current);
         return std::nullopt;
@@ -4510,8 +4519,8 @@ namespace
     // multiplier each stage's weapons have afterwards (to what they had without Core's effects), or an error.
     struct FBoostResult
     {
-        std::vector<float> Multipliers;
-        std::vector<FString> Notes;
+        TArray<float> Multipliers;
+        TArray<FString> Notes;
     };
 
     std::variant<FBoostResult, FString> ApplyBoost(FAttributeBoost& Boost)
@@ -4528,10 +4537,10 @@ namespace
         }
 
         // What each stage has without Core's effects, before any stage changes it (a stage's effect may move another's).
-        std::vector<std::optional<float>> Originals;
+        TArray<std::optional<float>> Originals;
         for (size_t Index = 0; Index < Kind.NumStages; ++Index)
         {
-            Originals.push_back(CurrentBoostMultiplier(BoostAbilitySystem(PlayerController, Kind.Stages[Index]), Kind.Stages[Index]));
+            Originals.Add(CurrentBoostMultiplier(BoostAbilitySystem(PlayerController, Kind.Stages[Index]), Kind.Stages[Index]));
         }
 
         FBoostResult Result;
@@ -4550,14 +4559,14 @@ namespace
             if (Error)
             {
                 UE_LOG(LogFortCheats, Warning, TEXT("%s: %s: %s"), Kind.Name, *GetNameSafe(PlayerController), **Error);
-                Result.Notes.push_back(*Error);
+                Result.Notes.Add(*Error);
             }
         }
         for (size_t Index = 0; Index < Kind.NumStages; ++Index)
         {
             const std::optional<float> After = CurrentBoostMultiplier(AbilitySystem, Kind.Stages[Index]);
             const float Original = Originals[Index].value_or(1.0f);
-            Result.Multipliers.push_back(After && Original > 0.0001f ? *After / Original : (Index == 0 ? Boost.Multiplier : 1.0f));
+            Result.Multipliers.Add(After && Original > 0.0001f ? *After / Original : (Index == 0 ? Boost.Multiplier : 1.0f));
         }
         return Result;
     }
@@ -4571,21 +4580,21 @@ namespace
         {
             return;
         }
-        bool bStillApplied = Boost.AbilitySystem.Get() && Boost.AbilitySystem.Get() == BoostAbilitySystem(PlayerController, Boost.Kind->Stages[0]) && !Boost.Handles.empty();
+        bool bStillApplied = Boost.AbilitySystem.Get() && Boost.AbilitySystem.Get() == BoostAbilitySystem(PlayerController, Boost.Kind->Stages[0]) && !Boost.Handles.Num() == 0;
         // The library's (static) one: the handle knows its ability system.
         UFunction* StackCount = FunctionAt(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:GetActiveGameplayEffectStackCount");
         UObject* Library = DefaultObjectOf(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
         if (bStillApplied && StackCount && Library)
         {
             Reflection::FParams Params(StackCount, true);
-            bStillApplied = Params.Set(L"ActiveHandle", Boost.Handles.front()) && Params.Call(Library) && Params.Take<int32_t>(L"ReturnValue") > 0;
+            bStillApplied = Params.Set(L"ActiveHandle", Boost.Handles[0]) && Params.Call(Library) && Params.Take<int32_t>(L"ReturnValue") > 0;
         }
         if (bStillApplied)
         {
             Boost.Pawn = Pawn;
             return;
         }
-        Boost.Handles.clear();
+        Boost.Handles.Reset();
         const std::variant<FBoostResult, FString> Result = ApplyBoost(Boost);
         if (const FString* Error = std::get_if<FString>(&Result))
         {
@@ -4671,10 +4680,10 @@ namespace
 
     // The dances the asset manager lists ("AthenaDance", which takes the emoticons too), and those already loaded (any a
     // player has played) it doesn't.
-    std::vector<FCheatAsset> EmoteAssets()
+    TArray<FCheatAsset> EmoteAssets()
     {
-        std::vector<FCheatAsset> Emotes = ListAssets({ L"AthenaDance" });
-        std::erase_if(Emotes, [](const FCheatAsset& Asset) { return !IsDanceAsset(Asset); });
+        TArray<FCheatAsset> Emotes = ListAssets({ L"AthenaDance" });
+        Emotes.RemoveAll([](const FCheatAsset& Asset) { return !IsDanceAsset(Asset); });
         if (!UFortMontageItemDefinitionBase::StaticClass())
         {
             return Emotes;
@@ -4685,7 +4694,7 @@ namespace
             const bool bListed = std::any_of(Emotes.begin(), Emotes.end(), [&Path](const FCheatAsset& Asset) { return _wcsicmp(Asset.Path.c_str(), Path.c_str()) == 0; });
             if (!bListed && Path.starts_with(L"/Game/") && IsDance(*It))
             {
-                Emotes.push_back({ Path, It->GetName().ToStdString() });
+                Emotes.Add({ Path, It->GetName().ToStdString() });
             }
         }
         return Emotes;
@@ -4703,7 +4712,7 @@ namespace
         // MaxHealth's change on the ability system of the pawn's health set (KeepMaxHealth).
         FAttributeChangeBinding Change;
     };
-    std::vector<FMaxHealth> MaxHealths;
+    TArray<FMaxHealth> MaxHealths;
 
     FMaxHealth* FindMaxHealth(const AFortPlayerController* PlayerController)
     {
@@ -4786,7 +4795,7 @@ namespace
         // Shield's change on the ability system of the pawn's health set (KeepMaxShield).
         FAttributeChangeBinding Change;
     };
-    std::vector<FMaxShield> MaxShields;
+    TArray<FMaxShield> MaxShields;
 
     FMaxShield* FindMaxShield(const AFortPlayerController* PlayerController)
     {
@@ -4833,7 +4842,7 @@ namespace
         // The speed is Epic's AFortPawn::SetMovementSpeedMultiplier (#677), not the movement set's scaling.
         bool bNative = false;
     };
-    std::vector<FSpeedPlayer> SpeedPlayers;
+    TArray<FSpeedPlayer> SpeedPlayers;
 
     void KeepSpeed(FSpeedPlayer& Entry)
     {
@@ -4928,10 +4937,10 @@ namespace
 
     void ForgetPlayersWhoLeft()
     {
-        std::erase_if(InfiniteMagPlayers, [](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
+        InfiniteMagPlayers.RemoveAll([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
         UnbindInfiniteMag(nullptr);
-        std::erase_if(InfiniteConsumablesPlayers, [](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
-        std::erase_if(AttributeBoosts, [](FAttributeBoost& Boost)
+        InfiniteConsumablesPlayers.RemoveAll([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
+        AttributeBoosts.RemoveAll([](FAttributeBoost& Boost)
         {
             if (Boost.Player.Get())
             {
@@ -4940,7 +4949,7 @@ namespace
             UnbindAttributeChange(Boost.RunSpeedChange);
             return true;
         });
-        std::erase_if(MaxHealths, [](FMaxHealth& Entry)
+        MaxHealths.RemoveAll([](FMaxHealth& Entry)
         {
             if (Entry.Player.Get())
             {
@@ -4949,7 +4958,7 @@ namespace
             UnbindAttributeChange(Entry.Change);
             return true;
         });
-        std::erase_if(MaxShields, [](FMaxShield& Entry)
+        MaxShields.RemoveAll([](FMaxShield& Entry)
         {
             if (Entry.Player.Get())
             {
@@ -4958,7 +4967,7 @@ namespace
             UnbindAttributeChange(Entry.Change);
             return true;
         });
-        std::erase_if(SpeedPlayers, [](const FSpeedPlayer& Entry) { return !Entry.Player.Get(); });
+        SpeedPlayers.RemoveAll([](const FSpeedPlayer& Entry) { return !Entry.Player.Get(); });
     }
 
     // What TickWeaponCheats still has to do every frame: the cheats whose notices aren't bound.
@@ -5089,9 +5098,9 @@ void UFortCheatManager::ReapplyBoosts(AFortPlayerController* PlayerController)
 void UFortCheatManager::InfiniteMag(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const std::wstring Word = Words.empty() ? std::wstring() : Lower(Words[0]);
-    if (Words.size() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const std::wstring Word = Words.Num() == 0 ? std::wstring() : Lower(Words[0]);
+    if (Words.Num() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
     {
         Reply(TEXT("Usage: infinitemag [on | off], your magazine never empties so you never reload; without on or off it toggles"));
         return;
@@ -5103,10 +5112,10 @@ void UFortCheatManager::InfiniteMag(const FString& Arguments)
     }
 
     const bool bEnable = Word.empty() ? !HasInfiniteMag(PlayerController) : Word == L"on";
-    std::erase_if(InfiniteMagPlayers, [PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get() || Known.Get() == PlayerController; });
+    InfiniteMagPlayers.RemoveAll([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get() || Known.Get() == PlayerController; });
     if (bEnable)
     {
-        InfiniteMagPlayers.emplace_back(PlayerController);
+        InfiniteMagPlayers.Emplace(PlayerController);
     }
     // The game's own flag (replicated): the reserve never runs out, and the player's client knows to keep its own count
     // of the magazine full while the server's is (StartInfiniteMagazineView). "infiniteammo" keeps it on by itself.
@@ -5116,7 +5125,7 @@ void UFortCheatManager::InfiniteMag(const FString& Arguments)
     if (FAttributeBoost* AmmoSave = FindBoost(PlayerController, AmmoSaveBoost))
     {
         RemoveBoostEffects(*AmmoSave);
-        std::erase_if(AttributeBoosts, [AmmoSave](const FAttributeBoost& Boost) { return &Boost == AmmoSave; });
+        AttributeBoosts.RemoveAll([AmmoSave](const FAttributeBoost& Boost) { return &Boost == AmmoSave; });
     }
     if (!bEnable)
     {
@@ -5135,7 +5144,7 @@ void UFortCheatManager::InfiniteMag(const FString& Arguments)
         // pawn tries again.
         UE_LOG(LogFortCheats, Warning, TEXT("InfiniteMag: %s's ammo saving: %s"), *GetNameSafe(PlayerController), **Error);
     }
-    AttributeBoosts.push_back(std::move(AmmoSave));
+    AttributeBoosts.Add(std::move(AmmoSave));
     FillMagazine(PlayerController);
     // The top-up from then on comes with the game's own notices of a weapon equipped or its ammo changed; without them,
     // every frame.
@@ -5173,9 +5182,9 @@ void UFortCheatManager::UnlimitedHealth(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
     // The game's ToggleUnlimitedHealth flips the flag without a word; this sets it and says so (#155).
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const std::wstring Word = Words.empty() ? std::wstring() : Lower(Words[0]);
-    if (Words.size() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const std::wstring Word = Words.Num() == 0 ? std::wstring() : Lower(Words[0]);
+    if (Words.Num() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
     {
         Reply(TEXT("Usage: unlimitedhealth [on | off], nothing can hurt you; without on or off it toggles"));
         return;
@@ -5196,9 +5205,9 @@ void UFortCheatManager::UnlimitedHealth(const FString& Arguments)
 void UFortCheatManager::Repair(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const bool bAll = Words.size() == 1 && Lower(Words[0]) == L"all";
-    if (Words.size() > 1 || (!Words.empty() && !bAll))
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const bool bAll = Words.Num() == 1 && Lower(Words[0]) == L"all";
+    if (Words.Num() > 1 || (Words.Num() > 0 && !bAll))
     {
         Reply(TEXT("Usage: repair [all], your weapon (or with all, every item that wears out) back to full durability"));
         return;
@@ -5211,7 +5220,7 @@ void UFortCheatManager::Repair(const FString& Arguments)
         return;
     }
 
-    std::vector<UFortWorldItem*> Items;
+    TArray<UFortWorldItem*> Items;
     if (bAll)
     {
         FFortItemList& ItemList = Inventory->Inventory;
@@ -5220,7 +5229,7 @@ void UFortCheatManager::Repair(const FString& Arguments)
         {
             if (Instances[Index])
             {
-                Items.push_back(Instances[Index]);
+                Items.Add(Instances[Index]);
             }
         }
     }
@@ -5234,7 +5243,7 @@ void UFortCheatManager::Repair(const FString& Arguments)
             Reply(TEXT("You have no weapon from your inventory in your hands (repair all: everything you carry)"));
             return;
         }
-        Items.push_back(WorldItem);
+        Items.Add(WorldItem);
     }
 
     // Each one through ModDurability with its full durability forced: the world item's own SetDurability, as the game's
@@ -5293,8 +5302,8 @@ namespace
         const wchar_t* Example, const wchar_t* ResetReply)
     {
         ForgetPlayersWhoLeft();
-        const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-        const std::wstring Word = Words.size() == 1 ? Lower(Words[0]) : std::wstring();
+        const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+        const std::wstring Word = Words.Num() == 1 ? Lower(Words[0]) : std::wstring();
         const bool bReset = Word == L"reset" || Word == L"off";
         const std::optional<float> Multiplier = !Word.empty() && !bReset ? ParseMultiplier(Word, Max) : std::nullopt;
         FAttributeBoost* Existing = FindBoost(PlayerController, Kind);
@@ -5312,7 +5321,7 @@ namespace
         {
             RemoveBoostEffects(*Existing);
             UnbindAttributeChange(Existing->RunSpeedChange);
-            std::erase_if(AttributeBoosts, [Existing](const FAttributeBoost& Boost) { return &Boost == Existing; });
+            AttributeBoosts.RemoveAll([Existing](const FAttributeBoost& Boost) { return &Boost == Existing; });
         }
         if (bReset || *Multiplier == 1.0f)
         {
@@ -5329,11 +5338,11 @@ namespace
             return FString::Printf(TEXT("Can't change your %s: %s"), Kind.Name, **Error);
         }
         // Kept through respawns by ReapplyBoosts, from Possess.
-        AttributeBoosts.push_back(std::move(Boost));
+        AttributeBoosts.Add(std::move(Boost));
 
         const FBoostResult& Applied = std::get<FBoostResult>(Result);
         std::wstring Reply;
-        for (size_t Index = 0; Index < Kind.NumStages && Index < Applied.Multipliers.size(); ++Index)
+        for (size_t Index = 0; Index < Kind.NumStages && Index < Applied.Multipliers.Num(); ++Index)
         {
             Reply += (Index == 0 ? L"" : L", ") + std::wstring(Kind.Stages[Index].What) + L" " + std::to_wstring(std::lround(Applied.Multipliers[Index] * 100.0f)) + L"%";
         }
@@ -5400,8 +5409,8 @@ void UFortCheatManager::MaxHealth(const FString& Arguments)
     // #155. Health is UFortHealthSet's Health and MaxHealth on the pawn's ability system; the pawn's own SetMaxHealth
     // and SetHealth set their base values there, which replicate (the HUD's health bar follows).
     constexpr float MaxValue = 1000000.0f;
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const std::wstring Word = Words.size() == 1 ? Lower(Words[0]) : std::wstring();
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const std::wstring Word = Words.Num() == 1 ? Lower(Words[0]) : std::wstring();
     const bool bReset = Word == L"reset" || Word == L"off";
     wchar_t* End = nullptr;
     const float Value = !Word.empty() && !bReset ? std::wcstof(Word.c_str(), &End) : 0.0f;
@@ -5436,7 +5445,7 @@ void UFortCheatManager::MaxHealth(const FString& Arguments)
         }
         const float Own = Existing->Own;
         UnbindAttributeChange(Existing->Change);
-        MaxHealths.erase(MaxHealths.begin() + (Existing - MaxHealths.data()));
+        MaxHealths.RemoveAt(static_cast<int32_t>(Existing - MaxHealths.GetData()));
         const float Health = Pawn->GetHealth();
         const float Got = ApplyMaxHealth(Pawn, Own).value_or(Pawn->GetMaxHealth());
         Pawn->SetHealth(std::min(Health, Got));
@@ -5454,7 +5463,7 @@ void UFortCheatManager::MaxHealth(const FString& Arguments)
     Pawn->SetHealth(*Got);
     if (!Existing)
     {
-        Existing = &MaxHealths.emplace_back();
+        Existing = &MaxHealths[MaxHealths.Emplace()];
         Existing->Player = PlayerController;
     }
     Existing->Pawn = Pawn;
@@ -5475,8 +5484,8 @@ void UFortCheatManager::HealthPercent(const FString& Arguments)
     // The game's SetHealthPercent (1.9 0x8179C0) sets the health to the pawn's maximum times the fraction and answers
     // nothing; this does the same with the maximum the pawn has now (maxhealth's included, #155) and says what it set.
     // 0 to 1 is a fraction ("0.5"), above 1 a percent ("50").
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    std::wstring Word = Words.size() == 1 ? Words[0] : std::wstring();
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    std::wstring Word = Words.Num() == 1 ? Words[0] : std::wstring();
     if (!Word.empty() && Word.back() == L'%')
     {
         Word.pop_back();
@@ -5513,9 +5522,9 @@ void UFortCheatManager::InfiniteDurability(const FString& Arguments)
 #if WITH_SERVER_CODE
     // The game's ToggleInfiniteDurability flips the controller's replicated bInfiniteDurability and writes the result to
     // the server's own console only (1.9 0x81DD30), so the player saw nothing.
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const std::wstring Word = Words.empty() ? std::wstring() : Lower(Words[0]);
-    if (Words.size() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const std::wstring Word = Words.Num() == 0 ? std::wstring() : Lower(Words[0]);
+    if (Words.Num() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
     {
         Reply(TEXT("Usage: infinitedurability [on | off], your items don't wear out; without on or off it toggles"));
         return;
@@ -5542,12 +5551,12 @@ namespace
         TWeakObjectPtr<AFortPlayerStateAthena> PlayerState;
         int32_t Offset = 0;
     };
-    std::vector<FKillScoreOffset> KillScoreOffsets;
+    TArray<FKillScoreOffset> KillScoreOffsets;
 }
 
 int32_t UFortCheatManager::KillScoreOffset(const AFortPlayerStateAthena* PlayerState)
 {
-    std::erase_if(KillScoreOffsets, [](const FKillScoreOffset& Entry) { return !Entry.PlayerState.Get(); });
+    KillScoreOffsets.RemoveAll([](const FKillScoreOffset& Entry) { return !Entry.PlayerState.Get(); });
     const auto Found = std::find_if(KillScoreOffsets.begin(), KillScoreOffsets.end(), [PlayerState](const FKillScoreOffset& Entry) { return Entry.PlayerState.Get() == PlayerState; });
     return Found != KillScoreOffsets.end() ? Found->Offset : 0;
 }
@@ -5567,10 +5576,10 @@ void UFortCheatManager::KillScore(const FString& Arguments)
         Reply(TEXT("killscore is Battle Royale's: you have no Battle Royale player state"));
         return;
     }
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
     wchar_t* End = nullptr;
-    const long Value = Words.size() == 1 ? std::wcstol(Words[0].c_str(), &End, 10) : -1;
-    if (Words.size() != 1 || !End || End == Words[0].c_str() || *End != L'\0' || Value < 0 || Value > MaxKills)
+    const long Value = Words.Num() == 1 ? std::wcstol(Words[0].c_str(), &End, 10) : -1;
+    if (Words.Num() != 1 || !End || End == Words[0].c_str() || *End != L'\0' || Value < 0 || Value > MaxKills)
     {
         Reply(FString::Printf(TEXT("You have %d kills. Usage: killscore <0-%d> (\"killscore 10\")"), PlayerState->GetKills(), MaxKills));
         return;
@@ -5593,7 +5602,7 @@ void UFortCheatManager::KillScore(const FString& Arguments)
     auto Found = std::find_if(KillScoreOffsets.begin(), KillScoreOffsets.end(), [PlayerState](const FKillScoreOffset& Entry) { return Entry.PlayerState.Get() == PlayerState; });
     if (Found == KillScoreOffsets.end())
     {
-        KillScoreOffsets.push_back({ TWeakObjectPtr<AFortPlayerStateAthena>(PlayerState), Change });
+        KillScoreOffsets.Add({ TWeakObjectPtr<AFortPlayerStateAthena>(PlayerState), Change });
     }
     else
     {
@@ -5617,9 +5626,9 @@ void UFortCheatManager::InfiniteAmmo(const FString& Arguments)
     // 0xC6B8F0) answers 0x7FFFFFFF for every weapon while the flag is on, before it looks at the ammo, so the game's own
     // cheat shows ∞ on the consumables and throwables too, which are weapons that are their own ammo. The flag is one per
     // player and the client draws it, so the server can't keep it to guns.
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const std::wstring Word = Words.empty() ? std::wstring() : Lower(Words[0]);
-    if (Words.size() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const std::wstring Word = Words.Num() == 0 ? std::wstring() : Lower(Words[0]);
+    if (Words.Num() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
     {
         Reply(TEXT("Usage: infiniteammo [on | off], reloading never uses up your ammo (the magazine still empties: infinitemag keeps it full); without on or off it toggles"));
         return;
@@ -5635,10 +5644,10 @@ void UFortCheatManager::InfiniteAmmo(const FString& Arguments)
         return;
     }
     const bool bEnable = Word.empty() ? !HasInfiniteAmmo(PlayerController) : Word == L"on";
-    std::erase_if(InfiniteAmmoPlayers, [PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get() || Known.Get() == PlayerController; });
+    InfiniteAmmoPlayers.RemoveAll([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get() || Known.Get() == PlayerController; });
     if (bEnable)
     {
-        InfiniteAmmoPlayers.emplace_back(PlayerController);
+        InfiniteAmmoPlayers.Emplace(PlayerController);
     }
     UpdateInfiniteAmmoFlag(PlayerController);
     UE_LOG(LogFortCheats, Log, TEXT("InfiniteAmmo: %s %s"), *GetNameSafe(PlayerController), bEnable ? TEXT("on") : TEXT("off"));
@@ -5663,9 +5672,9 @@ void UFortCheatManager::InfiniteConsumables(const FString& Arguments)
     // KeepsConsumable turns that removal into nothing: the inventory entry never changes, so the quick bar and the HUD keep
     // the count, and the last one never leaves the inventory or the hand. Drops, deaths and Core's own removals don't go
     // through the game's call, so they still take the item.
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const std::wstring Word = Words.empty() ? std::wstring() : Lower(Words[0]);
-    if (Words.size() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const std::wstring Word = Words.Num() == 0 ? std::wstring() : Lower(Words[0]);
+    if (Words.Num() > 1 || (!Word.empty() && Word != L"on" && Word != L"off"))
     {
         Reply(TEXT("Usage: infiniteconsumables [on | off], using a consumable (potions, medkits, bandages, grenades...) doesn't use it up; without on or off it toggles"));
         return;
@@ -5681,10 +5690,10 @@ void UFortCheatManager::InfiniteConsumables(const FString& Arguments)
         return;
     }
     const bool bEnable = Word.empty() ? !HasInfiniteConsumables(PlayerController) : Word == L"on";
-    std::erase_if(InfiniteConsumablesPlayers, [PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get() || Known.Get() == PlayerController; });
+    InfiniteConsumablesPlayers.RemoveAll([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get() || Known.Get() == PlayerController; });
     if (bEnable)
     {
-        InfiniteConsumablesPlayers.emplace_back(PlayerController);
+        InfiniteConsumablesPlayers.Emplace(PlayerController);
     }
     // The counts stay the real ones (#230). These builds have no flag for it (Epic's later bInfiniteConsumables, beside
     // bInfiniteAmmo in the 21.40 PDB, isn't on any of them), and the HUD writes a consumable's count as a plain number
@@ -5767,8 +5776,8 @@ void UFortCheatManager::BuildWith(const FString& Arguments)
     {
         if (Level >= 0)
         {
-            std::erase_if(BuildWithLevels, [PlayerController](const auto& Entry) { return !Entry.first.Get() || Entry.first.Get() == PlayerController; });
-            BuildWithLevels.emplace_back(TWeakObjectPtr<AFortPlayerController>(PlayerController), Level);
+            BuildWithLevels.RemoveAll([PlayerController](const auto& Entry) { return !Entry.first.Get() || Entry.first.Get() == PlayerController; });
+            BuildWithLevels.Emplace(TWeakObjectPtr<AFortPlayerController>(PlayerController), Level);
         }
         Reply(FString::Printf(TEXT("Building with %s%s"), Lower(GameArguments).c_str(), OwnGame));
         return;
@@ -5784,8 +5793,8 @@ void UFortCheatManager::BuildWith(const FString& Arguments)
         *GetNameSafe(static_cast<UClass*>(PlayerController->CurrentBuildableClass)));
     if (!bLevelKept && Level >= 0)
     {
-        std::erase_if(BuildWithLevels, [PlayerController](const auto& Entry) { return !Entry.first.Get() || Entry.first.Get() == PlayerController; });
-        BuildWithLevels.emplace_back(TWeakObjectPtr<AFortPlayerController>(PlayerController), NowLevel);
+        BuildWithLevels.RemoveAll([PlayerController](const auto& Entry) { return !Entry.first.Get() || Entry.first.Get() == PlayerController; });
+        BuildWithLevels.Emplace(TWeakObjectPtr<AFortPlayerController>(PlayerController), NowLevel);
     }
     if (bLevelKept)
     {
@@ -5855,12 +5864,12 @@ void UFortCheatManager::SetHealth(const FString& Arguments)
     // PongooDev/Core's SetHealth (#155): the pawn's own SetHealth, which sets Health's base value through its ability
     // system (1.9 0x7DEAD0) and replicates with the health set. Health is clamped to the maximum health (maxhealth
     // raises that).
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
     wchar_t* End = nullptr;
-    const float Value = Words.size() == 1 ? std::wcstof(Words[0].c_str(), &End) : -1.0f;
+    const float Value = Words.Num() == 1 ? std::wcstof(Words[0].c_str(), &End) : -1.0f;
     AFortPlayerController* PlayerController = GetPlayerController();
     AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-    if (Words.size() != 1 || !End || End == Words[0].c_str() || *End != L'\0' || !std::isfinite(Value) || Value < 1.0f)
+    if (Words.Num() != 1 || !End || End == Words[0].c_str() || *End != L'\0' || !std::isfinite(Value) || Value < 1.0f)
     {
         Reply(FString::Printf(TEXT("%sUsage: sethealth <value>, at least 1 and up to your maximum health (\"sethealth 50\")"),
             Pawn ? *FString::Printf(TEXT("Your health is %.0f/%.0f. "), Pawn->GetHealth(), Pawn->GetMaxHealth()) : TEXT("")));
@@ -5887,12 +5896,12 @@ void UFortCheatManager::SetShield(const FString& Arguments)
 #if WITH_SERVER_CODE
     // PongooDev/Core's SetShield (#155): the health set's CurrentShield (Save the World's and Battle Royale's shield), up
     // to the maximum shield (setmaxshield raises that).
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
     wchar_t* End = nullptr;
-    const float Value = Words.size() == 1 ? std::wcstof(Words[0].c_str(), &End) : -1.0f;
+    const float Value = Words.Num() == 1 ? std::wcstof(Words[0].c_str(), &End) : -1.0f;
     AFortPlayerController* PlayerController = GetPlayerController();
     AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-    if (Words.size() != 1 || !End || End == Words[0].c_str() || *End != L'\0' || !std::isfinite(Value) || Value < 0.0f)
+    if (Words.Num() != 1 || !End || End == Words[0].c_str() || *End != L'\0' || !std::isfinite(Value) || Value < 0.0f)
     {
         Reply(FString::Printf(TEXT("%sUsage: setshield <value>, 0 up to your maximum shield (\"setshield 100\")"),
             Pawn ? *FString::Printf(TEXT("Your shield is %.0f/%.0f. "), Pawn->GetShield(), Pawn->GetMaxShield()) : TEXT("")));
@@ -5921,8 +5930,8 @@ void UFortCheatManager::SetMaxShield(const FString& Arguments)
     // Battle Royale's GE_Map_Athena_Vitality_Health overrides to 100 and Save the World's hero effects add to, so its
     // value is set outright (replicated: the HUD's OnRep_Shield) and kept every frame and through respawns until reset.
     constexpr float MaxValue = 1000000.0f;
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const std::wstring Word = Words.size() == 1 ? Lower(Words[0]) : std::wstring();
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const std::wstring Word = Words.Num() == 1 ? Lower(Words[0]) : std::wstring();
     const bool bReset = Word == L"reset" || Word == L"off";
     wchar_t* End = nullptr;
     const float Value = !Word.empty() && !bReset ? std::wcstof(Word.c_str(), &End) : 0.0f;
@@ -5955,7 +5964,7 @@ void UFortCheatManager::SetMaxShield(const FString& Arguments)
         }
         const float Own = Existing->Own;
         UnbindAttributeChange(Existing->Change);
-        MaxShields.erase(MaxShields.begin() + (Existing - MaxShields.data()));
+        MaxShields.RemoveAt(static_cast<int32_t>(Existing - MaxShields.GetData()));
         Pawn->ForceMaxShield(Own);
         Reply(FString::Printf(TEXT("Your maximum shield is your own again: %.0f, shield %.0f"), Pawn->GetMaxShield(), Pawn->GetShield()));
         return;
@@ -5965,7 +5974,7 @@ void UFortCheatManager::SetMaxShield(const FString& Arguments)
     Pawn->ForceMaxShield(Value);
     if (!Existing)
     {
-        Existing = &MaxShields.emplace_back();
+        Existing = &MaxShields[MaxShields.Emplace()];
         Existing->Player = PlayerController;
     }
     Existing->Pawn = Pawn;
@@ -5987,7 +5996,7 @@ void UFortCheatManager::ClearEquippedItem(const FString& Arguments)
     // durability or stack runs out does (AFortPlayerController::HandleItemZeroDurability: the weapon is destroyed as
     // spent, RemoveInventoryItem takes the item off the quick bars and out of the inventory, which replicates, and the
     // pawn equips what it held before).
-    if (!SplitWords(Arguments.ToStdString()).empty())
+    if (SplitWords(Arguments.ToStdString()).Num() > 0)
     {
         Reply(TEXT("Usage: clearequippeditem, removes the item you are holding from your inventory"));
         return;
@@ -6029,7 +6038,7 @@ void UFortCheatManager::ProgressQuest(const FString& Arguments)
     // as the game's stat events do, and the client is shown the new count. Battle Royale's challenges (1.8 and later)
     // are the athena quest manager's, Save the World's the campaign's.
     constexpr size_t MaxListed = 12;
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
     AFortPlayerController* PlayerController = GetPlayerController();
     UFortRegisteredPlayerInfo* PlayerInfo = PlayerController ? static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo) : nullptr;
     const bool bBattleRoyale = AFortGameModeAthena::GetCurrent(PlayerController) != nullptr;
@@ -6050,10 +6059,10 @@ void UFortCheatManager::ProgressQuest(const FString& Arguments)
     std::wstring Query;
     int32_t Amount = 1;
     bool bAll = false;
-    size_t QueryWords = Words.size();
+    size_t QueryWords = Words.Num();
     if (QueryWords > 1)
     {
-        const std::wstring Last = Lower(Words.back());
+        const std::wstring Last = Lower(Words.Last());
         wchar_t* End = nullptr;
         const long Parsed = std::wcstol(Last.c_str(), &End, 10);
         if (Last == L"all" || Last == L"max")
@@ -6087,7 +6096,7 @@ void UFortCheatManager::ProgressQuest(const FString& Arguments)
         std::wstring QuestName;
         bool bExact;
     };
-    std::vector<FOpenObjective> Matches;
+    TArray<FOpenObjective> Matches;
     const TArray<UFortQuestItem*>& Quests = QuestManager->CurrentQuests;
     for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
     {
@@ -6124,11 +6133,11 @@ void UFortCheatManager::ProgressQuest(const FString& Arguments)
         }
         if (Wanted.empty() || QuestSimplified.find(Wanted) != std::wstring::npos)
         {
-            Matches.push_back({ Quest, First, QuestName, QuestSimplified == Wanted });
+            Matches.Add({ Quest, First, QuestName, QuestSimplified == Wanted });
         }
         else if (Named)
         {
-            Matches.push_back({ Quest, Named, QuestName, bExactObjective });
+            Matches.Add({ Quest, Named, QuestName, bExactObjective });
         }
     }
     const auto Exact = std::find_if(Matches.begin(), Matches.end(), [](const FOpenObjective& Match) { return Match.bExact; });
@@ -6142,23 +6151,23 @@ void UFortCheatManager::ProgressQuest(const FString& Arguments)
         return FString::Printf(TEXT("%s - %s %d/%d"), Match.QuestName.c_str(), *Match.Objective->BackendName.ToString(),
             static_cast<int32_t>(Match.Objective->AchievedCount), static_cast<int32_t>(Match.Objective->RequiredCount));
     };
-    if (Matches.size() != 1 || Wanted.empty())
+    if (Matches.Num() != 1 || Wanted.empty())
     {
-        if (Matches.empty())
+        if (Matches.Num() == 0)
         {
             Reply(Wanted.empty() ? FString(TEXT("You have no open quests"))
                                  : FString::Printf(TEXT("None of your open quests is called '%s' (progressquest alone lists them)"), Query.c_str()));
             return;
         }
         Reply(FString::Printf(TEXT("%s (progressquest <part of a name> [amount | all]):"),
-            Wanted.empty() ? TEXT("Your open quests") : *FString::Printf(TEXT("%d quests match '%s'"), static_cast<int32_t>(Matches.size()), Query.c_str())));
-        for (size_t Index = 0; Index < Matches.size() && Index < MaxListed; ++Index)
+            Wanted.empty() ? TEXT("Your open quests") : *FString::Printf(TEXT("%d quests match '%s'"), static_cast<int32_t>(Matches.Num()), Query.c_str())));
+        for (size_t Index = 0; Index < Matches.Num() && Index < MaxListed; ++Index)
         {
             Reply(FString::Printf(TEXT("  %s"), *Progress(Matches[Index])));
         }
-        if (Matches.size() > MaxListed)
+        if (Matches.Num() > MaxListed)
         {
-            Reply(FString::Printf(TEXT("  and %d more"), static_cast<int32_t>(Matches.size() - MaxListed)));
+            Reply(FString::Printf(TEXT("  and %d more"), static_cast<int32_t>(Matches.Num() - MaxListed)));
         }
         return;
     }
@@ -6184,8 +6193,8 @@ void UFortCheatManager::Speed(const FString& Arguments)
     // Up to 1000x (#155: 10 was too few); ParseMultiplier turns away anything not finite or under 0.05.
     constexpr float MaxMultiplier = 1000.0f;
     ForgetPlayersWhoLeft();
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const std::wstring Word = Words.size() == 1 ? Lower(Words[0]) : std::wstring();
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const std::wstring Word = Words.Num() == 1 ? Lower(Words[0]) : std::wstring();
     const bool bReset = Word == L"reset" || Word == L"off";
     const std::optional<float> Multiplier = !Word.empty() && !bReset ? ParseMultiplier(Word, MaxMultiplier) : std::nullopt;
     AFortPlayerController* PlayerController = GetPlayerController();
@@ -6213,13 +6222,13 @@ void UFortCheatManager::Speed(const FString& Arguments)
     const bool bHadNativeSpeed = SetSpeed && SetSpeed->bNative;
     if (SetSpeed)
     {
-        SpeedPlayers.erase(SpeedPlayers.begin() + (SetSpeed - SpeedPlayers.data()));
+        SpeedPlayers.RemoveAt(static_cast<int32_t>(SetSpeed - SpeedPlayers.GetData()));
     }
     if (RowSpeed)
     {
         RemoveBoostEffects(*RowSpeed);
         UnbindAttributeChange(RowSpeed->RunSpeedChange);
-        std::erase_if(AttributeBoosts, [RowSpeed](const FAttributeBoost& Boost) { return &Boost == RowSpeed; });
+        AttributeBoosts.RemoveAll([RowSpeed](const FAttributeBoost& Boost) { return &Boost == RowSpeed; });
     }
     Pawn->SetCheatSpeedMultiplier(1.0f);
     if (bHadNativeSpeed)
@@ -6236,7 +6245,7 @@ void UFortCheatManager::Speed(const FString& Arguments)
     // stats row's scaling below stay for the older ones.
     if (Pawn->SetMovementSpeedMultiplier(*Multiplier))
     {
-        FSpeedPlayer& Entry = SpeedPlayers.emplace_back();
+        FSpeedPlayer& Entry = SpeedPlayers[SpeedPlayers.Emplace()];
         Entry.Player = PlayerController;
         Entry.Pawn = Pawn;
         Entry.Multiplier = *Multiplier;
@@ -6249,7 +6258,7 @@ void UFortCheatManager::Speed(const FString& Arguments)
     // Save the World: the movement set's walk, run and sprint speeds, which replicate to the player's client.
     if (Pawn->MovesWithMovementSet())
     {
-        FSpeedPlayer& Entry = SpeedPlayers.emplace_back();
+        FSpeedPlayer& Entry = SpeedPlayers[SpeedPlayers.Emplace()];
         Entry.Player = PlayerController;
         Entry.Pawn = Pawn;
         Entry.Multiplier = *Multiplier;
@@ -6271,9 +6280,9 @@ void UFortCheatManager::Speed(const FString& Arguments)
         Reply(FString::Printf(TEXT("Can't change your speed: %s"), **Error));
         return;
     }
-    AttributeBoosts.push_back(std::move(Boost));
+    AttributeBoosts.Add(std::move(Boost));
     // The row speed follows RunSpeed's changes from then on; without them, every frame.
-    BindRowSpeed(AttributeBoosts.back());
+    BindRowSpeed(AttributeBoosts.Last());
     StartWeaponCheatTick();
     const std::optional<float> Applied = CurrentBoostMultiplier(BoostAbilitySystem(PlayerController, MoveSpeedStages[0]), MoveSpeedStages[0]);
     const float Moved = Applied && *Applied > 0.01f ? *Applied : *Multiplier;
@@ -6286,8 +6295,8 @@ void UFortCheatManager::Speed(const FString& Arguments)
 void UFortCheatManager::Dance(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
-    const std::vector<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    if (Words.size() > 1)
+    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    if (Words.Num() > 1)
     {
         Reply(TEXT("Usage: dance [EID], plays the emote (\"dance EID_DanceMoves\", or its path); without one, a random emote"));
         return;
@@ -6306,19 +6315,19 @@ void UFortCheatManager::Dance(const FString& Arguments)
     }
 
     UFortMontageItemDefinitionBase* Emote = nullptr;
-    const std::wstring Query = Words.empty() ? std::wstring() : Words[0];
+    const std::wstring Query = Words.Num() == 0 ? std::wstring() : Words[0];
     if (!Query.empty() && Query.front() == L'/')
     {
         Emote = LoadAsset<UFortMontageItemDefinitionBase>(Query);
     }
     else
     {
-        const std::vector<FCheatAsset> Emotes = EmoteAssets();
+        const TArray<FCheatAsset> Emotes = EmoteAssets();
         const FCheatAsset* Found = nullptr;
-        if (Query.empty() && !Emotes.empty())
+        if (Query.empty() && Emotes.Num() > 0)
         {
             static std::mt19937 Random{ std::random_device{}() };
-            Found = &Emotes[std::uniform_int_distribution<size_t>(0, Emotes.size() - 1)(Random)];
+            Found = &Emotes[std::uniform_int_distribution<size_t>(0, Emotes.Num() - 1)(Random)];
         }
         else if (!Query.empty())
         {
@@ -6511,7 +6520,7 @@ namespace
         int32_t Offset = 0;
         float Original = 0.0f;
     };
-    std::vector<FWeaponStatEdit> WeaponStatEdits;
+    TArray<FWeaponStatEdit> WeaponStatEdits;
     bool bNoBloom = false;
     bool bNoRecoil = false;
     bool bTickingWeaponStats = false;
@@ -6550,7 +6559,7 @@ namespace
             {
                 continue;
             }
-            WeaponStatEdits.push_back({ Cheat, TWeakObjectPtr<UDataTable>(Table), RowName, Offset, Value });
+            WeaponStatEdits.Add({ Cheat, TWeakObjectPtr<UDataTable>(Table), RowName, Offset, Value });
             Value = 0.0f;
         }
     }
@@ -6565,7 +6574,7 @@ namespace
                 *reinterpret_cast<float*>(Row + Edit.Offset) = Edit.Original;
             }
         }
-        std::erase_if(WeaponStatEdits, [Cheat](const FWeaponStatEdit& Edit) { return Edit.Cheat == Cheat; });
+        WeaponStatEdits.RemoveAll([Cheat](const FWeaponStatEdit& Edit) { return Edit.Cheat == Cheat; });
     }
 
     // Every frame while either is on: the weapon in the player's hands gets its row's fields zeroed as soon as it is
@@ -6770,26 +6779,26 @@ bool UFortCheatManager::RunClientCheatCommand(APlayerController* PlayerControlle
     FString Command = Msg;
     FString TargetName;
     const bool bTargeted = SplitCheatTarget(Msg, Command, TargetName);
-    const std::vector<std::wstring> Words = SplitWords(Command.ToStdString());
+    const TArray<std::wstring> Words = SplitWords(Command.ToStdString());
     // "bloom" and "recoil" too (#155).
     const auto IsClientCommand = [](const std::wstring& Candidate) { return Candidate == L"togglebloom" || Candidate == L"togglerecoil" || Candidate == L"copytargetpath"; };
-    const std::wstring Name = Words.empty() ? std::wstring() : ResolveCommandName(PlayerController, Words[0], IsClientCommand);
+    const std::wstring Name = Words.Num() == 0 ? std::wstring() : ResolveCommandName(PlayerController, Words[0], IsClientCommand);
     if (!IsClientCommand(Name))
     {
         return false;
     }
 
     FString Message;
-    const std::wstring Word = Words.size() > 1 ? Lower(Words[1]) : std::wstring();
+    const std::wstring Word = Words.Num() > 1 ? Lower(Words[1]) : std::wstring();
     if (bTargeted)
     {
         Message = FString::Printf(TEXT("%s only works on your own game: %s's game would have to run it"), Words[0].c_str(), *TargetName);
     }
     else if (Name == L"copytargetpath")
     {
-        Message = Words.size() > 2 ? FString(TEXT("Usage: copytargetpath [class | mesh | name]")) : CopyTargetPath(PlayerController, Word);
+        Message = Words.Num() > 2 ? FString(TEXT("Usage: copytargetpath [class | mesh | name]")) : CopyTargetPath(PlayerController, Word);
     }
-    else if (Words.size() > 2 || (!Word.empty() && Word != L"on" && Word != L"off"))
+    else if (Words.Num() > 2 || (!Word.empty() && Word != L"on" && Word != L"off"))
     {
         Message = FString::Printf(TEXT("Usage: %s [on | off]; without on or off it toggles"), Words[0].c_str());
     }
@@ -6884,8 +6893,8 @@ bool UFortCheatManager::ParseCheatMovement(const FString& Command, FString& OutC
 {
     // The speed is how fast the pawn runs while it flies, in cm/s; it walks and sprints faster by as much.
     constexpr float MaxSpeed = 100000.0f;
-    const std::vector<std::wstring> Words = SplitWords(Command.ToStdString());
-    if (Words.empty())
+    const TArray<std::wstring> Words = SplitWords(Command.ToStdString());
+    if (Words.Num() == 0)
     {
         return false;
     }
@@ -6898,14 +6907,14 @@ bool UFortCheatManager::ParseCheatMovement(const FString& Command, FString& OutC
     OutCommand = Command;
     OutSpeed = 0.0f;
     OutError = FString();
-    if (Name == L"walk" || Words.size() == 1)
+    if (Name == L"walk" || Words.Num() == 1)
     {
         return true;
     }
 
     wchar_t* End = nullptr;
     const float Speed = std::wcstof(Words[1].c_str(), &End);
-    if (Words.size() > 2 || !End || *End != L'\0' || !std::isfinite(Speed) || Speed < 1.0f || Speed > MaxSpeed)
+    if (Words.Num() > 2 || !End || *End != L'\0' || !std::isfinite(Speed) || Speed < 1.0f || Speed > MaxSpeed)
     {
         OutError = FString::Printf(TEXT("Usage: %s [speed], a speed from 1 to %d (\"cheat %s 3000\")"), Name.c_str(), static_cast<int32_t>(MaxSpeed), Name.c_str());
         return true;
@@ -6958,8 +6967,8 @@ AController* UFortCheatManager::FindCheatTargetController(const UObject* WorldCo
     }
 
     const std::wstring Wanted = Lower(Name.ToStdString());
-    std::vector<std::pair<AController*, FString>> Exact;
-    std::vector<std::pair<AController*, FString>> Prefixed;
+    TArray<std::pair<AController*, FString>> Exact;
+    TArray<std::pair<AController*, FString>> Prefixed;
     const TArray<APlayerState*>& PlayerArray = GameState->PlayerArray;
     for (APlayerState* PlayerState : PlayerArray)
     {
@@ -6977,20 +6986,20 @@ AController* UFortCheatManager::FindCheatTargetController(const UObject* WorldCo
         const std::wstring Candidate = Lower(PlayerName.ToStdString());
         if (Candidate == Wanted)
         {
-            Exact.emplace_back(Controller, PlayerName);
+            Exact.Emplace(Controller, PlayerName);
         }
         else if (Candidate.starts_with(Wanted))
         {
-            Prefixed.emplace_back(Controller, PlayerName);
+            Prefixed.Emplace(Controller, PlayerName);
         }
     }
 
-    const std::vector<std::pair<AController*, FString>>& Matches = !Exact.empty() ? Exact : Prefixed;
-    if (Matches.size() == 1)
+    const TArray<std::pair<AController*, FString>>& Matches = Exact.Num() > 0 ? Exact : Prefixed;
+    if (Matches.Num() == 1)
     {
-        return Matches.front().first;
+        return Matches[0].first;
     }
-    if (Matches.empty())
+    if (Matches.Num() == 0)
     {
         OutError = FString::Printf(TEXT("No player called '%s'"), *Name);
         return nullptr;
@@ -7000,7 +7009,7 @@ AController* UFortCheatManager::FindCheatTargetController(const UObject* WorldCo
     {
         Names += (Names.empty() ? L"" : L", ") + PlayerName.ToStdString();
     }
-    OutError = FString::Printf(TEXT("'%s' matches %d players (%s); give more of the name"), *Name, static_cast<int32_t>(Matches.size()), Names.c_str());
+    OutError = FString::Printf(TEXT("'%s' matches %d players (%s); give more of the name"), *Name, static_cast<int32_t>(Matches.Num()), Names.c_str());
     return nullptr;
 }
 
@@ -7543,7 +7552,7 @@ void UFortCheatManager::ListSpawnGroups()
 #if WITH_SERVER_CODE
     // 4.1's (0xF35AC0) prints the spawn groups SpawnAIGroup takes on the server's own screen and log, where the player
     // doesn't see them: here they answer the player, by the names SpawnAIGroup finds them by.
-    std::vector<FCheatAsset> Assets = ListAssets({ L"FortAISpawnGroup" });
+    TArray<FCheatAsset> Assets = ListAssets({ L"FortAISpawnGroup" });
     std::sort(Assets.begin(), Assets.end(), [](const FCheatAsset& A, const FCheatAsset& B) { return A.Name < B.Name; });
     Reply(TEXT("Valid spawn group names that can be spawned with SpawnAIGroup:"));
     for (const FCheatAsset& Asset : Assets)

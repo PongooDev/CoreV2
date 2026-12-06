@@ -48,13 +48,39 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
         CacheBusDropPOIs();
         CacheOnGroundPOIs();
     }
-    if (InBotMutator && FCoreAthenaBotManager::HasNativePlayerBots())
+    if (InBotMutator)
+    {
+        StartBotMutatorServices();
+    }
+#endif
+}
+
+void UFortServerBotManagerAthena::StartBotMutatorServices()
+{
+#if WITH_SERVER_CODE
+    if (CachedBotMutator && FCoreAthenaBotManager::HasNativePlayerBots())
     {
         BuildSupportedItemList();
         PopulateLootOctree();
         StartSupplyDropStatusUpdates();
         PickNextBotTeam();
     }
+#endif
+}
+
+void UFortServerBotManagerAthena::StartBotMutatorServicesNextTick()
+{
+#if WITH_SERVER_CODE
+    // AFortAthenaMutator_Bots::BeginPlay (11.30 0x163A270) calls the build's SetBotMutator right after the manager comes
+    // back from CreateServerBotManager; the services need its CachedBotMutator, and a set one makes it refuse ("Bot
+    // Mutator already present!"), so they wait a tick.
+    AFortGameModeAthena* const GameMode = CachedGameMode;
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &UFortServerBotManagerAthena::StartBotMutatorServices));
 #endif
 }
 

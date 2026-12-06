@@ -5117,7 +5117,12 @@ void AFortGameModeAthena::CreateServerBotManagerCall(AFortGameModeAthena* GameMo
 
 UObject* AFortGameModeAthena::CreateServerBotManagerReturnCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass)
 {
-    return GameMode ? GameMode->CreateServerBotManager(InServerBotManagerClass, nullptr) : nullptr;
+    UObject* const Manager = GameMode ? GameMode->CreateServerBotManager(InServerBotManagerClass, nullptr) : nullptr;
+    if (Manager)
+    {
+        static_cast<UFortServerBotManagerAthena*>(Manager)->StartBotMutatorServicesNextTick();
+    }
+    return Manager;
 }
 
 void AFortGameModeAthena::AircraftPhasePlayerCleanupCall(AController* Controller, uint8_t InQuickBar, int32_t Slot, float ActivateDelay, bool bUpdatePreviousFocusedSlot)

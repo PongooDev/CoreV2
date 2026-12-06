@@ -17459,19 +17459,6 @@ uint8_t* Finder::PawnDiedInventoryDropCall()
                 Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex = DropSlot + 1;
                 Log::Info(L"Finder: AFortPlayerController::DropItemsOnPawnDestruction is slot 0x{:X}, ShouldDropItemsBasedOnTags slot 0x{:X} (0x{:X})", DropSlot, DropSlot + 1, TagCheck - Finder::ImageBase());
             }
-            for (const uintptr_t BackpackRef : Finder::StringRefs(L"Removing %d items from inventory on death"))
-            {
-                const int32_t BackpackIndex = FirstVTableIndex(ZoneVTable, Finder::FunctionStart(BackpackRef));
-                if (BackpackIndex >= 0)
-                {
-                    Natives::AFortPlayerController_HandleBackpackDropIndex = BackpackIndex;
-                    break;
-                }
-            }
-            if (Natives::AFortPlayerController_HandleBackpackDropIndex >= 0)
-            {
-                Log::Info(L"Finder: AFortPlayerController::HandleBackpackDrop is slot 0x{:X}", Natives::AFortPlayerController_HandleBackpackDropIndex);
-            }
             return reinterpret_cast<uint8_t*>(StubCalls[0]);
         }
     }

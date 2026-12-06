@@ -656,9 +656,6 @@ namespace Natives
     // after the stripped DropItemsOnPawnDestruction (21.40 887/886; 11.20 0x359, 0x1C41020). Only where the handler's
     // stripped drop is a virtual call (2.5+); -1 before, where the drop's slot isn't named by its call.
     inline int32_t AFortPlayerController_ShouldDropItemsBasedOnTagsIndex = -1;
-    // AFortPlayerController::HandleBackpackDrop(AFortPlayerPawn*) (21.40 slot 896; 1.7.2 0x2C0 0x80DB20, 11.20 0x362
-    // 0x1C17CE0), intact, by its "Removing %d items from inventory on death" log.
-    inline int32_t AFortPlayerController_HandleBackpackDropIndex = -1;
     inline void (*AFortPickup_SetPickupTarget)(AFortPickup* Pickup, AFortPawn* PickupTarget, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound) = nullptr;
     // The pickup's IFortInteractInterface::CanInteract(const FInteractionType&) slot, in the interface's own vtable.
     inline int32_t IFortInteractInterface_CanInteractIndex = -1;

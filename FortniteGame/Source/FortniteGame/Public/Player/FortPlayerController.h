@@ -405,9 +405,8 @@ public:
     // 21.40's virtual (slot 886; 11.20 slot 0x358), the shared empty function in every client build. Save the World's
     // death drop; Battle Royale's controllers drop their own way (AFortPlayerControllerAthena::DropInventoryOnDeath).
     void DropItemsOnPawnDestruction(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags, AFortPawn* Pawn, bool* bOutDroppedBackpack);
-    // The build's own (intact) virtuals the drop asks; true / false where the build's slot isn't known.
+    // The build's own (intact) virtual the drop asks; true where the build's slot isn't known.
     bool ShouldDropItemsBasedOnTags(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags);
-    bool HandleBackpackDrop(AFortPlayerPawn* Pawn);
     bool ModDurability(const FGuid& ItemGuid, float DurabilityMod, bool bForceSet);
     bool HandleItemZeroDurability(const FGuid& ItemGuid);
     bool DisassembleInventoryItem(const FGuid& ItemGuid, int32_t Count = 1);

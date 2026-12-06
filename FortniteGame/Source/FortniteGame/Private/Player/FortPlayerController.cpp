@@ -2410,7 +2410,7 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
     // Stripped in every client build (11.20 slot 0x358: the shared empty function; AFortPlayerControllerZone's pawn-death
     // handler 0x1C67990 calls it at 0x1C67B34 with Death, MyFortPawn and its death report's bDroppedBackpack). No build
     // keeps the body, so its flow is a best guess from what is left around it: the intact ShouldDropItemsBasedOnTags (the
-    // next slot) and HandleBackpackDrop, which nothing calls any more, and the definitions' bDropOnDeath / bDropOnLogout,
+    // next slot) and the definitions' bDropOnDeath / bDropOnLogout,
     // which nothing reads (21.40 adds ShouldAlwaysDropItemOnDeathOrLogout(const UFortWorldItem*, bool) for them). The
     // items flagged leave as whole stacks, each its own pickup tossed around the pawn, as Core's other death drops.
     // Only the Death call reaches here (the Logout callers, 11.20 0x17E94DE / 0x1C2DE7C, keep the stub).
@@ -2476,17 +2476,12 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
         }
     }
 
-    // The game mode's DeathPenaltyData decides what goes into the backpack (11.20: every Percent*ToDrop is 0, the
-    // UFortGameDeathPenalty constructor's 0x178E850 default, so it drops none).
-    const bool bDroppedBackpack = HandleBackpackDrop(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn)));
-    if (bOutDroppedBackpack)
+    // 21.40's HandleBackpackDrop (slot 896; 11.20 0x362 0x1C17CE0, 1.7.2 0x2C0; intact) isn't called: nothing shows Epic's
+    // death ran it, and an older build's DeathPenaltyData could take resources players keep today. bDroppedBackpack stays false.
+    if (Drops.Num() > 0)
     {
-        *bOutDroppedBackpack = bDroppedBackpack;
-    }
-    if (Drops.Num() > 0 || bDroppedBackpack)
-    {
-        UE_LOG(LogFort, Log, TEXT("DropItemsOnPawnDestruction: %s died and dropped %d of %d items (bDropOnDeath)%s%s"), *GetName(), Dropped, Drops.Num(),
-            Destroyed > 0 ? *FString::Printf(TEXT(", %d destroyed by their DropBehavior"), Destroyed) : TEXT(""), bDroppedBackpack ? TEXT(", and a backpack") : TEXT(""));
+        UE_LOG(LogFort, Log, TEXT("DropItemsOnPawnDestruction: %s died and dropped %d of %d items (bDropOnDeath)%s"), *GetName(), Dropped, Drops.Num(),
+            Destroyed > 0 ? *FString::Printf(TEXT(", %d destroyed by their DropBehavior"), Destroyed) : TEXT(""));
     }
 #endif
 }
@@ -2496,11 +2491,6 @@ bool AFortPlayerController::ShouldDropItemsBasedOnTags(EPawnDestructionReason Re
     // Before 2.5 the stripped drop is a direct call, which names no slot: no tag stops the drop there.
     return Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex < 0 || !DamageTags
         || CallVirtual<bool>(this, Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex, static_cast<int32_t>(Reason), DamageTags);
-}
-
-bool AFortPlayerController::HandleBackpackDrop(AFortPlayerPawn* Pawn)
-{
-    return Pawn && Natives::AFortPlayerController_HandleBackpackDropIndex >= 0 && CallVirtual<bool>(this, Natives::AFortPlayerController_HandleBackpackDropIndex, Pawn);
 }
 
 void AFortPlayerController::DropItemsOnPawnDestructionCall(AFortPlayerController* Controller, EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags, AFortPawn* Pawn, bool* bOutDroppedBackpack)

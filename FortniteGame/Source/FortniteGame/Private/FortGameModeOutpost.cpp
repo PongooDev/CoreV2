@@ -7,48 +7,52 @@
 #include "FortZoneTheme.h"
 #include "GameThread.h"
 #include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
+#include "UObject/Class.h"
+#include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <cstdlib>
-#include <cwctype>
 #include <format>
-#include <memory>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortOutpost, Log, All);
 
 namespace
 {
-    // How often a running Storm Shield checks its structure limit (a timer on the world's timer manager), how often it
-    // asks the backend again, so a change in the admin panel reaches it, and how long it waits for its zone theme before
-    // saying it has none.
-    constexpr float CheckInterval = 1.0f;
-    constexpr auto AskInterval = std::chrono::seconds(30);
-    constexpr auto ThemeWait = std::chrono::seconds(60);
+    // How often a running Storm Shield asks the backend for its limit again, so a change in the admin panel reaches it:
+    // Core's limit, and the backend has no push for it. A looping timer on the world's timer manager.
+    constexpr float AskInterval = 30.0f;
+    // Only where Core's native can't be added to the game mode's OnHandleMatchHasStarted (KeepStructureLimitAtMatchStart):
+    // the limit is then checked on a timer this many seconds apart, so the game's own store of it at the match's start
+    // (ApplyStructureLimit) doesn't stay.
+    constexpr float FallbackCheckInterval = 1.0f;
 
+    // One Storm Shield runs per server.
     struct FStructureLimitWatch
     {
-        std::chrono::steady_clock::time_point Started = std::chrono::steady_clock::now();
-        std::chrono::steady_clock::time_point NextAsk{};
+        FWeakObjectPtr GameMode;
+        // Each KeepStructureLimit's own: a backend answer to an earlier one is dropped.
+        int32_t Serial = 0;
         // The Storm Shield's outpost item, Outpost:outpostcore_pve_0N, once its zone theme is known.
-        std::wstring TemplateId;
+        FString TemplateId;
         bool bAsking = false;
         // The backend has no such route (one from before Core-Backend #115): it isn't asked again.
         bool bUnsupported = false;
-        bool bWarnedNoTheme = false;
         // The backend's limit, 0 while it has none (the game's own then).
         int32_t Limit = 0;
         // The game's own, from before Core changed it, to put back when the backend has none any more; -1 while
         // Core hasn't changed it.
         int32_t GameLimit = -1;
+        FTimerHandle AskTimerHandle;
+        FTimerHandle FallbackTimerHandle;
     };
+    FStructureLimitWatch Watch;
 
     AFortGameStateZone* GameStateOf(AFortGameModeOutpost* Outpost)
     {
@@ -56,43 +60,26 @@ namespace
         return World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     }
 
-    std::wstring OutpostTemplateId(AFortGameStateZone* GameState)
+    FString OutpostTemplateId(AFortGameStateZone* GameState)
     {
-        UFortZoneTheme* ZoneTheme = static_cast<UFortZoneTheme*>(GameState->ZoneTheme);
-        std::wstring Name = ZoneTheme ? ZoneTheme->GetCloudSaveItemName().ToStdString() : std::wstring();
-        std::transform(Name.begin(), Name.end(), Name.begin(), [](wchar_t Character) { return static_cast<wchar_t>(std::towlower(Character)); });
-        return Name.empty() ? Name : L"Outpost:" + Name;
+        UFortZoneTheme* ZoneTheme = GameState ? static_cast<UFortZoneTheme*>(GameState->ZoneTheme) : nullptr;
+        const FString Name = ZoneTheme ? ZoneTheme->GetCloudSaveItemName().ToLower() : FString();
+        return Name.IsEmpty() ? Name : L"Outpost:" + Name;
     }
 
-    void Ask(const std::shared_ptr<FStructureLimitWatch>& Watch)
+    // The zone theme comes with the world record (OnInitWorldRecordComplete, 1.8 0x591340), before the world is
+    // initialized; it is looked for again at the match's start where it wasn't there yet.
+    bool FindTemplateId(AFortGameModeOutpost* Outpost)
     {
-        Watch->bAsking = true;
-        BackendRequest::GetJson(std::format(L"structure limit of {}", Watch->TemplateId), L"/fortnite/api/game/v2/world/structurelimit?templateId=" + Watch->TemplateId,
-            FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Watch](uint32_t Status, const std::string& Body)
+        if (Watch.TemplateId.IsEmpty())
         {
-            // {templateId, stormShield, maxStructures}: a number, or null for the game's own. Anything else (a backend
-            // from before it, no answer) keeps what the Storm Shield has.
-            const std::string Field = Status == 200 ? BackendRequest::JsonField(Body, "maxStructures") : std::string();
-            const bool bAnswered = Field == "null" || (!Field.empty() && std::isdigit(static_cast<unsigned char>(Field[0])));
-            const int32_t Limit = bAnswered && Field != "null" ? std::clamp(std::atoi(Field.c_str()), 0, 100000) : 0;
-            // The answer comes on the HTTP thread: once onto the game thread with it.
-            GameThread::Enqueue([Watch, Status, bAnswered, Limit]()
-            {
-                Watch->bAsking = false;
-                if (Status == 404 && !Watch->bUnsupported)
-                {
-                    Watch->bUnsupported = true;
-                    UE_LOG(LogFortOutpost, Warning, TEXT("KeepStructureLimit: the backend has no structure limits (Core-Backend #115), so %s keeps the game's"), Watch->TemplateId.c_str());
-                }
-                if (bAnswered)
-                {
-                    Watch->Limit = Limit;
-                }
-            });
-        });
+            Watch.TemplateId = OutpostTemplateId(GameStateOf(Outpost));
+        }
+        return !Watch.TemplateId.IsEmpty();
     }
 
-    void Check(AFortGameModeOutpost* Outpost, const std::shared_ptr<FStructureLimitWatch>& Watch, std::chrono::steady_clock::time_point Now)
+    // Keeps the game state at the backend's limit, or puts the game's own back once the backend has none.
+    void ApplyLimit(AFortGameModeOutpost* Outpost)
     {
         AFortGameStateZone* GameState = GameStateOf(Outpost);
         int32_t Total = 0;
@@ -101,59 +88,78 @@ namespace
         {
             return;
         }
-
-        // The zone theme comes with the world record (OnInitWorldRecordComplete, 1.8 0x591340), before the world is
-        // initialized; it is looked for until it is there.
-        if (Watch->TemplateId.empty())
-        {
-            Watch->TemplateId = OutpostTemplateId(GameState);
-            if (Watch->TemplateId.empty())
-            {
-                if (!Watch->bWarnedNoTheme && Now - Watch->Started >= ThemeWait)
-                {
-                    Watch->bWarnedNoTheme = true;
-                    UE_LOG(LogFortOutpost, Warning, TEXT("KeepStructureLimit: %s's zone theme names no storm shield, so it keeps the game's structure limit (%d)"), *Outpost->GetName(), Current);
-                }
-                return;
-            }
-        }
-        if (!Watch->bAsking && !Watch->bUnsupported && Now >= Watch->NextAsk)
-        {
-            Watch->NextAsk = Now + AskInterval;
-            Ask(Watch);
-        }
-
-        if (Watch->Limit > 0 && Current != Watch->Limit)
+        if (Watch.Limit > 0 && Current != Watch.Limit)
         {
             // What the game had: its constructor's 3000, or the owner's homebase Manor_StructureCap if
             // ApplyStructureLimit (HandleMatchHasStarted, 0x58AF90) found one. The admin's limit wins over both.
-            Watch->GameLimit = Current;
-            GameState->SetMaxPlayerStructures(Watch->Limit);
-            UE_LOG(LogFortOutpost, Log, TEXT("KeepStructureLimit: %s holds %d structures (the backend's, was %d), %d placed"), Watch->TemplateId.c_str(), Watch->Limit, Current, Total);
+            Watch.GameLimit = Current;
+            GameState->SetMaxPlayerStructures(Watch.Limit);
+            UE_LOG(LogFortOutpost, Log, TEXT("KeepStructureLimit: %s holds %d structures (the backend's, was %d), %d placed"), *Watch.TemplateId, Watch.Limit, Current, Total);
         }
-        else if (Watch->Limit == 0 && Watch->GameLimit >= 0)
+        else if (Watch.Limit == 0 && Watch.GameLimit >= 0)
         {
-            if (Current != Watch->GameLimit)
+            if (Current != Watch.GameLimit)
             {
-                GameState->SetMaxPlayerStructures(Watch->GameLimit);
-                UE_LOG(LogFortOutpost, Log, TEXT("KeepStructureLimit: %s is back at the game's structure limit (%d), %d placed"), Watch->TemplateId.c_str(), Watch->GameLimit, Total);
+                GameState->SetMaxPlayerStructures(Watch.GameLimit);
+                UE_LOG(LogFortOutpost, Log, TEXT("KeepStructureLimit: %s is back at the game's structure limit (%d), %d placed"), *Watch.TemplateId, Watch.GameLimit, Total);
             }
-            Watch->GameLimit = -1;
+            Watch.GameLimit = -1;
         }
     }
 
-    // The check, then the next one CheckInterval seconds on, until the zone ends.
-    void CheckStructureLimit(FWeakObjectPtr GameMode, std::shared_ptr<FStructureLimitWatch> State)
+    void Ask()
     {
-        AFortGameModeOutpost* Outpost = static_cast<AFortGameModeOutpost*>(GameMode.Get());
+        if (Watch.bAsking || Watch.bUnsupported || Watch.TemplateId.IsEmpty())
+        {
+            return;
+        }
+        Watch.bAsking = true;
+        const int32_t Serial = Watch.Serial;
+        BackendRequest::GetJson(std::format(L"structure limit of {}", *Watch.TemplateId), L"/fortnite/api/game/v2/world/structurelimit?templateId=" + Watch.TemplateId.ToStdString(),
+            FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Serial](uint32_t Status, const std::string& Body)
+        {
+            // {templateId, stormShield, maxStructures}: a number, or null for the game's own. Anything else (a backend
+            // from before it, no answer) keeps what the Storm Shield has.
+            const std::string Field = Status == 200 ? BackendRequest::JsonField(Body, "maxStructures") : std::string();
+            const bool bAnswered = Field == "null" || (!Field.empty() && std::isdigit(static_cast<unsigned char>(Field[0])));
+            const int32_t Limit = bAnswered && Field != "null" ? FMath::Clamp(std::atoi(Field.c_str()), 0, 100000) : 0;
+            // The answer comes on the HTTP thread: once onto the game thread with it.
+            GameThread::Enqueue([Serial, Status, bAnswered, Limit]()
+            {
+                if (Serial != Watch.Serial)
+                {
+                    return;
+                }
+                Watch.bAsking = false;
+                if (Status == 404 && !Watch.bUnsupported)
+                {
+                    Watch.bUnsupported = true;
+                    UE_LOG(LogFortOutpost, Warning, TEXT("KeepStructureLimit: the backend has no structure limits (Core-Backend #115), so %s keeps the game's"), *Watch.TemplateId);
+                }
+                if (bAnswered)
+                {
+                    Watch.Limit = Limit;
+                }
+                ApplyLimit(static_cast<AFortGameModeOutpost*>(Watch.GameMode.Get()));
+            });
+        });
+    }
+
+    // The fallback's check, then the next one FallbackCheckInterval seconds on, until the zone ends.
+    void CheckStructureLimit()
+    {
+        AFortGameModeOutpost* Outpost = static_cast<AFortGameModeOutpost*>(Watch.GameMode.Get());
         UWorld* World = Outpost ? Outpost->GetWorld() : nullptr;
         if (!World)
         {
             return;
         }
-        Check(Outpost, State, std::chrono::steady_clock::now());
-        FTimerHandle CheckTimerHandle;
-        World->GetTimerManager().SetTimer(CheckTimerHandle, FTimerDelegate::CreateLambda([GameMode, State]() { CheckStructureLimit(GameMode, State); }), CheckInterval, false);
+        if (Watch.TemplateId.IsEmpty() && FindTemplateId(Outpost))
+        {
+            Ask();
+        }
+        ApplyLimit(Outpost);
+        World->GetTimerManager().SetTimer(Watch.FallbackTimerHandle, FTimerDelegate::CreateLambda([]() { CheckStructureLimit(); }), FallbackCheckInterval, false);
     }
 }
 
@@ -186,15 +192,87 @@ void AFortGameModeOutpost::KeepStructureLimit()
     // sets that attribute's number: only game data effects raise it, by fixed amounts (GE_Outpost_Static_Core_1 +3000,
     // which no OutpostCore_PvE_0N's StaticGameplayEffectsByLevel names), and it is the owner's account's, the same in
     // every Storm Shield. So the server asks the backend for its Storm Shield's limit, by the zone theme's
-    // CloudSaveItemDefinition (Outpost:outpostcore_pve_01..04: Stonewood to Twine Peaks), and keeps the game state at it,
-    // checked once a second and asked again every 30 seconds. Without one the game's own limit stays.
-    // The checks stay on a timer, as nothing the game broadcasts marks the moments that matter. The limit is Core's
-    // (Epic's game has no admin limit to keep), and the backend has no push for a change in the admin panel. The game's
-    // own store of the limit, ApplyStructureLimit, runs after the only match-start event: AFortGameModeOutpost's
+    // CloudSaveItemDefinition (Outpost:outpostcore_pve_01..04: Stonewood to Twine Peaks), and keeps the game state at it.
+    // The limit is set when the backend answers and again after the game's own store of it: AFortGameModeOutpost's
     // HandleMatchHasStarted (5.30 0xE28FB0) calls its super's first, whose OnHandleMatchHasStarted broadcast (0xE291AF)
-    // comes before ApplyStructureLimit (0xE17270), which broadcasts nothing. And no game state has a structure placed or
-    // destroyed event (5.30's AFortGameStateZone's only delegates are OnScoreTotalsChanged and
-    // OnNumSurvivorsRescuedChangedDelegate; AFortGameStateOutpost has none).
-    CheckStructureLimit(FWeakObjectPtr(this), std::make_shared<FStructureLimitWatch>());
+    // comes before ApplyStructureLimit (0xE17270), so the broadcast's handler sets it on the next tick. No game state has
+    // a structure placed or destroyed event, and nothing else changes the limit.
+    UWorld* const World = GetWorld();
+    if (!World)
+    {
+        return;
+    }
+    World->GetTimerManager().ClearTimer(Watch.AskTimerHandle);
+    World->GetTimerManager().ClearTimer(Watch.FallbackTimerHandle);
+    const int32_t Serial = Watch.Serial + 1;
+    Watch = FStructureLimitWatch();
+    Watch.Serial = Serial;
+    Watch.GameMode = FWeakObjectPtr(this);
+    FindTemplateId(this);
+    Ask();
+    World->GetTimerManager().SetTimer(Watch.AskTimerHandle, FTimerDelegate::CreateLambda([]() { Ask(); }), AskInterval, true);
+    if (KeepStructureLimitAtMatchStartFunction && HasOnHandleMatchHasStarted())
+    {
+        FMulticastScriptDelegate& MatchHasStarted = OnHandleMatchHasStarted;
+        MatchHasStarted.AddUniqueDynamic(this, KeepStructureLimitAtMatchStartFunction->GetFName());
+        return;
+    }
+    UE_LOG(LogFortOutpost, Log, TEXT("KeepStructureLimit: %s can't be told when the match starts, so its limit is checked every %.0f s"), *GetName(), FallbackCheckInterval);
+    CheckStructureLimit();
+#endif
+}
+
+void AFortGameModeOutpost::KeepStructureLimitAtMatchStart()
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = GetWorld();
+    if (!World)
+    {
+        return;
+    }
+    if (Watch.TemplateId.IsEmpty())
+    {
+        if (!FindTemplateId(this))
+        {
+            UE_LOG(LogFortOutpost, Warning, TEXT("KeepStructureLimit: %s's zone theme names no storm shield, so it keeps the game's structure limit"), *GetName());
+            World->GetTimerManager().ClearTimer(Watch.AskTimerHandle);
+            return;
+        }
+        Ask();
+    }
+    // After ApplyStructureLimit, which runs once this broadcast is back in HandleMatchHasStarted.
+    const FWeakObjectPtr WeakThis(this);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis]()
+    {
+        if (WeakThis.Get() == Watch.GameMode.Get())
+        {
+            ApplyLimit(static_cast<AFortGameModeOutpost*>(WeakThis.Get()));
+        }
+    }));
+#endif
+}
+
+DEFINE_FUNCTION(AFortGameModeOutpost::execKeepStructureLimitAtMatchStart)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    // Once: the binding goes as it runs (the broadcast calls a copy of the list).
+    AFortGameModeOutpost* const Outpost = static_cast<AFortGameModeOutpost*>(Context);
+    FMulticastScriptDelegate& MatchHasStarted = Outpost->OnHandleMatchHasStarted;
+    MatchHasStarted.RemoveDynamic(Outpost, KeepStructureLimitAtMatchStartFunction->GetFName());
+    Outpost->KeepStructureLimitAtMatchStart();
+    P_NATIVE_END;
+}
+
+void AFortGameModeOutpost::HookNatives()
+{
+#if WITH_SERVER_CODE
+    // The game mode's own OnHandleMatchHasStarted calls it on itself through the class's FuncMap. Its signature has no
+    // parameters.
+    const UProperty* Property = StaticClass() && HasOnHandleMatchHasStarted() && Finder::ResolveClassFunctionMap()
+        ? AFortGameModeZone::StaticClass()->FindPropertyByName(FName(L"OnHandleMatchHasStarted")) : nullptr;
+    const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    KeepStructureLimitAtMatchStartFunction = Signature ? StaticClass()->AddNativeFunction(L"KeepStructureLimitAtMatchStart", &execKeepStructureLimitAtMatchStart, Signature) : nullptr;
 #endif
 }

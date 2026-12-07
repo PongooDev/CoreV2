@@ -27,6 +27,7 @@
 #include "FortGameInstance.h"
 #include "FortGameMode.h"
 #include "Templates/Casts.h"
+#include "FortGameModeOutpost.h"
 #include "FortGameModeZone.h"
 #include "Athena/AthenaFillFloor.h"
 #include "Athena/AthenaMarkerComponent.h"
@@ -570,6 +571,11 @@ static void InstallHooks()
         if (!Configuration::Get().IsBattleRoyale())
         {
             AFortMission_VehicleSpawn::HookVTables();
+        }
+        // The Storm Shield's admin structure limit, set again after the game's own at the match's start.
+        if (!Configuration::Get().IsBattleRoyale())
+        {
+            AFortGameModeOutpost::HookNatives();
         }
         // The Storm King's fight reports (Mission_DUDEBRO).
         AFortGameStateBoss::HookNatives();

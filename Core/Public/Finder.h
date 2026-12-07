@@ -698,6 +698,9 @@ namespace Finder
     // AFortAthenaMutator_ButterflyEvent's pawn gathering, made for a downed pawn (its bIsDBNO at IsDBNOOffset). Null on
     // builds without the mutator, without ForceReviveFromDBNO, or that keep it.
     uint8_t* ButterflyEventForceReviveCall(ptrdiff_t IsDBNOOffset);
+    // The win's revive: AFortGameModeAthena::EndGamePhaseShared's call to the stripped ForceReviveFromDBNO for each
+    // downed player still alive (11.30 0x15199D5), found through StartEndGamePhase (Natives). Null on builds without it.
+    uint8_t* EndGamePhaseForceReviveCall(ptrdiff_t IsDBNOOffset);
     // UFortGadgetItemDefinition::ApplyGadgetData's and RemoveGadgetData's calls to the stripped AFortPlayerPawn::
     // PushAnimBPOverride / PushFootstepBankOverride and PopAnimBPOverride / PopFootstepBankOverride (6.21: 0x1022025,
     // 0x1022045, 0x103D194, 0x103D1B3), each made with the gadget's GadgetPriority. Null where not found.

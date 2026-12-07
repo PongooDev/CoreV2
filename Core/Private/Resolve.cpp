@@ -18361,6 +18361,72 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
     return Bind;
 }
 
+// cmp byte ptr [reg+IsDBNOOffset], 0 (80 /7 disp32 ib, an optional REX before it) in the bytes before the call.
+static bool ChecksIsDBNOBefore(uintptr_t Call, ptrdiff_t IsDBNOOffset)
+{
+    for (uintptr_t Site = Call - 0x18; Site + 7 <= Call; ++Site)
+    {
+        const uint8_t ModRm = Byte(Site + 1);
+        if (Byte(Site) == 0x80 && (ModRm & 0xC0) == 0x80 && ((ModRm >> 3) & 7) == 7 && (ModRm & 7) != 4
+            && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(IsDBNOOffset) && Byte(Site + 6) == 0)
+        {
+            return true;
+        }
+        // 7.40 (CL-5046157), where bIsDBNO is a bit: test byte ptr [reg+IsDBNOOffset], bit (F6 /0 disp32 ib).
+        const uint8_t Bit = Byte(Site + 6);
+        if (Byte(Site) == 0xF6 && (ModRm & 0xC0) == 0x80 && ((ModRm >> 3) & 7) == 0 && (ModRm & 7) != 4
+            && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(IsDBNOOffset) && Bit && !(Bit & (Bit - 1)))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint8_t* Finder::EndGamePhaseForceReviveCall(ptrdiff_t IsDBNOOffset)
+{
+    // 11.30 (CL-10708866): StartEndGamePhase (0x1547FF0, "%s won the match!") and the team win's check (0x15135C0, after
+    // StartEndGamePhaseTeam's "Team %d placed %d!") end in AFortGameModeAthena::EndGamePhaseShared (0x1519900): the
+    // EndGamePhaseStarted event, then for each controller in AlivePlayers (+0xDA8) a FortPlayerPawnAthena pawn is made
+    // undamageable (SetCanBeDamaged(false), 0x3EBA4E0) and, if bIsDBNO (test byte ptr [rbx+6B2h], 1), revived with
+    // ForceReviveFromDBNO: server code, so the call (0x15199D5) goes to the shared empty function. The winning squad's
+    // downed players stand up for the Victory Royale; the eliminated ones aren't in AlivePlayers.
+    const uintptr_t StartEndGamePhase = reinterpret_cast<uintptr_t>(Natives::AFortGameModeAthena_StartEndGamePhase);
+    if (!IsInText(StartEndGamePhase) || IsDBNOOffset <= 0)
+    {
+        return nullptr;
+    }
+    TArray<uintptr_t> Seen;
+    TArray<uintptr_t> Shared;
+    TArray<uintptr_t> StubCalls;
+    for (const auto& [Site, Callee] : Finder::DecodedDirectCalls(StartEndGamePhase))
+    {
+        if (!IsInText(Callee) || Finder::FunctionStart(Callee) != Callee || Seen.Contains(Callee))
+        {
+            continue;
+        }
+        Seen.Add(Callee);
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Callee))
+        {
+            if (Finder::IsStubFunction(Target) && ChecksIsDBNOBefore(Call, IsDBNOOffset))
+            {
+                Shared.Add(Callee);
+                StubCalls.Add(Call);
+            }
+        }
+    }
+    if (StubCalls.Num() != 1)
+    {
+        // Builds before the win's revive have no such call.
+        Log::Info(L"Finder: StartEndGamePhase (0x{:X}) has {} stripped calls after a bIsDBNO (+0x{:X}) check, the win revives no downed player in this build",
+            StartEndGamePhase - Finder::ImageBase(), StubCalls.Num(), IsDBNOOffset);
+        return nullptr;
+    }
+    Log::Info(L"Finder: AFortGameModeAthena::EndGamePhaseShared (0x{:X}, from StartEndGamePhase 0x{:X}) revives the alive players' downed pawns with the stripped ForceReviveFromDBNO at 0x{:X}",
+        Shared[0] - Finder::ImageBase(), StartEndGamePhase - Finder::ImageBase(), StubCalls[0] - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(StubCalls[0]);
+}
+
 uint8_t* Finder::ButterflyEventForceReviveCall(ptrdiff_t IsDBNOOffset)
 {
     // 6.21's Butterfly (CL-4526925). AFortAthenaMutator_ButterflyEvent::StartGatheringPawns (0xD3D950) runs
@@ -18389,27 +18455,7 @@ uint8_t* Finder::ButterflyEventForceReviveCall(ptrdiff_t IsDBNOOffset)
         }
     }
 
-    // cmp byte ptr [reg+IsDBNOOffset], 0 (80 /7 disp32 ib, an optional REX before it) in the bytes before the call.
-    const auto ComparesDBNO = [IsDBNOOffset](uintptr_t Call)
-    {
-        for (uintptr_t Site = Call - 0x18; Site + 7 <= Call; ++Site)
-        {
-            const uint8_t ModRm = Byte(Site + 1);
-            if (Byte(Site) == 0x80 && (ModRm & 0xC0) == 0x80 && ((ModRm >> 3) & 7) == 7 && (ModRm & 7) != 4
-                && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(IsDBNOOffset) && Byte(Site + 6) == 0)
-            {
-                return true;
-            }
-            // 7.40 (CL-5046157), where bIsDBNO is a bit: test byte ptr [reg+IsDBNOOffset], bit (F6 /0 disp32 ib).
-            const uint8_t Bit = Byte(Site + 6);
-            if (Byte(Site) == 0xF6 && (ModRm & 0xC0) == 0x80 && ((ModRm >> 3) & 7) == 0 && (ModRm & 7) != 4
-                && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(IsDBNOOffset) && Bit && !(Bit & (Bit - 1)))
-            {
-                return true;
-            }
-        }
-        return false;
-    };
+    const auto ComparesDBNO = [IsDBNOOffset](uintptr_t Call) { return ChecksIsDBNOBefore(Call, IsDBNOOffset); };
     std::vector<uintptr_t> StubCalls;
     std::vector<uintptr_t> Seen;
     uintptr_t Readying = 0;

@@ -427,7 +427,8 @@ void AFortPlayerPawnAthena::ForceReviveFromDBNO()
     // 6.21 (CL-4526925) adds ForceReviveFromDBNO (Final, BlueprintAuthorityOnly, no parameters), and its body is server
     // code: the exec (0x9F9440, shared with UFortCheatManager::EndDeimosSpawning) steps the frame and tail-jumps to the
     // shared empty function, and so does its one caller, AFortAthenaMutator_ButterflyEvent's pawn readying (0xD39600,
-    // the call at 0xD3971B, behind `if (Pawn->bIsDBNO)`). No asset calls it (6.21's client paks and its server-assets
+    // the call at 0xD3971B, behind `if (Pawn->bIsDBNO)`); by 11.30 also AFortGameModeAthena::EndGamePhaseShared, for the
+    // alive players' downed pawns at the win (0x15199D5). No asset calls it (6.21's client paks and its server-assets
     // pak). 21.40 keeps it with an AController* EventInstigator and a cheat of the same name on UFortCheatManager.
     // 🟡 The body is inferred: "force" is a revive nobody performs, and the build's own revive with the pawn's own
     // controller as the reviver is that (a self revive). It goes through Epic's ReviveFromDBNO (0x15ED220: ProcessEvent
@@ -470,8 +471,9 @@ void AFortPlayerPawnAthena::HookNatives()
 {
     // ForceReviveFromDBNO (6.21 on). Its exec steps the frame (no parameters) and tail-jumps to the native: the shared
     // empty function where the build strips it. Core's exec takes the UFunction (BlueprintAuthorityOnly callers), and
-    // the Butterfly mutator's direct call (Finder::ButterflyEventForceReviveCall) goes to Core's body, when it goes to
-    // the same stub the exec ends in. Builds without it (1.1 to 6.20) and builds that keep it are left alone.
+    // the Butterfly mutator's direct call (Finder::ButterflyEventForceReviveCall) and the win's
+    // (Finder::EndGamePhaseForceReviveCall) go to Core's body, when they go to the same stub the exec ends in.
+    // Builds without it (1.1 to 6.20) and builds that keep it are left alone.
     if (UFunction* ForceRevive = FindStaticFunction_ForceReviveFromDBNO())
     {
         const uintptr_t Exec = reinterpret_cast<uintptr_t>(ForceRevive->GetNativeFunc());
@@ -504,6 +506,18 @@ void AFortPlayerPawnAthena::HookNatives()
             {
                 Log::Error(L"Finder: AFortAthenaMutator_ButterflyEvent's revive call (+0x{:X}) goes to +0x{:X}, not ForceReviveFromDBNO's stub, so it is left as it is",
                     reinterpret_cast<uintptr_t>(ReviveCall) - Finder::ImageBase(), Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ReviveCall), 1, 5) - Finder::ImageBase());
+            }
+            // The win: AFortGameModeAthena::EndGamePhaseShared revives the alive players' downed pawns (11.30 0x15199D5).
+            uint8_t* WinReviveCall = Finder::EndGamePhaseForceReviveCall(IsDBNOOffset());
+            if (WinReviveCall && Finder::RelativeTarget(reinterpret_cast<uintptr_t>(WinReviveCall), 1, 5) == ExecNative)
+            {
+                Hooks::RedirectCall(L"AFortGameModeAthena::EndGamePhaseShared -> AFortPlayerPawnAthena::ForceReviveFromDBNO", WinReviveCall,
+                    reinterpret_cast<void*>(&ForceReviveFromDBNOHK));
+            }
+            else if (WinReviveCall)
+            {
+                Log::Error(L"Finder: EndGamePhaseShared's revive call (+0x{:X}) goes to +0x{:X}, not ForceReviveFromDBNO's stub, so it is left as it is",
+                    reinterpret_cast<uintptr_t>(WinReviveCall) - Finder::ImageBase(), Finder::RelativeTarget(reinterpret_cast<uintptr_t>(WinReviveCall), 1, 5) - Finder::ImageBase());
             }
         }
     }

@@ -4602,7 +4602,23 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
     {
         return;
     }
-    float Damage = bPickaxeEquipped ? 20.0f : Held ? Held->Damage : 20.0f;
+    // The pickaxe's swing deals its own stats row's DmgPB (FFortMeleeWeaponStats derives FFortBaseWeaponStats, like the guns'
+    // rows, read from the pickaxe definition's WeaponStatHandle). 20 is only the last resort when the row can't be read
+    // (an early build without the handle, or a definition without a row): the usual pickaxe value.
+    float Damage = 20.0f;
+    if (bPickaxeEquipped)
+    {
+        UFortWeaponItemDefinition* PickaxeWeapon = GetPickaxeWeapon();
+        float RowDamage = 0.0f;
+        if (PickaxeWeapon && ReadStat(PickaxeWeapon, L"DmgPB", RowDamage) && RowDamage > 0.0f)
+        {
+            Damage = RowDamage;
+        }
+    }
+    else if (Held)
+    {
+        Damage = Held->Damage;
+    }
     if (Held && Held->Pellets > 1 && Held->bHasSpread)
     {
         // A shotgun's pellets that passed through the target, each through the gun's spread (above).

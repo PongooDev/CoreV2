@@ -876,6 +876,68 @@ ptrdiff_t Finder::LastBroadcastDelegateOffset(uintptr_t Function)
     return Inlined >= 0 ? Inlined : InlinedAfterOne >= 0 ? InlinedAfterOne : InlinedSib >= 0 ? InlinedSib : Called;
 }
 
+ptrdiff_t Finder::UserIslandLoadingFlagOffset(uintptr_t PlotLoadComplete, uintptr_t DecrementExec)
+{
+    // UFortLevelSaveComponent::OnPlotLoadComplete's end (10.40 0x1623070, 11.40 0x1A7D990): cmp byte ptr [rdi+disp32], 0;
+    // (restores); jz; mov rcx, [rdi+0A0h]; call (the volume manager); test rax, rax; jz; mov rcx, rax; call
+    // AFortVolumeManager::DecrementUserIslandLoading; lea rcx, [rdi+...]; mov byte ptr [rdi+disp32], 0. The decrement is the
+    // target of the UFunction's exec's tail jump that the function also calls. 11.40: disp32 0x430.
+    if (!PlotLoadComplete || !DecrementExec)
+    {
+        return -1;
+    }
+    // The exec is a leaf thunk without unwind data (11.40 0x258D180: steps the frame's Code, jmp the function), so it is
+    // decoded straight from its start rather than by its function bounds.
+    std::vector<uintptr_t> Targets;
+    for (uintptr_t At = DecrementExec; At < DecrementExec + 0x40 && IsReadable(reinterpret_cast<const void*>(At), 16);)
+    {
+        hde64s Instruction{};
+        const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(At), &Instruction);
+        if (!Length || (Instruction.flags & F_ERROR))
+        {
+            break;
+        }
+        if ((Instruction.opcode == 0xE8 || Instruction.opcode == 0xE9) && !(Instruction.flags & F_PREFIX_66))
+        {
+            Targets.push_back(RelativeTarget(At, 1, 5));
+        }
+        if (Instruction.opcode == 0xE9 || Instruction.opcode == 0xC3)
+        {
+            break;
+        }
+        At += Length;
+    }
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = DecodedDirectCalls(PlotLoadComplete);
+    for (const uintptr_t Decrement : Targets)
+    {
+        for (const auto& [Site, Target] : Calls)
+        {
+            if (Target != Decrement)
+            {
+                continue;
+            }
+            for (uintptr_t At = Site - 7; At + 0x48 > Site && At >= PlotLoadComplete; --At)
+            {
+                const uint8_t* const Compare = reinterpret_cast<const uint8_t*>(At);
+                if (!IsReadable(Compare, 7) || Compare[0] != 0x80 || Compare[1] < 0xB8 || Compare[1] > 0xBF || Compare[1] == 0xBC || Compare[6] != 0x00)
+                {
+                    continue;
+                }
+                const int32_t Displacement = *reinterpret_cast<const int32_t*>(At + 2);
+                for (uintptr_t Clear = Site + 5; Clear < Site + 0x20; ++Clear)
+                {
+                    const uint8_t* const Store = reinterpret_cast<const uint8_t*>(Clear);
+                    if (IsReadable(Store, 7) && Store[0] == 0xC6 && Store[1] == Compare[1] - 0x38 && *reinterpret_cast<const int32_t*>(Clear + 2) == Displacement && Store[6] == 0x00)
+                    {
+                        return Displacement > 0 ? Displacement : -1;
+                    }
+                }
+            }
+        }
+    }
+    return -1;
+}
+
 uintptr_t Finder::NextCall(uintptr_t From, size_t MaxDistance)
 {
     if (!From)

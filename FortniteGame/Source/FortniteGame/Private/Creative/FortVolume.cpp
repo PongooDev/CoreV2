@@ -204,6 +204,12 @@ bool AFortVolumeManager::AreIslandsLoading() const
     return Result && *Result;
 }
 
+void AFortVolumeManager::IncrementUserIslandLoading()
+{
+    Reflection::FParams Params(FindStaticFunction_IncrementUserIslandLoading(), true);
+    Params.Call(this);
+}
+
 namespace
 {
     // The volume manager's TQueue's node: NextNode, then the item (TWeakObjectPtr<ULevelSaveRecord>, bool

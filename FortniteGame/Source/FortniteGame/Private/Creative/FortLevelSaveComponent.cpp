@@ -705,6 +705,19 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
         return;
     }
 
+    // 10.40's intact load (0x1FDF250) counts the load on the volume manager here, so the match doesn't start
+    // (ReadyToStartMatch: AreIslandsLoading) before the hub and featured islands are in; OnPlotLoadComplete undoes it. Core
+    // skips a second count while one is open (Epic's sets the flag again), so a load that replaces one can't leak it.
+    const ptrdiff_t CountedOffset = Natives::UFortLevelSaveComponent_UserIslandLoadingOffset;
+    if (CountedOffset > 0 && !*(reinterpret_cast<uint8_t*>(this) + CountedOffset))
+    {
+        if (AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(this))
+        {
+            *(reinterpret_cast<uint8_t*>(this) + CountedOffset) = 1;
+            VolumeManager->IncrementUserIslandLoading();
+        }
+    }
+
     // The player's island the volume had is saved and checked in first.
     if (static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot))
     {
@@ -944,9 +957,16 @@ void UFortLevelSaveComponent::HookLoadPlotFromMnemonic()
         Calls += Hooks::RedirectCall(L"UFortLevelSaveComponent::LoadPlotFromMnemonic", reinterpret_cast<uint8_t*>(Site), reinterpret_cast<void*>(&LoadPlotFromMnemonicHK)) ? 1 : 0;
     }
     Natives::UFortLevelSaveComponent_LoadPlotFromMnemonicStripped = bRestored;
+    UFunction* const Decrement = bRestored ? AFortVolumeManager::FindStaticFunction_DecrementUserIslandLoading() : nullptr;
+    if (Decrement && AFortVolumeManager::FindStaticFunction_IncrementUserIslandLoading())
+    {
+        Natives::UFortLevelSaveComponent_UserIslandLoadingOffset = Finder::UserIslandLoadingFlagOffset(
+            reinterpret_cast<uintptr_t>(Natives::UFortLevelSaveComponent_OnPlotLoadComplete), reinterpret_cast<uintptr_t>(Decrement->GetNativeFunc()));
+    }
     const auto Address = [](uintptr_t Function) { return Function ? Function - Finder::ImageBase() : 0; };
-    const std::wstring Parts = std::format(L"ClearLevelRecordAsync 0x{:X}, AFortVolume::SetVolumeStateAsync 0x{:X}, UAsyncTaskQueue::IsEmpty 0x{:X}", Address(Clear),
-        Address(reinterpret_cast<uintptr_t>(Natives::AFortVolume_SetVolumeStateAsync)), Address(reinterpret_cast<uintptr_t>(Natives::UAsyncTaskQueue_IsEmpty)));
+    const std::wstring Parts = std::format(L"ClearLevelRecordAsync 0x{:X}, AFortVolume::SetVolumeStateAsync 0x{:X}, UAsyncTaskQueue::IsEmpty 0x{:X}, island loading flag {}", Address(Clear),
+        Address(reinterpret_cast<uintptr_t>(Natives::AFortVolume_SetVolumeStateAsync)), Address(reinterpret_cast<uintptr_t>(Natives::UAsyncTaskQueue_IsEmpty)),
+        Natives::UFortLevelSaveComponent_UserIslandLoadingOffset > 0 ? std::format(L"+0x{:X}", Natives::UFortLevelSaveComponent_UserIslandLoadingOffset) : std::wstring(L"not found"));
     if (!Calls)
     {
         Log::Error(L"Finder: UFortLevelSaveComponent::LoadPlotFromMnemonic (0x{:X}) is stripped and {}, so featured rifts don't load: {}", Address(Load),

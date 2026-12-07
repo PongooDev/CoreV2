@@ -189,6 +189,9 @@ namespace Finder
     // inc dword ptr [r14+14h], the invocation list's lock count) wins over a call of the out-of-line one (UE 4.16-4.20:
     // lea rcx, [rdx+2D0h]; call). -1 when neither is there.
     ptrdiff_t LastBroadcastDelegateOffset(uintptr_t Function);
+    // The UFortLevelSaveComponent flag OnPlotLoadComplete reads before it calls AFortVolumeManager::DecrementUserIslandLoading
+    // and clears after (the load counted on the volume manager); -1 when the function has no such end.
+    ptrdiff_t UserIslandLoadingFlagOffset(uintptr_t PlotLoadComplete, uintptr_t DecrementExec);
     uintptr_t NextCall(uintptr_t From, size_t MaxDistance);
     std::vector<std::pair<uintptr_t, uintptr_t>> DirectCalls(uintptr_t Begin, uintptr_t End);
     // Every `call rel32` of the function's pieces, decoded instruction by instruction (a byte scan also takes an E8 inside

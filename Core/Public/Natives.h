@@ -1777,6 +1777,10 @@ namespace Natives
     // broadcast). CloudLoadFinished calls it when the volume's queue is empty; BeginRestrictedPlotLoad binds it as the
     // queue's completion for when the apply step is still queued.
     inline void (*UFortLevelSaveComponent_OnPlotLoadComplete)(UObject* This, const void* Result) = nullptr;
+    // The component's flag for a load counted on AFortVolumeManager (IncrementUserIslandLoading): the intact
+    // LoadPlotFromMnemonic sets it and increments (10.40 CL-9380822 +0x3C0); OnPlotLoadComplete decrements and clears it
+    // (11.40 CL-11039906 0x1A7D990, +0x430). From Finder::UserIslandLoadingFlagOffset; -1 where not found.
+    inline ptrdiff_t UFortLevelSaveComponent_UserIslandLoadingOffset = -1;
     // AFortVolumeManager's queue of records to spawn, TQueue<(TWeakObjectPtr<ULevelSaveRecord>, bool bComplexShouldSpawn)>:
     // the offset of its Tail (the consumer side; Head is 8 before). ApplyLevelSaveToWorld (11.00 CL-9562734 0x1548730)
     // only enqueues while Tail->NextNode is set and starts the spawn otherwise; FinishedSpawningCurrentLevelRecord

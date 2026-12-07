@@ -207,7 +207,9 @@ void ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(UWorld* World)
     {
         bRebootEnabled = Enabled.Take<bool>(L"ReturnValue");
     }
-    const bool bRepData = bRebootEnabled && AFortGameStateAthena::HasSpawnMachineRepData() && Member_SpawnMachineState.IsAvailable() && Member_IndexIntoGameState.IsAvailable();
+    // 10.00 renamed the van's IndexIntoGameState to HandleIntoGameState (and gave the item a SpawnMachineRepDataHandle):
+    // without either link no item was listed there, and the card carrier's map showed no van (CoreV2 #988).
+    const bool bRepData = bRebootEnabled && AFortGameStateAthena::HasSpawnMachineRepData() && Member_SpawnMachineState.IsAvailable() && (HasRepDataIndex() || HasRepDataHandle());
     // 8.00 and older have no SpawnMachineRepData (#939): the member is read only where it exists.
     FSpawnMachineRepDataArray* RepData = bRepData ? &static_cast<FSpawnMachineRepDataArray&>(GameState->SpawnMachineRepData) : nullptr;
     TStructArray<FSpawnMachineRepData>* Items = RepData ? &static_cast<TStructArray<FSpawnMachineRepData>&>(RepData->SpawnMachineRepDataArray) : nullptr;
@@ -238,8 +240,19 @@ void ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(UWorld* World)
             FSpawnMachineRepData& Item = Items->AddDefaulted();
             Item.Location = SpawnMachine->GetTransform().GetLocation();
             Item.SpawnMachineState = SpawnMachine->SpawnMachineState;
+            // Epic's handle source is stripped with the rest of the server's listing; the item's index is unique for the
+            // match, as a handle has to be. The clients draw every item and mark the closest by its index (11.50's
+            // resurrection component, image +0x179F600) and need no handle.
+            if (HasRepDataIndex())
+            {
+                SpawnMachine->IndexIntoGameState = Index;
+            }
+            else
+            {
+                Item.SpawnMachineRepDataHandle = Index;
+                SpawnMachine->HandleIntoGameState = Index;
+            }
             RepData->MarkItemDirty(Item);
-            SpawnMachine->IndexIntoGameState = Index;
             ++Listed;
         }
     }
@@ -258,11 +271,31 @@ void ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(UWorld* World)
 void ABuildingGameplayActorSpawnMachine::UpdateSpawnMachineRepData()
 {
 #if WITH_SERVER_CODE
-    AFortGameStateAthena* GameState = Member_IndexIntoGameState.IsAvailable() ? GetAthenaGameState() : nullptr;
-    const int32_t Index = GameState ? static_cast<int32_t>(IndexIntoGameState) : -1;
-    FSpawnMachineRepDataArray* RepData = Index >= 0 ? &static_cast<FSpawnMachineRepDataArray&>(GameState->SpawnMachineRepData) : nullptr;
+    AFortGameStateAthena* GameState = HasRepDataIndex() || HasRepDataHandle() ? GetAthenaGameState() : nullptr;
+    FSpawnMachineRepDataArray* RepData = GameState ? &static_cast<FSpawnMachineRepDataArray&>(GameState->SpawnMachineRepData) : nullptr;
     TStructArray<FSpawnMachineRepData>* Items = RepData ? &static_cast<TStructArray<FSpawnMachineRepData>&>(RepData->SpawnMachineRepDataArray) : nullptr;
-    if (!Items || Index >= Items->Num())
+    if (!Items)
+    {
+        return;
+    }
+    int32_t Index = -1;
+    if (HasRepDataIndex())
+    {
+        Index = IndexIntoGameState;
+    }
+    else
+    {
+        const int32_t Handle = HandleIntoGameState;
+        for (int32_t Candidate = 0; Candidate < Items->Num(); ++Candidate)
+        {
+            if ((*Items)[Candidate].SpawnMachineRepDataHandle == Handle)
+            {
+                Index = Candidate;
+                break;
+            }
+        }
+    }
+    if (Index < 0 || Index >= Items->Num())
     {
         return;
     }
@@ -317,7 +350,7 @@ void ABuildingGameplayActorSpawnMachine::HookNatives()
     Hooks::RedirectAddress(L"ABuildingGameplayActorSpawnMachine::StartResurrection (ServerOnAttemptInteract's timer)", Bind, reinterpret_cast<void*>(&StartResurrectionHK));
     Log::Info(L"Finder: ABuildingGameplayActorSpawnMachine's reboot is stripped, restored (StartResurrection on the interaction's timer)");
 
-    UFunction* SetState = AFortGameStateAthena::HasSpawnMachineRepData() && Member_IndexIntoGameState.IsAvailable() ? FindStaticFunction_SetSpawnMachineState() : nullptr;
+    UFunction* SetState = AFortGameStateAthena::HasSpawnMachineRepData() && (HasRepDataIndex() || HasRepDataHandle()) ? FindStaticFunction_SetSpawnMachineState() : nullptr;
     if (SetState && SetState->GetNativeFunc() && SetState->GetNativeFunc() != &execSetSpawnMachineState)
     {
         SetSpawnMachineStateNative = SetState->GetNativeFunc();

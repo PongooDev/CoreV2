@@ -40,8 +40,12 @@ public:
     // The player whose interaction started the reboot (ServerOnAttemptInteract sets it).
     DefineUProperty(FWeakObjectPtr, InstigatorPC)
     DefineUProperty(uint8_t, SpawnMachineState)
-    // The van's item in the game state's SpawnMachineRepData (0 until it has one).
+    // The van's item in the game state's SpawnMachineRepData (0 until it has one): its index on 8.20 to 9.41; from 10.00
+    // the item's SpawnMachineRepDataHandle instead.
     DefineUProperty(int32_t, IndexIntoGameState)
+    DefineUProperty(int32_t, HandleIntoGameState)
+    static bool HasRepDataIndex() { return Member_IndexIntoGameState.IsAvailable(); }
+    static bool HasRepDataHandle() { return Member_HandleIntoGameState.IsAvailable(); }
     DefineUFunction(SetSpawnMachineState)
 
     // Core's name (21.40 binds a lambda to StartResurrectionTimerHandle in ServerOnAttemptInteract): what the

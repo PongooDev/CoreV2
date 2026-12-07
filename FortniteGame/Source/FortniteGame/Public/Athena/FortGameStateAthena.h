@@ -112,6 +112,8 @@ struct FSpawnMachineRepData : public FFastArraySerializerItem
     DefineUProperty(uint8_t, SpawnMachineState)
     DefineUProperty(float, SpawnMachineCooldownStartTime)
     DefineUProperty(float, SpawnMachineCooldownEndTime)
+    // From 10.00: the van's HandleIntoGameState names its item by this rather than by its index.
+    DefineOptionalUProperty(int32_t, SpawnMachineRepDataHandle)
 };
 
 struct FSpawnMachineRepDataArray : public FFastArraySerializer

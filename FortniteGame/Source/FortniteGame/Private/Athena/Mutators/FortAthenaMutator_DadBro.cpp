@@ -154,7 +154,7 @@ void AFortAthenaMutator_DadBro::HandleDadBroSpawned(AFortAIPawn* DadBro)
     }
     const FVector Location = DadBro->GetTransform().GetLocation();
     Log::Info(L"Storm King: {} is here at ({:.0f}, {:.0f}, {:.0f}), with {} weak points and horns whose damage counts for the challenge; {}", DadBro->GetName().ToStdString(), Location.X, Location.Y, Location.Z,
-        WeakPoints, UAthenaNavSystem::DescribeNavigationData(GetWorld()));
+        WeakPoints, *UAthenaNavSystem::DescribeNavigationData(GetWorld()));
     ReportSummons(DadBro);
 #endif
 }

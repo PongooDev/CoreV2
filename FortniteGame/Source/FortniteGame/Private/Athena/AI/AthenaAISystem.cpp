@@ -239,7 +239,7 @@ void UAthenaAISystem::SetPlayerBotManager(UFortServerBotManagerAthena* Manager)
     }
     UpdateNavigationLocks();
     Log::Info(L"Battle Royale bots: {} takes {} as its PlayerBotManager ({} of its 2 delegates call UpdateNavigationLocks); {}", GetName().ToStdString(),
-        reinterpret_cast<UObject*>(Manager)->GetName().ToStdString(), Bound, UAthenaNavSystem::DescribeNavigationData(World));
+        reinterpret_cast<UObject*>(Manager)->GetName().ToStdString(), Bound, *UAthenaNavSystem::DescribeNavigationData(World));
 #endif
 }
 

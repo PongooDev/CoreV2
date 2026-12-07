@@ -160,6 +160,6 @@ void AFortAthenaMutator_Crucible::ActivateCourseBotBrains(AFortGameModeAthena* G
     // BT_Crucible's moves need navigation: BTTask_Crucible_Move picks a point of K2_GetRandomLocationInNavigableRadius
     // around the next path point and MoveTo paths to it.
     Log::Info(L"The Combine: {}'s course bots run their behavior trees as the safe zones start; navigation: {}", Manager->GetName().ToStdString(),
-        UAthenaNavSystem::DescribeNavigationData(World));
+        *UAthenaNavSystem::DescribeNavigationData(World));
 #endif
 }

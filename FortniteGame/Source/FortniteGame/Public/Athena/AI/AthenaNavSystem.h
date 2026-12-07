@@ -3,7 +3,7 @@
 #include "Math/Box.h"
 #include "Math/Vector.h"
 
-#include <string>
+#include "Containers/UnrealString.h"
 
 class AActor;
 class ANavigationData;
@@ -62,5 +62,5 @@ public:
 
     // For the log: the world's navigation system, its main navigation data and every registered one with its
     // RuntimeGeneration, and its invoker and auto-spawn settings.
-    static std::wstring DescribeNavigationData(UWorld* World);
+    static FString DescribeNavigationData(UWorld* World);
 };

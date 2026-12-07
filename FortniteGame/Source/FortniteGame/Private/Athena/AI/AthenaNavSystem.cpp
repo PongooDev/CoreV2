@@ -67,9 +67,9 @@ namespace
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
-    std::wstring NameOf(const UObject* Object)
+    FString NameOf(const UObject* Object)
     {
-        return Object ? Object->GetName().ToStdString() : std::wstring(L"none");
+        return Object ? Object->GetName() : FString(L"none");
     }
 
     // A pointer member of Object, by its reflected name (a property Core has no wrapper for).
@@ -92,7 +92,7 @@ namespace
             FNavDataConfig& Agent = Agents[Index];
             UClass* DataClass = Agent.GetNavDataClass();
             const float Radius = Agent.AgentRadius;
-            Log::Info(L"Battle Royale navigation: agent {} {}: {}, radius {:.0f}, height {:.0f}", Index, static_cast<FName>(Agent.Name).ToString().ToStdString(), NameOf(DataClass), Radius, static_cast<float>(Agent.AgentHeight));
+            Log::Info(L"Battle Royale navigation: agent {} {}: {}, radius {:.0f}, height {:.0f}", Index, static_cast<FName>(Agent.Name).ToString().ToStdString(), *NameOf(DataClass), Radius, static_cast<float>(Agent.AgentHeight));
             if (!DataClass || !RecastClass || !DataClass->IsChildOf(RecastClass))
             {
                 continue;
@@ -184,7 +184,7 @@ namespace
         {
             static_cast<UNavigationSystemModuleConfig*>(Config)->bAutoSpawnMissingNavData = false;
         }
-        Log::Info(L"Battle Royale navigation: the world settings' navigation config is {}, for {}", NameOf(reinterpret_cast<UObject*>(Config)), NameOf(reinterpret_cast<UObject*>(NavSysClass)));
+        Log::Info(L"Battle Royale navigation: the world settings' navigation config is {}, for {}", *NameOf(reinterpret_cast<UObject*>(Config)), *NameOf(reinterpret_cast<UObject*>(NavSysClass)));
         return NavSysClass;
     }
 
@@ -201,7 +201,7 @@ namespace
         UNavigationSystem* Default = NavSysClass ? reinterpret_cast<UNavigationSystem*>(NavSysClass->GetDefaultObject()) : nullptr;
         if (!Settings || !Default || (!bFromConfig && !Finder::ResolveNavigationSystemInitializeForWorldLive(UWorld::NavigationSystemOffset())))
         {
-            Log::Warning(L"Battle Royale navigation: can't make the world's navigation system (settings {}, class {})", NameOf(reinterpret_cast<UObject*>(Settings)), NameOf(reinterpret_cast<UObject*>(NavSysClass)));
+            Log::Warning(L"Battle Royale navigation: can't make the world's navigation system (settings {}, class {})", *NameOf(reinterpret_cast<UObject*>(Settings)), *NameOf(reinterpret_cast<UObject*>(NavSysClass)));
             return nullptr;
         }
         const bool bWasEnabled = Settings->bEnableNavigationSystem;
@@ -226,7 +226,7 @@ namespace
         Default->DataGatheringMode = WasGathering;
         UNavigationSystem* NavSys = World->GetNavigationSystem();
         Log::Info(L"Battle Royale navigation: the world's navigation system was {} (world settings had navigation {}); made {} in {:.0f} ms", NavSys ? L"made" : L"not made",
-            bWasEnabled ? L"on" : L"off", NameOf(reinterpret_cast<UObject*>(NavSys)), NowMs() - Started);
+            bWasEnabled ? L"on" : L"off", *NameOf(reinterpret_cast<UObject*>(NavSys)), NowMs() - Started);
         return NavSys;
     }
 
@@ -770,9 +770,9 @@ namespace
             const float TileSize = ARecastNavMesh::HasTileSettings() ? static_cast<float>(reinterpret_cast<ARecastNavMesh*>(NavData)->TileSizeUU) : 0.0f;
             const FVector IslandSize = IslandBounds.Max - IslandBounds.Min;
             const int32_t MinTiles = TileSize > 1.0f ? (std::max)(1, static_cast<int32_t>(std::ceil(IslandSize.X / TileSize) * std::ceil(IslandSize.Y / TileSize) / 10.0f)) : 1;
-            Log::Info(L"Battle Royale navigation: the world has {} for agent {} (radius {:.0f}, height {:.0f}){}", NameOf(reinterpret_cast<UObject*>(NavData)),
+            Log::Info(L"Battle Royale navigation: the world has {} for agent {} (radius {:.0f}, height {:.0f}){}", *NameOf(reinterpret_cast<UObject*>(NavData)),
                 static_cast<FName>(Config.Name).ToString().ToStdString(), static_cast<float>(Config.AgentRadius), static_cast<float>(Config.AgentHeight),
-                !bSameAgent ? std::wstring(L", not the bots'") : DetourNavMesh ? std::format(L", {} tiles built ({} cover the island)", Tiles, MinTiles) : std::wstring(L", no Detour navmesh yet"));
+                !bSameAgent ? L", not the bots'" : DetourNavMesh ? *FString::Printf(L", %lld tiles built (%d cover the island)", static_cast<int64_t>(Tiles), MinTiles) : L", no Detour navmesh yet");
             if (Tiles >= MinTiles)
             {
                 OutTiles = Tiles;
@@ -805,12 +805,12 @@ namespace
             const int32_t WasJobs = RecastNavMesh->MaxSimultaneousTileGenerationJobsCount;
             RecastNavMesh->bDoFullyAsyncNavDataGathering = false;
             RecastNavMesh->MaxSimultaneousTileGenerationJobsCount = std::clamp(WasJobs, 1, MaxTileGenerationJobs);
-            Log::Info(L"Battle Royale navigation: {} gathers tile geometry on the game thread (was {}), {} tile jobs at once (was {})", NameOf(NavData),
+            Log::Info(L"Battle Royale navigation: {} gathers tile geometry on the game thread (was {}), {} tile jobs at once (was {})", *NameOf(NavData),
                 bWasAsync ? L"on the jobs' threads" : L"on the game thread", static_cast<int32_t>(RecastNavMesh->MaxSimultaneousTileGenerationJobsCount), WasJobs);
         }
         else
         {
-            Log::Warning(L"Battle Royale navigation: {} has no tile generation settings; its landscape tiles may be built without the ground", NameOf(NavData));
+            Log::Warning(L"Battle Royale navigation: {} has no tile generation settings; its landscape tiles may be built without the ground", *NameOf(NavData));
         }
     }
 
@@ -1202,7 +1202,7 @@ namespace
         // The build's changelist from its version string (FApp's): the first copy with "-CL-", since from 5.0 the first
         // is the bare branch name ("++Fortnite+Release-5.0").
         Key.Changelist = Packed::Changelist();
-        Key.Map = NameOf(reinterpret_cast<UObject*>(World));
+        Key.Map = NameOf(reinterpret_cast<UObject*>(World)).ToStdString();
         Key.AgentRadius = RecastNavMesh->AgentRadius;
         Key.AgentHeight = RecastNavMesh->AgentHeight;
         Key.TileSizeUU = RecastNavMesh->TileSizeUU;
@@ -1271,7 +1271,7 @@ namespace
             TileCache.Base.try_emplace(Key, std::move(Layers));
         }
         Log::Info(L"Battle Royale navigation: navmesh cache read: {} tiles ({} layers, {:.1f} MB) in {:.0f} ms on a worker thread{}", TileCache.Base.size(), Read->Layers,
-            static_cast<double>(Read->Bytes) / (1024.0 * 1024.0), Read->Ms, Read->DroppedBytes ? std::format(L"; {} bytes after the last whole tile were cut off", Read->DroppedBytes) : std::wstring());
+            static_cast<double>(Read->Bytes) / (1024.0 * 1024.0), Read->Ms, Read->DroppedBytes ? *FString::Printf(L"; %lld bytes after the last whole tile were cut off", static_cast<int64_t>(Read->DroppedBytes)) : L"");
     }
 
     // The generator, found from the navmesh: ANavigationData's native pointer whose FRecastNavMeshGenerator's DestNavMesh is
@@ -1414,7 +1414,7 @@ namespace
                 TileCache.bPreloadDone = true;
                 TileCache.PreloadQueue.Empty();
                 Log::Info(L"Battle Royale navigation: {} cached tiles loaded in {:.0f} ms ({:.0f} ms adding, over {} frames){}", TileCache.PreloadAdded, Now - TileCache.PreloadStarted, TileCache.PreloadAddMs,
-                    TileCache.PreloadFrames, TileCache.PreloadFailed ? std::format(L", {} refused", TileCache.PreloadFailed) : std::wstring());
+                    TileCache.PreloadFrames, TileCache.PreloadFailed ? *FString::Printf(L", %lld refused", static_cast<int64_t>(TileCache.PreloadFailed)) : L"");
             }
         }
 
@@ -1433,7 +1433,7 @@ namespace
                 const double EngineWait = TileCache.EngineWaits ? TileCache.EngineWaitMs / TileCache.EngineWaits : 0.0;
                 Log::Info(L"Battle Royale navigation: navmesh cache this match: {} new tiles saved ({} cached), {} built again, {} cached tiles put back, {} kept active ahead of the bots{}; "
                     L"the engine's tiles came {:.0f} ms after they became active ({} measured), the {} kept active were there at once", TileCache.TilesSaved, TileCache.Base.size(), TileCache.TilesRebuilt,
-                    TileCache.TilesRestored, TileCache.KeptActive.size(), TileCache.AddFailures ? std::format(L", {} refused", TileCache.AddFailures) : std::wstring(), EngineWait, TileCache.EngineWaits,
+                    TileCache.TilesRestored, TileCache.KeptActive.size(), TileCache.AddFailures ? *FString::Printf(L", %lld refused", static_cast<int64_t>(TileCache.AddFailures)) : L"", EngineWait, TileCache.EngineWaits,
                     TileCache.KeptActive.size());
             }
             TileCache.NextSummary = Now + TileCacheSummaryIntervalMs;
@@ -1472,11 +1472,11 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds
     }
     if (!NavSys || !IslandBounds.IsValid || !UNavigationSystem::StaticFunction_RegisterNavigationInvoker())
     {
-        Log::Warning(L"Battle Royale navigation: the world has no navigation system ({}), the bots steer without a navmesh", NameOf(reinterpret_cast<UObject*>(NavSys)));
+        Log::Warning(L"Battle Royale navigation: the world has no navigation system ({}), the bots steer without a navmesh", *NameOf(reinterpret_cast<UObject*>(NavSys)));
         return false;
     }
-    Log::Info(L"Battle Royale navigation: {} has {} nav data (main {}), {} agents, invokers only {}, auto create {}, gathering {}, build lock 0x{:X}", NameOf(reinterpret_cast<UObject*>(NavSys)),
-        static_cast<TArray<ANavigationData*>&>(NavSys->NavDataSet).Num(), NameOf(reinterpret_cast<UObject*>(static_cast<ANavigationData*>(NavSys->MainNavData))), NavSys->SupportedAgents.Num(),
+    Log::Info(L"Battle Royale navigation: {} has {} nav data (main {}), {} agents, invokers only {}, auto create {}, gathering {}, build lock 0x{:X}", *NameOf(reinterpret_cast<UObject*>(NavSys)),
+        static_cast<TArray<ANavigationData*>&>(NavSys->NavDataSet).Num(), *NameOf(reinterpret_cast<UObject*>(static_cast<ANavigationData*>(NavSys->MainNavData))), NavSys->SupportedAgents.Num(),
         NavSys->bGenerateNavigationOnlyAroundNavigationInvokers, NavSys->bAutoCreateNavigationData, static_cast<int32_t>(NavSys->DataGatheringMode), static_cast<int32_t>(NavSys->NavBuildingLockFlags));
 
     const int32_t AgentIndex = PickPlayerAgent(NavSys);
@@ -1505,7 +1505,7 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds
         bInitialized = true;
         bReady = true;
         TileCache.bDisabled = true;
-        Log::Info(L"Battle Royale navigation: the match's levels brought {} built for agent {} ({} tiles, runtime generation {}), the bots path on it", NameOf(reinterpret_cast<UObject*>(LevelNavData)),
+        Log::Info(L"Battle Royale navigation: the match's levels brought {} built for agent {} ({} tiles, runtime generation {}), the bots path on it", *NameOf(reinterpret_cast<UObject*>(LevelNavData)),
             AgentIndex, LevelTiles, ANavigationData::HasRuntimeGeneration() ? static_cast<int32_t>(LevelNavData->RuntimeGeneration) : -1);
         return true;
     }
@@ -1545,14 +1545,14 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds
     {
         if (ANavigationData::HasRuntimeGeneration())
         {
-            Log::Info(L"Battle Royale navigation: {} runtime generation {} -> dynamic", NameOf(AgentNavData), static_cast<int32_t>(AgentNavData->RuntimeGeneration));
+            Log::Info(L"Battle Royale navigation: {} runtime generation {} -> dynamic", *NameOf(AgentNavData), static_cast<int32_t>(AgentNavData->RuntimeGeneration));
             AgentNavData->RuntimeGeneration = RuntimeDynamic;
         }
         UseTileGenerationSettings(AgentNavData);
         NavDataPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(AgentNavData));
         bAdoptedNavData = true;
         bInitialized = true;
-        Log::Info(L"Battle Royale navigation: {} is agent {}'s registered navmesh, not built over the island: the bots build its tiles around them ({:.0f} ms)", NameOf(AgentNavData),
+        Log::Info(L"Battle Royale navigation: {} is agent {}'s registered navmesh, not built over the island: the bots build its tiles around them ({:.0f} ms)", *NameOf(AgentNavData),
             AgentIndex, NowMs() - Started);
         return true;
     }
@@ -1565,19 +1565,19 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds
     ANavigationData* NavData = World->SpawnActor<ANavigationData>(DataClass, SpawnInfo);
     if (!NavData)
     {
-        Log::Warning(L"Battle Royale navigation: couldn't spawn {}", NameOf(DataClass));
+        Log::Warning(L"Battle Royale navigation: couldn't spawn {}", *NameOf(DataClass));
         return false;
     }
     FNavDataConfig::StaticStruct()->CopyScriptStruct(&NavData->NavDataConfig, &Agent);
     if (ANavigationData::HasRuntimeGeneration())
     {
-        Log::Info(L"Battle Royale navigation: {} runtime generation {} -> dynamic", NameOf(NavData), static_cast<int32_t>(NavData->RuntimeGeneration));
+        Log::Info(L"Battle Royale navigation: {} runtime generation {} -> dynamic", *NameOf(NavData), static_cast<int32_t>(NavData->RuntimeGeneration));
         NavData->RuntimeGeneration = RuntimeDynamic;
     }
     UseTileGenerationSettings(NavData);
     NavSys->RequestRegistration(NavData, true);
     NavDataPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(NavData));
-    Log::Info(L"Battle Royale navigation: {} for agent {} over the island, registering ({:.0f} ms)", NameOf(NavData), AgentIndex, NowMs() - Started);
+    Log::Info(L"Battle Royale navigation: {} for agent {} over the island, registering ({:.0f} ms)", *NameOf(NavData), AgentIndex, NowMs() - Started);
     bInitialized = true;
     return true;
 #else
@@ -1631,8 +1631,8 @@ void UAthenaNavSystem::Tick(UWorld* World)
     {
         NavSys->RebuildAll();
     }
-    Log::Info(L"Battle Royale navigation: {} registered (main {}); octree {:.0f} ms, lock release {:.0f} ms{}, build lock 0x{:X}", NameOf(NavData),
-        NameOf(reinterpret_cast<UObject*>(static_cast<ANavigationData*>(NavSys->MainNavData))), OctreeMs, NowMs() - LockStarted,
+    Log::Info(L"Battle Royale navigation: {} registered (main {}); octree {:.0f} ms, lock release {:.0f} ms{}, build lock 0x{:X}", *NameOf(NavData),
+        *NameOf(reinterpret_cast<UObject*>(static_cast<ANavigationData*>(NavSys->MainNavData))), OctreeMs, NowMs() - LockStarted,
         bRebuildLeftOut ? L" (already released by the game without a rebuild: rebuilt now)" : L"", static_cast<int32_t>(NavSys->NavBuildingLockFlags));
     // Registered, so its generator and dtNavMesh exist and its settings are the ones its tiles are built with.
     StartTileCache(World, NavData);
@@ -1646,8 +1646,8 @@ void UAthenaNavSystem::Tick(UWorld* World)
         {
             std::memcpy(Origin, DetourNavMesh + Detour::NavMeshOrig, sizeof(Origin));
         }
-        Log::Info(L"Battle Royale navigation: {}'s origin offset is ({:g}, {:g}, {:g}){}", NameOf(NavData), OriginOffset.X, OriginOffset.Y, OriginOffset.Z,
-            DetourNavMesh ? std::format(L", its dtNavMesh's origin ({:g}, {:g}, {:g})", Origin[0], Origin[1], Origin[2]) : std::wstring(L"; no dtNavMesh to read"));
+        Log::Info(L"Battle Royale navigation: {}'s origin offset is ({:g}, {:g}, {:g}){}", *NameOf(NavData), OriginOffset.X, OriginOffset.Y, OriginOffset.Z,
+            DetourNavMesh ? *FString::Printf(L", its dtNavMesh's origin (%g, %g, %g)", Origin[0], Origin[1], Origin[2]) : L"; no dtNavMesh to read");
     }
 #endif
 }
@@ -1783,31 +1783,31 @@ void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
     }
     NavSys->SpawnMissingNavigationData();
     NavSys->ProcessRegistrationCandidates();
-    std::wstring Names;
+    FString Names;
     for (ANavigationData* NavData : NavDataSet)
     {
-        Names += std::format(L"{}{}{}", Names.empty() ? L"" : L", ", NameOf(reinterpret_cast<UObject*>(NavData)),
-            NavData && ANavigationData::HasRuntimeGeneration() ? std::format(L" (runtime generation {})", static_cast<int32_t>(NavData->RuntimeGeneration)) : std::wstring());
+        Names += FString::Printf(L"%s%s%s", Names.IsEmpty() ? L"" : L", ", *NameOf(reinterpret_cast<UObject*>(NavData)),
+            NavData && ANavigationData::HasRuntimeGeneration() ? *FString::Printf(L" (runtime generation %d)", static_cast<int32_t>(NavData->RuntimeGeneration)) : L"");
     }
-    Log::Info(L"Creative navigation: {} had no navigation data; SpawnMissingNavigationData gave {} for {} agents ({}), main {}, build lock 0x{:X}", NameOf(reinterpret_cast<UObject*>(NavSys)),
-        NavDataSet.Num(), NavSys->SupportedAgents.Num(), Names, NameOf(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance())), static_cast<int32_t>(NavSys->NavBuildingLockFlags));
+    Log::Info(L"Creative navigation: {} had no navigation data; SpawnMissingNavigationData gave {} for {} agents ({}), main {}, build lock 0x{:X}", *NameOf(reinterpret_cast<UObject*>(NavSys)),
+        NavDataSet.Num(), NavSys->SupportedAgents.Num(), *Names, *NameOf(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance())), static_cast<int32_t>(NavSys->NavBuildingLockFlags));
 #endif
 }
 
-std::wstring UAthenaNavSystem::DescribeNavigationData(UWorld* World)
+FString UAthenaNavSystem::DescribeNavigationData(UWorld* World)
 {
     UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
     if (!NavSys)
     {
         return L"the world has no navigation system";
     }
-    std::wstring Names;
+    FString Names;
     for (ANavigationData* NavData : NavSys->NavDataSet)
     {
-        Names += std::format(L"{}{}{}", Names.empty() ? L"" : L", ", NameOf(reinterpret_cast<UObject*>(NavData)),
-            NavData && ANavigationData::HasRuntimeGeneration() ? std::format(L" (runtime generation {})", static_cast<int32_t>(NavData->RuntimeGeneration)) : std::wstring());
+        Names += FString::Printf(L"%s%s%s", Names.IsEmpty() ? L"" : L", ", *NameOf(reinterpret_cast<UObject*>(NavData)),
+            NavData && ANavigationData::HasRuntimeGeneration() ? *FString::Printf(L" (runtime generation %d)", static_cast<int32_t>(NavData->RuntimeGeneration)) : L"");
     }
-    return std::format(L"{} has main navigation data {}, {} in all ({}); invokers only {}, auto create {}", NameOf(reinterpret_cast<UObject*>(NavSys)),
-        NameOf(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance())), NavSys->NavDataSet.Num(), Names,
-        static_cast<bool>(NavSys->bGenerateNavigationOnlyAroundNavigationInvokers), static_cast<bool>(NavSys->bAutoCreateNavigationData));
+    return FString::Printf(L"%s has main navigation data %s, %d in all (%s); invokers only %s, auto create %s", *NameOf(reinterpret_cast<UObject*>(NavSys)),
+        *NameOf(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance())), NavSys->NavDataSet.Num(), *Names,
+        static_cast<bool>(NavSys->bGenerateNavigationOnlyAroundNavigationInvokers) ? L"true" : L"false", static_cast<bool>(NavSys->bAutoCreateNavigationData) ? L"true" : L"false");
 }

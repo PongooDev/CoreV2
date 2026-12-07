@@ -739,7 +739,7 @@ void AFortAthenaAIBotController::LogLootState()
         Log::Info(L"Phoebe: {}'s way to its loot, {:.0f} m from ({:.0f}, {:.0f}, {:.0f}): start {} the navmesh, destination {} it; NavFilter_Phoebe {}: {}; no filter: {}; {}", GetName().ToStdString(),
             FVector(LootDestination.X - Start.X, LootDestination.Y - Start.Y, LootDestination.Z - Start.Z).Size() / 100.0f, Start.X, Start.Y, Start.Z, bStartOn ? L"on" : L"off",
             bEndOn ? L"on" : L"off", PhoebeFilter ? L"loaded" : L"not loaded", PhoebeFilter ? DescribePath(Self, Start, LootDestination, PhoebeFilter) : std::wstring(L"not asked"),
-            DescribePath(Self, Start, LootDestination, nullptr), UAthenaNavSystem::DescribeNavigationData(GetWorld()));
+            DescribePath(Self, Start, LootDestination, nullptr), *UAthenaNavSystem::DescribeNavigationData(GetWorld()));
     }
 #endif
 }

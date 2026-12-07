@@ -122,7 +122,7 @@ void UFortServerBotManagerAthena::CheckForBotBrainActivation()
     Log::Info(L"Battle Royale bots: {} activates its bots' brains: {} of {} behavior trees running", GetName().ToStdString(), Running, Bots);
     AFortGameModeAthena* const GameMode = CachedGameMode;
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
-    Log::Info(L"Battle Royale navigation: {}", UAthenaNavSystem::DescribeNavigationData(World));
+    Log::Info(L"Battle Royale navigation: {}", *UAthenaNavSystem::DescribeNavigationData(World));
 #endif
 }
 

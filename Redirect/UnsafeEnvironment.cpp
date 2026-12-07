@@ -5,6 +5,8 @@
 #include "Log.h"
 #include "Packed.h"
 
+#include "../ThirdParty/MinHook/src/hde/hde64.h"
+
 #include <algorithm>
 #include <vector>
 
@@ -56,6 +58,87 @@ namespace
             Push(Functions, Owner);
         }
     }
+
+    // A last resort for the moved-code case AddOwner above can miss. Finder::OwningFunctions settles on a moved block by
+    // walking back to the nearest byte that reads as a terminator (jmp/ret) whose block decodes onto the lea; from 11.20
+    // (CL-10297577) a ret byte inside the preceding jmp rel32's displacement is a closer false terminator, so it picks a
+    // block start nothing jumps to and finds no owner (CoreV2 #974). Resolve the owner straight from the entering jmp
+    // instead: scan the first .text for every rel32 jmp whose target decodes forward onto the lea, and keep the jmp(s)
+    // whose target sits closest to the lea - that is the block the lea belongs to. A farther jmp enters a preceding moved
+    // block that only flows into this one through intervening tail jmps (moved blocks are laid out contiguously), so it
+    // owns a different function and must not be nulled. 11.31 (CL-10800459): jmp 0x1BEAC11 -> block 0x795A7A2, lea at
+    // 0x795A7AD, owner 0x1BE9FFF (a jmp at 0x10417BD into the earlier block 0x795A6F9 is rejected). Only the moved-code
+    // binding reaches here, and only when every path above found nothing, so 2.2-11.11 (lea in the first .text, or
+    // resolved by ParkedPieceOwners/OwningFunctions) are untouched.
+    void AddOwnerThroughEnteringJump(std::vector<uintptr_t>& Functions, uintptr_t LeaSite)
+    {
+        if (!Finder::HasMovedCode())
+        {
+            return;
+        }
+        const std::vector<std::pair<uintptr_t, uintptr_t>>& Sections = Finder::ExecutableSections();
+        bool bInMovedCode = false;
+        for (size_t Index = 1; Index < Sections.size(); ++Index)
+        {
+            if (LeaSite >= Sections[Index].first && LeaSite < Sections[Index].second)
+            {
+                bInMovedCode = true;
+                break;
+            }
+        }
+        if (!bInMovedCode)
+        {
+            return;
+        }
+
+        constexpr uintptr_t MaxBlock = 256;
+        const uintptr_t Begin = Finder::TextBegin();
+        const uintptr_t End = Finder::TextEnd();
+        uintptr_t NearestTarget = 0;
+        std::vector<uintptr_t> Sites;
+        for (uintptr_t At = Begin; At + 5 <= End; ++At)
+        {
+            if (*reinterpret_cast<const uint8_t*>(At) != 0xE9)
+            {
+                continue;
+            }
+            const uintptr_t Target = At + 5 + *reinterpret_cast<const int32_t*>(At + 1);
+            if (Target > LeaSite || LeaSite - Target > MaxBlock || (NearestTarget && Target < NearestTarget))
+            {
+                continue;
+            }
+            bool bReaches = false;
+            for (uintptr_t Decode = Target; Decode <= LeaSite;)
+            {
+                if (Decode == LeaSite)
+                {
+                    bReaches = true;
+                    break;
+                }
+                hde64s Instruction{};
+                const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Decode), &Instruction);
+                if (!Length || (Instruction.flags & F_ERROR))
+                {
+                    break;
+                }
+                Decode += Length;
+            }
+            if (!bReaches)
+            {
+                continue;
+            }
+            if (Target > NearestTarget)
+            {
+                NearestTarget = Target;
+                Sites.clear();
+            }
+            Sites.push_back(At);
+        }
+        for (const uintptr_t Site : Sites)
+        {
+            Add(Functions, Site);
+        }
+    }
 }
 
 void UnsafeEnvironment::Null()
@@ -94,6 +177,19 @@ void UnsafeEnvironment::Null()
         }
     }
     std::erase_if(Handlers, [&Notifications](uintptr_t Function) { return std::find(Notifications.begin(), Notifications.end(), Function) != Notifications.end(); });
+
+    if (Handlers.empty())
+    {
+        // 11.20+ (CoreV2 #974): the generic owner resolution misses the moved-code binding; walk the entering jmp instead.
+        for (const uintptr_t Notification : Notifications)
+        {
+            for (const uintptr_t Ref : Finder::AddressRefs(Notification))
+            {
+                AddOwnerThroughEnteringJump(Handlers, Ref);
+            }
+        }
+        std::erase_if(Handlers, [&Notifications](uintptr_t Function) { return std::find(Notifications.begin(), Notifications.end(), Function) != Notifications.end(); });
+    }
 
     if (Handlers.empty())
     {

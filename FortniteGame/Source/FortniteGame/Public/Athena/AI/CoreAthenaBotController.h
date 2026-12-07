@@ -569,6 +569,8 @@ private:
     // The last resort, without a path: straight at the goal, around what blocks the way (traces ahead at knee and head
     // height across the capsule's width: jump a low obstacle, turn to the side that opens up from a wall).
     void SteerAroundObstacles(FVector& Direction, float Now);
+    // On a path: a fence, hedge or railing just ahead, lower than the pawn's jump and thin, is jumped on the run.
+    bool JumpLowObstacleAhead(const FVector& Direction, float Now);
     // A closed door right ahead (on the path or the steered heading) is opened with the wall's own interaction, as a
     // player's interact does.
     void OpenDoorInTheWay(const FVector& Direction, float Now);
@@ -989,6 +991,12 @@ private:
     float NextStuckCheck = 0.0f;
     // When the bot was first seen held up against a wall on its path (-1: it isn't).
     float HeldUpOnPathSince = -1.0f;
+    // Walls met on its path in a row at one spot (21.40's UFortAthenaAIBotUnstuckSkillSet
+    // ConsecutiveBlockedPathCountToConsiderPathStuck / DistanceBetweenBlockedPathToConsiderPathStuck).
+    int32_t BlockedPathCount = 0;
+    FVector LastBlockedPathLocation;
+    float LastBlockedPathTime = -100.0f;
+    float NextLowObstacleProbe = 0.0f;
     float LandedTime = 0.0f;
     float NextLogTime = 0.0f;
     float WarmupRespawnTime = -1.0f;

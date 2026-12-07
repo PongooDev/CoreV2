@@ -46,9 +46,11 @@
 #include "Engine/Engine.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/World.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/MovementComponent.h"
 #include "GameFramework/GameMode.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/ProjectileMovementComponent.h"
@@ -447,6 +449,56 @@ namespace
             *OutHitActor = HitActor;
         }
         return !(HitActor && Cast<APawn>(HitActor));
+    }
+
+    // What the pawn can step and jump over, from its own movement and capsule: its feet (the capsule's bottom), its
+    // capsule's radius, the movement's MaxStepHeight, and the height a jump lifts it (JumpZVelocity^2 / 2|GravityZ|,
+    // the gravity with the movement's GravityScale and the game state's jump overrides already in it). False where the
+    // build lacks one of them (the caller then doesn't jump ahead).
+    struct FCoreJumpReach
+    {
+        float Feet = 0.0f;
+        float Radius = 0.0f;
+        float StepHeight = 0.0f;
+        float JumpHeight = 0.0f;
+    };
+
+    bool GetJumpReach(AFortPlayerPawnAthena* Pawn, const FVector& Location, FCoreJumpReach& OutReach)
+    {
+        ACharacter* Character = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn));
+        UCharacterMovementComponent* Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr;
+        UCapsuleComponent* Capsule = Character ? static_cast<UCapsuleComponent*>(Character->CapsuleComponent) : nullptr;
+        if (!Movement || !Capsule)
+        {
+            return false;
+        }
+        const auto ReadFloat = [](UObject* Object, const wchar_t* Name, float& OutValue)
+        {
+            UProperty* Property = Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find));
+            if (!Property)
+            {
+                return false;
+            }
+            OutValue = *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal());
+            return true;
+        };
+        float JumpZVelocity = 0.0f;
+        if (!ReadFloat(reinterpret_cast<UObject*>(Movement), L"JumpZVelocity", JumpZVelocity) || !ReadFloat(reinterpret_cast<UObject*>(Movement), L"MaxStepHeight", OutReach.StepHeight))
+        {
+            return false;
+        }
+        static UFunction* RadiusFunction = FindObject<UFunction>(nullptr, L"/Script/Engine.CapsuleComponent:GetScaledCapsuleRadius");
+        Reflection::FParams RadiusParams(RadiusFunction, true);
+        OutReach.Radius = RadiusFunction && RadiusParams.Call(reinterpret_cast<UObject*>(Capsule)) ? RadiusParams.Take<float>(L"ReturnValue") : 0.0f;
+        const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+        const float GravityZ = reinterpret_cast<UMovementComponent*>(Movement)->GetGravityZ();
+        if (OutReach.Radius <= 0.0f || HalfHeight <= 0.0f || GravityZ > -1.0f || JumpZVelocity <= 0.0f)
+        {
+            return false;
+        }
+        OutReach.Feet = Location.Z - HalfHeight;
+        OutReach.JumpHeight = JumpZVelocity * JumpZVelocity / (-2.0f * GravityZ);
+        return true;
     }
 
     // A mountainside ahead along Direction: the ground 1 m ahead well above the ground under the bot, and 2.5 m ahead
@@ -6753,6 +6805,14 @@ void FCoreAthenaBotController::MoveTowards(const FVector& Destination, float Now
         {
             OpenDoorInTheWay(Ahead, Now);
         }
+        // A fence, hedge or railing across the path (props the navmesh paths through) is jumped on the run, as a player
+        // does. Only TryToUnstuck jumped, once the bot had stood still against it for 1.5 s, without a run-up, and 1.5 s
+        // later it broke it (CoreV2 #973: bots stood at fences for seconds, then broke them).
+        if (Now >= NextLowObstacleProbe)
+        {
+            NextLowObstacleProbe = Now + 0.1f;
+            JumpLowObstacleAhead(Ahead, Now);
+        }
         // A wall the path doesn't know of (a piece built since its navmesh tile was made, a closed door that didn't
         // open): held up against it for most of a second, the bot steers around it for a moment instead of walking into
         // it until TryToUnstuck's checks (3 s) give up on the path (CoreV2 #252: "some bots walk into walls").
@@ -6772,6 +6832,28 @@ void FCoreAthenaBotController::MoveTowards(const FVector& Destination, float Now
         else if (Now - HeldUpOnPathSince > 0.75f)
         {
             HeldUpOnPathSince = -1.0f;
+            // The same wall again: the steering took it a few metres aside or back, the path led it straight back into the
+            // wall the navmesh doesn't know of, and it went back and forth there every 3 s (CoreV2 #973; 5.40 log: Enzo_FN
+            // between two points 2.5-4 m apart for 2.5 minutes, "wall on its path" in one status line in four). 21.40's
+            // Phoebe counts blocked paths at one spot (UFortAthenaAIBotUnstuckSkillSet's
+            // ConsecutiveBlockedPathCountToConsiderPathStuck within DistanceBetweenBlockedPathToConsiderPathStuck) and
+            // takes it as stuck then, and its path following smashes the building it hits on its path
+            // (UFortAthenaAIBotPathFollowingComponent's HitBuilding / bFindNextSmashable): the second time, the bot
+            // frees itself at once (breaks the piece in the way, or builds over what it can't break), once per stretch
+            // without progress as TryToUnstuck allows.
+            const bool bSameSpot = Now - LastBlockedPathTime < 15.0f && Dist2D(Location, LastBlockedPathLocation) < 400.0f;
+            BlockedPathCount = bSameSpot ? BlockedPathCount + 1 : 1;
+            if (!bSameSpot)
+            {
+                LastBlockedPathLocation = Location;
+            }
+            LastBlockedPathTime = Now;
+            if (BlockedPathCount >= 2 && !bFreedSinceProgress && FreeItself(Now, L"a wall on its path again"))
+            {
+                bFreedSinceProgress = true;
+                BlockedPathCount = 0;
+                return;
+            }
             StopMoving();
             SteerReason = L"wall on its path";
             PathFailedUntil = Now + 1.5f;
@@ -7036,6 +7118,74 @@ void FCoreAthenaBotController::OpenDoorInTheWay(const FVector& Direction, float 
     {
         Log::Info(L"Battle Royale bots: {} can't open {} (the door's interaction refused it)", BotName, NameOf(reinterpret_cast<UObject*>(Wall)));
     }
+#endif
+}
+
+bool FCoreAthenaBotController::JumpLowObstacleAhead(const FVector& Direction, float Now)
+{
+#if WITH_SERVER_CODE
+    // Best guess at Epic's: 21.40's navmesh marks low props with UFortNavArea_LowJump and its path following jumps them;
+    // Core's invoker navmesh has no such areas, so the bot looks ahead along its path itself. Something above a step and
+    // below the height its jump lifts its feet to, with no more than a step's rise just past it (a fence, not a flight of
+    // stairs or a ledge the path climbs), within a quarter second of its run plus its radius: it jumps now, so that its
+    // run carries it over (path following moves it by acceleration, which also steers it in the air).
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    UCharacterMovementComponent* Movement = Pawn ? static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement : nullptr;
+    if (!Pawn || !Movement || Pawn->bIsDBNO || Movement->MovementMode != MoveWalking || Now < NextJumpTime || Direction.SizeSquared() < 0.01f)
+    {
+        return false;
+    }
+    const FVector Location = LocationOf(Pawn);
+    FCoreJumpReach Reach;
+    if (!GetJumpReach(Pawn, Location, Reach))
+    {
+        return false;
+    }
+    const float Low = Reach.Feet + Reach.StepHeight + 5.0f;
+    const float Clear = Reach.Feet + Reach.JumpHeight - 15.0f;
+    if (Clear <= Low + 10.0f)
+    {
+        return false;
+    }
+    const FVector Velocity = Movement->Velocity;
+    const float Speed = std::sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
+    const float Reach2D = Reach.Radius + 30.0f + Speed * 0.25f;
+    const FVector LowStart(Location.X, Location.Y, Low);
+    FVector Hit;
+    UObject* HitActor = nullptr;
+    UObject* HitComponent = nullptr;
+    if (!UKismetSystemLibrary::LineTraceSingle(Pawn, LowStart, LowStart + Direction * Reach2D, 0, false, true, Hit, HitActor, HitComponent) || (HitActor && Cast<APawn>(HitActor)))
+    {
+        return false;
+    }
+    const float HitDistance = Dist2D(LowStart, Hit);
+    const FVector ClearStart(Location.X, Location.Y, Clear);
+    if (IsBlocked(Pawn, ClearStart, ClearStart + Direction * (HitDistance + Reach.Radius * 2.0f + 30.0f)))
+    {
+        return false;
+    }
+    // The ground a radius past it: there, and no more than a step above the bot's feet.
+    const FVector Past(Hit.X + Direction.X * (Reach.Radius + 30.0f), Hit.Y + Direction.Y * (Reach.Radius + 30.0f), 0.0f);
+    FVector Ground;
+    UObject* GroundActor = nullptr;
+    UObject* GroundComponent = nullptr;
+    if (!UKismetSystemLibrary::LineTraceSingle(Pawn, FVector(Past.X, Past.Y, Clear), FVector(Past.X, Past.Y, Reach.Feet - 200.0f), 0, false, true, Ground, GroundActor, GroundComponent)
+        || Ground.Z > Reach.Feet + Reach.StepHeight)
+    {
+        return false;
+    }
+    NextJumpTime = Now + 1.2f;
+    static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->Jump();
+    ++Jumps;
+    static int32_t Logged = 0;
+    if (Logged++ < 12)
+    {
+        Log::Info(L"Battle Royale bots: {} jumps over {} on its path ({:.0f} cm high, it jumps {:.0f} cm)", BotName, HitActor ? NameOf(HitActor) : std::wstring(L"something"),
+            Low - Reach.Feet, Reach.JumpHeight);
+    }
+    return true;
+#else
+    return false;
 #endif
 }
 

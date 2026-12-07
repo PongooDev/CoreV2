@@ -28,6 +28,11 @@ public:
     DefineUProperty(UObject*, StartupInventory)
     DefineOptionalUProperty(UObject*, CacheInventoryDigestedSkillSet)
     DefineUStructProperty(FFortAthenaLoadout, CosmeticLoadoutBC)
+    // 11.30+: false on the AI the game spawns through the server bot manager that isn't one of the match's players
+    // (BP_GalileoPlayerController_C, the Star Wars event's stormtroopers from BP_Galileo_Spawner); 21.40 has it on the
+    // controller, the player state and the spawner's bot affiliation. Builds without it have only player bots.
+    DefineBitfieldUProperty(bIsAnAthenaGameParticipant)
+    bool IsAnAthenaGameParticipant() const { return !Member_bIsAnAthenaGameParticipant.IsAvailable() || bIsAnAthenaGameParticipant; }
     static bool HasInventory() { return StaticClass() && Member_Inventory.IsAvailable(); }
     static bool HasStartupInventory() { return StaticClass() && Member_Inventory.IsAvailable() && Member_StartupInventory.IsAvailable() && Member_CosmeticLoadoutBC.IsAvailable(); }
     static int32_t StartupInventoryOffset() { return Member_StartupInventory.GetOffsetChecked(); }

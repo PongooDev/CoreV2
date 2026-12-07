@@ -710,7 +710,9 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     {
         AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
         AFortPlayerStateAthena* const State = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
-        if (!State || !Controller->Pawn)
+        // AI that isn't a match player (11.30's stormtroopers, bIsAnAthenaGameParticipant false) stays where its spawner
+        // put it: only the match's players fly the bus.
+        if (!State || !Controller->Pawn || !reinterpret_cast<AFortAthenaAIBotController*>(Actor)->IsAnAthenaGameParticipant())
         {
             continue;
         }

@@ -1019,14 +1019,19 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     Cut.Actors.Empty();
     Cut.FlashCounter = static_cast<int8_t>(Cut.FlashCounter + 1);
 
-    // Core's: Epic's place for the spawned record isn't known. The content stands before the player, its near side a little
-    // away, and keeps the rotation it was saved with, as a copy from the world does (ServerDuplicateStartInteracting gives it
-    // the original's transform). With grid snap on the phone never turns it: 11.10's drag (0x1DDF340) takes the rotation of
-    // SelectionToWorldAtDragStart and snaps the place alone, so a turn given here stayed off the grid (#915).
+    // The content stands before the player at the move tool's grab distance: the drag tick (11.31 0x7FF6BAB8FEF0) pulls a
+    // grabbed selection in to MovingFreely_MinInitialDistanceToPlayer (200) plus MinDistance_SelectionSetRadiusMultiplier
+    // (1.0) times its bounding sphere's radius (half the box's diagonal) from the view; the cvars are in every Creative
+    // build (7.10, 9.00, 11.31, 11.50), the defaults are 11.31's. Best guess at Epic's spawn point for the record (its
+    // stripped server half isn't in any build): there, along the view. It keeps the rotation it was saved with, as a copy
+    // from the world does (ServerDuplicateStartInteracting gives it the original's transform). With grid snap on the phone
+    // never turns it: 11.10's drag (0x1DDF340) takes the rotation of SelectionToWorldAtDragStart and snaps the place alone,
+    // so a turn given here stayed off the grid (#915).
     const FRotator View = ServerViewRotation(FortPC);
-    const FVector Extent = Content.Bounds.GetExtent();
+    const float SelectionRadius = Content.Bounds.GetExtent().Size();
     const FVector Forward = View.Quaternion().RotateVector(FVector(1.0f, 0.0f, 0.0f));
-    const float Distance = 300.0f + std::sqrt(Extent.X * Extent.X + Extent.Y * Extent.Y);
+    const float Distance = ConsoleFloat(L"CreativeMoveTool.MovingFreely_MinInitialDistanceToPlayer", 200.0f)
+        + SelectionRadius * ConsoleFloat(L"CreativeMoveTool.MovingFreely_MinDistance_SelectionSetRadiusMultiplier", 1.0f);
     FVector Centre = Origin + Forward * Distance;
     if (VolumeManager->GetVolumeForLocation(Centre) != Volume)
     {

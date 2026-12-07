@@ -21684,7 +21684,13 @@ bool Finder::ResolveBuildingRestorationLive(ptrdiff_t EditingPlayerOffset)
     const uintptr_t SilentDieEnd = SilentDieEntry && Finder::FunctionStart(SilentDieEntry) == SilentDieEntry ? Finder::FunctionEnd(SilentDieEntry) : 0;
     const std::vector<int32_t> SilentDieSlots = Slots(SilentDieEntry);
     const int32_t Die = SilentDieSlots.size() == 1 && SilentDieSlots.front() != SilentDie ? SilentDieSlots.front() : -1;
-    const std::vector<std::pair<uintptr_t, uintptr_t>> SilentDieCalls = SilentDieEnd ? Finder::DirectCalls(SilentDieEntry, SilentDieEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    std::vector<std::pair<uintptr_t, uintptr_t>> SilentDieCalls = SilentDieEnd ? Finder::DirectCalls(SilentDieEntry, SilentDieEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    // 11.50 (0x180B360) reads the tag at +0x3E8: mov rdx, [rax+3E8h] holds an E8 byte the raw scan takes for a second
+    // call, so where it doesn't find exactly one, the decoded calls count.
+    if (SilentDieCalls.size() != 1 && SilentDieEnd)
+    {
+        SilentDieCalls = Finder::DecodedDirectCalls(SilentDieEntry);
+    }
     const uintptr_t TagsGetter = SilentDieCalls.size() == 1 ? SilentDieCalls.front().second : 0;
 
     // The place function first asks whether the pawn may build: it fetches the same singleton, then

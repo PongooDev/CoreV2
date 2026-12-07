@@ -1106,6 +1106,8 @@ private:
     bool bEmoting = false;
     bool bDanceStunned = false;
     float LastTargetInSightTime = -100.0f;
+    // How long the enemy last in sight is remembered once out of sight (Phoebe's ThreatLKP forget time, rolled as it is seen).
+    float TargetForgetTime = 16.0f;
     // Facing (UpdateFacing): the point to look at, until when it outranks the way the bot moves, and the heading.
     FVector FacePoint;
     float FacePointUntil = 0.0f;

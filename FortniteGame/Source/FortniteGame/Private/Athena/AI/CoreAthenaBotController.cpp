@@ -1192,10 +1192,35 @@ namespace
     constexpr float ThirstReviveGrace = 20.0f;
     constexpr float ThirstReviveRange = 1500.0f;
     constexpr float ThirstNoReviverRange = 8000.0f;
-    // How long a bot remembers an enemy that went out of sight (CoreV2 #349): 8.30's perception keeps a sight
-    // stimulus until its max age, and the bot aims at and closes in on its last known position meanwhile (21.40's
-    // GetLastKnownPosition). Core's 🟡: 5 s.
-    constexpr float TargetMemoryAge = 5.0f;
+    // A curve table row (DataTableFunctionLibrary::EvaluateCurveTableRow at 0), or Default when the table or row is missing.
+    float CurveTableValue(const wchar_t* TablePath, const wchar_t* Row, float Default)
+    {
+        static UFunction* Evaluate = FindObject<UFunction>(nullptr, L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow");
+        static UClass* LibraryClass = FindObject<UClass>(nullptr, L"/Script/Engine.DataTableFunctionLibrary");
+        UObject* Table = TablePath ? KeepLoaded(LoadObject<UObject>(nullptr, TablePath)) : nullptr;
+        UObject* Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
+        Reflection::FParams Params(Evaluate, true);
+        if (!Table || !Library || !Params.Set(L"CurveTable", Table) || !Params.Set(L"RowName", FName(Row)) || !Params.Set(L"InXY", 0.0f) || !Params.Call(Library)
+            || Params.Take<uint8_t>(L"OutResult") != 0)
+        {
+            return Default;
+        }
+        return Params.Take<float>(L"OutXY");
+    }
+
+    // How long a bot remembers an enemy that went out of sight (CoreV2 #349), aiming at and closing in on its last known
+    // position meanwhile (21.40's GetLastKnownPosition): Phoebe's UFortAthenaAIBotPerceptionSkillSet (10.10+)
+    // ThreatLKPPerceptionSettings, ForgetTime give or take ForgetTimeDeviation, which AI_skill_phoebe_bot_perception points
+    // at Phoebe_SkillSets' Phoebe.Skill.Perception.ThreatLKPForgetTime and ...ThreatLKPForgetTimeDeviation. Read from the
+    // build's table where it ships one; elsewhere 11.40's rows (CL-11039906: 16 s and 2 s at every skill up to 2400,
+    // the curve's x). Core's guess before was 5 s.
+    float RollThreatLKPForgetTime()
+    {
+        static const wchar_t* const SkillSets = L"/Game/Athena/AI/Phoebe/PhoebeSkillSets/Phoebe_SkillSets.Phoebe_SkillSets";
+        static const float ForgetTime = CurveTableValue(SkillSets, L"Phoebe.Skill.Perception.ThreatLKPForgetTime", 16.0f);
+        static const float ForgetTimeDeviation = CurveTableValue(SkillSets, L"Phoebe.Skill.Perception.ThreatLKPForgetTimeDeviation", 2.0f);
+        return std::max(ForgetTime + (FMath::FRand() * 2.0f - 1.0f) * ForgetTimeDeviation, 0.0f);
+    }
     // The sight sense's view cone (CoreV2 #938): Phoebe's BP_PhoebePlayerController AISenseConfig_Sight has
     // PeripheralVisionAngleDegrees 45, the half-angle either side of where the bot looks; Phoebe's assets don't ship
     // before 10.40, so the value is fixed here. Closer than SightAutoSuccessRange an enemy is noticed whichever way the
@@ -3879,10 +3904,10 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     {
         NewTarget = Previous;
     }
-    // Nor is one that just ducked behind cover: the bot remembers it for TargetMemoryAge and RangeAttack aims at where
+    // Nor is one that just ducked behind cover: the bot remembers it for TargetForgetTime and RangeAttack aims at where
     // it last saw it (it forgot the enemy the moment the line of sight broke, CoreV2 #349). A downed one it is giving
     // time to (ShouldDeferThirst) is let go, as above.
-    if (!NewTarget && Previous && Previous == LastSeenTarget.Get() && !Previous->bIsDying && !Previous->IsPendingKill() && Now - LastTargetInSightTime < TargetMemoryAge
+    if (!NewTarget && Previous && Previous == LastSeenTarget.Get() && !Previous->bIsDying && !Previous->IsPendingKill() && Now - LastTargetInSightTime < TargetForgetTime
         && (LocationOf(Previous) - Location).Size() <= AIBotSkills.SightRange && (!Previous->bIsDBNO || !ShouldDeferThirst(Previous, Now)))
     {
         NewTarget = Previous;
@@ -3904,6 +3929,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     {
         LastSeenTarget = NewTarget;
         LastSeenTargetLocation = LocationOf(NewTarget);
+        TargetForgetTime = RollThreatLKPForgetTime();
     }
     CurrentAlertLevel = NewTarget ? ECoreAlertLevel::Threatened : Attacker ? ECoreAlertLevel::Alerted : ECoreAlertLevel::Unaware;
 #endif
@@ -5390,7 +5416,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
             // Behind cover: while it remembers the enemy (UpdateCurrentTarget), an armed bot holds its aim on where it
             // last saw it, aiming down sights without firing, and closes in on that spot (CoreV2 #349). The storm comes
             // first.
-            if (!bArmed || bHeadingForSafeZone || Now - LastTargetInSightTime >= TargetMemoryAge)
+            if (!bArmed || bHeadingForSafeZone || Now - LastTargetInSightTime >= TargetForgetTime)
             {
                 return false;
             }
@@ -9259,17 +9285,7 @@ namespace
     // effects read (Default.DBNO.InitialHealth, BleedDamage, BleedTick), or Default when it hasn't the row.
     float AthenaGameDataValue(const wchar_t* Row, float Default)
     {
-        static UObject* Table = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/Balance/DataTables/AthenaGameData.AthenaGameData"));
-        static UFunction* Evaluate = FindObject<UFunction>(nullptr, L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow");
-        static UClass* LibraryClass = FindObject<UClass>(nullptr, L"/Script/Engine.DataTableFunctionLibrary");
-        UObject* Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
-        Reflection::FParams Params(Evaluate, true);
-        if (!Table || !Library || !Params.Set(L"CurveTable", Table) || !Params.Set(L"RowName", FName(Row)) || !Params.Set(L"InXY", 0.0f) || !Params.Call(Library)
-            || Params.Take<uint8_t>(L"OutResult") != 0)
-        {
-            return Default;
-        }
-        return Params.Take<float>(L"OutXY");
+        return CurveTableValue(L"/Game/Athena/Balance/DataTables/AthenaGameData.AthenaGameData", Row, Default);
     }
 
     // GE_Athena_DBNO_Start heals a downed pawn to Default.DBNO.InitialHealth; GE_Athena_DBNO_Bleed takes

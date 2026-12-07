@@ -3831,6 +3831,17 @@ namespace
             GameState->JumpBotsOffAircraft();
             // The Combine has no warmup and no aircraft: its course bots' brains go on here.
             AFortAthenaMutator_Crucible::ActivateCourseBotBrains(Athena);
+#if WITH_SERVER_CODE
+            // Battle Lab (Playlist_BattleLab) has no aircraft either, so PlaceBotsInAircraft never got to the brains: the
+            // bots its Bot Grenades spawn (B_Athena_FrenchYedoc's BeginPlay: the server bot manager's SpawnBot) stood
+            // still, their configure step's tree start (11.31 CL-10800459 0x12B4B40) refused by bCanActivateBotsBrain.
+            // Epic's CheckBotReadyTimerHandle check (21.40) is stripped; a no-op once the aircraft or the Combine set it.
+            UObject* const BotManager = Athena->GetServerBotManager();
+            if (BotManager && UFortServerBotManagerAthena::StaticClass() && BotManager->IsA(UFortServerBotManagerAthena::StaticClass()))
+            {
+                reinterpret_cast<UFortServerBotManagerAthena*>(BotManager)->CheckForBotBrainActivation();
+            }
+#endif
         }
         // The storm's circles as the match's playlist has them, once the bus is under way and again as the storm starts.
         if (Phase == EAthenaGamePhase::GetAircraft() || Phase == EAthenaGamePhase::GetSafeZones())

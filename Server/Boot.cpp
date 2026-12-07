@@ -52,6 +52,7 @@
 #include "Missions/FortMission_VehicleSpawn.h"
 #include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortAthenaVehicleSpawner.h"
+#include "Quests/QuestInteractableComponent.h"
 #include "Athena/NightNightBase.h"
 #include "Athena/FortOctopusVehicle.h"
 #include "Athena/FortGameModeAthena.h"
@@ -382,6 +383,7 @@ static void InstallHooks()
     // navigation octree reads as InitializeActorsForPlay registers the map's components, also after Listen. From the game
     // thread's first frame (below) it came after the first map's, which kept Athena_Terrain's meshes irrelevant.
     // 10.40+'s The Combine (#883): the course's item spawners spawn their pickups from their BeginPlay.
+    // 11.40+'s quest pickups (the XP coins) bind their server half in their BeginPlay (Quests/QuestInteractableComponent.h).
     if (Configuration::Get().IsBattleRoyale())
     {
         UWorld::OnBeforeBeginPlay = [](UWorld*)
@@ -389,6 +391,7 @@ static void InstallHooks()
             ABuildingFoundation::HookNatives();
             UFortKismetLibrary::HookSpawnPickupNatives();
             AFortAthenaVehicleSpawner::HookVTables();
+            UQuestInteractableComponent::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();
             if (Packed::Changelist() >= 5793395)
             {

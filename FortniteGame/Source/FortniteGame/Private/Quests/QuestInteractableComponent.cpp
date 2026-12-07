@@ -1,0 +1,267 @@
+#include "pch.h"
+#include "Quests/QuestInteractableComponent.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "GameFramework/Actor.h"
+#include "Hooks.h"
+#include "Log.h"
+#include "ReflectionParams.h"
+#include "UObject/Class.h"
+#include "UObject/UnrealType.h"
+#include "UObject/UObjectGlobals.h"
+
+namespace
+{
+    const wchar_t* const PlaylistReadyActionPath = L"/Script/FortniteGame.FortAsyncAction_CurrentPlaylistReady";
+    constexpr int32_t SceneComponentSlots = 0x100;
+
+    bool bLoggedFirstSetup = false;
+
+    // A reflected member of an object whose class Core doesn't declare, by name and size.
+    template <typename T>
+    T* ReflectedMember(UObject* Object, const wchar_t* Name)
+    {
+        UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        return Property && static_cast<size_t>(Property->ElementSize) == sizeof(T)
+            ? reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal()) : nullptr;
+    }
+
+    // Where an exec's direct calls and tail jumps lead, and through a lone jmp (11.40's OnRep_Ready exec calls
+    // 0x...9AAFB40, a jmp to the body 0x...9AB76A0). A leaf exec without .pdata of its own (11.40's OnCalendarUpdated,
+    // 0x...A7A07F0: steps Code, then jmp to the body) isn't decoded as a function: its first bytes are read instead,
+    // taking only rel32 targets that start a function.
+    TArray<uintptr_t> ExecTargets(FNativeFuncPtr Exec)
+    {
+        TArray<uintptr_t> Targets;
+        const uintptr_t ExecAddress = reinterpret_cast<uintptr_t>(Exec);
+        if (!ExecAddress || !Finder::IsReadable(reinterpret_cast<const void*>(ExecAddress), 0x40))
+        {
+            return Targets;
+        }
+        if (Finder::FunctionStart(ExecAddress) == ExecAddress)
+        {
+            for (const auto& [Site, Target] : Finder::DecodedDirectBranches(ExecAddress))
+            {
+                Targets.AddUnique(Target);
+            }
+        }
+        else
+        {
+            for (uintptr_t At = ExecAddress; At < ExecAddress + 0x40; ++At)
+            {
+                const uint8_t Opcode = *reinterpret_cast<const uint8_t*>(At);
+                const uintptr_t Target = Opcode == 0xE8 || Opcode == 0xE9 ? Finder::RelativeTarget(At, 1, 5) : 0;
+                if (Target && Finder::FunctionStart(Target) == Target)
+                {
+                    Targets.AddUnique(Target);
+                }
+            }
+        }
+        for (int32_t Index = 0, Num = Targets.Num(); Index < Num; ++Index)
+        {
+            const uintptr_t Target = Targets[Index];
+            if (Finder::IsReadable(reinterpret_cast<const void*>(Target), 5) && *reinterpret_cast<const uint8_t*>(Target) == 0xE9)
+            {
+                Targets.AddUnique(Finder::RelativeTarget(Target, 1, 5));
+            }
+        }
+        return Targets;
+    }
+
+    // The TOptional<bool> a native's body stores its answer in. 11.40: TOptional::operator='s self check, then the value
+    // and bIsSet: lea rcx, [rbp+338h] ... cmp rdx, rcx; jz +6; mov [rcx], al; mov byte ptr [rcx+1], 1. The body is the
+    // exec's direct call or tail jump whose code has it; -1 where none does.
+    ptrdiff_t StoredOptionalOffset(FNativeFuncPtr Exec)
+    {
+        static constexpr uint8_t Store[] = { 0x48, 0x3B, 0xD1, 0x74, 0x06, 0x88, 0x01, 0xC6, 0x41, 0x01, 0x01 };
+        for (const uintptr_t Body : ExecTargets(Exec))
+        {
+            const uintptr_t End = Finder::FunctionStart(Body) == Body ? Finder::FunctionEnd(Body) : 0;
+            for (uintptr_t At = Body; End && At + sizeof(Store) <= End; ++At)
+            {
+                if (memcmp(reinterpret_cast<const void*>(At), Store, sizeof(Store)) != 0)
+                {
+                    continue;
+                }
+                for (uintptr_t Lea = At - 7; Lea + 0x20 >= At && Lea >= Body; --Lea)
+                {
+                    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Lea);
+                    // lea rcx, [reg+disp32] (REX.W, mod 10, reg rcx, no SIB)
+                    if ((Code[0] == 0x48 || Code[0] == 0x49) && Code[1] == 0x8D && (Code[2] & 0xF8) == 0x88 && (Code[2] & 7) != 4)
+                    {
+                        return *reinterpret_cast<const int32_t*>(Code + 3);
+                    }
+                }
+            }
+        }
+        return -1;
+    }
+
+    bool OptionalIsSet(const UObject* Object, ptrdiff_t Offset, bool& bOutValue)
+    {
+        const uint8_t* Optional = reinterpret_cast<const uint8_t*>(Object) + Offset;
+        bOutValue = Optional[0] != 0;
+        return Optional[1] != 0;
+    }
+}
+
+void UQuestInteractableComponent::BeginPlayHK(UQuestInteractableComponent* This)
+{
+    This->BeginPlay();
+}
+
+// The server half, from the game's own triggers. Best guess at Epic's binds (not in the build): the game state's
+// CallOrRegister_OnPlaylistDataReady, here through the game's own UFortAsyncAction_CurrentPlaylistReady (its OnReady has
+// OnPlaylistDataReady's signature; the factory registers it with the game instance and it calls back at once once the
+// playlist is in), and the game instance's UFortSeasonalEventManager (what OnCalendarUpdated reads, GameInstance+0x708)
+// with its OnActiveEventFlagsChanged, which the stripped `Cast<UFortGameInstance>` above the client branch hints at.
+void UQuestInteractableComponent::BeginPlay()
+{
+    BeginPlayOG(this);
+#if WITH_SERVER_CODE
+    AActor* Owner = GetOwner();
+    UWorld* World = Owner ? Owner->GetWorld() : nullptr;
+    if (!World || Owner->Role != ROLE_Authority)
+    {
+        return;
+    }
+    UObject* Self = reinterpret_cast<UObject*>(this);
+    UGameInstance* GameInstance = static_cast<UGameInstance*>(World->OwningGameInstance);
+    UObject* const* EventManager = ReflectedMember<UObject*>(reinterpret_cast<UObject*>(GameInstance), L"SeasonalEventManager");
+    if (FMulticastScriptDelegate* FlagsChanged = EventManager && *EventManager ? ReflectedMember<FMulticastScriptDelegate>(*EventManager, L"OnActiveEventFlagsChanged") : nullptr)
+    {
+        FlagsChanged->AddUniqueDynamic(Self, FindStaticFunction_OnCalendarUpdated()->GetFName());
+    }
+    Self->ProcessEvent(FindStaticFunction_OnCalendarUpdated(), nullptr);
+
+    UClass* ActionClass = FindObject<UClass>(nullptr, PlaylistReadyActionPath);
+    UObject* ActionDefault = ActionClass ? ActionClass->GetDefaultObject() : nullptr;
+    Reflection::FParams Params(ActionDefault ? ActionDefault->FindFunction(FName(L"PlaylistDataReadyAsync", FNAME_Find)) : nullptr, true);
+    UObject* Action = Params.Set(L"WorldContextObject", Self) && Params.Call(ActionDefault) ? Params.Take<UObject*>(L"ReturnValue") : nullptr;
+    FMulticastScriptDelegate* OnReady = ReflectedMember<FMulticastScriptDelegate>(Action, L"OnReady");
+    if (!OnReady)
+    {
+        Log::Warning(L"Quests: {} has no playlist-ready action, so its quest pickup stays off", Owner->GetName().ToStdString());
+        return;
+    }
+    OnReady->AddUniqueDynamic(Self, FindStaticFunction_OnPlaylistDataReady()->GetFName());
+    Reflection::FParams Activate(Action->FindFunction(FName(L"Activate", FNAME_Find)), true);
+    Activate.Call(Action);
+#endif
+}
+
+void UQuestInteractableComponent::UpdateServerAvailability()
+{
+#if WITH_SERVER_CODE
+    AActor* Owner = GetOwner();
+    bool bPlaylistAllows = false;
+    bool bCalendarAllows = false;
+    if (!Owner || Owner->Role != ROLE_Authority || bReady || !OptionalIsSet(reinterpret_cast<UObject*>(this), PlaylistDataReadyOffset, bPlaylistAllows)
+        || !OptionalIsSet(reinterpret_cast<UObject*>(this), CalendarEventActiveOffset, bCalendarAllows))
+    {
+        return;
+    }
+    if (bPlaylistAllows && bCalendarAllows)
+    {
+        // OnRep_Ready is the client's; a dedicated server doesn't call it.
+        Owner->FlushNetDormancy();
+        bReady = true;
+        Owner->ForceNetUpdate();
+        SetupForServer.ProcessMulticastDelegate(nullptr);
+        if (!bLoggedFirstSetup)
+        {
+            bLoggedFirstSetup = true;
+            Log::Info(L"Quests: {}'s quest pickup is set up for the server (playlist and calendar allow it), ready for its players", Owner->GetName().ToStdString());
+        }
+        return;
+    }
+    Unavailable.ProcessMulticastDelegate(nullptr);
+    Log::Info(L"Quests: {}'s quest pickup isn't available ({}), {}", Owner->GetName().ToStdString(),
+        bPlaylistAllows ? L"its calendar event isn't active" : L"the playlist blocks it", bDestroyActorWhenUnavailable ? L"removed" : L"kept");
+    if (bDestroyActorWhenUnavailable)
+    {
+        Owner->Destroy();
+    }
+#endif
+}
+
+DEFINE_FUNCTION(UQuestInteractableComponent::execOnPlaylistDataReady)
+{
+    OnPlaylistDataReadyOG(Context, TheStack, RESULT_PARAM);
+    // Core's: the calendar is read again here, as the match's playlist comes in long after the map's pickups began
+    // play: a server whose calendar wasn't fetched yet then would otherwise remove them. Its native runs the update.
+    Context->ProcessEvent(FindStaticFunction_OnCalendarUpdated(), nullptr);
+}
+
+DEFINE_FUNCTION(UQuestInteractableComponent::execOnCalendarUpdated)
+{
+    OnCalendarUpdatedOG(Context, TheStack, RESULT_PARAM);
+    static_cast<UQuestInteractableComponent*>(Context)->UpdateServerAvailability();
+}
+
+void UQuestInteractableComponent::HookVTables()
+{
+    // Each world's UWorld::OnBeforeBeginPlay runs it; 11.40 added the class.
+    if (BeginPlayOG || !StaticClass())
+    {
+        return;
+    }
+    UFunction* PlaylistReady = FindStaticFunction_OnPlaylistDataReady();
+    UFunction* CalendarUpdated = FindStaticFunction_OnCalendarUpdated();
+    UFunction* OnRepReady = FindStaticFunction_OnRep_Ready();
+    if (!PlaylistReady || !CalendarUpdated || !OnRepReady || !Member_SetupForServer.IsAvailable() || !Member_Unavailable.IsAvailable() || !Member_bReady.IsAvailable()
+        || !Member_bDestroyActorWhenUnavailable.IsAvailable())
+    {
+        Log::Error(L"Finder: UQuestInteractableComponent's natives or members aren't all reflected, so its quest pickups stay off");
+        return;
+    }
+    PlaylistDataReadyOffset = StoredOptionalOffset(PlaylistReady->GetNativeFunc());
+    CalendarEventActiveOffset = StoredOptionalOffset(CalendarUpdated->GetNativeFunc());
+
+    // BeginPlay: the override that calls USceneComponent's slot and OnRep_Ready's body (the client branch); EndPlay
+    // calls its Super too but not OnRep_Ready.
+    UObject* Default = StaticClass()->GetDefaultObject(false);
+    UObject* SceneDefault = USceneComponent::StaticClass() ? USceneComponent::StaticClass()->GetDefaultObject(false) : nullptr;
+    void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    void** SceneVTable = SceneDefault ? *reinterpret_cast<void***>(SceneDefault) : nullptr;
+    const TArray<uintptr_t> OnRepBodies = ExecTargets(OnRepReady->GetNativeFunc());
+    int32_t BeginPlayIndex = -1;
+    for (int32_t Index = 1; VTable && SceneVTable && OnRepBodies.Num() > 0 && Index < SceneComponentSlots; ++Index)
+    {
+        if (!Finder::IsReadable(VTable + Index, sizeof(void*)) || !Finder::IsReadable(SceneVTable + Index, sizeof(void*)))
+        {
+            break;
+        }
+        const uintptr_t Own = reinterpret_cast<uintptr_t>(VTable[Index]);
+        const uintptr_t Super = reinterpret_cast<uintptr_t>(SceneVTable[Index]);
+        if (Own == Super || Finder::FunctionStart(Own) != Own)
+        {
+            continue;
+        }
+        bool bCallsSuper = false;
+        bool bCallsOnRep = false;
+        for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Own))
+        {
+            bCallsSuper |= Target == Super;
+            bCallsOnRep |= OnRepBodies.Contains(Target);
+        }
+        if (bCallsSuper && bCallsOnRep)
+        {
+            BeginPlayIndex = BeginPlayIndex < 0 ? Index : -2;
+        }
+    }
+    if (BeginPlayIndex < 0 || PlaylistDataReadyOffset <= 0 || CalendarEventActiveOffset <= 0)
+    {
+        Log::Error(L"Finder: UQuestInteractableComponent's BeginPlay (slot {}) or the TOptionals its OnPlaylistDataReady (0x{:X}) and OnCalendarUpdated (0x{:X}) store aren't found, so its quest pickups stay off",
+            BeginPlayIndex, PlaylistDataReadyOffset, CalendarEventActiveOffset);
+        return;
+    }
+    OnPlaylistDataReadyOG = PlaylistReady->GetNativeFunc();
+    OnCalendarUpdatedOG = CalendarUpdated->GetNativeFunc();
+    PlaylistReady->SetNativeFunc(&execOnPlaylistDataReady);
+    CalendarUpdated->SetNativeFunc(&execOnCalendarUpdated);
+    Hooks::SwapVTable(L"UQuestInteractableComponent::BeginPlay", VTable, BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK), reinterpret_cast<void**>(&BeginPlayOG));
+    Log::Info(L"Finder: UQuestInteractableComponent's server half is stripped, restored: BeginPlay (slot 0x{:X}) binds OnPlaylistDataReady (bPlaylistDataReady +0x{:X}) and OnCalendarUpdated "
+        L"(bCalendarEventActive +0x{:X}), whose natives now set bReady and broadcast SetupForServer or Unavailable", BeginPlayIndex, PlaylistDataReadyOffset, CalendarEventActiveOffset);
+}

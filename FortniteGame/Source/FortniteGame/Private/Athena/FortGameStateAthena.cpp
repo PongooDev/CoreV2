@@ -21,6 +21,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/Actor.h"
 #include "Hooks.h"
+#include "Items/FortItemsForEventMapping.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Math/UnrealMathUtility.h"
@@ -239,6 +240,23 @@ TArray<UObject*>* AFortGameStateAthena::GetGameplayMutatorList() const
 void AFortGameStateAthena::ModifyNamedWeights(TMap<FName, float>& NamedWeights) const
 {
 #if WITH_SERVER_CODE
+    // The events the calendar had on as the playlist loaded: Epic's caller of FindNamedWeightsForEvents went with the
+    // stripped loot rolls (no 21.40 export names it; 11.31's IsEventFlagActive callers don't include it), so it is asked
+    // here, with the list the intact LoadCurrentPlaylistData keeps for FindItemsForEvents.
+    // Core's floor loot rolls as the world begins play, before the match's playlist (and the calendar) arrive, so only
+    // the later rolls (containers searched, supply drops, llamas) can see the events.
+    if (static int32_t LoggedEvents = -1; HasActiveEventNamesAtPlaylistLoad() && LoggedEvents != ActiveEventNamesAtPlaylistLoad.Num())
+    {
+        LoggedEvents = ActiveEventNamesAtPlaylistLoad.Num();
+        Log::Info(L"Event loot weights: {} calendar event flag(s) on as the playlist loaded", LoggedEvents);
+    }
+    if (HasActiveEventNamesAtPlaylistLoad() && ActiveEventNamesAtPlaylistLoad.Num() > 0)
+    {
+        if (const UFortItemsForEventMapping* EventMapping = UFortItemsForEventMapping::Get())
+        {
+            EventMapping->FindNamedWeightsForEvents(ActiveEventNamesAtPlaylistLoad, NamedWeights);
+        }
+    }
     if (!AFortAthenaMutator_SpecialEvent::HasContainerLootRollWeight())
     {
         return;

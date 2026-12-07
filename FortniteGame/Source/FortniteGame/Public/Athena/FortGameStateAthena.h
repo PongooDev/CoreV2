@@ -316,8 +316,14 @@ public:
     static bool HasOnPickupGivenToPlayer();
     void OnPickupPreGivenToPlayer(AController* Controller, AFortPickup* Pickup);
     void OnPickupPostGivenToPlayer(AController* Controller, AFortPickup* Pickup);
-    // The match's named weights for its loot rolls (21.40's game state asks its mutators with
-    // FortGameStateAthena_ModifyNamedWeights): 8.51's live event mutator's (the Unvaulting's winner). Empty without any.
+    // 9.30+: the calendar's active event flags as the playlist loaded, which the intact LoadCurrentPlaylistData (9.30
+    // 0x115DE50) copies from the seasonal event manager (0x115E55E) before it preloads their items
+    // (UFortItemsForEventMapping::FindItemsForEvents, 0x115E589); 11.31's the same (0x15827A0: 0x1583091, 0x15830C6).
+    DefineUProperty(TArray<FString>, ActiveEventNamesAtPlaylistLoad)
+    static bool HasActiveEventNamesAtPlaylistLoad() { return StaticClass() && Member_ActiveEventNamesAtPlaylistLoad.IsAvailable(); }
+    // The match's named weights for its loot rolls: the calendar events' (UFortItemsForEventMapping, 9.30's 14 Days of
+    // Summer and 11.31's Winterfest unvaults), then the mutators' (21.40's game state asks them with
+    // FortGameStateAthena_ModifyNamedWeights: 8.51's live event mutator, the Unvaulting's winner). Empty without any.
     void ModifyNamedWeights(TMap<FName, float>& NamedWeights) const;
     static void ModifyNamedWeights(const UObject* WorldContextObject, TMap<FName, float>& NamedWeights);
     // What Pawn's hit on a building earns, as the mutators have it: Creative's Harvest Multiplier (9.00+), and a team's or

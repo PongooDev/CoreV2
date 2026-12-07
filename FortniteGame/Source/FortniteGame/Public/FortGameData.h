@@ -18,6 +18,7 @@ struct FFortLootTierData;
 class UEnvQuery;
 class UFortAbilitySet;
 class UFortHomebaseManager;
+class UFortItemsForEventMapping;
 class UGameplayAbility;
 class UFortItemDefinition;
 class UFortWorldItemDefinition;
@@ -78,6 +79,9 @@ public:
     UClass* GetSharedMissionListsClass() const;
 
     DefineUProperty(TAssetPtr<UFortHomebaseManager>, HomebaseManager)
+    // 9.20 to 10.0: the calendar events' named loot weights (UGameDataBR's from 10.10).
+    DefineUProperty(TAssetPtr<UFortItemsForEventMapping>, FortItemsForEventMapping)
+    static bool HasFortItemsForEventMapping() { return StaticClass() && Member_FortItemsForEventMapping.IsAvailable(); }
     DefineUStructProperty(FConditionalFoundationQuota, ConditionalFoundationQuota)
     DefineUProperty(TArray<TAssetPtr<UDataTable>>, LootTierDataTables)
     DefineUProperty(TArray<TAssetPtr<UDataTable>>, LootPackageDataTables)

@@ -6,6 +6,7 @@
 class AFortAIDirector;
 class UDataTable;
 class UFortAbilitySet;
+class UFortItemsForEventMapping;
 
 // 10.10 (CL-7955722) splits UFortGameData: Battle Royale's part is UGameDataBR (UFortAssetManager::GetGameDataBR).
 class UGameDataBR : public UObject
@@ -23,4 +24,7 @@ public:
     DefineUProperty(TAssetPtr<UDataTable>, QuestEventXPTable)
 
     static bool HasQuestEventXPTable() { return Member_QuestEventXPTable.IsAvailable(); }
+    // 10.10+: the calendar events' named loot weights (UFortGameData's on 9.20 to 10.0).
+    DefineUProperty(TAssetPtr<UFortItemsForEventMapping>, FortItemsForEventMapping)
+    static bool HasFortItemsForEventMapping() { return StaticClass() && Member_FortItemsForEventMapping.IsAvailable(); }
 };

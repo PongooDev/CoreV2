@@ -12525,6 +12525,9 @@ bool Finder::ResolveNavigationSystemLive()
     {
         // 4.2 drops UCheatManager::RebuildNavigation; UNavigationSystemV1::Build (0x26F1A20) logs its time as it ends.
         Build = FunctionOf(L"UNavigationSystemV1::Build total execution time: %.5f");
+        // 11.40 (CL-11039906) drops UCheatManager::RebuildNavigation too; its Build (0x3EEF7F0, UNavigationSystemV1
+        // slot 0x67) logs "%.5fs".
+        Build = Build ? Build : FunctionOf(L"UNavigationSystemV1::Build total execution time: %.5fs");
         BuildSlot = Build ? Finder::VTableIndex(NavigationSystemVTable, reinterpret_cast<void*>(Build), 0x400) : -1;
         Build = BuildSlot >= 0 ? Build : 0;
     }

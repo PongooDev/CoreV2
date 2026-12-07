@@ -87,6 +87,7 @@ body:
         - "11.31"
         - "11.40"
         - "11.50"
+        - "12.00"
         - Other (say which below)
     validations:
       required: true

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/CurveTable.h"
 #include "GameplayTagContainer.h"
 #include "Items/FortQuickBars.h"
 #include "StructArray.h"
@@ -51,6 +52,11 @@ class UFortGameData : public UObject
 
 public:
     DefineUStructProperty(FQuickBarData, QuickBarDefinitions)
+    // What a building piece costs by resource type (wood, stone, metal; 3.0 on, four handles): a curve table row read at the
+    // piece's level. The array's first element. UFortGameData::GetBuildingCost (10.40 CL-9380822 0x157E410) reads the handle
+    // at 16 bytes per resource type, which AFortPlayerController's building cost slot (0x1990930) sums over the levels.
+    DefineUStructProperty(FCurveTableRowHandle, BuildingCostHandles)
+    static bool HasBuildingCostHandles() { return Member_BuildingCostHandles.IsAvailable(); }
     DefineUProperty(TArray<TAssetPtr<UFortWorldItemDefinition>>, HarvestingTools)
     DefineUProperty(TArray<TAssetPtr<UFortWorldItemDefinition>>, CheatInventoryItems)
     DefineUStructProperty(FFortPlayerSpawnPadPlacementData, DefaultPlayerSpawnPadPlacementData)

@@ -8421,8 +8421,8 @@ namespace
     // The player building grid: 512 uu cells, 384 uu a level.
     constexpr float BuildingCellSize = 512.0f;
     constexpr float BuildingLevelHeight = 384.0f;
-    // What a Battle Royale piece costs a player, whichever the material.
-    constexpr int32_t BuildingPieceCost = 10;
+    // What a Battle Royale piece costs a player, whichever the material: only where the build's game data has no cost row.
+    constexpr int32_t FallbackBuildingPieceCost = 10;
     // How far a bot keeps from the middle of a wall it is about to build (its capsule's radius and the wall's half
     // thickness, with room to spare), and the most a wall may stand above the ground at its middle: a player's wall
     // needs the world's support, and shots passed under a bot's wall hanging over a dip.
@@ -8578,6 +8578,48 @@ namespace
     }
 
     // The piece's class: the queue's material, the descriptor's piece (0 wall, 1 ramp, 2 cone).
+    // What a piece of a material costs, as AFortPlayerController::PayBuildableClassPlacementCost charges a player: the sum of
+    // UFortGameData::GetBuildingCost over the piece's levels (a new piece's one level, its class default's CurrentBuildingLevel),
+    // which reads BuildingCostHandles[ResourceType] at that level and, only with a player's ability system, scales it by
+    // the BuildCost attribute (a bot has none), rounded half up. Read once from the build's data, FallbackBuildingPieceCost
+    // where the build has no such row. The controller function itself isn't called: it takes the cost from the inventory
+    // a bot doesn't have and counts the piece in the player's stats.
+    int32_t BuildingPieceCostOf(int32_t MaterialKind)
+    {
+        static int32_t Costs[3] = {};
+        static bool bRead[3] = {};
+        if (MaterialKind < 0 || MaterialKind > 2)
+        {
+            return FallbackBuildingPieceCost;
+        }
+        if (!bRead[MaterialKind])
+        {
+            UFortGameData* GameData = UFortGameData::HasBuildingCostHandles() ? UFortAssetManager::Get().GetGameData() : nullptr;
+            if (!GameData)
+            {
+                return FallbackBuildingPieceCost;
+            }
+            bRead[MaterialKind] = true;
+            Costs[MaterialKind] = FallbackBuildingPieceCost;
+            int32_t Level = 1;
+            if (UClass* PieceClass = PlayerBuildingClass(0, MaterialKind))
+            {
+                if (const ABuildingActor* Default = Cast<ABuildingActor>(PieceClass->GetDefaultObject()))
+                {
+                    Level = std::max<int32_t>(Level, Default->CurrentBuildingLevel);
+                }
+            }
+            const FCurveTableRowHandle* Handles = &GameData->BuildingCostHandles;
+            float Cost = 0.0f;
+            if (Handles[MaterialKind].Eval(static_cast<float>(Level), &Cost, L"BuildingPieceCostOf"))
+            {
+                Costs[MaterialKind] = static_cast<int32_t>(std::floor(std::max(Cost, 0.0f) + 0.5f));
+                Log::Info(L"Battle Royale bots: a piece of material {} costs {} (game data BuildingCostHandles, level {})", MaterialKind, Costs[MaterialKind], Level);
+            }
+        }
+        return Costs[MaterialKind];
+    }
+
     UClass* PieceClassFor(ECoreOrientedConstructionBuildingType Type, int32_t MaterialKind)
     {
         return PlayerBuildingClass(IsWallPiece(Type) ? 0 : Type == ECoreOrientedConstructionBuildingType::RampForward ? 1 : 2, MaterialKind);
@@ -8899,7 +8941,7 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
     }
     // The material it has the most of, as a player picks one for a build.
     const int32_t Kind = static_cast<int32_t>(std::max_element(std::begin(Materials), std::end(Materials)) - std::begin(Materials));
-    if (Materials[Kind] < BuildingPieceCost)
+    if (Materials[Kind] < BuildingPieceCostOf(Kind))
     {
         return false;
     }
@@ -8938,7 +8980,7 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
     TArray<FCoreAthenaBotBuildDescriptor> Clear;
     for (const FCoreAthenaBotBuildDescriptor& Descriptor : Descriptors)
     {
-        if ((Clear.Num() + 1) * BuildingPieceCost > Materials[Kind])
+        if ((Clear.Num() + 1) * BuildingPieceCostOf(Kind) > Materials[Kind])
         {
             break;
         }
@@ -9043,7 +9085,7 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
             Log::Info(L"Battle Royale bots: {} leaves out a {} of {} (its place isn't clear or it can't pay)", BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
         }
     }
-    if (NextBuildPiece >= BuildQueue.Descriptors.Num() || Materials[BuildQueue.MaterialKind] < BuildingPieceCost)
+    if (NextBuildPiece >= BuildQueue.Descriptors.Num() || Materials[BuildQueue.MaterialKind] < BuildingPieceCostOf(BuildQueue.MaterialKind))
     {
         ClearBuildingQueue();
         return true;
@@ -9242,7 +9284,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
     AFortPlayerPawnAthena* Pawn = GetPawn();
     UWorld* World = Manager->GetGameMode() ? Manager->GetGameMode()->GetWorld() : nullptr;
     const int32_t Kind = BuildQueue.MaterialKind;
-    if (!Pawn || !World || Kind < 0 || Kind > 2 || Materials[Kind] < BuildingPieceCost || Natives::ABuildingActor_InitializeBuildingActorIndex < 0
+    if (!Pawn || !World || Kind < 0 || Kind > 2 || Materials[Kind] < BuildingPieceCostOf(Kind) || Natives::ABuildingActor_InitializeBuildingActorIndex < 0
         || Natives::ABuildingActor_PostInitializeSpawnedBuildingActorIndex < 0)
     {
         return false;
@@ -9307,7 +9349,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
     Log::Info(L"Battle Royale bots (#701): {} (team {}) placed {}: {}", BotName, PlayerState ? static_cast<int32_t>(static_cast<uint8_t>(PlayerState->TeamIndex)) : -1,
         NameOf(reinterpret_cast<UObject*>(Building)), Building->DescribeTeamsForEditDiagnostic());
     UAthenaNavSystem::AddDirtyArea(Building);
-    Materials[Kind] -= BuildingPieceCost;
+    Materials[Kind] -= BuildingPieceCostOf(Kind);
     SyncSpectatorInventory();
     ++PiecesBuilt;
     static int32_t Logged = 0;

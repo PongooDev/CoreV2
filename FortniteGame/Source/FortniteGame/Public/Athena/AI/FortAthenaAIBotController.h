@@ -186,6 +186,10 @@ private:
     // Diagnostic, 30 s after the match's first landing: what the bot's loot evaluator holds (CachedServerManager,
     // LootingSkillSet, CurrentLootActor), its loot and branch keys, its items and what it holds.
     void LogLootState();
+    // Diagnostic (#982, remove once its causes are found): a bot configured after the warmup without the bus (Battle
+    // Lab's Bot Grenades, the server bot manager's SpawnBot), 5, 20 and 45 s after its configure on one-shot
+    // FTimerManager timers: its tree's keys, movement, navmesh and path to the nearest player, health, DBNO and team.
+    void LogMidMatchSpawnState(const FVector& SpawnLocation, int32_t SecondsAfter);
     DECLARE_FUNCTION(execOnBotPawnLanded);
     static inline UFunction* BotPawnLandedFunction = nullptr;
     void BindBotPawnLanded();

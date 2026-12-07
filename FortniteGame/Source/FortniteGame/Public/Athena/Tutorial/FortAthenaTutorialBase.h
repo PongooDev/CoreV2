@@ -84,6 +84,18 @@ private:
     static inline float RealPlayerHealth = 100.0f;
 };
 
+// The pickup lesson. Its server start (OnStartTutorial) is intact up to 11.31 (11.21 0x...96C0B20, 88 bytes): the world's first
+// player controller, if an AFortPlayerController, gets bInfiniteAmmo for the rest of the tutorial. 11.40 (CL-11039906) strips it
+// to a jump into the shared empty function (0xA2BCD0).
+class AFortAthenaTutorial_Pickup : public AFortAthenaTutorialBase
+{
+    DefineUnrealClass(AFortAthenaTutorial_Pickup, FortniteGame)
+
+public:
+    // Stripped server start (11.40): the player's infinite ammo.
+    void OnStartTutorial();
+};
+
 // The building lesson. Its client start (11.20 0x15476E0, OnStartTutorial_Client_Implementation) binds the player's wood count and
 // waits for InitialQuantityOfWood = the wood the player has + 500: steps 5 and 6 end when wood is spent, step 7 once the player has
 // less than that. Nothing in the build gives the 500: the server start (OnStartTutorial, slot 0xC6) is the shared empty function.

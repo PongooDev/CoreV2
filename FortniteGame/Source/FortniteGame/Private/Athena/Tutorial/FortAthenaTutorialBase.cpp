@@ -24,6 +24,51 @@ namespace
     constexpr int32_t ServerStepSlot = 3;
     constexpr int32_t ServerStopSlot = 4;
 
+    // A tutorial's own server start or stop whose body is gone. 11.40 (CL-11039906) gives every tutorial an override
+    // that calls the base's (the shared empty function) first, so a stripped one is "jmp" that function (the thunk 0xA2BCD0,
+    // shared by Pickup's start and most stops) or, for Build's start (0x17428D0), the Super call and a tail
+    // call of the stripped wood grant: mov r8d, 1F4h (InitialQuantityOfWood); jmp the shared empty function.
+    bool IsStrippedServerOverride(uintptr_t Function)
+    {
+        if (Finder::IsStubFunction(Function))
+        {
+            return true;
+        }
+        const uintptr_t Body = Finder::Unthunk(Function);
+        if (Body != Function)
+        {
+            return Finder::IsStubFunction(Body);
+        }
+        const uintptr_t End = Finder::FunctionStart(Function) == Function ? Finder::FunctionEnd(Function) : 0;
+        if (!End || End - Function > 0x40)
+        {
+            return false;
+        }
+        for (uintptr_t At = Function; At + 1 < End; ++At)
+        {
+            // call / jmp through a register or memory: real work.
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+            if (Code[0] == 0xFF && (((Code[1] >> 3) & 7) == 2 || ((Code[1] >> 3) & 7) == 4))
+            {
+                return false;
+            }
+        }
+        bool bBranches = false;
+        for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Function))
+        {
+            if (Target >= Function && Target < End)
+            {
+                continue;
+            }
+            if (!Finder::IsStubFunction(Target))
+            {
+                return false;
+            }
+            bBranches = true;
+        }
+        return bBranches;
+    }
+
     void** DefaultVTable(const wchar_t* ClassPath)
     {
         UClass* const Class = FindObject<UClass>(nullptr, ClassPath);
@@ -49,6 +94,10 @@ void AFortAthenaTutorialBase::OnStartTutorial_ServerHK(AFortAthenaTutorialBase* 
     if (AFortAthenaTutorial_Build* const Build = Cast<AFortAthenaTutorial_Build>(This))
     {
         Build->OnStartTutorial();
+    }
+    else if (AFortAthenaTutorial_Pickup* const Pickup = Cast<AFortAthenaTutorial_Pickup>(This))
+    {
+        Pickup->OnStartTutorial();
     }
 }
 
@@ -78,11 +127,11 @@ void AFortAthenaTutorialBase::HookVTables()
         const std::wstring Name = std::wstring(L"AFortAthenaTutorial_") + Tutorial;
         void** const VTable = DefaultVTable((L"/Script/FortniteGame.FortAthenaTutorial_" + std::wstring(Tutorial)).c_str());
         // The ones with a server start or stop of their own (Look, Harvest, Pickup and Ambush; Shoot, and Ambush from 11.10) keep it.
-        if (VTable && IsStub(VTable, ServerStartSlot))
+        if (VTable && IsStrippedServerOverride(reinterpret_cast<uintptr_t>(VTable[Index + ServerStartSlot])))
         {
             Starts += Hooks::SwapVTable(Name + L" server start", VTable, Index + ServerStartSlot, reinterpret_cast<void*>(&OnStartTutorial_ServerHK)) ? 1 : 0;
         }
-        if (VTable && IsStub(VTable, ServerStopSlot))
+        if (VTable && IsStrippedServerOverride(reinterpret_cast<uintptr_t>(VTable[Index + ServerStopSlot])))
         {
             Stops += Hooks::SwapVTable(Name + L" server stop", VTable, Index + ServerStopSlot, reinterpret_cast<void*>(&OnStopTutorial_ServerHK)) ? 1 : 0;
         }
@@ -159,6 +208,21 @@ void AFortAthenaTutorial_Ambush::HandleOnAIDummyDied(AActor* DamagedActor)
     for (int32_t Step = CurrentStepIndex; bExecuting && CurrentStepIndex == Step && CompleteCurrentStep(); ++Step)
     {
     }
+#endif
+}
+
+void AFortAthenaTutorial_Pickup::OnStartTutorial()
+{
+#if WITH_SERVER_CODE
+    // Epic's body (11.21 0x...96C0B20) takes GetWorld()->GetFirstPlayerController(); the tutorial has one player, whose
+    // controller owns the lesson (as for Build's wood).
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(GetOwner());
+    if (Role != ROLE_Authority || !PlayerController || !AFortPlayerController::HasInfiniteAmmoFlag())
+    {
+        return;
+    }
+    PlayerController->bInfiniteAmmo = true;
+    Log::Info(L"Tutorial: {} gives {} infinite ammo for the pickup lesson", GetName().ToStdString(), PlayerController->GetName().ToStdString());
 #endif
 }
 

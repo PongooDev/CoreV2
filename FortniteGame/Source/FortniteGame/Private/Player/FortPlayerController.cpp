@@ -73,6 +73,7 @@
 #include <chrono>
 #include <cmath>
 #include <cwctype>
+#include "Containers/Map.h"
 #include <format>
 #include <unordered_map>
 #include <utility>
@@ -95,24 +96,24 @@ namespace
         {
             return;
         }
-        std::wstring Text;
+        FString Text;
         for (const wchar_t* Stat : { L"Fortitude", L"Offense", L"Resistance", L"Tech" })
         {
-            for (const std::wstring& Name : { std::wstring(Stat), std::wstring(Stat) + L"_Team" })
+            for (const FString& Name : { FString(Stat), FString(Stat) + L"_Team" })
             {
-                const FName PropertyName(Name.c_str(), FNAME_Find);
+                const FName PropertyName(*Name, FNAME_Find);
                 for (UAttributeSet* Set : static_cast<const TArray<UAttributeSet*>&>(AbilitySystem->SpawnedAttributes))
                 {
                     const UProperty* Property = Set && !PropertyName.IsNone() ? reinterpret_cast<UObject*>(Set)->GetClass()->FindPropertyByName(PropertyName) : nullptr;
                     if (Property && Property->ElementSize >= 0x10)
                     {
                         const float Current = *reinterpret_cast<const float*>(Property->ContainerPtrToValuePtr<uint8_t>(reinterpret_cast<UObject*>(Set)) + 0xC);
-                        Text += std::format(L"{}{} {:.1f}", Text.empty() ? L"" : L", ", Name, Current);
+                        Text += FString::Printf(L"%s%s %.1f", Text.IsEmpty() ? L"" : L", ", *Name, Current);
                     }
                 }
             }
         }
-        UE_LOG(LogFort, Log, TEXT("Possess: %s's homebase stats: %s"), *PlayerController->GetName(), Text.empty() ? TEXT("none on the pawn's ability system") : Text.c_str());
+        UE_LOG(LogFort, Log, TEXT("Possess: %s's homebase stats: %s"), *PlayerController->GetName(), Text.IsEmpty() ? TEXT("none on the pawn's ability system") : *Text);
 
         // What the stats effect's stat step reads (AFortGameState::ApplyPersonalHomebaseData, 7.00 0xEC3E60, through
         // 0xF34270; 6.31 0xF97D60): the account profile's quantity of each Stat: item, asked with the profile's own
@@ -142,19 +143,19 @@ namespace
             UE_LOG(LogFort, Log, TEXT("Possess: %s's profile Stat items: %s"), *PlayerController->GetName(), QuantitySlot < 0 ? TEXT("the quantity getter wasn't found (checked on 6.31 and 7.00 only)") : TEXT("no account profile"));
             return;
         }
-        std::wstring Items;
+        FString Items;
         for (const wchar_t* Template : { L"Stat:fortitude", L"Stat:fortitude_team", L"Stat:offense", L"Stat:offense_team", L"Stat:resistance", L"Stat:resistance_team", L"Stat:technology", L"Stat:technology_team" })
         {
             const FString TemplateId(Template);
             const int32_t Quantity = CallVirtual<int32_t, UFortMcpProfileCampaign, const FString&>(AccountProfile, QuantitySlot, TemplateId);
-            Items += std::format(L"{}{} {}", Items.empty() ? L"" : L", ", Template, Quantity);
+            Items += FString::Printf(L"%s%s %d", Items.IsEmpty() ? L"" : L", ", Template, Quantity);
         }
-        UE_LOG(LogFort, Log, TEXT("Possess: %s's profile Stat items (slot 0x%X of %s): %s"), *PlayerController->GetName(), QuantitySlot, *AccountProfile->GetName(), Items.c_str());
+        UE_LOG(LogFort, Log, TEXT("Possess: %s's profile Stat items (slot 0x%X of %s): %s"), *PlayerController->GetName(), QuantitySlot, *AccountProfile->GetName(), *Items);
     }
 
     // UFortAbilityKit::Gadgets holds object pointers on 1.1 and 1.2, TAssetPtrs (0x20-byte entries) from 1.7.2 and
     // TSoftObjectPtrs (0x28-byte entries, the FSoftObjectPath is 8 bytes longer) on 1.10.
-    std::vector<UFortGadgetItemDefinition*> KitGadgets(UFortAbilityKit* Kit)
+    TArray<UFortGadgetItemDefinition*> KitGadgets(UFortAbilityKit* Kit)
     {
         static const int32_t EntrySize = []
         {
@@ -164,12 +165,12 @@ namespace
             return Inner ? static_cast<int32_t>(Inner->ElementSize) : static_cast<int32_t>(sizeof(void*));
         }();
 
-        std::vector<UFortGadgetItemDefinition*> Gadgets;
+        TArray<UFortGadgetItemDefinition*> Gadgets;
         const TArray<UFortGadgetItemDefinition*>& Entries = Kit->Gadgets;
         for (int32_t Index = 0; Index < Entries.Num(); ++Index)
         {
             const uintptr_t Entry = reinterpret_cast<uintptr_t>(Entries.GetData()) + static_cast<uintptr_t>(Index) * EntrySize;
-            Gadgets.push_back(EntrySize >= static_cast<int32_t>(sizeof(FAssetPtr))
+            Gadgets.Add(EntrySize >= static_cast<int32_t>(sizeof(FAssetPtr))
                 ? reinterpret_cast<const TAssetPtr<UFortGadgetItemDefinition>*>(Entry)->LoadSynchronous()
                 : *reinterpret_cast<UFortGadgetItemDefinition* const*>(Entry));
         }
@@ -179,27 +180,38 @@ namespace
     struct FHeroAbilityKitItems
     {
         TWeakObjectPtr<AFortPlayerController> PlayerController;
-        std::vector<TWeakObjectPtr<UFortItemDefinition>> GrantedDefinitions;
-        std::vector<FGuid> PendingQuickBarItems;
-        std::vector<TWeakObjectPtr<UFortItemDefinition>> GrantedHomebaseGadgets;
+        TArray<TWeakObjectPtr<UFortItemDefinition>> GrantedDefinitions;
+        TArray<FGuid> PendingQuickBarItems;
+        TArray<TWeakObjectPtr<UFortItemDefinition>> GrantedHomebaseGadgets;
     };
 
     std::unordered_map<const AFortPlayerController*, FHeroAbilityKitItems> HeroAbilityKitItems;
 
     // The controllers whose first InitializeMcpProfile setup ran, where the build has no server quickbars to tell (7.40:
     // Core's first setup ran while QuickBars was still null). Kept by pointer with a weak check, as HeroAbilityKitItems.
-    std::unordered_map<const AFortPlayerController*, TWeakObjectPtr<AFortPlayerController>> FirstSetupControllers;
+    TMap<const AFortPlayerController*, TWeakObjectPtr<AFortPlayerController>> FirstSetupControllers;
 
     // True the first time it is asked for a controller.
     bool TakeFirstSetup(AFortPlayerController* PlayerController)
     {
-        const auto Found = FirstSetupControllers.find(PlayerController);
-        if (Found != FirstSetupControllers.end() && Found->second.Get() == PlayerController)
+        const TWeakObjectPtr<AFortPlayerController>* Found = FirstSetupControllers.Find(PlayerController);
+        if (Found && Found->Get() == PlayerController)
         {
             return false;
         }
-        std::erase_if(FirstSetupControllers, [](const auto& Entry) { return !Entry.second.Get(); });
-        FirstSetupControllers[PlayerController] = TWeakObjectPtr<AFortPlayerController>(PlayerController);
+        TArray<const AFortPlayerController*> Stale;
+        for (const auto& Entry : FirstSetupControllers)
+        {
+            if (!Entry.Value.Get())
+            {
+                Stale.Add(Entry.Key);
+            }
+        }
+        for (const AFortPlayerController* Key : Stale)
+        {
+            FirstSetupControllers.Remove(Key);
+        }
+        FirstSetupControllers.Add(PlayerController, TWeakObjectPtr<AFortPlayerController>(PlayerController));
         return true;
     }
 
@@ -229,9 +241,9 @@ namespace
         return Owned > 0 ? 0 : Quantity;
     }
 
-    std::vector<UFortWorldItem*> AddHeroAbilityKitItem(AFortPlayerController* PlayerController, AFortInventory* Inventory, UFortWorldItemDefinition* ItemDefinition, int32_t Count, int32_t Level)
+    TArray<UFortWorldItem*> AddHeroAbilityKitItem(AFortPlayerController* PlayerController, AFortInventory* Inventory, UFortWorldItemDefinition* ItemDefinition, int32_t Count, int32_t Level)
     {
-        std::vector<UFortWorldItem*> Added;
+        TArray<UFortWorldItem*> Added;
         const int32_t MaxStackSize = std::max(static_cast<int32_t>(ItemDefinition->MaxStackSize), 1);
         int32_t Remaining = Count;
 
@@ -260,7 +272,7 @@ namespace
 
             WorldItem->SetOwningControllerForTemporaryItem(PlayerController);
             Inventory->AddWorldItem(WorldItem);
-            Added.push_back(WorldItem);
+            Added.Add(WorldItem);
             Remaining -= StackCount;
         }
         return Added;
@@ -1388,7 +1400,7 @@ void AFortPlayerController::HookQuickBarRecordVTables()
         }
         else
         {
-            Log::Info(L"Finder: {} (slot 0x{:X}) {}", Name, Index, Restored > 0 ? std::format(L"is stripped, restored in {} vtables", Restored) : std::wstring(L"is native in this build"));
+            Log::Info(L"Finder: {} (slot 0x{:X}) {}", Name, Index, Restored > 0 ? *FString::Printf(L"is stripped, restored in %d vtables", Restored) : L"is native in this build");
         }
     }
 }
@@ -1464,12 +1476,12 @@ void AFortPlayerController::ApplyHeroAbilityKitItems(UFortHero* Hero)
         return;
     }
 
-    std::vector<UFortAbilityKit*> Kits;
+    TArray<UFortAbilityKit*> Kits;
     const auto AddKit = [&Kits](UFortAbilityKit* Kit)
     {
-        if (Kit && std::find(Kits.begin(), Kits.end(), Kit) == Kits.end())
+        if (Kit)
         {
-            Kits.push_back(Kit);
+            Kits.AddUnique(Kit);
         }
     };
 
@@ -1493,16 +1505,16 @@ void AFortPlayerController::ApplyHeroAbilityKitItems(UFortHero* Hero)
         AddKit(Kit);
     }
 
-    std::vector<UFortItemDefinition*> Definitions;
-    std::vector<UFortWorldItemDefinition*> Gadgets;
-    std::vector<const FAbilityKitItem*> KitItems;
+    TArray<UFortItemDefinition*> Definitions;
+    TArray<UFortWorldItemDefinition*> Gadgets;
+    TArray<const FAbilityKitItem*> KitItems;
     const auto AddDefinition = [&Definitions](UFortItemDefinition* Definition)
     {
-        if (!Definition || std::find(Definitions.begin(), Definitions.end(), Definition) != Definitions.end())
+        if (!Definition || Definitions.Contains(Definition))
         {
             return false;
         }
-        Definitions.push_back(Definition);
+        Definitions.Add(Definition);
         return true;
     };
     for (UFortAbilityKit* Kit : Kits)
@@ -1511,7 +1523,7 @@ void AFortPlayerController::ApplyHeroAbilityKitItems(UFortHero* Hero)
         {
             if (AddDefinition(Gadget))
             {
-                Gadgets.push_back(Gadget);
+                Gadgets.Add(Gadget);
             }
         }
 
@@ -1522,31 +1534,31 @@ void AFortPlayerController::ApplyHeroAbilityKitItems(UFortHero* Hero)
             UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(KitItem.Item));
             if (ItemDefinition && ItemDefinition->ItemType != EFortItemType::GetWeaponHarvest() && AddDefinition(ItemDefinition))
             {
-                KitItems.push_back(&KitItem);
+                KitItems.Add(&KitItem);
             }
         }
     }
 
     FHeroAbilityKitItems& Granted = GetHeroAbilityKitItems(this);
-    std::vector<UFortItemDefinition*> PreviousDefinitions;
+    TArray<UFortItemDefinition*> PreviousDefinitions;
     for (const TWeakObjectPtr<UFortItemDefinition>& GrantedDefinition : Granted.GrantedDefinitions)
     {
         if (UFortItemDefinition* Definition = GrantedDefinition.Get())
         {
-            PreviousDefinitions.push_back(Definition);
+            PreviousDefinitions.Add(Definition);
         }
     }
 
-    std::vector<FGuid> StaleItems;
+    TArray<FGuid> StaleItems;
     FFortItemList& ItemList = Inventory->Inventory;
     TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
         FFortItemEntry* Entry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
         UFortItemDefinition* Definition = Entry ? static_cast<UFortItemDefinition*>(Entry->ItemDefinition) : nullptr;
-        if (Definition && std::find(PreviousDefinitions.begin(), PreviousDefinitions.end(), Definition) != PreviousDefinitions.end() && std::find(Definitions.begin(), Definitions.end(), Definition) == Definitions.end())
+        if (Definition && PreviousDefinitions.Contains(Definition) && !Definitions.Contains(Definition))
         {
-            StaleItems.push_back(Entry->ItemGuid);
+            StaleItems.Add(Entry->ItemGuid);
         }
     }
     for (const FGuid& ItemGuid : StaleItems)
@@ -1556,7 +1568,7 @@ void AFortPlayerController::ApplyHeroAbilityKitItems(UFortHero* Hero)
 
     const auto WasGranted = [&PreviousDefinitions](UFortItemDefinition* Definition)
     {
-        return std::find(PreviousDefinitions.begin(), PreviousDefinitions.end(), Definition) != PreviousDefinitions.end();
+        return PreviousDefinitions.Contains(Definition);
     };
 
     const int32_t Level = std::max(Hero->GetLevel(), 1);
@@ -1569,7 +1581,7 @@ void AFortPlayerController::ApplyHeroAbilityKitItems(UFortHero* Hero)
         for (UFortWorldItem* GadgetItem : AddHeroAbilityKitItem(this, Inventory, Gadget, 1, Level))
         {
             FFortItemEntry& GadgetEntry = GadgetItem->ItemEntry;
-            Granted.PendingQuickBarItems.push_back(GadgetEntry.ItemGuid);
+            Granted.PendingQuickBarItems.Add(GadgetEntry.ItemGuid);
         }
     }
 
@@ -1588,10 +1600,10 @@ void AFortPlayerController::ApplyHeroAbilityKitItems(UFortHero* Hero)
         }
     }
 
-    Granted.GrantedDefinitions.clear();
+    Granted.GrantedDefinitions.Reset();
     for (UFortItemDefinition* Definition : Definitions)
     {
-        Granted.GrantedDefinitions.emplace_back(Definition);
+        Granted.GrantedDefinitions.Emplace(Definition);
     }
 
     if (QuickBars && GetPawn())
@@ -1638,7 +1650,7 @@ void AFortPlayerController::ApplyHarvestingTool()
     }
 
     bool bHasHarvestingTool = false;
-    std::vector<FGuid> ReplacedItems;
+    TArray<FGuid> ReplacedItems;
     FFortItemList& ItemList = Inventory->Inventory;
     TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
@@ -1656,10 +1668,10 @@ void AFortPlayerController::ApplyHarvestingTool()
         }
         else
         {
-            ReplacedItems.push_back(Entry->ItemGuid);
+            ReplacedItems.Add(Entry->ItemGuid);
         }
     }
-    if (ReplacedItems.empty() && bHasHarvestingTool)
+    if (ReplacedItems.Num() == 0 && bHasHarvestingTool)
     {
         return;
     }
@@ -1667,13 +1679,13 @@ void AFortPlayerController::ApplyHarvestingTool()
     int32_t QuickBarSlot = -1;
     FQuickBar* PrimaryQuickBar = Bars ? &static_cast<FQuickBar&>(Bars->PrimaryQuickBar) : nullptr;
     const int32_t NumSlots = PrimaryQuickBar ? static_cast<TStructArray<FQuickBarSlot>&>(PrimaryQuickBar->Slots).Num() : 0;
-    for (int32_t SlotIndex = 0; SlotIndex < NumSlots && QuickBarSlot < 0 && !ReplacedItems.empty(); ++SlotIndex)
+    for (int32_t SlotIndex = 0; SlotIndex < NumSlots && QuickBarSlot < 0 && ReplacedItems.Num() > 0; ++SlotIndex)
     {
         TStructArray<FQuickBarSlot>& Slots = PrimaryQuickBar->Slots;
         TArray<FGuid>& SlotItems = Slots[SlotIndex].Items;
         for (const FGuid& SlotItem : SlotItems)
         {
-            if (SlotItem == ReplacedItems.front())
+            if (SlotItem == ReplacedItems[0])
             {
                 QuickBarSlot = SlotIndex;
                 break;
@@ -1748,14 +1760,14 @@ void AFortPlayerController::ApplyHomebaseGadgets()
     TArray<UFortAbilityKit*> Kits;
     HomebaseManager->GetOwnedNodeAbilityKits(AccountProfile, Kits);
 
-    std::vector<int32_t> GadgetSlots;
+    TArray<int32_t> GadgetSlots;
     const int32_t NumSlots = Bars ? Bars->GetQuickBar(EFortQuickBars::GetPrimary()).Slots.Num() : 0;
     for (int32_t SlotIndex = 0; SlotIndex < NumSlots; ++SlotIndex)
     {
         const TArray<EFortItemType>& AcceptedItemTypes = Bars->GetSlotData(EFortQuickBars::GetPrimary(), SlotIndex).AcceptedItemTypes;
         if (AcceptedItemTypes.Contains(EFortItemType::GetHomebaseGadget()))
         {
-            GadgetSlots.push_back(SlotIndex);
+            GadgetSlots.Add(SlotIndex);
         }
     }
 
@@ -1789,10 +1801,10 @@ void AFortPlayerController::ApplyHomebaseGadgets()
         {
             continue;
         }
-        Granted.GrantedHomebaseGadgets.emplace_back(Gadget);
+        Granted.GrantedHomebaseGadgets.Emplace(Gadget);
 
         const int32_t Level = GadgetEntry->Level;
-        const int32_t Slot = Bars && Index < static_cast<int32_t>(GadgetSlots.size()) && Bars->GetSlot(EFortQuickBars::GetPrimary(), GadgetSlots[Index]).Items.Num() == 0 ? GadgetSlots[Index] : -1;
+        const int32_t Slot = Bars && Index < GadgetSlots.Num() && Bars->GetSlot(EFortQuickBars::GetPrimary(), GadgetSlots[Index]).Items.Num() == 0 ? GadgetSlots[Index] : -1;
         for (UFortWorldItem* GadgetItem : AddHeroAbilityKitItem(this, Inventory, Gadget, 1, Level))
         {
             FFortItemEntry& ItemEntry = GadgetItem->ItemEntry;
@@ -1804,7 +1816,7 @@ void AFortPlayerController::ApplyHomebaseGadgets()
 
         for (UFortAbilityKit* Kit : Kits)
         {
-            const std::vector<UFortGadgetItemDefinition*> KitGadgetDefinitions = Kit ? KitGadgets(Kit) : std::vector<UFortGadgetItemDefinition*>{};
+            const TArray<UFortGadgetItemDefinition*> KitGadgetDefinitions = Kit ? KitGadgets(Kit) : TArray<UFortGadgetItemDefinition*>();
             if (std::none_of(KitGadgetDefinitions.begin(), KitGadgetDefinitions.end(), [Gadget](UFortGadgetItemDefinition* KitGadget) { return static_cast<UFortItemDefinition*>(KitGadget) == Gadget; }))
             {
                 continue;
@@ -1915,7 +1927,7 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
         UFortWorldItemDefinition* GadgetDefinition = static_cast<UFortWorldItemDefinition*>(Gadget);
         if (GadgetDefinition && !PreviousDefinitions.Contains(static_cast<UFortItemDefinition*>(Gadget)) && GetItemQuantity(GadgetDefinition) <= 0)
         {
-            GadgetsGiven += AddHeroAbilityKitItem(this, Inventory, GadgetDefinition, 1, Level).empty() ? 0 : 1;
+            GadgetsGiven += AddHeroAbilityKitItem(this, Inventory, GadgetDefinition, 1, Level).Num() == 0 ? 0 : 1;
         }
     }
     int32_t ItemsGiven = 0;
@@ -1935,10 +1947,10 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
         }
     }
 
-    Granted.GrantedDefinitions.clear();
+    Granted.GrantedDefinitions.Reset();
     for (UFortItemDefinition* Definition : Definitions)
     {
-        Granted.GrantedDefinitions.emplace_back(Definition);
+        Granted.GrantedDefinitions.Emplace(Definition);
     }
     UE_LOG(LogFort, Log, TEXT("ApplyHeroLoadoutGadgetsAndItems: %s's hero loadout %s (commander %s, level %d): %d gadgets and %d kit items determined, %d and %d given"),
         *GetName(), *HeroLoadout->GetName(), *GetNameSafe(Commander), Level, Gadgets.Num(), KitItems.Num(), GadgetsGiven, ItemsGiven);
@@ -1955,8 +1967,8 @@ void AFortPlayerController::AddHeroAbilityKitGadgetsToQuickBars()
     AFortQuickBars* Bars = QuickBars;
     AFortInventory* Inventory = WorldInventory;
     FHeroAbilityKitItems& Granted = GetHeroAbilityKitItems(this);
-    const std::vector<FGuid> Pending = std::move(Granted.PendingQuickBarItems);
-    Granted.PendingQuickBarItems.clear();
+    const TArray<FGuid> Pending = std::move(Granted.PendingQuickBarItems);
+    Granted.PendingQuickBarItems.Reset();
     for (const FGuid& ItemGuid : Pending)
     {
         UFortWorldItem* GadgetItem = Bars && Inventory ? Inventory->FindWorldItem(ItemGuid) : nullptr;
@@ -2788,7 +2800,7 @@ void AFortPlayerController::EndWeaponAbilities(AFortWeapon* Weapon)
         return;
     }
 
-    std::vector<TWeakObjectPtr<UGameplayAbility>> ActiveInstances;
+    TArray<TWeakObjectPtr<UGameplayAbility>> ActiveInstances;
     FGameplayAbilitySpecContainer& Container = AbilitySystemComponent->ActivatableAbilities;
     TStructArray<FGameplayAbilitySpec>& Specs = Container.Items;
     for (int32_t Index = 0; Index < Specs.Num(); ++Index)
@@ -2808,7 +2820,7 @@ void AFortPlayerController::EndWeaponAbilities(AFortWeapon* Weapon)
             {
                 if (Instance)
                 {
-                    ActiveInstances.emplace_back(Instance);
+                    ActiveInstances.Emplace(Instance);
                 }
             }
         }
@@ -3974,7 +3986,7 @@ namespace
         AFortWeapon* Held = LastDefinition ? PlayerPawn->EquipWeaponDefinition(LastDefinition, LastGuid) : nullptr;
         const bool bEquipped = Held || PlayerPawn->EquipDefaultWeapon();
         Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
-        Log::Info(L"ForceEquipValidWeapon: {} now holds {}{}", PlayerPawn->GetName().ToStdString(), Held ? Held->GetName().ToStdString() : std::wstring(L"nothing"),
+        Log::Info(L"ForceEquipValidWeapon: {} now holds {}{}", PlayerPawn->GetName().ToStdString(), Held ? *Held->GetName() : L"nothing",
             LastDefinition ? L"" : L" (no last weapon to go back to)");
         return bEquipped;
     }

@@ -384,6 +384,15 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     {
         return;
     }
+    // The game mode's bNeverSpawnPickupsOnPawnDeath (Athena_GameMode_FaceOff's Blueprint sets it, 11.50 paks). Best guess
+    // of where Epic read it: the stripped drop itself (21.40's AFortPlayerController::DropItemsOnPawnDestruction; 1.7.2's
+    // call at 0x864F55 goes to the shared empty function with no test before it), the only place a pawn's death spawns pickups.
+    const AFortGameModeAthena* const GameMode = AFortGameModeAthena::HasNeverSpawnPickupsOnPawnDeath() ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+    if (GameMode && GameMode->bNeverSpawnPickupsOnPawnDeath)
+    {
+        UE_LOG(LogFort, Log, TEXT("DropInventoryOnDeath: %s drops nothing, the game mode never spawns pickups on a pawn's death"), *GetName());
+        return;
+    }
     // 11.10+: the pawn's bShouldDropItemsOnDeath, which the bots' own death handler asks too (CL-9901083 0x10BB10E).
     const AFortPlayerPawnAthena* const DeadAthenaPawn = AFortPlayerPawnAthena::HasShouldDropItemsOnDeath() ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DeadPawn)) : nullptr;
     if (DeadAthenaPawn && !DeadAthenaPawn->bShouldDropItemsOnDeath)

@@ -96,6 +96,9 @@ public:
     // Up to 4.2; 4.4 reads its playlist's MaxTeamSize instead.
     DefineUProperty(bool, bSquadPlay)
     static bool HasSquadPlay() { return Member_bSquadPlay.IsAvailable(); }
+    // Whether a pawn's death drops nothing (Athena_GameMode_FaceOff sets it; 3.0 to 11.50, maybe earlier).
+    DefineUProperty(bool, bNeverSpawnPickupsOnPawnDeath)
+    static bool HasNeverSpawnPickupsOnPawnDeath() { return Member_bNeverSpawnPickupsOnPawnDeath.IsAvailable(); }
     // Whether a dead player goes on to spectate (SpectateOnDeath).
     DefineUProperty(bool, bAllowSpectateAfterDeath)
     // 6.10 on (config; the match's options in InitGame, 7.20 0xD0A6C2, and from 7.20 the playlist's own when it sets one,

@@ -153,19 +153,48 @@ struct FCoreAthenaBotAimingSkills
     int32_t TrackingOffsetModifiers[3][10] = {};
 };
 
-// 8.30's FAIBotSkills (0x14 bytes: aim timing and tracking), which a bot's controller blueprint sets. Core fills its shot
-// spacing from Phoebe_SkillSets' RangeAttack rows of the same names and the rest of the aim from 11.40's aiming skill set
-// (FCoreAthenaBotAimingSkills); 8.30's own values are set in its bot blueprints, which builds before 8.30 don't have.
+// 11.40's FDigestedRangedWeaponSkill: one weapon category's FRangedWeaponSkill of AI_skill_phoebe_bot_rangeAttack
+// (FScalableFloats on Phoebe_SkillSets' Phoebe.Skill.RangeAttack rows), at the bot's skill. The defaults are the Default
+// category's rows at skill 1333 (level 5).
+struct FCoreAthenaBotRangedWeaponSkill
+{
+    float DelayBetweenShots = 0.43f;
+    float DelayDeviationTimeBetweenShots = 0.26f;
+    float TriggerHoldDuration = 0.0f;
+    float TriggerHoldDeviationTime = 0.0f;
+    float DelayBeforeFirstShot = 1.09f;
+    float ShotDelayAfterTargeting = 0.0f;
+};
+
+// The categories of AI_skill_phoebe_bot_rangeAttack's RangedWeaponSkills (by phoebe.weapon.ranged.* tag) and their
+// phoebe.weapon.trait.fullauto specializations, in the order Core keeps them. Default is the Weapon.Ranged category.
+enum class ECoreAthenaBotRangedWeaponCategory : uint8_t
+{
+    Default,
+    Pistol,
+    Shotgun,
+    FullAutoShotgun,
+    SMG,
+    FullAutoSMG,
+    Rifle,
+    FullAutoRifle,
+    Sniper,
+    Minigun,
+    GrenadeLauncher,
+    Count,
+};
+
+// 8.30's FAIBotSkills (0x14 bytes: aim timing and tracking), which a bot's controller blueprint sets. Core fills the aim
+// from 11.40's aiming skill set (FCoreAthenaBotAimingSkills) and the shot timing from its range attack skill set
+// (RangedWeaponSkills); 8.30's own values are set in its bot blueprints, which builds before 8.30 don't have.
 struct FCoreAIBotSkills
 {
-    float MaxTimeBetweenShots = 0.43f;
-    float DeviationTimeBetweenShots = 0.26f;
     // The x Phoebe_SkillSets' rows are keyed by (Epic's bot skill rating, 0-3000 in 11.40's rows), Core's level mapped onto it.
     float SkillLevel = 1333.0f;
     FCoreAthenaBotPerceptionSkills Perception;
     FCoreAthenaBotAimingSkills Aiming;
-    // 11.40's FRangedWeaponSkill::DelayBeforeFirstShot (AI_skill_phoebe_bot_rangeAttack), by ECoreAthenaBotWeaponType.
-    float DelayBeforeFirstShot[7] = { 1.09f, 1.09f, 1.09f, 1.09f, 1.09f, 2.22f, 1.09f };
+    // 11.40's UFortAthenaAIBotRangeAttackDigestedSkillSet::RangedWeaponCategorySkills, by ECoreAthenaBotRangedWeaponCategory.
+    FCoreAthenaBotRangedWeaponSkill RangedWeaponSkills[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count)];
     FCoreAthenaBotBuildingSkills Building;
     // 11.40's AI_skill_phoebe_bot_healing (UFortAthenaAIBotHealingSkillSet): the lowest UseItemResourceThreshold of its
     // HealthItems and ShieldItems, under which every listed health or shield item is used.
@@ -316,6 +345,8 @@ struct FCoreAthenaBotWeapon
     // partial reload is shorter than ReloadTime (a full magazine's).
     bool bReloadIndividualBullets = false;
     ECoreAthenaBotWeaponType Type = ECoreAthenaBotWeaponType::Other;
+    // Its range attack skill category (the definition's TriggerType Automatic is the fullauto trait).
+    ECoreAthenaBotRangedWeaponCategory RangedSkillCategory = ECoreAthenaBotRangedWeaponCategory::Default;
     // The stats row's AI ranges (FFortBaseWeaponStats::MinPreferredRange, MaxPreferredRange, MaxActualRange): where the
     // weapon is at its best, and the farthest it reaches. MaxActualRange is 8.30's
     // FFortAthenaInventoryInformation::EquipMaxDistance, the farthest target the bot takes this weapon out for.
@@ -825,6 +856,8 @@ private:
     // skydives or glides (bIsSkydiving, bIsParachuteOpen), for a build without the holster or a glide the game didn't
     // holster for (CoreV2 #429: bots shot from their gliders).
     bool CanFireWeapon() const;
+    // The weapon's range attack skill (its category's entry of AIBotSkills.RangedWeaponSkills; Default for none).
+    const FCoreAthenaBotRangedWeaponSkill& RangedWeaponSkillOf(const FCoreAthenaBotWeapon* Weapon) const;
     // One shot at the target: the weapon's fire for everyone to see, the magazine, and its hit, by Core (no player
     // controller aims a bot's weapon ability, so the game's own fire neither spends ammo nor hits).
     void FireShot(AFortPawn* Target, float Distance);
@@ -1013,6 +1046,11 @@ private:
     float NextWanderTime = 0.0f;
     float NextShotTime = 0.0f;
     float FireUntil = 0.0f;
+    // The trigger as 11.40's range attack evaluator holds it: pressed until BurstUntil (TriggerHoldDuration, rolled; a
+    // full-auto gun fires at its own rate meanwhile), pressed again at NextTriggerPressTime (the hold plus the rolled
+    // DelayBetweenShots after the press).
+    float BurstUntil = 0.0f;
+    float NextTriggerPressTime = 0.0f;
     bool bFiring = false;
     // The fire cue Core added to the bot's ability system for a gun with persistent fire effects (AddWeaponFireCue), and
     // until when the trigger counts as held: the next shot due by then keeps it.

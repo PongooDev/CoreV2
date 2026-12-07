@@ -1331,18 +1331,116 @@ namespace
         return Aiming;
     }
 
-    // 11.40's FRangedWeaponSkill::DelayBeforeFirstShot (AI_skill_phoebe_bot_rangeAttack's RangedWeaponSkills, by
-    // ECoreAthenaBotWeaponType: Other and Launcher take the Default row, there is none for rockets).
-    void DelaysBeforeFirstShotAt(float SkillLevel, float (&Delays)[7])
+    // 11.40's UFortAthenaAIBotRangeAttackDigestedSkillSet::Digest: AI_skill_phoebe_bot_rangeAttack's RangedWeaponSkills
+    // (11.31 GetRandomFiringTimeDelay 0x7FF6B9F55D20, GetRandomTriggerHoldDuration 0x7FF6B9F55EB0, the category lookup
+    // 0x7FF6B9F55FD0, IDB base 0x7FF6B8AC0000) at the bot's skill, one entry per ECoreAthenaBotRangedWeaponCategory. The
+    // rows are the ones the skill set points each category at (11.40 and 11.50 alike); where the build has no
+    // Phoebe_SkillSets they are 11.40's keys. A category without a hold has TriggerHoldDuration 0 (a press is one shot).
+    void RangedWeaponSkillsAt(float SkillLevel, FCoreAthenaBotRangedWeaponSkill (&Skills)[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count)])
     {
-        static const float Keys1140[9] = { 1.6f, 1.6f, 1.4f, 1.2f, 1.0f, 0.75f, 0.5f, 0.4f, 0.3f };
-        static const float SniperKeys1140[9] = { 4.0f, 3.0f, 3.0f, 2.5f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f };
-        static const wchar_t* const Rows[7] = { L"Default", L"Pistol", L"SMG", L"Rifles", L"Shotgun", L"Sniper", L"Default" };
-        for (int32_t Type = 0; Type < 7; ++Type)
+        struct FRow
         {
-            const FString Row = FString(L"Phoebe.Skill.RangeAttack.DelayBeforeFirstShot.") + Rows[Type];
-            const bool bSniper = Type == static_cast<int32_t>(ECoreAthenaBotWeaponType::Sniper);
-            Delays[Type] = bSniper ? PhoebeSkillSetValue(*Row, SkillLevel, SniperKeys1140) : PhoebeSkillSetValue(*Row, SkillLevel, Keys1140);
+            const wchar_t* Name;
+            float Keys1140[9];
+        };
+        struct FCategoryRows
+        {
+            FRow DelayBetweenShots;
+            FRow DelayDeviationTimeBetweenShots;
+            FRow TriggerHoldDuration;
+            FRow TriggerHoldDeviationTime;
+            FRow DelayBeforeFirstShot;
+            FRow ShotDelayAfterTargeting;
+        };
+        static const FRow NoHold = { nullptr, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } };
+        static const FRow FirstShot = { nullptr, { 1.6f, 1.6f, 1.4f, 1.2f, 1.0f, 0.75f, 0.5f, 0.4f, 0.3f } };
+        static const FRow Default = { L"DelayBetweenShots.Default", { 1.0f, 0.85f, 0.75f, 0.6f, 0.3f, 0.2f, 0.15f, 0.15f, 0.1f } };
+        static const FRow DefaultDeviation = { L"DelayDeviationBetweenShots.Default", { 0.5f, 0.5f, 0.5f, 0.4f, 0.15f, 0.15f, 0.1f, 0.1f, 0.1f } };
+        static const FRow Pistol = { L"DelayBetweenShots.Pistol", { 1.0f, 0.85f, 0.75f, 0.6f, 0.45f, 0.2f, 0.1f, 0.1f, 0.1f } };
+        static const FRow PistolDeviation = { L"DelayDeviationBetweenShots.Pistol", { 0.5f, 0.5f, 0.5f, 0.4f, 0.15f, 0.15f, 0.05f, 0.05f, 0.0f } };
+        static const FRow Shotgun = { L"DelayBetweenShots.Shotgun", { 2.5f, 2.25f, 1.5f, 1.4f, 1.25f, 0.6f, 0.2f, 0.2f, 0.2f } };
+        static const FRow ShotgunDeviation = { L"DelayDeviationBetweenShots.Shotgun", { 0.75f, 0.5f, 0.75f, 0.55f, 0.45f, 0.2f, 0.15f, 0.15f, 0.0f } };
+        static const FRow ShotgunHold = { L"TriggerHoldDuration.FullAutoShotgun", { 0.5f, 0.65f, 0.8f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f } };
+        static const FRow ShotgunHoldDeviation = { L"TriggerHoldDeviationTime.FullAutoShotgun", { 0.25f, 0.15f, 0.25f, 0.25f, 0.5f, 0.75f, 0.75f, 0.75f, 0.0f } };
+        static const FRow SMG = { L"DelayBetweenShots.SMG", { 4.0f, 3.0f, 2.5f, 2.25f, 1.0f, 0.3f, 0.15f, 0.15f, 0.1f } };
+        static const FRow SMGDeviation = { L"DelayDeviationBetweenShots.SMG", { 1.0f, 0.5f, 0.75f, 0.5f, 0.25f, 0.15f, 0.1f, 0.1f, 0.0f } };
+        static const FRow SMGHold = { L"TriggerHoldDuration.SMG", { 0.5f, 0.65f, 0.8f, 1.0f, 1.25f, 2.5f, 3.0f, 3.0f, 3.0f } };
+        static const FRow SMGHoldDeviation = { L"TriggerHoldDeviationTime.SMG", { 0.25f, 0.15f, 0.25f, 0.25f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f } };
+        static const FRow Rifle = { L"DelayBetweenShots.Rifles", { 2.5f, 2.25f, 1.75f, 1.6f, 1.25f, 0.5f, 0.2f, 0.2f, 0.182f } };
+        static const FRow RifleDeviation = { L"DelayDeviationBetweenShots.Rifles", { 0.75f, 0.75f, 0.75f, 0.6f, 0.45f, 0.2f, 0.15f, 0.15f, 0.0f } };
+        static const FRow RifleHold = { L"TriggerHoldDuration.FullAutoRifle", { 0.5f, 0.6f, 0.8f, 1.0f, 1.5f, 3.0f, 3.0f, 3.0f, 5.5f } };
+        static const FRow RifleHoldDeviation = { L"TriggerHoldDeviationTime.FullAutoRifle", { 0.25f, 0.25f, 0.25f, 0.25f, 0.75f, 1.0f, 1.0f, 1.0f, 1.0f } };
+        static const FRow Sniper = { L"DelayBetweenShots.Sniper.SingleShot", { 6.0f, 5.0f, 5.0f, 5.0f, 4.5f, 4.5f, 4.5f, 4.0f, 4.0f } };
+        static const FRow SniperDeviation = { L"DelayDeviationBetweenShots.Sniper", { 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.2f, 0.1f, 0.1f, 0.0f } };
+        static const FRow SniperFirstShot = { L"DelayBeforeFirstShot.Sniper", { 4.0f, 3.0f, 3.0f, 2.5f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f } };
+        static const FRow SniperAfterTargeting = { L"ShotDelayAfterTargeting.Sniper", { 4.0f, 3.0f, 3.0f, 2.5f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f } };
+        static const FRow Minigun = { L"DelayBetweenShots.Minigun", { 4.0f, 3.25f, 2.25f, 2.25f, 0.75f, 0.3f, 0.15f, 0.15f, 0.15f } };
+        static const FRow MinigunDeviation = { L"DelayDeviationBetweenShots.Minigun", { 1.0f, 0.75f, 0.75f, 0.5f, 0.25f, 0.15f, 0.1f, 0.1f, 0.1f } };
+        static const FRow MinigunHold = { L"TriggerHoldDuration.Minigun", { 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f } };
+        static const FRow MinigunHoldDeviation = { L"TriggerHoldDeviationTime.Minigun", { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f } };
+        static const FRow Grenade = { L"DelayBetweenShots.GrenadeLauncher", { 5.0f, 5.0f, 4.0f, 3.5f, 3.0f, 3.0f, 2.0f, 2.0f, 2.0f } };
+        static const FRow GrenadeDeviation = { L"DelayDeviationBetweenShots.GrenadeLauncher", { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 1.0f, 1.0f, 1.0f } };
+        // The first-shot and after-targeting rows of every category but the sniper's have the same keys (1.6 to 0.3 s,
+        // and 0); their names are the category's own.
+        const auto Named = [](const FRow& Keys, const wchar_t* Name) { return FRow{ Name, { Keys.Keys1140[0], Keys.Keys1140[1], Keys.Keys1140[2], Keys.Keys1140[3], Keys.Keys1140[4],
+            Keys.Keys1140[5], Keys.Keys1140[6], Keys.Keys1140[7], Keys.Keys1140[8] } }; };
+        const FCategoryRows Categories[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count)] = {
+            { Default, DefaultDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Default"), Named(NoHold, L"ShotDelayAfterTargeting.Default") },
+            { Pistol, PistolDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Pistol"), Named(NoHold, L"ShotDelayAfterTargeting.Pistol") },
+            { Shotgun, ShotgunDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Shotgun"), Named(NoHold, L"ShotDelayAfterTargeting.Shotgun") },
+            { Shotgun, ShotgunDeviation, ShotgunHold, ShotgunHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.Shotgun"), Named(NoHold, L"ShotDelayAfterTargeting.Shotgun") },
+            { SMG, SMGDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.SMG"), Named(NoHold, L"ShotDelayAfterTargeting.SMG") },
+            { SMG, SMGDeviation, SMGHold, SMGHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.SMG"), Named(NoHold, L"ShotDelayAfterTargeting.SMG") },
+            { Rifle, RifleDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Rifles"), Named(NoHold, L"ShotDelayAfterTargeting.Rifle") },
+            { Rifle, RifleDeviation, RifleHold, RifleHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.FullAutoRifle"), Named(NoHold, L"ShotDelayAfterTargeting.FullAutoRifle") },
+            { Sniper, SniperDeviation, NoHold, NoHold, SniperFirstShot, SniperAfterTargeting },
+            { Minigun, MinigunDeviation, MinigunHold, MinigunHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.Minigun"), Named(NoHold, L"ShotDelayAfterTargeting.Minigun") },
+            { Grenade, GrenadeDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.GrenadeLauncher"), Named(NoHold, L"ShotDelayAfterTargeting.GrenadeLauncher") },
+        };
+        const auto Value = [SkillLevel](const FRow& Row)
+        {
+            return Row.Name ? PhoebeSkillSetValue(*(FString(L"Phoebe.Skill.RangeAttack.") + Row.Name), SkillLevel, Row.Keys1140) : 0.0f;
+        };
+        for (int32_t Index = 0; Index < static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count); ++Index)
+        {
+            const FCategoryRows& Rows = Categories[Index];
+            FCoreAthenaBotRangedWeaponSkill& Skill = Skills[Index];
+            Skill.DelayBetweenShots = Value(Rows.DelayBetweenShots);
+            Skill.DelayDeviationTimeBetweenShots = Value(Rows.DelayDeviationTimeBetweenShots);
+            Skill.TriggerHoldDuration = Value(Rows.TriggerHoldDuration);
+            Skill.TriggerHoldDeviationTime = Value(Rows.TriggerHoldDeviationTime);
+            Skill.DelayBeforeFirstShot = Value(Rows.DelayBeforeFirstShot);
+            Skill.ShotDelayAfterTargeting = Value(Rows.ShotDelayAfterTargeting);
+        }
+    }
+
+    // The range attack category 11.40's lookup finds for a weapon (0x7FF6B9F55FD0: the first category one of whose tags
+    // the definition has, then its first specialization whose tags it has). Builds before 11.00 have no phoebe.weapon tags
+    // on their weapons, so Core reads them off what it knows: the kind of gun, and the definition's TriggerType Automatic
+    // for the fullauto trait. A rocket launcher has no category of its own (Weapon.Ranged: Default); 3.x's SMGs are
+    // WID_Pistol_AutoHeavy / WID_Pistol_Scavenger, full-auto by their TriggerType.
+    ECoreAthenaBotRangedWeaponCategory RangedSkillCategoryOf(UFortWeaponItemDefinition* Definition, ECoreAthenaBotWeaponType Type)
+    {
+        const std::wstring Name = Definition ? Definition->GetName().ToStdString() : std::wstring();
+        // EFortWeaponTriggerType::Automatic (UFortWeaponItemDefinition::TriggerType, reflected in every SDK from 3.0).
+        static UClass* const WeaponClass = UFortWeaponItemDefinition::StaticClass();
+        static UProperty* const TriggerTypeProperty = WeaponClass ? WeaponClass->FindPropertyByName(FName(L"TriggerType", FNAME_Find)) : nullptr;
+        const bool bFullAuto = Definition && TriggerTypeProperty && TriggerTypeProperty->ElementSize == 1
+            && reinterpret_cast<const uint8_t*>(Definition)[TriggerTypeProperty->GetOffset_ForInternal()] == 1;
+        if (Name.find(L"Minigun") != std::wstring::npos)
+        {
+            return ECoreAthenaBotRangedWeaponCategory::Minigun;
+        }
+        switch (Type)
+        {
+        case ECoreAthenaBotWeaponType::Pistol: return ECoreAthenaBotRangedWeaponCategory::Pistol;
+        case ECoreAthenaBotWeaponType::Shotgun: return bFullAuto ? ECoreAthenaBotRangedWeaponCategory::FullAutoShotgun : ECoreAthenaBotRangedWeaponCategory::Shotgun;
+        case ECoreAthenaBotWeaponType::SMG: return bFullAuto ? ECoreAthenaBotRangedWeaponCategory::FullAutoSMG : ECoreAthenaBotRangedWeaponCategory::SMG;
+        case ECoreAthenaBotWeaponType::AssaultRifle: return bFullAuto ? ECoreAthenaBotRangedWeaponCategory::FullAutoRifle : ECoreAthenaBotRangedWeaponCategory::Rifle;
+        case ECoreAthenaBotWeaponType::Sniper: return ECoreAthenaBotRangedWeaponCategory::Sniper;
+        case ECoreAthenaBotWeaponType::Launcher:
+            return Name.find(L"Grenade") != std::wstring::npos ? ECoreAthenaBotRangedWeaponCategory::GrenadeLauncher : ECoreAthenaBotRangedWeaponCategory::Default;
+        default: return ECoreAthenaBotRangedWeaponCategory::Default;
         }
     }
 
@@ -1445,6 +1543,7 @@ namespace
         }
         Weapon.bReloadIndividualBullets = ReadByteStat(Weapon.WeaponDefinition, L"ReloadType") == ReloadIndividualBullets;
         Weapon.Type = WeaponTypeOf(Weapon.WeaponDefinition, Weapon.Pellets);
+        Weapon.RangedSkillCategory = RangedSkillCategoryOf(Weapon.WeaponDefinition, Weapon.Type);
         // The row's AI ranges (FFortBaseWeaponStats, set per weapon family), unless they are the untuned block every sniper
         // and scoped row shares (MaxActualRange 640: no gun reaches only 6 m), or the build's row lacks them.
         FWeaponRanges Ranges = DefaultRangesOf(Weapon.Type);
@@ -2028,11 +2127,7 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     AIBotSkills = FCoreAthenaBotManager::SkillsForLevel(Level);
     AIBotSkills.Perception = PerceptionSkillsAt(AIBotSkills.SkillLevel);
     AIBotSkills.Aiming = AimingSkillsAt(AIBotSkills.SkillLevel);
-    DelaysBeforeFirstShotAt(AIBotSkills.SkillLevel, AIBotSkills.DelayBeforeFirstShot);
-    // 8.30's FAIBotSkills shot spacing, on Phoebe_SkillSets' RangeAttack rows that keep its names (11.40's bots space shots
-    // per weapon, holding a full-auto trigger for TriggerHoldDuration; Core fires single shots, so it keeps these).
-    AIBotSkills.MaxTimeBetweenShots = PhoebeSkillSetValue(L"Phoebe.Skill.RangeAttack.MaxTimeBetweenShots", AIBotSkills.SkillLevel, { 1.0f, 0.85f, 0.75f, 0.6f, 0.3f, 0.2f, 0.15f, 0.15f, 0.15f });
-    AIBotSkills.DeviationTimeBetweenShots = PhoebeSkillSetValue(L"Phoebe.Skill.RangeAttack.MaxDeviationBetweenShots", AIBotSkills.SkillLevel, { 0.5f, 0.5f, 0.5f, 0.4f, 0.15f, 0.15f, 0.1f, 0.1f, 0.1f });
+    RangedWeaponSkillsAt(AIBotSkills.SkillLevel, AIBotSkills.RangedWeaponSkills);
     AIBotSkills.HealthItemsUseThreshold = PhoebeSkillSetValue(L"Phoebe.Skill.HealingItems.UseItemResourceThreshold1", AIBotSkills.SkillLevel, { 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f });
     AIBotSkills.ShieldItemsUseThreshold = PhoebeSkillSetValue(L"Phoebe.Skill.ShieldItems.UseItemResourceThreshold1", AIBotSkills.SkillLevel, { 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f });
 
@@ -4465,6 +4560,8 @@ void FCoreAthenaBotController::EquipWeapon(int32_t Index)
     bPickaxeEquipped = false;
     // A player can't fire a gun until it's out: the weapon's own equip time (EquipTimeOf).
     EquipReadyTime = LastTickTime + EquipTimeOf(Weapon);
+    // A swap lets go of the trigger: the new gun's burst starts with its own hold.
+    BurstUntil = 0.0f;
 #endif
 }
 
@@ -5125,6 +5222,8 @@ void FCoreAthenaBotController::StopFiring()
 {
     RemoveWeaponFireCue();
     EndShot();
+    // The trigger is let go: a held full-auto burst ends (the next press stays due when it was).
+    BurstUntil = 0.0f;
 }
 
 void FCoreAthenaBotController::EndShot()
@@ -5155,9 +5254,30 @@ void FCoreAthenaBotController::SetTargeting(bool bNewTargeting)
     }
     bTargeting = bNewTargeting;
     TargetingProperty->SetPropertyValue(reinterpret_cast<uint8_t*>(Pawn) + TargetingProperty->GetOffset_ForInternal(), bNewTargeting);
+    // 11.40's range attack evaluator, as the targeting starts (11.31 0x7FF6B9F2CBD0): with a weapon whose
+    // GetShotDelayAfterTargeting is above 0 (11.40: only the sniper's, 2-4 s), the trigger is let go and the next shot
+    // waits that long after it.
+    if (bNewTargeting && !bPickaxeEquipped)
+    {
+        const FCoreAthenaBotWeapon* Held = EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
+        const float Delay = RangedWeaponSkillOf(Held).ShotDelayAfterTargeting;
+        if (Held && Delay > 0.0f)
+        {
+            EndShot();
+            BurstUntil = 0.0f;
+            NextShotTime = std::max(NextShotTime, LastTickTime + Delay);
+        }
+    }
     // The movement style follows, as AFortPlayerPawn's targeting change updates it (walking while aiming).
     SetMovementStyle(MovementStyle == StyleSprinting, LastTickTime);
     Pawn->ForceNetUpdate();
+}
+
+const FCoreAthenaBotRangedWeaponSkill& FCoreAthenaBotController::RangedWeaponSkillOf(const FCoreAthenaBotWeapon* Weapon) const
+{
+    // 11.40's UFortAthenaAIBotRangeAttackDigestedSkillSet::GetRangedWeaponSkill; the pickaxe (no entry) takes Default.
+    const int32_t Category = Weapon ? FMath::Clamp(static_cast<int32_t>(Weapon->RangedSkillCategory), 0, static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count) - 1) : 0;
+    return AIBotSkills.RangedWeaponSkills[Category];
 }
 
 bool FCoreAthenaBotController::CanFireWeapon() const
@@ -5565,7 +5685,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
 #if WITH_SERVER_CODE
     // 8.30's _RangeAttack (a ranged weapon at a target in sight; the destination is the target) and 21.40's
     // _MeleeAttack (the harvesting tool, close up). Aim: the weapon's DelayBeforeFirstShot, the aiming skill set's tracking
-    // (lag, lead and offset), and shots spaced by MaxTimeBetweenShots +- DeviationTimeBetweenShots.
+    // (lag, lead and offset), and the trigger held and pressed again as the weapon's FRangedWeaponSkill says.
     AFortPlayerPawnAthena* Pawn = GetPawn();
     AFortPawn* Target = CurrentTarget.Get();
     AAIController* AIController = Controller.Get();
@@ -5656,6 +5776,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         TargetSamples.Reset();
         TargetAcquiredTime = Now;
         TargetSightReactionTime = RollWithDeviation(AIBotSkills.Perception.SightReactionTime, AIBotSkills.Perception.SightRandomDeviation);
+        BurstUntil = 0.0f;
         LastTrackTime = Now;
         // Epic's threat info starts its combat-start window when the bot engages (Core's: when it takes the target on).
         CombatStartEndTime = Now + Aiming.CombatStartDuration;
@@ -5791,9 +5912,9 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     const FCoreAthenaBotWeapon* Ready = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
     const bool bGunReady = bPickaxeEquipped || (Now >= EquipReadyTime && (!Ready || Now >= Ready->ReadyTime));
     // The first shot waits for the weapon's DelayBeforeFirstShot (11.40's FRangedWeaponSkill; the pickaxe takes the Default
-    // row, Core's choice: Epic's melee attack has none).
-    const int32_t FirstShotType = Ready ? FMath::Clamp(static_cast<int32_t>(Ready->Type), 0, 6) : 0;
-    const bool bReady = Now >= TargetAcquiredTime + TargetSightReactionTime + AIBotSkills.DelayBeforeFirstShot[FirstShotType] && Now >= NextShotTime && bGunReady && ReloadUntil <= 0.0f && FacingError() < 20.0f;
+    // category, Core's choice: Epic's melee attack has none).
+    const FCoreAthenaBotRangedWeaponSkill& WeaponSkill = RangedWeaponSkillOf(Ready);
+    const bool bReady = Now >= TargetAcquiredTime + TargetSightReactionTime + WeaponSkill.DelayBeforeFirstShot && Now >= NextShotTime && bGunReady && ReloadUntil <= 0.0f && FacingError() < 20.0f;
     const bool bLoaded = bPickaxeEquipped ? Distance < 250.0f : (EquippedWeapon.Get() && EquippedWeapon.Get()->AmmoCount > 0);
     // A launcher's shot is the game's projectile (FireProjectile), whose explosion takes its shooter too: Battle Royale's
     // GA_Ranged_GenericProjectileExplosive_Athena hits pawns in a 5 m sphere without leaving out the instigator. A player
@@ -5820,14 +5941,23 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         }
         FireUntil = Now + 0.12f;
         FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
-        // Never faster than the gun itself (its stats row's FiringRate: a pump's or a bolt's delay is in it), with the
-        // bot's level-based spacing on top of that.
+        // Never faster than the gun itself (its stats row's FiringRate: a pump's or a bolt's delay is in it).
         const float WeaponInterval = bPickaxeEquipped ? 0.8f : Held && Held->FiringRate > 0.0f ? 1.0f / Held->FiringRate : 0.5f;
         if (Held)
         {
             Held->ReadyTime = Now + WeaponInterval;
         }
-        NextShotTime = Now + WeaponInterval + std::max(AIBotSkills.MaxTimeBetweenShots + RandomRange(-AIBotSkills.DeviationTimeBetweenShots, AIBotSkills.DeviationTimeBetweenShots) - WeaponInterval, 0.0f) + RandomRange(0.0f, 0.06f);
+        // 11.40's UFortAthenaAIBotEvaluator_RangeAttack, as the fire starts (11.31 0x7FF6B9F2CBD0): the trigger is held for
+        // GetRandomTriggerHoldDuration (released at once when it is 0), and the next press is due that hold plus
+        // GetRandomFiringTimeDelay after this one. Core's shot is one round, so a held full-auto trigger is one shot per
+        // the gun's interval until the hold ends.
+        if (Now >= BurstUntil)
+        {
+            const float Hold = RollWithDeviation(WeaponSkill.TriggerHoldDuration, WeaponSkill.TriggerHoldDeviationTime);
+            BurstUntil = Now + Hold;
+            NextTriggerPressTime = Now + Hold + RollWithDeviation(WeaponSkill.DelayBetweenShots, WeaponSkill.DelayDeviationTimeBetweenShots);
+        }
+        NextShotTime = Now + WeaponInterval < BurstUntil ? Now + WeaponInterval : std::max(NextTriggerPressTime, Now + WeaponInterval);
         // A held fire cue lasts while the trigger would be: through to the next shot when it follows at about the gun's
         // own rate, else for one shot's interval.
         if (!FireCueTag.IsNone())

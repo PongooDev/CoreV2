@@ -183,10 +183,87 @@ FText UFortCreativeRealEstatePlotItem::GetIslandDisplayName() const
     return UKismetTextLibrary::Conv_StringToText(FString(Name.c_str()));
 }
 
+namespace
+{
+    // The header ULevelSaveRecord::ReadFromArchive (11.10 CL-9901083 0x18BF4A0, 11.31 0x1B47B60; the header itself
+    // 11.10 0x18C7BB0) reads before the record: PackageName (an FName, loaded as an FString), int16 SaveVersion, int32
+    // bCompressed, then the record's bytes as a TArray<uint8>, a compressed block (PACKAGE_FILE_TAG 0x9E2A83C1 first) when
+    // bCompressed. ReadFromArchive never checks the archive's error before it decompresses: a file whose header doesn't
+    // read (a bad name length, a negative or too long array) leaves the array empty, and FArchiveLoadCompressedProxy reads
+    // the block's tag from a null pointer (#980, 11.10: memcpy from 0x0 under ReadFromBuffer). Epic's DSS only ever served
+    // the game files its own servers wrote; Core-Backend serves whatever an island's file holds. Empty when the header
+    // reads, else what's wrong with it.
+    std::wstring DescribeLevelRecordHeaderProblem(const std::string& Bytes)
+    {
+        const size_t Size = Bytes.size();
+        size_t At = 0;
+        const auto ReadInt32 = [&Bytes, Size, &At](int32_t& Out)
+        {
+            if (Size - At < sizeof(int32_t))
+            {
+                return false;
+            }
+            memcpy(&Out, Bytes.data() + At, sizeof(int32_t));
+            At += sizeof(int32_t);
+            return true;
+        };
+
+        int32_t NameLength = 0;
+        if (!ReadInt32(NameLength))
+        {
+            return L"too short for a record header";
+        }
+        // A name is a short FString: ANSI with its terminator when positive, UTF-16 when negative.
+        constexpr int32_t MaxNameLength = 1024;
+        if (NameLength < -MaxNameLength || NameLength > MaxNameLength)
+        {
+            return std::format(L"its record name's length {} isn't a name's", NameLength);
+        }
+        const size_t NameBytes = NameLength < 0 ? static_cast<size_t>(-NameLength) * sizeof(char16_t) : static_cast<size_t>(NameLength);
+        if (Size - At < NameBytes)
+        {
+            return std::format(L"its record name ({} bytes) runs past the file", NameBytes);
+        }
+        if (NameBytes > 0 && (Bytes[At + NameBytes - 1] != 0 || (NameLength < 0 && Bytes[At + NameBytes - 2] != 0)))
+        {
+            return L"its record name has no terminator";
+        }
+        At += NameBytes;
+
+        if (Size - At < sizeof(int16_t))
+        {
+            return L"it ends before its SaveVersion";
+        }
+        At += sizeof(int16_t);
+        int32_t bCompressed = 0;
+        int32_t DataSize = 0;
+        if (!ReadInt32(bCompressed) || !ReadInt32(DataSize))
+        {
+            return L"it ends before its record's data";
+        }
+        if (DataSize < 0 || static_cast<size_t>(DataSize) > Size - At)
+        {
+            return std::format(L"its record's data size {} doesn't fit the {} bytes after the header", DataSize, Size - At);
+        }
+        constexpr uint8_t PackageFileTag[] = { 0xC1, 0x83, 0x2A, 0x9E };
+        if (bCompressed != 0 && (DataSize < 8 || memcmp(Bytes.data() + At, PackageFileTag, sizeof(PackageFileTag)) != 0))
+        {
+            return std::format(L"its compressed record ({} bytes) doesn't start with a compressed block", DataSize);
+        }
+        return std::wstring();
+    }
+}
+
 bool ULevelSaveRecord::ReadFromBuffer(const std::string& Bytes)
 {
     if (!Natives::ULevelSaveRecord_ReadFromBuffer || Bytes.empty())
     {
+        return false;
+    }
+    if (const std::wstring Problem = DescribeLevelRecordHeaderProblem(Bytes); !Problem.empty())
+    {
+        Log::Error(L"Creative: {} bytes aren't a level record the game can read ({}), so the build's ULevelSaveRecord::ReadFromBuffer isn't given them",
+            Bytes.size(), Problem);
         return false;
     }
     TArray<uint8_t> Buffer;
@@ -1196,7 +1273,7 @@ void UFortLevelSaveComponent::FinalizeDownload(const std::string& Contents)
     {
         // No OnFinishedRead: the record stays invalid, so nothing overwrites the player's file.
         Log::Error(L"Creative: {}'s island {} ({} bytes) couldn't be read into the volume's record ({})", User, File, Contents.size(),
-            !Record ? L"no record" : Natives::ULevelSaveRecord_ReadFromBuffer ? L"ULevelSaveRecord::ReadFromArchive failed" : L"ULevelSaveRecord::ReadFromBuffer not found");
+            !Record ? L"no record" : Natives::ULevelSaveRecord_ReadFromBuffer ? L"its header doesn't read, or ULevelSaveRecord::ReadFromArchive failed" : L"ULevelSaveRecord::ReadFromBuffer not found");
         FinishPlotLoad(false, L"read_failed");
         return;
     }

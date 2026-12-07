@@ -16,6 +16,9 @@
 #include "Creative/FortVolume.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Containers/Map.h"
+#include "Containers/Set.h"
+#include "Containers/UnrealString.h"
 #include "Finder.h"
 #include "FortGameInstance.h"
 #include "FortGameModeZone.h"
@@ -47,10 +50,7 @@
 #include "Weapons/FortWeapon.h"
 
 #include <algorithm>
-#include <format>
 #include <limits>
-#include <map>
-#include <set>
 #include <utility>
 #include <vector>
 
@@ -58,10 +58,10 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortCreativeInventory, Log, All);
 
 namespace
 {
-    std::wstring PlayerNameOf(AFortPlayerControllerAthena* Controller)
+    FString PlayerNameOf(AFortPlayerControllerAthena* Controller)
     {
         APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
-        return PlayerState ? PlayerState->GetPlayerName().ToStdString() : std::wstring(L"a player");
+        return PlayerState ? PlayerState->GetPlayerName() : FString(L"a player");
     }
 
     const FUniqueNetIdRepl* UniqueIdOf(AFortPlayerControllerAthena* Controller)
@@ -71,7 +71,7 @@ namespace
     }
 
     // Swaps Stub at slot Index for Replacement in the controller's class and every class of its with the stub there.
-    void SwapStubInSubclasses(int32_t Index, void* Stub, void* Replacement, const std::wstring& HookName)
+    void SwapStubInSubclasses(int32_t Index, void* Stub, void* Replacement, const FString& HookName)
     {
         UClass* AthenaClass = AFortPlayerControllerAthena::StaticClass();
         for (TObjectIterator<UClass> It; It; ++It)
@@ -81,7 +81,7 @@ namespace
             void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
             if (VTable && VTable[Index] == Stub)
             {
-                Hooks::SwapVTable(HookName, VTable, Index, Replacement);
+                Hooks::SwapVTable(*HookName, VTable, Index, Replacement);
             }
         }
     }
@@ -105,7 +105,7 @@ namespace
             Log::Info(L"Finder: AFortPlayerControllerAthena::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
             return;
         }
-        SwapStubInSubclasses(Index, Stub, Replacement, std::format(L"AFortPlayerControllerAthena::{}_Implementation", Name));
+        SwapStubInSubclasses(Index, Stub, Replacement, FString::Printf(L"AFortPlayerControllerAthena::%s_Implementation", Name));
     }
 
     // The creative profile's plot item by its id: UMcpProfile::FindItem (7.10 0x961C10: the profile's item map, whose
@@ -135,14 +135,14 @@ namespace
     }
 
     // Every function with a code reference to Text.
-    std::set<uintptr_t> FunctionsReferencing(const wchar_t* Text)
+    TArray<uintptr_t> FunctionsReferencing(const wchar_t* Text)
     {
-        std::set<uintptr_t> Functions;
+        TArray<uintptr_t> Functions;
         for (const uintptr_t Ref : Finder::StringRefs(Text))
         {
             if (const uintptr_t Function = Finder::FunctionStart(Ref))
             {
-                Functions.insert(Function);
+                Functions.AddUnique(Function);
             }
         }
         return Functions;
@@ -211,16 +211,18 @@ namespace
         }
         // UAsyncTaskQueue::Add: the call the reset makes once per step (7 on 7.00), the one of them that makes an object
         // (the step's UAsyncTask). The reset's other repeated calls are the delegate's allocations and the weak pointers.
-        std::map<uintptr_t, int32_t> Counts;
+        TMap<uintptr_t, int32_t> Counts;
         for (const auto& [Site, Target] : ResetCalls)
         {
-            ++Counts[Target];
+            ++Counts.FindOrAdd(Target);
         }
+        Counts.KeySort([](uintptr_t A, uintptr_t B) { return A < B; });
         const uintptr_t ConstructObject = reinterpret_cast<uintptr_t>(Natives::StaticConstructObject_Internal);
         const int32_t CurrentTaskOffset = UAsyncTaskQueue::CurrentTaskOffset();
-        for (const auto& [Target, Count] : Counts)
+        for (const auto& Pair : Counts)
         {
-            if (Count < 3 || !ConstructObject || Target == reinterpret_cast<uintptr_t>(Natives::AFortVolume_GetTaskQueue))
+            const uintptr_t Target = Pair.Key;
+            if (Pair.Value < 3 || !ConstructObject || Target == reinterpret_cast<uintptr_t>(Natives::AFortVolume_GetTaskQueue))
             {
                 continue;
             }
@@ -233,9 +235,11 @@ namespace
         }
         // 10.00 (CL-7704164; no CurrentTask) makes no object: Add (0x10FC210) asks the delegate's IsSafeToExecute (call
         // qword ptr [rax+28h]), copies it into a new node and links that at the TQueue's tail behind an sfence.
-        for (const auto& [Target, Count] : !Natives::UAsyncTaskQueue_Add && CurrentTaskOffset < 0 ? Counts : std::map<uintptr_t, int32_t>())
+        const TMap<uintptr_t, int32_t> NoCounts;
+        for (const auto& Pair : !Natives::UAsyncTaskQueue_Add && CurrentTaskOffset < 0 ? Counts : NoCounts)
         {
-            const uintptr_t TargetEnd = Count >= 3 && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+            const uintptr_t Target = Pair.Key;
+            const uintptr_t TargetEnd = Pair.Value >= 3 && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
             if (!TargetEnd || TargetEnd > Target + 0x100 || Target == reinterpret_cast<uintptr_t>(Natives::AFortVolume_GetTaskQueue))
             {
                 continue;
@@ -266,9 +270,9 @@ namespace
         }
         // The queue's start: cmp qword ptr [rcx+CurrentTask], 0; je ExecuteNextTask, where ExecuteNextTask is one of the
         // two functions that bind "&UAsyncTaskQueue::OnAsyncTaskFinished" (the other is OnAsyncTaskFinished itself).
-        const std::set<uintptr_t> NextTask = FunctionsReferencing(L"&UAsyncTaskQueue::OnAsyncTaskFinished");
+        const TArray<uintptr_t> NextTask = FunctionsReferencing(L"&UAsyncTaskQueue::OnAsyncTaskFinished");
         uintptr_t ExecuteNextTask = 0;
-        for (const auto& [Begin, End] : !NextTask.empty() && CurrentTaskOffset > 0 && CurrentTaskOffset < 0x80 ? Finder::ExecutableSections() : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        for (const auto& [Begin, End] : NextTask.Num() > 0 && CurrentTaskOffset > 0 && CurrentTaskOffset < 0x80 ? Finder::ExecutableSections() : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
             const auto* Bytes = reinterpret_cast<const uint8_t*>(Begin);
             for (size_t Index = 0; Index + 11 <= End - Begin && !Natives::UAsyncTaskQueue_Start; ++Index)
@@ -280,7 +284,7 @@ namespace
                 }
                 const uintptr_t Site = Begin + Index;
                 const uintptr_t Target = Finder::RelativeTarget(Site + 5, 2, 6);
-                if (NextTask.contains(Target))
+                if (NextTask.Contains(Target))
                 {
                     ExecuteNextTask = Target;
                     Natives::UAsyncTaskQueue_Start = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Start)>(Site);
@@ -289,7 +293,7 @@ namespace
         }
         // 10.00's start (0x1100690), on its unreflected bIsExecuting: cmp byte ptr [rcx+28h], 0; jnz short;
         // mov byte ptr [rcx+28h], 1; jmp ExecuteNextTask.
-        for (const auto& [Begin, End] : !NextTask.empty() && CurrentTaskOffset < 0 && Natives::UAsyncTaskQueue_Add ? Finder::ExecutableSections() : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        for (const auto& [Begin, End] : NextTask.Num() > 0 && CurrentTaskOffset < 0 && Natives::UAsyncTaskQueue_Add ? Finder::ExecutableSections() : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
             const auto* Bytes = reinterpret_cast<const uint8_t*>(Begin);
             for (size_t Index = 0; Index + 15 <= End - Begin && !Natives::UAsyncTaskQueue_Start; ++Index)
@@ -301,7 +305,7 @@ namespace
                 }
                 const uintptr_t Site = Begin + Index;
                 const uintptr_t Target = Finder::RelativeTarget(Site + 10, 1, 5);
-                if (NextTask.contains(Target))
+                if (NextTask.Contains(Target))
                 {
                     ExecuteNextTask = Target;
                     Natives::UAsyncTaskQueue_Start = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Start)>(Site);
@@ -362,13 +366,13 @@ namespace
             ? FunctionReferencing(L"Attempting to load playset plot for restricted plot") : 0;
         if (RestrictedLoad)
         {
-            const std::set<uintptr_t> Applies = FunctionsReferencing(L"ULevelSaveBaseComponent--Ignoring ApplySaveToWorld");
+            const TArray<uintptr_t> Applies = FunctionsReferencing(L"ULevelSaveBaseComponent--Ignoring ApplySaveToWorld");
             const uintptr_t PlotLoadComplete = FunctionReferencing(L"OnPlotLoadComplete with status: %s. user[%s] UIDisplayname[%s] Object[%s]");
             uintptr_t ApplyAsync = 0;
             bool bBindsPlotLoadComplete = false;
             for (const auto& [Site, Taken] : Finder::DecodedAddressesTaken(RestrictedLoad))
             {
-                ApplyAsync = Applies.contains(Taken) ? Taken : ApplyAsync;
+                ApplyAsync = Applies.Contains(Taken) ? Taken : ApplyAsync;
                 bBindsPlotLoadComplete = bBindsPlotLoadComplete || (PlotLoadComplete && Taken == PlotLoadComplete);
             }
             uintptr_t StartWithCompletion = 0;
@@ -416,10 +420,10 @@ namespace
         // For the island load's log (#866, #857): the volume manager's record spawn queue, read by the first
         // mov r64, [rcx+disp32] of the functions that bind "&AFortVolumeManager::FinishedSpawningCurrentLevelRecord".
         // Both (ApplyLevelSaveToWorld and FinishedSpawningCurrentLevelRecord) must read the same member, else nothing is used.
-        const std::set<uintptr_t> QueueFunctions = FunctionsReferencing(L"&AFortVolumeManager::FinishedSpawningCurrentLevelRecord");
+        const TArray<uintptr_t> QueueFunctions = FunctionsReferencing(L"&AFortVolumeManager::FinishedSpawningCurrentLevelRecord");
         int32_t QueueTail = -1;
-        bool bQueueAgrees = QueueFunctions.size() >= 2;
-        for (const uintptr_t Function : bQueueAgrees ? QueueFunctions : std::set<uintptr_t>())
+        bool bQueueAgrees = QueueFunctions.Num() >= 2;
+        for (const uintptr_t Function : bQueueAgrees ? QueueFunctions : TArray<uintptr_t>())
         {
             const auto* Bytes = reinterpret_cast<const uint8_t*>(Function);
             int32_t Found = -1;
@@ -436,7 +440,7 @@ namespace
         }
         Natives::AFortVolumeManager_LevelRecordQueueTail = bQueueAgrees ? QueueTail : -1;
         Log::Info(L"Finder: AFortVolumeManager's record spawn queue: {}", Natives::AFortVolumeManager_LevelRecordQueueTail >= 0
-            ? std::format(L"Tail +0x{:X}", Natives::AFortVolumeManager_LevelRecordQueueTail) : std::wstring(L"not found (the island load logs no queue state)"));
+            ? *FString::Printf(L"Tail +0x%X", Natives::AFortVolumeManager_LevelRecordQueueTail) : L"not found (the island load logs no queue state)");
     }
 }
 
@@ -510,12 +514,12 @@ void AFortPlayerControllerAthena::SetCreativePlotLinkedVolume(AFortVolume* Volum
     // (its LinkedVolume), but it isn't always in the island's LinkedPortals (transient, filled at run time), and a rift
     // left out kept its old count: a player on their own island showed 0 on their hub rift (#485, 7.20). So every rift
     // of the portal manager whose island is the old or the new one is refreshed, and replicated with its new count.
-    std::vector<AFortAthenaCreativePortal*> Rifts;
+    TArray<AFortAthenaCreativePortal*> Rifts;
     const auto AddRift = [&Rifts](AFortAthenaCreativePortal* Portal)
     {
-        if (Portal && std::find(Rifts.begin(), Rifts.end(), Portal) == Rifts.end())
+        if (Portal)
         {
-            Rifts.push_back(Portal);
+            Rifts.AddUnique(Portal);
         }
     };
     if (Volume && AFortVolume::HasLinkedPortals())
@@ -543,7 +547,7 @@ void AFortPlayerControllerAthena::SetCreativePlotLinkedVolume(AFortVolume* Volum
         reinterpret_cast<AActor*>(Portal)->ForceNetUpdate();
     }
     ForceNetUpdate();
-    Log::Info(L"Creative: {} is {}", PlayerNameOf(this), Volume ? std::format(L"on the island {}", Volume->GetName().ToStdString()) : std::wstring(L"in the hub"));
+    Log::Info(L"Creative: {} is {}", *PlayerNameOf(this), Volume ? *FString::Printf(L"on the island %s", *Volume->GetName()) : L"in the hub");
 #endif
 }
 
@@ -590,7 +594,7 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation(AFortAt
     APlayerState* PlayerState = static_cast<APlayerState*>(reinterpret_cast<AController*>(this)->PlayerState);
     if (RiftOwner && reinterpret_cast<UObject*>(RiftOwner) != reinterpret_cast<UObject*>(PlayerState))
     {
-        Log::Warning(L"Creative: {} can't load an island into {}: it is another player's", PlayerNameOf(this), Portal->GetName().ToStdString());
+        Log::Warning(L"Creative: {} can't load an island into {}: it is another player's", *PlayerNameOf(this), Portal->GetName().ToStdString());
         return;
     }
     // The profile's item by that id (UMcpProfile::FindItem, 0x961C10), when it is a plot with a template
@@ -599,7 +603,7 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation(AFortAt
     UFortCreativeRealEstatePlotItem* PlotItem = FindPlotItem(Profile, PlotItemId);
     if (!PlotItem || !static_cast<UObject*>(PlotItem->ItemDefinition))
     {
-        Log::Warning(L"Creative: {} picked the island {}, which {}", PlayerNameOf(this), PlotItemId.ToStdString(),
+        Log::Warning(L"Creative: {} picked the island {}, which {}", *PlayerNameOf(this), PlotItemId.ToStdString(),
             !Profile ? L"the server can't look up: it has no creative profile for them" : !PlotItem ? L"isn't a CreativePlot item of their creative profile" : L"has no item definition");
         return;
     }
@@ -619,11 +623,11 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation(AFortAt
         UFortMcpProfileCreative* CreativeProfile = Cast<UFortMcpProfileCreative>(static_cast<UObject*>(Profile));
         if (!CreativeProfile || !CreativeProfile->SetLastUsedCreativePlot(ItemId))
         {
-            Log::Warning(L"Creative: {}'s last used island isn't saved to their profile: UFortMcpProfileCreative::SetLastUsedCreativePlot wasn't found", PlayerNameOf(this));
+            Log::Warning(L"Creative: {}'s last used island isn't saved to their profile: UFortMcpProfileCreative::SetLastUsedCreativePlot wasn't found", *PlayerNameOf(this));
         }
         LastUsedCreativeIsland = ItemId;
     }
-    Log::Info(L"Creative: {} loads their island {} into {}", PlayerNameOf(this), ItemId.ToStdString(), Portal->GetName().ToStdString());
+    Log::Info(L"Creative: {} loads their island {} into {}", *PlayerNameOf(this), ItemId.ToStdString(), Portal->GetName().ToStdString());
 #endif
 }
 
@@ -650,7 +654,7 @@ void AFortPlayerControllerAthena::ClaimCreativePortal()
     {
         if (!Manager)
         {
-            Log::Warning(L"Creative: {} has no rift: the world has no AFortCreativePortalManager", PlayerNameOf(this));
+            Log::Warning(L"Creative: {} has no rift: the world has no AFortCreativePortalManager", *PlayerNameOf(this));
         }
         return;
     }
@@ -660,7 +664,7 @@ void AFortPlayerControllerAthena::ClaimCreativePortal()
         UWorld* World = GetWorld();
         UFortGameInstance* GameInstance = World ? Cast<UFortGameInstance>(reinterpret_cast<UObject*>(static_cast<UGameInstance*>(World->OwningGameInstance))) : nullptr;
         Log::Warning(L"Creative: the server has no creative profile for {} (the registration gives one when UFortGameInstance::bCreativeModeProfileEnabled is set: {}), so the "
-            L"game can't find their islands' plot items", PlayerNameOf(this),
+            L"game can't find their islands' plot items", *PlayerNameOf(this),
             GameInstance && UFortGameInstance::HasCreativeModeProfileEnabled() ? (GameInstance->bCreativeModeProfileEnabled ? L"set" : L"not set") : L"unknown");
         return;
     }
@@ -679,11 +683,11 @@ void AFortPlayerControllerAthena::ClaimCreativePortal()
     }
     else
     {
-        Log::Warning(L"Creative: UMcpProfile's ItemsUpdatedDelegate wasn't found, so {}'s islands are only read now, as they come in", PlayerNameOf(this));
+        Log::Warning(L"Creative: UMcpProfile's ItemsUpdatedDelegate wasn't found, so {}'s islands are only read now, as they come in", *PlayerNameOf(this));
     }
     if (Profile->ProfileRevision < 0)
     {
-        Log::Info(L"Creative: {}'s creative profile hasn't come in yet; their islands load into their rift when it does", PlayerNameOf(this));
+        Log::Info(L"Creative: {}'s creative profile hasn't come in yet; their islands load into their rift when it does", *PlayerNameOf(this));
         return;
     }
     LoadCreativePlots();
@@ -778,20 +782,19 @@ void AFortPlayerControllerAthena::LoadCreativePlots()
     {
         LastUsedStat->TryGetString(LastUsed);
     }
-    const std::wstring LastUsedId = LastUsed.ToStdString();
-    const bool bLastUsedIsIsland = ActiveIds.Contains(LastUsed);
+        const bool bLastUsedIsIsland = ActiveIds.Contains(LastUsed);
     if (bLastUsedIsIsland && Member_LastUsedCreativeIsland.IsAvailable())
     {
         LastUsedCreativeIsland = LastUsed;
     }
     ForceNetUpdate();
-    Log::Info(L"Creative: {} has {} island(s) in their creative profile ({} deleted, limit {}; revision {}), last used {}", PlayerNameOf(this), ActiveIds.Num(),
-        Ids.Num() - ActiveIds.Num(), bIslandSelect ? std::to_wstring(static_cast<int32_t>(MaxPlotCount)) : std::wstring(L"the build's"), static_cast<int64_t>(Profile->ProfileRevision),
-        bLastUsedIsIsland ? LastUsedId : LastUsedId.empty() ? std::wstring(L"none yet") : std::format(L"{} (not one of them)", LastUsedId));
+    Log::Info(L"Creative: {} has {} island(s) in their creative profile ({} deleted, limit {}; revision {}), last used {}", *PlayerNameOf(this), ActiveIds.Num(),
+        Ids.Num() - ActiveIds.Num(), bIslandSelect ? *FString::Printf(L"%d", static_cast<int32_t>(MaxPlotCount)) : L"the build's", static_cast<int64_t>(Profile->ProfileRevision),
+        bLastUsedIsIsland ? *LastUsed : LastUsed.IsEmpty() ? L"none yet" : *FString::Printf(L"%s (not one of them)", *LastUsed));
     if (ActiveIds.Num() == 0)
     {
         Log::Warning(L"Creative: {}'s creative profile has no CreativePlot items, so they have no island to load (the backend gives them once the account may play Creative)",
-            PlayerNameOf(this));
+            *PlayerNameOf(this));
     }
 #endif
 }
@@ -820,10 +823,10 @@ void AFortPlayerControllerAthena::LoadLastUsedPlotIntoPortal()
     }
     if (PlotItemId.ToStdString().empty())
     {
-        Log::Info(L"Creative: {}'s rift waits for them to pick an island (they have none)", PlayerNameOf(this));
+        Log::Info(L"Creative: {}'s rift waits for them to pick an island (they have none)", *PlayerNameOf(this));
         return;
     }
-    Log::Info(L"Creative: {}'s {} island {} loads into their rift", PlayerNameOf(this),
+    Log::Info(L"Creative: {}'s {} island {} loads into their rift", *PlayerNameOf(this),
         Member_LastUsedCreativeIsland.IsAvailable() && !static_cast<FString>(LastUsedCreativeIsland).ToStdString().empty() ? L"last used" : L"first", PlotItemId.ToStdString());
     LoadPlotForPortal(Portal, PlotItemId);
 #endif
@@ -865,7 +868,7 @@ bool AFortPlayerControllerAthena::TeleportPawnTo(const FVector& Location, const 
 {
     AActor* Pawn = reinterpret_cast<AActor*>(GetPawn());
     const bool bMoved = Pawn && Pawn->TeleportTo(Location, Rotation);
-    Log::Info(L"Creative: {} {} {} ({:.0f}, {:.0f}, {:.0f})", PlayerNameOf(this), bMoved ? L"goes to" : L"couldn't go to", Where, Location.X, Location.Y, Location.Z);
+    Log::Info(L"Creative: {} {} {} ({:.0f}, {:.0f}, {:.0f})", *PlayerNameOf(this), bMoved ? L"goes to" : L"couldn't go to", Where, Location.X, Location.Y, Location.Z);
     return bMoved;
 }
 
@@ -923,7 +926,7 @@ bool AFortPlayerControllerAthena::StartDelayedTeleport(const FVector& Location, 
         ClientStartRespawnPreparation(Location, Rotation, 0.0f, FName(CameraBehavior), HUDReasonText);
     }
     bDelayedTeleporting = true;
-    Log::Info(L"Creative: {} sees the travel screen ({}) for ({:.0f}, {:.0f}, {:.0f})", PlayerNameOf(this), CameraBehavior ? CameraBehavior : L"TeleportToLobbyIsland", Location.X, Location.Y,
+    Log::Info(L"Creative: {} sees the travel screen ({}) for ({:.0f}, {:.0f}, {:.0f})", *PlayerNameOf(this), CameraBehavior ? CameraBehavior : L"TeleportToLobbyIsland", Location.X, Location.Y,
         Location.Z);
     return true;
 #else
@@ -966,7 +969,7 @@ void AFortPlayerControllerAthena::FinishDelayedTeleportWhenReady(std::function<v
         }
         if (Checks >= MaxChecks)
         {
-            Log::Warning(L"Creative: {}'s client didn't say it was ready to travel; teleporting anyway", PlayerNameOf(this));
+            Log::Warning(L"Creative: {}'s client didn't say it was ready to travel; teleporting anyway", *PlayerNameOf(this));
         }
     }
     // The move, with RespawnData still stored (PostLobbyIslandTeleport reads it), then the data cleared as
@@ -1051,15 +1054,15 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
             AFortVolume* Here = Island && HubPawn ? Manager->GetVolumeForLocation(reinterpret_cast<AActor*>(HubPawn)->GetTransform().GetLocation()) : nullptr;
             if (Island && Island != Here)
             {
-                Log::Warning(L"Creative: {} is in the hub, but the volume manager still has them on the island {} (its game's HUD stays up)", PlayerNameOf(Controller),
+                Log::Warning(L"Creative: {} is in the hub, but the volume manager still has them on the island {} (its game's HUD stays up)", *PlayerNameOf(Controller),
                     Island->GetName().ToStdString());
             }
             else if (State)
             {
                 // The island's exit reached the manager (#844's 2026-12-02 log: no warning, so the server had taken
                 // the player out of the island's VolumeActivePlayers; WillPlayerRemainInVolume didn't hold the exit).
-                Log::Info(L"Creative: {} is in the hub, and the volume manager has them in {}", PlayerNameOf(Controller),
-                    Island ? Island->GetName().ToStdString() : std::wstring(L"no volume"));
+                Log::Info(L"Creative: {} is in the hub, and the volume manager has them in {}", *PlayerNameOf(Controller),
+                    Island ? *Island->GetName() : L"no volume");
             }
         }), 3.0f, false);
     }
@@ -1073,7 +1076,7 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
     {
         if (const int32_t Removed = ClearDroppableItems(); Removed > 0)
         {
-            Log::Info(L"Creative: {} leaves {} items behind for the hub", PlayerNameOf(this), Removed);
+            Log::Info(L"Creative: {} leaves {} items behind for the hub", *PlayerNameOf(this), Removed);
         }
     }
 #endif
@@ -1343,7 +1346,7 @@ void AFortPlayerControllerAthena::ResetCreativeMovementState()
     if (Effect && AbilitySystem && AbilitySystem->GetGameplayEffectCount(Effect, nullptr, false) > 0
         && AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(Effect, nullptr, -1))
     {
-        Log::Info(L"Creative: {} loses the Movement Modulator's speed (GE_Toy_SpeedAdjust)", PlayerNameOf(this));
+        Log::Info(L"Creative: {} loses the Movement Modulator's speed (GE_Toy_SpeedAdjust)", *PlayerNameOf(this));
     }
 
     // The revoked phone (#727): a held item that left the inventory is left to the server when its weapon is an ability
@@ -1366,7 +1369,7 @@ void AFortPlayerControllerAthena::ResetCreativeMovementState()
             if (static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == Pickaxe)
             {
                 ClientEquipItem(Entry.ItemGuid, true);
-                Log::Info(L"Creative: {} held {}, whose item is gone: the client equips {}", PlayerNameOf(this), Held->GetName().ToStdString(), Pickaxe->GetName().ToStdString());
+                Log::Info(L"Creative: {} held {}, whose item is gone: the client equips {}", *PlayerNameOf(this), Held->GetName().ToStdString(), Pickaxe->GetName().ToStdString());
                 break;
             }
         }
@@ -1375,7 +1378,7 @@ void AFortPlayerControllerAthena::ResetCreativeMovementState()
     // Creative flight (#512): a new pawn wouldn't be flying.
     if (StopCreativeFlight())
     {
-        Log::Info(L"Creative: {} stops flying (ServerCreativeStopFly, ClientCreativeStopFly)", PlayerNameOf(this));
+        Log::Info(L"Creative: {} stops flying (ServerCreativeStopFly, ClientCreativeStopFly)", *PlayerNameOf(this));
     }
 #endif
 }
@@ -1436,7 +1439,7 @@ void AFortPlayerControllerAthena::OnVerifyAllowedToFly()
     {
         if (StopCreativeFlight())
         {
-            Log::Info(L"Creative: {} may no longer fly here and stops flying (OnVerifyAllowedToFly)", PlayerNameOf(this));
+            Log::Info(L"Creative: {} may no longer fly here and stops flying (OnVerifyAllowedToFly)", *PlayerNameOf(this));
         }
         return;
     }
@@ -1475,7 +1478,7 @@ void AFortPlayerControllerAthena::MoveToolRemoved()
     Weapon->SetPendingDestroyDueToDurability();
     if (Weapon->HandlePendingDestroy())
     {
-        Log::Info(L"Creative: {} loses the Creative phone from their hands ({}: its quickbar slot replaced, the weapon destroyed)", PlayerNameOf(this),
+        Log::Info(L"Creative: {} loses the Creative phone from their hands ({}: its quickbar slot replaced, the weapon destroyed)", *PlayerNameOf(this),
             Weapon->GetName().ToStdString());
     }
 #endif
@@ -1541,7 +1544,7 @@ void AFortPlayerControllerAthena::GrantCreativePhoneItemDefLoadedCallback()
     {
         UFortKismetLibrary::K2_GiveItemToPlayer(this, Phone, 1, true, -1);
     }
-    Log::Info(L"Creative: {} may edit their island: {} the Creative phone ({})", PlayerNameOf(this), bHasPhone ? L"keeps" : L"gets", Phone->GetName().ToStdString());
+    Log::Info(L"Creative: {} may edit their island: {} the Creative phone ({})", *PlayerNameOf(this), bHasPhone ? L"keeps" : L"gets", Phone->GetName().ToStdString());
     Reflection::FParams Slot(FindStaticFunction_ClientEnsureCreativePhoneIsInProperSlot(), true);
     Slot.Call(this);
 #endif
@@ -1584,7 +1587,7 @@ void AFortPlayerControllerAthena::CreateCreativeQuickbarComponent()
         CreativeUserContentManager = UCreativeQuickbarComponent::CreateFor(this, ManagerClass);
     }
     ForceNetUpdate();
-    Log::Info(L"Creative: {} gets the Creative quickbar ({}, its content manager {})", PlayerNameOf(this), Quickbar ? Quickbar->GetName().ToStdString() : std::wstring(L"not made"),
+    Log::Info(L"Creative: {} gets the Creative quickbar ({}, its content manager {})", *PlayerNameOf(this), Quickbar ? *Quickbar->GetName() : L"not made",
         GetCreativeUserContentManager() ? L"made" : L"not made");
 #endif
 }
@@ -1636,12 +1639,12 @@ void AFortPlayerControllerAthena::HandleCreativeModeEnabledChanged(bool bIsEnabl
             UFortKismetLibrary::K2_RemoveItemFromPlayer(this, Phone, -1, true);
             AFortInventory* Inventory = WorldInventory;
             Log::Info(L"Creative: {} may no longer edit here: after revoking {}, phone in server inventory: {}; equipped weapon {} -> {}",
-                PlayerNameOf(this), Phone->GetName().ToStdString(), Inventory ? (HasCreativePhone(Inventory, Phone) ? L"yes" : L"no") : L"no inventory",
+                *PlayerNameOf(this), Phone->GetName().ToStdString(), Inventory ? (HasCreativePhone(Inventory, Phone) ? L"yes" : L"no") : L"no inventory",
                 HeldBefore, HeldWeaponName());
         }
         else
         {
-            Log::Warning(L"Creative: {} may no longer edit here: the Creative phone definition could not be resolved for removal", PlayerNameOf(this));
+            Log::Warning(L"Creative: {} may no longer edit here: the Creative phone definition could not be resolved for removal", *PlayerNameOf(this));
         }
         return;
     }
@@ -1695,7 +1698,7 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
     AFortInventory* Inventory = WorldInventory;
     if (!Definition || !Inventory || !IsCreativeMatch(this))
     {
-        Log::Warning(L"Creative: {}'s ServerGiveCreativeItem refused ({})", PlayerNameOf(this), !Definition ? L"no world item definition" : !Inventory ? L"no inventory" : L"not a Creative match");
+        Log::Warning(L"Creative: {}'s ServerGiveCreativeItem refused ({})", *PlayerNameOf(this), !Definition ? L"no world item definition" : !Inventory ? L"no inventory" : L"not a Creative match");
         return;
     }
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
@@ -1718,7 +1721,7 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
         const FFortItemEntry& NewEntry = NewItems[0]->ItemEntry;
         ClientCycleQuickBarToCreativeItem(NewEntry.ItemGuid, Definition);
     }
-    Log::Info(L"Creative: {} takes {} x{} from the Creative inventory ({} added)", PlayerNameOf(this), Definition->GetName().ToStdString(), Count, Added);
+    Log::Info(L"Creative: {} takes {} x{} from the Creative inventory ({} added)", *PlayerNameOf(this), Definition->GetName().ToStdString(), Count, Added);
 #endif
 }
 
@@ -1731,10 +1734,10 @@ void AFortPlayerControllerAthena::ServerReloadCreativePlot_Implementation()
     const FUniqueNetIdRepl* UserId = UniqueIdOf(this);
     if (!SaveComponent || !UserId || !SaveComponent->IsOwnedBy(*UserId))
     {
-        Log::Warning(L"Creative: {}'s ServerReloadCreativePlot: they have no island loaded", PlayerNameOf(this));
+        Log::Warning(L"Creative: {}'s ServerReloadCreativePlot: they have no island loaded", *PlayerNameOf(this));
         return;
     }
-    Log::Info(L"Creative: {} reloads their island", PlayerNameOf(this));
+    Log::Info(L"Creative: {} reloads their island", *PlayerNameOf(this));
     SaveComponent->ReloadPlot();
 #endif
 }
@@ -1749,7 +1752,7 @@ void AFortPlayerControllerAthena::ServerStopSavingCreativePlot_Implementation()
     if (SaveComponent && UserId && SaveComponent->IsOwnedBy(*UserId))
     {
         SaveComponent->StopPeriodicSaveTimer();
-        Log::Info(L"Creative: {}'s island stops saving", PlayerNameOf(this));
+        Log::Info(L"Creative: {}'s island stops saving", *PlayerNameOf(this));
     }
 #endif
 }
@@ -1765,11 +1768,11 @@ void AFortPlayerControllerAthena::ResetMyCurrentCreativePlot_Implementation()
     AFortVolumeManager* Manager = Volume ? AFortVolumeManager::Get(this) : nullptr;
     if (!Manager || !SaveComponent || !UserId || !SaveComponent->IsOwnedBy(*UserId))
     {
-        Log::Warning(L"Creative: {}'s ResetMyCurrentCreativePlot refused: {}", PlayerNameOf(this), !Volume ? L"not on an island" : L"the island isn't theirs");
+        Log::Warning(L"Creative: {}'s ResetMyCurrentCreativePlot refused: {}", *PlayerNameOf(this), !Volume ? L"not on an island" : L"the island isn't theirs");
         return;
     }
     Manager->ResetVolumeAndLevelRecord(Volume, reinterpret_cast<AFortPlayerController*>(this));
-    Log::Info(L"Creative: {} resets their island {}", PlayerNameOf(this), Volume->GetName().ToStdString());
+    Log::Info(L"Creative: {} resets their island {}", *PlayerNameOf(this), Volume->GetName().ToStdString());
 #endif
 }
 
@@ -1791,7 +1794,7 @@ void AFortPlayerControllerAthena::ServerTeleportToPlaygroundIslandDock_Implement
     }
     if (!Start)
     {
-        Log::Warning(L"Creative: the island {} has no dock for {}", Volume->GetName().ToStdString(), PlayerNameOf(this));
+        Log::Warning(L"Creative: the island {} has no dock for {}", Volume->GetName().ToStdString(), *PlayerNameOf(this));
         return;
     }
     const FTransform Transform = Start->GetTransform();
@@ -1863,10 +1866,10 @@ void AFortPlayerControllerAthena::ServerTeleportToPlaygroundLobbyIsland_Implemen
     SetCreativePlotLinkedVolume(nullptr);
     if (bTeleportedToLobby)
     {
-        Log::Info(L"Creative: {} goes to the Creative hub through their rift's TeleportToLobbyIsland", PlayerNameOf(this));
+        Log::Info(L"Creative: {} goes to the Creative hub through their rift's TeleportToLobbyIsland", *PlayerNameOf(this));
         return;
     }
-    Log::Warning(L"Creative: {} can't go back to the hub: no Playground.LobbyIsland.Spawn start and no rift", PlayerNameOf(this));
+    Log::Warning(L"Creative: {} can't go back to the hub: no Playground.LobbyIsland.Spawn start and no rift", *PlayerNameOf(this));
 #endif
 }
 
@@ -1877,11 +1880,11 @@ void AFortPlayerControllerAthena::ServerClaimPortal_Implementation()
     // the match, and their last used island loads into it. Nothing for a player who has one.
     if (GetOwnedPortal())
     {
-        Log::Info(L"Creative: {} asks for a rift and has one", PlayerNameOf(this));
+        Log::Info(L"Creative: {} asks for a rift and has one", *PlayerNameOf(this));
         return;
     }
     ClaimCreativePortal();
-    Log::Info(L"Creative: {} asks for a rift: {}", PlayerNameOf(this), GetOwnedPortal() ? GetOwnedPortal()->GetName().ToStdString() : std::wstring(L"none free"));
+    Log::Info(L"Creative: {} asks for a rift: {}", *PlayerNameOf(this), GetOwnedPortal() ? *GetOwnedPortal()->GetName() : L"none free");
 #endif
 }
 
@@ -1891,7 +1894,7 @@ void AFortPlayerControllerAthena::ServerReleasePortal_Implementation()
     // Core's (no build has the body): the player's rift goes back to the hub's portal manager, as when they leave.
     AFortAthenaCreativePortal* Portal = GetOwnedPortal();
     ReleaseCreativePortal(reinterpret_cast<AFortPlayerState*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(this)->PlayerState)));
-    Log::Info(L"Creative: {} gives back their rift {}", PlayerNameOf(this), Portal ? Portal->GetName().ToStdString() : std::wstring(L"(they had none)"));
+    Log::Info(L"Creative: {} gives back their rift {}", *PlayerNameOf(this), Portal ? *Portal->GetName() : L"(they had none)");
 #endif
 }
 
@@ -1923,11 +1926,11 @@ void AFortPlayerControllerAthena::ServerToggleAutoRestartMinigame_Implementation
     AFortMinigame* Minigame = bMayRun ? GetMinigame() : nullptr;
     if (!Minigame)
     {
-        Log::Info(L"Creative: {}'s auto restart toggle refused: {}", PlayerNameOf(this), bMayRun ? L"no game on their island" : L"the island isn't theirs to run");
+        Log::Info(L"Creative: {}'s auto restart toggle refused: {}", *PlayerNameOf(this), bMayRun ? L"no game on their island" : L"the island isn't theirs to run");
         return;
     }
     Minigame->ToggleAutoRestartMinigame();
-    Log::Info(L"Creative: {} toggles {}'s auto restart", PlayerNameOf(this), Minigame->GetName().ToStdString());
+    Log::Info(L"Creative: {} toggles {}'s auto restart", *PlayerNameOf(this), Minigame->GetName().ToStdString());
 #endif
 }
 
@@ -2238,7 +2241,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
             ValidateIndex, !ValidateStub ? L"not found" : bValidateStripped ? L"a stub" : L"native", LoadIndex,
             ABuildingActor::FindStaticFunction_GetOwningPlayerState() ? L"found" : L"missing",
             UFortMcpProfileCreative::FindStaticFunction_SetLastUsedCreativePlot() ? L"found" : L"missing",
-            Natives::UMcpItem_GetItemIdIndex >= 0 ? std::format(L"slot 0x{:X}", Natives::UMcpItem_GetItemIdIndex) : std::wstring(L"UFortAccountItem::InstanceId"));
+            Natives::UMcpItem_GetItemIdIndex >= 0 ? *FString::Printf(L"slot 0x%X", Natives::UMcpItem_GetItemIdIndex) : L"UFortAccountItem::InstanceId");
         if (!ValidateStub || !ABuildingActor::FindStaticFunction_GetOwningPlayerState() || !UFortMcpProfileCreative::FindStaticFunction_SetLastUsedCreativePlot())
         {
             Log::Error(L"Finder: AFortPlayerControllerAthena::ServerLoadPlotForPortal's restoration is missing a part, so a pick at a rift {} (see the line above)",
@@ -2271,11 +2274,11 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
     // The island link's setter: the function that binds &AFortPlayerControllerAthena::OnMinigameVolumeStateChanged (one on
     // 7.00, 7.10 and 7.20). Its last loop refreshes the old island's rifts: the one of its calls whose body clears the
     // rift's CurrentPopulation (mov byte ptr [reg+CurrentPopulation], 0) before counting it again.
-    const std::set<uintptr_t> LinkSetters = FunctionsReferencing(L"&AFortPlayerControllerAthena::OnMinigameVolumeStateChanged");
+    const TArray<uintptr_t> LinkSetters = FunctionsReferencing(L"&AFortPlayerControllerAthena::OnMinigameVolumeStateChanged");
     const int32_t PopulationOffset = AFortAthenaCreativePortal::CurrentPopulationOffset();
-    if (LinkSetters.size() == 1 && PopulationOffset > 0)
+    if (LinkSetters.Num() == 1 && PopulationOffset > 0)
     {
-        const uintptr_t Setter = *LinkSetters.begin();
+        const uintptr_t Setter = LinkSetters[0];
         for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Setter))
         {
             // One readability check per callee, not one VirtualQuery per byte: on the packed 9.10 image (CL-6639283) the
@@ -2310,7 +2313,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
     else
     {
         Log::Error(L"Finder: AFortPlayerControllerAthena's CreativePlotLinkedVolume setter not found ({} candidate(s), CurrentPopulation +0x{:X}), so the rifts don't count who is on their island",
-            LinkSetters.size(), PopulationOffset);
+            LinkSetters.Num(), PopulationOffset);
     }
 
     // The island's record from its file's bytes: ULevelSaveRecord::ReadFromBuffer, the call ReadFromDisk (the function
@@ -2410,38 +2413,43 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                 }
             }
         }
-        std::set<uintptr_t> KeyFormatters;
+        const TMap<uintptr_t, int32_t> NoCounts;
+        TSet<uintptr_t> KeyFormatters;
         for (const uintptr_t Ref : Finder::StringRefs(L"%s/%s"))
         {
-            KeyFormatters.insert(Finder::FunctionStart(Ref));
+            KeyFormatters.Add(Finder::FunctionStart(Ref));
         }
-        std::map<uintptr_t, int32_t> Counts;
+        TMap<uintptr_t, int32_t> Counts;
         for (const auto& [Site, Target] : Finder::DecodedDirectCalls(CloudSave))
         {
-            ++Counts[Target];
+            ++Counts.FindOrAdd(Target);
         }
-        for (const auto& [Target, Count] : Counts)
+        Counts.KeySort([](uintptr_t A, uintptr_t B) { return A < B; });
+        for (const auto& Pair : Counts)
         {
-            if (Count >= 4 && KeyFormatters.contains(Target))
+            if (Pair.Value >= 4 && KeyFormatters.Contains(Pair.Key))
             {
+                const uintptr_t Target = Pair.Key;
                 Natives::USidecarSys_SetMeta = reinterpret_cast<decltype(Natives::USidecarSys_SetMeta)>(Target);
                 break;
             }
         }
         // 7.40 (CL-5046157) sets the four meta keys in a function of their own, which the save calls (0x10BE800 calls
         // 0x10BE030 at 0x10BEABA, which calls the setter 0x2FABCA0 four times): read the save's callees the same way.
-        for (const auto& [Callee, CalleeCount] : Natives::USidecarSys_SetMeta ? std::map<uintptr_t, int32_t>{} : Counts)
+        for (const auto& CalleePair : Natives::USidecarSys_SetMeta ? NoCounts : Counts)
         {
-            std::map<uintptr_t, int32_t> InnerCounts;
+            const uintptr_t Callee = CalleePair.Key;
+            TMap<uintptr_t, int32_t> InnerCounts;
             for (const auto& [Site, Target] : Finder::FunctionStart(Callee) == Callee ? Finder::DecodedDirectCalls(Callee) : std::vector<std::pair<uintptr_t, uintptr_t>>())
             {
-                ++InnerCounts[Target];
+                ++InnerCounts.FindOrAdd(Target);
             }
-            for (const auto& [Target, Count] : InnerCounts)
+            InnerCounts.KeySort([](uintptr_t A, uintptr_t B) { return A < B; });
+            for (const auto& InnerPair : InnerCounts)
             {
-                if (Count >= 4 && KeyFormatters.contains(Target) && !Natives::USidecarSys_SetMeta)
+                if (InnerPair.Value >= 4 && KeyFormatters.Contains(InnerPair.Key) && !Natives::USidecarSys_SetMeta)
                 {
-                    Natives::USidecarSys_SetMeta = reinterpret_cast<decltype(Natives::USidecarSys_SetMeta)>(Target);
+                    Natives::USidecarSys_SetMeta = reinterpret_cast<decltype(Natives::USidecarSys_SetMeta)>(InnerPair.Key);
                 }
             }
             if (Natives::USidecarSys_SetMeta)
@@ -2566,8 +2574,8 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
     Log::Info(L"Finder: Creative's profile: UMcpProfile::GetStat 0x{:X}, UMcpProfile::ItemsUpdatedDelegate {} (HandleProfileUpdate 0x{:X}, {} member call(s))",
         Natives::UMcpProfile_GetStat ? reinterpret_cast<uintptr_t>(Natives::UMcpProfile_GetStat) - Finder::ImageBase() : 0,
         Natives::UMcpProfile_ItemsUpdatedDelegateHolder >= 0
-            ? std::format(L"+0x{:X} of [profile+0x{:X}]", Natives::UMcpProfile_ItemsUpdatedDelegate, Natives::UMcpProfile_ItemsUpdatedDelegateHolder)
-            : std::format(L"+0x{:X}", Natives::UMcpProfile_ItemsUpdatedDelegate),
+            ? *FString::Printf(L"+0x%X of [profile+0x%X]", Natives::UMcpProfile_ItemsUpdatedDelegate, Natives::UMcpProfile_ItemsUpdatedDelegateHolder)
+            : *FString::Printf(L"+0x%X", Natives::UMcpProfile_ItemsUpdatedDelegate),
         HandleProfileUpdate ? HandleProfileUpdate - Finder::ImageBase() : 0, ProfileMemberCalls.size());
     if (!Natives::UMcpProfile_GetStat || Natives::UMcpProfile_ItemsUpdatedDelegate <= 0)
     {
@@ -2575,13 +2583,13 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
     }
 
     const auto Address = [](const void* Function) { return Function ? reinterpret_cast<uintptr_t>(Function) - Finder::ImageBase() : 0; };
-    const std::wstring CloudSaveShape = Natives::UFortLevelSaveComponent_CloudSaveTakesData
-        ? std::format(L"takes the written record and its ESaveOperation; the record's writer 0x{:X}", Address(reinterpret_cast<const void*>(Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer)))
+    const FString CloudSaveShape = Natives::UFortLevelSaveComponent_CloudSaveTakesData
+        ? FString::Printf(L"takes the written record and its ESaveOperation; the record's writer 0x%llX", static_cast<uint64_t>(Address(reinterpret_cast<const void*>(Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer))))
         : Natives::UFortLevelSaveComponent_CloudSaveTakesOperation ? L"takes its ESaveOperation"
         : Natives::UFortLevelSaveComponent_CloudSaveTakesCheckinOnly ? L"takes bCheckin only" : L"takes the plot, its owner and bCheckin";
     Log::Info(L"Finder: Creative's island record: ULevelSaveRecord::ReadFromBuffer 0x{:X}, UFortLevelSaveComponent's cloud save 0x{:X} ({}), USidecarSys's meta setter 0x{:X}",
         Address(reinterpret_cast<const void*>(Natives::ULevelSaveRecord_ReadFromBuffer)), Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_CloudSave)),
-        CloudSaveShape, Address(reinterpret_cast<const void*>(Natives::USidecarSys_SetMeta)));
+        *CloudSaveShape, Address(reinterpret_cast<const void*>(Natives::USidecarSys_SetMeta)));
     if (!Natives::ULevelSaveRecord_ReadFromBuffer || !Natives::UFortLevelSaveComponent_CloudSave || !Natives::USidecarSys_SetMeta
         || (Natives::UFortLevelSaveComponent_CloudSaveTakesData && !Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer))
     {

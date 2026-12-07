@@ -897,6 +897,20 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
     {
         return;
     }
+    // The item's add finds the player state by its id virtual, AFortPlayerState::GetPlayerUniqueNetID (11.31 slot 0xEC,
+    // 0x15EC4A0), which gives a bIsABot player state's BotUniqueId. The bot controller's name step (11.31 0x1296EB0)
+    // sets BotUniqueId from the bot's name after Core's name pick gave it the bot's UniqueId (AssignBotUniqueId), so on
+    // 11.31 all 99 bots' adds logged "Didn't find existing player state" and no bot was in its team's map, where the
+    // knock check (AFortPlayerPawnAthena 0x16022C0, through 0x15A10A0) looks for a standing teammate: every bot died
+    // without going down (CoreV2 #966). 11.11's maps go by UniqueId, so the bot keeps the one id for both.
+    if (PlayerState->bIsABot && AFortPlayerStateAthena::HasBotUniqueId())
+    {
+        FUniqueNetIdRepl& BotUniqueId = PlayerState->GetMember_BotUniqueId();
+        if (BotUniqueId.ToString() != UniqueId.ToString())
+        {
+            FUniqueNetIdRepl::StaticStruct()->CopyScriptStruct(&BotUniqueId, &UniqueId);
+        }
+    }
 
     FGameMemberInfoArray& MemberInfo = GameMemberInfoArray;
     TStructArray<FGameMemberInfo>& Members = MemberInfo.Members;

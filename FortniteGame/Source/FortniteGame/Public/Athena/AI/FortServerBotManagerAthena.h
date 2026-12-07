@@ -198,7 +198,8 @@ public:
     // From 11.11 the same id is its BotUniqueId: 11.20's NotifyGameMemberAdded (0x13EBB30) finds a bot's player state by
     // that one (0x13C9D70), so with UniqueId alone no bot was in its team's or squad's map. 11.20's DBNO handling
     // (0x14635D0) looks for a living teammate in the team's map (0x1406E30; 11.11's went through the world's player
-    // states), so no bot was ever knocked down.
+    // states), so no bot was ever knocked down. The name step sets BotUniqueId from the name after this runs, so
+    // AFortGameStateAthena::AddPlayerStateToGameMemberInfo gives it the UniqueId again.
     void AssignBotUniqueId(AFortAthenaAIBotController* Bot, const FString& Name);
 
     // The end of a bot's configure step (Core's name, 21.40 names none; from

@@ -1123,24 +1123,11 @@ bool FCoreAthenaBotManager::IsFillPlayer(const FString& AccountId) const
 
 FCoreAIBotSkills FCoreAthenaBotManager::SkillsForLevel(int32_t Level)
 {
-    // Core's levels 🟡 (8.30's FAIBotSkills values and 21.40's aiming skill sets don't ship): level 1 reacts slowly,
-    // shoots slowly and misses a lot; level 10 reacts in a quarter of a second and tracks closely. The default level 5
-    // aims for a player's hit rate, a quarter to two fifths of its assault rifle shots at mid range (10-35 m; a
-    // headless 3.1 match: 23%, 16 of 69, against strafing bots); testers found the old error, which shrank to nothing
-    // up close and at high levels, an aimbot.
+    // Core's levels 🟡 (Epic's bot skill came from matchmaking): levels 1-10 spread over Phoebe_SkillSets' x (Epic's bot
+    // skill rating; 11.40's rows are keyed 0-3000). InitializeSkills reads the perception, aiming and shot-timing rows at it.
     const float T = std::clamp((static_cast<float>(Level) - 1.0f) / 9.0f, 0.0f, 1.0f);
     FCoreAIBotSkills Skills;
-    // Phoebe_SkillSets' x (Epic's bot skill rating; 11.40's rows are keyed 0-3000), levels 1-10 spread over it: the
-    // perception rows InitializeSkills reads scale by it as Epic's do (Core's mapping, Epic's rating came from matchmaking).
     Skills.SkillLevel = FMath::Lerp(0.0f, 3000.0f, T);
-    Skills.MaxTimeBetweenShots = FMath::Lerp(0.9f, 0.25f, T);
-    Skills.DeviationTimeBetweenShots = FMath::Lerp(0.5f, 0.1f, T);
-    Skills.MaxTrackingReactionTime = FMath::Lerp(1.2f, 0.25f, T);
-    Skills.MaxTrackingInterpTime = FMath::Lerp(0.25f, 0.05f, T);
-    Skills.MaxTrackingPredictionError = FMath::Lerp(250.0f, 30.0f, T);
-    Skills.MaxTrackingOffsetError = FMath::Lerp(70.0f, 20.0f, T);
-    Skills.MaxTrackingDistanceNearError = FMath::Lerp(35.0f, 8.0f, T);
-    Skills.MaxTrackingDistanceFarError = FMath::Lerp(50.0f, 12.0f, T);
     // Building (Chapter 2's bots, 21.40's building skill set and bunker perk, scaled by level as their FScalableFloats
     // are): a better bot builds more often, faster, and boxes up more. Kept occasional: these bots fill matches.
     FCoreAthenaBotBuildingSkills& Building = Skills.Building;

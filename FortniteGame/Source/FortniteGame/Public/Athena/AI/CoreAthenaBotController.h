@@ -128,27 +128,44 @@ struct FCoreAthenaBotPerceptionSkills
     float AlertedPeripheralVisionHalfAngle = 45.0f;
 };
 
-// 8.30's FAIBotSkills (0x14 bytes: aim timing and tracking), which a bot's controller blueprint sets; Core fills it from
-// the admin panel's bot level (FCoreAthenaBotManager::SkillsForLevel), with the perception and aim error 21.40 keeps in
-// its Perception and Aiming skill sets.
+// 11.40's UFortAthenaAIBotAimingDigestedSkillSet: the aiming skill set's terms (FScalableFloats on Phoebe_SkillSets'
+// Phoebe.Skill.Aiming rows, AI_skill_phoebe_bot_aiming) and its TrackingOffsetModifiers for the bot's skill bracket
+// (Phoebe_AimingAccuracy), read once per bot in InitializeSkills. The defaults are 11.40's rows at skill 1333 (level 5).
+struct FCoreAthenaBotAimingSkills
+{
+    // The aim follows where the target was this long ago, led by its velocity, which is blended in over TrackingInterpTime.
+    float TrackingReactionTime = 0.37f;
+    float TrackingInterpTime = 0.22f;
+    // The lead time's error (+-, in seconds).
+    float MaxTrackingPredictionError = 0.0f;
+    // The tracking error multiplier (set when a target is taken on, times AdjustedTrackingOffsetErrorMultiplierAgainstAIs
+    // against an AI, times TargetAcquisitionRate at every update, kept within 5-100% of MaxTrackingOffsetErrorMultiplier),
+    // and how often the error is drawn again.
+    float MaxTrackingOffsetErrorMultiplier = 1.0f;
+    float AdjustedTrackingOffsetErrorMultiplierAgainstAIs = 0.89f;
+    float TrackingErrorUpdateInterval = 0.5f;
+    float TargetAcquisitionRate = 1.0f;
+    // FDigestedTrackingOffsetModifiers of the bracket (FTrackingOffsetModifierInfo MinSkill-MaxSkill) the bot's skill falls
+    // in: for each ETrackingOffsetModifierCurve (Default, CombatStart, TargetLowHealthThreshold), the running total of the
+    // curve's ten weights, bucket i drawing an error of i*10% to i*10+10% of the weapon's MaxTrackingOffsetError.
+    float CombatStartDuration = 5.0f;
+    float TargetLowHealthThreshold = 0.4f;
+    int32_t TrackingOffsetModifiers[3][10] = {};
+};
+
+// 8.30's FAIBotSkills (0x14 bytes: aim timing and tracking), which a bot's controller blueprint sets. Core fills its shot
+// spacing from Phoebe_SkillSets' RangeAttack rows of the same names and the rest of the aim from 11.40's aiming skill set
+// (FCoreAthenaBotAimingSkills); 8.30's own values are set in its bot blueprints, which builds before 8.30 don't have.
 struct FCoreAIBotSkills
 {
-    float MaxTimeBetweenShots = 0.4f;
-    float DeviationTimeBetweenShots = 0.2f;
-    float MaxTrackingReactionTime = 0.6f;
-    float MaxTrackingInterpTime = 0.3f;
-    float MaxTrackingPredictionError = 150.0f;
+    float MaxTimeBetweenShots = 0.43f;
+    float DeviationTimeBetweenShots = 0.26f;
     // The x Phoebe_SkillSets' rows are keyed by (Epic's bot skill rating, 0-3000 in 11.40's rows), Core's level mapped onto it.
     float SkillLevel = 1333.0f;
     FCoreAthenaBotPerceptionSkills Perception;
-    // 21.40's UFortAthenaAIBotAimingSkillSet / FWeaponAccuracy terms (its values aren't in builds before 8.30, so Core's 🟡):
-    // the spread of a shot at the target (one standard deviation, in units across the line of fire), a base
-    // (MaxTrackingOffsetError) plus a share per 10 m up to 25 m (MaxTrackingDistanceNearError) and per 10 m beyond it
-    // (MaxTrackingDistanceFarError). The vertical spread is MaxTrackingHeightOffsetError times the horizontal.
-    float MaxTrackingOffsetError = 48.0f;
-    float MaxTrackingDistanceNearError = 23.0f;
-    float MaxTrackingDistanceFarError = 33.0f;
-    float MaxTrackingHeightOffsetError = 0.6f;
+    FCoreAthenaBotAimingSkills Aiming;
+    // 11.40's FRangedWeaponSkill::DelayBeforeFirstShot (AI_skill_phoebe_bot_rangeAttack), by ECoreAthenaBotWeaponType.
+    float DelayBeforeFirstShot[7] = { 1.09f, 1.09f, 1.09f, 1.09f, 1.09f, 2.22f, 1.09f };
     FCoreAthenaBotBuildingSkills Building;
 };
 
@@ -614,6 +631,9 @@ private:
     void UpdateFacing(float Now, float DeltaSeconds);
     // How far (degrees) the bot's heading is from the point it wants to look at.
     float FacingError() const;
+    // UFortAthenaAIBotAimingDigestedSkillSet's tracking error, drawn when a target is taken on (bNewTarget) and then every
+    // TrackingErrorUpdateInterval.
+    void UpdateTrackingError(AFortPawn* Target, float Now, bool bNewTarget);
     // The target is out of sight behind a player's builds right around it (it boxed itself in).
     bool IsTargetBoxedIn(AFortPawn* Target) const;
     void LogMovementDiagnostics();
@@ -1142,8 +1162,8 @@ private:
     // When UpdateCurrentTarget last had the enemy in view, and how long it is still sensed after (LoseSightTime, rolled).
     float LastTargetSensedTime = -100.0f;
     float TargetLoseSightTime = 0.9f;
-    // The sight reaction (SightReactionTime, rolled) RangeAttack waits on top of the tracking reaction for a target it
-    // (re)acquires.
+    // The sight reaction (SightReactionTime, rolled) RangeAttack waits on top of the weapon's DelayBeforeFirstShot for a
+    // target it (re)acquires.
     float TargetSightReactionTime = 0.0f;
     // How long a hurt bot stays alerted (ThreatAlertedForgetTime, rolled when it becomes alerted).
     float AlertedForgetTime = 2.5f;
@@ -1176,12 +1196,26 @@ private:
     int32_t NativeShots = 0;
     FVector WanderGoal;
     bool bHasWanderGoal = false;
-    FVector AimError;
-    // Tracking (21.40's TrackingInterpTime): where the bot's aim follows the target, lagging behind a moving one, and the
-    // target it tracks. A target it just saw again is reacted to anew (TrackingReactionTime).
+    // Tracking (11.40's AFortAthenaAIBotController focal point, FCoreAthenaBotAimingSkills): the target it tracks, where it
+    // has been (TargetSamples, for the TrackingReactionTime lag), its velocity as the aim has blended it in, and the aim
+    // point. AimError is the tracking offset across the line of fire (TrackingOffsetModifier, times the weapon's
+    // MaxTrackingOffsetError), drawn again every TrackingErrorUpdateInterval.
+    struct FTargetSample
+    {
+        float Time = 0.0f;
+        FVector Location;
+    };
+    TArray<FTargetSample> TargetSamples;
     FVector TrackedTargetLocation;
+    FVector TrackedVelocity;
     TWeakObjectPtr<AFortPawn> TrackedTarget;
     float LastTrackTime = 0.0f;
+    FVector AimError;
+    float TrackingErrorMultiplier = 1.0f;
+    float TrackingOffsetModifier = 0.0f;
+    float TrackingPredictionError = 0.0f;
+    float NextTrackingErrorUpdateTime = 0.0f;
+    float CombatStartEndTime = 0.0f;
 
     // The goal out of a fight (ChooseGoal), since when, and how often it changed (the 20 s log).
     ECoreAthenaBotGoal Goal = ECoreAthenaBotGoal::None;

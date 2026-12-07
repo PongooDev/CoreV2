@@ -1268,6 +1268,117 @@ namespace
         return Perception;
     }
 
+    // 11.40's AI_skill_phoebe_bot_aiming terms on Phoebe_SkillSets' Phoebe.Skill.Aiming rows, and the TrackingOffsetModifiers
+    // bracket (Phoebe_AimingAccuracy) the bot's skill falls in, as UFortAthenaAIBotAimingDigestedSkillSet::Digest keeps them.
+    FCoreAthenaBotAimingSkills AimingSkillsAt(float SkillLevel)
+    {
+        FCoreAthenaBotAimingSkills Aiming;
+        Aiming.TrackingReactionTime = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingReactionTime", SkillLevel, { 0.65f, 0.55f, 0.45f, 0.4f, 0.35f, 0.25f, 0.1f, 0.1f, 0.01f });
+        Aiming.TrackingInterpTime = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingInterpTime", SkillLevel, { 0.25f, 0.25f, 0.25f, 0.25f, 0.2f, 0.15f, 0.1f, 0.1f, 0.01f });
+        Aiming.MaxTrackingPredictionError = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.MaxTrackingPredictionError", SkillLevel, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f });
+        Aiming.MaxTrackingOffsetErrorMultiplier = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.MaxTrackingOffsetErrorMultiplier", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+        Aiming.AdjustedTrackingOffsetErrorMultiplierAgainstAIs = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.AdjustedTrackingOffsetAgainstAI", SkillLevel,
+            { 0.75f, 0.75f, 0.75f, 0.75f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+        Aiming.TrackingErrorUpdateInterval = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingErrorUpdateInterval", SkillLevel, { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f });
+        Aiming.TargetAcquisitionRate = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetAcquisitionRate", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+
+        // FTrackingOffsetModifierInfo brackets: MinSkill/MaxSkill, CombatStartDuration, TargetLowHealthThreshold and the
+        // Default, CombatStart and TargetLowHealthThreshold curves' weights at x 0, 10, ... 90 (11.40, CL-11039906).
+        struct FBracket1140
+        {
+            float MinSkill;
+            float MaxSkill;
+            float CombatStartDuration;
+            float TargetLowHealthThreshold;
+            float Weights[3][10];
+        };
+        static const FBracket1140 Brackets1140[6] = {
+            { 1.0f, 999.0f, 8.0f, 0.6f, { { 2, 3, 3, 3, 8, 12, 14, 15, 18, 22 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 2, 2, 2, 2, 6, 8, 15, 16, 25, 22 } } },
+            { 1000.0f, 1249.0f, 6.0f, 0.6f, { { 3, 3, 4, 4, 8, 16, 20, 18, 14, 10 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 2, 3, 3, 4, 6, 8, 14, 24, 20, 16 } } },
+            { 1250.0f, 1399.0f, 5.0f, 0.4f, { { 4, 6, 6, 6, 7, 9, 16, 20, 14, 12 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 2, 3, 3, 4, 6, 8, 16, 22, 20, 16 } } },
+            { 1400.0f, 1799.0f, 4.0f, 0.35f, { { 5, 7, 8, 8, 9, 11, 16, 16, 10, 10 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 3, 4, 4, 4, 6, 8, 12, 23, 20, 16 } } },
+            { 1800.0f, 2199.0f, 2.0f, 0.25f, { { 10, 12, 12, 14, 12, 12, 10, 8, 6, 4 }, { 3, 4, 4, 4, 6, 8, 12, 16, 20, 23 }, { 5, 7, 8, 8, 9, 11, 12, 12, 14, 14 } } },
+            { 2200.0f, 9999.0f, 0.5f, 0.15f, { { 20, 24, 20, 16, 8, 6, 4, 2, 0, 0 }, { 14, 18, 18, 14, 12, 10, 8, 6, 0, 0 }, { 10, 12, 12, 14, 12, 12, 10, 8, 6, 4 } } },
+        };
+        static UObject* const AimingAccuracy = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/PhoebeSkillSets/Phoebe_AimingAccuracy.Phoebe_AimingAccuracy"));
+        static const wchar_t* const CurveNames[3] = { L"DefaultCurve", L"CombatStartCurve", L"TargetLowHealthThresholdCurve" };
+        for (int32_t Index = 0; Index < 6; ++Index)
+        {
+            const FBracket1140& Fallback = Brackets1140[Index];
+            const FString Bracket = FString::Printf(L"Phoebe.AimingAccuracy.TrackingOffsetModifier.Bracket.SkillLevel%d.", Index + 1);
+            const float MinSkill = CurveTableValue(AimingAccuracy, *(Bracket + L"MinElo"), Fallback.MinSkill);
+            const float MaxSkill = CurveTableValue(AimingAccuracy, *(Bracket + L"MaxElo"), Fallback.MaxSkill);
+            if (SkillLevel < MinSkill || SkillLevel > MaxSkill)
+            {
+                continue;
+            }
+            const FString Modifier = FString::Printf(L"Phoebe.AimingAccuracy.TrackingOffsetModifier.SkillLevel%d.", Index + 1);
+            Aiming.CombatStartDuration = CurveTableValue(AimingAccuracy, *(Modifier + L"CombatStartDuration"), Fallback.CombatStartDuration);
+            Aiming.TargetLowHealthThreshold = CurveTableValue(AimingAccuracy, *(Modifier + L"TargetLowHealthThreshold"), Fallback.TargetLowHealthThreshold);
+            for (int32_t Curve = 0; Curve < 3; ++Curve)
+            {
+                int32_t Total = 0;
+                for (int32_t Bucket = 0; Bucket < 10; ++Bucket)
+                {
+                    Total += FMath::Max(static_cast<int32_t>(CurveTableValue(AimingAccuracy, *(Modifier + CurveNames[Curve]), Fallback.Weights[Curve][Bucket], Bucket * 10.0f)), 0);
+                    Aiming.TrackingOffsetModifiers[Curve][Bucket] = Total;
+                }
+            }
+            break;
+        }
+        // A skill in no bracket (Core's level 1 is skill 0, below the first bracket's 1) keeps no weights: its modifier is
+        // drawn evenly from -1 to 1, as Epic's GetTrackingOffsetModifierInternal does without data.
+        return Aiming;
+    }
+
+    // 11.40's FRangedWeaponSkill::DelayBeforeFirstShot (AI_skill_phoebe_bot_rangeAttack's RangedWeaponSkills, by
+    // ECoreAthenaBotWeaponType: Other and Launcher take the Default row, there is none for rockets).
+    void DelaysBeforeFirstShotAt(float SkillLevel, float (&Delays)[7])
+    {
+        static const float Keys1140[9] = { 1.6f, 1.6f, 1.4f, 1.2f, 1.0f, 0.75f, 0.5f, 0.4f, 0.3f };
+        static const float SniperKeys1140[9] = { 4.0f, 3.0f, 3.0f, 2.5f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f };
+        static const wchar_t* const Rows[7] = { L"Default", L"Pistol", L"SMG", L"Rifles", L"Shotgun", L"Sniper", L"Default" };
+        for (int32_t Type = 0; Type < 7; ++Type)
+        {
+            const FString Row = FString(L"Phoebe.Skill.RangeAttack.DelayBeforeFirstShot.") + Rows[Type];
+            const bool bSniper = Type == static_cast<int32_t>(ECoreAthenaBotWeaponType::Sniper);
+            Delays[Type] = bSniper ? PhoebeSkillSetValue(*Row, SkillLevel, SniperKeys1140) : PhoebeSkillSetValue(*Row, SkillLevel, Keys1140);
+        }
+    }
+
+    // FWeaponAccuracy::MaxTrackingOffsetError / TargetingMaxTrackingOffsetError of the weapon (WeaponTypeInformation's
+    // Phoebe.WeaponInfo rows, as AI_skill_phoebe_bot_aiming's WeaponAccuracies point at them), at the distance to the
+    // target. The rows' x runs 0-12000 and 100000, so it is read as the distance in cm (Epic's GetMaxWeaponTrackingOffsetError
+    // evaluates the digested curve; its x isn't visible in the 11.50 code, a best guess). The pickaxe takes the Melee rows.
+    float MaxWeaponTrackingOffsetError(ECoreAthenaBotWeaponType Type, bool bPickaxe, bool bTargeting, float Distance)
+    {
+        static const wchar_t* const Categories[7] = { L"Default", L"Pistol", L"SMG", L"Rifle", L"Shotgun", L"Sniper", L"RocketLauncher" };
+        // 11.40's rows (CL-11039906) at x 0: the hip fire rows stay there to 4 m and grow 10 per 4 m; the targeting rows
+        // drop 10 per 4 m to their best at 8-16 m, then grow 10 per 4 m; both to 120 m, then 5 more by 1 km.
+        static const float HipFire1140[7] = { 150.0f, 130.0f, 185.0f, 150.0f, 190.0f, 200.0f, 200.0f };
+        static const float Targeting1140[7] = { 180.0f, 160.0f, 205.0f, 170.0f, 210.0f, 220.0f, 220.0f };
+        const int32_t Index = FMath::Clamp(static_cast<int32_t>(Type), 0, 6);
+        const float X = FMath::Clamp(Distance, 0.0f, 100000.0f);
+        const float Far = X > 12000.0f ? 5.0f * (X - 12000.0f) / 88000.0f : 0.0f;
+        const float Near = FMath::Min(X, 12000.0f);
+        float Fallback;
+        if (bPickaxe)
+        {
+            Fallback = bTargeting ? 125.0f : 275.0f;
+        }
+        else if (bTargeting)
+        {
+            Fallback = Targeting1140[Index] + (Near <= 800.0f ? -10.0f * Near / 400.0f : Near <= 1600.0f ? -20.0f : -20.0f + 10.0f * (Near - 1600.0f) / 400.0f) + Far;
+        }
+        else
+        {
+            Fallback = HipFire1140[Index] + 10.0f * FMath::Max(Near - 400.0f, 0.0f) / 400.0f + Far;
+        }
+        static UObject* const WeaponTypeInformation = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/Weapon/WeaponTypeInformation.WeaponTypeInformation"));
+        const FString Row = FString::Printf(L"Phoebe.WeaponInfo.%s.%s.MaxTrackingOffsetError", bTargeting ? L"Targeting" : L"HipFire", bPickaxe ? L"Melee" : Categories[Index]);
+        return CurveTableValue(WeaponTypeInformation, *Row, Fallback, X);
+    }
+
     // A skill set's value give or take its deviation (Epic's FScalableFloat pairs), never below 0.
     float RollWithDeviation(float Value, float Deviation)
     {
@@ -1914,6 +2025,12 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     // 21.40's AFortAthenaAIBotController::InitializeSkills.
     AIBotSkills = FCoreAthenaBotManager::SkillsForLevel(Level);
     AIBotSkills.Perception = PerceptionSkillsAt(AIBotSkills.SkillLevel);
+    AIBotSkills.Aiming = AimingSkillsAt(AIBotSkills.SkillLevel);
+    DelaysBeforeFirstShotAt(AIBotSkills.SkillLevel, AIBotSkills.DelayBeforeFirstShot);
+    // 8.30's FAIBotSkills shot spacing, on Phoebe_SkillSets' RangeAttack rows that keep its names (11.40's bots space shots
+    // per weapon, holding a full-auto trigger for TriggerHoldDuration; Core fires single shots, so it keeps these).
+    AIBotSkills.MaxTimeBetweenShots = PhoebeSkillSetValue(L"Phoebe.Skill.RangeAttack.MaxTimeBetweenShots", AIBotSkills.SkillLevel, { 1.0f, 0.85f, 0.75f, 0.6f, 0.3f, 0.2f, 0.15f, 0.15f, 0.15f });
+    AIBotSkills.DeviationTimeBetweenShots = PhoebeSkillSetValue(L"Phoebe.Skill.RangeAttack.MaxDeviationBetweenShots", AIBotSkills.SkillLevel, { 0.5f, 0.5f, 0.5f, 0.4f, 0.15f, 0.15f, 0.1f, 0.1f, 0.1f });
 
     // Epic's InitializeSkills (10.10 0xffff8008b2f52580, IDB base 0xffff8008b1f40000) caches each digested skill set the
     // bot's BotSkillSets give it, or that digested class's default object when they give none. Core's bot on Epic's
@@ -5443,8 +5560,8 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
 {
 #if WITH_SERVER_CODE
     // 8.30's _RangeAttack (a ranged weapon at a target in sight; the destination is the target) and 21.40's
-    // _MeleeAttack (the harvesting tool, close up). Aim: FCoreAIBotSkills' reaction time before the first shot, an error that
-    // grows with the distance, and shots spaced by MaxTimeBetweenShots +- DeviationTimeBetweenShots.
+    // _MeleeAttack (the harvesting tool, close up). Aim: the weapon's DelayBeforeFirstShot, the aiming skill set's tracking
+    // (lag, lead and offset), and shots spaced by MaxTimeBetweenShots +- DeviationTimeBetweenShots.
     AFortPlayerPawnAthena* Pawn = GetPawn();
     AFortPawn* Target = CurrentTarget.Get();
     AAIController* AIController = Controller.Get();
@@ -5523,41 +5640,78 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     }
 
     // Reaction: a new target, or one seen again after a second out of sight, isn't shot at before the bot has perceived
-    // it (the perception skill set's SightReactionTime, give or take SightRandomDeviation) and then reacted to it (the
-    // aiming skill set's TrackingReactionTime): bReady waits both from TargetAcquiredTime. Epic's sight reaction delays the
+    // it (the perception skill set's SightReactionTime, give or take SightRandomDeviation) and its weapon's
+    // DelayBeforeFirstShot has passed (bReady waits both from TargetAcquiredTime). Epic's sight reaction delays the
     // stimulus before the aim reacts; Core's perception runs every 0.25 s, so the delay is applied here instead.
+    const FCoreAthenaBotAimingSkills& Aiming = AIBotSkills.Aiming;
     if (Target != TrackedTarget.Get() || Now - LastTargetInSightTime > 1.0f)
     {
         TrackedTarget = Target;
         TrackedTargetLocation = TargetLocation;
+        TrackedVelocity = FVector();
+        TargetSamples.Reset();
         TargetAcquiredTime = Now;
         TargetSightReactionTime = RollWithDeviation(AIBotSkills.Perception.SightReactionTime, AIBotSkills.Perception.SightRandomDeviation);
         LastTrackTime = Now;
+        // Epic's threat info starts its combat-start window when the bot engages (Core's: when it takes the target on).
+        CombatStartEndTime = Now + Aiming.CombatStartDuration;
+        UpdateTrackingError(Target, Now, true);
     }
-    // Tracking (TrackingInterpTime): the aim follows the target with a lag, so a target on the move (strafing, running
-    // past) is aimed at where it was a moment ago and missed more, as a player's tracking falls behind.
+    else if (Now > NextTrackingErrorUpdateTime)
     {
-        const float Step = std::clamp(Now - LastTrackTime, 0.0f, 0.25f);
-        const float Alpha = 1.0f - std::exp(-Step / std::max(AIBotSkills.MaxTrackingInterpTime, 0.02f));
-        TrackedTargetLocation = TrackedTargetLocation + (TargetLocation - TrackedTargetLocation) * Alpha;
-        LastTrackTime = Now;
+        UpdateTrackingError(Target, Now, false);
     }
-    // The aim error (FWeaponAccuracy's MaxTrackingOffsetError and the near and far distance errors), drawn for every
-    // shot: a normal spread across the line of fire, a base plus a share that grows with the range, more beyond 25 m.
-    if (Now >= NextShotTime || AimError.SizeSquared() == 0.0f)
+    // Tracking (11.40's focal point on a threat, 11.50 0xFFFF80089A360F20): the aim is on where the target was
+    // TrackingReactionTime ago, led by its velocity then over that time (plus the prediction error), the velocity blended in
+    // over TrackingInterpTime. A target that keeps its course is tracked; one that turns is aimed past for the reaction
+    // time. Epic also leads by the projectile's flight time (distance over its speed), which Core leaves out: 0 for the
+    // hitscan guns, and Core's rockets fly straight at the aim.
     {
-        const float Spread = AIBotSkills.MaxTrackingOffsetError + AIBotSkills.MaxTrackingDistanceNearError * std::min(Distance, 2500.0f) / 1000.0f
-            + AIBotSkills.MaxTrackingDistanceFarError * std::max(Distance - 2500.0f, 0.0f) / 1000.0f;
-        const auto Gaussian = []()
+        TargetSamples.Add({ Now, TargetLocation });
+        int32_t Stale = 0;
+        while (Stale + 2 < TargetSamples.Num() && TargetSamples[Stale + 1].Time <= Now - Aiming.TrackingReactionTime)
         {
-            const float U1 = std::max(FMath::FRand(), 1e-6f);
-            const float U2 = FMath::FRand();
-            return std::sqrt(-2.0f * std::log(U1)) * std::cos(6.2831853f * U2);
-        };
-        const FVector Toward = Direction2D(Location, TargetLocation);
-        const float Across = Gaussian() * Spread;
-        const float Up = Gaussian() * Spread * AIBotSkills.MaxTrackingHeightOffsetError;
-        AimError = FVector(-Toward.Y * Across, Toward.X * Across, Up);
+            ++Stale;
+        }
+        if (Stale > 0)
+        {
+            TargetSamples.RemoveAt(0, Stale);
+        }
+        const float Reaction = FMath::Min(Aiming.TrackingReactionTime, Now - TargetSamples[0].Time);
+        const float SampleTime = Now - Reaction;
+        int32_t Next = 1;
+        while (Next < TargetSamples.Num() - 1 && TargetSamples[Next].Time < SampleTime)
+        {
+            ++Next;
+        }
+        FVector LaggedLocation = TargetSamples[0].Location;
+        FVector LaggedVelocity;
+        if (TargetSamples.Num() > 1)
+        {
+            const FTargetSample& From = TargetSamples[Next - 1];
+            const FTargetSample& To = TargetSamples[Next];
+            const float Span = To.Time - From.Time;
+            if (Span > 0.0f)
+            {
+                const float Alpha = FMath::Clamp((SampleTime - From.Time) / Span, 0.0f, 1.0f);
+                LaggedLocation = From.Location + (To.Location - From.Location) * Alpha;
+                LaggedVelocity = (To.Location - From.Location) * (1.0f / Span);
+            }
+        }
+        const float Blend = Aiming.TrackingInterpTime > 0.0f ? FMath::Min((Now - LastTrackTime) / Aiming.TrackingInterpTime, 1.0f) : 1.0f;
+        TrackedVelocity = LaggedVelocity * Blend + TrackedVelocity * (1.0f - Blend);
+        LastTrackTime = Now;
+        TrackedTargetLocation = LaggedLocation + TrackedVelocity * FMath::Max(Reaction + TrackingPredictionError, 0.0f);
+    }
+    // The tracking offset: across the line of fire (Epic's is along the aim direction crossed with up, so never up or
+    // down), the modifier times the weapon's MaxTrackingOffsetError at this distance (hip fire or aiming down sights),
+    // growing from nothing at the muzzle to its full size at 5.5 m.
+    {
+        const FCoreAthenaBotWeapon* const Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
+        const float MaxOffsetError = MaxWeaponTrackingOffsetError(Held ? Held->Type : ECoreAthenaBotWeaponType::Other, bPickaxeEquipped, bTargeting, Distance);
+        const float Offset = MaxOffsetError * TrackingOffsetModifier * FMath::Min(Distance, 550.0f) / 550.0f;
+        const FVector Toward = Direction2D(Location, TrackedTargetLocation);
+        AimError = FVector(-Toward.Y * Offset, Toward.X * Offset, 0.0f);
     }
     FaceTowards(FVector(TrackedTargetLocation.X, TrackedTargetLocation.Y, TrackedTargetLocation.Z + 20.0f) + AimError, Now, 0.5f);
     LastTargetInSightTime = Now;
@@ -5632,7 +5786,10 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     // A player turns to face a target before shooting at it.
     const FCoreAthenaBotWeapon* Ready = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
     const bool bGunReady = bPickaxeEquipped || (Now >= EquipReadyTime && (!Ready || Now >= Ready->ReadyTime));
-    const bool bReady = Now >= TargetAcquiredTime + TargetSightReactionTime + AIBotSkills.MaxTrackingReactionTime && Now >= NextShotTime && bGunReady && ReloadUntil <= 0.0f && FacingError() < 20.0f;
+    // The first shot waits for the weapon's DelayBeforeFirstShot (11.40's FRangedWeaponSkill; the pickaxe takes the Default
+    // row, Core's choice: Epic's melee attack has none).
+    const int32_t FirstShotType = Ready ? FMath::Clamp(static_cast<int32_t>(Ready->Type), 0, 6) : 0;
+    const bool bReady = Now >= TargetAcquiredTime + TargetSightReactionTime + AIBotSkills.DelayBeforeFirstShot[FirstShotType] && Now >= NextShotTime && bGunReady && ReloadUntil <= 0.0f && FacingError() < 20.0f;
     const bool bLoaded = bPickaxeEquipped ? Distance < 250.0f : (EquippedWeapon.Get() && EquippedWeapon.Get()->AmmoCount > 0);
     // A launcher's shot is the game's projectile (FireProjectile), whose explosion takes its shooter too: Battle Royale's
     // GA_Ranged_GenericProjectileExplosive_Athena hits pawns in a 5 m sphere without leaving out the instigator. A player
@@ -7430,6 +7587,65 @@ void FCoreAthenaBotController::FaceTowards(const FVector& Point, float Now, floa
     FacePoint = Point;
     bHasFacePoint = true;
     FacePointUntil = Now + Hold;
+}
+
+void FCoreAthenaBotController::UpdateTrackingError(AFortPawn* Target, float Now, bool bNewTarget)
+{
+    // 11.50 0xFFFF80089A364320 (AFortAthenaAIBotController's tracking error update on its aiming digested skill set).
+    const FCoreAthenaBotAimingSkills& Aiming = AIBotSkills.Aiming;
+    TrackingPredictionError = (FMath::FRand() * 2.0f - 1.0f) * Aiming.MaxTrackingPredictionError;
+    // Epic's "against AIs": a target pawn no player controls.
+    const bool bPlayerTarget = Target && Cast<AFortPlayerPawnAthena>(Target) && !FCoreAthenaBotManager::IsBotPawn(reinterpret_cast<const UObject*>(Target));
+    if (bNewTarget)
+    {
+        TrackingErrorMultiplier = Aiming.MaxTrackingOffsetErrorMultiplier * (bPlayerTarget ? 1.0f : Aiming.AdjustedTrackingOffsetErrorMultiplierAgainstAIs);
+    }
+    else
+    {
+        TrackingErrorMultiplier *= Aiming.TargetAcquisitionRate;
+    }
+    TrackingErrorMultiplier = FMath::Clamp(TrackingErrorMultiplier, Aiming.MaxTrackingOffsetErrorMultiplier * 0.05f, Aiming.MaxTrackingOffsetErrorMultiplier);
+
+    // ETrackingOffsetModifierCurve (11.50 0xFFFF80089A3489F0): against a player, CombatStart while the combat-start window
+    // lasts, then TargetLowHealthThreshold while their health is under the bracket's threshold; Default otherwise.
+    int32_t Curve = 0;
+    if (bPlayerTarget)
+    {
+        const float MaxHealth = Target->GetMaxHealth();
+        if (CombatStartEndTime > Now)
+        {
+            Curve = 1;
+        }
+        else if (MaxHealth > 0.0f && Target->GetHealth() / MaxHealth < Aiming.TargetLowHealthThreshold)
+        {
+            Curve = 2;
+        }
+    }
+    // GetTrackingOffsetModifierInternal (11.50 0xFFFF80089A5112F0): a bucket drawn by the curve's weights, a value within
+    // its tenth, and the sign either way (GetTrackingOffsetModifier passes 0.5); evenly from -1 to 1 without weights.
+    const int32_t (&Cumulative)[10] = Aiming.TrackingOffsetModifiers[Curve];
+    const int32_t Total = Cumulative[9];
+    float Modifier;
+    if (Total <= 0)
+    {
+        Modifier = FMath::FRand() * 2.0f - 1.0f;
+    }
+    else
+    {
+        const int32_t Roll = FMath::Min(static_cast<int32_t>(FMath::FRand() * static_cast<float>(Total + 1)), Total);
+        int32_t Bucket = 0;
+        while (Bucket < 9 && (Cumulative[Bucket] <= 0 || Roll > Cumulative[Bucket]))
+        {
+            ++Bucket;
+        }
+        Modifier = FMath::FRand() * 0.1f + static_cast<float>(Bucket) * 0.1f;
+        if (FMath::FRand() <= 0.5f)
+        {
+            Modifier = -Modifier;
+        }
+    }
+    TrackingOffsetModifier = Modifier * TrackingErrorMultiplier;
+    NextTrackingErrorUpdateTime = Now + Aiming.TrackingErrorUpdateInterval;
 }
 
 float FCoreAthenaBotController::FacingError() const

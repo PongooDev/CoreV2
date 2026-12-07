@@ -24566,19 +24566,36 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
         }
         return false;
     };
-    const auto FindSetTeamPlace = [&](uintptr_t Win)
+    // 11.40 (CL-11039906) adds a level: the controller's setter (0x16295D0) calls the player state's team setter (0x1661DB0),
+    // which sets each teammate's and its own through 0x1661BB0 ("mov [rcx+0E5Ch], edx", Place).
+    const auto ReachesPlace = [&](uintptr_t Target, bool bDeep)
+    {
+        for (const auto& [CalleeSite, Callee] : CallsOf(Target))
+        {
+            if (WritesPlace(Callee))
+            {
+                return true;
+            }
+            for (const auto& [InnerSite, InnerCallee] : bDeep ? CallsOf(Callee) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+            {
+                if (WritesPlace(InnerCallee))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    const auto FindSetTeamPlaceAt = [&](uintptr_t Win, bool bDeep)
     {
         const uintptr_t WinEnd = Win && Finder::FunctionStart(Win) == Win ? Finder::FunctionEnd(Win) : 0;
         for (uintptr_t Site = WinEnd ? FindInstruction(Win, WinEnd, { 0xBA, 0x01, 0x00, 0x00, 0x00 }) : 0; Site; Site = FindInstruction(Site + 1, WinEnd, { 0xBA, 0x01, 0x00, 0x00, 0x00 }))
         {
             const uintptr_t Call = FindRawCall(Site + 5, std::min(WinEnd, Site + 0x10));
             const uintptr_t Target = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
-            for (const auto& [CalleeSite, Callee] : CallsOf(Target))
+            if (ReachesPlace(Target, bDeep))
             {
-                if (WritesPlace(Callee))
-                {
-                    return Target;
-                }
+                return Target;
             }
         }
         // 7.40 (CL-5046157) keeps the place in a register: lea r14d, [rbp+1] at the top of StartEndGamePhase (0xD5D2A7),
@@ -24592,16 +24609,15 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
             }
             const uintptr_t Call = FindRawCall(Site + 2, std::min(WinEnd, Site + 0x10));
             const uintptr_t Target = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
-            for (const auto& [CalleeSite, Callee] : CallsOf(Target))
+            if (ReachesPlace(Target, bDeep))
             {
-                if (WritesPlace(Callee))
-                {
-                    return Target;
-                }
+                return Target;
             }
         }
         return uintptr_t{ 0 };
     };
+    bool bDeepPlace = false;
+    const auto FindSetTeamPlace = [&](uintptr_t Win) { return FindSetTeamPlaceAt(Win, bDeepPlace); };
     uintptr_t SetTeamPlace = FindSetTeamPlace(SoloWin);
 
     // 3.6 puts AFortGameModeAthena::CheckWinConditionLastManStanding (0x9EB8B0) between them: RemoveFromAlivePlayers'
@@ -24662,6 +24678,23 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
                 Rva(MutatorWinCheck), Rva(Call->second), Rva(StartEndGamePhase));
             SetTeamPlace = Place;
             SoloWin = StartEndGamePhase;
+        }
+    }
+    // 11.40 (CL-11039906): the same mutators' loop (0x157B050) and check (0x157A700, StartEndGamePhase 0x15B02B0), whose
+    // place setter is one call deeper (ReachesPlace).
+    if (!SetTeamPlace && MutatorWinCheck)
+    {
+        bDeepPlace = true;
+        for (auto Call = MutatorWinCheckCalls.rbegin(); !SetTeamPlace && Call != MutatorWinCheckCalls.rend(); ++Call)
+        {
+            const auto [StartEndGamePhase, Place] = FindThroughCheck(Call->second);
+            if (Place)
+            {
+                Log::Info(L"Finder: RemoveFromAlivePlayers asks the mutators first (0x{:X}), then CheckWinConditionLastManStanding (0x{:X}), whose StartEndGamePhase is 0x{:X} (team place setter 0x{:X}, Place one call further down)",
+                    Rva(MutatorWinCheck), Rva(Call->second), Rva(StartEndGamePhase), Rva(Place));
+                SetTeamPlace = Place;
+                SoloWin = StartEndGamePhase;
+            }
         }
     }
     const uintptr_t SoloWinEnd = SoloWin && Finder::FunctionStart(SoloWin) == SoloWin ? Finder::FunctionEnd(SoloWin) : 0;

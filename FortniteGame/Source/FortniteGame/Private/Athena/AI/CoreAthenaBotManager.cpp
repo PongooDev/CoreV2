@@ -1130,12 +1130,14 @@ FCoreAIBotSkills FCoreAthenaBotManager::SkillsForLevel(int32_t Level)
     // up close and at high levels, an aimbot.
     const float T = std::clamp((static_cast<float>(Level) - 1.0f) / 9.0f, 0.0f, 1.0f);
     FCoreAIBotSkills Skills;
+    // Phoebe_SkillSets' x (Epic's bot skill rating; 11.40's rows are keyed 0-3000), levels 1-10 spread over it: the
+    // perception rows InitializeSkills reads scale by it as Epic's do (Core's mapping, Epic's rating came from matchmaking).
+    Skills.SkillLevel = FMath::Lerp(0.0f, 3000.0f, T);
     Skills.MaxTimeBetweenShots = FMath::Lerp(0.9f, 0.25f, T);
     Skills.DeviationTimeBetweenShots = FMath::Lerp(0.5f, 0.1f, T);
     Skills.MaxTrackingReactionTime = FMath::Lerp(1.2f, 0.25f, T);
     Skills.MaxTrackingInterpTime = FMath::Lerp(0.25f, 0.05f, T);
     Skills.MaxTrackingPredictionError = FMath::Lerp(250.0f, 30.0f, T);
-    Skills.SightRange = FMath::Lerp(4000.0f, 9000.0f, T);
     Skills.MaxTrackingOffsetError = FMath::Lerp(70.0f, 20.0f, T);
     Skills.MaxTrackingDistanceNearError = FMath::Lerp(35.0f, 8.0f, T);
     Skills.MaxTrackingDistanceFarError = FMath::Lerp(50.0f, 12.0f, T);

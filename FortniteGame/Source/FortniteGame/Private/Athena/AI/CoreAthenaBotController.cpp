@@ -1192,15 +1192,14 @@ namespace
     constexpr float ThirstReviveGrace = 20.0f;
     constexpr float ThirstReviveRange = 1500.0f;
     constexpr float ThirstNoReviverRange = 8000.0f;
-    // A curve table row (DataTableFunctionLibrary::EvaluateCurveTableRow at 0), or Default when the table or row is missing.
-    float CurveTableValue(const wchar_t* TablePath, const wchar_t* Row, float Default)
+    // A curve table row at InXY (DataTableFunctionLibrary::EvaluateCurveTableRow), or Default when the table or row is missing.
+    float CurveTableValue(UObject* Table, const wchar_t* Row, float Default, float InXY = 0.0f)
     {
         static UFunction* Evaluate = FindObject<UFunction>(nullptr, L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow");
         static UClass* LibraryClass = FindObject<UClass>(nullptr, L"/Script/Engine.DataTableFunctionLibrary");
-        UObject* Table = TablePath ? KeepLoaded(LoadObject<UObject>(nullptr, TablePath)) : nullptr;
         UObject* Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
         Reflection::FParams Params(Evaluate, true);
-        if (!Table || !Library || !Params.Set(L"CurveTable", Table) || !Params.Set(L"RowName", FName(Row)) || !Params.Set(L"InXY", 0.0f) || !Params.Call(Library)
+        if (!Table || !Library || !Params.Set(L"CurveTable", Table) || !Params.Set(L"RowName", FName(Row)) || !Params.Set(L"InXY", InXY) || !Params.Call(Library)
             || Params.Take<uint8_t>(L"OutResult") != 0)
         {
             return Default;
@@ -1208,24 +1207,74 @@ namespace
         return Params.Take<float>(L"OutXY");
     }
 
-    // How long a bot remembers an enemy that went out of sight (CoreV2 #349), aiming at and closing in on its last known
-    // position meanwhile (21.40's GetLastKnownPosition): Phoebe's UFortAthenaAIBotPerceptionSkillSet (10.10+)
-    // ThreatLKPPerceptionSettings, ForgetTime give or take ForgetTimeDeviation, which AI_skill_phoebe_bot_perception points
-    // at Phoebe_SkillSets' Phoebe.Skill.Perception.ThreatLKPForgetTime and ...ThreatLKPForgetTimeDeviation. Read from the
-    // build's table where it ships one; elsewhere 11.40's rows (CL-11039906: 16 s and 2 s at every skill up to 2400,
-    // the curve's x). Core's guess before was 5 s.
-    float RollThreatLKPForgetTime()
+    float CurveTableValue(const wchar_t* TablePath, const wchar_t* Row, float Default, float InXY = 0.0f)
     {
-        static const wchar_t* const SkillSets = L"/Game/Athena/AI/Phoebe/PhoebeSkillSets/Phoebe_SkillSets.Phoebe_SkillSets";
-        static const float ForgetTime = CurveTableValue(SkillSets, L"Phoebe.Skill.Perception.ThreatLKPForgetTime", 16.0f);
-        static const float ForgetTimeDeviation = CurveTableValue(SkillSets, L"Phoebe.Skill.Perception.ThreatLKPForgetTimeDeviation", 2.0f);
-        return std::max(ForgetTime + (FMath::FRand() * 2.0f - 1.0f) * ForgetTimeDeviation, 0.0f);
+        return CurveTableValue(TablePath ? KeepLoaded(LoadObject<UObject>(nullptr, TablePath)) : nullptr, Row, Default, InXY);
     }
-    // The sight sense's view cone (CoreV2 #938): Phoebe's BP_PhoebePlayerController AISenseConfig_Sight has
-    // PeripheralVisionAngleDegrees 45, the half-angle either side of where the bot looks; Phoebe's assets don't ship
-    // before 10.40, so the value is fixed here. Closer than SightAutoSuccessRange an enemy is noticed whichever way the
-    // bot looks (Core's 🟡: 3 m, footsteps right behind it).
-    constexpr float SightPeripheralVisionAngle = 45.0f;
+
+    // A Phoebe_SkillSets row at the bot's skill (FCoreAIBotSkills::SkillLevel, the curve's x), read from the build's table
+    // where it ships one; elsewhere 11.40's row (CL-11039906), its keys at x 0, 800, 1100, 1250, 1400, 1800, 2200, 2400
+    // and 3000, linear between them and constant past the ends as the table's RCIM_Linear rows are.
+    float PhoebeSkillSetValue(const wchar_t* Row, float SkillLevel, const float (&Keys1140)[9])
+    {
+        static const float KeyTimes[9] = { 0.0f, 800.0f, 1100.0f, 1250.0f, 1400.0f, 1800.0f, 2200.0f, 2400.0f, 3000.0f };
+        float Fallback = Keys1140[8];
+        for (int32_t Index = 1; Index < 9; ++Index)
+        {
+            if (SkillLevel <= KeyTimes[Index])
+            {
+                const float Alpha = std::clamp((SkillLevel - KeyTimes[Index - 1]) / (KeyTimes[Index] - KeyTimes[Index - 1]), 0.0f, 1.0f);
+                Fallback = FMath::Lerp(Keys1140[Index - 1], Keys1140[Index], Alpha);
+                break;
+            }
+        }
+        // Looked up once: builds without Phoebe's assets don't try to load it for every row of every bot.
+        static UObject* const SkillSets = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/PhoebeSkillSets/Phoebe_SkillSets.Phoebe_SkillSets"));
+        return CurveTableValue(SkillSets, Row, Fallback, SkillLevel);
+    }
+
+    // 21.40's UFortAthenaAIBotPerceptionSkillSet terms Core's perception uses, as AI_skill_phoebe_bot_perception points
+    // them at Phoebe_SkillSets' Phoebe.Skill.Perception rows, and its AlertLevelConfigs' sight configs (the rows
+    // AlertLevel.Unaware.* and AlertLevel.AlertedAndUp.*; BP_PhoebePlayerController's own AISenseConfig_Sight has the
+    // AlertedAndUp values, 40000 / 45000 / 45). Core's guesses before: 40-90 m sight by level, no reaction, no lose-sight
+    // delay, no alert levels, and the remembered enemy kept within the sight range.
+    FCoreAthenaBotPerceptionSkills PerceptionSkillsAt(float SkillLevel)
+    {
+        FCoreAthenaBotPerceptionSkills Perception;
+        Perception.SightReactionTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.SightReactionTime", SkillLevel, { 0.25f, 0.25f, 0.2f, 0.15f, 0.1f, 0.1f, 0.1f, 0.1f, 0.01f });
+        Perception.SightRandomDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.SightRandomDeviation", SkillLevel, { 0.1f, 0.1f, 0.1f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.0f });
+        Perception.LoseSightTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.LoseSightTime", SkillLevel, { 0.8f, 0.8f, 0.8f, 0.8f, 1.0f, 1.2f, 1.2f, 1.2f, 3.0f });
+        Perception.LoseSightRandomDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.LoseSightRandomDeviation", SkillLevel, { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f });
+        Perception.ThreatLKPForgetTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetTime", SkillLevel, { 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 20.0f });
+        Perception.ThreatLKPForgetTimeDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetTimeDeviation", SkillLevel, { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 0.0f });
+        Perception.ThreatLKPForgetDistance = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetDistance", SkillLevel,
+            { 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 15000.0f });
+        Perception.ThreatLKPForgetDistanceDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetDistanceDeviation", SkillLevel,
+            { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 0.0f });
+        Perception.ThreatAlertedForgetTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatAlertedForgetTime", SkillLevel, { 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f });
+        Perception.ThreatAlertedForgetTimeDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatAlertedForgetTimeDeviation", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+        Perception.UnawareSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.SightRadius", SkillLevel,
+            { 11000.0f, 11000.0f, 12500.0f, 15000.0f, 18000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f });
+        Perception.UnawareLoseSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.LoseSightRadius", SkillLevel,
+            { 15000.0f, 15000.0f, 15000.0f, 20000.0f, 23000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f });
+        Perception.UnawarePeripheralVisionHalfAngle = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.PeripheralVisionHalfAngle", SkillLevel,
+            { 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f });
+        Perception.AlertedSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.AlertedAndUp.SightRadius", SkillLevel,
+            { 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f });
+        Perception.AlertedLoseSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.AlertedAndUp.LoseSightRadius", SkillLevel,
+            { 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f });
+        Perception.AlertedPeripheralVisionHalfAngle = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.AlertedAndUp.PeripheralVisionHalfAngle", SkillLevel,
+            { 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f });
+        return Perception;
+    }
+
+    // A skill set's value give or take its deviation (Epic's FScalableFloat pairs), never below 0.
+    float RollWithDeviation(float Value, float Deviation)
+    {
+        return std::max(Value + (FMath::FRand() * 2.0f - 1.0f) * Deviation, 0.0f);
+    }
+    // Closer than this an enemy is noticed whichever way the bot looks (Core's 🟡: 3 m, footsteps right behind it; Epic's
+    // bots hear them through the hearing sense, which Core doesn't model).
     constexpr float SightAutoSuccessRange = 300.0f;
     // A hostile AI pawn (6.20-6.22's Cube Monsters) is fought within this distance, or from as far as the bot sees when it
     // is the one hitting it (CoreV2 #446, Core's 🟡: 25 m, a fiend's dash). Sorted this much farther than a player or a
@@ -1864,6 +1913,7 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
 {
     // 21.40's AFortAthenaAIBotController::InitializeSkills.
     AIBotSkills = FCoreAthenaBotManager::SkillsForLevel(Level);
+    AIBotSkills.Perception = PerceptionSkillsAt(AIBotSkills.SkillLevel);
 
     // Epic's InitializeSkills (10.10 0xffff8008b2f52580, IDB base 0xffff8008b1f40000) caches each digested skill set the
     // bot's BotSkillSets give it, or that digested class's default object when they give none. Core's bot on Epic's
@@ -3765,6 +3815,13 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     TArray<FCandidate> Candidates;
     bool bHasStandingCandidate = false;
     AFortPawn* Previous = CurrentTarget.Get();
+    // The sight config of its alert level (UFortAthenaAIBotAlertLevelConfig: Unaware, or AlertedAndUp once it is fighting
+    // or was just hurt): an enemy comes into view within SightRadius and stays in view out to LoseSightRadius.
+    const FCoreAthenaBotPerceptionSkills& Perception = AIBotSkills.Perception;
+    const bool bAlerted = CurrentAlertLevel >= ECoreAlertLevel::Alerted;
+    const float SightRadius = bAlerted ? Perception.AlertedSightRadius : Perception.UnawareSightRadius;
+    const float LoseSightRadius = bAlerted ? Perception.AlertedLoseSightRadius : Perception.UnawareLoseSightRadius;
+    const float PeripheralVisionHalfAngle = bAlerted ? Perception.AlertedPeripheralVisionHalfAngle : Perception.UnawarePeripheralVisionHalfAngle;
     // CoreV2 #452: on the warmup island a bot fights only bots. The game mode's bAllowDamageInWarmup lets players hurt
     // each other, but a bot choosing to fight a player there is Core's AI, not the game's, and the player comes back on
     // the island (GildedTyphoon_99 eliminated a player with its pickaxe in the reported log).
@@ -3795,7 +3852,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
             continue;
         }
         const float Distance = (LocationOf(Other) - Location).Size();
-        if (Distance > AIBotSkills.SightRange)
+        if (Distance > (Other == Previous ? LoseSightRadius : SightRadius))
         {
             continue;
         }
@@ -3807,7 +3864,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
             const FVector ToOther = Direction2D(Location, LocationOf(Other));
             float OffAxis = std::atan2(ToOther.Y, ToOther.X) * (180.0f / 3.1415926535897932f) - FacingYaw;
             OffAxis = std::fabs(std::fmod(OffAxis + 540.0f, 360.0f) - 180.0f);
-            if (ToOther.SizeSquared() > 0.01f && OffAxis > SightPeripheralVisionAngle)
+            if (ToOther.SizeSquared() > 0.01f && OffAxis > PeripheralVisionHalfAngle)
             {
                 continue;
             }
@@ -3843,7 +3900,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
                 continue;
             }
             const float Distance = (LocationOf(Monster) - Location).Size();
-            const bool bThreat = Distance <= MonsterThreatRange || (bRecentlyHurt && Distance <= AIBotSkills.SightRange && IsLastDamagedBy(reinterpret_cast<AFortPawn*>(Pawn), Monster));
+            const bool bThreat = Distance <= MonsterThreatRange || (bRecentlyHurt && Distance <= SightRadius && IsLastDamagedBy(reinterpret_cast<AFortPawn*>(Pawn), Monster));
             if (!bThreat || !FCoreAthenaBotManager::IsHostileTo(reinterpret_cast<AFortPawn*>(Pawn), Monster))
             {
                 continue;
@@ -3861,8 +3918,8 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     }
     std::sort(Candidates.begin(), Candidates.end(), [](const FCandidate& A, const FCandidate& B) { return A.Distance < B.Distance; });
 
-    // Damage: the newest damager is an enemy pawn within twice the sight range (a bot only while it is still hurting
-    // this one: one that shot it a minute ago isn't hunted down across the map).
+    // Damage: the newest damager is an enemy pawn within an alerted bot's LoseSightRadius (a bot only while it is still
+    // hurting this one: one that shot it a minute ago isn't hunted down across the map).
     AFortPlayerStateAthena* Attacker = KillerOf(Pawn);
     AFortPawn* AttackerPawn = nullptr;
     for (const TWeakObjectPtr<AFortPawn>& Weak : Manager->GetEnemyPawns())
@@ -3891,7 +3948,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
             bInSight = true;
         }
     }
-    if (!NewTarget && AttackerPawn && (LocationOf(AttackerPawn) - Location).Size() <= AIBotSkills.SightRange * 2.0f)
+    if (!NewTarget && AttackerPawn && (LocationOf(AttackerPawn) - Location).Size() <= Perception.AlertedLoseSightRadius)
     {
         // Whoever hurt the bot is its target, but it only shoots once it sees them (it used to fire back through walls).
         const FVector AttackerLocation = LocationOf(AttackerPawn);
@@ -3904,13 +3961,20 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     {
         NewTarget = Previous;
     }
-    // Nor is one that just ducked behind cover: the bot remembers it for TargetForgetTime and RangeAttack aims at where
-    // it last saw it (it forgot the enemy the moment the line of sight broke, CoreV2 #349). A downed one it is giving
+    // Nor is one that just ducked behind cover: the bot remembers it for TargetForgetTime, while within
+    // TargetForgetDistance of where it last saw it (Phoebe's ThreatLKP forget time and distance), and RangeAttack aims
+    // at that spot (it forgot the enemy the moment the line of sight broke, CoreV2 #349). A downed one it is giving
     // time to (ShouldDeferThirst) is let go, as above.
     if (!NewTarget && Previous && Previous == LastSeenTarget.Get() && !Previous->bIsDying && !Previous->IsPendingKill() && Now - LastTargetInSightTime < TargetForgetTime
-        && (LocationOf(Previous) - Location).Size() <= AIBotSkills.SightRange && (!Previous->bIsDBNO || !ShouldDeferThirst(Previous, Now)))
+        && (LastSeenTargetLocation - Location).Size() <= TargetForgetDistance && (!Previous->bIsDBNO || !ShouldDeferThirst(Previous, Now)))
     {
         NewTarget = Previous;
+        // For LoseSightTime after it went out of view it is still sensed where it really is (UAISense_Sight keeps the
+        // stimulus that long in Phoebe's perception); its last known position only stays put after that.
+        if (Now - LastTargetSensedTime < TargetLoseSightTime)
+        {
+            LastSeenTargetLocation = LocationOf(Previous);
+        }
     }
 
     if (NewTarget != CurrentTarget.Get())
@@ -3929,9 +3993,17 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     {
         LastSeenTarget = NewTarget;
         LastSeenTargetLocation = LocationOf(NewTarget);
-        TargetForgetTime = RollThreatLKPForgetTime();
+        LastTargetSensedTime = Now;
+        TargetForgetTime = RollWithDeviation(Perception.ThreatLKPForgetTime, Perception.ThreatLKPForgetTimeDeviation);
+        TargetForgetDistance = RollWithDeviation(Perception.ThreatLKPForgetDistance, Perception.ThreatLKPForgetDistanceDeviation);
+        TargetLoseSightTime = RollWithDeviation(Perception.LoseSightTime, Perception.LoseSightRandomDeviation);
     }
-    CurrentAlertLevel = NewTarget ? ECoreAlertLevel::Threatened : Attacker ? ECoreAlertLevel::Alerted : ECoreAlertLevel::Unaware;
+    // Hurt by an enemy it doesn't see, it stays alerted for ThreatAlertedForgetTime (rolled as it becomes alerted).
+    if (!NewTarget && Attacker && CurrentAlertLevel < ECoreAlertLevel::Alerted)
+    {
+        AlertedForgetTime = RollWithDeviation(Perception.ThreatAlertedForgetTime, Perception.ThreatAlertedForgetTimeDeviation);
+    }
+    CurrentAlertLevel = NewTarget ? ECoreAlertLevel::Threatened : Attacker && Now - LastHurtTime < AlertedForgetTime ? ECoreAlertLevel::Alerted : ECoreAlertLevel::Unaware;
 #endif
 }
 
@@ -5450,13 +5522,16 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         return false;
     }
 
-    // Reaction (21.40's TrackingReactionTime): a new target, or one seen again after a second out of sight, isn't shot
-    // at before the bot has reacted to it (RangeAttack's bReady waits MaxTrackingReactionTime from TargetAcquiredTime).
+    // Reaction: a new target, or one seen again after a second out of sight, isn't shot at before the bot has perceived
+    // it (the perception skill set's SightReactionTime, give or take SightRandomDeviation) and then reacted to it (the
+    // aiming skill set's TrackingReactionTime): bReady waits both from TargetAcquiredTime. Epic's sight reaction delays the
+    // stimulus before the aim reacts; Core's perception runs every 0.25 s, so the delay is applied here instead.
     if (Target != TrackedTarget.Get() || Now - LastTargetInSightTime > 1.0f)
     {
         TrackedTarget = Target;
         TrackedTargetLocation = TargetLocation;
         TargetAcquiredTime = Now;
+        TargetSightReactionTime = RollWithDeviation(AIBotSkills.Perception.SightReactionTime, AIBotSkills.Perception.SightRandomDeviation);
         LastTrackTime = Now;
     }
     // Tracking (TrackingInterpTime): the aim follows the target with a lag, so a target on the move (strafing, running
@@ -5557,7 +5632,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     // A player turns to face a target before shooting at it.
     const FCoreAthenaBotWeapon* Ready = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
     const bool bGunReady = bPickaxeEquipped || (Now >= EquipReadyTime && (!Ready || Now >= Ready->ReadyTime));
-    const bool bReady = Now >= TargetAcquiredTime + AIBotSkills.MaxTrackingReactionTime && Now >= NextShotTime && bGunReady && ReloadUntil <= 0.0f && FacingError() < 20.0f;
+    const bool bReady = Now >= TargetAcquiredTime + TargetSightReactionTime + AIBotSkills.MaxTrackingReactionTime && Now >= NextShotTime && bGunReady && ReloadUntil <= 0.0f && FacingError() < 20.0f;
     const bool bLoaded = bPickaxeEquipped ? Distance < 250.0f : (EquippedWeapon.Get() && EquippedWeapon.Get()->AmmoCount > 0);
     // A launcher's shot is the game's projectile (FireProjectile), whose explosion takes its shooter too: Battle Royale's
     // GA_Ranged_GenericProjectileExplosive_Athena hits pawns in a 5 m sphere without leaving out the instigator. A player

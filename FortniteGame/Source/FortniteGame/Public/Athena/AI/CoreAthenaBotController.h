@@ -100,9 +100,37 @@ struct FCoreAthenaBotBuildingSkills
     float DifferentPieceBuildDelayRandomDeviation = 0.15f;
 };
 
+// 21.40's UFortAthenaAIBotPerceptionSkillSet sight and threat-memory terms (FScalableFloats on Phoebe_SkillSets rows,
+// keyed by the bot's skill) and its AlertLevelConfigs' sight configs (UFortAthenaAIBotAlertLevelConfig: one for Unaware,
+// one for AlertedAndUp), read once per bot in InitializeSkills. The defaults are 11.40's rows at skill 1333 (level 5).
+struct FCoreAthenaBotPerceptionSkills
+{
+    // A newly seen enemy is perceived this long after it comes into view, give or take the deviation.
+    float SightReactionTime = 0.12f;
+    float SightRandomDeviation = 0.05f;
+    // An enemy that went out of view is still sensed where it really is for this long (then its last known position).
+    float LoseSightTime = 0.91f;
+    float LoseSightRandomDeviation = 0.2f;
+    // Its last known position is forgotten after this long, or once the bot is this far from it.
+    float ThreatLKPForgetTime = 16.0f;
+    float ThreatLKPForgetTimeDeviation = 2.0f;
+    float ThreatLKPForgetDistance = 12000.0f;
+    float ThreatLKPForgetDistanceDeviation = 2000.0f;
+    // A bot hurt by an enemy it doesn't see stays alerted this long.
+    float ThreatAlertedForgetTime = 2.5f;
+    float ThreatAlertedForgetTimeDeviation = 1.0f;
+    // UAISenseConfig_Sight's SightRadius, LoseSightRadius and PeripheralVisionAngleDegrees per alert level.
+    float UnawareSightRadius = 16667.0f;
+    float UnawareLoseSightRadius = 21667.0f;
+    float UnawarePeripheralVisionHalfAngle = 45.0f;
+    float AlertedSightRadius = 40000.0f;
+    float AlertedLoseSightRadius = 45000.0f;
+    float AlertedPeripheralVisionHalfAngle = 45.0f;
+};
+
 // 8.30's FAIBotSkills (0x14 bytes: aim timing and tracking), which a bot's controller blueprint sets; Core fills it from
-// the admin panel's bot level (FCoreAthenaBotManager::SkillsForLevel), with the sight range and aim error 21.40
-// keeps in its Perception and Aiming skill sets.
+// the admin panel's bot level (FCoreAthenaBotManager::SkillsForLevel), with the perception and aim error 21.40 keeps in
+// its Perception and Aiming skill sets.
 struct FCoreAIBotSkills
 {
     float MaxTimeBetweenShots = 0.4f;
@@ -110,8 +138,9 @@ struct FCoreAIBotSkills
     float MaxTrackingReactionTime = 0.6f;
     float MaxTrackingInterpTime = 0.3f;
     float MaxTrackingPredictionError = 150.0f;
-    // Core's: how far the bot sees an enemy.
-    float SightRange = 6000.0f;
+    // The x Phoebe_SkillSets' rows are keyed by (Epic's bot skill rating, 0-3000 in 11.40's rows), Core's level mapped onto it.
+    float SkillLevel = 1333.0f;
+    FCoreAthenaBotPerceptionSkills Perception;
     // 21.40's UFortAthenaAIBotAimingSkillSet / FWeaponAccuracy terms (its values aren't in builds before 8.30, so Core's 🟡):
     // the spread of a shot at the target (one standard deviation, in units across the line of fire), a base
     // (MaxTrackingOffsetError) plus a share per 10 m up to 25 m (MaxTrackingDistanceNearError) and per 10 m beyond it
@@ -1106,8 +1135,18 @@ private:
     bool bEmoting = false;
     bool bDanceStunned = false;
     float LastTargetInSightTime = -100.0f;
-    // How long the enemy last in sight is remembered once out of sight (Phoebe's ThreatLKP forget time, rolled as it is seen).
+    // How long the enemy last in sight is remembered once out of sight, and how far from its last known position (Phoebe's
+    // ThreatLKP forget time and distance, rolled as it is seen).
     float TargetForgetTime = 16.0f;
+    float TargetForgetDistance = 12000.0f;
+    // When UpdateCurrentTarget last had the enemy in view, and how long it is still sensed after (LoseSightTime, rolled).
+    float LastTargetSensedTime = -100.0f;
+    float TargetLoseSightTime = 0.9f;
+    // The sight reaction (SightReactionTime, rolled) RangeAttack waits on top of the tracking reaction for a target it
+    // (re)acquires.
+    float TargetSightReactionTime = 0.0f;
+    // How long a hurt bot stays alerted (ThreatAlertedForgetTime, rolled when it becomes alerted).
+    float AlertedForgetTime = 2.5f;
     // Facing (UpdateFacing): the point to look at, until when it outranks the way the bot moves, and the heading.
     FVector FacePoint;
     float FacePointUntil = 0.0f;

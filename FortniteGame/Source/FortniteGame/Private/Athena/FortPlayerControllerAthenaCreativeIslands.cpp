@@ -400,6 +400,20 @@ namespace
         return true;
     }
 
+    // Whether an RPC's _Implementation is the stripped body that only destroys the struct it takes by value: a few dozen
+    // bytes by its unwind entry, or, with no frame and so no entry, the struct moved into rcx and a tail jump to its
+    // destructor (11.30 CL-10708866 PublishCreativePlot 0x15BD060: mov rcx, r8; jmp 0x15934C0).
+    bool IsByValueDestructorBody(const void* Body)
+    {
+        const uintptr_t Start = reinterpret_cast<uintptr_t>(Body);
+        const uintptr_t End = Start ? Finder::FunctionEnd(Start) : 0;
+        if (End)
+        {
+            return End - Start <= 0x80;
+        }
+        return Finder::BodyIs(Start, { 0x49, 0x8B, 0xC8, 0xE9 }) || Finder::BodyIs(Start, { 0x48, 0x8B, 0xCA, 0xE9 });
+    }
+
     uintptr_t FunctionReferencing(const wchar_t* Text)
     {
         const std::vector<uintptr_t> Refs = Finder::StringRefs(Text);
@@ -937,9 +951,8 @@ void AFortPlayerControllerAthena::HookCreativeIslandTools()
     Publish = bPublishTakesVolume ? FindStaticFunction_PublishCreativePlot() : Publish;
     const int32_t PublishIndex = Publish ? Finder::ImplementationIndex(Publish) : -1;
     void* const PublishBody = PublishIndex >= 0 ? VTable[PublishIndex] : nullptr;
-    const uintptr_t PublishEnd = PublishBody ? Finder::FunctionEnd(reinterpret_cast<uintptr_t>(PublishBody)) : 0;
     std::wstring PublishState = L"slot not found";
-    if (PublishBody && PublishEnd && PublishEnd - reinterpret_cast<uintptr_t>(PublishBody) <= 0x80)
+    if (PublishBody && IsByValueDestructorBody(PublishBody))
     {
         if (bPublishTakesVolume)
         {
@@ -962,9 +975,8 @@ void AFortPlayerControllerAthena::HookCreativeIslandTools()
     UFunction* UpdatePlot = FindStaticFunction_UpdateCreativePlotData();
     const int32_t UpdatePlotIndex = UpdatePlot ? Finder::ImplementationIndex(UpdatePlot) : -1;
     void* const UpdatePlotBody = UpdatePlotIndex >= 0 ? VTable[UpdatePlotIndex] : nullptr;
-    const uintptr_t UpdatePlotEnd = UpdatePlotBody ? Finder::FunctionEnd(reinterpret_cast<uintptr_t>(UpdatePlotBody)) : 0;
     std::wstring UpdatePlotState = UpdatePlot ? L"slot not found" : L"not in this build";
-    if (UpdatePlotBody && UpdatePlotEnd && UpdatePlotEnd - reinterpret_cast<uintptr_t>(UpdatePlotBody) <= 0x80)
+    if (UpdatePlotBody && IsByValueDestructorBody(UpdatePlotBody))
     {
         UpdateCreativePlotData_ImplementationOG = reinterpret_cast<decltype(UpdateCreativePlotData_ImplementationOG)>(UpdatePlotBody);
         SwapInSubclasses(UpdatePlotIndex, UpdatePlotBody, reinterpret_cast<void*>(&UpdateCreativePlotData_ImplementationHK), L"AFortPlayerControllerAthena::UpdateCreativePlotData_Implementation");

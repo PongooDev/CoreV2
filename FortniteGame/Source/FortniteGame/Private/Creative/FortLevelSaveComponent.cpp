@@ -186,14 +186,17 @@ FText UFortCreativeRealEstatePlotItem::GetIslandDisplayName() const
 namespace
 {
     // The header ULevelSaveRecord::ReadFromArchive (11.10 CL-9901083 0x18BF4A0, 11.31 0x1B47B60; the header itself
-    // 11.10 0x18C7BB0) reads before the record: PackageName (an FName, loaded as an FString), int16 SaveVersion, int32
-    // bCompressed, then the record's bytes as a TArray<uint8>, a compressed block (PACKAGE_FILE_TAG 0x9E2A83C1 first) when
-    // bCompressed. ReadFromArchive never checks the archive's error before it decompresses: a file whose header doesn't
-    // read (a bad name length, a negative or too long array) leaves the array empty, and FArchiveLoadCompressedProxy reads
-    // the block's tag from a null pointer (#980, 11.10: memcpy from 0x0 under ReadFromBuffer). Epic's DSS only ever served
-    // the game files its own servers wrote; Core-Backend serves whatever an island's file holds. Empty when the header
-    // reads, else what's wrong with it.
-    std::wstring DescribeLevelRecordHeaderProblem(const std::string& Bytes)
+    // 11.10 0x18C7BB0, 11.31 0x1B51250, 11.40 0x1BC1200) reads before the record: PackageName (an FName, loaded as an
+    // FString), int16 SaveVersion, int32 bCompressed, from SaveVersion 14 an FString (record +0x268 on 11.31/11.40; empty
+    // in the 11.3x files seen, #983), then the record's bytes as a TArray<uint8>, a compressed block (PACKAGE_FILE_TAG
+    // 0x9E2A83C1 first) when bCompressed. The build's own version is what its constructor gives SaveVersion (11.31
+    // 0x1B2AE10: 15), so the class default's SaveVersion; 11.40's reader refuses a newer file itself, an older build has
+    // no reader for the newer header and would take the FString's length as the array's. ReadFromArchive never checks
+    // the archive's error before it decompresses: a file whose header doesn't read (a bad name length, a negative or too
+    // long array) leaves the array empty, and FArchiveLoadCompressedProxy reads the block's tag from a null pointer (#980,
+    // 11.10: memcpy from 0x0 under ReadFromBuffer). Epic's DSS only ever served the game files its own servers wrote;
+    // Core-Backend serves whatever an island's file holds. Empty when the header reads, else what's wrong with it.
+    std::wstring DescribeLevelRecordHeaderProblem(const std::string& Bytes, int16_t BuildSaveVersion)
     {
         const size_t Size = Bytes.size();
         size_t At = 0;
@@ -213,31 +216,61 @@ namespace
         {
             return L"too short for a record header";
         }
-        // A name is a short FString: ANSI with its terminator when positive, UTF-16 when negative.
-        constexpr int32_t MaxNameLength = 1024;
-        if (NameLength < -MaxNameLength || NameLength > MaxNameLength)
+        // An FString: ANSI with its terminator when positive, UTF-16 when negative.
+        const auto SkipString = [&Bytes, Size, &At](int32_t Length, const wchar_t* What) -> std::wstring
         {
-            return std::format(L"its record name's length {} isn't a name's", NameLength);
-        }
-        const size_t NameBytes = NameLength < 0 ? static_cast<size_t>(-NameLength) * sizeof(char16_t) : static_cast<size_t>(NameLength);
-        if (Size - At < NameBytes)
+            constexpr int32_t MaxLength = 1024;
+            if (Length < -MaxLength || Length > MaxLength)
+            {
+                return std::format(L"its {}'s length {} isn't a string's", What, Length);
+            }
+            const size_t StringBytes = Length < 0 ? static_cast<size_t>(-Length) * sizeof(char16_t) : static_cast<size_t>(Length);
+            if (Size - At < StringBytes)
+            {
+                return std::format(L"its {} ({} bytes) runs past the file", What, StringBytes);
+            }
+            if (StringBytes > 0 && (Bytes[At + StringBytes - 1] != 0 || (Length < 0 && Bytes[At + StringBytes - 2] != 0)))
+            {
+                return std::format(L"its {} has no terminator", What);
+            }
+            At += StringBytes;
+            return std::wstring();
+        };
+        if (std::wstring Problem = SkipString(NameLength, L"record name"); !Problem.empty())
         {
-            return std::format(L"its record name ({} bytes) runs past the file", NameBytes);
+            return Problem;
         }
-        if (NameBytes > 0 && (Bytes[At + NameBytes - 1] != 0 || (NameLength < 0 && Bytes[At + NameBytes - 2] != 0)))
-        {
-            return L"its record name has no terminator";
-        }
-        At += NameBytes;
 
         if (Size - At < sizeof(int16_t))
         {
             return L"it ends before its SaveVersion";
         }
+        int16_t SaveVersion = 0;
+        memcpy(&SaveVersion, Bytes.data() + At, sizeof(int16_t));
         At += sizeof(int16_t);
+        if (BuildSaveVersion > 0 && SaveVersion > BuildSaveVersion)
+        {
+            return std::format(L"it was saved by a newer build, SaveVersion {}; this build reads up to {}", SaveVersion, BuildSaveVersion);
+        }
         int32_t bCompressed = 0;
+        if (!ReadInt32(bCompressed))
+        {
+            return L"it ends before its record's data";
+        }
+        if (SaveVersion >= 14)
+        {
+            int32_t StringLength = 0;
+            if (!ReadInt32(StringLength))
+            {
+                return L"it ends before its record's data";
+            }
+            if (std::wstring Problem = SkipString(StringLength, L"header string"); !Problem.empty())
+            {
+                return Problem;
+            }
+        }
         int32_t DataSize = 0;
-        if (!ReadInt32(bCompressed) || !ReadInt32(DataSize))
+        if (!ReadInt32(DataSize))
         {
             return L"it ends before its record's data";
         }
@@ -260,7 +293,8 @@ bool ULevelSaveRecord::ReadFromBuffer(const std::string& Bytes)
     {
         return false;
     }
-    if (const std::wstring Problem = DescribeLevelRecordHeaderProblem(Bytes); !Problem.empty())
+    const ULevelSaveRecord* Default = Member_SaveVersion.IsAvailable() ? GetDefault<ULevelSaveRecord>() : nullptr;
+    if (const std::wstring Problem = DescribeLevelRecordHeaderProblem(Bytes, Default ? Default->SaveVersion : 0); !Problem.empty())
     {
         Log::Error(L"Creative: {} bytes aren't a level record the game can read ({}), so the build's ULevelSaveRecord::ReadFromBuffer isn't given them",
             Bytes.size(), Problem);

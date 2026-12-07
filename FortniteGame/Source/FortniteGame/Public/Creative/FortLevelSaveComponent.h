@@ -153,6 +153,8 @@ class ULevelSaveRecord : public UObject
     DefineUnrealClass(ULevelSaveRecord, FortniteGame)
 
 public:
+    // The file's version; the class default's is the version this build writes (7.00+).
+    DefineUProperty(int16_t, SaveVersion)
     // Broadcast once the record's actors are spawned (the component's OnFinishSpawning is bound to it).
     DefineUProperty(FMulticastScriptDelegate, FinishSpawningDelegate)
     // 8.50+ (by actor name; 21.40 by FGuid): the island's settings machine, apart from its other actors.

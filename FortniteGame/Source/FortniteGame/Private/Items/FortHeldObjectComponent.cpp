@@ -1,8 +1,10 @@
 #include "pch.h"
 #include "Items/FortHeldObjectComponent.h"
+#include "Components/SceneComponent.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
@@ -50,6 +52,41 @@ void UFortHeldObjectComponent::OnRep_OwningPawn()
     Params.Call(this);
 }
 
+// The server's half of the attach the build keeps in UFortHeldObjectComponent::PostRepNotifies (11.30 0x...92281920, the
+// component vtable's slot 60), whose authority branch is this: the object snaps to the holder's mesh at "root" with
+// AttachmentOffset as its relative location, and the object and pawn are unhidden and sent at once. Each client's
+// PostRepNotifies then moves it to "weapon_r", keeping the replicated relative offset (the hands, over the head for the
+// snowball's 20 cm). Best-guess name; 21.40 names no such step. The pawn's root (Core's first restoration) put the object
+// at the chest: wherever a client didn't move it to the hands it showed in the body, and released from there it starts
+// in the air.
+void UFortHeldObjectComponent::AttachToOwningPawn()
+{
+#if WITH_SERVER_CODE
+    AActor* HeldActor = GetOwner();
+    AFortPlayerPawn* Pawn = OwningPawn.Get();
+    if (!HeldActor || !Pawn)
+    {
+        return;
+    }
+    HeldActor->FlushNetDormancy();
+    USceneComponent* Mesh = static_cast<ACharacter*>(static_cast<APawn*>(Pawn))->Mesh;
+    if (Mesh && AActor::FindStaticFunction_K2_AttachToComponent() && AActor::FindStaticFunction_K2_SetActorRelativeLocation())
+    {
+        HeldActor->AttachToComponent(Mesh, EAttachmentRule::SnapToTarget, EAttachmentRule::KeepWorld, EAttachmentRule::SnapToTarget, FName(L"root"));
+        HeldActor->SetActorRelativeLocation(AttachmentOffset);
+    }
+    else
+    {
+        HeldActor->SetActorLocationAndRotation(Pawn->GetTransform().GetLocation() + AttachmentOffset, Pawn->GetActorRotation(), false, true);
+        HeldActor->AttachToActor(Pawn, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld);
+    }
+    ReplicateAttachToOwningPawn = ReplicateAttachToOwningPawn + 1;
+    HeldActor->SetActorHiddenInGame(false);
+    HeldActor->ForceNetUpdate();
+    Pawn->ForceNetUpdate();
+#endif
+}
+
 void UFortHeldObjectComponent::PickupHeldObject(AFortPlayerPawn* PlayerPawn)
 {
 #if WITH_SERVER_CODE
@@ -81,11 +118,8 @@ void UFortHeldObjectComponent::PickupHeldObject(AFortPlayerPawn* PlayerPawn)
     bDroppedFromWeaponSwap = false;
 
     // GetHeldObjectAttachedToPlayer finds the object among the pawn's attached actors, so the throw and place abilities need
-    // it attached. AttachmentOffset is from the pawn's root.
-    const FTransform PawnTransform = PlayerPawn->GetTransform();
-    HeldActor->SetActorLocationAndRotation(PawnTransform.GetLocation() + AttachmentOffset, PlayerPawn->GetActorRotation(), false, true);
-    HeldActor->AttachToActor(PlayerPawn, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld);
-    ReplicateAttachToOwningPawn = ReplicateAttachToOwningPawn + 1;
+    // it attached.
+    AttachToOwningPawn();
     OnRep_OwningPawn();
 
     UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface>(Controller, nullptr), WeaponDefinition, 1, false);

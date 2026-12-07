@@ -101,6 +101,8 @@ public:
     DefineUFunction(SetActorHiddenInGame)
     DefineUFunction(SetActorTickEnabled)
     DefineUFunction(K2_AttachToActor)
+    DefineUFunction(K2_AttachToComponent)
+    DefineUFunction(K2_SetActorRelativeLocation)
     DefineUFunction(K2_DetachFromActor)
     DefineUFunction(K2_DestroyActor)
     DefineUFunction(GetComponentsByClass)
@@ -140,6 +142,10 @@ public:
     void SetActorTickEnabled(bool bEnabled);
     // The actor's root follows Parent's root from now on. Clients attach it too when the actor replicates its movement.
     void AttachToActor(AActor* Parent, EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule);
+    // The actor's root follows Parent (at SocketName) from now on (K2_AttachToComponent).
+    void AttachToComponent(USceneComponent* Parent, EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule, FName SocketName = FName());
+    // The root's location relative to its parent (or the world when it has none), K2_SetActorRelativeLocation.
+    void SetActorRelativeLocation(const FVector& NewRelativeLocation, bool bSweep = false, bool bTeleport = false);
     // The actor's root stops following its parent. EDetachmentRule has AttachmentRule's values (KeepRelative, KeepWorld).
     void DetachFromActor(EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule);
     void K2_DestroyActor();

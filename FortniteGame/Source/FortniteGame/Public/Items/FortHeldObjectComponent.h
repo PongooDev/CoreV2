@@ -112,6 +112,7 @@ private:
     // pawn's granted weapon goes.
     void DetachFromOwningPawn(const FVector& DetachLocation, const FRotator& DetachRotation, const FVector& Velocity, EHeldObjectState NewState);
     void RemoveGrantedWeapon(AFortPlayerController* Controller);
+    void AttachToOwningPawn();
     void OnRep_OwningPawn();
     AFortPlayerController* GetOwningController() const;
 };

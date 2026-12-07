@@ -5,6 +5,7 @@
 #include <cstdint>
 
 class UCapsuleComponent;
+class USceneComponent;
 class UCharacterMovementComponent;
 
 enum class ECheatMovement : uint8_t
@@ -27,6 +28,8 @@ class ACharacter : public APawn
 public:
     DefineUProperty(UCharacterMovementComponent*, CharacterMovement)
     DefineUProperty(UCapsuleComponent*, CapsuleComponent)
+    // The character's skeletal mesh (USkeletalMeshComponent), the parent of what it holds.
+    DefineOptionalUProperty(USceneComponent*, Mesh)
     // How many jumps the character may make before landing (replicated; 1 by default).
     DefineUProperty(int32_t, JumpMaxCount)
 

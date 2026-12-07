@@ -158,6 +158,27 @@ void AActor::AttachToActor(AActor* Parent, EAttachmentRule LocationRule, EAttach
     Params.Call(this);
 }
 
+void AActor::AttachToComponent(USceneComponent* Parent, EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule, FName SocketName)
+{
+    Reflection::FParams Params(StaticFunction_K2_AttachToComponent(), true);
+    Params.Set(L"Parent", Parent);
+    Params.Set(L"SocketName", SocketName);
+    Params.Set(L"LocationRule", LocationRule);
+    Params.Set(L"RotationRule", RotationRule);
+    Params.Set(L"ScaleRule", ScaleRule);
+    Params.Set(L"bWeldSimulatedBodies", false);
+    Params.Call(this);
+}
+
+void AActor::SetActorRelativeLocation(const FVector& NewRelativeLocation, bool bSweep, bool bTeleport)
+{
+    Reflection::FParams Params(StaticFunction_K2_SetActorRelativeLocation(), true);
+    Params.Set(L"NewRelativeLocation", NewRelativeLocation);
+    Params.Set(L"bSweep", bSweep);
+    Params.Set(L"bTeleport", bTeleport);
+    Params.Call(this);
+}
+
 void AActor::DetachFromActor(EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule)
 {
     Reflection::FParams Params(StaticFunction_K2_DetachFromActor(), true);

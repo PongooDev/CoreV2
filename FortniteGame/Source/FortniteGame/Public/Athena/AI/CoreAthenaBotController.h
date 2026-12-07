@@ -167,6 +167,10 @@ struct FCoreAIBotSkills
     // 11.40's FRangedWeaponSkill::DelayBeforeFirstShot (AI_skill_phoebe_bot_rangeAttack), by ECoreAthenaBotWeaponType.
     float DelayBeforeFirstShot[7] = { 1.09f, 1.09f, 1.09f, 1.09f, 1.09f, 2.22f, 1.09f };
     FCoreAthenaBotBuildingSkills Building;
+    // 11.40's AI_skill_phoebe_bot_healing (UFortAthenaAIBotHealingSkillSet): the lowest UseItemResourceThreshold of its
+    // HealthItems and ShieldItems, under which every listed health or shield item is used.
+    float HealthItemsUseThreshold = 40.0f;
+    float ShieldItemsUseThreshold = 40.0f;
 };
 
 // 21.40's EOrientedConstructionBuildingType (its values aren't in the PDB; Epic's has walls along X and Y, floors and

@@ -1178,10 +1178,10 @@ namespace
     constexpr int32_t LateGameBotCount = 10;
     constexpr float BotEngageRollPeriod = 30.0f;
     // With a teammate down, every enemy within this distance is taken on before the revive (CoreV2 #373, Core's 🟡: 50 m,
-    // the revive's own 60 m search being about as far).
+    // the revive's own 60 m search being about as far). Epic has no counterpart: 11.40's revive skill set
+    // (AI_skill_phoebe_bot_revive) has only ThresholdDistanceToSwitchReviveTarget and ReviveDelay, and Epic's bots don't
+    // roll whether to fight another bot, so every threat they perceive is fought before the revive.
     constexpr float ReviveEngageRange = 5000.0f;
-    // Low on health (health and shield together, Core's 🟡): what makes a bot without healing items look for some first.
-    constexpr float LowHealthShield = 50.0f;
 
     // Giving a knocked (DBNO) enemy time before thirsting it (CoreV2 #233), so a teammate can revive: the base hold-off
     // after the knock; the longer hold-off while a squadmate is right there (a revive could be underway); how close a
@@ -1391,7 +1391,9 @@ namespace
     // is the one hitting it (CoreV2 #446, Core's 🟡: 25 m, a fiend's dash). Sorted this much farther than a player or a
     // bot, so one of those within the same distance stays the target.
     constexpr float MonsterThreatRange = 2500.0f;
-    // A bot heads for a player within this distance (Core's 🟡: 100 m), at most this many bots for one player.
+    // A bot heads for a player within this distance (Core's 🟡: 100 m), at most this many bots for one player. Epic has no
+    // counterpart: 11.40's Phoebe doesn't hunt players (its skill sets have no hunt or roam range; bots loot POIs and fight
+    // what they perceive).
     constexpr float HuntRange = 10000.0f;
     constexpr int32_t MaxHuntersPerPlayer = 3;
 
@@ -2031,6 +2033,8 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     // per weapon, holding a full-auto trigger for TriggerHoldDuration; Core fires single shots, so it keeps these).
     AIBotSkills.MaxTimeBetweenShots = PhoebeSkillSetValue(L"Phoebe.Skill.RangeAttack.MaxTimeBetweenShots", AIBotSkills.SkillLevel, { 1.0f, 0.85f, 0.75f, 0.6f, 0.3f, 0.2f, 0.15f, 0.15f, 0.15f });
     AIBotSkills.DeviationTimeBetweenShots = PhoebeSkillSetValue(L"Phoebe.Skill.RangeAttack.MaxDeviationBetweenShots", AIBotSkills.SkillLevel, { 0.5f, 0.5f, 0.5f, 0.4f, 0.15f, 0.15f, 0.1f, 0.1f, 0.1f });
+    AIBotSkills.HealthItemsUseThreshold = PhoebeSkillSetValue(L"Phoebe.Skill.HealingItems.UseItemResourceThreshold1", AIBotSkills.SkillLevel, { 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f });
+    AIBotSkills.ShieldItemsUseThreshold = PhoebeSkillSetValue(L"Phoebe.Skill.ShieldItems.UseItemResourceThreshold1", AIBotSkills.SkillLevel, { 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f });
 
     // Epic's InitializeSkills (10.10 0xffff8008b2f52580, IDB base 0xffff8008b1f40000) caches each digested skill set the
     // bot's BotSkillSets give it, or that digested class's default object when they give none. Core's bot on Epic's
@@ -10873,7 +10877,9 @@ bool FCoreAthenaBotController::LootHealing(float Now)
 {
 #if WITH_SERVER_CODE
     // 21.40's Loot evaluator scores what the bot needs: hurt, the healing it lacks comes first. Out of a fight and not in
-    // the storm (Heal's own conditions), low on health and shield with nothing it carries that would restore either.
+    // the storm (Heal's own conditions), its health or shield under the healing skill set's lowest use threshold (where
+    // Epic's Heal evaluator uses any listed item; Core's guess before: health and shield together under 50) with nothing
+    // it carries that would restore it.
     AFortPlayerPawnAthena* Pawn = GetPawn();
     if (!Pawn || IsInCombat(Now) || bHeadingForSafeZone)
     {
@@ -10881,7 +10887,9 @@ bool FCoreAthenaBotController::LootHealing(float Now)
     }
     const float Health = Pawn->GetHealth();
     const float Shield = Pawn->GetShield();
-    if (Health + Shield >= LowHealthShield)
+    const bool bNeedsHealth = Health < AIBotSkills.HealthItemsUseThreshold;
+    const bool bNeedsShield = Shield < AIBotSkills.ShieldItemsUseThreshold;
+    if (!bNeedsHealth && !bNeedsShield)
     {
         return false;
     }
@@ -10889,7 +10897,8 @@ bool FCoreAthenaBotController::LootHealing(float Now)
     const float MaxShield = std::max(Pawn->GetMaxShield(), 1.0f);
     const auto Helps = [&](const FCoreAthenaBotConsumable* Info)
     {
-        return Info && ((Info->Health > 0.0f && Health < std::min(Info->HealthCap, MaxHealth) - 5.0f) || (Info->Shield > 0.0f && Shield < std::min(Info->ShieldCap, MaxShield) - 5.0f));
+        return Info && ((bNeedsHealth && Info->Health > 0.0f && Health < std::min(Info->HealthCap, MaxHealth) - 5.0f)
+            || (bNeedsShield && Info->Shield > 0.0f && Shield < std::min(Info->ShieldCap, MaxShield) - 5.0f));
     };
     for (const TPair<UFortItemDefinition*, int32_t>& Held : Consumables)
     {

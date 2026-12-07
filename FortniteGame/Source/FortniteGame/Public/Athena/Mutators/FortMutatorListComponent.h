@@ -9,6 +9,7 @@
 #include "UObject/ScriptDelegates.h"
 
 class UClass;
+class UPlaylistUserOptions;
 
 // 7.20's (CL-4727874) home of the gameplay mutators, which replaces AFortGameModeAthena's and AFortGameStateAthena's
 // GameplayMutators: each of them makes one as a default subobject (the game mode's ctor 0xCF7821 into +0x11E8, the game
@@ -30,6 +31,10 @@ public:
     DefineUProperty(FMulticastScriptDelegate, OnSettingsInitialized)
     DefineUProperty(FMulticastScriptDelegate, OnSettingsChanged)
     DefineUStructProperty(FPropertyOverrideData, PropertyOverrideArray)
+    // The island's knobs (CreativeIslandUserKnobs). 11.20+'s SetPropertyOverrides(TMap) (11.31 0x15CC020) keeps only the
+    // settings whose key is one of their scoped keys (0x15AC180).
+    DefineUProperty(UPlaylistUserOptions*, UserOptions)
+    static bool HasUserOptions() { return Member_UserOptions.IsAvailable(); }
     // 8.20+ a UFunction; 8.00 has none, so GetMutatorByClass looks through Mutators there.
     DefineUFunction(GetMutatorByClass)
     static bool CanGetMutatorByClass() { return FindStaticFunction_GetMutatorByClass() || Member_Mutators.IsAvailable(); }

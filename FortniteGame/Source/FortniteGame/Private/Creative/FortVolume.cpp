@@ -2,9 +2,11 @@
 #include "Creative/FortVolume.h"
 #include "AsyncTaskQueue.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
+#include "Containers/Set.h"
 #include "Creative/FortActorOptionsComponent.h"
 #include "Creative/FortLevelSaveComponent.h"
 #include "Finder.h"
+#include "FortPlaylistUserOptions.h"
 #include "FortRuntimeOptions.h"
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
@@ -329,8 +331,41 @@ void UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation()
             Settings.Add(ScopedName, PropertyOverride.PropertyData);
         }
     }
-    static_cast<UFortMutatorListComponent*>(Lists[0])->SetPropertyOverrides(Settings);
+    UFortMutatorListComponent* const List = static_cast<UFortMutatorListComponent*>(Lists[0]);
+    List->SetPropertyOverrides(Settings);
     Log::Info(L"Creative: {}'s settings machine gives the island its {} saved setting(s)", Volume->GetName().ToStdString(), Settings.Num());
+
+    // #979/#960: 11.20+'s SetPropertyOverrides drops every saved setting whose key isn't one of the island knobs' scoped
+    // keys (11.31: 48 saved, 7 taken on the reporter's islands). Name the dropped ones, so a live log shows whether
+    // they are an older build's keys or this island's own.
+    const UPlaylistUserOptions* const Knobs = UFortMutatorListComponent::HasUserOptions() ? static_cast<UPlaylistUserOptions*>(List->UserOptions) : nullptr;
+    if (!Knobs)
+    {
+        return;
+    }
+    TSet<FString> KnobKeys;
+    for (const UPlaylistUserOptionBase* const Option : Knobs->Options)
+    {
+        if (Option)
+        {
+            KnobKeys.Add(Option->GetOptionKey(true).ToLower());
+        }
+    }
+    FString Dropped;
+    int32_t DroppedCount = 0;
+    for (const TPair<FString, FString>& Setting : Settings)
+    {
+        if (!KnobKeys.Contains(Setting.Key.ToLower()))
+        {
+            Dropped += FString::Printf(TEXT("%s%s=%s"), DroppedCount == 0 ? TEXT("") : TEXT(", "), *Setting.Key, *Setting.Value);
+            ++DroppedCount;
+        }
+    }
+    if (DroppedCount > 0)
+    {
+        Log::Warning(L"Creative: {}'s island knobs {} ({} options) have no option for {} of its saved settings, which the build's SetPropertyOverrides drops: {}",
+            Volume->GetName().ToStdString(), Knobs->GetName().ToStdString(), KnobKeys.Num(), DroppedCount, Dropped.ToStdString());
+    }
 #endif
 }
 

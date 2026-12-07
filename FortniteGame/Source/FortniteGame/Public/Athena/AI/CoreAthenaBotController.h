@@ -145,6 +145,9 @@ struct FCoreAthenaBotAimingSkills
     float AdjustedTrackingOffsetErrorMultiplierAgainstAIs = 0.89f;
     float TrackingErrorUpdateInterval = 0.5f;
     float TargetAcquisitionRate = 1.0f;
+    // How often the aim-down-sights choice is rolled again (TargetingUpdateInterval +- TargetingUpdateIntervalMaxDeviation).
+    float TargetingUpdateInterval = 0.5f;
+    float TargetingUpdateIntervalMaxDeviation = 0.3f;
     // FDigestedTrackingOffsetModifiers of the bracket (FTrackingOffsetModifierInfo MinSkill-MaxSkill) the bot's skill falls
     // in: for each ETrackingOffsetModifierCurve (Default, CombatStart, TargetLowHealthThreshold), the running total of the
     // curve's ten weights, bucket i drawing an error of i*10% to i*10+10% of the weapon's MaxTrackingOffsetError.
@@ -200,6 +203,9 @@ struct FCoreAIBotSkills
     // HealthItems and ShieldItems, under which every listed health or shield item is used.
     float HealthItemsUseThreshold = 40.0f;
     float ShieldItemsUseThreshold = 40.0f;
+    // 11.40's UFortAthenaAIBotInventoryDigestedSkillSet::DefaultWeaponSelectionDistance +- its deviation, rolled once (as
+    // the controller keeps it, 11.31 0x7FF6B9D67346): the distance the weapon is chosen for with no threat.
+    float DefaultWeaponSelectionDistance = 3000.0f;
 };
 
 // 21.40's EOrientedConstructionBuildingType (its values aren't in the PDB; Epic's has walls along X and Y, floors and
@@ -347,12 +353,16 @@ struct FCoreAthenaBotWeapon
     ECoreAthenaBotWeaponType Type = ECoreAthenaBotWeaponType::Other;
     // Its range attack skill category (the definition's TriggerType Automatic is the fullauto trait).
     ECoreAthenaBotRangedWeaponCategory RangedSkillCategory = ECoreAthenaBotRangedWeaponCategory::Default;
-    // The stats row's AI ranges (FFortBaseWeaponStats::MinPreferredRange, MaxPreferredRange, MaxActualRange): where the
-    // weapon is at its best, and the farthest it reaches. MaxActualRange is 8.30's
-    // FFortAthenaInventoryInformation::EquipMaxDistance, the farthest target the bot takes this weapon out for.
-    float MinPreferredRange = 336.0f;
-    float MaxPreferredRange = 3008.0f;
-    float EquipMaxDistance = 5000.0f;
+    // Its WeaponTypeInformation category (Phoebe.WeaponInfo.<category>.*) and its inventory skill set EquipWeaponInfo row
+    // (Phoebe.WeaponInfo.EffectiveDistance.Default.<row>; none for a weapon no EquipWeaponInfo entry matches).
+    const wchar_t* WeaponInfoCategory = L"Default";
+    const wchar_t* EffectiveDistanceRow = nullptr;
+    // 11.40's FDigestedWeaponAccuracy ranges (11.31 0x7FF6B9F1DA60): the bot closes in to IdealAttackRange
+    // (TargetingIdealAttackRange while aiming down sights) and fires within MaxAttackRange, which is
+    // max(MaxAttackRangeFactor, 1) * the larger of the two. The defaults are Epic's for a weapon with no data.
+    float IdealAttackRange = 1500.0f;
+    float TargetingIdealAttackRange = 3000.0f;
+    float MaxAttackRange = 4500.0f;
     // When this gun can fire again (its FiringRate from its last shot): swapping guns doesn't skip a pump's delay.
     float ReadyTime = 0.0f;
     // Its stats row's spread (bHasSpread false for a row without the spread fields: the shot goes where it aims), and the
@@ -685,12 +695,16 @@ private:
     bool HasReserveFor(const FCoreAthenaBotWeapon& Weapon) const;
     int32_t BestWeaponIndex() const;
     // 21.40's AFortAthenaAIBotController::EquipBestWeapon: the weapon most effective at a target this far
-    // (UFortAthenaAIBotInventoryDigestedSkillSet::EquipWeaponInfo's DistanceEffectivenessWithThreat), so a shotgun or SMG
-    // close, an assault rifle at mid range, a sniper far, a pistol when nothing better has ammo.
+    // (11.31 0x7FF6B9D5FA90: GetWeaponEffectiveness of every weapon with ammo, a later one winning a tie), so a shotgun,
+    // SMG or pistol inside 28 m, an assault rifle or launcher at 32-48 m, a sniper past 52 m.
     int32_t WeaponIndexForRange(float Distance) const;
-    // How well a weapon suits a target this far (DistanceEffectiveness): its kind's weight inside its preferred range,
-    // less below it and past it.
-    static float DistanceEffectiveness(const FCoreAthenaBotWeapon& Weapon, float Distance);
+    // 11.40's UFortAthenaAIBotInventoryDigestedSkillSet::GetWeaponEffectiveness (11.31 0x7FF6B9F56D80): the weapon's
+    // EquipWeaponInfo curve at the distance (0 for a weapon no entry matches).
+    static float GetWeaponEffectiveness(const FCoreAthenaBotWeapon& Weapon, float Distance);
+    // 11.40's range attack evaluator's aim-down-sights choice (11.31 0x7FF6B9F23B00), rolled again every
+    // TargetingUpdateInterval: on within the held gun's MaxAttackRange when its TargetingActivationProbability at the
+    // distance beats a random draw.
+    bool WantsTargeting(float Now, float Distance);
     // Where a weapon found on the floor would go: -1 a free slot, an index the weapon it replaces, -2 not wanted.
     int32_t WeaponSlotFor(UFortWeaponItemDefinition* Definition) const;
     void EquipWeapon(int32_t Index);
@@ -1058,6 +1072,9 @@ private:
     TWeakObjectPtr<UAbilitySystemComponent> FireCueAbilitySystem;
     float FireCueUntil = 0.0f;
     bool bTargeting = false;
+    // WantsTargeting's last roll, and when it rolls again.
+    bool bWantsTargeting = false;
+    float NextTargetingUpdateTime = 0.0f;
     bool bBoxedInLogged = false;
     // ShouldHeadForSafeZone this tick.
     bool bHeadingForSafeZone = false;

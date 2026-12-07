@@ -1036,51 +1036,6 @@ namespace
         }
     }
 
-    struct FWeaponRanges
-    {
-        float MinPreferredRange;
-        float MaxPreferredRange;
-        float MaxActualRange;
-    };
-
-    // A kind's AI ranges where its stats row has none: 8.40's AthenaRangedWeapons rows (pump shotgun, SMG, semi-auto
-    // pistol, assault rifle, grenade launcher). The sniper's is Core's 🟡: every sniper and scoped row has the same untuned
-    // block (144 / 512 / 640 with flat damage), which would make it a close-range gun.
-    FWeaponRanges DefaultRangesOf(ECoreAthenaBotWeaponType Type)
-    {
-        switch (Type)
-        {
-        case ECoreAthenaBotWeaponType::Shotgun: return { 144.0f, 1280.0f, 1408.0f };
-        case ECoreAthenaBotWeaponType::SMG: return { 336.0f, 3008.0f, 3248.0f };
-        case ECoreAthenaBotWeaponType::Pistol: return { 464.0f, 4752.0f, 5312.0f };
-        case ECoreAthenaBotWeaponType::AssaultRifle: return { 832.0f, 7504.0f, 8128.0f };
-        case ECoreAthenaBotWeaponType::Launcher: return { 288.0f, 2496.0f, 3120.0f };
-        case ECoreAthenaBotWeaponType::Sniper: return { 6000.0f, 100000.0f, 100000.0f };
-        default: return { 336.0f, 3008.0f, 3248.0f };
-        }
-    }
-
-    // How effective a kind is inside its preferred range: the height of 21.40's per-tag DistanceEffectivenessWithThreat
-    // curves, skill-set data that ships in no supported build 🟡. Close kinds first, so a shotgun wins up close and a sniper
-    // wins once the target is past everything else's preferred range.
-    float EffectivenessWeightOf(ECoreAthenaBotWeaponType Type)
-    {
-        switch (Type)
-        {
-        case ECoreAthenaBotWeaponType::Shotgun:
-        case ECoreAthenaBotWeaponType::Sniper: return 1.0f;
-        case ECoreAthenaBotWeaponType::SMG: return 0.9f;
-        case ECoreAthenaBotWeaponType::AssaultRifle: return 0.85f;
-        case ECoreAthenaBotWeaponType::Launcher: return 0.75f;
-        case ECoreAthenaBotWeaponType::Pistol: return 0.7f;
-        default: return 0.5f;
-        }
-    }
-
-    // 21.40's UFortAthenaAIBotInventoryDigestedSkillSet::DefaultWeaponSelectionDistance: with no target in sight, the bot
-    // holds the gun for a fight this far away 🟡 (the value is skill-set data).
-    constexpr float DefaultWeaponSelectionDistance = 2000.0f;
-
     // How much a bot wants a kind of gun in its inventory at all (it carries one of each kind).
     float TypePriority(ECoreAthenaBotWeaponType Type)
     {
@@ -1281,6 +1236,9 @@ namespace
             { 0.75f, 0.75f, 0.75f, 0.75f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
         Aiming.TrackingErrorUpdateInterval = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingErrorUpdateInterval", SkillLevel, { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f });
         Aiming.TargetAcquisitionRate = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetAcquisitionRate", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+        Aiming.TargetingUpdateInterval = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetingUpdateInterval", SkillLevel, { 0.6f, 0.6f, 0.6f, 0.6f, 0.5f, 0.4f, 0.4f, 0.4f, 0.02f });
+        Aiming.TargetingUpdateIntervalMaxDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetingUpdateIntervalMaxDeviation", SkillLevel,
+            { 0.4f, 0.4f, 0.4f, 0.35f, 0.3f, 0.2f, 0.2f, 0.2f, 0.01f });
 
         // FTrackingOffsetModifierInfo brackets: MinSkill/MaxSkill, CombatStartDuration, TargetLowHealthThreshold and the
         // Default, CombatStart and TargetLowHealthThreshold curves' weights at x 0, 10, ... 90 (11.40, CL-11039906).
@@ -1477,6 +1435,207 @@ namespace
         return CurveTableValue(WeaponTypeInformation, *Row, Fallback, X);
     }
 
+    // A curve as linear keys (time, value), flat past the first and last.
+    struct FCurveKey
+    {
+        float Time;
+        float Value;
+    };
+
+    template <int32_t Num>
+    float EvaluateLinearKeys(const FCurveKey (&Keys)[Num], float X)
+    {
+        if (X <= Keys[0].Time)
+        {
+            return Keys[0].Value;
+        }
+        for (int32_t Index = 1; Index < Num; ++Index)
+        {
+            if (X <= Keys[Index].Time)
+            {
+                const float Alpha = (X - Keys[Index - 1].Time) / FMath::Max(Keys[Index].Time - Keys[Index - 1].Time, 1.0f);
+                return FMath::Lerp(Keys[Index - 1].Value, Keys[Index].Value, Alpha);
+            }
+        }
+        return Keys[Num - 1].Value;
+    }
+
+    // A WeaponTypeInformation row at a distance, read from the build's table where it ships one, else from 11.40's keys
+    // (Fallback). Every row of 11.40's table has the same keys (0 to 12000 every 400, and 100000, linear), so a row is read
+    // once at those keys and kept: the evaluation goes through ProcessEvent, too slow for every bot's every tick.
+    template <int32_t Num>
+    float WeaponInfoValue(const FString& Row, const FCurveKey (&Fallback)[Num], float X)
+    {
+        constexpr int32_t KeyCount = 32;
+        const auto KeyTime = [](int32_t Index) { return Index < KeyCount - 1 ? 400.0f * static_cast<float>(Index) : 100000.0f; };
+        static UObject* const WeaponTypeInformation = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/Weapon/WeaponTypeInformation.WeaponTypeInformation"));
+        static TMap<FString, TArray<float>> Rows;
+        const TArray<float>* Values = Rows.Find(Row);
+        if (!Values)
+        {
+            TArray<float> Read;
+            for (int32_t Index = 0; Index < KeyCount; ++Index)
+            {
+                Read.Add(CurveTableValue(WeaponTypeInformation, *Row, EvaluateLinearKeys(Fallback, KeyTime(Index)), KeyTime(Index)));
+            }
+            Values = &Rows.Add(Row, Read);
+        }
+        if (X <= 0.0f)
+        {
+            return (*Values)[0];
+        }
+        for (int32_t Index = 1; Index < KeyCount; ++Index)
+        {
+            if (X <= KeyTime(Index))
+            {
+                return FMath::Lerp((*Values)[Index - 1], (*Values)[Index], (X - KeyTime(Index - 1)) / (KeyTime(Index) - KeyTime(Index - 1)));
+            }
+        }
+        return (*Values)[KeyCount - 1];
+    }
+
+    // The WeaponTypeInformation category AI_skill_phoebe_bot_aiming's WeaponAccuracies give a weapon (by its phoebe.weapon
+    // tag, which builds before 11.00 don't have: read off Core's kind and range attack category). A rocket launcher is
+    // RocketLauncher; a gun of no known kind takes the phoebe.weapon.ranged entry, Default.
+    const wchar_t* WeaponInfoCategoryOf(ECoreAthenaBotWeaponType Type, ECoreAthenaBotRangedWeaponCategory Category)
+    {
+        switch (Category)
+        {
+        case ECoreAthenaBotRangedWeaponCategory::Minigun: return L"Minigun";
+        case ECoreAthenaBotRangedWeaponCategory::GrenadeLauncher: return L"GrenadeLauncher";
+        default: break;
+        }
+        switch (Type)
+        {
+        case ECoreAthenaBotWeaponType::Pistol: return L"Pistol";
+        case ECoreAthenaBotWeaponType::SMG: return L"SMG";
+        case ECoreAthenaBotWeaponType::AssaultRifle: return L"Rifle";
+        case ECoreAthenaBotWeaponType::Shotgun: return L"Shotgun";
+        case ECoreAthenaBotWeaponType::Sniper: return L"Sniper";
+        case ECoreAthenaBotWeaponType::Launcher: return L"RocketLauncher";
+        default: return L"Default";
+        }
+    }
+
+    // AI_skill_phoebe_bot_inventory's EquipWeaponInfo (11.40): pistol, shotgun and SMG on the ShortRange row; rifle, rocket
+    // and grenade launchers, bow, minigun and LMG on MidRange; sniper on LongRange (the with-threat and no-threat curves
+    // are the same row for every gun). A gun of no known kind matches no entry.
+    const wchar_t* EffectiveDistanceRowOf(ECoreAthenaBotWeaponType Type, ECoreAthenaBotRangedWeaponCategory Category)
+    {
+        if (Category == ECoreAthenaBotRangedWeaponCategory::Minigun || Category == ECoreAthenaBotRangedWeaponCategory::GrenadeLauncher)
+        {
+            return L"MidRange";
+        }
+        switch (Type)
+        {
+        case ECoreAthenaBotWeaponType::Pistol:
+        case ECoreAthenaBotWeaponType::SMG:
+        case ECoreAthenaBotWeaponType::Shotgun: return L"ShortRange";
+        case ECoreAthenaBotWeaponType::AssaultRifle:
+        case ECoreAthenaBotWeaponType::Launcher: return L"MidRange";
+        case ECoreAthenaBotWeaponType::Sniper: return L"LongRange";
+        default: return nullptr;
+        }
+    }
+
+    // 11.40's WeaponTypeInformation rows the weapon choice and the aim down sights read, as fallback keys (CL-11039906).
+    float EffectiveDistanceValue(const wchar_t* RowName, float Distance)
+    {
+        static const FCurveKey ShortRange[] = { { 0.0f, 50.0f }, { 400.0f, 100.0f }, { 2800.0f, 100.0f }, { 3200.0f, 2.0f }, { 3600.0f, 2.0f }, { 4000.0f, 1.0f } };
+        static const FCurveKey MidRange[] = { { 0.0f, 3.0f }, { 400.0f, 2.0f }, { 2800.0f, 2.0f }, { 3200.0f, 100.0f }, { 4800.0f, 100.0f }, { 5200.0f, 2.0f } };
+        static const FCurveKey LongRange[] = { { 0.0f, 2.0f }, { 400.0f, 1.0f }, { 3600.0f, 1.0f }, { 4000.0f, 2.0f }, { 4800.0f, 2.0f }, { 5200.0f, 100.0f } };
+        const FString Row = FString(L"Phoebe.WeaponInfo.EffectiveDistance.Default.") + RowName;
+        if (wcscmp(RowName, L"ShortRange") == 0)
+        {
+            return WeaponInfoValue(Row, ShortRange, Distance);
+        }
+        return wcscmp(RowName, L"LongRange") == 0 ? WeaponInfoValue(Row, LongRange, Distance) : WeaponInfoValue(Row, MidRange, Distance);
+    }
+
+    float TargetingActivationProbability(const wchar_t* Category, float Distance)
+    {
+        static const FCurveKey Default[] = { { 0.0f, 0.0f }, { 400.0f, 0.1f }, { 800.0f, 0.2f }, { 1200.0f, 0.35f }, { 1600.0f, 0.55f }, { 2000.0f, 0.75f }, { 2400.0f, 1.0f } };
+        static const FCurveKey Shotgun[] = { { 0.0f, 0.0f }, { 400.0f, 0.05f }, { 800.0f, 0.4f }, { 1200.0f, 0.6f }, { 1600.0f, 0.8f }, { 2000.0f, 1.0f } };
+        static const FCurveKey Rifle[] = { { 0.0f, 0.0f }, { 400.0f, 0.1f }, { 800.0f, 0.25f }, { 1200.0f, 0.55f }, { 1600.0f, 0.85f }, { 2000.0f, 1.0f } };
+        static const FCurveKey SMG[] = { { 0.0f, 0.0f }, { 400.0f, 0.1f }, { 800.0f, 0.45f }, { 1200.0f, 1.0f } };
+        static const FCurveKey Sniper[] = { { 0.0f, 0.0f }, { 400.0f, 0.0f }, { 800.0f, 0.4f }, { 1200.0f, 0.8f }, { 1600.0f, 1.0f } };
+        static const FCurveKey Heavy[] = { { 0.0f, 0.0f }, { 400.0f, 0.0f }, { 800.0f, 0.1f }, { 1200.0f, 0.35f }, { 1600.0f, 0.55f }, { 2000.0f, 0.75f }, { 2400.0f, 1.0f } };
+        const FString Row = FString::Printf(L"Phoebe.WeaponInfo.Targeting.%s.ActivationProbability", Category);
+        const auto Is = [Category](const wchar_t* Name) { return wcscmp(Category, Name) == 0; };
+        if (Is(L"Shotgun"))
+        {
+            return WeaponInfoValue(Row, Shotgun, Distance);
+        }
+        if (Is(L"Rifle"))
+        {
+            return WeaponInfoValue(Row, Rifle, Distance);
+        }
+        if (Is(L"SMG"))
+        {
+            return WeaponInfoValue(Row, SMG, Distance);
+        }
+        if (Is(L"Sniper"))
+        {
+            return WeaponInfoValue(Row, Sniper, Distance);
+        }
+        if (Is(L"GrenadeLauncher") || Is(L"RocketLauncher") || Is(L"Minigun"))
+        {
+            return WeaponInfoValue(Row, Heavy, Distance);
+        }
+        return WeaponInfoValue(Row, Default, Distance);
+    }
+
+    // FiringRestrictedToTargetingActive at the distance (11.40: only the sniper's, from 16 m): the weapon fires only while
+    // aiming down sights (11.31 0x7FF6B9F238A8).
+    bool FiringRestrictedToTargetingActive(const wchar_t* Category, float Distance)
+    {
+        static const FCurveKey Sniper[] = { { 0.0f, 0.0f }, { 1200.0f, 0.0f }, { 1600.0f, 1.0f } };
+        static const FCurveKey Never[] = { { 0.0f, 0.0f } };
+        const FString Row = FString::Printf(L"Phoebe.WeaponInfo.Targeting.%s.FiringRestrictedToTargetingActive", Category);
+        return (wcscmp(Category, L"Sniper") == 0 ? WeaponInfoValue(Row, Sniper, Distance) : WeaponInfoValue(Row, Never, Distance)) > 0.0f;
+    }
+
+    // The FDigestedWeaponAccuracy ranges (11.31 0x7FF6B9F1DA60): IdealAttackRange and TargetingIdealAttackRange at x 0, and
+    // MaxAttackRange = max(MaxAttackRangeFactor, 1) * the larger of the two. Fallbacks are 11.40's rows.
+    void ReadWeaponAttackRanges(FCoreAthenaBotWeapon& Weapon)
+    {
+        struct FRanges1140
+        {
+            const wchar_t* Category;
+            float Ideal;
+            float TargetingIdeal;
+            float MaxAttackRangeFactor;
+        };
+        static const FRanges1140 Ranges1140[] = {
+            { L"Default", 2500.0f, 4000.0f, 2.0f },
+            { L"Pistol", 800.0f, 2400.0f, 1.8f },
+            { L"Shotgun", 800.0f, 1250.0f, 1.8f },
+            { L"Rifle", 2500.0f, 5000.0f, 3.0f },
+            { L"SMG", 1000.0f, 2000.0f, 1.6f },
+            { L"Sniper", 10000.0f, 10000.0f, 2.25f },
+            { L"GrenadeLauncher", 3000.0f, 5000.0f, 1.5f },
+            { L"RocketLauncher", 3000.0f, 5000.0f, 1.5f },
+            { L"Minigun", 3000.0f, 5000.0f, 1.5f },
+        };
+        const FRanges1140* Fallback = &Ranges1140[0];
+        for (const FRanges1140& Ranges : Ranges1140)
+        {
+            if (wcscmp(Ranges.Category, Weapon.WeaponInfoCategory) == 0)
+            {
+                Fallback = &Ranges;
+            }
+        }
+        static UObject* const WeaponTypeInformation = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/Weapon/WeaponTypeInformation.WeaponTypeInformation"));
+        const auto Value = [&Weapon](const wchar_t* Format, float Default)
+        {
+            return CurveTableValue(WeaponTypeInformation, *FString::Printf(Format, Weapon.WeaponInfoCategory), Default);
+        };
+        Weapon.IdealAttackRange = Value(L"Phoebe.WeaponInfo.HipFire.%s.IdealAttackRange", Fallback->Ideal);
+        Weapon.TargetingIdealAttackRange = Value(L"Phoebe.WeaponInfo.Targeting.%s.IdealAttackRange", Fallback->TargetingIdeal);
+        Weapon.MaxAttackRange = FMath::Max(Value(L"Phoebe.WeaponInfo.%s.MaxAttackRangeFactor", Fallback->MaxAttackRangeFactor), 1.0f)
+            * FMath::Max(Weapon.IdealAttackRange, Weapon.TargetingIdealAttackRange);
+    }
+
     // A skill set's value give or take its deviation (Epic's FScalableFloat pairs), never below 0.
     float RollWithDeviation(float Value, float Deviation)
     {
@@ -1544,21 +1703,11 @@ namespace
         Weapon.bReloadIndividualBullets = ReadByteStat(Weapon.WeaponDefinition, L"ReloadType") == ReloadIndividualBullets;
         Weapon.Type = WeaponTypeOf(Weapon.WeaponDefinition, Weapon.Pellets);
         Weapon.RangedSkillCategory = RangedSkillCategoryOf(Weapon.WeaponDefinition, Weapon.Type);
-        // The row's AI ranges (FFortBaseWeaponStats, set per weapon family), unless they are the untuned block every sniper
-        // and scoped row shares (MaxActualRange 640: no gun reaches only 6 m), or the build's row lacks them.
-        FWeaponRanges Ranges = DefaultRangesOf(Weapon.Type);
-        float MinPreferred = 0.0f;
-        float MaxPreferred = 0.0f;
-        float MaxActual = 0.0f;
-        if (Weapon.Type != ECoreAthenaBotWeaponType::Sniper && ReadStat(Weapon.WeaponDefinition, L"MinPreferredRange", MinPreferred)
-            && ReadStat(Weapon.WeaponDefinition, L"MaxPreferredRange", MaxPreferred) && ReadStat(Weapon.WeaponDefinition, L"MaxActualRange", MaxActual)
-            && MinPreferred >= 0.0f && MaxPreferred > MinPreferred && MaxActual >= MaxPreferred && MaxActual > 640.0f)
-        {
-            Ranges = { MinPreferred, MaxPreferred, MaxActual };
-        }
-        Weapon.MinPreferredRange = Ranges.MinPreferredRange;
-        Weapon.MaxPreferredRange = Ranges.MaxPreferredRange;
-        Weapon.EquipMaxDistance = Ranges.MaxActualRange;
+        // Epic's ranges for the weapon (11.40's Phoebe bots), not the stats row's MinPreferredRange/MaxPreferredRange/
+        // MaxActualRange: those are 8.30's bots' (every sniper and scoped row has the same untuned 144/512/640 block).
+        Weapon.WeaponInfoCategory = WeaponInfoCategoryOf(Weapon.Type, Weapon.RangedSkillCategory);
+        Weapon.EffectiveDistanceRow = EffectiveDistanceRowOf(Weapon.Type, Weapon.RangedSkillCategory);
+        ReadWeaponAttackRanges(Weapon);
 
         // The row's spread (FCoreAthenaBotWeaponSpread), CoreV2 #637: the bots' shots went straight down their aim.
         FCoreAthenaBotWeaponSpread& Spread = Weapon.Spread;
@@ -2130,6 +2279,10 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     RangedWeaponSkillsAt(AIBotSkills.SkillLevel, AIBotSkills.RangedWeaponSkills);
     AIBotSkills.HealthItemsUseThreshold = PhoebeSkillSetValue(L"Phoebe.Skill.HealingItems.UseItemResourceThreshold1", AIBotSkills.SkillLevel, { 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f });
     AIBotSkills.ShieldItemsUseThreshold = PhoebeSkillSetValue(L"Phoebe.Skill.ShieldItems.UseItemResourceThreshold1", AIBotSkills.SkillLevel, { 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f });
+    // max(DefaultWeaponSelectionDistance + U(-Deviation, Deviation), 0), as 11.31 0x7FF6B9D67346 rolls it.
+    AIBotSkills.DefaultWeaponSelectionDistance = RollWithDeviation(
+        PhoebeSkillSetValue(L"Phoebe.Skill.Inventory.DefaultWeaponSelectionDistance", AIBotSkills.SkillLevel, { 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f }),
+        PhoebeSkillSetValue(L"Phoebe.Skill.Inventory.DefaultWeaponSelectionDistanceDeviation", AIBotSkills.SkillLevel, { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f }));
 
     // Epic's InitializeSkills (10.10 0xffff8008b2f52580, IDB base 0xffff8008b1f40000) caches each digested skill set the
     // bot's BotSkillSets give it, or that digested class's default object when they give none. Core's bot on Epic's
@@ -2450,6 +2603,8 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
         Pawn->bTeamMembersAlwaysRelevant = GameState && GameState->bIsLargeTeamGame && Playlist && Playlist->MaxTeamSize <= 20;
     }
     bTargeting = false;
+    bWantsTargeting = false;
+    NextTargetingUpdateTime = 0.0f;
     bWasMoving = false;
     bEmoting = false;
     bDanceStunned = false;
@@ -4283,36 +4438,22 @@ bool FCoreAthenaBotController::HasUsableWeapon() const
 
 int32_t FCoreAthenaBotController::BestWeaponIndex() const
 {
-    // Out of a fight (21.40's DistanceEffectivenessNoThreat at DefaultWeaponSelectionDistance): the weapon for a mid-range
-    // fight, the likeliest next one.
-    const int32_t Index = WeaponIndexForRange(DefaultWeaponSelectionDistance);
+    // With no threat, Epic's EquipBestWeapon chooses for the bot's DefaultWeaponSelectionDistance (11.31 0x7FF6B9D5FA90).
+    // Epic's pickaxe has an entry too (Melee, 100 with no threat) and wins where no gun's curve is at 100; Core's bot
+    // keeps a gun out of a fight (its pickaxe is taken out by harvesting and unarmed fights only).
+    const int32_t Index = WeaponIndexForRange(AIBotSkills.DefaultWeaponSelectionDistance);
     return Index >= 0 ? Index : WeaponList.Num() == 0 ? -1 : 0;
 }
 
-float FCoreAthenaBotController::DistanceEffectiveness(const FCoreAthenaBotWeapon& Weapon, float Distance)
+float FCoreAthenaBotController::GetWeaponEffectiveness(const FCoreAthenaBotWeapon& Weapon, float Distance)
 {
-    // Full inside the preferred range; from a quarter at point blank up to full at its start (a sniper at 20 m beats a
-    // pump out of its reach, not an SMG); down to half at MaxActualRange; past that a fraction that keeps falling, so a
-    // gun out of its reach is only taken when nothing else has ammo.
-    float Effectiveness = 1.0f;
-    if (Distance < Weapon.MinPreferredRange)
-    {
-        Effectiveness = 0.25f + 0.75f * Distance / FMath::Max(Weapon.MinPreferredRange, 1.0f);
-    }
-    else if (Distance > Weapon.EquipMaxDistance)
-    {
-        Effectiveness = 0.25f * Weapon.EquipMaxDistance / Distance;
-    }
-    else if (Distance > Weapon.MaxPreferredRange)
-    {
-        Effectiveness = 1.0f - 0.5f * (Distance - Weapon.MaxPreferredRange) / FMath::Max(Weapon.EquipMaxDistance - Weapon.MaxPreferredRange, 1.0f);
-    }
-    return EffectivenessWeightOf(Weapon.Type) * Effectiveness;
+    return Weapon.EffectiveDistanceRow ? EffectiveDistanceValue(Weapon.EffectiveDistanceRow, Distance) : 0.0f;
 }
 
 int32_t FCoreAthenaBotController::WeaponIndexForRange(float Distance) const
 {
-    // EquipBestWeapon: the most effective weapon with ammo; a loaded one wins a near tie (no reload before its first shot).
+    // EquipBestWeapon (11.31 0x7FF6B9D5FA90): the most effective weapon with ammo loaded or in reserve; the later of two
+    // equally effective ones.
     int32_t Best = -1;
     float BestScore = -1.0f;
     for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
@@ -4322,14 +4463,30 @@ int32_t FCoreAthenaBotController::WeaponIndexForRange(float Distance) const
         {
             continue;
         }
-        const float Score = DistanceEffectiveness(Weapon, Distance) + (Weapon.LoadedAmmo > 0 ? 0.05f : 0.0f);
-        if (Score > BestScore)
+        const float Score = GetWeaponEffectiveness(Weapon, Distance);
+        if (Score >= BestScore)
         {
             BestScore = Score;
-            Best = static_cast<int32_t>(Index);
+            Best = Index;
         }
     }
     return Best;
+}
+
+bool FCoreAthenaBotController::WantsTargeting(float Now, float Distance)
+{
+    if (Now < NextTargetingUpdateTime)
+    {
+        return bWantsTargeting;
+    }
+    // 11.31 0x7FF6B9F2CBD0: the next roll is TargetingUpdateInterval +- TargetingUpdateIntervalMaxDeviation away.
+    const FCoreAthenaBotAimingSkills& Aiming = AIBotSkills.Aiming;
+    NextTargetingUpdateTime = Now + Aiming.TargetingUpdateInterval + (FMath::FRand() * 2.0f - 1.0f) * Aiming.TargetingUpdateIntervalMaxDeviation;
+    const FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
+    const AFortWeapon* Weapon = EquippedWeapon.Get();
+    bWantsTargeting = Held && Weapon && Weapon->AmmoCount > 0 && Distance <= Held->MaxAttackRange
+        && TargetingActivationProbability(Held->WeaponInfoCategory, Distance) >= FMath::FRand();
+    return bWantsTargeting;
 }
 
 int32_t FCoreAthenaBotController::WeaponSlotFor(UFortWeaponItemDefinition* Definition) const
@@ -4389,9 +4546,9 @@ const FCoreAthenaBotWeapon& FCoreAthenaBotController::GetWeaponInfo(UFortWeaponI
         Weapon.AmmoDefinition = KeepLoaded(static_cast<TAssetPtr<UFortWorldItemDefinition>&>(Definition->AmmoData).LoadSynchronous());
         ReadWeaponStats(Weapon);
         Weapon.Rarity = UFortItemDefinition::HasRarity() ? Definition->GetRarity() : 0;
-        Log::Info(L"Battle Royale bots: {}: {} {} ({:.0f} damage x{}, {:.2f} shots/s, {} a magazine, {:.2f} s reload{}, best from {:.0f} to {:.0f} m, equipped within {:.0f} m)", NameOf(Definition), RarityName(Weapon.Rarity), WeaponTypeName(Weapon.Type),
-            Weapon.Damage, Weapon.Pellets, Weapon.FiringRate, Weapon.ClipSize, Weapon.ReloadTime, Weapon.bReloadIndividualBullets ? L" by the shell" : L"", Weapon.MinPreferredRange / 100.0f,
-            FMath::Min(Weapon.MaxPreferredRange, 99999.0f) / 100.0f, FMath::Min(Weapon.EquipMaxDistance, 99999.0f) / 100.0f);
+        Log::Info(L"Battle Royale bots: {}: {} {} ({:.0f} damage x{}, {:.2f} shots/s, {} a magazine, {:.2f} s reload{}, {} closes to {:.0f} m ({:.0f} m aiming), fires within {:.0f} m)", NameOf(Definition), RarityName(Weapon.Rarity), WeaponTypeName(Weapon.Type),
+            Weapon.Damage, Weapon.Pellets, Weapon.FiringRate, Weapon.ClipSize, Weapon.ReloadTime, Weapon.bReloadIndividualBullets ? L" by the shell" : L"", Weapon.WeaponInfoCategory,
+            Weapon.IdealAttackRange / 100.0f, Weapon.TargetingIdealAttackRange / 100.0f, Weapon.MaxAttackRange / 100.0f);
     }
     return Found->second;
 }
@@ -4620,7 +4777,7 @@ void FCoreAthenaBotController::CancelReload()
 void FCoreAthenaBotController::ManageWeapon(float Now)
 {
 #if WITH_SERVER_CODE
-    // 8.30's _ManageWeapon: the weapon for the target's range (FFortAthenaInventoryInformation::EquipMaxDistance),
+    // 8.30's _ManageWeapon: the weapon for the target's range (11.40's EquipBestWeapon, WeaponIndexForRange),
     // reloading from the bot's own ammo (no player controller's inventory to reload from) when the magazine is empty, or
     // out of a fight when it isn't full, and changing to a weapon with ammo.
     AFortWeapon* Weapon = EquippedWeapon.Get();
@@ -4676,9 +4833,9 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         if (ForRange >= 0 && ForRange != EquippedIndex)
         {
             const FCoreAthenaBotWeapon& Next = WeaponList[ForRange];
-            // A loaded weapon that suits the range about as well stays out: only a clearly better one is worth the swap,
-            // which keeps a target at the edge of two guns' ranges from swapping them back and forth.
-            if (Entry.LoadedAmmo == 0 || DistanceEffectiveness(Next, Distance) > DistanceEffectiveness(Entry, Distance) + 0.1f)
+            // A loaded weapon as effective stays out (Core's: Epic's EquipBestWeapon would take the later of the two), and
+            // a swap waits 3 s, which keeps a target at the edge of two guns' ranges from swapping them back and forth.
+            if (Entry.LoadedAmmo == 0 || GetWeaponEffectiveness(Next, Distance) > GetWeaponEffectiveness(Entry, Distance))
             {
                 NextWeaponSwitch = Now + 3.0f;
                 static int32_t LoggedSwitches = 0;
@@ -5735,7 +5892,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
             }
             StopFiring();
             FaceTowards(FVector(LastSeenTargetLocation.X, LastSeenTargetLocation.Y, LastSeenTargetLocation.Z + 20.0f), Now, 0.5f);
-            SetTargeting(bCanFire && !bPickaxeEquipped && ReloadUntil <= 0.0f && FacingError() < 45.0f);
+            SetTargeting(bCanFire && !bPickaxeEquipped && ReloadUntil <= 0.0f && FacingError() < 45.0f && WantsTargeting(Now, (LastSeenTargetLocation - Location).Size()));
             if (Dist2D(Location, LastSeenTargetLocation) > 300.0f)
             {
                 MoveTowards(LastSeenTargetLocation, Now, 250.0f);
@@ -5845,12 +6002,14 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     // With the storm closing in (ShouldHeadForSafeZone), it fights on the way: it keeps heading in, shooting, instead
     // of standing (or chasing) in the storm (CoreV2 #233).
     const bool bRunningIn = bHeadingForSafeZone && Storm(Now);
-    // Out of the equipped gun's reach (its stats row's MaxActualRange, EquipMaxDistance; ManageWeapon has already taken
-    // out the gun that suits the range best): Phoebe moves into its weapon's range before it shoots (21.40
-    // UFortAthenaAIBotEvaluator_RangeAttack::EvaluateMoveToRangePosition, then EvaluateWeaponFiring), so a bot whose only
-    // gun is a shotgun closes in instead of firing it at a target 30 m away (CoreV2 #972).
+    // 11.40's range attack evaluator (11.31 0x7FF6B9F23210; 21.40 EvaluateMoveToRangePosition, then EvaluateWeaponFiring),
+    // with the gun ManageWeapon took out for the range: the bot closes in while the target is past the gun's
+    // IdealAttackRange (TargetingIdealAttackRange while aiming down sights), and fires only within its MaxAttackRange
+    // (on the ground plane), so a bot whose only gun is a shotgun closes in instead of firing it at a target 30 m away
+    // (CoreV2 #972). With no gun out yet, Core's 25 m.
     const FCoreAthenaBotWeapon* const Equipped = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
-    const bool bOutOfReach = bArmed && Equipped && Distance > Equipped->EquipMaxDistance;
+    const bool bOutOfReach = bArmed && Equipped && Dist2D(Location, TargetLocation) > Equipped->MaxAttackRange;
+    const float IdealAttackRange = Equipped ? (bTargeting ? Equipped->TargetingIdealAttackRange : Equipped->IdealAttackRange) : 2500.0f;
     if (bRunningIn)
     {
         if (!bArmed && !bPickaxeEquipped)
@@ -5872,9 +6031,11 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         }
         MoveTowards(TargetLocation, Now, 80.0f);
     }
-    else if (Distance > 2500.0f || bOutOfReach)
+    else if (Distance > IdealAttackRange)
     {
-        MoveTowards(TargetLocation, Now, bOutOfReach ? FMath::Min(1500.0f, Equipped->MaxPreferredRange) : 1500.0f);
+        // Into the range with a margin, Core's (Epic's RangeReachHysteresisRatio is data not found), so the bot doesn't
+        // stop and start at its edge.
+        MoveTowards(TargetLocation, Now, IdealAttackRange * 0.8f);
     }
     else
     {
@@ -5906,8 +6067,8 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     {
         EndShot();
     }
-    // A player aims down sights with a gun beyond arm's reach, not while reloading.
-    SetTargeting(bCanFire && bArmed && !bPickaxeEquipped && ReloadUntil <= 0.0f && Distance > 400.0f && FacingError() < 45.0f);
+    // Aiming down sights as WantsTargeting rolls it (a player doesn't while reloading or facing away).
+    SetTargeting(bCanFire && bArmed && !bPickaxeEquipped && ReloadUntil <= 0.0f && FacingError() < 45.0f && WantsTargeting(Now, Distance));
     // A player turns to face a target before shooting at it.
     const FCoreAthenaBotWeapon* Ready = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
     const bool bGunReady = bPickaxeEquipped || (Now >= EquipReadyTime && (!Ready || Now >= Ready->ReadyTime));
@@ -5930,7 +6091,9 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         FVector BlockedAt;
         bLauncherTooClose = !HasClearShot(Pawn, Eye, FVector(TargetLocation.X, TargetLocation.Y, TargetLocation.Z + 20.0f), Target, &Blocker, &BlockedAt) && (BlockedAt - Eye).Size() < 600.0f;
     }
-    if (bReady && bLoaded && bCanFire && !bFiring && !bLauncherTooClose && !bOutOfReach)
+    // FiringRestrictedToTargetingActive (11.31 0x7FF6B9F238A8): a sniper 16 m or more away fires only aiming down sights.
+    const bool bNeedsTargeting = bReady && bLoaded && Ready && !bTargeting && FiringRestrictedToTargetingActive(Ready->WeaponInfoCategory, Distance);
+    if (bReady && bLoaded && bCanFire && !bFiring && !bLauncherTooClose && !bOutOfReach && !bNeedsTargeting)
     {
         FireShot(Target, Distance);
         bFiring = true;

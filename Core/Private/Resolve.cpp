@@ -24157,6 +24157,49 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
                 }
             }
         }
+        // 11.40 (CL-11039906) moves the drop into a function of its own (0x12F50F0) that the handler (0x13036F0) calls first,
+        // with the dead pawn spilled to its frame: mov r8, [r13+4A0h]; ...; mov rdx, [rbp+arg_8] (the pawn); lea rcx, [rbp+...]
+        // (the items); xor r9d, r9d; call the shared empty function (0x12F52E8).
+        std::vector<uintptr_t> DropFunctions;
+        for (const uintptr_t Ref : Matches == 0 && InventoryOffset > 0 ? Finder::StringRefs(L"Death") : std::vector<uintptr_t>{})
+        {
+            const uintptr_t Handler = Finder::FunctionStart(Ref);
+            for (const auto& [Site, Callee] : Handler ? Finder::DecodedDirectCalls(Handler) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+            {
+                if (Finder::FunctionStart(Callee) == Callee && std::find(DropFunctions.begin(), DropFunctions.end(), Callee) == DropFunctions.end()
+                    && Finder::ReadsMemberAt(Callee, InventoryOffset))
+                {
+                    DropFunctions.push_back(Callee);
+                }
+            }
+        }
+        for (const uintptr_t DropFunction : DropFunctions)
+        {
+            for (const auto& [Call, Target] : Finder::DecodedDirectCalls(DropFunction))
+            {
+                if (!IsSharedEmptyBody(Target))
+                {
+                    continue;
+                }
+                bool bInventory = false;
+                bool bPawnFromFrame = false;
+                for (uintptr_t At = Call - 0x20; At + 7 <= Call; ++At)
+                {
+                    bInventory = bInventory || ((Byte(At) & 0xFE) == 0x4C && Byte(At + 1) == 0x8B && (Byte(At + 2) & 0xF8) == 0x80 && Disp32(At + 3) == InventoryOffset);
+                }
+                for (uintptr_t At = Call - 0x14; At + 4 <= Call; ++At)
+                {
+                    // mov rdx, [rbp+disp8] / mov rdx, [rsp+disp8].
+                    bPawnFromFrame = bPawnFromFrame || (Byte(At) == 0x48 && Byte(At + 1) == 0x8B && Byte(At + 2) == 0x55)
+                        || (Byte(At) == 0x48 && Byte(At + 1) == 0x8B && Byte(At + 2) == 0x54 && Byte(At + 3) == 0x24);
+                }
+                if (bInventory && bPawnFromFrame && FindInstruction(Call - 0x8, Call, { 0x45, 0x33, 0xC9 }))
+                {
+                    ++Matches;
+                    Found = Call;
+                }
+            }
+        }
         if (Matches == 1)
         {
             Natives::AFortAthenaAIBotController_DropItemsOnDeathCall = reinterpret_cast<uint8_t*>(Found);

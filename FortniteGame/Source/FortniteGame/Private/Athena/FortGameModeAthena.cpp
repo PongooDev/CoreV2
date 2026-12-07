@@ -3152,8 +3152,13 @@ namespace
             return;
         }
         const int32_t PlaylistId = AppliedPlaylistId(Athena);
-        if (PlaylistId == TablesPlaylistId || PlaylistId < 0)
+        if (PlaylistId < 0)
         {
+            return;
+        }
+        if (PlaylistId == TablesPlaylistId)
+        {
+            ABuildingContainer::InitializeWaitingFloorLoot(Athena->GetWorld(), L"as the match's playlist loaded");
             return;
         }
         const int32_t Previous = TablesPlaylistId;
@@ -3182,6 +3187,7 @@ namespace
             ABGAConsumableSpawner::SpawnWorldConsumables(Athena->GetWorld());
         }
         SpawnWaitingVendingMachines(Athena, std::format(L"from the match's playlist {}'s tables", PlaylistId));
+        ABuildingContainer::InitializeWaitingFloorLoot(Athena->GetWorld(), L"as the match's playlist loaded");
     }
 
     // How often the match's playlist is looked for where the game state broadcasts nothing when it has it (before 4.4).
@@ -3584,6 +3590,11 @@ void AFortGameModeAthena::ApplyPlaylistDataTablesOnce()
 #endif
 }
 
+bool AFortGameModeAthena::RollsFromPlaylistDataTables() const
+{
+    return TablesGameMode.Get() == this;
+}
+
 void AFortGameModeAthena::SpawnVendingMachines()
 {
 #if WITH_SERVER_CODE
@@ -3867,6 +3878,7 @@ namespace
             ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(Athena->GetWorld());
             ClearGameModeTimer(Athena, Events.PlaylistTimer);
             SpawnWaitingVendingMachines(Athena, L"from the default tables: the bus is under way and the game state has no playlist");
+            ABuildingContainer::InitializeWaitingFloorLoot(Athena->GetWorld(), L"from the default tables: the bus is under way and the game state has no playlist");
         }
         else if (Phase == EAthenaGamePhase::GetWarmup())
         {

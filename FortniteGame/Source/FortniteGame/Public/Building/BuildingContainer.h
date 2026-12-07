@@ -91,6 +91,8 @@ public:
     static void LogWorldContainers(UWorld* World);
     // Rolls the world's container tiers and floor loot again, from the loot tables as they are now.
     static void RollAthenaLootAgain(UWorld* World);
+    // The floor loot that waited for the match's playlist data (WaitForPlaylistData) rolls now, from the tables as they are.
+    static void InitializeWaitingFloorLoot(UWorld* World, const wchar_t* Why);
 
 private:
     void ModifyLootDrops(TStructArray<FFortItemEntry>& LootDrops, AFortPlayerController* Looter);
@@ -114,6 +116,8 @@ private:
     void SpawnFloorLoot();
     // True when the floor loot waits for the container's level to be shown (OnFloorLootLevelShown).
     bool WaitForLevelShown();
+    // True when the floor loot waits for the match's playlist data (InitializeWaitingFloorLoot).
+    bool WaitForPlaylistData();
     void OnFloorLootLevelShown();
     void OnFloorLootLevelHidden();
     FVector GetAthenaTossForward();

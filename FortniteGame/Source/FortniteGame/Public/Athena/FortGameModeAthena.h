@@ -467,6 +467,9 @@ public:
     // restores the default loot tables and copies the playlist's over them (the playlist the map URL gave, until the
     // match is assigned). Builds without it keep their tables.
     void ApplyPlaylistDataTablesOnce();
+    // True when this game mode's world rolls from its playlist's tables (ApplyPlaylistDataTablesOnce took them), and the
+    // match's playlist will be applied once it is in (HandleCurrentPlaylistLoaded, or the bus as the last moment).
+    bool RollsFromPlaylistDataTables() const;
 
     static void HookVTables();
     static void HookCallSites();

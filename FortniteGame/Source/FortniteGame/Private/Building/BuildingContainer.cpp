@@ -104,6 +104,10 @@ namespace
     int32_t FloorLootWeaponAmmo = 0;
     // Of FloorLootContainers, those that waited for their level to be shown (ABuildingContainer::WaitForLevelShown).
     int32_t FloorLootWaitedContainers = 0;
+    // The floor loot containers that wait for the match's playlist data (ABuildingContainer::WaitForPlaylistData), and
+    // the world whose waiting floor loot has rolled: its later containers (streamed levels) roll as they come.
+    TArray<FWeakObjectPtr> PlaylistWaitingFloorLoot;
+    FWeakObjectPtr PlaylistFloorLootWorld;
 
     // Battle Royale's loot packages have some rows for one loot level only (from 1.8.2: the medium ammo of
     // WorldList.AthenaAmmoLarge and WorldList.AthenaLoot.Ammo(.Medium), MinWorldLevel = MaxWorldLevel = 1, 2 and 3). The
@@ -683,6 +687,72 @@ DEFINE_FUNCTION(ABuildingContainer::execOnFloorLootLevelShown)
     P_NATIVE_END;
 }
 
+bool ABuildingContainer::WaitForPlaylistData()
+{
+    // Epic's server rolled a Battle Royale container's playlist-dependent loot only once the match's playlist data was
+    // loaded: 11.31's container PostUpdate (0x1745940) calls InitializeTierGroupData(State, false), then rolls the random
+    // upgrade (0x1730FC0) only when the game state's bPlaylistDataIsLoaded is set; the server code that finished the
+    // waiting containers later (InitializeTierGroupData(State, true); 21.40 keeps it as ABuildingContainer's
+    // bAthenaPostApplyPlaylistDataTables and AFortGameStateAthena::ApplyPlaylistDataTables) is stripped. Floor loot is
+    // such a roll: it waits, so it rolls once, with the match's playlist's tables and with the calendar's event flags the
+    // game state took as the playlist loaded (ActiveEventNamesAtPlaylistLoad, AFortGameStateAthena::ModifyNamedWeights).
+    // The game mode lets it roll the tick after OnCurrentPlaylistLoaded, or as the bus leaves without a playlist
+    // (AFortGameModeAthena's ApplyMatchPlaylist / HandleGamePhaseChanged). Before 4.2 (no bPlaylistDataIsLoaded), or
+    // where the game mode doesn't apply the match's playlist, it rolls at once, as before.
+    UWorld* World = GetWorld();
+    if (!AFortGameStateAthena::HasPlaylistDataLoadState() || !World || PlaylistFloorLootWorld.Get() == World)
+    {
+        return false;
+    }
+    AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(this);
+    AFortGameStateAthena* GameState = GameMode ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (!GameState || !GameMode->RollsFromPlaylistDataTables() || GameState->bPlaylistDataIsLoaded || GameState->GamePhase >= EAthenaGamePhase::GetAircraft())
+    {
+        return false;
+    }
+    // PostUpdate can initialize a container twice (a streamed level's, again as it is shown): it rolls once.
+    PlaylistWaitingFloorLoot.AddUnique(FWeakObjectPtr(this));
+    return true;
+}
+
+void ABuildingContainer::InitializeWaitingFloorLoot(UWorld* World, const wchar_t* Why)
+{
+#if WITH_SERVER_CODE
+    if (!World || PlaylistFloorLootWorld.Get() == World)
+    {
+        return;
+    }
+    PlaylistFloorLootWorld = World;
+    TArray<FWeakObjectPtr> Waiting = PlaylistWaitingFloorLoot;
+    PlaylistWaitingFloorLoot.Empty();
+    int32_t Containers = 0;
+    FloorLootContainers = 0;
+    FloorLootPickups = 0;
+    FloorLootLoadedWeapons = 0;
+    FloorLootWeaponAmmo = 0;
+    FloorLootWaitedContainers = 0;
+    for (const FWeakObjectPtr& WeakContainer : Waiting)
+    {
+        ABuildingContainer* Container = static_cast<ABuildingContainer*>(WeakContainer.Get());
+        if (Container && Container->GetWorld() == World && !Container->IsPendingKill() && !Container->bDestroyed)
+        {
+            Container->InitializeTierGroupData(EFortBuildingPersistentState::GetNew(), true);
+            ++Containers;
+        }
+    }
+    AFortGameStateAthena* GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    UE_LOG(LogFortBuilding, Log, TEXT("Floor loot: %d containers rolled %s (%d calendar event flag(s) as the playlist loaded): %d spawned %d pickups (%d loaded weapons, %d weapons' ammo)%s"),
+        Containers, Why, GameState && AFortGameStateAthena::HasActiveEventNamesAtPlaylistLoad() ? GameState->ActiveEventNamesAtPlaylistLoad.Num() : 0, FloorLootContainers, FloorLootPickups,
+        FloorLootLoadedWeapons, FloorLootWeaponAmmo,
+        FloorLootWaitedContainers > 0 ? *FString::Printf(TEXT(", %d wait for their level to be shown"), FloorLootWaitedContainers) : TEXT(""));
+    FloorLootContainers = 0;
+    FloorLootPickups = 0;
+    FloorLootLoadedWeapons = 0;
+    FloorLootWeaponAmmo = 0;
+    FloorLootWaitedContainers = 0;
+#endif
+}
+
 void ABuildingContainer::OnFloorLootLevelHidden()
 {
     // Run on the class default object, as the floor loot containers are gone (bDestroyContainerOnSearch). The delegate
@@ -870,7 +940,7 @@ void ABuildingContainer::InitializeTierGroupData(EFortBuildingPersistentState St
 
     if (StartsAlreadySearched())
     {
-        if (State == EFortBuildingPersistentState::GetNew() && WaitForLevelShown())
+        if (State == EFortBuildingPersistentState::GetNew() && (WaitForLevelShown() || WaitForPlaylistData()))
         {
             return;
         }
@@ -1313,6 +1383,16 @@ void ABuildingContainer::LogWorldContainers(UWorld* World)
         UE_LOG(LogFortBuilding, Log, TEXT("Floor loot: %d containers spawned %d pickups (%d loaded weapons%s)%s"), FloorLootContainers, FloorLootPickups, FloorLootLoadedWeapons,
             FloorLootWeaponAmmo > 0 ? *FString::Printf(TEXT(", %d weapons' ammo"), FloorLootWeaponAmmo) : TEXT(""),
             FloorLootWaitedContainers > 0 ? *FString::Printf(TEXT(", %d of the containers once their level was shown"), FloorLootWaitedContainers) : TEXT(""));
+    }
+    int32_t WaitingFloorLoot = 0;
+    for (const FWeakObjectPtr& WeakContainer : PlaylistWaitingFloorLoot)
+    {
+        UObject* Container = WeakContainer.Get();
+        WaitingFloorLoot += Container && Container->GetWorld() == World ? 1 : 0;
+    }
+    if (WaitingFloorLoot > 0)
+    {
+        UE_LOG(LogFortBuilding, Log, TEXT("Floor loot: %d containers wait for the match's playlist data (AFortGameStateAthena::bPlaylistDataIsLoaded)"), WaitingFloorLoot);
     }
     FloorLootWeaponAmmo = 0;
     FloorLootWaitedContainers = 0;

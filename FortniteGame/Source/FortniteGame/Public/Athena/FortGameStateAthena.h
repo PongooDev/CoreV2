@@ -333,6 +333,9 @@ public:
     // AFortGameModeAthena::RestartPlayer): Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield. Core's name
     // (21.40 has only the mutators' FortGameStateAthena_GetMutatorTrackedHealthAndShield).
     bool ApplyMutatorHealthAndShield(AController* Controller);
+    // Whether an active AFortAthenaMutator_HealthAndShield (6.01+) is in the mutator list: the playlists whose restart
+    // step gives a new pawn its health and shield. Core's helper.
+    bool HasActiveHealthAndShieldMutator() const;
     // From 6.30 (Food Fight's OpposingAirCraftForEachTeam): a bus path for each of the playlist's teams, in their order,
     // and the line between them, along which the Barrier mutator's wall stands. Replicated.
     DefineUStructArrayProperty(FAircraftFlightInfo, TeamFlightPaths)

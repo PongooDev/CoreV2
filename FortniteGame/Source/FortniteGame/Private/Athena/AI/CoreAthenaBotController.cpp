@@ -2283,16 +2283,7 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
     // the step runs here once its pawn is possessed, after the admin panel's health and the modifiers, as for a player.
     // Only with such a mutator active, so other playlists, and builds before 6.01 that lack the class, call nothing.
     AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(GameStateObject);
-    static UClass* const HealthAndShieldClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_HealthAndShield");
-    const TArray<UObject*>* const MutatorList = GameState && HealthAndShieldClass ? GameState->GetGameplayMutatorList() : nullptr;
-    bool bHealthAndShieldMutator = false;
-    for (int32_t Index = 0; MutatorList && Index < MutatorList->Num() && !bHealthAndShieldMutator; ++Index)
-    {
-        const UObject* const Mutator = (*MutatorList)[Index];
-        bHealthAndShieldMutator = Mutator && Mutator->IsA(HealthAndShieldClass)
-            && (!AFortAthenaMutator::HasMutatorActive() || reinterpret_cast<const AFortAthenaMutator*>(Mutator)->bMutatorActive);
-    }
-    AAIController* const AIController = bHealthAndShieldMutator ? Controller.Get() : nullptr;
+    AAIController* const AIController = GameState && GameState->HasActiveHealthAndShieldMutator() ? Controller.Get() : nullptr;
     if (AIController && GameState->ApplyMutatorHealthAndShield(AIController))
     {
         static int32_t LoggedHealthAndShield = 0;

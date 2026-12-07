@@ -166,6 +166,28 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         BotState->ApplyCharacterCustomization(BotPlayerPawn);
     }
 
+    // The playlist's health and shield mutator (11.31 CL-10800459 Battle Lab: PlaygroundMutator_HeathAndShield, ForceOverride
+    // MaxHealth/StartingHealth/MaxShield 100), which the last step of AFortGameModeAthena::RestartPlayer (0x1542B40) gives
+    // a restarted player's pawn (the game state's 0x15717F0). A bot from the server bot manager's SpawnBot (a Bot
+    // Grenade's) is never restarted, and its configure's own attribute step (0x12A6FD0: the pawn's ResetGameplayAttributes,
+    // which skips a bIsABot player state, then the hero's homebase effects) left the pawn at health 0, so it stood dead
+    // (#982). Best guess at Epic's site: the bot's configure, once its pawn is set up, as a player's restart ends.
+    // Only with such a mutator active, as Core's backport bots do it.
+    UWorld* const BotWorld = BotPawn ? GetWorld() : nullptr;
+    AFortGameStateAthena* const BotGameState = BotWorld ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(BotWorld->GetGameState())) : nullptr;
+    if (BotGameState && BotGameState->HasActiveHealthAndShieldMutator())
+    {
+        const float HealthBefore = BotPawn->GetHealth();
+        const bool bApplied = BotGameState->ApplyMutatorHealthAndShield(this);
+        static int32_t LoggedHealthAndShield = 0;
+        if (LoggedHealthAndShield < 3)
+        {
+            ++LoggedHealthAndShield;
+            Log::Info(L"Phoebe: {}'s pawn {} the playlist's health and shield mutator's values (health {:.0f} -> {:.0f} of {:.0f}, shield {:.0f} of {:.0f})", GetName().ToStdString(),
+                bApplied ? L"has" : L"didn't get", HealthBefore, BotPawn->GetHealth(), BotPawn->GetMaxHealth(), BotPawn->GetShield(), BotPawn->GetMaxShield());
+        }
+    }
+
     static int32_t Logged = 0;
     if (Logged < 3)
     {
@@ -194,26 +216,6 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
                 BotPawn ? BotPawn->GetName().ToStdString() : L"no pawn", BotInventory ? ItemsToGive.Num() : 0,
                 PickaxeWeapon && Equipped ? reinterpret_cast<UObject*>(PickaxeWeapon)->GetName().ToStdString() : L"nothing",
                 FFortAthenaLoadout::HasDances() ? CosmeticLoadoutBC.Dances.Num() : -1);
-        }
-    }
-    // Diagnostic (#982): the first four bots spawned after the warmup without the bus.
-    static int32_t MidMatchSpawns = 0;
-    UWorld* const World = !bAlreadyConfigured && !IsWarmup(this) && BotPawn && MidMatchSpawns < 4 ? GetWorld() : nullptr;
-    if (World)
-    {
-        ++MidMatchSpawns;
-        const TWeakObjectPtr<AActor> WeakBot(reinterpret_cast<AActor*>(this));
-        const FVector SpawnLocation = reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation();
-        for (const int32_t Seconds : { 5, 20, 45 })
-        {
-            FTimerHandle Handle;
-            World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakBot, SpawnLocation, Seconds]()
-            {
-                if (AActor* const Bot = WeakBot.Get())
-                {
-                    reinterpret_cast<AFortAthenaAIBotController*>(Bot)->LogMidMatchSpawnState(SpawnLocation, Seconds);
-                }
-            }), static_cast<float>(Seconds), false);
         }
     }
 #endif
@@ -379,72 +381,6 @@ namespace
         const int32_t Points = PointsProperty ? PointsProperty->ContainerPtrToValuePtr<TArray<FVector>>(Path)->Num() : -1;
         return std::format(L"{} {:.0f} cm ({} points)", Ask(L"IsPartial", false) ? L"partial" : L"complete", Ask(L"GetPathLength", -1.0f), Points);
     }
-#endif
-}
-
-void AFortAthenaAIBotController::LogMidMatchSpawnState(const FVector& SpawnLocation, int32_t SecondsAfter)
-{
-#if WITH_SERVER_CODE
-    AActor* const Self = reinterpret_cast<AActor*>(this);
-    UObject* const Blackboard = BlackboardOf(Self);
-    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
-    const auto Key = [Blackboard](const wchar_t* Name) { return BlackboardEnum(Blackboard, FName(Name)); };
-    const auto Bool = [Blackboard](const wchar_t* Name) { return BlackboardBool(Blackboard, FName(Name)); };
-    std::wstring PawnState = L"no pawn";
-    if (BotPawn)
-    {
-        const FVector Location = reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation();
-        UCharacterMovementComponent* const Movement = static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement);
-        UObject* const WorldContext = reinterpret_cast<UObject*>(GetWorld());
-        FVector OnNavMesh;
-        const bool bOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(WorldContext, Location, OnNavMesh, nullptr, FVector(200.0f, 200.0f, 500.0f));
-        // The nearest player's pawn, and the way there as the bot's agent finds it.
-        AActor* Nearest = nullptr;
-        float NearestDistance = 0.0f;
-        for (AActor* const Player : UGameplayStatics::GetAllActorsOfClass(WorldContext, AFortPlayerControllerAthena::StaticClass()))
-        {
-            AActor* const PlayerPawn = reinterpret_cast<AActor*>(static_cast<APawn*>(reinterpret_cast<AController*>(Player)->Pawn));
-            const float Distance = PlayerPawn ? FVector(PlayerPawn->GetTransform().GetLocation() - Location).Size() : 0.0f;
-            if (PlayerPawn && (!Nearest || Distance < NearestDistance))
-            {
-                Nearest = PlayerPawn;
-                NearestDistance = Distance;
-            }
-        }
-        AFortWeapon* const Weapon = AFortPawn::HasCurrentWeapon() ? static_cast<AFortWeapon*>(BotPawn->CurrentWeapon) : nullptr;
-        PawnState = std::format(L"{} at ({:.0f}, {:.0f}, {:.0f}) {} the navmesh, {:.0f} m from its spawn, speed {:.0f}, movement {}/{}; health {:.0f}, shield {:.0f}, DBNO {}, dead {}, holds {}; nearest player {} m: {}",
-            reinterpret_cast<UObject*>(BotPawn)->GetName().ToStdString(), Location.X, Location.Y, Location.Z, bOnNavMesh ? L"on" : L"off",
-            FVector(Location - SpawnLocation).Size() / 100.0f, reinterpret_cast<AActor*>(BotPawn)->GetVelocity().Size(),
-            Movement ? static_cast<int32_t>(Movement->MovementMode) : -1, Movement ? static_cast<int32_t>(Movement->CustomMovementMode) : -1,
-            BotPawn->GetHealth(), BotPawn->GetShield(), BotPawn->bIsDBNO ? 1 : 0, BotPawn->IsDead() ? 1 : 0,
-            Weapon ? reinterpret_cast<UObject*>(Weapon)->GetName().ToStdString() : std::wstring(L"nothing"),
-            Nearest ? std::format(L"{:.0f}", NearestDistance / 100.0f) : std::wstring(L"-"),
-            Nearest ? DescribePath(Self, Location, Nearest->GetTransform().GetLocation(), nullptr) : std::wstring(L"not asked"));
-    }
-    // Its team: who else is on it, standing (as a knock asks), and what the game mode says about DBNO and respawns.
-    AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
-    AFortTeamInfo* const Team = State ? static_cast<AFortTeamInfo*>(State->PlayerTeam) : nullptr;
-    int32_t Members = -1;
-    int32_t Standing = 0;
-    if (Team && AFortTeamInfo::HasTeamMembers())
-    {
-        Members = Team->TeamMembers.Num();
-        for (AController* const Member : Team->TeamMembers)
-        {
-            AFortPawn* const MemberPawn = Member && Member != reinterpret_cast<AController*>(this) ? Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Member->Pawn))) : nullptr;
-            Standing += MemberPawn && !MemberPawn->bIsDBNO && !MemberPawn->IsDead() ? 1 : 0;
-        }
-    }
-    UWorld* const World = GetWorld();
-    AFortGameModeAthena* const GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
-    Log::Info(L"Phoebe (#982 diagnostic): {} {} s after its configure: tree {}; keys GamePhase {}, landed {}, in bus {}, DBNO {}, alert {}, launched {}; {}; team {} ({}, {} members, {} others standing), squad {}; game mode: DBNO {}, respawn {}; {}",
-        GetName().ToStdString(), SecondsAfter, IsBrainRunning(Self) ? L"running" : L"stopped", Key(L"AIEvaluator_Global_GamePhase"),
-        Bool(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey"), Bool(L"AIEvaluator_Global_IsInBus"), Bool(L"AIEvaluator_Global_DBNO"), Key(L"AIEvaluator_Global_AlertLevel"),
-        Key(L"AIEvaluator_CharacterLaunched_ExecutionStatus"), PawnState, State ? static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)) : -1,
-        Team ? reinterpret_cast<UObject*>(Team)->GetName().ToStdString() : std::wstring(L"no team info"), Members, Standing,
-        State && AFortPlayerStateAthena::HasSquadId() ? static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)) : -1,
-        GameMode && State ? (GameMode->GetDBNOEnabled(State) ? 1 : 0) : -1, GameMode && State ? (GameMode->IsRespawningAllowed(State) ? 1 : 0) : -1,
-        UAthenaNavSystem::DescribeNavigationData(World));
 #endif
 }
 

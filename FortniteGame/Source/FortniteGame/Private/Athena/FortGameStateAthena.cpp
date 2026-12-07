@@ -304,6 +304,22 @@ bool AFortGameStateAthena::ApplyMutatorHealthAndShield(AController* Controller)
 #endif
 }
 
+bool AFortGameStateAthena::HasActiveHealthAndShieldMutator() const
+{
+    static UClass* const HealthAndShieldClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_HealthAndShield");
+    const TArray<UObject*>* const MutatorList = HealthAndShieldClass ? GetGameplayMutatorList() : nullptr;
+    for (int32_t Index = 0; MutatorList && Index < MutatorList->Num(); ++Index)
+    {
+        const UObject* const Mutator = (*MutatorList)[Index];
+        if (Mutator && Mutator->IsA(HealthAndShieldClass)
+            && (!AFortAthenaMutator::HasMutatorActive() || reinterpret_cast<const AFortAthenaMutator*>(Mutator)->bMutatorActive))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool AFortGameStateAthena::GetMutatorGravityData(FGravityMovementData& OutData) const
 {
     // As 0xD4D100: each active mutator of the list in turn, the first answer kept. Only the gravity mutator answers in

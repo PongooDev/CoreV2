@@ -4832,6 +4832,22 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
     {
         return false;
     }
+    // 11.31 (CL-10800459) moved ServerBotManagerClass to the game mode and cut the manager's making out entirely: the bots
+    // mutator's BeginPlay (0x16414A0) only reads the game mode's ServerBotManager (+0x12E8) and, when there is one, calls
+    // SetBotMutator; nothing but the constructors writes +0x12E8 and no stub of the call is left. 🟡 Best guess: Epic's
+    // game mode makes it from its own class before the match starts; Core makes it once the playlist (and its bots
+    // mutator) is in, and hands it the mutator itself (Core's SetBotMutator, which also starts the services 11.30 needed).
+    // Not copied: the mutator's bBotHostileToHumanPlayersOnly into the manager (+0x1D8, unreflected), which BeginPlay
+    // does only when the manager already exists.
+    if (HasServerBotManagerClass() && !AFortAthenaMutator_Bots::HasServerBotManagerClass() && !GetServerBotManager() && FCoreAthenaBotManager::HasNativePlayerBots()
+        && UFortServerBotManagerAthena::IsAvailable() && AFortAthenaMutator_Bots::IsAvailable())
+    {
+        const auto BotMutators = UGameplayStatics::GetAllActorsOfClass(this, AFortAthenaMutator_Bots::StaticClass());
+        if (BotMutators.Num() > 0)
+        {
+            CreateServerBotManager(nullptr, reinterpret_cast<AFortAthenaMutator_Bots*>(BotMutators[0]));
+        }
+    }
     // The bots mutator's BeginPlay waits for the match assignment's broadcast to build its spawning infos and bot count
     // (InitializeMMRInfos), and spawns nothing while the assignment has no players. With no assignment the mutator is
     // given the one player a match needs (the bots fill the rest of the playlist's MaxPlayers) and run here once the
@@ -5043,8 +5059,10 @@ UObject* AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerC
     UFortServerBotManagerAthena* Manager = static_cast<UFortServerBotManagerAthena*>(GetServerBotManager());
     if (!Manager)
     {
-        UClass* ManagerClass = InServerBotManagerClass && InServerBotManagerClass->IsChildOf(UFortServerBotManagerAthena::StaticClass())
-            ? InServerBotManagerClass : UFortServerBotManagerAthena::StaticClass();
+        // 11.31+ keeps the class on the game mode.
+        UClass* const RequestedClass = InServerBotManagerClass ? InServerBotManagerClass : static_cast<UClass*>(ServerBotManagerClass);
+        UClass* ManagerClass = RequestedClass && RequestedClass->IsChildOf(UFortServerBotManagerAthena::StaticClass())
+            ? RequestedClass : UFortServerBotManagerAthena::StaticClass();
         Manager = NewObject<UFortServerBotManagerAthena>(reinterpret_cast<UObject*>(this), ManagerClass);
         if (!Manager)
         {

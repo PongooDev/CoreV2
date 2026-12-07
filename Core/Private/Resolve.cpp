@@ -15160,6 +15160,55 @@ bool Finder::ResolveLootDataTablesLive(ptrdiff_t GameDataLootTierDataTablesOffse
             SplitPackageIndex = SplitTierIndex + 1;
             SplitPackageCount = 1;
         }
+        // 11.31 (CL-10800459 0x152ABD0 slot 0x135, 0x152AB10 slot 0x136): the overrides ask the playlist for its tables
+        // through two neighbouring virtuals (call [r8+248h], [r8+250h]) instead of loading +0x1F0 and +0x218. The getters
+        // are the only pair of neighbouring Athena overrides over empty slots, alike in size, each with one virtual call,
+        // the second one slot after the first's.
+        if (SplitTierCount == 0)
+        {
+            const auto OnlyVirtualCall = [](uintptr_t Begin, uintptr_t End) -> int32_t
+            {
+                int32_t Found = -1;
+                int32_t Count = 0;
+                for (uintptr_t Address = Begin; Address + 6 <= End; ++Address)
+                {
+                    if (Byte(Address) == 0xFF && (Byte(Address + 1) & 0xF8) == 0x90 && (Byte(Address + 1) & 0x07) != 0x04)
+                    {
+                        Found = *reinterpret_cast<const int32_t*>(Address + 2);
+                        ++Count;
+                    }
+                }
+                return Count == 1 ? Found : -1;
+            };
+            int32_t PairCount = 0;
+            int32_t PairIndex = -1;
+            for (int32_t Slot = 0; Slot + 1 < Slots; ++Slot)
+            {
+                const uintptr_t First = reinterpret_cast<uintptr_t>(AthenaVTable[Slot]);
+                const uintptr_t Second = reinterpret_cast<uintptr_t>(AthenaVTable[Slot + 1]);
+                if (First == reinterpret_cast<uintptr_t>(GameModeVTable[Slot]) || Second == reinterpret_cast<uintptr_t>(GameModeVTable[Slot + 1])
+                    || !IsSharedEmptyBody(reinterpret_cast<uintptr_t>(GameModeVTable[Slot])) || !IsSharedEmptyBody(reinterpret_cast<uintptr_t>(GameModeVTable[Slot + 1])))
+                {
+                    continue;
+                }
+                const uintptr_t FirstEnd = BodyEnd(First, 0x200);
+                const uintptr_t SecondEnd = BodyEnd(Second, 0x200);
+                const int32_t FirstCall = FirstEnd ? OnlyVirtualCall(First, FirstEnd) : -1;
+                const int32_t SecondCall = SecondEnd ? OnlyVirtualCall(Second, SecondEnd) : -1;
+                if (FirstCall > 0 && SecondCall == FirstCall + 8 && FirstEnd - First == SecondEnd - Second)
+                {
+                    PairIndex = Slot;
+                    ++PairCount;
+                }
+            }
+            if (PairCount == 1)
+            {
+                SplitTierIndex = PairIndex;
+                SplitPackageIndex = PairIndex + 1;
+                SplitTierCount = 1;
+                SplitPackageCount = 1;
+            }
+        }
         if (SplitTierCount == 1 && SplitPackageCount == 1)
         {
             Natives::AFortGameMode_GetLootTierDataTablesIndex = SplitTierIndex;
@@ -27524,6 +27573,8 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
         // (0x67ECFD0, addressed three times) keep their shapes and the class tracker's offsets.
         CostLogs = Finder::StringRefs(L"FFortCreativeBudgetTracker: Could not find asset  costs for '%s'");
     }
+    // 11.31 (CL-10800459 0x1963B80) costs a batch of assets and no longer addresses a cost table; nothing of Core reads
+    // the table, so the move tool doesn't need it (logged only).
     const uintptr_t AssetCost = CostLogs.empty() ? 0 : Finder::FunctionStart(CostLogs.front());
     const FCalls AssetCostRefs = AssetCost ? Finder::DecodedRipReferences(AssetCost) : FCalls{};
     for (const auto& [Instruction, Global] : AssetCostRefs)
@@ -27735,7 +27786,7 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
         Rva(Natives::ABuildingSMActor_ApplySavedSupportStatus), Rva(Natives::ABuildingSMActor_AddToStructuralGrid), Rva(Natives::ABuildingSMActor_PrepareForMove),
         Rva(reinterpret_cast<uintptr_t>(Natives::BuildingActorRelevancyChanged)), Natives::ABuildingActor_ResolveCollisionTouchesIndex, Natives::AActor_GetComponentsBoundingBoxIndex);
     return Natives::AFortCreativeMoveTool_DetermineActorMoveMode && Natives::AFortCreativeMoveTool_GetInteractionBehaviorForActor
-        && Natives::AFortCreativeMoveTool_IsOverlappingIdenticalActor && Natives::FFortCreativeBudgetTracker_CanAddActors && Natives::FortCreativeAssetCosts
+        && Natives::AFortCreativeMoveTool_IsOverlappingIdenticalActor && Natives::FFortCreativeBudgetTracker_CanAddActors
         && Natives::LevelSave_CreateTemplate && Natives::LevelSave_ApplyTemplate && Natives::KismetSystemLibrary_ConfigureCollisionParams
         && Natives::UWorld_LineTraceSingleByChannel && Natives::UWorld_LineTraceMultiByChannel && Natives::ABuildingSMActor_ApplySavedSupportStatus
         && Natives::ABuildingSMActor_AddToStructuralGrid && Natives::ABuildingSMActor_PrepareForMove && Natives::BuildingActorRelevancyChanged && Natives::ABuildingActor_ResolveCollisionTouchesIndex >= 0

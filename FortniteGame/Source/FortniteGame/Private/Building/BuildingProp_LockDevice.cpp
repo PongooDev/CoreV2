@@ -29,7 +29,7 @@ void ABuildingProp_LockDevice::LockObject(AController* ControllerInstigator)
         return;
     }
     // OnRep_CurrentLockState reads InteractionCollisionComponent without a check.
-    if (!InteractionCollisionComponent || CurrentLockState == ELockState::LOCKED)
+    if (!HasInteractionCollision() || CurrentLockState == ELockState::LOCKED)
     {
         return;
     }
@@ -44,7 +44,7 @@ void ABuildingProp_LockDevice::LockObject(AController* ControllerInstigator)
 void ABuildingProp_LockDevice::UnlockObject(AController* ControllerInstigator)
 {
 #if WITH_SERVER_CODE
-    if (Role != ROLE_Authority || !InteractionCollisionComponent || CurrentLockState == ELockState::UNLOCKED)
+    if (Role != ROLE_Authority || !HasInteractionCollision() || CurrentLockState == ELockState::UNLOCKED)
     {
         return;
     }
@@ -113,7 +113,7 @@ void ABuildingProp_LockDevice::HandleLockableObjectDestruction(AActor* ActorDest
     OnRep_LockableObject();
     // Core's: with its door gone the device unlocks, so its box stops blocking interaction where the door stood
     // (21.40's flow for this isn't exported; it adds bLockableActorDeletedDuringWorldRollback, which 11.00 lacks).
-    if (InteractionCollisionComponent && CurrentLockState == ELockState::LOCKED)
+    if (HasInteractionCollision() && CurrentLockState == ELockState::LOCKED)
     {
         SetLockState(ELockState::UNLOCKED);
     }
@@ -174,6 +174,18 @@ void ABuildingProp_LockDevice::OnRep_LockableObject()
 {
     Reflection::FParams Params(StaticFunction_OnRep_LockableObject());
     Params.Call(this);
+}
+
+// 11.00-11.31: the one box OnRep_CurrentLockState dereferences unchecked. 11.40 (CL-11039906) has the
+// InteractionCollisionComponents array instead, which OnRep_CurrentLockState (0x17E07C0, through 0x17EA350) walks with a
+// null check per box, so an empty one doesn't hold the lock back.
+bool ABuildingProp_LockDevice::HasInteractionCollision() const
+{
+    if (Member_InteractionCollisionComponent.IsAvailable())
+    {
+        return InteractionCollisionComponent != nullptr;
+    }
+    return Member_InteractionCollisionComponents.IsAvailable();
 }
 
 void ABuildingProp_LockDevice::SetLockState(ELockState NewLockState)
@@ -312,7 +324,7 @@ void ABuildingProp_LockDevice::HookVTables()
 #if WITH_SERVER_CODE
     // 11.00 adds the device.
     UClass* Class = StaticClass();
-    if (!Class || !FindStaticFunction_LockObject() || !FindStaticFunction_OnRep_CurrentLockState() || !Member_InteractionCollisionComponent.IsAvailable() || !Member_CurrentLockState.IsAvailable())
+    if (!Class || !FindStaticFunction_LockObject() || !FindStaticFunction_OnRep_CurrentLockState() || !HasInteractionCollisionMember() || !Member_CurrentLockState.IsAvailable())
     {
         return;
     }

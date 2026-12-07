@@ -37,6 +37,8 @@ class ABuildingProp_LockDevice : public ABuildingSMActor
 
 public:
     DefineUProperty(UBoxComponent*, InteractionCollisionComponent)
+    // 11.40 (CL-11039906) replaces the one box with an array (SDK +0xB30, where 11.31 had the single component).
+    DefineUProperty(TArray<UBoxComponent*>, InteractionCollisionComponents)
     DefineUProperty(AActor*, LockableObject)
     DefineUProperty(ELockState, CurrentLockState)
 
@@ -59,6 +61,8 @@ public:
     DECLARE_FUNCTION(execHandleLockableObjectDestruction);
 
 private:
+    static bool HasInteractionCollisionMember() { return Member_InteractionCollisionComponent.IsAvailable() || Member_InteractionCollisionComponents.IsAvailable(); }
+    bool HasInteractionCollision() const;
     void SetLockState(ELockState NewLockState);
     void SetDoorOpen(bool bOpen, AController* ControllerInstigator);
 

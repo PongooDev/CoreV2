@@ -1044,7 +1044,7 @@ namespace
 #endif
 }
 
-int32_t AFortAthenaAIBotController::FindSlotFor(UFortWorldItem* Item) const
+int32_t AFortAthenaAIBotController::FindSlotFor(UFortWorldItem* Item, bool bAsLootEvaluator) const
 {
 #if WITH_SERVER_CODE
     UProperty* const Property = SlotItemsProperty();
@@ -1052,6 +1052,21 @@ int32_t AFortAthenaAIBotController::FindSlotFor(UFortWorldItem* Item) const
     if (!Property || !Definition)
     {
         return -1;
+    }
+    // A picked-up item is judged by the build's own check, the one its loot evaluator asked before the bot went for it.
+    // Where Core's rules below disagreed with it (another rating or tie-break), the bot dropped what the evaluator still
+    // wanted, went back for the new pickup, and took and dropped it about once a second (12.00, 11.30, 11.40).
+    if (bAsLootEvaluator && Natives::AFortAthenaAIBotController_ShouldPickupItem && !IsHarvestingTool(Definition))
+    {
+        int32_t Slot = -1;
+        if (!Natives::AFortAthenaAIBotController_ShouldPickupItem(const_cast<AFortAthenaAIBotController*>(this), Item, &Slot))
+        {
+            return -1;
+        }
+        if (Slot >= 0 && Slot < Property->ArrayDim)
+        {
+            return Slot;
+        }
     }
     const FFortBotInventoryInfo* const Slots = Property->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
     const uint8_t ItemType = static_cast<uint8_t>(Definition->ItemType);
@@ -1097,7 +1112,7 @@ int32_t AFortAthenaAIBotController::FindSlotFor(UFortWorldItem* Item) const
 #endif
 }
 
-UFortWorldItem* AFortAthenaAIBotController::PlaceInSlots(UFortWorldItem* Item)
+UFortWorldItem* AFortAthenaAIBotController::PlaceInSlots(UFortWorldItem* Item, bool bAsLootEvaluator)
 {
 #if WITH_SERVER_CODE
     UProperty* const Property = SlotItemsProperty();
@@ -1109,7 +1124,7 @@ UFortWorldItem* AFortAthenaAIBotController::PlaceInSlots(UFortWorldItem* Item)
     // Every item that is moved left its slot to one the slot prefers, so this ends; the limit is only a guard.
     for (int32_t Moves = 0; Item && Moves < 32; ++Moves)
     {
-        const int32_t Index = FindSlotFor(Item);
+        const int32_t Index = FindSlotFor(Item, bAsLootEvaluator);
         if (Index < 0)
         {
             return Item;
@@ -1248,7 +1263,7 @@ bool AFortAthenaAIBotController::SwapForBetterItem(UFortWorldItem* NewItem)
             return true;
         }
     }
-    UFortWorldItem* const Out = PlaceInSlots(NewItem);
+    UFortWorldItem* const Out = PlaceInSlots(NewItem, true);
     if (!Out)
     {
         return true;
@@ -1270,6 +1285,13 @@ bool AFortAthenaAIBotController::SwapForBetterItem(UFortWorldItem* NewItem)
         BotPawn->RemoveAbilityWeapon(Held);
     }
     BotInventory->RemoveWorldItem(Out);
+    static int32_t Logged = 0;
+    if (Logged < 20)
+    {
+        ++Logged;
+        Log::Info(L"Phoebe: {} drops {} ({})", GetName().ToStdString(), reinterpret_cast<UObject*>(DefinitionOf(Out))->GetName().ToStdString(),
+            Out == NewItem ? L"the one it picked up: no slot wants it" : L"swapped out for the one it picked up");
+    }
     TossAtFeet(BotPawn, *Copy);
     EntryStruct->DestroyStruct(Copy);
     return Out != NewItem;

@@ -396,6 +396,12 @@ namespace Natives
     // that hands the droppable items it gathered, PlayerBotPawn and Inventory to the shared empty function.
     // Finder::ResolvePhoebeLootLive.
     inline uint8_t* AFortAthenaAIBotController_DropItemsOnDeathCall = nullptr;
+    // 11.00+: the bot controller's check whether it wants an item, and the slot it goes in (OutSlot -1 for none or a stack
+    // it tops up): 12.00 CL-11556442 0x1538590 (11.11 CL-10082788 0x10CC870). Its name isn't in the 21.40 PDB; Core's
+    // best guess. The loot evaluator's EvaluateNearestLoots asks it for each pickup near the bot (on the bot's
+    // CachedWorldItem made from the pickup's first entry) and blacklists what it refuses; the writer that used it on a
+    // pickup's arrival is compiled out. Finder::ResolvePhoebeLootLive.
+    inline bool (*AFortAthenaAIBotController_ShouldPickupItem)(void* Bot, UFortWorldItem* Item, int32_t* OutSlot) = nullptr;
     // 11.00: UFortAthenaAIBotEvaluator_Loot's initialisation (own slot 0x48; CL-9562734 0x12405B0, CL-9603448 0x1240C70)
     // stores the server bot manager in CachedServerManager from a call to the shared `xor eax, eax; ret` (0x124076B,
     // CL-9603448 0x1240E2B; the behavior tree component in rcx). Finder::EvaluatorServerBotManagerCall.

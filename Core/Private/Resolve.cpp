@@ -24508,7 +24508,54 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
         }
     }
 
-    bResolved = Natives::FAILootOctree_AddLootActor || Natives::UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea || Natives::AFortAthenaAIBotController_DropItemsOnDeathCall;
+    // The bot controller's check whether it wants an item and in which slot (Natives::AFortAthenaAIBotController_
+    // ShouldPickupItem): its one caller left is UFortAthenaAIBotEvaluator_Loot's EvaluateNearestLoots (one of the
+    // functions with the "AddLootElementToBlacklist: Loot already present in permanent" log; 12.00 CL-11556442
+    // 0x16DFA29 in 0x16DF640 -> 0x1538590): `mov rcx, [rdi+50h] (the bot); lea r8, [rbp+OutSlot]; mov rdx, rax (CachedWorldItem);
+    // call; test al, al`.
+    {
+        uintptr_t Found = 0;
+        int32_t Matches = 0;
+        std::vector<uintptr_t> Owners;
+        for (const uintptr_t Ref : Finder::StringRefs(L"UFortAthenaAIBotEvaluator_Loot::AddLootElementToBlacklist: Loot already present in permanent blacklist"))
+        {
+            const uintptr_t Owner = Finder::FunctionStart(Ref);
+            if (Owner && std::find(Owners.begin(), Owners.end(), Owner) == Owners.end())
+            {
+                Owners.push_back(Owner);
+            }
+        }
+        for (const uintptr_t Owner : Owners)
+        {
+            const uintptr_t End = Finder::FunctionEnd(Owner);
+            for (uintptr_t At = Owner; At + 17 <= End; ++At)
+            {
+                // mov rcx, [reg+disp8] (not rsp); lea r8, [rbp+disp8] or [rsp+disp8]; mov rdx, rax; call rel32; test al, al.
+                if (Byte(At) != 0x48 || Byte(At + 1) != 0x8B || (Byte(At + 2) & 0xF8) != 0x48 || Byte(At + 2) == 0x4C || Byte(At + 4) != 0x4C || Byte(At + 5) != 0x8D)
+                {
+                    continue;
+                }
+                const uintptr_t AfterLea = Byte(At + 6) == 0x45 ? At + 8 : (Byte(At + 6) == 0x44 && Byte(At + 7) == 0x24 ? At + 9 : 0);
+                if (AfterLea && AfterLea + 10 <= End && Byte(AfterLea) == 0x48 && Byte(AfterLea + 1) == 0x8B && Byte(AfterLea + 2) == 0xD0 && Byte(AfterLea + 3) == 0xE8
+                    && Byte(AfterLea + 8) == 0x84 && Byte(AfterLea + 9) == 0xC0)
+                {
+                    ++Matches;
+                    Found = Finder::RelativeTarget(AfterLea + 3, 1, 5);
+                }
+            }
+        }
+        if (Matches == 1 && IsInText(Found))
+        {
+            Natives::AFortAthenaAIBotController_ShouldPickupItem = reinterpret_cast<decltype(Natives::AFortAthenaAIBotController_ShouldPickupItem)>(Found);
+            Log::Info(L"Finder: the bot controller's item check the loot evaluator asks (ShouldPickupItem) at 0x{:X}", Found - Finder::ImageBase());
+        }
+        else
+        {
+            Log::Info(L"Finder: the bot controller's item check (ShouldPickupItem) not found ({} candidates), a bot's pickups go to the slots by Core's rules", Matches);
+        }
+    }
+
+    bResolved =Natives::FAILootOctree_AddLootActor || Natives::UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea || Natives::AFortAthenaAIBotController_DropItemsOnDeathCall;
     return bResolved;
 }
 

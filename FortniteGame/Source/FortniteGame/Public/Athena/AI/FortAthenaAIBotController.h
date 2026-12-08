@@ -75,8 +75,9 @@ public:
     // shotgun, 2 shotgun or rifle, 3 rifle, 4 sniper or a consumable, 5 a consumable), no weapon with the ammo of one it
     // has unless better, else a free slot, else the worst of those it is better than. The slots have to be laid out that
     // way: filled in the order things were picked up, the evaluator wanted the weapon the bot had just dropped for want of
-    // room, and the bot took and dropped it about once a second for good (#917).
-    int32_t FindSlotFor(UFortWorldItem* Item) const;
+    // room, and the bot took and dropped it about once a second for good (#917). bAsLootEvaluator (a pickup's give): the
+    // build's own check decides first where it is found (Natives::AFortAthenaAIBotController_ShouldPickupItem).
+    int32_t FindSlotFor(UFortWorldItem* Item, bool bAsLootEvaluator = false) const;
     // What the bot controller's pawn-death handler (Natives::AFortAthenaAIBotController_DropItemsOnDeathCall) hands the
     // compiled-out drop (Core's name; 21.40 names none): the droppable items it gathered (bCanBeDropped and its drop
     // rule), the dead PlayerBotPawn and the bot's Inventory. Each item leaves the inventory as a pickup tossed onto the
@@ -157,7 +158,7 @@ public:
 
 private:
     // Puts Item in its slot and moves on what was there; the item that ends up without one, null when all have theirs.
-    UFortWorldItem* PlaceInSlots(UFortWorldItem* Item);
+    UFortWorldItem* PlaceInSlots(UFortWorldItem* Item, bool bAsLootEvaluator = false);
 
     // 21.40's AFortAthenaAIBotController::OnPossesedPawnDied (a UFUNCTION bound to the pawn's OnDied in OnPossess): the
     // bot's player state stores its death as a player's does (FDeathInfo through the player state's own store), which

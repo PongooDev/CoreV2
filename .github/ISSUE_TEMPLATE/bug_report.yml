@@ -97,6 +97,7 @@ body:
       label: Mode
       options:
         - Battle Royale
+        - Creative
         - Save the World
         - Lobby / menus
     validations:

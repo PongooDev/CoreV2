@@ -195,6 +195,10 @@ public:
     // The kills of the player's whole team (not replicated): 21.40's AFortPlayerStateAthena::SetKillScore keeps it for
     // each of the team's players.
     DefineUProperty(int32_t, TeamKillScore)
+    // 11.00+: the season level the squad banner (AthenaTeamMemberInfo) shows; its OnRep updates the banner only once it is
+    // above 0, so until the server sets it the banner keeps its designer text (300000).
+    DefineUProperty(int32_t, SeasonLevelUIDisplay)
+    static bool HasSeasonLevelUIDisplay() { return StaticClass() && Member_SeasonLevelUIDisplay.IsAvailable(); }
     // Score Royale's (5.30): the player's points, the sum of what their scoring events gave (AFortPlayerStateAthena
     // 0xC4B5A0 counts a container's or coin's, 0xC3C460 prices it from the playlist's ScoringData) and their eliminations'
     // (0xC3C540, which adds what it gained to the player's AFortTeamInfoAthena score).

@@ -31,6 +31,7 @@
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "McpProfile.h"
 #include "Missions/FortMission.h"
 #include "Natives.h"
 #include "Online/FortMcpProfileAthena.h"
@@ -2985,6 +2986,41 @@ void UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager(UFortQuest
         }
         Log::Info(L"XP events: {} registered with {}{}", GetOuter() ? GetOuter()->GetName().ToStdString() : std::wstring(), QuestManager->GetName().ToStdString(),
             InitRestedXpFunction ? std::format(L", {} Supercharged XP (x{})", static_cast<int32_t>(RestXP), Multiplier) : std::wstring());
+
+        // 11.00+: Epic's server binds OnProfileUpdated (intact, 12.00 0x...418A90: SeasonLevelUIDisplay = max(itself, the
+        // AthenaProfile's level stat)) to the athena profile's changes; the binding went with the server code (12.00 has no
+        // "&UFortPlayerControllerAthenaXPComponent::OnProfileUpdated" AddDynamic name, and nothing else sets the level on a
+        // player's state). Without it the squad banner keeps its designer text, 300000. Bound here, where the server's XP
+        // component starts, to the delegate Core has for the profile's stats (the level is one); an answer already in is
+        // read now.
+        UFunction* const ProfileUpdatedFunction = FindStaticFunction_OnProfileUpdated();
+        AFortPlayerController* const Controller = Owner && AFortPlayerController::HasAthenaProfile() ? Cast<AFortPlayerController>(Owner) : nullptr;
+        UObject* const ProfileObject = Controller ? static_cast<UObject*>(Controller->AthenaProfile) : nullptr;
+        UMcpProfile* const Profile = ProfileObject && UMcpProfile::StaticClass() && ProfileObject->IsA(UMcpProfile::StaticClass()) ? static_cast<UMcpProfile*>(ProfileObject) : nullptr;
+        if (ProfileUpdatedFunction && AFortPlayerStateAthena::HasSeasonLevelUIDisplay() && Profile)
+        {
+            UMcpProfile::FOnItemsUpdated* const StatsUpdated = Profile->GetItemsUpdatedDelegate();
+            if (StatsUpdated)
+            {
+                StatsUpdated->AddUObject(this, &UFortPlayerControllerAthenaXPComponent::HandleAthenaProfileUpdated);
+            }
+            if (Profile->ProfileRevision >= 0)
+            {
+                ProcessEvent(ProfileUpdatedFunction, nullptr);
+            }
+            Log::Info(L"XP events: {}'s season level for the squad banner from their athena profile ({}{})", Controller->GetName().ToStdString(),
+                Profile->ProfileRevision >= 0 ? L"read now" : L"not in yet", StatsUpdated ? L", and on each stats change" : L"; no stats delegate, so only now");
+        }
+    }
+#endif
+}
+
+void UFortPlayerControllerAthenaXPComponent::HandleAthenaProfileUpdated(int64_t UpdateArgument)
+{
+#if WITH_SERVER_CODE
+    if (UFunction* const ProfileUpdatedFunction = FindStaticFunction_OnProfileUpdated())
+    {
+        ProcessEvent(ProfileUpdatedFunction, nullptr);
     }
 #endif
 }

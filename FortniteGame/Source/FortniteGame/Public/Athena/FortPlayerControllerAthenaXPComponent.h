@@ -83,6 +83,8 @@ class UFortPlayerControllerAthenaXPComponent : public UObject
     DefineUFunction(OnMatchResultsReported)
     // Bound to the controller's OnQuestObjectiveStateChanged (FortQuestManager.cpp, RegisterWithQuestManager).
     DefineUFunction(QuestObjectiveUpdated)
+    // Intact (12.00 0x...418A90): the player state's SeasonLevelUIDisplay from the controller's AthenaProfile level stat.
+    DefineUFunction(OnProfileUpdated)
 
 public:
     DefineUStructArrayProperty(FAthenaAccolades, PlayerAccolades)
@@ -99,6 +101,8 @@ public:
     // controller's OnQuestObjectiveStateChanged, and sets bRegisteredWithQuestManager (FortQuestManager.cpp, where the
     // delegates are).
     void RegisterWithQuestManager(UFortQuestManager* QuestManager);
+    // Server: the athena profile's stats changed (UMcpProfile::GetItemsUpdatedDelegate); runs OnProfileUpdated.
+    void HandleAthenaProfileUpdated(int64_t UpdateArgument);
     // Server: the Supercharged XP the match's XP events took (EndBattleRoyaleGame's RestedXPAccum); TotalXpEarned
     // includes it.
     int32_t GetRestedXPAccum() const;

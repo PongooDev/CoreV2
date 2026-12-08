@@ -140,6 +140,9 @@ public:
     // +0x108 on 7.00, 0x12AB7FF), which ServerLoadPlotForPortal finds their plot items in.
     DefineUProperty(UObject*, CreativeModeProfile)
     static bool HasCreativeModeProfile() { return StaticClass() && Member_CreativeModeProfile.IsAvailable(); }
+    // The player's athena profile (UFortMcpProfileAthena), which the XP component's OnProfileUpdated reads.
+    DefineUProperty(UObject*, AthenaProfile)
+    static bool HasAthenaProfile() { return StaticClass() && Member_AthenaProfile.IsAvailable(); }
     // The player's gameplay stats (SelfRevives, RevivesFromTeammate, TeammateRevives, the damage, shots, distance and
     // materials the end-of-match screen shows, ...).
     DefineUProperty(UStatManager*, StatManager)

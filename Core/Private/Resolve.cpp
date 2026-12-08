@@ -24788,9 +24788,10 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
     // The team's place setter (1.9.1 0x435C20, 1.9 0x436600): the win's "mov edx, 1" call (place 1 for the winners). It
     // sets Place on each of TeamMembers and on the controller's player state through the player state's setter (1.9.1
     // 0x47AAD0: "mov [rcx + Place], edx").
-    const auto WritesPlace = [PlaceOffset](uintptr_t Function)
+    uintptr_t PlaceWindow = 0x20;
+    const auto WritesPlace = [PlaceOffset, &PlaceWindow](uintptr_t Function)
     {
-        for (uintptr_t Site = Function; Site < Function + 0x20; ++Site)
+        for (uintptr_t Site = Function; Site < Function + PlaceWindow; ++Site)
         {
             if (IsDisp32Access(Site, 0x89, -1, PlaceOffset))
             {
@@ -24924,6 +24925,24 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
             if (Place)
             {
                 Log::Info(L"Finder: RemoveFromAlivePlayers asks the mutators first (0x{:X}), then CheckWinConditionLastManStanding (0x{:X}), whose StartEndGamePhase is 0x{:X} (team place setter 0x{:X}, Place one call further down)",
+                    Rva(MutatorWinCheck), Rva(Call->second), Rva(StartEndGamePhase), Rva(Place));
+                SetTeamPlace = Place;
+                SoloWin = StartEndGamePhase;
+            }
+        }
+    }
+    // 12.00 (CL-11556442): the same chain (check 0x179BBC0, StartEndGamePhase 0x17D1B10, controller's setter 0x18516A0,
+    // team setter 0x18B16B0), but the member's setter (0x18B14C0) first reads the old Place and stores it at +0x24
+    // ("mov [rcx+0E6Ch], edx" at 0x18B14E4).
+    if (!SetTeamPlace && MutatorWinCheck)
+    {
+        PlaceWindow = 0x30;
+        for (auto Call = MutatorWinCheckCalls.rbegin(); !SetTeamPlace && Call != MutatorWinCheckCalls.rend(); ++Call)
+        {
+            const auto [StartEndGamePhase, Place] = FindThroughCheck(Call->second);
+            if (Place)
+            {
+                Log::Info(L"Finder: RemoveFromAlivePlayers asks the mutators first (0x{:X}), then CheckWinConditionLastManStanding (0x{:X}), whose StartEndGamePhase is 0x{:X} (team place setter 0x{:X}, Place set later in its member's setter)",
                     Rva(MutatorWinCheck), Rva(Call->second), Rva(StartEndGamePhase), Rva(Place));
                 SetTeamPlace = Place;
                 SoloWin = StartEndGamePhase;

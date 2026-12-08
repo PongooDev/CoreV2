@@ -25248,7 +25248,13 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
     {
         Log::Info(L"Finder: pawn-death handler: no TeamMembers fill; the game mode fills TeamMembers as players join teams (slot 0x{:X})", GameModeTeamJoinIndex);
     }
-    const bool bTeamMembersFillMissing = UpdateTeamMembersIndex < 0 && GameModeTeamJoinIndex < 0;
+    // From Chapter 2 (11.00 on; 12.00 CL-11556442 too) the controller has no TeamMembers: a team's controllers are
+    // AFortTeamInfo::TeamMembers, which the game's own team join fills, so there is no fill to find.
+    if (TeamMembersOffset <= 0)
+    {
+        Log::Info(L"Finder: pawn-death handler: the controller has no TeamMembers in this build (AFortTeamInfo::TeamMembers holds a team), so there is no TeamMembers fill");
+    }
+    const bool bTeamMembersFillMissing = TeamMembersOffset > 0 && UpdateTeamMembersIndex < 0 && GameModeTeamJoinIndex < 0;
     if (!GetDeathCause || bTeamMembersFillMissing || !OutlivedStore)
     {
         Log::Warning(L"Finder: pawn-death handler: {}{}{}not found, the restored handler goes without",
@@ -25379,6 +25385,38 @@ bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathC
             }
             const int32_t Disp = Byte(CauseStore + (bRsp ? 3 : 2));
             const int32_t Slot = Disp - static_cast<int32_t>(CauseInInfo);
+            if (bRbp && Disp >= 0x80)
+            {
+                // 12.00 (CL-11556442 0x1881730) stores the cause below rbp ("mov [rbp-7Fh], al", 0x1881DA4) but hands the
+                // same FDeathInfo over through rsp: "lea rdx, [rsp+70h]; mov rcx, rdi; call 0x18A1B60" (0x1881F5A), so
+                // the store is the first rsp/rbp-local lea into rdx, then a call whose callee passes IsStore.
+                const uintptr_t Limit = std::min(End, CauseStore + 0x400);
+                for (uintptr_t Site = CauseStore + 3; Site + 12 <= Limit && !SetDeathInfo; ++Site)
+                {
+                    const bool bLeaRsp = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && Byte(Site + 2) == 0x54 && Byte(Site + 3) == 0x24;
+                    const bool bLeaRbp = Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && Byte(Site + 2) == 0x55;
+                    if (!bLeaRsp && !bLeaRbp)
+                    {
+                        continue;
+                    }
+                    const uintptr_t AfterLea = Site + (bLeaRsp ? 5 : 4);
+                    const bool bMovesState = (Byte(AfterLea) & 0xFE) == 0x48 && Byte(AfterLea + 1) == 0x8B && (Byte(AfterLea + 2) & 0xF8) == 0xC8;
+                    const uintptr_t Call = AfterLea + (bMovesState ? 3 : 0);
+                    const uintptr_t Callee = Call + 5 <= End && Byte(Call) == 0xE8 ? Finder::RelativeTarget(Call, 1, 5) : 0;
+                    if (Callee && IsStore(Callee))
+                    {
+                        Handling = Entry;
+                        SetDeathInfo = Callee;
+                        InfoSlot = static_cast<int8_t>(Disp) - static_cast<int32_t>(CauseInInfo);
+                        bInfoUsesRbp = true;
+                    }
+                }
+                if (SetDeathInfo)
+                {
+                    return true;
+                }
+                continue;
+            }
             if (Disp >= 0x80 || Slot < 0)
             {
                 continue;
@@ -25465,7 +25503,7 @@ bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathC
     if (bInlined)
     {
         Natives::AFortPlayerStateAthena_SetDeathInfoInlined = true;
-        Log::Info(L"Finder: the player state's death store is inlined in the pawn's DBNO handling 0x{:X} (its FDeathInfo at {}+0x{:X}, bInitialized +0x{:X} set at 0x{:X}, ForceNetUpdate slot 0x{:X}): "
+        Log::Info(L"Finder: the player state's death store is inlined in the pawn's DBNO handling 0x{:X} (its FDeathInfo at {}{:+#x}, bInitialized +0x{:X} set at 0x{:X}, ForceNetUpdate slot 0x{:X}): "
             L"Core's stores it that way, with UDemoNetDriver::IsRecording 0x{:X} and the replay's record 0x{:X}",
             Rva(Handling), bInfoUsesRbp ? L"rbp" : L"rsp", InfoSlot, InitializedOffset, Rva(InlinedAt), Natives::AActor_ForceNetUpdateIndex,
             Rva(reinterpret_cast<uintptr_t>(Natives::UDemoNetDriver_IsRecording)), Rva(reinterpret_cast<uintptr_t>(Natives::AFortPlayerStateAthena_RecordDeathForReplay)));
@@ -25479,7 +25517,7 @@ bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathC
     }
     Natives::AFortPlayerStateAthena_SetDeathInfo = reinterpret_cast<decltype(Natives::AFortPlayerStateAthena_SetDeathInfo)>(SetDeathInfo);
     Natives::AFortPlayerPawnAthena_GetDeathCircumstance = reinterpret_cast<decltype(Natives::AFortPlayerPawnAthena_GetDeathCircumstance)>(GetDeathCircumstance);
-    Log::Info(L"Finder: the player state's death store is 0x{:X} (the pawn's DBNO handling 0x{:X} hands it the FDeathInfo at {}+0x{:X}; it sets bInitialized +0x{:X}), the death circumstance 0x{:X}",
+    Log::Info(L"Finder: the player state's death store is 0x{:X} (the pawn's DBNO handling 0x{:X} hands it the FDeathInfo at {}{:+#x}; it sets bInitialized +0x{:X}), the death circumstance 0x{:X}",
         Rva(SetDeathInfo), Rva(Handling), bInfoUsesRbp ? L"rbp" : L"rsp", InfoSlot, InitializedOffset, Rva(GetDeathCircumstance));
     if (!GetDeathCircumstance && CircumstanceInInfo > 0)
     {

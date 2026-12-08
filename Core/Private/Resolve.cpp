@@ -4248,8 +4248,11 @@ namespace
                 continue;
             }
             // 6.10's by-name call builds its FName(NAME_Actor) between the two (mov qword ptr [rbp+5Fh], 66h; lea rdx,
-            // [rbp+5Fh]), so IsLevelInitializedForActor's call is 0x27 before it (0x26F9CA4 and 0x26F9CCB).
-            const uintptr_t Window = NamedCreate ? 0x30 : 0x20;
+            // [rbp+5Fh]), so IsLevelInitializedForActor's call is 0x27 before it (0x26F9CCB and 0x26F9CA4). 12.00
+            // (CL-11556442) builds it with a call, FName(EName) 0x29DF460, which puts the virtual call (slot 0x79,
+            // call [rax+3C8h]) 0x35 before CreateChannelByName (0x3F6D503 and 0x3F6D538). Only the nearest virtual call
+            // counts, so the wider window reads the same call on the earlier builds.
+            const uintptr_t Window = NamedCreate ? 0x40 : 0x20;
             uintptr_t Nearest = 0;
             for (uintptr_t Call = FindVirtualCall(Site - Window, Site); Call; Call = FindVirtualCall(Call + 1, Site))
             {
@@ -4488,6 +4491,14 @@ namespace
         for (uintptr_t Base = AssignGuid && !DestroyedActors ? AssignGuid + 5 : 0; Base && Base < AssignGuid + 0xA0 && !DestroyedActors; ++Base)
         {
             const bool bLea = Byte(Base) == DriverRex && Byte(Base + 1) == 0x8D && (Byte(Base + 2) & 0xC0) == 0x80 && (Byte(Base + 2) & 0x07) != 0x04 && (Byte(Base + 2) & 0x07) == (Byte(GuidCacheLoad + 2) & 0x07);
+            DestroyedActors = bLea ? *reinterpret_cast<const int32_t*>(Base + 3) : 0;
+            DestroyedActorsBase = DestroyedActors ? Base : 0;
+        }
+        // 12.00 (CL-11556442) takes the map into r10 past the invalid-NetGUID log: lea r10, [r15+320h] (4D 8D 97,
+        // CreateDestructionInfo 0x3F657B0, the lea 0x80 past the AssignNewNetGUID_Server call). Tried when the above find none.
+        for (uintptr_t Base = AssignGuid && !DestroyedActors ? AssignGuid + 5 : 0; Base && Base < AssignGuid + 0xA0 && !DestroyedActors; ++Base)
+        {
+            const bool bLea = Byte(Base) == (DriverRex | 0x04) && Byte(Base + 1) == 0x8D && (Byte(Base + 2) & 0xC0) == 0x80 && (Byte(Base + 2) & 0x07) != 0x04 && (Byte(Base + 2) & 0x07) == (Byte(GuidCacheLoad + 2) & 0x07);
             DestroyedActors = bLea ? *reinterpret_cast<const int32_t*>(Base + 3) : 0;
             DestroyedActorsBase = DestroyedActors ? Base : 0;
         }
@@ -4813,6 +4824,8 @@ namespace
             // 10.20 (CL-8456527) shrinks FActorTickFunction to 0x30, so the flag moves below 0x80 and the test takes a
             // disp8: test byte ptr [rdi+5Bh], 20h; jnz (AActor::PostActorConstruction, 0x2E75B94).
             const uintptr_t ShortTest = Test ? 0 : FindBackward(Ref, 0x60, { 0xF6, -1, -1, -1, 0x0F, 0x85 });
+            // 12.00 (CL-11556442) jumps short there: test byte ptr [rdi+5Bh], 20h; jnz short (0x3B9C067).
+            const uintptr_t ShortJumpTest = Test || ShortTest ? 0 : FindBackward(Ref, 0x60, { 0xF6, -1, -1, -1, 0x75 });
             ptrdiff_t Offset = 0;
             uint32_t Mask = 0;
             if (Test && (Byte(Test + 1) & 0xF8) == 0x80 && (Byte(Test + 1) & 0x07) != 0x04)
@@ -4824,6 +4837,11 @@ namespace
             {
                 Offset = *reinterpret_cast<const int8_t*>(ShortTest + 2);
                 Mask = Byte(ShortTest + 3);
+            }
+            else if (ShortJumpTest && (Byte(ShortJumpTest + 1) & 0xF8) == 0x40 && (Byte(ShortJumpTest + 1) & 0x07) != 0x04)
+            {
+                Offset = *reinterpret_cast<const int8_t*>(ShortJumpTest + 2);
+                Mask = Byte(ShortJumpTest + 3);
             }
             if (Offset <= 0)
             {
@@ -5699,6 +5717,23 @@ namespace
         {
             const uintptr_t AddCall = FindRawCall(Add + 7, Add + 0x10);
             const ptrdiff_t Offset = *reinterpret_cast<const int32_t*>(Add + 3);
+            if (AddCall && (!PermissionAdds || Offset == PermissionsArray))
+            {
+                PermissionsArray = Offset;
+                ++PermissionAdds;
+            }
+        }
+        // 12.00 (CL-11556442, 0x2050C70) holds the config in rsi: lea rcx, [rsi+0A8h] (48 8D 8E) before each Add (8 of
+        // them), plus one add rcx, 0A8h (0x2050E6F) that the loop above counted. Any base register, the same offset.
+        for (uintptr_t Lea = PermissionAdds < 2 && PermissionsEnd ? FindInstruction(Permissions, PermissionsEnd, { -1, 0x8D, -1 }) : 0; Lea; Lea = FindInstruction(Lea + 1, PermissionsEnd, { -1, 0x8D, -1 }))
+        {
+            const uint8_t ModRm = Byte(Lea + 2);
+            if ((Byte(Lea) != 0x48 && Byte(Lea) != 0x49) || (ModRm & 0xF8) != 0x88 || (ModRm & 0x07) == 0x04 || (ModRm & 0x07) == 0x05)
+            {
+                continue;
+            }
+            const uintptr_t AddCall = FindRawCall(Lea + 7, Lea + 0x10);
+            const ptrdiff_t Offset = *reinterpret_cast<const int32_t*>(Lea + 3);
             if (AddCall && (!PermissionAdds || Offset == PermissionsArray))
             {
                 PermissionsArray = Offset;

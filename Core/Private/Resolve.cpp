@@ -15731,13 +15731,23 @@ uint8_t* Finder::AircraftPhasePlayerCleanupCall(ptrdiff_t QuickBarsOffset)
         // 7.40 (CL-5046157, 0xD5C630) makes three calls to the shared empty function. The player's is the controller-only
         // one 1.7.2 had after the warmup pawn is destroyed: xorps xmm3, xmm3; ...; call 0x17A6BC0 (the client's slot
         // activation, controller, 0, 0, 0.0f, true); the pawn's destroy (0x265BC10); mov rcx, rbx; call (0xD5CFD3).
-        for (const uintptr_t Call : StubCalls)
+        // 12.00 (CL-11556442, 0x17D0750) puts a cvar-gated call between the destroy and the stub (cmp cs:[0x7A967C4], 0;
+        // jle; mov rcx, rbx; call 0x182DFB0, the controller's component at +0x1718): the xorps is 0x3B before the stub
+        // (0x17D116A, call 0x17D11A5), so a wider window is searched only when the older one finds nothing.
+        for (const uintptr_t Window : { uintptr_t(0x30), uintptr_t(0x50) })
         {
-            const uintptr_t Xorps = FindInstruction(Call - 0x30, Call, { 0x0F, 0x57, 0xDB });
-            const bool bControllerOnly = Byte(Call - 3) == 0x48 && Byte(Call - 2) == 0x8B && (Byte(Call - 1) & 0xF8) == 0xC8;
-            if (Xorps && bControllerOnly && FindRawCall(Xorps, Call))
+            for (const uintptr_t Call : StubCalls)
             {
-                ControllerOnlyStubCalls.push_back(Call);
+                const uintptr_t Xorps = FindInstruction(Call - Window, Call, { 0x0F, 0x57, 0xDB });
+                const bool bControllerOnly = Byte(Call - 3) == 0x48 && Byte(Call - 2) == 0x8B && (Byte(Call - 1) & 0xF8) == 0xC8;
+                if (Xorps && bControllerOnly && FindRawCall(Xorps, Call))
+                {
+                    ControllerOnlyStubCalls.push_back(Call);
+                }
+            }
+            if (!ControllerOnlyStubCalls.empty())
+            {
+                break;
             }
         }
     }

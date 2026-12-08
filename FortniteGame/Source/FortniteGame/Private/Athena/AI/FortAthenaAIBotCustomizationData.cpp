@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Cosmetics/GameDataCosmetics.h"
+#include "FortAssetManager.h"
 #include "Finder.h"
 #include "GameFramework/Pawn.h"
 #include "Hooks.h"
@@ -29,7 +31,26 @@ void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout(APawn* BotPaw
     // has no per-slot tables, so without it they kept CharacterCustomization's CID_556 default body.
     const FGameplayTag SetTag = RuntimeBotData ? RuntimeBotData->PredefinedCosmeticSetTag : FGameplayTag();
     const bool bPickedSet = Library && Library->PickPredefinedCosmeticSet(SetTag, OutLoadout);
-    const bool bPicked = bPickedSet || (Library && Library->PickRandomCosmeticLoadout(OutLoadout));
+    bool bPicked = bPickedSet || (Library && Library->PickRandomCosmeticLoadout(OutLoadout));
+    // The per-slot tables are server-only (12.00's FrenchYedoc_Cosmetic_*_Default, the Battle Lab Bot Grenade's library,
+    // are in no client pak): with them missing the bot kept CharacterCustomization's outfit (BD_FrenchYedoc_JW's CID_416)
+    // and its SkinName name step called it after that outfit. Best guess at the library's Default tables: the game's own
+    // default outfits, so the bot is a Recruit and the intact name step makes it "Recruit_<BotControllerUID>". A library
+    // with only predefined sets (the henchmen's) has no CharactersDataTable and keeps CharacterCustomization's.
+    const bool bLibraryCharacterMissing = !bPicked && Library && Library->CharactersDataTable.ToStringReference().IsValid();
+    if (bLibraryCharacterMissing && UGameDataCosmetics::HasRandomCharacters())
+    {
+        UGameDataCosmetics* const GameDataCosmetics = UFortAssetManager::Get().GetGameDataCosmetics();
+        const TArray<UAthenaCharacterItemDefinition*>* const Defaults = GameDataCosmetics ? &GameDataCosmetics->RandomCharacters : nullptr;
+        if (Defaults && Defaults->Num() > 0)
+        {
+            if (UAthenaCharacterItemDefinition* const Default = (*Defaults)[FMath::Rand() % Defaults->Num()])
+            {
+                OutLoadout.Character = Default;
+                bPicked = true;
+            }
+        }
+    }
 
     // The configure step's copy of this loadout into the bot's CosmeticLoadoutBC (11.31 0x1296DF0, 11.50 0x134E300: the
     // loadout is only tested) is compiled out too, and the bot's hero, health and movement set come from
@@ -46,7 +67,7 @@ void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout(APawn* BotPaw
         ++Logged;
         UObject* Character = reinterpret_cast<UObject*>(OutLoadout.Character);
         Log::Info(L"Phoebe: {} gives {} its look ({}): {}{}", GetName().ToStdString(), BotController ? reinterpret_cast<UObject*>(BotController)->GetName().ToStdString() : L"a pawn without a bot controller",
-            bLibraryMode ? (bPickedSet ? L"its cosmetic library's set for the spawner's tag" : bPicked ? L"picked from its cosmetic library" : L"its cosmetic library picked nothing, its own loadout") : L"its own loadout",
+            bLibraryMode ? (bPickedSet ? L"its cosmetic library's set for the spawner's tag" : bLibraryCharacterMissing && bPicked ? L"its cosmetic library's tables aren't installed, a default outfit" : bPicked ? L"picked from its cosmetic library" : L"its cosmetic library picked nothing, its own loadout") : L"its own loadout",
             Character ? Character->GetName().ToStdString() : L"no character", Customization ? L"" : L" (no CharacterCustomization)");
     }
 #endif

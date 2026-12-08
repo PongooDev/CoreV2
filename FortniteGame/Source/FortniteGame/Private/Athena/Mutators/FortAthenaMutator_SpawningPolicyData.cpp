@@ -214,6 +214,83 @@ bool UFortAthenaAIBotCosmeticLibraryData::PickRandomCosmeticLoadout(FFortAthenaL
 #endif
 }
 
+bool UFortAthenaAIBotCosmeticLibraryData::PickPredefinedCosmeticSet(const FGameplayTag& SetTag, FFortAthenaLoadout& OutLoadout) const
+{
+#if WITH_SERVER_CODE
+    if (!SetTag.IsValid() || !Member_PredefineSetsDataTable.IsAvailable() || !FFortBotCosmeticItemSetDataTableRow::StaticStruct())
+    {
+        return false;
+    }
+    UDataTable* Table = Cast<UDataTable>(PredefineSetsDataTable.LoadSynchronous());
+    if (!Table)
+    {
+        return false;
+    }
+    // The tag or one of its parents (FGameplayTag::MatchesTag): BP_MANG_Spawner's faction tags name the rows exactly.
+    const FString Wanted = SetTag.TagName.ToString();
+    TArray<const FFortBotCosmeticItemSetDataTableRow*> Rows;
+    float TotalWeight = 0.0f;
+    for (auto& Pair : Table->GetRowMap())
+    {
+        const FFortBotCosmeticItemSetDataTableRow* Row = reinterpret_cast<const FFortBotCosmeticItemSetDataTableRow*>(Pair.Value);
+        const FGameplayTag& RowTag = Row->SetTag;
+        if (Row->Weight <= 0.0f || !RowTag.IsValid())
+        {
+            continue;
+        }
+        if (RowTag == SetTag || Wanted.StartsWith(*(RowTag.TagName.ToString() + L"."), ESearchCase::IgnoreCase))
+        {
+            Rows.Add(Row);
+            TotalWeight += Row->Weight;
+        }
+    }
+    const FFortBotCosmeticItemSetDataTableRow* Picked = nullptr;
+    float Draw = FMath::FRand() * TotalWeight;
+    for (const FFortBotCosmeticItemSetDataTableRow* Row : Rows)
+    {
+        Picked = Row;
+        if ((Draw -= Row->Weight) < 0.0f)
+        {
+            break;
+        }
+    }
+    UAthenaCharacterItemDefinition* Character = Picked ? Cast<UAthenaCharacterItemDefinition>(LoadPrimaryAsset(Picked->CharacterAssetId)) : nullptr;
+    if (!Character)
+    {
+        return false;
+    }
+    OutLoadout.Character = Character;
+    if (UAthenaPickaxeItemDefinition* Pickaxe = Cast<UAthenaPickaxeItemDefinition>(LoadPrimaryAsset(Picked->PickaxeAssetId)))
+    {
+        OutLoadout.Pickaxe = Pickaxe;
+    }
+    if (FFortAthenaLoadout::HasGlider())
+    {
+        if (UAthenaGliderItemDefinition* Glider = Cast<UAthenaGliderItemDefinition>(LoadPrimaryAsset(Picked->GliderAssetId)))
+        {
+            OutLoadout.Glider = Glider;
+        }
+    }
+    if (FFortAthenaLoadout::HasSkyDiveContrail())
+    {
+        if (UObject* Contrail = LoadPrimaryAsset(Picked->SkyDiveContrailAssetId))
+        {
+            OutLoadout.SkyDiveContrail = Contrail;
+        }
+    }
+    if (FFortAthenaLoadout::HasBackpack())
+    {
+        if (UObject* Backpack = LoadPrimaryAsset(Picked->BackpackAssetId))
+        {
+            OutLoadout.Backpack = Backpack;
+        }
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FFortAthenaLoadout& OutLoadout) const
 {
 #if WITH_SERVER_CODE

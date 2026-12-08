@@ -8,7 +8,7 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 
-void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout(APawn* BotPawn, FFortAthenaLoadout& OutLoadout) const
+void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout(APawn* BotPawn, FFortAthenaLoadout& OutLoadout, const FFortAthenaAIBotRunTimeCustomizationData* RuntimeBotData) const
 {
 #if WITH_SERVER_CODE
     UScriptStruct* const LoadoutStruct = FFortAthenaLoadout::StaticStruct();
@@ -25,7 +25,11 @@ void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout(APawn* BotPaw
     }
     const bool bLibraryMode = HasCosmeticLibrary() && OverrideCosmeticMode == 1;
     UFortAthenaAIBotCosmeticLibraryData* Library = bLibraryMode ? Cast<UFortAthenaAIBotCosmeticLibraryData>(CosmeticCustomizationLibrary.LoadSynchronous()) : nullptr;
-    const bool bPicked = Library && Library->PickRandomCosmeticLoadout(OutLoadout);
+    // 12.00's henchmen: the spawner's faction tag picks a whole outfit from the library's predefined sets; their library
+    // has no per-slot tables, so without it they kept CharacterCustomization's CID_556 default body.
+    const FGameplayTag SetTag = RuntimeBotData ? RuntimeBotData->PredefinedCosmeticSetTag : FGameplayTag();
+    const bool bPickedSet = Library && Library->PickPredefinedCosmeticSet(SetTag, OutLoadout);
+    const bool bPicked = bPickedSet || (Library && Library->PickRandomCosmeticLoadout(OutLoadout));
 
     // The configure step's copy of this loadout into the bot's CosmeticLoadoutBC (11.31 0x1296DF0, 11.50 0x134E300: the
     // loadout is only tested) is compiled out too, and the bot's hero, health and movement set come from
@@ -37,22 +41,23 @@ void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout(APawn* BotPaw
     }
 
     static int32_t Logged = 0;
-    if (Logged < 3)
+    if (Logged < 6)
     {
         ++Logged;
         UObject* Character = reinterpret_cast<UObject*>(OutLoadout.Character);
         Log::Info(L"Phoebe: {} gives {} its look ({}): {}{}", GetName().ToStdString(), BotController ? reinterpret_cast<UObject*>(BotController)->GetName().ToStdString() : L"a pawn without a bot controller",
-            bLibraryMode ? (bPicked ? L"picked from its cosmetic library" : L"its cosmetic library picked nothing, its own loadout") : L"its own loadout",
+            bLibraryMode ? (bPickedSet ? L"its cosmetic library's set for the spawner's tag" : bPicked ? L"picked from its cosmetic library" : L"its cosmetic library picked nothing, its own loadout") : L"its own loadout",
             Character ? Character->GetName().ToStdString() : L"no character", Customization ? L"" : L" (no CharacterCustomization)");
     }
 #endif
 }
 
-void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadoutCall(const UFortAthenaAIBotCustomizationData* This, APawn* BotPawn, FFortAthenaLoadout* OutLoadout, void* /*Unused*/)
+void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadoutCall(const UFortAthenaAIBotCustomizationData* This, APawn* BotPawn, FFortAthenaLoadout* OutLoadout, const void* RuntimeBotData)
 {
     if (This && OutLoadout && reinterpret_cast<const UObject*>(This)->IsA(StaticClass()))
     {
-        This->GetOverrideCosmeticLoadout(BotPawn, *OutLoadout);
+        static const bool bHasRuntimeBotData = FFortAthenaAIBotRunTimeCustomizationData::StaticStruct() != nullptr;
+        This->GetOverrideCosmeticLoadout(BotPawn, *OutLoadout, bHasRuntimeBotData ? static_cast<const FFortAthenaAIBotRunTimeCustomizationData*>(RuntimeBotData) : nullptr);
     }
 }
 

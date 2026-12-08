@@ -14932,8 +14932,17 @@ bool Finder::ResolveShouldOverrideLightingLive(ptrdiff_t LightIntensityOverrideO
         return false;
     }
     Natives::AFortAthenaMutator_ShouldOverrideLightingIndex = Index;
-    Log::Info(L"Finder: AFortAthenaMutator_TODOverride::FortGameStateAthena_ShouldOverrideLighting is slot 0x{:X} (0x{:X} reads LightIntensityOverride +0x{:X})",
-        Index, Function - Finder::ImageBase(), Offset);
+    // FortGameStateAthena_ShouldOverrideTimeOfDay, the slot before (11.30 0x128, 0x20BD080: reads TimeOfDayOverride), which
+    // AFortAthenaMutator_TODOverride overrides as well. The 11.20+ zone settings mutator answers the island's time from it.
+    const uintptr_t TimeBase = reinterpret_cast<uintptr_t>(MutatorVTable[Index - 1]);
+    const uintptr_t TimeOwn = reinterpret_cast<uintptr_t>(TodVTable[Index - 1]);
+    if (Index > 1 && IsInText(TimeOwn) && TimeOwn != TimeBase && Finder::FunctionStart(TimeOwn) == TimeOwn)
+    {
+        Natives::AFortAthenaMutator_ShouldOverrideTimeOfDayIndex = Index - 1;
+    }
+    Log::Info(L"Finder: AFortAthenaMutator_TODOverride::FortGameStateAthena_ShouldOverrideLighting is slot 0x{:X} (0x{:X} reads LightIntensityOverride +0x{:X}), "
+        L"_ShouldOverrideTimeOfDay {}", Index, Function - Finder::ImageBase(), Offset,
+        Natives::AFortAthenaMutator_ShouldOverrideTimeOfDayIndex >= 0 ? std::format(L"slot 0x{:X} (0x{:X})", Index - 1, TimeOwn - Finder::ImageBase()) : std::wstring(L"not overridden"));
     return true;
 }
 

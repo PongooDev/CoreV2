@@ -5,6 +5,8 @@
 #include "FortGameModeZone.h"
 #include "GameFramework/Info.h"
 #include "GameplayEffect.h"
+#include "Math/Color.h"
+#include "Misc/Optional.h"
 #include "Reflection.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -61,6 +63,23 @@ public:
     // 21.40's FortGameStateAthena_AdjustResourcesEarned: the resources Pawn's hit on a building earns (9.00 passes the
     // amount alone). Returns the slot's answer, 0 where the build has no slot.
     uint8_t FortGameStateAthena_AdjustResourcesEarned(APawn* Pawn, float& ResourcesEarned);
+
+    // 21.40's FortGameStateAthena_ShouldOverrideTimeOfDay (9.30+, the slot before _ShouldOverrideLighting; 11.30 0x128): whether
+    // the mutator fixes the time of day, at random (bUseRandomTime) or at TimeOfDay hours going at TimeOfDaySpeed.
+    // AFortAthenaMutator's returns 0; AFortAthenaMutator_TODOverride's and, 11.20+, AFortAthenaMutator_PlayerZoneSettings's
+    // (from its zone settings component) answer 2 when they set it. Returns 0 where the build has no slot.
+    static bool HasShouldOverrideTimeOfDay();
+    uint8_t FortGameStateAthena_ShouldOverrideTimeOfDay(bool& bOverrideTimeOfDay, bool& bUseRandomTime, float& TimeOfDay, float& TimeOfDaySpeed);
+
+    // 21.40's FortGameStateAthena_ShouldOverrideLighting (9.30 slot 0x119, 10.40 slot 0x11D 0x132F1D0, intact): Epic's
+    // conversion of the island's light, fog and camera filter settings to the light's and sky light's intensity and colour,
+    // the fog's density and colour and, 10.00+, the post-process actor class. Clears every output first and sets those whose
+    // setting isn't NoOverride. 9.30's takes no PostProcessActorClass (the extra argument is ignored). From 11.01 (CL-9728272
+    // slot 0x121 0x144CF50) it takes the fog's start distance after its density, as FTimeOfDayDirectOverrides has it.
+    // Returns 2 when it overrides any, 0 otherwise or where the build has no slot (AFortAthenaMutator_TODOverride's
+    // HasShouldOverrideLighting finds it).
+    uint8_t FortGameStateAthena_ShouldOverrideLighting(TOptional<float>& LightIntensity, TOptional<FLinearColor>& LightColor, TOptional<float>& SkyLightIntensity,
+        TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<float>& FogStartDistance, TOptional<FLinearColor>& FogColor, UClass*& PostProcessActorClass);
 
     // Core's: Count of ItemDefinition to each player still in the match (the game mode's AlivePlayers) and each of
     // Core's player bots, for the give-items mutators. Returns the players given it.

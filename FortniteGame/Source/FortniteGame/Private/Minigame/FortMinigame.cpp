@@ -1563,8 +1563,6 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
     if (NewState == EFortMinigameState::GetSetup())
     {
         ApplyJoinInProgressSetting();
-        // TEMPORARY (#979 diagnostic, owner OK'd 2026-12-07; remove with the #979 fix).
-        AFortPlayerController::LogIslandOptionsDiagnostic(static_cast<AFortVolume*>(Volume), TEXT("Start Game (Setup)"));
         // Core's moment for ClearPlayerInventory at a game's start: Setup comes before anyone is sent to their start,
         // where the Game Starting Inventory gives its items (OnPawnTeleportedForMinigame). The stripped caller is gone.
         // A later round of the same game: PostGameReset already reset its players as the round's Round Settings say.

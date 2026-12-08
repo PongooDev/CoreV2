@@ -179,12 +179,18 @@ private:
     static bool SetPropertyOverridesFromMapCall(FPropertyOverrideData* This, const TMap<FString, FString>& NewOptions, bool bClobberExisting);
     static bool SetIslandPropertyOverridesFromMapCall(FPropertyOverrideData* This, const TMap<FString, FString>& NewOptions, bool bClobberExisting);
     static bool SetPropertyOverridesFromDataCall(FPropertyOverrideData* This, const FPropertyOverrideData& Other, bool bClobberExisting);
-    static bool SetPropertyOverridesForScopeCall(FPropertyOverrideData* This, const FString& PropertyScope, const FPropertyOverrideData& Other, bool bClobberExisting);
     static bool SetPropertyOverridesFromOptionsCall(FPropertyOverrideData* This, const UPlaylistUserOptions* UserOptions, bool bClobberExisting);
     static void RevertToDefaultsCall(FPropertyOverrideData* This);
     static bool RemovePropertyOverrideCall(FPropertyOverrideData* This, const FString& PropertyName, const FString& PropertyScope);
     static void HookReplProviders(UClass* OptionsClass, UClass* MutatorListClass);
-    static void HookPropertyOverrideProvider(UClass* OptionsClass, int32_t PlayerOptionDataOffset);
+    static void HookPropertyOverrideProvider(UClass* ProviderClass, int32_t MemberOffset, const wchar_t* ProviderName, void* Replacement, int32_t& OutInterfaceOffset);
+    // UFortActorOptionsComponent's and UFortMutatorListComponent's IFortPropertyOverrideProvider::GetPropertyOverrideData(
+    // const FString& PropertyScope, FPropertyOverrideData* Out) (21.40 slot 3), called on the interface: each one's data is
+    // at its InterfaceOffset from it.
+    static bool ActorOptionsGetPropertyOverrideDataHK(uint8_t* Provider, const FString& PropertyScope, FPropertyOverrideData* OutPropertyData);
+    static bool MutatorListGetPropertyOverrideDataHK(uint8_t* Provider, const FString& PropertyScope, FPropertyOverrideData* OutPropertyData);
+    static inline int32_t ActorOptionsInterfaceOffset = 0;
+    static inline int32_t MutatorListInterfaceOffset = 0;
 
     static inline bool bRestored = false;
     // 10.40+: IFortPropertyOverrideReplProvider and its GetPropertyOverrideRepl's slot, which ReplProviderObj's list

@@ -8893,6 +8893,15 @@ bool Finder::ResolveGoalDiscouragementLive()
                 OutLookup = Finder::RelativeTarget(First, 1, 5);
                 return Byte(Site + 3);
             }
+            // 12.00 (CL-11556442 0x151CBF0, RunTest's 0x15646D0 calls it) loads the array instead of taking its address:
+            // "mov r14, [rbp+68h]", then its Num "movsxd rax, dword ptr [rbp+70h]".
+            const uint8_t Base = ModRm & 0x07;
+            if ((Rex & 0xFA) == 0x48 && Byte(Site + 1) == 0x8B && (ModRm & 0xC0) == 0x40 && Base != 0x04 && (Base | ((Rex & 0x01) ? 8 : 0)) == Saved
+                && FindInstruction(Site + 4, std::min(TargetEnd, Site + 0x20), { (Saved & 8) ? 0x49 : 0x48, 0x63, -1, Byte(Site + 3) + 8 }))
+            {
+                OutLookup = Finder::RelativeTarget(First, 1, 5);
+                return Byte(Site + 3);
+            }
         }
         return -1;
     };

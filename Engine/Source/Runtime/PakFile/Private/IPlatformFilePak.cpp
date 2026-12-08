@@ -119,20 +119,23 @@ namespace
         FindClose(Handle);
     }
 
-    // Adds the lowercased base name of the FString at String (wchar_t* Data at +0x0, int32 ArrayNum at +0x8) to Out.
-    void AddFStringBaseName(const uint8_t* String, TArray<FString>& Out)
+    // Adds the lowercased base name of the pak path FString at String (wchar_t* Data at +0x0, int32 ArrayNum at +0x8) to
+    // Out; false, adding nothing, when String holds no readable, terminated *.pak path.
+    bool AddFStringBaseName(const uint8_t* String, TArray<FString>& Out)
     {
         if (!String || !Finder::IsReadable(String, 0x10))
         {
-            return;
+            return false;
         }
         const wchar_t* const Name = *reinterpret_cast<const wchar_t* const*>(String + 0x0);
         const int32_t NameLen = *reinterpret_cast<const int32_t*>(String + 0x8);
-        if (!Name || NameLen <= 0 || NameLen > 1024 || !Finder::IsReadable(Name, static_cast<size_t>(NameLen) * sizeof(wchar_t)))
+        if (!Name || NameLen <= 1 || NameLen > 1024 || !Finder::IsReadable(Name, static_cast<size_t>(NameLen) * sizeof(wchar_t))
+            || Name[NameLen - 1] != L'\0' || !HasPakExtension(Name))
         {
-            return;
+            return false;
         }
         Out.Add(LowerBaseName(Name));
+        return true;
     }
 
     // A TArray at Base+Offset (Data at +0x0, ArrayNum at +0x8): its data and count, or false when it can't be read.
@@ -153,7 +156,9 @@ namespace
     // Layouts, checked on 8.40 in FPakPlatformFile::Mount (0x2883A10), the same as 21.40's:
     // - PakFiles: TArray<FPakListEntry> at +0x10; FPakListEntry { uint32 ReadOrder; FPakFile* PakFile } (stride 0x10,
     //   Mount's add at 0x2883E6C). On UE 4.22 FPakFile has no IPakFile base and begins with its PakFilename FString (its
-    //   ctor 0x2874F90 builds it at +0x0).
+    //   ctor 0x2874F90 builds it at +0x0). 12.00 (CL-11556442, UE 4.24) gave FPakFile a vtable: its ctor (0xffff8008926a5210
+    //   in the 12.00 IDB) stores the vtable at +0x0 and PakFilename at +0x8, so the name is read at +0x0 first, then +0x8.
+    //   Before that fallback every 12.00 game pak was read as unmounted and mounted a second time.
     // - PendingEncryptedPakFiles: TArray<FPakListDeferredEntry> at +0x20; FPakListDeferredEntry { FString Filename;
     //   FString Path; uint32 ReadOrder; FGuid EncryptionKeyGuid; int32 PakchunkIndex } (stride 0x38, Mount's add after
     //   its "Deferring mount of pak" log at 0x2883F86).
@@ -169,7 +174,10 @@ namespace
         for (int32_t i = 0; i < Num; ++i)
         {
             const uint8_t* const Pak = *reinterpret_cast<const uint8_t* const*>(Data + static_cast<size_t>(i) * 0x10 + 0x8);
-            AddFStringBaseName(Pak, OutMounted);
+            if (!AddFStringBaseName(Pak, OutMounted) && Pak)
+            {
+                AddFStringBaseName(Pak + 0x8, OutMounted);
+            }
         }
 
         if (!ReadArray(Base, 0x20, 0x38, Data, Num))
@@ -248,6 +256,25 @@ namespace
         }
     }
 
+    // Whether the launcher's config pak (Core-Launcher ConfigPak: FortniteGame/Config/NoRedist/DefaultGame.ini, mount point
+    // ../../../) is readable through the pak file, at the path the config hierarchy asks for ({PROJECT}{ED}{EF}Default
+    // {TYPE}.ini with {ED} = NoRedist/ on 12.00, layer table 0xffff80089616B0F0): a report with Epic's purchase page then
+    // shows whether the file was missing or the config system didn't take it.
+    void LogConfigPakIni(FPakPlatformFile* This)
+    {
+        constexpr const wchar_t* ConfigPakIni = L"../../../FortniteGame/Config/NoRedist/DefaultGame.ini";
+        uint8_t* const Handle = static_cast<uint8_t*>(OriginalOpenRead(This, ConfigPakIni, false));
+        if (!Handle)
+        {
+            Log::Info(L"Pak signing: {} isn't readable through the pak file", ConfigPakIni);
+            return;
+        }
+        // IFileHandle's virtual destructor is slot 0 (MSVC scalar deleting destructor: 1 frees it).
+        using FDeletingDestructor = void (*)(void*, uint32_t);
+        (*reinterpret_cast<FDeletingDestructor*>(*reinterpret_cast<void**>(Handle)))(Handle, 1);
+        Log::Info(L"Pak signing: {} is readable through the pak file", ConfigPakIni);
+    }
+
     // Owner-approved exception (2026-11-24). Runs on the first OpenRead the engine routes through the pak platform file,
     // right after SetPlatformFile makes it the top platform file -- after PreInit's signed mount of the chain, and as the
     // config system starts reading the inis. It turns signing off (once) and mounts the paks PreInit rejected (the config
@@ -258,10 +285,13 @@ namespace
     // invalid" for Core's paks still appears in the log, then they mount here).
     void* OpenReadThunk(FPakPlatformFile* This, const wchar_t* Filename, bool bAllowWrite)
     {
-        if (!bPakSigningTurnedOff)
+        // The swap goes in at the stub handover, possibly before PreInit has made this the active platform file; only
+        // an OpenRead through the active chain means PreInit's mounts are done.
+        if (!bPakSigningTurnedOff && reinterpret_cast<FPakPlatformFile*>(FPlatformFileManager::Get().FindPlatformFile(FPakPlatformFile::GetTypeName())) == This)
         {
             bPakSigningTurnedOff = true;  // set first: TurnOffSigningAndRemount's own file reads re-enter this thunk
             FPakPlatformFile::TurnOffSigningAndRemount(This);
+            LogConfigPakIni(This);
 
             // Put the engine's own pointer back so the vtable is pristine for the packer's later code check and every
             // further OpenRead runs the engine's method directly.
@@ -333,6 +363,12 @@ void FPakPlatformFile::TakeOverPakSigning()
     {
         return;  // 1.1-8.30 read unsigned paks already, so they are untouched
     }
+    // Runs before Finder::ResolveRuntime (Redirect/Boot.cpp), so it resolves the GMalloc its FString/TArray use itself.
+    if (!Finder::ResolveMalloc())
+    {
+        Log::Error(L"Pak signing: GMalloc not found, so signing stays on (unsigned paks won't load)");
+        return;
+    }
     if (!Finder::ResolvePakPlatformFileMount())
     {
         Log::Error(L"Pak signing: FPakPlatformFile::Mount/bSigned not found, so signing stays on (unsigned paks won't load)");
@@ -345,9 +381,11 @@ void FPakPlatformFile::TakeOverPakSigning()
     }
 
     // Owner-approved exception (2026-11-24): a .rdata vtable swap so the engine treats paks as unsigned on 8.40+. Runs at
-    // the redirect's stub handover, before the engine constructs and uses the pak platform file, so the swap is in place
-    // when OpenRead is first called through it. The slot is put back inside the thunk's one-shot, leaving the vtable
-    // pristine for the packer's later code check.
+    // the redirect's stub handover, before Finder::ResolveRuntime, so the swap is in place when OpenRead is first called
+    // through it: 12.00 (CL-11556442) read its whole config hierarchy during ResolveRuntime's ~1 s (engine log "Setting
+    // CVar" at 22.209, the swap at 21.589 had missed the ini reads), so the config pak mounted after GConfig was built and
+    // its NoRedist [EpicPurchaseFlow] Prod never applied (Epic's launcher-website-prod07 purchase page). The slot is put
+    // back inside the thunk's one-shot, leaving the vtable pristine for the packer's later code check.
     Hooks::SwapVTable(L"FPakPlatformFile::OpenRead", Natives::FPakPlatformFile_VTable, OpenReadSlot,
         reinterpret_cast<void*>(&OpenReadThunk), reinterpret_cast<void**>(&OriginalOpenRead));
 

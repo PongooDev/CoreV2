@@ -23980,15 +23980,17 @@ bool Finder::ResolveBotExitAircraftLive(void** ServiceVTable, void** ParentVTabl
     return true;
 }
 
-uint8_t* Finder::LootEvaluatorServerBotManagerCall(void** LootVTable, void** ParentVTable, int32_t Slots, int32_t CachedServerManagerOffset)
+uint8_t* Finder::EvaluatorServerBotManagerCall(const wchar_t* EvaluatorName, void** EvaluatorVTable, void** ParentVTable, int32_t Slots, int32_t CachedServerManagerOffset)
 {
-    // CL-9562734 0x12405B0 (slot 0x48): mov rcx, rbx (the behavior tree component); call the shared `xor eax, eax; ret`;
+    // Loot, CL-9562734 0x12405B0 (slot 0x48): mov rcx, rbx (the behavior tree component); call the shared `xor eax, eax; ret`;
     // mov rcx, [rdi+48h]; mov [rdi+270h], rax (CachedServerManager).
+    // ReachBeacon (11.40+), CL-11556442 0x1717580 (slot 34): mov rcx, rdi (the behavior tree component); call 0x605F90
+    // (`xor eax, eax; ret`); mov [rbx+158h], rax.
     uintptr_t Found = 0;
     int32_t Matches = 0;
-    for (int32_t Slot = 0; LootVTable && CachedServerManagerOffset > 0 && Slot < Slots; ++Slot)
+    for (int32_t Slot = 0; EvaluatorVTable && CachedServerManagerOffset > 0 && Slot < Slots; ++Slot)
     {
-        const uintptr_t Function = reinterpret_cast<uintptr_t>(LootVTable[Slot]);
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(EvaluatorVTable[Slot]);
         if (!IsInText(Function) || (ParentVTable && reinterpret_cast<uintptr_t>(ParentVTable[Slot]) == Function) || Finder::FunctionStart(Function) != Function)
         {
             continue;
@@ -24015,10 +24017,10 @@ uint8_t* Finder::LootEvaluatorServerBotManagerCall(void** LootVTable, void** Par
     }
     if (Matches != 1)
     {
-        Log::Info(L"Finder: UFortAthenaAIBotEvaluator_Loot's server bot manager call not found ({} candidates), its loot search has no octree", Matches);
+        Log::Info(L"Finder: {}'s server bot manager call not found ({} candidates), its CachedServerManager stays null", EvaluatorName, Matches);
         return nullptr;
     }
-    Log::Info(L"Finder: UFortAthenaAIBotEvaluator_Loot (0x{:X}) takes its CachedServerManager from the stripped getter call at 0x{:X}", Finder::FunctionStart(Found) - Finder::ImageBase(),
+    Log::Info(L"Finder: {} (0x{:X}) takes its CachedServerManager from the stripped getter call at 0x{:X}", EvaluatorName, Finder::FunctionStart(Found) - Finder::ImageBase(),
         Found - Finder::ImageBase());
     return reinterpret_cast<uint8_t*>(Found);
 }

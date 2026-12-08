@@ -398,7 +398,7 @@ namespace Natives
     inline uint8_t* AFortAthenaAIBotController_DropItemsOnDeathCall = nullptr;
     // 11.00: UFortAthenaAIBotEvaluator_Loot's initialisation (own slot 0x48; CL-9562734 0x12405B0, CL-9603448 0x1240C70)
     // stores the server bot manager in CachedServerManager from a call to the shared `xor eax, eax; ret` (0x124076B,
-    // CL-9603448 0x1240E2B; the behavior tree component in rcx). Finder::LootEvaluatorServerBotManagerCall.
+    // CL-9603448 0x1240E2B; the behavior tree component in rcx). Finder::EvaluatorServerBotManagerCall.
     inline uint8_t* UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall = nullptr;
     // 11.00: UAthenaAISystem::StartPlay (CL-9603448 0x104E8B0) gets the server bot manager from a getter stripped to the
     // shared `xor eax, eax; ret` (call at 0x104E936), stores it in PlayerBotManager, binds the manager's two delegates (+0xE78,

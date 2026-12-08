@@ -259,8 +259,11 @@ public:
     // (Natives::UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall), so it stayed null and the evaluator's gather
     // (CL-9562734 0x123C800, which needs it for the loot octree) returned at once: no bot ever picked loot.
     static UFortServerBotManagerAthena* GetServerBotManager(const UObject* WorldContextObject);
-    // Redirects the evaluator's call to GetServerBotManager.
-    static void HookLootEvaluatorCall(uint8_t* Call);
+    // The same stripped getter gives UFortAthenaAIBotEvaluator_ReachBeacon (11.40+) its CachedServerManager; its tick's
+    // closest-beacon search (12.00 0x189A670) reads the manager's beacons unchecked, so a null one crashed the server as
+    // soon as a henchman (BP_FrenchYedocPlayerController_C) ran the evaluator.
+    // Redirects an evaluator's call to GetServerBotManager.
+    static void HookEvaluatorCall(const wchar_t* Name, uint8_t* Call);
 
 private:
     // Whether Core's forced bots fill a match that has no more places than its teams (Team Rumble's 2 teams of 20 for 40

@@ -636,9 +636,9 @@ namespace Finder
     // From 11.00: what Phoebe's looting needs where the build compiled it out (Natives::FAILootOctree_AddLootActor and the
     // bot manager's octree offset, UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea,
     // AFortAthenaAIBotController_DropItemsOnDeathCall). Each is looked for on its own and logged; false when none is found.
-    // From 11.00: the stripped server bot manager getter UFortAthenaAIBotEvaluator_Loot's own slots call right before
-    // storing its result at CachedServerManagerOffset (Natives::UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall).
-    uint8_t* LootEvaluatorServerBotManagerCall(void** LootVTable, void** ParentVTable, int32_t Slots, int32_t CachedServerManagerOffset);
+    // From 11.00: the stripped server bot manager getter a bot evaluator's own slots call right before storing its result at
+    // CachedServerManagerOffset (UFortAthenaAIBotEvaluator_Loot from 11.00, UFortAthenaAIBotEvaluator_ReachBeacon from 11.40).
+    uint8_t* EvaluatorServerBotManagerCall(const wchar_t* EvaluatorName, void** EvaluatorVTable, void** ParentVTable, int32_t Slots, int32_t CachedServerManagerOffset);
     // From 11.00: UAthenaAISystem::StartPlay's link to the server bot manager, found in its own (not ParentVTable's) slots by
     // the stripped getter call whose result goes to PlayerBotManagerOffset, and what goes with it (Natives::
     // UAthenaAISystem_StartPlayBotManagerCall, UAthenaAISystem_UpdateNavigationLocks and its no-AI lock bits, the manager's

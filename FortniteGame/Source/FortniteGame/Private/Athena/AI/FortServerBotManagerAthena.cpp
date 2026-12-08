@@ -1220,7 +1220,7 @@ UFortServerBotManagerAthena* UFortServerBotManagerAthena::GetServerBotManager(co
 #endif
 }
 
-void UFortServerBotManagerAthena::HookLootEvaluatorCall(uint8_t* Call)
+void UFortServerBotManagerAthena::HookEvaluatorCall(const wchar_t* Name, uint8_t* Call)
 {
-    Hooks::RedirectCall(L"UFortServerBotManagerAthena::GetServerBotManager", Call, reinterpret_cast<void*>(&GetServerBotManager));
+    Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&GetServerBotManager));
 }

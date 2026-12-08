@@ -1474,17 +1474,27 @@ void AFortAthenaAIBotController::HookCallSites()
         UFortAthenaBTService_PickUpLoot::HookObserver();
         HookInventoryOwner();
     }
-    UClass* const LootEvaluatorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEvaluator_Loot");
+    // The evaluators whose initialisation caches the server bot manager from the stripped getter: Loot (11.00+) and
+    // ReachBeacon (11.40+; both derive from Movement).
     UClass* const MovementEvaluatorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEvaluator_Movement");
-    UObject* const LootEvaluatorDefault = LootEvaluatorClass ? LootEvaluatorClass->GetDefaultObject(false) : nullptr;
     UObject* const MovementEvaluatorDefault = MovementEvaluatorClass ? MovementEvaluatorClass->GetDefaultObject(false) : nullptr;
-    UProperty* const CachedServerManagerProperty = LootEvaluatorClass ? LootEvaluatorClass->FindPropertyByName(FName(L"CachedServerManager", FNAME_Find)) : nullptr;
-    if (LootEvaluatorDefault && CachedServerManagerProperty)
+    static const wchar_t* const EvaluatorClassNames[][3] = {
+        { L"/Script/FortniteGame.FortAthenaAIBotEvaluator_Loot", L"UFortAthenaAIBotEvaluator_Loot", L"UFortAthenaAIBotEvaluator_Loot GetServerBotManager" },
+        { L"/Script/FortniteGame.FortAthenaAIBotEvaluator_ReachBeacon", L"UFortAthenaAIBotEvaluator_ReachBeacon", L"UFortAthenaAIBotEvaluator_ReachBeacon GetServerBotManager" },
+    };
+    for (const auto& [ClassPath, ClassName, HookName] : EvaluatorClassNames)
     {
-        if (uint8_t* const Call = Finder::LootEvaluatorServerBotManagerCall(*reinterpret_cast<void***>(LootEvaluatorDefault),
+        UClass* const EvaluatorClass = FindObject<UClass>(nullptr, ClassPath);
+        UObject* const EvaluatorDefault = EvaluatorClass ? EvaluatorClass->GetDefaultObject(false) : nullptr;
+        UProperty* const CachedServerManagerProperty = EvaluatorClass ? EvaluatorClass->FindPropertyByName(FName(L"CachedServerManager", FNAME_Find)) : nullptr;
+        if (!EvaluatorDefault || !CachedServerManagerProperty)
+        {
+            continue;
+        }
+        if (uint8_t* const Call = Finder::EvaluatorServerBotManagerCall(ClassName, *reinterpret_cast<void***>(EvaluatorDefault),
                 MovementEvaluatorDefault ? *reinterpret_cast<void***>(MovementEvaluatorDefault) : nullptr, 0x70, CachedServerManagerProperty->GetOffset_ForInternal()))
         {
-            UFortServerBotManagerAthena::HookLootEvaluatorCall(Call);
+            UFortServerBotManagerAthena::HookEvaluatorCall(HookName, Call);
         }
     }
     if (!Member_CachedBotManager.IsAvailable() || !Member_BotPlayerName.IsAvailable())

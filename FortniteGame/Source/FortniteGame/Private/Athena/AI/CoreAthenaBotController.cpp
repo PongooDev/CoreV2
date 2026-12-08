@@ -8909,9 +8909,17 @@ namespace
                     Level = std::max<int32_t>(Level, Default->CurrentBuildingLevel);
                 }
             }
-            const FCurveTableRowHandle* Handles = &GameData->BuildingCostHandles;
+            // The C++ FCurveTableRowHandle is a reflection shell (sizeof 1), so the array steps by the build's struct size
+            // (0x10); indexing the C++ type read stone's and metal's handles a byte in and crashed (CoreV2 #997).
+            UScriptStruct* HandleStruct = FCurveTableRowHandle::StaticStruct();
+            if (!HandleStruct)
+            {
+                return Costs[MaterialKind];
+            }
+            const FCurveTableRowHandle& Handle = *reinterpret_cast<const FCurveTableRowHandle*>(reinterpret_cast<const uint8_t*>(&GameData->BuildingCostHandles)
+                + static_cast<size_t>(MaterialKind) * HandleStruct->GetStructureSize());
             float Cost = 0.0f;
-            if (Handles[MaterialKind].Eval(static_cast<float>(Level), &Cost, L"BuildingPieceCostOf"))
+            if (Handle.Eval(static_cast<float>(Level), &Cost, L"BuildingPieceCostOf"))
             {
                 Costs[MaterialKind] = static_cast<int32_t>(std::floor(std::max(Cost, 0.0f) + 0.5f));
                 Log::Info(L"Battle Royale bots: a piece of material {} costs {} (game data BuildingCostHandles, level {})", MaterialKind, Costs[MaterialKind], Level);

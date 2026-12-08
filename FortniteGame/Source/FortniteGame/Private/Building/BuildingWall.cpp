@@ -1,6 +1,9 @@
 #include "pch.h"
 #include "Building/BuildingWall.h"
 #include "Finder.h"
+#include "GameFramework/Controller.h"
+#include "Hooks.h"
+#include "Log.h"
 #include "Natives.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
@@ -13,6 +16,10 @@ namespace
 {
     // ETInteractionType::IT_Simple: a player's press of interact.
     constexpr uint8_t InteractSimple = 1;
+
+    // EDoorOpenStyle (11.20 on).
+    constexpr uint8_t DoorOpenStyleOpen = 0;
+    constexpr uint8_t DoorOpenStyleClose = 3;
 
     // FInteractionType's members, by their reflected offsets (2.5 to 3.1: InteractionType +0, RequestingPawn +4, an
     // unreflected pawn +0xC that the wall's CanInteract reads, InteractComponent +0x14, InteractPoint +0x1C; 0x28 bytes).
@@ -108,9 +115,92 @@ bool ABuildingWall::SetDoorOpen(bool bOpen, AActor* DoorOpener)
     {
         return false;
     }
-    Natives::ABuildingWall_SetDoorOpen(this, bOpen, DoorOpener);
+    const uint8_t DoorState = Member_DoorOpenStyle.IsAvailable() ? (bOpen ? DoorOpenStyleOpen : DoorOpenStyleClose) : static_cast<uint8_t>(bOpen);
+    Natives::ABuildingWall_SetDoorOpen(this, DoorState, DoorOpener);
     return true;
 #else
     return false;
+#endif
+}
+
+void ABuildingWall::Open_Implementation(AController* ControllerInstigator)
+{
+#if WITH_SERVER_CODE
+    // Best guess at Epic's body (21.40 names the slot, its PDB has no body): the door's own open, as its interaction
+    // does, away from the instigator's pawn. The Season 12 locks pass no instigator: the door's default side.
+    if (Role != ROLE_Authority || !IsDoor() || bDoorOpen)
+    {
+        return;
+    }
+    SetDoorOpen(true, ControllerInstigator ? reinterpret_cast<AActor*>(ControllerInstigator->GetPawn()) : nullptr);
+#endif
+}
+
+void ABuildingWall::Close_Implementation(AController* ControllerInstigator)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || !IsDoor() || !bDoorOpen)
+    {
+        return;
+    }
+    SetDoorOpen(false, ControllerInstigator ? reinterpret_cast<AActor*>(ControllerInstigator->GetPawn()) : nullptr);
+#endif
+}
+
+void ABuildingWall::Open_ImplementationHK(void* OpenableInterface, AController* ControllerInstigator)
+{
+    reinterpret_cast<ABuildingWall*>(static_cast<uint8_t*>(OpenableInterface) - OpenableInterfaceOffset)->Open_Implementation(ControllerInstigator);
+}
+
+void ABuildingWall::Close_ImplementationHK(void* OpenableInterface, AController* ControllerInstigator)
+{
+    reinterpret_cast<ABuildingWall*>(static_cast<uint8_t*>(OpenableInterface) - OpenableInterfaceOffset)->Close_Implementation(ControllerInstigator);
+}
+
+void ABuildingWall::HookVTables()
+{
+#if WITH_SERVER_CODE
+    // IOpenableInterface's execOpen / execClose call the interface's own slot (12.00 CL-11556442: execOpen 0x24B7AD0,
+    // shared with ICosmeticPreviewInterface::execCustomizePreviewInstance, "call [rax+10h]"), which the wall's interface
+    // vtable (0x5A56080, at +0xAB8) fills with the shared empty function. Builds whose wall isn't openable skip this.
+    UClass* const OpenableInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.OpenableInterface");
+    UFunction* const OpenFunction = OpenableInterface ? FindObject<UFunction>(nullptr, L"/Script/FortniteGame.OpenableInterface:Open") : nullptr;
+    UFunction* const CloseFunction = OpenableInterface ? FindObject<UFunction>(nullptr, L"/Script/FortniteGame.OpenableInterface:Close") : nullptr;
+    UClass* const Class = OpenFunction && CloseFunction && HasDoor() ? StaticClass() : nullptr;
+    UObject* const Default = Class ? Class->GetDefaultObject(false) : nullptr;
+    if (!Default)
+    {
+        return;
+    }
+    if (!Natives::UObject_GetInterfaceAddress)
+    {
+        Finder::ResolveSpottingLive(FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortSpottableActorInterface"));
+    }
+    void* const Openable = Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(Default, OpenableInterface) : nullptr;
+    if (!Openable)
+    {
+        Log::Info(L"Finder: ABuildingWall isn't an IOpenableInterface in this build (GetInterfaceAddress {})", Natives::UObject_GetInterfaceAddress != nullptr);
+        return;
+    }
+    OpenableInterfaceOffset = static_cast<uint8_t*>(Openable) - reinterpret_cast<uint8_t*>(Default);
+    void** const VTable = *static_cast<void***>(Openable);
+    const auto Restore = [VTable](UFunction* Function, void* Hook, const wchar_t* Name)
+    {
+        const int32_t Index = Finder::InterfaceImplementationIndex(Function);
+        if (Index < 0)
+        {
+            Log::Error(L"Finder: {} slot not found", Name);
+            return;
+        }
+        if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
+        {
+            Log::Info(L"Finder: {} (interface slot {}) is native in this build", Name, Index);
+            return;
+        }
+        Hooks::SwapVTable(Name, VTable, Index, Hook);
+        Log::Info(L"Finder: {} (interface +0x{:X}, slot {}) is stripped, restored", Name, OpenableInterfaceOffset, Index);
+    };
+    Restore(OpenFunction, reinterpret_cast<void*>(&Open_ImplementationHK), L"ABuildingWall::Open_Implementation");
+    Restore(CloseFunction, reinterpret_cast<void*>(&Close_ImplementationHK), L"ABuildingWall::Close_Implementation");
 #endif
 }

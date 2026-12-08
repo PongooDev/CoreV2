@@ -1217,7 +1217,9 @@ namespace Natives
     // IFortInteractInterface::ServerOnAttemptInteract calls with the toggled state and the interacting pawn: on the
     // authority with a DoorComponent it sets bDoorOpen and bLocalDoorOpen, swings the door away from DoorOpener (none:
     // the default side), sets the door's collision, nav link and close timers. 21.40's PDB exports no name for it.
-    inline void (*ABuildingWall_SetDoorOpen)(void* This, bool bOpen, AActor* DoorOpener) = nullptr;
+    // From 11.20 the state is the EDoorOpenStyle (Open 0, SlamOpen 1, SmashOpen 2, Close 3; 12.00 CL-11556442 0x1A633D0
+    // stores it in DoorOpenStyle and opens for anything but Close), where 11.00 took bOpen.
+    inline void (*ABuildingWall_SetDoorOpen)(void* This, uint8_t DoorState, AActor* DoorOpener) = nullptr;
     inline void (*AFortPlayerControllerAthena_SetTeamPlace)(AFortPlayerControllerAthena* This, int32_t Place) = nullptr;
     inline int32_t (*AFortPlayerStateAthena_GetSecondsAlive)(AFortPlayerStateAthena* This) = nullptr;
     // From 8.40: the calls of it that store what it returns in SecondsAlive, the solo win's and the team placement's

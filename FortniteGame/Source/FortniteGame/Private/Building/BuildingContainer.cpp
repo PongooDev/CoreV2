@@ -1078,9 +1078,11 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
     const int32_t PickupSourceTypeFlags = AFortPickup::HasPickupSourceTypeFlags() ? static_cast<int32_t>(InPickupSourceTypeFlag) : -1;
     // From 10.10 the container's OnDeathServer opens it once it is destroyed, with the instigator's player pawn or none
     // (Finder::ContainerOpensOnDestruction). Otherwise a destroyed container (Battle Royale's chests and ammo boxes the
-    // match doesn't spawn, #205) has nothing to search, and only a searcher opens one.
+    // match doesn't spawn, #205) has nothing to search. A standing container opens without a looter too: 12.00's
+    // Season 12 locks (BGA_Athena_Lock_Parent_C::OpenContainers) call BP_SpawnLoot(nullptr) on their chest, and the
+    // game's IsAlreadySearched (0x19DD1A0) and SetSearched (0x19E44D0) don't need one.
     const bool bOpenedByDeath = bDestroyed && Finder::ContainerOpensOnDestruction();
-    if (Role < ROLE_Authority || ((bDestroyed || !Looter) && !bOpenedByDeath))
+    if (Role < ROLE_Authority || (bDestroyed && !bOpenedByDeath))
     {
         return false;
     }

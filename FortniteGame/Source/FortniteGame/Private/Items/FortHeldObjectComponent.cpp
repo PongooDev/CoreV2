@@ -87,6 +87,31 @@ void UFortHeldObjectComponent::AttachToOwningPawn()
 #endif
 }
 
+// The stripped PickupHeldObject binds OnWeaponUnequipped to the holder's OnWeaponUnEquippedDelegate: 11.30 has no
+// AddDynamic of it left anywhere (only BeginPlay's HandleOwnerDestroyed bindings, 0x...9227F650), yet the UFunction and
+// bDroppedFromWeaponSwap exist only for it. Without it a weapon swap left the object on the holder (#995). Unbound when
+// the object leaves the pawn.
+void UFortHeldObjectComponent::BindOwningPawnWeaponUnequipped(bool bBind)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawn* Pawn = OwningPawn.Get();
+    UFunction* Handler = FindStaticFunction_OnWeaponUnequipped();
+    if (!Pawn || !Handler || !AFortPawn::HasOnWeaponUnEquippedDelegate())
+    {
+        return;
+    }
+    FMulticastScriptDelegate& Unequipped = static_cast<AFortPawn*>(Pawn)->OnWeaponUnEquippedDelegate;
+    if (bBind)
+    {
+        Unequipped.AddUniqueDynamic(this, Handler->GetFName());
+    }
+    else
+    {
+        Unequipped.RemoveDynamic(this, Handler->GetFName());
+    }
+#endif
+}
+
 void UFortHeldObjectComponent::PickupHeldObject(AFortPlayerPawn* PlayerPawn)
 {
 #if WITH_SERVER_CODE
@@ -139,6 +164,8 @@ void UFortHeldObjectComponent::PickupHeldObject(AFortPlayerPawn* PlayerPawn)
     GrantedWeaponItem = TWeakObjectPtr<UFortWorldItem>(GrantedItem);
     AFortWeapon* Weapon = GrantedItem ? PlayerPawn->EquipWeaponDefinition(WeaponDefinition, static_cast<FFortItemEntry&>(GrantedItem->ItemEntry).ItemGuid) : nullptr;
     GrantedWeapon = TWeakObjectPtr<AFortWeapon>(Weapon);
+    // After the equip: EquipWeapon broadcasts the unequip of the weapon the holder had before.
+    BindOwningPawnWeaponUnequipped(true);
 
     static_cast<FMulticastScriptDelegate&>(OnHeldObjectPickedUp).ProcessMulticastDelegate(nullptr);
     HeldActor->FlushNetDormancy();
@@ -157,7 +184,12 @@ void UFortHeldObjectComponent::RemoveGrantedWeapon(AFortPlayerController* Contro
         return;
     }
     Controller->RemoveInventoryItem(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid, -1, true, true);
-    Controller->ForceEquipValidWeapon();
+    // Best guess at bDroppedFromWeaponSwap's use: dropped from inside the swap's EquipWeapon, which is already equipping the
+    // weapon the player chose, so nothing else is forced into the hands.
+    if (!bDroppedFromWeaponSwap)
+    {
+        Controller->ForceEquipValidWeapon();
+    }
 #endif
 }
 
@@ -190,6 +222,7 @@ void UFortHeldObjectComponent::DetachFromOwningPawn(const FVector& DetachLocatio
     Movement.DetachRotation = DetachRotation;
     Movement.MovementVelocity = Velocity;
 
+    BindOwningPawnWeaponUnequipped(false);
     HeldObjectState = NewState;
     PreviousOwningPawn = OwningPawn;
     OwningPawn = TWeakObjectPtr<AFortPlayerPawn>();
@@ -286,6 +319,7 @@ void UFortHeldObjectComponent::HandleOwnerDestroyed(AActor* DestroyedActor)
     if (IsHeld())
     {
         AFortPlayerController* Controller = GetOwningController();
+        BindOwningPawnWeaponUnequipped(false);
         OwningPawn = TWeakObjectPtr<AFortPlayerPawn>();
         HeldObjectState = EHeldObjectState::GetUnheld();
         RemoveGrantedWeapon(Controller);

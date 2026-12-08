@@ -96,6 +96,10 @@ public:
     // too. A Blueprint delegate.
     DefineUProperty(FMulticastScriptDelegate, OnWeaponEquippedDelegate)
     static bool HasOnWeaponEquippedDelegate() { return Member_OnWeaponEquippedDelegate.IsAvailable(); }
+    // The pawn's current weapon was put away: AFortPawn::EquipWeapon broadcasts it on a swap before the new weapon is
+    // current (11.30 0x...9279ABE0), and the unequip that leaves the pawn empty-handed too (0x...927B5700). Server too.
+    DefineUProperty(FMulticastScriptDelegate, OnWeaponUnEquippedDelegate)
+    static bool HasOnWeaponUnEquippedDelegate() { return Member_OnWeaponUnEquippedDelegate.IsAvailable(); }
     DefineUProperty(FName, SpottedEvent)
     // Down But Not Out: knocked down until a teammate revives the pawn or it bleeds out. bIsDBNO, bPlayedDying and
     // bIsDying are bools up to 7.30 and single bits from 7.40 (CL-5046157: bIsDBNO +0x7CF bit 0, bIsDying +0x7C8 bit 2),

@@ -58,12 +58,12 @@ bool AFortAthenaMutator_TODOverride::HasShouldOverrideLighting()
 #endif
 }
 
-uint8_t AFortAthenaMutator::FortGameStateAthena_ShouldOverrideLighting(TOptional<float>& LightIntensity, TOptional<FLinearColor>& LightColor,
+uint8_t AFortAthenaMutator_TODOverride::FortGameStateAthena_ShouldOverrideLighting(TOptional<float>& LightIntensity, TOptional<FLinearColor>& LightColor,
     TOptional<float>& SkyLightIntensity, TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<float>& FogStartDistance, TOptional<FLinearColor>& FogColor,
     UClass*& PostProcessActorClass)
 {
     PostProcessActorClass = nullptr;
-    if (!AFortAthenaMutator_TODOverride::HasShouldOverrideLighting())
+    if (!HasShouldOverrideLighting())
     {
         return 0;
     }
@@ -74,46 +74,6 @@ uint8_t AFortAthenaMutator::FortGameStateAthena_ShouldOverrideLighting(TOptional
     }
     return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldOverrideLightingIndex, &LightIntensity, &LightColor, &SkyLightIntensity, &SkyLightColor,
         &FogDensity, &FogColor, &PostProcessActorClass);
-}
-
-bool AFortAthenaMutator::HasShouldOverrideTimeOfDay()
-{
-    return AFortAthenaMutator_TODOverride::HasShouldOverrideLighting() && Natives::AFortAthenaMutator_ShouldOverrideTimeOfDayIndex >= 0;
-}
-
-uint8_t AFortAthenaMutator::FortGameStateAthena_ShouldOverrideTimeOfDay(bool& bOverrideTimeOfDay, bool& bUseRandomTime, float& TimeOfDay, float& TimeOfDaySpeed)
-{
-    if (!HasShouldOverrideTimeOfDay())
-    {
-        return 0;
-    }
-    return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldOverrideTimeOfDayIndex, &bOverrideTimeOfDay, &bUseRandomTime, &TimeOfDay, &TimeOfDaySpeed);
-}
-
-bool AFortAthenaMutator_PlayerZoneSettings::AnswersTimeOfDay()
-{
-#if WITH_SERVER_CODE
-    static int8_t bAnswers = -1;
-    if (bAnswers < 0)
-    {
-        UClass* const Class = StaticClass();
-        UObject* const MutatorDefault = Class && HasShouldOverrideTimeOfDay() ? AFortAthenaMutator::StaticClass()->GetDefaultObject(false) : nullptr;
-        UObject* const Default = MutatorDefault ? Class->GetDefaultObject(false) : nullptr;
-        void* const* const MutatorVTable = MutatorDefault ? *reinterpret_cast<void* const* const*>(MutatorDefault) : nullptr;
-        void* const* const VTable = Default ? *reinterpret_cast<void* const* const*>(Default) : nullptr;
-        const int32_t TimeIndex = Natives::AFortAthenaMutator_ShouldOverrideTimeOfDayIndex;
-        const int32_t LightingIndex = Natives::AFortAthenaMutator_ShouldOverrideLightingIndex;
-        bAnswers = VTable && MutatorVTable && VTable[TimeIndex] != MutatorVTable[TimeIndex] && VTable[LightingIndex] != MutatorVTable[LightingIndex] ? 1 : 0;
-        if (Class)
-        {
-            Log::Info(L"Finder: AFortAthenaMutator_PlayerZoneSettings {} the island's time of day, light and fog (FortGameStateAthena_ShouldOverrideTimeOfDay slot 0x{:X}, _ShouldOverrideLighting 0x{:X})",
-                bAnswers ? L"answers" : L"doesn't answer", TimeIndex, LightingIndex);
-        }
-    }
-    return bAnswers == 1;
-#else
-    return false;
-#endif
 }
 
 void UFortVolumeTimeOfDayComponent::BeginPlay()
@@ -154,11 +114,7 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
     const UFortMutatorListComponent* const MutatorList = Lists.Num() > 0 ? static_cast<UFortMutatorListComponent*>(Lists[0]) : nullptr;
     AFortAthenaMutator_TODOverride* const TODMutator = MutatorList
         ? Cast<AFortAthenaMutator_TODOverride>(MutatorList->GetMutatorByClass(AFortAthenaMutator_TODOverride::StaticClass())) : nullptr;
-    // 11.20+: the zone settings mutator has the settings (#979).
-    AFortAthenaMutator* const ZoneMutator = !TODMutator && MutatorList && AFortAthenaMutator_PlayerZoneSettings::AnswersTimeOfDay()
-        ? Cast<AFortAthenaMutator>(MutatorList->GetMutatorByClass(AFortAthenaMutator_PlayerZoneSettings::StaticClass())) : nullptr;
-    AFortAthenaMutator* const Mutator = TODMutator ? static_cast<AFortAthenaMutator*>(TODMutator) : ZoneMutator;
-    if (!Mutator)
+    if (!TODMutator)
     {
         // #960: a list without it can't take the Time of Day setting.
         UE_LOG(LogFortCreative, Warning, TEXT("MutatorSettingsChanged: %s's mutator list %s has no time of day mutator (%d mutators)"), *Volume->GetName(),
@@ -177,7 +133,7 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
     TOptional<FLinearColor> FogColor;
     UClass* PostProcessActorClass = nullptr;
     const bool bOverridesLighting = bCanOverrideLighting
-        && Mutator->FortGameStateAthena_ShouldOverrideLighting(LightIntensity, LightColor, SkyLightIntensity, SkyLightColor, FogDensity, FogStartDistance, FogColor, PostProcessActorClass) != 0;
+        && TODMutator->FortGameStateAthena_ShouldOverrideLighting(LightIntensity, LightColor, SkyLightIntensity, SkyLightColor, FogDensity, FogStartDistance, FogColor, PostProcessActorClass) != 0;
     // FTimeOfDayDirectOverrides is plain data (WithZeroConstructor): zeroed, it overrides nothing.
     TArray<uint8_t> OverridesData;
     if (bCanOverrideLighting)
@@ -186,20 +142,11 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
     }
     FTimeOfDayDirectOverrides* const Overrides = bCanOverrideLighting ? reinterpret_cast<FTimeOfDayDirectOverrides*>(OverridesData.GetData()) : nullptr;
 
-    // The zone settings mutator's setting is unreflected (its component's): its own answer gives the hours, Random, or none.
-    bool bZoneOverridesTime = false;
-    bool bZoneRandom = false;
-    float ZoneHours = 0.0f;
-    float ZoneSpeed = 0.0f;
-    if (!TODMutator)
-    {
-        Mutator->FortGameStateAthena_ShouldOverrideTimeOfDay(bZoneOverridesTime, bZoneRandom, ZoneHours, ZoneSpeed);
-    }
-    const uint8_t Override = TODMutator ? TODMutator->TimeOfDayOverride : EAthenaTimeOfDayOverride::GetNoOverride();
+    const uint8_t Override = TODMutator->TimeOfDayOverride;
     const uint8_t Hour0 = EAthenaTimeOfDayOverride::GetHour0();
     const uint8_t Hour23 = EAthenaTimeOfDayOverride::GetHour23();
-    const bool bRandom = TODMutator ? Override == EAthenaTimeOfDayOverride::GetRandom() : bZoneRandom;
-    const bool bOverridesTime = TODMutator ? Override != EAthenaTimeOfDayOverride::GetNoOverride() : bZoneOverridesTime;
+    const bool bRandom = Override == EAthenaTimeOfDayOverride::GetRandom();
+    const bool bOverridesTime = Override != EAthenaTimeOfDayOverride::GetNoOverride();
     FFortVolumeTimeOfDayConfig& Config = TimeOfDayConfig;
     if (!bOverridesTime && !bOverridesLighting)
     {
@@ -224,9 +171,9 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
 
     // The knob's hours and Random are a fixed time ("in hours or random: fixed time"); Custom, ForceDay and ForceNight,
     // which no Creative knob sets, take the mutator's own TimeOverride and SpeedOverride.
-    float Hours = TODMutator ? TODMutator->TimeOverride : ZoneHours;
-    float Speed = TODMutator ? TODMutator->SpeedOverride : ZoneSpeed;
-    if (TODMutator && Override >= Hour0 && Override <= Hour23)
+    float Hours = TODMutator->TimeOverride;
+    float Speed = TODMutator->SpeedOverride;
+    if (Override >= Hour0 && Override <= Hour23)
     {
         Hours = static_cast<float>(Override - Hour0);
         Speed = 0.0f;

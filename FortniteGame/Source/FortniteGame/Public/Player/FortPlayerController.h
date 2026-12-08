@@ -237,6 +237,8 @@ public:
     // Suicide's RPC: the exec Suicide (BlueprintCallable) sends it while the controller is in the Playing state.
     DefineUFunction(ServerSuicide)
     DefineUFunction(ServerUpdateQuickBarRecordsCache)
+    // 7.00+ Creative: the My Island settings (keys and values) for the island the pawn is on.
+    DefineUFunction(ServerUpdateGameplayOptions)
     DefineUFunction(ClientUpdateQuickBarRecordsCache)
     DefineUFunction(ServerAcknowledgeDelayedQuickBarAction)
     DefineUFunction(ServerSetPartyOwner)
@@ -454,6 +456,12 @@ public:
     static void HookPersonalVehicleVTables();
     // After UFortVehicleSeatWeaponComponent::HookVTables: only where it restored EquipVehicleWeapon.
     static void HookForceEquipValidWeaponVTables();
+    // TEMPORARY (#979 diagnostic, owner OK'd 2026-12-07; remove with the #979 fix): logs what the intact
+    // ServerUpdateGameplayOptions_Implementation (11.31 0x1E3F4B0, slot 0x283) receives, the state of its silent drop
+    // checks and whether the island's list changed. The build's function runs unchanged.
+    static void HookGameplayOptionsDiagnosticVTables();
+    // TEMPORARY (#979 diagnostic): the island options in effect on Volume's mutator list, at Moment.
+    static void LogIslandOptionsDiagnostic(class AFortVolume* Volume, const TCHAR* Moment);
     // Client: Fortnite's push to talk key (PushToTalk, Y) talks through engine voice chat instead of Vivox, and with the
     // player's open microphone setting (3.0 on) the microphone is open while the server asks for it.
     static void HookVoice();
@@ -480,6 +488,9 @@ private:
     static inline TMap<void**, FPossessFunction> ZonePossessOGs;
     static void PossessHK(AFortPlayerController* This, APawn* InPawn);
     static bool ForceEquipValidWeaponHK(AFortPlayerController* This);
+    // TEMPORARY (#979 diagnostic).
+    static inline void (*ServerUpdateGameplayOptions_ImplementationOG)(AFortPlayerController* This, const TArray<FString>& UserOptionsKeys, const TArray<FString>& UserOptionsValues) = nullptr;
+    static void ServerUpdateGameplayOptions_ImplementationHK(AFortPlayerController* This, const TArray<FString>& UserOptionsKeys, const TArray<FString>& UserOptionsValues);
     static void PushToTalkPressedHK(AFortPlayerController* This);
     static void PushToTalkReleasedHK(AFortPlayerController* This);
     // Client, every frame, from the voice interface's tick.

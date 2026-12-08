@@ -790,14 +790,11 @@ void FPropertyOverrideData::HookReplProviders(UClass* OptionsClass, UClass* Muta
 // of Out->SetPropertyOverridesForScope(Scope, PlayerOptionData, false) goes into the shared return-false function (10.40
 // 0x1515454 -> 0x382E40). The class and team settings mutators then collect nothing from their devices. Restored at that
 // call, where the options' interface vtable has that body.
-// The island's mutator list has the same body for its PropertyOverrideArray (11.30 0x1FB9120, interface at +0xB0, lea r8,
-// [rcx+60h]: a disp8): AFortAthenaMutator_PlayerZoneSettings pulls its UFortPlayerZoneSettingsComponent's values (time of
-// day, light, fog, health and shield, infinite ammo and resources...) from it when the list applies its settings (#979).
-void FPropertyOverrideData::HookPropertyOverrideProvider(UClass* ProviderClass, int32_t MemberOffset, const wchar_t* ProviderName)
+void FPropertyOverrideData::HookPropertyOverrideProvider(UClass* OptionsClass, int32_t PlayerOptionDataOffset)
 {
 #if WITH_SERVER_CODE
     UClass* Interface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPropertyOverrideProvider");
-    if (!Interface || !ProviderClass || MemberOffset < 0)
+    if (!Interface || !OptionsClass || PlayerOptionDataOffset < 0)
     {
         return;
     }
@@ -805,40 +802,36 @@ void FPropertyOverrideData::HookPropertyOverrideProvider(UClass* ProviderClass, 
     {
         Finder::ResolveSpottingLive(FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortSpottableActorInterface"));
     }
-    UObject* Default = Natives::UObject_GetInterfaceAddress ? ProviderClass->GetDefaultObject(false) : nullptr;
+    UObject* Default = Natives::UObject_GetInterfaceAddress ? OptionsClass->GetDefaultObject(false) : nullptr;
     uint8_t* Address = Default ? static_cast<uint8_t*>(Natives::UObject_GetInterfaceAddress(Default, Interface)) : nullptr;
     void** VTable = Address && Finder::IsReadable(Address, sizeof(void*)) ? *reinterpret_cast<void***>(Address) : nullptr;
-    const int32_t InterfaceOffset = Address ? MemberOffset - static_cast<int32_t>(Address - reinterpret_cast<uint8_t*>(Default)) : 0;
+    const int32_t MemberOffset = Address ? PlayerOptionDataOffset - static_cast<int32_t>(Address - reinterpret_cast<uint8_t*>(Default)) : 0;
     uintptr_t CallSite = 0;
     // Slot 0 is the destructor and 1 _getUObject (21.40's IFortPropertyOverrideProvider_vtbl).
     for (int32_t Index = 2; VTable && Index < 6 && !CallSite && Finder::IsReadable(&VTable[Index], sizeof(void*)); ++Index)
     {
         const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Index]);
-        if (Function < Finder::TextBegin() || Function >= Finder::TextEnd() || !Finder::BodyIs(Function, { 0x48, 0x83, 0xEC, 0x28, 0x49, 0x8B, 0xC0, 0x45, 0x33, 0xC9, 0x4C, 0x8D }))
+        if (Function < Finder::TextBegin() || Function >= Finder::TextEnd()
+            || !Finder::BodyIs(Function, { 0x48, 0x83, 0xEC, 0x28, 0x49, 0x8B, 0xC0, 0x45, 0x33, 0xC9, 0x4C, 0x8D, 0x81 }))
         {
             continue;
         }
         const uint8_t* Code = reinterpret_cast<const uint8_t*>(Function);
-        // lea r8, [rcx+disp32] (4C 8D 81) or [rcx+disp8] (4C 8D 41).
-        const bool bDisp32 = Code[12] == 0x81;
-        const int32_t Disp = bDisp32 ? *reinterpret_cast<const int32_t*>(Code + 13) : Code[12] == 0x41 ? static_cast<int8_t>(Code[13]) : -1;
-        const uintptr_t Call = Function + (bDisp32 ? 20 : 17);
-        const uint8_t* After = reinterpret_cast<const uint8_t*>(Call);
-        if (Disp == InterfaceOffset && After[-3] == 0x48 && After[-2] == 0x8B && After[-1] == 0xC8 && After[0] == 0xE8 && After[5] == 0xB0 && After[6] == 0x01
-            && IsFalseStub(Finder::RelativeTarget(Call, 1, 5)))
+        if (*reinterpret_cast<const int32_t*>(Code + 13) == MemberOffset && Code[17] == 0x48 && Code[18] == 0x8B && Code[19] == 0xC8 && Code[20] == 0xE8
+            && Code[25] == 0xB0 && Code[26] == 0x01 && IsFalseStub(Finder::RelativeTarget(Function + 20, 1, 5)))
         {
-            CallSite = Call;
+            CallSite = Function + 20;
         }
     }
     if (!CallSite)
     {
-        Log::Info(L"Finder: {}::GetPropertyOverrideData has no stripped call in this build", ProviderName);
+        Log::Info(L"Finder: UFortActorOptionsComponent::GetPropertyOverrideData has no stripped call in this build");
         return;
     }
-    const FString HookName = FString::Printf(L"%s::GetPropertyOverrideData -> FPropertyOverrideData::SetPropertyOverridesForScope", ProviderName);
-    Hooks::RedirectCall(*HookName, reinterpret_cast<uint8_t*>(CallSite), reinterpret_cast<void*>(&SetPropertyOverridesForScopeCall));
-    Log::Info(L"Finder: {}::GetPropertyOverrideData's copy of its scoped options is stripped (+0x{:X}), restored, so the mutators that read it get its options",
-        ProviderName, CallSite - Finder::ImageBase());
+    Hooks::RedirectCall(L"UFortActorOptionsComponent::GetPropertyOverrideData -> FPropertyOverrideData::SetPropertyOverridesForScope", reinterpret_cast<uint8_t*>(CallSite),
+        reinterpret_cast<void*>(&SetPropertyOverridesForScopeCall));
+    Log::Info(L"Finder: UFortActorOptionsComponent::GetPropertyOverrideData's copy of its scoped options is stripped (+0x{:X}), restored, so the class and team "
+        L"settings get their devices' options", CallSite - Finder::ImageBase());
 #endif
 }
 
@@ -970,8 +963,7 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
         reinterpret_cast<void*>(&RemovePropertyOverrideCall));
     bRestored = true;
     HookReplProviders(OptionsClass, MutatorListClass);
-    HookPropertyOverrideProvider(OptionsClass, PlayerOptionDataOffset, L"UFortActorOptionsComponent");
-    HookPropertyOverrideProvider(MutatorListClass, PropertyOverrideArrayOffset, L"UFortMutatorListComponent");
+    HookPropertyOverrideProvider(OptionsClass, PlayerOptionDataOffset);
 
     const uintptr_t Base = Finder::ImageBase();
     Log::Info(L"Finder: FPropertyOverrideData's writers are stripped, restored at 7 calls (island +0x{:X}/+0x{:X}, volume link +0x{:X}/+0x{:X}, BeginPlay +0x{:X} and "

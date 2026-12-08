@@ -725,6 +725,8 @@ static void InstallHooks()
             UFortVolumeTimeOfDayComponent::HookVTables();
             // 9.00+ Creative (#684): the machine's SettingsVolume, which links it to its volume on the clients (the GAME tab).
             AFortMinigameSettingsBuilding::HookVTables();
+            // TEMPORARY (#979 diagnostic, owner OK'd 2026-12-07; remove with the #979 fix).
+            AFortPlayerController::HookGameplayOptionsDiagnosticVTables();
             AFortGameModeAthena::HookBuildingVTables();
             AFortGameModeAthena::HookCallSites();
             AFortGameStateAthena::HookCallSites();

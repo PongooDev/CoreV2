@@ -184,7 +184,7 @@ private:
     static void RevertToDefaultsCall(FPropertyOverrideData* This);
     static bool RemovePropertyOverrideCall(FPropertyOverrideData* This, const FString& PropertyName, const FString& PropertyScope);
     static void HookReplProviders(UClass* OptionsClass, UClass* MutatorListClass);
-    static void HookPropertyOverrideProvider(UClass* ProviderClass, int32_t MemberOffset, const wchar_t* ProviderName);
+    static void HookPropertyOverrideProvider(UClass* OptionsClass, int32_t PlayerOptionDataOffset);
 
     static inline bool bRestored = false;
     // 10.40+: IFortPropertyOverrideReplProvider and its GetPropertyOverrideRepl's slot, which ReplProviderObj's list

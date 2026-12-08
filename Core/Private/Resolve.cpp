@@ -23746,7 +23746,47 @@ int32_t Finder::StrippedAthenaReadyToStartMatchIndex(int32_t ImplementationIndex
     // AdditonalPlaylistLevels (Data, Num at +8; 24 bytes each) with a level streaming object has to be visible.
     const uintptr_t Visible = UniqueFunction({ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x99, -1, -1, -1, -1, 0x48, 0x63, 0x81, -1, -1, -1, -1,
         0x48, 0x8D, 0x0C, 0x40, 0x48, 0x8D, 0x3C, 0xCB, 0x48, 0x3B, 0xDF, 0x74, 0x1A, 0x48, 0x8B, 0x0B, 0x48, 0x85, 0xC9, 0x74, 0x09, 0xE8 });
-    const ptrdiff_t LevelsOffset = Visible ? Disp(Visible + 13) : -1;
+    ptrdiff_t LevelsOffset = Visible ? Disp(Visible + 13) : -1;
+    // 12.00 (CL-11556442) has no body of its own left (its callers inline it). Core checks the entries itself with
+    // ULevelStreaming::IsLevelVisible (0x3ED2880: LoadedLevel && LoadedLevel->bIsVisible), and takes the array from the
+    // game state's other loop over it that calls it (0x1C81D00: mov rax, [rsi+320h]; ...; add rdi, 18h; cmp ebx, [rsi+328h]).
+    uintptr_t IsLevelVisible = 0;
+    if (!Visible)
+    {
+        IsLevelVisible = UniqueFunction({ 0x48, 0x8B, 0x81, -1, -1, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x0C, 0xF6, 0x80, -1, -1, 0x00, 0x00, 0x20, 0x74, 0x03, 0xB0, 0x01, 0xC3 });
+        int32_t Loops = 0;
+        for (const uintptr_t Call : IsLevelVisible ? Finder::CallsTo(IsLevelVisible, false) : std::vector<uintptr_t>())
+        {
+            const uintptr_t Caller = Finder::FunctionStart(Call);
+            const uintptr_t CallerEnd = Caller ? Finder::FunctionEnd(Caller) : 0;
+            if (!CallerEnd || CallerEnd - Caller > 0x100 || !FindInstruction(Call, CallerEnd, { 0x48, 0x83, -1, 0x18 }))
+            {
+                continue;
+            }
+            // mov r64, [r64+Levels] before the call, cmp r32, [r64+Levels+8] after it.
+            for (uintptr_t Load = FindInstruction(Caller, Call, { 0x48, 0x8B, -1, -1, -1, 0x00, 0x00 }); Load; Load = FindInstruction(Load + 1, Call, { 0x48, 0x8B, -1, -1, -1, 0x00, 0x00 }))
+            {
+                const ptrdiff_t Offset = (Byte(Load + 2) & 0xC0) == 0x80 && (Byte(Load + 2) & 0x07) != 0x04 ? Disp(Load + 3) : -1;
+                const int32_t NumOffset = static_cast<int32_t>(Offset + 8);
+                if (Offset > 0 && FindInstruction(Call, CallerEnd, { 0x3B, -1, NumOffset & 0xFF, (NumOffset >> 8) & 0xFF, 0x00, 0x00 }) && Offset != LevelsOffset)
+                {
+                    LevelsOffset = Offset;
+                    ++Loops;
+                }
+            }
+        }
+        LevelsOffset = Loops == 1 ? LevelsOffset : -1;
+    }
+    if (IsLevelVisible && LevelsOffset > 0 && IsInText(NumReadyPlayers))
+    {
+        Natives::AFortGameModeAthena_NumReadyPlayers = reinterpret_cast<decltype(Natives::AFortGameModeAthena_NumReadyPlayers)>(NumReadyPlayers);
+        Natives::ULevelStreaming_IsLevelVisible = reinterpret_cast<decltype(Natives::ULevelStreaming_IsLevelVisible)>(IsLevelVisible);
+        Natives::AFortGameState_AdditonalPlaylistLevelsOffset = LevelsOffset;
+        Log::Info(L"Finder: AFortGameModeAthena::ReadyToStartMatch_Implementation (slot 0x{:X}, 0x{:X}) is stripped; ready count 0x{:X}, ULevelStreaming::IsLevelVisible 0x{:X} (AdditonalPlaylistLevels +0x{:X})",
+            ImplementationIndex, Athena - Finder::ImageBase(), NumReadyPlayers - Finder::ImageBase(), IsLevelVisible - Finder::ImageBase(), LevelsOffset);
+        StrippedIndex = ImplementationIndex;
+        return StrippedIndex;
+    }
     if (!IsInText(NumReadyPlayers) || !Visible || LevelsOffset <= 0 || Disp(Visible + 20) != LevelsOffset + 8)
     {
         Log::Error(L"Finder: AFortGameModeAthena::ReadyToStartMatch_Implementation is stripped, but its pieces were not found (ready count 0x{:X}, AreAllAdditionalPlaylistLevelsVisible 0x{:X}): the match will never start",

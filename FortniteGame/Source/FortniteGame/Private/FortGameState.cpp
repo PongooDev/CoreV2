@@ -118,6 +118,22 @@ bool AFortGameState::AreAllAdditionalPlaylistLevelsLoaded() const
 
 bool AFortGameState::AreAllAdditionalPlaylistLevelsVisible() const
 {
+    // 12.00 (CL-11556442) inlined it into its only caller (0x1C81D00); the finder then hands over
+    // ULevelStreaming::IsLevelVisible (0x3ED2880) and the same 24-byte array instead.
+    if (Natives::ULevelStreaming_IsLevelVisible && Natives::AFortGameState_AdditonalPlaylistLevelsOffset > 0)
+    {
+        const FScriptArray& Levels = *reinterpret_cast<const FScriptArray*>(reinterpret_cast<const uint8_t*>(this) + Natives::AFortGameState_AdditonalPlaylistLevelsOffset);
+        const uint8_t* Entry = static_cast<const uint8_t*>(Levels.GetData());
+        for (int32_t Index = 0; Entry && Index < Levels.Num(); ++Index, Entry += 24)
+        {
+            const UObject* LevelStreaming = *reinterpret_cast<UObject* const*>(Entry);
+            if (LevelStreaming && !Natives::ULevelStreaming_IsLevelVisible(LevelStreaming))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
     return !Natives::AFortGameState_AreAllAdditionalPlaylistLevelsVisible || Natives::AFortGameState_AreAllAdditionalPlaylistLevelsVisible(this);
 }
 

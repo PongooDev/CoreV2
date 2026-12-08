@@ -314,6 +314,8 @@ namespace Natives
     inline int32_t (*AFortGameModeAthena_NumReadyPlayers)(const AFortGameModeAthena* This) = nullptr;
     inline bool (*AFortGameState_AreAllAdditionalPlaylistLevelsVisible)(const AFortGameState* This) = nullptr;
     inline ptrdiff_t AFortGameState_AdditonalPlaylistLevelsOffset = -1;
+    // 12.00 (CL-11556442): AreAllAdditionalPlaylistLevelsVisible is inlined away; Core asks each entry's level streaming.
+    inline bool (*ULevelStreaming_IsLevelVisible)(const UObject* LevelStreaming) = nullptr;
     // 11.00 (CL-9603448), Finder::ResolvePhoebeWarmupUnpauseLive: the game mode's warmup pause bit (UpdateWarmupPhase
     // 0x13100A0 tests [+0xCA0] & 2), the bots mutator's spawning-done flag (+0x429), its UnpauseWarmupFailSafe timer
     // callback (0x1404970) with the lea that binds it (in the mutator's spawning update, 0x1406040), and its

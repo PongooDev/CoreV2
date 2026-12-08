@@ -646,7 +646,17 @@ AActor* AFortCreativeMoveTool::SpawnActorFromTemplate(UWorld* World, const FActo
     }
     if (Spawned)
     {
-        reinterpret_cast<void (*)(AActor*, const FTransform*, const FActorTemplateRecord*, void*)>(Natives::LevelSave_ApplyTemplate)(Spawned, &TargetTransform, &Template, nullptr);
+        if (Natives::bLevelSaveApplyTemplateTakesGuid)
+        {
+            // The copy isn't in the island's save yet: ULevelSaveRecord::AddActorToSave (12.00 0x1E1FBF0) gives it a
+            // new saved GUID when it joins, so it starts with none, as a freshly spawned actor does.
+            reinterpret_cast<void (*)(AActor*, FGuid, const FTransform*, const FActorTemplateRecord*, void*)>(Natives::LevelSave_ApplyTemplate)(Spawned, FGuid(), &TargetTransform, &Template,
+                nullptr);
+        }
+        else
+        {
+            reinterpret_cast<void (*)(AActor*, const FTransform*, const FActorTemplateRecord*, void*)>(Natives::LevelSave_ApplyTemplate)(Spawned, &TargetTransform, &Template, nullptr);
+        }
     }
     if (SpawnedBuilding)
     {

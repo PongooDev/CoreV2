@@ -28250,6 +28250,62 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
     }
     Natives::LevelSave_CreateTemplate = CreateTemplate.size() == 1 ? Finder::FunctionStart(CreateTemplate.front()) : 0;
     Natives::LevelSave_ApplyTemplate = ApplyTemplate.size() == 1 ? Finder::FunctionStart(ApplyTemplate.front()) : 0;
+    // 12.00 (CL-11556442 0x1E231C0) adds the actor's saved GUID as the second argument (it sets it through
+    // ILevelSaveSpawnable::SetSavedActorGUID), so the template record moves from r8 to r9: the prologue keeps it
+    // ("mov rbx, r9", where 11.50 0x1C02B80 has "mov rbx, r8") and reads its actor data as "lea rax, [rbx+40h]".
+    if (Natives::LevelSave_ApplyTemplate)
+    {
+        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Natives::LevelSave_ApplyTemplate);
+        const uintptr_t End = Finder::FunctionEnd(Natives::LevelSave_ApplyTemplate);
+        const size_t Size = End > Natives::LevelSave_ApplyTemplate ? std::min<size_t>(End - Natives::LevelSave_ApplyTemplate, 0x140) : 0;
+        int32_t RegisterFromR8 = -1;
+        int32_t RegisterFromR9 = -1;
+        for (size_t Index = 0; Index + 3 < Size; ++Index)
+        {
+            const uint8_t Rex = Code[Index];
+            const uint8_t ModRm = Code[Index + 2];
+            if ((Rex & 0xF8) != 0x48 || (ModRm >> 6) != 3)
+            {
+                continue;
+            }
+            int32_t Source = -1;
+            int32_t Destination = -1;
+            if (Code[Index + 1] == 0x8B && (Rex & 1))
+            {
+                // mov dest, r8/r9 (8B /r: reg = destination, rm = source).
+                Source = 8 + (ModRm & 7);
+                Destination = ((ModRm >> 3) & 7) | ((Rex & 4) ? 8 : 0);
+            }
+            else if (Code[Index + 1] == 0x89 && (Rex & 4))
+            {
+                // mov dest, r8/r9 (89 /r: reg = source, rm = destination).
+                Source = 8 + ((ModRm >> 3) & 7);
+                Destination = (ModRm & 7) | ((Rex & 1) ? 8 : 0);
+            }
+            if (Source == 8 && RegisterFromR8 < 0)
+            {
+                RegisterFromR8 = Destination;
+            }
+            else if (Source == 9 && RegisterFromR9 < 0)
+            {
+                RegisterFromR9 = Destination;
+            }
+        }
+        for (size_t Index = 0; Index + 4 <= Size; ++Index)
+        {
+            const uint8_t Rex = Code[Index];
+            const uint8_t ModRm = Code[Index + 2];
+            if ((Rex & 0xF8) == 0x48 && Code[Index + 1] == 0x8D && (ModRm >> 6) == 1 && (ModRm & 7) != 4 && Code[Index + 3] == 0x40)
+            {
+                const int32_t Base = (ModRm & 7) | ((Rex & 1) ? 8 : 0);
+                if (Base == RegisterFromR9 || Base == RegisterFromR8)
+                {
+                    Natives::bLevelSaveApplyTemplateTakesGuid = Base == RegisterFromR9;
+                    break;
+                }
+            }
+        }
+    }
     // 10.40 (CL-9380822 0x17262F0) adds each component record's DataHash: CreateTemplate indexes the records by 0x48, a
     // lea r, [r+r*8] (0x172665A: lea rcx, [rsi+rsi*8]; lea rcx, [rax+rcx*8]), where 10.31 (0x174ACB0) shifts by 6.
     if (Natives::LevelSave_CreateTemplate)
@@ -28393,11 +28449,12 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
     Natives::AActor_CalculateComponentsBoundingBoxInLocalSpaceIndex = Natives::AActor_GetComponentsBoundingBoxIndex >= 0 ? Natives::AActor_GetComponentsBoundingBoxIndex + 1 : -1;
 
     Log::Info(L"Finder: AFortCreativeMoveTool server pieces: DetermineActorMoveMode 0x{:X}, GetInteractionBehaviorForActor 0x{:X}, overlap check 0x{:X}; budget CanAddActors 0x{:X}, "
-              L"asset costs 0x{:X}; templates create 0x{:X} apply 0x{:X} (component record 0x{:X}); ConfigureCollisionParams 0x{:X}, LineTraceSingleByChannel 0x{:X}, LineTraceMultiByChannel 0x{:X}; "
+              L"asset costs 0x{:X}; templates create 0x{:X} apply 0x{:X} (component record 0x{:X}, saved GUID {}); ConfigureCollisionParams 0x{:X}, LineTraceSingleByChannel 0x{:X}, LineTraceMultiByChannel 0x{:X}; "
               L"saved support 0x{:X}, structural grid add 0x{:X}, prepare for move 0x{:X}; relevancy delegate 0x{:X}; collision touches slot 0x{:X}; GetComponentsBoundingBox slot 0x{:X}",
         Rva(Natives::AFortCreativeMoveTool_DetermineActorMoveMode), Rva(Natives::AFortCreativeMoveTool_GetInteractionBehaviorForActor),
         Rva(Natives::AFortCreativeMoveTool_IsOverlappingIdenticalActor), Rva(Natives::FFortCreativeBudgetTracker_CanAddActors),
         Rva(reinterpret_cast<uintptr_t>(Natives::FortCreativeAssetCosts)), Rva(Natives::LevelSave_CreateTemplate), Rva(Natives::LevelSave_ApplyTemplate), Natives::LevelSave_ComponentRecordSize,
+        Natives::bLevelSaveApplyTemplateTakesGuid ? L"yes" : L"no",
         Rva(Natives::KismetSystemLibrary_ConfigureCollisionParams), Rva(Natives::UWorld_LineTraceSingleByChannel), Rva(Natives::UWorld_LineTraceMultiByChannel),
         Rva(Natives::ABuildingSMActor_ApplySavedSupportStatus), Rva(Natives::ABuildingSMActor_AddToStructuralGrid), Rva(Natives::ABuildingSMActor_PrepareForMove),
         Rva(reinterpret_cast<uintptr_t>(Natives::BuildingActorRelevancyChanged)), Natives::ABuildingActor_ResolveCollisionTouchesIndex, Natives::AActor_GetComponentsBoundingBoxIndex);

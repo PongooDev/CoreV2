@@ -1070,6 +1070,9 @@ namespace Natives
     inline uintptr_t AFortCreativeMoveTool_GetInteractionBehaviorForActor = 0;
     inline uintptr_t AFortCreativeMoveTool_IsOverlappingIdenticalActor = 0;
     inline uintptr_t FFortCreativeBudgetTracker_CanAddActors = 0;
+    // 12.00 (CL-11556442 0x1C017B0): CanAddActors takes a 12-byte value before the actors and a pointer after them
+    // (this, const <12 bytes>&, const TArray<AActor*>&, void*), and reads neither.
+    inline bool bFortCreativeBudgetCanAddActorsTakesKey = false;
     // The global table of asset costs FFortCreativeBudgetTracker reads (TMap<FCreativeActorId, FCreativeAssetCost>).
     inline void* FortCreativeAssetCosts = nullptr;
     // 9.10 (CL-6573057, CL-6639283), UFortActorOptionsComponent::HookCallSites: the intact code the restored

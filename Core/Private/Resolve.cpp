@@ -28062,6 +28062,40 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
             }
         }
     }
+    // 12.00 (CL-11556442) drops the class tracker: CanAddActors (0x1C017B0, 0x9D bytes; AFortVolume's check 0x1EF0CF0
+    // calls it) only walks the typed budgets: "cmp [Creative budget variable], 1; mov rbp, r8; ...; mov rdx, rbp; call"
+    // the actor cost (0x1C03400) per budget. The larger callers of the actor cost (0x1BFDA40) also add the actors.
+    for (const uintptr_t ActorCostCall : AssetCost && ChildOffset < 0 && ParentOffset < 0 && !Natives::FFortCreativeBudgetTracker_CanAddActors ? Finder::CallsTo(AssetCost, false) : std::vector<uintptr_t>{})
+    {
+        const uintptr_t ActorCost = Finder::FunctionStart(ActorCostCall);
+        for (const uintptr_t Call : ActorCost && !Natives::FFortCreativeBudgetTracker_CanAddActors ? Finder::CallsTo(ActorCost, false) : std::vector<uintptr_t>{})
+        {
+            const uintptr_t Caller = Finder::FunctionStart(Call);
+            const uintptr_t CallerEnd = Caller ? Finder::FunctionEnd(Caller) : 0;
+            if (!Caller || CallerEnd <= Caller || CallerEnd - Caller > 0xC0 || !ReadsBudgetEnabled(Caller))
+            {
+                continue;
+            }
+            // mov r64, r8 (the actors), then that register into rdx just before the call.
+            uintptr_t KeepsActors = 0;
+            for (uintptr_t Site = Caller; Site + 3 <= Caller + 0x30 && !KeepsActors; ++Site)
+            {
+                KeepsActors = (Byte(Site) & 0xFB) == 0x49 && Byte(Site + 1) == 0x8B && (Byte(Site + 2) & 0xC7) == 0xC0 ? Site : 0;
+            }
+            const uint8_t Kept = KeepsActors ? static_cast<uint8_t>(((Byte(KeepsActors + 2) >> 3) & 7) | ((Byte(KeepsActors) & 0x04) ? 8 : 0)) : 0xFF;
+            bool bPassesActors = false;
+            for (uintptr_t Site = Call - 0x18; KeepsActors && Site + 3 <= Call && !bPassesActors; ++Site)
+            {
+                bPassesActors = Byte(Site) == (Kept >= 8 ? 0x49 : 0x48) && Byte(Site + 1) == 0x8B && Byte(Site + 2) == (0xD0 | (Kept & 7));
+            }
+            if (bPassesActors)
+            {
+                Natives::FFortCreativeBudgetTracker_CanAddActors = Caller;
+                Natives::bFortCreativeBudgetCanAddActorsTakesKey = true;
+                break;
+            }
+        }
+    }
 
     // The level save's actor template (FActorTemplateRecord), taken from an actor and put onto one: their stat names.
     const std::vector<uintptr_t> CreateTemplate = Finder::StringRefs(L"STAT_Level_Save_CreateTemplate");

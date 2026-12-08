@@ -573,6 +573,12 @@ namespace Natives
     // 4.1 (CL-4053532) on: CreatePickup takes its arguments as one FFortCreatePickupData (AFortPickup::CreateFromData).
     // AFortPickup_CreatePickup then holds the same function, for the finders that look for its calls.
     inline AFortPickup* (*AFortPickup_CreateFromData)(const FFortCreatePickupData& PickupData) = nullptr;
+    // 12.00 (CL-11556442) on: the data holds the FFortItemEntry itself at +0x8, then the spawn location and rotation by
+    // value, the controller, override class and spawn owner, and the byte flags (CreateFromData 0x1DFBA10).
+    inline bool bCreatePickupDataHoldsItemEntry = false;
+    // Where the data's tail (SpawnLocation onward) starts after the entry (12.00: +0x150).
+    inline int32_t CreatePickupDataTailOffset = -1;
+
     inline void (*FFrame_StepExplicitProperty)(FFrame* This, void* const Result, UProperty* Property) = nullptr;
     inline bool (*UNetDriver_IsAdaptiveNetUpdateFrequencyEnabled)() = nullptr;
     inline void (*UNetDriver_TickFlush)(UNetDriver* This, float DeltaSeconds) = nullptr;

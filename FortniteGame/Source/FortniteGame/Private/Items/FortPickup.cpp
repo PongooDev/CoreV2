@@ -678,6 +678,38 @@ AFortPickup* AFortPickup::CreatePickup(UWorld* World, const FFortItemEntry& Item
             PickupData.PickupSourceTypeFlags = Other;
         }
         PickupData.PickupSpawnSource = InPickupSpawnSource;
+        if (Natives::bCreatePickupDataHoldsItemEntry)
+        {
+            // World +0x0, the entry (copied, as the build's callers do) +0x8, then the tail after it: SpawnLocation +0x0,
+            // SpawnRotation +0xC, PlayerController +0x18, OverrideClass +0x20, SpawnOwner +0x28, PickupSourceTypeFlags
+            // +0x30, PickupSpawnSource +0x31, bRandomRotation (bit 0) and bOnlyRelevantToOwner (bit 1) +0x32.
+            const UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
+            const int32_t EntrySize = EntryStruct->GetStructureSize();
+            const int32_t TailOffset = Natives::CreatePickupDataTailOffset;
+            if (TailOffset < 8 + EntrySize)
+            {
+                return nullptr;
+            }
+            TArray<uint8_t> Data;
+            Data.AddZeroed(TailOffset + 0x38);
+            uint8_t* const Base = Data.GetData();
+            uint8_t* const Tail = Base + TailOffset;
+            EntryStruct->InitializeStruct(Base + 8);
+            EntryStruct->CopyScriptStruct(Base + 8, &ItemEntry);
+            *reinterpret_cast<UWorld**>(Base) = World;
+            *reinterpret_cast<FVector*>(Tail) = SpawnLocation ? *SpawnLocation : FVector(0.0f, 0.0f, 0.0f);
+            *reinterpret_cast<FRotator*>(Tail + 0xC) = SpawnRotation ? *SpawnRotation : FRotator(0.0f, 0.0f, 0.0f);
+            *reinterpret_cast<AFortPlayerController**>(Tail + 0x18) = OptionalOwner;
+            *reinterpret_cast<UClass**>(Tail + 0x20) = OverrideClass;
+            Tail[0x30] = static_cast<uint8_t>(PickupData.PickupSourceTypeFlags);
+            Tail[0x31] = PickupData.PickupSpawnSource;
+            *reinterpret_cast<AActor**>(Tail + 0x28) = PickupData.SpawnOwner;
+            Tail[0x32] = (PickupData.bRandomRotation ? 1 : 0) | (bOnlyRelevantToOwner ? 2 : 0);
+            using FCreateFromDataWithEntry = AFortPickup* (*)(const uint8_t* PickupData);
+            AFortPickup* const Pickup = reinterpret_cast<FCreateFromDataWithEntry>(Natives::AFortPickup_CreateFromData)(Base);
+            EntryStruct->DestroyStruct(Base + 8);
+            return Pickup;
+        }
         if (HasByteSourceTypeFlags())
         {
             FFortCreatePickupDataByteFlags ByteData;

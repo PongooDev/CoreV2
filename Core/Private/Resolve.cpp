@@ -8045,8 +8045,23 @@ bool Finder::ResolvePickupLive()
         // entry after a lea (mov [rsp+48h], rax, 0x17ABB81).
         const bool bFlagsFirst = CountSetup && !bEntryStoredFirst && FindInstruction(CountSetup + 9, CountSetup + 14, { 0x80, 0x4C, 0x24, -1, 0x03 }) == CountSetup + 9;
         const uintptr_t EntryStore = bFlagsFirst ? FindInstruction(CountSetup + 14, CountSetup + 0x20, { 0x48, 0x89, 0x44, 0x24, -1 }) : 0;
-        const bool bFromData = bEntryStoredFirst || EntryStore != 0;
-        const uintptr_t Pass = CountSetup ? (bEntryStoredFirst ? CountSetup + 9 : EntryStore ? EntryStore : FindInstruction(CountSetup + 9, CountSetup + 0x30, { 0x48, 0x8B, 0xD0 })) : 0;
+        // 12.00 (CL-11556442 0x1E82B67) holds the entry itself in the data: mov rdx, rax; mov [rsp+50h], rsi (World);
+        // lea rcx, [rsp+58h]; call FFortItemEntry's copy constructor (0x1DCC190); then lea rcx, [rsp+50h] and, after the
+        // location, rotation and flag stores, call CreateFromData (0x1DFBA10).
+        const uintptr_t EntryCopy = CountSetup && !bEntryStoredFirst && !EntryStore && FindInstruction(CountSetup + 9, CountSetup + 9 + 14, { 0x48, 0x8B, 0xD0, 0x48, 0x89, -1, 0x24, -1, 0x48, 0x8D, 0x4C, 0x24, -1, 0xE8 }) == CountSetup + 9
+            ? CountSetup + 9 + 13 : 0;
+        const uintptr_t DataPass = EntryCopy && Byte(EntryCopy - 1) == static_cast<uint8_t>(Byte(EntryCopy - 6) + 8)
+            ? FindInstruction(EntryCopy + 5, EntryCopy + 0x20, { 0x48, 0x8D, 0x4C, 0x24, Byte(EntryCopy - 6) }) : 0;
+        // The location's store gives where the data's tail starts (movsd [rsp+1A0h], xmm0 at 0x1E82B90: +0x150).
+        const uintptr_t LocationStore = DataPass ? FindInstruction(DataPass, DataPass + 0x20, { 0xF2, 0x0F, 0x11, 0x84, 0x24 }) : 0;
+        const int32_t TailOffset = LocationStore ? *reinterpret_cast<const int32_t*>(LocationStore + 5) - Byte(EntryCopy - 6) : -1;
+        if (DataPass && TailOffset > 8)
+        {
+            Natives::bCreatePickupDataHoldsItemEntry = true;
+            Natives::CreatePickupDataTailOffset = TailOffset;
+        }
+        const bool bFromData = bEntryStoredFirst || EntryStore != 0 || DataPass != 0;
+        const uintptr_t Pass = CountSetup ? (bEntryStoredFirst ? CountSetup + 9 : EntryStore ? EntryStore : DataPass ? DataPass : FindInstruction(CountSetup + 9, CountSetup + 0x30, { 0x48, 0x8B, 0xD0 })) : 0;
         const uintptr_t Create = Pass ? FindRawCall(Pass, SpawnMissionItemPickupEnd) : 0;
         EntryConstructor = Create ? Finder::RelativeTarget(CountSetup + 4, 1, 5) : 0;
         CreatePickup = Create ? Finder::RelativeTarget(Create, 1, 5) : 0;

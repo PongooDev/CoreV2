@@ -1,19 +1,18 @@
 #include "pch.h"
 #include "AI/FortAIDirector.h"
 #include "AI/FortAIEncounterInfo.h"
+#include "Containers/Map.h"
 #include "Engine/World.h"
 #include "EnvironmentQuery/EnvQuery.h"
 #include "FortGameModeZone.h"
 #include "Logging/LogMacros.h"
+#include "Misc/Optional.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectGlobals.h"
 
 #include <initializer_list>
-#include <optional>
-#include <string>
-#include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortAIDirector, Log, All);
 
@@ -53,12 +52,12 @@ namespace
     // One UtilityContributionData element, in EFortAIUtility order; an unset optional keeps AFortAIDirector's value.
     struct FUtilityDataDefaults
     {
-        std::vector<FUtilityContributionDefaults> ContributingFactors;
-        std::optional<bool> bApplyRecentSelectionPenalty;
+        TArray<FUtilityContributionDefaults> ContributingFactors;
+        TOptional<bool> bApplyRecentSelectionPenalty;
         float RecentlySelectedPenaltyPercentage;
         float PenaltyFallOffRate;
         const wchar_t* DebugGraphName;
-        std::optional<FLinearColor> DebugGraphColor;
+        TOptional<FLinearColor> DebugGraphColor;
     };
 
     struct FSpawnGroupCapDefaults
@@ -73,21 +72,21 @@ namespace
     {
         const wchar_t* Category;
         const wchar_t* SpawnGroupAvailabilityDelaySecondsRow;
-        std::vector<FSpawnGroupCapDefaults> SpawnGroupCapsPerPlayerCount;
+        TArray<FSpawnGroupCapDefaults> SpawnGroupCapsPerPlayerCount;
     };
 
     struct FSpawnGroupCapsProfileDefaults
     {
         const wchar_t* EncounterTypeTag;
-        std::vector<FSpawnGroupCapsCategoryDefaults> PopulationCategories;
+        TArray<FSpawnGroupCapsCategoryDefaults> PopulationCategories;
     };
 
     // The rows are AIDirectorSpawnBudgetCurves'.
     struct FSpawnPointsProfileDefaults
     {
         const wchar_t* EncounterTypeTag;
-        std::vector<const wchar_t*> MaxSpawnPointsPerPlayerCountRows;
-        std::vector<const wchar_t*> MinSpawnPointsPerPlayerCountRows;
+        TArray<const wchar_t*> MaxSpawnPointsPerPlayerCountRows;
+        TArray<const wchar_t*> MinSpawnPointsPerPlayerCountRows;
     };
 
     const FIntensityContributionDefaults IntensityContributionDefaults[] =
@@ -96,296 +95,312 @@ namespace
         { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 11.9f, false, true },
     };
 
-    const FUtilityDataDefaults UtilityDefaults[] =
+    // The tables below are built on first use: Core's TArray allocates with the game's FMalloc, which doesn't exist yet
+    // when Core.dll loads on 1.1-1.9.
+    const TArray<FUtilityDataDefaults>& UtilityDefaults()
     {
-        { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"PlayerPathCost", L"PlayerPathCost", 3.0f, L"AverageValue_Inverse" } }, std::nullopt, 0.8f, 0.6f, L"Kill Players Melee", FLinearColor{ 0.15f, 0.0f, 0.0f, 1.0f } },
-        { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 10.0f, L"AverageValue_Inverse" } }, std::nullopt, 0.8f, 0.6f, L"Kill Players Ranged", FLinearColor{ 0.4f, 0.0f, 0.0f, 1.0f } },
-        { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"PlayerPathCost", L"PlayerPathCost", 2.0f, L"AverageValue_Direct" } }, std::nullopt, 0.8f, 0.6f, L"Kill Players Artillery", FLinearColor{ 1.0f, 0.0f, 0.0f, 1.0f } },
-        { { { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"ObjectivePathCost", L"ObjectivePathCost", 2.0f, L"AverageValue_Direct" }, { L"NearbyEnemyPresence", L"NearbyEnemyPresence", 2.0f, L"AverageValue_Direct" } }, std::nullopt, 0.8f, 0.6f, L"Destroy Buildings Melee", FLinearColor{ 0.15f, 0.09375f, 0.0375f, 1.0f } },
-        { { { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"ObjectivePathCost", L"ObjectivePathCost", 2.0f, L"AverageValue_Direct" }, { L"NearbyEnemyPresence", L"NearbyEnemyPresence", 2.0f, L"AverageValue_Inverse" } }, std::nullopt, 0.8f, 0.6f, L"Destroy Buildings Ranged", FLinearColor{ 0.4f, 0.25f, 0.1f, 1.0f } },
-        { { { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"NearbyEnemyPresence", L"NearbyEnemyPresence", 2.0f, L"AverageValue_Inverse" } }, std::nullopt, 0.8f, 0.6f, L"Destroy Buildings Artillery", FLinearColor{ 1.0f, 0.625f, 0.25f, 1.0f } },
-        { { { L"TrapsEffective", L"TrapsEffective", 10.0f, L"AverageValue_Direct" } }, std::nullopt, 0.8f, 0.6f, L"Destroy Traps", FLinearColor{ 1.0f, 1.0f, 0.0f, 1.0f } },
-        { { { L"Boredom", L"Boredom", 7.0f, L"AverageValue_Direct" }, { L"PlayerDamageThreat", L"PlayerDamageThreat", 1.5f, L"AverageValue_Inverse" }, { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 1.5f, L"AverageValue_Inverse" } }, std::nullopt, 0.8f, 0.6f, L"Distract: Tank", std::nullopt },
-        { { { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 2.0f, L"AverageValue_Inverse" }, { L"ObjectivePathCost", L"ObjectivePathCost", 8.0f, L"AverageValue_Direct" } }, std::nullopt, 0.8f, 0.6f, L"Distract: Infiltrate", FLinearColor{ 0.5f, 0.0f, 1.0f, 1.0f } },
-        { { { L"ObjectivePathCost", L"ObjectivePathCost", 10.0f, L"AverageValue_Inverse" }, { L"ObjectivePathCost", L"ObjectivePathCost", 3.0f, L"AverageValue_Inverse" } }, std::nullopt, 0.8f, 0.6f, L"Distract: Mob", FLinearColor{ 0.4f, 0.4f, 0.4f, 1.0f } },
-        { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 0.0f, L"AverageValue_Inverse" }, { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 0.0f, L"AverageValue_Inverse" }, { L"OffensiveResources", L"OffensiveResources", 0.0f, L"CurrentValue_Inverse" } }, std::nullopt, 0.8f, 0.6f, L"Distract:Support", FLinearColor{ 0.1f, 0.1f, 1.0f, 1.0f } },
-        { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 0.0f, L"AverageValue_Inverse" }, { L"PlayerMovement", L"PlayerMovement", 0.0f, L"AverageValue_Inverse" }, { L"OffensiveResources", L"OffensiveResources", 0.0f, L"CurrentValue_Inverse" } }, std::nullopt, 0.8f, 0.6f, L"Distract: Kiting", FLinearColor{ 0.0f, 1.0f, 1.0f, 1.0f } },
-        { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"PlayerMovement", L"PlayerMovement", 2.0f, L"AverageValue_Inverse" } }, std::nullopt, 0.8f, 0.6f, L"Distract: Area of Denial", FLinearColor{ 0.0f, 1.0f, 0.0f, 1.0f } },
-        { { { L"TrapsEffective", L"TrapsEffective", 0.0f, L"AverageValue_Direct" }, { L"ObjectivePathCost", L"ObjectivePathCost", 0.0f, L"AverageValue_Inverse" } }, std::nullopt, 0.8f, 0.6f, L"Distract: Disable Traps", FLinearColor{ 0.4f, 0.4f, 0.0f, 1.0f } },
-        { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 0.0f, L"AverageValue_Inverse" }, { L"Boredom", L"Max_None", 0.0f, L"AverageValue_Direct" } }, false, 0.8f, 0.6f, L"Distract: Dormant", FLinearColor{ 0.508475f, 0.107728f, 0.133545f, 1.0f } },
-        { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"Boredom", L"Boredom", 2.0f, L"AverageValue_Direct" } }, std::nullopt, 0.8f, 0.6f, L"Assassin", FLinearColor{ 1.0f, 0.3f, 0.0f, 1.0f } },
-    };
-    const FSpawnGroupCapsProfileDefaults SpawnGroupCapsDefaults[] =
+        static const TArray<FUtilityDataDefaults> Defaults =
+        {
+            { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"PlayerPathCost", L"PlayerPathCost", 3.0f, L"AverageValue_Inverse" } }, {}, 0.8f, 0.6f, L"Kill Players Melee", FLinearColor{ 0.15f, 0.0f, 0.0f, 1.0f } },
+            { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 10.0f, L"AverageValue_Inverse" } }, {}, 0.8f, 0.6f, L"Kill Players Ranged", FLinearColor{ 0.4f, 0.0f, 0.0f, 1.0f } },
+            { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"PlayerPathCost", L"PlayerPathCost", 2.0f, L"AverageValue_Direct" } }, {}, 0.8f, 0.6f, L"Kill Players Artillery", FLinearColor{ 1.0f, 0.0f, 0.0f, 1.0f } },
+            { { { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"ObjectivePathCost", L"ObjectivePathCost", 2.0f, L"AverageValue_Direct" }, { L"NearbyEnemyPresence", L"NearbyEnemyPresence", 2.0f, L"AverageValue_Direct" } }, {}, 0.8f, 0.6f, L"Destroy Buildings Melee", FLinearColor{ 0.15f, 0.09375f, 0.0375f, 1.0f } },
+            { { { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"ObjectivePathCost", L"ObjectivePathCost", 2.0f, L"AverageValue_Direct" }, { L"NearbyEnemyPresence", L"NearbyEnemyPresence", 2.0f, L"AverageValue_Inverse" } }, {}, 0.8f, 0.6f, L"Destroy Buildings Ranged", FLinearColor{ 0.4f, 0.25f, 0.1f, 1.0f } },
+            { { { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"NearbyEnemyPresence", L"NearbyEnemyPresence", 2.0f, L"AverageValue_Inverse" } }, {}, 0.8f, 0.6f, L"Destroy Buildings Artillery", FLinearColor{ 1.0f, 0.625f, 0.25f, 1.0f } },
+            { { { L"TrapsEffective", L"TrapsEffective", 10.0f, L"AverageValue_Direct" } }, {}, 0.8f, 0.6f, L"Destroy Traps", FLinearColor{ 1.0f, 1.0f, 0.0f, 1.0f } },
+            { { { L"Boredom", L"Boredom", 7.0f, L"AverageValue_Direct" }, { L"PlayerDamageThreat", L"PlayerDamageThreat", 1.5f, L"AverageValue_Inverse" }, { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 1.5f, L"AverageValue_Inverse" } }, {}, 0.8f, 0.6f, L"Distract: Tank", {} },
+            { { { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 2.0f, L"AverageValue_Inverse" }, { L"ObjectivePathCost", L"ObjectivePathCost", 8.0f, L"AverageValue_Direct" } }, {}, 0.8f, 0.6f, L"Distract: Infiltrate", FLinearColor{ 0.5f, 0.0f, 1.0f, 1.0f } },
+            { { { L"ObjectivePathCost", L"ObjectivePathCost", 10.0f, L"AverageValue_Inverse" }, { L"ObjectivePathCost", L"ObjectivePathCost", 3.0f, L"AverageValue_Inverse" } }, {}, 0.8f, 0.6f, L"Distract: Mob", FLinearColor{ 0.4f, 0.4f, 0.4f, 1.0f } },
+            { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 0.0f, L"AverageValue_Inverse" }, { L"ObjectiveDamageThreat", L"ObjectiveDamageThreat", 0.0f, L"AverageValue_Inverse" }, { L"OffensiveResources", L"OffensiveResources", 0.0f, L"CurrentValue_Inverse" } }, {}, 0.8f, 0.6f, L"Distract:Support", FLinearColor{ 0.1f, 0.1f, 1.0f, 1.0f } },
+            { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 0.0f, L"AverageValue_Inverse" }, { L"PlayerMovement", L"PlayerMovement", 0.0f, L"AverageValue_Inverse" }, { L"OffensiveResources", L"OffensiveResources", 0.0f, L"CurrentValue_Inverse" } }, {}, 0.8f, 0.6f, L"Distract: Kiting", FLinearColor{ 0.0f, 1.0f, 1.0f, 1.0f } },
+            { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"PlayerMovement", L"PlayerMovement", 2.0f, L"AverageValue_Inverse" } }, {}, 0.8f, 0.6f, L"Distract: Area of Denial", FLinearColor{ 0.0f, 1.0f, 0.0f, 1.0f } },
+            { { { L"TrapsEffective", L"TrapsEffective", 0.0f, L"AverageValue_Direct" }, { L"ObjectivePathCost", L"ObjectivePathCost", 0.0f, L"AverageValue_Inverse" } }, {}, 0.8f, 0.6f, L"Distract: Disable Traps", FLinearColor{ 0.4f, 0.4f, 0.0f, 1.0f } },
+            { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 0.0f, L"AverageValue_Inverse" }, { L"Boredom", L"Max_None", 0.0f, L"AverageValue_Direct" } }, false, 0.8f, 0.6f, L"Distract: Dormant", FLinearColor{ 0.508475f, 0.107728f, 0.133545f, 1.0f } },
+            { { { L"PlayerDamageThreat", L"PlayerDamageThreat", 8.0f, L"AverageValue_Inverse" }, { L"Boredom", L"Boredom", 2.0f, L"AverageValue_Direct" } }, {}, 0.8f, 0.6f, L"Assassin", FLinearColor{ 1.0f, 0.3f, 0.0f, 1.0f } },
+        };
+        return Defaults;
+    }
+
+    const TArray<FSpawnGroupCapsProfileDefaults>& SpawnGroupCapsDefaults()
     {
-        { L"Encounter.Type.PvE.Primary.Standard",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" }, { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" }, { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" }, { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" }, { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" }, { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" }, { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" }, { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" }, { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" }, { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" }, { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" }, { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" }, { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.NonScaling.4Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT01.4Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT02.4Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT03.4Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT04.4Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.Group.4Player",
-          {
-            { L"Basic", L"PvE_Primary_Group_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Group_Basic_4_Min", L"PvE_Primary_Group_Basic_4_Max" } } },
-            { L"Common", L"PvE_Primary_Group_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Group_Common_4_Min", L"PvE_Primary_Group_Common_4_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Group_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Group_Uncommon_4_Min", L"PvE_Primary_Group_Uncommon_4_Max" } } },
-            { L"Rare", L"PvE_Primary_Group_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Group_Rare_4_Min", L"PvE_Primary_Group_Rare_4_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.NonScaling.3Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT01.3Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT02.3Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT03.3Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT04.3Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.NonScaling.2Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT01.2Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT02.2Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT03.2Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT04.2Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.NonScaling.1Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT01.1Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT02.1Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT03.1Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Primary.OutpostT04.1Player",
-          {
-            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" } } },
-            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" } } },
-            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" } } },
-            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Secondary.Standard",
-          {
-            { L"Basic", L"PvE_Secondary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Basic_1_Min", L"PvE_Secondary_Standard_Basic_1_Max" }, { L"PvE_Secondary_Standard_Basic_2_Min", L"PvE_Secondary_Standard_Basic_2_Max" }, { L"PvE_Secondary_Standard_Basic_3_Min", L"PvE_Secondary_Standard_Basic_3_Max" }, { L"PvE_Secondary_Standard_Basic_4_Min", L"PvE_Secondary_Standard_Basic_4_Max" } } },
-            { L"Common", L"PvE_Secondary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Common_1_Min", L"PvE_Secondary_Standard_Common_1_Max" }, { L"PvE_Secondary_Standard_Common_2_Min", L"PvE_Secondary_Standard_Common_2_Max" }, { L"PvE_Secondary_Standard_Common_3_Min", L"PvE_Secondary_Standard_Common_3_Max" }, { L"PvE_Secondary_Standard_Common_4_Min", L"PvE_Secondary_Standard_Common_4_Max" } } },
-            { L"Uncommon", L"PvE_Secondary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Uncommon_1_Min", L"PvE_Secondary_Standard_Uncommon_1_Max" }, { L"PvE_Secondary_Standard_Uncommon_2_Min", L"PvE_Secondary_Standard_Uncommon_2_Max" }, { L"PvE_Secondary_Standard_Uncommon_3_Min", L"PvE_Secondary_Standard_Uncommon_3_Max" }, { L"PvE_Secondary_Standard_Uncommon_4_Min", L"PvE_Secondary_Standard_Uncommon_4_Max" } } },
-            { L"Rare", L"PvE_Secondary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Rare_1_Min", L"PvE_Secondary_Standard_Rare_1_Max" }, { L"PvE_Secondary_Standard_Rare_2_Min", L"PvE_Secondary_Standard_Rare_2_Max" }, { L"PvE_Secondary_Standard_Rare_3_Min", L"PvE_Secondary_Standard_Rare_3_Max" }, { L"PvE_Secondary_Standard_Rare_4_Min", L"PvE_Secondary_Standard_Rare_4_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Secondary.NonScaling.4Player",
-          {
-            { L"Basic", L"PvE_Secondary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Basic_4_Min", L"PvE_Secondary_Standard_Basic_4_Max" } } },
-            { L"Common", L"PvE_Secondary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Common_4_Min", L"PvE_Secondary_Standard_Common_4_Max" } } },
-            { L"Uncommon", L"PvE_Secondary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Uncommon_4_Min", L"PvE_Secondary_Standard_Uncommon_4_Max" } } },
-            { L"Rare", L"PvE_Secondary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Rare_4_Min", L"PvE_Secondary_Standard_Rare_4_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Secondary.NonScaling.3Player",
-          {
-            { L"Basic", L"PvE_Secondary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Basic_3_Min", L"PvE_Secondary_Standard_Basic_3_Max" } } },
-            { L"Common", L"PvE_Secondary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Common_3_Min", L"PvE_Secondary_Standard_Common_3_Max" } } },
-            { L"Uncommon", L"PvE_Secondary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Uncommon_3_Min", L"PvE_Secondary_Standard_Uncommon_3_Max" } } },
-            { L"Rare", L"PvE_Secondary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Rare_3_Min", L"PvE_Secondary_Standard_Rare_3_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Secondary.NonScaling.2Player",
-          {
-            { L"Basic", L"PvE_Secondary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Basic_2_Min", L"PvE_Secondary_Standard_Basic_2_Max" } } },
-            { L"Common", L"PvE_Secondary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Common_2_Min", L"PvE_Secondary_Standard_Common_2_Max" } } },
-            { L"Uncommon", L"PvE_Secondary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Uncommon_2_Min", L"PvE_Secondary_Standard_Uncommon_2_Max" } } },
-            { L"Rare", L"PvE_Secondary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Rare_2_Min", L"PvE_Secondary_Standard_Rare_2_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Secondary.NonScaling.1Player",
-          {
-            { L"Basic", L"PvE_Secondary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Basic_1_Min", L"PvE_Secondary_Standard_Basic_1_Max" } } },
-            { L"Common", L"PvE_Secondary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Common_1_Min", L"PvE_Secondary_Standard_Common_1_Max" } } },
-            { L"Uncommon", L"PvE_Secondary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Uncommon_1_Min", L"PvE_Secondary_Standard_Uncommon_1_Max" } } },
-            { L"Rare", L"PvE_Secondary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Rare_1_Min", L"PvE_Secondary_Standard_Rare_1_Max" } } },
-          } },
-        { L"Encounter.Type.PvE.Tertiary.Standard",
-          {
-            { L"Basic", L"PvE_Tertiary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Tertiary_Standard_Basic_1_Min", L"PvE_Tertiary_Standard_Basic_1_Max" }, { L"PvE_Tertiary_Standard_Basic_1_Min", L"PvE_Tertiary_Standard_Basic_1_Max" }, { L"PvE_Tertiary_Standard_Basic_1_Min", L"PvE_Tertiary_Standard_Basic_1_Max" }, { L"PvE_Tertiary_Standard_Basic_1_Min", L"PvE_Tertiary_Standard_Basic_1_Max" } } },
-            { L"Common", L"PvE_Tertiary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Tertiary_Standard_Common_1_Min", L"PvE_Tertiary_Standard_Common_1_Max" }, { L"PvE_Tertiary_Standard_Common_1_Min", L"PvE_Tertiary_Standard_Common_1_Max" }, { L"PvE_Tertiary_Standard_Common_1_Min", L"PvE_Tertiary_Standard_Common_1_Max" }, { L"PvE_Tertiary_Standard_Common_1_Min", L"PvE_Tertiary_Standard_Common_1_Max" } } },
-            { L"Uncommon", L"PvE_Tertiary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Tertiary_Standard_Uncommon_1_Min", L"PvE_Tertiary_Standard_Uncommon_1_Max" }, { L"PvE_Tertiary_Standard_Uncommon_1_Min", L"PvE_Tertiary_Standard_Uncommon_1_Max" }, { L"PvE_Tertiary_Standard_Uncommon_1_Min", L"PvE_Tertiary_Standard_Uncommon_1_Max" }, { L"PvE_Tertiary_Standard_Uncommon_1_Min", L"PvE_Tertiary_Standard_Uncommon_1_Max" } } },
-            { L"Rare", L"PvE_Tertiary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Tertiary_Standard_Rare_1_Min", L"PvE_Tertiary_Standard_Rare_1_Max" }, { L"PvE_Tertiary_Standard_Rare_1_Min", L"PvE_Tertiary_Standard_Rare_1_Max" }, { L"PvE_Tertiary_Standard_Rare_1_Min", L"PvE_Tertiary_Standard_Rare_1_Max" }, { L"PvE_Tertiary_Standard_Rare_1_Min", L"PvE_Tertiary_Standard_Rare_1_Max" } } },
-          } },
-        { L"Encounter.Type.PvP.Wave",
-          {
-            { L"Basic", L"PvP_Wave_Basic_AllPlayers_RespawnTime", { { L"PvP_Wave_Basic_AllPlayers_Max", L"PvP_Wave_Basic_AllPlayers_Min" } } },
-            { L"Common", L"PvP_Wave_Common_AllPlayers_RespawnTime", { { L"PvP_Wave_Common_AllPlayers_Max", L"PvP_Wave_Common_AllPlayers_Min" } } },
-            { L"Uncommon", L"PvP_Wave_Uncommon_AllPlayers_RespawnTime", { { L"PvP_Wave_Uncommon_AllPlayers_Max", L"PvP_Wave_Uncommon_AllPlayers_Min" } } },
-            { L"Rare", L"PvP_Wave_Rare_AllPlayers_RespawnTime", { { L"PvP_Wave_Rare_AllPlayers_Max", L"PvP_Wave_Rare_AllPlayers_Min" } } },
-          } },
-        { L"Encounter.Type.PvP.DevastatingWave",
-          {
-            { L"Basic", L"PvP_DevastatingWave_Basic_AllPlayers_RespawnTime", { { L"PvP_DevastatingWave_Basic_AllPlayers_Max", L"PvP_DevastatingWave_Basic_AllPlayers_Min" } } },
-            { L"Common", L"PvP_DevastatingWave_Common_AllPlayers_RespawnTime", { { L"PvP_DevastatingWave_Common_AllPlayers_Max", L"PvP_DevastatingWave_Common_AllPlayers_Min" } } },
-            { L"Uncommon", L"PvP_DevastatingWave_Uncommon_AllPlayers_RespawnTime", { { L"PvP_DevastatingWave_Uncommon_AllPlayers_Max", L"PvP_DevastatingWave_Uncommon_AllPlayers_Min" } } },
-            { L"Rare", L"PvP_DevastatingWave_Rare_AllPlayers_RespawnTime", { { L"PvP_DevastatingWave_Rare_AllPlayers_Max", L"PvP_DevastatingWave_Rare_AllPlayers_Min" } } },
-          } },
-        { L"Encounter.Type.PvP.BluGloCamp",
-          {
-            { L"Basic", L"PvP_BluGloCamp_Basic_AllPlayers_RespawnTime", { { L"PvP_BluGloCamp_Basic_AllPlayers_Max", L"PvP_BluGloCamp_Basic_AllPlayers_Max" } } },
-            { L"Common", L"PvP_BluGloCamp_Common_AllPlayers_RespawnTime", { { L"PvP_BluGloCamp_Common_AllPlayers_Max", L"PvP_BluGloCamp_Common_AllPlayers_Max" } } },
-            { L"Uncommon", L"PvP_BluGloCamp_Uncommon_AllPlayers_RespawnTime", { { L"PvP_BluGloCamp_Uncommon_AllPlayers_Max", L"PvP_BluGloCamp_Uncommon_AllPlayers_Max" } } },
-            { L"Rare", L"PvP_BluGloCamp_Rare_AllPlayers_RespawnTime", { { L"PvP_BluGloCamp_Rare_AllPlayers_Max", L"PvP_BluGloCamp_Rare_AllPlayers_Max" } } },
-          } },
-        { L"Encounter.Type.PvP.LootCamp",
-          {
-            { L"Basic", L"PvP_LootCamp_Basic_AllPlayers_RespawnTime", { { L"PvP_LootCamp_Basic_AllPlayers_Max", L"PvP_LootCamp_Basic_AllPlayers_Max" } } },
-            { L"Common", L"PvP_LootCamp_Common_AllPlayers_RespawnTime", { { L"PvP_LootCamp_Common_AllPlayers_Max", L"PvP_LootCamp_Common_AllPlayers_Max" } } },
-            { L"Uncommon", L"PvP_LootCamp_Uncommon_AllPlayers_RespawnTime", { { L"PvP_LootCamp_Uncommon_AllPlayers_Max", L"PvP_LootCamp_Uncommon_AllPlayers_Max" } } },
-            { L"Rare", L"PvP_LootCamp_Rare_AllPlayers_RespawnTime", { { L"PvP_LootCamp_Rare_AllPlayers_Max", L"PvP_LootCamp_Rare_AllPlayers_Max" } } },
-          } },
-        { L"Encounter.Type.ScriptedSpawn",
-          {
-            { L"Basic", L"ScriptedSpawn_Basic_AllPlayers_RespawnTime", { { L"ScriptedSpawn_Basic_AllPlayers_Max", L"ScriptedSpawn_Basic_AllPlayers_Max" } } },
-            { L"Common", L"ScriptedSpawn_Basic_AllPlayers_RespawnTime", { { L"ScriptedSpawn_Basic_AllPlayers_Max", L"ScriptedSpawn_Basic_AllPlayers_Max" } } },
-            { L"Uncommon", L"ScriptedSpawn_Basic_AllPlayers_RespawnTime", { { L"ScriptedSpawn_Basic_AllPlayers_Max", L"ScriptedSpawn_Basic_AllPlayers_Max" } } },
-            { L"Rare", L"ScriptedSpawn_Basic_AllPlayers_RespawnTime", { { L"ScriptedSpawn_Basic_AllPlayers_Max", L"ScriptedSpawn_Basic_AllPlayers_Max" } } },
-          } },
-    };
-    const FSpawnPointsProfileDefaults SpawnPointsDefaults[] =
+        static const TArray<FSpawnGroupCapsProfileDefaults> Defaults =
+        {
+            { L"Encounter.Type.PvE.Primary.Standard",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" }, { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" }, { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" }, { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" }, { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" }, { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" }, { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" }, { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" }, { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" }, { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" }, { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" }, { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" }, { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.NonScaling.4Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT01.4Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT02.4Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT03.4Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT04.4Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.Group.4Player",
+              {
+                { L"Basic", L"PvE_Primary_Group_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Group_Basic_4_Min", L"PvE_Primary_Group_Basic_4_Max" } } },
+                { L"Common", L"PvE_Primary_Group_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Group_Common_4_Min", L"PvE_Primary_Group_Common_4_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Group_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Group_Uncommon_4_Min", L"PvE_Primary_Group_Uncommon_4_Max" } } },
+                { L"Rare", L"PvE_Primary_Group_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Group_Rare_4_Min", L"PvE_Primary_Group_Rare_4_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.NonScaling.3Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT01.3Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT02.3Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT03.3Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT04.3Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.NonScaling.2Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT01.2Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT02.2Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT03.2Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT04.2Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.NonScaling.1Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT01.1Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT02.1Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT03.1Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Primary.OutpostT04.1Player",
+              {
+                { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" } } },
+                { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" } } },
+                { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" } } },
+                { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Secondary.Standard",
+              {
+                { L"Basic", L"PvE_Secondary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Basic_1_Min", L"PvE_Secondary_Standard_Basic_1_Max" }, { L"PvE_Secondary_Standard_Basic_2_Min", L"PvE_Secondary_Standard_Basic_2_Max" }, { L"PvE_Secondary_Standard_Basic_3_Min", L"PvE_Secondary_Standard_Basic_3_Max" }, { L"PvE_Secondary_Standard_Basic_4_Min", L"PvE_Secondary_Standard_Basic_4_Max" } } },
+                { L"Common", L"PvE_Secondary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Common_1_Min", L"PvE_Secondary_Standard_Common_1_Max" }, { L"PvE_Secondary_Standard_Common_2_Min", L"PvE_Secondary_Standard_Common_2_Max" }, { L"PvE_Secondary_Standard_Common_3_Min", L"PvE_Secondary_Standard_Common_3_Max" }, { L"PvE_Secondary_Standard_Common_4_Min", L"PvE_Secondary_Standard_Common_4_Max" } } },
+                { L"Uncommon", L"PvE_Secondary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Uncommon_1_Min", L"PvE_Secondary_Standard_Uncommon_1_Max" }, { L"PvE_Secondary_Standard_Uncommon_2_Min", L"PvE_Secondary_Standard_Uncommon_2_Max" }, { L"PvE_Secondary_Standard_Uncommon_3_Min", L"PvE_Secondary_Standard_Uncommon_3_Max" }, { L"PvE_Secondary_Standard_Uncommon_4_Min", L"PvE_Secondary_Standard_Uncommon_4_Max" } } },
+                { L"Rare", L"PvE_Secondary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Rare_1_Min", L"PvE_Secondary_Standard_Rare_1_Max" }, { L"PvE_Secondary_Standard_Rare_2_Min", L"PvE_Secondary_Standard_Rare_2_Max" }, { L"PvE_Secondary_Standard_Rare_3_Min", L"PvE_Secondary_Standard_Rare_3_Max" }, { L"PvE_Secondary_Standard_Rare_4_Min", L"PvE_Secondary_Standard_Rare_4_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Secondary.NonScaling.4Player",
+              {
+                { L"Basic", L"PvE_Secondary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Basic_4_Min", L"PvE_Secondary_Standard_Basic_4_Max" } } },
+                { L"Common", L"PvE_Secondary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Common_4_Min", L"PvE_Secondary_Standard_Common_4_Max" } } },
+                { L"Uncommon", L"PvE_Secondary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Uncommon_4_Min", L"PvE_Secondary_Standard_Uncommon_4_Max" } } },
+                { L"Rare", L"PvE_Secondary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Rare_4_Min", L"PvE_Secondary_Standard_Rare_4_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Secondary.NonScaling.3Player",
+              {
+                { L"Basic", L"PvE_Secondary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Basic_3_Min", L"PvE_Secondary_Standard_Basic_3_Max" } } },
+                { L"Common", L"PvE_Secondary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Common_3_Min", L"PvE_Secondary_Standard_Common_3_Max" } } },
+                { L"Uncommon", L"PvE_Secondary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Uncommon_3_Min", L"PvE_Secondary_Standard_Uncommon_3_Max" } } },
+                { L"Rare", L"PvE_Secondary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Rare_3_Min", L"PvE_Secondary_Standard_Rare_3_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Secondary.NonScaling.2Player",
+              {
+                { L"Basic", L"PvE_Secondary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Basic_2_Min", L"PvE_Secondary_Standard_Basic_2_Max" } } },
+                { L"Common", L"PvE_Secondary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Common_2_Min", L"PvE_Secondary_Standard_Common_2_Max" } } },
+                { L"Uncommon", L"PvE_Secondary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Uncommon_2_Min", L"PvE_Secondary_Standard_Uncommon_2_Max" } } },
+                { L"Rare", L"PvE_Secondary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Rare_2_Min", L"PvE_Secondary_Standard_Rare_2_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Secondary.NonScaling.1Player",
+              {
+                { L"Basic", L"PvE_Secondary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Basic_1_Min", L"PvE_Secondary_Standard_Basic_1_Max" } } },
+                { L"Common", L"PvE_Secondary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Common_1_Min", L"PvE_Secondary_Standard_Common_1_Max" } } },
+                { L"Uncommon", L"PvE_Secondary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Uncommon_1_Min", L"PvE_Secondary_Standard_Uncommon_1_Max" } } },
+                { L"Rare", L"PvE_Secondary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Secondary_Standard_Rare_1_Min", L"PvE_Secondary_Standard_Rare_1_Max" } } },
+              } },
+            { L"Encounter.Type.PvE.Tertiary.Standard",
+              {
+                { L"Basic", L"PvE_Tertiary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Tertiary_Standard_Basic_1_Min", L"PvE_Tertiary_Standard_Basic_1_Max" }, { L"PvE_Tertiary_Standard_Basic_1_Min", L"PvE_Tertiary_Standard_Basic_1_Max" }, { L"PvE_Tertiary_Standard_Basic_1_Min", L"PvE_Tertiary_Standard_Basic_1_Max" }, { L"PvE_Tertiary_Standard_Basic_1_Min", L"PvE_Tertiary_Standard_Basic_1_Max" } } },
+                { L"Common", L"PvE_Tertiary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Tertiary_Standard_Common_1_Min", L"PvE_Tertiary_Standard_Common_1_Max" }, { L"PvE_Tertiary_Standard_Common_1_Min", L"PvE_Tertiary_Standard_Common_1_Max" }, { L"PvE_Tertiary_Standard_Common_1_Min", L"PvE_Tertiary_Standard_Common_1_Max" }, { L"PvE_Tertiary_Standard_Common_1_Min", L"PvE_Tertiary_Standard_Common_1_Max" } } },
+                { L"Uncommon", L"PvE_Tertiary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Tertiary_Standard_Uncommon_1_Min", L"PvE_Tertiary_Standard_Uncommon_1_Max" }, { L"PvE_Tertiary_Standard_Uncommon_1_Min", L"PvE_Tertiary_Standard_Uncommon_1_Max" }, { L"PvE_Tertiary_Standard_Uncommon_1_Min", L"PvE_Tertiary_Standard_Uncommon_1_Max" }, { L"PvE_Tertiary_Standard_Uncommon_1_Min", L"PvE_Tertiary_Standard_Uncommon_1_Max" } } },
+                { L"Rare", L"PvE_Tertiary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Tertiary_Standard_Rare_1_Min", L"PvE_Tertiary_Standard_Rare_1_Max" }, { L"PvE_Tertiary_Standard_Rare_1_Min", L"PvE_Tertiary_Standard_Rare_1_Max" }, { L"PvE_Tertiary_Standard_Rare_1_Min", L"PvE_Tertiary_Standard_Rare_1_Max" }, { L"PvE_Tertiary_Standard_Rare_1_Min", L"PvE_Tertiary_Standard_Rare_1_Max" } } },
+              } },
+            { L"Encounter.Type.PvP.Wave",
+              {
+                { L"Basic", L"PvP_Wave_Basic_AllPlayers_RespawnTime", { { L"PvP_Wave_Basic_AllPlayers_Max", L"PvP_Wave_Basic_AllPlayers_Min" } } },
+                { L"Common", L"PvP_Wave_Common_AllPlayers_RespawnTime", { { L"PvP_Wave_Common_AllPlayers_Max", L"PvP_Wave_Common_AllPlayers_Min" } } },
+                { L"Uncommon", L"PvP_Wave_Uncommon_AllPlayers_RespawnTime", { { L"PvP_Wave_Uncommon_AllPlayers_Max", L"PvP_Wave_Uncommon_AllPlayers_Min" } } },
+                { L"Rare", L"PvP_Wave_Rare_AllPlayers_RespawnTime", { { L"PvP_Wave_Rare_AllPlayers_Max", L"PvP_Wave_Rare_AllPlayers_Min" } } },
+              } },
+            { L"Encounter.Type.PvP.DevastatingWave",
+              {
+                { L"Basic", L"PvP_DevastatingWave_Basic_AllPlayers_RespawnTime", { { L"PvP_DevastatingWave_Basic_AllPlayers_Max", L"PvP_DevastatingWave_Basic_AllPlayers_Min" } } },
+                { L"Common", L"PvP_DevastatingWave_Common_AllPlayers_RespawnTime", { { L"PvP_DevastatingWave_Common_AllPlayers_Max", L"PvP_DevastatingWave_Common_AllPlayers_Min" } } },
+                { L"Uncommon", L"PvP_DevastatingWave_Uncommon_AllPlayers_RespawnTime", { { L"PvP_DevastatingWave_Uncommon_AllPlayers_Max", L"PvP_DevastatingWave_Uncommon_AllPlayers_Min" } } },
+                { L"Rare", L"PvP_DevastatingWave_Rare_AllPlayers_RespawnTime", { { L"PvP_DevastatingWave_Rare_AllPlayers_Max", L"PvP_DevastatingWave_Rare_AllPlayers_Min" } } },
+              } },
+            { L"Encounter.Type.PvP.BluGloCamp",
+              {
+                { L"Basic", L"PvP_BluGloCamp_Basic_AllPlayers_RespawnTime", { { L"PvP_BluGloCamp_Basic_AllPlayers_Max", L"PvP_BluGloCamp_Basic_AllPlayers_Max" } } },
+                { L"Common", L"PvP_BluGloCamp_Common_AllPlayers_RespawnTime", { { L"PvP_BluGloCamp_Common_AllPlayers_Max", L"PvP_BluGloCamp_Common_AllPlayers_Max" } } },
+                { L"Uncommon", L"PvP_BluGloCamp_Uncommon_AllPlayers_RespawnTime", { { L"PvP_BluGloCamp_Uncommon_AllPlayers_Max", L"PvP_BluGloCamp_Uncommon_AllPlayers_Max" } } },
+                { L"Rare", L"PvP_BluGloCamp_Rare_AllPlayers_RespawnTime", { { L"PvP_BluGloCamp_Rare_AllPlayers_Max", L"PvP_BluGloCamp_Rare_AllPlayers_Max" } } },
+              } },
+            { L"Encounter.Type.PvP.LootCamp",
+              {
+                { L"Basic", L"PvP_LootCamp_Basic_AllPlayers_RespawnTime", { { L"PvP_LootCamp_Basic_AllPlayers_Max", L"PvP_LootCamp_Basic_AllPlayers_Max" } } },
+                { L"Common", L"PvP_LootCamp_Common_AllPlayers_RespawnTime", { { L"PvP_LootCamp_Common_AllPlayers_Max", L"PvP_LootCamp_Common_AllPlayers_Max" } } },
+                { L"Uncommon", L"PvP_LootCamp_Uncommon_AllPlayers_RespawnTime", { { L"PvP_LootCamp_Uncommon_AllPlayers_Max", L"PvP_LootCamp_Uncommon_AllPlayers_Max" } } },
+                { L"Rare", L"PvP_LootCamp_Rare_AllPlayers_RespawnTime", { { L"PvP_LootCamp_Rare_AllPlayers_Max", L"PvP_LootCamp_Rare_AllPlayers_Max" } } },
+              } },
+            { L"Encounter.Type.ScriptedSpawn",
+              {
+                { L"Basic", L"ScriptedSpawn_Basic_AllPlayers_RespawnTime", { { L"ScriptedSpawn_Basic_AllPlayers_Max", L"ScriptedSpawn_Basic_AllPlayers_Max" } } },
+                { L"Common", L"ScriptedSpawn_Basic_AllPlayers_RespawnTime", { { L"ScriptedSpawn_Basic_AllPlayers_Max", L"ScriptedSpawn_Basic_AllPlayers_Max" } } },
+                { L"Uncommon", L"ScriptedSpawn_Basic_AllPlayers_RespawnTime", { { L"ScriptedSpawn_Basic_AllPlayers_Max", L"ScriptedSpawn_Basic_AllPlayers_Max" } } },
+                { L"Rare", L"ScriptedSpawn_Basic_AllPlayers_RespawnTime", { { L"ScriptedSpawn_Basic_AllPlayers_Max", L"ScriptedSpawn_Basic_AllPlayers_Max" } } },
+              } },
+        };
+        return Defaults;
+    }
+
+    const TArray<FSpawnPointsProfileDefaults>& SpawnPointsDefaults()
     {
-        { L"Encounter.Type.PvE.Primary.Standard", { L"PvE_Primary_Standard_1_MaxSpawnPoints", L"PvE_Primary_Standard_2_MaxSpawnPoints", L"PvE_Primary_Standard_3_MaxSpawnPoints", L"PvE_Primary_Standard_4_MaxSpawnPoints" }, { L"PvE_Primary_Standard_1_MinSpawnPoints", L"PvE_Primary_Standard_2_MinSpawnPoints", L"PvE_Primary_Standard_3_MinSpawnPoints", L"PvE_Primary_Standard_4_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.NonScaling.4Player", { L"PvE_Primary_Standard_4_MaxSpawnPoints" }, { L"PvE_Primary_Standard_4_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT01.4Player", { L"PvE_Primary_Outpost_T01_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T01_4_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT02.4Player", { L"PvE_Primary_Outpost_T02_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T02_4_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT03.4Player", { L"PvE_Primary_Outpost_T03_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T03_4_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT04.4Player", { L"PvE_Primary_Outpost_T04_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T04_4_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.Group.4Player", { L"PvE_Primary_Group_4_MaxSpawnPoints" }, { L"PvE_Primary_Group_4_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.NonScaling.3Player", { L"PvE_Primary_Standard_3_MaxSpawnPoints" }, { L"PvE_Primary_Standard_3_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT01.3Player", { L"PvE_Primary_Outpost_T01_3_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T01_3_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT02.3Player", { L"PvE_Primary_Outpost_T02_3_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T02_3_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT03.3Player", { L"PvE_Primary_Outpost_T03_3_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T03_3_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT04.3Player", { L"PvE_Primary_Outpost_T04_3_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T04_3_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.NonScaling.2Player", { L"PvE_Primary_Standard_2_MaxSpawnPoints" }, { L"PvE_Primary_Standard_2_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT01.2Player", { L"PvE_Primary_Outpost_T01_2_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T01_2_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT02.2Player", { L"PvE_Primary_Outpost_T02_2_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T02_2_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT03.2Player", { L"PvE_Primary_Outpost_T03_2_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T03_2_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT04.2Player", { L"PvE_Primary_Outpost_T04_2_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T04_2_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.NonScaling.1Player", { L"PvE_Primary_Standard_1_MaxSpawnPoints" }, { L"PvE_Primary_Standard_1_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT01.1Player", { L"PvE_Primary_Outpost_T01_1_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T01_1_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT02.1Player", { L"PvE_Primary_Outpost_T02_1_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T02_1_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT03.1Player", { L"PvE_Primary_Outpost_T03_1_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T03_1_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Primary.OutpostT04.1Player", { L"PvE_Primary_Outpost_T04_1_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T04_1_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Secondary.Standard", { L"PvE_Secondary_Standard_1_MaxSpawnPoints", L"PvE_Secondary_Standard_2_MaxSpawnPoints", L"PvE_Secondary_Standard_3_MaxSpawnPoints", L"PvE_Secondary_Standard_4_MaxSpawnPoints" }, { L"PvE_Secondary_Standard_1_MinSpawnPoints", L"PvE_Secondary_Standard_2_MinSpawnPoints", L"PvE_Secondary_Standard_3_MinSpawnPoints", L"PvE_Secondary_Standard_4_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Secondary.NonScaling.4Player", { L"PvE_Secondary_Standard_4_MaxSpawnPoints" }, { L"PvE_Secondary_Standard_4_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Secondary.NonScaling.3Player", { L"PvE_Secondary_Standard_3_MaxSpawnPoints" }, { L"PvE_Secondary_Standard_3_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Secondary.NonScaling.2Player", { L"PvE_Secondary_Standard_2_MaxSpawnPoints" }, { L"PvE_Secondary_Standard_2_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Secondary.NonScaling.1Player", { L"PvE_Secondary_Standard_1_MaxSpawnPoints" }, { L"PvE_Secondary_Standard_1_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Tertiary.Standard", { L"PvE_Tertiary_Standard_1_MaxSpawnPoints", L"PvE_Tertiary_Standard_2_MaxSpawnPoints", L"PvE_Tertiary_Standard_3_MaxSpawnPoints", L"PvE_Tertiary_Standard_4_MaxSpawnPoints" }, { L"PvE_Tertiary_Standard_1_MinSpawnPoints", L"PvE_Tertiary_Standard_2_MinSpawnPoints", L"PvE_Tertiary_Standard_3_MinSpawnPoints", L"PvE_Tertiary_Standard_4_MinSpawnPoints" } },
-        { L"Encounter.Type.PvP.Wave", { L"PvP_Wave_All_MaxSpawnPoints" }, { L"PvP_Wave_All_MinSpawnPoints" } },
-        { L"Encounter.Type.PvP.DevastatingWave", { L"PvP_DevastatingWave_All_MaxSpawnPoints" }, { L"PvP_DevastatingWave_All_MinSpawnPoints" } },
-        { L"Encounter.Type.PvP.BluGloCamp", { L"PvP_BluGloCamp_All_MaxSpawnPoints" }, { L"PvP_BluGloCamp_All_MinSpawnPoints" } },
-        { L"Encounter.Type.PvP.LootCamp", { L"PvP_LootCamp_All_MaxSpawnPoints" }, { L"PvP_LootCamp_All_MinSpawnPoints" } },
-        { L"Encounter.Type.PvE.Secondary.Mimic", { L"PvE_Secondary_Mimic_All_MaxSpawnPoints" }, { L"PvE_Secondary_Mimic_All_MinSpawnPoints" } },
-        { L"Encounter.Type.ScriptedSpawn", { L"ScriptedSpawn_All_MaxSpawnPoints" }, { L"ScriptedSpawn_All_MaxSpawnPoints" } },
-    };
+        static const TArray<FSpawnPointsProfileDefaults> Defaults =
+        {
+            { L"Encounter.Type.PvE.Primary.Standard", { L"PvE_Primary_Standard_1_MaxSpawnPoints", L"PvE_Primary_Standard_2_MaxSpawnPoints", L"PvE_Primary_Standard_3_MaxSpawnPoints", L"PvE_Primary_Standard_4_MaxSpawnPoints" }, { L"PvE_Primary_Standard_1_MinSpawnPoints", L"PvE_Primary_Standard_2_MinSpawnPoints", L"PvE_Primary_Standard_3_MinSpawnPoints", L"PvE_Primary_Standard_4_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.NonScaling.4Player", { L"PvE_Primary_Standard_4_MaxSpawnPoints" }, { L"PvE_Primary_Standard_4_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT01.4Player", { L"PvE_Primary_Outpost_T01_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T01_4_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT02.4Player", { L"PvE_Primary_Outpost_T02_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T02_4_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT03.4Player", { L"PvE_Primary_Outpost_T03_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T03_4_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT04.4Player", { L"PvE_Primary_Outpost_T04_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T04_4_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.Group.4Player", { L"PvE_Primary_Group_4_MaxSpawnPoints" }, { L"PvE_Primary_Group_4_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.NonScaling.3Player", { L"PvE_Primary_Standard_3_MaxSpawnPoints" }, { L"PvE_Primary_Standard_3_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT01.3Player", { L"PvE_Primary_Outpost_T01_3_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T01_3_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT02.3Player", { L"PvE_Primary_Outpost_T02_3_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T02_3_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT03.3Player", { L"PvE_Primary_Outpost_T03_3_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T03_3_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT04.3Player", { L"PvE_Primary_Outpost_T04_3_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T04_3_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.NonScaling.2Player", { L"PvE_Primary_Standard_2_MaxSpawnPoints" }, { L"PvE_Primary_Standard_2_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT01.2Player", { L"PvE_Primary_Outpost_T01_2_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T01_2_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT02.2Player", { L"PvE_Primary_Outpost_T02_2_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T02_2_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT03.2Player", { L"PvE_Primary_Outpost_T03_2_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T03_2_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT04.2Player", { L"PvE_Primary_Outpost_T04_2_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T04_2_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.NonScaling.1Player", { L"PvE_Primary_Standard_1_MaxSpawnPoints" }, { L"PvE_Primary_Standard_1_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT01.1Player", { L"PvE_Primary_Outpost_T01_1_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T01_1_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT02.1Player", { L"PvE_Primary_Outpost_T02_1_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T02_1_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT03.1Player", { L"PvE_Primary_Outpost_T03_1_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T03_1_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Primary.OutpostT04.1Player", { L"PvE_Primary_Outpost_T04_1_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T04_1_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Secondary.Standard", { L"PvE_Secondary_Standard_1_MaxSpawnPoints", L"PvE_Secondary_Standard_2_MaxSpawnPoints", L"PvE_Secondary_Standard_3_MaxSpawnPoints", L"PvE_Secondary_Standard_4_MaxSpawnPoints" }, { L"PvE_Secondary_Standard_1_MinSpawnPoints", L"PvE_Secondary_Standard_2_MinSpawnPoints", L"PvE_Secondary_Standard_3_MinSpawnPoints", L"PvE_Secondary_Standard_4_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Secondary.NonScaling.4Player", { L"PvE_Secondary_Standard_4_MaxSpawnPoints" }, { L"PvE_Secondary_Standard_4_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Secondary.NonScaling.3Player", { L"PvE_Secondary_Standard_3_MaxSpawnPoints" }, { L"PvE_Secondary_Standard_3_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Secondary.NonScaling.2Player", { L"PvE_Secondary_Standard_2_MaxSpawnPoints" }, { L"PvE_Secondary_Standard_2_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Secondary.NonScaling.1Player", { L"PvE_Secondary_Standard_1_MaxSpawnPoints" }, { L"PvE_Secondary_Standard_1_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Tertiary.Standard", { L"PvE_Tertiary_Standard_1_MaxSpawnPoints", L"PvE_Tertiary_Standard_2_MaxSpawnPoints", L"PvE_Tertiary_Standard_3_MaxSpawnPoints", L"PvE_Tertiary_Standard_4_MaxSpawnPoints" }, { L"PvE_Tertiary_Standard_1_MinSpawnPoints", L"PvE_Tertiary_Standard_2_MinSpawnPoints", L"PvE_Tertiary_Standard_3_MinSpawnPoints", L"PvE_Tertiary_Standard_4_MinSpawnPoints" } },
+            { L"Encounter.Type.PvP.Wave", { L"PvP_Wave_All_MaxSpawnPoints" }, { L"PvP_Wave_All_MinSpawnPoints" } },
+            { L"Encounter.Type.PvP.DevastatingWave", { L"PvP_DevastatingWave_All_MaxSpawnPoints" }, { L"PvP_DevastatingWave_All_MinSpawnPoints" } },
+            { L"Encounter.Type.PvP.BluGloCamp", { L"PvP_BluGloCamp_All_MaxSpawnPoints" }, { L"PvP_BluGloCamp_All_MinSpawnPoints" } },
+            { L"Encounter.Type.PvP.LootCamp", { L"PvP_LootCamp_All_MaxSpawnPoints" }, { L"PvP_LootCamp_All_MinSpawnPoints" } },
+            { L"Encounter.Type.PvE.Secondary.Mimic", { L"PvE_Secondary_Mimic_All_MaxSpawnPoints" }, { L"PvE_Secondary_Mimic_All_MinSpawnPoints" } },
+            { L"Encounter.Type.ScriptedSpawn", { L"ScriptedSpawn_All_MaxSpawnPoints" }, { L"ScriptedSpawn_All_MaxSpawnPoints" } },
+        };
+        return Defaults;
+    }
 
 
     template <typename EnumType>
@@ -441,7 +456,7 @@ namespace
     {
         FGameplayTagQuery Query = FGameplayTagQuery::MakeQuery_MatchAllTags(MakeGameplayTagContainer({ TagName }));
         Query.UserDescription = FString(UserDescription);
-        Query.AutoDescription = FString((std::wstring(L" ALL( ") + TagName + L" )").c_str());
+        Query.AutoDescription = FString(L" ALL( ") + TagName + L" )";
         return Query;
     }
 }
@@ -515,7 +530,7 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
     SetCurveTableRow(PIDSettings.DerivativeGain, PIDCurves, L"Derivative");
 
     int32_t UtilityIndex = 0;
-    for (const FUtilityDataDefaults& Defaults : UtilityDefaults)
+    for (const FUtilityDataDefaults& Defaults : UtilityDefaults())
     {
         FUtilityData& Utility = UtilityContributionDataAt(UtilityIndex++);
         TStructArray<FUtilityContribution>& Contributions = Utility.ContributingFactors;
@@ -528,16 +543,16 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
             Contribution.MaxContribution = ContributionDefaults.MaxContribution;
             Contribution.ContributionType = EnumValue<EFortFactorContributionType>(ContributionDefaults.ContributionType);
         }
-        if (Defaults.bApplyRecentSelectionPenalty)
+        if (Defaults.bApplyRecentSelectionPenalty.IsSet())
         {
-            Utility.bApplyRecentSelectionPenalty = *Defaults.bApplyRecentSelectionPenalty;
+            Utility.bApplyRecentSelectionPenalty = Defaults.bApplyRecentSelectionPenalty.GetValue();
         }
         Utility.RecentlySelectedPenaltyPercentage = Defaults.RecentlySelectedPenaltyPercentage;
         Utility.PenaltyFallOffRate = Defaults.PenaltyFallOffRate;
         Utility.DebugGraphName = FString(Defaults.DebugGraphName);
-        if (Defaults.DebugGraphColor)
+        if (Defaults.DebugGraphColor.IsSet())
         {
-            Utility.DebugGraphColor = *Defaults.DebugGraphColor;
+            Utility.DebugGraphColor = Defaults.DebugGraphColor.GetValue();
         }
     }
 
@@ -552,7 +567,7 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
     UCurveTable* const PopulationCategoryCaps = LoadDefault<UCurveTable>(AIDirectorPopulationCategoryCapsPath);
     TStructArray<FFortAIEncounterSpawnGroupCapsProfile>& SpawnGroupCapSettings = EncounterSpawnGroupCapSettings;
     SpawnGroupCapSettings.Empty();
-    for (const FSpawnGroupCapsProfileDefaults& ProfileDefaults : SpawnGroupCapsDefaults)
+    for (const FSpawnGroupCapsProfileDefaults& ProfileDefaults : SpawnGroupCapsDefaults())
     {
         FFortAIEncounterSpawnGroupCapsProfile& Profile = SpawnGroupCapSettings.AddDefaulted();
         Profile.EncounterTypeTags = MakeGameplayTagContainer({ ProfileDefaults.EncounterTypeTag });
@@ -560,9 +575,9 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
         for (const FSpawnGroupCapsCategoryDefaults& CategoryDefaults : ProfileDefaults.PopulationCategories)
         {
             FFortAIEncounterSpawnGroupCapsCategory& Category = Categories.AddDefaulted();
-            const std::wstring CategoryTag = std::wstring(L"Encounter.PopulationCategory.") + CategoryDefaults.Category;
-            const std::wstring Description = std::wstring(CategoryDefaults.Category) + L" Population Category";
-            Category.TagQuery = MakeMatchAllTagsQuery(CategoryTag.c_str(), Description.c_str());
+            const FString CategoryTag = FString(L"Encounter.PopulationCategory.") + CategoryDefaults.Category;
+            const FString Description = FString(CategoryDefaults.Category) + L" Population Category";
+            Category.TagQuery = MakeMatchAllTagsQuery(*CategoryTag, *Description);
             Category.bApplyGroupPopulationCurveToCategoryMax = true;
             SetCurveTableRow(Category.SpawnGroupAvailabilityDelaySeconds, PopulationCategoryCaps, CategoryDefaults.SpawnGroupAvailabilityDelaySecondsRow);
             TStructArray<FFortAIEncounterSpawnGroupCap>& Caps = Category.SpawnGroupCapsPerPlayerCount;
@@ -581,7 +596,7 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
     UCurveTable* const SpawnBudgetCurves = LoadDefault<UCurveTable>(AIDirectorSpawnBudgetCurvesPath);
     TStructArray<FFortAIEncounterSpawnPointsProfile>& SpawnPointsSettings = EncounterSpawnPointsSettings;
     SpawnPointsSettings.Empty();
-    for (const FSpawnPointsProfileDefaults& ProfileDefaults : SpawnPointsDefaults)
+    for (const FSpawnPointsProfileDefaults& ProfileDefaults : SpawnPointsDefaults())
     {
         FFortAIEncounterSpawnPointsProfile& Profile = SpawnPointsSettings.AddDefaulted();
         Profile.EncounterTypeTags = MakeGameplayTagContainer({ ProfileDefaults.EncounterTypeTag });
@@ -608,7 +623,8 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
     // Encounter.EnemyDifficulty.2Player / .3Player, and 3.0's GroupEnemyOffsets has EnemyOffset_2Player / _3Player for
     // them, but 1.9.1's AIDirector_Fortnite (all these settings) only had the 4Player modifier and the later builds' didn't
     // ship. Without these the first two boosts left the enemies' level as it was. Only where the rows exist.
-    for (const auto& [TagName, RowName] : { std::pair{ L"Encounter.EnemyDifficulty.3Player", L"EnemyOffset_3Player" }, std::pair{ L"Encounter.EnemyDifficulty.2Player", L"EnemyOffset_2Player" } })
+    const TPair<const wchar_t*, const wchar_t*> BoostModifiers[] = { { L"Encounter.EnemyDifficulty.3Player", L"EnemyOffset_3Player" }, { L"Encounter.EnemyDifficulty.2Player", L"EnemyOffset_2Player" } };
+    for (const auto& [TagName, RowName] : BoostModifiers)
     {
         if (!CurveTableHasRow(GroupEnemyOffsets, RowName))
         {

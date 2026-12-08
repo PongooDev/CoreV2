@@ -19,17 +19,17 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
+#include "Containers/Map.h"
 #include "Containers/ScriptArray.h"
 #include "Math/Vector.h"
+#include "Misc/Optional.h"
+#include "Templates/Function.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <cmath>
 #include <cstring>
 #include <format>
-#include <functional>
-#include <optional>
 #include <string>
-#include <unordered_map>
 
 AFortAIGoalManager* AFortAIGoalManager::GetCurrent(const UObject* WorldContextObject)
 {
@@ -85,7 +85,7 @@ namespace
 
     // Calls Object's reflected function by name and takes its ReturnValue; false when the build has no such function.
     template <typename T>
-    bool CallReflected(UObject* Object, const wchar_t* FunctionName, T& OutValue, const std::function<void(Reflection::FParams&)>& SetParameters = nullptr, const wchar_t* OutName = L"ReturnValue")
+    bool CallReflected(UObject* Object, const wchar_t* FunctionName, T& OutValue, TFunctionRef<void(Reflection::FParams&)> SetParameters, const wchar_t* OutName = L"ReturnValue")
     {
         const FName Name(FunctionName, FNAME_Find);
         UFunction* Function = Object && !Name.IsNone() ? Object->FindFunction(Name) : nullptr;
@@ -94,16 +94,19 @@ namespace
             return false;
         }
         Reflection::FParams Params(Function, true);
-        if (SetParameters)
-        {
-            SetParameters(Params);
-        }
+        SetParameters(Params);
         if (!Params.Call(Object))
         {
             return false;
         }
         OutValue = Params.Take<T>(OutName);
         return true;
+    }
+
+    template <typename T>
+    bool CallReflected(UObject* Object, const wchar_t* FunctionName, T& OutValue)
+    {
+        return CallReflected(Object, FunctionName, OutValue, [](Reflection::FParams&) {});
     }
 
     UObject* ClassDefault(const wchar_t* ClassPath)
@@ -156,18 +159,18 @@ namespace
     {
         UObject* const NavSysDefault = UNavigationSystem::StaticClass()->GetDefaultObject();
         // Calls a reflected bool query and takes its FVector out parameter OutName.
-        const auto Query = [&](const wchar_t* FunctionName, const wchar_t* OutName, const std::function<void(Reflection::FParams&)>& SetParameters, FVector& OutLocation) -> std::optional<bool>
+        const auto Query = [&](const wchar_t* FunctionName, const wchar_t* OutName, TFunctionRef<void(Reflection::FParams&)> SetParameters, FVector& OutLocation) -> TOptional<bool>
         {
             UFunction* Function = NavSysDefault ? NavSysDefault->FindFunction(FName(FunctionName, FNAME_Find)) : nullptr;
             if (!Function)
             {
-                return std::nullopt;
+                return {};
             }
             Reflection::FParams Params(Function, true);
             SetParameters(Params);
             if (!Params.Call(NavSysDefault))
             {
-                return std::nullopt;
+                return {};
             }
             OutLocation = Params.Take<FVector>(OutName);
             return Params.Take<bool>(L"ReturnValue");
@@ -175,27 +178,27 @@ namespace
 
         std::wstring Text;
         FVector Projected(0, 0, 0);
-        const std::optional<bool> bInColumn = Query(L"K2_ProjectPointToNavigation", L"ProjectedLocation", [&](Reflection::FParams& Params) {
+        const TOptional<bool> bInColumn = Query(L"K2_ProjectPointToNavigation", L"ProjectedLocation", [&](Reflection::FParams& Params) {
             Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", WorldContext);
             Params.Set(L"Point", Point);
             Params.Set(L"NavData", NavData);
             Params.Set(L"QueryExtent", FVector(278.0f, 278.0f, 10000.0f));
         }, Projected);
-        if (bInColumn)
+        if (bInColumn.IsSet())
         {
-            Text += *bInColumn ? std::format(L"navmesh in the column at Z {:.0f} ({:+.0f})", Projected.Z, Projected.Z - Point.Z) : std::wstring(L"no navmesh in the column (+-10000)");
+            Text += bInColumn.GetValue() ? std::format(L"navmesh in the column at Z {:.0f} ({:+.0f})", Projected.Z, Projected.Z - Point.Z) : std::wstring(L"no navmesh in the column (+-10000)");
         }
         FVector Random(0, 0, 0);
-        const std::optional<bool> bRandom = Query(L"K2_GetRandomPointInNavigableRadius", L"RandomLocation", [&](Reflection::FParams& Params) {
+        const TOptional<bool> bRandom = Query(L"K2_GetRandomPointInNavigableRadius", L"RandomLocation", [&](Reflection::FParams& Params) {
             Params.Set(L"WorldContextObject", WorldContext);
             Params.Set(L"Origin", Point);
             Params.Set(L"Radius", 3000.0f);
             Params.Set(L"NavData", NavData);
         }, Random);
-        if (bRandom)
+        if (bRandom.IsSet())
         {
             const float Distance = std::sqrt((Random.X - Point.X) * (Random.X - Point.X) + (Random.Y - Point.Y) * (Random.Y - Point.Y));
-            Text += *bRandom ? std::format(L", a navigable point within 3000 at ({:.0f}, {:.0f}, {:.0f}), {:.0f} away, Z {:+.0f}", Random.X, Random.Y, Random.Z, Distance, Random.Z - Point.Z)
+            Text += bRandom.GetValue() ? std::format(L", a navigable point within 3000 at ({:.0f}, {:.0f}, {:.0f}), {:.0f} away, Z {:+.0f}", Random.X, Random.Y, Random.Z, Distance, Random.Z - Point.Z)
                              : std::wstring(L", no navigable point within 3000");
         }
         return Text;
@@ -319,7 +322,7 @@ void AFortAIGoalManager::LogFrustratedAI(AFortAIController* AI, const wchar_t* R
         const UObject* Goal = nullptr;
         int32_t Count = 0;
     };
-    static std::unordered_map<const UObject*, FFrustration> Frustrations;
+    static TMap<const UObject*, FFrustration> Frustrations;
     static int32_t Lines = 0;
     APawn* Pawn = AI ? AI->GetPawn() : nullptr;
     if (!Pawn || Lines >= 300)
@@ -329,7 +332,7 @@ void AFortAIGoalManager::LogFrustratedAI(AFortAIController* AI, const wchar_t* R
 
     AActor* GoalActor = nullptr;
     CallReflected(AI, L"GetGoalActor", GoalActor);
-    FFrustration& Frustration = Frustrations[AI];
+    FFrustration& Frustration = Frustrations.FindOrAdd(AI);
     Frustration.Count = Frustration.Goal == GoalActor ? Frustration.Count + 1 : 1;
     Frustration.Goal = GoalActor;
     if (Frustration.Count != 1 && Frustration.Count % 20 != 0)
@@ -398,11 +401,11 @@ AFortAIGoalManager* AFortAIGoalManager::GetCurrentForEncounterAssignments(const 
 {
     AFortAIGoalManager* GoalManager = GetCurrent(EncounterInfo);
 #if WITH_SERVER_CODE
-    static std::unordered_map<const UObject*, std::wstring> LastDescriptions;
+    static TMap<const UObject*, std::wstring> LastDescriptions;
     if (UFortAIEncounterInfo* Encounter = Cast<UFortAIEncounterInfo>(const_cast<UObject*>(EncounterInfo)))
     {
         std::wstring Description = DescribeEncounterAssignments(GoalManager, Encounter);
-        std::wstring& Last = LastDescriptions[EncounterInfo];
+        std::wstring& Last = LastDescriptions.FindOrAdd(EncounterInfo);
         if (Last != Description)
         {
             Log::Info(L"AFortAIGoalManager: encounter {} primary assignment lookup: {}", Encounter->GetName().ToStdString(), Description);

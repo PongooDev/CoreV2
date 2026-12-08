@@ -3,8 +3,7 @@
 #include <new>
 #include <utility>
 
-// UE 4.23's TOptional layout (Misc/Optional.h): the value's bytes, then bIsSet. Only what Core reads off the game's
-// optionals and builds for them.
+// UE 4.23's TOptional layout (Misc/Optional.h): the value's bytes, then bIsSet.
 template <typename OptionalType>
 struct TOptional
 {
@@ -16,14 +15,40 @@ struct TOptional
         bIsSet = true;
     }
 
-    TOptional(const TOptional&) = delete;
-    TOptional& operator=(const TOptional&) = delete;
+    TOptional(const TOptional& InValue)
+    {
+        if (InValue.bIsSet)
+        {
+            new (&Value) OptionalType(InValue.GetValue());
+            bIsSet = true;
+        }
+    }
+
+    TOptional& operator=(const TOptional& InValue)
+    {
+        if (&InValue != this)
+        {
+            Reset();
+            if (InValue.bIsSet)
+            {
+                new (&Value) OptionalType(InValue.GetValue());
+                bIsSet = true;
+            }
+        }
+        return *this;
+    }
 
     ~TOptional()
+    {
+        Reset();
+    }
+
+    void Reset()
     {
         if (bIsSet)
         {
             GetValue().~OptionalType();
+            bIsSet = false;
         }
     }
 

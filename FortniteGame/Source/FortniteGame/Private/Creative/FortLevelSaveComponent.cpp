@@ -41,7 +41,6 @@
 #include <cwctype>
 #include <format>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include <Windows.h>
@@ -91,32 +90,32 @@ namespace
     class FAsyncTaskResultStorage
     {
     public:
-        FAsyncTaskResultStorage(bool bSucceeded, const std::wstring& ErrorCode)
+        FAsyncTaskResultStorage(bool bSucceeded, const FString& ErrorCode)
         {
             UScriptStruct* Struct = FAsyncTaskResult::StaticStruct();
             if (!Struct)
             {
                 return;
             }
-            Storage.assign(Struct->GetStructureSize(), 0);
-            Struct->InitializeStruct(Storage.data());
+            Storage.AddZeroed(Struct->GetStructureSize());
+            Struct->InitializeStruct(Storage.GetData());
             Get().bSucceeded = bSucceeded;
-            Get().ErrorCode = FString(ErrorCode.c_str());
+            Get().ErrorCode = ErrorCode;
         }
 
         ~FAsyncTaskResultStorage()
         {
-            if (!Storage.empty())
+            if (Storage.Num() > 0)
             {
-                FAsyncTaskResult::StaticStruct()->DestroyStruct(Storage.data());
+                FAsyncTaskResult::StaticStruct()->DestroyStruct(Storage.GetData());
             }
         }
 
-        bool IsValid() const { return !Storage.empty(); }
-        FAsyncTaskResult& Get() { return *reinterpret_cast<FAsyncTaskResult*>(Storage.data()); }
+        bool IsValid() const { return Storage.Num() > 0; }
+        FAsyncTaskResult& Get() { return *reinterpret_cast<FAsyncTaskResult*>(Storage.GetData()); }
 
     private:
-        std::vector<uint8_t> Storage;
+        TArray<uint8_t> Storage;
     };
 
     void CallNoParams(UObject* Object, UFunction* Function)
@@ -160,27 +159,23 @@ FText UFortCreativeRealEstatePlotItem::GetIslandDisplayName() const
     // The item's islandName attribute once the island has a name of its own (the client's SetCreativePlotIslandName,
     // which 7.00 can't send, so none has), from 7.40 its title (SetCreativePlotMetadata); else the template's
     // "Island {islandIndex}" with the item's number.
-    std::wstring Name = Member_IslandName.IsAvailable() ? IslandName.ToStdString() : IslandTitle.ToStdString();
-    if (Name.empty())
+    FString Name = Member_IslandName.IsAvailable() ? IslandName : IslandTitle;
+    if (Name.IsEmpty())
     {
         UObject* Definition = Member_ItemDefinition.IsAvailable() ? static_cast<UObject*>(ItemDefinition) : nullptr;
         UFortCreativeRealEstatePlotItemDefinition* PlotDefinition = Cast<UFortCreativeRealEstatePlotItemDefinition>(Definition);
         if (PlotDefinition)
         {
-            Name = UKismetTextLibrary::Conv_TextToString(PlotDefinition->UIDisplayName).ToStdString();
+            Name = UKismetTextLibrary::Conv_TextToString(PlotDefinition->UIDisplayName);
         }
-        const std::wstring Number = std::to_wstring(Member_IslandIndex.IsAvailable() ? static_cast<int32_t>(IslandIndex) : 0);
-        constexpr std::wstring_view Token = L"{islandIndex}";
-        for (size_t At = Name.find(Token); At != std::wstring::npos; At = Name.find(Token, At + Number.size()))
-        {
-            Name.replace(At, Token.size(), Number);
-        }
+        const FString Number = FString::Printf(L"%d", Member_IslandIndex.IsAvailable() ? static_cast<int32_t>(IslandIndex) : 0);
+        Name = Name.Replace(L"{islandIndex}", *Number, ESearchCase::CaseSensitive);
     }
-    if (Name.empty())
+    if (Name.IsEmpty())
     {
-        Name = GetItemId().ToStdString();
+        Name = GetItemId();
     }
-    return UKismetTextLibrary::Conv_StringToText(FString(Name.c_str()));
+    return UKismetTextLibrary::Conv_StringToText(Name);
 }
 
 namespace
@@ -584,7 +579,7 @@ namespace
     // The components whose link is being asked for (the restored load): the queue is empty while its last step runs.
     TSet<const UFortLevelSaveComponent*> PendingLinkQueries;
 
-    void BroadcastResult(const FMulticastScriptDelegate& Delegate, bool bSucceeded, const std::wstring& ErrorCode)
+    void BroadcastResult(const FMulticastScriptDelegate& Delegate, bool bSucceeded, const FString& ErrorCode)
     {
         FAsyncTaskResultStorage Result(bSucceeded, ErrorCode);
         if (Result.IsValid())
@@ -1783,7 +1778,7 @@ void UFortLevelSaveComponent::LoadRestrictedPlotFromDefault()
 #endif
 }
 
-void UFortLevelSaveComponent::FinishPlotLoad(bool bSucceeded, const std::wstring& ErrorCode)
+void UFortLevelSaveComponent::FinishPlotLoad(bool bSucceeded, const FString& ErrorCode)
 {
 #if WITH_SERVER_CODE
     // The game's own end of a load: CloudLoadFinished(Result) broadcasts OnFinishedLoadingCloudFiles (the queue's step
@@ -1807,7 +1802,7 @@ void UFortLevelSaveComponent::FinishPlotLoad(bool bSucceeded, const std::wstring
     }
     Log::Info(L"Creative: {}'s island {} {}", AccountIdOfOwner.ToString().ToStdString(), Island,
         bSucceeded ? (bIsLoaded && !Plot ? L"is loaded" : bIsLoaded ? L"is loaded; it saves to the DSS on the volume's timer and as the volume goes read-only for a game"
-            : L"is read, but the volume's queue has steps left, so the load isn't finished") : (L"didn't load: " + ErrorCode).c_str());
+            : L"is read, but the volume's queue has steps left, so the load isn't finished") : *(FString(L"didn't load: ") + ErrorCode));
 #endif
 }
 

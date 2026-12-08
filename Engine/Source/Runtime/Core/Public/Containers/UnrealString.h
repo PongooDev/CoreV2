@@ -236,6 +236,27 @@ public:
         return Mid(First, Last - First);
     }
 
+    // Epic's Replace: every From, left to right; what was put in isn't searched again.
+    FString Replace(const wchar_t* From, const wchar_t* To, ESearchCase::Type SearchCase = ESearchCase::IgnoreCase) const
+    {
+        const int32_t FromLength = From ? static_cast<int32_t>(wcslen(From)) : 0;
+        if (IsEmpty() || FromLength == 0)
+        {
+            return *this;
+        }
+
+        FString Result;
+        int32_t Copied = 0;
+        for (int32_t At = Find(From, SearchCase, ESearchDir::FromStart, 0); At >= 0; At = Find(From, SearchCase, ESearchDir::FromStart, Copied))
+        {
+            Result.Append(**this + Copied, At - Copied);
+            Result += To;
+            Copied = At + FromLength;
+        }
+        Result.Append(**this + Copied, Len() - Copied);
+        return Result;
+    }
+
     static FString Printf(const wchar_t* Format, ...)
     {
         va_list Args;

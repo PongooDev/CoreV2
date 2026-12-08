@@ -431,7 +431,7 @@ private:
     static void OnModifyCreativePlotPermissionsCompleteHK(UFortLevelSaveComponent* This, const FMcpQueryResult* Result, void* NewPermissions);
     // The island's owner and its PlotPermissions, with the players' names, for the permissions log line.
     std::wstring DescribePlotPermissions() const;
-    void FinishPlotLoad(bool bSucceeded, const std::wstring& ErrorCode);
+    void FinishPlotLoad(bool bSucceeded, const FString& ErrorCode);
     // The volume's playset replaced by Playset, as steps on its queue. False when the volume streams none.
     bool QueuePlayset(UAsyncTaskQueue* Queue, AFortVolume* Volume, const TAssetPtr<UObject>* Playset);
     void QueryLinkByMnemonicComplete(const std::wstring& Mnemonic, uint32_t Status, const std::string& LinkJson);

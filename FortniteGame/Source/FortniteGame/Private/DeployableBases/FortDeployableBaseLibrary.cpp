@@ -2,6 +2,7 @@
 #include "DeployableBases/FortDeployableBaseLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "Building/BuildingTrapDefender.h"
+#include "Containers/Map.h"
 #include "DeployableBases/FortDeployableBaseManager.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -25,8 +26,6 @@
 #include "UObject/UnrealType.h"
 
 #include <algorithm>
-#include <tuple>
-#include <vector>
 
 namespace
 {
@@ -36,19 +35,19 @@ namespace
     public:
         FExecParms(void* TheStack, UFunction* InFunction)
             : Function(InFunction)
-            , Buffer(InFunction ? std::max<size_t>(InFunction->ParmsSize, InFunction->GetPropertiesSize()) + sizeof(uint64_t) : 0)
         {
             if (!Function)
             {
                 return;
             }
-            Function->InitializeStruct(Buffer.data());
+            Buffer.AddZeroed(static_cast<int32_t>(std::max<size_t>(Function->ParmsSize, Function->GetPropertiesSize()) + sizeof(uint64_t)));
+            Function->InitializeStruct(Buffer.GetData());
             for (UField* Field = Function->Children; Field; Field = Field->Next)
             {
                 UProperty* Property = static_cast<UProperty*>(Field);
                 if ((Property->PropertyFlags & (CPF_Parm | CPF_ReturnParm)) == CPF_Parm)
                 {
-                    P_STACK.StepCompiledIn<UProperty>(Buffer.data() + Property->GetOffset_ForInternal());
+                    P_STACK.StepCompiledIn<UProperty>(Buffer.GetData() + Property->GetOffset_ForInternal());
                 }
             }
             P_FINISH;
@@ -61,7 +60,7 @@ namespace
         {
             if (Function)
             {
-                Function->DestroyStruct(Buffer.data());
+                Function->DestroyStruct(Buffer.GetData());
             }
         }
 
@@ -69,12 +68,12 @@ namespace
         T* Find(const wchar_t* Name)
         {
             UProperty* Property = Function ? Function->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-            return Property && static_cast<size_t>(Property->GetSize()) == sizeof(T) ? reinterpret_cast<T*>(Buffer.data() + Property->GetOffset_ForInternal()) : nullptr;
+            return Property && static_cast<size_t>(Property->GetSize()) == sizeof(T) ? reinterpret_cast<T*>(Buffer.GetData() + Property->GetOffset_ForInternal()) : nullptr;
         }
 
     private:
         UFunction* Function;
-        std::vector<uint8_t> Buffer;
+        TArray<uint8_t> Buffer;
     };
 
     int32_t WorldLevelOf(UObject* WorldContextObject)
@@ -84,15 +83,15 @@ namespace
         return GameState ? static_cast<int32_t>(GameState->WorldLevel) : 0;
     }
 
-    std::vector<AFortPlayerController*> PlayerControllersOf(UObject* WorldContextObject)
+    TArray<AFortPlayerController*> PlayerControllersOf(UObject* WorldContextObject)
     {
-        std::vector<AFortPlayerController*> PlayerControllers;
+        TArray<AFortPlayerController*> PlayerControllers;
         UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
         for (TObjectIterator<AFortPlayerController> It; World && It; ++It)
         {
             if (It->GetWorld() == World && !It->IsPendingKill())
             {
-                PlayerControllers.push_back(*It);
+                PlayerControllers.Add(*It);
             }
         }
         return PlayerControllers;
@@ -115,13 +114,9 @@ namespace
 
     // The tier groups plus the manager's skill tree unlocks (CombatZoneStart... or CombatZoneWaveComplete...) the player
     // owns.
-    std::vector<FName> TierGroupsFor(AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, AFortDeployableBaseManager* Manager, bool bWaveComplete)
+    TArray<FName> TierGroupsFor(AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, AFortDeployableBaseManager* Manager, bool bWaveComplete)
     {
-        std::vector<FName> Groups;
-        for (int32_t Index = 0; Index < TierGroups.Num(); ++Index)
-        {
-            Groups.push_back(TierGroups[Index]);
-        }
+        TArray<FName> Groups = TierGroups;
         UFortDeployableBaseSkillTreeUnlocks* Unlocks = Manager ? static_cast<UFortDeployableBaseSkillTreeUnlocks*>(Manager->SupportedSkillTreeBasedUnlocks) : nullptr;
         if (!Unlocks)
         {
@@ -134,14 +129,14 @@ namespace
             FFortTaggedDeployableBaseLootUnlock& Unlock = LootUnlocks[Index];
             if (OwnsUnlock(PlayerController, Unlock.RequiredTag))
             {
-                Groups.push_back(Unlock.LootTierGroup);
+                Groups.Add(Unlock.LootTierGroup);
             }
         }
         return Groups;
     }
 
     // Rolls each tier group at the world's level and gives the player what it drops. Returns the items given.
-    int32_t GiveTierGroupLoot(UObject* WorldContextObject, AFortPlayerController* PlayerController, const std::vector<FName>& TierGroups, std::wstring& OutGiven)
+    int32_t GiveTierGroupLoot(UObject* WorldContextObject, AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, std::wstring& OutGiven)
     {
         const int32_t WorldLevel = WorldLevelOf(WorldContextObject);
         int32_t Given = 0;
@@ -187,9 +182,9 @@ void UFortDeployableBaseLibrary::SetupDeployableBaseCombatZoneInventoriesOnPlaye
             continue;
         }
         std::wstring Given;
-        const std::vector<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, false);
+        const TArray<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, false);
         const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given);
-        Log::Info(L"Horde: tier start inventory for {}: {} item(s) from {} tier group(s) at world level {}: {}", PlayerController->GetName().ToStdString(), Count, Groups.size(),
+        Log::Info(L"Horde: tier start inventory for {}: {} item(s) from {} tier group(s) at world level {}: {}", PlayerController->GetName().ToStdString(), Count, Groups.Num(),
             WorldLevelOf(WorldContextObject), Given.empty() ? std::wstring(L"none") : Given);
     }
 #endif
@@ -199,12 +194,12 @@ void UFortDeployableBaseLibrary::GrantPlayersCompletedWaveRewards(UObject* World
 {
 #if WITH_SERVER_CODE
     AFortDeployableBaseManager* Manager = AFortDeployableBaseManager::GetCurrent(WorldContextObject);
-    const std::vector<AFortPlayerController*> PlayerControllers = PlayerControllersOf(WorldContextObject);
-    Log::Info(L"Horde: wave {} of tier {} won ({} player(s) at its start, {} now), granting its rewards", Wave, Tier, NumberOfPlayers, PlayerControllers.size());
+    const TArray<AFortPlayerController*> PlayerControllers = PlayerControllersOf(WorldContextObject);
+    Log::Info(L"Horde: wave {} of tier {} won ({} player(s) at its start, {} now), granting its rewards", Wave, Tier, NumberOfPlayers, PlayerControllers.Num());
     for (AFortPlayerController* PlayerController : PlayerControllers)
     {
         std::wstring Given;
-        const std::vector<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, true);
+        const TArray<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, true);
         const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given);
         Log::Info(L"Horde: wave {} rewards for {}: {} item(s): {}", Wave, PlayerController->GetName().ToStdString(), Count, Given.empty() ? std::wstring(L"none") : Given);
     }
@@ -221,7 +216,7 @@ void UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories(UObje
         {
             continue;
         }
-        std::vector<std::pair<FGuid, int32_t>> Removing;
+        TArray<TPair<FGuid, int32_t>> Removing;
         FFortItemList& ItemList = Inventory->Inventory;
         TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
         for (int32_t Index = 0; Index < Instances.Num(); ++Index)
@@ -231,7 +226,7 @@ void UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories(UObje
             UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
             if (ItemDefinition && IsWorldItemDefValidToPersistForDeployableBasePlayerInventory(ItemDefinition))
             {
-                Removing.emplace_back(ItemEntry->ItemGuid, static_cast<int32_t>(ItemEntry->Count));
+                Removing.Add({ ItemEntry->ItemGuid, static_cast<int32_t>(ItemEntry->Count) });
             }
         }
         int32_t Removed = 0;
@@ -239,7 +234,7 @@ void UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories(UObje
         {
             Removed += PlayerController->RemoveInventoryItem(ItemGuid, Count, true) ? 1 : 0;
         }
-        Log::Info(L"Horde: reset {}'s combat zone inventory ({} of {} item stack(s) removed)", PlayerController->GetName().ToStdString(), Removed, Removing.size());
+        Log::Info(L"Horde: reset {}'s combat zone inventory ({} of {} item stack(s) removed)", PlayerController->GetName().ToStdString(), Removed, Removing.Num());
     }
 #endif
 }
@@ -365,23 +360,32 @@ void UFortDeployableBaseLibrary::HookNatives()
         return;
     }
 
-    for (const auto& [Function, Native, Name] : {
-             std::tuple{ FindStaticFunction_SetupDeployableBaseCombatZoneInventoriesOnPlayers(), &execSetupDeployableBaseCombatZoneInventoriesOnPlayers, L"UFortDeployableBaseLibrary::SetupDeployableBaseCombatZoneInventoriesOnPlayers" },
-             std::tuple{ FindStaticFunction_GrantPlayersCompletedWaveRewards(), &execGrantPlayersCompletedWaveRewards, L"UFortDeployableBaseLibrary::GrantPlayersCompletedWaveRewards" },
-             std::tuple{ FindStaticFunction_ResetDeployableBaseHordePlayerInventories(), &execResetDeployableBaseHordePlayerInventories, L"UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories" },
-             std::tuple{ FindStaticFunction_ForceDeployableBaseHordePlayersToResetAndRespawn(), &execForceDeployableBaseHordePlayersToResetAndRespawn, L"UFortDeployableBaseLibrary::ForceDeployableBaseHordePlayersToResetAndRespawn" },
-             std::tuple{ FindStaticFunction_ForceClearAllDefenders(), &execForceClearAllDefenders, L"UFortDeployableBaseLibrary::ForceClearAllDefenders" } })
+    struct FStrippedNative
     {
+        UFunction* Function;
+        FNativeFuncPtr Native;
+        const wchar_t* Name;
+    };
+    const FStrippedNative StrippedNatives[] = {
+        { FindStaticFunction_SetupDeployableBaseCombatZoneInventoriesOnPlayers(), &execSetupDeployableBaseCombatZoneInventoriesOnPlayers, L"UFortDeployableBaseLibrary::SetupDeployableBaseCombatZoneInventoriesOnPlayers" },
+        { FindStaticFunction_GrantPlayersCompletedWaveRewards(), &execGrantPlayersCompletedWaveRewards, L"UFortDeployableBaseLibrary::GrantPlayersCompletedWaveRewards" },
+        { FindStaticFunction_ResetDeployableBaseHordePlayerInventories(), &execResetDeployableBaseHordePlayerInventories, L"UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories" },
+        { FindStaticFunction_ForceDeployableBaseHordePlayersToResetAndRespawn(), &execForceDeployableBaseHordePlayersToResetAndRespawn, L"UFortDeployableBaseLibrary::ForceDeployableBaseHordePlayersToResetAndRespawn" },
+        { FindStaticFunction_ForceClearAllDefenders(), &execForceClearAllDefenders, L"UFortDeployableBaseLibrary::ForceClearAllDefenders" },
+    };
+    for (const FStrippedNative& Entry : StrippedNatives)
+    {
+        UFunction* const Function = Entry.Function;
         uint8_t* Call = Function ? Finder::ImplementationCall(Function) : nullptr;
         if (!Call || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
         {
             if (Function)
             {
-                Log::Info(L"Hook {}: the build's own (not stripped)", Name);
+                Log::Info(L"Hook {}: the build's own (not stripped)", Entry.Name);
             }
             continue;
         }
-        Function->SetNativeFunc(Native);
-        Log::Info(L"Hook {}: native (stripped)", Name);
+        Function->SetNativeFunc(Entry.Native);
+        Log::Info(L"Hook {}: native (stripped)", Entry.Name);
     }
 }

@@ -2569,6 +2569,75 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                 break;
             }
         }
+        // 12.00 (CL-11556442) moves both broadcasts out of HandleProfileUpdate (0xF88800) into a member it calls last
+        // (0xF7A130): "mov rcx, [rsi+0E8h]; mov r8, r14; mov rdx, rbx; call 0xF7A260" (the holder's stats broadcast, which
+        // ends "add rcx, 108h; ...; jmp"), then the changed items' broadcast inline: "add rsi, 0F8h; ...; inc dword ptr
+        // [rsi+14h]". Only where neither was found, so builds that have one keep what they had.
+        for (const auto& [HelperCall, Helper] : Natives::UMcpProfile_ItemsUpdatedDelegate <= 0 && Natives::UMcpProfile_ItemsChangedDelegate <= 0
+            ? Finder::DecodedDirectCalls(HandleProfileUpdate) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            const uintptr_t HelperEnd = Finder::FunctionStart(Helper) == Helper ? Finder::FunctionEnd(Helper) : 0;
+            if (!HelperEnd || HelperEnd - Helper > 0x200)
+            {
+                continue;
+            }
+            for (const auto& [Site, Target] : Natives::UMcpProfile_ItemsUpdatedDelegate <= 0 ? Finder::DecodedDirectCalls(Helper) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+            {
+                ptrdiff_t Holder = -1;
+                for (uintptr_t At = Site - 7; At + 7 > Site - 0x14 && Holder < 0; --At)
+                {
+                    const uint8_t* Load = reinterpret_cast<const uint8_t*>(At);
+                    if (Finder::IsReadable(Load, 7) && Load[0] == 0x48 && Load[1] == 0x8B && (Load[2] & 0xF8) == 0x88 && (Load[2] & 7) != 4)
+                    {
+                        Holder = *reinterpret_cast<const int32_t*>(Load + 3);
+                    }
+                }
+                const uintptr_t End = Holder > 0 ? Finder::FunctionEnd(Target) : 0;
+                ptrdiff_t Inner = -1;
+                for (uintptr_t At = Target; End && At + 12 <= End && Inner < 0; ++At)
+                {
+                    const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
+                    if (Code[0] == 0x48 && Code[1] == 0x81 && Code[2] == 0xC1)
+                    {
+                        for (const uint8_t* Next = Code + 7; Next < Code + 0x30 && reinterpret_cast<uintptr_t>(Next) < End; ++Next)
+                        {
+                            if (*Next == 0xE9)
+                            {
+                                Inner = *reinterpret_cast<const int32_t*>(Code + 3);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (Holder >= 0x28 && Holder + 8 <= ProfileSize && Inner > 0 && Inner < 0x1000)
+                {
+                    Natives::UMcpProfile_ItemsUpdatedDelegateHolder = Holder;
+                    Natives::UMcpProfile_ItemsUpdatedDelegate = Inner;
+                    break;
+                }
+            }
+            for (uintptr_t At = Helper; Natives::UMcpProfile_ItemsChangedDelegate <= 0 && At + 7 + 0x20 <= HelperEnd; ++At)
+            {
+                const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
+                // add r64 (not rsp), imm32; then inc dword ptr [same+14h] (the broadcast's lock) within 0x20 bytes.
+                const bool bAdd = (Code[0] == 0x48 || Code[0] == 0x49) && Code[1] == 0x81 && (Code[2] & 0xF8) == 0xC0 && (Code[2] & 7) != 4;
+                const ptrdiff_t Offset = bAdd ? *reinterpret_cast<const int32_t*>(Code + 3) : 0;
+                if (Offset < 0x28 || Offset + 0x10 > ProfileSize)
+                {
+                    continue;
+                }
+                const uint8_t IncRex = Code[0] == 0x49 ? 0x41 : 0;
+                for (const uint8_t* Next = Code + 7; Next < Code + 0x20; ++Next)
+                {
+                    const uint8_t* Inc = IncRex ? Next + 1 : Next;
+                    if ((!IncRex || Next[0] == IncRex) && Inc[0] == 0xFF && Inc[1] == (0x40 | (Code[2] & 7)) && Inc[2] == 0x14)
+                    {
+                        Natives::UMcpProfile_ItemsChangedDelegate = Offset;
+                        break;
+                    }
+                }
+            }
+        }
         Log::Info(L"Finder: Creative's profile: the changed items' delegate +0x{:X} (vtable slot 0x{:X})", Natives::UMcpProfile_ItemsChangedDelegate, ChangedItemsSlot);
     }
     Log::Info(L"Finder: Creative's profile: UMcpProfile::GetStat 0x{:X}, UMcpProfile::ItemsUpdatedDelegate {} (HandleProfileUpdate 0x{:X}, {} member call(s))",

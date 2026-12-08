@@ -1043,14 +1043,12 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
     if (ServerOnlyPackageNames.Num() > 0)
     {
         Log::Info(L"PLAYLIST: {} streams {} additional levels and {} server-only ones", Playlist->PlaylistNameText(), PackageNames.Num(), ServerOnlyPackageNames.Num());
-        // Their BP_MANG_Spawners wait for the navigation's initial lock, which the match's start releases. Core's
-        // matches start before their playlist comes; if that release was missed, it is done now.
+        // Their BP_MANG_Spawners wait for the navigation's initial lock, which the match's start releases. On a match
+        // that started before its playlist came, a release that was missed is done now.
         static const FName InProgress(L"InProgress");
         AFortGameModeAthena* GameMode = AthenaGameModeOf(this);
-        if (GameMode && AGameMode::MatchStateOffset() >= 0 && GameMode->MatchState == InProgress)
-        {
-            UAthenaNavSystem::RemoveNavigationLocks(GetWorld());
-        }
+        const bool bMatchStarted = GameMode && AGameMode::MatchStateOffset() >= 0 && GameMode->MatchState == InProgress;
+        UAthenaNavSystem::RemoveNavigationLocks(GetWorld(), bMatchStarted, L"as the server-only levels stream");
     }
     // 11.00+ Creative: CP_Island_GroupMaster's AthenaNavSystemConfigOverride makes a new navigation system as the level
     // comes in (UAthenaNavSystem::SpawnMissingInvokerNavigationData). The playlist's streaming levels tell when they are shown,

@@ -61,8 +61,8 @@ public:
     static void SpawnMissingInvokerNavigationData(UWorld* World);
 
     // 12.00+: the initial navigation lock UAthenaNavSystem releases at the match's start, released with the build's own
-    // RemoveNavigationLocks if it is still on. See the definition.
-    static void RemoveNavigationLocks(UWorld* World);
+    // RemoveNavigationLocks if it is still on once bMatchStarted; the lock state is logged with When. See the definition.
+    static void RemoveNavigationLocks(UWorld* World, bool bMatchStarted, const wchar_t* When);
 
     // For the log: the world's navigation system, its main navigation data and every registered one with its
     // RuntimeGeneration, and its invoker and auto-spawn settings.

@@ -4,6 +4,7 @@
 #include "AI/FortAIGoalManager.h"
 #include "AI/Navigation/NavCollision.h"
 #include "Athena/AI/AthenaAISystem.h"
+#include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/CoreGalileoMeshRoot.h"
@@ -4019,6 +4020,16 @@ void AFortGameModeAthena::HandleGamePhaseChanged()
     if (const AFortAthenaMutator_DadBro* const DadBro = GameState ? AFortAthenaMutator_DadBro::GetCurrent(this) : nullptr)
     {
         DadBro->ReportPhase(GameState->GamePhase);
+    }
+    // The warmup begins in HandleMatchHasStarted, after the match state's InProgress broadcast that releases the
+    // navigation's initial lock in 12.00 (UAthenaNavSystem::RemoveNavigationLocks): one still on is released here.
+    if (GameState && GameState->GamePhase == EAthenaGamePhase::GetWarmup() && Events.HandledPhase != EAthenaGamePhase::GetWarmup())
+    {
+        UAthenaNavSystem::RemoveNavigationLocks(GetWorld(), true, L"as the warmup begins");
+    }
+    else if (GameState && GameState->GamePhase == EAthenaGamePhase::GetAircraft() && Events.HandledPhase != EAthenaGamePhase::GetAircraft())
+    {
+        UAthenaNavSystem::RemoveNavigationLocks(GetWorld(), true, L"as the aircraft starts");
     }
     if (!Events.PhaseTimer.IsValid())
     {

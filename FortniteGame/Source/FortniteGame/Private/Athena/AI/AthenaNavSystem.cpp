@@ -15,8 +15,10 @@
 #include "Natives.h"
 #include "Packed.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Containers/Array.h"
@@ -1794,36 +1796,89 @@ void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
 #endif
 }
 
-void UAthenaNavSystem::RemoveNavigationLocks(UWorld* World)
+void UAthenaNavSystem::RemoveNavigationLocks(UWorld* World, bool bMatchStarted, const wchar_t* When)
 {
 #if WITH_SERVER_CODE
     // 12.00 (CL-11556442): UAthenaNavSystem releases its locks when the match state turns InProgress (its world-init
     // override 0x15F630 binds FGameModeEvents' match-state event to 0x15E450, RemoveNavigationLocks' body; the dedicated
     // session's own call, 0xACC830, is behind the Preload.BuildNavigationData cvar, off). BP_MANG_Spawner waits for that
-    // (Delay(3) while IsInitialNavigationLockActive) before it spawns the henchmen and bosses, and on Core's matches the
-    // lock was still on once the server-only henchman levels streamed in: no henchman spawned at any POI
-    // (PongooDev/CoreV2#1005). Best guess: the release Epic's match start missed is done once the playlist's levels
-    // stream, with the build's own RemoveNavigationLocks; when its octree-lock gate is already open, the build's
-    // ReleaseInitialBuildingLock alone.
+    // (Delay(3) while IsInitialNavigationLockActive) before it spawns the henchmen and bosses; on most of Core's matches
+    // none spawned (PongooDev/CoreV2#1005). Best guess: once the match has started (and again once the server-only
+    // henchman levels stream, if that is later), a lock still on is released with the build's own RemoveNavigationLocks,
+    // or, when its octree-lock gate is already open, the build's ReleaseInitialBuildingLock alone.
     static UClass* const AthenaNavSystemClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystem");
+    static UFunction* const IsLockActiveFunction = AthenaNavSystemClass ? AthenaNavSystemClass->FindFunctionByName(FName(L"IsInitialNavigationLockActive", FNAME_Find)) : nullptr;
     UNavigationSystem* NavSys = World ? World->GetNavigationSystem() : nullptr;
-    if (!AthenaNavSystemClass || !NavSys || !reinterpret_cast<UObject*>(NavSys)->IsA(AthenaNavSystemClass) || Natives::UNavigationSystem_NavBuildingLockFlags < 0
-        || !(NavSys->NavBuildingLockFlags & ENavigationBuildLock::InitialLock) || !Finder::ResolveAthenaNavSystemRemoveNavigationLocks())
+    if (!IsLockActiveFunction || !NavSys || !reinterpret_cast<UObject*>(NavSys)->IsA(AthenaNavSystemClass) || Natives::UNavigationSystem_NavBuildingLockFlags < 0)
     {
         return;
     }
+    // What the spawners see: the build's own IsInitialNavigationLockActive, and how many spawners are in the world.
+    const auto IsLockActive = [World]() -> int32_t
+    {
+        Reflection::FParams Params(IsLockActiveFunction);
+        if (!Params.Set(L"WorldContextObject", reinterpret_cast<UObject*>(World)) || !Params.Call(AthenaNavSystemClass->GetDefaultObject()))
+        {
+            return -1;
+        }
+        const bool* Result = Params.Get<bool>(L"ReturnValue");
+        return Result ? (*Result ? 1 : 0) : -1;
+    };
+    // Each spawner's DoOnce around its spawn (TrySpawnAI's gate: closed once it has spawned) and its spawned bots.
+    static const FName SpawnerClassName(L"BP_MANG_Spawner_C", FNAME_Find);
+    int32_t Spawners = 0;
+    int32_t SpawnersClosed = 0;
+    int32_t SpawnedBots = 0;
+    int32_t Retried = 0;
+    for (TObjectIterator<AActor> It; It && !SpawnerClassName.IsNone(); ++It)
+    {
+        AActor* Actor = *It;
+        if (Actor->GetWorld() != World || Actor->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || Actor->GetClass()->GetFName() != SpawnerClassName)
+        {
+            continue;
+        }
+        ++Spawners;
+        UClass* const SpawnerClass = Actor->GetClass();
+        const UBoolProperty* Closed = Cast<UBoolProperty>(SpawnerClass->FindPropertyByName(FName(L"Temp_bool_IsClosed_Variable", FNAME_Find)));
+        const UProperty* Bots = SpawnerClass->FindPropertyByName(FName(L"Spawned Bots Array", FNAME_Find));
+        const UProperty* Manager = SpawnerClass->FindPropertyByName(FName(L"ServerBotManager", FNAME_Find));
+        const bool bClosed = Closed && Closed->GetPropertyValue_InContainer(Actor);
+        const int32_t NumBots = Bots ? Bots->ContainerPtrToValuePtr<TArray<UObject*>>(Actor)->Num() : 0;
+        SpawnersClosed += bClosed ? 1 : 0;
+        SpawnedBots += NumBots;
+        // SpawnAndConfigureAI reads the game mode's GetServerBotManager into ServerBotManager and spawns through it; a
+        // spawner whose DoOnce closed with no manager (it ran before Core's game mode made one) spawned nothing and never
+        // tries again. Once the match has started (the manager exists by then) it gets the try it lost: ResetDoOnce, then
+        // TrySpawnAI, the Blueprint's own (its chance and per-POI controls still decide).
+        UObject* const* SpawnerManager = Manager ? Manager->ContainerPtrToValuePtr<UObject*>(Actor) : nullptr;
+        UFunction* const ResetDoOnce = SpawnerClass->FindFunctionByName(FName(L"ResetDoOnce", FNAME_Find));
+        UFunction* const TrySpawnAI = SpawnerClass->FindFunctionByName(FName(L"TrySpawnAI", FNAME_Find));
+        if (bMatchStarted && bClosed && NumBots == 0 && SpawnerManager && !*SpawnerManager && ResetDoOnce && TrySpawnAI)
+        {
+            Reflection::FParams(ResetDoOnce).Call(Actor);
+            Reflection::FParams(TrySpawnAI).Call(Actor);
+            ++Retried;
+        }
+    }
     const uint8_t OldBuildLock = NavSys->NavBuildingLockFlags;
     const uint8_t OldOctreeLock = Natives::UNavigationSystem_bNavOctreeLock >= 0 ? NavSys->NavOctreeLockFlags : 0;
-    Natives::UAthenaNavSystem_RemoveNavigationLocks(NavSys);
-    const bool bReleasedByRemove = !(NavSys->NavBuildingLockFlags & ENavigationBuildLock::InitialLock);
-    if (!bReleasedByRemove && Natives::UAthenaNavSystem_ReleaseInitialBuildingLockIndex >= 0)
+    const int32_t WasActive = IsLockActive();
+    const bool bRelease = bMatchStarted && (OldBuildLock & ENavigationBuildLock::InitialLock) && Finder::ResolveAthenaNavSystemRemoveNavigationLocks();
+    const wchar_t* Released = L"";
+    if (bRelease)
     {
-        CallVirtual<void>(NavSys, Natives::UAthenaNavSystem_ReleaseInitialBuildingLockIndex);
+        Natives::UAthenaNavSystem_RemoveNavigationLocks(NavSys);
+        Released = L"; RemoveNavigationLocks released it";
+        if ((NavSys->NavBuildingLockFlags & ENavigationBuildLock::InitialLock) && Natives::UAthenaNavSystem_ReleaseInitialBuildingLockIndex >= 0)
+        {
+            CallVirtual<void>(NavSys, Natives::UAthenaNavSystem_ReleaseInitialBuildingLockIndex);
+            Released = L"; RemoveNavigationLocks didn't (octree lock off), ReleaseInitialBuildingLock did";
+        }
     }
-    Log::Info(L"Battle Royale navigation: {}'s initial lock was still on after the match started (build lock 0x{:X}, octree lock 0x{:X}); {}: build lock 0x{:X}",
-        *NameOf(reinterpret_cast<UObject*>(NavSys)), OldBuildLock, OldOctreeLock,
-        bReleasedByRemove ? L"RemoveNavigationLocks released it" : L"RemoveNavigationLocks didn't (octree lock off), ReleaseInitialBuildingLock did",
-        static_cast<int32_t>(NavSys->NavBuildingLockFlags));
+    Log::Info(L"Battle Royale navigation: {} {}: build lock 0x{:X}, octree lock 0x{:X}, IsInitialNavigationLockActive {}, {} BP_MANG_Spawner(s) ({} spawned, {} henchmen, {} tried again: they spawned before the bot manager existed){}{}",
+        *NameOf(reinterpret_cast<UObject*>(NavSys)), When, OldBuildLock, OldOctreeLock, WasActive, Spawners, SpawnersClosed, SpawnedBots, Retried,
+        bRelease ? Released : (OldBuildLock & ENavigationBuildLock::InitialLock) ? (bMatchStarted ? L"; RemoveNavigationLocks not found" : L"; left to the match's start") : L"",
+        bRelease ? *FString::Printf(L" (build lock now 0x%X, IsInitialNavigationLockActive %d)", static_cast<int32_t>(NavSys->NavBuildingLockFlags), IsLockActive()) : L"");
 #endif
 }
 

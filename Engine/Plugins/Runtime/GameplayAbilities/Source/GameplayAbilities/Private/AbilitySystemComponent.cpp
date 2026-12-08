@@ -110,6 +110,34 @@ bool UAbilitySystemComponent::ResolveNatives()
             ++Candidates;
         }
     }
+    // 12.00 (CL-11556442) inlines the FindId: RegisterGameplayAttributeEvent 0xD1DAC0 starts hashing the attribute
+    // (mov r9d, 9E3779B9h at +0x15), then "add rcx, 1A0h" at +0x24, and no caller of FindId 0xD08650 takes the map off
+    // its first argument. Only that function has the hash constant followed by the map's add near its start.
+    if (Candidates == 0 && MapOffset > 0)
+    {
+        for (const auto& [Begin, End] : Finder::ExecutableSections())
+        {
+            for (uintptr_t Site = Begin; Site + 0x20 <= End; ++Site)
+            {
+                const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+                if (Code[0] != 0x41 || Code[1] != 0xB9 || *reinterpret_cast<const uint32_t*>(Code + 2) != 0x9E3779B9)
+                {
+                    continue;
+                }
+                for (uintptr_t Add = Site + 6; Add + 7 <= Site + 0x20; ++Add)
+                {
+                    const uint8_t* AddCode = reinterpret_cast<const uint8_t*>(Add);
+                    const uintptr_t Caller = AddCode[0] == 0x48 && AddCode[1] == 0x81 && AddCode[2] == 0xC1 && *reinterpret_cast<const int32_t*>(Add + 3) == MapOffset ? Finder::FunctionStart(Site) : 0;
+                    if (Caller && Add - Caller < 0x40 && Caller != FindOrAdd)
+                    {
+                        FindOrAdd = Caller;
+                        ++Candidates;
+                        break;
+                    }
+                }
+            }
+        }
+    }
     if (Candidates == 1)
     {
         Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent = reinterpret_cast<decltype(Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent)>(FindOrAdd);

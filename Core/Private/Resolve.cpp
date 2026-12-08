@@ -7800,36 +7800,45 @@ bool Finder::ResolveReplicationLive()
     }
     int32_t ClientAdjustment = -1;
     int32_t ClientAdjustments = 0;
-    for (int32_t Index = Natives::AController_GetViewTargetIndex; ActorNetMode && Index > 0 && VTableEntry(PlayerControllerVTable, Index + 1); ++Index)
+    // 12.00 (CL-11556442): the camera mode getter (0x40798A0, slot 0x1B4) tail-jumps to its neighbour (jmp [rax+0D98h])
+    // at +0x44, past the 0x40 bytes older builds need.
+    for (const uintptr_t CameraModeSize : { 0x40, 0x60 })
     {
-        const uintptr_t CameraMode = VTableEntry(PlayerControllerVTable, Index);
-        bool bCameraMode = false;
-        for (uintptr_t Call = CameraMode ? FindVirtualCall(CameraMode, CameraMode + 0x40) : 0; Call && !bCameraMode; Call = FindVirtualCall(Call + 1, CameraMode + 0x40))
+        for (int32_t Index = Natives::AController_GetViewTargetIndex; ActorNetMode && Index > 0 && VTableEntry(PlayerControllerVTable, Index + 1); ++Index)
         {
-            bCameraMode = VirtualSlot(Call) == Index - 1;
-        }
+            const uintptr_t CameraMode = VTableEntry(PlayerControllerVTable, Index);
+            bool bCameraMode = false;
+            for (uintptr_t Call = CameraMode ? FindVirtualCall(CameraMode, CameraMode + CameraModeSize) : 0; Call && !bCameraMode; Call = FindVirtualCall(Call + 1, CameraMode + CameraModeSize))
+            {
+                bCameraMode = VirtualSlot(Call) == Index - 1;
+            }
 
-        const uintptr_t Adjustment = VTableEntry(PlayerControllerVTable, Index + 1);
-        bool bAutonomousProxy = false;
-        for (uintptr_t Test = bCameraMode ? FindInstruction(Adjustment, Adjustment + 0x100, { 0x80, -1, -1, 0x00, 0x00, 0x00, 0x02 }) : 0; Test && !bAutonomousProxy; Test = FindInstruction(Test + 1, Adjustment + 0x100, { 0x80, -1, -1, 0x00, 0x00, 0x00, 0x02 }))
-        {
-            bAutonomousProxy = (Byte(Test + 1) & 0xF8) == 0xB8 && (Byte(Test + 1) & 0x07) != 0x04;
+            const uintptr_t Adjustment = VTableEntry(PlayerControllerVTable, Index + 1);
+            bool bAutonomousProxy = false;
+            for (uintptr_t Test = bCameraMode ? FindInstruction(Adjustment, Adjustment + 0x100, { 0x80, -1, -1, 0x00, 0x00, 0x00, 0x02 }) : 0; Test && !bAutonomousProxy; Test = FindInstruction(Test + 1, Adjustment + 0x100, { 0x80, -1, -1, 0x00, 0x00, 0x00, 0x02 }))
+            {
+                bAutonomousProxy = (Byte(Test + 1) & 0xF8) == 0xB8 && (Byte(Test + 1) & 0x07) != 0x04;
+            }
+            // 10.20 (CL-8456527) shrinks AActor by 0x28 (FActorTickFunction 0x30): RemoteRole is at 0x5F and the test takes a
+            // disp8, cmp byte ptr [reg+5Fh], 2.
+            for (uintptr_t Test = bCameraMode && !bAutonomousProxy ? FindInstruction(Adjustment, Adjustment + 0x100, { 0x80, -1, -1, 0x02 }) : 0; Test && !bAutonomousProxy; Test = FindInstruction(Test + 1, Adjustment + 0x100, { 0x80, -1, -1, 0x02 }))
+            {
+                bAutonomousProxy = (Byte(Test + 1) & 0xF8) == 0x78 && (Byte(Test + 1) & 0x07) != 0x04 && Byte(Test + 2) < 0x80;
+            }
+            bool bNotClient = false;
+            for (uintptr_t Call = bAutonomousProxy ? FindRawCall(Adjustment, Adjustment + 0x100) : 0; Call && !bNotClient; Call = FindRawCall(Call + 1, Adjustment + 0x100))
+            {
+                bNotClient = Finder::RelativeTarget(Call, 1, 5) == ActorNetMode && Byte(Call + 5) == 0x83 && Byte(Call + 6) == 0xF8 && Byte(Call + 7) == 0x03;
+            }
+            if (bNotClient)
+            {
+                ClientAdjustment = Index + 1;
+                ++ClientAdjustments;
+            }
         }
-        // 10.20 (CL-8456527) shrinks AActor by 0x28 (FActorTickFunction 0x30): RemoteRole is at 0x5F and the test takes a
-        // disp8, cmp byte ptr [reg+5Fh], 2.
-        for (uintptr_t Test = bCameraMode && !bAutonomousProxy ? FindInstruction(Adjustment, Adjustment + 0x100, { 0x80, -1, -1, 0x02 }) : 0; Test && !bAutonomousProxy; Test = FindInstruction(Test + 1, Adjustment + 0x100, { 0x80, -1, -1, 0x02 }))
+        if (ClientAdjustments > 0)
         {
-            bAutonomousProxy = (Byte(Test + 1) & 0xF8) == 0x78 && (Byte(Test + 1) & 0x07) != 0x04 && Byte(Test + 2) < 0x80;
-        }
-        bool bNotClient = false;
-        for (uintptr_t Call = bAutonomousProxy ? FindRawCall(Adjustment, Adjustment + 0x100) : 0; Call && !bNotClient; Call = FindRawCall(Call + 1, Adjustment + 0x100))
-        {
-            bNotClient = Finder::RelativeTarget(Call, 1, 5) == ActorNetMode && Byte(Call + 5) == 0x83 && Byte(Call + 6) == 0xF8 && Byte(Call + 7) == 0x03;
-        }
-        if (bNotClient)
-        {
-            ClientAdjustment = Index + 1;
-            ++ClientAdjustments;
+            break;
         }
     }
     RequireSlot(L"APlayerController::SendClientAdjustment", Natives::APlayerController_SendClientAdjustmentIndex, ClientAdjustments == 1 ? ClientAdjustment : -1);
@@ -7961,7 +7970,13 @@ bool Finder::ResolveInventoryOwnerLive(UFunction* ServerRemoveInventoryItem, UOb
     void** PlayerControllerVTable = PlayerControllerDefault ? *reinterpret_cast<void***>(PlayerControllerDefault) : nullptr;
     const uintptr_t Implementation = VTableEntry(PlayerControllerVTable, ImplementationIndex(ServerRemoveInventoryItem));
     const uintptr_t InterfaceAdjust = Implementation ? FindInstruction(Implementation, Implementation + 0x20, { 0x48, 0x81, 0xC1 }) : 0;
-    const int32_t RemoveIndex = InterfaceAdjust ? VirtualSlot(FindVirtualCall(InterfaceAdjust, InterfaceAdjust + 0x20)) : -1;
+    // 12.00 (CL-11556442): ServerRemoveInventoryItem_Implementation 0x21319C0 steps one more stack argument, so its
+    // "call [r10+0B8h]" (0x21319ED) is 0x24 past the "add rcx, 570h" (0x21319C9).
+    int32_t RemoveIndex = InterfaceAdjust ? VirtualSlot(FindVirtualCall(InterfaceAdjust, InterfaceAdjust + 0x20)) : -1;
+    if (InterfaceAdjust && RemoveIndex < 0)
+    {
+        RemoveIndex = VirtualSlot(FindVirtualCall(InterfaceAdjust, InterfaceAdjust + 0x30));
+    }
     if (!InterfaceAdjust || RemoveIndex < 0)
     {
         Log::Error(L"Finder: IFortInventoryOwnerInterface::RemoveInventoryItem not found");
@@ -9297,7 +9312,10 @@ bool Finder::ResolveQueryContextsLive(void** EncounterPrimaryAssignmentGoalsVTab
     uintptr_t SetContextHelper = 0;
     for (const auto& [Call, Target] : ProvideContextEnd ? Finder::DirectCalls(ProvideContext, ProvideContextEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
     {
-        if (!GetInterfaceAddress && FindInstruction(Target, Target + 0x40, { 0x8B, -1, 0xB4, 0x00, 0x00, 0x00, 0xC1, 0xE8, 0x0E }))
+        // 12.00 (CL-11556442): UClass::ClassFlags follows UStruct's longer tail, 4 bytes before ClassCastFlags (+0xBC).
+        const int32_t ClassFlags = ObjectLayout::Current.UClass_ClassCastFlags - 4;
+        if (!GetInterfaceAddress && (FindInstruction(Target, Target + 0x40, { 0x8B, -1, 0xB4, 0x00, 0x00, 0x00, 0xC1, 0xE8, 0x0E })
+            || FindInstruction(Target, Target + 0x40, { 0x8B, -1, ClassFlags & 0xFF, (ClassFlags >> 8) & 0xFF, 0x00, 0x00, 0xC1, 0xE8, 0x0E })))
         {
             GetInterfaceAddress = Target;
             for (uintptr_t Site = Call + 5; Site < Call + 0x18 && GetEncounterInfoIndex < 0; ++Site)
@@ -10810,7 +10828,8 @@ bool Finder::ResolveAshtonTeamTagLive(ptrdiff_t VillainTeamTagOffset, ptrdiff_t 
     uintptr_t UpdateTagCount = 0;
     int32_t CountContainerOffset = -1;
     int32_t OnTagUpdatedOffset = -1;
-    for (int32_t Index = 0; Index < 0x140; ++Index)
+    // 12.00 (CL-11556442) moves it to slot 0x148 (0x18F6EC0): with nothing found below 0x140, the scan goes on to 0x200.
+    for (int32_t Index = 0; Index < (Matches == 0 ? 0x200 : 0x140); ++Index)
     {
         const uintptr_t Own = VTableEntry(AshtonVTable, Index);
         if (!Own || Own == VTableEntry(MutatorVTable, Index))
@@ -15285,25 +15304,35 @@ bool Finder::ResolveLootDataTablesLive(ptrdiff_t GameDataLootTierDataTablesOffse
                 }
                 return Count == 1 ? Found : -1;
             };
+            // 12.00 (CL-11556442): AFortGameModeAthena's getters (0x17AC660 slot 0x138, 0x17AC370 slot 0x139: call [r8+260h],
+            // [r8+268h]) also walk the game mode's extra tables, 0x2EB bytes each with their chained pieces. When no pair
+            // fits in 0x200 bytes, search again with bodies up to 0x400.
             int32_t PairCount = 0;
             int32_t PairIndex = -1;
-            for (int32_t Slot = 0; Slot + 1 < Slots; ++Slot)
+            for (const uintptr_t MaxBodySize : { 0x200, 0x400 })
             {
-                const uintptr_t First = reinterpret_cast<uintptr_t>(AthenaVTable[Slot]);
-                const uintptr_t Second = reinterpret_cast<uintptr_t>(AthenaVTable[Slot + 1]);
-                if (First == reinterpret_cast<uintptr_t>(GameModeVTable[Slot]) || Second == reinterpret_cast<uintptr_t>(GameModeVTable[Slot + 1])
-                    || !IsSharedEmptyBody(reinterpret_cast<uintptr_t>(GameModeVTable[Slot])) || !IsSharedEmptyBody(reinterpret_cast<uintptr_t>(GameModeVTable[Slot + 1])))
+                for (int32_t Slot = 0; Slot + 1 < Slots; ++Slot)
                 {
-                    continue;
+                    const uintptr_t First = reinterpret_cast<uintptr_t>(AthenaVTable[Slot]);
+                    const uintptr_t Second = reinterpret_cast<uintptr_t>(AthenaVTable[Slot + 1]);
+                    if (First == reinterpret_cast<uintptr_t>(GameModeVTable[Slot]) || Second == reinterpret_cast<uintptr_t>(GameModeVTable[Slot + 1])
+                        || !IsSharedEmptyBody(reinterpret_cast<uintptr_t>(GameModeVTable[Slot])) || !IsSharedEmptyBody(reinterpret_cast<uintptr_t>(GameModeVTable[Slot + 1])))
+                    {
+                        continue;
+                    }
+                    const uintptr_t FirstEnd = BodyEnd(First, MaxBodySize);
+                    const uintptr_t SecondEnd = BodyEnd(Second, MaxBodySize);
+                    const int32_t FirstCall = FirstEnd ? OnlyVirtualCall(First, FirstEnd) : -1;
+                    const int32_t SecondCall = SecondEnd ? OnlyVirtualCall(Second, SecondEnd) : -1;
+                    if (FirstCall > 0 && SecondCall == FirstCall + 8 && FirstEnd - First == SecondEnd - Second)
+                    {
+                        PairIndex = Slot;
+                        ++PairCount;
+                    }
                 }
-                const uintptr_t FirstEnd = BodyEnd(First, 0x200);
-                const uintptr_t SecondEnd = BodyEnd(Second, 0x200);
-                const int32_t FirstCall = FirstEnd ? OnlyVirtualCall(First, FirstEnd) : -1;
-                const int32_t SecondCall = SecondEnd ? OnlyVirtualCall(Second, SecondEnd) : -1;
-                if (FirstCall > 0 && SecondCall == FirstCall + 8 && FirstEnd - First == SecondEnd - Second)
+                if (PairCount > 0)
                 {
-                    PairIndex = Slot;
-                    ++PairCount;
+                    break;
                 }
             }
             if (PairCount == 1)

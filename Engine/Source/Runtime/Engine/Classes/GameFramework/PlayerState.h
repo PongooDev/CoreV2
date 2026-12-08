@@ -10,6 +10,8 @@ class APlayerState : public AInfo
 
 public:
     DefineUProperty(FString, PlayerName)
+    // 12.00 (CL-11556442) drops the server's copy: only PlayerNamePrivate is left.
+    static bool HasPlayerName() { return Member_PlayerName.IsAvailable(); }
     DefineUStructProperty(FUniqueNetIdRepl, UniqueId)
     DefineUFunction(GetPlayerName)
     // The replicated name (4.20: PlayerName is only the server's copy; GetPlayerName returns this one).

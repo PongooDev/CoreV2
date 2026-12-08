@@ -2232,7 +2232,10 @@ void FCoreAthenaBotController::AssignDisplayName(const std::wstring& Name)
         State->PlayerId = (*Natives::AGameSession_NextPlayerID)++;
     }
     const bool bHasId = AssignUniqueId(State, std::format(L"CoreBot{}{}", BotIndex, Name));
-    State->PlayerName = FString(Name.c_str());
+    if (APlayerState::HasPlayerName())
+    {
+        State->PlayerName = FString(Name.c_str());
+    }
     if (APlayerState::HasPlayerNamePrivate())
     {
         // From 1.9 the game keeps the name obfuscated in PlayerNamePrivate (APlayerState::SetPlayerName) and

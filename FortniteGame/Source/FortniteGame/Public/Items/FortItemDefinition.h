@@ -331,8 +331,9 @@ class UAthenaDanceItemDefinition : public UFortMontageItemDefinitionBase
     DefineUnrealClass(UAthenaDanceItemDefinition, FortniteGame)
 
 public:
-    DefineUProperty(bool, bMovingEmote)
-    DefineUProperty(bool, bMoveForwardOnly)
+    // Bools through 11.50, bits of one byte from 12.00 (CL-11556442: bit 0 and bit 1 at +0x5F0).
+    DefineBitfieldUProperty(bMovingEmote)
+    DefineBitfieldUProperty(bMoveForwardOnly)
     DefineUProperty(float, WalkForwardSpeed)
     // 5.40 on: the ability the dance plays in place of the cosmetics data's EmoteGameplayAbility (11.00's EID_HiFive and
     // EID_GoatDance: GAB_GroupEmoteRequest, the synced emotes' wait for a partner).

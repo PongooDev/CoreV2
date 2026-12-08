@@ -650,6 +650,46 @@ namespace
             Winner, WinnerVotes, Total, Layout.UStruct_SuperStruct, Layout.UStruct_Children, Layout.UStruct_PropertiesSize, Layout.UFunction_FunctionFlags, Layout.UFunction_Func);
     }
 
+    // 12.00 (CL-11556442) has one more UStruct member at its end (its constructor 0x2A5EC80 zeroes +0x98 too, 11.50's
+    // stops at +0x90), so every UFunction and UClass member is 8 further on: UFunction::Bind (the function logging "Failed
+    // to bind native function %s.%s", 0x2A62580) reads FunctionFlags at +0xA0 and stores Func at +0xC8 (11.50 0x27E4500:
+    // +0x98, +0xC0), and the UClass constructor stores ClassCastFlags at +0xC0 (0x2A5E805; 11.50 +0xB8). UStruct's own
+    // members don't move. Read from Bind: both its accesses 8 past Core's layout move them all.
+    void ResolveStructTail()
+    {
+        const uintptr_t Ref = First(Finder::StringRefs(L"Failed to bind native function %s.%s"));
+        const uintptr_t Bind = Finder::FunctionStart(Ref);
+        if (!Bind || Ref <= Bind || Ref - Bind > 0x400)
+        {
+            return;
+        }
+        FObjectLayout& Layout = ObjectLayout::Current;
+        const auto Accesses = [Bind, Ref](int32_t Opcode, int32_t Offset)
+        {
+            for (uintptr_t At = FindInstruction(Bind, Ref, { -1, Opcode, -1, Offset & 0xFF, (Offset >> 8) & 0xFF, 0x00, 0x00 }); At; At = FindInstruction(At + 1, Ref, { -1, Opcode, -1, Offset & 0xFF, (Offset >> 8) & 0xFF, 0x00, 0x00 }))
+            {
+                if ((Byte(At) & 0xF0) == 0x40 && (Byte(At + 2) & 0xC0) == 0x80 && (Byte(At + 2) & 0x07) != 0x04)
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        constexpr int32_t Growth = static_cast<int32_t>(sizeof(void*));
+        if (Accesses(0x8B, Layout.UFunction_FunctionFlags) || Accesses(0x89, Layout.UFunction_Func)
+            || !Accesses(0x8B, Layout.UFunction_FunctionFlags + Growth) || !Accesses(0x89, Layout.UFunction_Func + Growth))
+        {
+            return;
+        }
+        for (int32_t* Member : { &Layout.UFunction_FunctionFlags, &Layout.UFunction_NumParms, &Layout.UFunction_ParmsSize, &Layout.UFunction_ReturnValueOffset,
+                                 &Layout.UFunction_Func, &Layout.UClass_ClassCastFlags })
+        {
+            *Member += Growth;
+        }
+        Log::Info(L"Object layout: UStruct is 8 bytes longer (UFunction::Bind +0x{:X}): UFunction::FunctionFlags +0x{:X}, Func +0x{:X}, UClass::ClassCastFlags +0x{:X}",
+            Bind - Finder::ImageBase(), Layout.UFunction_FunctionFlags, Layout.UFunction_Func, Layout.UClass_ClassCastFlags);
+    }
+
     uintptr_t FindBackward(uintptr_t Reference, size_t MaxDistance, std::initializer_list<int32_t> Pattern)
     {
         const uintptr_t Begin = Reference - MaxDistance;
@@ -2504,6 +2544,7 @@ bool Finder::ResolveRuntime()
     }
     ResolveNames();
     ResolveStructBaseChain();
+    ResolveStructTail();
     ResolveObjectGlobals();
 
     // UE 4.18's FSoftObjectPath (1.10) replaces FStringAssetReference, whose name 1.1-1.9.1 hold instead.

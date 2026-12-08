@@ -1117,34 +1117,50 @@ std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(
     const ULevelSaveRecord* const Record = Playset ? Playset->GetLevelSaveRecord() : static_cast<ULevelSaveRecord*>(ObjectMember(Item, L"ActorSaveRecord"));
     const UScriptStruct* const InstanceStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorInstanceRecord");
     const UScriptStruct* const TemplateStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorTemplateRecord");
-    if (!Record || !ULevelSaveRecord::HasActorInstanceRecords() || !InstanceStruct || InstanceStruct->GetStructureSize() != sizeof(FActorInstanceRecord)
+    const int32_t InstanceSize = InstanceStruct ? InstanceStruct->GetStructureSize() : 0;
+    if (!Record || !ULevelSaveRecord::HasActorInstanceRecords() || (InstanceSize != sizeof(FActorInstanceRecord) && InstanceSize != sizeof(FActorInstanceRecordGuid))
         || !TemplateStruct || TemplateStruct->GetStructureSize() != sizeof(FActorTemplateRecord))
     {
         return nullptr;
     }
     std::shared_ptr<FCreativeUserContent> Content = std::make_shared<FCreativeUserContent>();
     const TMap<int32_t, FActorTemplateRecord>& Templates = reinterpret_cast<const TMap<int32_t, FActorTemplateRecord>&>(Record->TemplateRecords);
-    const TMap<FName, FActorInstanceRecord>& Instances = reinterpret_cast<const TMap<FName, FActorInstanceRecord>&>(Record->ActorInstanceRecords);
     int32_t NumLeftOut = 0;
-    for (const TPair<FName, FActorInstanceRecord>& Pair : Instances)
+    int32_t NumInstances = 0;
+    const auto AddInstance = [&](int32_t TemplateRecordID, const FTransform& RelativeTransform)
     {
-        const FActorTemplateRecord* const Template = Templates.Find(Pair.Value.TemplateRecordID);
+        ++NumInstances;
+        const FActorTemplateRecord* const Template = Templates.Find(TemplateRecordID);
         // The phone moves building actors only.
         if (!Template || !Template->GetActorClass() || !Template->GetActorClass()->IsChildOf(ABuildingActor::StaticClass()))
         {
             ++NumLeftOut;
-            continue;
+            return;
         }
-        Content->Actors.Add(FCreativeUserContent::FSavedActor{ std::shared_ptr<const FActorTemplateRecord>(std::shared_ptr<void>(), Template), Pair.Value.RelativeTransform });
+        Content->Actors.Add(FCreativeUserContent::FSavedActor{ std::shared_ptr<const FActorTemplateRecord>(std::shared_ptr<void>(), Template), RelativeTransform });
         // Half a building cell each way: the actors' own boxes aren't known before they spawn.
-        const FVector Location = Pair.Value.RelativeTransform.Translation;
+        const FVector Location = RelativeTransform.Translation;
         Content->Bounds += FBox(Location - FVector(256.0f, 256.0f, 0.0f), Location + FVector(256.0f, 256.0f, 384.0f));
+    };
+    if (InstanceSize == sizeof(FActorInstanceRecordGuid))
+    {
+        for (const TPair<FGuid, FActorInstanceRecordGuid>& Pair : reinterpret_cast<const TMap<FGuid, FActorInstanceRecordGuid>&>(Record->ActorInstanceRecords))
+        {
+            AddInstance(Pair.Value.TemplateRecordID, Pair.Value.RelativeTransform);
+        }
+    }
+    else
+    {
+        for (const TPair<FName, FActorInstanceRecord>& Pair : reinterpret_cast<const TMap<FName, FActorInstanceRecord>&>(Record->ActorInstanceRecords))
+        {
+            AddInstance(Pair.Value.TemplateRecordID, Pair.Value.RelativeTransform);
+        }
     }
     // A playset's level is made on the building grid, from its origin.
     Content->bRequiresGridPlacement = Playset != nullptr;
     if (NumLeftOut > 0)
     {
-        Log::Info(L"Creative phone: {} goes without {} of {}'s {} actors, no building actors", NameOf(this), NumLeftOut, NameOf(Item), Instances.Num());
+        Log::Info(L"Creative phone: {} goes without {} of {}'s {} actors, no building actors", NameOf(this), NumLeftOut, NameOf(Item), NumInstances);
     }
     return Content->Actors.Num() > 0 ? Content : nullptr;
 }

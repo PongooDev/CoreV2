@@ -5,6 +5,7 @@
 #include "Containers/UnrealString.h"
 #include "Math/Box.h"
 #include "Math/Transform.h"
+#include "Misc/Guid.h"
 #include "Reflection.h"
 #include "StructArray.h"
 #include "UObject/ScriptDelegates.h"
@@ -128,6 +129,22 @@ struct alignas(16) FActorInstanceRecord
 };
 
 static_assert(offsetof(FActorInstanceRecord, ActorId) == 0x10 && offsetof(FActorInstanceRecord, RelativeTransform) == 0x20 && sizeof(FActorInstanceRecord) == 0x60);
+
+// 12.00 (CL-11556442) keys ULevelSaveRecord::ActorInstanceRecords by FGuid and grows the record to 0x70: its spawner
+// (0x1E56090) steps by 0x70 and reads TemplateRecordID +0x8, the FGuid ActorId +0x18 and the transform +0x30 (rotation,
+// translation, scale). The struct has no reflected members, so the layout is taken by its reflected size.
+struct alignas(16) FActorInstanceRecordGuid
+{
+    uint64_t RecordID = 0;
+    int32_t TemplateRecordID = 0;
+    int32_t Padding = 0;
+    uint64_t Unknown = 0;
+    FGuid ActorId;
+    FTransform RelativeTransform;
+    uint64_t UnknownTail[2] = {};
+};
+
+static_assert(offsetof(FActorInstanceRecordGuid, ActorId) == 0x18 && offsetof(FActorInstanceRecordGuid, RelativeTransform) == 0x30 && sizeof(FActorInstanceRecordGuid) == 0x70);
 static_assert(sizeof(FActorTemplateRecord::FComponentRecord) == 0x40);
 static_assert(sizeof(FActorTemplateRecord) == 0x58);
 

@@ -160,7 +160,7 @@ public:
     // 8.50+ (by actor name; 21.40 by FGuid): the island's settings machine, apart from its other actors.
     DefineUProperty(FScriptMap, VolumeInfoActorRecords)
     // The templates the record's actors share, by id (int32, FActorTemplateRecord), and the actors by name (FName,
-    // FActorInstanceRecord, whose layout here is 11.00's).
+    // FActorInstanceRecord, whose layout here is 11.00's; 12.00 keys it by FGuid, FActorInstanceRecordGuid).
     DefineUProperty(FScriptMap, TemplateRecords)
     DefineUProperty(FScriptMap, ActorInstanceRecords)
     static bool HasActorInstanceRecords() { return Member_TemplateRecords.IsAvailable() && Member_ActorInstanceRecords.IsAvailable(); }

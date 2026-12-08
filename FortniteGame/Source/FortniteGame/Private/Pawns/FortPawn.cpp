@@ -549,13 +549,13 @@ void FFortPawnStats::ScaleSpeeds(float Scale)
     }
 }
 
-std::vector<FFortGameplayAttributeData*> UFortMovementSet::SpeedsBesidesRun()
+TArray<FFortGameplayAttributeData*> UFortMovementSet::SpeedsBesidesRun()
 {
-    std::vector<FFortGameplayAttributeData*> Speeds{ &this->WalkSpeed, &this->SprintSpeed };
+    TArray<FFortGameplayAttributeData*> Speeds{ &this->WalkSpeed, &this->SprintSpeed };
     if (Member_CrouchedRunSpeed.IsAvailable() && Member_CrouchedSprintSpeed.IsAvailable())
     {
-        Speeds.push_back(&this->CrouchedRunSpeed);
-        Speeds.push_back(&this->CrouchedSprintSpeed);
+        Speeds.Add(&this->CrouchedRunSpeed);
+        Speeds.Add(&this->CrouchedSprintSpeed);
     }
     return Speeds;
 }
@@ -576,7 +576,7 @@ namespace
         float OwnSpeeds[3][2] = {};
     };
 
-    std::vector<FCheatMoveSpeed> CheatMoveSpeeds;
+    TArray<FCheatMoveSpeed> CheatMoveSpeeds;
 
     std::array<FFortGameplayAttributeData*, 3> MovementSpeeds(UFortMovementSet* Set)
     {
@@ -606,14 +606,14 @@ namespace
             Pawn->PawnStatHandle.DataTable = State->OwnTable;
             Pawn->PawnStatHandle.RowName = State->OwnRowName;
         }
-        CheatMoveSpeeds.erase(CheatMoveSpeeds.begin() + (State - CheatMoveSpeeds.data()));
+        CheatMoveSpeeds.RemoveAt(static_cast<int32_t>(State - CheatMoveSpeeds.GetData()));
     }
 
     // A dead pawn's speed table goes with it, but its player state keeps the movement set: that gets its speeds back.
     // bDying too: a pawn that died and is still there (AFortPlayerController::Possess's next pawn).
     void ForgetDeadPawns(bool bDying = false)
     {
-        std::erase_if(CheatMoveSpeeds, [bDying](const FCheatMoveSpeed& Entry)
+        CheatMoveSpeeds.RemoveAll([bDying](const FCheatMoveSpeed& Entry)
         {
             const AFortPawn* const Pawn = Entry.Pawn.Get();
             if (Pawn && !(bDying && Pawn->IsDead()))
@@ -633,7 +633,7 @@ namespace
     void WatchCheatMoveSpeeds()
     {
         ForgetDeadPawns();
-        const bool bAnyMovementSet = std::any_of(CheatMoveSpeeds.begin(), CheatMoveSpeeds.end(), [](const FCheatMoveSpeed& Entry) { return Entry.MovementSet.IsValid(); });
+        const bool bAnyMovementSet = CheatMoveSpeeds.ContainsByPredicate([](const FCheatMoveSpeed& Entry) { return Entry.MovementSet.IsValid(); });
         bWatchingCheatMoveSpeeds = bAnyMovementSet && GameThread::Enqueue(&WatchCheatMoveSpeeds);
     }
 #endif
@@ -653,7 +653,7 @@ namespace
         const std::array<FFortGameplayAttributeData*, 3> Speeds = MovementSpeeds(Set);
         if (!State)
         {
-            State = &CheatMoveSpeeds.emplace_back();
+            State = &CheatMoveSpeeds[CheatMoveSpeeds.AddDefaulted()];
             State->Pawn = TWeakObjectPtr<AFortPawn>(Pawn);
             State->MovementSet = TWeakObjectPtr<UFortMovementSet>(Set);
             for (size_t Index = 0; Index < Speeds.size(); ++Index)
@@ -741,7 +741,7 @@ namespace
 
         if (!State)
         {
-            State = &CheatMoveSpeeds.emplace_back();
+            State = &CheatMoveSpeeds[CheatMoveSpeeds.AddDefaulted()];
             State->Pawn = TWeakObjectPtr<AFortPawn>(Pawn);
             State->OwnTable = OwnTable;
             State->OwnRowName = OwnRowName;
@@ -762,21 +762,19 @@ namespace
         float Multiplier = 1.0f;
         float FlySpeed = 0.0f;
     };
-    std::vector<FCheatSpeedMultiplier> CheatSpeedMultipliers;
+    TArray<FCheatSpeedMultiplier> CheatSpeedMultipliers;
 
     FCheatSpeedMultiplier* FindSpeedMultiplier(const AFortPawn* Pawn)
     {
-        std::erase_if(CheatSpeedMultipliers, [](const FCheatSpeedMultiplier& Entry) { return !Entry.Pawn.IsValid(); });
-        auto Found = std::find_if(CheatSpeedMultipliers.begin(), CheatSpeedMultipliers.end(), [Pawn](const FCheatSpeedMultiplier& Entry) { return Entry.Pawn.Get() == Pawn; });
-        return Found != CheatSpeedMultipliers.end() ? &*Found : nullptr;
+        CheatSpeedMultipliers.RemoveAll([](const FCheatSpeedMultiplier& Entry) { return !Entry.Pawn.IsValid(); });
+        return CheatSpeedMultipliers.FindByPredicate([Pawn](const FCheatSpeedMultiplier& Entry) { return Entry.Pawn.Get() == Pawn; });
     }
 
     // The pawn's speeds at Speed (its running speed; 0: its own), from its own every time.
     float ApplyCheatMoveSpeed(AFortPawn* Pawn, float Speed)
     {
         ForgetDeadPawns();
-        auto Found = std::find_if(CheatMoveSpeeds.begin(), CheatMoveSpeeds.end(), [Pawn](const FCheatMoveSpeed& Entry) { return Entry.Pawn.Get() == Pawn; });
-        FCheatMoveSpeed* const State = Found != CheatMoveSpeeds.end() ? &*Found : nullptr;
+        FCheatMoveSpeed* const State = CheatMoveSpeeds.FindByPredicate([Pawn](const FCheatMoveSpeed& Entry) { return Entry.Pawn.Get() == Pawn; });
         UFortMovementSet* const Set = Pawn->MovesWithMovementSet() ? static_cast<UFortMovementSet*>(Pawn->MovementSet) : nullptr;
         return Set ? SetMovementSetSpeed(Pawn, Set, State, Speed) : SetStatsRowSpeed(Pawn, State, Speed);
     }
@@ -803,18 +801,18 @@ namespace
         TWeakObjectPtr<AFortPawn> Pawn;
         TWeakObjectPtr<UFortMovementSet> Set;
         // Base and current value of each of the set's SpeedsBesidesRun before they were scaled.
-        std::vector<std::pair<float, float>> Own;
+        TArray<TPair<float, float>> Own;
     };
-    std::vector<FScaledSetSpeeds> ScaledSetSpeeds;
+    TArray<FScaledSetSpeeds> ScaledSetSpeeds;
 
     void RestoreSetSpeeds(const FScaledSetSpeeds& Entry)
     {
         UFortMovementSet* Set = Entry.Set.Get();
-        const std::vector<FFortGameplayAttributeData*> Speeds = Set ? Set->SpeedsBesidesRun() : std::vector<FFortGameplayAttributeData*>();
-        for (size_t Index = 0; Index < Speeds.size() && Index < Entry.Own.size(); ++Index)
+        const TArray<FFortGameplayAttributeData*> Speeds = Set ? Set->SpeedsBesidesRun() : TArray<FFortGameplayAttributeData*>();
+        for (int32_t Index = 0; Index < Speeds.Num() && Index < Entry.Own.Num(); ++Index)
         {
-            Speeds[Index]->BaseValue = Entry.Own[Index].first;
-            Speeds[Index]->CurrentValue = Entry.Own[Index].second;
+            Speeds[Index]->BaseValue = Entry.Own[Index].Key;
+            Speeds[Index]->CurrentValue = Entry.Own[Index].Value;
         }
     }
 
@@ -823,7 +821,7 @@ namespace
         // A pawn that is gone gives its set's speeds back, and so does the one scaled before on the same set (a dying
         // pawn whose player state's set a new pawn takes), so the new scaling starts from the set's own speeds.
         UFortMovementSet* const Set = Pawn->MovementSet;
-        std::erase_if(ScaledSetSpeeds, [Pawn, Set](const FScaledSetSpeeds& Entry)
+        ScaledSetSpeeds.RemoveAll([Pawn, Set](const FScaledSetSpeeds& Entry)
         {
             if (Entry.Pawn.IsValid() && Entry.Pawn.Get() != Pawn && (!Set || Entry.Set.Get() != Set))
             {
@@ -836,12 +834,12 @@ namespace
         {
             return;
         }
-        FScaledSetSpeeds& Entry = ScaledSetSpeeds.emplace_back();
+        FScaledSetSpeeds& Entry = ScaledSetSpeeds[ScaledSetSpeeds.AddDefaulted()];
         Entry.Pawn = TWeakObjectPtr<AFortPawn>(Pawn);
         Entry.Set = TWeakObjectPtr<UFortMovementSet>(Set);
         for (FFortGameplayAttributeData* Speed : Set->SpeedsBesidesRun())
         {
-            Entry.Own.emplace_back(Speed->BaseValue, Speed->CurrentValue);
+            Entry.Own.Add({ static_cast<float>(Speed->BaseValue), static_cast<float>(Speed->CurrentValue) });
             Speed->BaseValue = Speed->BaseValue * Multiplier;
             Speed->CurrentValue = Speed->CurrentValue * Multiplier;
         }
@@ -858,7 +856,7 @@ float AFortPawn::SetCheatSpeedMultiplier(float Multiplier)
     FCheatSpeedMultiplier* Entry = FindSpeedMultiplier(this);
     if (!Entry && Multiplier != 1.0f)
     {
-        Entry = &CheatSpeedMultipliers.emplace_back();
+        Entry = &CheatSpeedMultipliers[CheatSpeedMultipliers.AddDefaulted()];
         Entry->Pawn = TWeakObjectPtr<AFortPawn>(this);
     }
     const float FlySpeed = Entry ? Entry->FlySpeed : 0.0f;
@@ -868,7 +866,7 @@ float AFortPawn::SetCheatSpeedMultiplier(float Multiplier)
     }
     if (Entry && Multiplier == 1.0f && FlySpeed <= 0.0f)
     {
-        CheatSpeedMultipliers.erase(CheatSpeedMultipliers.begin() + (Entry - CheatSpeedMultipliers.data()));
+        CheatSpeedMultipliers.RemoveAt(static_cast<int32_t>(Entry - CheatSpeedMultipliers.GetData()));
     }
     // A Battle Royale pawn's movement set: on the server, which replicates it.
     if (Role == ROLE_Authority && !MovesWithMovementSet())
@@ -912,7 +910,7 @@ float AFortPawn::SetCheatMoveSpeed(float Speed)
     FCheatSpeedMultiplier* Entry = FindSpeedMultiplier(this);
     if (!Entry && Speed > 0.0f)
     {
-        Entry = &CheatSpeedMultipliers.emplace_back();
+        Entry = &CheatSpeedMultipliers[CheatSpeedMultipliers.AddDefaulted()];
         Entry->Pawn = TWeakObjectPtr<AFortPawn>(this);
     }
     const float Multiplier = Entry ? Entry->Multiplier : 1.0f;
@@ -922,7 +920,7 @@ float AFortPawn::SetCheatMoveSpeed(float Speed)
     }
     if (Entry && Speed <= 0.0f && Multiplier == 1.0f)
     {
-        CheatSpeedMultipliers.erase(CheatSpeedMultipliers.begin() + (Entry - CheatSpeedMultipliers.data()));
+        CheatSpeedMultipliers.RemoveAt(static_cast<int32_t>(Entry - CheatSpeedMultipliers.GetData()));
     }
     if (Speed > 0.0f || Multiplier == 1.0f)
     {

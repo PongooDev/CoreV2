@@ -1,8 +1,7 @@
 #pragma once
 
 #include "AttributeSet.h"
-
-#include <vector>
+#include "Containers/Array.h"
 
 struct FFortGameplayAttributeData : public FGameplayAttributeData
 {
@@ -73,7 +72,7 @@ public:
     DefineUStructProperty(FFortGameplayAttributeData, SprintSpeed)
 
     // Every speed but RunSpeed: walking, sprinting, and the crouched run and sprint where the build has them.
-    std::vector<FFortGameplayAttributeData*> SpeedsBesidesRun();
+    TArray<FFortGameplayAttributeData*> SpeedsBesidesRun();
 
 private:
     DefineUStructProperty(FFortGameplayAttributeData, CrouchedRunSpeed)

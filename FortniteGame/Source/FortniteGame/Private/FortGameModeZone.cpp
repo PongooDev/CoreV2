@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "FortGameModeZone.h"
+#include "Containers/Map.h"
+#include "Templates/Sorting.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/CoreGalileoMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
@@ -63,9 +65,7 @@
 #include <cmath>
 #include <format>
 #include <optional>
-#include <unordered_map>
 #include <utility>
-#include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlacement, Log, All);
@@ -81,9 +81,9 @@ namespace
     // The player sockets of the pad's mesh, SpawnPads' Player1-4, where the pad has no MaximumNumberOfPlayers of its own.
     constexpr int32_t DefaultSpawnPadPlayers = 4;
 
-    bool IsSpawnSpotTaken(const std::vector<FVector>& PlayerLocations, const FVector& Spot)
+    bool IsSpawnSpotTaken(const TArray<FVector>& PlayerLocations, const FVector& Spot)
     {
-        return std::any_of(PlayerLocations.begin(), PlayerLocations.end(), [&Spot](const FVector& Location)
+        return PlayerLocations.ContainsByPredicate([&Spot](const FVector& Location)
         {
             const float DX = Location.X - Spot.X;
             const float DY = Location.Y - Spot.Y;
@@ -142,7 +142,7 @@ bool AFortGameModeZone::GetLocationAndRotationForSpawnPad(AController* Player, F
     }
 
     // Where the other players are, as AFortGameMode's spawn checks them: their controllers' live AFortPawns.
-    std::vector<FVector> PlayerLocations;
+    TArray<FVector> PlayerLocations;
     for (TObjectIterator<AFortPlayerController> It; It; ++It)
     {
         AFortPlayerController* Other = *It;
@@ -153,7 +153,7 @@ bool AFortGameModeZone::GetLocationAndRotationForSpawnPad(AController* Player, F
         AFortPawn* Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Other->Pawn)));
         if (Pawn && !Pawn->IsDead())
         {
-            PlayerLocations.push_back(Pawn->GetTransform().GetLocation());
+            PlayerLocations.Add(Pawn->GetTransform().GetLocation());
         }
     }
 
@@ -258,7 +258,7 @@ namespace
     bool HasPlacementTag(const FGameplayTagContainer& Container, FName Tag)
     {
         const auto Matches = [Tag](const FGameplayTag& Owned) { return Owned.TagName == Tag; };
-        return std::any_of(Container.GameplayTags.begin(), Container.GameplayTags.end(), Matches) || std::any_of(Container.ParentTags.begin(), Container.ParentTags.end(), Matches);
+        return Container.GameplayTags.ContainsByPredicate(Matches) || Container.ParentTags.ContainsByPredicate(Matches);
     }
 
     double NowMs()
@@ -963,7 +963,7 @@ void AFortGameModeZone::GatherPlayerSpawnActors(AController* Player, bool bIniti
     AFortWorldManager* WorldManager = static_cast<AFortWorldManager*>(GameState->WorldManager);
     UFortZoneTheme* ZoneTheme = static_cast<UFortZoneTheme*>(GameState->ZoneTheme);
 
-    std::vector<FName> RequiredTags;
+    TArray<FName> RequiredTags;
     const FGameplayTagContainer* SourceTags = ZoneTheme ? &(bInitialTags ? ZoneTheme->InitialPlayerSpawnTags : ZoneTheme->BackupPlayerSpawnTags) : nullptr;
     const FGameplayTagContainer* OverrideTags = WorldManager ? &(bInitialTags ? WorldManager->OverrideInitialPlayerSpawnTags : WorldManager->OverrideBackupPlayerSpawnTags) : nullptr;
     if (OverrideTags && OverrideTags->Num() > 0)
@@ -974,20 +974,20 @@ void AFortGameModeZone::GatherPlayerSpawnActors(AController* Player, bool bIniti
     {
         for (const FGameplayTag& Tag : SourceTags->GameplayTags)
         {
-            RequiredTags.push_back(Tag.TagName);
+            RequiredTags.Add(Tag.TagName);
         }
     }
     else if (bInitialTags)
     {
-        RequiredTags.push_back(FName(L"PlacementActor.PlayerSpawn"));
+        RequiredTags.Add(FName(L"PlacementActor.PlayerSpawn"));
     }
     else
     {
-        RequiredTags.push_back(FName(L"Activities.Placement.OnGround"));
-        RequiredTags.push_back(FName(L"Activities.Placement.Outside"));
+        RequiredTags.Add(FName(L"Activities.Placement.OnGround"));
+        RequiredTags.Add(FName(L"Activities.Placement.Outside"));
     }
 
-    std::vector<FVector> FriendlyLocations;
+    TArray<FVector> FriendlyLocations;
     if (bNearFriendlyPlayers && Natives::AFortGameMode_GetFriendlyPlayerPawnsIndex >= 0)
     {
         TArray<AActor*> FriendlyPawns;
@@ -996,12 +996,12 @@ void AFortGameModeZone::GatherPlayerSpawnActors(AController* Player, bool bIniti
         {
             if (Pawn)
             {
-                FriendlyLocations.push_back(Pawn->GetTransform().GetLocation());
+                FriendlyLocations.Add(Pawn->GetTransform().GetLocation());
             }
         }
     }
     const FVector FriendlyExtent = WorldManager ? static_cast<FVector>(WorldManager->FriendlyPlayerSpawnExtent) : FVector(0, 0, 0);
-    if (bNearFriendlyPlayers && FriendlyLocations.empty())
+    if (bNearFriendlyPlayers && FriendlyLocations.Num() == 0)
     {
         return;
     }
@@ -1015,14 +1015,14 @@ void AFortGameModeZone::GatherPlayerSpawnActors(AController* Player, bool bIniti
         }
         const FGameplayTagContainer& StaticTags = PlacementActor->StaticGameplayTags;
         const bool bHasDefaultTags = PlacementActor->HasDefaultTags();
-        if (!std::all_of(RequiredTags.begin(), RequiredTags.end(), [&](FName Tag) { return HasPlacementTag(StaticTags, Tag) || (bHasDefaultTags && HasPlacementTag(PlacementActor->DefaultTags, Tag)); }))
+        if (RequiredTags.ContainsByPredicate([&](FName Tag) { return !HasPlacementTag(StaticTags, Tag) && !(bHasDefaultTags && HasPlacementTag(PlacementActor->DefaultTags, Tag)); }))
         {
             continue;
         }
         if (bNearFriendlyPlayers)
         {
             const FVector Location = PlacementActor->GetTransform().GetLocation();
-            const bool bNearFriendly = std::any_of(FriendlyLocations.begin(), FriendlyLocations.end(), [&](const FVector& Friendly)
+            const bool bNearFriendly = FriendlyLocations.ContainsByPredicate([&](const FVector& Friendly)
             {
                 return std::abs(Location.X - Friendly.X) <= FriendlyExtent.X && std::abs(Location.Y - Friendly.Y) <= FriendlyExtent.Y && std::abs(Location.Z - Friendly.Z) <= FriendlyExtent.Z;
             });
@@ -1068,11 +1068,11 @@ AActor* AFortGameModeZone::PickBackupPlayerSpawnActorCall(AFortGameModeZone* Thi
     // and friendly spot were taken (a friend still standing where they spawned) could land anywhere, on the outpost
     // outside the Storm Shield (#144). The pad and the friends are where the game wants them, so the backup spots are
     // tried nearest to those first, each through the native's own checks; with neither, the random pick stays.
-    std::vector<FVector> Anchors;
+    TArray<FVector> Anchors;
     AActor* SpawnPad = Member_ActiveSpawnPad.IsAvailable() ? static_cast<AActor*>(This->ActiveSpawnPad) : nullptr;
     if (SpawnPad)
     {
-        Anchors.push_back(SpawnPad->GetTransform().GetLocation());
+        Anchors.Add(SpawnPad->GetTransform().GetLocation());
     }
     if (Natives::AFortGameMode_GetFriendlyPlayerPawnsIndex >= 0)
     {
@@ -1082,16 +1082,16 @@ AActor* AFortGameModeZone::PickBackupPlayerSpawnActorCall(AFortGameModeZone* Thi
         {
             if (Pawn)
             {
-                Anchors.push_back(Pawn->GetTransform().GetLocation());
+                Anchors.Add(Pawn->GetTransform().GetLocation());
             }
         }
     }
-    if (Anchors.empty())
+    if (Anchors.Num() == 0)
     {
         return Natives::AFortGameMode_PickPlayerSpawnActor(This, Player, PawnClass, Candidates, DangerExclusionRadius, ObjectiveExclusionRadius);
     }
 
-    std::vector<std::pair<float, AActor*>> ByDistance;
+    TArray<TPair<float, AActor*>> ByDistance;
     for (AActor* Candidate : *Candidates)
     {
         if (!Candidate)
@@ -1107,15 +1107,16 @@ AActor* AFortGameModeZone::PickBackupPlayerSpawnActorCall(AFortGameModeZone* Thi
             const float DZ = Location.Z - Anchor.Z;
             Nearest = std::min(Nearest, DX * DX + DY * DY + DZ * DZ);
         }
-        ByDistance.emplace_back(Nearest, Candidate);
+        ByDistance.Add({ Nearest, Candidate });
     }
-    std::sort(ByDistance.begin(), ByDistance.end(), [](const auto& A, const auto& B) { return A.first < B.first; });
+    Sort(ByDistance.GetData(), ByDistance.Num(), [](const TPair<float, AActor*>& A, const TPair<float, AActor*>& B) { return A.Key < B.Key; });
 
     TArray<AActor*> Single;
-    for (const auto& [DistanceSquared, Candidate] : ByDistance)
+    for (const TPair<float, AActor*>& Entry : ByDistance)
     {
+        const float DistanceSquared = Entry.Key;
         Single.Reset();
-        Single.Add(Candidate);
+        Single.Add(Entry.Value);
         if (AActor* Picked = Natives::AFortGameMode_PickPlayerSpawnActor(This, Player, PawnClass, &Single, DangerExclusionRadius, ObjectiveExclusionRadius))
         {
             UE_LOG(LogFortPlacement, Log, TEXT("ChoosePlayerStart: backup spawn %s for %s, %.0f from the spawn pad or a friendly player"), *Picked->GetName(), Player ? *Player->GetName() : TEXT("None"), std::sqrt(DistanceSquared));
@@ -1128,7 +1129,7 @@ AActor* AFortGameModeZone::PickBackupPlayerSpawnActorCall(AFortGameModeZone* Thi
 namespace
 {
     using FFinishWorldInitialization = void (*)(AFortGameModeZone* This, AFortWorldManager* WorldManager);
-    std::unordered_map<void**, FFinishWorldInitialization> SubclassFinishWorldInitialization;
+    TMap<void**, FFinishWorldInitialization> SubclassFinishWorldInitialization;
 }
 
 void AFortGameModeZone::HookVTables()
@@ -1166,7 +1167,7 @@ void AFortGameModeZone::HookVTables()
             void* Original = nullptr;
             if (Hooks::SwapVTable(L"AFortGameModeZone subclass FinishWorldInitialization", VTable, FinishIndex, reinterpret_cast<void*>(&SubclassFinishWorldInitializationHK), &Original))
             {
-                SubclassFinishWorldInitialization[VTable] = reinterpret_cast<FFinishWorldInitialization>(Original);
+                SubclassFinishWorldInitialization.FindOrAdd(VTable) = reinterpret_cast<FFinishWorldInitialization>(Original);
                 if (Class->GetName().ToStdString().find(L"DeployableBase") != std::wstring::npos)
                 {
                     AFortDeployableBaseManager::ResolveWorldInitialization(Original);
@@ -1185,7 +1186,7 @@ void AFortGameModeZone::HookVTables()
         // (slot 0xE2, 0xC826D0) adds the split-screen options and calls AFortGameModeZone::Login (0xEED620) at 0xC82A19,
         // so the vtable swap alone left Battle Royale's players without the WorldPlayerId the stripped half gives them
         // (CoreV2 #443, below). Builds whose subclass Login doesn't call it (1.7.2's Athena Login, 0x3F2450) keep theirs.
-        std::vector<uintptr_t> SubclassLogins;
+        TArray<uintptr_t> SubclassLogins;
         for (TObjectIterator<UClass> It; ZoneLogin && It; ++It)
         {
             UClass* Class = *It;
@@ -1196,9 +1197,9 @@ void AFortGameModeZone::HookVTables()
                 Hooks::SwapVTable(L"AFortGameModeZone::Login", VTable, LoginIndex, reinterpret_cast<void*>(&LoginHK));
             }
             else if (VTable && VTable[LoginIndex] != reinterpret_cast<void*>(&LoginHK)
-                && std::find(SubclassLogins.begin(), SubclassLogins.end(), reinterpret_cast<uintptr_t>(VTable[LoginIndex])) == SubclassLogins.end())
+                && !SubclassLogins.Contains(reinterpret_cast<uintptr_t>(VTable[LoginIndex])))
             {
-                SubclassLogins.push_back(reinterpret_cast<uintptr_t>(VTable[LoginIndex]));
+                SubclassLogins.Add(reinterpret_cast<uintptr_t>(VTable[LoginIndex]));
             }
         }
         for (const uintptr_t SubclassLogin : SubclassLogins)
@@ -1327,19 +1328,19 @@ void AFortGameModeZone::FinishWorldInitializationHK(AFortGameModeZone* This, AFo
 
 void AFortGameModeZone::SubclassFinishWorldInitializationHK(AFortGameModeZone* This, AFortWorldManager* WorldManager)
 {
-    const auto Original = SubclassFinishWorldInitialization.find(*reinterpret_cast<void***>(This));
-    const bool bHasOriginal = Original != SubclassFinishWorldInitialization.end();
+    const FFinishWorldInitialization Original = SubclassFinishWorldInitialization.FindRef(*reinterpret_cast<void***>(This));
+    const bool bHasOriginal = Original != nullptr;
     // The outpost loads the core's placed buildings before the missions activate (Mission_Outpost.InitMission reads them back)
     const bool bOriginalFirst = Cast<AFortGameModeOutpost>(reinterpret_cast<UObject*>(This)) != nullptr;
     if (bHasOriginal && bOriginalFirst)
     {
-        Original->second(This, WorldManager);
+        Original(This, WorldManager);
     }
     This->FinishWorldInitialization(WorldManager);
     // AFortGameModeDeployableBase's (5.0) hands over to the deployable base manager, whose plot spawn 5.0 strips: Core runs
     // the manager's part with the plots restored (CoreV2 #353).
-    if (bHasOriginal && !bOriginalFirst && !AFortDeployableBaseManager::FinishWorldInitialization(This, reinterpret_cast<void*>(Original->second)))
+    if (bHasOriginal && !bOriginalFirst && !AFortDeployableBaseManager::FinishWorldInitialization(This, reinterpret_cast<void*>(Original)))
     {
-        Original->second(This, WorldManager);
+        Original(This, WorldManager);
     }
 }

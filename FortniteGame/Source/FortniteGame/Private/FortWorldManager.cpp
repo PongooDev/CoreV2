@@ -423,7 +423,7 @@ void AFortWorldManager::ServerTickLoadingOrCreatingWorld()
                 FFortTheaterMapData* TheaterMapData = Natives::AFortWorldManager_GetTheaterMapData ? static_cast<FFortTheaterMapData*>(Natives::AFortWorldManager_GetTheaterMapData(this)) : nullptr;
                 const bool bAllowPrototypes = TheaterMapData && TheaterMapData->RuntimeInfo.TheaterType == EFortTheaterType::GetTestIfAvailable();
 
-                const std::pair<TStructArray<FFortPossibleMission>*, EMissionGenerationCategory> Lists[] = {
+                const TPair<TStructArray<FFortPossibleMission>*, EMissionGenerationCategory> Lists[] = {
                     { &static_cast<TStructArray<FFortPossibleMission>&>(MissionGenerator->SecondaryMissionList), EMissionGenerationCategory::GetSecondary() },
                     { &static_cast<TStructArray<FFortPossibleMission>&>(MissionGenerator->TertiaryMissionList), EMissionGenerationCategory::GetTertiary() },
                     { &static_cast<TStructArray<FFortPossibleMission>&>(MissionGenerator->SurvivorMissionList), EMissionGenerationCategory::GetSurvivor() },
@@ -752,7 +752,8 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
 
     const uint8_t UnlimitedQuota = ELootQuotaLevel::GetUnlimited();
     const uint8_t NumQuotaLevels = ELootQuotaLevel::GetNumLevels();
-    std::vector<std::vector<FQuotaBuilding>> Buildings(NumQuotaLevels);
+    TArray<TArray<FQuotaBuilding>> Buildings;
+    Buildings.AddDefaulted(NumQuotaLevels);
     TStructArray<FFortLevelStreamingInfo>& Levels = StreamedLevels;
     for (const int32_t LevelIndex : LevelIndices)
     {
@@ -776,27 +777,27 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
             uint8_t QuotaLevel = Building->GetMaximumQuotaLevelBound();
             if (QuotaLevel != UnlimitedQuota && QuotaLevel <= NumQuotaLevels)
             {
-                Buildings[QuotaLevel == NumQuotaLevels ? NumQuotaLevels - 1 : QuotaLevel].push_back({ Building, {} });
+                Buildings[QuotaLevel == NumQuotaLevels ? NumQuotaLevels - 1 : QuotaLevel].Add({ Building, {} });
             }
         }
     }
 
     const int32_t WorldLevel = GetWorldLevel();
     FFortBuildingRandomList* RandomList = GetLootRandomList();
-    size_t NumQuotaBuildings = 0;
-    for (const std::vector<FQuotaBuilding>& LevelBuildings : Buildings)
+    int32_t NumQuotaBuildings = 0;
+    for (const TArray<FQuotaBuilding>& LevelBuildings : Buildings)
     {
-        NumQuotaBuildings += LevelBuildings.size();
+        NumQuotaBuildings += LevelBuildings.Num();
     }
     int32_t NumChosen = 0;
     for (int32_t QuotaLevel = NumQuotaLevels - 1; QuotaLevel >= 1; --QuotaLevel)
     {
-        std::vector<FQuotaBuilding>& Candidates = Buildings[QuotaLevel];
+        TArray<FQuotaBuilding>& Candidates = Buildings[QuotaLevel];
         int32_t& LootDrops = TileLootData->GetLootDrops(static_cast<uint8_t>(QuotaLevel));
-        while (LootDrops > 0 && !Candidates.empty())
+        while (LootDrops > 0 && Candidates.Num() > 0)
         {
             const float Roll = RandomList ? RandomList->Next() : 0.0f;
-            const int32_t Index = static_cast<int32_t>((static_cast<float>(Candidates.size()) - 0.0000099999997f) * Roll);
+            const int32_t Index = static_cast<int32_t>((static_cast<float>(Candidates.Num()) - 0.0000099999997f) * Roll);
             FQuotaBuilding& Candidate = Candidates[Index];
             ABuildingSMActor* Building = Candidate.Building;
             if (Candidate.LootTierRows.Num() == 0)
@@ -830,7 +831,7 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
                 }
                 if (LowerQuotaLevel)
                 {
-                    Buildings[LowerQuotaLevel].push_back({ Building, Candidate.LootTierRows });
+                    Buildings[LowerQuotaLevel].Add({ Building, Candidate.LootTierRows });
                 }
             }
             else
@@ -838,14 +839,10 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
                 Building->OnQuotaNotChosen();
             }
 
-            if (Index != static_cast<int32_t>(Candidates.size()) - 1)
-            {
-                Candidates[Index] = std::move(Candidates.back());
-            }
-            Candidates.pop_back();
+            Candidates.RemoveAtSwap(Index);
         }
 
-        if (Candidates.empty() && LootDrops > 0)
+        if (Candidates.Num() == 0 && LootDrops > 0)
         {
             UE_LOG(LogFortLootQuota, Log, TEXT("Attempted to give a tile more loot drops than it has valid locations for. Check quota max."));
         }
@@ -857,12 +854,12 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
             }
             else if (QuotaLevel - 1 > 0)
             {
-                Buildings[QuotaLevel - 1].push_back(Remaining);
+                Buildings[QuotaLevel - 1].Add(Remaining);
             }
         }
     }
     // Core's: a line per tile, so a server log shows the quota pieces (chests, ore, BluGlo) each tile got.
-    UE_LOG(LogFortLootQuota, Log, TEXT("Tile loot: %d of %d quota-bound buildings chosen (world level %d)"), NumChosen, static_cast<int32_t>(NumQuotaBuildings), WorldLevel);
+    UE_LOG(LogFortLootQuota, Log, TEXT("Tile loot: %d of %d quota-bound buildings chosen (world level %d)"), NumChosen, NumQuotaBuildings, WorldLevel);
 #endif
 }
 
@@ -1030,7 +1027,7 @@ bool AFortWorldManager::RestorePlayerQuickBars(AFortPlayerController* PlayerCont
         int32_t Slot;
         FGuid Item;
     };
-    std::vector<FSlottedItem> SlottedItems;
+    TArray<FSlottedItem> SlottedItems;
     for (EFortQuickBars Bar : { EFortQuickBars::GetPrimary(), EFortQuickBars::GetSecondary() })
     {
         TStructArray<FQuickBarSlot>& Slots = Records[static_cast<int32_t>(Bar)]->Slots;
@@ -1039,7 +1036,7 @@ bool AFortWorldManager::RestorePlayerQuickBars(AFortPlayerController* PlayerCont
             const TArray<FGuid>& Items = Slots[SlotIndex].Items;
             for (int32_t Index = 0; Index < Items.Num(); ++Index)
             {
-                SlottedItems.push_back({ Bar, SlotIndex, Items[Index] });
+                SlottedItems.Add({ Bar, SlotIndex, Items[Index] });
             }
         }
     }
@@ -1394,22 +1391,22 @@ bool AFortWorldManager::SelectConditionalFoundations(const FScriptArray& Request
     for (int32_t Index = 0; Index < Requests.Num(); ++Index)
     {
         const TArray<UClass*>& Classes = *reinterpret_cast<const TArray<UClass*>*>(static_cast<const uint8_t*>(Requests.GetData()) + static_cast<size_t>(Index) * RequestSize + ClassesOffset);
-        std::vector<AActor*> Candidates;
+        TArray<AActor*> Candidates;
         for (TObjectIterator<AActor> It; It; ++It)
         {
             AActor* Actor = *It;
-            if (Actor->GetWorld() == World && !OutSelected.Contains(Actor) && std::any_of(Classes.begin(), Classes.end(), [Actor](UClass* Class) { return Class && Actor->IsA(Class); }))
+            if (Actor->GetWorld() == World && !OutSelected.Contains(Actor) && Classes.ContainsByPredicate([Actor](UClass* Class) { return Class && Actor->IsA(Class); }))
             {
-                Candidates.push_back(Actor);
+                Candidates.Add(Actor);
             }
         }
-        if (Candidates.empty())
+        if (Candidates.Num() == 0)
         {
             UE_LOG(LogFortWorld, Warning, TEXT("Conditional foundation quota: no foundation left for request %d of %d"), Index + 1, Requests.Num());
             break;
         }
 
-        const int32_t NumCandidates = static_cast<int32_t>(Candidates.size());
+        const int32_t NumCandidates = Candidates.Num();
         AActor* Selected = Candidates[std::min(static_cast<int32_t>(RandomStreamFraction(RandomStream) * NumCandidates), NumCandidates - 1)];
         OutSelected.Add(Selected);
         UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota selects %s (%d candidates)"), *Selected->GetName(), NumCandidates);
@@ -1439,8 +1436,8 @@ TArray<AActor*>* AFortWorldManager::SpawnExplorationActorsCall(TArray<AActor*>* 
 
     const float MinDistance = FinderInfo->DistanceRangeMin;
     const float MaxDistance = FinderInfo->DistanceRangeMax;
-    std::vector<ABuildingActor*> Used;
-    std::vector<FVector> Chosen;
+    TArray<ABuildingActor*> Used;
+    TArray<FVector> Chosen;
     int32_t NumCandidates = 0;
     UClass* SpawnedClass = nullptr;
     for (int32_t Index = 0; Index < Entries->Num(); ++Index)
@@ -1462,27 +1459,27 @@ TArray<AActor*>* AFortWorldManager::SpawnExplorationActorsCall(TArray<AActor*>* 
             return StaticTags.HasTag(Tag) || Building->HasDefaultTag(Tag);
         };
 
-        std::vector<ABuildingActor*> Candidates;
-        std::vector<ABuildingActor*> Preferred;
+        TArray<ABuildingActor*> Candidates;
+        TArray<ABuildingActor*> Preferred;
         for (TObjectIterator<ABuildingActor> It; It; ++It)
         {
             ABuildingActor* Building = *It;
-            const bool bClass = ClassesToFind.Num() > 0 ? std::any_of(ClassesToFind.begin(), ClassesToFind.end(), [Building](UClass* Class) { return Class && Building->IsA(Class); }) : Building->IsA(AFortPlacementActor::StaticClass());
-            if (!bClass || Building->GetWorld() != World || Building->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject) || std::find(Used.begin(), Used.end(), Building) != Used.end()
-                || !std::all_of(RequiredTags.GameplayTags.begin(), RequiredTags.GameplayTags.end(), [&](const FGameplayTag& Tag) { return HasTag(Building, Tag); })
-                || std::any_of(ExclusionTags.GameplayTags.begin(), ExclusionTags.GameplayTags.end(), [&](const FGameplayTag& Tag) { return HasTag(Building, Tag); }))
+            const bool bClass = ClassesToFind.Num() > 0 ? ClassesToFind.ContainsByPredicate([Building](UClass* Class) { return Class && Building->IsA(Class); }) : Building->IsA(AFortPlacementActor::StaticClass());
+            if (!bClass || Building->GetWorld() != World || Building->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject) || Used.Contains(Building)
+                || RequiredTags.GameplayTags.ContainsByPredicate([&](const FGameplayTag& Tag) { return !HasTag(Building, Tag); })
+                || ExclusionTags.GameplayTags.ContainsByPredicate([&](const FGameplayTag& Tag) { return HasTag(Building, Tag); }))
             {
                 continue;
             }
-            Candidates.push_back(Building);
-            if (PreferredTags.Num() > 0 && std::all_of(PreferredTags.GameplayTags.begin(), PreferredTags.GameplayTags.end(), [&](const FGameplayTag& Tag) { return HasTag(Building, Tag); }))
+            Candidates.Add(Building);
+            if (PreferredTags.Num() > 0 && !PreferredTags.GameplayTags.ContainsByPredicate([&](const FGameplayTag& Tag) { return !HasTag(Building, Tag); }))
             {
-                Preferred.push_back(Building);
+                Preferred.Add(Building);
             }
         }
-        NumCandidates = std::max(NumCandidates, static_cast<int32_t>(Candidates.size()));
-        std::vector<ABuildingActor*>& Pool = Preferred.empty() ? Candidates : Preferred;
-        if (Pool.empty())
+        NumCandidates = std::max(NumCandidates, Candidates.Num());
+        TArray<ABuildingActor*>& Pool = Preferred.Num() == 0 ? Candidates : Preferred;
+        if (Pool.Num() == 0)
         {
             continue;
         }
@@ -1498,25 +1495,36 @@ TArray<AActor*>* AFortWorldManager::SpawnExplorationActorsCall(TArray<AActor*>* 
             }
             return Nearest;
         };
-        std::vector<ABuildingActor*> InRange;
+        TArray<ABuildingActor*> InRange;
         for (ABuildingActor* Building : Pool)
         {
             const float Nearest = NearestChosen(Building);
             if (Nearest < 0.0f || (Nearest >= MinDistance && (MaxDistance <= 0.0f || Nearest <= MaxDistance)))
             {
-                InRange.push_back(Building);
+                InRange.Add(Building);
             }
         }
 
         ABuildingActor* Spot = nullptr;
-        if (!InRange.empty())
+        if (InRange.Num() > 0)
         {
-            const int32_t NumInRange = static_cast<int32_t>(InRange.size());
+            const int32_t NumInRange = InRange.Num();
             Spot = InRange[std::min(static_cast<int32_t>(RandomStreamFraction(RandomStream) * NumInRange), NumInRange - 1)];
         }
         else
         {
-            Spot = *std::max_element(Pool.begin(), Pool.end(), [&](ABuildingActor* A, ABuildingActor* B) { return NearestChosen(A) < NearestChosen(B); });
+            // The first of the farthest from the spots already chosen.
+            Spot = Pool[0];
+            float Farthest = NearestChosen(Spot);
+            for (int32_t PoolIndex = 1; PoolIndex < Pool.Num(); ++PoolIndex)
+            {
+                const float Nearest = NearestChosen(Pool[PoolIndex]);
+                if (Farthest < Nearest)
+                {
+                    Spot = Pool[PoolIndex];
+                    Farthest = Nearest;
+                }
+            }
         }
 
         const FTransform SpawnTransform = Spot->GetTransform();
@@ -1525,8 +1533,8 @@ TArray<AActor*>* AFortWorldManager::SpawnExplorationActorsCall(TArray<AActor*>* 
         if (Spawned)
         {
             Result->Add(Spawned);
-            Used.push_back(Spot);
-            Chosen.push_back(SpawnTransform.GetLocation());
+            Used.Add(Spot);
+            Chosen.Add(SpawnTransform.GetLocation());
             SpawnedClass = BuildingToSpawn;        }
     }
 

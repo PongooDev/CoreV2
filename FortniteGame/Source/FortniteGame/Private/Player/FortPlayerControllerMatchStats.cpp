@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Player/FortPlayerController.h"
+#include "Containers/Map.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
@@ -23,9 +24,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cwchar>
-#include <cwctype>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -82,22 +81,17 @@ namespace
     // Epic's count.
     int32_t CountRangedHits(UStatManager* Manager, EStatRecordingPeriod Period)
     {
-        static const std::wstring FiredPrefixes[] = { L"Ranged.Bullets.Fired:", L"Ranged.Fire:" };
-        static const std::wstring HitPrefixes[] = { L"Hit.Zone.Normal.ToHostile:", L"Hit.Zone.Critical.ToHostile:" };
-        // Names compare without case, as FNames do.
-        const auto SourceAfter = [](const std::wstring& Name, const std::wstring& Prefix)
+        static const wchar_t* const FiredPrefixes[] = { L"Ranged.Bullets.Fired:", L"Ranged.Fire:" };
+        static const wchar_t* const HitPrefixes[] = { L"Hit.Zone.Normal.ToHostile:", L"Hit.Zone.Critical.ToHostile:" };
+        // Names compare without case, as FNames do (FString's == ignores case too).
+        const auto SourceAfter = [](const FString& Name, const wchar_t* Prefix)
         {
-            if (Name.size() <= Prefix.size() || _wcsnicmp(Name.c_str(), Prefix.c_str(), Prefix.size()) != 0)
-            {
-                return std::wstring();
-            }
-            std::wstring Source = Name.substr(Prefix.size());
-            std::transform(Source.begin(), Source.end(), Source.begin(), [](wchar_t Char) { return static_cast<wchar_t>(std::towlower(Char)); });
-            return Source;
+            const int32_t PrefixLen = static_cast<int32_t>(wcslen(Prefix));
+            return Name.Len() > PrefixLen && Name.StartsWith(Prefix) ? Name.RightChop(PrefixLen) : FString();
         };
 
-        std::vector<std::wstring> Guns;
-        std::vector<std::pair<std::wstring, FName>> Hits;
+        TArray<FString> Guns;
+        TArray<TPair<FString, FName>> Hits;
         const TArray<UStat*>& AllStats = Manager->Stats;
         for (UStat* Each : AllStats)
         {
@@ -106,29 +100,29 @@ namespace
                 continue;
             }
             const FName Name = static_cast<FName>(Each->StatName);
-            const std::wstring Text = Name.ToStdString();
-            for (const std::wstring& Prefix : FiredPrefixes)
+            const FString Text = Name.ToString();
+            for (const wchar_t* Prefix : FiredPrefixes)
             {
-                if (std::wstring Source = SourceAfter(Text, Prefix); !Source.empty())
+                if (FString Source = SourceAfter(Text, Prefix); !Source.IsEmpty())
                 {
-                    Guns.push_back(std::move(Source));
+                    Guns.Add(std::move(Source));
                 }
             }
-            for (const std::wstring& Prefix : HitPrefixes)
+            for (const wchar_t* Prefix : HitPrefixes)
             {
-                if (std::wstring Source = SourceAfter(Text, Prefix); !Source.empty())
+                if (FString Source = SourceAfter(Text, Prefix); !Source.IsEmpty())
                 {
-                    Hits.emplace_back(std::move(Source), Name);
+                    Hits.Add({ std::move(Source), Name });
                 }
             }
         }
 
         int32_t Total = 0;
-        for (const auto& [Source, Name] : Hits)
+        for (const TPair<FString, FName>& Hit : Hits)
         {
-            if (std::find(Guns.begin(), Guns.end(), Source) != Guns.end())
+            if (Guns.Contains(Hit.Key))
             {
-                Total += Manager->GetStatValue(Name, Period);
+                Total += Manager->GetStatValue(Hit.Value, Period);
             }
         }
         return Total;
@@ -143,7 +137,7 @@ namespace
     // The screen's accuracy is the hits over the shots: only the guns' hits count, as CountRangedHits does.
     void AddWeaponStats(FAthenaMatchStats& Stats, UStatManager* Manager, EStatRecordingPeriod Period)
     {
-        static const std::pair<std::wstring, EAthenaWeaponStat> WeaponStatNames[] = {
+        static const TPair<const wchar_t*, EAthenaWeaponStat> WeaponStatNames[] = {
             { L"Ranged.Bullets.Fired", EAthenaWeaponStat::RangedShots },
             { L"Damage.Dealt.Zone.Normal.ToHostile", EAthenaWeaponStat::NormalDamageToHostiles },
             { L"Damage.Dealt.Zone.Normal.ToFriend", EAthenaWeaponStat::NormalDamageToFriends },
@@ -156,9 +150,15 @@ namespace
             { L"Hit.Zone.Critical.ToHostile", EAthenaWeaponStat::CriticalHitsToHostiles },
             { L"Hit.Zone.Critical.ToFriend", EAthenaWeaponStat::CriticalHitsToFriends },
         };
-        static const std::wstring WeaponSource = L":Tag:Weapon:";
+        static const wchar_t* const WeaponSource = L":Tag:Weapon:";
+        const int32_t WeaponSourceLen = static_cast<int32_t>(wcslen(WeaponSource));
 
-        std::vector<std::pair<std::wstring, std::vector<int32_t>>> Weapons;
+        struct FWeaponValues
+        {
+            FString WeaponId;
+            TArray<int32_t> Values;
+        };
+        TArray<FWeaponValues> Weapons;
         const TArray<UStat*>& AllStats = Manager->Stats;
         for (UStat* Each : AllStats)
         {
@@ -167,44 +167,46 @@ namespace
                 continue;
             }
             const FName Name = static_cast<FName>(Each->StatName);
-            const std::wstring Text = Name.ToStdString();
-            for (const auto& [StatName, Stat] : WeaponStatNames)
+            const FString Text = Name.ToString();
+            for (const TPair<const wchar_t*, EAthenaWeaponStat>& WeaponStat : WeaponStatNames)
             {
-                const size_t Prefix = StatName.size() + WeaponSource.size();
+                const int32_t StatNameLen = static_cast<int32_t>(wcslen(WeaponStat.Key));
+                const int32_t Prefix = StatNameLen + WeaponSourceLen;
                 // Names compare without case, as FNames do.
-                if (Text.size() <= Prefix || _wcsnicmp(Text.c_str(), StatName.c_str(), StatName.size()) != 0
-                    || _wcsnicmp(Text.c_str() + StatName.size(), WeaponSource.c_str(), WeaponSource.size()) != 0)
+                if (Text.Len() <= Prefix || !Text.StartsWith(WeaponStat.Key) || !Text.RightChop(StatNameLen).StartsWith(WeaponSource))
                 {
                     continue;
                 }
-                std::wstring WeaponId = Text.substr(Prefix);
-                std::transform(WeaponId.begin(), WeaponId.end(), WeaponId.begin(), [](wchar_t Char) { return static_cast<wchar_t>(std::towlower(Char)); });
-                auto Weapon = std::find_if(Weapons.begin(), Weapons.end(), [&WeaponId](const auto& Entry) { return Entry.first == WeaponId; });
-                if (Weapon == Weapons.end())
+                const FString WeaponId = Text.RightChop(Prefix).ToLower();
+                FWeaponValues* Weapon = Weapons.FindByPredicate([&WeaponId](const FWeaponValues& Entry) { return Entry.WeaponId == WeaponId; });
+                if (!Weapon)
                 {
-                    Weapons.emplace_back(std::move(WeaponId), std::vector<int32_t>(static_cast<size_t>(EAthenaWeaponStat::Count), 0));
-                    Weapon = Weapons.end() - 1;
+                    FWeaponValues& Added = Weapons[Weapons.AddDefaulted()];
+                    Added.WeaponId = WeaponId;
+                    Added.Values.AddZeroed(static_cast<int32_t>(EAthenaWeaponStat::Count));
+                    Weapon = &Added;
                 }
-                Weapon->second[static_cast<size_t>(Stat)] += Manager->GetStatValue(Name, Period);
+                Weapon->Values[static_cast<int32_t>(WeaponStat.Value)] += Manager->GetStatValue(Name, Period);
                 break;
             }
         }
 
-        for (auto& [WeaponId, Values] : Weapons)
+        for (FWeaponValues& Entry : Weapons)
         {
-            if (Values[static_cast<size_t>(EAthenaWeaponStat::RangedShots)] <= 0)
+            TArray<int32_t>& Values = Entry.Values;
+            if (Values[static_cast<int32_t>(EAthenaWeaponStat::RangedShots)] <= 0)
             {
                 for (EAthenaWeaponStat Hits : { EAthenaWeaponStat::NormalHitsToHostiles, EAthenaWeaponStat::NormalHitsToFriends, EAthenaWeaponStat::NormalHitsToStructures,
                          EAthenaWeaponStat::CriticalHitsToHostiles, EAthenaWeaponStat::CriticalHitsToFriends })
                 {
-                    Values[static_cast<size_t>(Hits)] = 0;
+                    Values[static_cast<int32_t>(Hits)] = 0;
                 }
             }
             FAthenaWeaponStats& Weapon = Stats.GetMember_WeaponStats().AddDefaulted();
-            Weapon.WeaponId = FString(std::wstring_view(WeaponId));
+            Weapon.WeaponId = Entry.WeaponId;
             for (int32_t Index = 0; Index < static_cast<int32_t>(EAthenaWeaponStat::Count); ++Index)
             {
-                Weapon.SetStat(static_cast<EAthenaWeaponStat>(Index), Values[static_cast<size_t>(Index)]);
+                Weapon.SetStat(static_cast<EAthenaWeaponStat>(Index), Values[Index]);
             }
         }
     }
@@ -546,7 +548,7 @@ void AFortPlayerController::ReplicateServerFinishedLoadingAfterGameState()
         bool bHeld = false;
         bool bReleased = false;
     };
-    static std::unordered_map<const UNetConnection*, FFinishedLoadingHold> Holds;
+    static TMap<const UNetConnection*, FFinishedLoadingHold> Holds;
     constexpr auto MaxHoldTime = std::chrono::seconds(10);
 
     if (!Member_bHasServerFinishedLoading.IsAvailable() || !UAthenaPlayerMatchReport::HasInitialLevelInfo() || !Natives::GWorld
@@ -563,7 +565,7 @@ void AFortPlayerController::ReplicateServerFinishedLoadingAfterGameState()
     }
 
     const auto Now = std::chrono::steady_clock::now();
-    std::unordered_map<const UNetConnection*, FFinishedLoadingHold> Current;
+    TArray<const UNetConnection*> OpenConnections;
     bool bAnyHeld = false;
     for (UNetConnection* Connection : static_cast<TArray<UNetConnection*>&>(Driver->ClientConnections))
     {
@@ -572,8 +574,14 @@ void AFortPlayerController::ReplicateServerFinishedLoadingAfterGameState()
         {
             continue;
         }
-        const auto Found = Holds.find(Connection);
-        FFinishedLoadingHold Hold = Found != Holds.end() && Found->second.Controller.Get() == Controller ? Found->second : FFinishedLoadingHold{ Controller, Now };
+        OpenConnections.Add(Connection);
+        FFinishedLoadingHold* Found = Holds.Find(Connection);
+        if (!Found || Found->Controller.Get() != Controller)
+        {
+            Found = &Holds.FindOrAdd(Connection);
+            *Found = FFinishedLoadingHold{ Controller, Now };
+        }
+        FFinishedLoadingHold& Hold = *Found;
         if (!Hold.bReleased)
         {
             UActorChannel* Channel = Connection->ActorChannels.FindRef(GameState);
@@ -606,9 +614,19 @@ void AFortPlayerController::ReplicateServerFinishedLoadingAfterGameState()
             }
             bAnyHeld |= !Hold.bReleased;
         }
-        Current.emplace(Connection, Hold);
     }
-    Holds = std::move(Current);
+    TArray<const UNetConnection*> ClosedConnections;
+    for (const auto& Entry : Holds)
+    {
+        if (!OpenConnections.Contains(Entry.Key))
+        {
+            ClosedConnections.Add(Entry.Key);
+        }
+    }
+    for (const UNetConnection* Closed : ClosedConnections)
+    {
+        Holds.Remove(Closed);
+    }
     if (bAnyHeld)
     {
         GameState->ForceNetUpdate();

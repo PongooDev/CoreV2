@@ -186,6 +186,40 @@ public:
         return -1;
     }
 
+    // Epic's IndexOfByPredicate / FindByPredicate / ContainsByPredicate.
+    template <typename PREDICATE_CLASS>
+    int32_t IndexOfByPredicate(const PREDICATE_CLASS& Pred) const
+    {
+        for (int32_t Index = 0; Index < ArrayNum; ++Index)
+        {
+            if (Pred(Data[Index]))
+            {
+                return Index;
+            }
+        }
+        return -1;
+    }
+
+    template <typename PREDICATE_CLASS>
+    T* FindByPredicate(const PREDICATE_CLASS& Pred)
+    {
+        const int32_t Index = IndexOfByPredicate(Pred);
+        return Index >= 0 ? Data + Index : nullptr;
+    }
+
+    template <typename PREDICATE_CLASS>
+    const T* FindByPredicate(const PREDICATE_CLASS& Pred) const
+    {
+        const int32_t Index = IndexOfByPredicate(Pred);
+        return Index >= 0 ? Data + Index : nullptr;
+    }
+
+    template <typename PREDICATE_CLASS>
+    bool ContainsByPredicate(const PREDICATE_CLASS& Pred) const
+    {
+        return IndexOfByPredicate(Pred) >= 0;
+    }
+
     // Epic's AddUnique: the index of Item, added at the end when the array doesn't hold it yet.
     int32_t AddUnique(const T& Item)
     {

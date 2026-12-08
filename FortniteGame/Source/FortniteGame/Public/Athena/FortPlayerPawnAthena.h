@@ -116,6 +116,13 @@ public:
     // 11.10+ (edited per pawn class).
     DefineUProperty(bool, bShouldDropItemsOnDeath)
     static bool HasShouldDropItemsOnDeath() { return Member_bShouldDropItemsOnDeath.IsAvailable(); }
+    // 11.20+ (edited per pawn class; 12.00's MANG henchmen and bosses turn both off). The death's kill feed line and the
+    // killer's elimination credit; 12.00 has no reader left of either (the server's death code is stripped), only the
+    // knock's bShouldPawnDBNODisplayOnKillFeed check (CL-11556442 0xffff800890421730).
+    DefineUProperty(bool, bShouldPawnDeathDisplayOnKillFeed)
+    static bool HasShouldPawnDeathDisplayOnKillFeed() { return Member_bShouldPawnDeathDisplayOnKillFeed.IsAvailable(); }
+    DefineUProperty(bool, bShouldPawnAwardPoints)
+    static bool HasShouldPawnAwardPoints() { return Member_bShouldPawnAwardPoints.IsAvailable(); }
 
     // FortPlayerPawnAthena.cpp: ForceReviveFromDBNO's exec and its stripped call, then the pickup natives
     // (HookPickupNatives).

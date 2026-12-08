@@ -1706,7 +1706,18 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     std::memcpy(NewDeathInfo.GetData(), Stored, InfoSize);
     FDeathInfo& DeathInfo = *reinterpret_cast<FDeathInfo*>(NewDeathInfo.GetData());
 
+    // A pawn class that turns these off (12.00's MANG henchmen and bosses) gets no kill feed line and gives its killer no
+    // elimination. 12.00's client leaves the line out when the death's tags have Pawn.Athena.DoNotDisplayInKillFeed
+    // (OnRep_DeathInfo, CL-11556442 0xffff800890445f80), which the knock adds to the pawn's tags for
+    // !bShouldPawnDBNODisplayOnKillFeed (0xffff800890421730); the death's own check is stripped and is inferred as the same.
+    const AFortPlayerPawnAthena* const DeadAthenaPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DeadPawn));
+    const bool bDisplayOnKillFeed = !DeadAthenaPawn || !AFortPlayerPawnAthena::HasShouldPawnDeathDisplayOnKillFeed() || DeadAthenaPawn->bShouldPawnDeathDisplayOnKillFeed;
+    const bool bAwardsPoints = !DeadAthenaPawn || !AFortPlayerPawnAthena::HasShouldPawnAwardPoints() || DeadAthenaPawn->bShouldPawnAwardPoints;
     const bool bHasTags = AFortPawn::HasDeathTags();
+    if (bHasTags && !bDisplayOnKillFeed)
+    {
+        DeadPawn->DeathTags.AddTag(FGameplayTag{ FName(L"Pawn.Athena.DoNotDisplayInKillFeed") });
+    }
     const FGameplayTagContainer NoTags;
     const FGameplayTagContainer& DamageTags = bHasTags ? static_cast<const FGameplayTagContainer&>(DeadPawn->DeathTags) : NoTags;
     if (AFortPlayerStateAthena::HasToDeathCause())
@@ -1783,7 +1794,10 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
             KillerBot->OnPawnKilledByBot(DeadPawn, true);
         }
     }
-    if (bInMatch && KillerState && KillerState != PlayerState && !bEnvironmentDeath
+    // bShouldPawnAwardPoints has no reader left in 12.00 either: it is taken as the whole elimination credit (kills, team
+    // kills, the mutators' score, Event.EarnedElimination). The henchman's own accolade (AccoladeId_075_ElimMang) comes
+    // from the game's XP events, not from here.
+    if (bInMatch && bAwardsPoints && KillerState && KillerState != PlayerState && !bEnvironmentDeath
         && static_cast<uint8_t>(KillerState->TeamIndex) != static_cast<uint8_t>(PlayerState->TeamIndex))
     {
         if (Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(KillerState->GetOwner())))
@@ -1813,8 +1827,9 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
             }
         }));
     }
-    Log::Info(L"Battle Royale bots: {}'s death is stored (cause {}, {})", PlayerState->GetPlayerName().ToStdString(), static_cast<int32_t>(DeathInfo.DeathCause),
-        KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName().ToStdString() : (Eliminator ? L"eliminated by " + Eliminator->GetName().ToStdString() : std::wstring(L"nobody's elimination")));
+    Log::Info(L"Battle Royale bots: {}'s death is stored (cause {}, {}{}{})", PlayerState->GetPlayerName().ToStdString(), static_cast<int32_t>(DeathInfo.DeathCause),
+        KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName().ToStdString() : (Eliminator ? L"eliminated by " + Eliminator->GetName().ToStdString() : std::wstring(L"nobody's elimination")),
+        bDisplayOnKillFeed ? L"" : L", no kill feed line", bAwardsPoints ? L"" : L", no elimination credit");
 #endif
 }
 

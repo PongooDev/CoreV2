@@ -1715,7 +1715,18 @@ namespace
     TOptional<int32_t> XPCoinStandInXp(UFortAccoladeItemDefinition* StandIn, FName CurveRow)
     {
         const FScalableFloat& Amount = StandIn->XpRewardAmount;
-        FCurveTableRowHandle Row = Amount.Curve;
+        // Core's reflected structs are empty C++ types (members sit at reflected offsets), so a handle is never copied by
+        // value: the copy is one byte and RowName's write lands past it on the stack (#1012, 12.00 crash in UCurveTable::FindCurve).
+        // The handle is built in storage of the build's own struct size instead.
+        UScriptStruct* HandleStruct = FCurveTableRowHandle::StaticStruct();
+        if (!HandleStruct || HandleStruct->GetPropertiesSize() <= 0)
+        {
+            return TOptional<int32_t>();
+        }
+        TArray<uint64_t> Storage;
+        Storage.AddZeroed((HandleStruct->GetPropertiesSize() + 7) / 8);
+        FCurveTableRowHandle& Row = *reinterpret_cast<FCurveTableRowHandle*>(Storage.GetData());
+        Row.CurveTable = Amount.Curve.CurveTable;
         Row.RowName = CurveRow;
         float Scale = 0.0f;
         if (!Row.Eval(1.0f, &Scale, L"XPCoinStandInXp"))

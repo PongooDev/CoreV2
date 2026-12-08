@@ -14,13 +14,13 @@ UEnvQueryInstanceBlueprintWrapper* UEnvQueryManager::RunEQSQuery(UObject* WorldC
     return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<UEnvQueryInstanceBlueprintWrapper*>(L"ReturnValue") : nullptr;
 }
 
-std::optional<bool> UEnvQueryManager::IsQueryRunning(UEnvQueryInstanceBlueprintWrapper* QueryInstance)
+TOptional<bool> UEnvQueryManager::IsQueryRunning(UEnvQueryInstanceBlueprintWrapper* QueryInstance)
 {
     UObject* Outer = QueryInstance && Member_GCShieldedWrappers.IsAvailable() ? reinterpret_cast<UObject*>(QueryInstance)->GetOuter() : nullptr;
     UEnvQueryManager* Manager = Cast<UEnvQueryManager>(Outer);
     if (!Manager)
     {
-        return std::nullopt;
+        return TOptional<bool>();
     }
     const TArray<UEnvQueryInstanceBlueprintWrapper*>& Wrappers = Manager->GCShieldedWrappers;
     for (int32_t Index = 0; Index < Wrappers.Num(); ++Index)

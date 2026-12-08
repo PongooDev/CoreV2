@@ -1,18 +1,18 @@
 #include "pch.h"
 #include "Engine/EngineBaseTypes.h"
+#include "Containers/Array.h"
+#include "Containers/Set.h"
 #include "Engine/Level.h"
 #include "Finder.h"
 #include "Log.h"
+#include "Misc/Optional.h"
 #include "Natives.h"
 #include "UObject/Class.h"
 
-#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <format>
 #include <new>
-#include <optional>
-#include <set>
-#include <vector>
 
 namespace
 {
@@ -55,7 +55,7 @@ namespace
     bool bInternalDataLayout = false;
 
     // The flag test among a function's first instructions (after its prologue's pushes and stack frame).
-    std::optional<FRegisteredFlag> FlagTestAt(uintptr_t Function)
+    TOptional<FRegisteredFlag> FlagTestAt(uintptr_t Function)
     {
         for (uintptr_t Site = Function; Site < Function + 0x14; ++Site)
         {
@@ -91,7 +91,7 @@ namespace
                 }
             }
         }
-        return std::nullopt;
+        return TOptional<FRegisteredFlag>();
     }
 
     // Whether [Begin, End) sets (bSet) or clears the flag: mov byte ptr [reg+Offset], 1 / 0, or or / and byte ptr
@@ -127,24 +127,24 @@ namespace
         return false;
     }
 
-    std::vector<uintptr_t> CallTargets(uintptr_t Function, uintptr_t End)
+    TArray<uintptr_t> CallTargets(uintptr_t Function, uintptr_t End)
     {
-        std::vector<uintptr_t> Targets;
+        TArray<uintptr_t> Targets;
         for (const auto& [Call, Target] : Finder::DirectCalls(Function, End))
         {
-            Targets.push_back(Target);
+            Targets.Add(Target);
         }
         return Targets;
     }
 
-    std::set<uintptr_t> CallingFunctions(uintptr_t Target)
+    TArray<uintptr_t> CallingFunctions(uintptr_t Target)
     {
-        std::set<uintptr_t> Functions;
+        TArray<uintptr_t> Functions;
         for (const uintptr_t Site : Finder::CallsTo(Target, false))
         {
             if (const uintptr_t Function = Finder::FunctionStart(Site))
             {
-                Functions.insert(Function);
+                Functions.AddUnique(Function);
             }
         }
         return Functions;
@@ -160,10 +160,10 @@ namespace
 
 bool FTickFunction::ResolveNatives()
 {
-    static std::optional<bool> bResolved;
+    static TOptional<bool> bResolved;
     if (bResolved)
     {
-        return *bResolved;
+        return bResolved.GetValue();
     }
     bResolved = false;
     UScriptStruct* const Struct = FTickFunction::StaticStruct();
@@ -179,86 +179,100 @@ bool FTickFunction::ResolveNatives()
     //     add it to the level's TickTaskLevel; bRegistered = true; }.
     // SetTickFunctionEnable(bool) (5.40 0x28C3610, 3.2 0x23D9190) calls RemoveTickFunction and AddTickFunction on its
     // TickTaskLevel when registered, without Get. All three test bRegistered first.
-    std::set<uintptr_t> Holders;
+    TSet<uintptr_t> Holders;
     for (const uintptr_t Ref : Finder::StringRefs(L"Dumps all tick functions registered with FTickTaskManager to log."))
     {
         if (const uintptr_t Function = Finder::FunctionStart(Ref))
         {
-            Holders.insert(Function);
+            Holders.Add(Function);
         }
     }
     // A holder many functions call is Get itself (5.40's, 9 callers); one called from a function or two is the
     // constructor (Get, and 3.2's tick test), or a tick test with Get inlined, whose callers are looked at instead.
-    std::set<uintptr_t> Getters;
+    TSet<uintptr_t> Getters;
     for (const uintptr_t Holder : Holders)
     {
-        const std::set<uintptr_t> Callers = CallingFunctions(Holder);
-        if (Callers.size() >= 3)
+        const TArray<uintptr_t> Callers = CallingFunctions(Holder);
+        if (Callers.Num() >= 3)
         {
-            Getters.insert(Holder);
+            Getters.Add(Holder);
         }
         else
         {
-            Getters.insert(Callers.begin(), Callers.end());
+            for (const uintptr_t Caller : Callers)
+            {
+                Getters.Add(Caller);
+            }
         }
     }
 
-    std::set<uintptr_t> UnRegisters;
-    std::set<uintptr_t> Registers;
+    TSet<uintptr_t> UnRegisters;
+    TSet<uintptr_t> Registers;
     uintptr_t Remove = 0;
-    std::optional<FRegisteredFlag> Flag;
+    TOptional<FRegisteredFlag> Flag;
     bool bConsistent = true;
     for (const uintptr_t Get : Getters)
     {
         for (const uintptr_t Function : CallingFunctions(Get))
         {
             const uintptr_t End = Finder::FunctionEnd(Function);
-            const std::optional<FRegisteredFlag> Tested = End ? FlagTestAt(Function) : std::nullopt;
+            const TOptional<FRegisteredFlag> Tested = End ? FlagTestAt(Function) : TOptional<FRegisteredFlag>();
             if (!Tested)
             {
                 continue;
             }
-            const std::vector<uintptr_t> Targets = CallTargets(Function, End);
-            if (End - Function <= 0x40 && Targets.size() == 2 && Targets[0] == Get && WritesFlag(Function, End, *Tested, false))
+            const TArray<uintptr_t> Targets = CallTargets(Function, End);
+            if (End - Function <= 0x40 && Targets.Num() == 2 && Targets[0] == Get && WritesFlag(Function, End, Tested.GetValue(), false))
             {
-                bConsistent &= (!Flag || *Flag == *Tested) && (!Remove || Remove == Targets[1]);
+                bConsistent &= (!Flag || Flag.GetValue() == Tested.GetValue()) && (!Remove || Remove == Targets[1]);
                 Flag = Tested;
                 Remove = Targets[1];
-                UnRegisters.insert(Function);
+                UnRegisters.Add(Function);
             }
-            else if (End - Function <= 0x100 && std::find(Targets.begin(), Targets.end(), Get) != Targets.end() && WritesFlag(Function, End, *Tested, true)
-                && !WritesFlag(Function, End, *Tested, false))
+            else if (End - Function <= 0x100 && Targets.Contains(Get) && WritesFlag(Function, End, Tested.GetValue(), true)
+                && !WritesFlag(Function, End, Tested.GetValue(), false))
             {
-                Registers.insert(Function);
+                Registers.Add(Function);
             }
         }
     }
     // The Register candidates test the same flag.
-    std::erase_if(Registers, [&](uintptr_t Function) { return !Flag || FlagTestAt(Function) != Flag; });
+    TArray<uintptr_t> OtherFlags;
+    for (const uintptr_t Function : Registers)
+    {
+        if (!Flag || FlagTestAt(Function) != Flag)
+        {
+            OtherFlags.Add(Function);
+        }
+    }
+    for (const uintptr_t Function : OtherFlags)
+    {
+        Registers.Remove(Function);
+    }
 
-    std::set<uintptr_t> Enables;
-    for (const uintptr_t Function : Remove ? CallingFunctions(Remove) : std::set<uintptr_t>())
+    TSet<uintptr_t> Enables;
+    for (const uintptr_t Function : Remove ? CallingFunctions(Remove) : TArray<uintptr_t>())
     {
         const uintptr_t End = Finder::FunctionEnd(Function);
         // 10.20's (0x34A5960) is 0x8B bytes: it reaches the flag through FInternalData.
-        if (!End || End - Function > (bInternalDataLayout ? 0xC0u : 0x80u) || FlagTestAt(Function) != Flag || UnRegisters.contains(Function))
+        if (!End || End - Function > (bInternalDataLayout ? 0xC0u : 0x80u) || FlagTestAt(Function) != Flag || UnRegisters.Contains(Function))
         {
             continue;
         }
-        const std::vector<uintptr_t> Targets = CallTargets(Function, End);
-        const bool bCallsGet = std::any_of(Targets.begin(), Targets.end(), [&](uintptr_t Target) { return Getters.contains(Target); });
-        const bool bCallsOther = std::any_of(Targets.begin(), Targets.end(), [&](uintptr_t Target) { return Target != Remove; });
+        const TArray<uintptr_t> Targets = CallTargets(Function, End);
+        const bool bCallsGet = Targets.ContainsByPredicate([&](uintptr_t Target) { return Getters.Contains(Target); });
+        const bool bCallsOther = Targets.ContainsByPredicate([&](uintptr_t Target) { return Target != Remove; });
         if (!bCallsGet && bCallsOther)
         {
-            Enables.insert(Function);
+            Enables.Add(Function);
         }
     }
 
     const auto Rva = [](uintptr_t Address) { return Address ? Address - Finder::ImageBase() : 0; };
-    if (!bConsistent || UnRegisters.size() != 1 || Registers.size() != 1 || Enables.size() != 1 || !Flag)
+    if (!bConsistent || UnRegisters.Num() != 1 || Registers.Num() != 1 || Enables.Num() != 1 || !Flag)
     {
         Log::Error(L"Finder: FTickFunction's registration not found (\"dumpticks\" in {} functions, {} getters; {} UnRegisterTickFunction, {} RegisterTickFunction, {} SetTickFunctionEnable{}): Core's tick functions aren't used",
-            Holders.size(), Getters.size(), UnRegisters.size(), Registers.size(), Enables.size(), bConsistent ? L"" : L", their bRegistered tests differ");
+            Holders.Num(), Getters.Num(), UnRegisters.Num(), Registers.Num(), Enables.Num(), bConsistent ? L"" : L", their bRegistered tests differ");
         return false;
     }
     Natives::FTickFunction_UnRegisterTickFunction = reinterpret_cast<decltype(Natives::FTickFunction_UnRegisterTickFunction)>(*UnRegisters.begin());
@@ -351,7 +365,7 @@ bool FCoreTickFunction::Initialize()
     if (!bCoreVTableMade)
     {
         bCoreVTableMade = true;
-        std::copy(BuildVTable, BuildVTable + VTableSlots, CoreVTable);
+        std::memcpy(CoreVTable, BuildVTable, sizeof(CoreVTable));
         CoreVTable[1] = reinterpret_cast<void*>(&ExecuteTickThunk);
         CoreVTable[2] = reinterpret_cast<void*>(&DiagnosticMessageThunk);
     }

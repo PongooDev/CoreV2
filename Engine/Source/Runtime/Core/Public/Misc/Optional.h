@@ -82,6 +82,29 @@ struct TOptional
         Reset();
     }
 
+    template <typename... ArgsType>
+    OptionalType& Emplace(ArgsType&&... Args)
+    {
+        Reset();
+        OptionalType* Result = new (&Value) OptionalType(std::forward<ArgsType>(Args)...);
+        bIsSet = true;
+        return *Result;
+    }
+
+    friend bool operator==(const TOptional& Lhs, const TOptional& Rhs)
+    {
+        if (Lhs.bIsSet != Rhs.bIsSet)
+        {
+            return false;
+        }
+        return !Lhs.bIsSet || Lhs.GetValue() == Rhs.GetValue();
+    }
+
+    friend bool operator!=(const TOptional& Lhs, const TOptional& Rhs)
+    {
+        return !(Lhs == Rhs);
+    }
+
     void Reset()
     {
         if (bIsSet)

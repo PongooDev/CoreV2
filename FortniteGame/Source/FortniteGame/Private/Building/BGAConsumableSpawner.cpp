@@ -24,7 +24,6 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <map>
-#include <optional>
 #include <vector>
 
 namespace
@@ -86,9 +85,9 @@ namespace
     void CheckQueryEnded(FWeakObjectPtr World, FWeakObjectPtr Spawner, FWeakObjectPtr Query, int32_t ChecksLeft, bool bSeenRunning)
     {
         UEnvQueryInstanceBlueprintWrapper* QueryInstance = static_cast<UEnvQueryInstanceBlueprintWrapper*>(Query.Get());
-        const std::optional<bool> bRunning = UEnvQueryManager::IsQueryRunning(QueryInstance);
-        bSeenRunning = bSeenRunning || bRunning.value_or(false);
-        const bool bEnded = !QueryInstance || (bSeenRunning && !bRunning.value_or(true)) || QueryInstance->GetResultsAsLocations().Num() > 0;
+        const TOptional<bool> bRunning = UEnvQueryManager::IsQueryRunning(QueryInstance);
+        bSeenRunning = bSeenRunning || bRunning.Get(false);
+        const bool bEnded = !QueryInstance || (bSeenRunning && !bRunning.Get(true)) || QueryInstance->GetResultsAsLocations().Num() > 0;
         UWorld* QueryWorld = static_cast<UWorld*>(World.Get());
         if (!bEnded && ChecksLeft > 0 && QueryWorld)
         {
@@ -241,7 +240,7 @@ void ABGAConsumableSpawner::SpawnConsumables(int32_t WorldLevel)
         CheckQueryEnded(FWeakObjectPtr(reinterpret_cast<UObject*>(GetWorld())), FWeakObjectPtr(this), FWeakObjectPtr(QueryInstance), QueryChecks, false);
         return;
     }
-    if (UEnvQueryManager::IsQueryRunning(QueryInstance) == std::optional<bool>(false))
+    if (UEnvQueryManager::IsQueryRunning(QueryInstance) == TOptional<bool>(false))
     {
         OnQueryFinished(QueryInstance);
         return;

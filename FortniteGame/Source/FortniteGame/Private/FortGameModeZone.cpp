@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "FortGameModeZone.h"
 #include "Containers/Map.h"
+#include "Math/UnrealMathUtility.h"
+#include "Misc/Optional.h"
 #include "Templates/Sorting.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/CoreGalileoMeshRoot.h"
@@ -59,13 +61,9 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 
-#include <algorithm>
 #include <cfloat>
 #include <chrono>
-#include <cmath>
 #include <format>
-#include <optional>
-#include <utility>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlacement, Log, All);
@@ -169,7 +167,7 @@ bool AFortGameModeZone::GetLocationAndRotationForSpawnPad(AController* Player, F
     const UProperty* MaximumNumberOfPlayers = SpawnPad->GetClass()->FindPropertyByName(FName(L"MaximumNumberOfPlayers", FNAME_Find));
     const bool bHasMaximum = MaximumNumberOfPlayers && MaximumNumberOfPlayers->GetClass()->HasAnyCastFlag(CASTCLASS_UIntProperty) && MaximumNumberOfPlayers->GetSize() == sizeof(int32_t);
     const int32_t NumPlayerSpots = bHasMaximum ? *MaximumNumberOfPlayers->ContainerPtrToValuePtr<int32_t>(SpawnPad) : DefaultSpawnPadPlayers;
-    for (int32_t PlayerIndex = 0; PlayerIndex < std::min(NumPlayerSpots, 16); ++PlayerIndex)
+    for (int32_t PlayerIndex = 0; PlayerIndex < FMath::Min(NumPlayerSpots, 16); ++PlayerIndex)
     {
         Reflection::FParams Params(GetPlayerTeleportTransform, true);
         Params.Set(L"PlayerIndex", PlayerIndex);
@@ -224,8 +222,8 @@ APawn* AFortGameModeZone::TrySpawnDefaultPawn(AController* NewPlayer, AActor* St
 
     const float HalfYaw = Rotation.Yaw * (3.1415926535897932f / 360.0f);
     FTransform SpawnTransform;
-    SpawnTransform.Rotation.Z = std::sin(HalfYaw);
-    SpawnTransform.Rotation.W = std::cos(HalfYaw);
+    SpawnTransform.Rotation.Z = FMath::Sin(HalfYaw);
+    SpawnTransform.Rotation.W = FMath::Cos(HalfYaw);
     SpawnTransform.SetLocation(SpawnLoc);
 
     FActorSpawnParameters SpawnInfo;
@@ -278,9 +276,9 @@ namespace
         }
 
         UEnvQueryInstanceBlueprintWrapper* PlacementQuery = static_cast<UEnvQueryInstanceBlueprintWrapper*>(Query.Get());
-        const std::optional<bool> bRunning = UEnvQueryManager::IsQueryRunning(PlacementQuery);
-        bSeenRunning = bSeenRunning || bRunning.value_or(false);
-        const bool bEnded = !PlacementQuery || (bSeenRunning && !bRunning.value_or(true)) || PlacementQuery->GetResultsAsActors().Num() > 0;
+        const TOptional<bool> bRunning = UEnvQueryManager::IsQueryRunning(PlacementQuery);
+        bSeenRunning = bSeenRunning || bRunning.Get(false);
+        const bool bEnded = !PlacementQuery || (bSeenRunning && !bRunning.Get(true)) || PlacementQuery->GetResultsAsActors().Num() > 0;
         if (!bEnded && ChecksLeft > 0)
         {
             FTimerHandle QueryTimerHandle;
@@ -307,7 +305,7 @@ namespace
             return;
         }
 
-        if (UEnvQueryManager::IsQueryRunning(Query) == std::optional<bool>(false))
+        if (UEnvQueryManager::IsQueryRunning(Query) == TOptional<bool>(false))
         {
             Zone->OnPlayerSpawnPadQueryFinished(WorldManager, Query);
             return;
@@ -495,7 +493,7 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
             FVector Max = Origin + Extent;
             if (bHasGrid)
             {
-                const float Outside = std::max({ GridMin.X - Min.X, GridMin.Y - Min.Y, GridMin.Z - Min.Z, Max.X - GridMax.X, Max.Y - GridMax.Y, Max.Z - GridMax.Z });
+                const float Outside = FMath::Max(FMath::Max3(GridMin.X - Min.X, GridMin.Y - Min.Y, GridMin.Z - Min.Z), FMath::Max3(Max.X - GridMax.X, Max.Y - GridMax.Y, Max.Z - GridMax.Z));
                 if (Outside > 0.0f)
                 {
                     ++NumOutsideGrid;
@@ -507,15 +505,15 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
                         FarthestExtent = Extent;
                     }
                 }
-                Min = FVector(std::max(Min.X, GridMin.X), std::max(Min.Y, GridMin.Y), std::max(Min.Z, GridMin.Z));
-                Max = FVector(std::min(Max.X, GridMax.X), std::min(Max.Y, GridMax.Y), std::min(Max.Z, GridMax.Z));
+                Min = FVector(FMath::Max(Min.X, GridMin.X), FMath::Max(Min.Y, GridMin.Y), FMath::Max(Min.Z, GridMin.Z));
+                Max = FVector(FMath::Min(Max.X, GridMax.X), FMath::Min(Max.Y, GridMax.Y), FMath::Min(Max.Z, GridMax.Z));
                 if (Min.X > Max.X || Min.Y > Max.Y || Min.Z > Max.Z)
                 {
                     continue;
                 }
             }
-            WorldMin = bHasWorldBounds ? FVector(std::min(WorldMin.X, Min.X), std::min(WorldMin.Y, Min.Y), std::min(WorldMin.Z, Min.Z)) : Min;
-            WorldMax = bHasWorldBounds ? FVector(std::max(WorldMax.X, Max.X), std::max(WorldMax.Y, Max.Y), std::max(WorldMax.Z, Max.Z)) : Max;
+            WorldMin = bHasWorldBounds ? FVector(FMath::Min(WorldMin.X, Min.X), FMath::Min(WorldMin.Y, Min.Y), FMath::Min(WorldMin.Z, Min.Z)) : Min;
+            WorldMax = bHasWorldBounds ? FVector(FMath::Max(WorldMax.X, Max.X), FMath::Max(WorldMax.Y, Max.Y), FMath::Max(WorldMax.Z, Max.Z)) : Max;
             bHasWorldBounds = true;
             ++NumBuildings;
         }
@@ -1024,7 +1022,7 @@ void AFortGameModeZone::GatherPlayerSpawnActors(AController* Player, bool bIniti
             const FVector Location = PlacementActor->GetTransform().GetLocation();
             const bool bNearFriendly = FriendlyLocations.ContainsByPredicate([&](const FVector& Friendly)
             {
-                return std::abs(Location.X - Friendly.X) <= FriendlyExtent.X && std::abs(Location.Y - Friendly.Y) <= FriendlyExtent.Y && std::abs(Location.Z - Friendly.Z) <= FriendlyExtent.Z;
+                return FMath::Abs(Location.X - Friendly.X) <= FriendlyExtent.X && FMath::Abs(Location.Y - Friendly.Y) <= FriendlyExtent.Y && FMath::Abs(Location.Z - Friendly.Z) <= FriendlyExtent.Z;
             });
             if (!bNearFriendly)
             {
@@ -1105,7 +1103,7 @@ AActor* AFortGameModeZone::PickBackupPlayerSpawnActorCall(AFortGameModeZone* Thi
             const float DX = Location.X - Anchor.X;
             const float DY = Location.Y - Anchor.Y;
             const float DZ = Location.Z - Anchor.Z;
-            Nearest = std::min(Nearest, DX * DX + DY * DY + DZ * DZ);
+            Nearest = FMath::Min(Nearest, DX * DX + DY * DY + DZ * DZ);
         }
         ByDistance.Add({ Nearest, Candidate });
     }
@@ -1119,7 +1117,7 @@ AActor* AFortGameModeZone::PickBackupPlayerSpawnActorCall(AFortGameModeZone* Thi
         Single.Add(Entry.Value);
         if (AActor* Picked = Natives::AFortGameMode_PickPlayerSpawnActor(This, Player, PawnClass, &Single, DangerExclusionRadius, ObjectiveExclusionRadius))
         {
-            UE_LOG(LogFortPlacement, Log, TEXT("ChoosePlayerStart: backup spawn %s for %s, %.0f from the spawn pad or a friendly player"), *Picked->GetName(), Player ? *Player->GetName() : TEXT("None"), std::sqrt(DistanceSquared));
+            UE_LOG(LogFortPlacement, Log, TEXT("ChoosePlayerStart: backup spawn %s for %s, %.0f from the spawn pad or a friendly player"), *Picked->GetName(), Player ? *Player->GetName() : TEXT("None"), FMath::Sqrt(DistanceSquared));
             return Picked;
         }
     }
@@ -1168,7 +1166,7 @@ void AFortGameModeZone::HookVTables()
             if (Hooks::SwapVTable(L"AFortGameModeZone subclass FinishWorldInitialization", VTable, FinishIndex, reinterpret_cast<void*>(&SubclassFinishWorldInitializationHK), &Original))
             {
                 SubclassFinishWorldInitialization.FindOrAdd(VTable) = reinterpret_cast<FFinishWorldInitialization>(Original);
-                if (Class->GetName().ToStdString().find(L"DeployableBase") != std::wstring::npos)
+                if (Class->GetName().Contains(TEXT("DeployableBase"), ESearchCase::CaseSensitive))
                 {
                     AFortDeployableBaseManager::ResolveWorldInitialization(Original);
                 }

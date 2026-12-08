@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Missions/FortMissionManager.h"
 #include "BlueprintGameplayTagLibrary.h"
+#include "Containers/Map.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -13,6 +14,7 @@
 #include "Items/FortBadgeItemDefinition.h"
 #include "Items/FortInventory.h"
 #include "Log.h"
+#include "Math/UnrealMathUtility.h"
 #include "Missions/FortMission.h"
 #include "Missions/FortMissionLibrary.h"
 #include "Natives.h"
@@ -112,7 +114,7 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
         int32_t MissionPoints;
         bool bCriticalMatchBonus;
     };
-    std::vector<FPendingEndPrimaryMission> PendingEndPrimaryMissions;
+    TArray<FPendingEndPrimaryMission> PendingEndPrimaryMissions;
     // The item caches each player picked up (4.0), which the world manager kept until now.
     AFortGameState* FortGameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     AFortWorldManager* WorldManager = FortGameState && AFortWorldManager::HasEarnedItemCaches() ? static_cast<AFortWorldManager*>(FortGameState->WorldManager) : nullptr;
@@ -181,7 +183,7 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
                     Log::Info(L"OnZoneEnd: {} badges {}; missed {}; mission points {}", PlayerController->GetName().ToStdString(), DescribeBadges(static_cast<TStructArray<FFortItemEntry>&>(Activity.RewardItems)), DescribeBadges(static_cast<TStructArray<FFortItemEntry>&>(Activity.MissedRewardItems)), MissionPoints);
                 }
             }
-            FPendingEndPrimaryMission& Pending = PendingEndPrimaryMissions.emplace_back(FPendingEndPrimaryMission{ QuestManager, PlayerState && PlayerState->UniqueId.IsValid() ? PlayerState->UniqueId.ToString() : FString(), MissionName, StatusName, {}, {}, MissionPoints, PlayerController->bShouldReceiveCriticalMatchBonus });
+            FPendingEndPrimaryMission& Pending = PendingEndPrimaryMissions[PendingEndPrimaryMissions.Add(FPendingEndPrimaryMission{ QuestManager, PlayerState && PlayerState->UniqueId.IsValid() ? PlayerState->UniqueId.ToString() : FString(), MissionName, StatusName, {}, {}, MissionPoints, PlayerController->bShouldReceiveCriticalMatchBonus })];
             CollectEarnedBadgeData(PlayerController, Pending.EarnedBadges);
             if (WorldManager)
             {
@@ -517,7 +519,7 @@ int32_t AFortMissionManager::GetMissionPointsForPlayer(AFortPlayerController* Pl
         }
     }
     Points += FindOrAddMissionPrimaryActivity(PlayerController).AdditionalCompletionMissionPoints;
-    return MaxMissionPoints > 0 ? std::min(Points, MaxMissionPoints) : Points;
+    return MaxMissionPoints > 0 ? FMath::Min(Points, MaxMissionPoints) : Points;
 }
 
 // EndPrimaryMission's earnedBadgeData: the player's Default badges in EarnedBadgesArray plus the badges in their world
@@ -532,17 +534,16 @@ void AFortMissionManager::CollectEarnedBadgeData(AFortPlayerController* PlayerCo
         return;
     }
 
-    std::vector<std::pair<UFortBadgeItemDefinition*, int32_t>> Counts;
+    TArray<TPair<UFortBadgeItemDefinition*, int32_t>> Counts;
     auto AddCount = [&Counts](UFortBadgeItemDefinition* Badge, int32_t Count)
     {
-        auto It = std::find_if(Counts.begin(), Counts.end(), [Badge](const auto& Pair) { return Pair.first == Badge; });
-        if (It == Counts.end())
+        if (TPair<UFortBadgeItemDefinition*, int32_t>* Known = Counts.FindByPredicate([Badge](const TPair<UFortBadgeItemDefinition*, int32_t>& Pair) { return Pair.Key == Badge; }))
         {
-            Counts.emplace_back(Badge, Count);
+            Known->Value += Count;
         }
         else
         {
-            It->second += Count;
+            Counts.Add(TPair<UFortBadgeItemDefinition*, int32_t>{ Badge, Count });
         }
     };
 
@@ -563,7 +564,7 @@ void AFortMissionManager::CollectEarnedBadgeData(AFortPlayerController* PlayerCo
         }
     }
 
-    std::vector<UFortBadgeItemDefinition*> InventoryBadges;
+    TArray<UFortBadgeItemDefinition*> InventoryBadges;
     if (AFortInventory* Inventory = PlayerController->WorldInventory)
     {
         FFortItemList& ItemList = Inventory->Inventory;
@@ -575,10 +576,7 @@ void AFortMissionManager::CollectEarnedBadgeData(AFortPlayerController* PlayerCo
             if (Badge && ItemEntry.Count > 0)
             {
                 AddCount(Badge, ItemEntry.Count);
-                if (std::find(InventoryBadges.begin(), InventoryBadges.end(), Badge) == InventoryBadges.end())
-                {
-                    InventoryBadges.push_back(Badge);
-                }
+                InventoryBadges.AddUnique(Badge);
             }
         }
     }
@@ -588,14 +586,16 @@ void AFortMissionManager::CollectEarnedBadgeData(AFortPlayerController* PlayerCo
     }
 
     std::wstring Text;
-    for (const auto& [Badge, Count] : Counts)
+    for (const TPair<UFortBadgeItemDefinition*, int32_t>& BadgeCount : Counts)
     {
+        UFortBadgeItemDefinition* const Badge = BadgeCount.Key;
+        const int32_t Count = BadgeCount.Value;
         FFortQuestEarnedBadgeData& Data = OutBadges.AddDefaulted();
         Data.TemplateId = Badge->GetPersistentName();
         Data.Count = Count;
         Text += std::format(L"{}{} x{}", Text.empty() ? L"" : L", ", Data.TemplateId.ToStdString(), Count);
     }
-    Log::Info(L"OnZoneEnd: {} earnedBadgeData {} ({} badge type(s) from the inventory)", PlayerController->GetName().ToStdString(), Text.empty() ? std::wstring(L"none") : Text, InventoryBadges.size());
+    Log::Info(L"OnZoneEnd: {} earnedBadgeData {} ({} badge type(s) from the inventory)", PlayerController->GetName().ToStdString(), Text.empty() ? std::wstring(L"none") : Text, InventoryBadges.Num());
 #endif
 }
 

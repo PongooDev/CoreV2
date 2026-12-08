@@ -34,7 +34,6 @@
 #include "Templates/Casts.h"
 #include "UObject/UObjectIterator.h"
 
-#include <algorithm>
 #include <cmath>
 #include <vector>
 #include "ReflectionParams.h"
@@ -268,7 +267,7 @@ int32_t UFortKismetLibrary::K2_RemoveItemFromPlayer(AFortPlayerController* Playe
         return 0;
     }
 
-    std::vector<UFortWorldItem*> Matching;
+    TArray<UFortWorldItem*> Matching;
     FFortItemList& ItemList = Inventory->Inventory;
     TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
@@ -276,7 +275,7 @@ int32_t UFortKismetLibrary::K2_RemoveItemFromPlayer(AFortPlayerController* Playe
         FFortItemEntry& Entry = Instances[Index]->ItemEntry;
         if (static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == ItemDefinition)
         {
-            Matching.push_back(Instances[Index]);
+            Matching.Add(Instances[Index]);
         }
     }
 
@@ -290,7 +289,7 @@ int32_t UFortKismetLibrary::K2_RemoveItemFromPlayer(AFortPlayerController* Playe
 
         FFortItemEntry& Entry = Item->ItemEntry;
         const int32_t Count = Entry.Count;
-        const int32_t Taken = AmountToRemove < 0 ? Count : std::min(Count, AmountToRemove - Removed);
+        const int32_t Taken = AmountToRemove < 0 ? Count : FMath::Min(Count, AmountToRemove - Removed);
         const FGuid ItemGuid = Entry.ItemGuid;
         if (PlayerController->RemoveInventoryItem(ItemGuid, Taken, true, bForceRemoval))
         {
@@ -321,7 +320,7 @@ int32_t UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(AFortPlayerController*
 
     // As K2_RemoveItemFromPlayer takes from each stack: the stack's count at most, all of it for a negative amount.
     const int32_t Count = static_cast<FFortItemEntry&>(WorldItem->ItemEntry).Count;
-    const int32_t Taken = AmountToRemove < 0 ? Count : std::min(Count, AmountToRemove);
+    const int32_t Taken = AmountToRemove < 0 ? Count : FMath::Min(Count, AmountToRemove);
     return PlayerController->RemoveInventoryItem(ItemGuid, Taken, true, bForceRemoval) ? Taken : 0;
 #else
     return 0;
@@ -677,8 +676,8 @@ bool UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(FName& OutLootT
         for (const FFortLootTierRow& Row : Rows)
         {
             const int32_t LootTier = Row.LootTierData->LootTier;
-            FTierGroup* Group = std::find_if(Groups.begin(), Groups.end(), [LootTier](const FTierGroup& Existing) { return Existing.LootTier == LootTier; });
-            if (Group == Groups.end())
+            FTierGroup* Group = Groups.FindByPredicate([LootTier](const FTierGroup& Existing) { return Existing.LootTier == LootTier; });
+            if (!Group)
             {
                 Groups.Add({ LootTier, { Row }, Row.LootTierData->Weight });
             }
@@ -694,8 +693,8 @@ bool UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(FName& OutLootT
         int32_t LootTier = ForcedLootTier;
         do
         {
-            const FTierGroup* Group = std::find_if(Groups.begin(), Groups.end(), [LootTier](const FTierGroup& Existing) { return Existing.LootTier == LootTier; });
-            if (Group != Groups.end() && Group->Rows.Num() > 0)
+            const FTierGroup* Group = Groups.FindByPredicate([LootTier](const FTierGroup& Existing) { return Existing.LootTier == LootTier; });
+            if (Group && Group->Rows.Num() > 0)
             {
                 Rows = Group->Rows;
                 TotalWeight = Group->Weight;

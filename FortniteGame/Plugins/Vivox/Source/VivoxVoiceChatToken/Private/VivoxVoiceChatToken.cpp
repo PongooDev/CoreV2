@@ -5,11 +5,11 @@
 #include "Finder.h"
 #include "GameThread.h"
 #include "Log.h"
+#include "Math/UnrealMathUtility.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 
 #include <bcrypt.h>
 
-#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -25,7 +25,7 @@ namespace
     std::string ToUtf8(std::wstring_view Text)
     {
         const int32_t Size = Text.empty() ? 0 : WideCharToMultiByte(CP_UTF8, 0, Text.data(), static_cast<int32_t>(Text.size()), nullptr, 0, nullptr, nullptr);
-        std::string Result(static_cast<size_t>((std::max)(Size, 0)), '\0');
+        std::string Result(static_cast<size_t>(FMath::Max(Size, 0)), '\0');
         if (Size > 0)
         {
             WideCharToMultiByte(CP_UTF8, 0, Text.data(), static_cast<int32_t>(Text.size()), Result.data(), Size, nullptr, nullptr);
@@ -36,7 +36,7 @@ namespace
     std::wstring ToWide(std::string_view Text)
     {
         const int32_t Size = Text.empty() ? 0 : MultiByteToWideChar(CP_UTF8, 0, Text.data(), static_cast<int32_t>(Text.size()), nullptr, 0);
-        std::wstring Result(static_cast<size_t>((std::max)(Size, 0)), L'\0');
+        std::wstring Result(static_cast<size_t>(FMath::Max(Size, 0)), L'\0');
         if (Size > 0)
         {
             MultiByteToWideChar(CP_UTF8, 0, Text.data(), static_cast<int32_t>(Text.size()), Result.data(), Size);
@@ -202,7 +202,7 @@ std::string FVivoxVoiceChatToken::GenerateToken(const char* Action, const std::s
     // As the backend's own (Core-Backend vivox/tokens.js): exp now plus the lifetime, vxi the time in microseconds or
     // one past the last.
     const int64_t Now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    LastSerial = (std::max)(Now * 1000, LastSerial + 1);
+    LastSerial = FMath::Max(Now * 1000, LastSerial + 1);
     std::string Payload = "{\"iss\":" + JsonString(Issuer) + ",\"exp\":" + std::to_string(Now / 1000 + TokenLifetimeSeconds) + ",\"vxa\":" + JsonString(Action) +
         ",\"vxi\":" + std::to_string(LastSerial) + ",\"f\":" + JsonString(From);
     if (!To.empty())

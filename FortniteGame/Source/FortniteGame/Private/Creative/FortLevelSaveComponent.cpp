@@ -20,6 +20,7 @@
 #include "Kismet/KismetTextLibrary.h"
 #include "Log.h"
 #include "GameThread.h"
+#include "Misc/Char.h"
 #include "Natives.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "PlaysetLevelStreamComponent.h"
@@ -645,7 +646,7 @@ namespace
         for (int32_t Index = 0; bValid && Index < Code.Len(); ++Index)
         {
             const wchar_t Character = (*Code)[Index];
-            bValid = Character < 0x80 && (std::iswalnum(Character) || Character == L'-' || Character == L'_');
+            bValid = Character < 0x80 && (FChar::IsAlnum(Character) || Character == L'-' || Character == L'_');
         }
         for (int32_t Index = 0; bValid && Index < Version.Len(); ++Index)
         {
@@ -1186,9 +1187,9 @@ bool UFortLevelSaveComponent::QueuePlayset(UAsyncTaskQueue* Queue, AFortVolume* 
     {
         return false;
     }
-    const std::wstring PlaysetPath = Playset && Playset->ToStringReference().IsValid() ? Playset->ToStringReference().ToString().ToStdString() : std::wstring();
+    const FString PlaysetPath = Playset && Playset->ToStringReference().IsValid() ? Playset->ToStringReference().ToString() : FString();
     UObject* const Current = Stream->CurrentPlayset;
-    if (Current && !PlaysetPath.empty() && _wcsicmp(Current->GetPathName().ToStdString().c_str(), PlaysetPath.c_str()) == 0)
+    if (Current && !PlaysetPath.IsEmpty() && Current->GetPathName().Equals(PlaysetPath, ESearchCase::IgnoreCase))
     {
         Stream->SetPlayset(Current);
         return true;

@@ -2,9 +2,8 @@
 
 #include "Containers/Array.h"
 #include "EnvironmentQuery/EnvQueryTypes.h"
+#include "Misc/Optional.h"
 #include "UObject/Object.h"
-
-#include <optional>
 
 class UEnvQuery;
 class UEnvQueryInstanceBlueprintWrapper;
@@ -21,5 +20,5 @@ public:
     // Whether QueryInstance's query still runs: RunEQSQuery keeps the wrapper in its manager's GCShieldedWrappers while
     // the query runs (RegisterActiveWrapper), and the wrapper's OnQueryFinished takes it out (UnregisterActiveWrapper)
     // once its result is in. Unset where the build has no GCShieldedWrappers.
-    static std::optional<bool> IsQueryRunning(UEnvQueryInstanceBlueprintWrapper* QueryInstance);
+    static TOptional<bool> IsQueryRunning(UEnvQueryInstanceBlueprintWrapper* QueryInstance);
 };

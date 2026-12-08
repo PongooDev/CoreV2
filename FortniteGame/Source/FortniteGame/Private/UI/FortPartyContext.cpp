@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "UI/FortPartyContext.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Containers/Array.h"
+#include "Containers/Map.h"
 #include "Containers/ScriptArray.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
@@ -11,7 +13,9 @@
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Math/UnrealMathUtility.h"
 #include "McpProfile.h"
+#include "Misc/Optional.h"
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "UI/FortUITeamInfo.h"
@@ -20,12 +24,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
 #include <cstring>
-#include <memory>
-#include <string>
-#include <unordered_map>
-#include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
@@ -111,9 +110,9 @@ namespace
     struct FTrackedMember
     {
         TWeakObjectPtr<UObject> Widget;
-        std::wstring Shown;
+        FString Shown;
         // The Battle Royale banner drawn on the connected banner, "member|icon|color", empty for the bar's own.
-        std::wstring Banner;
+        FString Banner;
         bool bLogged = false;
     };
 
@@ -130,14 +129,14 @@ namespace
     struct FLocalTracker
     {
         TWeakObjectPtr<UObject> Widget;
-        std::wstring Given;
+        FString Given;
     };
 
     constexpr const wchar_t* PlayerTrackerClassPath = L"/Script/FortniteUI.FortPlayerTrackerBase";
 
-    std::vector<FTrackedMember> Tracked;
-    std::vector<FMemberProfile> MemberProfiles;
-    std::vector<FLocalTracker> LocalTrackers;
+    TArray<FTrackedMember> Tracked;
+    TArray<FMemberProfile> MemberProfiles;
+    TArray<FLocalTracker> LocalTrackers;
     TWeakObjectPtr<UObject> AthenaPartyMemberClass;
     TWeakObjectPtr<UObject> PlayerTrackerClass;
     ULONGLONG NextRefresh = 0;
@@ -172,8 +171,8 @@ namespace
         {
             if (Function)
             {
-                Parms.assign(std::max<size_t>(Function->ParmsSize, static_cast<size_t>(Function->GetStructureSize())), 0);
-                Function->InitializeStruct(Parms.data());
+                Parms.AddZeroed(FMath::Max(static_cast<int32_t>(Function->ParmsSize), static_cast<int32_t>(Function->GetStructureSize())));
+                Function->InitializeStruct(Parms.GetData());
             }
         }
 
@@ -181,7 +180,7 @@ namespace
         {
             if (Function)
             {
-                Function->DestroyStruct(Parms.data());
+                Function->DestroyStruct(Parms.GetData());
             }
         }
 
@@ -197,7 +196,7 @@ namespace
         void* Param(const wchar_t* Name)
         {
             UProperty* Found = Property(Name);
-            return Found ? Found->ContainerPtrToValuePtr<void>(Parms.data()) : nullptr;
+            return Found ? Found->ContainerPtrToValuePtr<void>(Parms.GetData()) : nullptr;
         }
 
         bool Call(UObject* Object)
@@ -206,13 +205,13 @@ namespace
             {
                 return false;
             }
-            Object->ProcessEvent(Function, Parms.data());
+            Object->ProcessEvent(Function, Parms.GetData());
             return true;
         }
 
     private:
         UFunction* Function;
-        std::vector<uint8_t> Parms;
+        TArray<uint8_t> Parms;
     };
 
     // The UI context of a class the widget's local player has (UBlueprintContextLibrary::GetContext).
@@ -301,11 +300,11 @@ namespace
         // The local team's member with this id (GetTeamMembers), or null.
         const uint8_t* Find(const FUniqueNetIdRepl& Id) const
         {
-            const std::wstring Wanted = Id.ToString().ToStdString();
+            const FString Wanted = Id.ToString();
             for (int32_t Index = 0; MemberUniqueId && Index < Num; ++Index)
             {
                 const uint8_t* Info = Members + static_cast<size_t>(Index) * Stride;
-                if (MemberIdOf(Info).IsValid() && MemberIdOf(Info).ToString().ToStdString() == Wanted)
+                if (MemberIdOf(Info).IsValid() && MemberIdOf(Info).ToString().Equals(Wanted))
                 {
                     return Info;
                 }
@@ -369,9 +368,10 @@ namespace
         }
         // The parameter borrows the member's FText: ProcessEvent copies parameters in and out bitwise and destroys
         // none of them, SetText keeps its own copy, and the member outlives the call.
-        std::vector<uint8_t> Parms(Function->ParmsSize, 0);
-        std::memcpy(InText->ContainerPtrToValuePtr<void>(Parms.data()), Text, static_cast<size_t>(InText->ElementSize));
-        TextBlock->ProcessEvent(Function, Parms.data());
+        TArray<uint8_t> Parms;
+        Parms.AddZeroed(Function->ParmsSize);
+        std::memcpy(InText->ContainerPtrToValuePtr<void>(Parms.GetData()), Text, static_cast<size_t>(InText->ElementSize));
+        TextBlock->ProcessEvent(Function, Parms.GetData());
     }
 
     bool UpdateMemberInfo(UObject* Member, UScriptStruct* Struct, const uint8_t* Info)
@@ -423,7 +423,7 @@ namespace
     // loadout's icon and colours, as PlayerBanner's SetBannerIconAndColorFromProfile draws them (BannerLibrary's
     // UpdateBannerIconOnMaterial and UpdateBannerColorOnMaterial: BannerIcon, RGBA0 and RGBA1). A loadout without a
     // banner (the member's athena not loaded yet) shows the bar's own. Returns the banner drawn, "member|icon|color".
-    std::wstring DrawBanner(UObject* Member, const FUniqueNetIdRepl& MemberId, const std::wstring& Drawn)
+    FString DrawBanner(UObject* Member, const FUniqueNetIdRepl& MemberId, const FString& Drawn)
     {
         UFunction* GetLoadout = PartyBarTypes::UFortMcpContext::StaticFunction_GetLoadoutForPlayer();
         UObject* Image = WidgetOf(Member, L"Image_3");
@@ -444,16 +444,16 @@ namespace
         }
         const FString& Icon = *IconId->ContainerPtrToValuePtr<FString>(Value);
         const FString& Color = *ColorId->ContainerPtrToValuePtr<FString>(Value);
-        std::wstring Banner = Icon.IsEmpty() ? std::wstring() : MemberId.ToString().ToStdString() + L"|" + Icon.ToStdString() + L"|" + Color.ToStdString();
-        if (Banner == Drawn)
+        const FString Banner = Icon.IsEmpty() ? FString() : MemberId.ToString() + TEXT("|") + Icon + TEXT("|") + Color;
+        if (Banner.Equals(Drawn))
         {
             return Drawn;
         }
-        if (Banner.empty())
+        if (Banner.IsEmpty())
         {
             // No banner to draw (the member's athena not loaded yet): the bar's own, not the banner drawn for whoever
             // had the slot before.
-            UObject* Default = Drawn.empty() ? nullptr : StaticFindObject(nullptr, nullptr, DefaultBannerPath, false);
+            UObject* Default = Drawn.IsEmpty() ? nullptr : StaticFindObject(nullptr, nullptr, DefaultBannerPath, false);
             Reflection::FParams SetTexture(PartyBarTypes::UImage::StaticFunction_SetBrushFromTexture());
             if (Default && SetTexture.Set(L"Texture", Default))
             {
@@ -504,18 +504,18 @@ namespace
     // One banner of the bar. UpdateMemberInfo picks open, connecting or connected from the party context's
     // GetPartyMemberDisplayState, as the Save the World bar does; its ShowConnected gives up on the name (it reads the
     // match's TeamMembers), so the name is set here, and the banner. The kill count is the match's and stays hidden.
-    std::wstring Show(FTrackedMember& Entry, UObject* Member, const FPartySlots& Party)
+    FString Show(FTrackedMember& Entry, UObject* Member, const FPartySlots& Party)
     {
         const int32_t* Index = ValueOf<int32_t>(Member, L"TeamMemberIndex");
         const uint8_t* Info = Index ? Party.Slot(*Index) : nullptr;
-        std::wstring Shown;
+        FString Shown;
 
         if (Info && UpdateMemberInfo(Member, Party.Struct, Info))
         {
             SetText(WidgetOf(Member, L"PlayerName"), Party.PlayerNameOf(Info));
             SetVisibility(WidgetOf(Member, L"LeaderImageOverlay"), Party.ShowsLeader(Info) ? SelfHitTestInvisible : Collapsed);
             Entry.Banner = DrawBanner(Member, Party.MemberIdOf(Info), Entry.Banner);
-            Shown = Party.MemberIdOf(Info).ToString().ToStdString();
+            Shown = Party.MemberIdOf(Info).ToString();
         }
         else
         {
@@ -531,7 +531,7 @@ namespace
     bool IsFrontEndWorld()
     {
         UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
-        return World && World->GetName().ToStdString() == L"Frontend";
+        return World && World->GetName().Equals(TEXT("Frontend"));
     }
 
     // The banners: every live FullPartyMemberAthena widget. The class exists once the main menu has loaded it.
@@ -557,10 +557,10 @@ namespace
             {
                 continue;
             }
-            const bool bKnown = std::any_of(Tracked.begin(), Tracked.end(), [Object](const FTrackedMember& Known) { return Known.Widget.Get() == Object; });
+            const bool bKnown = Tracked.ContainsByPredicate([Object](const FTrackedMember& Known) { return Known.Widget.Get() == Object; });
             if (!bKnown)
             {
-                Tracked.push_back(FTrackedMember{ TWeakObjectPtr<UObject>(Object) });
+                Tracked.Add(FTrackedMember{ TWeakObjectPtr<UObject>(Object) });
             }
         }
     }
@@ -578,7 +578,7 @@ namespace
     // Battle Royale match, whose hundred registered players need no profile0.
     void LoadPartyMemberProfiles(UWorld* World)
     {
-        std::erase_if(MemberProfiles, [](const FMemberProfile& Member) { return !Member.Profile.Get(); });
+        MemberProfiles.RemoveAll([](const FMemberProfile& Member) { return !Member.Profile.Get(); });
         UFortGameInstance* GameInstance = World ? Cast<UFortGameInstance>(reinterpret_cast<UObject*>(World->OwningGameInstance)) : nullptr;
         if (!GameInstance || !Natives::UMcpProfile_QueryProfile)
         {
@@ -601,19 +601,18 @@ namespace
             {
                 continue;
             }
-            auto Known = std::find_if(MemberProfiles.begin(), MemberProfiles.end(), [Profile](const FMemberProfile& Member) { return Member.Profile.Get() == Profile; });
-            if (Known == MemberProfiles.end())
+            FMemberProfile* Known = MemberProfiles.FindByPredicate([Profile](const FMemberProfile& Member) { return Member.Profile.Get() == Profile; });
+            if (!Known)
             {
-                MemberProfiles.push_back(FMemberProfile{ TWeakObjectPtr<UObject>(Profile), Now });
-                Known = std::prev(MemberProfiles.end());
+                Known = &MemberProfiles[MemberProfiles.Add(FMemberProfile{ TWeakObjectPtr<UObject>(Profile), Now })];
             }
 
-            const std::wstring PlayerId = Player->PlayerID.ToString().ToStdString();
+            const FString PlayerId = Player->PlayerID.ToString();
             if (Profile->ProfileRevision >= 0)
             {
                 if (Known->Queries > 0 && !Known->bLoaded)
                 {
-                    UE_LOG(LogFort, Log, TEXT("FortPartyContext: %s's profile0 is loaded (revision %lld)"), PlayerId.c_str(), static_cast<long long>(Profile->ProfileRevision));
+                    UE_LOG(LogFort, Log, TEXT("FortPartyContext: %s's profile0 is loaded (revision %lld)"), *PlayerId, static_cast<long long>(Profile->ProfileRevision));
                 }
                 Known->bLoaded = true;
                 continue;
@@ -626,7 +625,7 @@ namespace
             {
                 ++Known->Queries;
                 Known->LastQuery = Now;
-                UE_LOG(LogFort, Log, TEXT("FortPartyContext: queries %s's profile0, which the game left unqueried (attempt %d)"), PlayerId.c_str(), Known->Queries);
+                UE_LOG(LogFort, Log, TEXT("FortPartyContext: queries %s's profile0, which the game left unqueried (attempt %d)"), *PlayerId, Known->Queries);
             }
         }
     }
@@ -656,7 +655,7 @@ namespace
         }
 
         // Whether each class seen is a tracker's, so each class is walked once.
-        std::unordered_map<UClass*, bool> Trackers;
+        TMap<UClass*, bool> Trackers;
         for (int32_t Index = 0; Index < Array->GetObjectArrayNum(); ++Index)
         {
             const FUObjectItem* Item = Array->IndexToObject(Index);
@@ -666,27 +665,24 @@ namespace
                 continue;
             }
             UClass* ObjectClass = Object->GetClass();
-            auto Known = Trackers.find(ObjectClass);
-            if (Known == Trackers.end())
-            {
-                Known = Trackers.emplace(ObjectClass, ObjectClass && ObjectClass->IsChildOf(reinterpret_cast<UStruct*>(Class))).first;
-            }
-            const bool* bLocal = Known->second && !Object->IsTemplate() ? ValueOf<bool>(Object, L"IsLocalPlayer") : nullptr;
+            const bool* const Known = Trackers.Find(ObjectClass);
+            const bool bTrackerClass = Known ? *Known : Trackers.Add(ObjectClass, ObjectClass && ObjectClass->IsChildOf(reinterpret_cast<UStruct*>(Class)));
+            const bool* bLocal = bTrackerClass && !Object->IsTemplate() ? ValueOf<bool>(Object, L"IsLocalPlayer") : nullptr;
             if (!bLocal || !*bLocal)
             {
                 continue;
             }
-            const bool bTracked = std::any_of(LocalTrackers.begin(), LocalTrackers.end(), [Object](const FLocalTracker& Tracker) { return Tracker.Widget.Get() == Object; });
+            const bool bTracked = LocalTrackers.ContainsByPredicate([Object](const FLocalTracker& Tracker) { return Tracker.Widget.Get() == Object; });
             if (!bTracked)
             {
-                LocalTrackers.push_back(FLocalTracker{ TWeakObjectPtr<UObject>(Object) });
+                LocalTrackers.Add(FLocalTracker{ TWeakObjectPtr<UObject>(Object) });
             }
         }
     }
 
     // A tracker's GetHomebaseRating or GetModifiedHomebaseRating: the rating it shows, as "rating+progress", or "-" when
     // it has none.
-    std::wstring RatingOf(UObject* Tracker, const wchar_t* Name)
+    FString RatingOf(UObject* Tracker, const wchar_t* Name)
     {
         FCall Rating(Tracker->FindFunction(FName(Name, FNAME_Find)));
         UBoolProperty* ReturnValue = Rating.Property<UBoolProperty>(L"ReturnValue");
@@ -694,15 +690,15 @@ namespace
         const float* Progress = static_cast<const float*>(Rating.Param(L"ProgressFraction"));
         if (!ReturnValue || !Value || !Progress || !Rating.Call(Tracker) || !ReturnValue->GetPropertyValue(Rating.Param(L"ReturnValue")))
         {
-            return L"-";
+            return TEXT("-");
         }
-        return std::to_wstring(*Value) + L"+" + std::to_wstring(static_cast<int32_t>(*Progress * 100.0f));
+        return FString::Printf(TEXT("%d+%d"), *Value, static_cast<int32_t>(*Progress * 100.0f));
     }
 
     // The local tracker's member as UpdateBasedOnId reads it, "state|rating|modified rating": the party context's
     // GetPartyMemberDisplayState of the local team's member with the tracker's UniqueId, and the tracker's own homebase
     // ratings. Empty while the local team doesn't list the member.
-    std::wstring MemberStateOf(UObject* Tracker, const FPartySlots& Party, UFortPartyContext* Context)
+    FString MemberStateOf(UObject* Tracker, const FPartySlots& Party, UFortPartyContext* Context)
     {
         const FUniqueNetIdRepl* Id = ValueOf<FUniqueNetIdRepl>(Tracker, L"UniqueId");
         const uint8_t* Info = Id && Id->IsValid() ? Party.Find(*Id) : nullptr;
@@ -711,14 +707,14 @@ namespace
         const uint8_t* State = static_cast<const uint8_t*>(DisplayState.Param(L"ReturnValue"));
         if (!Info || !Context || !MemberInfo || MemberInfo->Struct != Party.Struct || !State)
         {
-            return std::wstring();
+            return FString();
         }
         Party.Struct->CopyScriptStruct(DisplayState.Param(L"PartyMemberInfo"), Info);
         if (!DisplayState.Call(Context))
         {
-            return std::wstring();
+            return FString();
         }
-        return std::to_wstring(*State) + L"|" + RatingOf(Tracker, L"GetHomebaseRating") + L"|" + RatingOf(Tracker, L"GetModifiedHomebaseRating");
+        return FString::Printf(TEXT("%d|"), static_cast<int32_t>(*State)) + RatingOf(Tracker, L"GetHomebaseRating") + TEXT("|") + RatingOf(Tracker, L"GetModifiedHomebaseRating");
     }
 
     // A mission's escape menu showed the other players' banners, power and stats but the local player's own slot as
@@ -734,14 +730,14 @@ namespace
     // reads its member again with its own UpdateBasedOnId (the local team's member for its id), as such an event would.
     void RefreshLocalTrackers(UWorld* World)
     {
-        std::erase_if(LocalTrackers, [](const FLocalTracker& Tracker) { return !Tracker.Widget.Get(); });
+        LocalTrackers.RemoveAll([](const FLocalTracker& Tracker) { return !Tracker.Widget.Get(); });
         if (IsFrontEndWorld() || !SaveTheWorldController(World))
         {
             return;
         }
         FindLocalTrackers();
 
-        std::unique_ptr<FPartySlots> Party;
+        TOptional<FPartySlots> Party;
         for (FLocalTracker& Entry : LocalTrackers)
         {
             UObject* Tracker = Entry.Widget.Get();
@@ -751,23 +747,23 @@ namespace
             }
             if (!Party)
             {
-                Party = std::make_unique<FPartySlots>(Tracker);
+                Party.Emplace(Tracker);
             }
             UFortPartyContext* Context = UFortPartyContext::Get(Tracker);
-            const std::wstring Member = MemberStateOf(Tracker, *Party, Context);
-            if (Member.empty() || Member == Entry.Given)
+            const FString Member = MemberStateOf(Tracker, Party.GetValue(), Context);
+            if (Member.IsEmpty() || Member.Equals(Entry.Given))
             {
                 continue;
             }
             CallEvent(Tracker, L"UpdateBasedOnId");
             Entry.Given = Member;
-            UE_LOG(LogFort, Log, TEXT("FortPlayerTracker: %s shows the local player (state|power|party power %s)"), *GetNameSafe(Tracker), Member.c_str());
+            UE_LOG(LogFort, Log, TEXT("FortPlayerTracker: %s shows the local player (state|power|party power %s)"), *GetNameSafe(Tracker), *Member);
         }
     }
 
     void Refresh()
     {
-        std::erase_if(Tracked, [](const FTrackedMember& Member) { return !Member.Widget.Get(); });
+        Tracked.RemoveAll([](const FTrackedMember& Member) { return !Member.Widget.Get(); });
         UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
         LoadPartyMemberProfiles(World);
         RefreshLocalTrackers(World);
@@ -776,13 +772,13 @@ namespace
             return;
         }
         const ULONGLONG Now = GetTickCount64();
-        if (Tracked.empty() || Now >= NextRescan)
+        if (Tracked.Num() == 0 || Now >= NextRescan)
         {
             NextRescan = Now + RescanMs;
             FindMembers();
         }
 
-        std::unique_ptr<FPartySlots> Party;
+        TOptional<FPartySlots> Party;
         for (FTrackedMember& Member : Tracked)
         {
             UObject* Widget = Member.Widget.Get();
@@ -792,14 +788,14 @@ namespace
             }
             if (!Party)
             {
-                Party = std::make_unique<FPartySlots>(Widget);
+                Party.Emplace(Widget);
             }
 
-            std::wstring Shown = Show(Member, Widget, *Party);
-            if (!Member.bLogged || Shown != Member.Shown)
+            FString Shown = Show(Member, Widget, Party.GetValue());
+            if (!Member.bLogged || !Shown.Equals(Member.Shown))
             {
                 const int32_t* Index = ValueOf<int32_t>(Widget, L"TeamMemberIndex");
-                UE_LOG(LogFort, Log, TEXT("FullPartyBarAthena: slot %d %s%s"), Index ? *Index : -1, Shown.empty() ? L"is open" : L"shows ", Shown.c_str());
+                UE_LOG(LogFort, Log, TEXT("FullPartyBarAthena: slot %d %s%s"), Index ? *Index : -1, Shown.IsEmpty() ? TEXT("is open") : TEXT("shows "), *Shown);
                 Member.Shown = std::move(Shown);
                 Member.bLogged = true;
             }

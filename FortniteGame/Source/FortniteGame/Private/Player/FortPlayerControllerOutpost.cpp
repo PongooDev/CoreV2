@@ -2,6 +2,7 @@
 #include "Player/FortPlayerControllerOutpost.h"
 #include "Abilities/FortHomebaseSet.h"
 #include "AbilitySystemComponent.h"
+#include "Containers/Map.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameModeOutpost.h"
@@ -10,6 +11,7 @@
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
 #include "Natives.h"
 #include "Online/FortMcpProfileWorld.h"
 #include "Quests/FortQuestManager.h"
@@ -18,12 +20,7 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 
-#include <algorithm>
-#include <cstdio>
-#include <string>
-#include <unordered_map>
-#include <utility>
-#include <vector>
+#include <tuple>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
@@ -142,12 +139,10 @@ namespace
 
     FString McpItemId(const FGuid& Guid)
     {
-        wchar_t Buffer[40] = {};
-        swprintf(Buffer, 40, L"%08X-%04X-%04X-%04X-%04X%08X", Guid.A, Guid.B >> 16, Guid.B & 0xFFFF, Guid.C >> 16, Guid.C & 0xFFFF, Guid.D);
-        return FString(Buffer);
+        return FString::Printf(TEXT("%08X-%04X-%04X-%04X-%04X%08X"), Guid.A, Guid.B >> 16, Guid.B & 0xFFFF, Guid.C >> 16, Guid.C & 0xFFFF, Guid.D);
     }
 
-    std::unordered_map<const UObject*, std::vector<std::pair<FString, int32_t>>> PendingPOSTDeposits;
+    TMap<const UObject*, TArray<TPair<FString, int32_t>>> PendingPOSTDeposits;
     void (*OnAccountInventoryChangedOG)(UFortRegisteredPlayerInfo* This, const void* ChangedItemTypes) = nullptr;
 
     UFortMcpProfileWorld* WorldProfileOf(AFortPlayerController* PlayerController)
@@ -203,13 +198,13 @@ void AFortPlayerControllerOutpost::ServeMoveItemToStorageVault_Implementation(co
 
     FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
     UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition));
-    const int32_t Count = std::min(static_cast<int32_t>(NewlyStoredItem.Count), static_cast<int32_t>(ItemEntry.Count));
+    const int32_t Count = FMath::Min(static_cast<int32_t>(NewlyStoredItem.Count), static_cast<int32_t>(ItemEntry.Count));
     if (!ItemDefinition || !ItemDefinition->bCanBeDepositedInStorageVault || Count <= 0)
     {
         return;
     }
 
-    const int32_t FreeSlots = std::max(UFortOutpostFunctionLibrary::GetStorageVaultCapacity(this) - UFortOutpostFunctionLibrary::GetStorageVaultNumItems(this), 0);
+    const int32_t FreeSlots = FMath::Max(UFortOutpostFunctionLibrary::GetStorageVaultCapacity(this) - UFortOutpostFunctionLibrary::GetStorageVaultNumItems(this), 0);
     const int32_t Stored = Vault->AddWorldItemCopy(this, ItemEntry, Count, FreeSlots);
     if (Stored <= 0)
     {
@@ -232,7 +227,7 @@ void AFortPlayerControllerOutpost::ServeMoveItemFromStorageVault_Implementation(
     }
 
     FFortItemEntry& ItemEntry = StoredItem->ItemEntry;
-    const int32_t Count = std::min(static_cast<int32_t>(NewlyCollectedItem.Count), static_cast<int32_t>(ItemEntry.Count));
+    const int32_t Count = FMath::Min(static_cast<int32_t>(NewlyCollectedItem.Count), static_cast<int32_t>(ItemEntry.Count));
     if (Count <= 0)
     {
         return;
@@ -313,7 +308,7 @@ void AFortPlayerControllerOutpost::ServerDepositPOSTResource_Implementation(cons
     }
 
     FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
-    const int32_t Deposited = std::min(Count, static_cast<int32_t>(ItemEntry.Count));
+    const int32_t Deposited = FMath::Min(Count, static_cast<int32_t>(ItemEntry.Count));
     UFortItemDefinition* ItemDefinition = ItemEntry.ItemDefinition;
     if (Deposited <= 0 || !ItemDefinition)
     {
@@ -324,10 +319,10 @@ void AFortPlayerControllerOutpost::ServerDepositPOSTResource_Implementation(cons
     TArray<int32_t> ItemCounts;
     ItemIds.Add(McpItemId(ItemGuid));
     ItemCounts.Add(Deposited);
-    PendingPOSTDeposits[this].emplace_back(ItemDefinition->GetPersistentName(), Deposited);
+    PendingPOSTDeposits.FindOrAdd(this).Add(TPair<FString, int32_t>{ ItemDefinition->GetPersistentName(), Deposited });
     if (!Profile->DepositPostResources(ItemIds, ItemCounts, this, &DepositPOSTResource_Completed))
     {
-        PendingPOSTDeposits[this].pop_back();
+        PendingPOSTDeposits.FindOrAdd(this).Pop();
     }
 #endif
 }
@@ -446,13 +441,14 @@ void AFortPlayerControllerOutpost::DepositPOSTResource_Completed(UObject* Object
     const bool bSuccess = *static_cast<const uint8_t*>(Result) != 0;
     UE_LOG(LogFort, Log, TEXT("AFortPlayerControllerOutpost::DepositPOSTResource_Completed: bSuccess %i"), bSuccess);
 
-    std::vector<std::pair<FString, int32_t>>& Pending = PendingPOSTDeposits[This];
-    if (Pending.empty())
+    TArray<TPair<FString, int32_t>>& Pending = PendingPOSTDeposits.FindOrAdd(This);
+    if (Pending.Num() == 0)
     {
         return;
     }
-    const auto [TemplateId, Deposited] = Pending.front();
-    Pending.erase(Pending.begin());
+    const FString TemplateId = Pending[0].Key;
+    const int32_t Deposited = Pending[0].Value;
+    Pending.RemoveAt(0);
     if (!bSuccess)
     {
         return;
@@ -460,7 +456,7 @@ void AFortPlayerControllerOutpost::DepositPOSTResource_Completed(UObject* Object
 
     TArray<FFortDepositedResources>& Resources = This->PostDepositedResources;
     int32_t Index = 0;
-    while (Index < Resources.Num() && Resources[Index].TemplateId.ToStdString() != TemplateId.ToStdString())
+    while (Index < Resources.Num() && !Resources[Index].TemplateId.Equals(TemplateId))
     {
         ++Index;
     }

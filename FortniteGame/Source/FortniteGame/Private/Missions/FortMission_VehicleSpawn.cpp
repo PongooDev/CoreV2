@@ -19,7 +19,6 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cstring>
-#include <optional>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMissionVehicleSpawn, Log, All);
 
@@ -149,7 +148,7 @@ void AFortMission_VehicleSpawn::SpawnNextVehicle()
     UEnvQuery* Query = SpawnLocationQuery;
     UEnvQueryInstanceBlueprintWrapper* QueryInstance = Query ? UEnvQueryManager::RunEQSQuery(this, Query, this, EEnvQueryRunMode::SingleResult, nullptr) : nullptr;
     if (!QueryInstance || !OnSpawnQueryFinishedFunction || !UEnvQueryInstanceBlueprintWrapper::HasOnQueryFinishedEvent()
-        || UEnvQueryManager::IsQueryRunning(QueryInstance) == std::optional<bool>(false))
+        || UEnvQueryManager::IsQueryRunning(QueryInstance) == TOptional<bool>(false))
     {
         UE_LOG(LogFortMissionVehicleSpawn, Warning, TEXT("%s: its spawn query %s couldn't run, %d of %d vehicle(s) placed"), *GetName(), Query ? *reinterpret_cast<UObject*>(Query)->GetName() : TEXT("(none)"),
             State->CurrentVehicleCount[SetIndex], State->MaxVehicleCount[SetIndex]);

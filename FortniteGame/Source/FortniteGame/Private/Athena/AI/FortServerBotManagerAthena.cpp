@@ -183,7 +183,7 @@ bool UFortServerBotManagerAthena::ScheduleThankBusDriver(AActor* Bot)
     }
     const float MinTime = GetMember_ThankBusDriverMinTime().GetValueAtLevel(0.0f);
     const float MaxTime = GetMember_ThankBusDriverMaxTime().GetValueAtLevel(0.0f);
-    const float Delay = MinTime + std::max(MaxTime - MinTime, 0.0f) * FMath::FRand();
+    const float Delay = MinTime + FMath::Max(MaxTime - MinTime, 0.0f) * FMath::FRand();
     const TWeakObjectPtr<AActor> WeakBot(Bot);
     FTimerHandle Handle;
     World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakBot, ThankBusDriver]()
@@ -192,7 +192,7 @@ bool UFortServerBotManagerAthena::ScheduleThankBusDriver(AActor* Bot)
         {
             Reflection::FParams(ThankBusDriver, true).Call(reinterpret_cast<UObject*>(Thankful));
         }
-    }), std::max(Delay, 0.1f), false);
+    }), FMath::Max(Delay, 0.1f), false);
     return true;
 #else
     return false;
@@ -956,9 +956,9 @@ namespace
         {
             return false;
         }
-        const std::wstring Group = static_cast<FName>(Container->SearchLootTierGroup).ToStdString();
-        return Group.find(L"FloorLoot") == std::wstring::npos
-            && (Group.find(L"Treasure") != std::wstring::npos || Group.find(L"Ammo") != std::wstring::npos || Group.find(L"Llama") != std::wstring::npos);
+        const FString Group = static_cast<FName>(Container->SearchLootTierGroup).ToString();
+        return !Group.Contains(TEXT("FloorLoot"), ESearchCase::CaseSensitive)
+            && (Group.Contains(TEXT("Treasure"), ESearchCase::CaseSensitive) || Group.Contains(TEXT("Ammo"), ESearchCase::CaseSensitive) || Group.Contains(TEXT("Llama"), ESearchCase::CaseSensitive));
     }
 #endif
 }

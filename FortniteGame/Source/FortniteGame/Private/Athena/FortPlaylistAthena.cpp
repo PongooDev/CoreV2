@@ -49,10 +49,9 @@ TArray<UFortSharedAssetList*> UFortPlaylist::GetConditionalAssetLists() const
     return Lists;
 }
 
-TArray<FString> UFortPlaylist::GetAdditionalLevelPackageNames() const
+namespace
 {
-    TArray<FString> PackageNames;
-    const auto AddLevels = [&PackageNames](const TArray<TAssetPtr<UWorld>>& Levels)
+    void AddLevelPackageNames(TArray<FString>& PackageNames, const TArray<TAssetPtr<UWorld>>& Levels)
     {
         for (int32_t Index = 0; Index < Levels.Num(); ++Index)
         {
@@ -62,7 +61,13 @@ TArray<FString> UFortPlaylist::GetAdditionalLevelPackageNames() const
                 PackageNames.Add(Level.GetLongPackageName());
             }
         }
-    };
+    }
+}
+
+TArray<FString> UFortPlaylist::GetAdditionalLevelPackageNames() const
+{
+    TArray<FString> PackageNames;
+    const auto AddLevels = [&PackageNames](const TArray<TAssetPtr<UWorld>>& Levels) { AddLevelPackageNames(PackageNames, Levels); };
     if (HasAdditionalLevels())
     {
         AddLevels(AdditionalLevels);
@@ -70,6 +75,16 @@ TArray<FString> UFortPlaylist::GetAdditionalLevelPackageNames() const
     for (UFortSharedAssetList* List : GetConditionalAssetLists())
     {
         AddLevels(List->SharedAdditionalLevels);
+    }
+    return PackageNames;
+}
+
+TArray<FString> UFortPlaylist::GetAdditionalLevelServerOnlyPackageNames() const
+{
+    TArray<FString> PackageNames;
+    if (HasAdditionalLevelsServerOnly())
+    {
+        AddLevelPackageNames(PackageNames, AdditionalLevelsServerOnly);
     }
     return PackageNames;
 }

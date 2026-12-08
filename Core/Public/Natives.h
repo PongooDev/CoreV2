@@ -959,11 +959,13 @@ namespace Natives
     // match.option.* values. AFortGameMode::SetCurrentPlaylistName (5.30 0xE40340): the game mode's CurrentPlaylistName
     // and CurrentPlaylistId from its playlist manager's playlist of that name. AFortGameState::
     // StartStreamingAdditionalPlaylistLevel (21.40's name; 5.21 0xE1FE60, 5.30 0xE42750): streams one of the playlist's
-    // AdditionalLevels in.
+    // AdditionalLevels in. 12.00 (0x1C8FE20) takes a third argument, bIsServerOnly, kept in its pending entry and then in
+    // AdditionalPlaylistLevelsStreamed (FAdditionalLevelStreamed), whose clients' OnRep (0x1C82EE0) skips server-only
+    // levels; earlier builds ignore it.
     inline void (*AFortGameMode_OnGivenMatchAssignment)(AFortGameMode* This, bool bSuccess, const void* MatchOptions) = nullptr;
     inline int32_t AFortGameMode_OnGivenMatchAssignmentIndex = -1;
     inline void (*AFortGameMode_SetCurrentPlaylistName)(AFortGameMode* This, FName PlaylistName) = nullptr;
-    inline void (*AFortGameState_StartStreamingAdditionalPlaylistLevel)(AFortGameState* This, FName LevelName) = nullptr;
+    inline void (*AFortGameState_StartStreamingAdditionalPlaylistLevel)(AFortGameState* This, FName LevelName, bool bIsServerOnly) = nullptr;
     // From 6.01 (Finder::ResolveMatchAssignmentLive): AFortGameState::MatchOptions (21.40's name; unreflected, 6.01
     // +0x5F0), the TMap<FString, FString> AFortGameMode::OnGivenMatchAssignment leaves the assignment's match options in,
     // with the party's custom match options as pairs of their own (0xE4C2A0 splits match.option.customMatchOptions).

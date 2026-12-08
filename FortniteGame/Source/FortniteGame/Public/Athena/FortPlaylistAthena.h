@@ -65,6 +65,10 @@ public:
     // The levels the match streams in with the playlist (AFortGameState::StartStreamingAdditionalPlaylistLevel).
     DefineUProperty(TArray<TAssetPtr<UWorld>>, AdditionalLevels)
     static bool HasAdditionalLevels() { return Member_AdditionalLevels.IsAvailable(); }
+    // 12.00+ (+0xA0): levels only the server streams in. 12.00's Battle Royale playlists list the henchmen's levels here
+    // (Apollo_POI_Agency_MANG, the spy bases' and small POIs' *_MANG levels: BP_MANG_Spawner, the patrol paths).
+    DefineUProperty(TArray<TAssetPtr<UWorld>>, AdditionalLevelsServerOnly)
+    static bool HasAdditionalLevelsServerOnly() { return Member_AdditionalLevelsServerOnly.IsAvailable(); }
     // 8.51+ (+0x170): the asset lists the playlist brings under the runtime options' PlaylistConditionalFlags.
     // Playlist_PlaygroundV2's Conditional_BR_Portal_Group: BR_Portals_Enabled streams the hub's Battle Royale rifts
     // (PG_Island_GroupMaster_BR_Portals), BR_Portals_Disabled their closed copy.
@@ -76,6 +80,8 @@ public:
     // The package names of the levels the playlist streams in: AdditionalLevels, then the SharedAdditionalLevels of
     // GetConditionalAssetLists (Core's name; 21.40 names none).
     TArray<FString> GetAdditionalLevelPackageNames() const;
+    // The package names of AdditionalLevelsServerOnly (empty before 12.00; Core's name, 21.40 names none).
+    TArray<FString> GetAdditionalLevelServerOnlyPackageNames() const;
     DefineUProperty(TAssetPtr<UDataTable>, LootTierData)
     DefineUProperty(TAssetPtr<UDataTable>, LootPackages)
     static bool HasLootTables() { return Member_LootTierData.IsAvailable() && Member_LootPackages.IsAvailable(); }

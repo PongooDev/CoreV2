@@ -1000,9 +1000,10 @@ bool AFortGameStateAthena::HasStreamedAdditionalPlaylistLevels() const
     {
         return true;
     }
-    // Counted, not matched by name: the name each streamed level is listed under is the game's to choose.
+    // Counted, not matched by name: the name each streamed level is listed under is the game's to choose. 12.00's
+    // elements are FAdditionalLevelStreamed (FName, bIsServerOnly; 12 bytes), so only Num() is read.
     const TArray<FName>& Streamed = AdditionalPlaylistLevelsStreamed;
-    return Streamed.Num() >= Playlist->GetAdditionalLevelPackageNames().Num();
+    return Streamed.Num() >= Playlist->GetAdditionalLevelPackageNames().Num() + Playlist->GetAdditionalLevelServerOnlyPackageNames().Num();
 }
 
 void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
@@ -1017,10 +1018,11 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
     // BR_Portals_Enabled: PongooDev/CoreV2#654); the clients stream what AdditionalPlaylistLevelsStreamed lists
     // (OnRep_AdditionalPlaylistLevelsStreamed, 8.51 0x12DB650).
     const TArray<FString> PackageNames = Playlist->GetAdditionalLevelPackageNames();
-    if (PackageNames.Num() > 0 && !Natives::AFortGameState_StartStreamingAdditionalPlaylistLevel)
+    const TArray<FString> ServerOnlyPackageNames = Playlist->GetAdditionalLevelServerOnlyPackageNames();
+    if (PackageNames.Num() + ServerOnlyPackageNames.Num() > 0 && !Natives::AFortGameState_StartStreamingAdditionalPlaylistLevel)
     {
         Log::Error(L"PLAYLIST: AFortGameState::StartStreamingAdditionalPlaylistLevel wasn't found, so {}'s {} additional levels don't stream in",
-            Playlist->PlaylistNameText(), PackageNames.Num());
+            Playlist->PlaylistNameText(), PackageNames.Num() + ServerOnlyPackageNames.Num());
         return;
     }
     const TArray<UFortSharedAssetList*> ConditionalLists = Playlist->GetConditionalAssetLists();
@@ -1030,7 +1032,17 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
     }
     for (const FString& PackageName : PackageNames)
     {
-        Natives::AFortGameState_StartStreamingAdditionalPlaylistLevel(reinterpret_cast<AFortGameState*>(this), FName(*PackageName));
+        Natives::AFortGameState_StartStreamingAdditionalPlaylistLevel(reinterpret_cast<AFortGameState*>(this), FName(*PackageName), false);
+    }
+    // 12.00+: the henchmen's levels (BP_MANG_Spawner, patrol paths) are server-only; the flag keeps them out of the
+    // clients' streaming.
+    for (const FString& PackageName : ServerOnlyPackageNames)
+    {
+        Natives::AFortGameState_StartStreamingAdditionalPlaylistLevel(reinterpret_cast<AFortGameState*>(this), FName(*PackageName), true);
+    }
+    if (ServerOnlyPackageNames.Num() > 0)
+    {
+        Log::Info(L"PLAYLIST: {} streams {} additional levels and {} server-only ones", Playlist->PlaylistNameText(), PackageNames.Num(), ServerOnlyPackageNames.Num());
     }
     // 11.00+ Creative: CP_Island_GroupMaster's AthenaNavSystemConfigOverride makes a new navigation system as the level
     // comes in (UAthenaNavSystem::SpawnMissingInvokerNavigationData). The playlist's streaming levels tell when they are shown,

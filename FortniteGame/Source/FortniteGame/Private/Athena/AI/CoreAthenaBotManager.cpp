@@ -851,6 +851,23 @@ std::wstring FCoreAthenaBotManagerTickFunction::DiagnosticMessage() const
     return L"FCoreAthenaBotManager[Tick]";
 }
 
+const wchar_t* FCoreAthenaBotManager::SandboxPlaylistKind(const UFortPlaylistAthena* Playlist)
+{
+    if (!Playlist)
+    {
+        return nullptr;
+    }
+    if (UFortPlaylistAthena::HasEnableCreativeMode() && Playlist->bEnableCreativeMode)
+    {
+        return L"a Creative-mode playlist";
+    }
+    if (UFortPlaylistAthena::HasTeamSizes() && Playlist->MaxTeamCount == 1)
+    {
+        return L"one team";
+    }
+    return nullptr;
+}
+
 bool FCoreAthenaBotManager::HasNativePlayerBots()
 {
     // Epic's player bots go live in 8.30 (CL-5793395); 8.20 already has the bot classes (AFortAthenaAIBotController,
@@ -1057,16 +1074,11 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
         Log::Info(L"Battle Royale bots: the match is one team against the AI, with no place for player bots: none are forced");
         return;
     }
-    // A sandbox playlist: Creative-mode ones (12.00's Playlist_BattleLab: bEnableCreativeMode, GameType Creative, players
-    // pick their own teams, bots come from Bot Grenades) or one with a single team. Epic gave them no player bots; forced
-    // onto Battle Lab, all 15 bots joined the player's team and could not be hurt.
+    // Forced onto Battle Lab, all 15 bots joined the player's team and could not be hurt.
     UFortPlaylistAthena* const Playlist = GameState->GetCurrentPlaylist();
-    const bool bCreative = Playlist && UFortPlaylistAthena::HasEnableCreativeMode() && Playlist->bEnableCreativeMode;
-    const bool bOneTeam = Playlist && UFortPlaylistAthena::HasTeamSizes() && Playlist->MaxTeamCount == 1;
-    if (bCreative || bOneTeam)
+    if (const wchar_t* const SandboxKind = SandboxPlaylistKind(Playlist))
     {
-        Log::Info(L"Battle Royale bots: {} is {}, with no place for player bots: none are forced", Playlist->GetName().ToStdString(),
-            bCreative ? L"a Creative-mode playlist" : L"one team");
+        Log::Info(L"Battle Royale bots: {} is {}, with no place for player bots: none are forced", Playlist->GetName().ToStdString(), SandboxKind);
         return;
     }
     constexpr int32_t FullMatchBots = 100;

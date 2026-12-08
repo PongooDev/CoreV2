@@ -27,6 +27,7 @@ class AFortPickup;
 class AFortPlayerControllerAthena;
 class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
+class UFortPlaylistAthena;
 class UFortItemDefinition;
 class APawn;
 class UFortWeaponItemDefinition;
@@ -120,6 +121,10 @@ public:
 
     // Whether Core runs the build's own Phoebe player bots instead of the backport (none yet; see the definition).
     static bool HasNativePlayerBots();
+    // A sandbox playlist (11.00+): Creative-mode ones (12.00's Playlist_BattleLab: bEnableCreativeMode, GameType Creative,
+    // players pick their own teams, bots come from Bot Grenades) or one with a single team. Epic gave them no player bots
+    // and no bots mutator. What it is ("a Creative-mode playlist", "one team"), or null for any other playlist.
+    static const wchar_t* SandboxPlaylistKind(const UFortPlaylistAthena* Playlist);
     // Where Core runs them: the bot controller hears its pawn's death (AFortAthenaAIBotController::BindPossessedPawnDied),
     // for the game mode, whose translation unit can't include the controller's header (its AAIController is
     // AI/FortAIGoalManager.h's).

@@ -20,18 +20,13 @@ namespace
     // slot 4 and Free slot 6 (FMallocBinned2's vtable 0x606C1F0), not 3 and 4. FMalloc::TryMalloc's default body just
     // forwards to Malloc (mov rax, [rcx]; jmp [rax+10h], 0x6173D0), which tells the layouts apart; before 12.00 slot 3 is
     // Realloc itself. Calling slot 3 as Realloc there allocated the old pointer's value as a size (an out-of-memory fatal).
+    // Read on every call, not cached: Core allocates on the engine's thread and its own at once during a packed build's
+    // boot (#1001), and an unsynchronised table/result pair could hand one of them the other layout's slot.
     bool HasTryMalloc(void** Table)
     {
-        static void** CheckedTable = nullptr;
-        static bool bHasTryMalloc = false;
-        if (Table != CheckedTable)
-        {
-            const uint8_t* Body = static_cast<const uint8_t*>(Table[MallocSlot + 1]);
-            const uint8_t* Jump = Body[3] == 0x48 ? Body + 4 : Body + 3;
-            bHasTryMalloc = Body[0] == 0x48 && Body[1] == 0x8B && Body[2] == 0x01 && Jump[0] == 0xFF && Jump[1] == 0x60 && Jump[2] == MallocSlot * sizeof(void*);
-            CheckedTable = Table;
-        }
-        return bHasTryMalloc;
+        const uint8_t* Body = static_cast<const uint8_t*>(Table[MallocSlot + 1]);
+        const uint8_t* Jump = Body[3] == 0x48 ? Body + 4 : Body + 3;
+        return Body[0] == 0x48 && Body[1] == 0x8B && Body[2] == 0x01 && Jump[0] == 0xFF && Jump[1] == 0x60 && Jump[2] == MallocSlot * sizeof(void*);
     }
 
     int32_t ReallocSlot(void** Table)

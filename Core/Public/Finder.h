@@ -259,6 +259,9 @@ namespace Finder
     // FThreadHeartBeat::GetNoInit, SuspendHeartBeat and ResumeHeartBeat (HAL/ThreadHeartBeat.h), from the singleton that
     // starts "FHeartBeatThread" and the engine's inlined FSlowHeartBeatScopes. False (logged once) where they aren't found.
     bool ResolveThreadHeartBeat();
+    // Natives::GMalloc, from the one lock cmpxchg on it in the function that logs "Purgatory proxy is now on.". Part of
+    // ResolveRuntime; ResolveConfigCombine needs it earlier.
+    bool ResolveMalloc();
     // GConfig, GEngineIni, FConfigCacheIni::Find and FConfigFile::CombineFromBuffer (the online hotfix's ini merge).
     bool ResolveConfigCombine();
     // 5.21+: UFortHotfixManager's after-hotfix handler's FConfigCacheIni::GetArray, GConfig and GGameIni, and its call

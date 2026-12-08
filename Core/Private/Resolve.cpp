@@ -703,29 +703,10 @@ namespace
 
     void ResolveMemory()
     {
-        uintptr_t GMalloc = 0;
-        const uintptr_t PurgatoryRef = First(Finder::StringRefs(L"Purgatory proxy is now on."));
-        const uintptr_t PurgatoryFunction = Finder::FunctionStart(PurgatoryRef);
-        const uintptr_t PurgatoryEnd = Finder::FunctionEnd(PurgatoryFunction);
-        if (PurgatoryRef && PurgatoryFunction && PurgatoryEnd)
+        if (!Finder::ResolveMalloc())
         {
-            int32_t Exchanges = 0;
-            for (uintptr_t Scan = PurgatoryFunction; Scan + 9 <= PurgatoryEnd; ++Scan)
-            {
-                const uint8_t Rex = Byte(Scan + 1);
-                if (Byte(Scan) == 0xF0 && (Rex == 0x48 || Rex == 0x49 || Rex == 0x4C || Rex == 0x4D) && Byte(Scan + 2) == 0x0F && Byte(Scan + 3) == 0xB1 && (Byte(Scan + 4) & 0xC7) == 0x05)
-                {
-                    GMalloc = Finder::RelativeTarget(Scan, 5, 9);
-                    ++Exchanges;
-                }
-            }
-            if (Exchanges != 1)
-            {
-                Log::Error(L"Finder: expected 1 GMalloc exchange, found {}", Exchanges);
-                GMalloc = 0;
-            }
+            ++MissingCount;
         }
-        RequireAddress(L"GMalloc", reinterpret_cast<uintptr_t&>(Natives::GMalloc), GMalloc);
 
         const uintptr_t CollectInternal = FunctionOf(L"CollectGarbageInternal() is flushing async loading");
         const uintptr_t TryCollect = FunctionOf(L"TryCollectGarbage: forcing GC after %d skipped attempts.");
@@ -2528,6 +2509,44 @@ namespace
         Require(L"FDebug::AssertFailed", Natives::FDebug_AssertFailed, AssertFailed);
         Require(L"LowLevelFatalErrorHandler", Natives::LowLevelFatalErrorHandler, FunctionOf(L"LowLevelFatalError"));
     }
+}
+
+bool Finder::ResolveMalloc()
+{
+    if (Natives::GMalloc)
+    {
+        return true;
+    }
+
+    uintptr_t GMalloc = 0;
+    const uintptr_t PurgatoryRef = First(Finder::StringRefs(L"Purgatory proxy is now on."));
+    const uintptr_t PurgatoryFunction = Finder::FunctionStart(PurgatoryRef);
+    const uintptr_t PurgatoryEnd = Finder::FunctionEnd(PurgatoryFunction);
+    if (PurgatoryRef && PurgatoryFunction && PurgatoryEnd)
+    {
+        int32_t Exchanges = 0;
+        for (uintptr_t Scan = PurgatoryFunction; Scan + 9 <= PurgatoryEnd; ++Scan)
+        {
+            const uint8_t Rex = Byte(Scan + 1);
+            if (Byte(Scan) == 0xF0 && (Rex == 0x48 || Rex == 0x49 || Rex == 0x4C || Rex == 0x4D) && Byte(Scan + 2) == 0x0F && Byte(Scan + 3) == 0xB1 && (Byte(Scan + 4) & 0xC7) == 0x05)
+            {
+                GMalloc = Finder::RelativeTarget(Scan, 5, 9);
+                ++Exchanges;
+            }
+        }
+        if (Exchanges != 1)
+        {
+            Log::Error(L"Finder: expected 1 GMalloc exchange, found {}", Exchanges);
+            GMalloc = 0;
+        }
+    }
+    if (!GMalloc)
+    {
+        Log::Error(L"Finder: GMalloc not found");
+        return false;
+    }
+    Natives::GMalloc = reinterpret_cast<decltype(Natives::GMalloc)>(GMalloc);
+    return true;
 }
 
 bool Finder::ResolveRuntime()
@@ -21045,6 +21064,13 @@ bool Finder::ResolveConfigCombine()
     if (!Finder::ResolveVoiceConfig() || !Finder::ResolveOnlineVoice())
     {
         Log::Error(L"Finder: config merge prerequisites missing (GetBool or FOnlineVoiceImpl)");
+        return false;
+    }
+    // The merge's FString allocates with GMalloc, and packed builds merge on the engine's thread at its first IsDedicated
+    // check, which can come before Core's own thread reaches ResolveRuntime's ResolveMemory (#1001: 12.00 CL-11556442
+    // memmoved the text to null). Resolved here, before that hook goes in.
+    if (!Finder::ResolveMalloc())
+    {
         return false;
     }
 

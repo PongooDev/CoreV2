@@ -8,7 +8,6 @@
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
-#include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Abilities/FortPlayerAttrSet.h"
 #include "Abilities/GameplayAbility.h"
 #include "AbilitySystemBlueprintLibrary.h"
@@ -18,9 +17,6 @@
 #include "BackendRequest.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Configuration.h"
-#include "Creative/FortLevelSaveComponent.h"
-#include "Creative/FortVolume.h"
-#include "Creative/PropertyOverrideData.h"
 #include "Engine/World.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
@@ -46,7 +42,6 @@
 #include "GameFramework/Character.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
-#include "Minigame/FortMinigame.h"
 #include "Natives.h"
 #include "Online/FortMcpProfileCampaign.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
@@ -4067,180 +4062,5 @@ void AFortPlayerController::HookForceEquipValidWeaponVTables()
         }
     }
     Log::Info(L"Finder: AFortPlayerController::ForceEquipValidWeapon (slot 0x{:X}) is stripped, restored in {} controller classes", Index, Swapped);
-#endif
-}
-
-// TEMPORARY (#979 diagnostic, owner OK'd 2026-12-07; remove with the #979 fix). 11.31's My Island settings revert at a
-// game's start. The intact ServerUpdateGameplayOptions_Implementation (11.31 0x1E3F4B0) drops the change without a log
-// when (0x1E33570) the island of the pawn (AFortVolumeManager's volume for AController::Pawn) isn't the player's
-// (UFortLevelSaveComponent::AccountIdOfOwner), when that volume is ReadOnly or bNeverAllowSaving, or when its
-// UFortMinigameVolumeComponent::CurrentMinigame is between Setup and InProgress (CurrentState 1..5 on 11.31). Otherwise
-// the volume's UFortMutatorListComponent takes the options (SetPropertyOverrides, 0x15CC020) once its UserOptions' knob
-// filter (0x1A55120) keeps them all. These lines tell whether the client's change reaches the server and which check
-// stops it.
-#if WITH_SERVER_CODE
-namespace
-{
-    UFortMutatorListComponent* GetIslandMutatorList(AFortVolume* Volume)
-    {
-        UClass* const ListClass = UFortMutatorListComponent::StaticClass();
-        const TArray<UActorComponent*> Lists = Volume && ListClass ? Volume->GetComponentsByClass(ListClass) : TArray<UActorComponent*>();
-        return Lists.Num() > 0 ? static_cast<UFortMutatorListComponent*>(Lists[0]) : nullptr;
-    }
-
-    // The list's saved options by scoped key (9.30+'s FPropertyOverrideMk2; empty before, where the layout differs).
-    void SnapshotIslandOptions(UFortMutatorListComponent* List, TMap<FString, FString>& Options)
-    {
-        if (!List || !FPropertyOverrideData::IsRestored() || UFortMutatorListComponent::PropertyOverrideArrayOffset() < 0)
-        {
-            return;
-        }
-        FPropertyOverrideData& Data = List->PropertyOverrideArray;
-        const TArray<FPropertyOverrideMk2>& Overrides = static_cast<TArray<FPropertyOverrideMk2>&>(Data.PropertyOverrides);
-        for (const FPropertyOverrideMk2& Override : Overrides)
-        {
-            Options.Add(Override.GetScopedName(), Override.PropertyData);
-        }
-    }
-
-    FString DescribeOptions(const TMap<FString, FString>& Options, int32_t MaxCount)
-    {
-        FString Text;
-        int32_t Count = 0;
-        for (const TPair<FString, FString>& Option : Options)
-        {
-            if (Count++ == MaxCount)
-            {
-                Text += TEXT(", ...");
-                break;
-            }
-            Text += FString::Printf(TEXT("%s%s=%s"), Text.IsEmpty() ? TEXT("") : TEXT(", "), *Option.Key, *Option.Value);
-        }
-        return Text;
-    }
-
-    FString DescribeMinigames(AFortVolume* Volume)
-    {
-        FString Text;
-        for (TObjectIterator<AFortMinigame> It; Volume && It; ++It)
-        {
-            AFortMinigame* const Minigame = *It;
-            if (!Minigame || Minigame->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject) || Minigame->Volume != Volume)
-            {
-                continue;
-            }
-            const uint8_t State = static_cast<uint8_t>(Minigame->CurrentState);
-            Text += FString::Printf(TEXT("%s%s state %d (%s)%s"), Text.IsEmpty() ? TEXT("") : TEXT(", "), *Minigame->GetName(), State,
-                *FString(EFortMinigameState::StaticEnumInfo().GetValueName(State).c_str()), State >= 1 && State <= 5 ? TEXT(" DROPS (1..5)") : TEXT(""));
-        }
-        return Text.IsEmpty() ? FString(TEXT("none")) : Text;
-    }
-}
-#endif
-
-void AFortPlayerController::LogIslandOptionsDiagnostic(AFortVolume* Volume, const TCHAR* Moment)
-{
-#if WITH_SERVER_CODE
-    if (!ServerUpdateGameplayOptions_ImplementationOG || !Volume)
-    {
-        return;
-    }
-    UFortMutatorListComponent* const List = GetIslandMutatorList(Volume);
-    TMap<FString, FString> Options;
-    SnapshotIslandOptions(List, Options);
-    UE_LOG(LogFort, Log, TEXT("Creative (#979 diagnostic): %s: %s's island list %s holds %d option(s): %s"), Moment, *Volume->GetName(), List ? *List->GetName() : TEXT("(none)"),
-        Options.Num(), *DescribeOptions(Options, 60));
-#endif
-}
-
-void AFortPlayerController::HookGameplayOptionsDiagnosticVTables()
-{
-#if WITH_SERVER_CODE
-    UFunction* const Function = FindStaticFunction_ServerUpdateGameplayOptions();
-    UObject* const Default = Function && AFortVolume::StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
-    void** const DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-    const int32_t Index = DefaultVTable ? Finder::ImplementationIndex(Function) : -1;
-    if (Index < 0 || !DefaultVTable[Index] || DefaultVTable[Index] == Natives::SharedEmptyFunction || Finder::IsStubFunction(reinterpret_cast<uintptr_t>(DefaultVTable[Index])))
-    {
-        return;
-    }
-    ServerUpdateGameplayOptions_ImplementationOG = reinterpret_cast<decltype(ServerUpdateGameplayOptions_ImplementationOG)>(DefaultVTable[Index]);
-    int32_t Swapped = 0;
-    for (TObjectIterator<UClass> It; It; ++It)
-    {
-        UObject* const ClassDefault = It->IsChildOf(StaticClass()) ? It->GetDefaultObject(false) : nullptr;
-        void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-        if (VTable && VTable[Index] == reinterpret_cast<void*>(ServerUpdateGameplayOptions_ImplementationOG))
-        {
-            Swapped += Hooks::SwapVTable(L"AFortPlayerController::ServerUpdateGameplayOptions_Implementation (TEMPORARY #979 diagnostic)", VTable, Index,
-                reinterpret_cast<void*>(&ServerUpdateGameplayOptions_ImplementationHK)) ? 1 : 0;
-        }
-    }
-    Log::Info(L"Finder: AFortPlayerController::ServerUpdateGameplayOptions_Implementation slot 0x{:X}: TEMPORARY #979 diagnostic in {} controller classes", Index, Swapped);
-#endif
-}
-
-void AFortPlayerController::ServerUpdateGameplayOptions_ImplementationHK(AFortPlayerController* This, const TArray<FString>& UserOptionsKeys, const TArray<FString>& UserOptionsValues)
-{
-#if WITH_SERVER_CODE
-    FString Received;
-    for (int32_t Index = 0; Index < UserOptionsKeys.Num() && Index < 60; ++Index)
-    {
-        Received += FString::Printf(TEXT("%s%s=%s"), Index ? TEXT(", ") : TEXT(""), *UserOptionsKeys[Index], Index < UserOptionsValues.Num() ? *UserOptionsValues[Index] : TEXT("(no value)"));
-    }
-    if (UserOptionsKeys.Num() > 60)
-    {
-        Received += TEXT(", ...");
-    }
-
-    APlayerState* const PlayerState = static_cast<APlayerState*>(This->PlayerState);
-    APawn* const Pawn = static_cast<APawn*>(This->Pawn);
-    AFortVolumeManager* const Manager = AFortVolumeManager::Get(This);
-    AFortVolume* const Volume = Manager && Pawn ? Manager->GetVolumeForActor(reinterpret_cast<AActor*>(Pawn)) : nullptr;
-    UFortLevelSaveComponent* const Save = Volume ? UFortLevelSaveComponent::GetForVolume(Volume) : nullptr;
-    const FString PlayerId = PlayerState ? static_cast<const FUniqueNetIdRepl&>(PlayerState->UniqueId).ToString() : FString(TEXT("(no player state)"));
-    const FString OwnerId = Save ? static_cast<const FUniqueNetIdRepl&>(Save->AccountIdOfOwner).ToString() : FString(TEXT("(no level save component)"));
-    const bool bOwner = Save && PlayerState && Save->IsOwnedBy(static_cast<const FUniqueNetIdRepl&>(PlayerState->UniqueId));
-    const uint8_t VolumeState = Volume ? static_cast<uint8_t>(Volume->VolumeState) : 0xFF;
-    const bool bNeverAllowSaving = Volume && AFortVolume::HasNeverAllowSaving() && Volume->bNeverAllowSaving;
-    UFortMutatorListComponent* const List = GetIslandMutatorList(Volume);
-    TMap<FString, FString> Before;
-    SnapshotIslandOptions(List, Before);
-
-    UE_LOG(LogFort, Log, TEXT("Creative (#979 diagnostic): %s sends ServerUpdateGameplayOptions with %d key(s) / %d value(s) (the pawn's island's options; device and settings machine options come as ServerUpdateActorOptions): %s"),
-        *This->GetName(), UserOptionsKeys.Num(), UserOptionsValues.Num(), *Received);
-    UE_LOG(LogFort, Log, TEXT("Creative (#979 diagnostic): target: pawn %s on volume %s, island list %s (%d saved option(s)); silent drop checks: owner %s vs player %s -> %s, VolumeState %d%s, bNeverAllowSaving %s, minigames: %s"),
-        Pawn ? *reinterpret_cast<UObject*>(Pawn)->GetName() : TEXT("(none)"), Volume ? *Volume->GetName() : TEXT("(none: the game state's playlist options instead)"),
-        List ? *List->GetName() : TEXT("(none)"), Before.Num(), *OwnerId, *PlayerId, bOwner ? TEXT("owner") : TEXT("NOT THE OWNER: DROPS"), VolumeState,
-        VolumeState == EVolumeState::ReadOnly ? TEXT(" (ReadOnly: DROPS)") : TEXT(""), bNeverAllowSaving ? TEXT("set: DROPS") : TEXT("clear"), *DescribeMinigames(Volume));
-
-    ServerUpdateGameplayOptions_ImplementationOG(This, UserOptionsKeys, UserOptionsValues);
-
-    TMap<FString, FString> After;
-    SnapshotIslandOptions(List, After);
-    FString Changes;
-    int32_t ChangeCount = 0;
-    for (const TPair<FString, FString>& Option : After)
-    {
-        const FString* const Old = Before.Find(Option.Key);
-        if (!Old || wcscmp(**Old, *Option.Value) != 0)
-        {
-            if (ChangeCount++ < 60)
-            {
-                Changes += FString::Printf(TEXT("%s%s: %s -> %s"), Changes.IsEmpty() ? TEXT("") : TEXT(", "), *Option.Key, Old ? **Old : TEXT("(none)"), *Option.Value);
-            }
-        }
-    }
-    for (const TPair<FString, FString>& Option : Before)
-    {
-        if (!After.Contains(Option.Key) && ChangeCount++ < 60)
-        {
-            Changes += FString::Printf(TEXT("%s%s: %s -> (removed)"), Changes.IsEmpty() ? TEXT("") : TEXT(", "), *Option.Key, *Option.Value);
-        }
-    }
-    UE_LOG(LogFort, Log, TEXT("Creative (#979 diagnostic): after ServerUpdateGameplayOptions, %s's island list holds %d option(s), %d changed%s%s"),
-        Volume ? *Volume->GetName() : TEXT("(no volume)"), After.Num(), ChangeCount, ChangeCount ? TEXT(": ") : TEXT(" (the build's function dropped it, or the values were the same)"), *Changes);
-#else
-    ServerUpdateGameplayOptions_ImplementationOG(This, UserOptionsKeys, UserOptionsValues);
 #endif
 }

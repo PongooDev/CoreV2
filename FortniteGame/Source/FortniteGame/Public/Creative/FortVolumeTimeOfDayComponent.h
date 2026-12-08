@@ -85,15 +85,24 @@ public:
 
     static bool IsAvailable() { return StaticClass() && Member_TimeOfDayOverride.IsAvailable() && Member_TimeOverride.IsAvailable() && Member_SpeedOverride.IsAvailable(); }
 
-    // 21.40's FortGameStateAthena_ShouldOverrideLighting (9.30 slot 0x119, 10.40 slot 0x11D 0x132F1D0, intact): Epic's
-    // conversion of the settings to the light's and sky light's intensity and colour, the fog's density and colour and,
-    // 10.00+, the post-process actor class (PostProcessOverrideActorClasses, filled by its constructor). Clears every
-    // output first and sets those whose setting isn't NoOverride. 9.30's takes no PostProcessActorClass (the extra
-    // argument is ignored). From 11.01 (CL-9728272 slot 0x121 0x144CF50) it takes the fog's start distance after its
-    // density, as FTimeOfDayDirectOverrides has it. Returns 2 when it overrides any, 0 otherwise.
+    // Finds AFortAthenaMutator's FortGameStateAthena_ShouldOverrideLighting slot (and _ShouldOverrideTimeOfDay's, the one
+    // before) from this class's override, 9.30+.
     static bool HasShouldOverrideLighting();
-    uint8_t FortGameStateAthena_ShouldOverrideLighting(TOptional<float>& LightIntensity, TOptional<FLinearColor>& LightColor, TOptional<float>& SkyLightIntensity,
-        TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<float>& FogStartDistance, TOptional<FLinearColor>& FogColor, UClass*& PostProcessActorClass);
+};
+
+// 11.20+ (CL-10297577): the island's zone settings mutator (CreativeMutator_ZoneSettings_C, in CreativeIslandMutatorList).
+// The Time of Day, Light Intensity, Light Color, Fog Thickness, Fog Color and Camera Filter settings moved from
+// CreativeMutator_TimeOfDay (no longer in the list) into its UFortPlayerZoneSettingsComponent (ZoneSettingsData), which it
+// fills from the island's list through UFortMutatorListComponent::GetPropertyOverrideData when the list applies its
+// settings (11.30 0x20AC660). It answers FortGameStateAthena_ShouldOverrideTimeOfDay and _ShouldOverrideLighting from that
+// component (11.30 0x20BCFB0 slot 0x128, 0x20BCA50 slot 0x129), as AFortAthenaMutator_TODOverride did from its own members.
+class AFortAthenaMutator_PlayerZoneSettings : public AFortAthenaMutator
+{
+    DefineUnrealClass(AFortAthenaMutator_PlayerZoneSettings, FortniteGame)
+
+public:
+    // The class is there and overrides both slots.
+    static bool AnswersTimeOfDay();
 };
 
 struct FFortVolumeTimeOfDayConfig
@@ -123,8 +132,9 @@ public:
     void BeginPlay();
     // Bound to the island's UFortMutatorListComponent OnSettingsChanged, which its SetPropertyOverrides broadcasts once it
     // has put the island's settings into its mutators (AFortPlayerController::ServerUpdateGameplayOptions, the island
-    // settings menu). Sets the island's time of day from its AFortAthenaMutator_TODOverride and, 9.30+, its light, fog
-    // and camera filter (the mutator's FortGameStateAthena_ShouldOverrideLighting, into the manager's DirectOverrides).
+    // settings menu). Sets the island's time of day from its AFortAthenaMutator_TODOverride (11.20+: its
+    // AFortAthenaMutator_PlayerZoneSettings's FortGameStateAthena_ShouldOverrideTimeOfDay) and, 9.30+, its light, fog and
+    // camera filter (the mutator's FortGameStateAthena_ShouldOverrideLighting, into the manager's DirectOverrides).
     void MutatorSettingsChanged(const FPropertyOverrideData& OverrideData);
 
     static void HookVTables();

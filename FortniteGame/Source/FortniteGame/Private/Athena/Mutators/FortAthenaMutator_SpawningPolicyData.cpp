@@ -170,6 +170,50 @@ int32_t UFortAthenaMutator_PlayerBotSpawningPolicyData::GetEmotesMaxCount() cons
     return -1;
 }
 
+bool UFortAthenaAIBotCosmeticLibraryData::PickRandomCosmeticLoadout(FFortAthenaLoadout& OutLoadout) const
+{
+#if WITH_SERVER_CODE
+    if (!StaticClass() || !FFortBotCosmeticItemDataTableRow::StaticStruct())
+    {
+        return false;
+    }
+    UAthenaCharacterItemDefinition* Character = Cast<UAthenaCharacterItemDefinition>(PickWeightedCosmetic(CharactersDataTable));
+    UAthenaPickaxeItemDefinition* Pickaxe = Cast<UAthenaPickaxeItemDefinition>(PickWeightedCosmetic(PickaxesDataTable));
+    if (Character)
+    {
+        OutLoadout.Character = Character;
+    }
+    if (Pickaxe)
+    {
+        OutLoadout.Pickaxe = Pickaxe;
+    }
+    if (FFortAthenaLoadout::HasGlider())
+    {
+        if (UAthenaGliderItemDefinition* Glider = Cast<UAthenaGliderItemDefinition>(PickWeightedCosmetic(GlidersDataTable)))
+        {
+            OutLoadout.Glider = Glider;
+        }
+    }
+    if (FFortAthenaLoadout::HasSkyDiveContrail())
+    {
+        if (UObject* Contrail = PickWeightedCosmetic(SkyDiveContrailsDataTable))
+        {
+            OutLoadout.SkyDiveContrail = Contrail;
+        }
+    }
+    if (FFortAthenaLoadout::HasBackpack())
+    {
+        if (UObject* Backpack = PickWeightedCosmetic(BackpacksDataTable))
+        {
+            OutLoadout.Backpack = Backpack;
+        }
+    }
+    return Character || Pickaxe;
+#else
+    return false;
+#endif
+}
+
 bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FFortAthenaLoadout& OutLoadout) const
 {
 #if WITH_SERVER_CODE
@@ -213,37 +257,7 @@ bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FF
         return false;
     }
 
-    UAthenaCharacterItemDefinition* Character = Cast<UAthenaCharacterItemDefinition>(PickWeightedCosmetic(Library->CharactersDataTable));
-    UAthenaPickaxeItemDefinition* Pickaxe = Cast<UAthenaPickaxeItemDefinition>(PickWeightedCosmetic(Library->PickaxesDataTable));
-    if (Character)
-    {
-        OutLoadout.Character = Character;
-    }
-    if (Pickaxe)
-    {
-        OutLoadout.Pickaxe = Pickaxe;
-    }
-    if (FFortAthenaLoadout::HasGlider())
-    {
-        if (UAthenaGliderItemDefinition* Glider = Cast<UAthenaGliderItemDefinition>(PickWeightedCosmetic(Library->GlidersDataTable)))
-        {
-            OutLoadout.Glider = Glider;
-        }
-    }
-    if (FFortAthenaLoadout::HasSkyDiveContrail())
-    {
-        if (UObject* Contrail = PickWeightedCosmetic(Library->SkyDiveContrailsDataTable))
-        {
-            OutLoadout.SkyDiveContrail = Contrail;
-        }
-    }
-    if (FFortAthenaLoadout::HasBackpack())
-    {
-        if (UObject* Backpack = PickWeightedCosmetic(Library->BackpacksDataTable))
-        {
-            OutLoadout.Backpack = Backpack;
-        }
-    }
+    const bool bPicked = Library->PickRandomCosmeticLoadout(OutLoadout);
     static UClass* const DanceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaDanceItemDefinition");
     if (FFortAthenaLoadout::HasDances() && Member_EmotesDataTable.IsAvailable() && DanceClass)
     {
@@ -269,7 +283,7 @@ bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FF
                 Table.ToStringReference().ToString().ToStdString(), WeightedRows, Emotes.Num(), Dances.Num(), MaxCount);
         }
     }
-    return Character || Pickaxe;
+    return bPicked;
 #else
     return false;
 #endif

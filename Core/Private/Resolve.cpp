@@ -17642,6 +17642,47 @@ uint8_t* Finder::StartGhostModeGiveItemCall()
     return reinterpret_cast<uint8_t*>(StubCalls[0]);
 }
 
+uint8_t* Finder::SpawnBotCosmeticLoadoutCall(uint8_t OverrideMask)
+{
+    // 11.31's UFortServerBotManagerAthena::SpawnBot (0x162C4D0, from its exec 0x24A6340): `test dl, 8` (the BotData's
+    // bOverrideCharacterCustomization), then rcx = BotData, rdx = the spawned pawn, r8 = a local FFortAthenaLoadout, and
+    // a call to the shared empty function (0x162C838). The local then goes to the configure step as its loadout. 11.40
+    // (0x18B2D00, call 0x18B3059 after `test cl, 20h`) and 11.50 (0x16EB160, call 0x16EB4F4 after `test r8b, 20h`)
+    // are the same. 11.00 has no call: it passes CharacterCustomization's loadout to the configure step itself.
+    UFunction* SpawnBot = OverrideMask ? FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortServerBotManagerAthena:SpawnBot") : nullptr;
+    const uintptr_t ExecCall = SpawnBot ? reinterpret_cast<uintptr_t>(Finder::ImplementationCall(SpawnBot)) : 0;
+    const uintptr_t Implementation = ExecCall && Byte(ExecCall) == 0xE8 ? Finder::RelativeTarget(ExecCall, 1, 5) : 0;
+    if (!Implementation || Finder::FunctionStart(Implementation) != Implementation)
+    {
+        return nullptr;
+    }
+    std::vector<uintptr_t> Sites;
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Implementation))
+    {
+        if (!Finder::IsStubFunction(Target))
+        {
+            continue;
+        }
+        // `test r8b/dl/cl, mask` (optional REX, F6 /0 with a register operand) in the 24 bytes before the call.
+        for (uintptr_t Test = Site - 24; Test + 3 <= Site; ++Test)
+        {
+            if (Byte(Test) == 0xF6 && (Byte(Test + 1) & 0xF8) == 0xC0 && Byte(Test + 2) == OverrideMask)
+            {
+                Sites.push_back(Site);
+                break;
+            }
+        }
+    }
+    if (Sites.size() != 1)
+    {
+        Log::Info(L"Finder: UFortServerBotManagerAthena::SpawnBot (0x{:X}) has no stripped BotData loadout call ({} candidates)", Implementation - Finder::ImageBase(), Sites.size());
+        return nullptr;
+    }
+    Log::Info(L"Finder: UFortServerBotManagerAthena::SpawnBot (0x{:X}) fills the BotData's loadout with a stripped call at 0x{:X}", Implementation - Finder::ImageBase(),
+        Sites[0] - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Sites[0]);
+}
+
 namespace
 {
     // The calls to the stripped UFortKismetLibrary::K2_SpawnPickupInWorld in a mutator's own overrides that read its

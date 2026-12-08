@@ -1456,6 +1456,7 @@ void AFortAthenaAIBotController::HookCallSites()
         Natives::UFortServerBotManagerAthena_PlayerBotsRestartLeftOffset = -1;
     }
     UAthenaAISystem::HookStartPlay();
+    UFortAthenaAIBotCustomizationData::HookSpawnBotCall();
     // Looting's compiled-out pieces. What they run checks for Epic's own bots, so a build on Core's backport (whose bots
     // are this class too) is left as it was.
     UClass* const PickUpLootClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaBTService_PickUpLoot");

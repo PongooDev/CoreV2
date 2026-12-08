@@ -7,6 +7,7 @@
 #include "UObject/Object.h"
 #include "UObject/PrimaryAssetId.h"
 
+class APawn;
 class UFortItemDefinition;
 
 // The items a player bot starts with (11.00+; BP_PhoebeSpawningItemData's: WID_Harvest_Pickaxe_Athena_C_T01).
@@ -47,6 +48,10 @@ public:
     DefineUProperty(TAssetPtr<UObject>, SkyDiveContrailsDataTable)
     DefineUProperty(TAssetPtr<UObject>, BackpacksDataTable)
     DefineUProperty(TAssetPtr<UObject>, PickaxesDataTable)
+
+    // Core's: one weighted row of each table into OutLoadout's slot (character, pickaxe, glider, contrail, backpack), as
+    // the bot policy item's pick does for Phoebe. False when no character or pickaxe was picked.
+    bool PickRandomCosmeticLoadout(FFortAthenaLoadout& OutLoadout) const;
 };
 
 // The cosmetic libraries a bot policy item picks from (Phoebe_CosmeticSettings), weighted by the item's
@@ -81,6 +86,25 @@ public:
     DefineBitfieldUProperty(bOverrideCharacterCustomization)
     DefineUProperty(UObject*, CharacterCustomization)
     static bool HasCharacterCustomization() { return Member_bOverrideCharacterCustomization.IsAvailable() && Member_CharacterCustomization.IsAvailable(); }
+    // 11.31+ (EBotDataOverrideCosmeticMode: SpecificLoadout 0, CosmeticLibrary 1): where an overridden look comes from,
+    // CharacterCustomization's loadout or a pick from CosmeticCustomizationLibrary (a UFortAthenaAIBotCosmeticLibraryData;
+    // BD_FrenchYedoc_JW, the Battle Lab Bot Grenade's, uses the library). The library is read by reference: the engine's
+    // soft pointer (0x28) is longer than Core's TAssetPtr.
+    DefineUProperty(uint8_t, OverrideCosmeticMode)
+    DefineUProperty(TAssetPtr<UObject>, CosmeticCustomizationLibrary)
+    static bool HasCosmeticLibrary() { return Member_OverrideCosmeticMode.IsAvailable() && Member_CosmeticCustomizationLibrary.IsAvailable(); }
+
+    // Restored (best guess at Epic's name; the 21.40 PDB has none): the stripped call in UFortServerBotManagerAthena::SpawnBot
+    // (11.31 0x162C838, 11.50 0x16EB4F4; Finder::SpawnBotCosmeticLoadoutCall) that fills the bot's loadout from this
+    // BotData when bOverrideCharacterCustomization is set, before the configure step gets it.
+    void GetOverrideCosmeticLoadout(APawn* BotPawn, FFortAthenaLoadout& OutLoadout) const;
+    static void HookSpawnBotCall();
+
+private:
+    // 11.40 passes a 4th argument (r9 = r12); it is not read.
+    static void GetOverrideCosmeticLoadoutCall(const UFortAthenaAIBotCustomizationData* This, APawn* BotPawn, FFortAthenaLoadout* OutLoadout, void* Unused);
+
+public:
     static bool IsAvailable()
     {
         return StaticClass() && Member_PawnClass.IsAvailable() && Member_bOverrideSkillLevel.IsAvailable() && Member_bOverrideSkillSets.IsAvailable()

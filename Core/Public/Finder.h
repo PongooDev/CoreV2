@@ -671,6 +671,10 @@ namespace Finder
     // UFortKismetLibrary::GiveItemToInventoryOwner, which gives the controller the ghost mode item. Null on builds without
     // StartGhostMode.
     uint8_t* StartGhostModeGiveItemCall();
+    // From 11.31 (11.00 passes the BotData's CharacterCustomization loadout straight on): UFortServerBotManagerAthena::
+    // SpawnBot's call to the stripped fill of the bot's loadout from its BotData, gated on bOverrideCharacterCustomization
+    // (OverrideMask, the reflected bit). Null where the build has no such call.
+    uint8_t* SpawnBotCosmeticLoadoutCall(uint8_t OverrideMask);
     // From 6.01 (Disco Domination): the call to the stripped UFortKismetLibrary::K2_SpawnPickupInWorld in
     // AFortAthenaMutator_Disco's AFortGameModeAthena_OnPawnDeathBeforeRespawning, which drops a share of a dead player's
     // ammo while the mode respawns its players. SpawnPickupInWorld: the UFunction, still with the game's exec. Null on

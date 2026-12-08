@@ -380,8 +380,22 @@ namespace
         RequireAddress(L"GNames", reinterpret_cast<uintptr_t&>(Natives::GNames), GNames);
 
         const uintptr_t LogInit = First(Finder::StringRefs(L"LogInit"));
-        const uintptr_t CategoryCtor = Finder::NextCall(LogInit, 0x40);
-        const uintptr_t Construct = Finder::NextCall(CategoryCtor, 0x40);
+        uintptr_t CategoryCtor = Finder::NextCall(LogInit, 0x40);
+        uintptr_t Construct = Finder::NextCall(CategoryCtor, 0x40);
+        // 12.00 (CL-11556442) builds the category's name first and passes it by reference: lea rdx, L"LogInit"; lea rcx,
+        // [rsp+..] (48 8D 4C 24); call FName::FName (0x29D7AE0); ...; lea rcx, LogInit; call FLogCategoryBase::
+        // FLogCategoryBase(const FName&, ..) (0x2918CA0). Before, the constructor took the TCHAR* and called FName::FName.
+        if (LogInit && Byte(LogInit) == 0x48 && Byte(LogInit + 7) == 0x48 && Byte(LogInit + 8) == 0x8D && Byte(LogInit + 9) == 0x4C && Byte(LogInit + 10) == 0x24)
+        {
+            const uintptr_t NameCall = FindRawCall(LogInit + 7, LogInit + 0x20);
+            const uintptr_t CategoryCall = NameCall ? FindRawCall(NameCall + 5, NameCall + 0x30) : 0;
+            if (CategoryCall)
+            {
+                Construct = Finder::RelativeTarget(NameCall, 1, 5);
+                CategoryCtor = Finder::RelativeTarget(CategoryCall, 1, 5);
+                Natives::bLogCategoryTakesName = true;
+            }
+        }
         Require(L"FName::FName", Natives::FName_Construct, Construct);
         Require(L"FLogCategoryBase::FLogCategoryBase", Natives::FLogCategoryBase_FLogCategoryBase, CategoryCtor);
     }
@@ -6987,6 +7001,18 @@ uintptr_t Finder::LogCategory(const wchar_t* CategoryName)
     const uintptr_t Constructor = reinterpret_cast<uintptr_t>(Natives::FLogCategoryBase_FLogCategoryBase);
     for (const uintptr_t Ref : Finder::StringRefs(CategoryName))
     {
+        if (Natives::bLogCategoryTakesName && Constructor)
+        {
+            // 12.00: the constructor is the second call (after FName::FName), with lea rcx, Category just before it.
+            const uintptr_t NameCall = FindRawCall(Ref + 7, Ref + 0x20);
+            const uintptr_t CategoryCall = NameCall ? FindRawCall(NameCall + 5, NameCall + 0x30) : 0;
+            const uintptr_t Lea = CategoryCall && Finder::RelativeTarget(CategoryCall, 1, 5) == Constructor ? FindInstruction(NameCall + 5, CategoryCall, { 0x48, 0x8D, 0x0D }) : 0;
+            if (Lea)
+            {
+                return Finder::RelativeTarget(Lea, 3, 7);
+            }
+            continue;
+        }
         if (!Constructor || Finder::NextCall(Ref, 0x20) != Constructor)
         {
             continue;

@@ -246,6 +246,9 @@ namespace Natives
 
     inline void (*FMsg_Logf_Internal)(const char* File, int32_t Line, const FName& Category, int32_t Verbosity, const wchar_t* Format, ...) = nullptr;
     inline void (*FLogCategoryBase_FLogCategoryBase)(FLogCategoryBase* This, const wchar_t* CategoryName, uint8_t InDefaultVerbosity, uint8_t InCompileTimeVerbosity) = nullptr;
+    // 12.00 (CL-11556442) on: the constructor takes the category as const FName& (0x2918CA0), so the slot above holds
+    // FLogCategoryBase(FLogCategoryBase*, const FName&, uint8_t, uint8_t) instead.
+    inline bool bLogCategoryTakesName = false;
     inline void (*FDebug_AssertFailed)(const char* Expr, const char* File, int32_t Line, const wchar_t* Format, ...) = nullptr;
     inline void (*LowLevelFatalErrorHandler)(const char* File, int32_t Line, const wchar_t* Format, ...) = nullptr;
 

@@ -30,7 +30,15 @@ const FLogCategoryBase* FLogCategoryBinding::Get() const
     }
 
     FLogCategoryBase* Constructed = reinterpret_cast<FLogCategoryBase*>(Storage);
-    Natives::FLogCategoryBase_FLogCategoryBase(Constructed, CategoryName, DefaultVerbosity, CompileTimeVerbosity);
+    if (Natives::bLogCategoryTakesName)
+    {
+        const FName CategoryFName(CategoryName);
+        reinterpret_cast<void (*)(FLogCategoryBase*, const FName&, uint8_t, uint8_t)>(Natives::FLogCategoryBase_FLogCategoryBase)(Constructed, CategoryFName, DefaultVerbosity, CompileTimeVerbosity);
+    }
+    else
+    {
+        Natives::FLogCategoryBase_FLogCategoryBase(Constructed, CategoryName, DefaultVerbosity, CompileTimeVerbosity);
+    }
     Category = Constructed;
     return Category;
 }

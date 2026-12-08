@@ -22479,10 +22479,10 @@ bool Finder::ResolveItemCollectorGrantOutputLive(UObject* CollectorDefault, UCla
     const uintptr_t Deposit = InteractCalls.empty() ? 0 : InteractCalls.front().second;
     const uintptr_t DepositEnd = IsInText(Deposit) ? Finder::FunctionEnd(Deposit) : 0;
 
-    const auto LeaTargets = [](uintptr_t Begin, uintptr_t End)
+    const auto LeaTargets = [](uintptr_t Begin, uintptr_t End, uint8_t ModRm = 0x05)
     {
         std::vector<uintptr_t> Targets;
-        for (uintptr_t Lea = End ? FindInstruction(Begin, End, { 0x48, 0x8D, 0x05 }) : 0; Lea; Lea = FindInstruction(Lea + 1, End, { 0x48, 0x8D, 0x05 }))
+        for (uintptr_t Lea = End ? FindInstruction(Begin, End, { 0x48, 0x8D, ModRm }) : 0; Lea; Lea = FindInstruction(Lea + 1, End, { 0x48, 0x8D, ModRm }))
         {
             Targets.push_back(Finder::RelativeTarget(Lea, 3, 7));
         }
@@ -22512,7 +22512,12 @@ bool Finder::ResolveItemCollectorGrantOutputLive(UObject* CollectorDefault, UCla
         {
             return false;
         }
-        const std::vector<uintptr_t> CopyVTables = LeaTargets(CreateCopy, CreateCopyEnd);
+        std::vector<uintptr_t> CopyVTables = LeaTargets(CreateCopy, CreateCopyEnd);
+        // 12.00 (CL-11556442; vtable 0x5A2CAE8, CreateCopy slot 8 0x19FA1F0) loads both vtables into rcx: lea rcx, [rip+X].
+        if (CopyVTables.empty() || CopyVTables.back() != Candidate)
+        {
+            CopyVTables = LeaTargets(CreateCopy, CreateCopyEnd, 0x0D);
+        }
         if (CopyVTables.empty() || CopyVTables.back() != Candidate)
         {
             return false;

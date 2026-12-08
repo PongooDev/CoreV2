@@ -22292,6 +22292,8 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
             // cmp byte ptr [reg], 1; from r13 it takes a displacement (11.10 CL-9901083 0x187D932: 41 80 7D 00 01)
             bChecksType |= Opcode == 0x80 && (ModRm & 0xF8) == 0x38 && Base != 0x04 && Base != 0x05 && Byte(Site + 2) == 0x01;
             bChecksType |= Opcode == 0x80 && ModRm == 0x7D && Byte(Site - 1) == 0x41 && Byte(Site + 2) == 0x00 && Byte(Site + 3) == 0x01;
+            // from r12 it takes a SIB byte (12.00 CL-11556442 slot 4, 0x1DF8509: 41 80 3C 24 01)
+            bChecksType |= Opcode == 0x80 && ModRm == 0x3C && Byte(Site - 1) == 0x41 && Byte(Site + 2) == 0x24 && Byte(Site + 3) == 0x01;
             // cmp [reg + disp32], reg8 (or an imm8)
             bChecksPickedUp |= (Opcode == 0x38 || Opcode == 0x80) && (ModRm & 0xC0) == 0x80 && Base != 0x04 && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(PickedUpDisplacement);
         }

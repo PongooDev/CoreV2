@@ -30,7 +30,9 @@ namespace
     // Where an exec's direct calls and tail jumps lead, and through a lone jmp (11.40's OnRep_Ready exec calls
     // 0x...9AAFB40, a jmp to the body 0x...9AB76A0). A leaf exec without .pdata of its own (11.40's OnCalendarUpdated,
     // 0x...A7A07F0: steps Code, then jmp to the body) isn't decoded as a function: its first bytes are read instead,
-    // taking only rel32 targets that start a function.
+    // taking only rel32 targets that start a function or are a lone jmp to one. 11.50's and 12.00's OnRep_Ready exec
+    // is such a leaf whose jmp goes to a jmp thunk without .pdata (12.00 0x2890AE0 -> 0x1B2D3B0 -> body 0x1B355B0,
+    // which BeginPlay 0x1B1C530 calls directly; 11.50 0x2633F40 -> 0x193E950 -> 0x19464B0).
     TArray<uintptr_t> ExecTargets(FNativeFuncPtr Exec)
     {
         TArray<uintptr_t> Targets;
@@ -52,7 +54,9 @@ namespace
             {
                 const uint8_t Opcode = *reinterpret_cast<const uint8_t*>(At);
                 const uintptr_t Target = Opcode == 0xE8 || Opcode == 0xE9 ? Finder::RelativeTarget(At, 1, 5) : 0;
-                if (Target && Finder::FunctionStart(Target) == Target)
+                const bool bThunk = Target && Finder::IsReadable(reinterpret_cast<const void*>(Target), 5) && *reinterpret_cast<const uint8_t*>(Target) == 0xE9
+                    && Finder::FunctionStart(Finder::RelativeTarget(Target, 1, 5)) == Finder::RelativeTarget(Target, 1, 5);
+                if (Target && (Finder::FunctionStart(Target) == Target || bThunk))
                 {
                     Targets.AddUnique(Target);
                 }
@@ -161,6 +165,13 @@ void UQuestInteractableComponent::UpdateServerAvailability()
         || !OptionalIsSet(reinterpret_cast<UObject*>(this), CalendarEventActiveOffset, bCalendarAllows))
     {
         return;
+    }
+    // The native stores whether the seasonal event manager's active flags hold CalendarEnableEvent (12.00 0x202CE10, a
+    // set lookup), so an empty name is never active. Best guess at the stripped server step: an empty name is no
+    // calendar gate. Every 12.00 XP coin has none (the weekly quest itself gates them), and they would all go otherwise.
+    if (Member_CalendarEnableEvent.IsAvailable() && CalendarEnableEvent.Len() == 0)
+    {
+        bCalendarAllows = true;
     }
     if (bPlaylistAllows && bCalendarAllows)
     {

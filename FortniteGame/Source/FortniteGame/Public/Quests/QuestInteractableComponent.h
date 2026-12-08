@@ -18,6 +18,8 @@ class UQuestInteractableComponent : public USceneComponent
     DefineUProperty(FMulticastScriptDelegate, Unavailable)
     DefineUProperty(bool, bReady)
     DefineUProperty(bool, bDestroyActorWhenUnavailable)
+    // 11.40/11.50's coins name LTE_CoinCollectXP; 12.00's (Apollo_ItemCollect's quest_s12_xpcoins_*) name none.
+    DefineOptionalUProperty(FString, CalendarEnableEvent)
     DefineUFunction(OnPlaylistDataReady)
     DefineUFunction(OnCalendarUpdated)
     DefineUFunction(OnRep_Ready)

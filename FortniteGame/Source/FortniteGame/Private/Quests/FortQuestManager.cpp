@@ -1739,6 +1739,32 @@ namespace
         Delegate.ProcessMulticastDelegate(Params.GetData());
     }
 
+    // 11.00 on: the Accolade stat event of an earned accolade, which the challenges' Accolade rows count: 11.x's and 12.00's
+    // accolade_first_elimination (source Accolade.Metadata.AdditionalStatEvent.FirstElim), accolade_weapon_specialist
+    // (a condition on the AdditionalStatEvent.*Specialist source tags), 12.00's 58 accolade_* objectives. The rows have no
+    // target tags; the source tags they ask for are the accolade definition's GameplayTags (AccoladeId_017_First_Elimination:
+    // Accolade.Metadata.Combat, Accolade.Metadata.AdditionalStatEvent.FirstElim). No build keeps a sender (no stripped
+    // typed-wrapper call loads the Accolade type, and 12.00's OnXPEvent 0x187A6C0 only replicates the popup and keeps the
+    // accolade); best guess at Epic's place: the grant of the XP event, as 21.40's UFortQuestManagerComponent_Athena
+    // grants it from CheckForXPTriggerOnStatEvent. The XP table has no Accolade rows, so it earns no further XP event.
+    // It runs inside the event that earned the accolade: the sender's per-event results are kept for that event.
+    void SendAccoladeStatEvent(UFortQuestManager* QuestManager, UFortAccoladeItemDefinition* Definition)
+    {
+        static const uint8_t AccoladeType = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"Accolade");
+        if (AccoladeType == Reflection::InvalidEnumValue || !QuestManager || !Definition)
+        {
+            return;
+        }
+        const bool bFlushed = bLastEventFlushed;
+        const bool bMatched = bLastEventMatchedObjective;
+        const bool bCompleted = bLastEventCompletedObjective;
+        const FGameplayTagContainer NoTargetTags;
+        QuestManager->SendNamedStatEvent(L"Accolade", Definition, NoTargetTags, Definition->GameplayTags, 1, false);
+        bLastEventFlushed = bFlushed;
+        bLastEventMatchedObjective = bMatched;
+        bLastEventCompletedObjective = bCompleted;
+    }
+
     // The XP event a row earns: the accolade's XP goes to the registered XP component's totals by the accolade's kind
     // (Accolade.Metadata.Combat, Survival, BonusMedals; the rest as match XP) through OnXpValueDeltasUpdate, then to its
     // OnXPEvent through OnObjectiveStatXPGranted, which shows the popup and keeps the accolade for the match's report
@@ -1785,6 +1811,7 @@ namespace
         BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), EventXp, TotalXp, Accolade, Rested, RestXP - Rested);
         Log::Info(L"XP events: {} earned {} ({} XP{}, {} XP in the match)", XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(),
             Definition->GetName().ToStdString(), EventXp, Rested > 0 ? std::format(L", {} of it Supercharged, {} left", Rested, RestXP - Rested) : std::wstring(), TotalXp);
+        SendAccoladeStatEvent(QuestManager, Definition);
     }
 
     // 11.00 (CL-9603448): Chapter 2's XP events (the medals, the accolades and their popups) come from the stat events,

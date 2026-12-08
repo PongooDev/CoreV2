@@ -200,6 +200,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\SharedPointerInternals.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\Char.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\Function.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\ValueOrError.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\Sorting.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\TypeHash.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\UnrealTemplate.h" />
@@ -220,6 +221,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\ObjectMacros.h" />
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\ScriptDelegates.h" />
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\ScriptInterface.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\StructOnScope.h" />
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\SparseDelegate.h" />
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\Stack.h" />
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\UObjectArray.h" />

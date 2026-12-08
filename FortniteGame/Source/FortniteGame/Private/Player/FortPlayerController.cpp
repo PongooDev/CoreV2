@@ -3643,7 +3643,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     // Core-Backend #145) sets their kill count, for trying what reads it. "stoptimer [on | off]" and "resumetimer" (#186)
     // stop and resume Save the World's mission timer, for every player in the world.
     using FCoreCommand = void (UFortCheatManager::*)(const FString&);
-    static constexpr std::pair<const wchar_t*, FCoreCommand> CoreCommands[] = {
+    static constexpr TPair<const wchar_t*, FCoreCommand> CoreCommands[] = {
         { L"spawnactor", &UFortCheatManager::SpawnActor },
         { L"spawn", &UFortCheatManager::SpawnActor },
         { L"spawnbot", &UFortCheatManager::SpawnBot },
@@ -3692,44 +3692,56 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
         { L"disguise", &UFortCheatManager::Disguise },
         { L"undisguise", &UFortCheatManager::Undisguise },
     };
-    static constexpr auto IsCoreCommand = [](const std::wstring& Candidate)
+    static constexpr auto IsCoreCommand = [](const FString& Candidate)
     {
-        return Candidate == L"corecheats" || Candidate == L"help"
-            || std::any_of(std::begin(CoreCommands), std::end(CoreCommands), [&Candidate](const auto& Entry) { return Candidate == Entry.first; });
+        if (Candidate.Equals(TEXT("corecheats")) || Candidate.Equals(TEXT("help")))
+        {
+            return true;
+        }
+        for (const TPair<const wchar_t*, FCoreCommand>& Entry : CoreCommands)
+        {
+            if (Candidate.Equals(Entry.Key))
+            {
+                return true;
+            }
+        }
+        return false;
     };
+    const auto IsSpaceOrTab = [](wchar_t Char) { return Char == L' ' || Char == L'\t'; };
 
     // "set" and "toggle" may be left out (#155): "healthpercent 50", "infiniteammo", "safezoneradius 500". A name that is
     // a command itself stays one; the line goes on with the full name.
-    const std::wstring TypedLine = Command.ToStdString();
-    const size_t TypedStart = TypedLine.find_first_not_of(L" \t");
-    const size_t TypedEnd = TypedStart == std::wstring::npos ? std::wstring::npos : TypedLine.find_first_of(L" \t", TypedStart);
-    if (TypedStart != std::wstring::npos)
+    const FString TypedLine = Command;
+    const int32_t TypedStart = TypedLine.IndexOfByPredicate([&IsSpaceOrTab](wchar_t Char) { return !IsSpaceOrTab(Char); });
+    if (TypedStart != INDEX_NONE)
     {
-        const std::wstring Typed = TypedLine.substr(TypedStart, TypedEnd == std::wstring::npos ? std::wstring::npos : TypedEnd - TypedStart);
-        const std::wstring Resolved = UFortCheatManager::ResolveCommandName(Runner, Typed, IsCoreCommand);
-        if (_wcsicmp(Resolved.c_str(), Typed.c_str()) != 0)
+        const int32_t TypedLength = TypedLine.RightChop(TypedStart).IndexOfByPredicate(IsSpaceOrTab);
+        const int32_t TypedEnd = TypedLength == INDEX_NONE ? INDEX_NONE : TypedStart + TypedLength;
+        const FString Typed = TypedEnd == INDEX_NONE ? TypedLine.Mid(TypedStart) : TypedLine.Mid(TypedStart, TypedEnd - TypedStart);
+        const FString Resolved = UFortCheatManager::ResolveCommandName(Runner, Typed, IsCoreCommand);
+        if (!Resolved.Equals(Typed, ESearchCase::IgnoreCase))
         {
-            Command = FString((Resolved + (TypedEnd == std::wstring::npos ? std::wstring() : TypedLine.substr(TypedEnd))).c_str());
-            UE_LOG(LogFort, Log, TEXT("ServerCheat: \"%s\" is \"%s\""), Typed.c_str(), Resolved.c_str());
+            Command = Resolved + (TypedEnd == INDEX_NONE ? FString() : TypedLine.Mid(TypedEnd));
+            UE_LOG(LogFort, Log, TEXT("ServerCheat: \"%s\" is \"%s\""), *Typed, *Resolved);
         }
     }
 
     // Core's own command lists the cheats it supports (#101); "help" is its other name (#863).
-    const std::wstring Line = Command.ToStdString();
-    const size_t NameEnd = Line.find_first_of(L" \t");
-    const std::wstring Name = Line.substr(0, NameEnd);
-    if (_wcsicmp(Name.c_str(), L"corecheats") == 0 || _wcsicmp(Name.c_str(), L"help") == 0)
+    const FString Line = Command;
+    const int32_t NameEnd = Line.IndexOfByPredicate(IsSpaceOrTab);
+    const FString Name = NameEnd == INDEX_NONE ? Line : Line.Left(NameEnd);
+    if (Name.Equals(TEXT("corecheats"), ESearchCase::IgnoreCase) || Name.Equals(TEXT("help"), ESearchCase::IgnoreCase))
     {
         if (UFortCheatManager* FortCheatManager = Cast<UFortCheatManager>(static_cast<UObject*>(CheatManager)))
         {
-            FortCheatManager->ListCoreCheats(FString(NameEnd == std::wstring::npos ? L"" : Line.c_str() + NameEnd));
+            FortCheatManager->ListCoreCheats(NameEnd == INDEX_NONE ? FString() : Line.Mid(NameEnd));
         }
         return;
     }
 
     for (const auto& [CommandName, Run] : CoreCommands)
     {
-        if (_wcsicmp(Name.c_str(), CommandName) != 0)
+        if (!Name.Equals(CommandName, ESearchCase::IgnoreCase))
         {
             continue;
         }
@@ -3740,7 +3752,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
             {
                 UFortCheatManager::ReplyTo = this;
             }
-            (FortCheatManager->*Run)(FString(NameEnd == std::wstring::npos ? L"" : Line.c_str() + NameEnd));
+            (FortCheatManager->*Run)(NameEnd == INDEX_NONE ? FString() : Line.Mid(NameEnd));
             UFortCheatManager::ReplyTo = PreviousReplyTo;
         }
         else
@@ -3788,7 +3800,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     // #855: AFortPlayerController::Suicide (11.00 0x1B3D480) sends ServerSuicide only while the controller is in
     // NAME_Playing (ServerSuicide_Implementation logs when it runs), and the pawn's suicide (0x1AE26B0 -> 0x1AC2B60) and
     // ForceKill (0x1AA6BB0) do nothing unless the server's pawn has ROLE_Authority. This says which a dud suicide met.
-    if (_wcsicmp(Name.c_str(), L"suicide") == 0)
+    if (Name.Equals(TEXT("suicide"), ESearchCase::IgnoreCase))
     {
         const UProperty* StateProperty = AController::StaticClass()->FindPropertyByName(FName(L"StateName", FNAME_Find));
         const FName* State = StateProperty ? reinterpret_cast<const FName*>(reinterpret_cast<const uint8_t*>(Runner) + StateProperty->GetOffset_ForInternal()) : nullptr;

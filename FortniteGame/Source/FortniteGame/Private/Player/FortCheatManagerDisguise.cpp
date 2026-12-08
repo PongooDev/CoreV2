@@ -28,6 +28,9 @@
 #include "Heroes/FortHeroType.h"
 #include "Kismet/GameplayStatics.h"
 #include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
+#include "Misc/Char.h"
+#include "Misc/Optional.h"
 #include "Natives.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
@@ -37,22 +40,19 @@
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "Templates/UnrealTemplate.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/ScriptInterface.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
 
-#include <algorithm>
 #include <chrono>
-#include <cmath>
-#include <cwctype>
-#include <memory>
-#include <optional>
-#include <string>
-#include <vector>
+#include <cwchar>
+#include <utility>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortDisguise, Log, All);
 
@@ -66,46 +66,47 @@ namespace
     // Shared helpers
     // ------------------------------------------------------------------------------------------------------------------
 
-    std::wstring Lower(std::wstring_view Text)
-    {
-        std::wstring Result(Text);
-        std::transform(Result.begin(), Result.end(), Result.begin(), [](wchar_t Char) { return static_cast<wchar_t>(std::towlower(Char)); });
-        return Result;
-    }
-
     // Lower case without spaces, underscores or quotes.
-    std::wstring Simplified(std::wstring_view Text)
+    FString Simplified(const FString& Text)
     {
-        std::wstring Result;
-        for (const wchar_t Char : Text)
+        FString Result;
+        for (int32_t Index = 0; Index < Text.Len(); ++Index)
         {
+            const wchar_t Char = Text[Index];
             if (Char != L' ' && Char != L'_' && Char != L'"' && Char != L'\'')
             {
-                Result += static_cast<wchar_t>(std::towlower(Char));
+                Result.AppendChar(FChar::ToLower(Char));
             }
         }
         return Result;
     }
 
-    TArray<std::wstring> SplitWords(std::wstring_view Line)
+    // The line's words, split at whitespace, without their quotes.
+    TArray<FString> SplitWords(const FString& Line)
     {
-        TArray<std::wstring> Words;
-        for (size_t Start = 0; Start < Line.size();)
+        TArray<FString> Words;
+        for (int32_t Start = 0; Start < Line.Len();)
         {
-            while (Start < Line.size() && std::iswspace(Line[Start]))
+            while (Start < Line.Len() && FChar::IsWhitespace(Line[Start]))
             {
                 ++Start;
             }
-            size_t End = Start;
-            while (End < Line.size() && !std::iswspace(Line[End]))
+            int32_t End = Start;
+            while (End < Line.Len() && !FChar::IsWhitespace(Line[End]))
             {
                 ++End;
             }
             if (End > Start)
             {
-                std::wstring Word(Line.substr(Start, End - Start));
-                std::erase_if(Word, [](wchar_t Char) { return Char == L'"' || Char == L'\''; });
-                if (!Word.empty())
+                FString Word;
+                for (int32_t Index = Start; Index < End; ++Index)
+                {
+                    if (Line[Index] != L'"' && Line[Index] != L'\'')
+                    {
+                        Word.AppendChar(Line[Index]);
+                    }
+                }
+                if (!Word.IsEmpty())
                 {
                     Words.Add(std::move(Word));
                 }
@@ -116,20 +117,20 @@ namespace
     }
 
     // A package path names the asset of the same name: /Game/Athena/Heroes/HID_X is /Game/Athena/Heroes/HID_X.HID_X.
-    std::wstring ObjectPathOf(const std::wstring& Path)
+    FString ObjectPathOf(const FString& Path)
     {
-        const size_t Slash = Path.rfind(L'/');
-        if (Slash != std::wstring::npos && Path.find(L'.', Slash) == std::wstring::npos)
+        int32_t Slash = INDEX_NONE;
+        if (Path.FindLastChar(L'/', Slash) && Path.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromStart, Slash) == INDEX_NONE)
         {
-            return Path + L"." + Path.substr(Slash + 1);
+            return Path + TEXT(".") + Path.Mid(Slash + 1);
         }
         return Path;
     }
 
     template <typename T>
-    T* LoadQuietly(const std::wstring& Path)
+    T* LoadQuietly(const FString& Path)
     {
-        return T::StaticClass() ? LoadObject<T>(nullptr, ObjectPathOf(Path).c_str(), nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet)) : nullptr;
+        return T::StaticClass() ? LoadObject<T>(nullptr, *ObjectPathOf(Path), nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet)) : nullptr;
     }
 
     FVector ActorLocation(const AActor* Actor)
@@ -196,9 +197,9 @@ namespace
     }
 
     // The heroes and outfits the asset manager lists (the primary asset types "Hero" and "AthenaCharacter"), loaded or not.
-    TArray<std::pair<std::wstring, std::wstring>> ListHeroAssets()
+    TArray<TPair<FString, FString>> ListHeroAssets()
     {
-        TArray<std::pair<std::wstring, std::wstring>> Assets;
+        TArray<TPair<FString, FString>> Assets;
         UAssetManager* Manager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
         for (const wchar_t* Type : { L"Hero", L"AthenaCharacter" })
         {
@@ -209,7 +210,7 @@ namespace
             }
             for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
             {
-                Assets.Emplace(AssetDataList[Index].AssetName.ToString().ToStdString(), AssetDataList[Index].ObjectPath.ToString().ToStdString());
+                Assets.Add({ AssetDataList[Index].AssetName.ToString(), AssetDataList[Index].ObjectPath.ToString() });
             }
         }
         return Assets;
@@ -217,83 +218,83 @@ namespace
 
     // Where the game keeps a hero or an outfit of this name: Battle Royale's outfits and heroes, and Save the World's
     // heroes by class (HID_Ninja_007_R_T01 under /Game/Heroes/Ninja/ItemDefinition).
-    TArray<std::wstring> GuessHeroPaths(const std::wstring& Name)
+    TArray<FString> GuessHeroPaths(const FString& Name)
     {
-        const std::wstring Wanted = Lower(Name);
-        TArray<std::wstring> Paths;
-        if (Wanted.starts_with(L"cid_"))
+        const FString Wanted = Name.ToLower();
+        TArray<FString> Paths;
+        if (Wanted.StartsWith(TEXT("cid_"), ESearchCase::CaseSensitive))
         {
-            Paths.Add(L"/Game/Athena/Items/Cosmetics/Characters/" + Name);
+            Paths.Add(TEXT("/Game/Athena/Items/Cosmetics/Characters/") + Name);
         }
-        if (Wanted.starts_with(L"hid_"))
+        if (Wanted.StartsWith(TEXT("hid_"), ESearchCase::CaseSensitive))
         {
-            Paths.Add(L"/Game/Athena/Heroes/" + Name);
-            const size_t ClassEnd = Name.find(L'_', 4);
-            if (ClassEnd != std::wstring::npos)
+            Paths.Add(TEXT("/Game/Athena/Heroes/") + Name);
+            const int32_t ClassEnd = Name.Find(TEXT("_"), ESearchCase::CaseSensitive, ESearchDir::FromStart, 4);
+            if (ClassEnd != INDEX_NONE)
             {
-                Paths.Add(L"/Game/Heroes/" + Name.substr(4, ClassEnd - 4) + L"/ItemDefinition/" + Name);
+                Paths.Add(TEXT("/Game/Heroes/") + Name.Mid(4, ClassEnd - 4) + TEXT("/ItemDefinition/") + Name);
             }
             for (const wchar_t* HeroClass : { L"Commando", L"Constructor", L"Ninja", L"Outlander" })
             {
-                Paths.Add(std::wstring(L"/Game/Heroes/") + HeroClass + L"/ItemDefinition/" + Name);
+                Paths.Add(FString(TEXT("/Game/Heroes/")) + HeroClass + TEXT("/ItemDefinition/") + Name);
             }
         }
         return Paths;
     }
 
     // The hero type a "cheat hero" argument means: a path, an HID_* or CID_* name, or part of one.
-    UFortHeroType* FindHeroType(const std::wstring& Query, std::wstring& OutFound)
+    UFortHeroType* FindHeroType(const FString& Query, FString& OutFound)
     {
-        if (Query.empty())
+        if (Query.IsEmpty())
         {
             return nullptr;
         }
-        if (Query.front() == L'/')
+        if (Query[0] == L'/')
         {
             UObject* Object = LoadQuietly<UFortItemDefinition>(Query);
-            OutFound = Object ? Object->GetName().ToStdString() : std::wstring();
+            OutFound = Object ? Object->GetName() : FString();
             return AsHeroType(Object);
         }
 
         // Loaded already, by its exact name.
-        if (UFortItemDefinition* Loaded = FindObject<UFortItemDefinition>(ANY_PACKAGE, Query.c_str()))
+        if (UFortItemDefinition* Loaded = FindObject<UFortItemDefinition>(ANY_PACKAGE, *Query))
         {
             if (UFortHeroType* HeroType = AsHeroType(Loaded))
             {
-                OutFound = Loaded->GetName().ToStdString();
+                OutFound = Loaded->GetName();
                 return HeroType;
             }
         }
 
         // The asset manager's heroes and outfits, by name or (shortest first) part of it.
-        const std::wstring Wanted = Lower(Query);
-        const std::wstring WantedSimplified = Simplified(Query);
-        const TArray<std::pair<std::wstring, std::wstring>> Assets = ListHeroAssets();
-        const std::pair<std::wstring, std::wstring>* Partial = nullptr;
-        for (const auto& Asset : Assets)
+        const FString Wanted = Query.ToLower();
+        const FString WantedSimplified = Simplified(Query);
+        const TArray<TPair<FString, FString>> Assets = ListHeroAssets();
+        const TPair<FString, FString>* Partial = nullptr;
+        for (const TPair<FString, FString>& Asset : Assets)
         {
-            if (Lower(Asset.first) == Wanted)
+            if (Asset.Key.ToLower().Equals(Wanted))
             {
-                if (UFortHeroType* HeroType = AsHeroType(LoadQuietly<UFortItemDefinition>(Asset.second)))
+                if (UFortHeroType* HeroType = AsHeroType(LoadQuietly<UFortItemDefinition>(Asset.Value)))
                 {
-                    OutFound = Asset.first;
+                    OutFound = Asset.Key;
                     return HeroType;
                 }
             }
-            else if (!WantedSimplified.empty() && Simplified(Asset.first).find(WantedSimplified) != std::wstring::npos && (!Partial || Asset.first.size() < Partial->first.size()))
+            else if (!WantedSimplified.IsEmpty() && Simplified(Asset.Key).Contains(WantedSimplified, ESearchCase::CaseSensitive) && (!Partial || Asset.Key.Len() < Partial->Key.Len()))
             {
                 Partial = &Asset;
             }
         }
 
         // Where the game keeps them, for a whole name.
-        for (const std::wstring& Path : GuessHeroPaths(Query))
+        for (const FString& Path : GuessHeroPaths(Query))
         {
             if (UObject* Object = LoadQuietly<UFortItemDefinition>(Path))
             {
                 if (UFortHeroType* HeroType = AsHeroType(Object))
                 {
-                    OutFound = Object->GetName().ToStdString();
+                    OutFound = Object->GetName();
                     return HeroType;
                 }
             }
@@ -301,28 +302,28 @@ namespace
 
         if (Partial)
         {
-            if (UFortHeroType* HeroType = AsHeroType(LoadQuietly<UFortItemDefinition>(Partial->second)))
+            if (UFortHeroType* HeroType = AsHeroType(LoadQuietly<UFortItemDefinition>(Partial->Value)))
             {
-                OutFound = Partial->first;
+                OutFound = Partial->Key;
                 return HeroType;
             }
         }
 
         // Part of the name of a hero already loaded.
         UFortHeroType* Best = nullptr;
-        if (!UFortHeroType::StaticClass() || WantedSimplified.empty())
+        if (!UFortHeroType::StaticClass() || WantedSimplified.IsEmpty())
         {
             return nullptr;
         }
         for (TObjectIterator<UFortHeroType> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
         {
-            const std::wstring Name = It->GetName().ToStdString();
-            if (!WantedSimplified.empty() && Simplified(Name).find(WantedSimplified) != std::wstring::npos && (!Best || Name.size() < Best->GetName().ToStdString().size()))
+            const FString Name = It->GetName();
+            if (!WantedSimplified.IsEmpty() && Simplified(Name).Contains(WantedSimplified, ESearchCase::CaseSensitive) && (!Best || Name.Len() < Best->GetName().Len()))
             {
                 Best = *It;
             }
         }
-        OutFound = Best ? Best->GetName().ToStdString() : std::wstring();
+        OutFound = Best ? Best->GetName() : FString();
         return Best;
     }
 
@@ -351,7 +352,7 @@ namespace
                     FFortSpecializationSlot& Slot = (*Slots)[Index];
                     const TAssetPtr<UFortAbilityKit>& GrantedKit = Slot.GrantedAbilityKit;
                     const TAssetPtr<UFortAbilityKit>& RemovedKit = Slot.RemovedAbilityKit;
-                    if (UFortAbilityKit* Kit = GrantedKit.LoadSynchronous(); Kit && std::find(Granted.begin(), Granted.end(), Kit) == Granted.end())
+                    if (UFortAbilityKit* Kit = GrantedKit.LoadSynchronous(); Kit && !Granted.Contains(Kit))
                     {
                         Granted.Add(Kit);
                     }
@@ -362,7 +363,7 @@ namespace
                 }
             }
         }
-        Granted.RemoveAll([&Removed](UFortAbilityKit* Kit) { return std::find(Removed.begin(), Removed.end(), Kit) != Removed.end(); });
+        Granted.RemoveAll([&Removed](UFortAbilityKit* Kit) { return Removed.Contains(Kit); });
         return Granted;
     }
 
@@ -370,7 +371,7 @@ namespace
     // the type, which SetHeroType takes the character parts from, at the type's highest level, with every perk.
     UFortHero* CreateHero(UFortHeroType* HeroType)
     {
-        const int32_t Level = UFortHeroType::HasMaxLevel() ? std::max(static_cast<int32_t>(HeroType->MaxLevel), 1) : 1;
+        const int32_t Level = UFortHeroType::HasMaxLevel() ? FMath::Max(static_cast<int32_t>(HeroType->MaxLevel), 1) : 1;
         UFortItem* Item = HeroType->CreateTemporaryItemInstanceBP(1, Level);
         UFortHero* Hero = Item && UFortHero::StaticClass() ? Cast<UFortHero>(reinterpret_cast<UObject*>(Item)) : nullptr;
         if (!Hero)
@@ -473,7 +474,7 @@ namespace
             for (int32_t Index = 0; Index < ClassKits.Num(); ++Index)
             {
                 const TAssetPtr<UFortAbilityKit>& InherentKit = ClassKits[Index].InherentAbilityKit;
-                if (UFortAbilityKit* Kit = InherentKit.LoadSynchronous(); Kit && std::find(Kits.begin(), Kits.end(), Kit) == Kits.end())
+                if (UFortAbilityKit* Kit = InherentKit.LoadSynchronous(); Kit && !Kits.Contains(Kit))
                 {
                     Kits.Add(Kit);
                 }
@@ -486,15 +487,15 @@ namespace
     struct FSkin
     {
         TWeakObjectPtr<AFortPlayerController> Controller;
-        std::wstring HeroTypePath;
+        FString HeroTypePath;
     };
     TArray<FSkin> Skins;
 
     FSkin* FindSkin(const AFortPlayerController* PlayerController)
     {
         Skins.RemoveAll([](const FSkin& Skin) { return !Skin.Controller.IsValid(); });
-        auto Found = std::find_if(Skins.begin(), Skins.end(), [PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
-        return Found != Skins.end() ? &*Found : nullptr;
+        auto Found = Skins.FindByPredicate([PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
+        return Found;
     }
 
     // ------------------------------------------------------------------------------------------------------------------
@@ -744,7 +745,7 @@ namespace
         TWeakObjectPtr<APawn> Original;
         // The prop, the carrier, the puppet or the possessed pawn.
         TWeakObjectPtr<AActor> Actor;
-        std::wstring Name;
+        FString Name;
         TArray<TWeakObjectPtr<AActor>> HiddenWeapons;
         // Possessed: where the disguise last stood, and the player's own pawn as it was.
         FVector LastLocation;
@@ -773,8 +774,8 @@ namespace
 
     FDisguise* FindDisguise(const AFortPlayerController* PlayerController)
     {
-        auto Found = std::find_if(Disguises.begin(), Disguises.end(), [PlayerController](const FDisguise& Disguise) { return Disguise.Controller.Get() == PlayerController; });
-        return Found != Disguises.end() ? &*Found : nullptr;
+        auto Found = Disguises.FindByPredicate([PlayerController](const FDisguise& Disguise) { return Disguise.Controller.Get() == PlayerController; });
+        return Found;
     }
 
     void Tell(AFortPlayerController* PlayerController, const FString& Message)
@@ -1079,13 +1080,13 @@ namespace
             if (!Original || Current != Original || IsDeadPawn(Original))
             {
                 EndShownDisguise(Disguise);
-                Tell(PlayerController, FString::Printf(TEXT("You are no longer disguised as %s"), Disguise.Name.c_str()));
+                Tell(PlayerController, FString::Printf(TEXT("You are no longer disguised as %s"), *Disguise.Name));
                 return false;
             }
             if (!Actor || (Disguise.Kind == EDisguiseKind::Puppet && IsDeadPawn(static_cast<APawn*>(Actor))))
             {
                 EndShownDisguise(Disguise);
-                Tell(PlayerController, FString::Printf(TEXT("Your %s is gone: you can be seen again"), Disguise.Name.c_str()));
+                Tell(PlayerController, FString::Printf(TEXT("Your %s is gone: you can be seen again"), *Disguise.Name));
                 return false;
             }
             if (!Original->bHidden)
@@ -1112,7 +1113,7 @@ namespace
             {
                 Original->K2_DestroyActor();
             }
-            Tell(PlayerController, FString::Printf(TEXT("Your %s died, and you with it"), Disguise.Name.c_str()));
+            Tell(PlayerController, FString::Printf(TEXT("Your %s died, and you with it"), *Disguise.Name));
             return false;
         }
 
@@ -1125,13 +1126,13 @@ namespace
             {
                 Original->K2_DestroyActor();
             }
-            Tell(PlayerController, FString::Printf(TEXT("Your %s stayed on the island: you board the aircraft as yourself"), Disguise.Name.c_str()));
+            Tell(PlayerController, FString::Printf(TEXT("Your %s stayed on the island: you board the aircraft as yourself"), *Disguise.Name));
             return false;
         }
 
         if (EndPossessedDisguise(Disguise))
         {
-            Tell(PlayerController, FString::Printf(TEXT("Your %s is gone: you are yourself again"), Disguise.Name.c_str()));
+            Tell(PlayerController, FString::Printf(TEXT("Your %s is gone: you are yourself again"), *Disguise.Name));
         }
         return false;
     }
@@ -1186,7 +1187,9 @@ namespace
 
     void UnbindActorEnds(UFortCheatManager* CheatManager, UFunction* Destroyed, UFunction* Died, UFunction* WeaponEquipped, TArray<TWeakObjectPtr<AActor>>& BoundActors)
     {
-        for (const TWeakObjectPtr<AActor>& Known : std::exchange(BoundActors, {}))
+        TArray<TWeakObjectPtr<AActor>> PendingBoundActors;
+        Swap(PendingBoundActors, BoundActors);
+        for (const TWeakObjectPtr<AActor>& Known : PendingBoundActors)
         {
             AActor* Actor = Known.Get();
             if (!Actor || !CheatManager)
@@ -1226,7 +1229,7 @@ namespace
     // checked and followed.
     void WatchDisguises()
     {
-        for (size_t Index = 0; Index < Disguises.Num();)
+        for (int32_t Index = 0; Index < Disguises.Num();)
         {
             if (CheckDisguise(Disguises[Index]))
             {
@@ -1246,7 +1249,7 @@ namespace
     // On the next tick after one of the game's notices: the disguises it may have ended end.
     void CheckDisguises()
     {
-        for (size_t Index = 0; Index < Disguises.Num();)
+        for (int32_t Index = 0; Index < Disguises.Num();)
         {
             if (CheckDisguise(Disguises[Index]))
             {
@@ -1273,8 +1276,8 @@ namespace
     void FollowDisguises()
     {
         const auto NeedsFollowing = [](const FDisguise& Disguise) { return Disguise.Kind != EDisguiseKind::Prop && Disguise.Controller.Get(); };
-        auto Followed = std::find_if(Disguises.begin(), Disguises.end(), NeedsFollowing);
-        AFortPlayerController* PlayerController = Followed != Disguises.end() ? Followed->Controller.Get() : nullptr;
+        auto Followed = Disguises.FindByPredicate(NeedsFollowing);
+        AFortPlayerController* PlayerController = Followed ? Followed->Controller.Get() : nullptr;
         UWorld* World = PlayerController ? PlayerController->GetWorld() : nullptr;
         UWorld* TimerWorld = FollowDisguisesWorld.Get();
         if (World == TimerWorld && (World != nullptr) == FollowDisguisesHandle.IsValid())
@@ -1314,7 +1317,7 @@ namespace
         FollowDisguises();
     }
 
-    void EndDisguiseAt(size_t Index)
+    void EndDisguiseAt(int32_t Index)
     {
         UnbindDisguise(Disguises[Index]);
         Disguises.RemoveAt(static_cast<int32_t>(Index));
@@ -1335,21 +1338,21 @@ namespace
         L"/Game/Building/ActorBlueprints/Containers/",
     };
 
-    std::wstring WithoutClassSuffix(std::wstring Name)
+    FString WithoutClassSuffix(FString Name)
     {
-        if (Lower(Name).ends_with(L"_c"))
+        if (Name.ToLower().EndsWith(TEXT("_c"), ESearchCase::CaseSensitive))
         {
-            Name.resize(Name.size() - 2);
+            Name = Name.LeftChop(2);
         }
         return Name;
     }
 
     // The actor class a disguise names: SpawnActor's lookup, a class of the usual directories before a loaded class
     // that only has the name in it.
-    UClass* FindDisguiseClass(const std::wstring& Query)
+    UClass* FindDisguiseClass(const FString& Query)
     {
         UClass* Found = UFortCheatManager::FindActorClass(Query);
-        if (Query.front() == L'/' || (Found && Lower(WithoutClassSuffix(Found->GetName().ToStdString())) == Lower(WithoutClassSuffix(Query))))
+        if (Query[0] == L'/' || (Found && WithoutClassSuffix(Found->GetName()).ToLower().Equals(WithoutClassSuffix(Query).ToLower())))
         {
             return Found;
         }
@@ -1363,13 +1366,13 @@ namespace
         return Found;
     }
 
-    UObject* FindStaticMesh(const std::wstring& Query)
+    UObject* FindStaticMesh(const FString& Query)
     {
         if (!UStaticMeshType::StaticClass())
         {
             return nullptr;
         }
-        return Query.front() == L'/' ? LoadQuietly<UStaticMeshType>(Query) : FindObject<UStaticMeshType>(ANY_PACKAGE, Query.c_str());
+        return Query[0] == L'/' ? LoadQuietly<UStaticMeshType>(Query) : FindObject<UStaticMeshType>(ANY_PACKAGE, *Query);
     }
 
     // The mesh an actor class shows, from its class default: a building's StaticMesh, else its root's when that is a
@@ -1398,14 +1401,14 @@ namespace
 
     // The hero whose abilities a player pawn class's disguise brings: the one the player named, else the class's usual
     // one (PlayerPawn_Ninja: a Ninja, ...).
-    UFortHeroType* HeroForPawnClass(UClass* Class, const std::wstring& Named, std::wstring& OutFound)
+    UFortHeroType* HeroForPawnClass(UClass* Class, const FString& Named, FString& OutFound)
     {
-        if (!Named.empty())
+        if (!Named.IsEmpty())
         {
             return FindHeroType(Named, OutFound);
         }
-        const std::wstring ClassName = Lower(Class->GetName().ToStdString());
-        constexpr std::pair<const wchar_t*, const wchar_t*> ClassHeroes[] = {
+        const FString ClassName = Class->GetName().ToLower();
+        constexpr TPair<const wchar_t*, const wchar_t*> ClassHeroes[] = {
             { L"ninja", L"HID_Ninja_SlashTail_UC_T01" },
             { L"constructor", L"HID_Constructor_HammerTank_UC_T01" },
             { L"outlander", L"HID_Outlander_PunchPhase_UC_T01" },
@@ -1414,7 +1417,7 @@ namespace
         };
         for (const auto& [Token, Hero] : ClassHeroes)
         {
-            if (ClassName.find(Token) != std::wstring::npos)
+            if (ClassName.Contains(Token, ESearchCase::CaseSensitive))
             {
                 return FindHeroType(Hero, OutFound);
             }
@@ -1496,7 +1499,7 @@ namespace
 void UFortCheatManager::Skin(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
-    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const TArray<FString> Words = SplitWords(Arguments);
     if (Words.Num() != 1)
     {
         Reply(TEXT("Usage: skin <HID or CID | reset> (\"skin HID_Ninja_007_R_T01\", \"skin CID_005_Athena_Commando_M_Default\", or its path)"));
@@ -1514,9 +1517,9 @@ void UFortCheatManager::Skin(const FString& Arguments)
         Reply(TEXT("This server can't set a look (AFortPlayerState::SetHeroType wasn't found)"));
         return;
     }
-    const std::wstring Query = Words[0];
+    const FString Query = Words[0];
 
-    if (Lower(Query) == L"reset" || Lower(Query) == L"default" || Lower(Query) == L"off")
+    if (Query.ToLower().Equals(TEXT("reset")) || Query.ToLower().Equals(TEXT("default")) || Query.ToLower().Equals(TEXT("off")))
     {
         // The player's own look: Battle Royale's hero (SetupHero sets it again), else the hero their pawn plays.
         Skins.RemoveAll([PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
@@ -1539,11 +1542,11 @@ void UFortCheatManager::Skin(const FString& Arguments)
         return;
     }
 
-    std::wstring Found;
+    FString Found;
     UFortHeroType* HeroType = FindHeroType(Query, Found);
     if (!HeroType)
     {
-        Reply(FString::Printf(TEXT("No hero or outfit called '%s' (an HID_* or CID_* name, or its path: /Game/Heroes/Ninja/ItemDefinition/HID_Ninja_007_R_T01)"), Query.c_str()));
+        Reply(FString::Printf(TEXT("No hero or outfit called '%s' (an HID_* or CID_* name, or its path: /Game/Heroes/Ninja/ItemDefinition/HID_Ninja_007_R_T01)"), *Query));
         return;
     }
     UFortHero* Hero = CreateHero(HeroType);
@@ -1564,9 +1567,9 @@ void UFortCheatManager::Skin(const FString& Arguments)
         Skin = &Skins[Skins.Emplace()];
         Skin->Controller = TWeakObjectPtr<AFortPlayerController>(PlayerController);
     }
-    Skin->HeroTypePath = HeroType->GetPathName().ToStdString();
+    Skin->HeroTypePath = HeroType->GetPathName();
 
-    const FString Shown = Found.empty() || Lower(Found) == Lower(HeroType->GetName().ToStdString()) ? HeroType->GetName() : FString::Printf(TEXT("%s (%s)"), Found.c_str(), *HeroType->GetName());
+    const FString Shown = Found.IsEmpty() || Found.ToLower().Equals(HeroType->GetName().ToLower()) ? HeroType->GetName() : FString::Printf(TEXT("%s (%s)"), *Found, *HeroType->GetName());
     UE_LOG(LogFortDisguise, Log, TEXT("Skin: %s wears %s (%s)"), *GetNameSafe(PlayerController), *Shown, *HeroType->GetPathName());
     Reply(FString::Printf(TEXT("You wear %s. \"cheat skin reset\" goes back"), *Shown));
 #endif
@@ -1625,27 +1628,27 @@ void UFortCheatManager::Disguise(const FString& Arguments)
     constexpr float MinScale = 0.05f;
     constexpr float MaxScale = 20.0f;
     const FString Usage = TEXT("Usage: disguise <class, path or static mesh> [scale], a scale from 0.05 to 20 (\"disguise Bathroom_ToiletBowl01\", \"disguise HuskPawn\", \"disguise PlayerPawn_Ninja [HID]\"); \"undisguise\" ends it");
-    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
+    const TArray<FString> Words = SplitWords(Arguments);
     if (Words.Num() == 0 || Words.Num() > 2)
     {
         Reply(Usage);
         return;
     }
-    if (Lower(Words[0]) == L"off")
+    if (Words[0].ToLower().Equals(TEXT("off")))
     {
         Undisguise(FString());
         return;
     }
     // The second word is a scale, or (a player pawn class) the hero whose abilities it brings.
     float Scale = 1.0f;
-    std::wstring NamedHero;
+    FString NamedHero;
     if (Words.Num() == 2)
     {
         wchar_t* End = nullptr;
-        const float Number = std::wcstof(Words[1].c_str(), &End);
+        const float Number = std::wcstof(*Words[1], &End);
         if (End && *End == L'\0')
         {
-            if (!std::isfinite(Number) || Number < MinScale || Number > MaxScale)
+            if (!FMath::IsFinite(Number) || Number < MinScale || Number > MaxScale)
             {
                 Reply(Usage);
                 return;
@@ -1676,7 +1679,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
     UObject* Mesh = Class ? nullptr : FindStaticMesh(Words[0]);
     if (!Class && !Mesh)
     {
-        Reply(FString::Printf(TEXT("No class or static mesh called '%s' (give its path, /Game/.../X, to load one that isn't yet)"), Words[0].c_str()));
+        Reply(FString::Printf(TEXT("No class or static mesh called '%s' (give its path, /Game/.../X, to load one that isn't yet)"), *Words[0]));
         return;
     }
     if (Class && !Class->IsChildOf(AActor::StaticClass()))
@@ -1686,7 +1689,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
     }
     const bool bPawnClass = Class && Class->IsChildOf(APawn::StaticClass());
     const bool bPlayerPawnClass = bPawnClass && AFortPlayerPawn::StaticClass() && Class->IsChildOf(AFortPlayerPawn::StaticClass());
-    if (!NamedHero.empty() && !bPlayerPawnClass)
+    if (!NamedHero.IsEmpty() && !bPlayerPawnClass)
     {
         Reply(Usage);
         return;
@@ -1696,11 +1699,11 @@ void UFortCheatManager::Disguise(const FString& Arguments)
         Reply(TEXT("This server can't possess another pawn (AFortPlayerController::Possess wasn't found)"));
         return;
     }
-    std::wstring HeroFound;
+    FString HeroFound;
     UFortHeroType* HeroType = bPlayerPawnClass ? HeroForPawnClass(Class, NamedHero, HeroFound) : nullptr;
-    if (!NamedHero.empty() && !HeroType)
+    if (!NamedHero.IsEmpty() && !HeroType)
     {
-        Reply(FString::Printf(TEXT("No hero called '%s' to bring the abilities of"), NamedHero.c_str()));
+        Reply(FString::Printf(TEXT("No hero called '%s' to bring the abilities of"), *NamedHero));
         return;
     }
 
@@ -1718,7 +1721,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
     const FVector Location = ActorLocation(Original);
     const float Yaw = Original->GetActorRotation().Yaw;
     const float Feet = FeetOf(Original);
-    const std::wstring Name = Mesh ? Mesh->GetName().ToStdString() : WithoutClassSuffix(Class->GetName().ToStdString());
+    const FString Name = Mesh ? Mesh->GetName() : WithoutClassSuffix(Class->GetName());
 
     FDisguise Disguise;
     Disguise.Controller = TWeakObjectPtr<AFortPlayerController>(PlayerController);
@@ -1799,7 +1802,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
 
         UE_LOG(LogFortDisguise, Log, TEXT("Disguise: %s plays %s (%s) with %s's %d kits%s"), *GetNameSafe(PlayerController), *DisguisePawn->GetName(), *Class->GetPathName(),
             HeroType ? *HeroType->GetName() : TEXT("no hero"), Equipped, bGadgets ? TEXT(" and gadgets") : TEXT(""));
-        Reply(FString::Printf(TEXT("You are %s%s. Dying as it is a real death. \"cheat undisguise\" to be yourself again"), Name.c_str(),
+        Reply(FString::Printf(TEXT("You are %s%s. Dying as it is a real death. \"cheat undisguise\" to be yourself again"), *Name,
             HeroType ? *FString::Printf(TEXT(", with %s's perks and abilities (%d kits%s)"), *HeroType->GetName(), Equipped, bGadgets ? TEXT(", and its gadgets") : TEXT("; its gadgets need Save the World's gadget slots")) : TEXT("")));
         return;
     }
@@ -1856,7 +1859,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
         StartWatchingDisguises();
 
         UE_LOG(LogFortDisguise, Log, TEXT("Disguise: %s walks as the puppet %s (%s)"), *GetNameSafe(PlayerController), *Puppet->GetName(), *Class->GetPathName());
-        Reply(FString::Printf(TEXT("You are %s: it walks where you walk, with its animations (it can't attack). \"cheat undisguise\" to be seen again"), Name.c_str()));
+        Reply(FString::Printf(TEXT("You are %s: it walks where you walk, with its animations (it can't attack). \"cheat undisguise\" to be seen again"), *Name));
         return;
     }
 
@@ -1874,7 +1877,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
         if (Prop && (!Root || Root->Mobility == EComponentMobility::Static))
         {
             Prop->K2_DestroyActor();
-            Reply(FString::Printf(TEXT("%s can't move (%s) and shows no mesh Core can carry; pick another (\"disguise Bathroom_ToiletBowl01\")"), Name.c_str(), Root ? TEXT("its root is static") : TEXT("it has no root")));
+            Reply(FString::Printf(TEXT("%s can't move (%s) and shows no mesh Core can carry; pick another (\"disguise Bathroom_ToiletBowl01\")"), *Name, Root ? TEXT("its root is static") : TEXT("it has no root")));
             return;
         }
     }
@@ -1885,7 +1888,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
     }
     if (!Prop)
     {
-        Reply(FString::Printf(TEXT("Couldn't spawn %s (%s)"), Name.c_str(), Class && !ClassMesh ? TEXT("an abstract class, or one that can't be spawned here") : TEXT("no carrier for its mesh")));
+        Reply(FString::Printf(TEXT("Couldn't spawn %s (%s)"), *Name, Class && !ClassMesh ? TEXT("an abstract class, or one that can't be spawned here") : TEXT("no carrier for its mesh")));
         return;
     }
     OwnByPawn(Prop, Original);
@@ -1908,7 +1911,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
 
     UE_LOG(LogFortDisguise, Log, TEXT("Disguise: %s is the prop %s (%s%s), attached to %s"), *GetNameSafe(PlayerController), *Prop->GetName(),
         Mesh ? *Mesh->GetPathName() : *Class->GetPathName(), bCarried ? *FString::Printf(TEXT(", its mesh %s on a carrier"), *GetNameSafe(Mesh ? Mesh : ClassMesh)) : TEXT(""), *Original->GetName());
-    Reply(FString::Printf(TEXT("You are a %s: you are hidden and it follows you. \"cheat undisguise\" to be seen again"), Name.c_str()));
+    Reply(FString::Printf(TEXT("You are a %s: you are hidden and it follows you. \"cheat undisguise\" to be seen again"), *Name));
 #endif
 }
 
@@ -1923,7 +1926,7 @@ void UFortCheatManager::Undisguise(const FString& Arguments)
         return;
     }
 
-    const std::wstring Name = Disguise->Name;
+    const FString Name = Disguise->Name;
     bool bEnded = true;
     if (Disguise->Kind == EDisguiseKind::Possessed)
     {
@@ -1933,9 +1936,9 @@ void UFortCheatManager::Undisguise(const FString& Arguments)
     {
         EndShownDisguise(*Disguise);
     }
-    EndDisguiseAt(static_cast<size_t>(Disguise - Disguises.GetData()));
-    Reply(bEnded ? FString::Printf(TEXT("You are no longer disguised as %s"), Name.c_str())
-                 : FString::Printf(TEXT("Your own pawn is gone, so you stay %s"), Name.c_str()));
+    EndDisguiseAt(static_cast<int32_t>(Disguise - Disguises.GetData()));
+    Reply(bEnded ? FString::Printf(TEXT("You are no longer disguised as %s"), *Name)
+                 : FString::Printf(TEXT("Your own pawn is gone, so you stay %s"), *Name));
 #endif
 }
 
@@ -2090,8 +2093,8 @@ namespace
         UActorComponentFunctions* Component = reinterpret_cast<UActorComponentFunctions*>(Root);
         UNetDriver* NetDriver = GetGameNetDriver(Actor);
         const double ChangedAt = NetDriver ? NetDriver->Time : 0.0;
-        const auto Known = std::find_if(ScaleReplications.begin(), ScaleReplications.end(), [Root](const FScaleReplication& Entry) { return Entry.Root.Get() == Root; });
-        if (Known != ScaleReplications.end())
+        const auto Known = ScaleReplications.FindByPredicate([Root](const FScaleReplication& Entry) { return Entry.Root.Get() == Root; });
+        if (Known)
         {
             Known->ChangedAt = ChangedAt;
             Known->Started = std::chrono::steady_clock::now();
@@ -2108,7 +2111,7 @@ namespace
             ScaleReplications.Add({ TWeakObjectPtr<AActor>(Actor), TWeakObjectPtr<USceneComponent>(Root), bStopReplicating, ChangedAt, std::chrono::steady_clock::now() });
             StartScaleReplicationTimer(Actor);
         }
-        else if (Known == ScaleReplications.end())
+        else if (!Known)
         {
             UE_LOG(LogFortDisguise, Warning, TEXT("SetScale: %s's root %s can't replicate here (SetIsReplicated %s, bReplicates %s): only a client that gets the pawn anew sees its scale"),
                 *GetNameSafe(Actor), *GetNameSafe(Root), UActorComponentFunctions::FindStaticFunction_SetIsReplicated() ? TEXT("found") : TEXT("missing"),
@@ -2128,15 +2131,15 @@ void UFortCheatManager::SetScale(const FString& Arguments)
     // so its feet stay on the floor. Until it respawns.
     constexpr float MinScale = 0.1f;
     constexpr float MaxScale = 10.0f;
-    const TArray<std::wstring> Words = SplitWords(Arguments.ToStdString());
-    const bool bReset = Words.Num() == 1 && (Lower(Words[0]) == L"reset" || Lower(Words[0]) == L"off");
+    const TArray<FString> Words = SplitWords(Arguments);
+    const bool bReset = Words.Num() == 1 && (Words[0].ToLower().Equals(TEXT("reset")) || Words[0].ToLower().Equals(TEXT("off")));
     float Scale[3] = { 1.0f, 1.0f, 1.0f };
     bool bValid = bReset || Words.Num() == 1 || Words.Num() == 3;
-    for (size_t Index = 0; bValid && !bReset && Index < Words.Num(); ++Index)
+    for (int32_t Index = 0; bValid && !bReset && Index < Words.Num(); ++Index)
     {
         wchar_t* End = nullptr;
-        const float Value = std::wcstof(Words[Index].c_str(), &End);
-        bValid = End && End != Words[Index].c_str() && *End == L'\0' && std::isfinite(Value) && Value >= MinScale && Value <= MaxScale;
+        const float Value = std::wcstof(*Words[Index], &End);
+        bValid = End && End != *Words[Index] && *End == L'\0' && FMath::IsFinite(Value) && Value >= MinScale && Value <= MaxScale;
         Scale[Index] = Value;
     }
     if (bValid && !bReset && Words.Num() == 1)
@@ -2163,7 +2166,7 @@ void UFortCheatManager::SetScale(const FString& Arguments)
     Pawn->SetActorScale3D(FVector(Scale[0], Scale[1], Scale[2]));
     const float NewHalfHeight = HalfHeightOf(Pawn);
     // TeleportTo moves it out of anything a bigger capsule now stands in, or leaves it where it is when nothing fits.
-    if (std::fabs(NewHalfHeight - OldHalfHeight) > 0.5f)
+    if (FMath::Abs(NewHalfHeight - OldHalfHeight) > 0.5f)
     {
         FVector Location = Pawn->GetTransform().GetLocation();
         Location.Z += NewHalfHeight - OldHalfHeight;
@@ -2216,7 +2219,7 @@ namespace
         TArray<TWeakObjectPtr<AActor>> BoundActors;
         // The possessor's own look, given back when the possession ends: meanwhile their player state (which the pawn
         // takes) wears the owner's.
-        std::optional<FLook> PossessorLook;
+        TOptional<FLook> PossessorLook;
         bool bOwnerSpectating = false;
     };
     TArray<FPossession> Possessions;
@@ -2239,30 +2242,13 @@ namespace
     // server dresses its own copy of the pawn the same way (its mesh and anim class).
     void Wear(AFortPlayerState* PlayerState, const FLook& Look)
     {
-        for (size_t PartType = 0; PartType < Look.Parts.Num(); ++PartType)
+        for (int32_t PartType = 0; PartType < Look.Parts.Num(); ++PartType)
         {
             PlayerState->GetCharacterPart(EFortCustomPartType{ static_cast<uint8_t>(PartType) }) = Look.Parts[PartType];
         }
         PlayerState->CharacterGender = Look.Gender;
         PlayerState->OnRep_CharacterParts();
         PlayerState->ForceNetUpdate();
-    }
-
-    // A copy of a UStruct value (its own copy and destruction, so FStrings and arrays in it are kept right).
-    std::shared_ptr<uint8_t> CopyStructValue(UScriptStruct* Struct, const void* Source)
-    {
-        if (!Struct || !Source)
-        {
-            return nullptr;
-        }
-        uint8_t* Data = new uint8_t[static_cast<size_t>(Struct->GetStructureSize())];
-        Struct->InitializeStruct(Data);
-        Struct->CopyScriptStruct(Data, Source);
-        return std::shared_ptr<uint8_t>(Data, [Struct](uint8_t* Value)
-        {
-            Struct->DestroyStruct(Value);
-            delete[] Value;
-        });
     }
 
     // AController::StateName (NAME_Playing, NAME_Spectating, ...), which APlayerController's ChangeState sets.
@@ -2294,11 +2280,11 @@ namespace
 
     FPossession* FindPossession(const AFortPlayerController* PlayerController, bool bAsPossessor)
     {
-        auto Found = std::find_if(Possessions.begin(), Possessions.end(), [PlayerController, bAsPossessor](const FPossession& Possession)
+        auto Found = Possessions.FindByPredicate([PlayerController, bAsPossessor](const FPossession& Possession)
         {
             return (bAsPossessor ? Possession.Possessor.Get() : Possession.Owner.Get()) == PlayerController;
         });
-        return Found != Possessions.end() ? &*Found : nullptr;
+        return Found;
     }
 
     // The controller's view (its camera manager's view target, sent to its client), through
@@ -2437,7 +2423,7 @@ namespace
         AFortPlayerState* PossessorState = Possession.PossessorLook ? FortPlayerStateOf(Possessor) : nullptr;
         if (PossessorState)
         {
-            Wear(PossessorState, *Possession.PossessorLook);
+            Wear(PossessorState, Possession.PossessorLook.GetValue());
         }
         UE_LOG(LogFortDisguise, Log, TEXT("PossessPlayer: %s gave %s's pawn %s back (own pawn %s)"), *Possession.PossessorName, *Possession.OwnerName,
             *GetNameSafe(Possessed), *GetNameSafe(OwnPawn));
@@ -2537,7 +2523,7 @@ namespace
     void WatchPossessions()
     {
         const ULONGLONG Now = GetTickCount64();
-        for (size_t Index = 0; Index < Possessions.Num();)
+        for (int32_t Index = 0; Index < Possessions.Num();)
         {
             FPossession& Possession = Possessions[Index];
             if (!CheckPossession(Possession))
@@ -2587,7 +2573,7 @@ namespace
     // On the next tick after one of the game's notices: the possessions it may have ended end.
     void CheckPossessions()
     {
-        for (size_t Index = 0; Index < Possessions.Num();)
+        for (int32_t Index = 0; Index < Possessions.Num();)
         {
             if (CheckPossession(Possessions[Index]))
             {
@@ -2625,7 +2611,7 @@ namespace
         KeepPossessionViews();
     }
 
-    void EndPossessionAt(size_t Index)
+    void EndPossessionAt(int32_t Index)
     {
         UnbindPossession(Possessions[Index]);
         Possessions.RemoveAt(static_cast<int32_t>(Index));
@@ -2729,16 +2715,16 @@ bool UFortCheatManager::IsInPossession(const AFortPlayerController* PlayerContro
 void UFortCheatManager::PossessPlayer(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
-    std::wstring Name;
-    for (const std::wstring& Word : SplitWords(Arguments.ToStdString()))
+    FString Name;
+    for (const FString& Word : SplitWords(Arguments))
     {
-        Name += (Name.empty() ? L"" : L" ") + Word;
+        Name += (Name.IsEmpty() ? TEXT("") : TEXT(" ")) + Word;
     }
-    if (Name.size() > 2 && Name.front() == L'/' && Name.back() == L'/')
+    if (Name.Len() > 2 && Name[0] == L'/' && Name[Name.Len() - 1] == L'/')
     {
-        Name = Name.substr(1, Name.size() - 2);
+        Name = Name.Mid(1, Name.Len() - 2);
     }
-    if (Name.empty())
+    if (Name.IsEmpty())
     {
         Reply(TEXT("Usage: possessplayer <player>, their name or its start (\"possessplayer Bob\"): you control their pawn while they watch; \"unpossess\" gives it back"));
         return;
@@ -2764,7 +2750,7 @@ void UFortCheatManager::PossessPlayer(const FString& Arguments)
         return;
     }
     FString Error;
-    AFortPlayerController* Owner = FindCheatTarget(PlayerController, FString(Name.c_str()), Error);
+    AFortPlayerController* Owner = FindCheatTarget(PlayerController, FString(*Name), Error);
     if (!Owner)
     {
         Reply(Error);
@@ -2794,7 +2780,7 @@ void UFortCheatManager::PossessPlayer(const FString& Arguments)
         const FString PreviousName = Previous->OwnerName;
         AFortPlayerController* PreviousOwner = Previous->Owner.Get();
         EndPossession(*Previous);
-        EndPossessionAt(static_cast<size_t>(Previous - Possessions.GetData()));
+        EndPossessionAt(static_cast<int32_t>(Previous - Possessions.GetData()));
         if (PreviousOwner)
         {
             Tell(PreviousOwner, FString::Printf(TEXT("%s gave your pawn back"), *PlayerNameOf(PlayerController)));
@@ -2832,10 +2818,14 @@ void UFortCheatManager::PossessPlayer(const FString& Arguments)
     // which gets the owner's back. The items and quickbars stay the possessor's: they belong to their controller.
     AFortPlayerState* const OwnerState = FortPlayerStateOf(Owner);
     AFortPlayerState* const PossessorState = FortPlayerStateOf(PlayerController);
-    const std::optional<FLook> OwnerLook = OwnerState && PossessorState ? std::optional<FLook>(LookOf(OwnerState)) : std::nullopt;
+    const TOptional<FLook> OwnerLook = OwnerState && PossessorState ? TOptional<FLook>(LookOf(OwnerState)) : TOptional<FLook>();
     AFortPlayerPawnAthena* const AthenaTarget = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(Target));
-    const std::shared_ptr<uint8_t> OwnerLoadout = AthenaTarget && AthenaTarget->HasCustomizationLoadout()
-        ? CopyStructValue(FFortAthenaLoadout::StaticStruct(), AthenaTarget->GetCosmeticLoadout()) : nullptr;
+    // A copy of the owner's loadout, its FStrings and arrays copied and destroyed by the struct's own functions.
+    FStructOnScope OwnerLoadout(AthenaTarget && AthenaTarget->HasCustomizationLoadout() ? FFortAthenaLoadout::StaticStruct() : nullptr);
+    if (OwnerLoadout.IsValid())
+    {
+        FFortAthenaLoadout::StaticStruct()->CopyScriptStruct(OwnerLoadout.GetStructMemory(), AthenaTarget->GetCosmeticLoadout());
+    }
 
     ParkOriginal(Possession.Parking, OwnPawn);
     Owner->UnPossess();
@@ -2866,11 +2856,11 @@ void UFortCheatManager::PossessPlayer(const FString& Arguments)
     if (OwnerLook)
     {
         Possession.PossessorLook = LookOf(PossessorState);
-        Wear(PossessorState, *OwnerLook);
+        Wear(PossessorState, OwnerLook.GetValue());
     }
-    if (OwnerLoadout)
+    if (OwnerLoadout.IsValid())
     {
-        FFortAthenaLoadout::StaticStruct()->CopyScriptStruct(AthenaTarget->GetCosmeticLoadout(), OwnerLoadout.get());
+        FFortAthenaLoadout::StaticStruct()->CopyScriptStruct(AthenaTarget->GetCosmeticLoadout(), OwnerLoadout.GetStructMemory());
         if (UFunction* OnRepLoadout = AFortPlayerPawnAthena::FindCosmeticLoadoutOnRep())
         {
             Reflection::FParams Params(OnRepLoadout);
@@ -2906,7 +2896,7 @@ void UFortCheatManager::Unpossess(const FString& Arguments)
     const FString PossessorName = Possession->PossessorName;
     AFortPlayerController* Owner = Possession->Owner.Get();
     EndPossession(*Possession);
-    EndPossessionAt(static_cast<size_t>(Possession - Possessions.GetData()));
+    EndPossessionAt(static_cast<int32_t>(Possession - Possessions.GetData()));
     if (Owner)
     {
         Tell(Owner, FString::Printf(TEXT("%s gave your pawn back"), *PossessorName));
@@ -3025,8 +3015,8 @@ namespace
     EDisguiseView DisguiseView = EDisguiseView::Back;
     // "cheat disguiseview back <distance> [up]" (#142): how far back and up the camera pulls, in place of the distance
     // measured from the disguise's size. "cheat disguiseview back" measures it again.
-    std::optional<float> ChosenBack;
-    std::optional<float> ChosenUp;
+    TOptional<float> ChosenBack;
+    TOptional<float> ChosenUp;
     constexpr float MaxChosenBack = 5000.0f;
     constexpr float MaxChosenUp = 2000.0f;
 
@@ -3090,7 +3080,7 @@ namespace
 
     bool IsUnscaled(const FVector& Scale)
     {
-        return std::fabs(Scale.X - 1.0f) <= 0.01f && std::fabs(Scale.Y - 1.0f) <= 0.01f && std::fabs(Scale.Z - 1.0f) <= 0.01f;
+        return FMath::Abs(Scale.X - 1.0f) <= 0.01f && FMath::Abs(Scale.Y - 1.0f) <= 0.01f && FMath::Abs(Scale.Z - 1.0f) <= 0.01f;
     }
 
     ULONGLONG NextScan = 0;
@@ -3124,7 +3114,7 @@ namespace
             {
                 UFortCameraModeThirdPerson* ThirdPerson = static_cast<UFortCameraModeThirdPerson*>(Mode);
                 ThirdPerson->CameraSpaceForwardDistance = Adjustment.ForwardDistance;
-                size_t Next = 0;
+                int32_t Next = 0;
                 const auto Restore = [&Adjustment, &Next](FInterpOffsetData& Sample)
                 {
                     if (Next < Adjustment.Offsets.Num())
@@ -3166,7 +3156,7 @@ namespace
     // mode adds its offsets to the pawn's view location unscaled, so Core scales all of them.
     void AdjustCameraMode(UObject* Mode, float Back, float Up, const FVector& Scale)
     {
-        const float Far = std::max({ Scale.X, Scale.Y, Scale.Z });
+        const float Far = FMath::Max3(Scale.X, Scale.Y, Scale.Z);
         FCameraAdjustment Adjustment;
         Adjustment.Mode = TWeakObjectPtr<UObject>(Mode);
         if (IsA(Mode, UFortCameraModeThirdPerson::StaticClass()) && UFortCameraModeThirdPerson::HasOffsets())
@@ -3176,7 +3166,7 @@ namespace
             Adjustment.bAdjusted = true;
             Adjustment.ForwardDistance = ThirdPerson->CameraSpaceForwardDistance;
             ThirdPerson->CameraSpaceForwardDistance = Adjustment.ForwardDistance * Far - Back;
-            const float PawnUp = Up / std::max(Scale.Z, 0.01f);
+            const float PawnUp = Up / FMath::Max(Scale.Z, 0.01f);
             const auto Raise = [&Adjustment, PawnUp](FInterpOffsetData& Sample)
             {
                 const FVector Offset = Sample.ViewOffset;
@@ -3217,8 +3207,8 @@ namespace
     // blending later (aiming, building...) as they come; a different distance or scale puts them back first.
     void ApplyCamera(APlayerController* PlayerController, float Back, float Up, const FVector& Scale)
     {
-        if (std::fabs(Back - AppliedBack) > 1.0f || std::fabs(Up - AppliedUp) > 1.0f || std::fabs(Scale.X - AppliedScale.X) > 0.01f
-            || std::fabs(Scale.Y - AppliedScale.Y) > 0.01f || std::fabs(Scale.Z - AppliedScale.Z) > 0.01f)
+        if (FMath::Abs(Back - AppliedBack) > 1.0f || FMath::Abs(Up - AppliedUp) > 1.0f || FMath::Abs(Scale.X - AppliedScale.X) > 0.01f
+            || FMath::Abs(Scale.Y - AppliedScale.Y) > 0.01f || FMath::Abs(Scale.Z - AppliedScale.Z) > 0.01f)
         {
             RestoreCamera();
             AppliedBack = Back;
@@ -3234,7 +3224,7 @@ namespace
         for (int32_t Index = 0; Index < Stack.Num(); ++Index)
         {
             UObject* Mode = Stack[Index].Camera;
-            const bool bSeen = std::any_of(CameraAdjustments.begin(), CameraAdjustments.end(), [Mode](const FCameraAdjustment& Adjustment) { return Adjustment.Mode.Get() == Mode; });
+            const bool bSeen = CameraAdjustments.ContainsByPredicate([Mode](const FCameraAdjustment& Adjustment) { return Adjustment.Mode.Get() == Mode; });
             if (Mode && !bSeen)
             {
                 AdjustCameraMode(Mode, Back, Up, Scale);
@@ -3257,12 +3247,12 @@ namespace
         FVector Origin;
         FVector Extent;
         Actor->GetActorBounds(false, Origin, Extent);
-        const float Height = std::max(Extent.Z, Own.PuppetHalfHeight);
-        const float PlayerHalfHeight = std::max(HalfHeightOf(Pawn), 1.0f);
-        const float Size = std::max({ Extent.X, Extent.Y, Height });
-        const float Back = std::clamp(2.0f * (Size - PlayerHalfHeight), 0.0f, 3000.0f);
-        const float Up = std::clamp(1.5f * (Height - PlayerHalfHeight), 0.0f, 1000.0f);
-        if (!bFirst && std::fabs(Back - Own.Back) <= 10.0f && std::fabs(Up - Own.Up) <= 10.0f)
+        const float Height = FMath::Max(Extent.Z, Own.PuppetHalfHeight);
+        const float PlayerHalfHeight = FMath::Max(HalfHeightOf(Pawn), 1.0f);
+        const float Size = FMath::Max3(Extent.X, Extent.Y, Height);
+        const float Back = FMath::Clamp(2.0f * (Size - PlayerHalfHeight), 0.0f, 3000.0f);
+        const float Up = FMath::Clamp(1.5f * (Height - PlayerHalfHeight), 0.0f, 1000.0f);
+        if (!bFirst && FMath::Abs(Back - Own.Back) <= 10.0f && FMath::Abs(Up - Own.Up) <= 10.0f)
         {
             return;
         }
@@ -3360,13 +3350,13 @@ namespace
     {
         OtherScales.RemoveAll([](const FOtherScale& Known) { return !Known.Pawn.IsValid(); });
         const FVector Scale = Pawn->GetActorScale3D();
-        auto Known = std::find_if(OtherScales.begin(), OtherScales.end(), [Pawn](const FOtherScale& Entry) { return Entry.Pawn.Get() == Pawn; });
-        if (Known == OtherScales.end())
+        auto Known = OtherScales.FindByPredicate([Pawn](const FOtherScale& Entry) { return Entry.Pawn.Get() == Pawn; });
+        if (!Known)
         {
             OtherScales.Add({ TWeakObjectPtr<AActor>(Pawn), FVector(1.0f, 1.0f, 1.0f) });
-            Known = OtherScales.end() - 1;
+            Known = &OtherScales.Last();
         }
-        if (std::fabs(Scale.X - Known->Scale.X) > 0.01f || std::fabs(Scale.Y - Known->Scale.Y) > 0.01f || std::fabs(Scale.Z - Known->Scale.Z) > 0.01f)
+        if (FMath::Abs(Scale.X - Known->Scale.X) > 0.01f || FMath::Abs(Scale.Y - Known->Scale.Y) > 0.01f || FMath::Abs(Scale.Z - Known->Scale.Z) > 0.01f)
         {
             Known->Scale = Scale;
             UE_LOG(LogFortDisguise, Log, TEXT("ScaleView: %s (role %d) is at scale %g x %g x %g here"), *Pawn->GetName(), static_cast<int32_t>(Pawn->Role), Scale.X, Scale.Y, Scale.Z);
@@ -3379,7 +3369,7 @@ namespace
         AActor* OwnFound = nullptr;
         const auto Consider = [&OwnFound, LocalPawn](AActor* Actor, AActor* Owner)
         {
-            const bool bKnown = std::any_of(Quieted.begin(), Quieted.end(), [Actor](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Actor; });
+            const bool bKnown = Quieted.ContainsByPredicate([Actor](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Actor; });
             if (!bKnown)
             {
                 Actor->SetActorEnableCollision(false);
@@ -3392,7 +3382,7 @@ namespace
             }
             // Another player's puppet: carried on their pawn here (FollowOtherPuppets).
             else if (Owner != static_cast<AActor*>(LocalPawn) && IsA(Actor, ACharacter::StaticClass()) && static_cast<ENetRole>(Actor->Role) == ROLE_SimulatedProxy
-                && std::none_of(OtherPuppets.begin(), OtherPuppets.end(), [Actor](const FOtherPuppet& Known) { return Known.Puppet.Get() == Actor; }))
+                && !OtherPuppets.ContainsByPredicate([Actor](const FOtherPuppet& Known) { return Known.Puppet.Get() == Actor; }))
             {
                 FOtherPuppet& Other = OtherPuppets[OtherPuppets.Emplace()];
                 Other.Puppet = TWeakObjectPtr<AActor>(Actor);
@@ -3414,7 +3404,7 @@ namespace
             // the disguise's way.
             if (Pawn && Pawn != static_cast<AActor*>(LocalPawn) && IsParkedPawn(Pawn))
             {
-                if (std::none_of(Parked.begin(), Parked.end(), [Pawn](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Pawn; }))
+                if (!Parked.ContainsByPredicate([Pawn](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Pawn; }))
                 {
                     Pawn->SetActorEnableCollision(false);
                     Parked.Emplace(Pawn);
@@ -3542,8 +3532,8 @@ namespace
     void UpdateCamera(APlayerController* PlayerController, AActor* Disguise)
     {
         const bool bDisguiseBack = Disguise && DisguiseView == EDisguiseView::Back;
-        const float Back = bDisguiseBack ? ChosenBack.value_or(Own.Back) : 0.0f;
-        const float Up = bDisguiseBack ? ChosenUp.value_or(Own.Up) : 0.0f;
+        const float Back = bDisguiseBack ? ChosenBack.Get(Own.Back) : 0.0f;
+        const float Up = bDisguiseBack ? ChosenUp.Get(Own.Up) : 0.0f;
         if (PlayerController && (Back > 0.0f || Up > 0.0f || !IsUnscaled(OwnScale)))
         {
             ApplyCamera(PlayerController, Back, Up, OwnScale);
@@ -3578,7 +3568,7 @@ namespace
         // A parked pawn played again collides again, the player's own from its first frame.
         const ULONGLONG Now = GetTickCount64();
         AActor* Played = PlayerController ? static_cast<AActor*>(PlayerController->GetPawn()) : nullptr;
-        const bool bOwnParked = Played && std::any_of(Parked.begin(), Parked.end(), [Played](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Played; });
+        const bool bOwnParked = Played && Parked.ContainsByPredicate([Played](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Played; });
         if (Parked.Num() > 0 && (bOwnParked || Now >= NextScan))
         {
             UnparkCollision(Played);
@@ -3590,7 +3580,7 @@ namespace
             NextScan = Now + ScanMs;
             ScanDisguises(World, LocalPawn);
             const FVector Scale = LocalPawn ? LocalPawn->GetActorScale3D() : FVector(1.0f, 1.0f, 1.0f);
-            if (std::fabs(Scale.X - OwnScale.X) > 0.01f || std::fabs(Scale.Y - OwnScale.Y) > 0.01f || std::fabs(Scale.Z - OwnScale.Z) > 0.01f)
+            if (FMath::Abs(Scale.X - OwnScale.X) > 0.01f || FMath::Abs(Scale.Y - OwnScale.Y) > 0.01f || FMath::Abs(Scale.Z - OwnScale.Z) > 0.01f)
             {
                 OwnScale = Scale;
                 UE_LOG(LogFortDisguise, Log, TEXT("ScaleView: your pawn is at scale %g x %g x %g: the camera %s"), Scale.X, Scale.Y, Scale.Z,
@@ -3644,47 +3634,47 @@ void UFortCheatManager::StartDisguiseView()
 bool UFortCheatManager::RunDisguiseViewCommand(APlayerController* PlayerController, const FString& Msg)
 {
 #if !UE_SERVER
-    const TArray<std::wstring> Words = SplitWords(Msg.ToStdString());
-    if (Words.Num() == 0 || Lower(Words[0]) != L"disguiseview")
+    const TArray<FString> Words = SplitWords(Msg);
+    if (Words.Num() == 0 || !Words[0].ToLower().Equals(TEXT("disguiseview")))
     {
         return false;
     }
 
-    const auto Number = [](const std::wstring& Word, float Max) -> std::optional<float>
+    const auto Number = [](const FString& Word, float Max) -> TOptional<float>
     {
         wchar_t* End = nullptr;
-        const float Value = std::wcstof(Word.c_str(), &End);
-        if (!End || *End != L'\0' || End == Word.c_str() || !std::isfinite(Value) || Value < 0.0f || Value > Max)
+        const float Value = std::wcstof(*Word, &End);
+        if (!End || *End != L'\0' || End == *Word || !FMath::IsFinite(Value) || Value < 0.0f || Value > Max)
         {
-            return std::nullopt;
+            return {};
         }
         return Value;
     };
 
-    std::optional<EDisguiseView> Chosen;
-    std::optional<float> Back;
-    std::optional<float> Up;
+    TOptional<EDisguiseView> Chosen;
+    TOptional<float> Back;
+    TOptional<float> Up;
     bool bValid = false;
     if (Words.Num() == 2)
     {
-        const std::wstring Wanted = Lower(Words[1]);
-        if (Wanted == L"back")
+        const FString Wanted = Words[1].ToLower();
+        if (Wanted.Equals(TEXT("back")))
         {
             Chosen = EDisguiseView::Back;
             bValid = true;
         }
-        else if (Wanted == L"hide")
+        else if (Wanted.Equals(TEXT("hide")))
         {
             Chosen = EDisguiseView::Hide;
             bValid = true;
         }
-        else if (Wanted == L"normal")
+        else if (Wanted.Equals(TEXT("normal")))
         {
             Chosen = EDisguiseView::Normal;
             bValid = true;
         }
     }
-    else if ((Words.Num() == 3 || Words.Num() == 4) && Lower(Words[1]) == L"back")
+    else if ((Words.Num() == 3 || Words.Num() == 4) && Words[1].ToLower().Equals(TEXT("back")))
     {
         Chosen = EDisguiseView::Back;
         Back = Number(Words[2], MaxChosenBack);
@@ -3699,13 +3689,13 @@ bool UFortCheatManager::RunDisguiseViewCommand(APlayerController* PlayerControll
     }
     else
     {
-        DisguiseView = *Chosen;
+        DisguiseView = Chosen.GetValue();
         if (DisguiseView == EDisguiseView::Back)
         {
             ChosenBack = Back;
-            ChosenUp = Back ? Up : std::nullopt;
+            ChosenUp = Back ? Up : TOptional<float>();
         }
-        Message = DisguiseView == EDisguiseView::Back && ChosenBack ? FString::Printf(TEXT("Your camera pulls back %.0f and up %.0f%s"), *ChosenBack, ChosenUp.value_or(Own.Up), ChosenUp ? TEXT("") : TEXT(" (up measured from your disguise)"))
+        Message = DisguiseView == EDisguiseView::Back && ChosenBack ? FString::Printf(TEXT("Your camera pulls back %.0f and up %.0f%s"), ChosenBack.GetValue(), ChosenUp.Get(Own.Up), ChosenUp ? TEXT("") : TEXT(" (up measured from your disguise)"))
                 : DisguiseView == EDisguiseView::Back ? FString(TEXT("Your camera pulls back for a disguise bigger than you"))
                 : DisguiseView == EDisguiseView::Hide ? FString(TEXT("Your disguise is hidden from you; everyone else still sees it"))
                                                       : FString(TEXT("You see your disguise as it is, from the usual distance"));

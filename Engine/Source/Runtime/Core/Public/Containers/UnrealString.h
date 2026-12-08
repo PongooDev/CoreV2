@@ -201,6 +201,23 @@ public:
         return Mid(Count);
     }
 
+    // Epic's LeftChop / Right: all but the last Count characters, or the last Count.
+    FString LeftChop(int32_t Count) const
+    {
+        return Mid(0, Len() - (Count < 0 ? 0 : Count));
+    }
+
+    FString Right(int32_t Count) const
+    {
+        return Mid(Len() - (Count < 0 ? 0 : Count));
+    }
+
+    // Epic's FromInt: the number in decimal.
+    static FString FromInt(int32_t Num)
+    {
+        return Printf(L"%d", Num);
+    }
+
     FString ToLower() const
     {
         FString Result(*this);

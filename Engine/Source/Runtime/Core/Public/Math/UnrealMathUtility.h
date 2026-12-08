@@ -59,6 +59,11 @@ struct FMath
         return TruncToInt(std::floor(F));
     }
 
+    static int32_t CeilToInt(float F)
+    {
+        return TruncToInt(std::ceil(F));
+    }
+
     static int32_t RoundToInt(float F)
     {
         return FloorToInt(F + 0.5f);

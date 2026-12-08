@@ -31,6 +31,11 @@ struct TCString
         return wcslen(String);
     }
 
+    static int32_t Strcmp(const T* String1, const T* String2)
+    {
+        return wcscmp(String1, String2);
+    }
+
     static int32_t Strncmp(const T* String1, const T* String2, size_t Count)
     {
         return wcsncmp(String1, String2, Count);
@@ -49,6 +54,12 @@ struct TCString
     static double Strtod(const T* Start, T** End)
     {
         return wcstod(Start, End);
+    }
+
+    // Epic's Strtoi: wcstol, whose long is 32 bits on Windows.
+    static int32_t Strtoi(const T* Start, T** End, int32_t Base)
+    {
+        return static_cast<int32_t>(wcstol(Start, End, Base));
     }
 };
 

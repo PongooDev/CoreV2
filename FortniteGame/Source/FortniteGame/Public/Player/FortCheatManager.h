@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "GameFramework/CheatManager.h"
 #include "UObject/Class.h"
@@ -7,8 +8,6 @@
 #include "UObject/Stack.h"
 
 #include <cstdint>
-#include <initializer_list>
-#include <string>
 
 class ACharacter;
 class AFortPlayerController;
@@ -174,7 +173,7 @@ public:
     // spawned by its bots mutator's SpawnBot with the mutator's own spawning data (11.00+, Epic's player bots).
     void SpawnBot(const FString& Arguments);
     // The actor class a name or path means (SpawnActor's lookup, loading the class when a path names one not loaded).
-    static UClass* FindActorClass(const std::wstring& Query);
+    static UClass* FindActorClass(const FString& Query);
     // Core's own command, "cheat tpactor <class, name or path> [n]" (#146): the player's pawn goes on top of the nearest
     // (or nth nearest) actor that matches, traced down to what is there so it doesn't land inside it or under the map.
     void TpActor(const FString& Arguments);
@@ -354,7 +353,7 @@ public:
     // "healthpercent" for "sethealthpercent", "bloom" for "togglebloom" (#155): the command name Name means. A name that
     // is a command already (IsKnown, or an exec function of the player's controller, cheat manager or pawn) stays as it
     // is; else "set" or "toggle" in front of it, when that makes one. Lower case.
-    static std::wstring ResolveCommandName(APlayerController* PlayerController, const std::wstring& Name, bool (*IsKnown)(const std::wstring&));
+    static FString ResolveCommandName(APlayerController* PlayerController, const FString& Name, bool (*IsKnown)(const FString&));
     // The player whose display name is Name (case-insensitive) or uniquely starts with it; else null and OutError says why.
     static AFortPlayerController* FindCheatTarget(const UObject* WorldContextObject, const FString& Name, FString& OutError);
     // The same, but over every controller with a player state, Core's Battle Royale player bots included (#509): the
@@ -463,5 +462,5 @@ private:
     // The player, when they have an inventory to give items to.
     AFortPlayerController* GetReceiver() const;
     // Gives the first item of the asset manager's types that the name finds, and says which.
-    void GiveNamedItem(std::initializer_list<const wchar_t*> PrimaryAssetTypes, const FString& Name, int32_t Count, int32_t Level);
+    void GiveNamedItem(const TArray<const wchar_t*>& PrimaryAssetTypes, const FString& Name, int32_t Count, int32_t Level);
 };

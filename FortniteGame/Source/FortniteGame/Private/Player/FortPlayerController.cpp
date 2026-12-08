@@ -2413,6 +2413,14 @@ AFortPickup* AFortPlayerController::SpawnDropPickup(const FFortItemEntry& ItemEn
         return Pickup;
     }
 #endif
+    if (Natives::bCreatePickupDataHoldsItemEntry)
+    {
+        // 12.00 on, with FFortCreatePickupData holding the location and rotation by value, the build's function takes both
+        // by reference and copies them unread (12.00 0x213D890: mov eax, [r9+8]); 11.50's (0x1F25AC0) only stored the pointers.
+        const FVector Location = SpawnLocation ? *SpawnLocation : FVector(0.0f, 0.0f, 0.0f);
+        const FRotator Rotation = SpawnRotation ? *SpawnRotation : FRotator(0.0f, 0.0f, 0.0f);
+        return CallVirtual<AFortPickup*>(this, Natives::AFortPlayerController_SpawnDropPickupIndex, &ItemEntry, &Location, &Rotation);
+    }
     return CallVirtual<AFortPickup*>(this, Natives::AFortPlayerController_SpawnDropPickupIndex, &ItemEntry, SpawnLocation, SpawnRotation);
 }
 

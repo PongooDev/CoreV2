@@ -1679,6 +1679,52 @@ namespace
         return Loaded && Loaded->IsA(AccoladeClass) ? static_cast<UFortAccoladeItemDefinition*>(Loaded) : nullptr;
     }
 
+    // 12.00 (CL-11556442): the XP table's Popup_XPCoin_Green, _Blue and _Gold rows name AccoladeId_XPCoin_Green, _Blue and
+    // _Gold, which no pak of the build holds; only the purple coin's fragment, AccoladeId_XPCoin_Mini (Accolade.Metadata.Survival,
+    // AthenaAccoladeXP's XPToken_Exploding), was cooked. AthenaAccoladeXP keeps the other coins' rows, one per coin Blueprint:
+    // XPToken_Placed (BP_ItemCollection_Touch, Athena.Quests.ItemCollect.XPCoin.Green), XPToken_Random (BP_ItemCollection_Touch_Random,
+    // .Blue) and XPToken_Gold (BP_ItemCollection_Touch_Gold, .Gold). Epic's server half that reads the row is stripped, so where Epic
+    // found these definitions isn't known; Core takes the cooked fragment's definition for the kind and priority and its curve table
+    // at the coin's own row for the XP. The event keeps the table's accolade id: OnXPEvent (0x187A6C0) keeps an accolade only when the
+    // asset manager finds it. A build that has the definitions uses them.
+    UFortAccoladeItemDefinition* LoadXPCoinStandIn(const FPrimaryAssetId& Accolade, FName& OutCurveRow)
+    {
+        static TMap<FName, FName> CoinCurveRows;
+        if (CoinCurveRows.Num() == 0)
+        {
+            CoinCurveRows.Add(FName(L"AccoladeId_XPCoin_Green"), FName(L"XPToken_Placed"));
+            CoinCurveRows.Add(FName(L"AccoladeId_XPCoin_Blue"), FName(L"XPToken_Random"));
+            CoinCurveRows.Add(FName(L"AccoladeId_XPCoin_Gold"), FName(L"XPToken_Gold"));
+        }
+        const FName* CurveRow = CoinCurveRows.Find(Accolade.PrimaryAssetName);
+        if (!CurveRow || !UFortAccoladeItemDefinition::HasXpRewardAmount())
+        {
+            return nullptr;
+        }
+        FPrimaryAssetId Fragment = Accolade;
+        Fragment.PrimaryAssetName = FName(L"AccoladeId_XPCoin_Mini");
+        UFortAccoladeItemDefinition* StandIn = LoadAccolade(Fragment);
+        if (StandIn)
+        {
+            OutCurveRow = *CurveRow;
+        }
+        return StandIn;
+    }
+
+    // The stand-in's XpRewardAmount on the coin's row of its curve table (GetAccoladeXpValue's sum: Value times the row at level 1).
+    TOptional<int32_t> XPCoinStandInXp(UFortAccoladeItemDefinition* StandIn, FName CurveRow)
+    {
+        const FScalableFloat& Amount = StandIn->XpRewardAmount;
+        FCurveTableRowHandle Row = Amount.Curve;
+        Row.RowName = CurveRow;
+        float Scale = 0.0f;
+        if (!Row.Eval(1.0f, &Scale, L"XPCoinStandInXp"))
+        {
+            return TOptional<int32_t>();
+        }
+        return TOptional<int32_t>(FMath::RoundToInt(Amount.Value * Scale));
+    }
+
     // A broadcast of one of the quest manager's XP delegates (Epic's Broadcast, ProcessMulticastDelegate), with the
     // parameters of its signature.
     UFunction* XPDelegateSignature(const wchar_t* Name)
@@ -1771,17 +1817,34 @@ namespace
     void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerAthenaXPComponent* XPComponent, FName EventName, const FPrimaryAssetId& Accolade)
     {
         UFortAccoladeItemDefinition* Definition = LoadAccolade(Accolade);
+        FName StandInRow;
+        TOptional<int32_t> StandInXp;
         if (!Definition)
         {
+            Definition = LoadXPCoinStandIn(Accolade, StandInRow);
+            StandInXp = Definition ? XPCoinStandInXp(Definition, StandInRow) : TOptional<int32_t>();
             static TArray<FName> Reported;
             if (!Reported.Contains(Accolade.PrimaryAssetName))
             {
                 Reported.Add(Accolade.PrimaryAssetName);
-                Log::Warning(L"XP events: {}'s accolade {} has no definition", EventName.ToString().ToStdString(), Accolade.PrimaryAssetName.ToString().ToStdString());
+                if (StandInXp.IsSet())
+                {
+                    Log::Info(L"XP events: {}'s accolade {} isn't in the build, its XP comes from {}'s {} row ({} XP), its kind from {}",
+                        EventName.ToString().ToStdString(), Accolade.PrimaryAssetName.ToString().ToStdString(),
+                        Definition->XpRewardAmount.Curve.CurveTable ? Definition->XpRewardAmount.Curve.CurveTable->GetName().ToStdString() : std::wstring(),
+                        StandInRow.ToString().ToStdString(), StandInXp.GetValue(), Definition->GetName().ToStdString());
+                }
+                else
+                {
+                    Log::Warning(L"XP events: {}'s accolade {} has no definition", EventName.ToString().ToStdString(), Accolade.PrimaryAssetName.ToString().ToStdString());
+                }
             }
-            return;
+            if (!StandInXp.IsSet())
+            {
+                return;
+            }
         }
-        const int32_t Xp = FMath::Max(Definition->GetAccoladeXpValue(), 0);
+        const int32_t Xp = FMath::Max(StandInXp.IsSet() ? StandInXp.GetValue() : Definition->GetAccoladeXpValue(), 0);
         const FGameplayTagContainer& Tags = Definition->GameplayTags;
         const auto HasKind = [&Tags](const wchar_t* Name)
         {
@@ -1809,8 +1872,12 @@ namespace
         const int32_t TotalXp = XPComponent->TotalXpEarned;
         BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), EventXp, TotalXp, Accolade, Rested, RestXP - Rested);
         Log::Info(L"XP events: {} earned {} ({} XP{}, {} XP in the match)", XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(),
-            Definition->GetName().ToStdString(), EventXp, Rested > 0 ? std::format(L", {} of it Supercharged, {} left", Rested, RestXP - Rested) : std::wstring(), TotalXp);
-        SendAccoladeStatEvent(QuestManager, Definition);
+            Accolade.PrimaryAssetName.ToString().ToStdString(), EventXp, Rested > 0 ? std::format(L", {} of it Supercharged, {} left", Rested, RestXP - Rested) : std::wstring(), TotalXp);
+        // A stand-in's tags are the fragment's, not the missing accolade's: no Accolade event for it.
+        if (!StandInXp.IsSet())
+        {
+            SendAccoladeStatEvent(QuestManager, Definition);
+        }
     }
 
     // 11.00 (CL-9603448): Chapter 2's XP events (the medals, the accolades and their popups) come from the stat events,

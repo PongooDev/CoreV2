@@ -108,6 +108,36 @@ bool ABuildingItemCollectorActor::ApplyOverrideItems(const FItemCollectorRow& Ro
     return true;
 }
 
+bool ABuildingItemCollectorActor::ApplyInstanceOverrideItems()
+{
+    if (!Member_bUseInstanceLootValueOverrides.IsAvailable() || !Member_OverrideOutputItems.IsAvailable() || !bUseInstanceLootValueOverrides)
+    {
+        return false;
+    }
+    // Input N sells OverrideOutputItems[N], as GetDepositGoal pairs the same collector's OverrideGoal with every input.
+    TStructArray<FFortItemQuantityPair>& Items = OverrideOutputItems;
+    TStructArray<FCollectorUnitInfo>& Collections = ItemCollections;
+    for (int32_t Index = 0; Index < Collections.Num(); ++Index)
+    {
+        FCollectorUnitInfo& Collection = Collections[Index];
+        TStructArray<FFortItemEntry>& Output = Collection.OutputItemEntry;
+        Output.Empty();
+        FFortItemQuantityPair* Pair = Index < Items.Num() ? &Items[Index] : nullptr;
+        UFortWorldItemDefinition* Item = Pair ? Cast<UFortWorldItemDefinition>(reinterpret_cast<UObject*>(Pair->LoadItemDefinition())) : nullptr;
+        const int32_t Quantity = Pair ? std::max<int32_t>(Pair->Quantity, 1) : 0;
+        if (Item)
+        {
+            const int32_t EntryIndex = Output.Add(1, TStructArray<FFortItemEntry>::ElementSize());
+            FFortItemEntry::Construct(&Output[EntryIndex], Item, Quantity, 0);
+            Output[EntryIndex].LoadFullClip();
+        }
+        UFortWorldItemDefinition* Input = Collection.InputItem;
+        Log::Info(L"Vending machine: {} sells {} x{} (its override {} of {}) for {}", GetName().ToStdString(), Item ? Item->GetName().ToStdString() : L"nothing", Quantity,
+            Index, Items.Num(), Input ? Input->GetName().ToStdString() : L"nothing");
+    }
+    return true;
+}
+
 void ABuildingItemCollectorActor::FinishItemSelectionSetup()
 {
 #if WITH_SERVER_CODE
@@ -132,6 +162,12 @@ void ABuildingItemCollectorActor::FinishItemSelectionSetup()
         {
             return;
         }
+    }
+    // A placed collector's own items (bUseInstanceLootValueOverrides: the Playground's shooting gallery machines, one
+    // weapon kind per machine) were rolled from the vending loot tiers like any machine's (CoreV2 #947).
+    if (ApplyInstanceOverrideItems())
+    {
+        return;
     }
 
     // The loot tier of the collector's level (a vending machine's Loot_AthenaVending rows: tier 0 Common to 4

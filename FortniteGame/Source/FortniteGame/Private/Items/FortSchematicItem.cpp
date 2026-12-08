@@ -33,10 +33,13 @@ UFortItemDefinition* FFortItemQuantityPair::LoadItemDefinition() const
     if (Member_ItemDefinition.IsAvailable())
     {
         const TAssetPtr<UFortItemDefinition>& Item = ItemDefinition;
-        return Item.LoadSynchronous();
+        if (UFortItemDefinition* Loaded = Item.LoadSynchronous())
+        {
+            return Loaded;
+        }
     }
-    // 10.40+: the asset manager's path for the id, loaded (UKismetSystemLibrary's lookup, as LoadAccolade does). Reading
-    // the gone ItemDefinition was a Fatal that took the server down on an 11.00 STW craft (#870).
+    // Builds with both (6.x) may fill only the id. 10.40+ has only the id: the asset manager's path for it, loaded
+    // (UKismetSystemLibrary's lookup, as LoadAccolade does). Reading the gone ItemDefinition was a Fatal that took the server down on an 11.00 STW craft (#870).
     if (!Member_ItemPrimaryAssetId.IsAvailable())
     {
         return nullptr;

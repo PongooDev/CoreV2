@@ -4,6 +4,7 @@
 #include "Engine/DataTable.h"
 #include "GameplayEffect.h"
 #include "Items/FortItem.h"
+#include "Items/FortSchematicItem.h"
 #include "Math/Rotator.h"
 #include "Math/Vector.h"
 #include "StructArray.h"
@@ -88,6 +89,11 @@ public:
     DefineUProperty(int32_t, StartingGoalLevel)
     // From 6.20: the collector's row of an ItemCollectorRow table (Playground's machines: ItemCollectorData).
     DefineUStructProperty(FDataTableRowHandle, ItemCollectorHandle)
+    // From 3.0: a placed collector's own items (a Playground shooting gallery's machines), one per input, sold for
+    // OverrideGoal when bUseInstanceLootValueOverrides is set (GetDepositGoal, 6.21 0xD5D9D0, reads the goal after the
+    // ItemCollectorHandle row's).
+    DefineUProperty(bool, bUseInstanceLootValueOverrides)
+    DefineUStructArrayProperty(FFortItemQuantityPair, OverrideOutputItems)
     // From 8.20: broadcast for each pickup the collector gives. B_Athena_VendingMachine binds PickupSpawned_Bind to it,
     // which counts the pickups and, at MaxItemsToSpawn (Default.VendingMachine.MaxItemsToDrop, 1), plays DoVendDeath and
     // destroys the machine.
@@ -100,7 +106,8 @@ public:
     // 21.40's name, server only: rolls each input's OutputItemEntry from the rarity's loot tier group where the tables
     // have one, else its own (the input's OverrideOutputItemLootTierGroupName, else DefaultItemLootTierGroupName) at the
     // StartingGoalLevel loot tier, so the three inputs of a vending machine sell three items of its rarity. From 6.20 a
-    // collector whose ItemCollectorHandle row overrides the loot sells that row's items instead.
+    // collector whose ItemCollectorHandle row overrides the loot sells that row's items instead, and one with
+    // bUseInstanceLootValueOverrides its own OverrideOutputItems.
     void FinishItemSelectionSetup();
     // 21.40's name, server only: what the collector gives a player who reached the goal of InputItem's input, as
     // pickups out of its front (LootSpawnLocation, LootTossDirection).
@@ -119,6 +126,8 @@ private:
     static void FinishItemSelectionSetupHK(ABuildingItemCollectorActor* This);
     // Its OverrideItemsTable's items for the inputs, in row order. False when the row doesn't override the loot.
     bool ApplyOverrideItems(const FItemCollectorRow& Row);
+    // Its OverrideOutputItems for the inputs, in order. False when the collector doesn't use its instance overrides.
+    bool ApplyInstanceOverrideItems();
     // 11.00+: GrantOutput's stripped virtual slot.
     static void GrantOutputHK(ABuildingItemCollectorActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem);
     static void GrantOutputDelegateExecuteHK(void* DelegateInstance);

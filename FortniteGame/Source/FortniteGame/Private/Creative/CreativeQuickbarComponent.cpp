@@ -18,7 +18,7 @@
 #include "UObject/UObjectIterator.h"
 
 #include <format>
-#include <memory>
+#include <utility>
 #include <vector>
 
 bool UCreativeQuickbarComponent::GiveSlotItem(AFortPlayerControllerAthena* FortPC, UFortCreativeUserPrefabItemDefinition* Definition, FGuid& OutItemGuid)
@@ -196,7 +196,7 @@ const wchar_t* UCreativeQuickbarComponent::AddToSlot(const TArray<AActor*>& Acto
     {
         return L"the phone isn't in hand";
     }
-    std::shared_ptr<FCreativeUserContent> Content = Phone->SaveActorsToContent(FortPC, Actors);
+    TSharedPtr<FCreativeUserContent> Content = Phone->SaveActorsToContent(FortPC, Actors);
     if (!Content)
     {
         return L"the phone can't copy the selection";

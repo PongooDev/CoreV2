@@ -9,6 +9,19 @@ struct TPair
     ValueType Value;
 };
 
+// Epic's TTuple's: equal when every element is, and the elements' hashes combined.
+template <typename KeyType, typename ValueType>
+bool operator==(const TPair<KeyType, ValueType>& A, const TPair<KeyType, ValueType>& B)
+{
+    return A.Key == B.Key && A.Value == B.Value;
+}
+
+template <typename KeyType, typename ValueType>
+uint32_t GetTypeHash(const TPair<KeyType, ValueType>& Pair)
+{
+    return HashCombine(GetTypeHash(Pair.Key), GetTypeHash(Pair.Value));
+}
+
 template <typename KeyType, typename ValueType>
 struct TDefaultMapKeyFuncs
 {

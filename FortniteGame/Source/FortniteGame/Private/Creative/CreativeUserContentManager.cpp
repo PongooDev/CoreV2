@@ -16,12 +16,12 @@ namespace
     {
         FWeakObjectPtr Manager;
         FName Name;
-        std::shared_ptr<FCreativeUserContent> Content;
+        TSharedPtr<FCreativeUserContent> Content;
     };
     TArray<FStoredContent> StoredContents;
 }
 
-void UCreativeUserContentManager::SetContent(FName ContentName, std::shared_ptr<FCreativeUserContent> Content)
+void UCreativeUserContentManager::SetContent(FName ContentName, TSharedPtr<FCreativeUserContent> Content)
 {
     for (int32_t Index = StoredContents.Num() - 1; Index >= 0; --Index)
     {
@@ -35,7 +35,7 @@ void UCreativeUserContentManager::SetContent(FName ContentName, std::shared_ptr<
     StoredContents.Add(FStoredContent{ FWeakObjectPtr(this), ContentName, std::move(Content) });
 }
 
-std::shared_ptr<FCreativeUserContent> UCreativeUserContentManager::FindContent(FName ContentName) const
+TSharedPtr<FCreativeUserContent> UCreativeUserContentManager::FindContent(FName ContentName) const
 {
     for (const FStoredContent& Stored : StoredContents)
     {
@@ -53,7 +53,7 @@ bool UFortCreativeUserPrefabItemDefinition::ServerExecute(const UFortItem* Item,
     AFortPlayerControllerAthena* const FortPC = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller));
     UCreativeUserContentManager* const Manager = FortPC ? FortPC->GetCreativeUserContentManager() : nullptr;
     const FName ContentName = UserSaveContentName;
-    const std::shared_ptr<FCreativeUserContent> Content = Manager ? Manager->FindContent(ContentName) : nullptr;
+    const TSharedPtr<FCreativeUserContent> Content = Manager ? Manager->FindContent(ContentName) : nullptr;
     AFortPawn* const Pawn = FortPC ? static_cast<AFortPawn*>(FortPC->MyFortPawn) : nullptr;
     AFortCreativeMoveTool* const Phone = Pawn ? Cast<AFortCreativeMoveTool>(static_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))) : nullptr;
     const wchar_t* const Refusal = !Content ? L"the slot has nothing saved" : !Phone ? L"the phone isn't in hand" : !FortPC->IsCreativeModeEnabledOnServer() ? L"no edit rights here"

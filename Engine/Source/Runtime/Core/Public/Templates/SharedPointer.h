@@ -3,7 +3,10 @@
 #include "Templates/SharedPointerInternals.h"
 
 #include <cstdint>
+#include <cstddef>
 #include <intrin.h>
+#include <new>
+#include <type_traits>
 #include <utility>
 
 namespace SharedPointerInternals
@@ -63,7 +66,40 @@ namespace SharedPointerInternals
             }
         }
     };
+
+    // Epic's TIntrusiveReferenceController (MakeShared's): the object kept with its counts, destroyed in place.
+    template <typename ObjectType>
+    class TIntrusiveReferenceController : public FReferenceControllerBase
+    {
+    public:
+        template <typename... ArgTypes>
+        explicit TIntrusiveReferenceController(ArgTypes&&... Args)
+        {
+            new (static_cast<void*>(ObjectStorage)) ObjectType(std::forward<ArgTypes>(Args)...);
+        }
+
+        ObjectType* GetObjectPtr()
+        {
+            return reinterpret_cast<ObjectType*>(ObjectStorage);
+        }
+
+        void DestroyObject() override
+        {
+            GetObjectPtr()->~ObjectType();
+        }
+
+    private:
+        alignas(ObjectType) unsigned char ObjectStorage[sizeof(ObjectType)];
+    };
+
+    // A reference already counted for the pointer made with it (MakeShared's first).
+    struct FAdoptReferenceTag
+    {
+    };
 }
+
+template <typename InObjectType, ESPMode InMode = ESPMode::Fast, typename... ArgTypes>
+TSharedRef<InObjectType, InMode> MakeShared(ArgTypes&&... Args);
 
 template <class ObjectType, ESPMode Mode>
 class TSharedPtr
@@ -72,6 +108,10 @@ class TSharedPtr
 
 public:
     TSharedPtr() = default;
+
+    TSharedPtr(std::nullptr_t)
+    {
+    }
 
     TSharedPtr(const TSharedPtr& Other)
         : Object(Other.Object), ReferenceController(Other.ReferenceController)
@@ -87,6 +127,35 @@ public:
     {
         Other.Object = nullptr;
         Other.ReferenceController = nullptr;
+    }
+
+    // Epic's: from a pointer to a derived or less const type.
+    template <class OtherType, typename = std::enable_if_t<std::is_convertible_v<OtherType*, ObjectType*>>>
+    TSharedPtr(const TSharedPtr<OtherType, Mode>& Other)
+        : Object(Other.Object), ReferenceController(Other.ReferenceController)
+    {
+        if (ReferenceController)
+        {
+            FOps::AddSharedReference(ReferenceController);
+        }
+    }
+
+    template <class OtherType, typename = std::enable_if_t<std::is_convertible_v<OtherType*, ObjectType*>>>
+    TSharedPtr(const TSharedRef<OtherType, Mode>& Other)
+        : Object(Other.Object), ReferenceController(Other.ReferenceController)
+    {
+        FOps::AddSharedReference(ReferenceController);
+    }
+
+    // Epic's aliasing constructor: InObject, kept alive by what OtherSharedPtr owns (nothing, for an empty one).
+    template <class OtherType>
+    TSharedPtr(const TSharedPtr<OtherType, Mode>& OtherSharedPtr, ObjectType* InObject)
+        : Object(InObject), ReferenceController(OtherSharedPtr.ReferenceController)
+    {
+        if (ReferenceController)
+        {
+            FOps::AddSharedReference(ReferenceController);
+        }
     }
 
     ~TSharedPtr()
@@ -114,6 +183,16 @@ public:
         return Object != nullptr;
     }
 
+    explicit operator bool() const
+    {
+        return Object != nullptr;
+    }
+
+    void Reset()
+    {
+        *this = TSharedPtr();
+    }
+
     ObjectType* operator->() const
     {
         return Object;
@@ -130,6 +209,9 @@ public:
     }
 
 private:
+    template <class OtherType, ESPMode OtherMode>
+    friend class TSharedPtr;
+
     ObjectType* Object = nullptr;
     SharedPointerInternals::FReferenceControllerBase* ReferenceController = nullptr;
 };
@@ -174,7 +256,10 @@ public:
     }
 
 private:
-    friend class TSharedPtr<ObjectType, Mode>;
+    template <class OtherType, ESPMode OtherMode>
+    friend class TSharedPtr;
+    template <typename InObjectType, ESPMode InMode, typename... ArgTypes>
+    friend TSharedRef<InObjectType, InMode> MakeShared(ArgTypes&&... Args);
 
     TSharedRef(ObjectType* InObject, SharedPointerInternals::FReferenceControllerBase* InReferenceController)
         : Object(InObject), ReferenceController(InReferenceController)
@@ -182,9 +267,22 @@ private:
         FOps::AddSharedReference(ReferenceController);
     }
 
+    TSharedRef(ObjectType* InObject, SharedPointerInternals::FReferenceControllerBase* InReferenceController, SharedPointerInternals::FAdoptReferenceTag)
+        : Object(InObject), ReferenceController(InReferenceController)
+    {
+    }
+
     ObjectType* Object;
     SharedPointerInternals::FReferenceControllerBase* ReferenceController;
 };
+
+// Epic's MakeShared: the object and its counts in one allocation (Core's heap, not the game's FMalloc).
+template <typename InObjectType, ESPMode InMode, typename... ArgTypes>
+TSharedRef<InObjectType, InMode> MakeShared(ArgTypes&&... Args)
+{
+    auto* const Controller = new SharedPointerInternals::TIntrusiveReferenceController<InObjectType>(std::forward<ArgTypes>(Args)...);
+    return TSharedRef<InObjectType, InMode>(Controller->GetObjectPtr(), Controller, SharedPointerInternals::FAdoptReferenceTag());
+}
 
 static_assert(sizeof(TSharedPtr<int, ESPMode::Fast>) == 0x10);
 static_assert(sizeof(TSharedRef<int, ESPMode::Fast>) == 0x10);

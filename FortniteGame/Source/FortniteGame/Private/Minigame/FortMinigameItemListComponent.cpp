@@ -263,7 +263,7 @@ namespace
     bool EndsInIndexNone(uintptr_t Function)
     {
         const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
-        for (uintptr_t Site = End ? std::max(Function, End - 0x10) : 0; Site && Site + 5 <= End; ++Site)
+        for (uintptr_t Site = End ? FMath::Max<uintptr_t>(Function, End - 0x10) : 0; Site && Site + 5 <= End; ++Site)
         {
             if (*reinterpret_cast<const uint8_t*>(Site) == 0xB8 && *reinterpret_cast<const int32_t*>(Site + 1) == INDEX_NONE)
             {

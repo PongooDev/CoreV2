@@ -7,8 +7,7 @@
 #include "Math/Box.h"
 #include "Math/Transform.h"
 #include "Reflection.h"
-
-#include <memory>
+#include "Templates/SharedPointer.h"
 
 class AFortPlayerController;
 class UFortItem;
@@ -22,7 +21,7 @@ struct FCreativeUserContent
     struct FSavedActor
     {
         // A playset's is its record's own, not deleted with this.
-        std::shared_ptr<const FActorTemplateRecord> Template;
+        TSharedPtr<const FActorTemplateRecord> Template;
         // From the pivot (Rotation and Scale3D the actor's own).
         FTransform Transform;
     };
@@ -63,6 +62,6 @@ class UCreativeUserContentManager : public UActorComponent
     DefineUnrealClass(UCreativeUserContentManager, FortniteGame)
 
 public:
-    void SetContent(FName ContentName, std::shared_ptr<FCreativeUserContent> Content);
-    std::shared_ptr<FCreativeUserContent> FindContent(FName ContentName) const;
+    void SetContent(FName ContentName, TSharedPtr<FCreativeUserContent> Content);
+    TSharedPtr<FCreativeUserContent> FindContent(FName ContentName) const;
 };

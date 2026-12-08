@@ -10,15 +10,14 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
-
-#include <set>
-#include <utility>
+#include "Containers/Map.h"
+#include "Containers/Set.h"
 
 namespace
 {
     // The entries whose final score went to the leaderboard: (the minigame state, the entry's ReplicationID). A new
     // game's entries are new ones (ResetMinigame empties PlayerArray, 6.21 0x1094840), with new ids.
-    std::set<std::pair<const UObject*, int32_t>> RecordedEntries;
+    TSet<TPair<const UObject*, int32_t>> RecordedEntries;
     TWeakObjectPtr<UWorld> BoundWorld;
 }
 
@@ -48,7 +47,12 @@ void AFortMinigameState::RecordFinalScores()
     {
         FMinigamePlayerEntry& Entry = Entries[Index];
         AFortPlayerState* PlayerState = Entry.PlayerState;
-        if (!PlayerState || !Entry.bRecordedScore || !RecordedEntries.emplace(this, static_cast<int32_t>(Entry.ReplicationID)).second)
+        bool bAlreadyRecorded = true;
+        if (PlayerState && Entry.bRecordedScore)
+        {
+            RecordedEntries.Add(TPair<const UObject*, int32_t>{ this, static_cast<int32_t>(Entry.ReplicationID) }, &bAlreadyRecorded);
+        }
+        if (bAlreadyRecorded)
         {
             continue;
         }
@@ -87,7 +91,7 @@ void AFortMinigameState::BindWorld(UWorld* World)
         return;
     }
     BoundWorld = World;
-    RecordedEntries.clear();
+    RecordedEntries.Empty();
     const FDelegateHandle Handle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor) { HandleActorSpawned(Actor); }));
     Log::Info(L"Minigame: the minigame states {} (UWorld::OnActorSpawned, then their MinigameEndedDelegate)",
         Handle.IsValid() ? L"send their players' final scores to their leaderboard" : L"can't be bound: the world's OnActorSpawned wasn't found, so no final score reaches a leaderboard");

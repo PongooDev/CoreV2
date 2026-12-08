@@ -575,7 +575,7 @@ void AFortCreativePortalManager::LogHub(const UObject* WorldContextObject)
             if (AFortVolume::HasLinkedPortals())
             {
                 const TArray<AFortAthenaCreativePortal*>& Listed = Volume->LinkedPortals;
-                InIslandList += std::find(Listed.begin(), Listed.end(), Portal) != Listed.end() ? 1 : 0;
+                InIslandList += Listed.Contains(Portal) ? 1 : 0;
             }
         }
         UFortLevelSaveComponent* SaveComponent = Portal->GetLevelSaveComponent();

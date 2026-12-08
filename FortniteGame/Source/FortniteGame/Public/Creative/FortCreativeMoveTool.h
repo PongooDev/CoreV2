@@ -9,9 +9,8 @@
 #include "Reflection.h"
 #include "StructArray.h"
 #include "UObject/ScriptDelegates.h"
+#include "Templates/SharedPointer.h"
 #include "Weapons/FortWeapon.h"
-
-#include <memory>
 
 class AActor;
 class AFortPlayerController;
@@ -205,7 +204,7 @@ public:
     void ServerAddToQuickBar_Implementation(const TArray<AActor*>& Actors, int32_t DesiredSlotIndex);
     // The selection as a quickbar slot's content (what the client's own, 11.10 0x1DD9CE0, writes to a ULevelSaveRecord), or
     // null when the phone couldn't copy it.
-    std::shared_ptr<FCreativeUserContent> SaveActorsToContent(AFortPlayerControllerAthena* FortPC, const TArray<AActor*>& Actors);
+    TSharedPtr<FCreativeUserContent> SaveActorsToContent(AFortPlayerControllerAthena* FortPC, const TArray<AActor*>& Actors);
     // Restored with the server's use of the slots: the content's actors spawned before the player and taken as a copied
     // selection is (ServerDuplicateStartInteracting), then ClientAddItemToMoveToolComplete (11.00+).
     bool AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content);
@@ -224,7 +223,7 @@ private:
         bool bForPreviewing);
     static void ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn);
     // The own record of the menu's playset or prop as content; null without one.
-    std::shared_ptr<FCreativeUserContent> ReadPlaysetContent(UObject* Item);
+    TSharedPtr<FCreativeUserContent> ReadPlaysetContent(UObject* Item);
     // The actor a level save record describes, with the record's properties (bForPreviewing: off the structural grid).
     static AActor* SpawnActorFromTemplate(UWorld* World, const FActorTemplateRecord& Template, const FTransform& TargetTransform, ULevel* Level, AFortPlayerController* Controller,
         AFortVolumeManager* VolumeManager, bool bForPreviewing);

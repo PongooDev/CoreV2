@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Creative/CaptureComponent.h"
+#include "Containers/Map.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
@@ -256,7 +257,7 @@ void UCaptureComponent::HookNatives()
     {
         return;
     }
-    const std::pair<UFunction*, FNativeFuncPtr> Functions[] = {
+    const TPair<UFunction*, FNativeFuncPtr> Functions[] = {
         { FindStaticFunction_ForceCaptureProgress(), &execForceCaptureProgress },
         { FindStaticFunction_SetCaptureState(), &execSetCaptureState },
         { FindStaticFunction_UpdateCaptureSpeed(), &execUpdateCaptureSpeed },

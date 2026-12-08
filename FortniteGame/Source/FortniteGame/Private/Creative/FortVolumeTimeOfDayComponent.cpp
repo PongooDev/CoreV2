@@ -233,7 +233,7 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
     }
     else if (bRandom)
     {
-        Hours = static_cast<float>(std::min(static_cast<int32_t>(FMath::FRand() * 24.0f), 23));
+        Hours = static_cast<float>(FMath::Min(static_cast<int32_t>(FMath::FRand() * 24.0f), 23));
         Speed = 0.0f;
     }
     else if (!bOverridesTime && WorldManager)

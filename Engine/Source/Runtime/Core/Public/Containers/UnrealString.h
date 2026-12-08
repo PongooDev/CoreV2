@@ -147,6 +147,12 @@ public:
         return Find(*SubStr, SearchCase, SearchDir) != -1;
     }
 
+    // Epic's: case-sensitive unless asked (operator== ignores case).
+    bool Equals(const FString& Other, ESearchCase::Type SearchCase = ESearchCase::CaseSensitive) const
+    {
+        return SearchCase == ESearchCase::CaseSensitive ? wcscmp(**this, *Other) == 0 : _wcsicmp(**this, *Other) == 0;
+    }
+
     FString Mid(int32_t Start, int32_t Count = INT_MAX) const
     {
         const int32_t TextLen = Len();

@@ -9,7 +9,6 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 
-#include <algorithm>
 #include <vector>
 
 bool AFortMinigameScoreRegistry::RecordScore(AFortPlayerState* PlayerState, float Score)
@@ -98,19 +97,19 @@ void AFortMinigameScoreRegistry::HookNatives()
     }
     const int32_t TemplateOffset = Member_ScoreTemplate.GetOffsetChecked();
     const int32_t CountOffset = Member_Scores.GetOffsetChecked() + FMinigameScoreArray::ScoresOffset() + 8;
-    std::vector<uintptr_t> Candidates;
+    TArray<uintptr_t> Candidates;
     for (const auto& [Site, Target] : Finder::DecodedDirectCalls(SpawnOrGetNative))
     {
         if (Target != SpawnOrGetNative && Finder::ReadsMemberAt(Target, TemplateOffset) && Finder::ReadsMemberAt(Target, CountOffset)
-            && std::find(Candidates.begin(), Candidates.end(), Target) == Candidates.end())
+            && !Candidates.Contains(Target))
         {
-            Candidates.push_back(Target);
+            Candidates.Add(Target);
         }
     }
-    if (Candidates.size() != 1)
+    if (Candidates.Num() != 1)
     {
         Log::Error(L"Finder: AFortMinigameScoreRegistry's record by name not found off SpawnOrGetMinigameScoreRegistry (0x{:X}, {} candidates; ScoreTemplate +0x{:X}, Scores count +0x{:X})",
-            SpawnOrGetNative - Finder::ImageBase(), Candidates.size(), TemplateOffset, CountOffset);
+            SpawnOrGetNative - Finder::ImageBase(), Candidates.Num(), TemplateOffset, CountOffset);
         return;
     }
     Natives::AFortMinigameScoreRegistry_RecordScore = reinterpret_cast<bool (*)(UObject*, const FString&, float)>(Candidates[0]);

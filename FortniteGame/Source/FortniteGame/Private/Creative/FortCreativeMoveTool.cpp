@@ -27,12 +27,12 @@
 #include "PlaysetLevelStreamComponent.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "Templates/Sorting.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -215,9 +215,9 @@ namespace
     // UWorld::LineTraceSingleByChannel / LineTraceMultiByChannel on ECC_WorldStatic, every channel's response Response,
     // ignoring IgnoredActors. The query parameters are UKismetSystemLibrary's (its ConfigureCollisionParams), where 8.51
     // built its own: they differ only in returning the physical material and face index, which nothing here reads.
-    std::vector<FTraceHit> LineTrace(UWorld* World, const FVector& Start, const FVector& End, uint8_t Response, const TArray<AActor*>& IgnoredActors, bool bMulti)
+    TArray<FTraceHit> LineTrace(UWorld* World, const FVector& Start, const FVector& End, uint8_t Response, const TArray<AActor*>& IgnoredActors, bool bMulti)
     {
-        std::vector<FTraceHit> Hits;
+        TArray<FTraceHit> Hits;
         static UScriptStruct* HitStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.HitResult");
         const UProperty* ImpactPointProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"ImpactPoint", FNAME_Find)) : nullptr;
         const UProperty* ActorProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"Actor", FNAME_Find)) : nullptr;
@@ -249,7 +249,7 @@ namespace
             reinterpret_cast<FMultiTrace>(Natives::UWorld_LineTraceMultiByChannel)(World, &OutHits, &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams);
             for (int32_t Index = 0; Index < OutHits.Num(); ++Index)
             {
-                Hits.push_back(Read(static_cast<const uint8_t*>(OutHits.GetData()) + static_cast<size_t>(Index) * HitSize));
+                Hits.Add(Read(static_cast<const uint8_t*>(OutHits.GetData()) + static_cast<size_t>(Index) * HitSize));
             }
             OutHits.Empty();
         }
@@ -263,8 +263,8 @@ namespace
             std::memcpy(OutHit.GetData() + ActorProperty->GetOffset_ForInternal(), &None, sizeof(None));
             using FSingleTrace = bool (*)(UWorld*, void*, const FVector*, const FVector*, uint8_t, const void*, const void*);
             reinterpret_cast<FSingleTrace>(Natives::UWorld_LineTraceSingleByChannel)(World, OutHit.GetData(), &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams);
-            Hits.push_back(Read(OutHit.GetData()));
-            Hits.back().bHit = Hits.back().Actor != nullptr;
+            FTraceHit& Hit = Hits[Hits.Add(Read(OutHit.GetData()))];
+            Hit.bHit = Hit.Actor != nullptr;
         }
         // ~FCollisionQueryParams: its ignored components' and actors' heap allocations.
         for (const size_t Allocation : { 0x40, 0x60 })
@@ -725,11 +725,11 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
         const FVector Start(Centre.X, Centre.Y, ConsoleFloat(L"CreativeMoveTool.Drops_HitcastOffset", 10.0f) + Bounds.Min.Z);
         TArray<AActor*> Ignored;
         Ignored.Add(ActorToSpawn);
-        const std::vector<FTraceHit> Floor = LineTrace(World, Start, FVector(Centre.X, Centre.Y, -10000.0f), ECR_Block, Ignored, false);
-        if (!Floor.empty() && Floor.front().bHit)
+        const TArray<FTraceHit> Floor = LineTrace(World, Start, FVector(Centre.X, Centre.Y, -10000.0f), ECR_Block, Ignored, false);
+        if (Floor.Num() > 0 && Floor[0].bHit)
         {
             bool bDrop = true;
-            AActor* FloorActor = Floor.front().Actor;
+            AActor* FloorActor = Floor[0].Actor;
             static UClass* StaticReplicatedClass = ClassByPath(L"/Script/FortniteGame.FortStaticReplicatedActor");
             if (IsChildOf(FloorActor, AStaticMeshActor::StaticClass()) || IsChildOf(FloorActor, StaticReplicatedClass))
             {
@@ -737,7 +737,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
                 static UClass* LandscapeProxyClass = ClassByPath(L"/Script/Landscape.LandscapeStreamingProxy");
                 static UClass* LandscapeClass = ClassByPath(L"/Script/Landscape.Landscape");
                 Ignored.Add(FloorActor);
-                for (const FTraceHit& Hit : LineTrace(World, Floor.front().ImpactPoint, FVector(Centre.X, Centre.Y, Bounds.Max.Z), ECR_Overlap, Ignored, true))
+                for (const FTraceHit& Hit : LineTrace(World, Floor[0].ImpactPoint, FVector(Centre.X, Centre.Y, Bounds.Max.Z), ECR_Overlap, Ignored, true))
                 {
                     if (IsLive(Hit.Actor) && (IsChildOf(Hit.Actor, LandscapeProxyClass) || IsChildOf(Hit.Actor, LandscapeClass)))
                     {
@@ -747,7 +747,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
             }
             if (bDrop)
             {
-                TargetTransform.Translation.Z = Floor.front().ImpactPoint.Z - (Bounds.Min.Z - TargetTransform.Translation.Z);
+                TargetTransform.Translation.Z = Floor[0].ImpactPoint.Z - (Bounds.Min.Z - TargetTransform.Translation.Z);
             }
         }
     }
@@ -948,7 +948,7 @@ void AFortCreativeMoveTool::ServerDuplicateStartInteracting_Implementation(const
     StartInteracting(Copies);
 }
 
-std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent(AFortPlayerControllerAthena* FortPC, const TArray<AActor*>& Actors)
+TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent(AFortPlayerControllerAthena* FortPC, const TArray<AActor*>& Actors)
 {
     if (Actors.Num() <= 0 || !Natives::LevelSave_CreateTemplate || !Natives::LevelSave_ApplyTemplate)
     {
@@ -965,7 +965,7 @@ std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent
             return nullptr;
         }
     }
-    std::shared_ptr<FCreativeUserContent> Content = std::make_shared<FCreativeUserContent>();
+    TSharedPtr<FCreativeUserContent> Content = MakeShared<FCreativeUserContent>();
     FVector Pivot;
     for (AActor* Actor : Actors)
     {
@@ -979,8 +979,8 @@ std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent
     }
     for (AActor* Actor : Actors)
     {
-        std::shared_ptr<FActorTemplateRecord> Template = std::make_shared<FActorTemplateRecord>();
-        reinterpret_cast<void (*)(AActor*, FActorTemplateRecord*, int64_t)>(Natives::LevelSave_CreateTemplate)(Actor, Template.get(), 0);
+        TSharedPtr<FActorTemplateRecord> Template = MakeShared<FActorTemplateRecord>();
+        reinterpret_cast<void (*)(AActor*, FActorTemplateRecord*, int64_t)>(Natives::LevelSave_CreateTemplate)(Actor, Template.Get(), 0);
         FTransform Transform = Actor->GetTransform();
         FBox LocalBox;
         if (!MeshBoundsOf(Actor, LocalBox))
@@ -1103,7 +1103,7 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     return true;
 }
 
-std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(UObject* Item)
+TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(UObject* Item)
 {
     // 11.00 to 11.11 send the playset itself. 11.20 (CL-10297577) sends the menu's UFortItemDefinition: a prefab's grenade
     // (PlaysetToSpawn) or a prop (UFortPlaysetPropItemDefinition, its one actor in ActorSaveRecord).
@@ -1123,7 +1123,7 @@ std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(
     {
         return nullptr;
     }
-    std::shared_ptr<FCreativeUserContent> Content = std::make_shared<FCreativeUserContent>();
+    TSharedPtr<FCreativeUserContent> Content = MakeShared<FCreativeUserContent>();
     const TMap<int32_t, FActorTemplateRecord>& Templates = reinterpret_cast<const TMap<int32_t, FActorTemplateRecord>&>(Record->TemplateRecords);
     int32_t NumLeftOut = 0;
     int32_t NumInstances = 0;
@@ -1137,7 +1137,7 @@ std::shared_ptr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(
             ++NumLeftOut;
             return;
         }
-        Content->Actors.Add(FCreativeUserContent::FSavedActor{ std::shared_ptr<const FActorTemplateRecord>(std::shared_ptr<void>(), Template), RelativeTransform });
+        Content->Actors.Add(FCreativeUserContent::FSavedActor{ TSharedPtr<const FActorTemplateRecord>(TSharedPtr<const FActorTemplateRecord>(), Template), RelativeTransform });
         // Half a building cell each way: the actors' own boxes aren't known before they spawn.
         const FVector Location = RelativeTransform.Translation;
         Content->Bounds += FBox(Location - FVector(256.0f, 256.0f, 0.0f), Location + FVector(256.0f, 256.0f, 384.0f));
@@ -1178,7 +1178,7 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
     }
     else
     {
-        const std::shared_ptr<FCreativeUserContent> Content = ReadPlaysetContent(PlaysetToSpawn);
+        const TSharedPtr<FCreativeUserContent> Content = ReadPlaysetContent(PlaysetToSpawn);
         Refusal = !Content ? L"its record has nothing to spawn" : !AddContentToMoveTool(FortPC, *Content) ? L"the phone didn't take it" : nullptr;
     }
     const TStructArray<FCreativeSelectedActorInfo>& Held = SelectedActors;
@@ -1226,7 +1226,7 @@ void AFortCreativeMoveTool::ServerSpawnSelectedActorsWithTransform_Implementatio
             Actors.Add(Actor);
         }
     }
-    std::stable_sort(Actors.begin(), Actors.end(), [](AActor* A, AActor* B) { return A->GetTransform().Translation.Z < B->GetTransform().Translation.Z; });
+    StableSort(Actors.GetData(), Actors.Num(), [](AActor& A, AActor& B) { return A.GetTransform().Translation.Z < B.GetTransform().Translation.Z; });
     const TArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
     for (AActor* Actor : Actors)
     {

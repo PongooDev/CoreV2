@@ -24,8 +24,6 @@
 #include <chrono>
 #include <cstdlib>
 #include <format>
-#include <map>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -74,18 +72,18 @@ namespace
     {
         EIslandSaveFor For = EIslandSaveFor::Publish;
         FWeakObjectPtr Controller;
-        std::wstring AccountId;
-        std::wstring PlotItemId;
-        std::wstring IslandType;
-        std::wstring IslandFile;
-        std::wstring CheckpointFile;
-        std::wstring Title;
-        std::wstring Tagline;
-        std::wstring Locale;
+        FString AccountId;
+        FString PlotItemId;
+        FString IslandType;
+        FString IslandFile;
+        FString CheckpointFile;
+        FString Title;
+        FString Tagline;
+        FString Locale;
     };
-    std::map<UObject*, FPendingIslandSave> PendingSaves;
+    TMap<UObject*, FPendingIslandSave> PendingSaves;
     // When each island last published, backed up or restored (the component's PublishRateLimitSeconds and the rest).
-    std::map<std::pair<UObject*, int>, std::chrono::steady_clock::time_point> LastToolUse;
+    TMap<TPair<UObject*, int32_t>, std::chrono::steady_clock::time_point> LastToolUse;
     UFunction* IslandSavedHandler = nullptr;
 
     std::wstring PlayerNameOf(AFortPlayerControllerAthena* Controller)
@@ -101,11 +99,12 @@ namespace
     }
 
     // A string for a JSON body: quoted, with everything outside printable ASCII as \u escapes (UTF-16 units, as JSON reads them).
-    std::string JsonString(const std::wstring& Text)
+    std::string JsonString(const FString& Text)
     {
         std::string Out = "\"";
-        for (const wchar_t Character : Text)
+        for (int32_t Index = 0; Index < Text.Len(); ++Index)
         {
+            const wchar_t Character = (*Text)[Index];
             if (Character == L'"' || Character == L'\\')
             {
                 Out.push_back('\\');
@@ -123,11 +122,11 @@ namespace
         return Out + "\"";
     }
 
-    std::wstring FromUtf8(const std::string& Text)
+    FString FromUtf8(const std::string& Text)
     {
         if (Text.empty())
         {
-            return {};
+            return FString();
         }
         const int Length = MultiByteToWideChar(CP_UTF8, 0, Text.data(), static_cast<int>(Text.size()), nullptr, 0);
         std::wstring Wide(Length > 0 ? Length : 0, L'\0');
@@ -135,12 +134,17 @@ namespace
         {
             MultiByteToWideChar(CP_UTF8, 0, Text.data(), static_cast<int>(Text.size()), Wide.data(), Length);
         }
-        return Wide;
+        return FString(Wide);
     }
 
-    std::wstring Widen(const std::string& Text)
+    FString Widen(const std::string& Text)
     {
-        return std::wstring(Text.begin(), Text.end());
+        FString Wide;
+        for (const char Character : Text)
+        {
+            Wide.AppendChar(static_cast<wchar_t>(Character));
+        }
+        return Wide;
     }
 
     // Whether the island's tool (0 publish, 1 backup, 2 restore) is within its rate limit (the component's config, else a
@@ -149,13 +153,13 @@ namespace
     {
         const int32_t Seconds = Component->GetToolRateLimitSeconds(Tool, 60);
         const auto Now = std::chrono::steady_clock::now();
-        const auto Key = std::make_pair(static_cast<UObject*>(Component), Tool);
-        const auto Found = LastToolUse.find(Key);
-        if (Found != LastToolUse.end() && Now - Found->second < std::chrono::seconds(std::max<int32_t>(Seconds, 0)))
+        const TPair<UObject*, int32_t> Key{ reinterpret_cast<UObject*>(Component), Tool };
+        const std::chrono::steady_clock::time_point* const Found = LastToolUse.Find(Key);
+        if (Found && Now - *Found < std::chrono::seconds(FMath::Max<int32_t>(Seconds, 0)))
         {
             return true;
         }
-        LastToolUse[Key] = Now;
+        LastToolUse.Add(Key, Now);
         return false;
     }
 
@@ -213,13 +217,13 @@ namespace
     // The island's save is done: the publish or the backup it was for goes on.
     void OnIslandSaved(UFortLevelSaveComponent* Component, bool bSucceeded)
     {
-        const auto Found = PendingSaves.find(reinterpret_cast<UObject*>(Component));
-        if (Found == PendingSaves.end())
+        const FPendingIslandSave* const Found = PendingSaves.Find(reinterpret_cast<UObject*>(Component));
+        if (!Found)
         {
             return;
         }
-        const FPendingIslandSave Pending = Found->second;
-        PendingSaves.erase(Found);
+        const FPendingIslandSave Pending = *Found;
+        PendingSaves.Remove(reinterpret_cast<UObject*>(Component));
         AFortPlayerControllerAthena* Controller = static_cast<AFortPlayerControllerAthena*>(Pending.Controller.Get());
         const FWeakObjectPtr WeakController = Pending.Controller;
         const FWeakObjectPtr WeakComponent(reinterpret_cast<UObject*>(Component));
@@ -227,13 +231,13 @@ namespace
         {
             if (!bSucceeded)
             {
-                Log::Warning(L"Creative: {}'s island backup failed: its save failed", Pending.AccountId);
+                Log::Warning(L"Creative: {}'s island backup failed: its save failed", *Pending.AccountId);
                 SetBackupState(Component, false, EBackupSaveState::Ready);
                 return;
             }
             // The island's file copied to its checkpoint: the DSS's restore operation on the checkpoint.
-            const std::wstring Path = std::format(L"/api/dss/v1/creative/{}/restore?from={}", Pending.CheckpointFile, Pending.IslandFile);
-            BackendRequest::PostJson(std::format(L"backup of {}", Pending.IslandFile), Path, std::string(), FFortMcpConfig::DedicatedServerClientId,
+            const std::wstring Path = std::format(L"/api/dss/v1/creative/{}/restore?from={}", *Pending.CheckpointFile, *Pending.IslandFile);
+            BackendRequest::PostJson(std::format(L"backup of {}", *Pending.IslandFile), Path, std::string(), FFortMcpConfig::DedicatedServerClientId,
                 FFortMcpConfig::DedicatedServerClientSecret, [WeakComponent, Pending](uint32_t Status, const std::string&)
             {
                 GameThread::Enqueue([WeakComponent, Pending, Status]()
@@ -249,7 +253,7 @@ namespace
                         SetCheckpointDate(Saved, UnixMsNow());
                     }
                     SetBackupState(Saved, false, EBackupSaveState::Ready);
-                    Log::Info(L"Creative: {}'s island {} {}", Pending.AccountId, Pending.PlotItemId, bBackedUp ? L"is backed up (its checkpoint)" : L"wasn't backed up");
+                    Log::Info(L"Creative: {}'s island {} {}", *Pending.AccountId, *Pending.PlotItemId, bBackedUp ? L"is backed up (its checkpoint)" : L"wasn't backed up");
                 });
             });
             return;
@@ -268,7 +272,7 @@ namespace
         const std::string Body = std::string("{\"linkType\":\"Creative:Island\",\"metadata\":{\"title\":") + JsonString(Pending.Title) + ",\"tagline\":"
             + JsonString(Pending.Tagline) + ",\"locale\":" + JsonString(Pending.Locale) + ",\"islandType\":" + JsonString(Pending.IslandType) + ",\"_sourcePath\":"
             + JsonString(Pending.IslandFile) + "}}";
-        BackendRequest::PostJson(std::format(L"publish of {}", Pending.IslandFile), std::format(L"/links/api/fn/author/{}", Pending.AccountId), Body,
+        BackendRequest::PostJson(std::format(L"publish of {}", *Pending.IslandFile), std::format(L"/links/api/fn/author/{}", *Pending.AccountId), Body,
             FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakController, Pending](uint32_t Status, const std::string& Answer)
         {
             GameThread::Enqueue([WeakController, Pending, Status, Answer]()
@@ -280,16 +284,16 @@ namespace
                 }
                 if (Status == 200)
                 {
-                    const std::wstring Mnemonic = Widen(BackendRequest::JsonField(Answer, "mnemonic"));
+                    const FString Mnemonic = Widen(BackendRequest::JsonField(Answer, "mnemonic"));
                     const int32_t Version = std::atoi(BackendRequest::JsonField(Answer, "version").c_str());
-                    Log::Info(L"Creative: {} published their island {} as {} version {}", PlayerNameOf(Publisher), Pending.PlotItemId, Mnemonic, Version);
-                    Publisher->OnServerPublishCreativePlotComplete(FString(Pending.PlotItemId.c_str()), FString(Mnemonic.c_str()), Version);
-                    Publisher->ClientPublishMyCurrentCreativePlotComplete(FString(), FString(FromUtf8(Answer).c_str()));
+                    Log::Info(L"Creative: {} published their island {} as {} version {}", PlayerNameOf(Publisher), *Pending.PlotItemId, *Mnemonic, Version);
+                    Publisher->OnServerPublishCreativePlotComplete(Pending.PlotItemId, Mnemonic, Version);
+                    Publisher->ClientPublishMyCurrentCreativePlotComplete(FString(), FromUtf8(Answer));
                     return;
                 }
                 const std::string Error = BackendRequest::JsonField(Answer, "errorCode");
-                Log::Warning(L"Creative: {}'s publish of {} failed (HTTP {}): {}", PlayerNameOf(Publisher), Pending.PlotItemId, Status, Widen(Error));
-                Publisher->ClientPublishMyCurrentCreativePlotComplete(FString(Error.empty() ? L"publish_failed" : Widen(Error).c_str()), FString());
+                Log::Warning(L"Creative: {}'s publish of {} failed (HTTP {}): {}", PlayerNameOf(Publisher), *Pending.PlotItemId, Status, *Widen(Error));
+                Publisher->ClientPublishMyCurrentCreativePlotComplete(Error.empty() ? FString(L"publish_failed") : Widen(Error), FString());
             });
         });
     }
@@ -330,17 +334,17 @@ namespace
             return false;
         }
         UObject* Key = reinterpret_cast<UObject*>(Component);
-        if (PendingSaves.contains(Key))
+        if (PendingSaves.Contains(Key))
         {
             return false;
         }
         FMulticastScriptDelegate& Written = Component->OnFinishedWritingCloudFiles;
         Written.AddUniqueDynamic(Key, IslandSavedHandler->GetFName());
-        PendingSaves[Key] = std::move(Pending);
+        PendingSaves.Add(Key, Pending);
         const bool bSaving = Component->IsAutoSaving();
         if (!bSaving && !Component->SaveToCloudStorage(Natives::ESaveOperation::Save))
         {
-            PendingSaves.erase(Key);
+            PendingSaves.Remove(Key);
             Written.RemoveDynamic(Key, IslandSavedHandler->GetFName());
             return false;
         }
@@ -496,14 +500,14 @@ void AFortPlayerControllerAthena::PublishCreativePlot_Implementation(AFortVolume
     FPendingIslandSave Pending;
     Pending.For = EIslandSaveFor::Publish;
     Pending.Controller = FWeakObjectPtr(reinterpret_cast<UObject*>(this));
-    Pending.AccountId = static_cast<const FUniqueNetIdRepl&>(Component->AccountIdOfOwner).ToString().ToStdString();
-    Pending.PlotItemId = Plot->GetItemId().ToStdString();
+    Pending.AccountId = static_cast<const FUniqueNetIdRepl&>(Component->AccountIdOfOwner).ToString();
+    Pending.PlotItemId = Plot->GetItemId();
     // The plot definition's primary asset id, as the link's islandType names it (7.10 0xE7BA30 splits it at ':').
-    Pending.IslandType = Definition ? L"CreativePlot:" + Definition->GetName().ToStdString() : std::wstring();
-    Pending.IslandFile = Component->GetCloudSaveFileName().ToStdString();
-    Pending.Title = MyPublishOptions.UserTitle.ToStdString();
-    Pending.Tagline = MyPublishOptions.UserDescription.ToStdString();
-    Pending.Locale = MyPublishOptions.UserLocale.ToStdString();
+    Pending.IslandType = Definition ? L"CreativePlot:" + Definition->GetName() : FString();
+    Pending.IslandFile = Component->GetCloudSaveFileName();
+    Pending.Title = MyPublishOptions.UserTitle;
+    Pending.Tagline = MyPublishOptions.UserDescription;
+    Pending.Locale = MyPublishOptions.UserLocale;
     if (!SaveIslandFor(Component, std::move(Pending)))
     {
         Log::Warning(L"Creative: {}'s publish refused: the island is being saved for another tool, or its save wasn't found", PlayerNameOf(this));
@@ -613,10 +617,10 @@ void AFortPlayerControllerAthena::ServerSaveIslandCheckpoint_Implementation(AFor
     FPendingIslandSave Pending;
     Pending.For = EIslandSaveFor::Checkpoint;
     Pending.Controller = FWeakObjectPtr(reinterpret_cast<UObject*>(this));
-    Pending.AccountId = static_cast<const FUniqueNetIdRepl&>(Component->AccountIdOfOwner).ToString().ToStdString();
-    Pending.PlotItemId = static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot)->GetItemId().ToStdString();
-    Pending.IslandFile = Component->GetCloudSaveFileName().ToStdString();
-    Pending.CheckpointFile = Component->GetCheckpointFileName().ToStdString();
+    Pending.AccountId = static_cast<const FUniqueNetIdRepl&>(Component->AccountIdOfOwner).ToString();
+    Pending.PlotItemId = static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot)->GetItemId();
+    Pending.IslandFile = Component->GetCloudSaveFileName();
+    Pending.CheckpointFile = Component->GetCheckpointFileName();
     SetBackupState(Component, false, EBackupSaveState::InProgress);
     if (!SaveIslandFor(Component, std::move(Pending)))
     {
@@ -637,7 +641,7 @@ void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_Implementation(AFor
     {
         Why = L"a restore is in progress";
     }
-    if (!Why && PendingSaves.contains(reinterpret_cast<UObject*>(Component)))
+    if (!Why && PendingSaves.Contains(reinterpret_cast<UObject*>(Component)))
     {
         Why = L"the island is being saved for a backup or a publish";
     }
@@ -653,11 +657,11 @@ void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_Implementation(AFor
     // No save on the timer while the checkpoint goes over the island's file: the island loads again from it.
     Component->StopPeriodicSaveTimer();
     SetBackupState(Component, true, EBackupSaveState::InProgress);
-    const std::wstring IslandFile = Component->GetCloudSaveFileName().ToStdString();
-    const std::wstring Path = std::format(L"/api/dss/v1/creative/{}/restore?from={}", IslandFile, Component->GetCheckpointFileName().ToStdString());
+    const FString IslandFile = Component->GetCloudSaveFileName();
+    const std::wstring Path = std::format(L"/api/dss/v1/creative/{}/restore?from={}", *IslandFile, *Component->GetCheckpointFileName());
     const FWeakObjectPtr WeakComponent(reinterpret_cast<UObject*>(Component));
     const FWeakObjectPtr WeakController(reinterpret_cast<UObject*>(this));
-    BackendRequest::PostJson(std::format(L"restore of {}", IslandFile), Path, std::string(), FFortMcpConfig::DedicatedServerClientId,
+    BackendRequest::PostJson(std::format(L"restore of {}", *IslandFile), Path, std::string(), FFortMcpConfig::DedicatedServerClientId,
         FFortMcpConfig::DedicatedServerClientSecret, [WeakComponent, WeakController, IslandFile](uint32_t Status, const std::string&)
     {
         GameThread::Enqueue([WeakComponent, WeakController, IslandFile, Status]()
@@ -677,7 +681,7 @@ void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_Implementation(AFor
                 Restored->StartPeriodicSaveTimer();
             }
             SetBackupState(Restored, true, EBackupSaveState::Ready);
-            Log::Info(L"Creative: {}'s island {} {}", PlayerNameOf(static_cast<AFortPlayerControllerAthena*>(WeakController.Get())), IslandFile,
+            Log::Info(L"Creative: {}'s island {} {}", PlayerNameOf(static_cast<AFortPlayerControllerAthena*>(WeakController.Get())), *IslandFile,
                 bRestored ? L"is restored from its checkpoint and loads again" : L"wasn't restored (no checkpoint, or the DSS refused)");
         });
     });
@@ -733,13 +737,13 @@ void AFortPlayerControllerAthena::QueryPublishingPermission()
     {
         return;
     }
-    const std::wstring AccountId = UserId->ToString().ToStdString();
+    const FString AccountId = UserId->ToString();
     const FWeakObjectPtr WeakController(reinterpret_cast<UObject*>(this));
-    BackendRequest::GetJson(std::format(L"publishing permission of {}", AccountId), std::format(L"/core/api/creative/publishing/{}", AccountId),
+    BackendRequest::GetJson(std::format(L"publishing permission of {}", *AccountId), std::format(L"/core/api/creative/publishing/{}", *AccountId),
         FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakController](uint32_t Status, const std::string& Body)
     {
         const bool bAllowed = Status == 200 && BackendRequest::JsonField(Body, "allowed") == "true";
-        const std::wstring Creator = Widen(BackendRequest::JsonField(Body, "creatorName"));
+        const FString Creator = Widen(BackendRequest::JsonField(Body, "creatorName"));
         GameThread::Enqueue([WeakController, bAllowed, Creator]()
         {
             AFortPlayerControllerAthena* Controller = static_cast<AFortPlayerControllerAthena*>(WeakController.Get());
@@ -755,7 +759,7 @@ void AFortPlayerControllerAthena::QueryPublishingPermission()
             Controller->ForceNetUpdate();
             if (bAllowed)
             {
-                Log::Info(L"Creative: {} may publish islands (as {})", PlayerNameOf(Controller), Creator);
+                Log::Info(L"Creative: {} may publish islands (as {})", PlayerNameOf(Controller), *Creator);
             }
         });
     });
@@ -859,7 +863,7 @@ void AFortPlayerControllerAthena::LoadCuratedLinkCodes()
         FFortMcpConfig::DedicatedServerClientSecret, [](uint32_t Status, const std::string& Body)
     {
         // {"codes":["1234-5678-9012",...]}: the codes are digits and dashes only.
-        std::vector<std::wstring> Codes;
+        TArray<FString> Codes;
         const size_t List = Status == 200 ? Body.find('[') : std::string::npos;
         const size_t End = List == std::string::npos ? std::string::npos : Body.find(']', List);
         for (size_t At = List; At != std::string::npos && At < End;)
@@ -870,7 +874,7 @@ void AFortPlayerControllerAthena::LoadCuratedLinkCodes()
             {
                 break;
             }
-            Codes.push_back(Widen(Body.substr(Open + 1, Close - Open - 1)));
+            Codes.Add(Widen(Body.substr(Open + 1, Close - Open - 1)));
             At = Close;
         }
         GameThread::Enqueue([Codes, Status]()
@@ -883,16 +887,13 @@ void AFortPlayerControllerAthena::LoadCuratedLinkCodes()
             }
             TArray<FString>& Curated = Options->CuratedLinkCodes;
             Curated.Empty();
-            for (const std::wstring& Code : Codes)
+            FString Listed;
+            for (const FString& Code : Codes)
             {
-                Curated.Add(FString(Code.c_str()));
+                Curated.Add(Code);
+                Listed += (Listed.IsEmpty() ? L"" : L", ") + Code;
             }
-            std::wstring Listed;
-            for (const std::wstring& Code : Codes)
-            {
-                Listed += (Listed.empty() ? L"" : L", ") + Code;
-            }
-            Log::Info(L"Creative: the featured rifts load {}", Codes.empty() ? std::wstring(L"the build's own islands (none featured)") : Listed);
+            Log::Info(L"Creative: the featured rifts load {}", Codes.Num() == 0 ? L"the build's own islands (none featured)" : *Listed);
         });
     });
 #endif

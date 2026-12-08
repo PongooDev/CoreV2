@@ -43,6 +43,7 @@
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "Templates/Sorting.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
@@ -724,16 +725,16 @@ void AFortPlayerControllerAthena::LoadCreativePlots()
             Plots.Add(*It);
         }
     }
-    std::stable_sort(Plots.begin(), Plots.end(), [](UFortCreativeRealEstatePlotItem* A, UFortCreativeRealEstatePlotItem* B) { return A->IslandIndex < B->IslandIndex; });
+    StableSort(Plots.GetData(), Plots.Num(), [](UFortCreativeRealEstatePlotItem& A, UFortCreativeRealEstatePlotItem& B) { return A.IslandIndex < B.IslandIndex; });
     // 10.10's Island Select loads the list's first island into the rift after a create (IslandSelect_UI_V2_Modal's
     // Initialize with ShouldLoadFirstIslandOnInit, which IslandGeneration_UI_Modal sets on OnMakeNewCreativePlotFinished,
     // run again on OnIslandEntriesChanged), so the newest island comes first: by last use, newest first (Core-Backend
     // gives a new island its last_used_date).
     if (HasIslandSelect())
     {
-        std::stable_sort(Plots.begin(), Plots.end(), [](UFortCreativeRealEstatePlotItem* A, UFortCreativeRealEstatePlotItem* B)
+        StableSort(Plots.GetData(), Plots.Num(), [](UFortCreativeRealEstatePlotItem& A, UFortCreativeRealEstatePlotItem& B)
         {
-            return A->LastUsedDate.Ticks > B->LastUsedDate.Ticks;
+            return A.LastUsedDate.Ticks > B.LastUsedDate.Ticks;
         });
     }
 
@@ -934,7 +935,7 @@ bool AFortPlayerControllerAthena::StartDelayedTeleport(const FVector& Location, 
 #endif
 }
 
-void AFortPlayerControllerAthena::FinishDelayedTeleportWhenReady(std::function<void(AFortPlayerControllerAthena*, const FVector&, const FRotator&)> OnReady, int32_t Checks)
+void AFortPlayerControllerAthena::FinishDelayedTeleportWhenReady(TFunction<void(AFortPlayerControllerAthena*, const FVector&, const FRotator&)> OnReady, int32_t Checks)
 {
 #if WITH_SERVER_CODE
     AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(this)->PlayerState)));
@@ -1707,7 +1708,7 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
     FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(Storage.GetData());
     EntryStruct->InitializeStruct(Entry);
     EntryStruct->CopyScriptStruct(Entry, &CreativeItem);
-    const int32_t Count = std::max<int32_t>(1, Entry->Count);
+    const int32_t Count = FMath::Max<int32_t>(1, Entry->Count);
     // A weapon comes loaded, as Battle Royale's loot does.
     if (Entry->LoadedAmmo <= 0)
     {
@@ -2289,7 +2290,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
             const auto* Code = reinterpret_cast<const uint8_t*>(Target);
             constexpr int32_t ScanBytes = 0x800;
             const int32_t InFirstPage = 0x1000 - static_cast<int32_t>(Target & 0xFFF);
-            const int32_t Readable = Finder::IsReadable(Code, ScanBytes) ? ScanBytes : Finder::IsReadable(Code, 1) ? (std::min)(ScanBytes, InFirstPage) : 0;
+            const int32_t Readable = Finder::IsReadable(Code, ScanBytes) ? ScanBytes : Finder::IsReadable(Code, 1) ? FMath::Min(ScanBytes, InFirstPage) : 0;
             bool bClearsPopulation = false;
             for (int32_t At = 0; At + 7 <= Readable && !bClearsPopulation; ++At)
             {

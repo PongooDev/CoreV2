@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Minigame/FortMinigame.h"
 #include "Minigame/FortMinigameStatFilter.h"
+#include "Containers/Map.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameModeZone.h"
@@ -46,7 +47,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <format>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -293,7 +293,7 @@ void AFortMinigame::ClearPlayerInventories()
             continue;
         }
         // Reset already as the start sent them (7.40+): what the start's devices gave them on arrival stays.
-        const bool bResetAtStart = bInProgress && std::any_of(PlayersResetForStart.begin(), PlayersResetForStart.end(), [this, Controller](const FPlayerResetForStart& Entry)
+        const bool bResetAtStart = bInProgress && PlayersResetForStart.ContainsByPredicate([this, Controller](const FPlayerResetForStart& Entry)
         {
             return Entry.Minigame.Get() == this && Entry.Controller.Get() == Controller;
         });
@@ -512,7 +512,7 @@ FFortMinigamePlayerStats* FFortMinigameStatCollection::FindOrAddPlayerStats(cons
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
         const FUniqueNetIdRepl& EntryId = Entries[Index].Player;
-        if (EntryId.IsValid() && std::wcscmp(*EntryId.ToString(), *Id) == 0)
+        if (EntryId.IsValid() && EntryId.ToString().Equals(Id))
         {
             return &Entries[Index];
         }
@@ -633,7 +633,7 @@ void AFortMinigame::AddPlayerToBucket(const AFortPlayerState* PlayerState, int32
     TStructArray<FUniqueNetIdRepl>& PlayerIds = Buckets[BucketIndex].PlayerIds;
     for (int32_t Index = 0; Index < PlayerIds.Num(); ++Index)
     {
-        if (PlayerIds[Index].IsValid() && std::wcscmp(*PlayerIds[Index].ToString(), *Id) == 0)
+        if (PlayerIds[Index].IsValid() && PlayerIds[Index].ToString().Equals(Id))
         {
             return;
         }
@@ -1070,7 +1070,7 @@ AFortPlayerState* AFortMinigame::PlayerStateOf(const FMinigamePlayer& Entry) con
     for (APlayerState* Candidate : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
     {
         const FUniqueNetIdRepl& CandidateId = Candidate ? static_cast<const FUniqueNetIdRepl&>(Candidate->UniqueId) : EntryId;
-        if (Candidate && CandidateId.IsValid() && std::wcscmp(*CandidateId.ToString(), *Id) == 0)
+        if (Candidate && CandidateId.IsValid() && CandidateId.ToString().Equals(Id))
         {
             return Cast<AFortPlayerState>(reinterpret_cast<UObject*>(Candidate));
         }
@@ -2841,7 +2841,7 @@ void AFortMinigame::HookNatives()
     if (StaticClass() && Member_RoundStats.IsAvailable() && Member_StatChangedDelegate.IsAvailable() && FFortMinigameStatCollection::StaticStruct()
         && FFortMinigamePlayerStats::StaticStruct() && FFortMinigamePlayerBucketStats::StaticStruct() && FFortMinigameStat::StaticStruct())
     {
-        const std::pair<UFunction*, FNativeFuncPtr> StatAdds[] = { { FindStaticFunction_AddStatToPlayer(), &execAddStatToPlayer },
+        const TPair<UFunction*, FNativeFuncPtr> StatAdds[] = { { FindStaticFunction_AddStatToPlayer(), &execAddStatToPlayer },
             { FindStaticFunction_AddStatToGroup(), &execAddStatToGroup }, { FindStaticFunction_AddStatToPlayerBucket(), &execAddStatToPlayerBucket } };
         int32_t Restored = 0;
         for (const auto& [StatAdd, Exec] : StatAdds)

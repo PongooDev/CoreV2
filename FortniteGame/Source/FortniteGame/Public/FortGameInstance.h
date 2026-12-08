@@ -29,8 +29,15 @@ public:
     void Init();
 
     static void Hook();
+    // A packed server whose Core started after the engine was created (#991): UEngine::Init ran Init as the client's
+    // before Hook's swap, so its world context is made a dedicated server's before UEngine::Start
+    // (Packed::RunBeforeEngineStart's callback) instead. What Init itself makes only for a dedicated server stays unmade.
+    static void InitMissed();
 
 private:
+    // Init's server half that the build is missing (11.10's sidecar).
+    void RestoreServerInit();
+    static inline bool bInitHooked = false;
     static inline void (*InitOG)(UFortGameInstance* This) = nullptr;
     static void InitHK(UFortGameInstance* This);
 };

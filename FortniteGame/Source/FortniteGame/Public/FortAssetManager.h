@@ -48,9 +48,14 @@ public:
     // broadcasts it.
     void SetGameFeatureState(uint8_t Feature, uint8_t State, bool bBroadcast);
     static void Hook();
+    // A packed server whose Core started after the engine was created (#991: 8.50 on a slow PC): UEngine::Init ran the
+    // client's StartInitialLoading before Hook's swap, so the DedicatedServer feature is readied before UEngine::Start
+    // (Packed::RunBeforeEngineStart's callback), where UFortGameInstance::StartGameInstance moves to it.
+    static void StartInitialLoadingMissed();
 
 private:
     static bool HasSplitGameDataGetters();
     static inline void (*StartInitialLoadingOG)(UFortAssetManager* This) = nullptr;
     static void StartInitialLoadingHK(UFortAssetManager* This);
+    static inline bool bStartedInitialLoading = false;
 };

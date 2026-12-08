@@ -170,6 +170,14 @@ static void InstallHooks();
 
 namespace
 {
+    // Packed builds only: Core lost the race to UEngine::Init (#991: 8.50 on a slow PC, whose finders took 8.5 s past the
+    // stub's handover against the engine's ~5 s), so Init ran as the client's before Core's swaps of the virtuals it
+    // calls. On 3.5+ the engine is still held at UEngine::Start, and what Init missed is made up there.
+    bool bEngineInitBeforeCore = false;
+}
+
+namespace
+{
     // Packed builds only. On the other builds the GetSourceIniHierarchyFilenames detour layers DedicatedServerEngine.ini
     // over a server's config while the engine loads it, during PreInit, which on a packed build is over by the time Core
     // may patch code, and the saved Engine.ini isn't read back into these shipping builds' config (a key written there
@@ -304,6 +312,7 @@ static void Start()
         if (!Finder::ResolveEngineInit() || !Packed::RunBeforeEngineInit(L"Default__GameEngine", &InstallHooks))
         {
             Log::Error(L"Packed exe: making the engine a server once it is up instead, which may be too late for UEngine::Init");
+            bEngineInitBeforeCore = true;
             Packed::WaitForCodeCheck();
             InstallHooks();
         }
@@ -434,6 +443,14 @@ static void InstallHooks()
         {
             Hooks::ReleaseCode();
             FEngineLoop::ServerAtStart();
+            // UGameEngine::Start's StartGameInstance moves a dedicated server's game instance to the DedicatedServer
+            // feature (8.30+), which it refuses until the asset manager has it: without these the server stayed in
+            // /Temp/Untitled_0, never loaded its map or registered its session.
+            if (bEngineInitBeforeCore)
+            {
+                UFortGameInstance::InitMissed();
+                UFortAssetManager::StartInitialLoadingMissed();
+            }
         };
         if (!Packed::RunBeforeEngineStart(AtStart))
         {

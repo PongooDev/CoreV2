@@ -93,7 +93,31 @@ void UFortAssetManager::StartInitialLoading()
 
 void UFortAssetManager::StartInitialLoadingHK(UFortAssetManager* This)
 {
+    bStartedInitialLoading = true;
     This->StartInitialLoading();
+}
+
+void UFortAssetManager::StartInitialLoadingMissed()
+{
+#if WITH_SERVER_CODE
+    // Only where the swap went in (8.30+, the game features' finder resolved) and UEngine::Init ran the client's
+    // StartInitialLoading before it did.
+    if (!StartInitialLoadingOG || bStartedInitialLoading)
+    {
+        return;
+    }
+    UFortAssetManager* const AssetManager = GEngine ? Cast<UFortAssetManager>(GEngine->AssetManager) : nullptr;
+    if (!AssetManager)
+    {
+        Log::Error(L"UFortAssetManager: no asset manager, so the DedicatedServer feature can't be readied");
+        return;
+    }
+    bStartedInitialLoading = true;
+    const uint8_t DedicatedServer = EFortGameFeature::GetDedicatedServer();
+    const uint8_t Loaded = EFortGameFeatureState::GetLoaded();
+    AssetManager->SetGameFeatureState(DedicatedServer, Loaded, true);
+    Log::Info(L"UFortAssetManager: StartInitialLoading ran before Core's swap; the DedicatedServer feature ({}) is {} ({}) before UEngine::Start", DedicatedServer, EFortGameFeatureState{ Loaded }.ToString(), Loaded);
+#endif
 }
 
 void UFortAssetManager::Hook()

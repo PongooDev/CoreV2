@@ -1,18 +1,24 @@
 #include "pch.h"
 #include "FortGameInstance.h"
 #include "Engine/Engine.h"
+#include "Engine/GameEngine.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Packed.h"
 #include "SidecarSys.h"
+#include "Templates/Casts.h"
 #include "UObject/UObjectGlobals.h"
 
 void UFortGameInstance::Init()
 {
     InitOG(this);
+    RestoreServerInit();
+}
 
+void UFortGameInstance::RestoreServerInit()
+{
 #if UE_SERVER
     TooltipManager = nullptr;
 
@@ -118,9 +124,30 @@ void UFortGameInstance::InitHK(UFortGameInstance* This)
     // On 3.5+ Init runs before Core's UGameInstance::IsDedicatedServerInstance detour is in, and makes the server's
     // analytics provider (which the game mode's session id change reports to) only for a dedicated server instance, so
     // the instance is marked as one the way IsDedicatedServerInstance reads it, in its world context.
+    bInitHooked = true;
     if (Packed::ChecksCodeOnFirstTicks() && This->WorldContext)
     {
         This->WorldContext->RunAsDedicated = true;
     }
     This->Init();
+}
+
+void UFortGameInstance::InitMissed()
+{
+    // Only where the vtable swap went in (3.5+) and the engine ran Init, as the client's, before it did.
+    if (!Packed::ChecksCodeOnFirstTicks() || !InitOG || bInitHooked)
+    {
+        return;
+    }
+    UGameEngine* const Engine = Cast<UGameEngine>(static_cast<UEngine*>(GEngine));
+    UFortGameInstance* const GameInstance = Engine ? Cast<UFortGameInstance>(static_cast<UGameInstance*>(Engine->GameInstance)) : nullptr;
+    if (!GameInstance || !GameInstance->WorldContext)
+    {
+        Log::Error(L"UFortGameInstance::Init ran before Core's swap, and there is no game instance to make a dedicated server's");
+        return;
+    }
+    bInitHooked = true;
+    GameInstance->WorldContext->RunAsDedicated = true;
+    GameInstance->RestoreServerInit();
+    Log::Info(L"UFortGameInstance::Init ran before Core's swap; its world context runs as a dedicated server's from UEngine::Start");
 }

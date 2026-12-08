@@ -1496,6 +1496,9 @@ DEFINE_FUNCTION(AFortPlayerControllerAthena::execMoveToolRemoved)
 namespace
 {
     UFunction* CreativeModeEnabledChangedHandler = nullptr;
+    // 12.00: Core's HandlePermissions triggers (NeedsNativeHandlePermissions).
+    UFunction* CreativePermissionsChangedHandler = nullptr;
+    UFunction* ClientVolumeChangedHandler = nullptr;
 
     // TSoftObjectPtr::Get as Epic's: the weak pointer, else the object the path names if it is in memory. Core's
     // TAssetPtr::Get reads only the weak pointer, which nothing in 9.00 fills for CreativeMoveToolItemDefinition (#683:
@@ -1546,7 +1549,10 @@ void AFortPlayerControllerAthena::GrantCreativePhoneItemDefLoadedCallback()
         UFortKismetLibrary::K2_GiveItemToPlayer(this, Phone, 1, true, -1);
     }
     Log::Info(L"Creative: {} may edit their island: {} the Creative phone ({})", *PlayerNameOf(this), bHasPhone ? L"keeps" : L"gets", Phone->GetName().ToStdString());
-    Reflection::FParams Slot(FindStaticFunction_ClientEnsureCreativePhoneIsInProperSlot(), true);
+    // 9.40 renamed the client's slot call ClientCreativePhoneCreated (its server caller is compiled out with the grant).
+    UFunction* const SlotFunction = FindStaticFunction_ClientEnsureCreativePhoneIsInProperSlot() ? FindStaticFunction_ClientEnsureCreativePhoneIsInProperSlot()
+        : FindStaticFunction_ClientCreativePhoneCreated();
+    Reflection::FParams Slot(SlotFunction, true);
     Slot.Call(this);
 #endif
 }
@@ -1678,7 +1684,100 @@ void AFortPlayerControllerAthena::BindCreativeModeEnabledChanged(AFortPlayerCont
         FMulticastScriptDelegate& Changed = Controller->OnCreativeModeEnabledChangedDelegate;
         Changed.AddUniqueDynamic(Controller, CreativeModeEnabledChangedHandler->GetFName());
     }
+    // 12.00: what Athena_PlayerController's BeginPlay bound to PermissionsChanged up to 11.50, and its volume events.
+    if (Controller && CreativePermissionsChangedHandler && ClientVolumeChangedHandler)
+    {
+        FMulticastScriptDelegate& PermissionsChanged = Controller->OnCreativePermissionsChanged;
+        PermissionsChanged.AddUniqueDynamic(Controller, CreativePermissionsChangedHandler->GetFName());
+        if (AFortVolumeManager* Manager = AFortVolumeManager::Get(Controller))
+        {
+            FMulticastScriptDelegate& Entered = Manager->OnClientEnterVolume;
+            FMulticastScriptDelegate& Exited = Manager->OnClientExitVolume;
+            Entered.AddUniqueDynamic(Controller, ClientVolumeChangedHandler->GetFName());
+            Exited.AddUniqueDynamic(Controller, ClientVolumeChangedHandler->GetFName());
+        }
+    }
 #endif
+}
+
+void AFortPlayerControllerAthena::SetIsCreativeModeEnabled(bool bIsEnabled)
+{
+#if WITH_SERVER_CODE
+    if (UFunction* Setter = FindStaticFunction_SetIsCreativeModeEnabled())
+    {
+        Reflection::FParams Params(Setter, true);
+        if (Params.Set(L"bIsEnabled", bIsEnabled))
+        {
+            Params.Call(this);
+        }
+        return;
+    }
+    if (Role != ROLE_Authority || !Member_bIsCreativeModeEnabled.IsAvailable() || bIsCreativeModeEnabled == bIsEnabled)
+    {
+        return;
+    }
+    bIsCreativeModeEnabled = bIsEnabled;
+    ForceNetUpdate();
+    // What the client's OnRep_IsCreativeModeEnabled (12.00 0x...90D02BF0) ends with, on the server.
+    bool bParam = bIsEnabled;
+    const FMulticastScriptDelegate& Changed = OnCreativeModeEnabledChangedDelegate;
+    Changed.ProcessMulticastDelegate(&bParam);
+#endif
+}
+
+bool AFortPlayerControllerAthena::NeedsNativeHandlePermissions()
+{
+    return !FindStaticFunction_SetIsCreativeModeEnabled() && Member_bIsCreativeModeEnabled.IsAvailable() && HasCreativePermissionsChanged()
+        && AFortVolumeManager::HasClientVolumeEvents() && UFortLevelSaveComponent::FindStaticFunction_DoesPlayerHavePermissionToEdit()
+        && AFortVolumeManager::FindStaticFunction_GetVolumeForPlayerState();
+}
+
+void AFortPlayerControllerAthena::HandlePermissions(AFortVolume* Volume)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority)
+    {
+        return;
+    }
+    UFortLevelSaveComponent* Component = Volume ? UFortLevelSaveComponent::GetForVolume(reinterpret_cast<AActor*>(Volume)) : nullptr;
+    const FUniqueNetIdRepl* UserId = UniqueIdOf(this);
+    const bool bReadOnly = Volume && static_cast<uint8_t>(Volume->VolumeState) == 1;
+    const bool bMayEdit = Component && !bReadOnly && UserId && Component->DoesPlayerHavePermissionToEdit(*UserId);
+    if (bMayEdit != IsCreativeModeEnabledOnServer())
+    {
+        Log::Info(L"Creative: {} {} (HandlePermissions, {})", *PlayerNameOf(this), bMayEdit ? L"may edit here: creative mode on" : L"may not edit here: creative mode off",
+            Volume ? *FString::Printf(L"the island %s%s", *Volume->GetName(), bReadOnly ? L", read-only" : L"") : L"no island");
+    }
+    SetIsCreativeModeEnabled(bMayEdit);
+#endif
+}
+
+DEFINE_FUNCTION(AFortPlayerControllerAthena::execHandleCreativePermissionsChanged)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    AFortPlayerControllerAthena* const Controller = static_cast<AFortPlayerControllerAthena*>(Context);
+    APlayerState* State = static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState);
+    AFortVolumeManager* Manager = State ? AFortVolumeManager::Get(Controller) : nullptr;
+    Controller->HandlePermissions(Manager ? Manager->GetVolumeForPlayerState(State) : nullptr);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortPlayerControllerAthena::execHandleClientVolumeChanged)
+{
+    P_GET_OBJECT(APlayerState, Z_Param_Client);
+    P_GET_OBJECT(AFortVolume, Z_Param_Volume);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    AFortPlayerControllerAthena* const Controller = static_cast<AFortPlayerControllerAthena*>(Context);
+    APlayerState* State = static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState);
+    // The manager broadcasts every player's moves; the exit comes after the removal, so the island is read back.
+    AFortVolumeManager* Manager = State && Z_Param_Client == State ? AFortVolumeManager::Get(Controller) : nullptr;
+    if (Manager)
+    {
+        Controller->HandlePermissions(Manager->GetVolumeForPlayerState(State));
+    }
+    P_NATIVE_END;
 }
 
 void AFortPlayerControllerAthena::ClientCycleQuickBarToCreativeItem(const FGuid& CreativeItemGuid, UFortWorldItemDefinition* CreativeItemDef)
@@ -2174,6 +2273,22 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
             CreativeModeEnabledChangedHandler = StaticClass()->AddNativeFunction(L"HandleCreativeModeEnabledChanged", &execHandleCreativeModeEnabledChanged, Signature);
             Log::Info(L"Hook AFortPlayerControllerGameplay::GrantCreativePhoneItemDefLoadedCallback: native (the build's exec 0x{:X} calls only the shared empty function); OnCreativeModeEnabledChangedDelegate {}",
                 Exec - Finder::ImageBase(), CreativeModeEnabledChangedHandler ? L"handled" : L"not handled (no native added)");
+            if (NeedsNativeHandlePermissions())
+            {
+                const UProperty* const PermissionsProperty = StaticClass()->FindPropertyByName(FName(L"OnCreativePermissionsChanged", FNAME_Find));
+                const UProperty* const ExitProperty = AFortVolumeManager::StaticClass()->FindPropertyByName(FName(L"OnClientExitVolume", FNAME_Find));
+                const auto SignatureOf = [](const UProperty* Property) -> UFunction*
+                {
+                    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+                        ? static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction : nullptr;
+                };
+                UFunction* const PermissionsSignature = SignatureOf(PermissionsProperty);
+                UFunction* const ExitSignature = SignatureOf(ExitProperty);
+                CreativePermissionsChangedHandler = PermissionsSignature ? StaticClass()->AddNativeFunction(L"HandleCreativePermissionsChanged", &execHandleCreativePermissionsChanged, PermissionsSignature) : nullptr;
+                ClientVolumeChangedHandler = ExitSignature ? StaticClass()->AddNativeFunction(L"HandleClientVolumeChanged", &execHandleClientVolumeChanged, ExitSignature) : nullptr;
+                Log::Info(L"Hook AFortPlayerControllerAthena::HandlePermissions: native (no SetIsCreativeModeEnabled UFunction); OnCreativePermissionsChanged {}, volume manager's player events {}",
+                    CreativePermissionsChangedHandler ? L"handled" : L"not handled", ClientVolumeChangedHandler ? L"handled" : L"not handled");
+            }
         }
         else
         {

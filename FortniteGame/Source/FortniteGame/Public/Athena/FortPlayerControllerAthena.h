@@ -503,7 +503,13 @@ public:
     // phone's load and grant (GrantCreativePhoneItemDefLoadedCallback, whose exec calls the shared empty function) were
     // compiled out. Before 9.00 the blueprint gives WID_CreativeTool itself.
     DefineUFunction(GrantCreativePhoneItemDefLoadedCallback)
+    // 9.00 to 9.30; 9.40 replaces it with ClientCreativePhoneCreated (12.00's client: 0x...90D124D0 slots the phone while
+    // bIsCreativeModeEnabled is set).
     DefineUFunction(ClientEnsureCreativePhoneIsInProperSlot)
+    DefineUFunction(ClientCreativePhoneCreated)
+    // 8.40 to 11.50 (BlueprintAuthorityOnly). 12.00 (CL-11556442) has no UFunction and no native writer of the bit.
+    DefineUFunction(SetIsCreativeModeEnabled)
+    DefineBitfieldUProperty(bIsCreativeModeEnabled)
     DefineUFunction(OnCreativeModeEnabledChanged)
     DefineUFunction(IsCreativeModeEnabled)
     DefineUProperty(TAssetPtr<UFortWorldItemDefinition>, CreativeMoveToolItemDefinition)
@@ -526,6 +532,18 @@ public:
     void HandleCreativeModeEnabledChanged(bool bIsEnabled);
     DECLARE_FUNCTION(execHandleCreativeModeEnabledChanged);
     static void BindCreativeModeEnabledChanged(AFortPlayerControllerAthena* Controller);
+    // The game's own setter (8.40 to 11.50) where the build has it; 12.00's is compiled out: the bit (replicated, its
+    // OnRep loads and slots the phone on the client) and OnCreativeModeEnabledChangedDelegate on a change.
+    void SetIsCreativeModeEnabled(bool bIsEnabled);
+    // 12.00 moved Athena_PlayerController's PermissionsChanged/HandlePermissions(GetCurrentVolume()) out of the blueprint
+    // (11.50 has both; 21.40 has it as UPlayspaceComponent_CreativeToolsPermission) and the server half is compiled out.
+    // Core's, from the same triggers: OnCreativePermissionsChanged and the volume manager's OnClientEnterVolume and
+    // OnClientExitVolume. Creative mode is on while the player is on an island that isn't read-only (no game running) and
+    // whose UFortLevelSaveComponent lets them edit.
+    void HandlePermissions(AFortVolume* Volume);
+    static bool NeedsNativeHandlePermissions();
+    DECLARE_FUNCTION(execHandleCreativePermissionsChanged);
+    DECLARE_FUNCTION(execHandleClientVolumeChanged);
 
     void ClientCycleQuickBarToCreativeItem(const FGuid& CreativeItemGuid, UFortWorldItemDefinition* CreativeItemDef);
     // The game's own ServerLoadPlotForPortal_Implementation (7.00 0xC65E80): finds PlotItemId in the player's creative

@@ -924,7 +924,9 @@ ptrdiff_t Finder::UserIslandLoadingFlagOffset(uintptr_t PlotLoadComplete, uintpt
                     continue;
                 }
                 const int32_t Displacement = *reinterpret_cast<const int32_t*>(At + 2);
-                for (uintptr_t Clear = Site + 5; Clear < Site + 0x20; ++Clear)
+                // 12.00 (CL-11556442 0x1CD54C8) looks the volume up again after the decrement, so the clear comes 0x50 later
+                // (0x1CD5518: mov byte ptr [rdi+430h], 0).
+                for (uintptr_t Clear = Site + 5; Clear < Site + 0x60; ++Clear)
                 {
                     const uint8_t* const Store = reinterpret_cast<const uint8_t*>(Clear);
                     if (IsReadable(Store, 7) && Store[0] == 0xC6 && Store[1] == Compare[1] - 0x38 && *reinterpret_cast<const int32_t*>(Clear + 2) == Displacement && Store[6] == 0x00)

@@ -2035,6 +2035,14 @@ void AFortMinigame::SetDefaultClassSlotForPlayer(AFortPlayerState* PlayerState, 
     SetClassSlotForPlayer(PlayerState, GetDefaultClassSlot(PlayerState), FScriptDelegate(), false, bResetCurrentVitals, false, 0.0f);
 }
 
+// JoinImmediately is -1 through 11.50 and 2 from 12.00 (CL-11556442; AddMinigamePlayer 0x1E20550 tests
+// "cmp dword ptr [rdi+0B08h], 2"). FindValue gives -1 as 0xFF.
+int32_t AFortMinigame::JoinImmediatelyValue()
+{
+    const uint8_t Value = EJoinInProgress::StaticEnumInfo().FindValue(L"JoinImmediately");
+    return Value == Reflection::InvalidEnumValue ? -1 : Value;
+}
+
 void AFortMinigame::ApplyJoinInProgressSetting()
 {
 #if WITH_SERVER_CODE
@@ -2050,7 +2058,8 @@ void AFortMinigame::ApplyJoinInProgressSetting()
     {
         return;
     }
-    const int32_t Setting = Machine->JoinInProgress;
+    // The option's Spawn may still be -1 where the enum's JoinImmediately moved (12.00: 2); unconfirmed, so both mean it.
+    const int32_t Setting = Machine->JoinInProgress == -1 ? JoinImmediatelyValue() : Machine->JoinInProgress;
     int32_t& JoinInProgressType = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(this) + JoinInProgressTypeOffset);
     if (JoinInProgressType == Setting)
     {
@@ -2058,7 +2067,7 @@ void AFortMinigame::ApplyJoinInProgressSetting()
     }
     const uint8_t SpectateValue = EJoinInProgress::StaticEnumInfo().FindValue(L"Spectate");
     const uint8_t NextRoundValue = EJoinInProgress::StaticEnumInfo().FindValue(L"JoinOnNextRound");
-    const wchar_t* const Name = Setting == -1 ? L"Spawn" : (Setting == SpectateValue ? L"Spectate" : (Setting == NextRoundValue ? L"Spawn On Next Round" : L"unknown"));
+    const wchar_t* const Name = Setting == JoinImmediatelyValue() ? L"Spawn" : (Setting == SpectateValue ? L"Spectate" : (Setting == NextRoundValue ? L"Spawn On Next Round" : L"unknown"));
     Log::Info(L"Minigame: {} takes its island's Join in Progress for this game: {} ({}, was {})", GetName().ToStdString(), Name, Setting, JoinInProgressType);
     JoinInProgressType = Setting;
 #endif
@@ -2089,7 +2098,7 @@ void AFortMinigame::ResolveJoinInProgressType()
     if (AddBody && SetState)
     {
         const std::vector<int32_t> NextRoundTests = Finder::DecodedMemberCompareDisplacements(SetState, 1);
-        for (const int32_t Displacement : Finder::DecodedMemberCompareDisplacements(AddBody, -1))
+        for (const int32_t Displacement : Finder::DecodedMemberCompareDisplacements(AddBody, JoinImmediatelyValue()))
         {
             if (Displacement > Low && Displacement <= High && std::find(NextRoundTests.begin(), NextRoundTests.end(), Displacement) != NextRoundTests.end())
             {

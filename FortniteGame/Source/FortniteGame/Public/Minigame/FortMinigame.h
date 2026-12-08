@@ -311,6 +311,7 @@ public:
     // Next Round 1, EJoinInProgress's values) into the game's own JoinInProgressType, which AddMinigamePlayer (11.20
     // 0x195D296) and SetMinigameState's PreGame (0x1987181) read and nothing in the build writes but the constructor (-1).
     void ApplyJoinInProgressSetting();
+    static int32_t JoinImmediatelyValue();
     static void ResolveJoinInProgressType();
     // JoinInProgressType's offset: inside an unreflected FCreativeIslandMatchmakingSettings (11.20 +0xA28, the type +0xA38;
     // 11.11 +0xA20), read from the two readers. -1 where the build has no such field.

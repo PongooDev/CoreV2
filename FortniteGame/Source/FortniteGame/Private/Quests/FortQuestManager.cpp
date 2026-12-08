@@ -37,6 +37,9 @@
 #include "Online/FortMcpProfileCampaign.h"
 #include "Online/FortMcpProfileWorld.h"
 #include "Pawns/FortPawn.h"
+#include "Misc/CString.h"
+#include "Misc/Char.h"
+#include "Misc/Optional.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Pawns/FortPlayerPetRepState.h"
 #include "Packed.h"
@@ -46,6 +49,7 @@
 #include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "Templates/UnrealTemplate.h"
 #include "TimerManager.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
@@ -53,9 +57,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
-#include <cwctype>
-#include <optional>
 #include <string>
 #include <utility>
 
@@ -423,7 +424,7 @@ namespace
             {
                 return false;
             }
-            std::swap(*AdvanceParameter, Advance);
+            Swap(*AdvanceParameter, Advance);
             if (Finder::ResolveOutpostMcpRequestLive())
             {
                 Context->Bind(Object, Completed);
@@ -470,17 +471,6 @@ namespace
         }
     };
 
-    bool EqualsIgnoreCase(const std::wstring& A, const std::wstring& B)
-    {
-        return A.size() == B.size() && std::equal(A.begin(), A.end(), B.begin(), [](wchar_t X, wchar_t Y) { return std::towlower(X) == std::towlower(Y); });
-    }
-
-    std::wstring Lower(std::wstring Text)
-    {
-        std::transform(Text.begin(), Text.end(), Text.begin(), [](wchar_t Character) { return static_cast<wchar_t>(std::towlower(Character)); });
-        return Text;
-    }
-
     // The variables a condition can name, lower case (names are case-insensitive, as FNames are, and as FString keys
     // are). Not copyable (Core's TMap isn't): MakeConditionContext fills one in place.
     struct FConditionContext
@@ -491,7 +481,7 @@ namespace
         TMap<FString, const FGameplayTagContainer*> Tags;
     };
 
-    // A set of strings matched with case, for what a std::wstring set kept apart (Core's FString == ignores case).
+    // A set of strings matched with case (Core's FString == ignores case).
     struct FCaseSensitiveStringKeyFuncs
     {
         using KeyInitType = const FString&;
@@ -520,59 +510,64 @@ namespace
     class FConditionEvaluator
     {
     public:
-        FConditionEvaluator(const std::wstring& InText, const FConditionContext& InContext)
+        FConditionEvaluator(const FString& InText, const FConditionContext& InContext)
             : Text(InText), Context(InContext)
         {
         }
 
-        std::optional<bool> Evaluate()
+        TOptional<bool> Evaluate()
         {
-            const std::optional<bool> Result = ParseOr();
+            const TOptional<bool> Result = ParseOr();
             SkipSpace();
-            if (!Result || Position != Text.size())
+            if (!Result || Position != Text.Len())
             {
-                return Error.empty() ? Fail(L"unexpected '" + Text.substr(Position) + L"'") : std::nullopt;
+                return Error.IsEmpty() ? Fail(L"unexpected '" + Text.Mid(Position) + L"'") : TOptional<bool>();
             }
             return Result;
         }
 
-        const std::wstring& GetError() const { return Error; }
+        const FString& GetError() const { return Error; }
 
     private:
         struct FOperand
         {
-            std::wstring Token;
-            std::optional<double> Number;
+            FString Token;
+            TOptional<double> Number;
             const FGameplayTagContainer* Tags = nullptr;
         };
 
-        std::optional<bool> Fail(const std::wstring& Message)
+        TOptional<bool> Fail(const FString& Message)
         {
-            if (Error.empty())
+            if (Error.IsEmpty())
             {
                 Error = Message;
             }
-            return std::nullopt;
+            return TOptional<bool>();
         }
 
         void SkipSpace()
         {
-            while (Position < Text.size() && std::iswspace(Text[Position]))
+            while (Position < Text.Len() && FChar::IsWhitespace(Text[Position]))
             {
                 ++Position;
             }
         }
 
+        bool IsWordChar(int32_t Index) const
+        {
+            return FChar::IsAlnum(Text[Index]) || Text[Index] == L'_' || Text[Index] == L'.';
+        }
+
         bool Accept(const wchar_t* Symbol)
         {
             SkipSpace();
-            const size_t Length = std::wcslen(Symbol);
-            if (Text.compare(Position, Length, Symbol) != 0)
+            const int32_t Length = static_cast<int32_t>(FCString::Strlen(Symbol));
+            if (FCString::Strncmp(*Text + Position, Symbol, Length) != 0)
             {
                 return false;
             }
             // A word (AND, OR, NOT, HasTag) only as a whole word.
-            if (std::iswalpha(Symbol[0]) && Position + Length < Text.size() && (std::iswalnum(Text[Position + Length]) || Text[Position + Length] == L'_' || Text[Position + Length] == L'.'))
+            if (FChar::IsAlpha(Symbol[0]) && Position + Length < Text.Len() && IsWordChar(Position + Length))
             {
                 return false;
             }
@@ -583,12 +578,12 @@ namespace
         bool AcceptWord(const wchar_t* Word)
         {
             SkipSpace();
-            const size_t Length = std::wcslen(Word);
-            if (Position + Length > Text.size() || !EqualsIgnoreCase(Text.substr(Position, Length), Word))
+            const int32_t Length = static_cast<int32_t>(FCString::Strlen(Word));
+            if (Position + Length > Text.Len() || !Text.Mid(Position, Length).Equals(Word, ESearchCase::IgnoreCase))
             {
                 return false;
             }
-            if (Position + Length < Text.size() && (std::iswalnum(Text[Position + Length]) || Text[Position + Length] == L'_' || Text[Position + Length] == L'.'))
+            if (Position + Length < Text.Len() && IsWordChar(Position + Length))
             {
                 return false;
             }
@@ -596,119 +591,119 @@ namespace
             return true;
         }
 
-        std::optional<bool> ParseOr()
+        TOptional<bool> ParseOr()
         {
-            std::optional<bool> Left = ParseAnd();
+            TOptional<bool> Left = ParseAnd();
             while (Left && (Accept(L"||") || AcceptWord(L"OR")))
             {
-                const std::optional<bool> Right = ParseAnd();
+                const TOptional<bool> Right = ParseAnd();
                 if (!Right)
                 {
-                    return std::nullopt;
+                    return TOptional<bool>();
                 }
-                Left = *Left || *Right;
+                Left = Left.GetValue() || Right.GetValue();
             }
             return Left;
         }
 
-        std::optional<bool> ParseAnd()
+        TOptional<bool> ParseAnd()
         {
-            std::optional<bool> Left = ParseUnary();
+            TOptional<bool> Left = ParseUnary();
             while (Left && (Accept(L"&&") || AcceptWord(L"AND")))
             {
-                const std::optional<bool> Right = ParseUnary();
+                const TOptional<bool> Right = ParseUnary();
                 if (!Right)
                 {
-                    return std::nullopt;
+                    return TOptional<bool>();
                 }
-                Left = *Left && *Right;
+                Left = Left.GetValue() && Right.GetValue();
             }
             return Left;
         }
 
-        std::optional<bool> ParseUnary()
+        TOptional<bool> ParseUnary()
         {
             SkipSpace();
-            if (Position + 1 < Text.size() && Text[Position] == L'!' && Text[Position + 1] != L'=')
+            if (Position + 1 < Text.Len() && Text[Position] == L'!' && Text[Position + 1] != L'=')
             {
                 ++Position;
-                const std::optional<bool> Operand = ParseUnary();
-                return Operand ? std::optional<bool>(!*Operand) : std::nullopt;
+                const TOptional<bool> Operand = ParseUnary();
+                return Operand ? TOptional<bool>(!Operand.GetValue()) : TOptional<bool>();
             }
             if (AcceptWord(L"NOT"))
             {
-                const std::optional<bool> Operand = ParseUnary();
-                return Operand ? std::optional<bool>(!*Operand) : std::nullopt;
+                const TOptional<bool> Operand = ParseUnary();
+                return Operand ? TOptional<bool>(!Operand.GetValue()) : TOptional<bool>();
             }
             return ParseComparison();
         }
 
-        std::optional<FOperand> ParseOperand()
+        TOptional<FOperand> ParseOperand()
         {
             SkipSpace();
-            const size_t Start = Position;
-            while (Position < Text.size() && (std::iswalnum(Text[Position]) || Text[Position] == L'_' || Text[Position] == L'.' || Text[Position] == L'-'))
+            const int32_t Start = Position;
+            while (Position < Text.Len() && (FChar::IsAlnum(Text[Position]) || Text[Position] == L'_' || Text[Position] == L'.' || Text[Position] == L'-'))
             {
                 ++Position;
             }
             if (Position == Start)
             {
-                Fail(Position < Text.size() ? L"unexpected '" + Text.substr(Position) + L"'" : L"an operand is missing");
-                return std::nullopt;
+                Fail(Position < Text.Len() ? L"unexpected '" + Text.Mid(Position) + L"'" : FString(L"an operand is missing"));
+                return TOptional<FOperand>();
             }
 
             FOperand Operand;
-            Operand.Token = Text.substr(Start, Position - Start);
-            const std::wstring Key = Lower(Operand.Token);
+            Operand.Token = Text.Mid(Start, Position - Start);
+            const FString Key = Operand.Token.ToLower();
             wchar_t* End = nullptr;
-            const double Value = std::wcstod(Operand.Token.c_str(), &End);
+            const double Value = FCString::Strtod(*Operand.Token, &End);
             if (End && *End == L'\0')
             {
                 Operand.Number = Value;
             }
-            else if (const double* Number = Context.Numbers.Find(FString(Key)))
+            else if (const double* Number = Context.Numbers.Find(Key))
             {
                 Operand.Number = *Number;
             }
-            else if (const FGameplayTagContainer* const* Tags = Context.Tags.Find(FString(Key)))
+            else if (const FGameplayTagContainer* const* Tags = Context.Tags.Find(Key))
             {
                 Operand.Tags = *Tags;
             }
             return Operand;
         }
 
-        std::optional<bool> ParseComparison()
+        TOptional<bool> ParseComparison()
         {
             SkipSpace();
             if (Accept(L"("))
             {
-                const std::optional<bool> Inner = ParseOr();
+                const TOptional<bool> Inner = ParseOr();
                 if (!Inner)
                 {
-                    return std::nullopt;
+                    return TOptional<bool>();
                 }
                 return Accept(L")") ? Inner : Fail(L"a ')' is missing");
             }
 
-            const std::optional<FOperand> Left = ParseOperand();
+            const TOptional<FOperand> Left = ParseOperand();
             if (!Left)
             {
-                return std::nullopt;
+                return TOptional<bool>();
             }
             const bool bMissingTag = AcceptWord(L"MissingTag");
             if (bMissingTag || AcceptWord(L"HasTag"))
             {
-                const std::optional<FOperand> Tag = ParseOperand();
+                const TOptional<FOperand> Tag = ParseOperand();
                 if (!Tag)
                 {
-                    return std::nullopt;
+                    return TOptional<bool>();
                 }
                 if (!Left->Tags)
                 {
                     return Fail(L"'" + Left->Token + L"' isn't a tag variable here");
                 }
                 FGameplayTag Wanted;
-                Wanted.TagName = FName(Tag->Token.c_str(), FNAME_Find);
+                Wanted.TagName = FName(*Tag->Token, FNAME_Find);
                 const bool bHasTag = Wanted.IsValid() && Left->Tags->HasTag(Wanted);
                 return bMissingTag ? !bHasTag : bHasTag;
             }
@@ -728,33 +723,33 @@ namespace
                 {
                     return Fail(L"'" + Left->Token + L"' isn't a variable here");
                 }
-                return *Left->Number != 0.0;
+                return Left->Number.GetValue() != 0.0;
             }
 
-            std::optional<FOperand> Right = ParseOperand();
+            TOptional<FOperand> Right = ParseOperand();
             if (!Right)
             {
-                return std::nullopt;
+                return TOptional<bool>();
             }
-            if (Reflection::FEnumInfo* const* Enum = Context.Enums.Find(FString(Lower(Left->Token))); Enum && !Right->Number)
+            if (Reflection::FEnumInfo* const* Enum = Context.Enums.Find(Left->Token.ToLower()); Enum && !Right->Number)
             {
-                const uint8_t Value = (*Enum)->FindValue(Right->Token.c_str());
-                Right->Number = Value != Reflection::InvalidEnumValue ? std::optional<double>(Value) : std::nullopt;
+                const uint8_t Value = (*Enum)->FindValue(*Right->Token);
+                Right->Number = Value != Reflection::InvalidEnumValue ? TOptional<double>(static_cast<double>(Value)) : TOptional<double>();
             }
             if (!Left->Number || !Right->Number)
             {
                 return Fail(L"'" + (Left->Number ? Right->Token : Left->Token) + L"' isn't a variable here");
             }
-            const double A = *Left->Number;
-            const double B = *Right->Number;
-            const std::wstring Op = Operator;
-            return Op == L"==" || Op == L"=" ? A == B : Op == L"!=" ? A != B : Op == L"<=" ? A <= B : Op == L">=" ? A >= B : Op == L"<" ? A < B : A > B;
+            const double A = Left->Number.GetValue();
+            const double B = Right->Number.GetValue();
+            const FString Op = Operator;
+            return Op.Equals(L"==") || Op.Equals(L"=") ? A == B : Op.Equals(L"!=") ? A != B : Op.Equals(L"<=") ? A <= B : Op.Equals(L">=") ? A >= B : Op.Equals(L"<") ? A < B : A > B;
         }
 
-        const std::wstring& Text;
+        const FString& Text;
         const FConditionContext& Context;
-        size_t Position = 0;
-        std::wstring Error;
+        int32_t Position = 0;
+        FString Error;
     };
 
     // The context of an event's conditions, as 1.9.1 builds it (0x874590): the target's variables (a pawn's tags, an
@@ -915,20 +910,29 @@ namespace
     TArray<FName> ParseTagNames(const FString& Names)
     {
         TArray<FName> Result;
-        std::wstring Text = Names.ToStdString();
-        size_t Start = 0;
-        while (Start <= Text.size())
+        int32_t Start = 0;
+        while (Start <= Names.Len())
         {
-            const size_t Comma = Text.find(L',', Start);
-            std::wstring Name = Text.substr(Start, Comma == std::wstring::npos ? std::wstring::npos : Comma - Start);
-            Name.erase(0, Name.find_first_not_of(L" \t"));
-            Name.erase(Name.find_last_not_of(L" \t") + 1);
-            if (!Name.empty())
+            const int32_t Comma = Names.Find(L",", ESearchCase::CaseSensitive, ESearchDir::FromStart, Start);
+            const FString Entry = Names.Mid(Start, Comma < 0 ? INT_MAX : Comma - Start);
+            // Spaces and tabs only, not every whitespace (TrimStartAndEnd).
+            int32_t First = 0;
+            int32_t Last = Entry.Len();
+            while (First < Last && (Entry[First] == L' ' || Entry[First] == L'\t'))
+            {
+                ++First;
+            }
+            while (Last > First && (Entry[Last - 1] == L' ' || Entry[Last - 1] == L'\t'))
+            {
+                --Last;
+            }
+            const FString Name = Entry.Mid(First, Last - First);
+            if (!Name.IsEmpty())
             {
                 // A name no tag has can't match any event's tags.
-                Result.Add(FName(Name.c_str(), FNAME_Find));
+                Result.Add(FName(*Name, FNAME_Find));
             }
-            if (Comma == std::wstring::npos)
+            if (Comma < 0)
             {
                 break;
             }
@@ -998,11 +1002,11 @@ namespace
 
     bool HasAllTags(const TArray<FName>& Wanted, const FGameplayTagContainer& Tags)
     {
-        return std::all_of(Wanted.begin(), Wanted.end(), [&Tags](FName Name)
+        return !Wanted.ContainsByPredicate([&Tags](FName Name)
         {
             FGameplayTag Tag;
             Tag.TagName = Name;
-            return !Name.IsNone() && Tags.HasTag(Tag);
+            return Name.IsNone() || !Tags.HasTag(Tag);
         });
     }
 
@@ -1175,7 +1179,7 @@ namespace
     }
 
     // 1.9.1 0x8BC420.
-    int32_t CountInFlight(UFortQuestManager* QuestManager, const std::wstring& StatName)
+    int32_t CountInFlight(UFortQuestManager* QuestManager, const FString& StatName)
     {
         int32_t Count = 0;
         if (FSaveRequests* Saves = SaveRequestsOf(QuestManager, false))
@@ -1184,7 +1188,7 @@ namespace
             {
                 for (const auto& [Name, Advanced] : Request)
                 {
-                    Count += EqualsIgnoreCase(Name.ToStdString(), StatName) ? Advanced : 0;
+                    Count += Name.Equals(StatName, ESearchCase::IgnoreCase) ? Advanced : 0;
                 }
             }
         }
@@ -1192,12 +1196,12 @@ namespace
     }
 
     // 1.9.1 0x8BDEA0: the pending progress of a stat, matched ignoring case.
-    FFortQuestObjectiveCompletion* FindPending(UFortQuestManager* QuestManager, const std::wstring& StatName)
+    FFortQuestObjectiveCompletion* FindPending(UFortQuestManager* QuestManager, const FString& StatName)
     {
         TStructArray<FFortQuestObjectiveCompletion>& Pending = QuestManager->PendingChanges;
         for (int32_t Index = 0; Index < Pending.Num(); ++Index)
         {
-            if (EqualsIgnoreCase(static_cast<FString&>(Pending[Index].StatName).ToStdString(), StatName))
+            if (static_cast<FString&>(Pending[Index].StatName).Equals(StatName, ESearchCase::IgnoreCase))
             {
                 return &Pending[Index];
             }
@@ -1205,14 +1209,14 @@ namespace
         return nullptr;
     }
 
-    FFortQuestObjectiveCompletion& AddPending(UFortQuestManager* QuestManager, const std::wstring& StatName)
+    FFortQuestObjectiveCompletion& AddPending(UFortQuestManager* QuestManager, const FString& StatName)
     {
         FFortQuestObjectiveCompletion* Entry = FindPending(QuestManager, StatName);
         if (!Entry)
         {
             TStructArray<FFortQuestObjectiveCompletion>& Pending = QuestManager->PendingChanges;
             Entry = &Pending.AddDefaulted();
-            Entry->StatName = FString(StatName.c_str());
+            Entry->StatName = StatName;
             Entry->Count = 0;
         }
         return *Entry;
@@ -1250,7 +1254,7 @@ namespace
             bool bHasPending = false;
             for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
             {
-                const FFortQuestObjectiveCompletion* Entry = FindPending(QuestManager, static_cast<FName>(Objectives[Index].BackendName).ToString().ToStdString());
+                const FFortQuestObjectiveCompletion* Entry = FindPending(QuestManager, static_cast<FName>(Objectives[Index].BackendName).ToString());
                 bHasPending |= Entry != nullptr;
                 Completed += Entry && Entry->Count >= static_cast<int32_t>(Objectives[Index].Count) ? 1 : 0;
             }
@@ -1263,12 +1267,12 @@ namespace
             TStructArray<FFortQuestObjectiveCompletion>& Pending = QuestManager->PendingChanges;
             for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
             {
-                const std::wstring StatName = static_cast<FName>(Objectives[Index].BackendName).ToString().ToStdString();
+                const FString StatName = static_cast<FName>(Objectives[Index].BackendName).ToString();
                 for (int32_t PendingIndex = Pending.Num() - 1; PendingIndex >= 0; --PendingIndex)
                 {
-                    if (EqualsIgnoreCase(static_cast<FString&>(Pending[PendingIndex].StatName).ToStdString(), StatName))
+                    if (static_cast<FString&>(Pending[PendingIndex].StatName).Equals(StatName, ESearchCase::IgnoreCase))
                     {
-                        Held.Add({ FString(StatName), static_cast<int32_t>(Pending[PendingIndex].Count) });
+                        Held.Add({ StatName, static_cast<int32_t>(Pending[PendingIndex].Count) });
                         Pending.RemoveAt(PendingIndex);
                     }
                 }
@@ -1281,7 +1285,7 @@ namespace
     {
         for (const auto& [StatName, Count] : Held)
         {
-            FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName.ToStdString());
+            FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName);
             Entry.Count = Entry.Count + Count;
         }
     }
@@ -1332,11 +1336,6 @@ namespace
             return Held;
         }
 
-        const auto Lower = [](std::wstring Text)
-        {
-            std::transform(Text.begin(), Text.end(), Text.begin(), [](wchar_t Character) { return static_cast<wchar_t>(std::towlower(Character)); });
-            return Text;
-        };
         TMap<FString, bool> FromResults;
         const TArray<UFortQuestItem*>& Quests = QuestManager->CurrentQuests;
         for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
@@ -1347,12 +1346,12 @@ namespace
             {
                 continue;
             }
-            const std::wstring DefinitionName = Definition->GetName().ToStdString();
+            const FString DefinitionName = Definition->GetName();
             TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
             for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
             {
-                const bool bFromResults = IsCountedFromResults(Objectives[Index], DefinitionName.c_str());
-                const FString Key(Lower(static_cast<FName>(Objectives[Index].BackendName).ToString().ToStdString()));
+                const bool bFromResults = IsCountedFromResults(Objectives[Index], *DefinitionName);
+                const FString Key = static_cast<FName>(Objectives[Index].BackendName).ToString().ToLower();
                 if (bool* Found = FromResults.Find(Key))
                 {
                     *Found = *Found && bFromResults;
@@ -1367,15 +1366,15 @@ namespace
         std::wstring Text;
         for (int32_t Index = Pending.Num() - 1; Index >= 0; --Index)
         {
-            const std::wstring StatName = static_cast<FString&>(Pending[Index].StatName).ToStdString();
-            const bool* Found = FromResults.Find(FString(Lower(StatName)));
+            const FString StatName = static_cast<FString&>(Pending[Index].StatName);
+            const bool* Found = FromResults.Find(StatName.ToLower());
             if (!Found || !*Found)
             {
                 continue;
             }
             const int32_t HeldCount = static_cast<int32_t>(Pending[Index].Count);
-            Held.Add({ FString(StatName), HeldCount });
-            Text += std::format(L"{}{}:{}", Text.empty() ? L"" : L", ", StatName, HeldCount);
+            Held.Add({ StatName, HeldCount });
+            Text += std::format(L"{}{}:{}", Text.empty() ? L"" : L", ", *StatName, HeldCount);
             Pending.RemoveAt(Index);
         }
         if (Held.Num() > 0)
@@ -1403,7 +1402,7 @@ namespace
             Log::Warning(L"UpdateQuests for {} failed, {} update(s) placed back into the queue", QuestManager->GetName().ToStdString(), Request.Num());
             for (const auto& [StatName, Count] : Request)
             {
-                FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName.ToStdString());
+                FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName);
                 Entry.Count = Entry.Count + Count;
             }
         }
@@ -1593,7 +1592,7 @@ namespace
             return false;
         }
         // The card's entries are the match report's template ids ("Accolades:AccoladeId_FirstMatchOfDay"): their name.
-        const std::wstring Name = Accolade.PrimaryAssetName.ToString().ToStdString();
+        const FString Name = Accolade.PrimaryAssetName.ToString();
         for (TObjectIterator<UFortMedalsPunchCardItem> It; It; ++It)
         {
             if (It->GetOuter() != Profile)
@@ -1603,9 +1602,8 @@ namespace
             const TArray<FString>& Punches = It->medal_punch_list;
             for (const FString& Punch : Punches)
             {
-                const std::wstring Entry = Punch.ToStdString();
-                const size_t Colon = Entry.find(L':');
-                if (_wcsicmp((Colon == std::wstring::npos ? Entry : Entry.substr(Colon + 1)).c_str(), Name.c_str()) == 0)
+                int32_t Colon = -1;
+                if ((Punch.FindChar(L':', Colon) ? Punch.Mid(Colon + 1) : Punch).Equals(Name, ESearchCase::IgnoreCase))
                 {
                     return true;
                 }
@@ -1782,7 +1780,7 @@ namespace
             }
             return;
         }
-        const int32_t Xp = std::max(Definition->GetAccoladeXpValue(), 0);
+        const int32_t Xp = FMath::Max(Definition->GetAccoladeXpValue(), 0);
         const FGameplayTagContainer& Tags = Definition->GameplayTags;
         const auto HasKind = [&Tags](const wchar_t* Name)
         {
@@ -1797,12 +1795,12 @@ namespace
         // XP, the part past its XP (RestedValuePortion) taken from the rested XP, except for an accolade tagged
         // Accolade.Metadata.NoRestedXPContribution. The match report leaves it out of the XP it sends (GetRestedXPAccum),
         // because the backend adds the Supercharged XP itself (superchargeXp).
-        const int32_t RestXP = UFortPlayerControllerAthenaXPComponent::HasRestXP() ? std::max<int32_t>(XPComponent->RestXP, 0) : 0;
+        const int32_t RestXP = UFortPlayerControllerAthenaXPComponent::HasRestXP() ? FMath::Max<int32_t>(XPComponent->RestXP, 0) : 0;
         FRestedXPState* RestedState = FindRestedXPState(XPComponent);
         int32_t Rested = 0;
         if (RestedState && RestXP > 0 && RestedState->Multiplier > 1.0f && !HasKind(L"Accolade.Metadata.NoRestedXPContribution"))
         {
-            Rested = std::min(RestXP, static_cast<int32_t>(static_cast<float>(Xp) * (RestedState->Multiplier - 1.0f)));
+            Rested = FMath::Min(RestXP, static_cast<int32_t>(static_cast<float>(Xp) * (RestedState->Multiplier - 1.0f)));
             RestedState->RestedXPAccum += Rested;
         }
         const int32_t EventXp = Xp + Rested;
@@ -1864,15 +1862,14 @@ namespace
                     MakeConditionContext(Conditions, TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
                     bConditionsMade = true;
                 }
-                const std::wstring ConditionText = Condition.ToStdString();
-                FConditionEvaluator Evaluator(ConditionText, Conditions);
-                const std::optional<bool> Holds = Evaluator.Evaluate();
-                if (!Holds && !ReportedConditions.Contains(FString(ConditionText)))
+                FConditionEvaluator Evaluator(Condition, Conditions);
+                const TOptional<bool> Holds = Evaluator.Evaluate();
+                if (!Holds && !ReportedConditions.Contains(Condition))
                 {
-                    ReportedConditions.Add(FString(ConditionText));
-                    Log::Warning(L"Failed to evaluate XP event condition {}: {}!", ConditionText, Evaluator.GetError());
+                    ReportedConditions.Add(Condition);
+                    Log::Warning(L"Failed to evaluate XP event condition {}: {}!", *Condition, *Evaluator.GetError());
                 }
-                if (!Holds.value_or(false))
+                if (!Holds.Get(false))
                 {
                     continue;
                 }
@@ -2033,10 +2030,9 @@ namespace
                 const FString& Condition = Row->Condition;
                 if (Condition.Len() > 0)
                 {
-                    const std::wstring ConditionText = Condition.ToStdString();
                     FConditionContext Conditions;
                     MakeConditionContext(Conditions, TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
-                    if (!FConditionEvaluator(ConditionText, Conditions).Evaluate().value_or(false))
+                    if (!FConditionEvaluator(Condition, Conditions).Evaluate().Get(false))
                     {
                         continue;
                     }
@@ -2114,7 +2110,7 @@ namespace
             {
                 continue;
             }
-            const std::wstring DefinitionName = Definition->GetName().ToStdString();
+            const FString DefinitionName = Definition->GetName();
             const int32_t CurrentStage = Quest->CurrentStage;
             // 5.40's "... in different matches" challenges (bAthenaUpdateObjectiveOncePerMatch, 6.00's "Pickup a Legendary
             // Item in different matches"): the quest moves by one the first time an event matches one of its objectives in a
@@ -2137,7 +2133,7 @@ namespace
                 }
                 const FName BackendName = Objective.BackendName;
                 const bool bProcessed = Processed.Contains(BackendName);
-                const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Objective.ObjectiveStatHandle, DefinitionName.c_str());
+                const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Objective.ObjectiveStatHandle, *DefinitionName);
                 if (!bProcessed)
                 {
                     bool bMatches = false;
@@ -2148,7 +2144,7 @@ namespace
                     }
                     else if (static_cast<uint8_t>(Objective.ItemEvent) == NoItemEvent)
                     {
-                        bMatches = ObjectiveMatches(Objective, Type, TargetTags, SourceTags, ContextTags, DefinitionName.c_str());
+                        bMatches = ObjectiveMatches(Objective, Type, TargetTags, SourceTags, ContextTags, *DefinitionName);
                     }
                     else if (ItemEvent != NoItemEvent && static_cast<uint8_t>(Objective.ItemEvent) == ItemEvent && TargetItem)
                     {
@@ -2176,17 +2172,16 @@ namespace
                             MakeConditionContext(Conditions, TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
                             bConditionsMade = true;
                         }
-                        const std::wstring ConditionText = Condition.ToStdString();
-                        FConditionEvaluator Evaluator(ConditionText, Conditions);
-                        const std::optional<bool> Holds = Evaluator.Evaluate();
-                        if (!Holds && !ReportedConditions.Contains(FString(ConditionText)))
+                        FConditionEvaluator Evaluator(Condition, Conditions);
+                        const TOptional<bool> Holds = Evaluator.Evaluate();
+                        if (!Holds && !ReportedConditions.Contains(Condition))
                         {
-                            ReportedConditions.Add(FString(ConditionText));
-                            Log::Warning(L"Failed to evaluate quest condition {}: {}!", ConditionText, Evaluator.GetError());
+                            ReportedConditions.Add(Condition);
+                            Log::Warning(L"Failed to evaluate quest condition {}: {}!", *Condition, *Evaluator.GetError());
                         }
                         // A target-less event whose condition names a variable the context lacks still counts, as before
                         // target-less events had their conditions evaluated, so no older build's objective stops counting.
-                        bMatches = Holds.value_or(!TargetObject);
+                        bMatches = Holds.Get(!TargetObject);
                     }
                     if (!bMatches)
                     {
@@ -2209,7 +2204,7 @@ namespace
                         }
                         if (UpdatedThisMatch->Contains(Definition->GetFName()))
                         {
-                            Log::Info(L"SendStatEvent for {}: {} already moved this match, {} waits for the next (bAthenaUpdateObjectiveOncePerMatch)", This->GetName().ToStdString(), DefinitionName,
+                            Log::Info(L"SendStatEvent for {}: {} already moved this match, {} waits for the next (bAthenaUpdateObjectiveOncePerMatch)", This->GetName().ToStdString(), *DefinitionName,
                                 BackendName.ToString().ToStdString());
                             continue;
                         }
@@ -2217,7 +2212,7 @@ namespace
                 }
 
                 // The objective's count: the profile's, the requests not yet answered, and the progress pending.
-                const std::wstring StatName = BackendName.ToString().ToStdString();
+                const FString StatName = BackendName.ToString();
                 const int32_t Required = Objective.Count;
                 const int32_t Saved = Quest->GetCompletionCount(BackendName) + CountInFlight(This, StatName);
                 if (Saved >= Required)
@@ -2285,7 +2280,7 @@ void UFortQuestManager::RegisterQuest(UFortQuestItem* Quest)
             Lists[Type].AddUnique(Quest);
         }
     };
-    const std::wstring DefinitionName = Definition->GetName().ToStdString();
+    const FString DefinitionName = Definition->GetName();
     const int32_t CurrentStage = Quest->CurrentStage;
     TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
     for (int32_t ObjectiveIndex = 0; ObjectiveIndex < Objectives.Num(); ++ObjectiveIndex)
@@ -2305,14 +2300,14 @@ void UFortQuestManager::RegisterQuest(UFortQuestItem* Quest)
         {
             Listen(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetCollect()));
         }
-        if (const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Objective.ObjectiveStatHandle, DefinitionName.c_str()))
+        if (const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Objective.ObjectiveStatHandle, *DefinitionName))
         {
             Listen(static_cast<uint8_t>(Row->Type));
         }
         TStructArray<FDataTableRowHandle>& Alternatives = Objective.AlternativeStatHandles;
         for (int32_t Index = 0; Index < Alternatives.Num(); ++Index)
         {
-            if (const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Alternatives[Index], DefinitionName.c_str()))
+            if (const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Alternatives[Index], *DefinitionName))
             {
                 Listen(static_cast<uint8_t>(Row->Type));
             }
@@ -2607,7 +2602,7 @@ void UFortQuestManager::FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, 
                 Log::Info(L"Quests: the first timed flush of recorded damage, for {}", Controller->GetName().ToStdString());
             }
         }
-    }), std::max<float>(QuestManager->DamageEventFlushDelaySeconds, 0.1f), false);
+    }), FMath::Max<float>(QuestManager->DamageEventFlushDelaySeconds, 0.1f), false);
 #endif
 }
 
@@ -3023,12 +3018,11 @@ int32_t UFortQuestManager::AdvanceObjective(AFortPlayerController* PlayerControl
     // (1.9 0x8A69D4-0x8A6A7B); the entry's own list of the quests it moved stays empty here, as the flush reads only
     // the name and the count.
     const FString StatName = Objective->BackendName.ToString();
-    const std::wstring StatNameText = StatName.ToStdString();
     TStructArray<FFortQuestObjectiveCompletion>& Pending = PendingChanges;
     FFortQuestObjectiveCompletion* Entry = nullptr;
     for (int32_t Index = 0; Index < Pending.Num() && !Entry; ++Index)
     {
-        if (static_cast<FString&>(Pending[Index].StatName).ToStdString() == StatNameText)
+        if (static_cast<FString&>(Pending[Index].StatName).Equals(StatName))
         {
             Entry = &Pending[Index];
         }
@@ -3042,7 +3036,7 @@ int32_t UFortQuestManager::AdvanceObjective(AFortPlayerController* PlayerControl
     Entry->Count = Entry->Count + Count;
 
     const int32_t Required = Objective->RequiredCount;
-    const int32_t NewCount = std::min(Objective->AchievedCount + Count, std::max(Required, 0));
+    const int32_t NewCount = FMath::Min(Objective->AchievedCount + Count, FMath::Max(Required, 0));
     Objective->AchievedCount = NewCount;
     SaveProgress(this);
 
@@ -3276,7 +3270,7 @@ void UFortQuestManager::SendEndMatch(const FString& MatchmakingSessionId, const 
     Entry.AccountId = AccountId;
     // The objective progress not yet saved moves in, as EndPrimaryMission's Advance did.
     FScriptArray& Pending = PendingChanges;
-    std::swap(Entry.GetMember_Advance(), Pending);
+    Swap(Entry.GetMember_Advance(), Pending);
     TStructArray<FFortQuestEarnedBadgeData>& Badges = static_cast<TStructArray<FFortQuestEarnedBadgeData>&>(Entry.GetMember_EarnedBadgeData());
     for (int32_t Index = 0; Index < EarnedBadges.Num(); ++Index)
     {

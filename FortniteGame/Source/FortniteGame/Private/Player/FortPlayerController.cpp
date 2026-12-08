@@ -239,7 +239,7 @@ namespace
     TArray<UFortWorldItem*> AddHeroAbilityKitItem(AFortPlayerController* PlayerController, AFortInventory* Inventory, UFortWorldItemDefinition* ItemDefinition, int32_t Count, int32_t Level)
     {
         TArray<UFortWorldItem*> Added;
-        const int32_t MaxStackSize = std::max(static_cast<int32_t>(ItemDefinition->MaxStackSize), 1);
+        const int32_t MaxStackSize = FMath::Max(static_cast<int32_t>(ItemDefinition->MaxStackSize), 1);
         int32_t Remaining = Count;
 
         FFortItemList& ItemList = Inventory->Inventory;
@@ -250,7 +250,7 @@ namespace
             FFortItemEntry* ExistingEntry = Existing ? &static_cast<FFortItemEntry&>(Existing->ItemEntry) : nullptr;
             if (ExistingEntry && static_cast<UFortItemDefinition*>(ExistingEntry->ItemDefinition) == ItemDefinition && ExistingEntry->Count < MaxStackSize)
             {
-                const int32_t Merged = std::min(Remaining, MaxStackSize - ExistingEntry->Count);
+                const int32_t Merged = FMath::Min(Remaining, MaxStackSize - ExistingEntry->Count);
                 Inventory->UpdateWorldItemCount(Existing, ExistingEntry->Count + Merged);
                 Remaining -= Merged;
             }
@@ -258,7 +258,7 @@ namespace
 
         while (Remaining > 0)
         {
-            const int32_t StackCount = std::min(Remaining, MaxStackSize);
+            const int32_t StackCount = FMath::Min(Remaining, MaxStackSize);
             UFortWorldItem* WorldItem = Cast<UFortWorldItem>(ItemDefinition->CreateTemporaryItemInstanceBP(StackCount, Level));
             if (!WorldItem)
             {
@@ -294,10 +294,10 @@ namespace
 
         // VRandCone's direction: Phi from Dir (wrapped into the cone), turned Theta round it; its side part is sin(Theta).
         const float Theta = 2.0f * Pi * FMath::FRand();
-        const float Phi = ConeHalfAngle > 0.0f ? std::fmod(std::acos(FMath::Clamp(2.0f * FMath::FRand() - 1.0f, -1.0f, 1.0f)), ConeHalfAngle) : 0.0f;
-        const float Yaw = PawnTransform.Rotation.Rotator().Yaw * (Pi / 180.0f) + std::atan2(std::sin(Phi) * std::sin(Theta), std::cos(Phi));
+        const float Phi = ConeHalfAngle > 0.0f ? std::fmod(FMath::Acos(2.0f * FMath::FRand() - 1.0f), ConeHalfAngle) : 0.0f;
+        const float Yaw = PawnTransform.Rotation.Rotator().Yaw * (Pi / 180.0f) + FMath::Atan2(FMath::Sin(Phi) * FMath::Sin(Theta), FMath::Cos(Phi));
         const FVector Location = PawnTransform.GetLocation();
-        return FVector(Location.X + std::cos(Yaw) * TossDistance, Location.Y + std::sin(Yaw) * TossDistance, Location.Z);
+        return FVector(Location.X + FMath::Cos(Yaw) * TossDistance, Location.Y + FMath::Sin(Yaw) * TossDistance, Location.Z);
     }
 
     // Who may cheat (CoreV2 #138): the admin panel's Settings say "everyone", "admins" (the accounts it lists) or "off",
@@ -1566,7 +1566,7 @@ void AFortPlayerController::ApplyHeroAbilityKitItems(UFortHero* Hero)
         return PreviousDefinitions.Contains(Definition);
     };
 
-    const int32_t Level = std::max(Hero->GetLevel(), 1);
+    const int32_t Level = FMath::Max(Hero->GetLevel(), 1);
     for (UFortWorldItemDefinition* Gadget : Gadgets)
     {
         if (WasGranted(Gadget) || GetItemQuantity(Gadget) > 0)
@@ -1635,7 +1635,7 @@ void AFortPlayerController::ApplyHarvestingTool()
     if (const UFortPlayerAttrSet* PlayerAttrSet = AbilitySystemComponent ? AbilitySystemComponent->GetSet<UFortPlayerAttrSet>() : nullptr)
     {
         const FFortGameplayAttributeData& HarvestingToolAttribute = PlayerAttrSet->HarvestingTool;
-        Level = std::clamp(static_cast<int32_t>(HarvestingToolAttribute.GetCurrentValue()), 0, HarvestingTools.Num() - 1);
+        Level = FMath::Clamp(static_cast<int32_t>(HarvestingToolAttribute.GetCurrentValue()), 0, HarvestingTools.Num() - 1);
     }
     UFortWorldItemDefinition* HarvestingTool = SoftElementAt(HarvestingTools, Level).LoadSynchronous();
     if (!HarvestingTool)
@@ -1791,7 +1791,7 @@ void AFortPlayerController::ApplyHomebaseGadgets()
             continue;
         }
 
-        const bool bWasGranted = std::any_of(Granted.GrantedHomebaseGadgets.begin(), Granted.GrantedHomebaseGadgets.end(), [Gadget](const TWeakObjectPtr<UFortItemDefinition>& Definition) { return Definition.Get() == Gadget; });
+        const bool bWasGranted = Granted.GrantedHomebaseGadgets.ContainsByPredicate([Gadget](const TWeakObjectPtr<UFortItemDefinition>& Definition) { return Definition.Get() == Gadget; });
         if (bWasGranted || GetItemQuantity(Gadget) > 0)
         {
             continue;
@@ -1812,7 +1812,7 @@ void AFortPlayerController::ApplyHomebaseGadgets()
         for (UFortAbilityKit* Kit : Kits)
         {
             const TArray<UFortGadgetItemDefinition*> KitGadgetDefinitions = Kit ? KitGadgets(Kit) : TArray<UFortGadgetItemDefinition*>();
-            if (std::none_of(KitGadgetDefinitions.begin(), KitGadgetDefinitions.end(), [Gadget](UFortGadgetItemDefinition* KitGadget) { return static_cast<UFortItemDefinition*>(KitGadget) == Gadget; }))
+            if (!KitGadgetDefinitions.ContainsByPredicate([Gadget](UFortGadgetItemDefinition* KitGadget) { return static_cast<UFortItemDefinition*>(KitGadget) == Gadget; }))
             {
                 continue;
             }
@@ -1915,7 +1915,7 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
     }
 
     const UFortHero* Commander = HeroLoadout->GetCommanderHero();
-    const int32_t Level = Commander ? std::max(Commander->GetLevel(), 1) : 1;
+    const int32_t Level = Commander ? FMath::Max(Commander->GetLevel(), 1) : 1;
     int32_t GadgetsGiven = 0;
     for (UFortGadgetItemDefinition* Gadget : Gadgets)
     {
@@ -2033,7 +2033,7 @@ void AFortPlayerController::ServerSpawnInventoryDrop_Implementation(const FGuid&
         UFortWorldItemDefinition* const ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
         if (ItemDefinition && ItemDefinition->bCanBeDropped && Count > 0)
         {
-            RemoveInventoryItem(ItemGuid, std::min(Count, static_cast<int32_t>(ItemEntry->Count)), false, true);
+            RemoveInventoryItem(ItemGuid, FMath::Min(Count, static_cast<int32_t>(ItemEntry->Count)), false, true);
         }
         return;
     }
@@ -2059,7 +2059,7 @@ bool AFortPlayerController::DropInventoryItem(const FGuid& ItemGuid, int32_t Cou
         return false;
     }
 
-    const int32_t DropCount = std::min(Count, static_cast<int32_t>(ItemEntry.Count));
+    const int32_t DropCount = FMath::Min(Count, static_cast<int32_t>(ItemEntry.Count));
     WorldItem->SetDurability(ItemEntry.Durability);
     // A gadget's charges (11.00's Bandage Bazooka) go with the pickup, before RemoveGadgetData takes its attribute set.
     AFortPlayerControllerZone::KeepGadgetTrackedAttributes(WorldItem, Pawn);
@@ -2313,7 +2313,7 @@ void AFortPlayerController::ServerCombineInventoryItems_Implementation(const FGu
     // Core's: as much of the source as the target's stack has room for goes onto it; what is left stays its own stack,
     // and a source moved whole is removed (with its quick bar slot).
     const int32_t TargetCount = TargetEntry.Count;
-    const int32_t Moved = std::min<int32_t>(Inventory->GetMaxStackSize(ItemDefinition) - TargetCount, SourceEntry.Count);
+    const int32_t Moved = FMath::Min<int32_t>(Inventory->GetMaxStackSize(ItemDefinition) - TargetCount, SourceEntry.Count);
     if (Moved <= 0)
     {
         return;
@@ -2619,7 +2619,7 @@ bool AFortPlayerController::ModDurability(const FGuid& ItemGuid, float Durabilit
 
         FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
         const float MaxDurability = ItemDefinition->GetMaxDurability(WorldItem->GetLevel());
-        const float NewDurability = std::clamp(bForceSet ? DurabilityMod : ItemEntry.Durability + DurabilityMod, 0.0f, std::max(MaxDurability, 0.0f));
+        const float NewDurability = FMath::Clamp(bForceSet ? DurabilityMod : ItemEntry.Durability + DurabilityMod, 0.0f, FMath::Max(MaxDurability, 0.0f));
         WorldItem->SetDurability(NewDurability);
         if (NewDurability <= 0.0f)
         {
@@ -2719,7 +2719,7 @@ bool AFortPlayerController::DisassembleInventoryItem(const FGuid& ItemGuid, int3
     ItemDefinition->GetDisassemblyResults(Results, WorldItem->GetNormalizedDurability());
     // A batch (1.10) names how many of a stack go: the results are per item.
     const FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
-    ItemCount = std::clamp<int32_t>(ItemCount, 1, std::max<int32_t>(ItemEntry.Count, 1));
+    ItemCount = FMath::Clamp<int32_t>(ItemCount, 1, FMath::Max<int32_t>(ItemEntry.Count, 1));
     for (int32_t Index = 0; Index < Results.Num() && ItemCount > 1; ++Index)
     {
         Results[Index].Count = Results[Index].Count * ItemCount;
@@ -3338,7 +3338,7 @@ void AFortPlayerController::GivePlayerAmmo(int32_t AmmoCount)
     }
 
     const int32_t BulletsPerClip = Weapon->GetBulletsPerClip();
-    const int32_t Refunded = std::min(AmmoCount, BulletsPerClip - static_cast<int32_t>(Weapon->AmmoCount));
+    const int32_t Refunded = FMath::Min(AmmoCount, BulletsPerClip - static_cast<int32_t>(Weapon->AmmoCount));
     if (Refunded > 0)
     {
         Weapon->ModAmmo(Refunded);

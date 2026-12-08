@@ -20,6 +20,12 @@ struct FMath
     }
 
     template <class T>
+    static constexpr T Max3(const T A, const T B, const T C)
+    {
+        return Max(Max(A, B), C);
+    }
+
+    template <class T>
     static constexpr T Clamp(const T X, const T MinValue, const T MaxValue)
     {
         return X < MinValue ? MinValue : X < MaxValue ? X : MaxValue;
@@ -56,6 +62,21 @@ struct FMath
     static int32_t RoundToInt(float F)
     {
         return FloorToInt(F + 0.5f);
+    }
+
+    static float Sin(float Value)
+    {
+        return std::sin(Value);
+    }
+
+    static float Cos(float Value)
+    {
+        return std::cos(Value);
+    }
+
+    static bool IsFinite(float A)
+    {
+        return std::isfinite(A);
     }
 
     static float Atan2(float Y, float X)

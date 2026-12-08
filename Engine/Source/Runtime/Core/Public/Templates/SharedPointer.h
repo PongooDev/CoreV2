@@ -284,5 +284,17 @@ TSharedRef<InObjectType, InMode> MakeShared(ArgTypes&&... Args)
     return TSharedRef<InObjectType, InMode>(Controller->GetObjectPtr(), Controller, SharedPointerInternals::FAdoptReferenceTag());
 }
 
+template <class ObjectTypeA, class ObjectTypeB, ESPMode Mode>
+bool operator==(const TSharedPtr<ObjectTypeA, Mode>& InSharedPtrA, const TSharedPtr<ObjectTypeB, Mode>& InSharedPtrB)
+{
+    return InSharedPtrA.Get() == InSharedPtrB.Get();
+}
+
+template <class ObjectTypeA, class ObjectTypeB, ESPMode Mode>
+bool operator!=(const TSharedPtr<ObjectTypeA, Mode>& InSharedPtrA, const TSharedPtr<ObjectTypeB, Mode>& InSharedPtrB)
+{
+    return InSharedPtrA.Get() != InSharedPtrB.Get();
+}
+
 static_assert(sizeof(TSharedPtr<int, ESPMode::Fast>) == 0x10);
 static_assert(sizeof(TSharedRef<int, ESPMode::Fast>) == 0x10);

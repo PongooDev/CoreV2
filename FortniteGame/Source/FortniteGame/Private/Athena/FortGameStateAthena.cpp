@@ -392,9 +392,10 @@ void AFortGameStateAthena::ReportPropertyOverrides() const
         {
             UObject* Mutator = Mutators[MutatorIndex];
             UObject* Package = Mutator ? Mutator->GetClass()->GetOutermost() : nullptr;
-            const std::wstring PackageName = Package ? Package->GetName().ToStdString() : std::wstring();
-            const size_t Slash = PackageName.rfind(L'/');
-            if (Package && _wcsicmp(PackageName.c_str() + (Slash == std::wstring::npos ? 0 : Slash + 1), *Scope) == 0)
+            const FString PackageName = Package ? Package->GetName() : FString();
+            int32_t Slash = -1;
+            PackageName.FindLastChar(L'/', Slash);
+            if (Package && PackageName.Mid(Slash + 1).Equals(Scope, ESearchCase::IgnoreCase))
             {
                 Taker = Mutator;
             }
@@ -507,7 +508,7 @@ namespace
         for (int32_t Index = 0; Evaluators && Index < Evaluators->Num(); ++Index)
         {
             UObject* const Candidate = (*Evaluators)[Index];
-            if (!Candidate || Candidate->GetClass()->GetName().ToStdString().find(L"JumpOffBus") == std::wstring::npos)
+            if (!Candidate || !Candidate->GetClass()->GetName().Contains(L"JumpOffBus", ESearchCase::CaseSensitive))
             {
                 continue;
             }
@@ -635,7 +636,7 @@ namespace
         for (int32_t Index = 0; Index < Bots.Num(); ++Index)
         {
             const TWeakObjectPtr<AActor> Weak = Bots[Index];
-            const float JumpAt = From + FMath::FRand() * std::max(0.0f, To - From);
+            const float JumpAt = From + FMath::FRand() * FMath::Max(0.0f, To - From);
             FTimerHandle Handle;
             World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Weak]()
             {
@@ -652,7 +653,7 @@ namespace
                 {
                     Log::Info(L"Battle Royale bots: Core's fallback takes {} off the bus: {}", Controller->GetName().ToStdString(), bLeft ? L"it left" : L"its exit refused");
                 }
-            }), std::max(0.1f, JumpAt - Now), false);
+            }), FMath::Max(0.1f, JumpAt - Now), false);
         }
     }
 
@@ -803,7 +804,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         return;
     }
     const float Now = World->GetTimeSeconds();
-    const float DropStart = std::max(static_cast<float>(FirstAircraft->DropStartTime), Now);
+    const float DropStart = FMath::Max(static_cast<float>(FirstAircraft->DropStartTime), Now);
     const float DropEnd = FirstAircraft->DropEndTime;
     const bool bFallback = BotsAboard.SquadMembers < BotsAboard.Bots.Num();
     if (bFallback)
@@ -843,10 +844,10 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
             }
             Log::Info(L"Battle Royale bots: a third into the drop none of the {} bots left through its own jump service, so Core's fallback takes them out over the rest of the drop", Aboard);
             ScheduleFallbackExits(World, BotsAboard.Bots, World->GetTimeSeconds() + 0.5f, DropEnd - 1.0f);
-        }), std::max(0.1f, Third - Now), false);
+        }), FMath::Max(0.1f, Third - Now), false);
     }
     FTimerHandle EndHandle;
-    World->GetTimerManager().SetTimer(EndHandle, FTimerDelegate::CreateLambda([]() { ForceBotsOffAircraft(L"the drop ends"); }), std::max(0.1f, DropEnd - 0.5f - Now), false);
+    World->GetTimerManager().SetTimer(EndHandle, FTimerDelegate::CreateLambda([]() { ForceBotsOffAircraft(L"the drop ends"); }), FMath::Max(0.1f, DropEnd - 0.5f - Now), false);
     Log::Info(L"Battle Royale bots: the drop runs from {:.0f} s to {:.0f} s; {}", DropStart, DropEnd,
         bFallback ? L"not every bot is in its squad's map, so Core's fallback takes each bot out at its own random time over the drop"
                   : L"each bot jumps at the spot its own JumpOffBus evaluator picks");
@@ -914,13 +915,13 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
 
     FGameMemberInfoArray& MemberInfo = GameMemberInfoArray;
     TStructArray<FGameMemberInfo>& Members = MemberInfo.Members;
-    const std::wstring Id = UniqueId.ToString().ToStdString();
+    const FString Id = UniqueId.ToString();
     bool bRemoved = false;
     for (int32_t Index = Members.Num() - 1; Index >= 0; --Index)
     {
         FGameMemberInfo& Member = Members[Index];
         const FUniqueNetIdRepl& MemberUniqueId = Member.MemberUniqueId;
-        if (MemberUniqueId.ToString().ToStdString() != Id)
+        if (!MemberUniqueId.ToString().Equals(Id))
         {
             continue;
         }
@@ -1059,7 +1060,7 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
         const FString Package = Streaming ? Streaming->GetWorldAssetPackageFName().ToString() : FString();
         for (const FString& PackageName : PackageNames)
         {
-            if (!Package.IsEmpty() && std::wstring_view(*Package).starts_with(std::wstring_view(*PackageName)))
+            if (!Package.IsEmpty() && (PackageName.IsEmpty() || Package.StartsWith(*PackageName, ESearchCase::CaseSensitive)))
             {
                 Streaming->OnLevelShown.AddUniqueDynamic(this, AdditionalPlaylistLevelShownHandler->GetFName());
                 ++Bound;

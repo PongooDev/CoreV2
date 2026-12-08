@@ -17,6 +17,12 @@ bool operator==(const TPair<KeyType, ValueType>& A, const TPair<KeyType, ValueTy
 }
 
 template <typename KeyType, typename ValueType>
+bool operator!=(const TPair<KeyType, ValueType>& A, const TPair<KeyType, ValueType>& B)
+{
+    return !(A == B);
+}
+
+template <typename KeyType, typename ValueType>
 uint32_t GetTypeHash(const TPair<KeyType, ValueType>& Pair)
 {
     return HashCombine(GetTypeHash(Pair.Key), GetTypeHash(Pair.Value));

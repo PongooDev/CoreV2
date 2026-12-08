@@ -4,6 +4,7 @@
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "Configuration.h"
+#include "Containers/Map.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
@@ -22,6 +23,7 @@
 #include "Items/FortPersonalVehicleItemDefinition.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
 #include "Missions/FortMissionLibrary.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
@@ -37,10 +39,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
 #include <tuple>
-#include <unordered_map>
-#include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
@@ -765,7 +764,7 @@ void AFortPlayerPawn::ServerSendZiplineState_Implementation(const FZiplinePawnSt
             ZiplineJumpDampening.Eval(0.0f, &Dampening, Context);
             float Strength = 0.0f;
             ZiplineJumpStrength.Eval(0.0f, &Strength, Context);
-            const FVector Launch(std::clamp(Dampening * Velocity.X, -750.0f, 750.0f), std::clamp(Dampening * Velocity.Y, -750.0f, 750.0f), Strength);
+            const FVector Launch(FMath::Clamp(Dampening * Velocity.X, -750.0f, 750.0f), FMath::Clamp(Dampening * Velocity.Y, -750.0f, 750.0f), Strength);
             LaunchCharacterJump(Launch, false, Velocity.Z < 0.0f, false, true);
         }
     }
@@ -839,18 +838,19 @@ namespace
     struct FOverrideStack
     {
         TWeakObjectPtr<UObject> Pawn;
-        std::vector<std::pair<int32_t, UObject*>> Entries;
+        TArray<TPair<int32_t, UObject*>> Entries;
     };
-    std::unordered_map<const UObject*, FOverrideStack> AnimBPOverrideStacks;
-    std::unordered_map<const UObject*, FOverrideStack> FootstepBankOverrideStacks;
+    // Each stack is used and let go before another pawn's is added, so the TMap moving its values on an add is safe.
+    TMap<const UObject*, FOverrideStack> AnimBPOverrideStacks;
+    TMap<const UObject*, FOverrideStack> FootstepBankOverrideStacks;
 
-    FOverrideStack& StackOf(std::unordered_map<const UObject*, FOverrideStack>& Stacks, UObject* Pawn)
+    FOverrideStack& StackOf(TMap<const UObject*, FOverrideStack>& Stacks, UObject* Pawn)
     {
-        FOverrideStack& Stack = Stacks[Pawn];
+        FOverrideStack& Stack = Stacks.FindOrAdd(Pawn);
         if (Stack.Pawn.Get() != Pawn)
         {
             Stack.Pawn = TWeakObjectPtr<UObject>(Pawn);
-            Stack.Entries.clear();
+            Stack.Entries.Empty();
         }
         return Stack;
     }
@@ -858,23 +858,23 @@ namespace
     // The top: the highest priority, the latest pushed among equals. Null when empty.
     UObject* TopOf(const FOverrideStack& Stack)
     {
-        const std::pair<int32_t, UObject*>* Top = nullptr;
-        for (const auto& Entry : Stack.Entries)
+        const TPair<int32_t, UObject*>* Top = nullptr;
+        for (const TPair<int32_t, UObject*>& Entry : Stack.Entries)
         {
-            if (!Top || Entry.first >= Top->first)
+            if (!Top || Entry.Key >= Top->Key)
             {
                 Top = &Entry;
             }
         }
-        return Top ? Top->second : nullptr;
+        return Top ? Top->Value : nullptr;
     }
 
     void RemoveEntry(FOverrideStack& Stack, int32_t Priority, UObject* Value)
     {
-        const auto Found = std::find(Stack.Entries.begin(), Stack.Entries.end(), std::pair<int32_t, UObject*>(Priority, Value));
-        if (Found != Stack.Entries.end())
+        const int32_t Found = Stack.Entries.Find(TPair<int32_t, UObject*>{ Priority, Value });
+        if (Found >= 0)
         {
-            Stack.Entries.erase(Found);
+            Stack.Entries.RemoveAt(Found);
         }
     }
 }
@@ -895,7 +895,7 @@ void AFortPlayerPawn::PushAnimBPOverride(int32_t Priority, UClass* InAnimBPOverr
         return;
     }
     FOverrideStack& Stack = StackOf(AnimBPOverrideStacks, this);
-    Stack.Entries.emplace_back(Priority, InAnimBPOverride);
+    Stack.Entries.Add({ Priority, InAnimBPOverride });
     UClass* const Top = static_cast<UClass*>(TopOf(Stack));
     if (static_cast<UClass*>(AnimBPOverride) != Top)
     {
@@ -937,7 +937,7 @@ void AFortPlayerPawn::PushFootstepBankOverride(int32_t Priority, UObject* InFoot
         return;
     }
     FOverrideStack& Stack = StackOf(FootstepBankOverrideStacks, this);
-    Stack.Entries.emplace_back(Priority, InFootstepBankOverride);
+    Stack.Entries.Add({ Priority, InFootstepBankOverride });
     UObject* const Top = TopOf(Stack);
     if (static_cast<UObject*>(FootstepBankOverride) != Top)
     {

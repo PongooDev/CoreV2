@@ -15,6 +15,22 @@ struct TOptional
         bIsSet = true;
     }
 
+    TOptional(OptionalType&& InValue)
+    {
+        new (&Value) OptionalType(std::move(InValue));
+        bIsSet = true;
+    }
+
+    TOptional(TOptional&& InValue)
+    {
+        if (InValue.bIsSet)
+        {
+            new (&Value) OptionalType(std::move(InValue.GetValue()));
+            bIsSet = true;
+            InValue.Reset();
+        }
+    }
+
     TOptional(const TOptional& InValue)
     {
         if (InValue.bIsSet)
@@ -38,6 +54,29 @@ struct TOptional
         return *this;
     }
 
+    TOptional& operator=(TOptional&& InValue)
+    {
+        if (&InValue != this)
+        {
+            Reset();
+            if (InValue.bIsSet)
+            {
+                new (&Value) OptionalType(std::move(InValue.GetValue()));
+                bIsSet = true;
+                InValue.Reset();
+            }
+        }
+        return *this;
+    }
+
+    TOptional& operator=(const OptionalType& InValue)
+    {
+        Reset();
+        new (&Value) OptionalType(InValue);
+        bIsSet = true;
+        return *this;
+    }
+
     ~TOptional()
     {
         Reset();
@@ -57,6 +96,11 @@ struct TOptional
         return bIsSet;
     }
 
+    explicit operator bool() const
+    {
+        return bIsSet;
+    }
+
     const OptionalType& GetValue() const
     {
         return *reinterpret_cast<const OptionalType*>(&Value);
@@ -65,6 +109,22 @@ struct TOptional
     OptionalType& GetValue()
     {
         return *reinterpret_cast<OptionalType*>(&Value);
+    }
+
+    const OptionalType* operator->() const
+    {
+        return &GetValue();
+    }
+
+    OptionalType* operator->()
+    {
+        return &GetValue();
+    }
+
+    // The value when set, DefaultValue otherwise.
+    const OptionalType& Get(const OptionalType& DefaultValue) const
+    {
+        return bIsSet ? GetValue() : DefaultValue;
     }
 
 private:

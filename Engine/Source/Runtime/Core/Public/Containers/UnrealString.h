@@ -137,6 +137,32 @@ public:
         return -1;
     }
 
+    // Epic's FindChar / FindLastChar: the index of the first or last InChar, false without one.
+    bool FindChar(wchar_t InChar, int32_t& Index) const
+    {
+        for (Index = 0; Index < Len(); ++Index)
+        {
+            if (Data[Index] == InChar)
+            {
+                return true;
+            }
+        }
+        Index = -1;
+        return false;
+    }
+
+    bool FindLastChar(wchar_t InChar, int32_t& Index) const
+    {
+        for (Index = Len() - 1; Index >= 0; --Index)
+        {
+            if (Data[Index] == InChar)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool Contains(const wchar_t* SubStr, ESearchCase::Type SearchCase = ESearchCase::IgnoreCase, ESearchDir::Type SearchDir = ESearchDir::FromStart) const
     {
         return Find(SubStr, SearchCase, SearchDir) != -1;

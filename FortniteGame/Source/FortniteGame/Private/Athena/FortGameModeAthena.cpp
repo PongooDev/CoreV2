@@ -44,6 +44,7 @@
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortControllerComponent_Aircraft.h"
+#include "Misc/Char.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Athena/FortGameSessionDedicatedAthena.h"
@@ -94,6 +95,8 @@
 #include "ReflectionParams.h"
 #include "ReplicationGraph.h"
 #include "Templates/Casts.h"
+#include "Templates/SharedPointer.h"
+#include "Templates/UnrealTemplate.h"
 #include "TimerManager.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/Class.h"
@@ -103,20 +106,12 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <cwctype>
 #include <format>
-#include <iterator>
-#include <map>
-#include <memory>
-#include <set>
 #include <string>
-#include <unordered_set>
-#include <vector>
 
 FString AFortGameModeAthena::DefaultMatchURL()
 {
@@ -147,9 +142,9 @@ FString AFortGameModeAthena::DefaultMatchURL()
         return FString();
     }
 
-    const std::wstring URL = std::format(L"{}?playlistId={}", Map.ToStdString(), static_cast<int32_t>(Theme->PlaylistId));
-    Log::Info(L"Battle Royale: the server starts on {}", URL);
-    Cached = FString(URL.c_str());
+    const FString URL = FString::Printf(L"%s?playlistId=%d", *Map, static_cast<int32_t>(Theme->PlaylistId));
+    Log::Info(L"Battle Royale: the server starts on {}", *URL);
+    Cached = URL;
     return Cached;
 }
 
@@ -244,7 +239,7 @@ namespace
         const auto ToFraction = [bPercent](float Value) { return FMath::Clamp(bPercent || Value > 1.0f ? Value / 100.0f : Value, 0.0f, 1.0f); };
         const float MinFraction = ToFraction(MinSpawnPercent.GetValueAtLevel(0.0f));
         const float MaxFraction = ToFraction(MaxSpawnPercent.GetValueAtLevel(0.0f));
-        const float SpawnFraction = MinFraction + (std::max(MaxFraction, MinFraction) - MinFraction) * FMath::FRand();
+        const float SpawnFraction = MinFraction + (FMath::Max(MaxFraction, MinFraction) - MinFraction) * FMath::FRand();
 
         TArray<ABuildingContainer*> Containers;
         for (TObjectIterator<ABuildingContainer> It; It; ++It)
@@ -256,10 +251,10 @@ namespace
             }
         }
         const int32_t Placed = Containers.Num();
-        const int32_t Kept = static_cast<int32_t>(std::lround(static_cast<float>(Placed) * SpawnFraction));
+        const int32_t Kept = FMath::RoundToInt(static_cast<float>(Placed) * SpawnFraction);
         for (int32_t Index = Placed - 1; Index > 0; --Index)
         {
-            std::swap(Containers[Index], Containers[FMath::Rand() % (Index + 1)]);
+            Swap(Containers[Index], Containers[FMath::Rand() % (Index + 1)]);
         }
         // ABuildingActor's K2_DestroyActor override kills the building (bDestroyed, hidden; it replicates) rather than
         // destroying the actor. It has no loot tier from then on, as a container that rolled no loot.
@@ -763,10 +758,10 @@ bool AFortGameModeAthena::AddPlaylistContextTag(FGameplayTagContainer& Tags)
     // playlist N from 21 to 54, so playlist N's matches are queue N's, Athena.Playlist.Event.<N>, as Playlist_5x20's
     // AthenaPlaylistTag has it (PlaylistId 22) and the quests count them (athenaevent27_playmatches:
     // complete_athena_event_27, Solid Gold's playlist 27).
-    const std::wstring QueueName = PlaylistId >= 21 && PlaylistId <= 54 ? std::format(L"Athena.Playlist.Event.{}", PlaylistId) : std::wstring();
+    const FString QueueName = PlaylistId >= 21 && PlaylistId <= 54 ? FString::Printf(L"Athena.Playlist.Event.%d", PlaylistId) : FString();
     const wchar_t* const Name = PlaylistId == 2 ? L"Athena.Playlist.Solo" : PlaylistId == 10 ? L"Athena.Playlist.Duo" : PlaylistId == 9 ? L"Athena.Playlist.Squad"
         : PlaylistId == 11 ? L"Athena.Playlist.FiftyFifty" : PlaylistId >= 12 && PlaylistId <= 19 ? EventNames[PlaylistId - 12]
-        : !QueueName.empty() && !FName(QueueName.c_str(), FNAME_Find).IsNone() ? QueueName.c_str() : L"Athena.Playlist";
+        : !QueueName.IsEmpty() && !FName(*QueueName, FNAME_Find).IsNone() ? *QueueName : L"Athena.Playlist";
     const FGameplayTag Tag{ FName(Name) };
     if (Tags.GameplayTags.Contains(Tag))
     {
@@ -875,8 +870,8 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
         const FTransform SpotTransform = Aircraft ? Aircraft->GetTransform() : StartSpot->GetTransform();
         const float HalfYaw = SpotTransform.Rotation.Rotator().Yaw * (3.1415926535897932f / 360.0f);
         FTransform SpawnTransform;
-        SpawnTransform.Rotation.Z = std::sin(HalfYaw);
-        SpawnTransform.Rotation.W = std::cos(HalfYaw);
+        SpawnTransform.Rotation.Z = FMath::Sin(HalfYaw);
+        SpawnTransform.Rotation.W = FMath::Cos(HalfYaw);
         SpawnTransform.SetLocation(Aircraft ? SpotTransform.GetLocation() : RespawnLocation);
 
         FActorSpawnParameters SpawnInfo;
@@ -1017,21 +1012,26 @@ namespace
     };
 
     // An MCP account id is 32 hex digits (an invalid id's ToString is "INVALID").
-    bool IsAccountId(const std::wstring& Id)
-    {
-        return !Id.empty() && Id.size() <= 64 && std::all_of(Id.begin(), Id.end(), [](wchar_t Character) { return std::iswxdigit(Character) != 0; });
-    }
-
     bool IsAccountId(const FString& Id)
     {
-        return !Id.IsEmpty() && Id.Len() <= 64 && std::all_of(*Id, *Id + Id.Len(), [](wchar_t Character) { return std::iswxdigit(Character) != 0; });
+        for (int32_t Index = 0; Index < Id.Len(); ++Index)
+        {
+            if (!FChar::IsHexDigit(Id[Index]))
+            {
+                return false;
+            }
+        }
+        return !Id.IsEmpty() && Id.Len() <= 64;
     }
 
     // An account id as the backend's JSON has it (hex digits only).
     std::string NarrowId(const FString& Id)
     {
         std::string Result;
-        std::transform(*Id, *Id + Id.Len(), std::back_inserter(Result), [](wchar_t Character) { return static_cast<char>(Character); });
+        for (int32_t Index = 0; Index < Id.Len(); ++Index)
+        {
+            Result.push_back(static_cast<char>(Id[Index]));
+        }
         return Result;
     }
 
@@ -1145,7 +1145,7 @@ namespace
         {
             Player.PlayersOutlived = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(AthenaState) + Natives::AFortPlayerStateAthena_PlayersOutlived);
         }
-        Player.Place = std::max<int32_t>(AthenaState->Place, 0);
+        Player.Place = FMath::Max<int32_t>(AthenaState->Place, 0);
         if (!AFortPlayerStateAthena::CountsKills() && Player.EliminatedBy.IsEmpty() && !IsStayingDeath(Player, AthenaState))
         {
             AFortPlayerStateAthena* Eliminator = AthenaState->GetEliminator();
@@ -1172,7 +1172,7 @@ namespace
         }
         // Without the Supercharged XP the events took (EndBattleRoyaleGame's TotalXPAccum less RestedXPAccum): the
         // backend adds it from the athena profile's rested_xp itself.
-        Player.AccoladeXp = std::max<int32_t>(XPComponent->TotalXpEarned - XPComponent->GetRestedXPAccum(), 0);
+        Player.AccoladeXp = FMath::Max<int32_t>(XPComponent->TotalXpEarned - XPComponent->GetRestedXPAccum(), 0);
         Player.Accolades.clear();
         const uint8_t Medal = EFortAccoladeType::GetMedal();
         TStructArray<FAthenaAccolades>& Accolades = XPComponent->PlayerAccolades;
@@ -1180,9 +1180,11 @@ namespace
         {
             FAthenaAccolades& Accolade = Accolades[Index];
             std::string TemplateId;
-            for (const wchar_t Character : Accolade.TemplateId.ToStdString())
+            const FString& AccoladeTemplateId = Accolade.TemplateId;
+            for (int32_t CharIndex = 0; CharIndex < AccoladeTemplateId.Len(); ++CharIndex)
             {
-                if (std::iswalnum(Character) || Character == L'_' || Character == L':' || Character == L'.' || Character == L'-')
+                const wchar_t Character = AccoladeTemplateId[CharIndex];
+                if (FChar::IsAlnum(Character) || Character == L'_' || Character == L':' || Character == L'.' || Character == L'-')
                 {
                     TemplateId.push_back(static_cast<char>(Character));
                 }
@@ -1197,7 +1199,7 @@ namespace
             const bool bOncePerDay = Definition && UFortAccoladeItemDefinition::HasOnlyAllowOncePerDay() && Definition->bOnlyAllowOncePerDay;
             Player.Accolades += std::format("{}{{\"templateId\":\"{}\",\"count\":{},\"medal\":{}{}}}", Player.Accolades.empty() ? "" : ",", TemplateId,
                 static_cast<int32_t>(Accolade.Count), Definition && Definition->GetAccoladeType() == Medal ? "true" : "false",
-                bOncePerDay ? std::format(",\"oncePerDay\":true,\"xp\":{}", std::max(Definition->GetAccoladeXpValue(), 0)) : std::string());
+                bOncePerDay ? std::format(",\"oncePerDay\":true,\"xp\":{}", FMath::Max(Definition->GetAccoladeXpValue(), 0)) : std::string());
         }
     }
 
@@ -1240,10 +1242,10 @@ namespace
                 }
                 // With the kills the player's "cheat killscore" added (Core-Backend #145), and the player bots they
                 // eliminated (CoreV2 #233; bots have no account, so they aren't among the match's players here).
-                AthenaState->SetKillScore(std::max(Kills + UFortCheatManager::KillScoreOffset(AthenaState) + FCoreAthenaBotManager::BotKillsOf(AthenaState), 0));
+                AthenaState->SetKillScore(FMath::Max(Kills + UFortCheatManager::KillScoreOffset(AthenaState) + FCoreAthenaBotManager::BotKillsOf(AthenaState), 0));
             }
             Player.Kills = AthenaState->GetKills();
-            Player.BotKills = std::min(FCoreAthenaBotManager::BotKillsOf(AthenaState), std::max(Player.Kills, 0));
+            Player.BotKills = FMath::Min(FCoreAthenaBotManager::BotKillsOf(AthenaState), FMath::Max(Player.Kills, 0));
             // The player's match is over once their team has a place: its AthenaRank event, before the accolades are
             // read, so what it earns (11.00's First Match medal) is in the report.
             if (Player.Place > 0 && !Player.bRankSent)
@@ -1279,7 +1281,7 @@ namespace
             Reported.Add(AccountId);
             const std::string Id = NarrowId(AccountId);
             Body += std::format("{}{{\"accountId\":\"{}\",\"place\":{},\"kills\":{},\"botKills\":{},\"secondsAlive\":{}{}{}{}}}", Count++ > 0 ? "," : "",
-                Id, Player.Place, std::max(Player.Kills, 0), Player.BotKills, std::max(Player.SecondsAlive, 0),
+                Id, Player.Place, FMath::Max(Player.Kills, 0), Player.BotKills, FMath::Max(Player.SecondsAlive, 0),
                 Player.PlayersOutlived >= 0 ? std::format(",\"playersOutlived\":{}", Player.PlayersOutlived) : std::string(),
                 Player.Side ? std::format(",\"side\":\"{}\"", Player.Side) : std::string(),
                 Player.AccoladeXp >= 0 ? std::format(",\"accoladeXp\":{},\"accolades\":[{}]", Player.AccoladeXp, Player.Accolades) : std::string());
@@ -1325,11 +1327,11 @@ namespace
     }
 
     // This world's match results (StartMatchResults).
-    std::shared_ptr<FMatchResults> MatchResults;
+    TSharedPtr<FMatchResults> MatchResults;
 
     FMatchResults* MatchResultsOf(const AFortGameModeAthena* GameMode)
     {
-        return MatchResults && MatchResults->GameMode.Get() == GameMode ? MatchResults.get() : nullptr;
+        return MatchResults && MatchResults->GameMode.Get() == GameMode ? MatchResults.Get() : nullptr;
     }
 }
 
@@ -1368,13 +1370,12 @@ void AFortGameModeAthena::NotifyMatchEntered(AFortPlayerController* Player, cons
 {
 #if WITH_SERVER_CODE
     AFortPlayerStateAthena* PlayerState = Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState))) : nullptr;
-    const std::wstring Id = AccountId.ToStdString();
+    const FString Id = AccountId;
     if (!PlayerState || !IsAccountId(Id) || !AFortPlayerStateAthena::TakesMatchEnteredWindow() || !PlayerState->IsTournamentMatch())
     {
         return;
     }
-    std::string NarrowAccountId;
-    std::transform(Id.begin(), Id.end(), std::back_inserter(NarrowAccountId), [](wchar_t Digit) { return static_cast<char>(Digit); });
+    const std::string NarrowAccountId = NarrowId(Id);
     const FWeakObjectPtr WeakPlayerState(PlayerState);
     const FWeakObjectPtr WeakGameMode(this);
     BackendRequest::PostJson(L"Tournament window of a player", L"/fortnite/api/game/v2/battleroyale/matchentered",
@@ -1393,7 +1394,7 @@ void AFortGameModeAthena::NotifyMatchEntered(AFortPlayerController* Player, cons
             }
             if (EventId.empty() || EventWindowId.empty() || EventId == "null" || EventWindowId == "null")
             {
-                Log::Warning(L"Tournament: the backend has no event window for {} in this match, so their client shows no scoring HUD", Id);
+                Log::Warning(L"Tournament: the backend has no event window for {} in this match, so their client shows no scoring HUD", *Id);
                 return;
             }
             const std::wstring WideEventId(EventId.begin(), EventId.end());
@@ -1416,7 +1417,7 @@ void AFortGameModeAthena::NotifyMatchEntered(AFortPlayerController* Player, cons
             {
                 Entered.ReportedPlace = GameState->TeamsLeft;
             }
-            Log::Info(L"Tournament: {} plays for {} of {}, their client is told (ClientNotifyMatchEntered); {} placement tiers", Id, WideWindowId, WideEventId, Entered.PlacementTiers.Num());
+            Log::Info(L"Tournament: {} plays for {} of {}, their client is told (ClientNotifyMatchEntered); {} placement tiers", *Id, WideWindowId, WideEventId, Entered.PlacementTiers.Num());
             TournamentPlayers.Add(Entered);
         });
     });
@@ -1470,7 +1471,7 @@ void AFortGameModeAthena::StartMatchResults()
     // and at each game phase (HandleGamePhaseChanged: the win ends the match), and each player is reported once, with
     // the DedicatedServer client's token. Core-Backend counts the win from recordwin, which 1.8 doesn't have
     // (Core-Backend #81): from a build without it, the report says to count a place 1 as the win.
-    auto Results = std::make_shared<FMatchResults>();
+    const TSharedRef<FMatchResults> Results = MakeShared<FMatchResults>();
     Results->GameMode = FWeakObjectPtr(this);
     Results->bCountWins = Finder::StringRefs(L"/api/game/v2/battleroyale/recordwin").empty();
     const FGuid MatchGuid = FGuid::NewGuid();
@@ -1589,16 +1590,14 @@ namespace
         return nullptr;
     }
 
-    std::string NarrowId(const std::wstring& Id)
+    FString WidenId(const std::string& Id)
     {
-        std::string Result;
-        std::transform(Id.begin(), Id.end(), std::back_inserter(Result), [](wchar_t Character) { return static_cast<char>(Character); });
+        FString Result;
+        for (const char Character : Id)
+        {
+            Result += static_cast<wchar_t>(Character);
+        }
         return Result;
-    }
-
-    std::wstring WidenId(const std::string& Id)
-    {
-        return std::wstring(Id.begin(), Id.end());
     }
 
     // The answer's "parties": [["<accountId>", ...], ...].
@@ -1632,7 +1631,7 @@ namespace
                 {
                     break;
                 }
-                Parties[Parties.Num() - 1].Add(FString(WidenId(Json.substr(Index + 1, End - Index - 1)).c_str()));
+                Parties[Parties.Num() - 1].Add(WidenId(Json.substr(Index + 1, End - Index - 1)));
                 Index = End;
             }
         }
@@ -1686,14 +1685,14 @@ namespace
             for (UNetConnection* Connection : static_cast<TArray<UNetConnection*>&>(Driver->ClientConnections))
             {
                 const bool bValid = Connection && Connection->PlayerID.IsValid();
-                const std::wstring Id = bValid ? Connection->PlayerID.ToString().ToStdString() : std::wstring();
+                const FString Id = bValid ? Connection->PlayerID.ToString() : FString();
                 ++Connections;
                 // Shortened: the log is shared in issues.
-                const std::wstring Shown = Id.size() > 8 ? Id.substr(0, 4) + L"..." + Id.substr(Id.size() - 4) : Id;
-                ConnectionIds += std::format(L"{}{}", ConnectionIds.empty() ? L"" : L", ", !Connection ? L"none" : !bValid ? L"invalid" : Id.empty() ? L"empty" : Shown);
+                const FString Shown = Id.Len() > 8 ? Id.Left(4) + L"..." + Id.RightChop(Id.Len() - 4) : Id;
+                ConnectionIds += std::format(L"{}{}", ConnectionIds.empty() ? L"" : L", ", !Connection ? L"none" : !bValid ? L"invalid" : Id.IsEmpty() ? L"empty" : *Shown);
                 if (IsAccountId(Id))
                 {
-                    Ids.AddUnique(FString(Id.c_str()));
+                    Ids.AddUnique(Id);
                 }
             }
         }
@@ -1750,7 +1749,7 @@ namespace
             {
                 break;
             }
-            Values.Add(FString(WidenId(Json.substr(Index + 1, End - Index - 1)).c_str()));
+            Values.Add(WidenId(Json.substr(Index + 1, End - Index - 1)));
             Index = End;
         }
         return Values;
@@ -1769,16 +1768,16 @@ namespace
         }
         const size_t Close = Json.find('}', Open);
         const std::string Bots = Json.substr(Open, Close == std::string::npos ? std::string::npos : Close - Open + 1);
-        OutSettings.Count = std::clamp(std::atoi(BackendRequest::JsonField(Bots, "count").c_str()), 0, 100);
-        OutSettings.Level = std::clamp(std::atoi(BackendRequest::JsonField(Bots, "level").c_str()), 1, 10);
+        OutSettings.Count = FMath::Clamp(std::atoi(BackendRequest::JsonField(Bots, "count").c_str()), 0, 100);
+        OutSettings.Level = FMath::Clamp(std::atoi(BackendRequest::JsonField(Bots, "level").c_str()), 1, 10);
         const std::string Health = BackendRequest::JsonField(Bots, "health");
         const std::string Shield = BackendRequest::JsonField(Bots, "shield");
-        OutSettings.StartingHealth = Health.empty() ? 100.0f : std::clamp(static_cast<float>(std::atof(Health.c_str())), 1.0f, 100.0f);
-        OutSettings.StartingShield = Shield.empty() ? 0.0f : std::clamp(static_cast<float>(std::atof(Shield.c_str())), 0.0f, 100.0f);
+        OutSettings.StartingHealth = Health.empty() ? 100.0f : FMath::Clamp(static_cast<float>(std::atof(Health.c_str())), 1.0f, 100.0f);
+        OutSettings.StartingShield = Shield.empty() ? 0.0f : FMath::Clamp(static_cast<float>(std::atof(Shield.c_str())), 0.0f, 100.0f);
         OutSettings.bEliminationsCountForQuests = BackendRequest::JsonField(Bots, "quests") != "false";
         // A backend from before the setting sends none: the old 30%.
         const std::string Fights = BackendRequest::JsonField(Bots, "fights");
-        OutSettings.BotFightChance = Fights.empty() ? 30 : std::clamp(std::atoi(Fights.c_str()), 0, 100);
+        OutSettings.BotFightChance = Fights.empty() ? 30 : FMath::Clamp(std::atoi(Fights.c_str()), 0, 100);
         // "Fill players' teams with bots", and the players whose party plays without fill (a backend from before the
         // setting sends neither: off).
         OutSettings.bFillPlayerTeams = BackendRequest::JsonField(Bots, "teams") == "true";
@@ -1789,7 +1788,7 @@ namespace
     // The answer's "botsMode": {id, enabled}, the match's game mode as the admin panel names it and whether its player bots
     // play there (Core-Backend #352). True, with the mode's id, when the panel has them off in it; a backend from before
     // the setting sends none, and null when it doesn't know the match's mode: bots as the "bots" block says.
-    bool JsonBotsModeOff(const std::string& Json, std::wstring& OutMode)
+    bool JsonBotsModeOff(const std::string& Json, FString& OutMode)
     {
         const size_t Key = Json.find("\"botsMode\"");
         const size_t Open = Key == std::string::npos ? std::string::npos : Json.find_first_not_of(" \t\r\n:", Key + 10);
@@ -1819,7 +1818,7 @@ namespace
             const FName PlaylistName = GameMode->CurrentPlaylistName;
             if (!PlaylistName.IsNone())
             {
-                for (const char Char : NarrowId(PlaylistName.ToStdString()))
+                for (const char Char : NarrowId(PlaylistName.ToString()))
                 {
                     if (std::isalnum(static_cast<unsigned char>(Char)) || Char == '_' || Char == '-' || Char == '.')
                     {
@@ -1828,12 +1827,12 @@ namespace
                 }
             }
         }
-        return std::format(",\"playlistId\":{}{}", std::max(PlaylistId, 0), Name.empty() ? std::string() : std::format(",\"playlistName\":\"{}\"", Name));
+        return std::format(",\"playlistId\":{}{}", FMath::Max(PlaylistId, 0), Name.empty() ? std::string() : std::format(",\"playlistName\":\"{}\"", Name));
     }
 
-    void WarmupAnswered(const std::shared_ptr<FWarmupWatch>& Watch);
+    void WarmupAnswered(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Watch);
 
-    void ReportWarmup(const std::shared_ptr<FWarmupWatch>& Watch, const std::wstring& Phase, const TArray<FString>& AccountIds, float SecondsLeft,
+    void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Watch, const FString& Phase, const TArray<FString>& AccountIds, float SecondsLeft,
         const std::string& Playlist, bool bMatchPlaylist)
     {
         std::string Ids;
@@ -1855,22 +1854,22 @@ namespace
         }
         Watch->bAsking = true;
         BackendRequest::PostJson(L"Battle Royale warmup report", L"/fortnite/api/game/v2/matchmakingservice/warmup",
-            std::format("{{\"phase\":\"{}\",\"accountIds\":[{}],\"secondsLeft\":{:.1f}{}{}}}", NarrowId(Phase), Ids, std::max(SecondsLeft, 0.0f), Playlist, BotNames),
+            std::format("{{\"phase\":\"{}\",\"accountIds\":[{}],\"secondsLeft\":{:.1f}{}{}}}", NarrowId(Phase), Ids, FMath::Max(SecondsLeft, 0.0f), Playlist, BotNames),
             FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Watch, AccountIds, bMatchPlaylist](uint32_t Status, const std::string& Body)
         {
             // {warmupSeconds: a number or null, lateJoin, sessionId, open, maxPlayers, parties}. Anything else (no
             // answer) keeps what the server has.
             const std::string Seconds = Status == 200 ? BackendRequest::JsonField(Body, "warmupSeconds") : std::string();
             const bool bAnswered = Seconds == "null" || (!Seconds.empty() && std::isdigit(static_cast<unsigned char>(Seconds[0])));
-            const int32_t WarmupSeconds = bAnswered && Seconds != "null" ? std::clamp(std::atoi(Seconds.c_str()), 0, 3600) : 0;
+            const int32_t WarmupSeconds = bAnswered && Seconds != "null" ? FMath::Clamp(std::atoi(Seconds.c_str()), 0, 3600) : 0;
             const bool bLateJoin = bAnswered && BackendRequest::JsonField(Body, "lateJoin") == "true";
             const bool bOpen = bAnswered && BackendRequest::JsonField(Body, "open") == "true";
-            const int32_t MaxPlayers = bAnswered ? std::clamp(std::atoi(BackendRequest::JsonField(Body, "maxPlayers").c_str()), 0, 1000) : 0;
+            const int32_t MaxPlayers = bAnswered ? FMath::Clamp(std::atoi(BackendRequest::JsonField(Body, "maxPlayers").c_str()), 0, 1000) : 0;
             TArray<TArray<FString>> Parties = bAnswered ? JsonParties(Body) : TArray<TArray<FString>>();
             FCoreAthenaBotSettings BotSettings;
             // A mode the admin panel has the bots off in gets none, whatever the bots block (Core-Backend #352; the backend
             // sends none then too).
-            std::wstring BotsModeOff;
+            FString BotsModeOff;
             const bool bModeOff = bAnswered && JsonBotsModeOff(Body, BotsModeOff);
             const bool bBots = bAnswered && !bModeOff && JsonBots(Body, BotSettings);
             // The bot names registered players have (CoreV2 #446; a backend from before it sends no takenBotNames).
@@ -1882,7 +1881,7 @@ namespace
             // The share of matches with Storm Destruction (CoreV2 #395; a backend from before it sends none).
             const std::string StormPercent = bAnswered ? BackendRequest::JsonField(Body, "stormDestructionPercent") : std::string();
             const int32_t MegaStormPercent = !StormPercent.empty() && std::isdigit(static_cast<unsigned char>(StormPercent[0]))
-                ? std::clamp(std::atoi(StormPercent.c_str()), 0, 100) : -1;
+                ? FMath::Clamp(std::atoi(StormPercent.c_str()), 0, 100) : -1;
             GameThread::Enqueue([Watch, AccountIds, Status, bAnswered, WarmupSeconds, bLateJoin, bOpen, MaxPlayers, Parties = std::move(Parties), bBots, BotSettings, NoFill = std::move(NoFill),
                 MegaStormPercent, bMatchPlaylist, bModeOff, BotsModeOff = std::move(BotsModeOff), bTakenBotNames, TakenBotNames = std::move(TakenBotNames)]() mutable
             {
@@ -1890,7 +1889,7 @@ namespace
                 if (bModeOff && !Watch->bLoggedBotsModeOff)
                 {
                     Watch->bLoggedBotsModeOff = true;
-                    Log::Info(L"Battle Royale bots: the admin panel has player bots off in this match's mode ({}), so it gets none", BotsModeOff.empty() ? L"?" : BotsModeOff);
+                    Log::Info(L"Battle Royale bots: the admin panel has player bots off in this match's mode ({}), so it gets none", BotsModeOff.IsEmpty() ? L"?" : *BotsModeOff);
                 }
                 if (bAnswered)
                 {
@@ -1980,7 +1979,7 @@ namespace
         const bool bBots = !bMovie && ((BotManager && BotManager->ShouldKeepFullWarmup()) || FCoreAthenaBotManager::HasNativeBotsInMatch(GameMode));
         const bool bEarly = !bBots && (bClosed || (AFortGameModeAthena::HasMaxPlayerCount() && Capacity > 0 && GameMode->MaxPlayerCount >= Capacity));
         GameMode->WarmupCountdownDuration = Duration;
-        GameMode->WarmupEarlyCountdownDuration = bEarly ? std::min(Watch.GameEarly, Duration) : Duration;
+        GameMode->WarmupEarlyCountdownDuration = bEarly ? FMath::Min(Watch.GameEarly, Duration) : Duration;
 
         if (!Watch.bLoggedLength || bMovieChanged || WarmupSeconds != Watch.AppliedSeconds || bEarly != Watch.bEarlyCountdown)
         {
@@ -1993,7 +1992,7 @@ namespace
             Watch.bEarlyCountdown = bEarly;
             if (bTutorial)
             {
-                Log::Info(L"Battle Royale: the warmup is the game's for the tutorial: {:.0f} s, {:.0f} s once its player is in", Watch.GameDuration, std::min(Watch.GameEarly, Watch.GameDuration));
+                Log::Info(L"Battle Royale: the warmup is the game's for the tutorial: {:.0f} s, {:.0f} s once its player is in", Watch.GameDuration, FMath::Min(Watch.GameEarly, Watch.GameDuration));
             }
             else if (bMovie)
             {
@@ -2003,7 +2002,7 @@ namespace
             else if (!bGame)
             {
                 Log::Info(L"Battle Royale: the warmup lasts {} s (the backend's), {}", WarmupSeconds,
-                    bEarly ? std::format(L"{:.0f} s once the match's players are all in", std::min(Watch.GameEarly, Duration))
+                    bEarly ? std::format(L"{:.0f} s once the match's players are all in", FMath::Min(Watch.GameEarly, Duration))
                         : std::wstring(bBots ? L"in full, counted from its start while the player bots come in" : L"in full while late players can still join"));
             }
             else if (bBots)
@@ -2030,8 +2029,8 @@ namespace
             Watch.bCountdownSet = true;
             const bool bFromSetup = bBots && Watch.SetupStepStart >= 0.0f && Watch.SetupStepStart < GameState->WarmupCountdownStartTime;
             const float Start = bFromSetup ? Watch.SetupStepStart : GameState->WarmupCountdownStartTime;
-            const float Least = bFromSetup ? std::max(Watch.GameEarly, 1.0f) : 1.0f;
-            const float End = std::max(Start + static_cast<float>(Watch.AppliedSeconds), Now + Least);
+            const float Least = bFromSetup ? FMath::Max(Watch.GameEarly, 1.0f) : 1.0f;
+            const float End = FMath::Max(Start + static_cast<float>(Watch.AppliedSeconds), Now + Least);
             Log::Info(L"Battle Royale: the warmup's countdown ends in {:.0f} s (was {:.0f} s){}", End - Now, GameState->WarmupCountdownEndTime - Now,
                 bFromSetup ? std::format(L", {} s from the warmup's start {:.0f} s ago, {:.0f} s of it spent while the player bots spawned", Watch.AppliedSeconds, Now - Start,
                     GameState->WarmupCountdownStartTime - Start) : std::wstring());
@@ -2058,7 +2057,7 @@ namespace
             }
             return;
         }
-        const int32_t Room = std::min(Watch.MaxPlayers, State->NumTeams * State->NumPlayersPerTeam);
+        const int32_t Room = FMath::Min(Watch.MaxPlayers, State->NumTeams * State->NumPlayersPerTeam);
         if (Room <= 0)
         {
             return;
@@ -2066,8 +2065,8 @@ namespace
         if (Room > GameMode->MaxPlayerCount || Room > Session->MaxPlayers)
         {
             Log::Info(L"Battle Royale: the match takes late players during its warmup, up to {} (MaxPlayerCount was {}, the session's MaxPlayers {})", Room, GameMode->MaxPlayerCount, Session->MaxPlayers);
-            GameMode->MaxPlayerCount = std::max(GameMode->MaxPlayerCount, Room);
-            Session->MaxPlayers = std::max(Session->MaxPlayers, Room);
+            GameMode->MaxPlayerCount = FMath::Max(GameMode->MaxPlayerCount, Room);
+            Session->MaxPlayers = FMath::Max(Session->MaxPlayers, Room);
         }
         Watch.bOpened = true;
     }
@@ -2092,11 +2091,11 @@ namespace
         }
         if (Phase < EAthenaGamePhase::GetWarmup())
         {
-            Watch.SessionRoom = std::max(Watch.SessionRoom, static_cast<int32_t>(Session->MaxPlayers));
+            Watch.SessionRoom = FMath::Max(Watch.SessionRoom, static_cast<int32_t>(Session->MaxPlayers));
             return;
         }
         const int32_t Capacity = MatchCapacity(GameMode);
-        const int32_t Room = Capacity > 0 ? std::min(Watch.SessionRoom, Capacity) : Watch.SessionRoom;
+        const int32_t Room = Capacity > 0 ? FMath::Min(Watch.SessionRoom, Capacity) : Watch.SessionRoom;
         if (Room > Session->MaxPlayers)
         {
             if (!Watch.bLoggedSessionRoom)
@@ -2388,9 +2387,9 @@ namespace
     }
 
     // This world's warmup reports (StartWarmupReports).
-    std::shared_ptr<FWarmupWatch> Warmup;
+    TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Warmup;
 
-    std::shared_ptr<FWarmupWatch> WarmupOf(const AFortGameModeAthena* GameMode)
+    TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> WarmupOf(const AFortGameModeAthena* GameMode)
     {
         return Warmup && Warmup->GameMode.Get() == GameMode ? Warmup : nullptr;
     }
@@ -2406,7 +2405,7 @@ namespace
 
     void CheckSessionRoom(AFortGameModeAthena* GameMode)
     {
-        std::shared_ptr<FWarmupWatch> Watch = WarmupOf(GameMode);
+        TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(GameMode);
         AGameSession* Session = Watch && AGameSession::HasMaxPlayers() ? static_cast<AGameSession*>(GameMode->GameSession) : nullptr;
         AFortGameStateAthena* GameState = Session ? AthenaGameStateOf(GameMode) : nullptr;
         if (!GameState)
@@ -2420,7 +2419,7 @@ namespace
         {
             return;
         }
-        Watch->SessionRoom = std::max(Watch->SessionRoom, Room);
+        Watch->SessionRoom = FMath::Max(Watch->SessionRoom, Room);
         if (Room == Watch->StartRoom && ++Watch->SessionRoomChecks < SessionRoomLooks)
         {
             SetGameModeTimer(GameMode, Watch->SessionRoomTimer, SessionRoomInterval, &CheckSessionRoom);
@@ -2491,7 +2490,7 @@ namespace
 
     void UpdateLatePlayers(AFortGameModeAthena* GameMode)
     {
-        if (std::shared_ptr<FWarmupWatch> Watch = WarmupOf(GameMode))
+        if (TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(GameMode))
         {
             Watch->LatePlayersTimer.Invalidate();
             UpdateWarmup(GameMode, *Watch);
@@ -2502,7 +2501,7 @@ namespace
     // once after.
     void ReportWarmupNow(AFortGameModeAthena* GameMode)
     {
-        std::shared_ptr<FWarmupWatch> Watch = WarmupOf(GameMode);
+        TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(GameMode);
         AFortGameStateAthena* GameState = Watch ? AthenaGameStateOf(GameMode) : nullptr;
         UWorld* World = GameMode->GetWorld();
         if (!GameState || !World || Watch->bAsking || Watch->bUnsupported || Watch->bReportedEnd)
@@ -2538,14 +2537,14 @@ namespace
                 }
             }
         }
-        ReportWarmup(Watch, GameState->GamePhase.ToString(), Accounts, SecondsLeft, ReportedPlaylist(GameMode), Watch->bMatchPlaylist);
+        ReportWarmup(Watch, FString(GameState->GamePhase.ToString()), Accounts, SecondsLeft, ReportedPlaylist(GameMode), Watch->bMatchPlaylist);
     }
 
     // The match's playlist is in: its mode's settings are asked for at once (a report that is out was made without it, so
     // another follows), for ForceNativeBots to place Epic's bots before the match starts.
     void RequestNativeBotSettings(AFortGameModeAthena* GameMode)
     {
-        std::shared_ptr<FWarmupWatch> Watch = FCoreAthenaBotManager::HasNativePlayerBots() ? WarmupOf(GameMode) : nullptr;
+        TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = FCoreAthenaBotManager::HasNativePlayerBots() ? WarmupOf(GameMode) : nullptr;
         if (!Watch)
         {
             return;
@@ -2562,7 +2561,7 @@ namespace
     // The report's timer: its handle is spent once it runs.
     void ReportWarmupOnTimer(AFortGameModeAthena* GameMode)
     {
-        if (std::shared_ptr<FWarmupWatch> Watch = WarmupOf(GameMode))
+        if (TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(GameMode))
         {
             Watch->ReportTimer.Invalidate();
             ReportWarmupNow(GameMode);
@@ -2620,7 +2619,7 @@ namespace
 
     // The backend answered (or the request failed): the server takes the answer, then reports again, at once when a
     // phase changed meanwhile, else after the interval of the phase it is in.
-    void WarmupAnswered(const std::shared_ptr<FWarmupWatch>& Watch)
+    void WarmupAnswered(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Watch)
     {
         AFortGameModeAthena* GameMode = static_cast<AFortGameModeAthena*>(Watch->GameMode.Get());
         AFortGameStateAthena* GameState = GameMode && WarmupOf(GameMode) == Watch ? AthenaGameStateOf(GameMode) : nullptr;
@@ -2654,7 +2653,7 @@ namespace
         {
             return;
         }
-        SetGameModeTimer(GameMode, Watch.BotMatchAircraftTimer, std::max(GameState->WarmupCountdownEndTime - Now - 1.0f, 0.1f), [](AFortGameModeAthena* Athena)
+        SetGameModeTimer(GameMode, Watch.BotMatchAircraftTimer, FMath::Max(GameState->WarmupCountdownEndTime - Now - 1.0f, 0.1f), [](AFortGameModeAthena* Athena)
         {
             AFortGameStateAthena* State = AthenaGameStateOf(Athena);
             if (!State || State->GamePhase != EAthenaGamePhase::GetWarmup() || Athena->GetNumConnectedPlayers() > 0)
@@ -2670,7 +2669,7 @@ namespace
     // and the Warmup step's countdown takes the backend's length at once.
     void WarmupStepChanged(AFortGameModeAthena* GameMode, uint8_t Step)
     {
-        std::shared_ptr<FWarmupWatch> Watch = WarmupOf(GameMode);
+        TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(GameMode);
         AFortGameStateAthena* GameState = Watch ? AthenaGameStateOf(GameMode) : nullptr;
         UWorld* World = GameMode->GetWorld();
         if (!GameState || !World || GameState->GamePhase != EAthenaGamePhase::GetWarmup())
@@ -2695,7 +2694,7 @@ namespace
     // that is out, if one is). The storm starting rolls the match's Storm Destruction.
     void WarmupPhaseChanged(AFortGameModeAthena* GameMode)
     {
-        std::shared_ptr<FWarmupWatch> Watch = WarmupOf(GameMode);
+        TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(GameMode);
         if (!Watch)
         {
             return;
@@ -2723,7 +2722,7 @@ void AFortGameModeAthena::StartWarmupReports()
     // matchmakingservice/warmup) from its world's start and sets the warmup's length; with late joining on it opens
     // its match during the warmup, reports its players and time left every second so the backend sends it the parties
     // that queue, and gives each of them a team.
-    Warmup = std::make_shared<FWarmupWatch>();
+    Warmup = MakeShared<FWarmupWatch, ESPMode::ThreadSafe>();
     Warmup->GameMode = FWeakObjectPtr(this);
     UpdateWarmup(this, *Warmup);
     CheckSessionRoom(this);
@@ -2750,7 +2749,7 @@ namespace
     };
 
     // This world's (AskEventCalendarRevision).
-    std::shared_ptr<FEventCalendarWatch> EventCalendar;
+    TSharedPtr<FEventCalendarWatch, ESPMode::ThreadSafe> EventCalendar;
 }
 
 void AFortGameModeAthena::AskEventCalendarRevision()
@@ -2762,10 +2761,10 @@ void AFortGameModeAthena::AskEventCalendarRevision()
     }
     if (!EventCalendar || EventCalendar->GameMode.Get() != this)
     {
-        EventCalendar = std::make_shared<FEventCalendarWatch>();
+        EventCalendar = MakeShared<FEventCalendarWatch, ESPMode::ThreadSafe>();
         EventCalendar->GameMode = FWeakObjectPtr(this);
     }
-    const std::shared_ptr<FEventCalendarWatch> Watch = EventCalendar;
+    const TSharedPtr<FEventCalendarWatch, ESPMode::ThreadSafe> Watch = EventCalendar;
     if (Watch->bAsking || Watch->bUnsupported)
     {
         return;
@@ -2915,7 +2914,7 @@ namespace
     FWeakObjectPtr TablesGameMode;
     int32_t TablesPlaylistId = -1;
     // The loot tables that playlist copied over the default ones.
-    std::pair<UDataTable*, UDataTable*> TablesLoot;
+    TPair<UDataTable*, UDataTable*> TablesLoot;
     // The game mode whose vending machines wait for the match's playlist (SpawnVendingMachines).
     FWeakObjectPtr VendingGameMode;
 
@@ -3038,15 +3037,15 @@ namespace
     }
 
     // PlaylistTables: the playlist's own loot tables (PlaylistLootTables).
-    void MergeDefaultLootRows(int32_t PlaylistId, const std::pair<UDataTable*, UDataTable*>& PlaylistTables)
+    void MergeDefaultLootRows(int32_t PlaylistId, const TPair<UDataTable*, UDataTable*>& PlaylistTables)
     {
         if (!MergesDefaultLootRows())
         {
             return;
         }
-        const int32_t Tiers = MergeDefaultRows<FFortLootTierData>(DefaultTierRows, RolledLootTable(DefaultTierRows, PlaylistTables.first),
+        const int32_t Tiers = MergeDefaultRows<FFortLootTierData>(DefaultTierRows, RolledLootTable(DefaultTierRows, PlaylistTables.Key),
             [](FFortLootTierData& Row) { return static_cast<FName>(Row.TierGroup); });
-        const int32_t Packages = MergeDefaultRows<FFortLootPackageData>(DefaultPackageRows, RolledLootTable(DefaultPackageRows, PlaylistTables.second),
+        const int32_t Packages = MergeDefaultRows<FFortLootPackageData>(DefaultPackageRows, RolledLootTable(DefaultPackageRows, PlaylistTables.Value),
             [](FFortLootPackageData& Row) { return static_cast<FName>(Row.LootPackageID); });
         if (Tiers > 0 || Packages > 0)
         {
@@ -3055,7 +3054,7 @@ namespace
     }
 
     // The loot tables PlaylistId's PlaylistDataTables entry copies over the default ones (none: the defaults).
-    std::pair<UDataTable*, UDataTable*> PlaylistLootTables(AFortGameModeAthena* GameMode, int32_t PlaylistId)
+    TPair<UDataTable*, UDataTable*> PlaylistLootTables(AFortGameModeAthena* GameMode, int32_t PlaylistId)
     {
         if (!AFortGameModeAthena::HasPlaylistDataTables())
         {
@@ -3165,12 +3164,12 @@ namespace
         TablesPlaylistId = PlaylistId;
         RebuildFlightPathsFor(Athena, PlaylistId, Previous);
         Natives::AFortGameModeAthena_ApplyPlaylistDataTables(Athena);
-        const std::pair<UDataTable*, UDataTable*> Tables = PlaylistLootTables(Athena, PlaylistId);
+        const TPair<UDataTable*, UDataTable*> Tables = PlaylistLootTables(Athena, PlaylistId);
         MergeDefaultLootRows(PlaylistId, Tables);
-        if (AFortGameMode::HasLootDataTables() && (Tables.first || Tables.second))
+        if (AFortGameMode::HasLootDataTables() && (Tables.Key || Tables.Value))
         {
             Log::Info(L"Battle Royale: the loot rolls read playlist {}'s own tables ({}, {}), the game mode's GetLootTierDataTables and GetLootPackageDataTables give them", PlaylistId,
-                Tables.first ? Tables.first->GetPathName().ToStdString() : std::wstring(L"default loot tiers"), Tables.second ? Tables.second->GetPathName().ToStdString() : std::wstring(L"default loot packages"));
+                Tables.Key ? Tables.Key->GetPathName().ToStdString() : std::wstring(L"default loot tiers"), Tables.Value ? Tables.Value->GetPathName().ToStdString() : std::wstring(L"default loot packages"));
         }
         // 5.0+: the searches and floor loot pick this many times (Building/BuildingContainer.cpp, #357).
         if (UFortPlaylistAthena* Playlist = UFortPlaylistAthena::HasLootDropRounds() && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
@@ -3217,8 +3216,8 @@ namespace
             { L"BP_CalendarProps_C", L"groups of decorations" },
             { L"Apollo_Ghost_Spawner_C", L"ghost spawners" },
         };
-        FName Names[std::size(EventActors)];
-        for (size_t Index = 0; Index < std::size(EventActors); ++Index)
+        FName Names[UE_ARRAY_COUNT(EventActors)];
+        for (size_t Index = 0; Index < UE_ARRAY_COUNT(EventActors); ++Index)
         {
             Names[Index] = FName(EventActors[Index].ClassName, FNAME_Find);
         }
@@ -3236,7 +3235,7 @@ namespace
                 continue;
             }
             const FName ClassName = Actor->GetClass()->GetFName();
-            for (size_t Index = 0; Index < std::size(EventActors); ++Index)
+            for (size_t Index = 0; Index < UE_ARRAY_COUNT(EventActors); ++Index)
             {
                 if (!Names[Index].IsNone() && ClassName == Names[Index])
                 {
@@ -4508,7 +4507,7 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
             Kicked += Session->KickPlayer(reinterpret_cast<APlayerController*>(Controller), Reason) ? 1 : 0;
         }
         Log::Info(L"QueueTeamForServerRemoval: team [{}]'s {} of {} players kicked from spectating", EFortTeam{ Team }.ToString(), Kicked, Players.Num());
-    }), std::max(KickTime, 0.01f), false);
+    }), FMath::Max(KickTime, 0.01f), false);
 #endif
 }
 
@@ -4529,7 +4528,7 @@ void AFortGameModeAthena::HandlePlayerStateDestroyed(AActor* DestroyedActor)
         if (FMatchPlayer* Player = UpdateMatchPlayer(*Results, State))
         {
             Player->Kills = State->GetKills();
-            Player->BotKills = std::min(FCoreAthenaBotManager::BotKillsOf(State), std::max(Player->Kills, 0));
+            Player->BotKills = FMath::Min(FCoreAthenaBotManager::BotKillsOf(State), FMath::Max(Player->Kills, 0));
         }
     }
     MatchEventsOf(this).bPlayerLeft = true;
@@ -4884,7 +4883,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
             for (AActor* Mutator : UGameplayStatics::GetAllActorsOfClass(this, AFortAthenaMutator_Bots::StaticClass()))
             {
                 int32_t& AssignedPlayers = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(Mutator) + Natives::AFortAthenaMutator_Bots_AssignedPlayersOffset);
-                AssignedPlayers = std::max(AssignedPlayers, 1);
+                AssignedPlayers = FMath::Max(AssignedPlayers, 1);
                 Log::Info(L"Battle Royale bots: -CoreBotMatch: {} builds its spawning infos with no match assignment ({} assigned player)", Mutator->GetName().ToStdString(), AssignedPlayers);
                 Natives::AFortAthenaMutator_Bots_InitializeMMRInfos(reinterpret_cast<AFortAthenaMutator_Bots*>(Mutator));
             }
@@ -5423,7 +5422,7 @@ void AFortGameModeAthena::OnGivenMatchAssignment(bool bSuccess, const void* Matc
         const uint8_t Teams = static_cast<uint8_t>(Session->MaxPlayers - Session->MaxSpectators);
         NumTeams = Teams;
         MaxPlayerCount = Teams;
-        WarmupRequiredPlayerCount = std::max(1, static_cast<int32_t>(std::floor(static_cast<float>(Teams) * 0.1f + 0.5f)));
+        WarmupRequiredPlayerCount = FMath::Max(1, FMath::FloorToInt(static_cast<float>(Teams) * 0.1f + 0.5f));
     }
     // 5.21 then starts the failed assignment timer, whose handler ("FortGameModeAthena: Failed match assignment,
     // restarting session.") 5.30 strips too, names the positional voice channel (confctl-d-%s), which Core's voice chat

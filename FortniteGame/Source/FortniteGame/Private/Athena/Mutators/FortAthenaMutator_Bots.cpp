@@ -176,18 +176,10 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
         // Before its BeginPlay, which hands it to the server bot manager (SetBotMutator).
         ForcedMutator = TWeakObjectPtr<AFortAthenaMutator_Bots>(Mutator);
         UGameplayStatics::FinishSpawningActor(Mutator, SpawnTransform);
-        // The spawning policy manager learns of the playlist modifiers' mutators from the game state
-        // (IGameplayMutatorObserverInterface); this one isn't a modifier's, so it is handed over as the manager's
-        // OnGameplayMutatorRegistered (11.00 0x12A9CA0) does: into SpawningPolicyMutatorList, its tick on with the first.
+        // Handed to the spawning policy manager here if it is already up; else as the game mode spawns it
+        // (AFortGameModeAthena::SpawnSpawningPolicyManager), which the mutator's BeginPlay may only reach after this.
         AFortAthenaSpawningPolicyManager* PolicyManager = static_cast<AFortAthenaSpawningPolicyManager*>(GameMode->GetSpawningPolicyManager());
-        if (PolicyManager && !PolicyManager->SpawningPolicyMutatorList.Contains(reinterpret_cast<UObject*>(Mutator)))
-        {
-            if (PolicyManager->SpawningPolicyMutatorList.Num() == 0)
-            {
-                reinterpret_cast<AActor*>(PolicyManager)->SetActorTickEnabled(true);
-            }
-            PolicyManager->SpawningPolicyMutatorList.Add(reinterpret_cast<UObject*>(Mutator));
-        }
+        RegisterForcedMutatorWith(PolicyManager);
         // The game mode is another of those observers (11.01 CL-9728272 0x12D0080, into its mutator list component): it asks
         // the mutators of its list, ShouldPauseWarmupTime among the rest, which holds the warmup while the bots spawn.
         TArray<UObject*>* const ModeMutators = GameMode->GetGameplayMutatorList();
@@ -246,6 +238,33 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
     return Mutator;
 #else
     return nullptr;
+#endif
+}
+
+void AFortAthenaMutator_Bots::RegisterForcedMutatorWith(AFortAthenaSpawningPolicyManager* PolicyManager)
+{
+#if WITH_SERVER_CODE
+    // The spawning policy manager learns of mutators from the game state (IGameplayMutatorObserverInterface): as each
+    // registers, and, as the manager registers itself in its BeginPlay (11.31 CL-10800459 0x14DCD30 -> 0x1BC8610), by a
+    // replay of the active playlist modifiers' mutators only (AFortGameStateAthena 0x19C6210: its +0xBE0 array). The forced
+    // one isn't a modifier's, and the manager is spawned with the server bot manager, from the mutator's own BeginPlay,
+    // after the mutator registered: it never reached SpawningPolicyMutatorList, its spawning update never ran and no bot
+    // spawned (#990, 11.31 Battle Lab and Gun Game). So it is handed over as the manager's OnGameplayMutatorRegistered
+    // (11.00 0x12A9CA0, 11.31 0x14F6BE0) does: into SpawningPolicyMutatorList, its tick on with the first.
+    AFortAthenaMutator_Bots* const Mutator = ForcedMutator.Get();
+    // The pointer outlives its match until a garbage collection: a later match's manager takes only its own world's.
+    if (!PolicyManager || !Mutator || Mutator->GetWorld() != reinterpret_cast<AActor*>(PolicyManager)->GetWorld()
+        || PolicyManager->SpawningPolicyMutatorList.Contains(reinterpret_cast<UObject*>(Mutator)))
+    {
+        return;
+    }
+    if (PolicyManager->SpawningPolicyMutatorList.Num() == 0)
+    {
+        reinterpret_cast<AActor*>(PolicyManager)->SetActorTickEnabled(true);
+    }
+    PolicyManager->SpawningPolicyMutatorList.Add(reinterpret_cast<UObject*>(Mutator));
+    Log::Info(L"Battle Royale bots: Core's forced {} joins {}'s spawning policies ({} now)", reinterpret_cast<UObject*>(Mutator)->GetName().ToStdString(),
+        reinterpret_cast<UObject*>(PolicyManager)->GetName().ToStdString(), PolicyManager->SpawningPolicyMutatorList.Num());
 #endif
 }
 

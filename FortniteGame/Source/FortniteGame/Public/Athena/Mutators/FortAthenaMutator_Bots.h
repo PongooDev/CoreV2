@@ -61,6 +61,9 @@ public:
     static void RegisterTables();
     // Core's: whether this is the mutator SpawnPhoebeMutator placed on a playlist Epic gave no bots (11.00+).
     bool IsForced() const;
+    // Core's: hands the forced mutator (if any) to the game mode's spawning policy manager, as its
+    // OnGameplayMutatorRegistered would; a no-op when there is none or it already has it.
+    static void RegisterForcedMutatorWith(class AFortAthenaSpawningPolicyManager* PolicyManager);
     // Core's: what a forced mutator of 11.00+ will spawn, or why it spawns nothing, for the log.
     std::wstring DescribeSpawningInfos() const;
 

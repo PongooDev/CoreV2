@@ -5121,7 +5121,7 @@ void AFortGameModeAthena::SpawnSpawningPolicyManager()
     // bots mutator's BeginPlay. The manager's BeginPlay adds it to the game state's GameplayMutatorObservers (0x17115C0),
     // and the game state hands each observer a playlist modifier's mutators once it has spawned them all (0x1721C70), so
     // the playlist's Phoebe mutator reaches its SpawningPolicyMutatorList and turns its tick on. Core's forced Phoebe
-    // isn't a modifier's: AFortAthenaMutator_Bots::SpawnPhoebeMutator hands it over.
+    // isn't a modifier's: it is handed over here (its BeginPlay spawns this manager) or by SpawnPhoebeMutator.
     if (!Member_SpawningPolicyManager.IsAvailable() || !AFortAthenaSpawningPolicyManager::IsAvailable() || SpawningPolicyManager)
     {
         return;
@@ -5138,6 +5138,7 @@ void AFortGameModeAthena::SpawnSpawningPolicyManager()
     SpawningPolicyManager = reinterpret_cast<UObject*>(Manager);
     UGameplayStatics::FinishSpawningActor(Manager, SpawnTransform);
     Log::Info(L"Battle Royale bots: the game mode spawned its spawning policy manager {}", reinterpret_cast<UObject*>(Manager)->GetName().ToStdString());
+    AFortAthenaMutator_Bots::RegisterForcedMutatorWith(reinterpret_cast<AFortAthenaSpawningPolicyManager*>(Manager));
 #endif
 }
 

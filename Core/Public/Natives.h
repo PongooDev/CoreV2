@@ -417,6 +417,11 @@ namespace Natives
     inline void (*UAthenaAISystem_UpdateNavigationLocks)(void* This) = nullptr;
     inline uint8_t UAthenaAISystem_NavBuildingLock = 0;
     inline uint8_t UAthenaAISystem_NavOctreeLock = 0;
+    // 12.00: UAthenaNavSystem::RemoveNavigationLocks (21.40's name; CL-11556442 0x1688A0): with the octree lock on, clears it,
+    // populates the octree, releases the initial building lock (ReleaseInitialBuildingLock, slot 0x68 in 12.00) and runs
+    // the AI system's UpdateNavigationLocks. Finder::ResolveAthenaNavSystemRemoveNavigationLocks.
+    inline void (*UAthenaNavSystem_RemoveNavigationLocks)(void* This) = nullptr;
+    inline int32_t UAthenaNavSystem_ReleaseInitialBuildingLockIndex = -1;
     inline ptrdiff_t UFortServerBotManagerAthena_PlayerBotsEmptiedDelegateOffset = -1;
     inline ptrdiff_t UFortServerBotManagerAthena_PlayerBotsAddedDelegateOffset = -1;
     // UNavigationSystemV1::SetSupportedAgentsMask (CL-9603448 0x390CC20) and RegisterNavData's slot (0x71).

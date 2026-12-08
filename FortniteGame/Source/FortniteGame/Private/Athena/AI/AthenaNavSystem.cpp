@@ -1794,6 +1794,39 @@ void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
 #endif
 }
 
+void UAthenaNavSystem::RemoveNavigationLocks(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    // 12.00 (CL-11556442): UAthenaNavSystem releases its locks when the match state turns InProgress (its world-init
+    // override 0x15F630 binds FGameModeEvents' match-state event to 0x15E450, RemoveNavigationLocks' body; the dedicated
+    // session's own call, 0xACC830, is behind the Preload.BuildNavigationData cvar, off). BP_MANG_Spawner waits for that
+    // (Delay(3) while IsInitialNavigationLockActive) before it spawns the henchmen and bosses, and on Core's matches the
+    // lock was still on once the server-only henchman levels streamed in: no henchman spawned at any POI
+    // (PongooDev/CoreV2#1005). Best guess: the release Epic's match start missed is done once the playlist's levels
+    // stream, with the build's own RemoveNavigationLocks; when its octree-lock gate is already open, the build's
+    // ReleaseInitialBuildingLock alone.
+    static UClass* const AthenaNavSystemClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystem");
+    UNavigationSystem* NavSys = World ? World->GetNavigationSystem() : nullptr;
+    if (!AthenaNavSystemClass || !NavSys || !reinterpret_cast<UObject*>(NavSys)->IsA(AthenaNavSystemClass) || Natives::UNavigationSystem_NavBuildingLockFlags < 0
+        || !(NavSys->NavBuildingLockFlags & ENavigationBuildLock::InitialLock) || !Finder::ResolveAthenaNavSystemRemoveNavigationLocks())
+    {
+        return;
+    }
+    const uint8_t OldBuildLock = NavSys->NavBuildingLockFlags;
+    const uint8_t OldOctreeLock = Natives::UNavigationSystem_bNavOctreeLock >= 0 ? NavSys->NavOctreeLockFlags : 0;
+    Natives::UAthenaNavSystem_RemoveNavigationLocks(NavSys);
+    const bool bReleasedByRemove = !(NavSys->NavBuildingLockFlags & ENavigationBuildLock::InitialLock);
+    if (!bReleasedByRemove && Natives::UAthenaNavSystem_ReleaseInitialBuildingLockIndex >= 0)
+    {
+        CallVirtual<void>(NavSys, Natives::UAthenaNavSystem_ReleaseInitialBuildingLockIndex);
+    }
+    Log::Info(L"Battle Royale navigation: {}'s initial lock was still on after the match started (build lock 0x{:X}, octree lock 0x{:X}); {}: build lock 0x{:X}",
+        *NameOf(reinterpret_cast<UObject*>(NavSys)), OldBuildLock, OldOctreeLock,
+        bReleasedByRemove ? L"RemoveNavigationLocks released it" : L"RemoveNavigationLocks didn't (octree lock off), ReleaseInitialBuildingLock did",
+        static_cast<int32_t>(NavSys->NavBuildingLockFlags));
+#endif
+}
+
 FString UAthenaNavSystem::DescribeNavigationData(UWorld* World)
 {
     UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;

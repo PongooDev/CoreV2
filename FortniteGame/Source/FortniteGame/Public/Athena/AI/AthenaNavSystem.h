@@ -60,6 +60,10 @@ public:
     // navigation data when it has none, for its invokers to build tiles on. See the definition.
     static void SpawnMissingInvokerNavigationData(UWorld* World);
 
+    // 12.00+: the initial navigation lock UAthenaNavSystem releases at the match's start, released with the build's own
+    // RemoveNavigationLocks if it is still on. See the definition.
+    static void RemoveNavigationLocks(UWorld* World);
+
     // For the log: the world's navigation system, its main navigation data and every registered one with its
     // RuntimeGeneration, and its invoker and auto-spawn settings.
     static FString DescribeNavigationData(UWorld* World);

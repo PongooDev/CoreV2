@@ -646,6 +646,10 @@ namespace Finder
     // ProcessRegistrationCandidates). False when the link or UpdateNavigationLocks isn't found.
     bool ResolveAthenaAISystemBotManagerLive(void** VTable, void** ParentVTable, int32_t Slots, int32_t PlayerBotManagerOffset, int32_t AIControllersOffset, void** NavSystemVTable,
         int32_t SupportedAgentsMaskOffset);
+    // From 12.00: UAthenaNavSystem::RemoveNavigationLocks (found past AFortGameSessionDedicatedAthena's "Removing navigation
+    // locks" log) and ReleaseInitialBuildingLock's slot from its body (Natives::UAthenaNavSystem_RemoveNavigationLocks,
+    // UAthenaNavSystem_ReleaseInitialBuildingLockIndex). False when the log or the function isn't found.
+    bool ResolveAthenaNavSystemRemoveNavigationLocks();
     bool ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset);
     // From 11.00: the offset on the bot's pawn of the multicast delegate UFortAthenaBTService_ManageWeapon's
     // OnBecomeRelevant (BecomeRelevant) adds its targeting handler to: mov r15, [rsi+PlayerBotPawn]; ...; add r15, imm32

@@ -24189,6 +24189,63 @@ bool Finder::ResolveAthenaAISystemBotManagerLive(void** VTable, void** ParentVTa
     return true;
 }
 
+bool Finder::ResolveAthenaNavSystemRemoveNavigationLocks()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UAthenaNavSystem_RemoveNavigationLocks != nullptr;
+    }
+    bSearched = true;
+    // 12.00 (CL-11556442) AFortGameSessionDedicatedAthena's lock removal (0xACC830): `lea rax, "...Removing navigation
+    // locks"; ...; call <log>; mov rcx, <nav system>; call RemoveNavigationLocks` (0x1688A0, 21.40's name). Its body:
+    // `movzx eax, byte ptr [rcx+2F8h]; ...; and al, 1; jz; and byte ptr [rcx+2F8h], 0FEh` (the octree lock), then
+    // `call [rax+320h]` and `call [rax+340h]` (ReleaseInitialBuildingLock, UAthenaNavSystem's override 0x167D80).
+    const uintptr_t Ref = First(Finder::StringRefs(L"AFortGameSessionDedicatedAthena: Removing navigation locks"));
+    const uintptr_t Caller = Ref ? Finder::FunctionStart(Ref) : 0;
+    uintptr_t Remove = 0;
+    int32_t OctreeLockOffset = -1;
+    for (const auto& [Site, Target] : Caller ? Finder::DecodedDirectCalls(Caller) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
+    {
+        if (Site < Ref || !IsInText(Target))
+        {
+            continue;
+        }
+        for (uintptr_t At = Target; At + 7 <= Target + 0x30 && OctreeLockOffset < 0; ++At)
+        {
+            // and byte ptr [rcx+disp32], 0FEh
+            if (Byte(At) == 0x80 && Byte(At + 1) == 0xA1 && Byte(At + 6) == 0xFE)
+            {
+                OctreeLockOffset = *reinterpret_cast<const int32_t*>(At + 2);
+                Remove = Target;
+            }
+        }
+        if (Remove)
+        {
+            break;
+        }
+    }
+    if (!Remove || (Natives::UNavigationSystem_bNavOctreeLock >= 0 && OctreeLockOffset != Natives::UNavigationSystem_bNavOctreeLock))
+    {
+        Log::Info(L"Finder: UAthenaNavSystem::RemoveNavigationLocks not found (session's lock removal {}, octree lock +0x{:X})", Caller ? L"found" : L"not found", OctreeLockOffset);
+        return false;
+    }
+    // The second virtual call after the octree lock's clearing: ReleaseInitialBuildingLock.
+    int32_t VirtualCalls = 0;
+    for (uintptr_t At = Remove; At + 6 <= Remove + 0x60 && Natives::UAthenaNavSystem_ReleaseInitialBuildingLockIndex < 0; ++At)
+    {
+        // call qword ptr [rax+disp32]
+        if (Byte(At) == 0xFF && Byte(At + 1) == 0x90 && ++VirtualCalls == 2)
+        {
+            Natives::UAthenaNavSystem_ReleaseInitialBuildingLockIndex = *reinterpret_cast<const int32_t*>(At + 2) / static_cast<int32_t>(sizeof(void*));
+        }
+    }
+    Natives::UAthenaNavSystem_RemoveNavigationLocks = reinterpret_cast<decltype(Natives::UAthenaNavSystem_RemoveNavigationLocks)>(Remove);
+    Log::Info(L"Finder: UAthenaNavSystem::RemoveNavigationLocks 0x{:X} (octree lock +0x{:X}), ReleaseInitialBuildingLock slot 0x{:X}", Remove - Finder::ImageBase(), OctreeLockOffset,
+        Natives::UAthenaNavSystem_ReleaseInitialBuildingLockIndex);
+    return true;
+}
+
 bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset)
 {
     static bool bSearched = false;

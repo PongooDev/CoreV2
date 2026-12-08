@@ -758,7 +758,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         {
             const int32_t Size = FDeathInfo::StaticStruct()->GetStructureSize();
             NewDeathInfo.AddUninitialized(Size);
-            std::memcpy(NewDeathInfo.GetData(), &StoredDeathInfo, Size);
+            FMemory::Memcpy(NewDeathInfo.GetData(), &StoredDeathInfo, Size);
         }
         FDeathInfo& DeathInfo = bSetDeathInfo ? *reinterpret_cast<FDeathInfo*>(NewDeathInfo.GetData()) : StoredDeathInfo;
         if (DeadPawn && AFortPlayerStateAthena::HasToDeathCause())
@@ -837,7 +837,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
             {
                 // The stored info's tags are the damage's, which the store (8.30 0xF9DB30) copies into the player
                 // state's; this raw copy only points at them for that copy and is never destroyed.
-                std::memcpy(&static_cast<FGameplayTagContainer&>(DeathInfo.DeathTags), &DamageTags, sizeof(FGameplayTagContainer));
+                FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(DeathInfo.DeathTags), &DamageTags, sizeof(FGameplayTagContainer));
             }
             AthenaState->SetDeathInfo(DeathInfo);
             const FVector DeathLocation = FDeathInfo::HasDeathLocation() ? static_cast<FVector>(DeathInfo.DeathLocation) : FVector(0.0f, 0.0f, 0.0f);
@@ -1014,7 +1014,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         GameState->PlayersLeft = 0;
         if (bSquadPlay)
         {
-            GameState->TeamsLeft = std::max(static_cast<int32_t>(GameState->TeamsLeft), 1) + 2;
+            GameState->TeamsLeft = FMath::Max(static_cast<int32_t>(GameState->TeamsLeft), 1) + 2;
         }
     }
     // From 4.4 the finisher's pawn, weapon and the death cause go on to the win (ClientNotifyWon's parameters).

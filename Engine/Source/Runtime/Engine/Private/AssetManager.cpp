@@ -62,6 +62,6 @@ bool UAssetManager::GetPrimaryAssetDataList(FName PrimaryAssetType, TArray<FAsse
 
     // FPrimaryAssetType is an FName passed by value: one register.
     uint64_t Type = 0;
-    std::memcpy(&Type, &PrimaryAssetType, sizeof(Type));
+    FMemory::Memcpy(&Type, &PrimaryAssetType, sizeof(Type));
     return CallVirtual<bool>(this, Natives::UAssetManager_GetPrimaryAssetDataListIndex, Type, &AssetDataList);
 }

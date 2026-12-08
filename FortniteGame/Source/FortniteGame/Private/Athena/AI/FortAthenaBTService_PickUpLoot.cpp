@@ -102,18 +102,18 @@ namespace
         alignas(8) uint8_t InteractType[0x80] = {};
         InteractType[TypeOffset] = RequiredDuration && *RequiredDuration > 0.0f ? InteractLongPress : InteractSimple;
         const FWeakObjectPtr Pawn(reinterpret_cast<UObject*>(InteractingPawn));
-        std::memcpy(InteractType + PawnOffset, &Pawn, sizeof(Pawn));
+        FMemory::Memcpy(InteractType + PawnOffset, &Pawn, sizeof(Pawn));
         const int32_t UnreflectedPawnOffset = ComponentOffset - static_cast<int32_t>(sizeof(Pawn));
         const int32_t AfterReflectedPawn = (ControllerOffset > PawnOffset ? ControllerOffset : PawnOffset) + static_cast<int32_t>(sizeof(Pawn));
         if (UnreflectedPawnOffset >= AfterReflectedPawn)
         {
-            std::memcpy(InteractType + UnreflectedPawnOffset, &Pawn, sizeof(Pawn));
+            FMemory::Memcpy(InteractType + UnreflectedPawnOffset, &Pawn, sizeof(Pawn));
         }
         const FWeakObjectPtr Component(InteractComponent ? *InteractComponent : nullptr);
-        std::memcpy(InteractType + ComponentOffset, &Component, sizeof(Component));
+        FMemory::Memcpy(InteractType + ComponentOffset, &Component, sizeof(Component));
         if (PointOffset >= 0 && InteractPoint)
         {
-            std::memcpy(InteractType + PointOffset, InteractPoint, sizeof(FVector));
+            FMemory::Memcpy(InteractType + PointOffset, InteractPoint, sizeof(FVector));
         }
 
         using FServerOnAttemptInteract = bool (*)(void* This, const void* InteractType);

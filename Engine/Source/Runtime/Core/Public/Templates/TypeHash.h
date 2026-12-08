@@ -1,5 +1,7 @@
 #pragma once
 
+#include "HAL/UnrealMemory.h"
+
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -48,7 +50,7 @@ inline uint32_t GetTypeHash(const int64_t A)
 inline uint32_t GetTypeHash(const float Value)
 {
     uint32_t Bits;
-    memcpy(&Bits, &Value, sizeof(Bits));
+    FMemory::Memcpy(&Bits, &Value, sizeof(Bits));
     return Bits;
 }
 

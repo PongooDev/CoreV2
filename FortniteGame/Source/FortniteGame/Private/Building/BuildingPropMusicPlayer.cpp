@@ -28,7 +28,7 @@ namespace
         static constexpr uint8_t TailJump[] = { 0x4C, 0x89, 0x42, 0x20, 0xE9 }; // mov [rdx+20h], r8; jmp rel32
         for (uintptr_t Address = Exec; Address < Exec + 0x20; ++Address)
         {
-            if (std::memcmp(reinterpret_cast<const void*>(Address), TailJump, sizeof(TailJump)) == 0)
+            if (FMemory::Memcmp(reinterpret_cast<const void*>(Address), TailJump, sizeof(TailJump)) == 0)
             {
                 return Finder::IsStubFunction(Finder::RelativeTarget(Address + 4, 1, 5));
             }

@@ -75,8 +75,8 @@ public:
     // containers relocate delegates bitwise, and so does this). This delegate is left empty.
     void RelocateTo(void* Destination)
     {
-        memcpy(Destination, Storage, BuildSize());
-        memset(Storage, 0, sizeof(Storage));
+        FMemory::Memcpy(Destination, Storage, BuildSize());
+        FMemory::Memzero(Storage, sizeof(Storage));
     }
 
     void* Allocate(int32_t Size)

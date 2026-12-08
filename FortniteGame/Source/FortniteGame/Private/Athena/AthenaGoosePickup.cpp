@@ -33,7 +33,7 @@ ptrdiff_t AAthenaGoosePickup::LootTableNameOffset()
         uint64_t Bits = ~0ull;
         if (Candidate > 0)
         {
-            std::memcpy(&Bits, Default + Candidate, sizeof(Bits));
+            FMemory::Memcpy(&Bits, Default + Candidate, sizeof(Bits));
         }
         if (Bits == 0)
         {
@@ -54,7 +54,7 @@ ptrdiff_t AAthenaGoosePickup::DeployAltitudeOffset()
         float Value = 0.0f;
         if (Candidate > 0)
         {
-            std::memcpy(&Value, Default + Candidate, sizeof(Value));
+            FMemory::Memcpy(&Value, Default + Candidate, sizeof(Value));
         }
         if (Value == ConstructorDeployAltitude)
         {
@@ -87,8 +87,8 @@ AAthenaGoosePickup* AAthenaGoosePickup::SpawnGoosePickup(UWorld* World, const FG
     const FName Forced = Pickup->ForcedLootTableName;
     const FName LootTableName = Forced.IsNone() ? Info.GetLootTableName() : Forced;
     uint8_t* const PickupBytes = reinterpret_cast<uint8_t*>(Pickup);
-    std::memcpy(PickupBytes + LootOffset, &LootTableName, sizeof(LootTableName));
-    std::memcpy(PickupBytes + AltitudeOffset, &Info.DeployAltitude, sizeof(Info.DeployAltitude));
+    FMemory::Memcpy(PickupBytes + LootOffset, &LootTableName, sizeof(LootTableName));
+    FMemory::Memcpy(PickupBytes + AltitudeOffset, &Info.DeployAltitude, sizeof(Info.DeployAltitude));
 
     int32_t Display = -1;
     TStructArray<FGooseDisplayData>& Displays = Pickup->DisplayData;

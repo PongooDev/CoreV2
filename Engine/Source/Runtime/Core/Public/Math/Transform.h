@@ -55,7 +55,7 @@ struct alignas(16) FTransform
     // Epic's (TransformVectorized.h): identity when no axis has scale.
     FTransform Inverse() const
     {
-        if (std::fabs(Scale3D.X) <= 1.e-8f && std::fabs(Scale3D.Y) <= 1.e-8f && std::fabs(Scale3D.Z) <= 1.e-8f)
+        if (FMath::Abs(Scale3D.X) <= 1.e-8f && FMath::Abs(Scale3D.Y) <= 1.e-8f && FMath::Abs(Scale3D.Z) <= 1.e-8f)
         {
             return FTransform();
         }

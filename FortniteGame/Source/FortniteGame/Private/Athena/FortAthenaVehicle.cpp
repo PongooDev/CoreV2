@@ -174,7 +174,7 @@ void AFortAthenaVehicle::ServerUpdateInputParams_Implementation(const FReplicate
 {
 #if WITH_SERVER_CODE
     const int32_t Size = FReplicatedAthenaVehicleInputState::StaticStruct()->GetPropertiesSize();
-    std::memcpy(&GetMember_ReplicatedInputParams(), &InState, static_cast<size_t>(Size));
+    FMemory::Memcpy(&GetMember_ReplicatedInputParams(), &InState, static_cast<size_t>(Size));
 #endif
 }
 
@@ -391,7 +391,7 @@ void AFortAthenaVehicle::HookVehicleInterfaceVTables()
     int32_t SeatLeftIndex = Finder::VehicleHandleSeatChangeSlot(*reinterpret_cast<void***>(Interface), Index);
     const uintptr_t SeatLeft = SeatLeftIndex >= 0 ? reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(Interface))[SeatLeftIndex]) : 0;
     static constexpr uint8_t TestPawn[] = { 0x48, 0x85, 0xD2 };
-    if (!SeatLeft || std::memcmp(reinterpret_cast<const void*>(SeatLeft), TestPawn, sizeof(TestPawn)) != 0)
+    if (!SeatLeft || FMemory::Memcmp(reinterpret_cast<const void*>(SeatLeft), TestPawn, sizeof(TestPawn)) != 0)
     {
         SeatLeftIndex = -1;
     }

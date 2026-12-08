@@ -494,7 +494,7 @@ std::vector<FVector> AFortPlayerControllerAthena::GetInventoryDropSpots(AActor* 
     const float StartAngle = FMath::FRand() * 2.0f * Pi;
     for (float Radius = FirstRingRadius; static_cast<int32_t>(Spots.size()) < Count; Radius += RingSpacing)
     {
-        const int32_t RingCount = std::min(std::max(static_cast<int32_t>(2.0f * Pi * Radius / PickupSpacing), 1), Count - static_cast<int32_t>(Spots.size()));
+        const int32_t RingCount = FMath::Min(FMath::Max(static_cast<int32_t>(2.0f * Pi * Radius / PickupSpacing), 1), Count - static_cast<int32_t>(Spots.size()));
         const float Step = 2.0f * Pi / static_cast<float>(RingCount);
         const float RingStart = StartAngle + Radius / FirstRingRadius;
         for (int32_t Index = 0; Index < RingCount; ++Index)
@@ -502,12 +502,12 @@ std::vector<FVector> AFortPlayerControllerAthena::GetInventoryDropSpots(AActor* 
             const float Angle = RingStart + Step * (static_cast<float>(Index) + (FMath::FRand() - 0.5f) * 0.4f);
             const float Distance = Radius + (FMath::FRand() - 0.5f) * RingSpacing * 0.4f;
             const FVector Start(DeathLocation.X, DeathLocation.Y, DeathLocation.Z + TraceHeight);
-            FVector Spot(Start.X + std::cos(Angle) * Distance, Start.Y + std::sin(Angle) * Distance, Start.Z);
+            FVector Spot(Start.X + FMath::Cos(Angle) * Distance, Start.Y + FMath::Sin(Angle) * Distance, Start.Z);
             FVector WallHit;
             if (UKismetSystemLibrary::LineTraceSingle(DeadPawn, Start, Spot, 0, false, true, WallHit))
             {
-                const float Reach = std::max(std::sqrt(FMath::Square(WallHit.X - Start.X) + FMath::Square(WallHit.Y - Start.Y)) - PickupRadius, 1.0f);
-                Spot = FVector(Start.X + std::cos(Angle) * Reach, Start.Y + std::sin(Angle) * Reach, Start.Z);
+                const float Reach = FMath::Max(FMath::Sqrt(FMath::Square(WallHit.X - Start.X) + FMath::Square(WallHit.Y - Start.Y)) - PickupRadius, 1.0f);
+                Spot = FVector(Start.X + FMath::Cos(Angle) * Reach, Start.Y + FMath::Sin(Angle) * Reach, Start.Z);
             }
             FVector Floor = Spot;
             UKismetSystemLibrary::LineTraceSingle(DeadPawn, Spot, FVector(Spot.X, Spot.Y, Spot.Z - TraceDepth), 0, false, true, Floor);
@@ -785,7 +785,7 @@ void AFortPlayerControllerAthena::ResetToStartingItems()
             const FItemAndCount& Entry = StartingItems[Index];
             if (static_cast<UFortItemDefinition*>(Entry.Item) == ItemDefinition)
             {
-                return std::max(static_cast<int32_t>(Entry.Count), 0);
+                return FMath::Max(static_cast<int32_t>(Entry.Count), 0);
             }
         }
         // Not a starting item: it goes at any count, an empty one too (3.3's Remote Explosives detonator stays at 0

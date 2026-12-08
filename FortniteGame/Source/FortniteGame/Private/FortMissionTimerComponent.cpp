@@ -17,7 +17,6 @@
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
 #include <cstring>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMissionTimer, Log, All);
@@ -169,7 +168,7 @@ void UFortMissionTimerComponent::AddOrRemoveTime(float TimeToAdd)
     // The timer runs out TimeToAdd later (earlier when negative). Core's: an end at or before now is put a moment
     // ahead, since a timer set to 0 is cleared without running and the objective would never end.
     const float Remaining = GetMissionTimerTimeRemaining();
-    const float NewRemaining = std::max(Remaining + TimeToAdd, 0.01f);
+    const float NewRemaining = FMath::Max(Remaining + TimeToAdd, 0.01f);
 
     // K2_SetTimerDelegate finds the delegate's timer (K2_FindDynamicTimerHandle) and sets it again in place.
     Reflection::FParams SetTimer(UKismetSystemLibrary::FindStaticFunction_K2_SetTimerDelegate(), true);
@@ -180,7 +179,7 @@ void UFortMissionTimerComponent::AddOrRemoveTime(float TimeToAdd)
         UE_LOG(LogFortMissionTimer, Warning, TEXT("AddOrRemoveTime: %s: K2_SetTimerDelegate not found"), *GetName());
         return;
     }
-    std::memcpy(DelegateSlot, DataBytes + FMissionTimerData::TimerDelegateOffset(), 0x10);
+    FMemory::Memcpy(DelegateSlot, DataBytes + FMissionTimerData::TimerDelegateOffset(), 0x10);
     if (!SetTimer.Set(L"Time", NewRemaining) || !SetTimer.Set(L"bLooping", false) || !SetTimer.Call(SystemLibrary))
     {
         UE_LOG(LogFortMissionTimer, Warning, TEXT("AddOrRemoveTime: %s: the timer couldn't be set again"), *GetName());

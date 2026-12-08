@@ -3,7 +3,6 @@
 #include "Math/Transform.h"
 #include "Math/Vector.h"
 
-#include <algorithm>
 #include <cmath>
 
 // An axis aligned box (Engine's FBox: Min, Max and IsValid, 0x1C).
@@ -31,8 +30,8 @@ struct FBox
             IsValid = 1;
             return *this;
         }
-        Min = FVector(std::min(Min.X, Point.X), std::min(Min.Y, Point.Y), std::min(Min.Z, Point.Z));
-        Max = FVector(std::max(Max.X, Point.X), std::max(Max.Y, Point.Y), std::max(Max.Z, Point.Z));
+        Min = FVector(FMath::Min(Min.X, Point.X), FMath::Min(Min.Y, Point.Y), FMath::Min(Min.Z, Point.Z));
+        Max = FVector(FMath::Max(Max.X, Point.X), FMath::Max(Max.Y, Point.Y), FMath::Max(Max.Z, Point.Z));
         return *this;
     }
 
@@ -60,7 +59,7 @@ struct FBox
         const auto AbsAxis = [&Matrix](int32_t Axis, float Scale)
         {
             const FVector Row = Matrix.GetScaledAxis(Axis) * Scale;
-            return FVector(std::fabs(Row.X), std::fabs(Row.Y), std::fabs(Row.Z));
+            return FVector(FMath::Abs(Row.X), FMath::Abs(Row.Y), FMath::Abs(Row.Z));
         };
         const FVector NewExtent = AbsAxis(0, Extent.X) + AbsAxis(1, Extent.Y) + AbsAxis(2, Extent.Z);
         return FBox(NewOrigin - NewExtent, NewOrigin + NewExtent);

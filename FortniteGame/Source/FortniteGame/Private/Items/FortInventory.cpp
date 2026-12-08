@@ -9,8 +9,6 @@
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 
-#include <algorithm>
-
 FFortItemEntry* FFortItemList::FindReplicatedEntry(const FGuid& ItemGuid)
 {
     TStructArray<FFortItemEntry>& Entries = ReplicatedEntries;
@@ -247,15 +245,15 @@ int32_t AFortInventory::GetMaxStackSize(const UFortItemDefinition* ItemDefinitio
     }
     if (!Natives::AFortInventory_GetMaxStackSize && !Finder::ResolveBackpackLive(AFortPickup::PrimaryPickupItemEntryOffset(), UFortWorldItem::ItemEntryOffset()))
     {
-        return std::max(static_cast<int32_t>(ItemDefinition->MaxStackSize), 1);
+        return FMath::Max(static_cast<int32_t>(ItemDefinition->MaxStackSize), 1);
     }
     if (Natives::AFortInventory_bControllerLimits)
     {
         // 1.8: GetMaxStackSize(AFortPlayerController*, const UFortItemDefinition*), given the owner the game's own wrappers pass.
         using FGetMaxStackSize = int32_t (*)(AFortPlayerController*, const UFortItemDefinition*);
-        return std::max(reinterpret_cast<FGetMaxStackSize>(Natives::AFortInventory_GetMaxStackSize)(Cast<AFortPlayerController>(GetOwner()), ItemDefinition), 1);
+        return FMath::Max(reinterpret_cast<FGetMaxStackSize>(Natives::AFortInventory_GetMaxStackSize)(Cast<AFortPlayerController>(GetOwner()), ItemDefinition), 1);
     }
-    return std::max(Natives::AFortInventory_GetMaxStackSize(this, ItemDefinition), 1);
+    return FMath::Max(Natives::AFortInventory_GetMaxStackSize(this, ItemDefinition), 1);
 }
 
 int32_t AFortInventory::GetOverflowAmount(const FFortItemEntry& ItemEntry, bool bForce)
@@ -272,7 +270,7 @@ int32_t AFortInventory::GetOverflowAmount(const FFortItemEntry& ItemEntry, bool 
         return 0;
     }
 
-    return std::clamp(Natives::AFortInventory_GetOverflowAmount(this, ItemEntry), 0, Count);
+    return FMath::Clamp(Natives::AFortInventory_GetOverflowAmount(this, ItemEntry), 0, Count);
 #else
     return 0;
 #endif
@@ -360,7 +358,7 @@ int32_t AFortInventory::AddItemStacks(const FFortItemEntry& ItemEntry, int32_t C
         bHasStack = true;
         if (Remaining > 0 && ExistingEntry->Count < MaxStackSize)
         {
-            const int32_t Added = std::min(Remaining, MaxStackSize - ExistingEntry->Count);
+            const int32_t Added = FMath::Min(Remaining, MaxStackSize - ExistingEntry->Count);
             TopUp(Existing, Added);
             Remaining -= Added;
         }
@@ -376,7 +374,7 @@ int32_t AFortInventory::AddItemStacks(const FFortItemEntry& ItemEntry, int32_t C
             break;
         }
 
-        const int32_t StackCount = std::min(Remaining, MaxStackSize);
+        const int32_t StackCount = FMath::Min(Remaining, MaxStackSize);
         if (!NewStack(StackCount, bOverflow))
         {
             break;

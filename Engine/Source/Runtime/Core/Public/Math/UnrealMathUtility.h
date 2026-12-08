@@ -54,20 +54,38 @@ struct FMath
         return static_cast<int32_t>(F);
     }
 
+    static float FloorToFloat(float F)
+    {
+        return std::floor(F);
+    }
+
+    static float CeilToFloat(float F)
+    {
+        return std::ceil(F);
+    }
+
     static int32_t FloorToInt(float F)
     {
-        return TruncToInt(std::floor(F));
+        return TruncToInt(FloorToFloat(F));
     }
 
     static int32_t CeilToInt(float F)
     {
-        return TruncToInt(std::ceil(F));
+        return TruncToInt(CeilToFloat(F));
     }
 
     static int32_t RoundToInt(float F)
     {
         return FloorToInt(F + 0.5f);
     }
+
+    static float Modf(const float InValue, float* OutIntPart)
+    {
+        return std::modf(InValue, OutIntPart);
+    }
+
+    // Rounds half away from zero (-1.5 -> -2), as std::round does; RoundToInt rounds half up.
+    static float RoundHalfFromZero(float F);
 
     static float Sin(float Value)
     {
@@ -87,6 +105,11 @@ struct FMath
     static float Atan2(float Y, float X)
     {
         return std::atan2(Y, X);
+    }
+
+    static float Asin(float Value)
+    {
+        return std::asin(Clamp(Value, -1.0f, 1.0f));
     }
 
     static float Acos(float Value)
@@ -111,3 +134,9 @@ struct FMath
     // A random unit vector within ConeHalfAngleRad of Dir, as UnrealMath.cpp draws it.
     static FVector VRandCone(const FVector& Dir, float ConeHalfAngleRad);
 };
+
+template <>
+inline float FMath::Abs(const float A)
+{
+    return std::fabs(A);
+}

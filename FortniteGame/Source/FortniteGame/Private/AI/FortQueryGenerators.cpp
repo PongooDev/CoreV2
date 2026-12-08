@@ -52,12 +52,12 @@ namespace
         uint8_t* Data = *reinterpret_cast<uint8_t**>(Instance + Natives::FEnvQueryInstance_RawData) + DataOffset;
         if (GoalInfo)
         {
-            std::memcpy(Data, GoalInfo, GoalInfoSize);
+            FMemory::Memcpy(Data, GoalInfo, GoalInfoSize);
         }
         else
         {
             const FVector InvalidLocation(FLT_MAX, FLT_MAX, FLT_MAX);
-            std::memcpy(Data + 8, &InvalidLocation, sizeof(FVector));
+            FMemory::Memcpy(Data + 8, &InvalidLocation, sizeof(FVector));
         }
         if (Assignment)
         {

@@ -134,7 +134,7 @@ void UFortAbilitySystemComponent::SetGameplayTimersFromAnimInfo(UGameplayAbility
             Handle = TimerManager.SetTimerForNextTick(Fire);
         }
         Handles.push_back(Handle);
-        FirstDelay = Triggers++ == 0 ? Delay : std::min(FirstDelay, Delay);
+        FirstDelay = Triggers++ == 0 ? Delay : FMath::Min(FirstDelay, Delay);
     }
 
     static bool bLogged = false;

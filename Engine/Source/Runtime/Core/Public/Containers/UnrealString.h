@@ -26,7 +26,7 @@ public:
         if (!Text.empty())
         {
             Reserve(static_cast<int32_t>(Text.size()) + 1);
-            memcpy(Data, Text.data(), Text.size() * sizeof(wchar_t));
+            FMemory::Memcpy(Data, Text.data(), Text.size() * sizeof(wchar_t));
             Data[Text.size()] = L'\0';
             ArrayNum = static_cast<int32_t>(Text.size()) + 1;
         }
@@ -61,7 +61,7 @@ public:
 
         const int32_t OldLen = Len();
         Reserve(OldLen + Count + 1);
-        memcpy(Data + OldLen, Text, Count * sizeof(wchar_t));
+        FMemory::Memcpy(Data + OldLen, Text, Count * sizeof(wchar_t));
         Data[OldLen + Count] = L'\0';
         ArrayNum = OldLen + Count + 1;
     }

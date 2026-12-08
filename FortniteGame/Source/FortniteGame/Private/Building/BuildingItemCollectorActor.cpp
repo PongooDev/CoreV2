@@ -94,7 +94,7 @@ bool ABuildingItemCollectorActor::ApplyOverrideItems(const FItemCollectorRow& Ro
         Output.Empty();
         const FItemCollectorOverrideItemRow* ItemRow = Index < static_cast<int32_t>(Rows.size()) ? Rows[Index].second : nullptr;
         UFortWorldItemDefinition* Item = ItemRow ? LoadPrimaryAssetItem(ItemRow->ItemPrimaryAssetId) : nullptr;
-        const int32_t Quantity = ItemRow ? std::max<int32_t>(ItemRow->Quantity, 1) : 0;
+        const int32_t Quantity = ItemRow ? FMath::Max<int32_t>(ItemRow->Quantity, 1) : 0;
         if (Item)
         {
             const int32_t EntryIndex = Output.Add(1, TStructArray<FFortItemEntry>::ElementSize());
@@ -124,7 +124,7 @@ bool ABuildingItemCollectorActor::ApplyInstanceOverrideItems()
         Output.Empty();
         FFortItemQuantityPair* Pair = Index < Items.Num() ? &Items[Index] : nullptr;
         UFortWorldItemDefinition* Item = Pair ? Cast<UFortWorldItemDefinition>(reinterpret_cast<UObject*>(Pair->LoadItemDefinition())) : nullptr;
-        const int32_t Quantity = Pair ? std::max<int32_t>(Pair->Quantity, 1) : 0;
+        const int32_t Quantity = Pair ? FMath::Max<int32_t>(Pair->Quantity, 1) : 0;
         if (Item)
         {
             const int32_t EntryIndex = Output.Add(1, TStructArray<FFortItemEntry>::ElementSize());
@@ -156,7 +156,7 @@ void ABuildingItemCollectorActor::FinishItemSelectionSetup()
     {
         if (Row->bUseOverrideRarity)
         {
-            StartingGoalLevel = std::min<int32_t>(Row->OverrideRarity, 4);
+            StartingGoalLevel = FMath::Min<int32_t>(Row->OverrideRarity, 4);
         }
         if (ApplyOverrideItems(*Row))
         {
@@ -267,13 +267,13 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     FVector SpawnLocation = Transform.TransformPosition(LocalSpawn);
     constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
     const FRotator TossRotation = LootTossDirection;
-    FVector LocalDirection(std::cos(TossRotation.Yaw * DegreesToRadians), std::sin(TossRotation.Yaw * DegreesToRadians), 0.0f);
+    FVector LocalDirection(FMath::Cos(TossRotation.Yaw * DegreesToRadians), FMath::Sin(TossRotation.Yaw * DegreesToRadians), 0.0f);
     if (TossRotation.Yaw == 0.0f && TossRotation.Pitch == 0.0f && (LocalSpawn.X != 0.0f || LocalSpawn.Y != 0.0f))
     {
-        const float Length = std::sqrt(LocalSpawn.X * LocalSpawn.X + LocalSpawn.Y * LocalSpawn.Y);
+        const float Length = FMath::Sqrt(LocalSpawn.X * LocalSpawn.X + LocalSpawn.Y * LocalSpawn.Y);
         LocalDirection = FVector(LocalSpawn.X / Length, LocalSpawn.Y / Length, 0.0f);
     }
-    const float ConeHalfAngle = std::clamp(static_cast<float>(LootTossConeHalfAngle), 0.0f, 90.0f) * DegreesToRadians;
+    const float ConeHalfAngle = FMath::Clamp(static_cast<float>(LootTossConeHalfAngle), 0.0f, 90.0f) * DegreesToRadians;
     AFortPawn* Pawn = PlayerController->MyFortPawn;
 
     // LootSpawnLocation is inside the machine and the floor: (0, 50, 20) is short of the front of
@@ -287,7 +287,7 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     constexpr float PickupHalfHeight = 80.0f;
     FVector Forward = Transform.Rotation.RotateVector(LocalDirection);
     Forward.Z = 0.0f;
-    const float ForwardSize = std::sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);
+    const float ForwardSize = FMath::Sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);
     Forward = ForwardSize > 0.0f ? Forward * (1.0f / ForwardSize) : FVector(0.0f, 1.0f, 0.0f);
     FVector BoundsOrigin;
     FVector BoundsExtent;
@@ -295,10 +295,10 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     if (BoundsExtent.X > 0.0f || BoundsExtent.Y > 0.0f)
     {
         const float Front = (BoundsOrigin | Forward) + FMath::Abs(Forward.X) * BoundsExtent.X + FMath::Abs(Forward.Y) * BoundsExtent.Y;
-        SpawnLocation = SpawnLocation + Forward * std::max(Front + PickupRadius - (SpawnLocation | Forward), 0.0f);
+        SpawnLocation = SpawnLocation + Forward * FMath::Max(Front + PickupRadius - (SpawnLocation | Forward), 0.0f);
     }
     const float FloorZ = Transform.GetLocation().Z;
-    SpawnLocation.Z = std::max(SpawnLocation.Z, FloorZ + PickupHalfHeight);
+    SpawnLocation.Z = FMath::Max(SpawnLocation.Z, FloorZ + PickupHalfHeight);
 
     std::vector<uint8_t> DefinedStorage;
     std::vector<FFortItemEntry*> Entries;
@@ -330,7 +330,7 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
             continue;
         }
         const float Yaw = (FMath::FRand() * 2.0f - 1.0f) * ConeHalfAngle;
-        const FVector Direction(Forward.X * std::cos(Yaw) - Forward.Y * std::sin(Yaw), Forward.X * std::sin(Yaw) + Forward.Y * std::cos(Yaw), 0.0f);
+        const FVector Direction(Forward.X * FMath::Cos(Yaw) - Forward.Y * FMath::Sin(Yaw), Forward.X * FMath::Sin(Yaw) + Forward.Y * FMath::Cos(Yaw), 0.0f);
         const FVector Floor(SpawnLocation.X + Direction.X * 100.0f, SpawnLocation.Y + Direction.Y * 100.0f, FloorZ);
         if (bTossOnGround)
         {

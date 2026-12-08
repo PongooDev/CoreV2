@@ -101,7 +101,7 @@ bool UKismetSystemLibrary::LineTraceSingle(UObject* WorldContextObject, const FV
             return nullptr;
         }
         FWeakObjectPtr Weak;
-        std::memcpy(&Weak, Hit.data() + Property->GetOffset_ForInternal(), sizeof(Weak));
+        FMemory::Memcpy(&Weak, Hit.data() + Property->GetOffset_ForInternal(), sizeof(Weak));
         return Weak.Get();
     };
     OutActor = ReadWeak(L"Actor");

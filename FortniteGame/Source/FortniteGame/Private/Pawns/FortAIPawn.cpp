@@ -89,7 +89,7 @@ UFortWorldItem* AFortAIPawn::ReturnItemToPlayerManager(UFortWorldItem* Item, int
     }
 
     FFortItemEntry& Entry = Item->ItemEntry;
-    Count = std::clamp(Count, 0, static_cast<int32_t>(Entry.Count));
+    Count = FMath::Clamp(Count, 0, static_cast<int32_t>(Entry.Count));
     if (Count <= 0)
     {
         return nullptr;
@@ -349,7 +349,7 @@ void AFortAIPawn::GiveAmmo(int32_t AmmoQuantity)
 
     const int32_t BulletsPerClip = Weapon->GetBulletsPerClip();
     const int32_t Loaded = static_cast<int32_t>(Weapon->AmmoCount);
-    const int32_t Added = std::min(AmmoQuantity, BulletsPerClip - Loaded);
+    const int32_t Added = FMath::Min(AmmoQuantity, BulletsPerClip - Loaded);
     if (BulletsPerClip > 0 && Added > 0)
     {
         Weapon->ModAmmo(Added);

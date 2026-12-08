@@ -91,7 +91,7 @@ namespace
             return nullptr;
         }
         uint8_t* Search = static_cast<uint8_t*>(Memory);
-        std::memset(Search, 0, PathSearchSize);
+        FMemory::Memzero(Search, PathSearchSize);
         uint8_t* NodePool = Search + 0x08;
         *reinterpret_cast<AFortNavigationGraph**>(Search) = Graph;
         *reinterpret_cast<int32_t*>(NodePool + 0x40) = -1;
@@ -207,7 +207,7 @@ namespace
     float TransformYaw(const FTransform& Transform)
     {
         const FQuat& Q = Transform.Rotation;
-        return std::atan2(2.0f * (Q.W * Q.Z + Q.X * Q.Y), 1.0f - 2.0f * (Q.Y * Q.Y + Q.Z * Q.Z)) * (180.0f / 3.1415926535897932f);
+        return FMath::Atan2(2.0f * (Q.W * Q.Z + Q.X * Q.Y), 1.0f - 2.0f * (Q.Y * Q.Y + Q.Z * Q.Z)) * (180.0f / 3.1415926535897932f);
     }
 
     void RotateQuarter(float X, float Y, int32_t Quarter, float& OutX, float& OutY)
@@ -223,7 +223,7 @@ namespace
 
     bool IsAligned(float Value, float Step)
     {
-        return std::fabs(Value - std::round(Value / Step) * Step) <= 1.0f;
+        return FMath::Abs(Value - FMath::RoundHalfFromZero(Value / Step) * Step) <= 1.0f;
     }
 }
 
@@ -514,7 +514,7 @@ bool AFortNavigationGraph::InitializeCells(UBuildingStructuralSupportSystem* Sup
         int32_t Size[3] = {};
         for (int32_t Axis = 0; Axis < 3; ++Axis)
         {
-            Grid.Origin[Axis] = static_cast<int32_t>(std::lround(Origin[Axis]));
+            Grid.Origin[Axis] = static_cast<int32_t>(FMath::RoundHalfFromZero(Origin[Axis]));
             Size[Axis] = GridSize[Axis] < MaxGridCells ? GridSize[Axis] : MaxGridCells;
         }
         if (Size[0] != GridSize[0] || Size[1] != GridSize[1] || Size[2] != GridSize[2])
@@ -732,23 +732,23 @@ int32_t AFortNavigationGraph::DecodeTerrainCells(UWorld* World)
 
         const FVector& Origin = Settings->WorldCellsOrigin;
         const float Yaw = TransformYaw(LevelTransform);
-        const int32_t Quarter = static_cast<int32_t>(((std::lround(Yaw / 90.0f) % 4) + 4) % 4);
+        const int32_t Quarter = ((static_cast<int32_t>(FMath::RoundHalfFromZero(Yaw / 90.0f)) % 4) + 4) % 4;
         float OriginX = 0.0f;
         float OriginY = 0.0f;
         RotateQuarter(Origin.X, Origin.Y, Quarter, OriginX, OriginY);
         OriginX += LevelTransform.Translation.X;
         OriginY += LevelTransform.Translation.Y;
         const float OriginZ = Origin.Z + LevelTransform.Translation.Z;
-        if (std::fabs(Yaw - std::round(Yaw / 90.0f) * 90.0f) > 1.0f || !IsAligned(OriginX, CellSizeXY) || !IsAligned(OriginY, CellSizeXY) || !IsAligned(OriginZ, CellSizeZ))
+        if (FMath::Abs(Yaw - FMath::RoundHalfFromZero(Yaw / 90.0f) * 90.0f) > 1.0f || !IsAligned(OriginX, CellSizeXY) || !IsAligned(OriginY, CellSizeXY) || !IsAligned(OriginZ, CellSizeZ))
         {
             UE_LOG(LogNavigation, Warning, TEXT("Misaligned terrain data found in level [%s]!"), *Level->GetOutermost()->GetName());
             continue;
         }
 
         FNavGraphCells& Grid = Cells;
-        const int32_t BaseX = static_cast<int32_t>(std::lround(OriginX / CellSizeXY)) - Grid.Origin[0];
-        const int32_t BaseY = static_cast<int32_t>(std::lround(OriginY / CellSizeXY)) - Grid.Origin[1];
-        const int32_t BaseZ = static_cast<int32_t>(std::lround(OriginZ / CellSizeZ)) - Grid.Origin[2];
+        const int32_t BaseX = static_cast<int32_t>(FMath::RoundHalfFromZero(OriginX / CellSizeXY)) - Grid.Origin[0];
+        const int32_t BaseY = static_cast<int32_t>(FMath::RoundHalfFromZero(OriginY / CellSizeXY)) - Grid.Origin[1];
+        const int32_t BaseZ = static_cast<int32_t>(FMath::RoundHalfFromZero(OriginZ / CellSizeZ)) - Grid.Origin[2];
         int32_t MaxX = 0;
         int32_t MaxY = 0;
         bool bOutside = false;
@@ -862,9 +862,9 @@ std::wstring AFortNavigationGraph::DescribeCellAt(const FVector& Location, bool&
     // the cell in it (x & MaskX) | (y & MaskY) << ShiftX | (z & MaskZ) << (ShiftX + ShiftY).
     const FNavGraphCells& Grid = Cells;
     const int32_t Coords[3] = {
-        static_cast<int32_t>(std::floor(Location.X / CellSizeXY)) - Grid.Origin[0],
-        static_cast<int32_t>(std::floor(Location.Y / CellSizeXY)) - Grid.Origin[1],
-        static_cast<int32_t>(std::floor(Location.Z / CellSizeZ)) - Grid.Origin[2],
+        FMath::FloorToInt(Location.X / CellSizeXY) - Grid.Origin[0],
+        FMath::FloorToInt(Location.Y / CellSizeXY) - Grid.Origin[1],
+        FMath::FloorToInt(Location.Z / CellSizeZ) - Grid.Origin[2],
     };
     std::wstring Description = std::format(L"({}, {}, {})", Coords[0], Coords[1], Coords[2]);
     if (Coords[0] < 0 || Coords[0] >= Grid.Size[0] || Coords[1] < 0 || Coords[1] >= Grid.Size[1] || Coords[2] < 0 || Coords[2] >= Grid.Size[2])

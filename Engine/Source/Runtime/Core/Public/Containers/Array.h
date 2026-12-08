@@ -137,7 +137,7 @@ public:
     {
         const int32_t Index = ArrayNum;
         Reserve(ArrayNum + Count);
-        memset(static_cast<void*>(Data + ArrayNum), 0, sizeof(T) * Count);
+        FMemory::Memzero(static_cast<void*>(Data + ArrayNum), sizeof(T) * Count);
         ArrayNum += Count;
         return Index;
     }
@@ -254,7 +254,7 @@ public:
         const int32_t NumToMove = ArrayNum - Index - Count;
         if constexpr (std::is_trivially_copyable_v<T>)
         {
-            memmove(Data + Index, Data + Index + Count, sizeof(T) * NumToMove);
+            FMemory::Memmove(Data + Index, Data + Index + Count, sizeof(T) * NumToMove);
         }
         else
         {
@@ -285,7 +285,7 @@ public:
         const int32_t NumElementsToMoveIntoHole = Count < NumElementsAfterHole ? Count : NumElementsAfterHole;
         if (NumElementsToMoveIntoHole > 0)
         {
-            memcpy(static_cast<void*>(Data + Index), Data + (ArrayNum - NumElementsToMoveIntoHole), sizeof(T) * NumElementsToMoveIntoHole);
+            FMemory::Memcpy(static_cast<void*>(Data + Index), Data + (ArrayNum - NumElementsToMoveIntoHole), sizeof(T) * NumElementsToMoveIntoHole);
         }
         ArrayNum -= Count;
     }

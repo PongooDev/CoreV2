@@ -57,7 +57,7 @@ TSharedPtr<const FUniqueNetId> UGameInstance::GetGameSessionId() const
     const bool bIsNetIdRepl = First >= ImageBase && First < ImageBase + NtHeaders->OptionalHeader.SizeOfImage;
 
     // The TSharedPtr is moved out bitwise, so its reference is now SessionId's to release.
-    std::memcpy(static_cast<void*>(&SessionId), Result + (bIsNetIdRepl ? 0x8 : 0x0), sizeof(SessionId));
+    FMemory::Memcpy(static_cast<void*>(&SessionId), Result + (bIsNetIdRepl ? 0x8 : 0x0), sizeof(SessionId));
     if (bIsNetIdRepl)
     {
         // FUniqueNetIdRepl::ReplicationBytes (TArray<uint8>): GetGameSessionId leaves it empty, but free it if set.

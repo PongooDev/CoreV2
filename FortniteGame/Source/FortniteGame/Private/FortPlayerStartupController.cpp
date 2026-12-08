@@ -18,8 +18,6 @@
 #include "Templates/Casts.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
-
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerStartupController, Log, All);
 
 namespace
@@ -193,7 +191,7 @@ int32_t AFortPlayerStartupController::GetNumPlayersExpected() const
             }
         }
     }
-    return std::max(Reserved, LoggedIn);
+    return FMath::Max(Reserved, LoggedIn);
 #else
     return 0;
 #endif
@@ -201,7 +199,7 @@ int32_t AFortPlayerStartupController::GetNumPlayersExpected() const
 
 int32_t AFortPlayerStartupController::GetNumPlayersStillWaitingFor() const
 {
-    return std::max(GetNumPlayersExpected() - GetNumPlayersCurrentlyReady(), 0);
+    return FMath::Max(GetNumPlayersExpected() - GetNumPlayersCurrentlyReady(), 0);
 }
 
 void AFortPlayerStartupController::OnPlayerLoadedIn(AFortPlayerControllerZone* NewPlayerPC)

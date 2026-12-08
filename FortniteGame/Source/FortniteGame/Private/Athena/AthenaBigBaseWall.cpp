@@ -63,7 +63,7 @@ AAthenaBigBaseWall* AAthenaBigBaseWall::CreateWall(UWorld* World, UClass* BigBas
     // The wall stands at the middle of the line, at ZLevel, turned along it.
     const FVector Direction = MidlineEnd - MidlineStart;
     constexpr float RadiansToDegrees = 180.0f / 3.1415926535897932f;
-    const float Yaw = std::atan2(Direction.Y, Direction.X) * RadiansToDegrees;
+    const float Yaw = FMath::Atan2(Direction.Y, Direction.X) * RadiansToDegrees;
     FVector Location = MidlineStart + Direction * 0.5f;
     Location.Z = ZLevel;
 

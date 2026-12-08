@@ -79,7 +79,7 @@ namespace
         uint64_t Handle = 0;
         if (const void* ReturnValue = Apply.GetAddress(L"ReturnValue"))
         {
-            std::memcpy(&Handle, ReturnValue, sizeof(Handle));
+            FMemory::Memcpy(&Handle, ReturnValue, sizeof(Handle));
         }
         return Handle;
     }

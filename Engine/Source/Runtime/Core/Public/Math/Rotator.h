@@ -34,10 +34,10 @@ inline FRotator FVector::Rotation() const
 inline FVector FRotator::Vector() const
 {
     constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
-    const float CP = std::cos(Pitch * DegreesToRadians);
-    const float SP = std::sin(Pitch * DegreesToRadians);
-    const float CY = std::cos(Yaw * DegreesToRadians);
-    const float SY = std::sin(Yaw * DegreesToRadians);
+    const float CP = FMath::Cos(Pitch * DegreesToRadians);
+    const float SP = FMath::Sin(Pitch * DegreesToRadians);
+    const float CY = FMath::Cos(Yaw * DegreesToRadians);
+    const float SY = FMath::Sin(Yaw * DegreesToRadians);
     return FVector(CP * CY, CP * SY, SP);
 }
 
@@ -45,12 +45,12 @@ inline FVector FRotator::Vector() const
 inline FQuat FRotator::Quaternion() const
 {
     constexpr float HalfDegreesToRadians = 3.1415926535897932f / 360.0f;
-    const float SP = std::sin(Pitch * HalfDegreesToRadians);
-    const float CP = std::cos(Pitch * HalfDegreesToRadians);
-    const float SY = std::sin(Yaw * HalfDegreesToRadians);
-    const float CY = std::cos(Yaw * HalfDegreesToRadians);
-    const float SR = std::sin(Roll * HalfDegreesToRadians);
-    const float CR = std::cos(Roll * HalfDegreesToRadians);
+    const float SP = FMath::Sin(Pitch * HalfDegreesToRadians);
+    const float CP = FMath::Cos(Pitch * HalfDegreesToRadians);
+    const float SY = FMath::Sin(Yaw * HalfDegreesToRadians);
+    const float CY = FMath::Cos(Yaw * HalfDegreesToRadians);
+    const float SR = FMath::Sin(Roll * HalfDegreesToRadians);
+    const float CR = FMath::Cos(Roll * HalfDegreesToRadians);
     FQuat Result;
     Result.X = CR * SP * SY - SR * CP * CY;
     Result.Y = -CR * SP * CY - SR * CP * SY;
@@ -91,7 +91,7 @@ inline FRotator FQuat::Rotator() const
     }
     else
     {
-        Result.Pitch = std::asin(2.0f * SingularityTest) * RadiansToDegrees;
+        Result.Pitch = FMath::Asin(2.0f * SingularityTest) * RadiansToDegrees;
         Result.Yaw = FMath::Atan2(YawY, YawX) * RadiansToDegrees;
         Result.Roll = FMath::Atan2(-2.0f * (W * X + Y * Z), 1.0f - 2.0f * (X * X + Y * Y)) * RadiansToDegrees;
     }

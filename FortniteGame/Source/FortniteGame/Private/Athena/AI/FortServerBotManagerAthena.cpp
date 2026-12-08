@@ -159,7 +159,7 @@ void UFortServerBotManagerAthena::SetPlayerBotsRestartLeft()
         if (BotController && BotController->IsAnAthenaGameParticipant() && BotController->PrepareRestartInAir())
         {
             // The whole entry: plain data, some of it unreflected, which CopyScriptStruct would leave out.
-            memcpy(&PlayerBotsRestartLeft.AddDefaulted(), &PlayerBots[Index], TStructArray<FFortServerBotInfo>::ElementSize());
+            FMemory::Memcpy(&PlayerBotsRestartLeft.AddDefaulted(), &PlayerBots[Index], TStructArray<FFortServerBotInfo>::ElementSize());
             Bots.Add(reinterpret_cast<AActor*>(BotController));
         }
     }

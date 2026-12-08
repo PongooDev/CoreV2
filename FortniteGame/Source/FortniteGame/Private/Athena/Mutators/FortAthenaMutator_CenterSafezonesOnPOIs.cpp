@@ -24,9 +24,9 @@ namespace
         if (WithinRadius > 0.0f)
         {
             const float Angle = FMath::FRand() * 6.2831853f;
-            const float Distance = std::sqrt(FMath::FRand()) * WithinRadius;
-            Location.X += std::cos(Angle) * Distance;
-            Location.Y += std::sin(Angle) * Distance;
+            const float Distance = FMath::Sqrt(FMath::FRand()) * WithinRadius;
+            Location.X += FMath::Cos(Angle) * Distance;
+            Location.Y += FMath::Sin(Angle) * Distance;
         }
     }
 }

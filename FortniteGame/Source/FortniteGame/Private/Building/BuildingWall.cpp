@@ -77,19 +77,19 @@ bool ABuildingWall::ServerOnAttemptInteract(AFortPawn* RequestingPawn)
     alignas(8) uint8_t InteractType[0x80] = {};
     InteractType[Layout.InteractionType] = InteractSimple;
     const FWeakObjectPtr Pawn(reinterpret_cast<UObject*>(RequestingPawn));
-    std::memcpy(InteractType + Layout.RequestingPawn, &Pawn, sizeof(Pawn));
+    FMemory::Memcpy(InteractType + Layout.RequestingPawn, &Pawn, sizeof(Pawn));
     // The pawn again in the unreflected slot after it (21.40's RequestingPlayerController sits there; 3.1's wall
     // CanInteract casts it to AFortPlayerPawn), when the layout leaves room for it before InteractComponent.
     if (Layout.InteractComponent - Layout.RequestingPawn >= 2 * static_cast<int32_t>(sizeof(Pawn)))
     {
-        std::memcpy(InteractType + Layout.RequestingPawn + sizeof(Pawn), &Pawn, sizeof(Pawn));
+        FMemory::Memcpy(InteractType + Layout.RequestingPawn + sizeof(Pawn), &Pawn, sizeof(Pawn));
     }
     const FWeakObjectPtr Component(static_cast<UObject*>(DoorComponent));
-    std::memcpy(InteractType + Layout.InteractComponent, &Component, sizeof(Component));
+    FMemory::Memcpy(InteractType + Layout.InteractComponent, &Component, sizeof(Component));
     if (Layout.InteractPoint >= 0)
     {
         const FVector Point = GetTransform().GetLocation();
-        std::memcpy(InteractType + Layout.InteractPoint, &Point, sizeof(Point));
+        FMemory::Memcpy(InteractType + Layout.InteractPoint, &Point, sizeof(Point));
     }
 
     // The interface's own vtable (UHT's exec for it calls the same slot on the interface pointer).

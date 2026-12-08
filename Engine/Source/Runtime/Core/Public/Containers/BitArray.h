@@ -93,7 +93,7 @@ private:
         {
             if (SecondaryData)
             {
-                memcpy(InlineData, SecondaryData, PreviousNumDWORDs * sizeof(uint32_t));
+                FMemory::Memcpy(InlineData, SecondaryData, PreviousNumDWORDs * sizeof(uint32_t));
                 FMemory::Free(SecondaryData);
                 SecondaryData = nullptr;
             }
@@ -101,14 +101,14 @@ private:
         else if (!SecondaryData)
         {
             SecondaryData = static_cast<uint32_t*>(FMemory::Malloc(MaxDWORDs * sizeof(uint32_t)));
-            memcpy(SecondaryData, InlineData, PreviousNumDWORDs * sizeof(uint32_t));
+            FMemory::Memcpy(SecondaryData, InlineData, PreviousNumDWORDs * sizeof(uint32_t));
         }
         else
         {
             SecondaryData = static_cast<uint32_t*>(FMemory::Realloc(SecondaryData, MaxDWORDs * sizeof(uint32_t)));
         }
 
-        memset(GetData() + PreviousNumDWORDs, 0, (MaxDWORDs - PreviousNumDWORDs) * sizeof(uint32_t));
+        FMemory::Memzero(GetData() + PreviousNumDWORDs, (MaxDWORDs - PreviousNumDWORDs) * sizeof(uint32_t));
     }
 
     uint32_t InlineData[NumInlineDWORDs] = {};

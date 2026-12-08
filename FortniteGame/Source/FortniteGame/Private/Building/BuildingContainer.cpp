@@ -37,7 +37,6 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 
-#include <algorithm>
 #include <cmath>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
@@ -142,7 +141,7 @@ namespace
         }
         AFortGameStateAthena* GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
         UFortPlaylistAthena* Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
-        return Playlist ? std::clamp(static_cast<int32_t>(Playlist->LootDropRounds), 1, 10) : 1;
+        return Playlist ? FMath::Clamp(static_cast<int32_t>(Playlist->LootDropRounds), 1, 10) : 1;
     }
 
     // PickLootDrops once for each of the playlist's loot drop rounds: each round adds its drops to LootDrops. A container's
@@ -385,9 +384,9 @@ FVector ABuildingContainer::GetAthenaTossForward()
     // LootSpawnLocation is on).
     constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
     const float Yaw = static_cast<FRotator>(LootTossDirection_Athena).Yaw * DegreesToRadians;
-    FVector Forward = GetTransform().Rotation.RotateVector(FVector(std::cos(Yaw), std::sin(Yaw), 0.0f));
+    FVector Forward = GetTransform().Rotation.RotateVector(FVector(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.0f));
     Forward.Z = 0.0f;
-    const float ForwardSize = std::sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);
+    const float ForwardSize = FMath::Sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);
     return ForwardSize > 0.0f ? Forward * (1.0f / ForwardSize) : FVector(1.0f, 0.0f, 0.0f);
 }
 
@@ -452,7 +451,7 @@ namespace
         constexpr float DropShortfall = 20.0f;
         const FVector Right(-Spot.Forward.Y, Spot.Forward.X, 0.0f);
         const float Angle = Count > 1 ? 2.0f * 3.1415926535897932f * static_cast<float>(Index) / static_cast<float>(Count) : 0.0f;
-        const FVector Direction = Spot.Forward * std::cos(Angle) + Right * std::sin(Angle);
+        const FVector Direction = Spot.Forward * FMath::Cos(Angle) + Right * FMath::Sin(Angle);
         OutFinalLocation = Spot.Base + Direction * (Count > 1 ? FloorLootRadius : DropShortfall);
         OutSpawnLocation = OutFinalLocation - Direction * DropShortfall + FVector(0.0f, 0.0f, Spot.Height);
     }
@@ -546,7 +545,7 @@ float ABuildingContainer::GetAthenaLootFront()
     }
     const float Yaw = static_cast<FRotator>(LootTossDirection_Athena).Yaw * DegreesToRadians;
     const FVector Scale = GetTransform().Scale3D;
-    const float Depth = FMath::Abs(std::cos(Yaw) * Scale.X) * (Max.X - Min.X) + FMath::Abs(std::sin(Yaw) * Scale.Y) * (Max.Y - Min.Y);
+    const float Depth = FMath::Abs(FMath::Cos(Yaw) * Scale.X) * (Max.X - Min.X) + FMath::Abs(FMath::Sin(Yaw) * Scale.Y) * (Max.Y - Min.Y);
     return (Origin | Forward) + Depth * 0.5f;
 }
 
@@ -569,8 +568,8 @@ FVector ABuildingContainer::GetAthenaLootSpawnLocation()
     const FTransform ContainerTransform = GetTransform();
     FVector Location = ContainerTransform.TransformPosition(LocalLocation);
     const FVector Forward = GetAthenaTossForward();
-    Location = Location + Forward * std::max(GetAthenaLootFront() + PickupRadius - (Location | Forward), 0.0f);
-    Location.Z = std::max(Location.Z, ContainerTransform.GetLocation().Z + PickupHalfHeight);
+    Location = Location + Forward * FMath::Max(GetAthenaLootFront() + PickupRadius - (Location | Forward), 0.0f);
+    Location.Z = FMath::Max(Location.Z, ContainerTransform.GetLocation().Z + PickupHalfHeight);
     return Location;
 }
 
@@ -586,10 +585,10 @@ FVector ABuildingContainer::GetAthenaLootTossVelocity()
     const FRotator TossRotation = LootTossDirection_Athena;
     const float Pitch = TossRotation.Pitch * DegreesToRadians;
     const float Yaw = TossRotation.Yaw * DegreesToRadians;
-    const FVector LocalDirection(std::cos(Pitch) * std::cos(Yaw), std::cos(Pitch) * std::sin(Yaw), std::sin(Pitch));
+    const FVector LocalDirection(FMath::Cos(Pitch) * FMath::Cos(Yaw), FMath::Cos(Pitch) * FMath::Sin(Yaw), FMath::Sin(Pitch));
     const FVector TossDirection = GetTransform().Rotation.RotateVector(LocalDirection);
     const float ConeHalfAngle = FMath::Clamp(static_cast<float>(LootTossConeHalfAngle_Athena), 0.0f, 180.0f) * DegreesToRadians;
-    return UKismetMathLibrary::RandomUnitVectorInCone(TossDirection, ConeHalfAngle) * std::max(static_cast<float>(LootTossSpeed_Athena), 0.0f);
+    return UKismetMathLibrary::RandomUnitVectorInCone(TossDirection, ConeHalfAngle) * FMath::Max(static_cast<float>(LootTossSpeed_Athena), 0.0f);
 }
 
 FVector ABuildingContainer::GetAthenaLootFinalLocation()

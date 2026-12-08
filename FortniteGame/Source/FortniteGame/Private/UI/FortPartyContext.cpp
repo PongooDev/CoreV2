@@ -370,7 +370,7 @@ namespace
         // none of them, SetText keeps its own copy, and the member outlives the call.
         TArray<uint8_t> Parms;
         Parms.AddZeroed(Function->ParmsSize);
-        std::memcpy(InText->ContainerPtrToValuePtr<void>(Parms.GetData()), Text, static_cast<size_t>(InText->ElementSize));
+        FMemory::Memcpy(InText->ContainerPtrToValuePtr<void>(Parms.GetData()), Text, static_cast<size_t>(InText->ElementSize));
         TextBlock->ProcessEvent(Function, Parms.GetData());
     }
 
@@ -412,7 +412,7 @@ namespace
         void* Value = Params.Set(L"ParameterName", Parameter) ? Params.GetAddress(L"Value") : nullptr;
         if (Value)
         {
-            std::memcpy(Value, Color, sizeof(Color));
+            FMemory::Memcpy(Value, Color, sizeof(Color));
             Params.Call(Material);
         }
     }

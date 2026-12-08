@@ -46,16 +46,16 @@ std::wstring AFortAthenaMapInfo::DescribeFlightPath(const FVector& Point) const
     const FRotator Rotation = Flight.FlightStartRotation;
     const float Speed = Flight.FlightSpeed;
     const float Yaw = Rotation.Yaw * 3.14159265f / 180.0f;
-    const FVector Direction(std::cos(Yaw), std::sin(Yaw), 0.0f);
+    const FVector Direction(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.0f);
     const auto DistanceAt = [&](float Seconds)
     {
         const float X = Start.X + Direction.X * Speed * Seconds - Point.X;
         const float Y = Start.Y + Direction.Y * Speed * Seconds - Point.Y;
-        return std::sqrt(X * X + Y * Y) / 100.0f;
+        return FMath::Sqrt(X * X + Y * Y) / 100.0f;
     };
     const float FlightEnd = Flight.TimeTillFlightEnd;
     const float Along = Speed > 0.0f ? ((Point.X - Start.X) * Direction.X + (Point.Y - Start.Y) * Direction.Y) / Speed : 0.0f;
-    const float Nearest = std::clamp(Along, 0.0f, std::max(FlightEnd, 0.0f));
+    const float Nearest = FMath::Clamp(Along, 0.0f, FMath::Max(FlightEnd, 0.0f));
     const float DropStart = Flight.TimeTillDropStart;
     const float DropEnd = Flight.TimeTillDropEnd;
     return std::format(L"it starts at ({:.0f}, {:.0f}, {:.0f}) yaw {:.0f} and passes {:.0f} m away after {:.0f} s; the drop starts {:.0f} m away after {:.0f} s and ends {:.0f} m away after {:.0f} s", Start.X, Start.Y, Start.Z,
@@ -159,7 +159,7 @@ void AFortAthenaMapInfo::SpawnLlamas()
     const int32_t QuantityMin = static_cast<int32_t>(LlamaQuantityMin.GetValueAtLevel(0.0f));
     const int32_t QuantityMax = static_cast<int32_t>(LlamaQuantityMax.GetValueAtLevel(0.0f));
     const int32_t Range = QuantityMax - QuantityMin;
-    const int32_t Quantity = QuantityMin + (Range + 1 > 0 ? std::min(static_cast<int32_t>(FMath::FRand() * static_cast<float>(Range + 1)), Range) : 0);
+    const int32_t Quantity = QuantityMin + (Range + 1 > 0 ? FMath::Min(static_cast<int32_t>(FMath::FRand() * static_cast<float>(Range + 1)), Range) : 0);
 
     // The island: the drop volume's bounds (PickSupplyDropLocation keeps its points inside the volume), else the drop zone.
     FVector Center;
@@ -168,12 +168,12 @@ void AFortAthenaMapInfo::SpawnLlamas()
     {
         FVector Extent;
         DropVolume->GetActorBounds(false, Center, Extent);
-        Radius = std::max(Extent.X, Extent.Y);
+        Radius = FMath::Max(Extent.X, Extent.Y);
     }
     else if (const FBox2D DropZone = AircraftDropZone; DropZone.bIsValid)
     {
         Center = FVector((DropZone.MinX + DropZone.MaxX) * 0.5f, (DropZone.MinY + DropZone.MaxY) * 0.5f, 0.0f);
-        Radius = std::max(DropZone.MaxX - DropZone.MinX, DropZone.MaxY - DropZone.MinY) * 0.5f;
+        Radius = FMath::Max(DropZone.MaxX - DropZone.MinX, DropZone.MaxY - DropZone.MinY) * 0.5f;
     }
     if (Radius <= 0.0f)
     {
@@ -262,7 +262,7 @@ void AFortAthenaMapInfo::SpawnVendingMachines()
         Machine->StartingGoalLevel = Level - 1;
         Machine->FinishItemSelectionSetup();
         Machine->ForceNetUpdate();
-        ++ByRarity[std::clamp<int32_t>(Machine->StartingGoalLevel, 0, RarityCount - 1)];
+        ++ByRarity[FMath::Clamp<int32_t>(Machine->StartingGoalLevel, 0, RarityCount - 1)];
     }
     VendingWorld = World;
     Log::Info(L"Battle Royale: {} of {} vending machines spawn ({} Common, {} Uncommon, {} Rare, {} Epic, {} Legendary), {} destroyed",
@@ -279,7 +279,7 @@ int32_t AFortAthenaMapInfo::RollVendingMachineLevel(bool bMayBeNone)
     const FScalableFloat& RarityWeights = VendingMachineRarityCount;
     for (int32_t Level = bMayBeNone ? 0 : 1; Level <= RarityCount; ++Level)
     {
-        Weights[Level] = std::max(RarityWeights.GetValueAtLevel(static_cast<float>(Level)), 0.0f);
+        Weights[Level] = FMath::Max(RarityWeights.GetValueAtLevel(static_cast<float>(Level)), 0.0f);
         TotalWeight += Weights[Level];
     }
     // A row of zero weights picks nothing, so no machine stands. That is how some playlists take the machines out of

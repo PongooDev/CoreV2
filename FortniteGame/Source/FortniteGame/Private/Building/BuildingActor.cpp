@@ -192,7 +192,7 @@ void ABuildingActor::Die(FGameplayTag DeathReason, AController* EventInstigator,
     // The tag goes by value in a register, as the game's callers pass it.
     uint64_t DeathReasonBits = 0;
     static_assert(sizeof(DeathReason) == sizeof(DeathReasonBits));
-    std::memcpy(&DeathReasonBits, &DeathReason, sizeof(DeathReasonBits));
+    FMemory::Memcpy(&DeathReasonBits, &DeathReason, sizeof(DeathReasonBits));
     CallVirtual<void>(this, Natives::ABuildingActor_DieIndex, DeathReasonBits, EventInstigator, DamageCauser, EffectContext);
 }
 

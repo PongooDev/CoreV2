@@ -44,7 +44,7 @@ namespace
         for (int32_t Index = 0; Index < AssignmentGoals.Num(); ++Index)
         {
             FFortAIAssignmentGoalInfo Item;
-            std::memcpy(Item.GoalInfo, static_cast<const uint8_t*>(AssignmentGoals.GetData()) + static_cast<size_t>(Index) * GoalSize, GoalInfoSize);
+            FMemory::Memcpy(Item.GoalInfo, static_cast<const uint8_t*>(AssignmentGoals.GetData()) + static_cast<size_t>(Index) * GoalSize, GoalInfoSize);
             Item.Assignment = Assignment;
             Goals.Add(Item);
         }
@@ -137,7 +137,7 @@ void UFortAIAssignment::AddValidGoalsForAI(AFortAIController* AI, AFortAIPawn* P
             && !UFortControllerComponent_Ghost::IsIgnoredByAI(reinterpret_cast<const FWeakObjectPtr*>(Goal)->Get()))
         {
             FFortAIAssignmentGoalInfo Item;
-            std::memcpy(Item.GoalInfo, Goal, GoalInfoSize);
+            FMemory::Memcpy(Item.GoalInfo, Goal, GoalInfoSize);
             Item.Assignment = this;
             OutGoals.Add(Item);
         }

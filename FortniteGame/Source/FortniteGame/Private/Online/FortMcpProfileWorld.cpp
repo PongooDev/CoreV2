@@ -90,7 +90,7 @@ void FDedicatedServerUrlContext::Bind(UObject* Object, void (*Completed)(UObject
     {
         return;
     }
-    std::memset(Instance, 0, 0x30);
+    FMemory::Memzero(Instance, 0x30);
     *reinterpret_cast<void**>(Instance) = Natives::McpRequestDelegateInstanceVTable;
     *reinterpret_cast<FWeakObjectPtr*>(Instance + 0x08) = Object;
     *reinterpret_cast<void**>(Instance + 0x10) = reinterpret_cast<void*>(Completed);

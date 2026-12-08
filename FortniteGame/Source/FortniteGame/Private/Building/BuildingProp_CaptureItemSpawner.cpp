@@ -11,8 +11,6 @@
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 
-#include <algorithm>
-
 DEFINE_LOG_CATEGORY_STATIC(LogFortCaptureItemSpawner, Log, All);
 
 // Every client build strips the count (11.01 CL-9728272, RVAs): AddItemRef and RemoveItemRef share an exec (0x1E4EA30) whose
@@ -37,7 +35,7 @@ int32_t ABuildingProp_CaptureItemSpawner::AddItemRef()
 int32_t ABuildingProp_CaptureItemSpawner::RemoveItemRef()
 {
 #if WITH_SERVER_CODE
-    ItemRefCount = std::max(static_cast<int32_t>(ItemRefCount) - 1, 0);
+    ItemRefCount = FMath::Max(static_cast<int32_t>(ItemRefCount) - 1, 0);
 #endif
     return ItemRefCount;
 }

@@ -35,10 +35,22 @@ FVector FMath::VRandCone(const FVector& Dir, float ConeHalfAngleRad)
     // Epic's draw: Theta around the direction, Phi off it from the sphere's acos(2v - 1), folded into the cone by fmod
     // (UE4's FMath::VRandCone rotates Dir by Phi about its rotation's Y axis, then by Theta about Dir).
     const float Theta = 2.0f * 3.14159265f * FRand();
-    const float Phi = std::fmod(std::acos(2.0f * FRand() - 1.0f), ConeHalfAngleRad);
-    const FVector Up = std::fabs(Forward.Z) < 0.999f ? FVector(0.0f, 0.0f, 1.0f) : FVector(1.0f, 0.0f, 0.0f);
+    // std::fmod, not Epic's FMath::Fmod (its truncation and clamp round differently): keeps Core's draw unchanged.
+    const float Phi = std::fmod(Acos(2.0f * FRand() - 1.0f), ConeHalfAngleRad);
+    const FVector Up = Abs(Forward.Z) < 0.999f ? FVector(0.0f, 0.0f, 1.0f) : FVector(1.0f, 0.0f, 0.0f);
     FVector Right = FVector::CrossProduct(Up, Forward);
     Right = Right * (1.0f / Right.Size());
     const FVector Across = FVector::CrossProduct(Forward, Right);
-    return Forward * std::cos(Phi) + (Right * std::cos(Theta) + Across * std::sin(Theta)) * std::sin(Phi);
+    return Forward * Cos(Phi) + (Right * Cos(Theta) + Across * Sin(Theta)) * Sin(Phi);
+}
+
+float FMath::RoundHalfFromZero(float F)
+{
+    float IntegralPart;
+    const float FractionalPart = Modf(F, &IntegralPart);
+    if (F < 0.0f)
+    {
+        return FractionalPart > -0.5f ? IntegralPart : IntegralPart - 1.0f;
+    }
+    return FractionalPart < 0.5f ? IntegralPart : IntegralPart + 1.0f;
 }

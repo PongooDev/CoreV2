@@ -20,7 +20,6 @@
 #include "TimerManager.h"
 #include "UObject/Class.h"
 
-#include <algorithm>
 #include <cstring>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCaptureArea, Log, All);
@@ -349,7 +348,7 @@ namespace
 #if WITH_SERVER_CODE
     bool BodyIs(uintptr_t Function, std::initializer_list<uint8_t> Bytes)
     {
-        return Function && std::memcmp(reinterpret_cast<const void*>(Function), Bytes.begin(), Bytes.size()) == 0;
+        return Function && FMemory::Memcmp(reinterpret_cast<const void*>(Function), Bytes.begin(), Bytes.size()) == 0;
     }
 
     void RedirectStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t), void* Body, const wchar_t* Name)

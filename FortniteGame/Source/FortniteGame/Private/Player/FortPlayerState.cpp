@@ -431,7 +431,7 @@ int32_t AFortPlayerStateAthena::GetSecondsAlive()
     }
     // Not out of the bus yet, or a mode without one: from the aircraft phase's start, as 8.30 counts for everybody.
     const int32_t AircraftStart = AFortGameStateAthena::HasAircraftStartTime() ? static_cast<int32_t>(static_cast<float>(GameState->AircraftStartTime)) : 0;
-    const int32_t Start = std::max<int32_t>(TimeOfPawnCreation, AircraftStart);
+    const int32_t Start = FMath::Max<int32_t>(TimeOfPawnCreation, AircraftStart);
     const int32_t Now = static_cast<int32_t>(World->GetTimeSeconds());
     if (Start <= 0 || Now <= Start)
     {
@@ -688,7 +688,7 @@ void AFortPlayerStateAthena::SetKillScore(int32_t NewKillScore)
             {
                 continue;
             }
-            for (int32_t Count = std::max(Before, 0) + 1; Count <= TeamKills; ++Count)
+            for (int32_t Count = FMath::Max(Before, 0) + 1; Count <= TeamKills; ++Count)
             {
                 Member->ClientReportTeamKill(Count);
             }

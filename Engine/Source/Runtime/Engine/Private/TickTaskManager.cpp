@@ -365,7 +365,7 @@ bool FCoreTickFunction::Initialize()
     if (!bCoreVTableMade)
     {
         bCoreVTableMade = true;
-        std::memcpy(CoreVTable, BuildVTable, sizeof(CoreVTable));
+        FMemory::Memcpy(CoreVTable, BuildVTable, sizeof(CoreVTable));
         CoreVTable[1] = reinterpret_cast<void*>(&ExecuteTickThunk);
         CoreVTable[2] = reinterpret_cast<void*>(&DiagnosticMessageThunk);
     }

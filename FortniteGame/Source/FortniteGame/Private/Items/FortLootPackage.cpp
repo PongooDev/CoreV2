@@ -220,7 +220,7 @@ void UFortLootTier::GetLootTierRows(TArray<FFortLootTierRow>& OutRows, float& Ou
 
 bool UFortLootTier::PickLootTierFromRows(FName& OutLootTierKey, int32_t& OutLootTier, float TotalWeight, const TArray<FFortLootTierRow>& Rows, FFortBuildingRandomList* RandomList)
 {
-    if (std::fabs(TotalWeight) <= 0.00000001f)
+    if (FMath::Abs(TotalWeight) <= 0.00000001f)
     {
         return false;
     }
@@ -384,7 +384,7 @@ FName FChosenQuotaInfo::GetLootTierKey() const
         return Key ? Key->GetOffset_ForInternal() : 8;
     }();
     FName Key;
-    memcpy(&Key, reinterpret_cast<const uint8_t*>(this) + Offset, sizeof(int32_t) * 2);
+    FMemory::Memcpy(&Key, reinterpret_cast<const uint8_t*>(this) + Offset, sizeof(int32_t) * 2);
     return Key;
 }
 

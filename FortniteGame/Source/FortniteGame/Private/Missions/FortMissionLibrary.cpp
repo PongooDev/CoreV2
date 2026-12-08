@@ -26,7 +26,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-#include <algorithm>
 #include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortAIDirector, Log, All);
@@ -182,7 +181,7 @@ void UFortMissionLibrary::GiveMissionRewardsToPlayer(UObject* WorldContextObject
             UFortWorldItemDefinition* WorldItemDefinition = Cast<UFortWorldItemDefinition>(ItemDefinition);
             if (WorldItemDefinition && Entry.Count > 0)
             {
-                UFortKismetLibrary::K2_GiveItemToPlayer(Controller, WorldItemDefinition, Entry.Count, true, std::max(static_cast<int32_t>(Entry.Level), 1));
+                UFortKismetLibrary::K2_GiveItemToPlayer(Controller, WorldItemDefinition, Entry.Count, true, FMath::Max(static_cast<int32_t>(Entry.Level), 1));
                 ++Given;
             }
         }
@@ -197,7 +196,7 @@ DEFINE_FUNCTION(UFortMissionLibrary::execGiveMissionRewardsToPlayer)
     // Its parameters differ between builds (7.x added RewardDisplayTime; the event's guid and the two texts only name the
     // reward), so they are stepped by the build's own UFunction and read by name.
     UFunction* Function = StaticFunction_GiveMissionRewardsToPlayer();
-    std::vector<uint8_t> Parms(std::max<size_t>(Function->ParmsSize, Function->GetPropertiesSize()) + sizeof(uint64_t), 0);
+    std::vector<uint8_t> Parms(FMath::Max<size_t>(Function->ParmsSize, Function->GetPropertiesSize()) + sizeof(uint64_t), 0);
     Function->InitializeStruct(Parms.data());
     for (UField* Field = static_cast<UField*>(Function->Children); Field; Field = Field->Next)
     {
@@ -253,7 +252,7 @@ void UFortMissionLibrary::GiveMissionRewardsToPlayerAsPickups(UObject* WorldCont
     {
         const float Angle = Natives::FMath_SRand() * 6.2831853f;
         const float Distance = Natives::FMath_SRand() * Radius;
-        const FVector FinalLocation(StartPosition.X + std::cos(Angle) * Distance, StartPosition.Y + std::sin(Angle) * Distance, StartPosition.Z);
+        const FVector FinalLocation(StartPosition.X + FMath::Cos(Angle) * Distance, StartPosition.Y + FMath::Sin(Angle) * Distance, StartPosition.Z);
         if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, (*LootToDrop)[Index], &StartPosition, &SpawnRotation, PlayerController))
         {
             Pickup->SetOptionalMissionGuid(MissionGUID);

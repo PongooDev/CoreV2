@@ -202,7 +202,7 @@ namespace
             {
                 return false;
             }
-            memcpy(&Out, Bytes.data() + At, sizeof(int32_t));
+            FMemory::Memcpy(&Out, Bytes.data() + At, sizeof(int32_t));
             At += sizeof(int32_t);
             return true;
         };
@@ -242,7 +242,7 @@ namespace
             return L"it ends before its SaveVersion";
         }
         int16_t SaveVersion = 0;
-        memcpy(&SaveVersion, Bytes.data() + At, sizeof(int16_t));
+        FMemory::Memcpy(&SaveVersion, Bytes.data() + At, sizeof(int16_t));
         At += sizeof(int16_t);
         if (BuildSaveVersion > 0 && SaveVersion > BuildSaveVersion)
         {
@@ -275,7 +275,7 @@ namespace
             return std::format(L"its record's data size {} doesn't fit the {} bytes after the header", DataSize, Size - At);
         }
         constexpr uint8_t PackageFileTag[] = { 0xC1, 0x83, 0x2A, 0x9E };
-        if (bCompressed != 0 && (DataSize < 8 || memcmp(Bytes.data() + At, PackageFileTag, sizeof(PackageFileTag)) != 0))
+        if (bCompressed != 0 && (DataSize < 8 || FMemory::Memcmp(Bytes.data() + At, PackageFileTag, sizeof(PackageFileTag)) != 0))
         {
             return std::format(L"its compressed record ({} bytes) doesn't start with a compressed block", DataSize);
         }
@@ -941,7 +941,7 @@ void UFortLevelSaveComponent::HookLoadPlotFromMnemonic()
     {
         constexpr uint8_t Rest[] = { 0x48, 0x8B, 0x08, 0x48, 0x85, 0xC9, 0x0F, 0x94, 0xC0, 0xC3 };
         const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Target);
-        if (Finder::IsReadable(Bytes, 4 + sizeof(Rest)) && Bytes[0] == 0x48 && Bytes[1] == 0x8B && Bytes[2] == 0x41 && std::memcmp(Bytes + 4, Rest, sizeof(Rest)) == 0)
+        if (Finder::IsReadable(Bytes, 4 + sizeof(Rest)) && Bytes[0] == 0x48 && Bytes[1] == 0x8B && Bytes[2] == 0x41 && FMemory::Memcmp(Bytes + 4, Rest, sizeof(Rest)) == 0)
         {
             Natives::UAsyncTaskQueue_IsEmpty = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_IsEmpty)>(Target);
         }

@@ -197,7 +197,7 @@ namespace
         }, Random);
         if (bRandom.IsSet())
         {
-            const float Distance = std::sqrt((Random.X - Point.X) * (Random.X - Point.X) + (Random.Y - Point.Y) * (Random.Y - Point.Y));
+            const float Distance = FMath::Sqrt((Random.X - Point.X) * (Random.X - Point.X) + (Random.Y - Point.Y) * (Random.Y - Point.Y));
             Text += bRandom.GetValue() ? std::format(L", a navigable point within 3000 at ({:.0f}, {:.0f}, {:.0f}), {:.0f} away, Z {:+.0f}", Random.X, Random.Y, Random.Z, Distance, Random.Z - Point.Z)
                              : std::wstring(L", no navigable point within 3000");
         }
@@ -612,7 +612,7 @@ bool AFortAIGoalManager::SetFrustrationDiscouragement(AFortAIController* AI, flo
 
     FAIDiscouragedGoalTimer& Timer = Timers.AddDefaulted();
     FFortAIGoalInfo& DiscouragedGoalInfo = Timer.DiscouragedGoalInfo;
-    std::memcpy(&DiscouragedGoalInfo, &CurrentGoal, FFortAIGoalInfo::StaticStruct()->GetStructureSize());
+    FMemory::Memcpy(&DiscouragedGoalInfo, &CurrentGoal, FFortAIGoalInfo::StaticStruct()->GetStructureSize());
     Timer.ExpirationTime = CurrentTime + DiscouragementDuration;
     Timer.NumberOfTimesMarkedForDiscouragement = 1;
     return true;

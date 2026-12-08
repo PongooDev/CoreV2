@@ -19,8 +19,6 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
-#include <algorithm>
-
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 void FFortItemQuantityPair::SetItemDefinition(UFortItemDefinition* InItemDefinition)
@@ -171,7 +169,7 @@ int32_t UFortSchematicItem::ServerCraftSchematic(AFortPlayerController* PlayerCo
             {
                 if (UFortSchematicItem* IngredientSchematic = PlayerController->GetSchematicForItem(IngredientDefinition))
                 {
-                    const int32_t IngredientProduced = std::max(IngredientSchematic->GetSchematicQuantityProduced(), 1);
+                    const int32_t IngredientProduced = FMath::Max(IngredientSchematic->GetSchematicQuantityProduced(), 1);
                     IngredientSchematic->ServerCraftSchematic(PlayerController, -1, (Needed - Owned + IngredientProduced - 1) / IngredientProduced);
                 }
             }

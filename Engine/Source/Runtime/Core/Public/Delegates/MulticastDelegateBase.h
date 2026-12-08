@@ -265,7 +265,7 @@ private:
         const int32_t Last = ArrayNum() - 1;
         if (Index != Last)
         {
-            memcpy(static_cast<void*>(&Invocation(Index)), &Invocation(Last), FDelegateBase::BuildSize());
+            FMemory::Memcpy(static_cast<void*>(&Invocation(Index)), &Invocation(Last), FDelegateBase::BuildSize());
         }
         --ArrayNum();
     }
@@ -318,7 +318,7 @@ private:
             {
                 if (ArrayNum() > 0)
                 {
-                    memcpy(Allocator.InlineData, Allocator.SecondaryData, ElementSize);
+                    FMemory::Memcpy(Allocator.InlineData, Allocator.SecondaryData, ElementSize);
                 }
                 FMemory::Free(Allocator.SecondaryData);
                 Allocator.SecondaryData = nullptr;
@@ -329,7 +329,7 @@ private:
             Allocator.SecondaryData = static_cast<uint8_t*>(FMemory::Realloc(nullptr, NumElements * ElementSize, alignof(FDelegateBase)));
             if (ArrayNum() > 0)
             {
-                memcpy(Allocator.SecondaryData, Allocator.InlineData, ElementSize);
+                FMemory::Memcpy(Allocator.SecondaryData, Allocator.InlineData, ElementSize);
             }
         }
         else

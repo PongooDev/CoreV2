@@ -150,10 +150,10 @@ void ABuildingTrapDefender::SupplyDefender(const UFortWorldItem* WeaponToGive, i
         }
     }
 
-    const int32_t AmmoWanted = std::max(AmmoQuantity, 0);
+    const int32_t AmmoWanted = FMath::Max(AmmoQuantity, 0);
     if (AmmoDefinition && AmmoWanted > AmmoHeld && Manager)
     {
-        const int32_t Taken = UFortKismetLibrary::K2_RemoveItemFromPlayer(Manager, AmmoDefinition, std::min(AmmoWanted - AmmoHeld, Manager->GetItemQuantity(AmmoDefinition)));
+        const int32_t Taken = UFortKismetLibrary::K2_RemoveItemFromPlayer(Manager, AmmoDefinition, FMath::Min(AmmoWanted - AmmoHeld, Manager->GetItemQuantity(AmmoDefinition)));
         if (Taken > 0)
         {
             UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
@@ -173,7 +173,7 @@ void ABuildingTrapDefender::SupplyDefender(const UFortWorldItem* WeaponToGive, i
             FFortItemEntry& Entry = Item->ItemEntry;
             if (Excess > 0 && static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == AmmoDefinition)
             {
-                const int32_t Returned = std::min(Excess, static_cast<int32_t>(Entry.Count));
+                const int32_t Returned = FMath::Min(Excess, static_cast<int32_t>(Entry.Count));
                 Defender->ReturnItemToPlayerManager(Item, Returned);
                 Excess -= Returned;
                 AmmoHeld -= Returned;

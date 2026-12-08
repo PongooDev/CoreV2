@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Misc/CommandLine.h"
 #include "Finder.h"
+#include "HAL/UnrealMemory.h"
 #include "Log.h"
 #include "Natives.h"
 
@@ -54,7 +55,7 @@ namespace
         {
             return EWhitelistSwap::WriteFailed;
         }
-        std::memcpy(Whitelist, ServerWhitelist, WhitelistSize);
+        FMemory::Memcpy(Whitelist, ServerWhitelist, WhitelistSize);
         VirtualProtect(Whitelist, WhitelistSize, Protection, &Protection);
         return EWhitelistSwap::Swapped;
     }

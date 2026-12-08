@@ -46,7 +46,6 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 
-#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -1407,7 +1406,7 @@ bool AFortWorldManager::SelectConditionalFoundations(const FScriptArray& Request
         }
 
         const int32_t NumCandidates = Candidates.Num();
-        AActor* Selected = Candidates[std::min(static_cast<int32_t>(RandomStreamFraction(RandomStream) * NumCandidates), NumCandidates - 1)];
+        AActor* Selected = Candidates[FMath::Min(static_cast<int32_t>(RandomStreamFraction(RandomStream) * NumCandidates), NumCandidates - 1)];
         OutSelected.Add(Selected);
         UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota selects %s (%d candidates)"), *Selected->GetName(), NumCandidates);
     }
@@ -1477,7 +1476,7 @@ TArray<AActor*>* AFortWorldManager::SpawnExplorationActorsCall(TArray<AActor*>* 
                 Preferred.Add(Building);
             }
         }
-        NumCandidates = std::max(NumCandidates, Candidates.Num());
+        NumCandidates = FMath::Max(NumCandidates, Candidates.Num());
         TArray<ABuildingActor*>& Pool = Preferred.Num() == 0 ? Candidates : Preferred;
         if (Pool.Num() == 0)
         {
@@ -1509,7 +1508,7 @@ TArray<AActor*>* AFortWorldManager::SpawnExplorationActorsCall(TArray<AActor*>* 
         if (InRange.Num() > 0)
         {
             const int32_t NumInRange = InRange.Num();
-            Spot = InRange[std::min(static_cast<int32_t>(RandomStreamFraction(RandomStream) * NumInRange), NumInRange - 1)];
+            Spot = InRange[FMath::Min(static_cast<int32_t>(RandomStreamFraction(RandomStream) * NumInRange), NumInRange - 1)];
         }
         else
         {

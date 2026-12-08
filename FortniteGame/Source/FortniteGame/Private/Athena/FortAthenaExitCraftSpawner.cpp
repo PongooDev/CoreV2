@@ -21,7 +21,6 @@
 #include "TimerManager.h"
 #include "UObject/Class.h"
 
-#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -153,7 +152,7 @@ void AFortAthenaExitCraftSpawner::DestroyBlockingActors()
         FVector Extent;
         float SphereRadius = 0.0f;
         UKismetSystemLibrary::GetComponentBounds(Capsule, Origin, Extent, SphereRadius);
-        const float Radius = std::min(Extent.X, Extent.Y);
+        const float Radius = FMath::Min(Extent.X, Extent.Y);
         if (!Capsule || Radius <= 0.0f || Extent.Z <= 0.0f)
         {
             UE_LOG(LogAthenaExitCraftSpawner, Warning, TEXT("DestroyBlockingActors: %s has no capsule to clear"), *GetName());

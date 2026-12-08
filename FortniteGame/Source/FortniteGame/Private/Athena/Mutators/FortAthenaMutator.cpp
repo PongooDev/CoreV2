@@ -363,7 +363,7 @@ void AFortAthenaMutator_ItemDropOnDeath::DropBotItemsOnDeath(AFortPawn* DeadPawn
     const FVector Location = DeadPawn->GetTransform().GetLocation();
     constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
     const float Yaw = DeadPawn->GetActorRotation().Yaw * DegreesToRadians;
-    const FVector Direction(std::cos(Yaw), std::sin(Yaw), 0.0f);
+    const FVector Direction(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.0f);
     UFortWorldItemDefinition* Dropped[64] = {};
     int32_t DropCounts[64] = {};
     int32_t NumDrops = 0;

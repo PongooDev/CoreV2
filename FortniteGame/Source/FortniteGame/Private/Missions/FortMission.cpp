@@ -33,7 +33,7 @@ namespace
     public:
         explicit FEventParms(UFunction* InFunction)
             : Function(InFunction)
-            , Buffer(InFunction ? std::max<size_t>(InFunction->ParmsSize, InFunction->GetPropertiesSize()) + sizeof(uint64_t) : 0)
+            , Buffer(InFunction ? FMath::Max<size_t>(InFunction->ParmsSize, InFunction->GetPropertiesSize()) + sizeof(uint64_t) : 0)
         {
             if (Function)
             {

@@ -17,8 +17,6 @@
 #include "UObject/ScriptInterface.h"
 #include "UObject/UObjectIterator.h"
 
-#include <algorithm>
-
 namespace
 {
     // The curve rows ItemsToGrant uses are playlist game data (AthenaCompositeGD_Barrier's Lava.WoodTick.Time: 3 at
@@ -141,7 +139,7 @@ void UFortGameplayAbilityAthena_PeriodicItemGrant::AwardItem(int32_t Index)
         }
     }
     const int32_t MaxAmount = static_cast<int32_t>(Info.MaxAmount.GetValueAtLevel(GrantCurveLevel));
-    const int32_t Amount = std::min(static_cast<int32_t>(Info.AmountToGive.GetValueAtLevel(GrantCurveLevel)), MaxAmount - Held);
+    const int32_t Amount = FMath::Min(static_cast<int32_t>(Info.AmountToGive.GetValueAtLevel(GrantCurveLevel)), MaxAmount - Held);
     if (Amount > 0)
     {
         UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface>(Controller, nullptr), Item, Amount, false);

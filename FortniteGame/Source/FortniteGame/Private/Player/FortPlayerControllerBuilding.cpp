@@ -32,7 +32,6 @@
 #include "UObject/UObjectIterator.h"
 #include "Weapons/FortWeapon.h"
 
-#include <algorithm>
 #include <cstring>
 #include <tuple>
 
@@ -274,7 +273,7 @@ bool AFortPlayerController::ValidateBuildingClassData(FBuildingClassData& Buildi
     {
         return false;
     }
-    BuildingClassData.UpgradeLevel = std::max<int32_t>(BuildingClassData.UpgradeLevel, Default->CurrentBuildingLevel);
+    BuildingClassData.UpgradeLevel = FMath::Max<int32_t>(BuildingClassData.UpgradeLevel, Default->CurrentBuildingLevel);
     return true;
 }
 

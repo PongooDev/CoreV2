@@ -64,7 +64,7 @@ struct FPropertyOverrideRepl
     // UE's containers relocate elements bitwise; the source is left empty.
     FPropertyOverrideRepl(FPropertyOverrideRepl&& Other) noexcept
     {
-        memcpy(static_cast<void*>(this), &Other, sizeof(FPropertyOverrideRepl));
+        FMemory::Memcpy(static_cast<void*>(this), &Other, sizeof(FPropertyOverrideRepl));
         new (&Other.PropertyScopedName) FString();
         new (&Other.PropertyData) FString();
         new (&Other.ReferenceObjs) TSet<FObjectKey>();

@@ -20,7 +20,6 @@
 #include "StatManager.h"
 #include "Templates/Casts.h"
 
-#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cwchar>
@@ -265,9 +264,9 @@ namespace
         FAthenaMatchStats& Stats = Report->GetMatchStats();
         Stats.SetStat(FAthenaMatchStats::StatPlace(), Place);
         Stats.SetStat(FAthenaMatchStats::StatTotalPlayers(), TotalPlayers);
-        Stats.SetStat(FAthenaMatchStats::StatSecondsAlive(), std::max<int32_t>(AthenaState->SecondsAlive, 0));
-        Stats.SetStat(FAthenaMatchStats::StatKills(), std::max(AthenaState->GetKills(), 0));
-        Stats.SetStat(FAthenaMatchStats::StatDowns(), AFortPlayerStateAthena::HasDownScore() ? std::max<int32_t>(AthenaState->DownScore, 0) : 0);
+        Stats.SetStat(FAthenaMatchStats::StatSecondsAlive(), FMath::Max<int32_t>(AthenaState->SecondsAlive, 0));
+        Stats.SetStat(FAthenaMatchStats::StatKills(), FMath::Max(AthenaState->GetKills(), 0));
+        Stats.SetStat(FAthenaMatchStats::StatDowns(), AFortPlayerStateAthena::HasDownScore() ? FMath::Max<int32_t>(AthenaState->DownScore, 0) : 0);
         Stats.SetStat(FAthenaMatchStats::StatAssists(), CountAssists(AthenaState));
         // The materials a player harvests count in the player state's stats (AFortPlayerStateZone::ModifyStat with the
         // resource's AccumulatingStatType); the StatManager's WoodAcquired ... MetalAcquired are never added to.
@@ -286,7 +285,7 @@ namespace
             // the bullets in each, 2.1 0x2A35D0).
             const int32_t ShotsFired = Manager->GetStatValueForAllSources(L"Ranged.Bullets.Fired", Match) + Manager->GetStatValueForAllSources(L"Ranged.Fire", Match);
             // Every hit on a player counts in both, a hit on a bot only in the zone stats (CountRangedHits).
-            const int32_t Hits = std::max(Manager->GetStatValueForAllSources(L"Ranged.Hit.Hostile", Match), CountRangedHits(Manager, Match));
+            const int32_t Hits = FMath::Max(Manager->GetStatValueForAllSources(L"Ranged.Hit.Hostile", Match), CountRangedHits(Manager, Match));
             const int32_t Headshots = Manager->GetStatValue(FName(L"Headshots"), Match);
             const int32_t UsedWood = Manager->GetStatValue(FName(L"WoodExpended"), Match);
             const int32_t UsedStone = Manager->GetStatValue(FName(L"StoneExpended"), Match);
@@ -298,8 +297,8 @@ namespace
             Stats.SetStat(FAthenaMatchStats::StatDamageTaken(), Manager->GetStatValue(FName(L"DamageReceived"), Match));
             Stats.SetStat(FAthenaMatchStats::StatRangedShots(), ShotsFired);
             Stats.SetStat(FAthenaMatchStats::StatRangedHit(), Hits);
-            Stats.SetStat(FAthenaMatchStats::StatRangedMiss(), std::max(ShotsFired - Hits, 0));
-            Stats.SetStat(FAthenaMatchStats::StatAccuracy(), ShotsFired > 0 ? std::clamp(static_cast<float>(Hits) / static_cast<float>(ShotsFired), 0.0f, 1.0f) : 0.0f);
+            Stats.SetStat(FAthenaMatchStats::StatRangedMiss(), FMath::Max(ShotsFired - Hits, 0));
+            Stats.SetStat(FAthenaMatchStats::StatAccuracy(), ShotsFired > 0 ? FMath::Clamp(static_cast<float>(Hits) / static_cast<float>(ShotsFired), 0.0f, 1.0f) : 0.0f);
             Stats.SetStat(FAthenaMatchStats::StatTravelDistanceGround(), Manager->GetStatValue(FName(L"Travel.Distance.Ground"), Match));
             Stats.SetStat(FAthenaMatchStats::StatUsedWood(), UsedWood);
             Stats.SetStat(FAthenaMatchStats::StatUsedStone(), UsedStone);
@@ -317,12 +316,12 @@ namespace
         const bool bStatSlots = FAthenaMatchStats::HasStatSlots();
         if (bStatSlots)
         {
-            const int32_t Kills = std::max(AthenaState->GetKills(), 0);
+            const int32_t Kills = FMath::Max(AthenaState->GetKills(), 0);
             Stats.SetStat(EAthenaMatchStat::Placement, Place);
-            Stats.SetStat(EAthenaMatchStat::SecondsAlive, std::max<int32_t>(AthenaState->SecondsAlive, 0));
+            Stats.SetStat(EAthenaMatchStat::SecondsAlive, FMath::Max<int32_t>(AthenaState->SecondsAlive, 0));
             Stats.SetStat(EAthenaMatchStat::PersonalElimination, Kills);
-            Stats.SetStat(EAthenaMatchStat::TeamEliminations, AFortPlayerStateAthena::HasTeamKillScore() ? std::max<int32_t>(AthenaState->TeamKillScore, Kills) : Kills);
-            Stats.SetStat(EAthenaMatchStat::Downs, AFortPlayerStateAthena::HasDownScore() ? std::max<int32_t>(AthenaState->DownScore, 0) : 0);
+            Stats.SetStat(EAthenaMatchStat::TeamEliminations, AFortPlayerStateAthena::HasTeamKillScore() ? FMath::Max<int32_t>(AthenaState->TeamKillScore, Kills) : Kills);
+            Stats.SetStat(EAthenaMatchStat::Downs, AFortPlayerStateAthena::HasDownScore() ? FMath::Max<int32_t>(AthenaState->DownScore, 0) : 0);
             Stats.SetStat(EAthenaMatchStat::Assists, CountAssists(AthenaState));
             Stats.SetStat(EAthenaMatchStat::GatheredWood, GatheredWood);
             Stats.SetStat(EAthenaMatchStat::GatheredStone, GatheredStone);
@@ -375,7 +374,7 @@ namespace
             Value(FAthenaMatchStats::StatAssists()), Value(FAthenaMatchStats::StatRevives()), Value(FAthenaMatchStats::StatDamageDealtToHostiles()),
             Value(FAthenaMatchStats::StatDamageDealtToFriends()), Value(FAthenaMatchStats::StatDamageDealtToStructures()), Value(FAthenaMatchStats::StatDamageTaken()),
             Value(FAthenaMatchStats::StatRangedShots()), Value(FAthenaMatchStats::StatRangedHit()), Value(FAthenaMatchStats::StatRangedMiss()),
-            std::max(Value(FAthenaMatchStats::StatCriticalShots()), Value(FAthenaMatchStats::StatCriticalHitsToHostiles())),
+            FMath::Max(Value(FAthenaMatchStats::StatCriticalShots()), Value(FAthenaMatchStats::StatCriticalHitsToHostiles())),
             Value(FAthenaMatchStats::StatTravelDistanceGround()), Value(FAthenaMatchStats::StatMaterialsGathered()), Value(FAthenaMatchStats::StatMaterialsUsed()));
     }
 }
@@ -398,8 +397,8 @@ void AFortPlayerController::SendMatchStatsForPlayer()
 
     UWorld* World = GetWorld();
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    const int32_t Place = std::max<int32_t>(AthenaState->Place, 0);
-    const int32_t TotalPlayers = std::max(GameState && AFortGameStateAthena::HasTotalPlayers() ? static_cast<int32_t>(GameState->TotalPlayers) : 0, Place);
+    const int32_t Place = FMath::Max<int32_t>(AthenaState->Place, 0);
+    const int32_t TotalPlayers = FMath::Max(GameState && AFortGameStateAthena::HasTotalPlayers() ? static_cast<int32_t>(GameState->TotalPlayers) : 0, Place);
 
     // From 1.11 the team's place goes on its own, once there is one; 1.10's stats hold it and wait for it.
     const bool bTeamStatsApart = UAthenaPlayerMatchReport::HasTeamStats() && AFortPlayerControllerAthena::FindStaticFunction_ClientSendTeamStatsForPlayer();

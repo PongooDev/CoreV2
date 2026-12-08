@@ -84,7 +84,7 @@ namespace
             const uintptr_t End = Finder::FunctionStart(Body) == Body ? Finder::FunctionEnd(Body) : 0;
             for (uintptr_t At = Body; End && At + sizeof(Store) <= End; ++At)
             {
-                if (memcmp(reinterpret_cast<const void*>(At), Store, sizeof(Store)) != 0)
+                if (FMemory::Memcmp(reinterpret_cast<const void*>(At), Store, sizeof(Store)) != 0)
                 {
                     continue;
                 }

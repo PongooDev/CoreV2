@@ -159,7 +159,7 @@ public:
             if (bIsAlreadyInSet)
             {
                 Elements[ExistingId].Value.~InElementType();
-                memcpy(static_cast<void*>(&Elements[ExistingId].Value), &Element.Value, sizeof(InElementType));
+                FMemory::Memcpy(static_cast<void*>(&Elements[ExistingId].Value), &Element.Value, sizeof(InElementType));
                 Elements.RemoveAtUninitialized(ElementId);
                 ElementId = ExistingId;
             }

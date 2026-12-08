@@ -14,7 +14,6 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 
-#include <algorithm>
 #include <tuple>
 #include <vector>
 
@@ -92,7 +91,7 @@ bool AFortPlayerControllerDeployableBase::MoveItemToPlot(ADeployableBasePlot* Pl
 {
     AFortInventory* PlotInventory = Plot->PlotInventory;
     FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
-    const int32_t Moving = std::min(Count, static_cast<int32_t>(ItemEntry.Count));
+    const int32_t Moving = FMath::Min(Count, static_cast<int32_t>(ItemEntry.Count));
     if (!PlotInventory || Moving <= 0)
     {
         return false;
@@ -108,7 +107,7 @@ bool AFortPlayerControllerDeployableBase::MoveItemFromPlot(ADeployableBasePlot* 
     AFortInventory* PlotInventory = Plot->PlotInventory;
     AFortInventory* Inventory = WorldInventory;
     FFortItemEntry& ItemEntry = PlotItem->ItemEntry;
-    const int32_t Moving = std::min(Count, static_cast<int32_t>(ItemEntry.Count));
+    const int32_t Moving = FMath::Min(Count, static_cast<int32_t>(ItemEntry.Count));
     if (!PlotInventory || !Inventory || Moving <= 0)
     {
         return false;

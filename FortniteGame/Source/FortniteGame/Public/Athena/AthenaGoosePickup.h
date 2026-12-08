@@ -36,7 +36,7 @@ struct FGoosePickupSpawnInfo
     FName GetLootTableName() const
     {
         FName Name;
-        std::memcpy(&Name, LootTableName, sizeof(Name));
+        FMemory::Memcpy(&Name, LootTableName, sizeof(Name));
         return Name;
     }
 };

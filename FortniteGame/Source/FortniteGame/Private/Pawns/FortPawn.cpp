@@ -26,7 +26,6 @@
 #include "Weapons/FortWeapon.h"
 #include "Weapons/FortWeaponRangedMountedCannon.h"
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -86,7 +85,7 @@ void AFortPawn::Die(const FGameplayTag& DeathReason, AController* KillerControll
     // The tag goes by value in rdx (1.10's ForceKill: "mov rdx, [rax+180h]"), as its FName's 8 bytes.
     static_assert(sizeof(FGameplayTag) == sizeof(uint64_t));
     uint64_t Reason = 0;
-    std::memcpy(&Reason, &DeathReason, sizeof(Reason));
+    FMemory::Memcpy(&Reason, &DeathReason, sizeof(Reason));
     using FDie = void (*)(AFortPawn*, uint64_t, AController*, AActor*);
     reinterpret_cast<FDie>((*reinterpret_cast<void***>(this))[Index])(this, Reason, KillerController, KillerActor);
 }
@@ -309,18 +308,18 @@ bool AFortPawn::ForceMaxHealth(float NewMaxHealth)
     // comes down to it, as the game's own change of maximum does.
     FFortGameplayAttributeData& HealthData = Set->Health;
     bool bChanged = false;
-    if (FFortGameplayAttributeData::HasMaximum() && std::fabs(HealthData.Maximum - NewMaxHealth) > 0.5f)
+    if (FFortGameplayAttributeData::HasMaximum() && FMath::Abs(HealthData.Maximum - NewMaxHealth) > 0.5f)
     {
         HealthData.Maximum = NewMaxHealth;
         bChanged = true;
     }
     if (HealthData.CurrentValue > NewMaxHealth || HealthData.BaseValue > NewMaxHealth)
     {
-        HealthData.CurrentValue = std::min(static_cast<float>(HealthData.CurrentValue), NewMaxHealth);
-        HealthData.BaseValue = std::min(static_cast<float>(HealthData.BaseValue), NewMaxHealth);
+        HealthData.CurrentValue = FMath::Min(static_cast<float>(HealthData.CurrentValue), NewMaxHealth);
+        HealthData.BaseValue = FMath::Min(static_cast<float>(HealthData.BaseValue), NewMaxHealth);
         bChanged = true;
     }
-    if (std::fabs(MaxHealthData.CurrentValue - NewMaxHealth) > 0.5f)
+    if (FMath::Abs(MaxHealthData.CurrentValue - NewMaxHealth) > 0.5f)
     {
         MaxHealthData.CurrentValue = NewMaxHealth;
         bChanged = true;
@@ -348,18 +347,18 @@ bool AFortPawn::ForceMaxShield(float NewMaxShield)
     FFortGameplayAttributeData& MaxShieldData = Set->Shield;
     FFortGameplayAttributeData& ShieldData = Set->CurrentShield;
     bool bChanged = false;
-    if (FFortGameplayAttributeData::HasMaximum() && std::fabs(ShieldData.Maximum - NewMaxShield) > 0.5f)
+    if (FFortGameplayAttributeData::HasMaximum() && FMath::Abs(ShieldData.Maximum - NewMaxShield) > 0.5f)
     {
         ShieldData.Maximum = NewMaxShield;
         bChanged = true;
     }
     if (ShieldData.CurrentValue > NewMaxShield || ShieldData.BaseValue > NewMaxShield)
     {
-        ShieldData.CurrentValue = std::min(static_cast<float>(ShieldData.CurrentValue), NewMaxShield);
-        ShieldData.BaseValue = std::min(static_cast<float>(ShieldData.BaseValue), NewMaxShield);
+        ShieldData.CurrentValue = FMath::Min(static_cast<float>(ShieldData.CurrentValue), NewMaxShield);
+        ShieldData.BaseValue = FMath::Min(static_cast<float>(ShieldData.BaseValue), NewMaxShield);
         bChanged = true;
     }
-    if (std::fabs(MaxShieldData.CurrentValue - NewMaxShield) > 0.5f)
+    if (FMath::Abs(MaxShieldData.CurrentValue - NewMaxShield) > 0.5f)
     {
         MaxShieldData.CurrentValue = NewMaxShield;
         bChanged = true;
@@ -382,7 +381,7 @@ bool AFortPawn::SetShield(float NewShield)
     {
         return false;
     }
-    const float Value = std::clamp(NewShield, 0.0f, std::max(0.0f, static_cast<float>(Set->Shield.CurrentValue)));
+    const float Value = FMath::Clamp(NewShield, 0.0f, FMath::Max(0.0f, static_cast<float>(Set->Shield.CurrentValue)));
     // 6.01+: Epic's AFortPawn::SetShield (9.10 CL-6573057 RVA 0x17EF850) is SetNumericAttributeBase(CurrentShield) on
     // the pawn's ability system, which moves CurrentShield's aggregator when it has one. The damage execution captures
     // CurrentShield through that aggregator to split a hit into ShieldDamage and Damage, and

@@ -29,7 +29,6 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
-#include <algorithm>
 #include <vector>
 
 // The spray decal (4.0, sprays below). An ABuildingSMActor in the game; only the fade is called.
@@ -390,7 +389,7 @@ void AFortPlayerController::ServerPlaySprayItem_Implementation(UAthenaSprayItemD
     // A spray triggered with fort.NumSpraysAlivePerPlayer already on the map fades the oldest out.
     UpdateActiveSprayInstances();
     TArray<AFortSprayDecalInstance*>& Active = ActiveSprayInstances;
-    const int32_t MaxSprays = std::max(CVarNumSpraysAlivePerPlayer.GetValueOnGameThread(), 1);
+    const int32_t MaxSprays = FMath::Max(CVarNumSpraysAlivePerPlayer.GetValueOnGameThread(), 1);
     while (Active.Num() >= MaxSprays)
     {
         AFortSprayDecalInstance* Oldest = Active[0];
@@ -571,7 +570,7 @@ AActor* AFortPlayerController::SpawnToyInstance(UClass* ToyClass, const FTransfo
         break;
     }
 
-    const int32_t MaxToys = std::max(CVarNumToysAlivePerPlayer.GetValueOnGameThread(), 1);
+    const int32_t MaxToys = FMath::Max(CVarNumToysAlivePerPlayer.GetValueOnGameThread(), 1);
     while (Active.Num() >= MaxToys)
     {
         AActor* Oldest = Active[0];

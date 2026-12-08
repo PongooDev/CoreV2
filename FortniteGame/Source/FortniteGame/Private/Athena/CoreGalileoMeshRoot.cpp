@@ -346,7 +346,7 @@ void FCoreGalileoMeshRoot::HandleCalendarEvent(const FString& EventName, double 
     }
     const FDateTime Start{ Now.Ticks - static_cast<int64_t>(TimeSinceBegin * TicksPerSecond) };
     // An admin's new time moves a show this match hasn't started; one under way plays on.
-    if (Show.bStartKnown && (Show.NextStep > 0 || std::abs(Start.SecondsSince(Show.Start)) < 5.0))
+    if (Show.bStartKnown && (Show.NextStep > 0 || FMath::Abs(Start.SecondsSince(Show.Start)) < 5.0))
     {
         return;
     }

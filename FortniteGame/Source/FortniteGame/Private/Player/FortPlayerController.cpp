@@ -338,7 +338,7 @@ namespace
     std::wstring QueryEscape(const std::wstring& Text)
     {
         const int32_t Wide = static_cast<int32_t>(Text.size());
-        std::string Utf8(static_cast<size_t>(std::max(WideCharToMultiByte(CP_UTF8, 0, Text.c_str(), Wide, nullptr, 0, nullptr, nullptr), 0)), '\0');
+        std::string Utf8(static_cast<size_t>(FMath::Max(WideCharToMultiByte(CP_UTF8, 0, Text.c_str(), Wide, nullptr, 0, nullptr, nullptr), 0)), '\0');
         if (!Utf8.empty())
         {
             WideCharToMultiByte(CP_UTF8, 0, Text.c_str(), Wide, Utf8.data(), static_cast<int32_t>(Utf8.size()), nullptr, nullptr);

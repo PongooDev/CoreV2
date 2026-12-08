@@ -93,7 +93,7 @@ namespace
         if (Count > 0)
         {
             Array->Add(Count, ElementSize);
-            std::memcpy(Array->GetData(), Source, static_cast<size_t>(Count) * ElementSize);
+            FMemory::Memcpy(Array->GetData(), Source, static_cast<size_t>(Count) * ElementSize);
         }
         return true;
     }
@@ -125,15 +125,16 @@ namespace
     {
         const auto Across = [](float Value)
         {
-            int32_t Cells = RoundToInt(std::fabs(Value)) + 256;
+            int32_t Cells = RoundToInt(FMath::Abs(Value)) + 256;
             Cells -= Cells % 512;
             return static_cast<float>(static_cast<int32_t>(static_cast<float>(Cells) * SignOf(Value)));
         };
-        const int32_t Up = 384 * ((RoundToInt(std::fabs(Location.Z)) + 192) / 384);
+        const int32_t Up = 384 * ((RoundToInt(FMath::Abs(Location.Z)) + 192) / 384);
         return FVector(Across(Location.X), Across(Location.Y), static_cast<float>(static_cast<int32_t>(static_cast<float>(Up) * SignOf(Location.Z))));
     }
 
     // 8.51 0x18465A0: a scale axis kept within CreativeMoveTool.MovingFreely_ScaleMin/Max, on the side of Previous.
+    // FMath::Min(Scale, Bound) keeps minss's NaN case (a NaN Scale gives the bound), as fmin(Bound, Scale) did.
     float ClampScale(float Previous, float Scale)
     {
         const float Min = ConsoleFloat(L"CreativeMoveTool.MovingFreely_ScaleMin", 0.333f);
@@ -142,15 +143,15 @@ namespace
         {
             if (Scale >= Min)
             {
-                return std::fmin(Max, Scale);
+                return FMath::Min(Scale, Max);
             }
-            return Scale < -Max ? -Max : std::fmin(-Min, Scale);
+            return Scale < -Max ? -Max : FMath::Min(Scale, -Min);
         }
         if (Scale > -Min)
         {
-            return Scale < Min ? Min : std::fmin(Max, Scale);
+            return Scale < Min ? Min : FMath::Min(Scale, Max);
         }
-        return Scale < -Max ? -Max : std::fmin(-Min, Scale);
+        return Scale < -Max ? -Max : FMath::Min(Scale, -Min);
     }
 
     FBox ComponentsBoundingBox(AActor* Actor, bool bNonColliding)
@@ -229,7 +230,7 @@ namespace
         using FConfigure = void* (*)(void*, FName, bool, const TArray<AActor*>*, bool, UObject*);
         reinterpret_cast<FConfigure>(Natives::KismetSystemLibrary_ConfigureCollisionParams)(QueryParams, FName(), false, &IgnoredActors, false, nullptr);
         uint8_t ResponseParams[32];
-        std::memset(ResponseParams, Response, sizeof(ResponseParams));
+        FMemory::Memset(ResponseParams, Response, sizeof(ResponseParams));
 
         const int32_t HitSize = HitStruct->GetStructureSize();
         const auto Read = [&](const uint8_t* Hit)
@@ -238,7 +239,7 @@ namespace
             Result.bHit = true;
             Result.ImpactPoint = *reinterpret_cast<const FVector*>(Hit + ImpactPointProperty->GetOffset_ForInternal());
             FWeakObjectPtr Weak;
-            std::memcpy(&Weak, Hit + ActorProperty->GetOffset_ForInternal(), sizeof(Weak));
+            FMemory::Memcpy(&Weak, Hit + ActorProperty->GetOffset_ForInternal(), sizeof(Weak));
             Result.Actor = Cast<AActor>(Weak.Get());
             return Result;
         };
@@ -260,7 +261,7 @@ namespace
             // FHitResult's constructor leaves Time at 1 (and the weak pointers unset).
             *reinterpret_cast<float*>(OutHit.GetData() + 8) = 1.0f;
             const FWeakObjectPtr None;
-            std::memcpy(OutHit.GetData() + ActorProperty->GetOffset_ForInternal(), &None, sizeof(None));
+            FMemory::Memcpy(OutHit.GetData() + ActorProperty->GetOffset_ForInternal(), &None, sizeof(None));
             using FSingleTrace = bool (*)(UWorld*, void*, const FVector*, const FVector*, uint8_t, const void*, const void*);
             reinterpret_cast<FSingleTrace>(Natives::UWorld_LineTraceSingleByChannel)(World, OutHit.GetData(), &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams);
             FTraceHit& Hit = Hits[Hits.Add(Read(OutHit.GetData()))];
@@ -363,7 +364,7 @@ UClass* FActorTemplateRecord::GetActorClass() const
 {
     FWeakObjectPtr Weak;
     static_assert(sizeof(Weak) == sizeof(ActorClassWeak));
-    std::memcpy(&Weak, ActorClassWeak, sizeof(Weak));
+    FMemory::Memcpy(&Weak, ActorClassWeak, sizeof(Weak));
     if (UClass* const Class = Cast<UClass>(Weak.Get()))
     {
         return Class;
@@ -465,7 +466,7 @@ void AFortCreativeMoveTool::CalculateBounds(FTransform& OutSelectionToWorld, FBo
         {
             const FTransform FirstTransform = First->GetTransform();
             OutSelectionToWorld.Translation = FirstTransform.Translation;
-            OutSelectionToWorld.Scale3D = FVector(std::fabs(FirstTransform.Scale3D.X), std::fabs(FirstTransform.Scale3D.Y), std::fabs(FirstTransform.Scale3D.Z));
+            OutSelectionToWorld.Scale3D = FVector(FMath::Abs(FirstTransform.Scale3D.X), FMath::Abs(FirstTransform.Scale3D.Y), FMath::Abs(FirstTransform.Scale3D.Z));
             break;
         }
     }
@@ -537,7 +538,7 @@ void AFortCreativeMoveTool::StartInteracting(const TArray<AActor*>& Actors)
         FVector Scale = Actor->GetActorScale3D();
         if (IsChildOf(Actor, BuildingActorClass))
         {
-            const float Baseline = 1.0f / std::fabs(static_cast<ABuildingActor*>(Actor)->BaselineScale);
+            const float Baseline = 1.0f / FMath::Abs(static_cast<ABuildingActor*>(Actor)->BaselineScale);
             Scale = Scale * Baseline;
         }
         FVector& Modifier = ScaleModifier;
@@ -564,7 +565,7 @@ void AFortCreativeMoveTool::StartInteracting(const TArray<AActor*>& Actors)
         }
         else
         {
-            Info.OriginalRelevancyDistance = std::sqrt(static_cast<float>(Actor->NetCullDistanceSquared));
+            Info.OriginalRelevancyDistance = FMath::Sqrt(static_cast<float>(Actor->NetCullDistanceSquared));
         }
         Info.bWasDormant = Actor->NetDormancy > DORM_Awake;
         if (Info.bWasDormant)
@@ -765,7 +766,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
     ULevel* Level = nullptr;
     if (VolumeManager)
     {
-        const FVector Top(TargetTransform.Translation.X, TargetTransform.Translation.Y, TargetTransform.Translation.Z + std::fabs(Bounds.Max.Z - Bounds.Min.Z));
+        const FVector Top(TargetTransform.Translation.X, TargetTransform.Translation.Y, TargetTransform.Translation.Z + FMath::Abs(Bounds.Max.Z - Bounds.Min.Z));
         AFortVolume* Volume = VolumeManager->GetVolumeForLocation(Top);
         if (!Volume && bForPreviewing)
         {
@@ -776,7 +777,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
             // stripped (the cvar is only registered), so Epic's later handling can't be read: a preview copy
             // takes the original's island volume (its budget and streamed level).
             const FVector SourceLocation = ActorToSpawn->GetTransform().Translation;
-            Volume = VolumeManager->GetVolumeForLocation(FVector(SourceLocation.X, SourceLocation.Y, SourceLocation.Z + std::fabs(Bounds.Max.Z - Bounds.Min.Z)));
+            Volume = VolumeManager->GetVolumeForLocation(FVector(SourceLocation.X, SourceLocation.Y, SourceLocation.Z + FMath::Abs(Bounds.Max.Z - Bounds.Min.Z)));
         }
         if (!Volume)
         {

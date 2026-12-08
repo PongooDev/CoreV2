@@ -5378,7 +5378,7 @@ namespace
         FString Reply;
         for (int32_t Index = 0; Index < Kind.NumStages && Index < Applied.Multipliers.Num(); ++Index)
         {
-            Reply += (Index == 0 ? TEXT("") : TEXT(", ")) + FString(Kind.Stages[Index].What) + TEXT(" ") + FString::FromInt(static_cast<int32_t>(std::lround(Applied.Multipliers[Index] * 100.0f))) + TEXT("%");
+            Reply += (Index == 0 ? TEXT("") : TEXT(", ")) + FString(Kind.Stages[Index].What) + TEXT(" ") + FString::FromInt(static_cast<int32_t>(FMath::RoundHalfFromZero(Applied.Multipliers[Index] * 100.0f))) + TEXT("%");
         }
         for (const FString& Note : Applied.Notes)
         {

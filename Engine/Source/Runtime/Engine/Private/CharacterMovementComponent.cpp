@@ -17,7 +17,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-#include <algorithm>
 #include <unordered_map>
 
 DEFINE_LOG_CATEGORY_STATIC(LogCharacterMovement, Log, All);
@@ -122,7 +121,7 @@ void UCharacterMovementComponent::ReportClientError(float TimeStamp, const FVect
     if ((bPlaceable && LocDiff.SizeSquared() > MaxPositionErrorSquared) || bModeDiffers)
     {
         ++Stats.Errors;
-        Stats.MaxError = std::max(Stats.MaxError, bPlaceable ? LocDiff.Size() : 0.0f);
+        Stats.MaxError = FMath::Max(Stats.MaxError, bPlaceable ? LocDiff.Size() : 0.0f);
 
         // A shopping cart flipped between two angles as its rider got in or out (#336): the client's moves were in a seat's
         // mode (driving 17, passenger 18) while the server's pawn walked, unattached (an attached capsule returns above).

@@ -46,7 +46,7 @@ struct alignas(16) FMatrix
         for (int32_t Axis = 0; Axis < 3; ++Axis)
         {
             const float SquareSum = M[Axis][0] * M[Axis][0] + M[Axis][1] * M[Axis][1] + M[Axis][2] * M[Axis][2];
-            const float Scale = SquareSum - Tolerance >= 0.0f ? 1.0f / std::sqrt(SquareSum) : 1.0f;
+            const float Scale = SquareSum - Tolerance >= 0.0f ? 1.0f / FMath::Sqrt(SquareSum) : 1.0f;
             M[Axis][0] *= Scale;
             M[Axis][1] *= Scale;
             M[Axis][2] *= Scale;
@@ -59,7 +59,7 @@ static_assert(sizeof(FMatrix) == 0x40);
 // Epic's FQuat(const FMatrix&): the rotation of a matrix without scale (identity when an axis has none).
 inline FQuat QuatFromMatrix(const FMatrix& M)
 {
-    const auto IsNearlyZero = [](const FVector& V) { return std::fabs(V.X) <= 1.e-4f && std::fabs(V.Y) <= 1.e-4f && std::fabs(V.Z) <= 1.e-4f; };
+    const auto IsNearlyZero = [](const FVector& V) { return FMath::Abs(V.X) <= 1.e-4f && FMath::Abs(V.Y) <= 1.e-4f && FMath::Abs(V.Z) <= 1.e-4f; };
     FQuat Result;
     if (IsNearlyZero(M.GetScaledAxis(0)) || IsNearlyZero(M.GetScaledAxis(1)) || IsNearlyZero(M.GetScaledAxis(2)))
     {
@@ -69,7 +69,7 @@ inline FQuat QuatFromMatrix(const FMatrix& M)
     const float Trace = M.M[0][0] + M.M[1][1] + M.M[2][2];
     if (Trace > 0.0f)
     {
-        const float InvS = 1.0f / std::sqrt(Trace + 1.0f);
+        const float InvS = 1.0f / FMath::Sqrt(Trace + 1.0f);
         const float S = 0.5f * InvS;
         Result.W = 0.5f * (1.0f / InvS);
         Result.X = (M.M[1][2] - M.M[2][1]) * S;
@@ -91,7 +91,7 @@ inline FQuat QuatFromMatrix(const FMatrix& M)
     const int32_t J = Next[I];
     const int32_t K = Next[J];
     float S = M.M[I][I] - M.M[J][J] - M.M[K][K] + 1.0f;
-    const float InvS = 1.0f / std::sqrt(S);
+    const float InvS = 1.0f / FMath::Sqrt(S);
     float Q[4];
     Q[I] = 0.5f * (1.0f / InvS);
     S = 0.5f * InvS;

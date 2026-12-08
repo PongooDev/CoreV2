@@ -743,7 +743,7 @@ void AFortPlayerPawn::ServerSendZiplineState_Implementation(const FZiplinePawnSt
         const bool bHasRideTimes = FZiplinePawnState::HasRideTimes();
         const float Began = bHasRideTimes ? static_cast<float>(State.TimeZipliningBegan) : 0.0f;
         const float EndedFromJump = bHasRideTimes ? static_cast<float>(State.TimeZipliningEndedFromJump) : 0.0f;
-        memcpy(&State, &InZiplineState, StateStruct->GetStructureSize());
+        FMemory::Memcpy(&State, &InZiplineState, StateStruct->GetStructureSize());
         UWorld* World = GetWorld();
         const float Now = World ? World->GetTimeSeconds() : 0.0f;
         if (bHasRideTimes)

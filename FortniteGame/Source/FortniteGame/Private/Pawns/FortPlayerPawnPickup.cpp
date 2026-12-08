@@ -383,7 +383,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
     }
     const FVector Velocity = Movement->Velocity;
     constexpr float KindaSmallNumber = 1.e-4f;
-    if (std::fabs(Velocity.X) <= KindaSmallNumber && std::fabs(Velocity.Y) <= KindaSmallNumber && std::fabs(Velocity.Z) <= KindaSmallNumber)
+    if (FMath::Abs(Velocity.X) <= KindaSmallNumber && FMath::Abs(Velocity.Y) <= KindaSmallNumber && FMath::Abs(Velocity.Z) <= KindaSmallNumber)
     {
         LogRefusal(EAutoPickupRefusal::Standing, this, OtherActor, std::format(L"the pawn isn't moving (velocity {:.1f}, {:.1f}, {:.1f})", Velocity.X, Velocity.Y, Velocity.Z));
         return;

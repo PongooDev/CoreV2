@@ -530,7 +530,7 @@ namespace
     int32_t GetPickupMaxStackSize(const FFortItemEntry& Entry)
     {
         const UFortItemDefinition* Definition = Entry.ItemDefinition;
-        return Definition ? std::max(static_cast<int32_t>(Definition->MaxStackSize), 1) : 1;
+        return Definition ? FMath::Max(static_cast<int32_t>(Definition->MaxStackSize), 1) : 1;
     }
 
     // Whether a pickup's toss is over. The toss (0x6622F0) sets TossState InProgress before it returns, but AtRest only
@@ -577,8 +577,8 @@ namespace
 
     uint64_t CombineCell(const UFortItemDefinition* Definition, const FVector& Location, int32_t OffsetX, int32_t OffsetY)
     {
-        const int64_t CellX = static_cast<int64_t>(std::floor(Location.X / CombineRadius)) + OffsetX;
-        const int64_t CellY = static_cast<int64_t>(std::floor(Location.Y / CombineRadius)) + OffsetY;
+        const int64_t CellX = static_cast<int64_t>(FMath::FloorToFloat(Location.X / CombineRadius)) + OffsetX;
+        const int64_t CellY = static_cast<int64_t>(FMath::FloorToFloat(Location.Y / CombineRadius)) + OffsetY;
         return reinterpret_cast<uintptr_t>(Definition) ^ (static_cast<uint64_t>(CellX) * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(CellY) * 0xC2B2AE3D27D4EB4Full);
     }
 
@@ -621,7 +621,7 @@ void AFortPickup::CombineItemEntries(TStructArray<FFortItemEntry>& Entries, AFor
     {
         FFortItemEntry& Entry = Entries[Index];
         const UFortItemDefinition* Definition = Entry.ItemDefinition;
-        const int32_t MaxStackSize = Definition && Inventory ? std::max(Inventory->GetMaxStackSize(Definition), 1) : GetPickupMaxStackSize(Entry);
+        const int32_t MaxStackSize = Definition && Inventory ? FMath::Max(Inventory->GetMaxStackSize(Definition), 1) : GetPickupMaxStackSize(Entry);
         for (int32_t Other = Index + 1; Other < Entries.Num() && Entry.Count < MaxStackSize; ++Other)
         {
             FFortItemEntry& Candidate = Entries[Other];
@@ -629,7 +629,7 @@ void AFortPickup::CombineItemEntries(TStructArray<FFortItemEntry>& Entries, AFor
             {
                 continue;
             }
-            const int32_t Moved = std::min<int32_t>(Candidate.Count, MaxStackSize - Entry.Count);
+            const int32_t Moved = FMath::Min<int32_t>(Candidate.Count, MaxStackSize - Entry.Count);
             Entry.Count = Entry.Count + Moved;
             Candidate.Count = Candidate.Count - Moved;
             if (Candidate.Count <= 0)
@@ -825,13 +825,13 @@ void AFortPickup::TossOntoFloor(const FVector& FloorLocation, AFortPawn* ItemOwn
     const float RestHeight = FMath::Max(Start.Z - (Origin.Z - Extent.Z), 0.0f);
     const FVector Target(FloorLocation.X, FloorLocation.Y, FloorLocation.Z + RestHeight);
     const float Rise = LaunchUpSpeed > 0.0f ? LaunchUpSpeed * LaunchUpSpeed / (2.0f * Gravity) : DefaultRise;
-    const float Apex = std::max(Start.Z, Target.Z) + Rise;
-    const float UpSpeed = std::sqrt(2.0f * Gravity * (Apex - Start.Z));
-    const float FallSpeed = std::sqrt(2.0f * Gravity * (Apex - Target.Z));
+    const float Apex = FMath::Max(Start.Z, Target.Z) + Rise;
+    const float UpSpeed = FMath::Sqrt(2.0f * Gravity * (Apex - Start.Z));
+    const float FallSpeed = FMath::Sqrt(2.0f * Gravity * (Apex - Target.Z));
     const float Restitution = FMath::Clamp(Movement->Bounciness * (1.0f - Movement->Friction), 0.0f, 0.9f);
     const float HopTime = 2.0f * FallSpeed / Gravity * Restitution / (1.0f - Restitution);
     const float FlyTime = (UpSpeed + FallSpeed) / Gravity;
-    const float Distance = std::sqrt(FMath::Square(Target.X - Start.X) + FMath::Square(Target.Y - Start.Y));
+    const float Distance = FMath::Sqrt(FMath::Square(Target.X - Start.X) + FMath::Square(Target.Y - Start.Y));
     const float Speed = Distance / (FlyTime + HopTime);
     const FVector Direction = Distance > 1.0f ? FVector((Target.X - Start.X) / Distance, (Target.Y - Start.Y) / Distance, 0.0f) : FVector(0.0f, 0.0f, 0.0f);
     const FVector LaunchVelocity(Direction.X * Speed, Direction.Y * Speed, UpSpeed);
@@ -1300,7 +1300,7 @@ void AFortPickup::FinishCombine(AFortPickup* Target)
     if (Target && Target->Role == ROLE_Authority && !Target->bPickedUp && !static_cast<FFortPickupLocationData&>(Target->PickupLocationData).CombineTarget && IsSameStack(this, Target))
     {
         FFortItemEntry& TargetEntry = Target->PrimaryPickupItemEntry;
-        Moved = std::clamp(GetPickupMaxStackSize(TargetEntry) - static_cast<int32_t>(TargetEntry.Count), 0, Count);
+        Moved = FMath::Clamp(GetPickupMaxStackSize(TargetEntry) - static_cast<int32_t>(TargetEntry.Count), 0, Count);
         if (Moved > 0)
         {
             TargetEntry.Count = TargetEntry.Count + Moved;
@@ -1674,7 +1674,7 @@ void AFortPickup::BroadcastOnPickup()
     const FFortPickupLocationData& LocationData = PickupLocationData;
     UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(PrimaryPickupItemEntry).ItemDefinition));
     const FVector Location = LocationData.LootFinalPosition;
-    std::vector<uint64_t> Storage((std::max<size_t>(Signature->ParmsSize, static_cast<size_t>(Signature->GetStructureSize())) + 7) / 8, 0);
+    std::vector<uint64_t> Storage((FMath::Max<size_t>(Signature->ParmsSize, static_cast<size_t>(Signature->GetStructureSize())) + 7) / 8, 0);
     uint8_t* Parms = reinterpret_cast<uint8_t*>(Storage.data());
     *reinterpret_cast<AFortPickup**>(Parms + Parameters[0]->GetOffset_ForInternal()) = this;
     *reinterpret_cast<AFortPawn**>(Parms + Parameters[1]->GetOffset_ForInternal()) = static_cast<AFortPawn*>(LocationData.PickupTarget);

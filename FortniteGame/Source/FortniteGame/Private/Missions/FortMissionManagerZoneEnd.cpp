@@ -368,7 +368,7 @@ namespace
 
         const int32_t ElementSize = TStructArray<FFortItemEntry>::ElementSize();
         FFortItemEntry* Entry = &Items[Items.Add(1, ElementSize)];
-        std::memset(Entry, 0, ElementSize);
+        FMemory::Memzero(Entry, ElementSize);
         FFortItemEntry::Construct(Entry, ItemDefinition, Count, 0);
     }
 }

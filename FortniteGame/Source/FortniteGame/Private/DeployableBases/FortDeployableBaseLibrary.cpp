@@ -25,8 +25,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-#include <algorithm>
-
 namespace
 {
     // An exec's parameters, stepped into a buffer laid out as the function's (arrays and structs included).
@@ -40,7 +38,7 @@ namespace
             {
                 return;
             }
-            Buffer.AddZeroed(static_cast<int32_t>(std::max<size_t>(Function->ParmsSize, Function->GetPropertiesSize()) + sizeof(uint64_t)));
+            Buffer.AddZeroed(static_cast<int32_t>(FMath::Max<size_t>(Function->ParmsSize, Function->GetPropertiesSize()) + sizeof(uint64_t)));
             Function->InitializeStruct(Buffer.GetData());
             for (UField* Field = Function->Children; Field; Field = Field->Next)
             {
@@ -153,7 +151,7 @@ namespace
                 {
                     continue;
                 }
-                UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ItemDefinition, Count, true, std::max<int32_t>(Entry.Level, 1));
+                UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ItemDefinition, Count, true, FMath::Max<int32_t>(Entry.Level, 1));
                 OutGiven += std::format(L"{}{} x{}", OutGiven.empty() ? L"" : L", ", ItemDefinition->GetName().ToStdString(), Count);
                 ++Given;
             }

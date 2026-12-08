@@ -24,7 +24,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
 #include <map>
 #include <vector>
 
@@ -804,7 +803,7 @@ void AFortGameStateZone::ScheduleRemoveGameplayVote(EFortVoteType VoteType)
     constexpr float EndedVoteSeconds = 2.0f;
     const bool bFailed = GetVoteResult(Vote->GetVoteArbitratorType(), Vote->GetNumVoteOptions(), Vote->GetMember_Voters()) <= 0;
     const bool bLockout = bFailed && Vote->GetFailedVoteLockOutDuration() > 0.0f;
-    const float Remain = bLockout ? std::max(Vote->GetFailedVoteLockOutDuration(), EndedVoteSeconds) : EndedVoteSeconds;
+    const float Remain = bLockout ? FMath::Max(Vote->GetFailedVoteLockOutDuration(), EndedVoteSeconds) : EndedVoteSeconds;
 
     const TWeakObjectPtr<AFortGameStateZone> WeakThis(this);
     World->GetTimerManager().SetTimer(Vote->GetMember_EndVoteTimerHandle(), FTimerDelegate::CreateLambda([WeakThis, VoteType, bLockout]()

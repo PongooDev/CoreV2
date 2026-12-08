@@ -3,10 +3,10 @@
 #include "GameThread.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
 #include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -63,7 +63,7 @@ namespace
             return false;
         }
         // The whole frame: InitializeStruct writes the Blueprint function's local variables too.
-        std::vector<uint8_t> Parms(std::max<size_t>(Update->ParmsSize, static_cast<size_t>(Update->GetStructureSize())), 0);
+        std::vector<uint8_t> Parms(FMath::Max<size_t>(Update->ParmsSize, static_cast<size_t>(Update->GetStructureSize())), 0);
         Update->InitializeStruct(Parms.data());
         MemberInfo->Struct->CopyScriptStruct(NewMemberInfo->ContainerPtrToValuePtr<void>(Parms.data()), MemberInfo->ContainerPtrToValuePtr<void>(Card));
         Card->ProcessEvent(Update, Parms.data());

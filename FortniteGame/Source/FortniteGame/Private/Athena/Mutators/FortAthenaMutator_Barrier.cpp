@@ -47,7 +47,7 @@ namespace
         const FRotator Rotation = Flight.FlightStartRotation;
         const float Distance = Flight.FlightSpeed * Flight.TimeTillFlightEnd;
         const FVector Start = Flight.FlightStartLocation;
-        return FVector(Start.X + std::cos(Rotation.Yaw * DegreesToRadians) * Distance, Start.Y + std::sin(Rotation.Yaw * DegreesToRadians) * Distance, Start.Z);
+        return FVector(Start.X + FMath::Cos(Rotation.Yaw * DegreesToRadians) * Distance, Start.Y + FMath::Sin(Rotation.Yaw * DegreesToRadians) * Distance, Start.Z);
     }
 
     // The island's ground under Location: the landscape the first blocking hits down from high over it reach. Hits on
@@ -312,7 +312,7 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
     const FVector Center = ClosestPointOnLine(FlatCenter, LineStart, LineEnd);
     const float Yaw = static_cast<FRotator>(MidLine.FlightStartRotation).Yaw * DegreesToRadians;
     // The wall's right: the two sides of the map.
-    const FVector Right(-std::sin(Yaw), std::cos(Yaw), 0.0f);
+    const FVector Right(-FMath::Sin(Yaw), FMath::Cos(Yaw), 0.0f);
     const float Distance = static_cast<FScalableFloat&>(ObjectiveDistanceFromWall).GetValueAtLevel(0.0f);
     const float ZOffset = static_cast<FScalableFloat&>(ObjectiveZOffset).GetValueAtLevel(0.0f);
     // Deep Fried's restaurants float over the lava: its ObjectiveZOffset (Barrier.Lava.Objective.Zoffset, 15) is in
@@ -347,7 +347,7 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
         // Without the grid's own query (it is reflected on every build with the mode), the nearest whole cell from the
         // world origin, which is where Athena's grid origin is in X and Y.
         const FVector Spot = Cell.IsValid ? FVector(Cell.GetCenter().X, Cell.GetCenter().Y, 0.0f)
-                                          : FVector(std::round(Wanted.X / BuildingCellSize) * BuildingCellSize, std::round(Wanted.Y / BuildingCellSize) * BuildingCellSize, 0.0f);
+                                          : FVector(FMath::RoundHalfFromZero(Wanted.X / BuildingCellSize) * BuildingCellSize, FMath::RoundHalfFromZero(Wanted.Y / BuildingCellSize) * BuildingCellSize, 0.0f);
         // Its floor (the pieces' tops are at its origin) on the first building level at or over the highest of the ground
         // under it (its corners, RestaurantHalfExtent each way, and its middle) and ObjectiveZOffset, so no part of it is
         // buried on a slope.
@@ -365,7 +365,7 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
         }
         // The level: the grid's own (its levels are 384 uu from GridOrigin's Z), the one whose bottom is at or over the floor wanted.
         const float WantedZ = FloorZ + (bFloating ? ZOffset * BuildingLevelHeight : ZOffset);
-        float LevelZ = std::ceil(WantedZ / BuildingLevelHeight) * BuildingLevelHeight;
+        float LevelZ = FMath::CeilToFloat(WantedZ / BuildingLevelHeight) * BuildingLevelHeight;
         const FBox Level = SupportSystem ? SupportSystem->K2_GetGridBoxFromWorldLoc(FVector(Spot.X, Spot.Y, WantedZ)) : FBox();
         if (Level.IsValid)
         {
@@ -374,7 +374,7 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
         Spots[Index] = Spot;
         LevelZs[Index] = LevelZ;
         // The mascot faces the barrier (and the other team's mascot across it).
-        FacingYaws[Index] = std::atan2(-Right.Y * Side, -Right.X * Side) * RadiansToDegrees;
+        FacingYaws[Index] = FMath::Atan2(-Right.Y * Side, -Right.X * Side) * RadiansToDegrees;
     }
     if (bFloating)
     {
@@ -429,13 +429,13 @@ void AFortAthenaMutator_Barrier::PlaceFloatingObjectives(float (&InOutLevelZ)[2]
     }
     else if (MaxZDiff > 0.0f && InOutLevelZ[High] - InOutLevelZ[1 - High] > MaxZDiff)
     {
-        InOutLevelZ[1 - High] += std::ceil((InOutLevelZ[High] - InOutLevelZ[1 - High] - MaxZDiff) / BuildingLevelHeight) * BuildingLevelHeight;
+        InOutLevelZ[1 - High] += FMath::CeilToFloat((InOutLevelZ[High] - InOutLevelZ[1 - High] - MaxZDiff) / BuildingLevelHeight) * BuildingLevelHeight;
     }
     for (float& LevelZ : InOutLevelZ)
     {
         if (MaxSpawnHeight > 0.0f && LevelZ > MaxSpawnHeight)
         {
-            LevelZ -= std::ceil((LevelZ - MaxSpawnHeight) / BuildingLevelHeight) * BuildingLevelHeight;
+            LevelZ -= FMath::CeilToFloat((LevelZ - MaxSpawnHeight) / BuildingLevelHeight) * BuildingLevelHeight;
         }
     }
     Log::Info(L"Food Fight: the restaurants float at Z {:.0f} and {:.0f} (ObjectiveZOffset {:.0f} levels, at most Z {:.0f}, {})", InOutLevelZ[0], InOutLevelZ[1],

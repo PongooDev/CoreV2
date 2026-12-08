@@ -123,6 +123,18 @@ TArray<AActor*> UKismetSystemLibrary::CapsuleOverlapActors(UObject* WorldContext
     return Params.Take<TArray<AActor*>>(L"OutActors");
 }
 
+TArray<AActor*> UKismetSystemLibrary::SphereOverlapActors(UObject* WorldContextObject, const FVector& SpherePos, float SphereRadius, const TArray<uint8_t>& ObjectTypes, UClass* ActorClassFilter, const TArray<AActor*>& ActorsToIgnore)
+{
+    UFunction* Function = FindStaticFunction_SphereOverlapActors();
+    Reflection::FParams Params(Function, true);
+    if (!Function || !WorldContextObject || !Params.Set(L"WorldContextObject", WorldContextObject) || !Params.Set(L"SpherePos", SpherePos) || !Params.Set(L"SphereRadius", SphereRadius)
+        || !Params.Set(L"ObjectTypes", ObjectTypes) || !Params.Set(L"ActorClassFilter", ActorClassFilter) || !Params.Set(L"ActorsToIgnore", ActorsToIgnore) || !Params.Call(StaticClass()->GetDefaultObject()))
+    {
+        return TArray<AActor*>();
+    }
+    return Params.Take<TArray<AActor*>>(L"OutActors");
+}
+
 bool UKismetSystemLibrary::K2_SetTimer(UObject* Object, const wchar_t* FunctionName, float Time, bool bLooping)
 {
     UFunction* Function = FindStaticFunction_K2_SetTimer();

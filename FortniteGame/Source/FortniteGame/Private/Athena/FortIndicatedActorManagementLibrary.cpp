@@ -1,0 +1,161 @@
+#include "pch.h"
+#include "Athena/FortIndicatedActorManagementLibrary.h"
+#include "Athena/FortPlayerControllerAthena.h"
+#include "Components/SceneComponent.h"
+#include "Finder.h"
+#include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Log.h"
+#include "Math/Vector.h"
+#include "Quests/FortQuestManager.h"
+#include "UObject/Class.h"
+#include "UObject/StructOnScope.h"
+#include "UObject/UnrealType.h"
+
+void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(AFortPlayerControllerAthena* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& IndicatedActorFilterDatas)
+{
+#if WITH_SERVER_CODE
+    // Best guess at the stripped body (12.00's exec 0x2671060 keeps only the parameters): each filter's overlap around
+    // the instigator's pawn (UKismetSystemLibrary::SphereOverlapActors), kept by the actors' own gameplay tags
+    // (IGameplayTagAssetInterface::HasAnyMatchingGameplayTags), each filter's actors added with its own data.
+    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    APawn* Pawn = InstigatingController ? InstigatingController->GetPawn() : nullptr;
+    USceneComponent* PawnRoot = Pawn ? Pawn->GetRootComponent() : nullptr;
+    if (!Component || !PawnRoot)
+    {
+        return;
+    }
+    const FVector Origin = PawnRoot->GetComponentLocation();
+    const TArray<AActor*> ActorsToIgnore{ Pawn };
+    for (int32_t FilterIndex = 0; FilterIndex < IndicatedActorFilterDatas.Num(); ++FilterIndex)
+    {
+        const FIndicatedActorDataWithFilter& Filter = IndicatedActorFilterDatas[FilterIndex];
+        const FGameplayTagContainer& Tags = Filter.IndicatedActorTags;
+        const TArray<AActor*> Found = UKismetSystemLibrary::SphereOverlapActors(InstigatingController, Origin, Filter.OverlapRadius, Filter.ObjectTypes, Filter.ActorClassFilter, ActorsToIgnore);
+        TArray<AActor*> Indicated;
+        for (AActor* Actor : Found)
+        {
+            FGameplayTagContainer OwnedTags;
+            UFortQuestManager::AppendOwnedGameplayTags(Actor, OwnedTags);
+            if (Actor && (Tags.Num() == 0 || OwnedTags.HasAny(Tags)))
+            {
+                Indicated.AddUnique(Actor);
+            }
+        }
+        Log::Info(L"IndicatedActorManagement: {} reveals {} of {} actors within {:.0f} for filter {}", InstigatingController->GetName().ToStdString(), Indicated.Num(), Found.Num(),
+            Filter.OverlapRadius, FilterIndex);
+        if (Indicated.Num() > 0)
+        {
+            Component->AddActorsToIndicatedList(Indicated, Filter.IndicatedActorData);
+        }
+    }
+#endif
+}
+
+void UFortIndicatedActorManagementLibrary::AddActorsToIndicatedList(AFortPlayerControllerAthena* InstigatingController, const TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData)
+{
+#if WITH_SERVER_CODE
+    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    if (Component)
+    {
+        TArray<AActor*> Actors = IndicatedActors;
+        Component->AddActorsToIndicatedList(Actors, IndicatedActorData);
+    }
+#endif
+}
+
+void UFortIndicatedActorManagementLibrary::RemoveActorFromIndicatedList(AFortPlayerControllerAthena* InstigatingController, AActor* IndicatedActor, uint8_t IndicatedType, bool bIncludeSquad)
+{
+#if WITH_SERVER_CODE
+    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    if (Component)
+    {
+        Component->RemoveActorFromIndicatedList(IndicatedActor, IndicatedType, bIncludeSquad);
+    }
+#endif
+}
+
+void UFortIndicatedActorManagementLibrary::RemoveGroupFromIndicatedList(AFortPlayerControllerAthena* InstigatingController, const FString& GroupIdentifier, uint8_t IndicatedType, bool bIncludeSquad)
+{
+#if WITH_SERVER_CODE
+    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    if (Component)
+    {
+        Component->RemoveGroupFromIndicatedList(GroupIdentifier, IndicatedType, bIncludeSquad);
+    }
+#endif
+}
+
+DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToIndicatedList)
+{
+    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    TStructArray<FIndicatedActorDataWithFilter> Z_Param_IndicatedActorFilterDatas;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_IndicatedActorFilterDatas);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    AddActorsInRadiusToIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActorFilterDatas);
+    P_NATIVE_END;
+    Z_Param_IndicatedActorFilterDatas.Empty();
+}
+
+DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToIndicatedList)
+{
+    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    TArray<AActor*> Z_Param_IndicatedActors;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_IndicatedActors);
+    FStructOnScope Z_Param_IndicatedActorData(FIndicatedActorData::StaticStruct());
+    P_STACK.StepCompiledIn<UStructProperty>(Z_Param_IndicatedActorData.GetStructMemory());
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    AddActorsToIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()));
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveActorFromIndicatedList)
+{
+    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    P_GET_OBJECT(AActor, Z_Param_IndicatedActor);
+    P_GET_PROPERTY(UByteProperty, Z_Param_IndicatedType);
+    P_GET_UBOOL(Z_Param_bIncludeSquad);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    RemoveActorFromIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActor, Z_Param_IndicatedType, Z_Param_bIncludeSquad);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveGroupFromIndicatedList)
+{
+    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    P_GET_PROPERTY(UStrProperty, Z_Param_GroupIdentifier);
+    P_GET_PROPERTY(UByteProperty, Z_Param_IndicatedType);
+    P_GET_UBOOL(Z_Param_bIncludeSquad);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    RemoveGroupFromIndicatedList(Z_Param_InstigatingController, Z_Param_GroupIdentifier, Z_Param_IndicatedType, Z_Param_bIncludeSquad);
+    P_NATIVE_END;
+}
+
+void UFortIndicatedActorManagementLibrary::HookNatives()
+{
+    // Stripped together. The Adds' stripped bodies only free their parameters' copies, which no stub check knows, so
+    // RemoveActorFromIndicatedList's exec, which ends in the shared empty function, stands for all four.
+    UFunction* RemoveActor = StaticClass() ? FindStaticFunction_RemoveActorFromIndicatedList() : nullptr;
+    UFunction* RemoveGroup = RemoveActor ? FindStaticFunction_RemoveGroupFromIndicatedList() : nullptr;
+    UFunction* AddActors = RemoveGroup ? FindStaticFunction_AddActorsToIndicatedList() : nullptr;
+    UFunction* AddActorsInRadius = AddActors ? FindStaticFunction_AddActorsInRadiusToIndicatedList() : nullptr;
+    if (!AddActorsInRadius || !FIndicatedActorDataWithFilter::StaticStruct() || !UFortControllerComponent_IndicatedActorManagement::StaticClass())
+    {
+        return;
+    }
+    if (!Finder::ExecRunsStub(RemoveActor))
+    {
+        Log::Info(L"Finder: UFortIndicatedActorManagementLibrary's natives are intact in this build");
+        return;
+    }
+    AddActorsInRadius->SetNativeFunc(&execAddActorsInRadiusToIndicatedList);
+    AddActors->SetNativeFunc(&execAddActorsToIndicatedList);
+    RemoveActor->SetNativeFunc(&execRemoveActorFromIndicatedList);
+    RemoveGroup->SetNativeFunc(&execRemoveGroupFromIndicatedList);
+    Log::Info(L"Hook UFortIndicatedActorManagementLibrary: AddActorsInRadiusToIndicatedList, AddActorsToIndicatedList, RemoveActorFromIndicatedList, RemoveGroupFromIndicatedList natives");
+}

@@ -29,6 +29,7 @@ class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
 class APhysicsObject;
 class UAthenaMarkerComponent;
+class UFortControllerComponent_IndicatedActorManagement;
 class UFortControllerComponent_MapDiscoverability;
 class UAthenaPlayerMatchReport;
 class UFortPlayerControllerAthenaXPComponent;
@@ -206,6 +207,9 @@ public:
     DefineUProperty(UAthenaMarkerComponent*, MarkerComponent)
     // 11.00 (Chapter 2): the player's map discovery.
     DefineOptionalUProperty(UFortControllerComponent_MapDiscoverability*, DiscoverabilityComponent)
+    // 12.00 (Chapter 2 Season 2): the actors the player is shown through walls (a shakedown's reveal).
+    DefineOptionalUProperty(UFortControllerComponent_IndicatedActorManagement*, IndicatedActorManagementComponent)
+    DefineUFunction(GetSquadMemberPlayerStates)
     // 8.00: the reboot van's resurrection component; 11.00's pawn-death handler ends with a call on it (see
     // Finder::StrippedAthenaPawnDiedIndex).
     DefineOptionalUProperty(UObject*, ResurrectionComponent)

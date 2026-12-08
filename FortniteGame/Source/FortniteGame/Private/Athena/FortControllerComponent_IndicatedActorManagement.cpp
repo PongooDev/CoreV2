@@ -1,0 +1,260 @@
+#include "pch.h"
+#include "Athena/FortControllerComponent_IndicatedActorManagement.h"
+#include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerStateAthena.h"
+#include "Components/SceneComponent.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
+#include "Log.h"
+#include "Math/Vector.h"
+#include "Natives.h"
+#include "ReflectionParams.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/StructOnScope.h"
+#include "UObject/UnrealType.h"
+
+#include <algorithm>
+
+FIndicatedActorInfoArray* UFortControllerComponent_IndicatedActorManagement::GetDeferredIndicatedActorList() const
+{
+    // 12.00's constructor (0x1ADEC30) builds both lists; 21.40 names the second DeferredIndicatedActorList (a plain TArray
+    // there). Its offset is IndicatedActorList's plus that struct's size, checked against the class's size.
+    FIndicatedActorInfoArray& List = GetMember_IndicatedActorList();
+    const ptrdiff_t Offset = reinterpret_cast<uint8_t*>(&List) - reinterpret_cast<const uint8_t*>(this);
+    const int32_t ListSize = FIndicatedActorInfoArray::StaticStruct()->GetStructureSize();
+    if (Offset + 2 * ListSize > StaticClass()->GetPropertiesSize())
+    {
+        return nullptr;
+    }
+    return reinterpret_cast<FIndicatedActorInfoArray*>(reinterpret_cast<uint8_t*>(&List) + ListSize);
+}
+
+TArray<UFortControllerComponent_IndicatedActorManagement*> UFortControllerComponent_IndicatedActorManagement::GetSquadComponents() const
+{
+    TArray<UFortControllerComponent_IndicatedActorManagement*> Components;
+    AFortPlayerControllerAthena* PlayerController = Cast<AFortPlayerControllerAthena>(GetOwner());
+    UFunction* Function = AFortPlayerControllerAthena::FindStaticFunction_GetSquadMemberPlayerStates();
+    Reflection::FParams Params(Function, true);
+    if (!PlayerController || !Function || !Params.Set(L"bIncludeSelf", false) || !Params.Call(PlayerController))
+    {
+        return Components;
+    }
+    for (AFortPlayerStateAthena* PlayerState : Params.Take<TArray<AFortPlayerStateAthena*>>(L"ReturnValue"))
+    {
+        // A bot's owner is its AI controller, which has no such component.
+        AFortPlayerControllerAthena* Mate = PlayerState ? Cast<AFortPlayerControllerAthena>(PlayerState->GetOwner()) : nullptr;
+        UFortControllerComponent_IndicatedActorManagement* Component = Mate && Mate != PlayerController ? Mate->IndicatedActorManagementComponent : nullptr;
+        if (Component)
+        {
+            Components.AddUnique(Component);
+        }
+    }
+    return Components;
+}
+
+template <class PredicateType>
+void UFortControllerComponent_IndicatedActorManagement::RemoveIndicatedActors(const PredicateType& Predicate)
+{
+    FIndicatedActorInfoArray* Lists[] = { &GetMember_IndicatedActorList(), GetDeferredIndicatedActorList() };
+    for (FIndicatedActorInfoArray* List : Lists)
+    {
+        if (!List)
+        {
+            continue;
+        }
+        TStructArray<FIndicatedActorInfoEntry>& Entries = List->Entries;
+        bool bRemoved = false;
+        for (int32_t Index = Entries.Num() - 1; Index >= 0; --Index)
+        {
+            if (Predicate(Entries[Index]))
+            {
+                Entries.RemoveAt(Index);
+                bRemoved = true;
+            }
+        }
+        if (bRemoved)
+        {
+            List->MarkArrayDirty();
+        }
+    }
+}
+
+void UFortControllerComponent_IndicatedActorManagement::AddIndicatedActors(const TArray<AActor*>& SortedActors, const FIndicatedActorData& IndicatedActorData, float Now)
+{
+    UScriptStruct* DataStruct = FIndicatedActorData::StaticStruct();
+    FIndicatedActorInfoArray* DeferredList = GetDeferredIndicatedActorList();
+    const float StepTime = IndicatedActorData.StepTime;
+    const float Duration = IndicatedActorData.Duration;
+    const uint8_t IndicatedType = IndicatedActorData.IndicatedType;
+    for (int32_t Index = 0; Index < SortedActors.Num(); ++Index)
+    {
+        AActor* Actor = SortedActors[Index];
+        if (!Actor)
+        {
+            continue;
+        }
+        // An actor already shown the same way is shown again from now on.
+        RemoveIndicatedActors([Actor, IndicatedType](FIndicatedActorInfoEntry& Entry)
+        {
+            FIndicatedActorData& Data = Entry.IndicatedActorData;
+            return Entry.Actor == Actor && Data.IndicatedType == IndicatedType;
+        });
+        // The tick moves a deferred entry once its StartTime (> 0) has passed, so StepTime spreads the reveal out from
+        // the nearest actor.
+        const bool bDeferred = StepTime > 0.0f && DeferredList;
+        FIndicatedActorInfoArray& List = bDeferred ? *DeferredList : GetMember_IndicatedActorList();
+        TStructArray<FIndicatedActorInfoEntry>& Entries = List.Entries;
+        FIndicatedActorInfoEntry& Entry = Entries.AddDefaulted();
+        Entry.Actor = Actor;
+        Entry.StartTime = bDeferred ? Now + StepTime * static_cast<float>(Index) : Now;
+        Entry.EndTime = Duration > 0.0f ? Entry.StartTime + Duration : 0.0f;
+        FIndicatedActorData& EntryData = Entry.IndicatedActorData;
+        DataStruct->CopyScriptStruct(&EntryData, &IndicatedActorData);
+        if (!bDeferred)
+        {
+            List.MarkItemDirty(Entry);
+        }
+    }
+}
+
+void UFortControllerComponent_IndicatedActorManagement::AddActorsToIndicatedList(TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData)
+{
+#if WITH_SERVER_CODE
+    // Best guess at the stripped body (12.00's exec 0x25CD970 keeps only the parameters). The tick times entries with
+    // GetServerWorldTimeSeconds, which is the world's own time on the server.
+    UWorld* World = GetWorld();
+    if (!World || IndicatedActors.Num() == 0)
+    {
+        return;
+    }
+    AController* Controller = Cast<AController>(GetOwner());
+    APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
+    USceneComponent* PawnRoot = Pawn ? Pawn->GetRootComponent() : nullptr;
+    if (PawnRoot && IndicatedActorData.StepTime > 0.0f)
+    {
+        const FVector Origin = PawnRoot->GetComponentLocation();
+        std::sort(IndicatedActors.begin(), IndicatedActors.end(), [&Origin](AActor* A, AActor* B)
+        {
+            USceneComponent* RootA = A ? A->GetRootComponent() : nullptr;
+            USceneComponent* RootB = B ? B->GetRootComponent() : nullptr;
+            const float DistA = RootA ? FVector::DistSquared(Origin, RootA->GetComponentLocation()) : 3.4e38f;
+            const float DistB = RootB ? FVector::DistSquared(Origin, RootB->GetComponentLocation()) : 3.4e38f;
+            return DistA < DistB;
+        });
+    }
+    const float Now = World->GetTimeSeconds();
+    AddIndicatedActors(IndicatedActors, IndicatedActorData, Now);
+    // The tick's bIncludeSquad branch (stripped) would have copied deferred entries to the squad as they start; the
+    // squad gets its copies here instead, at the same times.
+    if (IndicatedActorData.bIncludeSquad)
+    {
+        FStructOnScope SquadData(FIndicatedActorData::StaticStruct());
+        FIndicatedActorData& Data = *reinterpret_cast<FIndicatedActorData*>(SquadData.GetStructMemory());
+        FIndicatedActorData::StaticStruct()->CopyScriptStruct(&Data, &IndicatedActorData);
+        Data.bIncludeSquad = false;
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        {
+            Component->AddIndicatedActors(IndicatedActors, Data, Now);
+        }
+    }
+#endif
+}
+
+void UFortControllerComponent_IndicatedActorManagement::RemoveActorFromIndicatedList(AActor* IndicatedActor, uint8_t IndicatedType, bool bIncludeSquad)
+{
+#if WITH_SERVER_CODE
+    RemoveIndicatedActors([IndicatedActor, IndicatedType](FIndicatedActorInfoEntry& Entry)
+    {
+        FIndicatedActorData& Data = Entry.IndicatedActorData;
+        return Entry.Actor == IndicatedActor && Data.IndicatedType == IndicatedType;
+    });
+    if (bIncludeSquad)
+    {
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        {
+            Component->RemoveActorFromIndicatedList(IndicatedActor, IndicatedType, false);
+        }
+    }
+#endif
+}
+
+void UFortControllerComponent_IndicatedActorManagement::RemoveGroupFromIndicatedList(const FString& GroupIdentifier, uint8_t IndicatedType, bool bIncludeSquad)
+{
+#if WITH_SERVER_CODE
+    RemoveIndicatedActors([&GroupIdentifier, IndicatedType](FIndicatedActorInfoEntry& Entry)
+    {
+        FIndicatedActorData& Data = Entry.IndicatedActorData;
+        return Data.IndicatedType == IndicatedType && Data.GroupIdentifier == GroupIdentifier;
+    });
+    if (bIncludeSquad)
+    {
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        {
+            Component->RemoveGroupFromIndicatedList(GroupIdentifier, IndicatedType, false);
+        }
+    }
+#endif
+}
+
+DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActorsToIndicatedList)
+{
+    // IndicatedActors is a reference parameter: Blueprint bytecode steps a copy of it into the array (a ProcessEvent
+    // call, whose out parameters StepExplicitProperty doesn't copy, leaves it empty).
+    TArray<AActor*> Z_Param_IndicatedActors;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_IndicatedActors);
+    FStructOnScope Z_Param_IndicatedActorData(FIndicatedActorData::StaticStruct());
+    P_STACK.StepCompiledIn<UStructProperty>(Z_Param_IndicatedActorData.GetStructMemory());
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->AddActorsToIndicatedList(Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()));
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execRemoveActorFromIndicatedList)
+{
+    P_GET_OBJECT(AActor, Z_Param_IndicatedActor);
+    P_GET_PROPERTY(UByteProperty, Z_Param_IndicatedType);
+    P_GET_UBOOL(Z_Param_bIncludeSquad);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->RemoveActorFromIndicatedList(Z_Param_IndicatedActor, Z_Param_IndicatedType, Z_Param_bIncludeSquad);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execRemoveGroupFromIndicatedList)
+{
+    P_GET_PROPERTY(UStrProperty, Z_Param_GroupIdentifier);
+    P_GET_PROPERTY(UByteProperty, Z_Param_IndicatedType);
+    P_GET_UBOOL(Z_Param_bIncludeSquad);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->RemoveGroupFromIndicatedList(Z_Param_GroupIdentifier, Z_Param_IndicatedType, Z_Param_bIncludeSquad);
+    P_NATIVE_END;
+}
+
+void UFortControllerComponent_IndicatedActorManagement::HookNatives()
+{
+    // The three are stripped together. Add's stripped body only frees its array copy, which no stub check knows, so
+    // RemoveActorFromIndicatedList's exec, which ends in the shared empty function, stands for all three.
+    UFunction* RemoveActor = StaticClass() ? FindStaticFunction_RemoveActorFromIndicatedList() : nullptr;
+    UFunction* RemoveGroup = RemoveActor ? FindStaticFunction_RemoveGroupFromIndicatedList() : nullptr;
+    UFunction* AddActors = RemoveGroup ? FindStaticFunction_AddActorsToIndicatedList() : nullptr;
+    if (!AddActors || !FIndicatedActorInfoArray::StaticStruct() || !FIndicatedActorData::StaticStruct())
+    {
+        return;
+    }
+    if (!Finder::ExecRunsStub(RemoveActor))
+    {
+        Log::Info(L"Finder: UFortControllerComponent_IndicatedActorManagement's natives are intact in this build");
+        return;
+    }
+    AddActors->SetNativeFunc(&execAddActorsToIndicatedList);
+    RemoveActor->SetNativeFunc(&execRemoveActorFromIndicatedList);
+    RemoveGroup->SetNativeFunc(&execRemoveGroupFromIndicatedList);
+    const UFortControllerComponent_IndicatedActorManagement* Default = static_cast<const UFortControllerComponent_IndicatedActorManagement*>(StaticClass()->GetDefaultObject());
+    Log::Info(L"Hook UFortControllerComponent_IndicatedActorManagement: AddActorsToIndicatedList, RemoveActorFromIndicatedList, RemoveGroupFromIndicatedList natives{}",
+        Default && Default->GetDeferredIndicatedActorList() ? L"" : L" (no deferred list: every entry starts at once)");
+}

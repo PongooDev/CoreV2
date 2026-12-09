@@ -644,27 +644,46 @@ void AFortGameModeAthena::ApplyContainerSpawnPercents()
 bool AFortGameModeAthena::ShouldSpawnVehicleFromItemDefinition(UClass* VehicleClass)
 {
 #if WITH_SERVER_CODE
-    // 12.10 (CL-11883027) drops VehicleClassDetails: each spawner names a UFortVehicleItemDefinition, which holds the
-    // Min/MaxSpawnPercent rows itself. Best guess at the stripped roll: the same percent roll on the definition whose
-    // VehicleActorClass is VehicleClass (or a parent of it). The spawners have loaded their definitions by now.
-    static TMap<UClass*, UFortVehicleItemDefinition*> Definitions;
-    if (Definitions.Num() == 0)
+    // 12.10 (CL-11883027) drops VehicleClassDetails: each spawner's FortVehicleItemDef holds the Min/MaxSpawnPercent
+    // rows (VID_MeatballVehicle_L: Default.Boat.*, the row 12.00's DefaultMapInfo gave MeatballVehicle_L_C). The roll is
+    // server-only: 12.10's only reader of FortVehicleItemDef is GetVehicleClass (0x1821320, the definition's
+    // VehicleActorClass), and no client code reads the percents. 21.40's spawner caches its definition
+    // (CachedFortVehicleItemDef, bIsVehicleItemDefCached), so Epic rolls the spawner's own one; the placed vehicles are
+    // rolled after their spawners are gone, so Core takes the definition whose VehicleActorClass is the vehicle's class
+    // (one definition per class in 12.10's paks). A definition without the rows keeps the constructor's 0 (0x1EC3F50):
+    // GolfCart, Quad, ShoppingCart and Jackal stay off the map as their 12.00 rows had them (0 of 30 in 12.00 matches).
+    // No 12.10 VID_* sets MaxNumberCanSpawn or Min/MaxPercentWithGas (12.00 used them only for the unreleased Dagwood).
+    // Built at the world's first roll (its spawners loaded their definitions as they began play, GetVehicleClass's
+    // LoadSynchronous) and again when a definition went away; weak, as it outlives the world.
+    static TMap<UClass*, TWeakObjectPtr<UFortVehicleItemDefinition>> Definitions;
+    static TWeakObjectPtr<UWorld> DefinitionsWorld;
+    const auto FindDefinition = [VehicleClass](bool& bStale) -> const UFortVehicleItemDefinition*
     {
+        for (UClass* Class = VehicleClass; Class; Class = Class->GetSuperClass())
+        {
+            if (const TWeakObjectPtr<UFortVehicleItemDefinition>* Definition = Definitions.Find(Class))
+            {
+                bStale = !Definition->IsValid();
+                return Definition->Get();
+            }
+        }
+        return nullptr;
+    };
+    UWorld* const World = GWorld;
+    bool bStale = DefinitionsWorld.Get() != World;
+    const UFortVehicleItemDefinition* Found = bStale ? nullptr : FindDefinition(bStale);
+    if (bStale)
+    {
+        Definitions.Empty();
+        DefinitionsWorld = TWeakObjectPtr<UWorld>(World);
         for (TObjectIterator<UFortVehicleItemDefinition> It; It; ++It)
         {
             if (UClass* ActorClass = It->VehicleActorClass.Get())
             {
-                Definitions.Add(ActorClass, *It);
+                Definitions.Add(ActorClass, TWeakObjectPtr<UFortVehicleItemDefinition>(*It));
             }
         }
-    }
-    const UFortVehicleItemDefinition* Found = nullptr;
-    for (UClass* Class = VehicleClass; Class && !Found; Class = Class->GetSuperClass())
-    {
-        if (UFortVehicleItemDefinition* const* Definition = Definitions.Find(Class))
-        {
-            Found = *Definition;
-        }
+        Found = FindDefinition(bStale);
     }
     if (!Found)
     {

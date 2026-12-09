@@ -16,10 +16,7 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
 #include <cmath>
-#include <format>
-#include <vector>
 
 namespace
 {
@@ -34,7 +31,7 @@ bool AFortAthenaMapInfo::HasLlamas()
         && Finder::ResolveSupplyDropSpawnLive(Member_LlamaClass.GetOffsetChecked());
 }
 
-std::wstring AFortAthenaMapInfo::DescribeFlightPath(const FVector& Point) const
+FString AFortAthenaMapInfo::DescribeFlightPath(const FVector& Point) const
 {
     TStructArray<FAircraftFlightInfo>* const Paths = HasFlightInfos() ? &GetMember_FlightInfos() : nullptr;
     if (!Paths || Paths->Num() == 0)
@@ -58,7 +55,7 @@ std::wstring AFortAthenaMapInfo::DescribeFlightPath(const FVector& Point) const
     const float Nearest = FMath::Clamp(Along, 0.0f, FMath::Max(FlightEnd, 0.0f));
     const float DropStart = Flight.TimeTillDropStart;
     const float DropEnd = Flight.TimeTillDropEnd;
-    return std::format(L"it starts at ({:.0f}, {:.0f}, {:.0f}) yaw {:.0f} and passes {:.0f} m away after {:.0f} s; the drop starts {:.0f} m away after {:.0f} s and ends {:.0f} m away after {:.0f} s", Start.X, Start.Y, Start.Z,
+    return FString::Printf(L"it starts at (%.0f, %.0f, %.0f) yaw %.0f and passes %.0f m away after %.0f s; the drop starts %.0f m away after %.0f s and ends %.0f m away after %.0f s", Start.X, Start.Y, Start.Z,
         static_cast<float>(Rotation.Yaw), DistanceAt(Nearest), Nearest, DistanceAt(DropStart), DropStart, DistanceAt(DropEnd), DropEnd);
 }
 
@@ -93,9 +90,9 @@ namespace
 {
     // The colliding bounds of the map's water (_WaterMeshBlueprintMaster_C: Loot Lake, the rivers and the sea). Its
     // collision only overlaps, so the drops' ground trace goes through it to the bed below.
-    std::vector<FBox> FindWaterBounds(UWorld* World)
+    TArray<FBox> FindWaterBounds(UWorld* World)
     {
-        std::vector<FBox> Water;
+        TArray<FBox> Water;
         UClass* WaterClass = FindObject<UClass>(nullptr, L"/Game/Packages/DS_Fortnite_Terrain_NoLOD/Blueprints/_WaterMeshBlueprintMaster._WaterMeshBlueprintMaster_C");
         for (TObjectIterator<AActor> It; WaterClass && It; ++It)
         {
@@ -109,7 +106,7 @@ namespace
             Actor->GetActorBounds(true, Origin, Extent);
             if (Extent.X > 0.0f && Extent.Y > 0.0f)
             {
-                Water.emplace_back(Origin - Extent, Origin + Extent);
+                Water.Emplace(Origin - Extent, Origin + Extent);
             }
         }
         return Water;
@@ -118,7 +115,7 @@ namespace
     // Whether the first thing a trace down from Location hits is the island's landscape, above the water: what the drop's
     // ground trace would put the llama on. Not a tree top, a roof, Loot Lake's surface (BP_Athena_Water_C blocks) or a
     // river's bed.
-    bool IsOpenGround(UObject* WorldContextObject, const FVector& Location, UClass* LandscapeClass, const std::vector<FBox>& Water)
+    bool IsOpenGround(UObject* WorldContextObject, const FVector& Location, UClass* LandscapeClass, const TArray<FBox>& Water)
     {
         FVector Ground;
         UObject* GroundActor = nullptr;
@@ -128,7 +125,7 @@ namespace
         {
             return false;
         }
-        return std::none_of(Water.begin(), Water.end(), [&Ground](const FBox& Body)
+        return !Water.ContainsByPredicate([&Ground](const FBox& Body)
         {
             return Ground.X > Body.Min.X && Ground.X < Body.Max.X && Ground.Y > Body.Min.Y && Ground.Y < Body.Max.Y && Ground.Z < Body.Max.Z;
         });
@@ -185,7 +182,7 @@ void AFortAthenaMapInfo::SpawnLlamas()
     // building or water, where the ground trace puts the llama on a tree top, a roof or Loot Lake. Such a point is picked
     // again (up to 50 times; about half of the island's points are open ground).
     UClass* LandscapeClass = FindObject<UClass>(nullptr, L"/Script/Landscape.LandscapeProxy");
-    const std::vector<FBox> Water = FindWaterBounds(GetWorld());
+    const TArray<FBox> Water = FindWaterBounds(GetWorld());
 
     // From 3.6 "SPAWNLLAMA" passes the trace heights too: SupplyDropMaxPlacementHeight and SupplyDropMinPlacementHeight at
     // level 0 (4.2 0xA10BE8). Without them the trace ran between whatever was in xmm3 and on the stack, hit nothing and
@@ -214,10 +211,10 @@ void AFortAthenaMapInfo::SpawnLlamas()
         }
         ++Spawned;
         const FVector Placed = SupplyDrop->GetTransform().GetLocation();
-        Log::Info(L"Battle Royale: Supply Llama {} at ({:.0f}, {:.0f}, {:.0f})", GetNameSafe(SupplyDrop).ToStdString(), Placed.X, Placed.Y, Placed.Z);
+        Log::Info(L"Battle Royale: Supply Llama {} at ({:.0f}, {:.0f}, {:.0f})", *GetNameSafe(SupplyDrop), Placed.X, Placed.Y, Placed.Z);
     }
     Log::Info(L"Battle Royale: {} of {} Supply Llamas spawned (quantity {}-{}), {} points off open ground picked again{}", Spawned, Quantity, QuantityMin, QuantityMax, Repicked,
-        Natives::AFortAthenaMapInfo_SpawnSupplyDropAtLocationTakesHeights ? std::format(L", traced from Z {:.0f} to {:.0f}", TraceStartZ, TraceEndZ) : std::wstring());
+        *(Natives::AFortAthenaMapInfo_SpawnSupplyDropAtLocationTakesHeights ? FString::Printf(L", traced from Z %.0f to %.0f", TraceStartZ, TraceEndZ) : FString()));
 #endif
 }
 
@@ -342,13 +339,13 @@ void AFortAthenaMapInfo::SetUpLateVendingMachine(ABuildingItemCollectorActor* Ma
     if ((!Row || !Row->bUseOverrideRarity) && !MapInfo->HasVendingMachineRarity())
     {
         Machine->K2_DestroyActor();
-        Log::Info(L"Battle Royale: vending machine {} began play after the others were set up, and the weights give no rarity: destroyed", Machine->GetName().ToStdString());
+        Log::Info(L"Battle Royale: vending machine {} began play after the others were set up, and the weights give no rarity: destroyed", *Machine->GetName());
         return;
     }
     Machine->StartingGoalLevel = MapInfo->RollVendingMachineLevel(false) - 1;
     Machine->FinishItemSelectionSetup();
     Machine->ForceNetUpdate();
-    Log::Info(L"Battle Royale: vending machine {} began play after the others were set up (its level streamed in), rarity {}", Machine->GetName().ToStdString(),
+    Log::Info(L"Battle Royale: vending machine {} began play after the others were set up (its level streamed in), rarity {}", *Machine->GetName(),
         static_cast<int32_t>(Machine->StartingGoalLevel));
 #endif
 }

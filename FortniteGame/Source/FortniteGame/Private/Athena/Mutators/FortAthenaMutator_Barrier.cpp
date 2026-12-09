@@ -11,6 +11,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Fill.h"
 #include "Building/BuildingStructuralSupportSystem.h"
 #include "Components/SceneComponent.h"
+#include "Containers/UnrealString.h"
 #include "Engine/World.h"
 #include "FortKismetLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -23,8 +24,6 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
-
-#include <cmath>
 
 namespace
 {
@@ -65,7 +64,7 @@ namespace
             {
                 return false;
             }
-            if (HitActor && HitActor->GetClass()->GetName().ToStdString().find(L"Landscape") != std::wstring::npos)
+            if (HitActor && HitActor->GetClass()->GetName().Contains(L"Landscape", ESearchCase::CaseSensitive))
             {
                 OutGround = Hit;
                 return true;
@@ -226,8 +225,8 @@ void AFortAthenaMutator_Barrier::SpawnModeObjects(AFortGameModeAthena* GameMode)
     }
     if (SafeZoneIndex < 0 || !UFortKismetLibrary::GetSafeZoneLocation(GameMode, SafeZoneIndex, SafeZoneCenter))
     {
-        Log::Warning(L"Food Fight: no restaurants yet, {}", SafeZoneIndex < 0 ? std::wstring(L"the map info has no storm circle with a radius")
-                                                                              : std::format(L"storm circle {} has no location", SafeZoneIndex));
+        Log::Warning(L"Food Fight: no restaurants yet, {}", *(SafeZoneIndex < 0 ? FString(L"the map info has no storm circle with a radius")
+                                                                                : FString::Printf(L"storm circle %d has no location", SafeZoneIndex)));
         return;
     }
     if (!BigBaseWall)
@@ -278,7 +277,7 @@ void AFortAthenaMutator_Barrier::SpawnBigBaseWall(AFortGameModeAthena* GameMode)
     BigBaseWall = Wall;
     if (!Wall)
     {
-        Log::Error(L"Food Fight: {} couldn't be spawned", WallClass->GetName().ToStdString());
+        Log::Error(L"Food Fight: {} couldn't be spawned", *WallClass->GetName());
         return;
     }
     ForceNetUpdate();
@@ -287,7 +286,7 @@ void AFortAthenaMutator_Barrier::SpawnBigBaseWall(AFortGameModeAthena* GameMode)
     const bool bComingDownBound = StartingToComeDown && StartingToComeDown->AddUObject(this, &AFortAthenaMutator_Barrier::OnWallStartingToComeDown).IsValid();
     const bool bDownBound = WallDown && WallDown->AddUObject(this, &AFortAthenaMutator_Barrier::OnWallIsDown).IsValid();
     Log::Info(L"Food Fight: {} from ({:.0f}, {:.0f}) to ({:.0f}, {:.0f}) at Z {:.0f} (down under Z {:.0f}); its fall starts {:.0f} s into the storm circle before circle {:.0f}; the mutator hears it start to fall {} and come down {}",
-        Wall->GetName().ToStdString(), Start.X, Start.Y, End.X, End.Y, Ground.Z, static_cast<FScalableFloat&>(Wall->ZKillLevel).GetValueAtLevel(0.0f), static_cast<FScalableFloat&>(TimeToBringDownWall).GetValueAtLevel(0.0f),
+        *Wall->GetName(), Start.X, Start.Y, End.X, End.Y, Ground.Z, static_cast<FScalableFloat&>(Wall->ZKillLevel).GetValueAtLevel(0.0f), static_cast<FScalableFloat&>(TimeToBringDownWall).GetValueAtLevel(0.0f),
         static_cast<FScalableFloat&>(SafeZonePhaseWhenToBringDownWall).GetValueAtLevel(0.0f), bComingDownBound ? L"yes" : L"no", bDownBound ? L"yes" : L"no");
 #endif
 }
@@ -393,8 +392,8 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
     int32_t GridSize[3] = {};
     const bool bHasGrid = SupportSystem && SupportSystem->GetGrid(GridOrigin, GridSize);
     Log::Info(L"Food Fight: the restaurants stand {:.0f} either side of ({:.0f}, {:.0f}), the barrier's line nearest storm circle {}'s centre ({:.0f}, {:.0f}, {:.0f} off the line), {} team paths; building grid origin {}",
-        Distance, Center.X, Center.Y, SafeZoneIndex, SafeZoneCenter.X, SafeZoneCenter.Y, std::sqrt(FVector::DistSquared(FlatCenter, Center)), TeamPaths.Num(),
-        bHasGrid ? std::format(L"({:.0f}, {:.0f}, {:.0f})", GridOrigin.X, GridOrigin.Y, GridOrigin.Z) : std::wstring(SupportSystem ? L"unknown" : L"none (no structural support system)"));
+        Distance, Center.X, Center.Y, SafeZoneIndex, SafeZoneCenter.X, SafeZoneCenter.Y, FMath::Sqrt(FVector::DistSquared(FlatCenter, Center)), TeamPaths.Num(),
+        *(bHasGrid ? FString::Printf(L"(%.0f, %.0f, %.0f)", GridOrigin.X, GridOrigin.Y, GridOrigin.Z) : FString(SupportSystem ? L"unknown" : L"none (no structural support system)")));
 #endif
 }
 
@@ -439,7 +438,7 @@ void AFortAthenaMutator_Barrier::PlaceFloatingObjectives(float (&InOutLevelZ)[2]
         }
     }
     Log::Info(L"Food Fight: the restaurants float at Z {:.0f} and {:.0f} (ObjectiveZOffset {:.0f} levels, at most Z {:.0f}, {})", InOutLevelZ[0], InOutLevelZ[1],
-        static_cast<FScalableFloat&>(ObjectiveZOffset).GetValueAtLevel(0.0f), MaxSpawnHeight, bSameHeight ? std::wstring(L"one height") : std::format(L"at most {:.0f} apart", MaxZDiff));
+        static_cast<FScalableFloat&>(ObjectiveZOffset).GetValueAtLevel(0.0f), MaxSpawnHeight, *(bSameHeight ? FString(L"one height") : FString::Printf(L"at most %.0f apart", MaxZDiff)));
 }
 
 void AFortAthenaMutator_Barrier::CapLavaAtMascots(AFortGameModeAthena* GameMode)
@@ -491,7 +490,7 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
     AAthenaBarrierFlag* Flag = Cast<AAthenaBarrierFlag>(World->SpawnActor(FlagClass, &SpawnTransform, SpawnParameters));
     if (!Flag)
     {
-        Log::Error(L"Food Fight: team {}'s restaurant ({}) couldn't be spawned", TeamState.TeamNum.ToString(), FlagClass->GetName().ToStdString());
+        Log::Error(L"Food Fight: team {}'s restaurant ({}) couldn't be spawned", TeamState.TeamNum.ToString(), *FlagClass->GetName());
         return;
     }
     // SetTeam: from 7.40 a building's team interface reads the replicated TeamIndex, which only SetTeam writes.
@@ -537,7 +536,7 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
             FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Barrier::CheckHealthThreshold, static_cast<uint8_t>(TeamState.TeamNum)), HealthCheckRate, true);
     }
     Log::Info(L"Food Fight: team {}'s restaurant {} at ({:.0f}, {:.0f}, {:.0f}), facing {:.0f}; its mascot {} ({} of {} health); {} mutator objects for the HUD", TeamState.TeamNum.ToString(),
-        Flag->GetName().ToStdString(), Location.X, Location.Y, Location.Z, HeadYaw, Objective ? Objective->GetName().ToStdString() : std::wstring(L"none"),
+        *Flag->GetName(), Location.X, Location.Y, Location.Z, HeadYaw, *(Objective ? Objective->GetName() : FString(L"none")),
         Objective ? Objective->GetHealth() : 0.0f, Objective ? Objective->GetMaxHealth() : 0.0f,
         GameState && AFortGameStateAthena::HasMutatorObjectDataArray() ? static_cast<TStructArray<FGameplayMutatorObjectData>&>(static_cast<FGameplayMutatorObjectDataArray&>(GameState->MutatorObjectDataArray).ObjectDataList).Num() : -1);
 #endif

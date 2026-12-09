@@ -173,9 +173,9 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
     if (GameMode->bFlightPathInitialized && TowardFirstCircle != Reflection::InvalidEnumValue && GameState->AirCraftBehavior == TowardFirstCircle
         && GameState->GamePhase < EAthenaGamePhase::GetAircraft() && Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter)
     {
-        const std::wstring Before = MapInfo->DescribeFlightPath(Location);
+        const FString Before = MapInfo->DescribeFlightPath(Location);
         Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter(MapInfo, GameState, false, 0.0f, 0.0f, 360.0f);
-        Log::Info(L"Storm circles: the bus's path is made again around them: {} (was: {})", MapInfo->DescribeFlightPath(Location), Before);
+        Log::Info(L"Storm circles: the bus's path is made again around them: {} (was: {})", *MapInfo->DescribeFlightPath(Location), *Before);
     }
     return true;
 #else

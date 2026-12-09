@@ -176,7 +176,7 @@ void AFortAthenaMutator_DadBro::ReportPhase(uint8_t GamePhase) const
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     if (AFortAthenaMapInfo* const MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr)
     {
-        Log::Info(L"Storm King: the bus, from where he comes up: {}", MapInfo->DescribeFlightPath(DadBroSpawnLocation));
+        Log::Info(L"Storm King: the bus, from where he comes up: {}", *MapInfo->DescribeFlightPath(DadBroSpawnLocation));
     }
 #endif
 }

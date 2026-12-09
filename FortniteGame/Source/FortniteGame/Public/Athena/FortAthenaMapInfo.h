@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Athena/FortAthenaAircraft.h"
+#include "Containers/UnrealString.h"
 #include "GameFramework/Actor.h"
 #include "GameplayEffect.h"
 #include "Math/Box.h"
@@ -50,7 +51,7 @@ public:
     DefineUStructArrayProperty(FAircraftFlightInfo, FlightInfos)
     static bool HasFlightInfos() { return Member_FlightInfos.IsAvailable() && FAircraftFlightInfo::StaticStruct(); }
     // How near the first path passes to Point and how far from it the drop starts and ends, in metres (for the log).
-    std::wstring DescribeFlightPath(const FVector& Point) const;
+    FString DescribeFlightPath(const FVector& Point) const;
 
     // How many of the map's placed chests and ammo boxes a match keeps (AthenaGameData's Default.TreasureChest.* and
     // Default.AmmoBox.* rows). The 21.40 PDB still has them, as FFortTreasureChestSpawnInfo and FFortAmmoBoxSpawnInfo.

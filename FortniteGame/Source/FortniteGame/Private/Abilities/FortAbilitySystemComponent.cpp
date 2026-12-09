@@ -3,6 +3,7 @@
 #include "Abilities/GameplayAbility.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/FortAnimNotify_TriggerGameplayAbility.h"
+#include "Containers/Map.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -15,10 +16,6 @@
 #include "TimerManager.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
-#include <unordered_map>
-#include <vector>
-
 namespace
 {
     // The gameplay notify timers each ability system has pending: a shared animation the system plays next takes the
@@ -26,19 +23,31 @@ namespace
     struct FPendingNotifyTimers
     {
         TWeakObjectPtr<UFortAbilitySystemComponent> AbilitySystem;
-        std::vector<FTimerHandle> Handles;
+        TArray<FTimerHandle> Handles;
     };
 
-    std::unordered_map<const UFortAbilitySystemComponent*, FPendingNotifyTimers> PendingNotifyTimers;
+    TMap<const UFortAbilitySystemComponent*, FPendingNotifyTimers> PendingNotifyTimers;
 
-    std::vector<FTimerHandle>& PendingTimersOf(UFortAbilitySystemComponent* AbilitySystem, FTimerManager& TimerManager)
+    // The reference stays valid until the next call, the only place the map grows.
+    TArray<FTimerHandle>& PendingTimersOf(UFortAbilitySystemComponent* AbilitySystem, FTimerManager& TimerManager)
     {
         // An ability system that is gone leaves its entry; such entries go once there are many.
-        if (PendingNotifyTimers.size() > 256)
+        if (PendingNotifyTimers.Num() > 256)
         {
-            std::erase_if(PendingNotifyTimers, [](const auto& Entry) { return !Entry.second.AbilitySystem.Get(); });
+            TArray<const UFortAbilitySystemComponent*> Gone;
+            for (const TPair<const UFortAbilitySystemComponent*, FPendingNotifyTimers>& Entry : PendingNotifyTimers)
+            {
+                if (!Entry.Value.AbilitySystem.Get())
+                {
+                    Gone.Add(Entry.Key);
+                }
+            }
+            for (const UFortAbilitySystemComponent* Key : Gone)
+            {
+                PendingNotifyTimers.Remove(Key);
+            }
         }
-        FPendingNotifyTimers& Pending = PendingNotifyTimers[AbilitySystem];
+        FPendingNotifyTimers& Pending = PendingNotifyTimers.FindOrAdd(AbilitySystem);
         if (Pending.AbilitySystem.Get() == AbilitySystem)
         {
             for (FTimerHandle& Handle : Pending.Handles)
@@ -47,7 +56,7 @@ namespace
             }
         }
         Pending.AbilitySystem = AbilitySystem;
-        Pending.Handles.clear();
+        Pending.Handles.Empty();
         return Pending.Handles;
     }
 }
@@ -79,7 +88,7 @@ void UFortAbilitySystemComponent::SetGameplayTimersFromAnimInfo(UGameplayAbility
     AnimatingAbility->CurrentMontage = Montage;
 
     FTimerManager& TimerManager = World->GetTimerManager();
-    std::vector<FTimerHandle>& Handles = PendingTimersOf(this, TimerManager);
+    TArray<FTimerHandle>& Handles = PendingTimersOf(this, TimerManager);
 
     // As SetCosmeticTimersFromAnimInfo (6.20 CL-4497486 0xA74030) does for the clients' sound and feedback notifies: each
     // notify in the montage section, after as long as it is into the section. Here the gameplay ones, where an attack's
@@ -133,7 +142,7 @@ void UFortAbilitySystemComponent::SetGameplayTimersFromAnimInfo(UGameplayAbility
         {
             Handle = TimerManager.SetTimerForNextTick(Fire);
         }
-        Handles.push_back(Handle);
+        Handles.Add(Handle);
         FirstDelay = Triggers++ == 0 ? Delay : FMath::Min(FirstDelay, Delay);
     }
 
@@ -142,7 +151,7 @@ void UFortAbilitySystemComponent::SetGameplayTimersFromAnimInfo(UGameplayAbility
     {
         bLogged = true;
         Log::Info(L"Abilities: {}'s {} plays {} (section {}, {:.2f} s to {:.2f} s) as a shared animation; its {} gameplay notifies fire by timer on the server, the first after {:.2f} s",
-            Pawn->GetName().ToStdString(), AnimatingAbility->GetName().ToStdString(), Montage->GetName().ToStdString(), static_cast<int32_t>(SharedAnim.MontageSectionToPlay),
+            *Pawn->GetName(), *AnimatingAbility->GetName(), *Montage->GetName(), static_cast<int32_t>(SharedAnim.MontageSectionToPlay),
             SectionStart, SectionEnd, Triggers, FirstDelay);
     }
 #endif

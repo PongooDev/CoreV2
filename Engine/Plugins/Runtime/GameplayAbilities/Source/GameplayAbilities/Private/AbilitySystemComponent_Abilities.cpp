@@ -11,8 +11,6 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
-#include <vector>
-
 DEFINE_LOG_CATEGORY_STATIC(LogAbilitySystem, Log, All);
 
 #define ABILITY_LOG(Verbosity, Format, ...) UE_LOG(LogAbilitySystem, Verbosity, Format, ##__VA_ARGS__)
@@ -25,9 +23,10 @@ FScopedPredictionWindow::FScopedPredictionWindow(UAbilitySystemComponent* Abilit
     }
 
     UScriptStruct* PredictionKeyStruct = FPredictionKey::StaticStruct();
-    std::vector<uint8_t> PredictionKeyCopy(PredictionKeyStruct->GetStructureSize(), 0);
-    PredictionKeyStruct->CopyScriptStruct(PredictionKeyCopy.data(), &InPredictionKey);
-    Natives::FScopedPredictionWindow_FScopedPredictionWindow(Storage, AbilitySystemComponent, PredictionKeyCopy.data(), InSetReplicatedPredictionKey);
+    TArray<uint8_t> PredictionKeyCopy;
+    PredictionKeyCopy.AddZeroed(PredictionKeyStruct->GetStructureSize());
+    PredictionKeyStruct->CopyScriptStruct(PredictionKeyCopy.GetData(), &InPredictionKey);
+    Natives::FScopedPredictionWindow_FScopedPredictionWindow(Storage, AbilitySystemComponent, PredictionKeyCopy.GetData(), InSetReplicatedPredictionKey);
     bConstructed = true;
 }
 
@@ -45,16 +44,16 @@ void UGameplayAbility::K2_EndAbility()
     Params.Call(this);
 }
 
-std::wstring UGameplayAbility::DescribeTagRequirements(const FGameplayTagContainer& OwnedTags) const
+FString UGameplayAbility::DescribeTagRequirements(const FGameplayTagContainer& OwnedTags) const
 {
-    std::wstring Description;
+    FString Description;
     if (Member_ActivationBlockedTags.IsAvailable())
     {
         for (const FGameplayTag& Tag : ActivationBlockedTags.GameplayTags)
         {
             if (OwnedTags.HasTag(Tag))
             {
-                Description += L" blocked by owned " + Tag.TagName.ToStdString() + L";";
+                Description += L" blocked by owned " + Tag.TagName.ToString() + L";";
             }
         }
     }
@@ -64,7 +63,7 @@ std::wstring UGameplayAbility::DescribeTagRequirements(const FGameplayTagContain
         {
             if (!OwnedTags.HasTag(Tag))
             {
-                Description += L" requires missing " + Tag.TagName.ToStdString() + L";";
+                Description += L" requires missing " + Tag.TagName.ToString() + L";";
             }
         }
     }
@@ -219,19 +218,21 @@ bool UAbilitySystemComponent::TryActivateAbility(FGameplayAbilitySpecHandle Abil
 
     // FPredictionKey's engine layout is longer than the members Core reflects: a default key in the build's size.
     UScriptStruct* PredictionKeyStruct = FPredictionKey::StaticStruct();
-    std::vector<uint8_t> PredictionKeyStorage(PredictionKeyStruct->GetStructureSize(), 0);
-    PredictionKeyStruct->InitializeStruct(PredictionKeyStorage.data());
-    const bool bActivated = InternalTryActivateAbility(AbilityToActivate, *reinterpret_cast<const FPredictionKey*>(PredictionKeyStorage.data()));
-    PredictionKeyStruct->DestroyStruct(PredictionKeyStorage.data());
+    TArray<uint8_t> PredictionKeyStorage;
+    PredictionKeyStorage.AddZeroed(PredictionKeyStruct->GetStructureSize());
+    PredictionKeyStruct->InitializeStruct(PredictionKeyStorage.GetData());
+    const bool bActivated = InternalTryActivateAbility(AbilityToActivate, *reinterpret_cast<const FPredictionKey*>(PredictionKeyStorage.GetData()));
+    PredictionKeyStruct->DestroyStruct(PredictionKeyStorage.GetData());
     return bActivated;
 }
 
 bool UAbilitySystemComponent::InternalTryActivateAbility(FGameplayAbilitySpecHandle AbilityToActivate, const FPredictionKey& InPredictionKey, UGameplayAbility** OutInstancedAbility, void* OnGameplayAbilityEndedDelegate, const FGameplayEventData* TriggerEventData)
 {
     UScriptStruct* PredictionKeyStruct = FPredictionKey::StaticStruct();
-    std::vector<uint8_t> PredictionKeyCopy(PredictionKeyStruct->GetStructureSize(), 0);
-    PredictionKeyStruct->CopyScriptStruct(PredictionKeyCopy.data(), &InPredictionKey);
-    return Natives::UAbilitySystemComponent_InternalTryActivateAbility(this, AbilityToActivate, PredictionKeyCopy.data(), OutInstancedAbility, OnGameplayAbilityEndedDelegate, TriggerEventData);
+    TArray<uint8_t> PredictionKeyCopy;
+    PredictionKeyCopy.AddZeroed(PredictionKeyStruct->GetStructureSize());
+    PredictionKeyStruct->CopyScriptStruct(PredictionKeyCopy.GetData(), &InPredictionKey);
+    return Natives::UAbilitySystemComponent_InternalTryActivateAbility(this, AbilityToActivate, PredictionKeyCopy.GetData(), OutInstancedAbility, OnGameplayAbilityEndedDelegate, TriggerEventData);
 }
 
 bool UAbilitySystemComponent::TryActivateAbilitiesByTag(const FGameplayTagContainer& GameplayTagContainer, bool bAllowRemoteActivation)
@@ -262,7 +263,7 @@ void UAbilitySystemComponent::CancelAbilities(const FGameplayTagContainer* WithT
     // takes the instances first and cancels them after the walk, since an ability that ends can take its spec with it
     // (GiveAbilityAndActivateOnce). A non-instanced ability is cancelled on its class default with the spec's activation,
     // which only the native does, so it is left alone here.
-    std::vector<UGameplayAbility*> AbilitiesToCancel;
+    TArray<UGameplayAbility*> AbilitiesToCancel;
     TStructArray<FGameplayAbilitySpec>& Items = ActivatableAbilities.Items;
     for (int32_t Index = 0; Index < Items.Num(); ++Index)
     {
@@ -290,7 +291,7 @@ void UAbilitySystemComponent::CancelAbilities(const FGameplayTagContainer* WithT
             {
                 if (InstanceAbility && InstanceAbility != Ignore)
                 {
-                    AbilitiesToCancel.push_back(InstanceAbility);
+                    AbilitiesToCancel.Add(InstanceAbility);
                 }
             }
         }
@@ -406,16 +407,16 @@ FString UAbilitySystemComponent::DescribeActivationFailure(const FGameplayAbilit
 {
     // The native's checks, in its order: a valid owner and avatar, an avatar that isn't a simulated proxy, the user
     // activation inhibit, the spec's input not blocked, then the ability's owner tag requirements.
-    std::wstring Description;
+    FString Description;
     AActor* const Owner = OwnerActor;
-    Description += L"owner " + GetNameSafe(Owner).ToStdString();
+    Description += L"owner " + GetNameSafe(Owner);
     if (Member_AvatarActor.IsAvailable())
     {
         AActor* const Avatar = AvatarActor;
-        Description += L", avatar " + GetNameSafe(Avatar).ToStdString();
+        Description += L", avatar " + GetNameSafe(Avatar);
         if (Avatar)
         {
-            Description += L" (role " + std::to_wstring(static_cast<int32_t>(static_cast<uint8_t>(Avatar->Role))) + L")";
+            Description += L" (role " + FString::FromInt(static_cast<int32_t>(static_cast<uint8_t>(Avatar->Role))) + L")";
         }
     }
     if (Member_UserAbilityActivationInhibited.IsAvailable() && UserAbilityActivationInhibited)
@@ -427,18 +428,18 @@ FString UAbilitySystemComponent::DescribeActivationFailure(const FGameplayAbilit
         const TArray<uint8_t>& Bindings = BlockedAbilityBindings;
         if (Spec.InputID >= 0 && Spec.InputID < Bindings.Num() && Bindings[Spec.InputID] > 0)
         {
-            Description += L", input " + std::to_wstring(Spec.InputID) + L" blocked";
+            Description += L", input " + FString::FromInt(Spec.InputID) + L" blocked";
         }
     }
     if (UGameplayAbility* const Ability = Spec.Ability)
     {
-        Description += L", instancing " + std::to_wstring(Ability->GetInstancingPolicyValue()) + L", net execution " + std::to_wstring(Ability->GetNetExecutionPolicyValue())
-            + L", " + std::to_wstring(Spec.ReplicatedInstances.Num() + Spec.NonReplicatedInstances.Num()) + L" instances";
+        Description += L", instancing " + FString::FromInt(Ability->GetInstancingPolicyValue()) + L", net execution " + FString::FromInt(Ability->GetNetExecutionPolicyValue())
+            + L", " + FString::FromInt(Spec.ReplicatedInstances.Num() + Spec.NonReplicatedInstances.Num()) + L" instances";
         FGameplayTagContainer OwnedTags;
         GetOwnedGameplayTags(OwnedTags);
         Description += L";" + Ability->DescribeTagRequirements(OwnedTags);
     }
-    return FString(Description.c_str());
+    return Description;
 }
 
 const FGameplayAbilityTargetDataHandle* UAbilitySystemComponent::FindReplicatedTargetData(const UGameplayAbility* Ability)

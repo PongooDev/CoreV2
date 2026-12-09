@@ -3,11 +3,13 @@
 #include "Delegates/Delegate.h"
 #include "Finder.h"
 #include "Log.h"
+#include "Misc/Optional.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "Templates/UnrealTemplate.h"
 #include "UObject/Class.h"
 
-#include <optional>
+// std::vector: Finder's results, kept by rule.
 #include <vector>
 
 void UAbilitySystemComponent::AddLooseGameplayTag(const FGameplayTag& GameplayTag, int32_t Count)
@@ -25,15 +27,15 @@ void UAbilitySystemComponent::AddLooseGameplayTag(const FGameplayTag& GameplayTa
 
 FOnGameplayAttributeChange* UAbilitySystemComponent::RegisterGameplayAttributeEvent(FGameplayAttribute Attribute)
 {
-    return HasGameplayAttributeEvents() ? static_cast<FActiveGameplayEffectsContainer&>(ActiveGameplayEffects).RegisterGameplayAttributeEvent(std::move(Attribute)) : nullptr;
+    return HasGameplayAttributeEvents() ? static_cast<FActiveGameplayEffectsContainer&>(ActiveGameplayEffects).RegisterGameplayAttributeEvent(MoveTemp(Attribute)) : nullptr;
 }
 
 bool UAbilitySystemComponent::ResolveNatives()
 {
-    static std::optional<bool> bResolved;
-    if (bResolved)
+    static TOptional<bool> bResolved;
+    if (bResolved.IsSet())
     {
-        return *bResolved;
+        return bResolved.GetValue();
     }
     bResolved = false;
 
@@ -176,5 +178,5 @@ bool UAbilitySystemComponent::ResolveNatives()
     Log::Info(L"Finder: UAbilitySystemComponent::OnActiveGameplayEffectAddedDelegateToSelf +0x{:X}, OnGameplayEffectAppliedDelegateToSelf +0x{:X}, FActiveGameplayEffectsContainer::RegisterGameplayAttributeEvent 0x{:X} (AttributeChangeDelegates +0x{:X}, ActiveGameplayEffects +0x{:X})",
         Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf, Natives::UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf, Rva(FindOrAdd), MapOffset, ContainerOffset);
     bResolved = Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf > 0 && Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent;
-    return *bResolved;
+    return bResolved.GetValue();
 }

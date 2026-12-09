@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Containers/UnrealString.h"
 #include "GameplayPrediction.h"
 #include "GameplayTagContainer.h"
 #include "UObject/Object.h"
@@ -32,7 +33,7 @@ public:
 
     // DoesAbilitySatisfyTagRequirements' owner checks, in words: the owned tags among ActivationBlockedTags and the
     // ActivationRequiredTags the owner lacks (empty when both pass or the build doesn't reflect them).
-    std::wstring DescribeTagRequirements(const FGameplayTagContainer& OwnedTags) const;
+    FString DescribeTagRequirements(const FGameplayTagContainer& OwnedTags) const;
     // The InstancingPolicy and NetExecutionPolicy values, or -1 when the build doesn't reflect them.
     int32_t GetInstancingPolicyValue() const;
     int32_t GetNetExecutionPolicyValue() const;

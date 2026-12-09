@@ -888,6 +888,16 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
         else if (Pawn)
         {
             Log::Info(L"Battle Royale: {} leaves the aircraft as {} (0x{:X})", NewPlayer->GetName().ToStdString(), Pawn->GetName().ToStdString(), reinterpret_cast<uintptr_t>(Pawn));
+            // 12.00: off the bus the player can no longer thank the driver (the client sends ServerThankBusDriver only while
+            // IsInAircraft), so Deadpool's "don't thank the bus driver" is settled here. Nothing in 12.00 calls
+            // ServerThankBusDriverCheck: its server-side caller is stripped. Both ways off the bus come here, the jump
+            // (ServerAttemptAircraftJump -> ServerRestartPlayer) and OnAircraftExitedDropZone's forced drop (0x17B7460:
+            // RestartPlayer for each player still aboard); ExitAircraft (0x1AE77B0, intact) doesn't call it. Best guess at
+            // Epic's place.
+            if (AFortPlayerControllerAthena* Leaving = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(NewPlayer)))
+            {
+                Leaving->ServerThankBusDriverCheck();
+            }
         }
         else
         {

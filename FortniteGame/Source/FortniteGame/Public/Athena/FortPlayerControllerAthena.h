@@ -260,6 +260,11 @@ public:
     // constructor 0x1E3FB7D) the scoring HUD no longer works placements out from TeamsLeft (11.11 0x400BD10) and shows only
     // these (0x4017F40: the points go on the window's score, then its "Placement" alert).
     DefineUFunction(ClientReportTournamentPlacementPointsScored)
+    // 12.00 (Server, reliable): its _Implementation (0x1850830) is intact: when the player state's bThankedBusDriver is off it
+    // sends Gameplay.Action.Player.DidNotThankBusDriver through SendComplexCustomStatEvent (Deadpool's week 1
+    // dont_thank_bus_driver) and, when that completed an objective, sets bDidNotThankBusDriver. The exe has no thunk and
+    // nothing names it: its server-side caller is stripped (see AFortGameModeAthena::SpawnDefaultPawnFor_Implementation).
+    DefineUFunction(ServerThankBusDriverCheck)
 
     static bool HasMatchReport() { return Member_MatchReport.IsAvailable(); }
     static bool HasSquadMembers() { return Member_SquadMembers.IsAvailable(); }
@@ -267,6 +272,8 @@ public:
     void ClientSendMatchStatsForPlayer(const FAthenaMatchStats& Stats);
     void ClientReportPhaseFound(const FString& Phase);
     void ClientReportTournamentPlacementPointsScored(int32_t Placement, int32_t PointsEarned);
+    // Where the build has the UFunction (12.00 on); nothing on older builds.
+    void ServerThankBusDriverCheck();
     void ClientSendTeamStatsForPlayer(const FAthenaMatchTeamStats& TeamStats);
     // Result null: no rewards (MCP's EndBattleRoyaleGame, which answered with them, has no caller left).
     void ClientSendEndBattleRoyaleMatchForPlayer(bool bSuccess, const FAthenaRewardResult* Result);

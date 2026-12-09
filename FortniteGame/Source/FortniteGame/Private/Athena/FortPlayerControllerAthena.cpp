@@ -681,6 +681,12 @@ void AFortPlayerControllerAthena::ClientReportPhaseFound(const FString& Phase)
     }
 }
 
+void AFortPlayerControllerAthena::ServerThankBusDriverCheck()
+{
+    // A server RPC called on the server runs its _Implementation locally.
+    Reflection::FParams(FindStaticFunction_ServerThankBusDriverCheck(), true).Call(this);
+}
+
 void AFortPlayerControllerAthena::ClientReportTournamentPlacementPointsScored(int32_t Placement, int32_t PointsEarned)
 {
     Reflection::FParams Params(FindStaticFunction_ClientReportTournamentPlacementPointsScored());

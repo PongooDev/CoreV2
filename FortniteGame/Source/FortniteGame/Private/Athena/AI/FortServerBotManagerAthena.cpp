@@ -13,6 +13,7 @@
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoiVolume.h"
+#include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
@@ -516,6 +517,28 @@ void UFortServerBotManagerAthena::HookGetBotNameCall(uint8_t* Call, bool bTakesA
     Hooks::RedirectCall(L"UFortServerBotManagerAthena::GetBotName", Call, bTakesAccountId ? reinterpret_cast<void*>(&GetBotNameAndAccountIdCall) : reinterpret_cast<void*>(&GetBotNameCall));
 }
 
+bool UFortServerBotManagerAthena::GetBusDropZone(FVector& OutCenter, float& OutRadius) const
+{
+#if WITH_SERVER_CODE
+    // The playlist's bAircraftDropOnlyWithinSafeZone (9.00 on; Arsenal's): its players' drop is inside the storm circle,
+    // which these playlists show from the warmup or the bus. Core's backstop pick keeps to it the same way; 11.00's
+    // evaluator pick without POI places (0x13C35A0) is a random foundation of the whole island.
+    AFortGameStateAthena* const GameState = Member_CachedGameState.IsAvailable() ? static_cast<AFortGameStateAthena*>(CachedGameState) : nullptr;
+    UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+    AFortSafeZoneIndicator* const Zone = Playlist && Playlist->bAircraftDropOnlyWithinSafeZone && AFortGameStateAthena::HasSafeZoneIndicator()
+        ? static_cast<AFortSafeZoneIndicator*>(GameState->SafeZoneIndicator) : nullptr;
+    if (!Zone || Zone->Radius <= 0.0f)
+    {
+        return false;
+    }
+    OutCenter = Zone->GetSafeZoneCenter();
+    OutRadius = Zone->Radius;
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool UFortServerBotManagerAthena::PickBusDropFoundation(FVector& OutLocation)
 {
 #if WITH_SERVER_CODE
@@ -524,6 +547,30 @@ bool UFortServerBotManagerAthena::PickBusDropFoundation(FVector& OutLocation)
         return false;
     }
     TArray<ABuildingFoundation*>& Foundations = CachedBuildingFoundations;
+    FVector ZoneCenter;
+    float ZoneRadius = 0.0f;
+    if (GetBusDropZone(ZoneCenter, ZoneRadius))
+    {
+        TArray<int32_t> Inside;
+        for (int32_t Index = 0; Index < Foundations.Num(); ++Index)
+        {
+            AActor* const Foundation = reinterpret_cast<AActor*>(Foundations[Index]);
+            const FVector Location = Foundation && !reinterpret_cast<UObject*>(Foundation)->IsPendingKill() ? Foundation->GetTransform().GetLocation() : ZoneCenter;
+            const float DX = Location.X - ZoneCenter.X;
+            const float DY = Location.Y - ZoneCenter.Y;
+            if (Foundation && DX * DX + DY * DY <= ZoneRadius * ZoneRadius)
+            {
+                Inside.Add(Index);
+            }
+        }
+        if (Inside.Num() > 0)
+        {
+            const int32_t Index = Inside[FMath::Min(static_cast<int32_t>(FMath::FRand() * Inside.Num()), Inside.Num() - 1)];
+            OutLocation = reinterpret_cast<AActor*>(Foundations[Index])->GetTransform().GetLocation();
+            Foundations.RemoveAtSwap(Index);
+            return true;
+        }
+    }
     while (Foundations.Num() > 0)
     {
         const int32_t Index = FMath::Min(static_cast<int32_t>(FMath::FRand() * Foundations.Num()), Foundations.Num() - 1);
@@ -815,7 +862,34 @@ bool UFortServerBotManagerAthena::PickBusDropSpot(FVector& OutLocation, std::wst
     {
         RefillBusDropCaches();
     }
-    if (Cached.Num() > 0)
+    FVector ZoneCenter;
+    float ZoneRadius = 0.0f;
+    const bool bInZone = GetBusDropZone(ZoneCenter, ZoneRadius);
+    if (Cached.Num() > 0 && bInZone)
+    {
+        // Only a place inside the circle; else the foundations' pick below, which keeps to it too.
+        TArray<FVector> Inside;
+        for (int32_t Index = 0; Index < Cached.Num(); ++Index)
+        {
+            for (int32_t Place = 0; Cached[Index].POIVolume && Place < Cached[Index].Locations.Num(); ++Place)
+            {
+                const FVector& Location = Cached[Index].Locations[Place];
+                const float DX = Location.X - ZoneCenter.X;
+                const float DY = Location.Y - ZoneCenter.Y;
+                if (DX * DX + DY * DY <= ZoneRadius * ZoneRadius)
+                {
+                    Inside.Add(Location);
+                }
+            }
+        }
+        if (Inside.Num() > 0)
+        {
+            OutLocation = Inside[FMath::Min(static_cast<int32_t>(FMath::FRand() * Inside.Num()), Inside.Num() - 1)];
+            OutSource = L"a POI place inside the safe zone";
+            return true;
+        }
+    }
+    else if (Cached.Num() > 0)
     {
         FCachedPOIVolumeLocations& Entry = Cached[FMath::Min(static_cast<int32_t>(FMath::FRand() * Cached.Num()), Cached.Num() - 1)];
         if (Entry.POIVolume && Entry.Locations.Num() > 0)
@@ -827,7 +901,7 @@ bool UFortServerBotManagerAthena::PickBusDropSpot(FVector& OutLocation, std::wst
     }
     if (PickBusDropFoundation(OutLocation))
     {
-        OutSource = L"a foundation";
+        OutSource = bInZone ? L"a foundation (the playlist drops inside the safe zone)" : L"a foundation";
         return true;
     }
     OutSource = L"no cached POI place and no foundation left";

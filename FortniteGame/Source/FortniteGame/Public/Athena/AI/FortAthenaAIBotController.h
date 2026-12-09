@@ -11,6 +11,7 @@ class AFortInventory;
 class AFortPawn;
 class AFortPlayerPawnAthena;
 class UFortAthenaAIBotInventoryItems;
+class UFortWeaponItemDefinition;
 class UFortWorldItem;
 class UFunction;
 class UWorld;
@@ -151,6 +152,10 @@ public:
     // AFortPlayerControllerAthena::ResetToStartingItems for a bot (Core's): all but its pickaxe and StartupInventory's
     // items goes, and the pickaxe is in hand. How many went.
     int32_t ResetToStartingItems();
+    // A playlist's grant to the bot (Core's name; 21.40 names none): the items of RemovedItems go (the held one leaves the
+    // pawn's hand), GivenItems come in loaded, the slots follow (UpdateSlotItems) and the first given weapon is in hand.
+    // What Gun Game's mutator does to a player's inventory at each tier (AFortAthenaMutator_GG::AwardWeapons).
+    void SwapGrantedItems(const TArray<UFortWeaponItemDefinition*>& RemovedItems, const TArray<UFortWeaponItemDefinition*>& GivenItems);
     // Redirects UFortAthenaBTService_JumpOffBus's observer call (Natives::AFortAthenaAIBotController_ExitAircraftCall) to
     // ExitAircraft, and the bot controller's name step's call to the stripped name pick (Finder::BotPlayerNameCall) to
     // UFortServerBotManagerAthena::GetBotName. Nothing where they aren't found.

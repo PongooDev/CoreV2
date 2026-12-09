@@ -178,6 +178,8 @@ public:
     DefineOptionalUProperty(float, MapScaleOverride)
     // EAirCraftBehavior (1: OpposingAirCraftForEachTeam), which the game state takes with the playlist.
     DefineUProperty(uint8_t, AirCraftBehavior)
+    // From 9.00: the bus drops its players only inside the safe zone (Arsenal's, Team Rumble's).
+    DefineOptionalUProperty(bool, bAircraftDropOnlyWithinSafeZone)
     // The AI of the playlist's match (UAthenaAISettings), which the game mode takes as its AISettings; Battle Royale's
     // own playlists have none.
     DefineUProperty(UObject*, AISettings)

@@ -77,6 +77,10 @@ public:
     // int)>), not its name; this and the private helpers below are Core's names (21.40 names none).
     void OnKillScoreChanged(AFortPlayerStateAthena* PlayerState, int32_t NewKillScore);
 
+    // An Epic player bot was configured again on a respawn (AFortAthenaAIBotController::SetStartupInventory clears its
+    // inventory): its tier weapons again. Core's name.
+    void OnBotInventoryReset(AFortPlayerStateAthena* PlayerState);
+
     // Restores OnGamePhaseChanged's server half (its native) where the build has the class.
     static void HookNatives();
 

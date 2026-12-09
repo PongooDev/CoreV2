@@ -2,6 +2,7 @@
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/AI/CoreAthenaBotController.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
@@ -142,12 +143,16 @@ void AFortAthenaMutator_GG::AwardWeapons(AFortPlayerStateAthena* PlayerState)
     {
         return;
     }
-    // A player, or Core's player bot (8.30 to 10.40); Epic's 11.00 bots aren't given the playlist's grants (as the
-    // give-items mutators' aren't).
+    // A player, Core's player bot (8.30 to 10.40), or Epic's player bot (11.00 on). Arsenal has no bots of its own; the
+    // ones Core's force option puts in it (BP_Phoebe_Mutator_DM) are players of the match to the mutator, whose 21.40
+    // PlayerData is keyed by any AFortPlayerStateAthena: without their tier weapons they held only the pickaxe (#1020).
     AFortPlayerControllerAthena* PlayerController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerState->GetOwner()));
+    // Core's backport bots use AFortAthenaAIBotController too (8.20 on), so they're looked for first.
     FCoreAthenaBotManager* Bots = PlayerController ? nullptr : FCoreAthenaBotManager::Get();
     FCoreAthenaBotController* Bot = Bots ? Bots->FindBot(PlayerState) : nullptr;
-    if (!PlayerController && !Bot)
+    AFortAthenaAIBotController* PhoebeBot = PlayerController || Bot || !AFortAthenaAIBotController::HasInventory() ? nullptr
+        : Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(PlayerState->GetOwner()));
+    if (!PlayerController && !PhoebeBot && !Bot)
     {
         return;
     }
@@ -176,6 +181,26 @@ void AFortAthenaMutator_GG::AwardWeapons(AFortPlayerStateAthena* PlayerState)
                 UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface>(PlayerController, nullptr), Weapons[Index], 1, true, 1, true);
             }
         }
+    }
+    else if (PhoebeBot)
+    {
+        TArray<UFortWeaponItemDefinition*> Removed;
+        for (int32_t Index = 0; Index < Assigned.Num(); ++Index)
+        {
+            if (Assigned[Index] && !Weapons.Contains(Assigned[Index]))
+            {
+                Removed.Add(Assigned[Index]);
+            }
+        }
+        TArray<UFortWeaponItemDefinition*> Given;
+        for (int32_t Index = 0; Index < Weapons.Num(); ++Index)
+        {
+            if (!Assigned.Contains(Weapons[Index]))
+            {
+                Given.Add(Weapons[Index]);
+            }
+        }
+        PhoebeBot->SwapGrantedItems(Removed, Given);
     }
     else
     {
@@ -230,6 +255,25 @@ void AFortAthenaMutator_GG::OnGamePhaseChanged(uint8_t Phase)
         }
     }
     Log::Info(L"Gun Game: {} gives the players their tier weapons ({} players, {} with them)", GetName().ToStdString(), PlayerArray.Num(), GetPlayerData().Num());
+#endif
+}
+
+void AFortAthenaMutator_GG::OnBotInventoryReset(AFortPlayerStateAthena* PlayerState)
+{
+#if WITH_SERVER_CODE
+    // A respawned Phoebe bot is configured again (AFortAthenaAIBotController::SetStartupInventory), which clears its
+    // inventory down to the startup items; a player keeps theirs across a respawn. Its tier weapons come back, as
+    // PlayerData no longer matches what it holds.
+    UWorld* World = bNativesRestored && PlayerState && Role == ROLE_Authority ? GetWorld() : nullptr;
+    AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const uint8_t SafeZones = EAthenaGamePhase::GetSafeZones();
+    if (!GameState || SafeZones == Reflection::InvalidEnumValue || GameState->GamePhase < SafeZones || !GetPlayerData().Find(PlayerState))
+    {
+        return;
+    }
+    // The entry stays (the key is the build's own map's); it only says the bot holds nothing of Gun Game's now.
+    GetPlayerData().Find(PlayerState)->CurrentlyAssignedWeapons.Reset();
+    AwardWeapons(PlayerState);
 #endif
 }
 

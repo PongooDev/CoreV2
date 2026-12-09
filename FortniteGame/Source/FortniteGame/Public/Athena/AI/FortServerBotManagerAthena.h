@@ -219,6 +219,9 @@ public:
     // FindRandomClosestBuildingFoundation picks near a location instead): a random CachedBuildingFoundations entry's
     // location, the entry removed (RemoveAtSwap) so no two bots get the same one. False when none is left.
     bool PickBusDropFoundation(FVector& OutLocation);
+    // The storm circle the drop keeps to on a playlist with bAircraftDropOnlyWithinSafeZone (Core's name); false on any
+    // other, or before the circle is set. Both picks above keep to it when it has places inside.
+    bool GetBusDropZone(FVector& OutCenter, float& OutRadius) const;
     // AFortAthenaMutator_Bots::EndPlay (CL-9562734 0x13E8EA0) empties the game mode's server bot manager's drop caches
     // (0x13BB9A0: CachedValidPOIVolumeLocations, CachedBuildingFoundations), whichever bots mutator ends; the manager
     // is shared, so Core's forced Phoebe mutator ending as the playlist places its own left the match's bots with none

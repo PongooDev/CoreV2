@@ -13,6 +13,7 @@
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
+#include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Containers/Set.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -201,6 +202,12 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
     {
         reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->OnBotConfigured(this);
+    }
+
+    // Arsenal: a respawn's configure cleared the bot's Gun Game weapons with the rest.
+    if (AFortAthenaMutator_GG* const GunGame = BotWorld ? AFortAthenaMutator_GG::GetCurrent(BotWorld) : nullptr)
+    {
+        GunGame->OnBotInventoryReset(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState))));
     }
 
     FBotWarmupStats& Stats = BotWarmupStats();
@@ -1278,6 +1285,61 @@ int32_t AFortAthenaAIBotController::ResetToStartingItems()
     return WarmupItems.Num();
 #else
     return 0;
+#endif
+}
+
+void AFortAthenaAIBotController::SwapGrantedItems(const TArray<UFortWeaponItemDefinition*>& RemovedItems, const TArray<UFortWeaponItemDefinition*>& GivenItems)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const BotInventory = Inventory;
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    if (Role != ROLE_Authority || !BotInventory)
+    {
+        return;
+    }
+    TArray<UFortWorldItem*> Leaving;
+    for (UFortWorldItem* Item : static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances)
+    {
+        UFortWeaponItemDefinition* const Definition = Cast<UFortWeaponItemDefinition>(DefinitionOf(Item));
+        if (Definition && RemovedItems.Contains(Definition))
+        {
+            Leaving.Add(Item);
+        }
+    }
+    for (UFortWorldItem* Item : Leaving)
+    {
+        AFortWeapon* const Held = BotPawn ? static_cast<AFortWeapon*>(BotPawn->CurrentWeapon) : nullptr;
+        if (Held && static_cast<FGuid>(Held->ItemEntryGuid) == static_cast<FGuid>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid))
+        {
+            BotPawn->RemoveAbilityWeapon(Held);
+        }
+        BotInventory->RemoveWorldItem(Item);
+    }
+    UFortWeaponItemDefinition* FirstGiven = nullptr;
+    FGuid FirstGivenGuid;
+    for (UFortWeaponItemDefinition* Definition : GivenItems)
+    {
+        UFortWorldItem* const WorldItem = Definition ? Cast<UFortWorldItem>(static_cast<UFortWorldItemDefinition*>(Definition)->CreateTemporaryItemInstanceBP(1, -1)) : nullptr;
+        if (!WorldItem)
+        {
+            continue;
+        }
+        FFortItemEntry& Entry = WorldItem->ItemEntry;
+        Entry.LoadFullClip();
+        BotInventory->AddWorldItem(WorldItem);
+        if (!FirstGiven)
+        {
+            FirstGiven = Definition;
+            FirstGivenGuid = Entry.ItemGuid;
+        }
+    }
+    UpdateSlotItems();
+    // The tree's weapon service (UFortAthenaBTService_ManageWeapon) picks again from the slots; the new tier's weapon is
+    // in hand at once, as a player's given weapon is.
+    if (BotPawn && FirstGiven)
+    {
+        BotPawn->EquipWeaponDefinition(FirstGiven, FirstGivenGuid);
+    }
 #endif
 }
 

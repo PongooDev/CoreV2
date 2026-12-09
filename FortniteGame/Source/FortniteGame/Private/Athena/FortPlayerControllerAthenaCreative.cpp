@@ -2228,6 +2228,14 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         {
             RestoreImplementation(FindStaticFunction_SendPhysicsBallHitToServer(), reinterpret_cast<void*>(&SendPhysicsBallHitToServer_ImplementationHK), L"SendPhysicsBallHitToServer");
         }
+        // 9.00-9.10 have no ApplyImpulseFromPawnHit (a UFunction from 9.20, with ApplyPredictedImpulseFromPawnHitClient):
+        // 9.00's hit handler (0x11333A0) only fires OnCollisionHitClient/Server, queues a player pawn's FHitData (+0x7B0)
+        // on the server and sends this RPC from the client, and its tick (0x115B330) has no impulse queue. What the
+        // stripped _Implementation did with the queued hit and ClientBallState isn't left anywhere in the build.
+        else if (APhysicsObject::StaticClass() && !APhysicsObject::StaticClass()->FindFunctionByName(FName(L"ApplyPredictedImpulseFromPawnHitClient", FNAME_Find)))
+        {
+            Log::Info(L"Finder: SendPhysicsBallHitToServer_Implementation not restored: this build's physics objects have no ApplyImpulseFromPawnHit (9.20+), and the stripped body isn't recoverable");
+        }
         else
         {
             Log::Error(L"Finder: APhysicsObject::ApplyImpulseFromPawnHit wasn't found, so pushed Creative balls stay still on the server");

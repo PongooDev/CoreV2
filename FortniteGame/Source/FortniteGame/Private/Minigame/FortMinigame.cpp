@@ -2886,7 +2886,8 @@ void AFortMinigame::HookNatives()
         HandleVolumeStateChangedForResetFunction = StaticClass()->AddNativeFunction(L"HandleVolumeStateChangedForReset", &execHandleVolumeStateChangedForReset, VolumeSignature);
         Log::Info(L"Finder: AFortMinigame's post-game reset end {}; bPendingRestart {}",
             HandleVolumeStateChangedForResetFunction ? L"restored from the volume manager's OnVolumeStateChanged" : L"not restored (AddNativeFunction failed)",
-            bPendingRestartFound ? std::format(L"+0x{:X}", PendingRestartOffset) : std::wstring(L"not found (no restarts)"));
+            bPendingRestartFound ? std::format(L"+0x{:X}", PendingRestartOffset)
+                : ToggleAutoRestart ? std::wstring(L"not found (no restarts)") : std::wstring(L"none (no ToggleAutoRestartMinigame before 7.40: this build restarts no games itself)"));
     }
     else if (AFortVolumeManager::HasOnVolumeStateChanged())
     {

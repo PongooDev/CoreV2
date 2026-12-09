@@ -549,7 +549,7 @@ void AFortAIGoalManager::SuppressGoalUpdates(AFortAIController* AI, bool bSuppre
         const bool bHasPawn = AFortAIController::HasMyFortPawn() ? AI->MyFortPawn != nullptr : AI->GetPawn() != nullptr;
         if (bHasPawn && Natives::AFortAIGoalManager_HandleGoalQueryResult)
         {
-            Natives::AFortAIGoalManager_HandleGoalQueryResult(this, AsObject(AI), AssignmentInfo, &LastQueryResult);
+            Natives::AFortAIGoalManager_HandleGoalQueryResult(this, AI->GetGoalUser(AsObject(AI)), AssignmentInfo, &LastQueryResult);
         }
     }
     AssignmentInfo->bSuppressGoalUpdates = bSuppress;
@@ -562,17 +562,20 @@ void AFortAIGoalManager::SuppressGoalUpdates(AFortAIController* AI, bool bSuppre
 
 void AFortAIGoalManager::RegisterAIForGoalDetection(AFortAIController* AI)
 {
-    if (AI && Natives::AFortAIGoalManager_RegisterAIForGoalDetection)
+    // 10.20+ (CL-8456527) registers the AI's UAIGoalComponent, which the AI may not have.
+    UObject* User = AI ? AI->GetGoalUser(AsObject(AI)) : nullptr;
+    if (User && Natives::AFortAIGoalManager_RegisterAIForGoalDetection)
     {
-        Natives::AFortAIGoalManager_RegisterAIForGoalDetection(this, AsObject(AI));
+        Natives::AFortAIGoalManager_RegisterAIForGoalDetection(this, User);
     }
 }
 
 void AFortAIGoalManager::UnregisterAIForGoalDetection(AFortAIController* AI)
 {
-    if (AI && Natives::AFortAIGoalManager_UnregisterAIForGoalDetection)
+    UObject* User = AI ? AI->GetGoalUser(AsObject(AI)) : nullptr;
+    if (User && Natives::AFortAIGoalManager_UnregisterAIForGoalDetection)
     {
-        Natives::AFortAIGoalManager_UnregisterAIForGoalDetection(this, AsObject(AI));
+        Natives::AFortAIGoalManager_UnregisterAIForGoalDetection(this, User);
     }
 }
 

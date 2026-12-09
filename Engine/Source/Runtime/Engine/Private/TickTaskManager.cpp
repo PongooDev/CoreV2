@@ -267,6 +267,27 @@ bool FTickFunction::ResolveNatives()
             Enables.Add(Function);
         }
     }
+    // 1.7.2 CL-3700114's SetTickFunctionEnable (0x243F7E0, from AActor::SetActorTickEnabled 0x1ED4B40) calls
+    // RemoveTickFunction (0x243DF10) and tail-jumps to AddTickFunction (jmp 0x2431570), so its only call is the remove.
+    for (const uintptr_t Function : Enables.Num() == 0 && Remove ? CallingFunctions(Remove) : TArray<uintptr_t>())
+    {
+        const uintptr_t End = Finder::FunctionEnd(Function);
+        if (!End || End - Function > (bInternalDataLayout ? 0xC0u : 0x80u) || FlagTestAt(Function) != Flag || UnRegisters.Contains(Function))
+        {
+            continue;
+        }
+        bool bCallsGet = false;
+        bool bBranchesElsewhere = false;
+        for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Function))
+        {
+            bCallsGet |= Getters.Contains(Target);
+            bBranchesElsewhere |= Byte(Site) == 0xE9 && Target != Remove && Finder::FunctionStart(Target) == Target;
+        }
+        if (!bCallsGet && bBranchesElsewhere)
+        {
+            Enables.Add(Function);
+        }
+    }
 
     const auto Rva = [](uintptr_t Address) { return Address ? Address - Finder::ImageBase() : 0; };
     if (!bConsistent || UnRegisters.Num() != 1 || Registers.Num() != 1 || Enables.Num() != 1 || !Flag)

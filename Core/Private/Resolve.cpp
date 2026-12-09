@@ -9809,6 +9809,31 @@ bool Finder::ResolveGoalDetectionLive(void** AIControllerVTable)
         }
     }
 
+    // 10.20+ registers the AI's UAIGoalComponent instead: its RegisterForGoalDetection / UnregisterForGoalDetection, the
+    // two consecutive virtuals that call the goal manager's on GetCurrent's result (10.40 CL-9380822 slots 0x79/0x7A,
+    // 0x1011080/0x101A430 tail-jumping to 0xFAFC10/0xFB5CC0). Slot 0x61 (0xFFDEF0) also calls one, alone.
+    UClass* GoalComponentClass = (!LooksUpAssignments(Register) || !LooksUpAssignments(Unregister)) ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAIGoalComponent") : nullptr;
+    UObject* GoalComponentDefault = GoalComponentClass ? GoalComponentClass->GetDefaultObject(false) : nullptr;
+    void** GoalComponentVTable = GoalComponentDefault ? *reinterpret_cast<void***>(GoalComponentDefault) : nullptr;
+    uintptr_t Previous = 0;
+    for (int32_t Index = 0; GoalComponentVTable && Index < 0x200; ++Index)
+    {
+        const uintptr_t Entry = reinterpret_cast<uintptr_t>(GoalComponentVTable[Index]);
+        if (!IsInText(Entry))
+        {
+            break;
+        }
+        const uintptr_t Method = GoalManagerCallAfterGetCurrent(Entry, LooksUpAssignments);
+        if (Method && Previous && Method != Previous)
+        {
+            Register = Previous;
+            Unregister = Method;
+            Log::Info(L"Finder: UAIGoalComponent::RegisterForGoalDetection / UnregisterForGoalDetection are slots 0x{:X} / 0x{:X}", Index - 1, Index);
+            break;
+        }
+        Previous = Method;
+    }
+
     if (!LooksUpAssignments(Register) || !LooksUpAssignments(Unregister) || Register == Unregister)
     {
         Log::Error(L"Finder: AFortAIGoalManager goal detection registration not found (assignment lookup {}, Possess slot {}, register 0x{:X}, unregister 0x{:X})",
@@ -9838,7 +9863,21 @@ bool Finder::ResolveGoalQueryResultLive(ptrdiff_t SuppressGoalUpdatesOffset)
     const uintptr_t ControllerHandler = FunctionOf(L"OnReceiveGoalQueryResult received by AFortAIController when no Goal Manager exists!");
     const bool bResolvedInfo = Finder::ResolveGoalDiscouragementLive();
     const uintptr_t AssignmentInfoLookup = bResolvedInfo ? reinterpret_cast<uintptr_t>(Natives::AFortAIGoalManager_GetAssignmentInfo) : 0;
-    const uintptr_t Handler = ControllerHandler ? GoalManagerCallAfterGetCurrent(ControllerHandler, [AssignmentInfoLookup](uintptr_t Method) { return AssignmentInfoLookup && FirstDirectCallTarget(Method) == AssignmentInfoLookup; }) : 0;
+    uintptr_t Handler = ControllerHandler ? GoalManagerCallAfterGetCurrent(ControllerHandler, [AssignmentInfoLookup](uintptr_t Method) { return AssignmentInfoLookup && FirstDirectCallTarget(Method) == AssignmentInfoLookup; }) : 0;
+    // 10.20+ has no controller handler: the goal manager binds its own (10.40 CL-9380822 0xFADF20, its lea in 0xFB5E50) to
+    // the query it runs for a UAIGoalComponent. It is the caller of the assignment info lookup that tests
+    // bSuppressGoalUpdates on the result: call; test rax, rax; jz (rel8 or rel32); cmp byte ptr [rax+55h], 0.
+    for (const uintptr_t Call : !Handler && !ControllerHandler && AssignmentInfoLookup && SuppressGoalUpdatesOffset > 0 ? Finder::CallsTo(AssignmentInfoLookup, false) : std::vector<uintptr_t>{})
+    {
+        const uintptr_t Test = Call + 5;
+        const uintptr_t Compare = Byte(Test) != 0x48 || Byte(Test + 1) != 0x85 || Byte(Test + 2) != 0xC0 ? 0
+            : Byte(Test + 3) == 0x74 ? Test + 5 : Byte(Test + 3) == 0x0F && Byte(Test + 4) == 0x84 ? Test + 9 : 0;
+        if (Compare && Byte(Compare) == 0x80 && Byte(Compare + 1) == 0x78 && Byte(Compare + 2) == SuppressGoalUpdatesOffset && Byte(Compare + 3) == 0x00)
+        {
+            Handler = Finder::FunctionStart(Call);
+            break;
+        }
+    }
     const uintptr_t HandlerEnd = Handler && Finder::FunctionStart(Handler) == Handler ? Finder::FunctionEnd(Handler) : 0;
     const bool bInfoLookup = HandlerEnd != 0;
 
@@ -9855,6 +9894,17 @@ bool Finder::ResolveGoalQueryResultLive(ptrdiff_t SuppressGoalUpdatesOffset)
         const uintptr_t Setter = Byte(Site) == 0xE9 ? Finder::RelativeTarget(Site, 1, 5) : 0;
         const uintptr_t Add = IsInText(Setter) ? FindInstruction(Setter, Setter + 0x20, { 0x48, 0x83, 0xC1, -1 }) : 0;
         LastQueryResultOffset = Add ? Byte(Add + 3) : -1;
+        // 1.7.2 CL-3700114 (setter 0x30A8E0, tail-jumped from 0x3046C0) inlines the TSharedPtr assignment: "mov rsi, [rdx+8];
+        // cmp rsi, [rcx+60h]" (the reference controller) ... "mov rax, [r14]; mov [rdi+58h], rax" (the object), so
+        // LastQueryResult is the controller's offset less 8.
+        for (uintptr_t At = IsInText(Setter) && LastQueryResultOffset < 0 ? Setter : 0; At && At + 8 <= Setter + 0x40; ++At)
+        {
+            if (Byte(At) == 0x48 && Byte(At + 1) == 0x8B && (Byte(At + 2) & 0xC7) == 0x42 && Byte(At + 3) == 0x08 && Byte(At + 4) == 0x48 && Byte(At + 5) == 0x3B
+                && (Byte(At + 6) & 0xC7) == 0x41 && ((Byte(At + 6) >> 3) & 7) == ((Byte(At + 2) >> 3) & 7) && Byte(At + 7) > 8)
+            {
+                LastQueryResultOffset = Byte(At + 7) - 8;
+            }
+        }
     }
 
     uintptr_t Handling = 0;
@@ -26130,6 +26180,20 @@ bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathC
             {
                 GetDeathCircumstance = Circumstance;
             }
+            // 7.10 CL-4667333 (0xCBAD60) stores the circumstance through its frame pointer: "call 0xCBE050; mov [rbp-80h],
+            // eax", with "lea rbp, [rsp-40h]; sub rsp, 140h" in the prologue, so rbp is rsp + 0x100 and [rbp-80h] is the
+            // info's DeathCircumstance (rsp+0x80; the info at rsp+0x60).
+            if (!GetDeathCircumstance && Circumstance && Circumstance != ToDeathCause && IsInText(Circumstance) && IsInText(Circumstance + 0x40) && Byte(CircumstanceCall + 5) == 0x89
+                && Byte(CircumstanceCall + 6) == 0x45 && FindInstruction(Circumstance, Circumstance + 0x20, { 0x48, 0x85, 0xC9 }))
+            {
+                const uintptr_t FrameLea = FindInstruction(Entry, Entry + 0x30, { 0x48, 0x8D, 0x6C, 0x24, -1 });
+                const uintptr_t FrameSub = FrameLea ? FindInstruction(FrameLea + 5, FrameLea + 0x10, { 0x48, 0x81, 0xEC }) : 0;
+                const int32_t RbpAboveRsp = FrameSub ? *reinterpret_cast<const int32_t*>(FrameSub + 3) + static_cast<int8_t>(Byte(FrameLea + 4)) : -1;
+                if (FrameSub && RbpAboveRsp + static_cast<int8_t>(Byte(CircumstanceCall + 7)) == Slot + static_cast<int32_t>(CircumstanceInInfo))
+                {
+                    GetDeathCircumstance = Circumstance;
+                }
+            }
             return true;
         }
         return false;
@@ -26424,6 +26488,54 @@ bool Finder::ResolveTeamPrivateHealthAndShieldLive(ptrdiff_t PlayerTeamPrivateOf
             }
             Natives::AFortTeamPrivateInfo_SetHealthAndShield = reinterpret_cast<decltype(Natives::AFortTeamPrivateInfo_SetHealthAndShield)>(SetHealthAndShield);
             Log::Info(L"Finder: AFortGameModeAthena::ReplicateHealthAndShield is slot 0x{:X} (0x{:X}, PlayerTeamPrivate kept in a register), its AFortTeamPrivateInfo::SetHealthAndShield 0x{:X}",
+                Index * 8, Function - Finder::ImageBase(), SetHealthAndShield - Finder::ImageBase());
+            return true;
+        }
+    }
+    // 3.0 CL-3901517 (slot 0xAF8, 0x9BDB70), 3.1 and 3.2 store the shield percent between the load and its test: "mov rcx,
+    // [rbx+870h]; movss dword ptr [rbx+0F8Ch], xmm0; test rcx, rcx; jz short; mov rdx, rbx; call SetHealthAndShield"
+    // (0xE9ACB0); the MaxShield store (+0xDA0) comes first, as on 3.3.
+    for (int32_t Index = 0x120; GameModeVTable && PlayerTeamPrivateOffset > 0 && MaxShieldOffset > 0 && Index < 0x1A0; ++Index)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(GameModeVTable[Index]);
+        const uintptr_t End = IsInText(Function) ? Finder::FunctionEnd(Function) : 0;
+        if (!End || End <= Function + 16 || End - Function > 0x800 || !IsInText(End - 1))
+        {
+            continue;
+        }
+        bool bMaxShield = false;
+        for (uintptr_t Site = Function; Site + 10 <= End && !bMaxShield; ++Site)
+        {
+            bMaxShield = Byte(Site) == 0xC7 && (Byte(Site + 1) & 0xF8) == 0x80 && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(MaxShieldOffset)
+                && *reinterpret_cast<const uint32_t*>(Site + 6) == 0x42C80000;
+        }
+        for (uintptr_t Site = Function; bMaxShield && Site + 28 <= End; ++Site)
+        {
+            const uint8_t ModRM = Byte(Site + 2);
+            if (Byte(Site) != 0x48 || Byte(Site + 1) != 0x8B || (ModRM & 0xF8) != 0x88 || (ModRM & 7) == 4
+                || *reinterpret_cast<const int32_t*>(Site + 3) != static_cast<int32_t>(PlayerTeamPrivateOffset))
+            {
+                continue;
+            }
+            // movss dword ptr [base + disp32], xmm0-7 (F3 0F 11, modrm 10 xxx base) on the same player state.
+            const uintptr_t Store = Site + 7;
+            if (Byte(Store) != 0xF3 || Byte(Store + 1) != 0x0F || Byte(Store + 2) != 0x11 || (Byte(Store + 3) & 0xC7) != (0x80 | (ModRM & 7)))
+            {
+                continue;
+            }
+            const uintptr_t Test = Store + 8;
+            if (Byte(Test) != 0x48 || Byte(Test + 1) != 0x85 || Byte(Test + 2) != 0xC9 || Byte(Test + 3) != 0x74 || Byte(Test + 5) != 0x48 || Byte(Test + 6) != 0x8B
+                || Byte(Test + 7) != (0xD0 | (ModRM & 7)) || Byte(Test + 8) != 0xE8)
+            {
+                continue;
+            }
+            const uintptr_t SetHealthAndShield = Finder::RelativeTarget(Test + 8, 1, 5);
+            if (!IsInText(SetHealthAndShield))
+            {
+                break;
+            }
+            Natives::AFortTeamPrivateInfo_SetHealthAndShield = reinterpret_cast<decltype(Natives::AFortTeamPrivateInfo_SetHealthAndShield)>(SetHealthAndShield);
+            Log::Info(L"Finder: AFortGameModeAthena::ReplicateHealthAndShield is slot 0x{:X} (0x{:X}, the shield percent stored before the team copy), its AFortTeamPrivateInfo::SetHealthAndShield 0x{:X}",
                 Index * 8, Function - Finder::ImageBase(), SetHealthAndShield - Finder::ImageBase());
             return true;
         }

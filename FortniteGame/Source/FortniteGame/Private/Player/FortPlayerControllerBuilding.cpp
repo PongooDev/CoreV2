@@ -551,12 +551,15 @@ void AFortPlayerController::ServerBeginEditingBuildingActor_Implementation(ABuil
     APlayerState* State = PlayerStateOf(this);
     // TEMPORARY (#701, bots' pieces editable on 7.40). Remove once #701 is resolved.
     LogEditDiagnostic(L"ServerBeginEditingBuildingActor", this, Building, bCanBePlayerEdited ? L"true" : L"false", bCanBePlayerEdited && MyFortPawn && State);
-    if (!Building || !MyFortPawn || !bCanBePlayerEdited)
+    if (!Building || !MyFortPawn || !bCanBePlayerEdited || !State)
     {
-        return;
-    }
-    if (!State)
-    {
+        // The client entered edit mode on its own prediction; the refusal takes it back out (its impl drops the
+        // pending edit actor and resets the edit tool, 12.00 0x...C99F00). Core's: sent on every refusal of a piece,
+        // the stripped body's exact conditions aren't kept by any client build.
+        if (Building)
+        {
+            ClientFailedToBeginEditingBuildingActor(Building);
+        }
         return;
     }
 
@@ -596,6 +599,19 @@ void AFortPlayerController::FortClientPlaySoundAtLocation(UObject* Sound, const 
     Params.Set(L"Location", Location);
     Params.Set(L"VolumeMultiplier", VolumeMultiplier);
     Params.Set(L"PitchMultiplier", PitchMultiplier);
+    Params.Call(this);
+}
+
+void AFortPlayerController::ClientFailedToBeginEditingBuildingActor(ABuildingSMActor* BuildingActorToStopEditing)
+{
+    // 3.0+; gated for older builds without it.
+    UFunction* Function = FindStaticFunction_ClientFailedToBeginEditingBuildingActor();
+    if (!Function)
+    {
+        return;
+    }
+    Reflection::FParams Params(Function);
+    Params.Set(L"BuildingActorToStopEditing", BuildingActorToStopEditing);
     Params.Call(this);
 }
 

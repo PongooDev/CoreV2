@@ -252,6 +252,7 @@ public:
     DefineUFunction(ServerRepairBuildingActor)
     DefineUFunction(ServerUpgradeBuildingActor)
     DefineUFunction(FortClientPlaySoundAtLocation)
+    DefineUFunction(ClientFailedToBeginEditingBuildingActor)
     DefineUFunction(ServerPlayEmoteItem)
     DefineUFunction(ServerEmote)
     DefineUFunction(ServerPlaySprayItem)
@@ -371,6 +372,7 @@ public:
     void ServerRepairBuildingActor_Implementation(ABuildingSMActor* BuildingActorToRepair);
     void ServerUpgradeBuildingActor_Implementation(ABuildingActor* BuildingActorToUpgrade, int32_t NewUpgradeLevel);
     void FortClientPlaySoundAtLocation(UObject* Sound, const FVector& Location, float VolumeMultiplier, float PitchMultiplier);
+    void ClientFailedToBeginEditingBuildingActor(ABuildingSMActor* BuildingActorToStopEditing);
     // Emotes (FortPlayerControllerEmote.cpp): 1.9 strips the emote RPC's play body; Core's follows 1.8.2's.
     // EmoteRandomNumber: 11.10's (CL-9901083); the client's PlayEmoteItem (0x1B604A0) draws it, keeps it in its pawn's
     // EmoteRandomNum and sends it, for the emote ability's pick of a montage section (PickCosmeticDrivenSectionByName).

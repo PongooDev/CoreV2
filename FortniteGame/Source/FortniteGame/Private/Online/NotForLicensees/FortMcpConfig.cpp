@@ -1,19 +1,17 @@
 #include "pch.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
+#include "Containers/Array.h"
+#include "Containers/UnrealString.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "McpServiceConfig.h"
+#include "Misc/CString.h"
 #include "Natives.h"
 #include "OnlineSubsystemImpl.h"
 #include "OnlineSubsystemMcp.h"
 
-#include <algorithm>
 #include <atomic>
-#include <format>
-#include <string>
-#include <string_view>
-#include <vector>
 
 namespace
 {
@@ -105,9 +103,10 @@ namespace
 
     // The service's ini section (FBaseServiceMcp::IniSectionName, "OnlineSubsystemMcp.GameServiceMcp" and so on), the
     // first such string after its config, for the log only.
-    std::wstring ServiceName(uintptr_t Base, uintptr_t End)
+    FString ServiceName(uintptr_t Base, uintptr_t End)
     {
-        constexpr std::wstring_view Prefix = L"OnlineSubsystemMcp.";
+        static constexpr wchar_t Prefix[] = L"OnlineSubsystemMcp.";
+        constexpr int32_t PrefixLen = static_cast<int32_t>(sizeof(Prefix) / sizeof(wchar_t)) - 1;
         const uintptr_t Config = Base + Natives::FGameServiceMcp_ServiceConfig;
         for (uintptr_t At = Config + Natives::FMcpServiceConfig_ServicePermissions + sizeof(FString); At + sizeof(FString) <= End && At < Config + MaxServiceBase; At += sizeof(void*))
         {
@@ -115,13 +114,13 @@ namespace
             const int32_t Num = *reinterpret_cast<const int32_t*>(At + sizeof(void*));
             const int32_t Max = *reinterpret_cast<const int32_t*>(At + sizeof(void*) + sizeof(int32_t));
             const uintptr_t TextEnd = reinterpret_cast<uintptr_t>(Text) + Num * sizeof(wchar_t);
-            if (Num > static_cast<int32_t>(Prefix.size()) + 1 && Num <= 128 && Max >= Num && ReadableEnd(reinterpret_cast<uintptr_t>(Text)) >= TextEnd
-                && !Text[Num - 1] && std::wstring_view(Text, Prefix.size()) == Prefix)
+            if (Num > PrefixLen + 1 && Num <= 128 && Max >= Num && ReadableEnd(reinterpret_cast<uintptr_t>(Text)) >= TextEnd
+                && !Text[Num - 1] && FCString::Strncmp(Text, Prefix, PrefixLen) == 0)
             {
-                return std::wstring(Text + Prefix.size());
+                return FString(Text + PrefixLen);
             }
         }
-        return std::format(L"a service at 0x{:X}", Base);
+        return FString::Printf(L"a service at 0x%llX", static_cast<uint64_t>(Base));
     }
 }
 
@@ -144,9 +143,9 @@ int32_t FFortMcpConfig::AddDedicatedServerPermissionsToServices(const FOnlineSub
 
     // Each service is a TSharedPtr member of the subsystem: the object, and its reference controller, which for a
     // MakeShared object has the object inside it. The same service turns up through both and is counted once.
-    std::vector<uintptr_t> Services;
-    std::wstring Added;
-    std::wstring Had;
+    TArray<uintptr_t> Services;
+    FString Added;
+    FString Had;
     const uintptr_t SubsystemEnd = ReadableEnd(Shape.Subsystem);
     for (uintptr_t Member = Shape.Subsystem + sizeof(void*); Member + sizeof(void*) <= SubsystemEnd && Member < Shape.Subsystem + MaxServiceMember; Member += sizeof(void*))
     {
@@ -154,23 +153,24 @@ int32_t FFortMcpConfig::AddDedicatedServerPermissionsToServices(const FOnlineSub
         const uintptr_t End = Object % sizeof(void*) == 0 && !IsInImage(Object) ? ReadableEnd(Object) : 0;
         for (uintptr_t Base = Object; Base < End && Base < Object + MaxServiceBase; Base += sizeof(void*))
         {
-            if (!IsService(Base, End, Shape) || std::find(Services.begin(), Services.end(), Base) != Services.end())
+            if (!IsService(Base, End, Shape) || Services.Contains(Base))
             {
                 continue;
             }
-            Services.push_back(Base);
+            Services.Add(Base);
 
             FMcpServiceConfig& Config = *reinterpret_cast<FMcpServiceConfig*>(Base + Natives::FGameServiceMcp_ServiceConfig);
             const bool bHad = Config.FindServicePermissions(DedicatedServerServicePermissionsName) != nullptr;
             AddDedicatedServerPermissions(Config);
-            std::wstring& List = bHad ? Had : Added;
-            List += (List.empty() ? L"" : L", ") + ServiceName(Base, End);
+            FString& List = bHad ? Had : Added;
+            List += List.IsEmpty() ? L"" : L", ";
+            List += ServiceName(Base, End);
         }
     }
 
     Log::Info(L"FortMcpConfig: the server's \"{}\" permission is now in {} MCP services' configs (added to: {}; already there: {})",
-        DedicatedServerServicePermissionsName, Services.size(), Added.empty() ? L"none" : Added, Had.empty() ? L"none" : Had);
-    return static_cast<int32_t>(Services.size());
+        DedicatedServerServicePermissionsName, Services.Num(), Added.IsEmpty() ? L"none" : *Added, Had.IsEmpty() ? L"none" : *Had);
+    return Services.Num();
 #else
     return 0;
 #endif

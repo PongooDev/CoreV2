@@ -30,7 +30,7 @@ void UFortGameInstance::RestoreServerInit()
         USidecarSys* const Sidecar = NewObject<USidecarSys>(this, USidecarSys::StaticClass());
         SidecarSys = Sidecar;
         Log::Info(L"UFortGameInstance::Init: the sidecar (USidecarSys) is stripped in this build, restored: {}, its USidecarDss {}",
-            Sidecar ? Sidecar->GetName().ToStdString() : std::wstring(L"not made"), Sidecar && Sidecar->SidecarDss ? L"made" : L"none");
+            *(Sidecar ? Sidecar->GetName() : FString(L"not made")), Sidecar && Sidecar->SidecarDss ? L"made" : L"none");
     }
 #endif
 }
@@ -43,7 +43,8 @@ void UFortGameInstance::Hook()
         Hooks::WriteBytes(L"UFortGameInstance::StartGameInstance IsDedicatedServerInstance", Check, Skip);
     }
 
-    // The function that names the chatroom, then the function the piece holding the name jumps back into.
+    // The function that names the chatroom, then the function the piece holding the name jumps back into. std::vector
+    // here: Finder's results and the scan over them, kept by rule.
     std::vector<uintptr_t> Candidates;
     // 6.10 (CL-4480234): the packer put the piece inside another function's .pdata range (lea at 0x89C097, in 0x89BE20's
     // 0x89BE20-0x89C129), and that function is a virtual three vtable slots hold, so the reference's function passed for

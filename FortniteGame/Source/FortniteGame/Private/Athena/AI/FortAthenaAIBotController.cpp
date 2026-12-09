@@ -909,6 +909,29 @@ namespace
         return Item ? static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition) : nullptr;
     }
 
+    // The weapon a gadget equips (12.00's AGID_Boss_Tina, TNTina's bow: WID_Boss_Tina), null for other items. A gadget
+    // with one takes a slot as that weapon: Epic's bot equip (12.00 0x1516BD0, from UFortAthenaBTService_ManageWeapon)
+    // equips a slot's gadget item through its GetWeaponItemDefinition (0x984A10) with the gadget item's guid.
+    const UFortItemDefinition* GadgetWeaponOf(const UFortItemDefinition* Definition)
+    {
+        UClass* const GadgetClass = UFortGadgetItemDefinition::StaticClass();
+        if (!Definition || !GadgetClass || !reinterpret_cast<const UObject*>(Definition)->IsA(GadgetClass))
+        {
+            return nullptr;
+        }
+        static UFunction* const GetWeaponItemDefinition = GadgetClass->FindFunctionByName(FName(L"GetWeaponItemDefinition", FNAME_Find));
+        Reflection::FParams Params(GetWeaponItemDefinition, true);
+        return GetWeaponItemDefinition && Params.Call(const_cast<UObject*>(reinterpret_cast<const UObject*>(Definition)))
+            ? Params.Take<UFortItemDefinition*>(L"ReturnValue") : nullptr;
+    }
+
+    // What a slot judges an item by: a gadget's weapon, or the item itself.
+    const UFortItemDefinition* SlotDefinitionOf(const UFortItemDefinition* Definition)
+    {
+        const UFortItemDefinition* const Weapon = GadgetWeaponOf(Definition);
+        return Weapon ? Weapon : Definition;
+    }
+
     bool IsHarvestingTool(const UFortItemDefinition* Definition)
     {
         static UClass* const MeleeClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
@@ -921,6 +944,7 @@ namespace
     // text has the case it was first registered in.
     uint8_t WeaponTypeOf(const UFortItemDefinition* Definition)
     {
+        Definition = SlotDefinitionOf(Definition);
         if (IsHarvestingTool(Definition))
         {
             return EFortWeaponType::GetHarvesting();
@@ -1020,15 +1044,21 @@ namespace
 
     FName AmmoPathOf(const UFortItemDefinition* Definition)
     {
-        const UFortWeaponItemDefinition* const Weapon = Cast<UFortWeaponItemDefinition>(const_cast<UFortItemDefinition*>(Definition));
+        const UFortWeaponItemDefinition* const Weapon = Cast<UFortWeaponItemDefinition>(const_cast<UFortItemDefinition*>(SlotDefinitionOf(Definition)));
         return Weapon ? reinterpret_cast<const FSoftObjectPtr::FSoftObjectPath*>(&Weapon->AmmoData.ToStringReference())->AssetPathName : FName();
     }
 
-    // What goes in a slot: weapons, the consumables among them (11.00's are weapon definitions) and the pickaxe.
+    uint8_t ItemTypeOf(const UFortItemDefinition* Definition)
+    {
+        return static_cast<uint8_t>(SlotDefinitionOf(Definition)->ItemType);
+    }
+
+    // What goes in a slot: weapons, the consumables among them (11.00's are weapon definitions), the pickaxe and the
+    // gadgets that equip a weapon.
     bool TakesSlot(const UFortItemDefinition* Definition)
     {
         UClass* const WeaponClass = UFortWeaponItemDefinition::StaticClass();
-        return Definition && WeaponClass && reinterpret_cast<const UObject*>(Definition)->IsA(WeaponClass);
+        return Definition && WeaponClass && (reinterpret_cast<const UObject*>(Definition)->IsA(WeaponClass) || GadgetWeaponOf(Definition));
     }
 
     void TossAtFeet(AFortPawn* Pawn, const FFortItemEntry& Entry)
@@ -1069,7 +1099,7 @@ int32_t AFortAthenaAIBotController::FindSlotFor(UFortWorldItem* Item, bool bAsLo
         }
     }
     const FFortBotInventoryInfo* const Slots = Property->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
-    const uint8_t ItemType = static_cast<uint8_t>(Definition->ItemType);
+    const uint8_t ItemType = ItemTypeOf(Definition);
     const uint8_t WeaponType = WeaponTypeOf(Definition);
     const FName AmmoPath = AmmoPathOf(Definition);
     int32_t FreeSlot = -1;
@@ -1134,7 +1164,7 @@ UFortWorldItem* AFortAthenaAIBotController::PlaceInSlots(UFortWorldItem* Item, b
         UFortItemDefinition* const Definition = DefinitionOf(Item);
         Slot.ItemDefinition = Definition;
         Slot.FortItem = Item;
-        Slot.ItemType = static_cast<uint8_t>(Definition->ItemType);
+        Slot.ItemType = ItemTypeOf(Definition);
         Slot.WeaponType = WeaponTypeOf(Definition);
         Item = Displaced;
     }

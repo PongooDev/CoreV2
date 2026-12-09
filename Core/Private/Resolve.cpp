@@ -10994,6 +10994,35 @@ bool Finder::ResolveGooseMutatorLive(FGooseMutatorSites& OutSites)
             }
         }
     }
+    // 12.10 (CL-11883027): the timer (0x19B6950) picks the location (0x19A3E10) and calls the spawn's own function
+    // (0x19B3160), where the stripped call is (0x19B31D8: mov rdx, rbx; mov rcx, rax).
+    for (const auto& [Lea, Taken] : PickupCalls == 0 ? Finder::DecodedAddressesTaken(PhaseChanged) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (!IsInText(Taken) || Finder::FunctionStart(Taken) != Taken)
+        {
+            continue;
+        }
+        std::vector<uintptr_t> Callees;
+        for (const auto& [CallSite, Callee] : Finder::DecodedDirectCalls(Taken))
+        {
+            if (IsInText(Callee) && !Finder::IsStubFunction(Callee) && std::find(Callees.begin(), Callees.end(), Callee) == Callees.end())
+            {
+                Callees.push_back(Callee);
+            }
+        }
+        for (const uintptr_t Callee : Callees)
+        {
+            for (const auto& [Site, Target] : Finder::FunctionStart(Callee) == Callee ? Finder::DecodedDirectCalls(Callee) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+            {
+                const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+                if (Finder::IsStubFunction(Target) && Code[-3] == 0x48 && Code[-2] == 0x8B && Code[-1] == 0xC8 && Code[5] == 0x48 && Code[6] == 0x8B && Code[7] == 0xE8)
+                {
+                    OutSites.SpawnPickupCall = const_cast<uint8_t*>(Code);
+                    ++PickupCalls;
+                }
+            }
+        }
+    }
     if (PickupCalls != 1)
     {
         OutSites.SpawnPickupCall = nullptr;

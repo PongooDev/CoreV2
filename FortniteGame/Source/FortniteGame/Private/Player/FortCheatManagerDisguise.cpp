@@ -24,11 +24,13 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameThread.h"
+#include "HAL/PlatformTime.h"
 #include "Heroes/FortHero.h"
 #include "Heroes/FortHeroType.h"
 #include "Kismet/GameplayStatics.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
+#include "Misc/CString.h"
 #include "Misc/Char.h"
 #include "Misc/Optional.h"
 #include "Natives.h"
@@ -49,10 +51,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
-
-#include <chrono>
-#include <cwchar>
-#include <utility>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortDisguise, Log, All);
 
@@ -108,7 +106,7 @@ namespace
                 }
                 if (!Word.IsEmpty())
                 {
-                    Words.Add(std::move(Word));
+                    Words.Add(MoveTemp(Word));
                 }
             }
             Start = End;
@@ -1645,7 +1643,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
     if (Words.Num() == 2)
     {
         wchar_t* End = nullptr;
-        const float Number = std::wcstof(*Words[1], &End);
+        const float Number = static_cast<float>(FCString::Strtod(*Words[1], &End));
         if (End && *End == L'\0')
         {
             if (!FMath::IsFinite(Number) || Number < MinScale || Number > MaxScale)
@@ -1783,7 +1781,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
                 TArray<uint8_t> Handle;
                 if (EquipKit(PlayerState, Kit, Handle))
                 {
-                    Disguise.KitHandles.Add(std::move(Handle));
+                    Disguise.KitHandles.Add(MoveTemp(Handle));
                     ++Equipped;
                 }
             }
@@ -1797,7 +1795,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
                 bGadgets = true;
             }
         }
-        Disguises.Add(std::move(Disguise));
+        Disguises.Add(MoveTemp(Disguise));
         StartWatchingDisguises();
 
         UE_LOG(LogFortDisguise, Log, TEXT("Disguise: %s plays %s (%s) with %s's %d kits%s"), *GetNameSafe(PlayerController), *DisguisePawn->GetName(), *Class->GetPathName(),
@@ -1855,7 +1853,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
         Original->ForceNetUpdate();
         Disguise.Actor = TWeakObjectPtr<AActor>(Puppet);
         MovePuppet(Disguise, Original, Puppet);
-        Disguises.Add(std::move(Disguise));
+        Disguises.Add(MoveTemp(Disguise));
         StartWatchingDisguises();
 
         UE_LOG(LogFortDisguise, Log, TEXT("Disguise: %s walks as the puppet %s (%s)"), *GetNameSafe(PlayerController), *Puppet->GetName(), *Class->GetPathName());
@@ -1906,7 +1904,7 @@ void UFortCheatManager::Disguise(const FString& Arguments)
     Original->ForceNetUpdate();
     Disguise.Kind = EDisguiseKind::Prop;
     Disguise.Actor = TWeakObjectPtr<AActor>(Prop);
-    Disguises.Add(std::move(Disguise));
+    Disguises.Add(MoveTemp(Disguise));
     StartWatchingDisguises();
 
     UE_LOG(LogFortDisguise, Log, TEXT("Disguise: %s is the prop %s (%s%s), attached to %s"), *GetNameSafe(PlayerController), *Prop->GetName(),
@@ -1972,11 +1970,11 @@ namespace
         TWeakObjectPtr<USceneComponent> Root;
         bool bStopReplicating = false;
         double ChangedAt = 0.0;
-        std::chrono::steady_clock::time_point Started;
+        double Started = 0.0;
     };
     TArray<FScaleReplication> ScaleReplications;
-    constexpr auto ScaleReplicationMinTime = std::chrono::seconds(3);
-    constexpr auto ScaleReplicationMaxTime = std::chrono::seconds(10);
+    constexpr double ScaleReplicationMinTime = 3.0;
+    constexpr double ScaleReplicationMaxTime = 10.0;
     constexpr double ScaleResendTime = 1.0;
 
     UNetDriver* GetGameNetDriver(const AActor* Actor)
@@ -2040,7 +2038,7 @@ namespace
 
     void TickScaleReplications()
     {
-        const auto Now = std::chrono::steady_clock::now();
+        const double Now = FPlatformTime::Seconds();
         ScaleReplications.RemoveAll([Now](const FScaleReplication& Entry)
         {
             AActor* Actor = Entry.Actor.Get();
@@ -2049,7 +2047,7 @@ namespace
             {
                 return true;
             }
-            const auto Elapsed = Now - Entry.Started;
+            const double Elapsed = Now - Entry.Started;
             if (Elapsed < ScaleReplicationMinTime || (Elapsed < ScaleReplicationMaxTime && !HasEveryConnectionSentScale(Actor, Entry.ChangedAt)))
             {
                 Actor->ForceNetUpdate();
@@ -2065,7 +2063,7 @@ namespace
             const FVector Scale = Actor->GetActorScale3D();
             UE_LOG(LogFortDisguise, Log, TEXT("SetScale: %s's root %s replicated its scale (%g x %g x %g) for %lld ms; %d of the %d players who have it were sent it"),
                 *GetNameSafe(Actor), *GetNameSafe(Root), Scale.X, Scale.Y, Scale.Z,
-                static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Elapsed).count()), Sent, Viewers);
+                static_cast<long long>(Elapsed * 1000.0), Sent, Viewers);
             return true;
         });
         if (ScaleReplications.Num() == 0)
@@ -2097,7 +2095,7 @@ namespace
         if (Known)
         {
             Known->ChangedAt = ChangedAt;
-            Known->Started = std::chrono::steady_clock::now();
+            Known->Started = FPlatformTime::Seconds();
         }
         else if (Root && UActorComponentFunctions::FindStaticFunction_SetIsReplicated() && UActorComponentFunctions::HasReplicatesFlag())
         {
@@ -2108,7 +2106,7 @@ namespace
             {
                 Component->SetIsReplicated(true);
             }
-            ScaleReplications.Add({ TWeakObjectPtr<AActor>(Actor), TWeakObjectPtr<USceneComponent>(Root), bStopReplicating, ChangedAt, std::chrono::steady_clock::now() });
+            ScaleReplications.Add({ TWeakObjectPtr<AActor>(Actor), TWeakObjectPtr<USceneComponent>(Root), bStopReplicating, ChangedAt, FPlatformTime::Seconds() });
             StartScaleReplicationTimer(Actor);
         }
         else if (!Known)
@@ -2138,7 +2136,7 @@ void UFortCheatManager::SetScale(const FString& Arguments)
     for (int32_t Index = 0; bValid && !bReset && Index < Words.Num(); ++Index)
     {
         wchar_t* End = nullptr;
-        const float Value = std::wcstof(*Words[Index], &End);
+        const float Value = static_cast<float>(FCString::Strtod(*Words[Index], &End));
         bValid = End && End != *Words[Index] && *End == L'\0' && FMath::IsFinite(Value) && Value >= MinScale && Value <= MaxScale;
         Scale[Index] = Value;
     }
@@ -2871,7 +2869,7 @@ void UFortCheatManager::PossessPlayer(const FString& Arguments)
 
     SpectatePawn(Owner, Target);
     Possession.bOwnerSpectating = true;
-    Possessions.Add(std::move(Possession));
+    Possessions.Add(MoveTemp(Possession));
     StartWatchingPossessions();
 
     UE_LOG(LogFortDisguise, Log, TEXT("PossessPlayer: %s controls %s's pawn %s (own pawn %s parked)"), *GetNameSafe(PlayerController), *OwnerName, *GetNameSafe(Target), *GetNameSafe(OwnPawn));
@@ -3200,7 +3198,7 @@ namespace
             Offsets.OffsetLow = FVector(Adjustment.Low.X * Far - Back, Adjustment.Low.Y * Far, Adjustment.Low.Z * Scale.Z + Up);
         }
         // A mode with neither (the death camera...) is kept as it is, and remembered so it isn't looked at again.
-        CameraAdjustments.Add(std::move(Adjustment));
+        CameraAdjustments.Add(MoveTemp(Adjustment));
     }
 
     // Every camera mode the player's camera blends is moved to the pawn's scale and back and up, the ones it starts
@@ -3643,7 +3641,7 @@ bool UFortCheatManager::RunDisguiseViewCommand(APlayerController* PlayerControll
     const auto Number = [](const FString& Word, float Max) -> TOptional<float>
     {
         wchar_t* End = nullptr;
-        const float Value = std::wcstof(*Word, &End);
+        const float Value = static_cast<float>(FCString::Strtod(*Word, &End));
         if (!End || *End != L'\0' || End == *Word || !FMath::IsFinite(Value) || Value < 0.0f || Value > Max)
         {
             return {};

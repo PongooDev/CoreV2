@@ -39,6 +39,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
+// std::tuple: the restoration tables' entries (Core has no TTuple yet).
 #include <tuple>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -206,8 +207,8 @@ void AFortPlayerPawn::TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* 
     UClass* AbilityClass = VehicleDefinition ? VehicleDefinition->PersonalVehicleAbility.LoadSynchronous() : nullptr;
     if (!AbilityClass || !AbilityClass->IsChildOf(UGameplayAbility::StaticClass()))
     {
-        Log::Warning(L"PersonalVehicle: {} asked for its personal vehicle, but its profile has none with an ability ({})", GetName().ToStdString(),
-            VehicleItem ? VehicleItem->GetName().ToStdString() : std::wstring(L"no item"));
+        Log::Warning(L"PersonalVehicle: {} asked for its personal vehicle, but its profile has none with an ability ({})", *GetName(),
+            *(VehicleItem ? VehicleItem->GetName() : FString(L"no item")));
         return;
     }
 
@@ -251,7 +252,7 @@ void AFortPlayerPawn::TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* 
         if (RidingInstance)
         {
             RidingInstance->K2_CancelAbility();
-            Log::Info(L"PersonalVehicle: {} dismounts {}", GetName().ToStdString(), AbilityClass->GetName().ToStdString());
+            Log::Info(L"PersonalVehicle: {} dismounts {}", *GetName(), *AbilityClass->GetName());
         }
         return;
     }
@@ -280,7 +281,7 @@ void AFortPlayerPawn::TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* 
     Spec.SourceObject = VehicleItem;
     const FGameplayAbilitySpecHandle Handle = AbilitySystem->GiveAbilityAndActivateOnce(Spec);
     SpecStruct->DestroyStruct(SpecStorage.GetData());
-    Log::Info(L"PersonalVehicle: {} mounts {} ({}){}", GetName().ToStdString(), AbilityClass->GetName().ToStdString(), VehicleItem->GetName().ToStdString(),
+    Log::Info(L"PersonalVehicle: {} mounts {} ({}){}", *GetName(), *AbilityClass->GetName(), *VehicleItem->GetName(),
         Handle.IsValid() ? L"" : L" (activation failed)");
 #endif
 }
@@ -1254,11 +1255,11 @@ void AFortPlayerPawn::PlayGroupEmote(const UFortMontageItemDefinitionBase* Emote
     Reflection::FParams Params(PlayEmote);
     if (!Params.Set(L"EmoteAsset", const_cast<UFortMontageItemDefinitionBase*>(EmoteAsset)) || !Params.Call(PlayerController))
     {
-        Log::Warning(L"Emote: {} couldn't play the group emote {}", GetName().ToStdString(), EmoteAsset->GetName().ToStdString());
+        Log::Warning(L"Emote: {} couldn't play the group emote {}", *GetName(), *EmoteAsset->GetName());
         return;
     }
-    Log::Info(L"Emote: {} plays the group emote {}{}", GetName().ToStdString(), EmoteAsset->GetName().ToStdString(),
-        Member_GroupEmoteLookTarget.IsAvailable() && GroupEmoteLookTarget ? std::format(L" with {}", GroupEmoteLookTarget->GetName().ToStdString()) : std::wstring());
+    Log::Info(L"Emote: {} plays the group emote {}{}", *GetName(), *EmoteAsset->GetName(),
+        *(Member_GroupEmoteLookTarget.IsAvailable() && GroupEmoteLookTarget ? FString(L" with ") + GroupEmoteLookTarget->GetName() : FString()));
 #endif
 }
 

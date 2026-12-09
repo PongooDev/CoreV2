@@ -51,6 +51,7 @@
 #include "GameThread.h"
 #include "GameplayEffect.h"
 #include "HAL/UnrealMemory.h"
+#include "Math/UnrealMathUtility.h"
 #include "Misc/Char.h"
 #include "Misc/CString.h"
 #include "Misc/Optional.h"
@@ -77,11 +78,8 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
 
-#include <cmath>
-#include <cwchar>
-#include <random>
+// std::tuple: the restoration tables' entries (Core has no TTuple yet).
 #include <tuple>
-#include <utility>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCheats, Log, All);
 
@@ -280,7 +278,7 @@ namespace
                 Listed.Add(Path.ToLower(), &bAlreadyListed);
                 if (!bAlreadyListed)
                 {
-                    Assets.Add({ std::move(Path), It->GetName() });
+                    Assets.Add({ MoveTemp(Path), It->GetName() });
                 }
             }
         }
@@ -1356,7 +1354,7 @@ void UFortCheatManager::GiveWeapons(FName Tag)
     {
         if (IsAthenaAsset(Asset) == bBattleRoyale && Asset.Name.ToLower().StartsWith(TEXT("wid_"), ESearchCase::CaseSensitive) && Asset.Path.ToLower().Contains(TEXT("/items/weapons/"), ESearchCase::CaseSensitive))
         {
-            Weapons.Add(std::move(Asset));
+            Weapons.Add(MoveTemp(Asset));
         }
     }
 
@@ -1390,7 +1388,7 @@ void UFortCheatManager::GiveAllTraps(int32_t NumItems)
     {
         if (IsAthenaAsset(Asset) == bBattleRoyale)
         {
-            Traps.Add(std::move(Asset));
+            Traps.Add(MoveTemp(Asset));
         }
     }
     int32_t Given = 0;
@@ -2001,7 +1999,7 @@ void UFortCheatManager::SpawnActor(const FString& Arguments)
     for (int32_t Index = 1; Index < Words.Num(); ++Index)
     {
         wchar_t* End = nullptr;
-        const float Value = std::wcstof(*Words[Index], &End);
+        const float Value = static_cast<float>(FCString::Strtod(*Words[Index], &End));
         if (!End || *End != L'\0' || !FMath::IsFinite(Value) || Value < MinScale || Value > MaxScale)
         {
             Reply(Usage);
@@ -4601,7 +4599,7 @@ namespace
             const float Original = Originals[Index].Get(1.0f);
             Result.Multipliers.Add(After && Original > 0.0001f ? After.GetValue() / Original : (Index == 0 ? Boost.Multiplier : 1.0f));
         }
-        return MakeValue(std::move(Result));
+        return MakeValue(MoveTemp(Result));
     }
 
     // After a respawn the pawn (and maybe its ability system) is new, and the effects may be gone with the old one.
@@ -4649,7 +4647,7 @@ namespace
             Word = Word.LeftChop(1);
         }
         wchar_t* End = nullptr;
-        const float Value = std::wcstof(*Word, &End);
+        const float Value = static_cast<float>(FCString::Strtod(*Word, &End));
         if (End && End != *Word && *End == L'\0' && FMath::IsFinite(Value) && Value >= 0.05f && Value <= Max)
         {
             return Value;
@@ -5178,7 +5176,7 @@ void UFortCheatManager::InfiniteMag(const FString& Arguments)
         // pawn tries again.
         UE_LOG(LogFortCheats, Warning, TEXT("InfiniteMag: %s's ammo saving: %s"), *GetNameSafe(PlayerController), *SaveResult.GetError());
     }
-    AttributeBoosts.Add(std::move(AmmoSave));
+    AttributeBoosts.Add(MoveTemp(AmmoSave));
     FillMagazine(PlayerController);
     // The top-up from then on comes with the game's own notices of a weapon equipped or its ammo changed; without them,
     // every frame.
@@ -5372,7 +5370,7 @@ namespace
             return FString::Printf(TEXT("Can't change your %s: %s"), Kind.Name, *Result.GetError());
         }
         // Kept through respawns by ReapplyBoosts, from Possess.
-        AttributeBoosts.Add(std::move(Boost));
+        AttributeBoosts.Add(MoveTemp(Boost));
 
         const FBoostResult& Applied = Result.GetValue();
         FString Reply;
@@ -5447,7 +5445,7 @@ void UFortCheatManager::MaxHealth(const FString& Arguments)
     const FString Word = Words.Num() == 1 ? Words[0].ToLower() : FString();
     const bool bReset = Word.Equals(TEXT("reset")) || Word.Equals(TEXT("off"));
     wchar_t* End = nullptr;
-    const float Value = !Word.IsEmpty() && !bReset ? std::wcstof(*Word, &End) : 0.0f;
+    const float Value = !Word.IsEmpty() && !bReset ? static_cast<float>(FCString::Strtod(*Word, &End)) : 0.0f;
     if (!bReset && (Word.IsEmpty() || !End || *End != L'\0' || !FMath::IsFinite(Value) || Value < 1.0f || Value > MaxValue))
     {
         AFortPlayerController* PlayerController = GetPlayerController();
@@ -5525,7 +5523,7 @@ void UFortCheatManager::HealthPercent(const FString& Arguments)
         Word = Word.LeftChop(1);
     }
     wchar_t* End = nullptr;
-    const float Value = !Word.IsEmpty() ? std::wcstof(*Word, &End) : -1.0f;
+    const float Value = !Word.IsEmpty() ? static_cast<float>(FCString::Strtod(*Word, &End)) : -1.0f;
     AFortPlayerController* PlayerController = GetPlayerController();
     AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
     if (Word.IsEmpty() || !End || End == *Word || *End != L'\0' || !FMath::IsFinite(Value) || Value < 0.0f || Value > 100.0f)
@@ -5900,7 +5898,7 @@ void UFortCheatManager::SetHealth(const FString& Arguments)
     // raises that).
     const TArray<FString> Words = SplitWords(Arguments);
     wchar_t* End = nullptr;
-    const float Value = Words.Num() == 1 ? std::wcstof(*Words[0], &End) : -1.0f;
+    const float Value = Words.Num() == 1 ? static_cast<float>(FCString::Strtod(*Words[0], &End)) : -1.0f;
     AFortPlayerController* PlayerController = GetPlayerController();
     AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
     if (Words.Num() != 1 || !End || End == *Words[0] || *End != L'\0' || !FMath::IsFinite(Value) || Value < 1.0f)
@@ -5932,7 +5930,7 @@ void UFortCheatManager::SetShield(const FString& Arguments)
     // to the maximum shield (setmaxshield raises that).
     const TArray<FString> Words = SplitWords(Arguments);
     wchar_t* End = nullptr;
-    const float Value = Words.Num() == 1 ? std::wcstof(*Words[0], &End) : -1.0f;
+    const float Value = Words.Num() == 1 ? static_cast<float>(FCString::Strtod(*Words[0], &End)) : -1.0f;
     AFortPlayerController* PlayerController = GetPlayerController();
     AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
     if (Words.Num() != 1 || !End || End == *Words[0] || *End != L'\0' || !FMath::IsFinite(Value) || Value < 0.0f)
@@ -5968,7 +5966,7 @@ void UFortCheatManager::SetMaxShield(const FString& Arguments)
     const FString Word = Words.Num() == 1 ? Words[0].ToLower() : FString();
     const bool bReset = Word.Equals(TEXT("reset")) || Word.Equals(TEXT("off"));
     wchar_t* End = nullptr;
-    const float Value = !Word.IsEmpty() && !bReset ? std::wcstof(*Word, &End) : 0.0f;
+    const float Value = !Word.IsEmpty() && !bReset ? static_cast<float>(FCString::Strtod(*Word, &End)) : 0.0f;
     AFortPlayerController* PlayerController = GetPlayerController();
     AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
     if (!bReset && (Word.IsEmpty() || !End || End == *Word || *End != L'\0' || !FMath::IsFinite(Value) || Value < 0.0f || Value > MaxValue))
@@ -6314,7 +6312,7 @@ void UFortCheatManager::Speed(const FString& Arguments)
         Reply(FString::Printf(TEXT("Can't change your speed: %s"), *Result.GetError()));
         return;
     }
-    AttributeBoosts.Add(std::move(Boost));
+    AttributeBoosts.Add(MoveTemp(Boost));
     // The row speed follows RunSpeed's changes from then on; without them, every frame.
     BindRowSpeed(AttributeBoosts.Last());
     StartWeaponCheatTick();
@@ -6360,8 +6358,7 @@ void UFortCheatManager::Dance(const FString& Arguments)
         const FCheatAsset* Found = nullptr;
         if (Query.IsEmpty() && Emotes.Num() > 0)
         {
-            static std::mt19937 Random{ std::random_device{}() };
-            Found = &Emotes[std::uniform_int_distribution<int32_t>(0, Emotes.Num() - 1)(Random)];
+            Found = &Emotes[FMath::RandRange(0, Emotes.Num() - 1)];
         }
         else if (!Query.IsEmpty())
         {
@@ -6953,7 +6950,7 @@ bool UFortCheatManager::ParseCheatMovement(const FString& Command, FString& OutC
     }
 
     wchar_t* End = nullptr;
-    const float Speed = std::wcstof(*Words[1], &End);
+    const float Speed = static_cast<float>(FCString::Strtod(*Words[1], &End));
     if (Words.Num() > 2 || !End || *End != L'\0' || !FMath::IsFinite(Speed) || Speed < 1.0f || Speed > MaxSpeed)
     {
         OutError = FString::Printf(TEXT("Usage: %s [speed], a speed from 1 to %d (\"cheat %s 3000\")"), *Name, static_cast<int32_t>(MaxSpeed), *Name);
@@ -7838,7 +7835,7 @@ UFunction* UFortCheatManager::AddDelegateNative(UClass* Class, const wchar_t* Na
     UFunction* Function = Signature ? Class->AddNativeFunction(Name, Native, Signature) : nullptr;
     if (!Function)
     {
-        Log::Warning(L"Cheats: {}.{} {}, so the cheat that binds it keeps its frame task", DelegateClass ? DelegateClass->GetName().ToStdString() : std::wstring(L"?"), DelegateName,
+        Log::Warning(L"Cheats: {}.{} {}, so the cheat that binds it keeps its frame task", *(DelegateClass ? DelegateClass->GetName() : FString(L"?")), DelegateName,
             Signature ? TEXT("can't call Core's native") : TEXT("isn't in this build"));
     }
     return Function;

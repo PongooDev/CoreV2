@@ -1,28 +1,39 @@
 #pragma once
 
+#include "Containers/Array.h"
+#include "Containers/UnrealString.h"
+#include "Templates/Function.h"
+
 #include <cstdint>
-#include <functional>
-#include <string>
 
 // Requests Core makes to Core-Backend (-CoreBackend) itself, for what the game has no request of its own for. They go
 // through WinHTTP on a thread of their own, so the game thread never waits on the backend.
 namespace BackendRequest
 {
-    // POSTs a JSON body to Path with a client_credentials token of the OAuth client ClientId:Secret (fetched when first
-    // needed and kept until it expires). The answer is only logged, with What naming the request.
-    void PostJson(std::wstring What, std::wstring Path, std::string Body, std::wstring ClientId, std::wstring Secret);
+    // The HTTP status (0 when the backend didn't answer or gave no token) and the body as text (UTF-8, as
+    // IHttpResponse::GetContentAsString reads it). Called on the requests' thread: the game's objects belong to the game
+    // thread (GameThread::Enqueue).
+    using FOnAnswer = TFunction<void(uint32_t Status, const FString& Body)>;
 
-    // GETs Path the same way and hands OnAnswer the HTTP status and body, on the requests' thread (0 and nothing when
-    // the backend didn't answer or gave no token). The game's objects belong to the game thread: GameThread::Enqueue.
-    // bNotFoundIsAnswer: a 404 is one of the answers the caller expects (the resource may not exist yet), so it isn't
-    // logged as a failure.
-    void GetJson(std::wstring What, std::wstring Path, std::wstring ClientId, std::wstring Secret, std::function<void(uint32_t Status, const std::string& Body)> OnAnswer,
-        bool bNotFoundIsAnswer = false);
+    // The same with the body's bytes as sent (IHttpResponse::GetContent), for a file's contents.
+    using FOnContent = TFunction<void(uint32_t Status, const TArray<uint8_t>& Content)>;
+
+    // POSTs a JSON body (sent as UTF-8) to Path with a client_credentials token of the OAuth client ClientId:Secret
+    // (fetched when first needed and kept until it expires). The answer is only logged, with What naming the request.
+    void PostJson(FString What, FString Path, FString Body, FString ClientId, FString Secret);
+
+    // GETs Path the same way and hands OnAnswer the answer. bNotFoundIsAnswer: a 404 is one of the answers the caller
+    // expects (the resource may not exist yet), so it isn't logged as a failure.
+    void GetJson(FString What, FString Path, FString ClientId, FString Secret, FOnAnswer OnAnswer, bool bNotFoundIsAnswer = false);
 
     // POSTs Body the same way and hands OnAnswer the answer, as GetJson does.
-    void PostJson(std::wstring What, std::wstring Path, std::string Body, std::wstring ClientId, std::wstring Secret, std::function<void(uint32_t Status, const std::string& Body)> OnAnswer);
+    void PostJson(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnAnswer OnAnswer);
+
+    // GetJson and PostJson for an answer that is a file: OnContent gets its bytes untouched.
+    void GetContent(FString What, FString Path, FString ClientId, FString Secret, FOnContent OnContent, bool bNotFoundIsAnswer = false);
+    void PostContent(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnContent OnContent);
 
     // The value of a top-level "Name": "..." or "Name": number/true/false/null in a JSON object, as text (a string's
-    // without its quotes), or "" when it has none.
-    std::string JsonField(const std::string& Json, const std::string& Name);
+    // without its quotes, its escapes left in), or "" when it has none.
+    FString JsonField(const FString& Json, const wchar_t* Name);
 }

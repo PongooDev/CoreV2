@@ -1,9 +1,9 @@
 #pragma once
 
+#include "Containers/UnrealString.h"
 #include "Online/VoiceChatTokenFeature.h"
 
 #include <cstdint>
-#include <string>
 
 // The server's "VoiceChatToken" feature for the game's own Vivox voice chat (the client plugin "Vivox", FVivox): Vivox
 // access tokens for AFortGameModeZone's voice login and channel joins, which the game mode sends its players with
@@ -23,21 +23,22 @@ class FVivoxVoiceChatToken final : public IVoiceChatTokenFeature
 {
 public:
     // Issuer, Domain and Key as the backend's signing answer gives them; TokenLifetimeSeconds is each token's life.
-    FVivoxVoiceChatToken(std::string InIssuer, std::string InDomain, std::string InKey, int32_t InTokenLifetimeSeconds);
+    FVivoxVoiceChatToken(const FString& InIssuer, const FString& InDomain, const FString& InKey, int32_t InTokenLifetimeSeconds);
 
     virtual void GenerateClientLoginToken(const FString& PlayerName, FString& OutToken) override;
     virtual void GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, FString& OutToken) override;
 
     // A signed token for Action ("login" or "join"), from From to To (no "t" when To is empty); "" if signing fails.
-    std::string GenerateToken(const char* Action, const std::string& From, const std::string& To, std::wstring& OutDescription);
+    // Everything signed is the text's UTF-8, as the backend checks it.
+    FString GenerateToken(const wchar_t* Action, const FString& From, const FString& To, FString& OutDescription);
 
-    const std::string& GetIssuer() const { return Issuer; }
-    const std::string& GetDomain() const { return Domain; }
+    const FString& GetIssuer() const { return Issuer; }
+    const FString& GetDomain() const { return Domain; }
 
 private:
-    std::string Issuer;
-    std::string Domain;
-    std::string Key;
+    FString Issuer;
+    FString Domain;
+    FString Key;
     int32_t TokenLifetimeSeconds = 300;
     // vxi, the token's serial: the time in microseconds, or one past the last one given.
     int64_t LastSerial = 0;
@@ -50,13 +51,13 @@ private:
 class FVivoxVoiceChatChannelToken final : public IVoiceChatTokenFeatureWithChannelType
 {
 public:
-    FVivoxVoiceChatChannelToken(std::string InIssuer, std::string InDomain, std::string InKey, int32_t InTokenLifetimeSeconds);
+    FVivoxVoiceChatChannelToken(const FString& InIssuer, const FString& InDomain, const FString& InKey, int32_t InTokenLifetimeSeconds);
 
     virtual FString GenerateClientLoginToken(const FString& PlayerName) override;
     virtual FString GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, const TOptional<FVoiceChatChannel3dProperties>& Channel3dProperties) override;
 
 private:
-    std::string AccountUri(const FString& PlayerName) const;
+    FString AccountUri(const FString& PlayerName) const;
 
     FVivoxVoiceChatToken Signer;
 };

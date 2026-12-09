@@ -1,16 +1,15 @@
 #include "pch.h"
 #include "BackendRequest.h"
 #include "Configuration.h"
+#include "Containers/StringConv.h"
+#include "HAL/PlatformTime.h"
 #include "Log.h"
+#include "Misc/Base64.h"
+#include "Misc/CString.h"
+#include "Misc/ScopeLock.h"
+#include "Templates/UnrealTemplate.h"
 
 #include <winhttp.h>
-
-#include <chrono>
-#include <condition_variable>
-#include <deque>
-#include <iterator>
-#include <mutex>
-#include <thread>
 
 #pragma comment(lib, "winhttp.lib")
 
@@ -18,88 +17,78 @@ namespace
 {
     struct FRequest
     {
-        std::wstring What;
-        std::wstring Path;
-        std::string Body;
-        std::wstring ClientId;
-        std::wstring Secret;
-        // Set for a GET, which answers through it; a POST's answer is only logged, unless it is set too (bPost).
-        std::function<void(uint32_t Status, const std::string& Body)> OnAnswer;
+        FString What;
+        FString Path;
+        FString Body;
+        FString ClientId;
+        FString Secret;
+        // Set for a GET, which answers through one of them; a POST's answer is only logged, unless one is set too (bPost).
+        BackendRequest::FOnAnswer OnAnswer;
+        BackendRequest::FOnContent OnContent;
         bool bPost = false;
         bool bNotFoundIsAnswer = false;
+
+        bool IsAnswered() const
+        {
+            return static_cast<bool>(OnAnswer) || static_cast<bool>(OnContent);
+        }
+
+        void Answer(uint32_t Status, const TArray<uint8_t>& Content) const
+        {
+            if (OnContent)
+            {
+                OnContent(Status, Content);
+            }
+            else if (OnAnswer)
+            {
+                const FUTF8ToTCHAR Text(reinterpret_cast<const char*>(Content.GetData()), Content.Num());
+                OnAnswer(Status, FString(Text.Get()));
+            }
+        }
     };
 
     struct FResponse
     {
         uint32_t Status = 0;
-        std::string Body;
+        TArray<uint8_t> Content;
+
+        FString GetContentAsString() const
+        {
+            const FUTF8ToTCHAR Text(reinterpret_cast<const char*>(Content.GetData()), Content.Num());
+            return FString(Text.Get());
+        }
     };
 
-    // One worker sends the requests in the order they were made.
-    std::mutex QueueMutex;
-    std::condition_variable QueueReady;
-    std::deque<FRequest> Queue;
-    bool bWorkerStarted = false;
+    // One worker sends the requests in the order they were made. Epic's FRunnableThread and FEvent aren't in Core: the
+    // worker is a Windows thread woken by a semaphore that counts the queued requests.
+    FCriticalSection QueueCritical;
+    TArray<FRequest> Queue;
+    HANDLE QueueReady = nullptr;
 
     // The worker's own.
     HINTERNET Session = nullptr;
-    std::string Token;
-    std::wstring TokenClient;
-    std::chrono::steady_clock::time_point TokenExpires;
+    FString Token;
+    FString TokenClient;
+    double TokenExpires = 0.0;
 
-    std::wstring Widen(const std::string& Text)
-    {
-        return std::wstring(Text.begin(), Text.end());
-    }
-
-    std::string Narrow(const std::wstring& Text)
-    {
-        std::string Result;
-        for (const wchar_t Character : Text)
-        {
-            Result.push_back(Character < 0x80 ? static_cast<char>(Character) : '?');
-        }
-        return Result;
-    }
-
-    std::string Base64(const std::string& Data)
-    {
-        constexpr const char* Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        std::string Result;
-        for (size_t Index = 0; Index < Data.size(); Index += 3)
-        {
-            const size_t Count = std::min<size_t>(3, Data.size() - Index);
-            uint32_t Bits = 0;
-            for (size_t Byte = 0; Byte < 3; ++Byte)
-            {
-                Bits = (Bits << 8) | (Byte < Count ? static_cast<uint8_t>(Data[Index + Byte]) : 0);
-            }
-            for (size_t Sextet = 0; Sextet < 4; ++Sextet)
-            {
-                Result.push_back(Sextet <= Count ? Alphabet[(Bits >> (18 - 6 * Sextet)) & 0x3F] : '=');
-            }
-        }
-        return Result;
-    }
-
-    FResponse Exchange(const wchar_t* Verb, const std::wstring& Path, const std::wstring& Headers, const std::string& Body)
+    FResponse Exchange(const wchar_t* Verb, const FString& Path, const FString& Headers, const FString& Body)
     {
         FResponse Response;
-        const std::wstring Url = Configuration::Get().Backend + Path;
+        const FString Url = FString(Configuration::Get().Backend.c_str()) + Path;
         wchar_t Host[256] = {};
         wchar_t UrlPath[2048] = {};
         wchar_t Extra[2048] = {};
         URL_COMPONENTS Parts{};
         Parts.dwStructSize = sizeof(Parts);
         Parts.lpszHostName = Host;
-        Parts.dwHostNameLength = static_cast<DWORD>(std::size(Host));
+        Parts.dwHostNameLength = static_cast<DWORD>(_countof(Host));
         Parts.lpszUrlPath = UrlPath;
-        Parts.dwUrlPathLength = static_cast<DWORD>(std::size(UrlPath));
+        Parts.dwUrlPathLength = static_cast<DWORD>(_countof(UrlPath));
         Parts.lpszExtraInfo = Extra;
-        Parts.dwExtraInfoLength = static_cast<DWORD>(std::size(Extra));
-        if (!WinHttpCrackUrl(Url.c_str(), 0, 0, &Parts))
+        Parts.dwExtraInfoLength = static_cast<DWORD>(_countof(Extra));
+        if (!WinHttpCrackUrl(*Url, 0, 0, &Parts))
         {
-            Log::Error(L"Backend: {} is not a URL", Url);
+            Log::Error(L"Backend: {} is not a URL", *Url);
             return Response;
         }
 
@@ -123,12 +112,14 @@ namespace
         // certificate is checked as any other: it has to be valid for its host name.
         HINTERNET Connection = Session ? WinHttpConnect(Session, Host, Parts.nPort, 0) : nullptr;
         const bool bSecure = Parts.nScheme == INTERNET_SCHEME_HTTPS;
-        const std::wstring Target = std::wstring(UrlPath) + Extra;
-        HINTERNET Request = Connection ? WinHttpOpenRequest(Connection, Verb, Target.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, bSecure ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+        const FString Target = FString(UrlPath) + Extra;
+        HINTERNET Request = Connection ? WinHttpOpenRequest(Connection, Verb, *Target, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, bSecure ? WINHTTP_FLAG_SECURE : 0) : nullptr;
 
-        void* const Data = const_cast<char*>(Body.data());
-        const DWORD Length = static_cast<DWORD>(Body.size());
-        if (Request && WinHttpSendRequest(Request, Headers.c_str(), static_cast<DWORD>(-1), Data, Length, Length, 0) && WinHttpReceiveResponse(Request, nullptr))
+        // The body goes out as UTF-8 (IHttpRequest::SetContentAsString's FTCHARToUTF8).
+        const FTCHARToUTF8 Utf8Body(*Body, Body.Len());
+        void* const Data = const_cast<char*>(Utf8Body.Get());
+        const DWORD Length = static_cast<DWORD>(Utf8Body.Length());
+        if (Request && WinHttpSendRequest(Request, *Headers, static_cast<DWORD>(-1), Data, Length, Length, 0) && WinHttpReceiveResponse(Request, nullptr))
         {
             DWORD Status = 0;
             DWORD Size = sizeof(Status);
@@ -137,19 +128,21 @@ namespace
             DWORD Available = 0;
             while (WinHttpQueryDataAvailable(Request, &Available) && Available > 0)
             {
-                std::string Chunk(Available, '\0');
+                const int32_t Offset = Response.Content.AddUninitialized(static_cast<int32_t>(Available));
                 DWORD Read = 0;
-                if (!WinHttpReadData(Request, Chunk.data(), Available, &Read) || Read == 0)
+                if (!WinHttpReadData(Request, Response.Content.GetData() + Offset, Available, &Read) || Read == 0)
                 {
+                    Response.Content.RemoveAt(Offset, static_cast<int32_t>(Available));
                     break;
                 }
-                Response.Body.append(Chunk.data(), Read);
+                // Read is at most Available: what wasn't filled goes.
+                Response.Content.RemoveAt(Offset + static_cast<int32_t>(Read), static_cast<int32_t>(Available - Read));
             }
         }
         else
         {
             const DWORD Error = GetLastError();
-            Log::Warning(L"Backend: no answer from {} (WinHTTP error {}{})", Url, Error,
+            Log::Warning(L"Backend: no answer from {} (WinHTTP error {}{})", *Url, Error,
                 Error == ERROR_WINHTTP_SECURE_FAILURE ? L": its certificate isn't valid for this host, or isn't trusted" : L"");
         }
 
@@ -166,25 +159,32 @@ namespace
 
     bool HasToken(const FRequest& Request)
     {
-        if (!Token.empty() && TokenClient == Request.ClientId && std::chrono::steady_clock::now() < TokenExpires)
+        if (!Token.IsEmpty() && TokenClient.Equals(Request.ClientId) && FPlatformTime::Seconds() < TokenExpires)
         {
             return true;
         }
 
-        Token.clear();
-        const std::wstring Headers = L"Content-Type: application/x-www-form-urlencoded\r\nAuthorization: basic " + Widen(Base64(Narrow(Request.ClientId + L":" + Request.Secret)));
-        const FResponse Response = Exchange(L"POST", L"/account/api/oauth/token", Headers, "grant_type=client_credentials");
-        Token = Response.Status == 200 ? BackendRequest::JsonField(Response.Body, "access_token") : std::string();
-        if (Token.empty())
+        Token = FString();
+        const FString Headers = FString(L"Content-Type: application/x-www-form-urlencoded\r\nAuthorization: basic ") + FBase64::Encode(Request.ClientId + L":" + Request.Secret);
+        const FResponse Response = Exchange(L"POST", L"/account/api/oauth/token", Headers, L"grant_type=client_credentials");
+        const FString Body = Response.GetContentAsString();
+        Token = Response.Status == 200 ? BackendRequest::JsonField(Body, L"access_token") : FString();
+        if (Token.IsEmpty())
         {
-            Log::Warning(L"Backend: no token for client {} (HTTP {})", Request.ClientId, Response.Status);
+            Log::Warning(L"Backend: no token for client {} (HTTP {})", *Request.ClientId, Response.Status);
             return false;
         }
         // A minute early, so it never runs out on the way.
-        const int32_t ExpiresIn = std::atoi(BackendRequest::JsonField(Response.Body, "expires_in").c_str());
+        const int32_t ExpiresIn = FCString::Atoi(*BackendRequest::JsonField(Body, L"expires_in"));
         TokenClient = Request.ClientId;
-        TokenExpires = std::chrono::steady_clock::now() + std::chrono::seconds(std::max(ExpiresIn - 60, 0));
+        TokenExpires = FPlatformTime::Seconds() + (ExpiresIn - 60 > 0 ? ExpiresIn - 60 : 0);
         return true;
+    }
+
+    // The first 300 characters of a failed answer, for the log.
+    FString Excerpt(const FResponse& Response)
+    {
+        return Response.GetContentAsString().Left(300);
     }
 
     void Send(const FRequest& Request)
@@ -195,14 +195,14 @@ namespace
             {
                 break;
             }
-            const bool bAnswered = static_cast<bool>(Request.OnAnswer);
+            const bool bAnswered = Request.IsAnswered();
             const bool bGet = bAnswered && !Request.bPost;
-            const std::wstring Headers = std::wstring(bGet ? L"Accept: application/json" : L"Content-Type: application/json") + L"\r\nAuthorization: bearer " + Widen(Token);
+            const FString Headers = FString(bGet ? L"Accept: application/json" : L"Content-Type: application/json") + L"\r\nAuthorization: bearer " + Token;
             const FResponse Response = Exchange(bGet ? L"GET" : L"POST", Request.Path, Headers, Request.Body);
             if (Response.Status == 401)
             {
                 // The backend restarted with its tokens gone, or revoked this one: once more with a new one.
-                Token.clear();
+                Token = FString();
                 continue;
             }
             if (bAnswered)
@@ -210,38 +210,35 @@ namespace
                 // Any 2xx is an answer (the DSS checkout of an island with no file yet is a 204).
                 if ((Response.Status < 200 || Response.Status >= 300) && !(Request.bNotFoundIsAnswer && Response.Status == 404))
                 {
-                    Log::Warning(L"Backend: {} failed (HTTP {}): {}", Request.What, Response.Status, Widen(Response.Body.substr(0, 300)));
+                    Log::Warning(L"Backend: {} failed (HTTP {}): {}", *Request.What, Response.Status, *Excerpt(Response));
                 }
-                Request.OnAnswer(Response.Status, Response.Body);
+                Request.Answer(Response.Status, Response.Content);
                 return;
             }
             if (Response.Status >= 200 && Response.Status < 300)
             {
-                Log::Info(L"Backend: {} sent (HTTP {})", Request.What, Response.Status);
+                Log::Info(L"Backend: {} sent (HTTP {})", *Request.What, Response.Status);
             }
             else
             {
-                Log::Warning(L"Backend: {} failed (HTTP {}): {}", Request.What, Response.Status, Widen(Response.Body.substr(0, 300)));
+                Log::Warning(L"Backend: {} failed (HTTP {}): {}", *Request.What, Response.Status, *Excerpt(Response));
             }
             return;
         }
-        Log::Warning(L"Backend: {} not sent", Request.What);
-        if (Request.OnAnswer)
-        {
-            Request.OnAnswer(0, std::string());
-        }
+        Log::Warning(L"Backend: {} not sent", *Request.What);
+        Request.Answer(0, TArray<uint8_t>());
     }
 
-    void Work()
+    DWORD WINAPI Work(LPVOID)
     {
         for (;;)
         {
+            WaitForSingleObject(QueueReady, INFINITE);
             FRequest Request;
             {
-                std::unique_lock Lock(QueueMutex);
-                QueueReady.wait(Lock, [] { return !Queue.empty(); });
-                Request = std::move(Queue.front());
-                Queue.pop_front();
+                FScopeLock Lock(&QueueCritical);
+                Request = MoveTemp(Queue[0]);
+                Queue.RemoveAt(0);
             }
             Send(Request);
         }
@@ -249,58 +246,125 @@ namespace
 
     void Enqueue(FRequest Request)
     {
+        FScopeLock Lock(&QueueCritical);
+        Queue.Add(MoveTemp(Request));
+        if (!QueueReady)
         {
-            std::scoped_lock Lock(QueueMutex);
-            Queue.push_back(std::move(Request));
-            if (!bWorkerStarted)
+            QueueReady = CreateSemaphoreW(nullptr, 0, MAXLONG, nullptr);
+            if (HANDLE Thread = CreateThread(nullptr, 0, Work, nullptr, 0, nullptr))
             {
-                bWorkerStarted = true;
-                std::thread(Work).detach();
+                CloseHandle(Thread);
             }
         }
-        QueueReady.notify_one();
+        ReleaseSemaphore(QueueReady, 1, nullptr);
     }
 }
 
-void BackendRequest::PostJson(std::wstring What, std::wstring Path, std::string Body, std::wstring ClientId, std::wstring Secret)
+void BackendRequest::PostJson(FString What, FString Path, FString Body, FString ClientId, FString Secret)
 {
-    Enqueue(FRequest{ std::move(What), std::move(Path), std::move(Body), std::move(ClientId), std::move(Secret), nullptr });
+    FRequest Request;
+    Request.What = MoveTemp(What);
+    Request.Path = MoveTemp(Path);
+    Request.Body = MoveTemp(Body);
+    Request.ClientId = MoveTemp(ClientId);
+    Request.Secret = MoveTemp(Secret);
+    Enqueue(MoveTemp(Request));
 }
 
-void BackendRequest::PostJson(std::wstring What, std::wstring Path, std::string Body, std::wstring ClientId, std::wstring Secret, std::function<void(uint32_t Status, const std::string& Body)> OnAnswer)
+void BackendRequest::PostJson(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnAnswer OnAnswer)
 {
-    FRequest Request{ std::move(What), std::move(Path), std::move(Body), std::move(ClientId), std::move(Secret), std::move(OnAnswer) };
+    FRequest Request;
+    Request.What = MoveTemp(What);
+    Request.Path = MoveTemp(Path);
+    Request.Body = MoveTemp(Body);
+    Request.ClientId = MoveTemp(ClientId);
+    Request.Secret = MoveTemp(Secret);
+    Request.OnAnswer = MoveTemp(OnAnswer);
     Request.bPost = true;
-    Enqueue(std::move(Request));
+    Enqueue(MoveTemp(Request));
 }
 
-void BackendRequest::GetJson(std::wstring What, std::wstring Path, std::wstring ClientId, std::wstring Secret, std::function<void(uint32_t Status, const std::string& Body)> OnAnswer,
-    bool bNotFoundIsAnswer)
+void BackendRequest::GetJson(FString What, FString Path, FString ClientId, FString Secret, FOnAnswer OnAnswer, bool bNotFoundIsAnswer)
 {
-    FRequest Request{ std::move(What), std::move(Path), std::string(), std::move(ClientId), std::move(Secret), std::move(OnAnswer) };
+    FRequest Request;
+    Request.What = MoveTemp(What);
+    Request.Path = MoveTemp(Path);
+    Request.ClientId = MoveTemp(ClientId);
+    Request.Secret = MoveTemp(Secret);
+    Request.OnAnswer = MoveTemp(OnAnswer);
     Request.bNotFoundIsAnswer = bNotFoundIsAnswer;
-    Enqueue(std::move(Request));
+    Enqueue(MoveTemp(Request));
 }
 
-std::string BackendRequest::JsonField(const std::string& Json, const std::string& Name)
+void BackendRequest::GetContent(FString What, FString Path, FString ClientId, FString Secret, FOnContent OnContent, bool bNotFoundIsAnswer)
 {
-    const size_t Key = Json.find("\"" + Name + "\"");
-    size_t Start = Key == std::string::npos ? std::string::npos : Json.find(':', Key);
-    if (Start == std::string::npos)
-    {
-        return {};
-    }
-    Start = Json.find_first_not_of(" \t\r\n", Start + 1);
-    if (Start == std::string::npos)
-    {
-        return {};
-    }
-    if (Json[Start] == '"')
-    {
-        const size_t End = Json.find('"', Start + 1);
-        return End == std::string::npos ? std::string() : Json.substr(Start + 1, End - Start - 1);
-    }
-    const size_t End = Json.find_first_of(",} \t\r\n", Start);
-    return Json.substr(Start, End == std::string::npos ? std::string::npos : End - Start);
+    FRequest Request;
+    Request.What = MoveTemp(What);
+    Request.Path = MoveTemp(Path);
+    Request.ClientId = MoveTemp(ClientId);
+    Request.Secret = MoveTemp(Secret);
+    Request.OnContent = MoveTemp(OnContent);
+    Request.bNotFoundIsAnswer = bNotFoundIsAnswer;
+    Enqueue(MoveTemp(Request));
 }
 
+void BackendRequest::PostContent(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnContent OnContent)
+{
+    FRequest Request;
+    Request.What = MoveTemp(What);
+    Request.Path = MoveTemp(Path);
+    Request.Body = MoveTemp(Body);
+    Request.ClientId = MoveTemp(ClientId);
+    Request.Secret = MoveTemp(Secret);
+    Request.OnContent = MoveTemp(OnContent);
+    Request.bPost = true;
+    Enqueue(MoveTemp(Request));
+}
+
+FString BackendRequest::JsonField(const FString& Json, const wchar_t* Name)
+{
+    const auto IsSpace = [](wchar_t Char) { return Char == L' ' || Char == L'\t' || Char == L'\r' || Char == L'\n'; };
+    const int32_t Key = Json.Find(*(FString(L"\"") + Name + L"\""), ESearchCase::CaseSensitive);
+    int32_t Start = -1;
+    if (Key >= 0)
+    {
+        for (int32_t Index = Key; Index < Json.Len(); ++Index)
+        {
+            if (Json[Index] == L':')
+            {
+                Start = Index;
+                break;
+            }
+        }
+    }
+    if (Start < 0)
+    {
+        return FString();
+    }
+    ++Start;
+    while (Start < Json.Len() && IsSpace(Json[Start]))
+    {
+        ++Start;
+    }
+    if (Start >= Json.Len())
+    {
+        return FString();
+    }
+    if (Json[Start] == L'"')
+    {
+        for (int32_t End = Start + 1; End < Json.Len(); ++End)
+        {
+            if (Json[End] == L'"')
+            {
+                return Json.Mid(Start + 1, End - Start - 1);
+            }
+        }
+        return FString();
+    }
+    int32_t End = Start;
+    while (End < Json.Len() && Json[End] != L',' && Json[End] != L'}' && !IsSpace(Json[End]))
+    {
+        ++End;
+    }
+    return Json.Mid(Start, End - Start);
+}

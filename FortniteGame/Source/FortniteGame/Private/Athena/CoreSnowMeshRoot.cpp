@@ -59,7 +59,7 @@ namespace
         Reflection::FParams Params(Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr, true);
         if (!Params.Call(Object))
         {
-            Log::Warning(L"Unvaulting: {} has no {}", Object ? Object->GetName().ToStdString() : std::wstring(L"(none)"), Name);
+            Log::Warning(L"Unvaulting: {} has no {}", Object ? *Object->GetName() : L"(none)", Name);
             return false;
         }
         return true;
@@ -77,7 +77,7 @@ namespace
         for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
         {
             const FString Package = Streaming ? Streaming->GetWorldAssetPackageFName().ToString() : FString();
-            if (!Package.IsEmpty() && std::wstring(*Package).ends_with(std::wstring(L"/") + ShortName))
+            if (!Package.IsEmpty() && Package.EndsWith(*(TEXT("/") + FString(ShortName)), ESearchCase::CaseSensitive))
             {
                 return Streaming;
             }
@@ -232,7 +232,7 @@ void FCoreSnowMeshRoot::BindPillars(UWorld* World)
         {
             Concluded->AddUnique(FScriptDelegate(Pillars, ReportHandler));
         }
-        Log::Info(L"Unvaulting: {}: the root counts the hits on {} of its {} pillars, and {}", Pillars->GetName().ToStdString(), Bound, Props ? Props->Num() : 0,
+        Log::Info(L"Unvaulting: {}: the root counts the hits on {} of its {} pillars, and {}", *Pillars->GetName(), Bound, Props ? Props->Num() : 0,
             Concluded && RootConcluded ? L"its vote sets the unvaulted item (RootPillarsConcluded)" : L"its vote sets no unvaulted item (no RootPillarsConcluded)");
     }
 #endif
@@ -270,15 +270,15 @@ void FCoreSnowMeshRoot::AskUnvaultedItem()
     // a match after the event had it from the start. Core-Backend keeps the first Core server's (ReportUnvaultedItem)
     // and answers it, or Epic's Drum Gun until one reports, only after the event; during it each match votes itself.
     // Core's own requests carry no build in their user agent: the backend is told it.
-    BackendRequest::GetJson(L"Unvaulting item", std::wstring(UnvaultingPath) + L"?build=" + std::to_wstring(Packed::Changelist()), FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret,
-        [](uint32_t Status, const std::string& Body)
+    BackendRequest::GetJson(TEXT("Unvaulting item"), FString::Printf(TEXT("%s?build=%u"), UnvaultingPath, Packed::Changelist()), FFortMcpConfig::DedicatedServerClientId,
+        FFortMcpConfig::DedicatedServerClientSecret, [](uint32_t Status, const FString& Body)
     {
-        const std::string Item = Status == 200 ? BackendRequest::JsonField(Body, "item") : std::string();
-        const std::string Source = Status == 200 ? BackendRequest::JsonField(Body, "source") : std::string();
+        const FString Item = Status == 200 ? BackendRequest::JsonField(Body, L"item") : FString();
+        const FString Source = Status == 200 ? BackendRequest::JsonField(Body, L"source") : FString();
         GameThread::Enqueue([Status, Item, Source]()
         {
             UObject* Snow = SnowScripting.Get();
-            if (!Snow || Item.empty() || Item == "null")
+            if (!Snow || Item.IsEmpty() || Item.Equals(TEXT("null")))
             {
                 Log::Info(L"Unvaulting: {}", Status == 200 ? L"nothing unvaulted yet (before or during the event)" : L"the backend has no unvaulted item for this match");
                 return;
@@ -286,10 +286,9 @@ void FCoreSnowMeshRoot::AskUnvaultedItem()
             // The Blueprint's own (SetUnvaultItemName): UnvaultedItemName, whose OnRep on an edge (SetLootWeights) puts the
             // item's GW.* weight on the event mutator for the match's loot rolls.
             Reflection::FParams Params(Snow->FindFunction(FName(L"SetUnvaultItemName", FNAME_Find)), true);
-            const std::wstring Name(Item.begin(), Item.end());
-            if (Params.Set(L"Name", FName(Name.c_str())) && Params.Call(Snow))
+            if (Params.Set(L"Name", FName(*Item)) && Params.Call(Snow))
             {
-                Log::Info(L"Unvaulting: the island has unvaulted {} ({})", Name, std::wstring(Source.begin(), Source.end()));
+                Log::Info(L"Unvaulting: the island has unvaulted {} ({})", *Item, *Source);
             }
         });
     }, true);
@@ -305,9 +304,9 @@ void FCoreSnowMeshRoot::ReportUnvaultedItem(FName UnvaultedItem)
         return;
     }
     bReported = true;
-    const std::wstring Name = UnvaultedItem.ToString().ToStdString();
-    Log::Info(L"Unvaulting: the vote unvaulted {}, reported for the matches after the event", Name);
-    BackendRequest::PostJson(L"Unvaulting vote", UnvaultingPath, "{\"item\":\"" + std::string(Name.begin(), Name.end()) + "\",\"build\":" + std::to_string(Packed::Changelist()) + "}",
+    const FString Name = UnvaultedItem.ToString();
+    Log::Info(L"Unvaulting: the vote unvaulted {}, reported for the matches after the event", *Name);
+    BackendRequest::PostJson(TEXT("Unvaulting vote"), UnvaultingPath, FString::Printf(TEXT("{\"item\":\"%s\",\"build\":%u}"), *Name, Packed::Changelist()),
         FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret);
 #endif
 }

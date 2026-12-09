@@ -12,7 +12,6 @@
 #include "UObject/ScriptDelegates.h"
 
 #include <cstdint>
-#include <string>
 
 class AActor;
 class AFortPlayerController;
@@ -167,7 +166,7 @@ public:
     static bool HasVolumeInfoActorRecords() { return Member_VolumeInfoActorRecords.IsAvailable() && Member_FinishSpawningDelegate.IsAvailable(); }
     // The record from a saved file's bytes (Natives::ULevelSaveRecord_ReadFromBuffer). False without the native or
     // when the bytes don't read.
-    bool ReadFromBuffer(const std::string& Bytes);
+    bool ReadFromBuffer(const TArray<uint8_t>& Bytes);
     // The end of a read, the game's own (Natives::ULevelSaveRecord_NotifyFinishedRead): the records tidied, and
     // OnFinishedRead broadcast, which the component that made the record answers (ULevelSaveBaseComponent::
     // OnFinishedRecordRead: bValidRecord, and on 7.00 the record applied when bApplySaveAfterLoad).
@@ -329,7 +328,7 @@ public:
     FMulticastScriptDelegate* LoadFromDssAsync();
     // Restored (21.40's name): the downloaded island read into a new record ("Successfully downloaded %s - %s.",
     // "Loading level record of size %i with crc %i"), applied (10.40+: by the queue's next step), and the load finished.
-    void FinalizeDownload(const std::string& Contents);
+    void FinalizeDownload(const TArray<uint8_t>& Contents);
     // Restored (21.40's name; "No cloud save found. Loading default record for user %s cloudsave=%s - %s."): a new
     // island gets its playset's own record (ResetLevelRecord), applied, and the load finishes. 10.40+ as the game's own
     // (11.00 CL-9562734 0x174D590): ResetLevelRecord, the record's NotifyFinishedRead(true), CloudLoadFinished; the
@@ -393,7 +392,7 @@ public:
     FMulticastScriptDelegate* ClearLevelRecordAsync();
     FMulticastScriptDelegate* SetAllowVolumeSavingAsync(bool bAllowSaving);
     // The loaded island for the log: its owner's file, or the published island's code.
-    std::wstring DescribeLoadedIsland() const;
+    FString DescribeLoadedIsland() const;
     // Core's (PongooDev/CoreV2#488): the checkpoint's date from the DSS into LastCheckpointDateUtc, as the island loads,
     // so the island menu offers Restore for a backup made in an earlier match.
     void RefreshCheckpointDate();
@@ -430,13 +429,13 @@ public:
 private:
     static void OnModifyCreativePlotPermissionsCompleteHK(UFortLevelSaveComponent* This, const FMcpQueryResult* Result, void* NewPermissions);
     // The island's owner and its PlotPermissions, with the players' names, for the permissions log line.
-    std::wstring DescribePlotPermissions() const;
+    FString DescribePlotPermissions() const;
     void FinishPlotLoad(bool bSucceeded, const FString& ErrorCode);
     // The volume's playset replaced by Playset, as steps on its queue. False when the volume streams none.
     bool QueuePlayset(UAsyncTaskQueue* Queue, AFortVolume* Volume, const TAssetPtr<UObject>* Playset);
-    void QueryLinkByMnemonicComplete(const std::wstring& Mnemonic, uint32_t Status, const std::string& LinkJson);
+    void QueryLinkByMnemonicComplete(const FString& Mnemonic, uint32_t Status, const FString& LinkJson);
     // The links service's link into LoadedLinkData (11.01 0x1757780), emptied for no link (0x175A520).
-    void SetLoadedLinkData(const std::string& LinkJson);
+    void SetLoadedLinkData(const FString& LinkJson);
     static void LoadPlotFromMnemonicHK(UFortLevelSaveComponent* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic);
     // 12.10: the stripped load inlined into BeginPlay, at its OnStartPlotLoadForUser broadcast of "not_authorized".
     static void InlinedLoadPlotFromMnemonicHK(FMulticastScriptDelegate* OnStartPlotLoad, void* Result);

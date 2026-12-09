@@ -8,10 +8,9 @@
 #include "Natives.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "Templates/SharedPointer.h"
+#include "Templates/UnrealTemplate.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
-
-#include <format>
 
 namespace
 {
@@ -114,9 +113,9 @@ void USidecarSys::Checkout(const FString& AppName, const FString& FilePath, cons
     const FWeakObjectPtr WeakSidecar(this);
     const FString App = AppName;
     const FString File = FilePath;
-    const TSharedPtr<FOnDssCheckoutComplete, ESPMode::ThreadSafe> Complete = MakeShared<FOnDssCheckoutComplete, ESPMode::ThreadSafe>(std::move(OnComplete));
-    BackendRequest::PostJson(std::format(L"DSS checkout of {}/{}", *App, *File), Path.ToStdString(), std::string(), FFortMcpConfig::DedicatedServerClientId,
-        FFortMcpConfig::DedicatedServerClientSecret, [WeakSidecar, App, File, Complete](uint32_t Status, const std::string& Body)
+    const TSharedPtr<FOnDssCheckoutComplete, ESPMode::ThreadSafe> Complete = MakeShared<FOnDssCheckoutComplete, ESPMode::ThreadSafe>(MoveTemp(OnComplete));
+    BackendRequest::PostContent(FString::Printf(TEXT("DSS checkout of %s/%s"), *App, *File), Path, FString(), FFortMcpConfig::DedicatedServerClientId,
+        FFortMcpConfig::DedicatedServerClientSecret, [WeakSidecar, App, File, Complete](uint32_t Status, const TArray<uint8_t>& Body)
     {
         GameThread::Enqueue([WeakSidecar, App, File, Complete, Status, Body]()
         {
@@ -151,10 +150,10 @@ void USidecarSys::Checkout(const FString& AppName, const FString& FilePath, cons
                 }
             }
             Log::Info(L"Creative: DSS checkout of {}/{}: HTTP {}, {}", *App, *File, Status,
-                Status == 200 && !Body.empty() ? std::format(L"{} bytes", Body.size()) : bCheckedOut ? std::wstring(L"no file yet") : std::wstring(L"not checked out"));
+                *(Status == 200 && Body.Num() > 0 ? FString::Printf(TEXT("%d bytes"), Body.Num()) : FString(bCheckedOut ? TEXT("no file yet") : TEXT("not checked out"))));
             if (*Complete)
             {
-                (*Complete)(bCheckedOut, Status, Status == 200 ? Body : std::string());
+                (*Complete)(bCheckedOut, Status, Status == 200 ? Body : TArray<uint8_t>());
             }
         });
     });

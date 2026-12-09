@@ -3,11 +3,11 @@
 #include "Containers/UnrealString.h"
 #include "Reflection.h"
 #include "SidecarDss.h"
+#include "Containers/Array.h"
 #include "Templates/Function.h"
 #include "UObject/Object.h"
 
 #include <cstdint>
-#include <string>
 
 // What the sidecar knows of one file (7.00, CL-4629139): its meta (sent as X-Epic-Meta-* headers with each upload),
 // bIsCheckedOut (the server holds its lock: uploads without autolock and the checkin need it) and bOperationPending.
@@ -42,7 +42,7 @@ public:
 
     // The checkout's answer, on the game thread: whether the lock is the server's (200 with the file, 204 for a file
     // that doesn't exist yet), the HTTP status, and with dl the file's bytes (empty for a new file).
-    using FOnDssCheckoutComplete = TFunction<void(bool bCheckedOut, uint32_t Status, const std::string& Contents)>;
+    using FOnDssCheckoutComplete = TFunction<void(bool bCheckedOut, uint32_t Status, const TArray<uint8_t>& Contents)>;
 
     // Restored (7.00 strips it with its only caller, the island load): checks AppName/FilePath out for Pid and, with
     // bDownload, brings its bytes back. Once the lock is the server's the file is in FileInfoMap, checked out, so the

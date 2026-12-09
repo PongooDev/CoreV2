@@ -17,10 +17,6 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <cctype>
-#include <cstdlib>
-#include <format>
-
 DEFINE_LOG_CATEGORY_STATIC(LogFortOutpost, Log, All);
 
 namespace
@@ -115,14 +111,15 @@ namespace
         }
         Watch.bAsking = true;
         const int32_t Serial = Watch.Serial;
-        BackendRequest::GetJson(std::format(L"structure limit of {}", *Watch.TemplateId), L"/fortnite/api/game/v2/world/structurelimit?templateId=" + Watch.TemplateId.ToStdString(),
-            FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Serial](uint32_t Status, const std::string& Body)
+        BackendRequest::GetJson(FString::Printf(TEXT("structure limit of %s"), *Watch.TemplateId), TEXT("/fortnite/api/game/v2/world/structurelimit?templateId=") + Watch.TemplateId,
+            FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Serial](uint32_t Status, const FString& Body)
         {
             // {templateId, stormShield, maxStructures}: a number, or null for the game's own. Anything else (a backend
             // from before it, no answer) keeps what the Storm Shield has.
-            const std::string Field = Status == 200 ? BackendRequest::JsonField(Body, "maxStructures") : std::string();
-            const bool bAnswered = Field == "null" || (!Field.empty() && std::isdigit(static_cast<unsigned char>(Field[0])));
-            const int32_t Limit = bAnswered && Field != "null" ? FMath::Clamp(std::atoi(Field.c_str()), 0, 100000) : 0;
+            const FString Field = Status == 200 ? BackendRequest::JsonField(Body, L"maxStructures") : FString();
+            const bool bIsNull = Field.Equals(TEXT("null"));
+            const bool bAnswered = bIsNull || (!Field.IsEmpty() && Field[0] >= L'0' && Field[0] <= L'9');
+            const int32_t Limit = bAnswered && !bIsNull ? FMath::Clamp(FCString::Atoi(*Field), 0, 100000) : 0;
             // The answer comes on the HTTP thread: once onto the game thread with it.
             GameThread::Enqueue([Serial, Status, bAnswered, Limit]()
             {

@@ -429,7 +429,7 @@ public:
     void SendMatchStatsForPlayer();
     // Then their rewards, which end the screen's wait: the match's XP as the backend gave it (battleroyale/recordresults'
     // answer for the player, RewardResultJson), or none when it gave nothing.
-    void SendEndBattleRoyaleMatchForPlayer(const std::string& RewardResultJson);
+    void SendEndBattleRoyaleMatchForPlayer(const FString& RewardResultJson);
     // The build's own AFortPlayerController::ServerModifyStat_Implementation (1.11 0x8AF900, 2.1 0x8B4C00): the
     // StatManager's UStatManager::ModifyStat(StatName, Amount, ModType), then a save of the stats if bForceStatSave.
     void ServerModifyStat_Implementation(FName StatName, int32_t Amount, uint8_t ModType, bool bForceStatSave);

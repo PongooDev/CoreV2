@@ -17,6 +17,8 @@
 #include "BackendRequest.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Configuration.h"
+#include "Containers/Map.h"
+#include "Containers/StringConv.h"
 #include "Engine/World.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
@@ -25,6 +27,7 @@
 #include "FortGlobals.h"
 #include "FortWorldManager.h"
 #include "GameThread.h"
+#include "HAL/PlatformTime.h"
 #include "Heroes/FortHero.h"
 #include "Heroes/FortHeroType.h"
 #include "Homebase/FortHomebaseManager.h"
@@ -41,6 +44,7 @@
 #include "Finder.h"
 #include "GameFramework/Character.h"
 #include "Log.h"
+#include "Misc/Char.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "Online/FortMcpProfileCampaign.h"
@@ -54,6 +58,7 @@
 #include "Quests/FortQuestManager.h"
 #include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
 #include "Templates/Casts.h"
+#include "Templates/UnrealTemplate.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
@@ -63,15 +68,6 @@
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 #include "Weapons/FortWeapon.h"
 
-#include <algorithm>
-#include <cctype>
-#include <chrono>
-#include <cmath>
-#include <cwctype>
-#include "Containers/Map.h"
-#include <format>
-#include <unordered_map>
-#include <utility>
 #include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -180,7 +176,7 @@ namespace
         TArray<TWeakObjectPtr<UFortItemDefinition>> GrantedHomebaseGadgets;
     };
 
-    std::unordered_map<const AFortPlayerController*, FHeroAbilityKitItems> HeroAbilityKitItems;
+    TMap<const AFortPlayerController*, FHeroAbilityKitItems> HeroAbilityKitItems;
 
     // The controllers whose first InitializeMcpProfile setup ran, where the build has no server quickbars to tell (7.40:
     // Core's first setup ran while QuickBars was still null). Kept by pointer with a weak check, as HeroAbilityKitItems.
@@ -212,13 +208,25 @@ namespace
 
     FHeroAbilityKitItems& GetHeroAbilityKitItems(AFortPlayerController* PlayerController)
     {
-        FHeroAbilityKitItems& Items = HeroAbilityKitItems[PlayerController];
-        if (Items.PlayerController.Get() != PlayerController)
+        const FHeroAbilityKitItems* Found = HeroAbilityKitItems.Find(PlayerController);
+        if (!Found || Found->PlayerController.Get() != PlayerController)
         {
-            std::erase_if(HeroAbilityKitItems, [PlayerController](const auto& Entry) { return Entry.first != PlayerController && !Entry.second.PlayerController.Get(); });
-            Items = FHeroAbilityKitItems{ TWeakObjectPtr<AFortPlayerController>(PlayerController) };
+            // A new controller (or a new one at a gone one's address): the gone controllers' entries are dropped.
+            TArray<const AFortPlayerController*> Stale;
+            for (const auto& Entry : HeroAbilityKitItems)
+            {
+                if (Entry.Key != PlayerController && !Entry.Value.PlayerController.Get())
+                {
+                    Stale.Add(Entry.Key);
+                }
+            }
+            for (const AFortPlayerController* Key : Stale)
+            {
+                HeroAbilityKitItems.Remove(Key);
+            }
+            HeroAbilityKitItems.FindOrAdd(PlayerController) = FHeroAbilityKitItems{ TWeakObjectPtr<AFortPlayerController>(PlayerController) };
         }
-        return Items;
+        return HeroAbilityKitItems.FindChecked(PlayerController);
     }
 
     int32_t AbilityKitItemCount(const FAbilityKitItem& KitItem, int32_t Owned)
@@ -294,7 +302,7 @@ namespace
 
         // VRandCone's direction: Phi from Dir (wrapped into the cone), turned Theta round it; its side part is sin(Theta).
         const float Theta = 2.0f * Pi * FMath::FRand();
-        const float Phi = ConeHalfAngle > 0.0f ? std::fmod(FMath::Acos(2.0f * FMath::FRand() - 1.0f), ConeHalfAngle) : 0.0f;
+        const float Phi = ConeHalfAngle > 0.0f ? FMath::Fmod(FMath::Acos(2.0f * FMath::FRand() - 1.0f), ConeHalfAngle) : 0.0f;
         const float Yaw = PawnTransform.Rotation.Rotator().Yaw * (Pi / 180.0f) + FMath::Atan2(FMath::Sin(Phi) * FMath::Sin(Theta), FMath::Cos(Phi));
         const FVector Location = PawnTransform.GetLocation();
         return FVector(Location.X + FMath::Cos(Yaw) * TossDistance, Location.Y + FMath::Sin(Yaw) * TossDistance, Location.Z);
@@ -304,106 +312,113 @@ namespace
     // and the backend answers for one account at a time (Core-Backend's GET /fortnite/api/game/v2/cheats). An answer is
     // used for 30 seconds after it came, so a change in the panel reaches a running match within that; a cheat sent
     // after that waits for a new one, which takes a moment.
-    constexpr auto CheatAnswerLifetime = std::chrono::seconds(30);
+    constexpr double CheatAnswerLifetime = 30.0;
     // How many cheats one account can have waiting for an answer: more are refused until it comes.
-    constexpr size_t MaxWaitingCheats = 16;
+    constexpr int32_t MaxWaitingCheats = 16;
 
     struct FCheatPermission
     {
-        // Until when the answer holds: a cheat after it asks again.
-        std::chrono::steady_clock::time_point Expires{};
+        // Until when the answer holds (FPlatformTime::Seconds): a cheat after it asks again.
+        double Expires = 0.0;
         bool bAsking = false;
         // Whether the backend has ever answered for this account, and its last answer.
         bool bKnown = false;
         bool bAllowed = false;
         // The backend's mode, "off" or "admins", for what a player who may not cheat is told.
-        std::string Mode;
+        FString Mode;
         // The cheats that came while it was being asked, run or refused once it answers.
-        std::vector<std::pair<TWeakObjectPtr<AFortPlayerController>, std::wstring>> Waiting;
+        TArray<TPair<TWeakObjectPtr<AFortPlayerController>, FString>> Waiting;
     };
 
-    // By account id (or "name:" and the player's name when the player state has no account id).
-    std::unordered_map<std::wstring, FCheatPermission> CheatPermissions;
+    // By account id (or "name:" and the player's name, lower-case, when the player state has no account id).
+    TMap<FString, FCheatPermission> CheatPermissions;
     // The backend has no such route (one from before CoreV2 #138): every player may cheat, as before, and it isn't asked
     // again.
     bool bCheatPermissionsUnsupported = false;
 
     // An MCP account id is 32 hex digits (an invalid id's ToString is "INVALID").
-    bool IsCheatAccountId(const std::wstring& Id)
+    bool IsCheatAccountId(const FString& Id)
     {
-        return !Id.empty() && Id.size() <= 64 && std::all_of(Id.begin(), Id.end(), [](wchar_t Character) { return std::iswxdigit(Character) != 0; });
+        if (Id.IsEmpty() || Id.Len() > 64)
+        {
+            return false;
+        }
+        for (int32_t Index = 0; Index < Id.Len(); ++Index)
+        {
+            if (!FChar::IsHexDigit(Id[Index]))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     // Text for a URL's query: UTF-8, with everything but letters, digits and -_.~ %-escaped.
-    std::wstring QueryEscape(const std::wstring& Text)
+    FString QueryEscape(const FString& Text)
     {
-        const int32_t Wide = static_cast<int32_t>(Text.size());
-        std::string Utf8(static_cast<size_t>(FMath::Max(WideCharToMultiByte(CP_UTF8, 0, Text.c_str(), Wide, nullptr, 0, nullptr, nullptr), 0)), '\0');
-        if (!Utf8.empty())
-        {
-            WideCharToMultiByte(CP_UTF8, 0, Text.c_str(), Wide, Utf8.data(), static_cast<int32_t>(Utf8.size()), nullptr, nullptr);
-        }
+        const FTCHARToUTF8 Utf8(*Text, Text.Len());
         constexpr const wchar_t* Hex = L"0123456789ABCDEF";
-        std::wstring Result;
-        for (const char Character : Utf8)
+        FString Result;
+        for (int32_t Index = 0; Index < Utf8.Length(); ++Index)
         {
-            const unsigned char Byte = static_cast<unsigned char>(Character);
-            if (Byte < 0x80 && (std::isalnum(Byte) || Byte == '-' || Byte == '_' || Byte == '.' || Byte == '~'))
+            const uint8_t Byte = static_cast<uint8_t>(Utf8.Get()[Index]);
+            if (Byte < 0x80 && (FChar::IsAlnum(Byte) || Byte == '-' || Byte == '_' || Byte == '.' || Byte == '~'))
             {
-                Result.push_back(static_cast<wchar_t>(Byte));
+                Result.AppendChar(static_cast<wchar_t>(Byte));
                 continue;
             }
-            Result.push_back(L'%');
-            Result.push_back(Hex[Byte >> 4]);
-            Result.push_back(Hex[Byte & 0xF]);
+            Result.AppendChar(L'%');
+            Result.AppendChar(Hex[Byte >> 4]);
+            Result.AppendChar(Hex[Byte & 0xF]);
         }
         return Result;
     }
 
-    FString CheatsRefused(const std::string& Mode)
+    FString CheatsRefused(const FString& Mode)
     {
-        return FString(Mode == "admins" ? L"Cheats are only for this server's admins" : L"Cheats are turned off on this server");
+        return FString(Mode.Equals(TEXT("admins")) ? L"Cheats are only for this server's admins" : L"Cheats are turned off on this server");
     }
 
     // Runs the account's waiting cheats, or tells each player Refusal and runs none.
     void SettleWaitingCheats(FCheatPermission& Permission, bool bRun, const FString& Refusal)
     {
-        std::vector<std::pair<TWeakObjectPtr<AFortPlayerController>, std::wstring>> Waiting = std::exchange(Permission.Waiting, {});
-        for (const auto& [WeakPlayerController, Msg] : Waiting)
+        const TArray<TPair<TWeakObjectPtr<AFortPlayerController>, FString>> Waiting = MoveTemp(Permission.Waiting);
+        Permission.Waiting.Empty();
+        for (const TPair<TWeakObjectPtr<AFortPlayerController>, FString>& Cheat : Waiting)
         {
-            AFortPlayerController* PlayerController = WeakPlayerController.Get();
+            AFortPlayerController* PlayerController = Cheat.Key.Get();
             if (!PlayerController)
             {
                 continue;
             }
             if (bRun)
             {
-                PlayerController->RunServerCheat(FString(Msg.c_str()));
+                PlayerController->RunServerCheat(Cheat.Value);
             }
             else
             {
-                UE_LOG(LogFort, Log, TEXT("ServerCheat: %s may not cheat, \"%s\" not run"), *GetNameSafe(PlayerController), Msg.c_str());
+                UE_LOG(LogFort, Log, TEXT("ServerCheat: %s may not cheat, \"%s\" not run"), *GetNameSafe(PlayerController), *Cheat.Value);
                 PlayerController->ClientMessage(Refusal);
             }
         }
     }
 
-    void AskCheatPermission(const std::wstring& Key, const std::wstring& AccountId, const std::wstring& DisplayName)
+    void AskCheatPermission(const FString& Key, const FString& AccountId, const FString& DisplayName)
     {
-        CheatPermissions[Key].bAsking = true;
-        BackendRequest::GetJson(std::format(L"cheat permission of {}", DisplayName.empty() ? Key : DisplayName),
-            L"/fortnite/api/game/v2/cheats?accountId=" + QueryEscape(AccountId) + L"&displayName=" + QueryEscape(DisplayName),
-            FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Key](uint32_t Status, const std::string& Body)
+        CheatPermissions.FindOrAdd(Key).bAsking = true;
+        BackendRequest::GetJson(FString::Printf(TEXT("cheat permission of %s"), DisplayName.IsEmpty() ? *Key : *DisplayName),
+            FString::Printf(TEXT("/fortnite/api/game/v2/cheats?accountId=%s&displayName=%s"), *QueryEscape(AccountId), *QueryEscape(DisplayName)),
+            FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Key](uint32_t Status, const FString& Body)
         {
             // {accountId, displayName, mode, allowed}: allowed is true or false. Anything else (no answer, an error)
             // keeps the last answer, if there was one.
-            const std::string Allowed = Status == 200 ? BackendRequest::JsonField(Body, "allowed") : std::string();
-            const std::string Mode = Status == 200 ? BackendRequest::JsonField(Body, "mode") : std::string();
+            const FString Allowed = Status == 200 ? BackendRequest::JsonField(Body, L"allowed") : FString();
+            const FString Mode = Status == 200 ? BackendRequest::JsonField(Body, L"mode") : FString();
             // The answer comes on the request's own thread; the waiting cheats run on the game thread, once (what an
             // FHttpModule request's completion delegate or AsyncTask(ENamedThreads::GameThread) gives Epic's code).
             GameThread::Enqueue([Key, Status, Allowed, Mode]()
             {
-                FCheatPermission& Permission = CheatPermissions[Key];
+                FCheatPermission& Permission = CheatPermissions.FindOrAdd(Key);
                 Permission.bAsking = false;
                 if (Status == 404)
                 {
@@ -414,29 +429,28 @@ namespace
                     }
                     for (auto& Entry : CheatPermissions)
                     {
-                        SettleWaitingCheats(Entry.second, true, FString());
+                        SettleWaitingCheats(Entry.Value, true, FString());
                     }
                     return;
                 }
-                if (Allowed == "true" || Allowed == "false")
+                if (Allowed.Equals(TEXT("true")) || Allowed.Equals(TEXT("false")))
                 {
-                    const bool bAllowed = Allowed == "true";
-                    if (!Permission.bKnown || Permission.bAllowed != bAllowed || Permission.Mode != Mode)
+                    const bool bAllowed = Allowed.Equals(TEXT("true"));
+                    if (!Permission.bKnown || Permission.bAllowed != bAllowed || !Permission.Mode.Equals(Mode))
                     {
-                        const std::wstring ModeText(Mode.begin(), Mode.end());
-                        UE_LOG(LogFort, Log, TEXT("ServerCheat: %s %s (cheats: %s)"), Key.c_str(), bAllowed ? TEXT("may cheat") : TEXT("may not cheat"), ModeText.c_str());
+                        UE_LOG(LogFort, Log, TEXT("ServerCheat: %s %s (cheats: %s)"), *Key, bAllowed ? TEXT("may cheat") : TEXT("may not cheat"), *Mode);
                     }
                     Permission.bKnown = true;
                     Permission.bAllowed = bAllowed;
                     Permission.Mode = Mode;
-                    Permission.Expires = std::chrono::steady_clock::now() + CheatAnswerLifetime;
+                    Permission.Expires = FPlatformTime::Seconds() + CheatAnswerLifetime;
                     SettleWaitingCheats(Permission, bAllowed, CheatsRefused(Mode));
                     return;
                 }
                 if (Permission.bKnown)
                 {
                     // The last answer holds a while longer.
-                    Permission.Expires = std::chrono::steady_clock::now() + CheatAnswerLifetime;
+                    Permission.Expires = FPlatformTime::Seconds() + CheatAnswerLifetime;
                     SettleWaitingCheats(Permission, Permission.bAllowed, CheatsRefused(Permission.Mode));
                     return;
                 }
@@ -535,7 +549,7 @@ void AFortPlayerController::Possess(APawn* InPawn)
         uint8_t& bHandshakeCompleted = *reinterpret_cast<uint8_t*>(reinterpret_cast<uint8_t*>(this) + Natives::APlayerController_VoiceHandshakeCompletedOffset);
         if (!bHandshakeCompleted)
         {
-            Log::Info(L"Voice chat: {}'s voice handshake wasn't completed; Core completes it so they hear voice", GetName().ToStdString());
+            Log::Info(L"Voice chat: {}'s voice handshake wasn't completed; Core completes it so they hear voice", *GetName());
             bHandshakeCompleted = 1;
         }
     }
@@ -1073,9 +1087,15 @@ void AFortPlayerController::HookReconnectVTables()
     // the rest of the mission (CoreV2 #171, Core-Backend #213).
     UObject* PlayerControllerDefault = StaticClass()->GetDefaultObject(false);
     void** PlayerControllerVTable = PlayerControllerDefault ? *reinterpret_cast<void***>(PlayerControllerDefault) : nullptr;
+    struct FReconnectHook
+    {
+        int32_t Index;
+        void* Hook;
+        const wchar_t* Name;
+    };
     for (const auto& [Index, Hook, Name] : {
-             std::tuple{ Natives::AFortPlayerController_ReconnectWorldInventoryIndex, reinterpret_cast<void*>(&ReconnectWorldInventoryHK), L"AFortPlayerController::ReconnectWorldInventory" },
-             std::tuple{ Natives::AFortPlayerController_ReconnectOutpostInventoryIndex, reinterpret_cast<void*>(&ReconnectOutpostInventoryHK), L"AFortPlayerController::ReconnectOutpostInventory" } })
+             FReconnectHook{ Natives::AFortPlayerController_ReconnectWorldInventoryIndex, reinterpret_cast<void*>(&ReconnectWorldInventoryHK), L"AFortPlayerController::ReconnectWorldInventory" },
+             FReconnectHook{ Natives::AFortPlayerController_ReconnectOutpostInventoryIndex, reinterpret_cast<void*>(&ReconnectOutpostInventoryHK), L"AFortPlayerController::ReconnectOutpostInventory" } })
     {
         void* const Native = PlayerControllerVTable && Index >= 0 ? PlayerControllerVTable[Index] : nullptr;
         if (!Native)
@@ -1368,9 +1388,16 @@ void AFortPlayerController::HookQuickBarRecordVTables()
     // the queue is FDelayedQuickBarActionContainer, so its replacement is the container form.
     void* const AcknowledgeImplementation = HasDelayedQuickBarActions() ? reinterpret_cast<void*>(&ServerAcknowledgeDelayedQuickBarAction_ImplementationHK)
                                                                         : reinterpret_cast<void*>(&ServerAcknowledgeDelayedQuickBarActionContainer_ImplementationHK);
+    struct FQuickBarImplementation
+    {
+        UFunction* Function;
+        void* Implementation;
+        const wchar_t* Name;
+        bool bMembers;
+    };
     for (const auto& [Function, Implementation, Name, bMembers] : {
-             std::tuple{ FindStaticFunction_ServerUpdateQuickBarRecordsCache(), reinterpret_cast<void*>(&ServerUpdateQuickBarRecordsCache_ImplementationHK), L"AFortPlayerController::ServerUpdateQuickBarRecordsCache_Implementation", HasQuickBarRecordsCache() },
-             std::tuple{ FindStaticFunction_ServerAcknowledgeDelayedQuickBarAction(), AcknowledgeImplementation, L"AFortPlayerController::ServerAcknowledgeDelayedQuickBarAction_Implementation", HasDelayedQuickBarActions() || HasDelayedQuickBarActionContainer() } })
+             FQuickBarImplementation{ FindStaticFunction_ServerUpdateQuickBarRecordsCache(), reinterpret_cast<void*>(&ServerUpdateQuickBarRecordsCache_ImplementationHK), L"AFortPlayerController::ServerUpdateQuickBarRecordsCache_Implementation", HasQuickBarRecordsCache() },
+             FQuickBarImplementation{ FindStaticFunction_ServerAcknowledgeDelayedQuickBarAction(), AcknowledgeImplementation, L"AFortPlayerController::ServerAcknowledgeDelayedQuickBarAction_Implementation", HasDelayedQuickBarActions() || HasDelayedQuickBarActionContainer() } })
     {
         const int32_t Index = Function && bMembers ? Finder::ImplementationIndex(Function) : -1;
         if (!Function || !bMembers)
@@ -1962,7 +1989,7 @@ void AFortPlayerController::AddHeroAbilityKitGadgetsToQuickBars()
     AFortQuickBars* Bars = QuickBars;
     AFortInventory* Inventory = WorldInventory;
     FHeroAbilityKitItems& Granted = GetHeroAbilityKitItems(this);
-    const TArray<FGuid> Pending = std::move(Granted.PendingQuickBarItems);
+    const TArray<FGuid> Pending = MoveTemp(Granted.PendingQuickBarItems);
     Granted.PendingQuickBarItems.Reset();
     for (const FGuid& ItemGuid : Pending)
     {
@@ -2128,7 +2155,7 @@ AFortPickup* AFortPlayerController::TossDropPickup(const FFortItemEntry& DropEnt
     Pickup->PawnWhoDroppedPickup = Pawn;
     Pickup->TossPickup(GetDropTossLocation(PawnTransform, TossOverrideData), Pawn, 0);
     // Said, so a drop the player didn't make (#344: ammo "appearing" at a player) shows in the server log.
-    Log::Info(L"Drop: {} drops {} {} as {}", GetName().ToStdString(), static_cast<int32_t>(DropEntry.Count), ItemDefinition->GetName().ToStdString(), Pickup->GetName().ToStdString());
+    Log::Info(L"Drop: {} drops {} {} as {}", *GetName(), static_cast<int32_t>(DropEntry.Count), *ItemDefinition->GetName(), *Pickup->GetName());
     // 8.20 (CL-5625478) registers Athena.NotifyPickupSpawned as a native tag (FFortGameplayTags +0x1718, set up
     // at 0x11A30AF) that no code left reads, and nothing broadcasts OnItemDropSpawned (+0x24E0; only the
     // constructor 0x113B6E7 touches it): the stripped drop told the controller's listeners here.
@@ -2461,6 +2488,7 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
     if (Drops.Num() > 0)
     {
         const FVector DeathLocation = Pawn->GetTransform().GetLocation();
+        // std::vector: GetInventoryDropSpots' own return (FortPlayerControllerAthena.h).
         const std::vector<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Pawn), DeathLocation, Drops.Num());
         UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
         TArray<uint8_t> EntryStorage;
@@ -3093,10 +3121,16 @@ void AFortPlayerController::HookVTables()
     UFunction* const AttemptDrop = FindStaticFunction_ServerSpawnInventoryDrop() ? nullptr : StaticFunction_ServerAttemptInventoryDrop();
     void* const DropImplementation = AttemptDrop && AttemptDrop->FindPropertyByName(FName(L"bTrash", FNAME_Find)) ? reinterpret_cast<void*>(&ServerAttemptInventoryDrop_ImplementationHK)
         : reinterpret_cast<void*>(&ServerSpawnInventoryDrop_ImplementationHK);
+    struct FInventoryImplementation
+    {
+        UFunction* Function;
+        void* Implementation;
+        const wchar_t* Name;
+    };
     for (const auto& [Function, Implementation, Name] : {
-             std::tuple{ StaticFunction_ServerExecuteInventoryItem(), reinterpret_cast<void*>(&ServerExecuteInventoryItem_ImplementationHK), L"AFortPlayerController::ServerExecuteInventoryItem_Implementation" },
-             std::tuple{ FindStaticFunction_ServerSpawnInventoryDrop() ? StaticFunction_ServerSpawnInventoryDrop() : StaticFunction_ServerAttemptInventoryDrop(), DropImplementation, L"AFortPlayerController::ServerSpawnInventoryDrop_Implementation" },
-             std::tuple{ StaticFunction_ServerSpotActor(), reinterpret_cast<void*>(&ServerSpotActor_ImplementationHK), L"AFortPlayerController::ServerSpotActor_Implementation" },
+             FInventoryImplementation{ StaticFunction_ServerExecuteInventoryItem(), reinterpret_cast<void*>(&ServerExecuteInventoryItem_ImplementationHK), L"AFortPlayerController::ServerExecuteInventoryItem_Implementation" },
+             FInventoryImplementation{ FindStaticFunction_ServerSpawnInventoryDrop() ? StaticFunction_ServerSpawnInventoryDrop() : StaticFunction_ServerAttemptInventoryDrop(), DropImplementation, L"AFortPlayerController::ServerSpawnInventoryDrop_Implementation" },
+             FInventoryImplementation{ StaticFunction_ServerSpotActor(), reinterpret_cast<void*>(&ServerSpotActor_ImplementationHK), L"AFortPlayerController::ServerSpotActor_Implementation" },
          })
     {
         const int32_t Index = Finder::ImplementationIndex(Function);
@@ -3558,21 +3592,16 @@ void AFortPlayerController::ServerCheat_Implementation(const FString& Msg)
         return;
     }
     APlayerState* const State = PlayerState;
-    std::wstring AccountId = State ? State->UniqueId.ToString().ToStdString() : std::wstring();
+    FString AccountId = State ? State->UniqueId.ToString() : FString();
     if (!IsCheatAccountId(AccountId))
     {
-        AccountId.clear();
+        AccountId = FString();
     }
-    const std::wstring DisplayName = State ? State->GetPlayerName().ToStdString() : std::wstring();
-    std::wstring Key = AccountId;
-    if (Key.empty())
-    {
-        Key = L"name:" + DisplayName;
-        std::transform(Key.begin(), Key.end(), Key.begin(), [](wchar_t Character) { return static_cast<wchar_t>(std::towlower(Character)); });
-    }
+    const FString DisplayName = State ? State->GetPlayerName() : FString();
+    const FString Key = AccountId.IsEmpty() ? (TEXT("name:") + DisplayName).ToLower() : AccountId;
 
-    FCheatPermission& Permission = CheatPermissions[Key];
-    if (Permission.bKnown && !Permission.bAsking && std::chrono::steady_clock::now() < Permission.Expires)
+    FCheatPermission& Permission = CheatPermissions.FindOrAdd(Key);
+    if (Permission.bKnown && !Permission.bAsking && FPlatformTime::Seconds() < Permission.Expires)
     {
         if (!Permission.bAllowed)
         {
@@ -3583,12 +3612,12 @@ void AFortPlayerController::ServerCheat_Implementation(const FString& Msg)
         RunServerCheat(Msg);
         return;
     }
-    if (Permission.Waiting.size() >= MaxWaitingCheats)
+    if (Permission.Waiting.Num() >= MaxWaitingCheats)
     {
         ClientMessage(FString(L"Still asking the backend whether you may cheat: try again in a moment"));
         return;
     }
-    Permission.Waiting.emplace_back(TWeakObjectPtr<AFortPlayerController>(this), Msg.ToStdString());
+    Permission.Waiting.Add(TPair<TWeakObjectPtr<AFortPlayerController>, FString>{ TWeakObjectPtr<AFortPlayerController>(this), Msg });
     if (!Permission.bAsking)
     {
         AskCheatPermission(Key, AccountId, DisplayName);
@@ -4001,7 +4030,7 @@ namespace
         AFortWeapon* Held = LastDefinition ? PlayerPawn->EquipWeaponDefinition(LastDefinition, LastGuid) : nullptr;
         const bool bEquipped = Held || PlayerPawn->EquipDefaultWeapon();
         Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
-        Log::Info(L"ForceEquipValidWeapon: {} now holds {}{}", PlayerPawn->GetName().ToStdString(), Held ? *Held->GetName() : L"nothing",
+        Log::Info(L"ForceEquipValidWeapon: {} now holds {}{}", *PlayerPawn->GetName(), Held ? *Held->GetName() : L"nothing",
             LastDefinition ? L"" : L" (no last weapon to go back to)");
         return bEquipped;
     }
@@ -4030,8 +4059,8 @@ bool AFortPlayerController::ForceEquipValidWeapon()
     UWorld* const World = GetWorld();
     if (!static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon) && World && AFortPlayerPawn::HasVehicleStateLocal() && PlayerPawn->VehicleStateLocal.Vehicle)
     {
-        Log::Info(L"ForceEquipValidWeapon: {} is still in its seat of {}; equipping again on the next tick", PlayerPawn->GetName().ToStdString(),
-            PlayerPawn->VehicleStateLocal.Vehicle->GetName().ToStdString());
+        Log::Info(L"ForceEquipValidWeapon: {} is still in its seat of {}; equipping again on the next tick", *PlayerPawn->GetName(),
+            *PlayerPawn->VehicleStateLocal.Vehicle->GetName());
         World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda(
             [WeakController = TWeakObjectPtr<AFortPlayerController>(this), WeakPawn = TWeakObjectPtr<AFortPlayerPawn>(PlayerPawn)]()
             {

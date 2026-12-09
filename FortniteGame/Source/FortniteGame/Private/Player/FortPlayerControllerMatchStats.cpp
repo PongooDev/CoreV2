@@ -19,14 +19,11 @@
 #include "ObjectLayout.h"
 #include "Quests/FortQuestManager.h"
 #include "StatManager.h"
+#include "HAL/PlatformTime.h"
 #include "Templates/Casts.h"
+#include "Templates/UnrealTemplate.h"
 
-#include <chrono>
-#include <cstdlib>
 #include <cwchar>
-#include <string>
-#include <utility>
-#include <vector>
 
 // The Battle Royale end-of-match screen (AthenaMatchStatsPartial, "Your Results") shows the controller's match report
 // (UAthenaPlayerMatchReport): its stats come with ClientSendMatchStatsForPlayer and its rewards, which end the "Team
@@ -105,14 +102,14 @@ namespace
             {
                 if (FString Source = SourceAfter(Text, Prefix); !Source.IsEmpty())
                 {
-                    Guns.Add(std::move(Source));
+                    Guns.Add(MoveTemp(Source));
                 }
             }
             for (const wchar_t* Prefix : HitPrefixes)
             {
                 if (FString Source = SourceAfter(Text, Prefix); !Source.IsEmpty())
                 {
-                    Hits.Add({ std::move(Source), Name });
+                    Hits.Add({ MoveTemp(Source), Name });
                 }
             }
         }
@@ -213,44 +210,44 @@ namespace
 
     // The objects of Json's array Name, each as its own text. An object may hold arrays of its own (a reward group's
     // Items), so both its closing brace and the array's closing bracket are found by depth, with quoted text skipped.
-    std::vector<std::string> JsonObjects(const std::string& Json, const std::string& Name)
+    TArray<FString> JsonObjects(const FString& Json, const wchar_t* Name)
     {
-        std::vector<std::string> Objects;
-        const size_t Key = Json.find("\"" + Name + "\"");
-        const size_t Start = Key == std::string::npos ? std::string::npos : Json.find('[', Key);
-        if (Start == std::string::npos) return Objects;
+        TArray<FString> Objects;
+        const int32_t Key = Json.Find(*FString::Printf(TEXT("\"%s\""), Name), ESearchCase::CaseSensitive);
+        const int32_t Start = Key < 0 ? -1 : Json.Find(L"[", ESearchCase::CaseSensitive, ESearchDir::FromStart, Key);
+        if (Start < 0) return Objects;
 
-        const auto Scanned = [&Json](size_t From, char Open, char Close)
+        const auto Scanned = [&Json](int32_t From, wchar_t Open, wchar_t Close)
         {
             int32_t Depth = 0;
             bool InString = false, Escaped = false;
-            for (size_t Index = From; Index < Json.size(); ++Index)
+            for (int32_t Index = From; Index < Json.Len(); ++Index)
             {
-                const char Character = Json[Index];
+                const wchar_t Character = Json[Index];
                 if (InString)
                 {
                     if (Escaped) Escaped = false;
-                    else if (Character == '\\') Escaped = true;
-                    else if (Character == '"') InString = false;
+                    else if (Character == L'\\') Escaped = true;
+                    else if (Character == L'"') InString = false;
                     continue;
                 }
-                if (Character == '"') InString = true;
+                if (Character == L'"') InString = true;
                 else if (Character == Open && ++Depth == 1) continue;
                 else if (Character == Close && --Depth == 0) return Index;
             }
-            return std::string::npos;
+            return -1;
         };
-        const size_t End = Scanned(Start, '[', ']');
-        if (End == std::string::npos) return Objects;
+        const int32_t End = Scanned(Start, L'[', L']');
+        if (End < 0) return Objects;
 
-        size_t At = Start;
+        int32_t At = Start;
         while (At < End)
         {
-            const size_t Open = Json.find('{', At);
-            if (Open == std::string::npos || Open >= End) break;
-            const size_t Close = Scanned(Open, '{', '}');
-            if (Close == std::string::npos || Close > End) break;
-            Objects.push_back(Json.substr(Open, Close - Open + 1));
+            const int32_t Open = Json.Find(L"{", ESearchCase::CaseSensitive, ESearchDir::FromStart, At);
+            if (Open < 0 || Open >= End) break;
+            const int32_t Close = Scanned(Open, L'{', L'}');
+            if (Close < 0 || Close > End) break;
+            Objects.Add(Json.Mid(Open, Close - Open + 1));
             At = Close + 1;
         }
         return Objects;
@@ -420,7 +417,7 @@ void AFortPlayerController::SendMatchStatsForPlayer()
 #endif
 }
 
-void AFortPlayerController::SendEndBattleRoyaleMatchForPlayer(const std::string& RewardResultJson)
+void AFortPlayerController::SendEndBattleRoyaleMatchForPlayer(const FString& RewardResultJson)
 {
 #if WITH_SERVER_CODE
     // The rewards came from MCP's answer to EndBattleRoyaleGame, the command Epic's server sent each player's athena
@@ -435,7 +432,7 @@ void AFortPlayerController::SendEndBattleRoyaleMatchForPlayer(const std::string&
     }
     // 11.00: the report is done, at the athena profile revision the backend answers with (profileRevision), which
     // enables the end-of-match screen's Ready Up (FortPlayerControllerAthenaXPComponent.h OnMatchResultsReported).
-    const int64_t ProfileRevision = std::atoll(BackendRequest::JsonField(RewardResultJson, "profileRevision").c_str());
+    const int64_t ProfileRevision = FCString::Atoi64(*BackendRequest::JsonField(RewardResultJson, L"profileRevision"));
     UFortPlayerControllerAthenaXPComponent* XPComponent = ProfileRevision > 0 && UFortPlayerControllerAthenaXPComponent::IsAvailable()
         && UFortPlayerControllerAthenaXPComponent::FindStaticFunction_OnMatchResultsReported()
         ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr;
@@ -451,7 +448,7 @@ void AFortPlayerController::SendEndBattleRoyaleMatchForPlayer(const std::string&
         UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(MyPlayerInfo);
         MatchXPComponent->SendEndOfMatchMedalsAndQuests(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
     }
-    UScriptStruct* ResultStruct = FAthenaRewardResult::IsReflected() && !RewardResultJson.empty() ? FAthenaRewardResult::StaticStruct() : nullptr;
+    UScriptStruct* ResultStruct = FAthenaRewardResult::IsReflected() && !RewardResultJson.IsEmpty() ? FAthenaRewardResult::StaticStruct() : nullptr;
     if (!ResultStruct)
     {
         AthenaController->ClientSendEndBattleRoyaleMatchForPlayer(true, nullptr);
@@ -462,57 +459,56 @@ void AFortPlayerController::SendEndBattleRoyaleMatchForPlayer(const std::string&
     ResultStorage.AddZeroed(static_cast<int32_t>(ResultStruct->GetStructureSize()));
     FAthenaRewardResult* Result = reinterpret_cast<FAthenaRewardResult*>(ResultStorage.GetData());
     ResultStruct->InitializeStruct(Result);
-    const auto Int = [](const std::string& Json, const char* Name) { return std::atoi(BackendRequest::JsonField(Json, Name).c_str()); };
-    const auto Wide = [](const std::string& Text) { return std::wstring(Text.begin(), Text.end()); };
-    Result->SetReward(FAthenaRewardResult::RewardLevelsGained(), Int(RewardResultJson, "levelsGained"));
-    Result->SetReward(FAthenaRewardResult::RewardBookLevelsGained(), Int(RewardResultJson, "bookLevelsGained"));
-    Result->SetReward(FAthenaRewardResult::RewardTotalSeasonXpGained(), Int(RewardResultJson, "totalSeasonXpGained"));
-    Result->SetReward(FAthenaRewardResult::RewardTotalBookXpGained(), Int(RewardResultJson, "totalBookXpGained"));
+    const auto Int = [](const FString& Json, const wchar_t* Name) { return FCString::Atoi(*BackendRequest::JsonField(Json, Name)); };
+    Result->SetReward(FAthenaRewardResult::RewardLevelsGained(), Int(RewardResultJson, L"levelsGained"));
+    Result->SetReward(FAthenaRewardResult::RewardBookLevelsGained(), Int(RewardResultJson, L"bookLevelsGained"));
+    Result->SetReward(FAthenaRewardResult::RewardTotalSeasonXpGained(), Int(RewardResultJson, L"totalSeasonXpGained"));
+    Result->SetReward(FAthenaRewardResult::RewardTotalBookXpGained(), Int(RewardResultJson, L"totalBookXpGained"));
     // 3.2+: the XP before the anti-addiction penalty, which the screen's boosts share (#286). Epic's MCP answers it; a
     // backend from before it takes no penalty, so it is the season XP gained.
-    const std::string PrePenaltySeasonXpGained = BackendRequest::JsonField(RewardResultJson, "prePenaltySeasonXpGained");
+    const FString PrePenaltySeasonXpGained = BackendRequest::JsonField(RewardResultJson, L"prePenaltySeasonXpGained");
     Result->SetReward(FAthenaRewardResult::RewardPrePenaltySeasonXpGained(),
-        PrePenaltySeasonXpGained.empty() ? Int(RewardResultJson, "totalSeasonXpGained") : std::atoi(PrePenaltySeasonXpGained.c_str()));
+        PrePenaltySeasonXpGained.IsEmpty() ? Int(RewardResultJson, L"totalSeasonXpGained") : FCString::Atoi(*PrePenaltySeasonXpGained));
     if (FAthenaRewardResult::HasXpMultipliers())
     {
-        for (const std::string& Group : JsonObjects(RewardResultJson, "xpMultipliers"))
+        for (const FString& Group : JsonObjects(RewardResultJson, L"xpMultipliers"))
         {
             FAthenaMatchXpMultiplierGroup& Multiplier = Result->GetMember_XpMultipliers().AddDefaulted();
-            Multiplier.Source = static_cast<uint8_t>(Int(Group, "source"));
-            Multiplier.Amount = Int(Group, "amount");
+            Multiplier.Source = static_cast<uint8_t>(Int(Group, L"source"));
+            Multiplier.Amount = Int(Group, L"amount");
         }
     }
     // The groups' XP from 1.11, and their MCP loot on every build: a victory's FirstWin group carries the umbrellas the
     // backend granted (Core-Backend #373), which the screen shows as unlocked. 1.10's groups hold the loot only.
     if (FAthenaRewardResult::HasRewards())
     {
-        for (const std::string& Group : JsonObjects(RewardResultJson, "rewards"))
+        for (const FString& Group : JsonObjects(RewardResultJson, L"rewards"))
         {
             FAthenaAwardGroup& Award = Result->GetMember_Rewards().AddDefaulted();
-            Award.RewardSource = static_cast<uint8_t>(Int(Group, "rewardSource"));
+            Award.RewardSource = static_cast<uint8_t>(Int(Group, L"rewardSource"));
             if (FAthenaAwardGroup::HasScore())
             {
-                Award.Score = Int(Group, "score");
-                Award.SeasonXp = static_cast<float>(Int(Group, "seasonXp"));
+                Award.Score = Int(Group, L"score");
+                Award.SeasonXp = static_cast<float>(Int(Group, L"seasonXp"));
                 if (FAthenaAwardGroup::HasBookXp())
                 {
-                    Award.BookXp = Int(Group, "bookXp");
+                    Award.BookXp = Int(Group, L"bookXp");
                 }
             }
             if (!FAthenaAwardGroup::HasItems()) continue;
-            for (const std::string& Item : JsonObjects(Group, "items"))
+            for (const FString& Item : JsonObjects(Group, L"items"))
             {
                 FMcpLootEntry& Loot = Award.GetMember_Items().AddDefaulted();
-                Loot.ItemType = FString(Wide(BackendRequest::JsonField(Item, "itemType")));
-                Loot.ItemGuid = FString(Wide(BackendRequest::JsonField(Item, "itemGuid")));
-                Loot.Quantity = Int(Item, "quantity");
-                Loot.ItemProfile = FString(Wide(BackendRequest::JsonField(Item, "itemProfile")));
+                Loot.ItemType = BackendRequest::JsonField(Item, L"itemType");
+                Loot.ItemGuid = BackendRequest::JsonField(Item, L"itemGuid");
+                Loot.Quantity = Int(Item, L"quantity");
+                Loot.ItemProfile = BackendRequest::JsonField(Item, L"itemProfile");
             }
         }
     }
     AthenaController->ClientSendEndBattleRoyaleMatchForPlayer(true, Result);
     UE_LOG(LogFortMatchStats, Log, TEXT("SendEndBattleRoyaleMatchForPlayer: %s gained %d season XP, %d levels, %d Battle Stars, %d tiers"), *GetName(),
-        Int(RewardResultJson, "totalSeasonXpGained"), Int(RewardResultJson, "levelsGained"), Int(RewardResultJson, "totalBookXpGained"), Int(RewardResultJson, "bookLevelsGained"));
+        Int(RewardResultJson, L"totalSeasonXpGained"), Int(RewardResultJson, L"levelsGained"), Int(RewardResultJson, L"totalBookXpGained"), Int(RewardResultJson, L"bookLevelsGained"));
     ResultStruct->DestroyStruct(Result);
 #endif
 }
@@ -551,12 +547,13 @@ void AFortPlayerController::ReplicateServerFinishedLoadingAfterGameState()
     struct FFinishedLoadingHold
     {
         TWeakObjectPtr<AFortPlayerController> Controller;
-        std::chrono::steady_clock::time_point Started;
+        // FPlatformTime::Seconds when it began.
+        double Started = 0.0;
         bool bHeld = false;
         bool bReleased = false;
     };
     static TMap<const UNetConnection*, FFinishedLoadingHold> Holds;
-    constexpr auto MaxHoldTime = std::chrono::seconds(10);
+    constexpr double MaxHoldTime = 10.0;
 
     if (!Member_bHasServerFinishedLoading.IsAvailable() || !UAthenaPlayerMatchReport::HasInitialLevelInfo() || !Natives::GWorld
         || Natives::UNetConnection_ActorChannels < 0 || Natives::UChannel_NumOutRec < 0)
@@ -571,7 +568,7 @@ void AFortPlayerController::ReplicateServerFinishedLoadingAfterGameState()
         return;
     }
 
-    const auto Now = std::chrono::steady_clock::now();
+    const double Now = FPlatformTime::Seconds();
     TArray<const UNetConnection*> OpenConnections;
     bool bAnyHeld = false;
     for (UNetConnection* Connection : static_cast<TArray<UNetConnection*>&>(Driver->ClientConnections))
@@ -599,7 +596,7 @@ void AFortPlayerController::ReplicateServerFinishedLoadingAfterGameState()
                 if (Hold.bHeld)
                 {
                     Controller->bHasServerFinishedLoading = true;
-                    const long long HeldFor = std::chrono::duration_cast<std::chrono::milliseconds>(Now - Hold.Started).count();
+                    const int64_t HeldFor = static_cast<int64_t>((Now - Hold.Started) * 1000.0);
                     if (bHasGameState)
                     {
                         UE_LOG(LogFortMatchStats, Log, TEXT("%s has the game state: bHasServerFinishedLoading replicates (held %lld ms)"), *Controller->GetName(), HeldFor);

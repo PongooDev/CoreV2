@@ -2,6 +2,7 @@
 #include "Minigame/FortMinigame.h"
 #include "Minigame/FortMinigameStatFilter.h"
 #include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameModeZone.h"
@@ -19,6 +20,7 @@
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
 #include "Natives.h"
 #include "Packed.h"
 #include "Athena/FortGameModeAthena.h"
@@ -44,10 +46,8 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
 
+// std::find over Finder's results (std::vector), kept by rule.
 #include <algorithm>
-#include <cstdlib>
-#include <format>
-#include <utility>
 #include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameClasses, Log, All);
@@ -133,8 +133,8 @@ namespace
         }
         const AFortPawn* const Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Controller->GetPawn()));
         const APlayerState* const PlayerState = static_cast<APlayerState*>(Controller->PlayerState);
-        Log::Info(L"Minigame: {}'s player {} starts with the island's health and shield ({:.0f}/{:.0f}, shield {:.0f}/{:.0f})", Minigame->GetName().ToStdString(),
-            PlayerState ? PlayerState->GetPlayerName().ToStdString() : std::wstring(L"?"), Pawn ? Pawn->GetHealth() : 0.0f, Pawn ? Pawn->GetMaxHealth() : 0.0f,
+        Log::Info(L"Minigame: {}'s player {} starts with the island's health and shield ({:.0f}/{:.0f}, shield {:.0f}/{:.0f})", *Minigame->GetName(),
+            *(PlayerState ? PlayerState->GetPlayerName() : FString(L"?")), Pawn ? Pawn->GetHealth() : 0.0f, Pawn ? Pawn->GetMaxHealth() : 0.0f,
             Pawn ? Pawn->GetShield() : 0.0f, Pawn ? Pawn->GetMaxShield() : 0.0f);
         return true;
     }
@@ -259,8 +259,8 @@ void AFortMinigame::TeleportPlayersToStartLocations()
         }
         FinishPlayerTeleportedForMinigameStart(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn)));
     }
-    Log::Info(L"Minigame: {} takes {} of its {} players to their start{}", GetName().ToStdString(), Moved, Players.Num(),
-        Skydiving ? std::format(L", {} of them skydiving from the air", Skydiving) : std::wstring());
+    Log::Info(L"Minigame: {} takes {} of its {} players to their start{}", *GetName(), Moved, Players.Num(),
+        *(Skydiving ? FString::Printf(L", %d of them skydiving from the air", Skydiving) : FString()));
 #endif
 }
 
@@ -312,8 +312,8 @@ void AFortMinigame::ClearPlayerInventories()
             PlayersResetForStart.RemoveAt(Index);
         }
     }
-    Log::Info(L"Minigame: {} resets the inventories of {} of its {} players{}", GetName().ToStdString(), Cleared, Players.Num(),
-        ResetAtStart ? std::format(L" ({} reset as they were sent to their start)", ResetAtStart) : std::wstring());
+    Log::Info(L"Minigame: {} resets the inventories of {} of its {} players{}", *GetName(), Cleared, Players.Num(),
+        *(ResetAtStart ? FString::Printf(L" (%d reset as they were sent to their start)", ResetAtStart) : FString()));
 #endif
 }
 
@@ -332,7 +332,7 @@ void AFortMinigame::ClearPlayerInventory(AFortPlayerControllerAthena* PlayerCont
         const int32_t Removed = PlayerController->ClearDroppableItems();
         if (Removed > 0)
         {
-            Log::Info(L"Minigame: {} loses {} items as {}'s inventory is reset", PlayerController->GetName().ToStdString(), Removed, GetName().ToStdString());
+            Log::Info(L"Minigame: {} loses {} items as {}'s inventory is reset", *PlayerController->GetName(), Removed, *GetName());
         }
     }
     // The game's start and end move each player's same pawn (Core's RespawnMinigamePlayers, the post-game place), where
@@ -346,8 +346,8 @@ void AFortMinigame::ClearPlayerInventory(AFortPlayerControllerAthena* PlayerCont
         if (MaxHealth > 0.0f && FortPawn->GetHealth() < MaxHealth)
         {
             FortPawn->SetHealth(MaxHealth);
-            Log::Info(L"Minigame: {} restores {} to full health as its game's inventory is reset", GetName().ToStdString(),
-                FortPawn->GetName().ToStdString());
+            Log::Info(L"Minigame: {} restores {} to full health as its game's inventory is reset", *GetName(),
+                *FortPawn->GetName());
         }
         // 7.10 to 7.30 reset as the game goes InProgress, after the warmup's respawn gave the island's health and shield.
         if (Member_CurrentState.IsAvailable() && CurrentState == EFortMinigameState::GetInProgress())
@@ -378,14 +378,14 @@ bool AFortMinigame::ResetInventoryForNextRound(AFortPlayerControllerAthena* Play
         if (bRestock)
         {
             // Nothing is kept to reload; the full reset runs.
-            Log::Info(L"Minigame: {}'s round {} keeps no items, so {} has no weapons to restock", GetName().ToStdString(), static_cast<int32_t>(CurrentRound), PlayerController->GetName().ToStdString());
+            Log::Info(L"Minigame: {}'s round {} keeps no items, so {} has no weapons to restock", *GetName(), static_cast<int32_t>(CurrentRound), *PlayerController->GetName());
         }
         return false;
     }
     const int32_t ItemsRemoved = bKeepItems ? 0 : PlayerController->RemoveDroppableItems();
     const int32_t ResourcesRemoved = ResourcesKept < 1.0f ? PlayerController->ReduceDroppableResources(1.0f - ResourcesKept) : 0;
-    Log::Info(L"Minigame: {} goes into round {} of {} with {} ({} items removed), {:.0f}% of their building materials ({} removed)", PlayerController->GetName().ToStdString(),
-        static_cast<int32_t>(CurrentRound), GetName().ToStdString(), bKeepItems ? L"their items" : L"none of their items", ItemsRemoved, ResourcesKept * 100.0f, ResourcesRemoved);
+    Log::Info(L"Minigame: {} goes into round {} of {} with {} ({} items removed), {:.0f}% of their building materials ({} removed)", *PlayerController->GetName(),
+        static_cast<int32_t>(CurrentRound), *GetName(), bKeepItems ? L"their items" : L"none of their items", ItemsRemoved, ResourcesKept * 100.0f, ResourcesRemoved);
     if (bRestock && bKeepItems)
     {
         ReloadAndRestockWeapons(PlayerController);
@@ -459,7 +459,7 @@ void AFortMinigame::ReloadAndRestockWeapons(AFortPlayerControllerAthena* PlayerC
             AmmoGiven += Amount;
         }
     }
-    Log::Info(L"Minigame: {} reloads {} of {}'s weapons and restocks {} ammo of {} types for the next round", GetName().ToStdString(), Reloaded, PlayerController->GetName().ToStdString(),
+    Log::Info(L"Minigame: {} reloads {} of {}'s weapons and restocks {} ammo of {} types for the next round", *GetName(), Reloaded, *PlayerController->GetName(),
         AmmoGiven, Restocked.Num());
 #endif
 }
@@ -666,7 +666,7 @@ void AFortMinigame::AssignPlayersToBuckets()
     {
         for (int32_t Index = Players.Num() - 1; Index > 0; --Index)
         {
-            const int32_t Other = std::rand() % (Index + 1);
+            const int32_t Other = FMath::Rand() % (Index + 1);
             AFortPlayerState* const Moved = Players[Index];
             Players[Index] = Players[Other];
             Players[Other] = Moved;
@@ -758,8 +758,8 @@ void AFortMinigame::NotifyStatEvent(uint8_t Type, UObject* TargetObject, AFortPl
             {
                 Tracked += Tracked.IsEmpty() ? (Filter ? Filter->GetName() : FString(L"none")) : L", " + (Filter ? Filter->GetName() : FString(L"none"));
             }
-            Log::Info(L"Minigame: {} counts no stat for {}'s kill of {} (tracked: {})", GetName().ToStdString(), PlayerState ? PlayerState->GetPlayerName().ToStdString() : std::wstring(L"nobody"),
-                TargetObject ? TargetObject->GetName().ToStdString() : std::wstring(L"nothing"), Tracked.IsEmpty() ? std::wstring(L"nothing") : Tracked.ToStdString());
+            Log::Info(L"Minigame: {} counts no stat for {}'s kill of {} (tracked: {})", *GetName(), *(PlayerState ? PlayerState->GetPlayerName() : FString(L"nobody")),
+                *(TargetObject ? TargetObject->GetName() : FString(L"nothing")), Tracked.IsEmpty() ? L"nothing" : *Tracked);
         }
     }
 #endif
@@ -798,8 +798,8 @@ void AFortMinigame::LogHUDSettingsFor(AActor* SettingsMachine)
         {
             Stats += Stats.IsEmpty() ? (Stat ? Stat->GetName() : FString(L"none")) : L", " + (Stat ? Stat->GetName() : FString(L"none"));
         }
-        Log::Info(L"Minigame: {}'s HUD after {}'s settings: UI extensions [{}], scoreboard stats [{}], map widget {}", Minigame->GetName().ToStdString(), Machine->GetName().ToStdString(),
-            Tags.ToStdString(), Stats.ToStdString(), static_cast<int32_t>(static_cast<uint8_t>(Minigame->MinigameMapWidget)));
+        Log::Info(L"Minigame: {}'s HUD after {}'s settings: UI extensions [{}], scoreboard stats [{}], map widget {}", *Minigame->GetName(), *Machine->GetName(),
+            *Tags, *Stats, static_cast<int32_t>(static_cast<uint8_t>(Minigame->MinigameMapWidget)));
     }
 }
 
@@ -832,15 +832,15 @@ void AFortMinigame::LogCountedStat(AFortPlayerState* PlayerState, UClass* Filter
     }
     AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
     const uint8_t Team = AthenaState ? static_cast<uint8_t>(AthenaState->TeamIndex) : 0;
-    std::wstring EndCondition = L"none";
+    FString EndCondition = L"none";
     Reflection::FParams Params(EndValue, true);
     if (Params.Set(L"TeamNumber", Team) && Params.Set(L"InStat", Filter) && Params.Call(this) && Params.Take<bool>(L"ReturnValue"))
     {
-        EndCondition = std::to_wstring(Params.Take<int32_t>(L"OutValue"));
+        EndCondition = FString::FromInt(Params.Take<int32_t>(L"OutValue"));
     }
     const int32_t NumBuckets = Member_PlayerBuckets.IsAvailable() ? static_cast<TStructArray<FMinigamePlayerBucket>&>(PlayerBuckets).Num() : -1;
-    Log::Info(L"Minigame: {} counts {} for {}: {} for the player, {} for bucket {} of {}; end condition for team {}: {}", GetName().ToStdString(), Filter->GetName().ToStdString(),
-        PlayerState ? PlayerState->GetPlayerName().ToStdString() : std::wstring(L"nobody"), PlayerCount, BucketCount, BucketIndex, NumBuckets, Team, EndCondition);
+    Log::Info(L"Minigame: {} counts {} for {}: {} for the player, {} for bucket {} of {}; end condition for team {}: {}", *GetName(), *Filter->GetName(),
+        *(PlayerState ? PlayerState->GetPlayerName() : FString(L"nobody")), PlayerCount, BucketCount, BucketIndex, NumBuckets, Team, *EndCondition);
 }
 
 bool AFortMinigame::OverridePlayerSpawnLocation(APawn* PlayerPawn, AFortPlayerStateAthena* PlayerState, FVector& OutLocation, FRotator* OutRotation, bool* bOutRespawningOnGround)
@@ -1033,14 +1033,14 @@ void AFortMinigame::RespawnMinigamePlayers()
     if (Travelling > 0)
     {
         Log::Info(L"Minigame: {} sends {} of its {} players to their respawn place for its warmup through the travel screen (MinigameStart){}, {} held where they stand meanwhile",
-            GetName().ToStdString(), Travelling, Players.Num(), Moved ? std::format(L"; {} moved at once", Moved) : std::wstring(), Held);
+            *GetName(), Travelling, Players.Num(), *(Moved ? FString::Printf(L"; %d moved at once", Moved) : FString()), Held);
         return;
     }
-    Log::Info(L"Minigame: {} respawns {} of its {} players for its warmup at their respawn place{}, {} held there until it ends", GetName().ToStdString(), Moved, Players.Num(),
-        Skydiving ? std::format(L", {} of them skydiving", Skydiving) : std::wstring(), Held);
+    Log::Info(L"Minigame: {} respawns {} of its {} players for its warmup at their respawn place{}, {} held there until it ends", *GetName(), Moved, Players.Num(),
+        *(Skydiving ? FString::Printf(L", %d of them skydiving", Skydiving) : FString()), Held);
     if (Healed > 0)
     {
-        Log::Info(L"Minigame: {} restores {} of its {} players to full health for the start or the trip back", GetName().ToStdString(), Healed, Players.Num());
+        Log::Info(L"Minigame: {} restores {} of its {} players to full health for the start or the trip back", *GetName(), Healed, Players.Num());
     }
 #endif
 }
@@ -1142,8 +1142,8 @@ bool AFortMinigame::StartTeleportForMinigameStart(AController* Controller, APawn
     // A trip already under way (a rift's) is left to finish, as the trip back to the hub leaves one.
     if (AthenaController->IsDelayedTeleporting())
     {
-        Log::Info(L"Minigame: {}'s player {} is travelling already; their trip is left to finish", GetName().ToStdString(),
-            PlayerState ? PlayerState->GetPlayerName().ToStdString() : std::wstring(L"?"));
+        Log::Info(L"Minigame: {}'s player {} is travelling already; their trip is left to finish", *GetName(),
+            *(PlayerState ? PlayerState->GetPlayerName() : FString(L"?")));
         return true;
     }
     FMinigamePlayer* Entry = FindMinigamePlayer(reinterpret_cast<AFortPlayerState*>(PlayerState));
@@ -1226,7 +1226,7 @@ void AFortMinigame::DelayedTeleportPlayer(AFortPlayerControllerAthena* PlayerCon
             ClearTeleportForMinigame(PlayerPawn);
         }
         APlayerState* ArrivedState = static_cast<APlayerState*>(reinterpret_cast<AController*>(PlayerController)->PlayerState);
-        Log::Info(L"Minigame: {}'s player {} {} their start ({:.0f}, {:.0f}, {:.0f}){}", GetName().ToStdString(), ArrivedState ? ArrivedState->GetPlayerName().ToStdString() : std::wstring(L"?"),
+        Log::Info(L"Minigame: {}'s player {} {} their start ({:.0f}, {:.0f}, {:.0f}){}", *GetName(), *(ArrivedState ? ArrivedState->GetPlayerName() : FString(L"?")),
             bMoved ? L"arrives at" : L"couldn't be moved to", Location.X, Location.Y, Location.Z, bSkydive ? L", in the air" : L"");
         AdvanceTransitionNextTick();
         return;
@@ -1259,7 +1259,7 @@ void AFortMinigame::DelayedTeleportPlayer(AFortPlayerControllerAthena* PlayerCon
         PutPlayerIntoStasis(Pawn);
     }
     APlayerState* PlayerState = static_cast<APlayerState*>(reinterpret_cast<AController*>(PlayerController)->PlayerState);
-    Log::Info(L"Minigame: {}'s player {} {} their start ({:.0f}, {:.0f}, {:.0f}){}", GetName().ToStdString(), PlayerState ? PlayerState->GetPlayerName().ToStdString() : std::wstring(L"?"),
+    Log::Info(L"Minigame: {}'s player {} {} their start ({:.0f}, {:.0f}, {:.0f}){}", *GetName(), *(PlayerState ? PlayerState->GetPlayerName() : FString(L"?")),
         bMoved ? L"arrives at" : L"couldn't be moved to", Location.X, Location.Y, Location.Z,
         bSkydive ? (bHeld ? L", skydiving, held there until the warmup ends" : L", skydiving") : L"");
 #endif
@@ -1339,7 +1339,7 @@ void AFortMinigame::ResumeSkydivingAfterWarmup()
     }
     if (Resumed > 0)
     {
-        Log::Info(L"Minigame: {} starts, and {} of its players held in the sky skydive from there", GetName().ToStdString(), Resumed);
+        Log::Info(L"Minigame: {} starts, and {} of its players held in the sky skydive from there", *GetName(), Resumed);
     }
 #endif
 }
@@ -1361,7 +1361,7 @@ void AFortMinigame::HandleVolumeStateChangedForReset(uint8_t NewState, AFortVolu
     {
         if (State == EFortMinigameState::GetPostGameReset())
         {
-            Log::Info(L"Minigame: {}'s island is reset after its game, and the game goes back to PreGame", GetName().ToStdString());
+            Log::Info(L"Minigame: {}'s island is reset after its game, and the game goes back to PreGame", *GetName());
             AdvanceState();
         }
         return;
@@ -1371,7 +1371,7 @@ void AFortMinigame::HandleVolumeStateChangedForReset(uint8_t NewState, AFortVolu
     {
         CurrentState = EFortMinigameState::GetPreGame();
         Reflection::FParams(FindStaticFunction_OnRep_CurrentState(), true).Call(this);
-        Log::Info(L"Minigame: {}'s island is reset after its game, and the game is back in PreGame", GetName().ToStdString());
+        Log::Info(L"Minigame: {}'s island is reset after its game, and the game is back in PreGame", *GetName());
     }
     // The restart only goes with the PreGame step Core restores (8.00): 7.40's own PostGameReset sets PreGame and reads
     // neither flag, so a 7.40 game is left as Epic's 7.40 leaves it.
@@ -1395,8 +1395,8 @@ void AFortMinigame::HandleVolumeStateChangedForReset(uint8_t NewState, AFortVolu
     {
         Params.Call(this);
     }
-    Log::Info(L"Minigame: {} starts again ({}), for {}", GetName().ToStdString(), bRequested ? L"its pending restart" : L"auto restart",
-        Starter ? reinterpret_cast<APlayerState*>(Starter)->GetPlayerName().ToStdString() : std::wstring(L"nobody"));
+    Log::Info(L"Minigame: {} starts again ({}), for {}", *GetName(), bRequested ? L"its pending restart" : L"auto restart",
+        *(Starter ? reinterpret_cast<APlayerState*>(Starter)->GetPlayerName() : FString(L"nobody")));
 #endif
 }
 
@@ -1461,7 +1461,7 @@ namespace
         if (!Controller->bMarkedAlive && Finder::ResolveAddToAlivePlayersLive())
         {
             Natives::AFortGameModeAthena_AddToAlivePlayers(GameMode, Controller);
-            Log::Info(L"Minigame: {} is back among the alive players ({}) before the restart", Controller->GetName().ToStdString(),
+            Log::Info(L"Minigame: {} is back among the alive players ({}) before the restart", *Controller->GetName(),
                 Controller->bMarkedAlive ? L"added" : L"not added: no team");
         }
         GameMode->RestartPlayer(reinterpret_cast<AController*>(Controller));
@@ -1580,7 +1580,7 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
         // A later round of the same game: PostGameReset already reset its players as the round's Round Settings say.
         if (IsBetweenRounds())
         {
-            Log::Info(L"Minigame: {} sets up round {}; its players keep what the last round's reset left them", GetName().ToStdString(), static_cast<int32_t>(CurrentRound));
+            Log::Info(L"Minigame: {} sets up round {}; its players keep what the last round's reset left them", *GetName(), static_cast<int32_t>(CurrentRound));
             return;
         }
         int32_t Reset = 0;
@@ -1593,7 +1593,7 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
                 ++Reset;
             }
         }
-        Log::Info(L"Minigame: {} sets up its game and resets the inventories of {} players", GetName().ToStdString(), Reset);
+        Log::Info(L"Minigame: {} sets up its game and resets the inventories of {} players", *GetName(), Reset);
     }
     else if (NewState == EFortMinigameState::GetTransitioning())
     {
@@ -1615,7 +1615,7 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
                     AFortMinigame* Minigame = WeakThis.Get();
                     if (Minigame && Minigame->CurrentState == EFortMinigameState::GetPostGameReset())
                     {
-                        Log::Info(L"Minigame: {}'s island was reset already, and the game goes back to PreGame", Minigame->GetName().ToStdString());
+                        Log::Info(L"Minigame: {}'s island was reset already, and the game goes back to PreGame", *Minigame->GetName());
                         Minigame->AdvanceState();
                     }
                 }));
@@ -1654,7 +1654,7 @@ void AFortMinigame::TransitionPlayersToMinigameStart()
     // stand at the hub's own starts already (the game mode's spawn, the trip back to the hub), and they stay there.
     if (IsCuratedHub())
     {
-        Log::Info(L"Minigame: {} is the hub's own game, and its players start where they stand", GetName().ToStdString());
+        Log::Info(L"Minigame: {} is the hub's own game, and its players start where they stand", *GetName());
         AdvanceTransitionNextTick();
         return;
     }
@@ -1681,8 +1681,8 @@ void AFortMinigame::TransitionPlayersToMinigameStart()
         }
         if (Controller->IsDelayedTeleporting())
         {
-            Log::Info(L"Minigame: {}'s player {} is travelling already and starts where they arrive", GetName().ToStdString(),
-                reinterpret_cast<APlayerState*>(PlayerState)->GetPlayerName().ToStdString());
+            Log::Info(L"Minigame: {}'s player {} is travelling already and starts where they arrive", *GetName(),
+                *reinterpret_cast<APlayerState*>(PlayerState)->GetPlayerName());
             continue;
         }
         if (StartTeleportForMinigameStart(reinterpret_cast<AController*>(Controller), Pawn, Location, Rotation, !bSkydive))
@@ -1693,8 +1693,8 @@ void AFortMinigame::TransitionPlayersToMinigameStart()
         DelayedTeleportPlayer(Controller, Location, Rotation, !bSkydive);
         ++Moved;
     }
-    Log::Info(L"Minigame: {} sends {} of its {} players to their start through the travel screen{}{}", GetName().ToStdString(), Travelling, Players.Num(),
-        Moved ? std::format(L", {} moved at once", Moved) : std::wstring(), bRestarting ? L" (a restart)" : L"");
+    Log::Info(L"Minigame: {} sends {} of its {} players to their start through the travel screen{}{}", *GetName(), Travelling, Players.Num(),
+        *(Moved ? FString::Printf(L", %d moved at once", Moved) : FString()), bRestarting ? L" (a restart)" : L"");
     UWorld* World = GetWorld();
     if (!World)
     {
@@ -1777,7 +1777,7 @@ void AFortMinigame::AdvanceTransitionWhenArrived(bool bForce)
     }
     if (Teleporting > 0)
     {
-        Log::Warning(L"Minigame: {} goes on without {} players who never reached their start", GetName().ToStdString(), Teleporting);
+        Log::Warning(L"Minigame: {} goes on without {} players who never reached their start", *GetName(), Teleporting);
     }
     AdvanceState();
 #endif
@@ -1887,9 +1887,9 @@ void AFortMinigame::PostGameResetPlayers()
             reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation);
         }
     }
-    Log::Info(L"Minigame: {} resets its {} players after the game ({} of them spectators until now, {} out of its spawns): {} back on their team, {}", GetName().ToStdString(), Players,
-        Spectators, Restarted, Teams, bRestartPending ? std::wstring(L"none sent back: the game restarts")
-                        : std::format(L"{} sent back to {} through the travel screen", Travelling, bToPreGameLocation ? L"where they were before it" : L"the island's start"));
+    Log::Info(L"Minigame: {} resets its {} players after the game ({} of them spectators until now, {} out of its spawns): {} back on their team, {}", *GetName(), Players,
+        Spectators, Restarted, Teams, *(bRestartPending ? FString(L"none sent back: the game restarts")
+                        : FString::Printf(L"%d sent back to %s through the travel screen", Travelling, bToPreGameLocation ? L"where they were before it" : L"the island's start")));
 #endif
 }
 
@@ -2078,7 +2078,7 @@ void AFortMinigame::ApplyJoinInProgressSetting()
         const uint8_t Team = static_cast<uint8_t>(Setting - SpecificTeamValue);
         if (JoinInProgressTeam != Team)
         {
-            Log::Info(L"Minigame: {} takes its island's Join in Progress team for this game: Spawn Team {}", GetName().ToStdString(), Team + 1);
+            Log::Info(L"Minigame: {} takes its island's Join in Progress team for this game: Spawn Team {}", *GetName(), Team + 1);
             JoinInProgressTeam = Team;
         }
         Setting = SpecificTeamValue;
@@ -2092,7 +2092,7 @@ void AFortMinigame::ApplyJoinInProgressSetting()
     const uint8_t NextRoundValue = EJoinInProgress::StaticEnumInfo().FindValue(L"JoinOnNextRound");
     const wchar_t* const Name = Setting == JoinImmediatelyValue() ? L"Spawn" : (Setting == SpectateValue ? L"Spectate" : (Setting == NextRoundValue ? L"Spawn On Next Round"
         : (Setting == SpecificTeamValue ? L"Spawn Team" : L"unknown")));
-    Log::Info(L"Minigame: {} takes its island's Join in Progress for this game: {} ({}, was {})", GetName().ToStdString(), Name, Setting, JoinInProgressType);
+    Log::Info(L"Minigame: {} takes its island's Join in Progress for this game: {} ({}, was {})", *GetName(), Name, Setting, JoinInProgressType);
     JoinInProgressType = Setting;
 #endif
 }
@@ -2121,6 +2121,7 @@ void AFortMinigame::ResolveJoinInProgressType()
     TArray<int32_t> Candidates;
     if (AddBody && SetState)
     {
+        // Finder's results (std::vector), kept by rule.
         const std::vector<int32_t> NextRoundTests = Finder::DecodedMemberCompareDisplacements(SetState, 1);
         std::vector<int32_t> SpawnTests = Finder::DecodedMemberCompareDisplacements(AddBody, JoinImmediatelyValue());
         // 12.10 (CL-11883027) adds JoinSpecificTeam (3) after JoinImmediately (2): AddMinigamePlayer (0x1ECC530) spawns a
@@ -2690,7 +2691,7 @@ void AFortMinigame::BindGameEvents(AFortMinigame* Minigame)
     }
     else if (HandleVolumeStateChangedForResetFunction)
     {
-        Log::Warning(L"Minigame: {} has no volume manager to hear its island's reset from, so it may stay post-game", Minigame->GetName().ToStdString());
+        Log::Warning(L"Minigame: {} has no volume manager to hear its island's reset from, so it may stay post-game", *Minigame->GetName());
     }
 }
 
@@ -2726,13 +2727,13 @@ void AFortMinigame::BindWorld(UWorld* World)
             ++Existing;
         }
     }
-    const std::wstring What = std::format(L"{}{}{}{}{}", ClearPlayerInventoriesFunction ? L"reset their players' inventories as their games start and end (MinigameStartedDelegate, MinigameEndedDelegate)" : L"",
+    const FString What = FString::Printf(L"%s%s%s%s%s", ClearPlayerInventoriesFunction ? L"reset their players' inventories as their games start and end (MinigameStartedDelegate, MinigameEndedDelegate)" : L"",
         ClearPlayerInventoriesFunction && HandleStateChangedForWarmupFunction ? L" and " : L"",
         HandleStateChangedForWarmupFunction ? L"respawn their players for a Respawn warmup (StateChangedDelegate)" : L"",
         HandleStateChangedForTransitionFunction ? L"send their players to their start, reset them after the game and set up their inventories (StateChangedDelegate)" : L"",
         HandleVolumeStateChangedForResetFunction ? L"; they return to PreGame and restart once their island is reset after a game (AFortVolumeManager::OnVolumeStateChanged)" : L"");
-    Log::Info(L"Minigame: the minigames {} ({} already up)", Handle.IsValid() ? What + L", bound as they spawn (UWorld::OnActorSpawned)"
-        : std::wstring(L"can't be bound as they spawn: the world's OnActorSpawned wasn't found"), Existing);
+    Log::Info(L"Minigame: the minigames {} ({} already up)", *(Handle.IsValid() ? What + L", bound as they spawn (UWorld::OnActorSpawned)"
+        : FString(L"can't be bound as they spawn: the world's OnActorSpawned wasn't found")), Existing);
 #endif
 }
 
@@ -2886,8 +2887,8 @@ void AFortMinigame::HookNatives()
         HandleVolumeStateChangedForResetFunction = StaticClass()->AddNativeFunction(L"HandleVolumeStateChangedForReset", &execHandleVolumeStateChangedForReset, VolumeSignature);
         Log::Info(L"Finder: AFortMinigame's post-game reset end {}; bPendingRestart {}",
             HandleVolumeStateChangedForResetFunction ? L"restored from the volume manager's OnVolumeStateChanged" : L"not restored (AddNativeFunction failed)",
-            bPendingRestartFound ? std::format(L"+0x{:X}", PendingRestartOffset)
-                : ToggleAutoRestart ? std::wstring(L"not found (no restarts)") : std::wstring(L"none (no ToggleAutoRestartMinigame before 7.40: this build restarts no games itself)"));
+            *(bPendingRestartFound ? FString::Printf(L"+0x%X", PendingRestartOffset)
+                : ToggleAutoRestart ? FString(L"not found (no restarts)") : FString(L"none (no ToggleAutoRestartMinigame before 7.40: this build restarts no games itself)")));
     }
     else if (AFortVolumeManager::HasOnVolumeStateChanged())
     {

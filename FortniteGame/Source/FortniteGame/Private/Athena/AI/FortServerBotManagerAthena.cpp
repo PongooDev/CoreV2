@@ -619,7 +619,7 @@ void UFortServerBotManagerAthena::GetShapedPOIVolumes(TArray<AFortPoiVolume*>& O
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), VolumeClass))
     {
         AFortPoiVolume* const Volume = static_cast<AFortPoiVolume*>(Actor);
-        if (Volume && Volume->GetFallbackBox().IsValid)
+        if (Volume && Volume->GetShapeBox().IsValid)
         {
             OutVolumes.Add(Volume);
         }
@@ -644,7 +644,7 @@ bool UFortServerBotManagerAthena::CachePOIVolumeLocations(AFortPoiVolume* Volume
             return true;
         }
     }
-    const FBox Box = Volume ? Volume->GetFallbackBox() : FBox();
+    const FBox Box = Volume ? Volume->GetShapeBox() : FBox();
     if (!Box.IsValid)
     {
         return false;

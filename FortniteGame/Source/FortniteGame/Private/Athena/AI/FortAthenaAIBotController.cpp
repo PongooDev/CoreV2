@@ -34,6 +34,7 @@
 #include "Natives.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -406,6 +407,11 @@ bool AFortAthenaAIBotController::ExitAircraft()
         SetBlackboardVector(Self, JumpOffBusDestinationKey(), Spot);
     }
     AFortPlayerPawnAthena* const BotPawn = Member_PlayerBotPawn.IsAvailable() ? static_cast<AFortPlayerPawnAthena*>(PlayerBotPawn) : nullptr;
+    // AFortGameStateAthena::PlaceBotsInAircraft turned its warmup pawn's damage off as it boarded.
+    if (BotPawn)
+    {
+        reinterpret_cast<AActor*>(BotPawn)->bCanBeDamaged = true;
+    }
     static UFunction* const BeginSkydivingFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:BeginSkydiving");
     Reflection::FParams SkydiveParams(BeginSkydivingFunction, true);
     const bool bSkydive = BotPawn && BeginSkydivingFunction && SkydiveParams.Set(L"bFromBus", true) && SkydiveParams.Call(reinterpret_cast<UObject*>(BotPawn));
@@ -1828,7 +1834,12 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    const bool bInMatch = GameState && GameState->GamePhase > EAthenaGamePhase::GetWarmup();
+    // A bot still aboard dies only as its warmup pawn on the island (a player's is destroyed as they board, so they can't):
+    // a warmup death, not one of the match's eliminations.
+    UClass* const AircraftClass = UFortControllerComponent_Aircraft::StaticClass();
+    const TArray<UActorComponent*> AircraftComponents = AircraftClass ? reinterpret_cast<AActor*>(this)->GetComponentsByClass(AircraftClass) : TArray<UActorComponent*>();
+    const bool bAboard = AircraftComponents.Num() > 0 && reinterpret_cast<UFortControllerComponent_Aircraft*>(AircraftComponents[0])->IsInAircraft();
+    const bool bInMatch = GameState && GameState->GamePhase > EAthenaGamePhase::GetWarmup() && !bAboard;
     const uint8_t DeathCause = AFortPlayerStateAthena::HasToDeathCause() ? static_cast<uint8_t>(DeathInfo.DeathCause) : EDeathCause::GetUnspecified();
     const bool bEnvironmentDeath = DeathCause == EDeathCause::GetOutsideSafeZone() || DeathCause == EDeathCause::GetFallDamage();
     if (GameState && !bInMatch)

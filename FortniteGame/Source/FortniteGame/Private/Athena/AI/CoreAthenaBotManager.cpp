@@ -918,11 +918,6 @@ FCoreAthenaBotManager::FProcessIo FCoreAthenaBotManager::ProcessIo()
     return Io;
 }
 
-bool FCoreAthenaBotManager::HasNativeBotsInMatch(const AFortGameModeAthena* GameMode)
-{
-    return GameMode && HasNativePlayerBots() && GameMode->GetServerBotManager() != nullptr;
-}
-
 AFortGameModeAthena* FCoreAthenaBotManager::GetGameMode() const
 {
     return static_cast<AFortGameModeAthena*>(GameMode.Get());

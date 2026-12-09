@@ -49,6 +49,9 @@ public:
 
     // The box RestorePoiVolumes gave it (invalid for a volume it didn't shape).
     FBox GetFallbackBox() const;
+    // The volume's shape as a box: the one RestorePoiVolumes gave it, else Epic's own brush's bounds (server assets);
+    // invalid for a volume with neither.
+    FBox GetShapeBox() const;
     // Core's: AActor::GetActorBounds (11.00 CL-9562734 0x3034600, slot GetComponentsBoundingBox) adds up the registered
     // primitives' Bounds. A volume Core shaped has one, PoiCollisionComp, whose bounds (UFortPoiCollisionComponent keeps
     // USceneComponent::CalcBounds) are its location, the world origin without the cooked-out root, so every such volume

@@ -764,6 +764,16 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
             continue;
         }
         ++Boarded;
+        // StartAircraftPhase (CL-11556442 0x17D0750) takes a player's warmup pawn out of play as they board: it unequips
+        // it and destroys it, so nobody on the bus can kill or be killed. The bot keeps its warmup pawn (the exit teleports
+        // it to the bus), which stood armed on the island while its tree was still on the warmup branch: bots eliminated
+        // each other in the first second of the bus (owner, 2026-12-08). It takes no damage until its exit
+        // (AFortAthenaAIBotController::ExitAircraft turns it back on), the nearest to the player's destroyed pawn.
+        AActor* const WarmupPawn = Natives::AFortAthenaAIBotController_ExitAircraft ? reinterpret_cast<AActor*>(static_cast<APawn*>(Controller->Pawn)) : nullptr;
+        if (WarmupPawn)
+        {
+            WarmupPawn->bCanBeDamaged = false;
+        }
         Thankful += BotManager && BotManager->ScheduleThankBusDriver(Actor) ? 1 : 0;
         BotsAboard.Bots.Add(TWeakObjectPtr<AActor>(Actor));
         BotsAboard.SquadMembers += Squads.Add(this, State) ? 1 : 0;

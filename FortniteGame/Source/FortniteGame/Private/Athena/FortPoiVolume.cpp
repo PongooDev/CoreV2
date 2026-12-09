@@ -1606,6 +1606,22 @@ FBox AFortPoiVolume::GetFallbackBox() const
     return Found ? *Found : FBox();
 }
 
+FBox AFortPoiVolume::GetShapeBox() const
+{
+    const FBox Fallback = GetFallbackBox();
+    if (Fallback.IsValid)
+    {
+        return Fallback;
+    }
+    // Epic's own brush. A volume Core couldn't place has a stand-in of no size (GiveUnplacedBrushComponent).
+    UPrimitiveComponent* const Brush = GetBrushComponent();
+    if (!Brush || Brush->GetBounds().BoxExtent.X < 1.0f)
+    {
+        return FBox();
+    }
+    return FBox(Brush->GetBounds().Origin - Brush->GetBounds().BoxExtent, Brush->GetBounds().Origin + Brush->GetBounds().BoxExtent);
+}
+
 bool AFortPoiVolume::RestoreActorBounds()
 {
     const FBox Box = GetFallbackBox();
@@ -1647,16 +1663,10 @@ bool AFortPoiVolume::FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, 
         {
             continue;
         }
-        FBox Box = Volume->GetFallbackBox();
+        const FBox Box = Volume->GetShapeBox();
         if (!Box.IsValid)
         {
-            // Epic's own brush. A volume Core couldn't place has a stand-in of no size (GiveUnplacedBrushComponent).
-            UPrimitiveComponent* const Brush = Volume->GetBrushComponent();
-            if (!Brush || Brush->GetBounds().BoxExtent.X < 1.0f)
-            {
-                continue;
-            }
-            Box = FBox(Brush->GetBounds().Origin - Brush->GetBounds().BoxExtent, Brush->GetBounds().Origin + Brush->GetBounds().BoxExtent);
+            continue;
         }
         const float Area = Box.GetExtent().X * Box.GetExtent().Y;
         if (Area > LargestArea)

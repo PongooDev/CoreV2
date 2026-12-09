@@ -22925,6 +22925,26 @@ bool Finder::ResolveAddToAlivePlayersLive()
     return true;
 }
 
+namespace
+{
+    // FGameMemberInfo's fast array thunk (11.00 on): movzx r8d, [rcx+TeamIndex]; lea r9, [rcx+MemberUniqueId]; mov rax, rdx;
+    // movzx edx, [rcx+SquadId]; mov rcx, [rax+OwningGameState]; jmp Target. The one whose jmp reaches Target.
+    uintptr_t GameMemberThunkTo(uintptr_t Target, int32_t Owner)
+    {
+        const std::initializer_list<int32_t> Pattern = { 0x44, 0x0F, 0xB6, 0x41, -1, 0x4C, 0x8D, 0x49, -1, 0x48, 0x8B, 0xC2, 0x0F, 0xB6, 0x51, -1, 0x48, 0x8B, 0x88,
+            Owner & 0xFF, (Owner >> 8) & 0xFF, (Owner >> 16) & 0xFF, (Owner >> 24) & 0xFF, 0xE9 };
+        uintptr_t Found = 0;
+        for (uintptr_t Site = Target ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Pattern) : 0; Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), Pattern))
+        {
+            if (Finder::RelativeTarget(Site + 0x17, 1, 5) == Target)
+            {
+                Found = Found ? UINTPTR_MAX : Site;
+            }
+        }
+        return Found == UINTPTR_MAX ? 0 : Found;
+    }
+}
+
 bool Finder::ResolveGameMemberAddedLive(ptrdiff_t OwningGameStateOffset)
 {
     static bool bSearched = false;
@@ -22994,6 +23014,15 @@ bool Finder::ResolveGameMemberAddedLive(ptrdiff_t OwningGameStateOffset)
             bReadsOwner = true;
         }
     }
+    // 12.00 (CL-11556442): PreReplicatedRemove became a thunk of the same shape (0x180B5C0, jmp NotifyGameMemberRemoved
+    // 0x18052D0) beside PostReplicatedAdd's (0x180AED0, jmp NotifyGameMemberAdded 0x1805010), so the shape isn't unique:
+    // the one whose jmp reaches NotifyGameMemberAdded is taken.
+    if (!bReadsOwner && OwningGameStateOffset > 0)
+    {
+        const uintptr_t Handle = FunctionOf(L"%s: Didn't find existing player state with UniqueId: %s, in team: %d, and in squad: %d");
+        Add = GameMemberThunkTo(Handle, static_cast<int32_t>(OwningGameStateOffset));
+        bReadsOwner = Add != 0;
+    }
     if (!bReadsOwner)
     {
         Log::Info(L"Finder: no FGameMemberInfo::PostReplicatedAdd of 8.20's shape (0x{:X}), the server's team and squad maps stay as the game keeps them", Add ? Add - Finder::ImageBase() : 0);
@@ -23021,6 +23050,16 @@ bool Finder::ResolveGameMemberRemovedLive(ptrdiff_t OwningGameStateOffset)
     const int32_t Owner = static_cast<int32_t>(OwningGameStateOffset);
     const uintptr_t Remove = Lookup ? UniqueFunction({ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x20,
         0x48, 0x8B, 0x9A, Owner & 0xFF, (Owner >> 8) & 0xFF, (Owner >> 16) & 0xFF, (Owner >> 24) & 0xFF, 0x48, 0x8D, 0x51, -1, 0x0F, 0xB6, 0x71, -1, 0x0F, 0xB6, 0x69, -1, 0x48, 0x8B, 0xCB, 0xE8 }) : 0;
+    // 12.00 (CL-11556442 0x180B5C0): a thunk of PostReplicatedAdd's shape that jumps to NotifyGameMemberRemoved
+    // (0x18052D0, "FORT-240192 %s - SquadID: %d, TeamIndex: %d, UniqueId: %s"), which takes the member out of the maps.
+    const uintptr_t Removed = !Remove || Finder::RelativeTarget(Remove + 0x2A, 1, 5) != Lookup ? FunctionOf(L"FORT-240192 %s - SquadID: %d, TeamIndex: %d, UniqueId: %s") : 0;
+    const uintptr_t RemoveThunk = Removed && OwningGameStateOffset > 0 ? GameMemberThunkTo(Removed, Owner) : 0;
+    if (RemoveThunk)
+    {
+        Natives::FGameMemberInfo_PreReplicatedRemove = reinterpret_cast<decltype(Natives::FGameMemberInfo_PreReplicatedRemove)>(RemoveThunk);
+        Log::Info(L"Finder: FGameMemberInfo::PreReplicatedRemove at 0x{:X} (a thunk to NotifyGameMemberRemoved)", RemoveThunk - Finder::ImageBase());
+        return true;
+    }
     if (!Remove || Finder::RelativeTarget(Remove + 0x2A, 1, 5) != Lookup)
     {
         Log::Info(L"Finder: no FGameMemberInfo::PreReplicatedRemove of 11.00's shape, a member taken out stays in the server's team and squad maps");

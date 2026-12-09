@@ -1984,10 +1984,15 @@ namespace
         const float Duration = bGame ? Watch.GameDuration : static_cast<float>(WarmupSeconds);
         const int32_t Capacity = MatchCapacity(GameMode);
         const bool bClosed = bMovie || Watch.bUnsupported || (Watch.bAnswered && !Watch.bLateJoin);
-        // With player bots on, the warmup is in full whatever the players (CoreV2 #256): the match fills with bots, which
-        // come in one at a time over it, and a countdown shortened to 15 s brought them all in a burst that hung the server.
+        // With Core's player bots on, the warmup is in full whatever the players (CoreV2 #256): the match fills with bots,
+        // which come in one at a time over it, and a countdown shortened to 15 s brought them all in a burst that hung the
+        // server. Epic's own bots (11.00+) don't: Phoebe holds the warmup in its Setup step until they are all in
+        // (ShouldPauseWarmupTime), and only then does UpdateWarmupPhase (CL-11556442 0x17E0C80) start the countdown and
+        // shorten it to WarmupEarlyCountdownDuration once the ready players (NumReadyPlayers 0x179EFF0: player
+        // controllers only, no bots) reach the game's percent (+0xF7C) of MaxPlayerCount, the players the match was
+        // assigned. So a Phoebe match keeps the game's early countdown (owner, 2026-12-08: the warmup ran 120 s in full).
         const FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
-        const bool bBots = !bMovie && ((BotManager && BotManager->ShouldKeepFullWarmup()) || FCoreAthenaBotManager::HasNativeBotsInMatch(GameMode));
+        const bool bBots = !bMovie && BotManager && BotManager->ShouldKeepFullWarmup();
         const bool bEarly = !bBots && (bClosed || (AFortGameModeAthena::HasMaxPlayerCount() && Capacity > 0 && GameMode->MaxPlayerCount >= Capacity));
         GameMode->WarmupCountdownDuration = Duration;
         GameMode->WarmupEarlyCountdownDuration = bEarly ? FMath::Min(Watch.GameEarly, Duration) : Duration;

@@ -901,6 +901,108 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonicHK(UFortLevelSaveComponent* Th
     This->LoadPlotFromMnemonic(UserId, Mnemonic);
 }
 
+// 12.10 (CL-11883027) inlines the stripped LoadPlotFromMnemonic into UFortLevelSaveComponent::BeginPlay (0x1D67A80, the
+// function with "Attempting to load plot from mnemonic %s"): once a code lookup found the island's code it logs and
+// broadcasts OnStartPlotLoadForUser with "not_authorized" (lea rcx, [rdi+110h]; lea rdx, [rbp-29h]; call 0x1D68A10 at
+// 0x1D67D3A). That broadcast is the stripped body's own: Core's load runs there instead, with the code BeginPlay's
+// lookups wrote (each passes &Mnemonic, lea rdx/r9, [rbp-39h], and stores its result, mov [rdi+271h], al: 0x1D67AFE,
+// 0x1D67BBD, 0x1D67BEC) and the space's owner (12.00's BeginPlay passes an empty id; AccountIdOfOwner is empty on a
+// featured space).
+bool UFortLevelSaveComponent::HookInlinedLoadPlotFromMnemonic(uintptr_t BeginPlay)
+{
+#if WITH_SERVER_CODE
+    if (!BeginPlay || !Member_OnStartPlotLoadForUser.IsAvailable())
+    {
+        return false;
+    }
+    // lea rdx, [rbp+disp8] (48 8D 55) or lea r9, [rbp+disp8] (4C 8D 4D) up to 16 bytes before a call.
+    const auto FrameArgument = [](uintptr_t Site, int32_t& OutDisp)
+    {
+        for (int32_t Back = 4; Back <= 16; ++Back)
+        {
+            const uint8_t* const At = reinterpret_cast<const uint8_t*>(Site - Back);
+            if ((At[0] == 0x48 && At[1] == 0x8D && At[2] == 0x55) || (At[0] == 0x4C && At[1] == 0x8D && At[2] == 0x4D))
+            {
+                OutDisp = static_cast<int8_t>(At[3]);
+                return true;
+            }
+        }
+        return false;
+    };
+    const int32_t DelegateOffset = static_cast<int32_t>(Member_OnStartPlotLoadForUser.GetOffsetChecked());
+    TMap<int32_t, TArray<uintptr_t>> LookupsByStore;
+    uintptr_t BroadcastSite = 0;
+    int32_t Broadcasts = 0;
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(BeginPlay))
+    {
+        // mov [r64+disp32], al right after the call, or after one mov r32, [rbp+disp8] (0x1D67B03): no SIB, not rbp/rsp.
+        const uint8_t* const Next = reinterpret_cast<const uint8_t*>(Site + 5);
+        const uint8_t* const After = Next[0] == 0x8B && (Next[1] & 0xC7) == 0x45 ? Next + 3 : Next;
+        if (After[0] == 0x88 && (After[1] & 0xF8) == 0x80 && (After[1] & 0x07) != 0x04 && (After[1] & 0x07) != 0x05)
+        {
+            LookupsByStore.FindOrAdd(*reinterpret_cast<const int32_t*>(After + 2)).Add(Site);
+        }
+        const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Site);
+        for (int32_t Back = 7; Back <= 16; ++Back)
+        {
+            const uint8_t* const At = Code - Back;
+            if ((At[0] == 0x48 || At[0] == 0x49) && At[1] == 0x8D && (At[2] & 0xF8) == 0x88 && (At[2] & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(At + 3) == DelegateOffset)
+            {
+                BroadcastSite = Site;
+                ++Broadcasts;
+                break;
+            }
+        }
+    }
+    TArray<uintptr_t> Lookups;
+    for (const TPair<int32_t, TArray<uintptr_t>>& Store : LookupsByStore)
+    {
+        if (Store.Value.Num() == 3)
+        {
+            Lookups = Lookups.Num() ? TArray<uintptr_t>() : Store.Value;
+        }
+    }
+    // Every lookup writes the same frame FString; the broadcast's result is another frame local.
+    int32_t MnemonicDisp = 0;
+    bool bSameMnemonic = Lookups.Num() == 3;
+    for (int32_t Index = 0; bSameMnemonic && Index < Lookups.Num(); ++Index)
+    {
+        int32_t Disp = 0;
+        bSameMnemonic = FrameArgument(Lookups[Index], Disp) && (Index == 0 || Disp == MnemonicDisp);
+        MnemonicDisp = Disp;
+    }
+    int32_t ResultDisp = 0;
+    if (!bSameMnemonic || Broadcasts != 1 || !FrameArgument(BroadcastSite, ResultDisp) || ResultDisp == MnemonicDisp)
+    {
+        Log::Error(L"Finder: UFortLevelSaveComponent::BeginPlay (0x{:X}) has the stripped LoadPlotFromMnemonic inlined, but not 12.10's shape ({} code lookups, {} broadcasts of "
+            L"OnStartPlotLoadForUser, mnemonic in the frame {}), so featured rifts don't load", BeginPlay - Finder::ImageBase(), Lookups.Num(), Broadcasts, bSameMnemonic);
+        return false;
+    }
+    Natives::UFortLevelSaveComponent_BeginPlayMnemonicFromResult = MnemonicDisp - ResultDisp;
+    if (!Hooks::RedirectCall(L"UFortLevelSaveComponent::BeginPlay's inlined LoadPlotFromMnemonic", reinterpret_cast<uint8_t*>(BroadcastSite),
+        reinterpret_cast<void*>(&InlinedLoadPlotFromMnemonicHK)))
+    {
+        return false;
+    }
+    const uintptr_t Base = Finder::ImageBase();
+    Log::Info(L"Finder: UFortLevelSaveComponent::BeginPlay (0x{:X}) inlines the stripped LoadPlotFromMnemonic, restored at its broadcast 0x{:X} (code lookups at 0x{:X}, 0x{:X}, 0x{:X}; "
+        L"the mnemonic {:+#x} from the result)", BeginPlay - Base, BroadcastSite - Base, Lookups[0] - Base, Lookups[1] - Base, Lookups[2] - Base,
+        Natives::UFortLevelSaveComponent_BeginPlayMnemonicFromResult);
+    return true;
+#else
+    return false;
+#endif
+}
+
+void UFortLevelSaveComponent::InlinedLoadPlotFromMnemonicHK(FMulticastScriptDelegate* OnStartPlotLoad, void* Result)
+{
+#if WITH_SERVER_CODE
+    UFortLevelSaveComponent* const This = reinterpret_cast<UFortLevelSaveComponent*>(reinterpret_cast<uint8_t*>(OnStartPlotLoad) - Member_OnStartPlotLoadForUser.GetOffsetChecked());
+    const FString& Mnemonic = *reinterpret_cast<const FString*>(reinterpret_cast<const uint8_t*>(Result) + Natives::UFortLevelSaveComponent_BeginPlayMnemonicFromResult);
+    This->LoadPlotFromMnemonic(This->AccountIdOfOwner, Mnemonic);
+#endif
+}
+
 void UFortLevelSaveComponent::HookLoadPlotFromMnemonic()
 {
 #if WITH_SERVER_CODE
@@ -953,6 +1055,11 @@ void UFortLevelSaveComponent::HookLoadPlotFromMnemonic()
         Calls += Hooks::RedirectCall(L"UFortLevelSaveComponent::LoadPlotFromMnemonic", reinterpret_cast<uint8_t*>(Site), reinterpret_cast<void*>(&LoadPlotFromMnemonicHK)) ? 1 : 0;
     }
     Natives::UFortLevelSaveComponent_LoadPlotFromMnemonicStripped = bRestored;
+    // 12.10: the found function is BeginPlay itself (no direct calls: it's virtual), with the load inlined.
+    if (bRestored && !Calls && Finder::CallsTo(Load, false).empty())
+    {
+        Calls = HookInlinedLoadPlotFromMnemonic(Load) ? 1 : 0;
+    }
     UFunction* const Decrement = bRestored ? AFortVolumeManager::FindStaticFunction_DecrementUserIslandLoading() : nullptr;
     if (Decrement && AFortVolumeManager::FindStaticFunction_IncrementUserIslandLoading())
     {

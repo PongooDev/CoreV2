@@ -438,6 +438,9 @@ private:
     // The links service's link into LoadedLinkData (11.01 0x1757780), emptied for no link (0x175A520).
     void SetLoadedLinkData(const std::string& LinkJson);
     static void LoadPlotFromMnemonicHK(UFortLevelSaveComponent* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic);
+    // 12.10: the stripped load inlined into BeginPlay, at its OnStartPlotLoadForUser broadcast of "not_authorized".
+    static void InlinedLoadPlotFromMnemonicHK(FMulticastScriptDelegate* OnStartPlotLoad, void* Result);
+    static bool HookInlinedLoadPlotFromMnemonic(uintptr_t BeginPlay);
     void RestoreSettingsMachine();
     // The island settings (the volume's mutator list) back to their defaults, by the list's own writer.
     void ResetIslandSettings();

@@ -1837,6 +1837,9 @@ namespace Natives
     // async."), AFortVolume::SetVolumeStateAsync (0x1579D00, what BeginRestrictedPlotLoad 0x175D600 queues first) and
     // UAsyncTaskQueue::IsEmpty (0x125BCB0, CloudLoadFinished's check).
     inline bool UFortLevelSaveComponent_LoadPlotFromMnemonicStripped = false;
+    // 12.10 (CL-11883027): where UFortLevelSaveComponent::BeginPlay's mnemonic (an FString in its frame) sits from the
+    // result it broadcasts at the inlined, stripped LoadPlotFromMnemonic (rbp-39h and rbp-29h: -0x10).
+    inline ptrdiff_t UFortLevelSaveComponent_BeginPlayMnemonicFromResult = 0;
     inline void* (*UFortLevelSaveComponent_ClearLevelRecordAsync)(UObject* This) = nullptr;
     inline void* (*AFortVolume_SetVolumeStateAsync)(UObject* This, uint8_t NewState) = nullptr;
     inline bool (*UAsyncTaskQueue_IsEmpty)(const UObject* This) = nullptr;

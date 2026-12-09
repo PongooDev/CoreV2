@@ -45,11 +45,7 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
 
-#include <algorithm>
 #include <cmath>
-#include <unordered_map>
-#include <utility>
-#include <vector>
 
 namespace
 {
@@ -476,7 +472,7 @@ namespace
         FTimerHandle TimerHandle;
         uint64_t Serial;
     };
-    std::vector<FPickupCombine> PickupCombines;
+    TArray<FPickupCombine> PickupCombines;
 
     // What the pickups flying into Target bring.
     int32_t GetIncomingCount(const AFortPickup* Target)
@@ -498,10 +494,10 @@ namespace
     // The pickups at rest that can take more, by item and cell of CombineRadius, so a pickup coming to rest looks only at
     // the cells around it (AFortPickup::FindExistingPickupNear). A pickup goes in where its toss completes and stays
     // there; those gone, picked up, full or flying into another drop out as their cells are looked at.
-    std::unordered_map<uint64_t, std::vector<TWeakObjectPtr<AFortPickup>>> RestingPickupCells;
+    TMap<uint64_t, TArray<TWeakObjectPtr<AFortPickup>>> RestingPickupCells;
 
     // The fallback's tossed pickups (AFortPickup::WatchTossedPickups).
-    std::vector<TWeakObjectPtr<AFortPickup>> TossedPickups;
+    TArray<TWeakObjectPtr<AFortPickup>> TossedPickups;
     bool bWatchTossedPickupsQueued = false;
 
     // Where a native Core added for a delegate (or the build's own OnServerStopCallback) finds its parameters: the
@@ -1025,7 +1021,7 @@ void AFortPickup::BindServerMovementCallbacks()
     else if (!OnServerStopCallbackFunction)
     {
         // Nothing can tell Core the toss ended (WatchTossedPickups says why).
-        TossedPickups.push_back(this);
+        TossedPickups.Add(TWeakObjectPtr<AFortPickup>(this));
         if (!bWatchTossedPickupsQueued)
         {
             bWatchTossedPickupsQueued = GameThread::Enqueue(&AFortPickup::WatchTossedPickups);
@@ -1111,12 +1107,7 @@ void AFortPickup::CombinePickups(const AFortPickup* Except)
 
     // One of the resting pickups from now on, in the cell it lies in.
     const UFortItemDefinition* Definition = static_cast<FFortItemEntry&>(PrimaryPickupItemEntry).ItemDefinition;
-    std::vector<TWeakObjectPtr<AFortPickup>>& Cell = RestingPickupCells[CombineCell(Definition, GetPickupLocation(this), 0, 0)];
-    const TWeakObjectPtr<AFortPickup> WeakThis(this);
-    if (std::find(Cell.begin(), Cell.end(), WeakThis) == Cell.end())
-    {
-        Cell.push_back(WeakThis);
-    }
+    RestingPickupCells.FindOrAdd(CombineCell(Definition, GetPickupLocation(this), 0, 0)).AddUnique(TWeakObjectPtr<AFortPickup>(this));
 
     // A pickup that others fly into stays.
     if (GetIncomingCount(this) > 0)
@@ -1147,17 +1138,18 @@ AFortPickup* AFortPickup::FindExistingPickupNear(const AFortPickup* Except)
     {
         for (int32_t OffsetY = -1; OffsetY <= 1; ++OffsetY)
         {
-            const auto Cell = RestingPickupCells.find(CombineCell(Definition, Location, OffsetX, OffsetY));
-            if (Cell == RestingPickupCells.end())
+            const uint64_t CellKey = CombineCell(Definition, Location, OffsetX, OffsetY);
+            TArray<TWeakObjectPtr<AFortPickup>>* Cell = RestingPickupCells.Find(CellKey);
+            if (!Cell)
             {
                 continue;
             }
-            std::erase_if(Cell->second, [](const TWeakObjectPtr<AFortPickup>& Resting)
+            Cell->RemoveAll([](const TWeakObjectPtr<AFortPickup>& Resting)
             {
                 AFortPickup* Pickup = Resting.Get();
                 return !Pickup || !CanCombine(Pickup);
             });
-            for (const TWeakObjectPtr<AFortPickup>& Resting : Cell->second)
+            for (const TWeakObjectPtr<AFortPickup>& Resting : *Cell)
             {
                 AFortPickup* Other = Resting.Get();
                 if (Other == this || Other == Except)
@@ -1183,9 +1175,9 @@ AFortPickup* AFortPickup::FindExistingPickupNear(const AFortPickup* Except)
                     MissedReason = Reason;
                 }
             }
-            if (Cell->second.empty())
+            if (Cell->Num() == 0)
             {
-                RestingPickupCells.erase(Cell);
+                RestingPickupCells.Remove(CellKey);
             }
         }
     }
@@ -1224,10 +1216,10 @@ void AFortPickup::StartCombine(AFortPickup* Target)
         }
         else
         {
-            std::erase_if(PickupCombines, [Serial](const FPickupCombine& Ended) { return Ended.Serial == Serial; });
+            PickupCombines.RemoveAll([Serial](const FPickupCombine& Ended) { return Ended.Serial == Serial; });
         }
     }), CombineFlyTime, false);
-    PickupCombines.push_back(Combine);
+    PickupCombines.Add(Combine);
 
     // A pawn starting to pick the target up sends this one back at once (HandleCombineTargetPickupAttempted): the
     // pickup's tick moves it toward the target as it is now (5.0 CL-4204761 0xF55420: VInterpTo from LootInitialPosition
@@ -1244,18 +1236,19 @@ void AFortPickup::StartCombine(AFortPickup* Target)
 AFortPickup* AFortPickup::TakeCombine(bool& bOutFound, uint64_t Serial)
 {
     bOutFound = false;
-    const auto Found = std::find_if(PickupCombines.begin(), PickupCombines.end(), [this, Serial](const FPickupCombine& Combine)
+    const int32_t FoundIndex = PickupCombines.IndexOfByPredicate([this, Serial](const FPickupCombine& Combine)
     {
         return Combine.Pickup.Get(true) == this && (Serial == 0 || Combine.Serial == Serial);
     });
-    if (Found == PickupCombines.end())
+    if (FoundIndex < 0)
     {
         return nullptr;
     }
+    const FPickupCombine* Found = &PickupCombines[FoundIndex];
     bOutFound = true;
     AFortPickup* Target = Found->Target.Get();
     FTimerHandle TimerHandle = Found->TimerHandle;
-    PickupCombines.erase(Found);
+    PickupCombines.RemoveAt(FoundIndex);
     // The timer's own call (Serial) has nothing left to clear; an early end clears it (InRate 0).
     UWorld* World = Serial == 0 && TimerHandle.IsValid() ? GetWorld() : nullptr;
     if (World)
@@ -1383,8 +1376,8 @@ void AFortPickup::WatchTossedPickups()
     // (StopSimulating clears its UpdatedComponent), or the pickup's tick sets AtRest 5s after it stopped moving (1.7.2
     // 0x684A70 -> 0x662120).
     bWatchTossedPickupsQueued = false;
-    std::vector<AFortPickup*> Landed;
-    std::erase_if(TossedPickups, [&Landed](const TWeakObjectPtr<AFortPickup>& Tossed)
+    TArray<AFortPickup*> Landed;
+    TossedPickups.RemoveAll([&Landed](const TWeakObjectPtr<AFortPickup>& Tossed)
     {
         AFortPickup* Pickup = Tossed.Get();
         if (Pickup && !Pickup->bPickedUp && !IsTossOver(Pickup))
@@ -1393,7 +1386,7 @@ void AFortPickup::WatchTossedPickups()
         }
         if (Pickup)
         {
-            Landed.push_back(Pickup);
+            Landed.Add(Pickup);
         }
         return true;
     });
@@ -1401,7 +1394,7 @@ void AFortPickup::WatchTossedPickups()
     {
         Pickup->CombinePickups();
     }
-    if (!TossedPickups.empty() && !bWatchTossedPickupsQueued)
+    if (TossedPickups.Num() > 0 && !bWatchTossedPickupsQueued)
     {
         bWatchTossedPickupsQueued = GameThread::Enqueue(&AFortPickup::WatchTossedPickups);
     }
@@ -1674,8 +1667,9 @@ void AFortPickup::BroadcastOnPickup()
     const FFortPickupLocationData& LocationData = PickupLocationData;
     UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(PrimaryPickupItemEntry).ItemDefinition));
     const FVector Location = LocationData.LootFinalPosition;
-    std::vector<uint64_t> Storage((FMath::Max<size_t>(Signature->ParmsSize, static_cast<size_t>(Signature->GetStructureSize())) + 7) / 8, 0);
-    uint8_t* Parms = reinterpret_cast<uint8_t*>(Storage.data());
+    TArray<uint64_t> Storage;
+    Storage.AddZeroed(static_cast<int32_t>((FMath::Max<size_t>(Signature->ParmsSize, static_cast<size_t>(Signature->GetStructureSize())) + 7) / 8));
+    uint8_t* Parms = reinterpret_cast<uint8_t*>(Storage.GetData());
     *reinterpret_cast<AFortPickup**>(Parms + Parameters[0]->GetOffset_ForInternal()) = this;
     *reinterpret_cast<AFortPawn**>(Parms + Parameters[1]->GetOffset_ForInternal()) = static_cast<AFortPawn*>(LocationData.PickupTarget);
     *reinterpret_cast<UFortWorldItemDefinition**>(Parms + Parameters[2]->GetOffset_ForInternal()) = ItemDefinition;

@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "DeployableBases/FortDeployableBaseManager.h"
+#include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameModeZone.h"
@@ -11,11 +13,10 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
+// The byte patterns and Finder's results (std::vector) and the std::find/any_of scans over them are Finder code, kept by rule.
 #include <algorithm>
 #include <initializer_list>
 #include <vector>
-#include <format>
-#include <unordered_map>
 
 bool AFortDeployableBaseManager::WorldInitializedBit(int32_t& OutOffset, uint8_t& OutMask)
 {
@@ -75,9 +76,9 @@ namespace
         return Property ? *Property->ContainerPtrToValuePtr<AFortDeployableBaseManager*>(GameState) : nullptr;
     }
 
-    std::wstring NameOf(const UObject* Object)
+    FString NameOf(const UObject* Object)
     {
-        return Object ? Object->GetName().ToStdString() : std::wstring(L"none");
+        return Object ? Object->GetName() : FString(L"none");
     }
 
     int32_t PlotPlacementActors(UWorld* World)
@@ -110,7 +111,7 @@ void AFortDeployableBaseManager::LogWorldInitialization(AFortGameModeZone* GameM
     const int32_t Placements = PlotPlacementActors(World);
     if (!Manager)
     {
-        Log::Error(L"Horde: {} has no deployable base manager at world initialization ({} plot placement actor(s))", GameMode->GetName().ToStdString(), Placements);
+        Log::Error(L"Horde: {} has no deployable base manager at world initialization ({} plot placement actor(s))", *GameMode->GetName(), Placements);
     }
     else
     {
@@ -119,8 +120,8 @@ void AFortDeployableBaseManager::LogWorldInitialization(AFortGameModeZone* GameM
         TStructArray<FPendingDeployableBaseUser>& Pending = Manager->PendingUsers;
         const int32_t Expected = Manager->NumExpectedPlots;
         Log::Info(L"Horde: {} finishing world initialization: manager {}, item {}, plot class {}, unlocks {}, {} plot(s) of {} expected, {} PlacementActor.DeployableBasePlot placement actor(s), {} player(s) waiting",
-            GameMode->GetName().ToStdString(), Manager->GetName().ToStdString(), NameOf(static_cast<UObject*>(Manager->DeployableBaseItemDefinition)),
-            NameOf(static_cast<UClass*>(Manager->DeployableBasePlotClass)), NameOf(static_cast<UFortDeployableBaseSkillTreeUnlocks*>(Manager->SupportedSkillTreeBasedUnlocks)),
+            *GameMode->GetName(), *Manager->GetName(), *NameOf(static_cast<UObject*>(Manager->DeployableBaseItemDefinition)),
+            *NameOf(static_cast<UClass*>(Manager->DeployableBasePlotClass)), *NameOf(static_cast<UFortDeployableBaseSkillTreeUnlocks*>(Manager->SupportedSkillTreeBasedUnlocks)),
             Plots.Num(), Expected, Placements, Pending.Num());
     }
     // What follows is logged where the game itself runs it, not watched: the manager's plots and waiting players in
@@ -179,13 +180,14 @@ namespace
 
     bool ResolveWorldInitializationNatives(void* GameModeFinish)
     {
-        static std::unordered_map<void*, FWorldInitializationNatives> Resolved;
-        if (const auto Known = Resolved.find(GameModeFinish); Known != Resolved.end())
+        // Nothing else is added to Resolved below, so the reference Natives stays valid.
+        static TMap<void*, FWorldInitializationNatives> Resolved;
+        if (const FWorldInitializationNatives* Known = Resolved.Find(GameModeFinish))
         {
-            WorldInitializationNatives = Known->second;
+            WorldInitializationNatives = *Known;
             return WorldInitializationNatives.KickPendingUser != nullptr;
         }
-        FWorldInitializationNatives& Natives = Resolved[GameModeFinish];
+        FWorldInitializationNatives& Natives = Resolved.Add(GameModeFinish, FWorldInitializationNatives());
 
         // The game mode's FinishWorldInitialization: a short call to GetCurrent, then a jmp to the manager's. 5.21
         // (CL-4288479 0xE004D0) calls the manager's when there is one (0xDE0350) and jumps to Super's after, so the
@@ -325,14 +327,14 @@ int32_t AFortDeployableBaseManager::SpawnDeployableBasePlots(UWorld* World)
         AActor* Plot = World->SpawnActor(PlotClass, &Transform, Parameters);
         if (!Plot)
         {
-            Log::Error(L"Horde: {} failed to spawn at {}", PlotClass->GetName().ToStdString(), It->GetName().ToStdString());
+            Log::Error(L"Horde: {} failed to spawn at {}", *PlotClass->GetName(), *It->GetName());
             continue;
         }
         FDeployableBaseInstance& Instance = Plots.AddDefaulted();
         Instance.DeployableBase = reinterpret_cast<ADeployableBasePlot*>(Plot);
         Array.MarkItemDirty(Instance);
         ++Spawned;
-        Log::Info(L"Horde: plot {} spawned at {}", Plot->GetName().ToStdString(), It->GetName().ToStdString());
+        Log::Info(L"Horde: plot {} spawned at {}", *Plot->GetName(), *It->GetName());
     }
     return Spawned;
 }

@@ -22,8 +22,11 @@
 #include "UObject/Class.h"
 #include "UObject/ObjectMacros.h"
 #include "UObject/UnrealType.h"
+#include "Containers/Array.h"
+#include "HAL/UnrealMemory.h"
+#include "Templates/UnrealTemplate.h"
 
-#include <algorithm>
+// std::vector: Finder's results, kept by rule.
 #include <vector>
 
 namespace
@@ -33,11 +36,11 @@ namespace
     public:
         explicit FEventParms(UFunction* InFunction)
             : Function(InFunction)
-            , Buffer(InFunction ? FMath::Max<size_t>(InFunction->ParmsSize, InFunction->GetPropertiesSize()) + sizeof(uint64_t) : 0)
         {
             if (Function)
             {
-                Function->InitializeStruct(Buffer.data());
+                Buffer.AddZeroed(static_cast<int32_t>(FMath::Max<size_t>(Function->ParmsSize, Function->GetPropertiesSize()) + sizeof(uint64_t)));
+                Function->InitializeStruct(Buffer.GetData());
             }
         }
 
@@ -48,18 +51,18 @@ namespace
         {
             if (Function)
             {
-                Function->DestroyStruct(Buffer.data());
+                Function->DestroyStruct(Buffer.GetData());
             }
         }
 
         UFunction* GetFunction() const { return Function; }
-        uint8_t* GetData() { return Buffer.data(); }
+        uint8_t* GetData() { return Buffer.GetData(); }
 
         template <typename T>
         T* Find(const wchar_t* Name)
         {
             UProperty* Property = Function ? Function->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-            return Property && static_cast<size_t>(Property->GetSize()) == sizeof(T) ? reinterpret_cast<T*>(Buffer.data() + Property->GetOffset_ForInternal()) : nullptr;
+            return Property && static_cast<size_t>(Property->GetSize()) == sizeof(T) ? reinterpret_cast<T*>(Buffer.GetData() + Property->GetOffset_ForInternal()) : nullptr;
         }
 
         bool Call(UObject* Object)
@@ -68,13 +71,13 @@ namespace
             {
                 return false;
             }
-            Object->ProcessEvent(Function, Buffer.data());
+            Object->ProcessEvent(Function, Buffer.GetData());
             return true;
         }
 
     private:
         UFunction* Function;
-        std::vector<uint8_t> Buffer;
+        TArray<uint8_t> Buffer;
     };
 
     UFunction* FindEventOverride(const UObject* Object, UFunction* NativeEvent)
@@ -132,7 +135,7 @@ void AFortMission::HookCallSites()
         }
         else
         {
-            Log::Error(L"Finder: AFortAIDirector::GetCurrent call in {} not found", Function ? Function->GetName().ToStdString() : std::wstring(L"(none)"));
+            Log::Error(L"Finder: AFortAIDirector::GetCurrent call in {} not found", Function ? *Function->GetName() : L"(none)");
         }
     }
 
@@ -276,7 +279,7 @@ void AFortMission::GrantBadge(UFortBadgeItemDefinition* Badge, EFortRewardType R
             ++NumPlayers;
         }
     }
-    Log::Info(L"AFortMission::GrantBadge: {} {} ({}, {} MP) to {} player(s), announced", GetName().ToStdString(), Badge->GetName().ToStdString(), RewardType.ToString(), Badge->GetMissionPoints(), NumPlayers);
+    Log::Info(L"AFortMission::GrantBadge: {} {} ({}, {} MP) to {} player(s), announced", *GetName(), *Badge->GetName(), RewardType.ToString(), Badge->GetMissionPoints(), NumPlayers);
 #endif
 }
 
@@ -304,7 +307,7 @@ bool AFortMission::GetAdditionalMissionSuccessBadges(TArray<UFortWorldItemDefini
     {
         return false;
     }
-    SuccessItems = std::move(*Items);
+    SuccessItems = MoveTemp(*Items);
     return *ReturnValue;
 }
 
@@ -331,16 +334,17 @@ void AFortMission::BlueprintCustomHandleMissionEvent(const FFortMissionEvent& Mi
         return;
     }
 
-    std::vector<uint8_t> Event(EventStruct->GetStructureSize());
-    EventStruct->InitializeStruct(Event.data());
-    EventStruct->CopyScriptStruct(Event.data(), &MissionEvent);
+    TArray<uint8_t> Event;
+    Event.AddZeroed(EventStruct->GetStructureSize());
+    EventStruct->InitializeStruct(Event.GetData());
+    EventStruct->CopyScriptStruct(Event.GetData(), &MissionEvent);
     for (UProperty* Param = Function->GetChildProperties(); Param; Param = Param->Next)
     {
         UProperty* Member = (Param->PropertyFlags & CPF_Parm) ? EventStruct->FindPropertyByName(Param->GetFName()) : nullptr;
         if (Member && Member->GetSize() == Param->GetSize())
         {
-            uint8_t* const MemberValue = Event.data() + Member->GetOffset_ForInternal();
-            std::swap_ranges(MemberValue, MemberValue + Member->GetSize(), Parms.GetData() + Param->GetOffset_ForInternal());
+            uint8_t* const MemberValue = Event.GetData() + Member->GetOffset_ForInternal();
+            FMemory::Memswap(MemberValue, Parms.GetData() + Param->GetOffset_ForInternal(), Member->GetSize());
         }
     }
     UProperty* EventParam = Function->FindPropertyByName(FName(L"MissionEvent", FNAME_Find));
@@ -350,7 +354,7 @@ void AFortMission::BlueprintCustomHandleMissionEvent(const FFortMissionEvent& Mi
     }
 
     Parms.Call(this);
-    EventStruct->DestroyStruct(Event.data());
+    EventStruct->DestroyStruct(Event.GetData());
 }
 
 void AFortMission::CustomHandleMissionEvent(const FFortMissionEvent& MissionEvent)

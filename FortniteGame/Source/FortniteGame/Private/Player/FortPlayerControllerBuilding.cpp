@@ -100,9 +100,9 @@ namespace
     // resolved, with ABuildingActor::DescribeTeamsForEditDiagnostic.
     void LogEditDiagnostic(const wchar_t* Rpc, AFortPlayerController* Editor, ABuildingSMActor* Building, const wchar_t* CanBePlayerEdited, bool bAllowed)
     {
-        Log::Info(L"Building (#701): {} by {} (team {}) on {}: {}; CanBePlayerEdited {}, edit {}", Rpc, Editor->GetName().ToStdString(),
-            static_cast<int32_t>(UFortKismetLibrary::GetActorTeam(reinterpret_cast<AActor*>(Editor))), Building ? Building->GetName().ToStdString() : std::wstring(L"(none)"),
-            Building ? Building->DescribeTeamsForEditDiagnostic() : std::wstring(L"-"), CanBePlayerEdited, bAllowed ? L"allowed" : L"refused");
+        Log::Info(L"Building (#701): {} by {} (team {}) on {}: {}; CanBePlayerEdited {}, edit {}", Rpc, *Editor->GetName(),
+            static_cast<int32_t>(UFortKismetLibrary::GetActorTeam(reinterpret_cast<AActor*>(Editor))), *(Building ? Building->GetName() : FString(L"(none)")),
+            Building ? Building->DescribeTeamsForEditDiagnostic() : L"-", CanBePlayerEdited, bAllowed ? L"allowed" : L"refused");
     }
 
     // A player's piece is player built (IsPlayerBuilt: an OwnerPersistentID or bPlayerPlaced). InitializeBuildingActor
@@ -157,7 +157,7 @@ namespace
             for (int32_t Index = 0; Index < Specs.Num(); ++Index)
             {
                 UGameplayAbility* Ability = Specs[Index].Ability;
-                if (Ability && Ability->GetClass()->GetName().ToStdString() == L"GA_DefaultPlayer_BuildingCreated_C")
+                if (Ability && Ability->GetClass()->GetName().Equals(L"GA_DefaultPlayer_BuildingCreated_C"))
                 {
                     ++BuildingCreatedSpecs;
                 }

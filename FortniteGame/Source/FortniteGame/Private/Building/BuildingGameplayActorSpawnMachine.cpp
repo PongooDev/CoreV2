@@ -21,9 +21,7 @@
 #include "UObject/Class.h"
 #include "Kismet/GameplayStatics.h"
 #include "UObject/WeakObjectPtr.h"
-
-#include <string>
-#include <utility>
+#include "Templates/UnrealTemplate.h"
 
 namespace
 {
@@ -43,11 +41,11 @@ namespace
         {
             return nullptr;
         }
-        const std::wstring Wanted = Id.ToString().ToStdString();
+        const FString Wanted = Id.ToString();
         for (APlayerState* Candidate : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
         {
             const FUniqueNetIdRepl* CandidateId = Candidate ? &static_cast<const FUniqueNetIdRepl&>(Candidate->UniqueId) : nullptr;
-            if (CandidateId && CandidateId->IsValid() && CandidateId->ToString().ToStdString() == Wanted)
+            if (CandidateId && CandidateId->IsValid() && CandidateId->ToString().Equals(Wanted))
             {
                 return Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Candidate->GetOwner()));
             }
@@ -60,9 +58,9 @@ void ABuildingGameplayActorSpawnMachine::StartResurrection()
 {
 #if WITH_SERVER_CODE
     static bool bLogged = false;
-    if (!std::exchange(bLogged, true))
+    if (!Exchange(bLogged, true))
     {
-        Log::Info(L"Reboot Van: {} reboots {} player(s)", GetName().ToStdString(), PlayerIdsForResurrection.Num());
+        Log::Info(L"Reboot Van: {} reboots {} player(s)", *GetName(), PlayerIdsForResurrection.Num());
     }
     ResurrectPlayer(0);
 #endif
@@ -110,11 +108,11 @@ void ABuildingGameplayActorSpawnMachine::ResurrectPlayer(int32_t Index)
             PlayerState->RebootCounter = PlayerState->RebootCounter + 1;
             OnPlayerPawnResurrected(Pawn);
             SendRebootStatEvent(Pawn);
-            Log::Info(L"Reboot Van: {} rebooted {} as {}", GetName().ToStdString(), Controller->GetName().ToStdString(), Pawn->GetName().ToStdString());
+            Log::Info(L"Reboot Van: {} rebooted {} as {}", *GetName(), *Controller->GetName(), *Pawn->GetName());
         }
         else
         {
-            Log::Warning(L"Reboot Van: {} couldn't reboot {} (no pawn after RespawnPlayerAfterDeath)", GetName().ToStdString(), Controller->GetName().ToStdString());
+            Log::Warning(L"Reboot Van: {} couldn't reboot {} (no pawn after RespawnPlayerAfterDeath)", *GetName(), *Controller->GetName());
         }
     }
 

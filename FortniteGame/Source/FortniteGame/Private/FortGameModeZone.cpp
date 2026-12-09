@@ -55,6 +55,7 @@
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "HAL/PlatformTime.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "UObject/Class.h"
@@ -62,8 +63,6 @@
 #include "UObject/UObjectIterator.h"
 
 #include <cfloat>
-#include <chrono>
-#include <format>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlacement, Log, All);
@@ -261,7 +260,7 @@ namespace
 
     double NowMs()
     {
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        return FPlatformTime::Seconds() * 1000.0;
     }
 
     // The fallback without Core's native: the query has ended once its wrapper has left its manager's running wrappers,
@@ -405,14 +404,15 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         if (bPreparedBounds)
         {
             const double Elapsed = NowMs() - Started;
-            std::wstring Names;
+            FString Names;
             for (ANavigationData* NavData : NavDataSet)
             {
-                Names += (Names.empty() ? L"" : L", ") + (NavData ? reinterpret_cast<UObject*>(NavData)->GetName().ToStdString() : std::wstring(L"none"));
+                Names += Names.IsEmpty() ? L"" : L", ";
+                Names += NavData ? reinterpret_cast<UObject*>(NavData)->GetName() : FString(L"none");
             }
             ANavigationData* MainNavData = NavSys->GetDefaultNavDataInstance();
             UE_LOG(LogNavigation, Log, TEXT("PrepareBoundsAndUnlock: navigation bounds (%.0f, %.0f, %.0f) - (%.0f, %.0f, %.0f) from the building grid, %.3fms; navigation data for %d agents: %s (%d spawned); main %s; build lock 0x%X, octree lock %d"),
-                GridBounds.Min.X, GridBounds.Min.Y, GridBounds.Min.Z, GridBounds.Max.X, GridBounds.Max.Y, GridBounds.Max.Z, Elapsed, NavSys->SupportedAgents.Num(), Names.c_str(),
+                GridBounds.Min.X, GridBounds.Min.Y, GridBounds.Min.Z, GridBounds.Max.X, GridBounds.Max.Y, GridBounds.Max.Z, Elapsed, NavSys->SupportedAgents.Num(), *Names,
                 NavDataSet.Num() - NumNavData, MainNavData ? *reinterpret_cast<UObject*>(MainNavData)->GetName() : TEXT("none"), static_cast<uint32_t>(NavSys->NavBuildingLockFlags),
                 NavSys->IsNavigationOctreeLocked() ? 1 : 0);
         }
@@ -448,13 +448,14 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
             const int32_t NumNavData = NavDataSet.Num();
             NavSys->SpawnMissingNavigationData();
             NavSys->ProcessRegistrationCandidates();
-            std::wstring Names;
+            FString Names;
             for (ANavigationData* NavData : NavDataSet)
             {
-                Names += (Names.empty() ? L"" : L", ") + (NavData ? reinterpret_cast<UObject*>(NavData)->GetName().ToStdString() : std::wstring(L"none"));
+                Names += Names.IsEmpty() ? L"" : L", ";
+                Names += NavData ? reinterpret_cast<UObject*>(NavData)->GetName() : FString(L"none");
             }
             ANavigationData* MainNavData = NavSys->GetDefaultNavDataInstance();
-            UE_LOG(LogNavigation, Log, TEXT("Navigation data for %d agents: %s (%d spawned); main %s"), NavSys->SupportedAgents.Num(), Names.c_str(), NavDataSet.Num() - NumNavData,
+            UE_LOG(LogNavigation, Log, TEXT("Navigation data for %d agents: %s (%d spawned); main %s"), NavSys->SupportedAgents.Num(), *Names, NavDataSet.Num() - NumNavData,
                 MainNavData ? *reinterpret_cast<UObject*>(MainNavData)->GetName() : TEXT("none"));
         }
 
@@ -592,7 +593,7 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
             {
                 return;
             }
-            const auto IsInitialized = [&](const FVector& Location) -> std::wstring
+            const auto IsInitialized = [&](const FVector& Location) -> const wchar_t*
             {
                 if (!Initialized)
                 {
@@ -613,18 +614,18 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
             // 10000 uu tall (#469: on 6.31 the tiles were there but no husk's spot projected).
             UNavigationSystem* ZoneNavSys = ZoneWorld->GetNavigationSystem();
             ANavigationData* MainNavData = ZoneNavSys ? ZoneNavSys->GetDefaultNavDataInstance() : nullptr;
-            std::wstring PadProjection = L"(no pad or navmesh)";
+            FString PadProjection = L"(no pad or navmesh)";
             if (SpawnPad && MainNavData)
             {
                 FVector Projected(0, 0, 0);
                 const bool bProjects = UNavigationSystem::K2_ProjectPointToNavigation(Zone, PadLocation, Projected, MainNavData, FVector(0, 0, 0));
                 FVector Column(0, 0, 0);
                 const bool bInColumn = UNavigationSystem::K2_ProjectPointToNavigation(Zone, PadLocation, Column, MainNavData, FVector(278.0f, 278.0f, 10000.0f));
-                PadProjection = std::format(L"{}, in its column {}", bProjects ? L"yes" : L"no", bInColumn ? std::format(L"at Z {:.0f} ({:+.0f})", Column.Z, Column.Z - PadLocation.Z) : std::wstring(L"none"));
+                PadProjection = FString::Printf(L"%s, in its column %s", bProjects ? L"yes" : L"no", *(bInColumn ? FString::Printf(L"at Z %.0f (%+.0f)", Column.Z, Column.Z - PadLocation.Z) : FString(L"none")));
             }
             UE_LOG(LogNavigation, Log, TEXT("Navmesh 30 s on: tiles at the grid's centre (%.0f, %.0f, %.0f) %s, at the spawn pad %s; being built %s; the pad (%.0f, %.0f, %.0f) projects onto %s: %s"), GridCentre.X, GridCentre.Y, GridCentre.Z,
-                IsInitialized(GridCentre).c_str(), SpawnPad ? IsInitialized(PadLocation).c_str() : TEXT("(no pad)"), UNavigationSystem::IsNavigationBeingBuilt(Zone) ? TEXT("yes") : TEXT("no"),
-                PadLocation.X, PadLocation.Y, PadLocation.Z, MainNavData ? *reinterpret_cast<UObject*>(MainNavData)->GetName() : TEXT("no navmesh"), PadProjection.c_str());
+                IsInitialized(GridCentre), SpawnPad ? IsInitialized(PadLocation) : TEXT("(no pad)"), UNavigationSystem::IsNavigationBeingBuilt(Zone) ? TEXT("yes") : TEXT("no"),
+                PadLocation.X, PadLocation.Y, PadLocation.Z, MainNavData ? *reinterpret_cast<UObject*>(MainNavData)->GetName() : TEXT("no navmesh"), *PadProjection);
         }), 30.0f, false);
     }
 
@@ -688,10 +689,10 @@ void AFortGameModeZone::CreateAIDirector()
             UFortGameData* GameData = GameDataBR ? nullptr : AssetManager.GetGameData();
             const TArray<TAssetSubclassOf<AFortAIDirector>>* AIDirectors = GameData ? &static_cast<const TArray<TAssetSubclassOf<AFortAIDirector>>&>(GameData->AIDirectors) : nullptr;
             const int32_t Index = OverrideAIDirectorIndex;
-            const std::wstring Wanted = GameDataBR ? GameDataBR->AIDirectorBR.ToStringReference().ToString().ToStdString()
-                : AIDirectors && Index >= 0 && Index < AIDirectors->Num() ? SoftElementAt(*AIDirectors, Index).ToStringReference().ToString().ToStdString() : std::wstring(L"none");
+            const FString Wanted = GameDataBR ? GameDataBR->AIDirectorBR.ToStringReference().ToString()
+                : AIDirectors && Index >= 0 && Index < AIDirectors->Num() ? SoftElementAt(*AIDirectors, Index).ToStringReference().ToString() : FString(L"none");
             UE_LOG(LogFort, Warning, TEXT("AIDirector: Battle Royale's AI director %s (AIDirectors[%d]) didn't load, so Core's stand-in with Save the World's settings is used (the build's server assets pak has the real one)"),
-                Wanted.c_str(), Index);
+                *Wanted, Index);
         }
         const FTransform SpawnTransform;
         AFortAIDirector* NewAIDirector = Cast<AFortAIDirector>(UGameplayStatics::BeginDeferredActorSpawnFromClass(this, AIDirectorClass, SpawnTransform));
@@ -762,7 +763,7 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
             {
                 const FUniqueNetIdRepl& BeaconId = It->UniqueId;
                 const FUniqueNetIdRepl& BeaconPartyOwner = It->PartyOwnerUniqueId;
-                if (It->GetWorld() == World && BeaconPartyOwner.IsValid() && BeaconId.ToString().ToStdString() == UniqueId.ToString().ToStdString())
+                if (It->GetWorld() == World && BeaconPartyOwner.IsValid() && BeaconId.ToString().Equals(UniqueId.ToString()))
                 {
                     PartyOwner = &BeaconPartyOwner;
                     break;

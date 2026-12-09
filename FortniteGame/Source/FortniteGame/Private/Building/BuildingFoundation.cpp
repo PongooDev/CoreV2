@@ -157,7 +157,7 @@ void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
         {
             UFunction* Function = FindObject<UFunction>(nullptr, FunctionName);
             Reflection::FParams Params(Function);
-            if (Function && Params.Set(Function->GetName().ToStdString() == L"SetShouldBeVisible" ? L"bInShouldBeVisible" : L"bInShouldBeLoaded", bEnabled))
+            if (Function && Params.Set(Function->GetName().Equals(L"SetShouldBeVisible") ? L"bInShouldBeVisible" : L"bInShouldBeLoaded", bEnabled))
             {
                 Params.Call(reinterpret_cast<UObject*>(Streaming));
             }

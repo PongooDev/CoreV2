@@ -1,13 +1,12 @@
 #pragma once
 
+#include "Containers/Array.h"
 #include "Engine/CurveTable.h"
 #include "GameplayTagContainer.h"
 #include "Items/FortQuickBars.h"
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
-
-#include <vector>
 
 class AActor;
 class AFortAIDirector;
@@ -134,8 +133,8 @@ public:
     // Points LootQuotaData at Table (on 6.30+ at its path; the table must stay loaded, as Core's rooted ones do).
     void SetLootQuotaDataMember(UDataTable* Table);
 
-    std::vector<UDataTable*> GetLootTierDataTables();
-    std::vector<UDataTable*> GetLootPackageDataTables();
+    TArray<UDataTable*> GetLootTierDataTables();
+    TArray<UDataTable*> GetLootPackageDataTables();
     bool HasLootTierDataTables();
     bool HasLootPackageDataTables();
     UDataTable* GetLootQuotaData();

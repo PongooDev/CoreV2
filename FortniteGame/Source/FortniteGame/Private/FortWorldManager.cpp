@@ -41,13 +41,12 @@
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
 #include "STW/FortGameModeEndless.h"
+#include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "Templates/Casts.h"
 #include "UI/FrontEnd/FortMissionGenerator.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
-
-#include <string>
-#include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortWorld, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortLootQuota, Log, All);
@@ -155,12 +154,12 @@ namespace
         const void* Details = DetailsProperty->ContainerPtrToValuePtr<void>(Record);
 
         const UProperty* CategoryProperty = FindMember(DetailsStruct, L"MissionAlertCategoryName", CASTCLASS_UStrProperty);
-        const std::wstring Category = CategoryProperty ? CategoryProperty->ContainerPtrToValuePtr<FString>(Details)->ToStdString() : std::wstring();
+        const FString Category = CategoryProperty ? *CategoryProperty->ContainerPtrToValuePtr<FString>(Details) : FString();
 
         // An FMcpLootResult member's Items (FMcpLootEntry: ItemType is the template id).
-        const auto LootItems = [&](const wchar_t* Name) -> std::vector<std::pair<std::wstring, int32_t>>
+        const auto LootItems = [&](const wchar_t* Name) -> TArray<TPair<FString, int32_t>>
         {
-            std::vector<std::pair<std::wstring, int32_t>> Items;
+            TArray<TPair<FString, int32_t>> Items;
             const UStructProperty* Result = static_cast<const UStructProperty*>(FindMember(DetailsStruct, Name, CASTCLASS_UStructProperty));
             const UScriptStruct* ResultStruct = Result ? static_cast<UScriptStruct*>(Result->Struct) : nullptr;
             const FStructArrayView Entries = StructArrayMember(ResultStruct, ResultStruct ? Result->ContainerPtrToValuePtr<void>(Details) : nullptr, L"Items");
@@ -168,23 +167,25 @@ namespace
             const UProperty* Quantity = FindMember(Entries.Struct, L"Quantity", CASTCLASS_UIntProperty);
             for (int32_t Index = 0; ItemType && Quantity && Index < Entries.Num(); ++Index)
             {
-                Items.emplace_back(ItemType->ContainerPtrToValuePtr<FString>(Entries[Index])->ToStdString(), *Quantity->ContainerPtrToValuePtr<int32_t>(Entries[Index]));
+                Items.Add({ *ItemType->ContainerPtrToValuePtr<FString>(Entries[Index]), *Quantity->ContainerPtrToValuePtr<int32_t>(Entries[Index]) });
             }
             return Items;
         };
         const auto Modifiers = LootItems(L"ZoneModifiers");
         const auto Rewards = LootItems(L"MissionAlertRewards");
-        if (Category.empty() && Modifiers.empty() && Rewards.empty())
+        if (Category.IsEmpty() && Modifiers.Num() == 0 && Rewards.Num() == 0)
         {
             return;
         }
 
         int32_t ExpectedModifiers = 0;
-        std::wstring Expected;
+        FString Expected;
         for (const auto& [TemplateId, Quantity] : Modifiers)
         {
-            ExpectedModifiers += _wcsnicmp(TemplateId.c_str(), L"GameplayModifier:", 17) == 0 ? Quantity : 0;
-            Expected += (Expected.empty() ? L"" : L", ") + TemplateId + (Quantity != 1 ? std::format(L" x{}", Quantity) : L"");
+            ExpectedModifiers += TemplateId.StartsWith(L"GameplayModifier:", ESearchCase::IgnoreCase) ? Quantity : 0;
+            Expected += Expected.IsEmpty() ? L"" : L", ";
+            Expected += TemplateId;
+            Expected += Quantity != 1 ? FString::Printf(L" x%d", Quantity) : FString();
         }
 
         UWorld* World = WorldManager->GetWorld();
@@ -194,21 +195,22 @@ namespace
         const UScriptStruct* ActiveStruct = ActiveProperty ? static_cast<UScriptStruct*>(ActiveProperty->Struct) : nullptr;
         const FStructArrayView Active = StructArrayMember(ActiveStruct, ActiveStruct ? ActiveProperty->ContainerPtrToValuePtr<void>(GameState) : nullptr, L"Items");
         const UProperty* ModifierDef = FindMember(Active.Struct, L"ModifierDef", CASTCLASS_UObjectPropertyBase);
-        std::wstring Registered;
+        FString Registered;
         for (int32_t Index = 0; ModifierDef && Index < Active.Num(); ++Index)
         {
             UObject* Definition = *ModifierDef->ContainerPtrToValuePtr<UObject*>(Active[Index]);
-            Registered += (Registered.empty() ? L"" : L", ") + (Definition ? Definition->GetName().ToStdString() : std::wstring(L"None"));
+            Registered += Registered.IsEmpty() ? L"" : L", ";
+            Registered += Definition ? Definition->GetName() : FString(L"None");
         }
 
         const UArrayProperty* RewardsProperty = static_cast<const UArrayProperty*>(FindMember(GameStateClass, L"MissionAlertRewards", CASTCLASS_UArrayProperty));
         const int32_t GameStateRewards = RewardsProperty ? RewardsProperty->ContainerPtrToValuePtr<FScriptArray>(GameState)->Num() : -1;
 
-        Log::Info(L"Mission alert: {}, modifiers: {} registered, rewards: {} (record: {} modifier items [{}], {} reward items)", Category.empty() ? L"none" : Category, Registered.empty() ? L"none" : Registered,
-            GameStateRewards, Modifiers.size(), Expected.empty() ? L"none" : Expected, Rewards.size());
-        if (Active.Num() < ExpectedModifiers || (GameStateRewards >= 0 && GameStateRewards < static_cast<int32_t>(Rewards.size())))
+        Log::Info(L"Mission alert: {}, modifiers: {} registered, rewards: {} (record: {} modifier items [{}], {} reward items)", Category.IsEmpty() ? L"none" : *Category, Registered.IsEmpty() ? L"none" : *Registered,
+            GameStateRewards, Modifiers.Num(), Expected.IsEmpty() ? L"none" : *Expected, Rewards.Num());
+        if (Active.Num() < ExpectedModifiers || (GameStateRewards >= 0 && GameStateRewards < Rewards.Num()))
         {
-            Log::Warning(L"Mission alert: the game state has {} of the record's {} gameplay modifiers and {} of its {} alert rewards", Active.Num(), ExpectedModifiers, GameStateRewards, Rewards.size());
+            Log::Warning(L"Mission alert: the game state has {} of the record's {} gameplay modifiers and {} of its {} alert rewards", Active.Num(), ExpectedModifiers, GameStateRewards, Rewards.Num());
         }
     }
 
@@ -305,14 +307,15 @@ namespace
             return nullptr;
         }
 
-        std::wstring ContextTags() const
+        FString ContextTags() const
         {
-            std::wstring Text;
+            FString Text;
             for (int32_t Index = 0; GameContextTags && Index < GameContextTags->GameplayTags.Num(); ++Index)
             {
-                Text += (Text.empty() ? L"" : L", ") + GameContextTags->GameplayTags[Index].TagName.ToStdString();
+                Text += Text.IsEmpty() ? L"" : L", ";
+                Text += GameContextTags->GameplayTags[Index].TagName.ToString();
             }
-            return Text.empty() ? std::wstring(L"none") : Text;
+            return Text.IsEmpty() ? FString(L"none") : Text;
         }
 
         bool IsGenerated(UFortMissionInfo* MissionInfo) const
@@ -552,7 +555,7 @@ void AFortWorldManager::AddSharedMissionsToMissionManagerRecord()
         }
         if (const wchar_t* Reason = bQuestActive && RequiredQuest ? Filter.Reject(QuestDrivenMission) : nullptr)
         {
-            UE_LOG(LogFortWorld, Log, TEXT("Quest-driven mission for %s is not allowed in this zone (%s; zone context tags %s)"), *reinterpret_cast<UObject*>(RequiredQuest)->GetName(), Reason, Filter.ContextTags().c_str());
+            UE_LOG(LogFortWorld, Log, TEXT("Quest-driven mission for %s is not allowed in this zone (%s; zone context tags %s)"), *reinterpret_cast<UObject*>(RequiredQuest)->GetName(), Reason, *Filter.ContextTags());
         }
         UFortMissionInfo* MissionInfo = bQuestActive ? AllowedGlobalMission(QuestDrivenMission) : nullptr;
         if (MissionInfo && !SharedMissions.Contains(MissionInfo))
@@ -601,7 +604,7 @@ void AFortWorldManager::LoadQuestDrivenMissionsForPlayer(AFortPlayerController* 
 
         if (const wchar_t* Reason = Filter.Reject(QuestDrivenMission))
         {
-            UE_LOG(LogFortWorld, Log, TEXT("Quest-driven mission for %s is not allowed in this zone (%s; zone context tags %s)"), *reinterpret_cast<UObject*>(RequiredQuest)->GetName(), Reason, Filter.ContextTags().c_str());
+            UE_LOG(LogFortWorld, Log, TEXT("Quest-driven mission for %s is not allowed in this zone (%s; zone context tags %s)"), *reinterpret_cast<UObject*>(RequiredQuest)->GetName(), Reason, *Filter.ContextTags());
             continue;
         }
 
@@ -1081,7 +1084,7 @@ namespace
         for (int32_t Index = 0; Index < EarnedItemCaches.Num(); ++Index)
         {
             const FUniqueNetIdRepl& EntryId = EarnedItemCaches[Index].PlayerID;
-            if (EntryId.IsValid() && EntryId.ToString().ToStdString() == PlayerIdString.ToStdString())
+            if (EntryId.IsValid() && EntryId.ToString().Equals(PlayerIdString))
             {
                 return Index;
             }
@@ -1115,7 +1118,7 @@ bool AFortWorldManager::AddEarnedItemCache(AFortPlayerController* PlayerControll
     }
     TArray<UFortItemCacheItemDefinition*>& PlayerCaches = EarnedItemCaches[Index].EarnedItemCaches;
     PlayerCaches.Add(ItemCache);
-    Log::Info(L"Item cache: {} earned {} ({} this mission)", PlayerController->GetName().ToStdString(), ItemCache->GetName().ToStdString(), PlayerCaches.Num());
+    Log::Info(L"Item cache: {} earned {} ({} this mission)", *PlayerController->GetName(), *ItemCache->GetName(), PlayerCaches.Num());
     return true;
 #else
     return false;

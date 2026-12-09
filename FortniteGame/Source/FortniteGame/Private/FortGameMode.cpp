@@ -27,8 +27,7 @@
 #include "UObject/CoreOnline.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
-
-#include <utility>
+#include "Templates/UnrealTemplate.h"
 
 namespace
 {
@@ -92,7 +91,7 @@ void AFortGameMode::SetPlaylistsToServe()
             List.Add(FString(Entry.PlaylistName));
         }
         Log::Info(L"Matchmaking: {} {} ({}), on {}", bOnItsMap ? L"this server serves only" : L"this server excludes", Entry.PlaylistName, Entry.MapPackage,
-            MapPackage.Len() > 0 ? MapPackage.ToStdString() : L"no map");
+            MapPackage.Len() > 0 ? *MapPackage : L"no map");
     }
 }
 
@@ -216,7 +215,7 @@ void AFortGameMode::SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAn
         AFortPlayerState* FortPlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(PlayerState));
         if (const int32_t Removed = FortPlayerState ? FortPlayerState->RemoveUnscoredExperienceDeltas() : 0)
         {
-            Log::Info(L"SendEarnScore: took out {} experience delta(s) of {} that no EarnScore was sent for", Removed, It->GetName().ToStdString());
+            Log::Info(L"SendEarnScore: took out {} experience delta(s) of {} that no EarnScore was sent for", Removed, *It->GetName());
         }
     }
 #endif
@@ -232,12 +231,12 @@ void AFortGameMode::SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAn
         for (int32_t Index = 0; Index < PlayersAndScores.Num(); ++Index)
         {
             const FAccountIdAndScore& Entry = PlayersAndScores[Index];
-            Log::Info(L"SendEarnScore: {} total score {}, critical match bonus {} (for EndMatch)", static_cast<const FString&>(Entry.AccountId).ToStdString(), static_cast<int32_t>(Entry.TotalScore),
+            Log::Info(L"SendEarnScore: {} total score {}, critical match bonus {} (for EndMatch)", *static_cast<const FString&>(Entry.AccountId), static_cast<int32_t>(Entry.TotalScore),
                 static_cast<bool>(Entry.bCriticalMatchBonus));
         }
         if (OutPlayersAndScores)
         {
-            std::swap(static_cast<FScriptArray&>(*OutPlayersAndScores), static_cast<FScriptArray&>(PlayersAndScores));
+            Swap(static_cast<FScriptArray&>(*OutPlayersAndScores), static_cast<FScriptArray&>(PlayersAndScores));
         }
         PlayersAndScores.Empty();
         return;
@@ -277,19 +276,19 @@ void AFortGameMode::SendEarnScoreCommand(AFortPlayerController* SendingPlayer, c
     UFortMcpProfileCampaign* AccountProfile = PlayerInfo ? static_cast<UFortMcpProfileCampaign*>(PlayerInfo->AccountProfile) : nullptr;
     if (!AccountProfile)
     {
-        Log::Error(L"EarnScore: {} has no account profile, {} players get no score", SendingPlayer ? SendingPlayer->GetName().ToStdString() : std::wstring(L"(none)"), PlayersAndScores.Num());
+        Log::Error(L"EarnScore: {} has no account profile, {} players get no score", *(SendingPlayer ? SendingPlayer->GetName() : FString(L"(none)")), PlayersAndScores.Num());
         return;
     }
 
     if (!AccountProfile->EarnScore(GetGameSessionId(SendingPlayer->GetWorld()), PlayersAndScores))
     {
-        Log::Error(L"EarnScore: {} has no EarnScore command, {} players get no score", AccountProfile->GetClass()->GetName().ToStdString(), PlayersAndScores.Num());
+        Log::Error(L"EarnScore: {} has no EarnScore command, {} players get no score", *AccountProfile->GetClass()->GetName(), PlayersAndScores.Num());
         return;
     }
     for (int32_t Index = 0; Index < PlayersAndScores.Num(); ++Index)
     {
         const FAccountIdAndScore& Entry = PlayersAndScores[Index];
-        Log::Info(L"EarnScore: {} total score {}, critical match bonus {}", static_cast<const FString&>(Entry.AccountId).ToStdString(), static_cast<int32_t>(Entry.TotalScore),
+        Log::Info(L"EarnScore: {} total score {}, critical match bonus {}", *static_cast<const FString&>(Entry.AccountId), static_cast<int32_t>(Entry.TotalScore),
             static_cast<bool>(Entry.bCriticalMatchBonus));
     }
 #endif
@@ -340,7 +339,7 @@ void* AFortGameMode::MakeEarnScoreContextCall(void* Result, void* Players)
 
 #if WITH_SERVER_CODE
     const FPlayerControllerArrayView* View = static_cast<const FPlayerControllerArrayView*>(Players);
-    FScriptArray* const PlayersAndScores = std::exchange(PendingPlayersAndScores, nullptr);
+    FScriptArray* const PlayersAndScores = Exchange(PendingPlayersAndScores, nullptr);
     if (View && View->Num > 0 && View->Data && View->Data[0] && PlayersAndScores)
     {
         SendEarnScoreCommand(View->Data[0], *static_cast<const TStructArray<FAccountIdAndScore>*>(PlayersAndScores));

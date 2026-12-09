@@ -20,9 +20,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortLoot, Log, All);
 
 namespace
 {
-    std::vector<UDataTable*> LoadTables(TArray<TAssetPtr<UDataTable>>& Tables)
+    TArray<UDataTable*> LoadTables(TArray<TAssetPtr<UDataTable>>& Tables)
     {
-        std::vector<UDataTable*> Loaded;
+        TArray<UDataTable*> Loaded;
         for (int32_t Index = 0; Index < Tables.Num(); ++Index)
         {
             if (UDataTable* DataTable = SoftElementAt(Tables, Index).LoadSynchronous())
@@ -35,7 +35,7 @@ namespace
                 {
                     DataTable->AddToRoot();
                 }
-                Loaded.push_back(DataTable);
+                Loaded.Add(DataTable);
             }
         }
         return Loaded;
@@ -72,9 +72,9 @@ namespace
     }
 
     // The tables the game mode gave, kept loaded as LoadTables keeps the game data's (a playlist's are soft references too).
-    std::vector<UDataTable*> KeepLoaded(const TArray<UDataTable*>& Tables)
+    TArray<UDataTable*> KeepLoaded(const TArray<UDataTable*>& Tables)
     {
-        std::vector<UDataTable*> Loaded;
+        TArray<UDataTable*> Loaded;
         for (int32_t Index = 0; Index < Tables.Num(); ++Index)
         {
             if (UDataTable* DataTable = Tables[Index])
@@ -83,14 +83,14 @@ namespace
                 {
                     DataTable->AddToRoot();
                 }
-                Loaded.push_back(DataTable);
+                Loaded.Add(DataTable);
             }
         }
         return Loaded;
     }
 }
 
-std::vector<UDataTable*> UFortGameData::GetLootTierDataTables()
+TArray<UDataTable*> UFortGameData::GetLootTierDataTables()
 {
     FortLootTablesCert::CreateMissingTables(this);
     if (AFortGameMode* GameMode = LootTablesGameMode())
@@ -109,7 +109,7 @@ std::vector<UDataTable*> UFortGameData::GetLootTierDataTables()
     return LoadTables(LootTierDataTables);
 }
 
-std::vector<UDataTable*> UFortGameData::GetLootPackageDataTables()
+TArray<UDataTable*> UFortGameData::GetLootPackageDataTables()
 {
     FortLootTablesCert::CreateMissingTables(this);
     if (AFortGameMode* GameMode = LootTablesGameMode())
@@ -130,12 +130,12 @@ std::vector<UDataTable*> UFortGameData::GetLootPackageDataTables()
 
 bool UFortGameData::HasLootTierDataTables()
 {
-    return !GetLootTierDataTables().empty();
+    return GetLootTierDataTables().Num() > 0;
 }
 
 bool UFortGameData::HasLootPackageDataTables()
 {
-    return !GetLootPackageDataTables().empty();
+    return GetLootPackageDataTables().Num() > 0;
 }
 
 UDataTable* UFortGameData::GetLootQuotaData()

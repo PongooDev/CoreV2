@@ -3,6 +3,7 @@
 #include "AbilitySystemComponent.h"
 #include "Building/BuildingTrapDefender.h"
 #include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "DeployableBases/FortDeployableBaseManager.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -136,7 +137,7 @@ namespace
 
     // Rolls each tier group at the world's level and gives the player what it drops. Returns the items given, which also go
     // to OutItems.
-    int32_t GiveTierGroupLoot(UObject* WorldContextObject, AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, std::wstring& OutGiven,
+    int32_t GiveTierGroupLoot(UObject* WorldContextObject, AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, FString& OutGiven,
         TStructArray<FItemAndCount>& OutItems)
     {
         const int32_t WorldLevel = WorldLevelOf(WorldContextObject);
@@ -161,7 +162,7 @@ namespace
                     GivenItem.Count = Count;
                     GivenItem.Item = ItemDefinition;
                 }
-                OutGiven += std::format(L"{}{} x{}", OutGiven.empty() ? L"" : L", ", ItemDefinition->GetName().ToStdString(), Count);
+                OutGiven += FString::Printf(L"%s%s x%d", OutGiven.IsEmpty() ? L"" : L", ", *ItemDefinition->GetName(), Count);
                 ++Given;
             }
             LootDrops.Empty();
@@ -188,12 +189,12 @@ void UFortDeployableBaseLibrary::SetupDeployableBaseCombatZoneInventoriesOnPlaye
         {
             continue;
         }
-        std::wstring Given;
+        FString Given;
         TStructArray<FItemAndCount> Items;
         const TArray<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, false);
         const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given, Items);
-        Log::Info(L"Horde: tier start inventory for {}: {} item(s) from {} tier group(s) at world level {}: {}", PlayerController->GetName().ToStdString(), Count, Groups.Num(),
-            WorldLevelOf(WorldContextObject), Given.empty() ? std::wstring(L"none") : Given);
+        Log::Info(L"Horde: tier start inventory for {}: {} item(s) from {} tier group(s) at world level {}: {}", *PlayerController->GetName(), Count, Groups.Num(),
+            WorldLevelOf(WorldContextObject), Given.IsEmpty() ? L"none" : *Given);
         // Best guess at Epic's site: the HUD's "Starting Items Granted" alert goes with the grant it announces.
         if (AFortPlayerControllerDeployableBase* HordePlayer = AFortPlayerControllerDeployableBase::HasHordeAlerts() ? Cast<AFortPlayerControllerDeployableBase>(PlayerController) : nullptr)
         {
@@ -212,11 +213,11 @@ void UFortDeployableBaseLibrary::GrantPlayersCompletedWaveRewards(UObject* World
     Log::Info(L"Horde: wave {} of tier {} won ({} player(s) at its start, {} now), granting its rewards", Wave, Tier, NumberOfPlayers, PlayerControllers.Num());
     for (AFortPlayerController* PlayerController : PlayerControllers)
     {
-        std::wstring Given;
+        FString Given;
         TStructArray<FItemAndCount> Rewards;
         const TArray<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, true);
         const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given, Rewards);
-        Log::Info(L"Horde: wave {} rewards for {}: {} item(s): {}", Wave, PlayerController->GetName().ToStdString(), Count, Given.empty() ? std::wstring(L"none") : Given);
+        Log::Info(L"Horde: wave {} rewards for {}: {} item(s): {}", Wave, *PlayerController->GetName(), Count, Given.IsEmpty() ? L"none" : *Given);
         // Best guess at Epic's site: the HUD's "Wave {X} Complete, New resources Added to Inventory!" goes with the rewards.
         if (AFortPlayerControllerDeployableBase* HordePlayer = AFortPlayerControllerDeployableBase::HasHordeAlerts() ? Cast<AFortPlayerControllerDeployableBase>(PlayerController) : nullptr)
         {
@@ -255,7 +256,7 @@ void UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories(UObje
         {
             Removed += PlayerController->RemoveInventoryItem(ItemGuid, Count, true) ? 1 : 0;
         }
-        Log::Info(L"Horde: reset {}'s combat zone inventory ({} of {} item stack(s) removed)", PlayerController->GetName().ToStdString(), Removed, Removing.Num());
+        Log::Info(L"Horde: reset {}'s combat zone inventory ({} of {} item stack(s) removed)", *PlayerController->GetName(), Removed, Removing.Num());
     }
 #endif
 }
@@ -275,13 +276,13 @@ void UFortDeployableBaseLibrary::ForceDeployableBaseHordePlayersToResetAndRespaw
             if (Pawn->bIsDBNO)
             {
                 Pawn->ManualReviveFromDBNO();
-                Log::Info(L"Horde: the tier is over, {} is {}", PlayerController->GetName().ToStdString(), Pawn->bIsDBNO ? L"still down" : L"up again");
+                Log::Info(L"Horde: the tier is over, {} is {}", *PlayerController->GetName(), Pawn->bIsDBNO ? L"still down" : L"up again");
             }
         }
         else if (GameMode)
         {
             GameMode->RestartPlayer(reinterpret_cast<AController*>(PlayerController));
-            Log::Info(L"Horde: the tier is over, {} comes back as {}", PlayerController->GetName().ToStdString(), GetNameSafe(static_cast<AFortPawn*>(PlayerController->MyFortPawn)).ToStdString());
+            Log::Info(L"Horde: the tier is over, {} comes back as {}", *PlayerController->GetName(), *GetNameSafe(static_cast<AFortPawn*>(PlayerController->MyFortPawn)));
         }
     }
 #endif

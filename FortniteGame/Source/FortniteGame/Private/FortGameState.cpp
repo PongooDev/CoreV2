@@ -3,6 +3,8 @@
 #include "AI/FortAIEncounterInfo.h"
 #include "Building/BuildingActor.h"
 #include "Building/BuildingSMActor.h"
+#include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "DeployableBases/FortDeployableBaseLibrary.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -23,9 +25,6 @@
 #include "UI/FrontEnd/FortMissionGenerator.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
-
-#include <map>
-#include <vector>
 
 void AFortGameState::SpawnMissionManager(const FFortMissionManagerRecord& MissionManagerRecord)
 {
@@ -422,7 +421,7 @@ void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifi
         }
         if (LootDrops.Num() == 0)
         {
-            Log::Warning(L"ApplyTieredModifierSet: wave {}: nothing rolled from {} ({} tier row(s))", WaveNum, TierGroup.ToStdString(), TierRows.Num());
+            Log::Warning(L"ApplyTieredModifierSet: wave {}: nothing rolled from {} ({} tier row(s))", WaveNum, *TierGroup.ToString(), TierRows.Num());
         }
         for (int32_t Drop = 0; Drop < LootDrops.Num(); ++Drop)
         {
@@ -453,7 +452,7 @@ void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifi
     if (Ended.Num() > 0 || Applied.Num() > 0)
     {
         Log::Info(L"ApplyTieredModifierSet: tier {} wave {}{}: started [{}], given to {} ready actor(s), ended [{}], {} active", Tier, WaveNum, bDeferTemporaryModifiers ? L" (temporary ones deferred)" : L"",
-            AppliedNames.ToStdString(), Targets, EndedNames.ToStdString(), Items.Num());
+            *AppliedNames, Targets, *EndedNames, Items.Num());
     }
 #endif
 }
@@ -471,8 +470,8 @@ void AFortGameStateZone::HookApplyTieredModifierSet()
 {
 #if WITH_SERVER_CODE
     // 3.0 to 4.5 have the library's without bDeferTemporaryModifiers, for a Horde that wasn't out yet.
-    for (const auto& [Function, Name] : { std::pair{ AFortMission::FindStaticFunction_ApplyTieredModifierSet(), L"AFortMission::ApplyTieredModifierSet" },
-             std::pair{ UFortDeployableBaseLibrary::FindStaticFunction_ApplyTieredModifierSet(), L"UFortDeployableBaseLibrary::ApplyTieredModifierSet" } })
+    for (const auto& [Function, Name] : { TPair<UFunction*, const wchar_t*>{ AFortMission::FindStaticFunction_ApplyTieredModifierSet(), L"AFortMission::ApplyTieredModifierSet" },
+             TPair<UFunction*, const wchar_t*>{ UFortDeployableBaseLibrary::FindStaticFunction_ApplyTieredModifierSet(), L"UFortDeployableBaseLibrary::ApplyTieredModifierSet" } })
     {
         if (!Function || !Function->FindPropertyByName(FName(L"bDeferTemporaryModifiers", FNAME_Find)))
         {
@@ -611,7 +610,7 @@ void AFortGameStateZone::StartGameplayVote(EFortVoteType VoteType)
         return;
     }
     Log::Info(L"Mission Control: {} starts a {} vote ({} voters, {} for {:.0f}s, lockout {:.0f}s, {} options, {} votes each)",
-        Vote->GetMember_VoteInstigatorNetId().ToString().ToStdString(), VoteType.ToString(), Vote->GetMember_Voters().Num(),
+        *Vote->GetMember_VoteInstigatorNetId().ToString(), VoteType.ToString(), Vote->GetMember_Voters().Num(),
         Vote->GetVoteArbitratorType().ToString(), Vote->GetVoteDuration(), Vote->GetFailedVoteLockOutDuration(), Vote->GetNumVoteOptions(),
         Vote->GetMaxVotesAllowedPerPlayer());
 
@@ -687,12 +686,12 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     }
 
     // The player's vote; a player who came in after the vote began votes too.
-    const std::wstring PlayerId = PlayerNetId.ToString().ToStdString();
+    const FString PlayerId = PlayerNetId.ToString();
     TStructArray<FVoter>& Voters = Vote->GetMember_Voters();
     FVoter* Voter = nullptr;
     for (int32_t Index = 0; Index < Voters.Num() && !Voter; ++Index)
     {
-        Voter = Voters[Index].GetMember_NetId().ToString().ToStdString() == PlayerId ? &Voters[Index] : nullptr;
+        Voter = Voters[Index].GetMember_NetId().ToString().Equals(PlayerId) ? &Voters[Index] : nullptr;
     }
     if (!Voter && PlayerNetId.IsValid())
     {
@@ -712,7 +711,7 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     const int32_t MaxVotes = Vote->GetMaxVotesAllowedPerPlayer();
     if (bCountsVotes && MaxVotes > 0 && Voter->NumVotesCast >= MaxVotes)
     {
-        Log::Info(L"Mission Control: {} has cast all {} of their votes on {}", PlayerId, MaxVotes, VoteType.ToString());
+        Log::Info(L"Mission Control: {} has cast all {} of their votes on {}", *PlayerId, MaxVotes, VoteType.ToString());
         return;
     }
     Voter->VoteDecision = VoteDecision;
@@ -738,7 +737,7 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     }
     const int32_t NumDone = bCountsVotes ? Vote->NumVotersWithMaxVotes : NumVoted;
     const int32_t NumVoters = Voters.Num();
-    Log::Info(L"Mission Control: {} votes {} on {} ({} of {} voted)", PlayerId, VoteDecision, VoteType.ToString(), NumVoted, NumVoters);
+    Log::Info(L"Mission Control: {} votes {} on {} ({} of {} voted)", *PlayerId, VoteDecision, VoteType.ToString(), NumVoted, NumVoters);
     GameplayVotesChanged();
 
     // Once everyone has voted the vote is decided: it ends without waiting out its time.
@@ -767,10 +766,10 @@ void AFortGameStateZone::ServerEndGameplayVote(EFortVoteType VoteType, const FUn
     }
     // Only the player who called the vote ends it early (5.10's widget does when they're alone, or for an automatic
     // pass); the others' votes end it, or its time does.
-    if (PlayerNetId.ToString().ToStdString() != Vote->GetMember_VoteInstigatorNetId().ToString().ToStdString())
+    if (!PlayerNetId.ToString().Equals(Vote->GetMember_VoteInstigatorNetId().ToString()))
     {
-        Log::Warning(L"Mission Control: {} can't end the {} vote {} called", PlayerNetId.ToString().ToStdString(), VoteType.ToString(),
-            Vote->GetMember_VoteInstigatorNetId().ToString().ToStdString());
+        Log::Warning(L"Mission Control: {} can't end the {} vote {} called", *PlayerNetId.ToString(), VoteType.ToString(),
+            *Vote->GetMember_VoteInstigatorNetId().ToString());
         return;
     }
 

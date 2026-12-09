@@ -59,16 +59,16 @@ namespace
     // "<badge> x<count> (<mission points> MP)" for each badge in a report activity's items. The results screen's chest
     // (Results_BadgeLoot) shows only badges whose BadgeScoring MissionPoints are above 0, and its loot level is the
     // rewarded badges' MissionPoints / 5 + 1 (Results_Summary).
-    std::wstring DescribeBadges(TStructArray<FFortItemEntry>& Items)
+    FString DescribeBadges(TStructArray<FFortItemEntry>& Items)
     {
-        std::wstring Text;
+        FString Text;
         for (int32_t Index = 0; Index < Items.Num(); ++Index)
         {
             UFortItemDefinition* Definition = Items[Index].ItemDefinition;
             UFortBadgeItemDefinition* Badge = Cast<UFortBadgeItemDefinition>(reinterpret_cast<UObject*>(Definition));
-            Text += std::format(L"{}{} x{} ({} MP)", Text.empty() ? L"" : L", ", Definition ? Definition->GetName().ToStdString() : std::wstring(L"None"), static_cast<int32_t>(Items[Index].Count), Badge ? Badge->GetMissionPoints() : 0);
+            Text += FString::Printf(L"%s%s x%d (%d MP)", Text.IsEmpty() ? L"" : L", ", *(Definition ? Definition->GetName() : FString(L"None")), static_cast<int32_t>(Items[Index].Count), Badge ? Badge->GetMissionPoints() : 0);
         }
-        return Text.empty() ? std::wstring(L"none") : Text;
+        return Text.IsEmpty() ? FString(L"none") : Text;
     }
 
     // The Complete stat for a won mission: its MissionTags plus the completion tags its objectives added
@@ -166,7 +166,7 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
 
             if (!QuestManager || SessionId.IsEmpty())
             {
-                Log::Error(L"OnZoneEnd: no EndPrimaryMission for {} (quest manager {}, session {}), so its experience is never finalized", PlayerController->GetName().ToStdString(), QuestManager != nullptr, SessionId.ToStdString());
+                Log::Error(L"OnZoneEnd: no EndPrimaryMission for {} (quest manager {}, session {}), so its experience is never finalized", *PlayerController->GetName(), QuestManager != nullptr, *SessionId);
                 continue;
             }
             if (PlayerState && AFortPlayerState::HasFinalizingExperience())
@@ -180,7 +180,7 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
                 FFortRewardActivity& Activity = Activities[Index];
                 if (Activity.ActivityType == EFortRewardActivityType::GetMissionPrimary())
                 {
-                    Log::Info(L"OnZoneEnd: {} badges {}; missed {}; mission points {}", PlayerController->GetName().ToStdString(), DescribeBadges(static_cast<TStructArray<FFortItemEntry>&>(Activity.RewardItems)), DescribeBadges(static_cast<TStructArray<FFortItemEntry>&>(Activity.MissedRewardItems)), MissionPoints);
+                    Log::Info(L"OnZoneEnd: {} badges {}; missed {}; mission points {}", *PlayerController->GetName(), *DescribeBadges(static_cast<TStructArray<FFortItemEntry>&>(Activity.RewardItems)), *DescribeBadges(static_cast<TStructArray<FFortItemEntry>&>(Activity.MissedRewardItems)), MissionPoints);
                 }
             }
             FPendingEndPrimaryMission& Pending = PendingEndPrimaryMissions[PendingEndPrimaryMissions.Add(FPendingEndPrimaryMission{ QuestManager, PlayerState && PlayerState->UniqueId.IsValid() ? PlayerState->UniqueId.ToString() : FString(), MissionName, StatusName, {}, {}, MissionPoints, PlayerController->bShouldReceiveCriticalMatchBonus })];
@@ -188,12 +188,13 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
             if (WorldManager)
             {
                 WorldManager->TakeEarnedItemCaches(PlayerController, Pending.EarnedItemCaches);
-                std::wstring Caches;
+                FString Caches;
                 for (const FString& ItemCache : Pending.EarnedItemCaches)
                 {
-                    Caches += (Caches.empty() ? L"" : L", ") + ItemCache.ToStdString();
+                    Caches += Caches.IsEmpty() ? L"" : L", ";
+                    Caches += ItemCache;
                 }
-                Log::Info(L"OnZoneEnd: {} item caches: {}", PlayerController->GetName().ToStdString(), Caches.empty() ? L"none" : Caches);
+                Log::Info(L"OnZoneEnd: {} item caches: {}", *PlayerController->GetName(), Caches.IsEmpty() ? L"none" : *Caches);
             }
         }
     }
@@ -229,7 +230,7 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
             }
             if (!Score)
             {
-                Log::Error(L"OnZoneEnd: {} was not scored, so their EndMatch has no score", Pending.AccountId.ToStdString());
+                Log::Error(L"OnZoneEnd: {} was not scored, so their EndMatch has no score", *Pending.AccountId);
             }
             Pending.QuestManager->SendEndMatch(SessionId, Pending.MissionName, Pending.StatusName, Pending.AccountId, Pending.EarnedBadges, Pending.EarnedItemCaches, DifficultyIncreaseTier, Pending.MissionPoints, Score ? Score->TotalScore : 0,
                 Score ? Score->bCriticalMatchBonus : Pending.bCriticalMatchBonus);
@@ -270,7 +271,7 @@ void AFortMissionManager::OnMissionStatusChange(AFortMission* Mission, EFortMiss
 #if WITH_SERVER_CODE
     if (Role == ROLE_Authority && Mission)
     {
-        Log::Info(L"AFortMissionManager::OnMissionStatusChange: {} is now {}", Mission->GetName().ToStdString(), GetMissionStatusName(NewStatus).ToStdString());
+        Log::Info(L"AFortMissionManager::OnMissionStatusChange: {} is now {}", *Mission->GetName(), *GetMissionStatusName(NewStatus));
     }
     UFortMissionInfo* Info = Mission ? static_cast<UFortMissionInfo*>(Mission->MissionInfo) : nullptr;
     if (Role == ROLE_Authority && Info && (NewStatus == EFortMissionStatus::GetSucceeded() || (NewStatus == EFortMissionStatus::GetFailed() && Mission->IsPrimaryMission())))
@@ -333,7 +334,7 @@ namespace
 {
     bool IsSamePlayer(const FUniqueNetIdRepl& A, const FUniqueNetIdRepl& B)
     {
-        return A.IsValid() && B.IsValid() && A.ToString().ToStdString() == B.ToString().ToStdString();
+        return A.IsValid() && B.IsValid() && A.ToString().Equals(B.ToString());
     }
 
     FFortRewardActivity& FindOrAddMissionPrimaryActivity(AFortPlayerController* PlayerController)
@@ -412,8 +413,8 @@ void AFortMissionManager::SetMissionCompletionResult(AFortMission* Mission)
     // Challenge the Horde's override (Mission_ChallengeTheHorde) gives the points of the tier reached from its layout's
     // TierToMissionPointLookupTable (HordeTierToMissionPointCurve), which raise the reward chest's level.
     const int32_t AdditionalMissionPoints = Mission->GetAdditionalMissionCompletionMissionPoints(Status);
-    Log::Info(L"AFortMissionManager::SetMissionCompletionResult: {} is {}, {} additional completion mission point(s) for the reward chest", Mission->GetName().ToStdString(),
-        GetMissionStatusName(Status).ToStdString(), AdditionalMissionPoints);
+    Log::Info(L"AFortMissionManager::SetMissionCompletionResult: {} is {}, {} additional completion mission point(s) for the reward chest", *Mission->GetName(),
+        *GetMissionStatusName(Status), AdditionalMissionPoints);
     for (AFortPlayerController* PlayerController : Mission->GetParticipatingMissionControllers())
     {
         if (!PlayerController)
@@ -476,7 +477,7 @@ void AFortMissionManager::GrantBadge(UFortBadgeItemDefinition* Badge, EFortRewar
         Data->Count = Data->Count + 1;
     }
     BadgeArray.MarkItemDirty(*Entry);
-    Log::Info(L"AFortMissionManager::GrantBadge: {} ({}, {} MP) to {} player(s)", Badge->GetName().ToStdString(), RewardType.ToString(), Badge->GetMissionPoints(), Players.Num());
+    Log::Info(L"AFortMissionManager::GrantBadge: {} ({}, {} MP) to {} player(s)", *Badge->GetName(), RewardType.ToString(), Badge->GetMissionPoints(), Players.Num());
     for (AFortPlayerController* PlayerController : Players)
     {
         SyncMissionRewardItems(PlayerController);
@@ -585,7 +586,7 @@ void AFortMissionManager::CollectEarnedBadgeData(AFortPlayerController* PlayerCo
         UFortKismetLibrary::K2_RemoveItemFromPlayer(PlayerController, Badge, -1);
     }
 
-    std::wstring Text;
+    FString Text;
     for (const TPair<UFortBadgeItemDefinition*, int32_t>& BadgeCount : Counts)
     {
         UFortBadgeItemDefinition* const Badge = BadgeCount.Key;
@@ -593,9 +594,9 @@ void AFortMissionManager::CollectEarnedBadgeData(AFortPlayerController* PlayerCo
         FFortQuestEarnedBadgeData& Data = OutBadges.AddDefaulted();
         Data.TemplateId = Badge->GetPersistentName();
         Data.Count = Count;
-        Text += std::format(L"{}{} x{}", Text.empty() ? L"" : L", ", Data.TemplateId.ToStdString(), Count);
+        Text += FString::Printf(L"%s%s x%d", Text.IsEmpty() ? L"" : L", ", *Data.TemplateId, Count);
     }
-    Log::Info(L"OnZoneEnd: {} earnedBadgeData {} ({} badge type(s) from the inventory)", PlayerController->GetName().ToStdString(), Text.empty() ? std::wstring(L"none") : Text, InventoryBadges.Num());
+    Log::Info(L"OnZoneEnd: {} earnedBadgeData {} ({} badge type(s) from the inventory)", *PlayerController->GetName(), Text.IsEmpty() ? L"none" : *Text, InventoryBadges.Num());
 #endif
 }
 

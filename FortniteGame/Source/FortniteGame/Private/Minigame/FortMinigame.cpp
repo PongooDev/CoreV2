@@ -2108,7 +2108,29 @@ void AFortMinigame::ResolveJoinInProgressType()
     if (AddBody && SetState)
     {
         const std::vector<int32_t> NextRoundTests = Finder::DecodedMemberCompareDisplacements(SetState, 1);
-        for (const int32_t Displacement : Finder::DecodedMemberCompareDisplacements(AddBody, JoinImmediatelyValue()))
+        std::vector<int32_t> SpawnTests = Finder::DecodedMemberCompareDisplacements(AddBody, JoinImmediatelyValue());
+        // 12.10 (CL-11883027) adds JoinSpecificTeam (3) after JoinImmediately (2): AddMinigamePlayer (0x1ECC530) spawns a
+        // joiner for either, mov edx, [rdi+0B08h]; lea eax, [rdx-2]; cmp eax, 1; jbe (0x1ECC634).
+        if (SpawnTests.empty() && JoinImmediatelyValue() > 0)
+        {
+            const int8_t Minus = static_cast<int8_t>(-JoinImmediatelyValue());
+            for (const auto& [Begin, End] : Finder::FunctionChunks(AddBody))
+            {
+                for (uintptr_t At = Begin; At + 10 <= End; ++At)
+                {
+                    const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
+                    // mov r32, [base+disp32] (8B, mod 10, no SIB) then lea r32, [that register-JoinImmediately] (8D, mod 01).
+                    const uint8_t Load = Code[1];
+                    const uint8_t Lea = Code[7];
+                    if (Code[0] == 0x8B && (Load & 0xC0) == 0x80 && (Load & 0x07) != 0x04 && (Load & 0x07) != 0x05 && Code[6] == 0x8D && (Lea & 0xC0) == 0x40
+                        && (Lea & 0x07) == ((Load >> 3) & 0x07) && static_cast<int8_t>(Code[8]) == Minus && (At == Begin || (Code[-1] & 0xF0) != 0x40))
+                    {
+                        SpawnTests.push_back(*reinterpret_cast<const int32_t*>(Code + 2));
+                    }
+                }
+            }
+        }
+        for (const int32_t Displacement : SpawnTests)
         {
             if (Displacement > Low && Displacement <= High && std::find(NextRoundTests.begin(), NextRoundTests.end(), Displacement) != NextRoundTests.end())
             {

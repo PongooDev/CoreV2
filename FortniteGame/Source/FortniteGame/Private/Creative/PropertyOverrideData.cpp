@@ -558,6 +558,34 @@ namespace
         return false;
     }
 
+    // Whether the call puts the member at MemberOffset in rcx through a register that holds it: mov rcx, r64 within the 16
+    // bytes before it, after lea r64, [r64+MemberOffset] within the 0x40 bytes before that. 12.10 (CL-11883027)
+    // UFortMutatorListComponent::BeginPlay (0x1896E50) keeps its PropertyOverrideArray in r15 (lea r15, [r14+110h]
+    // 0x1896EC1) and passes it to SetPropertyOverrides and SetBaseTarget with mov rcx, r15 (0x1896ED0, 0x1896EDE).
+    bool PassesMemberInRegister(uintptr_t Site, int32_t MemberOffset)
+    {
+        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+        for (int32_t Back = 3; Back <= 16; ++Back)
+        {
+            const uint8_t* Mov = Code - Back;
+            if ((Mov[0] != 0x48 && Mov[0] != 0x49) || Mov[1] != 0x8B || (Mov[2] & 0xF8) != 0xC8)
+            {
+                continue;
+            }
+            const int32_t Register = (Mov[2] & 0x07) | ((Mov[0] & 0x01) << 3);
+            for (int32_t LeaBack = 7; LeaBack <= 0x40; ++LeaBack)
+            {
+                const uint8_t* Lea = Mov - LeaBack;
+                if ((Lea[0] & 0xFA) == 0x48 && ((Lea[0] >> 2) & 0x01) == (Register >> 3) && Lea[1] == 0x8D && (Lea[2] & 0xC0) == 0x80
+                    && ((Lea[2] >> 3) & 0x07) == (Register & 0x07) && (Lea[2] & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Lea + 3) == MemberOffset)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     bool IsVoidStub(uintptr_t Function)
     {
         return Finder::BodyIs(Function, { 0xC3 }) || Finder::BodyIs(Function, { 0xC2, 0x00, 0x00 });
@@ -599,6 +627,25 @@ namespace
             }
         }
         return Sites;
+    }
+
+    // 12.10 (CL-11883027) UFortMutatorListComponent::SetPropertyOverrides(TMap) (0x18C97D0) is RevertToDefaults (add rcx,
+    // 110h; call the shared empty function 0x18C97E7) and a tail jump into AddOrUpdatePropertyOverrides (0x1893CA0), whose
+    // own calls set the values. The revert's call, or 0.
+    uintptr_t FindRevertBeforeJump(uintptr_t Function, uintptr_t JumpTarget, int32_t MemberOffset)
+    {
+        const auto Branches = Function && JumpTarget ? Finder::DecodedDirectBranches(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+        for (size_t Index = 0; Index + 1 < Branches.size(); ++Index)
+        {
+            const auto& [RevertSite, RevertTarget] = Branches[Index];
+            const auto& [JumpSite, Target] = Branches[Index + 1];
+            if (*reinterpret_cast<const uint8_t*>(RevertSite) == 0xE8 && IsVoidStub(RevertTarget) && PassesMember(RevertSite, MemberOffset)
+                && *reinterpret_cast<const uint8_t*>(JumpSite) == 0xE9 && Target == JumpTarget)
+            {
+                return RevertSite;
+            }
+        }
+        return 0;
     }
 
     // The one call Function makes of the shared return-false function on the member at MemberOffset, or 0.
@@ -684,10 +731,11 @@ namespace
         FBeginPlaySites Sites;
         UObject* Default = Class ? Class->GetDefaultObject(false) : nullptr;
         void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-        for (int32_t Pass = 0; Pass < 2 && !Sites.SetBaseTarget; ++Pass)
+        for (int32_t Pass = 0; Pass < 3 && !Sites.SetBaseTarget; ++Pass)
         {
             // The tail jump comes after the epilogue's register restores: 10.20's lea is 0x19 bytes before it.
             const bool bTailJumps = Pass == 1;
+            const bool bInRegister = Pass == 2;
             for (int32_t Slot = 0; VTable && Slot < 0x100 && !Sites.SetBaseTarget; ++Slot)
             {
                 const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Slot]);
@@ -700,7 +748,9 @@ namespace
                 {
                     const auto& [SetSite, SetTarget] = Calls[Index];
                     const auto& [BaseSite, BaseTarget] = Calls[Index + 1];
-                    if (IsFalseStub(SetTarget) && PassesMember(SetSite, MemberOffset) && PassesMember(BaseSite, MemberOffset, bTailJumps ? 0x20 : 16)
+                    const bool bPasses = bInRegister ? PassesMemberInRegister(SetSite, MemberOffset) && PassesMemberInRegister(BaseSite, MemberOffset)
+                        : PassesMember(SetSite, MemberOffset) && PassesMember(BaseSite, MemberOffset, bTailJumps ? 0x20 : 16);
+                    if (IsFalseStub(SetTarget) && bPasses
                         && Finder::BodyIs(BaseTarget, { 0x33, 0xC0, 0x44, 0x88, 0x41, static_cast<uint8_t>(OverrideModeOffset) }))
                     {
                         Sites = { SetSite, BaseTarget };
@@ -917,11 +967,11 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     const int32_t PropertyOverrideArrayOffset = UFortMutatorListComponent::PropertyOverrideArrayOffset();
 
     const uintptr_t IslandWriter = ExecImplementation(L"/Script/FortniteGame.FortMutatorListComponent:SetPropertyOverrides");
-    const FOverrideWriterSites Island = FindOverrideWriterSites(IslandWriter, PropertyOverrideArrayOffset);
+    const FOverrideWriterSites IslandPair = FindOverrideWriterSites(IslandWriter, PropertyOverrideArrayOffset);
     // The mutator list's other writer: the caller of its ApplyToMutators (the call after the island writer's two) that
     // has the same two calls.
     FOverrideWriterSites Link;
-    for (const uintptr_t Call : Island.Next ? Finder::CallsTo(Island.Next, false) : std::vector<uintptr_t>())
+    for (const uintptr_t Call : IslandPair.Next ? Finder::CallsTo(IslandPair.Next, false) : std::vector<uintptr_t>())
     {
         const uintptr_t Caller = Finder::FunctionStart(Call);
         if (Caller && Caller != IslandWriter && !Link.SetPropertyOverrides)
@@ -933,11 +983,18 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     // 11.20 (CL-10297577) has no SetPropertyOverrides(FPropertyOverrideData) any more (the volume link's), and two new writers of
     // one option each: AddOrUpdatePropertyOverrides (0x1402E20, SetPropertyOverrides(TMap, true) without the revert) and
     // RemovePropertyOverride (0x1428570).
-    const FAddOrUpdateSites AddSites = FindAddOrUpdateSites(ExecImplementation(L"/Script/FortniteGame.FortMutatorListComponent:AddOrUpdatePropertyOverrides"),
-        PropertyOverrideArrayOffset);
+    const uintptr_t AddOrUpdate = ExecImplementation(L"/Script/FortniteGame.FortMutatorListComponent:AddOrUpdatePropertyOverrides");
+    const FAddOrUpdateSites AddSites = FindAddOrUpdateSites(AddOrUpdate, PropertyOverrideArrayOffset);
     const uintptr_t AddSite = AddSites.SetFromMap;
     const uintptr_t ListRemoveSite = FindFalseStubSite(ExecImplementation(L"/Script/FortniteGame.FortMutatorListComponent:RemovePropertyOverride"), PropertyOverrideArrayOffset, 16);
     const bool bHasSingleWriters = AddSite && ListRemoveSite;
+    // 12.10: the island writer's set is AddOrUpdatePropertyOverrides' own (restored below with the single writers).
+    FOverrideWriterSites Island = FindOverrideWriterSites(IslandWriter, PropertyOverrideArrayOffset);
+    const bool bIslandSetsThroughAddOrUpdate = !Island.SetPropertyOverrides && bHasSingleWriters;
+    if (bIslandSetsThroughAddOrUpdate)
+    {
+        Island.RevertToDefaults = FindRevertBeforeJump(IslandWriter, AddOrUpdate, PropertyOverrideArrayOffset);
+    }
 
     uintptr_t RemoveSite = 0;
     const uintptr_t RemoveOverrides = ExecImplementation(L"/Script/FortniteGame.FortActorOptionsComponent:RemovePropertyOverrides");
@@ -959,7 +1016,7 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     const uintptr_t ApplyToObject = LastCallTarget(ApplyToTarget);
     const uintptr_t ImportPropertyData = LastCallTarget(LastCallTarget(ApplyToObject));
 
-    if (!Island.SetPropertyOverrides || (!Link.SetPropertyOverrides && !bHasSingleWriters) || !RemoveSite || !OptionsBeginPlay.SetPropertyOverrides || !MutatorListBeginPlay.SetPropertyOverrides
+    if (!Island.RevertToDefaults || (!Island.SetPropertyOverrides && !bIslandSetsThroughAddOrUpdate) || (!Link.SetPropertyOverrides && !bHasSingleWriters) || !RemoveSite || !OptionsBeginPlay.SetPropertyOverrides || !MutatorListBeginPlay.SetPropertyOverrides
         || !ApplyToTarget || !ApplyToObject || !ImportPropertyData || GetOptionValueFromNameOffset < 0)
     {
         Log::Error(L"Finder: FPropertyOverrideData's writers are stripped, but their restoration is missing a part (island {}, volume link {}, remove {}, "
@@ -978,8 +1035,11 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
 
     Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides -> FPropertyOverrideData::RevertToDefaults", reinterpret_cast<uint8_t*>(Island.RevertToDefaults),
         reinterpret_cast<void*>(&RevertToDefaultsCall));
-    Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(Island.SetPropertyOverrides),
-        reinterpret_cast<void*>(&SetIslandPropertyOverridesFromMapCall));
+    if (Island.SetPropertyOverrides)
+    {
+        Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(Island.SetPropertyOverrides),
+            reinterpret_cast<void*>(&SetIslandPropertyOverridesFromMapCall));
+    }
     if (Link.SetPropertyOverrides)
     {
         Hooks::RedirectCall(L"UFortMutatorListComponent::SetPropertyOverrides(FPropertyOverrideData) -> FPropertyOverrideData::RevertToDefaults",
@@ -1018,7 +1078,7 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     Log::Info(L"Finder: FPropertyOverrideData's writers are stripped, restored at 7 calls (island +0x{:X}/+0x{:X}, volume link +0x{:X}/+0x{:X}, BeginPlay +0x{:X} and "
         L"+0x{:X}, remove +0x{:X}); SetBaseTarget +0x{:X}, ApplyPropertyOverridesToTarget +0x{:X}, ApplyPropertyOverrideToObject +0x{:X}, ImportPropertyData +0x{:X}, "
         L"GetDefaultOptionValue_Internal vtable +0x{:X}",
-        Island.RevertToDefaults - Base, Island.SetPropertyOverrides - Base, Link.RevertToDefaults ? Link.RevertToDefaults - Base : 0,
+        Island.RevertToDefaults - Base, Island.SetPropertyOverrides ? Island.SetPropertyOverrides - Base : 0, Link.RevertToDefaults ? Link.RevertToDefaults - Base : 0,
         Link.SetPropertyOverrides ? Link.SetPropertyOverrides - Base : 0,
         MutatorListBeginPlay.SetPropertyOverrides - Base, OptionsBeginPlay.SetPropertyOverrides - Base, RemoveSite - Base, OptionsBeginPlay.SetBaseTarget - Base,
         ApplyToTarget - Base, ApplyToObject - Base, ImportPropertyData - Base, Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset);

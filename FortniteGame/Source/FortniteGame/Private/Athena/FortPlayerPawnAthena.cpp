@@ -25,8 +25,6 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
-#include <vector>
-
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 UFunction* AFortPlayerPawnAthena::FindCosmeticLoadoutOnRep()
@@ -66,8 +64,8 @@ void AFortPlayerPawnAthena::BeginSkydiving(bool bFromBus)
     if (!bLogged)
     {
         bLogged = true;
-        Log::Info(L"Battle Royale: {} skydives without BeginSkydiving's player-controller part, as on 1.9 (controller {}, flag +0x{:X})", GetName().ToStdString(),
-            PawnController ? PawnController->GetName().ToStdString() : std::wstring(L"none"), ServerFlag);
+        Log::Info(L"Battle Royale: {} skydives without BeginSkydiving's player-controller part, as on 1.9 (controller {}, flag +0x{:X})", *GetName(),
+            *(PawnController ? PawnController->GetName() : FString(L"none")), ServerFlag);
     }
 #endif
 }
@@ -119,7 +117,7 @@ void AFortPlayerPawnAthena::UpdateBelowAutoDeployTestHeight()
     if (!bLogged)
     {
         bLogged = true;
-        Log::Info(L"Battle Royale: {} looks for the ground to open its parachute from {:.0f} up (the map info's height {:.0f})", GetName().ToStdString(), Height, ScanHeight);
+        Log::Info(L"Battle Royale: {} looks for the ground to open its parachute from {:.0f} up (the map info's height {:.0f})", *GetName(), Height, ScanHeight);
     }
 #endif
 }
@@ -149,7 +147,7 @@ void AFortPlayerPawnAthena::StartDBNO()
         return;
     }
 
-    std::vector<FGuid> Drops;
+    TArray<FGuid> Drops;
     TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
@@ -157,21 +155,21 @@ void AFortPlayerPawnAthena::StartDBNO()
         const UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
         if (ItemDefinition && ItemDefinition->ShouldDropOnDBNO() && ItemEntry->Count > 0)
         {
-            Drops.push_back(ItemEntry->ItemGuid);
+            Drops.Add(ItemEntry->ItemGuid);
         }
     }
-    if (Drops.empty())
+    if (Drops.Num() == 0)
     {
         return;
     }
 
     const FVector DownLocation = GetTransform().GetLocation();
-    const std::vector<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(this), DownLocation, static_cast<int32_t>(Drops.size()));
+    const TArray<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(this), DownLocation, Drops.Num());
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
     TArray<uint8_t> EntryStorage;
     EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
     FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
-    for (size_t Index = 0; Index < Drops.size(); ++Index)
+    for (int32_t Index = 0; Index < Drops.Num(); ++Index)
     {
         UFortWorldItem* WorldItem = Inventory->FindWorldItem(Drops[Index]);
         if (!WorldItem)

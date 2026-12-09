@@ -12,6 +12,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "Hooks.h"
+#include "Containers/Set.h"
+#include "Containers/UnrealString.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
 #include "Log.h"
@@ -24,9 +26,7 @@
 #include "UObject/UObjectIterator.h"
 
 #include <cmath>
-#include <format>
-#include <string>
-#include <unordered_set>
+// Finder's results (std::vector of call pairs), kept by rule.
 #include <utility>
 #include <vector>
 
@@ -117,19 +117,19 @@ void AFortPlayerPawn::ServerHandlePickup_Implementation(AFortPickup* Pickup, flo
     }
     if (!Pickup || Pickup->IsPendingKill())
     {
-        Log::Warning(L"Pickup: {} asked for {}", GetName().ToStdString(), Pickup ? L"a pickup that is pending kill" : L"no pickup");
+        Log::Warning(L"Pickup: {} asked for {}", *GetName(), Pickup ? L"a pickup that is pending kill" : L"no pickup");
         return;
     }
     // The client asks it before it sends the RPC; asked again so a pawn that can't interact takes nothing.
     if (!CanInteractUse(this, Pickup))
     {
-        Log::Info(L"Pickup: {} can't interact (Gameplay.Action.Player.InteractUse is blocked), so doesn't take {}", GetName().ToStdString(), Pickup->GetName().ToStdString());
+        Log::Info(L"Pickup: {} can't interact (Gameplay.Action.Player.InteractUse is blocked), so doesn't take {}", *GetName(), *Pickup->GetName());
         return;
     }
     FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
     const UFortItemDefinition* ItemDefinition = Entry.ItemDefinition;
-    Log::Info(L"Pickup: {} picks up {} {} ({:.2f}s, {})", GetName().ToStdString(), static_cast<int32_t>(Entry.Count), ItemDefinition ? ItemDefinition->GetName().ToStdString() : L"None", InFlyTime,
-        Pickup->GetName().ToStdString());
+    Log::Info(L"Pickup: {} picks up {} {} ({:.2f}s, {})", *GetName(), static_cast<int32_t>(Entry.Count), ItemDefinition ? *ItemDefinition->GetName() : L"None", InFlyTime,
+        *Pickup->GetName());
     Pickup->SetPickupTarget(this, InFlyTime, InStartDirection, bPlayPickupSound);
 #endif
 }
@@ -149,7 +149,7 @@ void AFortPlayerPawn::ServerHandlePickupWithSwap_Implementation(AFortPickup* Pic
     if (!static_cast<AFortPawn*>(LocationData.PickupTarget))
     {
         LocationData.PickupGuid = Swap;
-        Log::Info(L"Pickup: {} takes {} in place of item {}", GetName().ToStdString(), Pickup->GetName().ToStdString(), std::format(L"{:08X}{:08X}{:08X}{:08X}", Swap.A, Swap.B, Swap.C, Swap.D));
+        Log::Info(L"Pickup: {} takes {} in place of item {}", *GetName(), *Pickup->GetName(), *FString::Printf(L"%08X%08X%08X%08X", Swap.A, Swap.B, Swap.C, Swap.D));
     }
     ServerHandlePickup_Implementation(Pickup, InFlyTime, InStartDirection, bPlayPickupSound);
 #endif
@@ -280,12 +280,18 @@ namespace
 
     constexpr int32_t MaxRefusalLines = 200;
 
-    void LogRefusal(EAutoPickupRefusal Refusal, AFortPlayerPawnAthena* Pawn, AActor* OtherActor, const std::wstring& Why)
+    void LogRefusal(EAutoPickupRefusal Refusal, AFortPlayerPawnAthena* Pawn, AActor* OtherActor, const FString& Why)
     {
-        static std::unordered_set<uint64_t> Logged;
+        static TSet<uint64_t> Logged;
         static int32_t Lines = 0;
         const uint64_t Actor = Refusal == EAutoPickupRefusal::NotPickup ? 0 : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(OtherActor));
-        if (Lines >= MaxRefusalLines || !Logged.insert((Actor << 8) | static_cast<uint64_t>(Refusal)).second)
+        if (Lines >= MaxRefusalLines)
+        {
+            return;
+        }
+        bool bAlreadyLogged = false;
+        Logged.Add((Actor << 8) | static_cast<uint64_t>(Refusal), &bAlreadyLogged);
+        if (bAlreadyLogged)
         {
             return;
         }
@@ -293,7 +299,7 @@ namespace
         {
             Log::Info(L"Pickup: auto pickup: {} refusals said, no more will be", MaxRefusalLines);
         }
-        Log::Info(L"Pickup: auto pickup: {} overlapped {} and didn't pick it up: {}", Pawn->GetName().ToStdString(), OtherActor ? OtherActor->GetName().ToStdString() : L"None", Why);
+        Log::Info(L"Pickup: auto pickup: {} overlapped {} and didn't pick it up: {}", *Pawn->GetName(), OtherActor ? *OtherActor->GetName() : L"None", *Why);
     }
 
     // Where the exec steps the SweepResult (a const FHitResult&, 0x88 bytes in 4.16) when it isn't passed by address.
@@ -333,7 +339,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
     if (!bReached)
     {
         bReached = true;
-        Log::Info(L"Pickup: auto pickup: the first capsule overlap reached Core ({} overlapped {})", GetName().ToStdString(), OtherActor ? OtherActor->GetName().ToStdString() : L"None");
+        Log::Info(L"Pickup: auto pickup: the first capsule overlap reached Core ({} overlapped {})", *GetName(), OtherActor ? *OtherActor->GetName() : L"None");
     }
 
     // 1.8.1's, step by step (0x42A570). Only on the server: the console variable must be on, and the pawn not down.
@@ -385,7 +391,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
     constexpr float KindaSmallNumber = 1.e-4f;
     if (FMath::Abs(Velocity.X) <= KindaSmallNumber && FMath::Abs(Velocity.Y) <= KindaSmallNumber && FMath::Abs(Velocity.Z) <= KindaSmallNumber)
     {
-        LogRefusal(EAutoPickupRefusal::Standing, this, OtherActor, std::format(L"the pawn isn't moving (velocity {:.1f}, {:.1f}, {:.1f})", Velocity.X, Velocity.Y, Velocity.Z));
+        LogRefusal(EAutoPickupRefusal::Standing, this, OtherActor, FString::Printf(L"the pawn isn't moving (velocity %.1f, %.1f, %.1f)", Velocity.X, Velocity.Y, Velocity.Z));
         return;
     }
 
@@ -403,7 +409,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
     if (!Pickup->IsAllowedToAutoPickUpItemOnServer(PlayerController))
     {
         const EFortItemType ItemType = static_cast<EFortItemType>(ItemDefinition->ItemType);
-        LogRefusal(EAutoPickupRefusal::ItemType, this, OtherActor, std::format(L"its {} (item type {}) isn't ammo, a trap, a resource or a consumable it may stack", ItemDefinition->GetName().ToStdString(), static_cast<int32_t>(static_cast<uint8_t>(ItemType))));
+        LogRefusal(EAutoPickupRefusal::ItemType, this, OtherActor, FString::Printf(L"its %s (item type %d) isn't ammo, a trap, a resource or a consumable it may stack", *ItemDefinition->GetName(), static_cast<int32_t>(static_cast<uint8_t>(ItemType))));
         return;
     }
 
@@ -419,9 +425,9 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
         // AIController always fails it, so bots pick up through their own controller instead.
         AFortPlayerState* FortPlayerState = Cast<AFortPlayerState>(static_cast<APlayerState*>(PlayerState));
         const bool bPlayerController = PlayerController != nullptr;
-        LogRefusal(EAutoPickupRefusal::CannotInteract, this, OtherActor, std::format(L"the pickup's CanInteract refused ({} {}, picked up {}, OptionalOwnerID {}, the pawn's WorldPlayerId {}, player controller {})",
-            static_cast<int32_t>(Entry.Count), ItemDefinition->GetName().ToStdString(), static_cast<bool>(Pickup->bPickedUp), static_cast<int32_t>(Pickup->OptionalOwnerID),
-            FortPlayerState ? static_cast<int32_t>(FortPlayerState->WorldPlayerId) : -2, bPlayerController));
+        LogRefusal(EAutoPickupRefusal::CannotInteract, this, OtherActor, FString::Printf(L"the pickup's CanInteract refused (%d %s, picked up %s, OptionalOwnerID %d, the pawn's WorldPlayerId %d, player controller %s)",
+            static_cast<int32_t>(Entry.Count), *ItemDefinition->GetName(), static_cast<bool>(Pickup->bPickedUp) ? L"true" : L"false", static_cast<int32_t>(Pickup->OptionalOwnerID),
+            FortPlayerState ? static_cast<int32_t>(FortPlayerState->WorldPlayerId) : -2, bPlayerController ? L"true" : L"false"));
         return;
     }
 
@@ -429,7 +435,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
     if (!bPickedUpOnce)
     {
         bPickedUpOnce = true;
-        Log::Info(L"Pickup: auto pickup: the first one, {} walks over {} {}", GetName().ToStdString(), static_cast<int32_t>(Entry.Count), ItemDefinition->GetName().ToStdString());
+        Log::Info(L"Pickup: auto pickup: the first one, {} walks over {} {}", *GetName(), static_cast<int32_t>(Entry.Count), *ItemDefinition->GetName());
     }
     ServerHandlePickup(Pickup, AFortPickup::GetRandomFlyTime(), FVector(0.0f, 0.0f, 1.0f), true);
 #endif
@@ -513,7 +519,7 @@ void AFortPlayerPawnAthena::HookPickupNatives()
     if (bGatedByStub)
     {
         Log::Info(L"Finder: AFortPlayerPawnAthena::OnCapsuleBeginOverlap (+0x{:X}) {} a stripped check (+0x{:X}), so it never picks anything up",
-            Native - Finder::ImageBase(), Handling ? std::format(L"hands the pickup to +0x{:X}, which asks", Handling - Finder::ImageBase()) : std::wstring(L"first calls"),
+            Native - Finder::ImageBase(), *(Handling ? FString::Printf(L"hands the pickup to +0x%llX, which asks", static_cast<uint64_t>(Handling - Finder::ImageBase())) : FString(L"first calls")),
             StrippedCheck - Finder::ImageBase());
     }
 

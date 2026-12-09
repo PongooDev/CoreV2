@@ -10978,8 +10978,8 @@ void FCoreAthenaBotController::DropInventory()
     }
     if (AFortPlayerPawnAthena* Pawn = GetPawn(); Pawn && Drops.Num() > 0)
     {
-        const std::vector<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Pawn), LocationOf(Pawn), Drops.Num());
-        for (int32_t Index = 0; Index < Drops.Num() && Index < static_cast<int32_t>(Spots.size()); ++Index)
+        const TArray<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Pawn), LocationOf(Pawn), Drops.Num());
+        for (int32_t Index = 0; Index < Drops.Num() && Index < Spots.Num(); ++Index)
         {
             DropItem(Drops[Index].Definition, Drops[Index].Count, Drops[Index].LoadedAmmo, &Spots[Index]);
         }

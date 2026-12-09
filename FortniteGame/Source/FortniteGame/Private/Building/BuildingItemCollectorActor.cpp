@@ -3,6 +3,8 @@
 #include "Building/BuildingItemWeaponUpgradeActor.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "Engine/AssetManager.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -16,19 +18,17 @@
 #include "Log.h"
 #include "Math/Rotator.h"
 #include "Math/Transform.h"
+#include "Misc/CString.h"
 #include "Natives.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
+#include "Templates/Sorting.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
 #include <cmath>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace
 {
@@ -79,12 +79,16 @@ bool ABuildingItemCollectorActor::ApplyOverrideItems(const FItemCollectorRow& Ro
     {
         return false;
     }
-    std::vector<std::pair<std::wstring, const FItemCollectorOverrideItemRow*>> Rows;
+    TArray<TPair<FString, const FItemCollectorOverrideItemRow*>> Rows;
     for (auto& Pair : Table->GetRowMap())
     {
-        Rows.emplace_back(Pair.Key.ToString().ToStdString(), reinterpret_cast<const FItemCollectorOverrideItemRow*>(Pair.Value));
+        Rows.Add({ Pair.Key.ToString(), reinterpret_cast<const FItemCollectorOverrideItemRow*>(Pair.Value) });
     }
-    std::sort(Rows.begin(), Rows.end(), [](const auto& Left, const auto& Right) { return Left.first < Right.first; });
+    // Ordinal, case-sensitive: the row names' order as the std::wstring sort before it.
+    Sort(Rows.GetData(), Rows.Num(), [](const TPair<FString, const FItemCollectorOverrideItemRow*>& Left, const TPair<FString, const FItemCollectorOverrideItemRow*>& Right)
+    {
+        return FCString::Strcmp(*Left.Key, *Right.Key) < 0;
+    });
 
     TStructArray<FCollectorUnitInfo>& Collections = ItemCollections;
     for (int32_t Index = 0; Index < Collections.Num(); ++Index)
@@ -92,7 +96,7 @@ bool ABuildingItemCollectorActor::ApplyOverrideItems(const FItemCollectorRow& Ro
         FCollectorUnitInfo& Collection = Collections[Index];
         TStructArray<FFortItemEntry>& Output = Collection.OutputItemEntry;
         Output.Empty();
-        const FItemCollectorOverrideItemRow* ItemRow = Index < static_cast<int32_t>(Rows.size()) ? Rows[Index].second : nullptr;
+        const FItemCollectorOverrideItemRow* ItemRow = Index < Rows.Num() ? Rows[Index].Value : nullptr;
         UFortWorldItemDefinition* Item = ItemRow ? LoadPrimaryAssetItem(ItemRow->ItemPrimaryAssetId) : nullptr;
         const int32_t Quantity = ItemRow ? FMath::Max<int32_t>(ItemRow->Quantity, 1) : 0;
         if (Item)
@@ -102,8 +106,8 @@ bool ABuildingItemCollectorActor::ApplyOverrideItems(const FItemCollectorRow& Ro
             Output[EntryIndex].LoadFullClip();
         }
         UFortWorldItemDefinition* Input = Collection.InputItem;
-        Log::Info(L"Vending machine: {} sells {} x{} ({} of {}) for {}", GetName().ToStdString(), Item ? Item->GetName().ToStdString() : L"nothing", Quantity,
-            ItemRow ? Rows[Index].first : std::wstring(L"no row"), Table->GetName().ToStdString(), Input ? Input->GetName().ToStdString() : L"nothing");
+        Log::Info(L"Vending machine: {} sells {} x{} ({} of {}) for {}", *GetName(), *(Item ? Item->GetName() : FString(L"nothing")), Quantity,
+            ItemRow ? *Rows[Index].Key : L"no row", *Table->GetName(), *(Input ? Input->GetName() : FString(L"nothing")));
     }
     return true;
 }
@@ -132,8 +136,8 @@ bool ABuildingItemCollectorActor::ApplyInstanceOverrideItems()
             Output[EntryIndex].LoadFullClip();
         }
         UFortWorldItemDefinition* Input = Collection.InputItem;
-        Log::Info(L"Vending machine: {} sells {} x{} (its override {} of {}) for {}", GetName().ToStdString(), Item ? Item->GetName().ToStdString() : L"nothing", Quantity,
-            Index, Items.Num(), Input ? Input->GetName().ToStdString() : L"nothing");
+        Log::Info(L"Vending machine: {} sells {} x{} (its override {} of {}) for {}", *GetName(), Item ? *Item->GetName() : L"nothing", Quantity,
+            Index, Items.Num(), Input ? *Input->GetName() : L"nothing");
     }
     return true;
 }
@@ -178,7 +182,7 @@ void ABuildingItemCollectorActor::FinishItemSelectionSetup()
     AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     const int32_t WorldLevel = GameState ? static_cast<int32_t>(GameState->WorldLevel) : -1;
     const int32_t LootTier = StartingGoalLevel;
-    std::vector<UFortItemDefinition*> Offered;
+    TArray<UFortItemDefinition*> Offered;
     TStructArray<FCollectorUnitInfo>& Collections = ItemCollections;
     for (int32_t Index = 0; Index < Collections.Num(); ++Index)
     {
@@ -218,7 +222,7 @@ void ABuildingItemCollectorActor::FinishItemSelectionSetup()
                 UFortLootPackage::PickLootDrops(Output, WorldLevel, LootTierKey, nullptr, ContextTags, false, false);
             }
             Picked = Output.Num() > 0 ? static_cast<UFortItemDefinition*>(Output[0].ItemDefinition) : nullptr;
-            if (!Picked || std::find(Offered.begin(), Offered.end(), Picked) == Offered.end())
+            if (!Picked || !Offered.Contains(Picked))
             {
                 break;
             }
@@ -228,12 +232,12 @@ void ABuildingItemCollectorActor::FinishItemSelectionSetup()
         {
             Output[EntryIndex].LoadFullClip();
         }
-        Offered.push_back(Picked);
+        Offered.Add(Picked);
 
         UFortWorldItemDefinition* Input = Collection.InputItem;
-        Log::Info(L"Vending machine: {} (rarity {}) sells {} x{} ({}, {} at world level {}) for {} {}", GetName().ToStdString(), LootTier, Picked ? Picked->GetName().ToStdString() : L"nothing",
-            Output.Num() > 0 ? static_cast<int32_t>(Output[0].Count) : 0, LootTierKey.ToString().ToStdString(), TierGroup.ToString().ToStdString(), WorldLevel,
-            static_cast<int32_t>(static_cast<FScalableFloat&>(Collection.InputCount).GetValueAtLevel(static_cast<float>(LootTier))), Input ? Input->GetName().ToStdString() : L"nothing");
+        Log::Info(L"Vending machine: {} (rarity {}) sells {} x{} ({}, {} at world level {}) for {} {}", *GetName(), LootTier, Picked ? *Picked->GetName() : L"nothing",
+            Output.Num() > 0 ? static_cast<int32_t>(Output[0].Count) : 0, *LootTierKey.ToString(), *TierGroup.ToString(), WorldLevel,
+            static_cast<int32_t>(static_cast<FScalableFloat&>(Collection.InputCount).GetValueAtLevel(static_cast<float>(LootTier))), Input ? *Input->GetName() : L"nothing");
     }
 #endif
 }
@@ -255,7 +259,7 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     }
     if (!Collection)
     {
-        Log::Warning(L"Vending machine: {} has no input for {}, {} gets nothing", GetName().ToStdString(), GetNameSafe(InputItem).ToStdString(), PlayerController->GetName().ToStdString());
+        Log::Warning(L"Vending machine: {} has no input for {}, {} gets nothing", *GetName(), *GetNameSafe(InputItem), *PlayerController->GetName());
         return;
     }
 
@@ -300,23 +304,23 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     const float FloorZ = Transform.GetLocation().Z;
     SpawnLocation.Z = FMath::Max(SpawnLocation.Z, FloorZ + PickupHalfHeight);
 
-    std::vector<uint8_t> DefinedStorage;
-    std::vector<FFortItemEntry*> Entries;
+    TArray<uint8_t> DefinedStorage;
+    TArray<FFortItemEntry*> Entries;
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
     if (Collection->bUseDefinedOutputItem && static_cast<UFortWorldItemDefinition*>(Collection->OutputItem))
     {
-        DefinedStorage.assign(EntryStruct->GetStructureSize(), 0);
-        FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(DefinedStorage.data());
+        DefinedStorage.AddZeroed(EntryStruct->GetStructureSize());
+        FFortItemEntry* Entry = reinterpret_cast<FFortItemEntry*>(DefinedStorage.GetData());
         FFortItemEntry::Construct(Entry, Collection->OutputItem, 1, 0);
         Entry->LoadFullClip();
-        Entries.push_back(Entry);
+        Entries.Add(Entry);
     }
     else
     {
         TStructArray<FFortItemEntry>& Output = Collection->OutputItemEntry;
         for (int32_t Index = 0; Index < Output.Num(); ++Index)
         {
-            Entries.push_back(&Output[Index]);
+            Entries.Add(&Output[Index]);
         }
     }
 
@@ -351,11 +355,11 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
             PickupSpawnedDelegate.ProcessMulticastDelegate(nullptr);
         }
     }
-    if (!DefinedStorage.empty())
+    if (DefinedStorage.Num() > 0)
     {
-        EntryStruct->DestroyStruct(DefinedStorage.data());
+        EntryStruct->DestroyStruct(DefinedStorage.GetData());
     }
-    Log::Info(L"Vending machine: {} gives {} {} item(s) for {}", GetName().ToStdString(), PlayerController->GetName().ToStdString(), Spawned, GetNameSafe(InputItem).ToStdString());
+    Log::Info(L"Vending machine: {} gives {} {} item(s) for {}", *GetName(), *PlayerController->GetName(), Spawned, *GetNameSafe(InputItem));
 #endif
 }
 

@@ -1496,7 +1496,7 @@ void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>&
         return;
     }
     const FVector DeathLocation = DeadPawn->GetTransform().GetLocation();
-    const std::vector<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(DeadPawn, DeathLocation, Items.Num());
+    const TArray<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(DeadPawn, DeathLocation, Items.Num());
     UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
     TArray<uint8_t> Storage;
     Storage.AddZeroed(EntryStruct->GetStructureSize());
@@ -1521,9 +1521,9 @@ void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>&
         else if (AFortPickup* const Pickup = AFortPickup::CreatePickup(World, *Copy, &DeathLocation))
         {
             Pickup->PawnWhoDroppedPickup = DeadPawn;
-            if (!Spots.empty())
+            if (Spots.Num() > 0)
             {
-                Pickup->TossOntoFloor(Spots[static_cast<size_t>(Index) % Spots.size()], DeadPawn);
+                Pickup->TossOntoFloor(Spots[Index % Spots.Num()], DeadPawn);
             }
             if (++Dropped <= 6)
             {

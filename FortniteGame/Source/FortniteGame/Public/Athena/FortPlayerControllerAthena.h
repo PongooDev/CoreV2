@@ -12,8 +12,6 @@
 #include "Templates/Function.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <vector>
-
 class AActor;
 class AController;
 class AFortAthenaCreativePortal;
@@ -311,7 +309,7 @@ public:
     void DropInventoryOnDeath(AFortPawn* DeadPawn);
     // The spots on the floor around DeathLocation that DropInventoryOnDeath tosses Count pickups to (DeadPawn is the
     // traces' world context and is ignored by them).
-    static std::vector<FVector> GetInventoryDropSpots(AActor* DeadPawn, const FVector& DeathLocation, int32_t Count);
+    static TArray<FVector> GetInventoryDropSpots(AActor* DeadPawn, const FVector& DeathLocation, int32_t Count);
     // Server: the controller of a player who just died stands over their body, and a couple of frames later, once the
     // game's own death handling is done, their client's does too (the minimap follows it, #139). The camera stays the
     // game's death camera (#125).

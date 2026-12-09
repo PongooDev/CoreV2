@@ -2488,8 +2488,7 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
     if (Drops.Num() > 0)
     {
         const FVector DeathLocation = Pawn->GetTransform().GetLocation();
-        // std::vector: GetInventoryDropSpots' own return (FortPlayerControllerAthena.h).
-        const std::vector<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Pawn), DeathLocation, Drops.Num());
+        const TArray<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Pawn), DeathLocation, Drops.Num());
         UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
         TArray<uint8_t> EntryStorage;
         EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));

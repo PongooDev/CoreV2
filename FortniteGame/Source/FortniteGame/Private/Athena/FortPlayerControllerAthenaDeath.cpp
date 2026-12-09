@@ -33,10 +33,9 @@
 #include "UObject/UObjectIterator.h"
 #include "Weapons/FortWeapon.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Templates/UnrealTemplate.h"
 
 #include <cstring>
-#include <utility>
-#include <vector>
 
 // 1.9.1 (CL-3775276) strips AFortPlayerControllerAthena's pawn-death handler, which the pawn calls when it dies (1.9
 // 0x42DB20, slot 0x305): its slot (0x308, 0x42DA80) is a jump to AFortPlayerControllerZone's handler. A player who
@@ -156,7 +155,7 @@ void AFortPlayerControllerAthena::SendEarnedEliminationEvent(AFortPlayerStateAth
     if (!Library || !Payload || !Event.Set(L"Actor", static_cast<AActor*>(KillerPawn)) || !Event.Set(L"EventTag", FGameplayTag{ EarnedEliminationTag }))
     {
         static bool bWarned = false;
-        if (!std::exchange(bWarned, true))
+        if (!Exchange(bWarned, true))
         {
             UE_LOG(LogFortDeath, Warning, TEXT("SendEarnedEliminationEvent: SendGameplayEventToActor isn't usable, so eliminations don't trigger Event.EarnedElimination (siphon)"));
         }
@@ -174,7 +173,7 @@ void AFortPlayerControllerAthena::SendEarnedEliminationEvent(AFortPlayerStateAth
     }
     Event.Call(Library);
     static bool bLogged = false;
-    if (!std::exchange(bLogged, true))
+    if (!Exchange(bLogged, true))
     {
         UE_LOG(LogFortDeath, Log, TEXT("SendEarnedEliminationEvent: %s earned an elimination (Event.EarnedElimination on its pawn)"), *KillerController->GetName());
     }
@@ -390,10 +389,10 @@ void AFortGameModeAthena::SendCreativeRankStatEvent(AFortPlayerControllerAthena*
     UFortQuestManager* QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr;
     if (!QuestManager)
     {
-        Log::Info(L"Quests: {} left Creative without a quest manager, no AthenaRank event", Controller->GetName().ToStdString());
+        Log::Info(L"Quests: {} left Creative without a quest manager, no AthenaRank event", *Controller->GetName());
         return;
     }
-    Log::Info(L"Quests: {} leaves Creative, their match's AthenaRank event goes to {}", Controller->GetName().ToStdString(), QuestManager->GetName().ToStdString());
+    Log::Info(L"Quests: {} leaves Creative, their match's AthenaRank event goes to {}", *Controller->GetName(), *QuestManager->GetName());
     const FGameplayTagContainer NoTargetTags;
     FGameplayTagContainer SourceTags;
     FGameplayTagContainer ContextTags;

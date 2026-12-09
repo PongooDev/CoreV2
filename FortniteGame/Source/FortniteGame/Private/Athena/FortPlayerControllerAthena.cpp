@@ -8,6 +8,7 @@
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/Tutorial/FortAthenaTutorialBase.h"
+#include "Containers/Map.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
 #include "Finder.h"
@@ -25,6 +26,7 @@
 #include "Logging/LogMacros.h"
 #include "Math/Rotator.h"
 #include "Math/UnrealMathUtility.h"
+#include "Misc/CString.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "Pawns/FortPawn.h"
@@ -36,11 +38,8 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
-#include <cmath>
-#include <cwchar>
+// std::tuple: the restoration table's entries (Core has no TTuple yet).
 #include <tuple>
-#include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
@@ -221,7 +220,7 @@ UFortHero* AFortPlayerControllerAthena::SetupHero()
         FPlayerBannerInfo& Banner = AthenaPlayerState->Banner;
         const FString& IconId = Loadout.BannerIconId;
         const FString& ColorId = Loadout.BannerColorId;
-        if (IconId.Len() > 0 && (std::wcscmp(*Banner.IconId, *IconId) != 0 || std::wcscmp(*Banner.ColorId, *ColorId) != 0))
+        if (IconId.Len() > 0 && (FCString::Strcmp(*Banner.IconId, *IconId) != 0 || FCString::Strcmp(*Banner.ColorId, *ColorId) != 0))
         {
             Banner.IconId = IconId;
             Banner.ColorId = ColorId;
@@ -438,7 +437,7 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
 
     const FVector DeathLocation = DeadPawn->GetTransform().GetLocation();
     const int32_t DropCount = Drops.Num();
-    const std::vector<FVector> Spots = GetInventoryDropSpots(DeadPawn, DeathLocation, DropCount);
+    const TArray<FVector> Spots = GetInventoryDropSpots(DeadPawn, DeathLocation, DropCount);
 
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
     TArray<uint8_t> EntryStorage;
@@ -477,7 +476,7 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
 #endif
 }
 
-std::vector<FVector> AFortPlayerControllerAthena::GetInventoryDropSpots(AActor* DeadPawn, const FVector& DeathLocation, int32_t Count)
+TArray<FVector> AFortPlayerControllerAthena::GetInventoryDropSpots(AActor* DeadPawn, const FVector& DeathLocation, int32_t Count)
 {
     // The pickups are tossed from the body to their own spots around it. A ring 80 out with 50 between them left a pile
     // (#89: pickups are 60 across, AFortPickup's constructor 0x65BA90), and rings from 1.5m a meter apart spread too wide.
@@ -494,11 +493,11 @@ std::vector<FVector> AFortPlayerControllerAthena::GetInventoryDropSpots(AActor* 
     constexpr float PickupRadius = 30.0f;
     constexpr float TraceHeight = 50.0f;
     constexpr float TraceDepth = 100000.0f;
-    std::vector<FVector> Spots;
+    TArray<FVector> Spots;
     const float StartAngle = FMath::FRand() * 2.0f * Pi;
-    for (float Radius = FirstRingRadius; static_cast<int32_t>(Spots.size()) < Count; Radius += RingSpacing)
+    for (float Radius = FirstRingRadius; Spots.Num() < Count; Radius += RingSpacing)
     {
-        const int32_t RingCount = FMath::Min(FMath::Max(static_cast<int32_t>(2.0f * Pi * Radius / PickupSpacing), 1), Count - static_cast<int32_t>(Spots.size()));
+        const int32_t RingCount = FMath::Min(FMath::Max(static_cast<int32_t>(2.0f * Pi * Radius / PickupSpacing), 1), Count - Spots.Num());
         const float Step = 2.0f * Pi / static_cast<float>(RingCount);
         const float RingStart = StartAngle + Radius / FirstRingRadius;
         for (int32_t Index = 0; Index < RingCount; ++Index)
@@ -515,7 +514,7 @@ std::vector<FVector> AFortPlayerControllerAthena::GetInventoryDropSpots(AActor* 
             }
             FVector Floor = Spot;
             UKismetSystemLibrary::LineTraceSingle(DeadPawn, Spot, FVector(Spot.X, Spot.Y, Spot.Z - TraceDepth), 0, false, true, Floor);
-            Spots.push_back(Floor);
+            Spots.Add(Floor);
         }
     }
     return Spots;
@@ -707,7 +706,7 @@ void AFortPlayerControllerAthena::PawnPendingDestroyRemovalCall(AFortGameModeAth
     {
         return;
     }
-    Log::Info(L"PawnPendingDestroy: {}'s pawn is destroyed without dying, the player is out of the match", PlayerController->GetName().ToStdString());
+    Log::Info(L"PawnPendingDestroy: {}'s pawn is destroyed without dying, the player is out of the match", *PlayerController->GetName());
     // 9.00's own arguments (CL-6337466 0x1089E43): nobody's kill, FallDamage, and the win check runs.
     Natives::AFortGameModeAthena_RemoveFromAlivePlayers(GameMode, PlayerController, nullptr, nullptr, nullptr, EDeathCause::GetFallDamage(), false);
 #endif
@@ -804,7 +803,7 @@ void AFortPlayerControllerAthena::ResetToStartingItems()
     };
 
     // Count -1 takes the whole item.
-    std::vector<std::pair<FGuid, int32_t>> Removals;
+    TArray<TPair<FGuid, int32_t>> Removals;
     FFortItemList& ItemList = Inventory->Inventory;
     TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
@@ -813,7 +812,7 @@ void AFortPlayerControllerAthena::ResetToStartingItems()
         const int32_t Keep = Entry ? StartingCount(Entry->ItemDefinition) : 0;
         if (Entry && Entry->Count > Keep)
         {
-            Removals.emplace_back(Entry->ItemGuid, Keep > 0 ? Entry->Count - Keep : -1);
+            Removals.Add({ Entry->ItemGuid, Keep > 0 ? Entry->Count - Keep : -1 });
         }
     }
 
@@ -825,9 +824,9 @@ void AFortPlayerControllerAthena::ResetToStartingItems()
     if (FocusedSlot > 0 && FocusedSlot < PrimaryQuickBar->Slots.Num())
     {
         const TArray<FGuid>& SlotItems = Bars->GetSlot(EFortQuickBars::GetPrimary(), FocusedSlot).Items;
-        const bool bEmptied = std::all_of(SlotItems.begin(), SlotItems.end(), [&Removals](const FGuid& Guid)
+        const bool bEmptied = !SlotItems.ContainsByPredicate([&Removals](const FGuid& Guid)
         {
-            return std::any_of(Removals.begin(), Removals.end(), [&Guid](const auto& Removal) { return Removal.first == Guid && Removal.second < 0; });
+            return !Removals.ContainsByPredicate([&Guid](const TPair<FGuid, int32_t>& Removal) { return Removal.Key == Guid && Removal.Value < 0; });
         });
         if (bEmptied)
         {
@@ -841,7 +840,7 @@ void AFortPlayerControllerAthena::ResetToStartingItems()
         RemoveInventoryItem(ItemGuid, Count, true);
     }
     GiveStartingItems(StartingItems);
-    UE_LOG(LogFort, Log, TEXT("ResetToStartingItems: %s boards the aircraft with its starting items, %d warmup items taken"), *GetName(), static_cast<int32_t>(Removals.size()));
+    UE_LOG(LogFort, Log, TEXT("ResetToStartingItems: %s boards the aircraft with its starting items, %d warmup items taken"), *GetName(), Removals.Num());
 #endif
 }
 

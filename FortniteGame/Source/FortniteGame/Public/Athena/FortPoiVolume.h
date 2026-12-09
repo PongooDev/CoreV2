@@ -1,13 +1,12 @@
 #pragma once
 
 #include "Components/PrimitiveComponent.h"
+#include "Containers/UnrealString.h"
 #include "GameFramework/Volume.h"
 #include "GameplayTagContainer.h"
 #include "Math/Box.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Reflection.h"
-
-#include <string>
 
 class AFortPoiVolume;
 class UWorld;
@@ -64,5 +63,5 @@ public:
     // volume with the tag), else the plots the world settings tag with it (9.00+). False when the map has neither.
     static bool FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, FVector& OutLocation);
 
-    std::wstring DescribeLocationTags() const;
+    FString DescribeLocationTags() const;
 };

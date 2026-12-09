@@ -40,8 +40,6 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cmath>
-#include <format>
-#include <string>
 
 // What Epic's server has and the client paks don't (3.0 on)
 // ----------------------------------------------------------
@@ -121,7 +119,7 @@ namespace
     // How a volume's place was found.
     struct FResolved
     {
-        std::wstring Source;
+        FString Source;
         TArray<FPlace> Places;
         // Arena cameras: the place stands on the lowest of them.
         bool bFromCameras = false;
@@ -325,7 +323,7 @@ namespace
         float MapWidth = 0.0f;
         bool bFlipYInput = true;
         // Why there is no mask, for the log.
-        std::wstring Missing;
+        FString Missing;
 
         // UFortControllerComponent_MapDiscoverability's map point (11.00 IDB 0x...96B7260): world / MapWidth + 0.5, X and
         // Y swapped, the second flipped when bFlipYInput; here as a pixel of the mask.
@@ -378,7 +376,7 @@ namespace
         // Building actors by the last segment of each of their StaticGameplayTags (lower case, so FString's
         // case-insensitive keys match as the std::wstring keys did), for the subjects asked.
         TMap<FString, TArray<FPlace>> TaggedActors;
-        std::wstring CameraSource;
+        FString CameraSource;
         // 9.00+: the plots by the location tags the world settings give them.
         TMap<FName, TArray<FPlace>> TaggedPlots;
         // Every plot the world settings list, tagged or not, as a volume's shape was tested against them (FitToPlots).
@@ -528,7 +526,10 @@ namespace
             }
             if (Data.Cameras.Num() > Before)
             {
-                Data.CameraSource += (Data.CameraSource.empty() ? L"" : L", ") + std::wstring(*Path).substr(std::wstring(*Path).rfind(L'/') + 1);
+                int32_t Slash = -1;
+                Path.FindLastChar(L'/', Slash);
+                Data.CameraSource += Data.CameraSource.IsEmpty() ? L"" : L", ";
+                Data.CameraSource += Path.Mid(Slash + 1);
             }
         }
     }
@@ -616,7 +617,7 @@ namespace
         Mask.Pixels = Texture ? Texture->GetTopMipBytes(Mask.SizeX, Mask.SizeY) : nullptr;
         if (!Mask.Pixels)
         {
-            Mask.Missing = Texture ? std::format(L"{} has no one-byte top mip in memory", *Name) : std::format(L"no {}", *Path);
+            Mask.Missing = Texture ? FString::Printf(L"%s has no one-byte top mip in memory", *Name) : FString::Printf(L"no %s", *Path);
             return;
         }
 
@@ -648,7 +649,7 @@ namespace
         if (Mask.MapWidth <= 0.0f)
         {
             Mask.Pixels = nullptr;
-            Mask.Missing = std::format(L"no map width (MapWorldScale {}, MapLayerSize {})", MapWorldScale, MapLayerSize);
+            Mask.Missing = FString::Printf(L"no map width (MapWorldScale %g, MapLayerSize %d)", MapWorldScale, MapLayerSize);
             return;
         }
         Log::Info(L"POI: {} ({} x {}) read; the map is {:.0f} wide (MapWorldScale {} x MapLayerSize {}), flipped: {}", *Name, Mask.SizeX, Mask.SizeY, Mask.MapWidth,
@@ -771,7 +772,7 @@ namespace
     // terrain actors in the region (stumps, pines, rocks). Mount F8, where its landscape gave no summit (FindTileSummit):
     // the highest climbing flag (Soccer_Corner_Flag) in its region. Without the mask: Mount F8's highest flag on its
     // own tile (the mountains are named for the 8x8 terrain tiles), the middle of Stumpy Ridge's tree stumps.
-    bool FindMaskRegionLandmark(const AFortPoiVolume* Volume, const FString& Key, const FSubject& Subject, const FWorldData& Data, FVector& OutLocation, std::wstring& OutSource)
+    bool FindMaskRegionLandmark(const AFortPoiVolume* Volume, const FString& Key, const FSubject& Subject, const FWorldData& Data, FVector& OutLocation, FString& OutSource)
     {
         const bool bMountain = Key.Equals(L"mountf8");
         const int32_t BitId = DiscoverMinimapBitIdOf(Volume);
@@ -809,12 +810,12 @@ namespace
             }
             const FTerrainActor* TopFlag = bMountain ? Highest(Flags) : nullptr;
             OutLocation = TopFlag ? TopFlag->Location : FVector(OutLocation.X, OutLocation.Y, MedianZ(Inside));
-            OutSource = std::format(L"discovery mask region {} ({} pixels), {} of the {} terrain actors in it", BitId, Count,
+            OutSource = FString::Printf(L"discovery mask region %d (%lld pixels), %s of the %d terrain actors in it", BitId, Count,
                 TopFlag ? L"the highest climbing flag" : L"its middle on the median height", Inside.Num());
             return true;
         }
 
-        const std::wstring Why = Mask.Pixels ? std::format(L"region {} is empty", BitId) : Mask.Missing;
+        const FString Why = Mask.Pixels ? FString::Printf(L"region %d is empty", BitId) : Mask.Missing;
         const TArray<const FTerrainActor*> Fallback = bMountain ? TerrainActorsOf(Data, L"Soccer_Corner_Flag_C", Subject.Name.Mid(5))
             : TerrainActorsOf(Data, L"Apollo_Forest_Stump_01_C");
         if (Fallback.Num() == 0)
@@ -823,22 +824,22 @@ namespace
         }
         OutLocation = bMountain ? Highest(Fallback)->Location : MiddleOnLowest(Fallback);
         OutLocation.Z = bMountain ? OutLocation.Z : MedianZ(Fallback);
-        OutSource = std::format(L"{} of {} {} (no discovery mask: {})", bMountain ? L"the highest" : L"the middle", Fallback.Num(),
-            bMountain ? L"climbing flags on its tile" : L"tree stumps", Why);
+        OutSource = FString::Printf(L"%s of %d %s (no discovery mask: %s)", bMountain ? L"the highest" : L"the middle", Fallback.Num(),
+            bMountain ? L"climbing flags on its tile" : L"tree stumps", *Why);
         return true;
     }
 
     // A Season 11 landmark no plot is tagged for (11.00's eight UnnamedPOI volumes), found in the running world: where
     // it stands (X, Y and the ground or summit Z) and what that came from. The volumes' own shapes and places are cooked
     // out, so each source is the landmark itself.
-    bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, FVector& OutLocation, std::wstring& OutSource)
+    bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, FVector& OutLocation, FString& OutSource)
     {
         const FString Key = Subject.Name.ToLower();
         // The mountains named for their terrain tile: the volume is 40 m wide, so it stands on the summit itself, not on the
         // props near it (11.11: Mount F8's highest flag is 2,500 from its summit, Mount H7's highest snow effect 3,100).
         if (Key.Len() == 7 && Key.StartsWith(L"mount", ESearchCase::CaseSensitive) && FindTileSummit(Data, Subject.Name.Mid(5), OutLocation))
         {
-            OutSource = std::format(L"the landscape's highest point on tile {}", *Subject.Name.Mid(5));
+            OutSource = FString::Printf(L"the landscape's highest point on tile %s", *Subject.Name.Mid(5));
             return true;
         }
         if (Key.Equals(L"mountf8") || Key.Equals(L"stumpyridge"))
@@ -851,7 +852,7 @@ namespace
             const TArray<const FTerrainActor*> Snow = TerrainActorsOf(Data, L"BP_Apollo_SnowSmoke_C", Subject.Name.Mid(5));
             const FTerrainActor* Top = Highest(Snow);
             OutLocation = Top ? Top->Location : FVector();
-            OutSource = Top ? std::format(L"the highest of {} summit snow effects on tile {} ({})", Snow.Num(), *Top->Tile, Top->Actor->GetName().ToStdString()) : std::wstring();
+            OutSource = Top ? FString::Printf(L"the highest of %d summit snow effects on tile %s (%s)", Snow.Num(), *Top->Tile, *Top->Actor->GetName()) : FString();
             return Top != nullptr;
         }
         // Mount Kay, the island's highest point: the flagpole (and chest) on its summit, the highest flagpole.
@@ -860,7 +861,7 @@ namespace
             const TArray<const FTerrainActor*> Poles = TerrainActorsOf(Data, L"Apollo_Flagpole_01_C");
             const FTerrainActor* Top = Highest(Poles);
             OutLocation = Top ? Top->Location : FVector();
-            OutSource = Top ? std::format(L"the highest of {} flagpoles (tile {})", Poles.Num(), *Top->Tile) : std::wstring();
+            OutSource = Top ? FString::Printf(L"the highest of %d flagpoles (tile %s)", Poles.Num(), *Top->Tile) : FString();
             return Top != nullptr;
         }
         // The lone armchair on its rock pillar, the only one on the terrain.
@@ -869,7 +870,7 @@ namespace
             const TArray<const FTerrainActor*> Chairs = TerrainActorsOf(Data, L"Athena_Prop_Living_EasyChair_02_C");
             const FTerrainActor* Top = Highest(Chairs);
             OutLocation = Top ? Top->Location : FVector();
-            OutSource = Top ? std::format(L"the armchair Athena_Prop_Living_EasyChair_02 (tile {}, {} on the terrain)", *Top->Tile, Chairs.Num()) : std::wstring();
+            OutSource = Top ? FString::Printf(L"the armchair Athena_Prop_Living_EasyChair_02 (tile %s, %d on the terrain)", *Top->Tile, Chairs.Num()) : FString();
             return Top != nullptr;
         }
         // Bob's Bluff: the shipping containers painted with Bob's face (TextureData TD_Athena_Container_Bob*), their
@@ -891,7 +892,7 @@ namespace
                 }
             }
             OutLocation = MiddleOnLowest(Bobs);
-            OutSource = Bobs.Num() > 0 ? std::format(L"the middle of {} Bob-faced shipping containers (tile {})", Bobs.Num(), *Bobs[0]->Tile) : std::wstring();
+            OutSource = Bobs.Num() > 0 ? FString::Printf(L"the middle of %d Bob-faced shipping containers (tile %s)", Bobs.Num(), *Bobs[0]->Tile) : FString();
             return Bobs.Num() > 0;
         }
         // Captain Carp's truck: the container semi truck by the Cap'n Carp signs.
@@ -912,7 +913,7 @@ namespace
                 }
             }
             OutLocation = Truck ? Truck->Location : FVector();
-            OutSource = Truck ? std::format(L"the container semi truck {:.0f} from a Cap'n Carp sign (tile {})", Nearest, *Truck->Tile) : std::wstring();
+            OutSource = Truck ? FString::Printf(L"the container semi truck %.0f from a Cap'n Carp sign (tile %s)", Nearest, *Truck->Tile) : FString();
             return Truck != nullptr;
         }
         // The boat launch: the boat dock plot the world settings give no location tags (the other one is Canoe Rentals').
@@ -927,7 +928,7 @@ namespace
                 }
             }
             OutLocation = Docks.Num() > 0 ? Docks[0]->Origin : FVector();
-            OutSource = Docks.Num() > 0 ? std::format(L"the boat dock plot without location tags ({}, {} of them)", *Docks[0]->Name, Docks.Num()) : std::wstring();
+            OutSource = Docks.Num() > 0 ? FString::Printf(L"the boat dock plot without location tags (%s, %d of them)", *Docks[0]->Name, Docks.Num()) : FString();
             return Docks.Num() > 0;
         }
         return false;
@@ -1062,9 +1063,9 @@ namespace
         return Groups;
     }
 
-    std::wstring Describe(const FVector& V)
+    FString Describe(const FVector& V)
     {
-        return std::format(L"({:.0f}, {:.0f}, {:.0f})", V.X, V.Y, V.Z);
+        return FString::Printf(L"(%.0f, %.0f, %.0f)", V.X, V.Y, V.Z);
     }
 
     bool HasTagUnder(const AFortPoiVolume* Volume, const wchar_t* Parent)
@@ -1089,14 +1090,14 @@ namespace
                 // With plots of two tags, neither tag's plots say where the volume ends (FitToPlots).
                 Resolved.PlotTag = Resolved.Places.Num() == 0 ? Tag.TagName : FName();
                 Resolved.Places.Append(*Plots);
-                Resolved.Source += std::format(L"{}the plots the world settings tag {}", Resolved.Source.empty() ? L"" : L" and ", Tag.TagName.ToStdString());
+                Resolved.Source += FString::Printf(L"%sthe plots the world settings tag %s", Resolved.Source.IsEmpty() ? L"" : L" and ", *Tag.TagName.ToString());
             }
         }
         Resolved.bFromMapData = Resolved.Places.Num() > 0;
     }
 
     // The spread of the arena cameras named for a volume, without the odd one out. Returns the first one's name.
-    FString FindCameras(const AFortPoiVolume* Volume, const TArray<FString>& SubjectWords, const FWorldData& Data, FBox& OutSpread, std::wstring& OutSource)
+    FString FindCameras(const AFortPoiVolume* Volume, const TArray<FString>& SubjectWords, const FWorldData& Data, FBox& OutSpread, FString& OutSource)
     {
         TArray<FCamera> Named;
         for (const FCamera& Camera : Data.Cameras)
@@ -1117,12 +1118,12 @@ namespace
         {
             OutSpread += Camera.Location;
         }
-        OutSource = std::format(L"{} of {} arena cameras ({})", Cluster.Num(), Named.Num(), Data.CameraSource);
+        OutSource = FString::Printf(L"%d of %d arena cameras (%s)", Cluster.Num(), Named.Num(), *Data.CameraSource);
         return Cluster[0].Name;
     }
 
     // Finds where the data puts a volume, or says why it can't (Reason).
-    FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, std::wstring& Reason)
+    FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, FString& Reason)
     {
         FResolved Resolved;
         const FString Key = Subject.Name.ToLower();
@@ -1151,7 +1152,7 @@ namespace
                 {
                     Resolved.Places.Append(Plots.Value);
                     Resolved.PlotTag = Plots.Key;
-                    Resolved.Source = std::format(L"its name: the plots the world settings tag {}", *Tag);
+                    Resolved.Source = FString::Printf(L"its name: the plots the world settings tag %s", *Tag);
                     break;
                 }
             }
@@ -1159,7 +1160,7 @@ namespace
         if (Resolved.Places.Num() > 0)
         {
             Resolved.bFromMapData = true;
-            std::wstring CameraSource;
+            FString CameraSource;
             FindCameras(Volume, SubjectWords, Data, Resolved.Cameras, CameraSource);
             return Resolved;
         }
@@ -1168,24 +1169,24 @@ namespace
         const bool bLandmark = Data.bMapPoiData && Volume->LocationTags.GameplayTags.ContainsByPredicate(
             [](const FGameplayTag& Tag) { return Tag.TagName.ToString().StartsWith(L"Athena.Location.UnnamedPOI.", ESearchCase::CaseSensitive); });
         FVector Landmark;
-        std::wstring LandmarkSource;
+        FString LandmarkSource;
         if (bLandmark && FindSeason11Landmark(Volume, Subject, Data, Landmark, LandmarkSource))
         {
             Resolved.Places.Add({ L"Season 11 landmark", FBox(Landmark, Landmark) });
-            Resolved.Source = std::format(L"{} at {}", LandmarkSource, Describe(Landmark));
+            Resolved.Source = FString::Printf(L"%s at %s", *LandmarkSource, *Describe(Landmark));
             Resolved.bFromLandmark = true;
             return Resolved;
         }
 
         if (const TArray<FPlace>* Tagged = Data.TaggedActors.Find(Key); Tagged && Tagged->Num() > 0)
         {
-            Resolved.Source = std::format(L"actors tagged *.{}", *Subject.Name);
+            Resolved.Source = FString::Printf(L"actors tagged *.%s", *Subject.Name);
             Resolved.Places = *Tagged;
         }
 
         if (Resolved.Places.Num() == 0)
         {
-            std::wstring CameraSource;
+            FString CameraSource;
             const FString First = FindCameras(Volume, SubjectWords, Data, Resolved.Cameras, CameraSource);
             if (Resolved.Cameras.IsValid)
             {
@@ -1199,7 +1200,7 @@ namespace
                     if (!IsTerrainTile(Data, Plot) && Middle.X > Plot.Box.Min.X && Middle.X < Plot.Box.Max.X && Middle.Y > Plot.Box.Min.Y && Middle.Y < Plot.Box.Max.Y)
                     {
                         Held += Plot.Box;
-                        CameraSource += std::format(L" in {}", *Plot.Name);
+                        CameraSource += FString::Printf(L" in %s", *Plot.Name);
                     }
                 }
                 if (Held.IsValid)
@@ -1233,12 +1234,12 @@ namespace
             Resolved.Places = Innermost(bFullyNamed ? FullyNamed : Plots);
             if (Resolved.Places.Num() > 0)
             {
-                std::wstring Pattern = SubjectWords[0].ToStdString();
+                FString Pattern = SubjectWords[0];
                 for (int32_t Index = 1; bFullyNamed && Index < SubjectWords.Num(); ++Index)
                 {
-                    Pattern += L"*" + SubjectWords[Index].ToStdString();
+                    Pattern += L"*" + SubjectWords[Index];
                 }
-                Resolved.Source = std::format(L"plots of levels named *{}*", Pattern);
+                Resolved.Source = FString::Printf(L"plots of levels named *%s*", *Pattern);
             }
         }
 
@@ -1254,12 +1255,12 @@ namespace
                 }
             }
             Resolved.Places = Innermost(Resolved.Places);
-            Resolved.Source = std::format(L"plots of levels named *POI*{}*", *SubjectWords[SubjectWords.Num() - 1]);
+            Resolved.Source = FString::Printf(L"plots of levels named *POI*%s*", *SubjectWords[SubjectWords.Num() - 1]);
         }
 
         if (Resolved.Places.Num() == 0 && bNameFirst)
         {
-            Resolved.Source.clear();
+            Resolved.Source.Empty();
             AddTaggedPlots(Volume, Data, Resolved);
             if (Resolved.Places.Num() > 0)
             {
@@ -1269,7 +1270,7 @@ namespace
 
         if (Resolved.Places.Num() == 0)
         {
-            Reason = std::format(L"no actor tagged *.{}, no arena camera named {} and no streamed level named *{}*", *Subject.Name, *Subject.Name, SubjectWords.Num() == 0 ? *Subject.Name : *SubjectWords[0]);
+            Reason = FString::Printf(L"no actor tagged *.%s, no arena camera named %s and no streamed level named *%s*", *Subject.Name, *Subject.Name, SubjectWords.Num() == 0 ? *Subject.Name : *SubjectWords[0]);
             return Resolved;
         }
         if (Subject.Number > 0)
@@ -1277,7 +1278,7 @@ namespace
             SortByPosition(Resolved.Places);
             if (Subject.Number > Resolved.Places.Num())
             {
-                Reason = std::format(L"number {} but the {} give only {} places", Subject.Number, Resolved.Source, Resolved.Places.Num());
+                Reason = FString::Printf(L"number %d but the %s give only %d places", Subject.Number, *Resolved.Source, Resolved.Places.Num());
                 Resolved.Places.Empty();
                 return Resolved;
             }
@@ -1285,7 +1286,7 @@ namespace
             FPlace Numbered = Resolved.Places[Subject.Number - 1];
             Resolved.Places.Empty();
             Resolved.Places.Add(Numbered);
-            Resolved.Source += std::format(L", no. {} of {} by position", Subject.Number, Count);
+            Resolved.Source += FString::Printf(L", no. %d of %d by position", Subject.Number, Count);
         }
         return Resolved;
     }
@@ -1590,14 +1591,15 @@ namespace
     }
 }
 
-std::wstring AFortPoiVolume::DescribeLocationTags() const
+FString AFortPoiVolume::DescribeLocationTags() const
 {
-    std::wstring Tags;
+    FString Tags;
     for (const FGameplayTag& Tag : LocationTags.GameplayTags)
     {
-        Tags += (Tags.empty() ? L"" : L", ") + Tag.TagName.ToStdString();
+        Tags += Tags.IsEmpty() ? L"" : L", ";
+        Tags += Tag.TagName.ToString();
     }
-    return Tags.empty() ? std::wstring(L"no tags") : Tags;
+    return Tags.IsEmpty() ? FString(L"no tags") : Tags;
 }
 
 FBox AFortPoiVolume::GetFallbackBox() const
@@ -1643,7 +1645,7 @@ bool AFortPoiVolume::RestoreActorBounds()
     if (Logged < 2)
     {
         ++Logged;
-        Log::Info(L"POI: {} ({}) takes its box as its actor bounds: centre {}, extent {}", GetName().ToStdString(), DescribeLocationTags(), Describe(Origin), Describe(Extent));
+        Log::Info(L"POI: {} ({}) takes its box as its actor bounds: centre {}, extent {}", *GetName(), *DescribeLocationTags(), *Describe(Origin), *Describe(Extent));
     }
     return Box.IsInside(Origin);
 }
@@ -1726,7 +1728,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         if (Volume->GetBrushComponent())
         {
             ++Epics;
-            Log::Info(L"POI: {} ({}) has its brush (server assets): Epic's own shape, no fallback", Volume->GetName().ToStdString(), Volume->DescribeLocationTags());
+            Log::Info(L"POI: {} ({}) has its brush (server assets): Epic's own shape, no fallback", *Volume->GetName(), *Volume->DescribeLocationTags());
             continue;
         }
         Shapeless.Add(Volume);
@@ -1764,10 +1766,10 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     {
         GatherTerrain(World, Data);
         GatherDiscoveryMask(World, Data);
-        Log::Info(L"POI: {} actors on the terrain tiles; discovery mask {}", Data.Terrain.Num(), Data.Mask.Pixels ? std::wstring(L"read") : L"missing: " + Data.Mask.Missing);
+        Log::Info(L"POI: {} actors on the terrain tiles; discovery mask {}", Data.Terrain.Num(), *(Data.Mask.Pixels ? FString(L"read") : L"missing: " + Data.Mask.Missing));
     }
     Log::Info(L"POI: {} volumes without a brush; the world has {} streamed plots ({} location tags on them from the world settings), {} arena cameras ({}), and {} actors tagged with a volume's subject",
-        Shapeless.Num(), Data.Plots.Num(), Data.TaggedPlots.Num(), Data.Cameras.Num(), Data.CameraSource.empty() ? L"none found" : Data.CameraSource.c_str(),
+        Shapeless.Num(), Data.Plots.Num(), Data.TaggedPlots.Num(), Data.Cameras.Num(), Data.CameraSource.IsEmpty() ? L"none found" : *Data.CameraSource,
         [&Data]() { int32_t Count = 0; for (const auto& [Leaf, Places] : Data.TaggedActors) Count += Places.Num(); return Count; }());
 
     TArray<FVector> Containers;
@@ -1781,15 +1783,15 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     int32_t Overlapping = 0;
     for (AFortPoiVolume* Volume : Shapeless)
     {
-        const std::wstring Name = Volume->GetName().ToStdString();
+        const FString Name = Volume->GetName();
         const FSubject Subject = SubjectOf(Volume, bMapPoiData);
-        std::wstring Reason = L"its location tags name nothing";
+        FString Reason = L"its location tags name nothing";
         const FResolved Resolved = Subject.Name.IsEmpty() ? FResolved() : Resolve(Volume, Subject, Data, Reason);
         if (Resolved.Places.Num() == 0)
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
-            Log::Warning(L"POI: {} ({}) not placed: {}", Name, Volume->DescribeLocationTags(), Reason);
+            Log::Warning(L"POI: {} ({}) not placed: {}", *Name, *Volume->DescribeLocationTags(), *Reason);
             continue;
         }
 
@@ -1814,7 +1816,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         });
         const bool bOnlyTiles = !Resolved.Places.ContainsByPredicate([&Data](const FPlace& Place) { return !IsTerrainTile(Data, Place); });
         FBox Covered;
-        std::wstring PlaceNames;
+        FString PlaceNames;
         for (const FPlace& Place : Resolved.Places)
         {
             const bool bPoint = bTilesArePoints && IsTerrainTile(Data, Place);
@@ -1823,8 +1825,8 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
                 continue;
             }
             Covered += bPoint ? FBox(Place.Origin, Place.Origin) : Place.Box;
-            PlaceNames += PlaceNames.empty() ? L"" : L" + ";
-            PlaceNames += *Place.Name;
+            PlaceNames += PlaceNames.IsEmpty() ? L"" : L" + ";
+            PlaceNames += Place.Name;
         }
         const FVector Reach = Covered.GetExtent();
 
@@ -1839,8 +1841,8 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
-            Log::Warning(L"POI: {} ({}) not placed: the {} give {} places in {} groups over {:.0f} x {:.0f}, beyond its brush {}", Name, Volume->DescribeLocationTags(), Resolved.Source,
-                Resolved.Places.Num(), Groups, Reach.X * 2.0f, Reach.Y * 2.0f, bBrushKnown ? Describe(BrushExtent) : std::wstring(L"(unknown)"));
+            Log::Warning(L"POI: {} ({}) not placed: the {} give {} places in {} groups over {:.0f} x {:.0f}, beyond its brush {}", *Name, *Volume->DescribeLocationTags(), *Resolved.Source,
+                Resolved.Places.Num(), Groups, Reach.X * 2.0f, Reach.Y * 2.0f, *(bBrushKnown ? Describe(BrushExtent) : FString(L"(unknown)")));
             continue;
         }
         FVector Extent(FMath::Max(BrushExtent.X, Reach.X), FMath::Max(BrushExtent.Y, Reach.Y), BrushExtent.Z > 0.0f ? BrushExtent.Z : FMath::Max(Reach.Z, 1000.0f));
@@ -1908,7 +1910,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
-            Log::Warning(L"POI: {} ({}) couldn't be given a body", Name, Volume->DescribeLocationTags());
+            Log::Warning(L"POI: {} ({}) couldn't be given a body", *Name, *Volume->DescribeLocationTags());
             continue;
         }
         FallbackBoxes().FindOrAdd(Volume) = Box;
@@ -1926,8 +1928,8 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ContainersInside += Box.IsInside(Location) ? 1 : 0;
         }
-        Log::Info(L"POI: {} at {} - {} from {}: {} (brush {}; {} containers inside{}{}{})", Volume->DescribeLocationTags(), Describe(Box.Min), Describe(Box.Max), Resolved.Source,
-            PlaceNames, BoundsOffset >= 0 ? Describe(BrushExtent) : std::wstring(L"unknown"), ContainersInside, bShouldTickUpdate ? L", Visit" : L"",
+        Log::Info(L"POI: {} at {} - {} from {}: {} (brush {}; {} containers inside{}{}{})", *Volume->DescribeLocationTags(), *Describe(Box.Min), *Describe(Box.Max), *Resolved.Source,
+            *PlaceNames, *(BoundsOffset >= 0 ? Describe(BrushExtent) : FString(L"unknown")), ContainersInside, bShouldTickUpdate ? L", Visit" : L"",
             bColumn ? L", any height" : L"", bInside && !bAbove ? L"" : L", OVERLAP TEST FAILED");
     }
     Log::Info(L"POI: {} volumes placed from the world's data ({} of {} pass the overlap test), {} with Epic's brush, {} not placed", Shaped, Overlapping, Shaped, Epics, Unplaced);
@@ -2020,7 +2022,7 @@ void AFortPoiManager::HandleMatchHasStarted()
         }
     }
     Log::Info(L"POI: the match's POI manager has {} volumes, {} tested for Visit each tick{} ({} players a frame)", Volumes.Num(), SmallVolumes.Num(),
-        bGrid ? std::format(L", {} on its grid", LargeVolumes.Num()) : std::wstring(), static_cast<int32_t>(MaxNumTestsPerFrame));
+        *(bGrid ? FString::Printf(L", %d on its grid", LargeVolumes.Num()) : FString()), static_cast<int32_t>(MaxNumTestsPerFrame));
 #endif
 }
 
@@ -2042,12 +2044,12 @@ void AFortPoiManager::WatchInitialization(UWorld* World)
     AFortGameModeZone* GameMode = GameModeOf(World);
     if (HandleMatchHasStartedFunction && GameMode && AFortGameModeZone::HasOnHandleMatchHasStarted())
     {
-        Log::Info(L"POI: {} lists the volumes when the match starts ({}'s OnHandleMatchHasStarted)", Manager->GetName().ToStdString(), GameMode->GetName().ToStdString());
+        Log::Info(L"POI: {} lists the volumes when the match starts ({}'s OnHandleMatchHasStarted)", *Manager->GetName(), *GameMode->GetName());
         FMulticastScriptDelegate& MatchHasStarted = GameMode->OnHandleMatchHasStarted;
         MatchHasStarted.AddUniqueDynamic(Manager, HandleMatchHasStartedFunction->GetFName());
         return;
     }
-    Log::Info(L"POI: {} lists the volumes when the match starts", Manager->GetName().ToStdString());
+    Log::Info(L"POI: {} lists the volumes when the match starts", *Manager->GetName());
     CheckPoiManagerInitialization(FWeakObjectPtr(Manager));
 #endif
 }

@@ -2,6 +2,7 @@
 #include "Player/FortPlayerControllerDeployableBase.h"
 #include "DeployableBases/FortDeployableBaseManager.h"
 #include "Finder.h"
+#include "FortGameModeZone.h"
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
@@ -185,6 +186,26 @@ void AFortPlayerControllerDeployableBase::ServerMoveAllItemsFromDeployableBase_I
         MoveItemFromPlot(Plot, PlotItem, ItemEntry.Count);
     }
 #endif
+}
+
+bool AFortPlayerControllerDeployableBase::HasHordeAlerts()
+{
+    return StaticClass() && FItemAndCount::StaticStruct() && FindStaticFunction_ClientOnHordeTierInitialized();
+}
+
+void AFortPlayerControllerDeployableBase::ClientOnHordeTierInitialized(const TStructArray<FItemAndCount>& Items)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientOnHordeTierInitialized(), true);
+    TStructArray<FItemAndCount>* Parameter = static_cast<TStructArray<FItemAndCount>*>(Params.GetAddress(L"Items"));
+    if (!Parameter)
+    {
+        return;
+    }
+    for (int32_t Index = 0; Index < Items.Num(); ++Index)
+    {
+        FItemAndCount::StaticStruct()->CopyScriptStruct(&Parameter->AddDefaulted(), &Items[Index]);
+    }
+    Params.Call(this);
 }
 
 void AFortPlayerControllerDeployableBase::HookVTables()

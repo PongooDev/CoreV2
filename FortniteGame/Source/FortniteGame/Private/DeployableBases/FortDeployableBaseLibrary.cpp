@@ -6,6 +6,7 @@
 #include "DeployableBases/FortDeployableBaseManager.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortGameModeZone.h"
 #include "FortGameState.h"
 #include "FortKismetLibrary.h"
 #include "GameFramework/GameModeBase.h"
@@ -18,6 +19,7 @@
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerController.h"
+#include "Player/FortPlayerControllerDeployableBase.h"
 #include "ReflectionParams.h"
 #include "StructArray.h"
 #include "Templates/Casts.h"
@@ -132,8 +134,10 @@ namespace
         return Groups;
     }
 
-    // Rolls each tier group at the world's level and gives the player what it drops. Returns the items given.
-    int32_t GiveTierGroupLoot(UObject* WorldContextObject, AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, std::wstring& OutGiven)
+    // Rolls each tier group at the world's level and gives the player what it drops. Returns the items given, which also go
+    // to OutItems.
+    int32_t GiveTierGroupLoot(UObject* WorldContextObject, AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, std::wstring& OutGiven,
+        TStructArray<FItemAndCount>& OutItems)
     {
         const int32_t WorldLevel = WorldLevelOf(WorldContextObject);
         int32_t Given = 0;
@@ -151,6 +155,12 @@ namespace
                     continue;
                 }
                 UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ItemDefinition, Count, true, FMath::Max<int32_t>(Entry.Level, 1));
+                if (FItemAndCount::StaticStruct())
+                {
+                    FItemAndCount& GivenItem = OutItems.AddDefaulted();
+                    GivenItem.Count = Count;
+                    GivenItem.Item = ItemDefinition;
+                }
                 OutGiven += std::format(L"{}{} x{}", OutGiven.empty() ? L"" : L", ", ItemDefinition->GetName().ToStdString(), Count);
                 ++Given;
             }
@@ -179,10 +189,17 @@ void UFortDeployableBaseLibrary::SetupDeployableBaseCombatZoneInventoriesOnPlaye
             continue;
         }
         std::wstring Given;
+        TStructArray<FItemAndCount> Items;
         const TArray<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, false);
-        const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given);
+        const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given, Items);
         Log::Info(L"Horde: tier start inventory for {}: {} item(s) from {} tier group(s) at world level {}: {}", PlayerController->GetName().ToStdString(), Count, Groups.Num(),
             WorldLevelOf(WorldContextObject), Given.empty() ? std::wstring(L"none") : Given);
+        // Best guess at Epic's site: the HUD's "Starting Items Granted" alert goes with the grant it announces.
+        if (AFortPlayerControllerDeployableBase* HordePlayer = AFortPlayerControllerDeployableBase::HasHordeAlerts() ? Cast<AFortPlayerControllerDeployableBase>(PlayerController) : nullptr)
+        {
+            HordePlayer->ClientOnHordeTierInitialized(Items);
+        }
+        Items.Empty();
     }
 #endif
 }
@@ -196,9 +213,11 @@ void UFortDeployableBaseLibrary::GrantPlayersCompletedWaveRewards(UObject* World
     for (AFortPlayerController* PlayerController : PlayerControllers)
     {
         std::wstring Given;
+        TStructArray<FItemAndCount> Rewards;
         const TArray<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, true);
-        const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given);
+        const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given, Rewards);
         Log::Info(L"Horde: wave {} rewards for {}: {} item(s): {}", Wave, PlayerController->GetName().ToStdString(), Count, Given.empty() ? std::wstring(L"none") : Given);
+        Rewards.Empty();
     }
 #endif
 }

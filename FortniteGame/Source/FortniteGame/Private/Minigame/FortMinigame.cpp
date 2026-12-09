@@ -1465,6 +1465,18 @@ namespace
                 Controller->bMarkedAlive ? L"added" : L"not added: no team");
         }
         GameMode->RestartPlayer(reinterpret_cast<AController*>(Controller));
+        // A respawn during the game goes through AFortPlayerControllerAthena::RespawnPlayerAfterDeath, which zeroes the
+        // player state's DeathInfo after its ServerRestartPlayer (12.00 CL-11556442 0x184BF20's tail, as 4.2's 0xA57AD0).
+        // The restart here doesn't, so the last death's bInitialized stayed set: the HUD's own entry and the squad's
+        // draw the player dead while it holds (12.00 UAthenaPlayerInfoBase's Image_DeadIndicator and dead name
+        // colour, from AFortPlayerStateAthena's DeathInfo.bInitialized && !bDBNO, vtable +0x840), after the reset (#1025).
+        AFortPlayerStateAthena* const AthenaState = Controller->GetPawn() && AFortPlayerStateAthena::HasEliminator() && FDeathInfo::HasInitialized()
+            ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState)))
+            : nullptr;
+        if (AthenaState && AthenaState->DeathInfo.bInitialized)
+        {
+            AthenaState->ClearDeathInfo();
+        }
     }
 }
 

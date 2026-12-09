@@ -3,6 +3,7 @@
 #include "AI/Navigation/NavigationData.h"
 #include "AI/Navigation/NavigationSystem.h"
 #include "Building/BuildingRift.h"
+#include "Containers/UnrealString.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Kismet/GameplayStatics.h"
@@ -17,9 +18,6 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtr.h"
-
-#include <format>
-#include <string>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
@@ -74,23 +72,23 @@ namespace
         UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
         if (!NavSys)
         {
-            Log::Info(L"Creative creatures: {} {}: the world has no navigation system", Rift ? Rift->GetName().ToStdString() : std::wstring(L"no rift"), Moment);
+            Log::Info(L"Creative creatures: {} {}: the world has no navigation system", *(Rift ? Rift->GetName() : FString(L"no rift")), Moment);
             return;
         }
         ANavigationData* const Main = NavSys->GetDefaultNavDataInstance();
-        std::wstring DataText;
+        FString DataText;
         for (ANavigationData* NavData : NavSys->NavDataSet)
         {
-            DataText += std::format(L"{}{}{}", DataText.empty() ? L"" : L", ", NavData ? NavData->GetName().ToStdString() : std::wstring(L"null"),
-                NavData && ANavigationData::HasRuntimeGeneration() ? std::format(L" (runtime generation {})", static_cast<int32_t>(NavData->RuntimeGeneration)) : std::wstring());
+            DataText += FString::Printf(L"%s%s%s", DataText.IsEmpty() ? L"" : L", ", *(NavData ? NavData->GetName() : FString(L"null")),
+                *(NavData && ANavigationData::HasRuntimeGeneration() ? FString::Printf(L" (runtime generation %d)", static_cast<int32_t>(NavData->RuntimeGeneration)) : FString()));
         }
         const FVector Location = Rift->GetTransform().Translation;
         FVector Projected(0.0f, 0.0f, 0.0f);
         const bool bOnNavigation = Main && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), Location, Projected, Main, FVector(300.0f, 300.0f, 500.0f));
         Log::Info(L"Creative creatures: {} {}: {} has main navigation data {}, {} in all ({}); the rift at ({:.0f}, {:.0f}, {:.0f}) {}",
-            Rift->GetName().ToStdString(), Moment, reinterpret_cast<UObject*>(NavSys)->GetName().ToStdString(), Main ? Main->GetName().ToStdString() : std::wstring(L"none"),
-            NavSys->NavDataSet.Num(), DataText, Location.X, Location.Y, Location.Z,
-            bOnNavigation ? std::format(L"projects onto it at ({:.0f}, {:.0f}, {:.0f})", Projected.X, Projected.Y, Projected.Z) : std::wstring(L"doesn't project onto it"));
+            *Rift->GetName(), Moment, *reinterpret_cast<UObject*>(NavSys)->GetName(), *(Main ? Main->GetName() : FString(L"none")),
+            NavSys->NavDataSet.Num(), *DataText, Location.X, Location.Y, Location.Z,
+            *(bOnNavigation ? FString::Printf(L"projects onto it at (%.0f, %.0f, %.0f)", Projected.X, Projected.Y, Projected.Z) : FString(L"doesn't project onto it")));
     }
 }
 

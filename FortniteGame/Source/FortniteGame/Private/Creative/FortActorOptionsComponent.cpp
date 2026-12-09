@@ -13,6 +13,8 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
+// std::vector and std::initializer_list here: Finder's results and byte patterns, kept by rule.
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
 
 namespace

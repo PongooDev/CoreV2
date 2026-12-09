@@ -34,6 +34,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Math/NumericLimits.h"
 #include "McpProfile.h"
 #include "Minigame/FortMinigame.h"
 #include "Natives.h"
@@ -44,14 +45,15 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "Templates/Sorting.h"
+#include "Templates/UnrealTemplate.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "Weapons/FortWeapon.h"
 
+// Finder's results (std::vector of addresses and call pairs) and the std::any_of/none_of scans over them, kept by rule.
 #include <algorithm>
-#include <limits>
 #include <utility>
 #include <vector>
 
@@ -595,7 +597,7 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation(AFortAt
     APlayerState* PlayerState = static_cast<APlayerState*>(reinterpret_cast<AController*>(this)->PlayerState);
     if (RiftOwner && reinterpret_cast<UObject*>(RiftOwner) != reinterpret_cast<UObject*>(PlayerState))
     {
-        Log::Warning(L"Creative: {} can't load an island into {}: it is another player's", *PlayerNameOf(this), Portal->GetName().ToStdString());
+        Log::Warning(L"Creative: {} can't load an island into {}: it is another player's", *PlayerNameOf(this), *Portal->GetName());
         return;
     }
     // The profile's item by that id (UMcpProfile::FindItem, 0x961C10), when it is a plot with a template
@@ -604,7 +606,7 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation(AFortAt
     UFortCreativeRealEstatePlotItem* PlotItem = FindPlotItem(Profile, PlotItemId);
     if (!PlotItem || !static_cast<UObject*>(PlotItem->ItemDefinition))
     {
-        Log::Warning(L"Creative: {} picked the island {}, which {}", *PlayerNameOf(this), PlotItemId.ToStdString(),
+        Log::Warning(L"Creative: {} picked the island {}, which {}", *PlayerNameOf(this), *PlotItemId,
             !Profile ? L"the server can't look up: it has no creative profile for them" : !PlotItem ? L"isn't a CreativePlot item of their creative profile" : L"has no item definition");
         return;
     }
@@ -628,7 +630,7 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation(AFortAt
         }
         LastUsedCreativeIsland = ItemId;
     }
-    Log::Info(L"Creative: {} loads their island {} into {}", *PlayerNameOf(this), ItemId.ToStdString(), Portal->GetName().ToStdString());
+    Log::Info(L"Creative: {} loads their island {} into {}", *PlayerNameOf(this), *ItemId, *Portal->GetName());
 #endif
 }
 
@@ -755,7 +757,7 @@ void AFortPlayerControllerAthena::LoadCreativePlots()
         FCreativeIslandData& Island = Islands.AddDefaulted();
         if (Name.HasTextData())
         {
-            Island.IslandName = std::move(Name);
+            Island.IslandName = MoveTemp(Name);
         }
         Island.McpId = Id;
         Island.PublishedIslandCode = Plot->IslandCode;
@@ -811,10 +813,10 @@ void AFortPlayerControllerAthena::LoadLastUsedPlotIntoPortal()
         return;
     }
     FString PlotItemId = Member_LastUsedCreativeIsland.IsAvailable() ? static_cast<FString>(LastUsedCreativeIsland) : FString();
-    if (PlotItemId.ToStdString().empty() && Member_CreativeIslands.IsAvailable())
+    if (PlotItemId.IsEmpty() && Member_CreativeIslands.IsAvailable())
     {
         TStructArray<FCreativeIslandData>& Islands = CreativeIslands;
-        for (int32_t Index = 0; Index < Islands.Num() && PlotItemId.ToStdString().empty(); ++Index)
+        for (int32_t Index = 0; Index < Islands.Num() && PlotItemId.IsEmpty(); ++Index)
         {
             if (!Islands[Index].bIsDeleted)
             {
@@ -822,13 +824,13 @@ void AFortPlayerControllerAthena::LoadLastUsedPlotIntoPortal()
             }
         }
     }
-    if (PlotItemId.ToStdString().empty())
+    if (PlotItemId.IsEmpty())
     {
         Log::Info(L"Creative: {}'s rift waits for them to pick an island (they have none)", *PlayerNameOf(this));
         return;
     }
     Log::Info(L"Creative: {}'s {} island {} loads into their rift", *PlayerNameOf(this),
-        Member_LastUsedCreativeIsland.IsAvailable() && !static_cast<FString>(LastUsedCreativeIsland).ToStdString().empty() ? L"last used" : L"first", PlotItemId.ToStdString());
+        Member_LastUsedCreativeIsland.IsAvailable() && !static_cast<FString>(LastUsedCreativeIsland).IsEmpty() ? L"last used" : L"first", *PlotItemId);
     LoadPlotForPortal(Portal, PlotItemId);
 #endif
 }
@@ -1056,7 +1058,7 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
             if (Island && Island != Here)
             {
                 Log::Warning(L"Creative: {} is in the hub, but the volume manager still has them on the island {} (its game's HUD stays up)", *PlayerNameOf(Controller),
-                    Island->GetName().ToStdString());
+                    *Island->GetName());
             }
             else if (State)
             {
@@ -1370,7 +1372,7 @@ void AFortPlayerControllerAthena::ResetCreativeMovementState()
             if (static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == Pickaxe)
             {
                 ClientEquipItem(Entry.ItemGuid, true);
-                Log::Info(L"Creative: {} held {}, whose item is gone: the client equips {}", *PlayerNameOf(this), Held->GetName().ToStdString(), Pickaxe->GetName().ToStdString());
+                Log::Info(L"Creative: {} held {}, whose item is gone: the client equips {}", *PlayerNameOf(this), *Held->GetName(), *Pickaxe->GetName());
                 break;
             }
         }
@@ -1480,7 +1482,7 @@ void AFortPlayerControllerAthena::MoveToolRemoved()
     if (Weapon->HandlePendingDestroy())
     {
         Log::Info(L"Creative: {} loses the Creative phone from their hands ({}: its quickbar slot replaced, the weapon destroyed)", *PlayerNameOf(this),
-            Weapon->GetName().ToStdString());
+            *Weapon->GetName());
     }
 #endif
 }
@@ -1548,7 +1550,7 @@ void AFortPlayerControllerAthena::GrantCreativePhoneItemDefLoadedCallback()
     {
         UFortKismetLibrary::K2_GiveItemToPlayer(this, Phone, 1, true, -1);
     }
-    Log::Info(L"Creative: {} may edit their island: {} the Creative phone ({})", *PlayerNameOf(this), bHasPhone ? L"keeps" : L"gets", Phone->GetName().ToStdString());
+    Log::Info(L"Creative: {} may edit their island: {} the Creative phone ({})", *PlayerNameOf(this), bHasPhone ? L"keeps" : L"gets", *Phone->GetName());
     // 9.40 renamed the client's slot call ClientCreativePhoneCreated (its server caller is compiled out with the grant).
     UFunction* const SlotFunction = FindStaticFunction_ClientEnsureCreativePhoneIsInProperSlot() ? FindStaticFunction_ClientEnsureCreativePhoneIsInProperSlot()
         : FindStaticFunction_ClientCreativePhoneCreated();
@@ -1640,14 +1642,14 @@ void AFortPlayerControllerAthena::HandleCreativeModeEnabledChanged(bool bIsEnabl
             {
                 AFortPawn* Pawn = Cast<AFortPawn>(GetPawn());
                 AFortWeapon* Held = Pawn && AFortPawn::HasCurrentWeapon() ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
-                return GetNameSafe(Held).ToStdString();
+                return GetNameSafe(Held);
             };
             const auto HeldBefore = HeldWeaponName();
             UFortKismetLibrary::K2_RemoveItemFromPlayer(this, Phone, -1, true);
             AFortInventory* Inventory = WorldInventory;
             Log::Info(L"Creative: {} may no longer edit here: after revoking {}, phone in server inventory: {}; equipped weapon {} -> {}",
-                *PlayerNameOf(this), Phone->GetName().ToStdString(), Inventory ? (HasCreativePhone(Inventory, Phone) ? L"yes" : L"no") : L"no inventory",
-                HeldBefore, HeldWeaponName());
+                *PlayerNameOf(this), *Phone->GetName(), Inventory ? (HasCreativePhone(Inventory, Phone) ? L"yes" : L"no") : L"no inventory",
+                *HeldBefore, *HeldWeaponName());
         }
         else
         {
@@ -1821,7 +1823,7 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
         const FFortItemEntry& NewEntry = NewItems[0]->ItemEntry;
         ClientCycleQuickBarToCreativeItem(NewEntry.ItemGuid, Definition);
     }
-    Log::Info(L"Creative: {} takes {} x{} from the Creative inventory ({} added)", *PlayerNameOf(this), Definition->GetName().ToStdString(), Count, Added);
+    Log::Info(L"Creative: {} takes {} x{} from the Creative inventory ({} added)", *PlayerNameOf(this), *Definition->GetName(), Count, Added);
 #endif
 }
 
@@ -1872,7 +1874,7 @@ void AFortPlayerControllerAthena::ResetMyCurrentCreativePlot_Implementation()
         return;
     }
     Manager->ResetVolumeAndLevelRecord(Volume, reinterpret_cast<AFortPlayerController*>(this));
-    Log::Info(L"Creative: {} resets their island {}", *PlayerNameOf(this), Volume->GetName().ToStdString());
+    Log::Info(L"Creative: {} resets their island {}", *PlayerNameOf(this), *Volume->GetName());
 #endif
 }
 
@@ -1894,7 +1896,7 @@ void AFortPlayerControllerAthena::ServerTeleportToPlaygroundIslandDock_Implement
     }
     if (!Start)
     {
-        Log::Warning(L"Creative: the island {} has no dock for {}", Volume->GetName().ToStdString(), *PlayerNameOf(this));
+        Log::Warning(L"Creative: the island {} has no dock for {}", *Volume->GetName(), *PlayerNameOf(this));
         return;
     }
     const FTransform Transform = Start->GetTransform();
@@ -1916,7 +1918,7 @@ void AFortPlayerControllerAthena::ServerTeleportToPlaygroundLobbyIsland_Implemen
     const FVector Near = Portal ? Portal->GetTransform().GetLocation() : reinterpret_cast<AActor*>(Pawn)->GetTransform().GetLocation();
     const int32_t PortalIndex = Portal ? static_cast<int32_t>(Portal->PortalIndex) : -1;
     AFortPlayerStartCreative* Best = nullptr;
-    float BestDistance = std::numeric_limits<float>::max();
+    float BestDistance = TNumericLimits<float>::Max();
     UClass* StartClass = AFortPlayerStartCreative::StaticClass();
     for (AActor* Actor : StartClass ? UGameplayStatics::GetAllActorsOfClass(this, StartClass) : TArray<AActor*>())
     {
@@ -2030,7 +2032,7 @@ void AFortPlayerControllerAthena::ServerToggleAutoRestartMinigame_Implementation
         return;
     }
     Minigame->ToggleAutoRestartMinigame();
-    Log::Info(L"Creative: {} toggles {}'s auto restart", *PlayerNameOf(this), Minigame->GetName().ToStdString());
+    Log::Info(L"Creative: {} toggles {}'s auto restart", *PlayerNameOf(this), *Minigame->GetName());
 #endif
 }
 

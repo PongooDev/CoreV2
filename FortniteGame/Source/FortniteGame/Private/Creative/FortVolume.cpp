@@ -12,13 +12,12 @@
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
+#include "Math/NumericLimits.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
-
-#include <limits>
 
 UAsyncTaskQueue* AFortVolume::GetTaskQueue()
 {
@@ -57,7 +56,7 @@ bool AFortVolume::ContainsLocation(const FVector& Location) const
 AFortPlayerStartCreative* AFortVolume::FindPlayerStart(const wchar_t* Tag, const FVector& Near) const
 {
     AFortPlayerStartCreative* Best = nullptr;
-    float BestDistance = std::numeric_limits<float>::max();
+    float BestDistance = TNumericLimits<float>::Max();
     UClass* StartClass = AFortPlayerStartCreative::StaticClass();
     for (AActor* Actor : StartClass ? UGameplayStatics::GetAllActorsOfClass(this, StartClass) : TArray<AActor*>())
     {

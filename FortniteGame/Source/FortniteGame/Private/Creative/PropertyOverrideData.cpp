@@ -16,6 +16,8 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
+// std::vector here: Finder's results, kept by rule.
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
 
 FPropertyOverrideId::FPropertyOverrideId(const FString& PropertyScopedName, const FString& PropertyData)

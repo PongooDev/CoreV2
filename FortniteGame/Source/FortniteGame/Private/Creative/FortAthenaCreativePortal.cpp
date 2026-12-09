@@ -24,9 +24,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-#include <algorithm>
-#include <format>
-
 namespace
 {
     // The island's spawn the rift sends a pawn to: from 7.10 a Player Spawner set as an island start (#485: the start
@@ -118,7 +115,7 @@ void AFortAthenaCreativePortal::SetOwningPlayerState(AFortPlayerState* NewOwner)
         const FUniqueNetIdRepl& Id = reinterpret_cast<APlayerState*>(NewOwner)->UniqueId;
         if (!NetIdStruct || !Id.IsValid())
         {
-            Log::Warning(L"Creative: {} gets no owner: {}", GetName().ToStdString(), !NetIdStruct ? L"FUniqueNetIdRepl wasn't found" : L"the player has no id");
+            Log::Warning(L"Creative: {} gets no owner: {}", *GetName(), !NetIdStruct ? L"FUniqueNetIdRepl wasn't found" : L"the player has no id");
             return;
         }
         NetIdStruct->CopyScriptStruct(&static_cast<FUniqueNetIdRepl&>(OwningPlayer), &Id);
@@ -156,7 +153,7 @@ bool AFortAthenaCreativePortal::IsOwnedBy(const AFortPlayerState* PlayerState) c
     }
     const FUniqueNetIdRepl& Owner = OwningPlayer;
     const FUniqueNetIdRepl& Id = reinterpret_cast<const APlayerState*>(PlayerState)->UniqueId;
-    return Owner.IsValid() && Id.IsValid() && Owner.ToString().ToStdString() == Id.ToString().ToStdString();
+    return Owner.IsValid() && Id.IsValid() && Owner.ToString().Equals(Id.ToString());
 }
 
 void AFortAthenaCreativePortal::NotifyTeleportedPlayerPawn(AFortPlayerPawn* PlayerPawn)
@@ -181,7 +178,7 @@ void AFortAthenaCreativePortal::TeleportPlayer(AFortPlayerPawn* PlayerPawn, cons
     const FVector Location = Destination ? Destination->GetTransform().GetLocation() : static_cast<FVector>(TeleportLocation);
     if (!Destination && Location.X == 0.0f && Location.Y == 0.0f && Location.Z == 0.0f)
     {
-        Log::Warning(L"Creative: {} has no destination actor or linked volume", GetName().ToStdString());
+        Log::Warning(L"Creative: {} has no destination actor or linked volume", *GetName());
         return;
     }
     // A far destination goes through the travel screen, as TeleportPlayerToLinkedVolume's (#825). BGA_IslandPortal checks
@@ -230,7 +227,7 @@ void AFortAthenaCreativePortal::FinishTeleportPlayer(AFortPlayerPawn* PlayerPawn
     {
         OnPlayerPawnTeleported(PlayerPawn);
     }
-    Log::Info(L"Creative: {} through {} to ({:.0f}, {:.0f}, {:.0f})", PawnActor->GetName().ToStdString(), GetName().ToStdString(), Location.X, Location.Y, Location.Z);
+    Log::Info(L"Creative: {} through {} to ({:.0f}, {:.0f}, {:.0f})", *PawnActor->GetName(), *GetName(), Location.X, Location.Y, Location.Z);
 #endif
 }
 
@@ -266,7 +263,7 @@ void AFortAthenaCreativePortal::TeleportPlayerToLinkedVolume(AFortPlayerPawn* Pl
     bool bInAir = false;
     if (!LinkedVolumeSpawn(Volume, bUseSpawnTags, GetTransform().GetLocation(), Location, Rotation, What, bInAir))
     {
-        Log::Warning(L"Creative: {} has no spawn on its island {}", GetName().ToStdString(), Volume->GetName().ToStdString());
+        Log::Warning(L"Creative: {} has no spawn on its island {}", *GetName(), *Volume->GetName());
         return;
     }
     // A far island goes through the travel screen (#497), as TeleportVehicle sends a vehicle's players (7.20 0xCB26E0):
@@ -329,7 +326,7 @@ void AFortAthenaCreativePortal::FinishTeleportToLinkedVolume(AFortPlayerPawn* Pl
         }
         OnPlayerPawnTeleported(PlayerPawn);
     }
-    Log::Info(L"Creative: {} through {} onto the island {} at {} ({:.0f}, {:.0f}, {:.0f})", PawnActor->GetName().ToStdString(), GetName().ToStdString(), Volume->GetName().ToStdString(),
+    Log::Info(L"Creative: {} through {} onto the island {} at {} ({:.0f}, {:.0f}, {:.0f})", *PawnActor->GetName(), *GetName(), *Volume->GetName(),
         What, Location.X, Location.Y, Location.Z);
 #endif
 }
@@ -348,7 +345,7 @@ void AFortAthenaCreativePortal::ReturnIslandPlayersToHub(const AFortPlayerState*
         {
             continue;
         }
-        Log::Info(L"Creative: {} leaves the island {} for the hub: {}", State->GetPlayerName().ToStdString(), Island->GetName().ToStdString(), Why);
+        Log::Info(L"Creative: {} leaves the island {} for the hub: {}", *State->GetPlayerName(), *Island->GetName(), Why);
         Player->ServerTeleportToPlaygroundLobbyIsland_Implementation();
     }
 #endif
@@ -363,7 +360,7 @@ void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, 
     UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent();
     if (!SaveComponent || Role != ROLE_Authority)
     {
-        Log::Warning(L"Creative: {} can't load {}'s island: {}", GetName().ToStdString(), UserId.ToString().ToStdString(),
+        Log::Warning(L"Creative: {} can't load {}'s island: {}", *GetName(), *UserId.ToString(),
             !static_cast<AFortVolume*>(LinkedVolume) ? L"it has no linked volume" : L"its volume has no UFortLevelSaveComponent");
         return;
     }
@@ -402,7 +399,7 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
     UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent();
     if (!SaveComponent || Role != ROLE_Authority)
     {
-        Log::Warning(L"Creative: {} can't load the island {}: {}", GetName().ToStdString(), Mnemonic.ToStdString(),
+        Log::Warning(L"Creative: {} can't load the island {}: {}", *GetName(), *Mnemonic,
             !static_cast<AFortVolume*>(LinkedVolume) ? L"it has no linked volume" : L"its volume has no UFortLevelSaveComponent");
         return;
     }
@@ -415,7 +412,7 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
         Reflection::FParams Params(OnRep, true);
         Params.Call(this);
     }
-    Log::Info(L"Creative: {} loads the island {} into {}", UserId.ToString().ToStdString(), Mnemonic.ToStdString(), GetName().ToStdString());
+    Log::Info(L"Creative: {} loads the island {} into {}", *UserId.ToString(), *Mnemonic, *GetName());
     SaveComponent->LoadPlotFromMnemonic(UserId, Mnemonic);
 #endif
 }
@@ -597,13 +594,13 @@ void AFortCreativePortalManager::LogHub(const UObject* WorldContextObject)
     if (AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(WorldContextObject))
     {
         const TStructArray<FItemAndCount>& StartingItems = GameMode->StartingItems;
-        std::wstring Items;
+        FString Items;
         for (int32_t Index = 0; Index < StartingItems.Num(); ++Index)
         {
             UFortItemDefinition* Item = StartingItems[Index].Item;
-            Items += std::format(L"{}{} x{}", Items.empty() ? L"" : L", ", Item ? Item->GetName().ToStdString() : L"None", static_cast<int32_t>(StartingItems[Index].Count));
+            Items += FString::Printf(L"%s%s x%d", Items.IsEmpty() ? L"" : L", ", *(Item ? Item->GetName() : FString(L"None")), static_cast<int32_t>(StartingItems[Index].Count));
         }
-        Log::Info(L"Creative: the game mode's StartingItems: {}", Items.empty() ? L"none" : Items);
+        Log::Info(L"Creative: the game mode's StartingItems: {}", Items.IsEmpty() ? L"none" : *Items);
     }
 #endif
 }
@@ -653,7 +650,7 @@ AFortAthenaCreativePortal* AFortCreativePortalManager::ClaimPortal(AFortPlayerCo
     }
     if (!Portal)
     {
-        Log::Warning(L"Creative: Out of available portals! ({} has no rift: {} of {} in use)", PlayerState->GetPlayerName().ToStdString(),
+        Log::Warning(L"Creative: Out of available portals! ({} has no rift: {} of {} in use)", *PlayerState->GetPlayerName(),
             static_cast<const TArray<AFortAthenaCreativePortal*>&>(UsedPortals).Num(), static_cast<const TArray<AFortAthenaCreativePortal*>&>(AllPortals).Num());
         return nullptr;
     }
@@ -661,8 +658,8 @@ AFortAthenaCreativePortal* AFortCreativePortalManager::ClaimPortal(AFortPlayerCo
     MarkPortalUsed(Portal);
     PlayerController->SetOwnedPortal(Portal);
     Portal->BindClientVolumeEvents();
-    Log::Info(L"Creative: {} takes the hub's rift {} (index {}), linked to the island {}", PlayerState->GetPlayerName().ToStdString(), Portal->GetName().ToStdString(),
-        static_cast<int32_t>(Portal->PortalIndex), static_cast<AFortVolume*>(Portal->LinkedVolume)->GetName().ToStdString());
+    Log::Info(L"Creative: {} takes the hub's rift {} (index {}), linked to the island {}", *PlayerState->GetPlayerName(), *Portal->GetName(),
+        static_cast<int32_t>(Portal->PortalIndex), *static_cast<AFortVolume*>(Portal->LinkedVolume)->GetName());
     return Portal;
 #else
     return nullptr;
@@ -695,7 +692,7 @@ void AFortCreativePortalManager::ReleasePlayerPortal(AFortPlayerState* PlayerSta
         // ReleasePortal (0xC1F3B0) clears the rift's owner (0xBBE570) and gives it back to AvailablePortals.
         ReleasePortal(Portal);
         Portal->ForceNetUpdate();
-        Log::Info(L"Creative: the rift {} is free again", Portal->GetName().ToStdString());
+        Log::Info(L"Creative: the rift {} is free again", *Portal->GetName());
     }
 #endif
 }

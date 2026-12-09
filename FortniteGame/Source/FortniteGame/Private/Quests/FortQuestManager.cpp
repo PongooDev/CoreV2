@@ -3151,8 +3151,8 @@ int32_t UFortPlayerControllerAthenaXPComponent::GetRestedXPAccum() const
 // implementations are intact (12.00 vtable +0x438 0x...9040B6B0: each medal into MedalsEarned (+0x360), broadcast +0x238;
 // +0x428 0x...9040B7D0: each objective's StatName looked up in the quest manager, its quests into QuestsUpdated (+0x370),
 // broadcast +0x250). Their readers are UAthenaPunchCard 0x...932FF020 only at PunchCardLocation EndGame, which places the
-// medals on the daily punch card, and UEndOfMatchQuestUpdateWidget 0x...93305010. Epic's call site isn't in any build:
-// best guess, the server sent both as the player's match report went to MCP (EndBattleRoyaleGame, whose Medals are the
+// medals on the daily punch card, and UEndOfMatchQuestUpdateWidget 0x...93305010. Epic's call site isn't in any build (21.40's
+// PDB has only the two RPCs' _Implementation and _Validate): best guess, the server sent both as the player's match report went to MCP (EndBattleRoyaleGame, whose Medals are the
 // medal accolades) with the quest manager's PendingChanges (the parameter is PendingQuestChanges), so Core sends them as
 // its backend answers the player's match results, before ClientSendEndBattleRoyaleMatchForPlayer.
 void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedalsAndQuests(UFortQuestManager* QuestManager)

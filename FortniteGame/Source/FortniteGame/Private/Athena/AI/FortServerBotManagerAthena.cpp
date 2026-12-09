@@ -852,8 +852,10 @@ void UFortServerBotManagerAthena::RefillBusDropCaches()
 void UFortServerBotManagerAthena::KeepBusDropCachesInSafeZone()
 {
 #if WITH_SERVER_CODE
-    // Core's best guess. Epic's bots never flew a bAircraftDropOnlyWithinSafeZone playlist (Arsenal had no Phoebe), and
-    // 12.41's SetBotMutator only weights its bus POIs by the flight path. The JumpOffBus evaluator's pick (CL-11556442
+    // Core's own, no Epic counterpart: Epic's bots never flew a bAircraftDropOnlyWithinSafeZone playlist (Arsenal had no
+    // Phoebe). 12.00's only reader of the flag (UFortPlaylistAthena +0x60B) is the aircraft's flight path setup
+    // (0x...902F5DA0, cmp at 0x...902F65C2); no bot code reads it, and 12.41's SetBotMutator only weights its bus POIs by
+    // the flight path. The JumpOffBus evaluator's pick (CL-11556442
     // 0x...9043FBF0) takes a ValidPOIVolumeList volume's next cached place (0x...90439BC0; the volume's own location once
     // the places are used up), else a random CachedBuildingFoundations entry while no volume is cached. The caches are
     // filled before the circle is set (SetBotMutator), so on Arsenal they held the whole island: bots dove up to 1900 m

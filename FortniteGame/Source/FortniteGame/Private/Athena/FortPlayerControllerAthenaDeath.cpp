@@ -1007,7 +1007,8 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         // 0x17AF9C0, from RemoveFromAlivePlayers below), places every AFortTeamInfoAthena with members that has neither
         // TeamPlacement 1 nor bTeamIsDead, the first ones as winners: with it unset, the last players' own team (the
         // lowest team index) won the Victory Royale after both were out. No 12.00 code sets it (its server writer is
-        // stripped); best guess at Epic's place, as the team goes out. Not for a deferred place, which the end of the
+        // stripped: 12.00's writes at the member's offset are other classes', and 21.40's PDB names no setter); best
+        // guess at Epic's place, as the team goes out. Not for a deferred place, which the end of the
         // match still gives (its placing, 12.00 0x17AF740, can skip teams with bTeamIsDead).
         AFortTeamInfo* const PlayerTeam = Finder::ResolveTeamIsDeadLive() && AFortPlayerState::HasPlayerTeam() ? static_cast<AFortTeamInfo*>(AthenaState->PlayerTeam) : nullptr;
         if (AFortTeamInfoAthena* const Team = PlayerTeam ? Cast<AFortTeamInfoAthena>(reinterpret_cast<UObject*>(PlayerTeam)) : nullptr)

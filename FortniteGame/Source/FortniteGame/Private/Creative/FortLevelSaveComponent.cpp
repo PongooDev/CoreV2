@@ -904,7 +904,8 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonicHK(UFortLevelSaveComponent* Th
 // 12.10 (CL-11883027) inlines the stripped LoadPlotFromMnemonic into UFortLevelSaveComponent::BeginPlay (0x1D67A80, the
 // function with "Attempting to load plot from mnemonic %s"): once a code lookup found the island's code it logs and
 // broadcasts OnStartPlotLoadForUser with "not_authorized" (lea rcx, [rdi+110h]; lea rdx, [rbp-29h]; call 0x1D68A10 at
-// 0x1D67D3A). That broadcast is the stripped body's own: Core's load runs there instead, with the code BeginPlay's
+// 0x1D67D3A). That broadcast is the stripped body's own (12.00's client LoadPlotFromMnemonic, 0x1CD3080, is that log and
+// that broadcast alone): Core's load runs there instead, with the code BeginPlay's
 // lookups wrote (each passes &Mnemonic, lea rdx/r9, [rbp-39h], and stores its result, mov [rdi+271h], al: 0x1D67AFE,
 // 0x1D67BBD, 0x1D67BEC) and the space's owner (12.00's BeginPlay passes an empty id; AccountIdOfOwner is empty on a
 // featured space).

@@ -245,16 +245,16 @@ void AFortPlayerControllerAthena::SetupBackpackSize()
     // 1.8 showed "0 | 0" again (#106): its Athena_PlayerController_C has no DefaultHeroes. Its heroes are the loadout
     // characters' (HID_*_Athena_Commando_*, with the same effect), and the loadout is made when the pawn first spawns
     // (GetOrInitializeHero), so the size is set by Possess then, before it gives the loadout's pickaxe.
-    std::vector<UFortHeroType*> Heroes;
+    TArray<UFortHeroType*> Heroes;
     if (HasDefaultHeroes())
     {
-        Heroes.assign(DefaultHeroes.begin(), DefaultHeroes.end());
+        Heroes.Append(DefaultHeroes);
     }
     if (UFortHeroType* LoadoutHero = GetLoadoutHero())
     {
-        Heroes.push_back(LoadoutHero);
+        Heroes.Add(LoadoutHero);
     }
-    if (Heroes.empty() && HasCosmeticLoadout())
+    if (Heroes.Num() == 0 && HasCosmeticLoadout())
     {
         return;
     }
@@ -271,7 +271,11 @@ void AFortPlayerControllerAthena::SetupBackpackSize()
             return;
         }
     }
-    UE_LOG(LogFort, Warning, TEXT("SetupBackpackSize: %s's heroes give no backpack size, it stays the attribute's"), *GetName());
+    // Chapter 2 (11.00+) heroes carry no WorldInventorySizeBonus effect (no GE_Map_Athena_Inventory_StartingSize in
+    // 12.00's paks), so the override stays unset as Epic's: 12.00's GetInventoryCapacity (0x1DDB720) uses
+    // OverriddenBackpackSize only when >= 0, else the attribute plus its other sources, and AthenaPickupManager's
+    // RefreshCounts no longer shows GetBackpackItemCounts there.
+    UE_LOG(LogFort, Log, TEXT("SetupBackpackSize: %s's heroes give no backpack size, it stays the attribute's"), *GetName());
 }
 
 void AFortPlayerControllerAthena::GiveLoadoutPickaxe()

@@ -1685,9 +1685,11 @@ namespace
     // XPToken_Placed (BP_ItemCollection_Touch, Athena.Quests.ItemCollect.XPCoin.Green), XPToken_Random (BP_ItemCollection_Touch_Random,
     // .Blue) and XPToken_Gold (BP_ItemCollection_Touch_Gold, .Gold). Epic's server half that reads the row is stripped, so where Epic
     // found these definitions isn't known; Core takes the cooked fragment's definition for the kind and priority and its curve table
-    // at the coin's own row for the XP. The event keeps the table's accolade id: OnXPEvent (0x187A6C0) keeps an accolade only when the
-    // asset manager finds it. A build that has the definitions uses them.
-    UFortAccoladeItemDefinition* LoadXPCoinStandIn(const FPrimaryAssetId& Accolade, FName& OutCurveRow)
+    // at the coin's own row for the XP, and the event names the fragment (OutStandIn): the client's FXPEventEntry handler (0x187CF10)
+    // drops an event whose accolade it can't load and whose SimulatedText is empty, without adding its XP to the bar
+    // (the XP component's PlayerXp) or broadcasting it to the popups, and the server's OnXPEvent (0x187A6C0 ->
+    // 0x1868940) leaves it out of PlayerAccolades. A build that has the definitions uses them.
+    UFortAccoladeItemDefinition* LoadXPCoinStandIn(const FPrimaryAssetId& Accolade, FName& OutCurveRow, FPrimaryAssetId& OutStandIn)
     {
         static TMap<FName, FName> CoinCurveRows;
         if (CoinCurveRows.Num() == 0)
@@ -1707,6 +1709,7 @@ namespace
         if (StandIn)
         {
             OutCurveRow = *CurveRow;
+            OutStandIn = Fragment;
         }
         return StandIn;
     }
@@ -1829,10 +1832,11 @@ namespace
     {
         UFortAccoladeItemDefinition* Definition = LoadAccolade(Accolade);
         FName StandInRow;
+        FPrimaryAssetId StandInAccolade;
         TOptional<int32_t> StandInXp;
         if (!Definition)
         {
-            Definition = LoadXPCoinStandIn(Accolade, StandInRow);
+            Definition = LoadXPCoinStandIn(Accolade, StandInRow, StandInAccolade);
             StandInXp = Definition ? XPCoinStandInXp(Definition, StandInRow) : TOptional<int32_t>();
             static TArray<FName> Reported;
             if (!Reported.Contains(Accolade.PrimaryAssetName))
@@ -1840,7 +1844,7 @@ namespace
                 Reported.Add(Accolade.PrimaryAssetName);
                 if (StandInXp.IsSet())
                 {
-                    Log::Info(L"XP events: {}'s accolade {} isn't in the build, its XP comes from {}'s {} row ({} XP), its kind from {}",
+                    Log::Info(L"XP events: {}'s accolade {} isn't in the build, its XP comes from {}'s {} row ({} XP), its kind and popup from {}",
                         EventName.ToString().ToStdString(), Accolade.PrimaryAssetName.ToString().ToStdString(),
                         Definition->XpRewardAmount.Curve.CurveTable ? Definition->XpRewardAmount.Curve.CurveTable->GetName().ToStdString() : std::wstring(),
                         StandInRow.ToString().ToStdString(), StandInXp.GetValue(), Definition->GetName().ToStdString());
@@ -1881,7 +1885,7 @@ namespace
         const int32_t EventXp = Xp + Rested;
         BroadcastXpValueDeltasUpdate(QuestManager, bCombat ? EventXp : 0, bSurvival ? EventXp : 0, bBonusMedal ? EventXp : 0, 0, bCombat || bSurvival || bBonusMedal ? 0 : EventXp, EventXp);
         const int32_t TotalXp = XPComponent->TotalXpEarned;
-        BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), EventXp, TotalXp, Accolade, Rested, RestXP - Rested);
+        BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), EventXp, TotalXp, StandInXp.IsSet() ? StandInAccolade : Accolade, Rested, RestXP - Rested);
         Log::Info(L"XP events: {} earned {} ({} XP{}, {} XP in the match)", XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(),
             Accolade.PrimaryAssetName.ToString().ToStdString(), EventXp, Rested > 0 ? std::format(L", {} of it Supercharged, {} left", Rested, RestXP - Rested) : std::wstring(), TotalXp);
         // A stand-in's tags are the fragment's, not the missing accolade's: no Accolade event for it.

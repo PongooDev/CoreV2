@@ -28518,6 +28518,41 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
             Natives::AFortCreativeMoveTool_GetInteractionBehaviorForActor = Target;
         }
     }
+    // 12.10 (CL-11883027) inlines DetermineActorMoveMode into HandleCopyPickupPressed_Implementation, so the callee found
+    // there is GetInteractionBehaviorForActor (0x2493D10: test rdx, rdx, one actor). DetermineActorMoveMode (0x2493C20) is
+    // then the one caller of it that reads InteractionBehaviors and takes the actors' array (mov r32, [rdx+8] first).
+    const auto StartsWith = [](uintptr_t Function, const auto& Matches)
+    {
+        for (uintptr_t At = Function; Function && At < Function + 0x24; ++At)
+        {
+            if (Matches(At))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto TestsRdx = [](uintptr_t At) { return Byte(At) == 0x48 && Byte(At + 1) == 0x85 && Byte(At + 2) == 0xD2; };
+    const auto ReadsArrayNum = [](uintptr_t At) { return Byte(At) == 0x8B && (Byte(At + 1) & 0xC7) == 0x42 && Byte(At + 2) == 0x08; };
+    if (!Natives::AFortCreativeMoveTool_GetInteractionBehaviorForActor && Natives::AFortCreativeMoveTool_DetermineActorMoveMode
+        && StartsWith(Natives::AFortCreativeMoveTool_DetermineActorMoveMode, TestsRdx))
+    {
+        std::vector<uintptr_t> Determines;
+        for (const uintptr_t Call : Finder::CallsTo(Natives::AFortCreativeMoveTool_DetermineActorMoveMode, false))
+        {
+            const uintptr_t Caller = Finder::FunctionStart(Call);
+            if (Caller && Caller != CopyPickup && std::find(Determines.begin(), Determines.end(), Caller) == Determines.end()
+                && StartsWith(Caller, ReadsArrayNum) && Finder::ReadsMemberAt(Caller, BehaviorsOffset))
+            {
+                Determines.push_back(Caller);
+            }
+        }
+        if (Determines.size() == 1)
+        {
+            Natives::AFortCreativeMoveTool_GetInteractionBehaviorForActor = Natives::AFortCreativeMoveTool_DetermineActorMoveMode;
+            Natives::AFortCreativeMoveTool_DetermineActorMoveMode = Determines.front();
+        }
+    }
     // 9.20 (CL-6822798) inlines it into DetermineActorMoveMode (0x1A3BB50; the behaviours' check is now their virtual,
     // call [rax+3C0h]) and into HandleCopyPickupPressed_Implementation (0x1A31DE0). One other caller of
     // DetermineActorMoveMode (0x1A32230, as 9.10's 0x19B67C0) still calls it (0x1A3BCA0): the only callee of those
@@ -28772,6 +28807,25 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
         Natives::UWorld_LineTraceSingleByChannel = SingleCalls[3].second;
         Natives::UWorld_LineTraceMultiByChannel = MultiCalls[3].second;
     }
+    // 12.10 (CL-11883027) inlines ConfigureCollisionParams into both (LineTraceSingle 0x40A4FE0, LineTraceMulti 0x40A4910):
+    // ConvertToCollisionChannel, FCollisionQueryParams' constructor (0x3E4FF90), UPhysicsSettings::StaticClass,
+    // AddIgnoredActors (0x3E52A30), ..., GetWorldFromContextObject, then the world's trace (0x3E99910, 0x3E99740): the
+    // first call where the two differ.
+    else if (SingleCalls.size() >= 6 && MultiCalls.size() >= 6 && SingleCalls[1].second == MultiCalls[1].second && SingleCalls[3].second == MultiCalls[3].second)
+    {
+        size_t Differ = 4;
+        while (Differ < SingleCalls.size() && Differ < MultiCalls.size() && SingleCalls[Differ].second == MultiCalls[Differ].second)
+        {
+            ++Differ;
+        }
+        if (Differ + 1 < SingleCalls.size() && Differ + 1 < MultiCalls.size() && Differ >= 5)
+        {
+            Natives::FCollisionQueryParams_Constructor = SingleCalls[1].second;
+            Natives::FCollisionQueryParams_AddIgnoredActors = SingleCalls[3].second;
+            Natives::UWorld_LineTraceSingleByChannel = SingleCalls[Differ].second;
+            Natives::UWorld_LineTraceMultiByChannel = MultiCalls[Differ].second;
+        }
+    }
 
     // ABuildingActor's slot 0xA1 (9.00 0x1132920) calls the support status restore (0x11B2F00, which reads
     // SavedDirectlySupportedStatus) and right after it the structural grid registration (0x119AAA0).
@@ -28875,12 +28929,13 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
         Rva(Natives::AFortCreativeMoveTool_IsOverlappingIdenticalActor), Rva(Natives::FFortCreativeBudgetTracker_CanAddActors),
         Rva(reinterpret_cast<uintptr_t>(Natives::FortCreativeAssetCosts)), Rva(Natives::LevelSave_CreateTemplate), Rva(Natives::LevelSave_ApplyTemplate), Natives::LevelSave_ComponentRecordSize,
         Natives::bLevelSaveApplyTemplateTakesGuid ? L"yes" : L"no",
-        Rva(Natives::KismetSystemLibrary_ConfigureCollisionParams), Rva(Natives::UWorld_LineTraceSingleByChannel), Rva(Natives::UWorld_LineTraceMultiByChannel),
+        Rva(Natives::KismetSystemLibrary_ConfigureCollisionParams ? Natives::KismetSystemLibrary_ConfigureCollisionParams : Natives::FCollisionQueryParams_Constructor), Rva(Natives::UWorld_LineTraceSingleByChannel), Rva(Natives::UWorld_LineTraceMultiByChannel),
         Rva(Natives::ABuildingSMActor_ApplySavedSupportStatus), Rva(Natives::ABuildingSMActor_AddToStructuralGrid), Rva(Natives::ABuildingSMActor_PrepareForMove),
         Rva(reinterpret_cast<uintptr_t>(Natives::BuildingActorRelevancyChanged)), Natives::ABuildingActor_ResolveCollisionTouchesIndex, Natives::AActor_GetComponentsBoundingBoxIndex);
     return Natives::AFortCreativeMoveTool_DetermineActorMoveMode && Natives::AFortCreativeMoveTool_GetInteractionBehaviorForActor
         && Natives::AFortCreativeMoveTool_IsOverlappingIdenticalActor && Natives::FFortCreativeBudgetTracker_CanAddActors
-        && Natives::LevelSave_CreateTemplate && Natives::LevelSave_ApplyTemplate && Natives::KismetSystemLibrary_ConfigureCollisionParams
+        && Natives::LevelSave_CreateTemplate && Natives::LevelSave_ApplyTemplate
+        && (Natives::KismetSystemLibrary_ConfigureCollisionParams || (Natives::FCollisionQueryParams_Constructor && Natives::FCollisionQueryParams_AddIgnoredActors))
         && Natives::UWorld_LineTraceSingleByChannel && Natives::UWorld_LineTraceMultiByChannel && Natives::ABuildingSMActor_ApplySavedSupportStatus
         && Natives::ABuildingSMActor_AddToStructuralGrid && Natives::ABuildingSMActor_PrepareForMove && Natives::BuildingActorRelevancyChanged && Natives::ABuildingActor_ResolveCollisionTouchesIndex >= 0
         && Natives::AActor_GetComponentsBoundingBoxIndex >= 0;

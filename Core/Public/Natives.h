@@ -1119,6 +1119,10 @@ namespace Natives
     // FActorTemplateRecord's component record size: 0x40, 0x48 from 10.40 (CL-9380822), which appends its DataHash.
     inline int32_t LevelSave_ComponentRecordSize = 0x40;
     inline uintptr_t KismetSystemLibrary_ConfigureCollisionParams = 0;
+    // 12.10 (CL-11883027) inlines ConfigureCollisionParams: FCollisionQueryParams(FName, const TStatId&, bool bTraceComplex,
+    // const AActor* IgnoreActor) (0x3E4FF90) and FCollisionQueryParams::AddIgnoredActors(const TArray<AActor*>&) (0x3E52A30).
+    inline uintptr_t FCollisionQueryParams_Constructor = 0;
+    inline uintptr_t FCollisionQueryParams_AddIgnoredActors = 0;
     inline uintptr_t UWorld_LineTraceSingleByChannel = 0;
     inline uintptr_t UWorld_LineTraceMultiByChannel = 0;
     inline uintptr_t ABuildingSMActor_ApplySavedSupportStatus = 0;

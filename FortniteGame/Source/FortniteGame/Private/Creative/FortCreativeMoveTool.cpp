@@ -227,8 +227,20 @@ namespace
             return Hits;
         }
         alignas(16) uint8_t QueryParams[0x100] = {};
-        using FConfigure = void* (*)(void*, FName, bool, const TArray<AActor*>*, bool, UObject*);
-        reinterpret_cast<FConfigure>(Natives::KismetSystemLibrary_ConfigureCollisionParams)(QueryParams, FName(), false, &IgnoredActors, false, nullptr);
+        if (Natives::KismetSystemLibrary_ConfigureCollisionParams)
+        {
+            using FConfigure = void* (*)(void*, FName, bool, const TArray<AActor*>*, bool, UObject*);
+            reinterpret_cast<FConfigure>(Natives::KismetSystemLibrary_ConfigureCollisionParams)(QueryParams, FName(), false, &IgnoredActors, false, nullptr);
+        }
+        else
+        {
+            // 12.10: ConfigureCollisionParams' own steps (bIgnoreSelf false, so no AddIgnoredActor of the context object).
+            const uint64_t StatId = 0;
+            using FConstruct = void* (*)(void*, FName, const void*, bool, const AActor*);
+            using FAddIgnoredActors = void (*)(void*, const TArray<AActor*>*);
+            reinterpret_cast<FConstruct>(Natives::FCollisionQueryParams_Constructor)(QueryParams, FName(), &StatId, false, nullptr);
+            reinterpret_cast<FAddIgnoredActors>(Natives::FCollisionQueryParams_AddIgnoredActors)(QueryParams, &IgnoredActors);
+        }
         uint8_t ResponseParams[32];
         FMemory::Memset(ResponseParams, Response, sizeof(ResponseParams));
 

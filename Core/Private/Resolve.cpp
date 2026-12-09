@@ -20389,6 +20389,28 @@ uint8_t* Finder::ItemListAddPickupInstigatorCall(UFunction* OnRepItemListData, U
             }
         }
     }
+    for (const auto& [Site, Taken] : OnRep ? Finder::DecodedAddressesTaken(OnRep) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        uintptr_t Callback = 0;
+        // 12.10 (CL-11883027): the callback (0x1AD6E14) is a virtual call thunk, mov rax, [rcx]; jmp qword ptr [rax+420h],
+        // into the item list's own override (slot 0x84, 0x1F2BCA0), which calls AddPickupInstigator's stub at 0x1F2BD69.
+        if (IsInText(Taken) && Byte(Taken) == 0x48 && Byte(Taken + 1) == 0x8B && Byte(Taken + 2) == 0x01 && Byte(Taken + 3) == 0xFF && Byte(Taken + 4) == 0xA0)
+        {
+            void** const VTable = CdoVTable(L"/Script/FortniteGame.FortMinigameItemListComponent");
+            const int32_t Displacement = *reinterpret_cast<const int32_t*>(Taken + 5);
+            Callback = VTable && Displacement > 0 && Displacement % 8 == 0 && Displacement < 0x2000 ? reinterpret_cast<uintptr_t>(VTable[Displacement / 8]) : 0;
+        }
+        for (const auto& [Begin, End] : IsInText(Callback) && Finder::FunctionStart(Callback) == Callback ? Finder::FunctionChunks(Callback) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            for (const auto& [Call, Target] : Finder::DirectCalls(Begin, End))
+            {
+                if (Target == Stripped)
+                {
+                    return reinterpret_cast<uint8_t*>(Call);
+                }
+            }
+        }
+    }
     return nullptr;
 }
 

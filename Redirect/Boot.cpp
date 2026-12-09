@@ -56,8 +56,9 @@ static void Start()
     // server. This is a .rdata vtable swap, which goes in now, at the stub handover and before ResolveRuntime, because
     // the engine thread reads its config hierarchy meanwhile (12.00 did so before ResolveRuntime finished) and the config
     // pak has to be mounted by the first ini read. .text detours wait for FEngineLoop::Init's code check; the swap is
-    // undone inside the thunk's one-shot. Self-gated to CL >= 6005771, so older builds are untouched.
-    FPakPlatformFile::TakeOverPakSigning();
+    // undone inside the thunk's one-shot. Self-gated to CL >= 6005771, so older builds are untouched. 8.51-9.30 hand over
+    // before the engine has its allocator, so there it waits for ResolveRuntime below.
+    const bool bTookOverPakSigning = FPakPlatformFile::TakeOverPakSigning();
 
     // One of the client's or the gameserver's addresses missing mustn't leave the client on Epic's login screen: on 6.10
     // CL-4464155 StaticConstructObject_Internal did (Core-Backend #340), though the redirect never constructs an object.
@@ -69,6 +70,11 @@ static void Start()
             return;
         }
         Log::Warning(L"Finder: the redirect doesn't use the addresses missing above, so it starts without them");
+    }
+
+    if (!bTookOverPakSigning && !FPakPlatformFile::TakeOverPakSigning())
+    {
+        Log::Error(L"Pak signing: the engine's allocator still isn't made after the runtime finders, so signing stays on (unsigned paks won't load)");
     }
 
     if (!HttpRedirect::Hook())

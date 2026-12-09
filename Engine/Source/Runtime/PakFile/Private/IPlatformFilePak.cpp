@@ -357,27 +357,35 @@ void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
         Mounted.Num() - Remounted, Pending.Num(), Remounted);
 }
 
-void FPakPlatformFile::TakeOverPakSigning()
+bool FPakPlatformFile::TakeOverPakSigning()
 {
     if (Packed::Changelist() < FirstRejectingMasterSignatureChangelist)
     {
-        return;  // 1.1-8.30 read unsigned paks already, so they are untouched
+        return true;  // 1.1-8.30 read unsigned paks already, so they are untouched
     }
     // Runs before Finder::ResolveRuntime (Redirect/Boot.cpp), so it resolves the GMalloc its FString/TArray use itself.
     if (!Finder::ResolveMalloc())
     {
         Log::Error(L"Pak signing: GMalloc not found, so signing stays on (unsigned paks won't load)");
-        return;
+        return true;
+    }
+    // 8.51, 9.00 and 9.30 hand over from the packer's stub before the engine's first allocation makes the FMalloc
+    // (GMalloc still null), and the finders below build TArrays: FMemory::Realloc returned null and the redirect wrote
+    // to 0x0 in ResolvePakPlatformFileMount. The caller asks again after ResolveRuntime, the time 8.40-11.50 used before
+    // 12.00 needed the earlier swap; 10.40+ have the allocator by the handover.
+    if (!*Natives::GMalloc)
+    {
+        return false;
     }
     if (!Finder::ResolvePakPlatformFileMount())
     {
         Log::Error(L"Pak signing: FPakPlatformFile::Mount/bSigned not found, so signing stays on (unsigned paks won't load)");
-        return;
+        return true;
     }
     if (!Finder::ResolvePakPlatformFileVTable())
     {
         Log::Error(L"Pak signing: FPakPlatformFile vtable not found, so signing stays on (unsigned paks won't load)");
-        return;
+        return true;
     }
 
     // Owner-approved exception (2026-11-24): a .rdata vtable swap so the engine treats paks as unsigned on 8.40+. Runs at
@@ -396,6 +404,7 @@ void FPakPlatformFile::TakeOverPakSigning()
         Hooks::SwapVTable(L"FPakPlatformFile::InitializeNewAsyncIO", Natives::FPakPlatformFile_VTable, InitializeNewAsyncIOSlot,
             reinterpret_cast<void*>(&InitializeNewAsyncIOThunk), reinterpret_cast<void**>(&OriginalInitializeNewAsyncIO));
     }
+    return true;
 }
 
 void FPakPlatformFile::MountServerAssets()

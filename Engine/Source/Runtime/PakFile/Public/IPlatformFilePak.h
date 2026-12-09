@@ -21,8 +21,9 @@ public:
     // treats paks as unsigned. CL-6005771 took UE 4.24's pak signing, which rejects every pak whose master signature
     // isn't Epic's and so drops Core's config and server-assets paks at PreInit; the owner OK'd turning signing off for
     // unsigned paks to load on client and server. Called at CoreRedirect's stub handover, before the startup mounts;
-    // installs a .rdata vtable swap. Does nothing on older builds (1.1-8.30) or when the finder fails.
-    static void TakeOverPakSigning();
+    // installs a .rdata vtable swap. Does nothing on older builds (1.1-8.30) or when the finder fails. Returns false only
+    // when the engine hasn't made its allocator yet, so the caller tries again once it has.
+    static bool TakeOverPakSigning();
 
     // The body the OpenRead thunk runs once, on the first read routed through the pak platform file (right after
     // it becomes active): turns bSigned off for good on this instance and mounts Core's paks that PreInit rejected.

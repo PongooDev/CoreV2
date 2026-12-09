@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "AI/FortQueryGenerators.h"
+#include "Containers/Set.h"
+#include "Containers/UnrealString.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -17,10 +19,7 @@
 
 #include <cfloat>
 #include <cstring>
-#include <format>
 #include <new>
-#include <set>
-#include <string>
 
 namespace
 {
@@ -79,12 +78,17 @@ namespace
     // and outcome, so a match log shows why an AI that sleeps had no goal to pick.
     void LogAssignmentGoals(const APawn* Pawn, const FFortAIAssignmentIdentifier& Identifier, const wchar_t* Outcome, int32_t Usable, int32_t Total)
     {
-        static std::set<std::wstring> Logged;
-        const std::wstring PawnClass = Pawn ? reinterpret_cast<const UObject*>(Pawn)->GetClass()->GetName().ToStdString() : std::wstring(L"none");
-        const std::wstring Assignment = std::format(L"{}, team {}", Identifier.AssignmentType.ToString(), Identifier.AssignmentTeam.ToString());
-        if (Logged.size() < 200 && Logged.insert(PawnClass + L"|" + Assignment + L"|" + Outcome).second)
+        static TSet<FString> Logged;
+        const FString PawnClass = Pawn ? reinterpret_cast<const UObject*>(Pawn)->GetClass()->GetName() : FString(L"none");
+        const FString Assignment = FString::Printf(L"%s, team %s", Identifier.AssignmentType.ToString().c_str(), Identifier.AssignmentTeam.ToString().c_str());
+        bool bLogged = true;
+        if (Logged.Num() < 200)
         {
-            Log::Info(L"UFortQueryGenerator_SpecificAssignmentGoals: {}'s goal query, assignment ({}): {}, {} of {} goals usable", PawnClass, Assignment, Outcome, Usable, Total);
+            Logged.Add(PawnClass + L"|" + Assignment + L"|" + Outcome, &bLogged);
+        }
+        if (!bLogged)
+        {
+            Log::Info(L"UFortQueryGenerator_SpecificAssignmentGoals: {}'s goal query, assignment ({}): {}, {} of {} goals usable", *PawnClass, *Assignment, Outcome, Usable, Total);
         }
     }
 
@@ -141,11 +145,16 @@ void UFortQueryGenerator_Enemies::GenerateItems(void* QueryInstance) const
 
     // Core's diagnostics (#406): whether a pawn class's goal queries see enemies at all (its perception's hostile
     // actors), once per pawn class and outcome.
-    static std::set<std::wstring> Logged;
-    const std::wstring PawnClass = reinterpret_cast<UObject*>(Pawn)->GetClass()->GetName().ToStdString();
-    if (Logged.size() < 200 && Logged.insert(PawnClass + (bPerceivedEnemiesOnly ? L"|perceived" : L"|all") + (Added ? L"|some" : L"|none")).second)
+    static TSet<FString> Logged;
+    const FString PawnClass = reinterpret_cast<UObject*>(Pawn)->GetClass()->GetName();
+    bool bLogged = true;
+    if (Logged.Num() < 200)
     {
-        Log::Info(L"UFortQueryGenerator_Enemies: {}'s goal query: {} {} enemies", PawnClass, Added, bPerceivedEnemiesOnly ? L"perceived" : L"living player");
+        Logged.Add(PawnClass + (bPerceivedEnemiesOnly ? L"|perceived" : L"|all") + (Added ? L"|some" : L"|none"), &bLogged);
+    }
+    if (!bLogged)
+    {
+        Log::Info(L"UFortQueryGenerator_Enemies: {}'s goal query: {} {} enemies", *PawnClass, Added, bPerceivedEnemiesOnly ? L"perceived" : L"living player");
     }
 #endif
 }
@@ -244,11 +253,16 @@ void UFortQueryGenerator_AssignmentGoal::GenerateItems(void* QueryInstance) cons
     // Core's diagnostics: what a pawn class's assignment goal query got, once per pawn class and outcome.
     const uint16_t ValueSize = *reinterpret_cast<const uint16_t*>(static_cast<uint8_t*>(QueryInstance) + Natives::FEnvQueryInstance_ValueSize);
     const int32_t Added = ValueSize ? (RawData.Num() - RawDataBefore) / ValueSize : 0;
-    static std::set<std::wstring> Logged;
-    const std::wstring PawnClass = Pawn ? reinterpret_cast<UObject*>(Pawn)->GetClass()->GetName().ToStdString() : std::wstring(L"none");
-    if (Logged.size() < 200 && Logged.insert(PawnClass + (Added ? L"|some" : L"|none")).second)
+    static TSet<FString> Logged;
+    const FString PawnClass = Pawn ? reinterpret_cast<UObject*>(Pawn)->GetClass()->GetName() : FString(L"none");
+    bool bLogged = true;
+    if (Logged.Num() < 200)
     {
-        Log::Info(L"UFortQueryGenerator_AssignmentGoal: {}'s goal query: {} goals from its encounter's and the world's assignments", PawnClass, Added);
+        Logged.Add(PawnClass + (Added ? L"|some" : L"|none"), &bLogged);
+    }
+    if (!bLogged)
+    {
+        Log::Info(L"UFortQueryGenerator_AssignmentGoal: {}'s goal query: {} goals from its encounter's and the world's assignments", *PawnClass, Added);
     }
 #endif
 }

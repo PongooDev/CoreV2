@@ -2,11 +2,11 @@
 
 #include "AI/Navigation/NavigationData.h"
 #include "Containers/Array.h"
+#include "Containers/UnrealString.h"
 #include "Natives.h"
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 
 class UBuildingStructuralSupportSystem;
 class UWorld;
@@ -70,7 +70,7 @@ public:
 
     // Core's diagnostics (#408): the graph cell under Location, as "(x, y, z) ..." with whether it lies outside the grid,
     // in a block the graph never built, or in a built block and with which links. bOutBuilt is true only for a built block.
-    std::wstring DescribeCellAt(const FVector& Location, bool& bOutBuilt) const;
+    FString DescribeCellAt(const FVector& Location, bool& bOutBuilt) const;
 
 private:
     bool AreCellsInitialized() const;

@@ -4,10 +4,12 @@
 #include "Building/BuildingStructuralSupportSystem.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
+#include "Containers/UnrealString.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameState.h"
 #include "FortWorldSettings.h"
+#include "HAL/PlatformTime.h"
 #include "HAL/UnrealMemory.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
@@ -17,7 +19,6 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
@@ -101,6 +102,7 @@ namespace
         return Memory;
     }
 
+    // The byte patterns here and Finder's results (std::vector) in ResolveNatives/ResolveTerrainLoader are Finder code, kept by rule.
     uintptr_t FindPattern(uintptr_t Begin, uintptr_t End, std::initializer_list<int32_t> Pattern)
     {
         const size_t Length = Pattern.size();
@@ -191,11 +193,6 @@ namespace
             }
         }
         return 0;
-    }
-
-    double NowMs()
-    {
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
     uint8_t RotateDirections(uint8_t Directions, int32_t Quarter)
@@ -454,14 +451,15 @@ AFortNavigationGraph* AFortNavigationGraph::FindOrSpawn(UWorld* World)
         const int32_t NumNavData = NavDataSet.Num();
         NavSys->SpawnMissingNavigationData();
         NavSys->ProcessRegistrationCandidates();
-        std::wstring Names;
+        FString Names;
         for (ANavigationData* NavData : NavDataSet)
         {
-            Names += (Names.empty() ? L"" : L", ") + (NavData ? reinterpret_cast<UObject*>(NavData)->GetName().ToStdString() : std::wstring(L"none"));
+            Names += Names.IsEmpty() ? L"" : L", ";
+            Names += NavData ? reinterpret_cast<UObject*>(NavData)->GetName() : FString(L"none");
         }
         ANavigationData* MainNavData = NavSys->GetDefaultNavDataInstance();
         Log::Info(L"AFortNavigationGraph: the navigation system had no graph, SpawnMissingNavigationData: {} navigation data for {} agents ({} new): {}; main {}", NavDataSet.Num(),
-            SupportedAgents.Num(), NavDataSet.Num() - NumNavData, Names, MainNavData ? reinterpret_cast<UObject*>(MainNavData)->GetName().ToStdString() : std::wstring(L"none"));
+            SupportedAgents.Num(), NavDataSet.Num() - NumNavData, *Names, *(MainNavData ? reinterpret_cast<UObject*>(MainNavData)->GetName() : FString(L"none")));
         if (AFortNavigationGraph* Graph = GetCurrent(World))
         {
             return Graph;
@@ -558,7 +556,7 @@ bool AFortNavigationGraph::InitializeCells(UBuildingStructuralSupportSystem* Sup
     GraphFlags = GraphFlags | SuspendBlockUpdates;
     SupportSystem->NavGraph = this;
     Log::Info(L"AFortNavigationGraph: cells origin ({}, {}, {}) size {}x{}x{}, {} blocks of {} cells, linked to {}",
-        Grid.Origin[0], Grid.Origin[1], Grid.Origin[2], Grid.Size[0], Grid.Size[1], Grid.Size[2], Grid.NumBlocks, Grid.CellsPerBlock, SupportSystem->GetName().ToStdString());
+        Grid.Origin[0], Grid.Origin[1], Grid.Origin[2], Grid.Size[0], Grid.Size[1], Grid.Size[2], Grid.NumBlocks, Grid.CellsPerBlock, *SupportSystem->GetName());
     return true;
 #else
     return false;
@@ -815,7 +813,7 @@ void AFortNavigationGraph::OnWorldInitialized()
         NavSys->OnNavDataRegistered(this);
     }
 
-    const double Started = NowMs();
+    const double Started = FPlatformTime::Seconds();
     const int32_t TerrainCells = LoadTerrainCells(World);
     const FNavGraphCells& Grid = Cells;
     TArray<int32_t> Blocks;
@@ -838,7 +836,7 @@ void AFortNavigationGraph::OnWorldInitialized()
         Dirty.Add(Block);
     }
     Natives::AFortNavigationGraph_UpdateDirtyBlocks(this);
-    const double ElapsedMs = NowMs() - Started;
+    const double ElapsedMs = (FPlatformTime::Seconds() - Started) * 1000.0;
 
     GraphFlags = GraphFlags & ~SuspendBlockUpdates;
 
@@ -852,7 +850,7 @@ void AFortNavigationGraph::OnWorldInitialized()
 #endif
 }
 
-std::wstring AFortNavigationGraph::DescribeCellAt(const FVector& Location, bool& bOutBuilt) const
+FString AFortNavigationGraph::DescribeCellAt(const FVector& Location, bool& bOutBuilt) const
 {
     bOutBuilt = false;
     if (!AreCellsInitialized())
@@ -869,7 +867,7 @@ std::wstring AFortNavigationGraph::DescribeCellAt(const FVector& Location, bool&
         FMath::FloorToInt(Location.Y / CellSizeXY) - Grid.Origin[1],
         FMath::FloorToInt(Location.Z / CellSizeZ) - Grid.Origin[2],
     };
-    std::wstring Description = std::format(L"({}, {}, {})", Coords[0], Coords[1], Coords[2]);
+    const FString Description = FString::Printf(L"(%d, %d, %d)", Coords[0], Coords[1], Coords[2]);
     if (Coords[0] < 0 || Coords[0] >= Grid.Size[0] || Coords[1] < 0 || Coords[1] >= Grid.Size[1] || Coords[2] < 0 || Coords[2] >= Grid.Size[2])
     {
         return Description + L" outside the grid";
@@ -878,17 +876,17 @@ std::wstring AFortNavigationGraph::DescribeCellAt(const FVector& Location, bool&
     const int32_t FirstCell = Block >= 0 && Block < Grid.BlockCells.Num() ? Grid.BlockCells[Block] : -1;
     if (FirstCell < 0)
     {
-        return Description + std::format(L" in empty block {}", Block);
+        return Description + FString::Printf(L" in empty block %d", Block);
     }
     bOutBuilt = true;
     const int32_t CellIndex = FirstCell + ((Coords[0] & Grid.BlockMask[0]) | ((Coords[1] & Grid.BlockMask[1]) << Grid.BlockShift[0]) | ((Coords[2] & Grid.BlockMask[2]) << (Grid.BlockShift[0] + Grid.BlockShift[1])));
     if (CellIndex < 0 || CellIndex >= Grid.Cells.Num())
     {
-        return Description + std::format(L" in block {}, cell {} past the {} cells", Block, CellIndex, Grid.Cells.Num());
+        return Description + FString::Printf(L" in block %d, cell %d past the %d cells", Block, CellIndex, Grid.Cells.Num());
     }
     const FNavGraphCell& Cell = Grid.Cells[CellIndex];
     const TArray<TArray<uint32_t>>& Links = BlockLinks;
     const int32_t BlockLinkCount = Block < Links.Num() ? Links[Block].Num() : -1;
-    return Description + std::format(L" in block {} ({} links): ground links 0x{:02X}, steps 0x{:04X}, floors 0x{:02X}, walls 0x{:02X}, ramp/floor links {}/{}",
+    return Description + FString::Printf(L" in block %d (%d links): ground links 0x%02X, steps 0x%04X, floors 0x%02X, walls 0x%02X, ramp/floor links %d/%d",
         Block, BlockLinkCount, Cell.GroundLinks, Cell.GroundSteps, Cell.Floors, Cell.Walls, Cell.RampLinkCount, Cell.FloorLinkCount);
 }

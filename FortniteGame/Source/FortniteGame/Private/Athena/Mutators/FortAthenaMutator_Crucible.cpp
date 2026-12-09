@@ -91,7 +91,9 @@ void AFortAthenaMutator_Crucible::HookNatives()
 #if WITH_SERVER_CODE
     // 21.40's layout puts DetermineControlTypeTimerHandle 0x10 past LatestServerTime (after its client time and
     // UpdateServerTimeTimerHandle): 10.40 and 11.00 +0x528.
-    if (!StaticClass() || !EFortCrucibleControlType::StaticEnum() || !Member_CurrentControlType.IsAvailable() || !Member_LatestServerTime.IsAvailable())
+    // 9.30 has the class but neither CurrentControlType nor its enum (10.x): the silent member check goes first, since a
+    // missing enum's lookup logs an error.
+    if (!StaticClass() || !Member_CurrentControlType.IsAvailable() || !EFortCrucibleControlType::StaticEnum() || !Member_LatestServerTime.IsAvailable())
     {
         return;
     }

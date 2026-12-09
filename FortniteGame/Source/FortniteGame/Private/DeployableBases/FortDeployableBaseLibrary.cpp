@@ -217,6 +217,11 @@ void UFortDeployableBaseLibrary::GrantPlayersCompletedWaveRewards(UObject* World
         const TArray<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, true);
         const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given, Rewards);
         Log::Info(L"Horde: wave {} rewards for {}: {} item(s): {}", Wave, PlayerController->GetName().ToStdString(), Count, Given.empty() ? std::wstring(L"none") : Given);
+        // Best guess at Epic's site: the HUD's "Wave {X} Complete, New resources Added to Inventory!" goes with the rewards.
+        if (AFortPlayerControllerDeployableBase* HordePlayer = AFortPlayerControllerDeployableBase::HasHordeAlerts() ? Cast<AFortPlayerControllerDeployableBase>(PlayerController) : nullptr)
+        {
+            HordePlayer->ClientOnHordeWaveComplete(Wave, Rewards);
+        }
         Rewards.Empty();
     }
 #endif

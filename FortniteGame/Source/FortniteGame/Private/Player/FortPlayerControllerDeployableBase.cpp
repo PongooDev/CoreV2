@@ -190,7 +190,7 @@ void AFortPlayerControllerDeployableBase::ServerMoveAllItemsFromDeployableBase_I
 
 bool AFortPlayerControllerDeployableBase::HasHordeAlerts()
 {
-    return StaticClass() && FItemAndCount::StaticStruct() && FindStaticFunction_ClientOnHordeTierInitialized();
+    return StaticClass() && FItemAndCount::StaticStruct() && FindStaticFunction_ClientOnHordeTierInitialized() && FindStaticFunction_ClientOnHordeWaveComplete();
 }
 
 void AFortPlayerControllerDeployableBase::ClientOnHordeTierInitialized(const TStructArray<FItemAndCount>& Items)
@@ -204,6 +204,21 @@ void AFortPlayerControllerDeployableBase::ClientOnHordeTierInitialized(const TSt
     for (int32_t Index = 0; Index < Items.Num(); ++Index)
     {
         FItemAndCount::StaticStruct()->CopyScriptStruct(&Parameter->AddDefaulted(), &Items[Index]);
+    }
+    Params.Call(this);
+}
+
+void AFortPlayerControllerDeployableBase::ClientOnHordeWaveComplete(int32_t Wave, const TStructArray<FItemAndCount>& Rewards)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientOnHordeWaveComplete(), true);
+    TStructArray<FItemAndCount>* Parameter = static_cast<TStructArray<FItemAndCount>*>(Params.GetAddress(L"Rewards"));
+    if (!Parameter || !Params.Set(L"Wave", Wave))
+    {
+        return;
+    }
+    for (int32_t Index = 0; Index < Rewards.Num(); ++Index)
+    {
+        FItemAndCount::StaticStruct()->CopyScriptStruct(&Parameter->AddDefaulted(), &Rewards[Index]);
     }
     Params.Call(this);
 }

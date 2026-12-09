@@ -373,6 +373,7 @@ public:
     DefineUFunction(ShouldSpawnVehicle)
     static bool HasShouldSpawnVehicle() { return FindStaticFunction_ShouldSpawnVehicle() != nullptr; }
     bool ShouldSpawnVehicle(UClass* VehicleClass);
+    static bool ShouldSpawnVehicleFromItemDefinition(UClass* VehicleClass);
     // The class a spawner of DefaultVehicleClass spawns in this match: the playlist's override (the vehicle swap
     // mutator's), or null for none. Intact; the spawners' Blueprint calls it.
     DefineUFunction(GetVehicleClassOverride)

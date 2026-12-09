@@ -208,6 +208,19 @@ public:
     void GetDisassemblyResults(TStructArray<FFortItemEntry>& OutResults, float NormalizedDurability) const;
 };
 
+// 12.10 (CL-11883027): a placed vehicle spawner's vehicle (AFortAthenaVehicleSpawner::FortVehicleItemDef), with the
+// spawn percents AFortAthenaMapInfo::VehicleClassDetails held up to 12.00.
+class UFortVehicleItemDefinition : public UFortWorldItemDefinition
+{
+    DefineUnrealClass(UFortVehicleItemDefinition, FortniteGame)
+
+public:
+    DefineUStructProperty(FScalableFloat, VehicleMinSpawnPercent)
+    DefineUStructProperty(FScalableFloat, VehicleMaxSpawnPercent)
+    DefineUProperty(TAssetSubclassOf<UClass>, VehicleActorClass)
+    static bool HasSpawnPercents() { return StaticClass() && Member_VehicleMinSpawnPercent.IsAvailable() && Member_VehicleMaxSpawnPercent.IsAvailable() && Member_VehicleActorClass.IsAvailable(); }
+};
+
 class UFortNeverPersistItemDefinition : public UFortWorldItemDefinition
 {
     DefineUnrealClass(UFortNeverPersistItemDefinition, FortniteGame)

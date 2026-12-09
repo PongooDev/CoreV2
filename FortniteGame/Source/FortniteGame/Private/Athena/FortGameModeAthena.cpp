@@ -641,6 +641,44 @@ void AFortGameModeAthena::ApplyContainerSpawnPercents()
 #endif
 }
 
+bool AFortGameModeAthena::ShouldSpawnVehicleFromItemDefinition(UClass* VehicleClass)
+{
+#if WITH_SERVER_CODE
+    // 12.10 (CL-11883027) drops VehicleClassDetails: each spawner names a UFortVehicleItemDefinition, which holds the
+    // Min/MaxSpawnPercent rows itself. Best guess at the stripped roll: the same percent roll on the definition whose
+    // VehicleActorClass is VehicleClass (or a parent of it). The spawners have loaded their definitions by now.
+    static TMap<UClass*, UFortVehicleItemDefinition*> Definitions;
+    if (Definitions.Num() == 0)
+    {
+        for (TObjectIterator<UFortVehicleItemDefinition> It; It; ++It)
+        {
+            if (UClass* ActorClass = It->VehicleActorClass.Get())
+            {
+                Definitions.Add(ActorClass, *It);
+            }
+        }
+    }
+    const UFortVehicleItemDefinition* Found = nullptr;
+    for (UClass* Class = VehicleClass; Class && !Found; Class = Class->GetSuperClass())
+    {
+        if (UFortVehicleItemDefinition* const* Definition = Definitions.Find(Class))
+        {
+            Found = *Definition;
+        }
+    }
+    if (!Found)
+    {
+        return false;
+    }
+    const float MinPercent = FMath::Clamp(Found->VehicleMinSpawnPercent.GetValueAtLevel(0.0f) * 0.01f, 0.0f, 1.0f);
+    const float MaxPercent = FMath::Clamp(Found->VehicleMaxSpawnPercent.GetValueAtLevel(0.0f) * 0.01f, 0.0f, 1.0f);
+    const float SpawnPercent = FMath::FRand() * (MaxPercent - MinPercent) + MinPercent;
+    return SpawnPercent >= FMath::FRand();
+#else
+    return true;
+#endif
+}
+
 bool AFortGameModeAthena::ShouldSpawnVehicle(UClass* VehicleClass)
 {
 #if WITH_SERVER_CODE
@@ -659,6 +697,10 @@ bool AFortGameModeAthena::ShouldSpawnVehicle(UClass* VehicleClass)
         if (!GameState->bPlaylistDataIsLoaded)
         {
             return true;
+        }
+        if (!AFortAthenaMapInfo::HasVehicleClassDetails() && UFortVehicleItemDefinition::HasSpawnPercents())
+        {
+            return ShouldSpawnVehicleFromItemDefinition(VehicleClass);
         }
         AFortAthenaMapInfo* MapInfo = AFortAthenaMapInfo::HasVehicleClassDetails() ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
         if (!MapInfo || !VehicleClass)
@@ -4677,7 +4719,7 @@ DEFINE_FUNCTION(AFortGameModeAthena::execHandleCurrentPlaylistLoaded)
     const FGameplayTagContainer* PlaylistContextTags = nullptr;
     const FName ParameterName(L"PlaylistContextTags", FNAME_Find);
     uint8_t* const Locals = Natives::FFrame_Locals >= 0 ? P_STACK.Locals : nullptr;
-    for (const UField* Field = Locals && CurrentPlaylistLoadedHandler && !ParameterName.IsNone() ? static_cast<UField*>(CurrentPlaylistLoadedHandler->Children) : nullptr;
+    for (const UProperty* Field = Locals && CurrentPlaylistLoadedHandler && !ParameterName.IsNone() ? CurrentPlaylistLoadedHandler->GetChildProperties() : nullptr;
          Field && !PlaylistContextTags; Field = Field->Next)
     {
         const UProperty* Property = reinterpret_cast<const UProperty*>(Field);

@@ -137,6 +137,18 @@ struct FMath
     static float FRand();
     static float SRand();
 
+    // Epic's RandHelper and RandRange: an int in [0, A) and in [Min, Max], from FRand.
+    static int32_t RandHelper(int32_t A)
+    {
+        return A > 0 ? Min(TruncToInt(FRand() * A), A - 1) : 0;
+    }
+
+    static int32_t RandRange(int32_t Min, int32_t Max)
+    {
+        const int32_t Range = (Max - Min) + 1;
+        return Min + RandHelper(Range);
+    }
+
     // A random unit vector within ConeHalfAngleRad of Dir, as UnrealMath.cpp draws it.
     static FVector VRandCone(const FVector& Dir, float ConeHalfAngleRad);
 };

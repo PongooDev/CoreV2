@@ -25,3 +25,12 @@ inline void Swap(T& A, T& B)
     A = MoveTemp(B);
     B = MoveTemp(Temp);
 }
+
+// Epic's Exchange: sets Value to NewValue and returns what it was (std::exchange's contract).
+template <typename T, typename ArgType = T>
+inline T Exchange(T& Value, ArgType&& NewValue)
+{
+    T OldValue = MoveTemp(Value);
+    Value = static_cast<ArgType&&>(NewValue);
+    return OldValue;
+}

@@ -35,4 +35,17 @@ struct FMemory
     {
         return memcmp(Buf1, Buf2, Count);
     }
+
+    // Epic's Memswap: the two ranges' bytes exchanged.
+    static void Memswap(void* Ptr1, void* Ptr2, size_t Size)
+    {
+        uint8_t* const Bytes1 = static_cast<uint8_t*>(Ptr1);
+        uint8_t* const Bytes2 = static_cast<uint8_t*>(Ptr2);
+        for (size_t Index = 0; Index < Size; ++Index)
+        {
+            const uint8_t Byte = Bytes1[Index];
+            Bytes1[Index] = Bytes2[Index];
+            Bytes2[Index] = Byte;
+        }
+    }
 };

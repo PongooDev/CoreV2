@@ -17,6 +17,7 @@
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
@@ -268,6 +269,12 @@ void AFortAthenaExitCraftSpawner::HookNatives()
     if (Binds.empty())
     {
         Log::Error(L"Getaway: the van spawners' timer wasn't found, so no van comes");
+    }
+    else if (Binds.size() == 1 && Packed::Changelist() >= 11883027)
+    {
+        // 12.10 (CL-11883027): the spawner's BeginPlay (0x17C61E0) calls StartExitCraftSpawnTimer's body (0x17EE8A0) at
+        // 0x17C63F6 instead of inlining it, so the body's bind (0x17EE963) is the only one.
+        Log::Info(L"Getaway: the van spawners' timer is bound in StartExitCraftSpawnTimer's body, which BeginPlay calls");
     }
     else if (Binds.size() != 2)
     {

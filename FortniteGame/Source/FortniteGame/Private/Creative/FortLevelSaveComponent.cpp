@@ -1550,7 +1550,7 @@ namespace
         bool bSucceeded = false;
         FString ErrorCode;
         uint8_t* const Locals = Natives::FFrame_Locals >= 0 ? P_STACK.Locals : nullptr;
-        for (const UField* Field = Locals && RestrictedPlotLoadedHandler ? static_cast<UField*>(RestrictedPlotLoadedHandler->Children) : nullptr; Field; Field = Field->Next)
+        for (const UProperty* Field = Locals && RestrictedPlotLoadedHandler ? RestrictedPlotLoadedHandler->GetChildProperties() : nullptr; Field; Field = Field->Next)
         {
             if (!Field->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
             {

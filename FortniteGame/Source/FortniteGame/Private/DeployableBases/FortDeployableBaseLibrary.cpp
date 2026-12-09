@@ -40,9 +40,8 @@ namespace
             }
             Buffer.AddZeroed(static_cast<int32_t>(FMath::Max<size_t>(Function->ParmsSize, Function->GetPropertiesSize()) + sizeof(uint64_t)));
             Function->InitializeStruct(Buffer.GetData());
-            for (UField* Field = Function->Children; Field; Field = Field->Next)
+            for (UProperty* Property = Function->GetChildProperties(); Property; Property = Property->Next)
             {
-                UProperty* Property = static_cast<UProperty*>(Field);
                 if ((Property->PropertyFlags & (CPF_Parm | CPF_ReturnParm)) == CPF_Parm)
                 {
                     P_STACK.StepCompiledIn<UProperty>(Buffer.GetData() + Property->GetOffset_ForInternal());

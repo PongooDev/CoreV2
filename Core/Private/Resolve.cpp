@@ -201,11 +201,52 @@ namespace
                 }
             }
         }
+        // 12.10 (CL-11883027) inlines AllocateObjectPool into UObjectBaseInit (0x2CFF010 logs both strings) and addresses
+        // the array's members as globals: test eax, eax; mov [rip+MaxObjectsNotConsideredByGC], eax; setle cl (0x2CFF1E2).
+        // ObjObjects is the members' +0x10 (12.00's AllocateObjectPool 0x2BC3F40: MaxObjectsNotConsideredByGC +0x1F0, ObjObjects +0x1F8).
+        // The object itself starts further back: AllocateSerialNumber (0x2CE20B0, the serial overflow log's function) checks
+        // the index against ObjObjects' NumElements with cmp edx, [rcx+1D4h], so the members are 0x1B0 in and the array is
+        // 0x7E6CB50, which its one caller passes (lea rcx at 0x2D08CF3).
+        bool bInlinedPool = false;
+        uintptr_t InlinedMembers = 0;
+        if (!Array && UObjectBaseInit && AllocatePool == UObjectBaseInit && End)
+        {
+            const uintptr_t Store = FindInstruction(UObjectBaseInit, End, { 0x85, 0xC0, 0x89, 0x05, -1, -1, -1, -1, 0x0F, 0x9E, 0xC1 });
+            const uintptr_t SerialNumbers = Store ? FunctionOf(L"UObject serial numbers overflowed (trying to allocate serial number %d).") : 0;
+            const uintptr_t NumCheck = SerialNumbers ? FindInstruction(SerialNumbers, SerialNumbers + 0x20, { 0x3B, 0x91 }) : 0;
+            const int32_t Members = NumCheck ? *reinterpret_cast<const int32_t*>(NumCheck + 2) - 0x24 : 0;
+            if (Members > 0 && Members % 8 == 0)
+            {
+                InlinedMembers = Finder::RelativeTarget(Store + 2, 2, 6) - 8;
+                Array = InlinedMembers - Members;
+                ObjectLayout::Current.FUObjectArray_Members = Members;
+                bInlinedPool = true;
+            }
+        }
         RequireAddress(L"GUObjectArray", reinterpret_cast<uintptr_t&>(Natives::GUObjectArray), Array);
+        if (bInlinedPool)
+        {
+            // FChunkedFixedUObjectArray: MaxElements (+0x10 of ObjObjects) and MaxChunks (+0x18) stored as globals.
+            constexpr int32_t ObjObjects = 0x10;
+            const auto StoresTo = [UObjectBaseInit, End](uintptr_t Target)
+            {
+                for (uintptr_t At = FindInstruction(UObjectBaseInit, End, { 0x89, -1, -1, -1, -1, -1 }); At; At = FindInstruction(At + 1, End, { 0x89, -1, -1, -1, -1, -1 }))
+                {
+                    if ((Byte(At + 1) & 0xC7) == 0x05 && Finder::RelativeTarget(At, 2, 6) == Target)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            ObjectLayout::Current.bChunkedObjectArray = StoresTo(InlinedMembers + ObjObjects + 0x10) && StoresTo(InlinedMembers + ObjObjects + 0x18);
+            Log::Info(L"Object layout: FUObjectArray::AllocateObjectPool is inlined into UObjectBaseInit (+0x{:X}): array at +0x{:X}, its members +0x{:X} in, ObjObjects{} at +0x{:X}",
+                UObjectBaseInit - Finder::ImageBase(), Array - Finder::ImageBase(), ObjectLayout::Current.FUObjectArray_Members, ObjectLayout::Current.bChunkedObjectArray ? L" (chunked)" : L"", InlinedMembers + ObjObjects - Finder::ImageBase());
+        }
 
         // AllocateObjectPool first stores MaxObjectsNotConsideredByGC, the third member: mov [rcx+8], r8d up to 1.9.1,
         // mov [rcx+34Ch], r8d on 1.10.
-        if (const uintptr_t Store = AllocatePool ? FindInstruction(AllocatePool, AllocatePool + 0x20, { 0x44, 0x89, 0x81 }) : 0)
+        if (const uintptr_t Store = AllocatePool && !bInlinedPool ? FindInstruction(AllocatePool, AllocatePool + 0x20, { 0x44, 0x89, 0x81 }) : 0)
         {
             const int32_t Members = *reinterpret_cast<const int32_t*>(Store + 3) - 8;
             if (Members > 0 && Members % 4 == 0 && !FindInstruction(AllocatePool, Store, { 0x44, 0x89, 0x41 }))
@@ -217,7 +258,7 @@ namespace
         // 4.4.0 (CL-4117433) has them 8 bytes in, close enough for a byte displacement: mov [rcx+10h], r8d (0x1579311),
         // where 4.4.2 has mov [rcx+110h], r8d. Up to 1.9.1 that store is mov [rcx+8], r8d, which leaves them at 0. 5.21
         // (CL-4288479) has them at +0x64 (mov [rcx+6Ch], r8d, 0x17DB48A), and its ObjObjects is chunked.
-        if (!ObjectLayout::Current.FUObjectArray_Members)
+        if (!ObjectLayout::Current.FUObjectArray_Members && !bInlinedPool)
         {
             const uintptr_t Store = AllocatePool ? FindInstruction(AllocatePool, AllocatePool + 0x20, { 0x44, 0x89, 0x41 }) : 0;
             const int32_t Members = Store ? static_cast<int8_t>(Byte(Store + 3)) - 8 : 0;
@@ -227,7 +268,7 @@ namespace
                 Log::Info(L"Object layout: FUObjectArray's members start at +0x{:X}", Members);
             }
         }
-        if (const int32_t Members = ObjectLayout::Current.FUObjectArray_Members)
+        if (const int32_t Members = ObjectLayout::Current.FUObjectArray_Members; Members || bInlinedPool)
         {
             // UE 4.21 (5.0) chunks ObjObjects: AllocateObjectPool takes its address and fills in MaxElements and
             // MaxChunks, lea rsi, [rbp+100h]; ...; mov [rsi+18h], ecx (MaxChunks); mov [rsi+10h], eax (CL-4214610
@@ -675,9 +716,22 @@ namespace
             }
             return false;
         };
-        constexpr int32_t Growth = static_cast<int32_t>(sizeof(void*));
-        if (Accesses(0x8B, Layout.UFunction_FunctionFlags) || Accesses(0x89, Layout.UFunction_Func)
-            || !Accesses(0x8B, Layout.UFunction_FunctionFlags + Growth) || !Accesses(0x89, Layout.UFunction_Func + Growth))
+        // 12.10 (CL-11883027, UE 4.25's FProperty) grows UStruct by 0x30 in all (0xC8: ChildProperties at +0x50 moves
+        // PropertiesSize and MinAlignment 8 on, ResolveFieldProperties): Bind 0x2B7EEC0 reads FunctionFlags at +0xC8 and
+        // stores Func at +0xF0, and UClass::ClassCastFlags is +0xE8 (Dumper-7). The first growth both accesses agree on.
+        if (Accesses(0x8B, Layout.UFunction_FunctionFlags) || Accesses(0x89, Layout.UFunction_Func))
+        {
+            return;
+        }
+        int32_t Growth = 0;
+        for (int32_t Candidate = static_cast<int32_t>(sizeof(void*)); Candidate <= 0x40 && !Growth; Candidate += static_cast<int32_t>(sizeof(void*)))
+        {
+            if (Accesses(0x8B, Layout.UFunction_FunctionFlags + Candidate) && Accesses(0x89, Layout.UFunction_Func + Candidate))
+            {
+                Growth = Candidate;
+            }
+        }
+        if (!Growth)
         {
             return;
         }
@@ -686,8 +740,50 @@ namespace
         {
             *Member += Growth;
         }
-        Log::Info(L"Object layout: UStruct is 8 bytes longer (UFunction::Bind +0x{:X}): UFunction::FunctionFlags +0x{:X}, Func +0x{:X}, UClass::ClassCastFlags +0x{:X}",
-            Bind - Finder::ImageBase(), Layout.UFunction_FunctionFlags, Layout.UFunction_Func, Layout.UClass_ClassCastFlags);
+        // UClass::ClassDefaultObject moves with it: 12.10's is +0x130 (12.00 +0x100), past the CDO vote's +/-0x20 around
+        // the default. The 8-byte growth of older builds keeps the default, which their votes were checked from.
+        if (Growth > static_cast<int32_t>(sizeof(void*)))
+        {
+            Layout.UClass_ClassDefaultObject += Growth;
+        }
+        Log::Info(L"Object layout: UStruct is 0x{:X} bytes longer (UFunction::Bind +0x{:X}): UFunction::FunctionFlags +0x{:X}, Func +0x{:X}, UClass::ClassCastFlags +0x{:X}",
+            Growth, Bind - Finder::ImageBase(), Layout.UFunction_FunctionFlags, Layout.UFunction_Func, Layout.UClass_ClassCastFlags);
+    }
+
+    // UE 4.25's FProperty (12.10, CL-11883027): properties are FFields, not UObjects. UStruct keeps its UFunctions in
+    // Children and its properties in ChildProperties right after it (+0x50), so PropertiesSize and MinAlignment are 8
+    // further on (+0x58, +0x5C). FField: vtable, FFieldClass* ClassPrivate +0x8, FFieldVariant Owner +0x10, Next +0x20,
+    // NamePrivate +0x28, FlagsPrivate +0x30; FProperty: ArrayDim +0x38, ElementSize +0x3C, PropertyFlags +0x40,
+    // Offset_Internal +0x4C (ObjectLayout::Properties reads it), its subclasses' members from +0x78. FFieldClass holds
+    // CastFlags at +0x10, the same CASTCLASS_ bits UClass had. Only 4.25 has FField::AddCppProperty (0x2B7D864 refers to
+    // its name; 12.00 has no such string).
+    void ResolveFieldProperties()
+    {
+        static bool bSearched = false;
+        if (bSearched)
+        {
+            return;
+        }
+        bSearched = true;
+        if (Finder::StringRefs(L"FField::AddCppProperty").empty())
+        {
+            return;
+        }
+        FObjectLayout& Layout = ObjectLayout::Current;
+        Layout.bFieldProperties = true;
+        Layout.UStruct_ChildProperties = Layout.UStruct_Children + static_cast<int32_t>(sizeof(void*));
+        Layout.UStruct_PropertiesSize += static_cast<int32_t>(sizeof(void*));
+        Layout.UStruct_MinAlignment += static_cast<int32_t>(sizeof(void*));
+        Layout.UProperty_Class = 0x08;
+        Layout.UProperty_Next = 0x20;
+        Layout.UProperty_Name = 0x28;
+        Layout.UProperty_ArrayDim = 0x38;
+        Layout.UProperty_ElementSize = 0x3C;
+        Layout.UProperty_PropertyFlags = 0x40;
+        Layout.UProperty_Offset_Internal = 0x4C;
+        Layout.UPropertyClass_CastFlags = 0x10;
+        Log::Info(L"Object layout: properties are FFields (UE 4.25 FProperty): UStruct::ChildProperties +0x{:X}, PropertiesSize +0x{:X}, MinAlignment +0x{:X}",
+            Layout.UStruct_ChildProperties, Layout.UStruct_PropertiesSize, Layout.UStruct_MinAlignment);
     }
 
     uintptr_t FindBackward(uintptr_t Reference, size_t MaxDistance, std::initializer_list<int32_t> Pattern)
@@ -2471,6 +2567,18 @@ namespace
             LogSingleton = Finder::RelativeTarget(Tail, 1, 5);
             AddOutputDevice = Finder::RelativeTarget(Tail + 16, 1, 5);
         }
+        else if (Ref)
+        {
+            // 12.10 (CL-11883027) stores the new device in its global and reloads it from there for the call: call
+            // GetGlobalLogSingleton; mov rdx, [rip+GStdOut]; mov rcx, rax; add rsp, 28h; jmp AddOutputDevice (0x5F3068).
+            const std::vector<uintptr_t> Calls = Finder::CallsTo(Finder::FunctionStart(Ref), false);
+            const uintptr_t Reload = Calls.size() == 1 ? FindInstruction(Calls.front(), Calls.front() + 0x100, { 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0x15, -1, -1, -1, -1, 0x48, 0x8B, 0xC8, 0x48, 0x83, 0xC4, -1, 0xE9 }) : 0;
+            if (Reload)
+            {
+                LogSingleton = Finder::RelativeTarget(Reload, 1, 5);
+                AddOutputDevice = Finder::RelativeTarget(Reload + 19, 1, 5);
+            }
+        }
         Require(L"GetGlobalLogSingleton", Natives::GetGlobalLogSingleton, LogSingleton);
         Require(L"FOutputDeviceRedirector::AddOutputDevice", Natives::FOutputDeviceRedirector_AddOutputDevice, AddOutputDevice);
     }
@@ -2564,6 +2672,7 @@ bool Finder::ResolveRuntime()
     ResolveNames();
     ResolveStructBaseChain();
     ResolveStructTail();
+    ResolveFieldProperties();
     ResolveObjectGlobals();
 
     // UE 4.18's FSoftObjectPath (1.10) replaces FStringAssetReference, whose name 1.1-1.9.1 hold instead.
@@ -3531,7 +3640,9 @@ namespace
             size_t NumFirstFreeStores = 0;
             ptrdiff_t BitsCleared = 0;
             uintptr_t Address = Allocate + 10;
-            for (int32_t Count = 0; Count < 48 && Address < FindOrAddEnd && !BitsCleared; ++Count)
+            // 12.10 (CL-11883027, 0x415B674) clears the bits first, at their place after the sets (and byte ptr
+            // [rbx+0C8h], 0F0h, then the sets' -1 at +0x58 and +0xA8), so the scan goes on until it has seen both.
+            for (int32_t Count = 0; Count < 48 && Address < FindOrAddEnd && !(BitsCleared && NumFirstFreeStores == 2); ++Count)
             {
                 hde64s Instruction{};
                 const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
@@ -3622,6 +3733,47 @@ namespace
                 }
             }
         }
+        // 12.10 (CL-11883027) inlines CreateDestructionInfo into NotifyActorDestroyed (0x41654D0), twice, so no call is
+        // followed by the Add. The connection's Add is still lea r8, [rsi+1Ch]; xor r9d, r9d; lea rcx, [r14+13B8h]
+        // (0x4165F50), and the inlined part starts as the function did: mov rcx, [r15+150h] (GuidCache); call
+        // AssignNewNetGUID_Server, before an "invalid NetGUID" log (the second copy's: 0x4165BD1, the log 0x4165C33;
+        // the first copy's log was moved before its load). The info is allocated in
+        // place (mov ecx, 40h; call; mov dword [rax], -1: 0x41656C2), 8 bytes longer than 12.00's.
+        ptrdiff_t InlinedDestructionInfoSize = 0;
+        if (DestroyedActorAdds == 0 && NotifyDestroyedEnd)
+        {
+            for (uintptr_t Lea = FindInstruction(NotifyDestroyed, NotifyDestroyedEnd, { 0x4C, 0x8D, -1, -1, 0x45, 0x33, 0xC9 }); Lea; Lea = FindInstruction(Lea + 1, NotifyDestroyedEnd, { 0x4C, 0x8D, -1, -1, 0x45, 0x33, 0xC9 }))
+            {
+                if ((Byte(Lea + 2) & 0xF8) == 0x40 && (Byte(Lea + 2) & 0x07) != 0x04 && (Byte(Lea + 7) & 0xFE) == 0x48 && Byte(Lea + 8) == 0x8D && (Byte(Lea + 9) & 0xF8) == 0x88
+                    && (Byte(Lea + 9) & 0x07) != 0x04)
+                {
+                    ConnectionDestroyedActors = *reinterpret_cast<const int32_t*>(Lea + 10);
+                    DestructionInfoNetGUID = Byte(Lea + 3);
+                    ++DestroyedActorAdds;
+                }
+            }
+            for (const uintptr_t Ref : DestroyedActorAdds == 1 ? Finder::StringRefs(L"CreateDestructionInfo got an invalid NetGUID for %s") : std::vector<uintptr_t>())
+            {
+                for (uintptr_t Load = Ref - 0x80; Ref >= NotifyDestroyed + 0x80 && Ref < NotifyDestroyedEnd && !CreateDestructionInfo && Load < Ref; ++Load)
+                {
+                    if ((Byte(Load) & 0xFE) == 0x48 && Byte(Load + 1) == 0x8B && (Byte(Load + 2) & 0xF8) == 0x88 && (Byte(Load + 2) & 0x07) != 0x04 && FindRawCall(Load + 7, Load + 0x20))
+                    {
+                        CreateDestructionInfo = Load;
+                    }
+                }
+                if (CreateDestructionInfo)
+                {
+                    break;
+                }
+            }
+            for (uintptr_t Size = DestroyedActorAdds == 1 ? FindInstruction(NotifyDestroyed, NotifyDestroyedEnd, { 0xB9, -1, 0x00, 0x00, 0x00, 0xE8 }) : 0; Size && !InlinedDestructionInfoSize; Size = FindInstruction(Size + 1, NotifyDestroyedEnd, { 0xB9, -1, 0x00, 0x00, 0x00, 0xE8 }))
+            {
+                if (FindInstruction(Size + 10, Size + 0x18, { 0xC7, 0x00, 0xFF, 0xFF, 0xFF, 0xFF }))
+                {
+                    InlinedDestructionInfoSize = Byte(Size + 1);
+                }
+            }
+        }
         RequireOffset(L"UNetConnection::DestroyedStartupOrDormantActors", Natives::UNetConnection_DestroyedStartupOrDormantActors, DestroyedActorAdds == 1 ? ConnectionDestroyedActors : 0);
 
         // The connection's set gets the new destruction info's NetGUID: lea r8, [rax+NetGUID] (1.9.1 0x22E4E99: +0x14;
@@ -3637,6 +3789,10 @@ namespace
                 *Offset += 8;
             }
             Natives::FActorDestructionInfo_Size += 8;
+            if (InlinedDestructionInfoSize > static_cast<ptrdiff_t>(Natives::FActorDestructionInfo_Size))
+            {
+                Natives::FActorDestructionInfo_Size = InlinedDestructionInfoSize;
+            }
         }
         else if (DestroyedActorAdds == 1 && DestructionInfoNetGUID != 0x14)
         {
@@ -3788,7 +3944,7 @@ namespace
         const uintptr_t CloseArgument = OutBunchEnd ? FindInstruction(OutBunch, OutBunchEnd, { 0x41, 0x0F, 0xB6, -1 }) : 0;
         if (CloseArgument && (Byte(CloseArgument + 3) & 0xC7) == 0xC0)
         {
-            const uint8_t Register = (Byte(CloseArgument + 3) >> 3) & 0x07;
+            uint8_t Register = (Byte(CloseArgument + 3) >> 3) & 0x07;
             uint32_t Shift = 0;
             for (uintptr_t Store = CloseArgument + 4; Store + 6 <= OutBunchEnd && !BunchClose; ++Store)
             {
@@ -3797,6 +3953,12 @@ namespace
                 if (Byte(Store) == 0xC0 && ModRm == (0xE0 | Register) && Byte(Store + 2) < 8)
                 {
                     Shift = Byte(Store + 2);
+                }
+                else if (Shift && Byte(Store) == 0x0F && ModRm == 0xB6 && (Byte(Store + 2) & 0xC7) == (0xC0 | Register) && (Byte(Store - 1) & 0xF0) != 0x40)
+                {
+                    // 12.10 (CL-11883027, 0x3F3C42E) stores the shifted flags from a copy: shl bl, 2; movzx edx, bl;
+                    // mov [rsi+0F0h], dl.
+                    Register = (Byte(Store + 2) >> 3) & 0x07;
                 }
                 else if (Byte(Store) == 0x88 && (ModRm & 0xC0) == 0x80 && ((ModRm >> 3) & 0x07) == Register && (ModRm & 0x07) != 0x04 && (!bNeedsRex || Byte(Store - 1) == 0x40))
                 {
@@ -4737,7 +4899,8 @@ namespace
         const uintptr_t GetNetDriver = NetDriverCall ? Finder::RelativeTarget(NetDriverCall, 1, 5) : 0;
         const uintptr_t FindNamedNetDriver = reinterpret_cast<uintptr_t>(Natives::UEngine_FindNamedNetDriver);
         bool bGetNetDriver = false;
-        for (uintptr_t Jump = GetNetDriver; GetNetDriver && FindNamedNetDriver && Jump + 5 <= GetNetDriver + 0x60 && !bGetNetDriver; ++Jump)
+        // 12.10 (CL-11883027) inlines GetNetDriver_Internal: the jump to FindNamedNetDriver is at +0x71 (0x3D612B1).
+        for (uintptr_t Jump = GetNetDriver; GetNetDriver && FindNamedNetDriver && Jump + 5 <= GetNetDriver + 0x80 && !bGetNetDriver; ++Jump)
         {
             bGetNetDriver = (Byte(Jump) == 0xE8 || Byte(Jump) == 0xE9) && Finder::RelativeTarget(Jump, 1, 5) == FindNamedNetDriver;
         }
@@ -6012,7 +6175,12 @@ namespace
                 const uintptr_t SubsystemLoad = AccessLoad ? FindInstruction(AccessGetter, AccessGetter + 0x60, { 0x48, 0x8B, 0x09 }) : 0;
                 const uintptr_t GetterCall = SubsystemLoad ? FindRawCall(SubsystemLoad + 3, SubsystemLoad + 0x10) : 0;
                 const uintptr_t Getter = GetterCall ? Finder::RelativeTarget(GetterCall, 1, 5) : 0;
-                const uintptr_t Read = Getter ? FindInstruction(Getter, Getter + 0x10, { 0x48, 0x8B, 0x81 }) : 0;
+                uintptr_t Read = Getter ? FindInstruction(Getter, Getter + 0x10, { 0x48, 0x8B, 0x81 }) : 0;
+                // 12.10 (CL-11883027, 0x94C2F0) reads the service into rdx after zeroing r8d: mov rdx, [rcx+2F8h] (+0x1A).
+                for (uintptr_t Load = Getter && !Read ? FindInstruction(Getter, Getter + 0x20, { 0x48, 0x8B }) : 0; Load && !Read; Load = FindInstruction(Load + 1, Getter + 0x20, { 0x48, 0x8B }))
+                {
+                    Read = (Byte(Load + 2) & 0xC7) == 0x81 ? Load : 0;
+                }
                 const int32_t Object = Read ? *reinterpret_cast<const int32_t*>(Read + 3) : 0;
                 for (uintptr_t Candidate = Read ? FindInstruction(Read + 7, Read + 0x40, { 0x48, 0x8B }) : 0; Candidate && !bService; Candidate = FindInstruction(Candidate + 1, Read + 0x40, { 0x48, 0x8B }))
                 {
@@ -7171,6 +7339,29 @@ bool Finder::ResolvePropertyCPPType()
         Natives::UProperty_GetCPPTypeIndex = VTableIndex(PropertyVTable, reinterpret_cast<void*>(PureVirtual), 0x100);
     }
 
+    // 12.10 (UE 4.25 FProperty): properties are FFields, with no CDO. FProperty::GetCPPType's PURE_VIRTUAL body
+    // (12.10 0x13936B0) fills the slot in FProperty's vtable and its abstract children's (0x5A07028, 0x5A07310,
+    // 0x6320A90, slot 0xC); the vtables start where the run of code pointers before the slot does.
+    if (Natives::UProperty_GetCPPTypeIndex < 0 && ObjectLayout::Current.bFieldProperties)
+    {
+        int32_t Agreed = -1;
+        for (void** Slot : Finder::ReadOnlySlotsHolding(FunctionOf(L"FProperty::GetCPPType")))
+        {
+            int32_t Index = 0;
+            while (Index < 0x40 && IsInText(reinterpret_cast<uintptr_t>(Slot[-Index - 1])))
+            {
+                ++Index;
+            }
+            if (Index == 0x40 || (Agreed >= 0 && Agreed != Index))
+            {
+                Agreed = -1;
+                break;
+            }
+            Agreed = Index;
+        }
+        Natives::UProperty_GetCPPTypeIndex = Agreed;
+    }
+
     if (Natives::UProperty_GetCPPTypeIndex < 0)
     {
         Log::Error(L"Finder: UProperty::GetCPPType index not found");
@@ -7203,6 +7394,19 @@ bool Finder::ResolveScriptStructCopy()
     };
 
     void** VTable = CdoVTable(L"/Script/CoreUObject.StructProperty");
+    // 12.10 (UE 4.25 FProperty): properties are FFields, so a reflected FStructProperty's own vtable (0x6327698) is
+    // used, AActor's ReplicatedMovement (FRepMovement, in every build). Its thunks are as before (InitializeValueInternal
+    // 0x2CD1CF0, DestroyValueInternal 0x2CC4EC0, CopyValuesInternal's jmp at 0x2CC4B80).
+    if (ObjectLayout::Current.bFieldProperties)
+    {
+        UClass* const ActorClass = FindObject<UClass>(nullptr, L"/Script/Engine.Actor");
+        const UProperty* const Movement = ActorClass ? ActorClass->FindPropertyByName(FName(L"ReplicatedMovement", FNAME_Find)) : nullptr;
+        VTable = Movement ? *reinterpret_cast<void** const*>(Movement) : nullptr;
+        if (!VTable)
+        {
+            Log::Error(L"Finder: FStructProperty's vtable not found (AActor {}, ReplicatedMovement {})", ActorClass != nullptr, Movement != nullptr);
+        }
+    }
     std::vector<int32_t> StructSlots;
     const int32_t ArrayDimOffset = ObjectLayout::Properties().UProperty_ArrayDim;
     for (int32_t Index = 0; VTable && Index < 0x100; ++Index)
@@ -8400,6 +8604,23 @@ bool Finder::ResolveMissionLastWaveLive()
             return true;
         }
     }
+    // 12.10 (CL-11883027, 0x1F2DA72) stores the wave first, with a move between: mov [r14+630h], ebx; mov rbx, r15;
+    // mov [r14+62Ch], edi. Taken only when no pair in order is found: the lower offset is LastTier.
+    for (uintptr_t Site = WaveCompleted; End && Site + 12 <= End; ++Site)
+    {
+        int32_t Objects[2] = {};
+        int32_t Offsets[2] = {};
+        const int32_t Length = IntStore(Site, Objects[0], Offsets[0]);
+        for (uintptr_t Next = Length ? Site + Length + 3 : 0; Next && Next <= Site + Length + 4; ++Next)
+        {
+            if (IntStore(Next, Objects[1], Offsets[1]) && Objects[0] == Objects[1] && Offsets[1] > 0x100 && Offsets[0] == Offsets[1] + 4 && Offsets[0] + 4 <= Size)
+            {
+                Natives::AFortMission_LastTier = Offsets[1];
+                Log::Info(L"Finder: AFortMission::LastTier +0x{:X} and LastWaveComplete +0x{:X} (OnWaveCompleted 0x{:X})", Offsets[1], Offsets[0], WaveCompleted - Finder::ImageBase());
+                return true;
+            }
+        }
+    }
     Log::Error(L"Finder: AFortMission::LastTier and LastWaveComplete not found (OnWaveCompleted 0x{:X}): no quest on a Horde, Storm Shield or Frostnite wave counts", WaveCompleted ? WaveCompleted - Finder::ImageBase() : 0);
     return false;
 }
@@ -8811,6 +9032,18 @@ bool Finder::ResolveQuestStatEventListenersLive(int32_t NumLists)
     else if (const uintptr_t Index = FindInstruction(Check, End, { 0x48, 0x8D, -1, -1, 0x48, 0xC1, -1, 0x04 }))
     {
         NumOffset = static_cast<ptrdiff_t>(Byte(Index + 3)) * 0x10;
+    }
+    // 12.10 (CL-11883027 0x229D420) doubles the index instead of shifting it: lea rax, [rsi+42h]; add rax, rax; cmp dword
+    // ptr [rcx+rax*8], 0 (Num at +0x420), then cmp byte ptr [rsi+rcx+8E8h], 0.
+    else if (const uintptr_t Doubled = FindInstruction(Check, End, { 0x48, 0x8D, -1, -1, 0x48, 0x03, 0xC0, 0x83, 0x3C, 0xC1, 0x00 }))
+    {
+        NumOffset = static_cast<ptrdiff_t>(Byte(Doubled + 3)) * 0x10;
+        const uintptr_t Flags = FindInstruction(Doubled, End, { 0x80, 0xBC, -1, -1, -1, -1, -1, 0x00 });
+        if (!Flags || *reinterpret_cast<const int32_t*>(Flags + 3) != NumOffset - 8 + static_cast<ptrdiff_t>(NumLists) * 0x10)
+        {
+            Log::Warning(L"Finder: UFortQuestManager's stat event lists at +0x{:X} don't end at its flags with {} lists", NumOffset - 8, NumLists);
+            NumOffset = -1;
+        }
     }
     if (NumOffset < 0x30)
     {
@@ -21707,6 +21940,16 @@ bool Finder::ResolveFortAssetManagerGameFeatures()
             const bool bRcx = (Byte(State + 7) & 0xF8) == 0xC8;
             Setter = bRcx && FindInstruction(State - 0x10, State, { 0x41, 0xB1, 0x01 }) ? Finder::RelativeTarget(State + 8, 1, 5) : 0;
         }
+        // 12.10 (CL-11883027, StartInitialLoading 0x1C95C50) has one more feature before Frontend (6 now), passes false
+        // and takes this from r15: xor r9d, r9d; mov [rax+6Ch], r14d; mov r8b, 7; mov dl, 6; mov rcx, r15; call
+        // 0x1C73520 (0x1C96FBC).
+        for (uintptr_t State = !IsInText(Setter) && End ? FindInstruction(Entry, End, { 0x41, 0xB0, 0x07, 0xB2, -1, -1, 0x8B, -1, 0xE8 }) : 0; State && !IsInText(Setter);
+             State = FindInstruction(State + 1, End, { 0x41, 0xB0, 0x07, 0xB2, -1, -1, 0x8B, -1, 0xE8 }))
+        {
+            const bool bRcx = (Byte(State + 5) & 0xFE) == 0x48 && (Byte(State + 7) & 0xF8) == 0xC8 && Byte(State + 4) < 0x10;
+            const bool bBool = FindInstruction(State - 0x10, State, { 0x41, 0xB1, 0x01 }) || FindInstruction(State - 0x10, State, { 0x45, 0x33, 0xC9 });
+            Setter = bRcx && bBool ? Finder::RelativeTarget(State + 8, 1, 5) : 0;
+        }
         if (IsInText(Setter))
         {
             Natives::UFortAssetManager_StartInitialLoadingIndex = Index;
@@ -24250,18 +24493,39 @@ bool Finder::ResolveAthenaAISystemBotManagerLive(void** VTable, void** ParentVTa
             }
         }
     }
+    // 12.10 CL-11883027 passes the manager to the link (0x15512D0: mov [rcx+200h], rdx; lea rsi, [rdx+0F18h]), which the
+    // caller (0x1551020) tail-jumps to: call [rax+150h] (GetWorld); mov rcx, rax; call <stub> (0x1551035); mov rcx, rbx;
+    // test rax, rax; jz short; mov rdx, rax; add rsp, 20h; pop rbx; jmp <link>.
+    for (uintptr_t At = Matches == 0 && PlayerBotManagerOffset > 0 ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), { 0x48, 0x8B, 0xC8, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0xCB, 0x48, 0x85, 0xC0, 0x74, -1, 0x48, 0x8B, 0xD0, 0x48, 0x83, 0xC4, -1, 0x5B, 0xE9 }) : 0; At;
+         At = FindInstruction(At + 1, Finder::TextEnd(), { 0x48, 0x8B, 0xC8, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0xCB, 0x48, 0x85, 0xC0, 0x74, -1, 0x48, 0x8B, 0xD0, 0x48, 0x83, 0xC4, -1, 0x5B, 0xE9 }))
+    {
+        const uintptr_t Target = Finder::RelativeTarget(At + 3, 1, 5);
+        const uintptr_t Link = Finder::RelativeTarget(At + 24, 1, 5);
+        if (!IsInText(Target) || Byte(Target) != 0x33 || Byte(Target + 1) != 0xC0 || Byte(Target + 2) != 0xC3 || !IsInText(Link))
+        {
+            continue;
+        }
+        // mov [rcx+PlayerBotManager], rdx, then lea r64, [rdx+disp32] of the manager's first delegate.
+        const uintptr_t Set = FindInstruction(Link, Link + 0x20, { 0x48, 0x89, 0x91, PlayerBotManagerOffset & 0xFF, (PlayerBotManagerOffset >> 8) & 0xFF, (PlayerBotManagerOffset >> 16) & 0xFF, 0x00 });
+        if (Set && (Byte(Set + 7) & 0xFB) == 0x48 && Byte(Set + 8) == 0x8D && (Byte(Set + 9) & 0xC7) == 0x82)
+        {
+            ++Matches;
+            Call = At + 3;
+            Store = Set;
+        }
+    }
     if (Matches != 1)
     {
         Log::Info(L"Finder: UAthenaAISystem::StartPlay's server bot manager link not found ({} candidates), runtime navmesh disabling keeps the bots' navigation off", Matches);
         return false;
     }
-    const uintptr_t End = Finder::FunctionEnd(Finder::FunctionStart(Call));
-    // lea r64, [rax+disp32] right after the store: the manager's first delegate.
+    const uintptr_t End = Finder::FunctionEnd(Finder::FunctionStart(Store));
+    // lea r64, [rax+disp32] right after the store (12.10: [rdx+disp32], the manager passed in): the first delegate.
     int32_t FirstDelegate = 0;
     uintptr_t FirstLea = 0;
     for (uintptr_t At = Store + 7; At + 7 <= Store + 7 + 0x10 && !FirstLea; ++At)
     {
-        if ((Byte(At) & 0xFB) == 0x48 && Byte(At + 1) == 0x8D && (Byte(At + 2) & 0xC7) == 0x80)
+        if ((Byte(At) & 0xFB) == 0x48 && Byte(At + 1) == 0x8D && ((Byte(At + 2) & 0xC7) == 0x80 || (Byte(At + 2) & 0xC7) == 0x82))
         {
             FirstLea = At;
             FirstDelegate = Disp32(At + 3);

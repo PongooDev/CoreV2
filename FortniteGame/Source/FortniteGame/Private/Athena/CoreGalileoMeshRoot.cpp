@@ -480,7 +480,7 @@ DEFINE_FUNCTION(FCoreGalileoMeshRoot::execHandleCalendarEvent)
     double TimeSinceBegin = 0.0;
     double TimeUntilEnd = 0.0;
     uint8_t* const Locals = Natives::FFrame_Locals >= 0 ? P_STACK.Locals : nullptr;
-    for (const UField* Field = Locals && CalendarHandler ? static_cast<UField*>(CalendarHandler->Children) : nullptr; Field; Field = Field->Next)
+    for (const UProperty* Field = Locals && CalendarHandler ? CalendarHandler->GetChildProperties() : nullptr; Field; Field = Field->Next)
     {
         const UProperty* Property = reinterpret_cast<const UProperty*>(Field);
         uint8_t* const Value = Locals + Property->GetOffset_ForInternal();

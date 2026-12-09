@@ -29,6 +29,15 @@ struct FObjectLayout
     int32_t UFunction_ParmsSize = 0x90;
     int32_t UFunction_ReturnValueOffset = 0x92;
     int32_t UFunction_Func = 0xB0;
+    // UE 4.25's FProperty (12.10): properties are FFields in UStruct::ChildProperties (Finder's ResolveFieldProperties).
+    // UProperty's own members below then address an FProperty: its class (an FFieldClass), Next and name sit elsewhere.
+    bool bFieldProperties = false;
+    int32_t UStruct_ChildProperties = -1;
+    int32_t UProperty_Class = 0x10;
+    int32_t UProperty_Next = 0x28;
+    int32_t UProperty_Name = 0x18;
+    // The property class's cast flags: -1 for UClass::ClassCastFlags, FFieldClass::CastFlags (+0x10) on 4.25.
+    int32_t UPropertyClass_CastFlags = -1;
     int32_t UProperty_ArrayDim = 0x30;
     int32_t UProperty_ElementSize = 0x34;
     int32_t UProperty_PropertyFlags = 0x38;

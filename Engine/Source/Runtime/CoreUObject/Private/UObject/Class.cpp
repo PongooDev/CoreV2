@@ -53,6 +53,18 @@ namespace
         UField* Found = nullptr;
         for (const UStruct* Current = Struct; Current && !Found; Current = bIncludeSuper ? Current->GetSuperStruct() : nullptr)
         {
+            if (CastFlag == CASTCLASS_UProperty)
+            {
+                for (UProperty* Property = Current->GetChildProperties(); Property; Property = Property->Next)
+                {
+                    if (Property->GetFName() == Name && Property->GetClass()->HasAnyCastFlag(CastFlag))
+                    {
+                        Found = Property;
+                        break;
+                    }
+                }
+                continue;
+            }
             for (UField* Field = Current->Children; Field; Field = Field->Next)
             {
                 if (Field->GetFName() == Name && Field->GetClass()->HasAnyCastFlag(CastFlag))
@@ -168,7 +180,7 @@ UFunction* UClass::AddNativeFunction(const wchar_t* InName, FNativeFuncPtr InPoi
     }
     Function->AddToRoot();
 
-    // Its parameters are the signature's own properties (Children), so ProcessEvent sizes its frame from them, points
+    // Its parameters are the signature's own properties (Children, ChildProperties from 12.10), so ProcessEvent sizes its frame from them, points
     // the out parameters at the caller's (FUNC_HasOutParms) and the thunk steps through them as a compiled-in one does.
     // DestructorLink stays empty: the frame's copies of the caller's parameters aren't destroyed twice.
     EFunctionFlags Flags = static_cast<EFunctionFlags>(FUNC_Final | FUNC_Native | FUNC_Public);
@@ -176,6 +188,10 @@ UFunction* UClass::AddNativeFunction(const wchar_t* InName, FNativeFuncPtr InPoi
     {
         Flags = static_cast<EFunctionFlags>(Flags | (SignatureFunction->FunctionFlags & FUNC_HasOutParms));
         Function->Children = SignatureFunction->Children;
+        if (ObjectLayout::Current.bFieldProperties)
+        {
+            *reinterpret_cast<UProperty**>(reinterpret_cast<uintptr_t>(Function) + ObjectLayout::Current.UStruct_ChildProperties) = SignatureFunction->GetChildProperties();
+        }
         Function->PropertiesSize = SignatureFunction->PropertiesSize;
         Function->MinAlignment = SignatureFunction->MinAlignment;
         Function->NumParms = SignatureFunction->NumParms;

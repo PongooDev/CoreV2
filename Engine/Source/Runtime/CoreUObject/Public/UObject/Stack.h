@@ -61,11 +61,14 @@ struct FFrame
     // The frame's local variables; a native's parameters, which ProcessEvent copied in (a delegate's: its signature's
     // parameter struct, as the broadcast passed it).
     DefineNativeMember(uint8_t*, Locals, FFrame_Locals)
-    DefineNativeMember(UField*, PropertyChainForCompiledIn, FFrame_PropertyChainForCompiledIn)
+    // A UProperty up to 12.00, an FProperty (FField) from 12.10.
+    DefineNativeMember(UProperty*, PropertyChainForCompiledIn, FFrame_PropertyChainForCompiledIn)
 
 public:
     void Step(UObject* Context, RESULT_DECL);
     void StepExplicitProperty(void* const Result, UProperty* Property);
+    // The compiled-in branch of StepCompiledIn: the next property of PropertyChainForCompiledIn.
+    void StepCompiledInChain(void* const Result);
 
     template <class TProperty>
     void StepCompiledIn(void* const Result)
@@ -76,9 +79,7 @@ public:
         }
         else
         {
-            UField* Property = PropertyChainForCompiledIn;
-            PropertyChainForCompiledIn = Property->Next;
-            StepExplicitProperty(Result, reinterpret_cast<UProperty*>(Property));
+            StepCompiledInChain(Result);
         }
     }
 };

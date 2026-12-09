@@ -198,9 +198,8 @@ DEFINE_FUNCTION(UFortMissionLibrary::execGiveMissionRewardsToPlayer)
     UFunction* Function = StaticFunction_GiveMissionRewardsToPlayer();
     std::vector<uint8_t> Parms(FMath::Max<size_t>(Function->ParmsSize, Function->GetPropertiesSize()) + sizeof(uint64_t), 0);
     Function->InitializeStruct(Parms.data());
-    for (UField* Field = static_cast<UField*>(Function->Children); Field; Field = Field->Next)
+    for (UProperty* Property = Function->GetChildProperties(); Property; Property = Property->Next)
     {
-        UProperty* Property = static_cast<UProperty*>(Field);
         if ((Property->PropertyFlags & (CPF_Parm | CPF_ReturnParm)) == CPF_Parm)
         {
             P_STACK.StepCompiledIn<UProperty>(Parms.data() + Property->GetOffset_ForInternal());

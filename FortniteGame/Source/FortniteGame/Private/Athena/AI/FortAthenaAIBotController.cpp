@@ -1751,7 +1751,7 @@ DEFINE_FUNCTION(AFortAthenaAIBotController::execCoreOnFortPlayerDied)
     UProperty* Property = P_STACK.Locals && CoreFortPlayerDiedFunction ? CoreFortPlayerDiedFunction->FindPropertyByName(FName(L"FortPlayerPawnAthena", FNAME_Find)) : nullptr;
     if (!Property && P_STACK.Locals && CoreFortPlayerDiedFunction)
     {
-        Property = static_cast<UProperty*>(static_cast<UField*>(CoreFortPlayerDiedFunction->Children));
+        Property = CoreFortPlayerDiedFunction->GetChildProperties();
     }
     if (Property && Property->ElementSize == sizeof(UObject*))
     {

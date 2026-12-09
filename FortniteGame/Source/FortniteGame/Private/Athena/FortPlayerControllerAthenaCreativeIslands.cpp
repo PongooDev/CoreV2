@@ -304,7 +304,7 @@ namespace
     {
         bool bSucceeded = false;
         uint8_t* const Locals = Natives::FFrame_Locals >= 0 ? P_STACK.Locals : nullptr;
-        for (const UField* Field = Locals && IslandSavedHandler ? static_cast<UField*>(IslandSavedHandler->Children) : nullptr; Field; Field = Field->Next)
+        for (const UProperty* Field = Locals && IslandSavedHandler ? IslandSavedHandler->GetChildProperties() : nullptr; Field; Field = Field->Next)
         {
             if (!Field->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
             {

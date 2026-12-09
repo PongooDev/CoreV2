@@ -85,9 +85,8 @@ namespace
     void StepEventParms(void* TheStack, UFunction* Function)
     {
         FEventParms Parms(Function);
-        for (UField* Field = Function ? static_cast<UField*>(Function->Children) : nullptr; Field; Field = Field->Next)
+        for (UProperty* Property = Function ? Function->GetChildProperties() : nullptr; Property; Property = Property->Next)
         {
-            UProperty* Property = static_cast<UProperty*>(Field);
             if ((Property->PropertyFlags & (CPF_Parm | CPF_ReturnParm)) == CPF_Parm)
             {
                 P_STACK.StepCompiledIn<UProperty>(Parms.GetData() + Property->GetOffset_ForInternal());
@@ -335,9 +334,8 @@ void AFortMission::BlueprintCustomHandleMissionEvent(const FFortMissionEvent& Mi
     std::vector<uint8_t> Event(EventStruct->GetStructureSize());
     EventStruct->InitializeStruct(Event.data());
     EventStruct->CopyScriptStruct(Event.data(), &MissionEvent);
-    for (UField* Field = Function->Children; Field; Field = Field->Next)
+    for (UProperty* Param = Function->GetChildProperties(); Param; Param = Param->Next)
     {
-        UProperty* Param = static_cast<UProperty*>(Field);
         UProperty* Member = (Param->PropertyFlags & CPF_Parm) ? EventStruct->FindPropertyByName(Param->GetFName()) : nullptr;
         if (Member && Member->GetSize() == Param->GetSize())
         {

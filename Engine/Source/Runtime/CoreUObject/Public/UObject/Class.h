@@ -39,6 +39,17 @@ public:
         return *reinterpret_cast<UStruct* const*>(reinterpret_cast<uintptr_t>(this) + ObjectLayout::Current.UStruct_SuperStruct);
     }
 
+    // Its own properties: ChildProperties (FFields) from UE 4.25 (12.10); before, Children, which also holds a class's
+    // UFunctions, so a walk checks each one's cast flags (UProperty::GetClass).
+    UProperty* GetChildProperties() const
+    {
+        if (ObjectLayout::Current.bFieldProperties)
+        {
+            return *reinterpret_cast<UProperty* const*>(reinterpret_cast<uintptr_t>(this) + ObjectLayout::Current.UStruct_ChildProperties);
+        }
+        return reinterpret_cast<UProperty*>(Children);
+    }
+
     int32_t GetPropertiesSize() const { return PropertiesSize; }
     int32_t GetMinAlignment() const { return MinAlignment; }
 

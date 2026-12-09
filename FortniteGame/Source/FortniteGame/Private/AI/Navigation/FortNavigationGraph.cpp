@@ -316,7 +316,10 @@ bool AFortNavigationGraph::ResolveNatives()
         const std::initializer_list<int32_t> InlinedLayout = { 0xC7, 0x43, 0x40, 0xFF, 0xFF, 0xFF, 0xFF };
         for (uintptr_t Site = FindPattern(Finder::TextBegin(), Finder::TextEnd(), InlinedLayout); Site && !bConstructPathSearch; Site = FindPattern(Site + 1, Finder::TextEnd(), InlinedLayout))
         {
-            const uintptr_t Reserve = FindPattern(Site, Site + 0x20, { 0x83, 0x7B, 0x0C, 0x40 });
+            uintptr_t Reserve = FindPattern(Site, Site + 0x20, { 0x83, 0x7B, 0x0C, 0x40 });
+            // 12.10 (CL-11883027 0x161B650, 0x1623E46) reserves without the capacity check: mov edx, 40h before the
+            // stores, then call; lea rcx, [rsi+70h]; mov [rsi+68h], rbx.
+            Reserve = Reserve ? Reserve : FindPattern(Site, Site + 0x20, { 0xE8, -1, -1, -1, -1, 0x48, 0x8D, -1, 0x70, 0x48, 0x89, -1, 0x68 });
             bConstructPathSearch = Reserve && FindPattern(Reserve, Reserve + 0x20, { 0x48, 0x89, -1, 0x68 }) && PathSearchSize == 0x90;
         }
     }

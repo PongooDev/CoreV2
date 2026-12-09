@@ -915,7 +915,7 @@ namespace
 
     int32_t FullStack(const UFortItemDefinition* ItemDefinition)
     {
-        const int32_t MaxStackSize = ItemDefinition ? static_cast<int32_t>(ItemDefinition->MaxStackSize) : 0;
+        const int32_t MaxStackSize = ItemDefinition ? ItemDefinition->GetMaxStackSize() : 0;
         return MaxStackSize > 0 ? MaxStackSize : 999;
     }
 
@@ -4306,7 +4306,7 @@ namespace
             FGameplayModifierInfo& Modifier = Modifiers[Index];
             const FGameplayAttribute& ModifiedAttribute = Modifier.Attribute;
             const FGameplayEffectModifierMagnitude& Magnitude = Modifier.ModifierMagnitude;
-            if (ModifiedAttribute.Attribute == Attribute && Modifier.ModifierOp == (Stage.bAdditive ? EGameplayModOp::GetAdditive() : EGameplayModOp::GetMultiplicitive())
+            if (ModifiedAttribute.GetUProperty() == Attribute && Modifier.ModifierOp == (Stage.bAdditive ? EGameplayModOp::GetAdditive() : EGameplayModOp::GetMultiplicitive())
                 && Magnitude.MagnitudeCalculationType == EGameplayEffectMagnitudeCalculation::GetScalableFloat() && ModifierAppliesTo(Modifier, Stage))
             {
                 return &static_cast<const FScalableFloat&>(Magnitude.ScalableFloatMagnitude);
@@ -6694,7 +6694,7 @@ namespace
     {
         UClass* Class = Object ? Object->GetClass() : nullptr;
         const UProperty* Property = Class ? Class->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        if (!Property || !Property->IsA(UObjectPropertyBase::StaticClass()) || Property->ElementSize != sizeof(UObject*))
+        if (!Property || !Property->GetClass()->HasAnyCastFlag(CASTCLASS_UObjectPropertyBase) || Property->ElementSize != sizeof(UObject*))
         {
             return nullptr;
         }

@@ -239,7 +239,7 @@ namespace
     TArray<UFortWorldItem*> AddHeroAbilityKitItem(AFortPlayerController* PlayerController, AFortInventory* Inventory, UFortWorldItemDefinition* ItemDefinition, int32_t Count, int32_t Level)
     {
         TArray<UFortWorldItem*> Added;
-        const int32_t MaxStackSize = FMath::Max(static_cast<int32_t>(ItemDefinition->MaxStackSize), 1);
+        const int32_t MaxStackSize = FMath::Max(ItemDefinition->GetMaxStackSize(), 1);
         int32_t Remaining = Count;
 
         FFortItemList& ItemList = Inventory->Inventory;

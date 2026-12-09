@@ -510,7 +510,7 @@ namespace
     // stepping (StepExplicitProperty only points at it), so it is read there, at its property's offset.
     const void* GetDelegateParameter(const FFrame& Stack, const UFunction* Function, int32_t Index)
     {
-        const UField* Field = Function ? static_cast<UField*>(Function->Children) : nullptr;
+        const UProperty* Field = Function ? Function->GetChildProperties() : nullptr;
         for (; Field && Index > 0; --Index)
         {
             Field = Field->Next;
@@ -530,7 +530,7 @@ namespace
     int32_t GetPickupMaxStackSize(const FFortItemEntry& Entry)
     {
         const UFortItemDefinition* Definition = Entry.ItemDefinition;
-        return Definition ? FMath::Max(static_cast<int32_t>(Definition->MaxStackSize), 1) : 1;
+        return Definition ? FMath::Max(Definition->GetMaxStackSize(), 1) : 1;
     }
 
     // Whether a pickup's toss is over. The toss (0x6622F0) sets TossState InProgress before it returns, but AtRest only
@@ -1657,7 +1657,7 @@ void AFortPickup::BroadcastOnPickup()
     // in that order. Another shape is left alone.
     const UProperty* Parameters[4] = {};
     int32_t Count = 0;
-    for (const UField* Field = static_cast<UField*>(Signature->Children); Field; Field = Field->Next)
+    for (const UProperty* Field = Signature->GetChildProperties(); Field; Field = Field->Next)
     {
         if (Count < 4)
         {

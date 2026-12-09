@@ -268,6 +268,21 @@ bool UFortWorldItemDefinition::ServerExecute(const UFortItem* Item, AFortPlayerC
     return reinterpret_cast<FServerExecute>((*reinterpret_cast<void* const* const*>(this))[Natives::UFortWorldItemDefinition_ServerExecuteIndex])(this, Item, Controller);
 }
 
+int32_t UFortItemDefinition::GetMaxStackSize() const
+{
+    if (Member_MaxStackSize.IsAvailable())
+    {
+        return MaxStackSize;
+    }
+    static Reflection::FMemberInfo ScalableMaxStackSize{ &UFortItemDefinition::StaticReflectionOwner, TEXT("MaxStackSize"), 0, Reflection::EMemberKind::Struct, &FScalableFloat::StaticReflectionOwner };
+    if (!ScalableMaxStackSize.IsAvailable())
+    {
+        return 1;
+    }
+    const auto* Bytes = reinterpret_cast<const uint8_t*>(this);
+    return static_cast<int32_t>(reinterpret_cast<const FScalableFloat*>(Bytes + ScalableMaxStackSize.GetOffsetChecked())->GetValueAtLevel(0.0f));
+}
+
 ptrdiff_t UFortAmmoItemDefinition::RegenCooldownOffset()
 {
     // 6.30 (CL-4573096) makes RegenCooldown an FScalableFloat, whose Value comes first: the offset is the same field.
@@ -430,7 +445,7 @@ int32_t UFortWorldItem::GetMaxStackRegen()
         return CallVirtual<int32_t>(this, Natives::UFortWorldItem_GetMaxStackRegenIndex);
     }
     const UFortItemDefinition* Definition = static_cast<FFortItemEntry&>(ItemEntry).ItemDefinition;
-    return Definition ? static_cast<int32_t>(Definition->MaxStackSize) : 0;
+    return Definition ? Definition->GetMaxStackSize() : 0;
 }
 
 ptrdiff_t UFortWorldItem::ItemEntryOffset()

@@ -3,6 +3,7 @@
 #include "AttributeSet.h"
 #include "Containers/UnrealString.h"
 #include "Engine/DataTable.h"
+#include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
@@ -105,6 +106,9 @@ class UFortItemDefinition : public UObject
 public:
     DefineUProperty(EFortItemType, ItemType)
     DefineUProperty(int32_t, MaxStackSize)
+    // 12.10 (CL-11883027) makes MaxStackSize an FScalableFloat, whose Value comes first. Read it through here, not
+    // MaxStackSize (21.40: the virtual GetMaxStackSize(UAbilitySystemComponent*), slot 127, evaluates the float).
+    int32_t GetMaxStackSize() const;
     DefineBitfieldUProperty(bAllowMultipleStacks)
     DefineBitfieldUProperty(bInventorySizeLimited)
     DefineUProperty(FGameplayTagContainer, GameplayTags)

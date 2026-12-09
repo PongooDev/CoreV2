@@ -625,7 +625,7 @@ namespace
     float* FloatOf(UStruct* Struct, void* Data, const wchar_t* Name)
     {
         UProperty* Property = Struct && Data ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && Property->ElementSize == 4 && Property->GetClass()->GetName().ToStdString() == L"FloatProperty"
+        return Property && Property->ElementSize == 4 && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UFloatProperty)
             ? reinterpret_cast<float*>(static_cast<uint8_t*>(Data) + Property->GetOffset_ForInternal()) : nullptr;
     }
 
@@ -943,7 +943,7 @@ namespace
             return false;
         }
         const uint8_t* Value = Row + Property->GetOffset_ForInternal();
-        const bool bInt = Property->GetClass()->GetName().ToStdString() == L"IntProperty";
+        const bool bInt = Property->GetClass()->HasAnyCastFlag(CASTCLASS_UIntProperty);
         OutValue = bInt ? static_cast<float>(*reinterpret_cast<const int32_t*>(Value)) : *reinterpret_cast<const float*>(Value);
         return true;
     }
@@ -1774,8 +1774,8 @@ namespace
             return Default;
         }
         const uint8_t* Value = reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal();
-        const std::wstring Type = Property->GetClass()->GetName().ToStdString();
-        return Type == L"IntProperty" ? static_cast<float>(*reinterpret_cast<const int32_t*>(Value)) : Type == L"FloatProperty" ? *reinterpret_cast<const float*>(Value) : Default;
+        const FFieldClass* Type = Property->GetClass();
+        return Type->HasAnyCastFlag(CASTCLASS_UIntProperty) ? static_cast<float>(*reinterpret_cast<const int32_t*>(Value)) : Type->HasAnyCastFlag(CASTCLASS_UFloatProperty) ? *reinterpret_cast<const float*>(Value) : Default;
     }
 
     // An object (a montage) of Object by its property's name, or of a struct property of it (Name.Inner), and a float
@@ -1790,7 +1790,7 @@ namespace
         const uint8_t* Value = reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal();
         if (Inner)
         {
-            UScriptStruct* Struct = Property->GetClass()->GetName().ToStdString() == L"StructProperty" ? static_cast<UStructProperty*>(Property)->Struct : nullptr;
+            UScriptStruct* Struct = Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) ? static_cast<UStructProperty*>(Property)->Struct : nullptr;
             UProperty* InnerProperty = Struct ? Struct->FindPropertyByName(FName(Inner, FNAME_Find)) : nullptr;
             UProperty* RateProperty = Struct && RateName ? Struct->FindPropertyByName(FName(RateName, FNAME_Find)) : nullptr;
             if (!InnerProperty)
@@ -4594,7 +4594,7 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     {
         Info->Shield = 100.0f;
     }
-    Info->MaxStackSize = std::max(static_cast<int32_t>(Definition->MaxStackSize), 1);
+    Info->MaxStackSize = std::max(Definition->GetMaxStackSize(), 1);
     // The Slurp Juice (GA_Athena_PurpleStuff, HealingAmount 1) heals over time through its own effect: not one of these.
     if (Info->Health < 5.0f && Info->Shield < 5.0f)
     {
@@ -4621,7 +4621,7 @@ bool FCoreAthenaBotController::WantsPickup(UFortItemDefinition* Definition, bool
     // (CoreV2 #252: searched houses kept their floor loot).
     if (const int32_t Kind = MaterialKindOf(Definition); Kind >= 0)
     {
-        return Materials[Kind] < std::max(static_cast<int32_t>(Definition->MaxStackSize), 1);
+        return Materials[Kind] < std::max(Definition->GetMaxStackSize(), 1);
     }
     // Ammo for its guns, a reserve of 120; with a free weapon slot, a little of the other kinds too, for the gun it
     // finds next (a player sweeps an ammo box's spill whole).
@@ -5695,7 +5695,7 @@ void FCoreAthenaBotController::PlayWeaponImpactCue(AFortWeapon* Weapon, const FV
         // ability without one sends GameplayCue.Impact.Physical, as GA_Ranged_GenericDamage does.
         FName Tag;
         UProperty* ContainersProperty = Ability->GetClass()->FindPropertyByName(FName(L"EffectContainers", FNAME_Find));
-        if (ContainersProperty && ImpactCuesProperty && ContainersProperty->GetClass()->GetName().ToStdString() == L"StructProperty" && static_cast<UStructProperty*>(ContainersProperty)->Struct == ContainerStruct)
+        if (ContainersProperty && ImpactCuesProperty && ContainersProperty->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) && static_cast<UStructProperty*>(ContainersProperty)->Struct == ContainerStruct)
         {
             for (int32_t Index = 0; Index < ContainersProperty->ArrayDim && Tag.IsNone(); ++Index)
             {
@@ -6707,7 +6707,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
     else if (const int32_t Kind = MaterialKindOf(Definition); Kind >= 0)
     {
         // Up to the stack; the rest stays on the floor.
-        const int32_t MaxStack = std::max(static_cast<int32_t>(Definition->MaxStackSize), 1);
+        const int32_t MaxStack = std::max(Definition->GetMaxStackSize(), 1);
         const int32_t Taken = std::min(Count, std::max(MaxStack - Materials[Kind], 0));
         Materials[Kind] += Taken;
         if (Taken < Count)
@@ -8596,7 +8596,7 @@ void FCoreAthenaBotController::OnResourcesHarvested(ABuildingSMActor* Building, 
         return;
     }
     // A player's materials stop at the item's stack size (999 on 3.x).
-    const int32_t MaxStack = ResourceItem->MaxStackSize > 0 ? static_cast<int32_t>(ResourceItem->MaxStackSize) : 999;
+    const int32_t MaxStack = ResourceItem->GetMaxStackSize() > 0 ? ResourceItem->GetMaxStackSize() : 999;
     Materials[Kind] = std::min(Materials[Kind] + Count, MaxStack);
     SyncSpectatorInventory();
     static int32_t Logged = 0;

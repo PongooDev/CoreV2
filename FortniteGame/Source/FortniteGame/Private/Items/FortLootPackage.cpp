@@ -613,7 +613,7 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
             UE_LOG(LogFortLoot, Verbose, TEXT("Dropping %s (Count: %i, CountMultiplier: %i, ItemLevel: %i"), *ItemDefinition->GetName(), static_cast<int32_t>(Selected->Count), CountMultiplier, ItemLevel);
 
             int32_t Remaining = Selected->Count * CountMultiplier;
-            const int32_t MaxStackSize = FMath::Max(static_cast<int32_t>(ItemDefinition->MaxStackSize), 1);
+            const int32_t MaxStackSize = FMath::Max(ItemDefinition->GetMaxStackSize(), 1);
             while (Remaining > 0)
             {
                 const int32_t StackCount = FMath::Min(Remaining, MaxStackSize);

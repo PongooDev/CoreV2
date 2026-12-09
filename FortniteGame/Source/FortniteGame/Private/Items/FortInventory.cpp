@@ -245,7 +245,7 @@ int32_t AFortInventory::GetMaxStackSize(const UFortItemDefinition* ItemDefinitio
     }
     if (!Natives::AFortInventory_GetMaxStackSize && !Finder::ResolveBackpackLive(AFortPickup::PrimaryPickupItemEntryOffset(), UFortWorldItem::ItemEntryOffset()))
     {
-        return FMath::Max(static_cast<int32_t>(ItemDefinition->MaxStackSize), 1);
+        return FMath::Max(ItemDefinition->GetMaxStackSize(), 1);
     }
     if (Natives::AFortInventory_bControllerLimits)
     {

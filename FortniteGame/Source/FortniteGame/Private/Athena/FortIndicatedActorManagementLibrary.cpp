@@ -92,6 +92,12 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToInd
     P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
     TStructArray<FIndicatedActorDataWithFilter> Z_Param_IndicatedActorFilterDatas;
     P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_IndicatedActorFilterDatas);
+    // 12.10 (CL-11883027) adds bool bAddAsUnique; the component's add keeps one entry per actor and type anyway.
+    static const bool bTakesAddAsUnique = FindStaticFunction_AddActorsInRadiusToIndicatedList()->FindPropertyByName(FName(L"bAddAsUnique", FNAME_Find)) != nullptr;
+    if (bTakesAddAsUnique)
+    {
+        P_GET_UBOOL(Z_Param_bAddAsUnique);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     AddActorsInRadiusToIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActorFilterDatas);
@@ -106,6 +112,12 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToIndicatedLi
     P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_IndicatedActors);
     FStructOnScope Z_Param_IndicatedActorData(FIndicatedActorData::StaticStruct());
     P_STACK.StepCompiledIn<UStructProperty>(Z_Param_IndicatedActorData.GetStructMemory());
+    // 12.10 (CL-11883027) adds bool bAddAsUnique, as for the component's.
+    static const bool bTakesAddAsUnique = FindStaticFunction_AddActorsToIndicatedList()->FindPropertyByName(FName(L"bAddAsUnique", FNAME_Find)) != nullptr;
+    if (bTakesAddAsUnique)
+    {
+        P_GET_UBOOL(Z_Param_bAddAsUnique);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     AddActorsToIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()));

@@ -207,6 +207,13 @@ DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActors
     P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_IndicatedActors);
     FStructOnScope Z_Param_IndicatedActorData(FIndicatedActorData::StaticStruct());
     P_STACK.StepCompiledIn<UStructProperty>(Z_Param_IndicatedActorData.GetStructMemory());
+    // 12.10 (CL-11883027) adds bool bAddAsUnique. Core's add already replaces an actor's entry of the same type, so the
+    // list stays unique either way; the parameter is only stepped.
+    static const bool bTakesAddAsUnique = FindStaticFunction_AddActorsToIndicatedList()->FindPropertyByName(FName(L"bAddAsUnique", FNAME_Find)) != nullptr;
+    if (bTakesAddAsUnique)
+    {
+        P_GET_UBOOL(Z_Param_bAddAsUnique);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->AddActorsToIndicatedList(Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()));

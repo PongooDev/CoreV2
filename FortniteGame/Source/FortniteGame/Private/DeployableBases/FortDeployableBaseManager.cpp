@@ -212,8 +212,9 @@ namespace
             Natives.WorldInitialization = Target && Finder::FunctionStart(Target) == Target && SetsWorldInitialized(Target) ? Target : 0;
         }
         // 10.10 (CL-7955722 0x1B18B40, 0x57 bytes) calls Super's first and finds the manager through two calls before it
-        // calls the manager's (0x1B18B85 -> 0x1B2C640).
-        for (uintptr_t Site = Finish; FinishEnd > Finish && FinishEnd - Finish <= 0x80 && Site + 5 <= FinishEnd && !Natives.WorldInitialization; ++Site)
+        // calls the manager's (0x1B18B85 -> 0x1B2C640). 12.10 (CL-11883027 0x2331C60) is 0x8F bytes: the manager's call is
+        // at 0x2331CD5 (-> 0x23430D0), before the tail jump to Super's.
+        for (uintptr_t Site = Finish; FinishEnd > Finish && FinishEnd - Finish <= 0xC0 && Site + 5 <= FinishEnd && !Natives.WorldInitialization; ++Site)
         {
             const uintptr_t Target = CodeByte(Site) == 0xE8 ? Finder::RelativeTarget(Site, 1, 5) : 0;
             Natives.WorldInitialization = Target && Finder::FunctionStart(Target) == Target && SetsWorldInitialized(Target) ? Target : 0;

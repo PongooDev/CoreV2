@@ -1114,16 +1114,19 @@ namespace
 
     // The bAthenaUpdateObjectiveOncePerMatch quests (5.40) a quest manager moved in the current match, by definition
     // name, the match being its world's game mode (a server reloads its map for the next match, and a player who plays
-    // it again may keep the quest manager).
+    // it again may keep the quest manager). ObjectiveCompletions: every objective the match moved and by how much, for
+    // the end-of-match ClientQuestsUpdated (Core saves the progress during the match, so PendingChanges no longer holds
+    // the whole match at its end).
     struct FQuestsUpdatedThisMatch
     {
         FWeakObjectPtr QuestManager;
         FWeakObjectPtr GameMode;
         TArray<FName> QuestNames;
+        FStatCounts ObjectiveCompletions;
     };
     TArray<FQuestsUpdatedThisMatch> QuestsUpdatedThisMatch;
 
-    TArray<FName>& QuestsUpdatedThisMatchOf(UFortQuestManager* QuestManager, UObject* GameMode)
+    FQuestsUpdatedThisMatch& MatchQuestUpdatesOf(UFortQuestManager* QuestManager, UObject* GameMode)
     {
         for (int32_t Index = QuestsUpdatedThisMatch.Num() - 1; Index >= 0; --Index)
         {
@@ -1142,12 +1145,32 @@ namespace
                 {
                     Entry.GameMode = WeakGameMode;
                     Entry.QuestNames.Reset();
+                    Entry.ObjectiveCompletions.Reset();
                 }
-                return Entry.QuestNames;
+                return Entry;
             }
         }
-        const int32_t Index = QuestsUpdatedThisMatch.Add(FQuestsUpdatedThisMatch{ WeakQuestManager, WeakGameMode, {} });
-        return QuestsUpdatedThisMatch[Index].QuestNames;
+        const int32_t Index = QuestsUpdatedThisMatch.Add(FQuestsUpdatedThisMatch{ WeakQuestManager, WeakGameMode, {}, {} });
+        return QuestsUpdatedThisMatch[Index];
+    }
+
+    TArray<FName>& QuestsUpdatedThisMatchOf(UFortQuestManager* QuestManager, UObject* GameMode)
+    {
+        return MatchQuestUpdatesOf(QuestManager, GameMode).QuestNames;
+    }
+
+    void NoteObjectiveCompletionThisMatch(UFortQuestManager* QuestManager, UObject* GameMode, const FString& StatName, int32_t Count)
+    {
+        FStatCounts& Completions = MatchQuestUpdatesOf(QuestManager, GameMode).ObjectiveCompletions;
+        for (TPair<FString, int32_t>& Completion : Completions)
+        {
+            if (Completion.Key.Equals(StatName, ESearchCase::IgnoreCase))
+            {
+                Completion.Value += Count;
+                return;
+            }
+        }
+        Completions.Add({ StatName, Count });
     }
 
     // The TimeElapsed objectives a player's quest manager moved in a mission. True the first time.
@@ -2307,10 +2330,16 @@ namespace
                 {
                     Processed.Add(BackendName);
                     Entry = &AddPending(This, StatName);
-                    Entry->Count = Entry->Count + (bOncePerMatch ? 1 : Count);
+                    const int32_t Added = bOncePerMatch ? 1 : Count;
+                    Entry->Count = Entry->Count + Added;
                     if (bOncePerMatch && UpdatedThisMatch)
                     {
                         UpdatedThisMatch->Add(Definition->GetFName());
+                    }
+                    if (Cast<AFortPlayerControllerAthena>(PlayerController))
+                    {
+                        UWorld* World = PlayerController->GetWorld();
+                        NoteObjectiveCompletionThisMatch(This, World ? reinterpret_cast<UObject*>(World->GetAuthGameMode()) : nullptr, StatName, Added);
                     }
                 }
                 if (!Entry)
@@ -3115,6 +3144,90 @@ int32_t UFortPlayerControllerAthenaXPComponent::GetRestedXPAccum() const
 #else
     return 0;
 #endif
+}
+
+// 11.00+: the end-of-match screen's medals and quests come from two NetClient RPCs whose sender went with the server code
+// (12.00: NAME_ClientMedalsRecived is referenced only by its initializer, no build on hand calls either). Their
+// implementations are intact (12.00 vtable +0x438 0x...9040B6B0: each medal into MedalsEarned (+0x360), broadcast +0x238;
+// +0x428 0x...9040B7D0: each objective's StatName looked up in the quest manager, its quests into QuestsUpdated (+0x370),
+// broadcast +0x250). Their readers are UAthenaPunchCard 0x...932FF020 only at PunchCardLocation EndGame, which places the
+// medals on the daily punch card, and UEndOfMatchQuestUpdateWidget 0x...93305010. Epic's call site isn't in any build:
+// best guess, the server sent both as the player's match report went to MCP (EndBattleRoyaleGame, whose Medals are the
+// medal accolades) with the quest manager's PendingChanges (the parameter is PendingQuestChanges), so Core sends them as
+// its backend answers the player's match results, before ClientSendEndBattleRoyaleMatchForPlayer.
+void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedalsAndQuests(UFortQuestManager* QuestManager)
+{
+#if WITH_SERVER_CODE
+    if (FindStaticFunction_ClientMedalsRecived() && FAthenaAccolades::StaticStruct() && EFortAccoladeType::StaticEnum())
+    {
+        const uint8_t Medal = EFortAccoladeType::GetMedal();
+        TStructArray<FAthenaAccolades> Medals;
+        const TStructArray<FAthenaAccolades>& Accolades = PlayerAccolades;
+        for (int32_t Index = 0; Index < Accolades.Num(); ++Index)
+        {
+            UFortAccoladeItemDefinition* Definition = Accolades[Index].AccoladeDef;
+            if (Definition && Definition->GetAccoladeType() == Medal)
+            {
+                FAthenaAccolades::StaticStruct()->CopyScriptStruct(&Medals.AddDefaulted(), &Accolades[Index]);
+            }
+        }
+        if (Medals.Num() > 0)
+        {
+            ClientMedalsRecived(Medals);
+        }
+        Log::Info(L"XP events: {} earned {} medal(s) this match (ClientMedalsRecived)", GetOuter() ? GetOuter()->GetName().ToStdString() : std::wstring(), Medals.Num());
+        Medals.Empty();
+    }
+
+    UObject* GameMode = QuestManager && GetOuter() ? reinterpret_cast<UObject*>(AFortGameModeAthena::GetCurrent(GetOuter())) : nullptr;
+    if (GameMode && FindStaticFunction_ClientQuestsUpdated() && FFortQuestObjectiveCompletion::StaticStruct())
+    {
+        const FStatCounts& Completions = MatchQuestUpdatesOf(QuestManager, GameMode).ObjectiveCompletions;
+        TStructArray<FFortQuestObjectiveCompletion> PendingQuestChanges;
+        for (const TPair<FString, int32_t>& Completion : Completions)
+        {
+            FFortQuestObjectiveCompletion& Change = PendingQuestChanges.AddDefaulted();
+            Change.StatName = Completion.Key;
+            Change.Count = Completion.Value;
+        }
+        if (PendingQuestChanges.Num() > 0)
+        {
+            ClientQuestsUpdated(PendingQuestChanges);
+        }
+        Log::Info(L"XP events: {} moved {} objective(s) this match (ClientQuestsUpdated)", GetOuter() ? GetOuter()->GetName().ToStdString() : std::wstring(), PendingQuestChanges.Num());
+        PendingQuestChanges.Empty();
+    }
+#endif
+}
+
+void UFortPlayerControllerAthenaXPComponent::ClientMedalsRecived(const TStructArray<FAthenaAccolades>& Medals)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientMedalsRecived(), true);
+    TStructArray<FAthenaAccolades>* Parameter = static_cast<TStructArray<FAthenaAccolades>*>(Params.GetAddress(L"Medals"));
+    if (!Parameter)
+    {
+        return;
+    }
+    for (int32_t Index = 0; Index < Medals.Num(); ++Index)
+    {
+        FAthenaAccolades::StaticStruct()->CopyScriptStruct(&Parameter->AddDefaulted(), &Medals[Index]);
+    }
+    Params.Call(this);
+}
+
+void UFortPlayerControllerAthenaXPComponent::ClientQuestsUpdated(const TStructArray<FFortQuestObjectiveCompletion>& PendingQuestChanges)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientQuestsUpdated(), true);
+    TStructArray<FFortQuestObjectiveCompletion>* Parameter = static_cast<TStructArray<FFortQuestObjectiveCompletion>*>(Params.GetAddress(L"PendingQuestChanges"));
+    if (!Parameter)
+    {
+        return;
+    }
+    for (int32_t Index = 0; Index < PendingQuestChanges.Num(); ++Index)
+    {
+        FFortQuestObjectiveCompletion::StaticStruct()->CopyScriptStruct(&Parameter->AddDefaulted(), &PendingQuestChanges[Index]);
+    }
+    Params.Call(this);
 }
 
 UFortItemDefinition* UFortQuestItem::GetQuestDefinition() const

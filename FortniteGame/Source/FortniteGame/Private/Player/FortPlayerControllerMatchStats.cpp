@@ -17,6 +17,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Logging/LogMacros.h"
 #include "ObjectLayout.h"
+#include "Quests/FortQuestManager.h"
 #include "StatManager.h"
 #include "Templates/Casts.h"
 
@@ -442,6 +443,13 @@ void AFortPlayerController::SendEndBattleRoyaleMatchForPlayer(const std::string&
     {
         XPComponent->OnMatchResultsReported(ProfileRevision);
         UE_LOG(LogFortMatchStats, Log, TEXT("SendEndBattleRoyaleMatchForPlayer: %s's match report completed at athena revision %lld"), *GetName(), ProfileRevision);
+    }
+    // 11.00+: the end-of-match screen's medals (punch card) and quest updates (FortQuestManager.cpp).
+    if (UFortPlayerControllerAthenaXPComponent* MatchXPComponent = UFortPlayerControllerAthenaXPComponent::IsAvailable()
+        ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr)
+    {
+        UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(MyPlayerInfo);
+        MatchXPComponent->SendEndOfMatchMedalsAndQuests(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
     }
     UScriptStruct* ResultStruct = FAthenaRewardResult::IsReflected() && !RewardResultJson.empty() ? FAthenaRewardResult::StaticStruct() : nullptr;
     if (!ResultStruct)

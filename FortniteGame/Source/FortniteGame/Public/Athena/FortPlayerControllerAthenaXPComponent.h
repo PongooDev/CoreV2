@@ -73,6 +73,7 @@ public:
 };
 
 class UFortQuestManager;
+struct FFortQuestObjectiveCompletion;
 
 // 11.00: the player controller's XP in the match (AFortPlayerControllerAthena::XPComponent). Its OnXPEvent (intact, bound
 // to the quest manager's OnObjectiveStatXPGranted) replicates the event's popup (EventArray) and, for an accolade the
@@ -89,6 +90,9 @@ class UFortPlayerControllerAthenaXPComponent : public UObject
     DefineUFunction(QuestObjectiveUpdated)
     // Intact (12.00 0x...418A90): the player state's SeasonLevelUIDisplay from the controller's AthenaProfile level stat.
     DefineUFunction(OnProfileUpdated)
+    // 11.00+ NetClient RPCs with no sender in any build on hand (see SendEndOfMatchMedalsAndQuests).
+    DefineUFunction(ClientMedalsRecived)
+    DefineUFunction(ClientQuestsUpdated)
 
 public:
     DefineUStructArrayProperty(FAthenaAccolades, PlayerAccolades)
@@ -110,6 +114,11 @@ public:
     // Server: the Supercharged XP the match's XP events took (EndBattleRoyaleGame's RestedXPAccum); TotalXpEarned
     // includes it.
     int32_t GetRestedXPAccum() const;
+
+    // Server, as the player's match ends: the match's medals and quest progress for the end-of-match screen.
+    void SendEndOfMatchMedalsAndQuests(UFortQuestManager* QuestManager);
+    void ClientMedalsRecived(const TStructArray<FAthenaAccolades>& Medals);
+    void ClientQuestsUpdated(const TStructArray<FFortQuestObjectiveCompletion>& PendingQuestChanges);
 
     // Server: MCP answered the player's EndBattleRoyaleGame (Core: the backend's answer to battleroyale/recordresults),
     // with the athena profile's revision after it. The intact native (11.00 CL-9562734 RVA 0x13987C0) stores it in the

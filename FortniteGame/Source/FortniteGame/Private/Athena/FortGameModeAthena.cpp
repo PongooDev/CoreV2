@@ -1149,7 +1149,7 @@ namespace
             }
         }
         Log::Info(L"Tournament: {} reported players' stats are final in {}, {} told (ClientNotifyTournamentStatsFinal)", Reported.Num(),
-            Playlist->PlaylistNameText(), Told);
+            *Playlist->PlaylistNameText(), Told);
     }
 
     // Whether the death the player state holds is still the one NoteWarmupDeath or NoteRespawnDeath saw (same eliminator,
@@ -3807,7 +3807,7 @@ namespace
             if (Locked > 0)
             {
                 Log::Info(L"Match abandon: the build ran the process for {} though it is off; its {} players in short teams are TeamLocked, so they stay",
-                    Playlist->PlaylistNameText(), Locked);
+                    *Playlist->PlaylistNameText(), Locked);
             }
             return;
         }
@@ -4218,7 +4218,7 @@ void AFortGameModeAthena::ReportGamePhaseStep(const wchar_t* Event)
 
     UFortPlaylistAthena* Playlist = AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
     const FString StartUp = Playlist && UFortPlaylistAthena::HasSafeZoneStartUp()
-        ? FString::Printf(TEXT("; %s's SafeZoneStartUp %d"), Playlist->PlaylistNameText().c_str(), static_cast<int32_t>(static_cast<uint8_t>(Playlist->SafeZoneStartUp))) : FString();
+        ? FString::Printf(TEXT("; %s's SafeZoneStartUp %d"), *Playlist->PlaylistNameText(), static_cast<int32_t>(static_cast<uint8_t>(Playlist->SafeZoneStartUp))) : FString();
     Log::Info(L"Battle Royale: the timer's step is {} with {:.0f} s left ({}), phase {}, at {:.1f} s: {}{}{}", GameState->GamePhaseStep.ToString(),
         static_cast<float>(GameState->GamePhaseStepTimeRemaining), Event, GameState->GamePhase.ToString(), Now, *Circle, *Bus, *StartUp);
 #endif
@@ -4319,7 +4319,7 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
         if (ModeMutators > 0 || StateMutators > 0)
         {
             UFortPlaylistAthena* Playlist = GameState->GetCurrentPlaylist();
-            Log::Info(L"PLAYLIST: {}'s mutators: {} answer for the game mode, {} for the game state{}", Playlist ? Playlist->PlaylistNameText().c_str() : L"the playlist",
+            Log::Info(L"PLAYLIST: {}'s mutators: {} answer for the game mode, {} for the game state{}", Playlist ? *Playlist->PlaylistNameText() : L"the playlist",
                 ModeMutators, StateMutators, AFortGameStateAthena::HasAllowRespawning() ? (GameState->bAllowRespawning ? L"; bAllowRespawning is set" : L"; bAllowRespawning isn't set") : L"");
         }
         if (AFortAthenaMutator_DadBro* const DadBro = AFortAthenaMutator_DadBro::GetCurrent(this))
@@ -4346,7 +4346,7 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
                 static const bool bConfigured = *Enable;
                 *Enable = bConfigured && MatchPlaylist->IsShowdownPlaylist();
                 Log::Info(L"Match abandon: the process is {} for {} (configured {}; its dialog is the Showdown HUD's)", *Enable ? L"on" : L"off",
-                    MatchPlaylist->PlaylistNameText(), bConfigured ? L"on" : L"off");
+                    *MatchPlaylist->PlaylistNameText(), bConfigured ? L"on" : L"off");
             }
         }
         // 6.10's in-game tournaments (CoreV2 #418): a Showdown playlist's match is a tournament's, once, as it loads.
@@ -4355,7 +4355,7 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
         {
             Log::Info(L"Tournament: {} is a tournament's playlist: each team's eliminations go to its players as they grow (ClientReportTeamKill), its stats once "
                 L"its match is reported ({}), and its placement as the game state's TeamsLeft and the players' Place replicate",
-                Playlist->PlaylistNameText(), AFortPlayerStateAthena::FindStaticFunction_ClientNotifyTournamentStatsFinal()
+                *Playlist->PlaylistNameText(), AFortPlayerStateAthena::FindStaticFunction_ClientNotifyTournamentStatsFinal()
                     ? L"ClientNotifyTournamentStatsFinal" : L"this build has no ClientNotifyTournamentStatsFinal");
         }
     }

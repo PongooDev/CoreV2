@@ -123,7 +123,7 @@ std::wstring AFortAthenaMutator_Bots::DescribeSpawningInfos() const
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
     const int32_t MaxPlayers = Playlist && UFortPlaylistAthena::HasMaxPlayers() ? static_cast<int32_t>(Playlist->MaxPlayers) : 0;
-    const std::wstring Name = Playlist ? Playlist->PlaylistNameText() : std::wstring(L"no playlist");
+    const std::wstring Name = Playlist ? Playlist->PlaylistNameText().ToStdString() : std::wstring(L"no playlist");
     if (AssignedPlayers == 0)
     {
         return std::format(L"spawns no bots on {}: the match has no assigned players", Name);

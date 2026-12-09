@@ -397,7 +397,7 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
     {
         LoggedFor = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
         Log::Info(L"Battle Royale bots: {} shares its bots out over {}'s {} teams of {}, in squads of {} ({} with room now, the first bot joins {})", reinterpret_cast<UObject*>(this)->GetName().ToStdString(),
-            Playlist->PlaylistNameText(), static_cast<int32_t>(Playlist->MaxTeamCount), static_cast<int32_t>(Playlist->MaxTeamSize), static_cast<int32_t>(Playlist->MaxSquadSize), TeamsWithRoom,
+            *Playlist->PlaylistNameText(), static_cast<int32_t>(Playlist->MaxTeamCount), static_cast<int32_t>(Playlist->MaxTeamSize), static_cast<int32_t>(Playlist->MaxSquadSize), TeamsWithRoom,
             NextTeam ? EFortTeam{ static_cast<uint8_t>(NextTeam->Team) }.ToString() : std::wstring(L"the team the build finds"));
     }
     if (!NextTeam)

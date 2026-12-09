@@ -8,19 +8,19 @@
 
 #include <cwchar>
 
-std::wstring UFortPlaylist::PlaylistNameText() const
+FString UFortPlaylist::PlaylistNameText() const
 {
     if (Member_PlaylistName.IsAvailable())
     {
-        return static_cast<FName>(PlaylistName).ToStdString();
+        return static_cast<FName>(PlaylistName).ToString();
     }
     // 3.5 to 4.2 keep PlaylistName on UFortPlaylistAthena, an FName there too (4.1 +0x188).
     UClass* AthenaClass = UFortPlaylistAthena::StaticClass();
     if (AthenaClass && UFortPlaylistAthena::HasPlaylistName() && IsA(AthenaClass))
     {
-        return static_cast<FName>(static_cast<const UFortPlaylistAthena*>(this)->PlaylistName).ToStdString();
+        return static_cast<FName>(static_cast<const UFortPlaylistAthena*>(this)->PlaylistName).ToString();
     }
-    return std::wstring(L"none");
+    return FString(L"none");
 }
 
 TArray<UFortSharedAssetList*> UFortPlaylist::GetConditionalAssetLists() const
@@ -120,12 +120,12 @@ bool UFortPlaylist::IsShowdownPlaylist() const
     {
         return false;
     }
-    const std::wstring Name = static_cast<FName>(PlaylistName).ToStdString();
+    const FString Name = static_cast<FName>(PlaylistName).ToString();
     for (const wchar_t* Showdown : { L"Playlist_Showdown_Solo", L"Playlist_Showdown_Duos", L"Playlist_Showdown_Squads", L"Playlist_Deimos_SoloShow",
              L"Playlist_Deimos_DuoShow", L"Playlist_Deimos_SquadShow", L"Playlist_ShowdownAlt_Solo", L"Playlist_ShowdownAlt_Duos",
              L"Playlist_ShowdownAlt_Squads" })
     {
-        if (_wcsicmp(Name.c_str(), Showdown) == 0)
+        if (Name.Equals(Showdown, ESearchCase::IgnoreCase))
         {
             return true;
         }
@@ -148,7 +148,7 @@ int32_t FPlaylistPropertyArray::SetPropertyOverrides(const UFortPlaylistAthena* 
 
     UPlaylistUserOptions* UserOptions = Playlist && MatchOptions && MatchOptions->Num() > 0 && UFortPlaylist::HasUserOptions() ? static_cast<UPlaylistUserOptions*>(Playlist->UserOptions) : nullptr;
     const TArray<UPlaylistUserOptionBase*>* Options = UserOptions ? &static_cast<TArray<UPlaylistUserOptionBase*>&>(UserOptions->Options) : nullptr;
-    const std::wstring PlaylistText = Playlist ? Playlist->PlaylistNameText() : std::wstring(L"none");
+    const FString PlaylistText = Playlist ? Playlist->PlaylistNameText() : FString(L"none");
     for (int32_t Index = 0; Options && Index < Options->Num(); ++Index)
     {
         // The key the lobby sent the option's value under, and so the one AFortGameMode::OnGivenMatchAssignment gave the
@@ -175,8 +175,8 @@ int32_t FPlaylistPropertyArray::SetPropertyOverrides(const UFortPlaylistAthena* 
         const wchar_t* const ScopedText = *ScopedKey;
         if (PropertyName.IsEmpty() || ScopeLength <= 0 || ScopedText[ScopeLength] != L':' || _wcsicmp(ScopedText + ScopeLength + 1, *PropertyName) != 0)
         {
-            Log::Warning(L"PLAYLIST: Unknown property override {} ({}'s {} has no scope: a property of the playlist itself, which Core doesn't override)", ScopedKey.ToStdString(), PlaylistText,
-                Option->GetName().ToStdString());
+            Log::Warning(L"PLAYLIST: Unknown property override {} ({}'s {} has no scope: a property of the playlist itself, which Core doesn't override)", *ScopedKey, *PlaylistText,
+                *Option->GetName());
             continue;
         }
 
@@ -186,7 +186,7 @@ int32_t FPlaylistPropertyArray::SetPropertyOverrides(const UFortPlaylistAthena* 
         Override.PropertyData = *Value;
         MarkItemDirty(Override);
         ++Set;
-        Log::Info(L"PLAYLIST: Applied property override {} - {}", ScopedKey.ToStdString(), Value->ToStdString());
+        Log::Info(L"PLAYLIST: Applied property override {} - {}", *ScopedKey, Value->ToStdString());
     }
     // Emptied and not filled again: the clients' copies of the old items go with the array's next replication.
     if (bHadOverrides && Set == 0)
@@ -195,7 +195,7 @@ int32_t FPlaylistPropertyArray::SetPropertyOverrides(const UFortPlaylistAthena* 
     }
     if (Set > 0)
     {
-        Log::Info(L"PLAYLIST: {} takes {} of its {} user options from the match's options", PlaylistText, Set, Options->Num());
+        Log::Info(L"PLAYLIST: {} takes {} of its {} user options from the match's options", *PlaylistText, Set, Options->Num());
     }
 #endif
     return Set;

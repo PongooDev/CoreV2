@@ -28499,9 +28499,23 @@ bool Finder::ResolveThreadHeartBeat()
     int32_t SuspendSites = 0;
     int32_t ResumeSites = 0;
     bool bAmbiguous = NumCallees != 2;
+    // 12.10 (CL-11883027): ResumeHeartBeat (0x2A1E2C0) reads the clock through a callee (0x2A1F120), so where neither
+    // reads it itself, the one whose direct callees do resumes.
+    const auto CalleeCallsQueryPerformanceCounter = [&](uintptr_t Function)
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Function))
+        {
+            if (IsInText(Target) && Finder::FunctionStart(Target) == Target && CallsQueryPerformanceCounter(Target))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    const bool bThroughCallee = NumCallees == 2 && !CallsQueryPerformanceCounter(Callees[0].Function) && !CallsQueryPerformanceCounter(Callees[1].Function);
     for (int32_t Index = 0; !bAmbiguous && Index < NumCallees; ++Index)
     {
-        const bool bResume = CallsQueryPerformanceCounter(Callees[Index].Function);
+        const bool bResume = bThroughCallee ? CalleeCallsQueryPerformanceCounter(Callees[Index].Function) : CallsQueryPerformanceCounter(Callees[Index].Function);
         uintptr_t& Function = bResume ? Resume : Suspend;
         bAmbiguous = Function != 0;
         Function = Callees[Index].Function;

@@ -58,7 +58,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <string>
 #include <utility>
 
 namespace
@@ -334,7 +333,7 @@ namespace
         }
         if (bQuestCompleted)
         {
-            Log::Info(L"Quests: {} completed {} in the match (OnQuestObjectiveStateChanged{})", PlayerController->GetName().ToStdString(), QuestDefinition->GetName().ToStdString(),
+            Log::Info(L"Quests: {} completed {} in the match (OnQuestObjectiveStateChanged{})", *PlayerController->GetName(), *QuestDefinition->GetName(),
                 XPComponent ? L", the XP component's QuestObjectiveUpdated adds its XP event" : L"");
         }
     }
@@ -1287,7 +1286,7 @@ namespace
                 continue;
             }
             Log::Info(L"UFortQuestManager::UpdateStatsForSingleMatchQuests: {} quest is not completed in this match ({} of {} objectives), its stats are held back",
-                Definition->GetName().ToStdString(), Completed, Needed);
+                *Definition->GetName(), Completed, Needed);
             TStructArray<FFortQuestObjectiveCompletion>& Pending = QuestManager->PendingChanges;
             for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
             {
@@ -1387,7 +1386,7 @@ namespace
             }
         }
 
-        std::wstring Text;
+        FString Text;
         for (int32_t Index = Pending.Num() - 1; Index >= 0; --Index)
         {
             const FString StatName = static_cast<FString&>(Pending[Index].StatName);
@@ -1398,12 +1397,12 @@ namespace
             }
             const int32_t HeldCount = static_cast<int32_t>(Pending[Index].Count);
             Held.Add({ StatName, HeldCount });
-            Text += std::format(L"{}{}:{}", Text.empty() ? L"" : L", ", *StatName, HeldCount);
+            Text += FString::Printf(L"%s%s:%d", Text.IsEmpty() ? L"" : L", ", *StatName, HeldCount);
             Pending.RemoveAt(Index);
         }
         if (Held.Num() > 0)
         {
-            Log::Info(L"SaveStatEvents for {}: {} held back, the backend counts them from the match's results", QuestManager->GetName().ToStdString(), Text);
+            Log::Info(L"SaveStatEvents for {}: {} held back, the backend counts them from the match's results", *QuestManager->GetName(), *Text);
         }
         return Held;
     }
@@ -1419,11 +1418,11 @@ namespace
         {
             return;
         }
-        const FStatCounts Request = std::move(Saves->Requests[0]);
+        const FStatCounts Request = MoveTemp(Saves->Requests[0]);
         Saves->Requests.RemoveAt(0);
         if (!bSuccess)
         {
-            Log::Warning(L"UpdateQuests for {} failed, {} update(s) placed back into the queue", QuestManager->GetName().ToStdString(), Request.Num());
+            Log::Warning(L"UpdateQuests for {} failed, {} update(s) placed back into the queue", *QuestManager->GetName(), Request.Num());
             for (const auto& [StatName, Count] : Request)
             {
                 FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName);
@@ -1444,7 +1443,7 @@ namespace
         UFortMcpProfileSubgame* Profile = Cast<UFortMcpProfileSubgame>(static_cast<FWeakObjectPtr&>(QuestManager->BoundProfile).Get());
         if (!Profile)
         {
-            Log::Warning(L"SaveStatEvents for {}: no profile is bound, the progress stays pending", QuestManager->GetName().ToStdString());
+            Log::Warning(L"SaveStatEvents for {}: no profile is bound, the progress stays pending", *QuestManager->GetName());
             return;
         }
         // As ProcessPendingStatEvents (3.0 0xEC9030) does first.
@@ -1456,15 +1455,15 @@ namespace
         }
 
         FStatCounts Request;
-        std::wstring Text;
+        FString Text;
         for (int32_t Index = 0; Index < Pending.Num(); ++Index)
         {
             const FString& StatName = static_cast<FString&>(Pending[Index].StatName);
             const int32_t Count = static_cast<int32_t>(Pending[Index].Count);
             Request.Add({ StatName, Count });
-            Text += std::format(L"{}{}:{}", Text.empty() ? L"" : L", ", *StatName, Count);
+            Text += FString::Printf(L"%s%s:%d", Text.IsEmpty() ? L"" : L", ", *StatName, Count);
         }
-        Log::Info(L"SaveStatEvents for {}: {}", QuestManager->GetName().ToStdString(), Text);
+        Log::Info(L"SaveStatEvents for {}: {}", *QuestManager->GetName(), *Text);
 
         // The request counts as in flight until the profile answers it (OnStatEventsSaved). Without the request's
         // completion delegate nothing would ever answer it, and its counts would add to the profile's for good once the
@@ -1482,7 +1481,7 @@ namespace
             {
                 Saves->Requests.RemoveAt(Saves->Requests.Num() - 1);
             }
-            Log::Error(L"SaveStatEvents for {}: UpdateQuests couldn't be sent", QuestManager->GetName().ToStdString());
+            Log::Error(L"SaveStatEvents for {}: UpdateQuests couldn't be sent", *QuestManager->GetName());
         }
         RestoreHeldStats(QuestManager, Held);
     }
@@ -1651,8 +1650,8 @@ namespace
         if (NewState.bDisabled)
         {
             Log::Info(L"XP events: {} already earned {} today (the daily punch card holds it), {} is off for the match",
-                XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(), Accolade.PrimaryAssetName.ToString().ToStdString(),
-                RowName.ToString().ToStdString());
+                XPComponent->GetOuter() ? *XPComponent->GetOuter()->GetName() : L"", *Accolade.PrimaryAssetName.ToString(),
+                *RowName.ToString());
         }
         const int32_t Index = XPEventStates.Add(NewState);
         return XPEventStates[Index];
@@ -1688,7 +1687,7 @@ namespace
         if (Table)
         {
             Loaded = FWeakObjectPtr(Table);
-            Log::Info(L"XP events: {} rows in {}", Table->GetRowMap().Num(), Table->GetName().ToStdString());
+            Log::Info(L"XP events: {} rows in {}", Table->GetRowMap().Num(), *Table->GetName());
         }
         return Table;
     }
@@ -1868,13 +1867,13 @@ namespace
                 if (StandInXp.IsSet())
                 {
                     Log::Info(L"XP events: {}'s accolade {} isn't in the build, its XP comes from {}'s {} row ({} XP), its kind and popup from {}",
-                        EventName.ToString().ToStdString(), Accolade.PrimaryAssetName.ToString().ToStdString(),
-                        Definition->XpRewardAmount.Curve.CurveTable ? Definition->XpRewardAmount.Curve.CurveTable->GetName().ToStdString() : std::wstring(),
-                        StandInRow.ToString().ToStdString(), StandInXp.GetValue(), Definition->GetName().ToStdString());
+                        *EventName.ToString(), *Accolade.PrimaryAssetName.ToString(),
+                        Definition->XpRewardAmount.Curve.CurveTable ? *Definition->XpRewardAmount.Curve.CurveTable->GetName() : L"",
+                        *StandInRow.ToString(), StandInXp.GetValue(), *Definition->GetName());
                 }
                 else
                 {
-                    Log::Warning(L"XP events: {}'s accolade {} has no definition", EventName.ToString().ToStdString(), Accolade.PrimaryAssetName.ToString().ToStdString());
+                    Log::Warning(L"XP events: {}'s accolade {} has no definition", *EventName.ToString(), *Accolade.PrimaryAssetName.ToString());
                 }
             }
             if (!StandInXp.IsSet())
@@ -1909,8 +1908,8 @@ namespace
         BroadcastXpValueDeltasUpdate(QuestManager, bCombat ? EventXp : 0, bSurvival ? EventXp : 0, bBonusMedal ? EventXp : 0, 0, bCombat || bSurvival || bBonusMedal ? 0 : EventXp, EventXp);
         const int32_t TotalXp = XPComponent->TotalXpEarned;
         BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), EventXp, TotalXp, StandInXp.IsSet() ? StandInAccolade : Accolade, Rested, RestXP - Rested);
-        Log::Info(L"XP events: {} earned {} ({} XP{}, {} XP in the match)", XPComponent->GetOuter() ? XPComponent->GetOuter()->GetName().ToStdString() : std::wstring(),
-            Accolade.PrimaryAssetName.ToString().ToStdString(), EventXp, Rested > 0 ? std::format(L", {} of it Supercharged, {} left", Rested, RestXP - Rested) : std::wstring(), TotalXp);
+        Log::Info(L"XP events: {} earned {} ({} XP{}, {} XP in the match)", XPComponent->GetOuter() ? *XPComponent->GetOuter()->GetName() : L"",
+            *Accolade.PrimaryAssetName.ToString(), EventXp, *(Rested > 0 ? FString::Printf(L", %d of it Supercharged, %d left", Rested, RestXP - Rested) : FString()), TotalXp);
         // A stand-in's tags are the fragment's, not the missing accolade's: no Accolade event for it.
         if (!StandInXp.IsSet())
         {
@@ -2148,8 +2147,8 @@ namespace
                 if (!bLoggedFirstUse)
                 {
                     bLoggedFirstUse = true;
-                    Log::Info(L"Pets: {} had response {} triggered for {} s (first of the server)", PetItemDef->GetName().ToStdString(),
-                        static_cast<FGameplayTag&>(Response.ResponseTag).TagName.ToStdString(), static_cast<float>(Response.ResponseDuration));
+                    Log::Info(L"Pets: {} had response {} triggered for {} s (first of the server)", *PetItemDef->GetName(),
+                        *static_cast<FGameplayTag&>(Response.ResponseTag).TagName.ToString(), static_cast<float>(Response.ResponseDuration));
                 }
             }
         }
@@ -2310,8 +2309,8 @@ namespace
                         }
                         if (UpdatedThisMatch->Contains(Definition->GetFName()))
                         {
-                            Log::Info(L"SendStatEvent for {}: {} already moved this match, {} waits for the next (bAthenaUpdateObjectiveOncePerMatch)", This->GetName().ToStdString(), *DefinitionName,
-                                BackendName.ToString().ToStdString());
+                            Log::Info(L"SendStatEvent for {}: {} already moved this match, {} waits for the next (bAthenaUpdateObjectiveOncePerMatch)", *This->GetName(), *DefinitionName,
+                                *BackendName.ToString());
                             continue;
                         }
                     }
@@ -2360,8 +2359,8 @@ namespace
         TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, bMatchedObjective ? L"matched" : L"no matching objective");
         if (Processed.Num() > 0)
         {
-            Log::Info(L"SendStatEvent for {}: {} objective(s) listening to event {}{}", This->GetName().ToStdString(), Processed.Num(),
-                bCustom ? static_cast<FName>(CustomStat->RowName).ToString().ToStdString() : EFortQuestObjectiveStatEvent{ Type }.ToString(), bFlush ? L" (flushed)" : L"");
+            Log::Info(L"SendStatEvent for {}: {} objective(s) listening to event {}{}", *This->GetName(), Processed.Num(),
+                bCustom ? *static_cast<FName>(CustomStat->RowName).ToString() : EFortQuestObjectiveStatEvent{ Type }.ToString().c_str(), bFlush ? L" (flushed)" : L"");
         }
         bLastEventFlushed = bFlush && Processed.Num() > 0;
         if (bLastEventFlushed && !Cast<AFortPlayerControllerAthena>(PlayerController))
@@ -2553,11 +2552,11 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
         FFortAbilitySetHandle& Handle = Equipped.AddDefaulted();
         UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface>(Pawn, static_cast<IAbilitySystemInterface*>(Interface)), AbilitySet, reinterpret_cast<UObject*>(Quest), Handle);
         ++Applied;
-        Log::Info(L"Quests: {} equips {} for {} on {}", GetName().ToStdString(), AbilitySet->GetName().ToStdString(), Definition->GetName().ToStdString(), Pawn->GetName().ToStdString());
+        Log::Info(L"Quests: {} equips {} for {} on {}", *GetName(), *AbilitySet->GetName(), *Definition->GetName(), *Pawn->GetName());
     }
     if (!Applied)
     {
-        Log::Info(L"Quests: {} has no active quest with an ability set for {}", GetName().ToStdString(), Pawn->GetName().ToStdString());
+        Log::Info(L"Quests: {} has no active quest with an ability set for {}", *GetName(), *Pawn->GetName());
     }
 #endif
 }
@@ -2711,7 +2710,7 @@ void UFortQuestManager::FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, 
             if (!bLogged)
             {
                 bLogged = true;
-                Log::Info(L"Quests: the first timed flush of recorded damage, for {}", Controller->GetName().ToStdString());
+                Log::Info(L"Quests: the first timed flush of recorded damage, for {}", *Controller->GetName());
             }
         }
     }), FMath::Max<float>(QuestManager->DamageEventFlushDelaySeconds, 0.1f), false);
@@ -2780,7 +2779,7 @@ void UFortQuestManager::FlushDamageDone(AFortPawn* Pawn)
         if (!bLogged)
         {
             bLogged = true;
-            Log::Info(L"Quests: the first recorded damage event for {}: {} against {}", GetName().ToStdString(), Event.Count, Event.TargetTags.Num() > 0 ? std::wstring(L"a vehicle") : DescribeDamageTags(Event.SourceTags).ToStdString());
+            Log::Info(L"Quests: the first recorded damage event for {}: {} against {}", *GetName(), Event.Count, Event.TargetTags.Num() > 0 ? L"a vehicle" : *DescribeDamageTags(Event.SourceTags));
         }
         SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), nullptr, Event.TargetTags, SourceTags, ContextTags, Event.Count, false);
     }
@@ -2989,6 +2988,7 @@ void UFortQuestManager::HookInitializeQuestAbilities()
     {
         return;
     }
+    // Finder's result (std::vector), kept by rule.
     const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Exec);
     const uintptr_t Native = Calls.empty() ? 0 : Calls.back().second;
     if (!Native || !Finder::IsStubFunction(Native))
@@ -3095,8 +3095,8 @@ void UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager(UFortQuest
                 RestedXPStates.Add(FRestedXPState{ FWeakObjectPtr(this), Multiplier, 0 });
             }
         }
-        Log::Info(L"XP events: {} registered with {}{}", GetOuter() ? GetOuter()->GetName().ToStdString() : std::wstring(), QuestManager->GetName().ToStdString(),
-            InitRestedXpFunction ? std::format(L", {} Supercharged XP (x{})", static_cast<int32_t>(RestXP), Multiplier) : std::wstring());
+        Log::Info(L"XP events: {} registered with {}{}", GetOuter() ? *GetOuter()->GetName() : L"", *QuestManager->GetName(),
+            *(InitRestedXpFunction ? FString::Printf(L", %d Supercharged XP (x%g)", static_cast<int32_t>(RestXP), Multiplier) : FString()));
 
         // 11.00+: Epic's server binds OnProfileUpdated (intact, 12.00 0x...418A90: SeasonLevelUIDisplay = max(itself, the
         // AthenaProfile's level stat)) to the athena profile's changes; the binding went with the server code (12.00 has no
@@ -3119,7 +3119,7 @@ void UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager(UFortQuest
             {
                 ProcessEvent(ProfileUpdatedFunction, nullptr);
             }
-            Log::Info(L"XP events: {}'s season level for the squad banner from their athena profile ({}{})", Controller->GetName().ToStdString(),
+            Log::Info(L"XP events: {}'s season level for the squad banner from their athena profile ({}{})", *Controller->GetName(),
                 Profile->ProfileRevision >= 0 ? L"read now" : L"not in yet", StatsUpdated ? L", and on each stats change" : L"; no stats delegate, so only now");
         }
     }
@@ -3175,7 +3175,7 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedalsAndQuests(UFort
         {
             ClientMedalsRecived(Medals);
         }
-        Log::Info(L"XP events: {} earned {} medal(s) this match (ClientMedalsRecived)", GetOuter() ? GetOuter()->GetName().ToStdString() : std::wstring(), Medals.Num());
+        Log::Info(L"XP events: {} earned {} medal(s) this match (ClientMedalsRecived)", GetOuter() ? *GetOuter()->GetName() : L"", Medals.Num());
         Medals.Empty();
     }
 
@@ -3194,7 +3194,7 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedalsAndQuests(UFort
         {
             ClientQuestsUpdated(PendingQuestChanges);
         }
-        Log::Info(L"XP events: {} moved {} objective(s) this match (ClientQuestsUpdated)", GetOuter() ? GetOuter()->GetName().ToStdString() : std::wstring(), PendingQuestChanges.Num());
+        Log::Info(L"XP events: {} moved {} objective(s) this match (ClientQuestsUpdated)", GetOuter() ? *GetOuter()->GetName() : L"", PendingQuestChanges.Num());
         PendingQuestChanges.Empty();
     }
 #endif
@@ -3383,8 +3383,8 @@ void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const 
     if (!bLoggedFirstUse)
     {
         bLoggedFirstUse = true;
-        Log::Info(L"UFortQuestManager::SendComplexCustomStatEvent: first event for {} (target {}, {} target tags; an active quest's objective {}{})", GetName().ToStdString(),
-            TargetObject ? TargetObject->GetName().ToStdString() : std::wstring(L"none"), TargetTags.Num(), QuestActive ? L"matched" : L"didn't match", QuestCompleted ? L", completed" : L"");
+        Log::Info(L"UFortQuestManager::SendComplexCustomStatEvent: first event for {} (target {}, {} target tags; an active quest's objective {}{})", *GetName(),
+            TargetObject ? *TargetObject->GetName() : L"none", TargetTags.Num(), QuestActive ? L"matched" : L"didn't match", QuestCompleted ? L", completed" : L"");
     }
 #endif
 }
@@ -3476,7 +3476,7 @@ void UFortQuestManager::SendEndPrimaryMission(const FString& MatchmakingSessionI
     FScriptArray& Pending = PendingChanges;
     if (!Account || !Account->EndPrimaryMission(Pending, MatchmakingSessionId, MissionName, MissionStatus, EarnedBadges, EarnedItemCaches, DifficultyIncreaseTier, NumMissionPoints, bCriticalMatchBonus))
     {
-        Log::Error(L"EndPrimaryMission: {} has no campaign profile to send it to, or the build has no such command", GetName().ToStdString());
+        Log::Error(L"EndPrimaryMission: {} has no campaign profile to send it to, or the build has no such command", *GetName());
     }
 #endif
 }
@@ -3492,7 +3492,7 @@ void UFortQuestManager::SendEndMatch(const FString& MatchmakingSessionId, const 
     UScriptStruct* const BadgeStruct = FFortQuestEarnedBadgeData::StaticStruct();
     if (!Account || !FAccountIdAndMatchEndData::StaticStruct() || !BadgeStruct)
     {
-        Log::Error(L"EndMatch: {} has no campaign profile to send it to", GetName().ToStdString());
+        Log::Error(L"EndMatch: {} has no campaign profile to send it to", *GetName());
         return;
     }
 
@@ -3521,12 +3521,12 @@ void UFortQuestManager::SendEndMatch(const FString& MatchmakingSessionId, const 
     }
     if (Account->EndMatch(PlayersAndMatchEndData, MatchmakingSessionId, MissionName, MissionStatus, DifficultyIncreaseTier))
     {
-        Log::Info(L"EndMatch: {} {} for {}: total score {}, critical match bonus {}, {} mission points, {} badge type(s), {} item cache(s), difficulty increase tier {}", MissionName.ToStdString(), MissionStatus.ToStdString(),
-            AccountId.ToStdString(), TotalScore, bCriticalMatchBonus, NumMissionPoints, EarnedBadges.Num(), EarnedItemCaches.Num(), DifficultyIncreaseTier);
+        Log::Info(L"EndMatch: {} {} for {}: total score {}, critical match bonus {}, {} mission points, {} badge type(s), {} item cache(s), difficulty increase tier {}", *MissionName, *MissionStatus,
+            *AccountId, TotalScore, bCriticalMatchBonus, NumMissionPoints, EarnedBadges.Num(), EarnedItemCaches.Num(), DifficultyIncreaseTier);
     }
     else
     {
-        Log::Error(L"EndMatch: {} has no EndMatch command, {} gets no mission rewards", Account->GetClass()->GetName().ToStdString(), AccountId.ToStdString());
+        Log::Error(L"EndMatch: {} has no EndMatch command, {} gets no mission rewards", *Account->GetClass()->GetName(), *AccountId);
     }
     // Empty once EndMatch took the entry; otherwise its strings and arrays are freed here.
     PlayersAndMatchEndData.Empty();
@@ -3650,10 +3650,10 @@ void UFortQuestManager::SendCustomStatEventHK(UFortQuestManager* This, const voi
 #if WITH_SERVER_CODE
     // 1.9.1 0x8CA3E0: the stat must be a Custom row; it goes to SendStatEventWithTags without a target or tags.
     const FDataTableRowHandle* Handle = static_cast<const FDataTableRowHandle*>(ObjectiveStat);
-    const FFortQuestObjectiveStatTableRow* Row = Handle && This ? StatRowOf(*Handle, This->GetName().ToStdString().c_str()) : nullptr;
+    const FFortQuestObjectiveStatTableRow* Row = Handle && This ? StatRowOf(*Handle, *This->GetName()) : nullptr;
     if (!Row || static_cast<uint8_t>(Row->Type) != EFortQuestObjectiveStatEvent::GetCustom())
     {
-        Log::Warning(L"SendCustomStatEvent: Called with invalid or non custom stat {}!", Handle ? static_cast<FName>(Handle->RowName).ToString().ToStdString() : std::wstring(L"None"));
+        Log::Warning(L"SendCustomStatEvent: Called with invalid or non custom stat {}!", Handle ? *static_cast<FName>(Handle->RowName).ToString() : L"None");
         return;
     }
     const FGameplayTagContainer NoTags;
@@ -3748,7 +3748,7 @@ void UFortQuestManager::SendStatEventWithTagsHK(UFortQuestManager* This, const v
         {
             LoggedFor = FWeakObjectPtr(GameMode);
             Log::Info(L"Battle Royale: the match is in its warmup, its stat events advance no challenge until the aircraft (first: {} for {})",
-                EFortQuestObjectiveStatEvent{ Type }.ToString(), This->GetName().ToStdString());
+                EFortQuestObjectiveStatEvent{ Type }.ToString(), *This->GetName());
         }
         return;
     }

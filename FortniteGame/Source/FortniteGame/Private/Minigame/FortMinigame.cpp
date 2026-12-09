@@ -2069,7 +2069,20 @@ void AFortMinigame::ApplyJoinInProgressSetting()
         return;
     }
     // The option's Spawn may still be -1 where the enum's JoinImmediately moved (12.00: 2); unconfirmed, so both mean it.
-    const int32_t Setting = Machine->JoinInProgress == -1 ? JoinImmediatelyValue() : Machine->JoinInProgress;
+    int32_t Setting = Machine->JoinInProgress == -1 ? JoinImmediatelyValue() : Machine->JoinInProgress;
+    // 12.10's option goes on past JoinSpecificTeam: Spawn Team 1 to 16 are 3 to 18, so the team is the value past it.
+    const uint8_t SpecificTeamValue = EJoinInProgress::StaticEnumInfo().FindValue(L"JoinSpecificTeam");
+    if (JoinInProgressTeamOffset >= 0 && SpecificTeamValue != Reflection::InvalidEnumValue && Setting >= SpecificTeamValue)
+    {
+        uint8_t& JoinInProgressTeam = *(reinterpret_cast<uint8_t*>(this) + JoinInProgressTeamOffset);
+        const uint8_t Team = static_cast<uint8_t>(Setting - SpecificTeamValue);
+        if (JoinInProgressTeam != Team)
+        {
+            Log::Info(L"Minigame: {} takes its island's Join in Progress team for this game: Spawn Team {}", GetName().ToStdString(), Team + 1);
+            JoinInProgressTeam = Team;
+        }
+        Setting = SpecificTeamValue;
+    }
     int32_t& JoinInProgressType = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(this) + JoinInProgressTypeOffset);
     if (JoinInProgressType == Setting)
     {
@@ -2077,7 +2090,8 @@ void AFortMinigame::ApplyJoinInProgressSetting()
     }
     const uint8_t SpectateValue = EJoinInProgress::StaticEnumInfo().FindValue(L"Spectate");
     const uint8_t NextRoundValue = EJoinInProgress::StaticEnumInfo().FindValue(L"JoinOnNextRound");
-    const wchar_t* const Name = Setting == JoinImmediatelyValue() ? L"Spawn" : (Setting == SpectateValue ? L"Spectate" : (Setting == NextRoundValue ? L"Spawn On Next Round" : L"unknown"));
+    const wchar_t* const Name = Setting == JoinImmediatelyValue() ? L"Spawn" : (Setting == SpectateValue ? L"Spectate" : (Setting == NextRoundValue ? L"Spawn On Next Round"
+        : (Setting == SpecificTeamValue ? L"Spawn Team" : L"unknown")));
     Log::Info(L"Minigame: {} takes its island's Join in Progress for this game: {} ({}, was {})", GetName().ToStdString(), Name, Setting, JoinInProgressType);
     JoinInProgressType = Setting;
 #endif
@@ -2141,6 +2155,15 @@ void AFortMinigame::ResolveJoinInProgressType()
     if (Candidates.Num() == 1)
     {
         JoinInProgressTypeOffset = Candidates[0];
+        // The team sits where the struct puts it from the type (12.10: +0x2C and +0x28).
+        const UScriptStruct* const Settings = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.CreativeIslandMatchmakingSettings");
+        const UProperty* const TypeProperty = Settings ? Settings->FindPropertyByName(FName(L"JoinInProgressType", FNAME_Find)) : nullptr;
+        const UProperty* const TeamProperty = Settings ? Settings->FindPropertyByName(FName(L"JoinInProgressTeam", FNAME_Find)) : nullptr;
+        if (TypeProperty && TeamProperty)
+        {
+            JoinInProgressTeamOffset = JoinInProgressTypeOffset + TeamProperty->GetOffset_ForInternal() - TypeProperty->GetOffset_ForInternal();
+            Log::Info(L"Finder: AFortMinigame's JoinInProgressTeam +0x{:X}: the island's Spawn Team options", JoinInProgressTeamOffset);
+        }
         Log::Info(L"Finder: AFortMinigame's JoinInProgressType +0x{:X} (AddMinigamePlayer 0x{:X}, SetMinigameState 0x{:X}): the island's Join in Progress is taken at each game's Setup",
             JoinInProgressTypeOffset, AddBody - Finder::ImageBase(), SetState - Finder::ImageBase());
     }

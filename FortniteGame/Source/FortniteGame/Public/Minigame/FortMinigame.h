@@ -316,6 +316,9 @@ public:
     // JoinInProgressType's offset: inside an unreflected FCreativeIslandMatchmakingSettings (11.20 +0xA28, the type +0xA38;
     // 11.11 +0xA20), read from the two readers. -1 where the build has no such field.
     static inline int32_t JoinInProgressTypeOffset = -1;
+    // 12.10+ (CL-11883027): JoinSpecificTeam's team, the byte AddMinigamePlayer reads with it (movzx esi, byte ptr
+    // [rdi+0B0Ch] at 0x1ECC65A, a 0-based bucket): the struct's JoinInProgressTeam, reflected from 12.10. -1 before.
+    static inline int32_t JoinInProgressTeamOffset = -1;
     DefineUProperty(bool, bAllowJoinInProgress)
     // Core's name (21.40 names none) for Transitioning's stripped case: each player not starting where they stand goes
     // to the start DetermineSpawnLocation picks, through the travel screen (MinigameStartCameraBehavior,

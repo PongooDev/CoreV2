@@ -1001,6 +1001,18 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     else if (bTeamOut)
     {
         Natives::AFortPlayerControllerAthena_SetTeamPlace(this, GameState->TeamsLeft);
+        // The team info's bTeamIsDead (CoreV2 #1022): from 11.00 the bots' win, the end once no player is left (12.00
+        // 0x17AF9C0, from RemoveFromAlivePlayers below), places every AFortTeamInfoAthena with members that has neither
+        // TeamPlacement 1 nor bTeamIsDead, the first ones as winners: with it unset, the last players' own team (the
+        // lowest team index) won the Victory Royale after both were out. No 12.00 code sets it (its server writer is
+        // stripped); best guess at Epic's place, as the team goes out. Not for a deferred place, which the end of the
+        // match still gives (its placing, 12.00 0x17AF740, can skip teams with bTeamIsDead).
+        AFortTeamInfo* const PlayerTeam = Finder::ResolveTeamIsDeadLive() && AFortPlayerState::HasPlayerTeam() ? static_cast<AFortTeamInfo*>(AthenaState->PlayerTeam) : nullptr;
+        if (AFortTeamInfoAthena* const Team = PlayerTeam ? Cast<AFortTeamInfoAthena>(reinterpret_cast<UObject*>(PlayerTeam)) : nullptr)
+        {
+            *(reinterpret_cast<uint8_t*>(Team) + Natives::AFortTeamInfoAthena_bTeamIsDead) = 1;
+            UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s was the last of %s, which is dead (bTeamIsDead)"), *GetName(), *Team->GetName());
+        }
     }
     // Battle Royale's player bots (CoreV2 #233) are in the match's counts but not among its alive players: while any is
     // left, the game's solo win (the last of the alive players, once the count it had was more than 1) mustn't run, so

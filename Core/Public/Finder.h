@@ -968,6 +968,9 @@ namespace Finder
     // FGameMemberInfo::PreReplicatedRemove (Natives::FGameMemberInfo_PreReplicatedRemove), from 11.00: the function
     // that reads OwningGameState off its second parameter and first calls what NotifyGameMemberAdded first calls.
     bool ResolveGameMemberRemovedLive(ptrdiff_t OwningGameStateOffset);
+    // AFortTeamInfoAthena::bTeamIsDead (Natives::AFortTeamInfoAthena_bTeamIsDead), from 11.00's Phoebe bots: the flag the
+    // bots' win (the end once no player is left) reads right after the team's TeamPlacement.
+    bool ResolveTeamIsDeadLive();
     // From 5.40 (The Getaway): AFortSpecialActorReplicationInfo::AddActorToReplicationList and the constructor and
     // destructor of the FSpecialActorInitData it takes, from AFortAthenaExitCraftSpawner::RegisterSpawnerSpecialActor
     // (the "%s_%s" function that stores Add's id into SpawnerSpecialActorIDOffset), and RemoveActorFromReplicationList,

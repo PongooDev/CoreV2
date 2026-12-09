@@ -23070,6 +23070,97 @@ bool Finder::ResolveGameMemberRemovedLive(ptrdiff_t OwningGameStateOffset)
     return true;
 }
 
+bool Finder::ResolveTeamIsDeadLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortTeamInfoAthena_bTeamIsDead > 0;
+    }
+    bSearched = true;
+
+    // AFortAthenaMutator_BotsWinCondition's FortGameModeAthena_CheckWinConditionOnPlayerRemoval (12.00 CL-11556442
+    // 0x179BBC0, by its log line) ends a match once no player is left (0x17AF9C0): each AFortTeamInfoAthena whose
+    // TeamPlacement is 1 has won, and each other with members and without bTeamIsDead is placed (cmp dword ptr
+    // [rdi+380h], 1 ... cmp byte ptr [rdi+37Ch], 0). bTeamIsDead is read right below TeamPlacement (21.40's order:
+    // CurrentTeamScore, PrevTeamScore, PrevPlacement, bTeamIsDead, TeamPlacement), so the callee whose cmp of a dword
+    // with 1 is followed by a cmp of the byte 4 below it with 0 gives it.
+    // The line is also logged by 0x1934FB0, so each function that logs it is looked at.
+    TArray<uintptr_t> WinChecks;
+    for (const uintptr_t Ref : Finder::StringRefs(L"AFortAthenaMutator_BotsWinCondition::FortGameModeAthena_CheckWinConditionOnPlayerRemoval DeathCause: %s"))
+    {
+        if (const uintptr_t Function = Finder::FunctionStart(Ref))
+        {
+            WinChecks.AddUnique(Function);
+        }
+    }
+    uintptr_t WinCheck = 0;
+    // cmp dword/byte ptr [reg+disp32], imm8 (83 /7 or 80 /7, mod 10, no SIB).
+    const auto ComparesAt = [](uintptr_t At, uint8_t Opcode, uint8_t Value, int32_t& Offset)
+    {
+        if (Byte(At) != Opcode || (Byte(At + 1) & 0xF8) != 0xB8 || (Byte(At + 1) & 0x07) == 0x04 || Byte(At + 6) != Value)
+        {
+            return false;
+        }
+        Offset = *reinterpret_cast<const int32_t*>(At + 2);
+        return true;
+    };
+    // The checks' direct callees, each with the check that calls it.
+    TArray<uintptr_t> Callees;
+    TArray<uintptr_t> CalleeCheckers;
+    for (const uintptr_t Checker : WinChecks)
+    {
+        for (const auto& [ChunkBegin, ChunkEnd] : Finder::FunctionChunks(Checker))
+        {
+            for (const auto& [Call, Target] : Finder::DirectCalls(ChunkBegin, ChunkEnd))
+            {
+                if (Finder::FunctionStart(Target) == Target && !Callees.Contains(Target))
+                {
+                    Callees.Add(Target);
+                    CalleeCheckers.Add(Checker);
+                }
+            }
+        }
+    }
+    int32_t Found = -1;
+    bool bAmbiguous = false;
+    for (int32_t Index = 0; Index < Callees.Num(); ++Index)
+    {
+        const uintptr_t Target = Callees[Index];
+        const uintptr_t Checker = CalleeCheckers[Index];
+        for (const auto& [Begin, End] : Finder::FunctionChunks(Target))
+        {
+            for (uintptr_t At = Begin; At + 7 <= End; ++At)
+            {
+                int32_t Placement = 0;
+                if (!ComparesAt(At, 0x83, 0x01, Placement) || Placement <= 4)
+                {
+                    continue;
+                }
+                for (uintptr_t Next = At + 7; Next + 7 <= End && Next < At + 0x90; ++Next)
+                {
+                    int32_t Dead = 0;
+                    if (ComparesAt(Next, 0x80, 0x00, Dead) && Dead == Placement - 4)
+                    {
+                        bAmbiguous = bAmbiguous || (Found > 0 && Found != Dead);
+                        Found = Dead;
+                        WinCheck = Checker;
+                    }
+                }
+            }
+        }
+    }
+    if (!WinCheck || Found <= 0 || bAmbiguous)
+    {
+        Log::Info(L"Finder: no AFortTeamInfoAthena::bTeamIsDead (bots' win check 0x{:X}, {}), a team that is out stays a candidate for the bots' win",
+            WinCheck ? WinCheck - Finder::ImageBase() : 0, bAmbiguous ? L"two offsets" : L"no TeamPlacement compare followed by it");
+        return false;
+    }
+    Natives::AFortTeamInfoAthena_bTeamIsDead = Found;
+    Log::Info(L"Finder: AFortTeamInfoAthena::bTeamIsDead is +0x{:X} (the bots' win check 0x{:X} reads it below TeamPlacement)", Found, WinCheck - Finder::ImageBase());
+    return true;
+}
+
 namespace
 {
     // "Opcode ModRM disp32" at Site, addressing [base + disp32] (ModRM mod 10, no SIB byte), with ModRM's reg field Reg

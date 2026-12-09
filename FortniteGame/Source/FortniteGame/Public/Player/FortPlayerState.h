@@ -140,6 +140,7 @@ public:
     DefineUStructArrayProperty(FFortExperienceDelta, ExperienceDeltas)
     DefineUProperty(bool, bAreZoneStatsFinalized)
     DefineUProperty(AFortTeamInfo*, PlayerTeam)
+    static bool HasPlayerTeam() { return Member_PlayerTeam.IsAvailable(); }
     // The team's AFortTeamPrivateInfo (3.0 onwards), set with PlayerTeam when the player joins it.
     DefineUProperty(AFortTeamPrivateInfo*, PlayerTeamPrivate)
     static bool HasPlayerTeamPrivate() { return Member_PlayerTeamPrivate.IsAvailable(); }

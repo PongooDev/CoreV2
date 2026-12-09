@@ -1005,6 +1005,8 @@ namespace Natives
     // With it: AFortTeamInfoAthena's CurrentTeamScore (21.40's name; unreflected, 6.31 +0x428), the team's score that the
     // TDM mutator adds its kills to and the game mode's Tick ranks the teams by. -1 where not found.
     inline ptrdiff_t AFortTeamInfoAthena_CurrentTeamScore = -1;
+    // AFortTeamInfoAthena::bTeamIsDead (21.40's name; unreflected, 12.00 CL-11556442 +0x37C): Finder::ResolveTeamIsDeadLive.
+    inline ptrdiff_t AFortTeamInfoAthena_bTeamIsDead = -1;
     // From 6.01 (Finder::ResolveIsRespawningAllowedLive): the slot of AFortGameModeAthena's own IsRespawningAllowed
     // (6.01 0xBCF370, 6.02 0xBD08A0, both slot 0x135), which the pawn's death asks before it has the player respawn.
     // -1 where it isn't found: the builds before 6.01, whose game state doesn't reflect bAllowRespawning.

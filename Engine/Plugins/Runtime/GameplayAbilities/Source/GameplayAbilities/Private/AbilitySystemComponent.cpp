@@ -138,6 +138,31 @@ bool UAbilitySystemComponent::ResolveNatives()
             }
         }
     }
+    // 12.10 (CL-11883027) hashes the attribute's TFieldPath in a call and adds by that hash: RegisterGameplayAttributeEvent
+    // 0xD62C60 calls GetTypeHash (0xD158D0), then lea rcx, [rbx+1A0h]; mov r8, rdi; mov edx, eax; call the map's
+    // FindOrAddByHash (0xD34BA0), and frees the by-value attribute's path and name.
+    if (Candidates == 0 && MapOffset > 0)
+    {
+        for (const auto& [Begin, End] : Finder::ExecutableSections())
+        {
+            for (uintptr_t Site = Begin + 5; Site + 13 <= End; ++Site)
+            {
+                // call GetTypeHash; lea rcx, [reg+Map]; mov r8, reg; mov edx, eax; call
+                const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+                if (Code[0] != 0x48 || Code[1] != 0x8D || (Code[2] & 0xF8) != 0x88 || (Code[2] & 0x07) == 0x04 || *reinterpret_cast<const int32_t*>(Site + 3) != MapOffset
+                    || Code[7] != 0x4C || Code[8] != 0x8B || Code[10] != 0x8B || Code[11] != 0xD0 || Code[12] != 0xE8 || *(Code - 5) != 0xE8)
+                {
+                    continue;
+                }
+                const uintptr_t Caller = Finder::FunctionStart(Site);
+                if (Caller && Site - Caller < 0x40 && Caller != FindOrAdd)
+                {
+                    FindOrAdd = Caller;
+                    ++Candidates;
+                }
+            }
+        }
+    }
     if (Candidates == 1)
     {
         Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent = reinterpret_cast<decltype(Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent)>(FindOrAdd);

@@ -40,11 +40,19 @@ FOnGameplayAttributeChange* FActiveGameplayEffectsContainer::RegisterGameplayAtt
     // The attribute goes by value: a copy of the caller's, which the callee destroys (frees its name). The copy keeps the
     // name empty, so nothing of Core's is freed by the engine: the map matches and hashes an attribute by its property
     // alone (FGameplayAttribute's operator== and GetTypeHash, PointerHash(Attribute)).
+    // 12.10's TFieldPath is matched and hashed through its resolved owner and path, so there the copy is a full one
+    // (its name and path the engine's to free).
     alignas(8) uint8_t Argument[sizeof(FGameplayAttribute)] = {};
-    FGameplayAttribute* const Copy = reinterpret_cast<FGameplayAttribute*>(Argument);
-    Copy->Attribute = Attribute.Attribute;
-    Copy->AttributeOwner = Attribute.AttributeOwner;
-    return static_cast<FOnGameplayAttributeChange*>(Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent(this, Copy));
+    if (ObjectLayout::Current.bFieldProperties)
+    {
+        new (Argument) FGameplayAttribute(Attribute);
+    }
+    else
+    {
+        memcpy(Argument, &Attribute, 0x20);
+        memset(Argument, 0, sizeof(FString));
+    }
+    return static_cast<FOnGameplayAttributeChange*>(Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent(this, Argument));
 }
 
 float FGameplayModifierInfo::GetAdditiveConstant(const UProperty* InAttribute) const
@@ -53,7 +61,7 @@ float FGameplayModifierInfo::GetAdditiveConstant(const UProperty* InAttribute) c
     const FGameplayEffectModifierMagnitude& Magnitude = ModifierMagnitude;
     const FScalableFloat& ScalableFloat = Magnitude.ScalableFloatMagnitude;
     const FCurveTableRowHandle& Curve = ScalableFloat.Curve;
-    if (!InAttribute || ModifiedAttribute.Attribute != InAttribute || ModifierOp != EGameplayModOp::GetAdditive()
+    if (!InAttribute || ModifiedAttribute.GetUProperty() != InAttribute || ModifierOp != EGameplayModOp::GetAdditive()
         || Magnitude.MagnitudeCalculationType != EGameplayEffectMagnitudeCalculation::GetScalableFloat() || Curve.CurveTable)
     {
         return 0.0f;

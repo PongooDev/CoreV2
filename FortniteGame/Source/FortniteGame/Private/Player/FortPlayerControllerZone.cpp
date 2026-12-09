@@ -253,9 +253,9 @@ namespace
     // attribute's class.
     bool GetNumericAttributeBase(const UAbilitySystemComponent* AbilitySystemComponent, const FGameplayAttribute& Attribute, float& OutValue)
     {
-        UProperty* Property = Attribute.Attribute;
-        UClass* AttributeOwner = reinterpret_cast<UClass*>(Attribute.AttributeOwner);
-        if (!Property || !AttributeOwner || !Property->IsA(UStructProperty::StaticClass()))
+        UProperty* Property = Attribute.GetUProperty();
+        UClass* AttributeOwner = reinterpret_cast<UClass*>(Attribute.GetAttributeSetClass());
+        if (!Property || !AttributeOwner || !Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
         {
             return false;
         }
@@ -377,7 +377,7 @@ void AFortPlayerControllerZone::OnGadgetTrackedAttributeChanged(float NewValue, 
         for (int32_t Attribute = 0; Attribute < TrackedAttributes.Num(); ++Attribute)
         {
             float Value = 0.0f;
-            if (GetNumericAttributeBase(AbilitySystemComponent, TrackedAttributes[Attribute], Value))
+            if (GetNumericAttributeBase(AbilitySystemComponent, FGameplayAttribute::At(TrackedAttributes, Attribute), Value))
             {
                 Values[Attribute] = Value;
             }
@@ -434,7 +434,7 @@ bool AFortPlayerControllerZone::KeepGadgetTrackedAttributes(UFortWorldItem* Item
     Values.AddZeroed(TrackedAttributes.Num());
     for (int32_t Attribute = 0; Attribute < TrackedAttributes.Num(); ++Attribute)
     {
-        if (!GetNumericAttributeBase(AbilitySystemComponent, TrackedAttributes[Attribute], Values[Attribute]))
+        if (!GetNumericAttributeBase(AbilitySystemComponent, FGameplayAttribute::At(TrackedAttributes, Attribute), Values[Attribute]))
         {
             return false;
         }

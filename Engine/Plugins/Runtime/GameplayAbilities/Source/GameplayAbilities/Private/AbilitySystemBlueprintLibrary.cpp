@@ -4,22 +4,126 @@
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
+#include "UObject/WeakObjectPtr.h"
+
+namespace
+{
+    // FField::Owner (12.10): an FFieldVariant at +0x10, the owner at +0x10 and bIsUObject at +0x18.
+    UObject* GetOwnerUObject(const UProperty* Property)
+    {
+        const uint8_t* Field = reinterpret_cast<const uint8_t*>(Property);
+        for (int32_t Depth = 0; Field && Depth < 8; ++Depth)
+        {
+            const uint8_t* Owner = *reinterpret_cast<const uint8_t* const*>(Field + 0x10);
+            if (*reinterpret_cast<const bool*>(Field + 0x18))
+            {
+                return reinterpret_cast<UObject*>(const_cast<uint8_t*>(Owner));
+            }
+            Field = Owner;
+        }
+        return nullptr;
+    }
+}
+
+bool FGameplayAttribute::HasFieldPath()
+{
+    return ObjectLayout::Current.bFieldProperties;
+}
 
 FGameplayAttribute::FGameplayAttribute(UProperty* NewProperty)
     : Attribute(NewProperty)
 {
-    if (Attribute)
+    if (!Attribute)
     {
-        for (UObject* Outer = Attribute->GetOuter(); Outer; Outer = Outer->GetOuter())
-        {
-            if (Outer->IsA(UStruct::StaticClass()))
-            {
-                AttributeOwner = static_cast<UStruct*>(Outer);
-                break;
-            }
-        }
-        AttributeName = Attribute->GetName();
+        return;
     }
+    AttributeName = Attribute->GetName();
+    if (HasFieldPath())
+    {
+        // FFieldPath::Generate for a property of a UStruct: Path is its name, ResolvedOwner the struct.
+        UObject* Owner = GetOwnerUObject(Attribute);
+        UStruct* const OwnerStruct = Owner && Owner->IsA(UStruct::StaticClass()) ? static_cast<UStruct*>(Owner) : nullptr;
+        const FWeakObjectPtr ResolvedOwner(OwnerStruct);
+        memcpy(&OwnerOrResolvedOwner, &ResolvedOwner, sizeof(OwnerOrResolvedOwner));
+        TArray<FName>* const Path = new (FieldPath) TArray<FName>();
+        Path->Add(Attribute->GetFName());
+        FieldPathAttributeOwner = OwnerStruct;
+        return;
+    }
+    for (UObject* Outer = reinterpret_cast<UObject*>(Attribute)->GetOuter(); Outer; Outer = Outer->GetOuter())
+    {
+        if (Outer->IsA(UStruct::StaticClass()))
+        {
+            OwnerOrResolvedOwner = reinterpret_cast<uint64_t>(Outer);
+            break;
+        }
+    }
+}
+
+FGameplayAttribute::FGameplayAttribute(const FGameplayAttribute& Other)
+{
+    CopyFrom(Other);
+}
+
+FGameplayAttribute& FGameplayAttribute::operator=(const FGameplayAttribute& Other)
+{
+    if (this != &Other)
+    {
+        DestroyFieldPath();
+        CopyFrom(Other);
+    }
+    return *this;
+}
+
+FGameplayAttribute::~FGameplayAttribute()
+{
+    DestroyFieldPath();
+}
+
+void FGameplayAttribute::CopyFrom(const FGameplayAttribute& Other)
+{
+    AttributeName = Other.AttributeName;
+    Attribute = Other.Attribute;
+    OwnerOrResolvedOwner = Other.OwnerOrResolvedOwner;
+    memset(FieldPath, 0, sizeof(FieldPath));
+    FieldPathAttributeOwner = nullptr;
+    if (HasFieldPath())
+    {
+        new (FieldPath) TArray<FName>(*reinterpret_cast<const TArray<FName>*>(Other.FieldPath));
+        FieldPathAttributeOwner = Other.FieldPathAttributeOwner;
+    }
+}
+
+void FGameplayAttribute::DestroyFieldPath()
+{
+    if (HasFieldPath())
+    {
+        reinterpret_cast<TArray<FName>*>(FieldPath)->~TArray<FName>();
+        memset(FieldPath, 0, sizeof(FieldPath));
+    }
+}
+
+UProperty* FGameplayAttribute::GetUProperty() const
+{
+    if (Attribute || !HasFieldPath())
+    {
+        return Attribute;
+    }
+    // TFieldPath resolves lazily (a loaded asset's holds only its path): the owner's property of the path's name.
+    const TArray<FName>& Path = *reinterpret_cast<const TArray<FName>*>(FieldPath);
+    const UStruct* const Owner = GetAttributeSetClass();
+    return Owner && Path.Num() > 0 ? Owner->FindPropertyByName(Path[0]) : nullptr;
+}
+
+UStruct* FGameplayAttribute::GetAttributeSetClass() const
+{
+    return HasFieldPath() ? FieldPathAttributeOwner : reinterpret_cast<UStruct*>(OwnerOrResolvedOwner);
+}
+
+const FGameplayAttribute& FGameplayAttribute::At(const TArray<FGameplayAttribute>& Array, int32_t Index)
+{
+    const int32_t Stride = HasFieldPath() ? static_cast<int32_t>(sizeof(FGameplayAttribute)) : 0x20;
+    return *reinterpret_cast<const FGameplayAttribute*>(reinterpret_cast<const uint8_t*>(Array.GetData()) + static_cast<size_t>(Index) * Stride);
 }
 
 UAbilitySystemComponent* UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(AActor* Actor)

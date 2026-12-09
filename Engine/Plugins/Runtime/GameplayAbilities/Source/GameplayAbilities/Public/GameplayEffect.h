@@ -48,7 +48,7 @@ struct FGameplayTagRequirements
 struct FGameplayModifierInfo
 {
     DefineUnrealStruct(FGameplayModifierInfo, GameplayAbilities)
-    DefineUProperty(FGameplayAttribute, Attribute)
+    DefineUStructProperty(FGameplayAttribute, Attribute)
     DefineUProperty(EGameplayModOp, ModifierOp)
     DefineUStructProperty(FGameplayEffectModifierMagnitude, ModifierMagnitude)
     DefineUStructProperty(FGameplayTagRequirements, SourceTags)

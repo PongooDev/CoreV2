@@ -18573,9 +18573,14 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
     // instead, looked up by the item's guid (0x1432304; 7.40 0x1446204, 8.00 0x1486404): its Add stores the 16-byte key
     // and sets the element's HashNextId right after it, movups [reg], xmm0; mov dword ptr [reg+10h], -1 (7.30 0x142BA43,
     // 7.40 0x143FAE3, 8.00 0x147FB93), where the map's Add writes it through its index (6.31 0x130B135: [rax+r9]).
-    for (const uintptr_t Callee : MapCallees)
+    // 12.00 (CL-11556442) inlines the set's element write into ApplyGadgetItemAttributeSet itself (0x214DF70, in its
+    // chained piece 0x214E06F): movups [rdi], xmm0; lea edx, [r8+10h]; mov dword ptr [rdi+10h], -1 (0x214E27F), the
+    // Add (0x52E5B0) only linking it. The callees then hold no such write, so 12.00 read the set as the map and the glider
+    // item's charges at 0 never removed it (#1023). The function's own pieces are looked at only when no callee has it,
+    // with up to 8 bytes of other instructions between the two writes.
+    const auto WritesSetElement = [](uintptr_t Begin, uintptr_t End, uint32_t MaxGap)
     {
-        for (uintptr_t At = Callee; At + 11 <= Callee + 0x80 && !Bind.bItemGuidSet; ++At)
+        for (uintptr_t At = Begin; At + 11 + MaxGap <= End; ++At)
         {
             const uint8_t ModRm = Byte(At + 2);
             const uint8_t Base = ModRm & 7;
@@ -18586,9 +18591,30 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
             {
                 continue;
             }
-            const uintptr_t Next = At + (bDisp8 ? 4 : 3);
-            Bind.bItemGuidSet = Byte(Next) == 0xC7 && Byte(Next + 1) == (0x40 | Base) && Byte(Next + 2) == 0x10
-                && *reinterpret_cast<const int32_t*>(Next + 3) == -1;
+            for (uintptr_t Next = At + (bDisp8 ? 4 : 3), Last = Next + MaxGap; Next <= Last; ++Next)
+            {
+                if (Byte(Next) == 0xC7 && Byte(Next + 1) == (0x40 | Base) && Byte(Next + 2) == 0x10 && *reinterpret_cast<const int32_t*>(Next + 3) == -1)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    for (const uintptr_t Callee : MapCallees)
+    {
+        Bind.bItemGuidSet = Bind.bItemGuidSet || WritesSetElement(Callee, Callee + 0x80, 0);
+    }
+    if (!Bind.bItemGuidSet)
+    {
+        std::vector<std::pair<uintptr_t, uintptr_t>> Pieces = Finder::FunctionChunks(Function);
+        if (Pieces.empty())
+        {
+            Pieces.emplace_back(Function, Finder::FunctionEnd(Function));
+        }
+        for (const auto& [Begin, End] : Pieces)
+        {
+            Bind.bItemGuidSet = Bind.bItemGuidSet || (Begin < End && WritesSetElement(Begin, End, 8));
         }
     }
     Bind.Lea = reinterpret_cast<uint8_t*>(Leas.front());

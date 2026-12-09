@@ -1890,8 +1890,8 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     // An elimination by another team's player or bot, once the bus has left (the warmup island's deaths count for nobody),
     // counts as a player's does (AFortPlayerControllerAthena::OnPawnDied): the game state's mutators hear of it and the
     // killer's pawn gets Event.EarnedElimination. A player's also goes to their kills: Core counts kills itself (the match
-    // results' KillScore is the players a player eliminated plus FCoreAthenaBotManager::BotKillsOf), and an Epic bot has
-    // no account, so it isn't among the results' players. A death to the storm or a fall names whoever hurt the bot last,
+    // results' KillScore is the players a player eliminated plus FCoreAthenaBotManager::BotKillsOf); an Epic bot has no
+    // account there, so its kill goes to its KillScore directly (AddPlayerBotKill). A death to the storm or a fall names whoever hurt the bot last,
     // so it is nobody's earned kill, as for Core's bots (FCoreAthenaBotManager::RemoveFromAliveBots).
     AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
@@ -1929,6 +1929,10 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
         {
             FCoreAthenaBotManager::AddBotKill(GameMode, KillerState);
         }
+        else
+        {
+            AddPlayerBotKill(GameMode, KillerState);
+        }
         GameState->OnPostEarnedKill(KillerState);
         AFortPlayerControllerAthena::SendEarnedEliminationEvent(KillerState, DeadPawn);
     }
@@ -1955,6 +1959,30 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     Log::Info(L"Battle Royale bots: {}'s death is stored (cause {}, {}{}{})", PlayerState->GetPlayerName().ToStdString(), static_cast<int32_t>(DeathInfo.DeathCause),
         KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName().ToStdString() : (Eliminator ? L"eliminated by " + Eliminator->GetName().ToStdString() : std::wstring(L"nobody's elimination")),
         bDisplayOnKillFeed ? L"" : L", no kill feed line", bAwardsPoints ? L"" : L", no elimination credit");
+#endif
+}
+
+bool AFortAthenaAIBotController::AddPlayerBotKill(AFortGameModeAthena* GameMode, AFortPlayerStateAthena* KillerState)
+{
+#if WITH_SERVER_CODE
+    // 21.40's elimination gives the killer's player state its KillScore whoever the killer is (SetKillScore); 12.00's
+    // server code for it is stripped. Core counts players' kills from the match results and its backport bots' itself,
+    // but no one counted an Epic bot's, so their KillScore stayed 0: Arsenal's tier never moved for a bot
+    // (AFortAthenaMutator_GG hears KillScore changes, #1026), and spectating a bot showed no eliminations.
+    UObject* const Owner = KillerState ? reinterpret_cast<UObject*>(KillerState->GetOwner()) : nullptr;
+    if (!Owner || !StaticClass() || !Owner->IsA(StaticClass()) || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return false;
+    }
+    FCoreAthenaBotManager* const CoreBots = FCoreAthenaBotManager::Get();
+    if (CoreBots && CoreBots->FindBot(KillerState))
+    {
+        return false;
+    }
+    FCoreAthenaBotManager::AddBotKill(GameMode, KillerState);
+    return true;
+#else
+    return false;
 #endif
 }
 

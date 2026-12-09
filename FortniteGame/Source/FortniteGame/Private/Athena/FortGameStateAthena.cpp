@@ -726,6 +726,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         // The bots' JumpOffBus evaluators pick from these as the bus flies; a bots mutator that ended since
         // (AFortAthenaMutator_Bots::EndPlay) emptied them.
         BotManager->RefillBusDropCaches();
+        BotManager->KeepBusDropCachesInSafeZone();
     }
     AFortAthenaAIBotController::LogWarmupSummary(GetWorld());
     static const FName IsInBusKey(L"AIEvaluator_Global_IsInBus");

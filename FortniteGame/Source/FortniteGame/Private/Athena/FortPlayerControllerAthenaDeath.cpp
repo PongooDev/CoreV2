@@ -933,6 +933,8 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         && static_cast<uint8_t>(EliminatorState->TeamIndex) != static_cast<uint8_t>(AthenaState->TeamIndex) ? EliminatorState : nullptr;
     if (KillerState)
     {
+        // An Epic bot's kill is counted here: it has no account in the match results that count a player's.
+        AFortAthenaAIBotController::AddPlayerBotKill(GameMode, KillerState);
         GameState->OnPostEarnedKill(KillerState);
         SendEarnedEliminationEvent(KillerState, DeadPawn);
     }

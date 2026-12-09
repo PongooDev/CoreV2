@@ -227,6 +227,9 @@ public:
     // is shared, so Core's forced Phoebe mutator ending as the playlist places its own left the match's bots with none
     // (owner's Server_log_5280). Refills what is empty, as SetBotMutator fills them.
     void RefillBusDropCaches();
+    // On a bAircraftDropOnlyWithinSafeZone playlist, as the bots board (the circle is set by then; the caches were
+    // filled before it): only the cached places and foundations inside the circle stay for the JumpOffBus pick (#1026).
+    void KeepBusDropCachesInSafeZone();
     // Core's backstop pick: a place of a random cached POI volume (CachedValidPOIVolumeLocations), else
     // PickBusDropFoundation. Says in OutSource where it came from, or why there was none.
     bool PickBusDropSpot(FVector& OutLocation, std::wstring& OutSource);

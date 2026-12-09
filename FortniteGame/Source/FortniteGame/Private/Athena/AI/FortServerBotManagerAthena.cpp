@@ -849,6 +849,96 @@ void UFortServerBotManagerAthena::RefillBusDropCaches()
 #endif
 }
 
+void UFortServerBotManagerAthena::KeepBusDropCachesInSafeZone()
+{
+#if WITH_SERVER_CODE
+    // Core's best guess. Epic's bots never flew a bAircraftDropOnlyWithinSafeZone playlist (Arsenal had no Phoebe), and
+    // 12.41's SetBotMutator only weights its bus POIs by the flight path. The JumpOffBus evaluator's pick (CL-11556442
+    // 0x...9043FBF0) takes a ValidPOIVolumeList volume's next cached place (0x...90439BC0; the volume's own location once
+    // the places are used up), else a random CachedBuildingFoundations entry while no volume is cached. The caches are
+    // filled before the circle is set (SetBotMutator), so on Arsenal they held the whole island: bots dove up to 1900 m
+    // outside the 150 m circle, and after each respawn glided back towards that spot through the storm (#1026). Run as
+    // the bots board, once the circle is there: places outside it are dropped, a volume with none inside leaves the bus
+    // lists, and the places left are padded inside the circle so the volume's own location is never handed out.
+    FVector ZoneCenter;
+    float ZoneRadius = 0.0f;
+    if (!HasBusDropCaches() || !GetBusDropZone(ZoneCenter, ZoneRadius))
+    {
+        return;
+    }
+    const auto IsInside = [&ZoneCenter, ZoneRadius](const FVector& Location)
+    {
+        const float DX = Location.X - ZoneCenter.X;
+        const float DY = Location.Y - ZoneCenter.Y;
+        return DX * DX + DY * DY <= ZoneRadius * ZoneRadius;
+    };
+
+    TArray<ABuildingFoundation*>& Foundations = GetMember_CachedBuildingFoundations();
+    TArray<ABuildingFoundation*> FoundationsInside;
+    for (ABuildingFoundation* Foundation : Foundations)
+    {
+        if (Foundation && IsInside(reinterpret_cast<AActor*>(Foundation)->GetTransform().GetLocation()))
+        {
+            FoundationsInside.Add(Foundation);
+        }
+    }
+    const int32_t FoundationsBefore = Foundations.Num();
+    if (FoundationsInside.Num() > 0)
+    {
+        Foundations = FoundationsInside;
+    }
+
+    constexpr int32_t MinPlaces = 24;
+    TArray<FCachedPOIVolumeLocations>& Cached = GetMember_CachedValidPOIVolumeLocations();
+    TArray<AFortPoiVolume*> Outside;
+    int32_t VolumesInside = 0;
+    for (FCachedPOIVolumeLocations& Entry : Cached)
+    {
+        TArray<FVector> Inside;
+        for (const FVector& Location : Entry.Locations)
+        {
+            if (IsInside(Location))
+            {
+                Inside.Add(Location);
+            }
+        }
+        if (Inside.Num() == 0)
+        {
+            Outside.Add(Entry.POIVolume);
+            continue;
+        }
+        ++VolumesInside;
+        const int32_t Own = Inside.Num();
+        for (int32_t Index = 0; Inside.Num() < MinPlaces; ++Index)
+        {
+            const FVector From = Inside[Index % Own];
+            FVector Place(From.X + (FMath::FRand() - 0.5f) * 3000.0f, From.Y + (FMath::FRand() - 0.5f) * 3000.0f, From.Z);
+            Inside.Add(IsInside(Place) ? Place : From);
+        }
+        Entry.Locations = Inside;
+        Entry.NextLocationIndex = 0;
+    }
+
+    int32_t EntriesWithVolumes = 0;
+    if (HasBusDropPOIs())
+    {
+        TStructArray<FBattleBusPOI>* const Lists[] = { &GetMember_BattleBusTagQueryPOIList(), &GetMember_SecondaryBattleBusTagQueryPOIList() };
+        for (TStructArray<FBattleBusPOI>* List : Lists)
+        {
+            for (int32_t EntryIndex = 0; EntryIndex < List->Num(); ++EntryIndex)
+            {
+                TArray<AFortPoiVolume*>& Valid = (*List)[EntryIndex].GetMember_ValidPOIVolumeList();
+                Valid.RemoveAll([&Outside](AFortPoiVolume* Volume) { return Outside.Contains(Volume); });
+                EntriesWithVolumes += Valid.Num() > 0 ? 1 : 0;
+            }
+        }
+    }
+    Log::Info(L"Battle Royale bots: {} keeps the bus drop inside the safe zone (center ({:.0f}, {:.0f}), radius {:.0f}): {} of {} POI volumes have places in it, {} bus POI entries keep volumes, {} of {} foundations{}",
+        GetName().ToStdString(), ZoneCenter.X, ZoneCenter.Y, ZoneRadius, VolumesInside, Cached.Num(), EntriesWithVolumes, FoundationsInside.Num(), FoundationsBefore,
+        FoundationsInside.Num() > 0 ? L"" : L" (none inside: all kept)");
+#endif
+}
+
 bool UFortServerBotManagerAthena::PickBusDropSpot(FVector& OutLocation, std::wstring& OutSource)
 {
 #if WITH_SERVER_CODE

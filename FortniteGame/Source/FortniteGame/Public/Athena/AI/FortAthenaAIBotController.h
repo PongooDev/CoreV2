@@ -7,6 +7,7 @@
 
 class AActor;
 class AController;
+class AFortGameModeAthena;
 class AFortInventory;
 class AFortPawn;
 class AFortPlayerPawnAthena;
@@ -98,6 +99,9 @@ public:
     // A Core backport bot's controller hears its pawn's OnFortPlayerDied (FCoreAthenaBotController::OnFortPlayerDied).
     // Bound before anything else on the new pawn, so it runs first in the broadcast. False where it can't be bound.
     static bool BindCoreBotFortPlayerDied(AController* Controller, AFortPlayerPawnAthena* Pawn);
+    // An earned elimination by one of Epic's player bots goes to its KillScore (Core's backport bots count their own,
+    // FCoreAthenaBotController::AddKill). False when the killer isn't one.
+    static bool AddPlayerBotKill(AFortGameModeAthena* GameMode, AFortPlayerStateAthena* KillerState);
 
     // The bot eliminated KilledPawn (Core's name, after 21.40's killer-side OnPlayerPawnKilledByBot /
     // OnAIPawnKilledByBot, which 11.00 doesn't reflect). Its blackboard gets AIEvaluator_Global_LastKillPosition (where

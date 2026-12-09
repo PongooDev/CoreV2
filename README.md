@@ -21,8 +21,8 @@ Looking for the original Core? Core V1 is still available at [PongooDev/Core](ht
 
 | Status | Fortnite versions |
 | --- | --- |
-| Full support ✅ | 1.1 – 11.50 |
-| In development 🚧 | 12.00 |
+| Full support ✅ | 1.1 – 12.00 |
+| In development 🚧 | 12.10 |
 
 Core moves forward one build at a time and skips builds nobody has a copy of, so full support is always one range: every build from the first version to the last one listed. Fortnite 3.4 and 4.3 are not supported: nobody has a copy of them, so the range skips them.
 
@@ -123,7 +123,8 @@ Core moves forward one build at a time and skips builds nobody has a copy of, so
 | 11.31 | Release-11.31 CL-10800459 | Full support ✅ |
 | 11.40 | Release-11.40 CL-11039906 | Full support ✅ |
 | 11.50 | Release-11.50 CL-11265652 | Full support ✅ |
-| 12.00 | Release-12.00 CL-11556442 | In development 🚧 |
+| 12.00 | Release-12.00 CL-11556442 | Full support ✅ |
+| 12.10 | Release-12.10 CL-11883027 | In development 🚧 |
 
 </details>
 

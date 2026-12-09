@@ -19580,19 +19580,31 @@ bool Finder::ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FCondi
     // The selection takes the address of a struct whose request array follows an 8-byte field: the array element's
     // "add rcx, [rsp+X]" after the imul and the selection's "lea rdx, [rsp+Y]" give the array at +(X - Y).
     ptrdiff_t RequestsOffset = -1;
+    bool bRequestsInFrame = false;
     for (uintptr_t Site = RequestSizeSite; Site && Site + 5 <= RequestSizeSite + 0x10 && RequestsOffset < 0; ++Site)
     {
         if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x03 && Byte(Site + 2) == 0x4C && Byte(Site + 3) == 0x24)
         {
             RequestsOffset = Byte(Site + 4);
         }
+        // 12.10 (CL-11883027 0x1E1F98E) keeps the struct in the rbp frame: add rcx, [rbp+X] (signed disp8).
+        else if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x03 && Byte(Site + 2) == 0x4D)
+        {
+            RequestsOffset = 0x100 + static_cast<int8_t>(Byte(Site + 3));
+            bRequestsInFrame = true;
+        }
     }
     ptrdiff_t RequestsArgument = -1;
     for (uintptr_t Site = SelectCall && SelectCall != UINTPTR_MAX ? SelectCall - 5 : 0; Site && Site > SelectCall - 0x90 && RequestsArgument < 0; --Site)
     {
-        if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && Byte(Site + 2) == 0x54 && Byte(Site + 3) == 0x24)
+        if (!bRequestsInFrame && Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && Byte(Site + 2) == 0x54 && Byte(Site + 3) == 0x24)
         {
             RequestsArgument = Byte(Site + 4);
+        }
+        // 12.10: lea rdx, [rbp+Y] (0x1E1FA42), biased like the add's so the difference stays the field's offset.
+        else if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && Byte(Site + 2) == 0x55 && bRequestsInFrame)
+        {
+            RequestsArgument = 0x100 + static_cast<int8_t>(Byte(Site + 3));
         }
     }
     const ptrdiff_t RequestsArrayOffset = RequestsOffset >= 0 && RequestsArgument >= 0 ? RequestsOffset - RequestsArgument : -1;

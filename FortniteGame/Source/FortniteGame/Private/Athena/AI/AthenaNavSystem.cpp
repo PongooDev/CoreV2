@@ -1803,9 +1803,12 @@ void UAthenaNavSystem::RemoveNavigationLocks(UWorld* World, bool bMatchStarted, 
     // override 0x15F630 binds FGameModeEvents' match-state event to 0x15E450, RemoveNavigationLocks' body; the dedicated
     // session's own call, 0xACC830, is behind the Preload.BuildNavigationData cvar, off). BP_MANG_Spawner waits for that
     // (Delay(3) while IsInitialNavigationLockActive) before it spawns the henchmen and bosses; on most of Core's matches
-    // none spawned (PongooDev/CoreV2#1005). Best guess: once the match has started (and again once the server-only
-    // henchman levels stream, if that is later), a lock still on is released with the build's own RemoveNavigationLocks,
-    // or, when its octree-lock gate is already open, the build's ReleaseInitialBuildingLock alone.
+    // none spawned (PongooDev/CoreV2#1005). Settled: the match-state handler is intact and does the release itself
+    // (on NAME_InProgress it clears its gate bit +0x2F8, calls slots 0x64 and 0x68, readies the AthenaNavMesh and the
+    // AthenaAISystem); live 12.00 matches show build lock 0x4 as the server-only levels stream and 0x0 by the warmup,
+    // with 75 henchmen spawned by the bus and no spawner retried. So the release below is only a fallback for a lock
+    // still on once the match has started (never seen to act): the build's own RemoveNavigationLocks, or, when its
+    // octree-lock gate is already open, the build's ReleaseInitialBuildingLock alone.
     static UClass* const AthenaNavSystemClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystem");
     static UFunction* const IsLockActiveFunction = AthenaNavSystemClass ? AthenaNavSystemClass->FindFunctionByName(FName(L"IsInitialNavigationLockActive", FNAME_Find)) : nullptr;
     UNavigationSystem* NavSys = World ? World->GetNavigationSystem() : nullptr;

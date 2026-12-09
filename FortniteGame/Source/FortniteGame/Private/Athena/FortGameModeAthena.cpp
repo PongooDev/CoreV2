@@ -4037,7 +4037,8 @@ void AFortGameModeAthena::HandleGamePhaseChanged()
         DadBro->ReportPhase(GameState->GamePhase);
     }
     // The warmup begins in HandleMatchHasStarted, after the match state's InProgress broadcast that releases the
-    // navigation's initial lock in 12.00 (UAthenaNavSystem::RemoveNavigationLocks): one still on is released here.
+    // navigation's initial lock in 12.00 (UAthenaNavSystem::RemoveNavigationLocks, live-confirmed): this only reports
+    // the lock and the henchman spawners, and releases a lock still on as a fallback.
     if (GameState && GameState->GamePhase == EAthenaGamePhase::GetWarmup() && Events.HandledPhase != EAthenaGamePhase::GetWarmup())
     {
         UAthenaNavSystem::RemoveNavigationLocks(GetWorld(), true, L"as the warmup begins");

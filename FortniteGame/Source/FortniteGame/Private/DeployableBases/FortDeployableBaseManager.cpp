@@ -213,10 +213,11 @@ namespace
         }
         // 10.10 (CL-7955722 0x1B18B40, 0x57 bytes) calls Super's first and finds the manager through two calls before it
         // calls the manager's (0x1B18B85 -> 0x1B2C640). 12.10 (CL-11883027 0x2331C60) is 0x8F bytes: the manager's call is
-        // at 0x2331CD5 (-> 0x23430D0), before the tail jump to Super's.
+        // at 0x2331CD5 (-> 0x23430D0), before the tail jump to Super's. 3.5.2 (CL-4008490 0xBC14F0, 0x4D bytes) calls Super's
+        // first and tail jumps to the manager's (0xBC1532 -> 0xBD1E60).
         for (uintptr_t Site = Finish; FinishEnd > Finish && FinishEnd - Finish <= 0xC0 && Site + 5 <= FinishEnd && !Natives.WorldInitialization; ++Site)
         {
-            const uintptr_t Target = CodeByte(Site) == 0xE8 ? Finder::RelativeTarget(Site, 1, 5) : 0;
+            const uintptr_t Target = CodeByte(Site) == 0xE8 || CodeByte(Site) == 0xE9 ? Finder::RelativeTarget(Site, 1, 5) : 0;
             Natives.WorldInitialization = Target && Finder::FunctionStart(Target) == Target && SetsWorldInitialized(Target) ? Target : 0;
         }
         const uintptr_t Begin = Natives.WorldInitialization;
@@ -243,11 +244,27 @@ namespace
                 BroadcastSite = Next;
             }
         }
-        // Only where the plot spawn before the check is stripped: a call to a stub with the world.
+        // Only where the plot spawn before the check is stripped: a call to a stub with the world. 3.0-3.5 make the spawn
+        // and the plot check one function the world initialization calls (3.3 CL-3942182 0xBA02D0 -> 0xBAB280, 3.5.2
+        // 0xBD1E60 -> 0xBDDE20), whose spawn is the stub call with the world (3.5.2 0xBDDE7F); on these packed builds the
+        // stub is a jump chain to xor eax, eax and a return written as lea rsp, [rsp+8]; jmp [rsp-8] (0x28A5ED0 ->
+        // 0x28A5EC9 -> 0x3239C5).
+        const auto IsStub = [](uintptr_t Function)
+        {
+            const uintptr_t Body = Finder::Unthunk(Function);
+            return Finder::IsStubFunction(Function) || Finder::IsStubFunction(Body)
+                || Finder::BodyIs(Body, { 0x33, 0xC0, 0x48, 0x8D, 0x64, 0x24, 0x08, 0xFF, 0x64, 0x24, 0xF8 })
+                || Finder::BodyIs(Body, { 0x32, 0xC0, 0x48, 0x8D, 0x64, 0x24, 0x08, 0xFF, 0x64, 0x24, 0xF8 });
+        };
         bool bStripped = false;
         for (const auto& [Site, Target] : BroadcastSite ? Finder::DirectCalls(Begin, BroadcastSite) : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
-            bStripped = bStripped || Finder::IsStubFunction(Target);
+            bStripped = bStripped || IsStub(Target);
+            const uintptr_t TargetEnd = !bStripped && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+            for (const auto& [InnerSite, Inner] : TargetEnd > Target && TargetEnd - Target <= 0x100 ? Finder::DirectCalls(Target, TargetEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+            {
+                bStripped = bStripped || IsStub(Inner);
+            }
         }
         if (!bStripped)
         {

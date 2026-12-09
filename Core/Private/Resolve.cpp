@@ -26912,6 +26912,20 @@ bool Finder::ResolveAlwaysRelevantPastActorsLive()
         OutNext = Address + (bSib ? 8 : 7);
         return true;
     };
+    // 12.10 (CL-11883027 0x20C68F0) adds the offset to the node's register instead: add r64, imm32 (REX.W [+B] 81 /0).
+    const auto AddImm32 = [](uintptr_t Address, uint8_t& OutDest, int32_t& OutDisp, uintptr_t& OutNext)
+    {
+        const uint8_t Rex = Byte(Address);
+        const uint8_t ModRM = Byte(Address + 2);
+        if ((Rex != 0x48 && Rex != 0x49) || Byte(Address + 1) != 0x81 || (ModRM & 0xF8) != 0xC0)
+        {
+            return false;
+        }
+        OutDest = static_cast<uint8_t>(((Rex & 1) << 3) | (ModRM & 7));
+        OutDisp = *reinterpret_cast<const int32_t*>(Address + 3);
+        OutNext = Address + 7;
+        return true;
+    };
     // REX.W with B for Base, Opcode, mod 01 rm Base, disp8.
     const auto LoadFrom = [](uintptr_t Begin, uintptr_t End, uint8_t Base, uint8_t Opcode, uint8_t Disp)
     {
@@ -26946,6 +26960,7 @@ bool Finder::ResolveAlwaysRelevantPastActorsLive()
     };
     ptrdiff_t Offset = -1;
     bool bInline = false;
+    for (int32_t Pass = 0; Pass < 2 && Offset < 0; ++Pass)
     for (const auto& [Begin, End] : Chunks)
     {
         for (uintptr_t Address = Begin; Offset < 0 && Address + 8 <= End; ++Address)
@@ -26953,7 +26968,7 @@ bool Finder::ResolveAlwaysRelevantPastActorsLive()
             uint8_t Dest = 0;
             int32_t Disp = 0;
             uintptr_t Next = 0;
-            if (!LeaDisp32(Address, Dest, Disp, Next) || Disp < 0x50 || Disp > 0x800)
+            if (!(Pass == 0 ? LeaDisp32(Address, Dest, Disp, Next) : AddImm32(Address, Dest, Disp, Next)) || Disp < 0x50 || Disp > 0x800)
             {
                 continue;
             }

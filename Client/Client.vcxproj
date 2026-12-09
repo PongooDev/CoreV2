@@ -96,6 +96,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\Base64.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\ScopeLock.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\Crc.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortContentEncryptionManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortHotfixManager.h" />
@@ -142,6 +143,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Containers\ScriptMap.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Containers\SparseArray.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Containers\UnrealString.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Containers\StringConv.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Delegates\Delegate.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Delegates\DelegateBase.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Delegates\DelegateInstanceInterface.h" />
@@ -159,6 +161,8 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformProcess.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformProperties.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\UnrealMemory.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformTime.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\CriticalSection.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Internationalization\Text.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Internationalization\TextLocalizationManager.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Logging\LogCategory.h" />

@@ -46,6 +46,11 @@ struct TCString
         return _wtoi(String);
     }
 
+    static int64_t Atoi64(const T* String)
+    {
+        return _wtoi64(String);
+    }
+
     static float Atof(const T* String)
     {
         return static_cast<float>(_wtof(String));

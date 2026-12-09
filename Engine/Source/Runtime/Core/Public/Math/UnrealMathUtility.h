@@ -117,6 +117,12 @@ struct FMath
         return std::acos(Clamp(Value, -1.0f, 1.0f));
     }
 
+    // Epic's Fmod: X's remainder after dividing by Y (the C library's, as Core's callers had it).
+    static float Fmod(float X, float Y)
+    {
+        return std::fmod(X, Y);
+    }
+
     static float Sqrt(float Value)
     {
         return std::sqrt(Value);

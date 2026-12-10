@@ -480,6 +480,30 @@ bool FPropertyOverrideData::SetPropertyOverridesFromMapCall(FPropertyOverrideDat
 // (#960): which island takes how many settings, so a live log shows whether a change reached the island's list.
 bool FPropertyOverrideData::SetIslandPropertyOverridesFromMapCall(FPropertyOverrideData* This, const TMap<FString, FString>& NewOptions, bool bClobberExisting)
 {
+    // #1028: the settings whose value the island doesn't share yet (its SharedPropertyIds still holds the previous
+    // values' ids here: the RevertToDefaults before this leaves them), so a live log shows which My Island change
+    // arrived and with which value.
+    FString Changed;
+    int32_t NumChanged = 0;
+    if (This)
+    {
+        for (const TPair<FString, FString>& Option : NewOptions)
+        {
+            if (This->SharedPropertyIds.Contains(FPropertyOverrideId(Option.Key, Option.Value)))
+            {
+                continue;
+            }
+            if (++NumChanged <= 12)
+            {
+                Changed += FString::Printf(TEXT(" %s=%s"), *Option.Key, *Option.Value);
+            }
+        }
+    }
+    if (NumChanged > 12)
+    {
+        Changed += FString::Printf(TEXT(" (+%d more)"), NumChanged - 12);
+    }
+
     const bool bResult = SetPropertyOverridesFromMapCall(This, NewOptions, bClobberExisting);
     const int32_t ListOffset = UFortMutatorListComponent::PropertyOverrideArrayOffset();
     const UActorComponent* const List = This && ListOffset >= 0 ? reinterpret_cast<const UActorComponent*>(reinterpret_cast<const uint8_t*>(This) - ListOffset) : nullptr;
@@ -492,7 +516,8 @@ bool FPropertyOverrideData::SetIslandPropertyOverridesFromMapCall(FPropertyOverr
             TimeOfDay += FString::Printf(TEXT(" %s=%s"), *Option.Key, *Option.Value);
         }
     }
-    UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s's island settings take %d value(s)%s"), Owner ? *Owner->GetName() : TEXT("an island"), NewOptions.Num(), *TimeOfDay);
+    UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s's island settings take %d value(s)%s; %d new:%s"), Owner ? *Owner->GetName() : TEXT("an island"), NewOptions.Num(),
+        *TimeOfDay, NumChanged, *Changed);
     return bResult;
 }
 

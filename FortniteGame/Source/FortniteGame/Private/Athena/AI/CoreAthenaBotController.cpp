@@ -4044,7 +4044,28 @@ void FCoreAthenaBotController::FreeFalling(float Now)
     // the heading, which keeps the dot over 0.4.
     const float Height = Location.Z - DropTarget.Z;
     const bool bWantsDive = Pawn->bIsSkydiving && !Pawn->bIsParachuteOpen;
-    if (Distance > 300.0f)
+    // Under the glider, 12.10's UFortAthenaBTTask_Glide::TickTask (0xffff80090ef9db80) steers at the destination plus its
+    // GlideDestinationNoise all the way down: every GliderNoiseMinDelay to GliderNoiseMaxDelay seconds a new offset, a
+    // random way round and up to GliderNoiseMaxDistance out (AI_skill_phoebe_bot_movement; 11.11's rows: 3 s, 8 s, 10 m).
+    // Core gave no input within 3 m of its spot: a bot that got over its spot in the skydive hung still under its glider
+    // until it landed (CoreV2 #1034).
+    const bool bGliding = Pawn->bIsParachuteOpen;
+    if (bGliding && Now >= GlideNoiseTime)
+    {
+        GlideNoiseTime = Now + RandomRange(PhoebeSkillSetValue(L"Phoebe.Skill.Movement.GliderNoiseMinDelay", AIBotSkills.SkillLevel, { 3.0f, 3.0f, 3.0f, 3.0f, 3.0f, 3.0f, 3.0f, 3.0f, 3.0f }),
+            PhoebeSkillSetValue(L"Phoebe.Skill.Movement.GliderNoiseMaxDelay", AIBotSkills.SkillLevel, { 8.0f, 8.0f, 8.0f, 8.0f, 8.0f, 8.0f, 8.0f, 8.0f, 8.0f }));
+        const float NoiseAngle = RandomRange(0.0f, 6.2831853f);
+        const float NoiseDistance = FMath::FRand() * PhoebeSkillSetValue(L"Phoebe.Skill.Movement.GliderNoiseMaxDistance", AIBotSkills.SkillLevel,
+            { 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f });
+        GlideDestinationNoise = FVector(std::cos(NoiseAngle) * NoiseDistance, std::sin(NoiseAngle) * NoiseDistance, 0.0f);
+    }
+    const FVector GlideDestination = DropTarget + GlideDestinationNoise;
+    const bool bSteersGlide = bGliding && Dist2D(Location, GlideDestination) > 10.0f;
+    if (bSteersGlide)
+    {
+        DiveHeading = Direction2D(Location, GlideDestination);
+    }
+    else if (Distance > 300.0f)
     {
         DiveHeading = Direction;
     }
@@ -4071,7 +4092,11 @@ void FCoreAthenaBotController::FreeFalling(float Now)
         Dive = Dive * (1.0f / Dive.Size());
         Pawn->AddMovementInput(Dive, 1.0f, true);
     }
-    else if (Distance > 300.0f)
+    else if (bSteersGlide)
+    {
+        Pawn->AddMovementInput(DiveHeading, 1.0f, true);
+    }
+    else if (!bGliding && Distance > 300.0f)
     {
         Pawn->AddMovementInput(Direction, 1.0f, true);
     }
@@ -11255,6 +11280,17 @@ void FCoreAthenaBotController::SetLandingSpot(const FVector& Spot, float Radius,
     LandingSpot = Spot;
     LandingRadius = Radius;
     JumpTime = InJumpTime;
+}
+
+float FCoreAthenaBotController::GetRandomJumpOffAngle() const
+{
+    // 12.10's UFortAthenaAIBotEvaluator_JumpOffBus::Evaluate (0xffff80090ef5af20) jumps once the angle between the
+    // flight's direction and the bus-to-destination direction reaches the bot's own angle, drawn between its movement
+    // skill set's JumpOffMinAngle and JumpOffMaxAngle (AI_skill_phoebe_bot_movement; rows from 11.11's Phoebe_SkillSets,
+    // CL-10082788): before the bus passes its spot (under 90) or after it.
+    const float Min = PhoebeSkillSetValue(L"Phoebe.Skill.Movement.JumpOffMinAngle", AIBotSkills.SkillLevel, { 65.0f, 65.0f, 65.0f, 65.0f, 65.0f, 65.0f, 70.0f, 75.0f, 65.0f });
+    const float Max = PhoebeSkillSetValue(L"Phoebe.Skill.Movement.JumpOffMaxAngle", AIBotSkills.SkillLevel, { 115.0f, 115.0f, 115.0f, 115.0f, 115.0f, 115.0f, 110.0f, 105.0f, 115.0f });
+    return RandomRange(Min, Max);
 }
 
 void FCoreAthenaBotController::FollowTeammateDrop(const FVector& Where, const FVector& Spot, bool bLanded, float Now)

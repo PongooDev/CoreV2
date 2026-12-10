@@ -2907,8 +2907,10 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
     struct FCandidate
     {
         int32_t Spot;
-        float Time;
-        float Reach;
+        // When the bus passes closest to the spot (not held to the drop zone), and the spot's distance from the flight's
+        // line there, across and below: what the bot's jump angle is measured against (GetRandomJumpOffAngle).
+        float ClosestTime;
+        float LineDistance;
     };
     TArray<FCandidate> Candidates;
     const float Earliest = std::max(DropStartTime + 1.0f, Now + 0.5f);
@@ -2924,7 +2926,9 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
         const float Reach = std::sqrt((Spot.X - JumpX) * (Spot.X - JumpX) + (Spot.Y - JumpY) * (Spot.Y - JumpY));
         if (Reach <= MaxReach)
         {
-            Candidates.Add({ Index, Time, Reach });
+            const float Across = (Spot.X - FlightSample.X) * FlightDirection.Y - (Spot.Y - FlightSample.Y) * FlightDirection.X;
+            const float Below = FlightSample.Z - Spot.Z;
+            Candidates.Add({ Index, FlightSampleTime + Along / FlightSpeed, std::sqrt(Across * Across + Below * Below) });
         }
     }
     if (Candidates.Num() == 0)
@@ -2932,8 +2936,10 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
         Log::Info(L"Battle Royale bots: no landing spot in reach of the bus's path, the bots drop near it");
         return;
     }
-    // Spread: a spot's loot is shared by the bots sent there (its weight falls with the square of their number), with a
-    // little chance in it, and a far spot counts a little less. -CoreBotHotDrop sends everyone to the richest one.
+    // Spread as 12.10's UFortServerBotManagerAthena drop location pick does (0xffff80090f129b80): from a random place in
+    // the list, the first drop zone no more used than the others, so every spot in reach gets a bot (a squad) before any
+    // gets a second, whatever its loot. Core's pick weighed the loot (Loot / (1 + Bots)^2), which sent several bots to
+    // the richest spots before the small ones got any (CoreV2 #1034). -CoreBotHotDrop sends everyone to the richest one.
     const bool bHotDrop = Configuration::Get().bBotHotDrop;
     int32_t Assigned = 0;
     // A squad lands together (duos and squads: the team): its first bot picks the spot and the jump, its squadmates follow
@@ -2974,23 +2980,46 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
             continue;
         }
         const FCandidate* Best = nullptr;
-        float BestScore = -1.0f;
-        for (const FCandidate& Candidate : Candidates)
+        if (bHotDrop)
         {
-            const FCoreAthenaBotLandingSpot& Spot = LandingSpots[Candidate.Spot];
-            const float Shared = (1.0f + static_cast<float>(Spot.Bots)) * (1.0f + static_cast<float>(Spot.Bots));
-            const int32_t* TeamSquads = bSquadsInTeams ? TeamSquadsAtSpot.Find(TeamSpotKey(Bot->GetTeam(), Candidate.Spot)) : nullptr;
-            const float TeamShared = TeamSquads ? 1.0f + 3.0f * static_cast<float>(*TeamSquads) : 1.0f;
-            const float Score = bHotDrop ? Spot.Loot : Spot.Loot * RandomRange(0.7f, 1.3f) * (1.0f - 0.4f * Candidate.Reach / MaxReach) / (Shared * TeamShared);
-            if (Score > BestScore)
+            for (const FCandidate& Candidate : Candidates)
             {
-                BestScore = Score;
-                Best = &Candidate;
+                Best = !Best || LandingSpots[Candidate.Spot].Loot > LandingSpots[Best->Spot].Loot ? &Candidate : Best;
+            }
+        }
+        else
+        {
+            // The least used spots; in a large team game, of those, the ones fewest of the bot's team's squads took.
+            const auto TeamSquadsAt = [&](const FCandidate& Candidate)
+            {
+                const int32_t* TeamSquads = bSquadsInTeams ? TeamSquadsAtSpot.Find(TeamSpotKey(Bot->GetTeam(), Candidate.Spot)) : nullptr;
+                return TeamSquads ? *TeamSquads : 0;
+            };
+            int32_t LeastBots = LandingSpots[Candidates[0].Spot].Bots;
+            int32_t LeastTeamSquads = TeamSquadsAt(Candidates[0]);
+            for (const FCandidate& Candidate : Candidates)
+            {
+                const int32_t Bots = LandingSpots[Candidate.Spot].Bots;
+                const int32_t TeamSquads = TeamSquadsAt(Candidate);
+                if (Bots < LeastBots || (Bots == LeastBots && TeamSquads < LeastTeamSquads))
+                {
+                    LeastBots = Bots;
+                    LeastTeamSquads = TeamSquads;
+                }
+            }
+            const int32_t Start = FMath::Rand() % Candidates.Num();
+            for (int32_t Offset = 0; Offset < Candidates.Num() && !Best; ++Offset)
+            {
+                const FCandidate& Candidate = Candidates[(Start + Offset) % Candidates.Num()];
+                Best = LandingSpots[Candidate.Spot].Bots == LeastBots && TeamSquadsAt(Candidate) == LeastTeamSquads ? &Candidate : nullptr;
             }
         }
         FCoreAthenaBotLandingSpot& Spot = LandingSpots[Best->Spot];
         ++Spot.Bots;
-        const float JumpAt = std::clamp(Best->Time + RandomRange(-1.5f, 1.5f), Earliest, Latest);
+        // The jump: once the spot lies the bot's own angle round from the flight's direction (12.10's JumpOffBus
+        // evaluator), before the bus passes it or after; Core jumped every bot within 1.5 s of the closest pass.
+        const float JumpAngle = Bot->GetRandomJumpOffAngle() * (3.1415926535897932f / 180.0f);
+        const float JumpAt = std::clamp(Best->ClosestTime - Best->LineDistance * std::cos(JumpAngle) / std::sin(JumpAngle) / FlightSpeed, Earliest, Latest);
         Bot->SetLandingSpot(Spot.Location, Spot.Radius, bWaitsForPlayer ? Latest : JumpAt);
         if (bLandsWithSquad)
         {

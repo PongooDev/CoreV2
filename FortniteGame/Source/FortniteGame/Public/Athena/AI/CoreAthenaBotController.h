@@ -508,6 +508,9 @@ public:
     // The bus: where the bot lands (FCoreAthenaBotManager::AssignLandingSpots picks a named location or a
     // loot-rich spot near the bus's path) and when it jumps to get there.
     void SetLandingSpot(const FVector& Spot, float Radius, float InJumpTime);
+    // Phoebe's per-bot jump angle (degrees): the bot leaves the bus once its spot lies this far round from the flight's
+    // direction.
+    float GetRandomJumpOffAngle() const;
     bool HasLandingSpot() const { return bHasLandingSpot; }
     // A bot on a player's team: its player teammate left the bus (a pawn at Where): the bot jumps after them and, while it
     // falls, heads for Spot, its own building near them (FCoreAthenaBotManager::SquadDropSpot; bLanded: they are on the
@@ -1238,6 +1241,10 @@ private:
     // Skydiving: diving (the skydive's active control), and the heading it dives along.
     bool bDiving = false;
     FVector DiveHeading;
+    // Under the glider: the offset from its destination the bot steers at (12.10's UFortAthenaBTTask_Glide memory's
+    // GlideDestinationNoise), and when the next one is drawn.
+    FVector GlideDestinationNoise;
+    float GlideNoiseTime = 0.0f;
     // The heading the controller's focal point was last put along.
     FVector FocalHeading;
     // The bot was put in a vortex and lands past it.

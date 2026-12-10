@@ -52,6 +52,16 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
         CacheBusDropFoundations();
         CacheBusDropPOIs();
         CacheOnGroundPOIs();
+        // The build's own SetBotMutator (12.10 0x192B6D0, intact) refuses once CachedBotMutator is set, so its bus drop
+        // setup runs here, on the cache it reads: the lists' POI weights and sums, which the drop pick's weighted branch
+        // reads (12.10 0x1919B80: once no entry is left under CurrentHigherTeamOccupancyAmongAllPOI), and
+        // RemainingSquadsToUseAllPOIs, how many squads may also drop at the secondary list. Core's CacheBusDropPOIs left
+        // the weights 0, so that branch took no entry.
+        if (Finder::ResolveBusDropPOILocationsLive() && GetMember_CachedValidPOIVolumeLocations().Num() > 0)
+        {
+            Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations(this);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s ran the build's bus drop POI setup over %d cached POI volumes"), *GetName(), GetMember_CachedValidPOIVolumeLocations().Num());
+        }
     }
     if (InBotMutator)
     {

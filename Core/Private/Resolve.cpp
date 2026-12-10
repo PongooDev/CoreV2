@@ -16409,6 +16409,51 @@ bool Finder::ResolvePhoebeInitializeMMRInfosLive()
     return true;
 }
 
+bool Finder::ResolveBusDropPOILocationsLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations != nullptr;
+    }
+    bSearched = true;
+    // Two functions log it, the bus lists' setup and the on-ground lists' (12.10 0x190EBB0 and 0x190ED60, 12.41 0x19C9080
+    // and 0x19C9230); SetBotMutator ("Bot Mutator already present!") calls the bus one first.
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(L"No GameStateAthena in UFortServerBotManagerAthena, can't calculate bus drop location.");
+    std::vector<uintptr_t> Setups;
+    for (const uintptr_t Ref : Refs)
+    {
+        const uintptr_t Function = Finder::FunctionStart(Ref);
+        if (Function && std::find(Setups.begin(), Setups.end(), Function) == Setups.end())
+        {
+            Setups.push_back(Function);
+        }
+    }
+    const std::vector<uintptr_t> SetBotMutatorRefs = Finder::StringRefs(L"Bot Mutator already present!");
+    const uintptr_t SetBotMutator = SetBotMutatorRefs.size() == 1 ? Finder::FunctionStart(SetBotMutatorRefs[0]) : 0;
+    uintptr_t BusSetup = 0;
+    if (SetBotMutator && Setups.size() == 2)
+    {
+        for (const std::pair<uintptr_t, uintptr_t>& Call : Finder::DecodedDirectCalls(SetBotMutator))
+        {
+            if (Call.second == Setups[0] || Call.second == Setups[1])
+            {
+                BusSetup = Call.second;
+                break;
+            }
+        }
+    }
+    if (!BusSetup)
+    {
+        Log::Info(L"Finder: UFortServerBotManagerAthena's bus drop POI setup not found ({} function(s) log its missing game state, SetBotMutator {})", Setups.size(),
+            SetBotMutator ? std::format(L"0x{:X}", SetBotMutator - Finder::ImageBase()) : std::wstring(L"not found"));
+        return false;
+    }
+    Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations = reinterpret_cast<decltype(Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations)>(BusSetup);
+    Log::Info(L"Finder: UFortServerBotManagerAthena's bus drop POI setup at 0x{:X} (SetBotMutator 0x{:X} calls it first)", BusSetup - Finder::ImageBase(), SetBotMutator - Finder::ImageBase());
+    return true;
+}
+
 static std::vector<uint8_t*> StrippedStatEventCalls;
 static std::vector<uint8_t*> StrippedTeamStatEventCalls;
 // Of the first, those whose empty target tags are a local at [rsp+40h]: the flush of a pawn's recorded damage (IsStatEventCall).

@@ -336,6 +336,15 @@ namespace Natives
     // session's reservations), the `cmp [rcx+disp32], reg; jg` at InitializeMMRInfos' start. Its spawn check (0x13F6330)
     // spawns no bot while it is 0 (without -nomcp), and the bot count is the playlist's MaxPlayers less it.
     inline ptrdiff_t AFortAthenaMutator_Bots_AssignedPlayersOffset = -1;
+    // 11.50+ (12.10 CL-11883027 0x190EBB0, 12.41 CL-12905909 0x19C9080), Finder::ResolveBusDropPOILocationsLive: the intact
+    // first call of UFortServerBotManagerAthena::SetBotMutator (12.10 0x192B6D0), Core's name after 21.40's
+    // bBusDropPOILocationsCached, which it sets. From CachedValidPOIVolumeLocations it fills both bus lists' ValidPOIVolumeList
+    // by POIFilterQuery, gives each FBattleBusPOI its DistanceFromBusLine (+0x80) to the first flight path and
+    // WeigthChanceDigested (+0x84, TagQueryWeightChance or 1 - normalised distance), sums them into
+    // SumOfAllValidMainTagQueryWeight / SumOfAllValidMainAndSecondaryTagQueryWeight, and sets RemainingSquadsToUseAllPOIs
+    // (12.10 0x19115C0: the mutator's OverridePOISpreadingSquadCount, else AlreadyUsedBotsSquadId.Num() *
+    // UseAllBattleBusPOIsSquadRatio). A cached volume without places gets FindLocationsAroundPOIQuery run on it.
+    inline void (*UFortServerBotManagerAthena_CacheBusDropPOILocations)(void* This) = nullptr;
     // 11.00 (CL-9603448), where UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation is stripped:
     // what AFortGameModeAthena::FinishRestartPlayer (0x12DD630) reads for a player who jumped, the component's jump flag
     // (+0xF2; 10.40's AFortPlayerController +0x616) and the controller's jump rotation (+0x608, 12 bytes; the same

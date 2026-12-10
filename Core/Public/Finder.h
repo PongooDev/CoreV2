@@ -596,6 +596,8 @@ namespace Finder
     // 11.00+: AFortAthenaMutator_Bots::InitializeMMRInfos (Natives::AFortAthenaMutator_Bots_InitializeMMRInfos), for the
     // bots-only test match (-CoreBotMatch). False on a build without it.
     bool ResolvePhoebeInitializeMMRInfosLive();
+    // 11.50+: Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations. False on a build without it.
+    bool ResolveBusDropPOILocationsLive();
     bool ResolveAthenaMenuHero();
     bool ResolveAthenaHUDPawnBinding();
     bool ResolveMcpProfileQuery();

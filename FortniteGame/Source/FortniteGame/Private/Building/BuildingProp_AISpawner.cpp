@@ -19,6 +19,9 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtr.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
 // After DestroyRift (10.10/10.31 0x1C8, 10.40 0x1C9): PopulateOverrideAssets +1, OnOverrideAssetsLoaded +2,
@@ -73,7 +76,7 @@ static void LogRiftNavigation(AActor* Rift, const wchar_t* Moment)
     UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
     if (!NavSys)
     {
-        Log::Info(L"Creative creatures: {} {}: the world has no navigation system", *(Rift ? Rift->GetName() : FString(L"no rift")), Moment);
+        UE_LOG(LogFort, Log, TEXT("Creative creatures: %s %s: the world has no navigation system"), *(Rift ? Rift->GetName() : FString(L"no rift")), Moment);
         return;
     }
     ANavigationData* const Main = NavSys->GetDefaultNavDataInstance();
@@ -86,7 +89,7 @@ static void LogRiftNavigation(AActor* Rift, const wchar_t* Moment)
     const FVector Location = Rift->GetTransform().Translation;
     FVector Projected(0.0f, 0.0f, 0.0f);
     const bool bOnNavigation = Main && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), Location, Projected, Main, FVector(300.0f, 300.0f, 500.0f));
-    Log::Info(L"Creative creatures: {} {}: {} has main navigation data {}, {} in all ({}); the rift at ({:.0f}, {:.0f}, {:.0f}) {}",
+    UE_LOG(LogFort, Log, TEXT("Creative creatures: %s %s: %s has main navigation data %s, %d in all (%s); the rift at (%.0f, %.0f, %.0f) %s"),
         *Rift->GetName(), Moment, *reinterpret_cast<UObject*>(NavSys)->GetName(), *(Main ? Main->GetName() : FString(L"none")),
         NavSys->NavDataSet.Num(), *DataText, Location.X, Location.Y, Location.Z,
         *(bOnNavigation ? FString::Printf(L"projects onto it at (%.0f, %.0f, %.0f)", Projected.X, Projected.Y, Projected.Z) : FString(L"doesn't project onto it")));
@@ -256,7 +259,7 @@ bool ABuildingProp_AISpawner::RestoreNatives()
     }
     if (!bStripped)
     {
-        Log::Info(L"Finder: ABuildingProp_AISpawner::SpawnRift is native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_AISpawner::SpawnRift is native in this build"));
         return false;
     }
 
@@ -274,7 +277,7 @@ bool ABuildingProp_AISpawner::RestoreNatives()
     }
     if (PositionOffset < 0 || !Finder::ReadsMemberAt(reinterpret_cast<uintptr_t>(VTable[Index]), Member_CreativeRift.GetOffsetChecked()))
     {
-        Log::Error(L"Finder: ABuildingProp_AISpawner's virtuals not found (DestroyRift slot 0x{:X}), so no creature spawner gets its rift", Index);
+        UE_LOG(LogFort, Error, TEXT("Finder: ABuildingProp_AISpawner's virtuals not found (DestroyRift slot 0x%X), so no creature spawner gets its rift"), Index);
         return false;
     }
     DestroyRiftIndex = Index;
@@ -286,11 +289,11 @@ bool ABuildingProp_AISpawner::RestoreNatives()
     HandleOverrideAssetLoadedFunction = Signature && Signature->ParmsSize == sizeof(int32_t) ? Class->AddNativeFunction(L"HandleOverrideAssetLoaded", &execHandleOverrideAssetLoaded, Signature) : nullptr;
     if (!HandleOverrideAssetLoadedFunction)
     {
-        Log::Error(L"Hook ABuildingProp_AISpawner::HandleOverrideAssetLoaded: native not added, so no creature spawner gets its rift");
+        UE_LOG(LogFort, Error, TEXT("Hook ABuildingProp_AISpawner::HandleOverrideAssetLoaded: native not added, so no creature spawner gets its rift"));
         return false;
     }
     SpawnRiftFunction->SetNativeFunc(&execSpawnRift);
-    Log::Info(L"Finder: ABuildingProp_AISpawner::SpawnRift is stripped, restored (DestroyRift slot 0x{:X}, PopulateOverrideAssets 0x{:X}, OnOverrideAssetsLoaded 0x{:X}, GetSpawnPosition 0x{:X})",
+    UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_AISpawner::SpawnRift is stripped, restored (DestroyRift slot 0x%X, PopulateOverrideAssets 0x%X, OnOverrideAssetsLoaded 0x%X, GetSpawnPosition 0x%X)"),
         Index, Index + PopulateOverrideAssetsOffset, Index + OnOverrideAssetsLoadedOffset, Index + PositionOffset);
     return true;
 #else

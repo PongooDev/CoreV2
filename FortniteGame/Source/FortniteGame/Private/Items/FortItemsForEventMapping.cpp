@@ -4,6 +4,10 @@
 #include "FortAssetManager.h"
 #include "FortGameData.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortInventory, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortInventory)
 
 bool FEventItemNamedWeight::GetWeightValue(float& OutWeight) const
 {
@@ -50,7 +54,7 @@ void UFortItemsForEventMapping::FindNamedWeightsForEvents(const TArray<FString>&
                 if (!bLogged)
                 {
                     bLogged = true;
-                    Log::Info(L"Event loot weights: {} gives {} {}", *EventName, NamedWeight.WeightName.ToStdString(), Weight);
+                    UE_LOG(LogFortInventory, Log, TEXT("Event loot weights: %s gives %s %g"), *EventName, *NamedWeight.WeightName.ToString(), Weight);
                 }
             }
             break;

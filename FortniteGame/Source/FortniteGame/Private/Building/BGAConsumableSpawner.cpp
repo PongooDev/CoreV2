@@ -23,6 +23,10 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
 
 // The placement query is asynchronous: UEnvQueryManager runs it on its tick over the next frames. Epic's spawner
 // ran it as an instant query (21.40's class keeps the query's result, QueryResult, and binds no completion delegate:
@@ -80,7 +84,7 @@ static void LogTallyWhenDone()
     {
         Classes += FString::Printf(L"%s%s x%d", Classes.IsEmpty() ? L"" : L", ", *Entry.Key, Entry.Value);
     }
-    Log::Info(L"Battle Royale: {} BGA consumable spawners spawned {} building gameplay actors ({}), {} on a spawner without query points, {} without a place",
+    UE_LOG(LogFortBuilding, Log, TEXT("Battle Royale: %d BGA consumable spawners spawned %d building gameplay actors (%s), %d on a spawner without query points, %d without a place"),
         Tally.Spawners, Tally.Actors, Classes.IsEmpty() ? L"none" : *Classes, Tally.OnSpawner, Tally.Unplaced);
 }
 
@@ -178,7 +182,7 @@ void ABGAConsumableSpawner::SpawnWorldConsumables(UWorld* World)
     }
     if (Removed > 0)
     {
-        Log::Info(L"Battle Royale: the BGA consumables are rolled again, {} earlier ones taken out", Removed);
+        UE_LOG(LogFortBuilding, Log, TEXT("Battle Royale: the BGA consumables are rolled again, %d earlier ones taken out"), Removed);
     }
     LogTallyWhenDone();
 #endif

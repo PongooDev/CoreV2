@@ -27,6 +27,10 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogDeployableBase, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogDeployableBase)
 
 namespace
 {
@@ -193,7 +197,7 @@ void UFortDeployableBaseLibrary::SetupDeployableBaseCombatZoneInventoriesOnPlaye
         TStructArray<FItemAndCount> Items;
         const TArray<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, false);
         const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given, Items);
-        Log::Info(L"Horde: tier start inventory for {}: {} item(s) from {} tier group(s) at world level {}: {}", *PlayerController->GetName(), Count, Groups.Num(),
+        UE_LOG(LogDeployableBase, Log, TEXT("Horde: tier start inventory for %s: %d item(s) from %d tier group(s) at world level %d: %s"), *PlayerController->GetName(), Count, Groups.Num(),
             WorldLevelOf(WorldContextObject), Given.IsEmpty() ? L"none" : *Given);
         // Best guess at Epic's site: the HUD's "Starting Items Granted" alert goes with the grant it announces.
         if (AFortPlayerControllerDeployableBase* HordePlayer = AFortPlayerControllerDeployableBase::HasHordeAlerts() ? Cast<AFortPlayerControllerDeployableBase>(PlayerController) : nullptr)
@@ -210,14 +214,14 @@ void UFortDeployableBaseLibrary::GrantPlayersCompletedWaveRewards(UObject* World
 #if WITH_SERVER_CODE
     AFortDeployableBaseManager* Manager = AFortDeployableBaseManager::GetCurrent(WorldContextObject);
     const TArray<AFortPlayerController*> PlayerControllers = PlayerControllersOf(WorldContextObject);
-    Log::Info(L"Horde: wave {} of tier {} won ({} player(s) at its start, {} now), granting its rewards", Wave, Tier, NumberOfPlayers, PlayerControllers.Num());
+    UE_LOG(LogDeployableBase, Log, TEXT("Horde: wave %d of tier %d won (%d player(s) at its start, %d now), granting its rewards"), Wave, Tier, NumberOfPlayers, PlayerControllers.Num());
     for (AFortPlayerController* PlayerController : PlayerControllers)
     {
         FString Given;
         TStructArray<FItemAndCount> Rewards;
         const TArray<FName> Groups = TierGroupsFor(PlayerController, TierGroups, Manager, true);
         const int32_t Count = GiveTierGroupLoot(WorldContextObject, PlayerController, Groups, Given, Rewards);
-        Log::Info(L"Horde: wave {} rewards for {}: {} item(s): {}", Wave, *PlayerController->GetName(), Count, Given.IsEmpty() ? L"none" : *Given);
+        UE_LOG(LogDeployableBase, Log, TEXT("Horde: wave %d rewards for %s: %d item(s): %s"), Wave, *PlayerController->GetName(), Count, Given.IsEmpty() ? L"none" : *Given);
         // Best guess at Epic's site: the HUD's "Wave {X} Complete, New resources Added to Inventory!" goes with the rewards.
         if (AFortPlayerControllerDeployableBase* HordePlayer = AFortPlayerControllerDeployableBase::HasHordeAlerts() ? Cast<AFortPlayerControllerDeployableBase>(PlayerController) : nullptr)
         {
@@ -256,7 +260,7 @@ void UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories(UObje
         {
             Removed += PlayerController->RemoveInventoryItem(ItemGuid, Count, true) ? 1 : 0;
         }
-        Log::Info(L"Horde: reset {}'s combat zone inventory ({} of {} item stack(s) removed)", *PlayerController->GetName(), Removed, Removing.Num());
+        UE_LOG(LogDeployableBase, Log, TEXT("Horde: reset %s's combat zone inventory (%d of %d item stack(s) removed)"), *PlayerController->GetName(), Removed, Removing.Num());
     }
 #endif
 }
@@ -276,13 +280,13 @@ void UFortDeployableBaseLibrary::ForceDeployableBaseHordePlayersToResetAndRespaw
             if (Pawn->bIsDBNO)
             {
                 Pawn->ManualReviveFromDBNO();
-                Log::Info(L"Horde: the tier is over, {} is {}", *PlayerController->GetName(), Pawn->bIsDBNO ? L"still down" : L"up again");
+                UE_LOG(LogDeployableBase, Log, TEXT("Horde: the tier is over, %s is %s"), *PlayerController->GetName(), Pawn->bIsDBNO ? L"still down" : L"up again");
             }
         }
         else if (GameMode)
         {
             GameMode->RestartPlayer(reinterpret_cast<AController*>(PlayerController));
-            Log::Info(L"Horde: the tier is over, {} comes back as {}", *PlayerController->GetName(), *GetNameSafe(static_cast<AFortPawn*>(PlayerController->MyFortPawn)));
+            UE_LOG(LogDeployableBase, Log, TEXT("Horde: the tier is over, %s comes back as %s"), *PlayerController->GetName(), *GetNameSafe(static_cast<AFortPawn*>(PlayerController->MyFortPawn)));
         }
     }
 #endif
@@ -304,7 +308,7 @@ void UFortDeployableBaseLibrary::ForceClearAllDefenders(UObject* WorldContextObj
         Params.Set(L"bForceKillDefender", false);
         Cleared += Params.Call(*It) ? 1 : 0;
     }
-    Log::Info(L"Horde: the tier is over, {} defender(s) leave", Cleared);
+    UE_LOG(LogDeployableBase, Log, TEXT("Horde: the tier is over, %d defender(s) leave"), Cleared);
 #endif
 }
 
@@ -403,11 +407,11 @@ void UFortDeployableBaseLibrary::HookNatives()
         {
             if (Function)
             {
-                Log::Info(L"Hook {}: the build's own (not stripped)", Entry.Name);
+                UE_LOG(LogDeployableBase, Log, TEXT("Hook %s: the build's own (not stripped)"), Entry.Name);
             }
             continue;
         }
         Function->SetNativeFunc(Entry.Native);
-        Log::Info(L"Hook {}: native (stripped)", Entry.Name);
+        UE_LOG(LogDeployableBase, Log, TEXT("Hook %s: native (stripped)"), Entry.Name);
     }
 }

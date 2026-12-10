@@ -13,6 +13,10 @@
 #include "Templates/Casts.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 
 bool UFortControllerComponent_Aircraft::IsInAircraft() const
 {
@@ -109,7 +113,7 @@ void UFortControllerComponent_Aircraft::HookVTables()
     }
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Stripped)))
     {
-        Log::Info(L"Finder: UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation (slot 0x{:X}) has the build's own body", Index);
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation (slot 0x%X) has the build's own body"), Index);
         return;
     }
     Finder::ResolveAircraftJumpLive();
@@ -124,6 +128,6 @@ void UFortControllerComponent_Aircraft::HookVTables()
             Restored += Hooks::SwapVTable(L"UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation", VTable, Index, reinterpret_cast<void*>(&ServerAttemptAircraftJump_ImplementationHK)) ? 1 : 0;
         }
     }
-    Log::Info(L"Finder: UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation (slot 0x{:X}) is stripped, restored in {} classes", Index, Restored);
+    UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation (slot 0x%X) is stripped, restored in %d classes"), Index, Restored);
 #endif
 }

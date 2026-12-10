@@ -46,6 +46,10 @@
 #include "Weapons/FortWeapon.h"
 
 #include <cmath>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPickup, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPickup)
 
 // The entries with an item. A game mode pickup holds none: Wick's Bounty's coin (AFortGameModePickup_Wax) is
 // "1 None", and its give is OnPickupGivenTo's; Core gave the empty entry and tossed it back down as an empty pickup.
@@ -100,7 +104,7 @@ static bool PutInSwappedSlot(AFortPlayerController* PlayerController, UFortWorld
     }
     if (SlotItems.Num() > 0)
     {
-        Log::Warning(L"Battle Royale: {}'s quickbar slot {} still holds another item, the swapped-in weapon goes to the first free slot", PlayerController->GetName().ToStdString(), Slot);
+        UE_LOG(LogFortPickup, Warning, TEXT("Battle Royale: %s's quickbar slot %d still holds another item, the swapped-in weapon goes to the first free slot"), *PlayerController->GetName(), Slot);
         return false;
     }
 
@@ -111,17 +115,17 @@ static bool PutInSwappedSlot(AFortPlayerController* PlayerController, UFortWorld
     }
     if (!bWasEnabled || StaleItems > 0)
     {
-        Log::Warning(L"Battle Royale: {}'s quickbar slot {} was {} with {} stale entries", PlayerController->GetName().ToStdString(), Slot, bWasEnabled ? L"enabled" : L"disabled", StaleItems);
+        UE_LOG(LogFortPickup, Warning, TEXT("Battle Royale: %s's quickbar slot %d was %s with %d stale entries"), *PlayerController->GetName(), Slot, bWasEnabled ? L"enabled" : L"disabled", StaleItems);
     }
 
     const FGuid ItemGuid = ItemEntry.ItemGuid;
     Bars->ServerAddItemInternal(ItemGuid, Primary, Slot);
     if (Bars->GetSlot(Primary, Slot).Items.Contains(ItemGuid))
     {
-        Log::Info(L"Battle Royale: {}'s swapped-in {} is in quickbar slot {}", PlayerController->GetName().ToStdString(), ItemDefinition->GetName().ToStdString(), Slot);
+        UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s's swapped-in %s is in quickbar slot %d"), *PlayerController->GetName(), *ItemDefinition->GetName(), Slot);
         return true;
     }
-    Log::Warning(L"Battle Royale: the quickbar didn't put {}'s swapped-in weapon in slot {}", PlayerController->GetName().ToStdString(), Slot);
+    UE_LOG(LogFortPickup, Warning, TEXT("Battle Royale: the quickbar didn't put %s's swapped-in weapon in slot %d"), *PlayerController->GetName(), Slot);
     return false;
 }
 
@@ -239,7 +243,7 @@ static void BroadcastItemDroppedDueToOverflow(AFortPlayerController* PlayerContr
     {
         return;
     }
-    Log::Info(L"OnItemDroppedDueToOverflow: {}'s abilities hear that its {} was swapped out", PlayerController->GetName().ToStdString(), Definition->GetName().ToStdString());
+    UE_LOG(LogFortPickup, Log, TEXT("OnItemDroppedDueToOverflow: %s's abilities hear that its %s was swapped out"), *PlayerController->GetName(), *Definition->GetName());
     struct
     {
         UFortWorldItem* ItemDropped;
@@ -275,17 +279,17 @@ static bool DropRequestedItemForSwap(AFortPlayerController* PlayerController, co
     }
     if (!SwapDefinition || !SwapDefinition->bCanBeDropped)
     {
-        Log::Info(L"Battle Royale: {}'s {} isn't swapped: the item it asked to give up is {}", PlayerController->GetName().ToStdString(), ItemDefinition->GetName().ToStdString(),
+        UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s's %s isn't swapped: the item it asked to give up is %s"), *PlayerController->GetName(), *ItemDefinition->GetName(),
             SwapDefinition ? L"one that can't be dropped" : L"not in its inventory");
         return false;
     }
     PlayerController->ServerSpawnInventoryDrop_Implementation(SwapGuid, SwapEntry->Count);
     if (Inventory->FindWorldItem(SwapGuid))
     {
-        Log::Warning(L"Battle Royale: {}'s {} wasn't dropped, so {} isn't swapped in", PlayerController->GetName().ToStdString(), SwapDefinition->GetName().ToStdString(), ItemDefinition->GetName().ToStdString());
+        UE_LOG(LogFortPickup, Warning, TEXT("Battle Royale: %s's %s wasn't dropped, so %s isn't swapped in"), *PlayerController->GetName(), *SwapDefinition->GetName(), *ItemDefinition->GetName());
         return false;
     }
-    Log::Info(L"Battle Royale: {} swaps {} for {} ({})", PlayerController->GetName().ToStdString(), SwapDefinition->GetName().ToStdString(), ItemDefinition->GetName().ToStdString(),
+    UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s swaps %s for %s (%s)"), *PlayerController->GetName(), *SwapDefinition->GetName(), *ItemDefinition->GetName(),
         bHoldSwap ? L"held interact: its held item" : L"the item its client named");
     BroadcastItemDroppedDueToOverflow(PlayerController, SwapItem, SwapDefinition);
     OutDroppedDefinition = SwapDefinition;
@@ -307,7 +311,7 @@ static int32_t DropFocusedItemForSwap(AFortPlayerController* PlayerController, c
     {
         if (Overflow > 0)
         {
-            Log::Info(L"Battle Royale: {} of {}'s {} {} fit, the rest goes back down instead of a swap", static_cast<int32_t>(ItemEntry.Count) - Overflow,PlayerController->GetName().ToStdString(), static_cast<int32_t>(ItemEntry.Count), ItemDefinition->GetName().ToStdString());
+            UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %d of %s's %d %s fit, the rest goes back down instead of a swap"), static_cast<int32_t>(ItemEntry.Count) - Overflow,*PlayerController->GetName(), static_cast<int32_t>(ItemEntry.Count), *ItemDefinition->GetName());
         }
         return -1;
     }
@@ -339,7 +343,7 @@ static int32_t DropFocusedItemForSwap(AFortPlayerController* PlayerController, c
     }
     if (FocusedSlot <= 0 || FocusedSlot >= Bars->GetQuickBar(Primary).Slots.Num() || !Bars->GetSlotData(Primary, FocusedSlot).AcceptedItemTypes.Contains(ItemType))
     {
-        Log::Info(L"Battle Royale: {}'s {} isn't swapped: the focused slot is {} on the {} bar", PlayerController->GetName().ToStdString(), ItemDefinition->GetName().ToStdString(), FocusedSlot,
+        UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s's %s isn't swapped: the focused slot is %d on the %s bar"), *PlayerController->GetName(), *ItemDefinition->GetName(), FocusedSlot,
             Bars->GetCurrentQuickBar() == Primary ? L"primary" : L"other");
         return -1;
     }
@@ -349,7 +353,7 @@ static int32_t DropFocusedItemForSwap(AFortPlayerController* PlayerController, c
     UFortWorldItemDefinition* FocusedDefinition = FocusedEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(FocusedEntry->ItemDefinition)) : nullptr;
     if (!FocusedDefinition || !FocusedDefinition->bCanBeDropped)
     {
-        Log::Info(L"Battle Royale: {}'s {} isn't swapped: quickbar slot {} holds {}", PlayerController->GetName().ToStdString(), ItemDefinition->GetName().ToStdString(), FocusedSlot,
+        UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s's %s isn't swapped: quickbar slot %d holds %s"), *PlayerController->GetName(), *ItemDefinition->GetName(), FocusedSlot,
             FocusedDefinition ? L"an item that can't be dropped" : L"no item");
         return -1;
     }
@@ -361,10 +365,10 @@ static int32_t DropFocusedItemForSwap(AFortPlayerController* PlayerController, c
     }
     if (Inventory->FindWorldItem(FocusedGuid))
     {
-        Log::Warning(L"Battle Royale: {}'s {} in quickbar slot {} wasn't dropped, so {} isn't swapped in", PlayerController->GetName().ToStdString(), FocusedDefinition->GetName().ToStdString(), FocusedSlot, ItemDefinition->GetName().ToStdString());
+        UE_LOG(LogFortPickup, Warning, TEXT("Battle Royale: %s's %s in quickbar slot %d wasn't dropped, so %s isn't swapped in"), *PlayerController->GetName(), *FocusedDefinition->GetName(), FocusedSlot, *ItemDefinition->GetName());
         return -1;
     }
-    Log::Info(L"Battle Royale: {} swaps {} for {} in quickbar slot {} (slot 0 is the harvesting tool's)", PlayerController->GetName().ToStdString(), FocusedDefinition->GetName().ToStdString(), ItemDefinition->GetName().ToStdString(), FocusedSlot);
+    UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s swaps %s for %s in quickbar slot %d (slot 0 is the harvesting tool's)"), *PlayerController->GetName(), *FocusedDefinition->GetName(), *ItemDefinition->GetName(), FocusedSlot);
     BroadcastItemDroppedDueToOverflow(PlayerController, FocusedItem, FocusedDefinition);
     OutDroppedDefinition = FocusedDefinition;
     return FocusedSlot;
@@ -442,11 +446,11 @@ static bool DropSingletonItemForSwap(AFortPlayerController* PlayerController, co
     }
     if (Inventory->FindWorldItem(HeldGuid))
     {
-        Log::Warning(L"Battle Royale: {}'s {} wasn't dropped, so the {} picked up isn't swapped in", PlayerController->GetName().ToStdString(), GadgetDefinition->GetName().ToStdString(), GadgetDefinition->GetName().ToStdString());
+        UE_LOG(LogFortPickup, Warning, TEXT("Battle Royale: %s's %s wasn't dropped, so the %s picked up isn't swapped in"), *PlayerController->GetName(), *GadgetDefinition->GetName(), *GadgetDefinition->GetName());
         OutSlot = -1;
         return false;
     }
-    Log::Info(L"Battle Royale: {} swaps its {} for the one picked up (a gadget has one stack, quickbar slot {})", PlayerController->GetName().ToStdString(), GadgetDefinition->GetName().ToStdString(), OutSlot);
+    UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s swaps its %s for the one picked up (a gadget has one stack, quickbar slot %d)"), *PlayerController->GetName(), *GadgetDefinition->GetName(), OutSlot);
     OutDroppedDefinition = GadgetDefinition;
     return true;
 }
@@ -891,7 +895,7 @@ bool AFortPickup::AskCanInteract(AFortPlayerPawn* RequestingPawn, AFortPlayerCon
         if (!bReported)
         {
             bReported = true;
-            Log::Error(L"Pickup: can't ask {} whether it can be picked up (interface {}, FInteractionType {}, IT_Simple {})", GetName().ToStdString(), Interface != nullptr, InteractionStruct != nullptr, Simple);
+            UE_LOG(LogFortPickup, Error, TEXT("Pickup: can't ask %s whether it can be picked up (interface %s, FInteractionType %s, IT_Simple %u)"), *GetName(), (Interface != nullptr) ? TEXT("true") : TEXT("false"), (InteractionStruct != nullptr) ? TEXT("true") : TEXT("false"), Simple);
         }
         return false;
     }
@@ -1100,7 +1104,7 @@ void AFortPickup::CombinePickups(const AFortPickup* Except)
             && FFortPickupLocationData::IsCombineAvailable() && EFortPickupTossState::GetInProgress() != Reflection::InvalidEnumValue;
         if (!bAvailable)
         {
-            Log::Error(L"Pickup: this build doesn't reflect what pickup combining uses (PickupLocationData's CombineTarget, LootInitialPosition, FlyTime, TossState), pickups won't combine");
+            UE_LOG(LogFortPickup, Error, TEXT("Pickup: this build doesn't reflect what pickup combining uses (PickupLocationData's CombineTarget, LootInitialPosition, FlyTime, TossState), pickups won't combine"));
         }
         return bAvailable;
     }();
@@ -1187,7 +1191,7 @@ AFortPickup* AFortPickup::FindExistingPickupNear(const AFortPickup* Except)
     }
     if (!Nearest && Missed && static_cast<AFortPawn*>(PawnWhoDroppedPickup))
     {
-        Log::Info(L"Pickup: {} {} came to rest {:.0f} from {} and stays apart ({})", static_cast<int32_t>(Entry.Count), Definition ? Definition->GetName().ToStdString() : L"None", std::sqrt(MissedDistanceSquared), Missed->GetName().ToStdString(), MissedReason);
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d %s came to rest %.0f from %s and stays apart (%s)"), static_cast<int32_t>(Entry.Count), Definition ? *Definition->GetName() : TEXT("None"), std::sqrt(MissedDistanceSquared), *Missed->GetName(), MissedReason);
     }
     return Nearest;
 }
@@ -1280,8 +1284,8 @@ void AFortPickup::EndCombine(uint64_t Serial)
     {
         const FFortItemEntry& Entry = PrimaryPickupItemEntry;
         const UFortItemDefinition* Definition = Entry.ItemDefinition;
-        Log::Info(L"Pickup: {} {} was flying into {}, which {}, so it goes back", static_cast<int32_t>(Entry.Count), Definition ? Definition->GetName().ToStdString() : L"None",
-            Target ? Target->GetName().ToStdString() : L"a pickup", Target ? L"was picked up" : L"is gone");
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d %s was flying into %s, which %s, so it goes back"), static_cast<int32_t>(Entry.Count), Definition ? *Definition->GetName() : TEXT("None"),
+            Target ? *Target->GetName() : TEXT("a pickup"), Target ? L"was picked up" : L"is gone");
         CancelCombine();
         return;
     }
@@ -1306,13 +1310,13 @@ void AFortPickup::FinishCombine(AFortPickup* Target)
     }
     if (Moved >= Count)
     {
-        Log::Info(L"Pickup: {} {} combined into {} ({} now)", Count, Definition ? Definition->GetName().ToStdString() : L"None", Target->GetName().ToStdString(), static_cast<int32_t>(static_cast<FFortItemEntry&>(Target->PrimaryPickupItemEntry).Count));
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d %s combined into %s (%d now)"), Count, Definition ? *Definition->GetName() : TEXT("None"), *Target->GetName(), static_cast<int32_t>(static_cast<FFortItemEntry&>(Target->PrimaryPickupItemEntry).Count));
         K2_DestroyActor();
         return;
     }
 
     Entry.Count = Count - Moved;
-    Log::Info(L"Pickup: {} of {} {} combined into {}, the rest goes back", Moved, Count, Definition ? Definition->GetName().ToStdString() : L"None", Target ? Target->GetName().ToStdString() : L"a pickup that is gone");
+    UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d of %d %s combined into %s, the rest goes back"), Moved, Count, Definition ? *Definition->GetName() : TEXT("None"), Target ? *Target->GetName() : TEXT("a pickup that is gone"));
     CancelCombine();
 }
 
@@ -1364,8 +1368,8 @@ void AFortPickup::HandleCombineTargetPickupAttempted(AFortPickup* AttemptedPicku
     }
     const FFortItemEntry& Entry = PrimaryPickupItemEntry;
     const UFortItemDefinition* Definition = Entry.ItemDefinition;
-    Log::Info(L"Pickup: {} {} was flying into {}, which is being picked up, so it goes back", static_cast<int32_t>(Entry.Count), Definition ? Definition->GetName().ToStdString() : L"None",
-        AttemptedPickup->GetName().ToStdString());
+    UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d %s was flying into %s, which is being picked up, so it goes back"), static_cast<int32_t>(Entry.Count), Definition ? *Definition->GetName() : TEXT("None"),
+        *AttemptedPickup->GetName());
     CancelCombine(AttemptedPickup);
 #endif
 }
@@ -1571,8 +1575,8 @@ void AFortPickup::GivePickupToPlayer(AFortPlayerController* PlayerController)
         Leftover->Count = Entry->Count - Given;
         // A leftover lands at the player's feet: said, so a pickup that "appears" at a player can be told apart (#344).
         const UFortItemDefinition* LeftoverDefinition = Entry->ItemDefinition;
-        Log::Info(L"Pickup: {} of {}'s {} {} went into the inventory, the other {} go back down at the pawn", Given, PlayerController->GetName().ToStdString(), static_cast<int32_t>(Entry->Count),
-            LeftoverDefinition ? LeftoverDefinition->GetName().ToStdString() : L"None", static_cast<int32_t>(Leftover->Count));
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d of %s's %d %s went into the inventory, the other %d go back down at the pawn"), Given, *PlayerController->GetName(), static_cast<int32_t>(Entry->Count),
+            LeftoverDefinition ? *LeftoverDefinition->GetName() : TEXT("None"), static_cast<int32_t>(Leftover->Count));
 
         const FVector Location = Pawn->GetTransform().GetLocation();
         const bool bTracked = UFortPickupInstigatorRegistryComponent::GetTrackedIndex(*Leftover) != INDEX_NONE;
@@ -1612,11 +1616,11 @@ void AFortPickup::GivePickupToPlayer(AFortPlayerController* PlayerController)
         }
         else
         {
-            Log::Warning(L"Battle Royale: {}'s quickbar slot {} is empty after the swap", PlayerController->GetName().ToStdString(), SwappedSlot);
+            UE_LOG(LogFortPickup, Warning, TEXT("Battle Royale: %s's quickbar slot %d is empty after the swap"), *PlayerController->GetName(), SwappedSlot);
             Bars->ActivateReplacementSlot();
         }
         FQuickBar& PrimaryQuickBar = Bars->GetQuickBar(Primary);
-        Log::Info(L"Battle Royale: after {}'s swap, quickbar slot {} is focused (previously {})", PlayerController->GetName().ToStdString(), static_cast<int32_t>(PrimaryQuickBar.CurrentFocusedSlot), static_cast<int32_t>(PrimaryQuickBar.PreviousFocusedSlot));
+        UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: after %s's swap, quickbar slot %d is focused (previously %d)"), *PlayerController->GetName(), static_cast<int32_t>(PrimaryQuickBar.CurrentFocusedSlot), static_cast<int32_t>(PrimaryQuickBar.PreviousFocusedSlot));
     }
 #endif
 }
@@ -1631,7 +1635,7 @@ void AFortPickup::OnPickupGivenTo(IFortInventoryOwnerInterface* InventoryOwner)
         return;
     }
     UObject* OwnerObject = InventoryOwner->_getUObject();
-    Log::Info(L"Pickup: {} went to {}, its class's OnPickupGivenTo (+0x{:X}) is told", GetName().ToStdString(), OwnerObject ? OwnerObject->GetName().ToStdString() : L"None",
+    UE_LOG(LogFortPickup, Log, TEXT("Pickup: %s went to %s, its class's OnPickupGivenTo (+0x%llX) is told"), *GetName(), OwnerObject ? *OwnerObject->GetName() : TEXT("None"),
         Override - Finder::ImageBase());
     CallVirtual<void>(this, Index, InventoryOwner);
 #endif
@@ -1701,7 +1705,7 @@ void AFortPickup::GivePickupToBot(AFortAthenaAIBotController* Bot)
     FFortItemEntry* DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
     UFortWeaponItemDefinition* NewWeapon = nullptr;
     UFortWorldItem* NewWeaponItem = nullptr;
-    std::wstring Described;
+    FString Described;
     for (FFortItemEntry* Entry : GetPickupEntries(this))
     {
         TArray<UFortWorldItem*> NewItems;
@@ -1731,7 +1735,7 @@ void AFortPickup::GivePickupToBot(AFortAthenaAIBotController* Bot)
             }
         }
         const UFortItemDefinition* Definition = Entry->ItemDefinition;
-        Described += std::format(L"{}{} {}", Described.empty() ? L"" : L", ", Given, Definition ? reinterpret_cast<const UObject*>(Definition)->GetName().ToStdString() : std::wstring(L"None"));
+        Described += FString::Printf(TEXT("%s%d %s"), Described.IsEmpty() ? TEXT("") : TEXT(", "), Given, Definition ? *reinterpret_cast<const UObject*>(Definition)->GetName() : TEXT("None"));
     }
     Bot->UpdateSlotItems();
 
@@ -1744,8 +1748,8 @@ void AFortPickup::GivePickupToBot(AFortAthenaAIBotController* Bot)
     if (Logged < 8)
     {
         ++Logged;
-        Log::Info(L"Phoebe: {} picks up {} ({}){}", Bot->GetName().ToStdString(), Described, GetName().ToStdString(),
-            Equipped ? L", and takes " + reinterpret_cast<UObject*>(NewWeapon)->GetName().ToStdString() + L" in hand" : std::wstring());
+        UE_LOG(LogFortPickup, Log, TEXT("Phoebe: %s picks up %s (%s)%s"), *Bot->GetName(), *Described, *GetName(),
+            Equipped ? *FString::Printf(TEXT(", and takes %s in hand"), *reinterpret_cast<UObject*>(NewWeapon)->GetName()) : TEXT(""));
     }
 #endif
 }
@@ -1904,11 +1908,11 @@ void AFortPickup::HookNatives()
             OnServerStopCallbackIndex = Index;
             OnServerStopCallbackFunction = StopFunction;
             StopFunction->SetNativeFunc(&execOnServerStopCallback);
-            Log::Info(L"Pickup: OnServerStopCallback (slot 0x{:X}) runs Core's server part after the build's", Index);
+            UE_LOG(LogFortPickup, Log, TEXT("Pickup: OnServerStopCallback (slot 0x%X) runs Core's server part after the build's"), Index);
         }
         else
         {
-            Log::Error(L"Finder: AFortPickup::OnServerStopCallback's slot not found (exec 0x{:X})", reinterpret_cast<uintptr_t>(StopFunction->GetNativeFunc()) - Finder::ImageBase());
+            UE_LOG(LogFortPickup, Error, TEXT("Finder: AFortPickup::OnServerStopCallback's slot not found (exec 0x%llX)"), reinterpret_cast<uintptr_t>(StopFunction->GetNativeFunc()) - Finder::ImageBase());
         }
     }
     // Before 4.0 nothing binds the movement's OnProjectileStop: Core adds OnServerStopCallback, 4.0's name, with the
@@ -1920,7 +1924,7 @@ void AFortPickup::HookNatives()
     }
     if (!OnServerStopCallbackFunction)
     {
-        Log::Warning(L"Pickup: no OnServerStopCallback hears a toss end, so Core's tossed pickups are watched each frame to combine");
+        UE_LOG(LogFortPickup, Warning, TEXT("Pickup: no OnServerStopCallback hears a toss end, so Core's tossed pickups are watched each frame to combine"));
     }
 
     // 4.5 on: ServerImpactSoundFlash, rung from the movement's bounces (OnServerBounceCallback).
@@ -1932,7 +1936,7 @@ void AFortPickup::HookNatives()
         }
         if (!OnServerBounceCallbackFunction)
         {
-            Log::Warning(L"Pickup: OnServerBounceCallback can't be added, so clients that don't simulate a pickup hear no landing");
+            UE_LOG(LogFortPickup, Warning, TEXT("Pickup: OnServerBounceCallback can't be added, so clients that don't simulate a pickup hear no landing"));
         }
     }
 
@@ -1980,7 +1984,7 @@ void AFortPickup::HookVTables()
         Overrides.Add(Override);
         if (uint8_t* SuperCall = reinterpret_cast<uint8_t*>(Finder::PickupGiveSuperCall(Override)))
         {
-            Log::Info(L"Finder: {}'s AFortPickup::GivePickupTo override (0x{:X}) calls the stripped Super::GivePickupTo at 0x{:X}", Class->GetName().ToStdString(),
+            UE_LOG(LogFortPickup, Log, TEXT("Finder: %s's AFortPickup::GivePickupTo override (0x%llX) calls the stripped Super::GivePickupTo at 0x%llX"), *Class->GetName(),
                 Override - Finder::ImageBase(), reinterpret_cast<uintptr_t>(SuperCall) - Finder::ImageBase());
             Hooks::RedirectCall(L"AFortPickup::GivePickupTo (Super call)", SuperCall, reinterpret_cast<void*>(&GivePickupToHK));
         }

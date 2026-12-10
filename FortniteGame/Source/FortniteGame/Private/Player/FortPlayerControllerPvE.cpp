@@ -12,6 +12,10 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "Weapons/FortWeapon.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 
 void AFortPlayerControllerPvE::ServerTriggerSetupTeleportCameraEvent_Implementation()
 {
@@ -89,7 +93,7 @@ void AFortPlayerControllerPvE::HookNatives()
     {
         Refresh->SetNativeFunc(&execRefreshHarvestingWeapon);
     }
-    Log::Info(L"Finder: AFortPlayerControllerPvE::RefreshHarvestingWeapon {}", bStripped ? L"is stripped, restored" : L"is native in this build");
+    UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerControllerPvE::RefreshHarvestingWeapon %s"), bStripped ? L"is stripped, restored" : L"is native in this build");
 #endif
 }
 
@@ -112,7 +116,7 @@ void AFortPlayerControllerPvE::HookVTables()
     const int32_t Index = Finder::ImplementationIndex(Function);
     if (Index < 0)
     {
-        Log::Error(L"Finder: AFortPlayerControllerPvE::ServerTriggerSetupTeleportCameraEvent_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerControllerPvE::ServerTriggerSetupTeleportCameraEvent_Implementation slot not found"));
         return;
     }
 
@@ -129,7 +133,7 @@ void AFortPlayerControllerPvE::HookVTables()
     }
     if (Swapped == 0)
     {
-        Log::Info(L"Finder: AFortPlayerControllerPvE::ServerTriggerSetupTeleportCameraEvent_Implementation (slot 0x{:X}) is native in this build", Index);
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerControllerPvE::ServerTriggerSetupTeleportCameraEvent_Implementation (slot 0x%X) is native in this build"), Index);
     }
 #endif
 }
@@ -158,7 +162,7 @@ void AFortPlayerControllerPvE::HookQuickBarRecordVTables()
     const int32_t Index = Finder::ImplementationIndex(Function);
     if (Index < 0)
     {
-        Log::Error(L"Finder: AFortPlayerControllerPvE::ServerUpdateQuickBarRecordsCache_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerControllerPvE::ServerUpdateQuickBarRecordsCache_Implementation slot not found"));
         return;
     }
 
@@ -173,7 +177,7 @@ void AFortPlayerControllerPvE::HookQuickBarRecordVTables()
             Restored += Hooks::SwapVTable(L"AFortPlayerControllerPvE::ServerUpdateQuickBarRecordsCache_Implementation", VTable, Index, reinterpret_cast<void*>(&ServerUpdateQuickBarRecordsCache_ImplementationHK)) ? 1 : 0;
         }
     }
-    Log::Info(L"Finder: AFortPlayerControllerPvE::ServerUpdateQuickBarRecordsCache_Implementation (slot 0x{:X}) {}", Index,
-        Restored > 0 ? std::format(L"is stripped, restored in {} vtables", Restored) : std::wstring(L"is native in this build"));
+    UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerControllerPvE::ServerUpdateQuickBarRecordsCache_Implementation (slot 0x%X) %s"), Index,
+        Restored > 0 ? *FString::Printf(TEXT("is stripped, restored in %d vtables"), Restored) : TEXT("is native in this build"));
 #endif
 }

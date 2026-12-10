@@ -11,6 +11,9 @@
 #include "Packed.h"
 #include "UObject/Class.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
 void ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation(AFortMinigame* Minigame, uint8_t NewMinigameState)
@@ -99,7 +102,7 @@ void ABuildingProp_CreaturePlacer::HookVTables()
     const int32_t Index = Finder::ImplementationIndex(StateChanged);
     if (!VTable || Index < 0)
     {
-        Log::Error(L"Finder: ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation slot not found");
+        UE_LOG(LogFort, Error, TEXT("Finder: ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation slot not found"));
         return;
     }
     const uintptr_t Implementation = reinterpret_cast<uintptr_t>(VTable[Index]);
@@ -110,17 +113,17 @@ void ABuildingProp_CreaturePlacer::HookVTables()
     }
     else if (!FindStrippedSpawnRift(Implementation, SpawnRiftState))
     {
-        Log::Info(L"Finder: ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation (slot 0x{:X}) spawns no rift in this build", Index);
+        UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation (slot 0x%X) spawns no rift in this build"), Index);
         return;
     }
     if (!ABuildingProp_AISpawner::HookNatives())
     {
-        Log::Info(L"Hook ABuildingProp_CreaturePlacer::MinigameStateChanged: not restored, ABuildingProp_AISpawner::SpawnRift isn't restored in this build");
+        UE_LOG(LogFort, Log, TEXT("Hook ABuildingProp_CreaturePlacer::MinigameStateChanged: not restored, ABuildingProp_AISpawner::SpawnRift isn't restored in this build"));
         return;
     }
     Hooks::SwapVTable(L"ABuildingProp_CreaturePlacer::MinigameStateChanged", VTable, Index,
         bStateChangedPassesMinigame ? reinterpret_cast<void*>(&MinigameStateChangedOfMinigameHK) : reinterpret_cast<void*>(&MinigameStateChangedHK), &MinigameStateChangedOriginal);
-    Log::Info(L"Finder: ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation (slot 0x{:X}) lost its SpawnRift call (state {}), restored through ABuildingProp_AISpawner::SpawnRift",
+    UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_CreaturePlacer::MinigameStateChanged_Implementation (slot 0x%X) lost its SpawnRift call (state %u), restored through ABuildingProp_AISpawner::SpawnRift"),
         Index, SpawnRiftState);
 #endif
 }
@@ -150,7 +153,7 @@ void ABuildingProp_CreaturePlacer::HookCallSites()
     UFunction* SendTriggerMessage = UFortGameplayTriggerMessageComponent::StaticClass() ? UFortGameplayTriggerMessageComponent::FindStaticFunction_SendTriggerMessage() : nullptr;
     if (!SendTriggerMessage || SendTriggerMessage->GetNativeFunc() != &UFortGameplayTriggerMessageComponent::execSendTriggerMessage)
     {
-        Log::Info(L"Hook ABuildingProp_CreaturePlacer::NotifyAIPawnKilled: not restored, SendTriggerMessage isn't restored in this build");
+        UE_LOG(LogFort, Log, TEXT("Hook ABuildingProp_CreaturePlacer::NotifyAIPawnKilled: not restored, SendTriggerMessage isn't restored in this build"));
         return;
     }
     // NotifyAIPawnKilled comes a few virtuals after DestroyRift (BuildingProp_AISpawner.cpp): the one reading the component.
@@ -167,12 +170,12 @@ void ABuildingProp_CreaturePlacer::HookCallSites()
         {
             if (Hooks::RedirectCall(L"ABuildingProp_CreaturePlacer::NotifyAIPawnKilled -> UFortGameplayTriggerMessageComponent::SendTriggerMessage", Code + 20, reinterpret_cast<void*>(&SendCreatureKilledMessageCall)))
             {
-                Log::Info(L"Finder: ABuildingProp_CreaturePlacer::NotifyAIPawnKilled (slot 0x{:X}) lost its SendTriggerMessage call (+0x{:X}), restored",
+                UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_CreaturePlacer::NotifyAIPawnKilled (slot 0x%X) lost its SendTriggerMessage call (+0x%llX), restored"),
                     Index, reinterpret_cast<uintptr_t>(Code + 20) - Finder::ImageBase());
             }
             return;
         }
     }
-    Log::Info(L"Finder: ABuildingProp_CreaturePlacer::NotifyAIPawnKilled has no stripped SendTriggerMessage call in this build");
+    UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_CreaturePlacer::NotifyAIPawnKilled has no stripped SendTriggerMessage call in this build"));
 #endif
 }

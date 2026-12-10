@@ -35,6 +35,9 @@
 
 #include <cstring>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
+
 // 1.8.1 (CL-3729133) strips AFortPlayerController's six building RPC bodies: ServerCreate/Edit/BeginEditing/EndEditing/
 // Repair/UpgradeBuildingActor_Implementation (slots 0x1EF-0x1FA) all hold the shared empty function, so the client's
 // pieces, edits and repairs never reached the world (#123). Everything those bodies call is still there. These follow
@@ -98,7 +101,7 @@ static void SetEditingPlayer(ABuildingSMActor* Building, AFortPlayerStateZone* E
 // resolved, with ABuildingActor::DescribeTeamsForEditDiagnostic.
 static void LogEditDiagnostic(const wchar_t* Rpc, AFortPlayerController* Editor, ABuildingSMActor* Building, const wchar_t* CanBePlayerEdited, bool bAllowed)
 {
-    Log::Info(L"Building (#701): {} by {} (team {}) on {}: {}; CanBePlayerEdited {}, edit {}", Rpc, *Editor->GetName(),
+    UE_LOG(LogFortPlayerController, Log, TEXT("Building (#701): %s by %s (team %d) on %s: %s; CanBePlayerEdited %s, edit %s"), Rpc, *Editor->GetName(),
         static_cast<int32_t>(UFortKismetLibrary::GetActorTeam(reinterpret_cast<AActor*>(Editor))), *(Building ? Building->GetName() : FString(L"(none)")),
         *(Building ? Building->DescribeTeamsForEditDiagnostic() : FString(L"-")), CanBePlayerEdited, bAllowed ? L"allowed" : L"refused");
 }
@@ -197,7 +200,7 @@ void AFortPlayerController::HookBuildingVTables()
     }
     if (!Finder::ResolveBuildingRestorationLive(ABuildingSMActor::EditingPlayerOffset()))
     {
-        Log::Error(L"Building: this build strips AFortPlayerController's building RPCs and their helpers were not found, so nobody can build");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Building: this build strips AFortPlayerController's building RPCs and their helpers were not found, so nobody can build"));
         return;
     }
 
@@ -206,7 +209,7 @@ void AFortPlayerController::HookBuildingVTables()
         const int32_t Index = Finder::ImplementationIndex(Function);
         if (Index < 0)
         {
-            Log::Error(L"Finder: {} slot not found", Name);
+            UE_LOG(LogFortPlayerController, Error, TEXT("Finder: %s slot not found"), Name);
             continue;
         }
         // 8.30 (CL-5793395) leaves a remnant of ServerCreateBuildingActor_Implementation (0x1640EC0, 0x62 bytes): the zone

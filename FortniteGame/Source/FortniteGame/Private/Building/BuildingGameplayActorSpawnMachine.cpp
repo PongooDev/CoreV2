@@ -22,6 +22,10 @@
 #include "Kismet/GameplayStatics.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Templates/UnrealTemplate.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
 
 // An object pointer member of Object, by its reflected name (Blueprint members Core has no wrapper for).
 static UObject* ObjectProperty(UObject* Object, const wchar_t* Name)
@@ -57,7 +61,7 @@ void ABuildingGameplayActorSpawnMachine::StartResurrection()
     static bool bLogged = false;
     if (!Exchange(bLogged, true))
     {
-        Log::Info(L"Reboot Van: {} reboots {} player(s)", *GetName(), PlayerIdsForResurrection.Num());
+        UE_LOG(LogFortBuilding, Log, TEXT("Reboot Van: %s reboots %d player(s)"), *GetName(), PlayerIdsForResurrection.Num());
     }
     ResurrectPlayer(0);
 #endif
@@ -105,11 +109,11 @@ void ABuildingGameplayActorSpawnMachine::ResurrectPlayer(int32_t Index)
             PlayerState->RebootCounter = PlayerState->RebootCounter + 1;
             OnPlayerPawnResurrected(Pawn);
             SendRebootStatEvent(Pawn);
-            Log::Info(L"Reboot Van: {} rebooted {} as {}", *GetName(), *Controller->GetName(), *Pawn->GetName());
+            UE_LOG(LogFortBuilding, Log, TEXT("Reboot Van: %s rebooted %s as %s"), *GetName(), *Controller->GetName(), *Pawn->GetName());
         }
         else
         {
-            Log::Warning(L"Reboot Van: {} couldn't reboot {} (no pawn after RespawnPlayerAfterDeath)", *GetName(), *Controller->GetName());
+            UE_LOG(LogFortBuilding, Warning, TEXT("Reboot Van: %s couldn't reboot %s (no pawn after RespawnPlayerAfterDeath)"), *GetName(), *Controller->GetName());
         }
     }
 
@@ -257,7 +261,7 @@ void ABuildingGameplayActorSpawnMachine::SetUpSpawnMachines(UWorld* World)
     }
     if (Vans.Num() > 0)
     {
-        Log::Info(L"Reboot Van: {} of the world's {} vans reboot at their ResurrectionLocation; {} on the game state's SpawnMachineRepData for the map (the match {} Reboot)", Set,
+        UE_LOG(LogFortBuilding, Log, TEXT("Reboot Van: %d of the world's %d vans reboot at their ResurrectionLocation; %d on the game state's SpawnMachineRepData for the map (the match %s Reboot)"), Set,
             Vans.Num(), Listed, bRebootEnabled ? L"has" : L"has no");
     }
 #endif
@@ -339,18 +343,18 @@ void ABuildingGameplayActorSpawnMachine::HookNatives()
     uint8_t* Bind = Finder::SpawnMachineResurrectionTimerBind(SpawnMachineDefault, InteractInterface, StartDelay->GetOffset_ForInternal());
     if (!Bind)
     {
-        Log::Error(L"Reboot Van: the van's reboot timer wasn't found, so nobody is rebooted");
+        UE_LOG(LogFortBuilding, Error, TEXT("Reboot Van: the van's reboot timer wasn't found, so nobody is rebooted"));
         return;
     }
     Hooks::RedirectAddress(L"ABuildingGameplayActorSpawnMachine::StartResurrection (ServerOnAttemptInteract's timer)", Bind, reinterpret_cast<void*>(&StartResurrectionHK));
-    Log::Info(L"Finder: ABuildingGameplayActorSpawnMachine's reboot is stripped, restored (StartResurrection on the interaction's timer)");
+    UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingGameplayActorSpawnMachine's reboot is stripped, restored (StartResurrection on the interaction's timer)"));
 
     UFunction* SetState = AFortGameStateAthena::HasSpawnMachineRepData() && (HasRepDataIndex() || HasRepDataHandle()) ? FindStaticFunction_SetSpawnMachineState() : nullptr;
     if (SetState && SetState->GetNativeFunc() && SetState->GetNativeFunc() != &execSetSpawnMachineState)
     {
         SetSpawnMachineStateNative = SetState->GetNativeFunc();
         SetState->SetNativeFunc(&execSetSpawnMachineState);
-        Log::Info(L"Reboot Van: SetSpawnMachineState's native keeps the van's SpawnMachineRepData item in step (its server update is stripped)");
+        UE_LOG(LogFortBuilding, Log, TEXT("Reboot Van: SetSpawnMachineState's native keeps the van's SpawnMachineRepData item in step (its server update is stripped)"));
     }
 #endif
 }

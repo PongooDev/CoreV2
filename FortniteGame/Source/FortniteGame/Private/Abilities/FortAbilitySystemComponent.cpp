@@ -15,6 +15,10 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortAbility, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortAbility)
 
 namespace
 {
@@ -150,7 +154,7 @@ void UFortAbilitySystemComponent::SetGameplayTimersFromAnimInfo(UGameplayAbility
     if (!bLogged && Triggers > 0)
     {
         bLogged = true;
-        Log::Info(L"Abilities: {}'s {} plays {} (section {}, {:.2f} s to {:.2f} s) as a shared animation; its {} gameplay notifies fire by timer on the server, the first after {:.2f} s",
+        UE_LOG(LogFortAbility, Log, TEXT("Abilities: %s's %s plays %s (section %d, %.2f s to %.2f s) as a shared animation; its %d gameplay notifies fire by timer on the server, the first after %.2f s"),
             *Pawn->GetName(), *AnimatingAbility->GetName(), *Montage->GetName(), static_cast<int32_t>(SharedAnim.MontageSectionToPlay),
             SectionStart, SectionEnd, Triggers, FirstDelay);
     }

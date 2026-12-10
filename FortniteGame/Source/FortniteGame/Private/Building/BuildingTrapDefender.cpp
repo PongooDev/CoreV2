@@ -17,6 +17,10 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
 #include "Templates/Tuple.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortTraps, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortTraps)
 
 namespace
 {
@@ -78,7 +82,7 @@ void ABuildingTrapDefender::SupplyDefender(const UFortWorldItem* WeaponToGive, i
     }
     if (!DefenderInventory)
     {
-        Log::Warning(L"Defender: {} at {} has no inventory to supply", Defender->GetName().ToStdString(), GetName().ToStdString());
+        UE_LOG(LogFortTraps, Warning, TEXT("Defender: %s at %s has no inventory to supply"), *Defender->GetName(), *GetName());
         return;
     }
 
@@ -95,7 +99,7 @@ void ABuildingTrapDefender::SupplyDefender(const UFortWorldItem* WeaponToGive, i
     UFortWeaponItemDefinition* WeaponDefinition = Weapon ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Weapon->ItemEntry).ItemDefinition)) : nullptr;
     if (Weapon && (!WeaponDefinition || (WeaponInventory != DefenderInventory && (!ManagerInventory || WeaponInventory != ManagerInventory))))
     {
-        Log::Warning(L"Defender: {} isn't a weapon of {} or of its player, {} gets none", Weapon->GetName().ToStdString(), Defender->GetName().ToStdString(), Defender->GetName().ToStdString());
+        UE_LOG(LogFortTraps, Warning, TEXT("Defender: %s isn't a weapon of %s or of its player, %s gets none"), *Weapon->GetName(), *Defender->GetName(), *Defender->GetName());
         Weapon = nullptr;
         WeaponDefinition = nullptr;
     }
@@ -178,9 +182,9 @@ void ABuildingTrapDefender::SupplyDefender(const UFortWorldItem* WeaponToGive, i
         }
     }
 
-    Log::Info(L"Defender: {} at {} holds {} and {} {} (asked for {})", Defender->GetName().ToStdString(), GetName().ToStdString(),
-        WeaponDefinition && Weapon ? WeaponDefinition->GetName().ToStdString() : L"no weapon", AmmoHeld,
-        AmmoDefinition ? AmmoDefinition->GetName().ToStdString() : L"ammo", AmmoQuantity);
+    UE_LOG(LogFortTraps, Log, TEXT("Defender: %s at %s holds %s and %d %s (asked for %d)"), *Defender->GetName(), *GetName(),
+        WeaponDefinition && Weapon ? *WeaponDefinition->GetName() : TEXT("no weapon"), AmmoHeld,
+        AmmoDefinition ? *AmmoDefinition->GetName() : TEXT("ammo"), AmmoQuantity);
 #endif
 }
 
@@ -323,11 +327,11 @@ void ABuildingTrapDefender::HookNatives()
         uint8_t* NativeCall = Function ? Finder::ImplementationCall(Function) : nullptr;
         if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
         {
-            Log::Info(L"Finder: {} is native in this build", Name);
+            UE_LOG(LogFortTraps, Log, TEXT("Finder: %s is native in this build"), Name);
             continue;
         }
         Function->SetNativeFunc(Native);
-        Log::Info(L"Hook {}: native", Name);
+        UE_LOG(LogFortTraps, Log, TEXT("Hook %s: native"), Name);
     }
 
     // The post's DefenderPawnOrItemSet and its defender's OnEndPlay call these on the post, through the post's class's

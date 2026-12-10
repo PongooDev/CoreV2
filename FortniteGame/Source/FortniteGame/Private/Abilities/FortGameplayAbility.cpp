@@ -20,6 +20,10 @@
 
 #include <format>
 #include <string>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortAbility, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortAbility)
 
 // Epic's GetActivatingPawn is native C++ (Cast<AFortPawn>(CurrentActorInfo->AvatarActor)), so it's called directly
 // where the Finder found it (Natives::UFortGameplayAbility_GetActivatingPawn, HookNatives). The UFunction is only the
@@ -141,7 +145,7 @@ void UFortGameplayAbility::EquipAbilityWeapon(UFortWeaponItemDefinition* WeaponD
     {
         *GrantedWeapon = TWeakObjectPtr<AFortWeapon>(Weapon);
     }
-    Log::Info(L"Ability weapon: {} gives {} {} ({} rounds loaded){}", GetName().ToStdString(), Pawn->GetName().ToStdString(), WeaponDefinition->GetName().ToStdString(),
+    UE_LOG(LogFortAbility, Log, TEXT("Ability weapon: %s gives %s %s (%d rounds loaded)%s"), *GetName(), *Pawn->GetName(), *WeaponDefinition->GetName(),
         static_cast<int32_t>(ItemEntry.LoadedAmmo), Weapon ? L"" : L", but the pawn equipped nothing");
 #endif
 }
@@ -166,8 +170,8 @@ void UFortGameplayAbility::RemoveAbilityWeapon()
     {
         if (WorldItem)
         {
-            Log::Warning(L"Ability weapon: {} ends with {} granted but no pawn with authority to take it from ({}; the ability is {}pending kill, GetActivatingPawn {})",
-                GetName().ToStdString(), WorldItem->GetName().ToStdString(), Pawn ? L"the pawn isn't the authority" : L"no pawn", IsPendingKill() ? L"" : L"not ",
+            UE_LOG(LogFortAbility, Warning, TEXT("Ability weapon: %s ends with %s granted but no pawn with authority to take it from (%s; the ability is %spending kill, GetActivatingPawn %s)"),
+                *GetName(), *WorldItem->GetName(), Pawn ? L"the pawn isn't the authority" : L"no pawn", IsPendingKill() ? L"" : L"not ",
                 Natives::UFortGameplayAbility_GetActivatingPawn ? L"called directly" : L"through ProcessEvent");
         }
         return;
@@ -185,14 +189,14 @@ void UFortGameplayAbility::RemoveAbilityWeapon()
             const bool bHeld = static_cast<AFortWeapon*>(Pawn->CurrentWeapon) == Weapon;
             Pawn->RemoveAbilityWeapon(Weapon, !bLifespanByCleanup);
             AFortWeapon* Held = static_cast<AFortWeapon*>(Pawn->CurrentWeapon);
-            Log::Info(L"Ability weapon: {} takes {} from {} ({}; {})", GetName().ToStdString(), Weapon->GetName().ToStdString(), Pawn->GetName().ToStdString(),
-                bHeld ? std::format(L"it was in hand, {} is now", Held ? Held->GetName().ToStdString() : std::wstring(L"nothing")) : std::wstring(L"it wasn't in hand"),
+            UE_LOG(LogFortAbility, Log, TEXT("Ability weapon: %s takes %s from %s (%s; %s)"), *GetName(), *Weapon->GetName(), *Pawn->GetName(),
+                bHeld ? *FString::Printf(TEXT("it was in hand, %s is now"), Held ? *Held->GetName() : TEXT("nothing")) : TEXT("it wasn't in hand"),
                 bLifespanByCleanup ? L"EndAbility gives it its lifespan" : L"destroyed");
             return;
         }
     }
-    Log::Warning(L"Ability weapon: {} ends but {} has no weapon of its item {} ({} in its weapon list)", GetName().ToStdString(), Pawn->GetName().ToStdString(),
-        WorldItem->GetName().ToStdString(), Weapons.Num());
+    UE_LOG(LogFortAbility, Warning, TEXT("Ability weapon: %s ends but %s has no weapon of its item %s (%d in its weapon list)"), *GetName(), *Pawn->GetName(),
+        *WorldItem->GetName(), Weapons.Num());
 #endif
 }
 
@@ -221,8 +225,8 @@ void UFortGameplayAbility::EquipVehicleWeapon(UFortWeaponItemDefinition* WeaponD
         return;
     }
     AFortAthenaVehicle* const Vehicle = Cast<AFortAthenaVehicle>(reinterpret_cast<UObject*>(Pawn->GetVehicleActor()));
-    Log::Info(L"Vehicle weapon: {} asks for {} in seat {} of {} for {}", GetName().ToStdString(), WeaponDefinition->GetName().ToStdString(), SeatIndex,
-        Vehicle ? Vehicle->GetName().ToStdString() : std::wstring(L"no vehicle"), Pawn->GetName().ToStdString());
+    UE_LOG(LogFortAbility, Log, TEXT("Vehicle weapon: %s asks for %s in seat %d of %s for %s"), *GetName(), *WeaponDefinition->GetName(), SeatIndex,
+        Vehicle ? *Vehicle->GetName() : TEXT("no vehicle"), *Pawn->GetName());
     if (Vehicle)
     {
         Vehicle->SetVehicleSeatWeaponOverride(WeaponDefinition, SeatIndex, ItemLevel);
@@ -257,11 +261,11 @@ void UFortGameplayAbility::HookVehicleWeaponNative()
     }
     if (!UFortVehicleSeatWeaponComponent::HasSetVehicleSeatWeaponOverride() || AFortAthenaVehicle::OnExitVehicleSlot() < 0 || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
     {
-        Log::Error(L"Finder: UFortGameplayAbility::EquipVehicleWeapon is stripped and the seat weapon's SetVehicleSeatWeaponOverride wasn't found, so War R.O.S.I.E.'s turret keeps its normal gun");
+        UE_LOG(LogFortAbility, Error, TEXT("Finder: UFortGameplayAbility::EquipVehicleWeapon is stripped and the seat weapon's SetVehicleSeatWeaponOverride wasn't found, so War R.O.S.I.E.'s turret keeps its normal gun"));
         return;
     }
     Function->SetNativeFunc(&execEquipVehicleWeapon);
-    Log::Info(L"Hook UFortGameplayAbility::EquipVehicleWeapon: native");
+    UE_LOG(LogFortAbility, Log, TEXT("Hook UFortGameplayAbility::EquipVehicleWeapon: native"));
 #endif
 }
 
@@ -270,7 +274,7 @@ void UFortGameplayAbility::HookNatives()
     if (UFunction* Function = StaticFunction_EquipAbilityWeapon(); Function && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
     {
         Function->SetNativeFunc(&execEquipAbilityWeapon);
-        Log::Info(L"Hook UFortGameplayAbility::EquipAbilityWeapon: native");
+        UE_LOG(LogFortAbility, Log, TEXT("Hook UFortGameplayAbility::EquipAbilityWeapon: native"));
     }
 
     // GetActivatingPawn's exec thunk (P_FINISH, then one call) calls the C++ function, which starts by reading the
@@ -292,11 +296,11 @@ void UFortGameplayAbility::HookNatives()
         if (bReadsActorInfo)
         {
             Natives::UFortGameplayAbility_GetActivatingPawn = reinterpret_cast<decltype(Natives::UFortGameplayAbility_GetActivatingPawn)>(Target);
-            Log::Info(L"Finder: UFortGameplayAbility::GetActivatingPawn at 0x{:X}, called directly", Target - Finder::ImageBase());
+            UE_LOG(LogFortAbility, Log, TEXT("Finder: UFortGameplayAbility::GetActivatingPawn at 0x%llX, called directly"), Target - Finder::ImageBase());
         }
         else
         {
-            Log::Info(L"Finder: UFortGameplayAbility::GetActivatingPawn's thunk calls no getter Core knows ({} calls); it goes through ProcessEvent", Calls.size());
+            UE_LOG(LogFortAbility, Log, TEXT("Finder: UFortGameplayAbility::GetActivatingPawn's thunk calls no getter Core knows (%llu calls); it goes through ProcessEvent"), Calls.size());
         }
     }
 
@@ -315,11 +319,11 @@ void UFortGameplayAbility::HookNatives()
             && Finder::TakesMemberAddressAt(Cleanup, static_cast<int32_t>(AbilityGrantedWeaponOffset)))
         {
             Natives::UFortGameplayAbility_AbilityGrantedWeapon = AbilityGrantedWeaponOffset;
-            Log::Info(L"Finder: UFortGameplayAbility::AbilityGrantedWeapon +0x{:X}, given its lifespan by the EndAbility cleanup", AbilityGrantedWeaponOffset);
+            UE_LOG(LogFortAbility, Log, TEXT("Finder: UFortGameplayAbility::AbilityGrantedWeapon +0x%llX, given its lifespan by the EndAbility cleanup"), AbilityGrantedWeaponOffset);
         }
         else
         {
-            Log::Info(L"Finder: the EndAbility cleanup reads no AbilityGrantedWeapon (+0x{:X}); ability weapons are destroyed when taken", AbilityGrantedWeaponOffset);
+            UE_LOG(LogFortAbility, Log, TEXT("Finder: the EndAbility cleanup reads no AbilityGrantedWeapon (+0x%llX); ability weapons are destroyed when taken"), AbilityGrantedWeaponOffset);
         }
     }
 }

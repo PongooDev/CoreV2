@@ -15,6 +15,9 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortPickup, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPickup)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortPickupInstigator, Log, All);
 
 // Every client build strips what fills the registry (11.01 CL-9728272, RVAs): AddPickupInstigator is "return INDEX_NONE"
@@ -257,12 +260,12 @@ void UFortPickupInstigatorRegistryComponent::HookNatives()
         || !FindStaticFunction_NotifyItemRemoved() || !FindStaticFunction_NotifyPickupCaptured() || !Member_InstigatorRegistry.IsAvailable()
         || !FPickupInstigatorArray::IsReflected() || !FPickupInstigator::IsReflected() || EFortItemEntryState::GetPickupInstigatorHandle() == Reflection::InvalidEnumValue)
     {
-        Log::Error(L"Finder: UFortPickupInstigatorRegistryComponent isn't reflected as expected, devices don't track their items");
+        UE_LOG(LogFortPickup, Error, TEXT("Finder: UFortPickupInstigatorRegistryComponent isn't reflected as expected, devices don't track their items"));
         return;
     }
     if (!Finder::ExecRunsStub(FindStaticFunction_RemovePickupInstigator()) || !Finder::ExecRunsStub(FindStaticFunction_RemoveAllItemsForPickupInstigator()))
     {
-        Log::Info(L"Finder: UFortPickupInstigatorRegistryComponent's functions aren't all stripped in this build, left alone");
+        UE_LOG(LogFortPickup, Log, TEXT("Finder: UFortPickupInstigatorRegistryComponent's functions aren't all stripped in this build, left alone"));
         return;
     }
     uint8_t* const AddCall = Finder::ItemListAddPickupInstigatorCall(UFortMinigameItemListComponent::FindStaticFunction_OnRep_ItemListData(), Add);
@@ -271,7 +274,7 @@ void UFortPickupInstigatorRegistryComponent::HookNatives()
     const auto BodyCalls = DestroyCalls.empty() ? DestroyCalls : Finder::DecodedDirectCalls(DestroyCalls.back().second);
     if (!AddCall || BodyCalls.empty())
     {
-        Log::Error(L"Finder: the item list's call of AddPickupInstigator ({}) or the registry's getter ({}) not found, devices don't track their items", AddCall != nullptr, !BodyCalls.empty());
+        UE_LOG(LogFortPickup, Error, TEXT("Finder: the item list's call of AddPickupInstigator (%s) or the registry's getter (%s) not found, devices don't track their items"), (AddCall != nullptr) ? TEXT("true") : TEXT("false"), (!BodyCalls.empty()) ? TEXT("true") : TEXT("false"));
         return;
     }
     const UProperty* const Destroyed = AActor::StaticClass()->FindPropertyByName(FName(L"OnDestroyed"));
@@ -280,13 +283,13 @@ void UFortPickupInstigatorRegistryComponent::HookNatives()
     HandleInstigatorDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleInstigatorDestroyed", &execHandleInstigatorDestroyed, Signature) : nullptr;
     if (!HandleInstigatorDestroyedFunction || !UFortMinigameItemListComponent::HookPickupInstigator())
     {
-        Log::Error(L"Finder: the devices' destruction ({}) or the item list's IFortPickupInstigator can't be handled, devices don't track their items", HandleInstigatorDestroyedFunction != nullptr);
+        UE_LOG(LogFortPickup, Error, TEXT("Finder: the devices' destruction (%s) or the item list's IFortPickupInstigator can't be handled, devices don't track their items"), (HandleInstigatorDestroyedFunction != nullptr) ? TEXT("true") : TEXT("false"));
         return;
     }
     Natives::UFortPickupInstigatorRegistryComponent_Get = reinterpret_cast<decltype(Natives::UFortPickupInstigatorRegistryComponent_Get)>(BodyCalls.front().second);
     Hooks::RedirectCall(L"UFortMinigameItemListComponent's loaded list -> UFortPickupInstigatorRegistryComponent::AddPickupInstigator", AddCall, reinterpret_cast<void*>(&AddPickupInstigatorCall));
     bRestored = true;
-    Log::Info(L"Finder: UFortPickupInstigatorRegistryComponent (its getter 0x{:X}) is stripped, AddPickupInstigator (the item list's call at 0x{:X}) and its removals restored",
+    UE_LOG(LogFortPickup, Log, TEXT("Finder: UFortPickupInstigatorRegistryComponent (its getter 0x%llX) is stripped, AddPickupInstigator (the item list's call at 0x%llX) and its removals restored"),
         BodyCalls.front().second - Finder::ImageBase(), reinterpret_cast<uintptr_t>(AddCall) - Finder::ImageBase());
 #endif
 }

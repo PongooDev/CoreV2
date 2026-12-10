@@ -25,6 +25,10 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 
 void AFortPlayerControllerZone::ServerTriggerSetupTeleportCameraEvent_Implementation()
 {
@@ -61,7 +65,7 @@ void AFortPlayerControllerZone::HookPossessionVTables()
     void* const Super = SuperDefault && Index >= 0 ? (*reinterpret_cast<void***>(SuperDefault))[Index] : nullptr;
     if (!Super || Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Super)))
     {
-        Log::Error(L"Finder: APlayerController::ServerAcknowledgePossession_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: APlayerController::ServerAcknowledgePossession_Implementation slot not found"));
         return;
     }
 
@@ -182,7 +186,7 @@ void AFortPlayerControllerZone::HookGameplayVoteVTables()
     const bool bVoteConfig = FVoteData::HasVoteConfig();
     if (!bVoteConfig && !FVoteData::HasVoteSettings())
     {
-        Log::Warning(L"Mission Control: this build's vote settings are neither in FVoteData nor an FFortVoteConfig; gameplay votes stay as the build has them");
+        UE_LOG(LogFortPlayerController, Warning, TEXT("Mission Control: this build's vote settings are neither in FVoteData nor an FFortVoteConfig; gameplay votes stay as the build has them"));
         return;
     }
     struct FVoteRestore
@@ -205,7 +209,7 @@ void AFortPlayerControllerZone::HookGameplayVoteVTables()
         void* const Original = ZoneVTable && Index >= 0 ? ZoneVTable[Index] : nullptr;
         if (!Original)
         {
-            Log::Error(L"Finder: {} slot not found", Restore.Name);
+            UE_LOG(LogFortPlayerController, Error, TEXT("Finder: %s slot not found"), Restore.Name);
             return;
         }
         for (TObjectIterator<UClass> It; It; ++It)
@@ -220,7 +224,7 @@ void AFortPlayerControllerZone::HookGameplayVoteVTables()
         }
     }
     const UFortRuntimeOptions* Options = UFortRuntimeOptions::Get();
-    Log::Info(L"Mission Control: gameplay votes restored ({}; bEnableMissionActivationVote {})", bVoteConfig ? L"FFortVoteConfig" : L"FVoteData's settings",
+    UE_LOG(LogFortPlayerController, Log, TEXT("Mission Control: gameplay votes restored (%s; bEnableMissionActivationVote %s)"), bVoteConfig ? L"FFortVoteConfig" : L"FVoteData's settings",
         Options && UFortRuntimeOptions::HasMissionActivationVote() ? (Options->bEnableMissionActivationVote ? L"on" : L"off") : L"unknown");
 #endif
 }
@@ -388,7 +392,7 @@ void AFortPlayerControllerZone::OnGadgetTrackedAttributeChanged(float NewValue, 
         if (!bLoggedOnce)
         {
             bLoggedOnce = true;
-            Log::Info(L"Gadget: {}'s {} keeps its tracked attributes ({} attributes, the first now {:.0f})", GetName().ToStdString(), Gadget->GetName().ToStdString(),
+            UE_LOG(LogFortPlayerController, Log, TEXT("Gadget: %s's %s keeps its tracked attributes (%d attributes, the first now %.0f)"), *GetName(), *Gadget->GetName(),
                 TrackedAttributes.Num(), Values.Num() > 0 ? Values[0] : 0.0f);
         }
         if (Gadget->bDestroyGadgetWhenTrackedAttributesIsZero && AreTrackedAttributesZero(Values, TrackedAttributes.Num()))
@@ -449,8 +453,8 @@ bool AFortPlayerControllerZone::KeepGadgetTrackedAttributes(UFortWorldItem* Item
         EntryValues[Attribute] = Values[Attribute];
     }
     Entry->SetStateValue(EFortItemEntryState::GetGenericAttributeValueSet(), 1);
-    Log::Info(L"Gadget: {}'s {} keeps its tracked attributes as it leaves the inventory ({} attributes, the first {:.0f})", reinterpret_cast<UObject*>(Pawn)->GetName().ToStdString(),
-        Gadget->GetName().ToStdString(), Values.Num(), Values[0]);
+    UE_LOG(LogFortPlayerController, Log, TEXT("Gadget: %s's %s keeps its tracked attributes as it leaves the inventory (%d attributes, the first %.0f)"), *reinterpret_cast<UObject*>(Pawn)->GetName(),
+        *Gadget->GetName(), Values.Num(), Values[0]);
     return true;
 #else
     return false;
@@ -546,8 +550,8 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
         }
         Natives::UFortGadgetItemDefinition_ApplyGadgetData(Gadget, InventoryOwner, Item, false);
         ++Applied;
-        Log::Info(L"Gadget: {}'s {} {}; its gadget data goes on {} now", GetName().ToStdString(), Gadget->GetName().ToStdString(),
-            Pending[Index].bAppliedToOldPawn ? L"was applied to the pawn before" : L"was given without a pawn", reinterpret_cast<UObject*>(Pawn)->GetName().ToStdString());
+        UE_LOG(LogFortPlayerController, Log, TEXT("Gadget: %s's %s %s; its gadget data goes on %s now"), *GetName(), *Gadget->GetName(),
+            Pending[Index].bAppliedToOldPawn ? L"was applied to the pawn before" : L"was given without a pawn", *reinterpret_cast<UObject*>(Pawn)->GetName());
     }
 #endif
     return Applied;
@@ -602,7 +606,7 @@ void AFortPlayerControllerZone::DestroyGadgetTrackedAttributeItem(const FGuid& I
         }
         AFortPlayerStateZone* FortPlayerState = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
         const bool bEffects = FortPlayerState && FortPlayerState->MulticastTriggerOnGadgetTrackedAttributeDestroyedFX(GadgetItemDefinition);
-        Log::Info(L"Gadget: {}'s {} is used up and goes{}", Controller->GetName().ToStdString(), GadgetItemDefinition->GetName().ToStdString(), bEffects ? L"" : L" (no destroy effects)");
+        UE_LOG(LogFortPlayerController, Log, TEXT("Gadget: %s's %s is used up and goes%s"), *Controller->GetName(), *GadgetItemDefinition->GetName(), bEffects ? L"" : L" (no destroy effects)");
     }));
 #endif
 }
@@ -645,7 +649,7 @@ void AFortPlayerControllerZone::HookVTables()
     const int32_t Index = Finder::ImplementationIndex(TeleportCameraFunction);
     if (Index < 0)
     {
-        Log::Error(L"Finder: AFortPlayerControllerZone::ServerTriggerSetupTeleportCameraEvent_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerControllerZone::ServerTriggerSetupTeleportCameraEvent_Implementation slot not found"));
         return;
     }
 

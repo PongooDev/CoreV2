@@ -40,6 +40,9 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Templates/Tuple.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerPawn, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerPawn)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 namespace
@@ -77,7 +80,7 @@ static UFunction* FindFunctionByPath(const wchar_t* Path)
     UFunction* Function = FindObject<UFunction>(nullptr, Path);
     if (!Function)
     {
-        Log::Error(L"DBNO revive: {} not found", Path);
+        UE_LOG(LogFortPlayerPawn, Error, TEXT("DBNO revive: %s not found"), Path);
     }
     return Function;
 }
@@ -205,7 +208,7 @@ void AFortPlayerPawn::TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* 
     UClass* AbilityClass = VehicleDefinition ? VehicleDefinition->PersonalVehicleAbility.LoadSynchronous() : nullptr;
     if (!AbilityClass || !AbilityClass->IsChildOf(UGameplayAbility::StaticClass()))
     {
-        Log::Warning(L"PersonalVehicle: {} asked for its personal vehicle, but its profile has none with an ability ({})", *GetName(),
+        UE_LOG(LogFortPlayerPawn, Warning, TEXT("PersonalVehicle: %s asked for its personal vehicle, but its profile has none with an ability (%s)"), *GetName(),
             *(VehicleItem ? VehicleItem->GetName() : FString(L"no item")));
         return;
     }
@@ -250,7 +253,7 @@ void AFortPlayerPawn::TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* 
         if (RidingInstance)
         {
             RidingInstance->K2_CancelAbility();
-            Log::Info(L"PersonalVehicle: {} dismounts {}", *GetName(), *AbilityClass->GetName());
+            UE_LOG(LogFortPlayerPawn, Log, TEXT("PersonalVehicle: %s dismounts %s"), *GetName(), *AbilityClass->GetName());
         }
         return;
     }
@@ -279,7 +282,7 @@ void AFortPlayerPawn::TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* 
     Spec.SourceObject = VehicleItem;
     const FGameplayAbilitySpecHandle Handle = AbilitySystem->GiveAbilityAndActivateOnce(Spec);
     SpecStruct->DestroyStruct(SpecStorage.GetData());
-    Log::Info(L"PersonalVehicle: {} mounts {} ({}){}", *GetName(), *AbilityClass->GetName(), *VehicleItem->GetName(),
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("PersonalVehicle: %s mounts %s (%s)%s"), *GetName(), *AbilityClass->GetName(), *VehicleItem->GetName(),
         Handle.IsValid() ? L"" : L" (activation failed)");
 #endif
 }
@@ -688,17 +691,17 @@ void AFortPlayerPawn::HookVTables()
     void** PawnVTable = PawnDefault ? *reinterpret_cast<void***>(PawnDefault) : nullptr;
     if (Index < 0 || !PawnVTable)
     {
-        Log::Error(L"Finder: AFortPlayerPawn::ServerReviveFromDBNO_Implementation slot not found");
+        UE_LOG(LogFortPlayerPawn, Error, TEXT("Finder: AFortPlayerPawn::ServerReviveFromDBNO_Implementation slot not found"));
         return;
     }
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(PawnVTable[Index])))
     {
-        Log::Info(L"Finder: AFortPlayerPawn::ServerReviveFromDBNO_Implementation (slot 0x{:X}) is native in this build", Index);
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::ServerReviveFromDBNO_Implementation (slot 0x%X) is native in this build"), Index);
         return;
     }
     if (!Finder::ResolveDBNOReviveLive(IsDBNOOffset(), AFortPlayerController::QuickBarsOffset()))
     {
-        Log::Error(L"DBNO revive: ServerReviveFromDBNO_Implementation is stripped and can't be restored, downed players won't get up");
+        UE_LOG(LogFortPlayerPawn, Error, TEXT("DBNO revive: ServerReviveFromDBNO_Implementation is stripped and can't be restored, downed players won't get up"));
         return;
     }
 
@@ -713,7 +716,7 @@ void AFortPlayerPawn::HookVTables()
             bServerReviveRestored = true;
         }
     }
-    Log::Info(L"DBNO revive: {}", AFortPlayerStateAthena::HasDeathInfoSquadStates()
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("DBNO revive: %s"), AFortPlayerStateAthena::HasDeathInfoSquadStates()
         ? L"the squad sees a player down from their player state's death info (6.00+), which the revive clears"
         : L"the squad sees a player down from their pawn's bIsDBNO, the revive leaves the death info as it is");
 }
@@ -797,18 +800,18 @@ void AFortPlayerPawn::HookZiplineVTables()
     {
         if (SendZiplineState)
         {
-            Log::Error(L"Finder: AFortPlayerPawn::ServerSendZiplineState_Implementation slot not found");
+            UE_LOG(LogFortPlayerPawn, Error, TEXT("Finder: AFortPlayerPawn::ServerSendZiplineState_Implementation slot not found"));
         }
         return;
     }
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(PawnVTable[Index])))
     {
-        Log::Info(L"Finder: AFortPlayerPawn::ServerSendZiplineState_Implementation (slot 0x{:X}) is native in this build", Index);
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::ServerSendZiplineState_Implementation (slot 0x%X) is native in this build"), Index);
         return;
     }
     if (!FZiplinePawnState::StaticStruct() || (!FindStaticFunction_OnRep_ZiplineState() && !Finder::ResolveZiplineStateLive()))
     {
-        Log::Error(L"Zipline: ServerSendZiplineState_Implementation is stripped and FZiplinePawnState or OnRep_ZiplineState wasn't found, so the server never takes a zipline ride");
+        UE_LOG(LogFortPlayerPawn, Error, TEXT("Zipline: ServerSendZiplineState_Implementation is stripped and FZiplinePawnState or OnRep_ZiplineState wasn't found, so the server never takes a zipline ride"));
         return;
     }
     for (TObjectIterator<UClass> It; It; ++It)
@@ -821,7 +824,7 @@ void AFortPlayerPawn::HookZiplineVTables()
             Hooks::SwapVTable(L"AFortPlayerPawn::ServerSendZiplineState_Implementation", VTable, Index, reinterpret_cast<void*>(&ServerSendZiplineState_ImplementationHK));
         }
     }
-    Log::Info(L"Zipline: ServerSendZiplineState_Implementation (slot 0x{:X}) is stripped, restored{}", Index,
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Zipline: ServerSendZiplineState_Implementation (slot 0x%X) is stripped, restored%s"), Index,
         FindStaticFunction_LaunchCharacterJump() ? L"" : L" without the jump's launch (no LaunchCharacterJump)");
 #endif
 }
@@ -1111,12 +1114,12 @@ void AFortPlayerPawn::HookManualReviveNative()
     }
     if (!ExecNative || !Finder::IsStubFunction(ExecNative))
     {
-        Log::Info(L"Finder: AFortPlayerPawn::ManualReviveFromDBNO is native in this build (exec +0x{:X})", Exec ? Exec - Finder::ImageBase() : 0);
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::ManualReviveFromDBNO is native in this build (exec +0x%llX)"), Exec ? Exec - Finder::ImageBase() : 0);
         return;
     }
     bManualReviveTakesEffect = Function->NumParms > 0;
     Function->SetNativeFunc(&execManualReviveFromDBNO);
-    Log::Info(L"Hook AFortPlayerPawn::ManualReviveFromDBNO: native (the build's exec +0x{:X} calls the stub +0x{:X}){}", Exec - Finder::ImageBase(), ExecNative - Finder::ImageBase(),
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::ManualReviveFromDBNO: native (the build's exec +0x%llX calls the stub +0x%llX)%s"), Exec - Finder::ImageBase(), ExecNative - Finder::ImageBase(),
         bManualReviveTakesEffect ? L", with its revive effect override" : L"");
 }
 
@@ -1167,11 +1170,11 @@ void AFortPlayerPawn::HookGameStateModifiedGravityNative()
     const uintptr_t Native = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
     if (!Finder::IsStubFunction(Native))
     {
-        Log::Info(L"Finder: AFortPlayerPawn::UpdateGameStateModifiedGravity is native in this build");
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::UpdateGameStateModifiedGravity is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execUpdateGameStateModifiedGravity);
-    Log::Info(L"Hook AFortPlayerPawn::UpdateGameStateModifiedGravity: native (the build's exec calls the stub +0x{:X})", Native - Finder::ImageBase());
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::UpdateGameStateModifiedGravity: native (the build's exec calls the stub +0x%llX)"), Native - Finder::ImageBase());
 }
 
 void AFortPlayerPawn::ForceOpenParachuteAndOverrideGlider(const UAthenaGliderItemDefinition* InGliderOverride, bool bInResetGliderOverrideOnLanding, bool bForceIntoGliderRedeploy)
@@ -1215,13 +1218,13 @@ void AFortPlayerPawn::HookForceOpenParachuteNative()
     const uintptr_t Native = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
     if (!Native || Finder::IsStubFunction(Native))
     {
-        Log::Error(L"Finder: AFortPlayerPawn::ForceOpenParachuteAndOverrideGlider's native not found (exec +0x{:X}), glider overrides stay unset",
+        UE_LOG(LogFortPlayerPawn, Error, TEXT("Finder: AFortPlayerPawn::ForceOpenParachuteAndOverrideGlider's native not found (exec +0x%llX), glider overrides stay unset"),
             reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) - Finder::ImageBase());
         return;
     }
     ForceOpenParachuteAndOverrideGliderOG = reinterpret_cast<decltype(ForceOpenParachuteAndOverrideGliderOG)>(Native);
     Function->SetNativeFunc(&execForceOpenParachuteAndOverrideGlider);
-    Log::Info(L"Hook AFortPlayerPawn::ForceOpenParachuteAndOverrideGlider: native (the build's exec calls +0x{:X}), GliderOverrideStack +0x{:X}", Native - Finder::ImageBase(),
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::ForceOpenParachuteAndOverrideGlider: native (the build's exec calls +0x%llX), GliderOverrideStack +0x%X"), Native - Finder::ImageBase(),
         Member_GliderOverrideStack.GetOffsetChecked());
 }
 
@@ -1251,10 +1254,10 @@ void AFortPlayerPawn::PlayGroupEmote(const UFortMontageItemDefinitionBase* Emote
     Reflection::FParams Params(PlayEmote);
     if (!Params.Set(L"EmoteAsset", const_cast<UFortMontageItemDefinitionBase*>(EmoteAsset)) || !Params.Call(PlayerController))
     {
-        Log::Warning(L"Emote: {} couldn't play the group emote {}", *GetName(), *EmoteAsset->GetName());
+        UE_LOG(LogFortPlayerPawn, Warning, TEXT("Emote: %s couldn't play the group emote %s"), *GetName(), *EmoteAsset->GetName());
         return;
     }
-    Log::Info(L"Emote: {} plays the group emote {}{}", *GetName(), *EmoteAsset->GetName(),
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Emote: %s plays the group emote %s%s"), *GetName(), *EmoteAsset->GetName(),
         *(Member_GroupEmoteLookTarget.IsAvailable() && GroupEmoteLookTarget ? FString(L" with ") + GroupEmoteLookTarget->GetName() : FString()));
 #endif
 }
@@ -1280,11 +1283,11 @@ void AFortPlayerPawn::HookGroupEmoteNative()
     const uintptr_t Native = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
     if (!Finder::IsStubFunction(Native))
     {
-        Log::Info(L"Finder: AFortPlayerPawn::PlayGroupEmote is native in this build");
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::PlayGroupEmote is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execPlayGroupEmote);
-    Log::Info(L"Hook AFortPlayerPawn::PlayGroupEmote: native (the build's exec calls the stub +0x{:X})", Native - Finder::ImageBase());
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::PlayGroupEmote: native (the build's exec calls the stub +0x%llX)"), Native - Finder::ImageBase());
 }
 
 void AFortPlayerPawn::HookNatives()
@@ -1306,7 +1309,7 @@ void AFortPlayerPawn::HookNatives()
     const uintptr_t Stub = StubOf(Push);
     if (!Stub)
     {
-        Log::Info(L"Finder: AFortPlayerPawn::PushAnimBPOverride is native in this build");
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::PushAnimBPOverride is native in this build"));
         return;
     }
     for (const auto& [Function, Native, Name] : {
@@ -1318,7 +1321,7 @@ void AFortPlayerPawn::HookNatives()
         if (Function && StubOf(Function))
         {
             Function->SetNativeFunc(Native);
-            Log::Info(L"Hook {}: native", Name);
+            UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook %s: native"), Name);
         }
     }
     if (!UFortGadgetItemDefinition::HasOverrides() || !FindStaticFunction_OnRep_FootstepBankOverride() || !Member_FootstepBankOverride.IsAvailable())

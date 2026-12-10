@@ -12,6 +12,9 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortMusic, Log, All);
 
 // Stripped in 11.00 (CL-9603448) and 11.01 (CL-9728272): the execs of Play and Stop (11.01 0xA15690), PlayReceiver and
@@ -202,19 +205,19 @@ void ABuildingPropPlaygroundMusicPlayer::HookNatives()
         || !Member_PlayDuringGameEnd.IsAvailable() || !UFortMinigameLogicComponent::StaticClass() || !UFortMinigameLogicComponent::HasMinigameEvents()
         || !UFortGameplayReceiverMessageComponent::StaticClass() || !UFortGameplayReceiverMessageComponent::HasOnGameplayMessageReceived())
     {
-        Log::Error(L"Finder: ABuildingPropPlaygroundMusicPlayer isn't reflected as expected, the radio's game states and channels aren't restored");
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingPropPlaygroundMusicPlayer isn't reflected as expected, the radio's game states and channels aren't restored"));
         return;
     }
     // All three or none: they share PlayingSongData.
     if (!Finder::ExecRunsStub(StateChanged) || !Finder::ExecRunsStub(PlayFunction) || !Finder::ExecRunsStub(StopFunction))
     {
-        Log::Info(L"Finder: ABuildingPropPlaygroundMusicPlayer::OnMinigameStateChanged, PlayReceiver and StopReceiver are native in this build");
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingPropPlaygroundMusicPlayer::OnMinigameStateChanged, PlayReceiver and StopReceiver are native in this build"));
         return;
     }
     const UFunction* const AddedSignature = UFortMinigameLogicComponent::OnAddedToMinigameSignature();
     if ((!Natives::FFrame_Step && !Finder::ResolveScriptFrame()) || !AddedSignature || !Finder::ResolveClassFunctionMap())
     {
-        Log::Error(L"Finder: ABuildingPropPlaygroundMusicPlayer's handlers can't be added (OnAddedToMinigame's signature {}), not restored", AddedSignature != nullptr);
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingPropPlaygroundMusicPlayer's handlers can't be added (OnAddedToMinigame's signature %s), not restored"), (AddedSignature != nullptr) ? TEXT("true") : TEXT("false"));
         return;
     }
     HandleAddedToMinigameFunction = StaticClass()->AddNativeFunction(L"HandleAddedToMinigame", &execHandleAddedToMinigame, AddedSignature);
@@ -226,6 +229,6 @@ void ABuildingPropPlaygroundMusicPlayer::HookNatives()
     PlayFunction->SetNativeFunc(&execPlayReceiver);
     StopFunction->SetNativeFunc(&execStopReceiver);
     bPlaybackRestored = true;
-    Log::Info(L"Hook ABuildingPropPlaygroundMusicPlayer::OnMinigameStateChanged, PlayReceiver and StopReceiver: native");
+    UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingPropPlaygroundMusicPlayer::OnMinigameStateChanged, PlayReceiver and StopReceiver: native"));
 #endif
 }

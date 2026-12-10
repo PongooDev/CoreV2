@@ -22,6 +22,9 @@
 #include "StatManager.h"
 #include "Templates/Casts.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 bool AFortPlayerState::HasCharacterParts()
@@ -609,7 +612,7 @@ void AFortPlayerStateAthena::SetKillScore(int32_t NewKillScore)
             Params.Call(this);
             if (HasTotalPlayerScore())
             {
-                Log::Info(L"Score Royale: {} has {} eliminations, {} points from them (score {} -> {})", GetPlayerName().ToStdString(), static_cast<int32_t>(KillScore),
+                UE_LOG(LogFortPlayerController, Log, TEXT("Score Royale: %s has %d eliminations, %d points from them (score %d -> %d)"), *GetPlayerName(), static_cast<int32_t>(KillScore),
                     static_cast<int32_t>(TotalPlayerScore) - ScoreBefore, ScoreBefore, static_cast<int32_t>(TotalPlayerScore));
             }
         }
@@ -697,7 +700,7 @@ void AFortPlayerStateAthena::SetKillScore(int32_t NewKillScore)
     }
     if (ReportedPlayers > 0)
     {
-        Log::Info(L"Tournament: team {} has {} eliminations, sent to its {} players (ClientReportTeamKill)", static_cast<int32_t>(Team), TeamKills, ReportedPlayers);
+        UE_LOG(LogFortPlayerController, Log, TEXT("Tournament: team %d has %d eliminations, sent to its %d players (ClientReportTeamKill)"), static_cast<int32_t>(Team), TeamKills, ReportedPlayers);
     }
 }
 
@@ -721,7 +724,7 @@ void AFortPlayerStateAthena::HandleScoringEvent(const FGameplayTagContainer& Eve
     Natives::AFortPlayerStateAthena_HandleScoringEvent(this, EventTags);
     if (HasTotalPlayerScore() && static_cast<int32_t>(TotalPlayerScore) != ScoreBefore)
     {
-        Log::Info(L"Score Royale: {} scored {} points (score {} -> {})", GetPlayerName().ToStdString(), static_cast<int32_t>(TotalPlayerScore) - ScoreBefore, ScoreBefore,
+        UE_LOG(LogFortPlayerController, Log, TEXT("Score Royale: %s scored %d points (score %d -> %d)"), *GetPlayerName(), static_cast<int32_t>(TotalPlayerScore) - ScoreBefore, ScoreBefore,
             static_cast<int32_t>(TotalPlayerScore));
     }
 #endif

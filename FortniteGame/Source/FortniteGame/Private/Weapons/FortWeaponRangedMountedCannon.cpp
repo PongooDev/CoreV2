@@ -9,6 +9,10 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectIterator.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // AFortPlayerPawn's GetVehicle and ServerOnExitVehicle and AFortAthenaVehicle's GetPawnAtSeat: intact natives
 // (8.30 ServerOnExitVehicle_Implementation 0x15F68F0).
@@ -101,7 +105,7 @@ void AFortWeaponRangedMountedCannon::HookVTables()
     const int32_t Index = Finder::ImplementationIndex(Function);
     if (!DefaultVTable || Index < 0 || DefaultVTable[Index] != Natives::SharedEmptyFunction)
     {
-        Log::Info(L"Finder: AFortWeaponRangedMountedCannon::ServerFireActorInCannon_Implementation is native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: AFortWeaponRangedMountedCannon::ServerFireActorInCannon_Implementation is native in this build"));
         return;
     }
     UClass* PlayerPawnClass = AFortPlayerPawn::StaticClass();
@@ -112,7 +116,7 @@ void AFortWeaponRangedMountedCannon::HookVTables()
     if (!GetVehicleFunction || !ServerOnExitVehicleFunction || !GetPawnAtSeatFunction || !AFortAthenaSKPushCannon::StaticClass()
         || !AFortAthenaSKPushCannon::FindStaticFunction_OnLaunchPawn())
     {
-        Log::Error(L"Finder: AFortWeaponRangedMountedCannon::ServerFireActorInCannon_Implementation is stripped and the cannon's functions weren't found, so the Pirate Cannon fires nobody");
+        UE_LOG(LogFort, Error, TEXT("Finder: AFortWeaponRangedMountedCannon::ServerFireActorInCannon_Implementation is stripped and the cannon's functions weren't found, so the Pirate Cannon fires nobody"));
         return;
     }
 
@@ -129,6 +133,6 @@ void AFortWeaponRangedMountedCannon::HookVTables()
             ++Swapped;
         }
     }
-    Log::Info(L"Finder: AFortWeaponRangedMountedCannon::ServerFireActorInCannon_Implementation (slot 0x{:X}) is stripped, restored in {} classes", Index, Swapped);
+    UE_LOG(LogFort, Log, TEXT("Finder: AFortWeaponRangedMountedCannon::ServerFireActorInCannon_Implementation (slot 0x%X) is stripped, restored in %d classes"), Index, Swapped);
 #endif
 }

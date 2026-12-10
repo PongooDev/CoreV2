@@ -16,6 +16,10 @@
 
 #include <format>
 #include <string>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortVehicle, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortVehicle)
 
 // IFortVehicleInterface::GetPawnAtSeat's slot in the interface vtable (10.10 CL-7955722: 170, the +0x550 that
 // IFortVehicleInterface::execGetPawnAtSeat 0x1FCE2A0 and AFortAthenaVehicle::execGetPawnAtSeat 0x1D8BB70 call).
@@ -107,8 +111,8 @@ void UFortVehicleSeatWeaponComponent::OnPawnEnterSeat(const IFortVehicleInterfac
         UFortWorldItem* const Granted = Definition.SeatIndex != SeatIdx ? Definition.GetVehicleGrantedWeaponItem().Get() : nullptr;
         if (Granted && !GetPawnAtSeat(Vehicle, VehicleActor, Definition.SeatIndex) && Inventory->FindWorldItem(Granted->ItemEntry.ItemGuid) == Granted)
         {
-            Log::Info(L"Vehicle weapon: {} moves from seat {} to seat {}; {} takes back what seat {} gave", Pawn->GetName().ToStdString(), Definition.SeatIndex, SeatIdx,
-                GetName().ToStdString(), Definition.SeatIndex);
+            UE_LOG(LogFortVehicle, Log, TEXT("Vehicle weapon: %s moves from seat %d to seat %d; %s takes back what seat %d gave"), *Pawn->GetName(), Definition.SeatIndex, SeatIdx,
+                *GetName(), Definition.SeatIndex);
             OnPawnExitSeat(Vehicle, Pawn, Definition.SeatIndex);
         }
     }
@@ -134,8 +138,8 @@ void UFortVehicleSeatWeaponComponent::EquipVehicleWeapon(AFortPawn* FortPawn, FW
     }
     if (UFortWorldItem* const Granted = WeaponSeatDefinition.GetVehicleGrantedWeaponItem().Get())
     {
-        Log::Warning(L"Vehicle weapon: {} gives {} no {} for seat {}: the seat's last one ({}) was never taken back", GetName().ToStdString(),
-            FortPawn->GetName().ToStdString(), WeaponDefinition->GetName().ToStdString(), WeaponSeatDefinition.SeatIndex, Granted->GetName().ToStdString());
+        UE_LOG(LogFortVehicle, Warning, TEXT("Vehicle weapon: %s gives %s no %s for seat %d: the seat's last one (%s) was never taken back"), *GetName(),
+            *FortPawn->GetName(), *WeaponDefinition->GetName(), WeaponSeatDefinition.SeatIndex, *Granted->GetName());
         return;
     }
     AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(FortPawn->Controller)));
@@ -191,7 +195,7 @@ void UFortVehicleSeatWeaponComponent::EquipVehicleWeapon(AFortPawn* FortPawn, FW
         }
     }
 
-    Log::Info(L"Vehicle weapon: {} gives {} {} for seat {}{}", GetName().ToStdString(), FortPawn->GetName().ToStdString(), WeaponDefinition->GetName().ToStdString(),
+    UE_LOG(LogFortVehicle, Log, TEXT("Vehicle weapon: %s gives %s %s for seat %d%s"), *GetName(), *FortPawn->GetName(), *WeaponDefinition->GetName(),
         WeaponSeatDefinition.SeatIndex, Weapon ? L"" : L", but the pawn equipped nothing");
 #endif
 }
@@ -266,7 +270,7 @@ void UFortVehicleSeatWeaponComponent::HookVTables()
     {
         if (Equip)
         {
-            Log::Info(L"Finder: UFortVehicleSeatWeaponComponent::EquipVehicleWeapon is native in this build");
+            UE_LOG(LogFortVehicle, Log, TEXT("Finder: UFortVehicleSeatWeaponComponent::EquipVehicleWeapon is native in this build"));
         }
         return;
     }
@@ -282,8 +286,8 @@ void UFortVehicleSeatWeaponComponent::HookVTables()
     void** const DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
     if ((!GetPawnAtSeatFunction && GetPawnAtSeatIndex < 0) || Index < 0 || !DefaultVTable)
     {
-        Log::Error(L"Finder: UFortVehicleSeatWeaponComponent::EquipVehicleWeapon is stripped and OnPawnEnterSeat (slot {}) or GetPawnAtSeat ({}) wasn't found, so vehicle seats give no weapon",
-            Index, GetPawnAtSeatFunction != nullptr);
+        UE_LOG(LogFortVehicle, Error, TEXT("Finder: UFortVehicleSeatWeaponComponent::EquipVehicleWeapon is stripped and OnPawnEnterSeat (slot %d) or GetPawnAtSeat (%s) wasn't found, so vehicle seats give no weapon"),
+            Index, (GetPawnAtSeatFunction != nullptr) ? TEXT("true") : TEXT("false"));
         return;
     }
 
@@ -303,8 +307,8 @@ void UFortVehicleSeatWeaponComponent::HookVTables()
     OnPawnEnterSeatIndex = Index;
     const uintptr_t SetOverride = Finder::VehicleSeatWeaponSetOverride(OnPawnExitSeatSlot(), Member_WeaponSeatDefinitions.GetOffsetChecked());
     SetVehicleSeatWeaponOverrideOG = reinterpret_cast<FSetVehicleSeatWeaponOverrideFunction>(SetOverride);
-    Log::Info(L"Finder: UFortVehicleSeatWeaponComponent::SetVehicleSeatWeaponOverride {}", SetOverride ? std::format(L"at 0x{:X}", SetOverride - Finder::ImageBase()) : std::wstring(L"none"));
-    Log::Info(L"Finder: UFortVehicleSeatWeaponComponent::EquipVehicleWeapon is stripped: OnPawnEnterSeat (slot 0x{:X}) equips the seat's weapon after the build's, in {} vtables; IFortVehicleInterface::GetPawnAtSeat slot {}",
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: UFortVehicleSeatWeaponComponent::SetVehicleSeatWeaponOverride %s"), SetOverride ? *FString::Printf(TEXT("at 0x%llX"), static_cast<uint64_t>(SetOverride - Finder::ImageBase())) : TEXT("none"));
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: UFortVehicleSeatWeaponComponent::EquipVehicleWeapon is stripped: OnPawnEnterSeat (slot 0x%X) equips the seat's weapon after the build's, in %d vtables; IFortVehicleInterface::GetPawnAtSeat slot %d"),
         Index, Swapped, GetPawnAtSeatIndex);
 #endif
 }

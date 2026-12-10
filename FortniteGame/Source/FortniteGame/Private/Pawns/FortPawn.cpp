@@ -29,6 +29,10 @@
 
 #include <cmath>
 #include <cstring>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 bool AFortPawn::IsDead() const
 {
@@ -708,7 +712,7 @@ static float SetStatsRowSpeed(AFortPawn* Pawn, FCheatMoveSpeed* State, float Spe
     uint8_t* const Row = SpeedTable ? SpeedTable->FindRowUnchecked(RowName) : nullptr;
     if (!Row)
     {
-        Log::Error(L"AFortPawn::SetCheatMoveSpeed: no stats row for {}", Pawn->GetName());
+        UE_LOG(LogFort, Error, TEXT("AFortPawn::SetCheatMoveSpeed: no stats row for %s"), *Pawn->GetName());
         return 0.0f;
     }
 
@@ -1002,7 +1006,7 @@ void AFortPawn::MovingEmoteStopped(const UGameplayAbility* EndingAbility)
     SetMovingEmote(NewerEmote);
     if (NewerEmote && bMovingEmote)
     {
-        Log::Info(L"Emote: {}'s last emote ended, {} keeps it moving (walk speed {})", GetName().ToStdString(), NewerEmote->GetName().ToStdString(),
+        UE_LOG(LogFort, Log, TEXT("Emote: %s's last emote ended, %s keeps it moving (walk speed %g)"), *GetName(), *NewerEmote->GetName(),
             static_cast<float>(EmoteWalkSpeed));
     }
 #endif
@@ -1059,10 +1063,10 @@ void AFortPawn::HookEmoteNatives()
     }
     if (!ExecNative || !Finder::IsStubFunction(ExecNative))
     {
-        Log::Info(L"Finder: AFortPawn::MovingEmoteStopped is {} in this build (exec +0x{:X})", ExecNative ? L"native" : L"not a tail jump",
+        UE_LOG(LogFort, Log, TEXT("Finder: AFortPawn::MovingEmoteStopped is %s in this build (exec +0x%llX)"), ExecNative ? L"native" : L"not a tail jump",
             Exec ? Exec - Finder::ImageBase() : 0);
         return;
     }
     Function->SetNativeFunc(&execMovingEmoteStopped);
-    Log::Info(L"Finder: AFortPawn::MovingEmoteStopped is stripped (exec +0x{:X}), restored as a native", Exec - Finder::ImageBase());
+    UE_LOG(LogFort, Log, TEXT("Finder: AFortPawn::MovingEmoteStopped is stripped (exec +0x%llX), restored as a native"), Exec - Finder::ImageBase());
 }

@@ -20,6 +20,10 @@
 #include <algorithm>
 #include <unordered_set>
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 
 // Voice chat (Core-Backend #54). 1.7.2's own voice chat is Vivox, a third-party service; its push to talk handlers
 // (AFortPlayerController's, and AFortPlayerControllerAthena's overrides 0x438810 pressed, 0x4389F0 released) do
@@ -153,7 +157,7 @@ static void StartSpeaking(AFortPlayerController* Controller)
         uint8_t& bHandshakeCompleted = *reinterpret_cast<uint8_t*>(reinterpret_cast<uint8_t*>(Controller) + Natives::APlayerController_VoiceHandshakeCompletedOffset);
         if (!bHandshakeCompleted)
         {
-            Log::Info(L"Voice chat: the server's voice handshake hasn't arrived; Core completes it so the voice is sent");
+            UE_LOG(LogFortPlayerController, Log, TEXT("Voice chat: the server's voice handshake hasn't arrived; Core completes it so the voice is sent"));
             bHandshakeCompleted = 1;
         }
     }
@@ -168,7 +172,7 @@ void AFortPlayerController::PushToTalkPressedHK(AFortPlayerController* This)
     {
         return;
     }
-    Log::Info(L"Voice chat: talking");
+    UE_LOG(LogFortPlayerController, Log, TEXT("Voice chat: talking"));
     StartSpeaking(This);
 }
 
@@ -178,7 +182,7 @@ void AFortPlayerController::PushToTalkReleasedHK(AFortPlayerController* This)
     {
         return;
     }
-    Log::Info(L"Voice chat: stopped talking");
+    UE_LOG(LogFortPlayerController, Log, TEXT("Voice chat: stopped talking"));
     This->ToggleSpeaking(false);
 }
 
@@ -209,13 +213,13 @@ void AFortPlayerController::UpdateOpenMicrophone()
     const bool bWantOpen = APlayerController::NetworkVoiceController == Controller && UsesOpenMicrophone(GetVoiceChatSettings(Player));
     if (bWantOpen && !bOpen)
     {
-        Log::Info(L"Voice chat: open microphone (the player's voice chat setting has push to talk off)");
+        UE_LOG(LogFortPlayerController, Log, TEXT("Voice chat: open microphone (the player's voice chat setting has push to talk off)"));
         OpenMicrophoneController = Controller;
         StartSpeaking(Controller);
     }
     else if (!bWantOpen && bOpen)
     {
-        Log::Info(L"Voice chat: open microphone closed (push to talk or voice chat switched off, or the server asked for push to talk)");
+        UE_LOG(LogFortPlayerController, Log, TEXT("Voice chat: open microphone closed (push to talk or voice chat switched off, or the server asked for push to talk)"));
         OpenMicrophoneController = nullptr;
         Controller->ToggleSpeaking(false);
     }
@@ -272,7 +276,7 @@ void AFortPlayerController::UpdateTeamTalking()
             if (bTalking && !Shown.Contains(Member))
             {
                 Shown.Add(Member);
-                Log::Info(L"Voice chat: the team list shows {} ({}) talking", Member->GetPlayerName().ToStdString(), Member->UniqueId.ToString().ToStdString());
+                UE_LOG(LogFortPlayerController, Log, TEXT("Voice chat: the team list shows %s (%s) talking"), *Member->GetPlayerName(), *Member->UniqueId.ToString());
             }
         }
     }

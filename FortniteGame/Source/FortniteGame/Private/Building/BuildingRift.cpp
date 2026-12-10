@@ -14,6 +14,9 @@
 
 #include <algorithm>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
 void ABuildingRift::BlueprintHideRift()
@@ -71,7 +74,7 @@ void AAthenaCreativeRift::HookVTables()
     if (!HasEncounterSettings() || !UFortCreativeRiftSpawnParams::StaticClass() || !UFortMissionLibrary::FindStaticFunction_ExecuteMissionEvent()
         || FName(L"RiftCreated", FNAME_Find).IsNone())
     {
-        Log::Info(L"Hook AAthenaCreativeRift::BeginPlay: not restored, this build doesn't reflect the creative rift's encounter settings");
+        UE_LOG(LogFort, Log, TEXT("Hook AAthenaCreativeRift::BeginPlay: not restored, this build doesn't reflect the creative rift's encounter settings"));
         return;
     }
     // 10.10 (CL-7955722) sends RiftCreated itself once the settings are in: ABuildingProp_AISpawner's
@@ -81,7 +84,7 @@ void AAthenaCreativeRift::HookVTables()
     // took that start away: the sphere's resize just before (0xFC4130) finds them while the rift still has no settings.
     if (ABuildingProp_AISpawner::StaticClass())
     {
-        Log::Info(L"Hook AAthenaCreativeRift::BeginPlay: not restored, ABuildingProp_AISpawner's OnOverrideAssetsLoaded sends RiftCreated in this build");
+        UE_LOG(LogFort, Log, TEXT("Hook AAthenaCreativeRift::BeginPlay: not restored, ABuildingProp_AISpawner's OnOverrideAssetsLoaded sends RiftCreated in this build"));
         return;
     }
 
@@ -116,7 +119,7 @@ void AAthenaCreativeRift::HookVTables()
     }
     if (Matches != 1)
     {
-        Log::Error(L"Finder: AAthenaCreativeRift::BeginPlay not found ({} candidates; OverrideEncounterSettings +0x{:X}, bHasLoadedSettings +0x{:X}), so no creative rift reaches its mission",
+        UE_LOG(LogFort, Error, TEXT("Finder: AAthenaCreativeRift::BeginPlay not found (%d candidates; OverrideEncounterSettings +0x%X, bHasLoadedSettings +0x%X), so no creative rift reaches its mission"),
             Matches, SettingsOffset, LoadedOffset);
         return;
     }
@@ -124,7 +127,7 @@ void AAthenaCreativeRift::HookVTables()
     void* Original = VTable[BeginPlayIndex];
     if (!UFortCreativeRiftSpawnParams::ResolveSetParams(reinterpret_cast<uintptr_t>(Original)))
     {
-        Log::Error(L"Finder: UFortCreativeRiftSpawnParams::SetParams with bResumeRift not found; creative rifts cannot send RiftCreated");
+        UE_LOG(LogFort, Error, TEXT("Finder: UFortCreativeRiftSpawnParams::SetParams with bResumeRift not found; creative rifts cannot send RiftCreated"));
         return;
     }
     BeginPlayOG = reinterpret_cast<decltype(BeginPlayOG)>(Original);
@@ -139,7 +142,7 @@ void AAthenaCreativeRift::HookVTables()
             ++Swapped;
         }
     }
-    Log::Info(L"Finder: AAthenaCreativeRift::BeginPlay (slot 0x{:X}, 0x{:X}) builds RiftCreated without sending it, the send restored in {} classes",
+    UE_LOG(LogFort, Log, TEXT("Finder: AAthenaCreativeRift::BeginPlay (slot 0x%X, 0x%llX) builds RiftCreated without sending it, the send restored in %d classes"),
         BeginPlayIndex, reinterpret_cast<uintptr_t>(Original) - Finder::ImageBase(), Swapped);
 #endif
 }

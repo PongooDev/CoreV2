@@ -64,6 +64,10 @@ namespace
 }
 
 #include "FortLootTablesCertData.inl"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortLoot, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortLoot)
 
 static constexpr const wchar_t* LootTierDataPath = L"/Game/Items/Datatables/LootTierData_Client.LootTierData_Client";
 static constexpr const wchar_t* LootPackagesPath = L"/Game/Items/Datatables/LootPackages_Client.LootPackages_Client";
@@ -102,7 +106,7 @@ static UDataTable* CreateTable(const wchar_t* ObjectPath, UScriptStruct* RowStru
     }
     if (!Package || !RowStruct)
     {
-        Log::Error(L"FortLootTablesCert: could not create {}", ObjectPath);
+        UE_LOG(LogFortLoot, Error, TEXT("FortLootTablesCert: could not create %s"), ObjectPath);
         return nullptr;
     }
 
@@ -230,11 +234,11 @@ void FortLootTablesCert::CreateMissingTables(UFortGameData* GameData)
         return;
     }
 
-    Log::Info(L"Loot tables missing from this build's pak: using the embedded Cert tables (3532353)");
+    UE_LOG(LogFortLoot, Log, TEXT("Loot tables missing from this build's pak: using the embedded Cert tables (3532353)"));
     UDataTable* TierTable = CreateTierTable();
     UDataTable* PackageTable = CreatePackageTable();
     GameData->SetLootQuotaDataMember(CreateQuotaTable());
-    Log::Info(L"Embedded Cert tables: {} ({} rows), {} ({} rows), {} ({} rows)",
+    UE_LOG(LogFortLoot, Log, TEXT("Embedded Cert tables: %s (%d rows), %s (%d rows), %s (%d rows)"),
         LootTierDataPath, TierTable ? TierTable->GetRowMap().Num() : 0,
         LootPackagesPath, PackageTable ? PackageTable->GetRowMap().Num() : 0,
         LootQuotaDataPath, GameData->GetLootQuotaDataMember() ? GameData->GetLootQuotaDataMember()->GetRowMap().Num() : 0);

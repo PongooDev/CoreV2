@@ -16,6 +16,10 @@
 #include "UObject/Class.h"
 #include "UObject/ScriptInterface.h"
 #include "UObject/UObjectIterator.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortAbility, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortAbility)
 
 // The curve rows ItemsToGrant uses are playlist game data (AthenaCompositeGD_Barrier's Lava.WoodTick.Time: 3 at
 // time 0, 0 from time 1 on), read at level 0 as the game's other playlist values are.
@@ -87,8 +91,8 @@ void UFortGameplayAbilityAthena_PeriodicItemGrant::StartItemAwardTimers()
     {
         bLoggedFirstStart = true;
         const APlayerState* PlayerState = static_cast<APlayerState*>(Controller->PlayerState);
-        Log::Info(L"Periodic item grant: {} starts {} item timers for {}", GetName().ToStdString(), Timers.Num(),
-            PlayerState ? PlayerState->GetPlayerName().ToStdString() : Controller->GetName().ToStdString());
+        UE_LOG(LogFortAbility, Log, TEXT("Periodic item grant: %s starts %d item timers for %s"), *GetName(), Timers.Num(),
+            PlayerState ? *PlayerState->GetPlayerName() : *Controller->GetName());
     }
 #endif
 }
@@ -173,17 +177,17 @@ void UFortGameplayAbilityAthena_PeriodicItemGrant::HookNatives()
     const int32_t Sharing = Exec == Stop->GetNativeFunc() ? CountExecSharers(Exec) : 0;
     if (Sharing <= 16)
     {
-        Log::Info(L"Finder: UFortGameplayAbilityAthena_PeriodicItemGrant's StartItemAwardTimers and StopItemAwardTimers have the build's own body; left as they are");
+        UE_LOG(LogFortAbility, Log, TEXT("Finder: UFortGameplayAbilityAthena_PeriodicItemGrant's StartItemAwardTimers and StopItemAwardTimers have the build's own body; left as they are"));
         return;
     }
     if (!Member_ItemsToGrant.IsAvailable() || !Member_ActiveTimers.IsAvailable() || !Member_OwnerControllerCachedValue.IsAvailable() || !FActiveItemGrantInfo::StaticStruct()
         || !FScalableFloat::StaticStruct())
     {
-        Log::Error(L"Finder: UFortGameplayAbilityAthena_PeriodicItemGrant's item timers are stripped but its members aren't all reflected (ItemsToGrant {}, ActiveTimers {}, OwnerControllerCachedValue {}); not restored",
-            Member_ItemsToGrant.IsAvailable(), Member_ActiveTimers.IsAvailable(), Member_OwnerControllerCachedValue.IsAvailable());
+        UE_LOG(LogFortAbility, Error, TEXT("Finder: UFortGameplayAbilityAthena_PeriodicItemGrant's item timers are stripped but its members aren't all reflected (ItemsToGrant %s, ActiveTimers %s, OwnerControllerCachedValue %s); not restored"),
+            Member_ItemsToGrant.IsAvailable() ? TEXT("true") : TEXT("false"), Member_ActiveTimers.IsAvailable() ? TEXT("true") : TEXT("false"), Member_OwnerControllerCachedValue.IsAvailable() ? TEXT("true") : TEXT("false"));
         return;
     }
     Start->SetNativeFunc(&execStartItemAwardTimers);
     Stop->SetNativeFunc(&execStopItemAwardTimers);
-    Log::Info(L"Finder: UFortGameplayAbilityAthena_PeriodicItemGrant::StartItemAwardTimers and StopItemAwardTimers are stripped (exec 0x{:X}, shared by {} UFunctions), restored (natives)", reinterpret_cast<uintptr_t>(Exec) - Finder::ImageBase(), Sharing);
+    UE_LOG(LogFortAbility, Log, TEXT("Finder: UFortGameplayAbilityAthena_PeriodicItemGrant::StartItemAwardTimers and StopItemAwardTimers are stripped (exec 0x%llX, shared by %d UFunctions), restored (natives)"), reinterpret_cast<uintptr_t>(Exec) - Finder::ImageBase(), Sharing);
 }

@@ -17,6 +17,9 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
 // The selected options, in the order they load: creature count, creature type, spawn timing, spawn limit.
@@ -297,13 +300,13 @@ void ABuildingProp_DeimosSpawner::HookVTables()
     const int32_t MinigameStartedIndex = Finder::ImplementationIndex(MinigameStarted);
     if (!VTable || MinigameStartedIndex < 0)
     {
-        Log::Error(L"Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation slot not found");
+        UE_LOG(LogFort, Error, TEXT("Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation slot not found"));
         return;
     }
     bMinigameStartedChecksEnabled = !HasRiftMembers() && IsGatedSpawnRiftStub(reinterpret_cast<uintptr_t>(VTable[MinigameStartedIndex]));
     if (!bMinigameStartedChecksEnabled && !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[MinigameStartedIndex])))
     {
-        Log::Info(L"Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation is native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation is native in this build"));
         return;
     }
     if (!HasRiftMembers())
@@ -312,19 +315,19 @@ void ABuildingProp_DeimosSpawner::HookVTables()
         // and then this native (slot 0x1CF, nullsub_1), whose spawn moved to ABuildingProp_AISpawner::SpawnRift.
         if (!ABuildingProp_AISpawner::HookNatives())
         {
-            Log::Info(L"Hook ABuildingProp_DeimosSpawner::MinigameStarted: not restored, ABuildingProp_AISpawner::SpawnRift isn't restored in this build");
+            UE_LOG(LogFort, Log, TEXT("Hook ABuildingProp_DeimosSpawner::MinigameStarted: not restored, ABuildingProp_AISpawner::SpawnRift isn't restored in this build"));
             return;
         }
         Hooks::SwapVTable(L"ABuildingProp_DeimosSpawner::MinigameStarted", VTable, MinigameStartedIndex, reinterpret_cast<void*>(&MinigameStartedHK));
         const wchar_t* Gate = !bMinigameStartedChecksEnabled ? L""
             : static_cast<ABuildingProp_DeimosSpawner*>(Default)->bEnableCreativeCreatureSpawners ? L", which the build gates on bEnableCreativeCreatureSpawners (default object: on)"
             : L", which the build gates on bEnableCreativeCreatureSpawners (default object: off)";
-        Log::Info(L"Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation (slot 0x{:X}) is stripped, restored through ABuildingProp_AISpawner::SpawnRift{}", MinigameStartedIndex, Gate);
+        UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation (slot 0x%X) is stripped, restored through ABuildingProp_AISpawner::SpawnRift%s"), MinigameStartedIndex, Gate);
         return;
     }
     if (!AAthenaCreativeRift::HasEncounterSettings() || !UKismetSystemLibrary::HasLoadAsset() || !Finder::ResolveEncounterOverrideCategoryLive())
     {
-        Log::Info(L"Hook ABuildingProp_DeimosSpawner::MinigameStarted: not restored, this build's creative rift has no reflected encounter settings, or its override helper isn't found");
+        UE_LOG(LogFort, Log, TEXT("Hook ABuildingProp_DeimosSpawner::MinigameStarted: not restored, this build's creative rift has no reflected encounter settings, or its override helper isn't found"));
         return;
     }
 
@@ -334,7 +337,7 @@ void ABuildingProp_DeimosSpawner::HookVTables()
     HandleAsyncLoadCompleteFunction = Signature && Signature->ParmsSize == sizeof(int32_t) ? Class->AddNativeFunction(L"HandleAsyncLoadComplete", &execHandleAsyncLoadComplete, Signature) : nullptr;
     if (!HandleAsyncLoadCompleteFunction)
     {
-        Log::Error(L"Hook ABuildingProp_DeimosSpawner::HandleAsyncLoadComplete: native not added, so no creature spawner gets its rift");
+        UE_LOG(LogFort, Error, TEXT("Hook ABuildingProp_DeimosSpawner::HandleAsyncLoadComplete: native not added, so no creature spawner gets its rift"));
         return;
     }
     Hooks::SwapVTable(L"ABuildingProp_DeimosSpawner::MinigameStarted", VTable, MinigameStartedIndex, reinterpret_cast<void*>(&MinigameStartedHK));
@@ -346,7 +349,7 @@ void ABuildingProp_DeimosSpawner::HookVTables()
     {
         SpawnRiftFunction->SetNativeFunc(&execSpawnRift);
     }
-    Log::Info(L"Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation (slot 0x{:X}){} stripped, restored", MinigameStartedIndex,
+    UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_DeimosSpawner::MinigameStarted_Implementation (slot 0x%X)%s stripped, restored"), MinigameStartedIndex,
         bSpawnRiftStripped ? L" and SpawnRift are" : L" is");
 #endif
 }

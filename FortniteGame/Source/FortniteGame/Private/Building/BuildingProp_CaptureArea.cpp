@@ -22,6 +22,9 @@
 
 #include <cstring>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortCaptureArea, Log, All);
 
 // 11.00 (CL-9603448) strips the item half of the device. The execs are intact and read the parameters (the item list by
@@ -353,17 +356,17 @@ static void RedirectStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t
 {
     if (!Function)
     {
-        Log::Error(L"Finder: {} not found", Name);
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: %s not found"), Name);
         return;
     }
     uint8_t* const Call = Finder::StrippedBodyCall(Function, Stripped);
     if (!Call)
     {
-        Log::Info(L"Finder: {} is native in this build", Name);
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: %s is native in this build"), Name);
         return;
     }
     Hooks::RedirectCall(Name, Call, Body);
-    Log::Info(L"Finder: {}'s body (call at 0x{:X}) is stripped, restored", Name, reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
+    UE_LOG(LogFortBuilding, Log, TEXT("Finder: %s's body (call at 0x%llX) is stripped, restored"), Name, reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
 }
 #endif
 
@@ -375,13 +378,13 @@ void ABuildingProp_CaptureArea::HookInventoryChangedNatives()
     UFunction* const UnbindAll = FindStaticFunction_UnbindAllControllersToInventoryChangedEvent();
     if (!Bind || !Unbind || !UnbindAll || !FindStaticFunction_OnOverlappedPlayerInventoryValidated() || !Member_InventoryChangedHandlesMap.IsAvailable() || !UFortMinigameItemListComponent::StaticClass())
     {
-        Log::Error(L"Finder: ABuildingProp_CaptureArea's inventory changed event isn't reflected as expected, not restored");
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingProp_CaptureArea's inventory changed event isn't reflected as expected, not restored"));
         return;
     }
     // All three or none: they share InventoryChangedHandlesMap.
     if (!Finder::ExecRunsStub(Bind) || !Finder::ExecRunsStub(Unbind) || !Finder::ExecRunsStub(UnbindAll))
     {
-        Log::Info(L"Finder: ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent is native in this build");
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent is native in this build"));
         return;
     }
     if (!AFortPlayerController::ResolveInventoryChangedEvents() || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
@@ -391,7 +394,7 @@ void ABuildingProp_CaptureArea::HookInventoryChangedNatives()
     Bind->SetNativeFunc(&execBindToControllerInventoryChangedEvent);
     Unbind->SetNativeFunc(&execUnbindToControllerInventoryChangedEvent);
     UnbindAll->SetNativeFunc(&execUnbindAllControllersToInventoryChangedEvent);
-    Log::Info(L"Hook ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent, UnbindToControllerInventoryChangedEvent and UnbindAllControllersToInventoryChangedEvent: native");
+    UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent, UnbindToControllerInventoryChangedEvent and UnbindAllControllersToInventoryChangedEvent: native"));
 #endif
 }
 
@@ -451,7 +454,7 @@ void ABuildingProp_CaptureArea::RegisterPlayerInsideArea(AFortPlayerController* 
         TeamsInfo[TeamIndex].InsideTeamIndex = Team;
     }
     TeamsInfo[TeamIndex].Players.Add(PlayerInside);
-    Log::Info(L"Capture area {}: {} of team {} is in it, {} team(s)", GetName().ToStdString(), PlayerInside->GetName().ToStdString(), Team, TeamsInfo.Num());
+    UE_LOG(LogFortBuilding, Log, TEXT("Capture area %s: %s of team %u is in it, %d team(s)"), *GetName(), *PlayerInside->GetName(), Team, TeamsInfo.Num());
     NotifyTeamsInfoChanged();
 #endif
 }
@@ -496,12 +499,12 @@ void ABuildingProp_CaptureArea::HookTeamsInfoNatives()
     UScriptStruct* const TeamInfoStruct = FCaptureAreaTeamInfo::StaticStruct();
     if (!Member_CaptureAreaTeamsInfo.IsAvailable() || !TeamInfoStruct || TeamInfoStruct->GetStructureSize() != sizeof(FCaptureAreaTeamInfo) || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
     {
-        Log::Error(L"Finder: ABuildingProp_CaptureArea's CaptureAreaTeamsInfo isn't reflected as expected, no Capture Area can be taken");
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingProp_CaptureArea's CaptureAreaTeamsInfo isn't reflected as expected, no Capture Area can be taken"));
         return;
     }
     Register->SetNativeFunc(&execRegisterPlayerInsideArea);
     Unregister->SetNativeFunc(&execUnregisterPlayerInsideArea);
-    Log::Info(L"Hook ABuildingProp_CaptureArea::RegisterPlayerInsideArea and UnregisterPlayerInsideArea: native");
+    UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingProp_CaptureArea::RegisterPlayerInsideArea and UnregisterPlayerInsideArea: native"));
     UCaptureComponent::HookNatives();
 #endif
 }

@@ -545,13 +545,13 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
     // With every row taken out the package gives nothing.
     if (TotalWeight == 0.0f && !bAnyTakenOut)
     {
-        std::wstring Message = std::format(L"Loot Package {} has no valid weights with the following data:\nLootPackageCategory: {}\nWorldLevel: {}\nTags: ", LootPackageName.ToStdString(), LootPackageCategory, WorldLevel);
-        const TArray<FGameplayTag>& Tags = ContextTags.GameplayTags;
-        for (const FGameplayTag& Tag : Tags)
+        FString Tags;
+        for (const FGameplayTag& Tag : ContextTags.GameplayTags)
         {
-            Message += Tag.TagName.ToStdString() + L" ";
+            Tags += Tag.TagName.ToString();
+            Tags += TEXT(' ');
         }
-        UE_LOG(LogFortLoot, Warning, TEXT("%s"), Message.c_str());
+        UE_LOG(LogFortLoot, Warning, TEXT("Loot Package %s has no valid weights with the following data:\nLootPackageCategory: %d\nWorldLevel: %d\nTags: %s"), *LootPackageName.ToString(), LootPackageCategory, WorldLevel, *Tags);
     }
 
     float Roll = RollFrom(RandomList) * TotalWeight;

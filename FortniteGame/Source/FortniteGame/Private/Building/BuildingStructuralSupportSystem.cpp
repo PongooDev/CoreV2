@@ -13,6 +13,10 @@
 #include "Math/Vector.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
 
 // 5.0+ added MinCellZ (the grid origin's Z is 384 * MinCellZ; 1.1-4.5 hard-code -3840). It is passed on every build:
 // the six-argument function never reads the seventh slot.
@@ -166,11 +170,11 @@ bool UBuildingStructuralSupportSystem::GetGridBounds(FBox& OutBounds) const
             const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
             if (Code[0] == 0x0F && Code[1] == 0x10 && (Code[2] & 0xC7) != 0x84 && (Code[2] & 0xC0) == 0x80 && *reinterpret_cast<const int32_t*>(Code + 3) == Expected)
             {
-                Log::Info(L"Finder: UBuildingStructuralSupportSystem::GridBounds +0x{:X} (read by AFortNavigationGraph::OnWorldInitialized +0x{:X})", Expected, Site - Finder::ImageBase());
+                UE_LOG(LogFortBuilding, Log, TEXT("Finder: UBuildingStructuralSupportSystem::GridBounds +0x%llX (read by AFortNavigationGraph::OnWorldInitialized +0x%llX)"), Expected, Site - Finder::ImageBase());
                 return Expected;
             }
         }
-        Log::Info(L"Finder: UBuildingStructuralSupportSystem::GridBounds not found (OnWorldInitialized {})", WorldInit != 0);
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: UBuildingStructuralSupportSystem::GridBounds not found (OnWorldInitialized %s)"), (WorldInit != 0) ? TEXT("true") : TEXT("false"));
         return -1;
     }();
     if (GridBounds < 0)

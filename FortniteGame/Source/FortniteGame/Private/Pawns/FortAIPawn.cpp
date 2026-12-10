@@ -27,6 +27,10 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Templates/Tuple.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortAI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortAI)
 
 IFortInventoryOwnerInterface* AFortAIPawn::GetInventoryOwner()
 {
@@ -133,8 +137,8 @@ UFortWorldItem* AFortAIPawn::ReturnItemToPlayerManager(UFortWorldItem* Item, int
     }
 
     const UFortItemDefinition* Definition = Entry.ItemDefinition;
-    Log::Info(L"Defender: {} gives {} {} back to {} ({} dropped)", GetName().ToStdString(), Count, Definition ? Definition->GetName().ToStdString() : L"None",
-        Manager ? Manager->GetName().ToStdString() : L"no one", Count - Given);
+    UE_LOG(LogFortAI, Log, TEXT("Defender: %s gives %d %s back to %s (%d dropped)"), *GetName(), Count, Definition ? *Definition->GetName() : TEXT("None"),
+        Manager ? *Manager->GetName() : TEXT("no one"), Count - Given);
     if (Count >= Entry.Count)
     {
         Inventory->RemoveWorldItem(Item);
@@ -277,7 +281,7 @@ void AFortAIPawn::DropLoot(const FFortAIPawnLootDropData& LootDropData, const FG
             }
         }
         LootDrops.Empty();
-        Log::Info(L"AFortAIPawn: {} dropped {} {} item(s) from {} (world level {})", GetName().ToStdString(), Dropped, Kind, TierGroup.ToString().ToStdString(), WorldLevel);
+        UE_LOG(LogFortAI, Log, TEXT("AFortAIPawn: %s dropped %d %s item(s) from %s (world level %d)"), *GetName(), Dropped, Kind, *TierGroup.ToString(), WorldLevel);
     };
     if (LootDropData.bSingleChance)
     {
@@ -369,9 +373,9 @@ void AFortAIPawn::GiveAmmo(int32_t AmmoQuantity)
     if (!bLogged)
     {
         bLogged = true;
-        Log::Info(L"AFortAIPawn::GiveAmmo: {}'s {} loads {} of {} (magazine {} of {}; its item {} in {})", GetName().ToStdString(), WeaponDefinition->GetName().ToStdString(), std::max(Added, 0),
+        UE_LOG(LogFortAI, Log, TEXT("AFortAIPawn::GiveAmmo: %s's %s loads %d of %d (magazine %d of %d; its item %s in %s)"), *GetName(), *WeaponDefinition->GetName(), std::max(Added, 0),
             AmmoQuantity, static_cast<int32_t>(Weapon->AmmoCount), BulletsPerClip, Inventory && Inventory->FindWorldItem(static_cast<FGuid>(Weapon->ItemEntryGuid)) ? L"is" : L"isn't",
-            Inventory ? Inventory->GetName().ToStdString() : L"no inventory");
+            Inventory ? *Inventory->GetName() : TEXT("no inventory"));
     }
 #endif
 }
@@ -397,7 +401,7 @@ void AFortAIPawn::RegisterAdditionalGameplayModifiers(const TArray<UFortGameplay
         Applied += AFortGameStateZone::ApplyModifierToActor(Modifier, reinterpret_cast<UObject*>(this), reinterpret_cast<UObject*>(this)) ? 1 : 0;
     }
     ForceNetUpdate();
-    Log::Info(L"AFortAIPawn::RegisterAdditionalGameplayModifiers: {} of {} modifiers on {}", Applied, ModifierDefinitions.Num(), GetName().ToStdString());
+    UE_LOG(LogFortAI, Log, TEXT("AFortAIPawn::RegisterAdditionalGameplayModifiers: %d of %d modifiers on %s"), Applied, ModifierDefinitions.Num(), *GetName());
 #endif
 }
 
@@ -460,11 +464,11 @@ void AFortAIPawn::HookNatives()
     uint8_t* NativeCall = Finder::ImplementationCall(Function);
     if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
     {
-        Log::Info(L"Finder: AFortAIPawn::GiveAmmo is native in this build");
+        UE_LOG(LogFortAI, Log, TEXT("Finder: AFortAIPawn::GiveAmmo is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execGiveAmmo);
-    Log::Info(L"Hook AFortAIPawn::GiveAmmo: native");
+    UE_LOG(LogFortAI, Log, TEXT("Hook AFortAIPawn::GiveAmmo: native"));
 #endif
 }
 
@@ -525,8 +529,8 @@ void AFortAIPawn::HookDeathVTables()
 
     // The encounters only get loot drop rows with bEnableSTWLootDrops on.
     const UFortRuntimeOptions* Options = UFortRuntimeOptions::Get();
-    Log::Info(L"AFortAIPawn: enemy loot drops restored (bEnableSTWLootDrops {}, bEnableSTWEnemyItemCacheDrops {})",
-        Options && UFortRuntimeOptions::HasSTWLootDrops() && Options->bEnableSTWLootDrops, Options && UFortRuntimeOptions::HasSTWEnemyItemCacheDrops() && Options->bEnableSTWEnemyItemCacheDrops);
+    UE_LOG(LogFortAI, Log, TEXT("AFortAIPawn: enemy loot drops restored (bEnableSTWLootDrops %s, bEnableSTWEnemyItemCacheDrops %s)"),
+        (Options && UFortRuntimeOptions::HasSTWLootDrops() && Options->bEnableSTWLootDrops) ? TEXT("true") : TEXT("false"), (Options && UFortRuntimeOptions::HasSTWEnemyItemCacheDrops() && Options->bEnableSTWEnemyItemCacheDrops) ? TEXT("true") : TEXT("false"));
 #endif
 }
 
@@ -539,7 +543,7 @@ void AFortAIPawn::HookVTables()
     const int32_t RemoveIndex = Natives::IFortInventoryOwnerInterface_RemoveInventoryItemIndex;
     if (!InventoryOwner || RemoveIndex < 0)
     {
-        Log::Error(L"Finder: AFortAIPawn's IFortInventoryOwnerInterface not found");
+        UE_LOG(LogFortAI, Error, TEXT("Finder: AFortAIPawn's IFortInventoryOwnerInterface not found"));
         return;
     }
 
@@ -548,7 +552,7 @@ void AFortAIPawn::HookVTables()
     // The stripped stub is `xor al, al; ret`; on an exe with moved code (1.9.1) its return is rewritten.
     if (!Finder::BodyIs(reinterpret_cast<uintptr_t>(PawnRemove), { 0x32, 0xC0, 0xC3 }))
     {
-        Log::Error(L"Finder: AFortAIPawn::RemoveInventoryItem is not the stripped stub");
+        UE_LOG(LogFortAI, Error, TEXT("Finder: AFortAIPawn::RemoveInventoryItem is not the stripped stub"));
         return;
     }
 

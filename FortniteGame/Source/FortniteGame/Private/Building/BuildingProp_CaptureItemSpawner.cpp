@@ -11,6 +11,9 @@
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortCaptureItemSpawner, Log, All);
 
 // Every client build strips the count (11.01 CL-9728272, RVAs): AddItemRef and RemoveItemRef share an exec (0x1E4EA30) whose
@@ -151,7 +154,7 @@ void ABuildingProp_CaptureItemSpawner::HookNatives()
     if (!Add || !Remove || !Reset || !SendFeedback || !FindStaticFunction_NetMulticast_NotifyFeedbackEvent() || !Member_ItemRefCount.IsAvailable() || !Member_bPickupWasClaimed.IsAvailable()
         || !FFortItemQuantityPair::HasItemPrimaryAssetId())
     {
-        Log::Error(L"Finder: ABuildingProp_CaptureItemSpawner isn't reflected as expected, a Capture Item Spawner gives its item once");
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingProp_CaptureItemSpawner isn't reflected as expected, a Capture Item Spawner gives its item once"));
         return;
     }
     // mov eax, [rcx+ItemRefCount]; ret
@@ -175,7 +178,7 @@ void ABuildingProp_CaptureItemSpawner::HookNatives()
         && Finder::BodyIs(reinterpret_cast<uintptr_t>(VTable[DestroyedIndex]), { 0x80, 0x79, ClaimedOffset, 0x00, 0x74, 0x04, 0xC6, 0x41, ClaimedOffset, 0x00, 0xC3 });
     if (!bStripped)
     {
-        Log::Error(L"Finder: ABuildingProp_CaptureItemSpawner's item count isn't stripped as expected (event handler slots {}, {}, {}), left alone", SpawnedIndex, DestroyedIndex, RemovedIndex);
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingProp_CaptureItemSpawner's item count isn't stripped as expected (event handler slots %d, %d, %d), left alone"), SpawnedIndex, DestroyedIndex, RemovedIndex);
         return;
     }
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
@@ -189,16 +192,16 @@ void ABuildingProp_CaptureItemSpawner::HookNatives()
     Hooks::SwapVTable(L"ABuildingProp_CaptureItemSpawner::HandlePickupSpawned_Implementation", VTable, SpawnedIndex, reinterpret_cast<void*>(&HandlePickupSpawnedHK));
     Hooks::SwapVTable(L"ABuildingProp_CaptureItemSpawner::HandlePickupDestroyed_Implementation", VTable, DestroyedIndex, reinterpret_cast<void*>(&HandlePickupDestroyedHK));
     Hooks::SwapVTable(L"ABuildingProp_CaptureItemSpawner::HandleItemRemoved_Implementation", VTable, RemovedIndex, reinterpret_cast<void*>(&HandleItemRemovedHK));
-    Log::Info(L"Finder: ABuildingProp_CaptureItemSpawner's item count (AddItemRef, RemoveItemRef, ResetItemRefCount: native) and its IFortPickupEventHandler (+0x{:X}, slots {}, {}, {}) are stripped, restored",
+    UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingProp_CaptureItemSpawner's item count (AddItemRef, RemoveItemRef, ResetItemRefCount: native) and its IFortPickupEventHandler (+0x%llX, slots %d, %d, %d) are stripped, restored"),
         PickupEventHandlerInterfaceOffset, SpawnedIndex, DestroyedIndex, RemovedIndex);
 
     uint8_t* const SendFeedbackCall = Finder::StrippedBodyCall(SendFeedback, &Finder::IsStubFunction);
     if (!SendFeedbackCall)
     {
-        Log::Error(L"Finder: ABuildingProp_CaptureItemSpawner::SendCaptureItemFeedbackEvent's stripped call not found, a captured item isn't announced");
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingProp_CaptureItemSpawner::SendCaptureItemFeedbackEvent's stripped call not found, a captured item isn't announced"));
         return;
     }
     Hooks::RedirectCall(L"ABuildingProp_CaptureItemSpawner::SendCaptureItemFeedbackEvent", SendFeedbackCall, reinterpret_cast<void*>(&SendCaptureItemFeedbackEventCall));
-    Log::Info(L"Finder: ABuildingProp_CaptureItemSpawner::SendCaptureItemFeedbackEvent (call at 0x{:X}) is stripped, restored", reinterpret_cast<uintptr_t>(SendFeedbackCall) - Finder::ImageBase());
+    UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingProp_CaptureItemSpawner::SendCaptureItemFeedbackEvent (call at 0x%llX) is stripped, restored"), reinterpret_cast<uintptr_t>(SendFeedbackCall) - Finder::ImageBase());
 #endif
 }

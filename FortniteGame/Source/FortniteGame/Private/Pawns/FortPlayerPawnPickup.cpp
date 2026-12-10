@@ -29,6 +29,10 @@
 // Finder's results (std::vector of call pairs), kept by rule.
 #include <utility>
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPickup, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPickup)
 
 // 1.8.2 (CL-3741772) strips both halves of picking an item up on the server (1.8.1 CL-3729133 has them):
 //
@@ -114,18 +118,18 @@ void AFortPlayerPawn::ServerHandlePickup_Implementation(AFortPickup* Pickup, flo
     }
     if (!Pickup || Pickup->IsPendingKill())
     {
-        Log::Warning(L"Pickup: {} asked for {}", *GetName(), Pickup ? L"a pickup that is pending kill" : L"no pickup");
+        UE_LOG(LogFortPickup, Warning, TEXT("Pickup: %s asked for %s"), *GetName(), Pickup ? L"a pickup that is pending kill" : L"no pickup");
         return;
     }
     // The client asks it before it sends the RPC; asked again so a pawn that can't interact takes nothing.
     if (!CanInteractUse(this, Pickup))
     {
-        Log::Info(L"Pickup: {} can't interact (Gameplay.Action.Player.InteractUse is blocked), so doesn't take {}", *GetName(), *Pickup->GetName());
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: %s can't interact (Gameplay.Action.Player.InteractUse is blocked), so doesn't take %s"), *GetName(), *Pickup->GetName());
         return;
     }
     FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
     const UFortItemDefinition* ItemDefinition = Entry.ItemDefinition;
-    Log::Info(L"Pickup: {} picks up {} {} ({:.2f}s, {})", *GetName(), static_cast<int32_t>(Entry.Count), ItemDefinition ? *ItemDefinition->GetName() : L"None", InFlyTime,
+    UE_LOG(LogFortPickup, Log, TEXT("Pickup: %s picks up %d %s (%.2fs, %s)"), *GetName(), static_cast<int32_t>(Entry.Count), ItemDefinition ? *ItemDefinition->GetName() : L"None", InFlyTime,
         *Pickup->GetName());
     Pickup->SetPickupTarget(this, InFlyTime, InStartDirection, bPlayPickupSound);
 #endif
@@ -146,7 +150,7 @@ void AFortPlayerPawn::ServerHandlePickupWithSwap_Implementation(AFortPickup* Pic
     if (!static_cast<AFortPawn*>(LocationData.PickupTarget))
     {
         LocationData.PickupGuid = Swap;
-        Log::Info(L"Pickup: {} takes {} in place of item {}", *GetName(), *Pickup->GetName(), *FString::Printf(L"%08X%08X%08X%08X", Swap.A, Swap.B, Swap.C, Swap.D));
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: %s takes %s in place of item %s"), *GetName(), *Pickup->GetName(), *FString::Printf(L"%08X%08X%08X%08X", Swap.A, Swap.B, Swap.C, Swap.D));
     }
     ServerHandlePickup_Implementation(Pickup, InFlyTime, InStartDirection, bPlayPickupSound);
 #endif
@@ -185,17 +189,17 @@ void AFortPlayerPawn::HookPickupVTables()
     void** PawnVTable = PawnDefault ? *reinterpret_cast<void***>(PawnDefault) : nullptr;
     if (Index < 0 || !PawnVTable)
     {
-        Log::Error(L"Finder: AFortPlayerPawn::ServerHandlePickup_Implementation slot not found");
+        UE_LOG(LogFortPickup, Error, TEXT("Finder: AFortPlayerPawn::ServerHandlePickup_Implementation slot not found"));
         return;
     }
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(PawnVTable[Index])))
     {
-        Log::Info(L"Finder: AFortPlayerPawn::ServerHandlePickup_Implementation (slot 0x{:X}) is native in this build", Index);
+        UE_LOG(LogFortPickup, Log, TEXT("Finder: AFortPlayerPawn::ServerHandlePickup_Implementation (slot 0x%X) is native in this build"), Index);
         return;
     }
     if (!Natives::AFortPickup_SetPickupTarget && !Finder::ResolvePickupGiveLive())
     {
-        Log::Error(L"Pickup: ServerHandlePickup_Implementation is stripped and AFortPickup::SetPickupTarget wasn't found, nobody can pick anything up");
+        UE_LOG(LogFortPickup, Error, TEXT("Pickup: ServerHandlePickup_Implementation is stripped and AFortPickup::SetPickupTarget wasn't found, nobody can pick anything up"));
         return;
     }
 
@@ -295,9 +299,9 @@ static void LogRefusal(EAutoPickupRefusal Refusal, AFortPlayerPawnAthena* Pawn, 
     }
     if (++Lines == MaxRefusalLines)
     {
-        Log::Info(L"Pickup: auto pickup: {} refusals said, no more will be", MaxRefusalLines);
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: auto pickup: %d refusals said, no more will be"), MaxRefusalLines);
     }
-    Log::Info(L"Pickup: auto pickup: {} overlapped {} and didn't pick it up: {}", *Pawn->GetName(), OtherActor ? *OtherActor->GetName() : L"None", *Why);
+    UE_LOG(LogFortPickup, Log, TEXT("Pickup: auto pickup: %s overlapped %s and didn't pick it up: %s"), *Pawn->GetName(), OtherActor ? *OtherActor->GetName() : L"None", *Why);
 }
 
 // Where the exec steps the SweepResult (a const FHitResult&, 0x88 bytes in 4.16) when it isn't passed by address.
@@ -336,7 +340,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
     if (!bReached)
     {
         bReached = true;
-        Log::Info(L"Pickup: auto pickup: the first capsule overlap reached Core ({} overlapped {})", *GetName(), OtherActor ? *OtherActor->GetName() : L"None");
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: auto pickup: the first capsule overlap reached Core (%s overlapped %s)"), *GetName(), OtherActor ? *OtherActor->GetName() : L"None");
     }
 
     // 1.8.1's, step by step (0x42A570). Only on the server: the console variable must be on, and the pawn not down.
@@ -432,7 +436,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
     if (!bPickedUpOnce)
     {
         bPickedUpOnce = true;
-        Log::Info(L"Pickup: auto pickup: the first one, {} walks over {} {}", *GetName(), static_cast<int32_t>(Entry.Count), *ItemDefinition->GetName());
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: auto pickup: the first one, %s walks over %d %s"), *GetName(), static_cast<int32_t>(Entry.Count), *ItemDefinition->GetName());
     }
     ServerHandlePickup(Pickup, AFortPickup::GetRandomFlyTime(), FVector(0.0f, 0.0f, 1.0f), true);
 #endif
@@ -479,7 +483,7 @@ void AFortPlayerPawnAthena::HookPickupNatives()
     }
     if (!Native)
     {
-        Log::Error(L"Finder: AFortPlayerPawnAthena::OnCapsuleBeginOverlap native call not found (exec +0x{:X})", Exec ? Exec - Finder::ImageBase() : 0);
+        UE_LOG(LogFortPickup, Error, TEXT("Finder: AFortPlayerPawnAthena::OnCapsuleBeginOverlap native call not found (exec +0x%llX)"), Exec ? Exec - Finder::ImageBase() : 0);
         return;
     }
     // 3.5 keeps the body (3.5.1 0xA275F0: 1.8.1's checks, then the pawn's pickup handling, 0xA34490), but its first
@@ -510,12 +514,12 @@ void AFortPlayerPawnAthena::HookPickupNatives()
     const bool bGatedByStub = StrippedCheck != 0;
     if (!Finder::IsStubFunction(Native) && !bGatedByStub)
     {
-        Log::Info(L"Finder: AFortPlayerPawnAthena::OnCapsuleBeginOverlap is native in this build (+0x{:X})", Native - Finder::ImageBase());
+        UE_LOG(LogFortPickup, Log, TEXT("Finder: AFortPlayerPawnAthena::OnCapsuleBeginOverlap is native in this build (+0x%llX)"), Native - Finder::ImageBase());
         return;
     }
     if (bGatedByStub)
     {
-        Log::Info(L"Finder: AFortPlayerPawnAthena::OnCapsuleBeginOverlap (+0x{:X}) {} a stripped check (+0x{:X}), so it never picks anything up",
+        UE_LOG(LogFortPickup, Log, TEXT("Finder: AFortPlayerPawnAthena::OnCapsuleBeginOverlap (+0x%llX) %s a stripped check (+0x%llX), so it never picks anything up"),
             Native - Finder::ImageBase(), *(Handling ? FString::Printf(L"hands the pickup to +0x%llX, which asks", static_cast<uint64_t>(Handling - Finder::ImageBase())) : FString(L"first calls")),
             StrippedCheck - Finder::ImageBase());
     }
@@ -523,25 +527,25 @@ void AFortPlayerPawnAthena::HookPickupNatives()
     UProperty* SweepResultProperty = OverlapFunction->FindPropertyByName(FName(L"SweepResult", FNAME_Find));
     if (!SweepResultProperty || static_cast<size_t>(SweepResultProperty->ElementSize) > SweepResultStorageSize)
     {
-        Log::Error(L"Pickup: AFortPlayerPawnAthena::OnCapsuleBeginOverlap's SweepResult is {} bytes, more than Core's exec holds", SweepResultProperty ? SweepResultProperty->ElementSize : -1);
+        UE_LOG(LogFortPickup, Error, TEXT("Pickup: AFortPlayerPawnAthena::OnCapsuleBeginOverlap's SweepResult is %d bytes, more than Core's exec holds"), SweepResultProperty ? SweepResultProperty->ElementSize : -1);
         return;
     }
     if (!Finder::ResolvePickupCanInteractLive(AFortPickup::PickedUpOffset()))
     {
-        Log::Error(L"Pickup: AFortPlayerPawnAthena::OnCapsuleBeginOverlap is stripped and the pickup's CanInteract wasn't found, nothing is picked up by walking over it");
+        UE_LOG(LogFortPickup, Error, TEXT("Pickup: AFortPlayerPawnAthena::OnCapsuleBeginOverlap is stripped and the pickup's CanInteract wasn't found, nothing is picked up by walking over it"));
         return;
     }
     OverlapFunction->SetNativeFunc(&execOnCapsuleBeginOverlap);
-    Log::Info(L"Hook AFortPlayerPawnAthena::OnCapsuleBeginOverlap: native (the build's exec +0x{:X} called the stub +0x{:X})", Exec - Finder::ImageBase(), Native - Finder::ImageBase());
+    UE_LOG(LogFortPickup, Log, TEXT("Hook AFortPlayerPawnAthena::OnCapsuleBeginOverlap: native (the build's exec +0x%llX called the stub +0x%llX)"), Exec - Finder::ImageBase(), Native - Finder::ImageBase());
     if (UFortRuntimeOptions::HasAutoPickupConsumables())
     {
         const UFortRuntimeOptions* RuntimeOptions = UFortRuntimeOptions::Get();
-        Log::Info(L"Pickup: auto pickup: UFortRuntimeOptions::bAutoPickupConsumables is {} (a hotfix may change it)", RuntimeOptions && RuntimeOptions->bAutoPickupConsumables);
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: auto pickup: UFortRuntimeOptions::bAutoPickupConsumables is %s (a hotfix may change it)"), (RuntimeOptions && RuntimeOptions->bAutoPickupConsumables) ? TEXT("true") : TEXT("false"));
     }
     else if (UFortRuntimeOptions::HasAthenaAutoPickupStackables())
     {
         const UFortRuntimeOptions* RuntimeOptions = UFortRuntimeOptions::Get();
         Finder::ResolvePickupIsAllowedToAutoPickUpLive(UFortRuntimeOptions::AthenaAutoPickupStackablesOffset());
-        Log::Info(L"Pickup: auto pickup: UFortRuntimeOptions::bAthenaAutoPickupStackables is {} (a hotfix may change it)", RuntimeOptions && RuntimeOptions->bAthenaAutoPickupStackables);
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: auto pickup: UFortRuntimeOptions::bAthenaAutoPickupStackables is %s (a hotfix may change it)"), (RuntimeOptions && RuntimeOptions->bAthenaAutoPickupStackables) ? TEXT("true") : TEXT("false"));
     }
 }

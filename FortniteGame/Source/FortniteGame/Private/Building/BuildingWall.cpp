@@ -11,6 +11,10 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cstring>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
 
 // ETInteractionType::IT_Simple: a player's press of interact.
 static constexpr uint8_t InteractSimple = 1;
@@ -179,7 +183,7 @@ void ABuildingWall::HookVTables()
     void* const Openable = Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(Default, OpenableInterface) : nullptr;
     if (!Openable)
     {
-        Log::Info(L"Finder: ABuildingWall isn't an IOpenableInterface in this build (GetInterfaceAddress {})", Natives::UObject_GetInterfaceAddress != nullptr);
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingWall isn't an IOpenableInterface in this build (GetInterfaceAddress %s)"), (Natives::UObject_GetInterfaceAddress != nullptr) ? TEXT("true") : TEXT("false"));
         return;
     }
     OpenableInterfaceOffset = static_cast<uint8_t*>(Openable) - reinterpret_cast<uint8_t*>(Default);
@@ -189,16 +193,16 @@ void ABuildingWall::HookVTables()
         const int32_t Index = Finder::InterfaceImplementationIndex(Function);
         if (Index < 0)
         {
-            Log::Error(L"Finder: {} slot not found", Name);
+            UE_LOG(LogFortBuilding, Error, TEXT("Finder: %s slot not found"), Name);
             return;
         }
         if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
         {
-            Log::Info(L"Finder: {} (interface slot {}) is native in this build", Name, Index);
+            UE_LOG(LogFortBuilding, Log, TEXT("Finder: %s (interface slot %d) is native in this build"), Name, Index);
             return;
         }
         Hooks::SwapVTable(Name, VTable, Index, Hook);
-        Log::Info(L"Finder: {} (interface +0x{:X}, slot {}) is stripped, restored", Name, OpenableInterfaceOffset, Index);
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: %s (interface +0x%llX, slot %d) is stripped, restored"), Name, OpenableInterfaceOffset, Index);
     };
     Restore(OpenFunction, reinterpret_cast<void*>(&Open_ImplementationHK), L"ABuildingWall::Open_Implementation");
     Restore(CloseFunction, reinterpret_cast<void*>(&Close_ImplementationHK), L"ABuildingWall::Close_Implementation");

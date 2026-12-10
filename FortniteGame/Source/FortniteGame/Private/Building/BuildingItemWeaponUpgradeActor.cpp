@@ -8,6 +8,10 @@
 #include "Natives.h"
 #include "Player/FortPlayerController.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
 
 void ABuildingItemWeaponUpgradeActor::GrantOutput(AFortPlayerController* PlayerController, UFortWorldItemDefinition* UpgradedItem)
 {
@@ -18,7 +22,7 @@ void ABuildingItemWeaponUpgradeActor::GrantOutput(AFortPlayerController* PlayerC
     }
     // ConsumeItems took the weapon before this; the upgrade goes into the inventory loaded, as the containers' weapons do (#85).
     UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, UpgradedItem, 1, true, 1, true);
-    Log::Info(L"Weapon upgrade bench: {} gives {} {}", GetName().ToStdString(), PlayerController->GetName().ToStdString(), UpgradedItem->GetName().ToStdString());
+    UE_LOG(LogFortBuilding, Log, TEXT("Weapon upgrade bench: %s gives %s %s"), *GetName(), *PlayerController->GetName(), *UpgradedItem->GetName());
 #endif
 }
 
@@ -39,7 +43,7 @@ void ABuildingItemWeaponUpgradeActor::HookVTables()
     }
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[GrantOutputIndex])))
     {
-        Log::Info(L"ABuildingItemWeaponUpgradeActor::GrantOutput (slot 0x{:X}) is the build's own", GrantOutputIndex);
+        UE_LOG(LogFortBuilding, Log, TEXT("ABuildingItemWeaponUpgradeActor::GrantOutput (slot 0x%X) is the build's own"), GrantOutputIndex);
         return;
     }
     Hooks::SwapVTable(L"ABuildingItemWeaponUpgradeActor::GrantOutput", VTable, GrantOutputIndex, reinterpret_cast<void*>(&GrantOutputHK));

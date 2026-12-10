@@ -21,6 +21,9 @@
 #include "UObject/UObjectIterator.h"
 #include "Templates/Tuple.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 namespace
@@ -504,13 +507,13 @@ void AFortPlayerControllerOutpost::HookVTables()
         // there from 10.00.
         if (!Function)
         {
-            Log::Info(L"{}: not in this build", Name);
+            UE_LOG(LogFortPlayerController, Log, TEXT("%s: not in this build"), Name);
             continue;
         }
         const int32_t Index = Finder::ImplementationIndex(Function);
         if (Index < 0)
         {
-            Log::Error(L"Finder: {} slot not found", Name);
+            UE_LOG(LogFortPlayerController, Error, TEXT("Finder: %s slot not found"), Name);
             continue;
         }
 

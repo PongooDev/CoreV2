@@ -9,6 +9,9 @@
 #include "Engine/LevelStreaming.h"
 #include "UObject/UObjectGlobals.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
 void ABuildingFoundation::SetDynamicFoundationTransform(const FTransform& NewTransform)
@@ -233,11 +236,11 @@ void ABuildingFoundation::HookNatives()
     const bool bEnabledStripped = Enabled && IsStripped(Enabled);
     if (!bTransformStripped)
     {
-        Log::Info(L"Finder: ABuildingFoundation::SetDynamicFoundationTransform is native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: ABuildingFoundation::SetDynamicFoundationTransform is native in this build"));
     }
     if (Enabled && !bEnabledStripped)
     {
-        Log::Info(L"Finder: ABuildingFoundation::SetDynamicFoundationEnabled is native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: ABuildingFoundation::SetDynamicFoundationEnabled is native in this build"));
     }
     if (!bTransformStripped && !bEnabledStripped)
     {
@@ -246,24 +249,24 @@ void ABuildingFoundation::HookNatives()
     if (!Member_DynamicFoundationType.IsAvailable() || !Member_DynamicFoundationTransform.IsAvailable() || !Member_LevelStreamInfo.IsAvailable()
         || !Finder::ResolveBuildingFoundationLive(*reinterpret_cast<void***>(Default), Member_DynamicFoundationType.GetOffsetChecked()))
     {
-        Log::Error(L"Hook ABuildingFoundation::SetDynamicFoundationTransform{}: not restored, so a dynamic foundation's level (the floating island's{}) never streams in on the server",
+        UE_LOG(LogFort, Error, TEXT("Hook ABuildingFoundation::SetDynamicFoundationTransform%s: not restored, so a dynamic foundation's level (the floating island's%s) never streams in on the server"),
             bEnabledStripped ? L" and SetDynamicFoundationEnabled" : L"", bEnabledStripped ? L", Loot Lake's" : L"");
         return;
     }
     if (bTransformStripped)
     {
         Transform->SetNativeFunc(&execSetDynamicFoundationTransform);
-        Log::Info(L"Hook ABuildingFoundation::SetDynamicFoundationTransform: native");
+        UE_LOG(LogFort, Log, TEXT("Hook ABuildingFoundation::SetDynamicFoundationTransform: native"));
     }
     if (bEnabledStripped)
     {
         if (!HasFoundationEnabled())
         {
-            Log::Error(L"Hook ABuildingFoundation::SetDynamicFoundationEnabled: not restored (bFoundationEnabled and OnRep_FoundationEnabled, or FoundationEnabledState and its OnRep, not found), so Loot Lake's plots never stream in");
+            UE_LOG(LogFort, Error, TEXT("Hook ABuildingFoundation::SetDynamicFoundationEnabled: not restored (bFoundationEnabled and OnRep_FoundationEnabled, or FoundationEnabledState and its OnRep, not found), so Loot Lake's plots never stream in"));
             return;
         }
         Enabled->SetNativeFunc(&execSetDynamicFoundationEnabled);
-        Log::Info(L"Hook ABuildingFoundation::SetDynamicFoundationEnabled: native");
+        UE_LOG(LogFort, Log, TEXT("Hook ABuildingFoundation::SetDynamicFoundationEnabled: native"));
     }
 #endif
 }

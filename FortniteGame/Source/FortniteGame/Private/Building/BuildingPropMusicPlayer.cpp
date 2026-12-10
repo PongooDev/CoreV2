@@ -11,6 +11,9 @@
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortMusic, Log, All);
 
 static TWeakObjectPtr<UWorld> PlayingByDefaultWorld;
@@ -132,7 +135,7 @@ void ABuildingPropMusicPlayer::BindWorld(UWorld* World)
             }
         }));
     }));
-    Log::Info(L"Creative: radios that play by default start their song as they are placed (UWorld::OnActorSpawned){}",
+    UE_LOG(LogFortBuilding, Log, TEXT("Creative: radios that play by default start their song as they are placed (UWorld::OnActorSpawned)%s"),
         Handle.IsValid() ? L"" : L": not bound, the world's OnActorSpawned wasn't found");
 #endif
 }
@@ -156,10 +159,10 @@ void ABuildingPropMusicPlayer::HookNatives()
     }
     if (!ExecJumpsToStub(Function))
     {
-        Log::Info(L"Finder: ABuildingPropMusicPlayer::StartSongForOptionsChange is native in this build");
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingPropMusicPlayer::StartSongForOptionsChange is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execStartSongForOptionsChange);
-    Log::Info(L"Hook ABuildingPropMusicPlayer::StartSongForOptionsChange: native");
+    UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingPropMusicPlayer::StartSongForOptionsChange: native"));
 #endif
 }

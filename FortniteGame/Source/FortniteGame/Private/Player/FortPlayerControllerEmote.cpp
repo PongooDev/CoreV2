@@ -30,6 +30,10 @@
 #include "UObject/UObjectIterator.h"
 
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 
 // The spray decal (4.0, sprays below). An ABuildingSMActor in the game; only the fade is called.
 class AFortSprayDecalInstance : public AActor
@@ -59,7 +63,7 @@ static void SendCosmeticStatEvent(UFortQuestManager* QuestManager, EFortQuestObj
     QuestManager->SendStatEvent(Type, Cosmetic, CosmeticTags, SourceTags, ContextTags, 1, false);
     for (const FGameplayTag& Tag : QuestTags.GameplayTags)
     {
-        Log::Info(L"Emote: {}'s stat event has the source tag {}", Cosmetic->GetName().ToStdString(), Tag.TagName.ToStdString());
+        UE_LOG(LogFortPlayerController, Log, TEXT("Emote: %s's stat event has the source tag %s"), *Cosmetic->GetName(), *Tag.TagName.ToString());
     }
 }
 
@@ -149,7 +153,7 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
     UGameplayAbility* Ability = AbilityClass && AbilityClass->IsChildOf(UGameplayAbility::StaticClass()) ? static_cast<UGameplayAbility*>(AbilityClass->GetDefaultObject()) : nullptr;
     if (!Ability)
     {
-        Log::Warning(L"Emote: {} asked to play {}, but its {} isn't a gameplay ability", GetName().ToStdString(), EmoteAsset->GetName().ToStdString(), Toy ? L"ToySpawnAbility" : CustomDanceAbility ? L"CustomDanceAbility" : L"UFortGameData::EmoteGameplayAbility");
+        UE_LOG(LogFortPlayerController, Warning, TEXT("Emote: %s asked to play %s, but its %s isn't a gameplay ability"), *GetName(), *EmoteAsset->GetName(), Toy ? L"ToySpawnAbility" : CustomDanceAbility ? L"CustomDanceAbility" : L"UFortGameData::EmoteGameplayAbility");
         return;
     }
 
@@ -181,16 +185,16 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
             Pawn->SetMovingEmote(Dance);
             if (Dance->bMovingEmote)
             {
-                Log::Info(L"Emote: {} is a traversal emote (walk speed {}{})", EmoteAsset->GetName().ToStdString(), Dance->WalkForwardSpeed,
+                UE_LOG(LogFortPlayerController, Log, TEXT("Emote: %s is a traversal emote (walk speed %g%s)"), *EmoteAsset->GetName(), Dance->WalkForwardSpeed,
                     UAthenaDanceItemDefinition::HasMoveForwardOnly() && Dance->bMoveForwardOnly ? L", forward only" : L"");
             }
         }
-        Log::Info(L"Emote: {} plays {}", GetName().ToStdString(), EmoteAsset->GetName().ToStdString());
+        UE_LOG(LogFortPlayerController, Log, TEXT("Emote: %s plays %s"), *GetName(), *EmoteAsset->GetName());
         SendEmoteStatEvent(EmoteAsset);
     }
     else
     {
-        Log::Warning(L"Emote: {} couldn't play {} ({} wasn't given)", GetName().ToStdString(), EmoteAsset->GetName().ToStdString(), AbilityClass->GetName().ToStdString());
+        UE_LOG(LogFortPlayerController, Warning, TEXT("Emote: %s couldn't play %s (%s wasn't given)"), *GetName(), *EmoteAsset->GetName(), *AbilityClass->GetName());
     }
 #endif
 }
@@ -250,7 +254,7 @@ void AFortPlayerController::ServerEmote_Implementation(const FName& AssetName)
     }
     if (!EmoteAsset)
     {
-        Log::Warning(L"Emote: {} asked for emote {}, which isn't an Emote primary asset", GetName().ToStdString(), AssetName.ToString().ToStdString());
+        UE_LOG(LogFortPlayerController, Warning, TEXT("Emote: %s asked for emote %s, which isn't an Emote primary asset"), *GetName(), *AssetName.ToString());
         return;
     }
     ServerPlayEmoteItem_Implementation(EmoteAsset);
@@ -353,7 +357,7 @@ void AFortPlayerController::ServerPlaySprayItem_Implementation(UAthenaSprayItemD
     UGameplayAbility* Ability = AbilityClass && AbilityClass->IsChildOf(UGameplayAbility::StaticClass()) ? static_cast<UGameplayAbility*>(AbilityClass->GetDefaultObject()) : nullptr;
     if (!Ability)
     {
-        Log::Warning(L"Spray: {} asked to spray {}, but UFortGameData::SprayGameplayAbility isn't a gameplay ability", GetName().ToStdString(), SprayAsset->GetName().ToStdString());
+        UE_LOG(LogFortPlayerController, Warning, TEXT("Spray: %s asked to spray %s, but UFortGameData::SprayGameplayAbility isn't a gameplay ability"), *GetName(), *SprayAsset->GetName());
         return;
     }
     SprayAsset->Animation.LoadSynchronous();
@@ -376,7 +380,7 @@ void AFortPlayerController::ServerPlaySprayItem_Implementation(UAthenaSprayItemD
 
     if (!Handle.IsValid())
     {
-        Log::Warning(L"Spray: {} couldn't spray {} ({} wasn't given)", GetName().ToStdString(), SprayAsset->GetName().ToStdString(), AbilityClass->GetName().ToStdString());
+        UE_LOG(LogFortPlayerController, Warning, TEXT("Spray: %s couldn't spray %s (%s wasn't given)"), *GetName(), *SprayAsset->GetName(), *AbilityClass->GetName());
         return;
     }
 
@@ -392,7 +396,7 @@ void AFortPlayerController::ServerPlaySprayItem_Implementation(UAthenaSprayItemD
         Params.Call(Oldest);
     }
 
-    Log::Info(L"Spray: {} sprays {}", GetName().ToStdString(), SprayAsset->GetName().ToStdString());
+    UE_LOG(LogFortPlayerController, Log, TEXT("Spray: %s sprays %s"), *GetName(), *SprayAsset->GetName());
     SendSprayStatEvent(SprayAsset);
 #endif
 }
@@ -512,10 +516,10 @@ static void LogToyAim(AFortPlayerController* Controller)
     const bool bAim = CallRotation(Pawn, L"GetBaseAimRotation", Aim);
     const bool bBody = CallRotation(Pawn, L"K2_GetActorRotation", Body);
     auto Text = [](bool bHas, const FRotator& R) {
-        return bHas ? std::format(L"pitch {:.1f} yaw {:.1f}", R.Pitch, R.Yaw) : std::wstring(L"unknown");
+        return bHas ? FString::Printf(TEXT("pitch %.1f yaw %.1f"), R.Pitch, R.Yaw) : FString(TEXT("unknown"));
     };
-    Log::Info(L"Toy: {}'s aim: base aim {} (what the throw uses), camera {}, control {}, pawn {}", Controller->GetName().ToStdString(),
-        Text(bAim, Aim), Text(bCamera, Camera), Text(bControl, Control), Text(bBody, Body));
+    UE_LOG(LogFortPlayerController, Log, TEXT("Toy: %s's aim: base aim %s (what the throw uses), camera %s, control %s, pawn %s"), *Controller->GetName(),
+        *Text(bAim, Aim), *Text(bCamera, Camera), *Text(bControl, Control), *Text(bBody, Body));
 }
 
 AActor* AFortPlayerController::SpawnToyInstance(UClass* ToyClass, const FTransform& SpawnPosition)
@@ -576,21 +580,21 @@ AActor* AFortPlayerController::SpawnToyInstance(UClass* ToyClass, const FTransfo
     AActor* NewToy = World->SpawnActor(ToyClass, &SpawnPosition, SpawnParameters);
     if (!NewToy)
     {
-        Log::Warning(L"Toy: {} couldn't spawn {}", GetName().ToStdString(), ToyClass->GetName().ToStdString());
+        UE_LOG(LogFortPlayerController, Warning, TEXT("Toy: %s couldn't spawn %s"), *GetName(), *ToyClass->GetName());
         return nullptr;
     }
 
     Active.Add(NewToy);
     CallToyEvent(NewToy, L"InitializeToyInstance", this, NumTimesSummoned);
-    Log::Info(L"Toy: {} summons {} (summon {}), owned by {}", GetName().ToStdString(), NewToy->GetName().ToStdString(), NumTimesSummoned,
-        SpawnParameters.Owner->GetName().ToStdString());
+    UE_LOG(LogFortPlayerController, Log, TEXT("Toy: %s summons %s (summon %d), owned by %s"), *GetName(), *NewToy->GetName(), NumTimesSummoned,
+        *SpawnParameters.Owner->GetName());
     LogToyAim(this);
     static bool bLoggedToyMessaging = false;
     if (!bLoggedToyMessaging)
     {
         bLoggedToyMessaging = true;
         const UFortRuntimeOptions* Options = UFortRuntimeOptions::Get();
-        Log::Info(L"Toy: the runtime options' bToyMessagingEnabled is {} (toy hits and keep-ups go to the message feed when on)",
+        UE_LOG(LogFortPlayerController, Log, TEXT("Toy: the runtime options' bToyMessagingEnabled is %s (toy hits and keep-ups go to the message feed when on)"),
             Options && UFortRuntimeOptions::HasToyMessaging() ? (Options->bToyMessagingEnabled ? L"on" : L"off") : L"unknown");
     }
     return NewToy;
@@ -621,11 +625,11 @@ void AFortPlayerController::HookToyNatives()
     uint8_t* NativeCall = Finder::ImplementationCall(Function);
     if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
     {
-        Log::Info(L"Finder: AFortPlayerController::SpawnToyInstance is native in this build");
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::SpawnToyInstance is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execSpawnToyInstance);
-    Log::Info(L"Hook AFortPlayerController::SpawnToyInstance: native");
+    UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::SpawnToyInstance: native"));
 }
 
 void AFortPlayerController::HookSprayVTables()
@@ -642,7 +646,7 @@ void AFortPlayerController::HookSprayVTables()
     if (!ServerPlaySprayItem)
     {
         // 4.5 and later: sprays come through ServerPlayEmoteItem (its body above).
-        Log::Info(L"Finder: no AFortPlayerController::ServerPlaySprayItem in this build, sprays play through ServerPlayEmoteItem");
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: no AFortPlayerController::ServerPlaySprayItem in this build, sprays play through ServerPlayEmoteItem"));
         return;
     }
 
@@ -651,19 +655,19 @@ void AFortPlayerController::HookSprayVTables()
     void** PlayerControllerVTable = PlayerControllerDefault ? *reinterpret_cast<void***>(PlayerControllerDefault) : nullptr;
     if (Index < 0 || !PlayerControllerVTable)
     {
-        Log::Error(L"Finder: AFortPlayerController::ServerPlaySprayItem_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::ServerPlaySprayItem_Implementation slot not found"));
         return;
     }
     if (PlayerControllerVTable[Index] != Natives::SharedEmptyFunction)
     {
-        Log::Info(L"Finder: AFortPlayerController::ServerPlaySprayItem_Implementation (slot 0x{:X}) is native in this build", Index);
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::ServerPlaySprayItem_Implementation (slot 0x%X) is native in this build"), Index);
         return;
     }
     if (!Member_ActiveSprayInstances.IsAvailable() || !AFortSprayDecalInstance::FindStaticFunction_StartSprayFadeOutDueToNewPlacement()
         || !Finder::ResolveEmoteLive(MyFortPawnOffset(), AFortPlayerPawn::StasisModeOffset()))
     {
         // ResolveEmoteLive finds the spec handle counter, GiveAbilityAndActivateOnce and CanPerformAction.
-        Log::Error(L"Spray: this build strips ServerPlaySprayItem_Implementation and its helpers were not found, so nobody can spray");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Spray: this build strips ServerPlaySprayItem_Implementation and its helpers were not found, so nobody can spray"));
         return;
     }
 
@@ -679,7 +683,7 @@ void AFortPlayerController::HookSprayVTables()
             ++Swapped;
         }
     }
-    Log::Info(L"Finder: AFortPlayerController::ServerPlaySprayItem_Implementation slot 0x{:X}, restored in {} controller classes", Index, Swapped);
+    UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::ServerPlaySprayItem_Implementation slot 0x%X, restored in %d controller classes"), Index, Swapped);
 }
 
 void AFortPlayerController::ServerPlaySprayItem_ImplementationHK(AFortPlayerController* This, UAthenaSprayItemDefinition* SprayAsset)
@@ -699,7 +703,7 @@ void AFortPlayerController::HookEmoteVTables()
     void** PlayerControllerVTable = PlayerControllerDefault ? *reinterpret_cast<void***>(PlayerControllerDefault) : nullptr;
     if (Index < 0 || !PlayerControllerVTable)
     {
-        Log::Error(L"Finder: AFortPlayerController::ServerPlayEmoteItem_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::ServerPlayEmoteItem_Implementation slot not found"));
         return;
     }
 
@@ -707,12 +711,12 @@ void AFortPlayerController::HookEmoteVTables()
     void* const Implementation = PlayerControllerVTable[Index];
     if (!Finder::OnlyLoadsEmoteAnimation(reinterpret_cast<uintptr_t>(Implementation), UFortMontageItemDefinitionBase::AnimationOffset()))
     {
-        Log::Info(L"Finder: AFortPlayerController::ServerPlayEmoteItem_Implementation (slot 0x{:X}) is native in this build", Index);
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::ServerPlayEmoteItem_Implementation (slot 0x%X) is native in this build"), Index);
         return;
     }
     if (!Finder::ResolveEmoteLive(MyFortPawnOffset(), AFortPlayerPawn::StasisModeOffset()))
     {
-        Log::Error(L"Emote: this build strips ServerPlayEmoteItem_Implementation and its helpers were not found, so nobody can emote");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Emote: this build strips ServerPlayEmoteItem_Implementation and its helpers were not found, so nobody can emote"));
         return;
     }
 
@@ -738,7 +742,7 @@ void AFortPlayerController::HookEmoteVTables()
     }
     if (ServerEmote && EmoteIndex < 0)
     {
-        Log::Error(L"Finder: AFortPlayerController::ServerEmote_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::ServerEmote_Implementation slot not found"));
     }
 }
 

@@ -10,6 +10,10 @@
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortVehicle, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortVehicle)
 
 // Addresses are 11.01's (CL-9728272). The mech's own capsule is an ECC_Vehicle, which the pickups' collision profile
 // (FortPickup) ignores, so AFortPlayerPawn::OnCapsuleBeginOverlap never hears of a pickup. On the server its
@@ -47,13 +51,13 @@ void AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap(UPrimitiveCompon
         if (Refusals < 20)
         {
             ++Refusals;
-            Log::Info(L"OnPickupCapsuleBeginOverlap: {} leaves {} {}: already taken, not the driver's, or they have no room", GetName().ToStdString(), static_cast<int32_t>(Entry.Count),
-                ItemDefinition->GetName().ToStdString());
+            UE_LOG(LogFortVehicle, Log, TEXT("OnPickupCapsuleBeginOverlap: %s leaves %d %s: already taken, not the driver's, or they have no room"), *GetName(), static_cast<int32_t>(Entry.Count),
+                *ItemDefinition->GetName());
         }
         return;
     }
-    Log::Info(L"OnPickupCapsuleBeginOverlap: {} picks up {} {} for its driver {}", GetName().ToStdString(), static_cast<int32_t>(Entry.Count), ItemDefinition->GetName().ToStdString(),
-        Driver->GetName().ToStdString());
+    UE_LOG(LogFortVehicle, Log, TEXT("OnPickupCapsuleBeginOverlap: %s picks up %d %s for its driver %s"), *GetName(), static_cast<int32_t>(Entry.Count), *ItemDefinition->GetName(),
+        *Driver->GetName());
     Pickup->SetPickupTarget(this, AFortPickup::GetRandomFlyTime(), FVector(0.0f, 0.0f, 1.0f), true);
 #endif
 }
@@ -82,16 +86,16 @@ void AFortCharacterVehicle_Ostrich::HookNatives()
     const uintptr_t Native = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
     if (!Native || !Finder::IsStubFunction(Native))
     {
-        Log::Info(L"Finder: AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap isn't the stub Core restores (+0x{:X})", Native ? Native - Finder::ImageBase() : 0);
+        UE_LOG(LogFortVehicle, Log, TEXT("Finder: AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap isn't the stub Core restores (+0x%llX)"), Native ? Native - Finder::ImageBase() : 0);
         return;
     }
     if ((!Natives::AFortPickup_SetPickupTarget && !Finder::ResolvePickupGiveLive()) || !Finder::ResolvePickupCanInteractLive(AFortPickup::PickedUpOffset()))
     {
-        Log::Error(L"Finder: the B.R.U.T.E. picks nothing up: AFortPickup's SetPickupTarget or CanInteract wasn't found");
+        UE_LOG(LogFortVehicle, Error, TEXT("Finder: the B.R.U.T.E. picks nothing up: AFortPickup's SetPickupTarget or CanInteract wasn't found"));
         return;
     }
     Finder::PickupCanInteractAllowsNoPawn();
     Hooks::RedirectCall(L"AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap", NativeCall, reinterpret_cast<void*>(&OnPickupCapsuleBeginOverlapHK));
-    Log::Info(L"Finder: AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap is stripped, restored at its exec's call (+0x{:X})", reinterpret_cast<uintptr_t>(NativeCall) - Finder::ImageBase());
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap is stripped, restored at its exec's call (+0x%llX)"), reinterpret_cast<uintptr_t>(NativeCall) - Finder::ImageBase());
 #endif
 }

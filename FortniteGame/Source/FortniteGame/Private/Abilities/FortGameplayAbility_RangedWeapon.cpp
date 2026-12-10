@@ -12,6 +12,10 @@
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortAbility, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortAbility)
 
 // The ability systems BindConfirmTargetData has bound (a player's lives on the player state and outlasts their pawns).
 static TArray<TWeakObjectPtr<UAbilitySystemComponent>> ConfirmTargetDataAbilitySystems;
@@ -97,8 +101,8 @@ void UFortGameplayAbility_RangedWeapon::ConfirmTargetData(UAbilitySystemComponen
     if (World && LoggedWorld.Get() != World)
     {
         LoggedWorld = TWeakObjectPtr<UWorld>(World);
-        Log::Info(L"Hit markers: the match's first shot is confirmed to its shooter's client (ClientConfirmTargetData): {}, {}, shot {}, {} traces, {} replaced",
-            Controller->GetName().ToStdString(), WeaponDefinition ? WeaponDefinition->GetName().ToStdString() : std::wstring(L"no weapon"), TargetData->UniqueId, TargetData->Num(), HitReplaces.Num());
+        UE_LOG(LogFortAbility, Log, TEXT("Hit markers: the match's first shot is confirmed to its shooter's client (ClientConfirmTargetData): %s, %s, shot %u, %d traces, %d replaced"),
+            *Controller->GetName(), WeaponDefinition ? *WeaponDefinition->GetName() : TEXT("no weapon"), TargetData->UniqueId, TargetData->Num(), HitReplaces.Num());
     }
 #endif
 }

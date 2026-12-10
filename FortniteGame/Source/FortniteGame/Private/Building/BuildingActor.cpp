@@ -14,6 +14,10 @@
 
 #include <algorithm>
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
 
 // The mission event params initialization, for the builds that have no copy of it to call: 5.30 to 6.01 inline it
 // into AFortMissionState::PostInitializeComponents (6.00 CL-4395664 0x10145B0, 5.41 0xFD4140). For each
@@ -95,7 +99,7 @@ void ABuildingActor::HookVTables()
     const uintptr_t PostInitializeEnd = PostInitialize ? Finder::FunctionEnd(PostInitialize) : 0;
     if (!PostInitializeEnd)
     {
-        Log::Error(L"Finder: ABuildingActor::PostInitializeComponents not found");
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingActor::PostInitializeComponents not found"));
         return;
     }
     const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DirectCalls(PostInitialize, PostInitializeEnd);

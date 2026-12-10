@@ -79,6 +79,9 @@
 #include "Weapons/FortWeapon.h"
 #include "Templates/Tuple.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortCheat, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortCheat)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortCheats, Log, All);
 
 namespace
@@ -6826,7 +6829,7 @@ static FString CopyTargetPath(APlayerController* PlayerController, const FString
     }
     const bool bCopied = CopyToClipboard(Copied);
     const float Distance = (Impact - Start).Size() / 100.0f;
-    Log::Info(L"CopyTargetPath: {} ({}), mesh {}, {:.1f} m", *Name, *ClassPath, MeshPath.IsEmpty() ? TEXT("none") : *MeshPath, Distance);
+    UE_LOG(LogFortCheat, Log, TEXT("CopyTargetPath: %s (%s), mesh %s, %.1f m"), *Name, *ClassPath, MeshPath.IsEmpty() ? TEXT("none") : *MeshPath, Distance);
     return FString::Printf(TEXT("%s %s%s. %.1f m away: %s, class %s%s%s"), bCopied ? TEXT("Copied") : TEXT("Couldn't copy"), *Copied,
         bCopied ? TEXT("") : TEXT(" (the clipboard is busy)"), Distance, *Name, *ClassPath, MeshPath.IsEmpty() ? TEXT("") : TEXT(", mesh "), *MeshPath);
 }
@@ -7858,7 +7861,7 @@ UFunction* UFortCheatManager::AddDelegateNative(UClass* Class, const wchar_t* Na
     UFunction* Function = Signature ? Class->AddNativeFunction(Name, Native, Signature) : nullptr;
     if (!Function)
     {
-        Log::Warning(L"Cheats: {}.{} {}, so the cheat that binds it keeps its frame task", *(DelegateClass ? DelegateClass->GetName() : FString(L"?")), DelegateName,
+        UE_LOG(LogFortCheat, Warning, TEXT("Cheats: %s.%s %s, so the cheat that binds it keeps its frame task"), *(DelegateClass ? DelegateClass->GetName() : FString(L"?")), DelegateName,
             Signature ? TEXT("can't call Core's native") : TEXT("isn't in this build"));
     }
     return Function;
@@ -7940,7 +7943,7 @@ void UFortCheatManager::HookNatives()
         if (Function)
         {
             Function->SetNativeFunc(Native);
-            Log::Info(L"Hook {}: native", Name);
+            UE_LOG(LogFortCheat, Log, TEXT("Hook %s: native"), Name);
         }
     }
 
@@ -7963,7 +7966,7 @@ void UFortCheatManager::HookNatives()
         if (ExecJumpsToStub(Function))
         {
             Function->SetNativeFunc(Native);
-            Log::Info(L"Hook {}: native", Name);
+            UE_LOG(LogFortCheat, Log, TEXT("Hook %s: native"), Name);
         }
     }
     // BackpackSetSize's exec (4.2's shared int exec, 0x1107770) reads its argument and calls the empty function, where
@@ -7971,13 +7974,13 @@ void UFortCheatManager::HookNatives()
     if (UFunction* Function = FindStaticFunction_BackpackSetSize(); ExecCallsStub(Function))
     {
         Function->SetNativeFunc(&execBackpackSetSize);
-        Log::Info(L"Hook UFortCheatManager::BackpackSetSize: native");
+        UE_LOG(LogFortCheat, Log, TEXT("Hook UFortCheatManager::BackpackSetSize: native"));
     }
     // So does MissionForcePrimarySuccess's (4.2 0x1105FD0, 4.4.2 0x117C930) with its float, where 4.1's reaches 0xF3BDA0.
     if (UFunction* Function = FindStaticFunction_MissionForcePrimarySuccess(); ExecCallsStub(Function))
     {
         Function->SetNativeFunc(&execMissionForcePrimarySuccess);
-        Log::Info(L"Hook UFortCheatManager::MissionForcePrimarySuccess: native");
+        UE_LOG(LogFortCheat, Log, TEXT("Hook UFortCheatManager::MissionForcePrimarySuccess: native"));
     }
 
     // UFortCheatManager::Fly and God, UCheatManager's overrides (4.1 0xF25090 and 0xF2C820), are the shared empty function

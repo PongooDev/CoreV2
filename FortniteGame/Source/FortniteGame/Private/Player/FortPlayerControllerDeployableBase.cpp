@@ -15,6 +15,10 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "Templates/Tuple.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 
 class ADeployableBasePlot : public AActor
 {
@@ -236,7 +240,7 @@ void AFortPlayerControllerDeployableBase::HookVTables()
         void* const Original = ControllerVTable && Index >= 0 ? ControllerVTable[Index] : nullptr;
         if (!Original)
         {
-            Log::Error(L"Finder: {} slot not found", Name);
+            UE_LOG(LogFortPlayerController, Error, TEXT("Finder: %s slot not found"), Name);
             continue;
         }
 

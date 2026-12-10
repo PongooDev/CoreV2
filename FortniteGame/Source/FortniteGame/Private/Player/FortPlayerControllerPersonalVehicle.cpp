@@ -11,6 +11,10 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 
 // Save the World's Hoverboard (3.0, CL-3901517; #224). The Hoverboard is an account item in profile0,
 // PersonalVehicle:VID_Hoverboard (UFortPersonalVehicleItemDefinition: PersonalVehicleAbility GA_Hoverboard, MountTime 3).
@@ -76,12 +80,12 @@ void AFortPlayerController::HookPersonalVehicleVTables()
     void** PlayerControllerVTable = PlayerControllerDefault ? *reinterpret_cast<void***>(PlayerControllerDefault) : nullptr;
     if (Index < 0 || !PlayerControllerVTable)
     {
-        Log::Error(L"Finder: AFortPlayerController::TogglePersonalVehicle_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::TogglePersonalVehicle_Implementation slot not found"));
         return;
     }
     if (PlayerControllerVTable[Index] != Natives::SharedEmptyFunction)
     {
-        Log::Info(L"Finder: AFortPlayerController::TogglePersonalVehicle_Implementation (slot 0x{:X}) is native in this build", Index);
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::TogglePersonalVehicle_Implementation (slot 0x%X) is native in this build"), Index);
         return;
     }
     if (!Finder::ResolvePersonalVehicleLive(IsPersonalVehicleAvailable, Member_MainMcpProfile.GetOffsetChecked())
@@ -90,7 +94,7 @@ void AFortPlayerController::HookPersonalVehicleVTables()
         || !UGameplayAbility::FindStaticFunction_K2_CancelAbility())
     {
         // ResolveEmoteLive also finds GiveAbilityAndActivateOnce, the spec handle counter and CanPerformAction.
-        Log::Error(L"PersonalVehicle: this build strips TogglePersonalVehicle_Implementation and its helpers were not found, so nobody can ride a hoverboard");
+        UE_LOG(LogFortPlayerController, Error, TEXT("PersonalVehicle: this build strips TogglePersonalVehicle_Implementation and its helpers were not found, so nobody can ride a hoverboard"));
         return;
     }
 
@@ -106,7 +110,7 @@ void AFortPlayerController::HookPersonalVehicleVTables()
             ++Swapped;
         }
     }
-    Log::Info(L"Finder: AFortPlayerController::TogglePersonalVehicle_Implementation slot 0x{:X}, restored in {} controller classes", Index, Swapped);
+    UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::TogglePersonalVehicle_Implementation slot 0x%X, restored in %d controller classes"), Index, Swapped);
 }
 
 void AFortPlayerController::TogglePersonalVehicle_ImplementationHK(AFortPlayerController* This, bool bOn)

@@ -16,6 +16,9 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtr.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortGhost, Log, All);
 
 // Best guess: 11.20 (CL-10297577) has StartGhostMode, EndGhostMode and ReviveAndBecomeGhosted as one empty exec (0xAA5600), and what
@@ -242,26 +245,26 @@ void UFortControllerComponent_Ghost::HookNatives()
     // All three or none: they are one mode.
     if (!Finder::ExecRunsStub(Start) || !Finder::ExecRunsStub(End) || !Finder::ExecRunsStub(Revive))
     {
-        Log::Info(L"Finder: UFortControllerComponent_Ghost's StartGhostMode, EndGhostMode and ReviveAndBecomeGhosted are native in this build");
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortControllerComponent_Ghost's StartGhostMode, EndGhostMode and ReviveAndBecomeGhosted are native in this build"));
         return;
     }
     Start->SetNativeFunc(&execStartGhostMode);
     End->SetNativeFunc(&execEndGhostMode);
     Revive->SetNativeFunc(&execReviveAndBecomeGhosted);
     const bool bTags = AFortAthenaMutator_Ashton::ResolveLooseGameplayTags();
-    Log::Info(L"Hook UFortControllerComponent_Ghost::StartGhostMode, EndGhostMode and ReviveAndBecomeGhosted: native (the ghost's tags {})", bTags ? L"on" : L"not given: no AddLooseGameplayTag");
+    UE_LOG(LogFortPlayerController, Log, TEXT("Hook UFortControllerComponent_Ghost::StartGhostMode, EndGhostMode and ReviveAndBecomeGhosted: native (the ghost's tags %s)"), bTags ? L"on" : L"not given: no AddLooseGameplayTag");
 
     AbilityEndedDelegateOffset = Finder::GhostAbilityEndedDelegateOffset(FindStaticFunction_HandleAbilityEnded());
     UObject* const ControllerDefault = AFortPlayerController::StaticClass()->GetDefaultObject(false);
     if (AbilityEndedDelegateOffset <= 0 || AbilityEndedDelegateOffset >= AFortPlayerController::StaticClass()->GetPropertiesSize() || !ControllerDefault
         || !FMulticastDelegateBase::IsDefaultConstructedAt(reinterpret_cast<uint8_t*>(ControllerDefault) + AbilityEndedDelegateOffset))
     {
-        Log::Error(L"Finder: the controller's delegate of an ability's end not found (+0x{:X}), so a ghost may lose its invulnerability", AbilityEndedDelegateOffset);
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: the controller's delegate of an ability's end not found (+0x%llX), so a ghost may lose its invulnerability"), AbilityEndedDelegateOffset);
         AbilityEndedDelegateOffset = -1;
     }
     else
     {
-        Log::Info(L"Finder: AFortPlayerController's delegate of every ability's end +0x{:X}", AbilityEndedDelegateOffset);
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController's delegate of every ability's end +0x%llX"), AbilityEndedDelegateOffset);
     }
 
     // The timer's delegate in OnPawnDBNOStateChange, the last call of its exec.
@@ -278,10 +281,10 @@ void UFortControllerComponent_Ghost::HookNatives()
     }
     if (Leas != 1)
     {
-        Log::Error(L"Finder: UFortControllerComponent_Ghost::OnPawnDBNOStateChange takes the shared empty function's address {} times, not once, so a downed player becomes no ghost", Leas);
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: UFortControllerComponent_Ghost::OnPawnDBNOStateChange takes the shared empty function's address %d times, not once, so a downed player becomes no ghost"), Leas);
         return;
     }
     Hooks::RedirectAddress(L"UFortControllerComponent_Ghost::ReviveAndBecomeGhosted (OnPawnDBNOStateChange's timer)", reinterpret_cast<uint8_t*>(Lea), reinterpret_cast<void*>(&ReviveAndBecomeGhostedCall));
-    Log::Info(L"Finder: UFortControllerComponent_Ghost::OnPawnDBNOStateChange's timer calls the stripped ReviveAndBecomeGhosted (0x{:X}), restored", Lea - Finder::ImageBase());
+    UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortControllerComponent_Ghost::OnPawnDBNOStateChange's timer calls the stripped ReviveAndBecomeGhosted (0x%llX), restored"), Lea - Finder::ImageBase());
 #endif
 }

@@ -18,6 +18,10 @@
 #include "UObject/Class.h"
 #include "UObject/ScriptInterface.h"
 #include "UObject/UObjectGlobals.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortInventory, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortInventory)
 
 AFortPlayerController* UFortHeldObjectComponent::GetOwningController() const
 {
@@ -126,7 +130,7 @@ void UFortHeldObjectComponent::PickupHeldObject(AFortPlayerPawn* PlayerPawn)
     UFortWeaponItemDefinition* WeaponDefinition = static_cast<TAssetPtr<UFortWeaponItemDefinition>&>(EquippedWeaponItemDefinition).LoadSynchronous();
     if (!WeaponDefinition)
     {
-        Log::Warning(L"Held object: {} has no weapon to hand {}", HeldActor->GetName().ToStdString(), Controller->GetName().ToStdString());
+        UE_LOG(LogFortInventory, Warning, TEXT("Held object: %s has no weapon to hand %s"), *HeldActor->GetName(), *Controller->GetName());
         return;
     }
 
@@ -440,7 +444,7 @@ void UFortHeldObjectComponent::HookNatives()
         || !Member_EquippedWeaponItemDefinition.IsAvailable() || !Member_OwningPawn.IsAvailable() || !Member_PreviousOwningPawn.IsAvailable() || !Member_HeldObjectState.IsAvailable()
         || !Member_GrantedWeaponItem.IsAvailable() || !Member_GrantedWeapon.IsAvailable() || !Member_ProjectileMovementComponent.IsAvailable() || !FHeldObjectMovementReplicatedData::StaticStruct())
     {
-        Log::Info(L"Finder: UFortHeldObjectComponent has the pre-11.30 shape (no HeldObjectState or OnRep_OwningPawn); left as it is");
+        UE_LOG(LogFortInventory, Log, TEXT("Finder: UFortHeldObjectComponent has the pre-11.30 shape (no HeldObjectState or OnRep_OwningPawn); left as it is"));
         return;
     }
     int32_t Restored = 0;
@@ -453,6 +457,6 @@ void UFortHeldObjectComponent::HookNatives()
             ++Restored;
         }
     }
-    Log::Info(L"Finder: UFortHeldObjectComponent's held object natives: {} of {} stripped, restored (natives)", Restored, static_cast<int32_t>(std::size(Restores)));
+    UE_LOG(LogFortInventory, Log, TEXT("Finder: UFortHeldObjectComponent's held object natives: %d of %d stripped, restored (natives)"), Restored, static_cast<int32_t>(std::size(Restores)));
 #endif
 }

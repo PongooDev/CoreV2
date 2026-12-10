@@ -70,6 +70,9 @@
 
 #include <vector>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 // #469 diagnostics: the homebase stats the server's homebase effects gave the player, which the in-game power level is
@@ -552,7 +555,7 @@ void AFortPlayerController::Possess(APawn* InPawn)
         uint8_t& bHandshakeCompleted = *reinterpret_cast<uint8_t*>(reinterpret_cast<uint8_t*>(this) + Natives::APlayerController_VoiceHandshakeCompletedOffset);
         if (!bHandshakeCompleted)
         {
-            Log::Info(L"Voice chat: {}'s voice handshake wasn't completed; Core completes it so they hear voice", *GetName());
+            UE_LOG(LogFortPlayerController, Log, TEXT("Voice chat: %s's voice handshake wasn't completed; Core completes it so they hear voice"), *GetName());
             bHandshakeCompleted = 1;
         }
     }
@@ -1104,7 +1107,7 @@ void AFortPlayerController::HookReconnectVTables()
         }
         if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Native)))
         {
-            Log::Info(L"Finder: {} is native in this build", Name);
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: %s is native in this build"), Name);
             continue;
         }
         for (TObjectIterator<UClass> It; It; ++It)
@@ -1415,11 +1418,11 @@ void AFortPlayerController::HookQuickBarRecordVTables()
         }
         if (Index < 0)
         {
-            Log::Error(L"Finder: {} slot not found", Name);
+            UE_LOG(LogFortPlayerController, Error, TEXT("Finder: %s slot not found"), Name);
         }
         else
         {
-            Log::Info(L"Finder: {} (slot 0x{:X}) {}", Name, Index, Restored > 0 ? *FString::Printf(L"is stripped, restored in %d vtables", Restored) : L"is native in this build");
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: %s (slot 0x%X) %s"), Name, Index, Restored > 0 ? *FString::Printf(L"is stripped, restored in %d vtables", Restored) : L"is native in this build");
         }
     }
 }
@@ -2152,7 +2155,7 @@ AFortPickup* AFortPlayerController::TossDropPickup(const FFortItemEntry& DropEnt
     Pickup->PawnWhoDroppedPickup = Pawn;
     Pickup->TossPickup(GetDropTossLocation(PawnTransform, TossOverrideData), Pawn, 0);
     // Said, so a drop the player didn't make (#344: ammo "appearing" at a player) shows in the server log.
-    Log::Info(L"Drop: {} drops {} {} as {}", *GetName(), static_cast<int32_t>(DropEntry.Count), *ItemDefinition->GetName(), *Pickup->GetName());
+    UE_LOG(LogFortPlayerController, Log, TEXT("Drop: %s drops %d %s as %s"), *GetName(), static_cast<int32_t>(DropEntry.Count), *ItemDefinition->GetName(), *Pickup->GetName());
     // 8.20 (CL-5625478) registers Athena.NotifyPickupSpawned as a native tag (FFortGameplayTags +0x1718, set up
     // at 0x11A30AF) that no code left reads, and nothing broadcasts OnItemDropSpawned (+0x24E0; only the
     // constructor 0x113B6E7 touches it): the stripped drop told the controller's listeners here.
@@ -2935,31 +2938,31 @@ void AFortPlayerController::HookVTables()
     }
     else
     {
-        Log::Error(L"Finder: AFortPlayerController::Possess slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::Possess slot not found"));
     }
     // 7.40 (CL-5046157) drops ActivateSlot and SwapQuickBarFocus with the server's quickbars (AFortQuickBars is client-only
     // there, the controller's ClientQuickBars): nothing to put back.
     if (UFunction* ActivateSlotFunction = FindStaticFunction_ActivateSlot(); ActivateSlotFunction && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
     {
         ActivateSlotFunction->SetNativeFunc(&execActivateSlot);
-        Log::Info(L"Hook AFortPlayerController::ActivateSlot: native");
+        UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::ActivateSlot: native"));
     }
     if (UFunction* GivePlayerAmmoFunction = StaticFunction_GivePlayerAmmo(); GivePlayerAmmoFunction && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
     {
         GivePlayerAmmoFunction->SetNativeFunc(&execGivePlayerAmmo);
-        Log::Info(L"Hook AFortPlayerController::GivePlayerAmmo: native");
+        UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::GivePlayerAmmo: native"));
     }
     if (UFunction* DropSpecificFunction = FindStaticFunction_DropSpecificItem(); DropSpecificFunction && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
     {
         const uint8_t* DropCall = Finder::ImplementationCall(DropSpecificFunction);
         if (DropCall && !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(DropCall), 1, 5)))
         {
-            Log::Info(L"Hook AFortPlayerController::DropSpecificItem: the build's own (not stripped)");
+            UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::DropSpecificItem: the build's own (not stripped)"));
         }
         else
         {
             DropSpecificFunction->SetNativeFunc(&execDropSpecificItem);
-            Log::Info(L"Hook AFortPlayerController::DropSpecificItem: native");
+            UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::DropSpecificItem: native"));
         }
     }
     if (UFunction* TossSpecificFunction = FindStaticFunction_TossSpecificItem(); TossSpecificFunction && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
@@ -2967,12 +2970,12 @@ void AFortPlayerController::HookVTables()
         const uint8_t* TossCall = Finder::ImplementationCall(TossSpecificFunction);
         if (TossCall && !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(TossCall), 1, 5)))
         {
-            Log::Info(L"Hook AFortPlayerController::TossSpecificItem: the build's own (not stripped)");
+            UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::TossSpecificItem: the build's own (not stripped)"));
         }
         else
         {
             TossSpecificFunction->SetNativeFunc(&execTossSpecificItem);
-            Log::Info(L"Hook AFortPlayerController::TossSpecificItem: native");
+            UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::TossSpecificItem: native"));
         }
     }
     // DropAllItems (#633): only where its exec ends in a stub. 8.50's tail-jumps to the empty function (CL-6058028
@@ -2991,11 +2994,11 @@ void AFortPlayerController::HookVTables()
         if (bStripped)
         {
             DropAllFunction->SetNativeFunc(&execDropAllItems);
-            Log::Info(L"Hook AFortPlayerController::DropAllItems: native");
+            UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::DropAllItems: native"));
         }
         else
         {
-            Log::Info(L"Hook AFortPlayerController::DropAllItems: the build's own (not stripped, or its end not read)");
+            UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::DropAllItems: the build's own (not stripped, or its end not read)"));
         }
     }
     // SwapQuickBarFocus is stripped only where its exec calls a stub (Cert's, 0xA313C0). Other builds keep their own
@@ -3006,12 +3009,12 @@ void AFortPlayerController::HookVTables()
         const uint8_t* SwapCall = Finder::ImplementationCall(SwapQuickBarFocusFunction);
         if (SwapCall && !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(SwapCall), 1, 5)))
         {
-            Log::Info(L"Hook AFortPlayerController::SwapQuickBarFocus: the build's own (not stripped)");
+            UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::SwapQuickBarFocus: the build's own (not stripped)"));
         }
         else
         {
             SwapQuickBarFocusFunction->SetNativeFunc(&execSwapQuickBarFocus);
-            Log::Info(L"Hook AFortPlayerController::SwapQuickBarFocus: native");
+            UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::SwapQuickBarFocus: native"));
         }
     }
 
@@ -3056,7 +3059,7 @@ void AFortPlayerController::HookVTables()
     void* const DisassembleHook = SingleDisassembleFunction ? reinterpret_cast<void*>(&ServerDisassembleInventoryItem_ImplementationHK) : reinterpret_cast<void*>(&ServerDisassembleInventoryItems_ImplementationHK);
     if (!DisassembleFunction)
     {
-        Log::Error(L"AFortPlayerController: no ServerDisassembleInventoryItem(s) in this build, nothing can be disassembled");
+        UE_LOG(LogFortPlayerController, Error, TEXT("AFortPlayerController: no ServerDisassembleInventoryItem(s) in this build, nothing can be disassembled"));
     }
     else if (const int32_t DisassembleIndex = Finder::ImplementationIndex(DisassembleFunction);
         PlayerControllerVTable && DisassembleIndex >= 0 && Finder::ResolveDisassemblyLive(DisassembleFunction, PlayerControllerDefault))
@@ -3091,7 +3094,7 @@ void AFortPlayerController::HookVTables()
     }
     else
     {
-        Log::Error(L"Finder: AFortPlayerController::ServerRemoveInventoryStateValue_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::ServerRemoveInventoryStateValue_Implementation slot not found"));
     }
 
     if (const int32_t CheatIndex = Finder::ImplementationIndex(StaticFunction_ServerCheat());
@@ -3111,7 +3114,7 @@ void AFortPlayerController::HookVTables()
     }
     else
     {
-        Log::Error(L"Finder: AFortPlayerController::ServerCheat_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::ServerCheat_Implementation slot not found"));
     }
 
     UFunction* const AttemptDrop = FindStaticFunction_ServerSpawnInventoryDrop() ? nullptr : StaticFunction_ServerAttemptInventoryDrop();
@@ -3132,7 +3135,7 @@ void AFortPlayerController::HookVTables()
         const int32_t Index = Finder::ImplementationIndex(Function);
         if (Index < 0)
         {
-            Log::Error(L"Finder: {} slot not found", Name);
+            UE_LOG(LogFortPlayerController, Error, TEXT("Finder: %s slot not found"), Name);
             continue;
         }
 
@@ -3167,11 +3170,11 @@ void AFortPlayerController::HookVTables()
         }
         if (DropAllIndex < 0)
         {
-            Log::Error(L"Finder: AFortPlayerController::ServerDropAllItems_Implementation slot not found");
+            UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::ServerDropAllItems_Implementation slot not found"));
         }
         else if (Swapped == 0)
         {
-            Log::Info(L"Finder: AFortPlayerController::ServerDropAllItems_Implementation (slot 0x{:X}) is native in this build", DropAllIndex);
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::ServerDropAllItems_Implementation (slot 0x%X) is native in this build"), DropAllIndex);
         }
     }
 
@@ -3193,15 +3196,15 @@ void AFortPlayerController::HookVTables()
         }
         if (CombineIndex < 0)
         {
-            Log::Error(L"Finder: AFortPlayerController::ServerCombineInventoryItems_Implementation slot not found");
+            UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::ServerCombineInventoryItems_Implementation slot not found"));
         }
         else if (Swapped == 0)
         {
-            Log::Info(L"Finder: AFortPlayerController::ServerCombineInventoryItems_Implementation (slot 0x{:X}) is native in this build", CombineIndex);
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::ServerCombineInventoryItems_Implementation (slot 0x%X) is native in this build"), CombineIndex);
         }
         else
         {
-            Log::Info(L"Finder: AFortPlayerController::ServerCombineInventoryItems_Implementation (slot 0x{:X}) is stripped, restored in {} controller classes", CombineIndex, Swapped);
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::ServerCombineInventoryItems_Implementation (slot 0x%X) is stripped, restored in %d controller classes"), CombineIndex, Swapped);
         }
     }
 
@@ -3225,7 +3228,7 @@ void AFortPlayerController::HookVTables()
     }
     else
     {
-        Log::Error(L"Finder: AFortPlayerController::ServerReturnToMainMenu_Implementation slot not found");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::ServerReturnToMainMenu_Implementation slot not found"));
     }
 
     HookBuildingVTables();
@@ -3981,12 +3984,12 @@ void AFortPlayerController::HookClientNatives()
     if (UFunction* CheatFunction = StaticFunction_Cheat(); CheatFunction && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
     {
         CheatFunction->SetNativeFunc(&execCheat);
-        Log::Info(L"Hook AFortPlayerController::Cheat: native");
+        UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::Cheat: native"));
     }
     if (UFunction* CheatMovementFunction = StaticFunction_OnRep_CheatMovement(); CheatMovementFunction && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
     {
         CheatMovementFunction->SetNativeFunc(&execOnRep_CheatMovement);
-        Log::Info(L"Hook AFortPlayerController::OnRep_CheatMovement: native");
+        UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController::OnRep_CheatMovement: native"));
     }
 }
 
@@ -4024,7 +4027,7 @@ static bool EquipLastOrDefaultWeapon(AFortPlayerPawn* PlayerPawn, AFortInventory
     AFortWeapon* Held = LastDefinition ? PlayerPawn->EquipWeaponDefinition(LastDefinition, LastGuid) : nullptr;
     const bool bEquipped = Held || PlayerPawn->EquipDefaultWeapon();
     Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
-    Log::Info(L"ForceEquipValidWeapon: {} now holds {}{}", *PlayerPawn->GetName(), Held ? *Held->GetName() : L"nothing",
+    UE_LOG(LogFortPlayerController, Log, TEXT("ForceEquipValidWeapon: %s now holds %s%s"), *PlayerPawn->GetName(), Held ? *Held->GetName() : L"nothing",
         LastDefinition ? L"" : L" (no last weapon to go back to)");
     return bEquipped;
 }
@@ -4052,7 +4055,7 @@ bool AFortPlayerController::ForceEquipValidWeapon()
     UWorld* const World = GetWorld();
     if (!static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon) && World && AFortPlayerPawn::HasVehicleStateLocal() && PlayerPawn->VehicleStateLocal.Vehicle)
     {
-        Log::Info(L"ForceEquipValidWeapon: {} is still in its seat of {}; equipping again on the next tick", *PlayerPawn->GetName(),
+        UE_LOG(LogFortPlayerController, Log, TEXT("ForceEquipValidWeapon: %s is still in its seat of %s; equipping again on the next tick"), *PlayerPawn->GetName(),
             *PlayerPawn->VehicleStateLocal.Vehicle->GetName());
         World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda(
             [WeakController = TWeakObjectPtr<AFortPlayerController>(this), WeakPawn = TWeakObjectPtr<AFortPlayerPawn>(PlayerPawn)]()
@@ -4089,7 +4092,7 @@ void AFortPlayerController::HookForceEquipValidWeaponVTables()
     void* const Stub = DefaultVTable && Index >= 0 ? DefaultVTable[Index] : nullptr;
     if (!Stub || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Stub)))
     {
-        Log::Error(L"Finder: AFortPlayerController::ForceEquipValidWeapon (slot {}) isn't the stub Core expects, so a seat's weapon leaves the hands empty", Index);
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerController::ForceEquipValidWeapon (slot %d) isn't the stub Core expects, so a seat's weapon leaves the hands empty"), Index);
         return;
     }
     int32_t Swapped = 0;
@@ -4103,6 +4106,6 @@ void AFortPlayerController::HookForceEquipValidWeaponVTables()
             ++Swapped;
         }
     }
-    Log::Info(L"Finder: AFortPlayerController::ForceEquipValidWeapon (slot 0x{:X}) is stripped, restored in {} controller classes", Index, Swapped);
+    UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::ForceEquipValidWeapon (slot 0x%X) is stripped, restored in %d controller classes"), Index, Swapped);
 #endif
 }

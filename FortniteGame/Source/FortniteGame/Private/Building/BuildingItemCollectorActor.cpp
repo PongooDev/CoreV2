@@ -29,6 +29,10 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cmath>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
 
 // An item by its primary asset id (FItemCollectorOverrideItemRow's: "Weapon:Athena_PlaysetGrenade_Instance_BuildTheTower"),
 // through the asset manager's list of that primary asset type.
@@ -103,7 +107,7 @@ bool ABuildingItemCollectorActor::ApplyOverrideItems(const FItemCollectorRow& Ro
             Output[EntryIndex].LoadFullClip();
         }
         UFortWorldItemDefinition* Input = Collection.InputItem;
-        Log::Info(L"Vending machine: {} sells {} x{} ({} of {}) for {}", *GetName(), *(Item ? Item->GetName() : FString(L"nothing")), Quantity,
+        UE_LOG(LogFortBuilding, Log, TEXT("Vending machine: %s sells %s x%d (%s of %s) for %s"), *GetName(), *(Item ? Item->GetName() : FString(L"nothing")), Quantity,
             ItemRow ? *Rows[Index].Key : L"no row", *Table->GetName(), *(Input ? Input->GetName() : FString(L"nothing")));
     }
     return true;
@@ -133,7 +137,7 @@ bool ABuildingItemCollectorActor::ApplyInstanceOverrideItems()
             Output[EntryIndex].LoadFullClip();
         }
         UFortWorldItemDefinition* Input = Collection.InputItem;
-        Log::Info(L"Vending machine: {} sells {} x{} (its override {} of {}) for {}", *GetName(), Item ? *Item->GetName() : L"nothing", Quantity,
+        UE_LOG(LogFortBuilding, Log, TEXT("Vending machine: %s sells %s x%d (its override %d of %d) for %s"), *GetName(), Item ? *Item->GetName() : L"nothing", Quantity,
             Index, Items.Num(), Input ? *Input->GetName() : L"nothing");
     }
     return true;
@@ -232,7 +236,7 @@ void ABuildingItemCollectorActor::FinishItemSelectionSetup()
         Offered.Add(Picked);
 
         UFortWorldItemDefinition* Input = Collection.InputItem;
-        Log::Info(L"Vending machine: {} (rarity {}) sells {} x{} ({}, {} at world level {}) for {} {}", *GetName(), LootTier, Picked ? *Picked->GetName() : L"nothing",
+        UE_LOG(LogFortBuilding, Log, TEXT("Vending machine: %s (rarity %d) sells %s x%d (%s, %s at world level %d) for %d %s"), *GetName(), LootTier, Picked ? *Picked->GetName() : L"nothing",
             Output.Num() > 0 ? static_cast<int32_t>(Output[0].Count) : 0, *LootTierKey.ToString(), *TierGroup.ToString(), WorldLevel,
             static_cast<int32_t>(static_cast<FScalableFloat&>(Collection.InputCount).GetValueAtLevel(static_cast<float>(LootTier))), Input ? *Input->GetName() : L"nothing");
     }
@@ -256,7 +260,7 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     }
     if (!Collection)
     {
-        Log::Warning(L"Vending machine: {} has no input for {}, {} gets nothing", *GetName(), *GetNameSafe(InputItem), *PlayerController->GetName());
+        UE_LOG(LogFortBuilding, Warning, TEXT("Vending machine: %s has no input for %s, %s gets nothing"), *GetName(), *GetNameSafe(InputItem), *PlayerController->GetName());
         return;
     }
 
@@ -356,7 +360,7 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     {
         EntryStruct->DestroyStruct(DefinedStorage.GetData());
     }
-    Log::Info(L"Vending machine: {} gives {} {} item(s) for {}", *GetName(), *PlayerController->GetName(), Spawned, *GetNameSafe(InputItem));
+    UE_LOG(LogFortBuilding, Log, TEXT("Vending machine: %s gives %s %d item(s) for %s"), *GetName(), *PlayerController->GetName(), Spawned, *GetNameSafe(InputItem));
 #endif
 }
 
@@ -425,7 +429,7 @@ void ABuildingItemCollectorActor::HookVTables()
     }
     if (!Finder::ResolveItemCollectorGrantOutputLive(CollectorDefault, InteractInterface))
     {
-        Log::Error(L"Vending machine: the output timer wasn't found, so nobody gets what they pay for");
+        UE_LOG(LogFortBuilding, Error, TEXT("Vending machine: the output timer wasn't found, so nobody gets what they pay for"));
         return;
     }
     const int32_t GrantOutputIndex = Natives::ABuildingItemCollectorActor_GrantOutputIndex;

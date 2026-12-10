@@ -20,6 +20,10 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortQuickBars, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortQuickBars)
 
 EFortQuickBars AFortQuickBars::GetCurrentQuickBar()
 {
@@ -247,7 +251,7 @@ void AFortQuickBars::ServerRemoveItemInternal_Implementation(const FGuid& Item, 
     const bool bHeldItemReplaced = bRemovedHeldItem && !Pawn->IsDead();
     if (bRemovedFocusedItem && KeepFocusOnRemoveCount > 0)
     {
-        Log::Info(L"Quickbar: {} keeps slot {} focused while its item is replaced", GetNameSafe(Controller).ToStdString(), static_cast<int32_t>(GetQuickBar(FocusedBar).CurrentFocusedSlot));
+        UE_LOG(LogFortQuickBars, Log, TEXT("Quickbar: %s keeps slot %d focused while its item is replaced"), *GetNameSafe(Controller), static_cast<int32_t>(GetQuickBar(FocusedBar).CurrentFocusedSlot));
     }
     else if (bRemovedFocusedItem && bWeaponReactivatesSlot)
     {
@@ -266,7 +270,7 @@ void AFortQuickBars::ServerRemoveItemInternal_Implementation(const FGuid& Item, 
     {
         // The client's own quickbar moves its focus on to the next slot and activates it (3.5.2 0xA75070 -> 0xD03200).
         // An activation from here would send it a second item to equip.
-        Log::Info(L"Quickbar: {}'s client picks the slot after its focused item was removed", GetNameSafe(Controller).ToStdString());
+        UE_LOG(LogFortQuickBars, Log, TEXT("Quickbar: %s's client picks the slot after its focused item was removed"), *GetNameSafe(Controller));
     }
     else if (bRemovedFocusedItem)
     {
@@ -354,12 +358,12 @@ void AFortQuickBars::CycleSlot(float ActivateDelay, int32_t Direction)
     const UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
     if (ItemDefinition && ItemDefinition->ShouldActivateWhenFocused())
     {
-        Log::Info(L"Quickbar: {} activates slot {} after its focused item was removed{}", GetNameSafe(Controller).ToStdString(), Slot, ActivateDelay > 0.0f ? L" (delayed, equipment change blocked)" : L"");
+        UE_LOG(LogFortQuickBars, Log, TEXT("Quickbar: %s activates slot %d after its focused item was removed%s"), *GetNameSafe(Controller), Slot, ActivateDelay > 0.0f ? L" (delayed, equipment change blocked)" : L"");
         ServerActivateSlotInternal(Bar, Slot, ActivateDelay, true);
     }
     else
     {
-        Log::Info(L"Quickbar: {} focuses slot {} after its focused item was removed; its item doesn't activate on focus", GetNameSafe(Controller).ToStdString(), Slot);
+        UE_LOG(LogFortQuickBars, Log, TEXT("Quickbar: %s focuses slot %d after its focused item was removed; its item doesn't activate on focus"), *GetNameSafe(Controller), Slot);
     }
 #endif
 }
@@ -372,7 +376,7 @@ void AFortQuickBars::ActivateReplacementSlot()
     const int32_t PreviousSlot = PrimaryBar.PreviousFocusedSlot;
     const bool bUsePrevious = PreviousSlot >= 0 && PreviousSlot < PrimaryBar.Slots.Num() && PreviousSlot != PrimaryBar.CurrentFocusedSlot && GetSlot(EFortQuickBars::GetPrimary(), PreviousSlot).Items.Num() > 0;
     const int32_t Slot = bUsePrevious ? PreviousSlot : 0;
-    Log::Info(L"Quickbar: {} activates slot {} after its focused item was removed", GetNameSafe(GetOwner()).ToStdString(), Slot);
+    UE_LOG(LogFortQuickBars, Log, TEXT("Quickbar: %s activates slot %d after its focused item was removed"), *GetNameSafe(GetOwner()), Slot);
     ServerActivateSlotInternal(EFortQuickBars::GetPrimary(), Slot, 0.0f, false);
 #endif
 }
@@ -383,13 +387,13 @@ void AFortQuickBars::HookVTables()
     // keeps no quickbars, so there is nothing to restore.
     if (!FindStaticFunction_ServerRemoveItemInternal())
     {
-        Log::Info(L"Hook AFortQuickBars::ServerRemoveItemInternal_Implementation: the build has no server quickbars");
+        UE_LOG(LogFortQuickBars, Log, TEXT("Hook AFortQuickBars::ServerRemoveItemInternal_Implementation: the build has no server quickbars"));
         return;
     }
     const int32_t RemoveIndex = Finder::ImplementationIndex(StaticFunction_ServerRemoveItemInternal());
     if (RemoveIndex < 0)
     {
-        Log::Error(L"Finder: AFortQuickBars::ServerRemoveItemInternal_Implementation slot not found");
+        UE_LOG(LogFortQuickBars, Error, TEXT("Finder: AFortQuickBars::ServerRemoveItemInternal_Implementation slot not found"));
         return;
     }
 

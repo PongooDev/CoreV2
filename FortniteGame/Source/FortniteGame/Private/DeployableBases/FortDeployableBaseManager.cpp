@@ -17,6 +17,10 @@
 #include <algorithm>
 #include <initializer_list>
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogDeployableBase, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogDeployableBase)
 
 bool AFortDeployableBaseManager::WorldInitializedBit(int32_t& OutOffset, uint8_t& OutMask)
 {
@@ -110,7 +114,7 @@ void AFortDeployableBaseManager::LogWorldInitialization(AFortGameModeZone* GameM
     const int32_t Placements = PlotPlacementActors(World);
     if (!Manager)
     {
-        Log::Error(L"Horde: {} has no deployable base manager at world initialization ({} plot placement actor(s))", *GameMode->GetName(), Placements);
+        UE_LOG(LogDeployableBase, Error, TEXT("Horde: %s has no deployable base manager at world initialization (%d plot placement actor(s))"), *GameMode->GetName(), Placements);
     }
     else
     {
@@ -118,7 +122,7 @@ void AFortDeployableBaseManager::LogWorldInitialization(AFortGameModeZone* GameM
         TStructArray<FDeployableBaseInstance>& Plots = Array.DeployableBases;
         TStructArray<FPendingDeployableBaseUser>& Pending = Manager->PendingUsers;
         const int32_t Expected = Manager->NumExpectedPlots;
-        Log::Info(L"Horde: {} finishing world initialization: manager {}, item {}, plot class {}, unlocks {}, {} plot(s) of {} expected, {} PlacementActor.DeployableBasePlot placement actor(s), {} player(s) waiting",
+        UE_LOG(LogDeployableBase, Log, TEXT("Horde: %s finishing world initialization: manager %s, item %s, plot class %s, unlocks %s, %d plot(s) of %d expected, %d PlacementActor.DeployableBasePlot placement actor(s), %d player(s) waiting"),
             *GameMode->GetName(), *Manager->GetName(), *NameOf(static_cast<UObject*>(Manager->DeployableBaseItemDefinition)),
             *NameOf(static_cast<UClass*>(Manager->DeployableBasePlotClass)), *NameOf(static_cast<UFortDeployableBaseSkillTreeUnlocks*>(Manager->SupportedSkillTreeBasedUnlocks)),
             Plots.Num(), Expected, Placements, Pending.Num());
@@ -226,7 +230,7 @@ static bool ResolveWorldInitializationNatives(void* GameModeFinish)
     const uintptr_t End = Begin ? Finder::FunctionEnd(Begin) : 0;
     if (!End)
     {
-        Log::Error(L"Finder: AFortDeployableBaseManager world initialization not found (game mode's FinishWorldInitialization +0x{:X})", Finish ? Finish - Finder::ImageBase() : 0);
+        UE_LOG(LogDeployableBase, Error, TEXT("Finder: AFortDeployableBaseManager world initialization not found (game mode's FinishWorldInitialization +0x%llX)"), Finish ? Finish - Finder::ImageBase() : 0);
         Natives = {};
         return false;
     }
@@ -270,7 +274,7 @@ static bool ResolveWorldInitializationNatives(void* GameModeFinish)
     }
     if (!bStripped)
     {
-        Log::Info(L"Finder: AFortDeployableBaseManager world initialization +0x{:X} isn't stripped, the build's own runs", Begin - Finder::ImageBase());
+        UE_LOG(LogDeployableBase, Log, TEXT("Finder: AFortDeployableBaseManager world initialization +0x%llX isn't stripped, the build's own runs"), Begin - Finder::ImageBase());
         Natives = {};
         return false;
     }
@@ -290,8 +294,8 @@ static bool ResolveWorldInitializationNatives(void* GameModeFinish)
     const UProperty* Delegate = FindProperty(AFortDeployableBaseManager::StaticClass()->GetDefaultObject(false), L"OnDeployableBasePlotsSpawned", CASTCLASS_UMulticastDelegateProperty);
     if (!Delegate || Natives.PlotsSpawnedOffset != static_cast<uint32_t>(Delegate->GetOffset_ForInternal()) || !bKickNamed)
     {
-        Log::Error(L"Finder: AFortDeployableBaseManager world initialization natives not decoded (+0x{:X}, delegate +0x{:X}, {} callee(s), kick named {})", Begin - Finder::ImageBase(),
-            Natives.PlotsSpawnedOffset, Targets.size(), bKickNamed);
+        UE_LOG(LogDeployableBase, Error, TEXT("Finder: AFortDeployableBaseManager world initialization natives not decoded (+0x%llX, delegate +0x%X, %llu callee(s), kick named %s)"), Begin - Finder::ImageBase(),
+            Natives.PlotsSpawnedOffset, Targets.size(), bKickNamed ? TEXT("true") : TEXT("false"));
         Natives = {};
         return false;
     }
@@ -299,7 +303,7 @@ static bool ResolveWorldInitializationNatives(void* GameModeFinish)
     Natives.AssignPlot = reinterpret_cast<decltype(Natives.AssignPlot)>(Targets[1]);
     Natives.CompletePendingUser = reinterpret_cast<decltype(Natives.CompletePendingUser)>(Targets[2]);
     Natives.KickPendingUser = reinterpret_cast<decltype(Natives.KickPendingUser)>(Kick);
-    Log::Info(L"Finder: AFortDeployableBaseManager world initialization +0x{:X} (plots spawned broadcast +0x{:X}, assign plot +0x{:X}, complete +0x{:X}, kick +0x{:X})",
+    UE_LOG(LogDeployableBase, Log, TEXT("Finder: AFortDeployableBaseManager world initialization +0x%llX (plots spawned broadcast +0x%llX, assign plot +0x%llX, complete +0x%llX, kick +0x%llX)"),
         Begin - Finder::ImageBase(), Targets[0] - Finder::ImageBase(), Targets[1] - Finder::ImageBase(), Targets[2] - Finder::ImageBase(), Kick - Finder::ImageBase());
     WorldInitializationNatives = Natives;
     return true;
@@ -326,14 +330,14 @@ int32_t AFortDeployableBaseManager::SpawnDeployableBasePlots(UWorld* World)
         AActor* Plot = World->SpawnActor(PlotClass, &Transform, Parameters);
         if (!Plot)
         {
-            Log::Error(L"Horde: {} failed to spawn at {}", *PlotClass->GetName(), *It->GetName());
+            UE_LOG(LogDeployableBase, Error, TEXT("Horde: %s failed to spawn at %s"), *PlotClass->GetName(), *It->GetName());
             continue;
         }
         FDeployableBaseInstance& Instance = Plots.AddDefaulted();
         Instance.DeployableBase = reinterpret_cast<ADeployableBasePlot*>(Plot);
         Array.MarkItemDirty(Instance);
         ++Spawned;
-        Log::Info(L"Horde: plot {} spawned at {}", *Plot->GetName(), *It->GetName());
+        UE_LOG(LogDeployableBase, Log, TEXT("Horde: plot %s spawned at %s"), *Plot->GetName(), *It->GetName());
     }
     return Spawned;
 }
@@ -347,7 +351,7 @@ void AFortDeployableBaseManager::OnWorldInitialized()
         SpawnDeployableBasePlots(GetWorld());
     }
     TStructArray<FPendingDeployableBaseUser>& Pending = PendingUsers;
-    Log::Info(L"Horde: deployable base manager world initialization: {} plot(s) of {} expected, {} player(s) waiting", Plots.Num(), static_cast<int32_t>(NumExpectedPlots), Pending.Num());
+    UE_LOG(LogDeployableBase, Log, TEXT("Horde: deployable base manager world initialization: %d plot(s) of %d expected, %d player(s) waiting"), Plots.Num(), static_cast<int32_t>(NumExpectedPlots), Pending.Num());
 
     WorldInitializationNatives.BroadcastPlotsSpawned(reinterpret_cast<uint8_t*>(this) + WorldInitializationNatives.PlotsSpawnedOffset, nullptr);
     for (int32_t Index = Pending.Num() - 1; Index >= 0; --Index)
@@ -360,13 +364,13 @@ void AFortDeployableBaseManager::OnWorldInitialized()
         {
             if (static_cast<UObject*>(Pending[Index].BaseRecord) && static_cast<ADeployableBasePlot*>(Pending[Index].BasePlot))
             {
-                Log::Info(L"Horde: a waiting player got their plot");
+                UE_LOG(LogDeployableBase, Log, TEXT("Horde: a waiting player got their plot"));
                 WorldInitializationNatives.CompletePendingUser(this, Index);
             }
         }
         else
         {
-            Log::Warning(L"Horde: no free plot for a waiting player, who is kicked");
+            UE_LOG(LogDeployableBase, Warning, TEXT("Horde: no free plot for a waiting player, who is kicked"));
             WorldInitializationNatives.KickPendingUser(this, Index);
         }
     }

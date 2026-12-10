@@ -19,6 +19,9 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortInventory, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortInventory)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 void FFortItemQuantityPair::SetItemDefinition(UFortItemDefinition* InItemDefinition)
@@ -284,7 +287,7 @@ void UFortSchematicItem::HookVTables()
     void* const Stripped = SchematicVTable ? SchematicVTable[Index] : nullptr;
     if (!Stripped)
     {
-        Log::Error(L"Finder: UFortSchematicItem::ServerCraftSchematic slot not found");
+        UE_LOG(LogFortInventory, Error, TEXT("Finder: UFortSchematicItem::ServerCraftSchematic slot not found"));
         return;
     }
 

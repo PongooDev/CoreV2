@@ -10,6 +10,9 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortLockDevice, Log, All);
 
 // 11.00 (CL-9603448) strips the server half: LockObject, UnlockObject, Open and Close (slots 0x1CB-0x1CE of
@@ -287,16 +290,16 @@ static bool RestoreSlot(void** VTable, UFunction* Function, void* Hook, const wc
     const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
     if (Index < 0)
     {
-        Log::Error(L"Finder: {} slot not found", Name);
+        UE_LOG(LogFort, Error, TEXT("Finder: %s slot not found"), Name);
         return false;
     }
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
     {
-        Log::Info(L"Finder: {} (slot 0x{:X}) is native in this build", Name, Index);
+        UE_LOG(LogFort, Log, TEXT("Finder: %s (slot 0x%X) is native in this build"), Name, Index);
         return false;
     }
     Hooks::SwapVTable(Name, VTable, Index, Hook);
-    Log::Info(L"Finder: {} (slot 0x{:X}) is stripped, restored", Name, Index);
+    UE_LOG(LogFort, Log, TEXT("Finder: %s (slot 0x%X) is stripped, restored"), Name, Index);
     return true;
 }
 
@@ -308,11 +311,11 @@ static void RestoreNative(UFunction* Function, FNativeFuncPtr Exec, const wchar_
     }
     if (!ExecCallsStub(Function))
     {
-        Log::Info(L"Finder: {} is native in this build", Name);
+        UE_LOG(LogFort, Log, TEXT("Finder: %s is native in this build"), Name);
         return;
     }
     Function->SetNativeFunc(Exec);
-    Log::Info(L"Hook {}: native", Name);
+    UE_LOG(LogFort, Log, TEXT("Hook %s: native"), Name);
 }
 #endif
 
@@ -329,7 +332,7 @@ void ABuildingProp_LockDevice::HookVTables()
     void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
     if (!VTable)
     {
-        Log::Error(L"Finder: ABuildingProp_LockDevice's vtable not found");
+        UE_LOG(LogFort, Error, TEXT("Finder: ABuildingProp_LockDevice's vtable not found"));
         return;
     }
     RestoreSlot(VTable, FindStaticFunction_LockObject(), reinterpret_cast<void*>(&LockObjectHK), L"ABuildingProp_LockDevice::LockObject");
@@ -337,7 +340,7 @@ void ABuildingProp_LockDevice::HookVTables()
     // The rest also need the door: LockableObject, FindLockableActor and OnRep_LockableObject (all in 11.00).
     if (!Member_LockableObject.IsAvailable() || !FindStaticFunction_FindLockableActor() || !FindStaticFunction_OnRep_LockableObject())
     {
-        Log::Info(L"Finder: ABuildingProp_LockDevice has no LockableObject / FindLockableActor / OnRep_LockableObject, only LockObject is restored");
+        UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_LockDevice has no LockableObject / FindLockableActor / OnRep_LockableObject, only LockObject is restored"));
         return;
     }
     RestoreSlot(VTable, FindStaticFunction_UnlockObject(), reinterpret_cast<void*>(&UnlockObjectHK), L"ABuildingProp_LockDevice::UnlockObject");

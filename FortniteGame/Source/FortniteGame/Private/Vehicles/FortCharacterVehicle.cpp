@@ -12,6 +12,10 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortVehicle, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortVehicle)
 
 // IFortVehicleInterface::GetSeatWeaponComponent's slot in the interface vtable, the one virtual call of its exec
 // (10.00 CL-7658179: [rax+300h], slot 96, AFortCharacterVehicle's 0x168F7E0; 10.20 CL-8456527: [rax+308h], slot 97).
@@ -66,8 +70,8 @@ void AFortCharacterVehicle::TakeBackSeatWeapon(AFortPawn* Pawn, int32_t SeatIdx,
         return;
     }
     WeaponComponent->OnPawnExitSeat(Vehicle, Pawn, SeatIdx);
-    Log::Info(L"Vehicle weapon: {} {} seat {} of {}; its {} takes back what the seat gave", Pawn->GetName().ToStdString(), How, SeatIdx,
-        GetName().ToStdString(), WeaponComponent->GetName().ToStdString());
+    UE_LOG(LogFortVehicle, Log, TEXT("Vehicle weapon: %s %s seat %d of %s; its %s takes back what the seat gave"), *Pawn->GetName(), How, SeatIdx,
+        *GetName(), *WeaponComponent->GetName());
 #endif
 }
 
@@ -105,8 +109,8 @@ void AFortCharacterVehicle::HookVehicleInterfaceVTables(int32_t ExitIndex)
     uint8_t* const Interface = Default ? static_cast<uint8_t*>(Natives::UObject_GetInterfaceAddress(Default, VehicleInterface)) : nullptr;
     if (GetSeatWeaponComponentIndex < 0 || !Interface)
     {
-        Log::Error(L"Finder: AFortCharacterVehicle's IFortVehicleInterface ({}) or its GetSeatWeaponComponent (slot {}) wasn't found, so the B.R.U.T.E.'s gunner seat keeps its weapon in the inventory",
-            Interface != nullptr, GetSeatWeaponComponentIndex);
+        UE_LOG(LogFortVehicle, Error, TEXT("Finder: AFortCharacterVehicle's IFortVehicleInterface (%s) or its GetSeatWeaponComponent (slot %d) wasn't found, so the B.R.U.T.E.'s gunner seat keeps its weapon in the inventory"),
+            (Interface != nullptr) ? TEXT("true") : TEXT("false"), GetSeatWeaponComponentIndex);
         return;
     }
     VehicleInterfaceOffset = Interface - reinterpret_cast<uint8_t*>(Default);
@@ -141,7 +145,7 @@ void AFortCharacterVehicle::HookVehicleInterfaceVTables(int32_t ExitIndex)
         }
         ++Swapped;
     }
-    Log::Info(L"Finder: AFortCharacterVehicle's OnExitVehicle (interface slot {}) and seat change (slot {}) don't tell the seat's weapon component: restored in {} interface vtables, {} still do; GetSeatWeaponComponent slot {}",
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: AFortCharacterVehicle's OnExitVehicle (interface slot %d) and seat change (slot %d) don't tell the seat's weapon component: restored in %d interface vtables, %d still do; GetSeatWeaponComponent slot %d"),
         ExitIndex, ChangeSeatIndex, Swapped, Intact, GetSeatWeaponComponentIndex);
 #endif
 }

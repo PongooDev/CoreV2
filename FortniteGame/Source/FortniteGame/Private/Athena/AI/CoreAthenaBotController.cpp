@@ -80,13 +80,11 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
+#include "Templates/UniquePtr.h"
 #include "Weapons/FortWeapon.h"
 
 #include <algorithm>
 #include <cmath>
-// std::map and std::unique_ptr: GetWeaponInfo's and GetConsumableInfo's caches (see there; Core has no TUniquePtr yet).
-#include <map>
-#include <memory>
 
 // The ability an emote plays through: UGameDataCosmetics' from 10.10 (CL-7955722), UFortGameData's before (from 1.8).
 // Null on 1.7.2, which has none.
@@ -4553,12 +4551,15 @@ int32_t FCoreAthenaBotController::WeaponSlotFor(UFortWeaponItemDefinition* Defin
 
 const FCoreAthenaBotWeapon& FCoreAthenaBotController::GetWeaponInfo(UFortWeaponItemDefinition* Definition)
 {
-    // std::map kept: callers hold the returned reference while other weapons are added, and Core's TMap moves its values.
-    static std::map<UFortWeaponItemDefinition*, FCoreAthenaBotWeapon> Cache;
-    auto [Found, bNew] = Cache.try_emplace(Definition);
-    if (bNew && Definition)
+    // Each on the heap: callers hold the returned reference while other weapons are added, and TMap moves its values.
+    static TMap<UFortWeaponItemDefinition*, TUniquePtr<FCoreAthenaBotWeapon>> Cache;
+    if (const TUniquePtr<FCoreAthenaBotWeapon>* Found = Cache.Find(Definition))
     {
-        FCoreAthenaBotWeapon& Weapon = Found->second;
+        return **Found;
+    }
+    FCoreAthenaBotWeapon& Weapon = *Cache.Add(Definition, MakeUnique<FCoreAthenaBotWeapon>());
+    if (Definition)
+    {
         Weapon.WeaponDefinition = KeepLoaded(Definition);
         Weapon.AmmoDefinition = KeepLoaded(static_cast<TAssetPtr<UFortWorldItemDefinition>&>(Definition->AmmoData).LoadSynchronous());
         ReadWeaponStats(Weapon);
@@ -4567,7 +4568,7 @@ const FCoreAthenaBotWeapon& FCoreAthenaBotController::GetWeaponInfo(UFortWeaponI
             Weapon.Damage, Weapon.Pellets, Weapon.FiringRate, Weapon.ClipSize, Weapon.ReloadTime, Weapon.bReloadIndividualBullets ? L" by the shell" : L"", Weapon.WeaponInfoCategory,
             Weapon.IdealAttackRange / 100.0f, Weapon.TargetingIdealAttackRange / 100.0f, Weapon.MaxAttackRange / 100.0f);
     }
-    return Found->second;
+    return Weapon;
 }
 
 const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFortItemDefinition* Definition)
@@ -4575,13 +4576,13 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     // A consumable is a ranged weapon that is its own ammo (Athena_Bandage's AmmoData is Athena_Bandage); what it gives
     // and how long it takes are its fire ability's blueprint defaults (the game's ability can't run for a bot: it isn't
     // an inventory owner, the same refusal as its guns).
-    // std::map kept, as GetWeaponInfo's: Core's TMap copies its values in, and a unique_ptr can't be copied.
-    static std::map<UFortItemDefinition*, std::unique_ptr<FCoreAthenaBotConsumable>> Cache;
-    auto [Found, bNew] = Cache.try_emplace(Definition);
-    if (!bNew)
+    // Null for a definition that isn't a consumable bots use, so it's read once.
+    static TMap<UFortItemDefinition*, TUniquePtr<FCoreAthenaBotConsumable>> Cache;
+    if (const TUniquePtr<FCoreAthenaBotConsumable>* Found = Cache.Find(Definition))
     {
-        return Found->second.get();
+        return Found->Get();
     }
+    Cache.Add(Definition, TUniquePtr<FCoreAthenaBotConsumable>());
     KeepLoaded(Definition);
     UFortWeaponItemDefinition* Weapon = Definition ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr;
     if (!Weapon || static_cast<TAssetPtr<UFortWorldItemDefinition>&>(Weapon->AmmoData).LoadSynchronous() != reinterpret_cast<UFortWorldItemDefinition*>(Weapon))
@@ -4595,7 +4596,7 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     {
         return nullptr;
     }
-    auto Info = std::make_unique<FCoreAthenaBotConsumable>();
+    auto Info = MakeUnique<FCoreAthenaBotConsumable>();
     Info->ItemDefinition = Weapon;
     Info->Health = NumberOf(Ability, L"HealingAmount", 0.0f);
     Info->Health = Info->Health > 0.0f ? Info->Health : NumberOf(Ability, L"MaxHealingAmount", 0.0f);
@@ -4615,8 +4616,7 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
         return nullptr;
     }
     Log::Info(L"Battle Royale bots: {} heals {:.0f} (to {:.0f}) and shields {:.0f} (to {:.0f}) in {:.1f} s, {} a stack", *NameOf(Definition), Info->Health, Info->HealthCap, Info->Shield, Info->ShieldCap, Info->UseTime, Info->MaxStackSize);
-    Found->second = std::move(Info);
-    return Found->second.get();
+    return Cache.Add(Definition, MoveTemp(Info)).Get();
 }
 
 bool FCoreAthenaBotController::WantsPickup(UFortItemDefinition* Definition, bool bWeapon, bool bConsumable)

@@ -59,7 +59,7 @@
 #include <cfloat>
 #include <cmath>
 
-static std::unique_ptr<FCoreAthenaBotManager> Instance;
+static TUniquePtr<FCoreAthenaBotManager> Instance;
 // Core's native the latent action manager resumes a finished background load with (AddAsyncLoadHandler).
 static UFunction* AsyncLoadCompleteFunction = nullptr;
 // How long the next bot waits for its look to finish loading before it comes in anyway (what's missing then loads in
@@ -471,7 +471,7 @@ static void UpdateManager()
         {
             World->GetTimerManager().ClearTimer(UpdateTimerHandle);
         }
-        Instance.reset();
+        Instance.Reset();
         BotKills.Empty();
         NativeKillTargets.Empty();
         UAthenaNavSystem::ResetForNewMatch();
@@ -562,7 +562,7 @@ void FCoreAthenaBotManager::Create(AFortGameModeAthena* GameMode)
     // already let it go), and a fallback timer is cleared (the game instance's timer manager outlives the world). This
     // match's starts when the backend turns its bots on (SetSettings).
     World->GetTimerManager().ClearTimer(UpdateTimerHandle);
-    Instance.reset(new FCoreAthenaBotManager(GameMode));
+    Instance.Reset(new FCoreAthenaBotManager(GameMode));
     static bool bPreparedOnce = false;
     if (!bPreparedOnce && !HasNativePlayerBots())
     {
@@ -610,7 +610,7 @@ void FCoreAthenaBotManager::Create(AFortGameModeAthena* GameMode)
 
 FCoreAthenaBotManager* FCoreAthenaBotManager::Get()
 {
-    return Instance.get();
+    return Instance.Get();
 }
 
 FCoreAthenaBotManager::~FCoreAthenaBotManager()
@@ -1209,7 +1209,7 @@ FCoreAthenaBotController* FCoreAthenaBotManager::FindBot(const UObject* PawnOrPl
         if (reinterpret_cast<const UObject*>(Bot->GetPawn()) == PawnOrPlayerState || reinterpret_cast<const UObject*>(Bot->GetPlayerState()) == PawnOrPlayerState
             || reinterpret_cast<const UObject*>(Bot->GetController()) == PawnOrPlayerState)
         {
-            return Bot.get();
+            return Bot.Get();
         }
     }
     return nullptr;
@@ -2083,7 +2083,7 @@ bool FCoreAthenaBotManager::SpawnNextBot(int32_t Wanted, const TMap<uint16_t, in
         const int32_t Free = Slot.Value;
         const int32_t OnTeam = static_cast<int32_t>(std::count_if(PlayerBots.begin(), PlayerBots.end(), [this, Key](const auto& Bot)
         {
-            return Bot->IsAlive() && Bot->IsOnPlayersTeam() && SquadKeyOf(Bot.get()) == Key;
+            return Bot->IsAlive() && Bot->IsOnPlayersTeam() && SquadKeyOf(Bot.Get()) == Key;
         }));
         if (OnTeam < Free)
         {
@@ -2129,7 +2129,7 @@ void FCoreAthenaBotManager::RemoveSurplusBots(int32_t Wanted, const TMap<uint16_
     TMap<uint16_t, int32_t> OnTeams;
     for (const auto& Bot : PlayerBots)
     {
-        OnTeams.FindOrAdd(SquadKeyOf(Bot.get())) += Bot->IsAlive() && Bot->IsOnPlayersTeam() ? 1 : 0;
+        OnTeams.FindOrAdd(SquadKeyOf(Bot.Get())) += Bot->IsAlive() && Bot->IsOnPlayersTeam() ? 1 : 0;
     }
     bool bSurplus = CountAliveBots(false) > Wanted;
     for (const TPair<uint16_t, int32_t>& OnTeam : OnTeams)
@@ -2156,7 +2156,7 @@ void FCoreAthenaBotManager::RemoveSurplusBots(int32_t Wanted, const TMap<uint16_
     int32_t KeptOwn = 0;
     for (int32_t Index = 0; Index < PlayerBots.Num();)
     {
-        FCoreAthenaBotController* Bot = PlayerBots[Index].get();
+        FCoreAthenaBotController* Bot = PlayerBots[Index].Get();
         bool bKeep = true;
         int32_t Room = Wanted;
         if (Bot->IsAlive() && Bot->IsOnPlayersTeam())
@@ -2467,7 +2467,7 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
     }
 
     const int32_t BotIndex = NextBotIndex++;
-    auto Bot = std::make_unique<FCoreAthenaBotController>(this, Controller, BotIndex, Team);
+    auto Bot = MakeUnique<FCoreAthenaBotController>(this, Controller, BotIndex, Team);
     Bot->SetSquad(Squad);
     Bot->SetOnPlayersTeam(bPlayersTeam);
     ShuffleBotNames();
@@ -2504,7 +2504,7 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
         Name = FString::Printf(L"%s%d", BotNames[NameOrder[BotIndex % NumBotNames]], 100 + BotIndex);
     }
     Bot->AssignDisplayName(Name);
-    PlaceBotOnTeam(Bot.get());
+    PlaceBotOnTeam(Bot.Get());
     Bot->InitializeSkills(Settings.Level);
     // Its look, chosen and loaded ahead (PrepareBotLoadouts).
     if (LoadoutLoads.Num() > 0)
@@ -2549,7 +2549,7 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
         Bot->Destroy();
         return false;
     }
-    AddToAliveBots(Bot.get());
+    AddToAliveBots(Bot.Get());
     PlayerBots.Add(MoveTemp(Bot));
     return true;
 #else
@@ -2855,7 +2855,7 @@ const FCoreAthenaBotLandingSpot* FCoreAthenaBotManager::GetPOI(int32_t Index) co
 
 int32_t FCoreAthenaBotManager::CountHuntersOf(const AFortPawn* Target, const FCoreAthenaBotController* Except) const
 {
-    return static_cast<int32_t>(std::count_if(PlayerBots.begin(), PlayerBots.end(), [Target, Except](const auto& Bot) { return Bot.get() != Except && Bot->IsAlive() && Bot->GetHuntTarget() == Target; }));
+    return static_cast<int32_t>(std::count_if(PlayerBots.begin(), PlayerBots.end(), [Target, Except](const auto& Bot) { return Bot.Get() != Except && Bot->IsAlive() && Bot->GetHuntTarget() == Target; }));
 }
 
 void FCoreAthenaBotManager::UpdateFlightPath(float Now)
@@ -2965,7 +2965,7 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
         }
         const bool bWaitsForPlayer = Bot->IsOnPlayersTeam() && HasAlivePlayerOnTeam(GetGameMode(), Bot->GetTeam());
         const bool bLandsWithSquad = PlaylistTeamSize > 1 && (!bSquadsInTeams || Bot->GetSquad() != 0);
-        const uint16_t Squad = SquadKeyOf(Bot.get());
+        const uint16_t Squad = SquadKeyOf(Bot.Get());
         if (const TPair<const FCandidate*, float>* Chosen = bLandsWithSquad ? SquadSpots.Find(Squad) : nullptr)
         {
             const FCoreAthenaBotLandingSpot& Spot = LandingSpots[Chosen->Key->Spot];
@@ -3308,7 +3308,7 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
     // A player's team is out once its players are out too (Core's death handler left its place to its bots then); in a
     // large team game any of the team's players. A teammate waiting to respawn keeps it in, as in AliveTeams (#432).
     const bool bPlayersTeam = Bot->IsOnPlayersTeam() || (HasSquadsInTeams() && HumanTeams().Contains(Bot->GetTeam()));
-    const bool bTeamOut = std::none_of(PlayerBots.begin(), PlayerBots.end(), [Bot](const auto& Other) { return Other.get() != Bot && Other->IsInMatch() && Other->GetTeam() == Bot->GetTeam(); })
+    const bool bTeamOut = std::none_of(PlayerBots.begin(), PlayerBots.end(), [Bot](const auto& Other) { return Other.Get() != Bot && Other->IsInMatch() && Other->GetTeam() == Bot->GetTeam(); })
         && !(bPlayersTeam && HasAlivePlayerOnTeam(Athena, Bot->GetTeam()));
     Bot->OnPossesedPawnDied(KillerState);
     // The killer earned the kill, a player or a bot of another team, once the bus has left: the game state's mutators
@@ -3489,9 +3489,9 @@ TArray<FCoreAthenaBotController*> FCoreAthenaBotManager::TeammatesOf(const FCore
     TArray<FCoreAthenaBotController*> Teammates;
     for (const auto& Other : PlayerBots)
     {
-        if (Other.get() != Bot && Other->IsAlive() && SquadKeyOf(Other.get()) == SquadKeyOf(Bot))
+        if (Other.Get() != Bot && Other->IsAlive() && SquadKeyOf(Other.Get()) == SquadKeyOf(Bot))
         {
-            Teammates.Add(Other.get());
+            Teammates.Add(Other.Get());
         }
     }
     return Teammates;
@@ -3592,7 +3592,7 @@ bool FCoreAthenaBotManager::HasStandingTeammate(const FCoreAthenaBotController* 
     const auto Standing = [](AFortPawn* Pawn) { return Pawn && !Pawn->bIsDBNO && !Pawn->IsDead(); };
     for (const auto& Other : PlayerBots)
     {
-        if (Other.get() != Bot && Other->GetTeam() == Bot->GetTeam() && Standing(reinterpret_cast<AFortPawn*>(Other->GetPawn())))
+        if (Other.Get() != Bot && Other->GetTeam() == Bot->GetTeam() && Standing(reinterpret_cast<AFortPawn*>(Other->GetPawn())))
         {
             return true;
         }
@@ -3762,7 +3762,7 @@ void FCoreAthenaBotManager::UpdatePlayerTeamBots(float Now)
     for (const auto& Bot : PlayerBots)
     {
         const bool bFalling = Bot->GetState() == ECoreAthenaBotState::InAircraft || Bot->GetState() == ECoreAthenaBotState::Skydiving;
-        const uint16_t Key = SquadKeyOf(Bot.get());
+        const uint16_t Key = SquadKeyOf(Bot.Get());
         AFortPlayerPawnAthena* const* Player = Bot->IsOnPlayersTeam() && bFalling ? Jumped.Find(Key) : nullptr;
         if (Player)
         {

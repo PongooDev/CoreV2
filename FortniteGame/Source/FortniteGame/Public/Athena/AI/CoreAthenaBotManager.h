@@ -9,10 +9,9 @@
 #include "Containers/Array.h"
 #include "Containers/Map.h"
 #include "Containers/UnrealString.h"
+#include "Templates/UniquePtr.h"
 
 #include <cstdint>
-// std::unique_ptr: the bots and the manager (Core has no TUniquePtr yet).
-#include <memory>
 
 class ABuildingContainer;
 class AController;
@@ -463,7 +462,7 @@ private:
     FCoreAthenaBotSettings Settings;
     // The players whose fill choice a warmup answer has given (SetFillAnswered).
     TSet<FString> FillAnsweredAccounts;
-    TArray<std::unique_ptr<FCoreAthenaBotController>> PlayerBots;
+    TArray<TUniquePtr<FCoreAthenaBotController>> PlayerBots;
     int32_t NextBotIndex = 0;
     // This match's shuffled order of the name list.
     TArray<int32_t> NameOrder;

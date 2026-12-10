@@ -44,6 +44,11 @@ static constexpr const wchar_t* PhoebeMutatorClassPath = L"/Game/Athena/AI/Phoeb
 // Its child without a team size's tables, Playlist_DefaultSquad's (GameplayMod_Phoebe_DM). Its parent keeps the native
 // class's bBotHostileToHumanPlayersOnly (true: the players against bots playlists'), which this one clears.
 static constexpr const wchar_t* PhoebeDeathmatchMutatorClassPath = L"/Game/Athena/AI/Phoebe/BP_Phoebe_Mutator_DM.BP_Phoebe_Mutator_DM_C";
+// The other mutator of the GameplayMod_Phoebe_DM modifiers (12.10's GameplayMod_Phoebe_DM and _DM_Solo list it after
+// the bots mutator): the bots match's end. Its FortGameModeAthena_CheckWinConditionOnPlayerRemoval (12.00 CL-11556442
+// 0x179BBC0), which RemoveFromAlivePlayers asks the game mode's mutators, ends the match once no player is left with
+// bots in it.
+static constexpr const wchar_t* BotsWinConditionClassPath = L"/Script/FortniteGame.FortAthenaMutator_BotsWinCondition";
 
 static void CheckForBotBrainActivation(AFortGameModeAthena* GameMode)
 {
@@ -270,6 +275,24 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
         if (ModeMutators)
         {
             ModeMutators->AddUnique(reinterpret_cast<UObject*>(Mutator));
+        }
+        // The modifier's win condition with it (CoreV2 #1039): forced without it, on a playlist Epic gave no bots (12.00's
+        // Arena, Playlist_ShowdownAlt_*, whose ModifierList is ShowdownAbilityModifier only), no mutator ended the match
+        // once the players were out or the bots were.
+        UClass* const WinConditionClass = FindObject<UClass>(nullptr, BotsWinConditionClassPath);
+        if (WinConditionClass && UGameplayStatics::GetAllActorsOfClass(GameMode, WinConditionClass).Num() == 0)
+        {
+            AActor* const WinCondition = UGameplayStatics::BeginDeferredActorSpawnFromClass(GameMode, WinConditionClass, SpawnTransform, ESpawnActorCollisionHandlingMethod::AlwaysSpawn, GameState);
+            if (WinCondition)
+            {
+                UGameplayStatics::FinishSpawningActor(WinCondition, SpawnTransform);
+                if (ModeMutators)
+                {
+                    ModeMutators->AddUnique(reinterpret_cast<UObject*>(WinCondition));
+                }
+            }
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Core's forced Phoebe comes with %s, as GameplayMod_Phoebe_DM's mutators do"),
+                WinCondition ? *WinCondition->GetName() : TEXT("no FortAthenaMutator_BotsWinCondition (it didn't spawn)"));
         }
         UObject* Manager = GameMode->GetServerBotManager();
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Core's forced %s %s; the game mode's server bot manager is %s, its spawning policy manager %s (%d polic%s)"),

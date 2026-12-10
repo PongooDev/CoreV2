@@ -3,11 +3,18 @@
 #include "Finder.h"
 #include "HAL/UnrealMemory.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
 
 #include <shellapi.h>
 #include <cstring>
 #include <cwchar>
+
+// Only the lines from the engine's first frame on (CheckServerSwitches, AddSwitch). ApproveServerSwitches and
+// ApproveServerSwitchesBeforeStub run before the engine exists (1.1 to 1.9 load Core before the exe's static
+// initialisers; packed builds before the stub hands over), so they write Core's log directly.
+DEFINE_LOG_CATEGORY_STATIC(LogInit, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogInit)
 
 // FCommandLine's CmdLine buffer (UE 4.16 CommandLine.cpp: TCHAR CmdLine[16384]).
 static constexpr size_t CommandLineCapacity = 16384;
@@ -160,11 +167,11 @@ void FCommandLine::CheckServerSwitches()
     const wchar_t* CommandLine = Get();
     if (CommandLine && HasSwitch(CommandLine, L"nullrhi"))
     {
-        Log::Info(L"FCommandLine: the engine kept -nullrhi without a whitelist change: this exe has no whitelist");
+        UE_LOG(LogInit, Log, TEXT("FCommandLine: the engine kept -nullrhi without a whitelist change: this exe has no whitelist"));
     }
     else
     {
-        Log::Warning(L"FCommandLine: whitelist not found and the engine dropped -nullrhi; -saveddirsuffix may be dropped too");
+        UE_LOG(LogInit, Warning, TEXT("FCommandLine: whitelist not found and the engine dropped -nullrhi; -saveddirsuffix may be dropped too"));
     }
 }
 
@@ -180,9 +187,9 @@ void FCommandLine::AddSwitch(const wchar_t* Switch)
     const size_t Needed = Length + wcslen(Switch) + 2;
     if (Needed >= CommandLineCapacity)
     {
-        Log::Error(L"FCommandLine: no room to restore -{}", Switch);
+        UE_LOG(LogInit, Error, TEXT("FCommandLine: no room to restore -%s"), Switch);
         return;
     }
     swprintf(CommandLine + Length, CommandLineCapacity - Length, L" -%s", Switch);
-    Log::Info(L"FCommandLine: added -{}", Switch);
+    UE_LOG(LogInit, Log, TEXT("FCommandLine: added -%s"), Switch);
 }

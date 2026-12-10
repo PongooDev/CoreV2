@@ -3,7 +3,13 @@
 #include "HAL/IConsoleManager.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
+
+// The packed builds' hooks after PreInit (HookAfterPreInit*, ServerAtStart). HookIdleMode also runs from
+// FEngineLoop::Hook, before the engine exists on 1.1 to 1.9, so it writes Core's log directly.
+DEFINE_LOG_CATEGORY_STATIC(LogInit, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogInit)
 
 // bEngineUp: PreInit has run, so the console manager and its variables exist (a packed build's late hooks).
 static void HookIdleMode(bool bEngineUp)
@@ -55,13 +61,13 @@ void FEngineLoop::HookAfterPreInit()
 {
     if (!Natives::GIsServer || !Natives::GIsClient)
     {
-        Log::Error(L"FEngineLoop: GIsServer or GIsClient not found, the engine stays a client");
+        UE_LOG(LogInit, Error, TEXT("FEngineLoop: GIsServer or GIsClient not found, the engine stays a client"));
     }
     else
     {
         *Natives::GIsServer = true;
         *Natives::GIsClient = false;
-        Log::Info(L"FEngineLoop: GIsServer on, GIsClient off (after PreInit)");
+        UE_LOG(LogInit, Log, TEXT("FEngineLoop: GIsServer on, GIsClient off (after PreInit)"));
     }
 
     HookIdleMode(true);
@@ -71,12 +77,12 @@ void FEngineLoop::HookAfterPreInitUntilStart()
 {
     if (!Natives::GIsServer || !Natives::GIsClient)
     {
-        Log::Error(L"FEngineLoop: GIsServer or GIsClient not found, the engine stays a client");
+        UE_LOG(LogInit, Error, TEXT("FEngineLoop: GIsServer or GIsClient not found, the engine stays a client"));
     }
     else
     {
         *Natives::GIsClient = false;
-        Log::Info(L"FEngineLoop: GIsClient off (after PreInit), GIsServer on once the engine starts");
+        UE_LOG(LogInit, Log, TEXT("FEngineLoop: GIsClient off (after PreInit), GIsServer on once the engine starts"));
     }
 
     HookIdleMode(true);
@@ -87,6 +93,6 @@ void FEngineLoop::ServerAtStart()
     if (Natives::GIsServer)
     {
         *Natives::GIsServer = true;
-        Log::Info(L"FEngineLoop: GIsServer on (engine start)");
+        UE_LOG(LogInit, Log, TEXT("FEngineLoop: GIsServer on (engine start)"));
     }
 }

@@ -6,13 +6,17 @@
 #include "Misc/CoreMisc.h"
 #include "ObjectLayout.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogScriptCore, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogScriptCore)
 
 void UObject::ProcessEvent(UFunction* Function, void* Parms)
 {
     if (!Function)
     {
-        Log::Error(L"ProcessEvent on {} with no function", *GetName());
+        UE_LOG(LogScriptCore, Error, TEXT("ProcessEvent on %s with no function"), *GetName());
         return;
     }
 
@@ -36,6 +40,8 @@ UFunction* UObject::FindFunctionChecked(FName InName) const
     UFunction* Result = FindFunction(InName);
     if (!Result)
     {
+        // Epic's is UE_LOG(LogScriptCore, Fatal, ...); Core's fatal path (Log::Fatal: written, then the process ends) is kept,
+        // as an engine Fatal would go through the build's own crash handling instead.
         Log::Fatal(L"Failed to find function {} in {}", *InName.ToString(), *GetFullName());
     }
 

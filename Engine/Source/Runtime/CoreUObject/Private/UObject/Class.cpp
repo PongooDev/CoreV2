@@ -2,12 +2,15 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectArray.h"
 #include "Finder.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "UObject/UObjectGlobals.h"
 
 #include <shared_mutex>
 #include <unordered_map>
+
+DEFINE_LOG_CATEGORY_STATIC(LogClass, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogClass)
 
 namespace
 {
@@ -157,7 +160,7 @@ UFunction* UClass::AddNativeFunction(const wchar_t* InName, FNativeFuncPtr InPoi
     // Its native's parameters are read through the FFrame (P_GET_*, P_STACK.Locals).
     if (!Finder::ResolveClassFunctionMap() || ((Natives::FFrame_Locals < 0 || !Natives::FFrame_StepExplicitProperty) && !Finder::ResolveScriptFrame()))
     {
-        Log::Error(L"Delegates: Core's native {}::{} can't be added (UClass::FuncMap or FFrame not found)", GetName().ToStdString(), InName);
+        UE_LOG(LogClass, Error, TEXT("Delegates: Core's native %s::%s can't be added (UClass::FuncMap or FFrame not found)"), *GetName(), InName);
         return nullptr;
     }
     if (UFunction* const* Existing = GetFuncMap().Find(FunctionName))
@@ -166,7 +169,7 @@ UFunction* UClass::AddNativeFunction(const wchar_t* InName, FNativeFuncPtr InPoi
         {
             return *Existing;
         }
-        Log::Error(L"Delegates: {} already has a function named {}, Core's native isn't added", GetName().ToStdString(), InName);
+        UE_LOG(LogClass, Error, TEXT("Delegates: %s already has a function named %s, Core's native isn't added"), *GetName(), InName);
         return nullptr;
     }
 
@@ -175,7 +178,7 @@ UFunction* UClass::AddNativeFunction(const wchar_t* InName, FNativeFuncPtr InPoi
     UFunction* Function = NewObject<UFunction>(this, UFunction::StaticClass(), FunctionName, RF_Public | RF_Transient);
     if (!Function)
     {
-        Log::Error(L"Delegates: Core's native {}::{} couldn't be constructed", GetName().ToStdString(), InName);
+        UE_LOG(LogClass, Error, TEXT("Delegates: Core's native %s::%s couldn't be constructed"), *GetName(), InName);
         return nullptr;
     }
     Function->AddToRoot();
@@ -211,8 +214,8 @@ UFunction* UClass::AddNativeFunction(const wchar_t* InName, FNativeFuncPtr InPoi
     Children = Function;
     AddFunctionToFunctionMap(Function, FunctionName);
 
-    Log::Info(L"Delegates: Core's native {}::{} added ({}, {} bytes of parameters)", GetName().ToStdString(), InName,
-        SignatureFunction ? SignatureFunction->GetName().ToStdString() : std::wstring(L"no signature"), static_cast<int32_t>(Function->ParmsSize));
+    UE_LOG(LogClass, Log, TEXT("Delegates: Core's native %s::%s added (%s, %d bytes of parameters)"), *GetName(), InName,
+        SignatureFunction ? *SignatureFunction->GetName() : TEXT("no signature"), static_cast<int32_t>(Function->ParmsSize));
     return Function;
 }
 

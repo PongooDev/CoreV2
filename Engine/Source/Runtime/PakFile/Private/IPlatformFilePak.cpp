@@ -6,10 +6,17 @@
 #include "HAL/PlatformFilemanager.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "Packed.h"
 
 #include <cwchar>
+
+// Only MountServerAssets, which the server runs after PreInit. The signing takeover and its thunks run in CoreRedirect
+// as the stub hands over, before its runtime finders (GMalloc and FMsg::Logf_Internal on 8.51 to 9.30), so they write
+// Core's log directly.
+DEFINE_LOG_CATEGORY_STATIC(LogPakFile, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogPakFile)
 
 // 8.40 (CL-6005771) takes UE 4.24's pak signing: FChunkCacheWorker's constructor (0x2873FD0) empties the chunk
 // hashes when the master signature doesn't decrypt to the SHA-1 of them under the build's key, and
@@ -422,18 +429,18 @@ void FPakPlatformFile::MountServerAssets()
     const FString PakFilename = ProjectPaksDir() + ServerAssetsPakName;
     if (GetFileAttributesW(*PakFilename) == INVALID_FILE_ATTRIBUTES)
     {
-        Log::Info(L"Server assets: no {} installed", ServerAssetsPakName);
+        UE_LOG(LogPakFile, Log, TEXT("Server assets: no %s installed"), ServerAssetsPakName);
         return;
     }
     if (!Finder::ResolvePakPlatformFileMount())
     {
-        Log::Error(L"Server assets: {} is installed, but FPakPlatformFile::Mount wasn't found, so it stays unmounted", ServerAssetsPakName);
+        UE_LOG(LogPakFile, Error, TEXT("Server assets: %s is installed, but FPakPlatformFile::Mount wasn't found, so it stays unmounted"), ServerAssetsPakName);
         return;
     }
     FPakPlatformFile* PakPlatformFile = reinterpret_cast<FPakPlatformFile*>(FPlatformFileManager::Get().FindPlatformFile(GetTypeName()));
     if (!PakPlatformFile)
     {
-        Log::Error(L"Server assets: no pak platform file, so {} stays unmounted", ServerAssetsPakName);
+        UE_LOG(LogPakFile, Error, TEXT("Server assets: no pak platform file, so %s stays unmounted"), ServerAssetsPakName);
         return;
     }
 
@@ -443,7 +450,7 @@ void FPakPlatformFile::MountServerAssets()
     TArray<FString> Pending;
     if (ReadEnginePakRecord(PakPlatformFile, Mounted, Pending) && ContainsName(Mounted, LowerBaseName(ServerAssetsPakName)))
     {
-        Log::Info(L"Server assets: {} ({} bytes) already mounted by the pak-signing takeover", ServerAssetsPakName, PakFileSize(*PakFilename));
+        UE_LOG(LogPakFile, Log, TEXT("Server assets: %s (%lld bytes) already mounted by the pak-signing takeover"), ServerAssetsPakName, PakFileSize(*PakFilename));
         return;
     }
 
@@ -462,10 +469,10 @@ void FPakPlatformFile::MountServerAssets()
 
     if (bMounted)
     {
-        Log::Info(L"Server assets: mounted {} ({} bytes) unsigned (this build rejects its zeroed master signature)", ServerAssetsPakName, PakFileSize(*PakFilename));
+        UE_LOG(LogPakFile, Log, TEXT("Server assets: mounted %s (%lld bytes) unsigned (this build rejects its zeroed master signature)"), ServerAssetsPakName, PakFileSize(*PakFilename));
     }
     else
     {
-        Log::Error(L"Server assets: FPakPlatformFile::Mount refused {}", ServerAssetsPakName);
+        UE_LOG(LogPakFile, Error, TEXT("Server assets: FPakPlatformFile::Mount refused %s"), ServerAssetsPakName);
     }
 }

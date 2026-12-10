@@ -1051,6 +1051,9 @@ namespace Natives
     // FBodyInstance::GetUnrealWorldTransform (8.20 0x2BAC2F0, 8.00 0x2B06090), which FTowhookAttachState's world getter
     // (8.20 0xF57770, 8.00 0xE60900) places the attach point with.
     inline uint8_t* AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SetTowhookAttachStateCall = nullptr;
+    // 12.00 on (CL-11556442 0x242BB98: mov rdx, [rsp+0A0h]) the call passes the TWeakObjectPtr by value; up to 11.50
+    // (CL-11265652 0x2208B4C: lea rdx, [rsp+0A8h]) by reference (#1032).
+    inline bool AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_bComponentByValue = false;
     inline int32_t UPrimitiveComponent_GetBodyInstanceIndex = -1;
     inline FTransform* (*FBodyInstance_GetUnrealWorldTransform)(const void* This, FTransform* Result, bool bWithProjection, bool bForceGlobalPose) = nullptr;
     inline int32_t AFortGameMode_ScoreBuildingConstructionIndex = -1;

@@ -1120,6 +1120,26 @@ bool Finder::KeepsSecondArgument(uintptr_t Function)
     return bKeeps;
 }
 
+bool Finder::LoadsSecondArgumentFromMemory(uintptr_t Function, uintptr_t CallSite)
+{
+    uintptr_t LastWrite = 0;
+    bool bFromMemory = false;
+    ForEachInstruction(Function, [&](uintptr_t Address, const hde64s& Instruction)
+    {
+        if (Address >= CallSite || Address < LastWrite || !(Instruction.flags & F_MODRM))
+        {
+            return;
+        }
+        // mov r64, r/m64 (8B) or lea r64, m (8D) into rdx (reg 2 without REX.R).
+        if ((Instruction.opcode == 0x8B || Instruction.opcode == 0x8D) && Instruction.rex_w && Instruction.modrm_reg == 2 && !Instruction.rex_r)
+        {
+            LastWrite = Address;
+            bFromMemory = Instruction.opcode == 0x8B && Instruction.modrm_mod != 3;
+        }
+    });
+    return bFromMemory;
+}
+
 bool Finder::TakesMemberAddressAt(uintptr_t Function, int32_t Displacement)
 {
     bool bTakes = false;

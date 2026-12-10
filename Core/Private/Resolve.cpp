@@ -17839,10 +17839,14 @@ bool Finder::ResolveOctopusTowhookLive()
     }
 
     Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SetTowhookAttachStateCall = reinterpret_cast<uint8_t*>(StubCalls[0]);
+    // 12.00 on the call takes the hit component's TWeakObjectPtr by value (mov rdx, [rsp+0A0h]), not its address (#1032).
+    Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_bComponentByValue = Finder::LoadsSecondArgumentFromMemory(Override, StubCalls[0]);
     Natives::UPrimitiveComponent_GetBodyInstanceIndex = BodyInstanceIndex;
     Natives::FBodyInstance_GetUnrealWorldTransform = reinterpret_cast<decltype(Natives::FBodyInstance_GetUnrealWorldTransform)>(GetUnrealWorldTransform);
-    Log::Info(L"Finder: AFortOctopusTowhookAttachableProjectile::OnRep_ReplicatedAttachedInfo (slot 0x{:X}, 0x{:X}) attaches the vehicle with a stripped call at 0x{:X}; GetBodyInstance slot 0x{:X}, GetUnrealWorldTransform 0x{:X}",
-        Index, Override - Finder::ImageBase(), StubCalls[0] - Finder::ImageBase(), BodyInstanceIndex, GetUnrealWorldTransform - Finder::ImageBase());
+    Log::Info(L"Finder: AFortOctopusTowhookAttachableProjectile::OnRep_ReplicatedAttachedInfo (slot 0x{:X}, 0x{:X}) attaches the vehicle with a stripped call at 0x{:X} (component by {}); GetBodyInstance slot 0x{:X}, GetUnrealWorldTransform 0x{:X}",
+        Index, Override - Finder::ImageBase(), StubCalls[0] - Finder::ImageBase(),
+        Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_bComponentByValue ? L"value" : L"reference",
+        BodyInstanceIndex, GetUnrealWorldTransform - Finder::ImageBase());
     return true;
 }
 

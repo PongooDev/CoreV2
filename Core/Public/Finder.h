@@ -224,6 +224,10 @@ namespace Finder
     // Whether the function keeps its second argument (rdx) before its first call: mov r64, rdx, or a spill of rdx. A
     // native that gained a parameter in a later build (UFortLevelSaveComponent::LoadPlaysetAsync's playset, 7.10+).
     bool KeepsSecondArgument(uintptr_t Function);
+    // Whether the function's last write to rdx before CallSite loads it from memory (mov rdx, [m64]) rather than taking an
+    // address (lea rdx) or anything else: an 8-byte struct passed by value, where an older build passed its address
+    // (AFortOctopusTowhookAttachableProjectile::OnRep_ReplicatedAttachedInfo's TWeakObjectPtr, 12.00 CL-11556442 0x242BB98).
+    bool LoadsSecondArgumentFromMemory(uintptr_t Function, uintptr_t CallSite);
     // Whether the function takes the address of a member at [reg+Displacement] (lea, disp32): what it hands a helper, a
     // TWeakObjectPtr's Get or IsValid among them. Also add r64, imm32 (Displacement), the object pointer moved onto it.
     bool TakesMemberAddressAt(uintptr_t Function, int32_t Displacement);

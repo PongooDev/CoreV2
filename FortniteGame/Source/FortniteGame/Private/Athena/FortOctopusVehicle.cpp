@@ -8,6 +8,8 @@
 #include "Natives.h"
 #include "ReflectionParams.h"
 
+#include <type_traits>
+
 // FTowhookAttachState keeps the point in the component's body space: the world getter (8.20 CL-5625478 0xF57770)
 // takes Component->GetBodyInstance(NAME_None, true) and its GetUnrealWorldTransform(true, false), and gives nothing
 // for a component without a body.
@@ -75,11 +77,21 @@ void AFortOctopusVehicle::HookCallSites()
     if (Finder::ResolveOctopusTowhookLive())
     {
         Hooks::RedirectCall(L"AFortOctopusTowhookAttachableProjectile::OnRep_ReplicatedAttachedInfo -> AFortOctopusVehicle::SetTowhookAttachState",
-            Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SetTowhookAttachStateCall, reinterpret_cast<void*>(&SetTowhookAttachStateCall));
+            Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SetTowhookAttachStateCall,
+            Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_bComponentByValue
+                ? reinterpret_cast<void*>(&SetTowhookAttachStateCallByValue) : reinterpret_cast<void*>(&SetTowhookAttachStateCall));
     }
 }
 
 void AFortOctopusVehicle::SetTowhookAttachStateCall(AFortOctopusVehicle* This, const TWeakObjectPtr<UPrimitiveComponent>& Component, const FVector& WorldLocation, const FVector& WorldNormal)
+{
+    This->SetTowhookAttachState(Component, WorldLocation, WorldNormal);
+}
+
+// Passed in a register like Epic's by-value TWeakObjectPtr only while it stays an 8-byte trivially copyable struct (#1032).
+static_assert(sizeof(TWeakObjectPtr<UPrimitiveComponent>) == 8 && std::is_trivially_copyable_v<TWeakObjectPtr<UPrimitiveComponent>>);
+
+void AFortOctopusVehicle::SetTowhookAttachStateCallByValue(AFortOctopusVehicle* This, TWeakObjectPtr<UPrimitiveComponent> Component, const FVector& WorldLocation, const FVector& WorldNormal)
 {
     This->SetTowhookAttachState(Component, WorldLocation, WorldNormal);
 }

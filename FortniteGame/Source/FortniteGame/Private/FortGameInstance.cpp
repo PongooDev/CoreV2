@@ -5,11 +5,17 @@
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "Packed.h"
 #include "SidecarSys.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectGlobals.h"
+
+// Init and InitMissed run once the engine is up. Hook runs before it on 1.1 to 1.9 (Core loads before the exe's static
+// initialisers), so its finder lines write Core's log directly.
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 void UFortGameInstance::Init()
 {
@@ -29,8 +35,8 @@ void UFortGameInstance::RestoreServerInit()
     {
         USidecarSys* const Sidecar = NewObject<USidecarSys>(this, USidecarSys::StaticClass());
         SidecarSys = Sidecar;
-        Log::Info(L"UFortGameInstance::Init: the sidecar (USidecarSys) is stripped in this build, restored: {}, its USidecarDss {}",
-            *(Sidecar ? Sidecar->GetName() : FString(L"not made")), Sidecar && Sidecar->SidecarDss ? L"made" : L"none");
+        UE_LOG(LogFort, Log, TEXT("UFortGameInstance::Init: the sidecar (USidecarSys) is stripped in this build, restored: %s, its USidecarDss %s"),
+            *(Sidecar ? Sidecar->GetName() : FString(TEXT("not made"))), Sidecar && Sidecar->SidecarDss ? TEXT("made") : TEXT("none"));
     }
 #endif
 }
@@ -145,11 +151,11 @@ void UFortGameInstance::InitMissed()
     UFortGameInstance* const GameInstance = Engine ? Cast<UFortGameInstance>(static_cast<UGameInstance*>(Engine->GameInstance)) : nullptr;
     if (!GameInstance || !GameInstance->WorldContext)
     {
-        Log::Error(L"UFortGameInstance::Init ran before Core's swap, and there is no game instance to make a dedicated server's");
+        UE_LOG(LogFort, Error, TEXT("UFortGameInstance::Init ran before Core's swap, and there is no game instance to make a dedicated server's"));
         return;
     }
     bInitHooked = true;
     GameInstance->WorldContext->RunAsDedicated = true;
     GameInstance->RestoreServerInit();
-    Log::Info(L"UFortGameInstance::Init ran before Core's swap; its world context runs as a dedicated server's from UEngine::Start");
+    UE_LOG(LogFort, Log, TEXT("UFortGameInstance::Init ran before Core's swap; its world context runs as a dedicated server's from UEngine::Start"));
 }

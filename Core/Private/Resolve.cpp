@@ -23022,6 +23022,9 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
     const ptrdiff_t PickedUpDisplacement = Interface ? PickedUpOffset - (Interface - reinterpret_cast<uint8_t*>(PickupDefault)) : 0;
 
     int32_t CanInteractIndex = -1;
+    // 12.21 (CL-12353830, slot 4 0x1EF9500) starts with a stat scope and a cache refresh, so its checks are 0x73 and
+    // 0x82 bytes in: the wider window is tried only where the first finds nothing.
+    for (const uintptr_t Window : { uintptr_t(0x60), uintptr_t(0xA0) })
     for (int32_t Index = 2; InterfaceVTable && PickedUpDisplacement > 0 && Index < 0x10 && CanInteractIndex < 0; ++Index)
     {
         const uintptr_t Entry = VTableEntry(InterfaceVTable, Index);
@@ -23030,7 +23033,7 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
             continue;
         }
         const uintptr_t EntryEnd = Finder::FunctionEnd(Entry);
-        const uintptr_t ScanEnd = EntryEnd > Entry ? std::min(EntryEnd, Entry + 0x60) : Entry + 0x60;
+        const uintptr_t ScanEnd = EntryEnd > Entry ? std::min(EntryEnd, Entry + Window) : Entry + Window;
         bool bChecksType = false;
         bool bChecksPickedUp = false;
         for (uintptr_t Site = Entry; Site + 6 <= ScanEnd; ++Site)

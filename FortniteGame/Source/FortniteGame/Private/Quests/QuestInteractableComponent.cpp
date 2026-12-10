@@ -237,7 +237,17 @@ void UQuestInteractableComponent::HookVTables()
     UObject* SceneDefault = USceneComponent::StaticClass() ? USceneComponent::StaticClass()->GetDefaultObject(false) : nullptr;
     void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
     void** SceneVTable = SceneDefault ? *reinterpret_cast<void***>(SceneDefault) : nullptr;
-    const TArray<uintptr_t> OnRepBodies = ExecTargets(OnRepReady->GetNativeFunc());
+    TArray<uintptr_t> OnRepBodies = ExecTargets(OnRepReady->GetNativeFunc());
+    // 12.21 (CL-12353830) makes OnRep_Ready's body a jump (0x1C14EC0: jmp 0x1C1F110) and BeginPlay (slot 0x64,
+    // 0x1C01F90) only sets a timer whose callback (0x1C08080) runs that client branch when not the authority; the
+    // server branch there is stripped. The restored server half still runs from BeginPlay, one timer earlier.
+    for (const uintptr_t Body : TArray<uintptr_t>(OnRepBodies))
+    {
+        if (*reinterpret_cast<const uint8_t*>(Body) == 0xE9)
+        {
+            OnRepBodies.AddUnique(Finder::RelativeTarget(Body, 1, 5));
+        }
+    }
     int32_t BeginPlayIndex = -1;
     for (int32_t Index = 1; VTable && SceneVTable && OnRepBodies.Num() > 0 && Index < SceneComponentSlots; ++Index)
     {
@@ -257,6 +267,13 @@ void UQuestInteractableComponent::HookVTables()
         {
             bCallsSuper |= Target == Super;
             bCallsOnRep |= OnRepBodies.Contains(Target);
+        }
+        for (const auto& [Site, Callback] : bCallsSuper && !bCallsOnRep ? Finder::DecodedAddressesTaken(Own) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            for (const auto& [CallbackSite, Target] : Finder::FunctionStart(Callback) == Callback ? Finder::DecodedDirectBranches(Callback) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+            {
+                bCallsOnRep |= OnRepBodies.Contains(Target);
+            }
         }
         if (bCallsSuper && bCallsOnRep)
         {

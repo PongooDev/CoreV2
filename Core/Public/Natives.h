@@ -876,6 +876,9 @@ namespace Natives
     inline ptrdiff_t AFortNavigationGraph_Flags = -1;
     inline ptrdiff_t AFortNavigationGraph_PathSearch = -1;
     inline void (*AFortNavigationGraph_UpdateDirtyBlocks)(AFortNavigationGraph* This) = nullptr;
+    // The game's own AFortNavigationGraph::OnWorldInitialized where the build keeps its body (12.10 CL-11883027
+    // 0x1623B70, 10.40 0x1039480); UFortNavSystem::PrepareBoundsAndUnlock calls it. Null where it is stripped (1.7.2).
+    inline void (*AFortNavigationGraph_OnWorldInitialized)(AFortNavigationGraph* This) = nullptr;
     inline int32_t (*FNavGraphCells_GetCellIndex)(FNavGraphCells* This, const int32_t* Coords) = nullptr;
     inline void* (*FNavGraphPathSearch_Construct)(void* This, AFortNavigationGraph* Graph) = nullptr;
     // The game's terrain loader, which AFortNavigationGraph::OnWorldInitialized calls (6.02 CL-4461277 0xAD4620 from

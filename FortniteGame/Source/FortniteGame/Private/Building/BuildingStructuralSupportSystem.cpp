@@ -192,7 +192,10 @@ void UBuildingStructuralSupportSystem::InitializeGrid(const FVector* GridCenter,
 #if WITH_SERVER_CODE
     FVector GridOrigin;
     int32_t GridSize[3] = {};
-    if (!NavGraph && GetGrid(GridOrigin, GridSize))
+    // Core's graph from the grid's layout on, for the builds that strip Epic's AFortNavigationGraph::OnWorldInitialized
+    // (the buildings registered from here fill its cells). Where the build keeps it, the graph waits for it: it lays the
+    // cells out and links the support system itself, and returns at once if they already are.
+    if (!NavGraph && !AFortNavigationGraph::IsOnWorldInitializedIntact() && GetGrid(GridOrigin, GridSize))
     {
         UWorld* World = GetWorld();
         if (AFortNavigationGraph* Graph = AFortNavigationGraph::FindOrSpawn(World ? World : static_cast<UWorld*>(GWorld)))

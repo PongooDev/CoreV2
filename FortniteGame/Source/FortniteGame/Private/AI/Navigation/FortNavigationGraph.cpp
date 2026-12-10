@@ -224,6 +224,35 @@ static bool IsAligned(float Value, float Step)
     return FMath::Abs(Value - FMath::RoundHalfFromZero(Value / Step) * Step) <= 1.0f;
 }
 
+// AFortNavigationGraph::OnWorldInitialized, the function that logs its own time, where its body is there: it builds every
+// block's links itself (12.10 CL-11883027 0x1623B70 calls the block link builder 0x1625CF0 for each block, the one
+// UpdateDirtyBlocks 0x16339B0 calls). 1.7.2 keeps only the string.
+static uintptr_t FindOnWorldInitialized(uintptr_t BuildBlockLinks)
+{
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(L"AFortNavigationGraph::OnWorldInitialized time:%.3fms memory:%.1fkB");
+    const uintptr_t Function = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+    if (!Function || !BuildBlockLinks)
+    {
+        return 0;
+    }
+    std::vector<std::pair<uintptr_t, uintptr_t>> Chunks = Finder::FunctionChunks(Function);
+    if (Chunks.empty())
+    {
+        Chunks.emplace_back(Function, Finder::FunctionEnd(Function));
+    }
+    for (const auto& [Begin, End] : Chunks)
+    {
+        for (const auto& [Site, Target] : End > Begin ? Finder::DirectCalls(Begin, End) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Target == BuildBlockLinks)
+            {
+                return Function;
+            }
+        }
+    }
+    return 0;
+}
+
 bool AFortNavigationGraph::ResolveNatives()
 {
     if (Natives::AFortNavigationGraph_UpdateDirtyBlocks)
@@ -383,6 +412,14 @@ bool AFortNavigationGraph::ResolveNatives()
     UE_LOG(LogFortNavigation, Log, TEXT("Finder: AFortNavigationGraph cells +0x%llX, block links +0x%llX, dirty blocks +0x%llX, flags +0x%llX, path search +0x%llX; support grid size +0x%llX, origin +0x%llX"),
         Natives::AFortNavigationGraph_Cells, Natives::AFortNavigationGraph_BlockLinks, Natives::AFortNavigationGraph_DirtyBlocks, Natives::AFortNavigationGraph_Flags, Natives::AFortNavigationGraph_PathSearch,
         Natives::UBuildingStructuralSupportSystem_GridSize, Natives::UBuildingStructuralSupportSystem_GridOrigin);
+    const uintptr_t OnWorldInitialized = FindOnWorldInitialized(BuildBlockLinks);
+    Natives::AFortNavigationGraph_OnWorldInitialized = reinterpret_cast<decltype(Natives::AFortNavigationGraph_OnWorldInitialized)>(OnWorldInitialized);
+    if (OnWorldInitialized)
+    {
+        UE_LOG(LogFortNavigation, Log, TEXT("Finder: AFortNavigationGraph::OnWorldInitialized 0x%llX is the game's own (it builds the block links), so it lays the graph out"), OnWorldInitialized - Finder::ImageBase());
+        return true;
+    }
+    UE_LOG(LogFortNavigation, Log, TEXT("Finder: AFortNavigationGraph::OnWorldInitialized not found or stripped, Core lays the graph out"));
     // Looked for with the rest (it needs the cells' offset), so a server's start shows whether the game's loader is used.
     ResolveTerrainLoader();
     return true;
@@ -491,6 +528,11 @@ AFortNavigationGraph* AFortNavigationGraph::FindOrSpawn(UWorld* World)
 #else
     return nullptr;
 #endif
+}
+
+bool AFortNavigationGraph::IsOnWorldInitializedIntact()
+{
+    return Natives::AFortNavigationGraph_OnWorldInitialized != nullptr;
 }
 
 bool AFortNavigationGraph::AreCellsInitialized() const
@@ -800,6 +842,20 @@ int32_t AFortNavigationGraph::DecodeTerrainCells(UWorld* World)
 void AFortNavigationGraph::OnWorldInitialized()
 {
 #if WITH_SERVER_CODE
+    // Where the build keeps Epic's, it is the whole of it: UFortNavSystem::PrepareBoundsAndUnlock calls it (12.10
+    // 0x15F1BA0). Its body runs only while the cells aren't laid out (BlockCells.Num() <= 0): their layout over the
+    // support grid's GridBounds widened to the loaded levels' terrain, the terrain's cells, the support system's
+    // NavGraph and its buildings (0x1B2F020), every block's links, the path search, the nav areas' costs from the
+    // FortNavSystem's NavArea classes, and the terrain's nav links (STAT_NavGraphTerrainLinks: an AFortNavLinkContainer
+    // of UFortStaticMeshLinkComponent, 0x160DBA0). Core's copy below is for the builds that strip it (1.7.2).
+    if (Natives::AFortNavigationGraph_OnWorldInitialized)
+    {
+        const double Started = FPlatformTime::Seconds();
+        Natives::AFortNavigationGraph_OnWorldInitialized(this);
+        LogWorldInitialized(L"the game's OnWorldInitialized", (FPlatformTime::Seconds() - Started) * 1000.0);
+        return;
+    }
+
     UWorld* World = GetWorld();
     if (!World || !AreCellsInitialized() || !Natives::AFortNavigationGraph_UpdateDirtyBlocks)
     {
@@ -848,6 +904,26 @@ void AFortNavigationGraph::OnWorldInitialized()
     }
     UE_LOG(LogNavigation, Log, TEXT("AFortNavigationGraph::OnWorldInitialized time:%.3fms memory:%.1fkB"), ElapsedMs, static_cast<double>(Bytes) / 1024.0);
 #endif
+}
+
+void AFortNavigationGraph::LogWorldInitialized(const wchar_t* By, double ElapsedMs) const
+{
+    if (!AreCellsInitialized())
+    {
+        UE_LOG(LogFortNavigation, Warning, TEXT("AFortNavigationGraph: %s left no cells"), By);
+        return;
+    }
+    const FNavGraphCells& Grid = Cells;
+    int32_t BuiltBlocks = 0;
+    int32_t NumLinks = 0;
+    for (const TArray<uint32_t>& BlockLinkList : static_cast<const TArray<TArray<uint32_t>>&>(BlockLinks))
+    {
+        BuiltBlocks += BlockLinkList.Num() > 0 ? 1 : 0;
+        NumLinks += BlockLinkList.Num();
+    }
+    UE_LOG(LogFortNavigation, Log, TEXT("AFortNavigationGraph: %s laid out origin (%d, %d, %d) size %dx%dx%d, %d blocks of %d cells, %d cells, %d links in %d blocks, path search %s%s"),
+        By, Grid.Origin[0], Grid.Origin[1], Grid.Origin[2], Grid.Size[0], Grid.Size[1], Grid.Size[2], Grid.NumBlocks, Grid.CellsPerBlock, Grid.Cells.Num(), NumLinks, BuiltBlocks,
+        PathSearch ? TEXT("made") : TEXT("missing"), *(ElapsedMs >= 0.0 ? FString::Printf(TEXT(" (%.3fms)"), ElapsedMs) : FString()));
 }
 
 FString AFortNavigationGraph::DescribeCellAt(const FVector& Location, bool& bOutBuilt) const

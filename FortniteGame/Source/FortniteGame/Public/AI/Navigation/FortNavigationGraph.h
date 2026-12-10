@@ -65,8 +65,13 @@ public:
     static AFortNavigationGraph* FindOrSpawn(UWorld* World);
     static bool ResolveNatives();
 
+    // Whether the build keeps the body of Epic's OnWorldInitialized, which lays the cells out itself (ResolveNatives).
+    static bool IsOnWorldInitializedIntact();
+
     bool InitializeCells(UBuildingStructuralSupportSystem* SupportSystem);
     void OnWorldInitialized();
+    // Core's log line for the graph the world's initialization built: its cells, blocks and links (ElapsedMs < 0: no time).
+    void LogWorldInitialized(const wchar_t* By, double ElapsedMs) const;
 
     // Core's diagnostics (#408): the graph cell under Location, as "(x, y, z) ..." with whether it lies outside the grid,
     // in a block the graph never built, or in a built block and with which links. bOutBuilt is true only for a built block.

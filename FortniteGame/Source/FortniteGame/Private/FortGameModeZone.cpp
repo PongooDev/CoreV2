@@ -383,8 +383,9 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
     // never projected onto FortNavMesh-Husk, on 6.31 and 7.00 either way, had a navmesh with no geometry to build on:
     // the static meshes' missing navigation collision, UNavCollision::CreateOnServer.) 21.40 has
     // GridNavBounds and ShouldAddGridNavBound; which UniqueID Epic gives the grid's bounds isn't known: the support
-    // system's (one no volume has). The graph's OnWorldInitialized it runs returns at once, its cells being laid out
-    // (Core's, from the grid, 6.31 0xB80AEB), so Core's own below still loads the terrain.
+    // system's (one no volume has). It also runs the graph's OnWorldInitialized (12.10 0x15F1BA0), which lays the
+    // graph out itself wherever the build keeps its body: Core then leaves the cells to it (AFortNavigationGraph::
+    // IsOnWorldInitializedIntact), and Core's own copy runs only where it is stripped.
     bool bPreparedBounds = false;
     UFortNavSystem* const FortNavSys = NavSys ? Cast<UFortNavSystem>(reinterpret_cast<UObject*>(NavSys)) : nullptr;
     FBox GridBounds;
@@ -567,7 +568,17 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         UE_LOG(LogNavigation, Log, TEXT("Navmesh RebuildAll time:%.3fms"), NowMs() - Started);
     }
 
-    if (AFortNavigationGraph* NavGraph = AFortNavigationGraph::GetCurrent(World))
+    // PrepareBoundsAndUnlock has run the graph's OnWorldInitialized where the build keeps Epic's. Without it, the graph
+    // is the one Core spawned at the grid's layout or, where Epic's lays the graph out, the one spawned with the missing
+    // navigation data above (FindOrSpawn spawns it if not).
+    if (bPreparedBounds && AFortNavigationGraph::IsOnWorldInitializedIntact())
+    {
+        if (AFortNavigationGraph* NavGraph = AFortNavigationGraph::GetCurrent(World))
+        {
+            NavGraph->LogWorldInitialized(L"UFortNavSystem::PrepareBoundsAndUnlock's OnWorldInitialized", -1.0);
+        }
+    }
+    else if (AFortNavigationGraph* NavGraph = AFortNavigationGraph::IsOnWorldInitializedIntact() ? AFortNavigationGraph::FindOrSpawn(World) : AFortNavigationGraph::GetCurrent(World))
     {
         NavGraph->OnWorldInitialized();
     }

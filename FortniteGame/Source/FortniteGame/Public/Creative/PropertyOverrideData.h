@@ -198,3 +198,35 @@ private:
     static inline UClass* ReplProviderInterface = nullptr;
     static inline int32_t GetPropertyOverrideReplIndex = -1;
 };
+
+// 21.40's UFortPropertyOverrideRedirects row (0x50): a property override saved under an older scope and name, and the
+// ones it is read as now.
+struct FPropertyOverrideRedirect
+{
+    FString ClassName;
+    FString OldPropertyScope;
+    FString OldPropertyName;
+    FString NewPropertyScope;
+    FString NewPropertyName;
+};
+
+// Epic's redirects for property overrides saved under older names (the class is in 11.21, 11.31 and 12.00's names). 11.20
+// moved the island settings from the CreativeMutator_<X> mutators onto the player settings components
+// (FortPlayerSettingsComponentBase:StartingShield for CreativeMutator_HealthAndShield:StartingShield), and the island
+// list's SetPropertyOverrides drops every key that isn't one of its knobs'. Nothing in 12.00 or 12.10 reads a redirects
+// object and no asset of one is in the paks (Epic's servers had it), so Core makes the rows from the island's own knobs.
+class UFortPropertyOverrideRedirects : public UObject
+{
+    DefineUnrealClass(UFortPropertyOverrideRedirects, FortniteGame)
+
+public:
+    // Best guess of Epic's (21.40 vslot 86: ApplyPropertyOverrideRedirect(const FString&, const FString&,
+    // FPropertyOverrideData&, FPropertyOverrideData&, int32&)), on the saved settings by scoped key instead of an
+    // FPropertyOverrideData: each key UserOptions has no knob for is read under the knob its row names, unless the island
+    // already has that one. OutRedirected names the moved keys ("old -> new"). Called on the class default object.
+    void ApplyPropertyOverrideRedirect(const FString& ClassName, const UPlaylistUserOptions* UserOptions, TMap<FString, FString>& InOutPropertyOverrides,
+        int32_t& OutNumRedirected, FString& OutRedirected) const;
+
+    // The class default object, or nullptr on a build without the class (before 11.20).
+    static const UFortPropertyOverrideRedirects* Get();
+};

@@ -1092,3 +1092,124 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
         ApplyToTarget - Base, ApplyToObject - Base, ImportPropertyData - Base, Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset);
 #endif
 }
+
+// The island settings 11.20 gave a new name as well as a new scope (FModel, 12.00 CL-11556442: the knob's OptionKey against
+// the saved key of an 11.11 island). The new scope is read from the knob; only the names can't be, the old mutators'
+// properties having no link to the knobs that replaced them. Same values on both sides: MaximumResources is the count
+// (Knob_Device_TeamSettings_MaxResources 0..2000), HarvestRateMutliplier the multiplier (0x..10x), NameplateDisplayMode
+// 0 team only, 1 always show, 2 always hide, taken to be the byte enum AFortAthenaMutator_NamePlate::DisplayMode had (both
+// are one byte in 21.40; 11.11's enum not checked).
+// CreativeMutator_Minigame_BlockBuilding:bBlockBuilding has no row: 11.20's MinigameAllowBuilding_UserKnob (AllowBuilding)
+// is a four-way enum, not the bool.
+struct FRenamedIslandSetting
+{
+    const wchar_t* OldPropertyScope;
+    const wchar_t* OldPropertyName;
+    const wchar_t* NewPropertyName;
+};
+
+static constexpr FRenamedIslandSetting RenamedIslandSettings[] = {
+    { L"CreativeMutator_MaxWorldResource", L"MaxWorldResources", L"MaximumResources" },
+    { L"CreativeMutator_HarvestRate", L"ResourcesEarnedMultiplier", L"HarvestRateMutliplier" },
+    { L"CreativeMutator_NamePlates", L"DisplayMode", L"NameplateDisplayMode" },
+};
+
+// Core's stand-in for the rows Epic's redirects asset held (21.40: PropertyOverrideRedirects, bucketed by
+// ProcessPropertyOverrideRedirects): every knob's property under any older scope, then the renamed ones. A name two knobs
+// share gets no row (Epic's ProcessPropertyOverrideRedirects refuses a doubled one too).
+static TArray<FPropertyOverrideRedirect> MakeKnobRedirects(const FString& ClassName, const UPlaylistUserOptions* UserOptions, TSet<FString>& OutKnobKeys)
+{
+    TMap<FString, FPropertyOverrideRedirect> ByName;
+    TSet<FString> Doubled;
+    for (const UPlaylistUserOptionBase* const Option : UserOptions->Options)
+    {
+        FString NewPropertyScope;
+        FString NewPropertyName;
+        const FString KnobKey = Option ? Option->GetOptionKey(true) : FString();
+        OutKnobKeys.Add(KnobKey);
+        if (!KnobKey.Split(L":", &NewPropertyScope, &NewPropertyName) || NewPropertyName.IsEmpty())
+        {
+            continue;
+        }
+        if (ByName.Contains(NewPropertyName))
+        {
+            Doubled.Add(NewPropertyName);
+            continue;
+        }
+        ByName.Add(NewPropertyName, FPropertyOverrideRedirect{ ClassName, FString(), NewPropertyName, NewPropertyScope, NewPropertyName });
+    }
+    for (const FString& Name : Doubled)
+    {
+        ByName.Remove(Name);
+    }
+    TArray<FPropertyOverrideRedirect> Redirects;
+    for (const FRenamedIslandSetting& Renamed : RenamedIslandSettings)
+    {
+        if (const FPropertyOverrideRedirect* const Knob = ByName.Find(FString(Renamed.NewPropertyName)))
+        {
+            Redirects.Add(FPropertyOverrideRedirect{ ClassName, FString(Renamed.OldPropertyScope), FString(Renamed.OldPropertyName), Knob->NewPropertyScope, Knob->NewPropertyName });
+        }
+    }
+    for (const TPair<FString, FPropertyOverrideRedirect>& Knob : ByName)
+    {
+        Redirects.Add(Knob.Value);
+    }
+    return Redirects;
+}
+
+const UFortPropertyOverrideRedirects* UFortPropertyOverrideRedirects::Get()
+{
+    UClass* const Class = StaticClass();
+    return Class ? static_cast<const UFortPropertyOverrideRedirects*>(Class->GetDefaultObject()) : nullptr;
+}
+
+void UFortPropertyOverrideRedirects::ApplyPropertyOverrideRedirect(const FString& ClassName, const UPlaylistUserOptions* UserOptions,
+    TMap<FString, FString>& InOutPropertyOverrides, int32_t& OutNumRedirected, FString& OutRedirected) const
+{
+    OutNumRedirected = 0;
+    if (!UserOptions)
+    {
+        return;
+    }
+    TSet<FString> KnobKeys;
+    const TArray<FPropertyOverrideRedirect> Redirects = MakeKnobRedirects(ClassName, UserOptions, KnobKeys);
+    TArray<FString> OldKeys;
+    for (const TPair<FString, FString>& PropertyOverride : InOutPropertyOverrides)
+    {
+        if (!KnobKeys.Contains(PropertyOverride.Key))
+        {
+            OldKeys.Add(PropertyOverride.Key);
+        }
+    }
+    for (const FString& OldKey : OldKeys)
+    {
+        FString OldPropertyScope;
+        FString OldPropertyName = OldKey;
+        OldKey.Split(L":", &OldPropertyScope, &OldPropertyName);
+        const FPropertyOverrideRedirect* Found = nullptr;
+        for (const FPropertyOverrideRedirect& Redirect : Redirects)
+        {
+            // A row with no old scope takes the name from any scope the knobs don't use.
+            if (Redirect.OldPropertyName == OldPropertyName && (Redirect.OldPropertyScope.IsEmpty() || Redirect.OldPropertyScope == OldPropertyScope))
+            {
+                Found = &Redirect;
+                break;
+            }
+        }
+        if (!Found)
+        {
+            continue;
+        }
+        const FString NewKey = FString::Printf(L"%s:%s", *Found->NewPropertyScope, *Found->NewPropertyName);
+        // The island's own value under the new key (saved on 11.20+ after the old one) wins.
+        if (InOutPropertyOverrides.Contains(NewKey))
+        {
+            continue;
+        }
+        const FString Value = *InOutPropertyOverrides.Find(OldKey);
+        InOutPropertyOverrides.Remove(OldKey);
+        InOutPropertyOverrides.Add(NewKey, Value);
+        OutRedirected += FString::Printf(L"%s%s -> %s", OutNumRedirected == 0 ? L"" : L", ", *OldKey, *NewKey);
+        ++OutNumRedirected;
+    }
+}

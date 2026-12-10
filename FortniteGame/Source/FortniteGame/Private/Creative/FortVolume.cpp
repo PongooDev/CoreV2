@@ -330,20 +330,41 @@ void UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation()
     const FPropertyOverrideData& Saved = GetMember_LinkedVolumeProperties();
     for (const FPropertyOverrideMk2& PropertyOverride : Saved.PropertyOverrides)
     {
-        const FString ScopedName = PropertyOverride.GetScopedName();
-        if (!RuntimeOptions || RuntimeOptions->IsMatchmakingKnobEnabled(ScopedName))
-        {
-            Settings.Add(ScopedName, PropertyOverride.PropertyData);
-        }
+        Settings.Add(PropertyOverride.GetScopedName(), PropertyOverride.PropertyData);
     }
     UFortMutatorListComponent* const List = static_cast<UFortMutatorListComponent*>(Lists[0]);
+    const UPlaylistUserOptions* const Knobs = UFortMutatorListComponent::HasUserOptions() ? static_cast<UPlaylistUserOptions*>(List->UserOptions) : nullptr;
+
+    // #1028: an island saved before 11.20 has its settings under the old CreativeMutator_<X>:<Name> keys, which 11.20+'s
+    // SetPropertyOverrides drops (it takes only the island knobs' scoped keys). Best guess of Epic's place: the saved
+    // overrides read through UFortPropertyOverrideRedirects as they load, before they reach the list. Builds before
+    // 11.20 have no redirects class, and their knobs (if any) still use the old keys, so nothing moves there.
+    int32_t Redirected = 0;
+    FString RedirectedNames;
+    if (const UFortPropertyOverrideRedirects* const Redirects = Knobs ? UFortPropertyOverrideRedirects::Get() : nullptr)
+    {
+        Redirects->ApplyPropertyOverrideRedirect(List->GetClass()->GetName(), Knobs, Settings, Redirected, RedirectedNames);
+    }
+    if (RuntimeOptions)
+    {
+        TArray<FString> Disabled;
+        for (const TPair<FString, FString>& Setting : Settings)
+        {
+            if (!RuntimeOptions->IsMatchmakingKnobEnabled(Setting.Key))
+            {
+                Disabled.Add(Setting.Key);
+            }
+        }
+        for (const FString& Key : Disabled)
+        {
+            Settings.Remove(Key);
+        }
+    }
     List->SetPropertyOverrides(Settings);
     Log::Info(L"Creative: {}'s settings machine gives the island its {} saved setting(s)", Volume->GetName().ToStdString(), Settings.Num());
 
-    // #979/#960: 11.20+'s SetPropertyOverrides drops every saved setting whose key isn't one of the island knobs' scoped
-    // keys (11.31: 48 saved, 7 taken on the reporter's islands). Name the dropped ones, so a live log shows whether
-    // they are an older build's keys or this island's own.
-    const UPlaylistUserOptions* const Knobs = UFortMutatorListComponent::HasUserOptions() ? static_cast<UPlaylistUserOptions*>(List->UserOptions) : nullptr;
+    // #979/#960: name the saved settings 11.20+'s SetPropertyOverrides still drops (no knob for them, even after the
+    // redirects), so a live log shows which of an island's settings don't load.
     if (!Knobs)
     {
         return;
@@ -366,7 +387,12 @@ void UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation()
             ++DroppedCount;
         }
     }
-    if (DroppedCount > 0)
+    if (Redirected > 0)
+    {
+        Log::Info(L"Creative: {}'s island: {} old setting(s) carried over to the knobs' names, {} still dropped{}{} (carried over: {})", Volume->GetName().ToStdString(),
+            Redirected, DroppedCount, DroppedCount > 0 ? L": " : L"", Dropped.ToStdString(), RedirectedNames.ToStdString());
+    }
+    else if (DroppedCount > 0)
     {
         Log::Warning(L"Creative: {}'s island knobs {} ({} options) have no option for {} of its saved settings, which the build's SetPropertyOverrides drops: {}",
             Volume->GetName().ToStdString(), Knobs->GetName().ToStdString(), KnobKeys.Num(), DroppedCount, Dropped.ToStdString());

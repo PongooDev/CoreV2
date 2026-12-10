@@ -18,12 +18,9 @@
 
 #include <cmath>
 
-namespace
-{
-    // The world whose placed vending machines SpawnVendingMachines set up: the machines it brings in later get theirs as
-    // they begin play (SetUpLateVendingMachine).
-    TWeakObjectPtr<UWorld> VendingWorld;
-}
+// The world whose placed vending machines SpawnVendingMachines set up: the machines it brings in later get theirs as
+// they begin play (SetUpLateVendingMachine).
+static TWeakObjectPtr<UWorld> VendingWorld;
 
 bool AFortAthenaMapInfo::HasLlamas()
 {
@@ -86,50 +83,47 @@ AFortAthenaSupplyDrop* AFortAthenaMapInfo::SpawnSupplyDropAtLocation(const FVect
     return Natives::AFortAthenaMapInfo_SpawnSupplyDropAtLocation ? Natives::AFortAthenaMapInfo_SpawnSupplyDropAtLocation(this, Location, Rotation, SupplyDropClass, TraceStartZ, TraceEndZ) : nullptr;
 }
 
-namespace
+// The colliding bounds of the map's water (_WaterMeshBlueprintMaster_C: Loot Lake, the rivers and the sea). Its
+// collision only overlaps, so the drops' ground trace goes through it to the bed below.
+static TArray<FBox> FindWaterBounds(UWorld* World)
 {
-    // The colliding bounds of the map's water (_WaterMeshBlueprintMaster_C: Loot Lake, the rivers and the sea). Its
-    // collision only overlaps, so the drops' ground trace goes through it to the bed below.
-    TArray<FBox> FindWaterBounds(UWorld* World)
+    TArray<FBox> Water;
+    UClass* WaterClass = FindObject<UClass>(nullptr, L"/Game/Packages/DS_Fortnite_Terrain_NoLOD/Blueprints/_WaterMeshBlueprintMaster._WaterMeshBlueprintMaster_C");
+    for (TObjectIterator<AActor> It; WaterClass && It; ++It)
     {
-        TArray<FBox> Water;
-        UClass* WaterClass = FindObject<UClass>(nullptr, L"/Game/Packages/DS_Fortnite_Terrain_NoLOD/Blueprints/_WaterMeshBlueprintMaster._WaterMeshBlueprintMaster_C");
-        for (TObjectIterator<AActor> It; WaterClass && It; ++It)
+        AActor* Actor = *It;
+        if (Actor->GetWorld() != World || Actor->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || !Actor->IsA(WaterClass))
         {
-            AActor* Actor = *It;
-            if (Actor->GetWorld() != World || Actor->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || !Actor->IsA(WaterClass))
-            {
-                continue;
-            }
-            FVector Origin;
-            FVector Extent;
-            Actor->GetActorBounds(true, Origin, Extent);
-            if (Extent.X > 0.0f && Extent.Y > 0.0f)
-            {
-                Water.Emplace(Origin - Extent, Origin + Extent);
-            }
+            continue;
         }
-        return Water;
+        FVector Origin;
+        FVector Extent;
+        Actor->GetActorBounds(true, Origin, Extent);
+        if (Extent.X > 0.0f && Extent.Y > 0.0f)
+        {
+            Water.Emplace(Origin - Extent, Origin + Extent);
+        }
     }
+    return Water;
+}
 
-    // Whether the first thing a trace down from Location hits is the island's landscape, above the water: what the drop's
-    // ground trace would put the llama on. Not a tree top, a roof, Loot Lake's surface (BP_Athena_Water_C blocks) or a
-    // river's bed.
-    bool IsOpenGround(UObject* WorldContextObject, const FVector& Location, UClass* LandscapeClass, const TArray<FBox>& Water)
+// Whether the first thing a trace down from Location hits is the island's landscape, above the water: what the drop's
+// ground trace would put the llama on. Not a tree top, a roof, Loot Lake's surface (BP_Athena_Water_C blocks) or a
+// river's bed.
+static bool IsOpenGround(UObject* WorldContextObject, const FVector& Location, UClass* LandscapeClass, const TArray<FBox>& Water)
+{
+    FVector Ground;
+    UObject* GroundActor = nullptr;
+    UObject* GroundComponent = nullptr;
+    if (!UKismetSystemLibrary::LineTraceSingle(WorldContextObject, Location, FVector(Location.X, Location.Y, Location.Z - 200000.0f), 0, false, false, Ground, GroundActor, GroundComponent)
+        || !GroundActor || !GroundActor->IsA(LandscapeClass))
     {
-        FVector Ground;
-        UObject* GroundActor = nullptr;
-        UObject* GroundComponent = nullptr;
-        if (!UKismetSystemLibrary::LineTraceSingle(WorldContextObject, Location, FVector(Location.X, Location.Y, Location.Z - 200000.0f), 0, false, false, Ground, GroundActor, GroundComponent)
-            || !GroundActor || !GroundActor->IsA(LandscapeClass))
-        {
-            return false;
-        }
-        return !Water.ContainsByPredicate([&Ground](const FBox& Body)
-        {
-            return Ground.X > Body.Min.X && Ground.X < Body.Max.X && Ground.Y > Body.Min.Y && Ground.Y < Body.Max.Y && Ground.Z < Body.Max.Z;
-        });
+        return false;
     }
+    return !Water.ContainsByPredicate([&Ground](const FBox& Body)
+    {
+        return Ground.X > Body.Min.X && Ground.X < Body.Max.X && Ground.Y > Body.Min.Y && Ground.Y < Body.Max.Y && Ground.Z < Body.Max.Z;
+    });
 }
 
 void AFortAthenaMapInfo::SpawnLlamas()

@@ -25,100 +25,97 @@
 #include "TimerManager.h"
 #include "UObject/Class.h"
 
-namespace
+static constexpr float RadiansToDegrees = 180.0f / 3.1415926535897932f;
+static constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
+// The constructor's WinningTeam (0xD22B42: mov dword ptr [rbx+384h], 67h): no team has won.
+static constexpr int32_t NoWinningTeam = 103;
+// How often a team's CheckHealthThreshold looks at its mascot. The build keeps the timer's handle in the team state
+// (CheckHealthThreshold clears it), not the rate it was set with; once a second is Core's.
+static constexpr float HealthCheckRate = 1.0f;
+
+static AFortGameStateAthena* GameStateOf(AFortGameModeAthena* GameMode)
 {
-    constexpr float RadiansToDegrees = 180.0f / 3.1415926535897932f;
-    constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
-    // The constructor's WinningTeam (0xD22B42: mov dword ptr [rbx+384h], 67h): no team has won.
-    constexpr int32_t NoWinningTeam = 103;
-    // How often a team's CheckHealthThreshold looks at its mascot. The build keeps the timer's handle in the team state
-    // (CheckHealthThreshold clears it), not the rate it was set with; once a second is Core's.
-    constexpr float HealthCheckRate = 1.0f;
+    UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
+    return World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+}
 
-    AFortGameStateAthena* GameStateOf(AFortGameModeAthena* GameMode)
-    {
-        UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
-        return World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    }
+static FVector FlightEnd(const FAircraftFlightInfo& Flight)
+{
+    const FRotator Rotation = Flight.FlightStartRotation;
+    const float Distance = Flight.FlightSpeed * Flight.TimeTillFlightEnd;
+    const FVector Start = Flight.FlightStartLocation;
+    return FVector(Start.X + FMath::Cos(Rotation.Yaw * DegreesToRadians) * Distance, Start.Y + FMath::Sin(Rotation.Yaw * DegreesToRadians) * Distance, Start.Z);
+}
 
-    FVector FlightEnd(const FAircraftFlightInfo& Flight)
+// The island's ground under Location: the landscape the first blocking hits down from high over it reach. Hits on
+// anything else (6.30's floating island over Loot Lake, a roof, a tree) are traced through. False when there is no
+// landscape under it (open water).
+static bool GroundUnder(UObject* WorldContext, const FVector& Location, FVector& OutGround)
+{
+    float StartZ = 30000.0f;
+    for (int32_t Attempt = 0; Attempt < 8; ++Attempt)
     {
-        const FRotator Rotation = Flight.FlightStartRotation;
-        const float Distance = Flight.FlightSpeed * Flight.TimeTillFlightEnd;
-        const FVector Start = Flight.FlightStartLocation;
-        return FVector(Start.X + FMath::Cos(Rotation.Yaw * DegreesToRadians) * Distance, Start.Y + FMath::Sin(Rotation.Yaw * DegreesToRadians) * Distance, Start.Z);
-    }
-
-    // The island's ground under Location: the landscape the first blocking hits down from high over it reach. Hits on
-    // anything else (6.30's floating island over Loot Lake, a roof, a tree) are traced through. False when there is no
-    // landscape under it (open water).
-    bool GroundUnder(UObject* WorldContext, const FVector& Location, FVector& OutGround)
-    {
-        float StartZ = 30000.0f;
-        for (int32_t Attempt = 0; Attempt < 8; ++Attempt)
+        FVector Hit;
+        UObject* HitActor = nullptr;
+        UObject* HitComponent = nullptr;
+        if (!UKismetSystemLibrary::LineTraceSingle(WorldContext, FVector(Location.X, Location.Y, StartZ), FVector(Location.X, Location.Y, -5000.0f), 0, false, true, Hit, HitActor, HitComponent))
         {
-            FVector Hit;
-            UObject* HitActor = nullptr;
-            UObject* HitComponent = nullptr;
-            if (!UKismetSystemLibrary::LineTraceSingle(WorldContext, FVector(Location.X, Location.Y, StartZ), FVector(Location.X, Location.Y, -5000.0f), 0, false, true, Hit, HitActor, HitComponent))
-            {
-                return false;
-            }
-            if (HitActor && HitActor->GetClass()->GetName().Contains(L"Landscape", ESearchCase::CaseSensitive))
-            {
-                OutGround = Hit;
-                return true;
-            }
-            StartZ = Hit.Z - 10.0f;
+            return false;
         }
-        return false;
-    }
-
-    FVector ClosestPointOnLine(const FVector& Point, const FVector& LineStart, const FVector& LineEnd)
-    {
-        const FVector Line = LineEnd - LineStart;
-        const float LengthSquared = Line.SizeSquared();
-        const float Along = LengthSquared > 0.0f ? ((Point - LineStart) | Line) / LengthSquared : 0.0f;
-        return LineStart + Line * Along;
-    }
-
-    // The last of the match's storm circles that still has a radius (the map info's SafeZoneDefinitions, as the
-    // playlist's game data scales them): Food Fight's first circle shrinks the map to the play area and the ones after
-    // hold it, then the radii go to 0. -1 without the definitions.
-    int32_t LastSafeZoneWithRadius(AFortGameStateAthena* GameState)
-    {
-        AFortAthenaMapInfo* MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
-        if (MapInfo && AFortAthenaMapInfo::HasSafeZoneDefinition())
+        if (HitActor && HitActor->GetClass()->GetName().Contains(L"Landscape", ESearchCase::CaseSensitive))
         {
-            // 7.40+: one definition, its curve levels the circles, as the game mode reads it (8.40 0xF37510: Count at
-            // level 0, Radius at levels 0 to Count - 1). CoreV2 #610: 8.40's Food Fight: Deep Fried read no circles here.
-            FFortSafeZoneDefinition& Definition = MapInfo->SafeZoneDefinition;
-            const int32_t Count = static_cast<int32_t>(static_cast<FScalableFloat&>(Definition.Count).GetValueAtLevel(0.0f));
-            int32_t Last = -1;
-            for (int32_t Index = 0; Index < Count; ++Index)
-            {
-                if (static_cast<FScalableFloat&>(Definition.Radius).GetValueAtLevel(static_cast<float>(Index)) > 0.0f)
-                {
-                    Last = Index;
-                }
-            }
-            return Last;
+            OutGround = Hit;
+            return true;
         }
-        if (!MapInfo || !AFortAthenaMapInfo::HasSafeZoneDefinitions())
-        {
-            return -1;
-        }
-        TStructArray<FFortSafeZoneDefinition>& Definitions = MapInfo->SafeZoneDefinitions;
+        StartZ = Hit.Z - 10.0f;
+    }
+    return false;
+}
+
+static FVector ClosestPointOnLine(const FVector& Point, const FVector& LineStart, const FVector& LineEnd)
+{
+    const FVector Line = LineEnd - LineStart;
+    const float LengthSquared = Line.SizeSquared();
+    const float Along = LengthSquared > 0.0f ? ((Point - LineStart) | Line) / LengthSquared : 0.0f;
+    return LineStart + Line * Along;
+}
+
+// The last of the match's storm circles that still has a radius (the map info's SafeZoneDefinitions, as the
+// playlist's game data scales them): Food Fight's first circle shrinks the map to the play area and the ones after
+// hold it, then the radii go to 0. -1 without the definitions.
+static int32_t LastSafeZoneWithRadius(AFortGameStateAthena* GameState)
+{
+    AFortAthenaMapInfo* MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
+    if (MapInfo && AFortAthenaMapInfo::HasSafeZoneDefinition())
+    {
+        // 7.40+: one definition, its curve levels the circles, as the game mode reads it (8.40 0xF37510: Count at
+        // level 0, Radius at levels 0 to Count - 1). CoreV2 #610: 8.40's Food Fight: Deep Fried read no circles here.
+        FFortSafeZoneDefinition& Definition = MapInfo->SafeZoneDefinition;
+        const int32_t Count = static_cast<int32_t>(static_cast<FScalableFloat&>(Definition.Count).GetValueAtLevel(0.0f));
         int32_t Last = -1;
-        for (int32_t Index = 0; Index < Definitions.Num(); ++Index)
+        for (int32_t Index = 0; Index < Count; ++Index)
         {
-            if (static_cast<FScalableFloat&>(Definitions[Index].Radius).GetValueAtLevel(0.0f) > 0.0f)
+            if (static_cast<FScalableFloat&>(Definition.Radius).GetValueAtLevel(static_cast<float>(Index)) > 0.0f)
             {
                 Last = Index;
             }
         }
         return Last;
     }
+    if (!MapInfo || !AFortAthenaMapInfo::HasSafeZoneDefinitions())
+    {
+        return -1;
+    }
+    TStructArray<FFortSafeZoneDefinition>& Definitions = MapInfo->SafeZoneDefinitions;
+    int32_t Last = -1;
+    for (int32_t Index = 0; Index < Definitions.Num(); ++Index)
+    {
+        if (static_cast<FScalableFloat&>(Definitions[Index].Radius).GetValueAtLevel(0.0f) > 0.0f)
+        {
+            Last = Index;
+        }
+    }
+    return Last;
 }
 
 FTimerHandle& FBarrierTeamState::GetHealthCheckTimerHandle()

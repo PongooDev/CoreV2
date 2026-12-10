@@ -49,17 +49,14 @@ TArray<UFortSharedAssetList*> UFortPlaylist::GetConditionalAssetLists() const
     return Lists;
 }
 
-namespace
+static void AddLevelPackageNames(TArray<FString>& PackageNames, const TArray<TAssetPtr<UWorld>>& Levels)
 {
-    void AddLevelPackageNames(TArray<FString>& PackageNames, const TArray<TAssetPtr<UWorld>>& Levels)
+    for (int32_t Index = 0; Index < Levels.Num(); ++Index)
     {
-        for (int32_t Index = 0; Index < Levels.Num(); ++Index)
+        const FStringAssetReference& Level = SoftElementAt(Levels, Index).ToStringReference();
+        if (Level.IsValid())
         {
-            const FStringAssetReference& Level = SoftElementAt(Levels, Index).ToStringReference();
-            if (Level.IsValid())
-            {
-                PackageNames.Add(Level.GetLongPackageName());
-            }
+            PackageNames.Add(Level.GetLongPackageName());
         }
     }
 }

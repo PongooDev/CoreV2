@@ -21,14 +21,11 @@
 
 #include <format>
 
-namespace
+static UFunction* SignatureOf(UClass* Class, const wchar_t* DelegateName)
 {
-    UFunction* SignatureOf(UClass* Class, const wchar_t* DelegateName)
-    {
-        const UProperty* const Property = Class ? Class->FindPropertyByName(FName(DelegateName, FNAME_Find)) : nullptr;
-        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-    }
+    const UProperty* const Property = Class ? Class->FindPropertyByName(FName(DelegateName, FNAME_Find)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
 }
 
 AFortAthenaMutator_DadBro* AFortAthenaMutator_DadBro::GetCurrent(const AFortGameModeAthena* GameMode)

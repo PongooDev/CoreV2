@@ -13,21 +13,18 @@
 
 #include <cmath>
 
-namespace
-{
-    // EFortMutatorReturnValue: the answer that ends the game mode's loop over its mutators.
-    constexpr uint8_t MutatorNoAnswer = 0;
-    constexpr uint8_t MutatorAnswered = 2;
+// EFortMutatorReturnValue: the answer that ends the game mode's loop over its mutators.
+static constexpr uint8_t MutatorNoAnswer = 0;
+static constexpr uint8_t MutatorAnswered = 2;
 
-    void MoveWithinRadius(FVector& Location, float WithinRadius)
+static void MoveWithinRadius(FVector& Location, float WithinRadius)
+{
+    if (WithinRadius > 0.0f)
     {
-        if (WithinRadius > 0.0f)
-        {
-            const float Angle = FMath::FRand() * 6.2831853f;
-            const float Distance = FMath::Sqrt(FMath::FRand()) * WithinRadius;
-            Location.X += FMath::Cos(Angle) * Distance;
-            Location.Y += FMath::Sin(Angle) * Distance;
-        }
+        const float Angle = FMath::FRand() * 6.2831853f;
+        const float Distance = FMath::Sqrt(FMath::FRand()) * WithinRadius;
+        Location.X += FMath::Cos(Angle) * Distance;
+        Location.Y += FMath::Sin(Angle) * Distance;
     }
 }
 

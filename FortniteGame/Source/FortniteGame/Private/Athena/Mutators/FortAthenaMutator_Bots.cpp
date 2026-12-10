@@ -6,7 +6,9 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
+#include "Engine/DataTable.h"
 #include "EnvironmentQuery/EnvQuery.h"
+#include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -105,6 +107,66 @@ void AFortAthenaMutator_Bots::RegisterTables()
         Params.Call(Registry);
     }
     UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the asset registry knows %d of the bots' %d override tables (%d before its scan of them)"), CountKnown(), Tables.Num(), KnownBefore);
+#endif
+}
+
+void AFortAthenaMutator_Bots::ApplyMatchAverageMMR()
+{
+#if WITH_SERVER_CODE
+    IConsoleManager& Console = IConsoleManager::Get();
+    IConsoleVariable* const OverrideMMR = Console.FindConsoleVariable(L"Phoebe.OverrideMMR");
+    IConsoleVariable* const OverrideMMRValue = OverrideMMR ? Console.FindConsoleVariable(L"Phoebe.OverrideMMRValue") : nullptr;
+    if (!OverrideMMRValue)
+    {
+        return;
+    }
+    static bool bCoreSet = false;
+    static int32_t CoreValue = 0;
+    if (OverrideMMR->GetInt() != 0 && !(bCoreSet && OverrideMMRValue->GetInt() == CoreValue))
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the match's average MMR is Phoebe.OverrideMMRValue's %d, set outside Core"), OverrideMMRValue->GetInt());
+        return;
+    }
+    UClass* const MutatorClass = GetPlaylistPhoebeMutatorClass();
+    UObject* const MutatorDefault = MutatorClass ? MutatorClass->GetDefaultObject(false) : nullptr;
+    UProperty* const SpecProperty = MutatorDefault ? MutatorClass->FindPropertyByName(FName(L"MMRSpawnSpec", FNAME_Find)) : nullptr;
+    const FSoftObjectPtr* const Spec = SpecProperty ? SpecProperty->ContainerPtrToValuePtr<FSoftObjectPtr>(MutatorDefault) : nullptr;
+    const FString SpecPath = Spec && Spec->ObjectID.AssetPathName != FName() ? Spec->ObjectID.AssetPathName.ToString() : FString();
+    UDataTable* const Table = SpecPath.Len() > 0 ? LoadObject<UDataTable>(nullptr, *SpecPath, nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
+    UScriptStruct* const RowStruct = Table ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
+    UProperty* const LowProperty = RowStruct ? RowStruct->FindPropertyByName(FName(L"MMRBracketLow", FNAME_Find)) : nullptr;
+    UProperty* const HighProperty = LowProperty ? RowStruct->FindPropertyByName(FName(L"MMRBracketHigh", FNAME_Find)) : nullptr;
+    if (!HighProperty)
+    {
+        UE_LOG(LogAthenaBots, Warning, TEXT("Phoebe: no MMR brackets to pick the match's average MMR from (%s), its bots take the failsafe skill"), SpecPath.Len() > 0 ? *SpecPath : L"no MMRSpawnSpec");
+        return;
+    }
+    // A bracket InitializeMMRInfos accepts: its low above -99999 and below its high (12.10 0x...F18AE60).
+    int32_t LowestLow = 0;
+    int32_t LowestHigh = 0;
+    bool bFound = false;
+    for (const auto& [RowName, Row] : Table->GetRowMap())
+    {
+        const int32_t Low = Row ? *LowProperty->ContainerPtrToValuePtr<int32_t>(Row) : 0;
+        const int32_t High = Row ? *HighProperty->ContainerPtrToValuePtr<int32_t>(Row) : 0;
+        if (Row && Low > -99999 && Low < High && (!bFound || Low < LowestLow))
+        {
+            LowestLow = Low;
+            LowestHigh = High;
+            bFound = true;
+        }
+    }
+    if (!bFound)
+    {
+        UE_LOG(LogAthenaBots, Warning, TEXT("Phoebe: %s has no valid MMR bracket, the match's bots take the failsafe skill"), *Table->GetName());
+        return;
+    }
+    OverrideMMRValue->SetWithCurrentPriority(LowestHigh);
+    OverrideMMR->SetWithCurrentPriority(1);
+    CoreValue = OverrideMMRValue->GetInt();
+    bCoreSet = true;
+    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the match's average MMR is %d, the top of %s's lowest bracket (%d to %d; Phoebe.OverrideMMR %d)"), CoreValue, *Table->GetName(), LowestLow, LowestHigh,
+        OverrideMMR->GetInt());
 #endif
 }
 

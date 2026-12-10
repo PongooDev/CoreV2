@@ -4927,6 +4927,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
         {
             PlaylistSetFor = FWeakObjectPtr(GameState);
             UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: -CoreBotMatch: a match of Epic's bots only, on the world's playlist %d"), static_cast<int32_t>(CurrentPlaylistId));
+            AFortAthenaMutator_Bots::ApplyMatchAverageMMR();
             GameState->SetCurrentPlaylistId(static_cast<int32_t>(CurrentPlaylistId));
         }
     }
@@ -5483,6 +5484,9 @@ void AFortGameModeAthena::OnGivenMatchAssignment(bool bSuccess, const void* Matc
     const FName PlaylistName = CurrentPlaylistName;
     const FString PlaylistText = PlaylistName.IsNone() ? FString::FromInt(static_cast<int32_t>(CurrentPlaylistId)) : PlaylistName.ToString();
     UE_LOG(LogFortGameModeAthena, Log, TEXT("PLAYLIST: Assignment Received in AFortGameModeAthena::OnGivenMatchAssignment() PlaylistName is %s (Server-Only)"), *PlaylistText);
+    // Epic's server kept the assignment's average MMR for the bots mutator's InitializeMMRInfos, which runs as the
+    // playlist's modifiers come in (below).
+    AFortAthenaMutator_Bots::ApplyMatchAverageMMR();
 
     // The game state's playlist (5.21's AFortGameStateAthena::SetCurrentPlaylistId, inlined there): the playlist of that
     // name, else of the game mode's id, unless the game state has it already, loaded or loading.

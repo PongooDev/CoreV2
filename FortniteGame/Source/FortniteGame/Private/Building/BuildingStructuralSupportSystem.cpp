@@ -13,6 +13,7 @@
 #include "Math/Vector.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
+#include "Templates/UnrealTemplate.h"
 #include "Logging/LogMacros.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
@@ -71,29 +72,59 @@ EFortStructuralGridQueryResults::Type UBuildingStructuralSupportSystem::CanAddBu
     return static_cast<EFortStructuralGridQueryResults::Type>(*Result);
 }
 
-FBox UBuildingStructuralSupportSystem::K2_GetGridBoxFromWorldLoc(const FVector& WorldLocation) const
+static UFunction* K2GetGridBoxFromWorldLocFunction()
 {
     static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.BuildingStructuralSupportSystem:K2_GetGridBoxFromWorldLoc");
+    return Function;
+}
+
+// Before 3.5 the native is unreflected and called directly by its users; it is found from GridOrigin (resolved with the
+// navigation graph's natives), so it is looked up once that offset is known.
+static bool ResolveGetGridBoxFromWorldLoc()
+{
+    static bool bTried = false;
+    if (!bTried && Natives::UBuildingStructuralSupportSystem_GridOrigin >= 0)
+    {
+        bTried = true;
+        Natives::UBuildingStructuralSupportSystem_K2_GetGridBoxFromWorldLoc = reinterpret_cast<decltype(Natives::UBuildingStructuralSupportSystem_K2_GetGridBoxFromWorldLoc)>(
+            Finder::BuildingStructuralSupportSystemGetGridBoxFromWorldLoc(Natives::UBuildingStructuralSupportSystem_GridOrigin));
+    }
+    return Natives::UBuildingStructuralSupportSystem_K2_GetGridBoxFromWorldLoc != nullptr;
+}
+
+// Fallback where the pre-3.5 native isn't found: its body (1.8.2 CL-3741772 0x4CAFE0, 3.5.2 CL-4008490 0xAFBBF0, the
+// same) followed from GridOrigin. The cell centre is GridOrigin plus RoundToInt((Loc - GridOrigin) / 512) cells in X and
+// Y, the level GridOrigin.Z plus FloorToInt((Z - GridOrigin.Z) / 384) levels, the box the cell's 512 x 512 x 384 around
+// it. CoreV2 #706: without it, 1.x-3.3 bots built on cells from the world origin and the ground's height.
+static FBox GridBoxFromGridOrigin(const UBuildingStructuralSupportSystem* SupportSystem, const FVector& WorldLocation)
+{
+    constexpr float CellSizeXY = 512.0f;
+    constexpr float CellSizeZ = 384.0f;
+    FVector GridOrigin;
+    int32_t GridSize[3] = {};
+    if (!SupportSystem->GetGrid(GridOrigin, GridSize))
+    {
+        return FBox();
+    }
+    const FVector Center(GridOrigin.X + static_cast<float>(FMath::RoundToInt((WorldLocation.X - GridOrigin.X) / CellSizeXY)) * CellSizeXY,
+        GridOrigin.Y + static_cast<float>(FMath::RoundToInt((WorldLocation.Y - GridOrigin.Y) / CellSizeXY)) * CellSizeXY,
+        GridOrigin.Z + static_cast<float>(FMath::FloorToInt((WorldLocation.Z - GridOrigin.Z) / CellSizeZ)) * CellSizeZ + CellSizeZ * 0.5f);
+    const FVector HalfCell(CellSizeXY * 0.5f, CellSizeXY * 0.5f, CellSizeZ * 0.5f);
+    return FBox(Center - HalfCell, Center + HalfCell);
+}
+
+FBox UBuildingStructuralSupportSystem::K2_GetGridBoxFromWorldLoc(const FVector& WorldLocation) const
+{
+    UFunction* Function = K2GetGridBoxFromWorldLocFunction();
     if (!Function)
     {
-        // Before 3.5 only the native the exec calls is there, unreflected (1.8.2 CL-3741772 0x4CAFE0, 3.5.2 CL-4008490
-        // 0xAFBBF0, the same body; GridOrigin +0x3C4 and +0x2D4): the cell centre is GridOrigin plus
-        // RoundToInt((Loc - GridOrigin) / 512) cells in X and Y, the level GridOrigin.Z plus FloorToInt((Z - GridOrigin.Z) / 384)
-        // levels, the box the cell's 512 x 512 x 384 around it. CoreV2 #706: without it, 1.x-3.3 bots built on cells from
-        // the world origin and the ground's height, half a cell and part of a level off the grid.
-        constexpr float CellSizeXY = 512.0f;
-        constexpr float CellSizeZ = 384.0f;
-        FVector GridOrigin;
-        int32_t GridSize[3] = {};
-        if (!GetGrid(GridOrigin, GridSize))
+        if (ResolveGetGridBoxFromWorldLoc())
         {
-            return FBox();
+            FBox Box;
+            Natives::UBuildingStructuralSupportSystem_K2_GetGridBoxFromWorldLoc(this, &Box, &WorldLocation);
+            return Box;
         }
-        const FVector Center(GridOrigin.X + static_cast<float>(FMath::RoundToInt((WorldLocation.X - GridOrigin.X) / CellSizeXY)) * CellSizeXY,
-            GridOrigin.Y + static_cast<float>(FMath::RoundToInt((WorldLocation.Y - GridOrigin.Y) / CellSizeXY)) * CellSizeXY,
-            GridOrigin.Z + static_cast<float>(FMath::FloorToInt((WorldLocation.Z - GridOrigin.Z) / CellSizeZ)) * CellSizeZ + CellSizeZ * 0.5f);
-        const FVector HalfCell(CellSizeXY * 0.5f, CellSizeXY * 0.5f, CellSizeZ * 0.5f);
-        return FBox(Center - HalfCell, Center + HalfCell);
+        return GridBoxFromGridOrigin(this, WorldLocation);
     }
     Reflection::FParams Params(Function);
     FBox* Box = Params.Get<FBox>(L"ReturnValue");
@@ -202,6 +233,28 @@ void UBuildingStructuralSupportSystem::InitializeGrid(const FVector* GridCenter,
         {
             Graph->InitializeCells(this);
         }
+    }
+    // Before 3.5 the grid box comes from the build's own unreflected native; checked once against the computation the
+    // fallback uses, at the grid's origin, a half-cell tie and a few places around it (1.7.2 and 2.4.2: same at all five).
+    static bool bCompared = false;
+    if (!bCompared && !K2GetGridBoxFromWorldLocFunction() && ResolveGetGridBoxFromWorldLoc() && GetGrid(GridOrigin, GridSize))
+    {
+        bCompared = true;
+        const FVector Samples[] = { GridOrigin, GridOrigin + FVector(256.0f, -256.0f, 384.0f), GridOrigin + FVector(1000.3f, -777.7f, 500.0f),
+            GridOrigin + FVector(-3000.5f, 4100.2f, -100.0f), GridOrigin + FVector(70123.4f, 51234.9f, 2345.6f) };
+        int32_t Mismatches = 0;
+        for (const FVector& Sample : Samples)
+        {
+            const FBox Game = K2_GetGridBoxFromWorldLoc(Sample);
+            const FBox Core = GridBoxFromGridOrigin(this, Sample);
+            const bool bSame = Game.Min.X == Core.Min.X && Game.Min.Y == Core.Min.Y && Game.Min.Z == Core.Min.Z && Game.Max.X == Core.Max.X && Game.Max.Y == Core.Max.Y
+                && Game.Max.Z == Core.Max.Z && Game.IsValid == Core.IsValid;
+            Mismatches += bSame ? 0 : 1;
+            UE_LOG(LogFortBuilding, Verbose, TEXT("K2_GetGridBoxFromWorldLoc(%.1f, %.1f, %.1f): game's (%.1f, %.1f, %.1f)-(%.1f, %.1f, %.1f), fallback's (%.1f, %.1f, %.1f)-(%.1f, %.1f, %.1f) %s"),
+                Sample.X, Sample.Y, Sample.Z, Game.Min.X, Game.Min.Y, Game.Min.Z, Game.Max.X, Game.Max.Y, Game.Max.Z, Core.Min.X, Core.Min.Y, Core.Min.Z, Core.Max.X, Core.Max.Y, Core.Max.Z,
+                bSame ? TEXT("same") : TEXT("DIFFERENT"));
+        }
+        UE_LOG(LogFortBuilding, Log, TEXT("K2_GetGridBoxFromWorldLoc: the game's native and the fallback differ at %d of %d places"), Mismatches, static_cast<int32_t>(UE_ARRAY_COUNT(Samples)));
     }
     // CanAddBuildingActorClassToGrid asks the building's GetStructuralGridWorldLocation on 3.5 to 4.2 (4.4+'s native
     // asks it itself); its slot is found once here, before the first query.

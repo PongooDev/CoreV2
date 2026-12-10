@@ -342,6 +342,10 @@ namespace Finder
     // ABuildingActor::GetStructuralGridWorldLocation's slot in the building actor's vtable, from the bRotateInPlaceGame bit
     // (its byte offset and mask) and BaseLocToPivotOffset. -1 when not found.
     int32_t BuildingActorGetStructuralGridWorldLocationSlot(int32_t RotateInPlaceByteOffset, uint8_t RotateInPlaceMask, int32_t BaseLocToPivotOffset);
+    // Before 3.5: UBuildingStructuralSupportSystem::K2_GetGridBoxFromWorldLoc's unreflected native, from the grid's
+    // GridOrigin offset (the function that subtracts and adds back its three components and sets the box valid). 0 when
+    // not found or not unique.
+    uintptr_t BuildingStructuralSupportSystemGetGridBoxFromWorldLoc(ptrdiff_t GridOriginOffset);
     // 9.00+: AFortAthenaMutator_DeployToVehicle::FortGameStateAthena_OnOpenParachute's slot, the short override reading
     // Role and the pawn's skydiving flags byte; bOutStripped when it never reads VehicleClass. -1 when not found.
     int32_t DeployToVehicleOnOpenParachuteSlot(ptrdiff_t RoleOffset, ptrdiff_t SkydiveFlagsOffset, ptrdiff_t VehicleClassOffset, bool& bOutStripped);

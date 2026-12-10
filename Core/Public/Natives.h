@@ -31,6 +31,7 @@ class ANavigationData;
 class AFortNavigationGraph;
 class UBuildingStructuralSupportSystem;
 struct FNavGraphCells;
+struct FBox;
 class FOutputDeviceRedirector;
 class AActor;
 class AWorldSettings;
@@ -870,6 +871,9 @@ namespace Natives
     inline void (*UBuildingStructuralSupportSystem_InitializeGrid)(UBuildingStructuralSupportSystem* This, const FVector* GridCenter, int32_t TileCells, int32_t TilesX, int32_t TilesY, int32_t CellsZ, int32_t MinCellZ) = nullptr;
     inline ptrdiff_t UBuildingStructuralSupportSystem_GridSize = -1;
     inline ptrdiff_t UBuildingStructuralSupportSystem_GridOrigin = -1;
+    // Before 3.5: K2_GetGridBoxFromWorldLoc's unreflected native (1.8.2 CL-3741772 0x4CAFE0, 3.1 0xAB0120); from 3.5 the
+    // reflected function is called. Finder::BuildingStructuralSupportSystemGetGridBoxFromWorldLoc.
+    inline FBox* (*UBuildingStructuralSupportSystem_K2_GetGridBoxFromWorldLoc)(const UBuildingStructuralSupportSystem* This, FBox* Result, const FVector* WorldLocation) = nullptr;
     inline ptrdiff_t AFortNavigationGraph_Cells = -1;
     inline ptrdiff_t AFortNavigationGraph_BlockLinks = -1;
     inline ptrdiff_t AFortNavigationGraph_DirtyBlocks = -1;

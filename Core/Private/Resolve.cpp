@@ -19563,6 +19563,71 @@ int32_t Finder::BuildingActorGetStructuralGridWorldLocationSlot(int32_t RotateIn
     return Index;
 }
 
+uintptr_t Finder::BuildingStructuralSupportSystemGetGridBoxFromWorldLoc(ptrdiff_t GridOriginOffset)
+{
+    // UBuildingStructuralSupportSystem::K2_GetGridBoxFromWorldLoc's native, FBox* (this, FBox* Result, const FVector*
+    // WorldLocation), unreflected before 3.5 and called directly by its users (1.8.2 CL-3741772 0x4CAFE0 from 0x31DDF0,
+    // 0x357240, 0x371980, 0x805800; 1.7.2 0x4D9BC0; 2.4 0x5014C0; 3.0 0xA9F6A0; 3.1 0xAB0120; 3.5.2 0xAFBBF0, the
+    // reflected exec's). The one function that subtracts GridOrigin.X, .Y and .Z from the location (subss xmm,
+    // [reg+GridOrigin+N]), adds all three back (addss) and sets the box's IsValid (mov byte [reg+18h], 1): unique for
+    // the build's GridOrigin over the whole .text on all six.
+    if (GridOriginOffset <= 0x7F)
+    {
+        return 0;
+    }
+    const auto ReadsOrigin = [&](uintptr_t Function)
+    {
+        const uintptr_t End = (std::min)(Finder::FunctionEnd(Function), Function + 0x400);
+        uint32_t Subtracted = 0;
+        uint32_t Added = 0;
+        bool bValid = false;
+        for (uintptr_t Address = Function; Address < End;)
+        {
+            hde64s Instruction{};
+            const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
+            if (!Length || (Instruction.flags & F_ERROR))
+            {
+                return false;
+            }
+            const bool bMember = (Instruction.flags & F_MODRM) && Instruction.modrm_rm != 4 && Instruction.modrm_mod != 0;
+            const ptrdiff_t Component = bMember && Instruction.modrm_mod == 2 ? static_cast<int32_t>(Instruction.disp.disp32) - GridOriginOffset : -1;
+            // subss/addss (F3 0F 5C / F3 0F 58) on GridOrigin's X, Y or Z.
+            if ((Instruction.p_rep == 0xF3) && Instruction.opcode == 0x0F && (Instruction.opcode2 == 0x5C || Instruction.opcode2 == 0x58) && Component >= 0 && Component <= 8 && Component % 4 == 0)
+            {
+                (Instruction.opcode2 == 0x5C ? Subtracted : Added) |= 1u << (Component / 4);
+            }
+            // mov byte ptr [reg+18h], 1 (C6 /0 ib).
+            if (bMember && Instruction.opcode == 0xC6 && Instruction.modrm_reg == 0 && Instruction.modrm_mod == 1 && Instruction.disp.disp8 == 0x18 && Instruction.imm.imm8 == 1)
+            {
+                bValid = true;
+            }
+            Address += Length;
+        }
+        return Subtracted == 7 && Added == 7 && bValid;
+    };
+    // Candidates: every subss xmm, [reg+GridOrigin+4] (F3 [REX] 0F 5C modrm disp32), the Y read the body opens with.
+    const int32_t Y = static_cast<int32_t>(GridOriginOffset + 4);
+    std::vector<uintptr_t> Found;
+    for (uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), { 0x0F, 0x5C, -1, Y & 0xFF, (Y >> 8) & 0xFF, (Y >> 16) & 0xFF, (Y >> 24) & 0xFF }); Site;
+         Site = FindInstruction(Site + 1, Finder::TextEnd(), { 0x0F, 0x5C, -1, Y & 0xFF, (Y >> 8) & 0xFF, (Y >> 16) & 0xFF, (Y >> 24) & 0xFF }))
+    {
+        const uint8_t ModRM = Byte(Site + 2);
+        const bool bPrefix = Byte(Site - 1) == 0xF3 || ((Byte(Site - 1) & 0xF0) == 0x40 && Byte(Site - 2) == 0xF3);
+        const uintptr_t Function = bPrefix && (ModRM >> 6) == 2 && (ModRM & 7) != 4 ? Finder::FunctionStart(Site) : 0;
+        if (Function && std::find(Found.begin(), Found.end(), Function) == Found.end() && ReadsOrigin(Function))
+        {
+            Found.push_back(Function);
+        }
+    }
+    if (Found.size() != 1)
+    {
+        Log::Info(L"Finder: UBuildingStructuralSupportSystem::K2_GetGridBoxFromWorldLoc not found (GridOrigin +0x{:X}, {} matches)", GridOriginOffset, Found.size());
+        return 0;
+    }
+    Log::Info(L"Finder: UBuildingStructuralSupportSystem::K2_GetGridBoxFromWorldLoc 0x{:X} (GridOrigin +0x{:X})", Found[0] - Finder::ImageBase(), GridOriginOffset);
+    return Found[0];
+}
+
 int32_t Finder::DeployToVehicleOnOpenParachuteSlot(ptrdiff_t RoleOffset, ptrdiff_t SkydiveFlagsOffset, ptrdiff_t VehicleClassOffset, bool& bOutStripped)
 {
     // AFortAthenaMutator_DeployToVehicle's FortGameStateAthena_OnOpenParachute(bool, AFortPlayerPawn*) (21.40's name;

@@ -23,10 +23,10 @@ namespace
         void** VTable = nullptr;
         FOnVerifyAuthComplete Original = nullptr;
     };
-
-    FVerifyAuthOriginal VerifyAuthOriginals[8];
-    int32_t VerifyAuthOriginalCount = 0;
 }
+
+static FVerifyAuthOriginal VerifyAuthOriginals[8];
+static int32_t VerifyAuthOriginalCount = 0;
 
 void AFortGameSession::HookVTables()
 {

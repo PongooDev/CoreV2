@@ -22,14 +22,11 @@ UFortAssetManager& UFortAssetManager::Get()
     return *Singleton;
 }
 
-namespace
+// 10.10's getters (Natives::UFortAssetManager_GetGameData...), looked for once the split game data is reflected.
+static bool HasGameDataGetters(ptrdiff_t CommonOffset, ptrdiff_t CosmeticsOffset, ptrdiff_t BROffset, ptrdiff_t STWOffset)
 {
-    // 10.10's getters (Natives::UFortAssetManager_GetGameData...), looked for once the split game data is reflected.
-    bool HasGameDataGetters(ptrdiff_t CommonOffset, ptrdiff_t CosmeticsOffset, ptrdiff_t BROffset, ptrdiff_t STWOffset)
-    {
-        static const bool bHas = Finder::ResolveFortAssetManagerGameDataLive(CommonOffset, CosmeticsOffset, BROffset, STWOffset);
-        return bHas;
-    }
+    static const bool bHas = Finder::ResolveFortAssetManagerGameDataLive(CommonOffset, CosmeticsOffset, BROffset, STWOffset);
+    return bHas;
 }
 
 UFortGameData* UFortAssetManager::GetGameData()

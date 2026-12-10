@@ -14,13 +14,10 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
 
-namespace
-{
-    // The primary mission StartPrimaryMission went to, so each run starts it once.
-    TWeakObjectPtr<AFortMission> StartedPrimaryMission;
-    // The game mode a player has begun play under: the mission manager's creation starts the mission only after that.
-    TWeakObjectPtr<AFortGameModeEndless> PlayerBegunPlayIn;
-}
+// The primary mission StartPrimaryMission went to, so each run starts it once.
+static TWeakObjectPtr<AFortMission> StartedPrimaryMission;
+// The game mode a player has begun play under: the mission manager's creation starts the mission only after that.
+static TWeakObjectPtr<AFortGameModeEndless> PlayerBegunPlayIn;
 
 void AFortGameModeEndless::HandleNewPlayerHasBegunPlay(AFortPlayerController* PlayerController)
 {

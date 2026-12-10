@@ -20,67 +20,64 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerStartupController, Log, All);
 
-namespace
+// NumPlayersReady (21.40's int after DestroyImmediately; 11.20 +0x23C), which the build doesn't reflect: read from
+// its own GetNumPlayersCurrentlyReady exec (11.20 CL-10297577 0x220D720: mov eax, [rcx+23Ch]; mov [r8], eax). 0
+// until found.
+static int32_t NumPlayersReadyOffset = 0;
+// The controller whose OnAllPlayersLoadedIn has run: it starts the holding area's last countdown once (21.40's game
+// mode clears its own check the same way, AFortGameModeZone::CheckForAllPlayersIn returning true).
+static TWeakObjectPtr<AFortPlayerStartupController> AllLoadedInController;
+
+// The stripped OnAllPlayersLoadedIn: the only function with its log line, and nothing left in it but that log call
+// (11.20 0x1876820). A build where it still has its body keeps it.
+static uintptr_t FindOnAllPlayersLoadedIn()
 {
-    // NumPlayersReady (21.40's int after DestroyImmediately; 11.20 +0x23C), which the build doesn't reflect: read from
-    // its own GetNumPlayersCurrentlyReady exec (11.20 CL-10297577 0x220D720: mov eax, [rcx+23Ch]; mov [r8], eax). 0
-    // until found.
-    int32_t NumPlayersReadyOffset = 0;
-    // The controller whose OnAllPlayersLoadedIn has run: it starts the holding area's last countdown once (21.40's game
-    // mode clears its own check the same way, AFortGameModeZone::CheckForAllPlayersIn returning true).
-    TWeakObjectPtr<AFortPlayerStartupController> AllLoadedInController;
-
-    // The stripped OnAllPlayersLoadedIn: the only function with its log line, and nothing left in it but that log call
-    // (11.20 0x1876820). A build where it still has its body keeps it.
-    uintptr_t FindOnAllPlayersLoadedIn()
+    uintptr_t Found = 0;
+    int32_t Matches = 0;
+    for (const uintptr_t Ref : Finder::StringRefs(L"AFortPlayerStartupController::OnAllPlayersLoadedIn() called!"))
     {
-        uintptr_t Found = 0;
-        int32_t Matches = 0;
-        for (const uintptr_t Ref : Finder::StringRefs(L"AFortPlayerStartupController::OnAllPlayersLoadedIn() called!"))
+        const uintptr_t Function = Finder::FunctionStart(Ref);
+        const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+        if (End && Function != Found)
         {
-            const uintptr_t Function = Finder::FunctionStart(Ref);
-            const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
-            if (End && Function != Found)
-            {
-                Found = Function;
-                ++Matches;
-            }
+            Found = Function;
+            ++Matches;
         }
-        if (Matches != 1)
-        {
-            return 0;
-        }
-        const uintptr_t End = Finder::FunctionEnd(Found);
-        if (End - Found > 0x80 || Finder::DirectCalls(Found, End).size() != 1)
-        {
-            Log::Info(L"Hook AFortPlayerStartupController::OnAllPlayersLoadedIn: the build has its body (0x{:X}), kept", Found);
-            return 0;
-        }
-        return Found;
     }
-
-    // mov eax, [rcx+disp32]; mov [r8], eax: the int the exec returns.
-    int32_t FindNumPlayersReadyOffset(UFunction* Function)
+    if (Matches != 1)
     {
-        const uintptr_t Exec = Function ? Finder::Unthunk(reinterpret_cast<uintptr_t>(Function->GetNativeFunc())) : 0;
-        if (!Exec || !Finder::IsReadable(reinterpret_cast<const void*>(Exec), 0x40))
-        {
-            return 0;
-        }
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Exec);
-        for (int32_t Index = 0; Index + 9 <= 0x40; ++Index)
-        {
-            if (Code[Index] == 0x8B && Code[Index + 1] == 0x81 && Code[Index + 6] == 0x41 && Code[Index + 7] == 0x89 && Code[Index + 8] == 0x00)
-            {
-                return *reinterpret_cast<const int32_t*>(Code + Index + 2);
-            }
-            if (Code[Index] == 0xC3)
-            {
-                break;
-            }
-        }
         return 0;
     }
+    const uintptr_t End = Finder::FunctionEnd(Found);
+    if (End - Found > 0x80 || Finder::DirectCalls(Found, End).size() != 1)
+    {
+        Log::Info(L"Hook AFortPlayerStartupController::OnAllPlayersLoadedIn: the build has its body (0x{:X}), kept", Found);
+        return 0;
+    }
+    return Found;
+}
+
+// mov eax, [rcx+disp32]; mov [r8], eax: the int the exec returns.
+static int32_t FindNumPlayersReadyOffset(UFunction* Function)
+{
+    const uintptr_t Exec = Function ? Finder::Unthunk(reinterpret_cast<uintptr_t>(Function->GetNativeFunc())) : 0;
+    if (!Exec || !Finder::IsReadable(reinterpret_cast<const void*>(Exec), 0x40))
+    {
+        return 0;
+    }
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Exec);
+    for (int32_t Index = 0; Index + 9 <= 0x40; ++Index)
+    {
+        if (Code[Index] == 0x8B && Code[Index + 1] == 0x81 && Code[Index + 6] == 0x41 && Code[Index + 7] == 0x89 && Code[Index + 8] == 0x00)
+        {
+            return *reinterpret_cast<const int32_t*>(Code + Index + 2);
+        }
+        if (Code[Index] == 0xC3)
+        {
+            break;
+        }
+    }
+    return 0;
 }
 
 void AFortPlayerStartupController::Hook()

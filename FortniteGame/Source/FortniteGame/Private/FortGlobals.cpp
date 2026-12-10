@@ -61,17 +61,14 @@ void UFortGlobals::EquipGenericPlayerAbilitySet(IAbilitySystemInterface* Ability
 #endif
 }
 
-namespace
+// One line per reason, for a bot's grant (OwnerFallback is set only by the bots' call).
+static void LogGrantSkipped(AActor* OwnerFallback, const TCHAR* Reason)
 {
-    // One line per reason, for a bot's grant (OwnerFallback is set only by the bots' call).
-    void LogGrantSkipped(AActor* OwnerFallback, const TCHAR* Reason)
+    static TSet<FString> Logged;
+    if (OwnerFallback && !Logged.Contains(Reason))
     {
-        static TSet<FString> Logged;
-        if (OwnerFallback && !Logged.Contains(Reason))
-        {
-            Logged.Add(Reason);
-            UE_LOG(LogFort, Warning, TEXT("InitializePlayerGameplayAbilities: %s got no abilities: %s"), *GetNameSafe(OwnerFallback), Reason);
-        }
+        Logged.Add(Reason);
+        UE_LOG(LogFort, Warning, TEXT("InitializePlayerGameplayAbilities: %s got no abilities: %s"), *GetNameSafe(OwnerFallback), Reason);
     }
 }
 

@@ -11,103 +11,100 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 
-namespace
+static const wchar_t* const PlaylistReadyActionPath = L"/Script/FortniteGame.FortAsyncAction_CurrentPlaylistReady";
+static constexpr int32_t SceneComponentSlots = 0x100;
+
+static bool bLoggedFirstSetup = false;
+
+// A reflected member of an object whose class Core doesn't declare, by name and size.
+template <typename T>
+static T* ReflectedMember(UObject* Object, const wchar_t* Name)
 {
-    const wchar_t* const PlaylistReadyActionPath = L"/Script/FortniteGame.FortAsyncAction_CurrentPlaylistReady";
-    constexpr int32_t SceneComponentSlots = 0x100;
+    UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && static_cast<size_t>(Property->ElementSize) == sizeof(T)
+        ? reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal()) : nullptr;
+}
 
-    bool bLoggedFirstSetup = false;
-
-    // A reflected member of an object whose class Core doesn't declare, by name and size.
-    template <typename T>
-    T* ReflectedMember(UObject* Object, const wchar_t* Name)
+// Where an exec's direct calls and tail jumps lead, and through a lone jmp (11.40's OnRep_Ready exec calls
+// 0x...9AAFB40, a jmp to the body 0x...9AB76A0). A leaf exec without .pdata of its own (11.40's OnCalendarUpdated,
+// 0x...A7A07F0: steps Code, then jmp to the body) isn't decoded as a function: its first bytes are read instead,
+// taking only rel32 targets that start a function or are a lone jmp to one. 11.50's and 12.00's OnRep_Ready exec
+// is such a leaf whose jmp goes to a jmp thunk without .pdata (12.00 0x2890AE0 -> 0x1B2D3B0 -> body 0x1B355B0,
+// which BeginPlay 0x1B1C530 calls directly; 11.50 0x2633F40 -> 0x193E950 -> 0x19464B0).
+static TArray<uintptr_t> ExecTargets(FNativeFuncPtr Exec)
+{
+    TArray<uintptr_t> Targets;
+    const uintptr_t ExecAddress = reinterpret_cast<uintptr_t>(Exec);
+    if (!ExecAddress || !Finder::IsReadable(reinterpret_cast<const void*>(ExecAddress), 0x40))
     {
-        UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && static_cast<size_t>(Property->ElementSize) == sizeof(T)
-            ? reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal()) : nullptr;
+        return Targets;
     }
-
-    // Where an exec's direct calls and tail jumps lead, and through a lone jmp (11.40's OnRep_Ready exec calls
-    // 0x...9AAFB40, a jmp to the body 0x...9AB76A0). A leaf exec without .pdata of its own (11.40's OnCalendarUpdated,
-    // 0x...A7A07F0: steps Code, then jmp to the body) isn't decoded as a function: its first bytes are read instead,
-    // taking only rel32 targets that start a function or are a lone jmp to one. 11.50's and 12.00's OnRep_Ready exec
-    // is such a leaf whose jmp goes to a jmp thunk without .pdata (12.00 0x2890AE0 -> 0x1B2D3B0 -> body 0x1B355B0,
-    // which BeginPlay 0x1B1C530 calls directly; 11.50 0x2633F40 -> 0x193E950 -> 0x19464B0).
-    TArray<uintptr_t> ExecTargets(FNativeFuncPtr Exec)
+    if (Finder::FunctionStart(ExecAddress) == ExecAddress)
     {
-        TArray<uintptr_t> Targets;
-        const uintptr_t ExecAddress = reinterpret_cast<uintptr_t>(Exec);
-        if (!ExecAddress || !Finder::IsReadable(reinterpret_cast<const void*>(ExecAddress), 0x40))
+        for (const auto& [Site, Target] : Finder::DecodedDirectBranches(ExecAddress))
         {
-            return Targets;
+            Targets.AddUnique(Target);
         }
-        if (Finder::FunctionStart(ExecAddress) == ExecAddress)
+    }
+    else
+    {
+        for (uintptr_t At = ExecAddress; At < ExecAddress + 0x40; ++At)
         {
-            for (const auto& [Site, Target] : Finder::DecodedDirectBranches(ExecAddress))
+            const uint8_t Opcode = *reinterpret_cast<const uint8_t*>(At);
+            const uintptr_t Target = Opcode == 0xE8 || Opcode == 0xE9 ? Finder::RelativeTarget(At, 1, 5) : 0;
+            const bool bThunk = Target && Finder::IsReadable(reinterpret_cast<const void*>(Target), 5) && *reinterpret_cast<const uint8_t*>(Target) == 0xE9
+                && Finder::FunctionStart(Finder::RelativeTarget(Target, 1, 5)) == Finder::RelativeTarget(Target, 1, 5);
+            if (Target && (Finder::FunctionStart(Target) == Target || bThunk))
             {
                 Targets.AddUnique(Target);
             }
         }
-        else
-        {
-            for (uintptr_t At = ExecAddress; At < ExecAddress + 0x40; ++At)
-            {
-                const uint8_t Opcode = *reinterpret_cast<const uint8_t*>(At);
-                const uintptr_t Target = Opcode == 0xE8 || Opcode == 0xE9 ? Finder::RelativeTarget(At, 1, 5) : 0;
-                const bool bThunk = Target && Finder::IsReadable(reinterpret_cast<const void*>(Target), 5) && *reinterpret_cast<const uint8_t*>(Target) == 0xE9
-                    && Finder::FunctionStart(Finder::RelativeTarget(Target, 1, 5)) == Finder::RelativeTarget(Target, 1, 5);
-                if (Target && (Finder::FunctionStart(Target) == Target || bThunk))
-                {
-                    Targets.AddUnique(Target);
-                }
-            }
-        }
-        for (int32_t Index = 0, Num = Targets.Num(); Index < Num; ++Index)
-        {
-            const uintptr_t Target = Targets[Index];
-            if (Finder::IsReadable(reinterpret_cast<const void*>(Target), 5) && *reinterpret_cast<const uint8_t*>(Target) == 0xE9)
-            {
-                Targets.AddUnique(Finder::RelativeTarget(Target, 1, 5));
-            }
-        }
-        return Targets;
     }
-
-    // The TOptional<bool> a native's body stores its answer in. 11.40: TOptional::operator='s self check, then the value
-    // and bIsSet: lea rcx, [rbp+338h] ... cmp rdx, rcx; jz +6; mov [rcx], al; mov byte ptr [rcx+1], 1. The body is the
-    // exec's direct call or tail jump whose code has it; -1 where none does.
-    ptrdiff_t StoredOptionalOffset(FNativeFuncPtr Exec)
+    for (int32_t Index = 0, Num = Targets.Num(); Index < Num; ++Index)
     {
-        static constexpr uint8_t Store[] = { 0x48, 0x3B, 0xD1, 0x74, 0x06, 0x88, 0x01, 0xC6, 0x41, 0x01, 0x01 };
-        for (const uintptr_t Body : ExecTargets(Exec))
+        const uintptr_t Target = Targets[Index];
+        if (Finder::IsReadable(reinterpret_cast<const void*>(Target), 5) && *reinterpret_cast<const uint8_t*>(Target) == 0xE9)
         {
-            const uintptr_t End = Finder::FunctionStart(Body) == Body ? Finder::FunctionEnd(Body) : 0;
-            for (uintptr_t At = Body; End && At + sizeof(Store) <= End; ++At)
+            Targets.AddUnique(Finder::RelativeTarget(Target, 1, 5));
+        }
+    }
+    return Targets;
+}
+
+// The TOptional<bool> a native's body stores its answer in. 11.40: TOptional::operator='s self check, then the value
+// and bIsSet: lea rcx, [rbp+338h] ... cmp rdx, rcx; jz +6; mov [rcx], al; mov byte ptr [rcx+1], 1. The body is the
+// exec's direct call or tail jump whose code has it; -1 where none does.
+static ptrdiff_t StoredOptionalOffset(FNativeFuncPtr Exec)
+{
+    static constexpr uint8_t Store[] = { 0x48, 0x3B, 0xD1, 0x74, 0x06, 0x88, 0x01, 0xC6, 0x41, 0x01, 0x01 };
+    for (const uintptr_t Body : ExecTargets(Exec))
+    {
+        const uintptr_t End = Finder::FunctionStart(Body) == Body ? Finder::FunctionEnd(Body) : 0;
+        for (uintptr_t At = Body; End && At + sizeof(Store) <= End; ++At)
+        {
+            if (FMemory::Memcmp(reinterpret_cast<const void*>(At), Store, sizeof(Store)) != 0)
             {
-                if (FMemory::Memcmp(reinterpret_cast<const void*>(At), Store, sizeof(Store)) != 0)
+                continue;
+            }
+            for (uintptr_t Lea = At - 7; Lea + 0x20 >= At && Lea >= Body; --Lea)
+            {
+                const uint8_t* Code = reinterpret_cast<const uint8_t*>(Lea);
+                // lea rcx, [reg+disp32] (REX.W, mod 10, reg rcx, no SIB)
+                if ((Code[0] == 0x48 || Code[0] == 0x49) && Code[1] == 0x8D && (Code[2] & 0xF8) == 0x88 && (Code[2] & 7) != 4)
                 {
-                    continue;
-                }
-                for (uintptr_t Lea = At - 7; Lea + 0x20 >= At && Lea >= Body; --Lea)
-                {
-                    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Lea);
-                    // lea rcx, [reg+disp32] (REX.W, mod 10, reg rcx, no SIB)
-                    if ((Code[0] == 0x48 || Code[0] == 0x49) && Code[1] == 0x8D && (Code[2] & 0xF8) == 0x88 && (Code[2] & 7) != 4)
-                    {
-                        return *reinterpret_cast<const int32_t*>(Code + 3);
-                    }
+                    return *reinterpret_cast<const int32_t*>(Code + 3);
                 }
             }
         }
-        return -1;
     }
+    return -1;
+}
 
-    bool OptionalIsSet(const UObject* Object, ptrdiff_t Offset, bool& bOutValue)
-    {
-        const uint8_t* Optional = reinterpret_cast<const uint8_t*>(Object) + Offset;
-        bOutValue = Optional[0] != 0;
-        return Optional[1] != 0;
-    }
+static bool OptionalIsSet(const UObject* Object, ptrdiff_t Offset, bool& bOutValue)
+{
+    const uint8_t* Optional = reinterpret_cast<const uint8_t*>(Object) + Offset;
+    bOutValue = Optional[0] != 0;
+    return Optional[1] != 0;
 }
 
 void UQuestInteractableComponent::BeginPlayHK(UQuestInteractableComponent* This)

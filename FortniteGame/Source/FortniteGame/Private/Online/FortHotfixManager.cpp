@@ -19,39 +19,36 @@
 // keychain (5.21, 8.00 and 8.20 all go straight from FBase64::Decode to freeing the key), so a server merged an empty
 // keychain and never mounted pakchunk1000+ (PongooDev/CoreV2#547). The redirect restores that step where the game hashes.
 
-namespace
+// 5.21 (CL-4288479): the first build whose cosmetics ship in keychain-encrypted paks.
+static constexpr uint32_t FirstKeychainChangelist = 4288479;
+static constexpr int32_t AESKeySize = 32;
+
+// "<guid>,<base64 key>", optionally as "(<guid>,<base64 key>)", the way the handler splits and trims it.
+static bool ParseHotfixedKey(const FString& Entry, FGuid& OutGuid, TArray<uint8_t>& OutBytes)
 {
-    // 5.21 (CL-4288479): the first build whose cosmetics ship in keychain-encrypted paks.
-    constexpr uint32_t FirstKeychainChangelist = 4288479;
-    constexpr int32_t AESKeySize = 32;
-
-    // "<guid>,<base64 key>", optionally as "(<guid>,<base64 key>)", the way the handler splits and trims it.
-    bool ParseHotfixedKey(const FString& Entry, FGuid& OutGuid, TArray<uint8_t>& OutBytes)
+    FString GuidString;
+    FString KeyString;
+    if (!Entry.Split(L",", &GuidString, &KeyString))
     {
-        FString GuidString;
-        FString KeyString;
-        if (!Entry.Split(L",", &GuidString, &KeyString))
-        {
-            return false;
-        }
-        GuidString.RemoveFromStart(L"(");
-        KeyString.RemoveFromEnd(L")");
-        GuidString = GuidString.TrimStartAndEnd();
-        KeyString = KeyString.TrimStartAndEnd();
-        return FGuid::Parse(GuidString, OutGuid) && FBase64::GetDecodedDataSize(KeyString) == AESKeySize && FBase64::Decode(KeyString, OutBytes);
+        return false;
     }
+    GuidString.RemoveFromStart(L"(");
+    KeyString.RemoveFromEnd(L")");
+    GuidString = GuidString.TrimStartAndEnd();
+    KeyString = KeyString.TrimStartAndEnd();
+    return FGuid::Parse(GuidString, OutGuid) && FBase64::GetDecodedDataSize(KeyString) == AESKeySize && FBase64::Decode(KeyString, OutBytes);
+}
 
-    // FortniteGame.FortKeyChain's reflected size tells the two layouts apart (0x18 array, 0x58 map).
-    bool KeyChainHoldsArray()
+// FortniteGame.FortKeyChain's reflected size tells the two layouts apart (0x18 array, 0x58 map).
+static bool KeyChainHoldsArray()
+{
+    static const bool bArray = []
     {
-        static const bool bArray = []
-        {
-            UObject* Found = StaticFindObject(nullptr, nullptr, L"/Script/FortniteGame.FortKeyChain", false);
-            const bool bStruct = Found && Found->GetClass()->HasAnyCastFlag(CASTCLASS_UScriptStruct);
-            return !bStruct || static_cast<UStruct*>(Found)->GetPropertiesSize() == sizeof(FFortKeyChain);
-        }();
-        return bArray;
-    }
+        UObject* Found = StaticFindObject(nullptr, nullptr, L"/Script/FortniteGame.FortKeyChain", false);
+        const bool bStruct = Found && Found->GetClass()->HasAnyCastFlag(CASTCLASS_UScriptStruct);
+        return !bStruct || static_cast<UStruct*>(Found)->GetPropertiesSize() == sizeof(FFortKeyChain);
+    }();
+    return bArray;
 }
 
 void UFortHotfixManager::Hook()

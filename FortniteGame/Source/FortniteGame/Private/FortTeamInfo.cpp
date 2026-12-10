@@ -9,18 +9,15 @@
 #include "UObject/Class.h"
 #include "UObject/ScriptDelegates.h"
 
-namespace
+static bool ResolveSetHealthAndShieldFor(AFortPlayerStateZone* PlayerState)
 {
-    bool ResolveSetHealthAndShieldFor(AFortPlayerStateZone* PlayerState)
+    if (!PlayerState || !AFortPlayerState::HasPlayerTeamPrivate() || !AFortPlayerStateZone::HasHealthAndShield())
     {
-        if (!PlayerState || !AFortPlayerState::HasPlayerTeamPrivate() || !AFortPlayerStateZone::HasHealthAndShield())
-        {
-            return false;
-        }
-        const uint8_t* const State = reinterpret_cast<const uint8_t*>(PlayerState);
-        return Finder::ResolveTeamPrivateHealthAndShieldLive(reinterpret_cast<const uint8_t*>(&PlayerState->PlayerTeamPrivate) - State,
-            reinterpret_cast<const uint8_t*>(&PlayerState->MaxShield) - State);
+        return false;
     }
+    const uint8_t* const State = reinterpret_cast<const uint8_t*>(PlayerState);
+    return Finder::ResolveTeamPrivateHealthAndShieldLive(reinterpret_cast<const uint8_t*>(&PlayerState->PlayerTeamPrivate) - State,
+        reinterpret_cast<const uint8_t*>(&PlayerState->MaxShield) - State);
 }
 
 bool AFortTeamPrivateInfo::ResolveSetHealthAndShield()

@@ -8,12 +8,9 @@
 #include <new>
 #include <vector>
 
-namespace
+static constexpr size_t Align(size_t Value, size_t Alignment)
 {
-    constexpr size_t Align(size_t Value, size_t Alignment)
-    {
-        return (Value + Alignment - 1) & ~(Alignment - 1);
-    }
+    return (Value + Alignment - 1) & ~(Alignment - 1);
 }
 
 void UFortMissionInfo::GenerateMissionDifficultyOptions(FFortGeneratedDifficultyOptions& OutOptions, void* RandomStream, float GameDifficulty, AGameModeBase* GameMode, UObject* GenerationData)

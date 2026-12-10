@@ -10,10 +10,7 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
-namespace
-{
-    thread_local UFortRegisteredPlayerInfo* AthenaMenuHeroPlayer = nullptr;
-}
+static thread_local UFortRegisteredPlayerInfo* AthenaMenuHeroPlayer = nullptr;
 
 bool UFortUITeamInfo::GetTeamMemberInfo(UFortRegisteredPlayerInfo* PlayerInfo, FFortTeamMemberInfo& OutInfo)
 {

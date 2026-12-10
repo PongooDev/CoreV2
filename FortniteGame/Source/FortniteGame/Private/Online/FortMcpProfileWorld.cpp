@@ -97,18 +97,15 @@ void FDedicatedServerUrlContext::Bind(UObject* Object, void (*Completed)(UObject
     *reinterpret_cast<uint64_t*>(Instance + 0x28) = Natives::FDelegateHandle_GenerateNewID();
 }
 
-namespace
+static bool SendCommand(UFortMcpProfileWorld* Profile, Reflection::FParams& Params, UObject* Object, void (*Completed)(UObject* Object, const void* Result))
 {
-    bool SendCommand(UFortMcpProfileWorld* Profile, Reflection::FParams& Params, UObject* Object, void (*Completed)(UObject* Object, const void* Result))
+    FDedicatedServerUrlContext* Context = static_cast<FDedicatedServerUrlContext*>(Params.GetAddress(L"Context"));
+    if (!Context || !Finder::ResolveOutpostMcpRequestLive())
     {
-        FDedicatedServerUrlContext* Context = static_cast<FDedicatedServerUrlContext*>(Params.GetAddress(L"Context"));
-        if (!Context || !Finder::ResolveOutpostMcpRequestLive())
-        {
-            return false;
-        }
-        Context->Bind(Object, Completed);
-        return Params.Call(Profile);
+        return false;
     }
+    Context->Bind(Object, Completed);
+    return Params.Call(Profile);
 }
 
 bool UFortMcpProfileWorld::DisintegrateItems(const TArray<FString>& ItemIds, const TArray<int32_t>& ItemCounts, UObject* Object, void (*Completed)(UObject* Object, const void* Result))

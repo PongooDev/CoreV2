@@ -39,7 +39,11 @@ namespace
         FWeakObjectPtr CurrentQuery;
         int32_t CurrentQuerySet = -1;
     };
-    TMap<const AFortMission_VehicleSpawn*, FVehicleSpawnState> SpawnStates;
+}
+
+static TMap<const AFortMission_VehicleSpawn*, FVehicleSpawnState> SpawnStates;
+namespace
+{
 
     // 21.40's VehiclePlacementInfoMap (by the vehicle), with the mission and set that placed it.
     struct FPlacedVehicle
@@ -48,51 +52,52 @@ namespace
         int32_t SpawnSet = -1;
         FVehiclePlacementInfo Placement;
     };
-    TMap<const AActor*, FPlacedVehicle> PlacedVehicles;
+}
 
-    UFunction* AbilitySystemFunction(const wchar_t* Name)
+static TMap<const AActor*, FPlacedVehicle> PlacedVehicles;
+
+static UFunction* AbilitySystemFunction(const wchar_t* Name)
+{
+    UClass* const Class = UAbilitySystemComponent::StaticClass();
+    return Class ? Class->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
+}
+
+// The spot's occupied effect (UAbilitySystemComponent::BP_ApplyGameplayEffectToSelf); 0 where the spot has no ability
+// system (the query's 1536 spacing from the vehicles already placed still keeps the next vehicle off it).
+static uint64_t ApplyOccupiedEffect(AActor* PlacementActor, UClass* EffectClass, int32_t Level)
+{
+    UAbilitySystemComponent* AbilitySystem = PlacementActor && EffectClass ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(PlacementActor) : nullptr;
+    if (!AbilitySystem)
     {
-        UClass* const Class = UAbilitySystemComponent::StaticClass();
-        return Class ? Class->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
+        return 0;
     }
-
-    // The spot's occupied effect (UAbilitySystemComponent::BP_ApplyGameplayEffectToSelf); 0 where the spot has no ability
-    // system (the query's 1536 spacing from the vehicles already placed still keeps the next vehicle off it).
-    uint64_t ApplyOccupiedEffect(AActor* PlacementActor, UClass* EffectClass, int32_t Level)
+    Reflection::FParams Context(AbilitySystemFunction(L"MakeEffectContext"), true);
+    if (!Context.Call(AbilitySystem))
     {
-        UAbilitySystemComponent* AbilitySystem = PlacementActor && EffectClass ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(PlacementActor) : nullptr;
-        if (!AbilitySystem)
-        {
-            return 0;
-        }
-        Reflection::FParams Context(AbilitySystemFunction(L"MakeEffectContext"), true);
-        if (!Context.Call(AbilitySystem))
-        {
-            return 0;
-        }
-        Reflection::FParams Apply(AbilitySystemFunction(L"BP_ApplyGameplayEffectToSelf"), true);
-        if (!Apply.Set(L"GameplayEffectClass", EffectClass) || !Apply.Set(L"Level", static_cast<float>(Level)) || !Apply.CopyStruct(L"EffectContext", Context.GetAddress(L"ReturnValue"))
-            || !Apply.Call(AbilitySystem))
-        {
-            return 0;
-        }
-        uint64_t Handle = 0;
-        if (const void* ReturnValue = Apply.GetAddress(L"ReturnValue"))
-        {
-            FMemory::Memcpy(&Handle, ReturnValue, sizeof(Handle));
-        }
-        return Handle;
+        return 0;
     }
-
-    void RemoveOccupiedEffect(const FVehiclePlacementInfo& Placement)
+    Reflection::FParams Apply(AbilitySystemFunction(L"BP_ApplyGameplayEffectToSelf"), true);
+    if (!Apply.Set(L"GameplayEffectClass", EffectClass) || !Apply.Set(L"Level", static_cast<float>(Level)) || !Apply.CopyStruct(L"EffectContext", Context.GetAddress(L"ReturnValue"))
+        || !Apply.Call(AbilitySystem))
     {
-        AActor* PlacementActor = Placement.PlacementActor.Get();
-        UAbilitySystemComponent* AbilitySystem = PlacementActor && Placement.AppliedGameplayEffectHandle ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(PlacementActor) : nullptr;
-        Reflection::FParams Remove(AbilitySystemFunction(L"RemoveActiveGameplayEffect"), true);
-        if (AbilitySystem && Remove.Set(L"Handle", Placement.AppliedGameplayEffectHandle) && Remove.Set(L"StacksToRemove", -1))
-        {
-            Remove.Call(AbilitySystem);
-        }
+        return 0;
+    }
+    uint64_t Handle = 0;
+    if (const void* ReturnValue = Apply.GetAddress(L"ReturnValue"))
+    {
+        FMemory::Memcpy(&Handle, ReturnValue, sizeof(Handle));
+    }
+    return Handle;
+}
+
+static void RemoveOccupiedEffect(const FVehiclePlacementInfo& Placement)
+{
+    AActor* PlacementActor = Placement.PlacementActor.Get();
+    UAbilitySystemComponent* AbilitySystem = PlacementActor && Placement.AppliedGameplayEffectHandle ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(PlacementActor) : nullptr;
+    Reflection::FParams Remove(AbilitySystemFunction(L"RemoveActiveGameplayEffect"), true);
+    if (AbilitySystem && Remove.Set(L"Handle", Placement.AppliedGameplayEffectHandle) && Remove.Set(L"StacksToRemove", -1))
+    {
+        Remove.Call(AbilitySystem);
     }
 }
 

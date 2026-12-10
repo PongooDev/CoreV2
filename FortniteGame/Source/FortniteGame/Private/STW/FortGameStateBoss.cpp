@@ -29,17 +29,18 @@ namespace
         bool bSentAnalytics = false;
         int32_t LoggedEvents = 0;
     };
-    FBossFight Fight;
+}
 
-    FBossFight& GetFight(AFortGameStateBoss* GameState)
+static FBossFight Fight;
+
+static FBossFight& GetFight(AFortGameStateBoss* GameState)
+{
+    if (Fight.GameState.Get() != GameState)
     {
-        if (Fight.GameState.Get() != GameState)
-        {
-            Fight = FBossFight();
-            Fight.GameState = GameState;
-        }
-        return Fight;
+        Fight = FBossFight();
+        Fight.GameState = GameState;
     }
+    return Fight;
 }
 
 void AFortGameStateBoss::CountPlayers(int32_t& OutPlayersAlive, int32_t& OutTotalPlayers) const

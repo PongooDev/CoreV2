@@ -21,13 +21,10 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMissionTimer, Log, All);
 
-namespace
-{
-    // SetMissionTimeElapsedTimer's own exec, which the restored one calls first.
-    FNativeFuncPtr SetMissionTimeElapsedTimerNative = nullptr;
-    // The timers that send their quests' events (21.40's QuestTimeElapsedTimerHandle is a member; unreflected here).
-    TArray<TWeakObjectPtr<UFortMissionTimerComponent>> QuestTimeElapsedTimers;
-}
+// SetMissionTimeElapsedTimer's own exec, which the restored one calls first.
+static FNativeFuncPtr SetMissionTimeElapsedTimerNative = nullptr;
+// The timers that send their quests' events (21.40's QuestTimeElapsedTimerHandle is a member; unreflected here).
+static TArray<TWeakObjectPtr<UFortMissionTimerComponent>> QuestTimeElapsedTimers;
 
 void UFortMissionTimerComponent::PauseMissionTimer()
 {

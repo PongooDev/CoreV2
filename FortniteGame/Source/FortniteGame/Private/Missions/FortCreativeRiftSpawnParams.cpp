@@ -4,10 +4,7 @@
 #include "Log.h"
 #include "UObject/Class.h"
 
-namespace
-{
-    void (*SetParamsWithResume)(UFortCreativeRiftSpawnParams*, ABuildingRift*, FFortEncounterSettings*, bool) = nullptr;
-}
+static void (*SetParamsWithResume)(UFortCreativeRiftSpawnParams*, ABuildingRift*, FFortEncounterSettings*, bool) = nullptr;
 
 bool UFortCreativeRiftSpawnParams::ResolveSetParams(uintptr_t BeginPlay)
 {

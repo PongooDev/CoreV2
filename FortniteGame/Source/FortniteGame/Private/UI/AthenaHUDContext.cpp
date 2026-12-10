@@ -13,13 +13,10 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
-namespace
-{
-    // EGameplayCueEvent::Removed.
-    constexpr uint8_t GameplayCueRemoved = 3;
+// EGameplayCueEvent::Removed.
+static constexpr uint8_t GameplayCueRemoved = 3;
 
-    TWeakObjectPtr<APawn> BoundPawn;
-}
+static TWeakObjectPtr<APawn> BoundPawn;
 
 void UAthenaHUDContext::HandleUIGameplayCue(FName CueName, uint8_t EventType)
 {

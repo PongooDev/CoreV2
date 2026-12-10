@@ -31,19 +31,16 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortAIDirector, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
 
-namespace
-{
-    UFunction* ClientGivePlayerLocalAccountItemFunction = nullptr;
-    void (*ClientGivePlayerLocalAccountItem_Implementation)(AFortPlayerController* This, UFortItemDefinition* ItemDefinition, int32_t Count) = nullptr;
+static UFunction* ClientGivePlayerLocalAccountItemFunction = nullptr;
+static void (*ClientGivePlayerLocalAccountItem_Implementation)(AFortPlayerController* This, UFortItemDefinition* ItemDefinition, int32_t Count) = nullptr;
 
-    // The zone's loot level, as UFortMissionLibrary::GiveMissionRewardsToPlayer (Cert 0x61E660) reads it for its tier
-    // pick (0x61E6DC); -1, which lets every world level's rows drop, only without a world manager (#66).
-    int32_t GetRewardWorldLevel(UWorld* World)
-    {
-        AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-        AFortWorldManager* WorldManager = GameState ? static_cast<AFortWorldManager*>(GameState->WorldManager) : nullptr;
-        return WorldManager ? WorldManager->GetWorldLevel() : -1;
-    }
+// The zone's loot level, as UFortMissionLibrary::GiveMissionRewardsToPlayer (Cert 0x61E660) reads it for its tier
+// pick (0x61E6DC); -1, which lets every world level's rows drop, only without a world manager (#66).
+static int32_t GetRewardWorldLevel(UWorld* World)
+{
+    AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    AFortWorldManager* WorldManager = GameState ? static_cast<AFortWorldManager*>(GameState->WorldManager) : nullptr;
+    return WorldManager ? WorldManager->GetWorldLevel() : -1;
 }
 
 void UFortMissionLibrary::ExecuteMissionEvent(UObject* WorldContextObject, FName EventType, UObject* Params)

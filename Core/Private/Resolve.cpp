@@ -207,6 +207,19 @@ static void ResolveGUObjectArray()
     // 0x7E6CB50, which its one caller passes (lea rcx at 0x2D08CF3).
     bool bInlinedPool = false;
     uintptr_t InlinedMembers = 0;
+    // FChunkedFixedUObjectArray: MaxElements (+0x10 of ObjObjects) and MaxChunks (+0x18) stored as globals.
+    constexpr int32_t ObjObjects = 0x10;
+    const auto StoresTo = [UObjectBaseInit, End](uintptr_t Target)
+    {
+        for (uintptr_t At = End ? FindInstruction(UObjectBaseInit, End, { 0x89, -1, -1, -1, -1, -1 }) : 0; At; At = FindInstruction(At + 1, End, { 0x89, -1, -1, -1, -1, -1 }))
+        {
+            if ((Byte(At + 1) & 0xC7) == 0x05 && Finder::RelativeTarget(At, 2, 6) == Target)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
     if (!Array && UObjectBaseInit && AllocatePool == UObjectBaseInit && End)
     {
         const uintptr_t Store = FindInstruction(UObjectBaseInit, End, { 0x85, 0xC0, 0x89, 0x05, -1, -1, -1, -1, 0x0F, 0x9E, 0xC1 });
@@ -215,7 +228,19 @@ static void ResolveGUObjectArray()
         const int32_t Members = NumCheck ? *reinterpret_cast<const int32_t*>(NumCheck + 2) - 0x24 : 0;
         if (Members > 0 && Members % 8 == 0)
         {
-            InlinedMembers = Finder::RelativeTarget(Store + 2, 2, 6) - 8;
+            // 12.21 (CL-12353830, UObjectBaseInit 0x2D68EB0) stores the member before it there, so -8 put the members 4
+            // bytes off (0x7EC20FC) and no MaxElements/MaxChunks store matched. The members are where both of ObjObjects'
+            // stores land: 0x7EC2100 on 12.21 (array 0x7EC1E60), MaxObjectsNotConsideredByGC (+8) first as on 12.10.
+            const uintptr_t StoreTarget = Finder::RelativeTarget(Store + 2, 2, 6);
+            InlinedMembers = StoreTarget - 8;
+            for (const ptrdiff_t Member : { 8, 4, 0 })
+            {
+                if (StoresTo(StoreTarget - Member + ObjObjects + 0x10) && StoresTo(StoreTarget - Member + ObjObjects + 0x18))
+                {
+                    InlinedMembers = StoreTarget - Member;
+                    break;
+                }
+            }
             Array = InlinedMembers - Members;
             ObjectLayout::Current.FUObjectArray_Members = Members;
             bInlinedPool = true;
@@ -224,19 +249,6 @@ static void ResolveGUObjectArray()
     RequireAddress(L"GUObjectArray", reinterpret_cast<uintptr_t&>(Natives::GUObjectArray), Array);
     if (bInlinedPool)
     {
-        // FChunkedFixedUObjectArray: MaxElements (+0x10 of ObjObjects) and MaxChunks (+0x18) stored as globals.
-        constexpr int32_t ObjObjects = 0x10;
-        const auto StoresTo = [UObjectBaseInit, End](uintptr_t Target)
-        {
-            for (uintptr_t At = FindInstruction(UObjectBaseInit, End, { 0x89, -1, -1, -1, -1, -1 }); At; At = FindInstruction(At + 1, End, { 0x89, -1, -1, -1, -1, -1 }))
-            {
-                if ((Byte(At + 1) & 0xC7) == 0x05 && Finder::RelativeTarget(At, 2, 6) == Target)
-                {
-                    return true;
-                }
-            }
-            return false;
-        };
         ObjectLayout::Current.bChunkedObjectArray = StoresTo(InlinedMembers + ObjObjects + 0x10) && StoresTo(InlinedMembers + ObjObjects + 0x18);
         Log::Info(L"Object layout: FUObjectArray::AllocateObjectPool is inlined into UObjectBaseInit (+0x{:X}): array at +0x{:X}, its members +0x{:X} in, ObjObjects{} at +0x{:X}",
             UObjectBaseInit - Finder::ImageBase(), Array - Finder::ImageBase(), ObjectLayout::Current.FUObjectArray_Members, ObjectLayout::Current.bChunkedObjectArray ? L" (chunked)" : L"", InlinedMembers + ObjObjects - Finder::ImageBase());

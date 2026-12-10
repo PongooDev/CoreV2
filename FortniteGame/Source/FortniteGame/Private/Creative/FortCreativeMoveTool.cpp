@@ -29,9 +29,11 @@
 #include "Templates/Casts.h"
 #include "Templates/Sorting.h"
 #include "Templates/UnrealTemplate.h"
+#include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <cmath>
@@ -1146,10 +1148,18 @@ TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(UObje
 {
     // 11.00 to 11.11 send the playset itself. 11.20 (CL-10297577) sends the menu's UFortItemDefinition: a prefab's grenade
     // (PlaysetToSpawn) or a prop (UFortPlaysetPropItemDefinition, its one actor in ActorSaveRecord).
+    // A grenade's PlaysetToSpawn is a TSoftObjectPtr<UFortPlaysetItemDefinition> (12.21 +0xA90), loaded as Epic's server
+    // would (LoadSynchronous); read as a pointer, its weak part (INDEX_NONE while unresolved) crashed the server on 12.10
+    // when the phone placed a quick bar slot's device (#1041: reading 0x10000000F).
     const auto ObjectMember = [](UObject* Object, const wchar_t* Name) -> UObject*
     {
-        const UProperty* const Member = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Member ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Object) + Member->GetOffset_ForInternal()) : nullptr;
+        UProperty* const Member = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        uint8_t* const Value = Member ? reinterpret_cast<uint8_t*>(Object) + Member->GetOffset_ForInternal() : nullptr;
+        if (Cast<UObjectProperty>(Member))
+        {
+            return *reinterpret_cast<UObject**>(Value);
+        }
+        return Member && Member->GetClass()->HasAnyCastFlag(CASTCLASS_UAssetObjectProperty) ? reinterpret_cast<TAssetPtr<UObject>*>(Value)->LoadSynchronous() : nullptr;
     };
     UObject* const PlaysetObject = !Item || Item->IsA(UFortPlaysetItemDefinition::StaticClass()) ? Item : ObjectMember(Item, L"PlaysetToSpawn");
     UFortPlaysetItemDefinition* const Playset = PlaysetObject && PlaysetObject->IsA(UFortPlaysetItemDefinition::StaticClass()) ? static_cast<UFortPlaysetItemDefinition*>(PlaysetObject) : nullptr;

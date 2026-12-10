@@ -28,6 +28,24 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreative)
 
+// Over the middle of the island, to fall onto it as from a rift: the last of LinkedVolumeSpawn's places, and where a
+// rift sends a pawn its island start couldn't take (FinishTeleportToLinkedVolume).
+static bool LinkedVolumeAirSpawn(AFortVolume* Volume, FVector& OutLocation, FRotator& OutRotation, const wchar_t*& OutWhat, bool& bOutInAir)
+{
+    FVector Origin;
+    FVector Extent;
+    Volume->GetActorBounds(false, Origin, Extent);
+    if (Extent.X <= 0.0f || Extent.Y <= 0.0f)
+    {
+        return false;
+    }
+    OutLocation = FVector(Origin.X, Origin.Y, Origin.Z + Extent.Z);
+    OutRotation = FRotator(0.0f, 0.0f, 0.0f);
+    OutWhat = L"the air over it";
+    bOutInAir = true;
+    return true;
+}
+
 // The island's spawn the rift sends a pawn to: from 7.10 a Player Spawner set as an island start (#485: the start
 // the game's own respawn place gives a player on the island outside a game, AFortVolume::FindIslandStart), else
 // (bUseSpawnTags) its Creative.Island.Spawn start, else any start of the island, else over the middle of the volume.
@@ -51,18 +69,7 @@ static bool LinkedVolumeSpawn(AFortVolume* Volume, bool bUseSpawnTags, const FVe
         OutRotation = FRotator(0.0f, Transform.Rotation.Rotator().Yaw, 0.0f);
         return true;
     }
-    FVector Origin;
-    FVector Extent;
-    Volume->GetActorBounds(false, Origin, Extent);
-    if (Extent.X <= 0.0f || Extent.Y <= 0.0f)
-    {
-        return false;
-    }
-    OutLocation = FVector(Origin.X, Origin.Y, Origin.Z + Extent.Z);
-    OutRotation = FRotator(0.0f, 0.0f, 0.0f);
-    OutWhat = L"the air over it";
-    bOutInAir = true;
-    return true;
+    return LinkedVolumeAirSpawn(Volume, OutLocation, OutRotation, OutWhat, bOutInAir);
 }
 
 // The rift's skydive (#497): Abilities.Generic.Rift.Trigger, the event GA_Rift_Athena_Skydive triggers on (granted
@@ -309,7 +316,24 @@ void AFortAthenaCreativePortal::FinishTeleportToLinkedVolume(AFortPlayerPawn* Pl
 {
 #if WITH_SERVER_CODE
     AActor* PawnActor = reinterpret_cast<AActor*>(PlayerPawn);
-    if (PawnActor->TeleportTo(Location, Rotation))
+    bool bTeleported = PawnActor->TeleportTo(Location, Rotation);
+    FVector Arrival = Location;
+    if (!bTeleported && !bInAir)
+    {
+        // The start's spot has no room for the pawn (TeleportTo's FindTeleportSpot failed): the rift used to leave the
+        // player where they stood after the travel screen (#1046, 12.10: five tries at an island start at Z -2572, the
+        // pawn still in the hub). Epic's start pick skips a start it can't claim for the pawn (AFortPlayerStartCreative::
+        // Claim, 7.20 0x1084E40, its spot check 0x1084900); that check isn't reachable here, so the pawn goes on to the
+        // pick's last place, the air over the island, and falls onto it as from a rift.
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s has no room at %s (%.0f, %.0f, %.0f) on the island %s"), *PawnActor->GetName(), What, Location.X, Location.Y, Location.Z,
+            *Volume->GetName());
+        FRotator AirRotation;
+        if (LinkedVolumeAirSpawn(Volume, Arrival, AirRotation, What, bInAir))
+        {
+            bTeleported = PawnActor->TeleportTo(Arrival, Rotation);
+        }
+    }
+    if (bTeleported)
     {
         // The player is on this island now (#485): their controller's CreativePlotLinkedVolume, through the game's own
         // setter, whose server calls with an island 7.00 to 7.20 strip. It ties them to the island's state (their
@@ -327,8 +351,8 @@ void AFortAthenaCreativePortal::FinishTeleportToLinkedVolume(AFortPlayerPawn* Pl
         }
         OnPlayerPawnTeleported(PlayerPawn);
     }
-    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s through %s onto the island %s at %s (%.0f, %.0f, %.0f)"), *PawnActor->GetName(), *GetName(), *Volume->GetName(),
-        What, Location.X, Location.Y, Location.Z);
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s through %s onto the island %s at %s (%.0f, %.0f, %.0f)%s"), *PawnActor->GetName(), *GetName(), *Volume->GetName(),
+        What, Arrival.X, Arrival.Y, Arrival.Z, bTeleported ? L"" : L": the teleport failed, the pawn stays where it was");
 #endif
 }
 

@@ -86,7 +86,8 @@ AFortPlayerStartCreative* AFortVolume::FindIslandStart() const
     // LinkedVolume is the island and which is set as an island start. The game also skips a start it can't claim (full,
     // or its spot blocked for the player's pawn: AFortPlayerStartCreative::Claim, 7.20 0x1084E40, and its check
     // 0x1084900) and takes an unclaimed one before one claimed this frame; that occupancy isn't reflected, so it isn't
-    // read here, and the pawn's own TeleportTo finds it a free spot by the start instead. A start whose link has no
+    // read here, and the pawn's own TeleportTo finds it a free spot by the start instead (no spot: the rift falls back to
+    // the air over the island, AFortAthenaCreativePortal::FinishTeleportToLinkedVolume). A start whose link has no
     // volume yet is taken by the volume's box (ContainsLocation).
     UClass* StartClass = AFortPlayerStartCreative::StaticClass();
     if (!StartClass || !AFortPlayerStartCreative::HasUseAsIslandStart())

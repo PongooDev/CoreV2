@@ -705,8 +705,8 @@ static int32_t InitializeMovementAttributes(AFortPlayerPawnAthena* Pawn, UObject
 static FVector RotateYaw(const FVector& Direction, float Degrees)
 {
     const float Radians = Degrees * (3.1415926535897932f / 180.0f);
-    const float C = std::cos(Radians);
-    const float S = std::sin(Radians);
+    const float C = FMath::Cos(Radians);
+    const float S = FMath::Sin(Radians);
     return FVector(Direction.X * C - Direction.Y * S, Direction.X * S + Direction.Y * C, 0.0f);
 }
 
@@ -717,7 +717,7 @@ static FVector LocationOf(const AActor* Actor)
 
 static float Dist2D(const FVector& A, const FVector& B)
 {
-    return std::sqrt((A.X - B.X) * (A.X - B.X) + (A.Y - B.Y) * (A.Y - B.Y));
+    return FMath::Sqrt((A.X - B.X) * (A.X - B.X) + (A.Y - B.Y) * (A.Y - B.Y));
 }
 
 static FVector Direction2D(const FVector& From, const FVector& To)
@@ -749,7 +749,7 @@ FBotUpdateStep::~FBotUpdateStep()
     }
     // Only what could show in a slow update (the line lists the biggest): the subject is named while it is still
     // there (a broken piece goes at the next collection).
-    const double OwnMs = std::max(Ms - ChildMs, 0.0);
+    const double OwnMs = FMath::Max(Ms - ChildMs, 0.0);
     const FCoreAthenaBotManager::FProcessIo OwnIo = Io.Since(ChildIo);
     if (OwnMs >= 5.0 || OwnIo.ReadBytes >= 64 * 1024)
     {
@@ -923,7 +923,7 @@ static UClass* BotPawnClass(AFortGameModeAthena* GameMode, AAIController* AICont
     for (TObjectIterator<UClass> It; It && AthenaPawn; ++It)
     {
         UClass* Class = *It;
-        if (Class->IsChildOf(AthenaPawn) && Class->GetName().ToStdString() == L"PlayerPawn_Athena_C")
+        if (Class->IsChildOf(AthenaPawn) && Class->GetName().Equals(TEXT("PlayerPawn_Athena_C"), ESearchCase::CaseSensitive))
         {
             Cached = Class;
             break;
@@ -1061,7 +1061,7 @@ static float TypePriority(ECoreAthenaBotWeaponType Type)
 
 static float DamagePerSecond(const FCoreAthenaBotWeapon& Weapon)
 {
-    return Weapon.Damage * static_cast<float>(Weapon.Pellets) * std::max(Weapon.FiringRate, 0.1f);
+    return Weapon.Damage * static_cast<float>(Weapon.Pellets) * FMath::Max(Weapon.FiringRate, 0.1f);
 }
 
 // EFortRarity's Battle Royale names (Handmade, Ordinary, Sturdy, Quality, Fine: common to legendary).
@@ -1191,7 +1191,7 @@ static float PhoebeSkillSetValue(const wchar_t* Row, float SkillLevel, const flo
     {
         if (SkillLevel <= KeyTimes[Index])
         {
-            const float Alpha = std::clamp((SkillLevel - KeyTimes[Index - 1]) / (KeyTimes[Index] - KeyTimes[Index - 1]), 0.0f, 1.0f);
+            const float Alpha = FMath::Clamp((SkillLevel - KeyTimes[Index - 1]) / (KeyTimes[Index] - KeyTimes[Index - 1]), 0.0f, 1.0f);
             Fallback = FMath::Lerp(Keys1140[Index - 1], Keys1140[Index], Alpha);
             break;
         }
@@ -1655,7 +1655,7 @@ static void ReadWeaponAttackRanges(FCoreAthenaBotWeapon& Weapon)
 // A skill set's value give or take its deviation (Epic's FScalableFloat pairs), never below 0.
 static float RollWithDeviation(float Value, float Deviation)
 {
-    return std::max(Value + (FMath::FRand() * 2.0f - 1.0f) * Deviation, 0.0f);
+    return FMath::Max(Value + (FMath::FRand() * 2.0f - 1.0f) * Deviation, 0.0f);
 }
 // Closer than this an enemy is noticed whichever way the bot looks (Core's 🟡: 3 m, footsteps right behind it; Epic's
 // bots hear them through the hearing sense, which Core doesn't model).
@@ -2351,8 +2351,8 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     }
     FTransform SpawnTransform;
     const float HalfYaw = Yaw * (3.1415926535897932f / 360.0f);
-    SpawnTransform.Rotation.Z = std::sin(HalfYaw);
-    SpawnTransform.Rotation.W = std::cos(HalfYaw);
+    SpawnTransform.Rotation.Z = FMath::Sin(HalfYaw);
+    SpawnTransform.Rotation.W = FMath::Cos(HalfYaw);
     SpawnTransform.SetLocation(Location);
     FActorSpawnParameters SpawnInfo;
     SpawnInfo.ObjectFlags = SpawnInfo.ObjectFlags | RF_Transient;
@@ -3226,7 +3226,7 @@ void FCoreAthenaBotController::TickWarmup(float Now, float DeltaSeconds)
         {
             NextLookAroundTime = Now + RandomRange(1.5f, 4.5f);
             const float Angle = RandomRange(0.0f, 6.2831853f);
-            FaceTowards(FVector(LastKnownPosition.X + std::cos(Angle) * 1000.0f, LastKnownPosition.Y + std::sin(Angle) * 1000.0f, LastKnownPosition.Z + RandomRange(-150.0f, 150.0f)), Now, 2.5f);
+            FaceTowards(FVector(LastKnownPosition.X + FMath::Cos(Angle) * 1000.0f, LastKnownPosition.Y + FMath::Sin(Angle) * 1000.0f, LastKnownPosition.Z + RandomRange(-150.0f, 150.0f)), Now, 2.5f);
         }
         break;
     case EWarmupActivity::Wander:
@@ -3253,7 +3253,7 @@ void FCoreAthenaBotController::TickWarmup(float Now, float DeltaSeconds)
             NextPerceptionTime = Now + 0.25f;
             UpdateCurrentTarget(Now);
             AFortPawn* Target = CurrentTarget.Get();
-            if (Target && (Dist2D(LocationOf(Target), LastKnownPosition) > 3500.0f || std::fabs(LocationOf(Target).Z - LastKnownPosition.Z) > 800.0f))
+            if (Target && (Dist2D(LocationOf(Target), LastKnownPosition) > 3500.0f || FMath::Abs(LocationOf(Target).Z - LastKnownPosition.Z) > 800.0f))
             {
                 CurrentTarget = nullptr;
             }
@@ -3512,7 +3512,7 @@ void FCoreAthenaBotController::LogSlowUpdate(double UpdateMs, const FCoreProcess
     const size_t StateIndex = static_cast<size_t>(State);
     Log::Info(L"Battle Royale bots: {}'s update took {:.0f} ms, its steps {:.1f} MB read from files and {} page faults ({}, goal {}): {}{}the rest {:.0f} ms", *BotName, UpdateMs,
         static_cast<double>(Io.ReadBytes) / (1024.0 * 1024.0), Io.PageFaults, StateIndex < UE_ARRAY_COUNT(StateNames) ? StateNames[StateIndex] : L"?", GoalName(Goal), *Listed, Listed.IsEmpty() ? L"" : L"; ",
-        std::max(UpdateMs - StepsMs, 0.0));
+        FMath::Max(UpdateMs - StepsMs, 0.0));
 }
 
 void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
@@ -3889,7 +3889,7 @@ void FCoreAthenaBotController::JumpOffBus(float Now)
     {
         // About a third of the bots thank the bus driver, as players do: at some moment between the bus leaving and
         // their jump.
-        const float Before = std::min(JumpTime, LatestJumpTime) - 0.5f;
+        const float Before = FMath::Min(JumpTime, LatestJumpTime) - 0.5f;
         ThankBusDriverTime = FMath::FRand() < 0.35f && Before > Now + 1.0f ? Now + 1.0f + (Before - Now - 1.0f) * FMath::FRand() : -1.0f;
     }
     if (ThankBusDriverTime >= 0.0f && Now >= ThankBusDriverTime)
@@ -3939,7 +3939,7 @@ void FCoreAthenaBotController::JumpOffBus(float Now)
     if (!SpawnPawnAt(Start, RandomRange(0.0f, 360.0f), true))
     {
         JumpTime = Now + 1.0f;
-        LatestJumpTime = std::max(LatestJumpTime, Now + 1.0f);
+        LatestJumpTime = FMath::Max(LatestJumpTime, Now + 1.0f);
         return;
     }
     State = ECoreAthenaBotState::Skydiving;
@@ -4057,7 +4057,7 @@ void FCoreAthenaBotController::FreeFalling(float Now)
         const float NoiseAngle = RandomRange(0.0f, 6.2831853f);
         const float NoiseDistance = FMath::FRand() * PhoebeSkillSetValue(L"Phoebe.Skill.Movement.GliderNoiseMaxDistance", AIBotSkills.SkillLevel,
             { 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f });
-        GlideDestinationNoise = FVector(std::cos(NoiseAngle) * NoiseDistance, std::sin(NoiseAngle) * NoiseDistance, 0.0f);
+        GlideDestinationNoise = FVector(FMath::Cos(NoiseAngle) * NoiseDistance, FMath::Sin(NoiseAngle) * NoiseDistance, 0.0f);
     }
     const FVector GlideDestination = DropTarget + GlideDestinationNoise;
     const bool bSteersGlide = bGliding && Dist2D(Location, GlideDestination) > 10.0f;
@@ -4172,7 +4172,7 @@ void FCoreAthenaBotController::ComputeDestinationInVortex(const FVector& Locatio
     const bool bAwayFromAxis = bHasAxis && AxisDistance > 100.0f;
     const FVector Away = bAwayFromAxis ? Direction2D(Axis, Location) : DiveHeading.SizeSquared() > 0.01f ? DiveHeading : FVector(1.0f, 0.0f, 0.0f);
     const FVector From = bAwayFromAxis ? Axis : Location;
-    const float Out = bAwayFromAxis ? std::max(9000.0f, AxisDistance + 3000.0f) : 15000.0f;
+    const float Out = bAwayFromAxis ? FMath::Max(9000.0f, AxisDistance + 3000.0f) : 15000.0f;
     const FVector Past(From.X + Away.X * Out, From.Y + Away.Y * Out, Location.Z);
     if (!Manager->FindGroundNear(Past, 300.0f, DropTarget))
     {
@@ -4273,8 +4273,8 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
         if (bHasFacingYaw && Other != Previous && Distance > SightAutoSuccessRange)
         {
             const FVector ToOther = Direction2D(Location, LocationOf(Other));
-            float OffAxis = std::atan2(ToOther.Y, ToOther.X) * (180.0f / 3.1415926535897932f) - FacingYaw;
-            OffAxis = std::fabs(std::fmod(OffAxis + 540.0f, 360.0f) - 180.0f);
+            float OffAxis = FMath::Atan2(ToOther.Y, ToOther.X) * (180.0f / 3.1415926535897932f) - FacingYaw;
+            OffAxis = FMath::Abs(FMath::Fmod(OffAxis + 540.0f, 360.0f) - 180.0f);
             if (ToOther.SizeSquared() > 0.01f && OffAxis > PeripheralVisionHalfAngle)
             {
                 continue;
@@ -4427,13 +4427,13 @@ bool FCoreAthenaBotController::WillEngageBot(FCoreAthenaBotController* Other, fl
         return true;
     }
     // Otherwise a roll per pair of bots, the same for 30 s (so the bot doesn't change its mind each look).
-    const uint32_t Period = static_cast<uint32_t>(std::max(Now, 0.0f) / BotEngageRollPeriod);
+    const uint32_t Period = static_cast<uint32_t>(FMath::Max(Now, 0.0f) / BotEngageRollPeriod);
     uint32_t Hash = static_cast<uint32_t>(BotIndex) * 73856093u ^ static_cast<uint32_t>(Other->GetBotIndex()) * 19349663u ^ Period * 83492791u;
     Hash ^= Hash >> 13;
     Hash *= 0x5bd1e995u;
     Hash ^= Hash >> 15;
-    const int32_t BaseChance = std::clamp(Manager->GetSettings().BotFightChance, 0, 100);
-    const int32_t Chance = Manager->GetAliveBotCount() <= LateGameBotCount ? std::min(BaseChance * 2, 100) : BaseChance;
+    const int32_t BaseChance = FMath::Clamp(Manager->GetSettings().BotFightChance, 0, 100);
+    const int32_t Chance = Manager->GetAliveBotCount() <= LateGameBotCount ? FMath::Min(BaseChance * 2, 100) : BaseChance;
     return static_cast<int32_t>(Hash % 100u) < Chance;
 }
 
@@ -4628,13 +4628,13 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     Info->HealthCap = NumberOf(Ability, L"HealingCap", 100.0f);
     Info->Shield = NumberOf(Ability, L"ShieldingAmount", 0.0f);
     Info->ShieldCap = NumberOf(Ability, L"SmallShieldCap", 100.0f);
-    Info->UseTime = std::max(NumberOf(Ability, L"TriggerDuration", 2.0f), 0.5f);
+    Info->UseTime = FMath::Max(NumberOf(Ability, L"TriggerDuration", 2.0f), 0.5f);
     // The Chug Jug's ability gives its shield in its graph ("Gives full health and shield", Athena_SuperMedkit).
     if (AbilityClass->GetName().Contains(L"SuperMedkit", ESearchCase::CaseSensitive))
     {
         Info->Shield = 100.0f;
     }
-    Info->MaxStackSize = std::max(Definition->GetMaxStackSize(), 1);
+    Info->MaxStackSize = FMath::Max(Definition->GetMaxStackSize(), 1);
     // The Slurp Juice (GA_Athena_PurpleStuff, HealingAmount 1) heals over time through its own effect: not one of these.
     if (Info->Health < 5.0f && Info->Shield < 5.0f)
     {
@@ -4660,7 +4660,7 @@ bool FCoreAthenaBotController::WantsPickup(UFortItemDefinition* Definition, bool
     // (CoreV2 #252: searched houses kept their floor loot).
     if (const int32_t Kind = MaterialKindOf(Definition); Kind >= 0)
     {
-        return Materials[Kind] < std::max(Definition->GetMaxStackSize(), 1);
+        return Materials[Kind] < FMath::Max(Definition->GetMaxStackSize(), 1);
     }
     // Ammo for its guns, a reserve of 120; with a free weapon slot, a little of the other kinds too, for the gun it
     // finds next (a player sweeps an ammo box's spill whole).
@@ -4684,12 +4684,12 @@ UFortItemDefinition* FCoreAthenaBotController::ConsumableToSwapFor(UFortItemDefi
     }
     const float Health = Pawn->GetHealth();
     const float Shield = Pawn->GetShield();
-    const float MaxHealth = std::max(Pawn->GetMaxHealth(), 1.0f);
-    const float MaxShield = std::max(Pawn->GetMaxShield(), 1.0f);
+    const float MaxHealth = FMath::Max(Pawn->GetMaxHealth(), 1.0f);
+    const float MaxShield = FMath::Max(Pawn->GetMaxShield(), 1.0f);
     // What the item would give now, as Heal counts it.
     const auto GainNow = [&](const FCoreAthenaBotConsumable* Info)
     {
-        return !Info ? 0.0f : std::min(Info->Health, std::max(std::min(Info->HealthCap, MaxHealth) - Health, 0.0f)) + std::min(Info->Shield, std::max(std::min(Info->ShieldCap, MaxShield) - Shield, 0.0f));
+        return !Info ? 0.0f : FMath::Min(Info->Health, FMath::Max(FMath::Min(Info->HealthCap, MaxHealth) - Health, 0.0f)) + FMath::Min(Info->Shield, FMath::Max(FMath::Min(Info->ShieldCap, MaxShield) - Shield, 0.0f));
     };
     if (GainNow(GetConsumableInfo(Definition)) <= 0.0f)
     {
@@ -4751,7 +4751,7 @@ void FCoreAthenaBotController::EquipWeapon(int32_t Index)
     }
     if (Entry.ClipSize <= 0)
     {
-        Entry.ClipSize = std::max(BulletsPerClip(Weapon), 1);
+        Entry.ClipSize = FMath::Max(BulletsPerClip(Weapon), 1);
     }
     Weapon->AmmoCount = Entry.LoadedAmmo;
     EquippedWeapon = Weapon;
@@ -4789,7 +4789,7 @@ void FCoreAthenaBotController::StartReload(float Now)
     {
         // A shell at a time; ReloadTime is a full magazine's (IndividualReloadTimeOf). Without the montage's sections,
         // the shells' share of it.
-        const int32_t Shells = Entry.bInfiniteAmmo ? Missing : std::min(Missing, std::max(HeldCount(Ammo, Entry.AmmoDefinition), 1));
+        const int32_t Shells = Entry.bInfiniteAmmo ? Missing : FMath::Min(Missing, FMath::Max(HeldCount(Ammo, Entry.AmmoDefinition), 1));
         Time = IndividualReloadTimeOf(EquippedWeapon.Get(), Entry.ReloadTime, Entry.ClipSize, Shells);
         if (Time <= 0.0f)
         {
@@ -4798,7 +4798,7 @@ void FCoreAthenaBotController::StartReload(float Now)
     }
     StopFiring();
     ReloadIndex = EquippedIndex;
-    ReloadUntil = Now + std::max(Time, 0.3f);
+    ReloadUntil = Now + FMath::Max(Time, 0.3f);
     // The reload as players see a player's: the weapon's ReloadAnimation (the pawn's montage).
     if (UObject* Montage = ObjectOf(reinterpret_cast<UObject*>(EquippedWeapon.Get()), L"ReloadAnimation"))
     {
@@ -4849,8 +4849,8 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         else if (Now >= ReloadUntil)
         {
             CancelReload();
-            const int32_t Missing = std::max(Entry.ClipSize - Entry.LoadedAmmo, 0);
-            const int32_t Loaded = Entry.bInfiniteAmmo ? Missing : std::min(HeldCount(Ammo, Entry.AmmoDefinition), Missing);
+            const int32_t Missing = FMath::Max(Entry.ClipSize - Entry.LoadedAmmo, 0);
+            const int32_t Loaded = Entry.bInfiniteAmmo ? Missing : FMath::Min(HeldCount(Ammo, Entry.AmmoDefinition), Missing);
             if (Loaded > 0)
             {
                 if (!Entry.bInfiniteAmmo)
@@ -4887,7 +4887,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
                 }
                 EquipWeapon(ForRange);
                 ++WeaponSwitches;
-                NextShotTime = std::max(NextShotTime, Now + 0.4f);
+                NextShotTime = FMath::Max(NextShotTime, Now + 0.4f);
                 return;
             }
         }
@@ -5016,7 +5016,7 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
         {
             const float Along = ToTarget | Direction;
             const FVector Closest = Eye + Direction * Along;
-            return Along > 0.0f && Dist2D(Closest, Center) < 45.0f && std::fabs(Closest.Z - Center.Z) < 90.0f;
+            return Along > 0.0f && Dist2D(Closest, Center) < 45.0f && FMath::Abs(Closest.Z - Center.Z) < 90.0f;
         };
         const int32_t Pellets = Held ? FMath::Max(Held->Pellets, 1) : 1;
         FVector FirstDirection = AimDirection;
@@ -5039,7 +5039,7 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
     // building piece it stops takes the shot's damage as a player's shot gives it.
     UObject* Blocker = nullptr;
     FVector BlockedAt;
-    const FVector ShotEnd = RayLength > 1.0f ? Eye + Ray * ((std::max(RayLength, Distance) + 100.0f) / RayLength) : Center;
+    const FVector ShotEnd = RayLength > 1.0f ? Eye + Ray * ((FMath::Max(RayLength, Distance) + 100.0f) / RayLength) : Center;
     const bool bClear = HasClearShot(Pawn, Eye, bHit ? Center : ShotEnd, Target, &Blocker, &BlockedAt);
     const bool bOnTarget = bHit;
     bHit = bHit && bClear;
@@ -5133,9 +5133,9 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
     else if (Held && Held->Pellets > 1)
     {
         // A row without the spread: all of the pellets close up, fewer with the distance 🟡.
-        const float Share = std::clamp(1.0f - (Distance - 400.0f) / 2000.0f, 0.25f, 1.0f);
+        const float Share = FMath::Clamp(1.0f - (Distance - 400.0f) / 2000.0f, 0.25f, 1.0f);
         Damage *= static_cast<float>(Held->Pellets) * Share;
-        PelletsHit = std::max(static_cast<int32_t>(std::lround(static_cast<float>(Held->Pellets) * Share)), 1);
+        PelletsHit = FMath::Max(FMath::RoundToInt(static_cast<float>(Held->Pellets) * Share), 1);
     }
     else
     {
@@ -5461,7 +5461,7 @@ void FCoreAthenaBotController::SetTargeting(bool bNewTargeting)
         {
             EndShot();
             BurstUntil = 0.0f;
-            NextShotTime = std::max(NextShotTime, LastTickTime + Delay);
+            NextShotTime = FMath::Max(NextShotTime, LastTickTime + Delay);
         }
     }
     // The movement style follows, as AFortPlayerPawn's targeting change updates it (walking while aiming).
@@ -6091,12 +6091,12 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
             NextStrafeChange = Now + RandomRange(0.9f, 2.2f);
             StrafeSign = FMath::FRand() < 0.6f ? -StrafeSign : StrafeSign;
         }
-        const float Step = std::min(std::max(Now - LastStrafeTime, 0.0f), 0.1f) * 3.0f;
+        const float Step = FMath::Min(FMath::Max(Now - LastStrafeTime, 0.0f), 0.1f) * 3.0f;
         LastStrafeTime = Now;
-        StrafeAmount = StrafeAmount < StrafeSign ? std::min(StrafeAmount + Step, StrafeSign) : std::max(StrafeAmount - Step, StrafeSign);
+        StrafeAmount = StrafeAmount < StrafeSign ? FMath::Min(StrafeAmount + Step, StrafeSign) : FMath::Max(StrafeAmount - Step, StrafeSign);
         const FVector Toward = Direction2D(Location, TargetLocation);
         SetMovementStyle(false, Now);
-        if (std::fabs(StrafeAmount) > 0.05f)
+        if (FMath::Abs(StrafeAmount) > 0.05f)
         {
             Pawn->AddMovementInput(FVector(-Toward.Y * StrafeAmount, Toward.X * StrafeAmount, 0.0f), 0.8f, false);
         }
@@ -6159,12 +6159,12 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
             BurstUntil = Now + Hold;
             NextTriggerPressTime = Now + Hold + RollWithDeviation(WeaponSkill.DelayBetweenShots, WeaponSkill.DelayDeviationTimeBetweenShots);
         }
-        NextShotTime = Now + WeaponInterval < BurstUntil ? Now + WeaponInterval : std::max(NextTriggerPressTime, Now + WeaponInterval);
+        NextShotTime = Now + WeaponInterval < BurstUntil ? Now + WeaponInterval : FMath::Max(NextTriggerPressTime, Now + WeaponInterval);
         // A held fire cue lasts while the trigger would be: through to the next shot when it follows at about the gun's
         // own rate, else for one shot's interval.
         if (!FireCueTag.IsNone())
         {
-            FireCueUntil = std::min(NextShotTime, Now + WeaponInterval * 1.5f) + 0.05f;
+            FireCueUntil = FMath::Min(NextShotTime, Now + WeaponInterval * 1.5f) + 0.05f;
         }
     }
     return true;
@@ -6248,7 +6248,7 @@ bool FCoreAthenaBotController::GoForObjectivePickup(float Now)
         ObjectiveClosestTime = Now;
         Log::Info(L"Battle Royale bots: {} goes for {} {:.0f} m away", *BotName, *NameOf(reinterpret_cast<const UObject*>(Target->PrimaryPickupItemEntry.ItemDefinition)), Best / 100.0f);
     }
-    if (Distance < 200.0f && std::fabs(PickupLocation.Z - Location.Z) < 250.0f)
+    if (Distance < 200.0f && FMath::Abs(PickupLocation.Z - Location.Z) < 250.0f)
     {
         TakePickup(Target);
         ObjectiveTarget = nullptr;
@@ -6306,7 +6306,7 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
             }
             FFortItemEntry& PickupEntry = Pickup->PrimaryPickupItemEntry;
             const float Distance = (Entry.Location - Location).Size();
-            if (Distance < Best && std::fabs(Entry.Location.Z - Location.Z) < 800.0f && WantsPickup(PickupEntry.ItemDefinition, Entry.bWeapon, Entry.bConsumable))
+            if (Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f && WantsPickup(PickupEntry.ItemDefinition, Entry.bWeapon, Entry.bConsumable))
             {
                 Best = Distance;
                 Nearest = Pickup;
@@ -6343,7 +6343,7 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
         NextLootSearch = 0.0f;
         return false;
     }
-    if (Dist2D(PickupLocation, Location) < 200.0f && std::fabs(PickupLocation.Z - Location.Z) < 250.0f)
+    if (Dist2D(PickupLocation, Location) < 200.0f && FMath::Abs(PickupLocation.Z - Location.Z) < 250.0f)
     {
         TakePickup(Target);
         LootTarget = nullptr;
@@ -6666,7 +6666,7 @@ void FCoreAthenaBotController::TakePickup(AFortPickup* Pickup)
         Pickup->K2_DestroyActor();
         return;
     }
-    if (!GiveItem(Entry.ItemDefinition, std::max(static_cast<int32_t>(Entry.Count), 1), std::max(static_cast<int32_t>(Entry.LoadedAmmo), 0)))
+    if (!GiveItem(Entry.ItemDefinition, FMath::Max(static_cast<int32_t>(Entry.Count), 1), FMath::Max(static_cast<int32_t>(Entry.LoadedAmmo), 0)))
     {
         MarkUnreachable(Pickup);
         return;
@@ -6696,7 +6696,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         }
         // As many as the stack holds; the rest stays on the floor.
         int32_t& Held = HeldCount(Consumables, Definition);
-        const int32_t Taken = std::min(Count, std::max(Consumable->MaxStackSize - Held, 0));
+        const int32_t Taken = FMath::Min(Count, FMath::Max(Consumable->MaxStackSize - Held, 0));
         Held += Taken;
         if (Taken < Count)
         {
@@ -6713,11 +6713,11 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         }
         FCoreAthenaBotWeapon Weapon = GetWeaponInfo(WeaponDefinition);
         Weapon.ItemGuid = FGuid::NewGuid();
-        Weapon.LoadedAmmo = std::max(LoadedAmmo, 0);
+        Weapon.LoadedAmmo = FMath::Max(LoadedAmmo, 0);
         // A weapon found empty with no ammo to go with it gets a magazine 🟡.
         if (Weapon.LoadedAmmo == 0 && HeldCount(Ammo, Weapon.AmmoDefinition) == 0)
         {
-            HeldCount(Ammo, Weapon.AmmoDefinition) += std::max(Weapon.ClipSize, 10);
+            HeldCount(Ammo, Weapon.AmmoDefinition) += FMath::Max(Weapon.ClipSize, 10);
         }
         // A full inventory swaps: the weapon it replaces drops where the bot stands, as a player's does.
         int32_t Index = WeaponList.Num();
@@ -6740,8 +6740,8 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
     else if (const int32_t Kind = MaterialKindOf(Definition); Kind >= 0)
     {
         // Up to the stack; the rest stays on the floor.
-        const int32_t MaxStack = std::max(Definition->GetMaxStackSize(), 1);
-        const int32_t Taken = std::min(Count, std::max(MaxStack - Materials[Kind], 0));
+        const int32_t MaxStack = FMath::Max(Definition->GetMaxStackSize(), 1);
+        const int32_t Taken = FMath::Min(Count, FMath::Max(MaxStack - Materials[Kind], 0));
         Materials[Kind] += Taken;
         if (Taken < Count)
         {
@@ -7072,11 +7072,11 @@ void FCoreAthenaBotController::Wander(float Now)
             const FVector Heading = Velocity.X * Velocity.X + Velocity.Y * Velocity.Y > 100.0f * 100.0f ? Direction2D(FVector(), FVector(Velocity.X, Velocity.Y, 0.0f)) : Direction2D(Location, WanderGoal);
             if (Heading.SizeSquared() > 0.01f)
             {
-                Angle = std::atan2(Heading.Y, Heading.X) + RandomRange(-1.05f, 1.05f);
+                Angle = FMath::Atan2(Heading.Y, Heading.X) + RandomRange(-1.05f, 1.05f);
             }
         }
         float Distance = RandomRange(Range * 0.3f, Range);
-        WanderGoal = FVector(Around.X + std::cos(Angle) * Distance, Around.Y + std::sin(Angle) * Distance, Location.Z);
+        WanderGoal = FVector(Around.X + FMath::Cos(Angle) * Distance, Around.Y + FMath::Sin(Angle) * Distance, Location.Z);
         // By its player, a squad spreads out as players do: of a few spots around them, the one farthest from where its
         // bot teammates are and are going (CoreV2 #275: all of them wandered within 10 m of the player, on top of each
         // other, and moved as one).
@@ -7101,11 +7101,11 @@ void FCoreAthenaBotController::Wander(float Now)
             {
                 const float TryAngle = RandomRange(0.0f, 6.2831853f);
                 const float TryDistance = RandomRange(Range * 0.3f, Range);
-                const FVector Candidate(Around.X + std::cos(TryAngle) * TryDistance, Around.Y + std::sin(TryAngle) * TryDistance, Location.Z);
+                const FVector Candidate(Around.X + FMath::Cos(TryAngle) * TryDistance, Around.Y + FMath::Sin(TryAngle) * TryDistance, Location.Z);
                 float Spacing = 1e9f;
                 for (const FVector& Other : Taken)
                 {
-                    Spacing = std::min(Spacing, Dist2D(Candidate, Other));
+                    Spacing = FMath::Min(Spacing, Dist2D(Candidate, Other));
                 }
                 if (Spacing > BestSpacing)
                 {
@@ -7315,7 +7315,7 @@ bool FCoreAthenaBotController::SelectNextPOI(float Now)
             ClearNextDestination();
             Spot = nullptr;
         }
-        else if (Dist2D(Location, POIDestination) < std::max(Spot->Radius * 0.33f, 1500.0f))
+        else if (Dist2D(Location, POIDestination) < FMath::Max(Spot->Radius * 0.33f, 1500.0f))
         {
             Log::Info(L"Battle Royale bots: {} arrives at {} after {:.0f} s", *BotName, *Spot->Name, Now - POITravelStartTime);
             ++POIsVisited;
@@ -7416,7 +7416,7 @@ void FCoreAthenaBotController::MoveTowards(const FVector& Destination, float Now
         // it until TryToUnstuck's checks (3 s) give up on the path (CoreV2 #252: "some bots walk into walls").
         UCharacterMovementComponent* Movement = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement;
         const FVector Velocity = Movement ? static_cast<FVector>(Movement->Velocity) : FVector();
-        const bool bHeldUp = Movement && Movement->MovementMode == MoveWalking && std::sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y) < 60.0f
+        const bool bHeldUp = Movement && Movement->MovementMode == MoveWalking && FMath::Sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y) < 60.0f
             && IsBlocked(Pawn, FVector(Location.X, Location.Y, Location.Z - 30.0f), FVector(Location.X, Location.Y, Location.Z - 30.0f) + Ahead * 90.0f)
             && IsBlocked(Pawn, FVector(Location.X, Location.Y, Location.Z + 70.0f), FVector(Location.X, Location.Y, Location.Z + 70.0f) + Ahead * 90.0f);
         if (!bHeldUp)
@@ -7522,7 +7522,7 @@ bool FCoreAthenaBotController::FollowPath(const FVector& Destination, float Now,
     const FVector Location = LocationOf(Pawn);
     // A far goal that drifts (the storm's point on the bot's side of the circle) keeps its leg until it moves a tenth of
     // the way.
-    const float GoalDrift = bOnLeg ? std::max(250.0f, Dist2D(Location, Destination) * 0.1f) : 250.0f;
+    const float GoalDrift = bOnLeg ? FMath::Max(250.0f, Dist2D(Location, Destination) * 0.1f) : 250.0f;
     if (bPathFollowing && Dist2D(PathGoal, Destination) <= GoalDrift && Now < NextPathRequest)
     {
         if (AIController->GetMoveStatus() != PathIdle)
@@ -7746,7 +7746,7 @@ bool FCoreAthenaBotController::JumpLowObstacleAhead(const FVector& Direction, fl
         return false;
     }
     const FVector Velocity = Movement->Velocity;
-    const float Speed = std::sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
+    const float Speed = FMath::Sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
     const float Reach2D = Reach.Radius + 30.0f + Speed * 0.25f;
     const FVector LowStart(Location.X, Location.Y, Low);
     FVector Hit;
@@ -7816,7 +7816,7 @@ void FCoreAthenaBotController::SteerAroundObstacles(FVector& Direction, float No
     // Only when the bot is held up: a slope it walks up also blocks the knee trace.
     const FVector Velocity = Movement->Velocity;
     const float MaxSpeed = MaxSpeedOf(Movement);
-    if (Velocity.Size() > std::max(MaxSpeed, 300.0f) * 0.6f)
+    if (Velocity.Size() > FMath::Max(MaxSpeed, 300.0f) * 0.6f)
     {
         return;
     }
@@ -7836,7 +7836,7 @@ void FCoreAthenaBotController::SteerAroundObstacles(FVector& Direction, float No
             UObject* HitComponent = nullptr;
             if (UKismetSystemLibrary::LineTraceSingle(Pawn, Start, Start + Way * Length, 0, false, true, Hit, HitActor, HitComponent) && !(HitActor && Cast<APawn>(HitActor)))
             {
-                Shortest = std::min(Shortest, Dist2D(Start, Hit));
+                Shortest = FMath::Min(Shortest, Dist2D(Start, Hit));
             }
         }
         return Shortest;
@@ -7888,7 +7888,7 @@ void FCoreAthenaBotController::SteerAroundObstacles(FVector& Direction, float No
     {
         AvoidSide = BestAngle > 0.0f ? 1.0f : -1.0f;
         AvoidDirection = RotateYaw(Direction, BestAngle);
-        AvoidUntil = Now + 0.4f + 0.004f * std::fabs(BestAngle);
+        AvoidUntil = Now + 0.4f + 0.004f * FMath::Abs(BestAngle);
         Direction = AvoidDirection;
         return;
     }
@@ -7992,9 +7992,9 @@ float FCoreAthenaBotController::FacingError() const
     {
         return 0.0f;
     }
-    float Delta = std::atan2(Direction.Y, Direction.X) * (180.0f / 3.1415926535897932f) - FacingYaw;
-    Delta = std::fmod(Delta + 540.0f, 360.0f) - 180.0f;
-    return std::fabs(Delta);
+    float Delta = FMath::Atan2(Direction.Y, Direction.X) * (180.0f / 3.1415926535897932f) - FacingYaw;
+    Delta = FMath::Fmod(Delta + 540.0f, 360.0f) - 180.0f;
+    return FMath::Abs(Delta);
 }
 
 void FCoreAthenaBotController::UpdateFacing(float Now, float DeltaSeconds)
@@ -8015,7 +8015,7 @@ void FCoreAthenaBotController::UpdateFacing(float Now, float DeltaSeconds)
     // What it wants to look at: the point it was given (a target, a chest), else the way it moves, else its goal.
     UCharacterMovementComponent* Movement = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement;
     const FVector Velocity = Movement ? static_cast<FVector>(Movement->Velocity) : FVector();
-    const float Speed2D = std::sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
+    const float Speed2D = FMath::Sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
     // A pawn that starts or stops moving is sent to clients at once: some bots stood in their idle pose while moving
     // until a hit or a jump sent them again.
     if ((Speed2D > 50.0f) != bWasMoving)
@@ -8044,15 +8044,15 @@ void FCoreAthenaBotController::UpdateFacing(float Now, float DeltaSeconds)
     {
         // A player's turn: quick onto a target (540 degrees a second), easier while moving about (300).
         const float TurnRate = Now - LastTargetInSightTime < 1.0f ? 540.0f : 300.0f;
-        float Delta = std::atan2(Desired.Y, Desired.X) * (180.0f / 3.1415926535897932f) - FacingYaw;
-        Delta = std::fmod(Delta + 540.0f, 360.0f) - 180.0f;
-        const float MaxStep = TurnRate * std::clamp(DeltaSeconds, 0.0f, 0.1f);
-        FacingYaw += std::clamp(Delta, -MaxStep, MaxStep);
-        FacingYaw = std::fmod(FacingYaw + 540.0f, 360.0f) - 180.0f;
+        float Delta = FMath::Atan2(Desired.Y, Desired.X) * (180.0f / 3.1415926535897932f) - FacingYaw;
+        Delta = FMath::Fmod(Delta + 540.0f, 360.0f) - 180.0f;
+        const float MaxStep = TurnRate * FMath::Clamp(DeltaSeconds, 0.0f, 0.1f);
+        FacingYaw += FMath::Clamp(Delta, -MaxStep, MaxStep);
+        FacingYaw = FMath::Fmod(FacingYaw + 540.0f, 360.0f) - 180.0f;
     }
     const float Radians = FacingYaw * (3.1415926535897932f / 180.0f);
     const float Z = bHasFacePoint && Now < FacePointUntil ? FacePoint.Z : Location.Z + 60.0f;
-    AIController->SetFocalPoint(FVector(Location.X + std::cos(Radians) * 1000.0f, Location.Y + std::sin(Radians) * 1000.0f, Z));
+    AIController->SetFocalPoint(FVector(Location.X + FMath::Cos(Radians) * 1000.0f, Location.Y + FMath::Sin(Radians) * 1000.0f, Z));
 #endif
 }
 
@@ -8180,7 +8180,7 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
         {
             ABuildingContainer* Container = Entry.Container.Get();
             const float Distance = Dist2D(Entry.Location, Location) * (Entry.bChest ? 0.8f : 1.0f);
-            if (Container && (Entry.bChest || bWantsAmmo) && !IsUnreachable(Container) && Distance < Best && std::fabs(Entry.Location.Z - Location.Z) < 800.0f
+            if (Container && (Entry.bChest || bWantsAmmo) && !IsUnreachable(Container) && Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f
                 && !IsTakenByTeammate(Container) && (!bLeashed || Dist2D(Entry.Location, LeashAround) <= LeashRadius))
             {
                 Best = Distance;
@@ -8214,7 +8214,7 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
         return false;
     }
     const FVector ContainerLocation = LocationOf(Target);
-    if (Dist2D(ContainerLocation, Location) < 190.0f && std::fabs(ContainerLocation.Z - Location.Z) < 250.0f)
+    if (Dist2D(ContainerLocation, Location) < 190.0f && FMath::Abs(ContainerLocation.Z - Location.Z) < 250.0f)
     {
         // A player holds the interact for the search's time, the container's GetSearchTime (its SearchSpeed row). 1.5 s
         // where the build has no SearchSpeed or the row isn't found (Core's 🟡, kept so a bot never searches at once).
@@ -8575,7 +8575,7 @@ bool FCoreAthenaBotController::DamagePawn(AFortPawn* Victim, AFortWeapon* Weapon
     const float HealthBefore = Victim->GetHealth();
     const float ShieldBefore = Victim->GetShield();
     bool bApplied = false;
-    for (int32_t Index = 0; Index < std::max(Hits, 1) && !Victim->bIsDying; ++Index)
+    for (int32_t Index = 0; Index < FMath::Max(Hits, 1) && !Victim->bIsDying; ++Index)
     {
         const FVector From = LocationOf(GetPawn()) + FVector(0.0f, 0.0f, 60.0f);
         bApplied |= ApplyWeaponDamageEffect(reinterpret_cast<UObject*>(Victim), Weapon, bPickaxeEquipped && Weapon == EquippedWeapon.Get(), &From);
@@ -8592,7 +8592,7 @@ bool FCoreAthenaBotController::DamagePawn(AFortPawn* Victim, AFortWeapon* Weapon
     if (bApplied && Logged++ < 8)
     {
         Log::Info(L"Battle Royale bots: {} hits {} with {} the game's way ({} x, {:.0f} damage: {:.0f} -> {:.0f}{})", *BotName, *NameOf(reinterpret_cast<UObject*>(Victim)),
-            *NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), std::max(Hits, 1), OutDamage, Before, Victim->bIsDying ? 0.0f : Victim->GetHealth() + Victim->GetShield(),
+            *NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), FMath::Max(Hits, 1), OutDamage, Before, Victim->bIsDying ? 0.0f : Victim->GetHealth() + Victim->GetShield(),
             Victim->bIsDying ? L", eliminated" : Victim->bIsDBNO ? L", down" : L"");
     }
     return bApplied && OutDamage > 0.0f;
@@ -8627,7 +8627,7 @@ void FCoreAthenaBotController::OnResourcesHarvested(ABuildingSMActor* Building, 
     }
     // A player's materials stop at the item's stack size (999 on 3.x).
     const int32_t MaxStack = ResourceItem->GetMaxStackSize() > 0 ? ResourceItem->GetMaxStackSize() : 999;
-    Materials[Kind] = std::min(Materials[Kind] + Count, MaxStack);
+    Materials[Kind] = FMath::Min(Materials[Kind] + Count, MaxStack);
     SyncSpectatorInventory();
     static int32_t Logged = 0;
     if (Logged++ < 8 || bDestroyed)
@@ -8934,7 +8934,7 @@ static int32_t BuildingPieceCostOf(int32_t MaterialKind)
         {
             if (const ABuildingActor* Default = Cast<ABuildingActor>(PieceClass->GetDefaultObject()))
             {
-                Level = std::max<int32_t>(Level, Default->CurrentBuildingLevel);
+                Level = FMath::Max<int32_t>(Level, Default->CurrentBuildingLevel);
             }
         }
         // The C++ FCurveTableRowHandle is a reflection shell (sizeof 1), so the array steps by the build's struct size
@@ -8949,7 +8949,7 @@ static int32_t BuildingPieceCostOf(int32_t MaterialKind)
         float Cost = 0.0f;
         if (Handle.Eval(static_cast<float>(Level), &Cost, L"BuildingPieceCostOf"))
         {
-            Costs[MaterialKind] = static_cast<int32_t>(std::floor(std::max(Cost, 0.0f) + 0.5f));
+            Costs[MaterialKind] = static_cast<int32_t>(FMath::FloorToFloat(FMath::Max(Cost, 0.0f) + 0.5f));
             Log::Info(L"Battle Royale bots: a piece of material {} costs {} (game data BuildingCostHandles, level {})", MaterialKind, Costs[MaterialKind], Level);
         }
     }
@@ -9295,13 +9295,13 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
     FVector CellMin;
     if (!GetBuildingGridCell(Manager->GetGameMode() ? Manager->GetGameMode()->GetWorld() : nullptr, FVector(Location.X, Location.Y, Ground.Z + 10.0f), CellMin))
     {
-        CellMin = FVector(std::floor(Location.X / BuildingCellSize) * BuildingCellSize, std::floor(Location.Y / BuildingCellSize) * BuildingCellSize, Ground.Z);
+        CellMin = FVector(FMath::FloorToFloat(Location.X / BuildingCellSize) * BuildingCellSize, FMath::FloorToFloat(Location.Y / BuildingCellSize) * BuildingCellSize, Ground.Z);
     }
     Queue.CellMinX = CellMin.X;
     Queue.CellMinY = CellMin.Y;
     Queue.BaseZ = CellMin.Z;
     const FVector Way = Direction2D(Location, Towards);
-    Queue.Forward = std::fabs(Way.X) >= std::fabs(Way.Y) ? (Way.X >= 0.0f ? 0 : 2) : (Way.Y >= 0.0f ? 1 : 3);
+    Queue.Forward = FMath::Abs(Way.X) >= FMath::Abs(Way.Y) ? (Way.X >= 0.0f ? 0 : 2) : (Way.Y >= 0.0f ? 1 : 3);
     Queue.MaterialKind = Kind;
     Queue.InitialBuildDelay = InitialDelay;
     Queue.SamePieceBuildDelay = SameDelay;
@@ -9382,8 +9382,8 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
     {
         const FVector Across = RotateYaw(FVector(0.0f, 1.0f, 0.0f), WallYaw);
         const FVector Along = RotateYaw(FVector(1.0f, 0.0f, 0.0f), WallYaw);
-        const float FromWall = std::fabs((Location.X - WallOrigin.X) * Across.X + (Location.Y - WallOrigin.Y) * Across.Y);
-        const float AlongWall = std::fabs((Location.X - WallOrigin.X) * Along.X + (Location.Y - WallOrigin.Y) * Along.Y);
+        const float FromWall = FMath::Abs((Location.X - WallOrigin.X) * Across.X + (Location.Y - WallOrigin.Y) * Across.Y);
+        const float AlongWall = FMath::Abs((Location.X - WallOrigin.X) * Along.X + (Location.Y - WallOrigin.Y) * Along.Y);
         if (FromWall < BotWallClearance && AlongWall < BuildingCellSize * 0.5f + BotWallClearance)
         {
             MoveTowards(FVector(BuildQueue.CellMinX + BuildingCellSize * 0.5f, BuildQueue.CellMinY + BuildingCellSize * 0.5f, Location.Z), Now, 40.0f);
@@ -9958,13 +9958,13 @@ static float AthenaGameDataValue(const wchar_t* Row, float Default)
 // Default.DBNO.BleedDamage every Default.DBNO.BleedTick s.
 static float DBNOInitialHealth()
 {
-    static const float InitialHealth = std::max(AthenaGameDataValue(L"Default.DBNO.InitialHealth", 100.0f), 1.0f);
+    static const float InitialHealth = FMath::Max(AthenaGameDataValue(L"Default.DBNO.InitialHealth", 100.0f), 1.0f);
     return InitialHealth;
 }
 
 static float DBNOBleedTick()
 {
-    static const float BleedTick = std::max(AthenaGameDataValue(L"Default.DBNO.BleedTick", 1.0f), 0.1f);
+    static const float BleedTick = FMath::Max(AthenaGameDataValue(L"Default.DBNO.BleedTick", 1.0f), 0.1f);
     return BleedTick;
 }
 
@@ -10313,7 +10313,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         CancelHeal();
         BeginReviveInteraction(Downed);
         const float ReviveTime = NumberOf(reinterpret_cast<UObject*>(Downed), L"ReviveFromDBNOTime", 10.0f);
-        ReviveDoneAt = Now + std::max(ReviveTime, 1.0f);
+        ReviveDoneAt = Now + FMath::Max(ReviveTime, 1.0f);
         Log::Info(L"Battle Royale bots: {} revives {} ({:.0f} s, {})", *BotName, *TargetName(), ReviveTime,
             ReviveInteractionPawn.Get() ? L"the game's revive interaction" : L"no revive interaction in this build");
         return true;
@@ -10339,7 +10339,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         // would (GE_Athena_Revive: AthenaGameData Default.DBNO.ReviveHealth), and ends its DBNO ability.
         static const float ReviveHealth = AthenaGameDataValue(L"Default.DBNO.ReviveHealth", 30.0f);
         Downed->bIsDBNO = false;
-        Downed->SetHealth(std::max(ReviveHealth, 1.0f));
+        Downed->SetHealth(FMath::Max(ReviveHealth, 1.0f));
         if (Natives::AFortPlayerPawn_UpdateDBNOInteractCollision)
         {
             Natives::AFortPlayerPawn_UpdateDBNOInteractCollision(reinterpret_cast<AFortPawn*>(Downed));
@@ -10666,7 +10666,7 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
         }
         // The detour: 7 m off to a side or back, away from the way that didn't go.
         const FVector Away = bHasMoveGoal ? Direction2D(MoveGoal, Location) : FVector();
-        float Angle = Away.SizeSquared() > 0.01f ? std::atan2(Away.Y, Away.X) + RandomRange(-1.6f, 1.6f) : RandomRange(0.0f, 6.2831853f);
+        float Angle = Away.SizeSquared() > 0.01f ? FMath::Atan2(Away.Y, Away.X) + RandomRange(-1.6f, 1.6f) : RandomRange(0.0f, 6.2831853f);
         float DetourDistance = 700.0f;
         float DetourSeconds = 3.0f;
         // The safe zone is the one goal it can't give up: stuck again near the same spot on its way in, it goes round
@@ -10680,10 +10680,10 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
             StormGiveUpsInARow = bStuckHereBefore ? StormGiveUpsInARow + 1 : 1;
             if (StormGiveUpsInARow > 1)
             {
-                const int32_t Step = std::min(StormGiveUpsInARow - 1, 3);
+                const int32_t Step = FMath::Min(StormGiveUpsInARow - 1, 3);
                 const float Turn = (StormGiveUpsInARow % 2 == 0 ? 1.0f : -1.0f) * RandomRange(1.2f, 1.9f);
                 const FVector Ahead = Direction2D(Location, MoveGoal);
-                Angle = std::atan2(Ahead.Y, Ahead.X) + Turn;
+                Angle = FMath::Atan2(Ahead.Y, Ahead.X) + Turn;
                 DetourDistance = 1500.0f * Step;
                 DetourSeconds = 3.0f + 3.0f * Step;
                 Log::Info(L"Battle Royale bots: {} is stuck on its way into the safe zone again ({}) and goes {:.0f} m round ({:.0f} degrees off its way)", *BotName, Why,
@@ -10693,7 +10693,7 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
         LastGiveUpTime = Now;
         LastGiveUpLocation = Location;
         bHasWanderGoal = true;
-        WanderGoal = FVector(Location.X + std::cos(Angle) * DetourDistance, Location.Y + std::sin(Angle) * DetourDistance, Location.Z);
+        WanderGoal = FVector(Location.X + FMath::Cos(Angle) * DetourDistance, Location.Y + FMath::Sin(Angle) * DetourDistance, Location.Z);
         NextWanderTime = Now + DetourSeconds;
         // On its way somewhere far (a POI, a player, the circle), it walks the detour first, then sets off again.
         DetourUntil = Now + DetourSeconds;
@@ -10887,7 +10887,7 @@ void FCoreAthenaBotController::DropItem(UFortItemDefinition* Definition, int32_t
     static uint32_t DropCount = 0;
     const float Angle = static_cast<float>(DropCount++) * 2.39996f + RandomRange(-0.3f, 0.3f);
     const float Radius = RandomRange(120.0f, 280.0f);
-    const FVector Spot(Location.X + std::cos(Angle) * Radius, Location.Y + std::sin(Angle) * Radius, Location.Z);
+    const FVector Spot(Location.X + FMath::Cos(Angle) * Radius, Location.Y + FMath::Sin(Angle) * Radius, Location.Z);
     // Tossed from the pawn as a player's drop is (AFortPickup::TossPickup with the pawn as its owner): an untossed
     // pickup never took clients' auto-pickup.
     if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, *Entry, &Location))
@@ -11070,15 +11070,15 @@ bool FCoreAthenaBotController::Heal(float Now)
         const FCoreAthenaBotConsumable* Info = GetConsumableInfo(HealingItem);
         const float Health = Pawn->GetHealth();
         const float Shield = Pawn->GetShield();
-        const float MaxHealth = std::max(Pawn->GetMaxHealth(), 1.0f);
-        const float MaxShield = std::max(Pawn->GetMaxShield(), 1.0f);
-        if (Info && Info->Health > 0.0f && Health < std::min(Info->HealthCap, MaxHealth))
+        const float MaxHealth = FMath::Max(Pawn->GetMaxHealth(), 1.0f);
+        const float MaxShield = FMath::Max(Pawn->GetMaxShield(), 1.0f);
+        if (Info && Info->Health > 0.0f && Health < FMath::Min(Info->HealthCap, MaxHealth))
         {
-            Pawn->SetHealth(std::min(Health + Info->Health, std::min(Info->HealthCap, MaxHealth)));
+            Pawn->SetHealth(FMath::Min(Health + Info->Health, FMath::Min(Info->HealthCap, MaxHealth)));
         }
-        if (Info && Info->Shield > 0.0f && Shield < std::min(Info->ShieldCap, MaxShield))
+        if (Info && Info->Shield > 0.0f && Shield < FMath::Min(Info->ShieldCap, MaxShield))
         {
-            Pawn->SetShield(std::min(Shield + Info->Shield, std::min(Info->ShieldCap, MaxShield)));
+            Pawn->SetShield(FMath::Min(Shield + Info->Shield, FMath::Min(Info->ShieldCap, MaxShield)));
         }
         LastHealthShield = Pawn->GetHealth() + Pawn->GetShield();
         ++Heals;
@@ -11109,8 +11109,8 @@ bool FCoreAthenaBotController::Heal(float Now)
     // Chug Jug when both are low).
     const float Health = Pawn->GetHealth();
     const float Shield = Pawn->GetShield();
-    const float MaxHealth = std::max(Pawn->GetMaxHealth(), 1.0f);
-    const float MaxShield = std::max(Pawn->GetMaxShield(), 1.0f);
+    const float MaxHealth = FMath::Max(Pawn->GetMaxHealth(), 1.0f);
+    const float MaxShield = FMath::Max(Pawn->GetMaxShield(), 1.0f);
     UFortItemDefinition* Best = nullptr;
     float BestScore = 0.0f;
     for (const TPair<UFortItemDefinition*, int32_t>& Held : Consumables)
@@ -11121,10 +11121,10 @@ bool FCoreAthenaBotController::Heal(float Now)
         {
             continue;
         }
-        const float HealthGain = std::min(Info->Health, std::max(std::min(Info->HealthCap, MaxHealth) - Health, 0.0f));
-        const float ShieldGain = std::min(Info->Shield, std::max(std::min(Info->ShieldCap, MaxShield) - Shield, 0.0f));
+        const float HealthGain = FMath::Min(Info->Health, FMath::Max(FMath::Min(Info->HealthCap, MaxHealth) - Health, 0.0f));
+        const float ShieldGain = FMath::Min(Info->Shield, FMath::Max(FMath::Min(Info->ShieldCap, MaxShield) - Shield, 0.0f));
         const float Worth = Info->Health + Info->Shield;
-        if (HealthGain + ShieldGain < std::min(Worth * 0.5f, 25.0f) || (HealthGain + ShieldGain) < Worth * 0.4f)
+        if (HealthGain + ShieldGain < FMath::Min(Worth * 0.5f, 25.0f) || (HealthGain + ShieldGain) < Worth * 0.4f)
         {
             continue;
         }
@@ -11218,12 +11218,12 @@ bool FCoreAthenaBotController::LootHealing(float Now)
     {
         return false;
     }
-    const float MaxHealth = std::max(Pawn->GetMaxHealth(), 1.0f);
-    const float MaxShield = std::max(Pawn->GetMaxShield(), 1.0f);
+    const float MaxHealth = FMath::Max(Pawn->GetMaxHealth(), 1.0f);
+    const float MaxShield = FMath::Max(Pawn->GetMaxShield(), 1.0f);
     const auto Helps = [&](const FCoreAthenaBotConsumable* Info)
     {
-        return Info && ((bNeedsHealth && Info->Health > 0.0f && Health < std::min(Info->HealthCap, MaxHealth) - 5.0f)
-            || (bNeedsShield && Info->Shield > 0.0f && Shield < std::min(Info->ShieldCap, MaxShield) - 5.0f));
+        return Info && ((bNeedsHealth && Info->Health > 0.0f && Health < FMath::Min(Info->HealthCap, MaxHealth) - 5.0f)
+            || (bNeedsShield && Info->Shield > 0.0f && Shield < FMath::Min(Info->ShieldCap, MaxShield) - 5.0f));
     };
     for (const TPair<UFortItemDefinition*, int32_t>& Held : Consumables)
     {
@@ -11244,7 +11244,7 @@ bool FCoreAthenaBotController::LootHealing(float Now)
         for (const FCoreAthenaBotLoot& Entry : Manager->GetLoot())
         {
             AFortPickup* Pickup = Entry.Pickup.Get();
-            if (!Entry.bConsumable || !Pickup || Pickup->bPickedUp || IsUnreachable(Pickup) || IsTakenByTeammate(Pickup) || std::fabs(Entry.Location.Z - Location.Z) > 800.0f)
+            if (!Entry.bConsumable || !Pickup || Pickup->bPickedUp || IsUnreachable(Pickup) || IsTakenByTeammate(Pickup) || FMath::Abs(Entry.Location.Z - Location.Z) > 800.0f)
             {
                 continue;
             }
@@ -11307,7 +11307,7 @@ void FCoreAthenaBotController::FollowTeammateDrop(const FVector& Where, const FV
             bHasLandingSpot = true;
             LandingSpot = Spot;
             LandingRadius = 2500.0f;
-            JumpTime = std::min(JumpTime, Now + RandomRange(0.3f, 1.5f));
+            JumpTime = FMath::Min(JumpTime, Now + RandomRange(0.3f, 1.5f));
             Log::Info(L"Battle Royale bots: {} jumps after its player teammate", *BotName);
         }
         return;

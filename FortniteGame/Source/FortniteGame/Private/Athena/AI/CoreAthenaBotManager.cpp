@@ -722,7 +722,7 @@ void FCoreAthenaBotManager::HandleAsyncLoadComplete(int32_t RequestId)
             }
         }
     }
-    Load->PendingLoads = std::max(Load->PendingLoads - 1, 0);
+    Load->PendingLoads = FMath::Max(Load->PendingLoads - 1, 0);
     if (Load->PendingLoads == 0)
     {
         Load->Loaded = FPlatformTime::Seconds();
@@ -769,7 +769,7 @@ void FCoreAthenaBotManager::PrepareBotLoadouts(int32_t Missing, float Now)
 {
 #if WITH_SERVER_CODE
     // One a frame, a few ahead of the bots still to come.
-    if (!CanLoadAsync() || Now == LastLoadoutStart || LoadoutLoads.Num() >= std::min(LoadoutsAhead, std::max(Missing, 0)))
+    if (!CanLoadAsync() || Now == LastLoadoutStart || LoadoutLoads.Num() >= FMath::Min(LoadoutsAhead, FMath::Max(Missing, 0)))
     {
         return;
     }
@@ -1104,7 +1104,7 @@ TArray<FString> FCoreAthenaBotManager::CandidateBotNames()
     // says are taken (the list has thousands, so it isn't sent whole).
     ShuffleBotNames();
     TArray<FString> Names;
-    for (int32_t Slot = 0; Slot < std::min(NumBotNames, CheckedBotNames); ++Slot)
+    for (int32_t Slot = 0; Slot < FMath::Min(NumBotNames, CheckedBotNames); ++Slot)
     {
         Names.Add(FString(BotNames[NameOrder[Slot]]));
     }
@@ -1142,7 +1142,7 @@ FCoreAIBotSkills FCoreAthenaBotManager::SkillsForLevel(int32_t Level)
 {
     // Core's levels 🟡 (Epic's bot skill came from matchmaking): levels 1-10 spread over Phoebe_SkillSets' x (Epic's bot
     // skill rating; 11.40's rows are keyed 0-3000). InitializeSkills reads the perception, aiming and shot-timing rows at it.
-    const float T = std::clamp((static_cast<float>(Level) - 1.0f) / 9.0f, 0.0f, 1.0f);
+    const float T = FMath::Clamp((static_cast<float>(Level) - 1.0f) / 9.0f, 0.0f, 1.0f);
     FCoreAIBotSkills Skills;
     Skills.SkillLevel = FMath::Lerp(0.0f, 3000.0f, T);
     // Building (Chapter 2's bots, 21.40's building skill set and bunker perk, scaled by level as their FScalableFloats
@@ -1426,7 +1426,7 @@ void FCoreAthenaBotManager::PostTeamChange()
     }
     UpdateCounts();
     const int32_t TeamsNow = AliveTeams(true).Num();
-    MostTeamsAlive = std::max(MostTeamsAlive, TeamsNow);
+    MostTeamsAlive = FMath::Max(MostTeamsAlive, TeamsNow);
     Log::Info(L"Battle Royale bots: a player changed teams: {} teams are in the match, {} at most since the bus left; no win check, as the game's PreTeamChange has none",
         TeamsNow, MostTeamsAlive);
 #endif
@@ -1486,8 +1486,8 @@ bool FCoreAthenaBotManager::FindGroundNear(const FVector& Around, float Radius, 
     for (int32_t Attempt = 0; Athena && Attempt < 6; ++Attempt)
     {
         const float Angle = RandomRange(0.0f, 6.2831853f);
-        const float Distance = Radius * std::sqrt(FMath::FRand());
-        const FVector Top(Around.X + std::cos(Angle) * Distance, Around.Y + std::sin(Angle) * Distance, 30000.0f);
+        const float Distance = Radius * FMath::Sqrt(FMath::FRand());
+        const FVector Top(Around.X + FMath::Cos(Angle) * Distance, Around.Y + FMath::Sin(Angle) * Distance, 30000.0f);
         FVector Hit;
         if (UKismetSystemLibrary::LineTraceSingle(Athena, Top, FVector(Top.X, Top.Y, -5000.0f), 0, false, false, Hit))
         {
@@ -1605,7 +1605,7 @@ void FCoreAthenaBotManager::Tick()
     {
         return;
     }
-    const float DeltaSeconds = LastTickTime < 0.0f ? 0.0f : std::max(Now - LastTickTime, 0.0f);
+    const float DeltaSeconds = LastTickTime < 0.0f ? 0.0f : FMath::Max(Now - LastTickTime, 0.0f);
     LastTickTime = Now;
     // The server's frame (wall clock, the 30 Hz cap included) and the bots' share of it, for the summary.
     const double FrameStart = FPlatformTime::Seconds();
@@ -1670,7 +1670,7 @@ void FCoreAthenaBotManager::Tick()
         NextLootRefresh = Now + LootRefreshInterval;
         const double LootStart = FPlatformTime::Seconds();
         RefreshLoot(Now);
-        LootRefreshMsMax = std::max(LootRefreshMsMax, (FPlatformTime::Seconds() - LootStart) * 1000.0);
+        LootRefreshMsMax = FMath::Max(LootRefreshMsMax, (FPlatformTime::Seconds() - LootStart) * 1000.0);
     }
     if (bAircraftStarted && !bLandingAssigned && !bMatchEnded)
     {
@@ -1715,7 +1715,7 @@ void FCoreAthenaBotManager::Tick()
     }
     const double BotsMs = (FPlatformTime::Seconds() - FrameStart) * 1000.0;
     BotsMsSum += BotsMs;
-    BotsMsMax = std::max(BotsMsMax, BotsMs);
+    BotsMsMax = FMath::Max(BotsMsMax, BotsMs);
     LogSummary(Now);
 #endif
 }
@@ -1826,10 +1826,10 @@ int32_t FCoreAthenaBotManager::MatchCapacity() const
     AFortGameStateAthena* GameState = UFortPlaylist::HasMaxPlayers() && AFortGameStateAthena::HasCurrentPlaylist() ? AthenaGameStateOf(Athena) : nullptr;
     if (const UFortPlaylistAthena* Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr; Playlist && Playlist->MaxPlayers > 0)
     {
-        PlaylistMaxPlayers = std::min(static_cast<int32_t>(Playlist->MaxPlayers), PlaylistMaxPlayers);
+        PlaylistMaxPlayers = FMath::Min(static_cast<int32_t>(Playlist->MaxPlayers), PlaylistMaxPlayers);
     }
     const int32_t Slots = PlaylistTeams > 0 ? PlaylistTeams * PlaylistTeamSize : Athena ? Athena->GetMatchCapacity() : 0;
-    return Slots > 0 ? std::min(Slots, PlaylistMaxPlayers) : 0;
+    return Slots > 0 ? FMath::Min(Slots, PlaylistMaxPlayers) : 0;
 }
 
 int32_t FCoreAthenaBotManager::WantedBotCount(int32_t PlayerTeamBots) const
@@ -1850,7 +1850,7 @@ int32_t FCoreAthenaBotManager::WantedBotCount(int32_t PlayerTeamBots) const
     const int32_t TeamSize = GetTeamSize();
     if (HasSquadsInTeams())
     {
-        return std::clamp(std::min(Settings.Count, Room), 0, 100);
+        return FMath::Clamp(FMath::Min(Settings.Count, Room), 0, 100);
     }
     if (Room < Settings.Count && TeamSize > 1)
     {
@@ -1858,9 +1858,9 @@ int32_t FCoreAthenaBotManager::WantedBotCount(int32_t PlayerTeamBots) const
     }
     if (PlaylistTeams > 0)
     {
-        Room = std::min(Room, (PlaylistTeams - HumanTeams().Num()) * TeamSize);
+        Room = FMath::Min(Room, (PlaylistTeams - HumanTeams().Num()) * TeamSize);
     }
-    return std::clamp(std::min(Settings.Count, Room), 0, 100);
+    return FMath::Clamp(FMath::Min(Settings.Count, Room), 0, 100);
 }
 
 uint16_t FCoreAthenaBotManager::SquadKeyOf(const FCoreAthenaBotController* Bot) const
@@ -1930,11 +1930,11 @@ void FCoreAthenaBotManager::PlayerTeamSlots(TMap<uint16_t, int32_t>& OutSlots) c
     // In key order: the room goes to the lowest teams (squads) first.
     Players.KeySort([](uint16_t A, uint16_t B) { return A < B; });
     const int32_t Capacity = MatchCapacity();
-    int32_t Room = Capacity > 0 ? Capacity - std::max(InMatch, Athena->GetNumConnectedPlayers()) : 100;
+    int32_t Room = Capacity > 0 ? Capacity - FMath::Max(InMatch, Athena->GetNumConnectedPlayers()) : 100;
     for (const TPair<uint16_t, TArray<FString>>& Squad : Players)
     {
         const bool bNoFill = std::any_of(Squad.Value.begin(), Squad.Value.end(), [this](const FString& Id) { return Settings.NoFillAccounts.Contains(Id); });
-        const int32_t Free = std::min(SquadSize - Squad.Value.Num(), Room);
+        const int32_t Free = FMath::Min(SquadSize - Squad.Value.Num(), Room);
         if (!bNoFill && !Unanswered.Contains(Squad.Key) && Free > 0)
         {
             OutSlots.Add(Squad.Key, Free);
@@ -1981,7 +1981,7 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
     LastWantedTotal = Wanted + TeamBots;
     LastWantedOwnTeams = Wanted;
     ++FramesSinceSpawn;
-    const int32_t Missing = std::max(Wanted - CountAliveBots(false), 0) + std::max(TeamBots - CountAliveBots(true), 0);
+    const int32_t Missing = FMath::Max(Wanted - CountAliveBots(false), 0) + FMath::Max(TeamBots - CountAliveBots(true), 0);
     if (Missing > 0)
     {
         // Bots come in as players do (#233): none before the first player is on the island (a server nobody joined
@@ -1999,8 +1999,8 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
             if (Humans > LastHumanCount && !bBotMatch)
             {
                 // Another player joined: a few bots with them, the next one now and the others at the quickest rate.
-                JoinBotsLeft = std::min(Missing, 1 + static_cast<int32_t>(FMath::Rand() % 3));
-                NextPacedSpawn = std::min(NextPacedSpawn, Now);
+                JoinBotsLeft = FMath::Min(Missing, 1 + static_cast<int32_t>(FMath::Rand() % 3));
+                NextPacedSpawn = FMath::Min(NextPacedSpawn, Now);
             }
             LastHumanCount = Humans;
             // The next bots' looks load in the background while they wait their turn; a bot whose turn has come waits
@@ -2012,13 +2012,13 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
                 // Spread evenly over the time left to 20 s before the bus (the warmup's countdown); with no countdown
                 // yet, or past that point, at the quickest rate.
                 const float TimeLeft = EndTime > 0.0f ? EndTime - SpawnDoneBeforeBus - Now : 0.0f;
-                const float Interval = std::clamp(TimeLeft / static_cast<float>(Missing), MinSpawnInterval, MaxSpawnInterval);
+                const float Interval = FMath::Clamp(TimeLeft / static_cast<float>(Missing), MinSpawnInterval, MaxSpawnInterval);
                 if (!bLoggedSpawnStart)
                 {
                     bLoggedSpawnStart = true;
                     Log::Info(L"Battle Royale bots: {} spawning {} bots, about one every {:.1f} s ({:.0f} s of warmup left)", bBotMatch ? L"-CoreBotMatch:" : L"a player is on the island:",
                         Missing, Interval, EndTime > 0.0f ? EndTime - Now : -1.0f);
-                    if (const int32_t Fit = EndTime > 0.0f ? std::max(static_cast<int32_t>((EndTime - Now) / MinSpawnInterval), 0) : Missing; Fit < Missing)
+                    if (const int32_t Fit = EndTime > 0.0f ? FMath::Max(static_cast<int32_t>((EndTime - Now) / MinSpawnInterval), 0) : Missing; Fit < Missing)
                     {
                         Log::Warning(L"Battle Royale bots: the warmup has room for about {} of the {} bots at one every {:.1f} s at most, so about {} won't be in by the bus "
                             L"(a longer warmup on the admin panel's Matchmaking tab brings them all)", Fit, Missing, MinSpawnInterval, Missing - Fit);
@@ -2026,11 +2026,11 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
                 }
                 const double SpawnStart = FPlatformTime::Seconds();
                 SpawnNextBot(Wanted, TeamSlots, Now);
-                SpawnMsMax = std::max(SpawnMsMax, (FPlatformTime::Seconds() - SpawnStart) * 1000.0);
+                SpawnMsMax = FMath::Max(SpawnMsMax, (FPlatformTime::Seconds() - SpawnStart) * 1000.0);
                 LastSpawnTime = Now;
                 FramesSinceSpawn = 0;
-                JoinBotsLeft = std::max(JoinBotsLeft - 1, 0);
-                NextPacedSpawn = Now + (JoinBotsLeft > 0 ? MinSpawnInterval : std::max(Interval * RandomRange(0.6f, 1.4f), MinSpawnInterval));
+                JoinBotsLeft = FMath::Max(JoinBotsLeft - 1, 0);
+                NextPacedSpawn = Now + (JoinBotsLeft > 0 ? MinSpawnInterval : FMath::Max(Interval * RandomRange(0.6f, 1.4f), MinSpawnInterval));
             }
         }
     }
@@ -2199,7 +2199,7 @@ bool FCoreAthenaBotManager::GetNextBotTeamAndSquadId(uint8_t& OutTeam, uint8_t& 
     AFortGameModeAthena* Athena = GetGameMode();
     AFortGameStateAthena* GameState = AthenaGameStateOf(Athena);
     const int32_t TeamSize = GetTeamSize();
-    const int32_t NumTeams = PlaylistTeams > 0 ? std::min(PlaylistTeams, 100) : 100;
+    const int32_t NumTeams = PlaylistTeams > 0 ? FMath::Min(PlaylistTeams, 100) : 100;
     const uint8_t FirstTeam = EFortTeam::GetHumanPvP_Team1();
     if (!HasSquadsInTeams())
     {
@@ -2618,7 +2618,7 @@ void FCoreAthenaBotManager::OnAircraftPhaseStarted(float Now)
             // 21.40's JumpOffBus picks its moment along the path; Core's spread the bots over the drop zone, most of them
             // in its first two thirds.
             // A bot on a player's team waits for its player (UpdatePlayerTeamBots), else goes at the drop zone's end.
-            const float T = Bot->IsOnPlayersTeam() && HasAlivePlayerOnTeam(Athena, Bot->GetTeam(), HasSquadsInTeams() ? Bot->GetSquad() : 0) ? 1.0f : std::pow(FMath::FRand(), 1.4f);
+            const float T = Bot->IsOnPlayersTeam() && HasAlivePlayerOnTeam(Athena, Bot->GetTeam(), HasSquadsInTeams() ? Bot->GetSquad() : 0) ? 1.0f : FMath::Pow(FMath::FRand(), 1.4f);
             Bot->EnterAircraft(AircraftOfTeam(GameState, Bot->GetTeam(), Aircraft), DropStart + 1.0f + (DropEnd - DropStart - 3.0f) * T, DropEnd - 1.0f);
         }
     }
@@ -2680,8 +2680,8 @@ void FCoreAthenaBotManager::GatherLandingSpots()
         }
         const FBox Box = Volume->GetFallbackBox();
         const FVector Center = Box.IsValid ? Box.GetCenter() : LocationOf(Volume);
-        const float Radius = Box.IsValid ? std::clamp(std::max(Box.GetExtent().X, Box.GetExtent().Y), 4000.0f, 15000.0f) : 8000.0f;
-        if (std::fabs(Center.X) < 1.0f && std::fabs(Center.Y) < 1.0f)
+        const float Radius = Box.IsValid ? FMath::Clamp(FMath::Max(Box.GetExtent().X, Box.GetExtent().Y), 4000.0f, 15000.0f) : 8000.0f;
+        if (FMath::Abs(Center.X) < 1.0f && FMath::Abs(Center.Y) < 1.0f)
         {
             continue;
         }
@@ -2699,8 +2699,8 @@ void FCoreAthenaBotManager::GatherLandingSpots()
     {
         if (Container.bChest)
         {
-            const uint32_t CellX = static_cast<uint32_t>(static_cast<int32_t>(std::floor(Container.Location.X / 6000.0f)));
-            const uint32_t CellY = static_cast<uint32_t>(static_cast<int32_t>(std::floor(Container.Location.Y / 6000.0f)));
+            const uint32_t CellX = static_cast<uint32_t>(static_cast<int32_t>(FMath::FloorToFloat(Container.Location.X / 6000.0f)));
+            const uint32_t CellY = static_cast<uint32_t>(static_cast<int32_t>(FMath::FloorToFloat(Container.Location.Y / 6000.0f)));
             Cells.FindOrAdd(static_cast<uint64_t>(CellX) << 32 | CellY).Add(Container.Location);
         }
     }
@@ -2784,7 +2784,7 @@ int32_t FCoreAthenaBotManager::FindNextBestPOI(const FVector& From, const TArray
         }
         const float Dx = Spot.Location.X - From.X;
         const float Dy = Spot.Location.Y - From.Y;
-        const float Distance = std::sqrt(Dx * Dx + Dy * Dy);
+        const float Distance = FMath::Sqrt(Dx * Dx + Dy * Dy);
         if (Distance > MaxDistance || Distance < Spot.Radius * 0.5f)
         {
             continue;
@@ -2793,7 +2793,7 @@ int32_t FCoreAthenaBotManager::FindNextBestPOI(const FVector& From, const TArray
         {
             const float Zx = Spot.Location.X - ZoneCenter.X;
             const float Zy = Spot.Location.Y - ZoneCenter.Y;
-            if (std::sqrt(Zx * Zx + Zy * Zy) > ZoneRadius * 0.85f)
+            if (FMath::Sqrt(Zx * Zx + Zy * Zy) > ZoneRadius * 0.85f)
             {
                 continue;
             }
@@ -2877,7 +2877,7 @@ void FCoreAthenaBotManager::UpdateFlightPath(float Now)
         FlightSampleTime = Now;
         return;
     }
-    const float Moved = std::sqrt((Location.X - FlightSample.X) * (Location.X - FlightSample.X) + (Location.Y - FlightSample.Y) * (Location.Y - FlightSample.Y));
+    const float Moved = FMath::Sqrt((Location.X - FlightSample.X) * (Location.X - FlightSample.X) + (Location.Y - FlightSample.Y) * (Location.Y - FlightSample.Y));
     if (Moved < 2000.0f || Now - FlightSampleTime < 0.5f)
     {
         // The bus waiting on its start: sampled again from where it is.
@@ -2913,22 +2913,22 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
         float LineDistance;
     };
     TArray<FCandidate> Candidates;
-    const float Earliest = std::max(DropStartTime + 1.0f, Now + 0.5f);
+    const float Earliest = FMath::Max(DropStartTime + 1.0f, Now + 0.5f);
     const float Latest = DropEndTime - 1.0f;
     for (int32_t Index = 0; Index < LandingSpots.Num() && Latest > Earliest; ++Index)
     {
         const FVector& Spot = LandingSpots[Index].Location;
         const float Along = (Spot.X - FlightSample.X) * FlightDirection.X + (Spot.Y - FlightSample.Y) * FlightDirection.Y;
-        const float Time = std::clamp(FlightSampleTime + Along / FlightSpeed, Earliest, Latest);
+        const float Time = FMath::Clamp(FlightSampleTime + Along / FlightSpeed, Earliest, Latest);
         const float Travelled = (Time - FlightSampleTime) * FlightSpeed;
         const float JumpX = FlightSample.X + FlightDirection.X * Travelled;
         const float JumpY = FlightSample.Y + FlightDirection.Y * Travelled;
-        const float Reach = std::sqrt((Spot.X - JumpX) * (Spot.X - JumpX) + (Spot.Y - JumpY) * (Spot.Y - JumpY));
+        const float Reach = FMath::Sqrt((Spot.X - JumpX) * (Spot.X - JumpX) + (Spot.Y - JumpY) * (Spot.Y - JumpY));
         if (Reach <= MaxReach)
         {
             const float Across = (Spot.X - FlightSample.X) * FlightDirection.Y - (Spot.Y - FlightSample.Y) * FlightDirection.X;
             const float Below = FlightSample.Z - Spot.Z;
-            Candidates.Add({ Index, FlightSampleTime + Along / FlightSpeed, std::sqrt(Across * Across + Below * Below) });
+            Candidates.Add({ Index, FlightSampleTime + Along / FlightSpeed, FMath::Sqrt(Across * Across + Below * Below) });
         }
     }
     if (Candidates.Num() == 0)
@@ -2975,7 +2975,7 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
         if (const TPair<const FCandidate*, float>* Chosen = bLandsWithSquad ? SquadSpots.Find(Squad) : nullptr)
         {
             const FCoreAthenaBotLandingSpot& Spot = LandingSpots[Chosen->Key->Spot];
-            Bot->SetLandingSpot(Spot.Location, Spot.Radius, bWaitsForPlayer ? Latest : std::clamp(Chosen->Value + RandomRange(0.1f, 0.6f), Earliest, Latest));
+            Bot->SetLandingSpot(Spot.Location, Spot.Radius, bWaitsForPlayer ? Latest : FMath::Clamp(Chosen->Value + RandomRange(0.1f, 0.6f), Earliest, Latest));
             ++Assigned;
             continue;
         }
@@ -3019,7 +3019,7 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
         // The jump: once the spot lies the bot's own angle round from the flight's direction (12.10's JumpOffBus
         // evaluator), before the bus passes it or after; Core jumped every bot within 1.5 s of the closest pass.
         const float JumpAngle = Bot->GetRandomJumpOffAngle() * (3.1415926535897932f / 180.0f);
-        const float JumpAt = std::clamp(Best->ClosestTime - Best->LineDistance * std::cos(JumpAngle) / std::sin(JumpAngle) / FlightSpeed, Earliest, Latest);
+        const float JumpAt = FMath::Clamp(Best->ClosestTime - Best->LineDistance * FMath::Cos(JumpAngle) / FMath::Sin(JumpAngle) / FlightSpeed, Earliest, Latest);
         Bot->SetLandingSpot(Spot.Location, Spot.Radius, bWaitsForPlayer ? Latest : JumpAt);
         if (bLandsWithSquad)
         {
@@ -3134,8 +3134,8 @@ void FCoreAthenaBotManager::UpdateCounts()
     int32_t TeamsLeft = AliveTeams(true).Num();
     if (bTournamentWarmup)
     {
-        const int32_t TeamSize = std::max(PlaylistTeamSize, 1);
-        TeamsLeft += (std::max(LastWantedOwnTeams - CountAliveBots(false), 0) + TeamSize - 1) / TeamSize;
+        const int32_t TeamSize = FMath::Max(PlaylistTeamSize, 1);
+        TeamsLeft += (FMath::Max(LastWantedOwnTeams - CountAliveBots(false), 0) + TeamSize - 1) / TeamSize;
     }
     if (GameState->PlayersLeft != PlayersLeft || GameState->TeamsLeft != TeamsLeft)
     {
@@ -3192,7 +3192,7 @@ void FCoreAthenaBotManager::UpdateTeamPlayersLeft(AFortGameModeAthena* Athena, A
         if (Bot->IsInMatch() && Bot->GetTeam() >= FirstTeam)
         {
             ++Bots.FindOrAdd(Bot->GetTeam() - FirstTeam);
-            BotTeams = std::max(BotTeams, Bot->GetTeam() - FirstTeam + 1);
+            BotTeams = FMath::Max(BotTeams, Bot->GetTeam() - FirstTeam + 1);
         }
     }
     if (bFiftyFiftyTeams)
@@ -3214,7 +3214,7 @@ void FCoreAthenaBotManager::UpdateTeamPlayersLeft(AFortGameModeAthena* Athena, A
         return;
     }
     TArray<int32_t>& TeamXPlayersLeft = GameState->GetMember_TeamXPlayersLeft();
-    const int32_t Teams = std::max(PlaylistTeams, BotTeams);
+    const int32_t Teams = FMath::Max(PlaylistTeams, BotTeams);
     if (TeamXPlayersLeft.Num() < Teams)
     {
         TeamXPlayersLeft.AddZeroed(Teams - TeamXPlayersLeft.Num());
@@ -3437,7 +3437,7 @@ void FCoreAthenaBotManager::ApplyBotDamage(FCoreAthenaBotController* Attacker, A
     }
 
     const float Shield = Victim->GetShield();
-    const float ToShield = std::min(Shield, Damage);
+    const float ToShield = FMath::Min(Shield, Damage);
     if (ToShield > 0.0f)
     {
         Victim->SetShield(Shield - ToShield);
@@ -3575,7 +3575,7 @@ bool FCoreAthenaBotManager::GetSquadMapMarker(const FCoreAthenaBotController* Bo
             continue;
         }
         const FVector Location(Marker.X, Marker.Y, From.Z);
-        const float Distance = std::sqrt((Location.X - From.X) * (Location.X - From.X) + (Location.Y - From.Y) * (Location.Y - From.Y));
+        const float Distance = FMath::Sqrt((Location.X - From.X) * (Location.X - From.X) + (Location.Y - From.Y) * (Location.Y - From.Y));
         if (Best < 0.0f || Distance < Best)
         {
             Best = Distance;
@@ -3855,7 +3855,7 @@ FVector FCoreAthenaBotManager::SquadDropSpot(const FVector& PlayerLocation, cons
         return *Found;
     }
     const float Angle = static_cast<float>(BotIndex % 8) * 0.785398f + static_cast<float>(Taken.Num()) * 1.3f;
-    return FVector(PlayerLocation.X + std::cos(Angle) * SquadDropSpacing * 1.5f, PlayerLocation.Y + std::sin(Angle) * SquadDropSpacing * 1.5f, PlayerLocation.Z);
+    return FVector(PlayerLocation.X + FMath::Cos(Angle) * SquadDropSpacing * 1.5f, PlayerLocation.Y + FMath::Sin(Angle) * SquadDropSpacing * 1.5f, PlayerLocation.Z);
 }
 
 void FCoreAthenaBotManager::ReplicateHealthAndShield()
@@ -3924,7 +3924,7 @@ void FCoreAthenaBotManager::CheckWinConditionLastManStanding(APawn* FinisherPawn
     // its team win TeamsLeft brought down to 1. A match that only ever had one team (Playground's "1 teams of 4", a
     // player and their fill bots) never has a last team standing: declaring one as the bus left ended it with a win the
     // game never gives. Once nobody is left at all, the match is over all the same.
-    MostTeamsAlive = std::max(MostTeamsAlive, Teams.Num());
+    MostTeamsAlive = FMath::Max(MostTeamsAlive, Teams.Num());
     if (MostTeamsAlive <= 1 && Teams.Num() > 0)
     {
         return;
@@ -4087,7 +4087,7 @@ float FCoreAthenaBotManager::DBNODownedElapsed(const AFortPawn* Pawn, float Now)
     {
         if (Down.Pawn.Get() == Pawn)
         {
-            return std::max(Now - Down.DownedAt, 0.0f);
+            return FMath::Max(Now - Down.DownedAt, 0.0f);
         }
     }
     return FLT_MAX;
@@ -4119,7 +4119,7 @@ float FCoreAthenaBotManager::NearestStandingSquadmateDistance(const AFortPawn* D
         {
             continue;
         }
-        Nearest = std::min(Nearest, (LocationOf(reinterpret_cast<const AActor*>(Pawn)) - DownedLocation).Size());
+        Nearest = FMath::Min(Nearest, (LocationOf(reinterpret_cast<const AActor*>(Pawn)) - DownedLocation).Size());
     }
     return Nearest;
 }

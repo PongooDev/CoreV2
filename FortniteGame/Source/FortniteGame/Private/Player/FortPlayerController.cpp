@@ -72,101 +72,101 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
+// #469 diagnostics: the homebase stats the server's homebase effects gave the player, which the in-game power level is
+// worked out from (UHomeBaseContext::GetTotalHomebaseRating, 6.31 0xFB5880, sums four of them for the player's
+// registered player info), against the lobby's, which the client works out from the same profile. Each stat the
+// player's ability system has, its personal value (FortCharacterAttrSet) and its team value (FortPlayerAttrSet's _Team),
+// each FGameplayAttributeData's CurrentValue (+0xC). Logged once a Save the World pawn has its homebase gadgets.
+static void LogHomebaseStats(AFortPlayerController* PlayerController)
+{
+    AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
+    UAbilitySystemComponent* AbilitySystem = Pawn ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Pawn) : nullptr;
+    if (!AbilitySystem)
+    {
+        return;
+    }
+    FString Text;
+    for (const wchar_t* Stat : { L"Fortitude", L"Offense", L"Resistance", L"Tech" })
+    {
+        for (const FString& Name : { FString(Stat), FString(Stat) + L"_Team" })
+        {
+            const FName PropertyName(*Name, FNAME_Find);
+            for (UAttributeSet* Set : static_cast<const TArray<UAttributeSet*>&>(AbilitySystem->SpawnedAttributes))
+            {
+                const UProperty* Property = Set && !PropertyName.IsNone() ? reinterpret_cast<UObject*>(Set)->GetClass()->FindPropertyByName(PropertyName) : nullptr;
+                if (Property && Property->ElementSize >= 0x10)
+                {
+                    const float Current = *reinterpret_cast<const float*>(Property->ContainerPtrToValuePtr<uint8_t>(reinterpret_cast<UObject*>(Set)) + 0xC);
+                    Text += FString::Printf(L"%s%s %.1f", Text.IsEmpty() ? L"" : L", ", *Name, Current);
+                }
+            }
+        }
+    }
+    UE_LOG(LogFort, Log, TEXT("Possess: %s's homebase stats: %s"), *PlayerController->GetName(), Text.IsEmpty() ? TEXT("none on the pawn's ability system") : *Text);
+
+    // What the stats effect's stat step reads (AFortGameState::ApplyPersonalHomebaseData, 7.00 0xEC3E60, through
+    // 0xF34270; 6.31 0xF97D60): the account profile's quantity of each Stat: item, asked with the profile's own
+    // virtual that step calls (`call [rax+248h]` on 6.31 and 7.00, its slot read from the call after the
+    // "Stat:fortitude" reference). Against the stats above it tells whether the profile or the effect loses them.
+    static const int32_t QuantitySlot = []
+    {
+        for (const uintptr_t Ref : Finder::StringRefs("Stat:fortitude"))
+        {
+            const uint8_t* Code = reinterpret_cast<const uint8_t*>(Ref);
+            for (int32_t Offset = 0; Offset < 0x40; ++Offset)
+            {
+                if (Code[Offset] == 0xFF && Code[Offset + 1] == 0x90)
+                {
+                    const int32_t Displacement = *reinterpret_cast<const int32_t*>(Code + Offset + 2);
+                    // Only the slot checked on 6.31 and 7.00: another build's call there is unchecked.
+                    return Displacement == 0x248 ? Displacement / 8 : -1;
+                }
+            }
+        }
+        return -1;
+    }();
+    UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo);
+    UFortMcpProfileCampaign* AccountProfile = PlayerInfo ? static_cast<UFortMcpProfileCampaign*>(PlayerInfo->AccountProfile) : nullptr;
+    if (QuantitySlot < 0 || !AccountProfile)
+    {
+        UE_LOG(LogFort, Log, TEXT("Possess: %s's profile Stat items: %s"), *PlayerController->GetName(), QuantitySlot < 0 ? TEXT("the quantity getter wasn't found (checked on 6.31 and 7.00 only)") : TEXT("no account profile"));
+        return;
+    }
+    FString Items;
+    for (const wchar_t* Template : { L"Stat:fortitude", L"Stat:fortitude_team", L"Stat:offense", L"Stat:offense_team", L"Stat:resistance", L"Stat:resistance_team", L"Stat:technology", L"Stat:technology_team" })
+    {
+        const FString TemplateId(Template);
+        const int32_t Quantity = CallVirtual<int32_t, UFortMcpProfileCampaign, const FString&>(AccountProfile, QuantitySlot, TemplateId);
+        Items += FString::Printf(L"%s%s %d", Items.IsEmpty() ? L"" : L", ", Template, Quantity);
+    }
+    UE_LOG(LogFort, Log, TEXT("Possess: %s's profile Stat items (slot 0x%X of %s): %s"), *PlayerController->GetName(), QuantitySlot, *AccountProfile->GetName(), *Items);
+}
+
+// UFortAbilityKit::Gadgets holds object pointers on 1.1 and 1.2, TAssetPtrs (0x20-byte entries) from 1.7.2 and
+// TSoftObjectPtrs (0x28-byte entries, the FSoftObjectPath is 8 bytes longer) on 1.10.
+static TArray<UFortGadgetItemDefinition*> KitGadgets(UFortAbilityKit* Kit)
+{
+    static const int32_t EntrySize = []
+    {
+        UClass* KitClass = UFortAbilityKit::StaticClass();
+        const UProperty* Property = KitClass ? KitClass->FindPropertyByName(FName(L"Gadgets", FNAME_Find)) : nullptr;
+        const UProperty* Inner = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) ? static_cast<const UArrayProperty*>(Property)->Inner : nullptr;
+        return Inner ? static_cast<int32_t>(Inner->ElementSize) : static_cast<int32_t>(sizeof(void*));
+    }();
+
+    TArray<UFortGadgetItemDefinition*> Gadgets;
+    const TArray<UFortGadgetItemDefinition*>& Entries = Kit->Gadgets;
+    for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+    {
+        const uintptr_t Entry = reinterpret_cast<uintptr_t>(Entries.GetData()) + static_cast<uintptr_t>(Index) * EntrySize;
+        Gadgets.Add(EntrySize >= static_cast<int32_t>(sizeof(FAssetPtr))
+            ? reinterpret_cast<const TAssetPtr<UFortGadgetItemDefinition>*>(Entry)->LoadSynchronous()
+            : *reinterpret_cast<UFortGadgetItemDefinition* const*>(Entry));
+    }
+    return Gadgets;
+}
 namespace
 {
-    // #469 diagnostics: the homebase stats the server's homebase effects gave the player, which the in-game power level is
-    // worked out from (UHomeBaseContext::GetTotalHomebaseRating, 6.31 0xFB5880, sums four of them for the player's
-    // registered player info), against the lobby's, which the client works out from the same profile. Each stat the
-    // player's ability system has, its personal value (FortCharacterAttrSet) and its team value (FortPlayerAttrSet's _Team),
-    // each FGameplayAttributeData's CurrentValue (+0xC). Logged once a Save the World pawn has its homebase gadgets.
-    void LogHomebaseStats(AFortPlayerController* PlayerController)
-    {
-        AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-        UAbilitySystemComponent* AbilitySystem = Pawn ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Pawn) : nullptr;
-        if (!AbilitySystem)
-        {
-            return;
-        }
-        FString Text;
-        for (const wchar_t* Stat : { L"Fortitude", L"Offense", L"Resistance", L"Tech" })
-        {
-            for (const FString& Name : { FString(Stat), FString(Stat) + L"_Team" })
-            {
-                const FName PropertyName(*Name, FNAME_Find);
-                for (UAttributeSet* Set : static_cast<const TArray<UAttributeSet*>&>(AbilitySystem->SpawnedAttributes))
-                {
-                    const UProperty* Property = Set && !PropertyName.IsNone() ? reinterpret_cast<UObject*>(Set)->GetClass()->FindPropertyByName(PropertyName) : nullptr;
-                    if (Property && Property->ElementSize >= 0x10)
-                    {
-                        const float Current = *reinterpret_cast<const float*>(Property->ContainerPtrToValuePtr<uint8_t>(reinterpret_cast<UObject*>(Set)) + 0xC);
-                        Text += FString::Printf(L"%s%s %.1f", Text.IsEmpty() ? L"" : L", ", *Name, Current);
-                    }
-                }
-            }
-        }
-        UE_LOG(LogFort, Log, TEXT("Possess: %s's homebase stats: %s"), *PlayerController->GetName(), Text.IsEmpty() ? TEXT("none on the pawn's ability system") : *Text);
-
-        // What the stats effect's stat step reads (AFortGameState::ApplyPersonalHomebaseData, 7.00 0xEC3E60, through
-        // 0xF34270; 6.31 0xF97D60): the account profile's quantity of each Stat: item, asked with the profile's own
-        // virtual that step calls (`call [rax+248h]` on 6.31 and 7.00, its slot read from the call after the
-        // "Stat:fortitude" reference). Against the stats above it tells whether the profile or the effect loses them.
-        static const int32_t QuantitySlot = []
-        {
-            for (const uintptr_t Ref : Finder::StringRefs("Stat:fortitude"))
-            {
-                const uint8_t* Code = reinterpret_cast<const uint8_t*>(Ref);
-                for (int32_t Offset = 0; Offset < 0x40; ++Offset)
-                {
-                    if (Code[Offset] == 0xFF && Code[Offset + 1] == 0x90)
-                    {
-                        const int32_t Displacement = *reinterpret_cast<const int32_t*>(Code + Offset + 2);
-                        // Only the slot checked on 6.31 and 7.00: another build's call there is unchecked.
-                        return Displacement == 0x248 ? Displacement / 8 : -1;
-                    }
-                }
-            }
-            return -1;
-        }();
-        UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo);
-        UFortMcpProfileCampaign* AccountProfile = PlayerInfo ? static_cast<UFortMcpProfileCampaign*>(PlayerInfo->AccountProfile) : nullptr;
-        if (QuantitySlot < 0 || !AccountProfile)
-        {
-            UE_LOG(LogFort, Log, TEXT("Possess: %s's profile Stat items: %s"), *PlayerController->GetName(), QuantitySlot < 0 ? TEXT("the quantity getter wasn't found (checked on 6.31 and 7.00 only)") : TEXT("no account profile"));
-            return;
-        }
-        FString Items;
-        for (const wchar_t* Template : { L"Stat:fortitude", L"Stat:fortitude_team", L"Stat:offense", L"Stat:offense_team", L"Stat:resistance", L"Stat:resistance_team", L"Stat:technology", L"Stat:technology_team" })
-        {
-            const FString TemplateId(Template);
-            const int32_t Quantity = CallVirtual<int32_t, UFortMcpProfileCampaign, const FString&>(AccountProfile, QuantitySlot, TemplateId);
-            Items += FString::Printf(L"%s%s %d", Items.IsEmpty() ? L"" : L", ", Template, Quantity);
-        }
-        UE_LOG(LogFort, Log, TEXT("Possess: %s's profile Stat items (slot 0x%X of %s): %s"), *PlayerController->GetName(), QuantitySlot, *AccountProfile->GetName(), *Items);
-    }
-
-    // UFortAbilityKit::Gadgets holds object pointers on 1.1 and 1.2, TAssetPtrs (0x20-byte entries) from 1.7.2 and
-    // TSoftObjectPtrs (0x28-byte entries, the FSoftObjectPath is 8 bytes longer) on 1.10.
-    TArray<UFortGadgetItemDefinition*> KitGadgets(UFortAbilityKit* Kit)
-    {
-        static const int32_t EntrySize = []
-        {
-            UClass* KitClass = UFortAbilityKit::StaticClass();
-            const UProperty* Property = KitClass ? KitClass->FindPropertyByName(FName(L"Gadgets", FNAME_Find)) : nullptr;
-            const UProperty* Inner = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) ? static_cast<const UArrayProperty*>(Property)->Inner : nullptr;
-            return Inner ? static_cast<int32_t>(Inner->ElementSize) : static_cast<int32_t>(sizeof(void*));
-        }();
-
-        TArray<UFortGadgetItemDefinition*> Gadgets;
-        const TArray<UFortGadgetItemDefinition*>& Entries = Kit->Gadgets;
-        for (int32_t Index = 0; Index < Entries.Num(); ++Index)
-        {
-            const uintptr_t Entry = reinterpret_cast<uintptr_t>(Entries.GetData()) + static_cast<uintptr_t>(Index) * EntrySize;
-            Gadgets.Add(EntrySize >= static_cast<int32_t>(sizeof(FAssetPtr))
-                ? reinterpret_cast<const TAssetPtr<UFortGadgetItemDefinition>*>(Entry)->LoadSynchronous()
-                : *reinterpret_cast<UFortGadgetItemDefinition* const*>(Entry));
-        }
-        return Gadgets;
-    }
 
     struct FHeroAbilityKitItems
     {
@@ -175,146 +175,149 @@ namespace
         TArray<FGuid> PendingQuickBarItems;
         TArray<TWeakObjectPtr<UFortItemDefinition>> GrantedHomebaseGadgets;
     };
+}
 
-    TMap<const AFortPlayerController*, FHeroAbilityKitItems> HeroAbilityKitItems;
+static TMap<const AFortPlayerController*, FHeroAbilityKitItems> HeroAbilityKitItems;
 
-    // The controllers whose first InitializeMcpProfile setup ran, where the build has no server quickbars to tell (7.40:
-    // Core's first setup ran while QuickBars was still null). Kept by pointer with a weak check, as HeroAbilityKitItems.
-    TMap<const AFortPlayerController*, TWeakObjectPtr<AFortPlayerController>> FirstSetupControllers;
+// The controllers whose first InitializeMcpProfile setup ran, where the build has no server quickbars to tell (7.40:
+// Core's first setup ran while QuickBars was still null). Kept by pointer with a weak check, as HeroAbilityKitItems.
+static TMap<const AFortPlayerController*, TWeakObjectPtr<AFortPlayerController>> FirstSetupControllers;
 
-    // True the first time it is asked for a controller.
-    bool TakeFirstSetup(AFortPlayerController* PlayerController)
+// True the first time it is asked for a controller.
+static bool TakeFirstSetup(AFortPlayerController* PlayerController)
+{
+    const TWeakObjectPtr<AFortPlayerController>* Found = FirstSetupControllers.Find(PlayerController);
+    if (Found && Found->Get() == PlayerController)
     {
-        const TWeakObjectPtr<AFortPlayerController>* Found = FirstSetupControllers.Find(PlayerController);
-        if (Found && Found->Get() == PlayerController)
+        return false;
+    }
+    TArray<const AFortPlayerController*> Stale;
+    for (const auto& Entry : FirstSetupControllers)
+    {
+        if (!Entry.Value.Get())
         {
-            return false;
+            Stale.Add(Entry.Key);
         }
+    }
+    for (const AFortPlayerController* Key : Stale)
+    {
+        FirstSetupControllers.Remove(Key);
+    }
+    FirstSetupControllers.Add(PlayerController, TWeakObjectPtr<AFortPlayerController>(PlayerController));
+    return true;
+}
+
+static FHeroAbilityKitItems& GetHeroAbilityKitItems(AFortPlayerController* PlayerController)
+{
+    const FHeroAbilityKitItems* Found = HeroAbilityKitItems.Find(PlayerController);
+    if (!Found || Found->PlayerController.Get() != PlayerController)
+    {
+        // A new controller (or a new one at a gone one's address): the gone controllers' entries are dropped.
         TArray<const AFortPlayerController*> Stale;
-        for (const auto& Entry : FirstSetupControllers)
+        for (const auto& Entry : HeroAbilityKitItems)
         {
-            if (!Entry.Value.Get())
+            if (Entry.Key != PlayerController && !Entry.Value.PlayerController.Get())
             {
                 Stale.Add(Entry.Key);
             }
         }
         for (const AFortPlayerController* Key : Stale)
         {
-            FirstSetupControllers.Remove(Key);
+            HeroAbilityKitItems.Remove(Key);
         }
-        FirstSetupControllers.Add(PlayerController, TWeakObjectPtr<AFortPlayerController>(PlayerController));
-        return true;
+        HeroAbilityKitItems.FindOrAdd(PlayerController) = FHeroAbilityKitItems{ TWeakObjectPtr<AFortPlayerController>(PlayerController) };
     }
+    return HeroAbilityKitItems.FindChecked(PlayerController);
+}
 
-    FHeroAbilityKitItems& GetHeroAbilityKitItems(AFortPlayerController* PlayerController)
+static int32_t AbilityKitItemCount(const FAbilityKitItem& KitItem, int32_t Owned)
+{
+    const int32_t Quantity = KitItem.Quantity;
+    const EFortReplenishmentType Replenishment = KitItem.Replenishment;
+    if (Replenishment == EFortReplenishmentType::GetClampMin())
     {
-        const FHeroAbilityKitItems* Found = HeroAbilityKitItems.Find(PlayerController);
-        if (!Found || Found->PlayerController.Get() != PlayerController)
-        {
-            // A new controller (or a new one at a gone one's address): the gone controllers' entries are dropped.
-            TArray<const AFortPlayerController*> Stale;
-            for (const auto& Entry : HeroAbilityKitItems)
-            {
-                if (Entry.Key != PlayerController && !Entry.Value.PlayerController.Get())
-                {
-                    Stale.Add(Entry.Key);
-                }
-            }
-            for (const AFortPlayerController* Key : Stale)
-            {
-                HeroAbilityKitItems.Remove(Key);
-            }
-            HeroAbilityKitItems.FindOrAdd(PlayerController) = FHeroAbilityKitItems{ TWeakObjectPtr<AFortPlayerController>(PlayerController) };
-        }
-        return HeroAbilityKitItems.FindChecked(PlayerController);
+        return Quantity - Owned;
     }
-
-    int32_t AbilityKitItemCount(const FAbilityKitItem& KitItem, int32_t Owned)
+    if (Replenishment == EFortReplenishmentType::GetAdd())
     {
-        const int32_t Quantity = KitItem.Quantity;
-        const EFortReplenishmentType Replenishment = KitItem.Replenishment;
-        if (Replenishment == EFortReplenishmentType::GetClampMin())
-        {
-            return Quantity - Owned;
-        }
-        if (Replenishment == EFortReplenishmentType::GetAdd())
-        {
-            return Quantity;
-        }
-        return Owned > 0 ? 0 : Quantity;
+        return Quantity;
     }
+    return Owned > 0 ? 0 : Quantity;
+}
 
-    TArray<UFortWorldItem*> AddHeroAbilityKitItem(AFortPlayerController* PlayerController, AFortInventory* Inventory, UFortWorldItemDefinition* ItemDefinition, int32_t Count, int32_t Level)
+static TArray<UFortWorldItem*> AddHeroAbilityKitItem(AFortPlayerController* PlayerController, AFortInventory* Inventory, UFortWorldItemDefinition* ItemDefinition, int32_t Count, int32_t Level)
+{
+    TArray<UFortWorldItem*> Added;
+    const int32_t MaxStackSize = FMath::Max(ItemDefinition->GetMaxStackSize(), 1);
+    int32_t Remaining = Count;
+
+    FFortItemList& ItemList = Inventory->Inventory;
+    TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num() && Remaining > 0; ++Index)
     {
-        TArray<UFortWorldItem*> Added;
-        const int32_t MaxStackSize = FMath::Max(ItemDefinition->GetMaxStackSize(), 1);
-        int32_t Remaining = Count;
-
-        FFortItemList& ItemList = Inventory->Inventory;
-        TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
-        for (int32_t Index = 0; Index < Instances.Num() && Remaining > 0; ++Index)
+        UFortWorldItem* Existing = Instances[Index];
+        FFortItemEntry* ExistingEntry = Existing ? &static_cast<FFortItemEntry&>(Existing->ItemEntry) : nullptr;
+        if (ExistingEntry && static_cast<UFortItemDefinition*>(ExistingEntry->ItemDefinition) == ItemDefinition && ExistingEntry->Count < MaxStackSize)
         {
-            UFortWorldItem* Existing = Instances[Index];
-            FFortItemEntry* ExistingEntry = Existing ? &static_cast<FFortItemEntry&>(Existing->ItemEntry) : nullptr;
-            if (ExistingEntry && static_cast<UFortItemDefinition*>(ExistingEntry->ItemDefinition) == ItemDefinition && ExistingEntry->Count < MaxStackSize)
-            {
-                const int32_t Merged = FMath::Min(Remaining, MaxStackSize - ExistingEntry->Count);
-                Inventory->UpdateWorldItemCount(Existing, ExistingEntry->Count + Merged);
-                Remaining -= Merged;
-            }
+            const int32_t Merged = FMath::Min(Remaining, MaxStackSize - ExistingEntry->Count);
+            Inventory->UpdateWorldItemCount(Existing, ExistingEntry->Count + Merged);
+            Remaining -= Merged;
         }
-
-        while (Remaining > 0)
-        {
-            const int32_t StackCount = FMath::Min(Remaining, MaxStackSize);
-            UFortWorldItem* WorldItem = Cast<UFortWorldItem>(ItemDefinition->CreateTemporaryItemInstanceBP(StackCount, Level));
-            if (!WorldItem)
-            {
-                break;
-            }
-
-            WorldItem->SetOwningControllerForTemporaryItem(PlayerController);
-            Inventory->AddWorldItem(WorldItem);
-            Added.Add(WorldItem);
-            Remaining -= StackCount;
-        }
-        return Added;
     }
 
-    // Where a player's drop is tossed: 512 out from the pawn, level with it, up to 20 degrees to either side of where it
-    // faces. The drop itself (ServerSpawnInventoryDrop_Implementation, AFortPlayerController slot 0xF38 on 1.7.2 and 0xF48
-    // on 1.8) is stripped, so this follows the game's one toss from a player that is left: the death backpack's (1.7.2
-    // 0x80DB20, 1.8 0x82DB00) throws it 512 out along FMath::VRandCone(Dir, 20 degrees, 20 degrees) (0x12A4CF0, 1.8
-    // 0x12F3E60), and the toss (0x6622F0) sends a pickup with nowhere to go 512 out too. The backpack goes up off the
-    // body; a drop goes the way the player faces, along the level part of the same cone. Every drop aimed straight ahead
-    // came down in one spot, 136 to 143 out (#108): the toss falls short (TossOntoFloor), and its random fly time hardly
-    // moves it. The cone's up and down is left out, as a drop aimed higher lands further out (up to 290 when measured),
-    // which would carry two drops made from one spot facing different ways out of each other's CombineRadius.
-    //
-    // A valid TossOverrideData (9.20's TossSpecificItem, GA_Flag_Drop's throw) replaces the distance with one between its
-    // MinTossDist and MaxTossDist and the cone with its SpawnDirectionConeHalfAngle (degrees).
-    FVector GetDropTossLocation(const FTransform& PawnTransform, const FFortPickupTossOverrideData* TossOverrideData = nullptr)
+    while (Remaining > 0)
     {
-        constexpr float Pi = 3.1415926535897932f;
-        const bool bOverride = TossOverrideData && TossOverrideData->bIsValid;
-        const float TossDistance = bOverride ? TossOverrideData->MinTossDist + (TossOverrideData->MaxTossDist - TossOverrideData->MinTossDist) * FMath::FRand() : 512.0f;
-        const float ConeHalfAngle = (bOverride ? TossOverrideData->SpawnDirectionConeHalfAngle : 20.0f) * Pi / 180.0f;
+        const int32_t StackCount = FMath::Min(Remaining, MaxStackSize);
+        UFortWorldItem* WorldItem = Cast<UFortWorldItem>(ItemDefinition->CreateTemporaryItemInstanceBP(StackCount, Level));
+        if (!WorldItem)
+        {
+            break;
+        }
 
-        // VRandCone's direction: Phi from Dir (wrapped into the cone), turned Theta round it; its side part is sin(Theta).
-        const float Theta = 2.0f * Pi * FMath::FRand();
-        const float Phi = ConeHalfAngle > 0.0f ? FMath::Fmod(FMath::Acos(2.0f * FMath::FRand() - 1.0f), ConeHalfAngle) : 0.0f;
-        const float Yaw = PawnTransform.Rotation.Rotator().Yaw * (Pi / 180.0f) + FMath::Atan2(FMath::Sin(Phi) * FMath::Sin(Theta), FMath::Cos(Phi));
-        const FVector Location = PawnTransform.GetLocation();
-        return FVector(Location.X + FMath::Cos(Yaw) * TossDistance, Location.Y + FMath::Sin(Yaw) * TossDistance, Location.Z);
+        WorldItem->SetOwningControllerForTemporaryItem(PlayerController);
+        Inventory->AddWorldItem(WorldItem);
+        Added.Add(WorldItem);
+        Remaining -= StackCount;
     }
+    return Added;
+}
 
-    // Who may cheat (CoreV2 #138): the admin panel's Settings say "everyone", "admins" (the accounts it lists) or "off",
-    // and the backend answers for one account at a time (Core-Backend's GET /fortnite/api/game/v2/cheats). An answer is
-    // used for 30 seconds after it came, so a change in the panel reaches a running match within that; a cheat sent
-    // after that waits for a new one, which takes a moment.
-    constexpr double CheatAnswerLifetime = 30.0;
-    // How many cheats one account can have waiting for an answer: more are refused until it comes.
-    constexpr int32_t MaxWaitingCheats = 16;
+// Where a player's drop is tossed: 512 out from the pawn, level with it, up to 20 degrees to either side of where it
+// faces. The drop itself (ServerSpawnInventoryDrop_Implementation, AFortPlayerController slot 0xF38 on 1.7.2 and 0xF48
+// on 1.8) is stripped, so this follows the game's one toss from a player that is left: the death backpack's (1.7.2
+// 0x80DB20, 1.8 0x82DB00) throws it 512 out along FMath::VRandCone(Dir, 20 degrees, 20 degrees) (0x12A4CF0, 1.8
+// 0x12F3E60), and the toss (0x6622F0) sends a pickup with nowhere to go 512 out too. The backpack goes up off the
+// body; a drop goes the way the player faces, along the level part of the same cone. Every drop aimed straight ahead
+// came down in one spot, 136 to 143 out (#108): the toss falls short (TossOntoFloor), and its random fly time hardly
+// moves it. The cone's up and down is left out, as a drop aimed higher lands further out (up to 290 when measured),
+// which would carry two drops made from one spot facing different ways out of each other's CombineRadius.
+//
+// A valid TossOverrideData (9.20's TossSpecificItem, GA_Flag_Drop's throw) replaces the distance with one between its
+// MinTossDist and MaxTossDist and the cone with its SpawnDirectionConeHalfAngle (degrees).
+static FVector GetDropTossLocation(const FTransform& PawnTransform, const FFortPickupTossOverrideData* TossOverrideData = nullptr)
+{
+    constexpr float Pi = 3.1415926535897932f;
+    const bool bOverride = TossOverrideData && TossOverrideData->bIsValid;
+    const float TossDistance = bOverride ? TossOverrideData->MinTossDist + (TossOverrideData->MaxTossDist - TossOverrideData->MinTossDist) * FMath::FRand() : 512.0f;
+    const float ConeHalfAngle = (bOverride ? TossOverrideData->SpawnDirectionConeHalfAngle : 20.0f) * Pi / 180.0f;
+
+    // VRandCone's direction: Phi from Dir (wrapped into the cone), turned Theta round it; its side part is sin(Theta).
+    const float Theta = 2.0f * Pi * FMath::FRand();
+    const float Phi = ConeHalfAngle > 0.0f ? FMath::Fmod(FMath::Acos(2.0f * FMath::FRand() - 1.0f), ConeHalfAngle) : 0.0f;
+    const float Yaw = PawnTransform.Rotation.Rotator().Yaw * (Pi / 180.0f) + FMath::Atan2(FMath::Sin(Phi) * FMath::Sin(Theta), FMath::Cos(Phi));
+    const FVector Location = PawnTransform.GetLocation();
+    return FVector(Location.X + FMath::Cos(Yaw) * TossDistance, Location.Y + FMath::Sin(Yaw) * TossDistance, Location.Z);
+}
+
+// Who may cheat (CoreV2 #138): the admin panel's Settings say "everyone", "admins" (the accounts it lists) or "off",
+// and the backend answers for one account at a time (Core-Backend's GET /fortnite/api/game/v2/cheats). An answer is
+// used for 30 seconds after it came, so a change in the panel reaches a running match within that; a cheat sent
+// after that waits for a new one, which takes a moment.
+static constexpr double CheatAnswerLifetime = 30.0;
+// How many cheats one account can have waiting for an answer: more are refused until it comes.
+static constexpr int32_t MaxWaitingCheats = 16;
+namespace
+{
 
     struct FCheatPermission
     {
@@ -329,136 +332,136 @@ namespace
         // The cheats that came while it was being asked, run or refused once it answers.
         TArray<TPair<TWeakObjectPtr<AFortPlayerController>, FString>> Waiting;
     };
+}
 
-    // By account id (or "name:" and the player's name, lower-case, when the player state has no account id).
-    TMap<FString, FCheatPermission> CheatPermissions;
-    // The backend has no such route (one from before CoreV2 #138): every player may cheat, as before, and it isn't asked
-    // again.
-    bool bCheatPermissionsUnsupported = false;
+// By account id (or "name:" and the player's name, lower-case, when the player state has no account id).
+static TMap<FString, FCheatPermission> CheatPermissions;
+// The backend has no such route (one from before CoreV2 #138): every player may cheat, as before, and it isn't asked
+// again.
+static bool bCheatPermissionsUnsupported = false;
 
-    // An MCP account id is 32 hex digits (an invalid id's ToString is "INVALID").
-    bool IsCheatAccountId(const FString& Id)
+// An MCP account id is 32 hex digits (an invalid id's ToString is "INVALID").
+static bool IsCheatAccountId(const FString& Id)
+{
+    if (Id.IsEmpty() || Id.Len() > 64)
     {
-        if (Id.IsEmpty() || Id.Len() > 64)
+        return false;
+    }
+    for (int32_t Index = 0; Index < Id.Len(); ++Index)
+    {
+        if (!FChar::IsHexDigit(Id[Index]))
         {
             return false;
         }
-        for (int32_t Index = 0; Index < Id.Len(); ++Index)
+    }
+    return true;
+}
+
+// Text for a URL's query: UTF-8, with everything but letters, digits and -_.~ %-escaped.
+static FString QueryEscape(const FString& Text)
+{
+    const FTCHARToUTF8 Utf8(*Text, Text.Len());
+    constexpr const wchar_t* Hex = L"0123456789ABCDEF";
+    FString Result;
+    for (int32_t Index = 0; Index < Utf8.Length(); ++Index)
+    {
+        const uint8_t Byte = static_cast<uint8_t>(Utf8.Get()[Index]);
+        if (Byte < 0x80 && (FChar::IsAlnum(Byte) || Byte == '-' || Byte == '_' || Byte == '.' || Byte == '~'))
         {
-            if (!FChar::IsHexDigit(Id[Index]))
-            {
-                return false;
-            }
+            Result.AppendChar(static_cast<wchar_t>(Byte));
+            continue;
         }
-        return true;
+        Result.AppendChar(L'%');
+        Result.AppendChar(Hex[Byte >> 4]);
+        Result.AppendChar(Hex[Byte & 0xF]);
     }
+    return Result;
+}
 
-    // Text for a URL's query: UTF-8, with everything but letters, digits and -_.~ %-escaped.
-    FString QueryEscape(const FString& Text)
+static FString CheatsRefused(const FString& Mode)
+{
+    return FString(Mode.Equals(TEXT("admins")) ? L"Cheats are only for this server's admins" : L"Cheats are turned off on this server");
+}
+
+// Runs the account's waiting cheats, or tells each player Refusal and runs none.
+static void SettleWaitingCheats(FCheatPermission& Permission, bool bRun, const FString& Refusal)
+{
+    const TArray<TPair<TWeakObjectPtr<AFortPlayerController>, FString>> Waiting = MoveTemp(Permission.Waiting);
+    Permission.Waiting.Empty();
+    for (const TPair<TWeakObjectPtr<AFortPlayerController>, FString>& Cheat : Waiting)
     {
-        const FTCHARToUTF8 Utf8(*Text, Text.Len());
-        constexpr const wchar_t* Hex = L"0123456789ABCDEF";
-        FString Result;
-        for (int32_t Index = 0; Index < Utf8.Length(); ++Index)
+        AFortPlayerController* PlayerController = Cheat.Key.Get();
+        if (!PlayerController)
         {
-            const uint8_t Byte = static_cast<uint8_t>(Utf8.Get()[Index]);
-            if (Byte < 0x80 && (FChar::IsAlnum(Byte) || Byte == '-' || Byte == '_' || Byte == '.' || Byte == '~'))
-            {
-                Result.AppendChar(static_cast<wchar_t>(Byte));
-                continue;
-            }
-            Result.AppendChar(L'%');
-            Result.AppendChar(Hex[Byte >> 4]);
-            Result.AppendChar(Hex[Byte & 0xF]);
+            continue;
         }
-        return Result;
-    }
-
-    FString CheatsRefused(const FString& Mode)
-    {
-        return FString(Mode.Equals(TEXT("admins")) ? L"Cheats are only for this server's admins" : L"Cheats are turned off on this server");
-    }
-
-    // Runs the account's waiting cheats, or tells each player Refusal and runs none.
-    void SettleWaitingCheats(FCheatPermission& Permission, bool bRun, const FString& Refusal)
-    {
-        const TArray<TPair<TWeakObjectPtr<AFortPlayerController>, FString>> Waiting = MoveTemp(Permission.Waiting);
-        Permission.Waiting.Empty();
-        for (const TPair<TWeakObjectPtr<AFortPlayerController>, FString>& Cheat : Waiting)
+        if (bRun)
         {
-            AFortPlayerController* PlayerController = Cheat.Key.Get();
-            if (!PlayerController)
-            {
-                continue;
-            }
-            if (bRun)
-            {
-                PlayerController->RunServerCheat(Cheat.Value);
-            }
-            else
-            {
-                UE_LOG(LogFort, Log, TEXT("ServerCheat: %s may not cheat, \"%s\" not run"), *GetNameSafe(PlayerController), *Cheat.Value);
-                PlayerController->ClientMessage(Refusal);
-            }
+            PlayerController->RunServerCheat(Cheat.Value);
+        }
+        else
+        {
+            UE_LOG(LogFort, Log, TEXT("ServerCheat: %s may not cheat, \"%s\" not run"), *GetNameSafe(PlayerController), *Cheat.Value);
+            PlayerController->ClientMessage(Refusal);
         }
     }
+}
 
-    void AskCheatPermission(const FString& Key, const FString& AccountId, const FString& DisplayName)
+static void AskCheatPermission(const FString& Key, const FString& AccountId, const FString& DisplayName)
+{
+    CheatPermissions.FindOrAdd(Key).bAsking = true;
+    BackendRequest::GetJson(FString::Printf(TEXT("cheat permission of %s"), DisplayName.IsEmpty() ? *Key : *DisplayName),
+        FString::Printf(TEXT("/fortnite/api/game/v2/cheats?accountId=%s&displayName=%s"), *QueryEscape(AccountId), *QueryEscape(DisplayName)),
+        FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Key](uint32_t Status, const FString& Body)
     {
-        CheatPermissions.FindOrAdd(Key).bAsking = true;
-        BackendRequest::GetJson(FString::Printf(TEXT("cheat permission of %s"), DisplayName.IsEmpty() ? *Key : *DisplayName),
-            FString::Printf(TEXT("/fortnite/api/game/v2/cheats?accountId=%s&displayName=%s"), *QueryEscape(AccountId), *QueryEscape(DisplayName)),
-            FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Key](uint32_t Status, const FString& Body)
+        // {accountId, displayName, mode, allowed}: allowed is true or false. Anything else (no answer, an error)
+        // keeps the last answer, if there was one.
+        const FString Allowed = Status == 200 ? BackendRequest::JsonField(Body, L"allowed") : FString();
+        const FString Mode = Status == 200 ? BackendRequest::JsonField(Body, L"mode") : FString();
+        // The answer comes on the request's own thread; the waiting cheats run on the game thread, once (what an
+        // FHttpModule request's completion delegate or AsyncTask(ENamedThreads::GameThread) gives Epic's code).
+        GameThread::Enqueue([Key, Status, Allowed, Mode]()
         {
-            // {accountId, displayName, mode, allowed}: allowed is true or false. Anything else (no answer, an error)
-            // keeps the last answer, if there was one.
-            const FString Allowed = Status == 200 ? BackendRequest::JsonField(Body, L"allowed") : FString();
-            const FString Mode = Status == 200 ? BackendRequest::JsonField(Body, L"mode") : FString();
-            // The answer comes on the request's own thread; the waiting cheats run on the game thread, once (what an
-            // FHttpModule request's completion delegate or AsyncTask(ENamedThreads::GameThread) gives Epic's code).
-            GameThread::Enqueue([Key, Status, Allowed, Mode]()
+            FCheatPermission& Permission = CheatPermissions.FindOrAdd(Key);
+            Permission.bAsking = false;
+            if (Status == 404)
             {
-                FCheatPermission& Permission = CheatPermissions.FindOrAdd(Key);
-                Permission.bAsking = false;
-                if (Status == 404)
+                if (!bCheatPermissionsUnsupported)
                 {
-                    if (!bCheatPermissionsUnsupported)
-                    {
-                        bCheatPermissionsUnsupported = true;
-                        UE_LOG(LogFort, Warning, TEXT("ServerCheat: the backend doesn't say who may cheat (CoreV2 #138), so every player may"));
-                    }
-                    for (auto& Entry : CheatPermissions)
-                    {
-                        SettleWaitingCheats(Entry.Value, true, FString());
-                    }
-                    return;
+                    bCheatPermissionsUnsupported = true;
+                    UE_LOG(LogFort, Warning, TEXT("ServerCheat: the backend doesn't say who may cheat (CoreV2 #138), so every player may"));
                 }
-                if (Allowed.Equals(TEXT("true")) || Allowed.Equals(TEXT("false")))
+                for (auto& Entry : CheatPermissions)
                 {
-                    const bool bAllowed = Allowed.Equals(TEXT("true"));
-                    if (!Permission.bKnown || Permission.bAllowed != bAllowed || !Permission.Mode.Equals(Mode))
-                    {
-                        UE_LOG(LogFort, Log, TEXT("ServerCheat: %s %s (cheats: %s)"), *Key, bAllowed ? TEXT("may cheat") : TEXT("may not cheat"), *Mode);
-                    }
-                    Permission.bKnown = true;
-                    Permission.bAllowed = bAllowed;
-                    Permission.Mode = Mode;
-                    Permission.Expires = FPlatformTime::Seconds() + CheatAnswerLifetime;
-                    SettleWaitingCheats(Permission, bAllowed, CheatsRefused(Mode));
-                    return;
+                    SettleWaitingCheats(Entry.Value, true, FString());
                 }
-                if (Permission.bKnown)
+                return;
+            }
+            if (Allowed.Equals(TEXT("true")) || Allowed.Equals(TEXT("false")))
+            {
+                const bool bAllowed = Allowed.Equals(TEXT("true"));
+                if (!Permission.bKnown || Permission.bAllowed != bAllowed || !Permission.Mode.Equals(Mode))
                 {
-                    // The last answer holds a while longer.
-                    Permission.Expires = FPlatformTime::Seconds() + CheatAnswerLifetime;
-                    SettleWaitingCheats(Permission, Permission.bAllowed, CheatsRefused(Permission.Mode));
-                    return;
+                    UE_LOG(LogFort, Log, TEXT("ServerCheat: %s %s (cheats: %s)"), *Key, bAllowed ? TEXT("may cheat") : TEXT("may not cheat"), *Mode);
                 }
-                // Never answered: nothing runs, and the next cheat asks again.
-                SettleWaitingCheats(Permission, false, FString(L"Couldn't ask the backend whether you may cheat: try again in a moment"));
-            });
+                Permission.bKnown = true;
+                Permission.bAllowed = bAllowed;
+                Permission.Mode = Mode;
+                Permission.Expires = FPlatformTime::Seconds() + CheatAnswerLifetime;
+                SettleWaitingCheats(Permission, bAllowed, CheatsRefused(Mode));
+                return;
+            }
+            if (Permission.bKnown)
+            {
+                // The last answer holds a while longer.
+                Permission.Expires = FPlatformTime::Seconds() + CheatAnswerLifetime;
+                SettleWaitingCheats(Permission, Permission.bAllowed, CheatsRefused(Permission.Mode));
+                return;
+            }
+            // Never answered: nothing runs, and the next cheat asks again.
+            SettleWaitingCheats(Permission, false, FString(L"Couldn't ask the backend whether you may cheat: try again in a moment"));
         });
-    }
+    });
 }
 
 bool AFortPlayerController::InitializeMcpProfile(const void* OnComplete)
@@ -997,26 +1000,23 @@ void AFortPlayerController::InitializeInventory(const TStructArray<FItemDefiniti
 #endif
 }
 
-namespace
+// A controller that leaves with a world profile keeps its inventories (1.10 0x6D23B0, from the controller's teardown
+// 0x8736B0): each is marked shutting down and loses its owner instead of being destroyed, and the profile still holds
+// it. On the player's return the new controller drops the empty inventory it was spawned with and takes that one back.
+static AFortInventory* ReconnectInventory(AFortPlayerController* PlayerController, AFortInventory* CurrentInventory, AFortInventory* InInventory)
 {
-    // A controller that leaves with a world profile keeps its inventories (1.10 0x6D23B0, from the controller's teardown
-    // 0x8736B0): each is marked shutting down and loses its owner instead of being destroyed, and the profile still holds
-    // it. On the player's return the new controller drops the empty inventory it was spawned with and takes that one back.
-    AFortInventory* ReconnectInventory(AFortPlayerController* PlayerController, AFortInventory* CurrentInventory, AFortInventory* InInventory)
+    if (!InInventory || InInventory == CurrentInventory)
     {
-        if (!InInventory || InInventory == CurrentInventory)
-        {
-            return CurrentInventory;
-        }
-        if (CurrentInventory)
-        {
-            CurrentInventory->K2_DestroyActor();
-        }
-        InInventory->ClearShuttingDown();
-        InInventory->SetOwner(PlayerController);
-        InInventory->ForceNetUpdate();
-        return InInventory;
+        return CurrentInventory;
     }
+    if (CurrentInventory)
+    {
+        CurrentInventory->K2_DestroyActor();
+    }
+    InInventory->ClearShuttingDown();
+    InInventory->SetOwner(PlayerController);
+    InInventory->ForceNetUpdate();
+    return InInventory;
 }
 
 bool AFortPlayerController::ResolveInventoryChangedEvents()
@@ -1272,21 +1272,18 @@ uint32_t FDelayedQuickBarAction::GetActionId() const
     return Property->ElementSize == sizeof(uint16_t) ? *reinterpret_cast<const uint16_t*>(Value) : *reinterpret_cast<const uint32_t*>(Value);
 }
 
-namespace
+// DelayedQuickBarActions' offset when it is the FDelayedQuickBarActionContainer (8.00 on), else -1.
+static ptrdiff_t DelayedQuickBarActionContainerOffset()
 {
-    // DelayedQuickBarActions' offset when it is the FDelayedQuickBarActionContainer (8.00 on), else -1.
-    ptrdiff_t DelayedQuickBarActionContainerOffset()
+    static const ptrdiff_t Offset = []
     {
-        static const ptrdiff_t Offset = []
-        {
-            const UProperty* Property = AFortPlayerController::StaticClass()->FindPropertyByName(FName(L"DelayedQuickBarActions", FNAME_Find));
-            const UScriptStruct* Container = FDelayedQuickBarActionContainer::StaticStruct();
-            const bool bContainer = Property && Container && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty)
-                && reinterpret_cast<const UStruct*>(static_cast<const UStructProperty*>(Property)->Struct) == reinterpret_cast<const UStruct*>(Container);
-            return bContainer ? static_cast<ptrdiff_t>(Property->GetOffset_ForInternal()) : static_cast<ptrdiff_t>(-1);
-        }();
-        return Offset;
-    }
+        const UProperty* Property = AFortPlayerController::StaticClass()->FindPropertyByName(FName(L"DelayedQuickBarActions", FNAME_Find));
+        const UScriptStruct* Container = FDelayedQuickBarActionContainer::StaticStruct();
+        const bool bContainer = Property && Container && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty)
+            && reinterpret_cast<const UStruct*>(static_cast<const UStructProperty*>(Property)->Struct) == reinterpret_cast<const UStruct*>(Container);
+        return bContainer ? static_cast<ptrdiff_t>(Property->GetOffset_ForInternal()) : static_cast<ptrdiff_t>(-1);
+    }();
+    return Offset;
 }
 
 bool AFortPlayerController::HasDelayedQuickBarActionContainer()
@@ -4017,22 +4014,19 @@ bool AFortPlayerController::InitializeMcpProfileHK(AFortPlayerController* This, 
 // seat ("Cannot execute inventory item - due to blocked ActionPlayerChangeEquipment tag or operating a turret"), and
 // UnEquipVehicleWeapon runs before the seat lets the pawn go; the owning client then never heard of a new weapon and kept
 // the seat's in hand (#698).
-namespace
+// Core's body of ForceEquipValidWeapon, for the pawn of the controller's own inventory.
+static bool EquipLastOrDefaultWeapon(AFortPlayerPawn* PlayerPawn, AFortInventory* Inventory)
 {
-    // Core's body of ForceEquipValidWeapon, for the pawn of the controller's own inventory.
-    bool EquipLastOrDefaultWeapon(AFortPlayerPawn* PlayerPawn, AFortInventory* Inventory)
-    {
-        const FGuid LastGuid = *reinterpret_cast<const FGuid*>(reinterpret_cast<const uint8_t*>(PlayerPawn) + AFortPlayerPawn::LastEquippedWeaponGUIDOffset());
-        UFortWorldItem* const LastItem = Inventory && LastGuid.IsValid() ? Inventory->FindWorldItem(LastGuid) : nullptr;
-        FFortItemEntry* const LastEntry = LastItem ? &LastItem->ItemEntry : nullptr;
-        const UFortWeaponItemDefinition* const LastDefinition = LastEntry ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(LastEntry->ItemDefinition)) : nullptr;
-        AFortWeapon* Held = LastDefinition ? PlayerPawn->EquipWeaponDefinition(LastDefinition, LastGuid) : nullptr;
-        const bool bEquipped = Held || PlayerPawn->EquipDefaultWeapon();
-        Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
-        Log::Info(L"ForceEquipValidWeapon: {} now holds {}{}", *PlayerPawn->GetName(), Held ? *Held->GetName() : L"nothing",
-            LastDefinition ? L"" : L" (no last weapon to go back to)");
-        return bEquipped;
-    }
+    const FGuid LastGuid = *reinterpret_cast<const FGuid*>(reinterpret_cast<const uint8_t*>(PlayerPawn) + AFortPlayerPawn::LastEquippedWeaponGUIDOffset());
+    UFortWorldItem* const LastItem = Inventory && LastGuid.IsValid() ? Inventory->FindWorldItem(LastGuid) : nullptr;
+    FFortItemEntry* const LastEntry = LastItem ? &LastItem->ItemEntry : nullptr;
+    const UFortWeaponItemDefinition* const LastDefinition = LastEntry ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(LastEntry->ItemDefinition)) : nullptr;
+    AFortWeapon* Held = LastDefinition ? PlayerPawn->EquipWeaponDefinition(LastDefinition, LastGuid) : nullptr;
+    const bool bEquipped = Held || PlayerPawn->EquipDefaultWeapon();
+    Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
+    Log::Info(L"ForceEquipValidWeapon: {} now holds {}{}", *PlayerPawn->GetName(), Held ? *Held->GetName() : L"nothing",
+        LastDefinition ? L"" : L" (no last weapon to go back to)");
+    return bEquipped;
 }
 
 bool AFortPlayerController::ForceEquipValidWeapon()

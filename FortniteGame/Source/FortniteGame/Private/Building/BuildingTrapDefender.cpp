@@ -17,9 +17,7 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
 
-#include <algorithm>
 #include <tuple>
-#include <vector>
 
 namespace
 {
@@ -28,46 +26,46 @@ namespace
         TWeakObjectPtr<ABuildingTrapDefender> Trap;
         TWeakObjectPtr<AFortAIPawn> Defender;
     };
+}
 
-    std::vector<FSuppliedDefender> SuppliedDefenders;
-    bool bReturnQueued = false;
+static TArray<FSuppliedDefender> SuppliedDefenders;
+static bool bReturnQueued = false;
 
-    // Without Core's natives: how often the supplied defenders are looked at, on a timer on the world's timer manager,
-    // while there are any.
-    constexpr float ReturnCheckInterval = 0.25f;
+// Without Core's natives: how often the supplied defenders are looked at, on a timer on the world's timer manager,
+// while there are any.
+static constexpr float ReturnCheckInterval = 0.25f;
 
-    // The signature of Class's Blueprint delegate DelegateName, the parameters a native bound to it takes.
-    const UFunction* DelegateSignature(const UClass* Class, const wchar_t* DelegateName)
+// The signature of Class's Blueprint delegate DelegateName, the parameters a native bound to it takes.
+static const UFunction* DelegateSignature(const UClass* Class, const wchar_t* DelegateName)
+{
+    const UProperty* Property = Class ? Class->FindPropertyByName(FName(DelegateName)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+}
+
+static TArray<UFortWorldItem*> FindItems(AFortInventory* Inventory, bool (*Matches)(UFortItemDefinition* Definition))
+{
+    TArray<UFortWorldItem*> Items;
+    TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
-        const UProperty* Property = Class ? Class->FindPropertyByName(FName(DelegateName)) : nullptr;
-        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-    }
-
-    std::vector<UFortWorldItem*> FindItems(AFortInventory* Inventory, bool (*Matches)(UFortItemDefinition* Definition))
-    {
-        std::vector<UFortWorldItem*> Items;
-        TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances;
-        for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+        UFortWorldItem* Item = Instances[Index];
+        if (Item && Matches(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition)))
         {
-            UFortWorldItem* Item = Instances[Index];
-            if (Item && Matches(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition)))
-            {
-                Items.push_back(Item);
-            }
+            Items.Add(Item);
         }
-        return Items;
     }
+    return Items;
+}
 
-    bool IsWeapon(UFortItemDefinition* Definition)
-    {
-        return Cast<UFortWeaponItemDefinition>(Definition) != nullptr;
-    }
+static bool IsWeapon(UFortItemDefinition* Definition)
+{
+    return Cast<UFortWeaponItemDefinition>(Definition) != nullptr;
+}
 
-    bool IsAmmo(UFortItemDefinition* Definition)
-    {
-        return Cast<UFortAmmoItemDefinition>(Definition) != nullptr;
-    }
+static bool IsAmmo(UFortItemDefinition* Definition)
+{
+    return Cast<UFortAmmoItemDefinition>(Definition) != nullptr;
 }
 
 void ABuildingTrapDefender::SupplyDefender(const UFortWorldItem* WeaponToGive, int32_t AmmoQuantity)
@@ -205,9 +203,9 @@ UFortWorldItem* ABuildingTrapDefender::TakeWeaponAwayFromDefender(UFortWorldItem
 void ABuildingTrapDefender::TrackDefender(ABuildingTrapDefender* Trap, AFortAIPawn* Defender)
 {
     const TWeakObjectPtr<AFortAIPawn> WeakDefender(Defender);
-    if (std::none_of(SuppliedDefenders.begin(), SuppliedDefenders.end(), [&](const FSuppliedDefender& Supplied) { return Supplied.Defender == WeakDefender; }))
+    if (!SuppliedDefenders.ContainsByPredicate([&](const FSuppliedDefender& Supplied) { return Supplied.Defender == WeakDefender; }))
     {
-        SuppliedDefenders.push_back({ TWeakObjectPtr<ABuildingTrapDefender>(Trap), WeakDefender });
+        SuppliedDefenders.Add({ TWeakObjectPtr<ABuildingTrapDefender>(Trap), WeakDefender });
     }
 
     // The post letting it go, and it leaving play: each bound once, to the post, as the post's blueprint binds the
@@ -234,7 +232,7 @@ void ABuildingTrapDefender::QueueReturnCheck(UWorld* World)
     {
         bReturnQueued = false;
         UWorld* StandingWorld = ReturnLeftDefendersItems();
-        if (!SuppliedDefenders.empty())
+        if (SuppliedDefenders.Num() > 0)
         {
             QueueReturnCheck(StandingWorld);
         }
@@ -244,8 +242,9 @@ void ABuildingTrapDefender::QueueReturnCheck(UWorld* World)
 UWorld* ABuildingTrapDefender::ReturnLeftDefendersItems(const AActor* EndingDefender)
 {
     UWorld* World = nullptr;
-    for (auto It = SuppliedDefenders.begin(); It != SuppliedDefenders.end();)
+    for (int32_t Index = 0; Index < SuppliedDefenders.Num();)
     {
+        const FSuppliedDefender* const It = &SuppliedDefenders[Index];
         // A defender destroyed this tick (its post's force kill) is still readable until garbage collection.
         AFortAIPawn* Defender = It->Defender.Get(true);
         ABuildingTrapDefender* Trap = It->Trap.Get();
@@ -253,14 +252,14 @@ UWorld* ABuildingTrapDefender::ReturnLeftDefendersItems(const AActor* EndingDefe
             && static_cast<AFortAIPawn*>(Trap->DefenderPawn) == Defender)
         {
             World = World ? World : Trap->GetWorld();
-            ++It;
+            ++Index;
             continue;
         }
         if (Defender)
         {
             Defender->ReturnInventoryToPlayerManager();
         }
-        It = SuppliedDefenders.erase(It);
+        SuppliedDefenders.RemoveAt(Index);
     }
     return World;
 }

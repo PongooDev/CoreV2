@@ -13,35 +13,32 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
 
-namespace
+// The ability systems BindConfirmTargetData has bound (a player's lives on the player state and outlasts their pawns).
+static TArray<TWeakObjectPtr<UAbilitySystemComponent>> ConfirmTargetDataAbilitySystems;
+
+// The vtable the struct's own constructor gives it, or null.
+static void* TargetDataVTable(const wchar_t* StructPath)
 {
-    // The ability systems BindConfirmTargetData has bound (a player's lives on the player state and outlasts their pawns).
-    TArray<TWeakObjectPtr<UAbilitySystemComponent>> ConfirmTargetDataAbilitySystems;
-
-    // The vtable the struct's own constructor gives it, or null.
-    void* TargetDataVTable(const wchar_t* StructPath)
+    const UScriptStruct* const Struct = FindObject<UScriptStruct>(nullptr, StructPath);
+    if (!Struct || Struct->GetStructureSize() < static_cast<int32_t>(sizeof(FGameplayAbilityTargetData)))
     {
-        const UScriptStruct* const Struct = FindObject<UScriptStruct>(nullptr, StructPath);
-        if (!Struct || Struct->GetStructureSize() < static_cast<int32_t>(sizeof(FGameplayAbilityTargetData)))
-        {
-            return nullptr;
-        }
-        TArray<uint8_t> Storage;
-        Storage.AddZeroed(Struct->GetStructureSize());
-        Struct->InitializeStruct(Storage.GetData());
-        void* const VTable = reinterpret_cast<const FGameplayAbilityTargetData*>(Storage.GetData())->VTable;
-        Struct->DestroyStruct(Storage.GetData());
-        return VTable;
+        return nullptr;
     }
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(Struct->GetStructureSize());
+    Struct->InitializeStruct(Storage.GetData());
+    void* const VTable = reinterpret_cast<const FGameplayAbilityTargetData*>(Storage.GetData())->VTable;
+    Struct->DestroyStruct(Storage.GetData());
+    return VTable;
+}
 
-    // Epic's static_cast of a shot's target data; a shot's are the Fort struct. Anything else has no bHitReplaced.
-    const FGameplayAbilityTargetData_SingleTargetHit* AsSingleTargetHit(const FGameplayAbilityTargetData* Data)
-    {
-        static void* const FortVTable = TargetDataVTable(L"/Script/FortniteGame.FortGameplayAbilityTargetData_SingleTargetHit");
-        static void* const EngineVTable = TargetDataVTable(L"/Script/GameplayAbilities.GameplayAbilityTargetData_SingleTargetHit");
-        const bool bSingleTargetHit = Data && Data->VTable && (Data->VTable == FortVTable || Data->VTable == EngineVTable);
-        return bSingleTargetHit ? static_cast<const FGameplayAbilityTargetData_SingleTargetHit*>(Data) : nullptr;
-    }
+// Epic's static_cast of a shot's target data; a shot's are the Fort struct. Anything else has no bHitReplaced.
+static const FGameplayAbilityTargetData_SingleTargetHit* AsSingleTargetHit(const FGameplayAbilityTargetData* Data)
+{
+    static void* const FortVTable = TargetDataVTable(L"/Script/FortniteGame.FortGameplayAbilityTargetData_SingleTargetHit");
+    static void* const EngineVTable = TargetDataVTable(L"/Script/GameplayAbilities.GameplayAbilityTargetData_SingleTargetHit");
+    const bool bSingleTargetHit = Data && Data->VTable && (Data->VTable == FortVTable || Data->VTable == EngineVTable);
+    return bSingleTargetHit ? static_cast<const FGameplayAbilityTargetData_SingleTargetHit*>(Data) : nullptr;
 }
 
 // From 8.30 the client keeps a shot's hit markers to itself until the server confirms them (AFortPlayerController's

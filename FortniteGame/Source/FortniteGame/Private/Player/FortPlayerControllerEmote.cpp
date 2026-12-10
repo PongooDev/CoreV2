@@ -40,29 +40,26 @@ public:
     DefineUFunction(StartSprayFadeOutDueToNewPlacement)
 };
 
-namespace
+// The quest tags a cosmetic has among its GameplayTags (Cosmetics.QuestsMetaData.*). From 9.00 the build has the same
+// filter (CL-10082788 0x16158E0): it puts those of the worn outfit, pickaxe, glider, back bling and contrail on the
+// player (AFortPawn::AddCosmeticGameplayTagsToAbilityComponent 0x1AD72E0, as AFortPlayerControllerZone::Possess gives
+// the pawn its loadout: the same in 9.00, 9.30 and 10.40) and a wrap's on its weapon's or vehicle's user, so the "while
+// wearing" challenges need nothing here. An emote isn't worn: its tags go with its event.
+static void SendCosmeticStatEvent(UFortQuestManager* QuestManager, EFortQuestObjectiveStatEvent Type, UFortItemDefinition* Cosmetic)
 {
-    // The quest tags a cosmetic has among its GameplayTags (Cosmetics.QuestsMetaData.*). From 9.00 the build has the same
-    // filter (CL-10082788 0x16158E0): it puts those of the worn outfit, pickaxe, glider, back bling and contrail on the
-    // player (AFortPawn::AddCosmeticGameplayTagsToAbilityComponent 0x1AD72E0, as AFortPlayerControllerZone::Possess gives
-    // the pawn its loadout: the same in 9.00, 9.30 and 10.40) and a wrap's on its weapon's or vehicle's user, so the "while
-    // wearing" challenges need nothing here. An emote isn't worn: its tags go with its event.
-    void SendCosmeticStatEvent(UFortQuestManager* QuestManager, EFortQuestObjectiveStatEvent Type, UFortItemDefinition* Cosmetic)
-    {
-        FGameplayTagContainer QuestsMetaData;
-        QuestsMetaData.AddTag(FGameplayTag{ FName(L"Cosmetics.QuestsMetaData") });
-        const FGameplayTagContainer& CosmeticTags = Cosmetic->GameplayTags;
-        const FGameplayTagContainer QuestTags = CosmeticTags.Filter(QuestsMetaData);
+    FGameplayTagContainer QuestsMetaData;
+    QuestsMetaData.AddTag(FGameplayTag{ FName(L"Cosmetics.QuestsMetaData") });
+    const FGameplayTagContainer& CosmeticTags = Cosmetic->GameplayTags;
+    const FGameplayTagContainer QuestTags = CosmeticTags.Filter(QuestsMetaData);
 
-        FGameplayTagContainer SourceTags;
-        FGameplayTagContainer ContextTags;
-        QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
-        SourceTags.AppendTags(QuestTags);
-        QuestManager->SendStatEvent(Type, Cosmetic, CosmeticTags, SourceTags, ContextTags, 1, false);
-        for (const FGameplayTag& Tag : QuestTags.GameplayTags)
-        {
-            Log::Info(L"Emote: {}'s stat event has the source tag {}", Cosmetic->GetName().ToStdString(), Tag.TagName.ToStdString());
-        }
+    FGameplayTagContainer SourceTags;
+    FGameplayTagContainer ContextTags;
+    QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+    SourceTags.AppendTags(QuestTags);
+    QuestManager->SendStatEvent(Type, Cosmetic, CosmeticTags, SourceTags, ContextTags, 1, false);
+    for (const FGameplayTag& Tag : QuestTags.GameplayTags)
+    {
+        Log::Info(L"Emote: {}'s stat event has the source tag {}", Cosmetic->GetName().ToStdString(), Tag.TagName.ToStdString());
     }
 }
 
@@ -281,25 +278,22 @@ void AFortPlayerController::ServerEmote_Implementation(const FName& AssetName)
 // already on the map. The cooldown is the client's own (PlaySprayItem above); the 1.8.2 emote body the spray body
 // mirrors checks none either.
 
-namespace
+static TAutoConsoleVariable<int32_t> CVarNumSpraysAlivePerPlayer(
+    TEXT("fort.NumSpraysAlivePerPlayer"),
+    3,
+    TEXT("The number of sprays allowed to be alive per player (if a spray is triggered when this many exist already, then the oldest one will quickly fade out)"));
+
+// A decal that is gone or fading (StartSprayFadeOutDueToNewPlacement gives it a lifespan) no longer counts.
+static bool IsSprayAlive(const AFortSprayDecalInstance* Decal)
 {
-    TAutoConsoleVariable<int32_t> CVarNumSpraysAlivePerPlayer(
-        TEXT("fort.NumSpraysAlivePerPlayer"),
-        3,
-        TEXT("The number of sprays allowed to be alive per player (if a spray is triggered when this many exist already, then the oldest one will quickly fade out)"));
+    return Decal && !Decal->IsPendingKill() && Decal->InitialLifeSpan <= 0.0f;
+}
 
-    // A decal that is gone or fading (StartSprayFadeOutDueToNewPlacement gives it a lifespan) no longer counts.
-    bool IsSprayAlive(const AFortSprayDecalInstance* Decal)
-    {
-        return Decal && !Decal->IsPendingKill() && Decal->InitialLifeSpan <= 0.0f;
-    }
-
-    // BP_SprayDecal's SpawningPlayerController, which GAB_Spray_Generic sets before the decal finishes spawning.
-    AFortPlayerController* GetSpawningPlayerController(AFortSprayDecalInstance* Decal)
-    {
-        const UProperty* Property = Decal->GetClass()->FindPropertyByName(FName(L"SpawningPlayerController", FNAME_Find));
-        return Property ? *reinterpret_cast<AFortPlayerController**>(reinterpret_cast<uint8_t*>(Decal) + Property->GetOffset_ForInternal()) : nullptr;
-    }
+// BP_SprayDecal's SpawningPlayerController, which GAB_Spray_Generic sets before the decal finishes spawning.
+static AFortPlayerController* GetSpawningPlayerController(AFortSprayDecalInstance* Decal)
+{
+    const UProperty* Property = Decal->GetClass()->FindPropertyByName(FName(L"SpawningPlayerController", FNAME_Find));
+    return Property ? *reinterpret_cast<AFortPlayerController**>(reinterpret_cast<uint8_t*>(Decal) + Property->GetOffset_ForInternal()) : nullptr;
 }
 
 void AFortPlayerController::UpdateActiveSprayInstances()
@@ -462,69 +456,66 @@ void AFortPlayerController::SendSprayStatEvent(UAthenaSprayItemDefinition* Spray
 // kept its projectile velocity and the Ball mesh's interpolation offset, and drifted away from the hand while attached,
 // and the throw then left from that point. A new actor reaches clients already attached and at rest.
 
-namespace
+static TAutoConsoleVariable<int32_t> CVarNumToysAlivePerPlayer(
+    TEXT("fort.NumToysAlivePerPlayer"),
+    1,
+    TEXT("The number of toys allowed to be alive per player (if a toy is triggered when this many exist already, then the oldest one will quickly fade out)"));
+
+// One of the toy's IFortToyInterface events (BlueprintNativeEvents), called as the interface's Execute_ thunks call
+// it: through the toy's own function by that name, which its blueprint implements.
+static void CallToyEvent(AActor* Toy, const wchar_t* EventName, AFortPlayerController* OwningPC = nullptr, int32_t NumTimesSummoned = 0)
 {
-    TAutoConsoleVariable<int32_t> CVarNumToysAlivePerPlayer(
-        TEXT("fort.NumToysAlivePerPlayer"),
-        1,
-        TEXT("The number of toys allowed to be alive per player (if a toy is triggered when this many exist already, then the oldest one will quickly fade out)"));
-
-    // One of the toy's IFortToyInterface events (BlueprintNativeEvents), called as the interface's Execute_ thunks call
-    // it: through the toy's own function by that name, which its blueprint implements.
-    void CallToyEvent(AActor* Toy, const wchar_t* EventName, AFortPlayerController* OwningPC = nullptr, int32_t NumTimesSummoned = 0)
+    UFunction* Event = Toy ? Toy->FindFunction(FName(EventName, FNAME_Find)) : nullptr;
+    if (!Event)
     {
-        UFunction* Event = Toy ? Toy->FindFunction(FName(EventName, FNAME_Find)) : nullptr;
-        if (!Event)
-        {
-            return;
-        }
-        Reflection::FParams Params(Event);
-        if (OwningPC)
-        {
-            Params.Set(L"OwningPC", OwningPC);
-            Params.Set(L"NumTimesSummoned", NumTimesSummoned);
-        }
-        Params.Call(Toy);
+        return;
     }
-
-    // A rotation a UFunction returns (ReturnValue), or none when the object's class has no such function.
-    bool CallRotation(UObject* Object, const wchar_t* FunctionName, FRotator& Out)
+    Reflection::FParams Params(Event);
+    if (OwningPC)
     {
-        UFunction* Function = Object ? Object->GetClass()->FindFunctionByName(FName(FunctionName, FNAME_Find)) : nullptr;
-        if (!Function)
-        {
-            return false;
-        }
-        Reflection::FParams Params(Function);
-        Params.Call(Object);
-        const FRotator* Value = Params.Get<FRotator>(L"ReturnValue");
-        if (Value)
-        {
-            Out = *Value;
-        }
-        return Value != nullptr;
+        Params.Set(L"OwningPC", OwningPC);
+        Params.Set(L"NumTimesSummoned", NumTimesSummoned);
     }
+    Params.Call(Toy);
+}
 
-    // #444: a toy sometimes left in a direction the player wasn't looking, for a stretch of throws. GAB_ToyThrow_Base's
-    // LaunchBall takes the direction from the pawn's GetBaseAimRotation (AFortPlayerPawn's, 6.22 0x122D0E0), which on the
-    // server is the controller's GetPlayerViewPoint (0x288C710): the camera manager's cached view, which only the client
-    // fills (ServerUpdateCamera, 0x2898280, sent with its moves), or, before the first one, the view target's actor
-    // rotation. None of it is stripped or Core's. This logs the four rotations at each summon (the release is the same
-    // montage's notify 0.158 s later, Toy_TomatoLarge_Throw_M), so a log from a bad stretch shows which one is off.
-    void LogToyAim(AFortPlayerController* Controller)
+// A rotation a UFunction returns (ReturnValue), or none when the object's class has no such function.
+static bool CallRotation(UObject* Object, const wchar_t* FunctionName, FRotator& Out)
+{
+    UFunction* Function = Object ? Object->GetClass()->FindFunctionByName(FName(FunctionName, FNAME_Find)) : nullptr;
+    if (!Function)
     {
-        APawn* Pawn = Controller->GetPawn();
-        FRotator Control, Camera, Aim, Body;
-        const bool bControl = CallRotation(Controller, L"GetControlRotation", Control);
-        const bool bCamera = CallRotation(reinterpret_cast<UObject*>(static_cast<APlayerCameraManager*>(Controller->PlayerCameraManager)), L"GetCameraRotation", Camera);
-        const bool bAim = CallRotation(Pawn, L"GetBaseAimRotation", Aim);
-        const bool bBody = CallRotation(Pawn, L"K2_GetActorRotation", Body);
-        auto Text = [](bool bHas, const FRotator& R) {
-            return bHas ? std::format(L"pitch {:.1f} yaw {:.1f}", R.Pitch, R.Yaw) : std::wstring(L"unknown");
-        };
-        Log::Info(L"Toy: {}'s aim: base aim {} (what the throw uses), camera {}, control {}, pawn {}", Controller->GetName().ToStdString(),
-            Text(bAim, Aim), Text(bCamera, Camera), Text(bControl, Control), Text(bBody, Body));
+        return false;
     }
+    Reflection::FParams Params(Function);
+    Params.Call(Object);
+    const FRotator* Value = Params.Get<FRotator>(L"ReturnValue");
+    if (Value)
+    {
+        Out = *Value;
+    }
+    return Value != nullptr;
+}
+
+// #444: a toy sometimes left in a direction the player wasn't looking, for a stretch of throws. GAB_ToyThrow_Base's
+// LaunchBall takes the direction from the pawn's GetBaseAimRotation (AFortPlayerPawn's, 6.22 0x122D0E0), which on the
+// server is the controller's GetPlayerViewPoint (0x288C710): the camera manager's cached view, which only the client
+// fills (ServerUpdateCamera, 0x2898280, sent with its moves), or, before the first one, the view target's actor
+// rotation. None of it is stripped or Core's. This logs the four rotations at each summon (the release is the same
+// montage's notify 0.158 s later, Toy_TomatoLarge_Throw_M), so a log from a bad stretch shows which one is off.
+static void LogToyAim(AFortPlayerController* Controller)
+{
+    APawn* Pawn = Controller->GetPawn();
+    FRotator Control, Camera, Aim, Body;
+    const bool bControl = CallRotation(Controller, L"GetControlRotation", Control);
+    const bool bCamera = CallRotation(reinterpret_cast<UObject*>(static_cast<APlayerCameraManager*>(Controller->PlayerCameraManager)), L"GetCameraRotation", Camera);
+    const bool bAim = CallRotation(Pawn, L"GetBaseAimRotation", Aim);
+    const bool bBody = CallRotation(Pawn, L"K2_GetActorRotation", Body);
+    auto Text = [](bool bHas, const FRotator& R) {
+        return bHas ? std::format(L"pitch {:.1f} yaw {:.1f}", R.Pitch, R.Yaw) : std::wstring(L"unknown");
+    };
+    Log::Info(L"Toy: {}'s aim: base aim {} (what the throw uses), camera {}, control {}, pawn {}", Controller->GetName().ToStdString(),
+        Text(bAim, Aim), Text(bCamera, Camera), Text(bControl, Control), Text(bBody, Body));
 }
 
 AActor* AFortPlayerController::SpawnToyInstance(UClass* ToyClass, const FTransform& SpawnPosition)

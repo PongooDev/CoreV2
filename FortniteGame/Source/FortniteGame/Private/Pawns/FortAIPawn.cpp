@@ -185,8 +185,9 @@ namespace
         FWeakObjectPtr Pawn;
         FName TierGroup;
     };
-    TArray<FLootTierGroupOverride> LootTierGroupOverrides;
 }
+
+static TArray<FLootTierGroupOverride> LootTierGroupOverrides;
 
 void AFortAIPawn::SetLootTierGroupOverride(FName TierGroup)
 {

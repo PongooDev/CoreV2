@@ -17,27 +17,24 @@
 #include "UObject/ScriptInterface.h"
 #include "UObject/UObjectIterator.h"
 
-namespace
+// The curve rows ItemsToGrant uses are playlist game data (AthenaCompositeGD_Barrier's Lava.WoodTick.Time: 3 at
+// time 0, 0 from time 1 on), read at level 0 as the game's other playlist values are.
+static constexpr float GrantCurveLevel = 0.0f;
+
+static bool bLoggedFirstStart = false;
+
+// 8.40 strips both natives: they share one exec (0x9C5000, folded with UNiagaraScript::execOnCompilationComplete),
+// which steps over the parameters and tail-jumps into an empty function (0x310BA0, `ret 0`). Two natives with
+// bodies of their own never share an exec, and the build's empty exec is shared by many UFunctions (as
+// AFortMinigame's stripped execs are). The exec isn't decoded: on a packed exe its code may have moved.
+static int32_t CountExecSharers(FNativeFuncPtr Exec)
 {
-    // The curve rows ItemsToGrant uses are playlist game data (AthenaCompositeGD_Barrier's Lava.WoodTick.Time: 3 at
-    // time 0, 0 from time 1 on), read at level 0 as the game's other playlist values are.
-    constexpr float GrantCurveLevel = 0.0f;
-
-    bool bLoggedFirstStart = false;
-
-    // 8.40 strips both natives: they share one exec (0x9C5000, folded with UNiagaraScript::execOnCompilationComplete),
-    // which steps over the parameters and tail-jumps into an empty function (0x310BA0, `ret 0`). Two natives with
-    // bodies of their own never share an exec, and the build's empty exec is shared by many UFunctions (as
-    // AFortMinigame's stripped execs are). The exec isn't decoded: on a packed exe its code may have moved.
-    int32_t CountExecSharers(FNativeFuncPtr Exec)
+    int32_t Sharing = 0;
+    for (TObjectIterator<UFunction> It; It && Exec; ++It)
     {
-        int32_t Sharing = 0;
-        for (TObjectIterator<UFunction> It; It && Exec; ++It)
-        {
-            Sharing += (*It)->GetNativeFunc() == Exec ? 1 : 0;
-        }
-        return Sharing;
+        Sharing += (*It)->GetNativeFunc() == Exec ? 1 : 0;
     }
+    return Sharing;
 }
 
 FScriptMapLayout UFortGameplayAbilityAthena_PeriodicItemGrant::GetItemsToGrantLayout() const

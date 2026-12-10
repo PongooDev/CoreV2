@@ -61,159 +61,159 @@ namespace
         int32_t MinWorldLevel;
         int32_t MaxWorldLevel;
     };
+}
 
 #include "FortLootTablesCertData.inl"
 
-    constexpr const wchar_t* LootTierDataPath = L"/Game/Items/Datatables/LootTierData_Client.LootTierData_Client";
-    constexpr const wchar_t* LootPackagesPath = L"/Game/Items/Datatables/LootPackages_Client.LootPackages_Client";
-    constexpr const wchar_t* LootQuotaDataPath = L"/Game/Items/Datatables/LootQuotaData.LootQuotaData";
+static constexpr const wchar_t* LootTierDataPath = L"/Game/Items/Datatables/LootTierData_Client.LootTierData_Client";
+static constexpr const wchar_t* LootPackagesPath = L"/Game/Items/Datatables/LootPackages_Client.LootPackages_Client";
+static constexpr const wchar_t* LootQuotaDataPath = L"/Game/Items/Datatables/LootQuotaData.LootQuotaData";
 
-    FName NameOf(const wchar_t* Text)
+static FName NameOf(const wchar_t* Text)
+{
+    return std::wstring_view(Text) == L"None" ? FName() : FName(Text);
+}
+
+static TArray<int32_t> ArrayOf(const int32_t (&Values)[11])
+{
+    TArray<int32_t> Array;
+    for (int32_t Value : Values)
     {
-        return std::wstring_view(Text) == L"None" ? FName() : FName(Text);
+        Array.Add(Value);
+    }
+    return Array;
+}
+
+static ELootQuotaLevel QuotaLevelOf(const wchar_t* Name)
+{
+    return ELootQuotaLevel{ ELootQuotaLevel::StaticEnumInfo().FindValue(Name) };
+}
+
+static UDataTable* CreateTable(const wchar_t* ObjectPath, UScriptStruct* RowStruct)
+{
+    const std::wstring Path(ObjectPath);
+    const size_t Dot = Path.find(L'.');
+    const std::wstring PackageName = Path.substr(0, Dot);
+    const std::wstring ObjectName = Path.substr(Dot + 1);
+
+    UClass* PackageClass = FindObject<UClass>(nullptr, L"/Script/CoreUObject.Package");
+    UObject* Package = StaticFindObject(PackageClass, nullptr, PackageName.c_str());
+    if (!Package && PackageClass)
+    {
+        Package = StaticConstructObject_Internal(PackageClass, nullptr, FName(PackageName.c_str()), RF_Public, EInternalObjectFlags::RootSet);
+    }
+    if (!Package || !RowStruct)
+    {
+        Log::Error(L"FortLootTablesCert: could not create {}", Path);
+        return nullptr;
     }
 
-    TArray<int32_t> ArrayOf(const int32_t (&Values)[11])
+    UDataTable* Table = static_cast<UDataTable*>(StaticConstructObject_Internal(UDataTable::StaticClass(), Package, FName(ObjectName.c_str()), static_cast<EObjectFlags>(RF_Public | RF_Standalone), EInternalObjectFlags::RootSet));
+    if (Table)
     {
-        TArray<int32_t> Array;
-        for (int32_t Value : Values)
-        {
-            Array.Add(Value);
-        }
-        return Array;
+        Table->RowStruct = RowStruct;
     }
+    return Table;
+}
 
-    ELootQuotaLevel QuotaLevelOf(const wchar_t* Name)
+static UDataTable* CreateTierTable()
+{
+    UDataTable* Table = CreateTable(LootTierDataPath, FFortLootTierData::StaticStruct());
+    if (!Table)
     {
-        return ELootQuotaLevel{ ELootQuotaLevel::StaticEnumInfo().FindValue(Name) };
+        return nullptr;
     }
-
-    UDataTable* CreateTable(const wchar_t* ObjectPath, UScriptStruct* RowStruct)
+    for (const FCertLootTierRow& Source : CertLootTierRows)
     {
-        const std::wstring Path(ObjectPath);
-        const size_t Dot = Path.find(L'.');
-        const std::wstring PackageName = Path.substr(0, Dot);
-        const std::wstring ObjectName = Path.substr(Dot + 1);
-
-        UClass* PackageClass = FindObject<UClass>(nullptr, L"/Script/CoreUObject.Package");
-        UObject* Package = StaticFindObject(PackageClass, nullptr, PackageName.c_str());
-        if (!Package && PackageClass)
+        FFortLootTierData* Row = reinterpret_cast<FFortLootTierData*>(Table->AddRow(FName(Source.Name)));
+        Row->TierGroup = NameOf(Source.TierGroup);
+        Row->Weight = Source.Weight;
+        Row->QuotaLevel = QuotaLevelOf(Source.QuotaLevel);
+        Row->LootTier = Source.LootTier;
+        Row->MinWorldLevel = Source.MinWorldLevel;
+        Row->MaxWorldLevel = Source.MaxWorldLevel;
+        Row->StreakBreakerCurrency = FString(Source.StreakBreakerCurrency);
+        Row->StreakBreakerPointsMin = Source.StreakBreakerPointsMin;
+        Row->StreakBreakerPointsMax = Source.StreakBreakerPointsMax;
+        Row->StreakBreakerPointsSpend = Source.StreakBreakerPointsSpend;
+        Row->LootPackage = NameOf(Source.LootPackage);
+        Row->LootPreviewPackage = NameOf(Source.LootPreviewPackage);
+        Row->NumLootPackageDrops = Source.NumLootPackageDrops;
+        Row->LootPackageCategoryWeightArray = ArrayOf(Source.LootPackageCategoryWeightArray);
+        Row->LootPackageCategoryMinArray = ArrayOf(Source.LootPackageCategoryMinArray);
+        Row->LootPackageCategoryMaxArray = ArrayOf(Source.LootPackageCategoryMaxArray);
+        if (FFortLootTierData::HasRequiredGameplayTag())
         {
-            Package = StaticConstructObject_Internal(PackageClass, nullptr, FName(PackageName.c_str()), RF_Public, EInternalObjectFlags::RootSet);
+            Row->RequiredGameplayTag = FGameplayTag{ NameOf(Source.RequiredGameplayTag) };
         }
-        if (!Package || !RowStruct)
+        else if (FFortLootTierData::HasRequiredGameplayTags())
         {
-            Log::Error(L"FortLootTablesCert: could not create {}", Path);
-            return nullptr;
+            // 4.4's container (a BR-only install has no Save the World tables, so these rows fill in for them).
+            Row->RequiredGameplayTags.AddTag(FGameplayTag{ NameOf(Source.RequiredGameplayTag) });
         }
-
-        UDataTable* Table = static_cast<UDataTable*>(StaticConstructObject_Internal(UDataTable::StaticClass(), Package, FName(ObjectName.c_str()), static_cast<EObjectFlags>(RF_Public | RF_Standalone), EInternalObjectFlags::RootSet));
-        if (Table)
-        {
-            Table->RowStruct = RowStruct;
-        }
-        return Table;
+        Row->bAllowBonusLootDrops = Source.bAllowBonusLootDrops;
     }
+    return Table;
+}
 
-    UDataTable* CreateTierTable()
+static UDataTable* CreatePackageTable()
+{
+    UDataTable* Table = CreateTable(LootPackagesPath, FFortLootPackageData::StaticStruct());
+    if (!Table)
     {
-        UDataTable* Table = CreateTable(LootTierDataPath, FFortLootTierData::StaticStruct());
-        if (!Table)
-        {
-            return nullptr;
-        }
-        for (const FCertLootTierRow& Source : CertLootTierRows)
-        {
-            FFortLootTierData* Row = reinterpret_cast<FFortLootTierData*>(Table->AddRow(FName(Source.Name)));
-            Row->TierGroup = NameOf(Source.TierGroup);
-            Row->Weight = Source.Weight;
-            Row->QuotaLevel = QuotaLevelOf(Source.QuotaLevel);
-            Row->LootTier = Source.LootTier;
-            Row->MinWorldLevel = Source.MinWorldLevel;
-            Row->MaxWorldLevel = Source.MaxWorldLevel;
-            Row->StreakBreakerCurrency = FString(Source.StreakBreakerCurrency);
-            Row->StreakBreakerPointsMin = Source.StreakBreakerPointsMin;
-            Row->StreakBreakerPointsMax = Source.StreakBreakerPointsMax;
-            Row->StreakBreakerPointsSpend = Source.StreakBreakerPointsSpend;
-            Row->LootPackage = NameOf(Source.LootPackage);
-            Row->LootPreviewPackage = NameOf(Source.LootPreviewPackage);
-            Row->NumLootPackageDrops = Source.NumLootPackageDrops;
-            Row->LootPackageCategoryWeightArray = ArrayOf(Source.LootPackageCategoryWeightArray);
-            Row->LootPackageCategoryMinArray = ArrayOf(Source.LootPackageCategoryMinArray);
-            Row->LootPackageCategoryMaxArray = ArrayOf(Source.LootPackageCategoryMaxArray);
-            if (FFortLootTierData::HasRequiredGameplayTag())
-            {
-                Row->RequiredGameplayTag = FGameplayTag{ NameOf(Source.RequiredGameplayTag) };
-            }
-            else if (FFortLootTierData::HasRequiredGameplayTags())
-            {
-                // 4.4's container (a BR-only install has no Save the World tables, so these rows fill in for them).
-                Row->RequiredGameplayTags.AddTag(FGameplayTag{ NameOf(Source.RequiredGameplayTag) });
-            }
-            Row->bAllowBonusLootDrops = Source.bAllowBonusLootDrops;
-        }
-        return Table;
+        return nullptr;
     }
-
-    UDataTable* CreatePackageTable()
+    for (const FCertLootPackageRow& Source : CertLootPackageRows)
     {
-        UDataTable* Table = CreateTable(LootPackagesPath, FFortLootPackageData::StaticStruct());
-        if (!Table)
-        {
-            return nullptr;
-        }
-        for (const FCertLootPackageRow& Source : CertLootPackageRows)
-        {
-            FFortLootPackageData* Row = reinterpret_cast<FFortLootPackageData*>(Table->AddRow(FName(Source.Name)));
-            Row->LootPackageID = NameOf(Source.LootPackageID);
-            Row->Weight = Source.Weight;
-            Row->Count = Source.Count;
-            Row->LootPackageCategory = Source.LootPackageCategory;
-            Row->RequiredTag = NameOf(Source.RequiredTag);
-            Row->LootPackageCall = FString(Source.LootPackageCall);
-            Row->ItemDefinition.SetPath(FString(Source.ItemDefinition));
-            Row->PersistentLevel = FString(Source.PersistentLevel);
-            Row->MinWorldLevel = Source.MinWorldLevel;
-            Row->MaxWorldLevel = Source.MaxWorldLevel;
-            Row->bAllowBonusDrops = Source.bAllowBonusDrops;
-        }
-        return Table;
+        FFortLootPackageData* Row = reinterpret_cast<FFortLootPackageData*>(Table->AddRow(FName(Source.Name)));
+        Row->LootPackageID = NameOf(Source.LootPackageID);
+        Row->Weight = Source.Weight;
+        Row->Count = Source.Count;
+        Row->LootPackageCategory = Source.LootPackageCategory;
+        Row->RequiredTag = NameOf(Source.RequiredTag);
+        Row->LootPackageCall = FString(Source.LootPackageCall);
+        Row->ItemDefinition.SetPath(FString(Source.ItemDefinition));
+        Row->PersistentLevel = FString(Source.PersistentLevel);
+        Row->MinWorldLevel = Source.MinWorldLevel;
+        Row->MaxWorldLevel = Source.MaxWorldLevel;
+        Row->bAllowBonusDrops = Source.bAllowBonusDrops;
     }
+    return Table;
+}
 
-    UDataTable* CreateQuotaTable()
+static UDataTable* CreateQuotaTable()
+{
+    UDataTable* Table = CreateTable(LootQuotaDataPath, FFortLootQuotaData::StaticStruct());
+    if (!Table)
     {
-        UDataTable* Table = CreateTable(LootQuotaDataPath, FFortLootQuotaData::StaticStruct());
-        if (!Table)
-        {
-            return nullptr;
-        }
-        for (const FCertLootQuotaRow& Source : CertLootQuotaRows)
-        {
-            FFortLootQuotaData* Row = reinterpret_cast<FFortLootQuotaData*>(Table->AddRow(FName(Source.Name)));
-            Row->QuotaCategory = NameOf(Source.QuotaCategory);
-            Row->QuotaLevel = QuotaLevelOf(Source.QuotaLevel);
-            Row->Min = Source.Min;
-            Row->Max = Source.Max;
-            Row->Quota = Source.Quota;
-            Row->MinWorldLevel = Source.MinWorldLevel;
-            Row->MaxWorldLevel = Source.MaxWorldLevel;
-        }
-        return Table;
+        return nullptr;
     }
+    for (const FCertLootQuotaRow& Source : CertLootQuotaRows)
+    {
+        FFortLootQuotaData* Row = reinterpret_cast<FFortLootQuotaData*>(Table->AddRow(FName(Source.Name)));
+        Row->QuotaCategory = NameOf(Source.QuotaCategory);
+        Row->QuotaLevel = QuotaLevelOf(Source.QuotaLevel);
+        Row->Min = Source.Min;
+        Row->Max = Source.Max;
+        Row->Quota = Source.Quota;
+        Row->MinWorldLevel = Source.MinWorldLevel;
+        Row->MaxWorldLevel = Source.MaxWorldLevel;
+    }
+    return Table;
+}
 
-    // True when the game data names the table and it does not load (1.2's pak ships neither of Cert's two tables).
-    bool IsMissing(TArray<TAssetPtr<UDataTable>>& Tables, const wchar_t* Path)
+// True when the game data names the table and it does not load (1.2's pak ships neither of Cert's two tables).
+static bool IsMissing(TArray<TAssetPtr<UDataTable>>& Tables, const wchar_t* Path)
+{
+    for (int32_t Index = 0; Index < Tables.Num(); ++Index)
     {
-        for (int32_t Index = 0; Index < Tables.Num(); ++Index)
+        TAssetPtr<UDataTable>& Table = SoftElementAt(Tables, Index);
+        if (_wcsicmp(*Table.ToStringReference().ToString(), Path) == 0)
         {
-            TAssetPtr<UDataTable>& Table = SoftElementAt(Tables, Index);
-            if (_wcsicmp(*Table.ToStringReference().ToString(), Path) == 0)
-            {
-                return !Table.LoadSynchronous();
-            }
+            return !Table.LoadSynchronous();
         }
-        return false;
     }
+    return false;
 }
 
 void FortLootTablesCert::CreateMissingTables(UFortGameData* GameData)

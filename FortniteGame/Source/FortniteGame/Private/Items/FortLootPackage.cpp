@@ -27,64 +27,61 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortLoot, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortLootQuota, Log, All);
 
-namespace
+static float RollFrom(FFortBuildingRandomList* RandomList)
 {
-    float RollFrom(FFortBuildingRandomList* RandomList)
-    {
-        return RandomList ? RandomList->Next() : FMath::FRand();
-    }
+    return RandomList ? RandomList->Next() : FMath::FRand();
+}
 
-    UFortGameData* GetGameData()
-    {
-        return UFortAssetManager::Get().GetGameData();
-    }
+static UFortGameData* GetGameData()
+{
+    return UFortAssetManager::Get().GetGameData();
+}
 
-    bool PackageRowMatches(const FFortLootPackageData& Row, FName LootPackageName, int32_t LootPackageCategory, const FGameplayTagContainer& ContextTags, int32_t WorldLevel)
+static bool PackageRowMatches(const FFortLootPackageData& Row, FName LootPackageName, int32_t LootPackageCategory, const FGameplayTagContainer& ContextTags, int32_t WorldLevel)
+{
+    if (Row.LootPackageID != LootPackageName || (LootPackageCategory != -1 && Row.LootPackageCategory != LootPackageCategory))
     {
-        if (Row.LootPackageID != LootPackageName || (LootPackageCategory != -1 && Row.LootPackageCategory != LootPackageCategory))
+        return false;
+    }
+    const FName RequiredTag = Row.RequiredTag;
+    if (!RequiredTag.IsNone() && !ContextTags.HasTag(FGameplayTag{ RequiredTag }))
+    {
+        return false;
+    }
+    if (WorldLevel >= 0)
+    {
+        if (Row.MaxWorldLevel >= 0 && WorldLevel > Row.MaxWorldLevel)
         {
             return false;
         }
-        const FName RequiredTag = Row.RequiredTag;
-        if (!RequiredTag.IsNone() && !ContextTags.HasTag(FGameplayTag{ RequiredTag }))
+        if (Row.MinWorldLevel >= 0 && WorldLevel < Row.MinWorldLevel)
         {
             return false;
         }
-        if (WorldLevel >= 0)
-        {
-            if (Row.MaxWorldLevel >= 0 && WorldLevel > Row.MaxWorldLevel)
-            {
-                return false;
-            }
-            if (Row.MinWorldLevel >= 0 && WorldLevel < Row.MinWorldLevel)
-            {
-                return false;
-            }
-        }
-        return true;
     }
+    return true;
+}
 
-    const FGameplayAttribute& PlayerAttribute(const wchar_t* Name, FGameplayAttribute& Cached)
+static const FGameplayAttribute& PlayerAttribute(const wchar_t* Name, FGameplayAttribute& Cached)
+{
+    if (!Cached.IsValid() && UFortPlayerAttrSet::StaticClass())
     {
-        if (!Cached.IsValid() && UFortPlayerAttrSet::StaticClass())
-        {
-            Cached = FGameplayAttribute(UFortPlayerAttrSet::StaticClass()->FindPropertyByName(FName(Name)));
-        }
-        return Cached;
+        Cached = FGameplayAttribute(UFortPlayerAttrSet::StaticClass()->FindPropertyByName(FName(Name)));
     }
+    return Cached;
+}
 
-    // DoubleItemLootChance and DoubleLootRollChance, evaluated on the looter with the given source tags.
-    bool RollBonusChance(UAbilitySystemComponent* AbilitySystemComponent, const FGameplayAttribute& Attribute, const FGameplayTagContainer& SourceTags)
+// DoubleItemLootChance and DoubleLootRollChance, evaluated on the looter with the given source tags.
+static bool RollBonusChance(UAbilitySystemComponent* AbilitySystemComponent, const FGameplayAttribute& Attribute, const FGameplayTagContainer& SourceTags)
+{
+    bool bSuccess = false;
+    const float Chance = UAbilitySystemBlueprintLibrary::EvaluateAttributeValueWithTags(AbilitySystemComponent, Attribute, SourceTags, FGameplayTagContainer(), bSuccess);
+    if (!bSuccess)
     {
-        bool bSuccess = false;
-        const float Chance = UAbilitySystemBlueprintLibrary::EvaluateAttributeValueWithTags(AbilitySystemComponent, Attribute, SourceTags, FGameplayTagContainer(), bSuccess);
-        if (!bSuccess)
-        {
-            return false;
-        }
-        const float Roll = FMath::FRand();
-        return Chance > 0.0f && Chance >= Roll;
+        return false;
     }
+    const float Roll = FMath::FRand();
+    return Chance > 0.0f && Chance >= Roll;
 }
 
 void FFortLootQuotaData::GetLootQuotasForCategory(const FName& QuotaCategory, FFortTileLootData& OutLootData, int32_t WorldLevel)

@@ -247,48 +247,48 @@ namespace
         int32_t HashIndex;
     };
     static_assert(sizeof(FGadgetTrackedAttributeItemGuid) == 0x18);
+}
 
-    // The attribute's base value on the ability system (what ApplyGadgetItemAttributeSet sets back, through
-    // SetNumericAttributeBase): the FGameplayAttributeData its property holds in the ability system's set of the
-    // attribute's class.
-    bool GetNumericAttributeBase(const UAbilitySystemComponent* AbilitySystemComponent, const FGameplayAttribute& Attribute, float& OutValue)
+// The attribute's base value on the ability system (what ApplyGadgetItemAttributeSet sets back, through
+// SetNumericAttributeBase): the FGameplayAttributeData its property holds in the ability system's set of the
+// attribute's class.
+static bool GetNumericAttributeBase(const UAbilitySystemComponent* AbilitySystemComponent, const FGameplayAttribute& Attribute, float& OutValue)
+{
+    UProperty* Property = Attribute.GetUProperty();
+    UClass* AttributeOwner = reinterpret_cast<UClass*>(Attribute.GetAttributeSetClass());
+    if (!Property || !AttributeOwner || !Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
     {
-        UProperty* Property = Attribute.GetUProperty();
-        UClass* AttributeOwner = reinterpret_cast<UClass*>(Attribute.GetAttributeSetClass());
-        if (!Property || !AttributeOwner || !Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
-        {
-            return false;
-        }
-        const TArray<UAttributeSet*>& Sets = AbilitySystemComponent->SpawnedAttributes;
-        for (int32_t Index = 0; Index < Sets.Num(); ++Index)
-        {
-            if (Sets[Index] && Sets[Index]->IsA(AttributeOwner))
-            {
-                OutValue = Property->ContainerPtrToValuePtr<FGameplayAttributeData>(Sets[Index])->GetBaseValue();
-                return true;
-            }
-        }
         return false;
     }
-
-    // bDestroyGadgetWhenTrackedAttributesIsZero: every tracked attribute at 0. 8.40's jetpack (AGID_BoostJumpPack) tracks
-    // Fuel and ReserveFuel: Fuel at 0 is its overheat, which UFortGameplayAbility_JumpBoostPack's tick (CL-6005771 0xCDF650)
-    // refills from ReserveFuel after FuelRegenDelay; only with the reserve gone too does the pack break off.
-    bool AreTrackedAttributesZero(const TArray<float>& Values, int32_t NumTrackedAttributes)
+    const TArray<UAttributeSet*>& Sets = AbilitySystemComponent->SpawnedAttributes;
+    for (int32_t Index = 0; Index < Sets.Num(); ++Index)
     {
-        if (NumTrackedAttributes <= 0 || Values.Num() < NumTrackedAttributes)
+        if (Sets[Index] && Sets[Index]->IsA(AttributeOwner))
+        {
+            OutValue = Property->ContainerPtrToValuePtr<FGameplayAttributeData>(Sets[Index])->GetBaseValue();
+            return true;
+        }
+    }
+    return false;
+}
+
+// bDestroyGadgetWhenTrackedAttributesIsZero: every tracked attribute at 0. 8.40's jetpack (AGID_BoostJumpPack) tracks
+// Fuel and ReserveFuel: Fuel at 0 is its overheat, which UFortGameplayAbility_JumpBoostPack's tick (CL-6005771 0xCDF650)
+// refills from ReserveFuel after FuelRegenDelay; only with the reserve gone too does the pack break off.
+static bool AreTrackedAttributesZero(const TArray<float>& Values, int32_t NumTrackedAttributes)
+{
+    if (NumTrackedAttributes <= 0 || Values.Num() < NumTrackedAttributes)
+    {
+        return false;
+    }
+    for (int32_t Index = 0; Index < NumTrackedAttributes; ++Index)
+    {
+        if (Values[Index] > 0.0f)
         {
             return false;
         }
-        for (int32_t Index = 0; Index < NumTrackedAttributes; ++Index)
-        {
-            if (Values[Index] > 0.0f)
-            {
-                return false;
-            }
-        }
-        return true;
     }
+    return true;
 }
 
 void AFortPlayerControllerZone::OnGadgetTrackedAttributeChangedHK(AFortPlayerControllerZone* This, float NewValue, const void* ModCallbackData)

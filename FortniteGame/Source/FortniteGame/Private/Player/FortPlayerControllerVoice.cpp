@@ -98,69 +98,66 @@ void AFortPlayerController::HookVoice()
     }
 }
 
-namespace
+static ULocalPlayer* GetFirstLocalPlayer()
 {
-    ULocalPlayer* GetFirstLocalPlayer()
-    {
-        UGameEngine* const Engine = Natives::GEngine ? Cast<UGameEngine>(static_cast<UEngine*>(GEngine)) : nullptr;
-        UGameInstance* const GameInstance = Engine ? static_cast<UGameInstance*>(Engine->GameInstance) : nullptr;
-        const TArray<ULocalPlayer*>* const LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
-        return LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
-    }
+    UGameEngine* const Engine = Natives::GEngine ? Cast<UGameEngine>(static_cast<UEngine*>(GEngine)) : nullptr;
+    UGameInstance* const GameInstance = Engine ? static_cast<UGameInstance*>(Engine->GameInstance) : nullptr;
+    const TArray<ULocalPlayer*>* const LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
+    return LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
+}
 
-    // The player's own voice chat settings, where the build reflects them (3.0 on): null on older builds and until the
-    // settings are read, and Core then keeps push to talk as before.
-    const UFortClientSettingsRecord* GetVoiceChatSettings(UPlayer* Player)
+// The player's own voice chat settings, where the build reflects them (3.0 on): null on older builds and until the
+// settings are read, and Core then keeps push to talk as before.
+static const UFortClientSettingsRecord* GetVoiceChatSettings(UPlayer* Player)
+{
+    if (!Player || !UFortLocalPlayer::HasClientSettingsRecord() || !UFortClientSettingsRecord::HasVoiceChatSettings())
     {
-        if (!Player || !UFortLocalPlayer::HasClientSettingsRecord() || !UFortClientSettingsRecord::HasVoiceChatSettings())
+        return nullptr;
+    }
+    const UFortLocalPlayer* const FortPlayer = Cast<UFortLocalPlayer>(Player);
+    return FortPlayer ? static_cast<const UFortClientSettingsRecord*>(FortPlayer->ClientSettingsRecord) : nullptr;
+}
+
+// Whether the player talks with the push to talk key: the game's own handlers (4.5 0xFA4BB0, 0xFA50E0) act only with
+// voice chat and push to talk both on.
+static bool UsesPushToTalk(const UFortClientSettingsRecord* Settings)
+{
+    return !Settings || (Settings->bEnableVoiceChat && Settings->bEnableVoiceChatPTT);
+}
+
+// Whether the player's setting is an open microphone: voice chat on, push to talk off.
+static bool UsesOpenMicrophone(const UFortClientSettingsRecord* Settings)
+{
+    return Settings && Settings->bEnableVoiceChat && !Settings->bEnableVoiceChatPTT;
+}
+
+// The controller Core opened the microphone for (open microphone setting); compared only.
+static const AFortPlayerController* OpenMicrophoneController = nullptr;
+
+static void StartSpeaking(AFortPlayerController* Controller)
+{
+    // The engine's FOnlineVoiceImpl::RegisterLocalTalker (4.5 0x3A9870) calls its own StartNetworkedVoice (slot 3)
+    // before the voice engine's RegisterLocalTalker gives the device to the player, so a session's registration logs
+    // "Device is currently owned by another user" and leaves the microphone off: the next StartNetworkedVoice, from
+    // ToggleSpeaking, starts it (#182).
+    FOnlineVoiceImpl::RegisterLocalTalker(0);
+
+    // The client's voice channel sends the microphone's packets only once the controller's voice handshake is
+    // complete (UVoiceChannel's tick, 1.7.2 0x24A74D0, checks the connection's controller's
+    // MuteList.bHasVoiceHandshakeCompleted), which the server's ClientVoiceHandshakeComplete sets. Without it every
+    // packet stayed on the client (Core-Backend #54: packets recorded, none received by the server). The server
+    // forwards voice only to players whose handshake it completed itself, so completing it here only lets this
+    // player's voice leave.
+    if (Finder::ResolveVoiceHandshake())
+    {
+        uint8_t& bHandshakeCompleted = *reinterpret_cast<uint8_t*>(reinterpret_cast<uint8_t*>(Controller) + Natives::APlayerController_VoiceHandshakeCompletedOffset);
+        if (!bHandshakeCompleted)
         {
-            return nullptr;
+            Log::Info(L"Voice chat: the server's voice handshake hasn't arrived; Core completes it so the voice is sent");
+            bHandshakeCompleted = 1;
         }
-        const UFortLocalPlayer* const FortPlayer = Cast<UFortLocalPlayer>(Player);
-        return FortPlayer ? static_cast<const UFortClientSettingsRecord*>(FortPlayer->ClientSettingsRecord) : nullptr;
     }
-
-    // Whether the player talks with the push to talk key: the game's own handlers (4.5 0xFA4BB0, 0xFA50E0) act only with
-    // voice chat and push to talk both on.
-    bool UsesPushToTalk(const UFortClientSettingsRecord* Settings)
-    {
-        return !Settings || (Settings->bEnableVoiceChat && Settings->bEnableVoiceChatPTT);
-    }
-
-    // Whether the player's setting is an open microphone: voice chat on, push to talk off.
-    bool UsesOpenMicrophone(const UFortClientSettingsRecord* Settings)
-    {
-        return Settings && Settings->bEnableVoiceChat && !Settings->bEnableVoiceChatPTT;
-    }
-
-    // The controller Core opened the microphone for (open microphone setting); compared only.
-    const AFortPlayerController* OpenMicrophoneController = nullptr;
-
-    void StartSpeaking(AFortPlayerController* Controller)
-    {
-        // The engine's FOnlineVoiceImpl::RegisterLocalTalker (4.5 0x3A9870) calls its own StartNetworkedVoice (slot 3)
-        // before the voice engine's RegisterLocalTalker gives the device to the player, so a session's registration logs
-        // "Device is currently owned by another user" and leaves the microphone off: the next StartNetworkedVoice, from
-        // ToggleSpeaking, starts it (#182).
-        FOnlineVoiceImpl::RegisterLocalTalker(0);
-
-        // The client's voice channel sends the microphone's packets only once the controller's voice handshake is
-        // complete (UVoiceChannel's tick, 1.7.2 0x24A74D0, checks the connection's controller's
-        // MuteList.bHasVoiceHandshakeCompleted), which the server's ClientVoiceHandshakeComplete sets. Without it every
-        // packet stayed on the client (Core-Backend #54: packets recorded, none received by the server). The server
-        // forwards voice only to players whose handshake it completed itself, so completing it here only lets this
-        // player's voice leave.
-        if (Finder::ResolveVoiceHandshake())
-        {
-            uint8_t& bHandshakeCompleted = *reinterpret_cast<uint8_t*>(reinterpret_cast<uint8_t*>(Controller) + Natives::APlayerController_VoiceHandshakeCompletedOffset);
-            if (!bHandshakeCompleted)
-            {
-                Log::Info(L"Voice chat: the server's voice handshake hasn't arrived; Core completes it so the voice is sent");
-                bHandshakeCompleted = 1;
-            }
-        }
-        Controller->ToggleSpeaking(true);
-    }
+    Controller->ToggleSpeaking(true);
 }
 
 void AFortPlayerController::PushToTalkPressedHK(AFortPlayerController* This)

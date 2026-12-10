@@ -188,16 +188,13 @@ bool FFortItemEntry::LoadFullClip()
     return true;
 }
 
-namespace
+// Whether a reflected TArray member of FFortItemEntry has elements of property class Kind.
+static bool IsArrayOf(const wchar_t* Name, EClassCastFlags Kind)
 {
-    // Whether a reflected TArray member of FFortItemEntry has elements of property class Kind.
-    bool IsArrayOf(const wchar_t* Name, EClassCastFlags Kind)
-    {
-        UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
-        const UProperty* Property = EntryStruct ? EntryStruct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        const UProperty* Inner = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) ? static_cast<const UProperty*>(static_cast<const UArrayProperty*>(Property)->Inner) : nullptr;
-        return Inner && Inner->GetClass()->HasAnyCastFlag(Kind);
-    }
+    UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
+    const UProperty* Property = EntryStruct ? EntryStruct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    const UProperty* Inner = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) ? static_cast<const UProperty*>(static_cast<const UArrayProperty*>(Property)->Inner) : nullptr;
+    return Inner && Inner->GetClass()->HasAnyCastFlag(Kind);
 }
 
 bool FFortItemEntry::HasAlterations()

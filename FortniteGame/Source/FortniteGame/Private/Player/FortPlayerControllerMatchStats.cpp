@@ -44,337 +44,334 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMatchStats, Log, All);
 
-namespace
+// Assists: other teams' players this player hit (HostilePlayersDamaged) whom someone else eliminated.
+static int32_t CountAssists(AFortPlayerStateAthena* PlayerState)
 {
-    // Assists: other teams' players this player hit (HostilePlayersDamaged) whom someone else eliminated.
-    int32_t CountAssists(AFortPlayerStateAthena* PlayerState)
+    if (!AFortPlayerStateAthena::HasHostilePlayersDamaged())
     {
-        if (!AFortPlayerStateAthena::HasHostilePlayersDamaged())
+        return 0;
+    }
+    int32_t Assists = 0;
+    const TSet<AFortPlayerStateAthena*>& Damaged = PlayerState->GetHostilePlayersDamaged();
+    for (AFortPlayerStateAthena* Victim : Damaged)
+    {
+        AFortPlayerStateAthena* Eliminator = Victim ? Victim->GetEliminator() : nullptr;
+        if (Eliminator && Eliminator != Victim && Eliminator != PlayerState)
         {
-            return 0;
+            ++Assists;
         }
-        int32_t Assists = 0;
-        const TSet<AFortPlayerStateAthena*>& Damaged = PlayerState->GetHostilePlayersDamaged();
-        for (AFortPlayerStateAthena* Victim : Damaged)
+    }
+    return Assists;
+}
+
+// Hits: the hits the player's guns landed on other teams' pawns. Epic's "Ranged.Hit.Hostile:<source>"
+// (AFortPlayerPawnAthena's damage handler, 3.0 0x9ED290, 3.3 0xA212E0) counts a hit only when the victim's
+// controller is an AFortPlayerControllerAthena, so Core's bots (an AAIController each) never count, nor do they go
+// in HostilePlayersDamaged there: a match against bots read Hits 0 and Accuracy 0% while their damage counted
+// (#236). AFortPawn's damage handler (2.5 0xD991C0, 3.0 0xDBB500, 3.1 0xDF8C50, 3.2 0xE0DA60, 3.3 0xE59470), the one
+// that adds "Damage.Dealt.ToHostile", counts every weapon's hit on another team's pawn, whoever controls it, as
+// "Hit.Zone.Normal.ToHostile:<source>" or "Hit.Zone.Critical.ToHostile:<source>" (one each, by the hit's damage
+// zone), under the same weapon's AnalyticTags. The guns are the sources the player fired from ("Ranged.Bullets.Fired",
+// 3.0 0x8141D0, or 1.10's "Ranged.Fire"), which leaves out the pickaxe's hits; a build without the zone stats keeps
+// Epic's count.
+static int32_t CountRangedHits(UStatManager* Manager, EStatRecordingPeriod Period)
+{
+    static const wchar_t* const FiredPrefixes[] = { L"Ranged.Bullets.Fired:", L"Ranged.Fire:" };
+    static const wchar_t* const HitPrefixes[] = { L"Hit.Zone.Normal.ToHostile:", L"Hit.Zone.Critical.ToHostile:" };
+    // Names compare without case, as FNames do (FString's == ignores case too).
+    const auto SourceAfter = [](const FString& Name, const wchar_t* Prefix)
+    {
+        const int32_t PrefixLen = static_cast<int32_t>(wcslen(Prefix));
+        return Name.Len() > PrefixLen && Name.StartsWith(Prefix) ? Name.RightChop(PrefixLen) : FString();
+    };
+
+    TArray<FString> Guns;
+    TArray<TPair<FString, FName>> Hits;
+    const TArray<UStat*>& AllStats = Manager->Stats;
+    for (UStat* Each : AllStats)
+    {
+        if (!Each)
         {
-            AFortPlayerStateAthena* Eliminator = Victim ? Victim->GetEliminator() : nullptr;
-            if (Eliminator && Eliminator != Victim && Eliminator != PlayerState)
+            continue;
+        }
+        const FName Name = static_cast<FName>(Each->StatName);
+        const FString Text = Name.ToString();
+        for (const wchar_t* Prefix : FiredPrefixes)
+        {
+            if (FString Source = SourceAfter(Text, Prefix); !Source.IsEmpty())
             {
-                ++Assists;
+                Guns.Add(MoveTemp(Source));
             }
         }
-        return Assists;
+        for (const wchar_t* Prefix : HitPrefixes)
+        {
+            if (FString Source = SourceAfter(Text, Prefix); !Source.IsEmpty())
+            {
+                Hits.Add({ MoveTemp(Source), Name });
+            }
+        }
     }
 
-    // Hits: the hits the player's guns landed on other teams' pawns. Epic's "Ranged.Hit.Hostile:<source>"
-    // (AFortPlayerPawnAthena's damage handler, 3.0 0x9ED290, 3.3 0xA212E0) counts a hit only when the victim's
-    // controller is an AFortPlayerControllerAthena, so Core's bots (an AAIController each) never count, nor do they go
-    // in HostilePlayersDamaged there: a match against bots read Hits 0 and Accuracy 0% while their damage counted
-    // (#236). AFortPawn's damage handler (2.5 0xD991C0, 3.0 0xDBB500, 3.1 0xDF8C50, 3.2 0xE0DA60, 3.3 0xE59470), the one
-    // that adds "Damage.Dealt.ToHostile", counts every weapon's hit on another team's pawn, whoever controls it, as
-    // "Hit.Zone.Normal.ToHostile:<source>" or "Hit.Zone.Critical.ToHostile:<source>" (one each, by the hit's damage
-    // zone), under the same weapon's AnalyticTags. The guns are the sources the player fired from ("Ranged.Bullets.Fired",
-    // 3.0 0x8141D0, or 1.10's "Ranged.Fire"), which leaves out the pickaxe's hits; a build without the zone stats keeps
-    // Epic's count.
-    int32_t CountRangedHits(UStatManager* Manager, EStatRecordingPeriod Period)
+    int32_t Total = 0;
+    for (const TPair<FString, FName>& Hit : Hits)
     {
-        static const wchar_t* const FiredPrefixes[] = { L"Ranged.Bullets.Fired:", L"Ranged.Fire:" };
-        static const wchar_t* const HitPrefixes[] = { L"Hit.Zone.Normal.ToHostile:", L"Hit.Zone.Critical.ToHostile:" };
-        // Names compare without case, as FNames do (FString's == ignores case too).
-        const auto SourceAfter = [](const FString& Name, const wchar_t* Prefix)
+        if (Guns.Contains(Hit.Key))
         {
-            const int32_t PrefixLen = static_cast<int32_t>(wcslen(Prefix));
-            return Name.Len() > PrefixLen && Name.StartsWith(Prefix) ? Name.RightChop(PrefixLen) : FString();
-        };
+            Total += Manager->GetStatValue(Hit.Value, Period);
+        }
+    }
+    return Total;
+}
 
-        TArray<FString> Guns;
-        TArray<TPair<FString, FName>> Hits;
-        const TArray<UStat*>& AllStats = Manager->Stats;
-        for (UStat* Each : AllStats)
+// 4.0's weapon stats (FAthenaWeaponStats), one for each weapon the StatManager has stats for. 4.0's weapons add each
+// stat under every one of their ActualAnalyticFNames, which are their AnalyticTags ("weapon.ranged") and
+// "Tag:Weapon:<item definition, lower case>", so a weapon's stats are the "<Stat>:Tag:Weapon:<id>" ones: AFortPawn's
+// damage handler's "Damage.Dealt.Zone.<Normal|Critical>.To<Hostile|Friend>" and "Hit.Zone.<Normal|Critical>.To<Hostile|
+// Friend>", a building's "Damage.Dealt.Zone.Normal.ToStructure" and "Hit.Zone.Normal.ToStructure", and a weapon's fire
+// "Ranged.Bullets.Fired". Nothing records a weapon's eliminations or downs (the match's are in the player state).
+// The screen's accuracy is the hits over the shots: only the guns' hits count, as CountRangedHits does.
+static void AddWeaponStats(FAthenaMatchStats& Stats, UStatManager* Manager, EStatRecordingPeriod Period)
+{
+    static const TPair<const wchar_t*, EAthenaWeaponStat> WeaponStatNames[] = {
+        { L"Ranged.Bullets.Fired", EAthenaWeaponStat::RangedShots },
+        { L"Damage.Dealt.Zone.Normal.ToHostile", EAthenaWeaponStat::NormalDamageToHostiles },
+        { L"Damage.Dealt.Zone.Normal.ToFriend", EAthenaWeaponStat::NormalDamageToFriends },
+        { L"Damage.Dealt.Zone.Normal.ToStructure", EAthenaWeaponStat::NormalDamageToStructures },
+        { L"Damage.Dealt.Zone.Critical.ToHostile", EAthenaWeaponStat::CriticalDamageToHostiles },
+        { L"Damage.Dealt.Zone.Critical.ToFriend", EAthenaWeaponStat::CriticalDamageToFriends },
+        { L"Hit.Zone.Normal.ToHostile", EAthenaWeaponStat::NormalHitsToHostiles },
+        { L"Hit.Zone.Normal.ToFriend", EAthenaWeaponStat::NormalHitsToFriends },
+        { L"Hit.Zone.Normal.ToStructure", EAthenaWeaponStat::NormalHitsToStructures },
+        { L"Hit.Zone.Critical.ToHostile", EAthenaWeaponStat::CriticalHitsToHostiles },
+        { L"Hit.Zone.Critical.ToFriend", EAthenaWeaponStat::CriticalHitsToFriends },
+    };
+    static const wchar_t* const WeaponSource = L":Tag:Weapon:";
+    const int32_t WeaponSourceLen = static_cast<int32_t>(wcslen(WeaponSource));
+
+    struct FWeaponValues
+    {
+        FString WeaponId;
+        TArray<int32_t> Values;
+    };
+    TArray<FWeaponValues> Weapons;
+    const TArray<UStat*>& AllStats = Manager->Stats;
+    for (UStat* Each : AllStats)
+    {
+        if (!Each)
         {
-            if (!Each)
+            continue;
+        }
+        const FName Name = static_cast<FName>(Each->StatName);
+        const FString Text = Name.ToString();
+        for (const TPair<const wchar_t*, EAthenaWeaponStat>& WeaponStat : WeaponStatNames)
+        {
+            const int32_t StatNameLen = static_cast<int32_t>(wcslen(WeaponStat.Key));
+            const int32_t Prefix = StatNameLen + WeaponSourceLen;
+            // Names compare without case, as FNames do.
+            if (Text.Len() <= Prefix || !Text.StartsWith(WeaponStat.Key) || !Text.RightChop(StatNameLen).StartsWith(WeaponSource))
             {
                 continue;
             }
-            const FName Name = static_cast<FName>(Each->StatName);
-            const FString Text = Name.ToString();
-            for (const wchar_t* Prefix : FiredPrefixes)
+            const FString WeaponId = Text.RightChop(Prefix).ToLower();
+            FWeaponValues* Weapon = Weapons.FindByPredicate([&WeaponId](const FWeaponValues& Entry) { return Entry.WeaponId == WeaponId; });
+            if (!Weapon)
             {
-                if (FString Source = SourceAfter(Text, Prefix); !Source.IsEmpty())
-                {
-                    Guns.Add(MoveTemp(Source));
-                }
+                FWeaponValues& Added = Weapons[Weapons.AddDefaulted()];
+                Added.WeaponId = WeaponId;
+                Added.Values.AddZeroed(static_cast<int32_t>(EAthenaWeaponStat::Count));
+                Weapon = &Added;
             }
-            for (const wchar_t* Prefix : HitPrefixes)
-            {
-                if (FString Source = SourceAfter(Text, Prefix); !Source.IsEmpty())
-                {
-                    Hits.Add({ MoveTemp(Source), Name });
-                }
-            }
+            Weapon->Values[static_cast<int32_t>(WeaponStat.Value)] += Manager->GetStatValue(Name, Period);
+            break;
         }
-
-        int32_t Total = 0;
-        for (const TPair<FString, FName>& Hit : Hits)
-        {
-            if (Guns.Contains(Hit.Key))
-            {
-                Total += Manager->GetStatValue(Hit.Value, Period);
-            }
-        }
-        return Total;
     }
 
-    // 4.0's weapon stats (FAthenaWeaponStats), one for each weapon the StatManager has stats for. 4.0's weapons add each
-    // stat under every one of their ActualAnalyticFNames, which are their AnalyticTags ("weapon.ranged") and
-    // "Tag:Weapon:<item definition, lower case>", so a weapon's stats are the "<Stat>:Tag:Weapon:<id>" ones: AFortPawn's
-    // damage handler's "Damage.Dealt.Zone.<Normal|Critical>.To<Hostile|Friend>" and "Hit.Zone.<Normal|Critical>.To<Hostile|
-    // Friend>", a building's "Damage.Dealt.Zone.Normal.ToStructure" and "Hit.Zone.Normal.ToStructure", and a weapon's fire
-    // "Ranged.Bullets.Fired". Nothing records a weapon's eliminations or downs (the match's are in the player state).
-    // The screen's accuracy is the hits over the shots: only the guns' hits count, as CountRangedHits does.
-    void AddWeaponStats(FAthenaMatchStats& Stats, UStatManager* Manager, EStatRecordingPeriod Period)
+    for (FWeaponValues& Entry : Weapons)
     {
-        static const TPair<const wchar_t*, EAthenaWeaponStat> WeaponStatNames[] = {
-            { L"Ranged.Bullets.Fired", EAthenaWeaponStat::RangedShots },
-            { L"Damage.Dealt.Zone.Normal.ToHostile", EAthenaWeaponStat::NormalDamageToHostiles },
-            { L"Damage.Dealt.Zone.Normal.ToFriend", EAthenaWeaponStat::NormalDamageToFriends },
-            { L"Damage.Dealt.Zone.Normal.ToStructure", EAthenaWeaponStat::NormalDamageToStructures },
-            { L"Damage.Dealt.Zone.Critical.ToHostile", EAthenaWeaponStat::CriticalDamageToHostiles },
-            { L"Damage.Dealt.Zone.Critical.ToFriend", EAthenaWeaponStat::CriticalDamageToFriends },
-            { L"Hit.Zone.Normal.ToHostile", EAthenaWeaponStat::NormalHitsToHostiles },
-            { L"Hit.Zone.Normal.ToFriend", EAthenaWeaponStat::NormalHitsToFriends },
-            { L"Hit.Zone.Normal.ToStructure", EAthenaWeaponStat::NormalHitsToStructures },
-            { L"Hit.Zone.Critical.ToHostile", EAthenaWeaponStat::CriticalHitsToHostiles },
-            { L"Hit.Zone.Critical.ToFriend", EAthenaWeaponStat::CriticalHitsToFriends },
-        };
-        static const wchar_t* const WeaponSource = L":Tag:Weapon:";
-        const int32_t WeaponSourceLen = static_cast<int32_t>(wcslen(WeaponSource));
-
-        struct FWeaponValues
+        TArray<int32_t>& Values = Entry.Values;
+        if (Values[static_cast<int32_t>(EAthenaWeaponStat::RangedShots)] <= 0)
         {
-            FString WeaponId;
-            TArray<int32_t> Values;
-        };
-        TArray<FWeaponValues> Weapons;
-        const TArray<UStat*>& AllStats = Manager->Stats;
-        for (UStat* Each : AllStats)
-        {
-            if (!Each)
+            for (EAthenaWeaponStat Hits : { EAthenaWeaponStat::NormalHitsToHostiles, EAthenaWeaponStat::NormalHitsToFriends, EAthenaWeaponStat::NormalHitsToStructures,
+                     EAthenaWeaponStat::CriticalHitsToHostiles, EAthenaWeaponStat::CriticalHitsToFriends })
             {
+                Values[static_cast<int32_t>(Hits)] = 0;
+            }
+        }
+        FAthenaWeaponStats& Weapon = Stats.GetMember_WeaponStats().AddDefaulted();
+        Weapon.WeaponId = Entry.WeaponId;
+        for (int32_t Index = 0; Index < static_cast<int32_t>(EAthenaWeaponStat::Count); ++Index)
+        {
+            Weapon.SetStat(static_cast<EAthenaWeaponStat>(Index), Values[Index]);
+        }
+    }
+}
+
+// The objects of Json's array Name, each as its own text. An object may hold arrays of its own (a reward group's
+// Items), so both its closing brace and the array's closing bracket are found by depth, with quoted text skipped.
+static TArray<FString> JsonObjects(const FString& Json, const wchar_t* Name)
+{
+    TArray<FString> Objects;
+    const int32_t Key = Json.Find(*FString::Printf(TEXT("\"%s\""), Name), ESearchCase::CaseSensitive);
+    const int32_t Start = Key < 0 ? -1 : Json.Find(L"[", ESearchCase::CaseSensitive, ESearchDir::FromStart, Key);
+    if (Start < 0) return Objects;
+
+    const auto Scanned = [&Json](int32_t From, wchar_t Open, wchar_t Close)
+    {
+        int32_t Depth = 0;
+        bool InString = false, Escaped = false;
+        for (int32_t Index = From; Index < Json.Len(); ++Index)
+        {
+            const wchar_t Character = Json[Index];
+            if (InString)
+            {
+                if (Escaped) Escaped = false;
+                else if (Character == L'\\') Escaped = true;
+                else if (Character == L'"') InString = false;
                 continue;
             }
-            const FName Name = static_cast<FName>(Each->StatName);
-            const FString Text = Name.ToString();
-            for (const TPair<const wchar_t*, EAthenaWeaponStat>& WeaponStat : WeaponStatNames)
-            {
-                const int32_t StatNameLen = static_cast<int32_t>(wcslen(WeaponStat.Key));
-                const int32_t Prefix = StatNameLen + WeaponSourceLen;
-                // Names compare without case, as FNames do.
-                if (Text.Len() <= Prefix || !Text.StartsWith(WeaponStat.Key) || !Text.RightChop(StatNameLen).StartsWith(WeaponSource))
-                {
-                    continue;
-                }
-                const FString WeaponId = Text.RightChop(Prefix).ToLower();
-                FWeaponValues* Weapon = Weapons.FindByPredicate([&WeaponId](const FWeaponValues& Entry) { return Entry.WeaponId == WeaponId; });
-                if (!Weapon)
-                {
-                    FWeaponValues& Added = Weapons[Weapons.AddDefaulted()];
-                    Added.WeaponId = WeaponId;
-                    Added.Values.AddZeroed(static_cast<int32_t>(EAthenaWeaponStat::Count));
-                    Weapon = &Added;
-                }
-                Weapon->Values[static_cast<int32_t>(WeaponStat.Value)] += Manager->GetStatValue(Name, Period);
-                break;
-            }
+            if (Character == L'"') InString = true;
+            else if (Character == Open && ++Depth == 1) continue;
+            else if (Character == Close && --Depth == 0) return Index;
         }
+        return -1;
+    };
+    const int32_t End = Scanned(Start, L'[', L']');
+    if (End < 0) return Objects;
 
-        for (FWeaponValues& Entry : Weapons)
-        {
-            TArray<int32_t>& Values = Entry.Values;
-            if (Values[static_cast<int32_t>(EAthenaWeaponStat::RangedShots)] <= 0)
-            {
-                for (EAthenaWeaponStat Hits : { EAthenaWeaponStat::NormalHitsToHostiles, EAthenaWeaponStat::NormalHitsToFriends, EAthenaWeaponStat::NormalHitsToStructures,
-                         EAthenaWeaponStat::CriticalHitsToHostiles, EAthenaWeaponStat::CriticalHitsToFriends })
-                {
-                    Values[static_cast<int32_t>(Hits)] = 0;
-                }
-            }
-            FAthenaWeaponStats& Weapon = Stats.GetMember_WeaponStats().AddDefaulted();
-            Weapon.WeaponId = Entry.WeaponId;
-            for (int32_t Index = 0; Index < static_cast<int32_t>(EAthenaWeaponStat::Count); ++Index)
-            {
-                Weapon.SetStat(static_cast<EAthenaWeaponStat>(Index), Values[Index]);
-            }
-        }
+    int32_t At = Start;
+    while (At < End)
+    {
+        const int32_t Open = Json.Find(L"{", ESearchCase::CaseSensitive, ESearchDir::FromStart, At);
+        if (Open < 0 || Open >= End) break;
+        const int32_t Close = Scanned(Open, L'{', L'}');
+        if (Close < 0 || Close > End) break;
+        Objects.Add(Json.Mid(Open, Close - Open + 1));
+        At = Close + 1;
+    }
+    return Objects;
+}
+
+// The player's own stats for their end-of-match screen (AFortPlayerController::SendMatchStatsForPlayer sends them
+// once, the report's bHasStats): the match's values (period Map) in the server's report, sent with
+// ClientSendMatchStatsForPlayer. Place is 0 while the player's team is still in.
+static void SendPlayerMatchStats(AFortPlayerController* Controller, AFortPlayerControllerAthena* AthenaController, AFortPlayerStateAthena* AthenaState, UAthenaPlayerMatchReport* Report,
+    UStatManager* Manager, int32_t Place, int32_t TotalPlayers)
+{
+    FAthenaMatchStats& Stats = Report->GetMatchStats();
+    Stats.SetStat(FAthenaMatchStats::StatPlace(), Place);
+    Stats.SetStat(FAthenaMatchStats::StatTotalPlayers(), TotalPlayers);
+    Stats.SetStat(FAthenaMatchStats::StatSecondsAlive(), FMath::Max<int32_t>(AthenaState->SecondsAlive, 0));
+    Stats.SetStat(FAthenaMatchStats::StatKills(), FMath::Max(AthenaState->GetKills(), 0));
+    Stats.SetStat(FAthenaMatchStats::StatDowns(), AFortPlayerStateAthena::HasDownScore() ? FMath::Max<int32_t>(AthenaState->DownScore, 0) : 0);
+    Stats.SetStat(FAthenaMatchStats::StatAssists(), CountAssists(AthenaState));
+    // The materials a player harvests count in the player state's stats (AFortPlayerStateZone::ModifyStat with the
+    // resource's AccumulatingStatType); the StatManager's WoodAcquired ... MetalAcquired are never added to.
+    const int32_t GatheredWood = AthenaState->GetStatValue(EFortReplicatedStat::GetWoodGathered(), false);
+    const int32_t GatheredStone = AthenaState->GetStatValue(EFortReplicatedStat::GetStoneGathered(), false);
+    const int32_t GatheredMetal = AthenaState->GetStatValue(EFortReplicatedStat::GetMetalGathered(), false);
+    Stats.SetStat(FAthenaMatchStats::StatGatheredWood(), GatheredWood);
+    Stats.SetStat(FAthenaMatchStats::StatGatheredStone(), GatheredStone);
+    Stats.SetStat(FAthenaMatchStats::StatGatheredMetal(), GatheredMetal);
+    Stats.SetStat(FAthenaMatchStats::StatMaterialsGathered(), GatheredWood + GatheredStone + GatheredMetal);
+
+    if (Manager)
+    {
+        const EStatRecordingPeriod Match = EStatRecordingPeriod::GetMap();
+        // A build records one of the two: 1.10 "Ranged.Fire", 1.11 on "Ranged.Bullets.Fired" (the cartridges times
+        // the bullets in each, 2.1 0x2A35D0).
+        const int32_t ShotsFired = Manager->GetStatValueForAllSources(L"Ranged.Bullets.Fired", Match) + Manager->GetStatValueForAllSources(L"Ranged.Fire", Match);
+        // Every hit on a player counts in both, a hit on a bot only in the zone stats (CountRangedHits).
+        const int32_t Hits = FMath::Max(Manager->GetStatValueForAllSources(L"Ranged.Hit.Hostile", Match), CountRangedHits(Manager, Match));
+        const int32_t Headshots = Manager->GetStatValue(FName(L"Headshots"), Match);
+        const int32_t UsedWood = Manager->GetStatValue(FName(L"WoodExpended"), Match);
+        const int32_t UsedStone = Manager->GetStatValue(FName(L"StoneExpended"), Match);
+        const int32_t UsedMetal = Manager->GetStatValue(FName(L"MetalExpended"), Match);
+        Stats.SetStat(FAthenaMatchStats::StatRevives(), Manager->GetStatValue(FName(L"TeammateRevives"), Match));
+        Stats.SetStat(FAthenaMatchStats::StatDamageDealtToHostiles(), Manager->GetStatValueForAllSources(L"Damage.Dealt.ToHostile", Match));
+        Stats.SetStat(FAthenaMatchStats::StatDamageDealtToFriends(), Manager->GetStatValueForAllSources(L"Damage.Dealt.ToFriend", Match));
+        Stats.SetStat(FAthenaMatchStats::StatDamageDealtToStructures(), Manager->GetStatValueForAllSources(L"Damage.Dealt.ToStructure", Match));
+        Stats.SetStat(FAthenaMatchStats::StatDamageTaken(), Manager->GetStatValue(FName(L"DamageReceived"), Match));
+        Stats.SetStat(FAthenaMatchStats::StatRangedShots(), ShotsFired);
+        Stats.SetStat(FAthenaMatchStats::StatRangedHit(), Hits);
+        Stats.SetStat(FAthenaMatchStats::StatRangedMiss(), FMath::Max(ShotsFired - Hits, 0));
+        Stats.SetStat(FAthenaMatchStats::StatAccuracy(), ShotsFired > 0 ? FMath::Clamp(static_cast<float>(Hits) / static_cast<float>(ShotsFired), 0.0f, 1.0f) : 0.0f);
+        Stats.SetStat(FAthenaMatchStats::StatTravelDistanceGround(), Manager->GetStatValue(FName(L"Travel.Distance.Ground"), Match));
+        Stats.SetStat(FAthenaMatchStats::StatUsedWood(), UsedWood);
+        Stats.SetStat(FAthenaMatchStats::StatUsedStone(), UsedStone);
+        Stats.SetStat(FAthenaMatchStats::StatUsedMetal(), UsedMetal);
+        Stats.SetStat(FAthenaMatchStats::StatMaterialsUsed(), UsedWood + UsedStone + UsedMetal);
+        Stats.SetStat(FAthenaMatchStats::StatCriticalShots(), Headshots);
+        Stats.SetStat(FAthenaMatchStats::StatCriticalHitsToHostiles(), Headshots);
+    }
+    else
+    {
+        UE_LOG(LogFortMatchStats, Warning, TEXT("SendMatchStatsForPlayer: %s has no StatManager, only its place, time alive, kills, downs, assists and materials gathered are sent"), *Controller->GetName());
     }
 
-    // The objects of Json's array Name, each as its own text. An object may hold arrays of its own (a reward group's
-    // Items), so both its closing brace and the array's closing bracket are found by depth, with quoted text skipped.
-    TArray<FString> JsonObjects(const FString& Json, const wchar_t* Name)
+    // 4.0: the same stats in their slots, and the damage, hits and shots by weapon.
+    const bool bStatSlots = FAthenaMatchStats::HasStatSlots();
+    if (bStatSlots)
     {
-        TArray<FString> Objects;
-        const int32_t Key = Json.Find(*FString::Printf(TEXT("\"%s\""), Name), ESearchCase::CaseSensitive);
-        const int32_t Start = Key < 0 ? -1 : Json.Find(L"[", ESearchCase::CaseSensitive, ESearchDir::FromStart, Key);
-        if (Start < 0) return Objects;
-
-        const auto Scanned = [&Json](int32_t From, wchar_t Open, wchar_t Close)
-        {
-            int32_t Depth = 0;
-            bool InString = false, Escaped = false;
-            for (int32_t Index = From; Index < Json.Len(); ++Index)
-            {
-                const wchar_t Character = Json[Index];
-                if (InString)
-                {
-                    if (Escaped) Escaped = false;
-                    else if (Character == L'\\') Escaped = true;
-                    else if (Character == L'"') InString = false;
-                    continue;
-                }
-                if (Character == L'"') InString = true;
-                else if (Character == Open && ++Depth == 1) continue;
-                else if (Character == Close && --Depth == 0) return Index;
-            }
-            return -1;
-        };
-        const int32_t End = Scanned(Start, L'[', L']');
-        if (End < 0) return Objects;
-
-        int32_t At = Start;
-        while (At < End)
-        {
-            const int32_t Open = Json.Find(L"{", ESearchCase::CaseSensitive, ESearchDir::FromStart, At);
-            if (Open < 0 || Open >= End) break;
-            const int32_t Close = Scanned(Open, L'{', L'}');
-            if (Close < 0 || Close > End) break;
-            Objects.Add(Json.Mid(Open, Close - Open + 1));
-            At = Close + 1;
-        }
-        return Objects;
-    }
-
-    // The player's own stats for their end-of-match screen (AFortPlayerController::SendMatchStatsForPlayer sends them
-    // once, the report's bHasStats): the match's values (period Map) in the server's report, sent with
-    // ClientSendMatchStatsForPlayer. Place is 0 while the player's team is still in.
-    void SendPlayerMatchStats(AFortPlayerController* Controller, AFortPlayerControllerAthena* AthenaController, AFortPlayerStateAthena* AthenaState, UAthenaPlayerMatchReport* Report,
-        UStatManager* Manager, int32_t Place, int32_t TotalPlayers)
-    {
-        FAthenaMatchStats& Stats = Report->GetMatchStats();
-        Stats.SetStat(FAthenaMatchStats::StatPlace(), Place);
-        Stats.SetStat(FAthenaMatchStats::StatTotalPlayers(), TotalPlayers);
-        Stats.SetStat(FAthenaMatchStats::StatSecondsAlive(), FMath::Max<int32_t>(AthenaState->SecondsAlive, 0));
-        Stats.SetStat(FAthenaMatchStats::StatKills(), FMath::Max(AthenaState->GetKills(), 0));
-        Stats.SetStat(FAthenaMatchStats::StatDowns(), AFortPlayerStateAthena::HasDownScore() ? FMath::Max<int32_t>(AthenaState->DownScore, 0) : 0);
-        Stats.SetStat(FAthenaMatchStats::StatAssists(), CountAssists(AthenaState));
-        // The materials a player harvests count in the player state's stats (AFortPlayerStateZone::ModifyStat with the
-        // resource's AccumulatingStatType); the StatManager's WoodAcquired ... MetalAcquired are never added to.
-        const int32_t GatheredWood = AthenaState->GetStatValue(EFortReplicatedStat::GetWoodGathered(), false);
-        const int32_t GatheredStone = AthenaState->GetStatValue(EFortReplicatedStat::GetStoneGathered(), false);
-        const int32_t GatheredMetal = AthenaState->GetStatValue(EFortReplicatedStat::GetMetalGathered(), false);
-        Stats.SetStat(FAthenaMatchStats::StatGatheredWood(), GatheredWood);
-        Stats.SetStat(FAthenaMatchStats::StatGatheredStone(), GatheredStone);
-        Stats.SetStat(FAthenaMatchStats::StatGatheredMetal(), GatheredMetal);
-        Stats.SetStat(FAthenaMatchStats::StatMaterialsGathered(), GatheredWood + GatheredStone + GatheredMetal);
-
+        const int32_t Kills = FMath::Max(AthenaState->GetKills(), 0);
+        Stats.SetStat(EAthenaMatchStat::Placement, Place);
+        Stats.SetStat(EAthenaMatchStat::SecondsAlive, FMath::Max<int32_t>(AthenaState->SecondsAlive, 0));
+        Stats.SetStat(EAthenaMatchStat::PersonalElimination, Kills);
+        Stats.SetStat(EAthenaMatchStat::TeamEliminations, AFortPlayerStateAthena::HasTeamKillScore() ? FMath::Max<int32_t>(AthenaState->TeamKillScore, Kills) : Kills);
+        Stats.SetStat(EAthenaMatchStat::Downs, AFortPlayerStateAthena::HasDownScore() ? FMath::Max<int32_t>(AthenaState->DownScore, 0) : 0);
+        Stats.SetStat(EAthenaMatchStat::Assists, CountAssists(AthenaState));
+        Stats.SetStat(EAthenaMatchStat::GatheredWood, GatheredWood);
+        Stats.SetStat(EAthenaMatchStat::GatheredStone, GatheredStone);
+        Stats.SetStat(EAthenaMatchStat::GatheredMetal, GatheredMetal);
+        // One match played, won when the player's team placed first (UAthenaStatsSet's CumulativeStats add them up).
+        Stats.SetStat(EAthenaMatchStat::Wins, Place == 1 ? 1 : 0);
+        Stats.SetStat(EAthenaMatchStat::GamesPlayed, 1);
         if (Manager)
         {
             const EStatRecordingPeriod Match = EStatRecordingPeriod::GetMap();
-            // A build records one of the two: 1.10 "Ranged.Fire", 1.11 on "Ranged.Bullets.Fired" (the cartridges times
-            // the bullets in each, 2.1 0x2A35D0).
-            const int32_t ShotsFired = Manager->GetStatValueForAllSources(L"Ranged.Bullets.Fired", Match) + Manager->GetStatValueForAllSources(L"Ranged.Fire", Match);
-            // Every hit on a player counts in both, a hit on a bot only in the zone stats (CountRangedHits).
-            const int32_t Hits = FMath::Max(Manager->GetStatValueForAllSources(L"Ranged.Hit.Hostile", Match), CountRangedHits(Manager, Match));
-            const int32_t Headshots = Manager->GetStatValue(FName(L"Headshots"), Match);
-            const int32_t UsedWood = Manager->GetStatValue(FName(L"WoodExpended"), Match);
-            const int32_t UsedStone = Manager->GetStatValue(FName(L"StoneExpended"), Match);
-            const int32_t UsedMetal = Manager->GetStatValue(FName(L"MetalExpended"), Match);
-            Stats.SetStat(FAthenaMatchStats::StatRevives(), Manager->GetStatValue(FName(L"TeammateRevives"), Match));
-            Stats.SetStat(FAthenaMatchStats::StatDamageDealtToHostiles(), Manager->GetStatValueForAllSources(L"Damage.Dealt.ToHostile", Match));
-            Stats.SetStat(FAthenaMatchStats::StatDamageDealtToFriends(), Manager->GetStatValueForAllSources(L"Damage.Dealt.ToFriend", Match));
-            Stats.SetStat(FAthenaMatchStats::StatDamageDealtToStructures(), Manager->GetStatValueForAllSources(L"Damage.Dealt.ToStructure", Match));
-            Stats.SetStat(FAthenaMatchStats::StatDamageTaken(), Manager->GetStatValue(FName(L"DamageReceived"), Match));
-            Stats.SetStat(FAthenaMatchStats::StatRangedShots(), ShotsFired);
-            Stats.SetStat(FAthenaMatchStats::StatRangedHit(), Hits);
-            Stats.SetStat(FAthenaMatchStats::StatRangedMiss(), FMath::Max(ShotsFired - Hits, 0));
-            Stats.SetStat(FAthenaMatchStats::StatAccuracy(), ShotsFired > 0 ? FMath::Clamp(static_cast<float>(Hits) / static_cast<float>(ShotsFired), 0.0f, 1.0f) : 0.0f);
-            Stats.SetStat(FAthenaMatchStats::StatTravelDistanceGround(), Manager->GetStatValue(FName(L"Travel.Distance.Ground"), Match));
-            Stats.SetStat(FAthenaMatchStats::StatUsedWood(), UsedWood);
-            Stats.SetStat(FAthenaMatchStats::StatUsedStone(), UsedStone);
-            Stats.SetStat(FAthenaMatchStats::StatUsedMetal(), UsedMetal);
-            Stats.SetStat(FAthenaMatchStats::StatMaterialsUsed(), UsedWood + UsedStone + UsedMetal);
-            Stats.SetStat(FAthenaMatchStats::StatCriticalShots(), Headshots);
-            Stats.SetStat(FAthenaMatchStats::StatCriticalHitsToHostiles(), Headshots);
+            Stats.SetStat(EAthenaMatchStat::Revives, Manager->GetStatValue(FName(L"TeammateRevives"), Match));
+            Stats.SetStat(EAthenaMatchStat::DamageTaken, Manager->GetStatValue(FName(L"DamageReceived"), Match));
+            Stats.SetStat(EAthenaMatchStat::TravelDistanceGround, Manager->GetStatValue(FName(L"Travel.Distance.Ground"), Match));
+            Stats.SetStat(EAthenaMatchStat::UsedWood, Manager->GetStatValue(FName(L"WoodExpended"), Match));
+            Stats.SetStat(EAthenaMatchStat::UsedStone, Manager->GetStatValue(FName(L"StoneExpended"), Match));
+            Stats.SetStat(EAthenaMatchStat::UsedMetal, Manager->GetStatValue(FName(L"MetalExpended"), Match));
+            AddWeaponStats(Stats, Manager, Match);
         }
-        else
-        {
-            UE_LOG(LogFortMatchStats, Warning, TEXT("SendMatchStatsForPlayer: %s has no StatManager, only its place, time alive, kills, downs, assists and materials gathered are sent"), *Controller->GetName());
-        }
-
-        // 4.0: the same stats in their slots, and the damage, hits and shots by weapon.
-        const bool bStatSlots = FAthenaMatchStats::HasStatSlots();
-        if (bStatSlots)
-        {
-            const int32_t Kills = FMath::Max(AthenaState->GetKills(), 0);
-            Stats.SetStat(EAthenaMatchStat::Placement, Place);
-            Stats.SetStat(EAthenaMatchStat::SecondsAlive, FMath::Max<int32_t>(AthenaState->SecondsAlive, 0));
-            Stats.SetStat(EAthenaMatchStat::PersonalElimination, Kills);
-            Stats.SetStat(EAthenaMatchStat::TeamEliminations, AFortPlayerStateAthena::HasTeamKillScore() ? FMath::Max<int32_t>(AthenaState->TeamKillScore, Kills) : Kills);
-            Stats.SetStat(EAthenaMatchStat::Downs, AFortPlayerStateAthena::HasDownScore() ? FMath::Max<int32_t>(AthenaState->DownScore, 0) : 0);
-            Stats.SetStat(EAthenaMatchStat::Assists, CountAssists(AthenaState));
-            Stats.SetStat(EAthenaMatchStat::GatheredWood, GatheredWood);
-            Stats.SetStat(EAthenaMatchStat::GatheredStone, GatheredStone);
-            Stats.SetStat(EAthenaMatchStat::GatheredMetal, GatheredMetal);
-            // One match played, won when the player's team placed first (UAthenaStatsSet's CumulativeStats add them up).
-            Stats.SetStat(EAthenaMatchStat::Wins, Place == 1 ? 1 : 0);
-            Stats.SetStat(EAthenaMatchStat::GamesPlayed, 1);
-            if (Manager)
-            {
-                const EStatRecordingPeriod Match = EStatRecordingPeriod::GetMap();
-                Stats.SetStat(EAthenaMatchStat::Revives, Manager->GetStatValue(FName(L"TeammateRevives"), Match));
-                Stats.SetStat(EAthenaMatchStat::DamageTaken, Manager->GetStatValue(FName(L"DamageReceived"), Match));
-                Stats.SetStat(EAthenaMatchStat::TravelDistanceGround, Manager->GetStatValue(FName(L"Travel.Distance.Ground"), Match));
-                Stats.SetStat(EAthenaMatchStat::UsedWood, Manager->GetStatValue(FName(L"WoodExpended"), Match));
-                Stats.SetStat(EAthenaMatchStat::UsedStone, Manager->GetStatValue(FName(L"StoneExpended"), Match));
-                Stats.SetStat(EAthenaMatchStat::UsedMetal, Manager->GetStatValue(FName(L"MetalExpended"), Match));
-                AddWeaponStats(Stats, Manager, Match);
-            }
-        }
-
-        Report->SetStatsSent();
-        AthenaController->ClientSendMatchStatsForPlayer(Stats);
-
-        if (bStatSlots)
-        {
-            int32_t Weapon[static_cast<int32_t>(EAthenaWeaponStat::Count)] = {};
-            TStructArray<FAthenaWeaponStats>& Weapons = Stats.GetMember_WeaponStats();
-            for (int32_t Index = 0; Index < Weapons.Num(); ++Index)
-            {
-                for (int32_t Stat = 0; Stat < static_cast<int32_t>(EAthenaWeaponStat::Count); ++Stat)
-                {
-                    Weapon[Stat] += Weapons[Index].GetStat(static_cast<EAthenaWeaponStat>(Stat));
-                }
-            }
-            const auto Of = [&Weapon](EAthenaWeaponStat Stat) { return Weapon[static_cast<int32_t>(Stat)]; };
-            UE_LOG(LogFortMatchStats, Log, TEXT("SendMatchStatsForPlayer: %s, place %d of %d, %d s alive, %d kills, %d downs, %d assists, %d revives, %d weapons: damage %d to players, %d to friends, %d to structures, %d taken, %d shots, %d hits, %d critical, %d cm on the ground, materials %d gathered and %d used"),
-                *Controller->GetName(), Place, TotalPlayers, Stats.GetStat(EAthenaMatchStat::SecondsAlive), Stats.GetStat(EAthenaMatchStat::PersonalElimination), Stats.GetStat(EAthenaMatchStat::Downs),
-                Stats.GetStat(EAthenaMatchStat::Assists), Stats.GetStat(EAthenaMatchStat::Revives), Weapons.Num(),
-                Of(EAthenaWeaponStat::NormalDamageToHostiles) + Of(EAthenaWeaponStat::CriticalDamageToHostiles), Of(EAthenaWeaponStat::NormalDamageToFriends) + Of(EAthenaWeaponStat::CriticalDamageToFriends),
-                Of(EAthenaWeaponStat::NormalDamageToStructures), Stats.GetStat(EAthenaMatchStat::DamageTaken), Of(EAthenaWeaponStat::RangedShots),
-                Of(EAthenaWeaponStat::NormalHitsToHostiles) + Of(EAthenaWeaponStat::CriticalHitsToHostiles), Of(EAthenaWeaponStat::CriticalHitsToHostiles),
-                Stats.GetStat(EAthenaMatchStat::TravelDistanceGround), GatheredWood + GatheredStone + GatheredMetal,
-                Stats.GetStat(EAthenaMatchStat::UsedWood) + Stats.GetStat(EAthenaMatchStat::UsedStone) + Stats.GetStat(EAthenaMatchStat::UsedMetal));
-            return;
-        }
-
-        const auto Value = [&Stats](Reflection::FMemberInfo& Member) { return Member.IsAvailable() ? Reflection::AccessMember<int32_t>(&Stats, Member) : 0; };
-        UE_LOG(LogFortMatchStats, Log, TEXT("SendMatchStatsForPlayer: %s, place %d of %d, %d s alive, %d kills, %d downs, %d assists, %d revives, damage %d to players, %d to friends, %d to structures, %d taken, %d shots, %d hits, %d misses, %d critical, %d cm on the ground, materials %d gathered and %d used"),
-            *Controller->GetName(), Place, TotalPlayers, Value(FAthenaMatchStats::StatSecondsAlive()), Value(FAthenaMatchStats::StatKills()), Value(FAthenaMatchStats::StatDowns()),
-            Value(FAthenaMatchStats::StatAssists()), Value(FAthenaMatchStats::StatRevives()), Value(FAthenaMatchStats::StatDamageDealtToHostiles()),
-            Value(FAthenaMatchStats::StatDamageDealtToFriends()), Value(FAthenaMatchStats::StatDamageDealtToStructures()), Value(FAthenaMatchStats::StatDamageTaken()),
-            Value(FAthenaMatchStats::StatRangedShots()), Value(FAthenaMatchStats::StatRangedHit()), Value(FAthenaMatchStats::StatRangedMiss()),
-            FMath::Max(Value(FAthenaMatchStats::StatCriticalShots()), Value(FAthenaMatchStats::StatCriticalHitsToHostiles())),
-            Value(FAthenaMatchStats::StatTravelDistanceGround()), Value(FAthenaMatchStats::StatMaterialsGathered()), Value(FAthenaMatchStats::StatMaterialsUsed()));
     }
+
+    Report->SetStatsSent();
+    AthenaController->ClientSendMatchStatsForPlayer(Stats);
+
+    if (bStatSlots)
+    {
+        int32_t Weapon[static_cast<int32_t>(EAthenaWeaponStat::Count)] = {};
+        TStructArray<FAthenaWeaponStats>& Weapons = Stats.GetMember_WeaponStats();
+        for (int32_t Index = 0; Index < Weapons.Num(); ++Index)
+        {
+            for (int32_t Stat = 0; Stat < static_cast<int32_t>(EAthenaWeaponStat::Count); ++Stat)
+            {
+                Weapon[Stat] += Weapons[Index].GetStat(static_cast<EAthenaWeaponStat>(Stat));
+            }
+        }
+        const auto Of = [&Weapon](EAthenaWeaponStat Stat) { return Weapon[static_cast<int32_t>(Stat)]; };
+        UE_LOG(LogFortMatchStats, Log, TEXT("SendMatchStatsForPlayer: %s, place %d of %d, %d s alive, %d kills, %d downs, %d assists, %d revives, %d weapons: damage %d to players, %d to friends, %d to structures, %d taken, %d shots, %d hits, %d critical, %d cm on the ground, materials %d gathered and %d used"),
+            *Controller->GetName(), Place, TotalPlayers, Stats.GetStat(EAthenaMatchStat::SecondsAlive), Stats.GetStat(EAthenaMatchStat::PersonalElimination), Stats.GetStat(EAthenaMatchStat::Downs),
+            Stats.GetStat(EAthenaMatchStat::Assists), Stats.GetStat(EAthenaMatchStat::Revives), Weapons.Num(),
+            Of(EAthenaWeaponStat::NormalDamageToHostiles) + Of(EAthenaWeaponStat::CriticalDamageToHostiles), Of(EAthenaWeaponStat::NormalDamageToFriends) + Of(EAthenaWeaponStat::CriticalDamageToFriends),
+            Of(EAthenaWeaponStat::NormalDamageToStructures), Stats.GetStat(EAthenaMatchStat::DamageTaken), Of(EAthenaWeaponStat::RangedShots),
+            Of(EAthenaWeaponStat::NormalHitsToHostiles) + Of(EAthenaWeaponStat::CriticalHitsToHostiles), Of(EAthenaWeaponStat::CriticalHitsToHostiles),
+            Stats.GetStat(EAthenaMatchStat::TravelDistanceGround), GatheredWood + GatheredStone + GatheredMetal,
+            Stats.GetStat(EAthenaMatchStat::UsedWood) + Stats.GetStat(EAthenaMatchStat::UsedStone) + Stats.GetStat(EAthenaMatchStat::UsedMetal));
+        return;
+    }
+
+    const auto Value = [&Stats](Reflection::FMemberInfo& Member) { return Member.IsAvailable() ? Reflection::AccessMember<int32_t>(&Stats, Member) : 0; };
+    UE_LOG(LogFortMatchStats, Log, TEXT("SendMatchStatsForPlayer: %s, place %d of %d, %d s alive, %d kills, %d downs, %d assists, %d revives, damage %d to players, %d to friends, %d to structures, %d taken, %d shots, %d hits, %d misses, %d critical, %d cm on the ground, materials %d gathered and %d used"),
+        *Controller->GetName(), Place, TotalPlayers, Value(FAthenaMatchStats::StatSecondsAlive()), Value(FAthenaMatchStats::StatKills()), Value(FAthenaMatchStats::StatDowns()),
+        Value(FAthenaMatchStats::StatAssists()), Value(FAthenaMatchStats::StatRevives()), Value(FAthenaMatchStats::StatDamageDealtToHostiles()),
+        Value(FAthenaMatchStats::StatDamageDealtToFriends()), Value(FAthenaMatchStats::StatDamageDealtToStructures()), Value(FAthenaMatchStats::StatDamageTaken()),
+        Value(FAthenaMatchStats::StatRangedShots()), Value(FAthenaMatchStats::StatRangedHit()), Value(FAthenaMatchStats::StatRangedMiss()),
+        FMath::Max(Value(FAthenaMatchStats::StatCriticalShots()), Value(FAthenaMatchStats::StatCriticalHitsToHostiles())),
+        Value(FAthenaMatchStats::StatTravelDistanceGround()), Value(FAthenaMatchStats::StatMaterialsGathered()), Value(FAthenaMatchStats::StatMaterialsUsed()));
 }
 
 void AFortPlayerController::SendMatchStatsForPlayer()

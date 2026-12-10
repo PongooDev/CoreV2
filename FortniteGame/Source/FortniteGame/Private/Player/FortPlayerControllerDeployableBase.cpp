@@ -16,7 +16,6 @@
 #include "UObject/UObjectIterator.h"
 
 #include <tuple>
-#include <vector>
 
 class ADeployableBasePlot : public AActor
 {
@@ -49,29 +48,29 @@ namespace
             return Params.Call(StaticClass()->GetDefaultObject()) && Params.Take<bool>(L"ReturnValue");
         }
     };
+}
 
-    bool CanMoveToPlot(UFortWorldItem* WorldItem)
-    {
-        FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
-        UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition));
-        return ItemDefinition && !UFortDeployableBaseLibrary::IsWorldItemDefValidToPersistForDeployableBasePlayerInventory(ItemDefinition)
-            && WorldItem->GetFilterCategory() != EFortInventoryFilter::GetInvisible();
-    }
+static bool CanMoveToPlot(UFortWorldItem* WorldItem)
+{
+    FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
+    UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition));
+    return ItemDefinition && !UFortDeployableBaseLibrary::IsWorldItemDefValidToPersistForDeployableBasePlayerInventory(ItemDefinition)
+        && WorldItem->GetFilterCategory() != EFortInventoryFilter::GetInvisible();
+}
 
-    std::vector<UFortWorldItem*> ItemsOf(AFortInventory* Inventory)
+static TArray<UFortWorldItem*> ItemsOf(AFortInventory* Inventory)
+{
+    TArray<UFortWorldItem*> Items;
+    FFortItemList& ItemList = Inventory->Inventory;
+    TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
-        std::vector<UFortWorldItem*> Items;
-        FFortItemList& ItemList = Inventory->Inventory;
-        TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
-        for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+        if (Instances[Index])
         {
-            if (Instances[Index])
-            {
-                Items.push_back(Instances[Index]);
-            }
+            Items.Add(Instances[Index]);
         }
-        return Items;
     }
+    return Items;
 }
 
 ADeployableBasePlot* AFortPlayerControllerDeployableBase::GetPlotWithPermission(const ADeployableBasePlot* ExpectedPlot)

@@ -10,46 +10,43 @@
 #include "Templates/Casts.h"
 #include "UObject/UObjectIterator.h"
 
-namespace
+// AFortPlayerPawn's GetVehicle and ServerOnExitVehicle and AFortAthenaVehicle's GetPawnAtSeat: intact natives
+// (8.30 ServerOnExitVehicle_Implementation 0x15F68F0).
+static UFunction* GetVehicleFunction = nullptr;
+static UFunction* ServerOnExitVehicleFunction = nullptr;
+static UFunction* GetPawnAtSeatFunction = nullptr;
+
+template <typename T>
+static T* CallObjectGetter(UObject* Object, UFunction* Function, const wchar_t* Parameter = nullptr, int32_t Value = 0)
 {
-    // AFortPlayerPawn's GetVehicle and ServerOnExitVehicle and AFortAthenaVehicle's GetPawnAtSeat: intact natives
-    // (8.30 ServerOnExitVehicle_Implementation 0x15F68F0).
-    UFunction* GetVehicleFunction = nullptr;
-    UFunction* ServerOnExitVehicleFunction = nullptr;
-    UFunction* GetPawnAtSeatFunction = nullptr;
-
-    template <typename T>
-    T* CallObjectGetter(UObject* Object, UFunction* Function, const wchar_t* Parameter = nullptr, int32_t Value = 0)
+    if (!Object || !Function)
     {
-        if (!Object || !Function)
-        {
-            return nullptr;
-        }
-        Reflection::FParams Params(Function, true);
-        if (Parameter && !Params.Set<int32_t>(Parameter, Value))
-        {
-            return nullptr;
-        }
-        Params.Call(Object);
-        UObject** Result = Params.Get<UObject*>(L"ReturnValue");
-        return Result ? Cast<T>(*Result) : nullptr;
+        return nullptr;
     }
-
-    // OnPreLaunchPawn and OnLaunchPawn are BlueprintEvents: their thunk calls ProcessEvent(FindFunctionChecked(NAME_...)),
-    // which finds PushCannon_C's override. AFortAthenaSKPushCannon's own UFunction has an empty script, so calling it
-    // directly ran no launch (#623: the passenger only exited).
-    void SendLaunchEvent(AFortAthenaSKPushCannon* Cannon, UFunction* Event, AFortPlayerPawn* Pawn, const FVector& LaunchDir)
+    Reflection::FParams Params(Function, true);
+    if (Parameter && !Params.Set<int32_t>(Parameter, Value))
     {
-        UFunction* Override = Cannon && Event ? Cannon->FindFunction(Event->GetFName()) : nullptr;
-        if (!Override)
-        {
-            return;
-        }
-        Reflection::FParams Params(Override, true);
-        Params.Set<AFortPlayerPawn*>(L"Pawn", Pawn);
-        Params.Set<FVector>(L"LaunchDir", LaunchDir);
-        Params.Call(Cannon);
+        return nullptr;
     }
+    Params.Call(Object);
+    UObject** Result = Params.Get<UObject*>(L"ReturnValue");
+    return Result ? Cast<T>(*Result) : nullptr;
+}
+
+// OnPreLaunchPawn and OnLaunchPawn are BlueprintEvents: their thunk calls ProcessEvent(FindFunctionChecked(NAME_...)),
+// which finds PushCannon_C's override. AFortAthenaSKPushCannon's own UFunction has an empty script, so calling it
+// directly ran no launch (#623: the passenger only exited).
+static void SendLaunchEvent(AFortAthenaSKPushCannon* Cannon, UFunction* Event, AFortPlayerPawn* Pawn, const FVector& LaunchDir)
+{
+    UFunction* Override = Cannon && Event ? Cannon->FindFunction(Event->GetFName()) : nullptr;
+    if (!Override)
+    {
+        return;
+    }
+    Reflection::FParams Params(Override, true);
+    Params.Set<AFortPlayerPawn*>(L"Pawn", Pawn);
+    Params.Set<FVector>(L"LaunchDir", LaunchDir);
+    Params.Call(Cannon);
 }
 
 // 8.20's body (0x172C1D0 -> 0x172D340 with bServer): the weapon's pawn pushes an AFortAthenaSKPushCannon with someone

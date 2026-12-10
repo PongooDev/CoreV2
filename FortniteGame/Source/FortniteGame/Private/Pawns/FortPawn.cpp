@@ -110,14 +110,11 @@ void AFortPawn::ForceKillWithReason(const FGameplayTag& DeathReason, AController
     Die(DeathReason, KillerController, KillerActor);
 }
 
-namespace
+// Finder::HandleDeathIndex with this build's offsets.
+static int32_t HandleDeathIndex(bool& bOutTakesSpec)
 {
-    // Finder::HandleDeathIndex with this build's offsets.
-    int32_t HandleDeathIndex(bool& bOutTakesSpec)
-    {
-        static UProperty* ContextProperty = FGameplayEffectSpec::StaticStruct() ? FGameplayEffectSpec::StaticStruct()->FindPropertyByName(FName(L"EffectContext", FNAME_Find)) : nullptr;
-        return Finder::HandleDeathIndex(AFortPawn::IsDBNOOffset(), ContextProperty ? ContextProperty->GetOffset_ForInternal() : -1, bOutTakesSpec);
-    }
+    static UProperty* ContextProperty = FGameplayEffectSpec::StaticStruct() ? FGameplayEffectSpec::StaticStruct()->FindPropertyByName(FName(L"EffectContext", FNAME_Find)) : nullptr;
+    return Finder::HandleDeathIndex(AFortPawn::IsDBNOOffset(), ContextProperty ? ContextProperty->GetOffset_ForInternal() : -1, bOutTakesSpec);
 }
 
 bool AFortPawn::HasHandleDeath()
@@ -210,13 +207,10 @@ void AFortPawn::TriggerAbilityFromAnimation(UAnimSequenceBase* Animation, FGamep
     }
 }
 
-namespace
+static float CallFloatGetter(const AFortPawn* Pawn, UFunction* Function)
 {
-    float CallFloatGetter(const AFortPawn* Pawn, UFunction* Function)
-    {
-        Reflection::FParams Params(Function);
-        return Params.Call(const_cast<AFortPawn*>(Pawn)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
-    }
+    Reflection::FParams Params(Function);
+    return Params.Call(const_cast<AFortPawn*>(Pawn)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
 }
 
 float AFortPawn::GetHealth() const
@@ -239,13 +233,10 @@ float AFortPawn::GetMaxShield() const
     return CallFloatGetter(this, StaticFunction_GetMaxShield());
 }
 
-namespace
+static bool CallFloatSetter(AFortPawn* Pawn, UFunction* Function, float Value)
 {
-    bool CallFloatSetter(AFortPawn* Pawn, UFunction* Function, float Value)
-    {
-        Reflection::FParams Params(Function);
-        return Function && Params.Set(L"NewHealthVal", Value) && Params.Call(Pawn);
-    }
+    Reflection::FParams Params(Function);
+    return Function && Params.Set(L"NewHealthVal", Value) && Params.Call(Pawn);
 }
 
 bool AFortPawn::SetHealth(float NewHealth)
@@ -574,182 +565,182 @@ namespace
         TWeakObjectPtr<UFortMovementSet> MovementSet;
         float OwnSpeeds[3][2] = {};
     };
+}
 
-    TArray<FCheatMoveSpeed> CheatMoveSpeeds;
+static TArray<FCheatMoveSpeed> CheatMoveSpeeds;
 
-    std::array<FFortGameplayAttributeData*, 3> MovementSpeeds(UFortMovementSet* Set)
+static std::array<FFortGameplayAttributeData*, 3> MovementSpeeds(UFortMovementSet* Set)
+{
+    return { &Set->WalkSpeed, &Set->RunSpeed, &Set->SprintSpeed };
+}
+
+static void RestoreMovementSet(const FCheatMoveSpeed& Entry)
+{
+    if (UFortMovementSet* Set = Entry.MovementSet.Get())
     {
-        return { &Set->WalkSpeed, &Set->RunSpeed, &Set->SprintSpeed };
-    }
-
-    void RestoreMovementSet(const FCheatMoveSpeed& Entry)
-    {
-        if (UFortMovementSet* Set = Entry.MovementSet.Get())
-        {
-            const std::array<FFortGameplayAttributeData*, 3> Speeds = MovementSpeeds(Set);
-            for (size_t Index = 0; Index < Speeds.size(); ++Index)
-            {
-                Speeds[Index]->BaseValue = Entry.OwnSpeeds[Index][0];
-                Speeds[Index]->CurrentValue = Entry.OwnSpeeds[Index][1];
-            }
-        }
-    }
-
-    // Gives the pawn its own speeds back and forgets it.
-    void Forget(AFortPawn* Pawn, FCheatMoveSpeed* State)
-    {
-        RestoreMovementSet(*State);
-        UDataTable* const SpeedTable = State->SpeedTable.Get();
-        if (SpeedTable && static_cast<UDataTable*>(Pawn->PawnStatHandle.DataTable) == SpeedTable)
-        {
-            Pawn->PawnStatHandle.DataTable = State->OwnTable;
-            Pawn->PawnStatHandle.RowName = State->OwnRowName;
-        }
-        CheatMoveSpeeds.RemoveAt(static_cast<int32_t>(State - CheatMoveSpeeds.GetData()));
-    }
-
-    // A dead pawn's speed table goes with it, but its player state keeps the movement set: that gets its speeds back.
-    // bDying too: a pawn that died and is still there (AFortPlayerController::Possess's next pawn).
-    void ForgetDeadPawns(bool bDying = false)
-    {
-        CheatMoveSpeeds.RemoveAll([bDying](const FCheatMoveSpeed& Entry)
-        {
-            const AFortPawn* const Pawn = Entry.Pawn.Get();
-            if (Pawn && !(bDying && Pawn->IsDead()))
-            {
-                return false;
-            }
-            RestoreMovementSet(Entry);
-            return true;
-        });
-    }
-
-#if !WITH_SERVER_CODE
-    // The client's own copy of the set, which it scales for its predicted movement: it has no Possess to go by, so a
-    // frame task still waits for the pawn to be gone there.
-    bool bWatchingCheatMoveSpeeds = false;
-
-    void WatchCheatMoveSpeeds()
-    {
-        ForgetDeadPawns();
-        const bool bAnyMovementSet = CheatMoveSpeeds.ContainsByPredicate([](const FCheatMoveSpeed& Entry) { return Entry.MovementSet.IsValid(); });
-        bWatchingCheatMoveSpeeds = bAnyMovementSet && GameThread::Enqueue(&WatchCheatMoveSpeeds);
-    }
-#endif
-
-    float SetMovementSetSpeed(AFortPawn* Pawn, UFortMovementSet* Set, FCheatMoveSpeed* State, float Speed)
-    {
-        const float OwnSpeed = State ? State->OwnSpeeds[1][1] : Set->RunSpeed.CurrentValue;
-        if (Speed <= 0.0f || OwnSpeed <= 0.0f)
-        {
-            if (State)
-            {
-                Forget(Pawn, State);
-            }
-            return OwnSpeed;
-        }
-
         const std::array<FFortGameplayAttributeData*, 3> Speeds = MovementSpeeds(Set);
-        if (!State)
-        {
-            State = &CheatMoveSpeeds[CheatMoveSpeeds.AddDefaulted()];
-            State->Pawn = TWeakObjectPtr<AFortPawn>(Pawn);
-            State->MovementSet = TWeakObjectPtr<UFortMovementSet>(Set);
-            for (size_t Index = 0; Index < Speeds.size(); ++Index)
-            {
-                State->OwnSpeeds[Index][0] = Speeds[Index]->BaseValue;
-                State->OwnSpeeds[Index][1] = Speeds[Index]->CurrentValue;
-            }
-        }
-        // The base too: a gameplay effect on a speed works its current value out from the base again.
-        const float Scale = Speed / OwnSpeed;
         for (size_t Index = 0; Index < Speeds.size(); ++Index)
         {
-            Speeds[Index]->BaseValue = State->OwnSpeeds[Index][0] * Scale;
-            Speeds[Index]->CurrentValue = State->OwnSpeeds[Index][1] * Scale;
+            Speeds[Index]->BaseValue = Entry.OwnSpeeds[Index][0];
+            Speeds[Index]->CurrentValue = Entry.OwnSpeeds[Index][1];
         }
-        // The set outlives the pawn: the server's AFortPlayerController::Possess gives it its own speeds back once the
-        // player has a new pawn (AFortPawn::RestoreCheatMoveSpeedsOfDeadPawns).
-#if !WITH_SERVER_CODE
-        if (!bWatchingCheatMoveSpeeds)
+    }
+}
+
+// Gives the pawn its own speeds back and forgets it.
+static void Forget(AFortPawn* Pawn, FCheatMoveSpeed* State)
+{
+    RestoreMovementSet(*State);
+    UDataTable* const SpeedTable = State->SpeedTable.Get();
+    if (SpeedTable && static_cast<UDataTable*>(Pawn->PawnStatHandle.DataTable) == SpeedTable)
+    {
+        Pawn->PawnStatHandle.DataTable = State->OwnTable;
+        Pawn->PawnStatHandle.RowName = State->OwnRowName;
+    }
+    CheatMoveSpeeds.RemoveAt(static_cast<int32_t>(State - CheatMoveSpeeds.GetData()));
+}
+
+// A dead pawn's speed table goes with it, but its player state keeps the movement set: that gets its speeds back.
+// bDying too: a pawn that died and is still there (AFortPlayerController::Possess's next pawn).
+static void ForgetDeadPawns(bool bDying = false)
+{
+    CheatMoveSpeeds.RemoveAll([bDying](const FCheatMoveSpeed& Entry)
+    {
+        const AFortPawn* const Pawn = Entry.Pawn.Get();
+        if (Pawn && !(bDying && Pawn->IsDead()))
         {
-            bWatchingCheatMoveSpeeds = GameThread::Enqueue(&WatchCheatMoveSpeeds);
+            return false;
         }
+        RestoreMovementSet(Entry);
+        return true;
+    });
+}
+
+#if !WITH_SERVER_CODE
+// The client's own copy of the set, which it scales for its predicted movement: it has no Possess to go by, so a
+// frame task still waits for the pawn to be gone there.
+static bool bWatchingCheatMoveSpeeds = false;
+
+static void WatchCheatMoveSpeeds()
+{
+    ForgetDeadPawns();
+    const bool bAnyMovementSet = CheatMoveSpeeds.ContainsByPredicate([](const FCheatMoveSpeed& Entry) { return Entry.MovementSet.IsValid(); });
+    bWatchingCheatMoveSpeeds = bAnyMovementSet && GameThread::Enqueue(&WatchCheatMoveSpeeds);
+}
 #endif
+
+static float SetMovementSetSpeed(AFortPawn* Pawn, UFortMovementSet* Set, FCheatMoveSpeed* State, float Speed)
+{
+    const float OwnSpeed = State ? State->OwnSpeeds[1][1] : Set->RunSpeed.CurrentValue;
+    if (Speed <= 0.0f || OwnSpeed <= 0.0f)
+    {
+        if (State)
+        {
+            Forget(Pawn, State);
+        }
         return OwnSpeed;
     }
 
-    float SetStatsRowSpeed(AFortPawn* Pawn, FCheatMoveSpeed* State, float Speed)
+    const std::array<FFortGameplayAttributeData*, 3> Speeds = MovementSpeeds(Set);
+    if (!State)
     {
-        UDataTable* const OwnTable = State ? State->OwnTable : static_cast<UDataTable*>(Pawn->PawnStatHandle.DataTable);
-        const FName OwnRowName = State ? State->OwnRowName : static_cast<FName>(Pawn->PawnStatHandle.RowName);
-        const FFortPawnStats* const OwnRow = OwnTable ? OwnTable->FindRow<FFortPawnStats>(OwnRowName, L"AFortPawn::SetCheatMoveSpeed", false) : nullptr;
-        if (Speed <= 0.0f)
+        State = &CheatMoveSpeeds[CheatMoveSpeeds.AddDefaulted()];
+        State->Pawn = TWeakObjectPtr<AFortPawn>(Pawn);
+        State->MovementSet = TWeakObjectPtr<UFortMovementSet>(Set);
+        for (size_t Index = 0; Index < Speeds.size(); ++Index)
         {
-            if (State)
-            {
-                Forget(Pawn, State);
-            }
-            return OwnRow ? static_cast<float>(OwnRow->SpeedRun) : 0.0f;
+            State->OwnSpeeds[Index][0] = Speeds[Index]->BaseValue;
+            State->OwnSpeeds[Index][1] = Speeds[Index]->CurrentValue;
         }
+    }
+    // The base too: a gameplay effect on a speed works its current value out from the base again.
+    const float Scale = Speed / OwnSpeed;
+    for (size_t Index = 0; Index < Speeds.size(); ++Index)
+    {
+        Speeds[Index]->BaseValue = State->OwnSpeeds[Index][0] * Scale;
+        Speeds[Index]->CurrentValue = State->OwnSpeeds[Index][1] * Scale;
+    }
+    // The set outlives the pawn: the server's AFortPlayerController::Possess gives it its own speeds back once the
+    // player has a new pawn (AFortPawn::RestoreCheatMoveSpeedsOfDeadPawns).
+#if !WITH_SERVER_CODE
+    if (!bWatchingCheatMoveSpeeds)
+    {
+        bWatchingCheatMoveSpeeds = GameThread::Enqueue(&WatchCheatMoveSpeeds);
+    }
+#endif
+    return OwnSpeed;
+}
 
-        // Without a row the pawn reads FFortPawnStats' defaults (1.7.2 0x40A720), which a new row starts with too.
-        UScriptStruct* const RowStruct = OwnRow ? static_cast<UScriptStruct*>(OwnTable->RowStruct) : FFortPawnStats::StaticStruct();
-        const FName RowName = OwnRowName.IsNone() ? FName(L"CoreCheatMoveSpeed") : OwnRowName;
-        UDataTable* SpeedTable = State ? State->SpeedTable.Get() : nullptr;
-        if (!SpeedTable && RowStruct)
+static float SetStatsRowSpeed(AFortPawn* Pawn, FCheatMoveSpeed* State, float Speed)
+{
+    UDataTable* const OwnTable = State ? State->OwnTable : static_cast<UDataTable*>(Pawn->PawnStatHandle.DataTable);
+    const FName OwnRowName = State ? State->OwnRowName : static_cast<FName>(Pawn->PawnStatHandle.RowName);
+    const FFortPawnStats* const OwnRow = OwnTable ? OwnTable->FindRow<FFortPawnStats>(OwnRowName, L"AFortPawn::SetCheatMoveSpeed", false) : nullptr;
+    if (Speed <= 0.0f)
+    {
+        if (State)
         {
-            SpeedTable = static_cast<UDataTable*>(StaticConstructObject_Internal(UDataTable::StaticClass(), Pawn, FName(), RF_Transient));
-            if (SpeedTable)
-            {
-                SpeedTable->RowStruct = RowStruct;
-                SpeedTable->AddRow(RowName);
-            }
-            if (State)
-            {
-                State->SpeedTable = TWeakObjectPtr<UDataTable>(SpeedTable);
-            }
+            Forget(Pawn, State);
         }
-        uint8_t* const Row = SpeedTable ? SpeedTable->FindRowUnchecked(RowName) : nullptr;
-        if (!Row)
-        {
-            Log::Error(L"AFortPawn::SetCheatMoveSpeed: no stats row for {}", Pawn->GetName());
-            return 0.0f;
-        }
+        return OwnRow ? static_cast<float>(OwnRow->SpeedRun) : 0.0f;
+    }
 
-        // From the pawn's own row every time, so a new speed doesn't scale the last one.
-        if (OwnRow)
+    // Without a row the pawn reads FFortPawnStats' defaults (1.7.2 0x40A720), which a new row starts with too.
+    UScriptStruct* const RowStruct = OwnRow ? static_cast<UScriptStruct*>(OwnTable->RowStruct) : FFortPawnStats::StaticStruct();
+    const FName RowName = OwnRowName.IsNone() ? FName(L"CoreCheatMoveSpeed") : OwnRowName;
+    UDataTable* SpeedTable = State ? State->SpeedTable.Get() : nullptr;
+    if (!SpeedTable && RowStruct)
+    {
+        SpeedTable = static_cast<UDataTable*>(StaticConstructObject_Internal(UDataTable::StaticClass(), Pawn, FName(), RF_Transient));
+        if (SpeedTable)
         {
-            RowStruct->CopyScriptStruct(Row, OwnRow);
+            SpeedTable->RowStruct = RowStruct;
+            SpeedTable->AddRow(RowName);
         }
-        else
+        if (State)
         {
-            RowStruct->InitializeStruct(Row);
-        }
-        FFortPawnStats* const Stats = reinterpret_cast<FFortPawnStats*>(Row);
-        const float OwnSpeed = Stats->SpeedRun;
-        if (OwnSpeed <= 0.0f)
-        {
-            if (State)
-            {
-                Forget(Pawn, State);
-            }
-            return 0.0f;
-        }
-        Stats->ScaleSpeeds(Speed / OwnSpeed);
-
-        if (!State)
-        {
-            State = &CheatMoveSpeeds[CheatMoveSpeeds.AddDefaulted()];
-            State->Pawn = TWeakObjectPtr<AFortPawn>(Pawn);
-            State->OwnTable = OwnTable;
-            State->OwnRowName = OwnRowName;
             State->SpeedTable = TWeakObjectPtr<UDataTable>(SpeedTable);
         }
-        Pawn->PawnStatHandle.DataTable = SpeedTable;
-        Pawn->PawnStatHandle.RowName = RowName;
-        return OwnSpeed;
     }
+    uint8_t* const Row = SpeedTable ? SpeedTable->FindRowUnchecked(RowName) : nullptr;
+    if (!Row)
+    {
+        Log::Error(L"AFortPawn::SetCheatMoveSpeed: no stats row for {}", Pawn->GetName());
+        return 0.0f;
+    }
+
+    // From the pawn's own row every time, so a new speed doesn't scale the last one.
+    if (OwnRow)
+    {
+        RowStruct->CopyScriptStruct(Row, OwnRow);
+    }
+    else
+    {
+        RowStruct->InitializeStruct(Row);
+    }
+    FFortPawnStats* const Stats = reinterpret_cast<FFortPawnStats*>(Row);
+    const float OwnSpeed = Stats->SpeedRun;
+    if (OwnSpeed <= 0.0f)
+    {
+        if (State)
+        {
+            Forget(Pawn, State);
+        }
+        return 0.0f;
+    }
+    Stats->ScaleSpeeds(Speed / OwnSpeed);
+
+    if (!State)
+    {
+        State = &CheatMoveSpeeds[CheatMoveSpeeds.AddDefaulted()];
+        State->Pawn = TWeakObjectPtr<AFortPawn>(Pawn);
+        State->OwnTable = OwnTable;
+        State->OwnRowName = OwnRowName;
+        State->SpeedTable = TWeakObjectPtr<UDataTable>(SpeedTable);
+    }
+    Pawn->PawnStatHandle.DataTable = SpeedTable;
+    Pawn->PawnStatHandle.RowName = RowName;
+    return OwnSpeed;
 }
 
 namespace
@@ -761,33 +752,37 @@ namespace
         float Multiplier = 1.0f;
         float FlySpeed = 0.0f;
     };
-    TArray<FCheatSpeedMultiplier> CheatSpeedMultipliers;
+}
 
-    FCheatSpeedMultiplier* FindSpeedMultiplier(const AFortPawn* Pawn)
-    {
-        CheatSpeedMultipliers.RemoveAll([](const FCheatSpeedMultiplier& Entry) { return !Entry.Pawn.IsValid(); });
-        return CheatSpeedMultipliers.FindByPredicate([Pawn](const FCheatSpeedMultiplier& Entry) { return Entry.Pawn.Get() == Pawn; });
-    }
+static TArray<FCheatSpeedMultiplier> CheatSpeedMultipliers;
 
-    // The pawn's speeds at Speed (its running speed; 0: its own), from its own every time.
-    float ApplyCheatMoveSpeed(AFortPawn* Pawn, float Speed)
-    {
-        ForgetDeadPawns();
-        FCheatMoveSpeed* const State = CheatMoveSpeeds.FindByPredicate([Pawn](const FCheatMoveSpeed& Entry) { return Entry.Pawn.Get() == Pawn; });
-        UFortMovementSet* const Set = Pawn->MovesWithMovementSet() ? static_cast<UFortMovementSet*>(Pawn->MovementSet) : nullptr;
-        return Set ? SetMovementSetSpeed(Pawn, Set, State, Speed) : SetStatsRowSpeed(Pawn, State, Speed);
-    }
+static FCheatSpeedMultiplier* FindSpeedMultiplier(const AFortPawn* Pawn)
+{
+    CheatSpeedMultipliers.RemoveAll([](const FCheatSpeedMultiplier& Entry) { return !Entry.Pawn.IsValid(); });
+    return CheatSpeedMultipliers.FindByPredicate([Pawn](const FCheatSpeedMultiplier& Entry) { return Entry.Pawn.Get() == Pawn; });
+}
 
-    // Its own speeds, then those times its multiplier.
-    float ApplyOwnSpeedTimes(AFortPawn* Pawn, float Multiplier)
+// The pawn's speeds at Speed (its running speed; 0: its own), from its own every time.
+static float ApplyCheatMoveSpeed(AFortPawn* Pawn, float Speed)
+{
+    ForgetDeadPawns();
+    FCheatMoveSpeed* const State = CheatMoveSpeeds.FindByPredicate([Pawn](const FCheatMoveSpeed& Entry) { return Entry.Pawn.Get() == Pawn; });
+    UFortMovementSet* const Set = Pawn->MovesWithMovementSet() ? static_cast<UFortMovementSet*>(Pawn->MovementSet) : nullptr;
+    return Set ? SetMovementSetSpeed(Pawn, Set, State, Speed) : SetStatsRowSpeed(Pawn, State, Speed);
+}
+
+// Its own speeds, then those times its multiplier.
+static float ApplyOwnSpeedTimes(AFortPawn* Pawn, float Multiplier)
+{
+    const float OwnSpeed = ApplyCheatMoveSpeed(Pawn, 0.0f);
+    if (Multiplier != 1.0f && OwnSpeed > 0.0f)
     {
-        const float OwnSpeed = ApplyCheatMoveSpeed(Pawn, 0.0f);
-        if (Multiplier != 1.0f && OwnSpeed > 0.0f)
-        {
-            ApplyCheatMoveSpeed(Pawn, OwnSpeed * Multiplier);
-        }
-        return OwnSpeed;
+        ApplyCheatMoveSpeed(Pawn, OwnSpeed * Multiplier);
     }
+    return OwnSpeed;
+}
+namespace
+{
 
     // "cheat speed" on a Battle Royale pawn with a movement set (#155): 1.9's AFortPlayerPawnAthena::GetMovementSpeed
     // (0x4219D0) reads the set's WalkSpeed, RunSpeed, SprintSpeed and crouched speeds whenever the pawn has one, and
@@ -802,46 +797,47 @@ namespace
         // Base and current value of each of the set's SpeedsBesidesRun before they were scaled.
         TArray<TPair<float, float>> Own;
     };
-    TArray<FScaledSetSpeeds> ScaledSetSpeeds;
+}
 
-    void RestoreSetSpeeds(const FScaledSetSpeeds& Entry)
+static TArray<FScaledSetSpeeds> ScaledSetSpeeds;
+
+static void RestoreSetSpeeds(const FScaledSetSpeeds& Entry)
+{
+    UFortMovementSet* Set = Entry.Set.Get();
+    const TArray<FFortGameplayAttributeData*> Speeds = Set ? Set->SpeedsBesidesRun() : TArray<FFortGameplayAttributeData*>();
+    for (int32_t Index = 0; Index < Speeds.Num() && Index < Entry.Own.Num(); ++Index)
     {
-        UFortMovementSet* Set = Entry.Set.Get();
-        const TArray<FFortGameplayAttributeData*> Speeds = Set ? Set->SpeedsBesidesRun() : TArray<FFortGameplayAttributeData*>();
-        for (int32_t Index = 0; Index < Speeds.Num() && Index < Entry.Own.Num(); ++Index)
-        {
-            Speeds[Index]->BaseValue = Entry.Own[Index].Key;
-            Speeds[Index]->CurrentValue = Entry.Own[Index].Value;
-        }
+        Speeds[Index]->BaseValue = Entry.Own[Index].Key;
+        Speeds[Index]->CurrentValue = Entry.Own[Index].Value;
     }
+}
 
-    void ScaleSetSpeedsBesidesRun(AFortPawn* Pawn, float Multiplier)
+static void ScaleSetSpeedsBesidesRun(AFortPawn* Pawn, float Multiplier)
+{
+    // A pawn that is gone gives its set's speeds back, and so does the one scaled before on the same set (a dying
+    // pawn whose player state's set a new pawn takes), so the new scaling starts from the set's own speeds.
+    UFortMovementSet* const Set = Pawn->MovementSet;
+    ScaledSetSpeeds.RemoveAll([Pawn, Set](const FScaledSetSpeeds& Entry)
     {
-        // A pawn that is gone gives its set's speeds back, and so does the one scaled before on the same set (a dying
-        // pawn whose player state's set a new pawn takes), so the new scaling starts from the set's own speeds.
-        UFortMovementSet* const Set = Pawn->MovementSet;
-        ScaledSetSpeeds.RemoveAll([Pawn, Set](const FScaledSetSpeeds& Entry)
+        if (Entry.Pawn.IsValid() && Entry.Pawn.Get() != Pawn && (!Set || Entry.Set.Get() != Set))
         {
-            if (Entry.Pawn.IsValid() && Entry.Pawn.Get() != Pawn && (!Set || Entry.Set.Get() != Set))
-            {
-                return false;
-            }
-            RestoreSetSpeeds(Entry);
-            return true;
-        });
-        if (!Set || Multiplier == 1.0f)
-        {
-            return;
+            return false;
         }
-        FScaledSetSpeeds& Entry = ScaledSetSpeeds[ScaledSetSpeeds.AddDefaulted()];
-        Entry.Pawn = TWeakObjectPtr<AFortPawn>(Pawn);
-        Entry.Set = TWeakObjectPtr<UFortMovementSet>(Set);
-        for (FFortGameplayAttributeData* Speed : Set->SpeedsBesidesRun())
-        {
-            Entry.Own.Add({ static_cast<float>(Speed->BaseValue), static_cast<float>(Speed->CurrentValue) });
-            Speed->BaseValue = Speed->BaseValue * Multiplier;
-            Speed->CurrentValue = Speed->CurrentValue * Multiplier;
-        }
+        RestoreSetSpeeds(Entry);
+        return true;
+    });
+    if (!Set || Multiplier == 1.0f)
+    {
+        return;
+    }
+    FScaledSetSpeeds& Entry = ScaledSetSpeeds[ScaledSetSpeeds.AddDefaulted()];
+    Entry.Pawn = TWeakObjectPtr<AFortPawn>(Pawn);
+    Entry.Set = TWeakObjectPtr<UFortMovementSet>(Set);
+    for (FFortGameplayAttributeData* Speed : Set->SpeedsBesidesRun())
+    {
+        Entry.Own.Add({ static_cast<float>(Speed->BaseValue), static_cast<float>(Speed->CurrentValue) });
+        Speed->BaseValue = Speed->BaseValue * Multiplier;
+        Speed->CurrentValue = Speed->CurrentValue * Multiplier;
     }
 }
 
@@ -954,45 +950,42 @@ void AFortPawn::SetMovingEmote(const UFortMontageItemDefinitionBase* Emote)
 #endif
 }
 
-namespace
+// The emote (its spec's source object) of the newest emote ability still active on AbilitySystem that was given after
+// EndingAbility, or null. Every emote is given in a spec of its own, whose handle comes from an increasing counter.
+static const UFortMontageItemDefinitionBase* FindNewerActiveEmote(UAbilitySystemComponent* AbilitySystem, const UGameplayAbility* EndingAbility)
 {
-    // The emote (its spec's source object) of the newest emote ability still active on AbilitySystem that was given after
-    // EndingAbility, or null. Every emote is given in a spec of its own, whose handle comes from an increasing counter.
-    const UFortMontageItemDefinitionBase* FindNewerActiveEmote(UAbilitySystemComponent* AbilitySystem, const UGameplayAbility* EndingAbility)
+    UClass* const MontageItemClass = UFortMontageItemDefinitionBase::StaticClass();
+    if (!AbilitySystem || !EndingAbility || !MontageItemClass)
     {
-        UClass* const MontageItemClass = UFortMontageItemDefinitionBase::StaticClass();
-        if (!AbilitySystem || !EndingAbility || !MontageItemClass)
-        {
-            return nullptr;
-        }
-
-        // The ending ability's spec is still there in K2_OnEndAbility, which reads its source object.
-        int32_t EndingHandle = INDEX_NONE;
-        int32_t NewestHandle = INDEX_NONE;
-        const UFortMontageItemDefinitionBase* NewestEmote = nullptr;
-        TStructArray<FGameplayAbilitySpec>& Items = AbilitySystem->ActivatableAbilities.Items;
-        for (int32_t Index = 0; Index < Items.Num(); ++Index)
-        {
-            FGameplayAbilitySpec& Spec = Items[Index];
-            const FGameplayAbilitySpecHandle Handle = Spec.Handle;
-            const TArray<UGameplayAbility*>& ReplicatedInstances = Spec.ReplicatedInstances;
-            const TArray<UGameplayAbility*>& NonReplicatedInstances = Spec.NonReplicatedInstances;
-            UGameplayAbility* const Ending = const_cast<UGameplayAbility*>(EndingAbility);
-            if (ReplicatedInstances.Contains(Ending) || NonReplicatedInstances.Contains(Ending))
-            {
-                EndingHandle = Handle.Handle;
-                continue;
-            }
-            const uint8_t ActiveCount = Spec.ActiveCount;
-            UObject* const SourceObject = Spec.SourceObject;
-            if (ActiveCount > 0 && Handle.Handle > NewestHandle && SourceObject && SourceObject->IsA(MontageItemClass))
-            {
-                NewestHandle = Handle.Handle;
-                NewestEmote = static_cast<const UFortMontageItemDefinitionBase*>(SourceObject);
-            }
-        }
-        return EndingHandle != INDEX_NONE && NewestHandle > EndingHandle ? NewestEmote : nullptr;
+        return nullptr;
     }
+
+    // The ending ability's spec is still there in K2_OnEndAbility, which reads its source object.
+    int32_t EndingHandle = INDEX_NONE;
+    int32_t NewestHandle = INDEX_NONE;
+    const UFortMontageItemDefinitionBase* NewestEmote = nullptr;
+    TStructArray<FGameplayAbilitySpec>& Items = AbilitySystem->ActivatableAbilities.Items;
+    for (int32_t Index = 0; Index < Items.Num(); ++Index)
+    {
+        FGameplayAbilitySpec& Spec = Items[Index];
+        const FGameplayAbilitySpecHandle Handle = Spec.Handle;
+        const TArray<UGameplayAbility*>& ReplicatedInstances = Spec.ReplicatedInstances;
+        const TArray<UGameplayAbility*>& NonReplicatedInstances = Spec.NonReplicatedInstances;
+        UGameplayAbility* const Ending = const_cast<UGameplayAbility*>(EndingAbility);
+        if (ReplicatedInstances.Contains(Ending) || NonReplicatedInstances.Contains(Ending))
+        {
+            EndingHandle = Handle.Handle;
+            continue;
+        }
+        const uint8_t ActiveCount = Spec.ActiveCount;
+        UObject* const SourceObject = Spec.SourceObject;
+        if (ActiveCount > 0 && Handle.Handle > NewestHandle && SourceObject && SourceObject->IsA(MontageItemClass))
+        {
+            NewestHandle = Handle.Handle;
+            NewestEmote = static_cast<const UFortMontageItemDefinitionBase*>(SourceObject);
+        }
+    }
+    return EndingHandle != INDEX_NONE && NewestHandle > EndingHandle ? NewestEmote : nullptr;
 }
 
 // An emote replaced by another ends after the new one has started: the new montage interrupts the old one's

@@ -136,20 +136,20 @@ namespace
             return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<UObject*>(L"ReturnValue") : nullptr;
         }
     };
+}
 
-    FString McpItemId(const FGuid& Guid)
-    {
-        return FString::Printf(TEXT("%08X-%04X-%04X-%04X-%04X%08X"), Guid.A, Guid.B >> 16, Guid.B & 0xFFFF, Guid.C >> 16, Guid.C & 0xFFFF, Guid.D);
-    }
+static FString McpItemId(const FGuid& Guid)
+{
+    return FString::Printf(TEXT("%08X-%04X-%04X-%04X-%04X%08X"), Guid.A, Guid.B >> 16, Guid.B & 0xFFFF, Guid.C >> 16, Guid.C & 0xFFFF, Guid.D);
+}
 
-    TMap<const UObject*, TArray<TPair<FString, int32_t>>> PendingPOSTDeposits;
-    void (*OnAccountInventoryChangedOG)(UFortRegisteredPlayerInfo* This, const void* ChangedItemTypes) = nullptr;
+static TMap<const UObject*, TArray<TPair<FString, int32_t>>> PendingPOSTDeposits;
+static void (*OnAccountInventoryChangedOG)(UFortRegisteredPlayerInfo* This, const void* ChangedItemTypes) = nullptr;
 
-    UFortMcpProfileWorld* WorldProfileOf(AFortPlayerController* PlayerController)
-    {
-        UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo);
-        return PlayerInfo ? static_cast<UFortMcpProfileWorld*>(PlayerInfo->WorldProfile) : nullptr;
-    }
+static UFortMcpProfileWorld* WorldProfileOf(AFortPlayerController* PlayerController)
+{
+    UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo);
+    return PlayerInfo ? static_cast<UFortMcpProfileWorld*>(PlayerInfo->WorldProfile) : nullptr;
 }
 
 void AFortPlayerControllerOutpost::ServerLeaveOutpostAsParty_Implementation()

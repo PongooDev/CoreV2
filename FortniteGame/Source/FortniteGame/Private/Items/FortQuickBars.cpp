@@ -21,9 +21,6 @@
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <algorithm>
-#include <vector>
-
 EFortQuickBars AFortQuickBars::GetCurrentQuickBar()
 {
     for (EFortQuickBars InQuickBar : { EFortQuickBars::GetPrimary(), EFortQuickBars::GetSecondary() })
@@ -77,13 +74,13 @@ bool AFortQuickBars::IsReplicatedToOwner()
     return !Driver || !Driver->HasReplicationDriver() || !static_cast<UReplicationDriver*>(Driver->ReplicationDriver);
 }
 
+// The client reports its own activation (ServerExecuteInventoryItem) a round trip after the swap's inventory change.
+static constexpr float SwappedInItemLifetime = 2.0f;
+// How many of the client's executes after one swap are answered with the swapped-in item, so a client that keeps
+// going back to another stack can't make the two bounce for the whole lifetime.
+static constexpr int32_t MaxSwappedInItemAnswers = 3;
 namespace
 {
-    // The client reports its own activation (ServerExecuteInventoryItem) a round trip after the swap's inventory change.
-    constexpr float SwappedInItemLifetime = 2.0f;
-    // How many of the client's executes after one swap are answered with the swapped-in item, so a client that keeps
-    // going back to another stack can't make the two bounce for the whole lifetime.
-    constexpr int32_t MaxSwappedInItemAnswers = 3;
 
     struct FSwappedInItem
     {
@@ -96,29 +93,30 @@ namespace
         // The client executed the swapped-in item itself.
         bool bExecuted;
     };
-
-    std::vector<FSwappedInItem> SwappedInItems;
 }
+
+static TArray<FSwappedInItem> SwappedInItems;
 
 void AFortQuickBars::SetSwappedInItem(const FGuid& Item, const UFortItemDefinition* SwappedOutDefinition)
 {
     UWorld* World = GetWorld();
-    std::erase_if(SwappedInItems, [this](const FSwappedInItem& Entry) { return !Entry.QuickBars.Get() || Entry.QuickBars.Get() == this; });
-    SwappedInItems.push_back({ this, Item, SwappedOutDefinition, World ? World->GetTimeSeconds() : 0.0f, 0, false });
+    SwappedInItems.RemoveAll([this](const FSwappedInItem& Entry) { return !Entry.QuickBars.Get() || Entry.QuickBars.Get() == this; });
+    SwappedInItems.Add({ this, Item, SwappedOutDefinition, World ? World->GetTimeSeconds() : 0.0f, 0, false });
 }
 
 bool AFortQuickBars::GetSwappedInItemFor(const FGuid& ExecutedItem, const UFortItemDefinition* ExecutedDefinition, FGuid& OutItem)
 {
     UWorld* World = GetWorld();
     const float Now = World ? World->GetTimeSeconds() : 0.0f;
-    const auto It = std::find_if(SwappedInItems.begin(), SwappedInItems.end(), [this](const FSwappedInItem& Entry) { return Entry.QuickBars.Get() == this; });
-    if (It == SwappedInItems.end())
+    const int32_t Index = SwappedInItems.IndexOfByPredicate([this](const FSwappedInItem& Entry) { return Entry.QuickBars.Get() == this; });
+    if (Index < 0)
     {
         return false;
     }
+    FSwappedInItem* const It = &SwappedInItems[Index];
     if (Now - It->Time > SwappedInItemLifetime || It->Answers >= MaxSwappedInItemAnswers)
     {
-        SwappedInItems.erase(It);
+        SwappedInItems.RemoveAt(Index);
         return false;
     }
     if (ExecutedItem == It->Item)
@@ -132,7 +130,7 @@ bool AFortQuickBars::GetSwappedInItemFor(const FGuid& ExecutedItem, const UFortI
     // to that stack (the full one) instead of the swapped-in weapon. Any other item is the player's own choice.
     if ((It->Answers > 0 || It->bExecuted) && (!ExecutedDefinition || ExecutedDefinition != It->SwappedOutDefinition))
     {
-        SwappedInItems.erase(It);
+        SwappedInItems.RemoveAt(Index);
         return false;
     }
     ++It->Answers;

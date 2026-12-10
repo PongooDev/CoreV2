@@ -5,23 +5,21 @@
 #include "Hooks.h"
 #include "Log.h"
 #include "Natives.h"
+#include "Containers/Set.h"
+#include "Containers/UnrealString.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 
-#include <set>
-#include <string>
-
-namespace
+// Core's diagnostics: that a husk's tree ran the restored service, once per AI class and action.
+static void LogGoalUpdateOverride(AFortAIController* AI, const wchar_t* Action)
 {
-    // Core's diagnostics: that a husk's tree ran the restored service, once per AI class and action.
-    void LogGoalUpdateOverride(AFortAIController* AI, const wchar_t* Action)
+    static TSet<FString> Logged;
+    const FString AIClass = reinterpret_cast<UObject*>(static_cast<AController*>(AI))->GetClass()->GetName();
+    const FString LogKey = AIClass + L"|" + Action;
+    if (Logged.Num() < 100 && !Logged.Contains(LogKey))
     {
-        static std::set<std::wstring> Logged;
-        const std::wstring AIClass = reinterpret_cast<UObject*>(static_cast<AController*>(AI))->GetClass()->GetName().ToStdString();
-        if (Logged.size() < 100 && Logged.insert(AIClass + L"|" + Action).second)
-        {
-            Log::Info(L"UFortBTContext_SuppressGoalUpdate: {} {}", AIClass, Action);
-        }
+        Logged.Add(LogKey);
+        Log::Info(L"UFortBTContext_SuppressGoalUpdate: {} {}", *AIClass, Action);
     }
 }
 

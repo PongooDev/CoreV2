@@ -2,6 +2,8 @@
 #include "AI/FortQueryContexts.h"
 #include "AI/FortAIGoalManager.h"
 #include "Containers/ScriptArray.h"
+#include "Containers/Set.h"
+#include "Containers/UnrealString.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -14,46 +16,38 @@
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <cstring>
-#include <set>
-#include <string>
-#include <vector>
+static constexpr size_t GoalInfoSize = sizeof(FFortAIAssignmentGoalInfo::GoalInfo);
 
-namespace
+static UObject* QueryOwnerOf(void* QueryInstance)
 {
-    constexpr size_t GoalInfoSize = sizeof(FFortAIAssignmentGoalInfo::GoalInfo);
-
-    UObject* QueryOwnerOf(void* QueryInstance)
+    if (Natives::FEnvQueryInstance_Owner < 0)
     {
-        if (Natives::FEnvQueryInstance_Owner < 0)
-        {
-            return nullptr;
-        }
-        return reinterpret_cast<const FWeakObjectPtr*>(static_cast<uint8_t*>(QueryInstance) + Natives::FEnvQueryInstance_Owner)->Get();
+        return nullptr;
+    }
+    return reinterpret_cast<const FWeakObjectPtr*>(static_cast<uint8_t*>(QueryInstance) + Natives::FEnvQueryInstance_Owner)->Get();
+}
+
+static void AddAssignmentGoals(TArray<FFortAIAssignmentGoalInfo>& Goals, UObject* Assignment)
+{
+    if (!Assignment || Natives::UFortAIAssignment_Goals < 0)
+    {
+        return;
     }
 
-    void AddAssignmentGoals(TArray<FFortAIAssignmentGoalInfo>& Goals, UObject* Assignment)
+    const FScriptArray& AssignmentGoals = *reinterpret_cast<const FScriptArray*>(reinterpret_cast<uint8_t*>(Assignment) + Natives::UFortAIAssignment_Goals);
+    const int32_t GoalSize = FFortAIGoal::StaticStruct()->GetStructureSize();
+    for (int32_t Index = 0; Index < AssignmentGoals.Num(); ++Index)
     {
-        if (!Assignment || Natives::UFortAIAssignment_Goals < 0)
-        {
-            return;
-        }
-
-        const FScriptArray& AssignmentGoals = *reinterpret_cast<const FScriptArray*>(reinterpret_cast<uint8_t*>(Assignment) + Natives::UFortAIAssignment_Goals);
-        const int32_t GoalSize = FFortAIGoal::StaticStruct()->GetStructureSize();
-        for (int32_t Index = 0; Index < AssignmentGoals.Num(); ++Index)
-        {
-            FFortAIAssignmentGoalInfo Item;
-            FMemory::Memcpy(Item.GoalInfo, static_cast<const uint8_t*>(AssignmentGoals.GetData()) + static_cast<size_t>(Index) * GoalSize, GoalInfoSize);
-            Item.Assignment = Assignment;
-            Goals.Add(Item);
-        }
+        FFortAIAssignmentGoalInfo Item;
+        FMemory::Memcpy(Item.GoalInfo, static_cast<const uint8_t*>(AssignmentGoals.GetData()) + static_cast<size_t>(Index) * GoalSize, GoalInfoSize);
+        Item.Assignment = Assignment;
+        Goals.Add(Item);
     }
+}
 
-    void SetGoalContext(void* ContextData, const TArray<FFortAIAssignmentGoalInfo>& Goals)
-    {
-        Natives::UFortQueryItemType_Goal_SetContextHelper(ContextData, reinterpret_cast<const FScriptArray&>(Goals));
-    }
+static void SetGoalContext(void* ContextData, const TArray<FFortAIAssignmentGoalInfo>& Goals)
+{
+    Natives::UFortQueryItemType_Goal_SetContextHelper(ContextData, reinterpret_cast<const FScriptArray&>(Goals));
 }
 
 void UFortQueryContext_EncounterPrimaryAssignmentGoals::ProvideContext(void* QueryInstance, void* ContextData) const
@@ -165,12 +159,12 @@ void UFortQueryContext_AllGoals::ProvideContext(void* QueryInstance, void* Conte
 
     // Core's diagnostics: what a pawn class's all-goals context held, once per pawn class and outcome.
     static TSet<FString> Logged;
-    const std::wstring PawnClass = Pawn ? reinterpret_cast<UObject*>(Pawn)->GetClass()->GetName().ToStdString() : std::wstring(L"none");
-    const FString LogKey(PawnClass + (Goals.Num() ? L"|some" : L"|none"));
+    const FString PawnClass = Pawn ? reinterpret_cast<UObject*>(Pawn)->GetClass()->GetName() : FString(L"none");
+    const FString LogKey = PawnClass + (Goals.Num() ? L"|some" : L"|none");
     if (Logged.Num() < 200 && !Logged.Contains(LogKey))
     {
         Logged.Add(LogKey);
-        Log::Info(L"UFortQueryContext_AllGoals: {}'s goal context: {} goals from its encounter's and the world's assignments", PawnClass, Goals.Num());
+        Log::Info(L"UFortQueryContext_AllGoals: {}'s goal context: {} goals from its encounter's and the world's assignments", *PawnClass, Goals.Num());
     }
 #endif
 }

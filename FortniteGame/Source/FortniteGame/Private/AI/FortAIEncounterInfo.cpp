@@ -18,9 +18,9 @@ namespace
         float DifficultyLevel = 0.0f;
         FGameplayTagContainer EnemyTags;
     };
-
-    FSpawnGroupUpgradeCapture* Capture = nullptr;
 }
+
+static FSpawnGroupUpgradeCapture* Capture = nullptr;
 
 bool FFortEncounterSettings::InjectOverrideCategory(UClass* OptionClass)
 {

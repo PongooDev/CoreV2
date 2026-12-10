@@ -354,7 +354,7 @@ void FCoreTickFunction::ExecuteTickThunk(uint8_t* This, float DeltaTime, int32_t
 FString* FCoreTickFunction::DiagnosticMessageThunk(uint8_t* This, FString* Result)
 {
     // A virtual returning FString: the caller's buffer comes after this, and is returned.
-    return new (Result) FString(OwnerOf(This)->DiagnosticMessage().c_str());
+    return new (Result) FString(OwnerOf(This)->DiagnosticMessage());
 }
 
 bool FCoreTickFunction::Initialize()

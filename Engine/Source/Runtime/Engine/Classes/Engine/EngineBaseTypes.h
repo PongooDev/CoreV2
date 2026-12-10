@@ -114,7 +114,7 @@ public:
     // What the tick does each frame (Epic's ExecuteTick(DeltaTime, TickType, CurrentThread, MyCompletionGraphEvent)).
     virtual void ExecuteTick(float DeltaTime) = 0;
     // What the engine's tick reports name it by (dumpticks).
-    virtual std::wstring DiagnosticMessage() const = 0;
+    virtual FString DiagnosticMessage() const = 0;
 
 private:
     static void ExecuteTickThunk(uint8_t* This, float DeltaTime, int32_t TickType, int32_t CurrentThread, const void* MyCompletionGraphEvent);

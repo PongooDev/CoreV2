@@ -1,7 +1,5 @@
 #pragma once
 
-#include <chrono>
-
 #include "Athena/AI/CoreAthenaBotController.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Math/Vector.h"
@@ -13,8 +11,8 @@
 #include "Containers/UnrealString.h"
 
 #include <cstdint>
+// std::unique_ptr: the bots and the manager (Core has no TUniquePtr yet).
 #include <memory>
-#include <string>
 
 class ABuildingContainer;
 class AController;
@@ -80,7 +78,7 @@ struct FCoreAthenaBotLandingSpot
 {
     FVector Location;
     float Radius = 6000.0f;
-    std::wstring Name;
+    FString Name;
     float Loot = 0.0f;
     int32_t Bots = 0;
 };
@@ -106,7 +104,7 @@ public:
     FCoreAthenaBotManager* Target = nullptr;
 
     void ExecuteTick(float DeltaTime) override;
-    std::wstring DiagnosticMessage() const override;
+    FString DiagnosticMessage() const override;
 };
 
 class FCoreAthenaBotManager
@@ -190,7 +188,7 @@ public:
     // The map marker a player teammate of the bot placed (AFortPlayerStateAthena::MapIndicatorPos, the squad's marker on
     // the map and compass: in a large team game, a player of the bot's squad), the one nearest the bot when several
     // have one: its world X and Y, and the player's name. False when none has one.
-    bool GetSquadMapMarker(const FCoreAthenaBotController* Bot, const FVector& From, FVector& OutLocation, std::wstring& OutPlayer) const;
+    bool GetSquadMapMarker(const FCoreAthenaBotController* Bot, const FVector& From, FVector& OutLocation, FString& OutPlayer) const;
     // A teammate standing, as the game counts one for DBNO: any pawn on the bot's team (not just its squad), a bot's or a
     // player's, neither down nor dead.
     bool HasStandingTeammate(const FCoreAthenaBotController* Bot) const;
@@ -350,14 +348,15 @@ private:
         int32_t Assets = 0;
         float StartTime = 0.0f;
         // When it was asked for, and when its last load finished (for the first bots' log line).
-        std::chrono::steady_clock::time_point Started;
-        std::chrono::steady_clock::time_point Loaded;
+        // FPlatformTime::Seconds.
+        double Started = 0.0;
+        double Loaded = 0.0;
     };
     struct FAsyncLoadRequest
     {
         // The loadout it is for (0: the bots' shared assets, PreloadBotAssets).
         int32_t LoadoutId = 0;
-        std::wstring Path;
+        FString Path;
         // An outfit's specialization: its character parts load next.
         bool bSpecialization = false;
         // Kept loaded for good (the emotes' montages, as the emotes are), not just for the match.
@@ -367,7 +366,7 @@ private:
     static void AddAsyncLoadHandler();
     DECLARE_FUNCTION(execHandleBotAsyncLoadComplete);
     // Asks for Path in the background (one already loaded is only held). False when it couldn't be asked for.
-    bool RequestAsyncLoad(int32_t LoadoutId, const std::wstring& Path, bool bSpecialization, bool bKeepLoaded);
+    bool RequestAsyncLoad(int32_t LoadoutId, const FString& Path, bool bSpecialization, bool bKeepLoaded);
     void HandleAsyncLoadComplete(int32_t RequestId);
     // A loaded asset the match's bots will use: rooted until the manager goes (or for good, bKeepLoaded), so no collection
     // frees it between its load and its use.
@@ -534,7 +533,8 @@ private:
     float DropEndTime = 0.0f;
     bool bHasNavigation = false;
     bool bNavigationTried = false;
-    std::chrono::steady_clock::time_point LastFrameStart;
+    // FPlatformTime::Seconds; 0 before the first frame.
+    double LastFrameStart = 0.0;
     double FrameMsSum = 0.0;
     double FrameMsMax = 0.0;
     // The process's reads and page faults at the last frame's start, and during the summary window's slowest frame (#427).
@@ -556,7 +556,7 @@ private:
     double BotsMsMax = 0.0;
     double LootRefreshMsMax = 0.0;
     double BotTickMsMax = 0.0;
-    std::wstring SlowestBotTick;
+    FString SlowestBotTick;
     TMap<UFortWeaponItemDefinition*, bool> GunDefinitions;
     struct FBotHit
     {

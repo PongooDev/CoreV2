@@ -28,6 +28,8 @@
 #include "GameplayCueInterface.h"
 #include "GameplayTagContainer.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/CString.h"
 #include "Athena/FortAthenaLowGravZone.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -71,6 +73,7 @@
 #include "Player/FortCheatManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "Templates/UnrealTemplate.h"
 #include "TimerManager.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
@@ -80,25 +83,26 @@
 #include "Weapons/FortWeapon.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <format>
+// std::map and std::unique_ptr: GetWeaponInfo's and GetConsumableInfo's caches (see there; Core has no TUniquePtr yet).
+#include <map>
+#include <memory>
+
+// The ability an emote plays through: UGameDataCosmetics' from 10.10 (CL-7955722), UFortGameData's before (from 1.8).
+// Null on 1.7.2, which has none.
+static TAssetSubclassOf<UGameplayAbility>* EmoteGameplayAbility()
+{
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    if (UGameDataCosmetics* GameDataCosmetics = AssetManager.GetGameDataCosmetics())
+    {
+        return &GameDataCosmetics->GetMember_EmoteGameplayAbility();
+    }
+    UFortGameData* GameData = UFortGameData::HasEmoteGameplayAbility() ? AssetManager.GetGameData() : nullptr;
+    return GameData ? &GameData->GetMember_EmoteGameplayAbility() : nullptr;
+}
 
 namespace
 {
-    // The ability an emote plays through: UGameDataCosmetics' from 10.10 (CL-7955722), UFortGameData's before (from 1.8).
-    // Null on 1.7.2, which has none.
-    TAssetSubclassOf<UGameplayAbility>* EmoteGameplayAbility()
-    {
-        UFortAssetManager& AssetManager = UFortAssetManager::Get();
-        if (UGameDataCosmetics* GameDataCosmetics = AssetManager.GetGameDataCosmetics())
-        {
-            return &GameDataCosmetics->GetMember_EmoteGameplayAbility();
-        }
-        UFortGameData* GameData = UFortGameData::HasEmoteGameplayAbility() ? AssetManager.GetGameData() : nullptr;
-        return GameData ? &GameData->GetMember_EmoteGameplayAbility() : nullptr;
-    }
-
     // One step of a bot's update for its slow-update line (#427): the game's code run on what the bot does, timed with
     // the bytes the server read from the game's files meanwhile. A step inside another (an equip inside a pickup) counts
     // its own and is taken out of the outer one's. Steps are on the game thread, one at a time.
@@ -106,7 +110,7 @@ namespace
     {
     public:
         FBotUpdateStep(FCoreAthenaBotController& InBot, const wchar_t* InKind, const UObject* InSubject)
-            : Bot(InBot), Kind(InKind), Subject(InSubject), Parent(Current), Start(std::chrono::steady_clock::now()), IoStart(FCoreAthenaBotManager::ProcessIo())
+            : Bot(InBot), Kind(InKind), Subject(InSubject), Parent(Current), Start(FPlatformTime::Seconds()), IoStart(FCoreAthenaBotManager::ProcessIo())
         {
             Current = this;
         }
@@ -120,260 +124,263 @@ namespace
         const wchar_t* Kind;
         const UObject* Subject;
         FBotUpdateStep* Parent;
-        std::chrono::steady_clock::time_point Start;
+        double Start;
         FCoreAthenaBotManager::FProcessIo IoStart;
         double ChildMs = 0.0;
         FCoreAthenaBotManager::FProcessIo ChildIo;
     };
+}
 
-    // Runs Function as one update step of Bot's (FBotUpdateStep) and returns what it returns.
-    template <class TFunction>
-    auto TimedStep(FCoreAthenaBotController& Bot, const wchar_t* Kind, const void* Subject, TFunction&& Function)
+// Runs Function as one update step of Bot's (FBotUpdateStep) and returns what it returns.
+template <class TFunction>
+static auto TimedStep(FCoreAthenaBotController& Bot, const wchar_t* Kind, const void* Subject, TFunction&& Function)
+{
+    FBotUpdateStep Step(Bot, Kind, static_cast<const UObject*>(Subject));
+    return Function();
+}
+
+// An asset the bots keep a pointer to across garbage collections and matches (an outfit, emote, weapon or class):
+// rooted, so the collector never frees it under Core's caches, the map reload after a match included. Every static
+// pointer to a /Game/ asset or class needs it (#447: 9.10's MakeOutgoingSpec, 0x8A80E9, read a freed
+// GE_Melee_GenericDamage_C in the second match). Never a world's object: a rooted one would keep its world alive.
+template <class T>
+static T* KeepLoaded(T* Asset)
+{
+    UObject* Object = reinterpret_cast<UObject*>(Asset);
+    if (Object && !Object->IsRooted())
     {
-        FBotUpdateStep Step(Bot, Kind, static_cast<const UObject*>(Subject));
-        return Function();
+        Object->AddToRoot();
     }
+    return Asset;
+}
 
-    // An asset the bots keep a pointer to across garbage collections and matches (an outfit, emote, weapon or class):
-    // rooted, so the collector never frees it under Core's caches, the map reload after a match included. Every static
-    // pointer to a /Game/ asset or class needs it (#447: 9.10's MakeOutgoingSpec, 0x8A80E9, read a freed
-    // GE_Melee_GenericDamage_C in the second match). Never a world's object: a rooted one would keep its world alive.
-    template <class T>
-    T* KeepLoaded(T* Asset)
+// A soft reference's path, once in OutPaths, for loading ahead (FCoreAthenaBotManager's background loads).
+static void AddSoftPath(const FStringAssetReference& Reference, TArray<FString>& OutPaths)
+{
+    if (!Reference.IsValid())
     {
-        UObject* Object = reinterpret_cast<UObject*>(Asset);
-        if (Object && !Object->IsRooted())
-        {
-            Object->AddToRoot();
-        }
-        return Asset;
+        return;
     }
+    OutPaths.AddUnique(Reference.ToString());
+}
 
-    // A soft reference's path, once in OutPaths, for loading ahead (FCoreAthenaBotManager's background loads).
-    void AddSoftPath(const FStringAssetReference& Reference, TArray<std::wstring>& OutPaths)
+// The paths of Object's soft object or class member Name (TSoftObjectPtr, TSoftClassPtr, or an array of them), read
+// through its property: nothing where the build's class has no such member.
+static void AddSoftMemberPaths(UObject* Object, const wchar_t* Name, TArray<FString>& OutPaths)
+{
+    UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    if (!Property)
     {
-        if (!Reference.IsValid())
+        return;
+    }
+    const size_t SoftSize = sizeof(TAssetPtr<UObject>) + (ObjectLayout::Current.bSoftObjectPaths ? Reflection::SoftPathGrowth<TAssetPtr<UObject>> : 0);
+    const uint8_t* Value = reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal();
+    if (Property->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty))
+    {
+        UProperty* Inner = static_cast<UArrayProperty*>(Property)->Inner;
+        if (!Inner || static_cast<size_t>(Inner->ElementSize) != SoftSize)
         {
             return;
         }
-        OutPaths.AddUnique(Reference.ToString().ToStdString());
+        const TArray<TAssetPtr<UObject>>& Elements = *reinterpret_cast<const TArray<TAssetPtr<UObject>>*>(Value);
+        for (int32_t Index = 0; Index < Elements.Num(); ++Index)
+        {
+            AddSoftPath(SoftElementAt(Elements, Index).ToStringReference(), OutPaths);
+        }
+        return;
     }
-
-    // The paths of Object's soft object or class member Name (TSoftObjectPtr, TSoftClassPtr, or an array of them), read
-    // through its property: nothing where the build's class has no such member.
-    void AddSoftMemberPaths(UObject* Object, const wchar_t* Name, TArray<std::wstring>& OutPaths)
+    if (static_cast<size_t>(Property->ElementSize) == SoftSize)
     {
-        UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        if (!Property)
-        {
-            return;
-        }
-        const size_t SoftSize = sizeof(TAssetPtr<UObject>) + (ObjectLayout::Current.bSoftObjectPaths ? Reflection::SoftPathGrowth<TAssetPtr<UObject>> : 0);
-        const uint8_t* Value = reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal();
-        if (Property->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty))
-        {
-            UProperty* Inner = static_cast<UArrayProperty*>(Property)->Inner;
-            if (!Inner || static_cast<size_t>(Inner->ElementSize) != SoftSize)
-            {
-                return;
-            }
-            const TArray<TAssetPtr<UObject>>& Elements = *reinterpret_cast<const TArray<TAssetPtr<UObject>>*>(Value);
-            for (int32_t Index = 0; Index < Elements.Num(); ++Index)
-            {
-                AddSoftPath(SoftElementAt(Elements, Index).ToStringReference(), OutPaths);
-            }
-            return;
-        }
-        if (static_cast<size_t>(Property->ElementSize) == SoftSize)
-        {
-            AddSoftPath(reinterpret_cast<const TAssetPtr<UObject>*>(Value)->ToStringReference(), OutPaths);
-        }
+        AddSoftPath(reinterpret_cast<const TAssetPtr<UObject>*>(Value)->ToStringReference(), OutPaths);
     }
+}
 
-    // The engine's online interface (UOnlineEngineInterface::Get(): its one OnlineEngineInterfaceImpl object).
-    UObject* OnlineEngineInterface()
+// The engine's online interface (UOnlineEngineInterface::Get(): its one OnlineEngineInterfaceImpl object).
+static UObject* OnlineEngineInterface()
+{
+    static FWeakObjectPtr Cached;
+    if (UObject* Interface = Cached.Get())
     {
-        static FWeakObjectPtr Cached;
-        if (UObject* Interface = Cached.Get())
-        {
-            return Interface;
-        }
-        static UClass* InterfaceClass = FindObject<UClass>(nullptr, L"/Script/Engine.OnlineEngineInterface");
-        for (TObjectIterator<UObject> It; It && InterfaceClass; ++It)
-        {
-            if ((*It)->IsA(InterfaceClass))
-            {
-                Cached = FWeakObjectPtr(*It);
-                return *It;
-            }
-        }
-        return nullptr;
+        return Interface;
     }
-
-    // A player's id, which its connection brings and its login gives its player state (AGameModeBase::InitNewPlayer's
-    // SetUniqueId): made the way a connection's replicated id is, by the online interface's CreateUniquePlayerId. A
-    // client keeps the names of the other players by their ids (AFortPlayerState::SetPlayerName, 3.1 0xEAC480, files the
-    // name under UniqueId; GetPlayerNameCustom, 0xE974E0, reads it back from there), so bots without one all shared one
-    // name on clients. Id is never an account id (not hex), so match results and rewards pass bots by.
-    bool AssignUniqueId(APlayerState* State, const std::wstring& Id)
+    static UClass* InterfaceClass = FindObject<UClass>(nullptr, L"/Script/Engine.OnlineEngineInterface");
+    for (TObjectIterator<UObject> It; It && InterfaceClass; ++It)
     {
-        FUniqueNetIdRepl& UniqueId = State->UniqueId;
-        // FUniqueNetIdWrapper: its vtable, then the TSharedPtr<const FUniqueNetId> (object, reference controller).
-        void** SharedPtr = reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(&UniqueId) + sizeof(void*));
-        UObject* Interface = SharedPtr[0] ? nullptr : OnlineEngineInterface();
-        if (!Interface || !Finder::ResolveCreateUniquePlayerIdLive(*reinterpret_cast<void* const* const*>(Interface)))
+        if ((*It)->IsA(InterfaceClass))
         {
-            return false;
+            Cached = FWeakObjectPtr(*It);
+            return *It;
         }
-        void* Made[2] = {};
-        const FString IdString(Id.c_str());
-        // UE 4.20's Type (NAME_None: the default online subsystem, whose ids the players have); 4.19's takes Str alone and
-        // leaves r9 be.
-        const FName Type = NAME_None;
-        CallVirtual<void**>(Interface, Natives::UOnlineEngineInterface_CreateUniquePlayerIdIndex, Made, &IdString, Type);
-        if (!Made[0])
-        {
-            return false;
-        }
-        // The new id's one reference moves into the player state's.
-        SharedPtr[0] = Made[0];
-        SharedPtr[1] = Made[1];
-        return UniqueId.IsValid();
     }
+    return nullptr;
+}
 
-    // What a trap's trigger filter (FFortTargetFilter, 3.1 0x842D20) reads of a bot's pawn, once a match: its team
-    // through the game's own team lookup (UFortKismetLibrary::GetActorTeam; friends are passed by: AFortGameStateZone's
-    // 0xB880E0 compares the teams), and whether it can be damaged (the Damageable filter wants bCanBeDamaged).
-    void LogTrapTargeting(AFortPlayerPawnAthena* Pawn)
+// A player's id, which its connection brings and its login gives its player state (AGameModeBase::InitNewPlayer's
+// SetUniqueId): made the way a connection's replicated id is, by the online interface's CreateUniquePlayerId. A
+// client keeps the names of the other players by their ids (AFortPlayerState::SetPlayerName, 3.1 0xEAC480, files the
+// name under UniqueId; GetPlayerNameCustom, 0xE974E0, reads it back from there), so bots without one all shared one
+// name on clients. Id is never an account id (not hex), so match results and rewards pass bots by.
+static bool AssignUniqueId(APlayerState* State, const FString& Id)
+{
+    FUniqueNetIdRepl& UniqueId = State->UniqueId;
+    // FUniqueNetIdWrapper: its vtable, then the TSharedPtr<const FUniqueNetId> (object, reference controller).
+    void** SharedPtr = reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(&UniqueId) + sizeof(void*));
+    UObject* Interface = SharedPtr[0] ? nullptr : OnlineEngineInterface();
+    if (!Interface || !Finder::ResolveCreateUniquePlayerIdLive(*reinterpret_cast<void* const* const*>(Interface)))
     {
-        static int32_t Logged = 0;
-        static UFunction* GetActorTeam = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortKismetLibrary:GetActorTeam");
-        static UClass* Library = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortKismetLibrary");
-        if (Logged >= 2 || !Pawn || !GetActorTeam || !Library)
-        {
-            return;
-        }
-        ++Logged;
-        Reflection::FParams Params(GetActorTeam, true);
-        uint8_t Team = 0xFF;
-        if (Params.Set(L"Actor", reinterpret_cast<AActor*>(Pawn)) && Params.Call(Library->GetDefaultObject()))
-        {
-            Team = Params.Take<uint8_t>(L"ReturnValue");
-        }
-        APlayerState* State = static_cast<APlayerState*>(Pawn->PlayerState);
-        AFortPlayerStateAthena* AthenaState = State ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State)) : nullptr;
-        Log::Info(L"Battle Royale bots: {}'s team for the game (traps' filter): {}, its player state's {}, can be damaged {}", reinterpret_cast<UObject*>(Pawn)->GetName().ToStdString(), static_cast<int32_t>(Team),
-            AthenaState ? static_cast<int32_t>(static_cast<uint8_t>(AthenaState->TeamIndex)) : -1, static_cast<bool>(Pawn->bCanBeDamaged));
+        return false;
     }
-
-    // -CoreBotHotDrop (testing): everyone lands around the first bot's spot, one per match.
-    FVector HotDrop;
-    bool bHasHotDrop = false;
-    // The fire cue each weapon ability sends (the abilities are the match's).
-    TMap<const UObject*, FName> CueTags;
-    // The impact cue each weapon ability sends with a shot's hit (its EffectContainers' ImpactCues).
-    TMap<const UObject*, FName> ImpactCueTags;
-
-    // The weapon's fire ability: the spec the bot's ability system has for its PrimaryAbilitySpecHandle, or, for a weapon
-    // whose ability the bot's ability system wasn't given (no spec for its handle), the weapon data's PrimaryFireAbility
-    // default, which sends the same cues (CoreV2 #252: the bots' guns made no sound when the spec lookup failed, as no cue
-    // went out at all).
-    const UObject* WeaponFireAbilityOf(AFortPlayerPawnAthena* Pawn, AFortWeapon* Weapon)
+    void* Made[2] = {};
+    const FString& IdString = Id;
+    // UE 4.20's Type (NAME_None: the default online subsystem, whose ids the players have); 4.19's takes Str alone and
+    // leaves r9 be.
+    const FName Type = NAME_None;
+    CallVirtual<void**>(Interface, Natives::UOnlineEngineInterface_CreateUniquePlayerIdIndex, Made, &IdString, Type);
+    if (!Made[0])
     {
-        UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
-        FGameplayAbilitySpec* Spec = AbilitySystem && Weapon && AFortWeapon::HasPrimaryAbilitySpecHandle() ? AbilitySystem->FindAbilitySpecFromHandle(Weapon->PrimaryAbilitySpecHandle) : nullptr;
-        const UObject* Ability = Spec ? reinterpret_cast<const UObject*>(static_cast<UGameplayAbility*>(Spec->Ability)) : nullptr;
-        if (!Ability && Weapon)
-        {
-            UObject* Definition = reinterpret_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData));
-            UProperty* AbilityProperty = Definition ? Definition->GetClass()->FindPropertyByName(FName(L"PrimaryFireAbility", FNAME_Find)) : nullptr;
-            UClass* AbilityClass = AbilityProperty ? reinterpret_cast<TAssetSubclassOf<UObject>*>(reinterpret_cast<uint8_t*>(Definition) + AbilityProperty->GetOffset_ForInternal())->LoadSynchronous() : nullptr;
-            Ability = AbilityClass ? AbilityClass->GetDefaultObject() : nullptr;
-        }
-        return Ability;
+        return false;
     }
+    // The new id's one reference moves into the player state's.
+    SharedPtr[0] = Made[0];
+    SharedPtr[1] = Made[1];
+    return UniqueId.IsValid();
+}
 
-    // AFortWeaponRanged::bPersistentFireFX (its ShouldUsePersistentFireFX, 3.3 0xFE1490, reads it): the weapon's fire
-    // effects loop while its fire cue is active instead of playing once per executed cue.
-    bool UsesPersistentFireFX(AFortWeapon* Weapon)
+// What a trap's trigger filter (FFortTargetFilter, 3.1 0x842D20) reads of a bot's pawn, once a match: its team
+// through the game's own team lookup (UFortKismetLibrary::GetActorTeam; friends are passed by: AFortGameStateZone's
+// 0xB880E0 compares the teams), and whether it can be damaged (the Damageable filter wants bCanBeDamaged).
+static void LogTrapTargeting(AFortPlayerPawnAthena* Pawn)
+{
+    static int32_t Logged = 0;
+    static UFunction* GetActorTeam = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortKismetLibrary:GetActorTeam");
+    static UClass* Library = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortKismetLibrary");
+    if (Logged >= 2 || !Pawn || !GetActorTeam || !Library)
     {
-        static UClass* RangedClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponRanged");
-        static UBoolProperty* PersistentProperty = RangedClass ? static_cast<UBoolProperty*>(RangedClass->FindPropertyByName(FName(L"bPersistentFireFX", FNAME_Find))) : nullptr;
-        UObject* Object = reinterpret_cast<UObject*>(Weapon);
-        return PersistentProperty && Object && Object->IsA(RangedClass) && PersistentProperty->GetPropertyValue_InContainer(Object);
+        return;
     }
-
-    // One of the pawn's gameplay cue multicasts (its IAbilitySystemReplicationProxyInterface), by name, from the pawn's
-    // class: AFortPlayerPawnAthena declares them up to 5.30 and 5.40 moved them to AFortPawn
-    // (FortPawn:NetMulticast_InvokeGameplayCueExecuted_WithParams, FortPawn:NetMulticast_Athena_BatchedDamageCues). The
-    // FortPlayerPawnAthena path found nothing on 5.40, so the bots' shots sent no cue there at all: no sound, no muzzle
-    // flash, no tracer (CoreV2 #392).
-    UFunction* PawnCueMulticast(AFortPlayerPawnAthena* Pawn, const wchar_t* Name)
+    ++Logged;
+    Reflection::FParams Params(GetActorTeam, true);
+    uint8_t Team = 0xFF;
+    if (Params.Set(L"Actor", reinterpret_cast<AActor*>(Pawn)) && Params.Call(Library->GetDefaultObject()))
     {
-        const UObject* Object = reinterpret_cast<const UObject*>(Pawn);
-        return Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr;
+        Team = Params.Take<uint8_t>(L"ReturnValue");
     }
+    APlayerState* State = static_cast<APlayerState*>(Pawn->PlayerState);
+    AFortPlayerStateAthena* AthenaState = State ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State)) : nullptr;
+    Log::Info(L"Battle Royale bots: {}'s team for the game (traps' filter): {}, its player state's {}, can be damaged {}", *reinterpret_cast<UObject*>(Pawn)->GetName(), static_cast<int32_t>(Team),
+        AthenaState ? static_cast<int32_t>(static_cast<uint8_t>(AthenaState->TeamIndex)) : -1, static_cast<bool>(Pawn->bCanBeDamaged));
+}
 
-    // A weapon fire cue's FGameplayCueParameters as the fire ability fills them: the pawn as instigator, the weapon as
-    // causer, its item definition as source, the shot's end as location.
-    void FillWeaponCueParameters(uint8_t* CueParameters, AFortPlayerPawnAthena* Pawn, AFortWeapon* Weapon, const FVector& ImpactLocation)
+// -CoreBotHotDrop (testing): everyone lands around the first bot's spot, one per match.
+static FVector HotDrop;
+static bool bHasHotDrop = false;
+// The fire cue each weapon ability sends (the abilities are the match's).
+static TMap<const UObject*, FName> CueTags;
+// The impact cue each weapon ability sends with a shot's hit (its EffectContainers' ImpactCues).
+static TMap<const UObject*, FName> ImpactCueTags;
+
+// The weapon's fire ability: the spec the bot's ability system has for its PrimaryAbilitySpecHandle, or, for a weapon
+// whose ability the bot's ability system wasn't given (no spec for its handle), the weapon data's PrimaryFireAbility
+// default, which sends the same cues (CoreV2 #252: the bots' guns made no sound when the spec lookup failed, as no cue
+// went out at all).
+static const UObject* WeaponFireAbilityOf(AFortPlayerPawnAthena* Pawn, AFortWeapon* Weapon)
+{
+    UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
+    FGameplayAbilitySpec* Spec = AbilitySystem && Weapon && AFortWeapon::HasPrimaryAbilitySpecHandle() ? AbilitySystem->FindAbilitySpecFromHandle(Weapon->PrimaryAbilitySpecHandle) : nullptr;
+    const UObject* Ability = Spec ? reinterpret_cast<const UObject*>(static_cast<UGameplayAbility*>(Spec->Ability)) : nullptr;
+    if (!Ability && Weapon)
     {
-        static UScriptStruct* CueParametersStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayCueParameters");
-        if (!CueParameters || !CueParametersStruct || !Weapon)
-        {
-            return;
-        }
-        const auto Field = [CueParameters](const wchar_t* Name) -> uint8_t*
-        {
-            UProperty* Property = CueParametersStruct->FindPropertyByName(FName(Name, FNAME_Find));
-            return Property ? CueParameters + Property->GetOffset_ForInternal() : nullptr;
-        };
-        if (uint8_t* Instigator = Field(L"Instigator"))
-        {
-            *reinterpret_cast<TWeakObjectPtr<UObject>*>(Instigator) = reinterpret_cast<UObject*>(Pawn);
-        }
-        if (uint8_t* Causer = Field(L"EffectCauser"))
-        {
-            *reinterpret_cast<TWeakObjectPtr<UObject>*>(Causer) = reinterpret_cast<UObject*>(Weapon);
-        }
-        if (uint8_t* Source = Field(L"SourceObject"))
-        {
-            *reinterpret_cast<TWeakObjectPtr<UObject>*>(Source) = reinterpret_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData));
-        }
-        if (uint8_t* Location = Field(L"Location"))
-        {
-            *reinterpret_cast<FVector*>(Location) = ImpactLocation;
-        }
+        UObject* Definition = reinterpret_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData));
+        UProperty* AbilityProperty = Definition ? Definition->GetClass()->FindPropertyByName(FName(L"PrimaryFireAbility", FNAME_Find)) : nullptr;
+        UClass* AbilityClass = AbilityProperty ? reinterpret_cast<TAssetSubclassOf<UObject>*>(reinterpret_cast<uint8_t*>(Definition) + AbilityProperty->GetOffset_ForInternal())->LoadSynchronous() : nullptr;
+        Ability = AbilityClass ? AbilityClass->GetDefaultObject() : nullptr;
     }
+    return Ability;
+}
 
-    // A weapon hit's effect context (FFortGameplayEffectContext, behind an FGameplayEffectContextHandle) as a player's shot
-    // has it: the weapon as the damage source, whose stats row the damage execution reads (UFortDamageFormulaExecution
-    // Calculation, 3.1 0xC49090: a context without one deals 0), the pawn as instigator and the weapon as causer. The bot's
-    // ability system is its player state's, so the ability system's own context names the player state, and the victim's
-    // damage cue (AFortPawn::GameplayCue_Damage, 3.1 0xDECD40) reads the instigator as a pawn: its controller and its
-    // location for the hit's direction.
-    bool SetWeaponShotContext(void* ContextHandle, AFortPlayerPawnAthena* Pawn, AFortWeapon* Weapon)
+// AFortWeaponRanged::bPersistentFireFX (its ShouldUsePersistentFireFX, 3.3 0xFE1490, reads it): the weapon's fire
+// effects loop while its fire cue is active instead of playing once per executed cue.
+static bool UsesPersistentFireFX(AFortWeapon* Weapon)
+{
+    static UClass* RangedClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponRanged");
+    static UBoolProperty* PersistentProperty = RangedClass ? static_cast<UBoolProperty*>(RangedClass->FindPropertyByName(FName(L"bPersistentFireFX", FNAME_Find))) : nullptr;
+    UObject* Object = reinterpret_cast<UObject*>(Weapon);
+    return PersistentProperty && Object && Object->IsA(RangedClass) && PersistentProperty->GetPropertyValue_InContainer(Object);
+}
+
+// One of the pawn's gameplay cue multicasts (its IAbilitySystemReplicationProxyInterface), by name, from the pawn's
+// class: AFortPlayerPawnAthena declares them up to 5.30 and 5.40 moved them to AFortPawn
+// (FortPawn:NetMulticast_InvokeGameplayCueExecuted_WithParams, FortPawn:NetMulticast_Athena_BatchedDamageCues). The
+// FortPlayerPawnAthena path found nothing on 5.40, so the bots' shots sent no cue there at all: no sound, no muzzle
+// flash, no tracer (CoreV2 #392).
+static UFunction* PawnCueMulticast(AFortPlayerPawnAthena* Pawn, const wchar_t* Name)
+{
+    const UObject* Object = reinterpret_cast<const UObject*>(Pawn);
+    return Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr;
+}
+
+// A weapon fire cue's FGameplayCueParameters as the fire ability fills them: the pawn as instigator, the weapon as
+// causer, its item definition as source, the shot's end as location.
+static void FillWeaponCueParameters(uint8_t* CueParameters, AFortPlayerPawnAthena* Pawn, AFortWeapon* Weapon, const FVector& ImpactLocation)
+{
+    static UScriptStruct* CueParametersStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayCueParameters");
+    if (!CueParameters || !CueParametersStruct || !Weapon)
     {
-        static UScriptStruct* FortContext = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.FortGameplayEffectContext");
-        static UProperty* DamageSourceProperty = FortContext ? FortContext->FindPropertyByName(FName(L"DamageSourceObject", FNAME_Find)) : nullptr;
-        static UProperty* InstigatorProperty = FortContext ? FortContext->FindPropertyByName(FName(L"Instigator", FNAME_Find)) : nullptr;
-        static UProperty* CauserProperty = FortContext ? FortContext->FindPropertyByName(FName(L"EffectCauser", FNAME_Find)) : nullptr;
-        // Its shared FGameplayEffectContext follows the handle's vtable. The ability system globals make Fortnite's
-        // context (UFortAbilitySystemGlobals::AllocGameplayEffectContext, 0xC8 bytes on 3.1).
-        uint8_t* ContextData = ContextHandle ? static_cast<uint8_t**>(ContextHandle)[1] : nullptr;
-        if (!ContextData || !DamageSourceProperty || !Weapon)
-        {
-            return false;
-        }
-        *reinterpret_cast<FWeakObjectPtr*>(ContextData + DamageSourceProperty->GetOffset_ForInternal()) = reinterpret_cast<UObject*>(Weapon);
-        if (InstigatorProperty && CauserProperty)
-        {
-            *reinterpret_cast<FWeakObjectPtr*>(ContextData + InstigatorProperty->GetOffset_ForInternal()) = reinterpret_cast<UObject*>(Pawn);
-            *reinterpret_cast<FWeakObjectPtr*>(ContextData + CauserProperty->GetOffset_ForInternal()) = reinterpret_cast<UObject*>(Weapon);
-        }
-        return true;
+        return;
     }
+    const auto Field = [CueParameters](const wchar_t* Name) -> uint8_t*
+    {
+        UProperty* Property = CueParametersStruct->FindPropertyByName(FName(Name, FNAME_Find));
+        return Property ? CueParameters + Property->GetOffset_ForInternal() : nullptr;
+    };
+    if (uint8_t* Instigator = Field(L"Instigator"))
+    {
+        *reinterpret_cast<TWeakObjectPtr<UObject>*>(Instigator) = reinterpret_cast<UObject*>(Pawn);
+    }
+    if (uint8_t* Causer = Field(L"EffectCauser"))
+    {
+        *reinterpret_cast<TWeakObjectPtr<UObject>*>(Causer) = reinterpret_cast<UObject*>(Weapon);
+    }
+    if (uint8_t* Source = Field(L"SourceObject"))
+    {
+        *reinterpret_cast<TWeakObjectPtr<UObject>*>(Source) = reinterpret_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData));
+    }
+    if (uint8_t* Location = Field(L"Location"))
+    {
+        *reinterpret_cast<FVector*>(Location) = ImpactLocation;
+    }
+}
 
+// A weapon hit's effect context (FFortGameplayEffectContext, behind an FGameplayEffectContextHandle) as a player's shot
+// has it: the weapon as the damage source, whose stats row the damage execution reads (UFortDamageFormulaExecution
+// Calculation, 3.1 0xC49090: a context without one deals 0), the pawn as instigator and the weapon as causer. The bot's
+// ability system is its player state's, so the ability system's own context names the player state, and the victim's
+// damage cue (AFortPawn::GameplayCue_Damage, 3.1 0xDECD40) reads the instigator as a pawn: its controller and its
+// location for the hit's direction.
+static bool SetWeaponShotContext(void* ContextHandle, AFortPlayerPawnAthena* Pawn, AFortWeapon* Weapon)
+{
+    static UScriptStruct* FortContext = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.FortGameplayEffectContext");
+    static UProperty* DamageSourceProperty = FortContext ? FortContext->FindPropertyByName(FName(L"DamageSourceObject", FNAME_Find)) : nullptr;
+    static UProperty* InstigatorProperty = FortContext ? FortContext->FindPropertyByName(FName(L"Instigator", FNAME_Find)) : nullptr;
+    static UProperty* CauserProperty = FortContext ? FortContext->FindPropertyByName(FName(L"EffectCauser", FNAME_Find)) : nullptr;
+    // Its shared FGameplayEffectContext follows the handle's vtable. The ability system globals make Fortnite's
+    // context (UFortAbilitySystemGlobals::AllocGameplayEffectContext, 0xC8 bytes on 3.1).
+    uint8_t* ContextData = ContextHandle ? static_cast<uint8_t**>(ContextHandle)[1] : nullptr;
+    if (!ContextData || !DamageSourceProperty || !Weapon)
+    {
+        return false;
+    }
+    *reinterpret_cast<FWeakObjectPtr*>(ContextData + DamageSourceProperty->GetOffset_ForInternal()) = reinterpret_cast<UObject*>(Weapon);
+    if (InstigatorProperty && CauserProperty)
+    {
+        *reinterpret_cast<FWeakObjectPtr*>(ContextData + InstigatorProperty->GetOffset_ForInternal()) = reinterpret_cast<UObject*>(Pawn);
+        *reinterpret_cast<FWeakObjectPtr*>(ContextData + CauserProperty->GetOffset_ForInternal()) = reinterpret_cast<UObject*>(Weapon);
+    }
+    return true;
+}
+
+namespace
+{
     // A script struct's value Core holds between two of the game's calls (an effect container, a container spec), made
     // and torn down by the struct's own code.
     class FStructValue
@@ -405,52 +412,55 @@ namespace
         UScriptStruct* Struct;
         TArray<uint8_t> Storage;
     };
+}
 
-    // EMovementMode: walking on the ground.
-    constexpr uint8_t MoveWalking = 1;
-    // EFortMovementStyle.
-    constexpr uint8_t StyleRunning = 0;
-    constexpr uint8_t StyleWalking = 1;
-    constexpr uint8_t StyleSprinting = 3;
-    // EPathFollowingStatus::Idle.
-    constexpr uint8_t PathIdle = 0;
-    // A goal farther than this is reached a leg at a time (Core's 🟡: legs end inside the 40 m of navmesh tiles built
-    // around each bot); the next leg is asked for once the bot is this close to its leg's end; a path ending this close
-    // to its goal (plus the goal's acceptance) leaves a last straight step.
-    constexpr float LegGoalDistance = 5000.0f;
-    constexpr float NextLegDistance = 1000.0f;
-    constexpr float LastStepDistance = 250.0f;
+// EMovementMode: walking on the ground.
+static constexpr uint8_t MoveWalking = 1;
+// EFortMovementStyle.
+static constexpr uint8_t StyleRunning = 0;
+static constexpr uint8_t StyleWalking = 1;
+static constexpr uint8_t StyleSprinting = 3;
+// EPathFollowingStatus::Idle.
+static constexpr uint8_t PathIdle = 0;
+// A goal farther than this is reached a leg at a time (Core's 🟡: legs end inside the 40 m of navmesh tiles built
+// around each bot); the next leg is asked for once the bot is this close to its leg's end; a path ending this close
+// to its goal (plus the goal's acceptance) leaves a last straight step.
+static constexpr float LegGoalDistance = 5000.0f;
+static constexpr float NextLegDistance = 1000.0f;
+static constexpr float LastStepDistance = 250.0f;
 
-    // Whether the game's own fire works for a weapon (1), doesn't (0), or isn't known yet (absent): learnt from the
-    // first shot with it, for every bot.
-    TMap<UFortWeaponItemDefinition*, int32_t> WeaponFireWorks;
+// Whether the game's own fire works for a weapon (1), doesn't (0), or isn't known yet (absent): learnt from the
+// first shot with it, for every bot.
+static TMap<UFortWeaponItemDefinition*, int32_t> WeaponFireWorks;
 
-    // UMovementComponent::GetMaxSpeed (BlueprintPure): what the pawn's movement walks at now (Fortnite's movement
-    // component reads the pawn's movement set for its movement style).
-    float MaxSpeedOf(UCharacterMovementComponent* Movement)
+// UMovementComponent::GetMaxSpeed (BlueprintPure): what the pawn's movement walks at now (Fortnite's movement
+// component reads the pawn's movement set for its movement style).
+static float MaxSpeedOf(UCharacterMovementComponent* Movement)
+{
+    static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/Engine.MovementComponent:GetMaxSpeed");
+    Reflection::FParams Params(Function, true);
+    return Function && Movement && Params.Call(reinterpret_cast<UObject*>(Movement)) ? Params.Take<float>(L"ReturnValue") : -1.0f;
+}
+
+// A trace from Start to End hits something solid that isn't a pawn (the bot's own pawn is ignored).
+static bool IsBlocked(AFortPlayerPawnAthena* Pawn, const FVector& Start, const FVector& End, UObject** OutHitActor = nullptr)
+{
+    FVector Hit;
+    UObject* HitActor = nullptr;
+    UObject* HitComponent = nullptr;
+    if (!UKismetSystemLibrary::LineTraceSingle(Pawn, Start, End, 0, false, true, Hit, HitActor, HitComponent))
     {
-        static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/Engine.MovementComponent:GetMaxSpeed");
-        Reflection::FParams Params(Function, true);
-        return Function && Movement && Params.Call(reinterpret_cast<UObject*>(Movement)) ? Params.Take<float>(L"ReturnValue") : -1.0f;
+        return false;
     }
-
-    // A trace from Start to End hits something solid that isn't a pawn (the bot's own pawn is ignored).
-    bool IsBlocked(AFortPlayerPawnAthena* Pawn, const FVector& Start, const FVector& End, UObject** OutHitActor = nullptr)
+    if (OutHitActor)
     {
-        FVector Hit;
-        UObject* HitActor = nullptr;
-        UObject* HitComponent = nullptr;
-        if (!UKismetSystemLibrary::LineTraceSingle(Pawn, Start, End, 0, false, true, Hit, HitActor, HitComponent))
-        {
-            return false;
-        }
-        if (OutHitActor)
-        {
-            *OutHitActor = HitActor;
-        }
-        return !(HitActor && Cast<APawn>(HitActor));
+        *OutHitActor = HitActor;
     }
+    return !(HitActor && Cast<APawn>(HitActor));
+}
 
+namespace
+{
     // What the pawn can step and jump over, from its own movement and capsule: its feet (the capsule's bottom), its
     // capsule's radius, the movement's MaxStepHeight, and the height a jump lifts it (JumpZVelocity^2 / 2|GravityZ|,
     // the gravity with the movement's GravityScale and the game state's jump overrides already in it). False where the
@@ -462,633 +472,636 @@ namespace
         float StepHeight = 0.0f;
         float JumpHeight = 0.0f;
     };
+}
 
-    bool GetJumpReach(AFortPlayerPawnAthena* Pawn, const FVector& Location, FCoreJumpReach& OutReach)
+static bool GetJumpReach(AFortPlayerPawnAthena* Pawn, const FVector& Location, FCoreJumpReach& OutReach)
+{
+    ACharacter* Character = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn));
+    UCharacterMovementComponent* Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr;
+    UCapsuleComponent* Capsule = Character ? static_cast<UCapsuleComponent*>(Character->CapsuleComponent) : nullptr;
+    if (!Movement || !Capsule)
     {
-        ACharacter* Character = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn));
-        UCharacterMovementComponent* Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr;
-        UCapsuleComponent* Capsule = Character ? static_cast<UCapsuleComponent*>(Character->CapsuleComponent) : nullptr;
-        if (!Movement || !Capsule)
-        {
-            return false;
-        }
-        const auto ReadFloat = [](UObject* Object, const wchar_t* Name, float& OutValue)
-        {
-            UProperty* Property = Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find));
-            if (!Property)
-            {
-                return false;
-            }
-            OutValue = *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal());
-            return true;
-        };
-        float JumpZVelocity = 0.0f;
-        if (!ReadFloat(reinterpret_cast<UObject*>(Movement), L"JumpZVelocity", JumpZVelocity) || !ReadFloat(reinterpret_cast<UObject*>(Movement), L"MaxStepHeight", OutReach.StepHeight))
-        {
-            return false;
-        }
-        static UFunction* RadiusFunction = FindObject<UFunction>(nullptr, L"/Script/Engine.CapsuleComponent:GetScaledCapsuleRadius");
-        Reflection::FParams RadiusParams(RadiusFunction, true);
-        OutReach.Radius = RadiusFunction && RadiusParams.Call(reinterpret_cast<UObject*>(Capsule)) ? RadiusParams.Take<float>(L"ReturnValue") : 0.0f;
-        const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
-        const float GravityZ = reinterpret_cast<UMovementComponent*>(Movement)->GetGravityZ();
-        if (OutReach.Radius <= 0.0f || HalfHeight <= 0.0f || GravityZ > -1.0f || JumpZVelocity <= 0.0f)
-        {
-            return false;
-        }
-        OutReach.Feet = Location.Z - HalfHeight;
-        OutReach.JumpHeight = JumpZVelocity * JumpZVelocity / (-2.0f * GravityZ);
-        return true;
-    }
-
-    // A mountainside ahead along Direction: the ground 1 m ahead well above the ground under the bot, and 2.5 m ahead
-    // higher again by as much, too steep to walk up or to get onto with a jump (a ledge or a step levels off). The knee
-    // trace hits such a slope with the head trace clear, which read as something low to jump over: bots jumped into the
-    // side of mountains until they gave up (CoreV2 #373).
-    bool IsSteepSlopeAhead(AFortPlayerPawnAthena* Pawn, const FVector& Location, const FVector& Direction)
-    {
-        const auto GroundAt = [Pawn, &Location](const FVector& Where, float& OutZ)
-        {
-            FVector Hit;
-            UObject* HitActor = nullptr;
-            UObject* HitComponent = nullptr;
-            const bool bHit = UKismetSystemLibrary::LineTraceSingle(Pawn, FVector(Where.X, Where.Y, Location.Z + 400.0f), FVector(Where.X, Where.Y, Location.Z - 300.0f), 0, false, true, Hit, HitActor, HitComponent)
-                && !(HitActor && Cast<APawn>(HitActor));
-            OutZ = Hit.Z;
-            return bHit;
-        };
-        float Under = 0.0f;
-        float Near = 0.0f;
-        float Far = 0.0f;
-        if (Direction.SizeSquared() < 0.01f || !GroundAt(Location, Under) || !GroundAt(Location + Direction * 100.0f, Near) || !GroundAt(Location + Direction * 250.0f, Far))
-        {
-            return false;
-        }
-        return Near - Under > 70.0f && Far - Near > 90.0f;
-    }
-
-    // The trace type (ETraceTypeQuery) of the game's weapon trace channel: the custom channel FCC_Trace_Weapon in
-    // UCollisionProfile's DefaultChannelResponses (DefaultEngine.ini). The engine maps trace types to channels in channel
-    // order, Visibility and Camera first (UCollisionProfile::LoadProfileConfig). Player-built pieces are what weapons hit
-    // on that channel; a Visibility trace alone let the bots' shots through walls (the "wallbang" report on #233).
-    // 0xFF when the build has no such channel.
-    uint8_t WeaponTraceType()
-    {
-        static int32_t Cached = -1;
-        if (Cached >= 0)
-        {
-            return static_cast<uint8_t>(Cached);
-        }
-        Cached = 0xFF;
-        UClass* ProfileClass = FindObject<UClass>(nullptr, L"/Script/Engine.CollisionProfile");
-        UObject* Profile = ProfileClass ? ProfileClass->GetDefaultObject() : nullptr;
-        UProperty* Responses = ProfileClass ? ProfileClass->FindPropertyByName(FName(L"DefaultChannelResponses", FNAME_Find)) : nullptr;
-        UScriptStruct* SetupStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.CustomChannelSetup");
-        UProperty* ChannelProperty = SetupStruct ? SetupStruct->FindPropertyByName(FName(L"Channel", FNAME_Find)) : nullptr;
-        UProperty* NameProperty = SetupStruct ? SetupStruct->FindPropertyByName(FName(L"Name", FNAME_Find)) : nullptr;
-        UBoolProperty* TraceProperty = SetupStruct ? static_cast<UBoolProperty*>(SetupStruct->FindPropertyByName(FName(L"bTraceType", FNAME_Find))) : nullptr;
-        if (!Profile || !Responses || !ChannelProperty || !NameProperty || !TraceProperty)
-        {
-            Log::Warning(L"Battle Royale bots: the collision profile's channels weren't found: bot shots trace the Visibility channel only");
-            return static_cast<uint8_t>(Cached);
-        }
-        struct FRawArray
-        {
-            uint8_t* Data;
-            int32_t Num;
-            int32_t Max;
-        };
-        const FRawArray& Array = *reinterpret_cast<const FRawArray*>(reinterpret_cast<uint8_t*>(Profile) + Responses->GetOffset_ForInternal());
-        const int32_t Size = SetupStruct->GetStructureSize();
-        TArray<std::pair<uint8_t, std::wstring>> TraceChannels;
-        std::wstring Listed;
-        for (int32_t Index = 0; Index < Array.Num; ++Index)
-        {
-            const uint8_t* Entry = Array.Data + static_cast<ptrdiff_t>(Index) * Size;
-            const uint8_t Channel = *(Entry + ChannelProperty->GetOffset_ForInternal());
-            const std::wstring Name = reinterpret_cast<const FName*>(Entry + NameProperty->GetOffset_ForInternal())->ToStdString();
-            const bool bTrace = TraceProperty->GetPropertyValue_InContainer(Entry);
-            Listed += std::format(L"{}{} {}{}", Listed.empty() ? L"" : L", ", Channel, Name, bTrace ? L" (trace)" : L"");
-            if (bTrace)
-            {
-                TraceChannels.Add({ Channel, Name });
-            }
-        }
-        std::sort(TraceChannels.begin(), TraceChannels.end());
-        for (int32_t Index = 0; Index < TraceChannels.Num(); ++Index)
-        {
-            std::wstring Lower = TraceChannels[Index].second;
-            std::transform(Lower.begin(), Lower.end(), Lower.begin(), ::towlower);
-            // 3.1: FCC_Trace_Weapon (FCC_Trace_WeaponCapsule and FCC_Trace_WeaponMulti are the game's wider sweeps).
-            if (Lower == L"fcc_trace_weapon" || Lower == L"weapon")
-            {
-                Cached = static_cast<int32_t>(2 + Index);
-                Log::Info(L"Battle Royale bots: bot shots trace Visibility and {} (channel {}, trace type {}); the custom channels: {}", TraceChannels[Index].second, TraceChannels[Index].first, Cached, Listed);
-                return static_cast<uint8_t>(Cached);
-            }
-        }
-        Log::Warning(L"Battle Royale bots: no weapon trace channel among {}: bot shots trace the Visibility channel only", Listed);
-        return static_cast<uint8_t>(Cached);
-    }
-
-    // Whether a shot (or a look) from Start reaches Target at End: the first blocking hit on the Visibility channel and on
-    // the weapon channel is Target, or nothing. OutBlocker is what stopped it.
-    bool HasClearShot(AFortPlayerPawnAthena* Pawn, const FVector& Start, const FVector& End, const AFortPawn* Target, UObject** OutBlocker = nullptr, FVector* OutImpact = nullptr)
-    {
-        const uint8_t WeaponChannel = WeaponTraceType();
-        for (const uint8_t Channel : { static_cast<uint8_t>(0), WeaponChannel })
-        {
-            if (Channel == 0xFF)
-            {
-                continue;
-            }
-            FVector Hit;
-            UObject* HitActor = nullptr;
-            UObject* HitComponent = nullptr;
-            if (UKismetSystemLibrary::LineTraceSingle(Pawn, Start, End, Channel, false, true, Hit, HitActor, HitComponent) && HitActor != reinterpret_cast<const UObject*>(Target))
-            {
-                if (OutBlocker)
-                {
-                    *OutBlocker = HitActor;
-                }
-                if (OutImpact)
-                {
-                    *OutImpact = Hit;
-                }
-                return false;
-            }
-        }
-        return true;
-    }
-
-    // A float of a struct (a data table row) by its property's name.
-    float* FloatOf(UStruct* Struct, void* Data, const wchar_t* Name)
-    {
-        UProperty* Property = Struct && Data ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && Property->ElementSize == 4 && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UFloatProperty)
-            ? reinterpret_cast<float*>(static_cast<uint8_t*>(Data) + Property->GetOffset_ForInternal()) : nullptr;
-    }
-
-    // An attribute of an attribute set by its name.
-    FGameplayAttributeData* AttributeOf(UObject* Set, const wchar_t* Name)
-    {
-        UProperty* Property = Set ? Set->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property ? reinterpret_cast<FGameplayAttributeData*>(reinterpret_cast<uint8_t*>(Set) + Property->GetOffset_ForInternal()) : nullptr;
-    }
-
-    // The pawn's movement attributes from its hero's stats row (FFortPlayerPawnStats: the hero's LegacyStatHandle,
-    // CharacterAttributesPlayer.PlayerLoadout_AthenaPlayer for Battle Royale's heroes), where they are still 0. A
-    // player's are initialised from it when their hero is applied; nothing does that for an AI controller's pawn, so its
-    // movement set's speeds stay 0, UFortMovementComp_Character::GetMaxSpeed (3.0 0xCAD090) returns 0 and the pawn
-    // creeps at the engine's analog minimum (~105 u/s: phase 1's speed).
-    int32_t InitializeMovementAttributes(AFortPlayerPawnAthena* Pawn, UObject* Hero)
-    {
-        UProperty* HandleProperty = Hero ? Hero->GetClass()->FindPropertyByName(FName(L"LegacyStatHandle", FNAME_Find)) : nullptr;
-        FDataTableRowHandle* Handle = HandleProperty ? reinterpret_cast<FDataTableRowHandle*>(reinterpret_cast<uint8_t*>(Hero) + HandleProperty->GetOffset_ForInternal()) : nullptr;
-        UDataTable* Table = Handle ? static_cast<UDataTable*>(Handle->DataTable) : nullptr;
-        FName RowName = Handle ? static_cast<FName>(Handle->RowName) : FName();
-        if (!Table)
-        {
-            static UDataTable* PlayerTable = KeepLoaded(LoadObject<UDataTable>(nullptr, L"/Game/Characters/Player/DataTables/CharacterAttributesPlayer.CharacterAttributesPlayer"));
-            Table = PlayerTable;
-            RowName = FName(L"PlayerLoadout_AthenaPlayer");
-        }
-        uint8_t* Row = Table ? Table->FindRowUnchecked(RowName) : nullptr;
-        UScriptStruct* RowStruct = Row ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
-        if (!Row || !RowStruct)
-        {
-            return 0;
-        }
-        int32_t Written = 0;
-        const auto Init = [&](UObject* Set, const wchar_t* Attribute, const wchar_t* Stat)
-        {
-            FGameplayAttributeData* Data = AttributeOf(Set, Attribute);
-            const float* Value = FloatOf(RowStruct, Row, Stat);
-            if (Data && Value && *Value > 0.0f && Data->CurrentValue == 0.0f)
-            {
-                Data->BaseValue = *Value;
-                Data->CurrentValue = *Value;
-                ++Written;
-            }
-        };
-        UObject* MovementSet = reinterpret_cast<UObject*>(static_cast<UFortMovementSet*>(Pawn->MovementSet));
-        Init(MovementSet, L"WalkSpeed", L"SpeedWalk");
-        Init(MovementSet, L"RunSpeed", L"SpeedRun");
-        Init(MovementSet, L"SprintSpeed", L"SpeedSprint");
-        Init(MovementSet, L"CrouchedRunSpeed", L"SpeedCrouchedRun");
-        Init(MovementSet, L"CrouchedSprintSpeed", L"SpeedCrouchedSprint");
-        Init(MovementSet, L"BackwardSpeedMultiplier", L"SpeedBackwardsMultiplier");
-        if (FGameplayAttributeData* Multiplier = AttributeOf(MovementSet, L"SpeedMultiplier"); Multiplier && Multiplier->CurrentValue == 0.0f)
-        {
-            Multiplier->BaseValue = 1.0f;
-            Multiplier->CurrentValue = 1.0f;
-            ++Written;
-        }
-        UProperty* AdvancedProperty = reinterpret_cast<UObject*>(Pawn)->GetClass()->FindPropertyByName(FName(L"AdvancedMovementSet", FNAME_Find));
-        UObject* Advanced = AdvancedProperty ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Pawn) + AdvancedProperty->GetOffset_ForInternal()) : nullptr;
-        for (const wchar_t* Name : { L"GroundFriction", L"BrakingDecelerationWalking", L"MaxAcceleration", L"BrakingFrictionFactor", L"JumpZVelocity", L"MinAnalogWalkSpeed" })
-        {
-            Init(Advanced, Name, Name);
-        }
-        return Written;
-    }
-
-    FVector RotateYaw(const FVector& Direction, float Degrees)
-    {
-        const float Radians = Degrees * (3.1415926535897932f / 180.0f);
-        const float C = std::cos(Radians);
-        const float S = std::sin(Radians);
-        return FVector(Direction.X * C - Direction.Y * S, Direction.X * S + Direction.Y * C, 0.0f);
-    }
-
-    FVector LocationOf(const AActor* Actor)
-    {
-        return Actor ? Actor->GetTransform().GetLocation() : FVector();
-    }
-
-    float Dist2D(const FVector& A, const FVector& B)
-    {
-        return std::sqrt((A.X - B.X) * (A.X - B.X) + (A.Y - B.Y) * (A.Y - B.Y));
-    }
-
-    FVector Direction2D(const FVector& From, const FVector& To)
-    {
-        const float Length = Dist2D(From, To);
-        return Length > 1.0f ? FVector((To.X - From.X) / Length, (To.Y - From.Y) / Length, 0.0f) : FVector();
-    }
-
-    float RandomRange(float Min, float Max)
-    {
-        return Min + (Max - Min) * FMath::FRand();
-    }
-
-    std::wstring NameOf(const UObject* Object)
-    {
-        return Object ? Object->GetName().ToStdString() : std::wstring(L"none");
-    }
-
-    FBotUpdateStep::~FBotUpdateStep()
-    {
-        Current = Parent;
-        const double Ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count();
-        const FCoreAthenaBotManager::FProcessIo Io = FCoreAthenaBotManager::ProcessIo().Since(IoStart);
-        if (Parent)
-        {
-            Parent->ChildMs += Ms;
-            Parent->ChildIo.ReadBytes += Io.ReadBytes;
-            Parent->ChildIo.PageFaults += Io.PageFaults;
-        }
-        // Only what could show in a slow update (the line lists the biggest): the subject is named while it is still
-        // there (a broken piece goes at the next collection).
-        const double OwnMs = std::max(Ms - ChildMs, 0.0);
-        const FCoreAthenaBotManager::FProcessIo OwnIo = Io.Since(ChildIo);
-        if (OwnMs >= 5.0 || OwnIo.ReadBytes >= 64 * 1024)
-        {
-            Bot.AddUpdateStep(std::format(L"{} {}", Kind, NameOf(Subject)), OwnMs, OwnIo);
-        }
-    }
-
-    // The outfits bots wear: Battle Royale's default characters (8.30 reads the bot's from its customization loadout).
-    UAthenaCharacterItemDefinition* RandomCharacter()
-    {
-        // The build's own outfits: what the asset manager lists as the primary asset type "AthenaCharacter" (the
-        // locker's list), CID_*_Athena_Commando_*; loaded and kept when a bot is dressed in one. The default outfits
-        // when the list is empty.
-        static TArray<std::wstring> OutfitPaths;
-        static bool bListed = false;
-        if (!bListed)
-        {
-            bListed = true;
-            UAssetManager* AssetManager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
-            TArray<FAssetData> AssetDataList;
-            if (AssetManager && AssetManager->GetPrimaryAssetDataList(FName(L"AthenaCharacter"), AssetDataList))
-            {
-                for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
-                {
-                    const std::wstring Name = AssetDataList[Index].AssetName.ToString().ToStdString();
-                    if (Name.starts_with(L"CID_") && Name.find(L"_Athena_Commando_") != std::wstring::npos)
-                    {
-                        OutfitPaths.Add(AssetDataList[Index].ObjectPath.ToString().ToStdString());
-                    }
-                }
-            }
-            Log::Info(L"Battle Royale bots: {} outfits for the bots to wear", OutfitPaths.Num());
-        }
-        for (int32_t Attempt = 0; Attempt < 3 && OutfitPaths.Num() > 0; ++Attempt)
-        {
-            const std::wstring& Path = OutfitPaths[FMath::Rand() % OutfitPaths.Num()];
-            if (UAthenaCharacterItemDefinition* Character = LoadObject<UAthenaCharacterItemDefinition>(nullptr, Path.c_str()); Character && static_cast<UFortHeroType*>(Character->HeroDefinition))
-            {
-                // Kept, as the bot keeps it for the whole match (LoadoutCharacter) and only its pawn's loadout refers to
-                // it. Unkept, a collection after the warmup pawns went for the bus freed it, and the pawn the bot left
-                // the bus with got the freed outfit as its CustomizationLoadout.Character: when that pawn's parts had
-                // loaded, 5.41's variant pass (0xC45A30, the pawn's slot 0xEB8 from UpdateCharacterCustomization_PostLoad)
-                // called the outfit's virtual through the freed block's header and the server crashed (CoreV2 #397).
-                return KeepLoaded(Character);
-            }
-        }
-        static TArray<UAthenaCharacterItemDefinition*> Characters;
-        static bool bLoaded = false;
-        if (!bLoaded)
-        {
-            bLoaded = true;
-            for (const wchar_t* Path : { L"/Game/Athena/Items/Cosmetics/Characters/CID_001_Athena_Commando_F_Default.CID_001_Athena_Commando_F_Default",
-                     L"/Game/Athena/Items/Cosmetics/Characters/CID_002_Athena_Commando_F_Default.CID_002_Athena_Commando_F_Default",
-                     L"/Game/Athena/Items/Cosmetics/Characters/CID_003_Athena_Commando_F_Default.CID_003_Athena_Commando_F_Default",
-                     L"/Game/Athena/Items/Cosmetics/Characters/CID_004_Athena_Commando_F_Default.CID_004_Athena_Commando_F_Default",
-                     L"/Game/Athena/Items/Cosmetics/Characters/CID_005_Athena_Commando_M_Default.CID_005_Athena_Commando_M_Default",
-                     L"/Game/Athena/Items/Cosmetics/Characters/CID_006_Athena_Commando_M_Default.CID_006_Athena_Commando_M_Default",
-                     L"/Game/Athena/Items/Cosmetics/Characters/CID_007_Athena_Commando_M_Default.CID_007_Athena_Commando_M_Default",
-                     L"/Game/Athena/Items/Cosmetics/Characters/CID_008_Athena_Commando_M_Default.CID_008_Athena_Commando_M_Default" })
-            {
-                if (UAthenaCharacterItemDefinition* Character = KeepLoaded(LoadObject<UAthenaCharacterItemDefinition>(nullptr, Path)))
-                {
-                    Characters.Add(Character);
-                }
-            }
-            Log::Info(L"Battle Royale bots: {} default outfits for the bots", Characters.Num());
-        }
-        return Characters.Num() == 0 ? nullptr : Characters[FMath::Rand() % Characters.Num()];
-    }
-
-    // A random cosmetic of the build's own: what the asset manager lists as the primary asset type AssetType (the
-    // locker's lists: AthenaPickaxe, AthenaGlider, AthenaBackpack, AthenaSkyDiveContrail), loaded and kept. Null when
-    // the build lists none.
-    UObject* RandomCosmetic(const wchar_t* AssetType)
-    {
-        static TMap<FString, TArray<std::wstring>> Lists;
-        const bool bNew = !Lists.Contains(AssetType);
-        TArray<std::wstring>& Paths = Lists.FindOrAdd(AssetType);
-        if (bNew)
-        {
-            UAssetManager* AssetManager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
-            TArray<FAssetData> AssetDataList;
-            if (AssetManager && AssetManager->GetPrimaryAssetDataList(FName(AssetType), AssetDataList))
-            {
-                for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
-                {
-                    // Not the winners' umbrellas: a player only has one after a Victory Royale.
-                    std::wstring Path = AssetDataList[Index].ObjectPath.ToString().ToStdString();
-                    if (Path.find(L"Umbrella") == std::wstring::npos)
-                    {
-                        Paths.Add(std::move(Path));
-                    }
-                }
-            }
-            Log::Info(L"Battle Royale bots: {} {} for the bots", Paths.Num(), AssetType);
-        }
-        for (int32_t Attempt = 0; Attempt < 3 && Paths.Num() > 0; ++Attempt)
-        {
-            if (UObject* Cosmetic = LoadObject<UObject>(nullptr, Paths[FMath::Rand() % Paths.Num()].c_str()))
-            {
-                return KeepLoaded(Cosmetic);
-            }
-        }
-        return nullptr;
-    }
-
-    UAthenaGliderItemDefinition* DefaultGlider()
-    {
-        static UAthenaGliderItemDefinition* Glider = KeepLoaded(LoadObject<UAthenaGliderItemDefinition>(nullptr, L"/Game/Athena/Items/Cosmetics/Gliders/DefaultGlider.DefaultGlider"));
-        return Glider;
-    }
-
-    UAthenaPickaxeItemDefinition* DefaultPickaxe()
-    {
-        static UAthenaPickaxeItemDefinition* Pickaxe = KeepLoaded(LoadObject<UAthenaPickaxeItemDefinition>(nullptr, L"/Game/Athena/Items/Cosmetics/Pickaxes/DefaultPickaxe.DefaultPickaxe"));
-        return Pickaxe;
-    }
-
-    // The harvesting tool among the game mode's StartingItems: 1.7.2's pickaxe (CoreV2 #877), which has no cosmetics
-    // (UAthenaPickaxeItemDefinition comes with 1.8). Null on 1.8 on, whose StartingItems have none.
-    UFortWeaponItemDefinition* StartingPickaxeWeapon(const AFortGameModeAthena* GameMode)
-    {
-        if (!GameMode)
-        {
-            return nullptr;
-        }
-        static UClass* const MeleeClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
-        UFortWeaponItemDefinition* Melee = nullptr;
-        const TStructArray<FItemAndCount>& StartingItems = GameMode->StartingItems;
-        for (int32_t Index = 0; Index < StartingItems.Num(); ++Index)
-        {
-            UFortItemDefinition* Definition = StartingItems[Index].Item;
-            UFortWeaponItemDefinition* Weapon = Definition ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr;
-            if (Weapon && Definition->ItemType == EFortItemType::GetWeaponHarvest())
-            {
-                return Weapon;
-            }
-            if (Weapon && !Melee && MeleeClass && reinterpret_cast<UObject*>(Weapon)->IsA(MeleeClass))
-            {
-                Melee = Weapon;
-            }
-        }
-        return Melee;
-    }
-
-    // What a bot with this pickaxe (null: the default one) harvests and fights with.
-    UFortWeaponItemDefinition* PickaxeWeaponOf(UAthenaPickaxeItemDefinition* LoadoutPickaxe, const AFortGameModeAthena* GameMode)
-    {
-        UAthenaPickaxeItemDefinition* Pickaxe = LoadoutPickaxe ? LoadoutPickaxe : DefaultPickaxe();
-        UFortWeaponItemDefinition* Weapon = Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr;
-        return Weapon ? Weapon : StartingPickaxeWeapon(GameMode);
-    }
-
-    // The pickaxe's damage effect.
-    UClass* MeleeDamageEffect()
-    {
-        static UClass* Effect = KeepLoaded(LoadObject<UClass>(nullptr, L"/Game/Abilities/Weapons/Melee/GE_Melee_GenericDamage.GE_Melee_GenericDamage_C"));
-        return Effect;
-    }
-
-    // The players' pawn class (PlayerPawn_Athena_C, 8.30's UFortServerBotManagerAthena::BotPlayerPawnClass). The game
-    // mode gives an AI controller the engine's DefaultPawn (GetDefaultPawnClassForController only answers players).
-    UClass* BotPawnClass(AFortGameModeAthena* GameMode, AAIController* AIController)
-    {
-        static UClass* Cached = nullptr;
-        if (Cached)
-        {
-            return Cached;
-        }
-        UClass* AthenaPawn = AFortPlayerPawnAthena::StaticClass();
-        for (TObjectIterator<UClass> It; It && AthenaPawn; ++It)
-        {
-            UClass* Class = *It;
-            if (Class->IsChildOf(AthenaPawn) && Class->GetName().ToStdString() == L"PlayerPawn_Athena_C")
-            {
-                Cached = Class;
-                break;
-            }
-        }
-        if (!Cached)
-        {
-            UClass* Fallback = GameMode->GetDefaultPawnClassForController(AIController);
-            Cached = Fallback && AthenaPawn && Fallback->IsChildOf(AthenaPawn) ? Fallback : nullptr;
-        }
-        KeepLoaded(Cached);
-        Log::Info(L"Battle Royale bots: the bots' pawn class is {}", NameOf(Cached));
-        return Cached;
-    }
-
-    // A number from the weapon's stats row (FFortBaseWeaponStats / FFortRangedWeaponStats), by its property's name.
-    bool ReadStat(UFortWeaponItemDefinition* Definition, const wchar_t* Name, float& OutValue)
-    {
-        const FDataTableRowHandle& StatHandle = Definition->WeaponStatHandle;
-        UDataTable* Table = StatHandle.DataTable;
-        uint8_t* Row = Table ? Table->FindRowUnchecked(StatHandle.RowName) : nullptr;
-        UScriptStruct* RowStruct = Row ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
-        UProperty* Property = RowStruct ? RowStruct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        if (!Property || Property->ElementSize != 4)
-        {
-            return false;
-        }
-        const uint8_t* Value = Row + Property->GetOffset_ForInternal();
-        const bool bInt = Property->GetClass()->HasAnyCastFlag(CASTCLASS_UIntProperty);
-        OutValue = bInt ? static_cast<float>(*reinterpret_cast<const int32_t*>(Value)) : *reinterpret_cast<const float*>(Value);
-        return true;
-    }
-
-    // A one-byte value (an enum) of the weapon's stats row, or -1.
-    int32_t ReadByteStat(UFortWeaponItemDefinition* Definition, const wchar_t* Name)
-    {
-        const FDataTableRowHandle& StatHandle = Definition->WeaponStatHandle;
-        UDataTable* Table = StatHandle.DataTable;
-        uint8_t* Row = Table ? Table->FindRowUnchecked(StatHandle.RowName) : nullptr;
-        UScriptStruct* RowStruct = Row ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
-        UProperty* Property = RowStruct ? RowStruct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && Property->ElementSize == 1 ? static_cast<int32_t>(Row[Property->GetOffset_ForInternal()]) : -1;
-    }
-
-    // EFortWeaponReloadType::ReloadIndividualBullets.
-    constexpr int32_t ReloadIndividualBullets = 1;
-
-    ECoreAthenaBotWeaponType WeaponTypeOf(UFortWeaponItemDefinition* Definition, int32_t Pellets)
-    {
-        const std::wstring Name = Definition ? Definition->GetName().ToStdString() : std::wstring();
-        const auto Has = [&Name](const wchar_t* Part) { return Name.find(Part) != std::wstring::npos; };
-        if (Has(L"Shotgun") || Pellets > 1)
-        {
-            return ECoreAthenaBotWeaponType::Shotgun;
-        }
-        if (Has(L"Sniper"))
-        {
-            return ECoreAthenaBotWeaponType::Sniper;
-        }
-        if (Has(L"Assault"))
-        {
-            return ECoreAthenaBotWeaponType::AssaultRifle;
-        }
-        if (Has(L"Pistol_AutoHeavy") || Has(L"Pistol_Scavenger") || Has(L"SMG"))
-        {
-            return ECoreAthenaBotWeaponType::SMG;
-        }
-        if (Has(L"Pistol"))
-        {
-            return ECoreAthenaBotWeaponType::Pistol;
-        }
-        if (Has(L"Launcher"))
-        {
-            return ECoreAthenaBotWeaponType::Launcher;
-        }
-        return ECoreAthenaBotWeaponType::Other;
-    }
-
-    // Whether a bot fights with this weapon. Phoebe only fights with what has a weapon type: 11.00's slot scoring takes
-    // EFortWeaponType from the definition's Weapon.Ranged.* / Weapon.Melee.* tags (FortAthenaAIBotController.cpp
-    // WeaponTypeOf, the build's own lookup at 11.11 0x1DF4490), and 21.40's
-    // UFortAthenaAIBotInventoryDigestedSkillSet::GetWeaponEffectiveness keys its range curves by those tags. A traversal or
-    // utility item has none (the Grappler, WID_Hook_Gun_VR_Ore_T03: Item.Consumable.HookGun, Weapon.Meta.MiscWrapped), so it
-    // is never a bot's weapon. The game's own kill feed (AFortPlayerStateAthena::ToDeathCause) reads the same tags from
-    // Season 1 on (Core's bots' kill feed reads them on every build); a definition without tags keeps Core's old behaviour.
-    bool IsFightingWeapon(const UFortWeaponItemDefinition* Definition)
-    {
-        if (!Definition)
-        {
-            return false;
-        }
-        const FGameplayTagContainer& Tags = Definition->GameplayTags;
-        if (Tags.GameplayTags.Num() == 0)
-        {
-            return true;
-        }
-        for (const FGameplayTag& Tag : Tags.GameplayTags)
-        {
-            const FString TagName = Tag.TagName.ToString();
-            if (TagName.StartsWith(L"Weapon.Ranged") || TagName.StartsWith(L"Weapon.Melee"))
-            {
-                return true;
-            }
-        }
         return false;
     }
-
-    const wchar_t* WeaponTypeName(ECoreAthenaBotWeaponType Type)
+    const auto ReadFloat = [](UObject* Object, const wchar_t* Name, float& OutValue)
     {
-        switch (Type)
+        UProperty* Property = Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find));
+        if (!Property)
         {
-        case ECoreAthenaBotWeaponType::Pistol: return L"pistol";
-        case ECoreAthenaBotWeaponType::SMG: return L"SMG";
-        case ECoreAthenaBotWeaponType::AssaultRifle: return L"assault rifle";
-        case ECoreAthenaBotWeaponType::Shotgun: return L"shotgun";
-        case ECoreAthenaBotWeaponType::Sniper: return L"sniper";
-        case ECoreAthenaBotWeaponType::Launcher: return L"launcher";
-        default: return L"gun";
+            return false;
+        }
+        OutValue = *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal());
+        return true;
+    };
+    float JumpZVelocity = 0.0f;
+    if (!ReadFloat(reinterpret_cast<UObject*>(Movement), L"JumpZVelocity", JumpZVelocity) || !ReadFloat(reinterpret_cast<UObject*>(Movement), L"MaxStepHeight", OutReach.StepHeight))
+    {
+        return false;
+    }
+    static UFunction* RadiusFunction = FindObject<UFunction>(nullptr, L"/Script/Engine.CapsuleComponent:GetScaledCapsuleRadius");
+    Reflection::FParams RadiusParams(RadiusFunction, true);
+    OutReach.Radius = RadiusFunction && RadiusParams.Call(reinterpret_cast<UObject*>(Capsule)) ? RadiusParams.Take<float>(L"ReturnValue") : 0.0f;
+    const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+    const float GravityZ = reinterpret_cast<UMovementComponent*>(Movement)->GetGravityZ();
+    if (OutReach.Radius <= 0.0f || HalfHeight <= 0.0f || GravityZ > -1.0f || JumpZVelocity <= 0.0f)
+    {
+        return false;
+    }
+    OutReach.Feet = Location.Z - HalfHeight;
+    OutReach.JumpHeight = JumpZVelocity * JumpZVelocity / (-2.0f * GravityZ);
+    return true;
+}
+
+// A mountainside ahead along Direction: the ground 1 m ahead well above the ground under the bot, and 2.5 m ahead
+// higher again by as much, too steep to walk up or to get onto with a jump (a ledge or a step levels off). The knee
+// trace hits such a slope with the head trace clear, which read as something low to jump over: bots jumped into the
+// side of mountains until they gave up (CoreV2 #373).
+static bool IsSteepSlopeAhead(AFortPlayerPawnAthena* Pawn, const FVector& Location, const FVector& Direction)
+{
+    const auto GroundAt = [Pawn, &Location](const FVector& Where, float& OutZ)
+    {
+        FVector Hit;
+        UObject* HitActor = nullptr;
+        UObject* HitComponent = nullptr;
+        const bool bHit = UKismetSystemLibrary::LineTraceSingle(Pawn, FVector(Where.X, Where.Y, Location.Z + 400.0f), FVector(Where.X, Where.Y, Location.Z - 300.0f), 0, false, true, Hit, HitActor, HitComponent)
+            && !(HitActor && Cast<APawn>(HitActor));
+        OutZ = Hit.Z;
+        return bHit;
+    };
+    float Under = 0.0f;
+    float Near = 0.0f;
+    float Far = 0.0f;
+    if (Direction.SizeSquared() < 0.01f || !GroundAt(Location, Under) || !GroundAt(Location + Direction * 100.0f, Near) || !GroundAt(Location + Direction * 250.0f, Far))
+    {
+        return false;
+    }
+    return Near - Under > 70.0f && Far - Near > 90.0f;
+}
+
+// The trace type (ETraceTypeQuery) of the game's weapon trace channel: the custom channel FCC_Trace_Weapon in
+// UCollisionProfile's DefaultChannelResponses (DefaultEngine.ini). The engine maps trace types to channels in channel
+// order, Visibility and Camera first (UCollisionProfile::LoadProfileConfig). Player-built pieces are what weapons hit
+// on that channel; a Visibility trace alone let the bots' shots through walls (the "wallbang" report on #233).
+// 0xFF when the build has no such channel.
+static uint8_t WeaponTraceType()
+{
+    static int32_t Cached = -1;
+    if (Cached >= 0)
+    {
+        return static_cast<uint8_t>(Cached);
+    }
+    Cached = 0xFF;
+    UClass* ProfileClass = FindObject<UClass>(nullptr, L"/Script/Engine.CollisionProfile");
+    UObject* Profile = ProfileClass ? ProfileClass->GetDefaultObject() : nullptr;
+    UProperty* Responses = ProfileClass ? ProfileClass->FindPropertyByName(FName(L"DefaultChannelResponses", FNAME_Find)) : nullptr;
+    UScriptStruct* SetupStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.CustomChannelSetup");
+    UProperty* ChannelProperty = SetupStruct ? SetupStruct->FindPropertyByName(FName(L"Channel", FNAME_Find)) : nullptr;
+    UProperty* NameProperty = SetupStruct ? SetupStruct->FindPropertyByName(FName(L"Name", FNAME_Find)) : nullptr;
+    UBoolProperty* TraceProperty = SetupStruct ? static_cast<UBoolProperty*>(SetupStruct->FindPropertyByName(FName(L"bTraceType", FNAME_Find))) : nullptr;
+    if (!Profile || !Responses || !ChannelProperty || !NameProperty || !TraceProperty)
+    {
+        Log::Warning(L"Battle Royale bots: the collision profile's channels weren't found: bot shots trace the Visibility channel only");
+        return static_cast<uint8_t>(Cached);
+    }
+    struct FRawArray
+    {
+        uint8_t* Data;
+        int32_t Num;
+        int32_t Max;
+    };
+    const FRawArray& Array = *reinterpret_cast<const FRawArray*>(reinterpret_cast<uint8_t*>(Profile) + Responses->GetOffset_ForInternal());
+    const int32_t Size = SetupStruct->GetStructureSize();
+    TArray<TPair<uint8_t, FString>> TraceChannels;
+    FString Listed;
+    for (int32_t Index = 0; Index < Array.Num; ++Index)
+    {
+        const uint8_t* Entry = Array.Data + static_cast<ptrdiff_t>(Index) * Size;
+        const uint8_t Channel = *(Entry + ChannelProperty->GetOffset_ForInternal());
+        const FString Name = reinterpret_cast<const FName*>(Entry + NameProperty->GetOffset_ForInternal())->ToString();
+        const bool bTrace = TraceProperty->GetPropertyValue_InContainer(Entry);
+        Listed += FString::Printf(L"%s%d %s%s", Listed.IsEmpty() ? L"" : L", ", static_cast<int32_t>(Channel), *Name, bTrace ? L" (trace)" : L"");
+        if (bTrace)
+        {
+            TraceChannels.Add(TPair<uint8_t, FString>{ Channel, Name });
         }
     }
-
-    // How much a bot wants a kind of gun in its inventory at all (it carries one of each kind).
-    float TypePriority(ECoreAthenaBotWeaponType Type)
+    std::sort(TraceChannels.begin(), TraceChannels.end(), [](const TPair<uint8_t, FString>& A, const TPair<uint8_t, FString>& B)
+        { return A.Key != B.Key ? A.Key < B.Key : FCString::Strcmp(*A.Value, *B.Value) < 0; });
+    for (int32_t Index = 0; Index < TraceChannels.Num(); ++Index)
     {
-        switch (Type)
+        const FString& Name = TraceChannels[Index].Value;
+        // 3.1: FCC_Trace_Weapon (FCC_Trace_WeaponCapsule and FCC_Trace_WeaponMulti are the game's wider sweeps).
+        if (Name.Equals(L"fcc_trace_weapon", ESearchCase::IgnoreCase) || Name.Equals(L"weapon", ESearchCase::IgnoreCase))
         {
-        case ECoreAthenaBotWeaponType::AssaultRifle:
-        case ECoreAthenaBotWeaponType::Shotgun: return 5.0f;
-        case ECoreAthenaBotWeaponType::SMG: return 4.0f;
-        case ECoreAthenaBotWeaponType::Sniper: return 3.0f;
-        case ECoreAthenaBotWeaponType::Pistol: return 2.0f;
-        default: return 1.0f;
+            Cached = static_cast<int32_t>(2 + Index);
+            Log::Info(L"Battle Royale bots: bot shots trace Visibility and {} (channel {}, trace type {}); the custom channels: {}", *Name, TraceChannels[Index].Key, Cached, *Listed);
+            return static_cast<uint8_t>(Cached);
         }
     }
+    Log::Warning(L"Battle Royale bots: no weapon trace channel among {}: bot shots trace the Visibility channel only", *Listed);
+    return static_cast<uint8_t>(Cached);
+}
 
-    float DamagePerSecond(const FCoreAthenaBotWeapon& Weapon)
+// Whether a shot (or a look) from Start reaches Target at End: the first blocking hit on the Visibility channel and on
+// the weapon channel is Target, or nothing. OutBlocker is what stopped it.
+static bool HasClearShot(AFortPlayerPawnAthena* Pawn, const FVector& Start, const FVector& End, const AFortPawn* Target, UObject** OutBlocker = nullptr, FVector* OutImpact = nullptr)
+{
+    const uint8_t WeaponChannel = WeaponTraceType();
+    for (const uint8_t Channel : { static_cast<uint8_t>(0), WeaponChannel })
     {
-        return Weapon.Damage * static_cast<float>(Weapon.Pellets) * std::max(Weapon.FiringRate, 0.1f);
-    }
-
-    // EFortRarity's Battle Royale names (Handmade, Ordinary, Sturdy, Quality, Fine: common to legendary).
-    const wchar_t* RarityName(uint8_t Rarity)
-    {
-        static const wchar_t* const Names[] = { L"common", L"uncommon", L"rare", L"epic", L"legendary", L"mythic" };
-        return Rarity < 6 ? Names[Rarity] : L"exotic";
-    }
-
-    // Whether Found is better than Held, a gun of the same kind (the community list: bots swap for higher rarity): a
-    // rarer one unless it is clearly weaker, else one of the same rarity with a tenth more damage a second.
-    bool IsBetterWeapon(const FCoreAthenaBotWeapon& Found, const FCoreAthenaBotWeapon& Held)
-    {
-        if (Found.Rarity != Held.Rarity)
+        if (Channel == 0xFF)
         {
-            return Found.Rarity > Held.Rarity && DamagePerSecond(Found) > DamagePerSecond(Held) * 0.85f;
+            continue;
         }
-        return DamagePerSecond(Found) > DamagePerSecond(Held) * 1.1f;
-    }
-
-    const wchar_t* GoalName(ECoreAthenaBotGoal Goal)
-    {
-        switch (Goal)
+        FVector Hit;
+        UObject* HitActor = nullptr;
+        UObject* HitComponent = nullptr;
+        if (UKismetSystemLibrary::LineTraceSingle(Pawn, Start, End, Channel, false, true, Hit, HitActor, HitComponent) && HitActor != reinterpret_cast<const UObject*>(Target))
         {
-        case ECoreAthenaBotGoal::Loot: return L"loot";
-        case ECoreAthenaBotGoal::Search: return L"search";
-        case ECoreAthenaBotGoal::Storm: return L"storm";
-        case ECoreAthenaBotGoal::Regroup: return L"regroup";
-        case ECoreAthenaBotGoal::Harvest: return L"harvest";
-        case ECoreAthenaBotGoal::Hunt: return L"hunt";
-        case ECoreAthenaBotGoal::TravelToPOI: return L"travel";
-        case ECoreAthenaBotGoal::Wander: return L"wander";
-        default: return L"idle";
+            if (OutBlocker)
+            {
+                *OutBlocker = HitActor;
+            }
+            if (OutImpact)
+            {
+                *OutImpact = Hit;
+            }
+            return false;
         }
     }
+    return true;
+}
 
+// A float of a struct (a data table row) by its property's name.
+static float* FloatOf(UStruct* Struct, void* Data, const wchar_t* Name)
+{
+    UProperty* Property = Struct && Data ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->ElementSize == 4 && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UFloatProperty)
+        ? reinterpret_cast<float*>(static_cast<uint8_t*>(Data) + Property->GetOffset_ForInternal()) : nullptr;
+}
+
+// An attribute of an attribute set by its name.
+static FGameplayAttributeData* AttributeOf(UObject* Set, const wchar_t* Name)
+{
+    UProperty* Property = Set ? Set->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property ? reinterpret_cast<FGameplayAttributeData*>(reinterpret_cast<uint8_t*>(Set) + Property->GetOffset_ForInternal()) : nullptr;
+}
+
+// The pawn's movement attributes from its hero's stats row (FFortPlayerPawnStats: the hero's LegacyStatHandle,
+// CharacterAttributesPlayer.PlayerLoadout_AthenaPlayer for Battle Royale's heroes), where they are still 0. A
+// player's are initialised from it when their hero is applied; nothing does that for an AI controller's pawn, so its
+// movement set's speeds stay 0, UFortMovementComp_Character::GetMaxSpeed (3.0 0xCAD090) returns 0 and the pawn
+// creeps at the engine's analog minimum (~105 u/s: phase 1's speed).
+static int32_t InitializeMovementAttributes(AFortPlayerPawnAthena* Pawn, UObject* Hero)
+{
+    UProperty* HandleProperty = Hero ? Hero->GetClass()->FindPropertyByName(FName(L"LegacyStatHandle", FNAME_Find)) : nullptr;
+    FDataTableRowHandle* Handle = HandleProperty ? reinterpret_cast<FDataTableRowHandle*>(reinterpret_cast<uint8_t*>(Hero) + HandleProperty->GetOffset_ForInternal()) : nullptr;
+    UDataTable* Table = Handle ? static_cast<UDataTable*>(Handle->DataTable) : nullptr;
+    FName RowName = Handle ? static_cast<FName>(Handle->RowName) : FName();
+    if (!Table)
+    {
+        static UDataTable* PlayerTable = KeepLoaded(LoadObject<UDataTable>(nullptr, L"/Game/Characters/Player/DataTables/CharacterAttributesPlayer.CharacterAttributesPlayer"));
+        Table = PlayerTable;
+        RowName = FName(L"PlayerLoadout_AthenaPlayer");
+    }
+    uint8_t* Row = Table ? Table->FindRowUnchecked(RowName) : nullptr;
+    UScriptStruct* RowStruct = Row ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
+    if (!Row || !RowStruct)
+    {
+        return 0;
+    }
+    int32_t Written = 0;
+    const auto Init = [&](UObject* Set, const wchar_t* Attribute, const wchar_t* Stat)
+    {
+        FGameplayAttributeData* Data = AttributeOf(Set, Attribute);
+        const float* Value = FloatOf(RowStruct, Row, Stat);
+        if (Data && Value && *Value > 0.0f && Data->CurrentValue == 0.0f)
+        {
+            Data->BaseValue = *Value;
+            Data->CurrentValue = *Value;
+            ++Written;
+        }
+    };
+    UObject* MovementSet = reinterpret_cast<UObject*>(static_cast<UFortMovementSet*>(Pawn->MovementSet));
+    Init(MovementSet, L"WalkSpeed", L"SpeedWalk");
+    Init(MovementSet, L"RunSpeed", L"SpeedRun");
+    Init(MovementSet, L"SprintSpeed", L"SpeedSprint");
+    Init(MovementSet, L"CrouchedRunSpeed", L"SpeedCrouchedRun");
+    Init(MovementSet, L"CrouchedSprintSpeed", L"SpeedCrouchedSprint");
+    Init(MovementSet, L"BackwardSpeedMultiplier", L"SpeedBackwardsMultiplier");
+    if (FGameplayAttributeData* Multiplier = AttributeOf(MovementSet, L"SpeedMultiplier"); Multiplier && Multiplier->CurrentValue == 0.0f)
+    {
+        Multiplier->BaseValue = 1.0f;
+        Multiplier->CurrentValue = 1.0f;
+        ++Written;
+    }
+    UProperty* AdvancedProperty = reinterpret_cast<UObject*>(Pawn)->GetClass()->FindPropertyByName(FName(L"AdvancedMovementSet", FNAME_Find));
+    UObject* Advanced = AdvancedProperty ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Pawn) + AdvancedProperty->GetOffset_ForInternal()) : nullptr;
+    for (const wchar_t* Name : { L"GroundFriction", L"BrakingDecelerationWalking", L"MaxAcceleration", L"BrakingFrictionFactor", L"JumpZVelocity", L"MinAnalogWalkSpeed" })
+    {
+        Init(Advanced, Name, Name);
+    }
+    return Written;
+}
+
+static FVector RotateYaw(const FVector& Direction, float Degrees)
+{
+    const float Radians = Degrees * (3.1415926535897932f / 180.0f);
+    const float C = std::cos(Radians);
+    const float S = std::sin(Radians);
+    return FVector(Direction.X * C - Direction.Y * S, Direction.X * S + Direction.Y * C, 0.0f);
+}
+
+static FVector LocationOf(const AActor* Actor)
+{
+    return Actor ? Actor->GetTransform().GetLocation() : FVector();
+}
+
+static float Dist2D(const FVector& A, const FVector& B)
+{
+    return std::sqrt((A.X - B.X) * (A.X - B.X) + (A.Y - B.Y) * (A.Y - B.Y));
+}
+
+static FVector Direction2D(const FVector& From, const FVector& To)
+{
+    const float Length = Dist2D(From, To);
+    return Length > 1.0f ? FVector((To.X - From.X) / Length, (To.Y - From.Y) / Length, 0.0f) : FVector();
+}
+
+static float RandomRange(float Min, float Max)
+{
+    return Min + (Max - Min) * FMath::FRand();
+}
+
+static FString NameOf(const UObject* Object)
+{
+    return Object ? Object->GetName() : FString(L"none");
+}
+
+FBotUpdateStep::~FBotUpdateStep()
+{
+    Current = Parent;
+    const double Ms = (FPlatformTime::Seconds() - Start) * 1000.0;
+    const FCoreAthenaBotManager::FProcessIo Io = FCoreAthenaBotManager::ProcessIo().Since(IoStart);
+    if (Parent)
+    {
+        Parent->ChildMs += Ms;
+        Parent->ChildIo.ReadBytes += Io.ReadBytes;
+        Parent->ChildIo.PageFaults += Io.PageFaults;
+    }
+    // Only what could show in a slow update (the line lists the biggest): the subject is named while it is still
+    // there (a broken piece goes at the next collection).
+    const double OwnMs = std::max(Ms - ChildMs, 0.0);
+    const FCoreAthenaBotManager::FProcessIo OwnIo = Io.Since(ChildIo);
+    if (OwnMs >= 5.0 || OwnIo.ReadBytes >= 64 * 1024)
+    {
+        Bot.AddUpdateStep(FString(Kind) + L" " + NameOf(Subject), OwnMs, OwnIo);
+    }
+}
+
+// The outfits bots wear: Battle Royale's default characters (8.30 reads the bot's from its customization loadout).
+static UAthenaCharacterItemDefinition* RandomCharacter()
+{
+    // The build's own outfits: what the asset manager lists as the primary asset type "AthenaCharacter" (the
+    // locker's list), CID_*_Athena_Commando_*; loaded and kept when a bot is dressed in one. The default outfits
+    // when the list is empty.
+    static TArray<FString> OutfitPaths;
+    static bool bListed = false;
+    if (!bListed)
+    {
+        bListed = true;
+        UAssetManager* AssetManager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
+        TArray<FAssetData> AssetDataList;
+        if (AssetManager && AssetManager->GetPrimaryAssetDataList(FName(L"AthenaCharacter"), AssetDataList))
+        {
+            for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
+            {
+                const FString Name = AssetDataList[Index].AssetName.ToString();
+                if (Name.StartsWith(L"CID_", ESearchCase::CaseSensitive) && Name.Contains(L"_Athena_Commando_", ESearchCase::CaseSensitive))
+                {
+                    OutfitPaths.Add(AssetDataList[Index].ObjectPath.ToString());
+                }
+            }
+        }
+        Log::Info(L"Battle Royale bots: {} outfits for the bots to wear", OutfitPaths.Num());
+    }
+    for (int32_t Attempt = 0; Attempt < 3 && OutfitPaths.Num() > 0; ++Attempt)
+    {
+        const FString& Path = OutfitPaths[FMath::Rand() % OutfitPaths.Num()];
+        if (UAthenaCharacterItemDefinition* Character = LoadObject<UAthenaCharacterItemDefinition>(nullptr, *Path); Character && static_cast<UFortHeroType*>(Character->HeroDefinition))
+        {
+            // Kept, as the bot keeps it for the whole match (LoadoutCharacter) and only its pawn's loadout refers to
+            // it. Unkept, a collection after the warmup pawns went for the bus freed it, and the pawn the bot left
+            // the bus with got the freed outfit as its CustomizationLoadout.Character: when that pawn's parts had
+            // loaded, 5.41's variant pass (0xC45A30, the pawn's slot 0xEB8 from UpdateCharacterCustomization_PostLoad)
+            // called the outfit's virtual through the freed block's header and the server crashed (CoreV2 #397).
+            return KeepLoaded(Character);
+        }
+    }
+    static TArray<UAthenaCharacterItemDefinition*> Characters;
+    static bool bLoaded = false;
+    if (!bLoaded)
+    {
+        bLoaded = true;
+        for (const wchar_t* Path : { L"/Game/Athena/Items/Cosmetics/Characters/CID_001_Athena_Commando_F_Default.CID_001_Athena_Commando_F_Default",
+                 L"/Game/Athena/Items/Cosmetics/Characters/CID_002_Athena_Commando_F_Default.CID_002_Athena_Commando_F_Default",
+                 L"/Game/Athena/Items/Cosmetics/Characters/CID_003_Athena_Commando_F_Default.CID_003_Athena_Commando_F_Default",
+                 L"/Game/Athena/Items/Cosmetics/Characters/CID_004_Athena_Commando_F_Default.CID_004_Athena_Commando_F_Default",
+                 L"/Game/Athena/Items/Cosmetics/Characters/CID_005_Athena_Commando_M_Default.CID_005_Athena_Commando_M_Default",
+                 L"/Game/Athena/Items/Cosmetics/Characters/CID_006_Athena_Commando_M_Default.CID_006_Athena_Commando_M_Default",
+                 L"/Game/Athena/Items/Cosmetics/Characters/CID_007_Athena_Commando_M_Default.CID_007_Athena_Commando_M_Default",
+                 L"/Game/Athena/Items/Cosmetics/Characters/CID_008_Athena_Commando_M_Default.CID_008_Athena_Commando_M_Default" })
+        {
+            if (UAthenaCharacterItemDefinition* Character = KeepLoaded(LoadObject<UAthenaCharacterItemDefinition>(nullptr, Path)))
+            {
+                Characters.Add(Character);
+            }
+        }
+        Log::Info(L"Battle Royale bots: {} default outfits for the bots", Characters.Num());
+    }
+    return Characters.Num() == 0 ? nullptr : Characters[FMath::Rand() % Characters.Num()];
+}
+
+// A random cosmetic of the build's own: what the asset manager lists as the primary asset type AssetType (the
+// locker's lists: AthenaPickaxe, AthenaGlider, AthenaBackpack, AthenaSkyDiveContrail), loaded and kept. Null when
+// the build lists none.
+static UObject* RandomCosmetic(const wchar_t* AssetType)
+{
+    static TMap<FString, TArray<FString>> Lists;
+    const bool bNew = !Lists.Contains(AssetType);
+    TArray<FString>& Paths = Lists.FindOrAdd(AssetType);
+    if (bNew)
+    {
+        UAssetManager* AssetManager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
+        TArray<FAssetData> AssetDataList;
+        if (AssetManager && AssetManager->GetPrimaryAssetDataList(FName(AssetType), AssetDataList))
+        {
+            for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
+            {
+                // Not the winners' umbrellas: a player only has one after a Victory Royale.
+                FString Path = AssetDataList[Index].ObjectPath.ToString();
+                if (!Path.Contains(L"Umbrella", ESearchCase::CaseSensitive))
+                {
+                    Paths.Add(MoveTemp(Path));
+                }
+            }
+        }
+        Log::Info(L"Battle Royale bots: {} {} for the bots", Paths.Num(), AssetType);
+    }
+    for (int32_t Attempt = 0; Attempt < 3 && Paths.Num() > 0; ++Attempt)
+    {
+        if (UObject* Cosmetic = LoadObject<UObject>(nullptr, *Paths[FMath::Rand() % Paths.Num()]))
+        {
+            return KeepLoaded(Cosmetic);
+        }
+    }
+    return nullptr;
+}
+
+static UAthenaGliderItemDefinition* DefaultGlider()
+{
+    static UAthenaGliderItemDefinition* Glider = KeepLoaded(LoadObject<UAthenaGliderItemDefinition>(nullptr, L"/Game/Athena/Items/Cosmetics/Gliders/DefaultGlider.DefaultGlider"));
+    return Glider;
+}
+
+static UAthenaPickaxeItemDefinition* DefaultPickaxe()
+{
+    static UAthenaPickaxeItemDefinition* Pickaxe = KeepLoaded(LoadObject<UAthenaPickaxeItemDefinition>(nullptr, L"/Game/Athena/Items/Cosmetics/Pickaxes/DefaultPickaxe.DefaultPickaxe"));
+    return Pickaxe;
+}
+
+// The harvesting tool among the game mode's StartingItems: 1.7.2's pickaxe (CoreV2 #877), which has no cosmetics
+// (UAthenaPickaxeItemDefinition comes with 1.8). Null on 1.8 on, whose StartingItems have none.
+static UFortWeaponItemDefinition* StartingPickaxeWeapon(const AFortGameModeAthena* GameMode)
+{
+    if (!GameMode)
+    {
+        return nullptr;
+    }
+    static UClass* const MeleeClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
+    UFortWeaponItemDefinition* Melee = nullptr;
+    const TStructArray<FItemAndCount>& StartingItems = GameMode->StartingItems;
+    for (int32_t Index = 0; Index < StartingItems.Num(); ++Index)
+    {
+        UFortItemDefinition* Definition = StartingItems[Index].Item;
+        UFortWeaponItemDefinition* Weapon = Definition ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr;
+        if (Weapon && Definition->ItemType == EFortItemType::GetWeaponHarvest())
+        {
+            return Weapon;
+        }
+        if (Weapon && !Melee && MeleeClass && reinterpret_cast<UObject*>(Weapon)->IsA(MeleeClass))
+        {
+            Melee = Weapon;
+        }
+    }
+    return Melee;
+}
+
+// What a bot with this pickaxe (null: the default one) harvests and fights with.
+static UFortWeaponItemDefinition* PickaxeWeaponOf(UAthenaPickaxeItemDefinition* LoadoutPickaxe, const AFortGameModeAthena* GameMode)
+{
+    UAthenaPickaxeItemDefinition* Pickaxe = LoadoutPickaxe ? LoadoutPickaxe : DefaultPickaxe();
+    UFortWeaponItemDefinition* Weapon = Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr;
+    return Weapon ? Weapon : StartingPickaxeWeapon(GameMode);
+}
+
+// The pickaxe's damage effect.
+static UClass* MeleeDamageEffect()
+{
+    static UClass* Effect = KeepLoaded(LoadObject<UClass>(nullptr, L"/Game/Abilities/Weapons/Melee/GE_Melee_GenericDamage.GE_Melee_GenericDamage_C"));
+    return Effect;
+}
+
+// The players' pawn class (PlayerPawn_Athena_C, 8.30's UFortServerBotManagerAthena::BotPlayerPawnClass). The game
+// mode gives an AI controller the engine's DefaultPawn (GetDefaultPawnClassForController only answers players).
+static UClass* BotPawnClass(AFortGameModeAthena* GameMode, AAIController* AIController)
+{
+    static UClass* Cached = nullptr;
+    if (Cached)
+    {
+        return Cached;
+    }
+    UClass* AthenaPawn = AFortPlayerPawnAthena::StaticClass();
+    for (TObjectIterator<UClass> It; It && AthenaPawn; ++It)
+    {
+        UClass* Class = *It;
+        if (Class->IsChildOf(AthenaPawn) && Class->GetName().ToStdString() == L"PlayerPawn_Athena_C")
+        {
+            Cached = Class;
+            break;
+        }
+    }
+    if (!Cached)
+    {
+        UClass* Fallback = GameMode->GetDefaultPawnClassForController(AIController);
+        Cached = Fallback && AthenaPawn && Fallback->IsChildOf(AthenaPawn) ? Fallback : nullptr;
+    }
+    KeepLoaded(Cached);
+    Log::Info(L"Battle Royale bots: the bots' pawn class is {}", *NameOf(Cached));
+    return Cached;
+}
+
+// A number from the weapon's stats row (FFortBaseWeaponStats / FFortRangedWeaponStats), by its property's name.
+static bool ReadStat(UFortWeaponItemDefinition* Definition, const wchar_t* Name, float& OutValue)
+{
+    const FDataTableRowHandle& StatHandle = Definition->WeaponStatHandle;
+    UDataTable* Table = StatHandle.DataTable;
+    uint8_t* Row = Table ? Table->FindRowUnchecked(StatHandle.RowName) : nullptr;
+    UScriptStruct* RowStruct = Row ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
+    UProperty* Property = RowStruct ? RowStruct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    if (!Property || Property->ElementSize != 4)
+    {
+        return false;
+    }
+    const uint8_t* Value = Row + Property->GetOffset_ForInternal();
+    const bool bInt = Property->GetClass()->HasAnyCastFlag(CASTCLASS_UIntProperty);
+    OutValue = bInt ? static_cast<float>(*reinterpret_cast<const int32_t*>(Value)) : *reinterpret_cast<const float*>(Value);
+    return true;
+}
+
+// A one-byte value (an enum) of the weapon's stats row, or -1.
+static int32_t ReadByteStat(UFortWeaponItemDefinition* Definition, const wchar_t* Name)
+{
+    const FDataTableRowHandle& StatHandle = Definition->WeaponStatHandle;
+    UDataTable* Table = StatHandle.DataTable;
+    uint8_t* Row = Table ? Table->FindRowUnchecked(StatHandle.RowName) : nullptr;
+    UScriptStruct* RowStruct = Row ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
+    UProperty* Property = RowStruct ? RowStruct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->ElementSize == 1 ? static_cast<int32_t>(Row[Property->GetOffset_ForInternal()]) : -1;
+}
+
+// EFortWeaponReloadType::ReloadIndividualBullets.
+static constexpr int32_t ReloadIndividualBullets = 1;
+
+static ECoreAthenaBotWeaponType WeaponTypeOf(UFortWeaponItemDefinition* Definition, int32_t Pellets)
+{
+    const FString Name = Definition ? Definition->GetName() : FString();
+    const auto Has = [&Name](const wchar_t* Part) { return Name.Contains(Part, ESearchCase::CaseSensitive); };
+    if (Has(L"Shotgun") || Pellets > 1)
+    {
+        return ECoreAthenaBotWeaponType::Shotgun;
+    }
+    if (Has(L"Sniper"))
+    {
+        return ECoreAthenaBotWeaponType::Sniper;
+    }
+    if (Has(L"Assault"))
+    {
+        return ECoreAthenaBotWeaponType::AssaultRifle;
+    }
+    if (Has(L"Pistol_AutoHeavy") || Has(L"Pistol_Scavenger") || Has(L"SMG"))
+    {
+        return ECoreAthenaBotWeaponType::SMG;
+    }
+    if (Has(L"Pistol"))
+    {
+        return ECoreAthenaBotWeaponType::Pistol;
+    }
+    if (Has(L"Launcher"))
+    {
+        return ECoreAthenaBotWeaponType::Launcher;
+    }
+    return ECoreAthenaBotWeaponType::Other;
+}
+
+// Whether a bot fights with this weapon. Phoebe only fights with what has a weapon type: 11.00's slot scoring takes
+// EFortWeaponType from the definition's Weapon.Ranged.* / Weapon.Melee.* tags (FortAthenaAIBotController.cpp
+// WeaponTypeOf, the build's own lookup at 11.11 0x1DF4490), and 21.40's
+// UFortAthenaAIBotInventoryDigestedSkillSet::GetWeaponEffectiveness keys its range curves by those tags. A traversal or
+// utility item has none (the Grappler, WID_Hook_Gun_VR_Ore_T03: Item.Consumable.HookGun, Weapon.Meta.MiscWrapped), so it
+// is never a bot's weapon. The game's own kill feed (AFortPlayerStateAthena::ToDeathCause) reads the same tags from
+// Season 1 on (Core's bots' kill feed reads them on every build); a definition without tags keeps Core's old behaviour.
+static bool IsFightingWeapon(const UFortWeaponItemDefinition* Definition)
+{
+    if (!Definition)
+    {
+        return false;
+    }
+    const FGameplayTagContainer& Tags = Definition->GameplayTags;
+    if (Tags.GameplayTags.Num() == 0)
+    {
+        return true;
+    }
+    for (const FGameplayTag& Tag : Tags.GameplayTags)
+    {
+        const FString TagName = Tag.TagName.ToString();
+        if (TagName.StartsWith(L"Weapon.Ranged") || TagName.StartsWith(L"Weapon.Melee"))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const wchar_t* WeaponTypeName(ECoreAthenaBotWeaponType Type)
+{
+    switch (Type)
+    {
+    case ECoreAthenaBotWeaponType::Pistol: return L"pistol";
+    case ECoreAthenaBotWeaponType::SMG: return L"SMG";
+    case ECoreAthenaBotWeaponType::AssaultRifle: return L"assault rifle";
+    case ECoreAthenaBotWeaponType::Shotgun: return L"shotgun";
+    case ECoreAthenaBotWeaponType::Sniper: return L"sniper";
+    case ECoreAthenaBotWeaponType::Launcher: return L"launcher";
+    default: return L"gun";
+    }
+}
+
+// How much a bot wants a kind of gun in its inventory at all (it carries one of each kind).
+static float TypePriority(ECoreAthenaBotWeaponType Type)
+{
+    switch (Type)
+    {
+    case ECoreAthenaBotWeaponType::AssaultRifle:
+    case ECoreAthenaBotWeaponType::Shotgun: return 5.0f;
+    case ECoreAthenaBotWeaponType::SMG: return 4.0f;
+    case ECoreAthenaBotWeaponType::Sniper: return 3.0f;
+    case ECoreAthenaBotWeaponType::Pistol: return 2.0f;
+    default: return 1.0f;
+    }
+}
+
+static float DamagePerSecond(const FCoreAthenaBotWeapon& Weapon)
+{
+    return Weapon.Damage * static_cast<float>(Weapon.Pellets) * std::max(Weapon.FiringRate, 0.1f);
+}
+
+// EFortRarity's Battle Royale names (Handmade, Ordinary, Sturdy, Quality, Fine: common to legendary).
+static const wchar_t* RarityName(uint8_t Rarity)
+{
+    static const wchar_t* const Names[] = { L"common", L"uncommon", L"rare", L"epic", L"legendary", L"mythic" };
+    return Rarity < 6 ? Names[Rarity] : L"exotic";
+}
+
+// Whether Found is better than Held, a gun of the same kind (the community list: bots swap for higher rarity): a
+// rarer one unless it is clearly weaker, else one of the same rarity with a tenth more damage a second.
+static bool IsBetterWeapon(const FCoreAthenaBotWeapon& Found, const FCoreAthenaBotWeapon& Held)
+{
+    if (Found.Rarity != Held.Rarity)
+    {
+        return Found.Rarity > Held.Rarity && DamagePerSecond(Found) > DamagePerSecond(Held) * 0.85f;
+    }
+    return DamagePerSecond(Found) > DamagePerSecond(Held) * 1.1f;
+}
+
+static const wchar_t* GoalName(ECoreAthenaBotGoal Goal)
+{
+    switch (Goal)
+    {
+    case ECoreAthenaBotGoal::Loot: return L"loot";
+    case ECoreAthenaBotGoal::Search: return L"search";
+    case ECoreAthenaBotGoal::Storm: return L"storm";
+    case ECoreAthenaBotGoal::Regroup: return L"regroup";
+    case ECoreAthenaBotGoal::Harvest: return L"harvest";
+    case ECoreAthenaBotGoal::Hunt: return L"hunt";
+    case ECoreAthenaBotGoal::TravelToPOI: return L"travel";
+    case ECoreAthenaBotGoal::Wander: return L"wander";
+    default: return L"idle";
+    }
+}
+
+namespace
+{
     // The bots' shots this match and how many hit, by the kind of gun and the range band (under 10 m, under 35 m,
     // farther), logged every 100 shots, so the aim's tuning can be checked against a player's hit rate.
     struct FBotShotStats
@@ -1097,1081 +1110,1085 @@ namespace
         int32_t Hits[7][3] = {};
         int32_t Total = 0;
     };
-    FBotShotStats ShotStats;
+}
 
-    void RecordShot(ECoreAthenaBotWeaponType Type, float Distance, bool bHit)
+static FBotShotStats ShotStats;
+
+static void RecordShot(ECoreAthenaBotWeaponType Type, float Distance, bool bHit)
+{
+    const size_t Kind = static_cast<size_t>(Type);
+    const size_t Band = Distance < 1000.0f ? 0 : Distance < 3500.0f ? 1 : 2;
+    ++ShotStats.Shots[Kind][Band];
+    ShotStats.Hits[Kind][Band] += bHit ? 1 : 0;
+    if (++ShotStats.Total % 100 != 0)
     {
-        const size_t Kind = static_cast<size_t>(Type);
-        const size_t Band = Distance < 1000.0f ? 0 : Distance < 3500.0f ? 1 : 2;
-        ++ShotStats.Shots[Kind][Band];
-        ShotStats.Hits[Kind][Band] += bHit ? 1 : 0;
-        if (++ShotStats.Total % 100 != 0)
+        return;
+    }
+    FString Rates;
+    static const wchar_t* const BandNames[] = { L"close", L"mid", L"far" };
+    for (size_t KindIndex = 0; KindIndex < 7; ++KindIndex)
+    {
+        for (size_t BandIndex = 0; BandIndex < 3; ++BandIndex)
         {
-            return;
-        }
-        std::wstring Rates;
-        static const wchar_t* const BandNames[] = { L"close", L"mid", L"far" };
-        for (size_t KindIndex = 0; KindIndex < 7; ++KindIndex)
-        {
-            for (size_t BandIndex = 0; BandIndex < 3; ++BandIndex)
+            if (const int32_t Shots = ShotStats.Shots[KindIndex][BandIndex]; Shots > 0)
             {
-                if (const int32_t Shots = ShotStats.Shots[KindIndex][BandIndex]; Shots > 0)
-                {
-                    Rates += std::format(L"{}{} {} {:.0f}% ({}/{})", Rates.empty() ? L"" : L", ", WeaponTypeName(static_cast<ECoreAthenaBotWeaponType>(KindIndex)), BandNames[BandIndex],
-                        100.0f * static_cast<float>(ShotStats.Hits[KindIndex][BandIndex]) / static_cast<float>(Shots), ShotStats.Hits[KindIndex][BandIndex], Shots);
-                }
+                Rates += FString::Printf(L"%s%s %s %.0f%% (%d/%d)", Rates.IsEmpty() ? L"" : L", ", WeaponTypeName(static_cast<ECoreAthenaBotWeaponType>(KindIndex)), BandNames[BandIndex],
+                    100.0f * static_cast<float>(ShotStats.Hits[KindIndex][BandIndex]) / static_cast<float>(Shots), ShotStats.Hits[KindIndex][BandIndex], Shots);
             }
         }
-        Log::Info(L"Battle Royale bots: hit rates after {} shots: {}", ShotStats.Total, Rates);
     }
+    Log::Info(L"Battle Royale bots: hit rates after {} shots: {}", ShotStats.Total, *Rates);
+}
 
-    // Battle Royale's epic rarity (EFortRarity::Quality): a bot with guns below it still searches chests for better ones.
-    constexpr uint8_t EpicRarity = 3;
+// Battle Royale's epic rarity (EFortRarity::Quality): a bot with guns below it still searches chests for better ones.
+static constexpr uint8_t EpicRarity = 3;
 
-    // How often a bot takes on another bot it sees and that isn't after it: the admin panel's "Bot vs bot fight chance"
-    // (30% by default), rolled again every 30 s per pair; doubled once the last few bots are left, so a match still ends.
-    constexpr int32_t LateGameBotCount = 10;
-    constexpr float BotEngageRollPeriod = 30.0f;
-    // With a teammate down, every enemy within this distance is taken on before the revive (CoreV2 #373, Core's 🟡: 50 m,
-    // the revive's own 60 m search being about as far). Epic has no counterpart: 11.40's revive skill set
-    // (AI_skill_phoebe_bot_revive) has only ThresholdDistanceToSwitchReviveTarget and ReviveDelay, and Epic's bots don't
-    // roll whether to fight another bot, so every threat they perceive is fought before the revive.
-    constexpr float ReviveEngageRange = 5000.0f;
+// How often a bot takes on another bot it sees and that isn't after it: the admin panel's "Bot vs bot fight chance"
+// (30% by default), rolled again every 30 s per pair; doubled once the last few bots are left, so a match still ends.
+static constexpr int32_t LateGameBotCount = 10;
+static constexpr float BotEngageRollPeriod = 30.0f;
+// With a teammate down, every enemy within this distance is taken on before the revive (CoreV2 #373, Core's 🟡: 50 m,
+// the revive's own 60 m search being about as far). Epic has no counterpart: 11.40's revive skill set
+// (AI_skill_phoebe_bot_revive) has only ThresholdDistanceToSwitchReviveTarget and ReviveDelay, and Epic's bots don't
+// roll whether to fight another bot, so every threat they perceive is fought before the revive.
+static constexpr float ReviveEngageRange = 5000.0f;
 
-    // Giving a knocked (DBNO) enemy time before thirsting it (CoreV2 #233), so a teammate can revive: the base hold-off
-    // after the knock; the longer hold-off while a squadmate is right there (a revive could be underway); how close a
-    // standing squadmate counts as "right there"; and how far one can be and still be treated as a possible reviver
-    // (beyond this, or with none, the downed enemy is fair game). The downed enemy stays deprioritised behind standing
-    // ones the whole time, so the hold-off only matters when nothing else is worth shooting.
-    constexpr float ThirstGrace = 8.0f;
-    constexpr float ThirstReviveGrace = 20.0f;
-    constexpr float ThirstReviveRange = 1500.0f;
-    constexpr float ThirstNoReviverRange = 8000.0f;
-    // A curve table row at InXY (DataTableFunctionLibrary::EvaluateCurveTableRow), or Default when the table or row is missing.
-    float CurveTableValue(UObject* Table, const wchar_t* Row, float Default, float InXY = 0.0f)
+// Giving a knocked (DBNO) enemy time before thirsting it (CoreV2 #233), so a teammate can revive: the base hold-off
+// after the knock; the longer hold-off while a squadmate is right there (a revive could be underway); how close a
+// standing squadmate counts as "right there"; and how far one can be and still be treated as a possible reviver
+// (beyond this, or with none, the downed enemy is fair game). The downed enemy stays deprioritised behind standing
+// ones the whole time, so the hold-off only matters when nothing else is worth shooting.
+static constexpr float ThirstGrace = 8.0f;
+static constexpr float ThirstReviveGrace = 20.0f;
+static constexpr float ThirstReviveRange = 1500.0f;
+static constexpr float ThirstNoReviverRange = 8000.0f;
+// A curve table row at InXY (DataTableFunctionLibrary::EvaluateCurveTableRow), or Default when the table or row is missing.
+static float CurveTableValue(UObject* Table, const wchar_t* Row, float Default, float InXY = 0.0f)
+{
+    static UFunction* Evaluate = FindObject<UFunction>(nullptr, L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow");
+    static UClass* LibraryClass = FindObject<UClass>(nullptr, L"/Script/Engine.DataTableFunctionLibrary");
+    UObject* Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
+    Reflection::FParams Params(Evaluate, true);
+    if (!Table || !Library || !Params.Set(L"CurveTable", Table) || !Params.Set(L"RowName", FName(Row)) || !Params.Set(L"InXY", InXY) || !Params.Call(Library)
+        || Params.Take<uint8_t>(L"OutResult") != 0)
     {
-        static UFunction* Evaluate = FindObject<UFunction>(nullptr, L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow");
-        static UClass* LibraryClass = FindObject<UClass>(nullptr, L"/Script/Engine.DataTableFunctionLibrary");
-        UObject* Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
-        Reflection::FParams Params(Evaluate, true);
-        if (!Table || !Library || !Params.Set(L"CurveTable", Table) || !Params.Set(L"RowName", FName(Row)) || !Params.Set(L"InXY", InXY) || !Params.Call(Library)
-            || Params.Take<uint8_t>(L"OutResult") != 0)
+        return Default;
+    }
+    return Params.Take<float>(L"OutXY");
+}
+
+static float CurveTableValue(const wchar_t* TablePath, const wchar_t* Row, float Default, float InXY = 0.0f)
+{
+    return CurveTableValue(TablePath ? KeepLoaded(LoadObject<UObject>(nullptr, TablePath)) : nullptr, Row, Default, InXY);
+}
+
+// A Phoebe_SkillSets row at the bot's skill (FCoreAIBotSkills::SkillLevel, the curve's x), read from the build's table
+// where it ships one; elsewhere 11.40's row (CL-11039906), its keys at x 0, 800, 1100, 1250, 1400, 1800, 2200, 2400
+// and 3000, linear between them and constant past the ends as the table's RCIM_Linear rows are.
+static float PhoebeSkillSetValue(const wchar_t* Row, float SkillLevel, const float (&Keys1140)[9])
+{
+    static const float KeyTimes[9] = { 0.0f, 800.0f, 1100.0f, 1250.0f, 1400.0f, 1800.0f, 2200.0f, 2400.0f, 3000.0f };
+    float Fallback = Keys1140[8];
+    for (int32_t Index = 1; Index < 9; ++Index)
+    {
+        if (SkillLevel <= KeyTimes[Index])
         {
-            return Default;
-        }
-        return Params.Take<float>(L"OutXY");
-    }
-
-    float CurveTableValue(const wchar_t* TablePath, const wchar_t* Row, float Default, float InXY = 0.0f)
-    {
-        return CurveTableValue(TablePath ? KeepLoaded(LoadObject<UObject>(nullptr, TablePath)) : nullptr, Row, Default, InXY);
-    }
-
-    // A Phoebe_SkillSets row at the bot's skill (FCoreAIBotSkills::SkillLevel, the curve's x), read from the build's table
-    // where it ships one; elsewhere 11.40's row (CL-11039906), its keys at x 0, 800, 1100, 1250, 1400, 1800, 2200, 2400
-    // and 3000, linear between them and constant past the ends as the table's RCIM_Linear rows are.
-    float PhoebeSkillSetValue(const wchar_t* Row, float SkillLevel, const float (&Keys1140)[9])
-    {
-        static const float KeyTimes[9] = { 0.0f, 800.0f, 1100.0f, 1250.0f, 1400.0f, 1800.0f, 2200.0f, 2400.0f, 3000.0f };
-        float Fallback = Keys1140[8];
-        for (int32_t Index = 1; Index < 9; ++Index)
-        {
-            if (SkillLevel <= KeyTimes[Index])
-            {
-                const float Alpha = std::clamp((SkillLevel - KeyTimes[Index - 1]) / (KeyTimes[Index] - KeyTimes[Index - 1]), 0.0f, 1.0f);
-                Fallback = FMath::Lerp(Keys1140[Index - 1], Keys1140[Index], Alpha);
-                break;
-            }
-        }
-        // Looked up once: builds without Phoebe's assets don't try to load it for every row of every bot.
-        static UObject* const SkillSets = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/PhoebeSkillSets/Phoebe_SkillSets.Phoebe_SkillSets"));
-        return CurveTableValue(SkillSets, Row, Fallback, SkillLevel);
-    }
-
-    // 21.40's UFortAthenaAIBotPerceptionSkillSet terms Core's perception uses, as AI_skill_phoebe_bot_perception points
-    // them at Phoebe_SkillSets' Phoebe.Skill.Perception rows, and its AlertLevelConfigs' sight configs (the rows
-    // AlertLevel.Unaware.* and AlertLevel.AlertedAndUp.*; BP_PhoebePlayerController's own AISenseConfig_Sight has the
-    // AlertedAndUp values, 40000 / 45000 / 45). Core's guesses before: 40-90 m sight by level, no reaction, no lose-sight
-    // delay, no alert levels, and the remembered enemy kept within the sight range.
-    FCoreAthenaBotPerceptionSkills PerceptionSkillsAt(float SkillLevel)
-    {
-        FCoreAthenaBotPerceptionSkills Perception;
-        Perception.SightReactionTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.SightReactionTime", SkillLevel, { 0.25f, 0.25f, 0.2f, 0.15f, 0.1f, 0.1f, 0.1f, 0.1f, 0.01f });
-        Perception.SightRandomDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.SightRandomDeviation", SkillLevel, { 0.1f, 0.1f, 0.1f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.0f });
-        Perception.LoseSightTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.LoseSightTime", SkillLevel, { 0.8f, 0.8f, 0.8f, 0.8f, 1.0f, 1.2f, 1.2f, 1.2f, 3.0f });
-        Perception.LoseSightRandomDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.LoseSightRandomDeviation", SkillLevel, { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f });
-        Perception.ThreatLKPForgetTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetTime", SkillLevel, { 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 20.0f });
-        Perception.ThreatLKPForgetTimeDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetTimeDeviation", SkillLevel, { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 0.0f });
-        Perception.ThreatLKPForgetDistance = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetDistance", SkillLevel,
-            { 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 15000.0f });
-        Perception.ThreatLKPForgetDistanceDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetDistanceDeviation", SkillLevel,
-            { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 0.0f });
-        Perception.ThreatAlertedForgetTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatAlertedForgetTime", SkillLevel, { 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f });
-        Perception.ThreatAlertedForgetTimeDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatAlertedForgetTimeDeviation", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
-        Perception.UnawareSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.SightRadius", SkillLevel,
-            { 11000.0f, 11000.0f, 12500.0f, 15000.0f, 18000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f });
-        Perception.UnawareLoseSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.LoseSightRadius", SkillLevel,
-            { 15000.0f, 15000.0f, 15000.0f, 20000.0f, 23000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f });
-        Perception.UnawarePeripheralVisionHalfAngle = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.PeripheralVisionHalfAngle", SkillLevel,
-            { 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f });
-        Perception.AlertedSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.AlertedAndUp.SightRadius", SkillLevel,
-            { 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f });
-        Perception.AlertedLoseSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.AlertedAndUp.LoseSightRadius", SkillLevel,
-            { 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f });
-        Perception.AlertedPeripheralVisionHalfAngle = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.AlertedAndUp.PeripheralVisionHalfAngle", SkillLevel,
-            { 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f });
-        return Perception;
-    }
-
-    // 11.40's AI_skill_phoebe_bot_aiming terms on Phoebe_SkillSets' Phoebe.Skill.Aiming rows, and the TrackingOffsetModifiers
-    // bracket (Phoebe_AimingAccuracy) the bot's skill falls in, as UFortAthenaAIBotAimingDigestedSkillSet::Digest keeps them.
-    FCoreAthenaBotAimingSkills AimingSkillsAt(float SkillLevel)
-    {
-        FCoreAthenaBotAimingSkills Aiming;
-        Aiming.TrackingReactionTime = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingReactionTime", SkillLevel, { 0.65f, 0.55f, 0.45f, 0.4f, 0.35f, 0.25f, 0.1f, 0.1f, 0.01f });
-        Aiming.TrackingInterpTime = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingInterpTime", SkillLevel, { 0.25f, 0.25f, 0.25f, 0.25f, 0.2f, 0.15f, 0.1f, 0.1f, 0.01f });
-        Aiming.MaxTrackingPredictionError = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.MaxTrackingPredictionError", SkillLevel, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f });
-        Aiming.MaxTrackingOffsetErrorMultiplier = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.MaxTrackingOffsetErrorMultiplier", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
-        Aiming.AdjustedTrackingOffsetErrorMultiplierAgainstAIs = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.AdjustedTrackingOffsetAgainstAI", SkillLevel,
-            { 0.75f, 0.75f, 0.75f, 0.75f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
-        Aiming.TrackingErrorUpdateInterval = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingErrorUpdateInterval", SkillLevel, { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f });
-        Aiming.TargetAcquisitionRate = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetAcquisitionRate", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
-        Aiming.TargetingUpdateInterval = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetingUpdateInterval", SkillLevel, { 0.6f, 0.6f, 0.6f, 0.6f, 0.5f, 0.4f, 0.4f, 0.4f, 0.02f });
-        Aiming.TargetingUpdateIntervalMaxDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetingUpdateIntervalMaxDeviation", SkillLevel,
-            { 0.4f, 0.4f, 0.4f, 0.35f, 0.3f, 0.2f, 0.2f, 0.2f, 0.01f });
-
-        // FTrackingOffsetModifierInfo brackets: MinSkill/MaxSkill, CombatStartDuration, TargetLowHealthThreshold and the
-        // Default, CombatStart and TargetLowHealthThreshold curves' weights at x 0, 10, ... 90 (11.40, CL-11039906).
-        struct FBracket1140
-        {
-            float MinSkill;
-            float MaxSkill;
-            float CombatStartDuration;
-            float TargetLowHealthThreshold;
-            float Weights[3][10];
-        };
-        static const FBracket1140 Brackets1140[6] = {
-            { 1.0f, 999.0f, 8.0f, 0.6f, { { 2, 3, 3, 3, 8, 12, 14, 15, 18, 22 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 2, 2, 2, 2, 6, 8, 15, 16, 25, 22 } } },
-            { 1000.0f, 1249.0f, 6.0f, 0.6f, { { 3, 3, 4, 4, 8, 16, 20, 18, 14, 10 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 2, 3, 3, 4, 6, 8, 14, 24, 20, 16 } } },
-            { 1250.0f, 1399.0f, 5.0f, 0.4f, { { 4, 6, 6, 6, 7, 9, 16, 20, 14, 12 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 2, 3, 3, 4, 6, 8, 16, 22, 20, 16 } } },
-            { 1400.0f, 1799.0f, 4.0f, 0.35f, { { 5, 7, 8, 8, 9, 11, 16, 16, 10, 10 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 3, 4, 4, 4, 6, 8, 12, 23, 20, 16 } } },
-            { 1800.0f, 2199.0f, 2.0f, 0.25f, { { 10, 12, 12, 14, 12, 12, 10, 8, 6, 4 }, { 3, 4, 4, 4, 6, 8, 12, 16, 20, 23 }, { 5, 7, 8, 8, 9, 11, 12, 12, 14, 14 } } },
-            { 2200.0f, 9999.0f, 0.5f, 0.15f, { { 20, 24, 20, 16, 8, 6, 4, 2, 0, 0 }, { 14, 18, 18, 14, 12, 10, 8, 6, 0, 0 }, { 10, 12, 12, 14, 12, 12, 10, 8, 6, 4 } } },
-        };
-        static UObject* const AimingAccuracy = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/PhoebeSkillSets/Phoebe_AimingAccuracy.Phoebe_AimingAccuracy"));
-        static const wchar_t* const CurveNames[3] = { L"DefaultCurve", L"CombatStartCurve", L"TargetLowHealthThresholdCurve" };
-        for (int32_t Index = 0; Index < 6; ++Index)
-        {
-            const FBracket1140& Fallback = Brackets1140[Index];
-            const FString Bracket = FString::Printf(L"Phoebe.AimingAccuracy.TrackingOffsetModifier.Bracket.SkillLevel%d.", Index + 1);
-            const float MinSkill = CurveTableValue(AimingAccuracy, *(Bracket + L"MinElo"), Fallback.MinSkill);
-            const float MaxSkill = CurveTableValue(AimingAccuracy, *(Bracket + L"MaxElo"), Fallback.MaxSkill);
-            if (SkillLevel < MinSkill || SkillLevel > MaxSkill)
-            {
-                continue;
-            }
-            const FString Modifier = FString::Printf(L"Phoebe.AimingAccuracy.TrackingOffsetModifier.SkillLevel%d.", Index + 1);
-            Aiming.CombatStartDuration = CurveTableValue(AimingAccuracy, *(Modifier + L"CombatStartDuration"), Fallback.CombatStartDuration);
-            Aiming.TargetLowHealthThreshold = CurveTableValue(AimingAccuracy, *(Modifier + L"TargetLowHealthThreshold"), Fallback.TargetLowHealthThreshold);
-            for (int32_t Curve = 0; Curve < 3; ++Curve)
-            {
-                int32_t Total = 0;
-                for (int32_t Bucket = 0; Bucket < 10; ++Bucket)
-                {
-                    Total += FMath::Max(static_cast<int32_t>(CurveTableValue(AimingAccuracy, *(Modifier + CurveNames[Curve]), Fallback.Weights[Curve][Bucket], Bucket * 10.0f)), 0);
-                    Aiming.TrackingOffsetModifiers[Curve][Bucket] = Total;
-                }
-            }
+            const float Alpha = std::clamp((SkillLevel - KeyTimes[Index - 1]) / (KeyTimes[Index] - KeyTimes[Index - 1]), 0.0f, 1.0f);
+            Fallback = FMath::Lerp(Keys1140[Index - 1], Keys1140[Index], Alpha);
             break;
         }
-        // A skill in no bracket (Core's level 1 is skill 0, below the first bracket's 1) keeps no weights: its modifier is
-        // drawn evenly from -1 to 1, as Epic's GetTrackingOffsetModifierInternal does without data.
-        return Aiming;
     }
+    // Looked up once: builds without Phoebe's assets don't try to load it for every row of every bot.
+    static UObject* const SkillSets = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/PhoebeSkillSets/Phoebe_SkillSets.Phoebe_SkillSets"));
+    return CurveTableValue(SkillSets, Row, Fallback, SkillLevel);
+}
 
-    // 11.40's UFortAthenaAIBotRangeAttackDigestedSkillSet::Digest: AI_skill_phoebe_bot_rangeAttack's RangedWeaponSkills
-    // (11.31 GetRandomFiringTimeDelay 0x7FF6B9F55D20, GetRandomTriggerHoldDuration 0x7FF6B9F55EB0, the category lookup
-    // 0x7FF6B9F55FD0, IDB base 0x7FF6B8AC0000) at the bot's skill, one entry per ECoreAthenaBotRangedWeaponCategory. The
-    // rows are the ones the skill set points each category at (11.40 and 11.50 alike); where the build has no
-    // Phoebe_SkillSets they are 11.40's keys. A category without a hold has TriggerHoldDuration 0 (a press is one shot).
-    void RangedWeaponSkillsAt(float SkillLevel, FCoreAthenaBotRangedWeaponSkill (&Skills)[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count)])
+// 21.40's UFortAthenaAIBotPerceptionSkillSet terms Core's perception uses, as AI_skill_phoebe_bot_perception points
+// them at Phoebe_SkillSets' Phoebe.Skill.Perception rows, and its AlertLevelConfigs' sight configs (the rows
+// AlertLevel.Unaware.* and AlertLevel.AlertedAndUp.*; BP_PhoebePlayerController's own AISenseConfig_Sight has the
+// AlertedAndUp values, 40000 / 45000 / 45). Core's guesses before: 40-90 m sight by level, no reaction, no lose-sight
+// delay, no alert levels, and the remembered enemy kept within the sight range.
+static FCoreAthenaBotPerceptionSkills PerceptionSkillsAt(float SkillLevel)
+{
+    FCoreAthenaBotPerceptionSkills Perception;
+    Perception.SightReactionTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.SightReactionTime", SkillLevel, { 0.25f, 0.25f, 0.2f, 0.15f, 0.1f, 0.1f, 0.1f, 0.1f, 0.01f });
+    Perception.SightRandomDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.SightRandomDeviation", SkillLevel, { 0.1f, 0.1f, 0.1f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.0f });
+    Perception.LoseSightTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.LoseSightTime", SkillLevel, { 0.8f, 0.8f, 0.8f, 0.8f, 1.0f, 1.2f, 1.2f, 1.2f, 3.0f });
+    Perception.LoseSightRandomDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.LoseSightRandomDeviation", SkillLevel, { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f });
+    Perception.ThreatLKPForgetTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetTime", SkillLevel, { 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 20.0f });
+    Perception.ThreatLKPForgetTimeDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetTimeDeviation", SkillLevel, { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 0.0f });
+    Perception.ThreatLKPForgetDistance = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetDistance", SkillLevel,
+        { 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 12000.0f, 15000.0f });
+    Perception.ThreatLKPForgetDistanceDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatLKPForgetDistanceDeviation", SkillLevel,
+        { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 0.0f });
+    Perception.ThreatAlertedForgetTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatAlertedForgetTime", SkillLevel, { 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f });
+    Perception.ThreatAlertedForgetTimeDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatAlertedForgetTimeDeviation", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+    Perception.UnawareSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.SightRadius", SkillLevel,
+        { 11000.0f, 11000.0f, 12500.0f, 15000.0f, 18000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f });
+    Perception.UnawareLoseSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.LoseSightRadius", SkillLevel,
+        { 15000.0f, 15000.0f, 15000.0f, 20000.0f, 23000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f });
+    Perception.UnawarePeripheralVisionHalfAngle = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.PeripheralVisionHalfAngle", SkillLevel,
+        { 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f });
+    Perception.AlertedSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.AlertedAndUp.SightRadius", SkillLevel,
+        { 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f });
+    Perception.AlertedLoseSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.AlertedAndUp.LoseSightRadius", SkillLevel,
+        { 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f });
+    Perception.AlertedPeripheralVisionHalfAngle = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.AlertedAndUp.PeripheralVisionHalfAngle", SkillLevel,
+        { 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f });
+    return Perception;
+}
+
+// 11.40's AI_skill_phoebe_bot_aiming terms on Phoebe_SkillSets' Phoebe.Skill.Aiming rows, and the TrackingOffsetModifiers
+// bracket (Phoebe_AimingAccuracy) the bot's skill falls in, as UFortAthenaAIBotAimingDigestedSkillSet::Digest keeps them.
+static FCoreAthenaBotAimingSkills AimingSkillsAt(float SkillLevel)
+{
+    FCoreAthenaBotAimingSkills Aiming;
+    Aiming.TrackingReactionTime = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingReactionTime", SkillLevel, { 0.65f, 0.55f, 0.45f, 0.4f, 0.35f, 0.25f, 0.1f, 0.1f, 0.01f });
+    Aiming.TrackingInterpTime = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingInterpTime", SkillLevel, { 0.25f, 0.25f, 0.25f, 0.25f, 0.2f, 0.15f, 0.1f, 0.1f, 0.01f });
+    Aiming.MaxTrackingPredictionError = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.MaxTrackingPredictionError", SkillLevel, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f });
+    Aiming.MaxTrackingOffsetErrorMultiplier = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.MaxTrackingOffsetErrorMultiplier", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+    Aiming.AdjustedTrackingOffsetErrorMultiplierAgainstAIs = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.AdjustedTrackingOffsetAgainstAI", SkillLevel,
+        { 0.75f, 0.75f, 0.75f, 0.75f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+    Aiming.TrackingErrorUpdateInterval = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingErrorUpdateInterval", SkillLevel, { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f });
+    Aiming.TargetAcquisitionRate = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetAcquisitionRate", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+    Aiming.TargetingUpdateInterval = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetingUpdateInterval", SkillLevel, { 0.6f, 0.6f, 0.6f, 0.6f, 0.5f, 0.4f, 0.4f, 0.4f, 0.02f });
+    Aiming.TargetingUpdateIntervalMaxDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetingUpdateIntervalMaxDeviation", SkillLevel,
+        { 0.4f, 0.4f, 0.4f, 0.35f, 0.3f, 0.2f, 0.2f, 0.2f, 0.01f });
+
+    // FTrackingOffsetModifierInfo brackets: MinSkill/MaxSkill, CombatStartDuration, TargetLowHealthThreshold and the
+    // Default, CombatStart and TargetLowHealthThreshold curves' weights at x 0, 10, ... 90 (11.40, CL-11039906).
+    struct FBracket1140
     {
-        struct FRow
-        {
-            const wchar_t* Name;
-            float Keys1140[9];
-        };
-        struct FCategoryRows
-        {
-            FRow DelayBetweenShots;
-            FRow DelayDeviationTimeBetweenShots;
-            FRow TriggerHoldDuration;
-            FRow TriggerHoldDeviationTime;
-            FRow DelayBeforeFirstShot;
-            FRow ShotDelayAfterTargeting;
-        };
-        static const FRow NoHold = { nullptr, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } };
-        static const FRow FirstShot = { nullptr, { 1.6f, 1.6f, 1.4f, 1.2f, 1.0f, 0.75f, 0.5f, 0.4f, 0.3f } };
-        static const FRow Default = { L"DelayBetweenShots.Default", { 1.0f, 0.85f, 0.75f, 0.6f, 0.3f, 0.2f, 0.15f, 0.15f, 0.1f } };
-        static const FRow DefaultDeviation = { L"DelayDeviationBetweenShots.Default", { 0.5f, 0.5f, 0.5f, 0.4f, 0.15f, 0.15f, 0.1f, 0.1f, 0.1f } };
-        static const FRow Pistol = { L"DelayBetweenShots.Pistol", { 1.0f, 0.85f, 0.75f, 0.6f, 0.45f, 0.2f, 0.1f, 0.1f, 0.1f } };
-        static const FRow PistolDeviation = { L"DelayDeviationBetweenShots.Pistol", { 0.5f, 0.5f, 0.5f, 0.4f, 0.15f, 0.15f, 0.05f, 0.05f, 0.0f } };
-        static const FRow Shotgun = { L"DelayBetweenShots.Shotgun", { 2.5f, 2.25f, 1.5f, 1.4f, 1.25f, 0.6f, 0.2f, 0.2f, 0.2f } };
-        static const FRow ShotgunDeviation = { L"DelayDeviationBetweenShots.Shotgun", { 0.75f, 0.5f, 0.75f, 0.55f, 0.45f, 0.2f, 0.15f, 0.15f, 0.0f } };
-        static const FRow ShotgunHold = { L"TriggerHoldDuration.FullAutoShotgun", { 0.5f, 0.65f, 0.8f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f } };
-        static const FRow ShotgunHoldDeviation = { L"TriggerHoldDeviationTime.FullAutoShotgun", { 0.25f, 0.15f, 0.25f, 0.25f, 0.5f, 0.75f, 0.75f, 0.75f, 0.0f } };
-        static const FRow SMG = { L"DelayBetweenShots.SMG", { 4.0f, 3.0f, 2.5f, 2.25f, 1.0f, 0.3f, 0.15f, 0.15f, 0.1f } };
-        static const FRow SMGDeviation = { L"DelayDeviationBetweenShots.SMG", { 1.0f, 0.5f, 0.75f, 0.5f, 0.25f, 0.15f, 0.1f, 0.1f, 0.0f } };
-        static const FRow SMGHold = { L"TriggerHoldDuration.SMG", { 0.5f, 0.65f, 0.8f, 1.0f, 1.25f, 2.5f, 3.0f, 3.0f, 3.0f } };
-        static const FRow SMGHoldDeviation = { L"TriggerHoldDeviationTime.SMG", { 0.25f, 0.15f, 0.25f, 0.25f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f } };
-        static const FRow Rifle = { L"DelayBetweenShots.Rifles", { 2.5f, 2.25f, 1.75f, 1.6f, 1.25f, 0.5f, 0.2f, 0.2f, 0.182f } };
-        static const FRow RifleDeviation = { L"DelayDeviationBetweenShots.Rifles", { 0.75f, 0.75f, 0.75f, 0.6f, 0.45f, 0.2f, 0.15f, 0.15f, 0.0f } };
-        static const FRow RifleHold = { L"TriggerHoldDuration.FullAutoRifle", { 0.5f, 0.6f, 0.8f, 1.0f, 1.5f, 3.0f, 3.0f, 3.0f, 5.5f } };
-        static const FRow RifleHoldDeviation = { L"TriggerHoldDeviationTime.FullAutoRifle", { 0.25f, 0.25f, 0.25f, 0.25f, 0.75f, 1.0f, 1.0f, 1.0f, 1.0f } };
-        static const FRow Sniper = { L"DelayBetweenShots.Sniper.SingleShot", { 6.0f, 5.0f, 5.0f, 5.0f, 4.5f, 4.5f, 4.5f, 4.0f, 4.0f } };
-        static const FRow SniperDeviation = { L"DelayDeviationBetweenShots.Sniper", { 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.2f, 0.1f, 0.1f, 0.0f } };
-        static const FRow SniperFirstShot = { L"DelayBeforeFirstShot.Sniper", { 4.0f, 3.0f, 3.0f, 2.5f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f } };
-        static const FRow SniperAfterTargeting = { L"ShotDelayAfterTargeting.Sniper", { 4.0f, 3.0f, 3.0f, 2.5f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f } };
-        static const FRow Minigun = { L"DelayBetweenShots.Minigun", { 4.0f, 3.25f, 2.25f, 2.25f, 0.75f, 0.3f, 0.15f, 0.15f, 0.15f } };
-        static const FRow MinigunDeviation = { L"DelayDeviationBetweenShots.Minigun", { 1.0f, 0.75f, 0.75f, 0.5f, 0.25f, 0.15f, 0.1f, 0.1f, 0.1f } };
-        static const FRow MinigunHold = { L"TriggerHoldDuration.Minigun", { 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f } };
-        static const FRow MinigunHoldDeviation = { L"TriggerHoldDeviationTime.Minigun", { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f } };
-        static const FRow Grenade = { L"DelayBetweenShots.GrenadeLauncher", { 5.0f, 5.0f, 4.0f, 3.5f, 3.0f, 3.0f, 2.0f, 2.0f, 2.0f } };
-        static const FRow GrenadeDeviation = { L"DelayDeviationBetweenShots.GrenadeLauncher", { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 1.0f, 1.0f, 1.0f } };
-        // The first-shot and after-targeting rows of every category but the sniper's have the same keys (1.6 to 0.3 s,
-        // and 0); their names are the category's own.
-        const auto Named = [](const FRow& Keys, const wchar_t* Name) { return FRow{ Name, { Keys.Keys1140[0], Keys.Keys1140[1], Keys.Keys1140[2], Keys.Keys1140[3], Keys.Keys1140[4],
-            Keys.Keys1140[5], Keys.Keys1140[6], Keys.Keys1140[7], Keys.Keys1140[8] } }; };
-        const FCategoryRows Categories[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count)] = {
-            { Default, DefaultDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Default"), Named(NoHold, L"ShotDelayAfterTargeting.Default") },
-            { Pistol, PistolDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Pistol"), Named(NoHold, L"ShotDelayAfterTargeting.Pistol") },
-            { Shotgun, ShotgunDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Shotgun"), Named(NoHold, L"ShotDelayAfterTargeting.Shotgun") },
-            { Shotgun, ShotgunDeviation, ShotgunHold, ShotgunHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.Shotgun"), Named(NoHold, L"ShotDelayAfterTargeting.Shotgun") },
-            { SMG, SMGDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.SMG"), Named(NoHold, L"ShotDelayAfterTargeting.SMG") },
-            { SMG, SMGDeviation, SMGHold, SMGHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.SMG"), Named(NoHold, L"ShotDelayAfterTargeting.SMG") },
-            { Rifle, RifleDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Rifles"), Named(NoHold, L"ShotDelayAfterTargeting.Rifle") },
-            { Rifle, RifleDeviation, RifleHold, RifleHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.FullAutoRifle"), Named(NoHold, L"ShotDelayAfterTargeting.FullAutoRifle") },
-            { Sniper, SniperDeviation, NoHold, NoHold, SniperFirstShot, SniperAfterTargeting },
-            { Minigun, MinigunDeviation, MinigunHold, MinigunHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.Minigun"), Named(NoHold, L"ShotDelayAfterTargeting.Minigun") },
-            { Grenade, GrenadeDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.GrenadeLauncher"), Named(NoHold, L"ShotDelayAfterTargeting.GrenadeLauncher") },
-        };
-        const auto Value = [SkillLevel](const FRow& Row)
-        {
-            return Row.Name ? PhoebeSkillSetValue(*(FString(L"Phoebe.Skill.RangeAttack.") + Row.Name), SkillLevel, Row.Keys1140) : 0.0f;
-        };
-        for (int32_t Index = 0; Index < static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count); ++Index)
-        {
-            const FCategoryRows& Rows = Categories[Index];
-            FCoreAthenaBotRangedWeaponSkill& Skill = Skills[Index];
-            Skill.DelayBetweenShots = Value(Rows.DelayBetweenShots);
-            Skill.DelayDeviationTimeBetweenShots = Value(Rows.DelayDeviationTimeBetweenShots);
-            Skill.TriggerHoldDuration = Value(Rows.TriggerHoldDuration);
-            Skill.TriggerHoldDeviationTime = Value(Rows.TriggerHoldDeviationTime);
-            Skill.DelayBeforeFirstShot = Value(Rows.DelayBeforeFirstShot);
-            Skill.ShotDelayAfterTargeting = Value(Rows.ShotDelayAfterTargeting);
-        }
-    }
-
-    // The range attack category 11.40's lookup finds for a weapon (0x7FF6B9F55FD0: the first category one of whose tags
-    // the definition has, then its first specialization whose tags it has). Builds before 11.00 have no phoebe.weapon tags
-    // on their weapons, so Core reads them off what it knows: the kind of gun, and the definition's TriggerType Automatic
-    // for the fullauto trait. A rocket launcher has no category of its own (Weapon.Ranged: Default); 3.x's SMGs are
-    // WID_Pistol_AutoHeavy / WID_Pistol_Scavenger, full-auto by their TriggerType.
-    ECoreAthenaBotRangedWeaponCategory RangedSkillCategoryOf(UFortWeaponItemDefinition* Definition, ECoreAthenaBotWeaponType Type)
+        float MinSkill;
+        float MaxSkill;
+        float CombatStartDuration;
+        float TargetLowHealthThreshold;
+        float Weights[3][10];
+    };
+    static const FBracket1140 Brackets1140[6] = {
+        { 1.0f, 999.0f, 8.0f, 0.6f, { { 2, 3, 3, 3, 8, 12, 14, 15, 18, 22 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 2, 2, 2, 2, 6, 8, 15, 16, 25, 22 } } },
+        { 1000.0f, 1249.0f, 6.0f, 0.6f, { { 3, 3, 4, 4, 8, 16, 20, 18, 14, 10 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 2, 3, 3, 4, 6, 8, 14, 24, 20, 16 } } },
+        { 1250.0f, 1399.0f, 5.0f, 0.4f, { { 4, 6, 6, 6, 7, 9, 16, 20, 14, 12 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 2, 3, 3, 4, 6, 8, 16, 22, 20, 16 } } },
+        { 1400.0f, 1799.0f, 4.0f, 0.35f, { { 5, 7, 8, 8, 9, 11, 16, 16, 10, 10 }, { 0, 0, 0, 0, 0, 6, 22, 28, 22, 22 }, { 3, 4, 4, 4, 6, 8, 12, 23, 20, 16 } } },
+        { 1800.0f, 2199.0f, 2.0f, 0.25f, { { 10, 12, 12, 14, 12, 12, 10, 8, 6, 4 }, { 3, 4, 4, 4, 6, 8, 12, 16, 20, 23 }, { 5, 7, 8, 8, 9, 11, 12, 12, 14, 14 } } },
+        { 2200.0f, 9999.0f, 0.5f, 0.15f, { { 20, 24, 20, 16, 8, 6, 4, 2, 0, 0 }, { 14, 18, 18, 14, 12, 10, 8, 6, 0, 0 }, { 10, 12, 12, 14, 12, 12, 10, 8, 6, 4 } } },
+    };
+    static UObject* const AimingAccuracy = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/PhoebeSkillSets/Phoebe_AimingAccuracy.Phoebe_AimingAccuracy"));
+    static const wchar_t* const CurveNames[3] = { L"DefaultCurve", L"CombatStartCurve", L"TargetLowHealthThresholdCurve" };
+    for (int32_t Index = 0; Index < 6; ++Index)
     {
-        const std::wstring Name = Definition ? Definition->GetName().ToStdString() : std::wstring();
-        // EFortWeaponTriggerType::Automatic (UFortWeaponItemDefinition::TriggerType, reflected in every SDK from 3.0).
-        static UClass* const WeaponClass = UFortWeaponItemDefinition::StaticClass();
-        static UProperty* const TriggerTypeProperty = WeaponClass ? WeaponClass->FindPropertyByName(FName(L"TriggerType", FNAME_Find)) : nullptr;
-        const bool bFullAuto = Definition && TriggerTypeProperty && TriggerTypeProperty->ElementSize == 1
-            && reinterpret_cast<const uint8_t*>(Definition)[TriggerTypeProperty->GetOffset_ForInternal()] == 1;
-        if (Name.find(L"Minigun") != std::wstring::npos)
+        const FBracket1140& Fallback = Brackets1140[Index];
+        const FString Bracket = FString::Printf(L"Phoebe.AimingAccuracy.TrackingOffsetModifier.Bracket.SkillLevel%d.", Index + 1);
+        const float MinSkill = CurveTableValue(AimingAccuracy, *(Bracket + L"MinElo"), Fallback.MinSkill);
+        const float MaxSkill = CurveTableValue(AimingAccuracy, *(Bracket + L"MaxElo"), Fallback.MaxSkill);
+        if (SkillLevel < MinSkill || SkillLevel > MaxSkill)
         {
-            return ECoreAthenaBotRangedWeaponCategory::Minigun;
+            continue;
         }
-        switch (Type)
+        const FString Modifier = FString::Printf(L"Phoebe.AimingAccuracy.TrackingOffsetModifier.SkillLevel%d.", Index + 1);
+        Aiming.CombatStartDuration = CurveTableValue(AimingAccuracy, *(Modifier + L"CombatStartDuration"), Fallback.CombatStartDuration);
+        Aiming.TargetLowHealthThreshold = CurveTableValue(AimingAccuracy, *(Modifier + L"TargetLowHealthThreshold"), Fallback.TargetLowHealthThreshold);
+        for (int32_t Curve = 0; Curve < 3; ++Curve)
         {
-        case ECoreAthenaBotWeaponType::Pistol: return ECoreAthenaBotRangedWeaponCategory::Pistol;
-        case ECoreAthenaBotWeaponType::Shotgun: return bFullAuto ? ECoreAthenaBotRangedWeaponCategory::FullAutoShotgun : ECoreAthenaBotRangedWeaponCategory::Shotgun;
-        case ECoreAthenaBotWeaponType::SMG: return bFullAuto ? ECoreAthenaBotRangedWeaponCategory::FullAutoSMG : ECoreAthenaBotRangedWeaponCategory::SMG;
-        case ECoreAthenaBotWeaponType::AssaultRifle: return bFullAuto ? ECoreAthenaBotRangedWeaponCategory::FullAutoRifle : ECoreAthenaBotRangedWeaponCategory::Rifle;
-        case ECoreAthenaBotWeaponType::Sniper: return ECoreAthenaBotRangedWeaponCategory::Sniper;
-        case ECoreAthenaBotWeaponType::Launcher:
-            return Name.find(L"Grenade") != std::wstring::npos ? ECoreAthenaBotRangedWeaponCategory::GrenadeLauncher : ECoreAthenaBotRangedWeaponCategory::Default;
-        default: return ECoreAthenaBotRangedWeaponCategory::Default;
+            int32_t Total = 0;
+            for (int32_t Bucket = 0; Bucket < 10; ++Bucket)
+            {
+                Total += FMath::Max(static_cast<int32_t>(CurveTableValue(AimingAccuracy, *(Modifier + CurveNames[Curve]), Fallback.Weights[Curve][Bucket], Bucket * 10.0f)), 0);
+                Aiming.TrackingOffsetModifiers[Curve][Bucket] = Total;
+            }
         }
+        break;
     }
+    // A skill in no bracket (Core's level 1 is skill 0, below the first bracket's 1) keeps no weights: its modifier is
+    // drawn evenly from -1 to 1, as Epic's GetTrackingOffsetModifierInternal does without data.
+    return Aiming;
+}
 
-    // FWeaponAccuracy::MaxTrackingOffsetError / TargetingMaxTrackingOffsetError of the weapon (WeaponTypeInformation's
-    // Phoebe.WeaponInfo rows, as AI_skill_phoebe_bot_aiming's WeaponAccuracies point at them), at the distance to the
-    // target. The rows' x runs 0-12000 and 100000, so it is read as the distance in cm (Epic's GetMaxWeaponTrackingOffsetError
-    // evaluates the digested curve; its x isn't visible in the 11.50 code, a best guess). The pickaxe takes the Melee rows.
-    float MaxWeaponTrackingOffsetError(ECoreAthenaBotWeaponType Type, bool bPickaxe, bool bTargeting, float Distance)
+// 11.40's UFortAthenaAIBotRangeAttackDigestedSkillSet::Digest: AI_skill_phoebe_bot_rangeAttack's RangedWeaponSkills
+// (11.31 GetRandomFiringTimeDelay 0x7FF6B9F55D20, GetRandomTriggerHoldDuration 0x7FF6B9F55EB0, the category lookup
+// 0x7FF6B9F55FD0, IDB base 0x7FF6B8AC0000) at the bot's skill, one entry per ECoreAthenaBotRangedWeaponCategory. The
+// rows are the ones the skill set points each category at (11.40 and 11.50 alike); where the build has no
+// Phoebe_SkillSets they are 11.40's keys. A category without a hold has TriggerHoldDuration 0 (a press is one shot).
+static void RangedWeaponSkillsAt(float SkillLevel, FCoreAthenaBotRangedWeaponSkill (&Skills)[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count)])
+{
+    struct FRow
     {
-        static const wchar_t* const Categories[7] = { L"Default", L"Pistol", L"SMG", L"Rifle", L"Shotgun", L"Sniper", L"RocketLauncher" };
-        // 11.40's rows (CL-11039906) at x 0: the hip fire rows stay there to 4 m and grow 10 per 4 m; the targeting rows
-        // drop 10 per 4 m to their best at 8-16 m, then grow 10 per 4 m; both to 120 m, then 5 more by 1 km.
-        static const float HipFire1140[7] = { 150.0f, 130.0f, 185.0f, 150.0f, 190.0f, 200.0f, 200.0f };
-        static const float Targeting1140[7] = { 180.0f, 160.0f, 205.0f, 170.0f, 210.0f, 220.0f, 220.0f };
-        const int32_t Index = FMath::Clamp(static_cast<int32_t>(Type), 0, 6);
-        const float X = FMath::Clamp(Distance, 0.0f, 100000.0f);
-        const float Far = X > 12000.0f ? 5.0f * (X - 12000.0f) / 88000.0f : 0.0f;
-        const float Near = FMath::Min(X, 12000.0f);
-        float Fallback;
-        if (bPickaxe)
-        {
-            Fallback = bTargeting ? 125.0f : 275.0f;
-        }
-        else if (bTargeting)
-        {
-            Fallback = Targeting1140[Index] + (Near <= 800.0f ? -10.0f * Near / 400.0f : Near <= 1600.0f ? -20.0f : -20.0f + 10.0f * (Near - 1600.0f) / 400.0f) + Far;
-        }
-        else
-        {
-            Fallback = HipFire1140[Index] + 10.0f * FMath::Max(Near - 400.0f, 0.0f) / 400.0f + Far;
-        }
-        static UObject* const WeaponTypeInformation = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/Weapon/WeaponTypeInformation.WeaponTypeInformation"));
-        const FString Row = FString::Printf(L"Phoebe.WeaponInfo.%s.%s.MaxTrackingOffsetError", bTargeting ? L"Targeting" : L"HipFire", bPickaxe ? L"Melee" : Categories[Index]);
-        return CurveTableValue(WeaponTypeInformation, *Row, Fallback, X);
+        const wchar_t* Name;
+        float Keys1140[9];
+    };
+    struct FCategoryRows
+    {
+        FRow DelayBetweenShots;
+        FRow DelayDeviationTimeBetweenShots;
+        FRow TriggerHoldDuration;
+        FRow TriggerHoldDeviationTime;
+        FRow DelayBeforeFirstShot;
+        FRow ShotDelayAfterTargeting;
+    };
+    static const FRow NoHold = { nullptr, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } };
+    static const FRow FirstShot = { nullptr, { 1.6f, 1.6f, 1.4f, 1.2f, 1.0f, 0.75f, 0.5f, 0.4f, 0.3f } };
+    static const FRow Default = { L"DelayBetweenShots.Default", { 1.0f, 0.85f, 0.75f, 0.6f, 0.3f, 0.2f, 0.15f, 0.15f, 0.1f } };
+    static const FRow DefaultDeviation = { L"DelayDeviationBetweenShots.Default", { 0.5f, 0.5f, 0.5f, 0.4f, 0.15f, 0.15f, 0.1f, 0.1f, 0.1f } };
+    static const FRow Pistol = { L"DelayBetweenShots.Pistol", { 1.0f, 0.85f, 0.75f, 0.6f, 0.45f, 0.2f, 0.1f, 0.1f, 0.1f } };
+    static const FRow PistolDeviation = { L"DelayDeviationBetweenShots.Pistol", { 0.5f, 0.5f, 0.5f, 0.4f, 0.15f, 0.15f, 0.05f, 0.05f, 0.0f } };
+    static const FRow Shotgun = { L"DelayBetweenShots.Shotgun", { 2.5f, 2.25f, 1.5f, 1.4f, 1.25f, 0.6f, 0.2f, 0.2f, 0.2f } };
+    static const FRow ShotgunDeviation = { L"DelayDeviationBetweenShots.Shotgun", { 0.75f, 0.5f, 0.75f, 0.55f, 0.45f, 0.2f, 0.15f, 0.15f, 0.0f } };
+    static const FRow ShotgunHold = { L"TriggerHoldDuration.FullAutoShotgun", { 0.5f, 0.65f, 0.8f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f } };
+    static const FRow ShotgunHoldDeviation = { L"TriggerHoldDeviationTime.FullAutoShotgun", { 0.25f, 0.15f, 0.25f, 0.25f, 0.5f, 0.75f, 0.75f, 0.75f, 0.0f } };
+    static const FRow SMG = { L"DelayBetweenShots.SMG", { 4.0f, 3.0f, 2.5f, 2.25f, 1.0f, 0.3f, 0.15f, 0.15f, 0.1f } };
+    static const FRow SMGDeviation = { L"DelayDeviationBetweenShots.SMG", { 1.0f, 0.5f, 0.75f, 0.5f, 0.25f, 0.15f, 0.1f, 0.1f, 0.0f } };
+    static const FRow SMGHold = { L"TriggerHoldDuration.SMG", { 0.5f, 0.65f, 0.8f, 1.0f, 1.25f, 2.5f, 3.0f, 3.0f, 3.0f } };
+    static const FRow SMGHoldDeviation = { L"TriggerHoldDeviationTime.SMG", { 0.25f, 0.15f, 0.25f, 0.25f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f } };
+    static const FRow Rifle = { L"DelayBetweenShots.Rifles", { 2.5f, 2.25f, 1.75f, 1.6f, 1.25f, 0.5f, 0.2f, 0.2f, 0.182f } };
+    static const FRow RifleDeviation = { L"DelayDeviationBetweenShots.Rifles", { 0.75f, 0.75f, 0.75f, 0.6f, 0.45f, 0.2f, 0.15f, 0.15f, 0.0f } };
+    static const FRow RifleHold = { L"TriggerHoldDuration.FullAutoRifle", { 0.5f, 0.6f, 0.8f, 1.0f, 1.5f, 3.0f, 3.0f, 3.0f, 5.5f } };
+    static const FRow RifleHoldDeviation = { L"TriggerHoldDeviationTime.FullAutoRifle", { 0.25f, 0.25f, 0.25f, 0.25f, 0.75f, 1.0f, 1.0f, 1.0f, 1.0f } };
+    static const FRow Sniper = { L"DelayBetweenShots.Sniper.SingleShot", { 6.0f, 5.0f, 5.0f, 5.0f, 4.5f, 4.5f, 4.5f, 4.0f, 4.0f } };
+    static const FRow SniperDeviation = { L"DelayDeviationBetweenShots.Sniper", { 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.2f, 0.1f, 0.1f, 0.0f } };
+    static const FRow SniperFirstShot = { L"DelayBeforeFirstShot.Sniper", { 4.0f, 3.0f, 3.0f, 2.5f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f } };
+    static const FRow SniperAfterTargeting = { L"ShotDelayAfterTargeting.Sniper", { 4.0f, 3.0f, 3.0f, 2.5f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f } };
+    static const FRow Minigun = { L"DelayBetweenShots.Minigun", { 4.0f, 3.25f, 2.25f, 2.25f, 0.75f, 0.3f, 0.15f, 0.15f, 0.15f } };
+    static const FRow MinigunDeviation = { L"DelayDeviationBetweenShots.Minigun", { 1.0f, 0.75f, 0.75f, 0.5f, 0.25f, 0.15f, 0.1f, 0.1f, 0.1f } };
+    static const FRow MinigunHold = { L"TriggerHoldDuration.Minigun", { 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f } };
+    static const FRow MinigunHoldDeviation = { L"TriggerHoldDeviationTime.Minigun", { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f } };
+    static const FRow Grenade = { L"DelayBetweenShots.GrenadeLauncher", { 5.0f, 5.0f, 4.0f, 3.5f, 3.0f, 3.0f, 2.0f, 2.0f, 2.0f } };
+    static const FRow GrenadeDeviation = { L"DelayDeviationBetweenShots.GrenadeLauncher", { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 1.0f, 1.0f, 1.0f } };
+    // The first-shot and after-targeting rows of every category but the sniper's have the same keys (1.6 to 0.3 s,
+    // and 0); their names are the category's own.
+    const auto Named = [](const FRow& Keys, const wchar_t* Name) { return FRow{ Name, { Keys.Keys1140[0], Keys.Keys1140[1], Keys.Keys1140[2], Keys.Keys1140[3], Keys.Keys1140[4],
+        Keys.Keys1140[5], Keys.Keys1140[6], Keys.Keys1140[7], Keys.Keys1140[8] } }; };
+    const FCategoryRows Categories[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count)] = {
+        { Default, DefaultDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Default"), Named(NoHold, L"ShotDelayAfterTargeting.Default") },
+        { Pistol, PistolDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Pistol"), Named(NoHold, L"ShotDelayAfterTargeting.Pistol") },
+        { Shotgun, ShotgunDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Shotgun"), Named(NoHold, L"ShotDelayAfterTargeting.Shotgun") },
+        { Shotgun, ShotgunDeviation, ShotgunHold, ShotgunHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.Shotgun"), Named(NoHold, L"ShotDelayAfterTargeting.Shotgun") },
+        { SMG, SMGDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.SMG"), Named(NoHold, L"ShotDelayAfterTargeting.SMG") },
+        { SMG, SMGDeviation, SMGHold, SMGHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.SMG"), Named(NoHold, L"ShotDelayAfterTargeting.SMG") },
+        { Rifle, RifleDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.Rifles"), Named(NoHold, L"ShotDelayAfterTargeting.Rifle") },
+        { Rifle, RifleDeviation, RifleHold, RifleHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.FullAutoRifle"), Named(NoHold, L"ShotDelayAfterTargeting.FullAutoRifle") },
+        { Sniper, SniperDeviation, NoHold, NoHold, SniperFirstShot, SniperAfterTargeting },
+        { Minigun, MinigunDeviation, MinigunHold, MinigunHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.Minigun"), Named(NoHold, L"ShotDelayAfterTargeting.Minigun") },
+        { Grenade, GrenadeDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.GrenadeLauncher"), Named(NoHold, L"ShotDelayAfterTargeting.GrenadeLauncher") },
+    };
+    const auto Value = [SkillLevel](const FRow& Row)
+    {
+        return Row.Name ? PhoebeSkillSetValue(*(FString(L"Phoebe.Skill.RangeAttack.") + Row.Name), SkillLevel, Row.Keys1140) : 0.0f;
+    };
+    for (int32_t Index = 0; Index < static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count); ++Index)
+    {
+        const FCategoryRows& Rows = Categories[Index];
+        FCoreAthenaBotRangedWeaponSkill& Skill = Skills[Index];
+        Skill.DelayBetweenShots = Value(Rows.DelayBetweenShots);
+        Skill.DelayDeviationTimeBetweenShots = Value(Rows.DelayDeviationTimeBetweenShots);
+        Skill.TriggerHoldDuration = Value(Rows.TriggerHoldDuration);
+        Skill.TriggerHoldDeviationTime = Value(Rows.TriggerHoldDeviationTime);
+        Skill.DelayBeforeFirstShot = Value(Rows.DelayBeforeFirstShot);
+        Skill.ShotDelayAfterTargeting = Value(Rows.ShotDelayAfterTargeting);
     }
+}
 
+// The range attack category 11.40's lookup finds for a weapon (0x7FF6B9F55FD0: the first category one of whose tags
+// the definition has, then its first specialization whose tags it has). Builds before 11.00 have no phoebe.weapon tags
+// on their weapons, so Core reads them off what it knows: the kind of gun, and the definition's TriggerType Automatic
+// for the fullauto trait. A rocket launcher has no category of its own (Weapon.Ranged: Default); 3.x's SMGs are
+// WID_Pistol_AutoHeavy / WID_Pistol_Scavenger, full-auto by their TriggerType.
+static ECoreAthenaBotRangedWeaponCategory RangedSkillCategoryOf(UFortWeaponItemDefinition* Definition, ECoreAthenaBotWeaponType Type)
+{
+    const FString Name = Definition ? Definition->GetName() : FString();
+    // EFortWeaponTriggerType::Automatic (UFortWeaponItemDefinition::TriggerType, reflected in every SDK from 3.0).
+    static UClass* const WeaponClass = UFortWeaponItemDefinition::StaticClass();
+    static UProperty* const TriggerTypeProperty = WeaponClass ? WeaponClass->FindPropertyByName(FName(L"TriggerType", FNAME_Find)) : nullptr;
+    const bool bFullAuto = Definition && TriggerTypeProperty && TriggerTypeProperty->ElementSize == 1
+        && reinterpret_cast<const uint8_t*>(Definition)[TriggerTypeProperty->GetOffset_ForInternal()] == 1;
+    if (Name.Contains(L"Minigun", ESearchCase::CaseSensitive))
+    {
+        return ECoreAthenaBotRangedWeaponCategory::Minigun;
+    }
+    switch (Type)
+    {
+    case ECoreAthenaBotWeaponType::Pistol: return ECoreAthenaBotRangedWeaponCategory::Pistol;
+    case ECoreAthenaBotWeaponType::Shotgun: return bFullAuto ? ECoreAthenaBotRangedWeaponCategory::FullAutoShotgun : ECoreAthenaBotRangedWeaponCategory::Shotgun;
+    case ECoreAthenaBotWeaponType::SMG: return bFullAuto ? ECoreAthenaBotRangedWeaponCategory::FullAutoSMG : ECoreAthenaBotRangedWeaponCategory::SMG;
+    case ECoreAthenaBotWeaponType::AssaultRifle: return bFullAuto ? ECoreAthenaBotRangedWeaponCategory::FullAutoRifle : ECoreAthenaBotRangedWeaponCategory::Rifle;
+    case ECoreAthenaBotWeaponType::Sniper: return ECoreAthenaBotRangedWeaponCategory::Sniper;
+    case ECoreAthenaBotWeaponType::Launcher:
+        return Name.Contains(L"Grenade", ESearchCase::CaseSensitive) ? ECoreAthenaBotRangedWeaponCategory::GrenadeLauncher : ECoreAthenaBotRangedWeaponCategory::Default;
+    default: return ECoreAthenaBotRangedWeaponCategory::Default;
+    }
+}
+
+// FWeaponAccuracy::MaxTrackingOffsetError / TargetingMaxTrackingOffsetError of the weapon (WeaponTypeInformation's
+// Phoebe.WeaponInfo rows, as AI_skill_phoebe_bot_aiming's WeaponAccuracies point at them), at the distance to the
+// target. The rows' x runs 0-12000 and 100000, so it is read as the distance in cm (Epic's GetMaxWeaponTrackingOffsetError
+// evaluates the digested curve; its x isn't visible in the 11.50 code, a best guess). The pickaxe takes the Melee rows.
+static float MaxWeaponTrackingOffsetError(ECoreAthenaBotWeaponType Type, bool bPickaxe, bool bTargeting, float Distance)
+{
+    static const wchar_t* const Categories[7] = { L"Default", L"Pistol", L"SMG", L"Rifle", L"Shotgun", L"Sniper", L"RocketLauncher" };
+    // 11.40's rows (CL-11039906) at x 0: the hip fire rows stay there to 4 m and grow 10 per 4 m; the targeting rows
+    // drop 10 per 4 m to their best at 8-16 m, then grow 10 per 4 m; both to 120 m, then 5 more by 1 km.
+    static const float HipFire1140[7] = { 150.0f, 130.0f, 185.0f, 150.0f, 190.0f, 200.0f, 200.0f };
+    static const float Targeting1140[7] = { 180.0f, 160.0f, 205.0f, 170.0f, 210.0f, 220.0f, 220.0f };
+    const int32_t Index = FMath::Clamp(static_cast<int32_t>(Type), 0, 6);
+    const float X = FMath::Clamp(Distance, 0.0f, 100000.0f);
+    const float Far = X > 12000.0f ? 5.0f * (X - 12000.0f) / 88000.0f : 0.0f;
+    const float Near = FMath::Min(X, 12000.0f);
+    float Fallback;
+    if (bPickaxe)
+    {
+        Fallback = bTargeting ? 125.0f : 275.0f;
+    }
+    else if (bTargeting)
+    {
+        Fallback = Targeting1140[Index] + (Near <= 800.0f ? -10.0f * Near / 400.0f : Near <= 1600.0f ? -20.0f : -20.0f + 10.0f * (Near - 1600.0f) / 400.0f) + Far;
+    }
+    else
+    {
+        Fallback = HipFire1140[Index] + 10.0f * FMath::Max(Near - 400.0f, 0.0f) / 400.0f + Far;
+    }
+    static UObject* const WeaponTypeInformation = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/Weapon/WeaponTypeInformation.WeaponTypeInformation"));
+    const FString Row = FString::Printf(L"Phoebe.WeaponInfo.%s.%s.MaxTrackingOffsetError", bTargeting ? L"Targeting" : L"HipFire", bPickaxe ? L"Melee" : Categories[Index]);
+    return CurveTableValue(WeaponTypeInformation, *Row, Fallback, X);
+}
+
+namespace
+{
     // A curve as linear keys (time, value), flat past the first and last.
     struct FCurveKey
     {
         float Time;
         float Value;
     };
+}
 
-    template <int32_t Num>
-    float EvaluateLinearKeys(const FCurveKey (&Keys)[Num], float X)
+template <int32_t Num>
+static float EvaluateLinearKeys(const FCurveKey (&Keys)[Num], float X)
+{
+    if (X <= Keys[0].Time)
     {
-        if (X <= Keys[0].Time)
-        {
-            return Keys[0].Value;
-        }
-        for (int32_t Index = 1; Index < Num; ++Index)
-        {
-            if (X <= Keys[Index].Time)
-            {
-                const float Alpha = (X - Keys[Index - 1].Time) / FMath::Max(Keys[Index].Time - Keys[Index - 1].Time, 1.0f);
-                return FMath::Lerp(Keys[Index - 1].Value, Keys[Index].Value, Alpha);
-            }
-        }
-        return Keys[Num - 1].Value;
+        return Keys[0].Value;
     }
-
-    // A WeaponTypeInformation row at a distance, read from the build's table where it ships one, else from 11.40's keys
-    // (Fallback). Every row of 11.40's table has the same keys (0 to 12000 every 400, and 100000, linear), so a row is read
-    // once at those keys and kept: the evaluation goes through ProcessEvent, too slow for every bot's every tick.
-    template <int32_t Num>
-    float WeaponInfoValue(const FString& Row, const FCurveKey (&Fallback)[Num], float X)
+    for (int32_t Index = 1; Index < Num; ++Index)
     {
-        constexpr int32_t KeyCount = 32;
-        const auto KeyTime = [](int32_t Index) { return Index < KeyCount - 1 ? 400.0f * static_cast<float>(Index) : 100000.0f; };
-        static UObject* const WeaponTypeInformation = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/Weapon/WeaponTypeInformation.WeaponTypeInformation"));
-        static TMap<FString, TArray<float>> Rows;
-        const TArray<float>* Values = Rows.Find(Row);
-        if (!Values)
+        if (X <= Keys[Index].Time)
         {
-            TArray<float> Read;
-            for (int32_t Index = 0; Index < KeyCount; ++Index)
-            {
-                Read.Add(CurveTableValue(WeaponTypeInformation, *Row, EvaluateLinearKeys(Fallback, KeyTime(Index)), KeyTime(Index)));
-            }
-            Values = &Rows.Add(Row, Read);
-        }
-        if (X <= 0.0f)
-        {
-            return (*Values)[0];
-        }
-        for (int32_t Index = 1; Index < KeyCount; ++Index)
-        {
-            if (X <= KeyTime(Index))
-            {
-                return FMath::Lerp((*Values)[Index - 1], (*Values)[Index], (X - KeyTime(Index - 1)) / (KeyTime(Index) - KeyTime(Index - 1)));
-            }
-        }
-        return (*Values)[KeyCount - 1];
-    }
-
-    // The WeaponTypeInformation category AI_skill_phoebe_bot_aiming's WeaponAccuracies give a weapon (by its phoebe.weapon
-    // tag, which builds before 11.00 don't have: read off Core's kind and range attack category). A rocket launcher is
-    // RocketLauncher; a gun of no known kind takes the phoebe.weapon.ranged entry, Default.
-    const wchar_t* WeaponInfoCategoryOf(ECoreAthenaBotWeaponType Type, ECoreAthenaBotRangedWeaponCategory Category)
-    {
-        switch (Category)
-        {
-        case ECoreAthenaBotRangedWeaponCategory::Minigun: return L"Minigun";
-        case ECoreAthenaBotRangedWeaponCategory::GrenadeLauncher: return L"GrenadeLauncher";
-        default: break;
-        }
-        switch (Type)
-        {
-        case ECoreAthenaBotWeaponType::Pistol: return L"Pistol";
-        case ECoreAthenaBotWeaponType::SMG: return L"SMG";
-        case ECoreAthenaBotWeaponType::AssaultRifle: return L"Rifle";
-        case ECoreAthenaBotWeaponType::Shotgun: return L"Shotgun";
-        case ECoreAthenaBotWeaponType::Sniper: return L"Sniper";
-        case ECoreAthenaBotWeaponType::Launcher: return L"RocketLauncher";
-        default: return L"Default";
+            const float Alpha = (X - Keys[Index - 1].Time) / FMath::Max(Keys[Index].Time - Keys[Index - 1].Time, 1.0f);
+            return FMath::Lerp(Keys[Index - 1].Value, Keys[Index].Value, Alpha);
         }
     }
+    return Keys[Num - 1].Value;
+}
 
-    // AI_skill_phoebe_bot_inventory's EquipWeaponInfo (11.40): pistol, shotgun and SMG on the ShortRange row; rifle, rocket
-    // and grenade launchers, bow, minigun and LMG on MidRange; sniper on LongRange (the with-threat and no-threat curves
-    // are the same row for every gun). A gun of no known kind matches no entry.
-    const wchar_t* EffectiveDistanceRowOf(ECoreAthenaBotWeaponType Type, ECoreAthenaBotRangedWeaponCategory Category)
+// A WeaponTypeInformation row at a distance, read from the build's table where it ships one, else from 11.40's keys
+// (Fallback). Every row of 11.40's table has the same keys (0 to 12000 every 400, and 100000, linear), so a row is read
+// once at those keys and kept: the evaluation goes through ProcessEvent, too slow for every bot's every tick.
+template <int32_t Num>
+static float WeaponInfoValue(const FString& Row, const FCurveKey (&Fallback)[Num], float X)
+{
+    constexpr int32_t KeyCount = 32;
+    const auto KeyTime = [](int32_t Index) { return Index < KeyCount - 1 ? 400.0f * static_cast<float>(Index) : 100000.0f; };
+    static UObject* const WeaponTypeInformation = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/Weapon/WeaponTypeInformation.WeaponTypeInformation"));
+    static TMap<FString, TArray<float>> Rows;
+    const TArray<float>* Values = Rows.Find(Row);
+    if (!Values)
     {
-        if (Category == ECoreAthenaBotRangedWeaponCategory::Minigun || Category == ECoreAthenaBotRangedWeaponCategory::GrenadeLauncher)
+        TArray<float> Read;
+        for (int32_t Index = 0; Index < KeyCount; ++Index)
         {
-            return L"MidRange";
+            Read.Add(CurveTableValue(WeaponTypeInformation, *Row, EvaluateLinearKeys(Fallback, KeyTime(Index)), KeyTime(Index)));
         }
-        switch (Type)
+        Values = &Rows.Add(Row, Read);
+    }
+    if (X <= 0.0f)
+    {
+        return (*Values)[0];
+    }
+    for (int32_t Index = 1; Index < KeyCount; ++Index)
+    {
+        if (X <= KeyTime(Index))
         {
-        case ECoreAthenaBotWeaponType::Pistol:
-        case ECoreAthenaBotWeaponType::SMG:
-        case ECoreAthenaBotWeaponType::Shotgun: return L"ShortRange";
-        case ECoreAthenaBotWeaponType::AssaultRifle:
-        case ECoreAthenaBotWeaponType::Launcher: return L"MidRange";
-        case ECoreAthenaBotWeaponType::Sniper: return L"LongRange";
-        default: return nullptr;
+            return FMath::Lerp((*Values)[Index - 1], (*Values)[Index], (X - KeyTime(Index - 1)) / (KeyTime(Index) - KeyTime(Index - 1)));
         }
     }
+    return (*Values)[KeyCount - 1];
+}
 
-    // 11.40's WeaponTypeInformation rows the weapon choice and the aim down sights read, as fallback keys (CL-11039906).
-    float EffectiveDistanceValue(const wchar_t* RowName, float Distance)
+// The WeaponTypeInformation category AI_skill_phoebe_bot_aiming's WeaponAccuracies give a weapon (by its phoebe.weapon
+// tag, which builds before 11.00 don't have: read off Core's kind and range attack category). A rocket launcher is
+// RocketLauncher; a gun of no known kind takes the phoebe.weapon.ranged entry, Default.
+static const wchar_t* WeaponInfoCategoryOf(ECoreAthenaBotWeaponType Type, ECoreAthenaBotRangedWeaponCategory Category)
+{
+    switch (Category)
     {
-        static const FCurveKey ShortRange[] = { { 0.0f, 50.0f }, { 400.0f, 100.0f }, { 2800.0f, 100.0f }, { 3200.0f, 2.0f }, { 3600.0f, 2.0f }, { 4000.0f, 1.0f } };
-        static const FCurveKey MidRange[] = { { 0.0f, 3.0f }, { 400.0f, 2.0f }, { 2800.0f, 2.0f }, { 3200.0f, 100.0f }, { 4800.0f, 100.0f }, { 5200.0f, 2.0f } };
-        static const FCurveKey LongRange[] = { { 0.0f, 2.0f }, { 400.0f, 1.0f }, { 3600.0f, 1.0f }, { 4000.0f, 2.0f }, { 4800.0f, 2.0f }, { 5200.0f, 100.0f } };
-        const FString Row = FString(L"Phoebe.WeaponInfo.EffectiveDistance.Default.") + RowName;
-        if (wcscmp(RowName, L"ShortRange") == 0)
-        {
-            return WeaponInfoValue(Row, ShortRange, Distance);
-        }
-        return wcscmp(RowName, L"LongRange") == 0 ? WeaponInfoValue(Row, LongRange, Distance) : WeaponInfoValue(Row, MidRange, Distance);
+    case ECoreAthenaBotRangedWeaponCategory::Minigun: return L"Minigun";
+    case ECoreAthenaBotRangedWeaponCategory::GrenadeLauncher: return L"GrenadeLauncher";
+    default: break;
     }
-
-    float TargetingActivationProbability(const wchar_t* Category, float Distance)
+    switch (Type)
     {
-        static const FCurveKey Default[] = { { 0.0f, 0.0f }, { 400.0f, 0.1f }, { 800.0f, 0.2f }, { 1200.0f, 0.35f }, { 1600.0f, 0.55f }, { 2000.0f, 0.75f }, { 2400.0f, 1.0f } };
-        static const FCurveKey Shotgun[] = { { 0.0f, 0.0f }, { 400.0f, 0.05f }, { 800.0f, 0.4f }, { 1200.0f, 0.6f }, { 1600.0f, 0.8f }, { 2000.0f, 1.0f } };
-        static const FCurveKey Rifle[] = { { 0.0f, 0.0f }, { 400.0f, 0.1f }, { 800.0f, 0.25f }, { 1200.0f, 0.55f }, { 1600.0f, 0.85f }, { 2000.0f, 1.0f } };
-        static const FCurveKey SMG[] = { { 0.0f, 0.0f }, { 400.0f, 0.1f }, { 800.0f, 0.45f }, { 1200.0f, 1.0f } };
-        static const FCurveKey Sniper[] = { { 0.0f, 0.0f }, { 400.0f, 0.0f }, { 800.0f, 0.4f }, { 1200.0f, 0.8f }, { 1600.0f, 1.0f } };
-        static const FCurveKey Heavy[] = { { 0.0f, 0.0f }, { 400.0f, 0.0f }, { 800.0f, 0.1f }, { 1200.0f, 0.35f }, { 1600.0f, 0.55f }, { 2000.0f, 0.75f }, { 2400.0f, 1.0f } };
-        const FString Row = FString::Printf(L"Phoebe.WeaponInfo.Targeting.%s.ActivationProbability", Category);
-        const auto Is = [Category](const wchar_t* Name) { return wcscmp(Category, Name) == 0; };
-        if (Is(L"Shotgun"))
-        {
-            return WeaponInfoValue(Row, Shotgun, Distance);
-        }
-        if (Is(L"Rifle"))
-        {
-            return WeaponInfoValue(Row, Rifle, Distance);
-        }
-        if (Is(L"SMG"))
-        {
-            return WeaponInfoValue(Row, SMG, Distance);
-        }
-        if (Is(L"Sniper"))
-        {
-            return WeaponInfoValue(Row, Sniper, Distance);
-        }
-        if (Is(L"GrenadeLauncher") || Is(L"RocketLauncher") || Is(L"Minigun"))
-        {
-            return WeaponInfoValue(Row, Heavy, Distance);
-        }
-        return WeaponInfoValue(Row, Default, Distance);
+    case ECoreAthenaBotWeaponType::Pistol: return L"Pistol";
+    case ECoreAthenaBotWeaponType::SMG: return L"SMG";
+    case ECoreAthenaBotWeaponType::AssaultRifle: return L"Rifle";
+    case ECoreAthenaBotWeaponType::Shotgun: return L"Shotgun";
+    case ECoreAthenaBotWeaponType::Sniper: return L"Sniper";
+    case ECoreAthenaBotWeaponType::Launcher: return L"RocketLauncher";
+    default: return L"Default";
     }
+}
 
-    // FiringRestrictedToTargetingActive at the distance (11.40: only the sniper's, from 16 m): the weapon fires only while
-    // aiming down sights (11.31 0x7FF6B9F238A8).
-    bool FiringRestrictedToTargetingActive(const wchar_t* Category, float Distance)
+// AI_skill_phoebe_bot_inventory's EquipWeaponInfo (11.40): pistol, shotgun and SMG on the ShortRange row; rifle, rocket
+// and grenade launchers, bow, minigun and LMG on MidRange; sniper on LongRange (the with-threat and no-threat curves
+// are the same row for every gun). A gun of no known kind matches no entry.
+static const wchar_t* EffectiveDistanceRowOf(ECoreAthenaBotWeaponType Type, ECoreAthenaBotRangedWeaponCategory Category)
+{
+    if (Category == ECoreAthenaBotRangedWeaponCategory::Minigun || Category == ECoreAthenaBotRangedWeaponCategory::GrenadeLauncher)
     {
-        static const FCurveKey Sniper[] = { { 0.0f, 0.0f }, { 1200.0f, 0.0f }, { 1600.0f, 1.0f } };
-        static const FCurveKey Never[] = { { 0.0f, 0.0f } };
-        const FString Row = FString::Printf(L"Phoebe.WeaponInfo.Targeting.%s.FiringRestrictedToTargetingActive", Category);
-        return (wcscmp(Category, L"Sniper") == 0 ? WeaponInfoValue(Row, Sniper, Distance) : WeaponInfoValue(Row, Never, Distance)) > 0.0f;
+        return L"MidRange";
     }
-
-    // The FDigestedWeaponAccuracy ranges (11.31 0x7FF6B9F1DA60): IdealAttackRange and TargetingIdealAttackRange at x 0, and
-    // MaxAttackRange = max(MaxAttackRangeFactor, 1) * the larger of the two. Fallbacks are 11.40's rows.
-    void ReadWeaponAttackRanges(FCoreAthenaBotWeapon& Weapon)
+    switch (Type)
     {
-        struct FRanges1140
-        {
-            const wchar_t* Category;
-            float Ideal;
-            float TargetingIdeal;
-            float MaxAttackRangeFactor;
-        };
-        static const FRanges1140 Ranges1140[] = {
-            { L"Default", 2500.0f, 4000.0f, 2.0f },
-            { L"Pistol", 800.0f, 2400.0f, 1.8f },
-            { L"Shotgun", 800.0f, 1250.0f, 1.8f },
-            { L"Rifle", 2500.0f, 5000.0f, 3.0f },
-            { L"SMG", 1000.0f, 2000.0f, 1.6f },
-            { L"Sniper", 10000.0f, 10000.0f, 2.25f },
-            { L"GrenadeLauncher", 3000.0f, 5000.0f, 1.5f },
-            { L"RocketLauncher", 3000.0f, 5000.0f, 1.5f },
-            { L"Minigun", 3000.0f, 5000.0f, 1.5f },
-        };
-        const FRanges1140* Fallback = &Ranges1140[0];
-        for (const FRanges1140& Ranges : Ranges1140)
-        {
-            if (wcscmp(Ranges.Category, Weapon.WeaponInfoCategory) == 0)
-            {
-                Fallback = &Ranges;
-            }
-        }
-        static UObject* const WeaponTypeInformation = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/Weapon/WeaponTypeInformation.WeaponTypeInformation"));
-        const auto Value = [&Weapon](const wchar_t* Format, float Default)
-        {
-            return CurveTableValue(WeaponTypeInformation, *FString::Printf(Format, Weapon.WeaponInfoCategory), Default);
-        };
-        Weapon.IdealAttackRange = Value(L"Phoebe.WeaponInfo.HipFire.%s.IdealAttackRange", Fallback->Ideal);
-        Weapon.TargetingIdealAttackRange = Value(L"Phoebe.WeaponInfo.Targeting.%s.IdealAttackRange", Fallback->TargetingIdeal);
-        Weapon.MaxAttackRange = FMath::Max(Value(L"Phoebe.WeaponInfo.%s.MaxAttackRangeFactor", Fallback->MaxAttackRangeFactor), 1.0f)
-            * FMath::Max(Weapon.IdealAttackRange, Weapon.TargetingIdealAttackRange);
+    case ECoreAthenaBotWeaponType::Pistol:
+    case ECoreAthenaBotWeaponType::SMG:
+    case ECoreAthenaBotWeaponType::Shotgun: return L"ShortRange";
+    case ECoreAthenaBotWeaponType::AssaultRifle:
+    case ECoreAthenaBotWeaponType::Launcher: return L"MidRange";
+    case ECoreAthenaBotWeaponType::Sniper: return L"LongRange";
+    default: return nullptr;
     }
+}
 
-    // A skill set's value give or take its deviation (Epic's FScalableFloat pairs), never below 0.
-    float RollWithDeviation(float Value, float Deviation)
+// 11.40's WeaponTypeInformation rows the weapon choice and the aim down sights read, as fallback keys (CL-11039906).
+static float EffectiveDistanceValue(const wchar_t* RowName, float Distance)
+{
+    static const FCurveKey ShortRange[] = { { 0.0f, 50.0f }, { 400.0f, 100.0f }, { 2800.0f, 100.0f }, { 3200.0f, 2.0f }, { 3600.0f, 2.0f }, { 4000.0f, 1.0f } };
+    static const FCurveKey MidRange[] = { { 0.0f, 3.0f }, { 400.0f, 2.0f }, { 2800.0f, 2.0f }, { 3200.0f, 100.0f }, { 4800.0f, 100.0f }, { 5200.0f, 2.0f } };
+    static const FCurveKey LongRange[] = { { 0.0f, 2.0f }, { 400.0f, 1.0f }, { 3600.0f, 1.0f }, { 4000.0f, 2.0f }, { 4800.0f, 2.0f }, { 5200.0f, 100.0f } };
+    const FString Row = FString(L"Phoebe.WeaponInfo.EffectiveDistance.Default.") + RowName;
+    if (wcscmp(RowName, L"ShortRange") == 0)
     {
-        return std::max(Value + (FMath::FRand() * 2.0f - 1.0f) * Deviation, 0.0f);
+        return WeaponInfoValue(Row, ShortRange, Distance);
     }
-    // Closer than this an enemy is noticed whichever way the bot looks (Core's 🟡: 3 m, footsteps right behind it; Epic's
-    // bots hear them through the hearing sense, which Core doesn't model).
-    constexpr float SightAutoSuccessRange = 300.0f;
-    // A hostile AI pawn (6.20-6.22's Cube Monsters) is fought within this distance, or from as far as the bot sees when it
-    // is the one hitting it (CoreV2 #446, Core's 🟡: 25 m, a fiend's dash). Sorted this much farther than a player or a
-    // bot, so one of those within the same distance stays the target.
-    constexpr float MonsterThreatRange = 2500.0f;
-    // A bot heads for a player within this distance (Core's 🟡: 100 m), at most this many bots for one player. Epic has no
-    // counterpart: 11.40's Phoebe doesn't hunt players (its skill sets have no hunt or roam range; bots loot POIs and fight
-    // what they perceive).
-    constexpr float HuntRange = 10000.0f;
-    constexpr int32_t MaxHuntersPerPlayer = 3;
+    return wcscmp(RowName, L"LongRange") == 0 ? WeaponInfoValue(Row, LongRange, Distance) : WeaponInfoValue(Row, MidRange, Distance);
+}
 
-    // A bot carries up to this many guns (a player's five quickbar slots, two kept for healing items).
-    constexpr int32_t MaxWeapons = 3;
-    constexpr int32_t MaxConsumableKinds = 2;
-
-    // A held count (ammo, healing items), added at 0 when new. The map stays in key order, the pointer order the bots'
-    // item choices and their death drop go through it in.
-    int32_t& HeldCount(TMap<UFortItemDefinition*, int32_t>& Counts, UFortItemDefinition* Definition)
+static float TargetingActivationProbability(const wchar_t* Category, float Distance)
+{
+    static const FCurveKey Default[] = { { 0.0f, 0.0f }, { 400.0f, 0.1f }, { 800.0f, 0.2f }, { 1200.0f, 0.35f }, { 1600.0f, 0.55f }, { 2000.0f, 0.75f }, { 2400.0f, 1.0f } };
+    static const FCurveKey Shotgun[] = { { 0.0f, 0.0f }, { 400.0f, 0.05f }, { 800.0f, 0.4f }, { 1200.0f, 0.6f }, { 1600.0f, 0.8f }, { 2000.0f, 1.0f } };
+    static const FCurveKey Rifle[] = { { 0.0f, 0.0f }, { 400.0f, 0.1f }, { 800.0f, 0.25f }, { 1200.0f, 0.55f }, { 1600.0f, 0.85f }, { 2000.0f, 1.0f } };
+    static const FCurveKey SMG[] = { { 0.0f, 0.0f }, { 400.0f, 0.1f }, { 800.0f, 0.45f }, { 1200.0f, 1.0f } };
+    static const FCurveKey Sniper[] = { { 0.0f, 0.0f }, { 400.0f, 0.0f }, { 800.0f, 0.4f }, { 1200.0f, 0.8f }, { 1600.0f, 1.0f } };
+    static const FCurveKey Heavy[] = { { 0.0f, 0.0f }, { 400.0f, 0.0f }, { 800.0f, 0.1f }, { 1200.0f, 0.35f }, { 1600.0f, 0.55f }, { 2000.0f, 0.75f }, { 2400.0f, 1.0f } };
+    const FString Row = FString::Printf(L"Phoebe.WeaponInfo.Targeting.%s.ActivationProbability", Category);
+    const auto Is = [Category](const wchar_t* Name) { return wcscmp(Category, Name) == 0; };
+    if (Is(L"Shotgun"))
     {
-        if (int32_t* Count = Counts.Find(Definition))
-        {
-            return *Count;
-        }
-        Counts.Add(Definition, 0);
-        Counts.KeySort([](const UFortItemDefinition* A, const UFortItemDefinition* B) { return A < B; });
-        return *Counts.Find(Definition);
+        return WeaponInfoValue(Row, Shotgun, Distance);
     }
-
-    int32_t FindHeldCount(const TMap<UFortItemDefinition*, int32_t>& Counts, UFortItemDefinition* Definition)
+    if (Is(L"Rifle"))
     {
-        const int32_t* Count = Counts.Find(Definition);
-        return Count ? *Count : 0;
+        return WeaponInfoValue(Row, Rifle, Distance);
     }
-
-    void ReadWeaponStats(FCoreAthenaBotWeapon& Weapon)
+    if (Is(L"SMG"))
     {
-        float Value = 0.0f;
-        if (ReadStat(Weapon.WeaponDefinition, L"DmgPB", Value) && Value > 0.0f)
-        {
-            Weapon.Damage = Value;
-        }
-        if (ReadStat(Weapon.WeaponDefinition, L"BulletsPerCartridge", Value) && Value >= 1.0f)
-        {
-            Weapon.Pellets = static_cast<int32_t>(Value);
-        }
-        if (ReadStat(Weapon.WeaponDefinition, L"FiringRate", Value) && Value > 0.0f)
-        {
-            Weapon.FiringRate = Value;
-        }
-        if (ReadStat(Weapon.WeaponDefinition, L"ClipSize", Value) && Value >= 1.0f)
-        {
-            Weapon.ClipSize = static_cast<int32_t>(Value);
-        }
-        if (ReadStat(Weapon.WeaponDefinition, L"ReloadTime", Value) && Value > 0.0f)
-        {
-            Weapon.ReloadTime = Value;
-        }
-        Weapon.bReloadIndividualBullets = ReadByteStat(Weapon.WeaponDefinition, L"ReloadType") == ReloadIndividualBullets;
-        Weapon.Type = WeaponTypeOf(Weapon.WeaponDefinition, Weapon.Pellets);
-        Weapon.RangedSkillCategory = RangedSkillCategoryOf(Weapon.WeaponDefinition, Weapon.Type);
-        // Epic's ranges for the weapon (11.40's Phoebe bots), not the stats row's MinPreferredRange/MaxPreferredRange/
-        // MaxActualRange: those are 8.30's bots' (every sniper and scoped row has the same untuned 144/512/640 block).
-        Weapon.WeaponInfoCategory = WeaponInfoCategoryOf(Weapon.Type, Weapon.RangedSkillCategory);
-        Weapon.EffectiveDistanceRow = EffectiveDistanceRowOf(Weapon.Type, Weapon.RangedSkillCategory);
-        ReadWeaponAttackRanges(Weapon);
-
-        // The row's spread (FCoreAthenaBotWeaponSpread), CoreV2 #637: the bots' shots went straight down their aim.
-        FCoreAthenaBotWeaponSpread& Spread = Weapon.Spread;
-        static constexpr const wchar_t* HeatXNames[] = { L"HeatX1", L"HeatX2", L"HeatX3" };
-        static constexpr const wchar_t* HeatYNames[] = { L"HeatY1", L"HeatY2", L"HeatY3" };
-        static constexpr const wchar_t* CoolXNames[] = { L"CoolX1", L"CoolX2", L"CoolX3" };
-        static constexpr const wchar_t* CoolYNames[] = { L"CoolY1", L"CoolY2", L"CoolY3" };
-        bool bHasSpread = ReadStat(Weapon.WeaponDefinition, L"Spread", Spread.Spread) && ReadStat(Weapon.WeaponDefinition, L"SpreadDownsights", Spread.SpreadDownsights)
-            && ReadStat(Weapon.WeaponDefinition, L"StandingStillSpreadMultiplier", Spread.StandingStillSpreadMultiplier)
-            && ReadStat(Weapon.WeaponDefinition, L"MinSpeedForSpreadMultiplier", Spread.MinSpeedForSpreadMultiplier);
-        for (int32_t Key = 0; bHasSpread && Key < 3; ++Key)
-        {
-            bHasSpread = ReadStat(Weapon.WeaponDefinition, HeatXNames[Key], Spread.HeatX[Key]) && ReadStat(Weapon.WeaponDefinition, HeatYNames[Key], Spread.HeatY[Key])
-                && ReadStat(Weapon.WeaponDefinition, CoolXNames[Key], Spread.CoolX[Key]) && ReadStat(Weapon.WeaponDefinition, CoolYNames[Key], Spread.CoolY[Key]);
-        }
-        // Battle Royale's own multiplier, and the cooling's delay, where the row has them.
-        if (!ReadStat(Weapon.WeaponDefinition, L"AthenaJumpingFallingSpreadMultiplier", Spread.AthenaJumpingFallingSpreadMultiplier))
-        {
-            Spread.AthenaJumpingFallingSpreadMultiplier = 1.0f;
-        }
-        if (!ReadStat(Weapon.WeaponDefinition, L"RecoilRecoveryDelay", Spread.RecoilRecoveryDelay))
-        {
-            Spread.RecoilRecoveryDelay = 0.0f;
-        }
-        Weapon.bHasSpread = bHasSpread;
+        return WeaponInfoValue(Row, SMG, Distance);
     }
-
-    // One of a stats row's three-key spread curves (an FRichCurve of linear keys, 1.9 0x946860): flat past its first and
-    // last key.
-    float EvalSpreadCurve(const float (&KeyX)[3], const float (&KeyY)[3], float Time)
+    if (Is(L"Sniper"))
     {
-        int32_t Order[3] = { 0, 1, 2 };
-        std::sort(Order, Order + 3, [&KeyX](int32_t A, int32_t B) { return KeyX[A] < KeyX[B]; });
-        if (Time <= KeyX[Order[0]])
-        {
-            return KeyY[Order[0]];
-        }
-        for (int32_t Key = 1; Key < 3; ++Key)
-        {
-            const int32_t Previous = Order[Key - 1];
-            const int32_t Next = Order[Key];
-            if (Time <= KeyX[Next])
-            {
-                const float Span = KeyX[Next] - KeyX[Previous];
-                return Span > 0.0f ? FMath::Lerp(KeyY[Previous], KeyY[Next], (Time - KeyX[Previous]) / Span) : KeyY[Next];
-            }
-        }
-        return KeyY[Order[2]];
+        return WeaponInfoValue(Row, Sniper, Distance);
     }
-
-    // The curve's first and last key's time: the range AFortWeaponRanged clamps the reticle spread to.
-    void SpreadCurveRange(const float (&KeyX)[3], float& OutMin, float& OutMax)
+    if (Is(L"GrenadeLauncher") || Is(L"RocketLauncher") || Is(L"Minigun"))
     {
-        OutMin = FMath::Min(KeyX[0], FMath::Min(KeyX[1], KeyX[2]));
-        OutMax = FMath::Max(KeyX[0], FMath::Max(KeyX[1], KeyX[2]));
+        return WeaponInfoValue(Row, Heavy, Distance);
     }
+    return WeaponInfoValue(Row, Default, Distance);
+}
 
-    // A number (an int or a float property) of an object, by its name, or Default.
-    float NumberOf(const UObject* Object, const wchar_t* Name, float Default)
+// FiringRestrictedToTargetingActive at the distance (11.40: only the sniper's, from 16 m): the weapon fires only while
+// aiming down sights (11.31 0x7FF6B9F238A8).
+static bool FiringRestrictedToTargetingActive(const wchar_t* Category, float Distance)
+{
+    static const FCurveKey Sniper[] = { { 0.0f, 0.0f }, { 1200.0f, 0.0f }, { 1600.0f, 1.0f } };
+    static const FCurveKey Never[] = { { 0.0f, 0.0f } };
+    const FString Row = FString::Printf(L"Phoebe.WeaponInfo.Targeting.%s.FiringRestrictedToTargetingActive", Category);
+    return (wcscmp(Category, L"Sniper") == 0 ? WeaponInfoValue(Row, Sniper, Distance) : WeaponInfoValue(Row, Never, Distance)) > 0.0f;
+}
+
+// The FDigestedWeaponAccuracy ranges (11.31 0x7FF6B9F1DA60): IdealAttackRange and TargetingIdealAttackRange at x 0, and
+// MaxAttackRange = max(MaxAttackRangeFactor, 1) * the larger of the two. Fallbacks are 11.40's rows.
+static void ReadWeaponAttackRanges(FCoreAthenaBotWeapon& Weapon)
+{
+    struct FRanges1140
     {
-        UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        if (!Property || Property->ElementSize != 4)
+        const wchar_t* Category;
+        float Ideal;
+        float TargetingIdeal;
+        float MaxAttackRangeFactor;
+    };
+    static const FRanges1140 Ranges1140[] = {
+        { L"Default", 2500.0f, 4000.0f, 2.0f },
+        { L"Pistol", 800.0f, 2400.0f, 1.8f },
+        { L"Shotgun", 800.0f, 1250.0f, 1.8f },
+        { L"Rifle", 2500.0f, 5000.0f, 3.0f },
+        { L"SMG", 1000.0f, 2000.0f, 1.6f },
+        { L"Sniper", 10000.0f, 10000.0f, 2.25f },
+        { L"GrenadeLauncher", 3000.0f, 5000.0f, 1.5f },
+        { L"RocketLauncher", 3000.0f, 5000.0f, 1.5f },
+        { L"Minigun", 3000.0f, 5000.0f, 1.5f },
+    };
+    const FRanges1140* Fallback = &Ranges1140[0];
+    for (const FRanges1140& Ranges : Ranges1140)
+    {
+        if (wcscmp(Ranges.Category, Weapon.WeaponInfoCategory) == 0)
         {
-            return Default;
+            Fallback = &Ranges;
         }
-        const uint8_t* Value = reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal();
-        const FFieldClass* Type = Property->GetClass();
-        return Type->HasAnyCastFlag(CASTCLASS_UIntProperty) ? static_cast<float>(*reinterpret_cast<const int32_t*>(Value)) : Type->HasAnyCastFlag(CASTCLASS_UFloatProperty) ? *reinterpret_cast<const float*>(Value) : Default;
     }
-
-    // An object (a montage) of Object by its property's name, or of a struct property of it (Name.Inner), and a float
-    // beside it in that struct.
-    UObject* ObjectOf(const UObject* Object, const wchar_t* Name, const wchar_t* Inner = nullptr, float* OutRate = nullptr, const wchar_t* RateName = nullptr)
+    static UObject* const WeaponTypeInformation = KeepLoaded(LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/Weapon/WeaponTypeInformation.WeaponTypeInformation"));
+    const auto Value = [&Weapon](const wchar_t* Format, float Default)
     {
-        UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        if (!Property)
+        return CurveTableValue(WeaponTypeInformation, *FString::Printf(Format, Weapon.WeaponInfoCategory), Default);
+    };
+    Weapon.IdealAttackRange = Value(L"Phoebe.WeaponInfo.HipFire.%s.IdealAttackRange", Fallback->Ideal);
+    Weapon.TargetingIdealAttackRange = Value(L"Phoebe.WeaponInfo.Targeting.%s.IdealAttackRange", Fallback->TargetingIdeal);
+    Weapon.MaxAttackRange = FMath::Max(Value(L"Phoebe.WeaponInfo.%s.MaxAttackRangeFactor", Fallback->MaxAttackRangeFactor), 1.0f)
+        * FMath::Max(Weapon.IdealAttackRange, Weapon.TargetingIdealAttackRange);
+}
+
+// A skill set's value give or take its deviation (Epic's FScalableFloat pairs), never below 0.
+static float RollWithDeviation(float Value, float Deviation)
+{
+    return std::max(Value + (FMath::FRand() * 2.0f - 1.0f) * Deviation, 0.0f);
+}
+// Closer than this an enemy is noticed whichever way the bot looks (Core's 🟡: 3 m, footsteps right behind it; Epic's
+// bots hear them through the hearing sense, which Core doesn't model).
+static constexpr float SightAutoSuccessRange = 300.0f;
+// A hostile AI pawn (6.20-6.22's Cube Monsters) is fought within this distance, or from as far as the bot sees when it
+// is the one hitting it (CoreV2 #446, Core's 🟡: 25 m, a fiend's dash). Sorted this much farther than a player or a
+// bot, so one of those within the same distance stays the target.
+static constexpr float MonsterThreatRange = 2500.0f;
+// A bot heads for a player within this distance (Core's 🟡: 100 m), at most this many bots for one player. Epic has no
+// counterpart: 11.40's Phoebe doesn't hunt players (its skill sets have no hunt or roam range; bots loot POIs and fight
+// what they perceive).
+static constexpr float HuntRange = 10000.0f;
+static constexpr int32_t MaxHuntersPerPlayer = 3;
+
+// A bot carries up to this many guns (a player's five quickbar slots, two kept for healing items).
+static constexpr int32_t MaxWeapons = 3;
+static constexpr int32_t MaxConsumableKinds = 2;
+
+// A held count (ammo, healing items), added at 0 when new. The map stays in key order, the pointer order the bots'
+// item choices and their death drop go through it in.
+static int32_t& HeldCount(TMap<UFortItemDefinition*, int32_t>& Counts, UFortItemDefinition* Definition)
+{
+    if (int32_t* Count = Counts.Find(Definition))
+    {
+        return *Count;
+    }
+    Counts.Add(Definition, 0);
+    Counts.KeySort([](const UFortItemDefinition* A, const UFortItemDefinition* B) { return A < B; });
+    return *Counts.Find(Definition);
+}
+
+static int32_t FindHeldCount(const TMap<UFortItemDefinition*, int32_t>& Counts, UFortItemDefinition* Definition)
+{
+    const int32_t* Count = Counts.Find(Definition);
+    return Count ? *Count : 0;
+}
+
+static void ReadWeaponStats(FCoreAthenaBotWeapon& Weapon)
+{
+    float Value = 0.0f;
+    if (ReadStat(Weapon.WeaponDefinition, L"DmgPB", Value) && Value > 0.0f)
+    {
+        Weapon.Damage = Value;
+    }
+    if (ReadStat(Weapon.WeaponDefinition, L"BulletsPerCartridge", Value) && Value >= 1.0f)
+    {
+        Weapon.Pellets = static_cast<int32_t>(Value);
+    }
+    if (ReadStat(Weapon.WeaponDefinition, L"FiringRate", Value) && Value > 0.0f)
+    {
+        Weapon.FiringRate = Value;
+    }
+    if (ReadStat(Weapon.WeaponDefinition, L"ClipSize", Value) && Value >= 1.0f)
+    {
+        Weapon.ClipSize = static_cast<int32_t>(Value);
+    }
+    if (ReadStat(Weapon.WeaponDefinition, L"ReloadTime", Value) && Value > 0.0f)
+    {
+        Weapon.ReloadTime = Value;
+    }
+    Weapon.bReloadIndividualBullets = ReadByteStat(Weapon.WeaponDefinition, L"ReloadType") == ReloadIndividualBullets;
+    Weapon.Type = WeaponTypeOf(Weapon.WeaponDefinition, Weapon.Pellets);
+    Weapon.RangedSkillCategory = RangedSkillCategoryOf(Weapon.WeaponDefinition, Weapon.Type);
+    // Epic's ranges for the weapon (11.40's Phoebe bots), not the stats row's MinPreferredRange/MaxPreferredRange/
+    // MaxActualRange: those are 8.30's bots' (every sniper and scoped row has the same untuned 144/512/640 block).
+    Weapon.WeaponInfoCategory = WeaponInfoCategoryOf(Weapon.Type, Weapon.RangedSkillCategory);
+    Weapon.EffectiveDistanceRow = EffectiveDistanceRowOf(Weapon.Type, Weapon.RangedSkillCategory);
+    ReadWeaponAttackRanges(Weapon);
+
+    // The row's spread (FCoreAthenaBotWeaponSpread), CoreV2 #637: the bots' shots went straight down their aim.
+    FCoreAthenaBotWeaponSpread& Spread = Weapon.Spread;
+    static constexpr const wchar_t* HeatXNames[] = { L"HeatX1", L"HeatX2", L"HeatX3" };
+    static constexpr const wchar_t* HeatYNames[] = { L"HeatY1", L"HeatY2", L"HeatY3" };
+    static constexpr const wchar_t* CoolXNames[] = { L"CoolX1", L"CoolX2", L"CoolX3" };
+    static constexpr const wchar_t* CoolYNames[] = { L"CoolY1", L"CoolY2", L"CoolY3" };
+    bool bHasSpread = ReadStat(Weapon.WeaponDefinition, L"Spread", Spread.Spread) && ReadStat(Weapon.WeaponDefinition, L"SpreadDownsights", Spread.SpreadDownsights)
+        && ReadStat(Weapon.WeaponDefinition, L"StandingStillSpreadMultiplier", Spread.StandingStillSpreadMultiplier)
+        && ReadStat(Weapon.WeaponDefinition, L"MinSpeedForSpreadMultiplier", Spread.MinSpeedForSpreadMultiplier);
+    for (int32_t Key = 0; bHasSpread && Key < 3; ++Key)
+    {
+        bHasSpread = ReadStat(Weapon.WeaponDefinition, HeatXNames[Key], Spread.HeatX[Key]) && ReadStat(Weapon.WeaponDefinition, HeatYNames[Key], Spread.HeatY[Key])
+            && ReadStat(Weapon.WeaponDefinition, CoolXNames[Key], Spread.CoolX[Key]) && ReadStat(Weapon.WeaponDefinition, CoolYNames[Key], Spread.CoolY[Key]);
+    }
+    // Battle Royale's own multiplier, and the cooling's delay, where the row has them.
+    if (!ReadStat(Weapon.WeaponDefinition, L"AthenaJumpingFallingSpreadMultiplier", Spread.AthenaJumpingFallingSpreadMultiplier))
+    {
+        Spread.AthenaJumpingFallingSpreadMultiplier = 1.0f;
+    }
+    if (!ReadStat(Weapon.WeaponDefinition, L"RecoilRecoveryDelay", Spread.RecoilRecoveryDelay))
+    {
+        Spread.RecoilRecoveryDelay = 0.0f;
+    }
+    Weapon.bHasSpread = bHasSpread;
+}
+
+// One of a stats row's three-key spread curves (an FRichCurve of linear keys, 1.9 0x946860): flat past its first and
+// last key.
+static float EvalSpreadCurve(const float (&KeyX)[3], const float (&KeyY)[3], float Time)
+{
+    int32_t Order[3] = { 0, 1, 2 };
+    std::sort(Order, Order + 3, [&KeyX](int32_t A, int32_t B) { return KeyX[A] < KeyX[B]; });
+    if (Time <= KeyX[Order[0]])
+    {
+        return KeyY[Order[0]];
+    }
+    for (int32_t Key = 1; Key < 3; ++Key)
+    {
+        const int32_t Previous = Order[Key - 1];
+        const int32_t Next = Order[Key];
+        if (Time <= KeyX[Next])
+        {
+            const float Span = KeyX[Next] - KeyX[Previous];
+            return Span > 0.0f ? FMath::Lerp(KeyY[Previous], KeyY[Next], (Time - KeyX[Previous]) / Span) : KeyY[Next];
+        }
+    }
+    return KeyY[Order[2]];
+}
+
+// The curve's first and last key's time: the range AFortWeaponRanged clamps the reticle spread to.
+static void SpreadCurveRange(const float (&KeyX)[3], float& OutMin, float& OutMax)
+{
+    OutMin = FMath::Min(KeyX[0], FMath::Min(KeyX[1], KeyX[2]));
+    OutMax = FMath::Max(KeyX[0], FMath::Max(KeyX[1], KeyX[2]));
+}
+
+// A number (an int or a float property) of an object, by its name, or Default.
+static float NumberOf(const UObject* Object, const wchar_t* Name, float Default)
+{
+    UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    if (!Property || Property->ElementSize != 4)
+    {
+        return Default;
+    }
+    const uint8_t* Value = reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal();
+    const FFieldClass* Type = Property->GetClass();
+    return Type->HasAnyCastFlag(CASTCLASS_UIntProperty) ? static_cast<float>(*reinterpret_cast<const int32_t*>(Value)) : Type->HasAnyCastFlag(CASTCLASS_UFloatProperty) ? *reinterpret_cast<const float*>(Value) : Default;
+}
+
+// An object (a montage) of Object by its property's name, or of a struct property of it (Name.Inner), and a float
+// beside it in that struct.
+static UObject* ObjectOf(const UObject* Object, const wchar_t* Name, const wchar_t* Inner = nullptr, float* OutRate = nullptr, const wchar_t* RateName = nullptr)
+{
+    UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    if (!Property)
+    {
+        return nullptr;
+    }
+    const uint8_t* Value = reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal();
+    if (Inner)
+    {
+        UScriptStruct* Struct = Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) ? static_cast<UStructProperty*>(Property)->Struct : nullptr;
+        UProperty* InnerProperty = Struct ? Struct->FindPropertyByName(FName(Inner, FNAME_Find)) : nullptr;
+        UProperty* RateProperty = Struct && RateName ? Struct->FindPropertyByName(FName(RateName, FNAME_Find)) : nullptr;
+        if (!InnerProperty)
         {
             return nullptr;
         }
-        const uint8_t* Value = reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal();
-        if (Inner)
+        if (OutRate && RateProperty && RateProperty->ElementSize == 4)
         {
-            UScriptStruct* Struct = Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) ? static_cast<UStructProperty*>(Property)->Struct : nullptr;
-            UProperty* InnerProperty = Struct ? Struct->FindPropertyByName(FName(Inner, FNAME_Find)) : nullptr;
-            UProperty* RateProperty = Struct && RateName ? Struct->FindPropertyByName(FName(RateName, FNAME_Find)) : nullptr;
-            if (!InnerProperty)
-            {
-                return nullptr;
-            }
-            if (OutRate && RateProperty && RateProperty->ElementSize == 4)
-            {
-                *OutRate = *reinterpret_cast<const float*>(Value + RateProperty->GetOffset_ForInternal());
-            }
-            Value += InnerProperty->GetOffset_ForInternal();
+            *OutRate = *reinterpret_cast<const float*>(Value + RateProperty->GetOffset_ForInternal());
         }
-        return *reinterpret_cast<UObject* const*>(Value);
+        Value += InnerProperty->GetOffset_ForInternal();
     }
+    return *reinterpret_cast<UObject* const*>(Value);
+}
 
-    // How long a weapon just taken out stays unable to fire: AFortWeapon's equip (11.30 0x892AFD4B0) sets
-    // bIsEquippingWeapon and starts EquippingTimerHandle for what the pawn's PlayAnimMontage(EquipAnimation,
-    // EquipAnimRate) returns, and ACharacter::PlayAnimMontage takes Montage_Play's default MontageLength (11.30's
-    // callers all pass 0), so the timer is the montage's SequenceLength whatever the rate. 0.5 s, Core's old guess, for
-    // a weapon without an equip montage; past 5 s the montage isn't an equip (no Battle Royale weapon's is that long).
-    float EquipTimeOf(AFortWeapon* Weapon)
+// How long a weapon just taken out stays unable to fire: AFortWeapon's equip (11.30 0x892AFD4B0) sets
+// bIsEquippingWeapon and starts EquippingTimerHandle for what the pawn's PlayAnimMontage(EquipAnimation,
+// EquipAnimRate) returns, and ACharacter::PlayAnimMontage takes Montage_Play's default MontageLength (11.30's
+// callers all pass 0), so the timer is the montage's SequenceLength whatever the rate. 0.5 s, Core's old guess, for
+// a weapon without an equip montage; past 5 s the montage isn't an equip (no Battle Royale weapon's is that long).
+static float EquipTimeOf(AFortWeapon* Weapon)
+{
+    constexpr float DefaultEquipTime = 0.5f;
+    UObject* Montage = ObjectOf(reinterpret_cast<UObject*>(Weapon), L"EquipAnimation");
+    UAnimMontage* AnimMontage = Montage ? Cast<UAnimMontage>(Montage) : nullptr;
+    const float Length = AnimMontage ? AnimMontage->GetMember_SequenceLength() : 0.0f;
+    return Length > 0.0f && Length <= 5.0f ? Length : DefaultEquipTime;
+}
+
+// An individual-bullet reload of Shells shells: AFortWeapon's reload play rate (11.30 0x892AEEDC0) plays the
+// ReloadAnimation's start, loop and end sections (0, 1, 2) with the loop once per bullet of a full magazine
+// (GetBulletsPerClip) in ReloadTime, and the loop repeats only for the shells loaded. 0 when the montage hasn't
+// the three sections.
+static float IndividualReloadTimeOf(AFortWeapon* Weapon, float ReloadTime, int32_t ClipSize, int32_t Shells)
+{
+    UObject* Montage = ObjectOf(reinterpret_cast<UObject*>(Weapon), L"ReloadAnimation");
+    UAnimMontage* AnimMontage = Montage ? Cast<UAnimMontage>(Montage) : nullptr;
+    if (!AnimMontage || !AnimMontage->IsValidSectionIndex(2) || ClipSize <= 0)
     {
-        constexpr float DefaultEquipTime = 0.5f;
-        UObject* Montage = ObjectOf(reinterpret_cast<UObject*>(Weapon), L"EquipAnimation");
-        UAnimMontage* AnimMontage = Montage ? Cast<UAnimMontage>(Montage) : nullptr;
-        const float Length = AnimMontage ? AnimMontage->GetMember_SequenceLength() : 0.0f;
-        return Length > 0.0f && Length <= 5.0f ? Length : DefaultEquipTime;
+        return 0.0f;
     }
-
-    // An individual-bullet reload of Shells shells: AFortWeapon's reload play rate (11.30 0x892AEEDC0) plays the
-    // ReloadAnimation's start, loop and end sections (0, 1, 2) with the loop once per bullet of a full magazine
-    // (GetBulletsPerClip) in ReloadTime, and the loop repeats only for the shells loaded. 0 when the montage hasn't
-    // the three sections.
-    float IndividualReloadTimeOf(AFortWeapon* Weapon, float ReloadTime, int32_t ClipSize, int32_t Shells)
+    const float Start = AnimMontage->GetSectionLength(0);
+    const float Loop = AnimMontage->GetSectionLength(1);
+    const float End = AnimMontage->GetSectionLength(2);
+    const float FullMagazine = Start + Loop * static_cast<float>(ClipSize) + End;
+    if (Start < 0.0f || Loop <= 0.0f || End < 0.0f || FullMagazine <= 0.0f)
     {
-        UObject* Montage = ObjectOf(reinterpret_cast<UObject*>(Weapon), L"ReloadAnimation");
-        UAnimMontage* AnimMontage = Montage ? Cast<UAnimMontage>(Montage) : nullptr;
-        if (!AnimMontage || !AnimMontage->IsValidSectionIndex(2) || ClipSize <= 0)
-        {
-            return 0.0f;
-        }
-        const float Start = AnimMontage->GetSectionLength(0);
-        const float Loop = AnimMontage->GetSectionLength(1);
-        const float End = AnimMontage->GetSectionLength(2);
-        const float FullMagazine = Start + Loop * static_cast<float>(ClipSize) + End;
-        if (Start < 0.0f || Loop <= 0.0f || End < 0.0f || FullMagazine <= 0.0f)
-        {
-            return 0.0f;
-        }
-        return ReloadTime * (Start + Loop * static_cast<float>(Shells) + End) / FullMagazine;
+        return 0.0f;
     }
+    return ReloadTime * (Start + Loop * static_cast<float>(Shells) + End) / FullMagazine;
+}
 
-    int32_t BulletsPerClip(AFortWeapon* Weapon)
+static int32_t BulletsPerClip(AFortWeapon* Weapon)
+{
+    UFunction* Function = Weapon ? AFortWeapon::FindStaticFunction_GetBulletsPerClip() : nullptr;
+    Reflection::FParams Params(Function, true);
+    return Function && Params.Call(Weapon) ? Params.Take<int32_t>(L"ReturnValue") : 0;
+}
+
+// A player's abilities from the game data's GenericPlayerAbilitySet (GAS_DefaultPlayer), which their hero's abilities
+// bring (UFortGlobals::ApplyHeroEffectsAndAbilities), that a bot needs too:
+// - the boogie bomb's dance (GA_DanceGrenade_Stun): the grenade activates it by its tag
+//   (Gameplay.Action.Player.DanceStunned, TryActivateAbilitiesByTag) on the pawns it hits;
+// - Battle Royale's DBNO (GAB_AthenaDBNO, on Event.Damage.DiedAthena) and getting up (GAB_AthenaDBNORevive, on
+//   Event.RevivedAthena): when a player's hit knocks a bot, the game downs it itself (AFortPlayerPawnAthena's DBNO
+//   handling sets bIsDBNO) and sends the event, and without the ability the pawn sat at 0 health, with no DBNO
+//   health and no bleed (#248);
+// - a long interaction's animation (GA_DefaultPlayer_InteractSearch, the Search montage): the pawn's
+//   StartItemInteractionAbility activates it by its tag (Gameplay.Action.Player.InteractSearch) as a teammate's
+//   revive starts, and without it the reviving bot stood still (#393);
+// - a rift's skydive (GA_Rift_Athena_Skydive and its _NoSound twin, 5.0+): BGA_RiftPortal_Athena takes the pawn up
+//   and sends it Abilities.Generic.Rift.Trigger (SendGameplayEventToActor), which the ability triggers on. The
+//   ability (ServerInitiated) holds the pawn a moment, then launches it with SetPendingSkydiveLaunch, and the
+//   movement's pending launch begins the skydive (7.20 UFortMovementComp_Character 0x11D8BC0 -> AFortPlayerPawn::
+//   BeginSkydiving 0x136F620), whose glider the game opens over the ground as it does after the bus. Without it the
+//   rift's event found no ability and the bot fell from the rift's height with no skydive and no glider (#446).
+// The others of the set (death, the other interactions) are Core's for a bot.
+static const TArray<UClass*>& PlayerAbilityClasses()
+{
+    static TArray<UClass*> Found;
+    static bool bSearched = false;
+    if (bSearched)
     {
-        UFunction* Function = Weapon ? AFortWeapon::FindStaticFunction_GetBulletsPerClip() : nullptr;
-        Reflection::FParams Params(Function, true);
-        return Function && Params.Call(Weapon) ? Params.Take<int32_t>(L"ReturnValue") : 0;
+        return Found;
     }
-
-    // A player's abilities from the game data's GenericPlayerAbilitySet (GAS_DefaultPlayer), which their hero's abilities
-    // bring (UFortGlobals::ApplyHeroEffectsAndAbilities), that a bot needs too:
-    // - the boogie bomb's dance (GA_DanceGrenade_Stun): the grenade activates it by its tag
-    //   (Gameplay.Action.Player.DanceStunned, TryActivateAbilitiesByTag) on the pawns it hits;
-    // - Battle Royale's DBNO (GAB_AthenaDBNO, on Event.Damage.DiedAthena) and getting up (GAB_AthenaDBNORevive, on
-    //   Event.RevivedAthena): when a player's hit knocks a bot, the game downs it itself (AFortPlayerPawnAthena's DBNO
-    //   handling sets bIsDBNO) and sends the event, and without the ability the pawn sat at 0 health, with no DBNO
-    //   health and no bleed (#248);
-    // - a long interaction's animation (GA_DefaultPlayer_InteractSearch, the Search montage): the pawn's
-    //   StartItemInteractionAbility activates it by its tag (Gameplay.Action.Player.InteractSearch) as a teammate's
-    //   revive starts, and without it the reviving bot stood still (#393);
-    // - a rift's skydive (GA_Rift_Athena_Skydive and its _NoSound twin, 5.0+): BGA_RiftPortal_Athena takes the pawn up
-    //   and sends it Abilities.Generic.Rift.Trigger (SendGameplayEventToActor), which the ability triggers on. The
-    //   ability (ServerInitiated) holds the pawn a moment, then launches it with SetPendingSkydiveLaunch, and the
-    //   movement's pending launch begins the skydive (7.20 UFortMovementComp_Character 0x11D8BC0 -> AFortPlayerPawn::
-    //   BeginSkydiving 0x136F620), whose glider the game opens over the ground as it does after the bus. Without it the
-    //   rift's event found no ability and the bot fell from the rift's height with no skydive and no glider (#446).
-    // The others of the set (death, the other interactions) are Core's for a bot.
-    const TArray<UClass*>& PlayerAbilityClasses()
+    bSearched = true;
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    UFortGameData* GameData = AssetManager.GetGameData();
+    UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
+    UGameDataBR* GameDataBR = AssetManager.GetGameDataBR();
+    UFortAbilitySet* Set = GameDataSTW ? GameDataSTW->GenericPlayerAbilitySet.LoadSynchronous() : GameData ? GameData->GenericPlayerAbilitySet.LoadSynchronous() : nullptr;
+    if (Set)
     {
-        static TArray<UClass*> Found;
-        static bool bSearched = false;
-        if (bSearched)
+        const TArray<UClass*>& Abilities = Set->GameplayAbilities;
+        for (UClass* Ability : Abilities)
         {
-            return Found;
-        }
-        bSearched = true;
-        UFortAssetManager& AssetManager = UFortAssetManager::Get();
-        UFortGameData* GameData = AssetManager.GetGameData();
-        UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
-        UGameDataBR* GameDataBR = AssetManager.GetGameDataBR();
-        UFortAbilitySet* Set = GameDataSTW ? GameDataSTW->GenericPlayerAbilitySet.LoadSynchronous() : GameData ? GameData->GenericPlayerAbilitySet.LoadSynchronous() : nullptr;
-        if (Set)
-        {
-            const TArray<UClass*>& Abilities = Set->GameplayAbilities;
-            for (UClass* Ability : Abilities)
-            {
-                const std::wstring Name = Ability ? Ability->GetName().ToStdString() : std::wstring();
-                if (Name.find(L"DanceGrenade_Stun") != std::wstring::npos || Name == L"GAB_AthenaDBNO_C" || Name == L"GAB_AthenaDBNORevive_C" || Name == L"GA_DefaultPlayer_InteractSearch_C"
-                    || Name == L"GA_Rift_Athena_Skydive_C" || Name == L"GA_Rift_Athena_Skydive_NoSound_C")
-                {
-                    Found.Add(KeepLoaded(Ability));
-                }
-            }
-        }
-        // 9.21: the pawn sends Event.SurfaceType.Changed from its floor hit (0x181BA40). Its lava damage
-        // comes from GAB_SurfaceChange in GAS_AthenaPlayer. Check the generic set where the build has no Athena set.
-        UFortAbilitySet* SurfaceSet = GameDataBR ? GameDataBR->PlayerAbilitySetBR.LoadSynchronous()
-            : GameData && UFortGameData::HasAthenaPlayerAbilitySet() ? GameData->AthenaPlayerAbilitySet.LoadSynchronous() : nullptr;
-        if (!SurfaceSet)
-        {
-            SurfaceSet = Set;
-        }
-        if (SurfaceSet)
-        {
-            const FName SurfaceChange(L"GAB_SurfaceChange_C", FNAME_Find);
-            const TArray<UClass*>& Abilities = SurfaceSet->GameplayAbilities;
-            for (UClass* Ability : Abilities)
-            {
-                if (Ability && Ability->GetFName() == SurfaceChange)
-                {
-                    Found.Add(KeepLoaded(Ability));
-                    break;
-                }
-            }
-        }
-        // The DBNO abilities by their paths when the set hasn't them.
-        for (const wchar_t* Path : { L"/Game/Abilities/NPC/Generic/GAB_AthenaDBNO.GAB_AthenaDBNO_C", L"/Game/Abilities/NPC/Generic/GAB_AthenaDBNORevive.GAB_AthenaDBNORevive_C" })
-        {
-            UClass* Ability = LoadObject<UClass>(nullptr, Path);
-            if (Ability && Ability->IsChildOf(UGameplayAbility::StaticClass()) && !Found.Contains(Ability))
+            const FString Name = Ability ? Ability->GetName() : FString();
+            if (Name.Contains(L"DanceGrenade_Stun", ESearchCase::CaseSensitive) || Name.Equals(L"GAB_AthenaDBNO_C") || Name.Equals(L"GAB_AthenaDBNORevive_C")
+                || Name.Equals(L"GA_DefaultPlayer_InteractSearch_C") || Name.Equals(L"GA_Rift_Athena_Skydive_C") || Name.Equals(L"GA_Rift_Athena_Skydive_NoSound_C"))
             {
                 Found.Add(KeepLoaded(Ability));
             }
         }
-        FString Names;
-        for (UClass* Ability : Found)
-        {
-            if (!Names.IsEmpty())
-            {
-                Names += TEXT(", ");
-            }
-            Names += Ability->GetName();
-        }
-        Log::Info(L"Battle Royale bots: a player's abilities the bots get: {}", Names.IsEmpty() ? TEXT("none") : *Names);
-        return Found;
     }
-
-    // One of those, by a part of its name (DanceGrenade_Stun, GAB_AthenaDBNO_C).
-    UClass* PlayerAbilityClass(const wchar_t* Name)
+    // 9.21: the pawn sends Event.SurfaceType.Changed from its floor hit (0x181BA40). Its lava damage
+    // comes from GAB_SurfaceChange in GAS_AthenaPlayer. Check the generic set where the build has no Athena set.
+    UFortAbilitySet* SurfaceSet = GameDataBR ? GameDataBR->PlayerAbilitySetBR.LoadSynchronous()
+        : GameData && UFortGameData::HasAthenaPlayerAbilitySet() ? GameData->AthenaPlayerAbilitySet.LoadSynchronous() : nullptr;
+    if (!SurfaceSet)
     {
-        for (UClass* Ability : PlayerAbilityClasses())
+        SurfaceSet = Set;
+    }
+    if (SurfaceSet)
+    {
+        const FName SurfaceChange(L"GAB_SurfaceChange_C", FNAME_Find);
+        const TArray<UClass*>& Abilities = SurfaceSet->GameplayAbilities;
+        for (UClass* Ability : Abilities)
         {
-            if (Ability->GetName().ToStdString().find(Name) != std::wstring::npos)
+            if (Ability && Ability->GetFName() == SurfaceChange)
             {
-                return Ability;
+                Found.Add(KeepLoaded(Ability));
+                break;
             }
         }
-        return nullptr;
     }
-
-    UClass* DanceStunAbilityClass()
+    // The DBNO abilities by their paths when the set hasn't them.
+    for (const wchar_t* Path : { L"/Game/Abilities/NPC/Generic/GAB_AthenaDBNO.GAB_AthenaDBNO_C", L"/Game/Abilities/NPC/Generic/GAB_AthenaDBNORevive.GAB_AthenaDBNORevive_C" })
     {
-        static UClass* Found = PlayerAbilityClass(L"DanceGrenade_Stun");
-        return Found;
-    }
-
-    void GiveAbility(UAbilitySystemComponent* AbilitySystem, UClass* AbilityClass)
-    {
-        if (!AbilitySystem || !AbilityClass || AbilitySystem->FindAbilitySpecFromClass(AbilityClass))
+        UClass* Ability = LoadObject<UClass>(nullptr, Path);
+        if (Ability && Ability->IsChildOf(UGameplayAbility::StaticClass()) && !Found.Contains(Ability))
         {
-            return;
-        }
-        // A new handle from the engine's counter, as FGameplayAbilitySpec's constructor takes one. Without the counter
-        // the bot goes without the ability rather than hold a handle the game may give out too.
-        FGameplayAbilitySpecHandle NewHandle;
-        NewHandle.GenerateNewHandle();
-        if (!NewHandle.IsValid())
-        {
-            static bool bLogged = false;
-            if (!bLogged)
-            {
-                bLogged = true;
-                Log::Error(L"Battle Royale bots: FGameplayAbilitySpecHandle's counter wasn't found, so the bots go without a player's abilities ({} first)", NameOf(AbilityClass));
-            }
-            return;
-        }
-        UScriptStruct* SpecStruct = FGameplayAbilitySpec::StaticStruct();
-        TArray<uint8_t> SpecStorage;
-        SpecStorage.AddZeroed(SpecStruct->GetStructureSize());
-        SpecStruct->InitializeStruct(SpecStorage.GetData());
-        FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.GetData());
-        Spec.Handle = NewHandle;
-        Spec.Ability = static_cast<UGameplayAbility*>(AbilityClass->GetDefaultObject());
-        Spec.Level = 1;
-        Spec.InputID = INDEX_NONE;
-        AbilitySystem->GiveAbility(Spec);
-        SpecStruct->DestroyStruct(SpecStorage.GetData());
-    }
-
-    void GivePlayerAbilities(UAbilitySystemComponent* AbilitySystem)
-    {
-        for (UClass* AbilityClass : PlayerAbilityClasses())
-        {
-            GiveAbility(AbilitySystem, AbilityClass);
+            Found.Add(KeepLoaded(Ability));
         }
     }
-
-    // A shot's FHitResult from From to To (the hit's point; HitActor and HitComponent what it hit, or none for a shot
-    // that hit nothing, whose hit isn't blocking), written by the struct's own member names.
-    void FillShotHit(UScriptStruct* HitStruct, uint8_t* Data, const FVector& From, const FVector& To, UObject* HitActor, UObject* HitComponent, bool bBlocking)
+    FString Names;
+    for (UClass* Ability : Found)
     {
-        FVector Normal = From - To;
-        const float Length = Normal.Size();
-        Normal = Length > 1.0f ? Normal * (1.0f / Length) : FVector(0.0f, 0.0f, 1.0f);
-        const auto Member = [&](const wchar_t* Name) -> UProperty* { return HitStruct->FindPropertyByName(FName(Name, FNAME_Find)); };
-        const auto SetVector = [&](const wchar_t* Name, const FVector& Value)
+        if (!Names.IsEmpty())
         {
-            if (UProperty* Property = Member(Name))
-            {
-                *reinterpret_cast<FVector*>(Data + Property->GetOffset_ForInternal()) = Value;
-            }
-        };
-        if (UBoolProperty* Blocking = static_cast<UBoolProperty*>(Member(L"bBlockingHit")))
-        {
-            Blocking->SetPropertyValue(Data + Blocking->GetOffset_ForInternal(), bBlocking);
+            Names += TEXT(", ");
         }
-        SetVector(L"Location", To);
-        SetVector(L"ImpactPoint", To);
-        SetVector(L"Normal", Normal);
-        SetVector(L"ImpactNormal", Normal);
-        SetVector(L"TraceStart", From);
-        SetVector(L"TraceEnd", To);
-        if (UProperty* Distance = Member(L"Distance"))
+        Names += Ability->GetName();
+    }
+    Log::Info(L"Battle Royale bots: a player's abilities the bots get: {}", Names.IsEmpty() ? TEXT("none") : *Names);
+    return Found;
+}
+
+// One of those, by a part of its name (DanceGrenade_Stun, GAB_AthenaDBNO_C).
+static UClass* PlayerAbilityClass(const wchar_t* Name)
+{
+    for (UClass* Ability : PlayerAbilityClasses())
+    {
+        if (Ability->GetName().Contains(Name, ESearchCase::CaseSensitive))
         {
-            *reinterpret_cast<float*>(Data + Distance->GetOffset_ForInternal()) = Length;
-        }
-        if (UProperty* Actor = Member(L"Actor"); Actor && HitActor)
-        {
-            *reinterpret_cast<FWeakObjectPtr*>(Data + Actor->GetOffset_ForInternal()) = HitActor;
-        }
-        if (UProperty* Component = Member(L"Component"); Component && HitComponent)
-        {
-            *reinterpret_cast<FWeakObjectPtr*>(Data + Component->GetOffset_ForInternal()) = HitComponent;
+            return Ability;
         }
     }
+    return nullptr;
+}
 
-    // The hit in a damage effect's context, as a weapon ability's targeting adds it: a blocking FHitResult from the
-    // shooter to the target (UAbilitySystemBlueprintLibrary::EffectContextAddHitResult) and the context's origin
-    // (EffectContextSetOrigin). The victim's damage cue (AFortPawn::GameplayCue_Damage) gets its instigator and hit from
-    // the context; without them a player hit by a bot saw no hit direction (#233).
-    bool AddShotHitToContext(void* ContextHandle, const FVector& From, const FVector& To, UObject* HitActor, bool bBlocking)
+static UClass* DanceStunAbilityClass()
+{
+    static UClass* Found = PlayerAbilityClass(L"DanceGrenade_Stun");
+    return Found;
+}
+
+static void GiveAbility(UAbilitySystemComponent* AbilitySystem, UClass* AbilityClass)
+{
+    if (!AbilitySystem || !AbilityClass || AbilitySystem->FindAbilitySpecFromClass(AbilityClass))
     {
-        static UFunction* AddHitResult = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:EffectContextAddHitResult");
-        static UFunction* SetOrigin = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:EffectContextSetOrigin");
-        static UClass* Library = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
-        UObject* LibraryDefault = Library ? Library->GetDefaultObject() : nullptr;
-        UProperty* HitProperty = AddHitResult ? AddHitResult->FindPropertyByName(FName(L"HitResult", FNAME_Find)) : nullptr;
-        if (!LibraryDefault || !HitProperty || !ContextHandle)
-        {
-            return false;
-        }
-        Reflection::FParams Hit(AddHitResult, true);
-        bool bAdded = false;
-        if (Hit.CopyStruct(L"EffectContext", ContextHandle))
-        {
-            FillShotHit(static_cast<UStructProperty*>(HitProperty)->Struct, static_cast<uint8_t*>(Hit.GetAddress(L"HitResult")), From, To, HitActor, nullptr, bBlocking);
-            Hit.Set(L"bReset", true);
-            bAdded = Hit.Call(LibraryDefault);
-        }
-        if (SetOrigin)
-        {
-            Reflection::FParams Origin(SetOrigin, true);
-            if (Origin.CopyStruct(L"EffectContext", ContextHandle) && Origin.Set(L"Origin", From))
-            {
-                Origin.Call(LibraryDefault);
-            }
-        }
-        return bAdded;
+        return;
     }
-
-    void AddHitToContext(void* ContextHandle, UObject* TargetActor, const FVector& From)
+    // A new handle from the engine's counter, as FGameplayAbilitySpec's constructor takes one. Without the counter
+    // the bot goes without the ability rather than hold a handle the game may give out too.
+    FGameplayAbilitySpecHandle NewHandle;
+    NewHandle.GenerateNewHandle();
+    if (!NewHandle.IsValid())
     {
-        if (!TargetActor || !AddShotHitToContext(ContextHandle, From, LocationOf(reinterpret_cast<AActor*>(TargetActor)), TargetActor, true))
+        static bool bLogged = false;
+        if (!bLogged)
         {
-            return;
+            bLogged = true;
+            Log::Error(L"Battle Royale bots: FGameplayAbilitySpecHandle's counter wasn't found, so the bots go without a player's abilities ({} first)", *NameOf(AbilityClass));
         }
-        static UClass* Library = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
-        UObject* LibraryDefault = Library ? Library->GetDefaultObject() : nullptr;
-        static int32_t Logged = 0;
-        static UFunction* GetInstigator = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:EffectContextGetInstigatorActor");
-        static UFunction* HasHitResult = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:EffectContextHasHitResult");
-        if (Logged < 2 && GetInstigator && HasHitResult)
+        return;
+    }
+    UScriptStruct* SpecStruct = FGameplayAbilitySpec::StaticStruct();
+    TArray<uint8_t> SpecStorage;
+    SpecStorage.AddZeroed(SpecStruct->GetStructureSize());
+    SpecStruct->InitializeStruct(SpecStorage.GetData());
+    FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.GetData());
+    Spec.Handle = NewHandle;
+    Spec.Ability = static_cast<UGameplayAbility*>(AbilityClass->GetDefaultObject());
+    Spec.Level = 1;
+    Spec.InputID = INDEX_NONE;
+    AbilitySystem->GiveAbility(Spec);
+    SpecStruct->DestroyStruct(SpecStorage.GetData());
+}
+
+static void GivePlayerAbilities(UAbilitySystemComponent* AbilitySystem)
+{
+    for (UClass* AbilityClass : PlayerAbilityClasses())
+    {
+        GiveAbility(AbilitySystem, AbilityClass);
+    }
+}
+
+// A shot's FHitResult from From to To (the hit's point; HitActor and HitComponent what it hit, or none for a shot
+// that hit nothing, whose hit isn't blocking), written by the struct's own member names.
+static void FillShotHit(UScriptStruct* HitStruct, uint8_t* Data, const FVector& From, const FVector& To, UObject* HitActor, UObject* HitComponent, bool bBlocking)
+{
+    FVector Normal = From - To;
+    const float Length = Normal.Size();
+    Normal = Length > 1.0f ? Normal * (1.0f / Length) : FVector(0.0f, 0.0f, 1.0f);
+    const auto Member = [&](const wchar_t* Name) -> UProperty* { return HitStruct->FindPropertyByName(FName(Name, FNAME_Find)); };
+    const auto SetVector = [&](const wchar_t* Name, const FVector& Value)
+    {
+        if (UProperty* Property = Member(Name))
         {
-            ++Logged;
-            Reflection::FParams Instigator(GetInstigator, true);
-            Reflection::FParams HasHit(HasHitResult, true);
-            const bool bInstigator = Instigator.CopyStruct(L"EffectContext", ContextHandle) && Instigator.Call(LibraryDefault);
-            const bool bHasHit = HasHit.CopyStruct(L"EffectContext", ContextHandle) && HasHit.Call(LibraryDefault) && HasHit.Take<bool>(L"ReturnValue");
-            Log::Info(L"Battle Royale bots: a bot's hit carries instigator {} and {} hit result, from ({:.0f}, {:.0f}, {:.0f})", bInstigator ? NameOf(reinterpret_cast<UObject*>(Instigator.Take<AActor*>(L"ReturnValue"))) : std::wstring(L"none"),
-                bHasHit ? L"a" : L"no", From.X, From.Y, From.Z);
+            *reinterpret_cast<FVector*>(Data + Property->GetOffset_ForInternal()) = Value;
+        }
+    };
+    if (UBoolProperty* Blocking = static_cast<UBoolProperty*>(Member(L"bBlockingHit")))
+    {
+        Blocking->SetPropertyValue(Data + Blocking->GetOffset_ForInternal(), bBlocking);
+    }
+    SetVector(L"Location", To);
+    SetVector(L"ImpactPoint", To);
+    SetVector(L"Normal", Normal);
+    SetVector(L"ImpactNormal", Normal);
+    SetVector(L"TraceStart", From);
+    SetVector(L"TraceEnd", To);
+    if (UProperty* Distance = Member(L"Distance"))
+    {
+        *reinterpret_cast<float*>(Data + Distance->GetOffset_ForInternal()) = Length;
+    }
+    if (UProperty* Actor = Member(L"Actor"); Actor && HitActor)
+    {
+        *reinterpret_cast<FWeakObjectPtr*>(Data + Actor->GetOffset_ForInternal()) = HitActor;
+    }
+    if (UProperty* Component = Member(L"Component"); Component && HitComponent)
+    {
+        *reinterpret_cast<FWeakObjectPtr*>(Data + Component->GetOffset_ForInternal()) = HitComponent;
+    }
+}
+
+// The hit in a damage effect's context, as a weapon ability's targeting adds it: a blocking FHitResult from the
+// shooter to the target (UAbilitySystemBlueprintLibrary::EffectContextAddHitResult) and the context's origin
+// (EffectContextSetOrigin). The victim's damage cue (AFortPawn::GameplayCue_Damage) gets its instigator and hit from
+// the context; without them a player hit by a bot saw no hit direction (#233).
+static bool AddShotHitToContext(void* ContextHandle, const FVector& From, const FVector& To, UObject* HitActor, bool bBlocking)
+{
+    static UFunction* AddHitResult = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:EffectContextAddHitResult");
+    static UFunction* SetOrigin = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:EffectContextSetOrigin");
+    static UClass* Library = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
+    UObject* LibraryDefault = Library ? Library->GetDefaultObject() : nullptr;
+    UProperty* HitProperty = AddHitResult ? AddHitResult->FindPropertyByName(FName(L"HitResult", FNAME_Find)) : nullptr;
+    if (!LibraryDefault || !HitProperty || !ContextHandle)
+    {
+        return false;
+    }
+    Reflection::FParams Hit(AddHitResult, true);
+    bool bAdded = false;
+    if (Hit.CopyStruct(L"EffectContext", ContextHandle))
+    {
+        FillShotHit(static_cast<UStructProperty*>(HitProperty)->Struct, static_cast<uint8_t*>(Hit.GetAddress(L"HitResult")), From, To, HitActor, nullptr, bBlocking);
+        Hit.Set(L"bReset", true);
+        bAdded = Hit.Call(LibraryDefault);
+    }
+    if (SetOrigin)
+    {
+        Reflection::FParams Origin(SetOrigin, true);
+        if (Origin.CopyStruct(L"EffectContext", ContextHandle) && Origin.Set(L"Origin", From))
+        {
+            Origin.Call(LibraryDefault);
         }
     }
+    return bAdded;
+}
 
-    // Who killed the pawn: the newest of its damagers, through the weapon to its owner, as the death report names the
-    // killer (8.30's bots learn it from the pawn's death delegate, which Core can't bind). VictimState is the pawn's own
-    // player state where the pawn may have lost it: a dead pawn's is cleared (APawn::UnPossessed, as the death detaches
-    // the pawn from its controller), so its own controller's entry (the storm's damage names the victim's)
-    // would read as someone else's. Damagers holds one entry per causer in the order each first hit (1.10's add,
-    // 0x84F050, finds the causer's entry and adds to its damage), so an own entry that came after the knocker's stays
-    // last through the finishing hit: the bot was its own eliminator (CoreV2 #763, 1.10 50v50: "checked out early").
-    AFortPlayerStateAthena* KillerOf(AFortPawn* Pawn, const AFortPlayerStateAthena* VictimState = nullptr)
+static void AddHitToContext(void* ContextHandle, UObject* TargetActor, const FVector& From)
+{
+    if (!TargetActor || !AddShotHitToContext(ContextHandle, From, LocationOf(reinterpret_cast<AActor*>(TargetActor)), TargetActor, true))
     {
-        const UObject* const PawnState = reinterpret_cast<UObject*>(static_cast<APlayerState*>(Pawn->PlayerState));
-        const auto IsVictim = [PawnState, VictimState](const AFortPlayerStateAthena* State)
-        {
-            return reinterpret_cast<const UObject*>(State) == PawnState || (VictimState && State == VictimState);
-        };
-        TStructArray<FDamagerInfo>& Damagers = Pawn->Damagers;
-        for (int32_t Index = Damagers.Num() - 1; Index >= 0; --Index)
-        {
-            AActor* Causer = Damagers[Index].DamageCauser;
-            if (AController* CauserController = Causer ? Cast<AController>(reinterpret_cast<UObject*>(Causer)) : nullptr)
-            {
-                // Not its own controller (the storm's damage names the victim's).
-                AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(CauserController->PlayerState)));
-                if (State && !IsVictim(State))
-                {
-                    return State;
-                }
-                continue;
-            }
-            AActor* Owner = Causer;
-            for (int32_t Depth = 0; Owner && Depth < 3 && !Cast<APawn>(reinterpret_cast<UObject*>(Owner)); ++Depth)
-            {
-                Owner = Owner->GetOwner();
-            }
-            APawn* Killer = Owner ? Cast<APawn>(reinterpret_cast<UObject*>(Owner)) : nullptr;
-            // A projectile that went off (a rocket) is destroyed soon after, and UWorld::DestroyActor takes its owner away;
-            // it still names the pawn that fired it, its Instigator (the engine's "pawn responsible for damage caused by
-            // this actor"), which UFortKismetLibrary::SpawnProjectile gives it (RequestedBy's, 1.11 0x63E6A0).
-            if (!Killer && Causer)
-            {
-                Killer = static_cast<APawn*>(Causer->Instigator);
-            }
-            if (Killer && Killer != reinterpret_cast<APawn*>(Pawn))
-            {
-                AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Killer->PlayerState)));
-                if (!State || !IsVictim(State))
-                {
-                    return State;
-                }
-            }
-        }
-        return nullptr;
+        return;
     }
-
-    // Whether Pawn's newest damager is Attacker (an AI pawn has no player state for KillerOf): the damage causer is the
-    // attacker, its controller, or something it owns.
-    bool IsLastDamagedBy(AFortPawn* Pawn, const AFortPawn* Attacker)
+    static UClass* Library = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
+    UObject* LibraryDefault = Library ? Library->GetDefaultObject() : nullptr;
+    static int32_t Logged = 0;
+    static UFunction* GetInstigator = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:EffectContextGetInstigatorActor");
+    static UFunction* HasHitResult = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:EffectContextHasHitResult");
+    if (Logged < 2 && GetInstigator && HasHitResult)
     {
-        TStructArray<FDamagerInfo>& Damagers = Pawn->Damagers;
-        AActor* Causer = Damagers.Num() > 0 ? static_cast<AActor*>(Damagers[Damagers.Num() - 1].DamageCauser) : nullptr;
+        ++Logged;
+        Reflection::FParams Instigator(GetInstigator, true);
+        Reflection::FParams HasHit(HasHitResult, true);
+        const bool bInstigator = Instigator.CopyStruct(L"EffectContext", ContextHandle) && Instigator.Call(LibraryDefault);
+        const bool bHasHit = HasHit.CopyStruct(L"EffectContext", ContextHandle) && HasHit.Call(LibraryDefault) && HasHit.Take<bool>(L"ReturnValue");
+        Log::Info(L"Battle Royale bots: a bot's hit carries instigator {} and {} hit result, from ({:.0f}, {:.0f}, {:.0f})", bInstigator ? *NameOf(reinterpret_cast<UObject*>(Instigator.Take<AActor*>(L"ReturnValue"))) : L"none",
+            bHasHit ? L"a" : L"no", From.X, From.Y, From.Z);
+    }
+}
+
+// Who killed the pawn: the newest of its damagers, through the weapon to its owner, as the death report names the
+// killer (8.30's bots learn it from the pawn's death delegate, which Core can't bind). VictimState is the pawn's own
+// player state where the pawn may have lost it: a dead pawn's is cleared (APawn::UnPossessed, as the death detaches
+// the pawn from its controller), so its own controller's entry (the storm's damage names the victim's)
+// would read as someone else's. Damagers holds one entry per causer in the order each first hit (1.10's add,
+// 0x84F050, finds the causer's entry and adds to its damage), so an own entry that came after the knocker's stays
+// last through the finishing hit: the bot was its own eliminator (CoreV2 #763, 1.10 50v50: "checked out early").
+static AFortPlayerStateAthena* KillerOf(AFortPawn* Pawn, const AFortPlayerStateAthena* VictimState = nullptr)
+{
+    const UObject* const PawnState = reinterpret_cast<UObject*>(static_cast<APlayerState*>(Pawn->PlayerState));
+    const auto IsVictim = [PawnState, VictimState](const AFortPlayerStateAthena* State)
+    {
+        return reinterpret_cast<const UObject*>(State) == PawnState || (VictimState && State == VictimState);
+    };
+    TStructArray<FDamagerInfo>& Damagers = Pawn->Damagers;
+    for (int32_t Index = Damagers.Num() - 1; Index >= 0; --Index)
+    {
+        AActor* Causer = Damagers[Index].DamageCauser;
         if (AController* CauserController = Causer ? Cast<AController>(reinterpret_cast<UObject*>(Causer)) : nullptr)
         {
-            return reinterpret_cast<const UObject*>(CauserController->GetPawn()) == reinterpret_cast<const UObject*>(Attacker);
+            // Not its own controller (the storm's damage names the victim's).
+            AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(CauserController->PlayerState)));
+            if (State && !IsVictim(State))
+            {
+                return State;
+            }
+            continue;
         }
-        // A projectile's owner is gone once it went off; its Instigator stays (KillerOf).
-        if (Causer && reinterpret_cast<const UObject*>(static_cast<APawn*>(Causer->Instigator)) == reinterpret_cast<const UObject*>(Attacker))
+        AActor* Owner = Causer;
+        for (int32_t Depth = 0; Owner && Depth < 3 && !Cast<APawn>(reinterpret_cast<UObject*>(Owner)); ++Depth)
+        {
+            Owner = Owner->GetOwner();
+        }
+        APawn* Killer = Owner ? Cast<APawn>(reinterpret_cast<UObject*>(Owner)) : nullptr;
+        // A projectile that went off (a rocket) is destroyed soon after, and UWorld::DestroyActor takes its owner away;
+        // it still names the pawn that fired it, its Instigator (the engine's "pawn responsible for damage caused by
+        // this actor"), which UFortKismetLibrary::SpawnProjectile gives it (RequestedBy's, 1.11 0x63E6A0).
+        if (!Killer && Causer)
+        {
+            Killer = static_cast<APawn*>(Causer->Instigator);
+        }
+        if (Killer && Killer != reinterpret_cast<APawn*>(Pawn))
+        {
+            AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Killer->PlayerState)));
+            if (!State || !IsVictim(State))
+            {
+                return State;
+            }
+        }
+    }
+    return nullptr;
+}
+
+// Whether Pawn's newest damager is Attacker (an AI pawn has no player state for KillerOf): the damage causer is the
+// attacker, its controller, or something it owns.
+static bool IsLastDamagedBy(AFortPawn* Pawn, const AFortPawn* Attacker)
+{
+    TStructArray<FDamagerInfo>& Damagers = Pawn->Damagers;
+    AActor* Causer = Damagers.Num() > 0 ? static_cast<AActor*>(Damagers[Damagers.Num() - 1].DamageCauser) : nullptr;
+    if (AController* CauserController = Causer ? Cast<AController>(reinterpret_cast<UObject*>(Causer)) : nullptr)
+    {
+        return reinterpret_cast<const UObject*>(CauserController->GetPawn()) == reinterpret_cast<const UObject*>(Attacker);
+    }
+    // A projectile's owner is gone once it went off; its Instigator stays (KillerOf).
+    if (Causer && reinterpret_cast<const UObject*>(static_cast<APawn*>(Causer->Instigator)) == reinterpret_cast<const UObject*>(Attacker))
+    {
+        return true;
+    }
+    for (int32_t Depth = 0; Causer && Depth < 3; ++Depth)
+    {
+        if (reinterpret_cast<const UObject*>(Causer) == reinterpret_cast<const UObject*>(Attacker))
         {
             return true;
         }
-        for (int32_t Depth = 0; Causer && Depth < 3; ++Depth)
-        {
-            if (reinterpret_cast<const UObject*>(Causer) == reinterpret_cast<const UObject*>(Attacker))
-            {
-                return true;
-            }
-            Causer = Causer->GetOwner();
-        }
-        return false;
+        Causer = Causer->GetOwner();
     }
+    return false;
 }
 
 FCoreAthenaBotController::FCoreAthenaBotController(FCoreAthenaBotManager* InManager, AAIController* InController, int32_t InBotIndex, uint8_t InTeam)
@@ -2208,12 +2225,12 @@ AFortPlayerStateAthena* FCoreAthenaBotController::GetPlayerState() const
     return AIController ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(AIController->PlayerState))) : nullptr;
 }
 
-bool FCoreAthenaBotController::MakeUniqueId(APlayerState* State, const std::wstring& Id)
+bool FCoreAthenaBotController::MakeUniqueId(APlayerState* State, const FString& Id)
 {
     return State && (State->UniqueId.IsValid() || AssignUniqueId(State, Id));
 }
 
-void FCoreAthenaBotController::AssignDisplayName(const std::wstring& Name)
+void FCoreAthenaBotController::AssignDisplayName(const FString& Name)
 {
     // 21.40's AFortAthenaAIBotController::AssignDisplayName. The player state is the game's own: it's a bot
     // (APlayerState::bIsABot) on its team, and its name shows in the kill feed and above its head.
@@ -2231,10 +2248,10 @@ void FCoreAthenaBotController::AssignDisplayName(const std::wstring& Name)
     {
         State->PlayerId = (*Natives::AGameSession_NextPlayerID)++;
     }
-    const bool bHasId = AssignUniqueId(State, std::format(L"CoreBot{}{}", BotIndex, Name));
+    const bool bHasId = AssignUniqueId(State, FString::Printf(L"CoreBot%d%s", BotIndex, *Name));
     if (APlayerState::HasPlayerName())
     {
-        State->PlayerName = FString(Name.c_str());
+        State->PlayerName = Name;
     }
     if (APlayerState::HasPlayerNamePrivate())
     {
@@ -2242,20 +2259,20 @@ void FCoreAthenaBotController::AssignDisplayName(const std::wstring& Name)
         // GetPlayerName (3.0 0x2259860, the player state's custom name) gives it back by shifting each character up by
         // ((Len % 4 * 3 % 8 + 1 + Index) * 3 % 8), so the stored name is shifted down by as much (a plain one comes back
         // garbled: phase 1's kill feed showed "Hlr|fv" for Clover). Checked against GetPlayerName, plain if that differs.
-        State->PlayerNamePrivate = FString(Name.c_str());
-        if (State->GetPlayerName().ToStdString() != Name)
+        State->PlayerNamePrivate = Name;
+        if (!State->GetPlayerName().Equals(Name, ESearchCase::CaseSensitive))
         {
-            std::wstring Encoded = Name;
-            const int32_t Length = static_cast<int32_t>(Encoded.size());
+            FString Encoded = Name;
+            const int32_t Length = Encoded.Len();
             for (int32_t Index = 0; Index < Length; ++Index)
             {
-                Encoded[static_cast<size_t>(Index)] = static_cast<wchar_t>(Encoded[static_cast<size_t>(Index)] - (Length % 4 * 3 % 8 + 1 + Index) * 3 % 8);
+                Encoded[Index] = static_cast<wchar_t>(Encoded[Index] - (Length % 4 * 3 % 8 + 1 + Index) * 3 % 8);
             }
-            State->PlayerNamePrivate = FString(Encoded.c_str());
-            if (State->GetPlayerName().ToStdString() != Name)
+            State->PlayerNamePrivate = Encoded;
+            if (!State->GetPlayerName().Equals(Name, ESearchCase::CaseSensitive))
             {
-                Log::Warning(L"Battle Royale bots: {}'s name reads back as {}", Name, State->GetPlayerName().ToStdString());
-                State->PlayerNamePrivate = FString(Name.c_str());
+                Log::Warning(L"Battle Royale bots: {}'s name reads back as {}", *Name, *State->GetPlayerName());
+                State->PlayerNamePrivate = Name;
             }
         }
     }
@@ -2265,8 +2282,8 @@ void FCoreAthenaBotController::AssignDisplayName(const std::wstring& Name)
     if (LoggedIds++ < 2 || !bHasId)
     {
         const FString& Replicated = APlayerState::HasPlayerNamePrivate() ? State->GetMember_PlayerNamePrivate() : State->GetMember_PlayerName();
-        Log::Info(L"Battle Royale bots: {}'s id: {} (PlayerId {}), replicated name \"{}\"", Name, State->UniqueId.ToString().ToStdString(),
-            APlayerState::HasPlayerId() ? static_cast<int32_t>(State->PlayerId) : -1, Replicated.ToStdString());
+        Log::Info(L"Battle Royale bots: {}'s id: {} (PlayerId {}), replicated name \"{}\"", *Name, *State->UniqueId.ToString(),
+            APlayerState::HasPlayerId() ? static_cast<int32_t>(State->PlayerId) : -1, *Replicated);
     }
     // Its team is the manager's to give, as the game mode gives a player theirs (FCoreAthenaBotManager::PlaceBotOnTeam).
     State->bIsABot = true;
@@ -2331,7 +2348,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     UClass* PawnClass = AIController && World ? BotPawnClass(GameMode, AIController) : nullptr;
     if (!PawnClass)
     {
-        Log::Error(L"Battle Royale bots: no pawn class for {}", BotName);
+        Log::Error(L"Battle Royale bots: no pawn class for {}", *BotName);
         return false;
     }
     FTransform SpawnTransform;
@@ -2345,7 +2362,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     AFortPlayerPawnAthena* Pawn = Cast<AFortPlayerPawnAthena>(World->SpawnActor(PawnClass, &SpawnTransform, SpawnInfo));
     if (!Pawn)
     {
-        Log::Error(L"Battle Royale bots: couldn't spawn {}'s {}", BotName, PawnClass->GetName().ToStdString());
+        Log::Error(L"Battle Royale bots: couldn't spawn {}'s {}", *BotName, *PawnClass->GetName());
         return false;
     }
 
@@ -2449,7 +2466,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     }
     if (!static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent))
     {
-        Log::Error(L"Battle Royale bots: {}'s pawn has no ability system, it can't hold weapons", BotName);
+        Log::Error(L"Battle Royale bots: {}'s pawn has no ability system, it can't hold weapons", *BotName);
         AIController->UnPossess();
         Pawn->K2_DestroyActor();
         PlayerBotPawn = nullptr;
@@ -2473,10 +2490,10 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
         if (LoggedStorm < 4 || StormEffects != 1)
         {
             ++LoggedStorm;
-            Log::Info(L"Battle Royale bots: {}'s {} pawn {}{}", BotName, bSkydive ? L"skydiving" : L"new",
-                StormEffects > 0 ? std::format(L"has the storm's {} from its possession ({} of it)", StormEffect->GetName().ToStdString(), StormEffects)
-                    : std::format(L"doesn't have the storm's effect ({}): Core's TakeStormDamage hurts it outside the circle", StormEffect ? StormEffect->GetName().ToStdString() : std::wstring(L"the game mode has none")),
-                bStormUp ? std::format(L", at circle {}'s level", static_cast<int32_t>(GameMode->SafeZonePhase)) : std::wstring());
+            Log::Info(L"Battle Royale bots: {}'s {} pawn {}{}", *BotName, bSkydive ? L"skydiving" : L"new",
+                *(StormEffects > 0 ? FString::Printf(L"has the storm's %s from its possession (%d of it)", *StormEffect->GetName(), StormEffects)
+                    : FString::Printf(L"doesn't have the storm's effect (%s): Core's TakeStormDamage hurts it outside the circle", StormEffect ? *StormEffect->GetName() : L"the game mode has none")),
+                *(bStormUp ? FString::Printf(L", at circle %d's level", static_cast<int32_t>(GameMode->SafeZonePhase)) : FString()));
         }
     }
     LastStormHealth = -1.0f;
@@ -2583,10 +2600,10 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
         }
         if (BotIndex < 2)
         {
-            const auto PartName = [State](EFortCustomPartType Type) { UCustomCharacterPart* Part = Type < EFortCustomPartType::GetNumTypes() ? State->GetCharacterPart(Type) : nullptr; return Part ? reinterpret_cast<UObject*>(Part)->GetName().ToStdString() : std::wstring(L"none"); };
-            Log::Info(L"Battle Royale bots: {} wears {}, {}, back bling {} (pickaxe {}, glider {})", BotName, PartName(EFortCustomPartType::GetHead()), PartName(EFortCustomPartType::GetBody()),
-                PartName(EFortCustomPartType::GetBackpack()), NameOf(reinterpret_cast<UObject*>(LoadoutPickaxe ? LoadoutPickaxe : DefaultPickaxe())),
-                Pawn->HasCustomizationLoadout() && FFortAthenaLoadout::HasGlider() ? NameOf(reinterpret_cast<UObject*>(static_cast<UAthenaGliderItemDefinition*>(Pawn->GetCosmeticLoadout()->Glider))) : std::wstring(L"-"));
+            const auto PartName = [State](EFortCustomPartType Type) { UCustomCharacterPart* Part = Type < EFortCustomPartType::GetNumTypes() ? State->GetCharacterPart(Type) : nullptr; return Part ? reinterpret_cast<UObject*>(Part)->GetName() : FString(L"none"); };
+            Log::Info(L"Battle Royale bots: {} wears {}, {}, back bling {} (pickaxe {}, glider {})", *BotName, *PartName(EFortCustomPartType::GetHead()), *PartName(EFortCustomPartType::GetBody()),
+                *PartName(EFortCustomPartType::GetBackpack()), *NameOf(reinterpret_cast<UObject*>(LoadoutPickaxe ? LoadoutPickaxe : DefaultPickaxe())),
+                Pawn->HasCustomizationLoadout() && FFortAthenaLoadout::HasGlider() ? *NameOf(reinterpret_cast<UObject*>(static_cast<UAthenaGliderItemDefinition*>(Pawn->GetCosmeticLoadout()->Glider))) : L"-");
         }
     }
     GivePlayerAbilities(static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent));
@@ -2721,7 +2738,7 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
             if (LoggedModifiers < 2)
             {
                 ++LoggedModifiers;
-                Log::Info(L"Battle Royale bots: {}'s pawn has the game state's gameplay modifiers (health {:.0f} of {:.0f})", BotName, Pawn->GetHealth(), Pawn->GetMaxHealth());
+                Log::Info(L"Battle Royale bots: {}'s pawn has the game state's gameplay modifiers (health {:.0f} of {:.0f})", *BotName, Pawn->GetHealth(), Pawn->GetMaxHealth());
             }
         }
     }
@@ -2739,7 +2756,7 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
         if (LoggedHealthAndShield < 2)
         {
             ++LoggedHealthAndShield;
-            Log::Info(L"Battle Royale bots: {}'s pawn has the playlist's health and shield mutator's values (health {:.0f} of {:.0f}, shield {:.0f} of {:.0f})", BotName,
+            Log::Info(L"Battle Royale bots: {}'s pawn has the playlist's health and shield mutator's values (health {:.0f} of {:.0f}, shield {:.0f} of {:.0f})", *BotName,
                 Pawn->GetHealth(), Pawn->GetMaxHealth(), Pawn->GetShield(), Pawn->GetMaxShield());
         }
     }
@@ -2755,7 +2772,7 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
         if (LoggedGravity < 2)
         {
             ++LoggedGravity;
-            Log::Info(L"Battle Royale bots: {}'s pawn has the playlist's gravity (x{:.3f}, vehicles x{:.2f}, jump {:.0f}, {:.0f}, {:.0f})", BotName, Gravity.GravityZScale, Gravity.VehicleGravityZScale,
+            Log::Info(L"Battle Royale bots: {}'s pawn has the playlist's gravity (x{:.3f}, vehicles x{:.2f}, jump {:.0f}, {:.0f}, {:.0f})", *BotName, Gravity.GravityZScale, Gravity.VehicleGravityZScale,
                 Gravity.JumpZVelocityOverride, Gravity.JumpHorizontalVelocityOverride, Gravity.JumpHorizontalAccelerationOverride);
         }
     }
@@ -2790,7 +2807,7 @@ void FCoreAthenaBotController::FollowSpecialEventInvincibility(AFortPlayerPawnAt
     if (static_cast<bool>(Pawn->bCanBeDamaged) != bCanBeDamaged)
     {
         Pawn->bCanBeDamaged = bCanBeDamaged;
-        Log::Info(L"Battle Royale bots: {} can {} be damaged, the special event's players are {}", BotName, bCanBeDamaged ? L"again" : L"no longer",
+        Log::Info(L"Battle Royale bots: {} can {} be damaged, the special event's players are {}", *BotName, bCanBeDamaged ? L"again" : L"no longer",
             bCanBeDamaged ? L"no longer invincible" : L"invincible");
     }
 #endif
@@ -2820,7 +2837,7 @@ void FCoreAthenaBotController::EnterAircraft(AFortAthenaAircraft* InAircraft, fl
     bWarmupGliding = false;
     if (WarmupDeaths > 0 || WarmupGlides > 0 || WarmupBrawls > 0)
     {
-        Log::Info(L"Battle Royale bots: {} leaves the warmup island ({} new pawns there, {} glides, {} fights)", BotName, WarmupDeaths, WarmupGlides, WarmupBrawls);
+        Log::Info(L"Battle Royale bots: {} leaves the warmup island ({} new pawns there, {} glides, {} fights)", *BotName, WarmupDeaths, WarmupGlides, WarmupBrawls);
     }
     bHasLandingSpot = false;
     bFollowingDrop = false;
@@ -2909,7 +2926,7 @@ void FCoreAthenaBotController::DestroyController(AAIController* AIController)
         AIController->PlayerState = nullptr;
     }
     const bool bDestroyed = reinterpret_cast<AActor*>(AIController)->Destroy();
-    Log::Info(L"Battle Royale bots: {} {} ({}; {} players in the game)", AIController->GetName().ToStdString(), bDestroyed ? L"is destroyed" : L"wasn't destroyed",
+    Log::Info(L"Battle Royale bots: {} {} ({}; {} players in the game)", *AIController->GetName(), bDestroyed ? L"is destroyed" : L"wasn't destroyed",
         !BotState ? L"no player state" : Players <= 0 ? L"its player state destroyed first" : L"the game mode's Logout takes its player state", Players);
 }
 
@@ -3099,7 +3116,7 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
     static int32_t Logged = 0;
     if (Logged++ < 3)
     {
-        Log::Info(L"Battle Royale bots: {} holds {} item(s) in its own inventory ({} wood, {} stone, {} metal)", BotName, SpectatorItems.Num(), Materials[0], Materials[1], Materials[2]);
+        Log::Info(L"Battle Royale bots: {} holds {} item(s) in its own inventory ({} wood, {} stone, {} metal)", *BotName, SpectatorItems.Num(), Materials[0], Materials[1], Materials[2]);
     }
 #endif
 }
@@ -3316,7 +3333,7 @@ void FCoreAthenaBotController::ChooseWarmupActivity(float Now, bool bFightBack)
         ++WarmupBrawls;
         if (WarmupBrawls <= 3)
         {
-            Log::Info(L"Battle Royale bots: {} {} on the warmup island", BotName, bFightBack ? L"fights back" : L"looks for a fight");
+            Log::Info(L"Battle Royale bots: {} {} on the warmup island", *BotName, bFightBack ? L"fights back" : L"looks for a fight");
         }
     }
     WarmupActivity = Next;
@@ -3342,7 +3359,7 @@ bool FCoreAthenaBotController::WarmupGlide(float Now)
         if (!bWarmupGliding)
         {
             bWarmupGliding = true;
-            Log::Info(L"Battle Royale bots: {} glides on the warmup island ({}, {:.0f} u/s down)", BotName, Pawn->bIsParachuteOpen ? L"glider open" : L"skydiving",
+            Log::Info(L"Battle Royale bots: {} glides on the warmup island ({}, {:.0f} u/s down)", *BotName, Pawn->bIsParachuteOpen ? L"glider open" : L"skydiving",
                 -static_cast<float>(static_cast<FVector>(Movement->Velocity).Z));
         }
         Pawn->UpdateBelowAutoDeployTestHeight();
@@ -3354,7 +3371,7 @@ bool FCoreAthenaBotController::WarmupGlide(float Now)
     {
         bWarmupGliding = false;
         LastHealthShield = -1.0f;
-        Log::Info(L"Battle Royale bots: {} lands from its glide at ({:.0f}, {:.0f}, {:.0f})", BotName, LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z);
+        Log::Info(L"Battle Royale bots: {} lands from its glide at ({:.0f}, {:.0f}, {:.0f})", *BotName, LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z);
     }
     constexpr uint8_t MoveFalling = 3;
     if (Movement->MovementMode != MoveFalling || static_cast<FVector>(Movement->Velocity).Z > -400.0f || Now < NextGlideCheck || !Natives::AFortPlayerPawnAthena_BeginSkydiving)
@@ -3374,7 +3391,7 @@ bool FCoreAthenaBotController::WarmupGlide(float Now)
     Pawn->BeginSkydiving(false);
     Pawn->ForceNetUpdate();
     ++WarmupGlides;
-    Log::Info(L"Battle Royale bots: {} falls off the warmup island's heights and opens its glider (skydiving {}, glider {})", BotName,
+    Log::Info(L"Battle Royale bots: {} falls off the warmup island's heights and opens its glider (skydiving {}, glider {})", *BotName,
         Pawn->bIsSkydiving ? L"yes" : L"no", Pawn->bIsParachuteOpen ? L"open" : L"closed");
     return true;
 #else
@@ -3401,7 +3418,7 @@ void FCoreAthenaBotController::RespawnInWarmup(float Now)
         StopMoving();
         CurrentTarget = nullptr;
         LootTarget = nullptr;
-        Log::Info(L"Battle Royale bots: {}'s warmup pawn is gone, a new one in a few seconds", BotName);
+        Log::Info(L"Battle Royale bots: {}'s warmup pawn is gone, a new one in a few seconds", *BotName);
         return;
     }
     if (Now < WarmupRespawnTime)
@@ -3438,7 +3455,7 @@ void FCoreAthenaBotController::RespawnInWarmup(float Now)
     WarmupActivityUntil = Now + RandomRange(2.0f, 5.0f);
     if (SpawnPawnAt(FVector(Spot.X, Spot.Y, Spot.Z + 100.0f), RandomRange(0.0f, 360.0f), false))
     {
-        Log::Info(L"Battle Royale bots: {} is back on the warmup island at ({:.0f}, {:.0f}, {:.0f})", BotName, Spot.X, Spot.Y, Spot.Z);
+        Log::Info(L"Battle Royale bots: {} is back on the warmup island at ({:.0f}, {:.0f}, {:.0f})", *BotName, Spot.X, Spot.Y, Spot.Z);
     }
 #endif
 }
@@ -3453,17 +3470,14 @@ void FCoreAthenaBotController::AddKill()
     }
 }
 
-namespace
-{
-    bool HasDBNOAbilityActive(AFortPlayerPawnAthena* Pawn);
-}
+static bool HasDBNOAbilityActive(AFortPlayerPawnAthena* Pawn);
 
-void FCoreAthenaBotController::AddUpdateStep(std::wstring What, double Ms, const FCoreProcessIo& Io)
+void FCoreAthenaBotController::AddUpdateStep(FString What, double Ms, const FCoreProcessIo& Io)
 {
     // The same step again this frame (a shotgun's pellets, two pieces of a box) adds up.
     for (FUpdateStep& Step : UpdateSteps)
     {
-        if (Step.What == What)
+        if (Step.What.Equals(What, ESearchCase::CaseSensitive))
         {
             Step.Ms += Ms;
             Step.Io.ReadBytes += Io.ReadBytes;
@@ -3473,7 +3487,7 @@ void FCoreAthenaBotController::AddUpdateStep(std::wstring What, double Ms, const
     }
     if (UpdateSteps.Num() < 16)
     {
-        UpdateSteps.Add({ std::move(What), Ms, Io });
+        UpdateSteps.Add({ MoveTemp(What), Ms, Io });
     }
 }
 
@@ -3485,21 +3499,21 @@ void FCoreAthenaBotController::LogSlowUpdate(double UpdateMs, const FCoreProcess
     // reads them).
     TArray<FUpdateStep> Steps = UpdateSteps;
     std::sort(Steps.begin(), Steps.end(), [](const FUpdateStep& A, const FUpdateStep& B) { return A.Ms > B.Ms; });
-    std::wstring Listed;
+    FString Listed;
     double StepsMs = 0.0;
     for (int32_t Index = 0; Index < Steps.Num(); ++Index)
     {
         StepsMs += Steps[Index].Ms;
         if (Index < 4)
         {
-            Listed += std::format(L"{}{} {:.0f} ms ({:.1f} MB, {} faults)", Listed.empty() ? L"" : L", ", Steps[Index].What, Steps[Index].Ms,
+            Listed += FString::Printf(L"%s%s %.0f ms (%.1f MB, %llu faults)", Listed.IsEmpty() ? L"" : L", ", *Steps[Index].What, Steps[Index].Ms,
                 static_cast<double>(Steps[Index].Io.ReadBytes) / (1024.0 * 1024.0), Steps[Index].Io.PageFaults);
         }
     }
     static constexpr const wchar_t* StateNames[] = { L"warmup", L"in the aircraft", L"skydiving", L"landed", L"out" };
     const size_t StateIndex = static_cast<size_t>(State);
-    Log::Info(L"Battle Royale bots: {}'s update took {:.0f} ms, its steps {:.1f} MB read from files and {} page faults ({}, goal {}): {}{}the rest {:.0f} ms", BotName, UpdateMs,
-        static_cast<double>(Io.ReadBytes) / (1024.0 * 1024.0), Io.PageFaults, StateIndex < std::size(StateNames) ? StateNames[StateIndex] : L"?", GoalName(Goal), Listed, Listed.empty() ? L"" : L"; ",
+    Log::Info(L"Battle Royale bots: {}'s update took {:.0f} ms, its steps {:.1f} MB read from files and {} page faults ({}, goal {}): {}{}the rest {:.0f} ms", *BotName, UpdateMs,
+        static_cast<double>(Io.ReadBytes) / (1024.0 * 1024.0), Io.PageFaults, StateIndex < UE_ARRAY_COUNT(StateNames) ? StateNames[StateIndex] : L"?", GoalName(Goal), *Listed, Listed.IsEmpty() ? L"" : L"; ",
         std::max(UpdateMs - StepsMs, 0.0));
 }
 
@@ -3607,8 +3621,8 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             AFortPlayerStateAthena* Knocker = KillerOf(reinterpret_cast<AFortPawn*>(Pawn));
             Knocker = Knocker && Knocker != GetPlayerState() ? Knocker : LastAttacker.Get();
             OnEnteredDBNO(Knocker, Now, false);
-            Log::Info(L"Battle Royale bots: {} is down (DBNO, the game's){}, {:.0f} health, the DBNO ability {}", BotName,
-                Knocker ? std::format(L", knocked by {}", Knocker->GetPlayerName().ToStdString()) : std::wstring(), Pawn->GetHealth(), HasDBNOAbilityActive(Pawn) ? L"active" : L"not active yet");
+            Log::Info(L"Battle Royale bots: {} is down (DBNO, the game's){}, {:.0f} health, the DBNO ability {}", *BotName,
+                *(Knocker ? L", knocked by " + Knocker->GetPlayerName() : FString()), Pawn->GetHealth(), HasDBNOAbilityActive(Pawn) ? L"active" : L"not active yet");
         }
         Downed(Now);
         UpdateFacing(Now, DeltaSeconds);
@@ -3618,7 +3632,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
     if (DBNOStartedAt > 0.0f)
     {
         // Up again without a bot's revive: a player teammate revived it (a bot on a player's team).
-        Log::Info(L"Battle Royale bots: {} is back up (revived by a player), {:.0f} health", BotName, Pawn->GetHealth());
+        Log::Info(L"Battle Royale bots: {} is back up (revived by a player), {:.0f} health", *BotName, Pawn->GetHealth());
         OnRevived();
     }
     // A boogie bomb's dance: the bot neither moves nor shoots until it ends (the ability's own effect stops the pawn).
@@ -3627,7 +3641,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         if (bStunned != bDanceStunned)
         {
             bDanceStunned = bStunned;
-            Log::Info(L"Battle Royale bots: {} {} a boogie bomb's dance", BotName, bStunned ? L"is caught in" : L"is free of");
+            Log::Info(L"Battle Royale bots: {} {} a boogie bomb's dance", *BotName, bStunned ? L"is caught in" : L"is free of");
         }
         if (bStunned)
         {
@@ -3682,7 +3696,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         CheckWeaponFireResult(Now);
     }
     const wchar_t* Intent = L"attack";
-    const auto DecisionStarted = std::chrono::steady_clock::now();
+    const double DecisionStarted = FPlatformTime::Seconds();
     // The storm closing in: a heal is put off until the bot is in (it stood still in the storm for a medkit's 10 s).
     bHeadingForSafeZone = ShouldHeadForSafeZone(Now);
     if (bHeadingForSafeZone && HealingItem)
@@ -3789,18 +3803,18 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         // loot) is kept for the next frame's Harvest. Stopped here, it was started again the next frame, every frame:
         // the bot stood on the roof for minutes, logging the break-through each frame (#319).
         const bool bBreakThroughStarted = bHarvestToUnstick && HarvestTargetTime == Now;
-        if (HarvestTarget.Get() && std::wstring_view(Intent) != L"harvest" && !bBreakThroughStarted)
+        if (HarvestTarget.Get() && FCString::Strcmp(Intent, L"harvest") != 0 && !bBreakThroughStarted)
         {
             StopHarvesting();
         }
     }
     // A slow decision (a hitch in the summary) is named, with what the bot was doing.
-    if (const double DecisionMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - DecisionStarted).count(); DecisionMs > 50.0)
+    if (const double DecisionMs = (FPlatformTime::Seconds() - DecisionStarted) * 1000.0; DecisionMs > 50.0)
     {
         static int32_t LoggedSlow = 0;
         if (LoggedSlow++ < 30)
         {
-            Log::Info(L"Battle Royale bots: {}'s decision took {:.0f} ms ({}, goal {}, {:.0f} m from where it is going)", BotName, DecisionMs, Intent, GoalName(Goal), bHasMoveGoal ? Dist2D(LastKnownPosition, MoveGoal) / 100.0f : 0.0f);
+            Log::Info(L"Battle Royale bots: {}'s decision took {:.0f} ms ({}, goal {}, {:.0f} m from where it is going)", *BotName, DecisionMs, Intent, GoalName(Goal), bHasMoveGoal ? Dist2D(LastKnownPosition, MoveGoal) / 100.0f : 0.0f);
         }
     }
     TryToUnstuck(Now);
@@ -3818,11 +3832,11 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         AFortPawn* Target = CurrentTarget.Get();
         UCharacterMovementComponent* Movement = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement;
         const FVector Velocity = Movement ? static_cast<FVector>(Movement->Velocity) : FVector();
-        Log::Info(L"Battle Royale bots: {} at ({:.0f}, {:.0f}, {:.0f}) {}s, speed {:.0f} (max {:.0f}), mode {}, style {}, {}: {:.0f} health, {:.0f} shield, {} weapons, holding {} ({} loaded), target {}{}, {} shots ({} the game's), {} searched, {} jumps, {} doors, {} reloads, {} weapon changes, {} heals ({} healing items), {} swings, {}/{}/{} materials, {} shots stopped by walls, {} goal changes, {} POIs reached, {} hunts, {} bots let be", BotName,
+        Log::Info(L"Battle Royale bots: {} at ({:.0f}, {:.0f}, {:.0f}) {}s, speed {:.0f} (max {:.0f}), mode {}, style {}, {}: {:.0f} health, {:.0f} shield, {} weapons, holding {} ({} loaded), target {}{}, {} shots ({} the game's), {} searched, {} jumps, {} doors, {} reloads, {} weapon changes, {} heals ({} healing items), {} swings, {}/{}/{} materials, {} shots stopped by walls, {} goal changes, {} POIs reached, {} hunts, {} bots let be", *BotName,
             LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z, Intent, Velocity.Size(), MaxSpeedOf(Movement), Movement ? static_cast<int32_t>(Movement->MovementMode) : -1, static_cast<int32_t>(Pawn->CurrentMovementStyle),
-            bPathFollowing ? std::format(L"on a path ({} paths, {} failed)", PathRequests, PathFailures) : std::format(L"steering ({} paths, {} failed, {})", PathRequests, PathFailures, SteerReason), Pawn->GetHealth(), Pawn->GetShield(),
-            WeaponList.Num(), EquippedWeapon.Get() ? NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : std::wstring(L"nothing"),
-            EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0, Target ? NameOf(Target) : std::wstring(L"none"), bHasVisualLineOfSightOnTarget ? L" (in sight)" : L"", ShotsFired, NativeShots, ContainersSearched, Jumps, DoorsOpened, Reloads, WeaponSwitches, Heals, Consumables.Num(), Swings, Materials[0], Materials[1], Materials[2], BlockedShots, GoalChanges, POIsVisited, Hunts, BotsIgnored);
+            *(bPathFollowing ? FString::Printf(L"on a path (%d paths, %d failed)", PathRequests, PathFailures) : FString::Printf(L"steering (%d paths, %d failed, %s)", PathRequests, PathFailures, SteerReason)), Pawn->GetHealth(), Pawn->GetShield(),
+            WeaponList.Num(), EquippedWeapon.Get() ? *NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : L"nothing",
+            EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0, Target ? *NameOf(Target) : L"none", bHasVisualLineOfSightOnTarget ? L" (in sight)" : L"", ShotsFired, NativeShots, ContainersSearched, Jumps, DoorsOpened, Reloads, WeaponSwitches, Heals, Consumables.Num(), Swings, Materials[0], Materials[1], Materials[2], BlockedShots, GoalChanges, POIsVisited, Hunts, BotsIgnored);
     }
 #endif
 }
@@ -3932,7 +3946,7 @@ void FCoreAthenaBotController::JumpOffBus(float Now)
     }
     State = ECoreAthenaBotState::Skydiving;
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    Log::Info(L"Battle Royale bots: {} jumps from the bus at ({:.0f}, {:.0f}, {:.0f}) towards ({:.0f}, {:.0f}) {:.0f} m away (skydiving {})", BotName, Start.X, Start.Y, Start.Z,
+    Log::Info(L"Battle Royale bots: {} jumps from the bus at ({:.0f}, {:.0f}, {:.0f}) towards ({:.0f}, {:.0f}) {:.0f} m away (skydiving {})", *BotName, Start.X, Start.Y, Start.Z,
         DropTarget.X, DropTarget.Y, Dist2D(Start, DropTarget) / 100.0f, Pawn && Pawn->bIsSkydiving ? L"yes" : L"no");
     NextLogTime = Now + 3.0f;
     LandedTime = 0.0f;
@@ -3954,7 +3968,7 @@ void FCoreAthenaBotController::ThankBusDriver()
         return;
     }
     PlayerState->bThankedBusDriver = true;
-    Log::Info(L"Battle Royale bots: {} thanks the bus driver", BotName);
+    Log::Info(L"Battle Royale bots: {} thanks the bus driver", *BotName);
 #endif
 }
 
@@ -3980,7 +3994,7 @@ void FCoreAthenaBotController::BeginFreeFalling(float Now)
     bDiving = false;
     HeldInAirCount = 0;
     NextLogTime = Now + 3.0f;
-    Log::Info(L"Battle Royale bots: {} is put in a skydive at ({:.0f}, {:.0f}, {:.0f}) (glider {}) and comes down at ({:.0f}, {:.0f}, {:.0f})", BotName, Location.X, Location.Y,
+    Log::Info(L"Battle Royale bots: {} is put in a skydive at ({:.0f}, {:.0f}, {:.0f}) (glider {}) and comes down at ({:.0f}, {:.0f}, {:.0f})", *BotName, Location.X, Location.Y,
         Location.Z, Pawn->bIsParachuteOpen ? L"open" : L"closed", DropTarget.X, DropTarget.Y, DropTarget.Z);
 #endif
 }
@@ -4049,7 +4063,7 @@ void FCoreAthenaBotController::FreeFalling(float Now)
         AIController->SetFocalPoint(FVector(Location.X + DiveHeading.X * 100000.0f, Location.Y + DiveHeading.Y * 100000.0f, Location.Z));
         if (bWantsDive && !bDiving)
         {
-            Log::Info(L"Battle Royale bots: {} dives at {:.0f} m up, {:.0f} m from its spot", BotName, Height / 100.0f, Distance / 100.0f);
+            Log::Info(L"Battle Royale bots: {} dives at {:.0f} m up, {:.0f} m from its spot", *BotName, Height / 100.0f, Distance / 100.0f);
         }
         bDiving = bWantsDive;
     }
@@ -4070,7 +4084,7 @@ void FCoreAthenaBotController::FreeFalling(float Now)
     {
         NextLogTime = Now + 5.0f;
         AAIController* AIController = Controller.Get();
-        Log::Info(L"Battle Royale bots: {} falls at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot, {:.0f} u/s down, view pitch {:.0f} (skydiving {}, parachute {}, movement {}{}, {:.0f} s since it last came 3 m lower)", BotName, Location.X, Location.Y, Location.Z,
+        Log::Info(L"Battle Royale bots: {} falls at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot, {:.0f} u/s down, view pitch {:.0f} (skydiving {}, parachute {}, movement {}{}, {:.0f} s since it last came 3 m lower)", *BotName, Location.X, Location.Y, Location.Z,
             Distance / 100.0f, Movement ? -static_cast<float>(static_cast<FVector>(Movement->Velocity).Z) : 0.0f, AIController ? static_cast<FRotator>(AIController->ControlRotation).Pitch : 0.0f,
             Pawn->bIsSkydiving ? L"yes" : L"no", Pawn->bIsParachuteOpen ? L"open" : L"closed", Movement ? static_cast<int32_t>(Movement->MovementMode) : -1,
             Pawn->IsInVortex() ? L", in a vortex" : L"", Now - FallLowestZTime);
@@ -4099,7 +4113,7 @@ void FCoreAthenaBotController::FreeFalling(float Now)
                 }
             }
             Pawn->ForceNetUpdate();
-            Log::Info(L"Battle Royale bots: {} lands at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot", BotName, Location.X, Location.Y, Location.Z, Distance / 100.0f);
+            Log::Info(L"Battle Royale bots: {} lands at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot", *BotName, Location.X, Location.Y, Location.Z, Distance / 100.0f);
         }
     }
     else
@@ -4143,8 +4157,8 @@ void FCoreAthenaBotController::ComputeDestinationInVortex(const FVector& Locatio
     }
     bLeavingVortex = true;
     const FVortexParams Floor = AFortPlayerPawn::HasVortexParams() ? static_cast<FVortexParams>(Pawn->VortexParams) : FVortexParams{};
-    Log::Info(L"Battle Royale bots: {} is in a vortex at ({:.0f}, {:.0f}, {:.0f}), {} (its gravity floor {:.0f} to {:.0f}, gravity x{:.1f}), and lands past it at ({:.0f}, {:.0f}, {:.0f})", BotName,
-        Location.X, Location.Y, Location.Z, bHasAxis ? std::format(L"{:.0f} m from its axis at ({:.0f}, {:.0f}, {:.0f})", AxisDistance / 100.0f, Axis.X, Axis.Y, Axis.Z) : std::wstring(L"no zone near"),
+    Log::Info(L"Battle Royale bots: {} is in a vortex at ({:.0f}, {:.0f}, {:.0f}), {} (its gravity floor {:.0f} to {:.0f}, gravity x{:.1f}), and lands past it at ({:.0f}, {:.0f}, {:.0f})", *BotName,
+        Location.X, Location.Y, Location.Z, *(bHasAxis ? FString::Printf(L"%.0f m from its axis at (%.0f, %.0f, %.0f)", AxisDistance / 100.0f, Axis.X, Axis.Y, Axis.Z) : FString(L"no zone near")),
         Floor.GravityFloorAltitude, Floor.GravityFloorAltitude + Floor.GravityFloorWidth, Floor.GravityFloorGravityScalar, DropTarget.X, DropTarget.Y, DropTarget.Z);
 #endif
 }
@@ -4166,7 +4180,7 @@ void FCoreAthenaBotController::ComputeDestinationWhenStuck(float Now, const FVec
     FallLowestZ = Location.Z;
     FallLowestZTime = Now;
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    Log::Info(L"Battle Royale bots: {} hasn't come down in {:.0f} s at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot at ({:.0f}, {:.0f}, {:.0f}) (skydiving {}, parachute {}{}): it lands at ({:.0f}, {:.0f}, {:.0f}) instead", BotName,
+    Log::Info(L"Battle Royale bots: {} hasn't come down in {:.0f} s at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot at ({:.0f}, {:.0f}, {:.0f}) (skydiving {}, parachute {}{}): it lands at ({:.0f}, {:.0f}, {:.0f}) instead", *BotName,
         bLeavingVortex ? 30.0f : 15.0f, Location.X, Location.Y, Location.Z, Dist2D(Location, Previous) / 100.0f, Previous.X, Previous.Y, Previous.Z, Pawn->bIsSkydiving ? L"yes" : L"no",
         Pawn->bIsParachuteOpen ? L"open" : L"closed", Pawn->IsInVortex() ? L", in a vortex" : L"", DropTarget.X, DropTarget.Y, DropTarget.Z);
 #endif
@@ -4358,7 +4372,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
         static int32_t LoggedSpots = 0;
         if (NewTarget && LoggedSpots++ < 100)
         {
-            Log::Info(L"Battle Royale bots: {} spots {} {:.0f} m away", BotName, NameOf(reinterpret_cast<AFortPlayerStateAthena*>(static_cast<APlayerState*>(NewTarget->PlayerState)) ?
+            Log::Info(L"Battle Royale bots: {} spots {} {:.0f} m away", *BotName, *NameOf(reinterpret_cast<AFortPlayerStateAthena*>(static_cast<APlayerState*>(NewTarget->PlayerState)) ?
                 reinterpret_cast<UObject*>(static_cast<APlayerState*>(NewTarget->PlayerState)) : reinterpret_cast<UObject*>(NewTarget)), (LocationOf(NewTarget) - Location).Size() / 100.0f);
         }
     }
@@ -4549,7 +4563,7 @@ const FCoreAthenaBotWeapon& FCoreAthenaBotController::GetWeaponInfo(UFortWeaponI
         Weapon.AmmoDefinition = KeepLoaded(static_cast<TAssetPtr<UFortWorldItemDefinition>&>(Definition->AmmoData).LoadSynchronous());
         ReadWeaponStats(Weapon);
         Weapon.Rarity = UFortItemDefinition::HasRarity() ? Definition->GetRarity() : 0;
-        Log::Info(L"Battle Royale bots: {}: {} {} ({:.0f} damage x{}, {:.2f} shots/s, {} a magazine, {:.2f} s reload{}, {} closes to {:.0f} m ({:.0f} m aiming), fires within {:.0f} m)", NameOf(Definition), RarityName(Weapon.Rarity), WeaponTypeName(Weapon.Type),
+        Log::Info(L"Battle Royale bots: {}: {} {} ({:.0f} damage x{}, {:.2f} shots/s, {} a magazine, {:.2f} s reload{}, {} closes to {:.0f} m ({:.0f} m aiming), fires within {:.0f} m)", *NameOf(Definition), RarityName(Weapon.Rarity), WeaponTypeName(Weapon.Type),
             Weapon.Damage, Weapon.Pellets, Weapon.FiringRate, Weapon.ClipSize, Weapon.ReloadTime, Weapon.bReloadIndividualBullets ? L" by the shell" : L"", Weapon.WeaponInfoCategory,
             Weapon.IdealAttackRange / 100.0f, Weapon.TargetingIdealAttackRange / 100.0f, Weapon.MaxAttackRange / 100.0f);
     }
@@ -4590,7 +4604,7 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     Info->ShieldCap = NumberOf(Ability, L"SmallShieldCap", 100.0f);
     Info->UseTime = std::max(NumberOf(Ability, L"TriggerDuration", 2.0f), 0.5f);
     // The Chug Jug's ability gives its shield in its graph ("Gives full health and shield", Athena_SuperMedkit).
-    if (AbilityClass->GetName().ToStdString().find(L"SuperMedkit") != std::wstring::npos)
+    if (AbilityClass->GetName().Contains(L"SuperMedkit", ESearchCase::CaseSensitive))
     {
         Info->Shield = 100.0f;
     }
@@ -4600,7 +4614,7 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     {
         return nullptr;
     }
-    Log::Info(L"Battle Royale bots: {} heals {:.0f} (to {:.0f}) and shields {:.0f} (to {:.0f}) in {:.1f} s, {} a stack", NameOf(Definition), Info->Health, Info->HealthCap, Info->Shield, Info->ShieldCap, Info->UseTime, Info->MaxStackSize);
+    Log::Info(L"Battle Royale bots: {} heals {:.0f} (to {:.0f}) and shields {:.0f} (to {:.0f}) in {:.1f} s, {} a stack", *NameOf(Definition), Info->Health, Info->HealthCap, Info->Shield, Info->ShieldCap, Info->UseTime, Info->MaxStackSize);
     Found->second = std::move(Info);
     return Found->second.get();
 }
@@ -4707,7 +4721,7 @@ void FCoreAthenaBotController::EquipWeapon(int32_t Index)
     AFortWeapon* Weapon = TimedStep(*this, L"equip", Entry.WeaponDefinition, [&] { return Pawn->EquipWeaponDefinition(Entry.WeaponDefinition, Entry.ItemGuid); });
     if (!Weapon)
     {
-        Log::Warning(L"Battle Royale bots: {} couldn't equip {}", BotName, NameOf(Entry.WeaponDefinition));
+        Log::Warning(L"Battle Royale bots: {} couldn't equip {}", *BotName, *NameOf(Entry.WeaponDefinition));
         return;
     }
     if (Entry.ClipSize <= 0)
@@ -4844,7 +4858,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
                 static int32_t LoggedSwitches = 0;
                 if (LoggedSwitches++ < 10)
                 {
-                    Log::Info(L"Battle Royale bots: {} changes from its {} to its {} for a target {:.0f} m away", BotName, WeaponTypeName(Entry.Type), WeaponTypeName(Next.Type), Distance / 100.0f);
+                    Log::Info(L"Battle Royale bots: {} changes from its {} to its {} for a target {:.0f} m away", *BotName, WeaponTypeName(Entry.Type), WeaponTypeName(Next.Type), Distance / 100.0f);
                 }
                 EquipWeapon(ForRange);
                 ++WeaponSwitches;
@@ -4938,7 +4952,7 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
         {
             WeaponFireWorks.Add(Held->WeaponDefinition, 0);
             bGameFireRefused = true;
-            Log::Info(L"Battle Royale bots: {}'s {} didn't activate its fire ability: Core fires the bots' weapons and sends their fire cue", BotName, NameOf(Held->WeaponDefinition));
+            Log::Info(L"Battle Royale bots: {}'s {} didn't activate its fire ability: Core fires the bots' weapons and sends their fire cue", *BotName, *NameOf(Held->WeaponDefinition));
         }
     }
     // The pawn's fire input, for a gun (its ability doesn't run for a bot, see bGameFireRefused). Not for the pickaxe:
@@ -5055,8 +5069,8 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
         BlockedShots += bOnTarget ? 1 : 0;
         if (bOnTarget && LoggedBlocks++ < 8)
         {
-            Log::Info(L"Battle Royale bots: {}'s shot at {} is stopped by {}{}", BotName, NameOf(reinterpret_cast<UObject*>(Target)), NameOf(Blocker),
-                Building ? std::format(L" ({:.0f} damage to it)", BuildingDamage) : std::wstring());
+            Log::Info(L"Battle Royale bots: {}'s shot at {} is stopped by {}{}", *BotName, *NameOf(reinterpret_cast<UObject*>(Target)), *NameOf(Blocker),
+                *(Building ? FString::Printf(L" (%.0f damage to it)", BuildingDamage) : FString()));
         }
         return;
     }
@@ -5197,24 +5211,21 @@ void FCoreAthenaBotController::AddWeaponSpreadHeat(FCoreAthenaBotWeapon& Weapon,
     Weapon.LastSpreadUpdateTime = Now;
 }
 
-namespace
+// What the shooter's client sends when its copy of a bullet touches a pawn (AFortProjectileAthena::
+// ServerNotifyPawnHit): the blocking hit on the pawn, from where the bullet started.
+static void NotifyBulletPawnHit(AFortProjectileAthena* Bullet, AFortPawn* Target, const FVector& From)
 {
-    // What the shooter's client sends when its copy of a bullet touches a pawn (AFortProjectileAthena::
-    // ServerNotifyPawnHit): the blocking hit on the pawn, from where the bullet started.
-    void NotifyBulletPawnHit(AFortProjectileAthena* Bullet, AFortPawn* Target, const FVector& From)
+    UScriptStruct* HitStruct = AFortProjectileAthena::HitResultStruct();
+    if (!HitStruct || !Bullet || !Target || Target->bIsDying)
     {
-        UScriptStruct* HitStruct = AFortProjectileAthena::HitResultStruct();
-        if (!HitStruct || !Bullet || !Target || Target->bIsDying)
-        {
-            return;
-        }
-        const FVector TargetLocation = LocationOf(reinterpret_cast<AActor*>(Target));
-        const FVector To(TargetLocation.X, TargetLocation.Y, TargetLocation.Z + 20.0f);
-        FStructValue Hit(HitStruct);
-        FillShotHit(HitStruct, static_cast<uint8_t*>(Hit.Get()), From, To, reinterpret_cast<UObject*>(Target),
-            reinterpret_cast<UObject*>(static_cast<USceneComponent*>(reinterpret_cast<AActor*>(Target)->RootComponent)), true);
-        Bullet->ServerNotifyPawnHit(Hit.Get());
+        return;
     }
+    const FVector TargetLocation = LocationOf(reinterpret_cast<AActor*>(Target));
+    const FVector To(TargetLocation.X, TargetLocation.Y, TargetLocation.Z + 20.0f);
+    FStructValue Hit(HitStruct);
+    FillShotHit(HitStruct, static_cast<uint8_t*>(Hit.Get()), From, To, reinterpret_cast<UObject*>(Target),
+        reinterpret_cast<UObject*>(static_cast<USceneComponent*>(reinterpret_cast<AActor*>(Target)->RootComponent)), true);
+    Bullet->ServerNotifyPawnHit(Hit.Get());
 }
 
 bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector& Start, const FVector& Direction, AActor* HomingTarget, bool bForShow)
@@ -5259,7 +5270,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     {
         Refused.Add(Definition);
         Log::Warning(L"Battle Royale bots: {}'s {} has projectile {}, but its shot can't be made the game's way (fire ability {}, containers {}, specs {}, GetEffectContext {}, Explode tag {}): Core traces it",
-            BotName, NameOf(Definition), NameOf(reinterpret_cast<UObject*>(ProjectileClass)), NameOf(AbilityObject), ContainerStruct ? L"found" : L"missing",
+            *BotName, *NameOf(Definition), *NameOf(reinterpret_cast<UObject*>(ProjectileClass)), *NameOf(AbilityObject), ContainerStruct ? L"found" : L"missing",
             SpecStruct && TargetSpecsProperty ? L"found" : L"missing", GetEffectContext ? L"found" : L"missing", ExplodeTag.IsNone() ? L"missing" : L"found");
         return false;
     }
@@ -5284,7 +5295,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
         {
             Refused.Add(Definition);
             Log::Warning(L"Battle Royale bots: {}'s fire ability {} made no spec of its {} container (BP_GetGameplayEffectContainer, MakeGameplayEffectContainerSpecFromAbilityComponent): Core traces {}'s shots",
-                BotName, NameOf(AbilityObject), Tags[Index].ToString().ToStdString(), NameOf(Definition));
+                *BotName, *NameOf(AbilityObject), *Tags[Index].ToString(), *NameOf(Definition));
             return false;
         }
         // TargetGameplayEffectSpecs: a TArray of FGameplayEffectSpecHandle, read as its bytes.
@@ -5305,7 +5316,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     if (!bForShow && Effects[0] + Effects[1] == 0)
     {
         Refused.Add(Definition);
-        Log::Warning(L"Battle Royale bots: {}'s fire ability {} gives its projectile no hit or explosion effect: Core traces {}'s shots", BotName, NameOf(AbilityObject), NameOf(Definition));
+        Log::Warning(L"Battle Royale bots: {}'s fire ability {} gives its projectile no hit or explosion effect: Core traces {}'s shots", *BotName, *NameOf(AbilityObject), *NameOf(Definition));
         return false;
     }
 
@@ -5323,7 +5334,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     {
         if (Count++ < 2)
         {
-            Log::Warning(L"Battle Royale bots: {}'s {} spawned no {} (UFortKismetLibrary::SpawnProjectile): Core traces the shot", BotName, NameOf(Definition), NameOf(reinterpret_cast<UObject*>(ProjectileClass)));
+            Log::Warning(L"Battle Royale bots: {}'s {} spawned no {} (UFortKismetLibrary::SpawnProjectile): Core traces the shot", *BotName, *NameOf(Definition), *NameOf(reinterpret_cast<UObject*>(ProjectileClass)));
         }
         return false;
     }
@@ -5363,14 +5374,14 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     if (Count++ < 1)
     {
         APawn* ProjectileInstigator = Projectile->Instigator;
-        Log::Info(L"Battle Royale bots: {}'s {} fires {} the game's way ({}instigator {})", BotName, NameOf(Definition), NameOf(reinterpret_cast<UObject*>(Projectile)),
-            bForShow ? std::wstring(L"for show in the warmup, no effects; ") : std::format(L"{} hit and {} explosion effects; ", Effects[0], Effects[1]), NameOf(reinterpret_cast<UObject*>(ProjectileInstigator)));
+        Log::Info(L"Battle Royale bots: {}'s {} fires {} the game's way ({}instigator {})", *BotName, *NameOf(Definition), *NameOf(reinterpret_cast<UObject*>(Projectile)),
+            *(bForShow ? FString(L"for show in the warmup, no effects; ") : FString::Printf(L"%d hit and %d explosion effects; ", Effects[0], Effects[1])), *NameOf(reinterpret_cast<UObject*>(ProjectileInstigator)));
     }
     static int32_t LoggedPawnHits = 0;
     if (bReportsPawnHit && LoggedPawnHits++ < 3)
     {
-        Log::Info(L"Battle Royale bots: {}'s {} has no collision on the server; Core reports its hit on {} in {:.2f} s (AFortProjectileAthena::ServerNotifyPawnHit)", BotName,
-            NameOf(reinterpret_cast<UObject*>(Projectile)), NameOf(reinterpret_cast<UObject*>(HitPawn)), FlightTime);
+        Log::Info(L"Battle Royale bots: {}'s {} has no collision on the server; Core reports its hit on {} in {:.2f} s (AFortProjectileAthena::ServerNotifyPawnHit)", *BotName,
+            *NameOf(reinterpret_cast<UObject*>(Projectile)), *NameOf(reinterpret_cast<UObject*>(HitPawn)), FlightTime);
     }
     return true;
 #else
@@ -5475,15 +5486,15 @@ bool FCoreAthenaBotController::ActivateWeaponFire(AFortWeapon* Weapon)
     {
         if (Logged++ < 3)
         {
-            Log::Info(L"Battle Royale bots: {}'s {} has no fire ability to activate (handle {}, {} abilities on {})", BotName, NameOf(static_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData))),
-                Handle.Handle, AbilitySystem->ActivatableAbilities.Items.Num(), NameOf(reinterpret_cast<UObject*>(AbilitySystem)));
+            Log::Info(L"Battle Royale bots: {}'s {} has no fire ability to activate (handle {}, {} abilities on {})", *BotName, *NameOf(static_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData))),
+                Handle.Handle, AbilitySystem->ActivatableAbilities.Items.Num(), *NameOf(reinterpret_cast<UObject*>(AbilitySystem)));
         }
         return false;
     }
     const bool bActivated = AbilitySystem->TryActivateAbility(Handle);
     if (!bActivated && Logged++ < 3)
     {
-        Log::Info(L"Battle Royale bots: {}'s fire ability {} didn't activate (handle {})", BotName, NameOf(reinterpret_cast<UObject*>(static_cast<UGameplayAbility*>(Spec->Ability))), Handle.Handle);
+        Log::Info(L"Battle Royale bots: {}'s fire ability {} didn't activate (handle {})", *BotName, *NameOf(reinterpret_cast<UObject*>(static_cast<UGameplayAbility*>(Spec->Ability))), Handle.Handle);
     }
     bWeaponFireActive = bActivated;
     return bActivated;
@@ -5527,8 +5538,8 @@ void FCoreAthenaBotController::PlayWeaponFireCue(AFortWeapon* Weapon, const FVec
         static int32_t LoggedMissing = 0;
         if (LoggedMissing++ < 3)
         {
-            Log::Info(L"Battle Royale bots: {}'s shot sends no fire cue (multicast {}, cue parameters {}, ability {})", BotName, Multicast ? L"found" : L"missing",
-                CueParametersStruct ? L"found" : L"missing", NameOf(Ability));
+            Log::Info(L"Battle Royale bots: {}'s shot sends no fire cue (multicast {}, cue parameters {}, ability {})", *BotName, Multicast ? L"found" : L"missing",
+                CueParametersStruct ? L"found" : L"missing", *NameOf(Ability));
         }
         return;
     }
@@ -5546,7 +5557,7 @@ void FCoreAthenaBotController::PlayWeaponFireCue(AFortWeapon* Weapon, const FVec
             }
         }
         Found = &CueTags.Add(Ability, Tag);
-        Log::Info(L"Battle Royale bots: {}'s fire cue is {}", NameOf(Ability), Tag.ToString().ToStdString());
+        Log::Info(L"Battle Royale bots: {}'s fire cue is {}", *NameOf(Ability), *Tag.ToString());
     }
     if (Found->IsNone())
     {
@@ -5588,8 +5599,8 @@ void FCoreAthenaBotController::PlayWeaponFireCue(AFortWeapon* Weapon, const FVec
         static int32_t LoggedNotCurrent = 0;
         if (LoggedNotCurrent++ < 5)
         {
-            Log::Info(L"Battle Royale bots: {}'s fire cue is for {}, but its pawn's CurrentWeapon is {}: clients play it on that one", BotName, NameOf(reinterpret_cast<UObject*>(Weapon)),
-                NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))));
+            Log::Info(L"Battle Royale bots: {}'s fire cue is for {}, but its pawn's CurrentWeapon is {}: clients play it on that one", *BotName, *NameOf(reinterpret_cast<UObject*>(Weapon)),
+                *NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))));
         }
     }
     Params.Call(reinterpret_cast<UObject*>(Pawn));
@@ -5613,7 +5624,7 @@ bool FCoreAthenaBotController::AddWeaponFireCue(AFortWeapon* Weapon, FName Tag, 
         static int32_t LoggedMissing = 0;
         if (LoggedMissing++ < 3)
         {
-            Log::Info(L"Battle Royale bots: {}'s held fire cue can't be added (ability system {}, ActiveGameplayCues {}, ActiveGameplayCue {})", BotName,
+            Log::Info(L"Battle Royale bots: {}'s held fire cue can't be added (ability system {}, ActiveGameplayCues {}, ActiveGameplayCue {})", *BotName,
                 AbilitySystem ? L"found" : L"missing", CuesProperty ? L"found" : L"missing", CueStruct && ParametersProperty ? L"found" : L"missing");
         }
         return false;
@@ -5683,8 +5694,8 @@ void FCoreAthenaBotController::PlayWeaponImpactCue(AFortWeapon* Weapon, const FV
         static int32_t LoggedMissing = 0;
         if (LoggedMissing++ < 3)
         {
-            Log::Info(L"Battle Royale bots: {}'s shot sends no impact cue (multicast {}, MakeEffectContext {}, cue context {}, ability {})", BotName, Multicast ? L"found" : L"missing",
-                MakeContext ? L"found" : L"missing", ContextProperty ? L"found" : L"missing", NameOf(Ability));
+            Log::Info(L"Battle Royale bots: {}'s shot sends no impact cue (multicast {}, MakeEffectContext {}, cue context {}, ability {})", *BotName, Multicast ? L"found" : L"missing",
+                MakeContext ? L"found" : L"missing", ContextProperty ? L"found" : L"missing", *NameOf(Ability));
         }
         return;
     }
@@ -5712,7 +5723,7 @@ void FCoreAthenaBotController::PlayWeaponImpactCue(AFortWeapon* Weapon, const FV
             Tag = FName(L"GameplayCue.Impact.Physical", FNAME_Find);
         }
         Found = &ImpactCueTags.Add(Ability, Tag);
-        Log::Info(L"Battle Royale bots: {}'s impact cue (its tracer) is {}", NameOf(Ability), Tag.IsNone() ? std::wstring(L"none") : Tag.ToString().ToStdString());
+        Log::Info(L"Battle Royale bots: {}'s impact cue (its tracer) is {}", *NameOf(Ability), Tag.IsNone() ? L"none" : *Tag.ToString());
     }
     if (Found->IsNone())
     {
@@ -5810,8 +5821,8 @@ bool FCoreAthenaBotController::PlayBatchedDamageCues(AFortWeapon* Weapon, const 
     if (!bLoggedPath)
     {
         bLoggedPath = true;
-        Log::Info(L"Battle Royale bots: shots and pickaxe hits reach the players as the game's batched damage cues ({}:{})", NameOf(reinterpret_cast<UObject*>(Multicast->GetOuter())),
-            Multicast->GetName().ToStdString());
+        Log::Info(L"Battle Royale bots: shots and pickaxe hits reach the players as the game's batched damage cues ({}:{})", *NameOf(reinterpret_cast<UObject*>(Multicast->GetOuter())),
+            *Multicast->GetName());
     }
     return Params.Call(reinterpret_cast<UObject*>(Pawn));
 #else
@@ -5836,8 +5847,8 @@ void FCoreAthenaBotController::CheckWeaponFireResult(float Now)
     const int32_t AmmoNow = Weapon->AmmoCount;
     const bool bWorks = AmmoNow < WeaponFireAmmoBefore;
     WeaponFireWorks.Add(Held->WeaponDefinition, bWorks ? 1 : 0);
-    Log::Info(L"Battle Royale bots: {}'s first shot with {}: the game's fire {} ({} -> {} loaded, active ability {})", BotName, NameOf(Held->WeaponDefinition),
-        bWorks ? L"works, the game fires it" : L"spent no ammo, Core fires it", WeaponFireAmmoBefore, AmmoNow, NameOf(static_cast<UObject*>(Weapon->ActiveAbility)));
+    Log::Info(L"Battle Royale bots: {}'s first shot with {}: the game's fire {} ({} -> {} loaded, active ability {})", *BotName, *NameOf(Held->WeaponDefinition),
+        bWorks ? L"works, the game fires it" : L"spent no ammo, Core fires it", WeaponFireAmmoBefore, AmmoNow, *NameOf(static_cast<UObject*>(Weapon->ActiveAbility)));
 }
 
 bool FCoreAthenaBotController::RangeAttack(float Now)
@@ -5875,7 +5886,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         static int32_t LoggedHeld = 0;
         if (LoggedHeld++ < 5)
         {
-            Log::Info(L"Battle Royale bots: {} holds its fire at {} (weapon holstered {}, skydiving {}, glider {})", BotName, NameOf(Target), Pawn->IsWeaponHolstered() ? L"yes" : L"no",
+            Log::Info(L"Battle Royale bots: {} holds its fire at {} (weapon holstered {}, skydiving {}, glider {})", *BotName, *NameOf(Target), Pawn->IsWeaponHolstered() ? L"yes" : L"no",
                 Pawn->bIsSkydiving ? L"yes" : L"no", Pawn->bIsParachuteOpen ? L"open" : L"closed");
         }
     }
@@ -5909,7 +5920,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         if (!bBoxedInLogged)
         {
             bBoxedInLogged = true;
-            Log::Info(L"Battle Royale bots: {} sees {} box themselves in {:.0f} m away and breaks in", BotName, NameOf(Target), Distance / 100.0f);
+            Log::Info(L"Battle Royale bots: {} sees {} box themselves in {:.0f} m away and breaks in", *BotName, *NameOf(Target), Distance / 100.0f);
         }
     }
     else
@@ -6102,8 +6113,8 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         bFiring = true;
         if (ShotsFired++ == 0)
         {
-            Log::Info(L"Battle Royale bots: {} opens fire on {} {:.0f} m away with {} ({} loaded)", BotName, NameOf(Target), Distance / 100.0f,
-                EquippedWeapon.Get() ? NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : std::wstring(L"nothing"), EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0);
+            Log::Info(L"Battle Royale bots: {} opens fire on {} {:.0f} m away with {} ({} loaded)", *BotName, *NameOf(Target), Distance / 100.0f,
+                EquippedWeapon.Get() ? *NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : L"nothing", EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0);
         }
         FireUntil = Now + 0.12f;
         FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
@@ -6210,7 +6221,7 @@ bool FCoreAthenaBotController::GoForObjectivePickup(float Now)
         ObjectiveTarget = Target;
         ObjectiveClosest = Best;
         ObjectiveClosestTime = Now;
-        Log::Info(L"Battle Royale bots: {} goes for {} {:.0f} m away", BotName, NameOf(reinterpret_cast<const UObject*>(Target->PrimaryPickupItemEntry.ItemDefinition)), Best / 100.0f);
+        Log::Info(L"Battle Royale bots: {} goes for {} {:.0f} m away", *BotName, *NameOf(reinterpret_cast<const UObject*>(Target->PrimaryPickupItemEntry.ItemDefinition)), Best / 100.0f);
     }
     if (Distance < 200.0f && std::fabs(PickupLocation.Z - Location.Z) < 250.0f)
     {
@@ -6337,27 +6348,24 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
 #endif
 }
 
-namespace
+static TArray<UFortMontageItemDefinitionBase*>& BotEmotes()
 {
-    TArray<UFortMontageItemDefinitionBase*>& BotEmotes()
+    static TArray<UFortMontageItemDefinitionBase*> EmoteAssets;
+    static bool bLoaded = false;
+    // 1.7.2 has no UFortMontageItemDefinitionBase (its emotes are ServerEmote's): no emotes for the bots there.
+    if (!bLoaded && UFortMontageItemDefinitionBase::StaticClass())
     {
-        static TArray<UFortMontageItemDefinitionBase*> EmoteAssets;
-        static bool bLoaded = false;
-        // 1.7.2 has no UFortMontageItemDefinitionBase (its emotes are ServerEmote's): no emotes for the bots there.
-        if (!bLoaded && UFortMontageItemDefinitionBase::StaticClass())
+        bLoaded = true;
+        for (const wchar_t* Path : { L"/Game/Athena/Items/Cosmetics/Dances/EID_DanceMoves.EID_DanceMoves", L"/Game/Athena/Items/Cosmetics/Dances/EID_Floss.EID_Floss",
+                 L"/Game/Athena/Items/Cosmetics/Dances/EID_Fresh.EID_Fresh", L"/Game/Athena/Items/Cosmetics/Dances/EID_BreakDance.EID_BreakDance" })
         {
-            bLoaded = true;
-            for (const wchar_t* Path : { L"/Game/Athena/Items/Cosmetics/Dances/EID_DanceMoves.EID_DanceMoves", L"/Game/Athena/Items/Cosmetics/Dances/EID_Floss.EID_Floss",
-                     L"/Game/Athena/Items/Cosmetics/Dances/EID_Fresh.EID_Fresh", L"/Game/Athena/Items/Cosmetics/Dances/EID_BreakDance.EID_BreakDance" })
+            if (UFortMontageItemDefinitionBase* Emote = KeepLoaded(LoadObject<UFortMontageItemDefinitionBase>(nullptr, Path)))
             {
-                if (UFortMontageItemDefinitionBase* Emote = KeepLoaded(LoadObject<UFortMontageItemDefinitionBase>(nullptr, Path)))
-                {
-                    EmoteAssets.Add(Emote);
-                }
+                EmoteAssets.Add(Emote);
             }
         }
-        return EmoteAssets;
     }
+    return EmoteAssets;
 }
 
 void FCoreAthenaBotController::StopEmote()
@@ -6423,7 +6431,7 @@ bool FCoreAthenaBotController::IsDanceStunned() const
 void FCoreAthenaBotController::PreloadAssets()
 {
 #if WITH_SERVER_CODE
-    const auto Started = std::chrono::steady_clock::now();
+    const double Started = FPlatformTime::Seconds();
     // Kept loaded as the emotes are: nothing else holds a montage, so the first collection after the warmup freed them
     // and the next bot to dance loaded its montage again in the middle of the match (CoreV2 #427).
     for (UFortMontageItemDefinitionBase* Emote : BotEmotes())
@@ -6436,11 +6444,11 @@ void FCoreAthenaBotController::PreloadAssets()
     {
         KeepLoaded(EmoteAbility->LoadSynchronous());
     }
-    Log::Info(L"Battle Royale bots: {} emotes loaded up front ({:.0f} ms)", BotEmotes().Num(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Started).count());
+    Log::Info(L"Battle Royale bots: {} emotes loaded up front ({:.0f} ms)", BotEmotes().Num(), (FPlatformTime::Seconds() - Started) * 1000.0);
 #endif
 }
 
-void FCoreAthenaBotController::GetPreloadAssetPaths(TArray<std::wstring>& OutPaths)
+void FCoreAthenaBotController::GetPreloadAssetPaths(TArray<FString>& OutPaths)
 {
 #if WITH_SERVER_CODE
     // PreloadAssets' heavy part, for loading in the background: the emotes' montages and the emote ability (the emotes'
@@ -6487,7 +6495,7 @@ void FCoreAthenaBotController::SetLoadout(const FCoreAthenaBotLoadout& Loadout)
     BackpackDefinition = Loadout.Backpack;
 }
 
-void FCoreAthenaBotController::GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, const AFortGameModeAthena* GameMode, TArray<std::wstring>& OutPaths)
+void FCoreAthenaBotController::GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, const AFortGameModeAthena* GameMode, TArray<FString>& OutPaths)
 {
 #if WITH_SERVER_CODE
     // What the bot's spawn loads (SpawnPawnAt): the outfit's hero names its specializations softly, which the look hero
@@ -6513,7 +6521,7 @@ void FCoreAthenaBotController::GetLoadoutAssetPaths(const FCoreAthenaBotLoadout&
 #endif
 }
 
-void FCoreAthenaBotController::GetSpecializationPartPaths(UObject* Specialization, TArray<std::wstring>& OutPaths)
+void FCoreAthenaBotController::GetSpecializationPartPaths(UObject* Specialization, TArray<FString>& OutPaths)
 {
 #if WITH_SERVER_CODE
     UClass* SpecializationClass = UFortHeroSpecialization::HasCharacterParts() ? UFortHeroSpecialization::StaticClass() : nullptr;
@@ -6579,7 +6587,7 @@ bool FCoreAthenaBotController::PlayEmote(float Now, float Duration)
     static int32_t Logged = 0;
     if (Logged++ < 6)
     {
-        Log::Info(L"Battle Royale bots: {} emotes {} ({})", BotName, NameOf(Emote), bPlaying ? L"playing" : L"the emote ability didn't stay active");
+        Log::Info(L"Battle Royale bots: {} emotes {} ({})", *BotName, *NameOf(Emote), bPlaying ? L"playing" : L"the emote ability didn't stay active");
     }
     if (!bPlaying)
     {
@@ -6628,7 +6636,7 @@ void FCoreAthenaBotController::TakePickup(AFortPickup* Pickup)
         Pickup->bPickedUp = true;
         Manager->ForgetLoot(Pickup);
         GameState->OnPickupPostGivenToPlayer(BotController, Pickup);
-        Log::Info(L"Battle Royale bots: {} takes Endgame stone {} ({}), {}", BotName, Stone, NameOf(reinterpret_cast<const UObject*>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition))),
+        Log::Info(L"Battle Royale bots: {} takes Endgame stone {} ({}), {}", *BotName, Stone, *NameOf(reinterpret_cast<const UObject*>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition))),
             Ashton->IsStoneCaptured(Stone) ? L"captured" : L"not captured");
         Pickup->K2_DestroyActor();
         return;
@@ -6659,7 +6667,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
             const int32_t SwappedCount = HeldCount(Consumables, Swapped);
             Consumables.Remove(Swapped);
             DropItem(Swapped, SwappedCount, 0);
-            Log::Info(L"Battle Royale bots: {} swaps its {} {} for {}", BotName, SwappedCount, NameOf(Swapped), NameOf(Definition));
+            Log::Info(L"Battle Royale bots: {} swaps its {} {} for {}", *BotName, SwappedCount, *NameOf(Swapped), *NameOf(Definition));
         }
         // As many as the stack holds; the rest stays on the floor.
         int32_t& Held = HeldCount(Consumables, Definition);
@@ -6669,7 +6677,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         {
             DropItem(Definition, Count - Taken, 0);
         }
-        Log::Info(L"Battle Royale bots: {} picks up {} {} ({} held)", BotName, Taken, NameOf(Definition), Held);
+        Log::Info(L"Battle Royale bots: {} picks up {} {} ({} held)", *BotName, Taken, *NameOf(Definition), Held);
     }
     else if (UFortWeaponItemDefinition* WeaponDefinition = Cast<UFortWeaponItemDefinition>(Definition))
     {
@@ -6691,7 +6699,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         if (Slot >= 0)
         {
             const FCoreAthenaBotWeapon& Replaced = WeaponList[Slot];
-            Log::Info(L"Battle Royale bots: {} swaps its {} {} for a {} {}", BotName, RarityName(Replaced.Rarity), NameOf(Replaced.WeaponDefinition), RarityName(Weapon.Rarity), NameOf(WeaponDefinition));
+            Log::Info(L"Battle Royale bots: {} swaps its {} {} for a {} {}", *BotName, RarityName(Replaced.Rarity), *NameOf(Replaced.WeaponDefinition), RarityName(Weapon.Rarity), *NameOf(WeaponDefinition));
             DropItem(Replaced.WeaponDefinition, 1, Replaced.LoadedAmmo);
             WeaponList[Slot] = Weapon;
             Index = Slot;
@@ -6702,7 +6710,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         }
         EquippedIndex = -1;
         EquipWeapon(Index);
-        Log::Info(L"Battle Royale bots: {} picks up {} ({}, {} loaded, {} ammo held)", BotName, NameOf(WeaponDefinition), WeaponTypeName(Weapon.Type), Weapon.LoadedAmmo, HeldCount(Ammo, Weapon.AmmoDefinition));
+        Log::Info(L"Battle Royale bots: {} picks up {} ({}, {} loaded, {} ammo held)", *BotName, *NameOf(WeaponDefinition), WeaponTypeName(Weapon.Type), Weapon.LoadedAmmo, HeldCount(Ammo, Weapon.AmmoDefinition));
     }
     else if (const int32_t Kind = MaterialKindOf(Definition); Kind >= 0)
     {
@@ -6714,12 +6722,12 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         {
             DropItem(Definition, Count - Taken, 0);
         }
-        Log::Info(L"Battle Royale bots: {} picks up {} {} ({} wood, {} stone, {} metal)", BotName, Taken, NameOf(Definition), Materials[0], Materials[1], Materials[2]);
+        Log::Info(L"Battle Royale bots: {} picks up {} {} ({} wood, {} stone, {} metal)", *BotName, Taken, *NameOf(Definition), Materials[0], Materials[1], Materials[2]);
     }
     else if (Cast<UFortAmmoItemDefinition>(Definition))
     {
         HeldCount(Ammo, Definition) += Count;
-        Log::Info(L"Battle Royale bots: {} picks up {} {}", BotName, Count, NameOf(Definition));
+        Log::Info(L"Battle Royale bots: {} picks up {} {}", *BotName, Count, *NameOf(Definition));
     }
     else
     {
@@ -6860,7 +6868,7 @@ void FCoreAthenaBotController::GiveStartingItems(bool bInitialSpawn)
     }
     if (Given > 0)
     {
-        Log::Info(L"Battle Royale bots: {} gets the playlist's {} of {} items{}", BotName, Given, Items.Num(), bInitialSpawn ? L" (its first spawn)" : L"");
+        Log::Info(L"Battle Royale bots: {} gets the playlist's {} of {} items{}", *BotName, Given, Items.Num(), bInitialSpawn ? L" (its first spawn)" : L"");
     }
     ApplyLoadoutGadgets(Items);
 #endif
@@ -6921,7 +6929,7 @@ void FCoreAthenaBotController::ApplyLoadoutGadgets(const TArray<const FItemAndCo
             GiveItem(Weapon, 1, GetWeaponInfo(Weapon).ClipSize);
         }
     }
-    Log::Info(L"Battle Royale bots: {} is a Chitauri (the Endgame kit's parts and weapons)", BotName);
+    Log::Info(L"Battle Royale bots: {} is a Chitauri (the Endgame kit's parts and weapons)", *BotName);
 #endif
 }
 
@@ -7230,7 +7238,7 @@ bool FCoreAthenaBotController::Investigate(float Now)
         }
         HuntTarget = Target;
         ++Hunts;
-        Log::Info(L"Battle Royale bots: {} goes after {} {:.0f} m away", BotName, NameOf(Target), Best / 100.0f);
+        Log::Info(L"Battle Royale bots: {} goes after {} {:.0f} m away", *BotName, *NameOf(Target), Best / 100.0f);
     }
     MoveTowards(LocationOf(Target), Now, 300.0f);
     return true;
@@ -7271,20 +7279,20 @@ bool FCoreAthenaBotController::SelectNextPOI(float Now)
         float Radius = 0.0f;
         if (Manager->GetSafeZone(Center, Radius) && Dist2D(Spot->Location, Center) > Radius * 0.9f)
         {
-            Log::Info(L"Battle Royale bots: {} gives up on {} (outside the safe zone)", BotName, Spot->Name);
+            Log::Info(L"Battle Royale bots: {} gives up on {} (outside the safe zone)", *BotName, *Spot->Name);
             ClearNextDestination();
             Spot = nullptr;
         }
         // Not there in three minutes (the way is blocked): another one.
         else if (Now - POITravelStartTime > 180.0f)
         {
-            Log::Info(L"Battle Royale bots: {} gives up on {} ({:.0f} m short of it)", BotName, Spot->Name, Dist2D(Location, POIDestination) / 100.0f);
+            Log::Info(L"Battle Royale bots: {} gives up on {} ({:.0f} m short of it)", *BotName, *Spot->Name, Dist2D(Location, POIDestination) / 100.0f);
             ClearNextDestination();
             Spot = nullptr;
         }
         else if (Dist2D(Location, POIDestination) < std::max(Spot->Radius * 0.33f, 1500.0f))
         {
-            Log::Info(L"Battle Royale bots: {} arrives at {} after {:.0f} s", BotName, Spot->Name, Now - POITravelStartTime);
+            Log::Info(L"Battle Royale bots: {} arrives at {} after {:.0f} s", *BotName, *Spot->Name, Now - POITravelStartTime);
             ++POIsVisited;
             ClearNextDestination();
             return false;
@@ -7329,7 +7337,7 @@ bool FCoreAthenaBotController::SelectNextPOI(float Now)
         {
             POIDestination = FVector(Spot->Location.X, Spot->Location.Y, Location.Z);
         }
-        Log::Info(L"Battle Royale bots: {} has looted its spot and heads for {} {:.0f} m away", BotName, Spot->Name, Dist2D(Location, POIDestination) / 100.0f);
+        Log::Info(L"Battle Royale bots: {} has looted its spot and heads for {} {:.0f} m away", *BotName, *Spot->Name, Dist2D(Location, POIDestination) / 100.0f);
     }
     MoveTowards(POIDestination, Now, 300.0f);
     return true;
@@ -7623,7 +7631,7 @@ bool FCoreAthenaBotController::RequestPath(const FVector& Destination, float Now
     }
     if (PathRequests == 1)
     {
-        Log::Info(L"Battle Royale bots: {} follows its first path, to ({:.0f}, {:.0f}, {:.0f}) {:.0f} m away", BotName, Destination.X, Destination.Y, Destination.Z, Dist2D(Location, Destination) / 100.0f);
+        Log::Info(L"Battle Royale bots: {} follows its first path, to ({:.0f}, {:.0f}, {:.0f}) {:.0f} m away", *BotName, Destination.X, Destination.Y, Destination.Z, Dist2D(Location, Destination) / 100.0f);
     }
     bPathFollowing = true;
     bOnLeg = bFar;
@@ -7672,7 +7680,7 @@ void FCoreAthenaBotController::OpenDoorInTheWay(const FVector& Direction, float 
         static int32_t LoggedDoors = 0;
         if (LoggedDoors++ < 12)
         {
-            Log::Info(L"Battle Royale bots: {} opens {} ({})", BotName, NameOf(reinterpret_cast<UObject*>(Wall)), Wall->bDoorOpen ? L"open" : L"still closed");
+            Log::Info(L"Battle Royale bots: {} opens {} ({})", *BotName, *NameOf(reinterpret_cast<UObject*>(Wall)), Wall->bDoorOpen ? L"open" : L"still closed");
         }
         return;
     }
@@ -7681,7 +7689,7 @@ void FCoreAthenaBotController::OpenDoorInTheWay(const FVector& Direction, float 
     static int32_t LoggedRefusals = 0;
     if (LoggedRefusals++ < 12)
     {
-        Log::Info(L"Battle Royale bots: {} can't open {} (the door's interaction refused it)", BotName, NameOf(reinterpret_cast<UObject*>(Wall)));
+        Log::Info(L"Battle Royale bots: {} can't open {} (the door's interaction refused it)", *BotName, *NameOf(reinterpret_cast<UObject*>(Wall)));
     }
 #endif
 }
@@ -7745,7 +7753,7 @@ bool FCoreAthenaBotController::JumpLowObstacleAhead(const FVector& Direction, fl
     static int32_t Logged = 0;
     if (Logged++ < 12)
     {
-        Log::Info(L"Battle Royale bots: {} jumps over {} on its path ({:.0f} cm high, it jumps {:.0f} cm)", BotName, HitActor ? NameOf(HitActor) : std::wstring(L"something"),
+        Log::Info(L"Battle Royale bots: {} jumps over {} on its path ({:.0f} cm high, it jumps {:.0f} cm)", *BotName, HitActor ? *NameOf(HitActor) : L"something",
             Low - Reach.Feet, Reach.JumpHeight);
     }
     return true;
@@ -7816,7 +7824,7 @@ void FCoreAthenaBotController::SteerAroundObstacles(FVector& Direction, float No
     static int32_t LoggedObstacles = 0;
     if (Obstacle && LoggedObstacles++ < 12)
     {
-        Log::Info(L"Battle Royale bots: {} is held up by {} ({})", BotName, NameOf(Obstacle), NameOf(Obstacle->GetClass()));
+        Log::Info(L"Battle Royale bots: {} is held up by {} ({})", *BotName, *NameOf(Obstacle), *NameOf(Obstacle->GetClass()));
     }
     // A downed (DBNO) pawn crawls and can't jump, as a downed player can't (CoreV2 #233): it steers around instead.
     // A mountainside isn't jumped at: the bot turns along it (and, stuck, TryToUnstuck builds up it).
@@ -8035,7 +8043,7 @@ void FCoreAthenaBotController::LogMovementDiagnostics()
     UFortMovementSet* Set = Pawn->MovementSet;
     const FVector Velocity = Movement->Velocity;
     Log::Info(L"Battle Royale bots: {}'s movement: speed {:.0f}, max {:.0f}, mode {}, style {}, movement set {} (walk {:.0f}, run {:.0f}, sprint {:.0f}), max walk {:.0f}, {}",
-        BotName, Velocity.Size(), MaxSpeedOf(Movement), static_cast<int32_t>(Movement->MovementMode), static_cast<int32_t>(Pawn->CurrentMovementStyle), NameOf(reinterpret_cast<UObject*>(Set)),
+        *BotName, Velocity.Size(), MaxSpeedOf(Movement), static_cast<int32_t>(Movement->MovementMode), static_cast<int32_t>(Pawn->CurrentMovementStyle), *NameOf(reinterpret_cast<UObject*>(Set)),
         Set ? static_cast<float>(Set->WalkSpeed.CurrentValue) : -1.0f, Set ? static_cast<float>(Set->RunSpeed.CurrentValue) : -1.0f, Set ? static_cast<float>(Set->SprintSpeed.CurrentValue) : -1.0f,
         static_cast<float>(Movement->MaxWalkSpeed), bPathFollowing ? L"on a path" : L"steering");
 }
@@ -8086,23 +8094,20 @@ bool FCoreAthenaBotController::GetSquadLeash(FVector& OutAround, float& OutRadiu
     return Nearest < 1e9f;
 }
 
-namespace
+// The actor's own gameplay tags when it has IGameplayTagAssetInterface (ServerAttemptInteract's
+// Cast<IGameplayTagAssetInterface>): its reflected GetOwnedGameplayTags, which UFunction::Invoke calls on the actor's
+// interface. A building actor's are its StaticGameplayTags.
+static bool GetOwnedGameplayTags(UObject* Actor, FGameplayTagContainer& OutTags)
 {
-    // The actor's own gameplay tags when it has IGameplayTagAssetInterface (ServerAttemptInteract's
-    // Cast<IGameplayTagAssetInterface>): its reflected GetOwnedGameplayTags, which UFunction::Invoke calls on the actor's
-    // interface. A building actor's are its StaticGameplayTags.
-    bool GetOwnedGameplayTags(UObject* Actor, FGameplayTagContainer& OutTags)
+    static UClass* Interface = FindObject<UClass>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface");
+    static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
+    Reflection::FParams Params(Function, true);
+    if (!Actor || !Interface || !Function || !UKismetSystemLibrary::DoesImplementInterface(Actor, Interface) || !Params.Call(Actor))
     {
-        static UClass* Interface = FindObject<UClass>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface");
-        static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
-        Reflection::FParams Params(Function, true);
-        if (!Actor || !Interface || !Function || !UKismetSystemLibrary::DoesImplementInterface(Actor, Interface) || !Params.Call(Actor))
-        {
-            return false;
-        }
-        OutTags = Params.Take<FGameplayTagContainer>(L"TagContainer");
-        return true;
+        return false;
     }
+    OutTags = Params.Take<FGameplayTagContainer>(L"TagContainer");
+    return true;
 }
 
 bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
@@ -8203,7 +8208,7 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
         SearchUntil = 0.0f;
         const bool bLoot = TimedStep(*this, L"search", Target, [&] { return Target->ServerOnAttemptInteract(reinterpret_cast<AFortPawn*>(Pawn)); });
         ++ContainersSearched;
-        Log::Info(L"Battle Royale bots: {} searches {}{}", BotName, NameOf(reinterpret_cast<UObject*>(Target)), bLoot ? L"" : L" (nothing came out)");
+        Log::Info(L"Battle Royale bots: {} searches {}{}", *BotName, *NameOf(reinterpret_cast<UObject*>(Target)), bLoot ? L"" : L" (nothing came out)");
         // A successful search scores as a player's does (CoreV2 #387): AFortPlayerController::
         // ServerAttemptInteract_Implementation (5.30 0x11C63C0) hands the receiving actor's own tags to its player
         // state's scoring once the interaction succeeds, which Score Royale counts as a chest or an ammo box.
@@ -8254,7 +8259,7 @@ void FCoreAthenaBotController::LogStartingPickaxe(const AFortGameModeAthena* Gam
 #if WITH_SERVER_CODE
     if (!UAthenaPickaxeItemDefinition::StaticClass())
     {
-        Log::Info(L"Battle Royale bots: this build has no pickaxe cosmetics, the bots' pickaxe is the starting items' {} (its damage effect {})", NameOf(StartingPickaxeWeapon(GameMode)), NameOf(MeleeDamageEffect()));
+        Log::Info(L"Battle Royale bots: this build has no pickaxe cosmetics, the bots' pickaxe is the starting items' {} (its damage effect {})", *NameOf(StartingPickaxeWeapon(GameMode)), *NameOf(MeleeDamageEffect()));
     }
 #endif
 }
@@ -8314,40 +8319,40 @@ namespace
         float PlayRate = 1.0f;
         float SwingInterval = 0.0f;
     };
+}
 
-    FBotFireMontage FireMontageOf(UFortWeaponItemDefinition* Definition)
+static FBotFireMontage FireMontageOf(UFortWeaponItemDefinition* Definition)
+{
+    static TMap<UFortWeaponItemDefinition*, FBotFireMontage> Montages;
+    if (!Definition)
     {
-        static TMap<UFortWeaponItemDefinition*, FBotFireMontage> Montages;
-        if (!Definition)
-        {
-            return FBotFireMontage();
-        }
-        if (const FBotFireMontage* Found = Montages.Find(Definition))
-        {
-            return *Found;
-        }
-        UProperty* AbilityProperty = reinterpret_cast<UObject*>(Definition)->GetClass()->FindPropertyByName(FName(L"PrimaryFireAbility", FNAME_Find));
-        UClass* AbilityClass = AbilityProperty ? reinterpret_cast<TAssetSubclassOf<UObject>*>(reinterpret_cast<uint8_t*>(Definition) + AbilityProperty->GetOffset_ForInternal())->LoadSynchronous() : nullptr;
-        FBotFireMontage Entry;
-        Entry.Montage = AbilityClass ? ObjectOf(AbilityClass->GetDefaultObject(), L"MontageInfo", L"MontageToPlay", &Entry.PlayRate, L"AnimPlayRate") : nullptr;
-        Entry.PlayRate = Entry.PlayRate > 0.0f ? Entry.PlayRate : 1.0f;
-        // A held pickaxe swings once per combo section (PlayerMeleeCombo: Swing1 -> Swing2 -> Swing1, each section
-        // linking into the next), and a montage played from its start plays section 0 first.
-        UAnimMontage* AnimMontage = Entry.Montage ? Cast<UAnimMontage>(Entry.Montage) : nullptr;
-        if (AnimMontage && AnimMontage->IsValidSectionIndex(0))
-        {
-            Entry.SwingInterval = AnimMontage->GetSectionLength(0) / Entry.PlayRate;
-        }
-        static int32_t Logged = 0;
-        if (Logged++ < 8)
-        {
-            Log::Info(L"Battle Royale bots: {}'s fire montage: {} ({}), {:.2f} s a section", NameOf(Definition), NameOf(Entry.Montage), NameOf(AbilityClass), Entry.SwingInterval);
-        }
-        KeepLoaded(Definition);
-        KeepLoaded(Entry.Montage);
-        Montages.Add(Definition, Entry);
-        return Entry;
+        return FBotFireMontage();
     }
+    if (const FBotFireMontage* Found = Montages.Find(Definition))
+    {
+        return *Found;
+    }
+    UProperty* AbilityProperty = reinterpret_cast<UObject*>(Definition)->GetClass()->FindPropertyByName(FName(L"PrimaryFireAbility", FNAME_Find));
+    UClass* AbilityClass = AbilityProperty ? reinterpret_cast<TAssetSubclassOf<UObject>*>(reinterpret_cast<uint8_t*>(Definition) + AbilityProperty->GetOffset_ForInternal())->LoadSynchronous() : nullptr;
+    FBotFireMontage Entry;
+    Entry.Montage = AbilityClass ? ObjectOf(AbilityClass->GetDefaultObject(), L"MontageInfo", L"MontageToPlay", &Entry.PlayRate, L"AnimPlayRate") : nullptr;
+    Entry.PlayRate = Entry.PlayRate > 0.0f ? Entry.PlayRate : 1.0f;
+    // A held pickaxe swings once per combo section (PlayerMeleeCombo: Swing1 -> Swing2 -> Swing1, each section
+    // linking into the next), and a montage played from its start plays section 0 first.
+    UAnimMontage* AnimMontage = Entry.Montage ? Cast<UAnimMontage>(Entry.Montage) : nullptr;
+    if (AnimMontage && AnimMontage->IsValidSectionIndex(0))
+    {
+        Entry.SwingInterval = AnimMontage->GetSectionLength(0) / Entry.PlayRate;
+    }
+    static int32_t Logged = 0;
+    if (Logged++ < 8)
+    {
+        Log::Info(L"Battle Royale bots: {}'s fire montage: {} ({}), {:.2f} s a section", *NameOf(Definition), *NameOf(Entry.Montage), *NameOf(AbilityClass), Entry.SwingInterval);
+    }
+    KeepLoaded(Definition);
+    KeepLoaded(Entry.Montage);
+    Montages.Add(Definition, Entry);
+    return Entry;
 }
 #endif
 
@@ -8398,7 +8403,7 @@ void FCoreAthenaBotController::PlayFireMontage()
     if (LoggedGun < 4 && GunMontage)
     {
         ++LoggedGun;
-        Log::Info(L"Battle Royale bots: {}'s fire animation: {}{}", NameOf(Definition), NameOf(GunMontage), bTargeting ? L" (aiming)" : L"");
+        Log::Info(L"Battle Royale bots: {}'s fire animation: {}{}", *NameOf(Definition), *NameOf(GunMontage), bTargeting ? L" (aiming)" : L"");
     }
     if (GunMontage)
     {
@@ -8469,9 +8474,9 @@ bool FCoreAthenaBotController::ApplyWeaponDamageEffect(UObject* TargetActor, AFo
     {
         if (Logged++ < 3)
         {
-            Log::Info(L"Battle Royale bots: {} can't hit {}: effect {}, functions {}, damage source {}, weapon {}, the bot's ability system {}, the target's {}", BotName, NameOf(TargetActor),
-                NameOf(DamageEffect), MakeContext && MakeSpec && ApplyToTarget ? L"found" : L"missing", DamageSourceProperty ? L"found" : L"missing", NameOf(reinterpret_cast<UObject*>(Weapon)),
-                NameOf(reinterpret_cast<UObject*>(Source)), NameOf(reinterpret_cast<UObject*>(Target)));
+            Log::Info(L"Battle Royale bots: {} can't hit {}: effect {}, functions {}, damage source {}, weapon {}, the bot's ability system {}, the target's {}", *BotName, *NameOf(TargetActor),
+                *NameOf(DamageEffect), MakeContext && MakeSpec && ApplyToTarget ? L"found" : L"missing", DamageSourceProperty ? L"found" : L"missing", *NameOf(reinterpret_cast<UObject*>(Weapon)),
+                *NameOf(reinterpret_cast<UObject*>(Source)), *NameOf(reinterpret_cast<UObject*>(Target)));
         }
         return false;
     }
@@ -8522,7 +8527,7 @@ bool FCoreAthenaBotController::DamageBuilding(ABuildingSMActor* Building, AFortW
     static int32_t Logged = 0;
     if (Logged++ < 6)
     {
-        Log::Info(L"Battle Royale bots: {} hits {} with {}: health {:.0f} -> {:.0f}", BotName, NameOf(reinterpret_cast<UObject*>(Building)), NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), Before, Building->GetHealth());
+        Log::Info(L"Battle Royale bots: {} hits {} with {}: health {:.0f} -> {:.0f}", *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), *NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), Before, Building->GetHealth());
     }
     return true;
 #else
@@ -8561,8 +8566,8 @@ bool FCoreAthenaBotController::DamagePawn(AFortPawn* Victim, AFortWeapon* Weapon
     static int32_t Logged = 0;
     if (bApplied && Logged++ < 8)
     {
-        Log::Info(L"Battle Royale bots: {} hits {} with {} the game's way ({} x, {:.0f} damage: {:.0f} -> {:.0f}{})", BotName, NameOf(reinterpret_cast<UObject*>(Victim)),
-            NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), std::max(Hits, 1), OutDamage, Before, Victim->bIsDying ? 0.0f : Victim->GetHealth() + Victim->GetShield(),
+        Log::Info(L"Battle Royale bots: {} hits {} with {} the game's way ({} x, {:.0f} damage: {:.0f} -> {:.0f}{})", *BotName, *NameOf(reinterpret_cast<UObject*>(Victim)),
+            *NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), std::max(Hits, 1), OutDamage, Before, Victim->bIsDying ? 0.0f : Victim->GetHealth() + Victim->GetShield(),
             Victim->bIsDying ? L", eliminated" : Victim->bIsDBNO ? L", down" : L"");
     }
     return bApplied && OutDamage > 0.0f;
@@ -8602,8 +8607,8 @@ void FCoreAthenaBotController::OnResourcesHarvested(ABuildingSMActor* Building, 
     static int32_t Logged = 0;
     if (Logged++ < 8 || bDestroyed)
     {
-        Log::Info(L"Battle Royale bots: {} harvests {} {} from {}{} ({} wood, {} stone, {} metal)", BotName, Count, Kind == 0 ? L"wood" : Kind == 1 ? L"stone" : L"metal",
-            NameOf(reinterpret_cast<UObject*>(Building)), bDestroyed ? L", which breaks" : L"", Materials[0], Materials[1], Materials[2]);
+        Log::Info(L"Battle Royale bots: {} harvests {} {} from {}{} ({} wood, {} stone, {} metal)", *BotName, Count, Kind == 0 ? L"wood" : Kind == 1 ? L"stone" : L"metal",
+            *NameOf(reinterpret_cast<UObject*>(Building)), bDestroyed ? L", which breaks" : L"", Materials[0], Materials[1], Materials[2]);
     }
 #endif
 }
@@ -8653,7 +8658,7 @@ bool FCoreAthenaBotController::FindBuildingInTheWay(float Now)
                     HarvestPoint = Hit;
                     bHarvestToUnstick = true;
                     ++BreakThroughs;
-                    Log::Info(L"Battle Royale bots: {} is stuck against {} ({:.0f} health) and breaks through it", BotName, NameOf(reinterpret_cast<UObject*>(Building)), Building->GetHealth());
+                    Log::Info(L"Battle Royale bots: {} is stuck against {} ({:.0f} health) and breaks through it", *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), Building->GetHealth());
                     return true;
                 }
             }
@@ -8708,7 +8713,7 @@ bool FCoreAthenaBotController::BreakDownFromRoof(float Now, const FVector& Below
     HarvestPoint = Hit;
     bHarvestToUnstick = true;
     ++BreakThroughs;
-    Log::Info(L"Battle Royale bots: {} is up on {} ({:.0f} health), {:.0f} m above where it is going, and breaks through it", BotName, NameOf(reinterpret_cast<UObject*>(Building)),
+    Log::Info(L"Battle Royale bots: {} is up on {} ({:.0f} health), {:.0f} m above where it is going, and breaks through it", *BotName, *NameOf(reinterpret_cast<UObject*>(Building)),
         Building->GetHealth(), (Location.Z - Below.Z) / 100.0f);
     return true;
 #else
@@ -8716,222 +8721,219 @@ bool FCoreAthenaBotController::BreakDownFromRoof(float Now, const FVector& Below
 #endif
 }
 
-namespace
+// The player building grid: 512 uu cells, 384 uu a level.
+static constexpr float BuildingCellSize = 512.0f;
+static constexpr float BuildingLevelHeight = 384.0f;
+// What a Battle Royale piece costs a player, whichever the material: only where the build's game data has no cost row.
+static constexpr int32_t FallbackBuildingPieceCost = 10;
+// How far a bot keeps from the middle of a wall it is about to build (its capsule's radius and the wall's half
+// thickness, with room to spare), and the most a wall may stand above the ground at its middle: a player's wall
+// needs the world's support, and shots passed under a bot's wall hanging over a dip.
+static constexpr float BotWallClearance = 60.0f;
+static constexpr float MaxWallGroundGap = 50.0f;
+
+// A grid axis: 0 +X, 1 +Y, 2 -X, 3 -Y (a quarter turn to the right each, as yaw turns X towards Y).
+static void GridAxis(int32_t Axis, int32_t& OutX, int32_t& OutY)
 {
-    // The player building grid: 512 uu cells, 384 uu a level.
-    constexpr float BuildingCellSize = 512.0f;
-    constexpr float BuildingLevelHeight = 384.0f;
-    // What a Battle Royale piece costs a player, whichever the material: only where the build's game data has no cost row.
-    constexpr int32_t FallbackBuildingPieceCost = 10;
-    // How far a bot keeps from the middle of a wall it is about to build (its capsule's radius and the wall's half
-    // thickness, with room to spare), and the most a wall may stand above the ground at its middle: a player's wall
-    // needs the world's support, and shots passed under a bot's wall hanging over a dip.
-    constexpr float BotWallClearance = 60.0f;
-    constexpr float MaxWallGroundGap = 50.0f;
+    static constexpr int32_t Axes[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+    OutX = Axes[((Axis % 4) + 4) % 4][0];
+    OutY = Axes[((Axis % 4) + 4) % 4][1];
+}
 
-    // A grid axis: 0 +X, 1 +Y, 2 -X, 3 -Y (a quarter turn to the right each, as yaw turns X towards Y).
-    void GridAxis(int32_t Axis, int32_t& OutX, int32_t& OutY)
+static bool IsWallPiece(ECoreOrientedConstructionBuildingType Type)
+{
+    return Type == ECoreOrientedConstructionBuildingType::WallForward || Type == ECoreOrientedConstructionBuildingType::WallRight || Type == ECoreOrientedConstructionBuildingType::WallBack
+        || Type == ECoreOrientedConstructionBuildingType::WallLeft;
+}
+
+// The axis a piece faces from its cell, relative to the build's forward.
+static int32_t PieceAxisOffset(ECoreOrientedConstructionBuildingType Type)
+{
+    switch (Type)
     {
-        static constexpr int32_t Axes[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
-        OutX = Axes[((Axis % 4) + 4) % 4][0];
-        OutY = Axes[((Axis % 4) + 4) % 4][1];
+    case ECoreOrientedConstructionBuildingType::WallRight:
+        return 1;
+    case ECoreOrientedConstructionBuildingType::WallBack:
+        return 2;
+    case ECoreOrientedConstructionBuildingType::WallLeft:
+        return 3;
+    default:
+        return 0;
     }
+}
 
-    bool IsWallPiece(ECoreOrientedConstructionBuildingType Type)
-    {
-        return Type == ECoreOrientedConstructionBuildingType::WallForward || Type == ECoreOrientedConstructionBuildingType::WallRight || Type == ECoreOrientedConstructionBuildingType::WallBack
-            || Type == ECoreOrientedConstructionBuildingType::WallLeft;
-    }
+static const wchar_t* PieceName(ECoreOrientedConstructionBuildingType Type)
+{
+    return IsWallPiece(Type) ? L"wall" : Type == ECoreOrientedConstructionBuildingType::RampForward ? L"ramp" : L"cone";
+}
 
-    // The axis a piece faces from its cell, relative to the build's forward.
-    int32_t PieceAxisOffset(ECoreOrientedConstructionBuildingType Type)
-    {
-        switch (Type)
+// The Battle Royale build tool's pieces (its BuildingItemData_Wall, _Stair_W and _RoofS place these): 0 wall, 1 ramp,
+// 2 cone; by material, 0 wood, 1 stone, 2 metal.
+static UClass* PlayerBuildingClass(int32_t Piece, int32_t MaterialKind)
+{
+    static const wchar_t* const Paths[3][3] = {
         {
-        case ECoreOrientedConstructionBuildingType::WallRight:
-            return 1;
-        case ECoreOrientedConstructionBuildingType::WallBack:
-            return 2;
-        case ECoreOrientedConstructionBuildingType::WallLeft:
-            return 3;
-        default:
-            return 0;
+            L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Solid.PBWA_W1_Solid_C",
+            L"/Game/Building/ActorBlueprints/Player/Stone/L1/PBWA_S1_Solid.PBWA_S1_Solid_C",
+            L"/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_Solid.PBWA_M1_Solid_C",
+        },
+        {
+            L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_StairW.PBWA_W1_StairW_C",
+            L"/Game/Building/ActorBlueprints/Player/Stone/L1/PBWA_S1_StairW.PBWA_S1_StairW_C",
+            L"/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_StairW.PBWA_M1_StairW_C",
+        },
+        {
+            L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_RoofC.PBWA_W1_RoofC_C",
+            L"/Game/Building/ActorBlueprints/Player/Stone/L1/PBWA_S1_RoofC.PBWA_S1_RoofC_C",
+            L"/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_RoofC.PBWA_M1_RoofC_C",
+        },
+    };
+    static UClass* Classes[3][3] = {};
+    static bool bLoaded[3][3] = {};
+    if (Piece < 0 || Piece > 2 || MaterialKind < 0 || MaterialKind > 2)
+    {
+        return nullptr;
+    }
+    if (!bLoaded[Piece][MaterialKind])
+    {
+        bLoaded[Piece][MaterialKind] = true;
+        UClass* Class = LoadObject<UClass>(nullptr, Paths[Piece][MaterialKind]);
+        Classes[Piece][MaterialKind] = Class && Class->IsChildOf(ABuildingSMActor::StaticClass()) ? KeepLoaded(Class) : nullptr;
+        if (!Classes[Piece][MaterialKind])
+        {
+            Log::Warning(L"Battle Royale bots: no building class {}", Paths[Piece][MaterialKind]);
         }
     }
+    return Classes[Piece][MaterialKind];
+}
 
-    const wchar_t* PieceName(ECoreOrientedConstructionBuildingType Type)
-    {
-        return IsWallPiece(Type) ? L"wall" : Type == ECoreOrientedConstructionBuildingType::RampForward ? L"ramp" : L"cone";
-    }
+static UBuildingStructuralSupportSystem* StructuralSupportSystemOf(UWorld* World)
+{
+    AFortGameStateZone* GameState = World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    return GameState ? static_cast<UBuildingStructuralSupportSystem*>(GameState->StructuralSupportSystem) : nullptr;
+}
 
-    // The Battle Royale build tool's pieces (its BuildingItemData_Wall, _Stair_W and _RoofS place these): 0 wall, 1 ramp,
-    // 2 cone; by material, 0 wood, 1 stone, 2 metal.
-    UClass* PlayerBuildingClass(int32_t Piece, int32_t MaterialKind)
+// The building grid's cell at Location, as the game finds a player's piece's: the structural support system's
+// K2_GetGridBoxFromWorldLoc (3.5.1 0xAF7590; before 3.5 its unreflected native, from GridOrigin) rounds X and Y to
+// the nearest cell centre (the grid origin plus whole 512 uu cells, so a cell's edges are half a cell off the
+// origin's) and floors Z to a 384 uu level above the origin. Core's cells from the world origin and the ground under
+// the bot put the bots' pieces off the grid (CoreV2 #264, and #706 before 3.5).
+static bool GetBuildingGridCell(UWorld* World, const FVector& Location, FVector& OutCellMin)
+{
+    UBuildingStructuralSupportSystem* SupportSystem = StructuralSupportSystemOf(World);
+    const FBox Box = SupportSystem ? SupportSystem->K2_GetGridBoxFromWorldLoc(Location) : FBox();
+    static bool bLogged = false;
+    if (!Box.IsValid)
     {
-        static const wchar_t* const Paths[3][3] = {
-            {
-                L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Solid.PBWA_W1_Solid_C",
-                L"/Game/Building/ActorBlueprints/Player/Stone/L1/PBWA_S1_Solid.PBWA_S1_Solid_C",
-                L"/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_Solid.PBWA_M1_Solid_C",
-            },
-            {
-                L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_StairW.PBWA_W1_StairW_C",
-                L"/Game/Building/ActorBlueprints/Player/Stone/L1/PBWA_S1_StairW.PBWA_S1_StairW_C",
-                L"/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_StairW.PBWA_M1_StairW_C",
-            },
-            {
-                L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_RoofC.PBWA_W1_RoofC_C",
-                L"/Game/Building/ActorBlueprints/Player/Stone/L1/PBWA_S1_RoofC.PBWA_S1_RoofC_C",
-                L"/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_RoofC.PBWA_M1_RoofC_C",
-            },
-        };
-        static UClass* Classes[3][3] = {};
-        static bool bLoaded[3][3] = {};
-        if (Piece < 0 || Piece > 2 || MaterialKind < 0 || MaterialKind > 2)
-        {
-            return nullptr;
-        }
-        if (!bLoaded[Piece][MaterialKind])
-        {
-            bLoaded[Piece][MaterialKind] = true;
-            UClass* Class = LoadObject<UClass>(nullptr, Paths[Piece][MaterialKind]);
-            Classes[Piece][MaterialKind] = Class && Class->IsChildOf(ABuildingSMActor::StaticClass()) ? KeepLoaded(Class) : nullptr;
-            if (!Classes[Piece][MaterialKind])
-            {
-                Log::Warning(L"Battle Royale bots: no building class {}", Paths[Piece][MaterialKind]);
-            }
-        }
-        return Classes[Piece][MaterialKind];
-    }
-
-    UBuildingStructuralSupportSystem* StructuralSupportSystemOf(UWorld* World)
-    {
-        AFortGameStateZone* GameState = World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-        return GameState ? static_cast<UBuildingStructuralSupportSystem*>(GameState->StructuralSupportSystem) : nullptr;
-    }
-
-    // The building grid's cell at Location, as the game finds a player's piece's: the structural support system's
-    // K2_GetGridBoxFromWorldLoc (3.5.1 0xAF7590; before 3.5 its unreflected native, from GridOrigin) rounds X and Y to
-    // the nearest cell centre (the grid origin plus whole 512 uu cells, so a cell's edges are half a cell off the
-    // origin's) and floors Z to a 384 uu level above the origin. Core's cells from the world origin and the ground under
-    // the bot put the bots' pieces off the grid (CoreV2 #264, and #706 before 3.5).
-    bool GetBuildingGridCell(UWorld* World, const FVector& Location, FVector& OutCellMin)
-    {
-        UBuildingStructuralSupportSystem* SupportSystem = StructuralSupportSystemOf(World);
-        const FBox Box = SupportSystem ? SupportSystem->K2_GetGridBoxFromWorldLoc(Location) : FBox();
-        static bool bLogged = false;
-        if (!Box.IsValid)
-        {
-            if (!bLogged)
-            {
-                bLogged = true;
-                Log::Warning(L"Battle Royale bots: no building grid ({}), the bots build on cells from the world origin", SupportSystem ? L"no grid box" : L"no structural support system");
-            }
-            return false;
-        }
-        OutCellMin = Box.Min;
         if (!bLogged)
         {
             bLogged = true;
-            Log::Info(L"Battle Royale bots: the building grid's cell at ({:.0f}, {:.0f}, {:.0f}) is ({:.0f}, {:.0f}, {:.0f}) to ({:.0f}, {:.0f}, {:.0f})", Location.X, Location.Y, Location.Z,
-                Box.Min.X, Box.Min.Y, Box.Min.Z, Box.Max.X, Box.Max.Y, Box.Max.Z);
+            Log::Warning(L"Battle Royale bots: no building grid ({}), the bots build on cells from the world origin", SupportSystem ? L"no grid box" : L"no structural support system");
         }
-        return true;
+        return false;
     }
-
-    // What the structural grid says about a bot's piece, asked as a player's is: ServerCreateBuildingActor's
-    // AFortPlayerController::CanPlaceBuildableClassInStructuralGrid asks UBuildingStructuralSupportSystem's
-    // CanAddBuildingActorClassToGrid with the piece's class, place and rotation, unmirrored, without static overlap. A
-    // grid slot holds one piece: one already there, of any material and whichever way round (ExistingActor), keeps the
-    // bot's out. InvalidActor when the grid can't be asked (no support system; before 3.5 the build reflects no query).
-    EFortStructuralGridQueryResults::Type QueryStructuralGrid(UObject* WorldContextObject, UWorld* World, UClass* PieceClass, const FVector& Origin, float Yaw)
+    OutCellMin = Box.Min;
+    if (!bLogged)
     {
-        UBuildingStructuralSupportSystem* SupportSystem = StructuralSupportSystemOf(World);
-        if (!SupportSystem || !PieceClass || !UBuildingStructuralSupportSystem::HasCanAddBuildingActorToGrid())
-        {
-            return EFortStructuralGridQueryResults::InvalidActor;
-        }
-        return SupportSystem->CanAddBuildingActorClassToGrid(WorldContextObject, PieceClass, Origin, FRotator(0.0f, Yaw, 0.0f), false, nullptr, false);
+        bLogged = true;
+        Log::Info(L"Battle Royale bots: the building grid's cell at ({:.0f}, {:.0f}, {:.0f}) is ({:.0f}, {:.0f}, {:.0f}) to ({:.0f}, {:.0f}, {:.0f})", Location.X, Location.Y, Location.Z,
+            Box.Min.X, Box.Min.Y, Box.Min.Z, Box.Max.X, Box.Max.Y, Box.Max.Z);
     }
+    return true;
+}
 
-    const wchar_t* StructuralGridQueryResultName(EFortStructuralGridQueryResults::Type Result)
+// What the structural grid says about a bot's piece, asked as a player's is: ServerCreateBuildingActor's
+// AFortPlayerController::CanPlaceBuildableClassInStructuralGrid asks UBuildingStructuralSupportSystem's
+// CanAddBuildingActorClassToGrid with the piece's class, place and rotation, unmirrored, without static overlap. A
+// grid slot holds one piece: one already there, of any material and whichever way round (ExistingActor), keeps the
+// bot's out. InvalidActor when the grid can't be asked (no support system; before 3.5 the build reflects no query).
+static EFortStructuralGridQueryResults::Type QueryStructuralGrid(UObject* WorldContextObject, UWorld* World, UClass* PieceClass, const FVector& Origin, float Yaw)
+{
+    UBuildingStructuralSupportSystem* SupportSystem = StructuralSupportSystemOf(World);
+    if (!SupportSystem || !PieceClass || !UBuildingStructuralSupportSystem::HasCanAddBuildingActorToGrid())
     {
-        switch (Result)
-        {
-        case EFortStructuralGridQueryResults::CanAdd:
-            return L"CanAdd";
-        case EFortStructuralGridQueryResults::ExistingActor:
-            return L"ExistingActor";
-        case EFortStructuralGridQueryResults::Obstructed:
-            return L"Obstructed";
-        case EFortStructuralGridQueryResults::NoStructuralSupport:
-            return L"NoStructuralSupport";
-        case EFortStructuralGridQueryResults::InvalidActor:
-            return L"InvalidActor";
-        case EFortStructuralGridQueryResults::ReachedLimit:
-            return L"ReachedLimit";
-        case EFortStructuralGridQueryResults::NoEditPermission:
-            return L"NoEditPermission";
-        default:
-            return L"a layout requirement";
-        }
+        return EFortStructuralGridQueryResults::InvalidActor;
     }
+    return SupportSystem->CanAddBuildingActorClassToGrid(WorldContextObject, PieceClass, Origin, FRotator(0.0f, Yaw, 0.0f), false, nullptr, false);
+}
 
-    // The piece's class: the queue's material, the descriptor's piece (0 wall, 1 ramp, 2 cone).
-    // What a piece of a material costs, as AFortPlayerController::PayBuildableClassPlacementCost charges a player: the sum of
-    // UFortGameData::GetBuildingCost over the piece's levels (a new piece's one level, its class default's CurrentBuildingLevel),
-    // which reads BuildingCostHandles[ResourceType] at that level and, only with a player's ability system, scales it by
-    // the BuildCost attribute (a bot has none), rounded half up. Read once from the build's data, FallbackBuildingPieceCost
-    // where the build has no such row. The controller function itself isn't called: it takes the cost from the inventory
-    // a bot doesn't have and counts the piece in the player's stats.
-    int32_t BuildingPieceCostOf(int32_t MaterialKind)
+static const wchar_t* StructuralGridQueryResultName(EFortStructuralGridQueryResults::Type Result)
+{
+    switch (Result)
     {
-        static int32_t Costs[3] = {};
-        static bool bRead[3] = {};
-        if (MaterialKind < 0 || MaterialKind > 2)
+    case EFortStructuralGridQueryResults::CanAdd:
+        return L"CanAdd";
+    case EFortStructuralGridQueryResults::ExistingActor:
+        return L"ExistingActor";
+    case EFortStructuralGridQueryResults::Obstructed:
+        return L"Obstructed";
+    case EFortStructuralGridQueryResults::NoStructuralSupport:
+        return L"NoStructuralSupport";
+    case EFortStructuralGridQueryResults::InvalidActor:
+        return L"InvalidActor";
+    case EFortStructuralGridQueryResults::ReachedLimit:
+        return L"ReachedLimit";
+    case EFortStructuralGridQueryResults::NoEditPermission:
+        return L"NoEditPermission";
+    default:
+        return L"a layout requirement";
+    }
+}
+
+// The piece's class: the queue's material, the descriptor's piece (0 wall, 1 ramp, 2 cone).
+// What a piece of a material costs, as AFortPlayerController::PayBuildableClassPlacementCost charges a player: the sum of
+// UFortGameData::GetBuildingCost over the piece's levels (a new piece's one level, its class default's CurrentBuildingLevel),
+// which reads BuildingCostHandles[ResourceType] at that level and, only with a player's ability system, scales it by
+// the BuildCost attribute (a bot has none), rounded half up. Read once from the build's data, FallbackBuildingPieceCost
+// where the build has no such row. The controller function itself isn't called: it takes the cost from the inventory
+// a bot doesn't have and counts the piece in the player's stats.
+static int32_t BuildingPieceCostOf(int32_t MaterialKind)
+{
+    static int32_t Costs[3] = {};
+    static bool bRead[3] = {};
+    if (MaterialKind < 0 || MaterialKind > 2)
+    {
+        return FallbackBuildingPieceCost;
+    }
+    if (!bRead[MaterialKind])
+    {
+        UFortGameData* GameData = UFortGameData::HasBuildingCostHandles() ? UFortAssetManager::Get().GetGameData() : nullptr;
+        if (!GameData)
         {
             return FallbackBuildingPieceCost;
         }
-        if (!bRead[MaterialKind])
+        bRead[MaterialKind] = true;
+        Costs[MaterialKind] = FallbackBuildingPieceCost;
+        int32_t Level = 1;
+        if (UClass* PieceClass = PlayerBuildingClass(0, MaterialKind))
         {
-            UFortGameData* GameData = UFortGameData::HasBuildingCostHandles() ? UFortAssetManager::Get().GetGameData() : nullptr;
-            if (!GameData)
+            if (const ABuildingActor* Default = Cast<ABuildingActor>(PieceClass->GetDefaultObject()))
             {
-                return FallbackBuildingPieceCost;
-            }
-            bRead[MaterialKind] = true;
-            Costs[MaterialKind] = FallbackBuildingPieceCost;
-            int32_t Level = 1;
-            if (UClass* PieceClass = PlayerBuildingClass(0, MaterialKind))
-            {
-                if (const ABuildingActor* Default = Cast<ABuildingActor>(PieceClass->GetDefaultObject()))
-                {
-                    Level = std::max<int32_t>(Level, Default->CurrentBuildingLevel);
-                }
-            }
-            // The C++ FCurveTableRowHandle is a reflection shell (sizeof 1), so the array steps by the build's struct size
-            // (0x10); indexing the C++ type read stone's and metal's handles a byte in and crashed (CoreV2 #997).
-            UScriptStruct* HandleStruct = FCurveTableRowHandle::StaticStruct();
-            if (!HandleStruct)
-            {
-                return Costs[MaterialKind];
-            }
-            const FCurveTableRowHandle& Handle = *reinterpret_cast<const FCurveTableRowHandle*>(reinterpret_cast<const uint8_t*>(&GameData->BuildingCostHandles)
-                + static_cast<size_t>(MaterialKind) * HandleStruct->GetStructureSize());
-            float Cost = 0.0f;
-            if (Handle.Eval(static_cast<float>(Level), &Cost, L"BuildingPieceCostOf"))
-            {
-                Costs[MaterialKind] = static_cast<int32_t>(std::floor(std::max(Cost, 0.0f) + 0.5f));
-                Log::Info(L"Battle Royale bots: a piece of material {} costs {} (game data BuildingCostHandles, level {})", MaterialKind, Costs[MaterialKind], Level);
+                Level = std::max<int32_t>(Level, Default->CurrentBuildingLevel);
             }
         }
-        return Costs[MaterialKind];
+        // The C++ FCurveTableRowHandle is a reflection shell (sizeof 1), so the array steps by the build's struct size
+        // (0x10); indexing the C++ type read stone's and metal's handles a byte in and crashed (CoreV2 #997).
+        UScriptStruct* HandleStruct = FCurveTableRowHandle::StaticStruct();
+        if (!HandleStruct)
+        {
+            return Costs[MaterialKind];
+        }
+        const FCurveTableRowHandle& Handle = *reinterpret_cast<const FCurveTableRowHandle*>(reinterpret_cast<const uint8_t*>(&GameData->BuildingCostHandles)
+            + static_cast<size_t>(MaterialKind) * HandleStruct->GetStructureSize());
+        float Cost = 0.0f;
+        if (Handle.Eval(static_cast<float>(Level), &Cost, L"BuildingPieceCostOf"))
+        {
+            Costs[MaterialKind] = static_cast<int32_t>(std::floor(std::max(Cost, 0.0f) + 0.5f));
+            Log::Info(L"Battle Royale bots: a piece of material {} costs {} (game data BuildingCostHandles, level {})", MaterialKind, Costs[MaterialKind], Level);
+        }
     }
+    return Costs[MaterialKind];
+}
 
-    UClass* PieceClassFor(ECoreOrientedConstructionBuildingType Type, int32_t MaterialKind)
-    {
-        return PlayerBuildingClass(IsWallPiece(Type) ? 0 : Type == ECoreOrientedConstructionBuildingType::RampForward ? 1 : 2, MaterialKind);
-    }
+static UClass* PieceClassFor(ECoreOrientedConstructionBuildingType Type, int32_t MaterialKind)
+{
+    return PlayerBuildingClass(IsWallPiece(Type) ? 0 : Type == ECoreOrientedConstructionBuildingType::RampForward ? 1 : 2, MaterialKind);
 }
 
 bool FCoreAthenaBotController::IsTeamRamp(ABuildingSMActor* Building) const
@@ -9009,7 +9011,7 @@ bool FCoreAthenaBotController::FreeItself(float Now, const wchar_t* Why)
     }
     if (Location.Z - MoveGoal.Z < 250.0f && (bWallAhead || Rise > 250.0f) && BuildWayUp(Now, Location))
     {
-        Log::Info(L"Battle Royale bots: {} is stuck ({}, {}) and builds {}", BotName, Why, bWallAhead ? L"a slope or a wall it can't get over" : L"where it is going is above it", BuildQueue.Reason);
+        Log::Info(L"Battle Royale bots: {} is stuck ({}, {}) and builds {}", *BotName, Why, bWallAhead ? L"a slope or a wall it can't get over" : L"where it is going is above it", BuildQueue.Reason);
         return true;
     }
     return false;
@@ -9096,7 +9098,7 @@ bool FCoreAthenaBotController::BreakUpThroughCeiling(float Now, const FVector& L
     HarvestPoint = Hit;
     bHarvestToUnstick = true;
     ++BreakThroughs;
-    Log::Info(L"Battle Royale bots: {} is under {} ({:.0f} health) with where it is going above, and breaks up through it", BotName, NameOf(reinterpret_cast<UObject*>(Building)), Building->GetHealth());
+    Log::Info(L"Battle Royale bots: {} is under {} ({:.0f} health) with where it is going above, and breaks up through it", *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), Building->GetHealth());
     return true;
 #else
     return false;
@@ -9151,7 +9153,7 @@ bool FCoreAthenaBotController::DefensiveBuilding(float Now, AFortPawn* Attacker)
     static int32_t Logged = 0;
     if (Logged++ < 12)
     {
-        Log::Info(L"Battle Royale bots: {} is shot by {} {:.0f} m away in the open and builds {}", BotName, NameOf(reinterpret_cast<UObject*>(Attacker)), Distance / 100.0f, BuildQueue.Reason);
+        Log::Info(L"Battle Royale bots: {} is shot by {} {:.0f} m away in the open and builds {}", *BotName, *NameOf(reinterpret_cast<UObject*>(Attacker)), Distance / 100.0f, BuildQueue.Reason);
     }
     return true;
 #else
@@ -9230,7 +9232,7 @@ bool FCoreAthenaBotController::Bunker(float Now, AFortPawn* Threat, bool bUnknow
     static int32_t Logged = 0;
     if (Logged++ < 12)
     {
-        Log::Info(L"Battle Royale bots: {} builds {}: {} walls{}{}", BotName, BuildQueue.Reason, Walls, bRamp ? L", a ramp" : L"", bRoof ? L", a cone" : L"");
+        Log::Info(L"Battle Royale bots: {} builds {}: {} walls{}{}", *BotName, BuildQueue.Reason, Walls, bRamp ? L", a ramp" : L"", bRoof ? L", a cone" : L"");
     }
     return true;
 #else
@@ -9284,7 +9286,7 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
     Queue.Reason = Reason;
     Queue.bToUnstick = bToUnstick;
     // The pieces whose place is clear now, as many as it can pay for (the placement reads the queue's frame).
-    BuildQueue = std::move(Queue);
+    BuildQueue = MoveTemp(Queue);
     TArray<FCoreAthenaBotBuildDescriptor> Clear;
     for (const FCoreAthenaBotBuildDescriptor& Descriptor : Descriptors)
     {
@@ -9302,7 +9304,7 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
         BuildQueue = FCoreAthenaBotBuildingQueue();
         return false;
     }
-    BuildQueue.Descriptors = std::move(Clear);
+    BuildQueue.Descriptors = MoveTemp(Clear);
     NextBuildPiece = 0;
     LastBuildTime = Now;
     DelayBeforeNextBuildPiece = InitialDelay;
@@ -9390,7 +9392,7 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
         static int32_t LoggedSkipped = 0;
         if (LoggedSkipped++ < 12)
         {
-            Log::Info(L"Battle Royale bots: {} leaves out a {} of {} (its place isn't clear or it can't pay)", BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
+            Log::Info(L"Battle Royale bots: {} leaves out a {} of {} (its place isn't clear or it can't pay)", *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
         }
     }
     if (NextBuildPiece >= BuildQueue.Descriptors.Num() || Materials[BuildQueue.MaterialKind] < BuildingPieceCostOf(BuildQueue.MaterialKind))
@@ -9470,7 +9472,7 @@ bool FCoreAthenaBotController::IsPiecePlaceClear(const FCoreAthenaBotBuildDescri
         static int32_t LoggedTaken = 0;
         if (LoggedTaken++ < 12)
         {
-            Log::Info(L"Battle Royale bots: {} leaves a {} out of {}: the structural grid says {}", BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason, StructuralGridQueryResultName(GridResult));
+            Log::Info(L"Battle Royale bots: {} leaves a {} out of {}: the structural grid says {}", *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason, StructuralGridQueryResultName(GridResult));
         }
         return false;
     }
@@ -9603,7 +9605,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
         static int32_t LoggedRestricted = 0;
         if (LoggedRestricted++ < 12)
         {
-            Log::Info(L"Battle Royale bots: {} leaves a {} out of {}: building is restricted where it is", BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
+            Log::Info(L"Battle Royale bots: {} leaves a {} out of {}: building is restricted where it is", *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
         }
         return false;
     }
@@ -9624,7 +9626,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
         static int32_t LoggedRefused = 0;
         if (LoggedRefused++ < 12)
         {
-            Log::Info(L"Battle Royale bots: {} leaves a {} out of {}: the structural grid says {}", BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason, StructuralGridQueryResultName(GridResult));
+            Log::Info(L"Battle Royale bots: {} leaves a {} out of {}: the structural grid says {}", *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason, StructuralGridQueryResultName(GridResult));
         }
         return false;
     }
@@ -9654,8 +9656,8 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
         Building->SetTeam(PlayerState->TeamIndex);
     }
     // TEMPORARY (#701, bots' pieces editable on 7.40): the team the piece ended up with. Remove once #701 is resolved.
-    Log::Info(L"Battle Royale bots (#701): {} (team {}) placed {}: {}", BotName, PlayerState ? static_cast<int32_t>(static_cast<uint8_t>(PlayerState->TeamIndex)) : -1,
-        NameOf(reinterpret_cast<UObject*>(Building)), Building->DescribeTeamsForEditDiagnostic());
+    Log::Info(L"Battle Royale bots (#701): {} (team {}) placed {}: {}", *BotName, PlayerState ? static_cast<int32_t>(static_cast<uint8_t>(PlayerState->TeamIndex)) : -1,
+        *NameOf(reinterpret_cast<UObject*>(Building)), Building->DescribeTeamsForEditDiagnostic());
     UAthenaNavSystem::AddDirtyArea(Building);
     Materials[Kind] -= BuildingPieceCostOf(Kind);
     SyncSpectatorInventory();
@@ -9663,7 +9665,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
     static int32_t Logged = 0;
     if (Logged++ < 24)
     {
-        Log::Info(L"Battle Royale bots: {} builds {} ({}, {} wood, {} stone, {} metal left)", BotName, NameOf(reinterpret_cast<UObject*>(Building)), BuildQueue.Reason, Materials[0], Materials[1], Materials[2]);
+        Log::Info(L"Battle Royale bots: {} builds {} ({}, {} wood, {} stone, {} metal left)", *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), BuildQueue.Reason, Materials[0], Materials[1], Materials[2]);
     }
     return true;
 #else
@@ -9851,7 +9853,7 @@ bool FCoreAthenaBotController::PlayReplicatedMontage(UObject* Montage, float Pla
         static int32_t LoggedGame = 0;
         if (LoggedGame++ < 6)
         {
-            Log::Info(L"Battle Royale bots: {} plays {} for the players (the pawn's PlayAnimMontage)", BotName, NameOf(Montage));
+            Log::Info(L"Battle Royale bots: {} plays {} for the players (the pawn's PlayAnimMontage)", *BotName, *NameOf(Montage));
         }
         return true;
     }
@@ -9891,7 +9893,7 @@ bool FCoreAthenaBotController::PlayReplicatedMontage(UObject* Montage, float Pla
     static int32_t Logged = 0;
     if (!bStop && Logged++ < 6)
     {
-        Log::Info(L"Battle Royale bots: {} plays {} for the players ({} replicated montage records)", BotName, NameOf(Montage), Written);
+        Log::Info(L"Battle Royale bots: {} plays {} for the players ({} replicated montage records)", *BotName, *NameOf(Montage), Written);
     }
     return Written > 0;
 #else
@@ -9920,64 +9922,61 @@ bool FCoreAthenaBotController::CanGoDBNO() const
     return !GameMode || GameMode->GetDBNOEnabled(GetPlayerState());
 }
 
-namespace
+// A row of AthenaGameData (/Game/Athena/Balance/DataTables/AthenaGameData), the curve table the DBNO abilities and
+// effects read (Default.DBNO.InitialHealth, BleedDamage, BleedTick), or Default when it hasn't the row.
+static float AthenaGameDataValue(const wchar_t* Row, float Default)
 {
-    // A row of AthenaGameData (/Game/Athena/Balance/DataTables/AthenaGameData), the curve table the DBNO abilities and
-    // effects read (Default.DBNO.InitialHealth, BleedDamage, BleedTick), or Default when it hasn't the row.
-    float AthenaGameDataValue(const wchar_t* Row, float Default)
-    {
-        return CurveTableValue(L"/Game/Athena/Balance/DataTables/AthenaGameData.AthenaGameData", Row, Default);
-    }
+    return CurveTableValue(L"/Game/Athena/Balance/DataTables/AthenaGameData.AthenaGameData", Row, Default);
+}
 
-    // GE_Athena_DBNO_Start heals a downed pawn to Default.DBNO.InitialHealth; GE_Athena_DBNO_Bleed takes
-    // Default.DBNO.BleedDamage every Default.DBNO.BleedTick s.
-    float DBNOInitialHealth()
-    {
-        static const float InitialHealth = std::max(AthenaGameDataValue(L"Default.DBNO.InitialHealth", 100.0f), 1.0f);
-        return InitialHealth;
-    }
+// GE_Athena_DBNO_Start heals a downed pawn to Default.DBNO.InitialHealth; GE_Athena_DBNO_Bleed takes
+// Default.DBNO.BleedDamage every Default.DBNO.BleedTick s.
+static float DBNOInitialHealth()
+{
+    static const float InitialHealth = std::max(AthenaGameDataValue(L"Default.DBNO.InitialHealth", 100.0f), 1.0f);
+    return InitialHealth;
+}
 
-    float DBNOBleedTick()
-    {
-        static const float BleedTick = std::max(AthenaGameDataValue(L"Default.DBNO.BleedTick", 1.0f), 0.1f);
-        return BleedTick;
-    }
+static float DBNOBleedTick()
+{
+    static const float BleedTick = std::max(AthenaGameDataValue(L"Default.DBNO.BleedTick", 1.0f), 0.1f);
+    return BleedTick;
+}
 
-    // GAB_AthenaDBNO is active on the pawn (it applies the bleed, GE_Athena_DBNO_Bleed, and removes it as it ends).
-    bool HasDBNOAbilityActive(AFortPlayerPawnAthena* Pawn)
-    {
-        UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
-        static UClass* DBNOAbility = KeepLoaded(LoadObject<UClass>(nullptr, L"/Game/Abilities/NPC/Generic/GAB_AthenaDBNO.GAB_AthenaDBNO_C"));
-        FGameplayAbilitySpec* Spec = AbilitySystem && DBNOAbility ? AbilitySystem->FindAbilitySpecFromClass(DBNOAbility) : nullptr;
-        return Spec && Spec->ActiveCount > 0;
-    }
+// GAB_AthenaDBNO is active on the pawn (it applies the bleed, GE_Athena_DBNO_Bleed, and removes it as it ends).
+static bool HasDBNOAbilityActive(AFortPlayerPawnAthena* Pawn)
+{
+    UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
+    static UClass* DBNOAbility = KeepLoaded(LoadObject<UClass>(nullptr, L"/Game/Abilities/NPC/Generic/GAB_AthenaDBNO.GAB_AthenaDBNO_C"));
+    FGameplayAbilitySpec* Spec = AbilitySystem && DBNOAbility ? AbilitySystem->FindAbilitySpecFromClass(DBNOAbility) : nullptr;
+    return Spec && Spec->ActiveCount > 0;
+}
 
-    // UAbilitySystemBlueprintLibrary::SendGameplayEventToActor, with the payload's instigator.
-    bool SendGameplayEvent(AActor* Actor, const wchar_t* Tag, UObject* Instigator)
+// UAbilitySystemBlueprintLibrary::SendGameplayEventToActor, with the payload's instigator.
+static bool SendGameplayEvent(AActor* Actor, const wchar_t* Tag, UObject* Instigator)
+{
+    static UFunction* Send = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:SendGameplayEventToActor");
+    static UClass* LibraryClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
+    static UScriptStruct* PayloadStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayEventData");
+    static UProperty* InstigatorProperty = PayloadStruct ? PayloadStruct->FindPropertyByName(FName(L"Instigator", FNAME_Find)) : nullptr;
+    static UProperty* TargetProperty = PayloadStruct ? PayloadStruct->FindPropertyByName(FName(L"Target", FNAME_Find)) : nullptr;
+    UObject* Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
+    const FName TagName(Tag, FNAME_Find);
+    Reflection::FParams Params(Send, true);
+    uint8_t* Payload = static_cast<uint8_t*>(Params.GetAddress(L"Payload"));
+    if (!Library || TagName.IsNone() || !Payload || !Params.Set(L"Actor", Actor) || !Params.Set(L"EventTag", FGameplayTag{ TagName }))
     {
-        static UFunction* Send = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:SendGameplayEventToActor");
-        static UClass* LibraryClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
-        static UScriptStruct* PayloadStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayEventData");
-        static UProperty* InstigatorProperty = PayloadStruct ? PayloadStruct->FindPropertyByName(FName(L"Instigator", FNAME_Find)) : nullptr;
-        static UProperty* TargetProperty = PayloadStruct ? PayloadStruct->FindPropertyByName(FName(L"Target", FNAME_Find)) : nullptr;
-        UObject* Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
-        const FName TagName(Tag, FNAME_Find);
-        Reflection::FParams Params(Send, true);
-        uint8_t* Payload = static_cast<uint8_t*>(Params.GetAddress(L"Payload"));
-        if (!Library || TagName.IsNone() || !Payload || !Params.Set(L"Actor", Actor) || !Params.Set(L"EventTag", FGameplayTag{ TagName }))
-        {
-            return false;
-        }
-        if (InstigatorProperty)
-        {
-            *reinterpret_cast<UObject**>(Payload + InstigatorProperty->GetOffset_ForInternal()) = Instigator;
-        }
-        if (TargetProperty)
-        {
-            *reinterpret_cast<UObject**>(Payload + TargetProperty->GetOffset_ForInternal()) = reinterpret_cast<UObject*>(Actor);
-        }
-        return Params.Call(Library);
+        return false;
     }
+    if (InstigatorProperty)
+    {
+        *reinterpret_cast<UObject**>(Payload + InstigatorProperty->GetOffset_ForInternal()) = Instigator;
+    }
+    if (TargetProperty)
+    {
+        *reinterpret_cast<UObject**>(Payload + TargetProperty->GetOffset_ForInternal()) = reinterpret_cast<UObject*>(Actor);
+    }
+    return Params.Call(Library);
 }
 
 void FCoreAthenaBotController::EnterDBNO(AFortPlayerStateAthena* InDowner, float Now, const FGameplayTagContainer& DamageTags)
@@ -10028,7 +10027,7 @@ void FCoreAthenaBotController::EnterDBNO(AFortPlayerStateAthena* InDowner, float
     // The server part of the pawn's StartDBNO, which a player's knock runs after the build's: what drops on DBNO.
     Pawn->StartDBNO();
     OnEnteredDBNO(InDowner, Now, true);
-    Log::Info(L"Battle Royale bots: {} is down (DBNO){}, {:.0f} health, the DBNO ability {}", BotName, InDowner ? std::format(L", knocked by {}", InDowner->GetPlayerName().ToStdString()) : std::wstring(),
+    Log::Info(L"Battle Royale bots: {} is down (DBNO){}, {:.0f} health, the DBNO ability {}", *BotName, *(InDowner ? L", knocked by " + InDowner->GetPlayerName() : FString()),
         Pawn->GetHealth(), bAbility ? L"triggered" : L"not triggered");
 #endif
 }
@@ -10108,7 +10107,7 @@ void FCoreAthenaBotController::Downed(float Now)
     const auto Eliminate = [this, Pawn, Finisher](const wchar_t* Reason, const wchar_t* Why)
     {
         AController* Killer = Finisher ? Cast<AController>(reinterpret_cast<UObject*>(Finisher->GetOwner())) : nullptr;
-        Log::Info(L"Battle Royale bots: {} is eliminated while down ({})", BotName, Why);
+        Log::Info(L"Battle Royale bots: {} is eliminated while down ({})", *BotName, Why);
         Pawn->SetHealth(1.0f);
         Pawn->ForceKillWithReason(FGameplayTag{ FName(Reason, FNAME_Find) }, Killer, Killer ? reinterpret_cast<AActor*>(static_cast<APawn*>(Killer->Pawn)) : nullptr);
     };
@@ -10131,7 +10130,7 @@ void FCoreAthenaBotController::Downed(float Now)
         {
             Pawn->SetHealth(DBNOInitialHealth());
             bDBNOHealed = true;
-            Log::Info(L"Battle Royale bots: {} had no DBNO health from the game's DBNO ability, Core gives it {:.0f}", BotName, Pawn->GetHealth());
+            Log::Info(L"Battle Royale bots: {} had no DBNO health from the game's DBNO ability, Core gives it {:.0f}", *BotName, Pawn->GetHealth());
         }
         LastDBNOHealth = Pawn->GetHealth();
         NextBleedTime = Now + DBNOBleedTick();
@@ -10160,7 +10159,7 @@ void FCoreAthenaBotController::Downed(float Now)
         if (LoggedBleeds < 12)
         {
             ++LoggedBleeds;
-            Log::Info(L"Battle Royale bots: {} bleeds while down: {:.0f} -> {:.0f} ({}, {:.1f} every {:.1f} s)", BotName, LastDBNOHealth, Pawn->GetHealth(),
+            Log::Info(L"Battle Royale bots: {} bleeds while down: {:.0f} -> {:.0f} ({}, {:.1f} every {:.1f} s)", *BotName, LastDBNOHealth, Pawn->GetHealth(),
                 bCoreBleeds ? L"Core's bleed" : L"the game's bleed or a hit", BleedDamage, BleedTick);
         }
         LastDBNOHealth = Pawn->GetHealth();
@@ -10206,7 +10205,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         return bHasStorm && Someone && Dist2D(LocationOf(Someone), StormCenter) > StormRadius;
     };
     const auto TargetPawn = [&]() { return Target ? Target->GetPawn() : PlayerTarget; };
-    const auto TargetName = [&]() { return Target ? Target->GetBotName() : PlayerTarget ? NameOf(PlayerTarget) : std::wstring(); };
+    const auto TargetName = [&]() { return Target ? Target->GetBotName() : PlayerTarget ? NameOf(PlayerTarget) : FString(); };
     const bool bThreat = IsUnderThreat(Now) || (CurrentTarget.Get() && bHasVisualLineOfSightOnTarget) || InStorm(Pawn) || InStorm(TargetPawn());
     const bool bTargetValid = Target ? Target->IsAlive() && Target->IsDBNO() && Target->GetPawn()
         : PlayerTarget && PlayerTarget->bIsDBNO && !PlayerTarget->bIsDying && !PlayerTarget->IsPendingKill();
@@ -10214,7 +10213,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
     {
         if ((Target || PlayerTarget) && ReviveDoneAt > 0.0f)
         {
-            Log::Info(L"Battle Royale bots: {} stops reviving {}", BotName, TargetName());
+            Log::Info(L"Battle Royale bots: {} stops reviving {}", *BotName, *TargetName());
         }
         EndReviveInteraction();
         ReviveTarget = nullptr;
@@ -10290,7 +10289,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         BeginReviveInteraction(Downed);
         const float ReviveTime = NumberOf(reinterpret_cast<UObject*>(Downed), L"ReviveFromDBNOTime", 10.0f);
         ReviveDoneAt = Now + std::max(ReviveTime, 1.0f);
-        Log::Info(L"Battle Royale bots: {} revives {} ({:.0f} s, {})", BotName, TargetName(), ReviveTime,
+        Log::Info(L"Battle Royale bots: {} revives {} ({:.0f} s, {})", *BotName, *TargetName(), ReviveTime,
             ReviveInteractionPawn.Get() ? L"the game's revive interaction" : L"no revive interaction in this build");
         return true;
     }
@@ -10335,7 +10334,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         if (DownedState && DownedState->DeathInfo.bDBNO)
         {
             DownedState->ClearDeathInfo();
-            Log::Info(L"Battle Royale bots: {}'s death info cleared (bDBNO {}), its squad no longer sees it down", TargetName(), DownedState->DeathInfo.bDBNO ? L"true" : L"false");
+            Log::Info(L"Battle Royale bots: {}'s death info cleared (bDBNO {}), its squad no longer sees it down", *TargetName(), DownedState->DeathInfo.bDBNO ? L"true" : L"false");
         }
     }
     // Up: out of its "being revived" state, as AFortPlayerPawnAthena's ServerReviveFromDBNO ends it after a player's.
@@ -10345,45 +10344,42 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         Target->OnRevived();
     }
     ++Revives;
-    Log::Info(L"Battle Royale bots: {} revived {} ({}), {:.0f} health", BotName, TargetName(), bNative ? L"the game's ReviveFromDBNO" : L"Core's, the game's refused", Downed->GetHealth());
+    Log::Info(L"Battle Royale bots: {} revived {} ({}), {:.0f} health", *BotName, *TargetName(), bNative ? L"the game's ReviveFromDBNO" : L"Core's, the game's refused", Downed->GetHealth());
     return true;
 #else
     return false;
 #endif
 }
 
-namespace
+// The slot of an AFortPlayerControllerAthena RPC's _Implementation (from its exec), or -1 where the build lacks it or
+// strips it to the shared stub.
+static int32_t AthenaControllerImplementationIndex(const wchar_t* Path)
 {
-    // The slot of an AFortPlayerControllerAthena RPC's _Implementation (from its exec), or -1 where the build lacks it or
-    // strips it to the shared stub.
-    int32_t AthenaControllerImplementationIndex(const wchar_t* Path)
-    {
-        UFunction* Function = FindObject<UFunction>(nullptr, Path);
-        const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
-        UClass* Class = Index >= 0 ? AFortPlayerControllerAthena::StaticClass() : nullptr;
-        UObject* Default = Class ? Class->GetDefaultObject(false) : nullptr;
-        void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-        return VTable && VTable[Index] && !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])) ? Index : -1;
-    }
+    UFunction* Function = FindObject<UFunction>(nullptr, Path);
+    const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
+    UClass* Class = Index >= 0 ? AFortPlayerControllerAthena::StaticClass() : nullptr;
+    UObject* Default = Class ? Class->GetDefaultObject(false) : nullptr;
+    void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    return VTable && VTable[Index] && !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])) ? Index : -1;
+}
 
-    // What the pawn's ability system replicates as its montage (RepAnimMontageInfo: the montage, its ForcePlayBit and
-    // IsStopped), for the log.
-    std::wstring DescribeReplicatedMontage(AFortPlayerPawnAthena* Pawn)
+// What the pawn's ability system replicates as its montage (RepAnimMontageInfo: the montage, its ForcePlayBit and
+// IsStopped), for the log.
+static FString DescribeReplicatedMontage(AFortPlayerPawnAthena* Pawn)
+{
+    static UScriptStruct* RepStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayAbilityRepAnimMontage");
+    UObject* AbilitySystem = Pawn ? reinterpret_cast<UObject*>(static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent)) : nullptr;
+    UProperty* InfoProperty = AbilitySystem ? AbilitySystem->GetClass()->FindPropertyByName(FName(L"RepAnimMontageInfo", FNAME_Find)) : nullptr;
+    UProperty* MontageField = RepStruct ? RepStruct->FindPropertyByName(FName(L"AnimMontage", FNAME_Find)) : nullptr;
+    UBoolProperty* PlayBitField = RepStruct ? static_cast<UBoolProperty*>(RepStruct->FindPropertyByName(FName(L"ForcePlayBit", FNAME_Find))) : nullptr;
+    UBoolProperty* StoppedField = RepStruct ? static_cast<UBoolProperty*>(RepStruct->FindPropertyByName(FName(L"IsStopped", FNAME_Find))) : nullptr;
+    if (!InfoProperty || !MontageField || !PlayBitField || !StoppedField)
     {
-        static UScriptStruct* RepStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayAbilityRepAnimMontage");
-        UObject* AbilitySystem = Pawn ? reinterpret_cast<UObject*>(static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent)) : nullptr;
-        UProperty* InfoProperty = AbilitySystem ? AbilitySystem->GetClass()->FindPropertyByName(FName(L"RepAnimMontageInfo", FNAME_Find)) : nullptr;
-        UProperty* MontageField = RepStruct ? RepStruct->FindPropertyByName(FName(L"AnimMontage", FNAME_Find)) : nullptr;
-        UBoolProperty* PlayBitField = RepStruct ? static_cast<UBoolProperty*>(RepStruct->FindPropertyByName(FName(L"ForcePlayBit", FNAME_Find))) : nullptr;
-        UBoolProperty* StoppedField = RepStruct ? static_cast<UBoolProperty*>(RepStruct->FindPropertyByName(FName(L"IsStopped", FNAME_Find))) : nullptr;
-        if (!InfoProperty || !MontageField || !PlayBitField || !StoppedField)
-        {
-            return L"no replicated montage";
-        }
-        const uint8_t* Info = reinterpret_cast<const uint8_t*>(AbilitySystem) + InfoProperty->GetOffset_ForInternal();
-        return std::format(L"{} (ForcePlayBit {}{})", NameOf(*reinterpret_cast<UObject* const*>(Info + MontageField->GetOffset_ForInternal())),
-            PlayBitField->GetPropertyValue_InContainer(const_cast<uint8_t*>(Info)) ? 1 : 0, StoppedField->GetPropertyValue_InContainer(const_cast<uint8_t*>(Info)) ? L", stopped" : L"");
+        return L"no replicated montage";
     }
+    const uint8_t* Info = reinterpret_cast<const uint8_t*>(AbilitySystem) + InfoProperty->GetOffset_ForInternal();
+    return FString::Printf(L"%s (ForcePlayBit %d%s)", *NameOf(*reinterpret_cast<UObject* const*>(Info + MontageField->GetOffset_ForInternal())),
+        PlayBitField->GetPropertyValue_InContainer(const_cast<uint8_t*>(Info)) ? 1 : 0, StoppedField->GetPropertyValue_InContainer(const_cast<uint8_t*>(Info)) ? L", stopped" : L"");
 }
 
 void FCoreAthenaBotController::BeginReviveInteraction(AFortPlayerPawnAthena* Downed)
@@ -10413,13 +10409,13 @@ void FCoreAthenaBotController::BeginReviveInteraction(AFortPlayerPawnAthena* Dow
     }
     // The ability system refuses the activation while the pawn's ability tags are blocked (seen on 5.40 as
     // Activate.Failed.Tags.Blocked), as it would a player's: the revive then goes on without the animation.
-    const std::wstring MontageBefore = DescribeReplicatedMontage(Pawn);
+    const FString MontageBefore = DescribeReplicatedMontage(Pawn);
     bReviveInteractionAbility = Pawn->StartItemInteractionAbility();
     static int32_t Logged = 0;
     if (Logged++ < 8)
     {
-        Log::Info(L"Battle Royale bots: {}'s revive {} its interaction ability (Gameplay.Action.Player.InteractSearch): the replicated montage {} -> {}", BotName,
-            bReviveInteractionAbility ? L"activated" : L"didn't activate", MontageBefore, DescribeReplicatedMontage(Pawn));
+        Log::Info(L"Battle Royale bots: {}'s revive {} its interaction ability (Gameplay.Action.Player.InteractSearch): the replicated montage {} -> {}", *BotName,
+            bReviveInteractionAbility ? L"activated" : L"didn't activate", *MontageBefore, *DescribeReplicatedMontage(Pawn));
     }
     UClass* Class = AFortPlayerControllerAthena::StaticClass();
     UObject* Default = Class ? Class->GetDefaultObject(false) : nullptr;
@@ -10446,7 +10442,7 @@ void FCoreAthenaBotController::EndReviveInteraction()
             static int32_t Logged = 0;
             if (Logged++ < 6)
             {
-                Log::Info(L"Battle Royale bots: {}'s revive interaction ends: the replicated montage is {}", BotName, DescribeReplicatedMontage(Pawn));
+                Log::Info(L"Battle Royale bots: {}'s revive interaction ends: the replicated montage is {}", *BotName, *DescribeReplicatedMontage(Pawn));
             }
         }
     }
@@ -10545,13 +10541,13 @@ bool FCoreAthenaBotController::FollowMapMarker(float Now)
     {
         NextMapMarkerCheck = Now + 0.5f;
         FVector Marker;
-        std::wstring Player;
+        FString Player;
         if (!Manager->GetSquadMapMarker(this, Location, Marker, Player))
         {
             if (bHasMapMarker)
             {
                 bHasMapMarker = false;
-                Log::Info(L"Battle Royale bots: {}'s squad marker is gone, it goes back to playing", BotName);
+                Log::Info(L"Battle Royale bots: {}'s squad marker is gone, it goes back to playing", *BotName);
             }
             return false;
         }
@@ -10570,7 +10566,7 @@ bool FCoreAthenaBotController::FollowMapMarker(float Now)
             ++MapMarkersFollowed;
             ClearNextDestination();
             HuntTarget = nullptr;
-            Log::Info(L"Battle Royale bots: {} heads for {}'s map marker {:.0f} m away", BotName, Player, Dist2D(Location, MapMarkerGround) / 100.0f);
+            Log::Info(L"Battle Royale bots: {} heads for {}'s map marker {:.0f} m away", *BotName, *Player, Dist2D(Location, MapMarkerGround) / 100.0f);
         }
     }
     if (!bHasMapMarker || bMapMarkerReached)
@@ -10594,7 +10590,7 @@ bool FCoreAthenaBotController::FollowMapMarker(float Now)
             return true;
         }
         bMapMarkerReached = true;
-        Log::Info(L"Battle Royale bots: {} reached its squad's map marker and plays on", BotName);
+        Log::Info(L"Battle Royale bots: {} reached its squad's map marker and plays on", *BotName);
         return false;
     }
     MoveTowards(MapMarkerGround, Now, 400.0f);
@@ -10634,12 +10630,12 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
         if (bAgain && Goal == ECoreAthenaBotGoal::TravelToPOI && NextPOI >= 0)
         {
             const FCoreAthenaBotLandingSpot* Spot = Manager->GetPOI(NextPOI);
-            Log::Info(L"Battle Royale bots: {} gives up on {} ({}, {:.0f} m short of it)", BotName, Spot ? Spot->Name : std::wstring(L"its next spot"), Why, Dist2D(Location, POIDestination) / 100.0f);
+            Log::Info(L"Battle Royale bots: {} gives up on {} ({}, {:.0f} m short of it)", *BotName, Spot ? *Spot->Name : L"its next spot", Why, Dist2D(Location, POIDestination) / 100.0f);
             ClearNextDestination();
         }
         if (bAgain && Goal == ECoreAthenaBotGoal::Hunt && HuntTarget.Get())
         {
-            Log::Info(L"Battle Royale bots: {} stops going after {} ({})", BotName, NameOf(HuntTarget.Get()), Why);
+            Log::Info(L"Battle Royale bots: {} stops going after {} ({})", *BotName, *NameOf(HuntTarget.Get()), Why);
             HuntTarget = nullptr;
             NextHuntSearch = Now + 20.0f;
         }
@@ -10665,7 +10661,7 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
                 Angle = std::atan2(Ahead.Y, Ahead.X) + Turn;
                 DetourDistance = 1500.0f * Step;
                 DetourSeconds = 3.0f + 3.0f * Step;
-                Log::Info(L"Battle Royale bots: {} is stuck on its way into the safe zone again ({}) and goes {:.0f} m round ({:.0f} degrees off its way)", BotName, Why,
+                Log::Info(L"Battle Royale bots: {} is stuck on its way into the safe zone again ({}) and goes {:.0f} m round ({:.0f} degrees off its way)", *BotName, Why,
                     DetourDistance / 100.0f, Turn * 57.29578f);
             }
         }
@@ -10817,7 +10813,7 @@ void FCoreAthenaBotController::TakeStormDamage(float Now)
         if (LastStormHealth >= 0.0f && Health < LastStormHealth - 0.1f && LoggedStormPhase != Phase)
         {
             LoggedStormPhase = Phase;
-            Log::Info(L"Battle Royale bots: the storm of circle {} hurts {} {:.0f} m outside it ({:.0f} health, {:.0f} in the last second{})", Phase, BotName,
+            Log::Info(L"Battle Royale bots: the storm of circle {} hurts {} {:.0f} m outside it ({:.0f} health, {:.0f} in the last second{})", Phase, *BotName,
                 (Dist2D(LocationOf(Pawn), Center) - Radius) / 100.0f, Health, LastStormHealth - Health, State == ECoreAthenaBotState::Skydiving ? L", skydiving" : L"");
         }
         LastStormHealth = Health;
@@ -10830,7 +10826,7 @@ void FCoreAthenaBotController::TakeStormDamage(float Now)
         const float NewHealth = Health - Manager->GetStormDamagePerSecond();
         if (NewHealth <= 0.5f)
         {
-            Log::Info(L"Battle Royale bots: the storm takes {}", BotName);
+            Log::Info(L"Battle Royale bots: the storm takes {}", *BotName);
             Pawn->SetHealth(1.0f);
             Pawn->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.OutsideSafeZone", FNAME_Find) }, nullptr, nullptr);
             return;
@@ -10986,7 +10982,7 @@ void FCoreAthenaBotController::DropInventory()
     }
     if (Kept > 0)
     {
-        Log::Info(L"Battle Royale bots: {} keeps {} items, the game state's mutators say so, and drops {}", BotName, Kept, Drops.Num());
+        Log::Info(L"Battle Royale bots: {} keeps {} items, the game state's mutators say so, and drops {}", *BotName, Kept, Drops.Num());
     }
     // What it dropped left its inventory; what a mutator kept stays in it.
     SyncSpectatorInventory();
@@ -11061,7 +11057,7 @@ bool FCoreAthenaBotController::Heal(float Now)
         }
         LastHealthShield = Pawn->GetHealth() + Pawn->GetShield();
         ++Heals;
-        Log::Info(L"Battle Royale bots: {} uses {}: {:.0f} health, {:.0f} shield (was {:.0f}, {:.0f})", BotName, NameOf(HealingItem), Pawn->GetHealth(), Pawn->GetShield(), Health, Shield);
+        Log::Info(L"Battle Royale bots: {} uses {}: {:.0f} health, {:.0f} shield (was {:.0f}, {:.0f})", *BotName, *NameOf(HealingItem), Pawn->GetHealth(), Pawn->GetShield(), Health, Shield);
         if (--HeldCount(Consumables, HealingItem) <= 0)
         {
             Consumables.Remove(HealingItem);
@@ -11143,7 +11139,7 @@ bool FCoreAthenaBotController::Heal(float Now)
             PlayReplicatedMontage(Montage, PlayRate);
         }
     }
-    Log::Info(L"Battle Royale bots: {} starts using {} ({:.0f} health, {:.0f} shield, {:.1f} s)", BotName, NameOf(Best), Health, Shield, HealUntil - Now);
+    Log::Info(L"Battle Royale bots: {} starts using {} ({:.0f} health, {:.0f} shield, {:.1f} s)", *BotName, *NameOf(Best), Health, Shield, HealUntil - Now);
     // Sometimes it boxes itself in to heal (21.40's UFortAthenaAIBotEvaluator_Bunker, its HealingStatusKey).
     Bunker(Now, nullptr, false);
     return true;
@@ -11238,7 +11234,7 @@ bool FCoreAthenaBotController::LootHealing(float Now)
         if (Nearest)
         {
             UFortItemDefinition* NearestDefinition = Nearest->PrimaryPickupItemEntry.ItemDefinition;
-            Log::Info(L"Battle Royale bots: {} is low ({:.0f} health, {:.0f} shield) and goes for {} {:.0f} m away", BotName, Health, Shield, NameOf(NearestDefinition), Best / 100.0f);
+            Log::Info(L"Battle Royale bots: {} is low ({:.0f} health, {:.0f} shield) and goes for {} {:.0f} m away", *BotName, Health, Shield, *NameOf(NearestDefinition), Best / 100.0f);
             LootTarget = Nearest;
             LootTargetTime = Now;
             LastLootPursuit = Now;
@@ -11276,7 +11272,7 @@ void FCoreAthenaBotController::FollowTeammateDrop(const FVector& Where, const FV
             LandingSpot = Spot;
             LandingRadius = 2500.0f;
             JumpTime = std::min(JumpTime, Now + RandomRange(0.3f, 1.5f));
-            Log::Info(L"Battle Royale bots: {} jumps after its player teammate", BotName);
+            Log::Info(L"Battle Royale bots: {} jumps after its player teammate", *BotName);
         }
         return;
     }
@@ -11287,7 +11283,7 @@ void FCoreAthenaBotController::FollowTeammateDrop(const FVector& Where, const FV
             static int32_t Logged = 0;
             if (bLanded && Logged++ < 20)
             {
-                Log::Info(L"Battle Royale bots: {} lands near its player teammate, {:.0f} m from them", BotName, Dist2D(Spot, Where) / 100.0f);
+                Log::Info(L"Battle Royale bots: {} lands near its player teammate, {:.0f} m from them", *BotName, Dist2D(Spot, Where) / 100.0f);
             }
         }
         bFollowingDrop = true;
@@ -11330,8 +11326,8 @@ void FCoreAthenaBotController::OnFortPlayerDied(AFortPlayerPawnAthena* DeadPawn)
     {
         DeathInfo.bInitialized = true;
     }
-    Log::Info(L"Battle Royale bots: {}'s pawn died, its death info names {} before the death is broadcast", BotName,
-        Eliminator ? Eliminator->GetPlayerName().ToStdString() : std::wstring(L"nobody"));
+    Log::Info(L"Battle Royale bots: {}'s pawn died, its death info names {} before the death is broadcast", *BotName,
+        Eliminator ? *Eliminator->GetPlayerName() : L"nobody");
 #endif
 }
 
@@ -11440,8 +11436,8 @@ void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* Killer
     State = ECoreAthenaBotState::Dead;
     CurrentTarget = nullptr;
     LootTarget = nullptr;
-    Log::Info(L"Battle Royale bots: {} died at ({:.0f}, {:.0f}, {:.0f}){}{}", BotName, LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z,
-        bStormDeath ? L" in the storm" : L"", KillerState ? std::format(L", eliminated by {}", KillerState->GetPlayerName().ToStdString()) : std::wstring(L" (nobody's elimination)"));
+    Log::Info(L"Battle Royale bots: {} died at ({:.0f}, {:.0f}, {:.0f}){}{}", *BotName, LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z,
+        bStormDeath ? L" in the storm" : L"", *(KillerState ? L", eliminated by " + KillerState->GetPlayerName() : FString(L" (nobody's elimination)")));
     // A playlist that brings its players back (Playground, CoreV2 #344): the bot stays in the match and doesn't spectate,
     // as a respawning player doesn't (Core's AFortPlayerControllerAthena death handler asks the same).
     AFortGameModeAthena* GameMode = Manager->GetGameMode();
@@ -11471,7 +11467,7 @@ void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* Killer
         }
         DropItemsOnDeathBeforeRespawning();
         RespawnTime = World->GetTimeSeconds() + RespawnDelay;
-        Log::Info(L"Battle Royale bots: {} respawns in {:.0f} s, the playlist brings its players back", BotName, RespawnDelay);
+        Log::Info(L"Battle Royale bots: {} respawns in {:.0f} s, the playlist brings its players back", *BotName, RespawnDelay);
         return;
     }
     // Out of the match, it spectates the player who eliminated it, as an eliminated player does (CoreV2 #251). One
@@ -11538,7 +11534,7 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     // What the game state's mutators kept through the death (DropInventory: Team Rumble keeps everything) comes back with
     // the bot, as a respawned player still holds theirs (CoreV2 #537); the rest was dropped where it fell.
     // Core's TMap can't be moved: the counts are copied out in their order and back.
-    TArray<FCoreAthenaBotWeapon> KeptWeapons = std::move(WeaponList);
+    TArray<FCoreAthenaBotWeapon> KeptWeapons = MoveTemp(WeaponList);
     TArray<TPair<UFortItemDefinition*, int32_t>> KeptAmmo;
     TArray<TPair<UFortItemDefinition*, int32_t>> KeptConsumables;
     for (const TPair<UFortItemDefinition*, int32_t>& Stack : Ammo)
@@ -11551,7 +11547,7 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     }
     const int32_t KeptMaterials[3] = { Materials[0], Materials[1], Materials[2] };
     ClearInventory();
-    WeaponList = std::move(KeptWeapons);
+    WeaponList = MoveTemp(KeptWeapons);
     for (const TPair<UFortItemDefinition*, int32_t>& Stack : KeptAmmo)
     {
         Ammo.Add(Stack.Key, Stack.Value);
@@ -11618,7 +11614,7 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     HeldInAirCount = 0;
     NextLogTime = Now + 3.0f;
     LastKnownPosition = Start;
-    Log::Info(L"Battle Royale bots: {} respawns in the air at ({:.0f}, {:.0f}, {:.0f}), {:.0f} over where it died", BotName, Start.X, Start.Y, Start.Z, RespawnHeight);
+    Log::Info(L"Battle Royale bots: {} respawns in the air at ({:.0f}, {:.0f}, {:.0f}), {:.0f} over where it died", *BotName, Start.X, Start.Y, Start.Z, RespawnHeight);
 #endif
 }
 
@@ -11672,7 +11668,7 @@ void FCoreAthenaBotController::TickSpectating(float Now)
     }
     PlayerState->BeginSpectating(Next);
     SpectatedPlayer = Next;
-    Log::Info(L"Battle Royale bots: {} spectates {} ({} spectating, {:.0f} s left)", BotName, Next->GetPlayerName().ToStdString(),
+    Log::Info(L"Battle Royale bots: {} spectates {} ({} spectating, {:.0f} s left)", *BotName, *Next->GetPlayerName(),
         Next->Spectators.SpectatorArray.Num(), SpectateEndTime - Now);
 #endif
 }
@@ -11693,7 +11689,7 @@ void FCoreAthenaBotController::OnEndSpectating()
             PlayerState->SpectatingTarget = nullptr;
         }
         PlayerState->EndSpectating();
-        Log::Info(L"Battle Royale bots: {} stops spectating", BotName);
+        Log::Info(L"Battle Royale bots: {} stops spectating", *BotName);
     }
     SpectatedPlayer = nullptr;
 #endif

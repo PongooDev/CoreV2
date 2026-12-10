@@ -2,13 +2,13 @@
 
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "Math/Vector.h"
 #include "Misc/Guid.h"
 #include "UObject/NameTypes.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <cstdint>
-#include <string>
 
 struct FItemAndCount;
 struct FGameplayTagContainer;
@@ -413,7 +413,7 @@ public:
     int32_t GetBotIndex() const { return BotIndex; }
     ECoreAthenaBotState GetState() const { return State; }
     bool IsAlive() const { return State != ECoreAthenaBotState::Dead; }
-    const std::wstring& GetBotName() const { return BotName; }
+    const FString& GetBotName() const { return BotName; }
     // An item a playlist grants (a mutator's loadout or give-items list) into the bot's inventory: false when it stays out.
     bool GiveGrantedItem(UFortItemDefinition* Definition, int32_t Count, bool bInfiniteAmmo = false);
     // A playlist's removal of an item from its players (AFortAthenaMutator_LoadoutSwap::RemoveItems): every one of it the
@@ -432,7 +432,7 @@ public:
     // The outfit the bot wears this match (an AthenaCharacter item: its hero gives the bot its class tags).
     UObject* GetLoadoutCharacter() const { return LoadoutCharacter; }
 
-    void AssignDisplayName(const std::wstring& Name);
+    void AssignDisplayName(const FString& Name);
     void InitializeSkills(int32_t Level);
     // Spawns the warmup pawn at Location and possesses it.
     bool SpawnPawnAt(const FVector& Location, float Yaw, bool bSkydive);
@@ -447,7 +447,7 @@ public:
     // Gives a bot's player state a UniqueId made from Id the way a connection's is (the online interface's
     // CreateUniquePlayerId), where it has none. Id is never an account id (not all hex), so match results and rewards pass
     // the bot by. Also Epic's own bots' (11.00+): the game state's team and squad maps are keyed by it.
-    static bool MakeUniqueId(APlayerState* State, const std::wstring& Id);
+    static bool MakeUniqueId(APlayerState* State, const FString& Id);
 
     void Tick(float Now, float DeltaSeconds);
     // The bot's team's score and place onto its player state (TeamScore, TeamScorePlacement), as the game mode's team
@@ -471,7 +471,7 @@ public:
         }
         return Io;
     }
-    void AddUpdateStep(std::wstring What, double Ms, const FCoreProcessIo& Io);
+    void AddUpdateStep(FString What, double Ms, const FCoreProcessIo& Io);
     void LogSlowUpdate(double UpdateMs, const FCoreProcessIo& Io) const;
 
     // The pawn died: Core's OnPossesedPawnDied (21.40's AFortAthenaAIBotController::OnPossesedPawnDied).
@@ -542,14 +542,14 @@ public:
     // Logs the bots' pickaxe as the world starts, on a build without pickaxe cosmetics.
     static void LogStartingPickaxe(const AFortGameModeAthena* GameMode);
     // PreloadAssets' heavy assets (the emotes' montages and the emote ability), for loading in the background instead.
-    static void GetPreloadAssetPaths(TArray<std::wstring>& OutPaths);
+    static void GetPreloadAssetPaths(TArray<FString>& OutPaths);
     // A loadout chosen at random (ChooseLoadout), the one a bot wears (SetLoadout, before its first pawn; SpawnPawnAt
     // chooses one itself for a bot that has none), and what its spawn would load, for loading ahead: the outfit hero's
     // specializations and the pickaxe's weapon (GetLoadoutAssetPaths), then a loaded specialization's character parts.
     static FCoreAthenaBotLoadout ChooseLoadout();
     void SetLoadout(const FCoreAthenaBotLoadout& Loadout);
-    static void GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, const AFortGameModeAthena* GameMode, TArray<std::wstring>& OutPaths);
-    static void GetSpecializationPartPaths(UObject* Specialization, TArray<std::wstring>& OutPaths);
+    static void GetLoadoutAssetPaths(const FCoreAthenaBotLoadout& Loadout, const AFortGameModeAthena* GameMode, TArray<FString>& OutPaths);
+    static void GetSpecializationPartPaths(UObject* Specialization, TArray<FString>& OutPaths);
     // A new match (FCoreAthenaBotManager::Create): the last match's per-match state is dropped (the hot drop spot,
     // the weapons' fire cues and whether the game's fire works for them).
     static void ResetForNewMatch();
@@ -568,7 +568,7 @@ private:
     // This frame's update steps (AddUpdateStep), for LogSlowUpdate.
     struct FUpdateStep
     {
-        std::wstring What;
+        FString What;
         double Ms = 0.0;
         FCoreProcessIo Io;
     };
@@ -931,7 +931,7 @@ private:
     bool bOnPlayersTeam = false;
     // Following a player teammate's jump from the bus (FollowTeammateDrop).
     bool bFollowingDrop = false;
-    std::wstring BotName;
+    FString BotName;
     ECoreAthenaBotState State = ECoreAthenaBotState::Warmup;
 
     FCoreAIBotSkills AIBotSkills;

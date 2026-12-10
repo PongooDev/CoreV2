@@ -27,6 +27,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
 #include "GameplayTagContainer.h"
+#include "HAL/PlatformTime.h"
 #include "Heroes/FortHero.h"
 #include "Heroes/FortHeroType.h"
 #include "Items/FortItem.h"
@@ -44,6 +45,7 @@
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "Templates/UnrealTemplate.h"
 #include "TimerManager.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
@@ -56,498 +58,494 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
-#include <format>
 
-namespace
+static std::unique_ptr<FCoreAthenaBotManager> Instance;
+// Core's native the latent action manager resumes a finished background load with (AddAsyncLoadHandler).
+static UFunction* AsyncLoadCompleteFunction = nullptr;
+// How long the next bot waits for its look to finish loading before it comes in anyway (what's missing then loads in
+// its spawn), and how many bots' looks load ahead.
+static constexpr float LoadoutLoadTimeout = 6.0f;
+static constexpr int32_t LoadoutsAhead = 3;
+
+// The bots each player eliminated (their match results add them), and the bot pawns the game itself sent kill quest
+// events for, with each event's type.
+static TArray<TPair<TWeakObjectPtr<AFortPlayerStateAthena>, int32_t>> BotKills;
+static TArray<TPair<TWeakObjectPtr<UObject>, uint8_t>> NativeKillTargets;
+
+// Core's bot names: player-like tags (8.30 names a bot from its customization loadout, else "Bot": AFortAthenaAIBotController's
+// 0xD49760; 21.40 picks from a name list, AssignDisplayName). Each match deals them out shuffled, none twice.
+static const wchar_t* const BotNames[] = {
+    L"Entirely_Eva", L"Leo_x", L"VelvetNinja_GG", L"Christopher_2008", L"vRogue_99", L"xThalassa_x", L"Tate_2009", L"zLegacy",
+    L"SolarSurfer_77", L"zTether_GG", L"Christopher_12", L"qStatic_99", L"VelvetGale_X", L"Christopher_08", L"YoIts_Jonathan", L"zSol_99",
+    L"xSentry_GG", L"zVibe_x0", L"iiOsprey_04", L"dZealot_", L"Kinsley_23", L"Ronan_2007", L"CosmicHeron_21", L"EchoingChaser_99",
+    L"LunarHornet_", L"oStalker_x0", L"kZenith_GG", L"r Fervor", L"qInfinity_99", L"zFable_x", L"kSentry_GG", L"EmeraldRunner_42",
+    L"Rowan_YT", L"dZion", L"DarkTitan_GG", L"TwistedChaser_07", L"qEden_x0", L"vBane_", L"HeyIts_Ezekiel", L"Nico_23",
+    L"WildCheetah_21", L"Eliana_06", L"Cameron_14", L"DefNot_Kinsley", L"SwiftBandit", L"Ruby_03", L"Benjamin_14", L"LurkingRelic_42",
+    L"Atticus_05", L"dSiphon_x", L"rReverie_07", L"vAsgard_07", L"rVortexx_x", L"zWarden_", L"HeyIts_Beckett", L"Jason_10",
+    L"LuckyFinch", L"TheReal_Claire", L"DefNot_Preston", L"Highly_Harrison", L"Nova_2007", L"iiHarbinger_07", L"Declan_2003", L"Theodore_2001",
+    L"YoIts_Eli", L"Quinn_05", L"kFringe_x", L"LurkingMarten_X", L"Wesley_FN", L"rPyro_99", L"Grayson_02", L"Callum_14",
+    L"Blake_14", L"Eleanor_02", L"Olivia_04", L"DefNot_Christian", L"Violet_14", L"Kayden_12", L"xThalassa_04", L"SmokyVortex_99",
+    L"Not_Isabella", L"dChasm", L"Isaac_15", L"SubtlePirate_99", L"Calmly_Camden", L"rTether_99", L"LazySamurai_X", L"GildedSentry_",
+    L"Not_Tessa", L"kVertex_x", L"Rhett_23", L"ShiftyQuiver_42", L"Jaxon_02", L"q Nexus", L"Real_Penelope", L"SolarVoyager_99",
+    L"zSanctuary_x0", L"Evelyn_99", L"Shane_08", L"GoldenSamurai_X", L"Clearly_Callum", L"VibrantBison_X", L"kPinnacle_GG", L"iiTorrent_GG",
+    L"qTether_04", L"Evenly_Emily", L"oZenith_x0", L"John_12", L"Olivia_2007", L"RapidCheeto_X", L"Aria_06", L"CopperRunner_42",
+    L"iiParadox_99", L"HeyIts_Eden", L"dChronos_x0", L"FuzzyPanda", L"iiSpecter_GG", L"Mila_15", L"sKairo_x", L"rCrest_99",
+    L"Joseph_77", L"Roman_2001", L"Colton_11", L"zVandal_x", L"Isabella_Plays", L"zVortex_x0", L"ItsMe_Josiah", L"FuzzySparrow_42",
+    L"ItsJustEverett", L"kSable_07", L"r Avalon", L"vStatic_GG", L"oGale", L"sOmen_", L"xMatrix_99", L"CobaltBeetle_42",
+    L"kSentry_x", L"Naomi_2001", L"Zane_01", L"Solely_Silas", L"rBane", L"PolarCanyon_21", L"Brock_09", L"vSurge_04",
+    L"Zoey_06", L"Solely_Sawyer", L"QuickNomad_21", L"sRelic_x", L"kZenon_99", L"rStrobe_x", L"zStalker_x0", L"DefNot_Gunner",
+    L"rCinder_x", L"zVigil_07", L"Ruby_23", L"Dalton_2003", L"SilverRebel_77", L"Jayden_2009", L"iiEmber_99", L"FrostyFox_77",
+    L"vHemera_GG", L"Santiago_FN", L"Ashton_77", L"Entirely_Elias", L"SilverNinja_77", L"LuckyReef_07", L"sEternity_GG", L"ChillCanyon_X",
+    L"Merely_Michael", L"iiHaze_GG", L"rAether_x", L"Declan_2006", L"Jaxon_2006", L"BrazenScout_X", L"kUtopia", L"MightyWalker_07",
+    L"Deftly_Dawson", L"iiTz_Trace", L"Nora_2006", L"CosmicBeacon_X", L"MysticBandit", L"zVandal_x0", L"ItsJustNova", L"WildGale_GG",
+    L"Pierce_2009", L"oCosmo_99", L"Justly_Joshua", L"Nathaniel_15", L"DustyWaffle_07", L"Jacob_2002", L"Harrison_2004", L"SaltyDrifter_42",
+    L"oChaos_99", L"Theodore_15", L"Clara_TTV", L"NobleGale_X", L"Atticus_08", L"kNyx_GG", L"Aubrey_02", L"SturdyHornet_21",
+    L"Brooke_2002", L"VibrantMango_", L"vLegacy_x0", L"Isaiah_x", L"oNebula_04", L"sAstral_x", L"xCobalt_GG", L"vValhalla_x0",
+    L"rMiracle_07", L"Aubrey_77", L"AmberHawk_77", L"Greatly_Gael", L"kAether_", L"sSentry_GG", L"Kingston_2001", L"xVector_99",
+    L"Sophia_2002", L"qPhantom_04", L"kVertex_", L"ArcticBiscuit_42", L"ItsJustEleanor", L"Vance_2006", L"dOsprey_GG", L"SleekChaser_",
+    L"Vincent_2004", L"Matthew_06", L"kStyx_GG", L"Eden_2002", L"sParadise_07", L"oEuphoria", L"Waylon_15", L"LiquidBeacon",
+    L"DarkSurfer_", L"zArcadia_x0", L"Cole_07", L"qPinnacle_GG", L"Just_Abigail", L"Teagan_12", L"Evenly_Eliana", L"Cyrus_21",
+    L"SturdySpark_42", L"DefNot_Kaiden", L"xInfinity_07", L"Aurora_TTV", L"Avery_14", L"oRune_07", L"Brooks_03", L"DefNot_Kyler",
+    L"rAura_x0", L"iiTz_Kellan", L"SleekBeast_42", L"dAsgard_", L"Heath_TTV", L"Reid_2002", L"iiHelix_", L"Leo_10",
+    L"vValkyrie_04", L"Reagan_04", L"CrankyCheetah_", L"TimberWarden_GG", L"dLethe_07", L"Not_Pierce", L"dSiphon_04", L"BrazenWarden_GG",
+    L"Merely_Mia", L"vWraith_x", L"Ridge_2006", L"Jason_2006", L"Ezra_TTV", L"s Haze", L"vStyx_x0", L"Deeply_Dylan",
+    L"dRavage_x0", L"IronAnvil_07", L"SleekRobin_21", L"rKrono_99", L"rTartarus_x0", L"ItsJustOwen", L"Real_Stella", L"BrazenSentry_77",
+    L"kDawn_GG", L"IronGuardian", L"oMiracle_99", L"RapidWarden_99", L"Waylon_FN", L"Ezekiel_2001", L"Isabella_02", L"Jackson_x0",
+    L"FierceVault_99", L"Entirely_Emery", L"Fiona_88", L"Jason_YT", L"VelvetRider_21", L"Grant_23", L"zFrost_99", L"sVerve_04",
+    L"xPhase_x0", L"iiSanctuary_GG", L"Rarely_Rowan", L"iiAbyss_07", L"rReverie_", L"Serenity_2001", L"Ella_15", L"Ivy_2005",
+    L"Hazel_23", L"vClaw_99", L"Delilah_99", L"Sadie_GG", L"Not_Rowan", L"Jaxon_12", L"dPhanes_04", L"GildedGunner_77",
+    L"Gabriel_2010", L"dStrobe_04", L"Ryder_14", L"zRaptor_x0", L"xErebus_GG", L"kNova", L"qShard_x", L"QuietPanther",
+    L"Jameson_10", L"xOrigin_99", L"Jaxon_15", L"NobleCheeto", L"Entirely_Ellie", L"xAvalon_GG", L"kZephyr_07", L"Kip_12",
+    L"ScarletOtter", L"Joshua_22", L"qFable_GG", L"xRelic_07", L"x Prism", L"Vance_2005", L"oRaptor_99", L"FierceCookie_99",
+    L"Camden_FN", L"iiKrono_x", L"kEcho_GG", L"qInfinity_GG", L"BrazenEcho_99", L"Ronan_Plays", L"NeonSamurai_07", L"SubtleSparrow_77",
+    L"iiSnipez_07", L"Abigail_2007", L"Dylan_22", L"dOmen_07", L"Anthony_88", L"Garrett_Plays", L"FierceViper_X", L"ShiftyBiscuit_GG",
+    L"Lily_YT", L"Eleanor_12", L"Madison_07", L"FadedRover_X", L"xKrono_99", L"Nolan_FN", L"PrimalRider_77", L"RowdyMoose",
+    L"Hunter_05", L"ToxicCanyon_", L"Isabella_10", L"Ryan_Plays", L"EmeraldHawk", L"qHalo", L"dCortex_x", L"ItsJustSummer",
+    L"rCortex_", L"dSable_x", L"Not_Ozzie", L"SneakyRhino_07", L"kAstral_", L"BleakMonk_42", L"dChronos_GG", L"Wildly_William",
+    L"Only_Eleanor", L"Bennett_2007", L"Ryder_22", L"Brody_FN", L"dClaw", L"Julia_07", L"oTorrent_GG", L"kStalker_x",
+    L"Trace_11", L"iiTz_Jackson", L"iiTartarus_99", L"Liam_2002", L"qRadiance_04", L"Flynn_x", L"LuckyOsprey_", L"xAether_GG",
+    L"Autumn_2009", L"rOnyx_", L"Garrett_02", L"ii Zephyr", L"sHalcyon_99", L"CopperSpark_GG", L"zTether", L"TimberWarden_99",
+    L"Elliott_2005", L"Daisy_11", L"kPhase_07", L"Christopher_GG", L"YoIts_Rhys", L"StormyMoose_77", L"sNirvana_04", L"Santiago_02",
+    L"Hunter_06", L"Briggs_04", L"rAstral_99", L"iiVigil_04", L"dTether_99", L"kSol_x", L"s Sol", L"Bentley_09",
+    L"QuickSentry_42", L"Hunter_2002", L"vTempest_x", L"iiStasis_07", L"rRadiance_x0", L"Only_Caleb", L"Atticus_YT", L"DriftingValley_X",
+    L"CalmWaffle_99", L"rPulse", L"Micah_2004", L"Mostly_Madelyn", L"iiVandal_x0", L"xBlaze_GG", L"HeyIts_Jack", L"BleakColossus_42",
+    L"rZephyr_07", L"Zachary_2009", L"Ava_05", L"LurkingVault_GG", L"Luna_2005", L"sPinnacle_x", L"vOurea", L"TimberPanther_21",
+    L"Ryder_2006", L"Hudson_2009", L"vTriton_GG", L"Sadie_03", L"rAbyss_x0", L"CrankyRover_42", L"Brody_02", L"oDrift_x0",
+    L"WildArrow_07", L"Evan_21", L"QuietCondor_42", L"Honestly_Holden", L"BriskPilot_21", L"Ellis_04", L"xHemera_x", L"GildedSparrow_99",
+    L"kMystic_07", L"Real_Kaiden", L"xNexus_07", L"ii Ignite", L"CalmCobra_21", L"Logan_x0", L"ArcticSpark_07", L"ItsJustEzra",
+    L"ItsJustGage", L"PaleHeron_07", L"Callie_2010", L"WildHornet_X", L"sSovereign_", L"xKestrel_", L"Evenly_Emilia", L"ArcticMammoth_21",
+    L"TwistedMoth_21", L"Emmett_2002", L"Atticus_2003", L"SmokyVoyager_07", L"dOurea_99", L"Jack_2009", L"Vincent_2003", L"PolarGale_21",
+    L"Purely_Paisley", L"Everly_x0", L"Wyatt_11", L"SolarBlizzard_21", L"August_11", L"Christian_04", L"qSurge_x", L"SleekRider_77",
+    L"Gabriel_01", L"ItsJustElena", L"qSiphon_99", L"Aurora_07", L"xArcadia_99", L"dSolstice_", L"iiAero_04", L"Ian_09",
+    L"LuckyPirate_GG", L"rChaos_07", L"sAvalon_x", L"Braxton_2002", L"rThalassa_GG", L"xExile_07", L"iiSpectre_99", L"Entirely_Elijah",
+    L"dAvalon_", L"dBane", L"Jason_11", L"PrimalWalker_21", L"iiLoom_GG", L"VelvetHeron_21", L"Only_Cameron", L"VelvetWeasel_07",
+    L"zCobalt", L"sKrono_x0", L"sAegis_x0", L"Kyler_15", L"rKrono_07", L"ArcticEmber_X", L"iiZest_07", L"Honestly_Hudson",
+    L"qSol_04", L"xHarbinger_07", L"rGoliath_", L"qNomad_99", L"Wholly_Wesley", L"VividSniper_", L"kCosmos_04", L"Just_Isaiah",
+    L"zStalker", L"PaleFlare_77", L"ObsidianAnvil", L"BrightBeacon_X", L"BrightRelic_", L"Lane_14", L"rEternity_07", L"sPhantom",
+    L"rVigor_", L"Sienna_x", L"Wildly_Wyatt", L"GrizzlyMango_77", L"HeyIts_Zachary", L"Clearly_Colt", L"Cole_YT", L"rVanguard_07",
+    L"Brock_TTV", L"BrazenDrifter_", L"Harrison_09", L"SubtleMonk_77", L"SubtleGolem", L"GildedMoose_GG", L"IronPirate_77", L"sCatalyst_x0",
+    L"qErebus_x", L"CrankyRider_99", L"SleepyCrag_99", L"sPulse_99", L"qHavoc_04", L"xStalker_99", L"zCatalyst_99", L"Avery_GG",
+    L"Leo_09", L"WickedCougar_", L"GrizzlyCactus", L"StaticWeasel_GG", L"iiSanctuary_99", L"sGlade_", L"xSol", L"xRenegade_",
+    L"kOmen_", L"x Strafe", L"iiTz_Kip", L"Gael_05", L"Not_Ryder", L"Jasper_15", L"Clara_05", L"ObsidianRobin_",
+    L"xCatalyst_x", L"ItsMe_Ashton", L"Brock_2003", L"Evan_2003", L"iiVortexx_x0", L"vSerenity_", L"Benjamin_x0", L"Not_Faith",
+    L"dNyx", L"Rapidly_Roman", L"Hadley_2007", L"kRift_GG", L"iiGlade_99", L"NeonPilot", L"rMiracle_99", L"Silas_Plays",
+    L"Not_Nova", L"ToxicSurfer_42", L"LunarGunner_", L"rVapor_x0", L"Reagan_2002", L"Mia_2010", L"ArcticSeeker_X", L"Swiftly_Santiago",
+    L"sLoom", L"FadedMoth_X", L"Enzo_GG", L"GrizzlySentry_21", L"Crisply_Chase", L"dArcadia_x", L"Purely_Parker", L"SubtleRunner_77",
+    L"SmokyHunter", L"iiSlate_x0", L"Wholly_Weston", L"YoIts_Hunter", L"oChronos_", L"Miles_2002", L"ItsMe_Wesley", L"SleepyBandit_21",
+    L"David_01", L"xRelic", L"Milo_22", L"Emily_2001", L"xEden_x0", L"Gage_12", L"IronPirate_X", L"Maverick_11",
+    L"x Dawn", L"Faith_06", L"Abigail_2004", L"Softly_Serenity", L"George_88", L"PrimalAnvil_77", L"oOurea_04", L"TimberMammoth_GG",
+    L"dOutlaw_", L"zBane_GG", L"Mackenzie_2003", L"sTempest_x", L"rSerenity_04", L"Everly_06", L"dZealot_99", L"QuietBiscuit_07",
+    L"iiTz_Leo", L"Knox_2001", L"WhoIsCamden", L"kZenith", L"rLyric_", L"LunarBiscuit", L"Cooper_YT", L"CrimsonRidge_21",
+    L"rCipher_", L"Kellan_21", L"Vance_04", L"ShiftyCrag_99", L"rDawn_07", L"WildRunner_X", L"Lincoln_77", L"ItsJustOzzie",
+    L"oTalon_x0", L"Not_Willow", L"Bentley_2008", L"BleakBiscuit_99", L"IronRebel_", L"sInfinity_99", L"Merely_Miles", L"Dante_GG",
+    L"ItsJustBeckett", L"rProwl_x", L"FadedRider_77", L"ShiftyBandit_21", L"rJinx_x0", L"xLyric_07", L"Matteo_2003", L"dDawn_x0",
+    L"NobleCobra_42", L"sScythe_x", L"George_15", L"BriskBeacon_21", L"Real_Melanie", L"oJinx_07", L"SolarValley_X", L"RapidRobin_GG",
+    L"v Lyric", L"Holden_2009", L"Aurora_15", L"oApex_99", L"Calmly_Clara", L"iiTz_Max", L"Santiago_14", L"ShadowWarden_GG",
+    L"rStatic_99", L"vSolstice_99", L"VividSurfer_GG", L"Dax_12", L"Greatly_Gavin", L"ObsidianSpark_", L"iiAnanke_GG", L"zNexus_x",
+    L"Sebastian_2004", L"TwistedBadger_", L"kGoliath_", L"Aiden_TTV", L"LunarQuiver_X", L"Chloe_2001", L"Miles_77", L"Josiah_09",
+    L"WickedMoth_77", L"Gladly_Garrett", L"xClaw_GG", L"Mostly_Mackenzie", L"Enzo_21", L"Mateo_23", L"iiLethe_04", L"YoIts_Sawyer",
+    L"NobleMango_77", L"Maverick_08", L"BleakCobra_99", L"HollowHornet_21", L"Callie_TTV", L"oVapor_x", L"oDraco_07", L"Colby_06",
+    L"Ryan_2002", L"YoIts_Lincoln", L"Ozzie_15", L"Kaden_x", L"rFrost_04", L"David_2006", L"Delilah_09", L"Noah_2001",
+    L"x Drift", L"kEclipse_04", L"Just_Nico", L"Santiago_03", L"Just_Matthew", L"Brooks_2006", L"Hudson_2007", L"ShadowMonk_99",
+    L"QuietMonk_GG", L"Fiona_Plays", L"Hayes_2002", L"QuietGuardian_42", L"Not_Tate", L"GildedHarbor_", L"xDestiny", L"WickedOsprey_21",
+    L"Just_Zoey", L"Warmly_William", L"DustyCougar_07", L"ShiftyPickle_GG", L"zTranquil_07", L"oEcho_04", L"Jasper_07", L"vTitan_GG",
+    L"iiTz_Lincoln", L"Kaden_22", L"Christian_21", L"dStatic_04", L"Tanner_2003", L"rNirvana_GG", L"Luke_04", L"GoldenCookie_",
+    L"FrostyNomad_42", L"HeyIts_Thomas", L"Briskly_Beau", L"Gage_15", L"xPontus_", L"Luna_22", L"Spencer_2004", L"DarkVoyager_07",
+    L"sTalon_04", L"Lydia_2005", L"zTorque_07", L"zDraco_99", L"Sadie_2002", L"Oliver_03", L"dSentry_07", L"CobaltWaffle_07",
+    L"qVibe_x0", L"DefNot_Xavier", L"RowdyRhino_", L"oOdyssey_04", L"oOsprey_07", L"Rarely_Ronan", L"zCinder_GG", L"GrizzlyRebel_77",
+    L"Softly_Sofia", L"sNyx_x", L"rTitan_04", L"iiVandal_x", L"GhostRanger_99", L"sTitan_GG", L"qBane", L"YoIts_Cameron",
+    L"o Phase", L"MellowRidge_77", L"dGlade", L"Just_Roman", L"WhoIsNolan", L"dFringe_x0", L"Faith_2006", L"Trace_22",
+    L"oSable_04", L"sAstro_07", L"Pierce_2003", L"Matthew_15", L"dDraco_04", L"YoIts_Delilah", L"FuzzyOsprey_07", L"Jett_08",
+    L"vValkyrie_", L"iiCrest_x", L"Micah_04", L"Micah_22", L"vVertex_99", L"Vividly_Vivian", L"vStrobe_GG", L"Reagan_2007",
+    L"Landon_04", L"r Vandal", L"dTorque_04", L"vRavage_x0", L"LazyDrifter_42", L"iiShard", L"vLoom_", L"TimberOtter_77",
+    L"SmokyNinja_42", L"Kip_FN", L"BrightSniper", L"LiquidCanyon_77", L"Luna_2003", L"Santiago_07", L"zSentry_07", L"dDestiny_",
+    L"zStrobe_x", L"IronSparrow_GG", L"z Siphon", L"TwistedRover_GG", L"iiTz_Tate", L"dAstro_x0", L"Faith_88", L"Autumn_05",
+    L"qTempest_x0", L"ToxicRelic_42", L"QuickRover_", L"iiArcane", L"Jonathan_01", L"dGlade_x0", L"Ian_GG", L"Joshua_77",
+    L"Brock_88", L"Hudson_99", L"dValhalla_x0", L"Micah_02", L"Just_Ellis", L"Callum_2009", L"SubtleHeron_GG", L"vStrafe_GG",
+    L"Matteo_GG", L"Matteo_99", L"MightyPilot_GG", L"Sullivan_14", L"iiOrigin_04", L"David_2002", L"vSiphon_04", L"SubtleBeast_21",
+    L"kSerenity_07", L"GoldenGolem", L"WildChaser_99", L"Angel_2004", L"vSol", L"Rowan_2003", L"Julian_05", L"DriftingNomad_77",
+    L"qGlade_GG", L"Vividly_Violet", L"v Aether", L"Kingston_12", L"rSnipez_99", L"Christopher_99", L"sChasm_07", L"Only_Jackson",
+    L"Parker_08", L"ItsJustSophia", L"oRelic_", L"BrightBlizzard_", L"SleepyHawk", L"xDynasty_07", L"Alice_2004", L"xSerenity",
+    L"Spencer_Plays", L"d Vandal", L"HollowBadger", L"dHalo_99", L"kAegis_x", L"NobleWasp_", L"Aiden_YT", L"oQuake_04",
+    L"YoIts_Robert", L"Only_Kinsley", L"sStyx_07", L"iiHemera_", L"vStasis_x0", L"iiHemera_99", L"r Pulse", L"GildedTyphoon_99",
+    L"MellowRaven_GG", L"Jayden_GG", L"Waylon_05", L"PrimalRobin_21", L"kTempest", L"zPyro_", L"sTorque_04", L"Delilah_07",
+    L"Evan_22", L"sClaw_", L"qThalassa_", L"Finley_GG", L"rWarden_99", L"zSpectral_GG", L"vOurea_x0", L"Landon_2010",
+    L"iiNova", L"xHorizon_04", L"qZealot_", L"SmokyReef_07", L"vEchoes_04", L"Kip_14", L"Bentley_03", L"Easton_2003",
+    L"rParadise_x", L"rVector_04", L"MightyPanda_GG", L"Elliott_15", L"rRune", L"dPyro_07", L"iiClinch_99", L"BrazenBiscuit_X",
+    L"rHarmony_", L"Barely_Brooke", L"sVex_x0", L"Ruby_x", L"rTempest", L"dSnipez_", L"qShard_99", L"Kaiden_04",
+    L"sSilhouette_GG", L"qClaw_04", L"rHaven_07", L"qOutlaw_", L"Deeply_Dante", L"dNexus_07", L"kAero_x0", L"EmeraldRanger_42",
+    L"zPontus_07", L"IronBandit_99", L"Only_Aurora", L"Lane_2010", L"Kyler_07", L"rStatic_x", L"Nolan_09", L"SolarAnvil_",
+    L"qPhanes_07", L"Santiago_22", L"s Eden", L"iiCortex", L"ShiftyTitan_42", L"Easton_14", L"Bennett_2002", L"Evenly_Elizabeth",
+    L"Milo_21", L"dExile_x", L"TheReal_David", L"VividNinja_99", L"Layla_FN", L"kOlympus_x", L"HeyIts_Emily", L"xTranquil_",
+    L"StormyNinja_21", L"Santiago_2005", L"s Snipez", L"DustyPanther_99", L"Drake_99", L"DriftingFox_07", L"Paisley_2008", L"CopperTrooper_42",
+    L"Hadley_YT", L"TheReal_Joseph", L"qSurge_", L"z Drift", L"Michael_77", L"xHavoc_99", L"Colt_10", L"zPontus_GG",
+    L"Orion_TTV", L"Madelyn_x0", L"xOnyx", L"RustyScout_99", L"dZest_", L"zSovereign_07", L"Elijah_14", L"rEclipse_x0",
+    L"StaticRhino_77", L"Hadley_FN", L"Sullivan_07", L"Only_Matteo", L"xSlate_", L"Chase_99", L"Hadley_04", L"FuzzySpotter_21",
+    L"Clearly_Caleb", L"Charles_02", L"Kai_14", L"Only_Evan", L"Isla_2008", L"DarkCrag_77", L"qThalassa_GG", L"Emily_TTV",
+    L"TheReal_Nathan", L"Andrew_2001", L"vEclipse_x", L"Claire_08", L"Eden_04", L"Vivian_FN", L"qZealot_GG", L"Calmly_Chloe",
+    L"Nathaniel_08", L"oGale_", L"Ella_x0", L"IroncladSamurai", L"sVex", L"Joshua_2007", L"Ian_02", L"ObsidianVoyager",
+    L"ItsJustChase", L"Oliver_07", L"Finley_2006", L"dZealot_04", L"Spencer_GG", L"ArcticRidge", L"iiNirvana_GG", L"dEmber_x",
+    L"qNomad_GG", L"iiCortex_", L"sVortex_99", L"RustyBlizzard_21", L"Aubrey_x0", L"qSolstice_99", L"Gabriel_14", L"Ridge_2003",
+    L"Crisply_Clara", L"Gideon_04", L"StormyRobin_21", L"FierceSeeker_42", L"Joshua_02", L"Declan_11", L"x Zealot", L"iiDestiny_",
+    L"rPyro_GG", L"LazyGale_21", L"Nathaniel_YT", L"vFringe", L"rRenegade_x0", L"Matthew_22", L"Kaylee_22", L"Elliott_07",
+    L"HeyIts_Maya", L"GrizzlyWasp", L"iiTz_Camila", L"DefNot_Elijah", L"Nora_06", L"rOutlaw_07", L"Softly_Shane", L"ChillRover_07",
+    L"FierceBison_77", L"zClaw_x", L"Aaron_FN", L"Just_Ezra", L"vOdyssey", L"kScythe_07", L"SavageGale_07", L"MellowCanyon_77",
+    L"Only_Sullivan", L"Cooper_05", L"Not_Daniel", L"CrankySamurai_42", L"iiTz_Leonardo", L"xVapor", L"MysticNinja_07", L"zScythe_x",
+    L"FadedHunter_X", L"HeyIts_Matteo", L"YoIts_Daisy", L"ShiftyFlare_X", L"Warmly_Wesley", L"DefNot_Drake", L"Brielle_2005", L"Greyson_12",
+    L"xStalker_", L"CrimsonEcho_21", L"zDusk_", L"ScarletOsprey_21", L"SolarHarbor_", L"o Torque", L"vValor_99", L"Vastly_Vincent",
+    L"dPrism_x", L"kAegis_04", L"sGlitch", L"GoldenHunter_99", L"zNirvana_", L"Easton_2009", L"Thomas_2003", L"dPrism_",
+    L"Vivian_02", L"vValor", L"vSable_99", L"SilverBandit_21", L"Vivian_2003", L"PolarOsprey_42", L"Beckett_21", L"VibrantCheeto_42",
+    L"qTether_x0", L"Colby_2002", L"WickedOsprey", L"Hudson_07", L"xJinx_x0", L"d Zenon", L"Neatly_Nathan", L"sSanctuary_GG",
+    L"dNebula_", L"dGoliath_", L"MightyHeron_21", L"Carlos_Plays", L"Sadie_2007", L"Thomas_GG", L"vRogue_x", L"zHavoc_07",
+    L"ScarletCrag", L"ItsJustAlice", L"Nolan_2010", L"CrankyMammoth_X", L"Crisply_Cora", L"FierceScout_42", L"Mostly_Maya", L"IroncladTitan_07",
+    L"rMirage_x0", L"Isabella_2003", L"Just_Eli", L"NeonFalcon_X", L"Justly_Julian", L"Hudson_77", L"Ariana_77", L"ChillSummit_77",
+    L"Ryan_x", L"sOrigin_GG", L"kMiracle_99", L"Jonathan_88", L"Isaiah_22", L"CosmicBeast_42", L"GildedRidge_X", L"SilverBeast_07",
+    L"Colt_2010", L"Judah_TTV", L"YoIts_Ryan", L"dHavoc", L"Jameson_08", L"kValhalla_04", L"SmokyMoose_42", L"Ava_77",
+    L"Vance_2001", L"Camila_GG", L"Isaiah_08", L"Greatly_Grayson", L"Dylan_2006", L"iiTz_Spencer", L"v Pontus", L"Aurora_99",
+    L"BleakBadger_21", L"sStrafe_99", L"xHorizon_07", L"GildedWalker_99", L"Justly_Joseph", L"zVapor_99", L"Trace_2001", L"Sofia_77",
+    L"SneakyCougar_", L"Declan_88", L"qPulse_07", L"MightyTyphoon_21", L"BrightGuardian", L"John_99", L"xHaze_04", L"iiCrest_x0",
+    L"Briskly_Brock", L"Not_Kai", L"sStatic_07", L"QuietBlizzard_42", L"zHarmony_04", L"LazyMarten_07", L"Zoey_x", L"dBane_",
+    L"vIgnite_", L"zZenith", L"kFrost", L"AmberCrane", L"zNova_", L"kHelix_07", L"ItsJustGarrett", L"rLegacy_x0",
+    L"iiRaptor_x0", L"kVertex", L"kMatrix_04", L"Crisply_Chloe", L"Gael_04", L"sPhase_99", L"Ashton_07", L"Grant_11",
+    L"Hadley_03", L"TheReal_Archer", L"Trace_99", L"MightyBlizzard_X", L"HeyIts_Ronan", L"r Shade", L"DefNot_Arlo", L"WhoIsHailey",
+    L"Jackson_03", L"qCrest_GG", L"GildedAnvil", L"Cyrus_04", L"CopperFinch_07", L"rEmber_", L"Luna_03", L"xOmen_",
+    L"oAegis_07", L"sEchoes_", L"BleakJaguar_X", L"Dallas_2008", L"Bennett_99", L"KeenCobra_07", L"TheReal_Quinn", L"sShard_GG",
+    L"ItsMe_Eden", L"Sadie_FN", L"Zane_2005", L"Only_Bennett", L"Gael_23", L"Garrett_22", L"zUtopia_99", L"Only_Shane",
+    L"Just_Aiden", L"LiquidArrow", L"Brayden_77", L"Aubrey_2002", L"Chloe_2009", L"SleekSentry_77", L"dTartarus_04", L"vSilhouette_x0",
+    L"VividHawk_99", L"Elliott_2007", L"ItsJustIsla", L"SmokyDrifter_99", L"sEmpire_04", L"iiParadise_x0", L"rVandal_99", L"ShiftyBeacon_GG",
+    L"dSpecter_GG", L"Wholly_Wyatt", L"z Echo", L"WickedBeetle_X", L"dTether_", L"Jonathan_15", L"Nora_x0", L"Elijah_22",
+    L"RapidBadger_99", L"Evenly_Everett", L"Ryder_TTV", L"ItsJustRyder", L"oDrift_GG", L"ii Shard", L"vOlympus_07", L"oVandal_GG",
+    L"Only_Penelope", L"Jonathan_06", L"vTalon_99", L"Easton_TTV", L"rAstral_x0", L"Evelyn_09", L"Brody_99", L"FierceCookie_GG",
+    L"Pierce_09", L"LuckyBeast_77", L"Tobias_01", L"dValor_99", L"zKrono_04", L"RapidKnight", L"Emery_2002", L"PaleHarbor_07",
+    L"xValhalla_07", L"xWraith_", L"Hank_TTV", L"Barely_Brooks", L"iiUtopia_x0", L"xAstro_", L"Boldly_Brody", L"ItsJustIsabella",
+    L"rProwl", L"Delilah_77", L"Jaxon_x0", L"CrimsonSniper_42", L"qSol_GG", L"DustyArrow_77", L"xTether", L"dRhythm_04",
+    L"Justly_Jett", L"Logan_09", L"Not_Gianna", L"xGlade_", L"Judah_88", L"Reid_12", L"dSlate_99", L"TheReal_Naomi",
+    L"Isaiah_23", L"Nico_06", L"Boldly_Bentley", L"iiInfinity_x", L"Just_August", L"Gael_Plays", L"Ezra_11", L"iiTz_Mackenzie",
+    L"GhostSurfer_", L"sZenith_", L"iiBliss_", L"Lily_09", L"Cameron_GG", L"Aaron_2005", L"kRavage_", L"GrizzlyRider_21",
+    L"KeenViper_21", L"Mateo_2003", L"Faith_15", L"Grayson_10", L"Lane_77", L"Fiercely_Fiona", L"kFlux_x", L"Bennett_14",
+    L"kVex_x", L"Barely_Bentley", L"Kaylee_04", L"Holden_x0", L"xWarden_04", L"EchoingAnvil_X", L"xHaze_", L"vCosmos",
+    L"Mason_x", L"MellowLynx", L"zMatrix_07", L"Aiden_07", L"ItsJustDeclan", L"Swiftly_Sienna", L"Ezra_2001", L"Entirely_Emma",
+    L"DustyRaven_21", L"Reid_2003", L"Lydia_11", L"LurkingGale_21", L"oMatrix_GG", L"Clara_GG", L"MightyGolem_99", L"HollowSparrow_21",
+    L"rHorizon_GG", L"Sophia_08", L"Real_Austin", L"TheReal_Leonardo", L"GildedNomad_21", L"sChaos_07", L"LuckyRebel_X", L"CalmSpark",
+    L"MysticGlacier_", L"dChronos_", L"Adrian_2002", L"Jason_x", L"Merely_Matteo", L"xSpectral_", L"Reagan_Plays", L"Zane_2007",
+    L"Kayden_2005", L"Lucas_23", L"Scarlett_22", L"DefNot_Colby", L"SlickJaguar_21", L"zOdyssey_04", L"Gavin_YT", L"ArcticBandit_07",
+    L"vAether_x0", L"oCortex_x", L"iiTz_Maverick", L"ShiftyQuiver_21", L"oZest_x0", L"oZest_", L"FuzzyBadger_", L"Fiona_09",
+    L"Christian_YT", L"iiPulse", L"Real_Sawyer", L"Mostly_Matthew", L"q Drift", L"SubtleCanyon_X", L"Hadley_23", L"SturdyWaffle_99",
+    L"SolarLynx_GG", L"SolarBeast", L"vAegis_GG", L"kPrism_GG", L"Kaylee_2010", L"zLoom", L"BrazenMonk_", L"sVex_",
+    L"dTempest_x", L"iiCosmos_x", L"qHarbinger", L"oAether_GG", L"qHarmony", L"Easton_2010", L"kScythe_99", L"SavageGlacier_07",
+    L"Evan_TTV", L"iiInfinity_99", L"ItsMe_Atticus", L"Eva_2010", L"kThalassa_x", L"rNesoi_99", L"Gladly_Gunner", L"vClinch_GG",
+    L"xVigor_GG", L"Austin_23", L"d Phase", L"rHalo", L"xTorque_x", L"Briggs_2010", L"Drake_07", L"zCortex_x",
+    L"Asher_06", L"kPulse_99", L"John_03", L"DefNot_Dawson", L"Gladly_Gianna", L"Matteo_2005", L"Merely_Mateo", L"StormyWeasel_99",
+    L"LunarEmber_", L"Brielle_23", L"Nora_03", L"PrimalWeasel_77", L"iiSpectre_x0", L"oReign_x", L"Kayden_01", L"IronPanther_77",
+    L"Emily_22", L"Sofia_03", L"MightyHawk_21", L"qDestiny_04", L"Eliana_x", L"Aaron_x", L"Madison_14", L"CopperSentry_21",
+    L"SleekCobra_77", L"vHalo_07", L"ItsMe_Delilah", L"DefNot_Nathaniel", L"Leonardo_GG", L"Emmett_09", L"QuickWeasel", L"sTitan",
+    L"Orion_01", L"Shane_23", L"Evenly_Evan", L"Faith_03", L"s Torque", L"Wesley_11", L"dNova_x", L"Just_Vance",
+    L"Bentley_2001", L"Mia_05", L"xNesoi", L"sHelix_07", L"oDynasty_04", L"Gavin_2007", L"vVapor_99", L"vRift_",
+    L"Tate_2004", L"John_11", L"SleepyHawk_99", L"rSpecter_04", L"rWraith_07", L"HeyIts_Damian", L"GrimCascade_77", L"rEnigma",
+    L"iiTz_Ian", L"x Asgard", L"zAstro", L"Real_Scarlett", L"zCosmo_x0", L"ToxicCookie_", L"zTriton_99", L"Flynn_21",
+    L"sZest_GG", L"xRhythm_", L"Greyson_02", L"LurkingOsprey", L"Hailey_03", L"sClaw_x", L"Bennett_03", L"dAnanke_04",
+    L"Enzo_FN", L"Frankly_Flynn", L"Bryson_2006", L"IronCheeto_X", L"kOmen_04", L"DarkSniper", L"xDraco", L"Josiah_YT",
+    L"rOlympus_GG", L"rSpectre_GG", L"iiDrift", L"SubtlePirate_07", L"Matthew_2005", L"sAero_99", L"s Pulse", L"sSnipez_x",
+    L"oEden_x0", L"SmokyCobra_X", L"dAura_x", L"Only_Aaron", L"LunarBeast_X", L"ItsMe_Clara", L"VibrantBeetle_", L"John_10",
+    L"ToxicCanyon_07", L"Alice_22", L"oPinnacle_x", L"ii Aura", L"sVertex_x0", L"Aaron_77", L"oJinx_99", L"CrispyRelic_21",
+    L"Cole_2001", L"rRelic_99", L"Preston_09", L"William_14", L"Hudson_21", L"zVanguard", L"ItsJustRobert", L"FrostyKnight_99",
+    L"Clearly_Colton", L"RapidValley", L"TheReal_Piper", L"FrostyCanyon_", L"TheReal_Maya", L"kRenegade_04", L"xVertex_x0", L"WickedBeetle_07",
+    L"sPontus_99", L"CrankyFox_42", L"iiAstro_x", L"sStrata", L"YoIts_Stella", L"Callie_2005", L"Elias_2006", L"Kayden_2006",
+    L"Only_Lucas", L"Briggs_2001", L"Ryan_07", L"Clearly_Cyrus", L"SmokyRunner_X", L"Lydia_21", L"Maya_05", L"SneakyVoyager_GG",
+    L"qHavoc_99", L"BleakPirate_", L"Boldly_Bennett", L"Greyson_06", L"zVerve_99", L"Leonardo_06", L"SmokySentry_07", L"Briskly_Beckett",
+    L"SleekMango", L"Hailey_07", L"PrimalRobin_77", L"sSovereign_99", L"Asher_2006", L"Hailey_YT", L"HeyIts_Isaiah", L"DefNot_Aurora",
+    L"WhoIsCaleb", L"Clearly_Chloe", L"vZephyr_", L"Chloe_09", L"sNexus_99", L"Layla_01", L"v Vector", L"q Stasis",
+    L"oDaze", L"kTalon_x0", L"Dax_2009", L"ToxicPanda_X", L"vRune_GG", L"Kaylee_x", L"ItsMe_Liam", L"MightyCheetah_X",
+    L"iiRadiance_GG", L"sEclipse_x0", L"Andrew_TTV", L"x Prowl", L"Evelyn_22", L"dVortexx_04", L"GrizzlyFinch_X", L"FrostyBadger_99",
+    L"Ozzie_21", L"dZealot_07", L"qScythe_x0", L"Only_Hunter", L"zTalon_07", L"kBlaze_04", L"iiGale_07", L"PaleEcho",
+    L"Lucas_2008", L"Beau_2009", L"TwistedMoth_42", L"oHalo_99", L"qOrigin_GG", L"Greyson_2002", L"Colby_12", L"Gemma_GG",
+    L"zRhythm_07", L"dVertex_99", L"DefNot_Parker", L"iiCipher_", L"z Prism", L"Nash_99", L"Elias_88", L"CobaltPanther_21",
+    L"iiTartarus_x0", L"Lively_Luna", L"BrazenBison_21", L"iiTz_Sadie", L"vNomad", L"r Nesoi", L"Dallas_77", L"SmokyRidge_GG",
+    L"Emily_06", L"Real_Ronan", L"kRelic_x0", L"ChillMango_99", L"Atticus_2010", L"Serenity_06", L"Beau_2002", L"Dalton_77",
+    L"kCosmo_", L"IronRanger", L"Jace_03", L"Ridge_09", L"IronSeeker_42", L"Colby_2004", L"Dallas_2004", L"rVibe_04",
+    L"SaltyMammoth", L"Joseph_11", L"Kellan_22", L"Owen_11", L"SubtleRebel_99", L"Matthew_14", L"ItsMe_Brock", L"EmeraldCanyon_99",
+    L"Camden_07", L"Nathaniel_2010", L"oVortexx", L"Carter_08", L"Robert_GG", L"Emmett_x", L"HeyIts_Carter", L"GoldenGunner_GG",
+    L"Levi_02", L"Just_Aria", L"qEclipse_x", L"xGale_07", L"oSpire", L"zDraco_04", L"Summer_03", L"ObsidianRebel_77",
+    L"Declan_TTV", L"Gemma_TTV", L"Paisley_22", L"ii Omen", L"Rowan_77", L"Josiah_03", L"dTriton_04", L"SleepyBiscuit_GG",
+    L"Only_Joseph", L"Tristan_21", L"Damian_14", L"sStrobe_", L"qErebus_", L"Only_Delilah", L"IronHornet_42", L"qSpectral_x0",
+    L"Scarlett_2001", L"qTorrent_x0", L"sGlitch_", L"dValhalla_04", L"Declan_03", L"vPyro", L"xOmen_x", L"EchoingFalcon_GG",
+    L"xAsgard_x0", L"xGale_99", L"TheReal_Oliver", L"SilentWalker_21", L"Quinn_2006", L"q Ourea", L"Willow_03", L"LunarRanger",
+    L"vRaptor_", L"Scarlett_02", L"sCrest_04", L"xSpectre", L"TheReal_Wesley", L"Swiftly_Silas", L"Carter_07", L"SleepySpark_21",
+    L"oTether_x", L"Cyrus_15", L"vChaos_07", L"Vance_88", L"ItsJustAubrey", L"qValkyrie_04", L"sOsprey_x0", L"Logan_05",
+    L"SavageGale_", L"Jack_12", L"Benjamin_21", L"Promptly_Pierce", L"Rarely_Ryder", L"Aubrey_08", L"Kip_06", L"Tristan_22",
+    L"GrizzlyCrane_X", L"dZephyr_GG", L"Real_Owen", L"GoldenRanger_07", L"zClaw_", L"vSol_GG", L"oValhalla_07", L"xHelix_04",
+    L"vStyx_x", L"SaltyRidge_99", L"zSol_x0", L"QuietRunner_GG", L"Truly_Tyler", L"DarkJaguar_42", L"Kip_03", L"oHemera_",
+    L"LurkingReef_99", L"ToxicRidge_", L"SneakyTrooper", L"GrimCactus_X", L"Clearly_Colby", L"Cooper_2009", L"LuckyCondor_GG", L"IronWalker_GG",
+    L"Jaxon_2002", L"Isla_88", L"rStalker_04", L"SolarTrooper", L"Nova_x", L"iiTorrent_07", L"Kingston_23", L"Gavin_2001",
+    L"o Shard", L"zSiphon_99", L"z Pontus", L"FadedViper_99", L"GrimHeron_07", L"oOsprey_x", L"Orion_77", L"Reagan_TTV",
+    L"oJinx", L"Dalton_02", L"kSanctuary", L"Not_Brielle", L"Emilia_2010", L"Deftly_David", L"Skylar_04", L"EchoingSummit_99",
+    L"zAstro_99", L"CalmBandit_GG", L"Henry_2005", L"CrimsonPanda_42", L"qVandal_", L"Micah_2010", L"oGoliath_07", L"r Pontus",
+    L"dSol_07", L"iiTz_Dax", L"qSol_", L"ItsJustElizabeth", L"dTitan_07", L"Ava_2008", L"Colt_07", L"xStrobe_04",
+    L"Luna_YT", L"Jason_2009", L"Nathaniel_x0", L"Sofia_99", L"DustyKnight_07", L"Ronan_07", L"Tate_05", L"Emilia_2001",
+    L"q Frost", L"GrimBadger_99", L"Reagan_x0", L"ItsMe_Sebastian", L"WildFinch_77", L"SturdyGlacier", L"Naomi_05", L"dFlux_x0",
+    L"SavagePilot_42", L"HeyIts_Grace", L"qAbyss_GG", L"Hudson_TTV", L"rValkyrie_", L"dNexus_x", L"Boldly_Beau", L"o Onyx",
+    L"Nash_88", L"LurkingSpotter", L"sOsprey_x", L"Samuel_GG", L"Madelyn_2002", L"WildOtter_42", L"QuietCheetah_X", L"Adrian_2010",
+    L"Emma_23", L"zGlitch_99", L"s Raptor", L"vStasis_x", L"Only_Colton", L"Neatly_Noah", L"Sofia_TTV", L"Keenly_Knox",
+    L"Josiah_x", L"kSolace_07", L"Kingston_03", L"Evenly_Eden", L"sNova_x", L"Zane_14", L"LazyScout_42", L"Orion_11",
+    L"Sloane_x", L"iiTz_Holden", L"Zoey_2005", L"Delilah_23", L"SlickEmber", L"sLyric_04", L"Evan_01", L"Real_Piper",
+    L"zCipher_99", L"iiTz_Cameron", L"CrankyHawk_07", L"PrimalNomad_21", L"Asher_01", L"sFable_07", L"iiFrost_", L"TheReal_Zachary",
+    L"Brayden_2008", L"Real_Sadie", L"ArcticSeeker_", L"xStyx_x0", L"dEden_", L"vGlitch", L"Real_Rowan", L"Nathaniel_10",
+    L"Quinn_08", L"oVapor_GG", L"Cooper_77", L"oArcadia_x", L"William_11", L"Luke_07", L"Anthony_10", L"Brayden_FN",
+    L"vThalassa", L"Emmett_88", L"zOlympus_99", L"kWraith_x", L"xVerve_x", L"Tate_14", L"LuckyBeetle_", L"CobaltPickle_99",
+    L"GrimTrooper_X", L"xStrafe_99", L"ShadowBison", L"Real_Cameron", L"ShiftyCascade_", L"QuickMoth", L"Nora_14", L"Benjamin_06",
+    L"WildOtter_07", L"Emily_05", L"v Wraith", L"k Ourea", L"Colt_Plays", L"vScythe_x0", L"Eli_88", L"k Abyss",
+    L"sNomad_x0", L"rSolstice_07", L"Jackson_21", L"Sadie_2006", L"xGoliath", L"Santiago_TTV", L"Pierce_05", L"VelvetCheeto_GG",
+    L"TheReal_Dax", L"xOdyssey_", L"vObsidian_04", L"vTartarus", L"Hadley_TTV", L"SleekPirate_X", L"Dante_08", L"sZephyr_GG",
+    L"q Onyx", L"Beau_08", L"qLoom_x", L"Caleb_TTV", L"Daisy_23", L"Greatly_Grace", L"Keenly_Kaylee", L"rSovereign_07",
+    L"xLegacy_GG", L"Asher_x0", L"dMatrix_07", L"Kellan_2009", L"RustyWizard_21", L"TheReal_Jason", L"vVandal_", L"Liam_TTV",
+    L"xSpecter_GG", L"Flynn_99", L"iiTz_Felix", L"v Sol", L"ArcticCrane_42", L"dDaze_GG", L"Deeply_Declan", L"kFable_99",
+    L"WhoIsGemma", L"zChasm_x", L"Vance_2003", L"rZenon_99", L"dGlade_07", L"xArcane_x0", L"SturdyBeast_", L"SolarCrane_77",
+    L"Avery_2008", L"Elizabeth_x0", L"vStalker_x", L"CrankyBeacon", L"WhoIsPenelope", L"Kip_10", L"Elliott_21", L"MysticSurfer_GG",
+    L"qSlate_04", L"Beckett_2001", L"Quinn_88", L"vCipher_x0", L"Claire_x", L"qIgnite_GG", L"Eden_2003", L"vWarden",
+    L"q Dusk", L"ItsMe_Kai", L"Real_Mateo", L"Camden_21", L"xChaos_GG", L"ShiftyRhino", L"vEmpire_x", L"dBlaze_07",
+    L"Oliver_FN", L"iiTz_Tristan", L"qKrono", L"iiDusk_GG", L"Lane_08", L"oSpecter_99", L"qPhantom_x", L"TheReal_Carlos",
+    L"Simply_Sadie", L"WildVoyager_42", L"Briskly_Bodhi", L"oMystic_07", L"ItsJustElias", L"Carlos_2002", L"YoIts_Ruby", L"ShadowNomad_X",
+    L"xSniperWolf", L"Kayzo_YT", L"NoScopeNate", L"ToxicTurtle77", L"GhostRider_99", L"Zyphr", L"Frostbyte_TTV", L"LilJimmy2009",
+    L"SweatyMango", L"BuilderBob_42", L"Dr4gonSlay3r", L"CrankKing", L"NightOwlGG", L"Blitzkrieg_X", L"TacoTuesday88", L"PixelPanda",
+    L"MrBushCamper", L"ShadowStrike21", L"Vortexx", L"JustAFloss", L"CaptainCrunchy", L"TheRealDefault", L"OmegaWolf_", L"HeadshotHarry",
+    L"Sk8rBoi_14", L"CoolKid_Max", L"Lemonade_Jay", L"iiFlame", L"BananaBoat_7", L"KingKaiz", L"NoobMaster_69", L"Mystic_Ninja",
+    L"Turbo_Tom", L"LlamaDrama22", L"xXSlayerXx", L"Raptor_GG", L"Ruby_Rose", L"EpicGamer2010", L"ChillVibes_", L"Moonwalker88",
+    L"Crypt1c", L"ZeroGravity_", L"BigChungus_44", L"Fl1ckGod", L"SilentAssassin", L"SunnyDayz", L"Jaxon_Plays", L"OG_Tilted",
+    L"Bacon_Bits99", L"WhyNoW1n", L"Sonic_Boom7", L"Kr4ken", L"FreshPrince_", L"GoldenGoose23", L"StormChaser_X", L"DabOnEm2018",
+    L"Cactus_Jack11", L"Mav3rick_", L"PotatoAim", L"LuckyLoot", L"Nova_Strike", L"AquaMan_09", L"Glitchy_TV", L"DeltaForce_7",
+    L"SpicyNugget", L"TiltedTom_", L"Wolfie_x0", L"ShotgunSally", L"Bl4zeRunner", L"FuzzyPickles", L"Vexxed", L"MrLoot_Llama",
+    L"Cheeto_Dust4", L"Phantom_Ace", L"Ty_The_Guy", L"NinjaTurtl3", L"BlueBerry_Pie", L"Zapdos_99", L"ProBuilder_Z", L"SnipeyMcSnipe",
+    L"Kenzo_YT", L"HypeTrain42", L"Rocket_Rex", L"IceColdKilla", L"Jumpman_23", L"Cosmic_Kitty", L"Dusty_Divot8", L"HungryHippo_",
+    L"Echo_Six", L"Wildcat_Wes", L"Peely4Life", L"SlurpJuice_", L"Rookie_Ray", L"AimAssist_Andy", L"Groot_Gamer", L"Lazer_Tag88",
+    L"CrispyChicken_", L"MidnightMoss", L"Viper_Venom", L"Daisy_Duke07", L"TheSaltyOne", L"Bolt_Action_Bri", L"Panda_Express", L"KiloWatt_",
+    L"SweetChinMusic", L"Juno_x", L"RetailRowRat", L"xTrickShotx", L"Mango_Mike12", L"FlossBoss3000", L"Zeke_The_Freak", L"Pancake_Pete",
+    L"Atomic_Annie", L"Shifty_Sam", L"CloudSurfer_", L"Tomatohead_Tim", L"BrickByBrick", L"Rage_Quit_Ray", L"Nebula_Nick", L"Kaylee_Plays",
+    L"Brandon_2004", L"xKryptic_", L"ItsJustLucas", L"zVelo", L"Tyl3r_05", L"MasonPlays_", L"iiTz_Connor", L"Not_Dylan",
+    L"logan_smith06", L"Aiden_x", L"Caleb_YT", L"xX_Hunter_Xx", L"Noah_2005", L"Ethan_GG", L"Liam_04", L"Jayden_99",
+    L"Karter_x", L"Owen_Plays", L"Gavin_07", L"Carter_23", L"Wyatt_TTV", L"Luke_14", L"Jack_x0", L"Julian_03",
+    L"Levi_GG", L"Isaac_2006", L"Gabriel_x", L"Anthony_11", L"Lincoln_08", L"Jaxon_05", L"Asher_YT", L"Christopher_98",
+    L"Andrew_x", L"Theodore_07", L"Caleb_12", L"Ryan_2003", L"Nathan_GG", L"Adrian_04", L"Christian_x", L"Maverick_06",
+    L"Colton_99", L"Elias_TTV", L"Aaron_05", L"Eli_Plays", L"Landon_21", L"Jonathan_02", L"Nolan_x", L"Hunter_08",
+    L"Cameron_YT", L"Connor_15", L"Santiago_04", L"Jeremiah_x", L"Ezekiel_07", L"Angel_99", L"Roman_GG", L"Easton_06",
+    L"Miles_x", L"Robert_2001", L"Jameson_05", L"Nicholas_19", L"Greyson_TTV", L"Cooper_03", L"Ian_Plays", L"Carson_x",
+    L"Axel_08", L"Jaxson_10", L"Dominic_04", L"Leonardo_x", L"Luca_GG", L"Austin_2002", L"Jordan_23", L"Adam_06",
+    L"Xavier_YT", L"Jose_99", L"Jace_x", L"Everett_07", L"Declan_05", L"Evan_Plays", L"Kayden_11", L"Parker_x",
+    L"Wesley_04", L"Kai_TTV", L"Brayden_08", L"Bryson_99", L"Weston_x", L"Jason_2003", L"Emmett_GG", L"Sawyer_06",
+    L"Silas_x", L"Bennett_05", L"Brooks_14", L"Micah_YT", L"Damian_02", L"Harrison_x", L"Waylon_07", L"Ayden_99",
+    L"Vincent_GG", L"Ryder_04", L"Kingston_x", L"Rowan_08", L"George_2005", L"Luis_17", L"Chase_TTV", L"Cole_03",
+    L"Nathaniel_x", L"Zachary_06", L"Ashton_Plays", L"Braxton_99", L"Gael_x", L"Tyler_2002", L"Bentley_07", L"Camden_GG",
+    L"Beau_04", L"Gavin_x", L"Kaden_12", L"Max_YT", L"Matteo_05", L"Carlos_98", L"Kaiden_x", L"Elliott_06",
+    L"Blake_TTV", L"Tristan_03", L"Grant_x", L"Tanner_08", L"vPulse", L"zStrafe", L"xClaw_", L"iiVortex",
+    L"oSnipez", L"xVenom_99", L"zKarma", L"v Astro", L"xPhaze_", L"ii Frost", L"oHavoc", L"zRelic",
+    L"vzephyr", L"x Apex", L"iiMirage", L"oCipher", L"zBane_", L"vKrono", L"xOnyx_", L"ii Jinx",
+    L"oSpectre", L"zSurge", L"vMystic", L"xRogue_04", L"iiTitan", L"oWraith", L"zEnigma", L"vBlaze",
+    L"xDusk_", L"iiZenith", L"oQuake", L"zDraco", L"vFlux", L"xNexus_", L"iiPyro", L"oTalon",
+    L"zAether", L"vSolace", L"xReaper_99", L"iiValkyrie", L"oPhantom", L"zGoliath", L"vSynergy", L"xObsidian",
+    L"iiTempest", L"oVanguard", L"zAbyss", L"vCatalyst", L"xEclipse_", L"iiHarbinger", L"oNomad", L"zOutlaw",
+    L"vParadox", L"xRenegade", L"iiSovereign", L"oWarden", L"zZealot", L"vHorizon", L"xMiracle_", L"iiOdyssey",
+    L"oPinnacle", L"zRadiance", L"vSanctuary", L"xValor_", L"iiVortex_", L"oLegacy", L"zEmpire", L"vDynasty",
+    L"xTrinity", L"iiIllusion", L"oDestiny", L"zEternity", L"vInfinity", L"xHarmony", L"iiSerenity", L"oTranquil",
+    L"zHalcyon", L"vEuphoria", L"xBliss_", L"iiNirvana", L"oParadise", L"zUtopia", L"vArcadia", L"xEden_",
+    L"iiAvalon", L"oZion", L"zOlympus", L"vValhalla", L"xAsgard_", L"iiTartarus", L"oStyx", L"zLethe",
+    L"vErebus", L"xNyx_", L"iiHemera", L"oAether", L"zChaos", L"vChronos", L"xAnanke_", L"iiPhanes",
+    L"oNesoi", L"zOurea", L"vPontus", L"xThalassa", L"iiUranus", L"oGaia", L"zCoeus", L"vCrius",
+    L"xHyperion", L"iiIapetus", L"oOceanus", L"zPhoebe", L"vRhea", L"xTethys", L"iiTheia", L"oThemis",
+    L"ItsKev_", L"Not_Marcus", L"WhoIsDev", L"Just_Tariq", L"YoIts_Sam", L"Real_Dante", L"Im_Kobe", L"HeyIts_Trey",
+    L"Only_Malik", L"TheReal_CJ", L"ItsMe_Zack", L"DefNot_Seth", L"Actually_Shane", L"Basically_Ben", L"Mostly_Matt", L"Simply_spencer",
+    L"Purely_Paul", L"Truly_Travis", L"Honestly_Hank", L"Frankly_Frank", L"Clearly_Clark", L"Merely_mark", L"Solely_scott", L"Wholly_will",
+    L"Fully_fred", L"Totally_todd", L"Entirely_eric", L"Utterly_uri", L"Deeply_dan", L"Greatly_greg", L"Highly_hal", L"Hugely_hugh",
+    L"Vast_victor", L"Wide_wade", L"Broad_brad", L"Long_lance", L"Tall_trent", L"High_heath", L"Deep_drew", L"Low_lyle",
+    L"Short_shawn", L"Small_saul", L"Tiny_timmy", L"Mini_mike", L"Micro_mack", L"Nano_ned", L"Pico_pete", L"Femto_finn",
+    L"Atto_alec", L"Zepto_zane", L"Yocto_yuri", L"Kilo_kyle", L"Mega_miles", L"Giga_gabe", L"Tera_theo", L"Peta_phil",
+    L"Exa_evan", L"Zetta_zack", L"Yotta_yale", L"Alpha_alex", L"Beta_blake", L"Gamma_grant", L"Delta_dean", L"Epsilon_eli",
+    L"Zeta_zeke", L"Eta_ethan", L"Theta_theo", L"Iota_ian", L"Kappa_kurt", L"Lambda_luke", L"Mu_mark", L"Nu_nate",
+    L"Xi_xander", L"Omicron_omar", L"Pi_peter", L"Rho_ryan", L"Sigma_seth", L"Tau_troy", L"Upsilon_uri", L"Phi_paul",
+    L"Chi_chad", L"Psi_percy", L"Omega_owen", L"Ruby_04", L"Chloe_Plays", L"Mia_x0", L"Zoe_YT", L"Lily_2005",
+    L"Hannah_GG", L"Emma_06", L"Olivia_x", L"Ava_TTV", L"Sophia_03", L"Isabella_99", L"Amelia_x", L"Evelyn_07",
+    L"Abigail_Plays", L"Harper_04", L"Emily_x0", L"Elizabeth_YT", L"Avery_08", L"Sofia_GG", L"Ella_2006", L"Madison_x",
+    L"Scarlett_05", L"Victoria_TTV", L"Aria_02", L"Grace_x", L"B4dger_01", L"W0lf_Pack99", L"F4lcon_Punch", L"Sn4ke_Eyes7",
+    L"T1ger_Blood", L"Sh4rk_Bite", L"P4nther_x", L"C0bra_Kai88", L"V1per_Strike", L"H4wk_Eye04", L"E4gle_Soar", L"R4ven_Claw",
+    L"Cr0w_Bar", L"Ow1_Night", L"D0ve_Peace", L"Sw4n_Song", L"G00se_Chase", L"D_u_c_k_y", L"Dr4ke_06", L"G4nder_x",
+    L"H3n_House", L"R00ster_99", L"Ch1ck_Pea", L"P3acock_x", L"T_u_r_k_e_y", L"Qu4il_Man", L"Gr0use_05", L"Ph3asant_x",
+    L"P4rtridge", L"P1geon_Toe", L"Sp4rrow_07", L"F1nch_x", L"R0bin_Hood", L"Bl_u_e_Jay", L"C4rdinal_99", L"C4nary_Yellow",
+    L"P4rrot_Bay", L"M4caw_x", L"C0ckatoo_04", L"B_u_d_g_i_e", L"L0ve_Bird", L"L0rikeet_x", L"C0nure_06", L"C4ique_99",
+    L"P1onus_x", L"P0icephalus", L"Am4zon_05", L"Gr3y_Parrot", L"Ec1ectus_x", L"K4kapo_08", L"K3a_Bird", L"K4ka_99",
+    L"T0ucan_Sam", L"H0rnbill_x", L"W0odpecker", L"B4rbet_04", L"H0neyguide", L"J4camar_x", L"P_u_f_f_bird", L"Bee_E4ter",
+    L"R0ller_06", L"K1ngfisher", L"M0mot_x", L"T0dy_99", L"H0opoe_05", L"Tr0gon_x", L"Qu3tzal_07", L"M0usebird",
+    L"C_u_c_k_o_o", L"R0adrunner", L"An1_Bird", L"T_u_r_a_c_o", L"Ostr1ch_x", L"Rh3a_99", L"C4ssowary", L"Em_u_04",
+    L"K1wi_Fruit", L"T1namou_x", L"P3nguin_06", L"A1batross", L"P3trel_99", L"Sh3arwater", L"St0rm_Petrel", L"D1ving_Petrel",
+    L"Gr3be_x", L"Fl4mingo_05", L"Tr0picbird", L"P3lican_08", L"G4nnet_x", L"B0oby_Trap", L"C0rmorant", L"Sh4g_Carpet",
+    L"Fr1gatebird", L"Anhinga_x", L"D4rter_99", L"H3ron_04", L"Egr3t_x", L"B1ttern_06", L"St0rk_Delivery", L"Ib1s_x",
+    L"Sp0onbill", L"Shoeb1ll_99", L"H4mmerkop", L"Cr4ne_Game", L"L1mpkin_x", L"Tr_u_m_p_e_t", L"R4il_Road", L"Cr4ke_05",
+    L"C0ot_x", L"M0orhen_07", L"Sw4mphen", L"F1nfoot_x", L"S_u_n_grebe", L"K4gu_99", L"S_u_n_bittern", L"S3riema_x",
+    L"B_u_s_t_a_r_d", L"B_u_t_t_o_n", L"Pl4ins_Wander", L"S3ed_Snipe", L"Sh3athbill", L"St0ne_Curlew", L"Oysterc4tch", L"Ibisb1ll_x",
+    L"St1lt_04", L"Av0cet_99", L"Pl0ver_x", L"L4pwing_06", L"P4inted_Snipe", L"J4cana_x", L"S4ndpiper", L"Sn1pe_Hunt",
+    L"W0odcock_05", L"G0dwit_x", L"C_u_r_l_e_w", L"Wh1mbrel_99", L"Sh4nk_08", L"T4ttler_x", L"T_u_r_n_stone", L"K_n_o_t_04",
+    L"S4nderling", L"D_u_n_l_i_n", L"St1nt_x", L"P_h_a_l_a_r", L"Cr4b_Plover", L"Pr4tincole", L"C0urser_99", L"Sk1mmer_x",
+    L"G_u_l_l_06", L"K1ttiwake", L"T3rn_Around", L"N0ddy_x",
+};
+static constexpr int32_t NumBotNames = static_cast<int32_t>(sizeof(BotNames) / sizeof(BotNames[0]));
+
+// A team set: each team once, in ascending order (the first is the lowest team).
+static void AddTeam(TArray<uint8_t>& Teams, uint8_t Team)
 {
-    std::unique_ptr<FCoreAthenaBotManager> Instance;
-    // Core's native the latent action manager resumes a finished background load with (AddAsyncLoadHandler).
-    UFunction* AsyncLoadCompleteFunction = nullptr;
-    // How long the next bot waits for its look to finish loading before it comes in anyway (what's missing then loads in
-    // its spawn), and how many bots' looks load ahead.
-    constexpr float LoadoutLoadTimeout = 6.0f;
-    constexpr int32_t LoadoutsAhead = 3;
-
-    // The bots each player eliminated (their match results add them), and the bot pawns the game itself sent kill quest
-    // events for, with each event's type.
-    TArray<TPair<TWeakObjectPtr<AFortPlayerStateAthena>, int32_t>> BotKills;
-    TArray<TPair<TWeakObjectPtr<UObject>, uint8_t>> NativeKillTargets;
-
-    // Core's bot names: player-like tags (8.30 names a bot from its customization loadout, else "Bot": AFortAthenaAIBotController's
-    // 0xD49760; 21.40 picks from a name list, AssignDisplayName). Each match deals them out shuffled, none twice.
-    const wchar_t* const BotNames[] = {
-        L"Entirely_Eva", L"Leo_x", L"VelvetNinja_GG", L"Christopher_2008", L"vRogue_99", L"xThalassa_x", L"Tate_2009", L"zLegacy",
-        L"SolarSurfer_77", L"zTether_GG", L"Christopher_12", L"qStatic_99", L"VelvetGale_X", L"Christopher_08", L"YoIts_Jonathan", L"zSol_99",
-        L"xSentry_GG", L"zVibe_x0", L"iiOsprey_04", L"dZealot_", L"Kinsley_23", L"Ronan_2007", L"CosmicHeron_21", L"EchoingChaser_99",
-        L"LunarHornet_", L"oStalker_x0", L"kZenith_GG", L"r Fervor", L"qInfinity_99", L"zFable_x", L"kSentry_GG", L"EmeraldRunner_42",
-        L"Rowan_YT", L"dZion", L"DarkTitan_GG", L"TwistedChaser_07", L"qEden_x0", L"vBane_", L"HeyIts_Ezekiel", L"Nico_23",
-        L"WildCheetah_21", L"Eliana_06", L"Cameron_14", L"DefNot_Kinsley", L"SwiftBandit", L"Ruby_03", L"Benjamin_14", L"LurkingRelic_42",
-        L"Atticus_05", L"dSiphon_x", L"rReverie_07", L"vAsgard_07", L"rVortexx_x", L"zWarden_", L"HeyIts_Beckett", L"Jason_10",
-        L"LuckyFinch", L"TheReal_Claire", L"DefNot_Preston", L"Highly_Harrison", L"Nova_2007", L"iiHarbinger_07", L"Declan_2003", L"Theodore_2001",
-        L"YoIts_Eli", L"Quinn_05", L"kFringe_x", L"LurkingMarten_X", L"Wesley_FN", L"rPyro_99", L"Grayson_02", L"Callum_14",
-        L"Blake_14", L"Eleanor_02", L"Olivia_04", L"DefNot_Christian", L"Violet_14", L"Kayden_12", L"xThalassa_04", L"SmokyVortex_99",
-        L"Not_Isabella", L"dChasm", L"Isaac_15", L"SubtlePirate_99", L"Calmly_Camden", L"rTether_99", L"LazySamurai_X", L"GildedSentry_",
-        L"Not_Tessa", L"kVertex_x", L"Rhett_23", L"ShiftyQuiver_42", L"Jaxon_02", L"q Nexus", L"Real_Penelope", L"SolarVoyager_99",
-        L"zSanctuary_x0", L"Evelyn_99", L"Shane_08", L"GoldenSamurai_X", L"Clearly_Callum", L"VibrantBison_X", L"kPinnacle_GG", L"iiTorrent_GG",
-        L"qTether_04", L"Evenly_Emily", L"oZenith_x0", L"John_12", L"Olivia_2007", L"RapidCheeto_X", L"Aria_06", L"CopperRunner_42",
-        L"iiParadox_99", L"HeyIts_Eden", L"dChronos_x0", L"FuzzyPanda", L"iiSpecter_GG", L"Mila_15", L"sKairo_x", L"rCrest_99",
-        L"Joseph_77", L"Roman_2001", L"Colton_11", L"zVandal_x", L"Isabella_Plays", L"zVortex_x0", L"ItsMe_Josiah", L"FuzzySparrow_42",
-        L"ItsJustEverett", L"kSable_07", L"r Avalon", L"vStatic_GG", L"oGale", L"sOmen_", L"xMatrix_99", L"CobaltBeetle_42",
-        L"kSentry_x", L"Naomi_2001", L"Zane_01", L"Solely_Silas", L"rBane", L"PolarCanyon_21", L"Brock_09", L"vSurge_04",
-        L"Zoey_06", L"Solely_Sawyer", L"QuickNomad_21", L"sRelic_x", L"kZenon_99", L"rStrobe_x", L"zStalker_x0", L"DefNot_Gunner",
-        L"rCinder_x", L"zVigil_07", L"Ruby_23", L"Dalton_2003", L"SilverRebel_77", L"Jayden_2009", L"iiEmber_99", L"FrostyFox_77",
-        L"vHemera_GG", L"Santiago_FN", L"Ashton_77", L"Entirely_Elias", L"SilverNinja_77", L"LuckyReef_07", L"sEternity_GG", L"ChillCanyon_X",
-        L"Merely_Michael", L"iiHaze_GG", L"rAether_x", L"Declan_2006", L"Jaxon_2006", L"BrazenScout_X", L"kUtopia", L"MightyWalker_07",
-        L"Deftly_Dawson", L"iiTz_Trace", L"Nora_2006", L"CosmicBeacon_X", L"MysticBandit", L"zVandal_x0", L"ItsJustNova", L"WildGale_GG",
-        L"Pierce_2009", L"oCosmo_99", L"Justly_Joshua", L"Nathaniel_15", L"DustyWaffle_07", L"Jacob_2002", L"Harrison_2004", L"SaltyDrifter_42",
-        L"oChaos_99", L"Theodore_15", L"Clara_TTV", L"NobleGale_X", L"Atticus_08", L"kNyx_GG", L"Aubrey_02", L"SturdyHornet_21",
-        L"Brooke_2002", L"VibrantMango_", L"vLegacy_x0", L"Isaiah_x", L"oNebula_04", L"sAstral_x", L"xCobalt_GG", L"vValhalla_x0",
-        L"rMiracle_07", L"Aubrey_77", L"AmberHawk_77", L"Greatly_Gael", L"kAether_", L"sSentry_GG", L"Kingston_2001", L"xVector_99",
-        L"Sophia_2002", L"qPhantom_04", L"kVertex_", L"ArcticBiscuit_42", L"ItsJustEleanor", L"Vance_2006", L"dOsprey_GG", L"SleekChaser_",
-        L"Vincent_2004", L"Matthew_06", L"kStyx_GG", L"Eden_2002", L"sParadise_07", L"oEuphoria", L"Waylon_15", L"LiquidBeacon",
-        L"DarkSurfer_", L"zArcadia_x0", L"Cole_07", L"qPinnacle_GG", L"Just_Abigail", L"Teagan_12", L"Evenly_Eliana", L"Cyrus_21",
-        L"SturdySpark_42", L"DefNot_Kaiden", L"xInfinity_07", L"Aurora_TTV", L"Avery_14", L"oRune_07", L"Brooks_03", L"DefNot_Kyler",
-        L"rAura_x0", L"iiTz_Kellan", L"SleekBeast_42", L"dAsgard_", L"Heath_TTV", L"Reid_2002", L"iiHelix_", L"Leo_10",
-        L"vValkyrie_04", L"Reagan_04", L"CrankyCheetah_", L"TimberWarden_GG", L"dLethe_07", L"Not_Pierce", L"dSiphon_04", L"BrazenWarden_GG",
-        L"Merely_Mia", L"vWraith_x", L"Ridge_2006", L"Jason_2006", L"Ezra_TTV", L"s Haze", L"vStyx_x0", L"Deeply_Dylan",
-        L"dRavage_x0", L"IronAnvil_07", L"SleekRobin_21", L"rKrono_99", L"rTartarus_x0", L"ItsJustOwen", L"Real_Stella", L"BrazenSentry_77",
-        L"kDawn_GG", L"IronGuardian", L"oMiracle_99", L"RapidWarden_99", L"Waylon_FN", L"Ezekiel_2001", L"Isabella_02", L"Jackson_x0",
-        L"FierceVault_99", L"Entirely_Emery", L"Fiona_88", L"Jason_YT", L"VelvetRider_21", L"Grant_23", L"zFrost_99", L"sVerve_04",
-        L"xPhase_x0", L"iiSanctuary_GG", L"Rarely_Rowan", L"iiAbyss_07", L"rReverie_", L"Serenity_2001", L"Ella_15", L"Ivy_2005",
-        L"Hazel_23", L"vClaw_99", L"Delilah_99", L"Sadie_GG", L"Not_Rowan", L"Jaxon_12", L"dPhanes_04", L"GildedGunner_77",
-        L"Gabriel_2010", L"dStrobe_04", L"Ryder_14", L"zRaptor_x0", L"xErebus_GG", L"kNova", L"qShard_x", L"QuietPanther",
-        L"Jameson_10", L"xOrigin_99", L"Jaxon_15", L"NobleCheeto", L"Entirely_Ellie", L"xAvalon_GG", L"kZephyr_07", L"Kip_12",
-        L"ScarletOtter", L"Joshua_22", L"qFable_GG", L"xRelic_07", L"x Prism", L"Vance_2005", L"oRaptor_99", L"FierceCookie_99",
-        L"Camden_FN", L"iiKrono_x", L"kEcho_GG", L"qInfinity_GG", L"BrazenEcho_99", L"Ronan_Plays", L"NeonSamurai_07", L"SubtleSparrow_77",
-        L"iiSnipez_07", L"Abigail_2007", L"Dylan_22", L"dOmen_07", L"Anthony_88", L"Garrett_Plays", L"FierceViper_X", L"ShiftyBiscuit_GG",
-        L"Lily_YT", L"Eleanor_12", L"Madison_07", L"FadedRover_X", L"xKrono_99", L"Nolan_FN", L"PrimalRider_77", L"RowdyMoose",
-        L"Hunter_05", L"ToxicCanyon_", L"Isabella_10", L"Ryan_Plays", L"EmeraldHawk", L"qHalo", L"dCortex_x", L"ItsJustSummer",
-        L"rCortex_", L"dSable_x", L"Not_Ozzie", L"SneakyRhino_07", L"kAstral_", L"BleakMonk_42", L"dChronos_GG", L"Wildly_William",
-        L"Only_Eleanor", L"Bennett_2007", L"Ryder_22", L"Brody_FN", L"dClaw", L"Julia_07", L"oTorrent_GG", L"kStalker_x",
-        L"Trace_11", L"iiTz_Jackson", L"iiTartarus_99", L"Liam_2002", L"qRadiance_04", L"Flynn_x", L"LuckyOsprey_", L"xAether_GG",
-        L"Autumn_2009", L"rOnyx_", L"Garrett_02", L"ii Zephyr", L"sHalcyon_99", L"CopperSpark_GG", L"zTether", L"TimberWarden_99",
-        L"Elliott_2005", L"Daisy_11", L"kPhase_07", L"Christopher_GG", L"YoIts_Rhys", L"StormyMoose_77", L"sNirvana_04", L"Santiago_02",
-        L"Hunter_06", L"Briggs_04", L"rAstral_99", L"iiVigil_04", L"dTether_99", L"kSol_x", L"s Sol", L"Bentley_09",
-        L"QuickSentry_42", L"Hunter_2002", L"vTempest_x", L"iiStasis_07", L"rRadiance_x0", L"Only_Caleb", L"Atticus_YT", L"DriftingValley_X",
-        L"CalmWaffle_99", L"rPulse", L"Micah_2004", L"Mostly_Madelyn", L"iiVandal_x0", L"xBlaze_GG", L"HeyIts_Jack", L"BleakColossus_42",
-        L"rZephyr_07", L"Zachary_2009", L"Ava_05", L"LurkingVault_GG", L"Luna_2005", L"sPinnacle_x", L"vOurea", L"TimberPanther_21",
-        L"Ryder_2006", L"Hudson_2009", L"vTriton_GG", L"Sadie_03", L"rAbyss_x0", L"CrankyRover_42", L"Brody_02", L"oDrift_x0",
-        L"WildArrow_07", L"Evan_21", L"QuietCondor_42", L"Honestly_Holden", L"BriskPilot_21", L"Ellis_04", L"xHemera_x", L"GildedSparrow_99",
-        L"kMystic_07", L"Real_Kaiden", L"xNexus_07", L"ii Ignite", L"CalmCobra_21", L"Logan_x0", L"ArcticSpark_07", L"ItsJustEzra",
-        L"ItsJustGage", L"PaleHeron_07", L"Callie_2010", L"WildHornet_X", L"sSovereign_", L"xKestrel_", L"Evenly_Emilia", L"ArcticMammoth_21",
-        L"TwistedMoth_21", L"Emmett_2002", L"Atticus_2003", L"SmokyVoyager_07", L"dOurea_99", L"Jack_2009", L"Vincent_2003", L"PolarGale_21",
-        L"Purely_Paisley", L"Everly_x0", L"Wyatt_11", L"SolarBlizzard_21", L"August_11", L"Christian_04", L"qSurge_x", L"SleekRider_77",
-        L"Gabriel_01", L"ItsJustElena", L"qSiphon_99", L"Aurora_07", L"xArcadia_99", L"dSolstice_", L"iiAero_04", L"Ian_09",
-        L"LuckyPirate_GG", L"rChaos_07", L"sAvalon_x", L"Braxton_2002", L"rThalassa_GG", L"xExile_07", L"iiSpectre_99", L"Entirely_Elijah",
-        L"dAvalon_", L"dBane", L"Jason_11", L"PrimalWalker_21", L"iiLoom_GG", L"VelvetHeron_21", L"Only_Cameron", L"VelvetWeasel_07",
-        L"zCobalt", L"sKrono_x0", L"sAegis_x0", L"Kyler_15", L"rKrono_07", L"ArcticEmber_X", L"iiZest_07", L"Honestly_Hudson",
-        L"qSol_04", L"xHarbinger_07", L"rGoliath_", L"qNomad_99", L"Wholly_Wesley", L"VividSniper_", L"kCosmos_04", L"Just_Isaiah",
-        L"zStalker", L"PaleFlare_77", L"ObsidianAnvil", L"BrightBeacon_X", L"BrightRelic_", L"Lane_14", L"rEternity_07", L"sPhantom",
-        L"rVigor_", L"Sienna_x", L"Wildly_Wyatt", L"GrizzlyMango_77", L"HeyIts_Zachary", L"Clearly_Colt", L"Cole_YT", L"rVanguard_07",
-        L"Brock_TTV", L"BrazenDrifter_", L"Harrison_09", L"SubtleMonk_77", L"SubtleGolem", L"GildedMoose_GG", L"IronPirate_77", L"sCatalyst_x0",
-        L"qErebus_x", L"CrankyRider_99", L"SleepyCrag_99", L"sPulse_99", L"qHavoc_04", L"xStalker_99", L"zCatalyst_99", L"Avery_GG",
-        L"Leo_09", L"WickedCougar_", L"GrizzlyCactus", L"StaticWeasel_GG", L"iiSanctuary_99", L"sGlade_", L"xSol", L"xRenegade_",
-        L"kOmen_", L"x Strafe", L"iiTz_Kip", L"Gael_05", L"Not_Ryder", L"Jasper_15", L"Clara_05", L"ObsidianRobin_",
-        L"xCatalyst_x", L"ItsMe_Ashton", L"Brock_2003", L"Evan_2003", L"iiVortexx_x0", L"vSerenity_", L"Benjamin_x0", L"Not_Faith",
-        L"dNyx", L"Rapidly_Roman", L"Hadley_2007", L"kRift_GG", L"iiGlade_99", L"NeonPilot", L"rMiracle_99", L"Silas_Plays",
-        L"Not_Nova", L"ToxicSurfer_42", L"LunarGunner_", L"rVapor_x0", L"Reagan_2002", L"Mia_2010", L"ArcticSeeker_X", L"Swiftly_Santiago",
-        L"sLoom", L"FadedMoth_X", L"Enzo_GG", L"GrizzlySentry_21", L"Crisply_Chase", L"dArcadia_x", L"Purely_Parker", L"SubtleRunner_77",
-        L"SmokyHunter", L"iiSlate_x0", L"Wholly_Weston", L"YoIts_Hunter", L"oChronos_", L"Miles_2002", L"ItsMe_Wesley", L"SleepyBandit_21",
-        L"David_01", L"xRelic", L"Milo_22", L"Emily_2001", L"xEden_x0", L"Gage_12", L"IronPirate_X", L"Maverick_11",
-        L"x Dawn", L"Faith_06", L"Abigail_2004", L"Softly_Serenity", L"George_88", L"PrimalAnvil_77", L"oOurea_04", L"TimberMammoth_GG",
-        L"dOutlaw_", L"zBane_GG", L"Mackenzie_2003", L"sTempest_x", L"rSerenity_04", L"Everly_06", L"dZealot_99", L"QuietBiscuit_07",
-        L"iiTz_Leo", L"Knox_2001", L"WhoIsCamden", L"kZenith", L"rLyric_", L"LunarBiscuit", L"Cooper_YT", L"CrimsonRidge_21",
-        L"rCipher_", L"Kellan_21", L"Vance_04", L"ShiftyCrag_99", L"rDawn_07", L"WildRunner_X", L"Lincoln_77", L"ItsJustOzzie",
-        L"oTalon_x0", L"Not_Willow", L"Bentley_2008", L"BleakBiscuit_99", L"IronRebel_", L"sInfinity_99", L"Merely_Miles", L"Dante_GG",
-        L"ItsJustBeckett", L"rProwl_x", L"FadedRider_77", L"ShiftyBandit_21", L"rJinx_x0", L"xLyric_07", L"Matteo_2003", L"dDawn_x0",
-        L"NobleCobra_42", L"sScythe_x", L"George_15", L"BriskBeacon_21", L"Real_Melanie", L"oJinx_07", L"SolarValley_X", L"RapidRobin_GG",
-        L"v Lyric", L"Holden_2009", L"Aurora_15", L"oApex_99", L"Calmly_Clara", L"iiTz_Max", L"Santiago_14", L"ShadowWarden_GG",
-        L"rStatic_99", L"vSolstice_99", L"VividSurfer_GG", L"Dax_12", L"Greatly_Gavin", L"ObsidianSpark_", L"iiAnanke_GG", L"zNexus_x",
-        L"Sebastian_2004", L"TwistedBadger_", L"kGoliath_", L"Aiden_TTV", L"LunarQuiver_X", L"Chloe_2001", L"Miles_77", L"Josiah_09",
-        L"WickedMoth_77", L"Gladly_Garrett", L"xClaw_GG", L"Mostly_Mackenzie", L"Enzo_21", L"Mateo_23", L"iiLethe_04", L"YoIts_Sawyer",
-        L"NobleMango_77", L"Maverick_08", L"BleakCobra_99", L"HollowHornet_21", L"Callie_TTV", L"oVapor_x", L"oDraco_07", L"Colby_06",
-        L"Ryan_2002", L"YoIts_Lincoln", L"Ozzie_15", L"Kaden_x", L"rFrost_04", L"David_2006", L"Delilah_09", L"Noah_2001",
-        L"x Drift", L"kEclipse_04", L"Just_Nico", L"Santiago_03", L"Just_Matthew", L"Brooks_2006", L"Hudson_2007", L"ShadowMonk_99",
-        L"QuietMonk_GG", L"Fiona_Plays", L"Hayes_2002", L"QuietGuardian_42", L"Not_Tate", L"GildedHarbor_", L"xDestiny", L"WickedOsprey_21",
-        L"Just_Zoey", L"Warmly_William", L"DustyCougar_07", L"ShiftyPickle_GG", L"zTranquil_07", L"oEcho_04", L"Jasper_07", L"vTitan_GG",
-        L"iiTz_Lincoln", L"Kaden_22", L"Christian_21", L"dStatic_04", L"Tanner_2003", L"rNirvana_GG", L"Luke_04", L"GoldenCookie_",
-        L"FrostyNomad_42", L"HeyIts_Thomas", L"Briskly_Beau", L"Gage_15", L"xPontus_", L"Luna_22", L"Spencer_2004", L"DarkVoyager_07",
-        L"sTalon_04", L"Lydia_2005", L"zTorque_07", L"zDraco_99", L"Sadie_2002", L"Oliver_03", L"dSentry_07", L"CobaltWaffle_07",
-        L"qVibe_x0", L"DefNot_Xavier", L"RowdyRhino_", L"oOdyssey_04", L"oOsprey_07", L"Rarely_Ronan", L"zCinder_GG", L"GrizzlyRebel_77",
-        L"Softly_Sofia", L"sNyx_x", L"rTitan_04", L"iiVandal_x", L"GhostRanger_99", L"sTitan_GG", L"qBane", L"YoIts_Cameron",
-        L"o Phase", L"MellowRidge_77", L"dGlade", L"Just_Roman", L"WhoIsNolan", L"dFringe_x0", L"Faith_2006", L"Trace_22",
-        L"oSable_04", L"sAstro_07", L"Pierce_2003", L"Matthew_15", L"dDraco_04", L"YoIts_Delilah", L"FuzzyOsprey_07", L"Jett_08",
-        L"vValkyrie_", L"iiCrest_x", L"Micah_04", L"Micah_22", L"vVertex_99", L"Vividly_Vivian", L"vStrobe_GG", L"Reagan_2007",
-        L"Landon_04", L"r Vandal", L"dTorque_04", L"vRavage_x0", L"LazyDrifter_42", L"iiShard", L"vLoom_", L"TimberOtter_77",
-        L"SmokyNinja_42", L"Kip_FN", L"BrightSniper", L"LiquidCanyon_77", L"Luna_2003", L"Santiago_07", L"zSentry_07", L"dDestiny_",
-        L"zStrobe_x", L"IronSparrow_GG", L"z Siphon", L"TwistedRover_GG", L"iiTz_Tate", L"dAstro_x0", L"Faith_88", L"Autumn_05",
-        L"qTempest_x0", L"ToxicRelic_42", L"QuickRover_", L"iiArcane", L"Jonathan_01", L"dGlade_x0", L"Ian_GG", L"Joshua_77",
-        L"Brock_88", L"Hudson_99", L"dValhalla_x0", L"Micah_02", L"Just_Ellis", L"Callum_2009", L"SubtleHeron_GG", L"vStrafe_GG",
-        L"Matteo_GG", L"Matteo_99", L"MightyPilot_GG", L"Sullivan_14", L"iiOrigin_04", L"David_2002", L"vSiphon_04", L"SubtleBeast_21",
-        L"kSerenity_07", L"GoldenGolem", L"WildChaser_99", L"Angel_2004", L"vSol", L"Rowan_2003", L"Julian_05", L"DriftingNomad_77",
-        L"qGlade_GG", L"Vividly_Violet", L"v Aether", L"Kingston_12", L"rSnipez_99", L"Christopher_99", L"sChasm_07", L"Only_Jackson",
-        L"Parker_08", L"ItsJustSophia", L"oRelic_", L"BrightBlizzard_", L"SleepyHawk", L"xDynasty_07", L"Alice_2004", L"xSerenity",
-        L"Spencer_Plays", L"d Vandal", L"HollowBadger", L"dHalo_99", L"kAegis_x", L"NobleWasp_", L"Aiden_YT", L"oQuake_04",
-        L"YoIts_Robert", L"Only_Kinsley", L"sStyx_07", L"iiHemera_", L"vStasis_x0", L"iiHemera_99", L"r Pulse", L"GildedTyphoon_99",
-        L"MellowRaven_GG", L"Jayden_GG", L"Waylon_05", L"PrimalRobin_21", L"kTempest", L"zPyro_", L"sTorque_04", L"Delilah_07",
-        L"Evan_22", L"sClaw_", L"qThalassa_", L"Finley_GG", L"rWarden_99", L"zSpectral_GG", L"vOurea_x0", L"Landon_2010",
-        L"iiNova", L"xHorizon_04", L"qZealot_", L"SmokyReef_07", L"vEchoes_04", L"Kip_14", L"Bentley_03", L"Easton_2003",
-        L"rParadise_x", L"rVector_04", L"MightyPanda_GG", L"Elliott_15", L"rRune", L"dPyro_07", L"iiClinch_99", L"BrazenBiscuit_X",
-        L"rHarmony_", L"Barely_Brooke", L"sVex_x0", L"Ruby_x", L"rTempest", L"dSnipez_", L"qShard_99", L"Kaiden_04",
-        L"sSilhouette_GG", L"qClaw_04", L"rHaven_07", L"qOutlaw_", L"Deeply_Dante", L"dNexus_07", L"kAero_x0", L"EmeraldRanger_42",
-        L"zPontus_07", L"IronBandit_99", L"Only_Aurora", L"Lane_2010", L"Kyler_07", L"rStatic_x", L"Nolan_09", L"SolarAnvil_",
-        L"qPhanes_07", L"Santiago_22", L"s Eden", L"iiCortex", L"ShiftyTitan_42", L"Easton_14", L"Bennett_2002", L"Evenly_Elizabeth",
-        L"Milo_21", L"dExile_x", L"TheReal_David", L"VividNinja_99", L"Layla_FN", L"kOlympus_x", L"HeyIts_Emily", L"xTranquil_",
-        L"StormyNinja_21", L"Santiago_2005", L"s Snipez", L"DustyPanther_99", L"Drake_99", L"DriftingFox_07", L"Paisley_2008", L"CopperTrooper_42",
-        L"Hadley_YT", L"TheReal_Joseph", L"qSurge_", L"z Drift", L"Michael_77", L"xHavoc_99", L"Colt_10", L"zPontus_GG",
-        L"Orion_TTV", L"Madelyn_x0", L"xOnyx", L"RustyScout_99", L"dZest_", L"zSovereign_07", L"Elijah_14", L"rEclipse_x0",
-        L"StaticRhino_77", L"Hadley_FN", L"Sullivan_07", L"Only_Matteo", L"xSlate_", L"Chase_99", L"Hadley_04", L"FuzzySpotter_21",
-        L"Clearly_Caleb", L"Charles_02", L"Kai_14", L"Only_Evan", L"Isla_2008", L"DarkCrag_77", L"qThalassa_GG", L"Emily_TTV",
-        L"TheReal_Nathan", L"Andrew_2001", L"vEclipse_x", L"Claire_08", L"Eden_04", L"Vivian_FN", L"qZealot_GG", L"Calmly_Chloe",
-        L"Nathaniel_08", L"oGale_", L"Ella_x0", L"IroncladSamurai", L"sVex", L"Joshua_2007", L"Ian_02", L"ObsidianVoyager",
-        L"ItsJustChase", L"Oliver_07", L"Finley_2006", L"dZealot_04", L"Spencer_GG", L"ArcticRidge", L"iiNirvana_GG", L"dEmber_x",
-        L"qNomad_GG", L"iiCortex_", L"sVortex_99", L"RustyBlizzard_21", L"Aubrey_x0", L"qSolstice_99", L"Gabriel_14", L"Ridge_2003",
-        L"Crisply_Clara", L"Gideon_04", L"StormyRobin_21", L"FierceSeeker_42", L"Joshua_02", L"Declan_11", L"x Zealot", L"iiDestiny_",
-        L"rPyro_GG", L"LazyGale_21", L"Nathaniel_YT", L"vFringe", L"rRenegade_x0", L"Matthew_22", L"Kaylee_22", L"Elliott_07",
-        L"HeyIts_Maya", L"GrizzlyWasp", L"iiTz_Camila", L"DefNot_Elijah", L"Nora_06", L"rOutlaw_07", L"Softly_Shane", L"ChillRover_07",
-        L"FierceBison_77", L"zClaw_x", L"Aaron_FN", L"Just_Ezra", L"vOdyssey", L"kScythe_07", L"SavageGale_07", L"MellowCanyon_77",
-        L"Only_Sullivan", L"Cooper_05", L"Not_Daniel", L"CrankySamurai_42", L"iiTz_Leonardo", L"xVapor", L"MysticNinja_07", L"zScythe_x",
-        L"FadedHunter_X", L"HeyIts_Matteo", L"YoIts_Daisy", L"ShiftyFlare_X", L"Warmly_Wesley", L"DefNot_Drake", L"Brielle_2005", L"Greyson_12",
-        L"xStalker_", L"CrimsonEcho_21", L"zDusk_", L"ScarletOsprey_21", L"SolarHarbor_", L"o Torque", L"vValor_99", L"Vastly_Vincent",
-        L"dPrism_x", L"kAegis_04", L"sGlitch", L"GoldenHunter_99", L"zNirvana_", L"Easton_2009", L"Thomas_2003", L"dPrism_",
-        L"Vivian_02", L"vValor", L"vSable_99", L"SilverBandit_21", L"Vivian_2003", L"PolarOsprey_42", L"Beckett_21", L"VibrantCheeto_42",
-        L"qTether_x0", L"Colby_2002", L"WickedOsprey", L"Hudson_07", L"xJinx_x0", L"d Zenon", L"Neatly_Nathan", L"sSanctuary_GG",
-        L"dNebula_", L"dGoliath_", L"MightyHeron_21", L"Carlos_Plays", L"Sadie_2007", L"Thomas_GG", L"vRogue_x", L"zHavoc_07",
-        L"ScarletCrag", L"ItsJustAlice", L"Nolan_2010", L"CrankyMammoth_X", L"Crisply_Cora", L"FierceScout_42", L"Mostly_Maya", L"IroncladTitan_07",
-        L"rMirage_x0", L"Isabella_2003", L"Just_Eli", L"NeonFalcon_X", L"Justly_Julian", L"Hudson_77", L"Ariana_77", L"ChillSummit_77",
-        L"Ryan_x", L"sOrigin_GG", L"kMiracle_99", L"Jonathan_88", L"Isaiah_22", L"CosmicBeast_42", L"GildedRidge_X", L"SilverBeast_07",
-        L"Colt_2010", L"Judah_TTV", L"YoIts_Ryan", L"dHavoc", L"Jameson_08", L"kValhalla_04", L"SmokyMoose_42", L"Ava_77",
-        L"Vance_2001", L"Camila_GG", L"Isaiah_08", L"Greatly_Grayson", L"Dylan_2006", L"iiTz_Spencer", L"v Pontus", L"Aurora_99",
-        L"BleakBadger_21", L"sStrafe_99", L"xHorizon_07", L"GildedWalker_99", L"Justly_Joseph", L"zVapor_99", L"Trace_2001", L"Sofia_77",
-        L"SneakyCougar_", L"Declan_88", L"qPulse_07", L"MightyTyphoon_21", L"BrightGuardian", L"John_99", L"xHaze_04", L"iiCrest_x0",
-        L"Briskly_Brock", L"Not_Kai", L"sStatic_07", L"QuietBlizzard_42", L"zHarmony_04", L"LazyMarten_07", L"Zoey_x", L"dBane_",
-        L"vIgnite_", L"zZenith", L"kFrost", L"AmberCrane", L"zNova_", L"kHelix_07", L"ItsJustGarrett", L"rLegacy_x0",
-        L"iiRaptor_x0", L"kVertex", L"kMatrix_04", L"Crisply_Chloe", L"Gael_04", L"sPhase_99", L"Ashton_07", L"Grant_11",
-        L"Hadley_03", L"TheReal_Archer", L"Trace_99", L"MightyBlizzard_X", L"HeyIts_Ronan", L"r Shade", L"DefNot_Arlo", L"WhoIsHailey",
-        L"Jackson_03", L"qCrest_GG", L"GildedAnvil", L"Cyrus_04", L"CopperFinch_07", L"rEmber_", L"Luna_03", L"xOmen_",
-        L"oAegis_07", L"sEchoes_", L"BleakJaguar_X", L"Dallas_2008", L"Bennett_99", L"KeenCobra_07", L"TheReal_Quinn", L"sShard_GG",
-        L"ItsMe_Eden", L"Sadie_FN", L"Zane_2005", L"Only_Bennett", L"Gael_23", L"Garrett_22", L"zUtopia_99", L"Only_Shane",
-        L"Just_Aiden", L"LiquidArrow", L"Brayden_77", L"Aubrey_2002", L"Chloe_2009", L"SleekSentry_77", L"dTartarus_04", L"vSilhouette_x0",
-        L"VividHawk_99", L"Elliott_2007", L"ItsJustIsla", L"SmokyDrifter_99", L"sEmpire_04", L"iiParadise_x0", L"rVandal_99", L"ShiftyBeacon_GG",
-        L"dSpecter_GG", L"Wholly_Wyatt", L"z Echo", L"WickedBeetle_X", L"dTether_", L"Jonathan_15", L"Nora_x0", L"Elijah_22",
-        L"RapidBadger_99", L"Evenly_Everett", L"Ryder_TTV", L"ItsJustRyder", L"oDrift_GG", L"ii Shard", L"vOlympus_07", L"oVandal_GG",
-        L"Only_Penelope", L"Jonathan_06", L"vTalon_99", L"Easton_TTV", L"rAstral_x0", L"Evelyn_09", L"Brody_99", L"FierceCookie_GG",
-        L"Pierce_09", L"LuckyBeast_77", L"Tobias_01", L"dValor_99", L"zKrono_04", L"RapidKnight", L"Emery_2002", L"PaleHarbor_07",
-        L"xValhalla_07", L"xWraith_", L"Hank_TTV", L"Barely_Brooks", L"iiUtopia_x0", L"xAstro_", L"Boldly_Brody", L"ItsJustIsabella",
-        L"rProwl", L"Delilah_77", L"Jaxon_x0", L"CrimsonSniper_42", L"qSol_GG", L"DustyArrow_77", L"xTether", L"dRhythm_04",
-        L"Justly_Jett", L"Logan_09", L"Not_Gianna", L"xGlade_", L"Judah_88", L"Reid_12", L"dSlate_99", L"TheReal_Naomi",
-        L"Isaiah_23", L"Nico_06", L"Boldly_Bentley", L"iiInfinity_x", L"Just_August", L"Gael_Plays", L"Ezra_11", L"iiTz_Mackenzie",
-        L"GhostSurfer_", L"sZenith_", L"iiBliss_", L"Lily_09", L"Cameron_GG", L"Aaron_2005", L"kRavage_", L"GrizzlyRider_21",
-        L"KeenViper_21", L"Mateo_2003", L"Faith_15", L"Grayson_10", L"Lane_77", L"Fiercely_Fiona", L"kFlux_x", L"Bennett_14",
-        L"kVex_x", L"Barely_Bentley", L"Kaylee_04", L"Holden_x0", L"xWarden_04", L"EchoingAnvil_X", L"xHaze_", L"vCosmos",
-        L"Mason_x", L"MellowLynx", L"zMatrix_07", L"Aiden_07", L"ItsJustDeclan", L"Swiftly_Sienna", L"Ezra_2001", L"Entirely_Emma",
-        L"DustyRaven_21", L"Reid_2003", L"Lydia_11", L"LurkingGale_21", L"oMatrix_GG", L"Clara_GG", L"MightyGolem_99", L"HollowSparrow_21",
-        L"rHorizon_GG", L"Sophia_08", L"Real_Austin", L"TheReal_Leonardo", L"GildedNomad_21", L"sChaos_07", L"LuckyRebel_X", L"CalmSpark",
-        L"MysticGlacier_", L"dChronos_", L"Adrian_2002", L"Jason_x", L"Merely_Matteo", L"xSpectral_", L"Reagan_Plays", L"Zane_2007",
-        L"Kayden_2005", L"Lucas_23", L"Scarlett_22", L"DefNot_Colby", L"SlickJaguar_21", L"zOdyssey_04", L"Gavin_YT", L"ArcticBandit_07",
-        L"vAether_x0", L"oCortex_x", L"iiTz_Maverick", L"ShiftyQuiver_21", L"oZest_x0", L"oZest_", L"FuzzyBadger_", L"Fiona_09",
-        L"Christian_YT", L"iiPulse", L"Real_Sawyer", L"Mostly_Matthew", L"q Drift", L"SubtleCanyon_X", L"Hadley_23", L"SturdyWaffle_99",
-        L"SolarLynx_GG", L"SolarBeast", L"vAegis_GG", L"kPrism_GG", L"Kaylee_2010", L"zLoom", L"BrazenMonk_", L"sVex_",
-        L"dTempest_x", L"iiCosmos_x", L"qHarbinger", L"oAether_GG", L"qHarmony", L"Easton_2010", L"kScythe_99", L"SavageGlacier_07",
-        L"Evan_TTV", L"iiInfinity_99", L"ItsMe_Atticus", L"Eva_2010", L"kThalassa_x", L"rNesoi_99", L"Gladly_Gunner", L"vClinch_GG",
-        L"xVigor_GG", L"Austin_23", L"d Phase", L"rHalo", L"xTorque_x", L"Briggs_2010", L"Drake_07", L"zCortex_x",
-        L"Asher_06", L"kPulse_99", L"John_03", L"DefNot_Dawson", L"Gladly_Gianna", L"Matteo_2005", L"Merely_Mateo", L"StormyWeasel_99",
-        L"LunarEmber_", L"Brielle_23", L"Nora_03", L"PrimalWeasel_77", L"iiSpectre_x0", L"oReign_x", L"Kayden_01", L"IronPanther_77",
-        L"Emily_22", L"Sofia_03", L"MightyHawk_21", L"qDestiny_04", L"Eliana_x", L"Aaron_x", L"Madison_14", L"CopperSentry_21",
-        L"SleekCobra_77", L"vHalo_07", L"ItsMe_Delilah", L"DefNot_Nathaniel", L"Leonardo_GG", L"Emmett_09", L"QuickWeasel", L"sTitan",
-        L"Orion_01", L"Shane_23", L"Evenly_Evan", L"Faith_03", L"s Torque", L"Wesley_11", L"dNova_x", L"Just_Vance",
-        L"Bentley_2001", L"Mia_05", L"xNesoi", L"sHelix_07", L"oDynasty_04", L"Gavin_2007", L"vVapor_99", L"vRift_",
-        L"Tate_2004", L"John_11", L"SleepyHawk_99", L"rSpecter_04", L"rWraith_07", L"HeyIts_Damian", L"GrimCascade_77", L"rEnigma",
-        L"iiTz_Ian", L"x Asgard", L"zAstro", L"Real_Scarlett", L"zCosmo_x0", L"ToxicCookie_", L"zTriton_99", L"Flynn_21",
-        L"sZest_GG", L"xRhythm_", L"Greyson_02", L"LurkingOsprey", L"Hailey_03", L"sClaw_x", L"Bennett_03", L"dAnanke_04",
-        L"Enzo_FN", L"Frankly_Flynn", L"Bryson_2006", L"IronCheeto_X", L"kOmen_04", L"DarkSniper", L"xDraco", L"Josiah_YT",
-        L"rOlympus_GG", L"rSpectre_GG", L"iiDrift", L"SubtlePirate_07", L"Matthew_2005", L"sAero_99", L"s Pulse", L"sSnipez_x",
-        L"oEden_x0", L"SmokyCobra_X", L"dAura_x", L"Only_Aaron", L"LunarBeast_X", L"ItsMe_Clara", L"VibrantBeetle_", L"John_10",
-        L"ToxicCanyon_07", L"Alice_22", L"oPinnacle_x", L"ii Aura", L"sVertex_x0", L"Aaron_77", L"oJinx_99", L"CrispyRelic_21",
-        L"Cole_2001", L"rRelic_99", L"Preston_09", L"William_14", L"Hudson_21", L"zVanguard", L"ItsJustRobert", L"FrostyKnight_99",
-        L"Clearly_Colton", L"RapidValley", L"TheReal_Piper", L"FrostyCanyon_", L"TheReal_Maya", L"kRenegade_04", L"xVertex_x0", L"WickedBeetle_07",
-        L"sPontus_99", L"CrankyFox_42", L"iiAstro_x", L"sStrata", L"YoIts_Stella", L"Callie_2005", L"Elias_2006", L"Kayden_2006",
-        L"Only_Lucas", L"Briggs_2001", L"Ryan_07", L"Clearly_Cyrus", L"SmokyRunner_X", L"Lydia_21", L"Maya_05", L"SneakyVoyager_GG",
-        L"qHavoc_99", L"BleakPirate_", L"Boldly_Bennett", L"Greyson_06", L"zVerve_99", L"Leonardo_06", L"SmokySentry_07", L"Briskly_Beckett",
-        L"SleekMango", L"Hailey_07", L"PrimalRobin_77", L"sSovereign_99", L"Asher_2006", L"Hailey_YT", L"HeyIts_Isaiah", L"DefNot_Aurora",
-        L"WhoIsCaleb", L"Clearly_Chloe", L"vZephyr_", L"Chloe_09", L"sNexus_99", L"Layla_01", L"v Vector", L"q Stasis",
-        L"oDaze", L"kTalon_x0", L"Dax_2009", L"ToxicPanda_X", L"vRune_GG", L"Kaylee_x", L"ItsMe_Liam", L"MightyCheetah_X",
-        L"iiRadiance_GG", L"sEclipse_x0", L"Andrew_TTV", L"x Prowl", L"Evelyn_22", L"dVortexx_04", L"GrizzlyFinch_X", L"FrostyBadger_99",
-        L"Ozzie_21", L"dZealot_07", L"qScythe_x0", L"Only_Hunter", L"zTalon_07", L"kBlaze_04", L"iiGale_07", L"PaleEcho",
-        L"Lucas_2008", L"Beau_2009", L"TwistedMoth_42", L"oHalo_99", L"qOrigin_GG", L"Greyson_2002", L"Colby_12", L"Gemma_GG",
-        L"zRhythm_07", L"dVertex_99", L"DefNot_Parker", L"iiCipher_", L"z Prism", L"Nash_99", L"Elias_88", L"CobaltPanther_21",
-        L"iiTartarus_x0", L"Lively_Luna", L"BrazenBison_21", L"iiTz_Sadie", L"vNomad", L"r Nesoi", L"Dallas_77", L"SmokyRidge_GG",
-        L"Emily_06", L"Real_Ronan", L"kRelic_x0", L"ChillMango_99", L"Atticus_2010", L"Serenity_06", L"Beau_2002", L"Dalton_77",
-        L"kCosmo_", L"IronRanger", L"Jace_03", L"Ridge_09", L"IronSeeker_42", L"Colby_2004", L"Dallas_2004", L"rVibe_04",
-        L"SaltyMammoth", L"Joseph_11", L"Kellan_22", L"Owen_11", L"SubtleRebel_99", L"Matthew_14", L"ItsMe_Brock", L"EmeraldCanyon_99",
-        L"Camden_07", L"Nathaniel_2010", L"oVortexx", L"Carter_08", L"Robert_GG", L"Emmett_x", L"HeyIts_Carter", L"GoldenGunner_GG",
-        L"Levi_02", L"Just_Aria", L"qEclipse_x", L"xGale_07", L"oSpire", L"zDraco_04", L"Summer_03", L"ObsidianRebel_77",
-        L"Declan_TTV", L"Gemma_TTV", L"Paisley_22", L"ii Omen", L"Rowan_77", L"Josiah_03", L"dTriton_04", L"SleepyBiscuit_GG",
-        L"Only_Joseph", L"Tristan_21", L"Damian_14", L"sStrobe_", L"qErebus_", L"Only_Delilah", L"IronHornet_42", L"qSpectral_x0",
-        L"Scarlett_2001", L"qTorrent_x0", L"sGlitch_", L"dValhalla_04", L"Declan_03", L"vPyro", L"xOmen_x", L"EchoingFalcon_GG",
-        L"xAsgard_x0", L"xGale_99", L"TheReal_Oliver", L"SilentWalker_21", L"Quinn_2006", L"q Ourea", L"Willow_03", L"LunarRanger",
-        L"vRaptor_", L"Scarlett_02", L"sCrest_04", L"xSpectre", L"TheReal_Wesley", L"Swiftly_Silas", L"Carter_07", L"SleepySpark_21",
-        L"oTether_x", L"Cyrus_15", L"vChaos_07", L"Vance_88", L"ItsJustAubrey", L"qValkyrie_04", L"sOsprey_x0", L"Logan_05",
-        L"SavageGale_", L"Jack_12", L"Benjamin_21", L"Promptly_Pierce", L"Rarely_Ryder", L"Aubrey_08", L"Kip_06", L"Tristan_22",
-        L"GrizzlyCrane_X", L"dZephyr_GG", L"Real_Owen", L"GoldenRanger_07", L"zClaw_", L"vSol_GG", L"oValhalla_07", L"xHelix_04",
-        L"vStyx_x", L"SaltyRidge_99", L"zSol_x0", L"QuietRunner_GG", L"Truly_Tyler", L"DarkJaguar_42", L"Kip_03", L"oHemera_",
-        L"LurkingReef_99", L"ToxicRidge_", L"SneakyTrooper", L"GrimCactus_X", L"Clearly_Colby", L"Cooper_2009", L"LuckyCondor_GG", L"IronWalker_GG",
-        L"Jaxon_2002", L"Isla_88", L"rStalker_04", L"SolarTrooper", L"Nova_x", L"iiTorrent_07", L"Kingston_23", L"Gavin_2001",
-        L"o Shard", L"zSiphon_99", L"z Pontus", L"FadedViper_99", L"GrimHeron_07", L"oOsprey_x", L"Orion_77", L"Reagan_TTV",
-        L"oJinx", L"Dalton_02", L"kSanctuary", L"Not_Brielle", L"Emilia_2010", L"Deftly_David", L"Skylar_04", L"EchoingSummit_99",
-        L"zAstro_99", L"CalmBandit_GG", L"Henry_2005", L"CrimsonPanda_42", L"qVandal_", L"Micah_2010", L"oGoliath_07", L"r Pontus",
-        L"dSol_07", L"iiTz_Dax", L"qSol_", L"ItsJustElizabeth", L"dTitan_07", L"Ava_2008", L"Colt_07", L"xStrobe_04",
-        L"Luna_YT", L"Jason_2009", L"Nathaniel_x0", L"Sofia_99", L"DustyKnight_07", L"Ronan_07", L"Tate_05", L"Emilia_2001",
-        L"q Frost", L"GrimBadger_99", L"Reagan_x0", L"ItsMe_Sebastian", L"WildFinch_77", L"SturdyGlacier", L"Naomi_05", L"dFlux_x0",
-        L"SavagePilot_42", L"HeyIts_Grace", L"qAbyss_GG", L"Hudson_TTV", L"rValkyrie_", L"dNexus_x", L"Boldly_Beau", L"o Onyx",
-        L"Nash_88", L"LurkingSpotter", L"sOsprey_x", L"Samuel_GG", L"Madelyn_2002", L"WildOtter_42", L"QuietCheetah_X", L"Adrian_2010",
-        L"Emma_23", L"zGlitch_99", L"s Raptor", L"vStasis_x", L"Only_Colton", L"Neatly_Noah", L"Sofia_TTV", L"Keenly_Knox",
-        L"Josiah_x", L"kSolace_07", L"Kingston_03", L"Evenly_Eden", L"sNova_x", L"Zane_14", L"LazyScout_42", L"Orion_11",
-        L"Sloane_x", L"iiTz_Holden", L"Zoey_2005", L"Delilah_23", L"SlickEmber", L"sLyric_04", L"Evan_01", L"Real_Piper",
-        L"zCipher_99", L"iiTz_Cameron", L"CrankyHawk_07", L"PrimalNomad_21", L"Asher_01", L"sFable_07", L"iiFrost_", L"TheReal_Zachary",
-        L"Brayden_2008", L"Real_Sadie", L"ArcticSeeker_", L"xStyx_x0", L"dEden_", L"vGlitch", L"Real_Rowan", L"Nathaniel_10",
-        L"Quinn_08", L"oVapor_GG", L"Cooper_77", L"oArcadia_x", L"William_11", L"Luke_07", L"Anthony_10", L"Brayden_FN",
-        L"vThalassa", L"Emmett_88", L"zOlympus_99", L"kWraith_x", L"xVerve_x", L"Tate_14", L"LuckyBeetle_", L"CobaltPickle_99",
-        L"GrimTrooper_X", L"xStrafe_99", L"ShadowBison", L"Real_Cameron", L"ShiftyCascade_", L"QuickMoth", L"Nora_14", L"Benjamin_06",
-        L"WildOtter_07", L"Emily_05", L"v Wraith", L"k Ourea", L"Colt_Plays", L"vScythe_x0", L"Eli_88", L"k Abyss",
-        L"sNomad_x0", L"rSolstice_07", L"Jackson_21", L"Sadie_2006", L"xGoliath", L"Santiago_TTV", L"Pierce_05", L"VelvetCheeto_GG",
-        L"TheReal_Dax", L"xOdyssey_", L"vObsidian_04", L"vTartarus", L"Hadley_TTV", L"SleekPirate_X", L"Dante_08", L"sZephyr_GG",
-        L"q Onyx", L"Beau_08", L"qLoom_x", L"Caleb_TTV", L"Daisy_23", L"Greatly_Grace", L"Keenly_Kaylee", L"rSovereign_07",
-        L"xLegacy_GG", L"Asher_x0", L"dMatrix_07", L"Kellan_2009", L"RustyWizard_21", L"TheReal_Jason", L"vVandal_", L"Liam_TTV",
-        L"xSpecter_GG", L"Flynn_99", L"iiTz_Felix", L"v Sol", L"ArcticCrane_42", L"dDaze_GG", L"Deeply_Declan", L"kFable_99",
-        L"WhoIsGemma", L"zChasm_x", L"Vance_2003", L"rZenon_99", L"dGlade_07", L"xArcane_x0", L"SturdyBeast_", L"SolarCrane_77",
-        L"Avery_2008", L"Elizabeth_x0", L"vStalker_x", L"CrankyBeacon", L"WhoIsPenelope", L"Kip_10", L"Elliott_21", L"MysticSurfer_GG",
-        L"qSlate_04", L"Beckett_2001", L"Quinn_88", L"vCipher_x0", L"Claire_x", L"qIgnite_GG", L"Eden_2003", L"vWarden",
-        L"q Dusk", L"ItsMe_Kai", L"Real_Mateo", L"Camden_21", L"xChaos_GG", L"ShiftyRhino", L"vEmpire_x", L"dBlaze_07",
-        L"Oliver_FN", L"iiTz_Tristan", L"qKrono", L"iiDusk_GG", L"Lane_08", L"oSpecter_99", L"qPhantom_x", L"TheReal_Carlos",
-        L"Simply_Sadie", L"WildVoyager_42", L"Briskly_Bodhi", L"oMystic_07", L"ItsJustElias", L"Carlos_2002", L"YoIts_Ruby", L"ShadowNomad_X",
-        L"xSniperWolf", L"Kayzo_YT", L"NoScopeNate", L"ToxicTurtle77", L"GhostRider_99", L"Zyphr", L"Frostbyte_TTV", L"LilJimmy2009",
-        L"SweatyMango", L"BuilderBob_42", L"Dr4gonSlay3r", L"CrankKing", L"NightOwlGG", L"Blitzkrieg_X", L"TacoTuesday88", L"PixelPanda",
-        L"MrBushCamper", L"ShadowStrike21", L"Vortexx", L"JustAFloss", L"CaptainCrunchy", L"TheRealDefault", L"OmegaWolf_", L"HeadshotHarry",
-        L"Sk8rBoi_14", L"CoolKid_Max", L"Lemonade_Jay", L"iiFlame", L"BananaBoat_7", L"KingKaiz", L"NoobMaster_69", L"Mystic_Ninja",
-        L"Turbo_Tom", L"LlamaDrama22", L"xXSlayerXx", L"Raptor_GG", L"Ruby_Rose", L"EpicGamer2010", L"ChillVibes_", L"Moonwalker88",
-        L"Crypt1c", L"ZeroGravity_", L"BigChungus_44", L"Fl1ckGod", L"SilentAssassin", L"SunnyDayz", L"Jaxon_Plays", L"OG_Tilted",
-        L"Bacon_Bits99", L"WhyNoW1n", L"Sonic_Boom7", L"Kr4ken", L"FreshPrince_", L"GoldenGoose23", L"StormChaser_X", L"DabOnEm2018",
-        L"Cactus_Jack11", L"Mav3rick_", L"PotatoAim", L"LuckyLoot", L"Nova_Strike", L"AquaMan_09", L"Glitchy_TV", L"DeltaForce_7",
-        L"SpicyNugget", L"TiltedTom_", L"Wolfie_x0", L"ShotgunSally", L"Bl4zeRunner", L"FuzzyPickles", L"Vexxed", L"MrLoot_Llama",
-        L"Cheeto_Dust4", L"Phantom_Ace", L"Ty_The_Guy", L"NinjaTurtl3", L"BlueBerry_Pie", L"Zapdos_99", L"ProBuilder_Z", L"SnipeyMcSnipe",
-        L"Kenzo_YT", L"HypeTrain42", L"Rocket_Rex", L"IceColdKilla", L"Jumpman_23", L"Cosmic_Kitty", L"Dusty_Divot8", L"HungryHippo_",
-        L"Echo_Six", L"Wildcat_Wes", L"Peely4Life", L"SlurpJuice_", L"Rookie_Ray", L"AimAssist_Andy", L"Groot_Gamer", L"Lazer_Tag88",
-        L"CrispyChicken_", L"MidnightMoss", L"Viper_Venom", L"Daisy_Duke07", L"TheSaltyOne", L"Bolt_Action_Bri", L"Panda_Express", L"KiloWatt_",
-        L"SweetChinMusic", L"Juno_x", L"RetailRowRat", L"xTrickShotx", L"Mango_Mike12", L"FlossBoss3000", L"Zeke_The_Freak", L"Pancake_Pete",
-        L"Atomic_Annie", L"Shifty_Sam", L"CloudSurfer_", L"Tomatohead_Tim", L"BrickByBrick", L"Rage_Quit_Ray", L"Nebula_Nick", L"Kaylee_Plays",
-        L"Brandon_2004", L"xKryptic_", L"ItsJustLucas", L"zVelo", L"Tyl3r_05", L"MasonPlays_", L"iiTz_Connor", L"Not_Dylan",
-        L"logan_smith06", L"Aiden_x", L"Caleb_YT", L"xX_Hunter_Xx", L"Noah_2005", L"Ethan_GG", L"Liam_04", L"Jayden_99",
-        L"Karter_x", L"Owen_Plays", L"Gavin_07", L"Carter_23", L"Wyatt_TTV", L"Luke_14", L"Jack_x0", L"Julian_03",
-        L"Levi_GG", L"Isaac_2006", L"Gabriel_x", L"Anthony_11", L"Lincoln_08", L"Jaxon_05", L"Asher_YT", L"Christopher_98",
-        L"Andrew_x", L"Theodore_07", L"Caleb_12", L"Ryan_2003", L"Nathan_GG", L"Adrian_04", L"Christian_x", L"Maverick_06",
-        L"Colton_99", L"Elias_TTV", L"Aaron_05", L"Eli_Plays", L"Landon_21", L"Jonathan_02", L"Nolan_x", L"Hunter_08",
-        L"Cameron_YT", L"Connor_15", L"Santiago_04", L"Jeremiah_x", L"Ezekiel_07", L"Angel_99", L"Roman_GG", L"Easton_06",
-        L"Miles_x", L"Robert_2001", L"Jameson_05", L"Nicholas_19", L"Greyson_TTV", L"Cooper_03", L"Ian_Plays", L"Carson_x",
-        L"Axel_08", L"Jaxson_10", L"Dominic_04", L"Leonardo_x", L"Luca_GG", L"Austin_2002", L"Jordan_23", L"Adam_06",
-        L"Xavier_YT", L"Jose_99", L"Jace_x", L"Everett_07", L"Declan_05", L"Evan_Plays", L"Kayden_11", L"Parker_x",
-        L"Wesley_04", L"Kai_TTV", L"Brayden_08", L"Bryson_99", L"Weston_x", L"Jason_2003", L"Emmett_GG", L"Sawyer_06",
-        L"Silas_x", L"Bennett_05", L"Brooks_14", L"Micah_YT", L"Damian_02", L"Harrison_x", L"Waylon_07", L"Ayden_99",
-        L"Vincent_GG", L"Ryder_04", L"Kingston_x", L"Rowan_08", L"George_2005", L"Luis_17", L"Chase_TTV", L"Cole_03",
-        L"Nathaniel_x", L"Zachary_06", L"Ashton_Plays", L"Braxton_99", L"Gael_x", L"Tyler_2002", L"Bentley_07", L"Camden_GG",
-        L"Beau_04", L"Gavin_x", L"Kaden_12", L"Max_YT", L"Matteo_05", L"Carlos_98", L"Kaiden_x", L"Elliott_06",
-        L"Blake_TTV", L"Tristan_03", L"Grant_x", L"Tanner_08", L"vPulse", L"zStrafe", L"xClaw_", L"iiVortex",
-        L"oSnipez", L"xVenom_99", L"zKarma", L"v Astro", L"xPhaze_", L"ii Frost", L"oHavoc", L"zRelic",
-        L"vzephyr", L"x Apex", L"iiMirage", L"oCipher", L"zBane_", L"vKrono", L"xOnyx_", L"ii Jinx",
-        L"oSpectre", L"zSurge", L"vMystic", L"xRogue_04", L"iiTitan", L"oWraith", L"zEnigma", L"vBlaze",
-        L"xDusk_", L"iiZenith", L"oQuake", L"zDraco", L"vFlux", L"xNexus_", L"iiPyro", L"oTalon",
-        L"zAether", L"vSolace", L"xReaper_99", L"iiValkyrie", L"oPhantom", L"zGoliath", L"vSynergy", L"xObsidian",
-        L"iiTempest", L"oVanguard", L"zAbyss", L"vCatalyst", L"xEclipse_", L"iiHarbinger", L"oNomad", L"zOutlaw",
-        L"vParadox", L"xRenegade", L"iiSovereign", L"oWarden", L"zZealot", L"vHorizon", L"xMiracle_", L"iiOdyssey",
-        L"oPinnacle", L"zRadiance", L"vSanctuary", L"xValor_", L"iiVortex_", L"oLegacy", L"zEmpire", L"vDynasty",
-        L"xTrinity", L"iiIllusion", L"oDestiny", L"zEternity", L"vInfinity", L"xHarmony", L"iiSerenity", L"oTranquil",
-        L"zHalcyon", L"vEuphoria", L"xBliss_", L"iiNirvana", L"oParadise", L"zUtopia", L"vArcadia", L"xEden_",
-        L"iiAvalon", L"oZion", L"zOlympus", L"vValhalla", L"xAsgard_", L"iiTartarus", L"oStyx", L"zLethe",
-        L"vErebus", L"xNyx_", L"iiHemera", L"oAether", L"zChaos", L"vChronos", L"xAnanke_", L"iiPhanes",
-        L"oNesoi", L"zOurea", L"vPontus", L"xThalassa", L"iiUranus", L"oGaia", L"zCoeus", L"vCrius",
-        L"xHyperion", L"iiIapetus", L"oOceanus", L"zPhoebe", L"vRhea", L"xTethys", L"iiTheia", L"oThemis",
-        L"ItsKev_", L"Not_Marcus", L"WhoIsDev", L"Just_Tariq", L"YoIts_Sam", L"Real_Dante", L"Im_Kobe", L"HeyIts_Trey",
-        L"Only_Malik", L"TheReal_CJ", L"ItsMe_Zack", L"DefNot_Seth", L"Actually_Shane", L"Basically_Ben", L"Mostly_Matt", L"Simply_spencer",
-        L"Purely_Paul", L"Truly_Travis", L"Honestly_Hank", L"Frankly_Frank", L"Clearly_Clark", L"Merely_mark", L"Solely_scott", L"Wholly_will",
-        L"Fully_fred", L"Totally_todd", L"Entirely_eric", L"Utterly_uri", L"Deeply_dan", L"Greatly_greg", L"Highly_hal", L"Hugely_hugh",
-        L"Vast_victor", L"Wide_wade", L"Broad_brad", L"Long_lance", L"Tall_trent", L"High_heath", L"Deep_drew", L"Low_lyle",
-        L"Short_shawn", L"Small_saul", L"Tiny_timmy", L"Mini_mike", L"Micro_mack", L"Nano_ned", L"Pico_pete", L"Femto_finn",
-        L"Atto_alec", L"Zepto_zane", L"Yocto_yuri", L"Kilo_kyle", L"Mega_miles", L"Giga_gabe", L"Tera_theo", L"Peta_phil",
-        L"Exa_evan", L"Zetta_zack", L"Yotta_yale", L"Alpha_alex", L"Beta_blake", L"Gamma_grant", L"Delta_dean", L"Epsilon_eli",
-        L"Zeta_zeke", L"Eta_ethan", L"Theta_theo", L"Iota_ian", L"Kappa_kurt", L"Lambda_luke", L"Mu_mark", L"Nu_nate",
-        L"Xi_xander", L"Omicron_omar", L"Pi_peter", L"Rho_ryan", L"Sigma_seth", L"Tau_troy", L"Upsilon_uri", L"Phi_paul",
-        L"Chi_chad", L"Psi_percy", L"Omega_owen", L"Ruby_04", L"Chloe_Plays", L"Mia_x0", L"Zoe_YT", L"Lily_2005",
-        L"Hannah_GG", L"Emma_06", L"Olivia_x", L"Ava_TTV", L"Sophia_03", L"Isabella_99", L"Amelia_x", L"Evelyn_07",
-        L"Abigail_Plays", L"Harper_04", L"Emily_x0", L"Elizabeth_YT", L"Avery_08", L"Sofia_GG", L"Ella_2006", L"Madison_x",
-        L"Scarlett_05", L"Victoria_TTV", L"Aria_02", L"Grace_x", L"B4dger_01", L"W0lf_Pack99", L"F4lcon_Punch", L"Sn4ke_Eyes7",
-        L"T1ger_Blood", L"Sh4rk_Bite", L"P4nther_x", L"C0bra_Kai88", L"V1per_Strike", L"H4wk_Eye04", L"E4gle_Soar", L"R4ven_Claw",
-        L"Cr0w_Bar", L"Ow1_Night", L"D0ve_Peace", L"Sw4n_Song", L"G00se_Chase", L"D_u_c_k_y", L"Dr4ke_06", L"G4nder_x",
-        L"H3n_House", L"R00ster_99", L"Ch1ck_Pea", L"P3acock_x", L"T_u_r_k_e_y", L"Qu4il_Man", L"Gr0use_05", L"Ph3asant_x",
-        L"P4rtridge", L"P1geon_Toe", L"Sp4rrow_07", L"F1nch_x", L"R0bin_Hood", L"Bl_u_e_Jay", L"C4rdinal_99", L"C4nary_Yellow",
-        L"P4rrot_Bay", L"M4caw_x", L"C0ckatoo_04", L"B_u_d_g_i_e", L"L0ve_Bird", L"L0rikeet_x", L"C0nure_06", L"C4ique_99",
-        L"P1onus_x", L"P0icephalus", L"Am4zon_05", L"Gr3y_Parrot", L"Ec1ectus_x", L"K4kapo_08", L"K3a_Bird", L"K4ka_99",
-        L"T0ucan_Sam", L"H0rnbill_x", L"W0odpecker", L"B4rbet_04", L"H0neyguide", L"J4camar_x", L"P_u_f_f_bird", L"Bee_E4ter",
-        L"R0ller_06", L"K1ngfisher", L"M0mot_x", L"T0dy_99", L"H0opoe_05", L"Tr0gon_x", L"Qu3tzal_07", L"M0usebird",
-        L"C_u_c_k_o_o", L"R0adrunner", L"An1_Bird", L"T_u_r_a_c_o", L"Ostr1ch_x", L"Rh3a_99", L"C4ssowary", L"Em_u_04",
-        L"K1wi_Fruit", L"T1namou_x", L"P3nguin_06", L"A1batross", L"P3trel_99", L"Sh3arwater", L"St0rm_Petrel", L"D1ving_Petrel",
-        L"Gr3be_x", L"Fl4mingo_05", L"Tr0picbird", L"P3lican_08", L"G4nnet_x", L"B0oby_Trap", L"C0rmorant", L"Sh4g_Carpet",
-        L"Fr1gatebird", L"Anhinga_x", L"D4rter_99", L"H3ron_04", L"Egr3t_x", L"B1ttern_06", L"St0rk_Delivery", L"Ib1s_x",
-        L"Sp0onbill", L"Shoeb1ll_99", L"H4mmerkop", L"Cr4ne_Game", L"L1mpkin_x", L"Tr_u_m_p_e_t", L"R4il_Road", L"Cr4ke_05",
-        L"C0ot_x", L"M0orhen_07", L"Sw4mphen", L"F1nfoot_x", L"S_u_n_grebe", L"K4gu_99", L"S_u_n_bittern", L"S3riema_x",
-        L"B_u_s_t_a_r_d", L"B_u_t_t_o_n", L"Pl4ins_Wander", L"S3ed_Snipe", L"Sh3athbill", L"St0ne_Curlew", L"Oysterc4tch", L"Ibisb1ll_x",
-        L"St1lt_04", L"Av0cet_99", L"Pl0ver_x", L"L4pwing_06", L"P4inted_Snipe", L"J4cana_x", L"S4ndpiper", L"Sn1pe_Hunt",
-        L"W0odcock_05", L"G0dwit_x", L"C_u_r_l_e_w", L"Wh1mbrel_99", L"Sh4nk_08", L"T4ttler_x", L"T_u_r_n_stone", L"K_n_o_t_04",
-        L"S4nderling", L"D_u_n_l_i_n", L"St1nt_x", L"P_h_a_l_a_r", L"Cr4b_Plover", L"Pr4tincole", L"C0urser_99", L"Sk1mmer_x",
-        L"G_u_l_l_06", L"K1ttiwake", L"T3rn_Around", L"N0ddy_x",
-    };
-    constexpr int32_t NumBotNames = static_cast<int32_t>(sizeof(BotNames) / sizeof(BotNames[0]));
-
-    // A team set: each team once, in ascending order (the first is the lowest team).
-    void AddTeam(TArray<uint8_t>& Teams, uint8_t Team)
+    int32_t Index = 0;
+    while (Index < Teams.Num() && Teams[Index] < Team)
     {
-        int32_t Index = 0;
-        while (Index < Teams.Num() && Teams[Index] < Team)
-        {
-            ++Index;
-        }
-        if (Index == Teams.Num() || Teams[Index] != Team)
-        {
-            Teams.Insert(Team, Index);
-        }
+        ++Index;
     }
-
-    bool SameAccounts(const TArray<FString>& A, const TArray<FString>& B)
+    if (Index == Teams.Num() || Teams[Index] != Team)
     {
-        if (A.Num() != B.Num())
-        {
-            return false;
-        }
-        for (int32_t Index = 0; Index < A.Num(); ++Index)
-        {
-            if (A[Index] != B[Index])
-            {
-                return false;
-            }
-        }
-        return true;
+        Teams.Insert(Team, Index);
     }
+}
 
-    // Bots spawned in the warmup (CoreV2 #256): one at a time, at most one every MinSpawnInterval seconds and MinSpawnFrames
-    // frames (a third of a second at the server's 30 Hz, longer when its frames run long). Each spawn is a controller, a
-    // pawn and its loadout's cosmetics loaded from the paks, a heavy frame: one bot a frame, as the warmup's last 20 s
-    // (or a countdown the game shortened to 15 s) had it, hung the server. They are spread over the warmup up to
-    // SpawnDoneBeforeBus seconds before the bus, never closer, and the most MaxSpawnInterval apart. And how often the loot
-    // list is refreshed.
-    constexpr float MinSpawnInterval = 0.5f;
-    constexpr int32_t MinSpawnFrames = 10;
-    constexpr float MaxSpawnInterval = 6.0f;
-    constexpr float SpawnDoneBeforeBus = 20.0f;
-    constexpr float LootRefreshInterval = 3.0f;
-
-    // Only where the build's FTickFunction registration isn't found (FTickFunction::ResolveNatives): the update runs
-    // from a looping timer on the world's timer manager, due more often than any server frame (Core's run at 30 Hz,
-    // #109; one left at a player's frame rate limit runs at that) so it comes due in every frame. FTimerManager::Tick
-    // calls a looping timer once for each of its periods a frame took, and the update takes the frame's first (Tick).
-    constexpr float UpdateTimerRate = 1.0f / 240.0f;
-    FTimerHandle UpdateTimerHandle;
-    // Set when a level didn't take the manager's tick function: the timer runs the update from then on.
-    bool bTickFunctionRefused = false;
-
-    void UpdateManager()
+static bool SameAccounts(const TArray<FString>& A, const TArray<FString>& B)
+{
+    if (A.Num() != B.Num())
     {
-        if (!Instance)
-        {
-            return;
-        }
-        if (!Instance->GetGameMode())
-        {
-            // Gone with its world before the match ended (a session restarted in the warmup).
-            Log::Info(L"Battle Royale bots: the game mode is gone, the bot manager stops");
-            if (UWorld* World = GWorld)
-            {
-                World->GetTimerManager().ClearTimer(UpdateTimerHandle);
-            }
-            Instance.reset();
-            BotKills.Empty();
-            NativeKillTargets.Empty();
-            UAthenaNavSystem::ResetForNewMatch();
-            return;
-        }
-        Instance->Tick();
-    }
-
-    FVector LocationOf(const AActor* Actor)
-    {
-        return Actor ? Actor->GetTransform().GetLocation() : FVector();
-    }
-
-    float RandomRange(float Min, float Max)
-    {
-        return Min + (Max - Min) * FMath::FRand();
-    }
-
-    AFortGameStateAthena* AthenaGameStateOf(AFortGameModeAthena* GameMode)
-    {
-        UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
-        return World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    }
-
-    AFortPlayerStateAthena* AthenaStateOf(AController* Controller)
-    {
-        return Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
-    }
-
-    // Whether a player on Team (in Squad, when it isn't 0) is still in the match (the game mode's alive players).
-    bool HasAlivePlayerOnTeam(AFortGameModeAthena* GameMode, uint8_t Team, uint8_t Squad = 0)
-    {
-        if (!GameMode)
-        {
-            return false;
-        }
-        const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
-        for (int32_t Index = 0; Index < Alive.Num(); ++Index)
-        {
-            AFortPlayerStateAthena* State = AthenaStateOf(reinterpret_cast<AController*>(Alive[Index]));
-            if (State && static_cast<uint8_t>(State->TeamIndex) == Team && (Squad == 0 || static_cast<uint8_t>(State->SquadId) == Squad))
-            {
-                return true;
-            }
-        }
         return false;
     }
-
-    // An elimination for Team: each of its players' team eliminations (AFortPlayerStateAthena::TeamKillScore, the HUD's).
-    // A build with KillScore has the elimination in the killer's KillScore by now (a bot's AddKill and a player's kill
-    // of a bot both go through SetKillScore), and SetKillScore has set every teammate's TeamKillScore to the team's sum
-    // with it: adding it here too counted it twice (CoreV2 #418: 6.10's tournament alerts follow the count).
-    void AddTeamKillScore(AFortGameModeAthena* GameMode, uint8_t Team)
+    for (int32_t Index = 0; Index < A.Num(); ++Index)
     {
-        UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
-        AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
-        if (!AFortPlayerStateAthena::HasTeamKillScore() || AFortPlayerStateAthena::HasKillScore() || !GameState)
+        if (A[Index] != B[Index])
         {
-            return;
-        }
-        for (APlayerState* Other : GameState->PlayerArray)
-        {
-            AFortPlayerStateAthena* Mate = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Other));
-            if (Mate && static_cast<uint8_t>(Mate->TeamIndex) == Team)
-            {
-                Mate->TeamKillScore = Mate->TeamKillScore + 1;
-            }
+            return false;
         }
     }
+    return true;
+}
 
-    UClass* RangedWeaponClass()
+// Bots spawned in the warmup (CoreV2 #256): one at a time, at most one every MinSpawnInterval seconds and MinSpawnFrames
+// frames (a third of a second at the server's 30 Hz, longer when its frames run long). Each spawn is a controller, a
+// pawn and its loadout's cosmetics loaded from the paks, a heavy frame: one bot a frame, as the warmup's last 20 s
+// (or a countdown the game shortened to 15 s) had it, hung the server. They are spread over the warmup up to
+// SpawnDoneBeforeBus seconds before the bus, never closer, and the most MaxSpawnInterval apart. And how often the loot
+// list is refreshed.
+static constexpr float MinSpawnInterval = 0.5f;
+static constexpr int32_t MinSpawnFrames = 10;
+static constexpr float MaxSpawnInterval = 6.0f;
+static constexpr float SpawnDoneBeforeBus = 20.0f;
+static constexpr float LootRefreshInterval = 3.0f;
+
+// Only where the build's FTickFunction registration isn't found (FTickFunction::ResolveNatives): the update runs
+// from a looping timer on the world's timer manager, due more often than any server frame (Core's run at 30 Hz,
+// #109; one left at a player's frame rate limit runs at that) so it comes due in every frame. FTimerManager::Tick
+// calls a looping timer once for each of its periods a frame took, and the update takes the frame's first (Tick).
+static constexpr float UpdateTimerRate = 1.0f / 240.0f;
+static FTimerHandle UpdateTimerHandle;
+// Set when a level didn't take the manager's tick function: the timer runs the update from then on.
+static bool bTickFunctionRefused = false;
+
+static void UpdateManager()
+{
+    if (!Instance)
     {
-        static UClass* Class = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
-        return Class;
+        return;
     }
+    if (!Instance->GetGameMode())
+    {
+        // Gone with its world before the match ended (a session restarted in the warmup).
+        Log::Info(L"Battle Royale bots: the game mode is gone, the bot manager stops");
+        if (UWorld* World = GWorld)
+        {
+            World->GetTimerManager().ClearTimer(UpdateTimerHandle);
+        }
+        Instance.reset();
+        BotKills.Empty();
+        NativeKillTargets.Empty();
+        UAthenaNavSystem::ResetForNewMatch();
+        return;
+    }
+    Instance->Tick();
+}
+
+static FVector LocationOf(const AActor* Actor)
+{
+    return Actor ? Actor->GetTransform().GetLocation() : FVector();
+}
+
+static float RandomRange(float Min, float Max)
+{
+    return Min + (Max - Min) * FMath::FRand();
+}
+
+static AFortGameStateAthena* AthenaGameStateOf(AFortGameModeAthena* GameMode)
+{
+    UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
+    return World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+}
+
+static AFortPlayerStateAthena* AthenaStateOf(AController* Controller)
+{
+    return Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+}
+
+// Whether a player on Team (in Squad, when it isn't 0) is still in the match (the game mode's alive players).
+static bool HasAlivePlayerOnTeam(AFortGameModeAthena* GameMode, uint8_t Team, uint8_t Squad = 0)
+{
+    if (!GameMode)
+    {
+        return false;
+    }
+    const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
+    for (int32_t Index = 0; Index < Alive.Num(); ++Index)
+    {
+        AFortPlayerStateAthena* State = AthenaStateOf(reinterpret_cast<AController*>(Alive[Index]));
+        if (State && static_cast<uint8_t>(State->TeamIndex) == Team && (Squad == 0 || static_cast<uint8_t>(State->SquadId) == Squad))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// An elimination for Team: each of its players' team eliminations (AFortPlayerStateAthena::TeamKillScore, the HUD's).
+// A build with KillScore has the elimination in the killer's KillScore by now (a bot's AddKill and a player's kill
+// of a bot both go through SetKillScore), and SetKillScore has set every teammate's TeamKillScore to the team's sum
+// with it: adding it here too counted it twice (CoreV2 #418: 6.10's tournament alerts follow the count).
+static void AddTeamKillScore(AFortGameModeAthena* GameMode, uint8_t Team)
+{
+    UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
+    AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+    if (!AFortPlayerStateAthena::HasTeamKillScore() || AFortPlayerStateAthena::HasKillScore() || !GameState)
+    {
+        return;
+    }
+    for (APlayerState* Other : GameState->PlayerArray)
+    {
+        AFortPlayerStateAthena* Mate = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Other));
+        if (Mate && static_cast<uint8_t>(Mate->TeamIndex) == Team)
+        {
+            Mate->TeamKillScore = Mate->TeamKillScore + 1;
+        }
+    }
+}
+
+static UClass* RangedWeaponClass()
+{
+    static UClass* Class = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
+    return Class;
 }
 
 void FCoreAthenaBotManager::Create(AFortGameModeAthena* GameMode)
@@ -574,7 +572,7 @@ void FCoreAthenaBotManager::Create(AFortGameModeAthena* GameMode)
         // anyone can join: each reads the bodies of functions the server hasn't run, whose pages are no longer in memory
         // by the time a match is on. AFortPawn::SetCurrentMovementStyle's vtable search, on a bot's first step in the
         // warmup, held the server for 6.9 s on a host PC (CoreV2 #427), and BeginSkydiving's held the first bot's arrival.
-        const auto Started = std::chrono::steady_clock::now();
+        const double Started = FPlatformTime::Seconds();
         const bool bMovementStyle = AFortPawn::CurrentMovementStyleOffset() > 0 && Finder::ResolveMovementStyleLive(AFortPawn::CurrentMovementStyleOffset());
         const bool bSkydive = AFortPlayerPawnAthena::HasIsSkydiving() && Finder::ResolveBotSkydiveLive(AFortPlayerPawnAthena::IsSkydivingOffset());
         const bool bTeams = Finder::ResolveTeamChangeLive() && Finder::ResolveTeamRemoveLive();
@@ -582,7 +580,7 @@ void FCoreAthenaBotManager::Create(AFortGameModeAthena* GameMode)
         // False before 8.30, where AddToTeam gives a bot its entries itself.
         const bool bSquadBarEntries = AFortTeamPrivateInfo::ResolvePlayerStateEntries();
         Log::Info(L"Battle Royale bots: the bots' finders resolved as the world starts ({:.0f} ms; movement style {}, skydiving {}, teams {}, squad bar health {}, bots' squad bar entries by Core {})",
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Started).count(), bMovementStyle, bSkydive, bTeams, bSquadBar, bSquadBarEntries);
+            (FPlatformTime::Seconds() - Started) * 1000.0, bMovementStyle, bSkydive, bTeams, bSquadBar, bSquadBarEntries);
         FCoreAthenaBotController::LogStartingPickaxe(GameMode);
     }
     if (HasNativePlayerBots())
@@ -661,11 +659,11 @@ DEFINE_FUNCTION(FCoreAthenaBotManager::execHandleBotAsyncLoadComplete)
     P_NATIVE_END;
 }
 
-bool FCoreAthenaBotManager::RequestAsyncLoad(int32_t LoadoutId, const std::wstring& Path, bool bSpecialization, bool bKeepLoaded)
+bool FCoreAthenaBotManager::RequestAsyncLoad(int32_t LoadoutId, const FString& Path, bool bSpecialization, bool bKeepLoaded)
 {
 #if WITH_SERVER_CODE
     AFortGameModeAthena* Athena = GetGameMode();
-    if (!Athena || !CanLoadAsync() || Path.empty())
+    if (!Athena || !CanLoadAsync() || Path.IsEmpty())
     {
         return false;
     }
@@ -674,7 +672,7 @@ bool FCoreAthenaBotManager::RequestAsyncLoad(int32_t LoadoutId, const std::wstri
     // One already in memory (another bot's, or the game's) is asked for all the same: its handle is complete at the next
     // latent update, and it is held (and a specialization's parts asked for) like any other.
     const FLatentActionInfo LatentInfo{ RequestId, RequestId, AsyncLoadCompleteFunction->GetFName(), reinterpret_cast<UObject*>(Athena) };
-    if (!UKismetSystemLibrary::LoadAsset(reinterpret_cast<UObject*>(Athena), FString(Path.c_str()), LatentInfo))
+    if (!UKismetSystemLibrary::LoadAsset(reinterpret_cast<UObject*>(Athena), Path, LatentInfo))
     {
         AsyncLoadRequests.Remove(RequestId);
         return false;
@@ -696,7 +694,7 @@ void FCoreAthenaBotManager::HandleAsyncLoadComplete(int32_t RequestId)
     const FAsyncLoadRequest Request = *Found;
     AsyncLoadRequests.Remove(RequestId);
     // The load's object, in memory now (null: it failed to load, and the bot's spawn tries again as it always did).
-    UObject* Loaded = FindObject<UObject>(nullptr, Request.Path.c_str());
+    UObject* Loaded = FindObject<UObject>(nullptr, *Request.Path);
     HoldAsset(Loaded, Request.bKeepLoaded);
     FBotLoadoutLoad* Load = nullptr;
     for (FBotLoadoutLoad& Entry : LoadoutLoads)
@@ -713,9 +711,9 @@ void FCoreAthenaBotManager::HandleAsyncLoadComplete(int32_t RequestId)
     }
     if (Request.bSpecialization && Loaded)
     {
-        TArray<std::wstring> Parts;
+        TArray<FString> Parts;
         FCoreAthenaBotController::GetSpecializationPartPaths(Loaded, Parts);
-        for (const std::wstring& Part : Parts)
+        for (const FString& Part : Parts)
         {
             if (RequestAsyncLoad(Load->Id, Part, false, false))
             {
@@ -727,7 +725,7 @@ void FCoreAthenaBotManager::HandleAsyncLoadComplete(int32_t RequestId)
     Load->PendingLoads = std::max(Load->PendingLoads - 1, 0);
     if (Load->PendingLoads == 0)
     {
-        Load->Loaded = std::chrono::steady_clock::now();
+        Load->Loaded = FPlatformTime::Seconds();
     }
 #endif
 }
@@ -748,13 +746,13 @@ void FCoreAthenaBotManager::HoldAsset(UObject* Asset, bool bKeepLoaded)
 void FCoreAthenaBotManager::PreloadBotAssets()
 {
 #if WITH_SERVER_CODE
-    TArray<std::wstring> Paths;
+    TArray<FString> Paths;
     if (CanLoadAsync())
     {
         FCoreAthenaBotController::GetPreloadAssetPaths(Paths);
     }
     int32_t Requested = 0;
-    for (const std::wstring& Path : Paths)
+    for (const FString& Path : Paths)
     {
         Requested += RequestAsyncLoad(0, Path, false, true) ? 1 : 0;
     }
@@ -779,23 +777,23 @@ void FCoreAthenaBotManager::PrepareBotLoadouts(int32_t Missing, float Now)
     FBotLoadoutLoad& Load = LoadoutLoads[LoadoutLoads.Emplace()];
     Load.Id = NextLoadoutId++;
     Load.StartTime = Now;
-    Load.Started = std::chrono::steady_clock::now();
+    Load.Started = FPlatformTime::Seconds();
     Load.Loadout = FCoreAthenaBotController::ChooseLoadout();
-    TArray<std::wstring> Paths;
+    TArray<FString> Paths;
     FCoreAthenaBotController::GetLoadoutAssetPaths(Load.Loadout, GetGameMode(), Paths);
     // The outfit hero's specializations, whose character parts are asked for once each is in.
     UAthenaCharacterItemDefinition* Character = reinterpret_cast<UAthenaCharacterItemDefinition*>(Load.Loadout.Character);
     UFortHeroType* HeroType = Character ? static_cast<UFortHeroType*>(Character->HeroDefinition) : nullptr;
-    TArray<std::wstring> Specializations;
+    TArray<FString> Specializations;
     if (HeroType && UFortHeroType::HasSpecializations())
     {
         const TArray<TAssetPtr<UFortHeroSpecialization>>& Soft = HeroType->Specializations;
         for (int32_t Index = 0; Index < Soft.Num(); ++Index)
         {
-            Specializations.Add(SoftElementAt(Soft, Index).ToStringReference().ToString().ToStdString());
+            Specializations.Add(SoftElementAt(Soft, Index).ToStringReference().ToString());
         }
     }
-    for (const std::wstring& Path : Paths)
+    for (const FString& Path : Paths)
     {
         const bool bSpecialization = Specializations.Contains(Path);
         if (RequestAsyncLoad(Load.Id, Path, bSpecialization, false))
@@ -846,7 +844,7 @@ void FCoreAthenaBotManagerTickFunction::ExecuteTick(float)
     }
 }
 
-std::wstring FCoreAthenaBotManagerTickFunction::DiagnosticMessage() const
+FString FCoreAthenaBotManagerTickFunction::DiagnosticMessage() const
 {
     return L"FCoreAthenaBotManager[Tick]";
 }
@@ -946,7 +944,7 @@ void FCoreAthenaBotManager::SetTickEnabled(bool bTickEnabled)
         }
         // A fresh start: no frame before it is measured, and the first update's bots move no time on.
         LastTickTime = -1.0f;
-        LastFrameStart = {};
+        LastFrameStart = 0.0;
         // AActor::RegisterActorTickFunctions' order: enabled, then registered with the actor's level.
         TickFunction->SetTickFunctionEnable(true);
         TickFunction->RegisterTickFunction(Level);
@@ -967,7 +965,7 @@ void FCoreAthenaBotManager::SetTickEnabled(bool bTickEnabled)
         return;
     }
     LastTickTime = -1.0f;
-    LastFrameStart = {};
+    LastFrameStart = 0.0;
     World->GetTimerManager().SetTimer(UpdateTimerHandle, FTimerDelegate::CreateLambda([]() { UpdateManager(); }), UpdateTimerRate, true);
 #endif
 }
@@ -1013,7 +1011,7 @@ void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSet
         SetTickEnabled(true);
         Log::Info(L"Battle Royale bots: Force player AIs is {}: up to {} bots; players' teams {}; level {}, {:.0f} health, {:.0f} shield, eliminations {} for quests, {}% bot fights",
             Settings.Count > 0 ? L"on" : L"off", Settings.Count,
-            Settings.bFillPlayerTeams ? std::format(L"filled with bots ({} players without fill)", Settings.NoFillAccounts.Num()) : std::wstring(L"not filled"), Settings.Level,
+            *(Settings.bFillPlayerTeams ? FString::Printf(L"filled with bots (%d players without fill)", Settings.NoFillAccounts.Num()) : FString(L"not filled")), Settings.Level,
             Settings.StartingHealth, Settings.StartingShield, Settings.bEliminationsCountForQuests ? L"count" : L"don't count", Settings.BotFightChance);
     }
     else
@@ -1057,7 +1055,7 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
     const TArray<AActor*> PlaylistMutators = UGameplayStatics::GetAllActorsOfClass(Athena, AFortAthenaMutator_Bots::StaticClass());
     if (PlaylistMutators.Num() > 0)
     {
-        Log::Info(L"Battle Royale bots: the playlist's own Phoebe ({}) runs the match's bots", PlaylistMutators[0]->GetName().ToStdString());
+        Log::Info(L"Battle Royale bots: the playlist's own Phoebe ({}) runs the match's bots", *PlaylistMutators[0]->GetName());
         return;
     }
     // One team against the AI (11.10's Storm King and Horde Rush, whose mutators give the team its place at the end): Epic
@@ -1073,7 +1071,7 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
     UFortPlaylistAthena* const Playlist = GameState->GetCurrentPlaylist();
     if (const wchar_t* const SandboxKind = SandboxPlaylistKind(Playlist))
     {
-        Log::Info(L"Battle Royale bots: {} is {}, with no place for player bots: none are forced", Playlist->GetName().ToStdString(), SandboxKind);
+        Log::Info(L"Battle Royale bots: {} is {}, with no place for player bots: none are forced", *Playlist->GetName(), SandboxKind);
         return;
     }
     constexpr int32_t FullMatchBots = 100;
@@ -1293,18 +1291,15 @@ bool FCoreAthenaBotManager::IsWarmup()
     return Instance && !Instance->bAircraftStarted;
 }
 
-namespace
+// An actor's own gameplay tags (IGameplayTagAssetInterface::GetOwnedGameplayTags, through its reflected function,
+// whose exec finds the actor's interface).
+static void AppendOwnedGameplayTags(UObject* Actor, FGameplayTagContainer& Tags)
 {
-    // An actor's own gameplay tags (IGameplayTagAssetInterface::GetOwnedGameplayTags, through its reflected function,
-    // whose exec finds the actor's interface).
-    void AppendOwnedGameplayTags(UObject* Actor, FGameplayTagContainer& Tags)
+    static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
+    Reflection::FParams Params(Function, true);
+    if (Actor && Function && Params.Call(Actor))
     {
-        static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
-        Reflection::FParams Params(Function, true);
-        if (Actor && Function && Params.Call(Actor))
-        {
-            Tags.AppendTags(Params.Take<FGameplayTagContainer>(L"TagContainer"));
-        }
+        Tags.AppendTags(Params.Take<FGameplayTagContainer>(L"TagContainer"));
     }
 }
 
@@ -1613,11 +1608,11 @@ void FCoreAthenaBotManager::Tick()
     const float DeltaSeconds = LastTickTime < 0.0f ? 0.0f : std::max(Now - LastTickTime, 0.0f);
     LastTickTime = Now;
     // The server's frame (wall clock, the 30 Hz cap included) and the bots' share of it, for the summary.
-    const auto FrameStart = std::chrono::steady_clock::now();
+    const double FrameStart = FPlatformTime::Seconds();
     const FProcessIo FrameIo = ProcessIo();
-    if (LastFrameStart.time_since_epoch().count() != 0)
+    if (LastFrameStart > 0.0)
     {
-        const double FrameMs = std::chrono::duration<double, std::milli>(FrameStart - LastFrameStart).count();
+        const double FrameMs = (FrameStart - LastFrameStart) * 1000.0;
         FrameMsSum += FrameMs;
         if (FrameMs > FrameMsMax)
         {
@@ -1673,9 +1668,9 @@ void FCoreAthenaBotManager::Tick()
     if ((bAircraftStarted || bNavigationTried) && Now >= NextLootRefresh)
     {
         NextLootRefresh = Now + LootRefreshInterval;
-        const auto LootStart = std::chrono::steady_clock::now();
+        const double LootStart = FPlatformTime::Seconds();
         RefreshLoot(Now);
-        LootRefreshMsMax = std::max(LootRefreshMsMax, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - LootStart).count());
+        LootRefreshMsMax = std::max(LootRefreshMsMax, (FPlatformTime::Seconds() - LootStart) * 1000.0);
     }
     if (bAircraftStarted && !bLandingAssigned && !bMatchEnded)
     {
@@ -1688,10 +1683,10 @@ void FCoreAthenaBotManager::Tick()
     // Once the match has ended the bots stand still (the winners' screen is up).
     for (int32_t Index = 0; Index < PlayerBots.Num() && !bMatchEnded; ++Index)
     {
-        const auto BotStart = std::chrono::steady_clock::now();
+        const double BotStart = FPlatformTime::Seconds();
         PlayerBots[Index]->BeginUpdateSteps();
         PlayerBots[Index]->Tick(Now, DeltaSeconds);
-        const double BotMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - BotStart).count();
+        const double BotMs = (FPlatformTime::Seconds() - BotStart) * 1000.0;
         if (BotMs > BotTickMsMax)
         {
             BotTickMsMax = BotMs;
@@ -1718,7 +1713,7 @@ void FCoreAthenaBotManager::Tick()
     {
         UpdateCounts();
     }
-    const double BotsMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - FrameStart).count();
+    const double BotsMs = (FPlatformTime::Seconds() - FrameStart) * 1000.0;
     BotsMsSum += BotsMs;
     BotsMsMax = std::max(BotsMsMax, BotsMs);
     LogSummary(Now);
@@ -1915,7 +1910,7 @@ void FCoreAthenaBotManager::PlayerTeamSlots(TMap<uint16_t, int32_t>& OutSlots) c
             continue;
         }
         const bool bHasId = AthenaState->UniqueId.IsValid();
-        const FString Id = bHasId ? AthenaState->UniqueId.ToString() : FString(std::format(L"#{}", Unnamed++));
+        const FString Id = bHasId ? AthenaState->UniqueId.ToString() : FString::Printf(L"#%d", Unnamed++);
         const uint16_t Key = SquadKey(static_cast<uint8_t>(AthenaState->TeamIndex), Squad);
         Players.FindOrAdd(Key).AddUnique(Id);
         if (bHasId && !FillAnsweredAccounts.Contains(Id))
@@ -1978,7 +1973,7 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
         AFortGameModeAthena* Athena = GetGameMode();
         Log::Info(L"Battle Royale bots: {} bots for the match (asked for {}, room for {} of {} with {} players connected){}", Wanted, Settings.Count,
             Athena ? MatchCapacity() - Athena->GetNumConnectedPlayers() : 0, MatchCapacity(), Athena ? Athena->GetNumConnectedPlayers() : 0,
-            Settings.bFillPlayerTeams ? std::format(L", and {} in the empty places of {} players' teams", TeamBots, TeamSlots.Num()) : std::wstring());
+            *(Settings.bFillPlayerTeams ? FString::Printf(L", and %d in the empty places of %d players' teams", TeamBots, TeamSlots.Num()) : FString()));
         LastLoggedWanted = Wanted;
         LastLoggedTeamBots = TeamBots;
     }
@@ -2029,9 +2024,9 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
                             L"(a longer warmup on the admin panel's Matchmaking tab brings them all)", Fit, Missing, MinSpawnInterval, Missing - Fit);
                     }
                 }
-                const auto SpawnStart = std::chrono::steady_clock::now();
+                const double SpawnStart = FPlatformTime::Seconds();
                 SpawnNextBot(Wanted, TeamSlots, Now);
-                SpawnMsMax = std::max(SpawnMsMax, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - SpawnStart).count());
+                SpawnMsMax = std::max(SpawnMsMax, (FPlatformTime::Seconds() - SpawnStart) * 1000.0);
                 LastSpawnTime = Now;
                 FramesSinceSpawn = 0;
                 JoinBotsLeft = std::max(JoinBotsLeft - 1, 0);
@@ -2183,9 +2178,9 @@ void FCoreAthenaBotManager::RemoveSurplusBots(int32_t Wanted, const TMap<uint16_
             ++Index;
             continue;
         }
-        Log::Info(L"Battle Royale bots: {} leaves to make room ({})", Bot->GetBotName(), Bot->IsOnPlayersTeam()
-            ? std::format(L"{} has {} empty places for bots", EFortTeam{ Bot->GetTeam() }.ToString(), Room)
-            : std::format(L"the match wants {} bots on teams of their own", Wanted));
+        Log::Info(L"Battle Royale bots: {} leaves to make room ({})", *Bot->GetBotName(), Bot->IsOnPlayersTeam()
+            ? *FString::Printf(L"%s has %d empty places for bots", EFortTeam{ Bot->GetTeam() }.ToString().c_str(), Room)
+            : *FString::Printf(L"the match wants %d bots on teams of their own", Wanted));
         Bot->Destroy();
         PlayerBots.RemoveAt(Index);
     }
@@ -2348,15 +2343,15 @@ void FCoreAthenaBotManager::PlaceBotOnTeam(FCoreAthenaBotController* Bot)
         if (!bLoggedTeam)
         {
             bLoggedTeam = true;
-            Log::Warning(L"Battle Royale bots: {} isn't in {}'s AFortTeamInfo, so only its TeamIndex is set", Bot->GetBotName(), EFortTeam{ Team }.ToString());
+            Log::Warning(L"Battle Royale bots: {} isn't in {}'s AFortTeamInfo, so only its TeamIndex is set", *Bot->GetBotName(), EFortTeam{ Team }.ToString());
         }
     }
     else if (!bLoggedTeam)
     {
         bLoggedTeam = true;
         AFortTeamInfo* TeamInfo = static_cast<AFortTeamInfo*>(State->PlayerTeam);
-        Log::Info(L"Battle Royale bots: {} joins {} as a player does ({})", Bot->GetBotName(), EFortTeam{ Team }.ToString(),
-            TeamInfo ? TeamInfo->GetName().ToStdString() : std::wstring(L"no AFortTeamInfo"));
+        Log::Info(L"Battle Royale bots: {} joins {} as a player does ({})", *Bot->GetBotName(), EFortTeam{ Team }.ToString(),
+            TeamInfo ? *TeamInfo->GetName() : L"no AFortTeamInfo");
     }
     // 8.30+: AddToTeam left the bot (bIsABot) out of its team's AFortTeamPrivateInfo, so ReplicateHealthAndShield's
     // SetHealthAndShield had no entry to set and a bot squadmate's squad bar health stayed blank (CoreV2 #641).
@@ -2367,7 +2362,7 @@ void FCoreAthenaBotManager::PlaceBotOnTeam(FCoreAthenaBotController* Bot)
         if (!bLoggedTeamPrivate)
         {
             bLoggedTeamPrivate = true;
-            Log::Info(L"Battle Royale bots: {} gets its entries in {}, which the team's AddToTeam gives players only", Bot->GetBotName(), TeamPrivate->GetName().ToStdString());
+            Log::Info(L"Battle Royale bots: {} gets its entries in {}, which the team's AddToTeam gives players only", *Bot->GetBotName(), *TeamPrivate->GetName());
         }
     }
     if (Bot->GetSquad() != 0 && AFortPlayerStateAthena::HasSquadId())
@@ -2465,8 +2460,8 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
     AFortPlayerStateAthena* PlayerState = AthenaStateOf(Controller);
     if (!PlayerState)
     {
-        Log::Error(L"Battle Royale bots: {} has no Athena player state ({}), so it can't play", Controller->GetName().ToStdString(),
-            Controller->PlayerState ? static_cast<APlayerState*>(Controller->PlayerState)->GetClass()->GetName().ToStdString() : std::wstring(L"none"));
+        Log::Error(L"Battle Royale bots: {} has no Athena player state ({}), so it can't play", *Controller->GetName(),
+            Controller->PlayerState ? *static_cast<APlayerState*>(Controller->PlayerState)->GetClass()->GetName() : L"none");
         FCoreAthenaBotController::DestroyController(Controller);
         return false;
     }
@@ -2492,22 +2487,21 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
     }
     for (const auto& Other : PlayerBots)
     {
-        InUse.Add(FString(Other->GetBotName()));
+        InUse.Add(Other->GetBotName());
     }
-    std::wstring Name;
-    for (int32_t Tries = 0; Tries < NumBotNames && Name.empty(); ++Tries, ++NextNameSlot)
+    FString Name;
+    for (int32_t Tries = 0; Tries < NumBotNames && Name.IsEmpty(); ++Tries, ++NextNameSlot)
     {
         const wchar_t* const BaseName = BotNames[NameOrder[NextNameSlot % NumBotNames]];
-        std::wstring Candidate = NextNameSlot < NumBotNames ? std::wstring(BaseName) : std::format(L"{}{}", BaseName, NextNameSlot / NumBotNames + 1);
-        const FString CandidateName(Candidate);
-        if (!TakenBotNames.Contains(CandidateName) && !InUse.Contains(CandidateName))
+        FString Candidate = NextNameSlot < NumBotNames ? FString(BaseName) : FString::Printf(L"%s%d", BaseName, NextNameSlot / NumBotNames + 1);
+        if (!TakenBotNames.Contains(Candidate) && !InUse.Contains(Candidate))
         {
-            Name = std::move(Candidate);
+            Name = MoveTemp(Candidate);
         }
     }
-    if (Name.empty())
+    if (Name.IsEmpty())
     {
-        Name = std::format(L"{}{}", BotNames[NameOrder[BotIndex % NumBotNames]], 100 + BotIndex);
+        Name = FString::Printf(L"%s%d", BotNames[NameOrder[BotIndex % NumBotNames]], 100 + BotIndex);
     }
     Bot->AssignDisplayName(Name);
     PlaceBotOnTeam(Bot.get());
@@ -2523,12 +2517,12 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
             ++LoadoutsLogged;
             if (Load.PendingLoads > 0)
             {
-                Log::Info(L"Battle Royale bots: {}'s look has {} of its {} assets still loading after {:.0f} s, so they load as it comes in", Name, Load.PendingLoads, Load.Assets, LoadoutLoadTimeout);
+                Log::Info(L"Battle Royale bots: {}'s look has {} of its {} assets still loading after {:.0f} s, so they load as it comes in", *Name, Load.PendingLoads, Load.Assets, LoadoutLoadTimeout);
             }
             else
             {
-                Log::Info(L"Battle Royale bots: {}'s look loaded ahead: {} assets in the background in {:.0f} ms", Name, Load.Assets,
-                    std::chrono::duration<double, std::milli>((Load.Assets > 0 ? Load.Loaded : Load.Started) - Load.Started).count());
+                Log::Info(L"Battle Royale bots: {}'s look loaded ahead: {} assets in the background in {:.0f} ms", *Name, Load.Assets,
+                    ((Load.Assets > 0 ? Load.Loaded : Load.Started) - Load.Started) * 1000.0);
             }
         }
     }
@@ -2556,7 +2550,7 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
         return false;
     }
     AddToAliveBots(Bot.get());
-    PlayerBots.Add(std::move(Bot));
+    PlayerBots.Add(MoveTemp(Bot));
     return true;
 #else
     return false;
@@ -2566,8 +2560,8 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
 void FCoreAthenaBotManager::AddToAliveBots(FCoreAthenaBotController* Bot)
 {
     AFortPlayerStateAthena* State = Bot->GetPlayerState();
-    Log::Info(L"Battle Royale bots: {} joins {}{} ({}, {})", Bot->GetBotName(), Bot->IsOnPlayersTeam() ? L"a player's team, " : L"on ",
-        State ? static_cast<EFortTeam>(State->TeamIndex).ToString() : std::wstring(L"no team"), Bot->GetController() ? Bot->GetController()->GetName().ToStdString() : std::wstring(), Bot->GetPawn() ? Bot->GetPawn()->GetName().ToStdString() : std::wstring(L"no pawn"));
+    Log::Info(L"Battle Royale bots: {} joins {}{} ({}, {})", *Bot->GetBotName(), Bot->IsOnPlayersTeam() ? L"a player's team, " : L"on ",
+        State ? static_cast<EFortTeam>(State->TeamIndex).ToString() : L"no team", Bot->GetController() ? *Bot->GetController()->GetName() : L"", Bot->GetPawn() ? *Bot->GetPawn()->GetName() : L"no pawn");
 }
 
 AFortAthenaAircraft* FCoreAthenaBotManager::AircraftOfTeam(AFortGameStateAthena* GameState, uint8_t Team, AFortAthenaAircraft* DefaultAircraft)
@@ -2671,16 +2665,16 @@ void FCoreAthenaBotManager::GatherLandingSpots()
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(GetGameMode(), AFortPoiVolume::StaticClass()))
     {
         AFortPoiVolume* Volume = static_cast<AFortPoiVolume*>(Actor);
-        std::wstring Name;
+        FString Name;
         for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
         {
-            const std::wstring TagName = Tag.TagName.ToString().ToStdString();
-            if (TagName.rfind(L"Athena.Location.POI.", 0) == 0)
+            const FString TagName = Tag.TagName.ToString();
+            if (TagName.StartsWith(L"Athena.Location.POI.", ESearchCase::CaseSensitive))
             {
-                Name = TagName.substr(20);
+                Name = TagName.Mid(20);
             }
         }
-        if (Name.empty())
+        if (Name.IsEmpty())
         {
             continue;
         }
@@ -2736,17 +2730,17 @@ void FCoreAthenaBotManager::GatherLandingSpots()
         }
         if (!bNearNamed)
         {
-            LandingSpots.Add({ Center, 4500.0f, std::format(L"chests at ({:.0f}, {:.0f})", Center.X, Center.Y), LootAround(Center, 4500.0f), 0 });
+            LandingSpots.Add({ Center, 4500.0f, FString::Printf(L"chests at (%.0f, %.0f)", Center.X, Center.Y), LootAround(Center, 4500.0f), 0 });
         }
     }
     // std::sort kept (not Templates/Sorting.h's Sort): spots of equal loot fall in the same order as before.
     std::sort(LandingSpots.begin(), LandingSpots.end(), [](const FCoreAthenaBotLandingSpot& A, const FCoreAthenaBotLandingSpot& B) { return A.Loot > B.Loot; });
-    std::wstring Top;
+    FString Top;
     for (int32_t Index = 0; Index < LandingSpots.Num() && Index < 8; ++Index)
     {
-        Top += std::format(L"{}{} ({:.0f})", Index ? L", " : L"", LandingSpots[Index].Name, LandingSpots[Index].Loot);
+        Top += FString::Printf(L"%s%s (%.0f)", Index ? L", " : L"", *LandingSpots[Index].Name, LandingSpots[Index].Loot);
     }
-    Log::Info(L"Battle Royale bots: {} landing spots, {} of them named locations; the richest: {}", LandingSpots.Num(), Named, Top);
+    Log::Info(L"Battle Royale bots: {} landing spots, {} of them named locations; the richest: {}", LandingSpots.Num(), Named, *Top);
 #endif
 }
 
@@ -3008,16 +3002,16 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
         }
         ++Assigned;
     }
-    std::wstring Used;
+    FString Used;
     int32_t SpotsUsed = 0;
     for (const FCoreAthenaBotLandingSpot& Spot : LandingSpots)
     {
         if (Spot.Bots > 0)
         {
-            Used += std::format(L"{}{} x{}", SpotsUsed++ ? L", " : L"", Spot.Name, Spot.Bots);
+            Used += FString::Printf(L"%s%s x%d", SpotsUsed++ ? L", " : L"", *Spot.Name, Spot.Bots);
         }
     }
-    Log::Info(L"Battle Royale bots: {} bots land at {} of {} reachable spots: {}", Assigned, SpotsUsed, Candidates.Num(), Used);
+    Log::Info(L"Battle Royale bots: {} bots land at {} of {} reachable spots: {}", Assigned, SpotsUsed, Candidates.Num(), *Used);
 #endif
 }
 
@@ -3030,10 +3024,10 @@ void FCoreAthenaBotManager::GatherContainers()
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(GetGameMode(), ABuildingContainer::StaticClass()))
     {
         ABuildingContainer* Container = Cast<ABuildingContainer>(Actor);
-        const std::wstring ClassName = Container ? reinterpret_cast<UObject*>(Container)->GetClass()->GetName().ToStdString() : std::wstring();
-        const bool bChest = ClassName.find(L"Chest") != std::wstring::npos;
-        const bool bAmmo = ClassName.find(L"Ammo") != std::wstring::npos;
-        if (!Container || Container->IsPendingKill() || Container->bDestroyed || (!bChest && !bAmmo) || ClassName.find(L"FloorLoot") != std::wstring::npos)
+        const FString ClassName = Container ? reinterpret_cast<UObject*>(Container)->GetClass()->GetName() : FString();
+        const bool bChest = ClassName.Contains(L"Chest", ESearchCase::CaseSensitive);
+        const bool bAmmo = ClassName.Contains(L"Ammo", ESearchCase::CaseSensitive);
+        if (!Container || Container->IsPendingKill() || Container->bDestroyed || (!bChest && !bAmmo) || ClassName.Contains(L"FloorLoot", ESearchCase::CaseSensitive))
         {
             continue;
         }
@@ -3238,14 +3232,14 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
             AddKillEventTags(reinterpret_cast<UObject*>(Bot->GetPawn()), reinterpret_cast<AController*>(KillerBot->GetController()), TargetTags, SourceTags);
             const auto Names = [](const FGameplayTagContainer& Tags)
             {
-                std::wstring Text;
+                FString Text;
                 for (const FGameplayTag& Tag : Tags.GameplayTags)
                 {
-                    Text += (Text.empty() ? L"" : L", ") + Tag.TagName.ToStdString();
+                    Text += (Text.IsEmpty() ? L"" : L", ") + Tag.TagName.ToString();
                 }
-                return Text.empty() ? std::wstring(L"none") : Text;
+                return Text.IsEmpty() ? FString(L"none") : Text;
             };
-            Log::Info(L"Battle Royale bots: a kill event for {} has the target tags [{}] and the killer's weapon tags [{}]", Bot->GetBotName(), Names(TargetTags), Names(SourceTags));
+            Log::Info(L"Battle Royale bots: a kill event for {} has the target tags [{}] and the killer's weapon tags [{}]", *Bot->GetBotName(), *Names(TargetTags), *Names(SourceTags));
         }
     }
     AFortPlayerControllerAthena* KillerPlayer = KillerState && !KillerBot ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(KillerState->GetOwner())) : nullptr;
@@ -3269,7 +3263,7 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
         const bool bNativeContribution = HasNativeKillEvent(Target, EFortQuestObjectiveStatEvent::GetKillContribution());
         UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(KillerPlayer->MyPlayerInfo);
         UFortQuestManager* QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr;
-        std::wstring Location;
+        FString Location;
         if (Settings.bEliminationsCountForQuests && !bNativeKill && QuestManager)
         {
             FGameplayTagContainer SourceTags;
@@ -3300,15 +3294,15 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
                 TargetTags.AppendTags(TargetLocation);
                 for (const FGameplayTag& Tag : TargetLocation.GameplayTags)
                 {
-                    Location += (Location.empty() ? L"" : L", ") + Tag.TagName.ToStdString();
+                    Location += (Location.IsEmpty() ? L"" : L", ") + Tag.TagName.ToString();
                 }
             }
             QuestManager->SendStatEvent(EFortQuestObjectiveStatEvent::GetKill(), Target, TargetTags, SourceTags, ContextTags, 1, false);
         }
-        Log::Info(L"Battle Royale bots: {} eliminated {} ({} bots now; quests: {}{})", KillerState->GetPlayerName().ToStdString(), Bot->GetBotName(), BotKillsOf(KillerState),
+        Log::Info(L"Battle Royale bots: {} eliminated {} ({} bots now; quests: {}{})", *KillerState->GetPlayerName(), *Bot->GetBotName(), BotKillsOf(KillerState),
             !Settings.bEliminationsCountForQuests ? L"off" : bNativeKill ? L"the game's event" : !QuestManager ? L"no quest manager"
                 : bNativeContribution ? L"the game's KillContribution, Core's Kill" : L"Core's events",
-            Location.empty() ? std::wstring() : std::format(L", at {}", Location));
+            *(Location.IsEmpty() ? FString() : L", at " + Location));
     }
 
     // A player's team is out once its players are out too (Core's death handler left its place to its bots then); in a
@@ -3355,10 +3349,10 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
     }
     // Who the elimination went to (CoreV2 #486: on 1.8 a player's eliminations of bots weren't counted, and the log
     // didn't say whether the bot's death found its eliminator).
-    const std::wstring EliminatedBy = KillerBot && KillerBot != Bot ? KillerBot->GetBotName()
-        : KillerPlayer ? KillerState->GetPlayerName().ToStdString() : KillerState && KillerState != State ? std::wstring(L"an unknown player state") : std::wstring(L"nobody");
-    Log::Info(L"Battle Royale bots: {} is out{}, eliminated by {} ({} bots left)", Bot->GetBotName(), bTeamOut && bAircraftStarted ? std::format(L", place {}", TeamsBefore) : std::wstring(),
-        EliminatedBy, GetAliveBotCount());
+    const FString EliminatedBy = KillerBot && KillerBot != Bot ? KillerBot->GetBotName()
+        : KillerPlayer ? KillerState->GetPlayerName() : KillerState && KillerState != State ? FString(L"an unknown player state") : FString(L"nobody");
+    Log::Info(L"Battle Royale bots: {} is out{}, eliminated by {} ({} bots left)", *Bot->GetBotName(), *(bTeamOut && bAircraftStarted ? FString::Printf(L", place %d", TeamsBefore) : FString()),
+        *EliminatedBy, GetAliveBotCount());
     // Every player still in the match outlived the bot ("Outlive opponents", AthenaOutlive), as they outlive a player who
     // is out, with the setting on.
     if (Athena && bAircraftStarted && Settings.bEliminationsCountForQuests)
@@ -3439,14 +3433,14 @@ void FCoreAthenaBotManager::ApplyBotDamage(FCoreAthenaBotController* Attacker, A
     // Squads: down, not out, while a teammate stands (the next hit on a downed bot finishes it).
     if (FCoreAthenaBotController* VictimBot = FindBot(reinterpret_cast<const UObject*>(Victim)); VictimBot && VictimBot->CanGoDBNO())
     {
-        Log::Info(L"Battle Royale bots: {} knocks {} down with {}", Attacker->GetBotName(), VictimBot->GetBotName(), Weapon ? Weapon->GetName().ToStdString() : std::wstring(L"the harvesting tool"));
+        Log::Info(L"Battle Royale bots: {} knocks {} down with {}", *Attacker->GetBotName(), *VictimBot->GetBotName(), Weapon ? *Weapon->GetName() : L"the harvesting tool");
         FGameplayTagContainer DamageTags;
         DamageTags.AddTag(DeathReason);
         VictimBot->EnterDBNO(Attacker->GetPlayerState(), Now, DamageTags);
         return;
     }
     // The elimination: the killer is the bot.
-    Log::Info(L"Battle Royale bots: {} eliminates {} with {}", Attacker->GetBotName(), Victim->GetName().ToStdString(), Weapon ? Weapon->GetName().ToStdString() : std::wstring(L"the harvesting tool"));
+    Log::Info(L"Battle Royale bots: {} eliminates {} with {}", *Attacker->GetBotName(), *Victim->GetName(), Weapon ? *Weapon->GetName() : L"the harvesting tool");
     Victim->SetHealth(1.0f);
     Victim->ForceKillWithReason(DeathReason, reinterpret_cast<AController*>(Attacker->GetController()), reinterpret_cast<AActor*>(Attacker->GetPawn()));
 #endif
@@ -3527,7 +3521,7 @@ TArray<AFortPlayerPawnAthena*> FCoreAthenaBotManager::PlayerTeammatesOf(const FC
     return Teammates;
 }
 
-bool FCoreAthenaBotManager::GetSquadMapMarker(const FCoreAthenaBotController* Bot, const FVector& From, FVector& OutLocation, std::wstring& OutPlayer) const
+bool FCoreAthenaBotManager::GetSquadMapMarker(const FCoreAthenaBotController* Bot, const FVector& From, FVector& OutLocation, FString& OutPlayer) const
 {
     // A player's marker is their player state's MapIndicatorPos (3.3: ServerPlaceMapCursor sets it, ServerRemoveMapCursor
     // zeroes it), which their squad's map and compass show: the squad's players in the match, as PlayerTeammatesOf has them.
@@ -3557,7 +3551,7 @@ bool FCoreAthenaBotManager::GetSquadMapMarker(const FCoreAthenaBotController* Bo
         {
             Best = Distance;
             OutLocation = Location;
-            OutPlayer = State->GetPlayerName().ToStdString();
+            OutPlayer = State->GetPlayerName();
         }
     }
     return Best >= 0.0f;
@@ -3695,7 +3689,7 @@ void FCoreAthenaBotManager::NotifyTeamWon(uint8_t Team, AFortPlayerControllerAth
         }
         AthenaState->ForceNetUpdate();
         Player->ClientNotifyTeamWon(FinisherPawn, FinishingWeapon, DeathCause);
-        Log::Info(L"Battle Royale bots: {} wins with its team", Player->GetName().ToStdString());
+        Log::Info(L"Battle Royale bots: {} wins with its team", *Player->GetName());
     }
 #endif
 }
@@ -3735,7 +3729,7 @@ void FCoreAthenaBotManager::UpdatePlayerTeamBots(float Now)
                 State->SquadId = *Squad;
                 State->ForceNetUpdate();
                 GameState->AddPlayerStateToGameMemberInfo(State);
-                Log::Info(L"Battle Royale bots: {} is in squad {} with its player teammates", Bot->GetBotName(), *Squad);
+                Log::Info(L"Battle Royale bots: {} is in squad {} with its player teammates", *Bot->GetBotName(), *Squad);
             }
         }
     }
@@ -3927,7 +3921,7 @@ void FCoreAthenaBotManager::CheckWinConditionLastManStanding(APawn* FinisherPawn
                 Winner = Finisher;
                 WinnerState = FinisherState;
             }
-            Log::Info(L"Battle Royale bots: {} is the last team standing, it wins", Winner ? Winner->GetName().ToStdString() : std::wstring());
+            Log::Info(L"Battle Royale bots: {} is the last team standing, it wins", Winner ? *Winner->GetName() : L"");
             // Its bots (a player's team filled with bots) win with it.
             for (const auto& Bot : PlayerBots)
             {
@@ -3961,7 +3955,7 @@ void FCoreAthenaBotManager::CheckWinConditionLastManStanding(APawn* FinisherPawn
                     State->ForceNetUpdate();
                 }
                 bPlayersTeamWon = bPlayersTeamWon || Bot->IsOnPlayersTeam() || (HasSquadsInTeams() && HumanTeams().Contains(Bot->GetTeam()));
-                Log::Info(L"Battle Royale bots: {} wins the match ({})", Bot->GetBotName(), Bot->IsOnPlayersTeam() ? L"for its players' team" : L"a bots' team");
+                Log::Info(L"Battle Royale bots: {} wins the match ({})", *Bot->GetBotName(), Bot->IsOnPlayersTeam() ? L"for its players' team" : L"a bots' team");
             }
         }
         // The players whose bots won: their team's place is 1.
@@ -4199,7 +4193,7 @@ void FCoreAthenaBotManager::LogSummary(float Now)
         ByState[0], ByState[1], ByState[2], ByState[3], OnNavMesh, ByState[4], Loot.Num(), GameState ? static_cast<int32_t>(GameState->PlayersLeft) : 0, GameState ? static_cast<int32_t>(GameState->TeamsLeft) : 0,
         FrameCount ? FrameMsSum / FrameCount : 0.0, FrameMsMax, static_cast<double>(FrameMaxIo.ReadBytes) / (1024.0 * 1024.0), FrameMaxIo.PageFaults,
         static_cast<double>(WindowIo.ReadBytes) / (1024.0 * 1024.0), WindowIo.PageFaults, FrameSpikes, FrameCount ? BotsMsSum / FrameCount : 0.0, BotsMsMax, BotTickMsMax,
-        SlowestBotTick, LootRefreshMsMax, SpawnMsMax);
+        *SlowestBotTick, LootRefreshMsMax, SpawnMsMax);
     SummaryIo = SummaryIoNow;
     FrameMsSum = 0.0;
     FrameMsMax = 0.0;
@@ -4211,5 +4205,5 @@ void FCoreAthenaBotManager::LogSummary(float Now)
     BotTickMsMax = 0.0;
     LootRefreshMsMax = 0.0;
     SpawnMsMax = 0.0;
-    SlowestBotTick.clear();
+    SlowestBotTick.Empty();
 }

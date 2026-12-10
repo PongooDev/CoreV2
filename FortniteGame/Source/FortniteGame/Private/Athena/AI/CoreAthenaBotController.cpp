@@ -90,6 +90,10 @@
 #include "Algo/StableSort.h"
 
 #include <cmath>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
 
 // The ability an emote plays through: UGameDataCosmetics' from 10.10 (CL-7955722), UFortGameData's before (from 1.8).
 // Null on 1.7.2, which has none.
@@ -270,8 +274,8 @@ static void LogTrapTargeting(AFortPlayerPawnAthena* Pawn)
     }
     APlayerState* State = static_cast<APlayerState*>(Pawn->PlayerState);
     AFortPlayerStateAthena* AthenaState = State ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State)) : nullptr;
-    Log::Info(L"Battle Royale bots: {}'s team for the game (traps' filter): {}, its player state's {}, can be damaged {}", *reinterpret_cast<UObject*>(Pawn)->GetName(), static_cast<int32_t>(Team),
-        AthenaState ? static_cast<int32_t>(static_cast<uint8_t>(AthenaState->TeamIndex)) : -1, static_cast<bool>(Pawn->bCanBeDamaged));
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's team for the game (traps' filter): %d, its player state's %d, can be damaged %s"), *reinterpret_cast<UObject*>(Pawn)->GetName(), static_cast<int32_t>(Team),
+        AthenaState ? static_cast<int32_t>(static_cast<uint8_t>(AthenaState->TeamIndex)) : -1, (static_cast<bool>(Pawn->bCanBeDamaged)) ? TEXT("true") : TEXT("false"));
 }
 
 // -CoreBotHotDrop (testing): everyone lands around the first bot's spot, one per match.
@@ -563,7 +567,7 @@ static uint8_t WeaponTraceType()
     UBoolProperty* TraceProperty = SetupStruct ? static_cast<UBoolProperty*>(SetupStruct->FindPropertyByName(FName(L"bTraceType", FNAME_Find))) : nullptr;
     if (!Profile || !Responses || !ChannelProperty || !NameProperty || !TraceProperty)
     {
-        Log::Warning(L"Battle Royale bots: the collision profile's channels weren't found: bot shots trace the Visibility channel only");
+        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: the collision profile's channels weren't found: bot shots trace the Visibility channel only"));
         return static_cast<uint8_t>(Cached);
     }
     struct FRawArray
@@ -597,11 +601,11 @@ static uint8_t WeaponTraceType()
         if (Name.Equals(L"fcc_trace_weapon", ESearchCase::IgnoreCase) || Name.Equals(L"weapon", ESearchCase::IgnoreCase))
         {
             Cached = static_cast<int32_t>(2 + Index);
-            Log::Info(L"Battle Royale bots: bot shots trace Visibility and {} (channel {}, trace type {}); the custom channels: {}", *Name, TraceChannels[Index].Key, Cached, *Listed);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: bot shots trace Visibility and %s (channel %u, trace type %d); the custom channels: %s"), *Name, TraceChannels[Index].Key, Cached, *Listed);
             return static_cast<uint8_t>(Cached);
         }
     }
-    Log::Warning(L"Battle Royale bots: no weapon trace channel among {}: bot shots trace the Visibility channel only", *Listed);
+    UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: no weapon trace channel among %s: bot shots trace the Visibility channel only"), *Listed);
     return static_cast<uint8_t>(Cached);
 }
 
@@ -786,7 +790,7 @@ static UAthenaCharacterItemDefinition* RandomCharacter()
                 }
             }
         }
-        Log::Info(L"Battle Royale bots: {} outfits for the bots to wear", OutfitPaths.Num());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d outfits for the bots to wear"), OutfitPaths.Num());
     }
     for (int32_t Attempt = 0; Attempt < 3 && OutfitPaths.Num() > 0; ++Attempt)
     {
@@ -820,7 +824,7 @@ static UAthenaCharacterItemDefinition* RandomCharacter()
                 Characters.Add(Character);
             }
         }
-        Log::Info(L"Battle Royale bots: {} default outfits for the bots", Characters.Num());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d default outfits for the bots"), Characters.Num());
     }
     return Characters.Num() == 0 ? nullptr : Characters[FMath::Rand() % Characters.Num()];
 }
@@ -849,7 +853,7 @@ static UObject* RandomCosmetic(const wchar_t* AssetType)
                 }
             }
         }
-        Log::Info(L"Battle Royale bots: {} {} for the bots", Paths.Num(), AssetType);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d %s for the bots"), Paths.Num(), AssetType);
     }
     for (int32_t Attempt = 0; Attempt < 3 && Paths.Num() > 0; ++Attempt)
     {
@@ -940,7 +944,7 @@ static UClass* BotPawnClass(AFortGameModeAthena* GameMode, AAIController* AICont
         Cached = Fallback && AthenaPawn && Fallback->IsChildOf(AthenaPawn) ? Fallback : nullptr;
     }
     KeepLoaded(Cached);
-    Log::Info(L"Battle Royale bots: the bots' pawn class is {}", *NameOf(Cached));
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the bots' pawn class is %s"), *NameOf(Cached));
     return Cached;
 }
 
@@ -1140,7 +1144,7 @@ static void RecordShot(ECoreAthenaBotWeaponType Type, float Distance, bool bHit)
             }
         }
     }
-    Log::Info(L"Battle Royale bots: hit rates after {} shots: {}", ShotStats.Total, *Rates);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: hit rates after %d shots: %s"), ShotStats.Total, *Rates);
 }
 
 // Battle Royale's epic rarity (EFortRarity::Quality): a bot with guns below it still searches chests for better ones.
@@ -1955,7 +1959,7 @@ static const TArray<UClass*>& PlayerAbilityClasses()
         }
         Names += Ability->GetName();
     }
-    Log::Info(L"Battle Royale bots: a player's abilities the bots get: {}", Names.IsEmpty() ? TEXT("none") : *Names);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: a player's abilities the bots get: %s"), Names.IsEmpty() ? TEXT("none") : *Names);
     return Found;
 }
 
@@ -1994,7 +1998,7 @@ static void GiveAbility(UAbilitySystemComponent* AbilitySystem, UClass* AbilityC
         if (!bLogged)
         {
             bLogged = true;
-            Log::Error(L"Battle Royale bots: FGameplayAbilitySpecHandle's counter wasn't found, so the bots go without a player's abilities ({} first)", *NameOf(AbilityClass));
+            UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: FGameplayAbilitySpecHandle's counter wasn't found, so the bots go without a player's abilities (%s first)"), *NameOf(AbilityClass));
         }
         return;
     }
@@ -2110,7 +2114,7 @@ static void AddHitToContext(void* ContextHandle, UObject* TargetActor, const FVe
         Reflection::FParams HasHit(HasHitResult, true);
         const bool bInstigator = Instigator.CopyStruct(L"EffectContext", ContextHandle) && Instigator.Call(LibraryDefault);
         const bool bHasHit = HasHit.CopyStruct(L"EffectContext", ContextHandle) && HasHit.Call(LibraryDefault) && HasHit.Take<bool>(L"ReturnValue");
-        Log::Info(L"Battle Royale bots: a bot's hit carries instigator {} and {} hit result, from ({:.0f}, {:.0f}, {:.0f})", bInstigator ? *NameOf(reinterpret_cast<UObject*>(Instigator.Take<AActor*>(L"ReturnValue"))) : L"none",
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: a bot's hit carries instigator %s and %s hit result, from (%.0f, %.0f, %.0f)"), bInstigator ? *NameOf(reinterpret_cast<UObject*>(Instigator.Take<AActor*>(L"ReturnValue"))) : L"none",
             bHasHit ? L"a" : L"no", From.X, From.Y, From.Z);
     }
 }
@@ -2274,7 +2278,7 @@ void FCoreAthenaBotController::AssignDisplayName(const FString& Name)
             State->PlayerNamePrivate = Encoded;
             if (!State->GetPlayerName().Equals(Name, ESearchCase::CaseSensitive))
             {
-                Log::Warning(L"Battle Royale bots: {}'s name reads back as {}", *Name, *State->GetPlayerName());
+                UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s's name reads back as %s"), *Name, *State->GetPlayerName());
                 State->PlayerNamePrivate = Name;
             }
         }
@@ -2285,7 +2289,7 @@ void FCoreAthenaBotController::AssignDisplayName(const FString& Name)
     if (LoggedIds++ < 2 || !bHasId)
     {
         const FString& Replicated = APlayerState::HasPlayerNamePrivate() ? State->GetMember_PlayerNamePrivate() : State->GetMember_PlayerName();
-        Log::Info(L"Battle Royale bots: {}'s id: {} (PlayerId {}), replicated name \"{}\"", *Name, *State->UniqueId.ToString(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's id: %s (PlayerId %d), replicated name \"%s\""), *Name, *State->UniqueId.ToString(),
             APlayerState::HasPlayerId() ? static_cast<int32_t>(State->PlayerId) : -1, *Replicated);
     }
     // Its team is the manager's to give, as the game mode gives a player theirs (FCoreAthenaBotManager::PlaceBotOnTeam).
@@ -2351,7 +2355,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     UClass* PawnClass = AIController && World ? BotPawnClass(GameMode, AIController) : nullptr;
     if (!PawnClass)
     {
-        Log::Error(L"Battle Royale bots: no pawn class for {}", *BotName);
+        UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: no pawn class for %s"), *BotName);
         return false;
     }
     FTransform SpawnTransform;
@@ -2365,7 +2369,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     AFortPlayerPawnAthena* Pawn = Cast<AFortPlayerPawnAthena>(World->SpawnActor(PawnClass, &SpawnTransform, SpawnInfo));
     if (!Pawn)
     {
-        Log::Error(L"Battle Royale bots: couldn't spawn {}'s {}", *BotName, *PawnClass->GetName());
+        UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: couldn't spawn %s's %s"), *BotName, *PawnClass->GetName());
         return false;
     }
 
@@ -2469,7 +2473,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     }
     if (!static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent))
     {
-        Log::Error(L"Battle Royale bots: {}'s pawn has no ability system, it can't hold weapons", *BotName);
+        UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: %s's pawn has no ability system, it can't hold weapons"), *BotName);
         AIController->UnPossess();
         Pawn->K2_DestroyActor();
         PlayerBotPawn = nullptr;
@@ -2493,7 +2497,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
         if (LoggedStorm < 4 || StormEffects != 1)
         {
             ++LoggedStorm;
-            Log::Info(L"Battle Royale bots: {}'s {} pawn {}{}", *BotName, bSkydive ? L"skydiving" : L"new",
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's %s pawn %s%s"), *BotName, bSkydive ? L"skydiving" : L"new",
                 *(StormEffects > 0 ? FString::Printf(L"has the storm's %s from its possession (%d of it)", *StormEffect->GetName(), StormEffects)
                     : FString::Printf(L"doesn't have the storm's effect (%s): Core's TakeStormDamage hurts it outside the circle", StormEffect ? *StormEffect->GetName() : L"the game mode has none")),
                 *(bStormUp ? FString::Printf(L", at circle %d's level", static_cast<int32_t>(GameMode->SafeZonePhase)) : FString()));
@@ -2530,7 +2534,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     {
         bLoggedAttributes = true;
         UFortMovementSet* Set = Pawn->MovementSet;
-        Log::Info(L"Battle Royale bots: {} movement attributes from the hero's stats row (walk {:.0f}, run {:.0f}, sprint {:.0f})", MovementAttributes,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d movement attributes from the hero's stats row (walk %.0f, run %.0f, sprint %.0f)"), MovementAttributes,
             Set ? static_cast<float>(Set->WalkSpeed.CurrentValue) : -1.0f, Set ? static_cast<float>(Set->RunSpeed.CurrentValue) : -1.0f, Set ? static_cast<float>(Set->SprintSpeed.CurrentValue) : -1.0f);
     }
     // The outfit's parts on the player state and the pawn, as a player's hero gets them (Core runs the stripped
@@ -2604,7 +2608,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
         if (BotIndex < 2)
         {
             const auto PartName = [State](EFortCustomPartType Type) { UCustomCharacterPart* Part = Type < EFortCustomPartType::GetNumTypes() ? State->GetCharacterPart(Type) : nullptr; return Part ? reinterpret_cast<UObject*>(Part)->GetName() : FString(L"none"); };
-            Log::Info(L"Battle Royale bots: {} wears {}, {}, back bling {} (pickaxe {}, glider {})", *BotName, *PartName(EFortCustomPartType::GetHead()), *PartName(EFortCustomPartType::GetBody()),
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s wears %s, %s, back bling %s (pickaxe %s, glider %s)"), *BotName, *PartName(EFortCustomPartType::GetHead()), *PartName(EFortCustomPartType::GetBody()),
                 *PartName(EFortCustomPartType::GetBackpack()), *NameOf(reinterpret_cast<UObject*>(LoadoutPickaxe ? LoadoutPickaxe : DefaultPickaxe())),
                 Pawn->HasCustomizationLoadout() && FFortAthenaLoadout::HasGlider() ? *NameOf(reinterpret_cast<UObject*>(static_cast<UAthenaGliderItemDefinition*>(Pawn->GetCosmeticLoadout()->Glider))) : L"-");
         }
@@ -2741,7 +2745,7 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
             if (LoggedModifiers < 2)
             {
                 ++LoggedModifiers;
-                Log::Info(L"Battle Royale bots: {}'s pawn has the game state's gameplay modifiers (health {:.0f} of {:.0f})", *BotName, Pawn->GetHealth(), Pawn->GetMaxHealth());
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's pawn has the game state's gameplay modifiers (health %.0f of %.0f)"), *BotName, Pawn->GetHealth(), Pawn->GetMaxHealth());
             }
         }
     }
@@ -2759,7 +2763,7 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
         if (LoggedHealthAndShield < 2)
         {
             ++LoggedHealthAndShield;
-            Log::Info(L"Battle Royale bots: {}'s pawn has the playlist's health and shield mutator's values (health {:.0f} of {:.0f}, shield {:.0f} of {:.0f})", *BotName,
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's pawn has the playlist's health and shield mutator's values (health %.0f of %.0f, shield %.0f of %.0f)"), *BotName,
                 Pawn->GetHealth(), Pawn->GetMaxHealth(), Pawn->GetShield(), Pawn->GetMaxShield());
         }
     }
@@ -2775,7 +2779,7 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
         if (LoggedGravity < 2)
         {
             ++LoggedGravity;
-            Log::Info(L"Battle Royale bots: {}'s pawn has the playlist's gravity (x{:.3f}, vehicles x{:.2f}, jump {:.0f}, {:.0f}, {:.0f})", *BotName, Gravity.GravityZScale, Gravity.VehicleGravityZScale,
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's pawn has the playlist's gravity (x%.3f, vehicles x%.2f, jump %.0f, %.0f, %.0f)"), *BotName, Gravity.GravityZScale, Gravity.VehicleGravityZScale,
                 Gravity.JumpZVelocityOverride, Gravity.JumpHorizontalVelocityOverride, Gravity.JumpHorizontalAccelerationOverride);
         }
     }
@@ -2810,7 +2814,7 @@ void FCoreAthenaBotController::FollowSpecialEventInvincibility(AFortPlayerPawnAt
     if (static_cast<bool>(Pawn->bCanBeDamaged) != bCanBeDamaged)
     {
         Pawn->bCanBeDamaged = bCanBeDamaged;
-        Log::Info(L"Battle Royale bots: {} can {} be damaged, the special event's players are {}", *BotName, bCanBeDamaged ? L"again" : L"no longer",
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s can %s be damaged, the special event's players are %s"), *BotName, bCanBeDamaged ? L"again" : L"no longer",
             bCanBeDamaged ? L"no longer invincible" : L"invincible");
     }
 #endif
@@ -2840,7 +2844,7 @@ void FCoreAthenaBotController::EnterAircraft(AFortAthenaAircraft* InAircraft, fl
     bWarmupGliding = false;
     if (WarmupDeaths > 0 || WarmupGlides > 0 || WarmupBrawls > 0)
     {
-        Log::Info(L"Battle Royale bots: {} leaves the warmup island ({} new pawns there, {} glides, {} fights)", *BotName, WarmupDeaths, WarmupGlides, WarmupBrawls);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves the warmup island (%d new pawns there, %d glides, %d fights)"), *BotName, WarmupDeaths, WarmupGlides, WarmupBrawls);
     }
     bHasLandingSpot = false;
     bFollowingDrop = false;
@@ -2929,7 +2933,7 @@ void FCoreAthenaBotController::DestroyController(AAIController* AIController)
         AIController->PlayerState = nullptr;
     }
     const bool bDestroyed = reinterpret_cast<AActor*>(AIController)->Destroy();
-    Log::Info(L"Battle Royale bots: {} {} ({}; {} players in the game)", *AIController->GetName(), bDestroyed ? L"is destroyed" : L"wasn't destroyed",
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s %s (%s; %d players in the game)"), *AIController->GetName(), bDestroyed ? L"is destroyed" : L"wasn't destroyed",
         !BotState ? L"no player state" : Players <= 0 ? L"its player state destroyed first" : L"the game mode's Logout takes its player state", Players);
 }
 
@@ -3119,7 +3123,7 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
     static int32_t Logged = 0;
     if (Logged++ < 3)
     {
-        Log::Info(L"Battle Royale bots: {} holds {} item(s) in its own inventory ({} wood, {} stone, {} metal)", *BotName, SpectatorItems.Num(), Materials[0], Materials[1], Materials[2]);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s holds %d item(s) in its own inventory (%d wood, %d stone, %d metal)"), *BotName, SpectatorItems.Num(), Materials[0], Materials[1], Materials[2]);
     }
 #endif
 }
@@ -3336,7 +3340,7 @@ void FCoreAthenaBotController::ChooseWarmupActivity(float Now, bool bFightBack)
         ++WarmupBrawls;
         if (WarmupBrawls <= 3)
         {
-            Log::Info(L"Battle Royale bots: {} {} on the warmup island", *BotName, bFightBack ? L"fights back" : L"looks for a fight");
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s %s on the warmup island"), *BotName, bFightBack ? L"fights back" : L"looks for a fight");
         }
     }
     WarmupActivity = Next;
@@ -3362,7 +3366,7 @@ bool FCoreAthenaBotController::WarmupGlide(float Now)
         if (!bWarmupGliding)
         {
             bWarmupGliding = true;
-            Log::Info(L"Battle Royale bots: {} glides on the warmup island ({}, {:.0f} u/s down)", *BotName, Pawn->bIsParachuteOpen ? L"glider open" : L"skydiving",
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s glides on the warmup island (%s, %.0f u/s down)"), *BotName, Pawn->bIsParachuteOpen ? L"glider open" : L"skydiving",
                 -static_cast<float>(static_cast<FVector>(Movement->Velocity).Z));
         }
         Pawn->UpdateBelowAutoDeployTestHeight();
@@ -3374,7 +3378,7 @@ bool FCoreAthenaBotController::WarmupGlide(float Now)
     {
         bWarmupGliding = false;
         LastHealthShield = -1.0f;
-        Log::Info(L"Battle Royale bots: {} lands from its glide at ({:.0f}, {:.0f}, {:.0f})", *BotName, LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s lands from its glide at (%.0f, %.0f, %.0f)"), *BotName, LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z);
     }
     constexpr uint8_t MoveFalling = 3;
     if (Movement->MovementMode != MoveFalling || static_cast<FVector>(Movement->Velocity).Z > -400.0f || Now < NextGlideCheck || !Natives::AFortPlayerPawnAthena_BeginSkydiving)
@@ -3394,7 +3398,7 @@ bool FCoreAthenaBotController::WarmupGlide(float Now)
     Pawn->BeginSkydiving(false);
     Pawn->ForceNetUpdate();
     ++WarmupGlides;
-    Log::Info(L"Battle Royale bots: {} falls off the warmup island's heights and opens its glider (skydiving {}, glider {})", *BotName,
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s falls off the warmup island's heights and opens its glider (skydiving %s, glider %s)"), *BotName,
         Pawn->bIsSkydiving ? L"yes" : L"no", Pawn->bIsParachuteOpen ? L"open" : L"closed");
     return true;
 #else
@@ -3421,7 +3425,7 @@ void FCoreAthenaBotController::RespawnInWarmup(float Now)
         StopMoving();
         CurrentTarget = nullptr;
         LootTarget = nullptr;
-        Log::Info(L"Battle Royale bots: {}'s warmup pawn is gone, a new one in a few seconds", *BotName);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's warmup pawn is gone, a new one in a few seconds"), *BotName);
         return;
     }
     if (Now < WarmupRespawnTime)
@@ -3458,7 +3462,7 @@ void FCoreAthenaBotController::RespawnInWarmup(float Now)
     WarmupActivityUntil = Now + RandomRange(2.0f, 5.0f);
     if (SpawnPawnAt(FVector(Spot.X, Spot.Y, Spot.Z + 100.0f), RandomRange(0.0f, 360.0f), false))
     {
-        Log::Info(L"Battle Royale bots: {} is back on the warmup island at ({:.0f}, {:.0f}, {:.0f})", *BotName, Spot.X, Spot.Y, Spot.Z);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is back on the warmup island at (%.0f, %.0f, %.0f)"), *BotName, Spot.X, Spot.Y, Spot.Z);
     }
 #endif
 }
@@ -3515,7 +3519,7 @@ void FCoreAthenaBotController::LogSlowUpdate(double UpdateMs, const FCoreProcess
     }
     static constexpr const wchar_t* StateNames[] = { L"warmup", L"in the aircraft", L"skydiving", L"landed", L"out" };
     const size_t StateIndex = static_cast<size_t>(State);
-    Log::Info(L"Battle Royale bots: {}'s update took {:.0f} ms, its steps {:.1f} MB read from files and {} page faults ({}, goal {}): {}{}the rest {:.0f} ms", *BotName, UpdateMs,
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's update took %.0f ms, its steps %.1f MB read from files and %llu page faults (%s, goal %s): %s%sthe rest %.0f ms"), *BotName, UpdateMs,
         static_cast<double>(Io.ReadBytes) / (1024.0 * 1024.0), Io.PageFaults, StateIndex < UE_ARRAY_COUNT(StateNames) ? StateNames[StateIndex] : L"?", GoalName(Goal), *Listed, Listed.IsEmpty() ? L"" : L"; ",
         FMath::Max(UpdateMs - StepsMs, 0.0));
 }
@@ -3624,7 +3628,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             AFortPlayerStateAthena* Knocker = KillerOf(reinterpret_cast<AFortPawn*>(Pawn));
             Knocker = Knocker && Knocker != GetPlayerState() ? Knocker : LastAttacker.Get();
             OnEnteredDBNO(Knocker, Now, false);
-            Log::Info(L"Battle Royale bots: {} is down (DBNO, the game's){}, {:.0f} health, the DBNO ability {}", *BotName,
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is down (DBNO, the game's)%s, %.0f health, the DBNO ability %s"), *BotName,
                 *(Knocker ? L", knocked by " + Knocker->GetPlayerName() : FString()), Pawn->GetHealth(), HasDBNOAbilityActive(Pawn) ? L"active" : L"not active yet");
         }
         Downed(Now);
@@ -3635,7 +3639,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
     if (DBNOStartedAt > 0.0f)
     {
         // Up again without a bot's revive: a player teammate revived it (a bot on a player's team).
-        Log::Info(L"Battle Royale bots: {} is back up (revived by a player), {:.0f} health", *BotName, Pawn->GetHealth());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is back up (revived by a player), %.0f health"), *BotName, Pawn->GetHealth());
         OnRevived();
     }
     // A boogie bomb's dance: the bot neither moves nor shoots until it ends (the ability's own effect stops the pawn).
@@ -3644,7 +3648,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         if (bStunned != bDanceStunned)
         {
             bDanceStunned = bStunned;
-            Log::Info(L"Battle Royale bots: {} {} a boogie bomb's dance", *BotName, bStunned ? L"is caught in" : L"is free of");
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s %s a boogie bomb's dance"), *BotName, bStunned ? L"is caught in" : L"is free of");
         }
         if (bStunned)
         {
@@ -3817,7 +3821,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         static int32_t LoggedSlow = 0;
         if (LoggedSlow++ < 30)
         {
-            Log::Info(L"Battle Royale bots: {}'s decision took {:.0f} ms ({}, goal {}, {:.0f} m from where it is going)", *BotName, DecisionMs, Intent, GoalName(Goal), bHasMoveGoal ? Dist2D(LastKnownPosition, MoveGoal) / 100.0f : 0.0f);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's decision took %.0f ms (%s, goal %s, %.0f m from where it is going)"), *BotName, DecisionMs, Intent, GoalName(Goal), bHasMoveGoal ? Dist2D(LastKnownPosition, MoveGoal) / 100.0f : 0.0f);
         }
     }
     TryToUnstuck(Now);
@@ -3835,7 +3839,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         AFortPawn* Target = CurrentTarget.Get();
         UCharacterMovementComponent* Movement = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement;
         const FVector Velocity = Movement ? static_cast<FVector>(Movement->Velocity) : FVector();
-        Log::Info(L"Battle Royale bots: {} at ({:.0f}, {:.0f}, {:.0f}) {}s, speed {:.0f} (max {:.0f}), mode {}, style {}, {}: {:.0f} health, {:.0f} shield, {} weapons, holding {} ({} loaded), target {}{}, {} shots ({} the game's), {} searched, {} jumps, {} doors, {} reloads, {} weapon changes, {} heals ({} healing items), {} swings, {}/{}/{} materials, {} shots stopped by walls, {} goal changes, {} POIs reached, {} hunts, {} bots let be", *BotName,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s at (%.0f, %.0f, %.0f) %ss, speed %.0f (max %.0f), mode %d, style %d, %s: %.0f health, %.0f shield, %d weapons, holding %s (%d loaded), target %s%s, %d shots (%d the game's), %d searched, %d jumps, %d doors, %d reloads, %d weapon changes, %d heals (%d healing items), %d swings, %d/%d/%d materials, %d shots stopped by walls, %d goal changes, %d POIs reached, %d hunts, %d bots let be"), *BotName,
             LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z, Intent, Velocity.Size(), MaxSpeedOf(Movement), Movement ? static_cast<int32_t>(Movement->MovementMode) : -1, static_cast<int32_t>(Pawn->CurrentMovementStyle),
             *(bPathFollowing ? FString::Printf(L"on a path (%d paths, %d failed)", PathRequests, PathFailures) : FString::Printf(L"steering (%d paths, %d failed, %s)", PathRequests, PathFailures, SteerReason)), Pawn->GetHealth(), Pawn->GetShield(),
             WeaponList.Num(), EquippedWeapon.Get() ? *NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : L"nothing",
@@ -3949,7 +3953,7 @@ void FCoreAthenaBotController::JumpOffBus(float Now)
     }
     State = ECoreAthenaBotState::Skydiving;
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    Log::Info(L"Battle Royale bots: {} jumps from the bus at ({:.0f}, {:.0f}, {:.0f}) towards ({:.0f}, {:.0f}) {:.0f} m away (skydiving {})", *BotName, Start.X, Start.Y, Start.Z,
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s jumps from the bus at (%.0f, %.0f, %.0f) towards (%.0f, %.0f) %.0f m away (skydiving %s)"), *BotName, Start.X, Start.Y, Start.Z,
         DropTarget.X, DropTarget.Y, Dist2D(Start, DropTarget) / 100.0f, Pawn && Pawn->bIsSkydiving ? L"yes" : L"no");
     NextLogTime = Now + 3.0f;
     LandedTime = 0.0f;
@@ -3971,7 +3975,7 @@ void FCoreAthenaBotController::ThankBusDriver()
         return;
     }
     PlayerState->bThankedBusDriver = true;
-    Log::Info(L"Battle Royale bots: {} thanks the bus driver", *BotName);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s thanks the bus driver"), *BotName);
 #endif
 }
 
@@ -3997,7 +4001,7 @@ void FCoreAthenaBotController::BeginFreeFalling(float Now)
     bDiving = false;
     HeldInAirCount = 0;
     NextLogTime = Now + 3.0f;
-    Log::Info(L"Battle Royale bots: {} is put in a skydive at ({:.0f}, {:.0f}, {:.0f}) (glider {}) and comes down at ({:.0f}, {:.0f}, {:.0f})", *BotName, Location.X, Location.Y,
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is put in a skydive at (%.0f, %.0f, %.0f) (glider %s) and comes down at (%.0f, %.0f, %.0f)"), *BotName, Location.X, Location.Y,
         Location.Z, Pawn->bIsParachuteOpen ? L"open" : L"closed", DropTarget.X, DropTarget.Y, DropTarget.Z);
 #endif
 }
@@ -4087,7 +4091,7 @@ void FCoreAthenaBotController::FreeFalling(float Now)
         AIController->SetFocalPoint(FVector(Location.X + DiveHeading.X * 100000.0f, Location.Y + DiveHeading.Y * 100000.0f, Location.Z));
         if (bWantsDive && !bDiving)
         {
-            Log::Info(L"Battle Royale bots: {} dives at {:.0f} m up, {:.0f} m from its spot", *BotName, Height / 100.0f, Distance / 100.0f);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s dives at %.0f m up, %.0f m from its spot"), *BotName, Height / 100.0f, Distance / 100.0f);
         }
         bDiving = bWantsDive;
     }
@@ -4112,7 +4116,7 @@ void FCoreAthenaBotController::FreeFalling(float Now)
     {
         NextLogTime = Now + 5.0f;
         AAIController* AIController = Controller.Get();
-        Log::Info(L"Battle Royale bots: {} falls at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot, {:.0f} u/s down, view pitch {:.0f} (skydiving {}, parachute {}, movement {}{}, {:.0f} s since it last came 3 m lower)", *BotName, Location.X, Location.Y, Location.Z,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s falls at (%.0f, %.0f, %.0f), %.0f m from its spot, %.0f u/s down, view pitch %.0f (skydiving %s, parachute %s, movement %d%s, %.0f s since it last came 3 m lower)"), *BotName, Location.X, Location.Y, Location.Z,
             Distance / 100.0f, Movement ? -static_cast<float>(static_cast<FVector>(Movement->Velocity).Z) : 0.0f, AIController ? static_cast<FRotator>(AIController->ControlRotation).Pitch : 0.0f,
             Pawn->bIsSkydiving ? L"yes" : L"no", Pawn->bIsParachuteOpen ? L"open" : L"closed", Movement ? static_cast<int32_t>(Movement->MovementMode) : -1,
             Pawn->IsInVortex() ? L", in a vortex" : L"", Now - FallLowestZTime);
@@ -4141,7 +4145,7 @@ void FCoreAthenaBotController::FreeFalling(float Now)
                 }
             }
             Pawn->ForceNetUpdate();
-            Log::Info(L"Battle Royale bots: {} lands at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot", *BotName, Location.X, Location.Y, Location.Z, Distance / 100.0f);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s lands at (%.0f, %.0f, %.0f), %.0f m from its spot"), *BotName, Location.X, Location.Y, Location.Z, Distance / 100.0f);
         }
     }
     else
@@ -4185,7 +4189,7 @@ void FCoreAthenaBotController::ComputeDestinationInVortex(const FVector& Locatio
     }
     bLeavingVortex = true;
     const FVortexParams Floor = AFortPlayerPawn::HasVortexParams() ? static_cast<FVortexParams>(Pawn->VortexParams) : FVortexParams{};
-    Log::Info(L"Battle Royale bots: {} is in a vortex at ({:.0f}, {:.0f}, {:.0f}), {} (its gravity floor {:.0f} to {:.0f}, gravity x{:.1f}), and lands past it at ({:.0f}, {:.0f}, {:.0f})", *BotName,
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is in a vortex at (%.0f, %.0f, %.0f), %s (its gravity floor %.0f to %.0f, gravity x%.1f), and lands past it at (%.0f, %.0f, %.0f)"), *BotName,
         Location.X, Location.Y, Location.Z, *(bHasAxis ? FString::Printf(L"%.0f m from its axis at (%.0f, %.0f, %.0f)", AxisDistance / 100.0f, Axis.X, Axis.Y, Axis.Z) : FString(L"no zone near")),
         Floor.GravityFloorAltitude, Floor.GravityFloorAltitude + Floor.GravityFloorWidth, Floor.GravityFloorGravityScalar, DropTarget.X, DropTarget.Y, DropTarget.Z);
 #endif
@@ -4208,7 +4212,7 @@ void FCoreAthenaBotController::ComputeDestinationWhenStuck(float Now, const FVec
     FallLowestZ = Location.Z;
     FallLowestZTime = Now;
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    Log::Info(L"Battle Royale bots: {} hasn't come down in {:.0f} s at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot at ({:.0f}, {:.0f}, {:.0f}) (skydiving {}, parachute {}{}): it lands at ({:.0f}, {:.0f}, {:.0f}) instead", *BotName,
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s hasn't come down in %.0f s at (%.0f, %.0f, %.0f), %.0f m from its spot at (%.0f, %.0f, %.0f) (skydiving %s, parachute %s%s): it lands at (%.0f, %.0f, %.0f) instead"), *BotName,
         bLeavingVortex ? 30.0f : 15.0f, Location.X, Location.Y, Location.Z, Dist2D(Location, Previous) / 100.0f, Previous.X, Previous.Y, Previous.Z, Pawn->bIsSkydiving ? L"yes" : L"no",
         Pawn->bIsParachuteOpen ? L"open" : L"closed", Pawn->IsInVortex() ? L", in a vortex" : L"", DropTarget.X, DropTarget.Y, DropTarget.Z);
 #endif
@@ -4400,7 +4404,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
         static int32_t LoggedSpots = 0;
         if (NewTarget && LoggedSpots++ < 100)
         {
-            Log::Info(L"Battle Royale bots: {} spots {} {:.0f} m away", *BotName, *NameOf(reinterpret_cast<AFortPlayerStateAthena*>(static_cast<APlayerState*>(NewTarget->PlayerState)) ?
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s spots %s %.0f m away"), *BotName, *NameOf(reinterpret_cast<AFortPlayerStateAthena*>(static_cast<APlayerState*>(NewTarget->PlayerState)) ?
                 reinterpret_cast<UObject*>(static_cast<APlayerState*>(NewTarget->PlayerState)) : reinterpret_cast<UObject*>(NewTarget)), (LocationOf(NewTarget) - Location).Size() / 100.0f);
         }
     }
@@ -4594,7 +4598,7 @@ const FCoreAthenaBotWeapon& FCoreAthenaBotController::GetWeaponInfo(UFortWeaponI
         Weapon.AmmoDefinition = KeepLoaded(static_cast<TAssetPtr<UFortWorldItemDefinition>&>(Definition->AmmoData).LoadSynchronous());
         ReadWeaponStats(Weapon);
         Weapon.Rarity = UFortItemDefinition::HasRarity() ? Definition->GetRarity() : 0;
-        Log::Info(L"Battle Royale bots: {}: {} {} ({:.0f} damage x{}, {:.2f} shots/s, {} a magazine, {:.2f} s reload{}, {} closes to {:.0f} m ({:.0f} m aiming), fires within {:.0f} m)", *NameOf(Definition), RarityName(Weapon.Rarity), WeaponTypeName(Weapon.Type),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s: %s %s (%.0f damage x%d, %.2f shots/s, %d a magazine, %.2f s reload%s, %s closes to %.0f m (%.0f m aiming), fires within %.0f m)"), *NameOf(Definition), RarityName(Weapon.Rarity), WeaponTypeName(Weapon.Type),
             Weapon.Damage, Weapon.Pellets, Weapon.FiringRate, Weapon.ClipSize, Weapon.ReloadTime, Weapon.bReloadIndividualBullets ? L" by the shell" : L"", Weapon.WeaponInfoCategory,
             Weapon.IdealAttackRange / 100.0f, Weapon.TargetingIdealAttackRange / 100.0f, Weapon.MaxAttackRange / 100.0f);
     }
@@ -4645,7 +4649,7 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     {
         return nullptr;
     }
-    Log::Info(L"Battle Royale bots: {} heals {:.0f} (to {:.0f}) and shields {:.0f} (to {:.0f}) in {:.1f} s, {} a stack", *NameOf(Definition), Info->Health, Info->HealthCap, Info->Shield, Info->ShieldCap, Info->UseTime, Info->MaxStackSize);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s heals %.0f (to %.0f) and shields %.0f (to %.0f) in %.1f s, %d a stack"), *NameOf(Definition), Info->Health, Info->HealthCap, Info->Shield, Info->ShieldCap, Info->UseTime, Info->MaxStackSize);
     return Cache.Add(Definition, MoveTemp(Info)).Get();
 }
 
@@ -4751,7 +4755,7 @@ void FCoreAthenaBotController::EquipWeapon(int32_t Index)
     AFortWeapon* Weapon = TimedStep(*this, L"equip", Entry.WeaponDefinition, [&] { return Pawn->EquipWeaponDefinition(Entry.WeaponDefinition, Entry.ItemGuid); });
     if (!Weapon)
     {
-        Log::Warning(L"Battle Royale bots: {} couldn't equip {}", *BotName, *NameOf(Entry.WeaponDefinition));
+        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s couldn't equip %s"), *BotName, *NameOf(Entry.WeaponDefinition));
         return;
     }
     if (Entry.ClipSize <= 0)
@@ -4888,7 +4892,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
                 static int32_t LoggedSwitches = 0;
                 if (LoggedSwitches++ < 10)
                 {
-                    Log::Info(L"Battle Royale bots: {} changes from its {} to its {} for a target {:.0f} m away", *BotName, WeaponTypeName(Entry.Type), WeaponTypeName(Next.Type), Distance / 100.0f);
+                    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s changes from its %s to its %s for a target %.0f m away"), *BotName, WeaponTypeName(Entry.Type), WeaponTypeName(Next.Type), Distance / 100.0f);
                 }
                 EquipWeapon(ForRange);
                 ++WeaponSwitches;
@@ -4982,7 +4986,7 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
         {
             WeaponFireWorks.Add(Held->WeaponDefinition, 0);
             bGameFireRefused = true;
-            Log::Info(L"Battle Royale bots: {}'s {} didn't activate its fire ability: Core fires the bots' weapons and sends their fire cue", *BotName, *NameOf(Held->WeaponDefinition));
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's %s didn't activate its fire ability: Core fires the bots' weapons and sends their fire cue"), *BotName, *NameOf(Held->WeaponDefinition));
         }
     }
     // The pawn's fire input, for a gun (its ability doesn't run for a bot, see bGameFireRefused). Not for the pickaxe:
@@ -5099,7 +5103,7 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
         BlockedShots += bOnTarget ? 1 : 0;
         if (bOnTarget && LoggedBlocks++ < 8)
         {
-            Log::Info(L"Battle Royale bots: {}'s shot at {} is stopped by {}{}", *BotName, *NameOf(reinterpret_cast<UObject*>(Target)), *NameOf(Blocker),
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's shot at %s is stopped by %s%s"), *BotName, *NameOf(reinterpret_cast<UObject*>(Target)), *NameOf(Blocker),
                 *(Building ? FString::Printf(L" (%.0f damage to it)", BuildingDamage) : FString()));
         }
         return;
@@ -5299,7 +5303,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
         || !AbilityLibrary || ExplodeTag.IsNone()))
     {
         Refused.Add(Definition);
-        Log::Warning(L"Battle Royale bots: {}'s {} has projectile {}, but its shot can't be made the game's way (fire ability {}, containers {}, specs {}, GetEffectContext {}, Explode tag {}): Core traces it",
+        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s's %s has projectile %s, but its shot can't be made the game's way (fire ability %s, containers %s, specs %s, GetEffectContext %s, Explode tag %s): Core traces it"),
             *BotName, *NameOf(Definition), *NameOf(reinterpret_cast<UObject*>(ProjectileClass)), *NameOf(AbilityObject), ContainerStruct ? L"found" : L"missing",
             SpecStruct && TargetSpecsProperty ? L"found" : L"missing", GetEffectContext ? L"found" : L"missing", ExplodeTag.IsNone() ? L"missing" : L"found");
         return false;
@@ -5324,7 +5328,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
             || !UFortKismetLibrary::MakeGameplayEffectContainerSpecFromAbilityComponent(Container.Get(), AbilitySystem, 1, Specs[Index]->Get()))
         {
             Refused.Add(Definition);
-            Log::Warning(L"Battle Royale bots: {}'s fire ability {} made no spec of its {} container (BP_GetGameplayEffectContainer, MakeGameplayEffectContainerSpecFromAbilityComponent): Core traces {}'s shots",
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s's fire ability %s made no spec of its %s container (BP_GetGameplayEffectContainer, MakeGameplayEffectContainerSpecFromAbilityComponent): Core traces %s's shots"),
                 *BotName, *NameOf(AbilityObject), *Tags[Index].ToString(), *NameOf(Definition));
             return false;
         }
@@ -5346,7 +5350,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     if (!bForShow && Effects[0] + Effects[1] == 0)
     {
         Refused.Add(Definition);
-        Log::Warning(L"Battle Royale bots: {}'s fire ability {} gives its projectile no hit or explosion effect: Core traces {}'s shots", *BotName, *NameOf(AbilityObject), *NameOf(Definition));
+        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s's fire ability %s gives its projectile no hit or explosion effect: Core traces %s's shots"), *BotName, *NameOf(AbilityObject), *NameOf(Definition));
         return false;
     }
 
@@ -5364,7 +5368,7 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     {
         if (Count++ < 2)
         {
-            Log::Warning(L"Battle Royale bots: {}'s {} spawned no {} (UFortKismetLibrary::SpawnProjectile): Core traces the shot", *BotName, *NameOf(Definition), *NameOf(reinterpret_cast<UObject*>(ProjectileClass)));
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s's %s spawned no %s (UFortKismetLibrary::SpawnProjectile): Core traces the shot"), *BotName, *NameOf(Definition), *NameOf(reinterpret_cast<UObject*>(ProjectileClass)));
         }
         return false;
     }
@@ -5404,13 +5408,13 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     if (Count++ < 1)
     {
         APawn* ProjectileInstigator = Projectile->Instigator;
-        Log::Info(L"Battle Royale bots: {}'s {} fires {} the game's way ({}instigator {})", *BotName, *NameOf(Definition), *NameOf(reinterpret_cast<UObject*>(Projectile)),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's %s fires %s the game's way (%sinstigator %s)"), *BotName, *NameOf(Definition), *NameOf(reinterpret_cast<UObject*>(Projectile)),
             *(bForShow ? FString(L"for show in the warmup, no effects; ") : FString::Printf(L"%d hit and %d explosion effects; ", Effects[0], Effects[1])), *NameOf(reinterpret_cast<UObject*>(ProjectileInstigator)));
     }
     static int32_t LoggedPawnHits = 0;
     if (bReportsPawnHit && LoggedPawnHits++ < 3)
     {
-        Log::Info(L"Battle Royale bots: {}'s {} has no collision on the server; Core reports its hit on {} in {:.2f} s (AFortProjectileAthena::ServerNotifyPawnHit)", *BotName,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's %s has no collision on the server; Core reports its hit on %s in %.2f s (AFortProjectileAthena::ServerNotifyPawnHit)"), *BotName,
             *NameOf(reinterpret_cast<UObject*>(Projectile)), *NameOf(reinterpret_cast<UObject*>(HitPawn)), FlightTime);
     }
     return true;
@@ -5516,7 +5520,7 @@ bool FCoreAthenaBotController::ActivateWeaponFire(AFortWeapon* Weapon)
     {
         if (Logged++ < 3)
         {
-            Log::Info(L"Battle Royale bots: {}'s {} has no fire ability to activate (handle {}, {} abilities on {})", *BotName, *NameOf(static_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData))),
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's %s has no fire ability to activate (handle %d, %d abilities on %s)"), *BotName, *NameOf(static_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData))),
                 Handle.Handle, AbilitySystem->ActivatableAbilities.Items.Num(), *NameOf(reinterpret_cast<UObject*>(AbilitySystem)));
         }
         return false;
@@ -5524,7 +5528,7 @@ bool FCoreAthenaBotController::ActivateWeaponFire(AFortWeapon* Weapon)
     const bool bActivated = AbilitySystem->TryActivateAbility(Handle);
     if (!bActivated && Logged++ < 3)
     {
-        Log::Info(L"Battle Royale bots: {}'s fire ability {} didn't activate (handle {})", *BotName, *NameOf(reinterpret_cast<UObject*>(static_cast<UGameplayAbility*>(Spec->Ability))), Handle.Handle);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's fire ability %s didn't activate (handle %d)"), *BotName, *NameOf(reinterpret_cast<UObject*>(static_cast<UGameplayAbility*>(Spec->Ability))), Handle.Handle);
     }
     bWeaponFireActive = bActivated;
     return bActivated;
@@ -5568,7 +5572,7 @@ void FCoreAthenaBotController::PlayWeaponFireCue(AFortWeapon* Weapon, const FVec
         static int32_t LoggedMissing = 0;
         if (LoggedMissing++ < 3)
         {
-            Log::Info(L"Battle Royale bots: {}'s shot sends no fire cue (multicast {}, cue parameters {}, ability {})", *BotName, Multicast ? L"found" : L"missing",
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's shot sends no fire cue (multicast %s, cue parameters %s, ability %s)"), *BotName, Multicast ? L"found" : L"missing",
                 CueParametersStruct ? L"found" : L"missing", *NameOf(Ability));
         }
         return;
@@ -5587,7 +5591,7 @@ void FCoreAthenaBotController::PlayWeaponFireCue(AFortWeapon* Weapon, const FVec
             }
         }
         Found = &CueTags.Add(Ability, Tag);
-        Log::Info(L"Battle Royale bots: {}'s fire cue is {}", *NameOf(Ability), *Tag.ToString());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's fire cue is %s"), *NameOf(Ability), *Tag.ToString());
     }
     if (Found->IsNone())
     {
@@ -5629,7 +5633,7 @@ void FCoreAthenaBotController::PlayWeaponFireCue(AFortWeapon* Weapon, const FVec
         static int32_t LoggedNotCurrent = 0;
         if (LoggedNotCurrent++ < 5)
         {
-            Log::Info(L"Battle Royale bots: {}'s fire cue is for {}, but its pawn's CurrentWeapon is {}: clients play it on that one", *BotName, *NameOf(reinterpret_cast<UObject*>(Weapon)),
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's fire cue is for %s, but its pawn's CurrentWeapon is %s: clients play it on that one"), *BotName, *NameOf(reinterpret_cast<UObject*>(Weapon)),
                 *NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))));
         }
     }
@@ -5654,7 +5658,7 @@ bool FCoreAthenaBotController::AddWeaponFireCue(AFortWeapon* Weapon, FName Tag, 
         static int32_t LoggedMissing = 0;
         if (LoggedMissing++ < 3)
         {
-            Log::Info(L"Battle Royale bots: {}'s held fire cue can't be added (ability system {}, ActiveGameplayCues {}, ActiveGameplayCue {})", *BotName,
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's held fire cue can't be added (ability system %s, ActiveGameplayCues %s, ActiveGameplayCue %s)"), *BotName,
                 AbilitySystem ? L"found" : L"missing", CuesProperty ? L"found" : L"missing", CueStruct && ParametersProperty ? L"found" : L"missing");
         }
         return false;
@@ -5724,7 +5728,7 @@ void FCoreAthenaBotController::PlayWeaponImpactCue(AFortWeapon* Weapon, const FV
         static int32_t LoggedMissing = 0;
         if (LoggedMissing++ < 3)
         {
-            Log::Info(L"Battle Royale bots: {}'s shot sends no impact cue (multicast {}, MakeEffectContext {}, cue context {}, ability {})", *BotName, Multicast ? L"found" : L"missing",
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's shot sends no impact cue (multicast %s, MakeEffectContext %s, cue context %s, ability %s)"), *BotName, Multicast ? L"found" : L"missing",
                 MakeContext ? L"found" : L"missing", ContextProperty ? L"found" : L"missing", *NameOf(Ability));
         }
         return;
@@ -5753,7 +5757,7 @@ void FCoreAthenaBotController::PlayWeaponImpactCue(AFortWeapon* Weapon, const FV
             Tag = FName(L"GameplayCue.Impact.Physical", FNAME_Find);
         }
         Found = &ImpactCueTags.Add(Ability, Tag);
-        Log::Info(L"Battle Royale bots: {}'s impact cue (its tracer) is {}", *NameOf(Ability), Tag.IsNone() ? L"none" : *Tag.ToString());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's impact cue (its tracer) is %s"), *NameOf(Ability), Tag.IsNone() ? L"none" : *Tag.ToString());
     }
     if (Found->IsNone())
     {
@@ -5828,7 +5832,7 @@ bool FCoreAthenaBotController::PlayBatchedDamageCues(AFortWeapon* Weapon, const 
         if (!bLoggedMissing)
         {
             bLoggedMissing = true;
-            Log::Warning(L"Battle Royale bots: the pawn's batched damage cues lack a field (location {}, normal {}, weapon activate {}, hit actor {}): the bots' shots send their cues one by one",
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: the pawn's batched damage cues lack a field (location %s, normal %s, weapon activate %s, hit actor %s): the bots' shots send their cues one by one"),
                 Location ? L"found" : L"missing", Normal ? L"found" : L"missing", WeaponActivate ? L"found" : L"missing", Actor ? L"found" : L"missing");
         }
         return false;
@@ -5851,7 +5855,7 @@ bool FCoreAthenaBotController::PlayBatchedDamageCues(AFortWeapon* Weapon, const 
     if (!bLoggedPath)
     {
         bLoggedPath = true;
-        Log::Info(L"Battle Royale bots: shots and pickaxe hits reach the players as the game's batched damage cues ({}:{})", *NameOf(reinterpret_cast<UObject*>(Multicast->GetOuter())),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: shots and pickaxe hits reach the players as the game's batched damage cues (%s:%s)"), *NameOf(reinterpret_cast<UObject*>(Multicast->GetOuter())),
             *Multicast->GetName());
     }
     return Params.Call(reinterpret_cast<UObject*>(Pawn));
@@ -5877,7 +5881,7 @@ void FCoreAthenaBotController::CheckWeaponFireResult(float Now)
     const int32_t AmmoNow = Weapon->AmmoCount;
     const bool bWorks = AmmoNow < WeaponFireAmmoBefore;
     WeaponFireWorks.Add(Held->WeaponDefinition, bWorks ? 1 : 0);
-    Log::Info(L"Battle Royale bots: {}'s first shot with {}: the game's fire {} ({} -> {} loaded, active ability {})", *BotName, *NameOf(Held->WeaponDefinition),
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's first shot with %s: the game's fire %s (%d -> %d loaded, active ability %s)"), *BotName, *NameOf(Held->WeaponDefinition),
         bWorks ? L"works, the game fires it" : L"spent no ammo, Core fires it", WeaponFireAmmoBefore, AmmoNow, *NameOf(static_cast<UObject*>(Weapon->ActiveAbility)));
 }
 
@@ -5916,7 +5920,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         static int32_t LoggedHeld = 0;
         if (LoggedHeld++ < 5)
         {
-            Log::Info(L"Battle Royale bots: {} holds its fire at {} (weapon holstered {}, skydiving {}, glider {})", *BotName, *NameOf(Target), Pawn->IsWeaponHolstered() ? L"yes" : L"no",
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s holds its fire at %s (weapon holstered %s, skydiving %s, glider %s)"), *BotName, *NameOf(Target), Pawn->IsWeaponHolstered() ? L"yes" : L"no",
                 Pawn->bIsSkydiving ? L"yes" : L"no", Pawn->bIsParachuteOpen ? L"open" : L"closed");
         }
     }
@@ -5950,7 +5954,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         if (!bBoxedInLogged)
         {
             bBoxedInLogged = true;
-            Log::Info(L"Battle Royale bots: {} sees {} box themselves in {:.0f} m away and breaks in", *BotName, *NameOf(Target), Distance / 100.0f);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s sees %s box themselves in %.0f m away and breaks in"), *BotName, *NameOf(Target), Distance / 100.0f);
         }
     }
     else
@@ -6143,7 +6147,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         bFiring = true;
         if (ShotsFired++ == 0)
         {
-            Log::Info(L"Battle Royale bots: {} opens fire on {} {:.0f} m away with {} ({} loaded)", *BotName, *NameOf(Target), Distance / 100.0f,
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s opens fire on %s %.0f m away with %s (%d loaded)"), *BotName, *NameOf(Target), Distance / 100.0f,
                 EquippedWeapon.Get() ? *NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : L"nothing", EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0);
         }
         FireUntil = Now + 0.12f;
@@ -6251,7 +6255,7 @@ bool FCoreAthenaBotController::GoForObjectivePickup(float Now)
         ObjectiveTarget = Target;
         ObjectiveClosest = Best;
         ObjectiveClosestTime = Now;
-        Log::Info(L"Battle Royale bots: {} goes for {} {:.0f} m away", *BotName, *NameOf(reinterpret_cast<const UObject*>(Target->PrimaryPickupItemEntry.ItemDefinition)), Best / 100.0f);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes for %s %.0f m away"), *BotName, *NameOf(reinterpret_cast<const UObject*>(Target->PrimaryPickupItemEntry.ItemDefinition)), Best / 100.0f);
     }
     if (Distance < 200.0f && FMath::Abs(PickupLocation.Z - Location.Z) < 250.0f)
     {
@@ -6474,7 +6478,7 @@ void FCoreAthenaBotController::PreloadAssets()
     {
         KeepLoaded(EmoteAbility->LoadSynchronous());
     }
-    Log::Info(L"Battle Royale bots: {} emotes loaded up front ({:.0f} ms)", BotEmotes().Num(), (FPlatformTime::Seconds() - Started) * 1000.0);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d emotes loaded up front (%.0f ms)"), BotEmotes().Num(), (FPlatformTime::Seconds() - Started) * 1000.0);
 #endif
 }
 
@@ -6617,7 +6621,7 @@ bool FCoreAthenaBotController::PlayEmote(float Now, float Duration)
     static int32_t Logged = 0;
     if (Logged++ < 6)
     {
-        Log::Info(L"Battle Royale bots: {} emotes {} ({})", *BotName, *NameOf(Emote), bPlaying ? L"playing" : L"the emote ability didn't stay active");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s emotes %s (%s)"), *BotName, *NameOf(Emote), bPlaying ? L"playing" : L"the emote ability didn't stay active");
     }
     if (!bPlaying)
     {
@@ -6666,7 +6670,7 @@ void FCoreAthenaBotController::TakePickup(AFortPickup* Pickup)
         Pickup->bPickedUp = true;
         Manager->ForgetLoot(Pickup);
         GameState->OnPickupPostGivenToPlayer(BotController, Pickup);
-        Log::Info(L"Battle Royale bots: {} takes Endgame stone {} ({}), {}", *BotName, Stone, *NameOf(reinterpret_cast<const UObject*>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition))),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s takes Endgame stone %d (%s), %s"), *BotName, Stone, *NameOf(reinterpret_cast<const UObject*>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition))),
             Ashton->IsStoneCaptured(Stone) ? L"captured" : L"not captured");
         Pickup->K2_DestroyActor();
         return;
@@ -6697,7 +6701,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
             const int32_t SwappedCount = HeldCount(Consumables, Swapped);
             Consumables.Remove(Swapped);
             DropItem(Swapped, SwappedCount, 0);
-            Log::Info(L"Battle Royale bots: {} swaps its {} {} for {}", *BotName, SwappedCount, *NameOf(Swapped), *NameOf(Definition));
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s swaps its %d %s for %s"), *BotName, SwappedCount, *NameOf(Swapped), *NameOf(Definition));
         }
         // As many as the stack holds; the rest stays on the floor.
         int32_t& Held = HeldCount(Consumables, Definition);
@@ -6707,7 +6711,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         {
             DropItem(Definition, Count - Taken, 0);
         }
-        Log::Info(L"Battle Royale bots: {} picks up {} {} ({} held)", *BotName, Taken, *NameOf(Definition), Held);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s picks up %d %s (%d held)"), *BotName, Taken, *NameOf(Definition), Held);
     }
     else if (UFortWeaponItemDefinition* WeaponDefinition = Cast<UFortWeaponItemDefinition>(Definition))
     {
@@ -6729,7 +6733,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         if (Slot >= 0)
         {
             const FCoreAthenaBotWeapon& Replaced = WeaponList[Slot];
-            Log::Info(L"Battle Royale bots: {} swaps its {} {} for a {} {}", *BotName, RarityName(Replaced.Rarity), *NameOf(Replaced.WeaponDefinition), RarityName(Weapon.Rarity), *NameOf(WeaponDefinition));
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s swaps its %s %s for a %s %s"), *BotName, RarityName(Replaced.Rarity), *NameOf(Replaced.WeaponDefinition), RarityName(Weapon.Rarity), *NameOf(WeaponDefinition));
             DropItem(Replaced.WeaponDefinition, 1, Replaced.LoadedAmmo);
             WeaponList[Slot] = Weapon;
             Index = Slot;
@@ -6740,7 +6744,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         }
         EquippedIndex = -1;
         EquipWeapon(Index);
-        Log::Info(L"Battle Royale bots: {} picks up {} ({}, {} loaded, {} ammo held)", *BotName, *NameOf(WeaponDefinition), WeaponTypeName(Weapon.Type), Weapon.LoadedAmmo, HeldCount(Ammo, Weapon.AmmoDefinition));
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s picks up %s (%s, %d loaded, %d ammo held)"), *BotName, *NameOf(WeaponDefinition), WeaponTypeName(Weapon.Type), Weapon.LoadedAmmo, HeldCount(Ammo, Weapon.AmmoDefinition));
     }
     else if (const int32_t Kind = MaterialKindOf(Definition); Kind >= 0)
     {
@@ -6752,12 +6756,12 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         {
             DropItem(Definition, Count - Taken, 0);
         }
-        Log::Info(L"Battle Royale bots: {} picks up {} {} ({} wood, {} stone, {} metal)", *BotName, Taken, *NameOf(Definition), Materials[0], Materials[1], Materials[2]);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s picks up %d %s (%d wood, %d stone, %d metal)"), *BotName, Taken, *NameOf(Definition), Materials[0], Materials[1], Materials[2]);
     }
     else if (Cast<UFortAmmoItemDefinition>(Definition))
     {
         HeldCount(Ammo, Definition) += Count;
-        Log::Info(L"Battle Royale bots: {} picks up {} {}", *BotName, Count, *NameOf(Definition));
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s picks up %d %s"), *BotName, Count, *NameOf(Definition));
     }
     else
     {
@@ -6898,7 +6902,7 @@ void FCoreAthenaBotController::GiveStartingItems(bool bInitialSpawn)
     }
     if (Given > 0)
     {
-        Log::Info(L"Battle Royale bots: {} gets the playlist's {} of {} items{}", *BotName, Given, Items.Num(), bInitialSpawn ? L" (its first spawn)" : L"");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s gets the playlist's %d of %d items%s"), *BotName, Given, Items.Num(), bInitialSpawn ? L" (its first spawn)" : L"");
     }
     ApplyLoadoutGadgets(Items);
 #endif
@@ -6959,7 +6963,7 @@ void FCoreAthenaBotController::ApplyLoadoutGadgets(const TArray<const FItemAndCo
             GiveItem(Weapon, 1, GetWeaponInfo(Weapon).ClipSize);
         }
     }
-    Log::Info(L"Battle Royale bots: {} is a Chitauri (the Endgame kit's parts and weapons)", *BotName);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is a Chitauri (the Endgame kit's parts and weapons)"), *BotName);
 #endif
 }
 
@@ -7268,7 +7272,7 @@ bool FCoreAthenaBotController::Investigate(float Now)
         }
         HuntTarget = Target;
         ++Hunts;
-        Log::Info(L"Battle Royale bots: {} goes after {} {:.0f} m away", *BotName, *NameOf(Target), Best / 100.0f);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes after %s %.0f m away"), *BotName, *NameOf(Target), Best / 100.0f);
     }
     MoveTowards(LocationOf(Target), Now, 300.0f);
     return true;
@@ -7309,20 +7313,20 @@ bool FCoreAthenaBotController::SelectNextPOI(float Now)
         float Radius = 0.0f;
         if (Manager->GetSafeZone(Center, Radius) && Dist2D(Spot->Location, Center) > Radius * 0.9f)
         {
-            Log::Info(L"Battle Royale bots: {} gives up on {} (outside the safe zone)", *BotName, *Spot->Name);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s gives up on %s (outside the safe zone)"), *BotName, *Spot->Name);
             ClearNextDestination();
             Spot = nullptr;
         }
         // Not there in three minutes (the way is blocked): another one.
         else if (Now - POITravelStartTime > 180.0f)
         {
-            Log::Info(L"Battle Royale bots: {} gives up on {} ({:.0f} m short of it)", *BotName, *Spot->Name, Dist2D(Location, POIDestination) / 100.0f);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s gives up on %s (%.0f m short of it)"), *BotName, *Spot->Name, Dist2D(Location, POIDestination) / 100.0f);
             ClearNextDestination();
             Spot = nullptr;
         }
         else if (Dist2D(Location, POIDestination) < FMath::Max(Spot->Radius * 0.33f, 1500.0f))
         {
-            Log::Info(L"Battle Royale bots: {} arrives at {} after {:.0f} s", *BotName, *Spot->Name, Now - POITravelStartTime);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s arrives at %s after %.0f s"), *BotName, *Spot->Name, Now - POITravelStartTime);
             ++POIsVisited;
             ClearNextDestination();
             return false;
@@ -7367,7 +7371,7 @@ bool FCoreAthenaBotController::SelectNextPOI(float Now)
         {
             POIDestination = FVector(Spot->Location.X, Spot->Location.Y, Location.Z);
         }
-        Log::Info(L"Battle Royale bots: {} has looted its spot and heads for {} {:.0f} m away", *BotName, *Spot->Name, Dist2D(Location, POIDestination) / 100.0f);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s has looted its spot and heads for %s %.0f m away"), *BotName, *Spot->Name, Dist2D(Location, POIDestination) / 100.0f);
     }
     MoveTowards(POIDestination, Now, 300.0f);
     return true;
@@ -7663,7 +7667,7 @@ bool FCoreAthenaBotController::RequestPath(const FVector& Destination, float Now
     }
     if (PathRequests == 1)
     {
-        Log::Info(L"Battle Royale bots: {} follows its first path, to ({:.0f}, {:.0f}, {:.0f}) {:.0f} m away", *BotName, Destination.X, Destination.Y, Destination.Z, Dist2D(Location, Destination) / 100.0f);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s follows its first path, to (%.0f, %.0f, %.0f) %.0f m away"), *BotName, Destination.X, Destination.Y, Destination.Z, Dist2D(Location, Destination) / 100.0f);
     }
     bPathFollowing = true;
     bOnLeg = bFar;
@@ -7712,7 +7716,7 @@ void FCoreAthenaBotController::OpenDoorInTheWay(const FVector& Direction, float 
         static int32_t LoggedDoors = 0;
         if (LoggedDoors++ < 12)
         {
-            Log::Info(L"Battle Royale bots: {} opens {} ({})", *BotName, *NameOf(reinterpret_cast<UObject*>(Wall)), Wall->bDoorOpen ? L"open" : L"still closed");
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s opens %s (%s)"), *BotName, *NameOf(reinterpret_cast<UObject*>(Wall)), Wall->bDoorOpen ? L"open" : L"still closed");
         }
         return;
     }
@@ -7721,7 +7725,7 @@ void FCoreAthenaBotController::OpenDoorInTheWay(const FVector& Direction, float 
     static int32_t LoggedRefusals = 0;
     if (LoggedRefusals++ < 12)
     {
-        Log::Info(L"Battle Royale bots: {} can't open {} (the door's interaction refused it)", *BotName, *NameOf(reinterpret_cast<UObject*>(Wall)));
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s can't open %s (the door's interaction refused it)"), *BotName, *NameOf(reinterpret_cast<UObject*>(Wall)));
     }
 #endif
 }
@@ -7785,7 +7789,7 @@ bool FCoreAthenaBotController::JumpLowObstacleAhead(const FVector& Direction, fl
     static int32_t Logged = 0;
     if (Logged++ < 12)
     {
-        Log::Info(L"Battle Royale bots: {} jumps over {} on its path ({:.0f} cm high, it jumps {:.0f} cm)", *BotName, HitActor ? *NameOf(HitActor) : L"something",
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s jumps over %s on its path (%.0f cm high, it jumps %.0f cm)"), *BotName, HitActor ? *NameOf(HitActor) : L"something",
             Low - Reach.Feet, Reach.JumpHeight);
     }
     return true;
@@ -7856,7 +7860,7 @@ void FCoreAthenaBotController::SteerAroundObstacles(FVector& Direction, float No
     static int32_t LoggedObstacles = 0;
     if (Obstacle && LoggedObstacles++ < 12)
     {
-        Log::Info(L"Battle Royale bots: {} is held up by {} ({})", *BotName, *NameOf(Obstacle), *NameOf(Obstacle->GetClass()));
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is held up by %s (%s)"), *BotName, *NameOf(Obstacle), *NameOf(Obstacle->GetClass()));
     }
     // A downed (DBNO) pawn crawls and can't jump, as a downed player can't (CoreV2 #233): it steers around instead.
     // A mountainside isn't jumped at: the bot turns along it (and, stuck, TryToUnstuck builds up it).
@@ -8074,7 +8078,7 @@ void FCoreAthenaBotController::LogMovementDiagnostics()
     }
     UFortMovementSet* Set = Pawn->MovementSet;
     const FVector Velocity = Movement->Velocity;
-    Log::Info(L"Battle Royale bots: {}'s movement: speed {:.0f}, max {:.0f}, mode {}, style {}, movement set {} (walk {:.0f}, run {:.0f}, sprint {:.0f}), max walk {:.0f}, {}",
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's movement: speed %.0f, max %.0f, mode %d, style %d, movement set %s (walk %.0f, run %.0f, sprint %.0f), max walk %.0f, %s"),
         *BotName, Velocity.Size(), MaxSpeedOf(Movement), static_cast<int32_t>(Movement->MovementMode), static_cast<int32_t>(Pawn->CurrentMovementStyle), *NameOf(reinterpret_cast<UObject*>(Set)),
         Set ? static_cast<float>(Set->WalkSpeed.CurrentValue) : -1.0f, Set ? static_cast<float>(Set->RunSpeed.CurrentValue) : -1.0f, Set ? static_cast<float>(Set->SprintSpeed.CurrentValue) : -1.0f,
         static_cast<float>(Movement->MaxWalkSpeed), bPathFollowing ? L"on a path" : L"steering");
@@ -8240,7 +8244,7 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
         SearchUntil = 0.0f;
         const bool bLoot = TimedStep(*this, L"search", Target, [&] { return Target->ServerOnAttemptInteract(reinterpret_cast<AFortPawn*>(Pawn)); });
         ++ContainersSearched;
-        Log::Info(L"Battle Royale bots: {} searches {}{}", *BotName, *NameOf(reinterpret_cast<UObject*>(Target)), bLoot ? L"" : L" (nothing came out)");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s searches %s%s"), *BotName, *NameOf(reinterpret_cast<UObject*>(Target)), bLoot ? L"" : L" (nothing came out)");
         // A successful search scores as a player's does (CoreV2 #387): AFortPlayerController::
         // ServerAttemptInteract_Implementation (5.30 0x11C63C0) hands the receiving actor's own tags to its player
         // state's scoring once the interaction succeeds, which Score Royale counts as a chest or an ammo box.
@@ -8291,7 +8295,7 @@ void FCoreAthenaBotController::LogStartingPickaxe(const AFortGameModeAthena* Gam
 #if WITH_SERVER_CODE
     if (!UAthenaPickaxeItemDefinition::StaticClass())
     {
-        Log::Info(L"Battle Royale bots: this build has no pickaxe cosmetics, the bots' pickaxe is the starting items' {} (its damage effect {})", *NameOf(StartingPickaxeWeapon(GameMode)), *NameOf(MeleeDamageEffect()));
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: this build has no pickaxe cosmetics, the bots' pickaxe is the starting items' %s (its damage effect %s)"), *NameOf(StartingPickaxeWeapon(GameMode)), *NameOf(MeleeDamageEffect()));
     }
 #endif
 }
@@ -8379,7 +8383,7 @@ static FBotFireMontage FireMontageOf(UFortWeaponItemDefinition* Definition)
     static int32_t Logged = 0;
     if (Logged++ < 8)
     {
-        Log::Info(L"Battle Royale bots: {}'s fire montage: {} ({}), {:.2f} s a section", *NameOf(Definition), *NameOf(Entry.Montage), *NameOf(AbilityClass), Entry.SwingInterval);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's fire montage: %s (%s), %.2f s a section"), *NameOf(Definition), *NameOf(Entry.Montage), *NameOf(AbilityClass), Entry.SwingInterval);
     }
     KeepLoaded(Definition);
     KeepLoaded(Entry.Montage);
@@ -8435,7 +8439,7 @@ void FCoreAthenaBotController::PlayFireMontage()
     if (LoggedGun < 4 && GunMontage)
     {
         ++LoggedGun;
-        Log::Info(L"Battle Royale bots: {}'s fire animation: {}{}", *NameOf(Definition), *NameOf(GunMontage), bTargeting ? L" (aiming)" : L"");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's fire animation: %s%s"), *NameOf(Definition), *NameOf(GunMontage), bTargeting ? L" (aiming)" : L"");
     }
     if (GunMontage)
     {
@@ -8506,7 +8510,7 @@ bool FCoreAthenaBotController::ApplyWeaponDamageEffect(UObject* TargetActor, AFo
     {
         if (Logged++ < 3)
         {
-            Log::Info(L"Battle Royale bots: {} can't hit {}: effect {}, functions {}, damage source {}, weapon {}, the bot's ability system {}, the target's {}", *BotName, *NameOf(TargetActor),
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s can't hit %s: effect %s, functions %s, damage source %s, weapon %s, the bot's ability system %s, the target's %s"), *BotName, *NameOf(TargetActor),
                 *NameOf(DamageEffect), MakeContext && MakeSpec && ApplyToTarget ? L"found" : L"missing", DamageSourceProperty ? L"found" : L"missing", *NameOf(reinterpret_cast<UObject*>(Weapon)),
                 *NameOf(reinterpret_cast<UObject*>(Source)), *NameOf(reinterpret_cast<UObject*>(Target)));
         }
@@ -8559,7 +8563,7 @@ bool FCoreAthenaBotController::DamageBuilding(ABuildingSMActor* Building, AFortW
     static int32_t Logged = 0;
     if (Logged++ < 6)
     {
-        Log::Info(L"Battle Royale bots: {} hits {} with {}: health {:.0f} -> {:.0f}", *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), *NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), Before, Building->GetHealth());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s hits %s with %s: health %.0f -> %.0f"), *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), *NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), Before, Building->GetHealth());
     }
     return true;
 #else
@@ -8598,7 +8602,7 @@ bool FCoreAthenaBotController::DamagePawn(AFortPawn* Victim, AFortWeapon* Weapon
     static int32_t Logged = 0;
     if (bApplied && Logged++ < 8)
     {
-        Log::Info(L"Battle Royale bots: {} hits {} with {} the game's way ({} x, {:.0f} damage: {:.0f} -> {:.0f}{})", *BotName, *NameOf(reinterpret_cast<UObject*>(Victim)),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s hits %s with %s the game's way (%d x, %.0f damage: %.0f -> %.0f%s)"), *BotName, *NameOf(reinterpret_cast<UObject*>(Victim)),
             *NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), FMath::Max(Hits, 1), OutDamage, Before, Victim->bIsDying ? 0.0f : Victim->GetHealth() + Victim->GetShield(),
             Victim->bIsDying ? L", eliminated" : Victim->bIsDBNO ? L", down" : L"");
     }
@@ -8639,7 +8643,7 @@ void FCoreAthenaBotController::OnResourcesHarvested(ABuildingSMActor* Building, 
     static int32_t Logged = 0;
     if (Logged++ < 8 || bDestroyed)
     {
-        Log::Info(L"Battle Royale bots: {} harvests {} {} from {}{} ({} wood, {} stone, {} metal)", *BotName, Count, Kind == 0 ? L"wood" : Kind == 1 ? L"stone" : L"metal",
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s harvests %d %s from %s%s (%d wood, %d stone, %d metal)"), *BotName, Count, Kind == 0 ? L"wood" : Kind == 1 ? L"stone" : L"metal",
             *NameOf(reinterpret_cast<UObject*>(Building)), bDestroyed ? L", which breaks" : L"", Materials[0], Materials[1], Materials[2]);
     }
 #endif
@@ -8690,7 +8694,7 @@ bool FCoreAthenaBotController::FindBuildingInTheWay(float Now)
                     HarvestPoint = Hit;
                     bHarvestToUnstick = true;
                     ++BreakThroughs;
-                    Log::Info(L"Battle Royale bots: {} is stuck against {} ({:.0f} health) and breaks through it", *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), Building->GetHealth());
+                    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is stuck against %s (%.0f health) and breaks through it"), *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), Building->GetHealth());
                     return true;
                 }
             }
@@ -8745,7 +8749,7 @@ bool FCoreAthenaBotController::BreakDownFromRoof(float Now, const FVector& Below
     HarvestPoint = Hit;
     bHarvestToUnstick = true;
     ++BreakThroughs;
-    Log::Info(L"Battle Royale bots: {} is up on {} ({:.0f} health), {:.0f} m above where it is going, and breaks through it", *BotName, *NameOf(reinterpret_cast<UObject*>(Building)),
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is up on %s (%.0f health), %.0f m above where it is going, and breaks through it"), *BotName, *NameOf(reinterpret_cast<UObject*>(Building)),
         Building->GetHealth(), (Location.Z - Below.Z) / 100.0f);
     return true;
 #else
@@ -8833,7 +8837,7 @@ static UClass* PlayerBuildingClass(int32_t Piece, int32_t MaterialKind)
         Classes[Piece][MaterialKind] = Class && Class->IsChildOf(ABuildingSMActor::StaticClass()) ? KeepLoaded(Class) : nullptr;
         if (!Classes[Piece][MaterialKind])
         {
-            Log::Warning(L"Battle Royale bots: no building class {}", Paths[Piece][MaterialKind]);
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: no building class %s"), Paths[Piece][MaterialKind]);
         }
     }
     return Classes[Piece][MaterialKind];
@@ -8860,7 +8864,7 @@ static bool GetBuildingGridCell(UWorld* World, const FVector& Location, FVector&
         if (!bLogged)
         {
             bLogged = true;
-            Log::Warning(L"Battle Royale bots: no building grid ({}), the bots build on cells from the world origin", SupportSystem ? L"no grid box" : L"no structural support system");
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: no building grid (%s), the bots build on cells from the world origin"), SupportSystem ? L"no grid box" : L"no structural support system");
         }
         return false;
     }
@@ -8868,7 +8872,7 @@ static bool GetBuildingGridCell(UWorld* World, const FVector& Location, FVector&
     if (!bLogged)
     {
         bLogged = true;
-        Log::Info(L"Battle Royale bots: the building grid's cell at ({:.0f}, {:.0f}, {:.0f}) is ({:.0f}, {:.0f}, {:.0f}) to ({:.0f}, {:.0f}, {:.0f})", Location.X, Location.Y, Location.Z,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the building grid's cell at (%.0f, %.0f, %.0f) is (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f)"), Location.X, Location.Y, Location.Z,
             Box.Min.X, Box.Min.Y, Box.Min.Z, Box.Max.X, Box.Max.Y, Box.Max.Z);
     }
     return true;
@@ -8957,7 +8961,7 @@ static int32_t BuildingPieceCostOf(int32_t MaterialKind)
         if (Handle.Eval(static_cast<float>(Level), &Cost, L"BuildingPieceCostOf"))
         {
             Costs[MaterialKind] = static_cast<int32_t>(FMath::FloorToFloat(FMath::Max(Cost, 0.0f) + 0.5f));
-            Log::Info(L"Battle Royale bots: a piece of material {} costs {} (game data BuildingCostHandles, level {})", MaterialKind, Costs[MaterialKind], Level);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: a piece of material %d costs %d (game data BuildingCostHandles, level %d)"), MaterialKind, Costs[MaterialKind], Level);
         }
     }
     return Costs[MaterialKind];
@@ -9043,7 +9047,7 @@ bool FCoreAthenaBotController::FreeItself(float Now, const wchar_t* Why)
     }
     if (Location.Z - MoveGoal.Z < 250.0f && (bWallAhead || Rise > 250.0f) && BuildWayUp(Now, Location))
     {
-        Log::Info(L"Battle Royale bots: {} is stuck ({}, {}) and builds {}", *BotName, Why, bWallAhead ? L"a slope or a wall it can't get over" : L"where it is going is above it", BuildQueue.Reason);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is stuck (%s, %s) and builds %s"), *BotName, Why, bWallAhead ? L"a slope or a wall it can't get over" : L"where it is going is above it", BuildQueue.Reason);
         return true;
     }
     return false;
@@ -9130,7 +9134,7 @@ bool FCoreAthenaBotController::BreakUpThroughCeiling(float Now, const FVector& L
     HarvestPoint = Hit;
     bHarvestToUnstick = true;
     ++BreakThroughs;
-    Log::Info(L"Battle Royale bots: {} is under {} ({:.0f} health) with where it is going above, and breaks up through it", *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), Building->GetHealth());
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is under %s (%.0f health) with where it is going above, and breaks up through it"), *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), Building->GetHealth());
     return true;
 #else
     return false;
@@ -9185,7 +9189,7 @@ bool FCoreAthenaBotController::DefensiveBuilding(float Now, AFortPawn* Attacker)
     static int32_t Logged = 0;
     if (Logged++ < 12)
     {
-        Log::Info(L"Battle Royale bots: {} is shot by {} {:.0f} m away in the open and builds {}", *BotName, *NameOf(reinterpret_cast<UObject*>(Attacker)), Distance / 100.0f, BuildQueue.Reason);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is shot by %s %.0f m away in the open and builds %s"), *BotName, *NameOf(reinterpret_cast<UObject*>(Attacker)), Distance / 100.0f, BuildQueue.Reason);
     }
     return true;
 #else
@@ -9264,7 +9268,7 @@ bool FCoreAthenaBotController::Bunker(float Now, AFortPawn* Threat, bool bUnknow
     static int32_t Logged = 0;
     if (Logged++ < 12)
     {
-        Log::Info(L"Battle Royale bots: {} builds {}: {} walls{}{}", *BotName, BuildQueue.Reason, Walls, bRamp ? L", a ramp" : L"", bRoof ? L", a cone" : L"");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s builds %s: %d walls%s%s"), *BotName, BuildQueue.Reason, Walls, bRamp ? L", a ramp" : L"", bRoof ? L", a cone" : L"");
     }
     return true;
 #else
@@ -9424,7 +9428,7 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
         static int32_t LoggedSkipped = 0;
         if (LoggedSkipped++ < 12)
         {
-            Log::Info(L"Battle Royale bots: {} leaves out a {} of {} (its place isn't clear or it can't pay)", *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves out a %s of %s (its place isn't clear or it can't pay)"), *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
         }
     }
     if (NextBuildPiece >= BuildQueue.Descriptors.Num() || Materials[BuildQueue.MaterialKind] < BuildingPieceCostOf(BuildQueue.MaterialKind))
@@ -9504,7 +9508,7 @@ bool FCoreAthenaBotController::IsPiecePlaceClear(const FCoreAthenaBotBuildDescri
         static int32_t LoggedTaken = 0;
         if (LoggedTaken++ < 12)
         {
-            Log::Info(L"Battle Royale bots: {} leaves a {} out of {}: the structural grid says {}", *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason, StructuralGridQueryResultName(GridResult));
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves a %s out of %s: the structural grid says %s"), *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason, StructuralGridQueryResultName(GridResult));
         }
         return false;
     }
@@ -9637,7 +9641,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
         static int32_t LoggedRestricted = 0;
         if (LoggedRestricted++ < 12)
         {
-            Log::Info(L"Battle Royale bots: {} leaves a {} out of {}: building is restricted where it is", *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves a %s out of %s: building is restricted where it is"), *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
         }
         return false;
     }
@@ -9658,7 +9662,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
         static int32_t LoggedRefused = 0;
         if (LoggedRefused++ < 12)
         {
-            Log::Info(L"Battle Royale bots: {} leaves a {} out of {}: the structural grid says {}", *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason, StructuralGridQueryResultName(GridResult));
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves a %s out of %s: the structural grid says %s"), *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason, StructuralGridQueryResultName(GridResult));
         }
         return false;
     }
@@ -9688,7 +9692,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
         Building->SetTeam(PlayerState->TeamIndex);
     }
     // TEMPORARY (#701, bots' pieces editable on 7.40): the team the piece ended up with. Remove once #701 is resolved.
-    Log::Info(L"Battle Royale bots (#701): {} (team {}) placed {}: {}", *BotName, PlayerState ? static_cast<int32_t>(static_cast<uint8_t>(PlayerState->TeamIndex)) : -1,
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots (#701): %s (team %d) placed %s: %s"), *BotName, PlayerState ? static_cast<int32_t>(static_cast<uint8_t>(PlayerState->TeamIndex)) : -1,
         *NameOf(reinterpret_cast<UObject*>(Building)), *Building->DescribeTeamsForEditDiagnostic());
     UAthenaNavSystem::AddDirtyArea(Building);
     Materials[Kind] -= BuildingPieceCostOf(Kind);
@@ -9697,7 +9701,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
     static int32_t Logged = 0;
     if (Logged++ < 24)
     {
-        Log::Info(L"Battle Royale bots: {} builds {} ({}, {} wood, {} stone, {} metal left)", *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), BuildQueue.Reason, Materials[0], Materials[1], Materials[2]);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s builds %s (%s, %d wood, %d stone, %d metal left)"), *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), BuildQueue.Reason, Materials[0], Materials[1], Materials[2]);
     }
     return true;
 #else
@@ -9809,7 +9813,7 @@ bool FCoreAthenaBotController::Harvest(float Now)
         if (Hits == 0 && ++Misses >= 5)
         {
             bHarvestWorks = false;
-            Log::Warning(L"Battle Royale bots: harvesting is off: {} swings at buildings did no damage (the pickaxe's damage effect{})", Misses,
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: harvesting is off: %d swings at buildings did no damage (the pickaxe's damage effect%s)"), Misses,
                 bApplied ? L" applies but its damage execution gives 0" : L" couldn't be applied");
         }
         return false;
@@ -9824,7 +9828,7 @@ bool FCoreAthenaBotController::Harvest(float Now)
     if (!bLoggedPath)
     {
         bLoggedPath = true;
-        Log::Info(L"Battle Royale bots: a pickaxe hit's materials come from {}", bHarvestCredited ? L"the building's damage response (AttemptSpawnResources)" : L"Core's call of AttemptSpawnResources");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: a pickaxe hit's materials come from %s"), bHarvestCredited ? L"the building's damage response (AttemptSpawnResources)" : L"Core's call of AttemptSpawnResources");
     }
     return true;
 #else
@@ -9885,7 +9889,7 @@ bool FCoreAthenaBotController::PlayReplicatedMontage(UObject* Montage, float Pla
         static int32_t LoggedGame = 0;
         if (LoggedGame++ < 6)
         {
-            Log::Info(L"Battle Royale bots: {} plays {} for the players (the pawn's PlayAnimMontage)", *BotName, *NameOf(Montage));
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s plays %s for the players (the pawn's PlayAnimMontage)"), *BotName, *NameOf(Montage));
         }
         return true;
     }
@@ -9925,7 +9929,7 @@ bool FCoreAthenaBotController::PlayReplicatedMontage(UObject* Montage, float Pla
     static int32_t Logged = 0;
     if (!bStop && Logged++ < 6)
     {
-        Log::Info(L"Battle Royale bots: {} plays {} for the players ({} replicated montage records)", *BotName, *NameOf(Montage), Written);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s plays %s for the players (%d replicated montage records)"), *BotName, *NameOf(Montage), Written);
     }
     return Written > 0;
 #else
@@ -10059,7 +10063,7 @@ void FCoreAthenaBotController::EnterDBNO(AFortPlayerStateAthena* InDowner, float
     // The server part of the pawn's StartDBNO, which a player's knock runs after the build's: what drops on DBNO.
     Pawn->StartDBNO();
     OnEnteredDBNO(InDowner, Now, true);
-    Log::Info(L"Battle Royale bots: {} is down (DBNO){}, {:.0f} health, the DBNO ability {}", *BotName, *(InDowner ? L", knocked by " + InDowner->GetPlayerName() : FString()),
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is down (DBNO)%s, %.0f health, the DBNO ability %s"), *BotName, *(InDowner ? L", knocked by " + InDowner->GetPlayerName() : FString()),
         Pawn->GetHealth(), bAbility ? L"triggered" : L"not triggered");
 #endif
 }
@@ -10139,7 +10143,7 @@ void FCoreAthenaBotController::Downed(float Now)
     const auto Eliminate = [this, Pawn, Finisher](const wchar_t* Reason, const wchar_t* Why)
     {
         AController* Killer = Finisher ? Cast<AController>(reinterpret_cast<UObject*>(Finisher->GetOwner())) : nullptr;
-        Log::Info(L"Battle Royale bots: {} is eliminated while down ({})", *BotName, Why);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is eliminated while down (%s)"), *BotName, Why);
         Pawn->SetHealth(1.0f);
         Pawn->ForceKillWithReason(FGameplayTag{ FName(Reason, FNAME_Find) }, Killer, Killer ? reinterpret_cast<AActor*>(static_cast<APawn*>(Killer->Pawn)) : nullptr);
     };
@@ -10162,7 +10166,7 @@ void FCoreAthenaBotController::Downed(float Now)
         {
             Pawn->SetHealth(DBNOInitialHealth());
             bDBNOHealed = true;
-            Log::Info(L"Battle Royale bots: {} had no DBNO health from the game's DBNO ability, Core gives it {:.0f}", *BotName, Pawn->GetHealth());
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s had no DBNO health from the game's DBNO ability, Core gives it %.0f"), *BotName, Pawn->GetHealth());
         }
         LastDBNOHealth = Pawn->GetHealth();
         NextBleedTime = Now + DBNOBleedTick();
@@ -10191,7 +10195,7 @@ void FCoreAthenaBotController::Downed(float Now)
         if (LoggedBleeds < 12)
         {
             ++LoggedBleeds;
-            Log::Info(L"Battle Royale bots: {} bleeds while down: {:.0f} -> {:.0f} ({}, {:.1f} every {:.1f} s)", *BotName, LastDBNOHealth, Pawn->GetHealth(),
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s bleeds while down: %.0f -> %.0f (%s, %.1f every %.1f s)"), *BotName, LastDBNOHealth, Pawn->GetHealth(),
                 bCoreBleeds ? L"Core's bleed" : L"the game's bleed or a hit", BleedDamage, BleedTick);
         }
         LastDBNOHealth = Pawn->GetHealth();
@@ -10245,7 +10249,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
     {
         if ((Target || PlayerTarget) && ReviveDoneAt > 0.0f)
         {
-            Log::Info(L"Battle Royale bots: {} stops reviving {}", *BotName, *TargetName());
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s stops reviving %s"), *BotName, *TargetName());
         }
         EndReviveInteraction();
         ReviveTarget = nullptr;
@@ -10321,7 +10325,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         BeginReviveInteraction(Downed);
         const float ReviveTime = NumberOf(reinterpret_cast<UObject*>(Downed), L"ReviveFromDBNOTime", 10.0f);
         ReviveDoneAt = Now + FMath::Max(ReviveTime, 1.0f);
-        Log::Info(L"Battle Royale bots: {} revives {} ({:.0f} s, {})", *BotName, *TargetName(), ReviveTime,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s revives %s (%.0f s, %s)"), *BotName, *TargetName(), ReviveTime,
             ReviveInteractionPawn.Get() ? L"the game's revive interaction" : L"no revive interaction in this build");
         return true;
     }
@@ -10366,7 +10370,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         if (DownedState && DownedState->DeathInfo.bDBNO)
         {
             DownedState->ClearDeathInfo();
-            Log::Info(L"Battle Royale bots: {}'s death info cleared (bDBNO {}), its squad no longer sees it down", *TargetName(), DownedState->DeathInfo.bDBNO ? L"true" : L"false");
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's death info cleared (bDBNO %s), its squad no longer sees it down"), *TargetName(), DownedState->DeathInfo.bDBNO ? L"true" : L"false");
         }
     }
     // Up: out of its "being revived" state, as AFortPlayerPawnAthena's ServerReviveFromDBNO ends it after a player's.
@@ -10376,7 +10380,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         Target->OnRevived();
     }
     ++Revives;
-    Log::Info(L"Battle Royale bots: {} revived {} ({}), {:.0f} health", *BotName, *TargetName(), bNative ? L"the game's ReviveFromDBNO" : L"Core's, the game's refused", Downed->GetHealth());
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s revived %s (%s), %.0f health"), *BotName, *TargetName(), bNative ? L"the game's ReviveFromDBNO" : L"Core's, the game's refused", Downed->GetHealth());
     return true;
 #else
     return false;
@@ -10446,7 +10450,7 @@ void FCoreAthenaBotController::BeginReviveInteraction(AFortPlayerPawnAthena* Dow
     static int32_t Logged = 0;
     if (Logged++ < 8)
     {
-        Log::Info(L"Battle Royale bots: {}'s revive {} its interaction ability (Gameplay.Action.Player.InteractSearch): the replicated montage {} -> {}", *BotName,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's revive %s its interaction ability (Gameplay.Action.Player.InteractSearch): the replicated montage %s -> %s"), *BotName,
             bReviveInteractionAbility ? L"activated" : L"didn't activate", *MontageBefore, *DescribeReplicatedMontage(Pawn));
     }
     UClass* Class = AFortPlayerControllerAthena::StaticClass();
@@ -10474,7 +10478,7 @@ void FCoreAthenaBotController::EndReviveInteraction()
             static int32_t Logged = 0;
             if (Logged++ < 6)
             {
-                Log::Info(L"Battle Royale bots: {}'s revive interaction ends: the replicated montage is {}", *BotName, *DescribeReplicatedMontage(Pawn));
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's revive interaction ends: the replicated montage is %s"), *BotName, *DescribeReplicatedMontage(Pawn));
             }
         }
     }
@@ -10579,7 +10583,7 @@ bool FCoreAthenaBotController::FollowMapMarker(float Now)
             if (bHasMapMarker)
             {
                 bHasMapMarker = false;
-                Log::Info(L"Battle Royale bots: {}'s squad marker is gone, it goes back to playing", *BotName);
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's squad marker is gone, it goes back to playing"), *BotName);
             }
             return false;
         }
@@ -10598,7 +10602,7 @@ bool FCoreAthenaBotController::FollowMapMarker(float Now)
             ++MapMarkersFollowed;
             ClearNextDestination();
             HuntTarget = nullptr;
-            Log::Info(L"Battle Royale bots: {} heads for {}'s map marker {:.0f} m away", *BotName, *Player, Dist2D(Location, MapMarkerGround) / 100.0f);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s heads for %s's map marker %.0f m away"), *BotName, *Player, Dist2D(Location, MapMarkerGround) / 100.0f);
         }
     }
     if (!bHasMapMarker || bMapMarkerReached)
@@ -10622,7 +10626,7 @@ bool FCoreAthenaBotController::FollowMapMarker(float Now)
             return true;
         }
         bMapMarkerReached = true;
-        Log::Info(L"Battle Royale bots: {} reached its squad's map marker and plays on", *BotName);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s reached its squad's map marker and plays on"), *BotName);
         return false;
     }
     MoveTowards(MapMarkerGround, Now, 400.0f);
@@ -10662,12 +10666,12 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
         if (bAgain && Goal == ECoreAthenaBotGoal::TravelToPOI && NextPOI >= 0)
         {
             const FCoreAthenaBotLandingSpot* Spot = Manager->GetPOI(NextPOI);
-            Log::Info(L"Battle Royale bots: {} gives up on {} ({}, {:.0f} m short of it)", *BotName, Spot ? *Spot->Name : L"its next spot", Why, Dist2D(Location, POIDestination) / 100.0f);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s gives up on %s (%s, %.0f m short of it)"), *BotName, Spot ? *Spot->Name : L"its next spot", Why, Dist2D(Location, POIDestination) / 100.0f);
             ClearNextDestination();
         }
         if (bAgain && Goal == ECoreAthenaBotGoal::Hunt && HuntTarget.Get())
         {
-            Log::Info(L"Battle Royale bots: {} stops going after {} ({})", *BotName, *NameOf(HuntTarget.Get()), Why);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s stops going after %s (%s)"), *BotName, *NameOf(HuntTarget.Get()), Why);
             HuntTarget = nullptr;
             NextHuntSearch = Now + 20.0f;
         }
@@ -10693,7 +10697,7 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
                 Angle = FMath::Atan2(Ahead.Y, Ahead.X) + Turn;
                 DetourDistance = 1500.0f * Step;
                 DetourSeconds = 3.0f + 3.0f * Step;
-                Log::Info(L"Battle Royale bots: {} is stuck on its way into the safe zone again ({}) and goes {:.0f} m round ({:.0f} degrees off its way)", *BotName, Why,
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is stuck on its way into the safe zone again (%s) and goes %.0f m round (%.0f degrees off its way)"), *BotName, Why,
                     DetourDistance / 100.0f, Turn * 57.29578f);
             }
         }
@@ -10845,7 +10849,7 @@ void FCoreAthenaBotController::TakeStormDamage(float Now)
         if (LastStormHealth >= 0.0f && Health < LastStormHealth - 0.1f && LoggedStormPhase != Phase)
         {
             LoggedStormPhase = Phase;
-            Log::Info(L"Battle Royale bots: the storm of circle {} hurts {} {:.0f} m outside it ({:.0f} health, {:.0f} in the last second{})", Phase, *BotName,
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the storm of circle %d hurts %s %.0f m outside it (%.0f health, %.0f in the last second%s)"), Phase, *BotName,
                 (Dist2D(LocationOf(Pawn), Center) - Radius) / 100.0f, Health, LastStormHealth - Health, State == ECoreAthenaBotState::Skydiving ? L", skydiving" : L"");
         }
         LastStormHealth = Health;
@@ -10858,7 +10862,7 @@ void FCoreAthenaBotController::TakeStormDamage(float Now)
         const float NewHealth = Health - Manager->GetStormDamagePerSecond();
         if (NewHealth <= 0.5f)
         {
-            Log::Info(L"Battle Royale bots: the storm takes {}", *BotName);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the storm takes %s"), *BotName);
             Pawn->SetHealth(1.0f);
             Pawn->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.OutsideSafeZone", FNAME_Find) }, nullptr, nullptr);
             return;
@@ -11014,7 +11018,7 @@ void FCoreAthenaBotController::DropInventory()
     }
     if (Kept > 0)
     {
-        Log::Info(L"Battle Royale bots: {} keeps {} items, the game state's mutators say so, and drops {}", *BotName, Kept, Drops.Num());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s keeps %d items, the game state's mutators say so, and drops %d"), *BotName, Kept, Drops.Num());
     }
     // What it dropped left its inventory; what a mutator kept stays in it.
     SyncSpectatorInventory();
@@ -11089,7 +11093,7 @@ bool FCoreAthenaBotController::Heal(float Now)
         }
         LastHealthShield = Pawn->GetHealth() + Pawn->GetShield();
         ++Heals;
-        Log::Info(L"Battle Royale bots: {} uses {}: {:.0f} health, {:.0f} shield (was {:.0f}, {:.0f})", *BotName, *NameOf(HealingItem), Pawn->GetHealth(), Pawn->GetShield(), Health, Shield);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s uses %s: %.0f health, %.0f shield (was %.0f, %.0f)"), *BotName, *NameOf(HealingItem), Pawn->GetHealth(), Pawn->GetShield(), Health, Shield);
         if (--HeldCount(Consumables, HealingItem) <= 0)
         {
             Consumables.Remove(HealingItem);
@@ -11171,7 +11175,7 @@ bool FCoreAthenaBotController::Heal(float Now)
             PlayReplicatedMontage(Montage, PlayRate);
         }
     }
-    Log::Info(L"Battle Royale bots: {} starts using {} ({:.0f} health, {:.0f} shield, {:.1f} s)", *BotName, *NameOf(Best), Health, Shield, HealUntil - Now);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s starts using %s (%.0f health, %.0f shield, %.1f s)"), *BotName, *NameOf(Best), Health, Shield, HealUntil - Now);
     // Sometimes it boxes itself in to heal (21.40's UFortAthenaAIBotEvaluator_Bunker, its HealingStatusKey).
     Bunker(Now, nullptr, false);
     return true;
@@ -11266,7 +11270,7 @@ bool FCoreAthenaBotController::LootHealing(float Now)
         if (Nearest)
         {
             UFortItemDefinition* NearestDefinition = Nearest->PrimaryPickupItemEntry.ItemDefinition;
-            Log::Info(L"Battle Royale bots: {} is low ({:.0f} health, {:.0f} shield) and goes for {} {:.0f} m away", *BotName, Health, Shield, *NameOf(NearestDefinition), Best / 100.0f);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is low (%.0f health, %.0f shield) and goes for %s %.0f m away"), *BotName, Health, Shield, *NameOf(NearestDefinition), Best / 100.0f);
             LootTarget = Nearest;
             LootTargetTime = Now;
             LastLootPursuit = Now;
@@ -11315,7 +11319,7 @@ void FCoreAthenaBotController::FollowTeammateDrop(const FVector& Where, const FV
             LandingSpot = Spot;
             LandingRadius = 2500.0f;
             JumpTime = FMath::Min(JumpTime, Now + RandomRange(0.3f, 1.5f));
-            Log::Info(L"Battle Royale bots: {} jumps after its player teammate", *BotName);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s jumps after its player teammate"), *BotName);
         }
         return;
     }
@@ -11326,7 +11330,7 @@ void FCoreAthenaBotController::FollowTeammateDrop(const FVector& Where, const FV
             static int32_t Logged = 0;
             if (bLanded && Logged++ < 20)
             {
-                Log::Info(L"Battle Royale bots: {} lands near its player teammate, {:.0f} m from them", *BotName, Dist2D(Spot, Where) / 100.0f);
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s lands near its player teammate, %.0f m from them"), *BotName, Dist2D(Spot, Where) / 100.0f);
             }
         }
         bFollowingDrop = true;
@@ -11369,7 +11373,7 @@ void FCoreAthenaBotController::OnFortPlayerDied(AFortPlayerPawnAthena* DeadPawn)
     {
         DeathInfo.bInitialized = true;
     }
-    Log::Info(L"Battle Royale bots: {}'s pawn died, its death info names {} before the death is broadcast", *BotName,
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's pawn died, its death info names %s before the death is broadcast"), *BotName,
         Eliminator ? *Eliminator->GetPlayerName() : L"nobody");
 #endif
 }
@@ -11479,7 +11483,7 @@ void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* Killer
     State = ECoreAthenaBotState::Dead;
     CurrentTarget = nullptr;
     LootTarget = nullptr;
-    Log::Info(L"Battle Royale bots: {} died at ({:.0f}, {:.0f}, {:.0f}){}{}", *BotName, LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z,
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s died at (%.0f, %.0f, %.0f)%s%s"), *BotName, LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z,
         bStormDeath ? L" in the storm" : L"", *(KillerState ? L", eliminated by " + KillerState->GetPlayerName() : FString(L" (nobody's elimination)")));
     // A playlist that brings its players back (Playground, CoreV2 #344): the bot stays in the match and doesn't spectate,
     // as a respawning player doesn't (Core's AFortPlayerControllerAthena death handler asks the same).
@@ -11510,7 +11514,7 @@ void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* Killer
         }
         DropItemsOnDeathBeforeRespawning();
         RespawnTime = World->GetTimeSeconds() + RespawnDelay;
-        Log::Info(L"Battle Royale bots: {} respawns in {:.0f} s, the playlist brings its players back", *BotName, RespawnDelay);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s respawns in %.0f s, the playlist brings its players back"), *BotName, RespawnDelay);
         return;
     }
     // Out of the match, it spectates the player who eliminated it, as an eliminated player does (CoreV2 #251). One
@@ -11657,7 +11661,7 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     HeldInAirCount = 0;
     NextLogTime = Now + 3.0f;
     LastKnownPosition = Start;
-    Log::Info(L"Battle Royale bots: {} respawns in the air at ({:.0f}, {:.0f}, {:.0f}), {:.0f} over where it died", *BotName, Start.X, Start.Y, Start.Z, RespawnHeight);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s respawns in the air at (%.0f, %.0f, %.0f), %.0f over where it died"), *BotName, Start.X, Start.Y, Start.Z, RespawnHeight);
 #endif
 }
 
@@ -11711,7 +11715,7 @@ void FCoreAthenaBotController::TickSpectating(float Now)
     }
     PlayerState->BeginSpectating(Next);
     SpectatedPlayer = Next;
-    Log::Info(L"Battle Royale bots: {} spectates {} ({} spectating, {:.0f} s left)", *BotName, *Next->GetPlayerName(),
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s spectates %s (%d spectating, %.0f s left)"), *BotName, *Next->GetPlayerName(),
         Next->Spectators.SpectatorArray.Num(), SpectateEndTime - Now);
 #endif
 }
@@ -11732,7 +11736,7 @@ void FCoreAthenaBotController::OnEndSpectating()
             PlayerState->SpectatingTarget = nullptr;
         }
         PlayerState->EndSpectating();
-        Log::Info(L"Battle Royale bots: {} stops spectating", *BotName);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s stops spectating"), *BotName);
     }
     SpectatedPlayer = nullptr;
 #endif

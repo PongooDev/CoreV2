@@ -9,6 +9,10 @@
 #include "Log.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
 
 void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout(APawn* BotPawn, FFortAthenaLoadout& OutLoadout, const FFortAthenaAIBotRunTimeCustomizationData* RuntimeBotData) const
 {
@@ -66,7 +70,7 @@ void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout(APawn* BotPaw
     {
         ++Logged;
         UObject* Character = reinterpret_cast<UObject*>(OutLoadout.Character);
-        Log::Info(L"Phoebe: {} gives {} its look ({}): {}{}", *GetName(), BotController ? *reinterpret_cast<UObject*>(BotController)->GetName() : L"a pawn without a bot controller",
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s gives %s its look (%s): %s%s"), *GetName(), BotController ? *reinterpret_cast<UObject*>(BotController)->GetName() : L"a pawn without a bot controller",
             bLibraryMode ? (bPickedSet ? L"its cosmetic library's set for the spawner's tag" : bLibraryCharacterMissing && bPicked ? L"its cosmetic library's tables aren't installed, a default outfit" : bPicked ? L"picked from its cosmetic library" : L"its cosmetic library picked nothing, its own loadout") : L"its own loadout",
             Character ? *Character->GetName() : L"no character", Customization ? L"" : L" (no CharacterCustomization)");
     }

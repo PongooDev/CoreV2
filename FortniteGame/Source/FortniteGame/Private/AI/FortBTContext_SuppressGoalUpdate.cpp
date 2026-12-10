@@ -9,6 +9,10 @@
 #include "Containers/UnrealString.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortAI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortAI)
 
 // Core's diagnostics: that a husk's tree ran the restored service, once per AI class and action.
 static void LogGoalUpdateOverride(AFortAIController* AI, const wchar_t* Action)
@@ -19,7 +23,7 @@ static void LogGoalUpdateOverride(AFortAIController* AI, const wchar_t* Action)
     if (Logged.Num() < 100 && !Logged.Contains(LogKey))
     {
         Logged.Add(LogKey);
-        Log::Info(L"UFortBTContext_SuppressGoalUpdate: {} {}", *AIClass, Action);
+        UE_LOG(LogFortAI, Log, TEXT("UFortBTContext_SuppressGoalUpdate: %s %s"), *AIClass, Action);
     }
 }
 
@@ -89,7 +93,7 @@ void UFortBTContext_SuppressGoalUpdate::HookVTables()
     const bool bRevertFolded = VTable[RevertIndex] != BaseVTable[RevertIndex] && Finder::IsFoldedGoalManagerUser(Revert);
     if (!bApplyFolded && !bRevertFolded)
     {
-        Log::Info(L"UFortBTContext_SuppressGoalUpdate::ApplyValueOverrides / RevertValueOverrides (0x{:X} / 0x{:X}) are the build's own: they call AFortAIGoalManager::GetCurrent",
+        UE_LOG(LogFortAI, Log, TEXT("UFortBTContext_SuppressGoalUpdate::ApplyValueOverrides / RevertValueOverrides (0x%llX / 0x%llX) are the build's own: they call AFortAIGoalManager::GetCurrent"),
             Apply - Finder::ImageBase(), Revert - Finder::ImageBase());
         return;
     }
@@ -100,11 +104,11 @@ void UFortBTContext_SuppressGoalUpdate::HookVTables()
     const bool bQueryResult = Finder::ResolveGoalQueryResultLive(FAIAssignmentInfo::SuppressGoalUpdatesOffset());
     if (!bDetection || !bQueryResult || !Member_bUnregisterFromGoalManager.IsAvailable())
     {
-        Log::Error(L"UFortBTContext_SuppressGoalUpdate::ApplyValueOverrides / RevertValueOverrides (0x{:X} / 0x{:X}) lost their goal manager calls, but the goal manager's registration or query result handling wasn't found; not restored",
+        UE_LOG(LogFortAI, Error, TEXT("UFortBTContext_SuppressGoalUpdate::ApplyValueOverrides / RevertValueOverrides (0x%llX / 0x%llX) lost their goal manager calls, but the goal manager's registration or query result handling wasn't found; not restored"),
             Apply - Finder::ImageBase(), Revert - Finder::ImageBase());
         return;
     }
-    Log::Info(L"UFortBTContext_SuppressGoalUpdate::ApplyValueOverrides / RevertValueOverrides (0x{:X} / 0x{:X}) lost everything after AFortAIGoalManager::GetCurrent; Core restores them",
+    UE_LOG(LogFortAI, Log, TEXT("UFortBTContext_SuppressGoalUpdate::ApplyValueOverrides / RevertValueOverrides (0x%llX / 0x%llX) lost everything after AFortAIGoalManager::GetCurrent; Core restores them"),
         Apply - Finder::ImageBase(), Revert - Finder::ImageBase());
     if (bApplyFolded)
     {

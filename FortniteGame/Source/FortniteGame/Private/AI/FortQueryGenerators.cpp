@@ -20,6 +20,10 @@
 #include <cfloat>
 #include <cstring>
 #include <new>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortAI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortAI)
 
 static constexpr size_t GoalItemSize = 0x20;
 static constexpr size_t GoalInfoSize = 0x18;
@@ -86,7 +90,7 @@ static void LogAssignmentGoals(const APawn* Pawn, const FFortAIAssignmentIdentif
     }
     if (!bLogged)
     {
-        Log::Info(L"UFortQueryGenerator_SpecificAssignmentGoals: {}'s goal query, assignment ({}): {}, {} of {} goals usable", *PawnClass, *Assignment, Outcome, Usable, Total);
+        UE_LOG(LogFortAI, Log, TEXT("UFortQueryGenerator_SpecificAssignmentGoals: %s's goal query, assignment (%s): %s, %d of %d goals usable"), *PawnClass, *Assignment, Outcome, Usable, Total);
     }
 }
 
@@ -151,7 +155,7 @@ void UFortQueryGenerator_Enemies::GenerateItems(void* QueryInstance) const
     }
     if (!bLogged)
     {
-        Log::Info(L"UFortQueryGenerator_Enemies: {}'s goal query: {} {} enemies", *PawnClass, Added, bPerceivedEnemiesOnly ? L"perceived" : L"living player");
+        UE_LOG(LogFortAI, Log, TEXT("UFortQueryGenerator_Enemies: %s's goal query: %d %s enemies"), *PawnClass, Added, bPerceivedEnemiesOnly ? L"perceived" : L"living player");
     }
 #endif
 }
@@ -259,7 +263,7 @@ void UFortQueryGenerator_AssignmentGoal::GenerateItems(void* QueryInstance) cons
     }
     if (!bLogged)
     {
-        Log::Info(L"UFortQueryGenerator_AssignmentGoal: {}'s goal query: {} goals from its encounter's and the world's assignments", *PawnClass, Added);
+        UE_LOG(LogFortAI, Log, TEXT("UFortQueryGenerator_AssignmentGoal: %s's goal query: %d goals from its encounter's and the world's assignments"), *PawnClass, Added);
     }
 #endif
 }
@@ -279,16 +283,16 @@ void UFortQueryGenerator_AssignmentGoal::HookVTables()
     const uintptr_t GenerateItems = reinterpret_cast<uintptr_t>(VTable[Index]);
     if (!Finder::IsFoldedGoalManagerUser(GenerateItems))
     {
-        Log::Info(L"UFortQueryGenerator_AssignmentGoal::GenerateItems (0x{:X}) is the build's own: it calls AFortAIGoalManager::GetCurrent", GenerateItems - Finder::ImageBase());
+        UE_LOG(LogFortAI, Log, TEXT("UFortQueryGenerator_AssignmentGoal::GenerateItems (0x%llX) is the build's own: it calls AFortAIGoalManager::GetCurrent"), GenerateItems - Finder::ImageBase());
         return;
     }
     if (!Natives::UFortAIAssignment_CanPawnUse || !Natives::FFortAIGoal_CanAIUse || Natives::UFortAIAssignment_Goals < 0 || !Natives::FEnvQueryInstance_AddItemData
         || !Natives::UObject_GetInterfaceAddress || Natives::IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex < 0)
     {
-        Log::Error(L"UFortQueryGenerator_AssignmentGoal::GenerateItems (0x{:X}) lost its goal manager calls, but the assignment and goal checks or the encounter lookup weren't found; not restored", GenerateItems - Finder::ImageBase());
+        UE_LOG(LogFortAI, Error, TEXT("UFortQueryGenerator_AssignmentGoal::GenerateItems (0x%llX) lost its goal manager calls, but the assignment and goal checks or the encounter lookup weren't found; not restored"), GenerateItems - Finder::ImageBase());
         return;
     }
-    Log::Info(L"UFortQueryGenerator_AssignmentGoal::GenerateItems (0x{:X}) lost everything after AFortAIGoalManager::GetCurrent; Core restores it", GenerateItems - Finder::ImageBase());
+    UE_LOG(LogFortAI, Log, TEXT("UFortQueryGenerator_AssignmentGoal::GenerateItems (0x%llX) lost everything after AFortAIGoalManager::GetCurrent; Core restores it"), GenerateItems - Finder::ImageBase());
     Hooks::SwapVTable(L"UFortQueryGenerator_AssignmentGoal::GenerateItems", VTable, Index, reinterpret_cast<void*>(&GenerateItemsHK));
 }
 

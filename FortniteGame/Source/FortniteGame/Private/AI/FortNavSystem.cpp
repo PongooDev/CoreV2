@@ -8,6 +8,10 @@
 
 // Finder's results (std::vector of addresses and call pairs), kept by rule.
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortNavigation, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortNavigation)
 
 void UFortNavSystem::OnNavDataRegistered(ANavigationData* NavData)
 {
@@ -37,11 +41,11 @@ static int32_t PrepareBoundsAndUnlockIndex()
         {
             if (reinterpret_cast<uintptr_t>(VTable[Slot]) == Function)
             {
-                Log::Info(L"Finder: UFortNavSystem::PrepareBoundsAndUnlock is slot 0x{:X} (+0x{:X})", Slot, Function - Finder::ImageBase());
+                UE_LOG(LogFortNavigation, Log, TEXT("Finder: UFortNavSystem::PrepareBoundsAndUnlock is slot 0x%X (+0x%llX)"), Slot, Function - Finder::ImageBase());
                 return Slot;
             }
         }
-        Log::Info(L"Finder: UFortNavSystem::PrepareBoundsAndUnlock not found ({} log string refs, body {})", Refs.size(), bIntact ? L"intact" : L"not found or stripped");
+        UE_LOG(LogFortNavigation, Log, TEXT("Finder: UFortNavSystem::PrepareBoundsAndUnlock not found (%llu log string refs, body %s)"), Refs.size(), bIntact ? L"intact" : L"not found or stripped");
         return -1;
     }();
     return Index;

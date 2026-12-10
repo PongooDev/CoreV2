@@ -9,6 +9,10 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaAI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaAI)
 
 #if WITH_SERVER_CODE
 // UBTAuxiliaryNode's OnBecomeRelevant and OnCeaseRelevant in 11.00's UBTService vtable (UFortAthenaBTService_JumpOffBus
@@ -97,7 +101,7 @@ void UFortAthenaBTService_ManageWeapon::HookVTables()
     // Both slots are the class's own (not UBTService's), and the become-relevant one adds to the pawn's delegate.
     if (!VTable || !ParentVTable || VTable[OnBecomeRelevantSlot] == ParentVTable[OnBecomeRelevantSlot] || VTable[OnCeaseRelevantSlot] == ParentVTable[OnCeaseRelevantSlot])
     {
-        Log::Info(L"Finder: UFortAthenaBTService_ManageWeapon's OnBecomeRelevant/OnCeaseRelevant aren't its own in slots {}/{}; left as they are", OnBecomeRelevantSlot,
+        UE_LOG(LogAthenaAI, Log, TEXT("Finder: UFortAthenaBTService_ManageWeapon's OnBecomeRelevant/OnCeaseRelevant aren't its own in slots %d/%d; left as they are"), OnBecomeRelevantSlot,
             OnCeaseRelevantSlot);
         return;
     }
@@ -122,7 +126,7 @@ void UFortAthenaBTService_ManageWeapon::HookVTables()
     }
     if (Removal)
     {
-        Log::Info(L"Finder: UFortAthenaBTService_ManageWeapon::OnCeaseRelevant (0x{:X}) removes its pawn handler itself (0x{:X}); left as it is",
+        UE_LOG(LogAthenaAI, Log, TEXT("Finder: UFortAthenaBTService_ManageWeapon::OnCeaseRelevant (0x%llX) removes its pawn handler itself (0x%llX); left as it is"),
             reinterpret_cast<uintptr_t>(Cease) - Finder::ImageBase(), Removal - Finder::ImageBase());
         return;
     }
@@ -138,7 +142,7 @@ void UFortAthenaBTService_ManageWeapon::HookVTables()
             Restored += Hooks::SwapVTable(L"UFortAthenaBTService_ManageWeapon::OnCeaseRelevant", ClassVTable, OnCeaseRelevantSlot, reinterpret_cast<void*>(&OnCeaseRelevantHK)) ? 1 : 0;
         }
     }
-    Log::Info(L"Finder: UFortAthenaBTService_ManageWeapon::OnCeaseRelevant (0x{:X}) lacks the pawn handler's removal; restored in {} classes", reinterpret_cast<uintptr_t>(Cease) - Finder::ImageBase(),
+    UE_LOG(LogAthenaAI, Log, TEXT("Finder: UFortAthenaBTService_ManageWeapon::OnCeaseRelevant (0x%llX) lacks the pawn handler's removal; restored in %d classes"), reinterpret_cast<uintptr_t>(Cease) - Finder::ImageBase(),
         Restored);
 #endif
 }

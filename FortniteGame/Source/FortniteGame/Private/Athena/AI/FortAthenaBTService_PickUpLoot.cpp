@@ -21,6 +21,10 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cstring>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaAI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaAI)
 
 #if WITH_SERVER_CODE
 namespace
@@ -148,7 +152,7 @@ uint8_t UFortAthenaBTService_PickUpLoot::OnInteractionExecutionStatusChanged(UAc
         if (Searches < 5)
         {
             ++Searches;
-            Log::Info(L"Phoebe: {} searches {}{}", *Bot->GetName(), *Target->GetName(), bLoot ? L"" : L" (nothing came out: already searched)");
+            UE_LOG(LogAthenaAI, Log, TEXT("Phoebe: %s searches %s%s"), *Bot->GetName(), *Target->GetName(), bLoot ? L"" : L" (nothing came out: already searched)");
         }
     }
     else if (UClass* const SupplyDropClass = AFortAthenaSupplyDrop::StaticClass(); SupplyDropClass && reinterpret_cast<UObject*>(Target)->IsA(SupplyDropClass))
@@ -160,7 +164,7 @@ uint8_t UFortAthenaBTService_PickUpLoot::OnInteractionExecutionStatusChanged(UAc
         if (SupplyDrops < 8)
         {
             ++SupplyDrops;
-            Log::Info(L"Phoebe: {} opens supply drop {}{}", *Bot->GetName(), *Target->GetName(), bOpened ? L"" : L" (the drop refused the interaction)");
+            UE_LOG(LogAthenaAI, Log, TEXT("Phoebe: %s opens supply drop %s%s"), *Bot->GetName(), *Target->GetName(), bOpened ? L"" : L" (the drop refused the interaction)");
         }
     }
     else if (AFortPickup* const Pickup = Cast<AFortPickup>(reinterpret_cast<UObject*>(Target)))
@@ -173,7 +177,7 @@ uint8_t UFortAthenaBTService_PickUpLoot::OnInteractionExecutionStatusChanged(UAc
             if (Pickups < 5)
             {
                 ++Pickups;
-                Log::Info(L"Phoebe: {} reached {}, {}", *Bot->GetName(), *Target->GetName(), InventoryOwner ? L"already picked up" : L"but the bot is no inventory owner");
+                UE_LOG(LogAthenaAI, Log, TEXT("Phoebe: %s reached %s, %s"), *Bot->GetName(), *Target->GetName(), InventoryOwner ? L"already picked up" : L"but the bot is no inventory owner");
             }
             return ContinueObserving;
         }
@@ -181,7 +185,7 @@ uint8_t UFortAthenaBTService_PickUpLoot::OnInteractionExecutionStatusChanged(UAc
         if (Given < 8)
         {
             ++Given;
-            Log::Info(L"Phoebe: {} reached {} and takes it", *Bot->GetName(), *Target->GetName());
+            UE_LOG(LogAthenaAI, Log, TEXT("Phoebe: %s reached %s and takes it"), *Bot->GetName(), *Target->GetName());
         }
         Pickup->GivePickupTo(InventoryOwner, true);
     }

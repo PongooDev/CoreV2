@@ -23,6 +23,9 @@
 #include <cstring>
 #include <initializer_list>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortNavigation, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortNavigation)
+
 DEFINE_LOG_CATEGORY_STATIC(LogNavigation, Log, All);
 
 static constexpr int32_t MaxGridCells = 256;
@@ -356,8 +359,8 @@ bool AFortNavigationGraph::ResolveNatives()
 
     if (!InitializeGrid || !GridOriginStore || !UpdateDirtyBlocksEnd || !ClearDirtyFlag || !BlockLinksAdd || !BlockCellsLoad || !CellIndexBody || (!PathSearchBody && !bConstructPathSearch) || !FloodFill || !RequestRegistration)
     {
-        Log::Error(L"Finder: AFortNavigationGraph natives not found (grid {}, origin {}, dirty {}, flags {}, links {}, cells {}, cell index {}, path search {}, flood fill {}, registration {})",
-            InitializeGrid != 0, GridOriginStore != 0, UpdateDirtyBlocksEnd != 0, ClearDirtyFlag != 0, BlockLinksAdd != 0, BlockCellsLoad != 0, CellIndexBody != 0, PathSearchBody != 0 || bConstructPathSearch, FloodFill != 0, RequestRegistration != 0);
+        UE_LOG(LogFortNavigation, Error, TEXT("Finder: AFortNavigationGraph natives not found (grid %s, origin %s, dirty %s, flags %s, links %s, cells %s, cell index %s, path search %s, flood fill %s, registration %s)"),
+            (InitializeGrid != 0) ? TEXT("true") : TEXT("false"), (GridOriginStore != 0) ? TEXT("true") : TEXT("false"), (UpdateDirtyBlocksEnd != 0) ? TEXT("true") : TEXT("false"), (ClearDirtyFlag != 0) ? TEXT("true") : TEXT("false"), (BlockLinksAdd != 0) ? TEXT("true") : TEXT("false"), (BlockCellsLoad != 0) ? TEXT("true") : TEXT("false"), (CellIndexBody != 0) ? TEXT("true") : TEXT("false"), (PathSearchBody != 0 || bConstructPathSearch) ? TEXT("true") : TEXT("false"), (FloodFill != 0) ? TEXT("true") : TEXT("false"), (RequestRegistration != 0) ? TEXT("true") : TEXT("false"));
         return false;
     }
 
@@ -377,7 +380,7 @@ bool AFortNavigationGraph::ResolveNatives()
     Natives::FNavGraphCells_GetCellIndex = reinterpret_cast<decltype(Natives::FNavGraphCells_GetCellIndex)>(Finder::FunctionStart(CellIndexBody));
     Natives::FNavGraphPathSearch_Construct = PathSearchBody ? reinterpret_cast<decltype(Natives::FNavGraphPathSearch_Construct)>(Finder::FunctionStart(PathSearchBody)) : &ConstructNavGraphPathSearch;
     Natives::UNavigationSystem_RequestRegistration = reinterpret_cast<decltype(Natives::UNavigationSystem_RequestRegistration)>(RequestRegistration);
-    Log::Info(L"Finder: AFortNavigationGraph cells +0x{:X}, block links +0x{:X}, dirty blocks +0x{:X}, flags +0x{:X}, path search +0x{:X}; support grid size +0x{:X}, origin +0x{:X}",
+    UE_LOG(LogFortNavigation, Log, TEXT("Finder: AFortNavigationGraph cells +0x%llX, block links +0x%llX, dirty blocks +0x%llX, flags +0x%llX, path search +0x%llX; support grid size +0x%llX, origin +0x%llX"),
         Natives::AFortNavigationGraph_Cells, Natives::AFortNavigationGraph_BlockLinks, Natives::AFortNavigationGraph_DirtyBlocks, Natives::AFortNavigationGraph_Flags, Natives::AFortNavigationGraph_PathSearch,
         Natives::UBuildingStructuralSupportSystem_GridSize, Natives::UBuildingStructuralSupportSystem_GridOrigin);
     // Looked for with the rest (it needs the cells' offset), so a server's start shows whether the game's loader is used.
@@ -455,7 +458,7 @@ AFortNavigationGraph* AFortNavigationGraph::FindOrSpawn(UWorld* World)
             Names += NavData ? reinterpret_cast<UObject*>(NavData)->GetName() : FString(L"none");
         }
         ANavigationData* MainNavData = NavSys->GetDefaultNavDataInstance();
-        Log::Info(L"AFortNavigationGraph: the navigation system had no graph, SpawnMissingNavigationData: {} navigation data for {} agents ({} new): {}; main {}", NavDataSet.Num(),
+        UE_LOG(LogFortNavigation, Log, TEXT("AFortNavigationGraph: the navigation system had no graph, SpawnMissingNavigationData: %d navigation data for %d agents (%d new): %s; main %s"), NavDataSet.Num(),
             SupportedAgents.Num(), NavDataSet.Num() - NumNavData, *Names, *(MainNavData ? reinterpret_cast<UObject*>(MainNavData)->GetName() : FString(L"none")));
         if (AFortNavigationGraph* Graph = GetCurrent(World))
         {
@@ -552,7 +555,7 @@ bool AFortNavigationGraph::InitializeCells(UBuildingStructuralSupportSystem* Sup
 
     GraphFlags = GraphFlags | SuspendBlockUpdates;
     SupportSystem->NavGraph = this;
-    Log::Info(L"AFortNavigationGraph: cells origin ({}, {}, {}) size {}x{}x{}, {} blocks of {} cells, linked to {}",
+    UE_LOG(LogFortNavigation, Log, TEXT("AFortNavigationGraph: cells origin (%d, %d, %d) size %dx%dx%d, %d blocks of %d cells, linked to %s"),
         Grid.Origin[0], Grid.Origin[1], Grid.Origin[2], Grid.Size[0], Grid.Size[1], Grid.Size[2], Grid.NumBlocks, Grid.CellsPerBlock, *SupportSystem->GetName());
     return true;
 #else
@@ -577,7 +580,7 @@ bool AFortNavigationGraph::ResolveTerrainLoader()
         const uintptr_t WorldInitEnd = WorldInit ? Finder::FunctionEnd(WorldInit) : 0;
         if (!WorldInitEnd || LoaderRefs.empty() || Natives::AFortNavigationGraph_Cells < 0)
         {
-            Log::Info(L"Finder: AFortNavigationGraph's terrain loader not looked for (OnWorldInitialized {}, {} loader string refs), Core decodes the terrain", WorldInit != 0, LoaderRefs.size());
+            UE_LOG(LogFortNavigation, Log, TEXT("Finder: AFortNavigationGraph's terrain loader not looked for (OnWorldInitialized %s, %llu loader string refs), Core decodes the terrain"), (WorldInit != 0) ? TEXT("true") : TEXT("false"), LoaderRefs.size());
             return false;
         }
 
@@ -653,12 +656,12 @@ bool AFortNavigationGraph::ResolveTerrainLoader()
         }
         if (Matches != 1)
         {
-            Log::Info(L"Finder: AFortNavigationGraph's terrain loader not found in OnWorldInitialized (0x{:X}, {} matching calls, this in register {}), Core decodes the terrain",
+            UE_LOG(LogFortNavigation, Log, TEXT("Finder: AFortNavigationGraph's terrain loader not found in OnWorldInitialized (0x%llX, %d matching calls, this in register %d), Core decodes the terrain"),
                 WorldInit - Finder::ImageBase(), Matches, ThisRegister);
             return false;
         }
         Natives::AFortNavigationGraph_LoadTerrainCells = reinterpret_cast<decltype(Natives::AFortNavigationGraph_LoadTerrainCells)>(Loader);
-        Log::Info(L"Finder: AFortNavigationGraph's terrain loader 0x{:X}, called by OnWorldInitialized 0x{:X}", Loader - Finder::ImageBase(), WorldInit - Finder::ImageBase());
+        UE_LOG(LogFortNavigation, Log, TEXT("Finder: AFortNavigationGraph's terrain loader 0x%llX, called by OnWorldInitialized 0x%llX"), Loader - Finder::ImageBase(), WorldInit - Finder::ImageBase());
         return true;
     }();
     return bResolved;
@@ -800,7 +803,7 @@ void AFortNavigationGraph::OnWorldInitialized()
     UWorld* World = GetWorld();
     if (!World || !AreCellsInitialized() || !Natives::AFortNavigationGraph_UpdateDirtyBlocks)
     {
-        Log::Warning(L"AFortNavigationGraph: no cells to build (support grid not initialized)");
+        UE_LOG(LogFortNavigation, Warning, TEXT("AFortNavigationGraph: no cells to build (support grid not initialized)"));
         return;
     }
 
@@ -821,7 +824,7 @@ void AFortNavigationGraph::OnWorldInitialized()
             Blocks.Add(Block);
         }
     }
-    Log::Info(L"AFortNavigationGraph: {} terrain cells ({}), {} cells in {} blocks", TerrainCells,
+    UE_LOG(LogFortNavigation, Log, TEXT("AFortNavigationGraph: %d terrain cells (%s), %d cells in %d blocks"), TerrainCells,
         Natives::AFortNavigationGraph_LoadTerrainCells ? L"the game's loader, cells with ground navigation" : L"Core's decoding", Grid.Cells.Num(), Blocks.Num());
 
     // Every block's links in one go, as Epic's OnWorldInitialized builds them (5.30 0xAF46E0: a loop over the blocks

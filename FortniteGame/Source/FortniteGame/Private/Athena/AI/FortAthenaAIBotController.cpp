@@ -46,6 +46,10 @@
 #include "UObject/WeakObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
 
 #if WITH_SERVER_CODE
 namespace
@@ -184,7 +188,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         if (LoggedHealthAndShield < 3)
         {
             ++LoggedHealthAndShield;
-            Log::Info(L"Phoebe: {}'s pawn {} the playlist's health and shield mutator's values (health {:.0f} -> {:.0f} of {:.0f}, shield {:.0f} of {:.0f})", *GetName(),
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s's pawn %s the playlist's health and shield mutator's values (health %.0f -> %.0f of %.0f, shield %.0f of %.0f)"), *GetName(),
                 bApplied ? L"has" : L"didn't get", HealthBefore, BotPawn->GetHealth(), BotPawn->GetMaxHealth(), BotPawn->GetShield(), BotPawn->GetMaxShield());
         }
     }
@@ -193,7 +197,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     if (Logged < 3)
     {
         ++Logged;
-        Log::Info(L"Phoebe: {} starts with {} item(s){}, pickaxe {} {}", *GetName(), BotInventory ? ItemsToGive.Num() : 0, BotInventory ? L"" : L" (it has no inventory)",
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s starts with %d item(s)%s, pickaxe %s %s"), *GetName(), BotInventory ? ItemsToGive.Num() : 0, BotInventory ? L"" : L" (it has no inventory)",
             PickaxeWeapon ? *reinterpret_cast<UObject*>(PickaxeWeapon)->GetName() : L"none", Equipped ? L"in hand" : L"not equipped");
     }
 
@@ -219,7 +223,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         Stats.WarmupRespawns += bWarmup ? 1 : 0;
         if (Stats.Respawns <= 3)
         {
-            Log::Info(L"Phoebe: {} respawned{} as {}, configured again ({} item(s), {} in hand, {} emote(s))", *GetName(), bWarmup ? L" in the warmup" : L"",
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s respawned%s as %s, configured again (%d item(s), %s in hand, %d emote(s))"), *GetName(), bWarmup ? L" in the warmup" : L"",
                 BotPawn ? *BotPawn->GetName() : L"no pawn", BotInventory ? ItemsToGive.Num() : 0,
                 PickaxeWeapon && Equipped ? *reinterpret_cast<UObject*>(PickaxeWeapon)->GetName() : L"nothing",
                 FFortAthenaLoadout::HasDances() ? CosmeticLoadoutBC.Dances.Num() : -1);
@@ -242,7 +246,7 @@ void AFortAthenaAIBotController::InitializeInventory()
     AFortInventory* NewInventory = World->SpawnActor<AFortInventory>(AFortInventory::StaticClass(), SpawnInfo);
     if (!NewInventory)
     {
-        Log::Info(L"Phoebe: {} couldn't spawn its inventory", *GetName());
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s couldn't spawn its inventory"), *GetName());
         return;
     }
     NewInventory->InventoryType = 0;
@@ -447,7 +451,7 @@ bool AFortAthenaAIBotController::ExitAircraft()
         FVector OnNavMesh;
         const bool bSpotOnNavMesh = !IsUnsetLocation(Destination)
             && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Destination, OnNavMesh, nullptr, FVector(500.0f, 500.0f, 5000.0f));
-        Log::Info(L"Phoebe: {} jumps from the bus at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its aircraft, pawn {}, for its spot ({:.0f}, {:.0f}, {:.0f}, {:.0f} m away, {} the navmesh{}); skydive {} (skydiving {}, movement {}/{}), behavior tree {}",
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s jumps from the bus at (%.0f, %.0f, %.0f), %.0f m from its aircraft, pawn %s, for its spot (%.0f, %.0f, %.0f, %.0f m away, %s the navmesh%s); skydive %s (skydiving %s, movement %d/%d), behavior tree %s"),
             *GetName(), Location.X, Location.Y, Location.Z, Aircraft ? FVector::Dist(Location, Aircraft->GetTransform().GetLocation()) / 100.0f : -1.0f,
             BotPawn && reinterpret_cast<AActor*>(BotPawn)->bHidden ? L"hidden" : L"shown", Destination.X, Destination.Y, Destination.Z,
             IsUnsetLocation(Destination) ? -1.0f : HorizontalDistance(Location, Destination) / 100.0f, bSpotOnNavMesh ? L"on" : L"off",
@@ -535,7 +539,7 @@ void AFortAthenaAIBotController::RestartInAir()
         }
         const FVector Location = reinterpret_cast<AActor*>(FallingPawn)->GetTransform().GetLocation();
         const FVector Dive = BlackboardVector(BotActor, DiveDestinationKey);
-        Log::Info(L"Phoebe: {} left the warmup island in the air: at ({:.0f}, {:.0f}, {:.0f}), skydiving {}, {}, {} warmup item(s) taken, behavior tree {}", *Bot->GetName(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s left the warmup island in the air: at (%.0f, %.0f, %.0f), skydiving %s, %s, %d warmup item(s) taken, behavior tree %s"), *Bot->GetName(),
             Location.X, Location.Y, Location.Z, AFortPlayerPawnAthena::HasIsSkydiving() && FallingPawn->bIsSkydiving ? L"yes" : L"no",
             *(IsUnsetLocation(Dive) ? FString(L"no spot yet") : FString::Printf(L"its spot %.0f m away at (%.0f, %.0f, %.0f)", HorizontalDistance(Location, Dive) / 100.0f, Dive.X, Dive.Y, Dive.Z)),
             ItemsTaken, IsBrainRunning(BotActor) ? L"running" : L"stopped");
@@ -565,7 +569,7 @@ FVector AFortAthenaAIBotController::EnsureBusDropDestination()
         if (LoggedOwn < 3)
         {
             ++LoggedOwn;
-            Log::Info(L"Phoebe: {} leaves the bus for the spot its JumpOffBus evaluator picked, ({:.0f}, {:.0f}, {:.0f})", *GetName(), Current.X, Current.Y, Current.Z);
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s leaves the bus for the spot its JumpOffBus evaluator picked, (%.0f, %.0f, %.0f)"), *GetName(), Current.X, Current.Y, Current.Z);
         }
         return Current;
     }
@@ -580,7 +584,7 @@ FVector AFortAthenaAIBotController::EnsureBusDropDestination()
     if (Logged < 3 || !bSet)
     {
         ++Logged;
-        Log::Info(L"Phoebe: {}'s JumpOffBus evaluator left it no spot; Core's backstop {} ({:.0f}, {:.0f}, {:.0f}) on AIEvaluator_JumpOffBus_Destination{} [{}]", *GetName(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s's JumpOffBus evaluator left it no spot; Core's backstop %s (%.0f, %.0f, %.0f) on AIEvaluator_JumpOffBus_Destination%s [%s]"), *GetName(),
             *(bPicked ? L"gives it " + Source + L" at" : L"has none (" + Source + L"),"), Spot.X, Spot.Y, Spot.Z, bPicked && !bSet ? L", but the blackboard didn't keep it" : L"",
             *(BotManager ? BotManager->DescribeBusDropCaches() : FString(L"no bus drop caches")));
     }
@@ -629,11 +633,11 @@ void AFortAthenaAIBotController::TrackFreeFall()
         const int32_t CustomMode = static_cast<int32_t>(Movement->CustomMovementMode);
         if (Mode == 6 && CustomMode == 3 && LastCustomMode != 3)
         {
-            Log::Info(L"Phoebe: {} opens its glider at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot", *Bot->GetName(), Location.X, Location.Y, Location.Z,
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s opens its glider at (%.0f, %.0f, %.0f), %.0f m from its spot"), *Bot->GetName(), Location.X, Location.Y, Location.Z,
                 IsUnsetLocation(Spot) ? -1.0f : HorizontalDistance(Location, Spot) / 100.0f);
         }
         LastCustomMode = Mode == 6 ? CustomMode : -1;
-        Log::Info(L"Phoebe: {} {:.0f} s after its jump: at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot (dive destination {}), {:.0f} m/s across, {:.0f} m/s down; movement {}/{}, Dive status {}, Glide status {}",
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s %.0f s after its jump: at (%.0f, %.0f, %.0f), %.0f m from its spot (dive destination %s), %.0f m/s across, %.0f m/s down; movement %d/%d, Dive status %d, Glide status %d"),
             *Bot->GetName(), static_cast<float>(Ticks), Location.X, Location.Y, Location.Z, IsUnsetLocation(Spot) ? -1.0f : HorizontalDistance(Location, Spot) / 100.0f,
             IsUnsetLocation(Dive) ? L"unset" : HorizontalDistance(Dive, Spot) < 100.0f ? L"the spot" : L"elsewhere", FVector(Velocity.X, Velocity.Y, 0.0f).Size() / 100.0f, -Velocity.Z / 100.0f,
             Mode, CustomMode, BlackboardEnum(Blackboard, DiveStatusKey), BlackboardEnum(Blackboard, GlideStatusKey));
@@ -666,7 +670,7 @@ void AFortAthenaAIBotController::BindBotPawnLanded()
         BotPawnLandedFunction = Signature ? Class->AddNativeFunction(L"OnBotPawnLanded", &execOnBotPawnLanded, Signature) : nullptr;
         if (!BotPawnLandedFunction)
         {
-            Log::Info(L"Phoebe: OnBotPawnLanded couldn't be added (no OnPawnLanded signature or UClass::FuncMap), so Core doesn't see the bots land");
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: OnBotPawnLanded couldn't be added (no OnPawnLanded signature or UClass::FuncMap), so Core doesn't see the bots land"));
         }
         return BotPawnLandedFunction != nullptr;
     }();
@@ -728,9 +732,9 @@ void AFortAthenaAIBotController::LogLootState()
     UFortWeaponItemDefinition* const HeldData = Held ? static_cast<UFortWeaponItemDefinition*>(Held->WeaponData) : nullptr;
     AFortInventory* const BotInventory = Inventory;
     const int32_t Items = BotInventory ? static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances.Num() : -1;
-    Log::Info(L"Phoebe: {}'s looting 30 s after the first landing: loot evaluator {} ({} evaluators; CachedServerManager {}, LootingSkillSet {}, CurrentLootActor {}); "
-        L"controller CurrentLootActor {}; blackboard Loot_ExecutionStatus {}, Loot_Destination {}, Loot_Object {}, Loot_InteractionExecutionStatus {}, Loot_MovementState {}, "
-        L"AlertLevel {}, POINavigation {}, Patrol {}, Storm {}, landed key {}; {} item(s), holding {}",
+    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s's looting 30 s after the first landing: loot evaluator %s (%d evaluators; CachedServerManager %s, LootingSkillSet %s, CurrentLootActor %s); ")
+        TEXT("controller CurrentLootActor %s; blackboard Loot_ExecutionStatus %d, Loot_Destination %s, Loot_Object %s, Loot_InteractionExecutionStatus %d, Loot_MovementState %d, ")
+        TEXT("AlertLevel %d, POINavigation %d, Patrol %d, Storm %d, landed key %d; %d item(s), holding %s"),
         *GetName(), Evaluator ? *Evaluator->GetName() : L"none", EvaluatorCount, *EvaluatorObject(L"CachedServerManager"),
         *EvaluatorObject(L"LootingSkillSet"), *EvaluatorObject(L"CurrentLootActor"), LootActor ? *LootActor->GetName() : L"none",
         Enum(L"AIEvaluator_Loot_ExecutionStatus"),
@@ -748,7 +752,7 @@ void AFortAthenaAIBotController::LogLootState()
         FVector Projected;
         const bool bStartOn = UNavigationSystem::K2_ProjectPointToNavigation(WorldContext, Start, Projected, nullptr, FVector(0.0f, 0.0f, 0.0f));
         const bool bEndOn = UNavigationSystem::K2_ProjectPointToNavigation(WorldContext, LootDestination, Projected, nullptr, FVector(0.0f, 0.0f, 0.0f));
-        Log::Info(L"Phoebe: {}'s way to its loot, {:.0f} m from ({:.0f}, {:.0f}, {:.0f}): start {} the navmesh, destination {} it; NavFilter_Phoebe {}: {}; no filter: {}; {}", *GetName(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s's way to its loot, %.0f m from (%.0f, %.0f, %.0f): start %s the navmesh, destination %s it; NavFilter_Phoebe %s: %s; no filter: %s; %s"), *GetName(),
             FVector(LootDestination.X - Start.X, LootDestination.Y - Start.Y, LootDestination.Z - Start.Z).Size() / 100.0f, Start.X, Start.Y, Start.Z, bStartOn ? L"on" : L"off",
             bEndOn ? L"on" : L"off", PhoebeFilter ? L"loaded" : L"not loaded", *(PhoebeFilter ? DescribePath(Self, Start, LootDestination, PhoebeFilter) : FString(L"not asked")),
             *DescribePath(Self, Start, LootDestination, nullptr), *UAthenaNavSystem::DescribeNavigationData(GetWorld()));
@@ -788,7 +792,7 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
         const FVector Destination = BlackboardVector(Self, JumpOffBusDestinationKey());
         FVector OnNavMesh;
         const bool bOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Location, OnNavMesh, nullptr, FVector(200.0f, 200.0f, 500.0f));
-        Log::Info(L"Phoebe: {} landed at ({:.0f}, {:.0f}, {:.0f}, {} the navmesh), {:.0f} m from its spot; as the build left them: jumped key {}, landed key {}, player state landed {}; game phase {}, movement {}/{} as it touches down, behavior tree {}",
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s landed at (%.0f, %.0f, %.0f, %s the navmesh), %.0f m from its spot; as the build left them: jumped key %d, landed key %d, player state landed %d; game phase %d, movement %d/%d as it touches down, behavior tree %s"),
             *GetName(), Location.X, Location.Y, Location.Z, bOnNavMesh ? L"on" : L"off", IsUnsetLocation(Destination) ? -1.0f : HorizontalDistance(Location, Destination) / 100.0f,
             Jumped, Landed, bHasStateFlag ? (bStateLanded ? 1 : 0) : -1, BlackboardEnum(Blackboard, GamePhaseKey), TouchdownMode, TouchdownCustomMode,
             IsBrainRunning(Self) ? L"running" : L"stopped");
@@ -866,7 +870,7 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
             }
             if (bLog || bWalked)
             {
-                Log::Info(L"Phoebe: {} half a second after touchdown: movement {}/{} ({}{}), landed key {}, player state landed {}", *Bot->GetName(), Mode, CustomMode,
+                UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s half a second after touchdown: movement %d/%d (%s%s), landed key %d, player state landed %d"), *Bot->GetName(), Mode, CustomMode,
                     Mode == 1 ? L"walking" : Mode == 3 ? L"falling" : Mode == 6 ? L"still custom" : L"other", bWalked ? L", set to walking" : L"",
                     BlackboardBool(BlackboardOf(reinterpret_cast<AActor*>(Bot)), LandedKey),
                     LandedState && AFortPlayerStateZone::HasEverSkydivedFromBusAndLanded() ? (LandedState->bHasEverSkydivedFromBusAndLanded ? 1 : 0) : -1);
@@ -1240,7 +1244,7 @@ void AFortAthenaAIBotController::UpdateSlotItems()
         if (Taken > 2)
         {
             ++Logged;
-            Log::Info(L"Phoebe: {}'s slots: {}", *GetName(), *Described);
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s's slots: %s"), *GetName(), *Described);
         }
     }
 #endif
@@ -1389,7 +1393,7 @@ bool AFortAthenaAIBotController::SwapForBetterItem(UFortWorldItem* NewItem)
     if (Logged < 20)
     {
         ++Logged;
-        Log::Info(L"Phoebe: {} drops {} ({})", *GetName(), *reinterpret_cast<UObject*>(DefinitionOf(Out))->GetName(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s drops %s (%s)"), *GetName(), *reinterpret_cast<UObject*>(DefinitionOf(Out))->GetName(),
             Out == NewItem ? L"the one it picked up: no slot wants it" : L"swapped out for the one it picked up");
     }
     TossAtFeet(BotPawn, *Copy);
@@ -1428,7 +1432,7 @@ bool AFortAthenaAIBotController::RemoveInventoryItem(const FGuid& ItemGuid, int3
     if (Logged < (TakesSlot(Definition) ? 20 : 3))
     {
         ++Logged;
-        Log::Info(L"Phoebe: {} uses {} {} ({} left)", *GetName(), *(Count < 0 ? FString(L"all its") : FString::FromInt(Count)),
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s uses %s %s (%d left)"), *GetName(), *(Count < 0 ? FString(L"all its") : FString::FromInt(Count)),
             Definition ? *reinterpret_cast<UObject*>(Definition)->GetName() : L"None", Remaining);
     }
     return true;
@@ -1451,14 +1455,14 @@ void AFortAthenaAIBotController::HookInventoryOwner()
     const int32_t RemoveIndex = Natives::IFortInventoryOwnerInterface_RemoveInventoryItemIndex;
     if (!InventoryOwner || RemoveIndex < 0)
     {
-        Log::Info(L"Finder: AFortAthenaAIBotController's IFortInventoryOwnerInterface not found (RemoveInventoryItem slot {}), bots keep what they use", RemoveIndex);
+        UE_LOG(LogAthenaBots, Log, TEXT("Finder: AFortAthenaAIBotController's IFortInventoryOwnerInterface not found (RemoveInventoryItem slot %d), bots keep what they use"), RemoveIndex);
         return;
     }
     InventoryOwnerInterfaceOffset = reinterpret_cast<uint8_t*>(InventoryOwner) - reinterpret_cast<uint8_t*>(BotDefault);
     void* const Stripped = (*reinterpret_cast<void***>(InventoryOwner))[RemoveIndex];
     if (!Finder::BodyIs(reinterpret_cast<uintptr_t>(Stripped), { 0x32, 0xC0, 0xC3 }))
     {
-        Log::Info(L"Finder: AFortAthenaAIBotController::RemoveInventoryItem (interface +0x{:X}, slot 0x{:X}) isn't the stripped stub, left as it is", InventoryOwnerInterfaceOffset, RemoveIndex);
+        UE_LOG(LogAthenaBots, Log, TEXT("Finder: AFortAthenaAIBotController::RemoveInventoryItem (interface +0x%llX, slot 0x%X) isn't the stripped stub, left as it is"), InventoryOwnerInterfaceOffset, RemoveIndex);
         return;
     }
     for (TObjectIterator<UClass> It; It; ++It)
@@ -1541,7 +1545,7 @@ void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>&
     {
         ++Logged;
         AActor* const Owner = InInventory->GetOwner();
-        Log::Info(L"Phoebe: {} drops {} of {} item(s) on death: {}", Owner ? *Owner->GetName() : L"a bot", Dropped, Items.Num(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s drops %d of %d item(s) on death: %s"), Owner ? *Owner->GetName() : L"a bot", Dropped, Items.Num(),
             Described.IsEmpty() ? L"none" : *Described);
     }
 #endif
@@ -1716,7 +1720,7 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
         const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
             ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
         PossesedPawnDiedFunction = Signature ? Class->AddNativeFunction(FunctionName, &execOnPossesedPawnDied, Signature) : nullptr;
-        Log::Info(L"Battle Royale bots: AFortAthenaAIBotController::{} {}{}", FunctionName, bBuildHasFunction ? L"(the build's own OnPossesedPawnDied stores no death) " : L"", PossesedPawnDiedFunction
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: AFortAthenaAIBotController::%s %s%s"), FunctionName, bBuildHasFunction ? L"(the build's own OnPossesedPawnDied stores no death) " : L"", PossesedPawnDiedFunction
             ? L"added: a bot's death is stored in its player state (the kill feed)" : L"couldn't be added (no OnDied signature or UClass::FuncMap): bots' deaths have no kill feed line");
         return PossesedPawnDiedFunction != nullptr;
     }();
@@ -1735,7 +1739,7 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
         if (!bLogged)
         {
             bLogged = true;
-            Log::Info(L"The Combine: the course bots' deaths aren't reported (no kill feed line, no elimination), as in Chapter 2");
+            UE_LOG(LogAthenaBots, Log, TEXT("The Combine: the course bots' deaths aren't reported (no kill feed line, no elimination), as in Chapter 2"));
         }
         return;
     }
@@ -1785,7 +1789,7 @@ bool AFortAthenaAIBotController::BindCoreBotFortPlayerDied(AController* Controll
         const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
             ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
         CoreFortPlayerDiedFunction = Signature ? StaticClass()->AddNativeFunction(L"CoreOnFortPlayerDied", &execCoreOnFortPlayerDied, Signature) : nullptr;
-        Log::Info(L"Battle Royale bots: AFortAthenaAIBotController::CoreOnFortPlayerDied {}", CoreFortPlayerDiedFunction
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: AFortAthenaAIBotController::CoreOnFortPlayerDied %s"), CoreFortPlayerDiedFunction
             ? L"added: a bot's eliminator is in its death info before its pawn's OnFortPlayerDied listeners hear the death" : L"couldn't be added (no OnFortPlayerDied signature)");
         return CoreFortPlayerDiedFunction != nullptr;
     }();
@@ -1955,7 +1959,7 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
             }
         }));
     }
-    Log::Info(L"Battle Royale bots: {}'s death is stored (cause {}, {}{}{})", *PlayerState->GetPlayerName(), static_cast<int32_t>(DeathInfo.DeathCause),
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's death is stored (cause %d, %s%s%s)"), *PlayerState->GetPlayerName(), static_cast<int32_t>(DeathInfo.DeathCause),
         *(KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName() : (Eliminator ? L"eliminated by " + Eliminator->GetName() : FString(L"nobody's elimination"))),
         bDisplayOnKillFeed ? L"" : L", no kill feed line", bAwardsPoints ? L"" : L", no elimination credit");
 #endif
@@ -2009,7 +2013,7 @@ void AFortAthenaAIBotController::OnPawnKilledByBot(AFortPawn* KilledPawn, bool b
     if (Logged < 3 || !bPosition || !bTime)
     {
         ++Logged;
-        Log::Info(L"Battle Royale bots: {} eliminated {}: DanceOnKill's last kill at ({:.0f}, {:.0f}, {:.0f}){}, {:.1f} s{}", *GetName(), *KilledPawn->GetName(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s eliminated %s: DanceOnKill's last kill at (%.0f, %.0f, %.0f)%s, %.1f s%s"), *GetName(), *KilledPawn->GetName(),
             KillPosition.X, KillPosition.Y, KillPosition.Z, bPosition ? L"" : L" (not set)", KillTime, bTime ? L"" : L" (not set)");
     }
 #endif
@@ -2064,8 +2068,8 @@ void AFortAthenaAIBotController::LogWarmupSummary(UWorld* World)
         RangedInHand += Held && RangedClass && reinterpret_cast<UObject*>(Held)->IsA(RangedClass) ? 1 : 0;
         Fired += bFired ? 1 : 0;
     }
-    Log::Info(L"Phoebe: the warmup as the bus is boarded: {} bots; {} have had a ranged weapon in hand ({} hold one now, e.g. {}), {} fired one; {} have emotes; "
-        L"{} died in the warmup ({} to bots, {} to players), {} respawned there ({} in all); building isn't part of BT_Phoebe_Warmup",
+    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the warmup as the bus is boarded: %d bots; %d have had a ranged weapon in hand (%d hold one now, e.g. %s), %d fired one; %d have emotes; ")
+        TEXT("%d died in the warmup (%d to bots, %d to players), %d respawned there (%d in all); building isn't part of BT_Phoebe_Warmup"),
         Bots, WithRanged, RangedInHand, ExampleWeapon ? *ExampleWeapon->GetName() : L"none", Fired, WithEmotes, Stats.WarmupDeaths, Stats.WarmupDeathsByBots, Stats.WarmupDeathsByPlayers, Stats.WarmupRespawns, Stats.Respawns);
 #endif
 }

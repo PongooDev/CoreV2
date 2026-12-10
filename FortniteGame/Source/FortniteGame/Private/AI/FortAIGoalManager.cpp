@@ -30,6 +30,10 @@
 
 #include <cmath>
 #include <cstring>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortAI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortAI)
 
 AFortAIGoalManager* AFortAIGoalManager::GetCurrent(const UObject* WorldContextObject)
 {
@@ -393,7 +397,7 @@ void AFortAIGoalManager::LogFrustratedAI(AFortAIController* AI, const wchar_t* R
         }
     }
 
-    Log::Info(L"AFortAIGoalManager: {} ({}) {} goal {} ({} times in a row): visible {}, always perceived {}, distance {:.0f}; pawn speed {:.0f} of {:.0f}, move status {}; path: {}; {}; discouraged {}",
+    UE_LOG(LogFortAI, Log, TEXT("AFortAIGoalManager: %s (%s) %s goal %s (%d times in a row): visible %s, always perceived %s, distance %.0f; pawn speed %.0f of %.0f, move status %d; path: %s; %s; discouraged %s"),
         *Named(reinterpret_cast<UObject*>(static_cast<AController*>(AI))), *Named(reinterpret_cast<UObject*>(Pawn)->GetClass()), Reason, *Named(reinterpret_cast<UObject*>(GoalActor)), Frustration.Count,
         BlackboardBool(Blackboard, L"GoalActorIsVisible"), BlackboardBool(Blackboard, L"GoalActorAlwaysPerceived"), GoalActor ? Pawn->GetDistanceTo(GoalActor) : -1.0f,
         Pawn->GetVelocity().Size(), MaxSpeed, static_cast<int32_t>(MoveStatus), *PathText, *NavText,
@@ -412,7 +416,7 @@ AFortAIGoalManager* AFortAIGoalManager::GetCurrentForEncounterAssignments(const 
         FString& Last = LastDescriptions.FindOrAdd(EncounterInfo);
         if (!Last.Equals(Description))
         {
-            Log::Info(L"AFortAIGoalManager: encounter {} primary assignment lookup: {}", *Encounter->GetName(), *Description);
+            UE_LOG(LogFortAI, Log, TEXT("AFortAIGoalManager: encounter %s primary assignment lookup: %s"), *Encounter->GetName(), *Description);
             Last = MoveTemp(Description);
         }
     }
@@ -653,7 +657,7 @@ void AFortAIGoalManager::HookNatives()
     if (UFunction* Function = StaticFunction_SetCurrentGoalDiscouragement(); Function && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
     {
         Function->SetNativeFunc(&execSetCurrentGoalDiscouragement);
-        Log::Info(L"Hook AFortAIGoalManager::SetCurrentGoalDiscouragement: native");
+        UE_LOG(LogFortAI, Log, TEXT("Hook AFortAIGoalManager::SetCurrentGoalDiscouragement: native"));
     }
 }
 

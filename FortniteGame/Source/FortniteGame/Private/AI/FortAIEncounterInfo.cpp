@@ -8,6 +8,10 @@
 #include "Natives.h"
 #include "Pawns/FortAIPawn.h"
 #include "ReflectionParams.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortAI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortAI)
 
 namespace
 {
@@ -228,7 +232,7 @@ void UFortAIEncounterInfo::HookCallSites()
     // 1.10 holds FFortAISpawnGroupUpgradeData instead; the roll this restores was cut on 1.2 only, so its game keeps its own.
     if (!Member_AvailableUpgrades.IsAvailable())
     {
-        Log::Info(L"UFortAIEncounterInfo: AvailableUpgrades isn't FFortAISpawnGroupUpgrade in this build, spawn group upgrades are the game's own");
+        UE_LOG(LogFortAI, Log, TEXT("UFortAIEncounterInfo: AvailableUpgrades isn't FFortAISpawnGroupUpgrade in this build, spawn group upgrades are the game's own"));
         return;
     }
 

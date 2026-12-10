@@ -17,6 +17,10 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaAISystem, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaAISystem)
 
 // The systems whose lists each garbage collection's start clears of pending-kill controllers (one per match world;
 // a world's goes once its world is torn down, when the collector no longer walks its lists).
@@ -56,7 +60,7 @@ void UAthenaAISystem::OnAISettingsUpdated(const UObject* Settings)
         return;
     }
     Manager->OnAISettingsUpdated(Settings);
-    Log::Info(L"Battle Royale AI: {}'s perception manager takes {}'s footstep hearing (the players' footsteps reach the AI's hearing from now on)",
+    UE_LOG(LogAthenaAISystem, Log, TEXT("Battle Royale AI: %s's perception manager takes %s's footstep hearing (the players' footsteps reach the AI's hearing from now on)"),
         *GetName(), *Settings->GetName());
 #endif
 }
@@ -129,8 +133,8 @@ void UAthenaAISystem::HandlePreGarbageCollect()
         if ((Unregistered > 0 || Left > 0) && Logged < 8)
         {
             ++Logged;
-            Log::Info(L"Battle Royale AI: as the garbage collection begins, {} pending-kill Athena AI controller entries ({} of them a controller's second) leave {}'s list "
-                L"(UAthenaAISystem::UnregisterManagedController), {} controllers listed{}{}",
+            UE_LOG(LogAthenaAISystem, Log, TEXT("Battle Royale AI: as the garbage collection begins, %d pending-kill Athena AI controller entries (%d of them a controller's second) leave %s's list ")
+                TEXT("(UAthenaAISystem::UnregisterManagedController), %d controllers listed%s%s"),
                 Unregistered, Twice, *System->GetName(), System->NumManagedControllers(),
                 *(Left > 0 ? FString::Printf(L"; %d entries are still null or pending kill", Left) : FString()), Logged == 8 ? L" (no more of these lines)" : L"");
         }
@@ -157,8 +161,8 @@ void UAthenaAISystem::WatchGarbageCollection()
         if (!Handle.IsValid())
         {
             bFailed = true;
-            Log::Warning(L"Battle Royale AI: the garbage collection's start can't be bound (FCoreUObjectDelegates::GetPreGarbageCollectDelegate {}), so a pending-kill Athena AI "
-                L"controller still in its AI system's list is left there for the collector to clear", PreGarbageCollect ? L"refused the binding" : L"not found");
+            UE_LOG(LogAthenaAISystem, Warning, TEXT("Battle Royale AI: the garbage collection's start can't be bound (FCoreUObjectDelegates::GetPreGarbageCollectDelegate %s), so a pending-kill Athena AI ")
+                TEXT("controller still in its AI system's list is left there for the collector to clear"), PreGarbageCollect ? L"refused the binding" : L"not found");
             return;
         }
         bBound = true;
@@ -171,8 +175,8 @@ void UAthenaAISystem::WatchGarbageCollection()
         }
     }
     WatchedSystems.Emplace(this);
-    Log::Info(L"Battle Royale AI: {}'s pending-kill Athena AI controllers leave its list as each garbage collection begins (FCoreUObjectDelegates::GetPreGarbageCollectDelegate: "
-        L"UAthenaAISystem::UnregisterManagedController){}", *GetName(),
+    UE_LOG(LogAthenaAISystem, Log, TEXT("Battle Royale AI: %s's pending-kill Athena AI controllers leave its list as each garbage collection begins (FCoreUObjectDelegates::GetPreGarbageCollectDelegate: ")
+        TEXT("UAthenaAISystem::UnregisterManagedController)%s"), *GetName(),
         AAthenaAIController::HasManagedTickIndex() ? L"" : L", by their own index only: AAthenaAIController::ManagedTickIndex wasn't found");
 #endif
 }
@@ -233,7 +237,7 @@ void UAthenaAISystem::SetPlayerBotManager(UFortServerBotManagerAthena* Manager)
         Bound += Configured->AddUObject(this, &UAthenaAISystem::OnPlayerBotConfigured).IsValid() ? 1 : 0;
     }
     UpdateNavigationLocks();
-    Log::Info(L"Battle Royale bots: {} takes {} as its PlayerBotManager ({} of its 2 delegates call UpdateNavigationLocks); {}", *GetName(),
+    UE_LOG(LogAthenaAISystem, Log, TEXT("Battle Royale bots: %s takes %s as its PlayerBotManager (%d of its 2 delegates call UpdateNavigationLocks); %s"), *GetName(),
         *reinterpret_cast<UObject*>(Manager)->GetName(), Bound, *UAthenaNavSystem::DescribeNavigationData(World));
 #endif
 }
@@ -265,8 +269,8 @@ void UAthenaAISystem::RestoreNavigation(UNavigationSystem* NavSys)
     static const UProperty* const MaskProperty = UNavigationSystem::StaticClass() ? UNavigationSystem::StaticClass()->FindPropertyByName(FName(L"SupportedAgentsMask", FNAME_Find)) : nullptr;
     if (!MaskProperty || !Natives::UNavigationSystem_SetSupportedAgentsMask || Natives::UNavigationSystem_RegisterNavDataIndex < 0)
     {
-        Log::Info(L"Battle Royale bots: {}'s navigation data {} stays unregistered (SupportedAgentsMask {}, SetSupportedAgentsMask {}, RegisterNavData slot {})", *NavSys->GetName(),
-            *reinterpret_cast<UObject*>(NavData)->GetName(), MaskProperty != nullptr, Natives::UNavigationSystem_SetSupportedAgentsMask != nullptr,
+        UE_LOG(LogAthenaAISystem, Log, TEXT("Battle Royale bots: %s's navigation data %s stays unregistered (SupportedAgentsMask %s, SetSupportedAgentsMask %s, RegisterNavData slot %d)"), *NavSys->GetName(),
+            *reinterpret_cast<UObject*>(NavData)->GetName(), (MaskProperty != nullptr) ? TEXT("true") : TEXT("false"), (Natives::UNavigationSystem_SetSupportedAgentsMask != nullptr) ? TEXT("true") : TEXT("false"),
             Natives::UNavigationSystem_RegisterNavDataIndex);
         return;
     }
@@ -281,7 +285,7 @@ void UAthenaAISystem::RestoreNavigation(UNavigationSystem* NavSys)
     }
     if (AgentIndex < 0 || AgentIndex > 15)
     {
-        Log::Info(L"Battle Royale bots: {}'s agent {} isn't among {}'s {} supported agents, so it stays unregistered", *reinterpret_cast<UObject*>(NavData)->GetName(),
+        UE_LOG(LogAthenaAISystem, Log, TEXT("Battle Royale bots: %s's agent %s isn't among %s's %d supported agents, so it stays unregistered"), *reinterpret_cast<UObject*>(NavData)->GetName(),
             *AgentName.ToString(), *NavSys->GetName(), Agents.Num());
         return;
     }
@@ -306,7 +310,7 @@ void UAthenaAISystem::RestoreNavigation(UNavigationSystem* NavSys)
         NavSys->ConditionalPopulateNavOctree();
         OctreeMs = (FPlatformTime::Seconds() - Started) * 1000.0;
     }
-    Log::Info(L"Battle Royale bots: {} registers {} again (agent {} {}, SupportedAgentsMask 0x{:X} -> 0x{:X}, RegisterNavData {}), build lock 0x{:X} -> 0x{:X}, octree {}",
+    UE_LOG(LogAthenaAISystem, Log, TEXT("Battle Royale bots: %s registers %s again (agent %d %s, SupportedAgentsMask 0x%X -> 0x%X, RegisterNavData %d), build lock 0x%X -> 0x%X, octree %s"),
         *NavSys->GetName(), *reinterpret_cast<UObject*>(NavData)->GetName(), AgentIndex, *AgentName.ToString(), OldMask, NewMask, Result,
         OldBuildLock, static_cast<int32_t>(NavSys->NavBuildingLockFlags), *(OctreeMs < 0.0 ? FString(L"not locked") : FString::Printf(L"unlocked and populated in %.0f ms", OctreeMs)));
 #endif

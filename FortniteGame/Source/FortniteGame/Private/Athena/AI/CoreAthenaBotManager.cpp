@@ -62,6 +62,10 @@
 
 #include <cfloat>
 #include <cmath>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
 
 static TUniquePtr<FCoreAthenaBotManager> Instance;
 // Core's native the latent action manager resumes a finished background load with (AddAsyncLoadHandler).
@@ -470,7 +474,7 @@ static void UpdateManager()
     if (!Instance->GetGameMode())
     {
         // Gone with its world before the match ended (a session restarted in the warmup).
-        Log::Info(L"Battle Royale bots: the game mode is gone, the bot manager stops");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the game mode is gone, the bot manager stops"));
         if (UWorld* World = GWorld)
         {
             World->GetTimerManager().ClearTimer(UpdateTimerHandle);
@@ -583,16 +587,16 @@ void FCoreAthenaBotManager::Create(AFortGameModeAthena* GameMode)
         const bool bSquadBar = AFortTeamPrivateInfo::ResolveSetHealthAndShield();
         // False before 8.30, where AddToTeam gives a bot its entries itself.
         const bool bSquadBarEntries = AFortTeamPrivateInfo::ResolvePlayerStateEntries();
-        Log::Info(L"Battle Royale bots: the bots' finders resolved as the world starts ({:.0f} ms; movement style {}, skydiving {}, teams {}, squad bar health {}, bots' squad bar entries by Core {})",
-            (FPlatformTime::Seconds() - Started) * 1000.0, bMovementStyle, bSkydive, bTeams, bSquadBar, bSquadBarEntries);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the bots' finders resolved as the world starts (%.0f ms; movement style %s, skydiving %s, teams %s, squad bar health %s, bots' squad bar entries by Core %s)"),
+            (FPlatformTime::Seconds() - Started) * 1000.0, bMovementStyle ? TEXT("true") : TEXT("false"), bSkydive ? TEXT("true") : TEXT("false"), bTeams ? TEXT("true") : TEXT("false"), bSquadBar ? TEXT("true") : TEXT("false"), bSquadBarEntries ? TEXT("true") : TEXT("false"));
         FCoreAthenaBotController::LogStartingPickaxe(GameMode);
-        Log::Info(L"Battle Royale navigation: default query extents {}", *UAthenaNavSystem::DescribeQueryExtents(World));
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale navigation: default query extents %s"), *UAthenaNavSystem::DescribeQueryExtents(World));
     }
     if (HasNativePlayerBots())
     {
         AFortAthenaMutator_Bots::RegisterTables();
     }
-    Log::Info(L"Battle Royale bots: the bots' update is {}", Instance->PrimaryManagerTick.GetTickFunction()
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the bots' update is %s"), Instance->PrimaryManagerTick.GetTickFunction()
         ? L"the manager's tick function, registered with the match's level while it has bots" : L"a world timer (this build's FTickFunction registration wasn't found)");
     BotKills.Empty();
     NativeKillTargets.Empty();
@@ -647,7 +651,7 @@ void FCoreAthenaBotManager::AddAsyncLoadHandler()
     {
         AsyncLoadCompleteFunction = AthenaClass->AddNativeFunction(L"HandleBotAsyncLoadComplete", &execHandleBotAsyncLoadComplete, Signature);
     }
-    Log::Info(L"Battle Royale bots: the bots' assets load {}", AsyncLoadCompleteFunction ? L"in the background (UKismetSystemLibrary::LoadAsset)"
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the bots' assets load %s"), AsyncLoadCompleteFunction ? L"in the background (UKismetSystemLibrary::LoadAsset)"
         : L"as they are used (this build has no UKismetSystemLibrary::LoadAsset)");
 #endif
 }
@@ -766,7 +770,7 @@ void FCoreAthenaBotManager::PreloadBotAssets()
         FCoreAthenaBotController::PreloadAssets();
         return;
     }
-    Log::Info(L"Battle Royale bots: the emotes' {} assets load in the background", Requested);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the emotes' %d assets load in the background"), Requested);
 #endif
 }
 
@@ -957,7 +961,7 @@ void FCoreAthenaBotManager::SetTickEnabled(bool bTickEnabled)
         {
             return;
         }
-        Log::Error(L"Battle Royale bots: the manager's tick function wasn't registered with {}, the bots' update runs from a world timer", Level->GetName());
+        UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: the manager's tick function wasn't registered with %s, the bots' update runs from a world timer"), *Level->GetName());
         bTickFunctionRefused = true;
     }
     if (bTickEnabled == UpdateTimerHandle.IsValid())
@@ -1014,14 +1018,14 @@ void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSet
     {
         // The match's bots are on: their update starts, and runs until the match ends (Tick).
         SetTickEnabled(true);
-        Log::Info(L"Battle Royale bots: Force player AIs is {}: up to {} bots; players' teams {}; level {}, {:.0f} health, {:.0f} shield, eliminations {} for quests, {}% bot fights",
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Force player AIs is %s: up to %d bots; players' teams %s; level %d, %.0f health, %.0f shield, eliminations %s for quests, %d%% bot fights"),
             Settings.Count > 0 ? L"on" : L"off", Settings.Count,
             *(Settings.bFillPlayerTeams ? FString::Printf(L"filled with bots (%d players without fill)", Settings.NoFillAccounts.Num()) : FString(L"not filled")), Settings.Level,
             Settings.StartingHealth, Settings.StartingShield, Settings.bEliminationsCountForQuests ? L"count" : L"don't count", Settings.BotFightChance);
     }
     else
     {
-        Log::Info(L"Battle Royale bots: Force player AIs and Fill players' teams with bots are off");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Force player AIs and Fill players' teams with bots are off"));
     }
 }
 
@@ -1046,7 +1050,7 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
     {
         if (bChanged)
         {
-            Log::Info(L"Battle Royale bots: {} is on; Epic's Phoebe is placed once the match's playlist is in, where that has none of its own",
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is on; Epic's Phoebe is placed once the match's playlist is in, where that has none of its own"),
                 Settings.Count > 0 ? L"Force player AIs" : L"Fill players' teams with bots");
         }
         return;
@@ -1060,7 +1064,7 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
     const TArray<AActor*> PlaylistMutators = UGameplayStatics::GetAllActorsOfClass(Athena, AFortAthenaMutator_Bots::StaticClass());
     if (PlaylistMutators.Num() > 0)
     {
-        Log::Info(L"Battle Royale bots: the playlist's own Phoebe ({}) runs the match's bots", *PlaylistMutators[0]->GetName());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the playlist's own Phoebe (%s) runs the match's bots"), *PlaylistMutators[0]->GetName());
         return;
     }
     // One team against the AI (11.10's Storm King and Horde Rush, whose mutators give the team its place at the end): Epic
@@ -1069,20 +1073,20 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
     // objective, so a bot that lands off it stands there until the storm has it (#905, live: 15 of 15 bots).
     if (Athena->ShouldDeferPlayerTeamPlacementOnPawnDied(nullptr))
     {
-        Log::Info(L"Battle Royale bots: the match is one team against the AI, with no place for player bots: none are forced");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the match is one team against the AI, with no place for player bots: none are forced"));
         return;
     }
     // Forced onto Battle Lab, all 15 bots joined the player's team and could not be hurt.
     UFortPlaylistAthena* const Playlist = GameState->GetCurrentPlaylist();
     if (const wchar_t* const SandboxKind = SandboxPlaylistKind(Playlist))
     {
-        Log::Info(L"Battle Royale bots: {} is {}, with no place for player bots: none are forced", *Playlist->GetName(), SandboxKind);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is %s, with no place for player bots: none are forced"), *Playlist->GetName(), SandboxKind);
         return;
     }
     constexpr int32_t FullMatchBots = 100;
     if (!AFortAthenaMutator_Bots::SpawnPhoebeMutator(Athena, Settings.Count > 0 ? Settings.Count : FullMatchBots))
     {
-        Log::Warning(L"Battle Royale bots: this build has Epic's own player bots, but its bots mutator couldn't be made, so the match has none");
+        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: this build has Epic's own player bots, but its bots mutator couldn't be made, so the match has none"));
     }
 #endif
 }
@@ -1125,7 +1129,7 @@ void FCoreAthenaBotManager::SetTakenBotNames(const TArray<FString>& Names)
     }
     if (!bHasTakenBotNames)
     {
-        Log::Info(L"Battle Royale bots: {} of the bot names are registered players' display names, so no bot takes them", TakenBotNames.Num());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d of the bot names are registered players' display names, so no bot takes them"), TakenBotNames.Num());
     }
     bHasTakenBotNames = true;
 }
@@ -1432,7 +1436,7 @@ void FCoreAthenaBotManager::PostTeamChange()
     UpdateCounts();
     const int32_t TeamsNow = AliveTeams(true).Num();
     MostTeamsAlive = FMath::Max(MostTeamsAlive, TeamsNow);
-    Log::Info(L"Battle Royale bots: a player changed teams: {} teams are in the match, {} at most since the bus left; no win check, as the game's PreTeamChange has none",
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: a player changed teams: %d teams are in the match, %d at most since the bus left; no win check, as the game's PreTeamChange has none"),
         TeamsNow, MostTeamsAlive);
 #endif
 }
@@ -1645,7 +1649,7 @@ void FCoreAthenaBotManager::Tick()
     if (Phase != LastPhase)
     {
         LastPhase = Phase;
-        Log::Info(L"Battle Royale bots: the match is in {} with {} bots", GameState->GamePhase.ToString(), GetAliveBotCount());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the match is in %s with %d bots"), GameState->GamePhase.ToString().c_str(), GetAliveBotCount());
         if (Phase == EAthenaGamePhase::GetAircraft() && !bAircraftStarted)
         {
             OnAircraftPhaseStarted(Now);
@@ -1748,7 +1752,7 @@ void FCoreAthenaBotManager::StartBotMatchIfAsked()
         if (!bBotMatchPlaylistSet)
         {
             bBotMatchPlaylistSet = true;
-            Log::Info(L"Battle Royale bots: -CoreBotMatch: starting a match of bots only");
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: -CoreBotMatch: starting a match of bots only"));
             // The match's playlist comes with its assignment, and nobody assigns this one. 3.5.1 to 4.1's InitGameState
             // (4.1 0xA2B880) gives the game state the game mode's playlist at the world's start anyway; from 4.2 it is
             // left to OnGivenMatchAssignment (4.2 0xA1B5F0, 5.21 0xBD59E0; 5.30 strips it), so the world had no playlist
@@ -1756,7 +1760,7 @@ void FCoreAthenaBotManager::StartBotMatchIfAsked()
             // runs here, on the world's playlist.
             if (AFortGameStateAthena::HasCurrentPlaylist() && !GameState->GetCurrentPlaylist() && Athena->CurrentPlaylistId >= 0)
             {
-                Log::Info(L"Battle Royale bots: -CoreBotMatch: the game state has no playlist, so it takes the world's playlist {}", static_cast<int32_t>(Athena->CurrentPlaylistId));
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: -CoreBotMatch: the game state has no playlist, so it takes the world's playlist %d"), static_cast<int32_t>(Athena->CurrentPlaylistId));
                 GameState->SetCurrentPlaylistId(static_cast<int32_t>(Athena->CurrentPlaylistId));
             }
         }
@@ -1770,7 +1774,7 @@ void FCoreAthenaBotManager::StartBotMatchIfAsked()
         bBotMatchStarted = true;
         if (AFortGameStateAthena::HasPlaylistDataLoadState() && !GameState->bPlaylistDataIsLoaded && Athena->InitializeFlightPath())
         {
-            Log::Warning(L"Battle Royale bots: -CoreBotMatch: the playlist didn't load, so the aircraft paths are built before the warmup");
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: -CoreBotMatch: the playlist didn't load, so the aircraft paths are built before the warmup"));
         }
         reinterpret_cast<AGameMode*>(Athena)->StartMatch();
     }
@@ -1785,14 +1789,14 @@ void FCoreAthenaBotManager::StartBotMatchIfAsked()
             // the aircraft on FlightInfos[0] unchecked: the game's own build runs first (nothing once they are built).
             if (Athena->InitializeFlightPath())
             {
-                Log::Info(L"Battle Royale bots: -CoreBotMatch: no playlist loaded, so the aircraft paths are built before the bus leaves");
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: -CoreBotMatch: no playlist loaded, so the aircraft paths are built before the bus leaves"));
             }
-            Log::Info(L"Battle Royale bots: -CoreBotMatch: the bus leaves with {} bots", GetAliveBotCount());
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: -CoreBotMatch: the bus leaves with %d bots"), GetAliveBotCount());
             Natives::AFortGameModeAthena_StartAircraftPhase(Athena, false);
         }
         else
         {
-            Log::Error(L"Battle Royale bots: -CoreBotMatch: AFortGameModeAthena::StartAircraftPhase wasn't found, the bus can't leave");
+            UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: -CoreBotMatch: AFortGameModeAthena::StartAircraftPhase wasn't found, the bus can't leave"));
         }
     }
 #endif
@@ -1815,7 +1819,7 @@ void FCoreAthenaBotManager::ReadPlaylistTeams()
     {
         PlaylistTeams = Teams;
         PlaylistTeamSize = TeamSize;
-        Log::Info(L"Battle Royale bots: the playlist has {} teams of {}", Teams, TeamSize);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the playlist has %d teams of %d"), Teams, TeamSize);
     }
 }
 
@@ -1961,7 +1965,7 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
         if (!bWarnedUnsupported && bEnabled)
         {
             bWarnedUnsupported = true;
-            Log::Warning(L"Battle Royale: bots aren't supported on this build (no AAIController or AFortPlayerPawnAthena::BeginSkydiving), the match runs without them");
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale: bots aren't supported on this build (no AAIController or AFortPlayerPawnAthena::BeginSkydiving), the match runs without them"));
         }
         return;
     }
@@ -1976,7 +1980,7 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
     if (Wanted != LastLoggedWanted || TeamBots != LastLoggedTeamBots)
     {
         AFortGameModeAthena* Athena = GetGameMode();
-        Log::Info(L"Battle Royale bots: {} bots for the match (asked for {}, room for {} of {} with {} players connected){}", Wanted, Settings.Count,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d bots for the match (asked for %d, room for %d of %d with %d players connected)%s"), Wanted, Settings.Count,
             Athena ? MatchCapacity() - Athena->GetNumConnectedPlayers() : 0, MatchCapacity(), Athena ? Athena->GetNumConnectedPlayers() : 0,
             *(Settings.bFillPlayerTeams ? FString::Printf(L", and %d in the empty places of %d players' teams", TeamBots, TeamSlots.Num()) : FString()));
         LastLoggedWanted = Wanted;
@@ -2021,12 +2025,12 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
                 if (!bLoggedSpawnStart)
                 {
                     bLoggedSpawnStart = true;
-                    Log::Info(L"Battle Royale bots: {} spawning {} bots, about one every {:.1f} s ({:.0f} s of warmup left)", bBotMatch ? L"-CoreBotMatch:" : L"a player is on the island:",
+                    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s spawning %d bots, about one every %.1f s (%.0f s of warmup left)"), bBotMatch ? L"-CoreBotMatch:" : L"a player is on the island:",
                         Missing, Interval, EndTime > 0.0f ? EndTime - Now : -1.0f);
                     if (const int32_t Fit = EndTime > 0.0f ? FMath::Max(static_cast<int32_t>((EndTime - Now) / MinSpawnInterval), 0) : Missing; Fit < Missing)
                     {
-                        Log::Warning(L"Battle Royale bots: the warmup has room for about {} of the {} bots at one every {:.1f} s at most, so about {} won't be in by the bus "
-                            L"(a longer warmup on the admin panel's Matchmaking tab brings them all)", Fit, Missing, MinSpawnInterval, Missing - Fit);
+                        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: the warmup has room for about %d of the %d bots at one every %.1f s at most, so about %d won't be in by the bus ")
+                            TEXT("(a longer warmup on the admin panel's Matchmaking tab brings them all)"), Fit, Missing, MinSpawnInterval, Missing - Fit);
                     }
                 }
                 const double SpawnStart = FPlatformTime::Seconds();
@@ -2112,7 +2116,7 @@ bool FCoreAthenaBotManager::SpawnNextBot(int32_t Wanted, const TMap<uint16_t, in
         if (!bLoggedCap)
         {
             bLoggedCap = true;
-            Log::Warning(L"Battle Royale bots: no team is free for another bot");
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: no team is free for another bot"));
         }
         NextRegisterTime = Now + 2.0f;
         return false;
@@ -2183,7 +2187,7 @@ void FCoreAthenaBotManager::RemoveSurplusBots(int32_t Wanted, const TMap<uint16_
             ++Index;
             continue;
         }
-        Log::Info(L"Battle Royale bots: {} leaves to make room ({})", *Bot->GetBotName(), Bot->IsOnPlayersTeam()
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves to make room (%s)"), *Bot->GetBotName(), Bot->IsOnPlayersTeam()
             ? *FString::Printf(L"%s has %d empty places for bots", EFortTeam{ Bot->GetTeam() }.ToString().c_str(), Room)
             : *FString::Printf(L"the match wants %d bots on teams of their own", Wanted));
         Bot->Destroy();
@@ -2348,14 +2352,14 @@ void FCoreAthenaBotManager::PlaceBotOnTeam(FCoreAthenaBotController* Bot)
         if (!bLoggedTeam)
         {
             bLoggedTeam = true;
-            Log::Warning(L"Battle Royale bots: {} isn't in {}'s AFortTeamInfo, so only its TeamIndex is set", *Bot->GetBotName(), EFortTeam{ Team }.ToString());
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s isn't in %s's AFortTeamInfo, so only its TeamIndex is set"), *Bot->GetBotName(), (EFortTeam{ Team }.ToString()).c_str());
         }
     }
     else if (!bLoggedTeam)
     {
         bLoggedTeam = true;
         AFortTeamInfo* TeamInfo = static_cast<AFortTeamInfo*>(State->PlayerTeam);
-        Log::Info(L"Battle Royale bots: {} joins {} as a player does ({})", *Bot->GetBotName(), EFortTeam{ Team }.ToString(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s joins %s as a player does (%s)"), *Bot->GetBotName(), (EFortTeam{ Team }.ToString()).c_str(),
             TeamInfo ? *TeamInfo->GetName() : L"no AFortTeamInfo");
     }
     // 8.30+: AddToTeam left the bot (bIsABot) out of its team's AFortTeamPrivateInfo, so ReplicateHealthAndShield's
@@ -2367,7 +2371,7 @@ void FCoreAthenaBotManager::PlaceBotOnTeam(FCoreAthenaBotController* Bot)
         if (!bLoggedTeamPrivate)
         {
             bLoggedTeamPrivate = true;
-            Log::Info(L"Battle Royale bots: {} gets its entries in {}, which the team's AddToTeam gives players only", *Bot->GetBotName(), *TeamPrivate->GetName());
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s gets its entries in %s, which the team's AddToTeam gives players only"), *Bot->GetBotName(), *TeamPrivate->GetName());
         }
     }
     if (Bot->GetSquad() != 0 && AFortPlayerStateAthena::HasSquadId())
@@ -2433,7 +2437,7 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
                 WarmupSpots.Add(LocationOf(Start));
             }
         }
-        Log::Info(L"Battle Royale bots: {} warmup spots", WarmupSpots.Num());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d warmup spots"), WarmupSpots.Num());
         if (WarmupSpots.Num() == 0)
         {
             return false;
@@ -2456,7 +2460,7 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
         ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
     if (!Controller)
     {
-        Log::Error(L"Battle Royale bots: couldn't spawn an AIController");
+        UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: couldn't spawn an AIController"));
         return false;
     }
     Controller->bWantsPlayerState = true;
@@ -2465,7 +2469,7 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
     AFortPlayerStateAthena* PlayerState = AthenaStateOf(Controller);
     if (!PlayerState)
     {
-        Log::Error(L"Battle Royale bots: {} has no Athena player state ({}), so it can't play", *Controller->GetName(),
+        UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: %s has no Athena player state (%s), so it can't play"), *Controller->GetName(),
             Controller->PlayerState ? *static_cast<APlayerState*>(Controller->PlayerState)->GetClass()->GetName() : L"none");
         FCoreAthenaBotController::DestroyController(Controller);
         return false;
@@ -2522,11 +2526,11 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
             ++LoadoutsLogged;
             if (Load.PendingLoads > 0)
             {
-                Log::Info(L"Battle Royale bots: {}'s look has {} of its {} assets still loading after {:.0f} s, so they load as it comes in", *Name, Load.PendingLoads, Load.Assets, LoadoutLoadTimeout);
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's look has %d of its %d assets still loading after %.0f s, so they load as it comes in"), *Name, Load.PendingLoads, Load.Assets, LoadoutLoadTimeout);
             }
             else
             {
-                Log::Info(L"Battle Royale bots: {}'s look loaded ahead: {} assets in the background in {:.0f} ms", *Name, Load.Assets,
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's look loaded ahead: %d assets in the background in %.0f ms"), *Name, Load.Assets,
                     ((Load.Assets > 0 ? Load.Loaded : Load.Started) - Load.Started) * 1000.0);
             }
         }
@@ -2565,8 +2569,8 @@ bool FCoreAthenaBotManager::RegisterBot(float Now, uint8_t Team, uint8_t Squad, 
 void FCoreAthenaBotManager::AddToAliveBots(FCoreAthenaBotController* Bot)
 {
     AFortPlayerStateAthena* State = Bot->GetPlayerState();
-    Log::Info(L"Battle Royale bots: {} joins {}{} ({}, {})", *Bot->GetBotName(), Bot->IsOnPlayersTeam() ? L"a player's team, " : L"on ",
-        State ? static_cast<EFortTeam>(State->TeamIndex).ToString() : L"no team", Bot->GetController() ? *Bot->GetController()->GetName() : L"", Bot->GetPawn() ? *Bot->GetPawn()->GetName() : L"no pawn");
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s joins %s%s (%s, %s)"), *Bot->GetBotName(), Bot->IsOnPlayersTeam() ? L"a player's team, " : L"on ",
+        (State ? static_cast<EFortTeam>(State->TeamIndex).ToString() : L"no team").c_str(), Bot->GetController() ? *Bot->GetController()->GetName() : L"", Bot->GetPawn() ? *Bot->GetPawn()->GetName() : L"no pawn");
 }
 
 AFortAthenaAircraft* FCoreAthenaBotManager::AircraftOfTeam(AFortGameStateAthena* GameState, uint8_t Team, AFortAthenaAircraft* DefaultAircraft)
@@ -2614,7 +2618,7 @@ void FCoreAthenaBotManager::OnAircraftPhaseStarted(float Now)
     CurrentAircraft = FWeakObjectPtr(reinterpret_cast<UObject*>(Aircraft));
     if (!Aircraft)
     {
-        Log::Warning(L"Battle Royale bots: no aircraft found, the bots drop from where they are");
+        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: no aircraft found, the bots drop from where they are"));
     }
     for (const auto& Bot : PlayerBots)
     {
@@ -2638,11 +2642,11 @@ void FCoreAthenaBotManager::OnAircraftPhaseStarted(float Now)
         StartingPlayers = HumansAtStart + BotsAtStart;
     }
     UpdateCounts();
-    Log::Info(L"Battle Royale bots: the bus leaves with {} players and {} bots (drop zone {:.0f} s to {:.0f} s from now)", HumansAtStart, BotsAtStart, DropStart - Now, DropEnd - Now);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the bus leaves with %d players and %d bots (drop zone %.0f s to %.0f s from now)"), HumansAtStart, BotsAtStart, DropStart - Now, DropEnd - Now);
     if (bLoggedSpawnStart && BotsAtStart < LastWantedTotal)
     {
         // Paced spawning (#256): the warmup ran out before every bot was in, and the rest don't come in a burst.
-        Log::Warning(L"Battle Royale bots: {} bots short of the {} wanted: the warmup ran out at one bot every {:.1f} s at most (a longer warmup on the admin panel's Matchmaking tab brings them all)",
+        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %d bots short of the %d wanted: the warmup ran out at one bot every %.1f s at most (a longer warmup on the admin panel's Matchmaking tab brings them all)"),
             LastWantedTotal - BotsAtStart, LastWantedTotal, MinSpawnInterval);
     }
     if (BotsAtStart > 0)
@@ -2745,7 +2749,7 @@ void FCoreAthenaBotManager::GatherLandingSpots()
     {
         Top += FString::Printf(L"%s%s (%.0f)", Index ? L", " : L"", *LandingSpots[Index].Name, LandingSpots[Index].Loot);
     }
-    Log::Info(L"Battle Royale bots: {} landing spots, {} of them named locations; the richest: {}", LandingSpots.Num(), Named, *Top);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d landing spots, %d of them named locations; the richest: %s"), LandingSpots.Num(), Named, *Top);
 #endif
 }
 
@@ -2871,7 +2875,7 @@ void FCoreAthenaBotManager::UpdateFlightPath(float Now)
     if (!Aircraft || LandingSpots.Num() == 0)
     {
         bLandingAssigned = true;
-        Log::Info(L"Battle Royale bots: no {}, the bots drop near the bus's path", Aircraft ? L"landing spots" : L"aircraft");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: no %s, the bots drop near the bus's path"), Aircraft ? L"landing spots" : L"aircraft");
         return;
     }
     const FVector Location = LocationOf(Aircraft);
@@ -2898,7 +2902,7 @@ void FCoreAthenaBotManager::UpdateFlightPath(float Now)
     FlightSample = Location;
     FlightSampleTime = Now;
     bLandingAssigned = true;
-    Log::Info(L"Battle Royale bots: the bus flies at {:.0f} u/s heading ({:.2f}, {:.2f})", FlightSpeed, FlightDirection.X, FlightDirection.Y);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the bus flies at %.0f u/s heading (%.2f, %.2f)"), FlightSpeed, FlightDirection.X, FlightDirection.Y);
     AssignLandingSpots(Now);
 #endif
 }
@@ -2938,7 +2942,7 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
     }
     if (Candidates.Num() == 0)
     {
-        Log::Info(L"Battle Royale bots: no landing spot in reach of the bus's path, the bots drop near it");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: no landing spot in reach of the bus's path, the bots drop near it"));
         return;
     }
     // Spread as 12.10's UFortServerBotManagerAthena drop location pick does (0xffff80090f129b80): from a random place in
@@ -3045,7 +3049,7 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
             Used += FString::Printf(L"%s%s x%d", SpotsUsed++ ? L", " : L"", *Spot.Name, Spot.Bots);
         }
     }
-    Log::Info(L"Battle Royale bots: {} bots land at {} of {} reachable spots: {}", Assigned, SpotsUsed, Candidates.Num(), *Used);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d bots land at %d of %d reachable spots: %s"), Assigned, SpotsUsed, Candidates.Num(), *Used);
 #endif
 }
 
@@ -3068,7 +3072,7 @@ void FCoreAthenaBotManager::GatherContainers()
         Containers.Add({ TWeakObjectPtr<ABuildingContainer>(Container), LocationOf(Container), bChest });
         Chests += bChest ? 1 : 0;
     }
-    Log::Info(L"Battle Royale bots: {} chests and {} ammo boxes to search", Chests, Containers.Num() - Chests);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d chests and %d ammo boxes to search"), Chests, Containers.Num() - Chests);
 #endif
 }
 
@@ -3271,7 +3275,7 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
                 }
                 return Text.IsEmpty() ? FString(L"none") : Text;
             };
-            Log::Info(L"Battle Royale bots: a kill event for {} has the target tags [{}] and the killer's weapon tags [{}]", *Bot->GetBotName(), *Names(TargetTags), *Names(SourceTags));
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: a kill event for %s has the target tags [%s] and the killer's weapon tags [%s]"), *Bot->GetBotName(), *Names(TargetTags), *Names(SourceTags));
         }
     }
     AFortPlayerControllerAthena* KillerPlayer = KillerState && !KillerBot ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(KillerState->GetOwner())) : nullptr;
@@ -3331,7 +3335,7 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
             }
             QuestManager->SendStatEvent(EFortQuestObjectiveStatEvent::GetKill(), Target, TargetTags, SourceTags, ContextTags, 1, false);
         }
-        Log::Info(L"Battle Royale bots: {} eliminated {} ({} bots now; quests: {}{})", *KillerState->GetPlayerName(), *Bot->GetBotName(), BotKillsOf(KillerState),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s eliminated %s (%d bots now; quests: %s%s)"), *KillerState->GetPlayerName(), *Bot->GetBotName(), BotKillsOf(KillerState),
             !Settings.bEliminationsCountForQuests ? L"off" : bNativeKill ? L"the game's event" : !QuestManager ? L"no quest manager"
                 : bNativeContribution ? L"the game's KillContribution, Core's Kill" : L"Core's events",
             *(Location.IsEmpty() ? FString() : L", at " + Location));
@@ -3383,7 +3387,7 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
     // didn't say whether the bot's death found its eliminator).
     const FString EliminatedBy = KillerBot && KillerBot != Bot ? KillerBot->GetBotName()
         : KillerPlayer ? KillerState->GetPlayerName() : KillerState && KillerState != State ? FString(L"an unknown player state") : FString(L"nobody");
-    Log::Info(L"Battle Royale bots: {} is out{}, eliminated by {} ({} bots left)", *Bot->GetBotName(), *(bTeamOut && bAircraftStarted ? FString::Printf(L", place %d", TeamsBefore) : FString()),
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is out%s, eliminated by %s (%d bots left)"), *Bot->GetBotName(), *(bTeamOut && bAircraftStarted ? FString::Printf(L", place %d", TeamsBefore) : FString()),
         *EliminatedBy, GetAliveBotCount());
     // Every player still in the match outlived the bot ("Outlive opponents", AthenaOutlive), as they outlive a player who
     // is out, with the setting on.
@@ -3465,14 +3469,14 @@ void FCoreAthenaBotManager::ApplyBotDamage(FCoreAthenaBotController* Attacker, A
     // Squads: down, not out, while a teammate stands (the next hit on a downed bot finishes it).
     if (FCoreAthenaBotController* VictimBot = FindBot(reinterpret_cast<const UObject*>(Victim)); VictimBot && VictimBot->CanGoDBNO())
     {
-        Log::Info(L"Battle Royale bots: {} knocks {} down with {}", *Attacker->GetBotName(), *VictimBot->GetBotName(), Weapon ? *Weapon->GetName() : L"the harvesting tool");
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s knocks %s down with %s"), *Attacker->GetBotName(), *VictimBot->GetBotName(), Weapon ? *Weapon->GetName() : L"the harvesting tool");
         FGameplayTagContainer DamageTags;
         DamageTags.AddTag(DeathReason);
         VictimBot->EnterDBNO(Attacker->GetPlayerState(), Now, DamageTags);
         return;
     }
     // The elimination: the killer is the bot.
-    Log::Info(L"Battle Royale bots: {} eliminates {} with {}", *Attacker->GetBotName(), *Victim->GetName(), Weapon ? *Weapon->GetName() : L"the harvesting tool");
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s eliminates %s with %s"), *Attacker->GetBotName(), *Victim->GetName(), Weapon ? *Weapon->GetName() : L"the harvesting tool");
     Victim->SetHealth(1.0f);
     Victim->ForceKillWithReason(DeathReason, reinterpret_cast<AController*>(Attacker->GetController()), reinterpret_cast<AActor*>(Attacker->GetPawn()));
 #endif
@@ -3681,7 +3685,7 @@ void FCoreAthenaBotManager::SetPlayersTeamPlace(uint8_t Team, int32_t Place)
     {
         Natives::AFortPlayerControllerAthena_SetTeamPlace(Player, Place);
     }
-    Log::Info(L"Battle Royale bots: {} (a player's team) is out with its bots, place {}", EFortTeam{ Team }.ToString(), Place);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s (a player's team) is out with its bots, place %d"), (EFortTeam{ Team }.ToString()).c_str(), Place);
 #endif
 }
 
@@ -3721,7 +3725,7 @@ void FCoreAthenaBotManager::NotifyTeamWon(uint8_t Team, AFortPlayerControllerAth
         }
         AthenaState->ForceNetUpdate();
         Player->ClientNotifyTeamWon(FinisherPawn, FinishingWeapon, DeathCause);
-        Log::Info(L"Battle Royale bots: {} wins with its team", *Player->GetName());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s wins with its team"), *Player->GetName());
     }
 #endif
 }
@@ -3761,7 +3765,7 @@ void FCoreAthenaBotManager::UpdatePlayerTeamBots(float Now)
                 State->SquadId = *Squad;
                 State->ForceNetUpdate();
                 GameState->AddPlayerStateToGameMemberInfo(State);
-                Log::Info(L"Battle Royale bots: {} is in squad {} with its player teammates", *Bot->GetBotName(), *Squad);
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is in squad %u with its player teammates"), *Bot->GetBotName(), *Squad);
             }
         }
     }
@@ -3953,7 +3957,7 @@ void FCoreAthenaBotManager::CheckWinConditionLastManStanding(APawn* FinisherPawn
                 Winner = Finisher;
                 WinnerState = FinisherState;
             }
-            Log::Info(L"Battle Royale bots: {} is the last team standing, it wins", Winner ? *Winner->GetName() : L"");
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is the last team standing, it wins"), Winner ? *Winner->GetName() : L"");
             // Its bots (a player's team filled with bots) win with it.
             for (const auto& Bot : PlayerBots)
             {
@@ -3987,7 +3991,7 @@ void FCoreAthenaBotManager::CheckWinConditionLastManStanding(APawn* FinisherPawn
                     State->ForceNetUpdate();
                 }
                 bPlayersTeamWon = bPlayersTeamWon || Bot->IsOnPlayersTeam() || (HasSquadsInTeams() && HumanTeams().Contains(Bot->GetTeam()));
-                Log::Info(L"Battle Royale bots: {} wins the match ({})", *Bot->GetBotName(), Bot->IsOnPlayersTeam() ? L"for its players' team" : L"a bots' team");
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s wins the match (%s)"), *Bot->GetBotName(), Bot->IsOnPlayersTeam() ? L"for its players' team" : L"a bots' team");
             }
         }
         // The players whose bots won: their team's place is 1.
@@ -4004,7 +4008,7 @@ void FCoreAthenaBotManager::CheckWinConditionLastManStanding(APawn* FinisherPawn
     if (HumansAtStart > 0 && HumansLeft == 0 && !HasPlayersConnected())
     {
         bMatchEnded = true;
-        Log::Info(L"Battle Royale bots: every player is out and gone with {} bots left, so the match ends", GetAliveBotCount());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: every player is out and gone with %d bots left, so the match ends"), GetAliveBotCount());
         // A players' team whose bots are still in shares the place of the teams left.
         for (const uint8_t Team : Teams)
         {
@@ -4220,8 +4224,8 @@ void FCoreAthenaBotManager::LogSummary(float Now)
     AFortGameStateAthena* GameState = AthenaGameStateOf(Athena);
     const FProcessIo SummaryIoNow = ProcessIo();
     const FProcessIo WindowIo = SummaryIoNow.Since(SummaryIo);
-    Log::Info(L"Battle Royale bots: {} in the warmup, {} in the aircraft, {} skydiving, {} landed ({} on the navmesh), {} out; {} loot pickups seen; players left {}, teams left {}; "
-        L"frame {:.1f} ms average, {:.1f} ms max ({:.1f} MB read from files and {} page faults in it; {:.1f} MB and {} page faults in all), {} over 50 ms; bots {:.2f} ms a frame, {:.1f} ms max (one bot {:.1f} ms: {}, loot list {:.1f} ms, a spawn {:.1f} ms)",
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d in the warmup, %d in the aircraft, %d skydiving, %d landed (%d on the navmesh), %d out; %d loot pickups seen; players left %d, teams left %d; ")
+        TEXT("frame %.1f ms average, %.1f ms max (%.1f MB read from files and %llu page faults in it; %.1f MB and %llu page faults in all), %d over 50 ms; bots %.2f ms a frame, %.1f ms max (one bot %.1f ms: %s, loot list %.1f ms, a spawn %.1f ms)"),
         ByState[0], ByState[1], ByState[2], ByState[3], OnNavMesh, ByState[4], Loot.Num(), GameState ? static_cast<int32_t>(GameState->PlayersLeft) : 0, GameState ? static_cast<int32_t>(GameState->TeamsLeft) : 0,
         FrameCount ? FrameMsSum / FrameCount : 0.0, FrameMsMax, static_cast<double>(FrameMaxIo.ReadBytes) / (1024.0 * 1024.0), FrameMaxIo.PageFaults,
         static_cast<double>(WindowIo.ReadBytes) / (1024.0 * 1024.0), WindowIo.PageFaults, FrameSpikes, FrameCount ? BotsMsSum / FrameCount : 0.0, BotsMsMax, BotTickMsMax,

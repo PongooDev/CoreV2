@@ -10,6 +10,10 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaAI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaAI)
 
 UFunction* AAthenaAIController::HandleDestroyedFunction = nullptr;
 
@@ -37,7 +41,7 @@ void AAthenaAIController::HandleDestroyed(AActor* DestroyedActor)
     static int32_t Logged = 0;
     if (bStillManaged && Logged++ < 8)
     {
-        Log::Info(L"Battle Royale AI: {} is destroyed still in {}'s AI controllers (its UnPossess had no pawn to let go): it leaves them now, {} left{}",
+        UE_LOG(LogAthenaAI, Log, TEXT("Battle Royale AI: %s is destroyed still in %s's AI controllers (its UnPossess had no pawn to let go): it leaves them now, %d left%s"),
             *GetName(), *System->GetName(), System->NumManagedControllers(), Logged == 8 ? L" (no more of these lines)" : L"");
     }
 #endif
@@ -84,7 +88,7 @@ void AAthenaAIController::BindDestroyedForWorld(UWorld* World)
         HandleDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleDestroyed", &execHandleDestroyed, Signature) : nullptr;
         if (!HandleDestroyedFunction)
         {
-            Log::Warning(L"Battle Royale AI: AAthenaAIController's OnDestroyed can't call Core's HandleDestroyed, so a controller destroyed without a pawn stays in its AI system's list");
+            UE_LOG(LogAthenaAI, Warning, TEXT("Battle Royale AI: AAthenaAIController's OnDestroyed can't call Core's HandleDestroyed, so a controller destroyed without a pawn stays in its AI system's list"));
             return;
         }
     }
@@ -106,7 +110,7 @@ void AAthenaAIController::BindDestroyedForWorld(UWorld* World)
             Controller->BindDestroyed();
         }
     }));
-    Log::Info(L"Battle Royale AI: {}'s Athena AI controllers leave its list as they are destroyed (AActor::OnDestroyed: UAthenaAISystem::UnregisterManagedController){}, {} already there",
+    UE_LOG(LogAthenaAI, Log, TEXT("Battle Royale AI: %s's Athena AI controllers leave its list as they are destroyed (AActor::OnDestroyed: UAthenaAISystem::UnregisterManagedController)%s, %d already there"),
         *System->GetName(), Handle.IsValid() ? L"" : L", only the ones already there: the world's OnActorSpawned wasn't found", Bound);
 #endif
 }

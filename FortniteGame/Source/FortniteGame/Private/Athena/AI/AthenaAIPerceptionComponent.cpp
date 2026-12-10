@@ -3,6 +3,10 @@
 #include "Finder.h"
 #include "Log.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaAI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaAI)
 
 // `cmp byte ptr [rip+disp32], r8` (38 /r, with or without REX) or `cmp byte ptr [rip+disp32], imm8` (80 3D): the
 // byte it reads, or 0.
@@ -61,10 +65,10 @@ void UAthenaAIPerceptionComponent::EnableServerSenses()
         const bool bWasOn = *Sight && *Prediction;
         *Sight = 1;
         *Prediction = 1;
-        Log::Info(L"UAthenaAIPerceptionComponent: Battle Royale's AI controllers keep their sight and prediction senses (the constructor's statics +0x{:X} and +0x{:X}{})",
+        UE_LOG(LogAthenaAI, Log, TEXT("UAthenaAIPerceptionComponent: Battle Royale's AI controllers keep their sight and prediction senses (the constructor's statics +0x%llX and +0x%llX%s)"),
             Flags[0] - Finder::ImageBase(), Flags[1] - Finder::ImageBase(), bWasOn ? L", already on" : L", turned on");
         return;
     }
-    Log::Info(L"Finder: UAthenaAIPerceptionComponent's sense statics not found, its AI keeps the senses this build gives it");
+    UE_LOG(LogAthenaAI, Log, TEXT("Finder: UAthenaAIPerceptionComponent's sense statics not found, its AI keeps the senses this build gives it"));
 #endif
 }

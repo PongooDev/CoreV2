@@ -15,6 +15,10 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortAI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortAI)
 
 static constexpr size_t GoalInfoSize = sizeof(FFortAIAssignmentGoalInfo::GoalInfo);
 
@@ -79,17 +83,17 @@ void UFortQueryContext_EncounterPrimaryAssignmentGoals::ProvideContext(void* Que
             }
             else
             {
-                Log::Warning(L"Unable to get specific assignment goals for UFortQueryContext_EncounterPrimaryAssignmentGoals.  No Goal Manager found!  Owner ({}) is an Encounter Info Owner, and the Encounter exists.", QueryOwner->GetName().ToStdString());
+                UE_LOG(LogFortAI, Warning, TEXT("Unable to get specific assignment goals for UFortQueryContext_EncounterPrimaryAssignmentGoals.  No Goal Manager found!  Owner (%s) is an Encounter Info Owner, and the Encounter exists."), *QueryOwner->GetName());
             }
         }
         else
         {
-            Log::Warning(L"Unable to find encounter info for UFortQueryContext_EncounterPrimaryAssignmentGoals.  Owner ({}) is an Encounter Info Owner, but its EncounterInfo is nullptr.", QueryOwner->GetName().ToStdString());
+            UE_LOG(LogFortAI, Warning, TEXT("Unable to find encounter info for UFortQueryContext_EncounterPrimaryAssignmentGoals.  Owner (%s) is an Encounter Info Owner, but its EncounterInfo is nullptr."), *QueryOwner->GetName());
         }
     }
     else
     {
-        Log::Warning(L"Unable to find encounter info for UFortQueryContext_EncounterPrimaryAssignmentGoals.  Owner is {}", QueryOwner->GetName().ToStdString());
+        UE_LOG(LogFortAI, Warning, TEXT("Unable to find encounter info for UFortQueryContext_EncounterPrimaryAssignmentGoals.  Owner is %s"), *QueryOwner->GetName());
     }
     SetGoalContext(ContextData, Goals);
 #endif
@@ -164,7 +168,7 @@ void UFortQueryContext_AllGoals::ProvideContext(void* QueryInstance, void* Conte
     if (Logged.Num() < 200 && !Logged.Contains(LogKey))
     {
         Logged.Add(LogKey);
-        Log::Info(L"UFortQueryContext_AllGoals: {}'s goal context: {} goals from its encounter's and the world's assignments", *PawnClass, Goals.Num());
+        UE_LOG(LogFortAI, Log, TEXT("UFortQueryContext_AllGoals: %s's goal context: %d goals from its encounter's and the world's assignments"), *PawnClass, Goals.Num());
     }
 #endif
 }
@@ -184,16 +188,16 @@ void UFortQueryContext_AllGoals::HookVTables()
     const uintptr_t ProvideContext = reinterpret_cast<uintptr_t>(VTable[Index]);
     if (!Finder::IsFoldedGoalManagerUser(ProvideContext))
     {
-        Log::Info(L"UFortQueryContext_AllGoals::ProvideContext (0x{:X}) is the build's own: it calls AFortAIGoalManager::GetCurrent", ProvideContext - Finder::ImageBase());
+        UE_LOG(LogFortAI, Log, TEXT("UFortQueryContext_AllGoals::ProvideContext (0x%llX) is the build's own: it calls AFortAIGoalManager::GetCurrent"), ProvideContext - Finder::ImageBase());
         return;
     }
     if (!Natives::UFortAIAssignment_CanPawnUse || !Natives::FFortAIGoal_CanAIUse || Natives::UFortAIAssignment_Goals < 0 || !Natives::UFortQueryItemType_Goal_SetContextHelper
         || !Natives::UObject_GetInterfaceAddress || Natives::IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex < 0)
     {
-        Log::Error(L"UFortQueryContext_AllGoals::ProvideContext (0x{:X}) lost its goal manager calls, but the assignment and goal checks, the goal context helper or the encounter lookup weren't found; not restored", ProvideContext - Finder::ImageBase());
+        UE_LOG(LogFortAI, Error, TEXT("UFortQueryContext_AllGoals::ProvideContext (0x%llX) lost its goal manager calls, but the assignment and goal checks, the goal context helper or the encounter lookup weren't found; not restored"), ProvideContext - Finder::ImageBase());
         return;
     }
-    Log::Info(L"UFortQueryContext_AllGoals::ProvideContext (0x{:X}) lost everything after AFortAIGoalManager::GetCurrent; Core restores it", ProvideContext - Finder::ImageBase());
+    UE_LOG(LogFortAI, Log, TEXT("UFortQueryContext_AllGoals::ProvideContext (0x%llX) lost everything after AFortAIGoalManager::GetCurrent; Core restores it"), ProvideContext - Finder::ImageBase());
     Hooks::SwapVTable(L"UFortQueryContext_AllGoals::ProvideContext", VTable, Index, reinterpret_cast<void*>(&ProvideContextHK));
 }
 

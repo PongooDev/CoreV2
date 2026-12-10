@@ -38,6 +38,10 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
 
 void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMutator)
 {
@@ -120,10 +124,10 @@ void UFortServerBotManagerAthena::CheckForBotBrainActivation()
         Reflection::FParams Params(IsRunning, true);
         Running += IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue") ? 1 : 0;
     }
-    Log::Info(L"Battle Royale bots: {} activates its bots' brains: {} of {} behavior trees running", *GetName(), Running, Bots);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s activates its bots' brains: %d of %d behavior trees running"), *GetName(), Running, Bots);
     AFortGameModeAthena* const GameMode = CachedGameMode;
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
-    Log::Info(L"Battle Royale navigation: {}", *UAthenaNavSystem::DescribeNavigationData(World));
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale navigation: %s"), *UAthenaNavSystem::DescribeNavigationData(World));
 #endif
 }
 
@@ -166,7 +170,7 @@ void UFortServerBotManagerAthena::SetPlayerBotsRestartLeft()
     }
     AFortGameStateAthena* const GameState = CachedGameState;
     const int32_t SquadMembers = GameState ? GameState->AddBotsToSquads(Bots) : 0;
-    Log::Info(L"Battle Royale bots: {} spawns its bots in the air: {} of {} bots wait for the players' restart to leave the warmup island ({} in their squad's map, {} POI volumes to land at)",
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s spawns its bots in the air: %d of %d bots wait for the players' restart to leave the warmup island (%d in their squad's map, %d POI volumes to land at)"),
         *reinterpret_cast<UObject*>(BotMutator)->GetName(), PlayerBotsRestartLeft.Num(), PlayerBots.Num(), SquadMembers, Volumes);
 #endif
 }
@@ -283,7 +287,7 @@ void UFortServerBotManagerAthena::GetBotName(FString& OutName)
         if (!bLogged)
         {
             bLogged = true;
-            Log::Info(L"Battle Royale bots: {} has no bot names from {} ({}), so the bots take Core's baked PhoebeNames_NA ({} names)", *GetName(),
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s has no bot names from %s (%s), so the bots take Core's baked PhoebeNames_NA (%d names)"), *GetName(),
                 NameData ? *NameData->GetName() : L"no name data", *(Table ? Table->GetName() + L" has no rows" : FString(L"its default table didn't load")),
                 All.Num());
         }
@@ -297,7 +301,7 @@ void UFortServerBotManagerAthena::GetBotName(FString& OutName)
     UsedNames.Add(OutName);
     if (UsedNames.Num() <= 3)
     {
-        Log::Info(L"Battle Royale bots: {} names a bot {} from {} ({} names, {} still free)", *GetName(), *OutName,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s names a bot %s from %s (%d names, %d still free)"), *GetName(), *OutName,
             bBaked ? L"Core's baked PhoebeNames_NA" : *Table->GetName(), All.Num(),
             Free.Num() - 1);
     }
@@ -327,7 +331,7 @@ void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* 
     if (Logged < 2 || !bAssigned)
     {
         ++Logged;
-        Log::Info(L"Battle Royale bots: {}'s player state {}", *reinterpret_cast<UObject*>(Bot)->GetName(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's player state %s"), *reinterpret_cast<UObject*>(Bot)->GetName(),
             *(bAssigned ? L"has the id " + State->UniqueId.ToString() + (AthenaState ? L" (its BotUniqueId too)" : L"") : FString(L"got no id (no CreateUniquePlayerId): it can't join its squad's map")));
     }
 #endif
@@ -396,9 +400,9 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
     if (LoggedFor.Get() != this)
     {
         LoggedFor = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
-        Log::Info(L"Battle Royale bots: {} shares its bots out over {}'s {} teams of {}, in squads of {} ({} with room now, the first bot joins {})", *reinterpret_cast<UObject*>(this)->GetName(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s shares its bots out over %s's %d teams of %d, in squads of %d (%d with room now, the first bot joins %s)"), *reinterpret_cast<UObject*>(this)->GetName(),
             *Playlist->PlaylistNameText(), static_cast<int32_t>(Playlist->MaxTeamCount), static_cast<int32_t>(Playlist->MaxTeamSize), static_cast<int32_t>(Playlist->MaxSquadSize), TeamsWithRoom,
-            NextTeam ? EFortTeam{ static_cast<uint8_t>(NextTeam->Team) }.ToString() : L"the team the build finds");
+            (NextTeam ? EFortTeam{ static_cast<uint8_t>(NextTeam->Team) }.ToString() : L"the team the build finds").c_str());
     }
     if (!NextTeam)
     {
@@ -486,7 +490,7 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
     if (Logged < 4 || !Team)
     {
         ++Logged;
-        Log::Info(L"Battle Royale bots: {} {} (squad {}){}", *State->GetPlayerName(), Team ? L"joins " + EFortTeam{ static_cast<uint8_t>(Team->Team) }.ToString() : L"has no team",
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s %s (squad %d)%s"), *State->GetPlayerName(), (Team ? L"joins " + EFortTeam{ static_cast<uint8_t>(Team->Team) }.ToString() : L"has no team").c_str(),
             static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)), *GameMode->DescribeTeamXPlayersLeft());
     }
     PickNextBotTeam();
@@ -615,7 +619,7 @@ void UFortServerBotManagerAthena::CacheBusDropFoundations()
         }
         Foundations.Add(Foundation);
     }
-    Log::Info(L"Battle Royale bots: {} drops its bots at {} of the world's foundations ({} dynamic or hidden left out)", *GetName(), Foundations.Num(), Skipped);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s drops its bots at %d of the world's foundations (%d dynamic or hidden left out)"), *GetName(), Foundations.Num(), Skipped);
 #endif
 }
 
@@ -769,7 +773,7 @@ void UFortServerBotManagerAthena::CacheBusDropPOIs()
     {
         Places += Entry.Locations.Num();
     }
-    Log::Info(L"Battle Royale bots: {} drops its bots at {} of {} bus POI entries ({} POI volumes, {} places from their foundations)", *GetName(), EntriesWithVolumes,
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s drops its bots at %d of %d bus POI entries (%d POI volumes, %d places from their foundations)"), *GetName(), EntriesWithVolumes,
         Entries, Cached.Num(), Places);
 #endif
 }
@@ -828,7 +832,7 @@ void UFortServerBotManagerAthena::CacheOnGroundPOIs()
     }
     if (Filled > 0 || Unplaced > 0 || List.Num() == 0)
     {
-        Log::Info(L"Battle Royale bots: {}: {} of {} on-ground POI entries have volumes ({} filled now; {} matching volumes left out without actor bounds or foundations; {} POI volumes cached)",
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s: %d of %d on-ground POI entries have volumes (%d filled now; %d matching volumes left out without actor bounds or foundations; %d POI volumes cached)"),
             *GetName(), EntriesWithVolumes, List.Num(), Filled, Unplaced, GetMember_CachedValidPOIVolumeLocations().Num());
     }
 #endif
@@ -932,7 +936,7 @@ void UFortServerBotManagerAthena::KeepBusDropCachesInSafeZone()
             }
         }
     }
-    Log::Info(L"Battle Royale bots: {} keeps the bus drop inside the safe zone (center ({:.0f}, {:.0f}), radius {:.0f}): {} of {} POI volumes have places in it, {} bus POI entries keep volumes, {} of {} foundations{}",
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s keeps the bus drop inside the safe zone (center (%.0f, %.0f), radius %.0f): %d of %d POI volumes have places in it, %d bus POI entries keep volumes, %d of %d foundations%s"),
         *GetName(), ZoneCenter.X, ZoneCenter.Y, ZoneRadius, VolumesInside, Cached.Num(), EntriesWithVolumes, FoundationsInside.Num(), FoundationsBefore,
         FoundationsInside.Num() > 0 ? L"" : L" (none inside: all kept)");
 #endif
@@ -1049,7 +1053,7 @@ bool UFortServerBotManagerAthena::RemoveLootActor(AActor* LootActor)
     if (Logged < 3)
     {
         ++Logged;
-        Log::Info(L"Battle Royale bots: {} leaves {}'s loot octree ({})", *reinterpret_cast<UObject*>(LootActor)->GetName(), *GetName(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves %s's loot octree (%s)"), *reinterpret_cast<UObject*>(LootActor)->GetName(), *GetName(),
             reinterpret_cast<UObject*>(LootActor)->IsA(ABuildingContainer::StaticClass()) ? L"searched" : L"destroyed or moved");
     }
     return true;
@@ -1081,7 +1085,7 @@ void UFortServerBotManagerAthena::BindLootActorDestroyed(AActor* LootActor)
         LootActorDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"OnLootActorDestroyed", &execOnLootActorDestroyed, Signature) : nullptr;
         if (!LootActorDestroyedFunction)
         {
-            Log::Warning(L"Battle Royale bots: the loot octree can't hear its pickups' OnDestroyed, so taken pickups stay in it");
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: the loot octree can't hear its pickups' OnDestroyed, so taken pickups stay in it"));
             return;
         }
     }
@@ -1150,7 +1154,7 @@ void UFortServerBotManagerAthena::PopulateLootOctree()
         }
     }
     BindLootActorSpawned(World);
-    Log::Info(L"Battle Royale bots: {}'s loot octree has the world's {} chests, ammo boxes and llamas and {} pickups; new pickups join it as they spawn", *GetName(), Containers, Pickups);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's loot octree has the world's %d chests, ammo boxes and llamas and %d pickups; new pickups join it as they spawn"), *GetName(), Containers, Pickups);
 #endif
 }
 
@@ -1221,7 +1225,7 @@ void UFortServerBotManagerAthena::OnPickupTossEnded(AActor* Pickup)
         if (Logged < 3)
         {
             ++Logged;
-            Log::Info(L"Battle Royale bots: {} came to rest and is new loot in {}'s octree", *reinterpret_cast<UObject*>(Pickup)->GetName(), *Manager->GetName());
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s came to rest and is new loot in %s's octree"), *reinterpret_cast<UObject*>(Pickup)->GetName(), *Manager->GetName());
         }
     }
 #endif
@@ -1253,7 +1257,7 @@ void UFortServerBotManagerAthena::BuildSupportedItemList()
     }
     if (Before == 0)
     {
-        Log::Info(L"Battle Royale bots: {} supports {} item tags from {} ({} rows; UseCustomSupportedItemList {})", *GetName(), Supported.Num(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s supports %d item tags from %s (%d rows; UseCustomSupportedItemList %g)"), *GetName(), Supported.Num(),
             Table ? *Table->GetName() : L"no BotItemDataTable", Rows, GetMember_UseCustomSupportedItemList().GetValueAtLevel(0.0f));
     }
 #endif
@@ -1288,12 +1292,12 @@ void UFortServerBotManagerAthena::StartSupplyDropStatusUpdates()
     const float Rate = GetMember_SupplyDropStatusUpdateRate().GetValueAtLevel(0.0f);
     if (Rate <= 0.0f)
     {
-        Log::Warning(L"Battle Royale bots: {}'s SupplyDropStatusUpdateRate is {}, so supply drops never join its loot octree", *GetName(), Rate);
+        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s's SupplyDropStatusUpdateRate is %g, so supply drops never join its loot octree"), *GetName(), Rate);
         return;
     }
     SupplyDropStatusManager = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
     World->GetTimerManager().SetTimer(SupplyDropStatusTimer, FTimerDelegate::CreateUObject(this, &UFortServerBotManagerAthena::UpdateSupplyDropStatus), Rate, true);
-    Log::Info(L"Battle Royale bots: {} runs UpdateSupplyDropStatus every {} s ({} supply drops in the world)", *GetName(), Rate, GetMember_CachedSupplyDrops().Num());
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s runs UpdateSupplyDropStatus every %g s (%d supply drops in the world)"), *GetName(), Rate, GetMember_CachedSupplyDrops().Num());
 #endif
 }
 
@@ -1320,7 +1324,7 @@ void UFortServerBotManagerAthena::UpdateSupplyDropStatus()
     if (InOctree > 0)
     {
         bLogged = true;
-        Log::Info(L"Battle Royale bots: {} of {} supply drops are in {}'s loot octree", InOctree, Drops.Num(), *GetName());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d of %d supply drops are in %s's loot octree"), InOctree, Drops.Num(), *GetName());
     }
 #endif
 }

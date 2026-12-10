@@ -2692,12 +2692,29 @@ bool Finder::ResolveRuntime()
     return MissingCount == 0;
 }
 
+static bool IsVTableStore(uintptr_t Store)
+{
+    const uint8_t ModRm = Byte(Store + 2);
+    return Byte(Store) == 0x48 && Byte(Store + 1) == 0x89 && (ModRm & 0xF8) == 0x00 && (ModRm & 0x07) != 0x04 && (ModRm & 0x07) != 0x05;
+}
+
 static void** VTableStoredAfter(uintptr_t From, size_t MaxDistance)
 {
     for (uintptr_t Lea = FindInstruction(From, From + MaxDistance, { 0x48, 0x8D, 0x05 }); Lea; Lea = FindInstruction(Lea + 1, From + MaxDistance, { 0x48, 0x8D, 0x05 }))
     {
-        const uint8_t ModRm = Byte(Lea + 9);
-        if (Byte(Lea + 7) == 0x48 && Byte(Lea + 8) == 0x89 && (ModRm & 0xF8) == 0x00 && (ModRm & 0x07) != 0x04 && (ModRm & 0x07) != 0x05)
+        if (IsVTableStore(Lea + 7))
+        {
+            return reinterpret_cast<void**>(Finder::RelativeTarget(Lea, 3, 7));
+        }
+    }
+    // 12.10 (CL-11883027) on: the compiler puts one member store between the lea and the vtable store (UConsole::UConsole
+    // at 0x443CF3F: lea rax, vtable; mov [rbx+50h], rsi; mov [rbx], rax). Only after the old rule found nothing in the
+    // whole window, so older builds resolve exactly as before.
+    for (uintptr_t Lea = FindInstruction(From, From + MaxDistance, { 0x48, 0x8D, 0x05 }); Lea; Lea = FindInstruction(Lea + 1, From + MaxDistance, { 0x48, 0x8D, 0x05 }))
+    {
+        const uint8_t MemberModRm = Byte(Lea + 9);
+        const bool bMemberStore = Byte(Lea + 7) == 0x48 && Byte(Lea + 8) == 0x89 && (MemberModRm >> 6) == 0x01 && ((MemberModRm >> 3) & 0x07) != 0x00 && (MemberModRm & 0x07) != 0x04;
+        if (bMemberStore && IsVTableStore(Lea + 11) && (Byte(Lea + 13) & 0x07) == (MemberModRm & 0x07))
         {
             return reinterpret_cast<void**>(Finder::RelativeTarget(Lea, 3, 7));
         }

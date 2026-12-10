@@ -578,7 +578,7 @@ FVoteData* AFortGameStateZone::AddGameplayVote(EFortVoteType VoteType, const FUn
 {
     if (FindGameplayVote(VoteType))
     {
-        UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is already in progress or has recently failed"), VoteType.ToString().c_str());
+        UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is already in progress or has recently failed"), *VoteType.ToString());
         return nullptr;
     }
 
@@ -614,8 +614,8 @@ void AFortGameStateZone::StartGameplayVote(EFortVoteType VoteType)
         return;
     }
     UE_LOG(LogFort, Log, TEXT("Mission Control: %s starts a %s vote (%d voters, %s for %.0fs, lockout %.0fs, %d options, %d votes each)"),
-        *Vote->GetMember_VoteInstigatorNetId().ToString(), VoteType.ToString().c_str(), Vote->GetMember_Voters().Num(),
-        Vote->GetVoteArbitratorType().ToString().c_str(), Vote->GetVoteDuration(), Vote->GetFailedVoteLockOutDuration(), Vote->GetNumVoteOptions(),
+        *Vote->GetMember_VoteInstigatorNetId().ToString(), *VoteType.ToString(), Vote->GetMember_Voters().Num(),
+        *Vote->GetVoteArbitratorType().ToString(), Vote->GetVoteDuration(), Vote->GetFailedVoteLockOutDuration(), Vote->GetNumVoteOptions(),
         Vote->GetMaxVotesAllowedPerPlayer());
 
     // When the time runs out the vote ends with what the voters have decided by then.
@@ -631,7 +631,7 @@ void AFortGameStateZone::StartGameplayVote(EFortVoteType VoteType)
                 return;
             }
             Running->GetMember_EndVoteTimerHandle().Invalidate();
-            UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote's time has run out"), VoteType.ToString().c_str());
+            UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote's time has run out"), *VoteType.ToString());
             GameState->ServerEndGameplayVote(VoteType, Running->GetMember_VoteInstigatorNetId());
         }), Vote->GetVoteDuration(), false);
     }
@@ -685,7 +685,7 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     FVoteData* Vote = FindGameplayVote(VoteType);
     if (!Vote || Vote->VoteStatus == EFortVoteStatus::GetEnd())
     {
-        UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is not in progress"), VoteType.ToString().c_str());
+        UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is not in progress"), *VoteType.ToString());
         return;
     }
 
@@ -715,7 +715,7 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     const int32_t MaxVotes = Vote->GetMaxVotesAllowedPerPlayer();
     if (bCountsVotes && MaxVotes > 0 && Voter->NumVotesCast >= MaxVotes)
     {
-        UE_LOG(LogFort, Log, TEXT("Mission Control: %s has cast all %d of their votes on %s"), *PlayerId, MaxVotes, VoteType.ToString().c_str());
+        UE_LOG(LogFort, Log, TEXT("Mission Control: %s has cast all %d of their votes on %s"), *PlayerId, MaxVotes, *VoteType.ToString());
         return;
     }
     Voter->VoteDecision = VoteDecision;
@@ -741,7 +741,7 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     }
     const int32_t NumDone = bCountsVotes ? Vote->NumVotersWithMaxVotes : NumVoted;
     const int32_t NumVoters = Voters.Num();
-    UE_LOG(LogFort, Log, TEXT("Mission Control: %s votes %d on %s (%d of %d voted)"), *PlayerId, VoteDecision, VoteType.ToString().c_str(), NumVoted, NumVoters);
+    UE_LOG(LogFort, Log, TEXT("Mission Control: %s votes %d on %s (%d of %d voted)"), *PlayerId, VoteDecision, *VoteType.ToString(), NumVoted, NumVoters);
     GameplayVotesChanged();
 
     // Once everyone has voted the vote is decided: it ends without waiting out its time.
@@ -765,14 +765,14 @@ void AFortGameStateZone::ServerEndGameplayVote(EFortVoteType VoteType, const FUn
     FVoteData* Vote = FindGameplayVote(VoteType);
     if (!Vote || Vote->VoteStatus == EFortVoteStatus::GetEnd())
     {
-        UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is not in progress or has already ended"), VoteType.ToString().c_str());
+        UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is not in progress or has already ended"), *VoteType.ToString());
         return;
     }
     // Only the player who called the vote ends it early (5.10's widget does when they're alone, or for an automatic
     // pass); the others' votes end it, or its time does.
     if (!PlayerNetId.ToString().Equals(Vote->GetMember_VoteInstigatorNetId().ToString()))
     {
-        UE_LOG(LogFort, Warning, TEXT("Mission Control: %s can't end the %s vote %s called"), *PlayerNetId.ToString(), VoteType.ToString().c_str(),
+        UE_LOG(LogFort, Warning, TEXT("Mission Control: %s can't end the %s vote %s called"), *PlayerNetId.ToString(), *VoteType.ToString(),
             *Vote->GetMember_VoteInstigatorNetId().ToString());
         return;
     }
@@ -785,7 +785,7 @@ void AFortGameStateZone::ServerEndGameplayVote(EFortVoteType VoteType, const FUn
     Vote->VoteEndTime = UKismetMathLibrary::UtcNow();
     Vote->VoteStatus = EFortVoteStatus::GetEnd();
     const int32_t VoteResult = GetVoteResult(Vote->GetVoteArbitratorType(), Vote->GetNumVoteOptions(), Vote->GetMember_Voters());
-    UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote ends with result %d (%s)"), VoteType.ToString().c_str(), VoteResult, VoteResult == 1 ? L"passed" : L"failed");
+    UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote ends with result %d (%s)"), *VoteType.ToString(), VoteResult, VoteResult == 1 ? L"passed" : L"failed");
     GameplayVotesChanged();
     ScheduleRemoveGameplayVote(VoteType);
 #endif
@@ -829,7 +829,7 @@ void AFortGameStateZone::ScheduleRemoveGameplayVote(EFortVoteType VoteType)
         {
             return;
         }
-        UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote's lockout is over"), VoteType.ToString().c_str());
+        UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote's lockout is over"), *VoteType.ToString());
         if (UFunction* Notify = FindStaticFunction_NotifyEndFailedGameplayVoteLockout())
         {
             Reflection::FParams Params(Notify);

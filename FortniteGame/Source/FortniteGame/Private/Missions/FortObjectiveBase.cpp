@@ -40,7 +40,7 @@ void AFortObjectiveBase::SetObjectiveStatus(EFortObjectiveStatus NewStatus)
 
     ForceNetUpdate();
     ObjectiveStatus = NewStatus;
-    UE_LOG(LogFortMission, Log, TEXT("Objective %s: New Objective status is %s"), *GetName(), NewStatus.ToString().c_str());
+    UE_LOG(LogFortMission, Log, TEXT("Objective %s: New Objective status is %s"), *GetName(), *NewStatus.ToString());
 
     Reflection::FParams Params(StaticFunction_OnRep_ObjectiveStatus());
     Params.Call(this);

@@ -1649,7 +1649,7 @@ void FCoreAthenaBotManager::Tick()
     if (Phase != LastPhase)
     {
         LastPhase = Phase;
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the match is in %s with %d bots"), GameState->GamePhase.ToString().c_str(), GetAliveBotCount());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the match is in %s with %d bots"), *GameState->GamePhase.ToString(), GetAliveBotCount());
         if (Phase == EAthenaGamePhase::GetAircraft() && !bAircraftStarted)
         {
             OnAircraftPhaseStarted(Now);
@@ -2188,7 +2188,7 @@ void FCoreAthenaBotManager::RemoveSurplusBots(int32_t Wanted, const TMap<uint16_
             continue;
         }
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves to make room (%s)"), *Bot->GetBotName(), Bot->IsOnPlayersTeam()
-            ? *FString::Printf(L"%s has %d empty places for bots", EFortTeam{ Bot->GetTeam() }.ToString().c_str(), Room)
+            ? *FString::Printf(L"%s has %d empty places for bots", *EFortTeam{ Bot->GetTeam() }.ToString(), Room)
             : *FString::Printf(L"the match wants %d bots on teams of their own", Wanted));
         Bot->Destroy();
         PlayerBots.RemoveAt(Index);
@@ -2352,14 +2352,14 @@ void FCoreAthenaBotManager::PlaceBotOnTeam(FCoreAthenaBotController* Bot)
         if (!bLoggedTeam)
         {
             bLoggedTeam = true;
-            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s isn't in %s's AFortTeamInfo, so only its TeamIndex is set"), *Bot->GetBotName(), (EFortTeam{ Team }.ToString()).c_str());
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s isn't in %s's AFortTeamInfo, so only its TeamIndex is set"), *Bot->GetBotName(), *EFortTeam{ Team }.ToString());
         }
     }
     else if (!bLoggedTeam)
     {
         bLoggedTeam = true;
         AFortTeamInfo* TeamInfo = static_cast<AFortTeamInfo*>(State->PlayerTeam);
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s joins %s as a player does (%s)"), *Bot->GetBotName(), (EFortTeam{ Team }.ToString()).c_str(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s joins %s as a player does (%s)"), *Bot->GetBotName(), *EFortTeam{ Team }.ToString(),
             TeamInfo ? *TeamInfo->GetName() : L"no AFortTeamInfo");
     }
     // 8.30+: AddToTeam left the bot (bIsABot) out of its team's AFortTeamPrivateInfo, so ReplicateHealthAndShield's
@@ -2570,7 +2570,7 @@ void FCoreAthenaBotManager::AddToAliveBots(FCoreAthenaBotController* Bot)
 {
     AFortPlayerStateAthena* State = Bot->GetPlayerState();
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s joins %s%s (%s, %s)"), *Bot->GetBotName(), Bot->IsOnPlayersTeam() ? L"a player's team, " : L"on ",
-        (State ? static_cast<EFortTeam>(State->TeamIndex).ToString() : L"no team").c_str(), Bot->GetController() ? *Bot->GetController()->GetName() : L"", Bot->GetPawn() ? *Bot->GetPawn()->GetName() : L"no pawn");
+        *(State ? static_cast<EFortTeam>(State->TeamIndex).ToString() : FString(L"no team")), Bot->GetController() ? *Bot->GetController()->GetName() : L"", Bot->GetPawn() ? *Bot->GetPawn()->GetName() : L"no pawn");
 }
 
 AFortAthenaAircraft* FCoreAthenaBotManager::AircraftOfTeam(AFortGameStateAthena* GameState, uint8_t Team, AFortAthenaAircraft* DefaultAircraft)
@@ -3685,7 +3685,7 @@ void FCoreAthenaBotManager::SetPlayersTeamPlace(uint8_t Team, int32_t Place)
     {
         Natives::AFortPlayerControllerAthena_SetTeamPlace(Player, Place);
     }
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s (a player's team) is out with its bots, place %d"), (EFortTeam{ Team }.ToString()).c_str(), Place);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s (a player's team) is out with its bots, place %d"), *EFortTeam{ Team }.ToString(), Place);
 #endif
 }
 

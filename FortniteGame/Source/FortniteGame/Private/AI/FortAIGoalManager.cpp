@@ -66,7 +66,7 @@ static FString DescribeEncounterAssignments(const AFortAIGoalManager* GoalManage
         if (UFortAIAssignment::HasAssignmentIdentifier())
         {
             const FFortAIAssignmentIdentifier& Identifier = static_cast<UFortAIAssignment*>(Assignment)->AssignmentIdentifier;
-            Description += FString::Printf(L" (%s, team %s)", Identifier.AssignmentType.ToString().c_str(), Identifier.AssignmentTeam.ToString().c_str());
+            Description += FString::Printf(L" (%s, team %s)", *Identifier.AssignmentType.ToString(), *Identifier.AssignmentTeam.ToString());
         }
         if (Natives::UFortAIAssignment_Goals < 0 || GoalSize <= 0)
         {

@@ -491,7 +491,7 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
     AAthenaBarrierFlag* Flag = Cast<AAthenaBarrierFlag>(World->SpawnActor(FlagClass, &SpawnTransform, SpawnParameters));
     if (!Flag)
     {
-        UE_LOG(LogFort, Error, TEXT("Food Fight: team %s's restaurant (%s) couldn't be spawned"), TeamState.TeamNum.ToString().c_str(), *FlagClass->GetName());
+        UE_LOG(LogFort, Error, TEXT("Food Fight: team %s's restaurant (%s) couldn't be spawned"), *TeamState.TeamNum.ToString(), *FlagClass->GetName());
         return;
     }
     // SetTeam: from 7.40 a building's team interface reads the replicated TeamIndex, which only SetTeam writes.
@@ -511,7 +511,7 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
         TMulticastDelegate<AAthenaBarrierObjective*>* Destroyed = Objective->GetOnObjectiveDestroyed();
         if (!Destroyed || !Destroyed->AddUObject(this, &AFortAthenaMutator_Barrier::OnObjectiveDestroyed).IsValid())
         {
-            UE_LOG(LogFort, Error, TEXT("Food Fight: team %s's mascot can't tell the mutator it is destroyed"), TeamState.TeamNum.ToString().c_str());
+            UE_LOG(LogFort, Error, TEXT("Food Fight: team %s's mascot can't tell the mutator it is destroyed"), *TeamState.TeamNum.ToString());
         }
     }
     TeamState.ObjectiveFlag = Flag;
@@ -536,7 +536,7 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
         TimerWorld->GetTimerManager().SetTimer(TeamState.GetHealthCheckTimerHandle(),
             FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Barrier::CheckHealthThreshold, static_cast<uint8_t>(TeamState.TeamNum)), HealthCheckRate, true);
     }
-    UE_LOG(LogFort, Log, TEXT("Food Fight: team %s's restaurant %s at (%.0f, %.0f, %.0f), facing %.0f; its mascot %s (%g of %g health); %d mutator objects for the HUD"), TeamState.TeamNum.ToString().c_str(),
+    UE_LOG(LogFort, Log, TEXT("Food Fight: team %s's restaurant %s at (%.0f, %.0f, %.0f), facing %.0f; its mascot %s (%g of %g health); %d mutator objects for the HUD"), *TeamState.TeamNum.ToString(),
         *Flag->GetName(), Location.X, Location.Y, Location.Z, HeadYaw, *(Objective ? Objective->GetName() : FString(L"none")),
         Objective ? Objective->GetHealth() : 0.0f, Objective ? Objective->GetMaxHealth() : 0.0f,
         GameState && AFortGameStateAthena::HasMutatorObjectDataArray() ? static_cast<TStructArray<FGameplayMutatorObjectData>&>(static_cast<FGameplayMutatorObjectDataArray&>(GameState->MutatorObjectDataArray).ObjectDataList).Num() : -1);
@@ -621,7 +621,7 @@ void AFortAthenaMutator_Barrier::OnObjectiveDestroyed(AAthenaBarrierObjective* O
     }
     ForceNetUpdate();
     SendMutatorEvent(3, static_cast<uint8_t>(Loser->TeamNum));
-    UE_LOG(LogFort, Log, TEXT("Food Fight: team %s's mascot is destroyed, team %s wins%s"), Loser->TeamNum.ToString().c_str(), Winner.TeamNum.ToString().c_str(),
+    UE_LOG(LogFort, Log, TEXT("Food Fight: team %s's mascot is destroyed, team %s wins%s"), *Loser->TeamNum.ToString(), *Winner.TeamNum.ToString(),
         WinningTeam ? L"" : L" (WinningTeam wasn't found: the match won't end)");
 #endif
 }

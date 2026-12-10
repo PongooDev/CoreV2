@@ -402,7 +402,7 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
         LoggedFor = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s shares its bots out over %s's %d teams of %d, in squads of %d (%d with room now, the first bot joins %s)"), *reinterpret_cast<UObject*>(this)->GetName(),
             *Playlist->PlaylistNameText(), static_cast<int32_t>(Playlist->MaxTeamCount), static_cast<int32_t>(Playlist->MaxTeamSize), static_cast<int32_t>(Playlist->MaxSquadSize), TeamsWithRoom,
-            (NextTeam ? EFortTeam{ static_cast<uint8_t>(NextTeam->Team) }.ToString() : L"the team the build finds").c_str());
+            *(NextTeam ? EFortTeam{ static_cast<uint8_t>(NextTeam->Team) }.ToString() : FString(L"the team the build finds")));
     }
     if (!NextTeam)
     {
@@ -490,7 +490,7 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
     if (Logged < 4 || !Team)
     {
         ++Logged;
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s %s (squad %d)%s"), *State->GetPlayerName(), (Team ? L"joins " + EFortTeam{ static_cast<uint8_t>(Team->Team) }.ToString() : L"has no team").c_str(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s %s (squad %d)%s"), *State->GetPlayerName(), *(Team ? L"joins " + EFortTeam{ static_cast<uint8_t>(Team->Team) }.ToString() : FString(L"has no team")),
             static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)), *GameMode->DescribeTeamXPlayersLeft());
     }
     PickNextBotTeam();

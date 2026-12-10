@@ -113,7 +113,7 @@ void AFortPlayerControllerAthena::ServerPlaySquadQuickChatMessage_Implementation
             }
         }
     }
-    UE_LOG(LogFortChat, Log, TEXT("Squad Comms: %s calls out %s (%s index %d), %d squadmates told"), *GetName(), ETeamMemberState::StaticEnumInfo().GetValueName(TeamCommType).c_str(), *Bank->GetName(), Index, Receivers);
+    UE_LOG(LogFortChat, Log, TEXT("Squad Comms: %s calls out %s (%s index %d), %d squadmates told"), *GetName(), *ETeamMemberState::StaticEnumInfo().GetValueName(TeamCommType), *Bank->GetName(), Index, Receivers);
 #endif
 }
 

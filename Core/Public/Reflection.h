@@ -6,6 +6,7 @@
 #include <type_traits>
 #include <vector>
 
+class FString;
 class UClass;
 class UEnum;
 class UFunction;
@@ -115,7 +116,8 @@ namespace Reflection
 
         UEnum* Get();
         uint8_t FindValue(const wchar_t* EnumeratorName);
-        std::wstring GetValueName(uint8_t Value);
+        // UEnum::GetNameStringByValue's answer: empty until the enum is found, so an early call allocates nothing.
+        FString GetValueName(uint8_t Value);
         const wchar_t* GetName() const { return Name; }
         const wchar_t* GetPackage() const { return Package; }
 
@@ -275,6 +277,6 @@ private: \
 public: \
     static UFunction* StaticFunction_##Name() { return Function_##Name.Get(); }     static UFunction* FindStaticFunction_##Name() { return Function_##Name.Find(); }
 
-#define DefineUnrealEnum(EnumName, Package) private:     static inline Reflection::FEnumInfo EnumInfo_##EnumName{ TEXT(#Package), TEXT(#EnumName) }; public:     using FEnumType = EnumName;     uint8_t Value;     static UEnum* StaticEnum() { return EnumInfo_##EnumName.Get(); }     static Reflection::FEnumInfo& StaticEnumInfo() { return EnumInfo_##EnumName; }     constexpr operator uint8_t() const { return Value; }     std::wstring ToString() const { return EnumInfo_##EnumName.GetValueName(Value); }
+#define DefineUnrealEnum(EnumName, Package) private:     static inline Reflection::FEnumInfo EnumInfo_##EnumName{ TEXT(#Package), TEXT(#EnumName) }; public:     using FEnumType = EnumName;     uint8_t Value;     static UEnum* StaticEnum() { return EnumInfo_##EnumName.Get(); }     static Reflection::FEnumInfo& StaticEnumInfo() { return EnumInfo_##EnumName; }     constexpr operator uint8_t() const { return Value; }     FString ToString() const { return EnumInfo_##EnumName.GetValueName(Value); }
 
 #define DefineUEnumValue(Name) private:     static inline Reflection::FEnumValueInfo EnumValue_##Name{ &StaticEnumInfo, TEXT(#Name) }; public:     static FEnumType Get##Name() { return FEnumType{ EnumValue_##Name.Get() }; }

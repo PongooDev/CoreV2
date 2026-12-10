@@ -53,7 +53,7 @@ static FString GetMissionStatusName(EFortMissionStatus Status)
     {
         // 5.21 (EndMatch) has no native left that names it (Finder::ResolveZoneEndLive): the enumerator's name
         // without its EFortMissionStatus:: scope, as UEnum::GetNameStringByValue gives it.
-        Name = FString(Status.ToString().c_str());
+        Name = Status.ToString();
     }
     return Name;
 }
@@ -475,7 +475,7 @@ void AFortMissionManager::GrantBadge(UFortBadgeItemDefinition* Badge, EFortRewar
         Data->Count = Data->Count + 1;
     }
     BadgeArray.MarkItemDirty(*Entry);
-    UE_LOG(LogFortMission, Log, TEXT("AFortMissionManager::GrantBadge: %s (%s, %d MP) to %d player(s)"), *Badge->GetName(), RewardType.ToString().c_str(), Badge->GetMissionPoints(), Players.Num());
+    UE_LOG(LogFortMission, Log, TEXT("AFortMissionManager::GrantBadge: %s (%s, %d MP) to %d player(s)"), *Badge->GetName(), *RewardType.ToString(), Badge->GetMissionPoints(), Players.Num());
     for (AFortPlayerController* PlayerController : Players)
     {
         SyncMissionRewardItems(PlayerController);

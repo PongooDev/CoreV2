@@ -82,7 +82,7 @@ static void LogAssignmentGoals(const APawn* Pawn, const FFortAIAssignmentIdentif
 {
     static TSet<FString> Logged;
     const FString PawnClass = Pawn ? reinterpret_cast<const UObject*>(Pawn)->GetClass()->GetName() : FString(L"none");
-    const FString Assignment = FString::Printf(L"%s, team %s", Identifier.AssignmentType.ToString().c_str(), Identifier.AssignmentTeam.ToString().c_str());
+    const FString Assignment = FString::Printf(L"%s, team %s", *Identifier.AssignmentType.ToString(), *Identifier.AssignmentTeam.ToString());
     bool bLogged = true;
     if (Logged.Num() < 200)
     {

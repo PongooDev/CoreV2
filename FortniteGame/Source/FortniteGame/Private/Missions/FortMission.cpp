@@ -283,7 +283,7 @@ void AFortMission::GrantBadge(UFortBadgeItemDefinition* Badge, EFortRewardType R
             ++NumPlayers;
         }
     }
-    UE_LOG(LogFortMission, Log, TEXT("AFortMission::GrantBadge: %s %s (%s, %d MP) to %d player(s), announced"), *GetName(), *Badge->GetName(), RewardType.ToString().c_str(), Badge->GetMissionPoints(), NumPlayers);
+    UE_LOG(LogFortMission, Log, TEXT("AFortMission::GrantBadge: %s %s (%s, %d MP) to %d player(s), announced"), *GetName(), *Badge->GetName(), *RewardType.ToString(), Badge->GetMissionPoints(), NumPlayers);
 #endif
 }
 

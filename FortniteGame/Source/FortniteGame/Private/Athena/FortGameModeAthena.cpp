@@ -170,7 +170,7 @@ void AFortGameModeAthena::RespondToAbandonMatch(AFortPlayerControllerAthena* Pla
     const EMatchAbandonState State = PlayerState->MatchAbandonState;
     if (State != EMatchAbandonState::GetCanAbandon())
     {
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("Match abandon: %s answered %s while their team can't abandon (%s)"), *Name, bAbandon ? L"leave" : L"continue", State.ToString().c_str());
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Match abandon: %s answered %s while their team can't abandon (%s)"), *Name, bAbandon ? L"leave" : L"continue", *State.ToString());
         return;
     }
     if (bAbandon)
@@ -2258,7 +2258,7 @@ static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& 
     State->SquadId = Squad;
     State->ForceNetUpdate();
     GameState->AddPlayerStateToGameMemberInfo(State);
-    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s is in squad %u on %s"), *Id, Squad, (static_cast<EFortTeam>(State->TeamIndex).ToString()).c_str());
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s is in squad %u on %s"), *Id, Squad, *static_cast<EFortTeam>(State->TeamIndex).ToString());
     return true;
 }
 
@@ -2333,7 +2333,7 @@ static int32_t FindFillSquad(AFortGameModeAthena* GameMode, FWarmupWatch& Watch,
     const uint8_t BestTeam = static_cast<uint8_t>(Best >> 8);
     const uint8_t BestSquad = static_cast<uint8_t>(Best & 0xFF);
     Watch.FillSquads.FindOrAdd(Id) = BestSquad;
-    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s fills squad %u on %s (%d players in it)"), *Id, BestSquad, (EFortTeam{ BestTeam }.ToString()).c_str(), BestPlayers);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s fills squad %u on %s (%d players in it)"), *Id, BestSquad, *EFortTeam{ BestTeam }.ToString(), BestPlayers);
     return static_cast<int32_t>(BestTeam) - FirstTeam;
 }
 
@@ -3491,8 +3491,8 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
                 Joined += Other == State ? 0 : 1;
             }
         }
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s switched from %s to %s, so they leave squad %u for squad %u%s"), *State->GetPlayerName(), (EFortTeam{ Known }.ToString()).c_str(),
-            (EFortTeam{ Team }.ToString()).c_str(), OldSquad, Squad, Joined > 0 ? *FString::Printf(TEXT(" (%d of the team's bots join it too)"), Joined) : TEXT(""));
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s switched from %s to %s, so they leave squad %u for squad %u%s"), *State->GetPlayerName(), *EFortTeam{ Known }.ToString(),
+            *EFortTeam{ Team }.ToString(), OldSquad, Squad, Joined > 0 ? *FString::Printf(TEXT(" (%d of the team's bots join it too)"), Joined) : TEXT(""));
     }
     // Each player state's team now (the states gone since drop out).
     Watch.Teams.Empty();
@@ -3881,7 +3881,7 @@ static void LockTeamsForMatchAbandon(AFortGameModeAthena* Athena)
             AthenaState->MatchAbandonState = EMatchAbandonState::GetTeamLocked();
             AthenaState->ForceNetUpdate();
         }
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("Match abandon: %s is full with %d of Core's bots (%d of %d), so its %d players are TeamLocked"), (EFortTeam{ Pair.Key }.ToString()).c_str(), Team.Bots,
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Match abandon: %s is full with %d of Core's bots (%d of %d), so its %d players are TeamLocked"), *EFortTeam{ Pair.Key }.ToString(), Team.Bots,
             Team.Members, MaxTeamSize, Team.CanAbandon.Num());
     }
 }
@@ -4216,8 +4216,8 @@ void AFortGameModeAthena::ReportGamePhaseStep(const wchar_t* Event)
     UFortPlaylistAthena* Playlist = AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
     const FString StartUp = Playlist && UFortPlaylistAthena::HasSafeZoneStartUp()
         ? FString::Printf(TEXT("; %s's SafeZoneStartUp %d"), *Playlist->PlaylistNameText(), static_cast<int32_t>(static_cast<uint8_t>(Playlist->SafeZoneStartUp))) : FString();
-    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the timer's step is %s with %.0f s left (%s), phase %s, at %.1f s: %s%s%s"), GameState->GamePhaseStep.ToString().c_str(),
-        static_cast<float>(GameState->GamePhaseStepTimeRemaining), Event, GameState->GamePhase.ToString().c_str(), Now, *Circle, *Bus, *StartUp);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the timer's step is %s with %.0f s left (%s), phase %s, at %.1f s: %s%s%s"), *GameState->GamePhaseStep.ToString(),
+        static_cast<float>(GameState->GamePhaseStepTimeRemaining), Event, *GameState->GamePhase.ToString(), Now, *Circle, *Bus, *StartUp);
 #endif
 }
 
@@ -4443,7 +4443,7 @@ void AFortGameModeAthena::LogBotDeath(AActor* DamagedActor, float Damage, AContr
         *Controller->GetName(), Damage, InstigatedBy ? *InstigatedBy->GetName() : L"nobody",
         DamageCauser ? *DamageCauser->GetName() : L"nothing", HitLocation.X, HitLocation.Y, HitLocation.Z, *BoneName.ToString(),
         !Aircraft ? L"no aircraft component" : (Aircraft->IsInAircraft() ? L"still in the aircraft" : L"not in the aircraft"),
-        GameState ? GameState->GamePhase.ToString().c_str() : L"unknown",
+        GameState ? *GameState->GamePhase.ToString() : L"unknown",
         State && AFortPlayerStateAthena::HasSetDeathInfo() && FDeathInfo::HasInitialized() && State->DeathInfo.bInitialized
             ? *FString::FromInt(static_cast<int32_t>(State->DeathInfo.DeathCause)) : TEXT("not stored yet"));
 #endif
@@ -4556,7 +4556,7 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
     {
         return;
     }
-    UE_LOG(LogFortGameModeAthena, Log, TEXT("Queuing all players in team [%s] to be kicked from spectating after %f seconds"), (EFortTeam{ Team }.ToString()).c_str(), KickTime);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Queuing all players in team [%s] to be kicked from spectating after %f seconds"), *EFortTeam{ Team }.ToString(), KickTime);
     const TWeakObjectPtr<AFortGameModeAthena> WeakThis(this);
     FTimerHandle Handle;
     World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis, Team]()
@@ -4586,7 +4586,7 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
         {
             Kicked += Session->KickPlayer(reinterpret_cast<APlayerController*>(Controller), Reason) ? 1 : 0;
         }
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("QueueTeamForServerRemoval: team [%s]'s %d of %d players kicked from spectating"), (EFortTeam{ Team }.ToString()).c_str(), Kicked, Players.Num());
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("QueueTeamForServerRemoval: team [%s]'s %d of %d players kicked from spectating"), *EFortTeam{ Team }.ToString(), Kicked, Players.Num());
     }), FMath::Max(KickTime, 0.01f), false);
 #endif
 }

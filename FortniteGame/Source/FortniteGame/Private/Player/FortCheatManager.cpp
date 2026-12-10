@@ -1802,13 +1802,13 @@ void UFortCheatManager::DumpAllActiveMissions()
     {
         const UFortMissionInfo* MissionInfo = Mission->MissionInfo;
         const EFortMissionStatus Status = Mission->MissionStatus;
-        Reply(FString::Printf(TEXT("%s %s (%s): %s"), Mission->IsPrimaryMission() ? TEXT("Primary") : TEXT("Secondary"), *GetNameSafe(MissionInfo), *Mission->GetName(), Status.ToString().c_str()));
+        Reply(FString::Printf(TEXT("%s %s (%s): %s"), Mission->IsPrimaryMission() ? TEXT("Primary") : TEXT("Secondary"), *GetNameSafe(MissionInfo), *Mission->GetName(), *Status.ToString()));
         for (AFortObjectiveBase* Objective : Mission->ActiveObjectives)
         {
             if (Objective)
             {
                 const EFortObjectiveStatus ObjectiveStatus = Objective->ObjectiveStatus;
-                Reply(FString::Printf(TEXT("  objective %s: %s"), *Objective->GetName(), ObjectiveStatus.ToString().c_str()));
+                Reply(FString::Printf(TEXT("  objective %s: %s"), *Objective->GetName(), *ObjectiveStatus.ToString()));
             }
         }
     }

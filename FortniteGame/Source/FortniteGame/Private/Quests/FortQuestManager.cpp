@@ -1358,7 +1358,7 @@ static bool IsCountedFromResults(FFortMcpQuestObjectiveInfo& Objective, const wc
     }
     // A Creative match has no results (no place), so its AthenaRank (context Athena.Creative) is the quest manager's
     // (AFortGameModeAthena::SendCreativeRankStatEvent, #676).
-    return EFortQuestObjectiveStatEvent{ Type }.ToString().ends_with(L"AthenaRank") && !IsOnlyTag(RowTagNamesOf(Row).Context, L"Athena.Creative");
+    return EFortQuestObjectiveStatEvent{ Type }.ToString().EndsWith(L"AthenaRank", ESearchCase::CaseSensitive) && !IsOnlyTag(RowTagNamesOf(Row).Context, L"Athena.Creative");
 }
 
 // The pending progress of the objectives Core-Backend counts from the match's results is held back, not sent, and
@@ -2229,7 +2229,7 @@ static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* Custo
     const uint8_t NumGameplayEvents = EFortQuestObjectiveStatEvent::GetNumGameplayEvents();
     if (!bCustom && Type >= NumGameplayEvents)
     {
-        UE_LOG(LogFortQuest, Warning, TEXT("SendStatEventWithTags: Cannot be called with stat type %s!"), (EFortQuestObjectiveStatEvent{ Type }.ToString()).c_str());
+        UE_LOG(LogFortQuest, Warning, TEXT("SendStatEventWithTags: Cannot be called with stat type %s!"), *EFortQuestObjectiveStatEvent{ Type }.ToString());
         return;
     }
 
@@ -2401,7 +2401,7 @@ static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* Custo
     if (Processed.Num() > 0)
     {
         UE_LOG(LogFortQuest, Log, TEXT("SendStatEvent for %s: %d objective(s) listening to event %s%s"), *This->GetName(), Processed.Num(),
-            bCustom ? *static_cast<FName>(CustomStat->RowName).ToString() : EFortQuestObjectiveStatEvent{ Type }.ToString().c_str(), bFlush ? L" (flushed)" : L"");
+            bCustom ? *static_cast<FName>(CustomStat->RowName).ToString() : *EFortQuestObjectiveStatEvent{ Type }.ToString(), bFlush ? L" (flushed)" : L"");
     }
     bLastEventFlushed = bFlush && Processed.Num() > 0;
     if (bLastEventFlushed && !Cast<AFortPlayerControllerAthena>(PlayerController))
@@ -3788,7 +3788,7 @@ void UFortQuestManager::SendStatEventWithTagsHK(UFortQuestManager* This, const v
         {
             LoggedFor = FWeakObjectPtr(GameMode);
             UE_LOG(LogFortQuest, Log, TEXT("Battle Royale: the match is in its warmup, its stat events advance no challenge until the aircraft (first: %s for %s)"),
-                (EFortQuestObjectiveStatEvent{ Type }.ToString()).c_str(), *This->GetName());
+                *EFortQuestObjectiveStatEvent{ Type }.ToString(), *This->GetName());
         }
         return;
     }

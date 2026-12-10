@@ -74,7 +74,7 @@ void AFortAthenaMutator_Crucible::DetermineControlType()
     if (!bLoggedFirstControlType)
     {
         bLoggedFirstControlType = true;
-        UE_LOG(LogFort, Log, TEXT("The Combine: %s's control type is %s (%s's platform \"%s\")"), *GetName(), ControlType.ToString().c_str(), *Controller->GetName(), *Platform);
+        UE_LOG(LogFort, Log, TEXT("The Combine: %s's control type is %s (%s's platform \"%s\")"), *GetName(), *ControlType.ToString(), *Controller->GetName(), *Platform);
     }
 #endif
 }

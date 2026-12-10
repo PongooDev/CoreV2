@@ -53,7 +53,7 @@ void UCaptureComponent::SetCaptureState(uint8_t NewCaptureState, uint8_t Trigger
     }
     CaptureState = NewCaptureState;
     StateOwner = TriggerTeamIndex;
-    UE_LOG(LogCapture, Log, TEXT("%s: state %s to %s, team %d, progress %.2f"), *GetOwner()->GetName(), ECaptureState{ OldCaptureState }.ToString().c_str(), ECaptureState{ NewCaptureState }.ToString().c_str(),
+    UE_LOG(LogCapture, Log, TEXT("%s: state %s to %s, team %d, progress %.2f"), *GetOwner()->GetName(), *ECaptureState{ OldCaptureState }.ToString(), *ECaptureState{ NewCaptureState }.ToString(),
         static_cast<int32_t>(TriggerTeamIndex), static_cast<float>(CaptureProgress));
     GetOwner()->ForceNetUpdate();
     Reflection::FParams Params(FindStaticFunction_OnRep_CaptureState());

@@ -291,9 +291,9 @@ uint8_t Reflection::FEnumInfo::FindValue(const wchar_t* EnumeratorName)
     return InvalidEnumValue;
 }
 
-std::wstring Reflection::FEnumInfo::GetValueName(uint8_t Value)
+FString Reflection::FEnumInfo::GetValueName(uint8_t Value)
 {
-    return Get() ? ValueNames[Value] : std::wstring();
+    return Get() ? FString(ValueNames[Value]) : FString();
 }
 
 Reflection::FEnumValueInfo::FEnumValueInfo(FEnumGetter InOwner, const wchar_t* InName)

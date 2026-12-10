@@ -87,7 +87,7 @@ void UFortAssetManager::StartInitialLoading()
     const uint8_t DedicatedServer = EFortGameFeature::GetDedicatedServer();
     const uint8_t Loaded = EFortGameFeatureState::GetLoaded();
     SetGameFeatureState(DedicatedServer, Loaded, true);
-    UE_LOG(LogAssetManager, Log, TEXT("UFortAssetManager::StartInitialLoading: the DedicatedServer feature (%u) is %s (%u)"), DedicatedServer, (EFortGameFeatureState{ Loaded }.ToString()).c_str(), Loaded);
+    UE_LOG(LogAssetManager, Log, TEXT("UFortAssetManager::StartInitialLoading: the DedicatedServer feature (%u) is %s (%u)"), DedicatedServer, *EFortGameFeatureState{ Loaded }.ToString(), Loaded);
 #endif
 }
 
@@ -116,7 +116,7 @@ void UFortAssetManager::StartInitialLoadingMissed()
     const uint8_t DedicatedServer = EFortGameFeature::GetDedicatedServer();
     const uint8_t Loaded = EFortGameFeatureState::GetLoaded();
     AssetManager->SetGameFeatureState(DedicatedServer, Loaded, true);
-    UE_LOG(LogAssetManager, Log, TEXT("UFortAssetManager: StartInitialLoading ran before Core's swap; the DedicatedServer feature (%u) is %s (%u) before UEngine::Start"), DedicatedServer, (EFortGameFeatureState{ Loaded }.ToString()).c_str(), Loaded);
+    UE_LOG(LogAssetManager, Log, TEXT("UFortAssetManager: StartInitialLoading ran before Core's swap; the DedicatedServer feature (%u) is %s (%u) before UEngine::Start"), DedicatedServer, *EFortGameFeatureState{ Loaded }.ToString(), Loaded);
 #endif
 }
 

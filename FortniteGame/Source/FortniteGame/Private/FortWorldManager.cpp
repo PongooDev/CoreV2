@@ -486,7 +486,7 @@ void AFortWorldManager::ServerTickLoadingOrCreatingWorld()
                     }
                     for (UFortMissionInfo* Info : Generated)
                     {
-                        UE_LOG(LogFortWorld, Log, TEXT("Mission Generator %s adds %s mission %s"), *MissionGenerator->GetName(), Category.ToString().c_str(), *Info->GetName());
+                        UE_LOG(LogFortWorld, Log, TEXT("Mission Generator %s adds %s mission %s"), *MissionGenerator->GetName(), *Category.ToString(), *Info->GetName());
                     }
                     if (Generated.Num() > 0)
                     {
@@ -701,7 +701,7 @@ void AFortWorldManager::CreateMissionManager()
         UFortMissionInfo* MissionInfo = MissionEntry.MissionInfo;
         const EMissionGenerationCategory Category = MissionEntry.GenerationCategory;
         const FScriptArray& LookupData = MissionEntry.BlueprintLookupData;
-        UE_LOG(LogFortWorld, Log, TEXT("Mission record %s (%s): %d placed actors and reserved locations"), MissionInfo ? *MissionInfo->GetName() : TEXT("None"), Category.ToString().c_str(), LookupData.Num());
+        UE_LOG(LogFortWorld, Log, TEXT("Mission record %s (%s): %d placed actors and reserved locations"), MissionInfo ? *MissionInfo->GetName() : TEXT("None"), *Category.ToString(), LookupData.Num());
     }
 
     GameState->SpawnMissionManager(MissionManagerRecord);
@@ -1359,7 +1359,7 @@ void AFortWorldManager::ConditionalFoundationQuotaCall(AFortWorldManager* This)
             Tiers = reinterpret_cast<const FScriptArray*>(reinterpret_cast<const uint8_t*>(GameData) + UFortGameData::ConditionalFoundationQuotaOffset());
         }
         const EFortWorldManagerState WorldState = This->WorldManagerState;
-        UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota pass: %s, tier %d of %d"), WorldState.ToString().c_str(), Tier, Tiers ? Tiers->Num() : -1);
+        UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota pass: %s, tier %d of %d"), *WorldState.ToString(), Tier, Tiers ? Tiers->Num() : -1);
     }
 #endif
     Natives::AFortWorldManager_ConditionalFoundationQuota(This);

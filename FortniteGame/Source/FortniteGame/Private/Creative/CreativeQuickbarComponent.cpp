@@ -9,7 +9,9 @@
 #include "Hooks.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
+#include "Items/FortPlaysetWorldItem.h"
 #include "Log.h"
+#include "Misc/Guid.h"
 #include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -105,10 +107,44 @@ const wchar_t* UCreativeQuickbarComponent::GivePlaysetItem(const UFortItemDefini
     // 0x...0F3FAD30 -> 0x...0F418EC0 finds it by guid, sets its playset and puts it in the Creative quickbar slot), added
     // straight to the inventory as Epic's body likely did (no build has it). Not through GiveItemToInventoryOwner: an
     // item that "didn't fit" there drops at the pawn, and the reporter of #1029 (12.00) got a nameless pickup in front of
-    // him instead of the slot. FortCreativeQuickBarPlaysetWorldItemDefinition can't be dropped (its constructor,
+    // him instead of the slot. UFortPlaysetWorldItemDefinition can't be dropped (its constructor,
     // 0x...0F6B0600, clears bCanBeDropped), so no drop of it is the build's.
     const int32_t Level = UFortItemDefinition::HasMinLevel() ? static_cast<int32_t>(SlotDefinition->MinLevel) : 1;
-    UFortWorldItem* const WorldItem = Cast<UFortWorldItem>(SlotDefinition->CreateTemporaryItemInstanceBP(1, Level));
+    UFortWorldItem* WorldItem = nullptr;
+    if (UClass* const PlaysetItemClass = UFortPlaysetWorldItem::StaticClass())
+    {
+        // CreateTemporaryItemInstanceBP can't make this item (#1041): UFortPlaysetWorldItemDefinition's override of the
+        // entry's item creation (12.21 CL-12353830 vtable slot 81, 0x...5F62D290) makes a UFortPlaysetWorldItem only for
+        // an entry whose ItemDefinition implements ILevelSaveRecordProvider (the playset, playset grenade or prop of the
+        // menu, never the slot definition itself), and otherwise logs "Failed to create playset world item" and returns
+        // null. Epic's body likely called it with the menu item's entry; it only does NewObject<UFortPlaysetWorldItem>
+        // (GetTransientPackage()), and the generic entry item creation (0x...5F678500) then gives the item its entry, as
+        // here. The entry is the slot definition's, which the client finds by guid and gives this playset as well
+        // (ClientAddToQuickBarComplete_Implementation, 12.10 0x...0F418EC0); the phone places PlaysetToSpawn.
+        static UObject* const TransientPackage = StaticFindObject(nullptr, nullptr, L"/Engine/Transient");
+        UFortPlaysetWorldItem* const PlaysetItem = TransientPackage ? NewObject<UFortPlaysetWorldItem>(TransientPackage, PlaysetItemClass) : nullptr;
+        if (!PlaysetItem)
+        {
+            return L"the item wasn't made";
+        }
+        UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
+        TArray<uint8_t> EntryStorage;
+        EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+        FFortItemEntry* const Entry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
+        FFortItemEntry::Construct(Entry, SlotDefinition, 1, Level);
+        if (!static_cast<FGuid>(Entry->ItemGuid).IsValid())
+        {
+            Entry->ItemGuid = FGuid::NewGuid();
+        }
+        EntryStruct->CopyScriptStruct(&static_cast<FFortItemEntry&>(PlaysetItem->ItemEntry), Entry);
+        EntryStruct->DestroyStruct(Entry);
+        PlaysetItem->PlaysetToSpawn = const_cast<UFortItemDefinition*>(ItemDefinition);
+        WorldItem = PlaysetItem;
+    }
+    else
+    {
+        WorldItem = Cast<UFortWorldItem>(SlotDefinition->CreateTemporaryItemInstanceBP(1, Level));
+    }
     if (!WorldItem)
     {
         return L"the item wasn't made";

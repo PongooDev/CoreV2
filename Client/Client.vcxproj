@@ -511,6 +511,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortPersonalVehicleItemDefinition.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortPickup.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortQuickBars.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortPlaysetWorldItem.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortSchematicItem.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortSchematicItemDefinition.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigame.h" />

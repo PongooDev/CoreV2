@@ -447,10 +447,18 @@ bool AFortAthenaAIBotController::ExitAircraft()
         AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld() ? GetWorld()->GetGameState() : nullptr));
         AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
         AActor* const Aircraft = GameState && State ? reinterpret_cast<AActor*>(GameState->GetAircraft(GameState->GetAircraftIndex(State))) : nullptr;
-        // Whether the spot lies on the main navigation data (null NavData: the main one), where the tree walks it after landing.
+        // Whether the spot lies on the main navigation data (null NavData: the main one), where the tree walks it after landing,
+        // within its DefaultQueryExtent (ANavigationData::GetDefaultQueryExtent); 500 x 500 x 5000 where the build has none.
+        UNavigationSystem* const NavSys = GetWorld() ? GetWorld()->GetNavigationSystem() : nullptr;
+        ANavigationData* const MainNavData = NavSys ? NavSys->GetDefaultNavDataInstance() : nullptr;
+        FVector SpotExtent = MainNavData ? MainNavData->GetDefaultQueryExtent() : FVector(0.0f, 0.0f, 0.0f);
+        if (SpotExtent.X <= 0.0f || SpotExtent.Y <= 0.0f || SpotExtent.Z <= 0.0f)
+        {
+            SpotExtent = FVector(500.0f, 500.0f, 5000.0f);
+        }
         FVector OnNavMesh;
         const bool bSpotOnNavMesh = !IsUnsetLocation(Destination)
-            && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Destination, OnNavMesh, nullptr, FVector(500.0f, 500.0f, 5000.0f));
+            && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Destination, OnNavMesh, nullptr, SpotExtent);
         UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s jumps from the bus at (%.0f, %.0f, %.0f), %.0f m from its aircraft, pawn %s, for its spot (%.0f, %.0f, %.0f, %.0f m away, %s the navmesh%s); skydive %s (skydiving %s, movement %d/%d), behavior tree %s"),
             *GetName(), Location.X, Location.Y, Location.Z, Aircraft ? FVector::Dist(Location, Aircraft->GetTransform().GetLocation()) / 100.0f : -1.0f,
             BotPawn && reinterpret_cast<AActor*>(BotPawn)->bHidden ? L"hidden" : L"shown", Destination.X, Destination.Y, Destination.Z,
@@ -790,8 +798,17 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
         ++Logged;
         const FVector Location = reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation();
         const FVector Destination = BlackboardVector(Self, JumpOffBusDestinationKey());
+        // The main navigation data's DefaultQueryExtent (ANavigationData::GetDefaultQueryExtent); 200 x 200 x 500 where the
+        // build has none.
+        UNavigationSystem* const NavSys = GetWorld() ? GetWorld()->GetNavigationSystem() : nullptr;
+        ANavigationData* const MainNavData = NavSys ? NavSys->GetDefaultNavDataInstance() : nullptr;
+        FVector LandedExtent = MainNavData ? MainNavData->GetDefaultQueryExtent() : FVector(0.0f, 0.0f, 0.0f);
+        if (LandedExtent.X <= 0.0f || LandedExtent.Y <= 0.0f || LandedExtent.Z <= 0.0f)
+        {
+            LandedExtent = FVector(200.0f, 200.0f, 500.0f);
+        }
         FVector OnNavMesh;
-        const bool bOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Location, OnNavMesh, nullptr, FVector(200.0f, 200.0f, 500.0f));
+        const bool bOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Location, OnNavMesh, nullptr, LandedExtent);
         UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s landed at (%.0f, %.0f, %.0f, %s the navmesh), %.0f m from its spot; as the build left them: jumped key %d, landed key %d, player state landed %d; game phase %d, movement %d/%d as it touches down, behavior tree %s"),
             *GetName(), Location.X, Location.Y, Location.Z, bOnNavMesh ? L"on" : L"off", IsUnsetLocation(Destination) ? -1.0f : HorizontalDistance(Location, Destination) / 100.0f,
             Jumped, Landed, bHasStateFlag ? (bStateLanded ? 1 : 0) : -1, BlackboardEnum(Blackboard, GamePhaseKey), TouchdownMode, TouchdownCustomMode,

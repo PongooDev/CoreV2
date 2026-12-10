@@ -87,8 +87,15 @@ static void LogRiftNavigation(AActor* Rift, const wchar_t* Moment)
             *(NavData && ANavigationData::HasRuntimeGeneration() ? FString::Printf(L" (runtime generation %d)", static_cast<int32_t>(NavData->RuntimeGeneration)) : FString()));
     }
     const FVector Location = Rift->GetTransform().Translation;
+    // The data's DefaultQueryExtent (ANavigationData::GetDefaultQueryExtent), what the fiends' moves project with;
+    // 300 x 300 x 500 where the build has none.
+    FVector Extent = Main ? Main->GetDefaultQueryExtent() : FVector(0.0f, 0.0f, 0.0f);
+    if (Extent.X <= 0.0f || Extent.Y <= 0.0f || Extent.Z <= 0.0f)
+    {
+        Extent = FVector(300.0f, 300.0f, 500.0f);
+    }
     FVector Projected(0.0f, 0.0f, 0.0f);
-    const bool bOnNavigation = Main && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), Location, Projected, Main, FVector(300.0f, 300.0f, 500.0f));
+    const bool bOnNavigation = Main && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), Location, Projected, Main, Extent);
     UE_LOG(LogFort, Log, TEXT("Creative creatures: %s %s: %s has main navigation data %s, %d in all (%s); the rift at (%.0f, %.0f, %.0f) %s"),
         *Rift->GetName(), Moment, *reinterpret_cast<UObject*>(NavSys)->GetName(), *(Main ? Main->GetName() : FString(L"none")),
         NavSys->NavDataSet.Num(), *DataText, Location.X, Location.Y, Location.Z,

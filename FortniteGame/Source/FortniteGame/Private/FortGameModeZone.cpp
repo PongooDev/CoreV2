@@ -619,7 +619,8 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
             AActor* SpawnPad = Member_ActiveSpawnPad.IsAvailable() ? static_cast<AActor*>(Zone->ActiveSpawnPad) : nullptr;
             const FVector PadLocation = SpawnPad ? SpawnPad->GetTransform().GetLocation() : FVector(0, 0, 0);
             // Whether the pad's spot projects onto the main navmesh (the husks'), with the agent's own extent and with one
-            // 10000 uu tall (#469: on 6.31 the tiles were there but no husk's spot projected).
+            // 10000 uu tall (#469: on 6.31 the tiles were there but no husk's spot projected). The column is the navmesh's
+            // DefaultQueryExtent across (ANavigationData::GetDefaultQueryExtent), 278 where the build has none.
             UNavigationSystem* ZoneNavSys = ZoneWorld->GetNavigationSystem();
             ANavigationData* MainNavData = ZoneNavSys ? ZoneNavSys->GetDefaultNavDataInstance() : nullptr;
             FString PadProjection = L"(no pad or navmesh)";
@@ -627,8 +628,13 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
             {
                 FVector Projected(0, 0, 0);
                 const bool bProjects = UNavigationSystem::K2_ProjectPointToNavigation(Zone, PadLocation, Projected, MainNavData, FVector(0, 0, 0));
+                FVector Across = MainNavData->GetDefaultQueryExtent();
+                if (Across.X <= 0.0f || Across.Y <= 0.0f)
+                {
+                    Across = FVector(278.0f, 278.0f, 0.0f);
+                }
                 FVector Column(0, 0, 0);
-                const bool bInColumn = UNavigationSystem::K2_ProjectPointToNavigation(Zone, PadLocation, Column, MainNavData, FVector(278.0f, 278.0f, 10000.0f));
+                const bool bInColumn = UNavigationSystem::K2_ProjectPointToNavigation(Zone, PadLocation, Column, MainNavData, FVector(Across.X, Across.Y, 10000.0f));
                 PadProjection = FString::Printf(L"%s, in its column %s", bProjects ? L"yes" : L"no", *(bInColumn ? FString::Printf(L"at Z %.0f (%+.0f)", Column.Z, Column.Z - PadLocation.Z) : FString(L"none")));
             }
             UE_LOG(LogNavigation, Log, TEXT("Navmesh 30 s on: tiles at the grid's centre (%.0f, %.0f, %.0f) %s, at the spawn pad %s; being built %s; the pad (%.0f, %.0f, %.0f) projects onto %s: %s"), GridCentre.X, GridCentre.Y, GridCentre.Z,

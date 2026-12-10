@@ -18,8 +18,9 @@ namespace
         FName Name;
         TSharedPtr<FCreativeUserContent> Content;
     };
-    TArray<FStoredContent> StoredContents;
 }
+
+static TArray<FStoredContent> StoredContents;
 
 void UCreativeUserContentManager::SetContent(FName ContentName, TSharedPtr<FCreativeUserContent> Content)
 {

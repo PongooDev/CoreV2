@@ -19,16 +19,13 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
 
-namespace
+// The game's CreativeMessageDispatcher.* console variables (registered in 9.20/9.21 with the rest of the dispatcher
+// stripped); Fallback where one isn't found.
+static int32_t DispatcherSetting(const wchar_t* Name, int32_t Fallback)
 {
-    // The game's CreativeMessageDispatcher.* console variables (registered in 9.20/9.21 with the rest of the dispatcher
-    // stripped); Fallback where one isn't found.
-    int32_t DispatcherSetting(const wchar_t* Name, int32_t Fallback)
-    {
-        IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
-        const int32_t Value = Variable ? Variable->GetInt() : 0;
-        return Value > 0 ? Value : Fallback;
-    }
+    IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+    const int32_t Value = Variable ? Variable->GetInt() : 0;
+    return Value > 0 ? Value : Fallback;
 }
 
 void UFortGameplayMessageDispatcherComponent::RegisterReceiver(UFortGameplayReceiverMessageComponent* Receiver)

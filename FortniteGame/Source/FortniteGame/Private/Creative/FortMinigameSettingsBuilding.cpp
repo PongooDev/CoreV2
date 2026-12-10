@@ -11,23 +11,20 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
-namespace
+// The build's Blueprint machine: the one already loaded (every island and hub spawns it), else by its path, the same
+// in 8.50 to 11.10; nothing native refers to the class.
+static UClass* GetSettingsMachineClass()
 {
-    // The build's Blueprint machine: the one already loaded (every island and hub spawns it), else by its path, the same
-    // in 8.50 to 11.10; nothing native refers to the class.
-    UClass* GetSettingsMachineClass()
+    UClass* const NativeClass = AFortMinigameSettingsBuilding::StaticClass();
+    for (TObjectIterator<UClass> It; It; ++It)
     {
-        UClass* const NativeClass = AFortMinigameSettingsBuilding::StaticClass();
-        for (TObjectIterator<UClass> It; It; ++It)
+        if (NativeClass && *It != NativeClass && It->IsChildOf(NativeClass) && It->GetName() == FString(L"MinigameSettingsMachine_C"))
         {
-            if (NativeClass && *It != NativeClass && It->IsChildOf(NativeClass) && It->GetName() == FString(L"MinigameSettingsMachine_C"))
-            {
-                return *It;
-            }
+            return *It;
         }
-        UClass* const Loaded = LoadObject<UClass>(nullptr, L"/Game/Athena/Items/Gameplay/MinigameSettingsControl/MinigameSettingsMachine.MinigameSettingsMachine_C");
-        return Loaded && NativeClass && Loaded->IsChildOf(NativeClass) ? Loaded : nullptr;
     }
+    UClass* const Loaded = LoadObject<UClass>(nullptr, L"/Game/Athena/Items/Gameplay/MinigameSettingsControl/MinigameSettingsMachine.MinigameSettingsMachine_C");
+    return Loaded && NativeClass && Loaded->IsChildOf(NativeClass) ? Loaded : nullptr;
 }
 
 AFortMinigameSettingsBuilding* AFortMinigameSettingsBuilding::GetForVolume(AFortVolume* Volume)

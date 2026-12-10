@@ -256,45 +256,42 @@ void UFortMinigameItemListComponent::SetTrackedIndexHK(IFortPickupInstigator* In
     reinterpret_cast<UFortMinigameItemListComponent*>(reinterpret_cast<uint8_t*>(Interface) - PickupInstigatorInterfaceOffset)->SetTrackedIndex_Implementation(TrackedIndex, ItemIndex);
 }
 
-namespace
-{
 #if WITH_SERVER_CODE
-    // The slot ClearItems' exec reaches through a virtual call thunk (E9 to mov rax, [rcx]; jmp qword ptr [rax+disp32]),
-    // where this class's entry is a stub; -1 otherwise.
-    int32_t StrippedClearAllItemsIndex(UFunction* Clear)
+// The slot ClearItems' exec reaches through a virtual call thunk (E9 to mov rax, [rcx]; jmp qword ptr [rax+disp32]),
+// where this class's entry is a stub; -1 otherwise.
+static int32_t StrippedClearAllItemsIndex(UFunction* Clear)
+{
+    const uintptr_t Exec = reinterpret_cast<uintptr_t>(Clear->GetNativeFunc());
+    uintptr_t Thunk = 0;
+    for (uintptr_t Site = Exec; Site < Exec + 0x20 && !Thunk; ++Site)
     {
-        const uintptr_t Exec = reinterpret_cast<uintptr_t>(Clear->GetNativeFunc());
-        uintptr_t Thunk = 0;
-        for (uintptr_t Site = Exec; Site < Exec + 0x20 && !Thunk; ++Site)
-        {
-            Thunk = *reinterpret_cast<const uint8_t*>(Site) == 0xE9 ? Finder::RelativeTarget(Site, 1, 5) : 0;
-        }
-        const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Thunk);
-        if (!Thunk || !Finder::IsReadable(Code, 10) || Code[0] != 0x48 || Code[1] != 0x8B || Code[2] != 0x01 || Code[3] != 0x48 || Code[4] != 0xFF || Code[5] != 0xA0)
-        {
-            return -1;
-        }
-        const int32_t Displacement = *reinterpret_cast<const int32_t*>(Code + 6);
-        UObject* const Default = UFortMinigameItemListComponent::StaticClass()->GetDefaultObject(false);
-        void** const VTable = Default && Displacement > 0 && Displacement % 8 == 0 ? *reinterpret_cast<void***>(Default) : nullptr;
-        return VTable && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Displacement / 8])) ? Displacement / 8 : -1;
+        Thunk = *reinterpret_cast<const uint8_t*>(Site) == 0xE9 ? Finder::RelativeTarget(Site, 1, 5) : 0;
     }
-
-    // AddItem's remains: whatever it runs, it ends in "mov eax, -1" and its epilogue.
-    bool EndsInIndexNone(uintptr_t Function)
+    const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Thunk);
+    if (!Thunk || !Finder::IsReadable(Code, 10) || Code[0] != 0x48 || Code[1] != 0x8B || Code[2] != 0x01 || Code[3] != 0x48 || Code[4] != 0xFF || Code[5] != 0xA0)
     {
-        const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
-        for (uintptr_t Site = End ? FMath::Max<uintptr_t>(Function, End - 0x10) : 0; Site && Site + 5 <= End; ++Site)
-        {
-            if (*reinterpret_cast<const uint8_t*>(Site) == 0xB8 && *reinterpret_cast<const int32_t*>(Site + 1) == INDEX_NONE)
-            {
-                return true;
-            }
-        }
-        return false;
+        return -1;
     }
-#endif
+    const int32_t Displacement = *reinterpret_cast<const int32_t*>(Code + 6);
+    UObject* const Default = UFortMinigameItemListComponent::StaticClass()->GetDefaultObject(false);
+    void** const VTable = Default && Displacement > 0 && Displacement % 8 == 0 ? *reinterpret_cast<void***>(Default) : nullptr;
+    return VTable && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Displacement / 8])) ? Displacement / 8 : -1;
 }
+
+// AddItem's remains: whatever it runs, it ends in "mov eax, -1" and its epilogue.
+static bool EndsInIndexNone(uintptr_t Function)
+{
+    const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+    for (uintptr_t Site = End ? FMath::Max<uintptr_t>(Function, End - 0x10) : 0; Site && Site + 5 <= End; ++Site)
+    {
+        if (*reinterpret_cast<const uint8_t*>(Site) == 0xB8 && *reinterpret_cast<const int32_t*>(Site + 1) == INDEX_NONE)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
 
 void UFortMinigameItemListComponent::HookNatives()
 {

@@ -13,13 +13,10 @@
 #include "Containers/Map.h"
 #include "Containers/Set.h"
 
-namespace
-{
-    // The entries whose final score went to the leaderboard: (the minigame state, the entry's ReplicationID). A new
-    // game's entries are new ones (ResetMinigame empties PlayerArray, 6.21 0x1094840), with new ids.
-    TSet<TPair<const UObject*, int32_t>> RecordedEntries;
-    TWeakObjectPtr<UWorld> BoundWorld;
-}
+// The entries whose final score went to the leaderboard: (the minigame state, the entry's ReplicationID). A new
+// game's entries are new ones (ResetMinigame empties PlayerArray, 6.21 0x1094840), with new ids.
+static TSet<TPair<const UObject*, int32_t>> RecordedEntries;
+static TWeakObjectPtr<UWorld> BoundWorld;
 
 void AFortMinigameState::RecordFinalScores()
 {

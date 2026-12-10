@@ -16,15 +16,12 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogCapture, Log, All);
 
-namespace
-{
-    // ESmoothProgressState::DisabledByForceProgress.
-    constexpr uint8_t SmoothProgressDisabledByForceProgress = 1;
-    // Long enough for every client to have the progress it isn't to smooth.
-    constexpr float SnapCaptureProgressTime = 0.5f;
-    // The progress goes out in steps of a hundredth.
-    constexpr float ProgressSteps = 100.0f;
-}
+// ESmoothProgressState::DisabledByForceProgress.
+static constexpr uint8_t SmoothProgressDisabledByForceProgress = 1;
+// Long enough for every client to have the progress it isn't to smooth.
+static constexpr float SnapCaptureProgressTime = 0.5f;
+// The progress goes out in steps of a hundredth.
+static constexpr float ProgressSteps = 100.0f;
 
 bool UCaptureComponent::HasAuthority() const
 {

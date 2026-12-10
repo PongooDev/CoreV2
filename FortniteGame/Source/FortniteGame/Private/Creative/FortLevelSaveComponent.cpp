@@ -43,45 +43,45 @@
 
 #include <Windows.h>
 
+// The DSS app the islands are kept in: the game's own (7.00's app_name global, 0x512EDE0, set to "creative").
+static constexpr const wchar_t* CreativeAppName = L"creative";
+
+// Core's check for #866/#857 (11.00: a new island's settings machine and later prefabs' contents never spawned after a
+// default-record load): the island's record and the volume manager's spawn queue as the record is handed over, right
+// after, and on a 5 s FTimerManager timer. A record still first in the queue then never finished spawning.
+static void LogIslandApply(UFortLevelSaveComponent* Component, const wchar_t* Moment)
+{
+    AActor* const Owner = Component ? Component->GetOwner() : nullptr;
+    AFortVolume* const Volume = Cast<AFortVolume>(reinterpret_cast<UObject*>(Owner));
+    AFortVolumeManager* const Manager = Owner ? AFortVolumeManager::Get(Owner) : nullptr;
+    if (!Manager || Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
+    {
+        return;
+    }
+    const UObject* Record = Component->LevelRecord;
+    Log::Info(L"Creative: {}'s island {} {}: record {}, volume {} (VolumeState {}); the volume manager's record queue: {}",
+        *Component->AccountIdOfOwner.ToString(), *Component->DescribeLoadedIsland(), Moment,
+        Record ? *Record->GetName() : L"none", *Owner->GetName(), Volume ? static_cast<int32_t>(Volume->VolumeState) : -1,
+        *Manager->DescribeLevelRecordQueue());
+}
+
+static void LogIslandApplyLater(UFortLevelSaveComponent* Component)
+{
+    AActor* const Owner = Component ? Component->GetOwner() : nullptr;
+    UWorld* const World = Owner ? Owner->GetWorld() : nullptr;
+    if (!World || Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
+    {
+        return;
+    }
+    const FWeakObjectPtr WeakComponent(Component);
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakComponent]()
+    {
+        LogIslandApply(static_cast<UFortLevelSaveComponent*>(WeakComponent.Get()), L"5 s after its record was applied");
+    }), 5.0f, false);
+}
 namespace
 {
-    // The DSS app the islands are kept in: the game's own (7.00's app_name global, 0x512EDE0, set to "creative").
-    constexpr const wchar_t* CreativeAppName = L"creative";
-
-    // Core's check for #866/#857 (11.00: a new island's settings machine and later prefabs' contents never spawned after a
-    // default-record load): the island's record and the volume manager's spawn queue as the record is handed over, right
-    // after, and on a 5 s FTimerManager timer. A record still first in the queue then never finished spawning.
-    void LogIslandApply(UFortLevelSaveComponent* Component, const wchar_t* Moment)
-    {
-        AActor* const Owner = Component ? Component->GetOwner() : nullptr;
-        AFortVolume* const Volume = Cast<AFortVolume>(reinterpret_cast<UObject*>(Owner));
-        AFortVolumeManager* const Manager = Owner ? AFortVolumeManager::Get(Owner) : nullptr;
-        if (!Manager || Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
-        {
-            return;
-        }
-        const UObject* Record = Component->LevelRecord;
-        Log::Info(L"Creative: {}'s island {} {}: record {}, volume {} (VolumeState {}); the volume manager's record queue: {}",
-            *Component->AccountIdOfOwner.ToString(), *Component->DescribeLoadedIsland(), Moment,
-            Record ? *Record->GetName() : L"none", *Owner->GetName(), Volume ? static_cast<int32_t>(Volume->VolumeState) : -1,
-            *Manager->DescribeLevelRecordQueue());
-    }
-
-    void LogIslandApplyLater(UFortLevelSaveComponent* Component)
-    {
-        AActor* const Owner = Component ? Component->GetOwner() : nullptr;
-        UWorld* const World = Owner ? Owner->GetWorld() : nullptr;
-        if (!World || Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
-        {
-            return;
-        }
-        const FWeakObjectPtr WeakComponent(Component);
-        FTimerHandle Handle;
-        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakComponent]()
-        {
-            LogIslandApply(static_cast<UFortLevelSaveComponent*>(WeakComponent.Get()), L"5 s after its record was applied");
-        }), 5.0f, false);
-    }
 
     // An FAsyncTaskResult (the island steps' delegates take it as their one parameter), built and destroyed through its
     // script struct.
@@ -115,14 +115,14 @@ namespace
     private:
         TArray<uint8_t> Storage;
     };
+}
 
-    void CallNoParams(UObject* Object, UFunction* Function)
+static void CallNoParams(UObject* Object, UFunction* Function)
+{
+    Reflection::FParams Params(Function, true);
+    if (Object && Function)
     {
-        Reflection::FParams Params(Function, true);
-        if (Object && Function)
-        {
-            Params.Call(Object);
-        }
+        Params.Call(Object);
     }
 }
 
@@ -176,108 +176,105 @@ FText UFortCreativeRealEstatePlotItem::GetIslandDisplayName() const
     return UKismetTextLibrary::Conv_StringToText(Name);
 }
 
-namespace
+// The header ULevelSaveRecord::ReadFromArchive (11.10 CL-9901083 0x18BF4A0, 11.31 0x1B47B60; the header itself
+// 11.10 0x18C7BB0, 11.31 0x1B51250, 11.40 0x1BC1200) reads before the record: PackageName (an FName, loaded as an
+// FString), int16 SaveVersion, int32 bCompressed, from SaveVersion 14 an FString (record +0x268 on 11.31/11.40; empty
+// in the 11.3x files seen, #983), then the record's bytes as a TArray<uint8>, a compressed block (PACKAGE_FILE_TAG
+// 0x9E2A83C1 first) when bCompressed. The build's own version is what its constructor gives SaveVersion (11.31
+// 0x1B2AE10: 15), so the class default's SaveVersion; 11.40's reader refuses a newer file itself, an older build has
+// no reader for the newer header and would take the FString's length as the array's. ReadFromArchive never checks
+// the archive's error before it decompresses: a file whose header doesn't read (a bad name length, a negative or too
+// long array) leaves the array empty, and FArchiveLoadCompressedProxy reads the block's tag from a null pointer (#980,
+// 11.10: memcpy from 0x0 under ReadFromBuffer). Epic's DSS only ever served the game files its own servers wrote;
+// Core-Backend serves whatever an island's file holds. Empty when the header reads, else what's wrong with it.
+static FString DescribeLevelRecordHeaderProblem(const TArray<uint8_t>& Bytes, int16_t BuildSaveVersion)
 {
-    // The header ULevelSaveRecord::ReadFromArchive (11.10 CL-9901083 0x18BF4A0, 11.31 0x1B47B60; the header itself
-    // 11.10 0x18C7BB0, 11.31 0x1B51250, 11.40 0x1BC1200) reads before the record: PackageName (an FName, loaded as an
-    // FString), int16 SaveVersion, int32 bCompressed, from SaveVersion 14 an FString (record +0x268 on 11.31/11.40; empty
-    // in the 11.3x files seen, #983), then the record's bytes as a TArray<uint8>, a compressed block (PACKAGE_FILE_TAG
-    // 0x9E2A83C1 first) when bCompressed. The build's own version is what its constructor gives SaveVersion (11.31
-    // 0x1B2AE10: 15), so the class default's SaveVersion; 11.40's reader refuses a newer file itself, an older build has
-    // no reader for the newer header and would take the FString's length as the array's. ReadFromArchive never checks
-    // the archive's error before it decompresses: a file whose header doesn't read (a bad name length, a negative or too
-    // long array) leaves the array empty, and FArchiveLoadCompressedProxy reads the block's tag from a null pointer (#980,
-    // 11.10: memcpy from 0x0 under ReadFromBuffer). Epic's DSS only ever served the game files its own servers wrote;
-    // Core-Backend serves whatever an island's file holds. Empty when the header reads, else what's wrong with it.
-    FString DescribeLevelRecordHeaderProblem(const TArray<uint8_t>& Bytes, int16_t BuildSaveVersion)
+    const int32_t Size = Bytes.Num();
+    int32_t At = 0;
+    const auto ReadInt32 = [&Bytes, Size, &At](int32_t& Out)
     {
-        const int32_t Size = Bytes.Num();
-        int32_t At = 0;
-        const auto ReadInt32 = [&Bytes, Size, &At](int32_t& Out)
+        if (Size - At < static_cast<int32_t>(sizeof(int32_t)))
         {
-            if (Size - At < static_cast<int32_t>(sizeof(int32_t)))
-            {
-                return false;
-            }
-            FMemory::Memcpy(&Out, Bytes.GetData() + At, sizeof(int32_t));
-            At += sizeof(int32_t);
-            return true;
-        };
-
-        int32_t NameLength = 0;
-        if (!ReadInt32(NameLength))
-        {
-            return L"too short for a record header";
+            return false;
         }
-        // An FString: ANSI with its terminator when positive, UTF-16 when negative.
-        const auto SkipString = [&Bytes, Size, &At](int32_t Length, const wchar_t* What) -> FString
+        FMemory::Memcpy(&Out, Bytes.GetData() + At, sizeof(int32_t));
+        At += sizeof(int32_t);
+        return true;
+    };
+
+    int32_t NameLength = 0;
+    if (!ReadInt32(NameLength))
+    {
+        return L"too short for a record header";
+    }
+    // An FString: ANSI with its terminator when positive, UTF-16 when negative.
+    const auto SkipString = [&Bytes, Size, &At](int32_t Length, const wchar_t* What) -> FString
+    {
+        constexpr int32_t MaxLength = 1024;
+        if (Length < -MaxLength || Length > MaxLength)
         {
-            constexpr int32_t MaxLength = 1024;
-            if (Length < -MaxLength || Length > MaxLength)
-            {
-                return FString::Printf(TEXT("its %s's length %d isn't a string's"), What, Length);
-            }
-            const int32_t StringBytes = Length < 0 ? -Length * static_cast<int32_t>(sizeof(char16_t)) : Length;
-            if (Size - At < StringBytes)
-            {
-                return FString::Printf(TEXT("its %s (%d bytes) runs past the file"), What, StringBytes);
-            }
-            if (StringBytes > 0 && (Bytes[At + StringBytes - 1] != 0 || (Length < 0 && Bytes[At + StringBytes - 2] != 0)))
-            {
-                return FString::Printf(TEXT("its %s has no terminator"), What);
-            }
-            At += StringBytes;
-            return FString();
-        };
-        if (FString Problem = SkipString(NameLength, L"record name"); !Problem.IsEmpty())
+            return FString::Printf(TEXT("its %s's length %d isn't a string's"), What, Length);
+        }
+        const int32_t StringBytes = Length < 0 ? -Length * static_cast<int32_t>(sizeof(char16_t)) : Length;
+        if (Size - At < StringBytes)
+        {
+            return FString::Printf(TEXT("its %s (%d bytes) runs past the file"), What, StringBytes);
+        }
+        if (StringBytes > 0 && (Bytes[At + StringBytes - 1] != 0 || (Length < 0 && Bytes[At + StringBytes - 2] != 0)))
+        {
+            return FString::Printf(TEXT("its %s has no terminator"), What);
+        }
+        At += StringBytes;
+        return FString();
+    };
+    if (FString Problem = SkipString(NameLength, L"record name"); !Problem.IsEmpty())
+    {
+        return Problem;
+    }
+
+    if (Size - At < static_cast<int32_t>(sizeof(int16_t)))
+    {
+        return L"it ends before its SaveVersion";
+    }
+    int16_t SaveVersion = 0;
+    FMemory::Memcpy(&SaveVersion, Bytes.GetData() + At, sizeof(int16_t));
+    At += sizeof(int16_t);
+    if (BuildSaveVersion > 0 && SaveVersion > BuildSaveVersion)
+    {
+        return FString::Printf(TEXT("it was saved by a newer build, SaveVersion %d; this build reads up to %d"), SaveVersion, BuildSaveVersion);
+    }
+    int32_t bCompressed = 0;
+    if (!ReadInt32(bCompressed))
+    {
+        return L"it ends before its record's data";
+    }
+    if (SaveVersion >= 14)
+    {
+        int32_t StringLength = 0;
+        if (!ReadInt32(StringLength))
+        {
+            return L"it ends before its record's data";
+        }
+        if (FString Problem = SkipString(StringLength, L"header string"); !Problem.IsEmpty())
         {
             return Problem;
         }
-
-        if (Size - At < static_cast<int32_t>(sizeof(int16_t)))
-        {
-            return L"it ends before its SaveVersion";
-        }
-        int16_t SaveVersion = 0;
-        FMemory::Memcpy(&SaveVersion, Bytes.GetData() + At, sizeof(int16_t));
-        At += sizeof(int16_t);
-        if (BuildSaveVersion > 0 && SaveVersion > BuildSaveVersion)
-        {
-            return FString::Printf(TEXT("it was saved by a newer build, SaveVersion %d; this build reads up to %d"), SaveVersion, BuildSaveVersion);
-        }
-        int32_t bCompressed = 0;
-        if (!ReadInt32(bCompressed))
-        {
-            return L"it ends before its record's data";
-        }
-        if (SaveVersion >= 14)
-        {
-            int32_t StringLength = 0;
-            if (!ReadInt32(StringLength))
-            {
-                return L"it ends before its record's data";
-            }
-            if (FString Problem = SkipString(StringLength, L"header string"); !Problem.IsEmpty())
-            {
-                return Problem;
-            }
-        }
-        int32_t DataSize = 0;
-        if (!ReadInt32(DataSize))
-        {
-            return L"it ends before its record's data";
-        }
-        if (DataSize < 0 || DataSize > Size - At)
-        {
-            return FString::Printf(TEXT("its record's data size %d doesn't fit the %d bytes after the header"), DataSize, Size - At);
-        }
-        constexpr uint8_t PackageFileTag[] = { 0xC1, 0x83, 0x2A, 0x9E };
-        if (bCompressed != 0 && (DataSize < 8 || FMemory::Memcmp(Bytes.GetData() + At, PackageFileTag, sizeof(PackageFileTag)) != 0))
-        {
-            return FString::Printf(TEXT("its compressed record (%d bytes) doesn't start with a compressed block"), DataSize);
-        }
-        return FString();
     }
+    int32_t DataSize = 0;
+    if (!ReadInt32(DataSize))
+    {
+        return L"it ends before its record's data";
+    }
+    if (DataSize < 0 || DataSize > Size - At)
+    {
+        return FString::Printf(TEXT("its record's data size %d doesn't fit the %d bytes after the header"), DataSize, Size - At);
+    }
+    constexpr uint8_t PackageFileTag[] = { 0xC1, 0x83, 0x2A, 0x9E };
+    if (bCompressed != 0 && (DataSize < 8 || FMemory::Memcmp(Bytes.GetData() + At, PackageFileTag, sizeof(PackageFileTag)) != 0))
+    {
+        return FString::Printf(TEXT("its compressed record (%d bytes) doesn't start with a compressed block"), DataSize);
+    }
+    return FString();
 }
 
 bool ULevelSaveRecord::ReadFromBuffer(const TArray<uint8_t>& Bytes)
@@ -567,93 +564,90 @@ FString UFortLevelSaveComponent::GetCheckpointFileName() const
     return FString::Printf(TEXT("islands/personal/%s/%s.checkpoint.island"), *Owner.ToString(), *Plot->GetItemId());
 }
 
-namespace
+// The components whose link is being asked for (the restored load): the queue is empty while its last step runs.
+static TSet<const UFortLevelSaveComponent*> PendingLinkQueries;
+
+static void BroadcastResult(const FMulticastScriptDelegate& Delegate, bool bSucceeded, const FString& ErrorCode)
 {
-    // The components whose link is being asked for (the restored load): the queue is empty while its last step runs.
-    TSet<const UFortLevelSaveComponent*> PendingLinkQueries;
-
-    void BroadcastResult(const FMulticastScriptDelegate& Delegate, bool bSucceeded, const FString& ErrorCode)
+    FAsyncTaskResultStorage Result(bSucceeded, ErrorCode);
+    if (Result.IsValid())
     {
-        FAsyncTaskResultStorage Result(bSucceeded, ErrorCode);
-        if (Result.IsValid())
+        Delegate.ProcessMulticastDelegate(&Result.Get());
+    }
+}
+
+// The first "Name": "..." of a JSON object, unescaped (BackendRequest::JsonField leaves a string's escapes in and ends
+// it at an escaped quote).
+static FString LinkText(const FString& Json, const wchar_t* Name)
+{
+    int32_t At = Json.Find(*FString::Printf(TEXT("\"%s\":"), Name), ESearchCase::CaseSensitive);
+    if (At >= 0)
+    {
+        for (At += static_cast<int32_t>(wcslen(Name)) + 3; At < Json.Len() && (Json[At] == L' ' || Json[At] == L'\t' || Json[At] == L'\r' || Json[At] == L'\n'); ++At)
         {
-            Delegate.ProcessMulticastDelegate(&Result.Get());
         }
     }
-
-    // The first "Name": "..." of a JSON object, unescaped (BackendRequest::JsonField leaves a string's escapes in and ends
-    // it at an escaped quote).
-    FString LinkText(const FString& Json, const wchar_t* Name)
+    if (At < 0 || At >= Json.Len() || Json[At] != L'"')
     {
-        int32_t At = Json.Find(*FString::Printf(TEXT("\"%s\":"), Name), ESearchCase::CaseSensitive);
-        if (At >= 0)
-        {
-            for (At += static_cast<int32_t>(wcslen(Name)) + 3; At < Json.Len() && (Json[At] == L' ' || Json[At] == L'\t' || Json[At] == L'\r' || Json[At] == L'\n'); ++At)
-            {
-            }
-        }
-        if (At < 0 || At >= Json.Len() || Json[At] != L'"')
-        {
-            return FString();
-        }
-        FString Text;
-        for (++At; At < Json.Len() && Json[At] != L'"'; ++At)
-        {
-            if (Json[At] != L'\\' || At + 1 >= Json.Len())
-            {
-                Text.AppendChar(Json[At]);
-                continue;
-            }
-            const wchar_t Escape = Json[++At];
-            if (Escape == L'u' && At + 4 < Json.Len())
-            {
-                Text.AppendChar(static_cast<wchar_t>(FCString::Strtoi(*Json.Mid(At + 1, 4), nullptr, 16)));
-                At += 4;
-            }
-            else
-            {
-                Text.AppendChar(Escape == L'n' ? L'\n' : Escape == L't' ? L'\t' : Escape == L'r' ? L'\r' : Escape);
-            }
-        }
-        return Text;
+        return FString();
     }
-
-    // The links service's path of a code, which may name a version ("1234-5678-9012?v=3", 11.01 0x1758AE0); empty for
-    // anything else a client sent.
-    FString LinkPath(const FString& Mnemonic)
+    FString Text;
+    for (++At; At < Json.Len() && Json[At] != L'"'; ++At)
     {
-        FString Code = Mnemonic;
-        FString Version;
-        Mnemonic.Split(L"?v=", &Code, &Version);
-        bool bValid = !Code.IsEmpty() && Code.Len() <= 64 && Version.Len() <= 9;
-        for (int32_t Index = 0; bValid && Index < Code.Len(); ++Index)
+        if (Json[At] != L'\\' || At + 1 >= Json.Len())
         {
-            const wchar_t Character = (*Code)[Index];
-            bValid = Character < 0x80 && (FChar::IsAlnum(Character) || Character == L'-' || Character == L'_');
+            Text.AppendChar(Json[At]);
+            continue;
         }
-        for (int32_t Index = 0; bValid && Index < Version.Len(); ++Index)
+        const wchar_t Escape = Json[++At];
+        if (Escape == L'u' && At + 4 < Json.Len())
         {
-            bValid = (*Version)[Index] >= L'0' && (*Version)[Index] <= L'9';
+            Text.AppendChar(static_cast<wchar_t>(FCString::Strtoi(*Json.Mid(At + 1, 4), nullptr, 16)));
+            At += 4;
         }
-        return !bValid ? FString() : Version.IsEmpty() ? FString::Printf(L"/links/api/fn/mnemonic/%s", *Code)
-            : FString::Printf(L"/links/api/fn/mnemonic/%s?v=%s", *Code, *Version);
+        else
+        {
+            Text.AppendChar(Escape == L'n' ? L'\n' : Escape == L't' ? L'\t' : Escape == L'r' ? L'\r' : Escape);
+        }
     }
+    return Text;
+}
 
-    // The plot template a link's islandType names ("CreativePlot:temperate_medium"), from the asset manager.
-    UFortCreativeRealEstatePlotItemDefinition* FindPlotDefinition(const FString& IslandType)
+// The links service's path of a code, which may name a version ("1234-5678-9012?v=3", 11.01 0x1758AE0); empty for
+// anything else a client sent.
+static FString LinkPath(const FString& Mnemonic)
+{
+    FString Code = Mnemonic;
+    FString Version;
+    Mnemonic.Split(L"?v=", &Code, &Version);
+    bool bValid = !Code.IsEmpty() && Code.Len() <= 64 && Version.Len() <= 9;
+    for (int32_t Index = 0; bValid && Index < Code.Len(); ++Index)
     {
-        FString Type;
-        FString Name;
-        if (!UFortCreativeRealEstatePlotItemDefinition::StaticClass() || !IslandType.Split(L":", &Type, &Name))
-        {
-            return nullptr;
-        }
-        FPrimaryAssetId AssetId;
-        AssetId.PrimaryAssetType.Name = FName(*Type);
-        AssetId.PrimaryAssetName = FName(*Name);
-        const FString Path = UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(AssetId);
-        return Path.IsEmpty() ? nullptr : Cast<UFortCreativeRealEstatePlotItemDefinition>(LoadObject<UObject>(nullptr, *Path));
+        const wchar_t Character = (*Code)[Index];
+        bValid = Character < 0x80 && (FChar::IsAlnum(Character) || Character == L'-' || Character == L'_');
     }
+    for (int32_t Index = 0; bValid && Index < Version.Len(); ++Index)
+    {
+        bValid = (*Version)[Index] >= L'0' && (*Version)[Index] <= L'9';
+    }
+    return !bValid ? FString() : Version.IsEmpty() ? FString::Printf(L"/links/api/fn/mnemonic/%s", *Code)
+        : FString::Printf(L"/links/api/fn/mnemonic/%s?v=%s", *Code, *Version);
+}
+
+// The plot template a link's islandType names ("CreativePlot:temperate_medium"), from the asset manager.
+static UFortCreativeRealEstatePlotItemDefinition* FindPlotDefinition(const FString& IslandType)
+{
+    FString Type;
+    FString Name;
+    if (!UFortCreativeRealEstatePlotItemDefinition::StaticClass() || !IslandType.Split(L":", &Type, &Name))
+    {
+        return nullptr;
+    }
+    FPrimaryAssetId AssetId;
+    AssetId.PrimaryAssetType.Name = FName(*Type);
+    AssetId.PrimaryAssetName = FName(*Name);
+    const FString Path = UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(AssetId);
+    return Path.IsEmpty() ? nullptr : Cast<UFortCreativeRealEstatePlotItemDefinition>(LoadObject<UObject>(nullptr, *Path));
 }
 
 void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserId, const FString& Mnemonic)
@@ -1496,18 +1490,15 @@ void UFortLevelSaveComponent::ResetIslandSettings()
     }
 }
 
-namespace
-{
-    // Core's native on UFortLevelSaveComponent with FinishSpawningDelegate's signature.
-    UFunction* RecordSpawnedHandler = nullptr;
+// Core's native on UFortLevelSaveComponent with FinishSpawningDelegate's signature.
+static UFunction* RecordSpawnedHandler = nullptr;
 
-    DEFINE_FUNCTION(ExecHandleRecordSpawned)
-    {
-        P_FINISH;
-        P_NATIVE_BEGIN;
-        static_cast<UFortLevelSaveComponent*>(Context)->HandleRecordSpawned();
-        P_NATIVE_END;
-    }
+static DEFINE_FUNCTION(ExecHandleRecordSpawned)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortLevelSaveComponent*>(Context)->HandleRecordSpawned();
+    P_NATIVE_END;
 }
 
 void UFortLevelSaveComponent::BindRecordSpawned()
@@ -1634,53 +1625,50 @@ void UFortLevelSaveComponent::ResetLevelRecord()
     }
 }
 
-namespace
+// Core's native on UFortLevelSaveComponent with OnFinishedReadingCloudFiles' signature (HandleRestrictedPlotLoaded).
+static UFunction* RestrictedPlotLoadedHandler = nullptr;
+// The featured island spaces with no restricted load to wait for whose fallback is already queued: the playlist's
+// levels each tell when they are shown.
+static TSet<const UFortLevelSaveComponent*> FeaturedFallbacksQueued;
+
+static DEFINE_FUNCTION(ExecHandleRestrictedPlotLoaded)
 {
-    // Core's native on UFortLevelSaveComponent with OnFinishedReadingCloudFiles' signature (HandleRestrictedPlotLoaded).
-    UFunction* RestrictedPlotLoadedHandler = nullptr;
-    // The featured island spaces with no restricted load to wait for whose fallback is already queued: the playlist's
-    // levels each tell when they are shown.
-    TSet<const UFortLevelSaveComponent*> FeaturedFallbacksQueued;
-
-    DEFINE_FUNCTION(ExecHandleRestrictedPlotLoaded)
+    bool bSucceeded = false;
+    FString ErrorCode;
+    uint8_t* const Locals = Natives::FFrame_Locals >= 0 ? P_STACK.Locals : nullptr;
+    for (const UProperty* Field = Locals && RestrictedPlotLoadedHandler ? RestrictedPlotLoadedHandler->GetChildProperties() : nullptr; Field; Field = Field->Next)
     {
-        bool bSucceeded = false;
-        FString ErrorCode;
-        uint8_t* const Locals = Natives::FFrame_Locals >= 0 ? P_STACK.Locals : nullptr;
-        for (const UProperty* Field = Locals && RestrictedPlotLoadedHandler ? RestrictedPlotLoadedHandler->GetChildProperties() : nullptr; Field; Field = Field->Next)
+        if (!Field->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
         {
-            if (!Field->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
-            {
-                continue;
-            }
-            const UStructProperty* Property = reinterpret_cast<const UStructProperty*>(Field);
-            UScriptStruct* Struct = Property->Struct;
-            const UProperty* Succeeded = Struct ? Struct->FindPropertyByName(FName(L"bSucceeded", FNAME_Find)) : nullptr;
-            const UProperty* Code = Struct ? Struct->FindPropertyByName(FName(L"ErrorCode", FNAME_Find)) : nullptr;
-            const uint8_t* const Result = Locals + Property->GetOffset_ForInternal();
-            bSucceeded = Succeeded && *(Result + Succeeded->GetOffset_ForInternal()) != 0;
-            if (Code)
-            {
-                ErrorCode = *reinterpret_cast<const FString*>(Result + Code->GetOffset_ForInternal());
-            }
-            break;
+            continue;
         }
-        P_FINISH;
-        P_NATIVE_BEGIN;
-        static_cast<UFortLevelSaveComponent*>(Context)->HandleRestrictedPlotLoaded(bSucceeded, ErrorCode);
-        P_NATIVE_END;
+        const UStructProperty* Property = reinterpret_cast<const UStructProperty*>(Field);
+        UScriptStruct* Struct = Property->Struct;
+        const UProperty* Succeeded = Struct ? Struct->FindPropertyByName(FName(L"bSucceeded", FNAME_Find)) : nullptr;
+        const UProperty* Code = Struct ? Struct->FindPropertyByName(FName(L"ErrorCode", FNAME_Find)) : nullptr;
+        const uint8_t* const Result = Locals + Property->GetOffset_ForInternal();
+        bSucceeded = Succeeded && *(Result + Succeeded->GetOffset_ForInternal()) != 0;
+        if (Code)
+        {
+            ErrorCode = *reinterpret_cast<const FString*>(Result + Code->GetOffset_ForInternal());
+        }
+        break;
     }
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortLevelSaveComponent*>(Context)->HandleRestrictedPlotLoaded(bSucceeded, ErrorCode);
+    P_NATIVE_END;
+}
 
-    const TArray<FString>* FeaturedCodes()
+static const TArray<FString>* FeaturedCodes()
+{
+    UFortRuntimeOptions* Options = UFortRuntimeOptions::HasCuratedLinkCodes() ? UFortRuntimeOptions::GetMutable() : nullptr;
+    if (!Options)
     {
-        UFortRuntimeOptions* Options = UFortRuntimeOptions::HasCuratedLinkCodes() ? UFortRuntimeOptions::GetMutable() : nullptr;
-        if (!Options)
-        {
-            return nullptr;
-        }
-        TArray<FString>& Codes = Options->CuratedLinkCodes;
-        return &Codes;
+        return nullptr;
     }
+    TArray<FString>& Codes = Options->CuratedLinkCodes;
+    return &Codes;
 }
 
 bool UFortLevelSaveComponent::UsesCuratedHubDefault() const

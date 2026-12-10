@@ -5,9 +5,18 @@
 
 FString UProperty::GetCPPType(FString* ExtendedTypeText, uint32_t CPPExportFlags) const
 {
+    static bool bResolveTried = false;
+    if (Natives::UProperty_GetCPPTypeIndex < 0 && !bResolveTried)
+    {
+        bResolveTried = true;
+        Finder::ResolvePropertyCPPType();
+    }
+
+    // Without the slot there is nothing safe to call: slot -1 is the vtable's RTTI pointer, which the 12.10 console's
+    // autocomplete list executed (#1044). The caller then gets the empty type Epic's PURE_VIRTUAL body would return.
     if (Natives::UProperty_GetCPPTypeIndex < 0)
     {
-        Finder::ResolvePropertyCPPType();
+        return FString();
     }
 
     using FGetCPPType = FString* (*)(const UProperty* This, FString* Result, FString* ExtendedTypeText, uint32_t CPPExportFlags);

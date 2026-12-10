@@ -7348,10 +7348,12 @@ bool Finder::ResolvePropertyCPPType()
 
     // 12.10 (UE 4.25 FProperty): properties are FFields, with no CDO. FProperty::GetCPPType's PURE_VIRTUAL body
     // (12.10 0x13936B0) fills the slot in FProperty's vtable and its abstract children's (0x5A07028, 0x5A07310,
-    // 0x6320A90, slot 0xC); the vtables start where the run of code pointers before the slot does.
+    // 0x6320A90, slot 0xC); the vtables start where the run of code pointers before the slot does. The build has no
+    // RTTI pointer before a vtable, so a walk can run on into code pointers stored just before it: 0x6320A90's walk
+    // reads 0xF (#1044), so the index most of the vtables agree on wins.
     if (Natives::UProperty_GetCPPTypeIndex < 0 && ObjectLayout::Current.bFieldProperties)
     {
-        int32_t Agreed = -1;
+        TMap<int32_t, int32_t> Votes;
         for (void** Slot : Finder::ReadOnlySlotsHolding(FunctionOf(L"FProperty::GetCPPType")))
         {
             int32_t Index = 0;
@@ -7359,14 +7361,28 @@ bool Finder::ResolvePropertyCPPType()
             {
                 ++Index;
             }
-            if (Index == 0x40 || (Agreed >= 0 && Agreed != Index))
+            if (Index < 0x40)
             {
-                Agreed = -1;
-                break;
+                ++Votes.FindOrAdd(Index);
             }
-            Agreed = Index;
         }
-        Natives::UProperty_GetCPPTypeIndex = Agreed;
+        int32_t Best = -1;
+        int32_t BestVotes = 0;
+        bool bTied = false;
+        for (const TPair<int32_t, int32_t>& Vote : Votes)
+        {
+            if (Vote.Value > BestVotes)
+            {
+                Best = Vote.Key;
+                BestVotes = Vote.Value;
+                bTied = false;
+            }
+            else if (Vote.Value == BestVotes)
+            {
+                bTied = true;
+            }
+        }
+        Natives::UProperty_GetCPPTypeIndex = (BestVotes >= 2 && !bTied) ? Best : -1;
     }
 
     if (Natives::UProperty_GetCPPTypeIndex < 0)

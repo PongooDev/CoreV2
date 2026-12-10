@@ -21,88 +21,85 @@
 #include <cstring>
 #include <new>
 
-namespace
+static constexpr size_t GoalItemSize = 0x20;
+static constexpr size_t GoalInfoSize = 0x18;
+
+static AFortAIController* QueryController(void* QueryInstance, APawn*& OutPawn)
 {
-    constexpr size_t GoalItemSize = 0x20;
-    constexpr size_t GoalInfoSize = 0x18;
-
-    AFortAIController* QueryController(void* QueryInstance, APawn*& OutPawn)
+    OutPawn = nullptr;
+    if (Natives::FEnvQueryInstance_Owner < 0)
     {
-        OutPawn = nullptr;
-        if (Natives::FEnvQueryInstance_Owner < 0)
-        {
-            return nullptr;
-        }
-        const FWeakObjectPtr& OwnerPtr = *reinterpret_cast<const FWeakObjectPtr*>(static_cast<uint8_t*>(QueryInstance) + Natives::FEnvQueryInstance_Owner);
-        OutPawn = Cast<APawn>(OwnerPtr.Get());
-        return OutPawn ? Cast<AFortAIController>(reinterpret_cast<UObject*>(static_cast<AController*>(OutPawn->Controller))) : nullptr;
+        return nullptr;
+    }
+    const FWeakObjectPtr& OwnerPtr = *reinterpret_cast<const FWeakObjectPtr*>(static_cast<uint8_t*>(QueryInstance) + Natives::FEnvQueryInstance_Owner);
+    OutPawn = Cast<APawn>(OwnerPtr.Get());
+    return OutPawn ? Cast<AFortAIController>(reinterpret_cast<UObject*>(static_cast<AController*>(OutPawn->Controller))) : nullptr;
+}
+
+static void AddGoalItem(void* QueryInstance, AActor* Actor, UObject* Assignment, const uint8_t* GoalInfo)
+{
+    uint8_t* Instance = static_cast<uint8_t*>(QueryInstance);
+    if (*reinterpret_cast<const uint16_t*>(Instance + Natives::FEnvQueryInstance_ValueSize) < GoalItemSize)
+    {
+        return;
     }
 
-    void AddGoalItem(void* QueryInstance, AActor* Actor, UObject* Assignment, const uint8_t* GoalInfo)
+    const uint64_t Item = Natives::FEnvQueryInstance_AddItemData(QueryInstance, FWeakObjectPtr(reinterpret_cast<UObject*>(Actor)));
+    const uint32_t DataOffset = static_cast<uint32_t>(Item >> 32) & 0x7FFFFFFF;
+    uint8_t* Data = *reinterpret_cast<uint8_t**>(Instance + Natives::FEnvQueryInstance_RawData) + DataOffset;
+    if (GoalInfo)
     {
-        uint8_t* Instance = static_cast<uint8_t*>(QueryInstance);
-        if (*reinterpret_cast<const uint16_t*>(Instance + Natives::FEnvQueryInstance_ValueSize) < GoalItemSize)
-        {
-            return;
-        }
-
-        const uint64_t Item = Natives::FEnvQueryInstance_AddItemData(QueryInstance, FWeakObjectPtr(reinterpret_cast<UObject*>(Actor)));
-        const uint32_t DataOffset = static_cast<uint32_t>(Item >> 32) & 0x7FFFFFFF;
-        uint8_t* Data = *reinterpret_cast<uint8_t**>(Instance + Natives::FEnvQueryInstance_RawData) + DataOffset;
-        if (GoalInfo)
-        {
-            FMemory::Memcpy(Data, GoalInfo, GoalInfoSize);
-        }
-        else
-        {
-            const FVector InvalidLocation(FLT_MAX, FLT_MAX, FLT_MAX);
-            FMemory::Memcpy(Data + 8, &InvalidLocation, sizeof(FVector));
-        }
-        if (Assignment)
-        {
-            new (Data + GoalInfoSize) FWeakObjectPtr(Assignment);
-        }
+        FMemory::Memcpy(Data, GoalInfo, GoalInfoSize);
     }
-
-    bool HasValidGoal(const uint8_t* GoalInfo)
+    else
     {
-        if (reinterpret_cast<const FWeakObjectPtr*>(GoalInfo)->Get())
-        {
-            return true;
-        }
-        const FVector& Location = *reinterpret_cast<const FVector*>(GoalInfo + 8);
-        return Location.X != FLT_MAX || Location.Y != FLT_MAX || Location.Z != FLT_MAX;
+        const FVector InvalidLocation(FLT_MAX, FLT_MAX, FLT_MAX);
+        FMemory::Memcpy(Data + 8, &InvalidLocation, sizeof(FVector));
     }
-
-    // Core's diagnostics (#406): what a pawn class's goal queries got from an assignment, once per pawn class, assignment
-    // and outcome, so a match log shows why an AI that sleeps had no goal to pick.
-    void LogAssignmentGoals(const APawn* Pawn, const FFortAIAssignmentIdentifier& Identifier, const wchar_t* Outcome, int32_t Usable, int32_t Total)
+    if (Assignment)
     {
-        static TSet<FString> Logged;
-        const FString PawnClass = Pawn ? reinterpret_cast<const UObject*>(Pawn)->GetClass()->GetName() : FString(L"none");
-        const FString Assignment = FString::Printf(L"%s, team %s", Identifier.AssignmentType.ToString().c_str(), Identifier.AssignmentTeam.ToString().c_str());
-        bool bLogged = true;
-        if (Logged.Num() < 200)
-        {
-            Logged.Add(PawnClass + L"|" + Assignment + L"|" + Outcome, &bLogged);
-        }
-        if (!bLogged)
-        {
-            Log::Info(L"UFortQueryGenerator_SpecificAssignmentGoals: {}'s goal query, assignment ({}): {}, {} of {} goals usable", *PawnClass, *Assignment, Outcome, Usable, Total);
-        }
+        new (Data + GoalInfoSize) FWeakObjectPtr(Assignment);
     }
+}
 
-    TArray<AActor*> PerceivedHostileActors(AFortAIController* Controller)
+static bool HasValidGoal(const uint8_t* GoalInfo)
+{
+    if (reinterpret_cast<const FWeakObjectPtr*>(GoalInfo)->Get())
     {
-        UObject* Perception = Controller->PerceptionComponent;
-        UFunction* Function = Perception ? Perception->FindFunction(FName(L"GetPerceivedHostileActors", FNAME_Find)) : nullptr;
-        if (!Function)
-        {
-            return {};
-        }
-        Reflection::FParams Params(Function, true);
-        return Params.Call(Perception) ? Params.Take<TArray<AActor*>>(L"OutActors") : TArray<AActor*>();
+        return true;
     }
+    const FVector& Location = *reinterpret_cast<const FVector*>(GoalInfo + 8);
+    return Location.X != FLT_MAX || Location.Y != FLT_MAX || Location.Z != FLT_MAX;
+}
+
+// Core's diagnostics (#406): what a pawn class's goal queries got from an assignment, once per pawn class, assignment
+// and outcome, so a match log shows why an AI that sleeps had no goal to pick.
+static void LogAssignmentGoals(const APawn* Pawn, const FFortAIAssignmentIdentifier& Identifier, const wchar_t* Outcome, int32_t Usable, int32_t Total)
+{
+    static TSet<FString> Logged;
+    const FString PawnClass = Pawn ? reinterpret_cast<const UObject*>(Pawn)->GetClass()->GetName() : FString(L"none");
+    const FString Assignment = FString::Printf(L"%s, team %s", Identifier.AssignmentType.ToString().c_str(), Identifier.AssignmentTeam.ToString().c_str());
+    bool bLogged = true;
+    if (Logged.Num() < 200)
+    {
+        Logged.Add(PawnClass + L"|" + Assignment + L"|" + Outcome, &bLogged);
+    }
+    if (!bLogged)
+    {
+        Log::Info(L"UFortQueryGenerator_SpecificAssignmentGoals: {}'s goal query, assignment ({}): {}, {} of {} goals usable", *PawnClass, *Assignment, Outcome, Usable, Total);
+    }
+}
+
+static TArray<AActor*> PerceivedHostileActors(AFortAIController* Controller)
+{
+    UObject* Perception = Controller->PerceptionComponent;
+    UFunction* Function = Perception ? Perception->FindFunction(FName(L"GetPerceivedHostileActors", FNAME_Find)) : nullptr;
+    if (!Function)
+    {
+        return {};
+    }
+    Reflection::FParams Params(Function, true);
+    return Params.Call(Perception) ? Params.Take<TArray<AActor*>>(L"OutActors") : TArray<AActor*>();
 }
 
 void UFortQueryGenerator_Enemies::GenerateItems(void* QueryInstance) const

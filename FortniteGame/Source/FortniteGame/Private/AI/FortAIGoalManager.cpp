@@ -42,273 +42,270 @@ AFortAIGoalManager* AFortAIGoalManager::GetCurrent(const UObject* WorldContextOb
 #endif
 }
 
-namespace
+// The encounter's assignments as its primary assignment lookup sees them: type, team and goals (the first goal's actor
+// or location). Its spawn queries (EncounterMinDistanceNavGraph and the rest) generate around and measure from the
+// primary assignment's goals (FortQueryContext_EncounterTargetObjective), so an encounter that spawns no husks shows
+// here whether it had any.
+static FString DescribeEncounterAssignments(const AFortAIGoalManager* GoalManager, UFortAIEncounterInfo* Encounter)
 {
-    // The encounter's assignments as its primary assignment lookup sees them: type, team and goals (the first goal's actor
-    // or location). Its spawn queries (EncounterMinDistanceNavGraph and the rest) generate around and measure from the
-    // primary assignment's goals (FortQueryContext_EncounterTargetObjective), so an encounter that spawns no husks shows
-    // here whether it had any.
-    FString DescribeEncounterAssignments(const AFortAIGoalManager* GoalManager, UFortAIEncounterInfo* Encounter)
+    TArray<UObject*>& Assignments = Encounter->EncounterAssignments;
+    FString Description = FString::Printf(L"goal manager %s, %d assignments", *(GoalManager ? GoalManager->GetName() : FString(L"none")), Assignments.Num());
+    const int32_t GoalSize = FFortAIGoal::StaticStruct() ? FFortAIGoal::StaticStruct()->GetStructureSize() : 0;
+    for (UObject* Assignment : Assignments)
     {
-        TArray<UObject*>& Assignments = Encounter->EncounterAssignments;
-        FString Description = FString::Printf(L"goal manager %s, %d assignments", *(GoalManager ? GoalManager->GetName() : FString(L"none")), Assignments.Num());
-        const int32_t GoalSize = FFortAIGoal::StaticStruct() ? FFortAIGoal::StaticStruct()->GetStructureSize() : 0;
-        for (UObject* Assignment : Assignments)
+        if (!Assignment)
         {
-            if (!Assignment)
-            {
-                Description += L"; null";
-                continue;
-            }
-            Description += L"; " + Assignment->GetName();
-            if (UFortAIAssignment::HasAssignmentIdentifier())
-            {
-                const FFortAIAssignmentIdentifier& Identifier = static_cast<UFortAIAssignment*>(Assignment)->AssignmentIdentifier;
-                Description += FString::Printf(L" (%s, team %s)", Identifier.AssignmentType.ToString().c_str(), Identifier.AssignmentTeam.ToString().c_str());
-            }
-            if (Natives::UFortAIAssignment_Goals < 0 || GoalSize <= 0)
-            {
-                continue;
-            }
-            const FScriptArray& Goals = *reinterpret_cast<const FScriptArray*>(reinterpret_cast<uint8_t*>(Assignment) + Natives::UFortAIAssignment_Goals);
-            Description += FString::Printf(L" %d goals", Goals.Num());
-            if (Goals.Num() > 0)
-            {
-                const uint8_t* Goal = static_cast<const uint8_t*>(Goals.GetData());
-                const UObject* Actor = reinterpret_cast<const FWeakObjectPtr*>(Goal)->Get();
-                const FVector& Location = *reinterpret_cast<const FVector*>(Goal + 8);
-                Description += Actor ? FString::Printf(L", first %s", *Actor->GetName()) : FString::Printf(L", first at (%.0f, %.0f, %.0f)", Location.X, Location.Y, Location.Z);
-            }
+            Description += L"; null";
+            continue;
         }
-        return Description;
+        Description += L"; " + Assignment->GetName();
+        if (UFortAIAssignment::HasAssignmentIdentifier())
+        {
+            const FFortAIAssignmentIdentifier& Identifier = static_cast<UFortAIAssignment*>(Assignment)->AssignmentIdentifier;
+            Description += FString::Printf(L" (%s, team %s)", Identifier.AssignmentType.ToString().c_str(), Identifier.AssignmentTeam.ToString().c_str());
+        }
+        if (Natives::UFortAIAssignment_Goals < 0 || GoalSize <= 0)
+        {
+            continue;
+        }
+        const FScriptArray& Goals = *reinterpret_cast<const FScriptArray*>(reinterpret_cast<uint8_t*>(Assignment) + Natives::UFortAIAssignment_Goals);
+        Description += FString::Printf(L" %d goals", Goals.Num());
+        if (Goals.Num() > 0)
+        {
+            const uint8_t* Goal = static_cast<const uint8_t*>(Goals.GetData());
+            const UObject* Actor = reinterpret_cast<const FWeakObjectPtr*>(Goal)->Get();
+            const FVector& Location = *reinterpret_cast<const FVector*>(Goal + 8);
+            Description += Actor ? FString::Printf(L", first %s", *Actor->GetName()) : FString::Printf(L", first at (%.0f, %.0f, %.0f)", Location.X, Location.Y, Location.Z);
+        }
     }
+    return Description;
+}
 
-    // Calls Object's reflected function by name and takes its ReturnValue; false when the build has no such function.
-    template <typename T>
-    bool CallReflected(UObject* Object, const wchar_t* FunctionName, T& OutValue, TFunctionRef<void(Reflection::FParams&)> SetParameters, const wchar_t* OutName = L"ReturnValue")
+// Calls Object's reflected function by name and takes its ReturnValue; false when the build has no such function.
+template <typename T>
+static bool CallReflected(UObject* Object, const wchar_t* FunctionName, T& OutValue, TFunctionRef<void(Reflection::FParams&)> SetParameters, const wchar_t* OutName = L"ReturnValue")
+{
+    const FName Name(FunctionName, FNAME_Find);
+    UFunction* Function = Object && !Name.IsNone() ? Object->FindFunction(Name) : nullptr;
+    if (!Function)
     {
-        const FName Name(FunctionName, FNAME_Find);
-        UFunction* Function = Object && !Name.IsNone() ? Object->FindFunction(Name) : nullptr;
+        return false;
+    }
+    Reflection::FParams Params(Function, true);
+    SetParameters(Params);
+    if (!Params.Call(Object))
+    {
+        return false;
+    }
+    OutValue = Params.Take<T>(OutName);
+    return true;
+}
+
+template <typename T>
+static bool CallReflected(UObject* Object, const wchar_t* FunctionName, T& OutValue)
+{
+    return CallReflected(Object, FunctionName, OutValue, [](Reflection::FParams&) {});
+}
+
+static UObject* ClassDefault(const wchar_t* ClassPath)
+{
+    UClass* Class = FindObject<UClass>(nullptr, ClassPath);
+    return Class ? Class->GetDefaultObject() : nullptr;
+}
+
+static FString Named(const UObject* Object)
+{
+    return Object ? Object->GetName() : FString(L"none");
+}
+
+// The AI's blackboard value KeyName (GoalActorIsVisible, GoalActorAlwaysPerceived), as text.
+static const wchar_t* BlackboardBool(UObject* Blackboard, const wchar_t* KeyName)
+{
+    bool bValue = false;
+    const FName Key(KeyName, FNAME_Find);
+    if (!Blackboard || Key.IsNone() || !CallReflected(Blackboard, L"GetValueAsBool", bValue, [&Key](Reflection::FParams& Params) { Params.Set(L"KeyName", Key); }))
+    {
+        return L"?";
+    }
+    return bValue ? L"yes" : L"no";
+}
+
+// An object pointer member of Object, by its reflected name (a property Core has no wrapper for).
+static UObject* ObjectProperty(UObject* Object, const wchar_t* Name)
+{
+    UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->ElementSize == sizeof(UObject*) ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal()) : nullptr;
+}
+
+// Whether NavData has anything at Point: K2_ProjectPointToNavigation within the data's default query extent (the zero
+// extent the parameters start with is INVALID_NAVEXTENT).
+static bool ProjectsToNavigation(APawn* Pawn, const FVector& Point, ANavigationData* NavData)
+{
+    bool bProjected = false;
+    CallReflected(UNavigationSystem::StaticClass()->GetDefaultObject(), L"K2_ProjectPointToNavigation", bProjected, [&](Reflection::FParams& Params) {
+        Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", reinterpret_cast<UObject*>(Pawn));
+        Params.Set(L"Point", Point);
+        Params.Set(L"NavData", NavData);
+    });
+    return bProjected;
+}
+
+// #469 diagnostics, where the navmesh has tiles around a point that doesn't project: the navmesh in the point's whole
+// column (K2_ProjectPointToNavigation with the agent's 278 uu across and 10000 uu up and down), and any navigable
+// point within 3000 uu (K2_GetRandomPointInNavigableRadius), each with its height against the point's.
+static FString DescribeNavMeshNear(UObject* WorldContext, const FVector& Point, ANavigationData* NavData)
+{
+    UObject* const NavSysDefault = UNavigationSystem::StaticClass()->GetDefaultObject();
+    // Calls a reflected bool query and takes its FVector out parameter OutName.
+    const auto Query = [&](const wchar_t* FunctionName, const wchar_t* OutName, TFunctionRef<void(Reflection::FParams&)> SetParameters, FVector& OutLocation) -> TOptional<bool>
+    {
+        UFunction* Function = NavSysDefault ? NavSysDefault->FindFunction(FName(FunctionName, FNAME_Find)) : nullptr;
         if (!Function)
         {
-            return false;
+            return {};
         }
         Reflection::FParams Params(Function, true);
         SetParameters(Params);
-        if (!Params.Call(Object))
+        if (!Params.Call(NavSysDefault))
         {
-            return false;
+            return {};
         }
-        OutValue = Params.Take<T>(OutName);
-        return true;
+        OutLocation = Params.Take<FVector>(OutName);
+        return Params.Take<bool>(L"ReturnValue");
+    };
+
+    FString Text;
+    FVector Projected(0, 0, 0);
+    const TOptional<bool> bInColumn = Query(L"K2_ProjectPointToNavigation", L"ProjectedLocation", [&](Reflection::FParams& Params) {
+        Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", WorldContext);
+        Params.Set(L"Point", Point);
+        Params.Set(L"NavData", NavData);
+        Params.Set(L"QueryExtent", FVector(278.0f, 278.0f, 10000.0f));
+    }, Projected);
+    if (bInColumn.IsSet())
+    {
+        Text += bInColumn.GetValue() ? FString::Printf(L"navmesh in the column at Z %.0f (%+.0f)", Projected.Z, Projected.Z - Point.Z) : FString(L"no navmesh in the column (+-10000)");
+    }
+    FVector Random(0, 0, 0);
+    const TOptional<bool> bRandom = Query(L"K2_GetRandomPointInNavigableRadius", L"RandomLocation", [&](Reflection::FParams& Params) {
+        Params.Set(L"WorldContextObject", WorldContext);
+        Params.Set(L"Origin", Point);
+        Params.Set(L"Radius", 3000.0f);
+        Params.Set(L"NavData", NavData);
+    }, Random);
+    if (bRandom.IsSet())
+    {
+        const float Distance = FMath::Sqrt((Random.X - Point.X) * (Random.X - Point.X) + (Random.Y - Point.Y) * (Random.Y - Point.Y));
+        Text += bRandom.GetValue() ? FString::Printf(L", a navigable point within 3000 at (%.0f, %.0f, %.0f), %.0f away, Z %+.0f", Random.X, Random.Y, Random.Z, Distance, Random.Z - Point.Z)
+                         : FString(L", no navigable point within 3000");
+    }
+    return Text;
+}
+
+// Core's diagnostics (#408): the step of the pawn's way to its goal that fails.
+// - The navigation data. The pawn's is its path following component's MyNavData (UNavigationSystem::GetNavDataForProps
+//   for its agent: what its move requests and EQS_Hunting's grid projection and pathfinding test use), else the
+//   system's main one. A husk's is FortNavMesh-Husk. Without the navmeshes GetNavDataForProps gives it the
+//   best-fitting agent's data, the graph, or none: no navmesh to walk on. That is reported as the failure, with the
+//   graph's cells under both ends (an empty graph region shows there).
+// - Projecting the start, then the goal, onto the navmesh: no tile there yet, or off the navmesh.
+// - The search itself (FindPathToLocationSynchronously on that navigation data). The engine's synchronous search
+//   returns no path object, before searching at all, while the system has no main navigation data.
+static FString DescribeHuntingPath(AFortAIController* AI, APawn* Pawn, AActor* GoalActor, const FVector& PawnLocation, UNavigationSystem* NavSys)
+{
+    if (!GoalActor)
+    {
+        return L"no goal actor";
+    }
+    if (!NavSys)
+    {
+        return L"fails at the navigation system (the world has none)";
     }
 
-    template <typename T>
-    bool CallReflected(UObject* Object, const wchar_t* FunctionName, T& OutValue)
+    UObject* PathFollowing = nullptr;
+    CallReflected(AI, L"GetPathFollowingComponent", PathFollowing);
+    ANavigationData* AgentNavData = reinterpret_cast<ANavigationData*>(ObjectProperty(PathFollowing, L"MyNavData"));
+    ANavigationData* MainNavData = NavSys->GetDefaultNavDataInstance();
+    ANavigationData* NavData = AgentNavData ? AgentNavData : MainNavData;
+    FVector GoalLocation(0, 0, 0);
+    CallReflected(GoalActor, L"K2_GetActorLocation", GoalLocation);
+
+    AFortNavigationGraph* Graph = AFortNavigationGraph::GetCurrent(Pawn->GetWorld());
+    bool bStartBuilt = false;
+    bool bGoalBuilt = false;
+    const FString GraphText = Graph ? FString::Printf(L"graph cells: start %s, goal %s", *Graph->DescribeCellAt(PawnLocation, bStartBuilt), *Graph->DescribeCellAt(GoalLocation, bGoalBuilt)) : FString(L"no graph");
+    const FString DataText = FString::Printf(L"the agent's navigation data %s, main %s", *Named(reinterpret_cast<UObject*>(AgentNavData)), *Named(reinterpret_cast<UObject*>(MainNavData)));
+
+    if (!NavData)
     {
-        return CallReflected(Object, FunctionName, OutValue, [](Reflection::FParams&) {});
+        return FString::Printf(L"fails at the navigation data (none for the pawn's agent, no main one); %s", *GraphText);
+    }
+    if (!reinterpret_cast<UObject*>(NavData)->IsA(ARecastNavMesh::StaticClass()))
+    {
+        // Nothing is asked of it: the graph has no FindPathImplementation (6.00's constructor, 0xB0B170, sets none),
+        // so a path request on it calls a null pointer.
+        return FString::Printf(L"fails at %s; %s; %s", Graph && (!bStartBuilt || !bGoalBuilt) ? L"an empty graph region, and the pawn's navigation data is no navmesh (none for its agent)"
+            : L"the navigation data (no navmesh for the pawn's agent)", *DataText, *GraphText);
     }
 
-    UObject* ClassDefault(const wchar_t* ClassPath)
+    const bool bStartProjected = ProjectsToNavigation(Pawn, PawnLocation, NavData);
+    const bool bGoalProjected = ProjectsToNavigation(Pawn, GoalLocation, NavData);
+
+    // #469 (6.31): with the grid right, every husk still failed to project both ends, everywhere and for minutes, so the
+    // navmesh seems to have no tiles at all. Whether it builds at runtime (its RuntimeGeneration: 0 Static, 1
+    // DynamicModifiersOnly, 2 Dynamic, 3 LegacyGeneration), whether the system is still building, and whether
+    // UFortNavSystem::IsNavmeshInRadiusInitialized (a reflected static, 6.x) has tiles around the start.
+    FString NavMeshText;
+    if (const UProperty* Generation = !bStartProjected ? reinterpret_cast<UObject*>(NavData)->GetClass()->FindPropertyByName(FName(L"RuntimeGeneration", FNAME_Find)) : nullptr)
     {
-        UClass* Class = FindObject<UClass>(nullptr, ClassPath);
-        return Class ? Class->GetDefaultObject() : nullptr;
+        NavMeshText += FString::Printf(L", runtime generation %d", *Generation->ContainerPtrToValuePtr<uint8_t>(reinterpret_cast<UObject*>(NavData)));
+    }
+    if (!bStartProjected)
+    {
+        // Through the wrapper: UE 4.16 builds name the parameter WorldContext, and a null context crashed a 1.1 server
+        // here (CL-3532353 +0x120C4E0, CoreV2 #747).
+        NavMeshText += FString::Printf(L", being built %s", UNavigationSystem::IsNavigationBeingBuilt(reinterpret_cast<UObject*>(Pawn)) ? L"yes" : L"no");
+    }
+    bool bInitialized = false;
+    if (!bStartProjected && CallReflected(ClassDefault(L"/Script/FortniteGame.FortNavSystem"), L"IsNavmeshInRadiusInitialized", bInitialized, [&](Reflection::FParams& Params) {
+            Params.Set(L"WorldContext", reinterpret_cast<UObject*>(Pawn));
+            Params.Set(L"TestLocation", PawnLocation);
+            Params.Set(L"TestRadius", 500.0f);
+        }))
+    {
+        NavMeshText += FString::Printf(L", navmesh initialized around the start %s", bInitialized ? L"yes" : L"no");
+    }
+    if (!bStartProjected)
+    {
+        NavMeshText += L" (" + DescribeNavMeshNear(reinterpret_cast<UObject*>(Pawn), PawnLocation, NavData) + L")";
     }
 
-    FString Named(const UObject* Object)
-    {
-        return Object ? Object->GetName() : FString(L"none");
-    }
-
-    // The AI's blackboard value KeyName (GoalActorIsVisible, GoalActorAlwaysPerceived), as text.
-    const wchar_t* BlackboardBool(UObject* Blackboard, const wchar_t* KeyName)
-    {
-        bool bValue = false;
-        const FName Key(KeyName, FNAME_Find);
-        if (!Blackboard || Key.IsNone() || !CallReflected(Blackboard, L"GetValueAsBool", bValue, [&Key](Reflection::FParams& Params) { Params.Set(L"KeyName", Key); }))
-        {
-            return L"?";
-        }
-        return bValue ? L"yes" : L"no";
-    }
-
-    // An object pointer member of Object, by its reflected name (a property Core has no wrapper for).
-    UObject* ObjectProperty(UObject* Object, const wchar_t* Name)
-    {
-        UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && Property->ElementSize == sizeof(UObject*) ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal()) : nullptr;
-    }
-
-    // Whether NavData has anything at Point: K2_ProjectPointToNavigation within the data's default query extent (the zero
-    // extent the parameters start with is INVALID_NAVEXTENT).
-    bool ProjectsToNavigation(APawn* Pawn, const FVector& Point, ANavigationData* NavData)
-    {
-        bool bProjected = false;
-        CallReflected(UNavigationSystem::StaticClass()->GetDefaultObject(), L"K2_ProjectPointToNavigation", bProjected, [&](Reflection::FParams& Params) {
+    FString SearchText = L"not run";
+    bool bFound = false;
+    UObject* Path = nullptr;
+    if (MainNavData && CallReflected(UNavigationSystem::StaticClass()->GetDefaultObject(), L"FindPathToLocationSynchronously", Path, [&](Reflection::FParams& Params) {
             Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", reinterpret_cast<UObject*>(Pawn));
-            Params.Set(L"Point", Point);
-            Params.Set(L"NavData", NavData);
-        });
-        return bProjected;
-    }
-
-    // #469 diagnostics, where the navmesh has tiles around a point that doesn't project: the navmesh in the point's whole
-    // column (K2_ProjectPointToNavigation with the agent's 278 uu across and 10000 uu up and down), and any navigable
-    // point within 3000 uu (K2_GetRandomPointInNavigableRadius), each with its height against the point's.
-    FString DescribeNavMeshNear(UObject* WorldContext, const FVector& Point, ANavigationData* NavData)
+            Params.Set(L"PathStart", PawnLocation);
+            Params.Set(L"PathEnd", GoalLocation);
+            Params.Set(L"PathfindingContext", reinterpret_cast<AActor*>(NavData));
+        }))
     {
-        UObject* const NavSysDefault = UNavigationSystem::StaticClass()->GetDefaultObject();
-        // Calls a reflected bool query and takes its FVector out parameter OutName.
-        const auto Query = [&](const wchar_t* FunctionName, const wchar_t* OutName, TFunctionRef<void(Reflection::FParams&)> SetParameters, FVector& OutLocation) -> TOptional<bool>
-        {
-            UFunction* Function = NavSysDefault ? NavSysDefault->FindFunction(FName(FunctionName, FNAME_Find)) : nullptr;
-            if (!Function)
-            {
-                return {};
-            }
-            Reflection::FParams Params(Function, true);
-            SetParameters(Params);
-            if (!Params.Call(NavSysDefault))
-            {
-                return {};
-            }
-            OutLocation = Params.Take<FVector>(OutName);
-            return Params.Take<bool>(L"ReturnValue");
-        };
-
-        FString Text;
-        FVector Projected(0, 0, 0);
-        const TOptional<bool> bInColumn = Query(L"K2_ProjectPointToNavigation", L"ProjectedLocation", [&](Reflection::FParams& Params) {
-            Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", WorldContext);
-            Params.Set(L"Point", Point);
-            Params.Set(L"NavData", NavData);
-            Params.Set(L"QueryExtent", FVector(278.0f, 278.0f, 10000.0f));
-        }, Projected);
-        if (bInColumn.IsSet())
-        {
-            Text += bInColumn.GetValue() ? FString::Printf(L"navmesh in the column at Z %.0f (%+.0f)", Projected.Z, Projected.Z - Point.Z) : FString(L"no navmesh in the column (+-10000)");
-        }
-        FVector Random(0, 0, 0);
-        const TOptional<bool> bRandom = Query(L"K2_GetRandomPointInNavigableRadius", L"RandomLocation", [&](Reflection::FParams& Params) {
-            Params.Set(L"WorldContextObject", WorldContext);
-            Params.Set(L"Origin", Point);
-            Params.Set(L"Radius", 3000.0f);
-            Params.Set(L"NavData", NavData);
-        }, Random);
-        if (bRandom.IsSet())
-        {
-            const float Distance = FMath::Sqrt((Random.X - Point.X) * (Random.X - Point.X) + (Random.Y - Point.Y) * (Random.Y - Point.Y));
-            Text += bRandom.GetValue() ? FString::Printf(L", a navigable point within 3000 at (%.0f, %.0f, %.0f), %.0f away, Z %+.0f", Random.X, Random.Y, Random.Z, Distance, Random.Z - Point.Z)
-                             : FString(L", no navigable point within 3000");
-        }
-        return Text;
+        bool bValid = false;
+        bool bPartial = false;
+        float Length = 0.0f;
+        CallReflected(Path, L"IsValid", bValid);
+        CallReflected(Path, L"IsPartial", bPartial);
+        CallReflected(Path, L"GetPathLength", Length);
+        bFound = Path && bValid;
+        SearchText = !Path ? FString(L"no path object") : !bValid ? FString(L"no path") : FString::Printf(L"%s %.0f", bPartial ? L"partial" : L"complete", Length);
     }
 
-    // Core's diagnostics (#408): the step of the pawn's way to its goal that fails.
-    // - The navigation data. The pawn's is its path following component's MyNavData (UNavigationSystem::GetNavDataForProps
-    //   for its agent: what its move requests and EQS_Hunting's grid projection and pathfinding test use), else the
-    //   system's main one. A husk's is FortNavMesh-Husk. Without the navmeshes GetNavDataForProps gives it the
-    //   best-fitting agent's data, the graph, or none: no navmesh to walk on. That is reported as the failure, with the
-    //   graph's cells under both ends (an empty graph region shows there).
-    // - Projecting the start, then the goal, onto the navmesh: no tile there yet, or off the navmesh.
-    // - The search itself (FindPathToLocationSynchronously on that navigation data). The engine's synchronous search
-    //   returns no path object, before searching at all, while the system has no main navigation data.
-    FString DescribeHuntingPath(AFortAIController* AI, APawn* Pawn, AActor* GoalActor, const FVector& PawnLocation, UNavigationSystem* NavSys)
-    {
-        if (!GoalActor)
-        {
-            return L"no goal actor";
-        }
-        if (!NavSys)
-        {
-            return L"fails at the navigation system (the world has none)";
-        }
-
-        UObject* PathFollowing = nullptr;
-        CallReflected(AI, L"GetPathFollowingComponent", PathFollowing);
-        ANavigationData* AgentNavData = reinterpret_cast<ANavigationData*>(ObjectProperty(PathFollowing, L"MyNavData"));
-        ANavigationData* MainNavData = NavSys->GetDefaultNavDataInstance();
-        ANavigationData* NavData = AgentNavData ? AgentNavData : MainNavData;
-        FVector GoalLocation(0, 0, 0);
-        CallReflected(GoalActor, L"K2_GetActorLocation", GoalLocation);
-
-        AFortNavigationGraph* Graph = AFortNavigationGraph::GetCurrent(Pawn->GetWorld());
-        bool bStartBuilt = false;
-        bool bGoalBuilt = false;
-        const FString GraphText = Graph ? FString::Printf(L"graph cells: start %s, goal %s", *Graph->DescribeCellAt(PawnLocation, bStartBuilt), *Graph->DescribeCellAt(GoalLocation, bGoalBuilt)) : FString(L"no graph");
-        const FString DataText = FString::Printf(L"the agent's navigation data %s, main %s", *Named(reinterpret_cast<UObject*>(AgentNavData)), *Named(reinterpret_cast<UObject*>(MainNavData)));
-
-        if (!NavData)
-        {
-            return FString::Printf(L"fails at the navigation data (none for the pawn's agent, no main one); %s", *GraphText);
-        }
-        if (!reinterpret_cast<UObject*>(NavData)->IsA(ARecastNavMesh::StaticClass()))
-        {
-            // Nothing is asked of it: the graph has no FindPathImplementation (6.00's constructor, 0xB0B170, sets none),
-            // so a path request on it calls a null pointer.
-            return FString::Printf(L"fails at %s; %s; %s", Graph && (!bStartBuilt || !bGoalBuilt) ? L"an empty graph region, and the pawn's navigation data is no navmesh (none for its agent)"
-                : L"the navigation data (no navmesh for the pawn's agent)", *DataText, *GraphText);
-        }
-
-        const bool bStartProjected = ProjectsToNavigation(Pawn, PawnLocation, NavData);
-        const bool bGoalProjected = ProjectsToNavigation(Pawn, GoalLocation, NavData);
-
-        // #469 (6.31): with the grid right, every husk still failed to project both ends, everywhere and for minutes, so the
-        // navmesh seems to have no tiles at all. Whether it builds at runtime (its RuntimeGeneration: 0 Static, 1
-        // DynamicModifiersOnly, 2 Dynamic, 3 LegacyGeneration), whether the system is still building, and whether
-        // UFortNavSystem::IsNavmeshInRadiusInitialized (a reflected static, 6.x) has tiles around the start.
-        FString NavMeshText;
-        if (const UProperty* Generation = !bStartProjected ? reinterpret_cast<UObject*>(NavData)->GetClass()->FindPropertyByName(FName(L"RuntimeGeneration", FNAME_Find)) : nullptr)
-        {
-            NavMeshText += FString::Printf(L", runtime generation %d", *Generation->ContainerPtrToValuePtr<uint8_t>(reinterpret_cast<UObject*>(NavData)));
-        }
-        if (!bStartProjected)
-        {
-            // Through the wrapper: UE 4.16 builds name the parameter WorldContext, and a null context crashed a 1.1 server
-            // here (CL-3532353 +0x120C4E0, CoreV2 #747).
-            NavMeshText += FString::Printf(L", being built %s", UNavigationSystem::IsNavigationBeingBuilt(reinterpret_cast<UObject*>(Pawn)) ? L"yes" : L"no");
-        }
-        bool bInitialized = false;
-        if (!bStartProjected && CallReflected(ClassDefault(L"/Script/FortniteGame.FortNavSystem"), L"IsNavmeshInRadiusInitialized", bInitialized, [&](Reflection::FParams& Params) {
-                Params.Set(L"WorldContext", reinterpret_cast<UObject*>(Pawn));
-                Params.Set(L"TestLocation", PawnLocation);
-                Params.Set(L"TestRadius", 500.0f);
-            }))
-        {
-            NavMeshText += FString::Printf(L", navmesh initialized around the start %s", bInitialized ? L"yes" : L"no");
-        }
-        if (!bStartProjected)
-        {
-            NavMeshText += L" (" + DescribeNavMeshNear(reinterpret_cast<UObject*>(Pawn), PawnLocation, NavData) + L")";
-        }
-
-        FString SearchText = L"not run";
-        bool bFound = false;
-        UObject* Path = nullptr;
-        if (MainNavData && CallReflected(UNavigationSystem::StaticClass()->GetDefaultObject(), L"FindPathToLocationSynchronously", Path, [&](Reflection::FParams& Params) {
-                Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", reinterpret_cast<UObject*>(Pawn));
-                Params.Set(L"PathStart", PawnLocation);
-                Params.Set(L"PathEnd", GoalLocation);
-                Params.Set(L"PathfindingContext", reinterpret_cast<AActor*>(NavData));
-            }))
-        {
-            bool bValid = false;
-            bool bPartial = false;
-            float Length = 0.0f;
-            CallReflected(Path, L"IsValid", bValid);
-            CallReflected(Path, L"IsPartial", bPartial);
-            CallReflected(Path, L"GetPathLength", Length);
-            bFound = Path && bValid;
-            SearchText = !Path ? FString(L"no path object") : !bValid ? FString(L"no path") : FString::Printf(L"%s %.0f", bPartial ? L"partial" : L"complete", Length);
-        }
-
-        const wchar_t* Failure = !bStartProjected ? L"projecting the start"
-            : !bGoalProjected ? L"projecting the goal"
-            : !MainNavData ? L"the search (not run: the system has no main navigation data)"
-            : !bFound ? L"the search"
-            : L"nothing (a path exists)";
-        return FString::Printf(L"fails at %s; %s%s, start projected %s, goal projected %s, search %s; %s", Failure, *DataText, *NavMeshText, bStartProjected ? L"yes" : L"no", bGoalProjected ? L"yes" : L"no", *SearchText, *GraphText);
-    }
+    const wchar_t* Failure = !bStartProjected ? L"projecting the start"
+        : !bGoalProjected ? L"projecting the goal"
+        : !MainNavData ? L"the search (not run: the system has no main navigation data)"
+        : !bFound ? L"the search"
+        : L"nothing (a path exists)";
+    return FString::Printf(L"fails at %s; %s%s, start projected %s, goal projected %s, search %s; %s", Failure, *DataText, *NavMeshText, bStartProjected ? L"yes" : L"no", bGoalProjected ? L"yes" : L"no", *SearchText, *GraphText);
 }
 
 void AFortAIGoalManager::LogFrustratedAI(AFortAIController* AI, const wchar_t* Reason)
@@ -443,29 +440,26 @@ FAIAssignmentInfo* AFortAIGoalManager::GetAssignmentInfo(AFortAIController* AI)
     return static_cast<FAIAssignmentInfo*>(Natives::AFortAIGoalManager_GetAssignmentInfo(this, AI->GetGoalUser(reinterpret_cast<UObject*>(static_cast<AController*>(AI)))));
 }
 
-namespace
+// IFortAIEncounterInfoOwnerInterface::GetEncounterInfo on Pawn, as the goal manager asks an AFortAIPawn for its
+// encounter (6.20 CL-4497486 0xAC6B20 calls the interface's slot 2 at pawn +0x780).
+static UFortAIEncounterInfo* GetEncounterInfoOf(AFortAIPawn* Pawn)
 {
-    // IFortAIEncounterInfoOwnerInterface::GetEncounterInfo on Pawn, as the goal manager asks an AFortAIPawn for its
-    // encounter (6.20 CL-4497486 0xAC6B20 calls the interface's slot 2 at pawn +0x780).
-    UFortAIEncounterInfo* GetEncounterInfoOf(AFortAIPawn* Pawn)
+    if (!Pawn || !Natives::UObject_GetInterfaceAddress || Natives::IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex < 0)
     {
-        if (!Pawn || !Natives::UObject_GetInterfaceAddress || Natives::IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex < 0)
-        {
-            return nullptr;
-        }
-        void* EncounterInfoOwner = Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(Pawn), UFortAIEncounterInfoOwnerInterface::StaticClass());
-        return EncounterInfoOwner ? CallVirtual<UFortAIEncounterInfo*>(EncounterInfoOwner, Natives::IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex) : nullptr;
+        return nullptr;
     }
+    void* EncounterInfoOwner = Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(Pawn), UFortAIEncounterInfoOwnerInterface::StaticClass());
+    return EncounterInfoOwner ? CallVirtual<UFortAIEncounterInfo*>(EncounterInfoOwner, Natives::IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex) : nullptr;
+}
 
-    AFortAIController* AIControllerOf(AFortAIPawn* Pawn)
-    {
-        return Pawn ? Cast<AFortAIController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
-    }
+static AFortAIController* AIControllerOf(AFortAIPawn* Pawn)
+{
+    return Pawn ? Cast<AFortAIController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
+}
 
-    UObject* AsObject(AFortAIController* AI)
-    {
-        return reinterpret_cast<UObject*>(static_cast<AController*>(AI));
-    }
+static UObject* AsObject(AFortAIController* AI)
+{
+    return reinterpret_cast<UObject*>(static_cast<AController*>(AI));
 }
 
 void AFortAIGoalManager::AddValidGoalsForAIToEQI(AFortAIPawn* Pawn, void* QueryInstance)

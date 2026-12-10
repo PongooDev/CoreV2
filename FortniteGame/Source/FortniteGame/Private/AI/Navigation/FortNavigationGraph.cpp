@@ -25,203 +25,200 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogNavigation, Log, All);
 
-namespace
+static constexpr int32_t MaxGridCells = 256;
+static constexpr int32_t BlockShift[3] = { 3, 3, 2 };
+static constexpr uint32_t SuspendBlockUpdates = 1;
+static constexpr size_t PathSearchSize = 0x90;
+static constexpr int32_t WorldCellsHeader = 0x7FFFFFFF;
+static constexpr int32_t WorldCellsVersion = 1;
+static constexpr float CellSizeXY = 512.0f;
+static constexpr float CellSizeZ = 384.0f;
+
+static uint8_t Byte(uintptr_t Address)
 {
-    constexpr int32_t MaxGridCells = 256;
-    constexpr int32_t BlockShift[3] = { 3, 3, 2 };
-    constexpr uint32_t SuspendBlockUpdates = 1;
-    constexpr size_t PathSearchSize = 0x90;
-    constexpr int32_t WorldCellsHeader = 0x7FFFFFFF;
-    constexpr int32_t WorldCellsVersion = 1;
-    constexpr float CellSizeXY = 512.0f;
-    constexpr float CellSizeZ = 384.0f;
+    return *reinterpret_cast<const uint8_t*>(Address);
+}
 
-    uint8_t Byte(uintptr_t Address)
-    {
-        return *reinterpret_cast<const uint8_t*>(Address);
-    }
+static int32_t Displacement(uintptr_t Address)
+{
+    return *reinterpret_cast<const int32_t*>(Address);
+}
 
-    int32_t Displacement(uintptr_t Address)
+// The disp32 of `Opcode Reg, [this+disp32]` where BuildBlockLinks keeps `this` in r13 (1.1, 1.2) or r12 (1.7.2,
+// whose base takes a SIB byte).
+static uintptr_t ThisDisplacement(uintptr_t Begin, uintptr_t End, uint8_t Opcode, uint8_t Reg)
+{
+    for (uintptr_t Site = Begin; Site + 8 <= End; ++Site)
     {
-        return *reinterpret_cast<const int32_t*>(Address);
-    }
-
-    // The disp32 of `Opcode Reg, [this+disp32]` where BuildBlockLinks keeps `this` in r13 (1.1, 1.2) or r12 (1.7.2,
-    // whose base takes a SIB byte).
-    uintptr_t ThisDisplacement(uintptr_t Begin, uintptr_t End, uint8_t Opcode, uint8_t Reg)
-    {
-        for (uintptr_t Site = Begin; Site + 8 <= End; ++Site)
+        if (Byte(Site) != 0x49 || Byte(Site + 1) != Opcode)
         {
-            if (Byte(Site) != 0x49 || Byte(Site + 1) != Opcode)
-            {
-                continue;
-            }
-            if (Byte(Site + 2) == (0x80 | (Reg << 3) | 5) && Byte(Site + 5) == 0x00 && Byte(Site + 6) == 0x00)
-            {
-                return Site + 3;
-            }
-            if (Byte(Site + 2) == (0x80 | (Reg << 3) | 4) && Byte(Site + 3) == 0x24 && Byte(Site + 6) == 0x00 && Byte(Site + 7) == 0x00)
-            {
-                return Site + 4;
-            }
+            continue;
         }
-        return 0;
-    }
-
-    // The same for 5.0+, whose BuildBlockLinks keeps `this` in rsi: `48 Opcode modrm(rsi) disp32`.
-    uintptr_t RsiDisplacement(uintptr_t Begin, uintptr_t End, uint8_t Opcode, uint8_t Reg)
-    {
-        for (uintptr_t Site = Begin; Site + 7 <= End; ++Site)
+        if (Byte(Site + 2) == (0x80 | (Reg << 3) | 5) && Byte(Site + 5) == 0x00 && Byte(Site + 6) == 0x00)
         {
-            if (Byte(Site) == 0x48 && Byte(Site + 1) == Opcode && Byte(Site + 2) == (0x80 | (Reg << 3) | 6) && Byte(Site + 5) == 0x00 && Byte(Site + 6) == 0x00)
-            {
-                return Site + 3;
-            }
+            return Site + 3;
         }
-        return 0;
-    }
-
-    // FGraphAStar<FNavGraphCells>'s constructor (FNavGraphPathSearch, 0x90 bytes), which 5.0+ inlines into its users (5.30
-    // 0xAEE2EB): Graph; NodePool, a TSet of search nodes (Elements' FirstFreeIndex -1); OpenList, which refers to NodePool and
-    // sorts with a predicate that refers to it too. 1.1-4.5 call the game's own copy (4.5 0x957CB0); its Reserve(64) calls
-    // only presize the node pool and the open list, which grow on first use without them.
-    void* ConstructNavGraphPathSearch(void* Memory, AFortNavigationGraph* Graph)
-    {
-        if (!Memory)
+        if (Byte(Site + 2) == (0x80 | (Reg << 3) | 4) && Byte(Site + 3) == 0x24 && Byte(Site + 6) == 0x00 && Byte(Site + 7) == 0x00)
         {
-            return nullptr;
-        }
-        uint8_t* Search = static_cast<uint8_t*>(Memory);
-        FMemory::Memzero(Search, PathSearchSize);
-        uint8_t* NodePool = Search + 0x08;
-        *reinterpret_cast<AFortNavigationGraph**>(Search) = Graph;
-        *reinterpret_cast<int32_t*>(NodePool + 0x40) = -1;
-        *reinterpret_cast<uint8_t**>(Search + 0x68) = NodePool;
-        *reinterpret_cast<uint8_t**>(Search + 0x80) = NodePool;
-        *reinterpret_cast<uint8_t**>(Search + 0x88) = Search + 0x68;
-        return Memory;
-    }
-
-    // The byte patterns here and Finder's results (std::vector) in ResolveNatives/ResolveTerrainLoader are Finder code, kept by rule.
-    uintptr_t FindPattern(uintptr_t Begin, uintptr_t End, std::initializer_list<int32_t> Pattern)
-    {
-        const size_t Length = Pattern.size();
-        for (uintptr_t Address = Begin; Address + Length <= End; ++Address)
-        {
-            size_t Index = 0;
-            for (int32_t Expected : Pattern)
-            {
-                if (Expected >= 0 && Byte(Address + Index) != static_cast<uint8_t>(Expected))
-                {
-                    break;
-                }
-                ++Index;
-            }
-            if (Index == Length)
-            {
-                return Address;
-            }
-        }
-        return 0;
-    }
-
-    uintptr_t FindUnique(std::initializer_list<int32_t> Pattern)
-    {
-        uintptr_t Found = 0;
-        int32_t Matches = 0;
-        for (uintptr_t Site = FindPattern(Finder::TextBegin(), Finder::TextEnd(), Pattern); Site; Site = FindPattern(Site + 1, Finder::TextEnd(), Pattern))
-        {
-            Found = Site;
-            ++Matches;
-        }
-        return Matches == 1 ? Found : 0;
-    }
-
-    // UBuildingStructuralSupportSystem's MaxGridSizeX (21.40's name; MaxGridSizeY and MaxGridSizeZ follow it), from where
-    // InitializeGrid stores the X and Y cell counts: mov [this+MaxGridSizeX], ecx, then mov [this+MaxGridSizeX+4], edx, with
-    // `this` in any register but rsp (6.22 CL-4543176 0xDDA850 / 0xDDA86D, 6.31 CL-4573279 0xE0A9A7 / 0xE0A9D8, both rsi).
-    // Up to 6.22 the three sizes end right where GridOrigin begins. 6.30 (CL-4573096) put FloorIndexOffset, the cells of one
-    // floor (X * Y, 6.31 0xE0AA2A), between MaxGridSizeZ and GridOrigin, as 21.40 still has it, so the sizes start 16 bytes
-    // before GridOrigin there. -1 when the stores aren't found.
-    int32_t FindGridSizeOffset(uintptr_t InitializeGrid, int32_t GridOrigin)
-    {
-        const uintptr_t End = InitializeGrid ? Finder::FunctionEnd(InitializeGrid) : 0;
-        // A REX prefix with R set would make the source r9d or r10d.
-        const auto HasRexR = [](uintptr_t Site) { const uint8_t Prefix = Byte(Site - 1); return (Prefix & 0xF0) == 0x40 && (Prefix & 0x04) != 0; };
-        for (uintptr_t Site = InitializeGrid + 1; End && Site + 6 <= End; ++Site)
-        {
-            const uint8_t ModRm = Byte(Site + 1);
-            // mov r/m32, r32 with a disp32 base (mod 10), source ecx (reg 001), not through a SIB byte (rm 100).
-            if (Byte(Site) != 0x89 || (ModRm & 0xF8) != 0x88 || (ModRm & 7) == 4 || HasRexR(Site))
-            {
-                continue;
-            }
-            const int32_t SizeX = Displacement(Site + 2);
-            if (SizeX != GridOrigin - 12 && SizeX != GridOrigin - 16)
-            {
-                continue;
-            }
-            // mov [same base+SizeX+4], r32: edx on 6.22/6.31; later builds store Y from r8d (10.10 CL-7955722 0x146EFB0:
-            // 44 89 86 6C 03 00 00, after mov [rsi+368h], ecx). Taking only edx left those builds reading the sizes 12 bytes
-            // before GridOrigin, as (Y, Z, X * Y): 9.00 and 9.41 Save the World logged "Levels bounds are too large!
-            // Current(x:100 y:60 z:10000)", 10.10 Battle Royale Current(x:1075 y:60 z:1316875).
-            for (uintptr_t Other = InitializeGrid + 1; Other + 6 <= End; ++Other)
-            {
-                const uint8_t OtherModRm = Byte(Other + 1);
-                const uint8_t Prefix = Byte(Other - 1);
-                const bool bRexBaseOrWide = (Prefix & 0xF0) == 0x40 && (Prefix & 0x09) != 0;
-                if (Byte(Other) == 0x89 && (OtherModRm & 0xC7) == (0x80 | (ModRm & 7)) && !bRexBaseOrWide && Displacement(Other + 2) == SizeX + 4)
-                {
-                    return SizeX;
-                }
-            }
-        }
-        return -1;
-    }
-
-    uintptr_t FirstCallTarget(uintptr_t Function, size_t MaxDistance)
-    {
-        for (uintptr_t Site = Function; Function && Site + 5 <= Function + MaxDistance; ++Site)
-        {
-            if (Byte(Site) == 0xE8)
-            {
-                const uintptr_t Target = Finder::RelativeTarget(Site, 1, 5);
-                if (Target >= Finder::TextBegin() && Target < Finder::TextEnd())
-                {
-                    return Target;
-                }
-            }
-        }
-        return 0;
-    }
-
-    uint8_t RotateDirections(uint8_t Directions, int32_t Quarter)
-    {
-        const int32_t Shift = (Quarter & 3) * 2;
-        return Shift ? static_cast<uint8_t>((Directions << Shift) | (Directions >> (8 - Shift))) : Directions;
-    }
-
-    float TransformYaw(const FTransform& Transform)
-    {
-        const FQuat& Q = Transform.Rotation;
-        return FMath::Atan2(2.0f * (Q.W * Q.Z + Q.X * Q.Y), 1.0f - 2.0f * (Q.Y * Q.Y + Q.Z * Q.Z)) * (180.0f / 3.1415926535897932f);
-    }
-
-    void RotateQuarter(float X, float Y, int32_t Quarter, float& OutX, float& OutY)
-    {
-        switch (Quarter & 3)
-        {
-        case 1: OutX = -Y; OutY = X; break;
-        case 2: OutX = -X; OutY = -Y; break;
-        case 3: OutX = Y; OutY = -X; break;
-        default: OutX = X; OutY = Y; break;
+            return Site + 4;
         }
     }
+    return 0;
+}
 
-    bool IsAligned(float Value, float Step)
+// The same for 5.0+, whose BuildBlockLinks keeps `this` in rsi: `48 Opcode modrm(rsi) disp32`.
+static uintptr_t RsiDisplacement(uintptr_t Begin, uintptr_t End, uint8_t Opcode, uint8_t Reg)
+{
+    for (uintptr_t Site = Begin; Site + 7 <= End; ++Site)
     {
-        return FMath::Abs(Value - FMath::RoundHalfFromZero(Value / Step) * Step) <= 1.0f;
+        if (Byte(Site) == 0x48 && Byte(Site + 1) == Opcode && Byte(Site + 2) == (0x80 | (Reg << 3) | 6) && Byte(Site + 5) == 0x00 && Byte(Site + 6) == 0x00)
+        {
+            return Site + 3;
+        }
     }
+    return 0;
+}
+
+// FGraphAStar<FNavGraphCells>'s constructor (FNavGraphPathSearch, 0x90 bytes), which 5.0+ inlines into its users (5.30
+// 0xAEE2EB): Graph; NodePool, a TSet of search nodes (Elements' FirstFreeIndex -1); OpenList, which refers to NodePool and
+// sorts with a predicate that refers to it too. 1.1-4.5 call the game's own copy (4.5 0x957CB0); its Reserve(64) calls
+// only presize the node pool and the open list, which grow on first use without them.
+static void* ConstructNavGraphPathSearch(void* Memory, AFortNavigationGraph* Graph)
+{
+    if (!Memory)
+    {
+        return nullptr;
+    }
+    uint8_t* Search = static_cast<uint8_t*>(Memory);
+    FMemory::Memzero(Search, PathSearchSize);
+    uint8_t* NodePool = Search + 0x08;
+    *reinterpret_cast<AFortNavigationGraph**>(Search) = Graph;
+    *reinterpret_cast<int32_t*>(NodePool + 0x40) = -1;
+    *reinterpret_cast<uint8_t**>(Search + 0x68) = NodePool;
+    *reinterpret_cast<uint8_t**>(Search + 0x80) = NodePool;
+    *reinterpret_cast<uint8_t**>(Search + 0x88) = Search + 0x68;
+    return Memory;
+}
+
+// The byte patterns here and Finder's results (std::vector) in ResolveNatives/ResolveTerrainLoader are Finder code, kept by rule.
+static uintptr_t FindPattern(uintptr_t Begin, uintptr_t End, std::initializer_list<int32_t> Pattern)
+{
+    const size_t Length = Pattern.size();
+    for (uintptr_t Address = Begin; Address + Length <= End; ++Address)
+    {
+        size_t Index = 0;
+        for (int32_t Expected : Pattern)
+        {
+            if (Expected >= 0 && Byte(Address + Index) != static_cast<uint8_t>(Expected))
+            {
+                break;
+            }
+            ++Index;
+        }
+        if (Index == Length)
+        {
+            return Address;
+        }
+    }
+    return 0;
+}
+
+static uintptr_t FindUnique(std::initializer_list<int32_t> Pattern)
+{
+    uintptr_t Found = 0;
+    int32_t Matches = 0;
+    for (uintptr_t Site = FindPattern(Finder::TextBegin(), Finder::TextEnd(), Pattern); Site; Site = FindPattern(Site + 1, Finder::TextEnd(), Pattern))
+    {
+        Found = Site;
+        ++Matches;
+    }
+    return Matches == 1 ? Found : 0;
+}
+
+// UBuildingStructuralSupportSystem's MaxGridSizeX (21.40's name; MaxGridSizeY and MaxGridSizeZ follow it), from where
+// InitializeGrid stores the X and Y cell counts: mov [this+MaxGridSizeX], ecx, then mov [this+MaxGridSizeX+4], edx, with
+// `this` in any register but rsp (6.22 CL-4543176 0xDDA850 / 0xDDA86D, 6.31 CL-4573279 0xE0A9A7 / 0xE0A9D8, both rsi).
+// Up to 6.22 the three sizes end right where GridOrigin begins. 6.30 (CL-4573096) put FloorIndexOffset, the cells of one
+// floor (X * Y, 6.31 0xE0AA2A), between MaxGridSizeZ and GridOrigin, as 21.40 still has it, so the sizes start 16 bytes
+// before GridOrigin there. -1 when the stores aren't found.
+static int32_t FindGridSizeOffset(uintptr_t InitializeGrid, int32_t GridOrigin)
+{
+    const uintptr_t End = InitializeGrid ? Finder::FunctionEnd(InitializeGrid) : 0;
+    // A REX prefix with R set would make the source r9d or r10d.
+    const auto HasRexR = [](uintptr_t Site) { const uint8_t Prefix = Byte(Site - 1); return (Prefix & 0xF0) == 0x40 && (Prefix & 0x04) != 0; };
+    for (uintptr_t Site = InitializeGrid + 1; End && Site + 6 <= End; ++Site)
+    {
+        const uint8_t ModRm = Byte(Site + 1);
+        // mov r/m32, r32 with a disp32 base (mod 10), source ecx (reg 001), not through a SIB byte (rm 100).
+        if (Byte(Site) != 0x89 || (ModRm & 0xF8) != 0x88 || (ModRm & 7) == 4 || HasRexR(Site))
+        {
+            continue;
+        }
+        const int32_t SizeX = Displacement(Site + 2);
+        if (SizeX != GridOrigin - 12 && SizeX != GridOrigin - 16)
+        {
+            continue;
+        }
+        // mov [same base+SizeX+4], r32: edx on 6.22/6.31; later builds store Y from r8d (10.10 CL-7955722 0x146EFB0:
+        // 44 89 86 6C 03 00 00, after mov [rsi+368h], ecx). Taking only edx left those builds reading the sizes 12 bytes
+        // before GridOrigin, as (Y, Z, X * Y): 9.00 and 9.41 Save the World logged "Levels bounds are too large!
+        // Current(x:100 y:60 z:10000)", 10.10 Battle Royale Current(x:1075 y:60 z:1316875).
+        for (uintptr_t Other = InitializeGrid + 1; Other + 6 <= End; ++Other)
+        {
+            const uint8_t OtherModRm = Byte(Other + 1);
+            const uint8_t Prefix = Byte(Other - 1);
+            const bool bRexBaseOrWide = (Prefix & 0xF0) == 0x40 && (Prefix & 0x09) != 0;
+            if (Byte(Other) == 0x89 && (OtherModRm & 0xC7) == (0x80 | (ModRm & 7)) && !bRexBaseOrWide && Displacement(Other + 2) == SizeX + 4)
+            {
+                return SizeX;
+            }
+        }
+    }
+    return -1;
+}
+
+static uintptr_t FirstCallTarget(uintptr_t Function, size_t MaxDistance)
+{
+    for (uintptr_t Site = Function; Function && Site + 5 <= Function + MaxDistance; ++Site)
+    {
+        if (Byte(Site) == 0xE8)
+        {
+            const uintptr_t Target = Finder::RelativeTarget(Site, 1, 5);
+            if (Target >= Finder::TextBegin() && Target < Finder::TextEnd())
+            {
+                return Target;
+            }
+        }
+    }
+    return 0;
+}
+
+static uint8_t RotateDirections(uint8_t Directions, int32_t Quarter)
+{
+    const int32_t Shift = (Quarter & 3) * 2;
+    return Shift ? static_cast<uint8_t>((Directions << Shift) | (Directions >> (8 - Shift))) : Directions;
+}
+
+static float TransformYaw(const FTransform& Transform)
+{
+    const FQuat& Q = Transform.Rotation;
+    return FMath::Atan2(2.0f * (Q.W * Q.Z + Q.X * Q.Y), 1.0f - 2.0f * (Q.Y * Q.Y + Q.Z * Q.Z)) * (180.0f / 3.1415926535897932f);
+}
+
+static void RotateQuarter(float X, float Y, int32_t Quarter, float& OutX, float& OutY)
+{
+    switch (Quarter & 3)
+    {
+    case 1: OutX = -Y; OutY = X; break;
+    case 2: OutX = -X; OutY = -Y; break;
+    case 3: OutX = Y; OutY = -X; break;
+    default: OutX = X; OutY = Y; break;
+    }
+}
+
+static bool IsAligned(float Value, float Step)
+{
+    return FMath::Abs(Value - FMath::RoundHalfFromZero(Value / Step) * Step) <= 1.0f;
 }
 
 bool AFortNavigationGraph::ResolveNatives()

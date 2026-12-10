@@ -11,37 +11,34 @@
 #include <mutex>
 #include <vector>
 
-namespace
+static std::vector<Reflection::FTypeInfo*>& Types()
 {
-    std::vector<Reflection::FTypeInfo*>& Types()
-    {
-        static std::vector<Reflection::FTypeInfo*> Registered;
-        return Registered;
-    }
+    static std::vector<Reflection::FTypeInfo*> Registered;
+    return Registered;
+}
 
-    std::vector<Reflection::FMemberInfo*>& Members()
-    {
-        static std::vector<Reflection::FMemberInfo*> Registered;
-        return Registered;
-    }
+static std::vector<Reflection::FMemberInfo*>& Members()
+{
+    static std::vector<Reflection::FMemberInfo*> Registered;
+    return Registered;
+}
 
-    std::vector<Reflection::FFunctionInfo*>& Functions()
-    {
-        static std::vector<Reflection::FFunctionInfo*> Registered;
-        return Registered;
-    }
+static std::vector<Reflection::FFunctionInfo*>& Functions()
+{
+    static std::vector<Reflection::FFunctionInfo*> Registered;
+    return Registered;
+}
 
-    std::vector<Reflection::FEnumValueInfo*>& EnumValues()
-    {
-        static std::vector<Reflection::FEnumValueInfo*> Registered;
-        return Registered;
-    }
+static std::vector<Reflection::FEnumValueInfo*>& EnumValues()
+{
+    static std::vector<Reflection::FEnumValueInfo*> Registered;
+    return Registered;
+}
 
-    std::wstring OwnerName(Reflection::FOwnerGetter Owner)
-    {
-        const UStruct* Struct = Owner();
-        return Struct ? Struct->GetName().ToStdString() : L"<missing type>";
-    }
+static std::wstring OwnerName(Reflection::FOwnerGetter Owner)
+{
+    const UStruct* Struct = Owner();
+    return Struct ? Struct->GetName().ToStdString() : L"<missing type>";
 }
 
 void Reflection::ReportEarlyLookup(const wchar_t* Kind, const wchar_t* Name)

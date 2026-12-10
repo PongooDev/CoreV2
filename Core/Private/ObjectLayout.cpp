@@ -8,73 +8,70 @@
 #include <atomic>
 #include <mutex>
 
-namespace
+template <typename T>
+static T Read(const void* Object, int32_t Offset)
 {
-    template <typename T>
-    T Read(const void* Object, int32_t Offset)
+    return *reinterpret_cast<const T*>(reinterpret_cast<uintptr_t>(Object) + Offset);
+}
+
+static const UProperty* FindProperty(const UObject* Struct, const wchar_t* Name)
+{
+    return Struct ? static_cast<const UStruct*>(Struct)->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+}
+
+// From CoreUObject's own structs, which exist before any other. FBox::Min is a UStructProperty, so the first slot past
+// UProperty's flags that points at FVector is where each property class's own members start: UProperty's size (1.7.2's
+// UClassProperty constructor, 0x9AB690, sets PropertyClass at +0x70 where 1.2's, 0x1408D1690, sets +0x78). FVector's
+// X, Y and Z are at 0, 4 and 8, which only Offset_Internal holds (1.7.2's UProperty constructor, 0x13A66A0, stores the
+// offset at +0x44, 1.2's, 0x14121F0A0, at +0x50).
+static bool DetectPropertyLayout(FObjectLayout& Layout)
+{
+    const UObject* Vector = StaticFindObject(nullptr, nullptr, L"/Script/CoreUObject.Vector", false);
+    const UObject* Box = StaticFindObject(nullptr, nullptr, L"/Script/CoreUObject.Box", false);
+    const UProperty* Min = FindProperty(Box, L"Min");
+    const UProperty* X = FindProperty(Vector, L"X");
+    const UProperty* Y = FindProperty(Vector, L"Y");
+    const UProperty* Z = FindProperty(Vector, L"Z");
+    if (!Min || !X || !Y || !Z || !Min->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
     {
-        return *reinterpret_cast<const T*>(reinterpret_cast<uintptr_t>(Object) + Offset);
+        return false;
     }
 
-    const UProperty* FindProperty(const UObject* Struct, const wchar_t* Name)
+    const int32_t First = Layout.UProperty_PropertyFlags + static_cast<int32_t>(sizeof(uint64_t));
+    int32_t Size = -1;
+    for (int32_t Offset = First; Offset < 0x100 && Size < 0; Offset += static_cast<int32_t>(sizeof(void*)))
     {
-        return Struct ? static_cast<const UStruct*>(Struct)->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        if (Read<const UObject*>(Min, Offset) == Vector)
+        {
+            Size = Offset;
+        }
     }
 
-    // From CoreUObject's own structs, which exist before any other. FBox::Min is a UStructProperty, so the first slot past
-    // UProperty's flags that points at FVector is where each property class's own members start: UProperty's size (1.7.2's
-    // UClassProperty constructor, 0x9AB690, sets PropertyClass at +0x70 where 1.2's, 0x1408D1690, sets +0x78). FVector's
-    // X, Y and Z are at 0, 4 and 8, which only Offset_Internal holds (1.7.2's UProperty constructor, 0x13A66A0, stores the
-    // offset at +0x44, 1.2's, 0x14121F0A0, at +0x50).
-    bool DetectPropertyLayout(FObjectLayout& Layout)
+    int32_t OffsetInternal = -1;
+    int32_t Matches = 0;
+    for (int32_t Offset = First; Size > 0 && Offset + static_cast<int32_t>(sizeof(int32_t)) <= Size; Offset += static_cast<int32_t>(sizeof(int32_t)))
     {
-        const UObject* Vector = StaticFindObject(nullptr, nullptr, L"/Script/CoreUObject.Vector", false);
-        const UObject* Box = StaticFindObject(nullptr, nullptr, L"/Script/CoreUObject.Box", false);
-        const UProperty* Min = FindProperty(Box, L"Min");
-        const UProperty* X = FindProperty(Vector, L"X");
-        const UProperty* Y = FindProperty(Vector, L"Y");
-        const UProperty* Z = FindProperty(Vector, L"Z");
-        if (!Min || !X || !Y || !Z || !Min->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
+        if (Read<int32_t>(X, Offset) == 0 && Read<int32_t>(Y, Offset) == 4 && Read<int32_t>(Z, Offset) == 8)
         {
-            return false;
+            OffsetInternal = Offset;
+            ++Matches;
         }
-
-        const int32_t First = Layout.UProperty_PropertyFlags + static_cast<int32_t>(sizeof(uint64_t));
-        int32_t Size = -1;
-        for (int32_t Offset = First; Offset < 0x100 && Size < 0; Offset += static_cast<int32_t>(sizeof(void*)))
-        {
-            if (Read<const UObject*>(Min, Offset) == Vector)
-            {
-                Size = Offset;
-            }
-        }
-
-        int32_t OffsetInternal = -1;
-        int32_t Matches = 0;
-        for (int32_t Offset = First; Size > 0 && Offset + static_cast<int32_t>(sizeof(int32_t)) <= Size; Offset += static_cast<int32_t>(sizeof(int32_t)))
-        {
-            if (Read<int32_t>(X, Offset) == 0 && Read<int32_t>(Y, Offset) == 4 && Read<int32_t>(Z, Offset) == 8)
-            {
-                OffsetInternal = Offset;
-                ++Matches;
-            }
-        }
-
-        if (Matches != 1)
-        {
-            return false;
-        }
-
-        Layout.UProperty_Offset_Internal = OffsetInternal;
-        Layout.UObjectPropertyBase_PropertyClass = Size;
-        Layout.UStructProperty_Struct = Size;
-        Layout.UArrayProperty_Inner = Size;
-        Layout.UBoolProperty_FieldSize = Size;
-        Layout.UBoolProperty_ByteOffset = Size + 1;
-        Layout.UBoolProperty_ByteMask = Size + 2;
-        Layout.UBoolProperty_FieldMask = Size + 3;
-        return true;
     }
+
+    if (Matches != 1)
+    {
+        return false;
+    }
+
+    Layout.UProperty_Offset_Internal = OffsetInternal;
+    Layout.UObjectPropertyBase_PropertyClass = Size;
+    Layout.UStructProperty_Struct = Size;
+    Layout.UArrayProperty_Inner = Size;
+    Layout.UBoolProperty_FieldSize = Size;
+    Layout.UBoolProperty_ByteOffset = Size + 1;
+    Layout.UBoolProperty_ByteMask = Size + 2;
+    Layout.UBoolProperty_FieldMask = Size + 3;
+    return true;
 }
 
 bool ObjectLayout::IsNameAligned4()

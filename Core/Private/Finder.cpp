@@ -12,88 +12,88 @@
 #include <optional>
 #include <unordered_map>
 
+static Memcury::PE::Section TextSection()
+{
+    return Memcury::PE::Section::GetSection(".text");
+}
 namespace
 {
-    Memcury::PE::Section TextSection()
-    {
-        return Memcury::PE::Section::GetSection(".text");
-    }
 
     struct FStringReference
     {
         uint32_t Target;
         uint32_t Site;
     };
+}
 
-    std::vector<FStringReference> ScanStringReferences()
+static std::vector<FStringReference> ScanStringReferences()
+{
+    std::vector<FStringReference> Found;
+    Memcury::PE::Section ReadOnly = Memcury::PE::Section::GetSection(".rdata");
+    const uintptr_t Base = Memcury::PE::GetModuleBase();
+    const uintptr_t ReadOnlyBegin = ReadOnly.GetSectionStart().Get();
+    const uintptr_t ReadOnlyEnd = ReadOnly.GetSectionEnd().Get();
+    // .text's references come first; 1.9.1's moved code holds others (Finder::HasMovedCode).
+    for (const auto& [Begin, End] : Finder::ExecutableSections())
     {
-        std::vector<FStringReference> Found;
-        Memcury::PE::Section ReadOnly = Memcury::PE::Section::GetSection(".rdata");
-        const uintptr_t Base = Memcury::PE::GetModuleBase();
-        const uintptr_t ReadOnlyBegin = ReadOnly.GetSectionStart().Get();
-        const uintptr_t ReadOnlyEnd = ReadOnly.GetSectionEnd().Get();
-        // .text's references come first; 1.9.1's moved code holds others (Finder::HasMovedCode).
-        for (const auto& [Begin, End] : Finder::ExecutableSections())
+        const uint8_t* Bytes = reinterpret_cast<const uint8_t*>(Begin);
+        const size_t Size = End - Begin;
+        for (size_t Index = 0; Index + 7 <= Size; ++Index)
         {
-            const uint8_t* Bytes = reinterpret_cast<const uint8_t*>(Begin);
-            const size_t Size = End - Begin;
-            for (size_t Index = 0; Index + 7 <= Size; ++Index)
-            {
-                if ((Bytes[Index] != 0x48 && Bytes[Index] != 0x4C) || Bytes[Index + 1] != 0x8D || (Bytes[Index + 2] & 0xC7) != 0x05)
-                {
-                    continue;
-                }
-
-                const uintptr_t Site = reinterpret_cast<uintptr_t>(Bytes + Index);
-                const uintptr_t Target = Site + 7 + *reinterpret_cast<const int32_t*>(Bytes + Index + 3);
-                if (Target >= ReadOnlyBegin && Target < ReadOnlyEnd)
-                {
-                    Found.push_back({ static_cast<uint32_t>(Target - Base), static_cast<uint32_t>(Site - Base) });
-                }
-            }
-        }
-        return Found;
-    }
-
-    // Read on first use, which on a packed exe is just after its stub hands over, and again by Finder::RescanStringRefs.
-    std::mutex StringReferencesMutex;
-    std::optional<std::vector<FStringReference>> StringReferenceTable;
-
-    template <typename TChar>
-    std::vector<uintptr_t> FindStringReferences(const TChar* Text)
-    {
-        std::vector<uintptr_t> Result;
-        const uintptr_t Base = Memcury::PE::GetModuleBase();
-        const std::lock_guard<std::mutex> Lock(StringReferencesMutex);
-        if (!StringReferenceTable)
-        {
-            StringReferenceTable = ScanStringReferences();
-        }
-        for (const FStringReference& Reference : *StringReferenceTable)
-        {
-            const TChar* Candidate = reinterpret_cast<const TChar*>(Base + Reference.Target);
-            if (Candidate[0] != Text[0])
+            if ((Bytes[Index] != 0x48 && Bytes[Index] != 0x4C) || Bytes[Index + 1] != 0x8D || (Bytes[Index + 2] & 0xC7) != 0x05)
             {
                 continue;
             }
 
-            bool bMatch = false;
-            if constexpr (sizeof(TChar) == sizeof(wchar_t))
+            const uintptr_t Site = reinterpret_cast<uintptr_t>(Bytes + Index);
+            const uintptr_t Target = Site + 7 + *reinterpret_cast<const int32_t*>(Bytes + Index + 3);
+            if (Target >= ReadOnlyBegin && Target < ReadOnlyEnd)
             {
-                bMatch = wcscmp(Candidate, Text) == 0;
-            }
-            else
-            {
-                bMatch = strcmp(Candidate, Text) == 0;
-            }
-
-            if (bMatch)
-            {
-                Result.push_back(Base + Reference.Site);
+                Found.push_back({ static_cast<uint32_t>(Target - Base), static_cast<uint32_t>(Site - Base) });
             }
         }
-        return Result;
     }
+    return Found;
+}
+
+// Read on first use, which on a packed exe is just after its stub hands over, and again by Finder::RescanStringRefs.
+static std::mutex StringReferencesMutex;
+static std::optional<std::vector<FStringReference>> StringReferenceTable;
+
+template <typename TChar>
+static std::vector<uintptr_t> FindStringReferences(const TChar* Text)
+{
+    std::vector<uintptr_t> Result;
+    const uintptr_t Base = Memcury::PE::GetModuleBase();
+    const std::lock_guard<std::mutex> Lock(StringReferencesMutex);
+    if (!StringReferenceTable)
+    {
+        StringReferenceTable = ScanStringReferences();
+    }
+    for (const FStringReference& Reference : *StringReferenceTable)
+    {
+        const TChar* Candidate = reinterpret_cast<const TChar*>(Base + Reference.Target);
+        if (Candidate[0] != Text[0])
+        {
+            continue;
+        }
+
+        bool bMatch = false;
+        if constexpr (sizeof(TChar) == sizeof(wchar_t))
+        {
+            bMatch = wcscmp(Candidate, Text) == 0;
+        }
+        else
+        {
+            bMatch = strcmp(Candidate, Text) == 0;
+        }
+
+        if (bMatch)
+        {
+            Result.push_back(Base + Reference.Site);
+        }
+    }
+    return Result;
 }
 
 const std::vector<std::pair<uintptr_t, uintptr_t>>& Finder::ExecutableSections()
@@ -126,53 +126,50 @@ bool Finder::HasMovedCode()
     return ExecutableSections().size() > 1;
 }
 
-namespace
+static bool IsExecutable(uintptr_t Address)
 {
-    bool IsExecutable(uintptr_t Address)
+    for (const auto& [Begin, End] : Finder::ExecutableSections())
     {
-        for (const auto& [Begin, End] : Finder::ExecutableSections())
+        if (Address >= Begin && Address + 16 <= End)
         {
-            if (Address >= Begin && Address + 16 <= End)
-            {
-                return true;
-            }
+            return true;
         }
-        return false;
     }
+    return false;
+}
 
-    // push r64; lea r64, [rip+X]; xchg r64, [rsp]; ret: a moved function's jump to X.
-    uintptr_t PushReturnTarget(const uint8_t* Code)
+// push r64; lea r64, [rip+X]; xchg r64, [rsp]; ret: a moved function's jump to X.
+static uintptr_t PushReturnTarget(const uint8_t* Code)
+{
+    size_t At = 0;
+    const bool bHighPush = Code[At] == 0x41;
+    At += bHighPush ? 1 : 0;
+    if (Code[At] < 0x50 || Code[At] > 0x57)
     {
-        size_t At = 0;
-        const bool bHighPush = Code[At] == 0x41;
-        At += bHighPush ? 1 : 0;
-        if (Code[At] < 0x50 || Code[At] > 0x57)
-        {
-            return 0;
-        }
-        const uint8_t Register = static_cast<uint8_t>((Code[At] - 0x50) | (bHighPush ? 8 : 0));
-        ++At;
-        const uint8_t Rex = static_cast<uint8_t>(0x48 | (Register >= 8 ? 0x04 : 0x00));
-        const uint8_t ModRm = static_cast<uint8_t>(0x05 | ((Register & 7) << 3));
-        if (Code[At] != Rex || Code[At + 1] != 0x8D || Code[At + 2] != ModRm)
-        {
-            return 0;
-        }
-        const uintptr_t Target = reinterpret_cast<uintptr_t>(Code + At) + 7 + *reinterpret_cast<const int32_t*>(Code + At + 3);
-        At += 7;
-        if (Code[At] != Rex || Code[At + 1] != 0x87 || Code[At + 2] != static_cast<uint8_t>(0x04 | ((Register & 7) << 3)) || Code[At + 3] != 0x24 || Code[At + 4] != 0xC3)
-        {
-            return 0;
-        }
-        return Target;
+        return 0;
     }
+    const uint8_t Register = static_cast<uint8_t>((Code[At] - 0x50) | (bHighPush ? 8 : 0));
+    ++At;
+    const uint8_t Rex = static_cast<uint8_t>(0x48 | (Register >= 8 ? 0x04 : 0x00));
+    const uint8_t ModRm = static_cast<uint8_t>(0x05 | ((Register & 7) << 3));
+    if (Code[At] != Rex || Code[At + 1] != 0x8D || Code[At + 2] != ModRm)
+    {
+        return 0;
+    }
+    const uintptr_t Target = reinterpret_cast<uintptr_t>(Code + At) + 7 + *reinterpret_cast<const int32_t*>(Code + At + 3);
+    At += 7;
+    if (Code[At] != Rex || Code[At + 1] != 0x87 || Code[At + 2] != static_cast<uint8_t>(0x04 | ((Register & 7) << 3)) || Code[At + 3] != 0x24 || Code[At + 4] != 0xC3)
+    {
+        return 0;
+    }
+    return Target;
+}
 
-    // ret, ret 0, or moved code's lea rsp, [rsp+8]; jmp qword ptr [rsp-8].
-    bool IsReturn(const uint8_t* Code)
-    {
-        static constexpr uint8_t Moved[] = { 0x48, 0x8D, 0x64, 0x24, 0x08, 0xFF, 0x64, 0x24, 0xF8 };
-        return Code[0] == 0xC3 || (Code[0] == 0xC2 && Code[1] == 0x00 && Code[2] == 0x00) || std::equal(std::begin(Moved), std::end(Moved), Code);
-    }
+// ret, ret 0, or moved code's lea rsp, [rsp+8]; jmp qword ptr [rsp-8].
+static bool IsReturn(const uint8_t* Code)
+{
+    static constexpr uint8_t Moved[] = { 0x48, 0x8D, 0x64, 0x24, 0x08, 0xFF, 0x64, 0x24, 0xF8 };
+    return Code[0] == 0xC3 || (Code[0] == 0xC2 && Code[1] == 0x00 && Code[2] == 0x00) || std::equal(std::begin(Moved), std::end(Moved), Code);
 }
 
 uintptr_t Finder::Unthunk(uintptr_t Address)
@@ -486,84 +483,81 @@ uintptr_t Finder::FunctionEnd(uintptr_t Start)
     return Memcury::Scanner(Memcury::PE::Address(Start)).FindFunctionEnd().Get();
 }
 
-namespace
+// Whether forward-decoding from Begin lands exactly on Site: Site is a real instruction boundary of the block at Begin.
+static bool DecodeReaches(uintptr_t Begin, uintptr_t Site)
 {
-    // Whether forward-decoding from Begin lands exactly on Site: Site is a real instruction boundary of the block at Begin.
-    bool DecodeReaches(uintptr_t Begin, uintptr_t Site)
+    for (uintptr_t Address = Begin; Address <= Site;)
     {
-        for (uintptr_t Address = Begin; Address <= Site;)
+        if (Address == Site)
         {
-            if (Address == Site)
-            {
-                return true;
-            }
-            hde64s Instruction{};
-            const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
-            if (!Length || (Instruction.flags & F_ERROR))
-            {
-                return false;
-            }
-            Address += Length;
+            return true;
         }
-        return false;
+        hde64s Instruction{};
+        const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
+        if (!Length || (Instruction.flags & F_ERROR))
+        {
+            return false;
+        }
+        Address += Length;
     }
+    return false;
+}
 
-    // The start of the moved-code block holding Site: the instruction just after the nearest preceding unconditional
-    // terminator (jmp rel8/rel32, ret, ret imm16) whose block decodes forward onto Site. Moved blocks are chained by such
-    // terminators, so the entry the owning body jumps to is this address. 0 when none is found within the window.
-    uintptr_t MovedBlockStart(uintptr_t Site)
+// The start of the moved-code block holding Site: the instruction just after the nearest preceding unconditional
+// terminator (jmp rel8/rel32, ret, ret imm16) whose block decodes forward onto Site. Moved blocks are chained by such
+// terminators, so the entry the owning body jumps to is this address. 0 when none is found within the window.
+static uintptr_t MovedBlockStart(uintptr_t Site)
+{
+    constexpr size_t MaxBack = 64;
+    for (size_t Back = 1; Back <= MaxBack; ++Back)
     {
-        constexpr size_t MaxBack = 64;
-        for (size_t Back = 1; Back <= MaxBack; ++Back)
+        const uintptr_t Terminator = Site - Back;
+        if (!IsExecutable(Terminator))
         {
-            const uintptr_t Terminator = Site - Back;
-            if (!IsExecutable(Terminator))
-            {
-                break;
-            }
-            const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Terminator);
-            uintptr_t Block = 0;
-            switch (Bytes[0])
-            {
-            case 0xE9: Block = Terminator + 5; break; // jmp rel32
-            case 0xEB: Block = Terminator + 2; break; // jmp rel8
-            case 0xC3: Block = Terminator + 1; break; // ret
-            case 0xC2: Block = Terminator + 3; break; // ret imm16
-            default: continue;
-            }
-            if (Block <= Site && DecodeReaches(Block, Site))
-            {
-                return Block;
-            }
+            break;
         }
-        return 0;
+        const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Terminator);
+        uintptr_t Block = 0;
+        switch (Bytes[0])
+        {
+        case 0xE9: Block = Terminator + 5; break; // jmp rel32
+        case 0xEB: Block = Terminator + 2; break; // jmp rel8
+        case 0xC3: Block = Terminator + 1; break; // ret
+        case 0xC2: Block = Terminator + 3; break; // ret imm16
+        default: continue;
+        }
+        if (Block <= Site && DecodeReaches(Block, Site))
+        {
+            return Block;
+        }
     }
+    return 0;
+}
 
-    void ResolveOwningFunctions(uintptr_t Address, int32_t Depth, std::vector<uintptr_t>& Out)
+static void ResolveOwningFunctions(uintptr_t Address, int32_t Depth, std::vector<uintptr_t>& Out)
+{
+    if (!Address || Depth > 8)
     {
-        if (!Address || Depth > 8)
+        return;
+    }
+    if (const uintptr_t Start = Finder::FunctionStart(Address))
+    {
+        if (std::find(Out.begin(), Out.end(), Start) == Out.end())
         {
-            return;
+            Out.push_back(Start);
         }
-        if (const uintptr_t Start = Finder::FunctionStart(Address))
-        {
-            if (std::find(Out.begin(), Out.end(), Start) == Out.end())
-            {
-                Out.push_back(Start);
-            }
-            return;
-        }
-        // Address has no .pdata of its own: it's in a relocated block. Follow the rel32 jmp that enters the block back to
-        // the owning body (which lives in the first .text, where CallsTo scans).
-        const uintptr_t Block = MovedBlockStart(Address);
-        if (!Block)
-        {
-            return;
-        }
-        for (const uintptr_t Enter : Finder::CallsTo(Block, true))
-        {
-            ResolveOwningFunctions(Enter, Depth + 1, Out);
-        }
+        return;
+    }
+    // Address has no .pdata of its own: it's in a relocated block. Follow the rel32 jmp that enters the block back to
+    // the owning body (which lives in the first .text, where CallsTo scans).
+    const uintptr_t Block = MovedBlockStart(Address);
+    if (!Block)
+    {
+        return;
+    }
+    for (const uintptr_t Enter : Finder::CallsTo(Block, true))
+    {
+        ResolveOwningFunctions(Enter, Depth + 1, Out);
     }
 }
 
@@ -651,50 +645,47 @@ uintptr_t Finder::RelativeTarget(uintptr_t Instruction, uint32_t OperandOffset, 
     return Instruction + InstructionLength + *reinterpret_cast<const int32_t*>(Instruction + OperandOffset);
 }
 
-namespace
+// `lea r64, [base+disp32]` off a register that isn't rsp or rbp (a member of an object, not a local): the destination
+// register (0-15), or -1.
+static int32_t MemberLeaDestination(const hde64s& Instruction)
 {
-    // `lea r64, [base+disp32]` off a register that isn't rsp or rbp (a member of an object, not a local): the destination
-    // register (0-15), or -1.
-    int32_t MemberLeaDestination(const hde64s& Instruction)
-    {
-        const bool bLea = Instruction.opcode == 0x8D && Instruction.rex_w && Instruction.modrm_mod == 2 && Instruction.modrm_rm != 4;
-        const int32_t Base = Instruction.modrm_rm | (Instruction.rex_b << 3);
-        return bLea && Base != 4 && Base != 5 ? Instruction.modrm_reg | (Instruction.rex_r << 3) : -1;
-    }
+    const bool bLea = Instruction.opcode == 0x8D && Instruction.rex_w && Instruction.modrm_mod == 2 && Instruction.modrm_rm != 4;
+    const int32_t Base = Instruction.modrm_rm | (Instruction.rex_b << 3);
+    return bLea && Base != 4 && Base != 5 ? Instruction.modrm_reg | (Instruction.rex_r << 3) : -1;
+}
 
-    // MemberLeaDestination's base-only SIB form: lea r64, [base+disp32] with no index (SIB index 100 without REX.X), the
-    // way a base of r12 is encoded. Off rsp (the stack) is left out.
-    int32_t MemberSibLeaDestination(const hde64s& Instruction)
-    {
-        const bool bLea = Instruction.opcode == 0x8D && Instruction.rex_w && Instruction.modrm_mod == 2 && Instruction.modrm_rm == 4
-            && (Instruction.flags & F_SIB) && Instruction.sib_index == 4 && !Instruction.rex_x;
-        const int32_t Base = Instruction.sib_base | (Instruction.rex_b << 3);
-        return bLea && Base != 4 && Base != 5 ? Instruction.modrm_reg | (Instruction.rex_r << 3) : -1;
-    }
+// MemberLeaDestination's base-only SIB form: lea r64, [base+disp32] with no index (SIB index 100 without REX.X), the
+// way a base of r12 is encoded. Off rsp (the stack) is left out.
+static int32_t MemberSibLeaDestination(const hde64s& Instruction)
+{
+    const bool bLea = Instruction.opcode == 0x8D && Instruction.rex_w && Instruction.modrm_mod == 2 && Instruction.modrm_rm == 4
+        && (Instruction.flags & F_SIB) && Instruction.sib_index == 4 && !Instruction.rex_x;
+    const int32_t Base = Instruction.sib_base | (Instruction.rex_b << 3);
+    return bLea && Base != 4 && Base != 5 ? Instruction.modrm_reg | (Instruction.rex_r << 3) : -1;
+}
 
-    // Calls Visit(Address, Instruction) for each instruction of the function's pieces, in order, until one doesn't
-    // decode.
-    template <typename VisitorType>
-    void ForEachInstruction(uintptr_t Function, VisitorType&& Visit)
+// Calls Visit(Address, Instruction) for each instruction of the function's pieces, in order, until one doesn't
+// decode.
+template <typename VisitorType>
+static void ForEachInstruction(uintptr_t Function, VisitorType&& Visit)
+{
+    std::vector<std::pair<uintptr_t, uintptr_t>> Pieces = Finder::FunctionChunks(Function);
+    if (Pieces.empty() && Function)
     {
-        std::vector<std::pair<uintptr_t, uintptr_t>> Pieces = Finder::FunctionChunks(Function);
-        if (Pieces.empty() && Function)
+        Pieces.emplace_back(Function, Finder::FunctionEnd(Function));
+    }
+    for (const auto& [Begin, End] : Pieces)
+    {
+        for (uintptr_t Address = Begin; Address < End;)
         {
-            Pieces.emplace_back(Function, Finder::FunctionEnd(Function));
-        }
-        for (const auto& [Begin, End] : Pieces)
-        {
-            for (uintptr_t Address = Begin; Address < End;)
+            hde64s Instruction{};
+            const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
+            if (!Length || (Instruction.flags & F_ERROR))
             {
-                hde64s Instruction{};
-                const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
-                if (!Length || (Instruction.flags & F_ERROR))
-                {
-                    break;
-                }
-                Visit(Address, Instruction);
-                Address += Length;
+                break;
             }
+            Visit(Address, Instruction);
+            Address += Length;
         }
     }
 }

@@ -64,6 +64,11 @@ struct FMath
         return std::ceil(F);
     }
 
+    static double FloorToDouble(double F)
+    {
+        return std::floor(F);
+    }
+
     static int32_t FloorToInt(float F)
     {
         return TruncToInt(FloorToFloat(F));
@@ -92,7 +97,17 @@ struct FMath
         return std::sin(Value);
     }
 
+    static double Sin(double Value)
+    {
+        return std::sin(Value);
+    }
+
     static float Cos(float Value)
+    {
+        return std::cos(Value);
+    }
+
+    static double Cos(double Value)
     {
         return std::cos(Value);
     }
@@ -103,6 +118,11 @@ struct FMath
     }
 
     static float Atan2(float Y, float X)
+    {
+        return std::atan2(Y, X);
+    }
+
+    static double Atan2(double Y, double X)
     {
         return std::atan2(Y, X);
     }
@@ -123,9 +143,29 @@ struct FMath
         return std::fmod(X, Y);
     }
 
+    static double Fmod(double X, double Y)
+    {
+        return std::fmod(X, Y);
+    }
+
     static float Sqrt(float Value)
     {
         return std::sqrt(Value);
+    }
+
+    static double Sqrt(double Value)
+    {
+        return std::sqrt(Value);
+    }
+
+    static float Pow(float A, float B)
+    {
+        return std::pow(A, B);
+    }
+
+    static double Pow(double A, double B)
+    {
+        return std::pow(A, B);
     }
 
     static float InvSqrt(float F)
@@ -155,6 +195,12 @@ struct FMath
 
 template <>
 inline float FMath::Abs(const float A)
+{
+    return std::fabs(A);
+}
+
+template <>
+inline double FMath::Abs(const double A)
 {
     return std::fabs(A);
 }

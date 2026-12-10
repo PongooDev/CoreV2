@@ -4,6 +4,12 @@
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Creative/FortActorOptionsComponent.h"
 #include "Creative/FortPropertyOverrideReplComponent.h"
+#include "Creative/FortVolume.h"
+#include "Creative/FortVolumeTimeOfDayComponent.h"
+#include "Abilities/FortPlayerAttrSet.h"
+#include "Pawns/FortPawn.h"
+#include "GameFramework/Controller.h"
+#include "TimerManager.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortPlaylistUserOptions.h"
@@ -475,6 +481,56 @@ bool FPropertyOverrideData::SetPropertyOverridesFromMapCall(FPropertyOverrideDat
     return This && This->SetPropertyOverrides(NewOptions, bClobberExisting);
 }
 
+// #1028 diagnostic (temporary, log-only): what the island's Time of Day and Gravity settings did, a tick after the island
+// took them. By then the game's own steps after this write have run: SetPropertyOverrides' ApplyToMutators and
+// OnSettingsChanged (Core's UFortVolumeTimeOfDayComponent::MutatorSettingsChanged), then ServerUpdateGameplayOptions_
+// Implementation's refresh of the island's players (12.00 0x19688C0 -> 0x19686F0 -> 0x20D8C40, the pawn's
+// FortMovementSet gravity). Remove once #1028 is settled.
+static void LogIslandSettingsTookEffect(const AActor* Island)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = Island ? Island->GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    const TWeakObjectPtr<AActor> WeakIsland(const_cast<AActor*>(Island));
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakIsland]
+    {
+        AFortVolume* const Volume = Cast<AFortVolume>(WeakIsland.Get());
+        if (!Volume)
+        {
+            return;
+        }
+        FString TimeOfDay = TEXT("no island time of day component");
+        const TArray<UActorComponent*> TimeComponents = UFortVolumeTimeOfDayComponent::StaticClass()
+            ? Volume->GetComponentsByClass(UFortVolumeTimeOfDayComponent::StaticClass()) : TArray<UActorComponent*>();
+        if (TimeComponents.Num() > 0)
+        {
+            UFortVolumeTimeOfDayComponent* const TimeComponent = static_cast<UFortVolumeTimeOfDayComponent*>(TimeComponents[0]);
+            const AFortTimeOfDayManager* const Manager = TimeComponent->TimeOfDayManager;
+            const bool bOverrides = TimeComponent->TimeOfDayConfig.bShouldOverrideTimeOfDay;
+            TimeOfDay = Manager && !Manager->IsPendingKill()
+                ? FString::Printf(TEXT("island override %s, %s at %.1f h (speed %.2f)"), bOverrides ? TEXT("on") : TEXT("off"), *Manager->GetName(), Manager->TimeOfDay, Manager->TimeOfDaySpeed)
+                : FString::Printf(TEXT("island override %s, no manager"), bOverrides ? TEXT("on") : TEXT("off"));
+        }
+        FString Gravity;
+        AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(Volume);
+        const TArray<AController*> Players = VolumeManager ? VolumeManager->GetAllPlayersInVolume(Volume) : TArray<AController*>();
+        for (AController* const Controller : Players)
+        {
+            const AFortPawn* const Pawn = Controller ? Cast<AFortPawn>(Controller->GetPawn()) : nullptr;
+            const UFortMovementSet* const MovementSet = Pawn && UFortMovementSet::HasGravityZScale() ? Pawn->MovementSet : nullptr;
+            Gravity += MovementSet
+                ? FString::Printf(TEXT(" %s x%.3f (base %.3f)"), *Controller->GetName(), MovementSet->GravityZScale.GetCurrentValue(), MovementSet->GravityZScale.GetBaseValue())
+                : FString::Printf(TEXT(" %s (no pawn gravity)"), Controller ? *Controller->GetName() : TEXT("none"));
+        }
+        UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS (#1028 diagnostic): %s a tick after its settings: time of day %s; %d player(s) on it, gravity:%s"), *Volume->GetName(), *TimeOfDay,
+            Players.Num(), Gravity.IsEmpty() ? TEXT(" -") : *Gravity);
+    }));
+#endif
+}
+
 // The island's own writer (UFortMutatorListComponent::SetPropertyOverrides: the My Island settings from
 // AFortPlayerController::ServerUpdateGameplayOptions_Implementation and the saved ones from the volume link). Logged
 // (#960): which island takes how many settings, so a live log shows whether a change reached the island's list.
@@ -518,6 +574,7 @@ bool FPropertyOverrideData::SetIslandPropertyOverridesFromMapCall(FPropertyOverr
     }
     UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s's island settings take %d value(s)%s; %d new:%s"), Owner ? *Owner->GetName() : TEXT("an island"), NewOptions.Num(),
         *TimeOfDay, NumChanged, *Changed);
+    LogIslandSettingsTookEffect(Owner);
     return bResult;
 }
 

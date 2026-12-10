@@ -1012,6 +1012,10 @@ namespace Natives
     // With it: whether it takes the killer's pawn (11.01, 11.10) or player state (21.40) in place of the controller.
     inline bool AFortAthenaMutator_OnPostEarnedKillTakesPawn = false;
     inline bool AFortAthenaMutator_OnPostEarnedKillTakesPlayerState = false;
+    // With it, from 12.21 CL-12353830 (where the override calls it): AFortAthenaMutator_TDM's UpdateTeamScore(int32, uint8)
+    // (21.40's name; slot 0x190), which adds to the team's CurrentTeamScore, copies it to MutatorGenericInt_0/_1 and, in
+    // Spy Games' AFortAthenaMutator_SpyRumble, unlocks the team's next perk. -1 where the override keeps the score itself.
+    inline int32_t AFortAthenaMutator_TDM_UpdateTeamScoreIndex = -1;
     // Where Finder::ResolveShouldOverrideLightingLive finds it (9.30+): the slot of AFortAthenaMutator_TODOverride's
     // FortGameStateAthena_ShouldOverrideLighting (21.40's name; 9.30 0x119, 10.40 0x11D). -1 where not found.
     inline int32_t AFortAthenaMutator_ShouldOverrideLightingIndex = -1;

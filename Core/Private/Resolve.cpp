@@ -15140,6 +15140,75 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
             ++Found;
         }
     }
+    // 12.21 CL-12353830 (Spy Games' AFortAthenaMutator_SpyRumble derives from it) moves the scoring into a virtual of
+    // the TDM's own, UpdateTeamScore(int32, uint8) (21.40's name; slot 0x190, 0xFFFF80095F175D20: "add [rbx+370h], ebp"
+    // and the two stores), which the override (slot 0x10F, 0xFFFF80095F166670) calls with 1 and the earner's team:
+    // "mov rsi, rdx; ...; lea rcx, [rsi+568h]; call [rax+28h]; mov edx, 1; ...; call qword ptr [rbx+0C80h]". So where
+    // no override with an earner stores both, the override is the one whose virtual call lands on the TDM function that
+    // stores both, and that function's one add is the score. Only where the search above found nothing usable.
+    uintptr_t ScoreFunction = Function;
+    int32_t UpdateTeamScoreIndex = -1;
+    const auto CountIncrements = [](uintptr_t Begin, uintptr_t End, int32_t& OutOffset)
+    {
+        int32_t Count = 0;
+        for (uintptr_t At = Begin; At + 6 <= End; ++At)
+        {
+            if (Byte(At) == 0xFF && (Byte(At + 1) & 0xF8) == 0x80 && (Byte(At + 1) & 0x07) != 0x04)
+            {
+                OutOffset = *reinterpret_cast<const int32_t*>(At + 2);
+                ++Count;
+            }
+        }
+        return Count;
+    };
+    int32_t Unused = -1;
+    if ((Found == 1 && CountIncrements(Function, Finder::FunctionEnd(Function), Unused) == 0) || Found == 0)
+    {
+        // The callee's slot is the call's displacement, so only slots of the TDM's own vtable count (the vtables after it in
+        // .rdata, Spy Games' among them, hold UpdateTeamScore overrides too).
+        int32_t Callers = 0;
+        uintptr_t Caller = 0;
+        int32_t CallerIndex = -1;
+        int32_t StoresBoth = -1;
+        for (int32_t Slot = 0; MutatorVTable && TdmVTable && Int0 > 0 && Int1 > 0 && Slot < 0x200; ++Slot)
+        {
+            const uintptr_t Base = reinterpret_cast<uintptr_t>(MutatorVTable[Slot]);
+            const uintptr_t Own = reinterpret_cast<uintptr_t>(TdmVTable[Slot]);
+            if (!IsInText(Base) || !IsInText(Own))
+            {
+                break;
+            }
+            if (Own == Base || (Byte(Base) != 0xC3 && !IsSharedEmptyBody(Base)) || Finder::FunctionStart(Own) != Own)
+            {
+                continue;
+            }
+            // call qword ptr [reg+disp32] (FF /2, mod 10, no SIB) to a later slot of the TDM's that stores both ints.
+            const uintptr_t OwnEnd = Finder::FunctionEnd(Own);
+            for (uintptr_t At = Own; OwnEnd > Own && OwnEnd - Own <= 0x100 && At + 6 <= OwnEnd; ++At)
+            {
+                const int32_t Displacement = Byte(At) == 0xFF && (Byte(At + 1) & 0xF8) == 0x90 && (Byte(At + 1) & 0x07) != 0x04 ? *reinterpret_cast<const int32_t*>(At + 2) : 0;
+                const int32_t Callee = Displacement > Slot * 8 && Displacement % 8 == 0 && Displacement < 0x200 * 8 ? Displacement / 8 : -1;
+                const uintptr_t Target = Callee > 0 ? reinterpret_cast<uintptr_t>(TdmVTable[Callee]) : 0;
+                const uintptr_t TargetEnd = Target && IsInText(Target) && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+                if (TargetEnd > Target && TargetEnd - Target <= 0x400 && Stores(Target, TargetEnd, Int0) && Stores(Target, TargetEnd, Int1))
+                {
+                    Caller = Own;
+                    CallerIndex = Slot;
+                    StoresBoth = Callee;
+                    ++Callers;
+                    break;
+                }
+            }
+        }
+        if (Callers == 1)
+        {
+            Index = CallerIndex;
+            Function = Caller;
+            ScoreFunction = reinterpret_cast<uintptr_t>(TdmVTable[StoresBoth]);
+            UpdateTeamScoreIndex = StoresBoth;
+            Found = 1;
+        }
+    }
     if (Found != 1)
     {
         // Builds without the TDM mutator or the members have nothing to find. One whose TDM keeps no score there (none of
@@ -15195,12 +15264,17 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
     const bool bTakesController = InterfaceOffset > 0 && InterfaceOffset == static_cast<int32_t>(PlayerControllerSize);
     const bool bPawn = !bTakesController && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerPawnAthena");
     const bool bPlayerState = !bTakesController && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerStateAthena");
-    // The team's CurrentTeamScore: the override's one inc dword ptr [reg+disp32] (FF /0, mod 10, no SIB).
+    // The team's CurrentTeamScore: the override's one inc dword ptr [reg+disp32] (FF /0, mod 10, no SIB), or (12.21)
+    // UpdateTeamScore's one add dword ptr [reg+disp32], r32 (01 /r, mod 10, no SIB) of the score it is given.
     int32_t ScoreOffset = -1;
     int32_t Increments = 0;
-    for (uintptr_t At = Function; At + 6 <= End; ++At)
+    if (UpdateTeamScoreIndex < 0)
     {
-        if (Byte(At) == 0xFF && (Byte(At + 1) & 0xF8) == 0x80 && (Byte(At + 1) & 0x07) != 0x04)
+        Increments = CountIncrements(Function, End, ScoreOffset);
+    }
+    for (uintptr_t At = ScoreFunction, ScoreEnd = Finder::FunctionEnd(ScoreFunction); UpdateTeamScoreIndex >= 0 && At + 6 <= ScoreEnd; ++At)
+    {
+        if (Byte(At) == 0x01 && (Byte(At + 1) & 0xC0) == 0x80 && (Byte(At + 1) & 0x07) != 0x04)
         {
             ScoreOffset = *reinterpret_cast<const int32_t*>(At + 2);
             ++Increments;
@@ -15216,8 +15290,13 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
     Natives::AFortAthenaMutator_OnPostEarnedKillTakesPlayerState = bPlayerState;
     Natives::AFortAthenaMutator_OnPostEarnedKillIndex = Index;
     Natives::AFortTeamInfoAthena_CurrentTeamScore = ScoreOffset;
+    Natives::AFortAthenaMutator_TDM_UpdateTeamScoreIndex = UpdateTeamScoreIndex;
     Log::Info(L"Finder: AFortAthenaMutator::FortGameStateAthena_OnPostEarnedKill is slot 0x{:X} (AFortAthenaMutator_TDM's 0x{:X} adds the kill to the killer {}'s team's CurrentTeamScore, +0x{:X})",
         Index, Function - Finder::ImageBase(), bPawn ? L"pawn" : bPlayerState ? L"player state" : L"controller", ScoreOffset);
+    if (UpdateTeamScoreIndex >= 0)
+    {
+        Log::Info(L"Finder: AFortAthenaMutator_TDM::UpdateTeamScore is slot 0x{:X} (0x{:X}), which the override calls with the kill", UpdateTeamScoreIndex, ScoreFunction - Finder::ImageBase());
+    }
     return true;
 }
 

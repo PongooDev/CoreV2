@@ -143,6 +143,11 @@ public:
     // and its AFortTeamInfoAthena (the player state's PlayerTeam): one more on its CurrentTeamScore, copied with
     // bIsTwoTeamTDM to MutatorGenericInt_0 for HumanPvP_Team1 or _1 for the other team. Core's.
     void ScoreBotKill(AFortGameStateAthena* GameState, AFortPlayerStateAthena* KillerPlayerState);
+
+    // 12.21+: the build's own UpdateTeamScore (Natives::AFortAthenaMutator_TDM_UpdateTeamScoreIndex). False where the build
+    // has none (its OnPostEarnedKill override keeps the score itself).
+    static bool HasUpdateTeamScore();
+    void UpdateTeamScore(int32_t ScoreToAdd, uint8_t Team);
 };
 
 // What an inventory override mutator says about one kind of item (from 6.01).

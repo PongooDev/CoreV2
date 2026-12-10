@@ -179,6 +179,13 @@ int32_t AFortAthenaMutator::GiveItemToAllPlayers(UFortWorldItemDefinition* ItemD
 void AFortAthenaMutator_TDM::ScoreBotKill(AFortGameStateAthena* GameState, AFortPlayerStateAthena* KillerPlayerState)
 {
 #if WITH_SERVER_CODE
+    // 12.21+: the TDM's own UpdateTeamScore does all of it (and Spy Games' unlocks the team's next perk), as the build's
+    // override (0xFFFF80095F166670) calls it with 1 and the earner's team.
+    if (KillerPlayerState && GameState && HasUpdateTeamScore())
+    {
+        UpdateTeamScore(1, static_cast<uint8_t>(KillerPlayerState->TeamIndex));
+        return;
+    }
     // As 0xD3C1B0: the earner's team's team info, if it is an AFortTeamInfoAthena; its score one more; with
     // bIsTwoTeamTDM, the score into the game state's int for that team.
     AFortTeamInfo* TeamInfo = KillerPlayerState && GameState ? static_cast<AFortTeamInfo*>(KillerPlayerState->PlayerTeam) : nullptr;
@@ -200,6 +207,21 @@ void AFortAthenaMutator_TDM::ScoreBotKill(AFortGameStateAthena* GameState, AFort
     else
     {
         GameState->MutatorGenericInt_1 = CurrentTeamScore;
+    }
+#endif
+}
+
+bool AFortAthenaMutator_TDM::HasUpdateTeamScore()
+{
+    return Natives::AFortAthenaMutator_TDM_UpdateTeamScoreIndex >= 0;
+}
+
+void AFortAthenaMutator_TDM::UpdateTeamScore(int32_t ScoreToAdd, uint8_t Team)
+{
+#if WITH_SERVER_CODE
+    if (HasUpdateTeamScore())
+    {
+        CallVirtual<void>(this, Natives::AFortAthenaMutator_TDM_UpdateTeamScoreIndex, ScoreToAdd, Team);
     }
 #endif
 }

@@ -99,6 +99,7 @@
   <ItemGroup>
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\Base64.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\ScopeLock.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\ScopeRWLock.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\Crc.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortContentEncryptionManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortHotfixManager.h" />

@@ -5,9 +5,8 @@
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "UObject/UObjectGlobals.h"
-
-#include <shared_mutex>
-#include <unordered_map>
+#include "Containers/Map.h"
+#include "Misc/ScopeRWLock.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogClass, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogClass)
@@ -21,19 +20,18 @@ namespace
         bool bIncludeSuper;
 
         bool operator==(const FFieldKey& Other) const = default;
-    };
 
-    struct FFieldKeyHash
-    {
-        size_t operator()(const FFieldKey& Key) const noexcept
+        friend uint32_t GetTypeHash(const FFieldKey& Key)
         {
-            return std::hash<const void*>()(Key.Struct) ^ (std::hash<FName>()(Key.Name) * 0x9E3779B97F4A7C15ull) ^ static_cast<size_t>(Key.bIncludeSuper);
+            return HashCombine(PointerHash(Key.Struct, GetTypeHash(Key.Name)), static_cast<uint32_t>(Key.bIncludeSuper));
         }
     };
 }
 
-static std::shared_mutex FieldCacheMutex;
-static std::unordered_map<FFieldKey, UField*, FFieldKeyHash> FieldCache;
+// Filled only for structs in the disregard-for-GC pool, which exist only once the engine (and its GMalloc) does, and
+// only after ResolveRuntime's ResolveMemory: the finders before it look up no fields.
+static FRWLock FieldCacheLock;
+static TMap<FFieldKey, UField*> FieldCache;
 
 static UField* FindField(const UStruct* Struct, FName Name, EClassCastFlags CastFlag, bool bIncludeSuper)
 {
@@ -47,10 +45,10 @@ static UField* FindField(const UStruct* Struct, FName Name, EClassCastFlags Cast
 
     if (bCacheable)
     {
-        std::shared_lock Lock(FieldCacheMutex);
-        if (const auto It = FieldCache.find(Key); It != FieldCache.end())
+        FRWScopeLock Lock(FieldCacheLock, SLT_ReadOnly);
+        if (UField* const* Cached = FieldCache.Find(Key))
         {
-            return It->second;
+            return *Cached;
         }
     }
 
@@ -81,8 +79,8 @@ static UField* FindField(const UStruct* Struct, FName Name, EClassCastFlags Cast
 
     if (bCacheable)
     {
-        std::unique_lock Lock(FieldCacheMutex);
-        FieldCache.emplace(Key, Found);
+        FRWScopeLock Lock(FieldCacheLock, SLT_Write);
+        FieldCache.Add(Key, Found);
     }
 
     return Found;

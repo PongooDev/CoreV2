@@ -25,14 +25,11 @@
 
 static void Start();
 
-namespace
+// Packed builds: what FConfigCacheIni::EnableVoice's GetBool detour answers on the others, merged into the engine's
+// loaded Engine.ini (these shipping builds don't read a saved Engine.ini back into their config).
+static void CombineVoiceConfig()
 {
-    // Packed builds: what FConfigCacheIni::EnableVoice's GetBool detour answers on the others, merged into the engine's
-    // loaded Engine.ini (these shipping builds don't read a saved Engine.ini back into their config).
-    void CombineVoiceConfig()
-    {
-        FConfigCacheIni::CombineIntoEngineIni(L"Voice chat", L"[OnlineSubsystem]\r\nbHasVoiceEnabled=true\r\n[Voice]\r\nbEnabled=true\r\n");
-    }
+    FConfigCacheIni::CombineIntoEngineIni(L"Voice chat", L"[OnlineSubsystem]\r\nbHasVoiceEnabled=true\r\n[Voice]\r\nbEnabled=true\r\n");
 }
 
 void Boot::Initialize()

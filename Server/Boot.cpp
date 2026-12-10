@@ -149,79 +149,70 @@
 
 #include <chrono>
 
-namespace
+// A server has no window to show, and Windows 11 doesn't honour the 1ms timer resolution the engine asks for in a
+// process whose windows are hidden: its frame wait (Sleep, UEngine::UpdateTimeAndHandleMaxTickRate) ended on the
+// 15.6ms system tick, so frames came 15.6, 31.2 or 46.9ms apart (#109). Opting out of that keeps its waits to the ms.
+static void HonourTimerResolution()
 {
-    // A server has no window to show, and Windows 11 doesn't honour the 1ms timer resolution the engine asks for in a
-    // process whose windows are hidden: its frame wait (Sleep, UEngine::UpdateTimeAndHandleMaxTickRate) ended on the
-    // 15.6ms system tick, so frames came 15.6, 31.2 or 46.9ms apart (#109). Opting out of that keeps its waits to the ms.
-    void HonourTimerResolution()
+    PROCESS_POWER_THROTTLING_STATE State = {};
+    State.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    State.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    State.StateMask = 0;
+    if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &State, sizeof(State)))
     {
-        PROCESS_POWER_THROTTLING_STATE State = {};
-        State.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
-        State.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
-        State.StateMask = 0;
-        if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &State, sizeof(State)))
-        {
-            Log::Warning(L"Timer resolution: SetProcessInformation failed ({}), frame waits may end on the system tick", GetLastError());
-        }
+        Log::Warning(L"Timer resolution: SetProcessInformation failed ({}), frame waits may end on the system tick", GetLastError());
     }
 }
 
 static void Start();
 static void InstallHooks();
 
-namespace
-{
-    // Packed builds only: Core lost the race to UEngine::Init (#991: 8.50 on a slow PC, whose finders took 8.5 s past the
-    // stub's handover against the engine's ~5 s), so Init ran as the client's before Core's swaps of the virtuals it
-    // calls. On 3.5+ the engine is still held at UEngine::Start, and what Init missed is made up there.
-    bool bEngineInitBeforeCore = false;
-}
+// Packed builds only: Core lost the race to UEngine::Init (#991: 8.50 on a slow PC, whose finders took 8.5 s past the
+// stub's handover against the engine's ~5 s), so Init ran as the client's before Core's swaps of the virtuals it
+// calls. On 3.5+ the engine is still held at UEngine::Start, and what Init missed is made up there.
+static bool bEngineInitBeforeCore = false;
 
-namespace
-{
-    // Packed builds only. On the other builds the GetSourceIniHierarchyFilenames detour layers DedicatedServerEngine.ini
-    // over a server's config while the engine loads it, during PreInit, which on a packed build is over by the time Core
-    // may patch code, and the saved Engine.ini isn't read back into these shipping builds' config (a key written there
-    // reads as the build ships it), so the keys a server needs are merged into the loaded config instead, through the
-    // engine's own FConfigFile::CombineFromBuffer: DedicatedServerEngine.ini's bHasVoiceEnabled (the server forwards its
-    // players' voice) and bEnableDefaultServiceTracker, and the launcher's [XMPP] bEnabled=False (Core-Launcher
-    // ServerConfig). DedicatedServerEngine.ini's map and game mode are in DefaultEngine.ini too, and its [Core.Log] is
-    // only log verbosity.
-    // The identity service's Protocol goes back to the shipped https. The launcher's NoRedist\DefaultEngine.ini sets it to
-    // http for the client's purchase page (Core-Launcher PurchaseFlowConfig: Protocol://RedirectUrl/exchange), which a
-    // server never shows, and from 7.10 (CL-4667333) FBaseServiceMcp::GetBaseUrl (slot 10, 0x4B8BC0) has its config check
-    // the URL first (0x60D5A0): unless Protocol is https and ISslCertificateManager::IsDomainPinned(Domain), it calls
-    // FPlatformMisc::RequestExit(false), so the server quit as its game mode's auto login built the login URL. CoreRedirect
-    // sends the identity service's requests to the backend whatever their scheme.
-    // The sidecar service, which USidecarSys's island upload and checkin take their base URL from (7.00 CL-4629139 on,
-    // Creative), gets https and a host under .ol.epicgames.com, which CoreRedirect sends to the backend's /api/dss/v1
-    // routes; Core-Backend's hotfix sends the same section (services/fortnite/cloudstorage.js sidecarSection). The build
-    // ships it as http://127.0.0.1:8000 (Epic's servers had a sidecar process beside them).
-    // - 7.00 (#485): with the backend's own address (Protocol=http, Domain=<address>:<port>, the hotfix before #485) the
-    //   upload went to "https://127.0.0.1:<port>.ol.epicgames.com/api/dss/v1/...", which libcurl refuses ("Port number
-    //   ended with '.'"; LogSidecar "DssUpload failed: errors.com.epicgames.online.generic.connection_failure"), so no
-    //   island was saved and every checkout found none.
-    // - 7.10 (CL-4667333) and later: the base URL comes from the service's GetBaseUrl (its vtable 0x39B2B38, slot 10 =
-    //   0x4B8BE0; 7.20 0x3ACE940, slot 10 = 0x4D7060 with the check at 0x60F0A0), whose check (above) fails both halves of
-    //   the shipped URL, so the first island save of a 7.10+ Creative server would quit it. The build pins every host under
-    //   .ol.epicgames.com (the pin list is built in, no ini has [SSL] PinnedPublicKeys; account-public-service-prod03.
-    //   ol.epicgames.com passes it through that entry).
-    constexpr uint32_t FirstSidecarChangelist = 4629139;
+// Packed builds only. On the other builds the GetSourceIniHierarchyFilenames detour layers DedicatedServerEngine.ini
+// over a server's config while the engine loads it, during PreInit, which on a packed build is over by the time Core
+// may patch code, and the saved Engine.ini isn't read back into these shipping builds' config (a key written there
+// reads as the build ships it), so the keys a server needs are merged into the loaded config instead, through the
+// engine's own FConfigFile::CombineFromBuffer: DedicatedServerEngine.ini's bHasVoiceEnabled (the server forwards its
+// players' voice) and bEnableDefaultServiceTracker, and the launcher's [XMPP] bEnabled=False (Core-Launcher
+// ServerConfig). DedicatedServerEngine.ini's map and game mode are in DefaultEngine.ini too, and its [Core.Log] is
+// only log verbosity.
+// The identity service's Protocol goes back to the shipped https. The launcher's NoRedist\DefaultEngine.ini sets it to
+// http for the client's purchase page (Core-Launcher PurchaseFlowConfig: Protocol://RedirectUrl/exchange), which a
+// server never shows, and from 7.10 (CL-4667333) FBaseServiceMcp::GetBaseUrl (slot 10, 0x4B8BC0) has its config check
+// the URL first (0x60D5A0): unless Protocol is https and ISslCertificateManager::IsDomainPinned(Domain), it calls
+// FPlatformMisc::RequestExit(false), so the server quit as its game mode's auto login built the login URL. CoreRedirect
+// sends the identity service's requests to the backend whatever their scheme.
+// The sidecar service, which USidecarSys's island upload and checkin take their base URL from (7.00 CL-4629139 on,
+// Creative), gets https and a host under .ol.epicgames.com, which CoreRedirect sends to the backend's /api/dss/v1
+// routes; Core-Backend's hotfix sends the same section (services/fortnite/cloudstorage.js sidecarSection). The build
+// ships it as http://127.0.0.1:8000 (Epic's servers had a sidecar process beside them).
+// - 7.00 (#485): with the backend's own address (Protocol=http, Domain=<address>:<port>, the hotfix before #485) the
+//   upload went to "https://127.0.0.1:<port>.ol.epicgames.com/api/dss/v1/...", which libcurl refuses ("Port number
+//   ended with '.'"; LogSidecar "DssUpload failed: errors.com.epicgames.online.generic.connection_failure"), so no
+//   island was saved and every checkout found none.
+// - 7.10 (CL-4667333) and later: the base URL comes from the service's GetBaseUrl (its vtable 0x39B2B38, slot 10 =
+//   0x4B8BE0; 7.20 0x3ACE940, slot 10 = 0x4D7060 with the check at 0x60F0A0), whose check (above) fails both halves of
+//   the shipped URL, so the first island save of a 7.10+ Creative server would quit it. The build pins every host under
+//   .ol.epicgames.com (the pin list is built in, no ini has [SSL] PinnedPublicKeys; account-public-service-prod03.
+//   ol.epicgames.com passes it through that entry).
+static constexpr uint32_t FirstSidecarChangelist = 4629139;
 
-    void CombineServerConfig()
+static void CombineServerConfig()
+{
+    FConfigCacheIni::CombineIntoEngineIni(L"Server config",
+        L"[OnlineSubsystem]\r\nbHasVoiceEnabled=true\r\n"
+        L"[OnlineSubsystemMcp]\r\nbEnableDefaultServiceTracker=false\r\n"
+        L"[OnlineSubsystemMcp.OnlineIdentityMcp]\r\nProtocol=https\r\n"
+        L"[XMPP]\r\nbEnabled=false\r\n");
+    if (Packed::Changelist() >= FirstSidecarChangelist)
     {
-        FConfigCacheIni::CombineIntoEngineIni(L"Server config",
-            L"[OnlineSubsystem]\r\nbHasVoiceEnabled=true\r\n"
-            L"[OnlineSubsystemMcp]\r\nbEnableDefaultServiceTracker=false\r\n"
-            L"[OnlineSubsystemMcp.OnlineIdentityMcp]\r\nProtocol=https\r\n"
-            L"[XMPP]\r\nbEnabled=false\r\n");
-        if (Packed::Changelist() >= FirstSidecarChangelist)
-        {
-            FConfigCacheIni::CombineIntoEngineIni(L"Sidecar service config",
-                L"[OnlineSubsystemMcp.OnlineSidecarServiceMcp]\r\nProtocol=https\r\n"
-                L"Domain=mcpsidecar-public-service-prod.ol.epicgames.com\r\n");
-        }
+        FConfigCacheIni::CombineIntoEngineIni(L"Sidecar service config",
+            L"[OnlineSubsystemMcp.OnlineSidecarServiceMcp]\r\nProtocol=https\r\n"
+            L"Domain=mcpsidecar-public-service-prod.ol.epicgames.com\r\n");
     }
 }
 

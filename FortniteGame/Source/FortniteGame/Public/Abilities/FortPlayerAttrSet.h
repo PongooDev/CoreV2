@@ -71,11 +71,6 @@ public:
     DefineUStructProperty(FFortGameplayAttributeData, RunSpeed)
     DefineUStructProperty(FFortGameplayAttributeData, SprintSpeed)
 
-    // The pawn's gravity scale, which AFortPawn::SetGravityMultiplier and the mutators' gravity (12.00 0x20D8C40, after
-    // FortGameStateAthena_ShouldAdjustGravityMultiplier) set.
-    DefineUStructProperty(FFortGameplayAttributeData, GravityZScale)
-    static bool HasGravityZScale() { return Member_GravityZScale.IsAvailable(); }
-
     // Every speed but RunSpeed: walking, sprinting, and the crouched run and sprint where the build has them.
     TArray<FFortGameplayAttributeData*> SpeedsBesidesRun();
 

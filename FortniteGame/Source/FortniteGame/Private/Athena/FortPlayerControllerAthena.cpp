@@ -521,13 +521,10 @@ TArray<FVector> AFortPlayerControllerAthena::GetInventoryDropSpots(AActor* DeadP
 }
 
 #if WITH_SERVER_CODE
-namespace
-{
-    // How long after the death its client is told where its controller stands: two frames at the server's 30 Hz (#109),
-    // so the frame of the death has sent the game's own death RPCs (ClientOnPawnDied) and the controller's replication
-    // without its pawn (UNetDriver::TickFlush) ahead of it.
-    constexpr float DeathViewDelay = 0.05f;
-}
+// How long after the death its client is told where its controller stands: two frames at the server's 30 Hz (#109),
+// so the frame of the death has sent the game's own death RPCs (ClientOnPawnDied) and the controller's replication
+// without its pawn (UNetDriver::TickFlush) ahead of it.
+static constexpr float DeathViewDelay = 0.05f;
 
 void AFortPlayerControllerAthena::SendDeathView(TWeakObjectPtr<AFortPawn> DeadPawn, FVector ViewLocation)
 {

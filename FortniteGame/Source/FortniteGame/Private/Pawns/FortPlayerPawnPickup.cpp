@@ -47,52 +47,49 @@
 // overlap's exec is replaced in its UFunction (CoreV2 #135: the first restoration redirected the call inside the
 // build's exec, and walking over ammo still picked nothing up on 1.8.2).
 
-namespace
+// 1.8.2 moved PickupSpeedMultiplier from AFortPlayerPawnAthena (1.8.1 +0x18BC) to AFortPlayerPawn (+0x1390), so the
+// property is looked up on the pawn's own class.
+static float PickupSpeedMultiplierOf(AFortPlayerPawn* Pawn)
 {
-    // 1.8.2 moved PickupSpeedMultiplier from AFortPlayerPawnAthena (1.8.1 +0x18BC) to AFortPlayerPawn (+0x1390), so the
-    // property is looked up on the pawn's own class.
-    float PickupSpeedMultiplierOf(AFortPlayerPawn* Pawn)
+    UClass* Class = Pawn->GetClass();
+    UProperty* Property = Class ? Class->FindPropertyByName(FName(L"PickupSpeedMultiplier", FNAME_Find)) : nullptr;
+    if (!Property || Property->ElementSize != static_cast<int32_t>(sizeof(float)))
     {
-        UClass* Class = Pawn->GetClass();
-        UProperty* Property = Class ? Class->FindPropertyByName(FName(L"PickupSpeedMultiplier", FNAME_Find)) : nullptr;
-        if (!Property || Property->ElementSize != static_cast<int32_t>(sizeof(float)))
-        {
-            return 1.0f;
-        }
-        return *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(Pawn) + Property->GetOffset_ForInternal());
+        return 1.0f;
     }
-
-    // Whether the pawn may interact: CanPerformAction(Gameplay.Action.Player.InteractUse), the question 4.1 asks before
-    // any pickup (#297). The walk-over pickup (AFortPlayerPawnAthena::OnCapsuleBeginOverlap, 4.1 0xA9A0E0) asks the pawn's
-    // (slot 0x168: its ability system's blocked tags) after its DBNO check, and the interact press asks the controller's
-    // (0xF9E7A0, slot 0x27C: the same, and the pawn not in stasis) before the pickup's LocalOnAttemptInteract sends
-    // ServerHandlePickup. Thanos (the Infinity Gauntlet) has it blocked: he can't pick anything up. The controller's is
-    // asked here for both (Core resolves its slot; a pawn in stasis doesn't walk over anything). Where the slot isn't
-    // known, or the pawn has no player controller, nothing is refused.
-    // 8.50's interaction component asks the game state's mutators (FortGameStateAthena_CanInteractWithGameObject, 0xFF04F0)
-    // before the blocked actions (0x11D8F40), and skips them on a yes: Endgame says yes to a villain on a stone, so Thanos
-    // (InteractUse blocked by the gauntlet) still takes the later stones. Core asked only CanPerformAction, and refused
-    // every stone after the first (CoreV2 #649).
-    bool CanInteractUse(AFortPlayerPawn* Pawn, AFortPickup* Pickup = nullptr)
-    {
-        AFortPlayerController* PlayerController = Pawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
-        if (!PlayerController || Natives::AFortPlayerController_CanPerformActionIndex < 0)
-        {
-            return true;
-        }
-        const AFortAthenaMutator_Ashton* Endgame = Pickup ? AFortAthenaMutator_Ashton::GetCurrent(Pawn->GetWorld()) : nullptr;
-        if (Endgame && Endgame->CanInteractWithGameObject(Pickup, PlayerController))
-        {
-            return true;
-        }
-        const FGameplayTag InteractUse{ FName(L"Gameplay.Action.Player.InteractUse") };
-        return CallVirtual<bool>(PlayerController, Natives::AFortPlayerController_CanPerformActionIndex, &InteractUse);
-    }
-
-    // The pickups on their way to a player who held interact on them (ServerHandlePickupWithRequestedSwap). The build
-    // reflects nowhere to keep it, so Core does; GivePickupToPlayer takes each off when it arrives.
-    TArray<TWeakObjectPtr<AFortPickup>> RequestedSwapPickups;
+    return *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(Pawn) + Property->GetOffset_ForInternal());
 }
+
+// Whether the pawn may interact: CanPerformAction(Gameplay.Action.Player.InteractUse), the question 4.1 asks before
+// any pickup (#297). The walk-over pickup (AFortPlayerPawnAthena::OnCapsuleBeginOverlap, 4.1 0xA9A0E0) asks the pawn's
+// (slot 0x168: its ability system's blocked tags) after its DBNO check, and the interact press asks the controller's
+// (0xF9E7A0, slot 0x27C: the same, and the pawn not in stasis) before the pickup's LocalOnAttemptInteract sends
+// ServerHandlePickup. Thanos (the Infinity Gauntlet) has it blocked: he can't pick anything up. The controller's is
+// asked here for both (Core resolves its slot; a pawn in stasis doesn't walk over anything). Where the slot isn't
+// known, or the pawn has no player controller, nothing is refused.
+// 8.50's interaction component asks the game state's mutators (FortGameStateAthena_CanInteractWithGameObject, 0xFF04F0)
+// before the blocked actions (0x11D8F40), and skips them on a yes: Endgame says yes to a villain on a stone, so Thanos
+// (InteractUse blocked by the gauntlet) still takes the later stones. Core asked only CanPerformAction, and refused
+// every stone after the first (CoreV2 #649).
+static bool CanInteractUse(AFortPlayerPawn* Pawn, AFortPickup* Pickup = nullptr)
+{
+    AFortPlayerController* PlayerController = Pawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
+    if (!PlayerController || Natives::AFortPlayerController_CanPerformActionIndex < 0)
+    {
+        return true;
+    }
+    const AFortAthenaMutator_Ashton* Endgame = Pickup ? AFortAthenaMutator_Ashton::GetCurrent(Pawn->GetWorld()) : nullptr;
+    if (Endgame && Endgame->CanInteractWithGameObject(Pickup, PlayerController))
+    {
+        return true;
+    }
+    const FGameplayTag InteractUse{ FName(L"Gameplay.Action.Player.InteractUse") };
+    return CallVirtual<bool>(PlayerController, Natives::AFortPlayerController_CanPerformActionIndex, &InteractUse);
+}
+
+// The pickups on their way to a player who held interact on them (ServerHandlePickupWithRequestedSwap). The build
+// reflects nowhere to keep it, so Core does; GivePickupToPlayer takes each off when it arrives.
+static TArray<TWeakObjectPtr<AFortPickup>> RequestedSwapPickups;
 
 void AFortPlayerPawn::ServerHandlePickup(AFortPickup* Pickup, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound)
 {
@@ -277,59 +274,59 @@ namespace
         CannotInteract,
         Count,
     };
+}
 
-    constexpr int32_t MaxRefusalLines = 200;
+static constexpr int32_t MaxRefusalLines = 200;
 
-    void LogRefusal(EAutoPickupRefusal Refusal, AFortPlayerPawnAthena* Pawn, AActor* OtherActor, const FString& Why)
+static void LogRefusal(EAutoPickupRefusal Refusal, AFortPlayerPawnAthena* Pawn, AActor* OtherActor, const FString& Why)
+{
+    static TSet<uint64_t> Logged;
+    static int32_t Lines = 0;
+    const uint64_t Actor = Refusal == EAutoPickupRefusal::NotPickup ? 0 : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(OtherActor));
+    if (Lines >= MaxRefusalLines)
     {
-        static TSet<uint64_t> Logged;
-        static int32_t Lines = 0;
-        const uint64_t Actor = Refusal == EAutoPickupRefusal::NotPickup ? 0 : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(OtherActor));
-        if (Lines >= MaxRefusalLines)
-        {
-            return;
-        }
-        bool bAlreadyLogged = false;
-        Logged.Add((Actor << 8) | static_cast<uint64_t>(Refusal), &bAlreadyLogged);
-        if (bAlreadyLogged)
-        {
-            return;
-        }
-        if (++Lines == MaxRefusalLines)
-        {
-            Log::Info(L"Pickup: auto pickup: {} refusals said, no more will be", MaxRefusalLines);
-        }
-        Log::Info(L"Pickup: auto pickup: {} overlapped {} and didn't pick it up: {}", *Pawn->GetName(), OtherActor ? *OtherActor->GetName() : L"None", *Why);
+        return;
     }
-
-    // Where the exec steps the SweepResult (a const FHitResult&, 0x88 bytes in 4.16) when it isn't passed by address.
-    constexpr size_t SweepResultStorageSize = 0x200;
-
-    // A stripped bool function as 3.5's packed image has it: one or more jumps (jmp short / jmp near) to xor al, al and a
-    // return written as lea rsp, [rsp+8]; jmp [rsp-8] (3.5.1 0x657BE0 -> 0x657BD3 -> 0x2C6E85), or a plain stub.
-    bool IsFalseStub(uintptr_t Function)
+    bool bAlreadyLogged = false;
+    Logged.Add((Actor << 8) | static_cast<uint64_t>(Refusal), &bAlreadyLogged);
+    if (bAlreadyLogged)
     {
-        for (int32_t Jumps = 0; Function && Jumps <= 4; ++Jumps)
-        {
-            if (Finder::IsStubFunction(Function) || Finder::BodyIs(Function, { 0x32, 0xC0, 0x48, 0x8D, 0x64, 0x24, 0x08, 0xFF, 0x64, 0x24, 0xF8 }))
-            {
-                return true;
-            }
-            if (Finder::BodyIs(Function, { 0xEB }))
-            {
-                Function = Function + 2 + *reinterpret_cast<const int8_t*>(Function + 1);
-            }
-            else if (Finder::BodyIs(Function, { 0xE9 }))
-            {
-                Function = Finder::RelativeTarget(Function, 1, 5);
-            }
-            else
-            {
-                return false;
-            }
-        }
-        return false;
+        return;
     }
+    if (++Lines == MaxRefusalLines)
+    {
+        Log::Info(L"Pickup: auto pickup: {} refusals said, no more will be", MaxRefusalLines);
+    }
+    Log::Info(L"Pickup: auto pickup: {} overlapped {} and didn't pick it up: {}", *Pawn->GetName(), OtherActor ? *OtherActor->GetName() : L"None", *Why);
+}
+
+// Where the exec steps the SweepResult (a const FHitResult&, 0x88 bytes in 4.16) when it isn't passed by address.
+static constexpr size_t SweepResultStorageSize = 0x200;
+
+// A stripped bool function as 3.5's packed image has it: one or more jumps (jmp short / jmp near) to xor al, al and a
+// return written as lea rsp, [rsp+8]; jmp [rsp-8] (3.5.1 0x657BE0 -> 0x657BD3 -> 0x2C6E85), or a plain stub.
+static bool IsFalseStub(uintptr_t Function)
+{
+    for (int32_t Jumps = 0; Function && Jumps <= 4; ++Jumps)
+    {
+        if (Finder::IsStubFunction(Function) || Finder::BodyIs(Function, { 0x32, 0xC0, 0x48, 0x8D, 0x64, 0x24, 0x08, 0xFF, 0x64, 0x24, 0xF8 }))
+        {
+            return true;
+        }
+        if (Finder::BodyIs(Function, { 0xEB }))
+        {
+            Function = Function + 2 + *reinterpret_cast<const int8_t*>(Function + 1);
+        }
+        else if (Finder::BodyIs(Function, { 0xE9 }))
+        {
+            Function = Finder::RelativeTarget(Function, 1, 5);
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return false;
 }
 
 void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* OverlappedComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32_t OtherBodyIndex, bool bFromSweep, const void* SweepResult)

@@ -23,35 +23,32 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Templates/UnrealTemplate.h"
 
-namespace
+// An object pointer member of Object, by its reflected name (Blueprint members Core has no wrapper for).
+static UObject* ObjectProperty(UObject* Object, const wchar_t* Name)
 {
-    // An object pointer member of Object, by its reflected name (Blueprint members Core has no wrapper for).
-    UObject* ObjectProperty(UObject* Object, const wchar_t* Name)
-    {
-        UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && Property->ElementSize == sizeof(UObject*) ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal()) : nullptr;
-    }
+    UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->ElementSize == sizeof(UObject*) ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal()) : nullptr;
+}
 
-    // The controller of the game state's player whose UniqueId is Id (compared as strings, as AFortMinigame::
-    // PlayerStateOf does).
-    AFortPlayerControllerAthena* ControllerOf(UWorld* World, const FUniqueNetIdRepl& Id)
+// The controller of the game state's player whose UniqueId is Id (compared as strings, as AFortMinigame::
+// PlayerStateOf does).
+static AFortPlayerControllerAthena* ControllerOf(UWorld* World, const FUniqueNetIdRepl& Id)
+{
+    AGameStateBase* GameState = World ? static_cast<AGameStateBase*>(World->GetGameState()) : nullptr;
+    if (!GameState || !Id.IsValid())
     {
-        AGameStateBase* GameState = World ? static_cast<AGameStateBase*>(World->GetGameState()) : nullptr;
-        if (!GameState || !Id.IsValid())
-        {
-            return nullptr;
-        }
-        const FString Wanted = Id.ToString();
-        for (APlayerState* Candidate : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
-        {
-            const FUniqueNetIdRepl* CandidateId = Candidate ? &static_cast<const FUniqueNetIdRepl&>(Candidate->UniqueId) : nullptr;
-            if (CandidateId && CandidateId->IsValid() && CandidateId->ToString().Equals(Wanted))
-            {
-                return Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Candidate->GetOwner()));
-            }
-        }
         return nullptr;
     }
+    const FString Wanted = Id.ToString();
+    for (APlayerState* Candidate : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        const FUniqueNetIdRepl* CandidateId = Candidate ? &static_cast<const FUniqueNetIdRepl&>(Candidate->UniqueId) : nullptr;
+        if (CandidateId && CandidateId->IsValid() && CandidateId->ToString().Equals(Wanted))
+        {
+            return Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Candidate->GetOwner()));
+        }
+    }
+    return nullptr;
 }
 
 void ABuildingGameplayActorSpawnMachine::StartResurrection()

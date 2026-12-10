@@ -216,120 +216,117 @@ void AFortPlayerPawnAthena::BindPlayerStartDBNO()
 #endif
 }
 
-namespace
+// The ability systems BindMedConsumableCueForDrinker has bound (a player's lives on the player state and outlasts
+// their pawns).
+static TArray<TWeakObjectPtr<UAbilitySystemComponent>> MedConsumableCueAbilitySystems;
+
+static UProperty* FindNamedProperty(const UStruct* Struct, const wchar_t* Name)
 {
-    // The ability systems BindMedConsumableCueForDrinker has bound (a player's lives on the player state and outlasts
-    // their pawns).
-    TArray<TWeakObjectPtr<UAbilitySystemComponent>> MedConsumableCueAbilitySystems;
+    return Struct ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+}
 
-    UProperty* FindNamedProperty(const UStruct* Struct, const wchar_t* Name)
+// The ability whose spec this is (FGameplayEffectContext::AbilityCDO, which UGameplayAbility::
+// MakeOutgoingGameplayEffectSpec sets). The spec's EffectContext handle keeps a vtable first, then its TSharedPtr's
+// object (10.40 ApplyGameplayEffectSpecToSelf 0x32DA650 reads it at spec +0x280, the handle at +0x278).
+static UObject* GetEffectAbility(const FGameplayEffectSpec& Spec)
+{
+    static UScriptStruct* ContextStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayEffectContext");
+    static UProperty* HandleProperty = FindNamedProperty(FGameplayEffectSpec::StaticStruct(), L"EffectContext");
+    static UProperty* AbilityProperty = FindNamedProperty(ContextStruct, L"AbilityCDO");
+    if (!HandleProperty || !AbilityProperty)
     {
-        return Struct ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        return nullptr;
     }
+    const uint8_t* Handle = reinterpret_cast<const uint8_t*>(&Spec) + HandleProperty->GetOffset_ForInternal();
+    const uint8_t* Context = *reinterpret_cast<const uint8_t* const*>(Handle + sizeof(void*));
+    return Context ? reinterpret_cast<const TWeakObjectPtr<UObject>*>(Context + AbilityProperty->GetOffset_ForInternal())->Get() : nullptr;
+}
 
-    // The ability whose spec this is (FGameplayEffectContext::AbilityCDO, which UGameplayAbility::
-    // MakeOutgoingGameplayEffectSpec sets). The spec's EffectContext handle keeps a vtable first, then its TSharedPtr's
-    // object (10.40 ApplyGameplayEffectSpecToSelf 0x32DA650 reads it at spec +0x280, the handle at +0x278).
-    UObject* GetEffectAbility(const FGameplayEffectSpec& Spec)
+// Whether the effect's own GameplayCues (FGameplayEffectCue::GameplayCueTags) have the tag: then the game sends it to
+// every client itself (the pawn's batched cues; bIsShieldApplied for this one).
+static bool EffectHasCue(const UGameplayEffect* Effect, const FGameplayTag& Tag)
+{
+    static UArrayProperty* CuesProperty = static_cast<UArrayProperty*>(FindNamedProperty(UGameplayEffect::StaticClass(), L"GameplayCues"));
+    static UStructProperty* CueProperty = CuesProperty ? static_cast<UStructProperty*>(static_cast<UProperty*>(CuesProperty->Inner)) : nullptr;
+    static UScriptStruct* CueStruct = CueProperty ? static_cast<UScriptStruct*>(CueProperty->Struct) : nullptr;
+    static UProperty* TagsProperty = FindNamedProperty(CueStruct, L"GameplayCueTags");
+    if (!Effect || !TagsProperty)
     {
-        static UScriptStruct* ContextStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayEffectContext");
-        static UProperty* HandleProperty = FindNamedProperty(FGameplayEffectSpec::StaticStruct(), L"EffectContext");
-        static UProperty* AbilityProperty = FindNamedProperty(ContextStruct, L"AbilityCDO");
-        if (!HandleProperty || !AbilityProperty)
-        {
-            return nullptr;
-        }
-        const uint8_t* Handle = reinterpret_cast<const uint8_t*>(&Spec) + HandleProperty->GetOffset_ForInternal();
-        const uint8_t* Context = *reinterpret_cast<const uint8_t* const*>(Handle + sizeof(void*));
-        return Context ? reinterpret_cast<const TWeakObjectPtr<UObject>*>(Context + AbilityProperty->GetOffset_ForInternal())->Get() : nullptr;
-    }
-
-    // Whether the effect's own GameplayCues (FGameplayEffectCue::GameplayCueTags) have the tag: then the game sends it to
-    // every client itself (the pawn's batched cues; bIsShieldApplied for this one).
-    bool EffectHasCue(const UGameplayEffect* Effect, const FGameplayTag& Tag)
-    {
-        static UArrayProperty* CuesProperty = static_cast<UArrayProperty*>(FindNamedProperty(UGameplayEffect::StaticClass(), L"GameplayCues"));
-        static UStructProperty* CueProperty = CuesProperty ? static_cast<UStructProperty*>(static_cast<UProperty*>(CuesProperty->Inner)) : nullptr;
-        static UScriptStruct* CueStruct = CueProperty ? static_cast<UScriptStruct*>(CueProperty->Struct) : nullptr;
-        static UProperty* TagsProperty = FindNamedProperty(CueStruct, L"GameplayCueTags");
-        if (!Effect || !TagsProperty)
-        {
-            return false;
-        }
-        const TArray<uint8_t>& Cues = *CuesProperty->ContainerPtrToValuePtr<TArray<uint8_t>>(Effect);
-        const int32_t CueSize = CueStruct->GetStructureSize();
-        for (int32_t Index = 0; Index < Cues.Num(); ++Index)
-        {
-            const uint8_t* Cue = Cues.GetData() + static_cast<size_t>(Index) * CueSize;
-            if (TagsProperty->ContainerPtrToValuePtr<FGameplayTagContainer>(Cue)->GameplayTags.Contains(Tag))
-            {
-                return true;
-            }
-        }
         return false;
     }
-
-    void OnMedConsumableEffectApplied(UAbilitySystemComponent* AbilitySystem, const FGameplayEffectSpec& Spec)
+    const TArray<uint8_t>& Cues = *CuesProperty->ContainerPtrToValuePtr<TArray<uint8_t>>(Effect);
+    const int32_t CueSize = CueStruct->GetStructureSize();
+    for (int32_t Index = 0; Index < Cues.Num(); ++Index)
     {
-        // Weak: the class can be collected with the match's map and loaded again at another address.
-        static TWeakObjectPtr<UClass> LoadedParentClass;
-        UClass* ParentClass = LoadedParentClass.Get();
-        if (!ParentClass)
+        const uint8_t* Cue = Cues.GetData() + static_cast<size_t>(Index) * CueSize;
+        if (TagsProperty->ContainerPtrToValuePtr<FGameplayTagContainer>(Cue)->GameplayTags.Contains(Tag))
         {
-            ParentClass = FindObject<UClass>(nullptr, L"/Game/Athena/Items/Consumables/Parents/GA_Athena_MedConsumable_Parent.GA_Athena_MedConsumable_Parent_C");
-            LoadedParentClass = ParentClass;
+            return true;
         }
-        UObject* Ability = ParentClass ? GetEffectAbility(Spec) : nullptr;
-        UGameplayEffect* Effect = Spec.Def;
-        if (!Ability || !Effect || !Ability->IsA(ParentClass))
-        {
-            return;
-        }
-        // The Blueprint's own condition (HealsShields || HealthIsEffective; 10.00-10.40 have no HealthIsEffective), for the
-        // effect it applies (GE_EffectToApply): a Medkit or Bandages execute no cue.
-        UClass* AbilityClass = Ability->GetClass();
-        const auto ReadBool = [Ability, AbilityClass](const wchar_t* Name)
-        {
-            UBoolProperty* Property = static_cast<UBoolProperty*>(FindNamedProperty(AbilityClass, Name));
-            return Property && Property->GetPropertyValue_InContainer(Ability);
-        };
-        UProperty* EffectClassProperty = FindNamedProperty(AbilityClass, L"GE_EffectToApply");
-        UProperty* CueProperty = FindNamedProperty(AbilityClass, L"GC_PotionConsumed");
-        UClass* EffectToApply = EffectClassProperty ? *EffectClassProperty->ContainerPtrToValuePtr<UClass*>(Ability) : nullptr;
-        if (!CueProperty || !EffectToApply || !reinterpret_cast<UObject*>(Effect)->IsA(EffectToApply) || !(ReadBool(L"HealsShields") || ReadBool(L"HealthIsEffective")))
-        {
-            return;
-        }
-        const FGameplayTag Tag = *CueProperty->ContainerPtrToValuePtr<FGameplayTag>(Ability);
-        if (Tag.TagName.IsNone() || EffectHasCue(Effect, Tag))
-        {
-            return;
-        }
-        // Only a player's drink was predicted by their client; a bot's has none, so every client got the Blueprint's.
-        APawn* Pawn = UAbilitySystemComponent::HasAvatarActor() ? Cast<APawn>(reinterpret_cast<UObject*>(static_cast<AActor*>(AbilitySystem->AvatarActor))) : nullptr;
-        AController* Controller = Pawn ? static_cast<AController*>(Pawn->Controller) : nullptr;
-        if (!Controller || !reinterpret_cast<UObject*>(Controller)->IsA(APlayerController::StaticClass()))
-        {
-            return;
-        }
-        // The ability system's replication proxy (the pawn, which the Blueprint's pending cue goes out through) or the
-        // ability system itself.
-        UObject* Target = reinterpret_cast<UObject*>(Pawn);
-        UFunction* Multicast = Target->FindFunction(FName(L"NetMulticast_InvokeGameplayCueExecuted", FNAME_Find));
-        if (!Multicast)
-        {
-            Target = reinterpret_cast<UObject*>(AbilitySystem);
-            Multicast = Target->FindFunction(FName(L"NetMulticast_InvokeGameplayCueExecuted", FNAME_Find));
-        }
-        if (!Multicast)
-        {
-            return;
-        }
-        // An empty PredictionKey (IsLocalClientKey is false on every client) and EffectContext, as the Blueprint passes it.
-        Reflection::FParams Params(Multicast, true);
-        Params.Set(L"GameplayCueTag", Tag);
-        Params.Call(Target);
     }
+    return false;
+}
+
+static void OnMedConsumableEffectApplied(UAbilitySystemComponent* AbilitySystem, const FGameplayEffectSpec& Spec)
+{
+    // Weak: the class can be collected with the match's map and loaded again at another address.
+    static TWeakObjectPtr<UClass> LoadedParentClass;
+    UClass* ParentClass = LoadedParentClass.Get();
+    if (!ParentClass)
+    {
+        ParentClass = FindObject<UClass>(nullptr, L"/Game/Athena/Items/Consumables/Parents/GA_Athena_MedConsumable_Parent.GA_Athena_MedConsumable_Parent_C");
+        LoadedParentClass = ParentClass;
+    }
+    UObject* Ability = ParentClass ? GetEffectAbility(Spec) : nullptr;
+    UGameplayEffect* Effect = Spec.Def;
+    if (!Ability || !Effect || !Ability->IsA(ParentClass))
+    {
+        return;
+    }
+    // The Blueprint's own condition (HealsShields || HealthIsEffective; 10.00-10.40 have no HealthIsEffective), for the
+    // effect it applies (GE_EffectToApply): a Medkit or Bandages execute no cue.
+    UClass* AbilityClass = Ability->GetClass();
+    const auto ReadBool = [Ability, AbilityClass](const wchar_t* Name)
+    {
+        UBoolProperty* Property = static_cast<UBoolProperty*>(FindNamedProperty(AbilityClass, Name));
+        return Property && Property->GetPropertyValue_InContainer(Ability);
+    };
+    UProperty* EffectClassProperty = FindNamedProperty(AbilityClass, L"GE_EffectToApply");
+    UProperty* CueProperty = FindNamedProperty(AbilityClass, L"GC_PotionConsumed");
+    UClass* EffectToApply = EffectClassProperty ? *EffectClassProperty->ContainerPtrToValuePtr<UClass*>(Ability) : nullptr;
+    if (!CueProperty || !EffectToApply || !reinterpret_cast<UObject*>(Effect)->IsA(EffectToApply) || !(ReadBool(L"HealsShields") || ReadBool(L"HealthIsEffective")))
+    {
+        return;
+    }
+    const FGameplayTag Tag = *CueProperty->ContainerPtrToValuePtr<FGameplayTag>(Ability);
+    if (Tag.TagName.IsNone() || EffectHasCue(Effect, Tag))
+    {
+        return;
+    }
+    // Only a player's drink was predicted by their client; a bot's has none, so every client got the Blueprint's.
+    APawn* Pawn = UAbilitySystemComponent::HasAvatarActor() ? Cast<APawn>(reinterpret_cast<UObject*>(static_cast<AActor*>(AbilitySystem->AvatarActor))) : nullptr;
+    AController* Controller = Pawn ? static_cast<AController*>(Pawn->Controller) : nullptr;
+    if (!Controller || !reinterpret_cast<UObject*>(Controller)->IsA(APlayerController::StaticClass()))
+    {
+        return;
+    }
+    // The ability system's replication proxy (the pawn, which the Blueprint's pending cue goes out through) or the
+    // ability system itself.
+    UObject* Target = reinterpret_cast<UObject*>(Pawn);
+    UFunction* Multicast = Target->FindFunction(FName(L"NetMulticast_InvokeGameplayCueExecuted", FNAME_Find));
+    if (!Multicast)
+    {
+        Target = reinterpret_cast<UObject*>(AbilitySystem);
+        Multicast = Target->FindFunction(FName(L"NetMulticast_InvokeGameplayCueExecuted", FNAME_Find));
+    }
+    if (!Multicast)
+    {
+        return;
+    }
+    // An empty PredictionKey (IsLocalClientKey is false on every client) and EffectContext, as the Blueprint passes it.
+    Reflection::FParams Params(Multicast, true);
+    Params.Set(L"GameplayCueTag", Tag);
+    Params.Call(Target);
 }
 
 void AFortPlayerPawnAthena::BindMedConsumableCueForDrinker()

@@ -49,36 +49,36 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortDeath, Log, All);
 
+// 7.20 (Release-7.20, CL-4727874): a bleed-out's elimination distance is the knock's (OnPawnDied).
+static constexpr uint32_t BleedOutKeepsKnockDistanceChangelist = 4727874;
+
+// 8.20's island games (#583): AFortMinigame::AddMinigamePlayer (0x13185B0) moves a player who joins a game under way
+// to spectate by killing their pawn as SilentSwitchingToSpectate, then sends ClientClearDeathNotification; the kill
+// feed calls it switching to spectate (KillFeedSwitchingToSpectate). Only 8.20's EDeathCause has the value.
+static bool IsSwitchingToSpectate(uint8_t DeathCause)
+{
+    static const uint8_t SilentSwitchingToSpectate = EDeathCause::StaticEnumInfo().FindValue(L"SilentSwitchingToSpectate");
+    return SilentSwitchingToSpectate != Reflection::InvalidEnumValue && DeathCause == SilentSwitchingToSpectate;
+}
+
+// A team game: the game mode's bSquadPlay up to 4.2. 4.4 drops it and reads the playlist instead: its team win
+// (4.4.2 0xA74DB0, RemoveFromAlivePlayers' last call) checks "cmp [CurrentPlaylistData + MaxTeamSize], 1; jle".
+static bool IsSquadPlay(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState)
+{
+    if (AFortGameModeAthena::HasSquadPlay())
+    {
+        return GameMode->bSquadPlay;
+    }
+    UFortPlaylist* Playlist = AFortGameStateAthena::HasCurrentPlaylist() && UFortPlaylist::HasMaxTeamSize() ? static_cast<UFortPlaylist*>(GameState->GetCurrentPlaylist()) : nullptr;
+    return Playlist && Playlist->MaxTeamSize > 1;
+}
+
+// 1.9's spectate timer: SpectateOnDeath five seconds after the death, then every two (FTimerManager::SetTimer with
+// the controller's native handle +0x32B0, rate 2, looping, first delay 5).
+static constexpr float SpectateFirstDelay = 5.0f;
+static constexpr float SpectateRate = 2.0f;
 namespace
 {
-    // 7.20 (Release-7.20, CL-4727874): a bleed-out's elimination distance is the knock's (OnPawnDied).
-    constexpr uint32_t BleedOutKeepsKnockDistanceChangelist = 4727874;
-
-    // 8.20's island games (#583): AFortMinigame::AddMinigamePlayer (0x13185B0) moves a player who joins a game under way
-    // to spectate by killing their pawn as SilentSwitchingToSpectate, then sends ClientClearDeathNotification; the kill
-    // feed calls it switching to spectate (KillFeedSwitchingToSpectate). Only 8.20's EDeathCause has the value.
-    bool IsSwitchingToSpectate(uint8_t DeathCause)
-    {
-        static const uint8_t SilentSwitchingToSpectate = EDeathCause::StaticEnumInfo().FindValue(L"SilentSwitchingToSpectate");
-        return SilentSwitchingToSpectate != Reflection::InvalidEnumValue && DeathCause == SilentSwitchingToSpectate;
-    }
-
-    // A team game: the game mode's bSquadPlay up to 4.2. 4.4 drops it and reads the playlist instead: its team win
-    // (4.4.2 0xA74DB0, RemoveFromAlivePlayers' last call) checks "cmp [CurrentPlaylistData + MaxTeamSize], 1; jle".
-    bool IsSquadPlay(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState)
-    {
-        if (AFortGameModeAthena::HasSquadPlay())
-        {
-            return GameMode->bSquadPlay;
-        }
-        UFortPlaylist* Playlist = AFortGameStateAthena::HasCurrentPlaylist() && UFortPlaylist::HasMaxTeamSize() ? static_cast<UFortPlaylist*>(GameState->GetCurrentPlaylist()) : nullptr;
-        return Playlist && Playlist->MaxTeamSize > 1;
-    }
-
-    // 1.9's spectate timer: SpectateOnDeath five seconds after the death, then every two (FTimerManager::SetTimer with
-    // the controller's native handle +0x32B0, rate 2, looping, first delay 5).
-    constexpr float SpectateFirstDelay = 5.0f;
-    constexpr float SpectateRate = 2.0f;
 
     // The spectate timer's handle for each controller that died: 1.9 keeps it on the controller (+0x32B0, a native
     // FTimerHandle no build reflects), so a later death's timer replaces the last one's.
@@ -87,38 +87,42 @@ namespace
         TWeakObjectPtr<AFortPlayerControllerAthena> Owner;
         FTimerHandle Handle;
     };
-    TArray<FSpectateOnDeathTimer> SpectateOnDeathTimerHandles;
+}
 
-    FTimerHandle* FindSpectateOnDeathTimerHandle(AFortPlayerControllerAthena* Controller)
+static TArray<FSpectateOnDeathTimer> SpectateOnDeathTimerHandles;
+
+static FTimerHandle* FindSpectateOnDeathTimerHandle(AFortPlayerControllerAthena* Controller)
+{
+    for (int32_t Index = SpectateOnDeathTimerHandles.Num() - 1; Index >= 0; --Index)
     {
-        for (int32_t Index = SpectateOnDeathTimerHandles.Num() - 1; Index >= 0; --Index)
+        if (!SpectateOnDeathTimerHandles[Index].Owner.Get(true))
         {
-            if (!SpectateOnDeathTimerHandles[Index].Owner.Get(true))
-            {
-                SpectateOnDeathTimerHandles.RemoveAt(Index);
-            }
+            SpectateOnDeathTimerHandles.RemoveAt(Index);
         }
-        const TWeakObjectPtr<AFortPlayerControllerAthena> WeakController(Controller);
-        for (FSpectateOnDeathTimer& Entry : SpectateOnDeathTimerHandles)
+    }
+    const TWeakObjectPtr<AFortPlayerControllerAthena> WeakController(Controller);
+    for (FSpectateOnDeathTimer& Entry : SpectateOnDeathTimerHandles)
+    {
+        if (Entry.Owner == WeakController)
         {
-            if (Entry.Owner == WeakController)
-            {
-                return &Entry.Handle;
-            }
+            return &Entry.Handle;
         }
-        return nullptr;
     }
+    return nullptr;
+}
 
-    FTimerHandle& SpectateOnDeathTimerHandleOf(AFortPlayerControllerAthena* Controller)
-    {
-        FTimerHandle* Found = FindSpectateOnDeathTimerHandle(Controller);
-        return Found ? *Found : SpectateOnDeathTimerHandles[SpectateOnDeathTimerHandles.Add({ TWeakObjectPtr<AFortPlayerControllerAthena>(Controller), FTimerHandle() })].Handle;
-    }
+static FTimerHandle& SpectateOnDeathTimerHandleOf(AFortPlayerControllerAthena* Controller)
+{
+    FTimerHandle* Found = FindSpectateOnDeathTimerHandle(Controller);
+    return Found ? *Found : SpectateOnDeathTimerHandles[SpectateOnDeathTimerHandles.Add({ TWeakObjectPtr<AFortPlayerControllerAthena>(Controller), FTimerHandle() })].Handle;
+}
 
-    AFortPlayerStateAthena* AthenaStateOf(AController* Controller)
-    {
-        return Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
-    }
+static AFortPlayerStateAthena* AthenaStateOf(AController* Controller)
+{
+    return Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+}
+namespace
+{
 
     // The members of FGameplayEventData the earned elimination's event fills in, in place in SendGameplayEventToActor's
     // parameter (the engine owns the struct's handles).

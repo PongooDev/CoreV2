@@ -30,28 +30,25 @@
 
 #include <cmath>
 
-namespace
+// An item by its primary asset id (FItemCollectorOverrideItemRow's: "Weapon:Athena_PlaysetGrenade_Instance_BuildTheTower"),
+// through the asset manager's list of that primary asset type.
+static UFortWorldItemDefinition* LoadPrimaryAssetItem(const FItemCollectorPrimaryAssetId& Id)
 {
-    // An item by its primary asset id (FItemCollectorOverrideItemRow's: "Weapon:Athena_PlaysetGrenade_Instance_BuildTheTower"),
-    // through the asset manager's list of that primary asset type.
-    UFortWorldItemDefinition* LoadPrimaryAssetItem(const FItemCollectorPrimaryAssetId& Id)
+    UAssetManager* Manager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
+    TArray<FAssetData> AssetDataList;
+    if (!Manager || Id.PrimaryAssetName.IsNone() || !Manager->GetPrimaryAssetDataList(Id.PrimaryAssetType, AssetDataList))
     {
-        UAssetManager* Manager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
-        TArray<FAssetData> AssetDataList;
-        if (!Manager || Id.PrimaryAssetName.IsNone() || !Manager->GetPrimaryAssetDataList(Id.PrimaryAssetType, AssetDataList))
-        {
-            return nullptr;
-        }
-        for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
-        {
-            const FAssetData& AssetData = AssetDataList[Index];
-            if (AssetData.AssetName == Id.PrimaryAssetName)
-            {
-                return LoadObject<UFortWorldItemDefinition>(nullptr, *AssetData.ObjectPath.ToString(), nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet));
-            }
-        }
         return nullptr;
     }
+    for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
+    {
+        const FAssetData& AssetData = AssetDataList[Index];
+        if (AssetData.AssetName == Id.PrimaryAssetName)
+        {
+            return LoadObject<UFortWorldItemDefinition>(nullptr, *AssetData.ObjectPath.ToString(), nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet));
+        }
+    }
+    return nullptr;
 }
 
 const FItemCollectorRow* ABuildingItemCollectorActor::GetItemCollectorRow() const
@@ -386,30 +383,30 @@ namespace
         FWeakObjectPtr PlayerController;
         FWeakObjectPtr Item;
     };
+}
 
-    void ExecuteGrantOutput(void* DelegateInstance)
+static void ExecuteGrantOutput(void* DelegateInstance)
+{
+    ABuildingItemCollectorActor* Collector = nullptr;
+    AFortPlayerController* PlayerController = nullptr;
+    UFortWorldItemDefinition* Item = nullptr;
+    if (Natives::ABuildingItemCollectorActor_bGrantOutputDelegateIsWeakLambda)
     {
-        ABuildingItemCollectorActor* Collector = nullptr;
-        AFortPlayerController* PlayerController = nullptr;
-        UFortWorldItemDefinition* Item = nullptr;
-        if (Natives::ABuildingItemCollectorActor_bGrantOutputDelegateIsWeakLambda)
-        {
-            FGrantOutputWeakLambdaInstance* Instance = static_cast<FGrantOutputWeakLambdaInstance*>(DelegateInstance);
-            Collector = Cast<ABuildingItemCollectorActor>(Instance->Context.Get());
-            PlayerController = Cast<AFortPlayerController>(Instance->PlayerController.Get());
-            Item = Cast<UFortWorldItemDefinition>(Instance->Item.Get());
-        }
-        else
-        {
-            FGrantOutputDelegateInstance* Instance = static_cast<FGrantOutputDelegateInstance*>(DelegateInstance);
-            Collector = Cast<ABuildingItemCollectorActor>(Instance->Collector.Get());
-            PlayerController = Cast<AFortPlayerController>(Instance->PlayerController.Get());
-            Item = Cast<UFortWorldItemDefinition>(Instance->Item.Get());
-        }
-        if (Collector && PlayerController)
-        {
-            Collector->GrantOutput(PlayerController, Item);
-        }
+        FGrantOutputWeakLambdaInstance* Instance = static_cast<FGrantOutputWeakLambdaInstance*>(DelegateInstance);
+        Collector = Cast<ABuildingItemCollectorActor>(Instance->Context.Get());
+        PlayerController = Cast<AFortPlayerController>(Instance->PlayerController.Get());
+        Item = Cast<UFortWorldItemDefinition>(Instance->Item.Get());
+    }
+    else
+    {
+        FGrantOutputDelegateInstance* Instance = static_cast<FGrantOutputDelegateInstance*>(DelegateInstance);
+        Collector = Cast<ABuildingItemCollectorActor>(Instance->Collector.Get());
+        PlayerController = Cast<AFortPlayerController>(Instance->PlayerController.Get());
+        Item = Cast<UFortWorldItemDefinition>(Instance->Item.Get());
+    }
+    if (Collector && PlayerController)
+    {
+        Collector->GrantOutput(PlayerController, Item);
     }
 }
 

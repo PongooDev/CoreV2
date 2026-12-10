@@ -70,96 +70,96 @@ namespace
         DefineUProperty(AActor*, Instigator)
         DefineUProperty(AActor*, Target)
     };
+}
 
-    // Not FindFunction: inside an AFortPlayerPawn member that name is UObject::FindFunction(FName), which takes the
-    // path as a function name of the pawn's class and finds nothing, without a word (#126).
-    UFunction* FindFunctionByPath(const wchar_t* Path)
+// Not FindFunction: inside an AFortPlayerPawn member that name is UObject::FindFunction(FName), which takes the
+// path as a function name of the pawn's class and finds nothing, without a word (#126).
+static UFunction* FindFunctionByPath(const wchar_t* Path)
+{
+    UFunction* Function = FindObject<UFunction>(nullptr, Path);
+    if (!Function)
     {
-        UFunction* Function = FindObject<UFunction>(nullptr, Path);
-        if (!Function)
-        {
-            Log::Error(L"DBNO revive: {} not found", Path);
-        }
-        return Function;
+        Log::Error(L"DBNO revive: {} not found", Path);
     }
+    return Function;
+}
 
-    UObject* DefaultOf(const wchar_t* ClassPath)
+static UObject* DefaultOf(const wchar_t* ClassPath)
+{
+    UClass* Class = FindObject<UClass>(nullptr, ClassPath);
+    return Class ? Class->GetDefaultObject() : nullptr;
+}
+
+static FGameplayTag TagNamed(const wchar_t* Name)
+{
+    return FGameplayTag{ FName(Name, FNAME_Find) };
+}
+
+// FScalableFloat::GetValueAtLevel: Value, scaled by its curve table row at Level when it has one.
+static float GetValueAtLevel(const FScalableFloat& ScalableFloat, float Level)
+{
+    const float Value = ScalableFloat.Value;
+    const FCurveTableRowHandle& Curve = ScalableFloat.Curve;
+    UObject* CurveTable = Curve.CurveTable;
+    if (!CurveTable)
     {
-        UClass* Class = FindObject<UClass>(nullptr, ClassPath);
-        return Class ? Class->GetDefaultObject() : nullptr;
+        return Value;
     }
-
-    FGameplayTag TagNamed(const wchar_t* Name)
+    Reflection::FParams Params(FindFunctionByPath(L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow"), true);
+    Params.Set(L"CurveTable", CurveTable);
+    Params.Set(L"RowName", static_cast<FName>(Curve.RowName));
+    Params.Set(L"InXY", Level);
+    // EEvaluateCurveTableResult::RowFound is 0.
+    UObject* Library = DefaultOf(L"/Script/Engine.DataTableFunctionLibrary");
+    if (!Library || !Params.Call(Library) || Params.Take<uint8_t>(L"OutResult") != 0)
     {
-        return FGameplayTag{ FName(Name, FNAME_Find) };
+        return Value;
     }
+    return Value * Params.Take<float>(L"OutXY");
+}
 
-    // FScalableFloat::GetValueAtLevel: Value, scaled by its curve table row at Level when it has one.
-    float GetValueAtLevel(const FScalableFloat& ScalableFloat, float Level)
-    {
-        const float Value = ScalableFloat.Value;
-        const FCurveTableRowHandle& Curve = ScalableFloat.Curve;
-        UObject* CurveTable = Curve.CurveTable;
-        if (!CurveTable)
-        {
-            return Value;
-        }
-        Reflection::FParams Params(FindFunctionByPath(L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow"), true);
-        Params.Set(L"CurveTable", CurveTable);
-        Params.Set(L"RowName", static_cast<FName>(Curve.RowName));
-        Params.Set(L"InXY", Level);
-        // EEvaluateCurveTableResult::RowFound is 0.
-        UObject* Library = DefaultOf(L"/Script/Engine.DataTableFunctionLibrary");
-        if (!Library || !Params.Call(Library) || Params.Take<uint8_t>(L"OutResult") != 0)
-        {
-            return Value;
-        }
-        return Value * Params.Take<float>(L"OutXY");
-    }
-
-    // 3.0 (CL-3901517) has EFortQuestObjectiveStatEvent::RevivePlayer, which Season 3's "Revive teammates" challenge
-    // counts (revive_athena_player: Athena.Playlist context, no target or source tags; Core-Backend #214). No sender of
-    // it is left in 3.0: ServerReviveFromDBNO_Implementation is stripped (Core's ReviveFromDBNO stands in) and the 11
-    // native stat event senders send no revive. The teammate who revived sends it: their current sub game's quest
-    // manager, the revived pawn and its tags as the target, their own source and context tags, once. A self revive is none.
-    void SendRevivePlayerStatEvent(AFortPlayerControllerZone* Reviver, AFortPlayerPawn* Revived)
-    {
+// 3.0 (CL-3901517) has EFortQuestObjectiveStatEvent::RevivePlayer, which Season 3's "Revive teammates" challenge
+// counts (revive_athena_player: Athena.Playlist context, no target or source tags; Core-Backend #214). No sender of
+// it is left in 3.0: ServerReviveFromDBNO_Implementation is stripped (Core's ReviveFromDBNO stands in) and the 11
+// native stat event senders send no revive. The teammate who revived sends it: their current sub game's quest
+// manager, the revived pawn and its tags as the target, their own source and context tags, once. A self revive is none.
+static void SendRevivePlayerStatEvent(AFortPlayerControllerZone* Reviver, AFortPlayerPawn* Revived)
+{
 #if WITH_SERVER_CODE
-        // Looked up by name: builds before it have no RevivePlayer event.
-        const EFortQuestObjectiveStatEvent RevivePlayer{ EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"RevivePlayer") };
-        UFortRegisteredPlayerInfo* PlayerInfo = Reviver ? static_cast<UFortRegisteredPlayerInfo*>(Reviver->MyPlayerInfo) : nullptr;
-        if (static_cast<uint8_t>(RevivePlayer) == Reflection::InvalidEnumValue || !PlayerInfo)
-        {
-            return;
-        }
-        UFortQuestManager* QuestManager = Configuration::Get().IsBattleRoyale() ? PlayerInfo->GetAthenaQuestManager() : PlayerInfo->GetCampaignQuestManager();
-        if (!QuestManager)
-        {
-            return;
-        }
-        FGameplayTagContainer SourceTags;
-        FGameplayTagContainer ContextTags;
-        QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
-        // The revived pawn's own tags, as the game's senders give a target's (its Homebase.Class: 11.00's XP table's
-        // Popup_RevivedTeammate, AccoladeId_022_RevivePlayer, and revive_athena_player_swimming ask for it).
-        FGameplayTagContainer TargetTags;
-        UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(Revived), TargetTags);
-        // 9.40's "Revive a Friend in different matches" (revive_athena_player_friend) asks for a friend among the squadmates
-        // (ServerSendSquadFriend), as its "assist a friend" does of the eliminations' own senders.
-        const FName FriendTag(L"Quest.Metadata.InitiatorIsSquadFriend", FNAME_Find);
-        AFortPlayerStateAthena* const ReviverState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Reviver->PlayerState)));
-        AFortPlayerStateAthena* const RevivedState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<APawn*>(Revived)->PlayerState)));
-        if (!FriendTag.IsNone() && ReviverState && RevivedState && AFortPlayerStateAthena::HasFriendsInSquad())
-        {
-            const TArray<AFortPlayerStateAthena*>& Friends = ReviverState->FriendsInSquad;
-            if (Friends.Contains(RevivedState))
-            {
-                SourceTags.AddTag(FGameplayTag{ FriendTag });
-            }
-        }
-        QuestManager->SendStatEvent(RevivePlayer, Revived, TargetTags, SourceTags, ContextTags, 1, false);
-#endif
+    // Looked up by name: builds before it have no RevivePlayer event.
+    const EFortQuestObjectiveStatEvent RevivePlayer{ EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"RevivePlayer") };
+    UFortRegisteredPlayerInfo* PlayerInfo = Reviver ? static_cast<UFortRegisteredPlayerInfo*>(Reviver->MyPlayerInfo) : nullptr;
+    if (static_cast<uint8_t>(RevivePlayer) == Reflection::InvalidEnumValue || !PlayerInfo)
+    {
+        return;
     }
+    UFortQuestManager* QuestManager = Configuration::Get().IsBattleRoyale() ? PlayerInfo->GetAthenaQuestManager() : PlayerInfo->GetCampaignQuestManager();
+    if (!QuestManager)
+    {
+        return;
+    }
+    FGameplayTagContainer SourceTags;
+    FGameplayTagContainer ContextTags;
+    QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+    // The revived pawn's own tags, as the game's senders give a target's (its Homebase.Class: 11.00's XP table's
+    // Popup_RevivedTeammate, AccoladeId_022_RevivePlayer, and revive_athena_player_swimming ask for it).
+    FGameplayTagContainer TargetTags;
+    UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(Revived), TargetTags);
+    // 9.40's "Revive a Friend in different matches" (revive_athena_player_friend) asks for a friend among the squadmates
+    // (ServerSendSquadFriend), as its "assist a friend" does of the eliminations' own senders.
+    const FName FriendTag(L"Quest.Metadata.InitiatorIsSquadFriend", FNAME_Find);
+    AFortPlayerStateAthena* const ReviverState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Reviver->PlayerState)));
+    AFortPlayerStateAthena* const RevivedState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<APawn*>(Revived)->PlayerState)));
+    if (!FriendTag.IsNone() && ReviverState && RevivedState && AFortPlayerStateAthena::HasFriendsInSquad())
+    {
+        const TArray<AFortPlayerStateAthena*>& Friends = ReviverState->FriendsInSquad;
+        if (Friends.Contains(RevivedState))
+        {
+            SourceTags.AddTag(FGameplayTag{ FriendTag });
+        }
+    }
+    QuestManager->SendStatEvent(RevivePlayer, Revived, TargetTags, SourceTags, ContextTags, 1, false);
+#endif
 }
 
 void AFortPlayerPawn::ResetGameplayAttributes(bool bIgnoreStatClamp)
@@ -286,24 +286,21 @@ void AFortPlayerPawn::TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* 
 #endif
 }
 
-namespace
+// FFortGameplayTags' Gameplay.Action.Player.InteractSearch (5.30 +0x430, 5.40 +0x440), as a container of that tag.
+// Empty where the build has no such tag.
+static const FGameplayTagContainer& InteractSearchTags()
 {
-    // FFortGameplayTags' Gameplay.Action.Player.InteractSearch (5.30 +0x430, 5.40 +0x440), as a container of that tag.
-    // Empty where the build has no such tag.
-    const FGameplayTagContainer& InteractSearchTags()
+    static const FGameplayTagContainer Tags = []
     {
-        static const FGameplayTagContainer Tags = []
+        FGameplayTagContainer Container;
+        const FName TagName(L"Gameplay.Action.Player.InteractSearch", FNAME_Find);
+        if (!TagName.IsNone())
         {
-            FGameplayTagContainer Container;
-            const FName TagName(L"Gameplay.Action.Player.InteractSearch", FNAME_Find);
-            if (!TagName.IsNone())
-            {
-                Container.AddTag(FGameplayTag{ TagName });
-            }
-            return Container;
-        }();
-        return Tags;
-    }
+            Container.AddTag(FGameplayTag{ TagName });
+        }
+        return Container;
+    }();
+    return Tags;
 }
 
 bool AFortPlayerPawn::StartItemInteractionAbility()
@@ -841,42 +838,43 @@ namespace
         TWeakObjectPtr<UObject> Pawn;
         TArray<TPair<int32_t, UObject*>> Entries;
     };
-    // Each stack is used and let go before another pawn's is added, so the TMap moving its values on an add is safe.
-    TMap<const UObject*, FOverrideStack> AnimBPOverrideStacks;
-    TMap<const UObject*, FOverrideStack> FootstepBankOverrideStacks;
+}
 
-    FOverrideStack& StackOf(TMap<const UObject*, FOverrideStack>& Stacks, UObject* Pawn)
+// Each stack is used and let go before another pawn's is added, so the TMap moving its values on an add is safe.
+static TMap<const UObject*, FOverrideStack> AnimBPOverrideStacks;
+static TMap<const UObject*, FOverrideStack> FootstepBankOverrideStacks;
+
+static FOverrideStack& StackOf(TMap<const UObject*, FOverrideStack>& Stacks, UObject* Pawn)
+{
+    FOverrideStack& Stack = Stacks.FindOrAdd(Pawn);
+    if (Stack.Pawn.Get() != Pawn)
     {
-        FOverrideStack& Stack = Stacks.FindOrAdd(Pawn);
-        if (Stack.Pawn.Get() != Pawn)
-        {
-            Stack.Pawn = TWeakObjectPtr<UObject>(Pawn);
-            Stack.Entries.Empty();
-        }
-        return Stack;
+        Stack.Pawn = TWeakObjectPtr<UObject>(Pawn);
+        Stack.Entries.Empty();
     }
+    return Stack;
+}
 
-    // The top: the highest priority, the latest pushed among equals. Null when empty.
-    UObject* TopOf(const FOverrideStack& Stack)
+// The top: the highest priority, the latest pushed among equals. Null when empty.
+static UObject* TopOf(const FOverrideStack& Stack)
+{
+    const TPair<int32_t, UObject*>* Top = nullptr;
+    for (const TPair<int32_t, UObject*>& Entry : Stack.Entries)
     {
-        const TPair<int32_t, UObject*>* Top = nullptr;
-        for (const TPair<int32_t, UObject*>& Entry : Stack.Entries)
+        if (!Top || Entry.Key >= Top->Key)
         {
-            if (!Top || Entry.Key >= Top->Key)
-            {
-                Top = &Entry;
-            }
+            Top = &Entry;
         }
-        return Top ? Top->Value : nullptr;
     }
+    return Top ? Top->Value : nullptr;
+}
 
-    void RemoveEntry(FOverrideStack& Stack, int32_t Priority, UObject* Value)
+static void RemoveEntry(FOverrideStack& Stack, int32_t Priority, UObject* Value)
+{
+    const int32_t Found = Stack.Entries.Find(TPair<int32_t, UObject*>{ Priority, Value });
+    if (Found >= 0)
     {
-        const int32_t Found = Stack.Entries.Find(TPair<int32_t, UObject*>{ Priority, Value });
-        if (Found >= 0)
-        {
-            Stack.Entries.RemoveAt(Found);
-        }
+        Stack.Entries.RemoveAt(Found);
     }
 }
 

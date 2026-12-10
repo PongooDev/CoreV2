@@ -45,130 +45,127 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
-namespace
+// 1.8 reports the builder's noise to the AI's hearing at the piece: loudness 1, range 1000 (0x30B8B0).
+static constexpr float BuildingNoiseLoudness = 1.0f;
+static constexpr float BuildingNoiseRange = 1000.0f;
+
+static UObject* AuthGameModeOf(const AActor* Actor)
 {
-    // 1.8 reports the builder's noise to the AI's hearing at the piece: loudness 1, range 1000 (0x30B8B0).
-    constexpr float BuildingNoiseLoudness = 1.0f;
-    constexpr float BuildingNoiseRange = 1000.0f;
+    UWorld* World = Actor ? Actor->GetWorld() : nullptr;
+    return World ? reinterpret_cast<UObject*>(World->GetAuthGameMode()) : nullptr;
+}
 
-    UObject* AuthGameModeOf(const AActor* Actor)
-    {
-        UWorld* World = Actor ? Actor->GetWorld() : nullptr;
-        return World ? reinterpret_cast<UObject*>(World->GetAuthGameMode()) : nullptr;
-    }
+// Where 1.8 takes a piece's location: its root component's, or the zero vector.
+static FVector PieceLocation(const AActor* Actor)
+{
+    return Actor && Actor->GetRootComponent() ? Actor->GetTransform().GetLocation() : FVector();
+}
 
-    // Where 1.8 takes a piece's location: its root component's, or the zero vector.
-    FVector PieceLocation(const AActor* Actor)
+static UFortWorldItem* FindItemForDefinition(AFortInventory* Inventory, const UFortItemDefinition* ItemDefinition)
+{
+    if (!Inventory || !ItemDefinition)
     {
-        return Actor && Actor->GetRootComponent() ? Actor->GetTransform().GetLocation() : FVector();
-    }
-
-    UFortWorldItem* FindItemForDefinition(AFortInventory* Inventory, const UFortItemDefinition* ItemDefinition)
-    {
-        if (!Inventory || !ItemDefinition)
-        {
-            return nullptr;
-        }
-        TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
-        for (int32_t Index = 0; Index < Instances.Num(); ++Index)
-        {
-            UFortWorldItem* Item = Instances[Index];
-            if (Item && static_cast<UFortItemDefinition*>(Item->ItemEntry.ItemDefinition) == ItemDefinition)
-            {
-                return Item;
-            }
-        }
         return nullptr;
     }
-
-    APlayerState* PlayerStateOf(const AFortPlayerController* Controller)
+    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
-        return static_cast<APlayerState*>(Controller->PlayerState);
-    }
-
-    AFortPlayerStateZone* EditingPlayerOf(ABuildingSMActor* Building)
-    {
-        return CallVirtual<AFortPlayerStateZone*>(Building, Natives::ABuildingSMActor_GetEditingPlayerIndex);
-    }
-
-    void SetEditingPlayer(ABuildingSMActor* Building, AFortPlayerStateZone* EditingPlayer)
-    {
-        CallVirtual<void>(Building, Natives::ABuildingSMActor_SetEditingPlayerIndex, EditingPlayer);
-    }
-
-    // TEMPORARY (#701, bots' pieces editable on 7.40): one line per edit RPC with both sides' teams. Remove once #701 is
-    // resolved, with ABuildingActor::DescribeTeamsForEditDiagnostic.
-    void LogEditDiagnostic(const wchar_t* Rpc, AFortPlayerController* Editor, ABuildingSMActor* Building, const wchar_t* CanBePlayerEdited, bool bAllowed)
-    {
-        Log::Info(L"Building (#701): {} by {} (team {}) on {}: {}; CanBePlayerEdited {}, edit {}", Rpc, *Editor->GetName(),
-            static_cast<int32_t>(UFortKismetLibrary::GetActorTeam(reinterpret_cast<AActor*>(Editor))), *(Building ? Building->GetName() : FString(L"(none)")),
-            Building ? Building->DescribeTeamsForEditDiagnostic() : L"-", CanBePlayerEdited, bAllowed ? L"allowed" : L"refused");
-    }
-
-    // A player's piece is player built (IsPlayerBuilt: an OwnerPersistentID or bPlayerPlaced). InitializeBuildingActor
-    // (6.21 0xD29550) sets bPlayerPlaced itself for a placer with a WorldPlayerId, which Save the World's players have and
-    // Battle Royale's lack where the Athena game mode's Login doesn't reach AFortGameModeZone::Login (-1, see
-    // AFortGameModeAthena::ScoreBuildingConstructionHK; 6.20+ reach it, CoreV2 #443), so such a piece never was. 6.20 and 6.21 keep a setter of the bit alone with no caller left (6.21 0x144F090, 6.20 0x143B650: `or byte ptr
-    // [rcx+514h], 40h`), the stripped placement body's. What reads it: AFortPlayspace::ClearPlayspace (6.21 slot 0x136,
-    // 0x12F4EC0) kills the player-built pieces in a Playground playspace when its minigame is reset or restarted, and
-    // passed over every Battle Royale piece, so a building challenge's pieces stayed (CoreV2 #435); the zone's structure
-    // count (InitializeBuildingActor counts a player-built piece, OnDeathServer takes it off), so it is set before
-    // InitializeBuildingActor runs; Core's bots, which leave player pieces unharvested.
-    void MarkPlayerPlaced(ABuildingSMActor* Building)
-    {
-        if (Building && ABuildingActor::HasPlayerPlaced())
+        UFortWorldItem* Item = Instances[Index];
+        if (Item && static_cast<UFortItemDefinition*>(Item->ItemEntry.ItemDefinition) == ItemDefinition)
         {
-            Building->bPlayerPlaced = true;
+            return Item;
+        }
+    }
+    return nullptr;
+}
+
+static APlayerState* PlayerStateOf(const AFortPlayerController* Controller)
+{
+    return static_cast<APlayerState*>(Controller->PlayerState);
+}
+
+static AFortPlayerStateZone* EditingPlayerOf(ABuildingSMActor* Building)
+{
+    return CallVirtual<AFortPlayerStateZone*>(Building, Natives::ABuildingSMActor_GetEditingPlayerIndex);
+}
+
+static void SetEditingPlayer(ABuildingSMActor* Building, AFortPlayerStateZone* EditingPlayer)
+{
+    CallVirtual<void>(Building, Natives::ABuildingSMActor_SetEditingPlayerIndex, EditingPlayer);
+}
+
+// TEMPORARY (#701, bots' pieces editable on 7.40): one line per edit RPC with both sides' teams. Remove once #701 is
+// resolved, with ABuildingActor::DescribeTeamsForEditDiagnostic.
+static void LogEditDiagnostic(const wchar_t* Rpc, AFortPlayerController* Editor, ABuildingSMActor* Building, const wchar_t* CanBePlayerEdited, bool bAllowed)
+{
+    Log::Info(L"Building (#701): {} by {} (team {}) on {}: {}; CanBePlayerEdited {}, edit {}", Rpc, *Editor->GetName(),
+        static_cast<int32_t>(UFortKismetLibrary::GetActorTeam(reinterpret_cast<AActor*>(Editor))), *(Building ? Building->GetName() : FString(L"(none)")),
+        Building ? Building->DescribeTeamsForEditDiagnostic() : L"-", CanBePlayerEdited, bAllowed ? L"allowed" : L"refused");
+}
+
+// A player's piece is player built (IsPlayerBuilt: an OwnerPersistentID or bPlayerPlaced). InitializeBuildingActor
+// (6.21 0xD29550) sets bPlayerPlaced itself for a placer with a WorldPlayerId, which Save the World's players have and
+// Battle Royale's lack where the Athena game mode's Login doesn't reach AFortGameModeZone::Login (-1, see
+// AFortGameModeAthena::ScoreBuildingConstructionHK; 6.20+ reach it, CoreV2 #443), so such a piece never was. 6.20 and 6.21 keep a setter of the bit alone with no caller left (6.21 0x144F090, 6.20 0x143B650: `or byte ptr
+// [rcx+514h], 40h`), the stripped placement body's. What reads it: AFortPlayspace::ClearPlayspace (6.21 slot 0x136,
+// 0x12F4EC0) kills the player-built pieces in a Playground playspace when its minigame is reset or restarted, and
+// passed over every Battle Royale piece, so a building challenge's pieces stayed (CoreV2 #435); the zone's structure
+// count (InitializeBuildingActor counts a player-built piece, OnDeathServer takes it off), so it is set before
+// InitializeBuildingActor runs; Core's bots, which leave player pieces unharvested.
+static void MarkPlayerPlaced(ABuildingSMActor* Building)
+{
+    if (Building && ABuildingActor::HasPlayerPlaced())
+    {
+        Building->bPlayerPlaced = true;
+    }
+}
+
+// Diagnostic for #300 (a player's piece starting at full health): what decides whether a newly placed piece builds up.
+// InitializeBuildingActor (4.1 0xAFE680) sends Gameplay.Effect.Building.Create to the placer's ability system, whose
+// GA_DefaultPlayer_BuildingCreated applies GE_DefaultPlayer_BuildTime to the piece (BuildTime divided by the placer's
+// UFortConstructionSet BuildSpeed). The piece builds up only when its BuildTime is then above 0: it starts at
+// MaxHealth * the initial health percent, with bIsInitiallyBuilding set, and Tick heals it to full.
+static void LogPlacedPieceBuildUp(ABuildingSMActor* Building, AFortPlayerState* Placer)
+{
+    float BaseBuildTime = -1.0f;
+    float BuildTime = -1.0f;
+    if (ABuildingActor::HasBuildingAttributeSet() && UFortBuildingActorSet::HasBuildTime())
+    {
+        if (UFortBuildingActorSet* Set = Building->BuildingAttributeSet)
+        {
+            const FFortGameplayAttributeData& Attribute = Set->BuildTime;
+            BaseBuildTime = Attribute.GetBaseValue();
+            BuildTime = Attribute.GetCurrentValue();
         }
     }
 
-    // Diagnostic for #300 (a player's piece starting at full health): what decides whether a newly placed piece builds up.
-    // InitializeBuildingActor (4.1 0xAFE680) sends Gameplay.Effect.Building.Create to the placer's ability system, whose
-    // GA_DefaultPlayer_BuildingCreated applies GE_DefaultPlayer_BuildTime to the piece (BuildTime divided by the placer's
-    // UFortConstructionSet BuildSpeed). The piece builds up only when its BuildTime is then above 0: it starts at
-    // MaxHealth * the initial health percent, with bIsInitiallyBuilding set, and Tick heals it to full.
-    void LogPlacedPieceBuildUp(ABuildingSMActor* Building, AFortPlayerState* Placer)
+    UAbilitySystemComponent* AbilitySystem = Placer ? static_cast<UAbilitySystemComponent*>(Placer->AbilitySystemComponent) : nullptr;
+    float BuildSpeed = -1.0f;
+    int32_t BuildingCreatedSpecs = 0;
+    if (AbilitySystem)
     {
-        float BaseBuildTime = -1.0f;
-        float BuildTime = -1.0f;
-        if (ABuildingActor::HasBuildingAttributeSet() && UFortBuildingActorSet::HasBuildTime())
+        if (UFortConstructionSet::HasBuildSpeed())
         {
-            if (UFortBuildingActorSet* Set = Building->BuildingAttributeSet)
+            if (const UFortConstructionSet* ConstructionSet = AbilitySystem->GetSet<UFortConstructionSet>())
             {
-                const FFortGameplayAttributeData& Attribute = Set->BuildTime;
-                BaseBuildTime = Attribute.GetBaseValue();
-                BuildTime = Attribute.GetCurrentValue();
+                BuildSpeed = static_cast<const FFortGameplayAttributeData&>(ConstructionSet->BuildSpeed).GetCurrentValue();
             }
         }
-
-        UAbilitySystemComponent* AbilitySystem = Placer ? static_cast<UAbilitySystemComponent*>(Placer->AbilitySystemComponent) : nullptr;
-        float BuildSpeed = -1.0f;
-        int32_t BuildingCreatedSpecs = 0;
-        if (AbilitySystem)
+        TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
+        for (int32_t Index = 0; Index < Specs.Num(); ++Index)
         {
-            if (UFortConstructionSet::HasBuildSpeed())
+            UGameplayAbility* Ability = Specs[Index].Ability;
+            if (Ability && Ability->GetClass()->GetName().Equals(L"GA_DefaultPlayer_BuildingCreated_C"))
             {
-                if (const UFortConstructionSet* ConstructionSet = AbilitySystem->GetSet<UFortConstructionSet>())
-                {
-                    BuildSpeed = static_cast<const FFortGameplayAttributeData&>(ConstructionSet->BuildSpeed).GetCurrentValue();
-                }
-            }
-            TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
-            for (int32_t Index = 0; Index < Specs.Num(); ++Index)
-            {
-                UGameplayAbility* Ability = Specs[Index].Ability;
-                if (Ability && Ability->GetClass()->GetName().Equals(L"GA_DefaultPlayer_BuildingCreated_C"))
-                {
-                    ++BuildingCreatedSpecs;
-                }
+                ++BuildingCreatedSpecs;
             }
         }
-
-        const wchar_t* InitiallyBuilding = ABuildingSMActor::HasIsInitiallyBuilding() ? (Building->bIsInitiallyBuilding ? L"yes" : L"no") : L"unknown";
-        UE_LOG(LogFortBuilding, Log, TEXT("%s placed %s: BuildTime %.2f (base %.2f), health %.0f/%.0f, bIsInitiallyBuilding %s; placer BuildSpeed %.3f, %d GA_DefaultPlayer_BuildingCreated"),
-            Placer ? *Placer->GetName() : TEXT("nobody"), *Building->GetName(), BuildTime, BaseBuildTime, Building->GetHealth(), Building->GetMaxHealth(), InitiallyBuilding,
-            BuildSpeed, BuildingCreatedSpecs);
     }
+
+    const wchar_t* InitiallyBuilding = ABuildingSMActor::HasIsInitiallyBuilding() ? (Building->bIsInitiallyBuilding ? L"yes" : L"no") : L"unknown";
+    UE_LOG(LogFortBuilding, Log, TEXT("%s placed %s: BuildTime %.2f (base %.2f), health %.0f/%.0f, bIsInitiallyBuilding %s; placer BuildSpeed %.3f, %d GA_DefaultPlayer_BuildingCreated"),
+        Placer ? *Placer->GetName() : TEXT("nobody"), *Building->GetName(), BuildTime, BaseBuildTime, Building->GetHealth(), Building->GetMaxHealth(), InitiallyBuilding,
+        BuildSpeed, BuildingCreatedSpecs);
 }
 
 void AFortPlayerController::HookBuildingVTables()

@@ -4819,6 +4819,24 @@ static void ResolveReplication()
             ++ReplicationFrameReads;
         }
     }
+    // 12.21 (CL-12353830) loads the frame into edx and stores it further from the call: mov rax, [rdx+58h];
+    // shr ecx, 1; and cl, 1; mov [rsp+30h], cl; mov edx, [rax+410h]; lea rax, [rsp+140h]; mov rcx, [rbx+20h];
+    // mov [rsp+28h], rax; mov [rsp+20h], edx; mov rdx, rdi; call (0x4009E0A..0x4009E35). Any register counts that the
+    // update's stack argument is stored from.
+    for (uintptr_t Load = ReplicationFrameReads == 0 && ReplicatePropertiesEnd ? FindInstruction(ReplicateProperties, ReplicatePropertiesEnd, { 0x8B }) : 0; Load; Load = FindInstruction(Load + 1, ReplicatePropertiesEnd, { 0x8B }))
+    {
+        const uint8_t ModRm = Byte(Load + 1);
+        if ((ModRm & 0xC7) != 0x80 || ((ModRm >> 3) & 0x07) == 0x04 || (Byte(Load - 1) & 0xF0) == 0x40 || !FindBackward(Load, 0x20, { 0x48, 0x8B, 0x42, 0x58 }))
+        {
+            continue;
+        }
+        const uintptr_t Store = FindInstruction(Load + 6, Load + 0x20, { 0x89, 0x44 | (ModRm & 0x38), 0x24, 0x20 });
+        if (Store && (Byte(Store - 1) & 0xF0) != 0x40 && FindRawCall(Store + 4, Store + 0x14))
+        {
+            ReplicationFrame = *reinterpret_cast<const int32_t*>(Load + 2);
+            ++ReplicationFrameReads;
+        }
+    }
     RequireOffset(L"UNetDriver::ReplicationFrame", Natives::UNetDriver_ReplicationFrame, ReplicationFrameReads == 1 ? ReplicationFrame : 0);
 
     const uintptr_t DumpRelevantRef = OnlyRef(L"net.DumpRelevantActors");
@@ -5336,6 +5354,19 @@ static void ResolveReplication()
             0x8B, 0x88, static_cast<int32_t>(ActorChannelBits & 0xFF), static_cast<int32_t>((ActorChannelBits >> 8) & 0xFF), 0x00, 0x00 };
         const uintptr_t Load = FindInstruction(ReplicateProperties, ReplicatePropertiesEnd, ChannelAndBits);
         if (Load && !FindInstruction(Load + 1, ReplicatePropertiesEnd, ChannelAndBits))
+        {
+            OwningChannel = static_cast<int8_t>(Byte(Load + 3));
+            ++OwningChannelLoads;
+        }
+    }
+    // 12.21 (CL-12353830, 0x4009DF4) spills r14 between them: mov rax, [rbx+58h]; mov r8, [rbx+10h];
+    // mov [rsp+148h], r14; mov ecx, [rax+90h].
+    if (!OwningChannelLoads && ReplicatePropertiesEnd && ActorChannelBits > 0)
+    {
+        const std::initializer_list<int32_t> ChannelSpillAndBits = { 0x48, 0x8B, 0x43, -1, 0x4C, 0x8B, 0x43, -1, 0x4C, 0x89, -1, 0x24, -1, -1, 0x00, 0x00,
+            0x8B, 0x88, static_cast<int32_t>(ActorChannelBits & 0xFF), static_cast<int32_t>((ActorChannelBits >> 8) & 0xFF), 0x00, 0x00 };
+        const uintptr_t Load = FindInstruction(ReplicateProperties, ReplicatePropertiesEnd, ChannelSpillAndBits);
+        if (Load && (Byte(Load + 10) & 0xC7) == 0x84 && !FindInstruction(Load + 1, ReplicatePropertiesEnd, ChannelSpillAndBits))
         {
             OwningChannel = static_cast<int8_t>(Byte(Load + 3));
             ++OwningChannelLoads;

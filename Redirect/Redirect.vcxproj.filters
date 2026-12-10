@@ -1324,6 +1324,9 @@
     <ClInclude Include="..\Engine\Source\Runtime\InputCore\Classes\InputCoreTypes.h">
       <Filter>Engine\Source\Runtime\InputCore\Classes</Filter>
     </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Json\Public\Dom\JsonObject.h">
+      <Filter>Engine\Source\Runtime\Json\Public\Dom</Filter>
+    </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Json\Public\Dom\JsonValue.h">
       <Filter>Engine\Source\Runtime\Json\Public\Dom</Filter>
     </ClInclude>

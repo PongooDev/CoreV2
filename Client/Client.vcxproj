@@ -343,6 +343,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\GameplayTags\Classes\GameplayTagContainer.h" />
     <ClInclude Include="..\Engine\Source\Runtime\GameplayTasks\Classes\GameplayTasksComponent.h" />
     <ClInclude Include="..\Engine\Source\Runtime\InputCore\Classes\InputCoreTypes.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Json\Public\Dom\JsonObject.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Json\Public\Dom\JsonValue.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Launch\Public\LaunchEngineLoop.h" />
     <ClInclude Include="..\Engine\Source\Runtime\PakFile\Public\IPlatformFilePak.h" />

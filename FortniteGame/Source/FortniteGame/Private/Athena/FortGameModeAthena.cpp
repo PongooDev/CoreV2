@@ -17,6 +17,7 @@
 #include "Athena/FortControllerComponent_MapDiscoverability.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "FortRuntimeOptions.h"
+#include "Dom/JsonObject.h"
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
@@ -4927,7 +4928,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
         {
             PlaylistSetFor = FWeakObjectPtr(GameState);
             UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: -CoreBotMatch: a match of Epic's bots only, on the world's playlist %d"), static_cast<int32_t>(CurrentPlaylistId));
-            AFortAthenaMutator_Bots::ApplyMatchAverageMMR();
+            AFortAthenaMutator_Bots::ApplyMatchAverageMMR(nullptr);
             GameState->SetCurrentPlaylistId(static_cast<int32_t>(CurrentPlaylistId));
         }
     }
@@ -5485,8 +5486,10 @@ void AFortGameModeAthena::OnGivenMatchAssignment(bool bSuccess, const void* Matc
     const FString PlaylistText = PlaylistName.IsNone() ? FString::FromInt(static_cast<int32_t>(CurrentPlaylistId)) : PlaylistName.ToString();
     UE_LOG(LogFortGameModeAthena, Log, TEXT("PLAYLIST: Assignment Received in AFortGameModeAthena::OnGivenMatchAssignment() PlaylistName is %s (Server-Only)"), *PlaylistText);
     // Epic's server kept the assignment's average MMR for the bots mutator's InitializeMMRInfos, which runs as the
-    // playlist's modifiers come in (below).
-    AFortAthenaMutator_Bots::ApplyMatchAverageMMR();
+    // playlist's modifiers come in (below). From 8.30 MatchOptions is AssignMatch's matchOptionsV2, a
+    // TSharedPtr<FJsonObject> (12.10 0x...F506130 calls TryGetStringField on it; the parser 0x...E602990 keeps it at +0x48);
+    // ApplyMatchAverageMMR reads it only where the Phoebe cvars exist (11.00 on).
+    AFortAthenaMutator_Bots::ApplyMatchAverageMMR(MatchOptions ? static_cast<const TSharedPtr<FJsonObject, ESPMode::Fast>*>(MatchOptions)->Get() : nullptr);
 
     // The game state's playlist (5.21's AFortGameStateAthena::SetCurrentPlaylistId, inlined there): the playlist of that
     // name, else of the game mode's id, unless the game state has it already, loaded or loading.

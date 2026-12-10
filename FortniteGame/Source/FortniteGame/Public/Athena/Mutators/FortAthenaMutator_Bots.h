@@ -60,15 +60,18 @@ public:
     // aggressiveness of 75 % from the first circle instead of Solo's 25 %: most were dead three minutes after the drop
     // (#917). Epic's server had a registry of its own.
     static void RegisterTables();
-    // Core's, as the match's assignment arrives (AFortGameModeAthena::OnGivenMatchAssignment; -CoreBotMatch's playlist):
-    // the match's average MMR, which InitializeMMRInfos picks the bots' skill bracket with. Epic's server took it from
-    // the matchmaking assignment; the client builds Core runs keep only Epic's test override, the cvars
-    // Phoebe.OverrideMMR/OverrideMMRValue (12.00 0x18FDCF0 -> 0x18A3150/0x189E110, 12.10 0x...F18AE60), so without them
-    // every match fell back to the failsafe (0x...F198890): every bot at the spawning data's own Skill (1400) for the
-    // whole match, against the lowest bracket's 1000-1100 rising to 1300 (#1036). Core keeps no MMR, and a match Core
-    // fills with bots is the lobby Epic gave its lowest-MMR players, so the average is the top of the lowest bracket of
-    // the mutator's MMRSpawnSpec. A value set by anyone else (hotfix, command line) is left alone.
-    static void ApplyMatchAverageMMR();
+    // Core's, as the match's assignment arrives (AFortGameModeAthena::OnGivenMatchAssignment; -CoreBotMatch's playlist,
+    // with no MatchOptions): the match's average MMR, which InitializeMMRInfos picks the bots' skill bracket with. Epic's
+    // server took it from the matchmaking assignment; the client builds Core runs keep only Epic's test override, the
+    // cvars Phoebe.OverrideMMR/OverrideMMRValue (12.00 0x18FDCF0 -> 0x18A3150/0x189E110, 12.10 0x...F18AE60), so without
+    // them every match fell back to the failsafe (0x...F198890): every bot at the spawning data's own Skill (1400) for the
+    // whole match, against the lowest bracket's 1000-1100 rising to 1300 (#1036). Core-Backend sends the match's MMR,
+    // its party leader's rating, as AssignMatch's match.option.averageMMR (🟡 Core's name: no MMR key is left in the
+    // client), in matchOptionsV2, the JSON object OnGivenMatchAssignment is given (12.10 0x...F506130 reads its other
+    // options with TryGetStringField). Without it (an older backend, -CoreBotMatch) the average is the top of the lowest
+    // bracket of the mutator's MMRSpawnSpec, the lobby Epic gave its lowest-MMR players. A value set by anyone else
+    // (hotfix, command line) is left alone.
+    static void ApplyMatchAverageMMR(const class FJsonObject* MatchOptions);
     // Core's: whether this is the mutator SpawnPhoebeMutator placed on a playlist Epic gave no bots (11.00+).
     bool IsForced() const;
     // Core's: hands the forced mutator (if any) to the game mode's spawning policy manager, as its

@@ -6,6 +6,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
+#include "Dom/JsonObject.h"
 #include "Engine/DataTable.h"
 #include "EnvironmentQuery/EnvQuery.h"
 #include "HAL/IConsoleManager.h"
@@ -16,6 +17,7 @@
 #include "Natives.h"
 #include "Engine/World.h"
 #include "Math/Transform.h"
+#include "Misc/Char.h"
 #include "Math/UnrealMathUtility.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -110,7 +112,7 @@ void AFortAthenaMutator_Bots::RegisterTables()
 #endif
 }
 
-void AFortAthenaMutator_Bots::ApplyMatchAverageMMR()
+void AFortAthenaMutator_Bots::ApplyMatchAverageMMR(const FJsonObject* MatchOptions)
 {
 #if WITH_SERVER_CODE
     IConsoleManager& Console = IConsoleManager::Get();
@@ -125,6 +127,24 @@ void AFortAthenaMutator_Bots::ApplyMatchAverageMMR()
     if (OverrideMMR->GetInt() != 0 && !(bCoreSet && OverrideMMRValue->GetInt() == CoreValue))
     {
         UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the match's average MMR is Phoebe.OverrideMMRValue's %d, set outside Core"), OverrideMMRValue->GetInt());
+        return;
+    }
+    // Read only past the cvars' gate: the builds that have them (11.00 on) take matchOptionsV2's object here; earlier
+    // builds' assignments are a TMap.
+    FString AssignedText;
+    bool bAssigned = MatchOptions && MatchOptions->TryGetStringField(FString(L"match.option.averageMMR"), AssignedText) && AssignedText.Len() > 0 && AssignedText.Len() <= 9;
+    for (int32_t Index = 0; bAssigned && Index < AssignedText.Len(); ++Index)
+    {
+        bAssigned = FChar::IsDigit(AssignedText[Index]) || (Index == 0 && AssignedText[Index] == L'-' && AssignedText.Len() > 1);
+    }
+    if (bAssigned)
+    {
+        OverrideMMRValue->SetWithCurrentPriority(FCString::Atoi(*AssignedText));
+        OverrideMMR->SetWithCurrentPriority(1);
+        CoreValue = OverrideMMRValue->GetInt();
+        bCoreSet = true;
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the match's average MMR is %d, its assignment's (match.option.averageMMR, the party leader's; Phoebe.OverrideMMR %d)"), CoreValue,
+            OverrideMMR->GetInt());
         return;
     }
     UClass* const MutatorClass = GetPlaylistPhoebeMutatorClass();
@@ -165,8 +185,8 @@ void AFortAthenaMutator_Bots::ApplyMatchAverageMMR()
     OverrideMMR->SetWithCurrentPriority(1);
     CoreValue = OverrideMMRValue->GetInt();
     bCoreSet = true;
-    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the match's average MMR is %d, the top of %s's lowest bracket (%d to %d; Phoebe.OverrideMMR %d)"), CoreValue, *Table->GetName(), LowestLow, LowestHigh,
-        OverrideMMR->GetInt());
+    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the match's average MMR is %d, the top of %s's lowest bracket (%d to %d; Phoebe.OverrideMMR %d): %s"), CoreValue, *Table->GetName(), LowestLow,
+        LowestHigh, OverrideMMR->GetInt(), MatchOptions ? L"the assignment has no match.option.averageMMR" : L"no assignment");
 #endif
 }
 

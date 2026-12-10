@@ -18,76 +18,73 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortLoot, Log, All);
 
-namespace
+static TArray<UDataTable*> LoadTables(TArray<TAssetPtr<UDataTable>>& Tables)
 {
-    TArray<UDataTable*> LoadTables(TArray<TAssetPtr<UDataTable>>& Tables)
+    TArray<UDataTable*> Loaded;
+    for (int32_t Index = 0; Index < Tables.Num(); ++Index)
     {
-        TArray<UDataTable*> Loaded;
-        for (int32_t Index = 0; Index < Tables.Num(); ++Index)
+        if (UDataTable* DataTable = SoftElementAt(Tables, Index).LoadSynchronous())
         {
-            if (UDataTable* DataTable = SoftElementAt(Tables, Index).LoadSynchronous())
+            // The game data names its tables by soft references only, so nothing kept a loaded table: the next
+            // garbage collection purged it and the next roll loaded it again from the pak. The rows a playlist's
+            // tables put in AthenaLootTierData_Client and AthenaLootPackages_Client (AFortGameModeAthena::
+            // ApplyPlaylistDataTables) went with it, and an LTM's chests gave the default loot from then on (#218).
+            if (!DataTable->IsRooted())
             {
-                // The game data names its tables by soft references only, so nothing kept a loaded table: the next
-                // garbage collection purged it and the next roll loaded it again from the pak. The rows a playlist's
-                // tables put in AthenaLootTierData_Client and AthenaLootPackages_Client (AFortGameModeAthena::
-                // ApplyPlaylistDataTables) went with it, and an LTM's chests gave the default loot from then on (#218).
-                if (!DataTable->IsRooted())
-                {
-                    DataTable->AddToRoot();
-                }
-                Loaded.Add(DataTable);
+                DataTable->AddToRoot();
             }
+            Loaded.Add(DataTable);
         }
-        return Loaded;
     }
+    return Loaded;
+}
 
-    // From 5.21 the loot rolls take their tables from the server world's game mode (AFortGameMode::GetLootTierDataTables
-    // and GetLootPackageDataTables), whose Battle Royale override gives the match's playlist's own: 5.21's
-    // ApplyPlaylistDataTables no longer copies them over the default ones. Read from the game data, every playlist's
-    // chests, floor loot, supply drops, llamas and vending machines rolled the default tables: Playground's Spike supply
-    // drops (AthenaSupplyDrop_Squad, Loot_AthenaBlingDrop_Squad, weight 0 there and 1 in Playground's) opened onto
-    // nothing (#414). Null before 5.21, with no game mode yet (a level's loading), or outside the server's world.
-    AFortGameMode* LootTablesGameMode()
+// From 5.21 the loot rolls take their tables from the server world's game mode (AFortGameMode::GetLootTierDataTables
+// and GetLootPackageDataTables), whose Battle Royale override gives the match's playlist's own: 5.21's
+// ApplyPlaylistDataTables no longer copies them over the default ones. Read from the game data, every playlist's
+// chests, floor loot, supply drops, llamas and vending machines rolled the default tables: Playground's Spike supply
+// drops (AthenaSupplyDrop_Squad, Loot_AthenaBlingDrop_Squad, weight 0 there and 1 in Playground's) opened onto
+// nothing (#414). Null before 5.21, with no game mode yet (a level's loading), or outside the server's world.
+static AFortGameMode* LootTablesGameMode()
+{
+    if (!AFortGameMode::HasLootDataTables() || !Natives::GWorld)
     {
-        if (!AFortGameMode::HasLootDataTables() || !Natives::GWorld)
-        {
-            return nullptr;
-        }
-        UWorld* World = GWorld;
-        return World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+        return nullptr;
     }
+    UWorld* World = GWorld;
+    return World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+}
 
-    // 10.10 (CL-7955722) moves the default tables to UGameDataBR (LootTierDataTablesBR, LootPackageDataTablesBR) and
-    // UGameDataSTW (...STW); a server hosts one sub game. Null before 10.10.
-    TArray<TAssetPtr<UDataTable>>* SplitDefaultTables(bool bPackages)
+// 10.10 (CL-7955722) moves the default tables to UGameDataBR (LootTierDataTablesBR, LootPackageDataTablesBR) and
+// UGameDataSTW (...STW); a server hosts one sub game. Null before 10.10.
+static TArray<TAssetPtr<UDataTable>>* SplitDefaultTables(bool bPackages)
+{
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    if (Configuration::Get().IsBattleRoyale())
     {
-        UFortAssetManager& AssetManager = UFortAssetManager::Get();
-        if (Configuration::Get().IsBattleRoyale())
-        {
-            UGameDataBR* GameDataBR = AssetManager.GetGameDataBR();
-            return !GameDataBR ? nullptr : bPackages ? &GameDataBR->GetMember_LootPackageDataTablesBR() : &GameDataBR->GetMember_LootTierDataTablesBR();
-        }
-        UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
-        return !GameDataSTW ? nullptr : bPackages ? &GameDataSTW->GetMember_LootPackageDataTablesSTW() : &GameDataSTW->GetMember_LootTierDataTablesSTW();
+        UGameDataBR* GameDataBR = AssetManager.GetGameDataBR();
+        return !GameDataBR ? nullptr : bPackages ? &GameDataBR->GetMember_LootPackageDataTablesBR() : &GameDataBR->GetMember_LootTierDataTablesBR();
     }
+    UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
+    return !GameDataSTW ? nullptr : bPackages ? &GameDataSTW->GetMember_LootPackageDataTablesSTW() : &GameDataSTW->GetMember_LootTierDataTablesSTW();
+}
 
-    // The tables the game mode gave, kept loaded as LoadTables keeps the game data's (a playlist's are soft references too).
-    TArray<UDataTable*> KeepLoaded(const TArray<UDataTable*>& Tables)
+// The tables the game mode gave, kept loaded as LoadTables keeps the game data's (a playlist's are soft references too).
+static TArray<UDataTable*> KeepLoaded(const TArray<UDataTable*>& Tables)
+{
+    TArray<UDataTable*> Loaded;
+    for (int32_t Index = 0; Index < Tables.Num(); ++Index)
     {
-        TArray<UDataTable*> Loaded;
-        for (int32_t Index = 0; Index < Tables.Num(); ++Index)
+        if (UDataTable* DataTable = Tables[Index])
         {
-            if (UDataTable* DataTable = Tables[Index])
+            if (!DataTable->IsRooted())
             {
-                if (!DataTable->IsRooted())
-                {
-                    DataTable->AddToRoot();
-                }
-                Loaded.Add(DataTable);
+                DataTable->AddToRoot();
             }
+            Loaded.Add(DataTable);
         }
-        return Loaded;
     }
+    return Loaded;
 }
 
 TArray<UDataTable*> UFortGameData::GetLootTierDataTables()

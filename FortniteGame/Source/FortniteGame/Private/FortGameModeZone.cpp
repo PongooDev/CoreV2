@@ -68,25 +68,22 @@ DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlacement, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogNavigation, Log, All);
 
-namespace
-{
-    // AFortGameMode::SpawnDefaultPawnFor_Implementation's rule for a spot someone is standing on (6.02 0xE5CD63, 6.20
-    // 0xEF1DA3): another player controller's live AFortPawn less than 6 units from it, across the ground (X and Y).
-    constexpr float SpawnSpotTakenDistanceSquared = 36.0f;
-    // How far above the start spot that spawn puts the pawn, over its half height (6.02 0xE5CA21's constant).
-    constexpr float SpawnHeightAboveSpot = 24.0f;
-    // The player sockets of the pad's mesh, SpawnPads' Player1-4, where the pad has no MaximumNumberOfPlayers of its own.
-    constexpr int32_t DefaultSpawnPadPlayers = 4;
+// AFortGameMode::SpawnDefaultPawnFor_Implementation's rule for a spot someone is standing on (6.02 0xE5CD63, 6.20
+// 0xEF1DA3): another player controller's live AFortPawn less than 6 units from it, across the ground (X and Y).
+static constexpr float SpawnSpotTakenDistanceSquared = 36.0f;
+// How far above the start spot that spawn puts the pawn, over its half height (6.02 0xE5CA21's constant).
+static constexpr float SpawnHeightAboveSpot = 24.0f;
+// The player sockets of the pad's mesh, SpawnPads' Player1-4, where the pad has no MaximumNumberOfPlayers of its own.
+static constexpr int32_t DefaultSpawnPadPlayers = 4;
 
-    bool IsSpawnSpotTaken(const TArray<FVector>& PlayerLocations, const FVector& Spot)
+static bool IsSpawnSpotTaken(const TArray<FVector>& PlayerLocations, const FVector& Spot)
+{
+    return PlayerLocations.ContainsByPredicate([&Spot](const FVector& Location)
     {
-        return PlayerLocations.ContainsByPredicate([&Spot](const FVector& Location)
-        {
-            const float DX = Location.X - Spot.X;
-            const float DY = Location.Y - Spot.Y;
-            return DX * DX + DY * DY < SpawnSpotTakenDistanceSquared;
-        });
-    }
+        const float DX = Location.X - Spot.X;
+        const float DY = Location.Y - Spot.Y;
+        return DX * DX + DY * DY < SpawnSpotTakenDistanceSquared;
+    });
 }
 
 APawn* AFortGameModeZone::SpawnDefaultPawnFor_Implementation(AController* NewPlayer, AActor* StartSpot)
@@ -236,82 +233,79 @@ APawn* AFortGameModeZone::TrySpawnDefaultPawn(AController* NewPlayer, AActor* St
 #endif
 }
 
-namespace
+// The spawn pad's placement query is asynchronous: UEnvQueryManager runs it on its tick over the next frames. Epic's
+// PlacePlayerSpawnPad ran it as an instant query (21.40's AFortGameModeZone binds no query completion delegate:
+// UEnvQueryManager::RunInstantQuery), which the client builds don't link. So the game mode waits for the async
+// query's own completion, as the game's blueprints wait for theirs (5.30's Trap_Floor_Defender_Master binds its
+// EQS_DefenderPadTeleportIn query's OnQueryFinishedEvent): the wrapper broadcasts OnQueryFinishedEvent once the
+// result is in, which calls Core's OnPlayerSpawnPadQueryFinished native. Where that native couldn't be added
+// (HookVTables), the game mode looks for the query's end on a timer, SpawnPadQueryCheckInterval seconds apart, for up
+// to twenty seconds.
+static constexpr float SpawnPadQueryCheckInterval = 0.1f;
+static constexpr int32_t SpawnPadQueryChecks = 200;
+static constexpr float BuildingCellSizeXY = 512.0f;
+static constexpr float BuildingCellSizeZ = 384.0f;
+static constexpr float UnitNavBoundsExtent = 1.0f;
+
+static bool HasPlacementTag(const FGameplayTagContainer& Container, FName Tag)
 {
-    // The spawn pad's placement query is asynchronous: UEnvQueryManager runs it on its tick over the next frames. Epic's
-    // PlacePlayerSpawnPad ran it as an instant query (21.40's AFortGameModeZone binds no query completion delegate:
-    // UEnvQueryManager::RunInstantQuery), which the client builds don't link. So the game mode waits for the async
-    // query's own completion, as the game's blueprints wait for theirs (5.30's Trap_Floor_Defender_Master binds its
-    // EQS_DefenderPadTeleportIn query's OnQueryFinishedEvent): the wrapper broadcasts OnQueryFinishedEvent once the
-    // result is in, which calls Core's OnPlayerSpawnPadQueryFinished native. Where that native couldn't be added
-    // (HookVTables), the game mode looks for the query's end on a timer, SpawnPadQueryCheckInterval seconds apart, for up
-    // to twenty seconds.
-    constexpr float SpawnPadQueryCheckInterval = 0.1f;
-    constexpr int32_t SpawnPadQueryChecks = 200;
-    constexpr float BuildingCellSizeXY = 512.0f;
-    constexpr float BuildingCellSizeZ = 384.0f;
-    constexpr float UnitNavBoundsExtent = 1.0f;
+    const auto Matches = [Tag](const FGameplayTag& Owned) { return Owned.TagName == Tag; };
+    return Container.GameplayTags.ContainsByPredicate(Matches) || Container.ParentTags.ContainsByPredicate(Matches);
+}
 
-    bool HasPlacementTag(const FGameplayTagContainer& Container, FName Tag)
+static double NowMs()
+{
+    return FPlatformTime::Seconds() * 1000.0;
+}
+
+// The fallback without Core's native: the query has ended once its wrapper has left its manager's running wrappers,
+// or, where the build has no such list, once it has a result.
+static void CheckQueryEnded(FWeakObjectPtr GameMode, FWeakObjectPtr WorldManager, FWeakObjectPtr Query, int32_t ChecksLeft, bool bSeenRunning)
+{
+    AFortGameModeZone* Zone = static_cast<AFortGameModeZone*>(GameMode.Get());
+    UWorld* World = Zone ? Zone->GetWorld() : nullptr;
+    if (!World)
     {
-        const auto Matches = [Tag](const FGameplayTag& Owned) { return Owned.TagName == Tag; };
-        return Container.GameplayTags.ContainsByPredicate(Matches) || Container.ParentTags.ContainsByPredicate(Matches);
+        return;
     }
 
-    double NowMs()
+    UEnvQueryInstanceBlueprintWrapper* PlacementQuery = static_cast<UEnvQueryInstanceBlueprintWrapper*>(Query.Get());
+    const TOptional<bool> bRunning = UEnvQueryManager::IsQueryRunning(PlacementQuery);
+    bSeenRunning = bSeenRunning || bRunning.Get(false);
+    const bool bEnded = !PlacementQuery || (bSeenRunning && !bRunning.Get(true)) || PlacementQuery->GetResultsAsActors().Num() > 0;
+    if (!bEnded && ChecksLeft > 0)
     {
-        return FPlatformTime::Seconds() * 1000.0;
+        FTimerHandle QueryTimerHandle;
+        World->GetTimerManager().SetTimer(QueryTimerHandle, FTimerDelegate::CreateLambda([GameMode, WorldManager, Query, ChecksLeft, bSeenRunning]()
+        {
+            CheckQueryEnded(GameMode, WorldManager, Query, ChecksLeft - 1, bSeenRunning);
+        }), SpawnPadQueryCheckInterval, false);
+        return;
     }
 
-    // The fallback without Core's native: the query has ended once its wrapper has left its manager's running wrappers,
-    // or, where the build has no such list, once it has a result.
-    void CheckQueryEnded(FWeakObjectPtr GameMode, FWeakObjectPtr WorldManager, FWeakObjectPtr Query, int32_t ChecksLeft, bool bSeenRunning)
+    Zone->OnPlayerSpawnPadQueryFinished(static_cast<AFortWorldManager*>(WorldManager.Get()), PlacementQuery);
+}
+
+// Until the placement query is done: its OnQueryFinishedEvent calls the game mode's OnPlayerSpawnPadQueryFinished,
+// bound before UEnvQueryManager first ticks the query. A query RunEQSQuery couldn't start (FEnvQueryRequest::Execute
+// gave it no ID, so its wrapper never joined its manager's running wrappers) never broadcasts: it is done now, with
+// no result.
+static void WaitForQuery(AFortGameModeZone* Zone, AFortWorldManager* WorldManager, UEnvQueryInstanceBlueprintWrapper* Query)
+{
+    UFunction* QueryFinished = AFortGameModeZone::GetOnPlayerSpawnPadQueryFinishedFunction();
+    if (!QueryFinished || !UEnvQueryInstanceBlueprintWrapper::HasOnQueryFinishedEvent())
     {
-        AFortGameModeZone* Zone = static_cast<AFortGameModeZone*>(GameMode.Get());
-        UWorld* World = Zone ? Zone->GetWorld() : nullptr;
-        if (!World)
-        {
-            return;
-        }
-
-        UEnvQueryInstanceBlueprintWrapper* PlacementQuery = static_cast<UEnvQueryInstanceBlueprintWrapper*>(Query.Get());
-        const TOptional<bool> bRunning = UEnvQueryManager::IsQueryRunning(PlacementQuery);
-        bSeenRunning = bSeenRunning || bRunning.Get(false);
-        const bool bEnded = !PlacementQuery || (bSeenRunning && !bRunning.Get(true)) || PlacementQuery->GetResultsAsActors().Num() > 0;
-        if (!bEnded && ChecksLeft > 0)
-        {
-            FTimerHandle QueryTimerHandle;
-            World->GetTimerManager().SetTimer(QueryTimerHandle, FTimerDelegate::CreateLambda([GameMode, WorldManager, Query, ChecksLeft, bSeenRunning]()
-            {
-                CheckQueryEnded(GameMode, WorldManager, Query, ChecksLeft - 1, bSeenRunning);
-            }), SpawnPadQueryCheckInterval, false);
-            return;
-        }
-
-        Zone->OnPlayerSpawnPadQueryFinished(static_cast<AFortWorldManager*>(WorldManager.Get()), PlacementQuery);
+        CheckQueryEnded(FWeakObjectPtr(Zone), FWeakObjectPtr(WorldManager), FWeakObjectPtr(Query), SpawnPadQueryChecks, false);
+        return;
     }
 
-    // Until the placement query is done: its OnQueryFinishedEvent calls the game mode's OnPlayerSpawnPadQueryFinished,
-    // bound before UEnvQueryManager first ticks the query. A query RunEQSQuery couldn't start (FEnvQueryRequest::Execute
-    // gave it no ID, so its wrapper never joined its manager's running wrappers) never broadcasts: it is done now, with
-    // no result.
-    void WaitForQuery(AFortGameModeZone* Zone, AFortWorldManager* WorldManager, UEnvQueryInstanceBlueprintWrapper* Query)
+    if (UEnvQueryManager::IsQueryRunning(Query) == TOptional<bool>(false))
     {
-        UFunction* QueryFinished = AFortGameModeZone::GetOnPlayerSpawnPadQueryFinishedFunction();
-        if (!QueryFinished || !UEnvQueryInstanceBlueprintWrapper::HasOnQueryFinishedEvent())
-        {
-            CheckQueryEnded(FWeakObjectPtr(Zone), FWeakObjectPtr(WorldManager), FWeakObjectPtr(Query), SpawnPadQueryChecks, false);
-            return;
-        }
-
-        if (UEnvQueryManager::IsQueryRunning(Query) == TOptional<bool>(false))
-        {
-            Zone->OnPlayerSpawnPadQueryFinished(WorldManager, Query);
-            return;
-        }
-        FMulticastScriptDelegate& OnQueryFinishedEvent = Query->OnQueryFinishedEvent;
-        OnQueryFinishedEvent.AddUniqueDynamic(Zone, QueryFinished->GetFName());
+        Zone->OnPlayerSpawnPadQueryFinished(WorldManager, Query);
+        return;
     }
+    FMulticastScriptDelegate& OnQueryFinishedEvent = Query->OnQueryFinishedEvent;
+    OnQueryFinishedEvent.AddUniqueDynamic(Zone, QueryFinished->GetFName());
 }
 
 void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManager)
@@ -1128,8 +1122,9 @@ AActor* AFortGameModeZone::PickBackupPlayerSpawnActorCall(AFortGameModeZone* Thi
 namespace
 {
     using FFinishWorldInitialization = void (*)(AFortGameModeZone* This, AFortWorldManager* WorldManager);
-    TMap<void**, FFinishWorldInitialization> SubclassFinishWorldInitialization;
 }
+
+static TMap<void**, FFinishWorldInitialization> SubclassFinishWorldInitialization;
 
 void AFortGameModeZone::HookVTables()
 {

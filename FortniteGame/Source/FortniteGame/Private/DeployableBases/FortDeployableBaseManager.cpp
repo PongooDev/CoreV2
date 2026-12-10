@@ -59,40 +59,39 @@ namespace
     public:
         DefineUProperty(FGameplayTagContainer, StaticGameplayTags)
     };
+}
 
-    const UProperty* FindProperty(const UObject* Object, const wchar_t* Name, EClassCastFlags Kind)
+static const UProperty* FindProperty(const UObject* Object, const wchar_t* Name, EClassCastFlags Kind)
+{
+    const UClass* Class = Object ? Object->GetClass() : nullptr;
+    const UProperty* Property = Class ? Class->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(Kind) ? Property : nullptr;
+}
+
+// The game state's AFortGameStateDeployableBase::DeployableBaseManager, or null outside a deployable base zone.
+static AFortDeployableBaseManager* ManagerOf(UWorld* World, bool& bOutDeployableBaseZone)
+{
+    UObject* GameState = World ? reinterpret_cast<UObject*>(World->GetGameState()) : nullptr;
+    const UProperty* Property = FindProperty(GameState, L"DeployableBaseManager", CASTCLASS_UObjectProperty);
+    bOutDeployableBaseZone = Property != nullptr;
+    return Property ? *Property->ContainerPtrToValuePtr<AFortDeployableBaseManager*>(GameState) : nullptr;
+}
+
+static FString NameOf(const UObject* Object)
+{
+    return Object ? Object->GetName() : FString(L"none");
+}
+
+static int32_t PlotPlacementActors(UWorld* World)
+{
+    const FGameplayTag PlotTag{ FName(L"PlacementActor.DeployableBasePlot", FNAME_Find) };
+    int32_t Count = 0;
+    for (TObjectIterator<AFortPlacementActorHorde> It; PlotTag.IsValid() && It; ++It)
     {
-        const UClass* Class = Object ? Object->GetClass() : nullptr;
-        const UProperty* Property = Class ? Class->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && Property->GetClass()->HasAnyCastFlag(Kind) ? Property : nullptr;
+        const FGameplayTagContainer& Tags = It->StaticGameplayTags;
+        Count += It->GetWorld() == World && Tags.HasTag(PlotTag) ? 1 : 0;
     }
-
-    // The game state's AFortGameStateDeployableBase::DeployableBaseManager, or null outside a deployable base zone.
-    AFortDeployableBaseManager* ManagerOf(UWorld* World, bool& bOutDeployableBaseZone)
-    {
-        UObject* GameState = World ? reinterpret_cast<UObject*>(World->GetGameState()) : nullptr;
-        const UProperty* Property = FindProperty(GameState, L"DeployableBaseManager", CASTCLASS_UObjectProperty);
-        bOutDeployableBaseZone = Property != nullptr;
-        return Property ? *Property->ContainerPtrToValuePtr<AFortDeployableBaseManager*>(GameState) : nullptr;
-    }
-
-    FString NameOf(const UObject* Object)
-    {
-        return Object ? Object->GetName() : FString(L"none");
-    }
-
-    int32_t PlotPlacementActors(UWorld* World)
-    {
-        const FGameplayTag PlotTag{ FName(L"PlacementActor.DeployableBasePlot", FNAME_Find) };
-        int32_t Count = 0;
-        for (TObjectIterator<AFortPlacementActorHorde> It; PlotTag.IsValid() && It; ++It)
-        {
-            const FGameplayTagContainer& Tags = It->StaticGameplayTags;
-            Count += It->GetWorld() == World && Tags.HasTag(PlotTag) ? 1 : 0;
-        }
-        return Count;
-    }
-
+    return Count;
 }
 
 void AFortDeployableBaseManager::LogWorldInitialization(AFortGameModeZone* GameMode)
@@ -149,161 +148,161 @@ namespace
         void (*CompletePendingUser)(AFortDeployableBaseManager* Manager, int32_t Index) = nullptr;
         void (*KickPendingUser)(AFortDeployableBaseManager* Manager, int32_t Index) = nullptr;
     };
+}
 
-    FWorldInitializationNatives WorldInitializationNatives;
+static FWorldInitializationNatives WorldInitializationNatives;
 
-    uint8_t CodeByte(uintptr_t Address)
+static uint8_t CodeByte(uintptr_t Address)
+{
+    return *reinterpret_cast<const uint8_t*>(Address);
+}
+
+static bool ContainsBytes(uintptr_t Begin, uintptr_t End, std::initializer_list<int32_t> Pattern)
+{
+    for (uintptr_t Site = Begin; Site + Pattern.size() <= End; ++Site)
     {
-        return *reinterpret_cast<const uint8_t*>(Address);
-    }
-
-    bool ContainsBytes(uintptr_t Begin, uintptr_t End, std::initializer_list<int32_t> Pattern)
-    {
-        for (uintptr_t Site = Begin; Site + Pattern.size() <= End; ++Site)
+        size_t Matched = 0;
+        for (const int32_t Expected : Pattern)
         {
-            size_t Matched = 0;
-            for (const int32_t Expected : Pattern)
+            if (Expected >= 0 && CodeByte(Site + Matched) != static_cast<uint8_t>(Expected))
             {
-                if (Expected >= 0 && CodeByte(Site + Matched) != static_cast<uint8_t>(Expected))
-                {
-                    break;
-                }
-                ++Matched;
+                break;
             }
-            if (Matched == Pattern.size())
-            {
-                return true;
-            }
+            ++Matched;
         }
+        if (Matched == Pattern.size())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool ResolveWorldInitializationNatives(void* GameModeFinish)
+{
+    // Nothing else is added to Resolved below, so the reference Natives stays valid.
+    static TMap<void*, FWorldInitializationNatives> Resolved;
+    if (const FWorldInitializationNatives* Known = Resolved.Find(GameModeFinish))
+    {
+        WorldInitializationNatives = *Known;
+        return WorldInitializationNatives.KickPendingUser != nullptr;
+    }
+    FWorldInitializationNatives& Natives = Resolved.Add(GameModeFinish, FWorldInitializationNatives());
+
+    // The game mode's FinishWorldInitialization: a short call to GetCurrent, then a jmp to the manager's. 5.21
+    // (CL-4288479 0xE004D0) calls the manager's when there is one (0xDE0350) and jumps to Super's after, so the
+    // target taken is the first call or jump whose body sets bWorldInitialized: or dword ptr [this+550h], 2. 7.00
+    // (CL-4629139) has the member at +0x558, so its reflected offset and bit are used where the build has them.
+    int32_t InitializedOffset = 0x550;
+    uint8_t InitializedMask = 0x02;
+    if (!AFortDeployableBaseManager::WorldInitializedBit(InitializedOffset, InitializedMask))
+    {
+        InitializedOffset = 0x550;
+        InitializedMask = 0x02;
+    }
+    const auto SetsWorldInitialized = [InitializedOffset, InitializedMask](uintptr_t Function)
+    {
+        const uintptr_t FunctionEnd = Function ? Finder::FunctionEnd(Function) : 0;
+        return FunctionEnd && ContainsBytes(Function, FunctionEnd, { 0x83, -1, InitializedOffset & 0xFF, (InitializedOffset >> 8) & 0xFF, (InitializedOffset >> 16) & 0xFF,
+            (InitializedOffset >> 24) & 0xFF, InitializedMask });
+    };
+    const uintptr_t Finish = reinterpret_cast<uintptr_t>(GameModeFinish);
+    const uintptr_t FinishEnd = Finish ? Finder::FunctionEnd(Finish) : 0;
+    for (uintptr_t Site = Finish; FinishEnd > Finish && FinishEnd - Finish <= 0x40 && Site + 5 <= FinishEnd && !Natives.WorldInitialization; ++Site)
+    {
+        const uintptr_t Target = CodeByte(Site) == 0xE9 || CodeByte(Site) == 0xE8 ? Finder::RelativeTarget(Site, 1, 5) : 0;
+        Natives.WorldInitialization = Target && Finder::FunctionStart(Target) == Target && SetsWorldInitialized(Target) ? Target : 0;
+    }
+    // 10.10 (CL-7955722 0x1B18B40, 0x57 bytes) calls Super's first and finds the manager through two calls before it
+    // calls the manager's (0x1B18B85 -> 0x1B2C640). 12.10 (CL-11883027 0x2331C60) is 0x8F bytes: the manager's call is
+    // at 0x2331CD5 (-> 0x23430D0), before the tail jump to Super's. 3.5.2 (CL-4008490 0xBC14F0, 0x4D bytes) calls Super's
+    // first and tail jumps to the manager's (0xBC1532 -> 0xBD1E60).
+    for (uintptr_t Site = Finish; FinishEnd > Finish && FinishEnd - Finish <= 0xC0 && Site + 5 <= FinishEnd && !Natives.WorldInitialization; ++Site)
+    {
+        const uintptr_t Target = CodeByte(Site) == 0xE8 || CodeByte(Site) == 0xE9 ? Finder::RelativeTarget(Site, 1, 5) : 0;
+        Natives.WorldInitialization = Target && Finder::FunctionStart(Target) == Target && SetsWorldInitialized(Target) ? Target : 0;
+    }
+    const uintptr_t Begin = Natives.WorldInitialization;
+    const uintptr_t End = Begin ? Finder::FunctionEnd(Begin) : 0;
+    if (!End)
+    {
+        Log::Error(L"Finder: AFortDeployableBaseManager world initialization not found (game mode's FinishWorldInitialization +0x{:X})", Finish ? Finish - Finder::ImageBase() : 0);
+        Natives = {};
         return false;
     }
 
-    bool ResolveWorldInitializationNatives(void* GameModeFinish)
+    // lea rcx, [reg+disp32]; [xor edx, edx;] call: the plots spawned broadcast.
+    uintptr_t BroadcastSite = 0;
+    for (uintptr_t Site = Begin; Site + 12 <= End && !BroadcastSite; ++Site)
     {
-        // Nothing else is added to Resolved below, so the reference Natives stays valid.
-        static TMap<void*, FWorldInitializationNatives> Resolved;
-        if (const FWorldInitializationNatives* Known = Resolved.Find(GameModeFinish))
+        if (CodeByte(Site) != 0x48 || CodeByte(Site + 1) != 0x8D || (CodeByte(Site + 2) & 0xF8) != 0x88)
         {
-            WorldInitializationNatives = *Known;
-            return WorldInitializationNatives.KickPendingUser != nullptr;
+            continue;
         }
-        FWorldInitializationNatives& Natives = Resolved.Add(GameModeFinish, FWorldInitializationNatives());
-
-        // The game mode's FinishWorldInitialization: a short call to GetCurrent, then a jmp to the manager's. 5.21
-        // (CL-4288479 0xE004D0) calls the manager's when there is one (0xDE0350) and jumps to Super's after, so the
-        // target taken is the first call or jump whose body sets bWorldInitialized: or dword ptr [this+550h], 2. 7.00
-        // (CL-4629139) has the member at +0x558, so its reflected offset and bit are used where the build has them.
-        int32_t InitializedOffset = 0x550;
-        uint8_t InitializedMask = 0x02;
-        if (!AFortDeployableBaseManager::WorldInitializedBit(InitializedOffset, InitializedMask))
+        const uintptr_t Next = Site + 7 + (CodeByte(Site + 7) == 0x33 && CodeByte(Site + 8) == 0xD2 ? 2 : 0);
+        if (CodeByte(Next) == 0xE8)
         {
-            InitializedOffset = 0x550;
-            InitializedMask = 0x02;
+            Natives.PlotsSpawnedOffset = *reinterpret_cast<const uint32_t*>(Site + 3);
+            BroadcastSite = Next;
         }
-        const auto SetsWorldInitialized = [InitializedOffset, InitializedMask](uintptr_t Function)
-        {
-            const uintptr_t FunctionEnd = Function ? Finder::FunctionEnd(Function) : 0;
-            return FunctionEnd && ContainsBytes(Function, FunctionEnd, { 0x83, -1, InitializedOffset & 0xFF, (InitializedOffset >> 8) & 0xFF, (InitializedOffset >> 16) & 0xFF,
-                (InitializedOffset >> 24) & 0xFF, InitializedMask });
-        };
-        const uintptr_t Finish = reinterpret_cast<uintptr_t>(GameModeFinish);
-        const uintptr_t FinishEnd = Finish ? Finder::FunctionEnd(Finish) : 0;
-        for (uintptr_t Site = Finish; FinishEnd > Finish && FinishEnd - Finish <= 0x40 && Site + 5 <= FinishEnd && !Natives.WorldInitialization; ++Site)
-        {
-            const uintptr_t Target = CodeByte(Site) == 0xE9 || CodeByte(Site) == 0xE8 ? Finder::RelativeTarget(Site, 1, 5) : 0;
-            Natives.WorldInitialization = Target && Finder::FunctionStart(Target) == Target && SetsWorldInitialized(Target) ? Target : 0;
-        }
-        // 10.10 (CL-7955722 0x1B18B40, 0x57 bytes) calls Super's first and finds the manager through two calls before it
-        // calls the manager's (0x1B18B85 -> 0x1B2C640). 12.10 (CL-11883027 0x2331C60) is 0x8F bytes: the manager's call is
-        // at 0x2331CD5 (-> 0x23430D0), before the tail jump to Super's. 3.5.2 (CL-4008490 0xBC14F0, 0x4D bytes) calls Super's
-        // first and tail jumps to the manager's (0xBC1532 -> 0xBD1E60).
-        for (uintptr_t Site = Finish; FinishEnd > Finish && FinishEnd - Finish <= 0xC0 && Site + 5 <= FinishEnd && !Natives.WorldInitialization; ++Site)
-        {
-            const uintptr_t Target = CodeByte(Site) == 0xE8 || CodeByte(Site) == 0xE9 ? Finder::RelativeTarget(Site, 1, 5) : 0;
-            Natives.WorldInitialization = Target && Finder::FunctionStart(Target) == Target && SetsWorldInitialized(Target) ? Target : 0;
-        }
-        const uintptr_t Begin = Natives.WorldInitialization;
-        const uintptr_t End = Begin ? Finder::FunctionEnd(Begin) : 0;
-        if (!End)
-        {
-            Log::Error(L"Finder: AFortDeployableBaseManager world initialization not found (game mode's FinishWorldInitialization +0x{:X})", Finish ? Finish - Finder::ImageBase() : 0);
-            Natives = {};
-            return false;
-        }
-
-        // lea rcx, [reg+disp32]; [xor edx, edx;] call: the plots spawned broadcast.
-        uintptr_t BroadcastSite = 0;
-        for (uintptr_t Site = Begin; Site + 12 <= End && !BroadcastSite; ++Site)
-        {
-            if (CodeByte(Site) != 0x48 || CodeByte(Site + 1) != 0x8D || (CodeByte(Site + 2) & 0xF8) != 0x88)
-            {
-                continue;
-            }
-            const uintptr_t Next = Site + 7 + (CodeByte(Site + 7) == 0x33 && CodeByte(Site + 8) == 0xD2 ? 2 : 0);
-            if (CodeByte(Next) == 0xE8)
-            {
-                Natives.PlotsSpawnedOffset = *reinterpret_cast<const uint32_t*>(Site + 3);
-                BroadcastSite = Next;
-            }
-        }
-        // Only where the plot spawn before the check is stripped: a call to a stub with the world. 3.0-3.5 make the spawn
-        // and the plot check one function the world initialization calls (3.3 CL-3942182 0xBA02D0 -> 0xBAB280, 3.5.2
-        // 0xBD1E60 -> 0xBDDE20), whose spawn is the stub call with the world (3.5.2 0xBDDE7F); on these packed builds the
-        // stub is a jump chain to xor eax, eax and a return written as lea rsp, [rsp+8]; jmp [rsp-8] (0x28A5ED0 ->
-        // 0x28A5EC9 -> 0x3239C5).
-        const auto IsStub = [](uintptr_t Function)
-        {
-            const uintptr_t Body = Finder::Unthunk(Function);
-            return Finder::IsStubFunction(Function) || Finder::IsStubFunction(Body)
-                || Finder::BodyIs(Body, { 0x33, 0xC0, 0x48, 0x8D, 0x64, 0x24, 0x08, 0xFF, 0x64, 0x24, 0xF8 })
-                || Finder::BodyIs(Body, { 0x32, 0xC0, 0x48, 0x8D, 0x64, 0x24, 0x08, 0xFF, 0x64, 0x24, 0xF8 });
-        };
-        bool bStripped = false;
-        for (const auto& [Site, Target] : BroadcastSite ? Finder::DirectCalls(Begin, BroadcastSite) : std::vector<std::pair<uintptr_t, uintptr_t>>())
-        {
-            bStripped = bStripped || IsStub(Target);
-            const uintptr_t TargetEnd = !bStripped && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
-            for (const auto& [InnerSite, Inner] : TargetEnd > Target && TargetEnd - Target <= 0x100 ? Finder::DirectCalls(Target, TargetEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
-            {
-                bStripped = bStripped || IsStub(Inner);
-            }
-        }
-        if (!bStripped)
-        {
-            Log::Info(L"Finder: AFortDeployableBaseManager world initialization +0x{:X} isn't stripped, the build's own runs", Begin - Finder::ImageBase());
-            Natives = {};
-            return false;
-        }
-        std::vector<uintptr_t> Targets;
-        for (const auto& [Site, Target] : BroadcastSite ? Finder::DirectCalls(BroadcastSite, End) : std::vector<std::pair<uintptr_t, uintptr_t>>())
-        {
-            if (std::find(Targets.begin(), Targets.end(), Target) == Targets.end())
-            {
-                Targets.push_back(Target);
-            }
-        }
-        // Targets[0] is the broadcast; the pending players' loop calls the other three in this order.
-        const uintptr_t Kick = Targets.size() >= 4 ? Targets[3] : 0;
-        const uintptr_t KickEnd = Kick ? Finder::FunctionEnd(Kick) : 0;
-        const std::vector<uintptr_t> KickNames = Kick ? Finder::StringRefs(L"KickPendingPlayerError") : std::vector<uintptr_t>();
-        const bool bKickNamed = std::any_of(KickNames.begin(), KickNames.end(), [Kick, KickEnd](uintptr_t Reference) { return Reference >= Kick && Reference < KickEnd; });
-        const UProperty* Delegate = FindProperty(AFortDeployableBaseManager::StaticClass()->GetDefaultObject(false), L"OnDeployableBasePlotsSpawned", CASTCLASS_UMulticastDelegateProperty);
-        if (!Delegate || Natives.PlotsSpawnedOffset != static_cast<uint32_t>(Delegate->GetOffset_ForInternal()) || !bKickNamed)
-        {
-            Log::Error(L"Finder: AFortDeployableBaseManager world initialization natives not decoded (+0x{:X}, delegate +0x{:X}, {} callee(s), kick named {})", Begin - Finder::ImageBase(),
-                Natives.PlotsSpawnedOffset, Targets.size(), bKickNamed);
-            Natives = {};
-            return false;
-        }
-        Natives.BroadcastPlotsSpawned = reinterpret_cast<decltype(Natives.BroadcastPlotsSpawned)>(Targets[0]);
-        Natives.AssignPlot = reinterpret_cast<decltype(Natives.AssignPlot)>(Targets[1]);
-        Natives.CompletePendingUser = reinterpret_cast<decltype(Natives.CompletePendingUser)>(Targets[2]);
-        Natives.KickPendingUser = reinterpret_cast<decltype(Natives.KickPendingUser)>(Kick);
-        Log::Info(L"Finder: AFortDeployableBaseManager world initialization +0x{:X} (plots spawned broadcast +0x{:X}, assign plot +0x{:X}, complete +0x{:X}, kick +0x{:X})",
-            Begin - Finder::ImageBase(), Targets[0] - Finder::ImageBase(), Targets[1] - Finder::ImageBase(), Targets[2] - Finder::ImageBase(), Kick - Finder::ImageBase());
-        WorldInitializationNatives = Natives;
-        return true;
     }
+    // Only where the plot spawn before the check is stripped: a call to a stub with the world. 3.0-3.5 make the spawn
+    // and the plot check one function the world initialization calls (3.3 CL-3942182 0xBA02D0 -> 0xBAB280, 3.5.2
+    // 0xBD1E60 -> 0xBDDE20), whose spawn is the stub call with the world (3.5.2 0xBDDE7F); on these packed builds the
+    // stub is a jump chain to xor eax, eax and a return written as lea rsp, [rsp+8]; jmp [rsp-8] (0x28A5ED0 ->
+    // 0x28A5EC9 -> 0x3239C5).
+    const auto IsStub = [](uintptr_t Function)
+    {
+        const uintptr_t Body = Finder::Unthunk(Function);
+        return Finder::IsStubFunction(Function) || Finder::IsStubFunction(Body)
+            || Finder::BodyIs(Body, { 0x33, 0xC0, 0x48, 0x8D, 0x64, 0x24, 0x08, 0xFF, 0x64, 0x24, 0xF8 })
+            || Finder::BodyIs(Body, { 0x32, 0xC0, 0x48, 0x8D, 0x64, 0x24, 0x08, 0xFF, 0x64, 0x24, 0xF8 });
+    };
+    bool bStripped = false;
+    for (const auto& [Site, Target] : BroadcastSite ? Finder::DirectCalls(Begin, BroadcastSite) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        bStripped = bStripped || IsStub(Target);
+        const uintptr_t TargetEnd = !bStripped && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+        for (const auto& [InnerSite, Inner] : TargetEnd > Target && TargetEnd - Target <= 0x100 ? Finder::DirectCalls(Target, TargetEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            bStripped = bStripped || IsStub(Inner);
+        }
+    }
+    if (!bStripped)
+    {
+        Log::Info(L"Finder: AFortDeployableBaseManager world initialization +0x{:X} isn't stripped, the build's own runs", Begin - Finder::ImageBase());
+        Natives = {};
+        return false;
+    }
+    std::vector<uintptr_t> Targets;
+    for (const auto& [Site, Target] : BroadcastSite ? Finder::DirectCalls(BroadcastSite, End) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (std::find(Targets.begin(), Targets.end(), Target) == Targets.end())
+        {
+            Targets.push_back(Target);
+        }
+    }
+    // Targets[0] is the broadcast; the pending players' loop calls the other three in this order.
+    const uintptr_t Kick = Targets.size() >= 4 ? Targets[3] : 0;
+    const uintptr_t KickEnd = Kick ? Finder::FunctionEnd(Kick) : 0;
+    const std::vector<uintptr_t> KickNames = Kick ? Finder::StringRefs(L"KickPendingPlayerError") : std::vector<uintptr_t>();
+    const bool bKickNamed = std::any_of(KickNames.begin(), KickNames.end(), [Kick, KickEnd](uintptr_t Reference) { return Reference >= Kick && Reference < KickEnd; });
+    const UProperty* Delegate = FindProperty(AFortDeployableBaseManager::StaticClass()->GetDefaultObject(false), L"OnDeployableBasePlotsSpawned", CASTCLASS_UMulticastDelegateProperty);
+    if (!Delegate || Natives.PlotsSpawnedOffset != static_cast<uint32_t>(Delegate->GetOffset_ForInternal()) || !bKickNamed)
+    {
+        Log::Error(L"Finder: AFortDeployableBaseManager world initialization natives not decoded (+0x{:X}, delegate +0x{:X}, {} callee(s), kick named {})", Begin - Finder::ImageBase(),
+            Natives.PlotsSpawnedOffset, Targets.size(), bKickNamed);
+        Natives = {};
+        return false;
+    }
+    Natives.BroadcastPlotsSpawned = reinterpret_cast<decltype(Natives.BroadcastPlotsSpawned)>(Targets[0]);
+    Natives.AssignPlot = reinterpret_cast<decltype(Natives.AssignPlot)>(Targets[1]);
+    Natives.CompletePendingUser = reinterpret_cast<decltype(Natives.CompletePendingUser)>(Targets[2]);
+    Natives.KickPendingUser = reinterpret_cast<decltype(Natives.KickPendingUser)>(Kick);
+    Log::Info(L"Finder: AFortDeployableBaseManager world initialization +0x{:X} (plots spawned broadcast +0x{:X}, assign plot +0x{:X}, complete +0x{:X}, kick +0x{:X})",
+        Begin - Finder::ImageBase(), Targets[0] - Finder::ImageBase(), Targets[1] - Finder::ImageBase(), Targets[2] - Finder::ImageBase(), Kick - Finder::ImageBase());
+    WorldInitializationNatives = Natives;
+    return true;
 }
 
 int32_t AFortDeployableBaseManager::SpawnDeployableBasePlots(UWorld* World)

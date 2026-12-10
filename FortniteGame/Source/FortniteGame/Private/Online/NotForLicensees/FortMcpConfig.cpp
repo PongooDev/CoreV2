@@ -16,42 +16,46 @@
 namespace
 {
     using FUpdateServicePermissions = void (*)(void*, void*, FMcpServiceConfig*, void*);
-    FUpdateServicePermissions UpdateServicePermissionsOG = nullptr;
+}
 
-    void UpdateServicePermissions(void* Environment, void* Context, FMcpServiceConfig* ServiceConfig, void* Extra)
-    {
-        UpdateServicePermissionsOG(Environment, Context, ServiceConfig, Extra);
+static FUpdateServicePermissions UpdateServicePermissionsOG = nullptr;
+
+static void UpdateServicePermissions(void* Environment, void* Context, FMcpServiceConfig* ServiceConfig, void* Extra)
+{
+    UpdateServicePermissionsOG(Environment, Context, ServiceConfig, Extra);
 
 #if WITH_SERVER_CODE
-        FFortMcpConfig::AddDedicatedServerPermissions(*ServiceConfig);
+    FFortMcpConfig::AddDedicatedServerPermissions(*ServiceConfig);
 #endif
-    }
+}
 
-    // Search bounds, not layout: the subsystem keeps its services as TSharedPtr members within its first MaxServiceMember
-    // bytes (1.9.1: +0x1C8 to +0x3C8), and a service object has its FBaseServiceMcp part within its first MaxServiceBase
-    // bytes (FOnlineIdentityMcp's is behind IOnlineIdentity, 1.9.1 +0x2B0).
-    constexpr uintptr_t MaxServiceMember = 0x800;
-    constexpr uintptr_t MaxServiceBase = 0x400;
-    constexpr int32_t MaxVTableSlots = 128;
+// Search bounds, not layout: the subsystem keeps its services as TSharedPtr members within its first MaxServiceMember
+// bytes (1.9.1: +0x1C8 to +0x3C8), and a service object has its FBaseServiceMcp part within its first MaxServiceBase
+// bytes (FOnlineIdentityMcp's is behind IOnlineIdentity, 1.9.1 +0x2B0).
+static constexpr uintptr_t MaxServiceMember = 0x800;
+static constexpr uintptr_t MaxServiceBase = 0x400;
+static constexpr int32_t MaxVTableSlots = 128;
 
-    // The end of the readable memory Address is in, or 0.
-    uintptr_t ReadableEnd(uintptr_t Address)
+// The end of the readable memory Address is in, or 0.
+static uintptr_t ReadableEnd(uintptr_t Address)
+{
+    MEMORY_BASIC_INFORMATION Info = {};
+    if (!Address || !VirtualQuery(reinterpret_cast<const void*>(Address), &Info, sizeof(Info)) || Info.State != MEM_COMMIT
+        || (Info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !(Info.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)))
     {
-        MEMORY_BASIC_INFORMATION Info = {};
-        if (!Address || !VirtualQuery(reinterpret_cast<const void*>(Address), &Info, sizeof(Info)) || Info.State != MEM_COMMIT
-            || (Info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !(Info.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)))
-        {
-            return 0;
-        }
-        return reinterpret_cast<uintptr_t>(Info.BaseAddress) + Info.RegionSize;
+        return 0;
     }
+    return reinterpret_cast<uintptr_t>(Info.BaseAddress) + Info.RegionSize;
+}
 
-    bool IsInImage(uintptr_t Address)
-    {
-        static const uintptr_t Begin = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-        static const uintptr_t End = Begin + reinterpret_cast<const IMAGE_NT_HEADERS64*>(Begin + reinterpret_cast<const IMAGE_DOS_HEADER*>(Begin)->e_lfanew)->OptionalHeader.SizeOfImage;
-        return Address >= Begin && Address < End;
-    }
+static bool IsInImage(uintptr_t Address)
+{
+    static const uintptr_t Begin = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    static const uintptr_t End = Begin + reinterpret_cast<const IMAGE_NT_HEADERS64*>(Begin + reinterpret_cast<const IMAGE_DOS_HEADER*>(Begin)->e_lfanew)->OptionalHeader.SizeOfImage;
+    return Address >= Begin && Address < End;
+}
+namespace
+{
 
     // What every service's FBaseServiceMcp part has, read off the game service: GetBasicAuth in a vtable slot, and a
     // pointer back to its subsystem.
@@ -61,67 +65,67 @@ namespace
         int32_t BasicAuthSlot = -1;
         uintptr_t SubsystemMember = 0;
     };
+}
 
-    // Whether the FBaseServiceMcp part of a service of Shape's subsystem starts at Base, readable up to End.
-    bool IsService(uintptr_t Base, uintptr_t End, const FServiceShape& Shape)
+// Whether the FBaseServiceMcp part of a service of Shape's subsystem starts at Base, readable up to End.
+static bool IsService(uintptr_t Base, uintptr_t End, const FServiceShape& Shape)
+{
+    if (Base + static_cast<uintptr_t>(Natives::FGameServiceMcp_ServiceConfig) > End || *reinterpret_cast<const uintptr_t*>(Base + Shape.SubsystemMember) != Shape.Subsystem)
     {
-        if (Base + static_cast<uintptr_t>(Natives::FGameServiceMcp_ServiceConfig) > End || *reinterpret_cast<const uintptr_t*>(Base + Shape.SubsystemMember) != Shape.Subsystem)
-        {
-            return false;
-        }
-        const uintptr_t VTable = *reinterpret_cast<const uintptr_t*>(Base);
-        const uintptr_t Slot = VTable + Shape.BasicAuthSlot * sizeof(void*);
-        return IsInImage(VTable) && IsInImage(Slot + sizeof(void*) - 1) && *reinterpret_cast<void* const*>(Slot) == Natives::FBaseServiceMcp_GetBasicAuth;
+        return false;
+    }
+    const uintptr_t VTable = *reinterpret_cast<const uintptr_t*>(Base);
+    const uintptr_t Slot = VTable + Shape.BasicAuthSlot * sizeof(void*);
+    return IsInImage(VTable) && IsInImage(Slot + sizeof(void*) - 1) && *reinterpret_cast<void* const*>(Slot) == Natives::FBaseServiceMcp_GetBasicAuth;
+}
+
+static bool ReadShape(const FOnlineSubsystemMcp* Subsystem, FServiceShape& Shape)
+{
+    Shape.Subsystem = reinterpret_cast<uintptr_t>(Subsystem);
+    const uintptr_t GameServiceMember = Shape.Subsystem + Natives::FOnlineSubsystemMcp_McpGameService;
+    if (ReadableEnd(Shape.Subsystem) < GameServiceMember + sizeof(void*))
+    {
+        return false;
     }
 
-    bool ReadShape(const FOnlineSubsystemMcp* Subsystem, FServiceShape& Shape)
+    const uintptr_t GameService = reinterpret_cast<uintptr_t>(Subsystem->McpGameService.Get());
+    const uintptr_t End = ReadableEnd(GameService);
+    if (GameService + static_cast<uintptr_t>(Natives::FGameServiceMcp_ServiceConfig) > End)
     {
-        Shape.Subsystem = reinterpret_cast<uintptr_t>(Subsystem);
-        const uintptr_t GameServiceMember = Shape.Subsystem + Natives::FOnlineSubsystemMcp_McpGameService;
-        if (ReadableEnd(Shape.Subsystem) < GameServiceMember + sizeof(void*))
-        {
-            return false;
-        }
-
-        const uintptr_t GameService = reinterpret_cast<uintptr_t>(Subsystem->McpGameService.Get());
-        const uintptr_t End = ReadableEnd(GameService);
-        if (GameService + static_cast<uintptr_t>(Natives::FGameServiceMcp_ServiceConfig) > End)
-        {
-            return false;
-        }
-        const uintptr_t VTable = *reinterpret_cast<const uintptr_t*>(GameService);
-        for (int32_t Slot = 0; Slot < MaxVTableSlots && Shape.BasicAuthSlot < 0 && IsInImage(VTable + (Slot + 1) * sizeof(void*) - 1); ++Slot)
-        {
-            Shape.BasicAuthSlot = reinterpret_cast<void* const*>(VTable)[Slot] == Natives::FBaseServiceMcp_GetBasicAuth ? Slot : -1;
-        }
-        for (uintptr_t Member = sizeof(void*); Member < static_cast<uintptr_t>(Natives::FGameServiceMcp_ServiceConfig) && !Shape.SubsystemMember; Member += sizeof(void*))
-        {
-            Shape.SubsystemMember = *reinterpret_cast<const uintptr_t*>(GameService + Member) == Shape.Subsystem ? Member : 0;
-        }
-        return Shape.BasicAuthSlot >= 0 && Shape.SubsystemMember;
+        return false;
     }
-
-    // The service's ini section (FBaseServiceMcp::IniSectionName, "OnlineSubsystemMcp.GameServiceMcp" and so on), the
-    // first such string after its config, for the log only.
-    FString ServiceName(uintptr_t Base, uintptr_t End)
+    const uintptr_t VTable = *reinterpret_cast<const uintptr_t*>(GameService);
+    for (int32_t Slot = 0; Slot < MaxVTableSlots && Shape.BasicAuthSlot < 0 && IsInImage(VTable + (Slot + 1) * sizeof(void*) - 1); ++Slot)
     {
-        static constexpr wchar_t Prefix[] = L"OnlineSubsystemMcp.";
-        constexpr int32_t PrefixLen = static_cast<int32_t>(sizeof(Prefix) / sizeof(wchar_t)) - 1;
-        const uintptr_t Config = Base + Natives::FGameServiceMcp_ServiceConfig;
-        for (uintptr_t At = Config + Natives::FMcpServiceConfig_ServicePermissions + sizeof(FString); At + sizeof(FString) <= End && At < Config + MaxServiceBase; At += sizeof(void*))
-        {
-            const auto* Text = *reinterpret_cast<const wchar_t* const*>(At);
-            const int32_t Num = *reinterpret_cast<const int32_t*>(At + sizeof(void*));
-            const int32_t Max = *reinterpret_cast<const int32_t*>(At + sizeof(void*) + sizeof(int32_t));
-            const uintptr_t TextEnd = reinterpret_cast<uintptr_t>(Text) + Num * sizeof(wchar_t);
-            if (Num > PrefixLen + 1 && Num <= 128 && Max >= Num && ReadableEnd(reinterpret_cast<uintptr_t>(Text)) >= TextEnd
-                && !Text[Num - 1] && FCString::Strncmp(Text, Prefix, PrefixLen) == 0)
-            {
-                return FString(Text + PrefixLen);
-            }
-        }
-        return FString::Printf(L"a service at 0x%llX", static_cast<uint64_t>(Base));
+        Shape.BasicAuthSlot = reinterpret_cast<void* const*>(VTable)[Slot] == Natives::FBaseServiceMcp_GetBasicAuth ? Slot : -1;
     }
+    for (uintptr_t Member = sizeof(void*); Member < static_cast<uintptr_t>(Natives::FGameServiceMcp_ServiceConfig) && !Shape.SubsystemMember; Member += sizeof(void*))
+    {
+        Shape.SubsystemMember = *reinterpret_cast<const uintptr_t*>(GameService + Member) == Shape.Subsystem ? Member : 0;
+    }
+    return Shape.BasicAuthSlot >= 0 && Shape.SubsystemMember;
+}
+
+// The service's ini section (FBaseServiceMcp::IniSectionName, "OnlineSubsystemMcp.GameServiceMcp" and so on), the
+// first such string after its config, for the log only.
+static FString ServiceName(uintptr_t Base, uintptr_t End)
+{
+    static constexpr wchar_t Prefix[] = L"OnlineSubsystemMcp.";
+    constexpr int32_t PrefixLen = static_cast<int32_t>(sizeof(Prefix) / sizeof(wchar_t)) - 1;
+    const uintptr_t Config = Base + Natives::FGameServiceMcp_ServiceConfig;
+    for (uintptr_t At = Config + Natives::FMcpServiceConfig_ServicePermissions + sizeof(FString); At + sizeof(FString) <= End && At < Config + MaxServiceBase; At += sizeof(void*))
+    {
+        const auto* Text = *reinterpret_cast<const wchar_t* const*>(At);
+        const int32_t Num = *reinterpret_cast<const int32_t*>(At + sizeof(void*));
+        const int32_t Max = *reinterpret_cast<const int32_t*>(At + sizeof(void*) + sizeof(int32_t));
+        const uintptr_t TextEnd = reinterpret_cast<uintptr_t>(Text) + Num * sizeof(wchar_t);
+        if (Num > PrefixLen + 1 && Num <= 128 && Max >= Num && ReadableEnd(reinterpret_cast<uintptr_t>(Text)) >= TextEnd
+            && !Text[Num - 1] && FCString::Strncmp(Text, Prefix, PrefixLen) == 0)
+        {
+            return FString(Text + PrefixLen);
+        }
+    }
+    return FString::Printf(L"a service at 0x%llX", static_cast<uint64_t>(Base));
 }
 
 void FFortMcpConfig::AddDedicatedServerPermissions(FMcpServiceConfig& ServiceConfig)

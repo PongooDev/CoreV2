@@ -75,100 +75,100 @@ namespace
         UFunction* Function;
         TArray<uint8_t> Buffer;
     };
+}
 
-    int32_t WorldLevelOf(UObject* WorldContextObject)
+static int32_t WorldLevelOf(UObject* WorldContextObject)
+{
+    UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    return GameState ? static_cast<int32_t>(GameState->WorldLevel) : 0;
+}
+
+static TArray<AFortPlayerController*> PlayerControllersOf(UObject* WorldContextObject)
+{
+    TArray<AFortPlayerController*> PlayerControllers;
+    UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    for (TObjectIterator<AFortPlayerController> It; World && It; ++It)
     {
-        UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
-        AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-        return GameState ? static_cast<int32_t>(GameState->WorldLevel) : 0;
+        if (It->GetWorld() == World && !It->IsPendingKill())
+        {
+            PlayerControllers.Add(*It);
+        }
     }
+    return PlayerControllers;
+}
 
-    TArray<AFortPlayerController*> PlayerControllersOf(UObject* WorldContextObject)
+// The Horde Skill Tree's unlocks a player owns are gameplay tags on their pawn's ability system (the homebase nodes'
+// tags, Unlocks.Horde.*).
+static bool OwnsUnlock(AFortPlayerController* PlayerController, const FGameplayTag& RequiredTag)
+{
+    AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
+    UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
+    if (!AbilitySystem || !RequiredTag.IsValid())
     {
-        TArray<AFortPlayerController*> PlayerControllers;
-        UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
-        for (TObjectIterator<AFortPlayerController> It; World && It; ++It)
-        {
-            if (It->GetWorld() == World && !It->IsPendingKill())
-            {
-                PlayerControllers.Add(*It);
-            }
-        }
-        return PlayerControllers;
+        return !RequiredTag.IsValid();
     }
+    FGameplayTagContainer OwnedTags;
+    AbilitySystem->GetOwnedGameplayTags(OwnedTags);
+    return OwnedTags.HasTag(RequiredTag);
+}
 
-    // The Horde Skill Tree's unlocks a player owns are gameplay tags on their pawn's ability system (the homebase nodes'
-    // tags, Unlocks.Horde.*).
-    bool OwnsUnlock(AFortPlayerController* PlayerController, const FGameplayTag& RequiredTag)
+// The tier groups plus the manager's skill tree unlocks (CombatZoneStart... or CombatZoneWaveComplete...) the player
+// owns.
+static TArray<FName> TierGroupsFor(AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, AFortDeployableBaseManager* Manager, bool bWaveComplete)
+{
+    TArray<FName> Groups = TierGroups;
+    UFortDeployableBaseSkillTreeUnlocks* Unlocks = Manager ? static_cast<UFortDeployableBaseSkillTreeUnlocks*>(Manager->SupportedSkillTreeBasedUnlocks) : nullptr;
+    if (!Unlocks)
     {
-        AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-        UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
-        if (!AbilitySystem || !RequiredTag.IsValid())
-        {
-            return !RequiredTag.IsValid();
-        }
-        FGameplayTagContainer OwnedTags;
-        AbilitySystem->GetOwnedGameplayTags(OwnedTags);
-        return OwnedTags.HasTag(RequiredTag);
-    }
-
-    // The tier groups plus the manager's skill tree unlocks (CombatZoneStart... or CombatZoneWaveComplete...) the player
-    // owns.
-    TArray<FName> TierGroupsFor(AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, AFortDeployableBaseManager* Manager, bool bWaveComplete)
-    {
-        TArray<FName> Groups = TierGroups;
-        UFortDeployableBaseSkillTreeUnlocks* Unlocks = Manager ? static_cast<UFortDeployableBaseSkillTreeUnlocks*>(Manager->SupportedSkillTreeBasedUnlocks) : nullptr;
-        if (!Unlocks)
-        {
-            return Groups;
-        }
-        TStructArray<FFortTaggedDeployableBaseLootUnlock>& LootUnlocks = bWaveComplete ? static_cast<TStructArray<FFortTaggedDeployableBaseLootUnlock>&>(Unlocks->CombatZoneWaveCompleteLootGrantUnlocks)
-                                                                                        : static_cast<TStructArray<FFortTaggedDeployableBaseLootUnlock>&>(Unlocks->CombatZoneStartLootGrantUnlocks);
-        for (int32_t Index = 0; Index < LootUnlocks.Num(); ++Index)
-        {
-            FFortTaggedDeployableBaseLootUnlock& Unlock = LootUnlocks[Index];
-            if (OwnsUnlock(PlayerController, Unlock.RequiredTag))
-            {
-                Groups.Add(Unlock.LootTierGroup);
-            }
-        }
         return Groups;
     }
-
-    // Rolls each tier group at the world's level and gives the player what it drops. Returns the items given, which also go
-    // to OutItems.
-    int32_t GiveTierGroupLoot(UObject* WorldContextObject, AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, FString& OutGiven,
-        TStructArray<FItemAndCount>& OutItems)
+    TStructArray<FFortTaggedDeployableBaseLootUnlock>& LootUnlocks = bWaveComplete ? static_cast<TStructArray<FFortTaggedDeployableBaseLootUnlock>&>(Unlocks->CombatZoneWaveCompleteLootGrantUnlocks)
+                                                                                    : static_cast<TStructArray<FFortTaggedDeployableBaseLootUnlock>&>(Unlocks->CombatZoneStartLootGrantUnlocks);
+    for (int32_t Index = 0; Index < LootUnlocks.Num(); ++Index)
     {
-        const int32_t WorldLevel = WorldLevelOf(WorldContextObject);
-        int32_t Given = 0;
-        for (const FName& TierGroup : TierGroups)
+        FFortTaggedDeployableBaseLootUnlock& Unlock = LootUnlocks[Index];
+        if (OwnsUnlock(PlayerController, Unlock.RequiredTag))
         {
-            TStructArray<FFortItemEntry> LootDrops{};
-            UFortKismetLibrary::PickLootDrops(WorldContextObject, LootDrops, TierGroup, WorldLevel, -1);
-            for (int32_t Index = 0; Index < LootDrops.Num(); ++Index)
-            {
-                FFortItemEntry& Entry = LootDrops[Index];
-                UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition));
-                const int32_t Count = Entry.Count;
-                if (!ItemDefinition || Count <= 0)
-                {
-                    continue;
-                }
-                UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ItemDefinition, Count, true, FMath::Max<int32_t>(Entry.Level, 1));
-                if (FItemAndCount::StaticStruct())
-                {
-                    FItemAndCount& GivenItem = OutItems.AddDefaulted();
-                    GivenItem.Count = Count;
-                    GivenItem.Item = ItemDefinition;
-                }
-                OutGiven += FString::Printf(L"%s%s x%d", OutGiven.IsEmpty() ? L"" : L", ", *ItemDefinition->GetName(), Count);
-                ++Given;
-            }
-            LootDrops.Empty();
+            Groups.Add(Unlock.LootTierGroup);
         }
-        return Given;
     }
+    return Groups;
+}
+
+// Rolls each tier group at the world's level and gives the player what it drops. Returns the items given, which also go
+// to OutItems.
+static int32_t GiveTierGroupLoot(UObject* WorldContextObject, AFortPlayerController* PlayerController, const TArray<FName>& TierGroups, FString& OutGiven,
+    TStructArray<FItemAndCount>& OutItems)
+{
+    const int32_t WorldLevel = WorldLevelOf(WorldContextObject);
+    int32_t Given = 0;
+    for (const FName& TierGroup : TierGroups)
+    {
+        TStructArray<FFortItemEntry> LootDrops{};
+        UFortKismetLibrary::PickLootDrops(WorldContextObject, LootDrops, TierGroup, WorldLevel, -1);
+        for (int32_t Index = 0; Index < LootDrops.Num(); ++Index)
+        {
+            FFortItemEntry& Entry = LootDrops[Index];
+            UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition));
+            const int32_t Count = Entry.Count;
+            if (!ItemDefinition || Count <= 0)
+            {
+                continue;
+            }
+            UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ItemDefinition, Count, true, FMath::Max<int32_t>(Entry.Level, 1));
+            if (FItemAndCount::StaticStruct())
+            {
+                FItemAndCount& GivenItem = OutItems.AddDefaulted();
+                GivenItem.Count = Count;
+                GivenItem.Item = ItemDefinition;
+            }
+            OutGiven += FString::Printf(L"%s%s x%d", OutGiven.IsEmpty() ? L"" : L", ", *ItemDefinition->GetName(), Count);
+            ++Given;
+        }
+        LootDrops.Empty();
+    }
+    return Given;
 }
 
 bool UFortDeployableBaseLibrary::IsWorldItemDefValidToPersistForDeployableBasePlayerInventory(const UFortWorldItemDefinition* ItemDefinition)

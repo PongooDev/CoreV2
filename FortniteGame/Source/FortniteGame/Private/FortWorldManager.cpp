@@ -51,61 +51,61 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortWorld, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortLootQuota, Log, All);
 
-namespace
+static float RandomStreamFraction(void* RandomStream)
 {
-    float RandomStreamFraction(void* RandomStream)
+    if (!RandomStream)
     {
-        if (!RandomStream)
-        {
-            return Natives::FMath_SRand();
-        }
-        uint8_t* Stream = static_cast<uint8_t*>(RandomStream);
-        const float* Values = *reinterpret_cast<float**>(Stream);
-        int32_t& Index = *reinterpret_cast<int32_t*>(Stream + 0x10);
-        const int32_t Num = *reinterpret_cast<int32_t*>(Stream + 0x14);
-        if (Num <= 0 || !Values)
-        {
-            return 0.0f;
-        }
-        if (Index >= Num)
-        {
-            Index = 0;
-        }
-        return Values[Index++];
+        return Natives::FMath_SRand();
     }
+    uint8_t* Stream = static_cast<uint8_t*>(RandomStream);
+    const float* Values = *reinterpret_cast<float**>(Stream);
+    int32_t& Index = *reinterpret_cast<int32_t*>(Stream + 0x10);
+    const int32_t Num = *reinterpret_cast<int32_t*>(Stream + 0x14);
+    if (Num <= 0 || !Values)
+    {
+        return 0.0f;
+    }
+    if (Index >= Num)
+    {
+        Index = 0;
+    }
+    return Values[Index++];
+}
 
-    bool MatchesQuery(const FGameplayTagContainer& Tags, const FGameplayTagQuery& Query)
-    {
-        return Query.IsEmpty() || UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(Tags, Query);
-    }
+static bool MatchesQuery(const FGameplayTagContainer& Tags, const FGameplayTagQuery& Query)
+{
+    return Query.IsEmpty() || UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(Tags, Query);
+}
 
-    // The AFortPlayerController virtual that sends the NewPlayer mission event once client and server have finished loading
-    // (called from SetHasClientFinishedLoading); the other function with its error string only checks the player state and logs.
-    uintptr_t FindNewPlayerEventSender()
+// The AFortPlayerController virtual that sends the NewPlayer mission event once client and server have finished loading
+// (called from SetHasClientFinishedLoading); the other function with its error string only checks the player state and logs.
+static uintptr_t FindNewPlayerEventSender()
+{
+    uintptr_t Sender = 0;
+    int32_t Matches = 0;
+    for (const uintptr_t Ref : Finder::StringRefs(L"PlayerState Must subclass FortPlayerState!"))
     {
-        uintptr_t Sender = 0;
-        int32_t Matches = 0;
-        for (const uintptr_t Ref : Finder::StringRefs(L"PlayerState Must subclass FortPlayerState!"))
+        const uintptr_t Function = Finder::FunctionStart(Ref);
+        const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+        if (End && Function != Sender && Finder::DirectCalls(Function, End).size() > 4)
         {
-            const uintptr_t Function = Finder::FunctionStart(Ref);
-            const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
-            if (End && Function != Sender && Finder::DirectCalls(Function, End).size() > 4)
-            {
-                Sender = Function;
-                ++Matches;
-            }
+            Sender = Function;
+            ++Matches;
         }
-        return Matches == 1 ? Sender : 0;
     }
+    return Matches == 1 ? Sender : 0;
+}
 
 #if WITH_SERVER_CODE
-    // A reflected member of Container (an object or struct of type Owner), or null when the build doesn't have it:
-    // FFortZoneInstanceDetails gained its alert members over the builds (MissionAlertCategoryName from 1.7.2).
-    const UProperty* FindMember(const UStruct* Owner, const wchar_t* Name, EClassCastFlags Kind)
-    {
-        const UProperty* Property = Owner ? Owner->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && Property->GetClass()->HasAnyCastFlag(Kind) ? Property : nullptr;
-    }
+// A reflected member of Container (an object or struct of type Owner), or null when the build doesn't have it:
+// FFortZoneInstanceDetails gained its alert members over the builds (MissionAlertCategoryName from 1.7.2).
+static const UProperty* FindMember(const UStruct* Owner, const wchar_t* Name, EClassCastFlags Kind)
+{
+    const UProperty* Property = Owner ? Owner->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(Kind) ? Property : nullptr;
+}
+namespace
+{
 
     // The elements of a reflected TArray of structs Container.Name: the inner struct, the array, and its stride.
     struct FStructArrayView
@@ -117,102 +117,105 @@ namespace
         int32_t Num() const { return Array ? Array->Num() : 0; }
         const uint8_t* operator[](int32_t Index) const { return static_cast<const uint8_t*>(Array->GetData()) + static_cast<size_t>(Index) * Stride; }
     };
+}
 
-    FStructArrayView StructArrayMember(const UStruct* Owner, const void* Container, const wchar_t* Name)
+static FStructArrayView StructArrayMember(const UStruct* Owner, const void* Container, const wchar_t* Name)
+{
+    const UArrayProperty* Property = static_cast<const UArrayProperty*>(FindMember(Owner, Name, CASTCLASS_UArrayProperty));
+    const UProperty* Inner = Property && Container ? static_cast<const UProperty*>(Property->Inner) : nullptr;
+    if (!Inner || !Inner->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
     {
-        const UArrayProperty* Property = static_cast<const UArrayProperty*>(FindMember(Owner, Name, CASTCLASS_UArrayProperty));
-        const UProperty* Inner = Property && Container ? static_cast<const UProperty*>(Property->Inner) : nullptr;
-        if (!Inner || !Inner->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
+        return {};
+    }
+    return { static_cast<const UStructProperty*>(Inner)->Struct, Property->ContainerPtrToValuePtr<FScriptArray>(Container), Inner->ElementSize };
+}
+
+// Save the World mission alerts (Core-Backend #129). world/validate's reply is the world record's ZoneInstanceInfo
+// (FFortZoneInstanceDetails): ZoneModifiers (the mission's and the alert's GameplayModifier items), MissionAlertRewards
+// and MissionAlertCategoryName. The game applies them itself, on the path Core's zone flow takes:
+// - AFortWorldManager HandleWorldQueryComplete (1.9 0x658980, 1.9.1 0x658810; ticked once the record's query is
+//   complete) hands the details to the game state's vtable +0x860 (1.9 0x5CCE10, 1.9.1 0x5CCA80) whenever their
+//   ZoneThemeClass is set, which world/validate always echoes (the same call sets the zone theme and the mission
+//   generator Core's mission generation reads). That registers each ZoneModifiers item that is a
+//   UFortGameplayModifierItemDefinition (found by template id through the asset manager, once per quantity) into
+//   ActiveGameplayModifiers on the authority, and copies MissionAlertRewards' items into MissionAlertRewards.
+// - AFortGameMode::OnInitWorldRecordComplete (1.9 0x5BF350) looks MissionAlertCategoryName up in MissionAlertCategories
+//   and adds the row's CategoryTagsContainer (StormCategory/StormLowCategory: Stat.MissionAlert.Storm) to the game
+//   mode's GameContextTags, the context of every quest stat event (complete_stormzone*).
+// This only reports the result, once the zone starts loading (before missions, players and AI exist).
+static void LogMissionAlert(AFortWorldManager* WorldManager)
+{
+    UFortWorldRecord* Record = WorldManager->CurrentWorldRecord;
+    const UStructProperty* DetailsProperty = Record ? static_cast<const UStructProperty*>(FindMember(UFortWorldRecord::StaticClass(), L"ZoneInstanceInfo", CASTCLASS_UStructProperty)) : nullptr;
+    const UScriptStruct* DetailsStruct = DetailsProperty ? static_cast<UScriptStruct*>(DetailsProperty->Struct) : nullptr;
+    if (!DetailsStruct)
+    {
+        return;
+    }
+    const void* Details = DetailsProperty->ContainerPtrToValuePtr<void>(Record);
+
+    const UProperty* CategoryProperty = FindMember(DetailsStruct, L"MissionAlertCategoryName", CASTCLASS_UStrProperty);
+    const FString Category = CategoryProperty ? *CategoryProperty->ContainerPtrToValuePtr<FString>(Details) : FString();
+
+    // An FMcpLootResult member's Items (FMcpLootEntry: ItemType is the template id).
+    const auto LootItems = [&](const wchar_t* Name) -> TArray<TPair<FString, int32_t>>
+    {
+        TArray<TPair<FString, int32_t>> Items;
+        const UStructProperty* Result = static_cast<const UStructProperty*>(FindMember(DetailsStruct, Name, CASTCLASS_UStructProperty));
+        const UScriptStruct* ResultStruct = Result ? static_cast<UScriptStruct*>(Result->Struct) : nullptr;
+        const FStructArrayView Entries = StructArrayMember(ResultStruct, ResultStruct ? Result->ContainerPtrToValuePtr<void>(Details) : nullptr, L"Items");
+        const UProperty* ItemType = FindMember(Entries.Struct, L"ItemType", CASTCLASS_UStrProperty);
+        const UProperty* Quantity = FindMember(Entries.Struct, L"Quantity", CASTCLASS_UIntProperty);
+        for (int32_t Index = 0; ItemType && Quantity && Index < Entries.Num(); ++Index)
         {
-            return {};
+            Items.Add({ *ItemType->ContainerPtrToValuePtr<FString>(Entries[Index]), *Quantity->ContainerPtrToValuePtr<int32_t>(Entries[Index]) });
         }
-        return { static_cast<const UStructProperty*>(Inner)->Struct, Property->ContainerPtrToValuePtr<FScriptArray>(Container), Inner->ElementSize };
+        return Items;
+    };
+    const auto Modifiers = LootItems(L"ZoneModifiers");
+    const auto Rewards = LootItems(L"MissionAlertRewards");
+    if (Category.IsEmpty() && Modifiers.Num() == 0 && Rewards.Num() == 0)
+    {
+        return;
     }
 
-    // Save the World mission alerts (Core-Backend #129). world/validate's reply is the world record's ZoneInstanceInfo
-    // (FFortZoneInstanceDetails): ZoneModifiers (the mission's and the alert's GameplayModifier items), MissionAlertRewards
-    // and MissionAlertCategoryName. The game applies them itself, on the path Core's zone flow takes:
-    // - AFortWorldManager HandleWorldQueryComplete (1.9 0x658980, 1.9.1 0x658810; ticked once the record's query is
-    //   complete) hands the details to the game state's vtable +0x860 (1.9 0x5CCE10, 1.9.1 0x5CCA80) whenever their
-    //   ZoneThemeClass is set, which world/validate always echoes (the same call sets the zone theme and the mission
-    //   generator Core's mission generation reads). That registers each ZoneModifiers item that is a
-    //   UFortGameplayModifierItemDefinition (found by template id through the asset manager, once per quantity) into
-    //   ActiveGameplayModifiers on the authority, and copies MissionAlertRewards' items into MissionAlertRewards.
-    // - AFortGameMode::OnInitWorldRecordComplete (1.9 0x5BF350) looks MissionAlertCategoryName up in MissionAlertCategories
-    //   and adds the row's CategoryTagsContainer (StormCategory/StormLowCategory: Stat.MissionAlert.Storm) to the game
-    //   mode's GameContextTags, the context of every quest stat event (complete_stormzone*).
-    // This only reports the result, once the zone starts loading (before missions, players and AI exist).
-    void LogMissionAlert(AFortWorldManager* WorldManager)
+    int32_t ExpectedModifiers = 0;
+    FString Expected;
+    for (const auto& [TemplateId, Quantity] : Modifiers)
     {
-        UFortWorldRecord* Record = WorldManager->CurrentWorldRecord;
-        const UStructProperty* DetailsProperty = Record ? static_cast<const UStructProperty*>(FindMember(UFortWorldRecord::StaticClass(), L"ZoneInstanceInfo", CASTCLASS_UStructProperty)) : nullptr;
-        const UScriptStruct* DetailsStruct = DetailsProperty ? static_cast<UScriptStruct*>(DetailsProperty->Struct) : nullptr;
-        if (!DetailsStruct)
-        {
-            return;
-        }
-        const void* Details = DetailsProperty->ContainerPtrToValuePtr<void>(Record);
-
-        const UProperty* CategoryProperty = FindMember(DetailsStruct, L"MissionAlertCategoryName", CASTCLASS_UStrProperty);
-        const FString Category = CategoryProperty ? *CategoryProperty->ContainerPtrToValuePtr<FString>(Details) : FString();
-
-        // An FMcpLootResult member's Items (FMcpLootEntry: ItemType is the template id).
-        const auto LootItems = [&](const wchar_t* Name) -> TArray<TPair<FString, int32_t>>
-        {
-            TArray<TPair<FString, int32_t>> Items;
-            const UStructProperty* Result = static_cast<const UStructProperty*>(FindMember(DetailsStruct, Name, CASTCLASS_UStructProperty));
-            const UScriptStruct* ResultStruct = Result ? static_cast<UScriptStruct*>(Result->Struct) : nullptr;
-            const FStructArrayView Entries = StructArrayMember(ResultStruct, ResultStruct ? Result->ContainerPtrToValuePtr<void>(Details) : nullptr, L"Items");
-            const UProperty* ItemType = FindMember(Entries.Struct, L"ItemType", CASTCLASS_UStrProperty);
-            const UProperty* Quantity = FindMember(Entries.Struct, L"Quantity", CASTCLASS_UIntProperty);
-            for (int32_t Index = 0; ItemType && Quantity && Index < Entries.Num(); ++Index)
-            {
-                Items.Add({ *ItemType->ContainerPtrToValuePtr<FString>(Entries[Index]), *Quantity->ContainerPtrToValuePtr<int32_t>(Entries[Index]) });
-            }
-            return Items;
-        };
-        const auto Modifiers = LootItems(L"ZoneModifiers");
-        const auto Rewards = LootItems(L"MissionAlertRewards");
-        if (Category.IsEmpty() && Modifiers.Num() == 0 && Rewards.Num() == 0)
-        {
-            return;
-        }
-
-        int32_t ExpectedModifiers = 0;
-        FString Expected;
-        for (const auto& [TemplateId, Quantity] : Modifiers)
-        {
-            ExpectedModifiers += TemplateId.StartsWith(L"GameplayModifier:", ESearchCase::IgnoreCase) ? Quantity : 0;
-            Expected += Expected.IsEmpty() ? L"" : L", ";
-            Expected += TemplateId;
-            Expected += Quantity != 1 ? FString::Printf(L" x%d", Quantity) : FString();
-        }
-
-        UWorld* World = WorldManager->GetWorld();
-        UObject* GameState = World ? reinterpret_cast<UObject*>(World->GetGameState()) : nullptr;
-        const UClass* GameStateClass = GameState ? GameState->GetClass() : nullptr;
-        const UStructProperty* ActiveProperty = static_cast<const UStructProperty*>(FindMember(GameStateClass, L"ActiveGameplayModifiers", CASTCLASS_UStructProperty));
-        const UScriptStruct* ActiveStruct = ActiveProperty ? static_cast<UScriptStruct*>(ActiveProperty->Struct) : nullptr;
-        const FStructArrayView Active = StructArrayMember(ActiveStruct, ActiveStruct ? ActiveProperty->ContainerPtrToValuePtr<void>(GameState) : nullptr, L"Items");
-        const UProperty* ModifierDef = FindMember(Active.Struct, L"ModifierDef", CASTCLASS_UObjectPropertyBase);
-        FString Registered;
-        for (int32_t Index = 0; ModifierDef && Index < Active.Num(); ++Index)
-        {
-            UObject* Definition = *ModifierDef->ContainerPtrToValuePtr<UObject*>(Active[Index]);
-            Registered += Registered.IsEmpty() ? L"" : L", ";
-            Registered += Definition ? Definition->GetName() : FString(L"None");
-        }
-
-        const UArrayProperty* RewardsProperty = static_cast<const UArrayProperty*>(FindMember(GameStateClass, L"MissionAlertRewards", CASTCLASS_UArrayProperty));
-        const int32_t GameStateRewards = RewardsProperty ? RewardsProperty->ContainerPtrToValuePtr<FScriptArray>(GameState)->Num() : -1;
-
-        Log::Info(L"Mission alert: {}, modifiers: {} registered, rewards: {} (record: {} modifier items [{}], {} reward items)", Category.IsEmpty() ? L"none" : *Category, Registered.IsEmpty() ? L"none" : *Registered,
-            GameStateRewards, Modifiers.Num(), Expected.IsEmpty() ? L"none" : *Expected, Rewards.Num());
-        if (Active.Num() < ExpectedModifiers || (GameStateRewards >= 0 && GameStateRewards < Rewards.Num()))
-        {
-            Log::Warning(L"Mission alert: the game state has {} of the record's {} gameplay modifiers and {} of its {} alert rewards", Active.Num(), ExpectedModifiers, GameStateRewards, Rewards.Num());
-        }
+        ExpectedModifiers += TemplateId.StartsWith(L"GameplayModifier:", ESearchCase::IgnoreCase) ? Quantity : 0;
+        Expected += Expected.IsEmpty() ? L"" : L", ";
+        Expected += TemplateId;
+        Expected += Quantity != 1 ? FString::Printf(L" x%d", Quantity) : FString();
     }
+
+    UWorld* World = WorldManager->GetWorld();
+    UObject* GameState = World ? reinterpret_cast<UObject*>(World->GetGameState()) : nullptr;
+    const UClass* GameStateClass = GameState ? GameState->GetClass() : nullptr;
+    const UStructProperty* ActiveProperty = static_cast<const UStructProperty*>(FindMember(GameStateClass, L"ActiveGameplayModifiers", CASTCLASS_UStructProperty));
+    const UScriptStruct* ActiveStruct = ActiveProperty ? static_cast<UScriptStruct*>(ActiveProperty->Struct) : nullptr;
+    const FStructArrayView Active = StructArrayMember(ActiveStruct, ActiveStruct ? ActiveProperty->ContainerPtrToValuePtr<void>(GameState) : nullptr, L"Items");
+    const UProperty* ModifierDef = FindMember(Active.Struct, L"ModifierDef", CASTCLASS_UObjectPropertyBase);
+    FString Registered;
+    for (int32_t Index = 0; ModifierDef && Index < Active.Num(); ++Index)
+    {
+        UObject* Definition = *ModifierDef->ContainerPtrToValuePtr<UObject*>(Active[Index]);
+        Registered += Registered.IsEmpty() ? L"" : L", ";
+        Registered += Definition ? Definition->GetName() : FString(L"None");
+    }
+
+    const UArrayProperty* RewardsProperty = static_cast<const UArrayProperty*>(FindMember(GameStateClass, L"MissionAlertRewards", CASTCLASS_UArrayProperty));
+    const int32_t GameStateRewards = RewardsProperty ? RewardsProperty->ContainerPtrToValuePtr<FScriptArray>(GameState)->Num() : -1;
+
+    Log::Info(L"Mission alert: {}, modifiers: {} registered, rewards: {} (record: {} modifier items [{}], {} reward items)", Category.IsEmpty() ? L"none" : *Category, Registered.IsEmpty() ? L"none" : *Registered,
+        GameStateRewards, Modifiers.Num(), Expected.IsEmpty() ? L"none" : *Expected, Rewards.Num());
+    if (Active.Num() < ExpectedModifiers || (GameStateRewards >= 0 && GameStateRewards < Rewards.Num()))
+    {
+        Log::Warning(L"Mission alert: the game state has {} of the record's {} gameplay modifiers and {} of its {} alert rewards", Active.Num(), ExpectedModifiers, GameStateRewards, Rewards.Num());
+    }
+}
+namespace
+{
 
     // The shared-mission rules of the surviving client check (AFortTheaterMapViewer::GetMissionQuestValidity -> 0x611AE0).
     struct FGlobalMissionFilter
@@ -331,8 +334,8 @@ namespace
             return false;
         }
     };
-#endif
 }
+#endif
 
 AActor* AFortWorldManager::SpawnPlayerSpawnPad(const FFortPlayerSpawnPadPlacementData& PlacementData, const FTransform& SpawnTransform)
 {
@@ -1071,32 +1074,29 @@ bool AFortWorldManager::HasEarnedItemCaches()
     return UFortItemCacheItemDefinition::StaticClass() && FFortPlayerEarnedItemCaches::StaticStruct() && Member_UnsavedPlayerEarnedItemCaches.IsAvailable();
 }
 
-namespace
+// The player's entry in UnsavedPlayerEarnedItemCaches, by their net id; -1 when they have none.
+static int32_t FindEarnedItemCaches(TStructArray<FFortPlayerEarnedItemCaches>& EarnedItemCaches, const FUniqueNetIdRepl& PlayerID)
 {
-    // The player's entry in UnsavedPlayerEarnedItemCaches, by their net id; -1 when they have none.
-    int32_t FindEarnedItemCaches(TStructArray<FFortPlayerEarnedItemCaches>& EarnedItemCaches, const FUniqueNetIdRepl& PlayerID)
+    if (!PlayerID.IsValid())
     {
-        if (!PlayerID.IsValid())
-        {
-            return -1;
-        }
-        const FString PlayerIdString = PlayerID.ToString();
-        for (int32_t Index = 0; Index < EarnedItemCaches.Num(); ++Index)
-        {
-            const FUniqueNetIdRepl& EntryId = EarnedItemCaches[Index].PlayerID;
-            if (EntryId.IsValid() && EntryId.ToString().Equals(PlayerIdString))
-            {
-                return Index;
-            }
-        }
         return -1;
     }
-
-    FUniqueNetIdRepl* PlayerIdOf(AFortPlayerController* PlayerController)
+    const FString PlayerIdString = PlayerID.ToString();
+    for (int32_t Index = 0; Index < EarnedItemCaches.Num(); ++Index)
     {
-        APlayerState* PlayerState = PlayerController ? static_cast<APlayerState*>(PlayerController->PlayerState) : nullptr;
-        return PlayerState ? &static_cast<FUniqueNetIdRepl&>(PlayerState->UniqueId) : nullptr;
+        const FUniqueNetIdRepl& EntryId = EarnedItemCaches[Index].PlayerID;
+        if (EntryId.IsValid() && EntryId.ToString().Equals(PlayerIdString))
+        {
+            return Index;
+        }
     }
+    return -1;
+}
+
+static FUniqueNetIdRepl* PlayerIdOf(AFortPlayerController* PlayerController)
+{
+    APlayerState* PlayerState = PlayerController ? static_cast<APlayerState*>(PlayerController->PlayerState) : nullptr;
+    return PlayerState ? &static_cast<FUniqueNetIdRepl&>(PlayerState->UniqueId) : nullptr;
 }
 
 bool AFortWorldManager::AddEarnedItemCache(AFortPlayerController* PlayerController, UFortItemCacheItemDefinition* ItemCache)

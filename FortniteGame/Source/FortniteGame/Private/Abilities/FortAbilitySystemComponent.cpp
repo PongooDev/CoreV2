@@ -25,40 +25,40 @@ namespace
         TWeakObjectPtr<UFortAbilitySystemComponent> AbilitySystem;
         TArray<FTimerHandle> Handles;
     };
+}
 
-    TMap<const UFortAbilitySystemComponent*, FPendingNotifyTimers> PendingNotifyTimers;
+static TMap<const UFortAbilitySystemComponent*, FPendingNotifyTimers> PendingNotifyTimers;
 
-    // The reference stays valid until the next call, the only place the map grows.
-    TArray<FTimerHandle>& PendingTimersOf(UFortAbilitySystemComponent* AbilitySystem, FTimerManager& TimerManager)
+// The reference stays valid until the next call, the only place the map grows.
+static TArray<FTimerHandle>& PendingTimersOf(UFortAbilitySystemComponent* AbilitySystem, FTimerManager& TimerManager)
+{
+    // An ability system that is gone leaves its entry; such entries go once there are many.
+    if (PendingNotifyTimers.Num() > 256)
     {
-        // An ability system that is gone leaves its entry; such entries go once there are many.
-        if (PendingNotifyTimers.Num() > 256)
+        TArray<const UFortAbilitySystemComponent*> Gone;
+        for (const TPair<const UFortAbilitySystemComponent*, FPendingNotifyTimers>& Entry : PendingNotifyTimers)
         {
-            TArray<const UFortAbilitySystemComponent*> Gone;
-            for (const TPair<const UFortAbilitySystemComponent*, FPendingNotifyTimers>& Entry : PendingNotifyTimers)
+            if (!Entry.Value.AbilitySystem.Get())
             {
-                if (!Entry.Value.AbilitySystem.Get())
-                {
-                    Gone.Add(Entry.Key);
-                }
-            }
-            for (const UFortAbilitySystemComponent* Key : Gone)
-            {
-                PendingNotifyTimers.Remove(Key);
+                Gone.Add(Entry.Key);
             }
         }
-        FPendingNotifyTimers& Pending = PendingNotifyTimers.FindOrAdd(AbilitySystem);
-        if (Pending.AbilitySystem.Get() == AbilitySystem)
+        for (const UFortAbilitySystemComponent* Key : Gone)
         {
-            for (FTimerHandle& Handle : Pending.Handles)
-            {
-                TimerManager.ClearTimer(Handle);
-            }
+            PendingNotifyTimers.Remove(Key);
         }
-        Pending.AbilitySystem = AbilitySystem;
-        Pending.Handles.Empty();
-        return Pending.Handles;
     }
+    FPendingNotifyTimers& Pending = PendingNotifyTimers.FindOrAdd(AbilitySystem);
+    if (Pending.AbilitySystem.Get() == AbilitySystem)
+    {
+        for (FTimerHandle& Handle : Pending.Handles)
+        {
+            TimerManager.ClearTimer(Handle);
+        }
+    }
+    Pending.AbilitySystem = AbilitySystem;
+    Pending.Handles.Empty();
+    return Pending.Handles;
 }
 
 float UFortAbilitySystemComponent::PlaySharedAnim(UGameplayAbility* AnimatingAbility, const FGameplayAbilityActivationInfo& ActivationInfo, const FGameplayAbilityRepSharedAnim& SharedAnim)

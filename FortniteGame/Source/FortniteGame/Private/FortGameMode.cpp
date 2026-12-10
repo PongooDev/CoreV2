@@ -36,13 +36,13 @@ namespace
         AFortPlayerController** Data;
         int32_t Num;
     };
+}
 
-    FString GetGameSessionId(UWorld* World)
-    {
-        UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
-        const TSharedPtr<const FUniqueNetId> SessionId = GameInstance ? GameInstance->GetGameSessionId() : TSharedPtr<const FUniqueNetId>();
-        return SessionId.IsValid() && SessionId->IsValid() ? SessionId->ToString() : FString();
-    }
+static FString GetGameSessionId(UWorld* World)
+{
+    UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
+    const TSharedPtr<const FUniqueNetId> SessionId = GameInstance ? GameInstance->GetGameSessionId() : TSharedPtr<const FUniqueNetId>();
+    return SessionId.IsValid() && SessionId->IsValid() ? SessionId->ToString() : FString();
 }
 
 namespace
@@ -52,15 +52,15 @@ namespace
         const wchar_t* PlaylistName;
         const wchar_t* MapPackage;
     };
-
-    // Playlists whose map isn't the server's default one. Epic ran them on server pools started on that map with
-    // PlaylistsToServe set, the other pools excluding them: server settings, not in the build (no playlist field, asset or
-    // ini names the map). The Combine's map has the course and its player starts (FortPlayerStart*).
-    constexpr FPlaylistMap PlaylistMaps[] =
-    {
-        { L"Playlist_Crucible_Solo", L"/Game/Athena/Maps/Crucible/Athena_Crucible" },
-    };
 }
+
+// Playlists whose map isn't the server's default one. Epic ran them on server pools started on that map with
+// PlaylistsToServe set, the other pools excluding them: server settings, not in the build (no playlist field, asset or
+// ini names the map). The Combine's map has the course and its player starts (FortPlayerStart*).
+static constexpr FPlaylistMap PlaylistMaps[] =
+{
+    { L"Playlist_Crucible_Solo", L"/Game/Athena/Maps/Crucible/Athena_Crucible" },
+};
 
 void AFortGameMode::SetPlaylistsToServe()
 {

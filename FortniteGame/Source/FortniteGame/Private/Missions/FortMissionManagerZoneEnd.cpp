@@ -30,58 +30,55 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-namespace
+static FString GetGameSessionId(UWorld* World)
 {
-    FString GetGameSessionId(UWorld* World)
-    {
-        UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
-        const TSharedPtr<const FUniqueNetId> SessionId = GameInstance ? GameInstance->GetGameSessionId() : TSharedPtr<const FUniqueNetId>();
-        return SessionId.IsValid() && SessionId->IsValid() ? SessionId->ToString() : FString();
-    }
+    UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
+    const TSharedPtr<const FUniqueNetId> SessionId = GameInstance ? GameInstance->GetGameSessionId() : TSharedPtr<const FUniqueNetId>();
+    return SessionId.IsValid() && SessionId->IsValid() ? SessionId->ToString() : FString();
+}
 
-    FString GetMissionStatusName(EFortMissionStatus Status)
+static FString GetMissionStatusName(EFortMissionStatus Status)
+{
+    UEnum* StatusEnum = EFortMissionStatus::StaticEnum();
+    FString Name;
+    if (StatusEnum && Natives::UEnum_GetEnumName)
     {
-        UEnum* StatusEnum = EFortMissionStatus::StaticEnum();
-        FString Name;
-        if (StatusEnum && Natives::UEnum_GetEnumName)
-        {
-            Natives::UEnum_GetEnumName(StatusEnum, &Name, static_cast<int32_t>(Status));
-        }
-        else if (StatusEnum)
-        {
-            // 5.21 (EndMatch) has no native left that names it (Finder::ResolveZoneEndLive): the enumerator's name
-            // without its EFortMissionStatus:: scope, as UEnum::GetNameStringByValue gives it.
-            Name = FString(Status.ToString().c_str());
-        }
-        return Name;
+        Natives::UEnum_GetEnumName(StatusEnum, &Name, static_cast<int32_t>(Status));
     }
+    else if (StatusEnum)
+    {
+        // 5.21 (EndMatch) has no native left that names it (Finder::ResolveZoneEndLive): the enumerator's name
+        // without its EFortMissionStatus:: scope, as UEnum::GetNameStringByValue gives it.
+        Name = FString(Status.ToString().c_str());
+    }
+    return Name;
+}
 
-    // "<badge> x<count> (<mission points> MP)" for each badge in a report activity's items. The results screen's chest
-    // (Results_BadgeLoot) shows only badges whose BadgeScoring MissionPoints are above 0, and its loot level is the
-    // rewarded badges' MissionPoints / 5 + 1 (Results_Summary).
-    FString DescribeBadges(TStructArray<FFortItemEntry>& Items)
+// "<badge> x<count> (<mission points> MP)" for each badge in a report activity's items. The results screen's chest
+// (Results_BadgeLoot) shows only badges whose BadgeScoring MissionPoints are above 0, and its loot level is the
+// rewarded badges' MissionPoints / 5 + 1 (Results_Summary).
+static FString DescribeBadges(TStructArray<FFortItemEntry>& Items)
+{
+    FString Text;
+    for (int32_t Index = 0; Index < Items.Num(); ++Index)
     {
-        FString Text;
-        for (int32_t Index = 0; Index < Items.Num(); ++Index)
-        {
-            UFortItemDefinition* Definition = Items[Index].ItemDefinition;
-            UFortBadgeItemDefinition* Badge = Cast<UFortBadgeItemDefinition>(reinterpret_cast<UObject*>(Definition));
-            Text += FString::Printf(L"%s%s x%d (%d MP)", Text.IsEmpty() ? L"" : L", ", *(Definition ? Definition->GetName() : FString(L"None")), static_cast<int32_t>(Items[Index].Count), Badge ? Badge->GetMissionPoints() : 0);
-        }
-        return Text.IsEmpty() ? FString(L"none") : Text;
+        UFortItemDefinition* Definition = Items[Index].ItemDefinition;
+        UFortBadgeItemDefinition* Badge = Cast<UFortBadgeItemDefinition>(reinterpret_cast<UObject*>(Definition));
+        Text += FString::Printf(L"%s%s x%d (%d MP)", Text.IsEmpty() ? L"" : L", ", *(Definition ? Definition->GetName() : FString(L"None")), static_cast<int32_t>(Items[Index].Count), Badge ? Badge->GetMissionPoints() : 0);
     }
+    return Text.IsEmpty() ? FString(L"none") : Text;
+}
 
-    // The Complete stat for a won mission: its MissionTags plus the completion tags its objectives added
-    // (e.g. Stat.Mission.Primary.Outpost.Leg1), which the ObjectiveStatTable's Complete rows target.
-    void SendMissionCompleteStat(UFortQuestManager* QuestManager, AFortMission* Mission, UFortMissionInfo* Info)
-    {
-        FGameplayTagContainer SourceTags;
-        FGameplayTagContainer ContextTags;
-        QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
-        FGameplayTagContainer TargetTags = Info->MissionTags;
-        UBlueprintGameplayTagLibrary::AppendGameplayTagContainers(TargetTags, Mission->MissionCompletionTags);
-        QuestManager->SendStatEvent(EFortQuestObjectiveStatEvent::GetComplete(), Mission, TargetTags, SourceTags, ContextTags, 1, true);
-    }
+// The Complete stat for a won mission: its MissionTags plus the completion tags its objectives added
+// (e.g. Stat.Mission.Primary.Outpost.Leg1), which the ObjectiveStatTable's Complete rows target.
+static void SendMissionCompleteStat(UFortQuestManager* QuestManager, AFortMission* Mission, UFortMissionInfo* Info)
+{
+    FGameplayTagContainer SourceTags;
+    FGameplayTagContainer ContextTags;
+    QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+    FGameplayTagContainer TargetTags = Info->MissionTags;
+    UBlueprintGameplayTagLibrary::AppendGameplayTagContainers(TargetTags, Mission->MissionCompletionTags);
+    QuestManager->SendStatEvent(EFortQuestObjectiveStatEvent::GetComplete(), Mission, TargetTags, SourceTags, ContextTags, 1, true);
 }
 
 void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
@@ -330,48 +327,45 @@ void AFortMissionManager::OnMissionStatusChange(AFortMission* Mission, EFortMiss
 #endif
 }
 
-namespace
+static bool IsSamePlayer(const FUniqueNetIdRepl& A, const FUniqueNetIdRepl& B)
 {
-    bool IsSamePlayer(const FUniqueNetIdRepl& A, const FUniqueNetIdRepl& B)
-    {
-        return A.IsValid() && B.IsValid() && A.ToString().Equals(B.ToString());
-    }
+    return A.IsValid() && B.IsValid() && A.ToString().Equals(B.ToString());
+}
 
-    FFortRewardActivity& FindOrAddMissionPrimaryActivity(AFortPlayerController* PlayerController)
+static FFortRewardActivity& FindOrAddMissionPrimaryActivity(AFortPlayerController* PlayerController)
+{
+    FFortRewardReport& Report = PlayerController->LatestRewardReport;
+    TStructArray<FFortRewardActivity>& Activities = Report.RewardActivities;
+    for (int32_t Index = 0; Index < Activities.Num(); ++Index)
     {
-        FFortRewardReport& Report = PlayerController->LatestRewardReport;
-        TStructArray<FFortRewardActivity>& Activities = Report.RewardActivities;
-        for (int32_t Index = 0; Index < Activities.Num(); ++Index)
+        if (Activities[Index].ActivityType == EFortRewardActivityType::GetMissionPrimary())
         {
-            if (Activities[Index].ActivityType == EFortRewardActivityType::GetMissionPrimary())
-            {
-                return Activities[Index];
-            }
+            return Activities[Index];
         }
-
-        FFortRewardActivity& Activity = Activities.AddDefaulted();
-        Activity.ActivityType = EFortRewardActivityType::GetMissionPrimary();
-        Activity.ActivityGuid = FGuid::NewGuid();
-        Activity.RewardDisplayTime = -1.0f;
-        return Activity;
     }
 
-    void SetRewardItemCount(TStructArray<FFortItemEntry>& Items, UFortItemDefinition* ItemDefinition, int32_t Count)
+    FFortRewardActivity& Activity = Activities.AddDefaulted();
+    Activity.ActivityType = EFortRewardActivityType::GetMissionPrimary();
+    Activity.ActivityGuid = FGuid::NewGuid();
+    Activity.RewardDisplayTime = -1.0f;
+    return Activity;
+}
+
+static void SetRewardItemCount(TStructArray<FFortItemEntry>& Items, UFortItemDefinition* ItemDefinition, int32_t Count)
+{
+    for (int32_t Index = 0; Index < Items.Num(); ++Index)
     {
-        for (int32_t Index = 0; Index < Items.Num(); ++Index)
+        if (static_cast<UFortItemDefinition*>(Items[Index].ItemDefinition) == ItemDefinition)
         {
-            if (static_cast<UFortItemDefinition*>(Items[Index].ItemDefinition) == ItemDefinition)
-            {
-                Items[Index].Count = Count;
-                return;
-            }
+            Items[Index].Count = Count;
+            return;
         }
-
-        const int32_t ElementSize = TStructArray<FFortItemEntry>::ElementSize();
-        FFortItemEntry* Entry = &Items[Items.Add(1, ElementSize)];
-        FMemory::Memzero(Entry, ElementSize);
-        FFortItemEntry::Construct(Entry, ItemDefinition, Count, 0);
     }
+
+    const int32_t ElementSize = TStructArray<FFortItemEntry>::ElementSize();
+    FFortItemEntry* Entry = &Items[Items.Add(1, ElementSize)];
+    FMemory::Memzero(Entry, ElementSize);
+    FFortItemEntry::Construct(Entry, ItemDefinition, Count, 0);
 }
 
 void AFortMissionManager::SyncMissionRewardItems(AFortPlayerController* PlayerController)

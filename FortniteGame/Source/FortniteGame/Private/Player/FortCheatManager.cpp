@@ -93,198 +93,201 @@ namespace
         // The asset's class name (AthenaDanceItemDefinition), where the asset registry gave one.
         FString Class;
     };
+}
 
-    // Lower case without spaces, underscores or quotes, so "Proximity Mine" finds G_Generic_ProximityMines.
-    FString Simplified(const FString& Text)
+// Lower case without spaces, underscores or quotes, so "Proximity Mine" finds G_Generic_ProximityMines.
+static FString Simplified(const FString& Text)
+{
+    FString Result;
+    for (int32_t Index = 0; Index < Text.Len(); ++Index)
     {
-        FString Result;
-        for (int32_t Index = 0; Index < Text.Len(); ++Index)
+        const wchar_t Char = Text[Index];
+        if (Char != L' ' && Char != L'_' && Char != L'"' && Char != L'\'')
         {
-            const wchar_t Char = Text[Index];
-            if (Char != L' ' && Char != L'_' && Char != L'"' && Char != L'\'')
-            {
-                Result.AppendChar(FChar::ToLower(Char));
-            }
+            Result.AppendChar(FChar::ToLower(Char));
         }
-        return Result;
+    }
+    return Result;
+}
+
+static bool IsAthenaAsset(const FCheatAsset& Asset)
+{
+    return Asset.Path.ToLower().Contains(TEXT("/athena/"), ESearchCase::CaseSensitive);
+}
+
+// Every asset of the primary asset types (DefaultGame.ini's PrimaryAssetTypesToScan: "Weapon", "Ammo", "Trap",
+// "Gadget", "Ingredient", "Food", "WorldItem"...).
+static TArray<FCheatAsset> ListAssets(const TArray<const wchar_t*>& PrimaryAssetTypes)
+{
+    TArray<FCheatAsset> Assets;
+    UAssetManager* Manager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
+    for (const wchar_t* Type : PrimaryAssetTypes)
+    {
+        TArray<FAssetData> AssetDataList;
+        if (!Manager || !Manager->GetPrimaryAssetDataList(FName(Type), AssetDataList))
+        {
+            continue;
+        }
+        for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
+        {
+            const FAssetData& AssetData = AssetDataList[Index];
+            Assets.Add({ AssetData.ObjectPath.ToString(), AssetData.AssetName.ToString(), AssetData.AssetClass.ToString() });
+        }
+    }
+    return Assets;
+}
+
+// The asset a cheat's item name means: its exact name or path, the name without its prefix (WID_, TID_, G_...), or a
+// part of it, this game's items (Battle Royale's /Athena/ ones or Save the World's) and the shortest name first.
+static const FCheatAsset* FindAsset(const TArray<FCheatAsset>& Assets, const FString& Query, bool bBattleRoyale)
+{
+    int32_t First = 0;
+    int32_t Last = Query.Len();
+    while (First < Last && (Query[First] == L' ' || Query[First] == L'"'))
+    {
+        ++First;
+    }
+    while (Last > First && (Query[Last - 1] == L' ' || Query[Last - 1] == L'"'))
+    {
+        --Last;
+    }
+    const FString Trimmed = Query.Mid(First, Last - First);
+    const FString Wanted = Trimmed.ToLower();
+    const FString WantedSimplified = Simplified(Trimmed);
+    if (WantedSimplified.IsEmpty())
+    {
+        return nullptr;
     }
 
-    bool IsAthenaAsset(const FCheatAsset& Asset)
+    const FCheatAsset* Best = nullptr;
+    int32_t BestScore = 0;
+    for (const FCheatAsset& Asset : Assets)
     {
-        return Asset.Path.ToLower().Contains(TEXT("/athena/"), ESearchCase::CaseSensitive);
+        const FString Name = Asset.Name.ToLower();
+        int32_t Score = 0;
+        if (Name.Equals(Wanted) || Asset.Path.ToLower().Equals(Wanted))
+        {
+            Score = 6;
+        }
+        else if (Name.Len() > Wanted.Len() && Name.EndsWith(*Wanted, ESearchCase::CaseSensitive) && Name[Name.Len() - Wanted.Len() - 1] == L'_')
+        {
+            Score = 4;
+        }
+        else if (Wanted.Contains(TEXT("/"), ESearchCase::CaseSensitive) && Asset.Path.ToLower().Contains(Wanted, ESearchCase::CaseSensitive))
+        {
+            // Part of a path (#169): "consumables/shields/athena_shields".
+            Score = 3;
+        }
+        else if (Simplified(Asset.Name).Contains(WantedSimplified, ESearchCase::CaseSensitive))
+        {
+            Score = 2;
+        }
+        if (Score == 0)
+        {
+            continue;
+        }
+        Score += IsAthenaAsset(Asset) == bBattleRoyale ? 1 : 0;
+        if (Score > BestScore || (Score == BestScore && Asset.Name.Len() < Best->Name.Len()))
+        {
+            Best = &Asset;
+            BestScore = Score;
+        }
+    }
+    return Best;
+}
+
+template <typename T>
+static T* LoadAsset(FString Path)
+{
+    // A package path names the asset of the same name: /Game/Items/Ingredients/Ingredient_Planks.Ingredient_Planks.
+    int32_t Slash = INDEX_NONE;
+    if (Path.FindLastChar(L'/', Slash) && Path.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromStart, Slash) == INDEX_NONE)
+    {
+        Path += TEXT(".") + Path.Mid(Slash + 1);
+    }
+    return LoadObject<T>(nullptr, *Path);
+}
+
+static UFortWorldItemDefinition* LoadItem(const FString& Path)
+{
+    return LoadAsset<UFortWorldItemDefinition>(Path);
+}
+
+// A path as FModel or the file system writes it (#169): "FortniteGame/Content/Athena/Items/.../Athena_Shields.uasset"
+// is /Game/Athena/Items/.../Athena_Shields. bRooted: a path without a mount point is under /Game.
+static FString GamePath(FString Path, bool bRooted)
+{
+    Path = Path.Replace(TEXT("\\"), TEXT("/"), ESearchCase::CaseSensitive);
+    for (const wchar_t* Extension : { L".uasset", L".uexp" })
+    {
+        if (Path.ToLower().EndsWith(Extension, ESearchCase::CaseSensitive))
+        {
+            Path = Path.LeftChop(static_cast<int32_t>(FCString::Strlen(Extension)));
+        }
+    }
+    const wchar_t* const ContentFolder = TEXT("fortnitegame/content/");
+    const int32_t Content = Path.ToLower().Find(ContentFolder, ESearchCase::CaseSensitive);
+    if (Content != INDEX_NONE)
+    {
+        Path = TEXT("/Game/") + Path.Mid(Content + static_cast<int32_t>(FCString::Strlen(ContentFolder)));
+    }
+    else if (bRooted && !Path.IsEmpty() && Path[0] != L'/')
+    {
+        Path = TEXT("/Game/") + Path;
+    }
+    return Path;
+}
+
+// The item a cheat's name or path means (#169): a path loads; otherwise the primary asset types' items and every item
+// definition already loaded (PongooDev/Core's lookup), so items the asset manager doesn't list under those types, like
+// Battle Royale's Athena_Shields on some builds, are found too, and a path's part ("Consumables/Shields") matches.
+static UFortWorldItemDefinition* FindItem(const TArray<const wchar_t*>& PrimaryAssetTypes, const FString& Query, bool bBattleRoyale)
+{
+    int32_t First = 0;
+    int32_t Last = Query.Len();
+    while (First < Last && (FChar::IsWhitespace(Query[First]) || Query[First] == L'"'))
+    {
+        ++First;
+    }
+    while (Last > First && (FChar::IsWhitespace(Query[Last - 1]) || Query[Last - 1] == L'"'))
+    {
+        --Last;
+    }
+    const FString Wanted = Query.Mid(First, Last - First);
+    const bool bPath = Wanted.Contains(TEXT("/"), ESearchCase::CaseSensitive) || Wanted.Contains(TEXT("\\"), ESearchCase::CaseSensitive);
+    if (bPath)
+    {
+        if (UFortWorldItemDefinition* ItemDefinition = LoadItem(GamePath(Wanted, true)))
+        {
+            return ItemDefinition;
+        }
     }
 
-    // Every asset of the primary asset types (DefaultGame.ini's PrimaryAssetTypesToScan: "Weapon", "Ammo", "Trap",
-    // "Gadget", "Ingredient", "Food", "WorldItem"...).
-    TArray<FCheatAsset> ListAssets(const TArray<const wchar_t*>& PrimaryAssetTypes)
+    TArray<FCheatAsset> Assets = ListAssets(PrimaryAssetTypes);
+    // Lower case, so FString's case-insensitive match is the old std::set's.
+    TSet<FString> Listed;
+    for (const FCheatAsset& Asset : Assets)
     {
-        TArray<FCheatAsset> Assets;
-        UAssetManager* Manager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
-        for (const wchar_t* Type : PrimaryAssetTypes)
-        {
-            TArray<FAssetData> AssetDataList;
-            if (!Manager || !Manager->GetPrimaryAssetDataList(FName(Type), AssetDataList))
-            {
-                continue;
-            }
-            for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
-            {
-                const FAssetData& AssetData = AssetDataList[Index];
-                Assets.Add({ AssetData.ObjectPath.ToString(), AssetData.AssetName.ToString(), AssetData.AssetClass.ToString() });
-            }
-        }
-        return Assets;
+        Listed.Add(Asset.Path.ToLower());
     }
-
-    // The asset a cheat's item name means: its exact name or path, the name without its prefix (WID_, TID_, G_...), or a
-    // part of it, this game's items (Battle Royale's /Athena/ ones or Save the World's) and the shortest name first.
-    const FCheatAsset* FindAsset(const TArray<FCheatAsset>& Assets, const FString& Query, bool bBattleRoyale)
+    if (UFortWorldItemDefinition::StaticClass())
     {
-        int32_t First = 0;
-        int32_t Last = Query.Len();
-        while (First < Last && (Query[First] == L' ' || Query[First] == L'"'))
+        for (TObjectIterator<UFortWorldItemDefinition> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
         {
-            ++First;
-        }
-        while (Last > First && (Query[Last - 1] == L' ' || Query[Last - 1] == L'"'))
-        {
-            --Last;
-        }
-        const FString Trimmed = Query.Mid(First, Last - First);
-        const FString Wanted = Trimmed.ToLower();
-        const FString WantedSimplified = Simplified(Trimmed);
-        if (WantedSimplified.IsEmpty())
-        {
-            return nullptr;
-        }
-
-        const FCheatAsset* Best = nullptr;
-        int32_t BestScore = 0;
-        for (const FCheatAsset& Asset : Assets)
-        {
-            const FString Name = Asset.Name.ToLower();
-            int32_t Score = 0;
-            if (Name.Equals(Wanted) || Asset.Path.ToLower().Equals(Wanted))
+            FString Path = It->GetPathName();
+            bool bAlreadyListed = false;
+            Listed.Add(Path.ToLower(), &bAlreadyListed);
+            if (!bAlreadyListed)
             {
-                Score = 6;
-            }
-            else if (Name.Len() > Wanted.Len() && Name.EndsWith(*Wanted, ESearchCase::CaseSensitive) && Name[Name.Len() - Wanted.Len() - 1] == L'_')
-            {
-                Score = 4;
-            }
-            else if (Wanted.Contains(TEXT("/"), ESearchCase::CaseSensitive) && Asset.Path.ToLower().Contains(Wanted, ESearchCase::CaseSensitive))
-            {
-                // Part of a path (#169): "consumables/shields/athena_shields".
-                Score = 3;
-            }
-            else if (Simplified(Asset.Name).Contains(WantedSimplified, ESearchCase::CaseSensitive))
-            {
-                Score = 2;
-            }
-            if (Score == 0)
-            {
-                continue;
-            }
-            Score += IsAthenaAsset(Asset) == bBattleRoyale ? 1 : 0;
-            if (Score > BestScore || (Score == BestScore && Asset.Name.Len() < Best->Name.Len()))
-            {
-                Best = &Asset;
-                BestScore = Score;
+                Assets.Add({ MoveTemp(Path), It->GetName() });
             }
         }
-        return Best;
     }
-
-    template <typename T>
-    T* LoadAsset(FString Path)
-    {
-        // A package path names the asset of the same name: /Game/Items/Ingredients/Ingredient_Planks.Ingredient_Planks.
-        int32_t Slash = INDEX_NONE;
-        if (Path.FindLastChar(L'/', Slash) && Path.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromStart, Slash) == INDEX_NONE)
-        {
-            Path += TEXT(".") + Path.Mid(Slash + 1);
-        }
-        return LoadObject<T>(nullptr, *Path);
-    }
-
-    UFortWorldItemDefinition* LoadItem(const FString& Path)
-    {
-        return LoadAsset<UFortWorldItemDefinition>(Path);
-    }
-
-    // A path as FModel or the file system writes it (#169): "FortniteGame/Content/Athena/Items/.../Athena_Shields.uasset"
-    // is /Game/Athena/Items/.../Athena_Shields. bRooted: a path without a mount point is under /Game.
-    FString GamePath(FString Path, bool bRooted)
-    {
-        Path = Path.Replace(TEXT("\\"), TEXT("/"), ESearchCase::CaseSensitive);
-        for (const wchar_t* Extension : { L".uasset", L".uexp" })
-        {
-            if (Path.ToLower().EndsWith(Extension, ESearchCase::CaseSensitive))
-            {
-                Path = Path.LeftChop(static_cast<int32_t>(FCString::Strlen(Extension)));
-            }
-        }
-        const wchar_t* const ContentFolder = TEXT("fortnitegame/content/");
-        const int32_t Content = Path.ToLower().Find(ContentFolder, ESearchCase::CaseSensitive);
-        if (Content != INDEX_NONE)
-        {
-            Path = TEXT("/Game/") + Path.Mid(Content + static_cast<int32_t>(FCString::Strlen(ContentFolder)));
-        }
-        else if (bRooted && !Path.IsEmpty() && Path[0] != L'/')
-        {
-            Path = TEXT("/Game/") + Path;
-        }
-        return Path;
-    }
-
-    // The item a cheat's name or path means (#169): a path loads; otherwise the primary asset types' items and every item
-    // definition already loaded (PongooDev/Core's lookup), so items the asset manager doesn't list under those types, like
-    // Battle Royale's Athena_Shields on some builds, are found too, and a path's part ("Consumables/Shields") matches.
-    UFortWorldItemDefinition* FindItem(const TArray<const wchar_t*>& PrimaryAssetTypes, const FString& Query, bool bBattleRoyale)
-    {
-        int32_t First = 0;
-        int32_t Last = Query.Len();
-        while (First < Last && (FChar::IsWhitespace(Query[First]) || Query[First] == L'"'))
-        {
-            ++First;
-        }
-        while (Last > First && (FChar::IsWhitespace(Query[Last - 1]) || Query[Last - 1] == L'"'))
-        {
-            --Last;
-        }
-        const FString Wanted = Query.Mid(First, Last - First);
-        const bool bPath = Wanted.Contains(TEXT("/"), ESearchCase::CaseSensitive) || Wanted.Contains(TEXT("\\"), ESearchCase::CaseSensitive);
-        if (bPath)
-        {
-            if (UFortWorldItemDefinition* ItemDefinition = LoadItem(GamePath(Wanted, true)))
-            {
-                return ItemDefinition;
-            }
-        }
-
-        TArray<FCheatAsset> Assets = ListAssets(PrimaryAssetTypes);
-        // Lower case, so FString's case-insensitive match is the old std::set's.
-        TSet<FString> Listed;
-        for (const FCheatAsset& Asset : Assets)
-        {
-            Listed.Add(Asset.Path.ToLower());
-        }
-        if (UFortWorldItemDefinition::StaticClass())
-        {
-            for (TObjectIterator<UFortWorldItemDefinition> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
-            {
-                FString Path = It->GetPathName();
-                bool bAlreadyListed = false;
-                Listed.Add(Path.ToLower(), &bAlreadyListed);
-                if (!bAlreadyListed)
-                {
-                    Assets.Add({ MoveTemp(Path), It->GetName() });
-                }
-            }
-        }
-        const FCheatAsset* Asset = FindAsset(Assets, bPath ? GamePath(Wanted, false) : Wanted, bBattleRoyale);
-        return Asset ? LoadItem(Asset->Path) : nullptr;
-    }
+    const FCheatAsset* Asset = FindAsset(Assets, bPath ? GamePath(Wanted, false) : Wanted, bBattleRoyale);
+    return Asset ? LoadItem(Asset->Path) : nullptr;
+}
+namespace
+{
 
     // Base destruction PvP's cornerstone (no playlist of these builds plays the mode).
     class AFortPvPBaseCornerstone : public AActor
@@ -350,208 +353,301 @@ namespace
     {
         DefineUnrealClass(ABuildingStairs, FortniteGame)
     };
+}
 
-    // Objects of the class in the world, not class defaults or archetypes.
-    template <typename T>
-    TArray<T*> WorldObjects(const UWorld* World)
+// Objects of the class in the world, not class defaults or archetypes.
+template <typename T>
+static TArray<T*> WorldObjects(const UWorld* World)
+{
+    TArray<T*> Objects;
+    if (!T::StaticClass())
     {
-        TArray<T*> Objects;
-        if (!T::StaticClass())
-        {
-            return Objects;
-        }
-        for (TObjectIterator<T> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
-        {
-            if (It->GetWorld() == World)
-            {
-                Objects.Add(*It);
-            }
-        }
         return Objects;
     }
-
-    FString Trim(const FString& Text)
+    for (TObjectIterator<T> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
     {
-        int32_t First = 0;
-        int32_t Last = Text.Len();
-        while (First < Last && FChar::IsWhitespace(Text[First]))
+        if (It->GetWorld() == World)
         {
-            ++First;
+            Objects.Add(*It);
         }
-        while (Last > First && FChar::IsWhitespace(Text[Last - 1]))
-        {
-            --Last;
-        }
-        return Text.Mid(First, Last - First);
     }
+    return Objects;
+}
 
-    // The line's words, split at spaces and tabs.
-    TArray<FString> SplitWords(const FString& Line)
+static FString Trim(const FString& Text)
+{
+    int32_t First = 0;
+    int32_t Last = Text.Len();
+    while (First < Last && FChar::IsWhitespace(Text[First]))
     {
-        TArray<FString> Words;
-        for (int32_t Start = 0; Start < Line.Len();)
-        {
-            while (Start < Line.Len() && FChar::IsWhitespace(Line[Start]))
-            {
-                ++Start;
-            }
-            int32_t End = Start;
-            while (End < Line.Len() && !FChar::IsWhitespace(Line[End]))
-            {
-                ++End;
-            }
-            if (End > Start)
-            {
-                Words.Add(Line.Mid(Start, End - Start));
-            }
-            Start = End;
-        }
-        return Words;
+        ++First;
     }
-
-    // Classes the editor and blueprint compiler leave behind, which nothing spawns.
-    bool IsLeftoverClass(const FString& Name)
+    while (Last > First && FChar::IsWhitespace(Text[Last - 1]))
     {
-        return Name.StartsWith(TEXT("SKEL_"), ESearchCase::CaseSensitive) || Name.StartsWith(TEXT("REINST_"), ESearchCase::CaseSensitive) ||
-            Name.StartsWith(TEXT("TRASHCLASS_"), ESearchCase::CaseSensitive) || Name.StartsWith(TEXT("PLACEHOLDER-CLASS"), ESearchCase::CaseSensitive);
+        --Last;
     }
+    return Text.Mid(First, Last - First);
+}
 
-    // EFortResourceType's building materials, in its order (Wood 0, Stone 1, Metal 2).
-    constexpr const wchar_t* BuildMaterialNames[] = { L"Wood", L"Stone", L"Metal" };
-    // EFortResourceLevel has six, but the game's BuildWith takes 1 to 3 (1.9 0x7FD1F0).
-    constexpr int32_t BuildWithMaxLevel = 3;
-
-    // "buildwith <material> [level]", either one or both, in either order (#155): the game's own parser (1.9 0x7FD1F0,
-    // 1.10 0x82B4B0) reads two words, w/wood, s/stone/b, m/metal or a level 1-3, case-insensitively, and silently ignores
-    // any other word. This one refuses what it can't read, so the player is told. OutMaterial and OutLevel stay -1 when not given (OutLevel is
-    // 0-based, as EFortResourceLevel), and OutArguments is the line in words the game's parser takes.
-    bool ParseBuildWith(const FString& Arguments, int32_t& OutMaterial, int32_t& OutLevel, FString& OutArguments)
+// The line's words, split at spaces and tabs.
+static TArray<FString> SplitWords(const FString& Line)
+{
+    TArray<FString> Words;
+    for (int32_t Start = 0; Start < Line.Len();)
     {
-        OutMaterial = -1;
-        OutLevel = -1;
-        const TArray<FString> Words = SplitWords(Arguments);
-        if (Words.Num() == 0 || Words.Num() > 2)
+        while (Start < Line.Len() && FChar::IsWhitespace(Line[Start]))
         {
-            return false;
+            ++Start;
         }
-        for (const FString& Word : Words)
+        int32_t End = Start;
+        while (End < Line.Len() && !FChar::IsWhitespace(Line[End]))
         {
-            const FString Lowered = Word.ToLower();
-            int32_t Material = -1;
-            if (Lowered.Equals(TEXT("w")) || Lowered.Equals(TEXT("wood")))
-            {
-                Material = 0;
-            }
-            else if (Lowered.Equals(TEXT("s")) || Lowered.Equals(TEXT("stone")) || Lowered.Equals(TEXT("b")) || Lowered.Equals(TEXT("brick")))
-            {
-                Material = 1;
-            }
-            else if (Lowered.Equals(TEXT("m")) || Lowered.Equals(TEXT("metal")))
-            {
-                Material = 2;
-            }
-            if (Material >= 0)
-            {
-                if (OutMaterial >= 0)
-                {
-                    return false;
-                }
-                OutMaterial = Material;
-                continue;
-            }
-            wchar_t* End = nullptr;
-            const int32_t Level = FCString::Strtoi(*Lowered, &End, 10);
-            if (!End || *End != L'\0' || Level < 1 || Level > BuildWithMaxLevel || OutLevel >= 0)
+            ++End;
+        }
+        if (End > Start)
+        {
+            Words.Add(Line.Mid(Start, End - Start));
+        }
+        Start = End;
+    }
+    return Words;
+}
+
+// Classes the editor and blueprint compiler leave behind, which nothing spawns.
+static bool IsLeftoverClass(const FString& Name)
+{
+    return Name.StartsWith(TEXT("SKEL_"), ESearchCase::CaseSensitive) || Name.StartsWith(TEXT("REINST_"), ESearchCase::CaseSensitive) ||
+        Name.StartsWith(TEXT("TRASHCLASS_"), ESearchCase::CaseSensitive) || Name.StartsWith(TEXT("PLACEHOLDER-CLASS"), ESearchCase::CaseSensitive);
+}
+
+// EFortResourceType's building materials, in its order (Wood 0, Stone 1, Metal 2).
+static constexpr const wchar_t* BuildMaterialNames[] = { L"Wood", L"Stone", L"Metal" };
+// EFortResourceLevel has six, but the game's BuildWith takes 1 to 3 (1.9 0x7FD1F0).
+static constexpr int32_t BuildWithMaxLevel = 3;
+
+// "buildwith <material> [level]", either one or both, in either order (#155): the game's own parser (1.9 0x7FD1F0,
+// 1.10 0x82B4B0) reads two words, w/wood, s/stone/b, m/metal or a level 1-3, case-insensitively, and silently ignores
+// any other word. This one refuses what it can't read, so the player is told. OutMaterial and OutLevel stay -1 when not given (OutLevel is
+// 0-based, as EFortResourceLevel), and OutArguments is the line in words the game's parser takes.
+static bool ParseBuildWith(const FString& Arguments, int32_t& OutMaterial, int32_t& OutLevel, FString& OutArguments)
+{
+    OutMaterial = -1;
+    OutLevel = -1;
+    const TArray<FString> Words = SplitWords(Arguments);
+    if (Words.Num() == 0 || Words.Num() > 2)
+    {
+        return false;
+    }
+    for (const FString& Word : Words)
+    {
+        const FString Lowered = Word.ToLower();
+        int32_t Material = -1;
+        if (Lowered.Equals(TEXT("w")) || Lowered.Equals(TEXT("wood")))
+        {
+            Material = 0;
+        }
+        else if (Lowered.Equals(TEXT("s")) || Lowered.Equals(TEXT("stone")) || Lowered.Equals(TEXT("b")) || Lowered.Equals(TEXT("brick")))
+        {
+            Material = 1;
+        }
+        else if (Lowered.Equals(TEXT("m")) || Lowered.Equals(TEXT("metal")))
+        {
+            Material = 2;
+        }
+        if (Material >= 0)
+        {
+            if (OutMaterial >= 0)
             {
                 return false;
             }
-            OutLevel = Level - 1;
+            OutMaterial = Material;
+            continue;
         }
-        OutArguments.Reset();
-        if (OutMaterial >= 0)
-        {
-            OutArguments = BuildMaterialNames[OutMaterial];
-        }
-        if (OutLevel >= 0)
-        {
-            OutArguments += (OutArguments.IsEmpty() ? TEXT("") : TEXT(" ")) + FString::FromInt(OutLevel + 1);
-        }
-        return true;
-    }
-
-    // Runs the game's own BuildWith (1.9 0x7F5020) on the cheat manager's controller with Arguments: it sets the
-    // controller's CurrentResourceType and CurrentResourceLevel, picks the building class of that material and level for
-    // the piece being placed (the game state's building class lists), and brings the build tool out. False when the build
-    // has no BuildWith.
-    bool CallGameBuildWith(UObject* CheatManager, const FString& Arguments)
-    {
-        UFunction* Function = UFortCheatManager::FindStaticFunction_BuildWith();
-        if (!Function || !CheatManager)
+        wchar_t* End = nullptr;
+        const int32_t Level = FCString::Strtoi(*Lowered, &End, 10);
+        if (!End || *End != L'\0' || Level < 1 || Level > BuildWithMaxLevel || OutLevel >= 0)
         {
             return false;
         }
-        Reflection::FParams Params(Function);
-        Params.Set(L"ResourceTypeAndOrLevel", Arguments);
-        return Params.Call(CheatManager);
+        OutLevel = Level - 1;
     }
-
-    // Whether the class the controller's build tool places is of its CurrentResourceType at its CurrentResourceLevel. The
-    // game's BuildWith picks one from the game state's lists, or keeps the class it had when they have none (Battle
-    // Royale has only level 1 pieces), and the build tool then finds no piece of that level to place at all.
-    bool PlacesSelectedPiece(const AFortPlayerController* PlayerController)
+    OutArguments.Reset();
+    if (OutMaterial >= 0)
     {
-        UClass* const Class = PlayerController ? static_cast<UClass*>(PlayerController->CurrentBuildableClass) : nullptr;
-        const ABuildingSMActor* const Default = Class && Class->IsChildOf(ABuildingSMActor::StaticClass()) ? Cast<ABuildingSMActor>(Class->GetDefaultObject()) : nullptr;
-        return Default && static_cast<uint8_t>(Default->ResourceType) == PlayerController->CurrentResourceType && Default->CurrentBuildingLevel == PlayerController->CurrentResourceLevel;
+        OutArguments = BuildMaterialNames[OutMaterial];
     }
-
-    // BuildWith with a level this game has no pieces of goes back to the level the controller had (PlacesSelectedPiece):
-    // true when it did.
-    bool KeepBuildableLevel(UObject* CheatManager, AFortPlayerController* PlayerController, int32_t Level, int32_t PreviousLevel)
+    if (OutLevel >= 0)
     {
-        if (Level < 0 || PreviousLevel < 0 || Level == PreviousLevel || PlacesSelectedPiece(PlayerController))
+        OutArguments += (OutArguments.IsEmpty() ? TEXT("") : TEXT(" ")) + FString::FromInt(OutLevel + 1);
+    }
+    return true;
+}
+
+// Runs the game's own BuildWith (1.9 0x7F5020) on the cheat manager's controller with Arguments: it sets the
+// controller's CurrentResourceType and CurrentResourceLevel, picks the building class of that material and level for
+// the piece being placed (the game state's building class lists), and brings the build tool out. False when the build
+// has no BuildWith.
+static bool CallGameBuildWith(UObject* CheatManager, const FString& Arguments)
+{
+    UFunction* Function = UFortCheatManager::FindStaticFunction_BuildWith();
+    if (!Function || !CheatManager)
+    {
+        return false;
+    }
+    Reflection::FParams Params(Function);
+    Params.Set(L"ResourceTypeAndOrLevel", Arguments);
+    return Params.Call(CheatManager);
+}
+
+// Whether the class the controller's build tool places is of its CurrentResourceType at its CurrentResourceLevel. The
+// game's BuildWith picks one from the game state's lists, or keeps the class it had when they have none (Battle
+// Royale has only level 1 pieces), and the build tool then finds no piece of that level to place at all.
+static bool PlacesSelectedPiece(const AFortPlayerController* PlayerController)
+{
+    UClass* const Class = PlayerController ? static_cast<UClass*>(PlayerController->CurrentBuildableClass) : nullptr;
+    const ABuildingSMActor* const Default = Class && Class->IsChildOf(ABuildingSMActor::StaticClass()) ? Cast<ABuildingSMActor>(Class->GetDefaultObject()) : nullptr;
+    return Default && static_cast<uint8_t>(Default->ResourceType) == PlayerController->CurrentResourceType && Default->CurrentBuildingLevel == PlayerController->CurrentResourceLevel;
+}
+
+// BuildWith with a level this game has no pieces of goes back to the level the controller had (PlacesSelectedPiece):
+// true when it did.
+static bool KeepBuildableLevel(UObject* CheatManager, AFortPlayerController* PlayerController, int32_t Level, int32_t PreviousLevel)
+{
+    if (Level < 0 || PreviousLevel < 0 || Level == PreviousLevel || PlacesSelectedPiece(PlayerController))
+    {
+        return false;
+    }
+    return CallGameBuildWith(CheatManager, FString::FromInt(PreviousLevel + 1));
+}
+
+// "cheat buildwith" (#155): the level each player's last buildwith chose (0-based). Save the World builds a level only
+// up to its player's MaxBuildLevel attribute (HasRequiredBuildingLevel, 1.9 0x843E00), which their research raises;
+// the cheat lets them build up to the level it chose.
+static TArray<TPair<TWeakObjectPtr<AFortPlayerController>, int32_t>> BuildWithLevels;
+
+// The Blueprint plots ("LF_Athena_POI_80x80": ABuildingFoundation children, a POI's or a mission's plot) sit in these
+// content folders (9.00 CL-6337466 and 8.51 CL-6165369 paks; Battle Royale's first). There is no asset registry to ask,
+// so SpawnActor tries each for a short LF_ name. A build without the folder simply loads nothing.
+static constexpr const wchar_t* LayoutFoundationFolders[] = {
+    L"/Game/Athena/Environments/Blueprints", L"/Game/Athena/Prototype/Terrain",
+    L"/Game/WorldTiles/LayoutFoundations/ParentBlueprints", L"/Game/WorldTiles/LayoutFoundations/Temperate",
+    L"/Game/WorldTiles/LayoutFoundations/Temperate/Borders", L"/Game/WorldTiles/LayoutFoundations/Temperate/Forest",
+    L"/Game/WorldTiles/LayoutFoundations/Temperate/Grassland", L"/Game/WorldTiles/LayoutFoundations/Temperate/Industrial",
+    L"/Game/WorldTiles/LayoutFoundations/Temperate/Remote", L"/Game/WorldTiles/LayoutFoundations/Temperate/Suburban",
+    L"/Game/WorldTiles/LayoutFoundations/Temperate/TheMansion", L"/Game/WorldTiles/LayoutFoundations/Temperate/Urban",
+    L"/Game/WorldTiles/LayoutFoundations/Arid/Borders", L"/Game/WorldTiles/LayoutFoundations/Arid/Desert",
+    L"/Game/WorldTiles/LayoutFoundations/Arid/ThunderRoute99", L"/Game/WorldTiles/LayoutFoundations/Arid/Western",
+    L"/Game/WorldTiles/LayoutFoundations/AD/Borders", L"/Game/WorldTiles/LayoutFoundations/AD/Forest",
+    L"/Game/WorldTiles/LayoutFoundations/AD/Lakeside", L"/Game/WorldTiles/LayoutFoundations/Transylvania/HForest",
+    L"/Game/WorldTiles/LayoutFoundations/Transylvania/Swamps", L"/Game/WorldTiles/LayoutFoundations/Missions/BuildRadarGrid",
+    L"/Game/WorldTiles/LayoutFoundations/Missions/BuildRadarTower", L"/Game/WorldTiles/LayoutFoundations/Missions/DeliverBomb",
+    L"/Game/WorldTiles/LayoutFoundations/Missions/ShadowOrb", L"/Game/WorldTiles/LayoutFoundations/Missions/SurvivorHighGround",
+    L"/Game/WorldTiles/LayoutFoundations/Missions/WildRift", L"/Game/WorldTiles/LayoutFoundations/Missions/WoundedSurvivor",
+};
+
+// "LF_Athena_POI_80x80" (#677): its Blueprint class, loaded from the first folder that has it.
+static UClass* LoadLayoutFoundationClass(const FString& Name)
+{
+    if (!Name.ToLower().StartsWith(TEXT("lf_"), ESearchCase::CaseSensitive))
+    {
+        return nullptr;
+    }
+    const FString AssetName = Name.ToLower().EndsWith(TEXT("_c"), ESearchCase::CaseSensitive) ? Name.LeftChop(2) : Name;
+    for (const wchar_t* Folder : LayoutFoundationFolders)
+    {
+        const FString Path = FString::Printf(TEXT("%s/%s.%s_C"), Folder, *AssetName, *AssetName);
+        if (UClass* Class = LoadObject<UClass>(nullptr, *Path, nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet)))
         {
-            return false;
+            return Class;
         }
-        return CallGameBuildWith(CheatManager, FString::FromInt(PreviousLevel + 1));
+    }
+    return nullptr;
+}
+
+// The static mesh SpawnActor names (#677): a path ("/Game/.../SM_Foo.SM_Foo", or the package alone, which takes
+// the asset of its name), loaded if it isn't yet, or the name of a mesh that is loaded.
+// The text without the quotes around it.
+static FString Unquoted(const FString& Text)
+{
+    int32_t First = 0;
+    int32_t Last = Text.Len();
+    while (First < Last && (Text[First] == L'"' || Text[First] == L'\''))
+    {
+        ++First;
+    }
+    while (Last > First && (Text[Last - 1] == L'"' || Text[Last - 1] == L'\''))
+    {
+        --Last;
+    }
+    return Text.Mid(First, Last - First);
+}
+
+static UStaticMesh* ResolveStaticMesh(const FString& InQuery)
+{
+    FString Query = Unquoted(InQuery);
+    if (Query.IsEmpty())
+    {
+        return nullptr;
+    }
+    if (Query[0] != L'/')
+    {
+        return FindObject<UStaticMesh>(ANY_PACKAGE, *Query);
+    }
+    int32_t Slash = INDEX_NONE;
+    Query.FindLastChar(L'/', Slash);
+    if (Query.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromStart, Slash) == INDEX_NONE)
+    {
+        Query += TEXT(".") + Query.Mid(Slash + 1);
+    }
+    if (UStaticMesh* Mesh = FindObject<UStaticMesh>(nullptr, *Query))
+    {
+        return Mesh;
+    }
+    return LoadObject<UStaticMesh>(nullptr, *Query, nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet));
+}
+
+// The actor class SpawnActor names, the way the native Summon finds one (1.7.2 0x1FE9A90, FindObject<UClass>), and
+// loading it when it isn't yet:
+// - a path, "/Script/Engine.StaticMeshActor", "/Game/Building/ActorBlueprints/Containers/Tiered_Chest_6_Parent.Tiered_Chest_6_Parent_C",
+//   or the package alone (".../Tiered_Chest_6_Parent", its _C class), loaded if it isn't;
+// - a loaded class's name, with or without its _C ("StaticMeshActor", "Tiered_Chest_6_Parent");
+// - else part of a loaded actor class's name, the shortest that has it.
+static UClass* ResolveActorClass(const FString& InQuery)
+{
+    const FString Query = Unquoted(InQuery);
+    if (Query.IsEmpty())
+    {
+        return nullptr;
     }
 
-    // "cheat buildwith" (#155): the level each player's last buildwith chose (0-based). Save the World builds a level only
-    // up to its player's MaxBuildLevel attribute (HasRequiredBuildingLevel, 1.9 0x843E00), which their research raises;
-    // the cheat lets them build up to the level it chose.
-    TArray<TPair<TWeakObjectPtr<AFortPlayerController>, int32_t>> BuildWithLevels;
-
-    // The Blueprint plots ("LF_Athena_POI_80x80": ABuildingFoundation children, a POI's or a mission's plot) sit in these
-    // content folders (9.00 CL-6337466 and 8.51 CL-6165369 paks; Battle Royale's first). There is no asset registry to ask,
-    // so SpawnActor tries each for a short LF_ name. A build without the folder simply loads nothing.
-    constexpr const wchar_t* LayoutFoundationFolders[] = {
-        L"/Game/Athena/Environments/Blueprints", L"/Game/Athena/Prototype/Terrain",
-        L"/Game/WorldTiles/LayoutFoundations/ParentBlueprints", L"/Game/WorldTiles/LayoutFoundations/Temperate",
-        L"/Game/WorldTiles/LayoutFoundations/Temperate/Borders", L"/Game/WorldTiles/LayoutFoundations/Temperate/Forest",
-        L"/Game/WorldTiles/LayoutFoundations/Temperate/Grassland", L"/Game/WorldTiles/LayoutFoundations/Temperate/Industrial",
-        L"/Game/WorldTiles/LayoutFoundations/Temperate/Remote", L"/Game/WorldTiles/LayoutFoundations/Temperate/Suburban",
-        L"/Game/WorldTiles/LayoutFoundations/Temperate/TheMansion", L"/Game/WorldTiles/LayoutFoundations/Temperate/Urban",
-        L"/Game/WorldTiles/LayoutFoundations/Arid/Borders", L"/Game/WorldTiles/LayoutFoundations/Arid/Desert",
-        L"/Game/WorldTiles/LayoutFoundations/Arid/ThunderRoute99", L"/Game/WorldTiles/LayoutFoundations/Arid/Western",
-        L"/Game/WorldTiles/LayoutFoundations/AD/Borders", L"/Game/WorldTiles/LayoutFoundations/AD/Forest",
-        L"/Game/WorldTiles/LayoutFoundations/AD/Lakeside", L"/Game/WorldTiles/LayoutFoundations/Transylvania/HForest",
-        L"/Game/WorldTiles/LayoutFoundations/Transylvania/Swamps", L"/Game/WorldTiles/LayoutFoundations/Missions/BuildRadarGrid",
-        L"/Game/WorldTiles/LayoutFoundations/Missions/BuildRadarTower", L"/Game/WorldTiles/LayoutFoundations/Missions/DeliverBomb",
-        L"/Game/WorldTiles/LayoutFoundations/Missions/ShadowOrb", L"/Game/WorldTiles/LayoutFoundations/Missions/SurvivorHighGround",
-        L"/Game/WorldTiles/LayoutFoundations/Missions/WildRift", L"/Game/WorldTiles/LayoutFoundations/Missions/WoundedSurvivor",
-    };
-
-    // "LF_Athena_POI_80x80" (#677): its Blueprint class, loaded from the first folder that has it.
-    UClass* LoadLayoutFoundationClass(const FString& Name)
+    if (Query[0] == L'/')
     {
-        if (!Name.ToLower().StartsWith(TEXT("lf_"), ESearchCase::CaseSensitive))
+        TArray<FString> Paths;
+        int32_t Slash = INDEX_NONE;
+        Query.FindLastChar(L'/', Slash);
+        if (Query.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromStart, Slash) == INDEX_NONE)
         {
-            return nullptr;
+            const FString AssetName = Query.Mid(Slash + 1);
+            Paths.Add(Query + TEXT(".") + AssetName + TEXT("_C"));
+            Paths.Add(Query + TEXT(".") + AssetName);
         }
-        const FString AssetName = Name.ToLower().EndsWith(TEXT("_c"), ESearchCase::CaseSensitive) ? Name.LeftChop(2) : Name;
-        for (const wchar_t* Folder : LayoutFoundationFolders)
+        else
         {
-            const FString Path = FString::Printf(TEXT("%s/%s.%s_C"), Folder, *AssetName, *AssetName);
+            Paths.Add(Query);
+            if (!Query.ToLower().EndsWith(TEXT("_c"), ESearchCase::CaseSensitive))
+            {
+                Paths.Add(Query + TEXT("_C"));
+            }
+        }
+        for (const FString& Path : Paths)
+        {
+            if (UClass* Class = FindObject<UClass>(nullptr, *Path))
+            {
+                return Class;
+            }
+        }
+        for (const FString& Path : Paths)
+        {
             if (UClass* Class = LoadObject<UClass>(nullptr, *Path, nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet)))
             {
                 return Class;
@@ -560,177 +656,87 @@ namespace
         return nullptr;
     }
 
-    // The static mesh SpawnActor names (#677): a path ("/Game/.../SM_Foo.SM_Foo", or the package alone, which takes
-    // the asset of its name), loaded if it isn't yet, or the name of a mesh that is loaded.
-    // The text without the quotes around it.
-    FString Unquoted(const FString& Text)
+    // A short name has no package: "Engine.StaticMeshActor" is StaticMeshActor.
+    int32_t Dot = INDEX_NONE;
+    const FString Name = Query.FindLastChar(L'.', Dot) ? Query.Mid(Dot + 1) : Query;
+    if (Name.IsEmpty())
     {
-        int32_t First = 0;
-        int32_t Last = Text.Len();
-        while (First < Last && (Text[First] == L'"' || Text[First] == L'\''))
+        return nullptr;
+    }
+    for (const FString& Candidate : { Name, Name + TEXT("_C") })
+    {
+        if (UClass* Class = FindObject<UClass>(ANY_PACKAGE, *Candidate))
         {
-            ++First;
+            return Class;
         }
-        while (Last > First && (Text[Last - 1] == L'"' || Text[Last - 1] == L'\''))
-        {
-            --Last;
-        }
-        return Text.Mid(First, Last - First);
     }
 
-    UStaticMesh* ResolveStaticMesh(const FString& InQuery)
+    if (UClass* Foundation = LoadLayoutFoundationClass(Name))
     {
-        FString Query = Unquoted(InQuery);
-        if (Query.IsEmpty())
-        {
-            return nullptr;
-        }
-        if (Query[0] != L'/')
-        {
-            return FindObject<UStaticMesh>(ANY_PACKAGE, *Query);
-        }
-        int32_t Slash = INDEX_NONE;
-        Query.FindLastChar(L'/', Slash);
-        if (Query.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromStart, Slash) == INDEX_NONE)
-        {
-            Query += TEXT(".") + Query.Mid(Slash + 1);
-        }
-        if (UStaticMesh* Mesh = FindObject<UStaticMesh>(nullptr, *Query))
-        {
-            return Mesh;
-        }
-        return LoadObject<UStaticMesh>(nullptr, *Query, nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet));
+        return Foundation;
     }
 
-    // The actor class SpawnActor names, the way the native Summon finds one (1.7.2 0x1FE9A90, FindObject<UClass>), and
-    // loading it when it isn't yet:
-    // - a path, "/Script/Engine.StaticMeshActor", "/Game/Building/ActorBlueprints/Containers/Tiered_Chest_6_Parent.Tiered_Chest_6_Parent_C",
-    //   or the package alone (".../Tiered_Chest_6_Parent", its _C class), loaded if it isn't;
-    // - a loaded class's name, with or without its _C ("StaticMeshActor", "Tiered_Chest_6_Parent");
-    // - else part of a loaded actor class's name, the shortest that has it.
-    UClass* ResolveActorClass(const FString& InQuery)
+    const FString Wanted = Simplified(Name);
+    UClass* Best = nullptr;
+    int32_t BestLength = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
     {
-        const FString Query = Unquoted(InQuery);
-        if (Query.IsEmpty())
+        UClass* Class = *It;
+        if (!Class->IsChildOf(AActor::StaticClass()))
         {
-            return nullptr;
+            continue;
         }
-
-        if (Query[0] == L'/')
+        const FString ClassName = Class->GetName();
+        if (IsLeftoverClass(ClassName) || (!Wanted.IsEmpty() && !Simplified(ClassName).Contains(Wanted, ESearchCase::CaseSensitive)))
         {
-            TArray<FString> Paths;
-            int32_t Slash = INDEX_NONE;
-            Query.FindLastChar(L'/', Slash);
-            if (Query.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromStart, Slash) == INDEX_NONE)
-            {
-                const FString AssetName = Query.Mid(Slash + 1);
-                Paths.Add(Query + TEXT(".") + AssetName + TEXT("_C"));
-                Paths.Add(Query + TEXT(".") + AssetName);
-            }
-            else
-            {
-                Paths.Add(Query);
-                if (!Query.ToLower().EndsWith(TEXT("_c"), ESearchCase::CaseSensitive))
-                {
-                    Paths.Add(Query + TEXT("_C"));
-                }
-            }
-            for (const FString& Path : Paths)
-            {
-                if (UClass* Class = FindObject<UClass>(nullptr, *Path))
-                {
-                    return Class;
-                }
-            }
-            for (const FString& Path : Paths)
-            {
-                if (UClass* Class = LoadObject<UClass>(nullptr, *Path, nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet)))
-                {
-                    return Class;
-                }
-            }
-            return nullptr;
+            continue;
         }
-
-        // A short name has no package: "Engine.StaticMeshActor" is StaticMeshActor.
-        int32_t Dot = INDEX_NONE;
-        const FString Name = Query.FindLastChar(L'.', Dot) ? Query.Mid(Dot + 1) : Query;
-        if (Name.IsEmpty())
+        if (!Best || ClassName.Len() < BestLength)
         {
-            return nullptr;
+            Best = Class;
+            BestLength = ClassName.Len();
         }
-        for (const FString& Candidate : { Name, Name + TEXT("_C") })
-        {
-            if (UClass* Class = FindObject<UClass>(ANY_PACKAGE, *Candidate))
-            {
-                return Class;
-            }
-        }
-
-        if (UClass* Foundation = LoadLayoutFoundationClass(Name))
-        {
-            return Foundation;
-        }
-
-        const FString Wanted = Simplified(Name);
-        UClass* Best = nullptr;
-        int32_t BestLength = 0;
-        for (TObjectIterator<UClass> It; It; ++It)
-        {
-            UClass* Class = *It;
-            if (!Class->IsChildOf(AActor::StaticClass()))
-            {
-                continue;
-            }
-            const FString ClassName = Class->GetName();
-            if (IsLeftoverClass(ClassName) || (!Wanted.IsEmpty() && !Simplified(ClassName).Contains(Wanted, ESearchCase::CaseSensitive)))
-            {
-                continue;
-            }
-            if (!Best || ClassName.Len() < BestLength)
-            {
-                Best = Class;
-                BestLength = ClassName.Len();
-            }
-        }
-        return Best;
     }
+    return Best;
+}
 
-    FString PlayerNameOf(const AController* Controller)
-    {
-        const APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
-        return PlayerState ? PlayerState->GetPlayerName() : GetNameSafe(Controller);
-    }
+static FString PlayerNameOf(const AController* Controller)
+{
+    const APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
+    return PlayerState ? PlayerState->GetPlayerName() : GetNameSafe(Controller);
+}
 
-    // The missions of the world's mission manager (Save the World), the primary ones first.
-    TArray<AFortMission*> CurrentMissions(const UObject* WorldContextObject)
+// The missions of the world's mission manager (Save the World), the primary ones first.
+static TArray<AFortMission*> CurrentMissions(const UObject* WorldContextObject)
+{
+    TArray<AFortMission*> Missions;
+    UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    AFortMissionManager* MissionManager = GameState ? static_cast<AFortMissionManager*>(GameState->MissionManager) : nullptr;
+    if (!MissionManager)
     {
-        TArray<AFortMission*> Missions;
-        UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
-        AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-        AFortMissionManager* MissionManager = GameState ? static_cast<AFortMissionManager*>(GameState->MissionManager) : nullptr;
-        if (!MissionManager)
-        {
-            return Missions;
-        }
-        for (AFortMission* Mission : MissionManager->Missions)
-        {
-            if (Mission)
-            {
-                Missions.Add(Mission);
-            }
-        }
-        StableSort(Missions.GetData(), Missions.Num(), [](const AFortMission& A, const AFortMission& B) { return A.IsPrimaryMission() && !B.IsPrimaryMission(); });
         return Missions;
     }
-
-    // Distance in front of the actor along the ground, the way it faces.
-    FVector InFrontOf(const AActor* Actor, float Distance)
+    for (AFortMission* Mission : MissionManager->Missions)
     {
-        const FVector Location = Actor->GetTransform().GetLocation();
-        const float Yaw = Actor->GetActorRotation().Yaw * 3.14159265f / 180.0f;
-        return FVector(Location.X + FMath::Cos(Yaw) * Distance, Location.Y + FMath::Sin(Yaw) * Distance, Location.Z);
+        if (Mission)
+        {
+            Missions.Add(Mission);
+        }
     }
+    StableSort(Missions.GetData(), Missions.Num(), [](const AFortMission& A, const AFortMission& B) { return A.IsPrimaryMission() && !B.IsPrimaryMission(); });
+    return Missions;
+}
+
+// Distance in front of the actor along the ground, the way it faces.
+static FVector InFrontOf(const AActor* Actor, float Distance)
+{
+    const FVector Location = Actor->GetTransform().GetLocation();
+    const float Yaw = Actor->GetActorRotation().Yaw * 3.14159265f / 180.0f;
+    return FVector(Location.X + FMath::Cos(Yaw) * Distance, Location.Y + FMath::Sin(Yaw) * Distance, Location.Z);
+}
+namespace
+{
 
     enum class ECheatMode : uint8_t
     {
@@ -750,186 +756,186 @@ namespace
         const wchar_t* Description;
         ECheatMode Mode;
     };
-
-    constexpr FCoreCheat CoreCheats[] = {
-        { L"Items", L"GiveWeapon", L"giveweapon <name> [level] [count]", L"a weapon or consumable", ECheatMode::Both },
-        { L"Items", L"GiveAmmo", L"giveammo [name] [amount]", L"ammo, your gun's without a name", ECheatMode::Both },
-        { L"Items", L"GiveTrap", L"givetrap <name> [level] [count]", L"a trap", ECheatMode::Both },
-        { L"Items", L"GiveGadget", L"givegadget <name> [level]", L"a gadget", ECheatMode::Both },
-        { L"Items", L"GiveSpecificItem", L"givespecificitem <path or name> [count] [level]", L"any item (giveitem, give)", ECheatMode::Both },
-        { L"Items", nullptr, L"spawnpickup <path or name> [count] [level]", L"drop an item as if from your inventory", ECheatMode::Both },
-        { L"Items", nullptr, L"forcedrop [slot | name | all]", L"drop the held item (or that one), even undroppable ones", ECheatMode::Both },
-        { L"Items", L"GiveResources", L"giveresources [amount]", L"wood, stone, metal (givewood...)", ECheatMode::Both },
-        { L"Items", L"GiveAllWeapons", L"giveallweapons", L"every weapon (giveallrifles...)", ECheatMode::Both },
-        { L"Items", L"GiveAllTraps", L"givealltraps [count]", L"every trap", ECheatMode::Both },
-        { L"Items", L"GiveAllConsumables", L"giveallconsumables [count]", L"every consumable", ECheatMode::BattleRoyale },
-        { L"Items", L"GiveAllIngredients", L"giveallingredients [count]", L"every ingredient", ECheatMode::SaveTheWorld },
-        { L"Items", L"GiveBluGlo", L"givebluglo [amount]", L"BluGlo", ECheatMode::SaveTheWorld },
-        { L"Items", L"GiveCheatInventory", L"givecheatinventory", L"the TestGod rifle", ECheatMode::Both },
-        { L"Items", L"GiveAthenaFullKit", L"giveathenafullkit", L"a full BR kit", ECheatMode::BattleRoyale },
-        { L"Items", L"Badass", L"badass", L"god, build free, STW weapons", ECheatMode::SaveTheWorld },
-        { L"Items", L"ListWeapons", L"listweapons", L"item names (listammo, listtraps)", ECheatMode::Both },
-        { L"Items", nullptr, L"clearequippeditem", L"remove the item you hold", ECheatMode::Both },
-        { L"Items", nullptr, L"infiniteconsumables [on | off]", L"potions, medkits, grenades aren't used up", ECheatMode::Both },
-        { L"Player", L"God", L"god", L"invulnerable, toggles", ECheatMode::Both },
-        { L"Player", nullptr, L"unlimitedhealth [on | off]", L"take no damage", ECheatMode::Both },
-        { L"Player", L"ToggleInfiniteStamina", L"infinitestamina", L"stamina never runs out, toggles", ECheatMode::SaveTheWorld },
-        { L"Player", L"Pain", L"pain <amount>", L"hurt yourself", ECheatMode::Both },
-        { L"Player", L"Fly", L"fly [speed]", L"fly (ghost: through walls; walk: stop)", ECheatMode::Both },
-        { L"Player", L"TestInfJumps", L"testinfjumps", L"jump in the air, toggles", ECheatMode::Both },
-        { L"Player", nullptr, L"speed <multiplier | reset>", L"move faster or slower", ECheatMode::Both },
-        { L"Player", nullptr, L"maxhealth <value | reset>", L"maximum health, healed to it", ECheatMode::Both },
-        { L"Player", nullptr, L"healthpercent <0-100>", L"health as a share of the maximum", ECheatMode::Both },
-        { L"Player", nullptr, L"sethealth <value>", L"your health", ECheatMode::Both },
-        { L"Player", nullptr, L"setshield <value>", L"your shield", ECheatMode::Both },
-        { L"Player", nullptr, L"setmaxshield <value | reset>", L"maximum shield", ECheatMode::Both },
-        { L"Player", nullptr, L"setscale <x> [y z] | reset", L"your size, for everyone", ECheatMode::Both },
-        { L"Player", nullptr, L"killscore <kills>", L"your kill count (kill-based cosmetics)", ECheatMode::BattleRoyale },
-        { L"Player", L"ChangeSize", L"changesize <scale>", L"your size", ECheatMode::Both },
-        { L"Player", L"BuildFree", L"buildfree", L"free building, toggles (craftfree)", ECheatMode::Both },
-        { L"Player", nullptr, L"infinitedurability [on | off]", L"items don't wear out", ECheatMode::Both },
-        { L"Player", nullptr, L"nocooldown [on | off]", L"no ability or gadget cooldowns, charges stay full", ECheatMode::Both },
-        { L"Player", L"DBNO", L"dbno", L"knock yourself down (revivefromdbno)", ECheatMode::Both },
-        { L"Player", L"RespawnPlayerServer", L"respawnplayerserver", L"respawn when dead", ECheatMode::Both },
-        { L"Player", L"BackpackSetSize", L"backpacksetsize <slots>", L"backpack size", ECheatMode::Both },
-        { L"Player", L"BuildWith", L"buildwith <wood | stone | metal> [1-3]", L"build material and level (levels: STW)", ECheatMode::Both },
-        { L"Player", nullptr, L"skin <HID or CID | reset>", L"wear a hero's or outfit's look", ECheatMode::Both },
-        { L"Player", nullptr, L"disguise <class, path or mesh> [scale]", L"become a prop or pawn (undisguise)", ECheatMode::Both },
-        { L"Player", nullptr, L"disguiseview <back | hide | normal>", L"how you see your disguise", ECheatMode::Both },
-        { L"Player", nullptr, L"dance [EID]", L"play an emote", ECheatMode::Both },
-        { L"Weapons", nullptr, L"infinitemag [on | off]", L"never reload, never run out", ECheatMode::Both },
-        { L"Weapons", nullptr, L"infiniteammo [on | off]", L"reloads never use up ammo", ECheatMode::Both },
-        { L"Weapons", nullptr, L"firerate <multiplier | reset>", L"guns fire faster", ECheatMode::Both },
-        { L"Weapons", nullptr, L"weapondamage <multiplier | reset>", L"weapons hit harder", ECheatMode::Both },
-        { L"Weapons", nullptr, L"bloom [on | off]", L"no spread (your game only)", ECheatMode::Both },
-        { L"Weapons", nullptr, L"recoil [on | off]", L"no recoil (your game only)", ECheatMode::Both },
-        { L"Weapons", nullptr, L"repair [all]", L"full durability", ECheatMode::Both },
-        { L"Movement", L"Teleport", L"teleport", L"to where you look", ECheatMode::Both },
-        { L"Movement", L"TeleportToLocation", L"teleporttolocation <x> <y> <z>", L"to a location", ECheatMode::Both },
-        { L"Movement", nullptr, L"teleportto <player>", L"next to a player", ECheatMode::Both },
-        { L"Movement", nullptr, L"bring <player | all>", L"a player to you", ECheatMode::Both },
-        { L"Movement", nullptr, L"tpactor <class or name> [n]", L"onto the nearest such actor", ECheatMode::Both },
-        { L"Movement", nullptr, L"possessplayer <player>", L"control their pawn (unpossess)", ECheatMode::Both },
-        { L"World", L"Summon", L"summon <class>", L"spawn an actor", ECheatMode::Both },
-        { L"World", nullptr, L"spawnactor <class | path | LF_name | mesh path> [scale]", L"spawn an actor, an LF_ plot or a static mesh (spawn)", ECheatMode::Both },
-        { L"World", nullptr, L"spawnbot [count]", L"Phoebe bots around you, 50 at most (bot; 11.00+)", ECheatMode::BattleRoyale },
-        { L"World", nullptr, L"copytargetpath [class | mesh | name]", L"copy what you look at", ECheatMode::Both },
-        { L"World", L"Slomo", L"slomo <speed>", L"game speed, for everyone", ECheatMode::Both },
-        { L"World", L"DestroyTarget", L"destroytarget", L"destroy what you look at", ECheatMode::Both },
-        { L"World", L"DamageTarget", L"damagetarget <amount>", L"damage what you look at", ECheatMode::Both },
-        { L"World", L"DestroyAll", L"destroyall <class>", L"destroy every actor of a class", ECheatMode::Both },
-        { L"World", L"DestroyPawns", L"destroypawns <class>", L"destroy every pawn of a class", ECheatMode::Both },
-        { L"World", L"MakeGods", L"makegods <class>", L"pawns of a class can't be hurt, toggles", ECheatMode::Both },
-        { L"World", L"MakeBuildingActorsGod", L"makebuildingactorsgod", L"buildings can't be damaged, toggles", ECheatMode::Both },
-        { L"World", L"KillPawns", L"killpawns [class]", L"kill every pawn", ECheatMode::Both },
-        { L"World", L"SimulateLoot", L"simulateloot <group> <tier> <level>", L"roll a loot group", ECheatMode::Both },
-        { L"Storm", L"SetSafeZoneLocationToPlayer", L"safezonelocationtoplayer", L"storm closes on you", ECheatMode::BattleRoyale },
-        { L"Storm", L"SetSafeZoneRadius", L"safezoneradius <radius>", L"storm circle radius", ECheatMode::BattleRoyale },
-        { L"Save the World", L"SpawnAIGroup", L"spawnaigroup <group>", L"spawn husks", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"DisableAI", L"disableai", L"stop the AI (toggleaispawning)", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"MakeAIsGod", L"makeaisgod", L"husks can't be hurt, toggles", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"MissionForceSuccess", L"missionforcesuccess", L"win the mission (missionforcefailure)", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"MissionForcePrimarySuccess", L"missionforceprimarysuccess 1", L"complete the main objective", ECheatMode::SaveTheWorld },
-        { L"Save the World", nullptr, L"stoptimer [on | off]", L"the mission timer stops, can't fail on time (resumetimer)", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"ClearRespawnTimer",L"clearrespawntimer", L"respawn without waiting", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"SetWorldDaysElapsed", L"worlddayselapsed <days>", L"time of day", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"SetGameDifficultyOverride", L"gamedifficultyoverride <value>", L"enemy difficulty", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"LoadMission", L"loadmission <mission>", L"load a mission", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"SendMissionEvent", L"sendmissionevent <event>", L"send a mission event", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"TeleportToMissionActor", L"teleporttomissionactor", L"to the objective", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"DumpAllActiveMissions", L"dumpallactivemissions", L"list the missions", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"SetWorldLevel", L"worldlevel <level>", L"the world level", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"ToggleIndestructibleKeep", L"indestructiblekeep", L"objective can't break", ECheatMode::SaveTheWorld },
-        { L"Save the World", L"CountPlayerBuiltBuildingActors", L"countplayerbuiltbuildingactors", L"structure count", ECheatMode::SaveTheWorld },
-        { L"Other", nullptr, L"progressquest [quest] [amount | all]", L"move a quest on (alone: list them)", ECheatMode::Both },
-        { L"Other", nullptr, L"fiendsenses", L"inspect nearby Athena AI senses and goals for your pawn", ECheatMode::BattleRoyale },
-        { L"Other", L"CheatScript", L"cheatscript <section>", L"run a list of cheats", ECheatMode::Both },
-        { L"Other", L"ListCheats", L"listcheats", L"every exec function", ECheatMode::Both },
-        { L"Other", nullptr, L"corecheats [filter | all]", L"this list (help)", ECheatMode::Both },
-    };
-
-    // One asset per item family, the name up to its rarity (WID_Assault_Auto_Athena of WID_Assault_Auto_Athena_R_Ore_T03):
-    // the rarest, then the highest tier.
-    TArray<FCheatAsset> BestOfEachFamily(const TArray<FCheatAsset>& Assets)
-    {
-        static constexpr const wchar_t* Rarities[] = { L"_C_", L"_UC_", L"_R_", L"_VR_", L"_SR_" };
-        struct FFamilyBest
-        {
-            int32_t Rarity;
-            // The name from its rarity on ("_R_Ore_T03"), compared case-sensitively for the highest tier.
-            FString Rest;
-            const FCheatAsset* Asset;
-        };
-        // Keyed by the lower-case family, sorted below as the std::map before it was.
-        TMap<FString, FFamilyBest> Families;
-        for (const FCheatAsset& Asset : Assets)
-        {
-            int32_t Split = INDEX_NONE;
-            int32_t Rarity = -1;
-            for (int32_t Index = 0; Index < static_cast<int32_t>(UE_ARRAY_COUNT(Rarities)); ++Index)
-            {
-                const int32_t Found = Asset.Name.Find(Rarities[Index], ESearchCase::CaseSensitive);
-                if (Found != INDEX_NONE && (Split == INDEX_NONE || Found < Split))
-                {
-                    Split = Found;
-                    Rarity = Index;
-                }
-            }
-            const FString FamilyKey = (Split == INDEX_NONE ? Asset.Name : Asset.Name.Left(Split)).ToLower();
-            const FString Rest = Split == INDEX_NONE ? FString() : Asset.Name.Mid(Split);
-            FFamilyBest* Known = Families.Find(FamilyKey);
-            if (!Known)
-            {
-                Families.Add(FamilyKey, { Rarity, Rest, &Asset });
-            }
-            else if (Rarity > Known->Rarity || (Rarity == Known->Rarity && FCString::Strcmp(*Rest, *Known->Rest) > 0))
-            {
-                *Known = { Rarity, Rest, &Asset };
-            }
-        }
-        Families.KeySort([](const FString& A, const FString& B) { return FCString::Strcmp(*A, *B) < 0; });
-        TArray<FCheatAsset> Result;
-        for (const auto& [Family, Best] : Families)
-        {
-            Result.Add(*Best.Asset);
-        }
-        return Result;
-    }
-
-    // The item has the gameplay tag or one under it ("Weapon.Ranged" has Weapon.Ranged.Assault).
-    bool HasTagOrChild(const UFortItemDefinition* ItemDefinition, const FString& Tag)
-    {
-        const FGameplayTagContainer& Tags = ItemDefinition->GameplayTags;
-        for (const FGameplayTag& ItemTag : Tags.GameplayTags)
-        {
-            const FString Name = ItemTag.TagName.ToString().ToLower();
-            if (Name.Equals(Tag) || Name.StartsWith(*(Tag + TEXT(".")), ESearchCase::CaseSensitive))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    int32_t FullStack(const UFortItemDefinition* ItemDefinition)
-    {
-        const int32_t MaxStackSize = ItemDefinition ? ItemDefinition->GetMaxStackSize() : 0;
-        return MaxStackSize > 0 ? MaxStackSize : 999;
-    }
-
-    // UFortCheatManager::GiveUsefulThings (1.7.2 0x7D0290, 1.8 the same list) built these paths for GiveSpecificItem,
-    // which shipping builds compiled out, and then dropped them.
-    constexpr const wchar_t* UsefulThings[] = {
-        L"/Game/Items/Ingredients/Ingredient_Twine_T01", L"/Game/Items/Ingredients/Ingredient_Ore_Alloy",
-        L"/Game/Items/Ingredients/Ingredient_Planks", L"/Game/Items/Ingredients/Ingredient_Ore_Coal",
-        L"/Game/Items/Ingredients/Ingredient_Resin", L"/Game/Items/Ingredients/Ingredient_Herbs",
-        L"/Game/Items/Ingredients/Ingredient_Nuts_Bolts", L"/Game/Items/Ingredients/Ingredient_Flowers",
-        L"/Game/Items/Ingredients/Ingredient_Bacon", L"/Game/Items/Ingredients/Ingredient_Batteries",
-        L"/Game/Items/Ingredients/Ingredient_Blastpowder", L"/Game/Items/Ingredients/Ingredient_Mechanical_Parts_T01",
-        L"/Game/Items/Ingredients/Ingredient_Duct_Tape", L"/Game/Items/Ingredients/Ingredient_Ore_Copper",
-        L"/Game/Items/Ingredients/Ingredient_Powder_T01",
-    };
 }
+
+static constexpr FCoreCheat CoreCheats[] = {
+    { L"Items", L"GiveWeapon", L"giveweapon <name> [level] [count]", L"a weapon or consumable", ECheatMode::Both },
+    { L"Items", L"GiveAmmo", L"giveammo [name] [amount]", L"ammo, your gun's without a name", ECheatMode::Both },
+    { L"Items", L"GiveTrap", L"givetrap <name> [level] [count]", L"a trap", ECheatMode::Both },
+    { L"Items", L"GiveGadget", L"givegadget <name> [level]", L"a gadget", ECheatMode::Both },
+    { L"Items", L"GiveSpecificItem", L"givespecificitem <path or name> [count] [level]", L"any item (giveitem, give)", ECheatMode::Both },
+    { L"Items", nullptr, L"spawnpickup <path or name> [count] [level]", L"drop an item as if from your inventory", ECheatMode::Both },
+    { L"Items", nullptr, L"forcedrop [slot | name | all]", L"drop the held item (or that one), even undroppable ones", ECheatMode::Both },
+    { L"Items", L"GiveResources", L"giveresources [amount]", L"wood, stone, metal (givewood...)", ECheatMode::Both },
+    { L"Items", L"GiveAllWeapons", L"giveallweapons", L"every weapon (giveallrifles...)", ECheatMode::Both },
+    { L"Items", L"GiveAllTraps", L"givealltraps [count]", L"every trap", ECheatMode::Both },
+    { L"Items", L"GiveAllConsumables", L"giveallconsumables [count]", L"every consumable", ECheatMode::BattleRoyale },
+    { L"Items", L"GiveAllIngredients", L"giveallingredients [count]", L"every ingredient", ECheatMode::SaveTheWorld },
+    { L"Items", L"GiveBluGlo", L"givebluglo [amount]", L"BluGlo", ECheatMode::SaveTheWorld },
+    { L"Items", L"GiveCheatInventory", L"givecheatinventory", L"the TestGod rifle", ECheatMode::Both },
+    { L"Items", L"GiveAthenaFullKit", L"giveathenafullkit", L"a full BR kit", ECheatMode::BattleRoyale },
+    { L"Items", L"Badass", L"badass", L"god, build free, STW weapons", ECheatMode::SaveTheWorld },
+    { L"Items", L"ListWeapons", L"listweapons", L"item names (listammo, listtraps)", ECheatMode::Both },
+    { L"Items", nullptr, L"clearequippeditem", L"remove the item you hold", ECheatMode::Both },
+    { L"Items", nullptr, L"infiniteconsumables [on | off]", L"potions, medkits, grenades aren't used up", ECheatMode::Both },
+    { L"Player", L"God", L"god", L"invulnerable, toggles", ECheatMode::Both },
+    { L"Player", nullptr, L"unlimitedhealth [on | off]", L"take no damage", ECheatMode::Both },
+    { L"Player", L"ToggleInfiniteStamina", L"infinitestamina", L"stamina never runs out, toggles", ECheatMode::SaveTheWorld },
+    { L"Player", L"Pain", L"pain <amount>", L"hurt yourself", ECheatMode::Both },
+    { L"Player", L"Fly", L"fly [speed]", L"fly (ghost: through walls; walk: stop)", ECheatMode::Both },
+    { L"Player", L"TestInfJumps", L"testinfjumps", L"jump in the air, toggles", ECheatMode::Both },
+    { L"Player", nullptr, L"speed <multiplier | reset>", L"move faster or slower", ECheatMode::Both },
+    { L"Player", nullptr, L"maxhealth <value | reset>", L"maximum health, healed to it", ECheatMode::Both },
+    { L"Player", nullptr, L"healthpercent <0-100>", L"health as a share of the maximum", ECheatMode::Both },
+    { L"Player", nullptr, L"sethealth <value>", L"your health", ECheatMode::Both },
+    { L"Player", nullptr, L"setshield <value>", L"your shield", ECheatMode::Both },
+    { L"Player", nullptr, L"setmaxshield <value | reset>", L"maximum shield", ECheatMode::Both },
+    { L"Player", nullptr, L"setscale <x> [y z] | reset", L"your size, for everyone", ECheatMode::Both },
+    { L"Player", nullptr, L"killscore <kills>", L"your kill count (kill-based cosmetics)", ECheatMode::BattleRoyale },
+    { L"Player", L"ChangeSize", L"changesize <scale>", L"your size", ECheatMode::Both },
+    { L"Player", L"BuildFree", L"buildfree", L"free building, toggles (craftfree)", ECheatMode::Both },
+    { L"Player", nullptr, L"infinitedurability [on | off]", L"items don't wear out", ECheatMode::Both },
+    { L"Player", nullptr, L"nocooldown [on | off]", L"no ability or gadget cooldowns, charges stay full", ECheatMode::Both },
+    { L"Player", L"DBNO", L"dbno", L"knock yourself down (revivefromdbno)", ECheatMode::Both },
+    { L"Player", L"RespawnPlayerServer", L"respawnplayerserver", L"respawn when dead", ECheatMode::Both },
+    { L"Player", L"BackpackSetSize", L"backpacksetsize <slots>", L"backpack size", ECheatMode::Both },
+    { L"Player", L"BuildWith", L"buildwith <wood | stone | metal> [1-3]", L"build material and level (levels: STW)", ECheatMode::Both },
+    { L"Player", nullptr, L"skin <HID or CID | reset>", L"wear a hero's or outfit's look", ECheatMode::Both },
+    { L"Player", nullptr, L"disguise <class, path or mesh> [scale]", L"become a prop or pawn (undisguise)", ECheatMode::Both },
+    { L"Player", nullptr, L"disguiseview <back | hide | normal>", L"how you see your disguise", ECheatMode::Both },
+    { L"Player", nullptr, L"dance [EID]", L"play an emote", ECheatMode::Both },
+    { L"Weapons", nullptr, L"infinitemag [on | off]", L"never reload, never run out", ECheatMode::Both },
+    { L"Weapons", nullptr, L"infiniteammo [on | off]", L"reloads never use up ammo", ECheatMode::Both },
+    { L"Weapons", nullptr, L"firerate <multiplier | reset>", L"guns fire faster", ECheatMode::Both },
+    { L"Weapons", nullptr, L"weapondamage <multiplier | reset>", L"weapons hit harder", ECheatMode::Both },
+    { L"Weapons", nullptr, L"bloom [on | off]", L"no spread (your game only)", ECheatMode::Both },
+    { L"Weapons", nullptr, L"recoil [on | off]", L"no recoil (your game only)", ECheatMode::Both },
+    { L"Weapons", nullptr, L"repair [all]", L"full durability", ECheatMode::Both },
+    { L"Movement", L"Teleport", L"teleport", L"to where you look", ECheatMode::Both },
+    { L"Movement", L"TeleportToLocation", L"teleporttolocation <x> <y> <z>", L"to a location", ECheatMode::Both },
+    { L"Movement", nullptr, L"teleportto <player>", L"next to a player", ECheatMode::Both },
+    { L"Movement", nullptr, L"bring <player | all>", L"a player to you", ECheatMode::Both },
+    { L"Movement", nullptr, L"tpactor <class or name> [n]", L"onto the nearest such actor", ECheatMode::Both },
+    { L"Movement", nullptr, L"possessplayer <player>", L"control their pawn (unpossess)", ECheatMode::Both },
+    { L"World", L"Summon", L"summon <class>", L"spawn an actor", ECheatMode::Both },
+    { L"World", nullptr, L"spawnactor <class | path | LF_name | mesh path> [scale]", L"spawn an actor, an LF_ plot or a static mesh (spawn)", ECheatMode::Both },
+    { L"World", nullptr, L"spawnbot [count]", L"Phoebe bots around you, 50 at most (bot; 11.00+)", ECheatMode::BattleRoyale },
+    { L"World", nullptr, L"copytargetpath [class | mesh | name]", L"copy what you look at", ECheatMode::Both },
+    { L"World", L"Slomo", L"slomo <speed>", L"game speed, for everyone", ECheatMode::Both },
+    { L"World", L"DestroyTarget", L"destroytarget", L"destroy what you look at", ECheatMode::Both },
+    { L"World", L"DamageTarget", L"damagetarget <amount>", L"damage what you look at", ECheatMode::Both },
+    { L"World", L"DestroyAll", L"destroyall <class>", L"destroy every actor of a class", ECheatMode::Both },
+    { L"World", L"DestroyPawns", L"destroypawns <class>", L"destroy every pawn of a class", ECheatMode::Both },
+    { L"World", L"MakeGods", L"makegods <class>", L"pawns of a class can't be hurt, toggles", ECheatMode::Both },
+    { L"World", L"MakeBuildingActorsGod", L"makebuildingactorsgod", L"buildings can't be damaged, toggles", ECheatMode::Both },
+    { L"World", L"KillPawns", L"killpawns [class]", L"kill every pawn", ECheatMode::Both },
+    { L"World", L"SimulateLoot", L"simulateloot <group> <tier> <level>", L"roll a loot group", ECheatMode::Both },
+    { L"Storm", L"SetSafeZoneLocationToPlayer", L"safezonelocationtoplayer", L"storm closes on you", ECheatMode::BattleRoyale },
+    { L"Storm", L"SetSafeZoneRadius", L"safezoneradius <radius>", L"storm circle radius", ECheatMode::BattleRoyale },
+    { L"Save the World", L"SpawnAIGroup", L"spawnaigroup <group>", L"spawn husks", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"DisableAI", L"disableai", L"stop the AI (toggleaispawning)", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"MakeAIsGod", L"makeaisgod", L"husks can't be hurt, toggles", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"MissionForceSuccess", L"missionforcesuccess", L"win the mission (missionforcefailure)", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"MissionForcePrimarySuccess", L"missionforceprimarysuccess 1", L"complete the main objective", ECheatMode::SaveTheWorld },
+    { L"Save the World", nullptr, L"stoptimer [on | off]", L"the mission timer stops, can't fail on time (resumetimer)", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"ClearRespawnTimer",L"clearrespawntimer", L"respawn without waiting", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"SetWorldDaysElapsed", L"worlddayselapsed <days>", L"time of day", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"SetGameDifficultyOverride", L"gamedifficultyoverride <value>", L"enemy difficulty", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"LoadMission", L"loadmission <mission>", L"load a mission", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"SendMissionEvent", L"sendmissionevent <event>", L"send a mission event", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"TeleportToMissionActor", L"teleporttomissionactor", L"to the objective", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"DumpAllActiveMissions", L"dumpallactivemissions", L"list the missions", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"SetWorldLevel", L"worldlevel <level>", L"the world level", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"ToggleIndestructibleKeep", L"indestructiblekeep", L"objective can't break", ECheatMode::SaveTheWorld },
+    { L"Save the World", L"CountPlayerBuiltBuildingActors", L"countplayerbuiltbuildingactors", L"structure count", ECheatMode::SaveTheWorld },
+    { L"Other", nullptr, L"progressquest [quest] [amount | all]", L"move a quest on (alone: list them)", ECheatMode::Both },
+    { L"Other", nullptr, L"fiendsenses", L"inspect nearby Athena AI senses and goals for your pawn", ECheatMode::BattleRoyale },
+    { L"Other", L"CheatScript", L"cheatscript <section>", L"run a list of cheats", ECheatMode::Both },
+    { L"Other", L"ListCheats", L"listcheats", L"every exec function", ECheatMode::Both },
+    { L"Other", nullptr, L"corecheats [filter | all]", L"this list (help)", ECheatMode::Both },
+};
+
+// One asset per item family, the name up to its rarity (WID_Assault_Auto_Athena of WID_Assault_Auto_Athena_R_Ore_T03):
+// the rarest, then the highest tier.
+static TArray<FCheatAsset> BestOfEachFamily(const TArray<FCheatAsset>& Assets)
+{
+    static constexpr const wchar_t* Rarities[] = { L"_C_", L"_UC_", L"_R_", L"_VR_", L"_SR_" };
+    struct FFamilyBest
+    {
+        int32_t Rarity;
+        // The name from its rarity on ("_R_Ore_T03"), compared case-sensitively for the highest tier.
+        FString Rest;
+        const FCheatAsset* Asset;
+    };
+    // Keyed by the lower-case family, sorted below as the std::map before it was.
+    TMap<FString, FFamilyBest> Families;
+    for (const FCheatAsset& Asset : Assets)
+    {
+        int32_t Split = INDEX_NONE;
+        int32_t Rarity = -1;
+        for (int32_t Index = 0; Index < static_cast<int32_t>(UE_ARRAY_COUNT(Rarities)); ++Index)
+        {
+            const int32_t Found = Asset.Name.Find(Rarities[Index], ESearchCase::CaseSensitive);
+            if (Found != INDEX_NONE && (Split == INDEX_NONE || Found < Split))
+            {
+                Split = Found;
+                Rarity = Index;
+            }
+        }
+        const FString FamilyKey = (Split == INDEX_NONE ? Asset.Name : Asset.Name.Left(Split)).ToLower();
+        const FString Rest = Split == INDEX_NONE ? FString() : Asset.Name.Mid(Split);
+        FFamilyBest* Known = Families.Find(FamilyKey);
+        if (!Known)
+        {
+            Families.Add(FamilyKey, { Rarity, Rest, &Asset });
+        }
+        else if (Rarity > Known->Rarity || (Rarity == Known->Rarity && FCString::Strcmp(*Rest, *Known->Rest) > 0))
+        {
+            *Known = { Rarity, Rest, &Asset };
+        }
+    }
+    Families.KeySort([](const FString& A, const FString& B) { return FCString::Strcmp(*A, *B) < 0; });
+    TArray<FCheatAsset> Result;
+    for (const auto& [Family, Best] : Families)
+    {
+        Result.Add(*Best.Asset);
+    }
+    return Result;
+}
+
+// The item has the gameplay tag or one under it ("Weapon.Ranged" has Weapon.Ranged.Assault).
+static bool HasTagOrChild(const UFortItemDefinition* ItemDefinition, const FString& Tag)
+{
+    const FGameplayTagContainer& Tags = ItemDefinition->GameplayTags;
+    for (const FGameplayTag& ItemTag : Tags.GameplayTags)
+    {
+        const FString Name = ItemTag.TagName.ToString().ToLower();
+        if (Name.Equals(Tag) || Name.StartsWith(*(Tag + TEXT(".")), ESearchCase::CaseSensitive))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int32_t FullStack(const UFortItemDefinition* ItemDefinition)
+{
+    const int32_t MaxStackSize = ItemDefinition ? ItemDefinition->GetMaxStackSize() : 0;
+    return MaxStackSize > 0 ? MaxStackSize : 999;
+}
+
+// UFortCheatManager::GiveUsefulThings (1.7.2 0x7D0290, 1.8 the same list) built these paths for GiveSpecificItem,
+// which shipping builds compiled out, and then dropped them.
+static constexpr const wchar_t* UsefulThings[] = {
+    L"/Game/Items/Ingredients/Ingredient_Twine_T01", L"/Game/Items/Ingredients/Ingredient_Ore_Alloy",
+    L"/Game/Items/Ingredients/Ingredient_Planks", L"/Game/Items/Ingredients/Ingredient_Ore_Coal",
+    L"/Game/Items/Ingredients/Ingredient_Resin", L"/Game/Items/Ingredients/Ingredient_Herbs",
+    L"/Game/Items/Ingredients/Ingredient_Nuts_Bolts", L"/Game/Items/Ingredients/Ingredient_Flowers",
+    L"/Game/Items/Ingredients/Ingredient_Bacon", L"/Game/Items/Ingredients/Ingredient_Batteries",
+    L"/Game/Items/Ingredients/Ingredient_Blastpowder", L"/Game/Items/Ingredients/Ingredient_Mechanical_Parts_T01",
+    L"/Game/Items/Ingredients/Ingredient_Duct_Tape", L"/Game/Items/Ingredients/Ingredient_Ore_Copper",
+    L"/Game/Items/Ingredients/Ingredient_Powder_T01",
+};
 
 UClass* UFortCheatManager::FindActorClass(const FString& Query)
 {
@@ -1005,36 +1011,36 @@ namespace
         int32_t Count;
         int32_t Level;
     };
+}
 
-    FItemArguments ParseItemArguments(const FString& Arguments)
+static FItemArguments ParseItemArguments(const FString& Arguments)
+{
+    TArray<FString> Words = SplitWords(Arguments);
+    TArray<int32_t> Numbers;
+    while (Words.Num() > 1 && Numbers.Num() < 2)
     {
-        TArray<FString> Words = SplitWords(Arguments);
-        TArray<int32_t> Numbers;
-        while (Words.Num() > 1 && Numbers.Num() < 2)
+        wchar_t* End = nullptr;
+        const int32_t Parsed = FCString::Strtoi(*Words.Last(), &End, 10);
+        if (!End || End == *Words.Last() || *End != L'\0')
         {
-            wchar_t* End = nullptr;
-            const int32_t Parsed = FCString::Strtoi(*Words.Last(), &End, 10);
-            if (!End || End == *Words.Last() || *End != L'\0')
-            {
-                break;
-            }
-            Numbers.Insert(FMath::Clamp(Parsed, 0, 1000000), 0);
-            Words.Pop();
+            break;
         }
-        FString Name;
-        for (const FString& Word : Words)
-        {
-            Name += (Name.IsEmpty() ? TEXT("") : TEXT(" ")) + Word;
-        }
-        return { Name, Numbers.Num() > 0 ? Numbers[0] : 0, Numbers.Num() > 1 ? Numbers[1] : 0 };
+        Numbers.Insert(FMath::Clamp(Parsed, 0, 1000000), 0);
+        Words.Pop();
     }
+    FString Name;
+    for (const FString& Word : Words)
+    {
+        Name += (Name.IsEmpty() ? TEXT("") : TEXT(" ")) + Word;
+    }
+    return { Name, Numbers.Num() > 0 ? Numbers[0] : 0, Numbers.Num() > 1 ? Numbers[1] : 0 };
+}
 
-    // Every primary asset type an item is listed under (DefaultGame.ini's PrimaryAssetTypesToScan). Made on use: TArray
-    // allocates with the game's FMalloc, which 1.1-1.9 don't have yet when Core.dll loads.
-    TArray<const wchar_t*> AnyItemTypes()
-    {
-        return { L"Weapon", L"Ammo", L"Trap", L"Gadget", L"Ingredient", L"Food", L"WorldItem" };
-    }
+// Every primary asset type an item is listed under (DefaultGame.ini's PrimaryAssetTypesToScan). Made on use: TArray
+// allocates with the game's FMalloc, which 1.1-1.9 don't have yet when Core.dll loads.
+static TArray<const wchar_t*> AnyItemTypes()
+{
+    return { L"Weapon", L"Ammo", L"Trap", L"Gadget", L"Ingredient", L"Food", L"WorldItem" };
 }
 
 void UFortCheatManager::GiveItem(const FString& Arguments)
@@ -2167,259 +2173,256 @@ void UFortCheatManager::SpawnActor(const FString& Arguments)
 }
 
 #if WITH_SERVER_CODE
-namespace
+// A member the build reflects by this name with this property type, else null: fiendsenses reads nothing unreflected.
+static UProperty* FindReflected(const UStruct* Owner, const wchar_t* Name, EClassCastFlags CastFlag)
 {
-    // A member the build reflects by this name with this property type, else null: fiendsenses reads nothing unreflected.
-    UProperty* FindReflected(const UStruct* Owner, const wchar_t* Name, EClassCastFlags CastFlag)
-    {
-        UProperty* Property = Owner ? Owner->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && Property->GetClass()->HasAnyCastFlag(CastFlag) ? Property : nullptr;
-    }
+    UProperty* Property = Owner ? Owner->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(CastFlag) ? Property : nullptr;
+}
 
-    FString DescribeFloat(const UStruct* Owner, const void* Container, const wchar_t* Name)
-    {
-        UProperty* Property = FindReflected(Owner, Name, CASTCLASS_UFloatProperty);
-        return Property ? FString::Printf(TEXT("%.1f"), *Property->ContainerPtrToValuePtr<float>(Container)) : FString(TEXT("?"));
-    }
+static FString DescribeFloat(const UStruct* Owner, const void* Container, const wchar_t* Name)
+{
+    UProperty* Property = FindReflected(Owner, Name, CASTCLASS_UFloatProperty);
+    return Property ? FString::Printf(TEXT("%.1f"), *Property->ContainerPtrToValuePtr<float>(Container)) : FString(TEXT("?"));
+}
 
-    FString DescribeVector(const UStruct* Owner, const void* Container, const wchar_t* Name)
+static FString DescribeVector(const UStruct* Owner, const void* Container, const wchar_t* Name)
+{
+    UProperty* Property = FindReflected(Owner, Name, CASTCLASS_UStructProperty);
+    if (!Property || Property->ElementSize != static_cast<int32_t>(sizeof(FVector)))
     {
-        UProperty* Property = FindReflected(Owner, Name, CASTCLASS_UStructProperty);
-        if (!Property || Property->ElementSize != static_cast<int32_t>(sizeof(FVector)))
+        return TEXT("?");
+    }
+    const FVector& Value = *Property->ContainerPtrToValuePtr<FVector>(Container);
+    return FString::Printf(TEXT("(%.0f, %.0f, %.0f)"), Value.X, Value.Y, Value.Z);
+}
+
+static FString DescribeBool(const UStruct* Owner, const void* Container, const wchar_t* Name)
+{
+    UBoolProperty* Property = static_cast<UBoolProperty*>(FindReflected(Owner, Name, CASTCLASS_UBoolProperty));
+    return !Property ? FString(TEXT("?")) : Property->GetPropertyValue_InContainer(Container) ? FString(TEXT("yes")) : FString(TEXT("no"));
+}
+
+// A config's FAISenseAffiliationFilter: the bDetect* flags that are set.
+static FString DescribeAffiliation(const UStruct* Owner, const void* Container)
+{
+    UProperty* Property = FindReflected(Owner, L"DetectionByAffiliation", CASTCLASS_UStructProperty);
+    if (!Property)
+    {
+        return TEXT("?");
+    }
+    const void* Filter = Property->ContainerPtrToValuePtr<void>(Container);
+    FString Flags;
+    for (TFieldIterator<UBoolProperty> It(static_cast<UStructProperty*>(Property)->Struct); It; ++It)
+    {
+        if (It->GetPropertyValue_InContainer(Filter))
         {
-            return TEXT("?");
+            Flags += (Flags.IsEmpty() ? FString() : FString(TEXT("+"))) + It->GetName();
         }
-        const FVector& Value = *Property->ContainerPtrToValuePtr<FVector>(Container);
-        return FString::Printf(TEXT("(%.0f, %.0f, %.0f)"), Value.X, Value.Y, Value.Z);
     }
+    return Flags.IsEmpty() ? FString(TEXT("none")) : Flags;
+}
 
-    FString DescribeBool(const UStruct* Owner, const void* Container, const wchar_t* Name)
+static TArray<UObject*>* GetSensesConfig(UObject* Perception)
+{
+    UArrayProperty* Array = static_cast<UArrayProperty*>(Perception ? FindReflected(Perception->GetClass(), L"SensesConfig", CASTCLASS_UArrayProperty) : nullptr);
+    return Array && Cast<UObjectProperty>(Array->Inner) ? Array->ContainerPtrToValuePtr<TArray<UObject*>>(Perception) : nullptr;
+}
+
+// The player's movement as the footstep manager (9.30 CL-7095426 0xED69F0) reads it: CharacterMovement's Velocity
+// (a vehicle's instead while in one) scales the noise's range, no noise at zero speed; crouching scales it down.
+static FString DescribePlayerMotion(APawn* Player)
+{
+    ACharacter* Character = Cast<ACharacter>(Player);
+    UCharacterMovementComponent* Movement = Character ? Character->CharacterMovement : nullptr;
+    if (!Movement)
     {
-        UBoolProperty* Property = static_cast<UBoolProperty*>(FindReflected(Owner, Name, CASTCLASS_UBoolProperty));
-        return !Property ? FString(TEXT("?")) : Property->GetPropertyValue_InContainer(Container) ? FString(TEXT("yes")) : FString(TEXT("no"));
+        return TEXT("no character movement");
     }
+    Reflection::FParams Crouching(Movement->FindFunction(FName(L"IsCrouching", FNAME_Find)));
+    const FString Crouched = !Crouching.Call(Movement) ? FString(TEXT("?")) : Crouching.Take<bool>(L"ReturnValue") ? FString(TEXT("yes")) : FString(TEXT("no"));
+    const FVector Velocity = Movement->Velocity;
+    return FString::Printf(TEXT("speed %.0f cm/s (velocity %.0f, %.0f, %.0f), movement mode %d, crouching %s"),
+        Velocity.Size(), Velocity.X, Velocity.Y, Velocity.Z, static_cast<int32_t>(Movement->MovementMode), *Crouched);
+}
 
-    // A config's FAISenseAffiliationFilter: the bDetect* flags that are set.
-    FString DescribeAffiliation(const UStruct* Owner, const void* Container)
+// The world's hearing senses (UAISystem::PerceptionSystem's Senses). The footstep manager queues the players'
+// footsteps in NoiseEvents (9.30 RegisterEventsBatch 0x36811A0) and UAISense_Hearing::Update (0x36839B0) delivers
+// them to the listeners in range and affiliation, then empties the queue. A queue that keeps growing between samples
+// means the sense isn't updating; an entry from the player is a footstep made since the last update.
+static FString DescribeHearingSenses(APawn* Player)
+{
+    UWorld* World = Player->GetWorld();
+    UObject* AISystem = World ? reinterpret_cast<UObject*>(World->GetAISystem()) : nullptr;
+    UProperty* SystemProperty = AISystem ? FindReflected(AISystem->GetClass(), L"PerceptionSystem", CASTCLASS_UObjectProperty) : nullptr;
+    UObject* System = SystemProperty ? *SystemProperty->ContainerPtrToValuePtr<UObject*>(AISystem) : nullptr;
+    UArrayProperty* SensesProperty = System ? static_cast<UArrayProperty*>(FindReflected(System->GetClass(), L"Senses", CASTCLASS_UArrayProperty)) : nullptr;
+    UClass* HearingClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AISense_Hearing");
+    if (!SensesProperty || !Cast<UObjectProperty>(SensesProperty->Inner) || !HearingClass)
     {
-        UProperty* Property = FindReflected(Owner, L"DetectionByAffiliation", CASTCLASS_UStructProperty);
-        if (!Property)
+        return TEXT(" no AI perception system");
+    }
+    FString Result;
+    for (UObject* Sense : *SensesProperty->ContainerPtrToValuePtr<TArray<UObject*>>(System))
+    {
+        if (!Sense || !Sense->IsA(HearingClass))
         {
-            return TEXT("?");
+            continue;
         }
-        const void* Filter = Property->ContainerPtrToValuePtr<void>(Container);
-        FString Flags;
-        for (TFieldIterator<UBoolProperty> It(static_cast<UStructProperty*>(Property)->Struct); It; ++It)
+        UArrayProperty* EventsProperty = static_cast<UArrayProperty*>(FindReflected(Sense->GetClass(), L"NoiseEvents", CASTCLASS_UArrayProperty));
+        UStructProperty* EventProperty = EventsProperty ? Cast<UStructProperty>(EventsProperty->Inner) : nullptr;
+        if (!EventProperty)
         {
-            if (It->GetPropertyValue_InContainer(Filter))
+            Result += FString::Printf(TEXT(" %s (noise queue unavailable)"), *Sense->GetName());
+            continue;
+        }
+        const UScriptStruct* Event = EventProperty->Struct;
+        UProperty* Instigator = FindReflected(Event, L"Instigator", CASTCLASS_UObjectProperty);
+        const FScriptArray& Events = *EventsProperty->ContainerPtrToValuePtr<FScriptArray>(Sense);
+        int32_t FromPlayer = 0;
+        FString Last;
+        for (int32_t Index = 0; Index < Events.Num(); ++Index)
+        {
+            const uint8_t* Entry = static_cast<const uint8_t*>(Events.GetData()) + static_cast<size_t>(Index) * EventProperty->ElementSize;
+            if (Instigator && *Instigator->ContainerPtrToValuePtr<UObject*>(Entry) == Player)
             {
-                Flags += (Flags.IsEmpty() ? FString() : FString(TEXT("+"))) + It->GetName();
+                ++FromPlayer;
+                Last = FString::Printf(TEXT(", newest loudness %s, max range %s, at %s"), *DescribeFloat(Event, Entry, L"Loudness"),
+                    *DescribeFloat(Event, Entry, L"MaxRange"), *DescribeVector(Event, Entry, L"NoiseLocation"));
             }
         }
-        return Flags.IsEmpty() ? FString(TEXT("none")) : Flags;
+        Result += FString::Printf(TEXT(" %s: %d noise events queued, %d from the player%s"), *Sense->GetName(), Events.Num(), FromPlayer, *Last);
+    }
+    return Result.IsEmpty() ? FString(TEXT(" no hearing sense registered")) : Result;
+}
+
+// The listener's config objects. The perception mode (9.30 UFortAIPerceptionComponent 0xF221F0: 1 dormant,
+// 2 alert) writes SightRadius, PeripheralVisionAngleDegrees, AutoSuccessRangeFromLastSeenLocation, HearingRange and
+// LoSHearingRange into them from the pawn's stats row, so they show the mode the Fiend is in.
+static FString DescribeSenseConfigs(UObject* Perception)
+{
+    TArray<UObject*>* Configs = GetSensesConfig(Perception);
+    if (!Configs)
+    {
+        return TEXT(" unavailable");
+    }
+    FString Result;
+    for (UObject* Config : *Configs)
+    {
+        if (!Config)
+        {
+            continue;
+        }
+        const UClass* Class = Config->GetClass();
+        Result += FString::Printf(TEXT(" %s[max age %s, starts enabled %s"), *Class->GetName(), *DescribeFloat(Class, Config, L"MaxAge"),
+            *DescribeBool(Class, Config, L"bStartsEnabled"));
+        for (const wchar_t* Name : { L"SightRadius", L"LoseSightRadius", L"PeripheralVisionAngleDegrees", L"AutoSuccessRangeFromLastSeenLocation", L"HearingRange", L"LoSHearingRange" })
+        {
+            if (FindReflected(Class, Name, CASTCLASS_UFloatProperty))
+            {
+                Result += FString::Printf(TEXT(", %s %s"), Name, *DescribeFloat(Class, Config, Name));
+            }
+        }
+        Result += FString::Printf(TEXT(", detects %s]"), *DescribeAffiliation(Class, Config));
+    }
+    return Result.IsEmpty() ? FString(TEXT(" none")) : Result;
+}
+
+// The player's record in this listener (UAIPerceptionComponent::GetActorsPerception): the last stimulus each sense
+// gave from it, named by UAIPerceptionSystem::GetSenseClassForStimulus. No record: no sense ever delivered the player.
+static FString DescribePlayerStimuli(UObject* Perception, APawn* Player)
+{
+    UFunction* Query = Perception ? Perception->FindFunction(FName(L"GetActorsPerception", FNAME_Find)) : nullptr;
+    UStructProperty* InfoProperty = static_cast<UStructProperty*>(FindReflected(Query, L"Info", CASTCLASS_UStructProperty));
+    UClass* SystemClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIPerceptionSystem");
+    UObject* System = SystemClass ? SystemClass->GetDefaultObject() : nullptr;
+    UFunction* SenseOf = System ? System->FindFunction(FName(L"GetSenseClassForStimulus", FNAME_Find)) : nullptr;
+    UClass* HearingClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AISense_Hearing");
+    if (!InfoProperty || !FindReflected(Query, L"Actor", CASTCLASS_UObjectProperty))
+    {
+        return TEXT(" unavailable");
+    }
+    Reflection::FParams Params(Query, true);
+    if (!Params.Set(L"Actor", static_cast<AActor*>(Player)) || !Params.Call(Perception))
+    {
+        return TEXT(" unavailable");
+    }
+    if (!Params.Take<bool>(L"ReturnValue"))
+    {
+        return TEXT(" no record of the player (no sense ever delivered a stimulus from it)");
     }
 
-    TArray<UObject*>* GetSensesConfig(UObject* Perception)
+    const void* Info = Params.GetAddress(L"Info");
+    const UScriptStruct* InfoStruct = InfoProperty->Struct;
+    UArrayProperty* StimuliProperty = static_cast<UArrayProperty*>(FindReflected(InfoStruct, L"LastSensedStimuli", CASTCLASS_UArrayProperty));
+    UStructProperty* StimulusProperty = StimuliProperty ? Cast<UStructProperty>(StimuliProperty->Inner) : nullptr;
+    if (!Info || !StimulusProperty)
     {
-        UArrayProperty* Array = static_cast<UArrayProperty*>(Perception ? FindReflected(Perception->GetClass(), L"SensesConfig", CASTCLASS_UArrayProperty) : nullptr);
-        return Array && Cast<UObjectProperty>(Array->Inner) ? Array->ContainerPtrToValuePtr<TArray<UObject*>>(Perception) : nullptr;
+        return TEXT(" stimuli unavailable");
+    }
+    const UScriptStruct* Stimulus = StimulusProperty->Struct;
+    UProperty* Strength = FindReflected(Stimulus, L"Strength", CASTCLASS_UFloatProperty);
+    const FScriptArray& Stimuli = *StimuliProperty->ContainerPtrToValuePtr<FScriptArray>(Info);
+    FString Result = FString::Printf(TEXT(" hostile %s;"), *DescribeBool(InfoStruct, Info, L"bIsHostile"));
+    bool bHearing = false;
+    for (int32_t Index = 0; Index < Stimuli.Num(); ++Index)
+    {
+        const uint8_t* Entry = static_cast<const uint8_t*>(Stimuli.GetData()) + static_cast<size_t>(Index) * StimulusProperty->ElementSize;
+        UClass* Sense = nullptr;
+        if (SenseOf)
+        {
+            Reflection::FParams SenseParams(SenseOf, true);
+            if (SenseParams.Set(L"WorldContextObject", static_cast<UObject*>(Player)) && SenseParams.CopyStruct(L"Stimulus", Entry) && SenseParams.Call(System))
+            {
+                Sense = SenseParams.Take<UClass*>(L"ReturnValue");
+            }
+        }
+        // A sense ID that never gave a stimulus keeps FAIStimulus's defaults: no sense, strength -1.
+        if (!Sense && (!Strength || *Strength->ContainerPtrToValuePtr<float>(Entry) < 0.f))
+        {
+            continue;
+        }
+        bHearing |= Sense && HearingClass && Sense->IsChildOf(HearingClass);
+        Result += FString::Printf(TEXT(" %s[age %s of %s, sensed %s, strength %s, at %s, listener at %s]"),
+            Sense ? *Sense->GetName() : *FString::Printf(TEXT("sense #%d"), Index), *DescribeFloat(Stimulus, Entry, L"Age"),
+            *DescribeFloat(Stimulus, Entry, L"ExpirationAge"), *DescribeBool(Stimulus, Entry, L"bSuccessfullySensed"),
+            *DescribeFloat(Stimulus, Entry, L"Strength"), *DescribeVector(Stimulus, Entry, L"StimulusLocation"),
+            *DescribeVector(Stimulus, Entry, L"ReceiverLocation"));
+    }
+    if (!bHearing)
+    {
+        Result += TEXT(" no hearing stimulus from the player");
+    }
+    return Result;
+}
+
+static FString DescribePerceivedPlayer(UObject* Perception, APawn* Player)
+{
+    UFunction* Query = Perception ? Perception->FindFunction(FName(L"GetCurrentlyPerceivedActors", FNAME_Find)) : nullptr;
+    TArray<UObject*>* Configs = GetSensesConfig(Perception);
+    if (!Configs || !Query)
+    {
+        return TEXT("sense query unavailable");
     }
 
-    // The player's movement as the footstep manager (9.30 CL-7095426 0xED69F0) reads it: CharacterMovement's Velocity
-    // (a vehicle's instead while in one) scales the noise's range, no noise at zero speed; crouching scales it down.
-    FString DescribePlayerMotion(APawn* Player)
+    // The hearing implementation in Mash is Athena-specific. Ask for the class each live config uses.
+    FString Senses;
+    for (UObject* Config : *Configs)
     {
-        ACharacter* Character = Cast<ACharacter>(Player);
-        UCharacterMovementComponent* Movement = Character ? Character->CharacterMovement : nullptr;
-        if (!Movement)
+        UProperty* Impl = Config ? Config->GetClass()->FindPropertyByName(FName(L"Implementation", FNAME_Find)) : nullptr;
+        if (!Cast<UObjectProperty>(Impl))
         {
-            return TEXT("no character movement");
+            continue;
         }
-        Reflection::FParams Crouching(Movement->FindFunction(FName(L"IsCrouching", FNAME_Find)));
-        const FString Crouched = !Crouching.Call(Movement) ? FString(TEXT("?")) : Crouching.Take<bool>(L"ReturnValue") ? FString(TEXT("yes")) : FString(TEXT("no"));
-        const FVector Velocity = Movement->Velocity;
-        return FString::Printf(TEXT("speed %.0f cm/s (velocity %.0f, %.0f, %.0f), movement mode %d, crouching %s"),
-            Velocity.Size(), Velocity.X, Velocity.Y, Velocity.Z, static_cast<int32_t>(Movement->MovementMode), *Crouched);
-    }
-
-    // The world's hearing senses (UAISystem::PerceptionSystem's Senses). The footstep manager queues the players'
-    // footsteps in NoiseEvents (9.30 RegisterEventsBatch 0x36811A0) and UAISense_Hearing::Update (0x36839B0) delivers
-    // them to the listeners in range and affiliation, then empties the queue. A queue that keeps growing between samples
-    // means the sense isn't updating; an entry from the player is a footstep made since the last update.
-    FString DescribeHearingSenses(APawn* Player)
-    {
-        UWorld* World = Player->GetWorld();
-        UObject* AISystem = World ? reinterpret_cast<UObject*>(World->GetAISystem()) : nullptr;
-        UProperty* SystemProperty = AISystem ? FindReflected(AISystem->GetClass(), L"PerceptionSystem", CASTCLASS_UObjectProperty) : nullptr;
-        UObject* System = SystemProperty ? *SystemProperty->ContainerPtrToValuePtr<UObject*>(AISystem) : nullptr;
-        UArrayProperty* SensesProperty = System ? static_cast<UArrayProperty*>(FindReflected(System->GetClass(), L"Senses", CASTCLASS_UArrayProperty)) : nullptr;
-        UClass* HearingClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AISense_Hearing");
-        if (!SensesProperty || !Cast<UObjectProperty>(SensesProperty->Inner) || !HearingClass)
-        {
-            return TEXT(" no AI perception system");
-        }
-        FString Result;
-        for (UObject* Sense : *SensesProperty->ContainerPtrToValuePtr<TArray<UObject*>>(System))
-        {
-            if (!Sense || !Sense->IsA(HearingClass))
-            {
-                continue;
-            }
-            UArrayProperty* EventsProperty = static_cast<UArrayProperty*>(FindReflected(Sense->GetClass(), L"NoiseEvents", CASTCLASS_UArrayProperty));
-            UStructProperty* EventProperty = EventsProperty ? Cast<UStructProperty>(EventsProperty->Inner) : nullptr;
-            if (!EventProperty)
-            {
-                Result += FString::Printf(TEXT(" %s (noise queue unavailable)"), *Sense->GetName());
-                continue;
-            }
-            const UScriptStruct* Event = EventProperty->Struct;
-            UProperty* Instigator = FindReflected(Event, L"Instigator", CASTCLASS_UObjectProperty);
-            const FScriptArray& Events = *EventsProperty->ContainerPtrToValuePtr<FScriptArray>(Sense);
-            int32_t FromPlayer = 0;
-            FString Last;
-            for (int32_t Index = 0; Index < Events.Num(); ++Index)
-            {
-                const uint8_t* Entry = static_cast<const uint8_t*>(Events.GetData()) + static_cast<size_t>(Index) * EventProperty->ElementSize;
-                if (Instigator && *Instigator->ContainerPtrToValuePtr<UObject*>(Entry) == Player)
-                {
-                    ++FromPlayer;
-                    Last = FString::Printf(TEXT(", newest loudness %s, max range %s, at %s"), *DescribeFloat(Event, Entry, L"Loudness"),
-                        *DescribeFloat(Event, Entry, L"MaxRange"), *DescribeVector(Event, Entry, L"NoiseLocation"));
-                }
-            }
-            Result += FString::Printf(TEXT(" %s: %d noise events queued, %d from the player%s"), *Sense->GetName(), Events.Num(), FromPlayer, *Last);
-        }
-        return Result.IsEmpty() ? FString(TEXT(" no hearing sense registered")) : Result;
-    }
-
-    // The listener's config objects. The perception mode (9.30 UFortAIPerceptionComponent 0xF221F0: 1 dormant,
-    // 2 alert) writes SightRadius, PeripheralVisionAngleDegrees, AutoSuccessRangeFromLastSeenLocation, HearingRange and
-    // LoSHearingRange into them from the pawn's stats row, so they show the mode the Fiend is in.
-    FString DescribeSenseConfigs(UObject* Perception)
-    {
-        TArray<UObject*>* Configs = GetSensesConfig(Perception);
-        if (!Configs)
-        {
-            return TEXT(" unavailable");
-        }
-        FString Result;
-        for (UObject* Config : *Configs)
-        {
-            if (!Config)
-            {
-                continue;
-            }
-            const UClass* Class = Config->GetClass();
-            Result += FString::Printf(TEXT(" %s[max age %s, starts enabled %s"), *Class->GetName(), *DescribeFloat(Class, Config, L"MaxAge"),
-                *DescribeBool(Class, Config, L"bStartsEnabled"));
-            for (const wchar_t* Name : { L"SightRadius", L"LoseSightRadius", L"PeripheralVisionAngleDegrees", L"AutoSuccessRangeFromLastSeenLocation", L"HearingRange", L"LoSHearingRange" })
-            {
-                if (FindReflected(Class, Name, CASTCLASS_UFloatProperty))
-                {
-                    Result += FString::Printf(TEXT(", %s %s"), Name, *DescribeFloat(Class, Config, Name));
-                }
-            }
-            Result += FString::Printf(TEXT(", detects %s]"), *DescribeAffiliation(Class, Config));
-        }
-        return Result.IsEmpty() ? FString(TEXT(" none")) : Result;
-    }
-
-    // The player's record in this listener (UAIPerceptionComponent::GetActorsPerception): the last stimulus each sense
-    // gave from it, named by UAIPerceptionSystem::GetSenseClassForStimulus. No record: no sense ever delivered the player.
-    FString DescribePlayerStimuli(UObject* Perception, APawn* Player)
-    {
-        UFunction* Query = Perception ? Perception->FindFunction(FName(L"GetActorsPerception", FNAME_Find)) : nullptr;
-        UStructProperty* InfoProperty = static_cast<UStructProperty*>(FindReflected(Query, L"Info", CASTCLASS_UStructProperty));
-        UClass* SystemClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIPerceptionSystem");
-        UObject* System = SystemClass ? SystemClass->GetDefaultObject() : nullptr;
-        UFunction* SenseOf = System ? System->FindFunction(FName(L"GetSenseClassForStimulus", FNAME_Find)) : nullptr;
-        UClass* HearingClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AISense_Hearing");
-        if (!InfoProperty || !FindReflected(Query, L"Actor", CASTCLASS_UObjectProperty))
-        {
-            return TEXT(" unavailable");
-        }
+        UClass* Sense = *Impl->ContainerPtrToValuePtr<UClass*>(Config);
         Reflection::FParams Params(Query, true);
-        if (!Params.Set(L"Actor", static_cast<AActor*>(Player)) || !Params.Call(Perception))
+        if (Sense && Params.Has(L"OutActors") && Params.Set(L"SenseToUse", Sense) && Params.Call(Perception))
         {
-            return TEXT(" unavailable");
+            const auto* Actors = Params.Get<TArray<AActor*>>(L"OutActors");
+            Senses += FString::Printf(TEXT(" %s=%s"), *Sense->GetName(), !Actors ? TEXT("?") : Actors->Contains(Player) ? TEXT("yes") : TEXT("no"));
         }
-        if (!Params.Take<bool>(L"ReturnValue"))
-        {
-            return TEXT(" no record of the player (no sense ever delivered a stimulus from it)");
-        }
-
-        const void* Info = Params.GetAddress(L"Info");
-        const UScriptStruct* InfoStruct = InfoProperty->Struct;
-        UArrayProperty* StimuliProperty = static_cast<UArrayProperty*>(FindReflected(InfoStruct, L"LastSensedStimuli", CASTCLASS_UArrayProperty));
-        UStructProperty* StimulusProperty = StimuliProperty ? Cast<UStructProperty>(StimuliProperty->Inner) : nullptr;
-        if (!Info || !StimulusProperty)
-        {
-            return TEXT(" stimuli unavailable");
-        }
-        const UScriptStruct* Stimulus = StimulusProperty->Struct;
-        UProperty* Strength = FindReflected(Stimulus, L"Strength", CASTCLASS_UFloatProperty);
-        const FScriptArray& Stimuli = *StimuliProperty->ContainerPtrToValuePtr<FScriptArray>(Info);
-        FString Result = FString::Printf(TEXT(" hostile %s;"), *DescribeBool(InfoStruct, Info, L"bIsHostile"));
-        bool bHearing = false;
-        for (int32_t Index = 0; Index < Stimuli.Num(); ++Index)
-        {
-            const uint8_t* Entry = static_cast<const uint8_t*>(Stimuli.GetData()) + static_cast<size_t>(Index) * StimulusProperty->ElementSize;
-            UClass* Sense = nullptr;
-            if (SenseOf)
-            {
-                Reflection::FParams SenseParams(SenseOf, true);
-                if (SenseParams.Set(L"WorldContextObject", static_cast<UObject*>(Player)) && SenseParams.CopyStruct(L"Stimulus", Entry) && SenseParams.Call(System))
-                {
-                    Sense = SenseParams.Take<UClass*>(L"ReturnValue");
-                }
-            }
-            // A sense ID that never gave a stimulus keeps FAIStimulus's defaults: no sense, strength -1.
-            if (!Sense && (!Strength || *Strength->ContainerPtrToValuePtr<float>(Entry) < 0.f))
-            {
-                continue;
-            }
-            bHearing |= Sense && HearingClass && Sense->IsChildOf(HearingClass);
-            Result += FString::Printf(TEXT(" %s[age %s of %s, sensed %s, strength %s, at %s, listener at %s]"),
-                Sense ? *Sense->GetName() : *FString::Printf(TEXT("sense #%d"), Index), *DescribeFloat(Stimulus, Entry, L"Age"),
-                *DescribeFloat(Stimulus, Entry, L"ExpirationAge"), *DescribeBool(Stimulus, Entry, L"bSuccessfullySensed"),
-                *DescribeFloat(Stimulus, Entry, L"Strength"), *DescribeVector(Stimulus, Entry, L"StimulusLocation"),
-                *DescribeVector(Stimulus, Entry, L"ReceiverLocation"));
-        }
-        if (!bHearing)
-        {
-            Result += TEXT(" no hearing stimulus from the player");
-        }
-        return Result;
     }
-
-    FString DescribePerceivedPlayer(UObject* Perception, APawn* Player)
-    {
-        UFunction* Query = Perception ? Perception->FindFunction(FName(L"GetCurrentlyPerceivedActors", FNAME_Find)) : nullptr;
-        TArray<UObject*>* Configs = GetSensesConfig(Perception);
-        if (!Configs || !Query)
-        {
-            return TEXT("sense query unavailable");
-        }
-
-        // The hearing implementation in Mash is Athena-specific. Ask for the class each live config uses.
-        FString Senses;
-        for (UObject* Config : *Configs)
-        {
-            UProperty* Impl = Config ? Config->GetClass()->FindPropertyByName(FName(L"Implementation", FNAME_Find)) : nullptr;
-            if (!Cast<UObjectProperty>(Impl))
-            {
-                continue;
-            }
-            UClass* Sense = *Impl->ContainerPtrToValuePtr<UClass*>(Config);
-            Reflection::FParams Params(Query, true);
-            if (Sense && Params.Has(L"OutActors") && Params.Set(L"SenseToUse", Sense) && Params.Call(Perception))
-            {
-                const auto* Actors = Params.Get<TArray<AActor*>>(L"OutActors");
-                Senses += FString::Printf(TEXT(" %s=%s"), *Sense->GetName(), !Actors ? TEXT("?") : Actors->Contains(Player) ? TEXT("yes") : TEXT("no"));
-            }
-        }
-        return Senses.IsEmpty() ? FString(TEXT("no queryable sense configs")) : Senses;
-    }
+    return Senses.IsEmpty() ? FString(TEXT("no queryable sense configs")) : Senses;
 }
 #endif
 
@@ -2666,78 +2669,75 @@ void UFortCheatManager::TpActor(const FString& Arguments)
 }
 
 #if WITH_SERVER_CODE
-namespace
+// ---- "cheat teleportto" and "cheat bring" (#155) -------------------------------------------------------------------
+
+// Puts Pawn on the floor Distance away from Anchor (a pawn) at the yaw Direction, facing Facing. A wall between them
+// brings the spot back to this side of it, a trace down from the anchor's height finds the floor there, and the
+// engine's TeleportTo moves the pawn out of anything it would stand in; failing all that, next to the anchor itself.
+static bool TeleportNextTo(APawn* Pawn, const AActor* Anchor, float Distance, float Direction, float Facing)
 {
-    // ---- "cheat teleportto" and "cheat bring" (#155) -------------------------------------------------------------------
-
-    // Puts Pawn on the floor Distance away from Anchor (a pawn) at the yaw Direction, facing Facing. A wall between them
-    // brings the spot back to this side of it, a trace down from the anchor's height finds the floor there, and the
-    // engine's TeleportTo moves the pawn out of anything it would stand in; failing all that, next to the anchor itself.
-    bool TeleportNextTo(APawn* Pawn, const AActor* Anchor, float Distance, float Direction, float Facing)
+    constexpr float WallClearance = 60.0f;
+    constexpr float TraceUp = 50.0f;
+    constexpr float TraceDown = 3000.0f;
+    const FVector AnchorLocation = Anchor->GetTransform().GetLocation();
+    const float Radians = Direction * 3.14159265f / 180.0f;
+    const FVector Wanted(AnchorLocation.X + FMath::Cos(Radians) * Distance, AnchorLocation.Y + FMath::Sin(Radians) * Distance, AnchorLocation.Z);
+    FVector Spot = Wanted;
+    FVector Wall;
+    if (UKismetSystemLibrary::LineTraceSingle(Pawn, AnchorLocation, Wanted, 0, false, true, Wall))
     {
-        constexpr float WallClearance = 60.0f;
-        constexpr float TraceUp = 50.0f;
-        constexpr float TraceDown = 3000.0f;
-        const FVector AnchorLocation = Anchor->GetTransform().GetLocation();
-        const float Radians = Direction * 3.14159265f / 180.0f;
-        const FVector Wanted(AnchorLocation.X + FMath::Cos(Radians) * Distance, AnchorLocation.Y + FMath::Sin(Radians) * Distance, AnchorLocation.Z);
-        FVector Spot = Wanted;
-        FVector Wall;
-        if (UKismetSystemLibrary::LineTraceSingle(Pawn, AnchorLocation, Wanted, 0, false, true, Wall))
-        {
-            const float Reach = FMath::Max(0.0f, FMath::Sqrt(FMath::Square(Wall.X - AnchorLocation.X) + FMath::Square(Wall.Y - AnchorLocation.Y)) - WallClearance);
-            Spot = FVector(AnchorLocation.X + FMath::Cos(Radians) * Reach, AnchorLocation.Y + FMath::Sin(Radians) * Reach, AnchorLocation.Z);
-        }
-
-        FVector PawnOrigin;
-        FVector PawnExtent;
-        Pawn->GetActorBounds(true, PawnOrigin, PawnExtent);
-        const float FeetOffset = PawnExtent.Z > 0.0f ? Pawn->GetTransform().GetLocation().Z - (PawnOrigin.Z - PawnExtent.Z) : 90.0f;
-        FVector Floor;
-        const bool bFloor = UKismetSystemLibrary::LineTraceSingle(Pawn, FVector(Spot.X, Spot.Y, Spot.Z + TraceUp), FVector(Spot.X, Spot.Y, Spot.Z - TraceDown), 0, false, true, Floor);
-        const FVector Destination = bFloor ? FVector(Floor.X, Floor.Y, Floor.Z + FeetOffset + 2.0f) : Spot;
-        const FRotator Rotation(0.0f, Facing, 0.0f);
-        for (int32_t Attempt = 0; Attempt < 3; ++Attempt)
-        {
-            if (Pawn->TeleportTo(FVector(Destination.X, Destination.Y, Destination.Z + 100.0f * static_cast<float>(Attempt)), Rotation))
-            {
-                return true;
-            }
-        }
-        return Pawn->TeleportTo(FVector(AnchorLocation.X, AnchorLocation.Y, AnchorLocation.Z + 2.0f * FeetOffset), Rotation);
+        const float Reach = FMath::Max(0.0f, FMath::Sqrt(FMath::Square(Wall.X - AnchorLocation.X) + FMath::Square(Wall.Y - AnchorLocation.Y)) - WallClearance);
+        Spot = FVector(AnchorLocation.X + FMath::Cos(Radians) * Reach, AnchorLocation.Y + FMath::Sin(Radians) * Reach, AnchorLocation.Z);
     }
 
-    // The yaw from one actor to another.
-    float YawTowards(const AActor* From, const AActor* To)
+    FVector PawnOrigin;
+    FVector PawnExtent;
+    Pawn->GetActorBounds(true, PawnOrigin, PawnExtent);
+    const float FeetOffset = PawnExtent.Z > 0.0f ? Pawn->GetTransform().GetLocation().Z - (PawnOrigin.Z - PawnExtent.Z) : 90.0f;
+    FVector Floor;
+    const bool bFloor = UKismetSystemLibrary::LineTraceSingle(Pawn, FVector(Spot.X, Spot.Y, Spot.Z + TraceUp), FVector(Spot.X, Spot.Y, Spot.Z - TraceDown), 0, false, true, Floor);
+    const FVector Destination = bFloor ? FVector(Floor.X, Floor.Y, Floor.Z + FeetOffset + 2.0f) : Spot;
+    const FRotator Rotation(0.0f, Facing, 0.0f);
+    for (int32_t Attempt = 0; Attempt < 3; ++Attempt)
     {
-        const FVector A = From->GetTransform().GetLocation();
-        const FVector B = To->GetTransform().GetLocation();
-        return FMath::Atan2(B.Y - A.Y, B.X - A.X) * 180.0f / 3.14159265f;
-    }
-
-    // The pawn a player or bot plays now, when it is alive.
-    APawn* LivePawnOf(AController* Controller)
-    {
-        APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
-        AFortPawn* FortPawn = Pawn ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
-        return Pawn && !(FortPawn && FortPawn->IsDead()) ? Pawn : nullptr;
-    }
-
-    // The words of a command's arguments as one name ("Big Bob").
-    FString JoinedName(const FString& Arguments)
-    {
-        FString Name;
-        for (const FString& Word : SplitWords(Arguments))
+        if (Pawn->TeleportTo(FVector(Destination.X, Destination.Y, Destination.Z + 100.0f * static_cast<float>(Attempt)), Rotation))
         {
-            Name += (Name.IsEmpty() ? TEXT("") : TEXT(" ")) + Word;
+            return true;
         }
-        // "/Bob/" names a player the way a cheat's target does.
-        if (Name.Len() > 2 && Name[0] == L'/' && Name[Name.Len() - 1] == L'/')
-        {
-            Name = Name.Mid(1, Name.Len() - 2);
-        }
-        return Name;
     }
+    return Pawn->TeleportTo(FVector(AnchorLocation.X, AnchorLocation.Y, AnchorLocation.Z + 2.0f * FeetOffset), Rotation);
+}
+
+// The yaw from one actor to another.
+static float YawTowards(const AActor* From, const AActor* To)
+{
+    const FVector A = From->GetTransform().GetLocation();
+    const FVector B = To->GetTransform().GetLocation();
+    return FMath::Atan2(B.Y - A.Y, B.X - A.X) * 180.0f / 3.14159265f;
+}
+
+// The pawn a player or bot plays now, when it is alive.
+static APawn* LivePawnOf(AController* Controller)
+{
+    APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
+    AFortPawn* FortPawn = Pawn ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
+    return Pawn && !(FortPawn && FortPawn->IsDead()) ? Pawn : nullptr;
+}
+
+// The words of a command's arguments as one name ("Big Bob").
+static FString JoinedName(const FString& Arguments)
+{
+    FString Name;
+    for (const FString& Word : SplitWords(Arguments))
+    {
+        Name += (Name.IsEmpty() ? TEXT("") : TEXT(" ")) + Word;
+    }
+    // "/Bob/" names a player the way a cheat's target does.
+    if (Name.Len() > 2 && Name[0] == L'/' && Name[Name.Len() - 1] == L'/')
+    {
+        Name = Name.Mid(1, Name.Len() - 2);
+    }
+    return Name;
 }
 #endif
 
@@ -3042,192 +3042,192 @@ void UFortCheatManager::Bring(const FString& Arguments)
 }
 
 #if WITH_SERVER_CODE
-namespace
+// "cheat nocooldown" (#148): the players whose ability and gadget cooldowns end as soon as they start.
+static TArray<TWeakObjectPtr<AFortPlayerController>> NoCooldownPlayers;
+static bool bClearingCooldowns = false;
+
+static bool HasNoCooldown(const AFortPlayerController* PlayerController)
 {
-    // "cheat nocooldown" (#148): the players whose ability and gadget cooldowns end as soon as they start.
-    TArray<TWeakObjectPtr<AFortPlayerController>> NoCooldownPlayers;
-    bool bClearingCooldowns = false;
+    return NoCooldownPlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; });
+}
 
-    bool HasNoCooldown(const AFortPlayerController* PlayerController)
+// The ability systems a player's abilities are granted on: the player state's (the hero's, the gadgets' and the
+// player's own) and the pawn's when it has another.
+static TArray<UAbilitySystemComponent*> PlayerAbilitySystems(AFortPlayerController* PlayerController)
+{
+    TArray<UAbilitySystemComponent*> AbilitySystems;
+    const auto AddAbilitySystem = [&AbilitySystems](UAbilitySystemComponent* AbilitySystem)
     {
-        return NoCooldownPlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; });
+        if (AbilitySystem && !AbilitySystems.Contains(AbilitySystem))
+        {
+            AbilitySystems.Add(AbilitySystem);
+        }
+    };
+    if (AFortPlayerState* PlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))))
+    {
+        AddAbilitySystem(PlayerState->AbilitySystemComponent);
     }
-
-    // The ability systems a player's abilities are granted on: the player state's (the hero's, the gadgets' and the
-    // player's own) and the pawn's when it has another.
-    TArray<UAbilitySystemComponent*> PlayerAbilitySystems(AFortPlayerController* PlayerController)
+    if (AFortPawn* Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())))
     {
-        TArray<UAbilitySystemComponent*> AbilitySystems;
-        const auto AddAbilitySystem = [&AbilitySystems](UAbilitySystemComponent* AbilitySystem)
-        {
-            if (AbilitySystem && !AbilitySystems.Contains(AbilitySystem))
-            {
-                AbilitySystems.Add(AbilitySystem);
-            }
-        };
-        if (AFortPlayerState* PlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))))
-        {
-            AddAbilitySystem(PlayerState->AbilitySystemComponent);
-        }
-        if (AFortPawn* Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())))
-        {
-            AddAbilitySystem(Pawn->AbilitySystemComponent);
-        }
-        return AbilitySystems;
+        AddAbilitySystem(Pawn->AbilitySystemComponent);
     }
+    return AbilitySystems;
+}
 
-    // Ends the player's cooldowns. A cooldown is the effect an ability's CommitAbility applies to its owner (its
-    // CooldownGameplayEffectClass, whose granted tags CheckCooldown refuses an activation on), for a hero ability and a
-    // gadget alike (GA_AirStrike: GE_AirStrike_Cooldown). Every one of those on the player's ability systems comes off.
-    // The removal replicates, so the client's cooldown tags and HUD timer clear and its next activation isn't refused
-    // before it reaches the server. How many ability systems it went through.
-    int32_t ClearCooldowns(AFortPlayerController* PlayerController)
+// Ends the player's cooldowns. A cooldown is the effect an ability's CommitAbility applies to its owner (its
+// CooldownGameplayEffectClass, whose granted tags CheckCooldown refuses an activation on), for a hero ability and a
+// gadget alike (GA_AirStrike: GE_AirStrike_Cooldown). Every one of those on the player's ability systems comes off.
+// The removal replicates, so the client's cooldown tags and HUD timer clear and its next activation isn't refused
+// before it reaches the server. How many ability systems it went through.
+static int32_t ClearCooldowns(AFortPlayerController* PlayerController)
+{
+    const TArray<UAbilitySystemComponent*> AbilitySystems = PlayerAbilitySystems(PlayerController);
+    for (UAbilitySystemComponent* AbilitySystem : AbilitySystems)
     {
-        const TArray<UAbilitySystemComponent*> AbilitySystems = PlayerAbilitySystems(PlayerController);
-        for (UAbilitySystemComponent* AbilitySystem : AbilitySystems)
+        // The classes first: removing an effect can change what the ability system grants.
+        TArray<UClass*> Cooldowns;
+        TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
+        for (int32_t Index = 0; Index < Specs.Num(); ++Index)
         {
-            // The classes first: removing an effect can change what the ability system grants.
-            TArray<UClass*> Cooldowns;
-            TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
-            for (int32_t Index = 0; Index < Specs.Num(); ++Index)
+            UGameplayAbility* Ability = Specs[Index].Ability;
+            UClass* Cooldown = Ability ? static_cast<UClass*>(Ability->CooldownGameplayEffectClass) : nullptr;
+            if (Cooldown && !Cooldowns.Contains(Cooldown))
             {
-                UGameplayAbility* Ability = Specs[Index].Ability;
-                UClass* Cooldown = Ability ? static_cast<UClass*>(Ability->CooldownGameplayEffectClass) : nullptr;
-                if (Cooldown && !Cooldowns.Contains(Cooldown))
-                {
-                    Cooldowns.Add(Cooldown);
-                }
-            }
-            for (UClass* Cooldown : Cooldowns)
-            {
-                AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(Cooldown);
+                Cooldowns.Add(Cooldown);
             }
         }
-        return static_cast<int32_t>(AbilitySystems.Num());
+        for (UClass* Cooldown : Cooldowns)
+        {
+            AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(Cooldown);
+        }
     }
+    return static_cast<int32_t>(AbilitySystems.Num());
+}
 
-    // The items the player's abilities spend as their cost when they commit (#155): an Item cost of a UFortGameplayAbility
-    // that is an ammo item (GA_Generic_BotTurret: one AmmoDataBotTurret). A gadget's or a hero ability's charges are such
-    // an item's count, with or without a RegenCooldown. A consumable spending itself isn't a charge, so it stays out.
-    TArray<UFortItemDefinition*> AbilityChargeItems(AFortPlayerController* PlayerController)
+// The items the player's abilities spend as their cost when they commit (#155): an Item cost of a UFortGameplayAbility
+// that is an ammo item (GA_Generic_BotTurret: one AmmoDataBotTurret). A gadget's or a hero ability's charges are such
+// an item's count, with or without a RegenCooldown. A consumable spending itself isn't a charge, so it stays out.
+static TArray<UFortItemDefinition*> AbilityChargeItems(AFortPlayerController* PlayerController)
+{
+    TArray<UFortItemDefinition*> Items;
+    if (!UFortGameplayAbility::HasAbilityCosts())
     {
-        TArray<UFortItemDefinition*> Items;
-        if (!UFortGameplayAbility::HasAbilityCosts())
-        {
-            return Items;
-        }
-        const uint8_t ItemCost = EFortAbilityCostSource::GetItem();
-        for (UAbilitySystemComponent* AbilitySystem : PlayerAbilitySystems(PlayerController))
-        {
-            TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
-            for (int32_t Index = 0; Index < Specs.Num(); ++Index)
-            {
-                UFortGameplayAbility* Ability = Cast<UFortGameplayAbility>(static_cast<UObject*>(static_cast<UGameplayAbility*>(Specs[Index].Ability)));
-                if (!Ability)
-                {
-                    continue;
-                }
-                TStructArray<FFortAbilityCost>& Costs = Ability->AbilityCosts;
-                for (int32_t CostIndex = 0; CostIndex < Costs.Num(); ++CostIndex)
-                {
-                    FFortAbilityCost& Cost = Costs[CostIndex];
-                    UFortItemDefinition* Item = Cost.ItemDefinition;
-                    if (Item && static_cast<uint8_t>(Cost.CostSource) == ItemCost && Cast<UFortAmmoItemDefinition>(Item)
-                        && !Items.Contains(Item))
-                    {
-                        Items.Add(Item);
-                    }
-                }
-            }
-        }
         return Items;
     }
-
-    // A stack of uses nocooldown keeps full (#148, #155): an ammo item with a RegenCooldown (AmmoDataBotTurret: 240 s),
-    // or one of the player's abilities' Item costs (AbilityChargeItems).
-    bool IsAbilityCharge(const UFortItemDefinition* Definition, const TArray<UFortItemDefinition*>& ChargeItems)
+    const uint8_t ItemCost = EFortAbilityCostSource::GetItem();
+    for (UAbilitySystemComponent* AbilitySystem : PlayerAbilitySystems(PlayerController))
     {
-        const UFortAmmoItemDefinition* AmmoDefinition = Cast<UFortAmmoItemDefinition>(Definition);
-        return Definition && ((AmmoDefinition && AmmoDefinition->GetRegenCooldown() > 0.0f)
-            || ChargeItems.ContainsByPredicate([Definition](const UFortItemDefinition* Item) { return Item == Definition; }));
-    }
-
-    // The ability charge items each nocooldown player has had (#155), so one whose last charge was spent and that left the
-    // inventory with it comes back.
-    TArray<TPair<TWeakObjectPtr<AFortPlayerController>, TArray<TWeakObjectPtr<UFortWorldItemDefinition>>>> KnownChargeItems;
-
-    // Recharges the player's gadgets and ability charges (#148, #155): every stack of uses an ability spends is full.
-    // Those are the items the player's abilities spend as an Item cost (AbilityChargeItems), and every ammo item with a
-    // RegenCooldown (AmmoDataBotTurret: 240 s), whose world item keeps a timer while its count is under the regen stack.
-    // Each one under its stack size is set full through the inventory, as that timer does: the world item's own
-    // SetNumInStack clears the timer once the count is full, and the count replicates, so the client's slot shows the
-    // gadget ready. One the player had that is gone from the inventory is given back. Once they are full, a use doesn't
-    // take from them (UFortCheatManager::KeepsAbilityCharge); this fills them when nocooldown goes on and when the player
-    // gets a pawn (ReapplyBoosts: a respawn's hero kit). How many items it refilled.
-    int32_t RechargeGadgets(AFortPlayerController* PlayerController)
-    {
-        AFortInventory* Inventory = PlayerController->WorldInventory;
-        if (!Inventory)
+        TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
+        for (int32_t Index = 0; Index < Specs.Num(); ++Index)
         {
-            return 0;
-        }
-
-        auto Known = KnownChargeItems.FindByPredicate([PlayerController](const auto& Entry) { return Entry.Key.Get() == PlayerController; });
-        if (!Known)
-        {
-            KnownChargeItems.Add({ TWeakObjectPtr<AFortPlayerController>(PlayerController), TArray<TWeakObjectPtr<UFortWorldItemDefinition>>() });
-            Known = &KnownChargeItems.Last();
-        }
-        TArray<TWeakObjectPtr<UFortWorldItemDefinition>>& Had = Known->Value;
-
-        const TArray<UFortItemDefinition*> ChargeItems = AbilityChargeItems(PlayerController);
-        TArray<UFortWorldItemDefinition*> Present;
-        int32_t Recharged = 0;
-        FFortItemList& ItemList = Inventory->Inventory;
-        TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
-        for (int32_t Index = 0; Index < Instances.Num(); ++Index)
-        {
-            UFortWorldItem* WorldItem = Instances[Index];
-            FFortItemEntry* Entry = WorldItem ? &static_cast<FFortItemEntry&>(WorldItem->ItemEntry) : nullptr;
-            UFortItemDefinition* Definition = Entry ? static_cast<UFortItemDefinition*>(Entry->ItemDefinition) : nullptr;
-            if (!Definition)
+            UFortGameplayAbility* Ability = Cast<UFortGameplayAbility>(static_cast<UObject*>(static_cast<UGameplayAbility*>(Specs[Index].Ability)));
+            if (!Ability)
             {
                 continue;
             }
-            if (!IsAbilityCharge(Definition, ChargeItems))
+            TStructArray<FFortAbilityCost>& Costs = Ability->AbilityCosts;
+            for (int32_t CostIndex = 0; CostIndex < Costs.Num(); ++CostIndex)
             {
-                continue;
-            }
-            if (UFortWorldItemDefinition* WorldDefinition = Cast<UFortWorldItemDefinition>(Definition))
-            {
-                Present.Add(WorldDefinition);
-                if (!Had.ContainsByPredicate([WorldDefinition](const TWeakObjectPtr<UFortWorldItemDefinition>& Item) { return Item.Get() == WorldDefinition; }))
+                FFortAbilityCost& Cost = Costs[CostIndex];
+                UFortItemDefinition* Item = Cost.ItemDefinition;
+                if (Item && static_cast<uint8_t>(Cost.CostSource) == ItemCost && Cast<UFortAmmoItemDefinition>(Item)
+                    && !Items.Contains(Item))
                 {
-                    Had.Emplace(WorldDefinition);
+                    Items.Add(Item);
                 }
             }
-            const int32_t Full = FMath::Max(Inventory->GetMaxStackSize(Definition), 1);
-            if (Entry->Count < Full)
-            {
-                Inventory->UpdateWorldItemCount(WorldItem, Full);
-                ++Recharged;
-            }
         }
-
-        // A charge item its last use took out of the inventory comes back as a full stack, while an ability still spends it.
-        Had.RemoveAll([](const TWeakObjectPtr<UFortWorldItemDefinition>& Item) { return !Item.Get(); });
-        for (const TWeakObjectPtr<UFortWorldItemDefinition>& Item : Had)
-        {
-            UFortWorldItemDefinition* Definition = Item.Get();
-            const bool bSpent = ChargeItems.Contains(static_cast<UFortItemDefinition*>(Definition));
-            if (bSpent && !Present.Contains(Definition))
-            {
-                UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, Definition, FMath::Max(Inventory->GetMaxStackSize(Definition), 1), false);
-                ++Recharged;
-            }
-        }
-        return Recharged;
     }
+    return Items;
+}
+
+// A stack of uses nocooldown keeps full (#148, #155): an ammo item with a RegenCooldown (AmmoDataBotTurret: 240 s),
+// or one of the player's abilities' Item costs (AbilityChargeItems).
+static bool IsAbilityCharge(const UFortItemDefinition* Definition, const TArray<UFortItemDefinition*>& ChargeItems)
+{
+    const UFortAmmoItemDefinition* AmmoDefinition = Cast<UFortAmmoItemDefinition>(Definition);
+    return Definition && ((AmmoDefinition && AmmoDefinition->GetRegenCooldown() > 0.0f)
+        || ChargeItems.ContainsByPredicate([Definition](const UFortItemDefinition* Item) { return Item == Definition; }));
+}
+
+// The ability charge items each nocooldown player has had (#155), so one whose last charge was spent and that left the
+// inventory with it comes back.
+static TArray<TPair<TWeakObjectPtr<AFortPlayerController>, TArray<TWeakObjectPtr<UFortWorldItemDefinition>>>> KnownChargeItems;
+
+// Recharges the player's gadgets and ability charges (#148, #155): every stack of uses an ability spends is full.
+// Those are the items the player's abilities spend as an Item cost (AbilityChargeItems), and every ammo item with a
+// RegenCooldown (AmmoDataBotTurret: 240 s), whose world item keeps a timer while its count is under the regen stack.
+// Each one under its stack size is set full through the inventory, as that timer does: the world item's own
+// SetNumInStack clears the timer once the count is full, and the count replicates, so the client's slot shows the
+// gadget ready. One the player had that is gone from the inventory is given back. Once they are full, a use doesn't
+// take from them (UFortCheatManager::KeepsAbilityCharge); this fills them when nocooldown goes on and when the player
+// gets a pawn (ReapplyBoosts: a respawn's hero kit). How many items it refilled.
+static int32_t RechargeGadgets(AFortPlayerController* PlayerController)
+{
+    AFortInventory* Inventory = PlayerController->WorldInventory;
+    if (!Inventory)
+    {
+        return 0;
+    }
+
+    auto Known = KnownChargeItems.FindByPredicate([PlayerController](const auto& Entry) { return Entry.Key.Get() == PlayerController; });
+    if (!Known)
+    {
+        KnownChargeItems.Add({ TWeakObjectPtr<AFortPlayerController>(PlayerController), TArray<TWeakObjectPtr<UFortWorldItemDefinition>>() });
+        Known = &KnownChargeItems.Last();
+    }
+    TArray<TWeakObjectPtr<UFortWorldItemDefinition>>& Had = Known->Value;
+
+    const TArray<UFortItemDefinition*> ChargeItems = AbilityChargeItems(PlayerController);
+    TArray<UFortWorldItemDefinition*> Present;
+    int32_t Recharged = 0;
+    FFortItemList& ItemList = Inventory->Inventory;
+    TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        UFortWorldItem* WorldItem = Instances[Index];
+        FFortItemEntry* Entry = WorldItem ? &static_cast<FFortItemEntry&>(WorldItem->ItemEntry) : nullptr;
+        UFortItemDefinition* Definition = Entry ? static_cast<UFortItemDefinition*>(Entry->ItemDefinition) : nullptr;
+        if (!Definition)
+        {
+            continue;
+        }
+        if (!IsAbilityCharge(Definition, ChargeItems))
+        {
+            continue;
+        }
+        if (UFortWorldItemDefinition* WorldDefinition = Cast<UFortWorldItemDefinition>(Definition))
+        {
+            Present.Add(WorldDefinition);
+            if (!Had.ContainsByPredicate([WorldDefinition](const TWeakObjectPtr<UFortWorldItemDefinition>& Item) { return Item.Get() == WorldDefinition; }))
+            {
+                Had.Emplace(WorldDefinition);
+            }
+        }
+        const int32_t Full = FMath::Max(Inventory->GetMaxStackSize(Definition), 1);
+        if (Entry->Count < Full)
+        {
+            Inventory->UpdateWorldItemCount(WorldItem, Full);
+            ++Recharged;
+        }
+    }
+
+    // A charge item its last use took out of the inventory comes back as a full stack, while an ability still spends it.
+    Had.RemoveAll([](const TWeakObjectPtr<UFortWorldItemDefinition>& Item) { return !Item.Get(); });
+    for (const TWeakObjectPtr<UFortWorldItemDefinition>& Item : Had)
+    {
+        UFortWorldItemDefinition* Definition = Item.Get();
+        const bool bSpent = ChargeItems.Contains(static_cast<UFortItemDefinition*>(Definition));
+        if (bSpent && !Present.Contains(Definition))
+        {
+            UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, Definition, FMath::Max(Inventory->GetMaxStackSize(Definition), 1), false);
+            ++Recharged;
+        }
+    }
+    return Recharged;
+}
+namespace
+{
 
     // Epic's own switch for nocooldown, AFortPlayerController::bNoCoolDown, is tested in UFortGameplayAbility::CheckCooldown
     // only outside shipping builds (9b714eb), on the server and on the client alike, so the client refuses an activation
@@ -3242,7 +3242,11 @@ namespace
         TWeakObjectPtr<UAbilitySystemComponent> AbilitySystem;
         FDelegateHandle Handle;
     };
-    TArray<FCooldownBinding> CooldownBindings;
+}
+
+static TArray<FCooldownBinding> CooldownBindings;
+namespace
+{
 
     // The cooldowns added since the last tick, to take off.
     struct FAddedCooldown
@@ -3251,137 +3255,138 @@ namespace
         TWeakObjectPtr<UAbilitySystemComponent> AbilitySystem;
         FActiveGameplayEffectHandle Handle;
     };
-    TArray<FAddedCooldown> AddedCooldowns;
-    bool bRemovingAddedCooldowns = false;
+}
 
-    // Whether Effect is the cooldown of one of AbilitySystem's abilities (its CooldownGameplayEffectClass, as
-    // ClearCooldowns finds them).
-    bool IsAbilityCooldown(UAbilitySystemComponent* AbilitySystem, const UGameplayEffect* Effect)
+static TArray<FAddedCooldown> AddedCooldowns;
+static bool bRemovingAddedCooldowns = false;
+
+// Whether Effect is the cooldown of one of AbilitySystem's abilities (its CooldownGameplayEffectClass, as
+// ClearCooldowns finds them).
+static bool IsAbilityCooldown(UAbilitySystemComponent* AbilitySystem, const UGameplayEffect* Effect)
+{
+    UClass* const EffectClass = Effect ? Effect->GetClass() : nullptr;
+    TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
+    for (int32_t Index = 0; EffectClass && Index < Specs.Num(); ++Index)
     {
-        UClass* const EffectClass = Effect ? Effect->GetClass() : nullptr;
-        TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
-        for (int32_t Index = 0; EffectClass && Index < Specs.Num(); ++Index)
+        UGameplayAbility* Ability = Specs[Index].Ability;
+        if (Ability && static_cast<UClass*>(Ability->CooldownGameplayEffectClass) == EffectClass)
         {
-            UGameplayAbility* Ability = Specs[Index].Ability;
-            if (Ability && static_cast<UClass*>(Ability->CooldownGameplayEffectClass) == EffectClass)
-            {
-                return true;
-            }
+            return true;
         }
+    }
+    return false;
+}
+
+static void RemoveAddedCooldowns()
+{
+    UFunction* Remove = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:RemoveActiveGameplayEffect");
+    TArray<FAddedCooldown> PendingAddedCooldowns;
+    Swap(PendingAddedCooldowns, AddedCooldowns);
+    for (const FAddedCooldown& Added : PendingAddedCooldowns)
+    {
+        UAbilitySystemComponent* AbilitySystem = Added.AbilitySystem.Get();
+        // FActiveGameplayEffectHandle's 8 bytes, as RemoveBoostEffects passes Core's own effects' handles.
+        uint64_t Handle = 0;
+        FMemory::Memcpy(&Handle, &Added.Handle, sizeof(Handle));
+        Reflection::FParams Params(Remove, true);
+        if (AbilitySystem && HasNoCooldown(Added.Player.Get()) && Params.Set(L"Handle", Handle) && Params.Set(L"StacksToRemove", -1))
+        {
+            Params.Call(AbilitySystem);
+        }
+    }
+}
+
+// OnActiveGameplayEffectAddedDelegateToSelf of a nocooldown player's ability system.
+static void OnCooldownAdded(TWeakObjectPtr<AFortPlayerController> Player, UAbilitySystemComponent* AbilitySystem, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle Handle)
+{
+    AFortPlayerController* PlayerController = Player.Get();
+    if (!PlayerController || !AbilitySystem || !HasNoCooldown(PlayerController) || !Handle.IsValid() || !IsAbilityCooldown(AbilitySystem, Spec.Def))
+    {
+        return;
+    }
+    AddedCooldowns.Add({ Player, TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem), Handle });
+    UFortCheatManager::QueueForNextTick(PlayerController, bRemovingAddedCooldowns, &RemoveAddedCooldowns);
+}
+
+// The player's ability systems (a new pawn's too) take their cooldowns off as they are added. False where the build's
+// OnActiveGameplayEffectAddedDelegateToSelf wasn't found: TickNoCooldown does it then.
+static bool BindCooldownRemoval(AFortPlayerController* PlayerController)
+{
+    if (!UAbilitySystemComponent::HasOnActiveGameplayEffectAdded())
+    {
         return false;
     }
-
-    void RemoveAddedCooldowns()
+    CooldownBindings.RemoveAll([](const FCooldownBinding& Binding) { return !Binding.Player.Get() || !Binding.AbilitySystem.Get(); });
+    bool bBound = true;
+    for (UAbilitySystemComponent* AbilitySystem : PlayerAbilitySystems(PlayerController))
     {
-        UFunction* Remove = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:RemoveActiveGameplayEffect");
-        TArray<FAddedCooldown> PendingAddedCooldowns;
-        Swap(PendingAddedCooldowns, AddedCooldowns);
-        for (const FAddedCooldown& Added : PendingAddedCooldowns)
+        const bool bKnown = CooldownBindings.ContainsByPredicate([PlayerController, AbilitySystem](const FCooldownBinding& Binding)
         {
-            UAbilitySystemComponent* AbilitySystem = Added.AbilitySystem.Get();
-            // FActiveGameplayEffectHandle's 8 bytes, as RemoveBoostEffects passes Core's own effects' handles.
-            uint64_t Handle = 0;
-            FMemory::Memcpy(&Handle, &Added.Handle, sizeof(Handle));
-            Reflection::FParams Params(Remove, true);
-            if (AbilitySystem && HasNoCooldown(Added.Player.Get()) && Params.Set(L"Handle", Handle) && Params.Set(L"StacksToRemove", -1))
-            {
-                Params.Call(AbilitySystem);
-            }
-        }
-    }
-
-    // OnActiveGameplayEffectAddedDelegateToSelf of a nocooldown player's ability system.
-    void OnCooldownAdded(TWeakObjectPtr<AFortPlayerController> Player, UAbilitySystemComponent* AbilitySystem, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle Handle)
-    {
-        AFortPlayerController* PlayerController = Player.Get();
-        if (!PlayerController || !AbilitySystem || !HasNoCooldown(PlayerController) || !Handle.IsValid() || !IsAbilityCooldown(AbilitySystem, Spec.Def))
+            return Binding.Player.Get() == PlayerController && Binding.AbilitySystem.Get() == AbilitySystem;
+        });
+        if (bKnown)
         {
-            return;
+            continue;
         }
-        AddedCooldowns.Add({ Player, TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem), Handle });
-        UFortCheatManager::QueueForNextTick(PlayerController, bRemovingAddedCooldowns, &RemoveAddedCooldowns);
+        const TWeakObjectPtr<AFortPlayerController> Player(PlayerController);
+        const FDelegateHandle Handle = AbilitySystem->OnActiveGameplayEffectAddedDelegateToSelf.AddLambda([Player](UAbilitySystemComponent* Owner, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle EffectHandle)
+        {
+            OnCooldownAdded(Player, Owner, Spec, EffectHandle);
+        });
+        if (!Handle.IsValid())
+        {
+            bBound = false;
+            continue;
+        }
+        CooldownBindings.Add({ Player, TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem), Handle });
     }
+    return bBound;
+}
 
-    // The player's ability systems (a new pawn's too) take their cooldowns off as they are added. False where the build's
-    // OnActiveGameplayEffectAddedDelegateToSelf wasn't found: TickNoCooldown does it then.
-    bool BindCooldownRemoval(AFortPlayerController* PlayerController)
+static void UnbindCooldownRemoval(AFortPlayerController* PlayerController)
+{
+    CooldownBindings.RemoveAll([PlayerController](const FCooldownBinding& Binding)
     {
-        if (!UAbilitySystemComponent::HasOnActiveGameplayEffectAdded())
+        if (Binding.Player.Get() && Binding.Player.Get() != PlayerController)
         {
             return false;
         }
-        CooldownBindings.RemoveAll([](const FCooldownBinding& Binding) { return !Binding.Player.Get() || !Binding.AbilitySystem.Get(); });
-        bool bBound = true;
-        for (UAbilitySystemComponent* AbilitySystem : PlayerAbilitySystems(PlayerController))
+        if (UAbilitySystemComponent* AbilitySystem = Binding.AbilitySystem.Get())
         {
-            const bool bKnown = CooldownBindings.ContainsByPredicate([PlayerController, AbilitySystem](const FCooldownBinding& Binding)
-            {
-                return Binding.Player.Get() == PlayerController && Binding.AbilitySystem.Get() == AbilitySystem;
-            });
-            if (bKnown)
-            {
-                continue;
-            }
-            const TWeakObjectPtr<AFortPlayerController> Player(PlayerController);
-            const FDelegateHandle Handle = AbilitySystem->OnActiveGameplayEffectAddedDelegateToSelf.AddLambda([Player](UAbilitySystemComponent* Owner, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle EffectHandle)
-            {
-                OnCooldownAdded(Player, Owner, Spec, EffectHandle);
-            });
-            if (!Handle.IsValid())
-            {
-                bBound = false;
-                continue;
-            }
-            CooldownBindings.Add({ Player, TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem), Handle });
+            AbilitySystem->OnActiveGameplayEffectAddedDelegateToSelf.Remove(Binding.Handle);
         }
-        return bBound;
-    }
+        return true;
+    });
+}
 
-    void UnbindCooldownRemoval(AFortPlayerController* PlayerController)
+// The fallbacks, every frame on the game thread while a player has no cooldowns: where the build's
+// OnActiveGameplayEffectAddedDelegateToSelf wasn't found (or Core can't bind native delegates), a cooldown applied
+// since the last frame comes off here; and the gadget charges the abilities spend, which are kept at the spend
+// (UFortCheatManager::KeepsAbilityCharge, through the inventory owner's RemoveInventoryItem), are refilled here on a
+// build where Core has no RemoveInventoryItem.
+static void TickNoCooldown()
+{
+    NoCooldownPlayers.RemoveAll([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
+    KnownChargeItems.RemoveAll([](const auto& Entry) { return !HasNoCooldown(Entry.Key.Get()); });
+    const bool bClearEveryFrame = !UAbilitySystemComponent::HasOnActiveGameplayEffectAdded();
+    const bool bRechargeEveryFrame = !AFortPlayerController::HasInventoryRemovalHook();
+    for (const TWeakObjectPtr<AFortPlayerController>& Known : NoCooldownPlayers)
     {
-        CooldownBindings.RemoveAll([PlayerController](const FCooldownBinding& Binding)
+        if (bClearEveryFrame)
         {
-            if (Binding.Player.Get() && Binding.Player.Get() != PlayerController)
-            {
-                return false;
-            }
-            if (UAbilitySystemComponent* AbilitySystem = Binding.AbilitySystem.Get())
-            {
-                AbilitySystem->OnActiveGameplayEffectAddedDelegateToSelf.Remove(Binding.Handle);
-            }
-            return true;
-        });
-    }
-
-    // The fallbacks, every frame on the game thread while a player has no cooldowns: where the build's
-    // OnActiveGameplayEffectAddedDelegateToSelf wasn't found (or Core can't bind native delegates), a cooldown applied
-    // since the last frame comes off here; and the gadget charges the abilities spend, which are kept at the spend
-    // (UFortCheatManager::KeepsAbilityCharge, through the inventory owner's RemoveInventoryItem), are refilled here on a
-    // build where Core has no RemoveInventoryItem.
-    void TickNoCooldown()
-    {
-        NoCooldownPlayers.RemoveAll([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
-        KnownChargeItems.RemoveAll([](const auto& Entry) { return !HasNoCooldown(Entry.Key.Get()); });
-        const bool bClearEveryFrame = !UAbilitySystemComponent::HasOnActiveGameplayEffectAdded();
-        const bool bRechargeEveryFrame = !AFortPlayerController::HasInventoryRemovalHook();
-        for (const TWeakObjectPtr<AFortPlayerController>& Known : NoCooldownPlayers)
-        {
-            if (bClearEveryFrame)
-            {
-                ClearCooldowns(Known.Get());
-            }
-            if (bRechargeEveryFrame)
-            {
-                RechargeGadgets(Known.Get());
-            }
+            ClearCooldowns(Known.Get());
         }
-        bClearingCooldowns = NoCooldownPlayers.Num() > 0 && (bClearEveryFrame || bRechargeEveryFrame) && GameThread::Enqueue(&TickNoCooldown);
+        if (bRechargeEveryFrame)
+        {
+            RechargeGadgets(Known.Get());
+        }
     }
+    bClearingCooldowns = NoCooldownPlayers.Num() > 0 && (bClearEveryFrame || bRechargeEveryFrame) && GameThread::Enqueue(&TickNoCooldown);
+}
 
-    bool NeedsNoCooldownTick()
-    {
-        return !UAbilitySystemComponent::HasOnActiveGameplayEffectAdded() || !AFortPlayerController::HasInventoryRemovalHook();
-    }
+static bool NeedsNoCooldownTick()
+{
+    return !UAbilitySystemComponent::HasOnActiveGameplayEffectAdded() || !AFortPlayerController::HasInventoryRemovalHook();
 }
 #endif
 
@@ -3467,208 +3472,205 @@ void UFortCheatManager::NoCooldown(const FString& Arguments)
 }
 
 #if WITH_SERVER_CODE
-namespace
-{
-    // "cheat stoptimer" (#186): the world whose mission timers stay stopped, and the timers Core paused there, so resuming
-    // unpauses only those (one the mission paused itself stays paused).
-    TWeakObjectPtr<UWorld> TimerStoppedWorld;
-    TArray<TWeakObjectPtr<UFortMissionTimerComponent>> StoppedTimers;
-    bool bStoppingTimers = false;
+// "cheat stoptimer" (#186): the world whose mission timers stay stopped, and the timers Core paused there, so resuming
+// unpauses only those (one the mission paused itself stays paused).
+static TWeakObjectPtr<UWorld> TimerStoppedWorld;
+static TArray<TWeakObjectPtr<UFortMissionTimerComponent>> StoppedTimers;
+static bool bStoppingTimers = false;
 
-    // The countdowns of the world's missions and of their active objectives (SetObjectiveTimer's), the primary mission's
-    // first.
-    TArray<UFortMissionTimerComponent*> MissionTimers(const UObject* WorldContextObject)
+// The countdowns of the world's missions and of their active objectives (SetObjectiveTimer's), the primary mission's
+// first.
+static TArray<UFortMissionTimerComponent*> MissionTimers(const UObject* WorldContextObject)
+{
+    TArray<UFortMissionTimerComponent*> Timers;
+    for (AFortMission* Mission : CurrentMissions(WorldContextObject))
     {
-        TArray<UFortMissionTimerComponent*> Timers;
-        for (AFortMission* Mission : CurrentMissions(WorldContextObject))
+        if (UFortMissionTimerComponent* Timer = AFortMission::HasTimerComponent() ? static_cast<UFortMissionTimerComponent*>(Mission->TimerComponent) : nullptr)
         {
-            if (UFortMissionTimerComponent* Timer = AFortMission::HasTimerComponent() ? static_cast<UFortMissionTimerComponent*>(Mission->TimerComponent) : nullptr)
+            Timers.Add(Timer);
+        }
+        if (!AFortObjectiveBase::HasTimerComponent())
+        {
+            continue;
+        }
+        for (AFortObjectiveBase* Objective : Mission->ActiveObjectives)
+        {
+            if (UFortMissionTimerComponent* Timer = Objective ? static_cast<UFortMissionTimerComponent*>(Objective->TimerComponent) : nullptr)
             {
                 Timers.Add(Timer);
             }
-            if (!AFortObjectiveBase::HasTimerComponent())
+        }
+    }
+    return Timers;
+}
+
+// Pauses the countdown if it runs, the game's own PauseMissionTimer: the timer manager keeps its remaining time and the
+// paused flag replicates, so the HUD's countdown stops where it is. Whether it paused it.
+static bool StopMissionTimer(UFortMissionTimerComponent* Timer)
+{
+    if (!Timer || !Timer->IsMissionTimerSet() || Timer->IsMissionTimerPaused())
+    {
+        return false;
+    }
+    Timer->PauseMissionTimer();
+    if (!Timer->IsMissionTimerPaused())
+    {
+        return false;
+    }
+    if (!StoppedTimers.ContainsByPredicate([Timer](const TWeakObjectPtr<UFortMissionTimerComponent>& Known) { return Known.Get() == Timer; }))
+    {
+        StoppedTimers.Emplace(Timer);
+    }
+    return true;
+}
+
+// Pauses every countdown that runs. Returns the timers it paused.
+static TArray<UFortMissionTimerComponent*> StopMissionTimers(const UObject* WorldContextObject)
+{
+    TArray<UFortMissionTimerComponent*> Stopped;
+    for (UFortMissionTimerComponent* Timer : MissionTimers(WorldContextObject))
+    {
+        if (StopMissionTimer(Timer))
+        {
+            Stopped.Add(Timer);
+        }
+    }
+    return Stopped;
+}
+
+// A countdown the mission starts while the timers are stopped (its next phase, a new objective's) stops too. Epic's
+// cheat manager has no mission timer pause (stoptimer is Core's own), and a countdown starts when the mission's
+// blueprint calls UFortMissionTimerComponent::SetMissionTimer, intact game code, from wherever its graph does (an
+// objective's start, a mission event, a delay after either). What it does broadcast is the component's own
+// OnMissionTimerComponentUpdated (5.30 0xEC68A0, right after SetMissionTimer sets the timer, and after a pause): Core's
+// HandleStoppedMissionTimerUpdated, added to the component's class, is bound to every timer component of the stopped
+// world, and to those of the missions and objectives the world spawns meanwhile (UWorld::OnActorSpawned), and stops
+// the countdown on the next tick. Nothing is hooked.
+static UFunction* StoppedMissionTimerUpdated = nullptr;
+static FDelegateHandle StoppedWorldSpawnHandle;
+static TWeakObjectPtr<UWorld> StoppedSpawnWorld;
+static TArray<TWeakObjectPtr<UFortMissionTimerComponent>> BoundTimers;
+static TArray<TWeakObjectPtr<UFortMissionTimerComponent>> UpdatedTimers;
+static bool bStoppingUpdatedTimers = false;
+
+static void StopUpdatedTimers()
+{
+    UWorld* const World = TimerStoppedWorld.Get();
+    TArray<TWeakObjectPtr<UFortMissionTimerComponent>> PendingUpdatedTimers;
+    Swap(PendingUpdatedTimers, UpdatedTimers);
+    for (const TWeakObjectPtr<UFortMissionTimerComponent>& Updated : PendingUpdatedTimers)
+    {
+        UFortMissionTimerComponent* Timer = Updated.Get();
+        if (World && Timer && Timer->GetWorld() == World)
+        {
+            StopMissionTimer(Timer);
+        }
+    }
+}
+
+static void BindStoppedMissionTimer(UFortMissionTimerComponent* Timer)
+{
+    if (!Timer || BoundTimers.ContainsByPredicate([Timer](const TWeakObjectPtr<UFortMissionTimerComponent>& Known) { return Known.Get() == Timer; }))
+    {
+        return;
+    }
+    FMulticastScriptDelegate& Updated = Timer->OnMissionTimerComponentUpdated;
+    Updated.AddUniqueDynamic(Timer, StoppedMissionTimerUpdated->GetFName());
+    BoundTimers.Emplace(Timer);
+}
+
+// Whether the world's countdowns stop as they start (the timer components' and the world's delegates are there):
+// every timer component in it is bound, and the world's spawns bind theirs.
+static bool BindStoppedWorld(UWorld* World)
+{
+    if (!StoppedMissionTimerUpdated || !UFortMissionTimerComponent::HasOnMissionTimerComponentUpdated())
+    {
+        return false;
+    }
+    // A world that is gone (the match moved on) took its handler with it.
+    if (StoppedSpawnWorld.Get() != World)
+    {
+        StoppedWorldSpawnHandle = FDelegateHandle();
+        BoundTimers.RemoveAll([](const TWeakObjectPtr<UFortMissionTimerComponent>& Known) { return !Known.Get(); });
+    }
+    if (!StoppedWorldSpawnHandle.IsValid())
+    {
+        StoppedSpawnWorld = World;
+        StoppedWorldSpawnHandle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor)
+        {
+            if (!TimerStoppedWorld.Get() || !Actor)
             {
-                continue;
+                return;
             }
-            for (AFortObjectiveBase* Objective : Mission->ActiveObjectives)
+            UFortMissionTimerComponent* Timer = nullptr;
+            if (AFortMission* Mission = Cast<AFortMission>(reinterpret_cast<UObject*>(Actor)); Mission && AFortMission::HasTimerComponent())
             {
-                if (UFortMissionTimerComponent* Timer = Objective ? static_cast<UFortMissionTimerComponent*>(Objective->TimerComponent) : nullptr)
-                {
-                    Timers.Add(Timer);
-                }
+                Timer = Mission->TimerComponent;
             }
-        }
-        return Timers;
-    }
-
-    // Pauses the countdown if it runs, the game's own PauseMissionTimer: the timer manager keeps its remaining time and the
-    // paused flag replicates, so the HUD's countdown stops where it is. Whether it paused it.
-    bool StopMissionTimer(UFortMissionTimerComponent* Timer)
-    {
-        if (!Timer || !Timer->IsMissionTimerSet() || Timer->IsMissionTimerPaused())
-        {
-            return false;
-        }
-        Timer->PauseMissionTimer();
-        if (!Timer->IsMissionTimerPaused())
-        {
-            return false;
-        }
-        if (!StoppedTimers.ContainsByPredicate([Timer](const TWeakObjectPtr<UFortMissionTimerComponent>& Known) { return Known.Get() == Timer; }))
-        {
-            StoppedTimers.Emplace(Timer);
-        }
-        return true;
-    }
-
-    // Pauses every countdown that runs. Returns the timers it paused.
-    TArray<UFortMissionTimerComponent*> StopMissionTimers(const UObject* WorldContextObject)
-    {
-        TArray<UFortMissionTimerComponent*> Stopped;
-        for (UFortMissionTimerComponent* Timer : MissionTimers(WorldContextObject))
-        {
-            if (StopMissionTimer(Timer))
+            else if (AFortObjectiveBase* Objective = Cast<AFortObjectiveBase>(reinterpret_cast<UObject*>(Actor)); Objective && AFortObjectiveBase::HasTimerComponent())
             {
-                Stopped.Add(Timer);
+                Timer = Objective->TimerComponent;
             }
-        }
-        return Stopped;
-    }
-
-    // A countdown the mission starts while the timers are stopped (its next phase, a new objective's) stops too. Epic's
-    // cheat manager has no mission timer pause (stoptimer is Core's own), and a countdown starts when the mission's
-    // blueprint calls UFortMissionTimerComponent::SetMissionTimer, intact game code, from wherever its graph does (an
-    // objective's start, a mission event, a delay after either). What it does broadcast is the component's own
-    // OnMissionTimerComponentUpdated (5.30 0xEC68A0, right after SetMissionTimer sets the timer, and after a pause): Core's
-    // HandleStoppedMissionTimerUpdated, added to the component's class, is bound to every timer component of the stopped
-    // world, and to those of the missions and objectives the world spawns meanwhile (UWorld::OnActorSpawned), and stops
-    // the countdown on the next tick. Nothing is hooked.
-    UFunction* StoppedMissionTimerUpdated = nullptr;
-    FDelegateHandle StoppedWorldSpawnHandle;
-    TWeakObjectPtr<UWorld> StoppedSpawnWorld;
-    TArray<TWeakObjectPtr<UFortMissionTimerComponent>> BoundTimers;
-    TArray<TWeakObjectPtr<UFortMissionTimerComponent>> UpdatedTimers;
-    bool bStoppingUpdatedTimers = false;
-
-    void StopUpdatedTimers()
-    {
-        UWorld* const World = TimerStoppedWorld.Get();
-        TArray<TWeakObjectPtr<UFortMissionTimerComponent>> PendingUpdatedTimers;
-        Swap(PendingUpdatedTimers, UpdatedTimers);
-        for (const TWeakObjectPtr<UFortMissionTimerComponent>& Updated : PendingUpdatedTimers)
-        {
-            UFortMissionTimerComponent* Timer = Updated.Get();
-            if (World && Timer && Timer->GetWorld() == World)
-            {
-                StopMissionTimer(Timer);
-            }
-        }
-    }
-
-    void BindStoppedMissionTimer(UFortMissionTimerComponent* Timer)
-    {
-        if (!Timer || BoundTimers.ContainsByPredicate([Timer](const TWeakObjectPtr<UFortMissionTimerComponent>& Known) { return Known.Get() == Timer; }))
-        {
-            return;
-        }
-        FMulticastScriptDelegate& Updated = Timer->OnMissionTimerComponentUpdated;
-        Updated.AddUniqueDynamic(Timer, StoppedMissionTimerUpdated->GetFName());
-        BoundTimers.Emplace(Timer);
-    }
-
-    // Whether the world's countdowns stop as they start (the timer components' and the world's delegates are there):
-    // every timer component in it is bound, and the world's spawns bind theirs.
-    bool BindStoppedWorld(UWorld* World)
-    {
-        if (!StoppedMissionTimerUpdated || !UFortMissionTimerComponent::HasOnMissionTimerComponentUpdated())
-        {
-            return false;
-        }
-        // A world that is gone (the match moved on) took its handler with it.
-        if (StoppedSpawnWorld.Get() != World)
-        {
-            StoppedWorldSpawnHandle = FDelegateHandle();
-            BoundTimers.RemoveAll([](const TWeakObjectPtr<UFortMissionTimerComponent>& Known) { return !Known.Get(); });
-        }
+            BindStoppedMissionTimer(Timer);
+        }));
         if (!StoppedWorldSpawnHandle.IsValid())
         {
-            StoppedSpawnWorld = World;
-            StoppedWorldSpawnHandle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor)
-            {
-                if (!TimerStoppedWorld.Get() || !Actor)
-                {
-                    return;
-                }
-                UFortMissionTimerComponent* Timer = nullptr;
-                if (AFortMission* Mission = Cast<AFortMission>(reinterpret_cast<UObject*>(Actor)); Mission && AFortMission::HasTimerComponent())
-                {
-                    Timer = Mission->TimerComponent;
-                }
-                else if (AFortObjectiveBase* Objective = Cast<AFortObjectiveBase>(reinterpret_cast<UObject*>(Actor)); Objective && AFortObjectiveBase::HasTimerComponent())
-                {
-                    Timer = Objective->TimerComponent;
-                }
-                BindStoppedMissionTimer(Timer);
-            }));
-            if (!StoppedWorldSpawnHandle.IsValid())
-            {
-                return false;
-            }
+            return false;
         }
-        for (TObjectIterator<UFortMissionTimerComponent> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
-        {
-            UFortMissionTimerComponent* Timer = *It;
-            if (Timer->GetWorld() == World)
-            {
-                BindStoppedMissionTimer(Timer);
-            }
-        }
-        return true;
     }
-
-    void UnbindStoppedWorld(UWorld* World)
+    for (TObjectIterator<UFortMissionTimerComponent> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
     {
-        TArray<TWeakObjectPtr<UFortMissionTimerComponent>> PendingBoundTimers;
-        Swap(PendingBoundTimers, BoundTimers);
-        for (const TWeakObjectPtr<UFortMissionTimerComponent>& Known : PendingBoundTimers)
+        UFortMissionTimerComponent* Timer = *It;
+        if (Timer->GetWorld() == World)
         {
-            if (UFortMissionTimerComponent* Timer = Known.Get())
-            {
-                FMulticastScriptDelegate& Updated = Timer->OnMissionTimerComponentUpdated;
-                Updated.RemoveDynamic(Timer, StoppedMissionTimerUpdated->GetFName());
-            }
+            BindStoppedMissionTimer(Timer);
         }
-        if (World && World == StoppedSpawnWorld.Get() && StoppedWorldSpawnHandle.IsValid())
-        {
-            World->RemoveOnActorSpawnedHandler(StoppedWorldSpawnHandle);
-        }
-        StoppedWorldSpawnHandle = FDelegateHandle();
-        StoppedSpawnWorld = TWeakObjectPtr<UWorld>();
-        UpdatedTimers.Reset();
     }
+    return true;
+}
 
-    // The fallback, every frame on the game thread while the timers are stopped, where the delegates aren't there (the
-    // build has no OnMissionTimerComponentUpdated, Core couldn't add its native, or the world's OnActorSpawned wasn't
-    // found): every countdown of the missions and their active objectives that runs stops.
-    void TickStopTimers()
+static void UnbindStoppedWorld(UWorld* World)
+{
+    TArray<TWeakObjectPtr<UFortMissionTimerComponent>> PendingBoundTimers;
+    Swap(PendingBoundTimers, BoundTimers);
+    for (const TWeakObjectPtr<UFortMissionTimerComponent>& Known : PendingBoundTimers)
     {
-        UWorld* const World = TimerStoppedWorld.Get();
-        if (World)
+        if (UFortMissionTimerComponent* Timer = Known.Get())
         {
-            StopMissionTimers(World);
+            FMulticastScriptDelegate& Updated = Timer->OnMissionTimerComponentUpdated;
+            Updated.RemoveDynamic(Timer, StoppedMissionTimerUpdated->GetFName());
         }
-        else
-        {
-            StoppedTimers.Reset();
-        }
-        bStoppingTimers = World && GameThread::Enqueue(&TickStopTimers);
     }
+    if (World && World == StoppedSpawnWorld.Get() && StoppedWorldSpawnHandle.IsValid())
+    {
+        World->RemoveOnActorSpawnedHandler(StoppedWorldSpawnHandle);
+    }
+    StoppedWorldSpawnHandle = FDelegateHandle();
+    StoppedSpawnWorld = TWeakObjectPtr<UWorld>();
+    UpdatedTimers.Reset();
+}
 
-    FString TimeText(float Seconds)
+// The fallback, every frame on the game thread while the timers are stopped, where the delegates aren't there (the
+// build has no OnMissionTimerComponentUpdated, Core couldn't add its native, or the world's OnActorSpawned wasn't
+// found): every countdown of the missions and their active objectives that runs stops.
+static void TickStopTimers()
+{
+    UWorld* const World = TimerStoppedWorld.Get();
+    if (World)
     {
-        const int32_t Whole = FMath::CeilToInt(FMath::Max(Seconds, 0.0f));
-        return FString::Printf(TEXT("%d:%02d"), Whole / 60, Whole % 60);
+        StopMissionTimers(World);
     }
+    else
+    {
+        StoppedTimers.Reset();
+    }
+    bStoppingTimers = World && GameThread::Enqueue(&TickStopTimers);
+}
+
+static FString TimeText(float Seconds)
+{
+    const int32_t Whole = FMath::CeilToInt(FMath::Max(Seconds, 0.0f));
+    return FString::Printf(TEXT("%d:%02d"), Whole / 60, Whole % 60);
 }
 #endif
 
@@ -3788,148 +3790,148 @@ DEFINE_FUNCTION(UFortCheatManager::execHandleStoppedMissionTimerUpdated)
 }
 
 #if WITH_SERVER_CODE
+// "cheat infinitemag" (#149): the players whose magazine never empties.
+static TArray<TWeakObjectPtr<AFortPlayerController>> InfiniteMagPlayers;
+
+static bool bTickingWeaponCheats = false;
+
+static bool HasInfiniteMag(const AFortPlayerController* PlayerController)
+{
+    return InfiniteMagPlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; });
+}
+
+// "cheat infiniteammo" (#155): the players who asked for the game's bInfiniteAmmo on its own. infinitemag sets the
+// flag too, so it stays on while either has it.
+static TArray<TWeakObjectPtr<AFortPlayerController>> InfiniteAmmoPlayers;
+
+static bool HasInfiniteAmmo(const AFortPlayerController* PlayerController)
+{
+    return InfiniteAmmoPlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; });
+}
+
+// "cheat infiniteconsumables" (#155): the players whose consumables aren't used up, until they turn it off.
+static TArray<TWeakObjectPtr<AFortPlayerController>> InfiniteConsumablesPlayers;
+
+static bool HasInfiniteConsumables(const AFortPlayerController* PlayerController)
+{
+    return PlayerController && InfiniteConsumablesPlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; });
+}
+
+// An item its use spends itself (#155): a UFortConsumableItemDefinition; an item of EFortItemType::Consumable (1.8.1
+// and later: Athena_Shields, Athena_Medkit, Athena_Bandage...); or a weapon that is its own ammo (AmmoData pointing
+// at itself), which is what Battle Royale's consumables and throwables are on every build (Athena_SmokeGrenade,
+// Athena_Grenade, Athena_ShieldSmall, Athena_PurpleStuff...: B_UtilityItem_Generic_Athena weapons whose ability
+// costs AmmoPrimary, one of the item). Ammo, building materials and traps are none of these, and an ability charge
+// (nocooldown's) is an ammo item, so they stay out.
+static bool IsConsumableItem(const UFortItemDefinition* Definition)
+{
+    if (!Definition || Cast<UFortAmmoItemDefinition>(Definition))
+    {
+        return false;
+    }
+    if (UClass* ConsumableClass = UFortConsumableItemDefinition::StaticClass(); ConsumableClass && Definition->IsA(ConsumableClass))
+    {
+        return true;
+    }
+    const EFortItemType Consumable = EFortItemType::GetConsumable();
+    if (Consumable != Reflection::InvalidEnumValue && static_cast<EFortItemType>(Definition->ItemType) == Consumable)
+    {
+        return true;
+    }
+    const UFortWeaponItemDefinition* Weapon = Cast<UFortWeaponItemDefinition>(Definition);
+    return Weapon && static_cast<const TAssetPtr<UFortWorldItemDefinition>&>(Weapon->AmmoData).LoadSynchronous() == Definition;
+}
+
+// How the player's client shows bInfiniteAmmo (#230). It has no ∞ of its own for a count: the game's
+// AFortWeapon::GetRemainingAmmo (3.0 0xC6B8F0, 1.9 0x6B5150, 1.10 0x6F2E60) answers 0x7FFFFFFF while the flag is on,
+// and the item cards (SFortItemCard_StackCountBlock) and the HUD's reserve (AthenaEquippedItemWidget's
+// GetRemainingAmmoText) draw that as ∞. The HUD asks again only when the weapon's ammo changes, it is equipped, or the
+// inventory changes (UAthenaEquippedItemBase's OnLocalAmmoChanged and OnWeaponEquipped), so a flag flipped while a
+// gun is out kept the old reserve on screen until the next shot or reload. Resending the player's ammo and weapon
+// entries a moment after the flag (both replicate, the flag first) has the client's inventory change, as an ammo
+// pickup does, and the HUD reads the new reserve. Nothing changes in the entries. The moment is a timer on the world's
+// timer manager.
+static constexpr float AmmoViewDelay = 0.4f;
+
+static void StartWeaponCheatTick();
+
+static void RefreshAmmoView(AFortPlayerController* PlayerController)
+{
+    AFortInventory* Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
+    if (!Inventory)
+    {
+        return;
+    }
+    FFortItemList& ItemList = Inventory->Inventory;
+    TStructArray<FFortItemEntry>& Entries = ItemList.ReplicatedEntries;
+    bool bChanged = false;
+    for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+    {
+        FFortItemEntry& Entry = Entries[Index];
+        const UFortItemDefinition* Definition = static_cast<UFortItemDefinition*>(Entry.ItemDefinition);
+        if (Cast<UFortAmmoItemDefinition>(Definition) || (Cast<UFortWeaponItemDefinition>(Definition) && !IsConsumableItem(Definition)))
+        {
+            ItemList.MarkItemDirty(Entry);
+            bChanged = true;
+        }
+    }
+    if (bChanged)
+    {
+        Inventory->ForceNetUpdate();
+    }
+}
+
+// The game's flag (replicated): on while infiniteammo or infinitemag is. The player's HUD is brought up to date with
+// it shortly after (RefreshAmmoView).
+static void UpdateInfiniteAmmoFlag(AFortPlayerController* PlayerController)
+{
+    if (!PlayerController->HasInfiniteAmmoFlag())
+    {
+        return;
+    }
+    const bool bInfinite = HasInfiniteAmmo(PlayerController) || HasInfiniteMag(PlayerController);
+    if (static_cast<bool>(PlayerController->bInfiniteAmmo) == bInfinite)
+    {
+        return;
+    }
+    PlayerController->bInfiniteAmmo = bInfinite;
+    PlayerController->ForceNetUpdate();
+    if (UWorld* World = PlayerController->GetWorld())
+    {
+        FTimerHandle AmmoViewHandle;
+        World->GetTimerManager().SetTimer(AmmoViewHandle, FTimerDelegate::CreateLambda([Player = TWeakObjectPtr<AFortPlayerController>(PlayerController)]()
+        {
+            if (AFortPlayerController* Controller = Player.Get())
+            {
+                RefreshAmmoView(Controller);
+            }
+        }), AmmoViewDelay, false);
+    }
+}
+
+// Tops the equipped weapon's magazine up through its own ModAmmo: on the server that sets the replicated AmmoCount
+// and the item's LoadedAmmo, as a reload does. Melee weapons and tools (no magazine) are left alone.
+static void FillMagazine(AFortPlayerController* PlayerController)
+{
+    AFortPawn* Pawn = PlayerController->MyFortPawn;
+    AFortWeapon* Weapon = Pawn ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
+    const int32_t BulletsPerClip = Weapon ? Weapon->GetBulletsPerClip() : 0;
+    const int32_t AmmoCount = Weapon ? static_cast<int32_t>(Weapon->AmmoCount) : 0;
+    if (BulletsPerClip > 0 && AmmoCount < BulletsPerClip)
+    {
+        Weapon->ModAmmo(BulletsPerClip - AmmoCount);
+    }
+}
+
+// infinitemag's top-up runs when the game says the magazine may be short: the player's pawn equipped a weapon
+// (AFortPawn::OnWeaponEquippedDelegate, 5.30 0x117BDC0, on the server too) or the weapon's ammo changed
+// (AFortWeapon::OnLocalAmmoChanged, 5.30 0x13056D0, which the server's ModAmmo and ammo use run). Both are Blueprint
+// delegates, bound to the player's cheat manager with Core's natives (HandleInfiniteMagWeaponEquipped and
+// HandleInfiniteMagAmmoChanged); the magazine is filled on the next tick, out of the ammo change it hears about.
+static UFunction* InfiniteMagWeaponEquipped = nullptr;
+static UFunction* InfiniteMagAmmoChanged = nullptr;
 namespace
 {
-    // "cheat infinitemag" (#149): the players whose magazine never empties.
-    TArray<TWeakObjectPtr<AFortPlayerController>> InfiniteMagPlayers;
-
-    bool bTickingWeaponCheats = false;
-
-    bool HasInfiniteMag(const AFortPlayerController* PlayerController)
-    {
-        return InfiniteMagPlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; });
-    }
-
-    // "cheat infiniteammo" (#155): the players who asked for the game's bInfiniteAmmo on its own. infinitemag sets the
-    // flag too, so it stays on while either has it.
-    TArray<TWeakObjectPtr<AFortPlayerController>> InfiniteAmmoPlayers;
-
-    bool HasInfiniteAmmo(const AFortPlayerController* PlayerController)
-    {
-        return InfiniteAmmoPlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; });
-    }
-
-    // "cheat infiniteconsumables" (#155): the players whose consumables aren't used up, until they turn it off.
-    TArray<TWeakObjectPtr<AFortPlayerController>> InfiniteConsumablesPlayers;
-
-    bool HasInfiniteConsumables(const AFortPlayerController* PlayerController)
-    {
-        return PlayerController && InfiniteConsumablesPlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; });
-    }
-
-    // An item its use spends itself (#155): a UFortConsumableItemDefinition; an item of EFortItemType::Consumable (1.8.1
-    // and later: Athena_Shields, Athena_Medkit, Athena_Bandage...); or a weapon that is its own ammo (AmmoData pointing
-    // at itself), which is what Battle Royale's consumables and throwables are on every build (Athena_SmokeGrenade,
-    // Athena_Grenade, Athena_ShieldSmall, Athena_PurpleStuff...: B_UtilityItem_Generic_Athena weapons whose ability
-    // costs AmmoPrimary, one of the item). Ammo, building materials and traps are none of these, and an ability charge
-    // (nocooldown's) is an ammo item, so they stay out.
-    bool IsConsumableItem(const UFortItemDefinition* Definition)
-    {
-        if (!Definition || Cast<UFortAmmoItemDefinition>(Definition))
-        {
-            return false;
-        }
-        if (UClass* ConsumableClass = UFortConsumableItemDefinition::StaticClass(); ConsumableClass && Definition->IsA(ConsumableClass))
-        {
-            return true;
-        }
-        const EFortItemType Consumable = EFortItemType::GetConsumable();
-        if (Consumable != Reflection::InvalidEnumValue && static_cast<EFortItemType>(Definition->ItemType) == Consumable)
-        {
-            return true;
-        }
-        const UFortWeaponItemDefinition* Weapon = Cast<UFortWeaponItemDefinition>(Definition);
-        return Weapon && static_cast<const TAssetPtr<UFortWorldItemDefinition>&>(Weapon->AmmoData).LoadSynchronous() == Definition;
-    }
-
-    // How the player's client shows bInfiniteAmmo (#230). It has no ∞ of its own for a count: the game's
-    // AFortWeapon::GetRemainingAmmo (3.0 0xC6B8F0, 1.9 0x6B5150, 1.10 0x6F2E60) answers 0x7FFFFFFF while the flag is on,
-    // and the item cards (SFortItemCard_StackCountBlock) and the HUD's reserve (AthenaEquippedItemWidget's
-    // GetRemainingAmmoText) draw that as ∞. The HUD asks again only when the weapon's ammo changes, it is equipped, or the
-    // inventory changes (UAthenaEquippedItemBase's OnLocalAmmoChanged and OnWeaponEquipped), so a flag flipped while a
-    // gun is out kept the old reserve on screen until the next shot or reload. Resending the player's ammo and weapon
-    // entries a moment after the flag (both replicate, the flag first) has the client's inventory change, as an ammo
-    // pickup does, and the HUD reads the new reserve. Nothing changes in the entries. The moment is a timer on the world's
-    // timer manager.
-    constexpr float AmmoViewDelay = 0.4f;
-
-    void StartWeaponCheatTick();
-
-    void RefreshAmmoView(AFortPlayerController* PlayerController)
-    {
-        AFortInventory* Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
-        if (!Inventory)
-        {
-            return;
-        }
-        FFortItemList& ItemList = Inventory->Inventory;
-        TStructArray<FFortItemEntry>& Entries = ItemList.ReplicatedEntries;
-        bool bChanged = false;
-        for (int32_t Index = 0; Index < Entries.Num(); ++Index)
-        {
-            FFortItemEntry& Entry = Entries[Index];
-            const UFortItemDefinition* Definition = static_cast<UFortItemDefinition*>(Entry.ItemDefinition);
-            if (Cast<UFortAmmoItemDefinition>(Definition) || (Cast<UFortWeaponItemDefinition>(Definition) && !IsConsumableItem(Definition)))
-            {
-                ItemList.MarkItemDirty(Entry);
-                bChanged = true;
-            }
-        }
-        if (bChanged)
-        {
-            Inventory->ForceNetUpdate();
-        }
-    }
-
-    // The game's flag (replicated): on while infiniteammo or infinitemag is. The player's HUD is brought up to date with
-    // it shortly after (RefreshAmmoView).
-    void UpdateInfiniteAmmoFlag(AFortPlayerController* PlayerController)
-    {
-        if (!PlayerController->HasInfiniteAmmoFlag())
-        {
-            return;
-        }
-        const bool bInfinite = HasInfiniteAmmo(PlayerController) || HasInfiniteMag(PlayerController);
-        if (static_cast<bool>(PlayerController->bInfiniteAmmo) == bInfinite)
-        {
-            return;
-        }
-        PlayerController->bInfiniteAmmo = bInfinite;
-        PlayerController->ForceNetUpdate();
-        if (UWorld* World = PlayerController->GetWorld())
-        {
-            FTimerHandle AmmoViewHandle;
-            World->GetTimerManager().SetTimer(AmmoViewHandle, FTimerDelegate::CreateLambda([Player = TWeakObjectPtr<AFortPlayerController>(PlayerController)]()
-            {
-                if (AFortPlayerController* Controller = Player.Get())
-                {
-                    RefreshAmmoView(Controller);
-                }
-            }), AmmoViewDelay, false);
-        }
-    }
-
-    // Tops the equipped weapon's magazine up through its own ModAmmo: on the server that sets the replicated AmmoCount
-    // and the item's LoadedAmmo, as a reload does. Melee weapons and tools (no magazine) are left alone.
-    void FillMagazine(AFortPlayerController* PlayerController)
-    {
-        AFortPawn* Pawn = PlayerController->MyFortPawn;
-        AFortWeapon* Weapon = Pawn ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
-        const int32_t BulletsPerClip = Weapon ? Weapon->GetBulletsPerClip() : 0;
-        const int32_t AmmoCount = Weapon ? static_cast<int32_t>(Weapon->AmmoCount) : 0;
-        if (BulletsPerClip > 0 && AmmoCount < BulletsPerClip)
-        {
-            Weapon->ModAmmo(BulletsPerClip - AmmoCount);
-        }
-    }
-
-    // infinitemag's top-up runs when the game says the magazine may be short: the player's pawn equipped a weapon
-    // (AFortPawn::OnWeaponEquippedDelegate, 5.30 0x117BDC0, on the server too) or the weapon's ammo changed
-    // (AFortWeapon::OnLocalAmmoChanged, 5.30 0x13056D0, which the server's ModAmmo and ammo use run). Both are Blueprint
-    // delegates, bound to the player's cheat manager with Core's natives (HandleInfiniteMagWeaponEquipped and
-    // HandleInfiniteMagAmmoChanged); the magazine is filled on the next tick, out of the ammo change it hears about.
-    UFunction* InfiniteMagWeaponEquipped = nullptr;
-    UFunction* InfiniteMagAmmoChanged = nullptr;
 
     struct FInfiniteMagBinding
     {
@@ -3938,118 +3940,122 @@ namespace
         TWeakObjectPtr<AFortPawn> Pawn;
         TArray<TWeakObjectPtr<AFortWeapon>> Weapons;
     };
-    TArray<FInfiniteMagBinding> InfiniteMagBindings;
-    TArray<TWeakObjectPtr<AFortPlayerController>> MagazinesToFill;
-    bool bFillingMagazines = false;
+}
 
-    UFortCheatManager* CheatManagerOf(AFortPlayerController* PlayerController)
+static TArray<FInfiniteMagBinding> InfiniteMagBindings;
+static TArray<TWeakObjectPtr<AFortPlayerController>> MagazinesToFill;
+static bool bFillingMagazines = false;
+
+static UFortCheatManager* CheatManagerOf(AFortPlayerController* PlayerController)
+{
+    return PlayerController ? Cast<UFortCheatManager>(static_cast<UObject*>(static_cast<UCheatManager*>(PlayerController->CheatManager))) : nullptr;
+}
+
+static FInfiniteMagBinding* FindInfiniteMagBinding(const AFortPlayerController* PlayerController)
+{
+    auto Found = InfiniteMagBindings.FindByPredicate([PlayerController](const FInfiniteMagBinding& Binding) { return Binding.Player.Get() == PlayerController; });
+    return Found;
+}
+
+// The player's pawn and the weapon it holds tell their cheat manager (a pawn or weapon it had before lets go). False
+// where the delegates or Core's natives aren't there: TickWeaponCheats tops the magazine up every frame then.
+static bool BindInfiniteMag(AFortPlayerController* PlayerController)
+{
+    UFortCheatManager* CheatManager = CheatManagerOf(PlayerController);
+    if (!InfiniteMagWeaponEquipped || !InfiniteMagAmmoChanged || !AFortPawn::HasOnWeaponEquippedDelegate() || !AFortWeapon::HasOnLocalAmmoChanged() || !CheatManager)
     {
-        return PlayerController ? Cast<UFortCheatManager>(static_cast<UObject*>(static_cast<UCheatManager*>(PlayerController->CheatManager))) : nullptr;
+        return false;
     }
-
-    FInfiniteMagBinding* FindInfiniteMagBinding(const AFortPlayerController* PlayerController)
+    FInfiniteMagBinding* Binding = FindInfiniteMagBinding(PlayerController);
+    if (!Binding)
     {
-        auto Found = InfiniteMagBindings.FindByPredicate([PlayerController](const FInfiniteMagBinding& Binding) { return Binding.Player.Get() == PlayerController; });
-        return Found;
+        Binding = &InfiniteMagBindings[InfiniteMagBindings.Emplace()];
+        Binding->Player = PlayerController;
+        Binding->CheatManager = CheatManager;
     }
-
-    // The player's pawn and the weapon it holds tell their cheat manager (a pawn or weapon it had before lets go). False
-    // where the delegates or Core's natives aren't there: TickWeaponCheats tops the magazine up every frame then.
-    bool BindInfiniteMag(AFortPlayerController* PlayerController)
+    AFortPawn* Pawn = PlayerController->MyFortPawn;
+    if (Binding->Pawn.Get() != Pawn)
     {
-        UFortCheatManager* CheatManager = CheatManagerOf(PlayerController);
-        if (!InfiniteMagWeaponEquipped || !InfiniteMagAmmoChanged || !AFortPawn::HasOnWeaponEquippedDelegate() || !AFortWeapon::HasOnLocalAmmoChanged() || !CheatManager)
+        if (AFortPawn* OldPawn = Binding->Pawn.Get())
+        {
+            FMulticastScriptDelegate& OldEquipped = OldPawn->OnWeaponEquippedDelegate;
+            OldEquipped.RemoveDynamic(CheatManager, InfiniteMagWeaponEquipped->GetFName());
+        }
+        Binding->Pawn = Pawn;
+        if (Pawn)
+        {
+            FMulticastScriptDelegate& Equipped = Pawn->OnWeaponEquippedDelegate;
+            Equipped.AddUniqueDynamic(CheatManager, InfiniteMagWeaponEquipped->GetFName());
+        }
+    }
+    Binding->Weapons.RemoveAll([](const TWeakObjectPtr<AFortWeapon>& Known) { return !Known.Get(); });
+    AFortWeapon* Weapon = Pawn ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
+    if (Weapon && !Binding->Weapons.ContainsByPredicate([Weapon](const TWeakObjectPtr<AFortWeapon>& Known) { return Known.Get() == Weapon; }))
+    {
+        FMulticastScriptDelegate& AmmoChanged = Weapon->OnLocalAmmoChanged;
+        AmmoChanged.AddUniqueDynamic(CheatManager, InfiniteMagAmmoChanged->GetFName());
+        Binding->Weapons.Emplace(Weapon);
+    }
+    return true;
+}
+
+static void UnbindInfiniteMag(AFortPlayerController* PlayerController)
+{
+    InfiniteMagBindings.RemoveAll([PlayerController](FInfiniteMagBinding& Binding)
+    {
+        if (Binding.Player.Get() && Binding.Player.Get() != PlayerController)
         {
             return false;
         }
-        FInfiniteMagBinding* Binding = FindInfiniteMagBinding(PlayerController);
-        if (!Binding)
+        UFortCheatManager* CheatManager = Binding.CheatManager.Get();
+        AFortPawn* Pawn = Binding.Pawn.Get();
+        if (CheatManager && Pawn)
         {
-            Binding = &InfiniteMagBindings[InfiniteMagBindings.Emplace()];
-            Binding->Player = PlayerController;
-            Binding->CheatManager = CheatManager;
+            FMulticastScriptDelegate& Equipped = Pawn->OnWeaponEquippedDelegate;
+            Equipped.RemoveDynamic(CheatManager, InfiniteMagWeaponEquipped->GetFName());
         }
-        AFortPawn* Pawn = PlayerController->MyFortPawn;
-        if (Binding->Pawn.Get() != Pawn)
+        for (const TWeakObjectPtr<AFortWeapon>& Known : Binding.Weapons)
         {
-            if (AFortPawn* OldPawn = Binding->Pawn.Get())
+            if (AFortWeapon* Weapon = Known.Get(); Weapon && CheatManager)
             {
-                FMulticastScriptDelegate& OldEquipped = OldPawn->OnWeaponEquippedDelegate;
-                OldEquipped.RemoveDynamic(CheatManager, InfiniteMagWeaponEquipped->GetFName());
+                FMulticastScriptDelegate& AmmoChanged = Weapon->OnLocalAmmoChanged;
+                AmmoChanged.RemoveDynamic(CheatManager, InfiniteMagAmmoChanged->GetFName());
             }
-            Binding->Pawn = Pawn;
-            if (Pawn)
-            {
-                FMulticastScriptDelegate& Equipped = Pawn->OnWeaponEquippedDelegate;
-                Equipped.AddUniqueDynamic(CheatManager, InfiniteMagWeaponEquipped->GetFName());
-            }
-        }
-        Binding->Weapons.RemoveAll([](const TWeakObjectPtr<AFortWeapon>& Known) { return !Known.Get(); });
-        AFortWeapon* Weapon = Pawn ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
-        if (Weapon && !Binding->Weapons.ContainsByPredicate([Weapon](const TWeakObjectPtr<AFortWeapon>& Known) { return Known.Get() == Weapon; }))
-        {
-            FMulticastScriptDelegate& AmmoChanged = Weapon->OnLocalAmmoChanged;
-            AmmoChanged.AddUniqueDynamic(CheatManager, InfiniteMagAmmoChanged->GetFName());
-            Binding->Weapons.Emplace(Weapon);
         }
         return true;
-    }
+    });
+}
 
-    void UnbindInfiniteMag(AFortPlayerController* PlayerController)
+static void FillQueuedMagazines()
+{
+    TArray<TWeakObjectPtr<AFortPlayerController>> PendingMagazinesToFill;
+    Swap(PendingMagazinesToFill, MagazinesToFill);
+    for (const TWeakObjectPtr<AFortPlayerController>& Queued : PendingMagazinesToFill)
     {
-        InfiniteMagBindings.RemoveAll([PlayerController](FInfiniteMagBinding& Binding)
+        AFortPlayerController* PlayerController = Queued.Get();
+        if (PlayerController && HasInfiniteMag(PlayerController))
         {
-            if (Binding.Player.Get() && Binding.Player.Get() != PlayerController)
-            {
-                return false;
-            }
-            UFortCheatManager* CheatManager = Binding.CheatManager.Get();
-            AFortPawn* Pawn = Binding.Pawn.Get();
-            if (CheatManager && Pawn)
-            {
-                FMulticastScriptDelegate& Equipped = Pawn->OnWeaponEquippedDelegate;
-                Equipped.RemoveDynamic(CheatManager, InfiniteMagWeaponEquipped->GetFName());
-            }
-            for (const TWeakObjectPtr<AFortWeapon>& Known : Binding.Weapons)
-            {
-                if (AFortWeapon* Weapon = Known.Get(); Weapon && CheatManager)
-                {
-                    FMulticastScriptDelegate& AmmoChanged = Weapon->OnLocalAmmoChanged;
-                    AmmoChanged.RemoveDynamic(CheatManager, InfiniteMagAmmoChanged->GetFName());
-                }
-            }
-            return true;
-        });
-    }
-
-    void FillQueuedMagazines()
-    {
-        TArray<TWeakObjectPtr<AFortPlayerController>> PendingMagazinesToFill;
-        Swap(PendingMagazinesToFill, MagazinesToFill);
-        for (const TWeakObjectPtr<AFortPlayerController>& Queued : PendingMagazinesToFill)
-        {
-            AFortPlayerController* PlayerController = Queued.Get();
-            if (PlayerController && HasInfiniteMag(PlayerController))
-            {
-                // A weapon it equipped is bound now.
-                BindInfiniteMag(PlayerController);
-                FillMagazine(PlayerController);
-            }
+            // A weapon it equipped is bound now.
+            BindInfiniteMag(PlayerController);
+            FillMagazine(PlayerController);
         }
     }
+}
 
-    void QueueMagazineFill(AFortPlayerController* PlayerController)
+static void QueueMagazineFill(AFortPlayerController* PlayerController)
+{
+    if (!PlayerController || !HasInfiniteMag(PlayerController))
     {
-        if (!PlayerController || !HasInfiniteMag(PlayerController))
-        {
-            return;
-        }
-        if (!MagazinesToFill.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; }))
-        {
-            MagazinesToFill.Emplace(PlayerController);
-        }
-        UFortCheatManager::QueueForNextTick(PlayerController, bFillingMagazines, &FillQueuedMagazines);
+        return;
     }
+    if (!MagazinesToFill.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; }))
+    {
+        MagazinesToFill.Emplace(PlayerController);
+    }
+    UFortCheatManager::QueueForNextTick(PlayerController, bFillingMagazines, &FillQueuedMagazines);
+}
+namespace
+{
 
     // ---- The attributes the cheats keep ------------------------------------------------------------------------------
 
@@ -4065,95 +4071,98 @@ namespace
 
         bool IsBound() const { return Handle.IsValid() && AbilitySystem.Get(); }
     };
+}
 
-    void UnbindAttributeChange(FAttributeChangeBinding& Binding)
+static void UnbindAttributeChange(FAttributeChangeBinding& Binding)
+{
+    UAbilitySystemComponent* AbilitySystem = Binding.AbilitySystem.Get();
+    FOnGameplayAttributeChange* Delegate = AbilitySystem && Binding.Attribute && Binding.Handle.IsValid() ? AbilitySystem->RegisterGameplayAttributeEvent(FGameplayAttribute(Binding.Attribute)) : nullptr;
+    if (Delegate)
     {
-        UAbilitySystemComponent* AbilitySystem = Binding.AbilitySystem.Get();
-        FOnGameplayAttributeChange* Delegate = AbilitySystem && Binding.Attribute && Binding.Handle.IsValid() ? AbilitySystem->RegisterGameplayAttributeEvent(FGameplayAttribute(Binding.Attribute)) : nullptr;
-        if (Delegate)
-        {
-            Delegate->Remove(Binding.Handle);
-        }
-        Binding = FAttributeChangeBinding();
+        Delegate->Remove(Binding.Handle);
     }
+    Binding = FAttributeChangeBinding();
+}
 
-    // The players one of whose kept attributes (maximum health and shield, Battle Royale's row speed) changed: each is
-    // set back on the next tick (KeepChangedAttributes), out of the effect application that changed it.
-    TArray<TWeakObjectPtr<AFortPlayerController>> ChangedAttributePlayers;
-    bool bKeepingChangedAttributes = false;
-    void KeepChangedAttributes();
+// The players one of whose kept attributes (maximum health and shield, Battle Royale's row speed) changed: each is
+// set back on the next tick (KeepChangedAttributes), out of the effect application that changed it.
+static TArray<TWeakObjectPtr<AFortPlayerController>> ChangedAttributePlayers;
+static bool bKeepingChangedAttributes = false;
+static void KeepChangedAttributes();
 
-    void OnKeptAttributeChanged(const TWeakObjectPtr<AFortPlayerController>& Player)
+static void OnKeptAttributeChanged(const TWeakObjectPtr<AFortPlayerController>& Player)
+{
+    AFortPlayerController* PlayerController = Player.Get();
+    if (!PlayerController)
     {
-        AFortPlayerController* PlayerController = Player.Get();
-        if (!PlayerController)
-        {
-            return;
-        }
-        if (!ChangedAttributePlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; }))
-        {
-            ChangedAttributePlayers.Emplace(PlayerController);
-        }
-        UFortCheatManager::QueueForNextTick(PlayerController, bKeepingChangedAttributes, &KeepChangedAttributes);
+        return;
     }
-
-    // Binding hears Attribute change on AbilitySystem for the player (a binding it had elsewhere lets go). False where it
-    // can't: the build's RegisterGameplayAttributeEvent wasn't found, or no ability system has the attribute.
-    bool BindAttributeChange(FAttributeChangeBinding& Binding, AFortPlayerController* PlayerController, UAbilitySystemComponent* AbilitySystem, UProperty* Attribute)
+    if (!ChangedAttributePlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; }))
     {
-        if (Binding.IsBound() && Binding.AbilitySystem.Get() == AbilitySystem && Binding.Attribute == Attribute)
-        {
-            return true;
-        }
-        UnbindAttributeChange(Binding);
-        FOnGameplayAttributeChange* Delegate = PlayerController && AbilitySystem && Attribute && UAbilitySystemComponent::HasGameplayAttributeEvents()
-            ? AbilitySystem->RegisterGameplayAttributeEvent(FGameplayAttribute(Attribute)) : nullptr;
-        const FDelegateHandle Handle = Delegate ? Delegate->AddLambda([Player = TWeakObjectPtr<AFortPlayerController>(PlayerController)](float, const FGameplayEffectModCallbackData*)
-        {
-            OnKeptAttributeChanged(Player);
-        }) : FDelegateHandle();
-        if (!Handle.IsValid())
-        {
-            return false;
-        }
-        Binding.AbilitySystem = AbilitySystem;
-        Binding.Attribute = Attribute;
-        Binding.Handle = Handle;
+        ChangedAttributePlayers.Emplace(PlayerController);
+    }
+    UFortCheatManager::QueueForNextTick(PlayerController, bKeepingChangedAttributes, &KeepChangedAttributes);
+}
+
+// Binding hears Attribute change on AbilitySystem for the player (a binding it had elsewhere lets go). False where it
+// can't: the build's RegisterGameplayAttributeEvent wasn't found, or no ability system has the attribute.
+static bool BindAttributeChange(FAttributeChangeBinding& Binding, AFortPlayerController* PlayerController, UAbilitySystemComponent* AbilitySystem, UProperty* Attribute)
+{
+    if (Binding.IsBound() && Binding.AbilitySystem.Get() == AbilitySystem && Binding.Attribute == Attribute)
+    {
         return true;
     }
-
-    // The ability system the pawn's attribute set is on: its own, or its player state's (a player's).
-    UAbilitySystemComponent* AbilitySystemWithSet(AFortPawn* Pawn, const UAttributeSet* Set)
+    UnbindAttributeChange(Binding);
+    FOnGameplayAttributeChange* Delegate = PlayerController && AbilitySystem && Attribute && UAbilitySystemComponent::HasGameplayAttributeEvents()
+        ? AbilitySystem->RegisterGameplayAttributeEvent(FGameplayAttribute(Attribute)) : nullptr;
+    const FDelegateHandle Handle = Delegate ? Delegate->AddLambda([Player = TWeakObjectPtr<AFortPlayerController>(PlayerController)](float, const FGameplayEffectModCallbackData*)
     {
-        if (!Pawn || !Set)
-        {
-            return nullptr;
-        }
-        UAbilitySystemComponent* Candidates[] = { UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Pawn), Pawn->AbilitySystemComponent, nullptr };
-        if (AFortPlayerState* PlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Pawn->PlayerState))))
-        {
-            Candidates[2] = PlayerState->AbilitySystemComponent;
-        }
-        for (UAbilitySystemComponent* AbilitySystem : Candidates)
-        {
-            if (!AbilitySystem)
-            {
-                continue;
-            }
-            const TArray<UAttributeSet*>& Sets = AbilitySystem->SpawnedAttributes;
-            if (Sets.ContainsByPredicate([Set](const UAttributeSet* Spawned) { return Spawned == Set; }))
-            {
-                return AbilitySystem;
-            }
-        }
+        OnKeptAttributeChanged(Player);
+    }) : FDelegateHandle();
+    if (!Handle.IsValid())
+    {
+        return false;
+    }
+    Binding.AbilitySystem = AbilitySystem;
+    Binding.Attribute = Attribute;
+    Binding.Handle = Handle;
+    return true;
+}
+
+// The ability system the pawn's attribute set is on: its own, or its player state's (a player's).
+static UAbilitySystemComponent* AbilitySystemWithSet(AFortPawn* Pawn, const UAttributeSet* Set)
+{
+    if (!Pawn || !Set)
+    {
         return nullptr;
     }
-
-    UProperty* HealthSetAttribute(const wchar_t* Name)
+    UAbilitySystemComponent* Candidates[] = { UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Pawn), Pawn->AbilitySystemComponent, nullptr };
+    if (AFortPlayerState* PlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Pawn->PlayerState))))
     {
-        UClass* HealthSetClass = UFortHealthSet::StaticClass();
-        return HealthSetClass ? HealthSetClass->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        Candidates[2] = PlayerState->AbilitySystemComponent;
     }
+    for (UAbilitySystemComponent* AbilitySystem : Candidates)
+    {
+        if (!AbilitySystem)
+        {
+            continue;
+        }
+        const TArray<UAttributeSet*>& Sets = AbilitySystem->SpawnedAttributes;
+        if (Sets.ContainsByPredicate([Set](const UAttributeSet* Spawned) { return Spawned == Set; }))
+        {
+            return AbilitySystem;
+        }
+    }
+    return nullptr;
+}
+
+static UProperty* HealthSetAttribute(const wchar_t* Name)
+{
+    UClass* HealthSetClass = UFortHealthSet::StaticClass();
+    return HealthSetClass ? HealthSetClass->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+}
+namespace
+{
 
     // ---- Weapon attribute boosts: fire rate and damage -------------------------------------------------------------
 
@@ -4183,55 +4192,58 @@ namespace
         const FBoostStage* Stages;
         int32_t NumStages;
     };
+}
 
-    // AFortWeaponRanged's fire rate is its stats' FiringRate run through UFortWeaponAttrSet's WeaponRateOfFire aggregator
-    // on the pawn's ability system (1.9 0x9412D0), on the server and the owning client alike.
-    constexpr FBoostStage FireRateStages[] = {
-        { L"/Game/Abilities/Player/Alterations/GE_Alteration_Attribute_FireRate.GE_Alteration_Attribute_FireRate_C",
-            L"/Script/FortniteGame.FortWeaponAttrSet", L"WeaponRateOfFire", L"weapon.ranged", L"weapon", L"guns" },
-    };
-    constexpr FBoostKind FireRateBoost{ L"fire rate", FireRateStages, UE_ARRAY_COUNT(FireRateStages) };
+// AFortWeaponRanged's fire rate is its stats' FiringRate run through UFortWeaponAttrSet's WeaponRateOfFire aggregator
+// on the pawn's ability system (1.9 0x9412D0), on the server and the owning client alike.
+static constexpr FBoostStage FireRateStages[] = {
+    { L"/Game/Abilities/Player/Alterations/GE_Alteration_Attribute_FireRate.GE_Alteration_Attribute_FireRate_C",
+        L"/Script/FortniteGame.FortWeaponAttrSet", L"WeaponRateOfFire", L"weapon.ranged", L"weapon", L"guns" },
+};
+static constexpr FBoostKind FireRateBoost{ L"fire rate", FireRateStages, UE_ARRAY_COUNT(FireRateStages) };
 
-    // Weapon damage goes through UFortDamageSet's OutgoingAbilityDamage, captured from the shooter by the damage
-    // execution on the server (1.9 0x686AB0). GE_Alteration_Attribute_WeaponDamage multiplies it for "weapon.ranged" by
-    // GE.Guns.All.Damage and for "weapon.melee" by GE.Melee.All.Damage, so its level is chosen for the guns, and
-    // GE_Alteration_Attribute_WeaponDamage_Melee (melee only) then brings the melee weapons to the same multiplier when
-    // the two rows differ.
-    constexpr FBoostStage WeaponDamageStages[] = {
-        { L"/Game/Abilities/Player/Alterations/GE_Alteration_Attribute_WeaponDamage.GE_Alteration_Attribute_WeaponDamage_C",
-            L"/Script/FortniteGame.FortDamageSet", L"OutgoingAbilityDamage", L"weapon.ranged", L"weapon", L"guns" },
-        { L"/Game/Abilities/Player/Alterations/GE_Alteration_Attribute_WeaponDamage_Melee.GE_Alteration_Attribute_WeaponDamage_Melee_C",
-            L"/Script/FortniteGame.FortDamageSet", L"OutgoingAbilityDamage", L"weapon.melee", L"weapon", L"melee weapons" },
-    };
-    constexpr FBoostKind WeaponDamageBoost{ L"weapon damage", WeaponDamageStages, UE_ARRAY_COUNT(WeaponDamageStages) };
+// Weapon damage goes through UFortDamageSet's OutgoingAbilityDamage, captured from the shooter by the damage
+// execution on the server (1.9 0x686AB0). GE_Alteration_Attribute_WeaponDamage multiplies it for "weapon.ranged" by
+// GE.Guns.All.Damage and for "weapon.melee" by GE.Melee.All.Damage, so its level is chosen for the guns, and
+// GE_Alteration_Attribute_WeaponDamage_Melee (melee only) then brings the melee weapons to the same multiplier when
+// the two rows differ.
+static constexpr FBoostStage WeaponDamageStages[] = {
+    { L"/Game/Abilities/Player/Alterations/GE_Alteration_Attribute_WeaponDamage.GE_Alteration_Attribute_WeaponDamage_C",
+        L"/Script/FortniteGame.FortDamageSet", L"OutgoingAbilityDamage", L"weapon.ranged", L"weapon", L"guns" },
+    { L"/Game/Abilities/Player/Alterations/GE_Alteration_Attribute_WeaponDamage_Melee.GE_Alteration_Attribute_WeaponDamage_Melee_C",
+        L"/Script/FortniteGame.FortDamageSet", L"OutgoingAbilityDamage", L"weapon.melee", L"weapon", L"melee weapons" },
+};
+static constexpr FBoostKind WeaponDamageBoost{ L"weapon damage", WeaponDamageStages, UE_ARRAY_COUNT(WeaponDamageStages) };
 
-    // "cheat speed" in Battle Royale (#155): the game's own move speed alteration multiplies FortMovementSet's RunSpeed
-    // (by GE.Character.Move.Run), for no weapon in particular. Battle Royale's pawn moves at its stats row's speeds up to
-    // 1.8.x, not its movement set's, so there the effect alone moves nothing; it is how the multiplier reaches the owning
-    // client, whose ability system the effect replicates to, and the server and that client both scale the row by it.
-    // 1.9's pawn moves at its movement set's speeds, of which the effect scales only the run: the server scales the
-    // others (walk, sprint, crouched) with the pawn's multiplier (AFortPawn::SetCheatSpeedMultiplier, #155).
-    constexpr FBoostStage MoveSpeedStages[] = {
-        { L"/Game/Abilities/Player/Alterations/GE_Alteration_Attribute_MoveSpeed.GE_Alteration_Attribute_MoveSpeed_C",
-            L"/Script/FortniteGame.FortMovementSet", L"RunSpeed", nullptr, nullptr, L"running speed" },
-    };
-    constexpr FBoostKind MoveSpeedBoost{ L"movement speed", MoveSpeedStages, UE_ARRAY_COUNT(MoveSpeedStages) };
+// "cheat speed" in Battle Royale (#155): the game's own move speed alteration multiplies FortMovementSet's RunSpeed
+// (by GE.Character.Move.Run), for no weapon in particular. Battle Royale's pawn moves at its stats row's speeds up to
+// 1.8.x, not its movement set's, so there the effect alone moves nothing; it is how the multiplier reaches the owning
+// client, whose ability system the effect replicates to, and the server and that client both scale the row by it.
+// 1.9's pawn moves at its movement set's speeds, of which the effect scales only the run: the server scales the
+// others (walk, sprint, crouched) with the pawn's multiplier (AFortPawn::SetCheatSpeedMultiplier, #155).
+static constexpr FBoostStage MoveSpeedStages[] = {
+    { L"/Game/Abilities/Player/Alterations/GE_Alteration_Attribute_MoveSpeed.GE_Alteration_Attribute_MoveSpeed_C",
+        L"/Script/FortniteGame.FortMovementSet", L"RunSpeed", nullptr, nullptr, L"running speed" },
+};
+static constexpr FBoostKind MoveSpeedBoost{ L"movement speed", MoveSpeedStages, UE_ARRAY_COUNT(MoveSpeedStages) };
 
-    // "cheat infinitemag" (#155): a shot takes its rounds through the weapon's ammo use (1.9 0x939490), on the server and
-    // on the owning client, which counts its own magazine. Before it takes any, it evaluates UFortWeaponAttrSet's
-    // WeaponChanceToNotConsumeAmmo on the shooter's ability system for the weapon's tags, clamped to 0-1, plus the
-    // AccumulatedWeaponChanceToNotConsumeAmmo left from earlier shots: at 1 or more the shot takes nothing. The game's
-    // own ammo-saving perk, GE_Alteration_Attribute_AmmoSave, adds to that chance for "weapon.ranged" (CombatEffects'
-    // Guns.All.AmmoSave at the effect's level). With effects worth more than 1 on the pawn's ability system, which
-    // replicates them to its owner, neither the server nor the client takes a round: a one-round weapon stays loaded,
-    // no reload starts, and the magazine shows its normal size.
-    constexpr FBoostStage AmmoSaveStages[] = {
-        { L"/Game/Abilities/Player/Alterations/GE_Alteration_Attribute_AmmoSave.GE_Alteration_Attribute_AmmoSave_C",
-            L"/Script/FortniteGame.FortWeaponAttrSet", L"WeaponChanceToNotConsumeAmmo", L"weapon.ranged", L"weapon", L"guns", true },
-    };
-    constexpr FBoostKind AmmoSaveBoost{ L"ammo saving", AmmoSaveStages, UE_ARRAY_COUNT(AmmoSaveStages) };
-    // Over 1, so the effects' sum can't fall a hair short of it: the shot clamps the chance to 1 anyway.
-    constexpr float InfiniteMagAmmoSaveChance = 1.5f;
+// "cheat infinitemag" (#155): a shot takes its rounds through the weapon's ammo use (1.9 0x939490), on the server and
+// on the owning client, which counts its own magazine. Before it takes any, it evaluates UFortWeaponAttrSet's
+// WeaponChanceToNotConsumeAmmo on the shooter's ability system for the weapon's tags, clamped to 0-1, plus the
+// AccumulatedWeaponChanceToNotConsumeAmmo left from earlier shots: at 1 or more the shot takes nothing. The game's
+// own ammo-saving perk, GE_Alteration_Attribute_AmmoSave, adds to that chance for "weapon.ranged" (CombatEffects'
+// Guns.All.AmmoSave at the effect's level). With effects worth more than 1 on the pawn's ability system, which
+// replicates them to its owner, neither the server nor the client takes a round: a one-round weapon stays loaded,
+// no reload starts, and the magazine shows its normal size.
+static constexpr FBoostStage AmmoSaveStages[] = {
+    { L"/Game/Abilities/Player/Alterations/GE_Alteration_Attribute_AmmoSave.GE_Alteration_Attribute_AmmoSave_C",
+        L"/Script/FortniteGame.FortWeaponAttrSet", L"WeaponChanceToNotConsumeAmmo", L"weapon.ranged", L"weapon", L"guns", true },
+};
+static constexpr FBoostKind AmmoSaveBoost{ L"ammo saving", AmmoSaveStages, UE_ARRAY_COUNT(AmmoSaveStages) };
+// Over 1, so the effects' sum can't fall a hair short of it: the shot clamps the chance to 1 anyway.
+static constexpr float InfiniteMagAmmoSaveChance = 1.5f;
+namespace
+{
 
     // The effects Core put on a player's ability system for one kind, kept through respawns.
     struct FAttributeBoost
@@ -4246,102 +4258,106 @@ namespace
         // Battle Royale's speed: RunSpeed's change on the ability system its effects are on (KeepRowSpeed).
         FAttributeChangeBinding RunSpeedChange;
     };
-    TArray<FAttributeBoost> AttributeBoosts;
+}
 
-    constexpr int32_t BoostCurveLevels = 100;
-    // The move speed effect gives at most about 2x a stack, so "speed 1000" (#155) takes about a thousand.
-    constexpr int32_t MaxBoostEffects = 1000;
+static TArray<FAttributeBoost> AttributeBoosts;
 
-    // Not kept: nothing roots the class once no effect of it is applied, so it may be collected and loaded again.
-    UClass* BoostEffectClass(const FBoostStage& Stage)
+static constexpr int32_t BoostCurveLevels = 100;
+// The move speed effect gives at most about 2x a stack, so "speed 1000" (#155) takes about a thousand.
+static constexpr int32_t MaxBoostEffects = 1000;
+
+// Not kept: nothing roots the class once no effect of it is applied, so it may be collected and loaded again.
+static UClass* BoostEffectClass(const FBoostStage& Stage)
+{
+    UClass* Class = FindObject<UClass>(nullptr, Stage.EffectPath);
+    return Class ? Class : LoadObject<UClass>(nullptr, Stage.EffectPath, nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet));
+}
+
+static UClass* BoostAttributeSet(const FBoostStage& Stage)
+{
+    return FindObject<UClass>(nullptr, Stage.AttributeSetPath);
+}
+
+static UProperty* BoostAttribute(const FBoostStage& Stage)
+{
+    UClass* AttributeSet = BoostAttributeSet(Stage);
+    return AttributeSet ? AttributeSet->FindPropertyByName(FName(Stage.Attribute, FNAME_Find)) : nullptr;
+}
+
+// The modifier's source tag requirements let the stage's weapons through: none, or the stage's tag among them.
+static bool ModifierAppliesTo(FGameplayModifierInfo& Modifier, const FBoostStage& Stage)
+{
+    const FGameplayTagContainer& Required = static_cast<FGameplayTagRequirements&>(Modifier.SourceTags).RequireTags;
+    if (Required.GameplayTags.Num() == 0)
     {
-        UClass* Class = FindObject<UClass>(nullptr, Stage.EffectPath);
-        return Class ? Class : LoadObject<UClass>(nullptr, Stage.EffectPath, nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet));
+        return true;
     }
-
-    UClass* BoostAttributeSet(const FBoostStage& Stage)
+    for (const FGameplayTag& Tag : Required.GameplayTags)
     {
-        return FindObject<UClass>(nullptr, Stage.AttributeSetPath);
-    }
-
-    UProperty* BoostAttribute(const FBoostStage& Stage)
-    {
-        UClass* AttributeSet = BoostAttributeSet(Stage);
-        return AttributeSet ? AttributeSet->FindPropertyByName(FName(Stage.Attribute, FNAME_Find)) : nullptr;
-    }
-
-    // The modifier's source tag requirements let the stage's weapons through: none, or the stage's tag among them.
-    bool ModifierAppliesTo(FGameplayModifierInfo& Modifier, const FBoostStage& Stage)
-    {
-        const FGameplayTagContainer& Required = static_cast<FGameplayTagRequirements&>(Modifier.SourceTags).RequireTags;
-        if (Required.GameplayTags.Num() == 0)
+        if (Stage.SourceTag && Tag.TagName.ToString().Equals(Stage.SourceTag, ESearchCase::IgnoreCase))
         {
             return true;
         }
-        for (const FGameplayTag& Tag : Required.GameplayTags)
-        {
-            if (Stage.SourceTag && Tag.TagName.ToString().Equals(Stage.SourceTag, ESearchCase::IgnoreCase))
-            {
-                return true;
-            }
-        }
-        return false;
     }
+    return false;
+}
 
-    // The effect's multiplicative (an additive stage's: additive) modifier on the stage's attribute for the stage's
-    // weapons (a scalable float), or null.
-    const FScalableFloat* BoostMagnitude(UClass* EffectClass, const FBoostStage& Stage)
+// The effect's multiplicative (an additive stage's: additive) modifier on the stage's attribute for the stage's
+// weapons (a scalable float), or null.
+static const FScalableFloat* BoostMagnitude(UClass* EffectClass, const FBoostStage& Stage)
+{
+    UGameplayEffect* Effect = EffectClass ? Cast<UGameplayEffect>(EffectClass->GetDefaultObject()) : nullptr;
+    UProperty* Attribute = BoostAttribute(Stage);
+    if (!Effect || !Attribute)
     {
-        UGameplayEffect* Effect = EffectClass ? Cast<UGameplayEffect>(EffectClass->GetDefaultObject()) : nullptr;
-        UProperty* Attribute = BoostAttribute(Stage);
-        if (!Effect || !Attribute)
-        {
-            return nullptr;
-        }
-        TStructArray<FGameplayModifierInfo>& Modifiers = Effect->Modifiers;
-        for (int32_t Index = 0; Index < Modifiers.Num(); ++Index)
-        {
-            FGameplayModifierInfo& Modifier = Modifiers[Index];
-            const FGameplayAttribute& ModifiedAttribute = Modifier.Attribute;
-            const FGameplayEffectModifierMagnitude& Magnitude = Modifier.ModifierMagnitude;
-            if (ModifiedAttribute.GetUProperty() == Attribute && Modifier.ModifierOp == (Stage.bAdditive ? EGameplayModOp::GetAdditive() : EGameplayModOp::GetMultiplicitive())
-                && Magnitude.MagnitudeCalculationType == EGameplayEffectMagnitudeCalculation::GetScalableFloat() && ModifierAppliesTo(Modifier, Stage))
-            {
-                return &static_cast<const FScalableFloat&>(Magnitude.ScalableFloatMagnitude);
-            }
-        }
         return nullptr;
     }
-
-    UFunction* FunctionAt(const wchar_t* Path)
+    TStructArray<FGameplayModifierInfo>& Modifiers = Effect->Modifiers;
+    for (int32_t Index = 0; Index < Modifiers.Num(); ++Index)
     {
-        return FindObject<UFunction>(nullptr, Path);
-    }
-
-    UObject* DefaultObjectOf(const wchar_t* ClassPath)
-    {
-        UClass* Class = FindObject<UClass>(nullptr, ClassPath);
-        return Class ? Class->GetDefaultObject() : nullptr;
-    }
-
-    // FScalableFloat::GetValueAtLevel: Value, scaled by its curve table row at Level.
-    TOptional<float> ValueAtLevel(const FScalableFloat& ScalableFloat, float Level)
-    {
-        const FCurveTableRowHandle& Curve = ScalableFloat.Curve;
-        UObject* CurveTable = Curve.CurveTable;
-        if (!CurveTable)
+        FGameplayModifierInfo& Modifier = Modifiers[Index];
+        const FGameplayAttribute& ModifiedAttribute = Modifier.Attribute;
+        const FGameplayEffectModifierMagnitude& Magnitude = Modifier.ModifierMagnitude;
+        if (ModifiedAttribute.GetUProperty() == Attribute && Modifier.ModifierOp == (Stage.bAdditive ? EGameplayModOp::GetAdditive() : EGameplayModOp::GetMultiplicitive())
+            && Magnitude.MagnitudeCalculationType == EGameplayEffectMagnitudeCalculation::GetScalableFloat() && ModifierAppliesTo(Modifier, Stage))
         {
-            return static_cast<float>(ScalableFloat.Value);
+            return &static_cast<const FScalableFloat&>(Magnitude.ScalableFloatMagnitude);
         }
-        UObject* Library = DefaultObjectOf(L"/Script/Engine.DataTableFunctionLibrary");
-        Reflection::FParams Params(FunctionAt(L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow"), true);
-        if (!Library || !Params.Set(L"CurveTable", CurveTable) || !Params.Set(L"RowName", static_cast<FName>(Curve.RowName)) || !Params.Set(L"InXY", Level)
-            || !Params.Call(Library) || Params.Take<uint8_t>(L"OutResult") != 0)
-        {
-            return {};
-        }
-        return ScalableFloat.Value * Params.Take<float>(L"OutXY");
     }
+    return nullptr;
+}
+
+static UFunction* FunctionAt(const wchar_t* Path)
+{
+    return FindObject<UFunction>(nullptr, Path);
+}
+
+static UObject* DefaultObjectOf(const wchar_t* ClassPath)
+{
+    UClass* Class = FindObject<UClass>(nullptr, ClassPath);
+    return Class ? Class->GetDefaultObject() : nullptr;
+}
+
+// FScalableFloat::GetValueAtLevel: Value, scaled by its curve table row at Level.
+static TOptional<float> ValueAtLevel(const FScalableFloat& ScalableFloat, float Level)
+{
+    const FCurveTableRowHandle& Curve = ScalableFloat.Curve;
+    UObject* CurveTable = Curve.CurveTable;
+    if (!CurveTable)
+    {
+        return static_cast<float>(ScalableFloat.Value);
+    }
+    UObject* Library = DefaultObjectOf(L"/Script/Engine.DataTableFunctionLibrary");
+    Reflection::FParams Params(FunctionAt(L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow"), true);
+    if (!Library || !Params.Set(L"CurveTable", CurveTable) || !Params.Set(L"RowName", static_cast<FName>(Curve.RowName)) || !Params.Set(L"InXY", Level)
+        || !Params.Call(Library) || Params.Take<uint8_t>(L"OutResult") != 0)
+    {
+        return {};
+    }
+    return ScalableFloat.Value * Params.Take<float>(L"OutXY");
+}
+namespace
+{
 
     // The magnitudes one effect can have: its curve at levels 0 to BoostCurveLevels, and the level that gives a
     // magnitude (the curve is piecewise linear, so a bisection inside the step that spans it finds it).
@@ -4411,139 +4427,142 @@ namespace
             return {};
         }
     };
+}
 
-    // The ability system the stage's attribute is evaluated on: the pawn's (its IAbilitySystemInterface), when it has the
-    // stage's attribute set.
-    UAbilitySystemComponent* BoostAbilitySystem(AFortPlayerController* PlayerController, const FBoostStage& Stage)
+// The ability system the stage's attribute is evaluated on: the pawn's (its IAbilitySystemInterface), when it has the
+// stage's attribute set.
+static UAbilitySystemComponent* BoostAbilitySystem(AFortPlayerController* PlayerController, const FBoostStage& Stage)
+{
+    AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
+    UAbilitySystemComponent* AbilitySystem = Pawn ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Pawn) : nullptr;
+    if (!AbilitySystem)
     {
-        AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-        UAbilitySystemComponent* AbilitySystem = Pawn ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Pawn) : nullptr;
-        if (!AbilitySystem)
-        {
-            return nullptr;
-        }
-        UClass* AttributeSet = BoostAttributeSet(Stage);
-        const TArray<UAttributeSet*>& Sets = AbilitySystem->SpawnedAttributes;
-        const bool bHasSet = AttributeSet && Sets.ContainsByPredicate([AttributeSet](UAttributeSet* Set) { return Set && Set->IsA(AttributeSet); });
-        return bHasSet ? AbilitySystem : nullptr;
+        return nullptr;
     }
+    UClass* AttributeSet = BoostAttributeSet(Stage);
+    const TArray<UAttributeSet*>& Sets = AbilitySystem->SpawnedAttributes;
+    const bool bHasSet = AttributeSet && Sets.ContainsByPredicate([AttributeSet](UAttributeSet* Set) { return Set && Set->IsA(AttributeSet); });
+    return bHasSet ? AbilitySystem : nullptr;
+}
 
-    // The multiplier the stage's attribute has for its weapons, from every effect on it (perks included); for an additive
-    // stage, what the effects add up to.
-    TOptional<float> CurrentBoostMultiplier(UAbilitySystemComponent* AbilitySystem, const FBoostStage& Stage)
+// The multiplier the stage's attribute has for its weapons, from every effect on it (perks included); for an additive
+// stage, what the effects add up to.
+static TOptional<float> CurrentBoostMultiplier(UAbilitySystemComponent* AbilitySystem, const FBoostStage& Stage)
+{
+    UProperty* Property = BoostAttribute(Stage);
+    if (!AbilitySystem || !Property || !UAbilitySystemBlueprintLibrary::FindStaticFunction_EvaluateAttributeValueWithTagsAndBase())
     {
-        UProperty* Property = BoostAttribute(Stage);
-        if (!AbilitySystem || !Property || !UAbilitySystemBlueprintLibrary::FindStaticFunction_EvaluateAttributeValueWithTagsAndBase())
-        {
-            return {};
-        }
-        FGameplayTagContainer SourceTags;
-        if (Stage.SourceTag)
-        {
-            SourceTags.GameplayTags.Add(FGameplayTag{ FName(Stage.SourceTag, FNAME_Find) });
-            SourceTags.ParentTags.Add(FGameplayTag{ FName(Stage.SourceParentTag, FNAME_Find) });
-        }
-        bool bSuccess = false;
-        const float Multiplier = UAbilitySystemBlueprintLibrary::EvaluateAttributeValueWithTagsAndBase(AbilitySystem, FGameplayAttribute(Property), SourceTags, FGameplayTagContainer(),
-            Stage.bAdditive ? 0.0f : 1.0f, bSuccess);
-        return bSuccess ? TOptional<float>(Multiplier) : TOptional<float>();
-    }
-
-    void RemoveBoostEffects(FAttributeBoost& Boost)
-    {
-        UAbilitySystemComponent* AbilitySystem = Boost.AbilitySystem.Get();
-        UFunction* Remove = FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:RemoveActiveGameplayEffect");
-        for (const uint64_t Handle : Boost.Handles)
-        {
-            Reflection::FParams Params(Remove, true);
-            if (AbilitySystem && Params.Set(L"Handle", Handle) && Params.Set(L"StacksToRemove", -1))
-            {
-                Params.Call(AbilitySystem);
-            }
-        }
-        Boost.Handles.Reset();
-    }
-
-    // Applies one effect at the level to the ability system; the handle of the active effect, or nullopt.
-    TOptional<uint64_t> ApplyBoostEffect(UAbilitySystemComponent* AbilitySystem, UClass* EffectClass, float Level)
-    {
-        Reflection::FParams Context(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:MakeEffectContext"), true);
-        if (!Context.Call(AbilitySystem))
-        {
-            return {};
-        }
-        Reflection::FParams Outgoing(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:MakeOutgoingSpec"), true);
-        if (!Outgoing.Set(L"GameplayEffectClass", EffectClass) || !Outgoing.Set(L"Level", Level) || !Outgoing.CopyStruct(L"Context", Context.GetAddress(L"ReturnValue"))
-            || !Outgoing.Call(AbilitySystem))
-        {
-            return {};
-        }
-        // The handle's first member is its spec, null when the effect class is.
-        const void* SpecHandle = Outgoing.GetAddress(L"ReturnValue");
-        if (!SpecHandle || !*static_cast<void* const*>(SpecHandle))
-        {
-            return {};
-        }
-        Reflection::FParams Apply(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:BP_ApplyGameplayEffectSpecToSelf"), true);
-        if (!Apply.CopyStruct(L"SpecHandle", SpecHandle) || !Apply.Call(AbilitySystem))
-        {
-            return {};
-        }
-        uint64_t* Handle = Apply.Get<uint64_t>(L"ReturnValue");
-        return Handle ? TOptional<uint64_t>(*Handle) : TOptional<uint64_t>();
-    }
-
-    // Brings one stage's attribute from Current to Target (multipliers, 1 + the sum of every modifier's magnitude - 1)
-    // with effects of the stage's: the effects' magnitudes have to add up to Target - Current, as a few effects of the
-    // same magnitude when one alone can't reach it. Nothing, or why it couldn't.
-    TOptional<FString> ApplyBoostStage(FAttributeBoost& Boost, UAbilitySystemComponent* AbilitySystem, const FBoostStage& Stage, float Current, float Target)
-    {
-        const wchar_t* const Name = Boost.Kind->Name;
-        UClass* EffectClass = BoostEffectClass(Stage);
-        const FScalableFloat* Magnitude = BoostMagnitude(EffectClass, Stage);
-        FBoostCurve Curve;
-        if (!Magnitude || !Curve.Load(Magnitude))
-        {
-            return FString::Printf(TEXT("this build has no %s effect for %s (%s on %s)"), Name, Stage.What, Stage.EffectPath, Stage.Attribute);
-        }
-        const float Wanted = Target - Current;
-        if (FMath::Abs(Wanted) < 0.0001f)
-        {
-            return {};
-        }
-        // The furthest one effect goes the way it has to: a multiplier from 1, an addition from 0.
-        const float Neutral = Stage.bAdditive ? 0.0f : 1.0f;
-        const float Reach = Wanted > 0.0f ? Curve.Max - Neutral : Curve.Min - Neutral;
-        if (Wanted * Reach <= 0.0f)
-        {
-            return FString::Printf(TEXT("the %s effect for %s only goes from %.2fx to %.2fx a stack, so it can't make them %s"), Name, Stage.What, Curve.Min, Curve.Max,
-                Wanted > 0.0f ? TEXT("higher") : TEXT("lower"));
-        }
-        const int32_t Count = FMath::CeilToInt(Wanted / Reach - 0.0001f);
-        if (Count > MaxBoostEffects)
-        {
-            return FString::Printf(TEXT("that needs %d stacks of the %s effect for %s (at most %.2fx each); up to %.1fx works"), Count, Name, Stage.What, Curve.Max,
-                1.0f + MaxBoostEffects * Reach / FMath::Max(Current, 0.0001f));
-        }
-        // Each one's magnitude, kept inside what the curve has.
-        const float Each = FMath::Clamp(Neutral + Wanted / static_cast<float>(Count), Curve.Min, Curve.Max);
-        const TOptional<float> Level = Curve.LevelFor(Each);
-        if (!Level)
-        {
-            return FString::Printf(TEXT("no level of the %s effect gives %.3f"), Name, Each);
-        }
-        for (int32_t Index = 0; Index < Count; ++Index)
-        {
-            const TOptional<uint64_t> Handle = ApplyBoostEffect(AbilitySystem, EffectClass, Level.GetValue());
-            if (!Handle)
-            {
-                return FString::Printf(TEXT("the ability system wouldn't apply the %s effect"), Name);
-            }
-            Boost.Handles.Add(Handle.GetValue());
-        }
-        UE_LOG(LogFortCheats, Log, TEXT("%s: %s, %s: %d effects at level %.3f (%.3f each), %.3fx before"), Name, *GetNameSafe(Boost.Player.Get()), Stage.What, Count, Level.GetValue(), Each, Current);
         return {};
     }
+    FGameplayTagContainer SourceTags;
+    if (Stage.SourceTag)
+    {
+        SourceTags.GameplayTags.Add(FGameplayTag{ FName(Stage.SourceTag, FNAME_Find) });
+        SourceTags.ParentTags.Add(FGameplayTag{ FName(Stage.SourceParentTag, FNAME_Find) });
+    }
+    bool bSuccess = false;
+    const float Multiplier = UAbilitySystemBlueprintLibrary::EvaluateAttributeValueWithTagsAndBase(AbilitySystem, FGameplayAttribute(Property), SourceTags, FGameplayTagContainer(),
+        Stage.bAdditive ? 0.0f : 1.0f, bSuccess);
+    return bSuccess ? TOptional<float>(Multiplier) : TOptional<float>();
+}
+
+static void RemoveBoostEffects(FAttributeBoost& Boost)
+{
+    UAbilitySystemComponent* AbilitySystem = Boost.AbilitySystem.Get();
+    UFunction* Remove = FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:RemoveActiveGameplayEffect");
+    for (const uint64_t Handle : Boost.Handles)
+    {
+        Reflection::FParams Params(Remove, true);
+        if (AbilitySystem && Params.Set(L"Handle", Handle) && Params.Set(L"StacksToRemove", -1))
+        {
+            Params.Call(AbilitySystem);
+        }
+    }
+    Boost.Handles.Reset();
+}
+
+// Applies one effect at the level to the ability system; the handle of the active effect, or nullopt.
+static TOptional<uint64_t> ApplyBoostEffect(UAbilitySystemComponent* AbilitySystem, UClass* EffectClass, float Level)
+{
+    Reflection::FParams Context(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:MakeEffectContext"), true);
+    if (!Context.Call(AbilitySystem))
+    {
+        return {};
+    }
+    Reflection::FParams Outgoing(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:MakeOutgoingSpec"), true);
+    if (!Outgoing.Set(L"GameplayEffectClass", EffectClass) || !Outgoing.Set(L"Level", Level) || !Outgoing.CopyStruct(L"Context", Context.GetAddress(L"ReturnValue"))
+        || !Outgoing.Call(AbilitySystem))
+    {
+        return {};
+    }
+    // The handle's first member is its spec, null when the effect class is.
+    const void* SpecHandle = Outgoing.GetAddress(L"ReturnValue");
+    if (!SpecHandle || !*static_cast<void* const*>(SpecHandle))
+    {
+        return {};
+    }
+    Reflection::FParams Apply(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:BP_ApplyGameplayEffectSpecToSelf"), true);
+    if (!Apply.CopyStruct(L"SpecHandle", SpecHandle) || !Apply.Call(AbilitySystem))
+    {
+        return {};
+    }
+    uint64_t* Handle = Apply.Get<uint64_t>(L"ReturnValue");
+    return Handle ? TOptional<uint64_t>(*Handle) : TOptional<uint64_t>();
+}
+
+// Brings one stage's attribute from Current to Target (multipliers, 1 + the sum of every modifier's magnitude - 1)
+// with effects of the stage's: the effects' magnitudes have to add up to Target - Current, as a few effects of the
+// same magnitude when one alone can't reach it. Nothing, or why it couldn't.
+static TOptional<FString> ApplyBoostStage(FAttributeBoost& Boost, UAbilitySystemComponent* AbilitySystem, const FBoostStage& Stage, float Current, float Target)
+{
+    const wchar_t* const Name = Boost.Kind->Name;
+    UClass* EffectClass = BoostEffectClass(Stage);
+    const FScalableFloat* Magnitude = BoostMagnitude(EffectClass, Stage);
+    FBoostCurve Curve;
+    if (!Magnitude || !Curve.Load(Magnitude))
+    {
+        return FString::Printf(TEXT("this build has no %s effect for %s (%s on %s)"), Name, Stage.What, Stage.EffectPath, Stage.Attribute);
+    }
+    const float Wanted = Target - Current;
+    if (FMath::Abs(Wanted) < 0.0001f)
+    {
+        return {};
+    }
+    // The furthest one effect goes the way it has to: a multiplier from 1, an addition from 0.
+    const float Neutral = Stage.bAdditive ? 0.0f : 1.0f;
+    const float Reach = Wanted > 0.0f ? Curve.Max - Neutral : Curve.Min - Neutral;
+    if (Wanted * Reach <= 0.0f)
+    {
+        return FString::Printf(TEXT("the %s effect for %s only goes from %.2fx to %.2fx a stack, so it can't make them %s"), Name, Stage.What, Curve.Min, Curve.Max,
+            Wanted > 0.0f ? TEXT("higher") : TEXT("lower"));
+    }
+    const int32_t Count = FMath::CeilToInt(Wanted / Reach - 0.0001f);
+    if (Count > MaxBoostEffects)
+    {
+        return FString::Printf(TEXT("that needs %d stacks of the %s effect for %s (at most %.2fx each); up to %.1fx works"), Count, Name, Stage.What, Curve.Max,
+            1.0f + MaxBoostEffects * Reach / FMath::Max(Current, 0.0001f));
+    }
+    // Each one's magnitude, kept inside what the curve has.
+    const float Each = FMath::Clamp(Neutral + Wanted / static_cast<float>(Count), Curve.Min, Curve.Max);
+    const TOptional<float> Level = Curve.LevelFor(Each);
+    if (!Level)
+    {
+        return FString::Printf(TEXT("no level of the %s effect gives %.3f"), Name, Each);
+    }
+    for (int32_t Index = 0; Index < Count; ++Index)
+    {
+        const TOptional<uint64_t> Handle = ApplyBoostEffect(AbilitySystem, EffectClass, Level.GetValue());
+        if (!Handle)
+        {
+            return FString::Printf(TEXT("the ability system wouldn't apply the %s effect"), Name);
+        }
+        Boost.Handles.Add(Handle.GetValue());
+    }
+    UE_LOG(LogFortCheats, Log, TEXT("%s: %s, %s: %d effects at level %.3f (%.3f each), %.3fx before"), Name, *GetNameSafe(Boost.Player.Get()), Stage.What, Count, Level.GetValue(), Each, Current);
+    return {};
+}
+namespace
+{
 
     // Puts the boost's effects on the player's ability system so the attribute is Multiplier times what it is without
     // Core's effects, stage by stage. The first stage has to work; a later one that can't is left out and said so. The
@@ -4553,118 +4572,116 @@ namespace
         TArray<float> Multipliers;
         TArray<FString> Notes;
     };
+}
 
-    TValueOrError<FBoostResult, FString> ApplyBoost(FAttributeBoost& Boost)
+static TValueOrError<FBoostResult, FString> ApplyBoost(FAttributeBoost& Boost)
+{
+    RemoveBoostEffects(Boost);
+    AFortPlayerController* PlayerController = Boost.Player.Get();
+    const FBoostKind& Kind = *Boost.Kind;
+    UAbilitySystemComponent* AbilitySystem = BoostAbilitySystem(PlayerController, Kind.Stages[0]);
+    Boost.AbilitySystem = AbilitySystem;
+    Boost.Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
+    if (!AbilitySystem)
     {
-        RemoveBoostEffects(Boost);
-        AFortPlayerController* PlayerController = Boost.Player.Get();
-        const FBoostKind& Kind = *Boost.Kind;
-        UAbilitySystemComponent* AbilitySystem = BoostAbilitySystem(PlayerController, Kind.Stages[0]);
-        Boost.AbilitySystem = AbilitySystem;
-        Boost.Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-        if (!AbilitySystem)
-        {
-            return MakeError(FString::Printf(TEXT("you have no pawn with the attributes it needs (%s) yet"), Kind.Stages[0].AttributeSetPath));
-        }
-
-        // What each stage has without Core's effects, before any stage changes it (a stage's effect may move another's).
-        TArray<TOptional<float>> Originals;
-        for (int32_t Index = 0; Index < Kind.NumStages; ++Index)
-        {
-            Originals.Add(CurrentBoostMultiplier(BoostAbilitySystem(PlayerController, Kind.Stages[Index]), Kind.Stages[Index]));
-        }
-
-        FBoostResult Result;
-        for (int32_t Index = 0; Index < Kind.NumStages; ++Index)
-        {
-            const FBoostStage& Stage = Kind.Stages[Index];
-            const TOptional<float> Current = Originals[Index] ? CurrentBoostMultiplier(AbilitySystem, Stage) : TOptional<float>();
-            TOptional<FString> Error = Current ? ApplyBoostStage(Boost, AbilitySystem, Stage, Current.GetValue(),
-                Stage.bAdditive ? Originals[Index].GetValue() + Boost.Multiplier : Originals[Index].GetValue() * Boost.Multiplier)
-                                                   : TOptional<FString>(FString::Printf(TEXT("%s can't be measured on your ability system"), Stage.Attribute));
-            if (Error && Index == 0)
-            {
-                RemoveBoostEffects(Boost);
-                return MakeError(Error.GetValue());
-            }
-            if (Error)
-            {
-                UE_LOG(LogFortCheats, Warning, TEXT("%s: %s: %s"), Kind.Name, *GetNameSafe(PlayerController), *Error.GetValue());
-                Result.Notes.Add(Error.GetValue());
-            }
-        }
-        for (int32_t Index = 0; Index < Kind.NumStages; ++Index)
-        {
-            const TOptional<float> After = CurrentBoostMultiplier(AbilitySystem, Kind.Stages[Index]);
-            const float Original = Originals[Index].Get(1.0f);
-            Result.Multipliers.Add(After && Original > 0.0001f ? After.GetValue() / Original : (Index == 0 ? Boost.Multiplier : 1.0f));
-        }
-        return MakeValue(MoveTemp(Result));
+        return MakeError(FString::Printf(TEXT("you have no pawn with the attributes it needs (%s) yet"), Kind.Stages[0].AttributeSetPath));
     }
 
-    // After a respawn the pawn (and maybe its ability system) is new, and the effects may be gone with the old one.
-    void KeepBoost(FAttributeBoost& Boost)
+    // What each stage has without Core's effects, before any stage changes it (a stage's effect may move another's).
+    TArray<TOptional<float>> Originals;
+    for (int32_t Index = 0; Index < Kind.NumStages; ++Index)
     {
-        AFortPlayerController* PlayerController = Boost.Player.Get();
-        AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-        if (!Pawn || Pawn == Boost.Pawn.Get())
-        {
-            return;
-        }
-        bool bStillApplied = Boost.AbilitySystem.Get() && Boost.AbilitySystem.Get() == BoostAbilitySystem(PlayerController, Boost.Kind->Stages[0]) && !Boost.Handles.Num() == 0;
-        // The library's (static) one: the handle knows its ability system.
-        UFunction* StackCount = FunctionAt(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:GetActiveGameplayEffectStackCount");
-        UObject* Library = DefaultObjectOf(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
-        if (bStillApplied && StackCount && Library)
-        {
-            Reflection::FParams Params(StackCount, true);
-            bStillApplied = Params.Set(L"ActiveHandle", Boost.Handles[0]) && Params.Call(Library) && Params.Take<int32_t>(L"ReturnValue") > 0;
-        }
-        if (bStillApplied)
-        {
-            Boost.Pawn = Pawn;
-            return;
-        }
-        Boost.Handles.Reset();
-        const TValueOrError<FBoostResult, FString> Result = ApplyBoost(Boost);
-        if (Result.HasError())
-        {
-            UE_LOG(LogFortCheats, Warning, TEXT("%s: %s's new pawn %s: %s"), Boost.Kind->Name, *GetNameSafe(PlayerController), *GetNameSafe(Pawn), *Result.GetError());
-        }
+        Originals.Add(CurrentBoostMultiplier(BoostAbilitySystem(PlayerController, Kind.Stages[Index]), Kind.Stages[Index]));
     }
 
-    FAttributeBoost* FindBoost(const AFortPlayerController* PlayerController, const FBoostKind& Kind)
+    FBoostResult Result;
+    for (int32_t Index = 0; Index < Kind.NumStages; ++Index)
     {
-        auto Found = AttributeBoosts.FindByPredicate([PlayerController, &Kind](const FAttributeBoost& Boost) { return Boost.Kind == &Kind && Boost.Player.Get() == PlayerController; });
-        return Found;
+        const FBoostStage& Stage = Kind.Stages[Index];
+        const TOptional<float> Current = Originals[Index] ? CurrentBoostMultiplier(AbilitySystem, Stage) : TOptional<float>();
+        TOptional<FString> Error = Current ? ApplyBoostStage(Boost, AbilitySystem, Stage, Current.GetValue(),
+            Stage.bAdditive ? Originals[Index].GetValue() + Boost.Multiplier : Originals[Index].GetValue() * Boost.Multiplier)
+                                               : TOptional<FString>(FString::Printf(TEXT("%s can't be measured on your ability system"), Stage.Attribute));
+        if (Error && Index == 0)
+        {
+            RemoveBoostEffects(Boost);
+            return MakeError(Error.GetValue());
+        }
+        if (Error)
+        {
+            UE_LOG(LogFortCheats, Warning, TEXT("%s: %s: %s"), Kind.Name, *GetNameSafe(PlayerController), *Error.GetValue());
+            Result.Notes.Add(Error.GetValue());
+        }
     }
+    for (int32_t Index = 0; Index < Kind.NumStages; ++Index)
+    {
+        const TOptional<float> After = CurrentBoostMultiplier(AbilitySystem, Kind.Stages[Index]);
+        const float Original = Originals[Index].Get(1.0f);
+        Result.Multipliers.Add(After && Original > 0.0001f ? After.GetValue() / Original : (Index == 0 ? Boost.Multiplier : 1.0f));
+    }
+    return MakeValue(MoveTemp(Result));
+}
 
-    // "2", "0.5", "2x": a multiplier from 0.05 to Max.
-    TOptional<float> ParseMultiplier(FString Word, float Max)
+// After a respawn the pawn (and maybe its ability system) is new, and the effects may be gone with the old one.
+static void KeepBoost(FAttributeBoost& Boost)
+{
+    AFortPlayerController* PlayerController = Boost.Player.Get();
+    AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
+    if (!Pawn || Pawn == Boost.Pawn.Get())
     {
-        if (!Word.IsEmpty() && Word[Word.Len() - 1] == L'x')
-        {
-            Word = Word.LeftChop(1);
-        }
-        wchar_t* End = nullptr;
-        const float Value = static_cast<float>(FCString::Strtod(*Word, &End));
-        if (End && End != *Word && *End == L'\0' && FMath::IsFinite(Value) && Value >= 0.05f && Value <= Max)
-        {
-            return Value;
-        }
-        return {};
+        return;
     }
+    bool bStillApplied = Boost.AbilitySystem.Get() && Boost.AbilitySystem.Get() == BoostAbilitySystem(PlayerController, Boost.Kind->Stages[0]) && !Boost.Handles.Num() == 0;
+    // The library's (static) one: the handle knows its ability system.
+    UFunction* StackCount = FunctionAt(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:GetActiveGameplayEffectStackCount");
+    UObject* Library = DefaultObjectOf(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
+    if (bStillApplied && StackCount && Library)
+    {
+        Reflection::FParams Params(StackCount, true);
+        bStillApplied = Params.Set(L"ActiveHandle", Boost.Handles[0]) && Params.Call(Library) && Params.Take<int32_t>(L"ReturnValue") > 0;
+    }
+    if (bStillApplied)
+    {
+        Boost.Pawn = Pawn;
+        return;
+    }
+    Boost.Handles.Reset();
+    const TValueOrError<FBoostResult, FString> Result = ApplyBoost(Boost);
+    if (Result.HasError())
+    {
+        UE_LOG(LogFortCheats, Warning, TEXT("%s: %s's new pawn %s: %s"), Boost.Kind->Name, *GetNameSafe(PlayerController), *GetNameSafe(Pawn), *Result.GetError());
+    }
+}
+
+static FAttributeBoost* FindBoost(const AFortPlayerController* PlayerController, const FBoostKind& Kind)
+{
+    auto Found = AttributeBoosts.FindByPredicate([PlayerController, &Kind](const FAttributeBoost& Boost) { return Boost.Kind == &Kind && Boost.Player.Get() == PlayerController; });
+    return Found;
+}
+
+// "2", "0.5", "2x": a multiplier from 0.05 to Max.
+static TOptional<float> ParseMultiplier(FString Word, float Max)
+{
+    if (!Word.IsEmpty() && Word[Word.Len() - 1] == L'x')
+    {
+        Word = Word.LeftChop(1);
+    }
+    wchar_t* End = nullptr;
+    const float Value = static_cast<float>(FCString::Strtod(*Word, &End));
+    if (End && End != *Word && *End == L'\0' && FMath::IsFinite(Value) && Value >= 0.05f && Value <= Max)
+    {
+        return Value;
+    }
+    return {};
+}
+namespace
+{
 
     // ---- Dance ------------------------------------------------------------------------------------------------------
 
     // The montage items the emote wheel plays (UFortMontageItemDefinitionBase's): dances (EID_*, victory poses too),
     // 1.11's emoticons, which are dances of their own class (Emoji_*: thrown icons, not an animation of the pawn), and the
-    // consumable emotes (EID_GunShow) a match hands out to spend.
-    class UAthenaDanceItemDefinition : public UFortMontageItemDefinitionBase
-    {
-        DefineUnrealClass(UAthenaDanceItemDefinition, FortniteGame)
-    };
-
+    // consumable emotes (EID_GunShow) a match hands out to spend. UAthenaDanceItemDefinition is in Items/FortItemDefinition.h.
     class UAthenaEmojiItemDefinition : public UAthenaDanceItemDefinition
     {
         DefineUnrealClass(UAthenaEmojiItemDefinition, FortniteGame)
@@ -4674,61 +4691,64 @@ namespace
     {
         DefineUnrealClass(UAthenaConsumableEmoteItemDefinition, FortniteGame)
     };
+}
 
-    // "cheat dance" (#152): the folders these builds keep their emotes in (AthenaDanceItemDefinition, EID_*).
-    constexpr const wchar_t* EmoteFolders[] = {
-        L"/Game/Athena/Items/Cosmetics/Dances/",
-        L"/Game/Athena/Items/Cosmetics/VictoryPoses/",
-    };
+// "cheat dance" (#152): the folders these builds keep their emotes in (AthenaDanceItemDefinition, EID_*).
+static constexpr const wchar_t* EmoteFolders[] = {
+    L"/Game/Athena/Items/Cosmetics/Dances/",
+    L"/Game/Athena/Items/Cosmetics/VictoryPoses/",
+};
 
-    // Whether the asset is a dance the pawn plays (#188), not an emoticon, a consumable emote or a placeholder: by its
-    // class where the registry names it (the emoticons and consumable emotes have their own), and by its name and folder
-    // (Dances/Emoji/Emoji_*, ConsumableEmotes/, Emoji_Placeholder) where it doesn't.
-    bool IsDanceAsset(const FCheatAsset& Asset)
+// Whether the asset is a dance the pawn plays (#188), not an emoticon, a consumable emote or a placeholder: by its
+// class where the registry names it (the emoticons and consumable emotes have their own), and by its name and folder
+// (Dances/Emoji/Emoji_*, ConsumableEmotes/, Emoji_Placeholder) where it doesn't.
+static bool IsDanceAsset(const FCheatAsset& Asset)
+{
+    if (!Asset.Class.IsEmpty() && !Asset.Class.Equals(TEXT("None")) && !Asset.Class.Equals(TEXT("AthenaDanceItemDefinition")))
     {
-        if (!Asset.Class.IsEmpty() && !Asset.Class.Equals(TEXT("None")) && !Asset.Class.Equals(TEXT("AthenaDanceItemDefinition")))
-        {
-            return false;
-        }
-        const FString Name = Asset.Name.ToLower();
-        const FString Path = Asset.Path.ToLower();
-        return !Name.StartsWith(TEXT("emoji_"), ESearchCase::CaseSensitive) && !Name.Contains(TEXT("placeholder"), ESearchCase::CaseSensitive)
-            && !Path.Contains(TEXT("/emoji/"), ESearchCase::CaseSensitive) && !Path.Contains(TEXT("/consumableemotes/"), ESearchCase::CaseSensitive);
+        return false;
     }
+    const FString Name = Asset.Name.ToLower();
+    const FString Path = Asset.Path.ToLower();
+    return !Name.StartsWith(TEXT("emoji_"), ESearchCase::CaseSensitive) && !Name.Contains(TEXT("placeholder"), ESearchCase::CaseSensitive)
+        && !Path.Contains(TEXT("/emoji/"), ESearchCase::CaseSensitive) && !Path.Contains(TEXT("/consumableemotes/"), ESearchCase::CaseSensitive);
+}
 
-    // The same for a loaded emote, by its class: an AthenaDanceItemDefinition that isn't an emoticon.
-    bool IsDance(UFortMontageItemDefinitionBase* Emote)
+// The same for a loaded emote, by its class: an AthenaDanceItemDefinition that isn't an emoticon.
+static bool IsDance(UFortMontageItemDefinitionBase* Emote)
+{
+    UClass* DanceClass = UAthenaDanceItemDefinition::StaticClass();
+    UClass* EmojiClass = UAthenaEmojiItemDefinition::StaticClass();
+    if (!Emote || (DanceClass && !Emote->IsA(DanceClass)) || (EmojiClass && Emote->IsA(EmojiClass)))
     {
-        UClass* DanceClass = UAthenaDanceItemDefinition::StaticClass();
-        UClass* EmojiClass = UAthenaEmojiItemDefinition::StaticClass();
-        if (!Emote || (DanceClass && !Emote->IsA(DanceClass)) || (EmojiClass && Emote->IsA(EmojiClass)))
-        {
-            return false;
-        }
-        return IsDanceAsset({ Emote->GetPathName(), Emote->GetName(), Emote->GetClass()->GetName() });
+        return false;
     }
+    return IsDanceAsset({ Emote->GetPathName(), Emote->GetName(), Emote->GetClass()->GetName() });
+}
 
-    // The dances the asset manager lists ("AthenaDance", which takes the emoticons too), and those already loaded (any a
-    // player has played) it doesn't.
-    TArray<FCheatAsset> EmoteAssets()
+// The dances the asset manager lists ("AthenaDance", which takes the emoticons too), and those already loaded (any a
+// player has played) it doesn't.
+static TArray<FCheatAsset> EmoteAssets()
+{
+    TArray<FCheatAsset> Emotes = ListAssets({ L"AthenaDance" });
+    Emotes.RemoveAll([](const FCheatAsset& Asset) { return !IsDanceAsset(Asset); });
+    if (!UFortMontageItemDefinitionBase::StaticClass())
     {
-        TArray<FCheatAsset> Emotes = ListAssets({ L"AthenaDance" });
-        Emotes.RemoveAll([](const FCheatAsset& Asset) { return !IsDanceAsset(Asset); });
-        if (!UFortMontageItemDefinitionBase::StaticClass())
-        {
-            return Emotes;
-        }
-        for (TObjectIterator<UFortMontageItemDefinitionBase> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
-        {
-            const FString Path = It->GetPathName();
-            const bool bListed = Emotes.ContainsByPredicate([&Path](const FCheatAsset& Asset) { return Asset.Path.Equals(Path, ESearchCase::IgnoreCase); });
-            if (!bListed && Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) && IsDance(*It))
-            {
-                Emotes.Add({ Path, It->GetName() });
-            }
-        }
         return Emotes;
     }
+    for (TObjectIterator<UFortMontageItemDefinitionBase> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
+    {
+        const FString Path = It->GetPathName();
+        const bool bListed = Emotes.ContainsByPredicate([&Path](const FCheatAsset& Asset) { return Asset.Path.Equals(Path, ESearchCase::IgnoreCase); });
+        if (!bListed && Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) && IsDance(*It))
+        {
+            Emotes.Add({ Path, It->GetName() });
+        }
+    }
+    return Emotes;
+}
+namespace
+{
 
     // ---- SetMaxHealth and Speed (#155) --------------------------------------------------------------------------------
 
@@ -4742,76 +4762,80 @@ namespace
         // MaxHealth's change on the ability system of the pawn's health set (KeepMaxHealth).
         FAttributeChangeBinding Change;
     };
-    TArray<FMaxHealth> MaxHealths;
+}
 
-    FMaxHealth* FindMaxHealth(const AFortPlayerController* PlayerController)
+static TArray<FMaxHealth> MaxHealths;
+
+static FMaxHealth* FindMaxHealth(const AFortPlayerController* PlayerController)
+{
+    auto Found = MaxHealths.FindByPredicate([PlayerController](const FMaxHealth& Entry) { return Entry.Player.Get() == PlayerController; });
+    return Found;
+}
+
+// Brings the pawn's MaxHealth to Wanted through its SetMaxHealth, which sets the attribute's base value. Effects on it
+// (Save the World's hero and perks add to it) make its value Scale * base + Add: a second base measures them, and
+// the base that gives Wanted goes on. An effect that overrides it (Battle Royale's GE_Map_Athena_Vitality_Health
+// holds it at 100, #155) leaves no base that gets there: its current value is then set outright, and kept so
+// (KeepMaxHealth). The maximum it has afterwards, or nullopt.
+static TOptional<float> ApplyMaxHealth(AFortPawn* Pawn, float Wanted)
+{
+    if (!Pawn->SetMaxHealth(Wanted))
     {
-        auto Found = MaxHealths.FindByPredicate([PlayerController](const FMaxHealth& Entry) { return Entry.Player.Get() == PlayerController; });
-        return Found;
+        return {};
     }
-
-    // Brings the pawn's MaxHealth to Wanted through its SetMaxHealth, which sets the attribute's base value. Effects on it
-    // (Save the World's hero and perks add to it) make its value Scale * base + Add: a second base measures them, and
-    // the base that gives Wanted goes on. An effect that overrides it (Battle Royale's GE_Map_Athena_Vitality_Health
-    // holds it at 100, #155) leaves no base that gets there: its current value is then set outright, and kept so
-    // (KeepMaxHealth). The maximum it has afterwards, or nullopt.
-    TOptional<float> ApplyMaxHealth(AFortPawn* Pawn, float Wanted)
+    float Got = Pawn->GetMaxHealth();
+    if (FMath::Abs(Got - Wanted) > 0.5f)
     {
-        if (!Pawn->SetMaxHealth(Wanted))
-        {
-            return {};
-        }
-        float Got = Pawn->GetMaxHealth();
-        if (FMath::Abs(Got - Wanted) > 0.5f)
-        {
-            const float Probe = Wanted * 2.0f;
-            Pawn->SetMaxHealth(Probe);
-            const float Scale = (Pawn->GetMaxHealth() - Got) / (Probe - Wanted);
-            Pawn->SetMaxHealth(Scale > 0.01f ? FMath::Max(1.0f, Wanted + (Wanted - Got) / Scale) : Wanted);
-            Got = Pawn->GetMaxHealth();
-        }
-        if (FMath::Abs(Got - Wanted) > 0.5f && Pawn->ForceMaxHealth(Wanted))
-        {
-            Got = Pawn->GetMaxHealth();
-        }
-        // Health's clamp follows the maximum it got either way, so the pawn can be healed to it (#155).
-        Pawn->ForceMaxHealth(Got);
-        return Got;
+        const float Probe = Wanted * 2.0f;
+        Pawn->SetMaxHealth(Probe);
+        const float Scale = (Pawn->GetMaxHealth() - Got) / (Probe - Wanted);
+        Pawn->SetMaxHealth(Scale > 0.01f ? FMath::Max(1.0f, Wanted + (Wanted - Got) / Scale) : Wanted);
+        Got = Pawn->GetMaxHealth();
     }
-
-    // A possessed pawn gets the maximum again, and its health with it: Possess has just reset its attributes to the hero's
-    // (ResetGameplayAttributes), which puts MaxHealth's base back (CoreV2 #165: Battle Royale's drop from the aircraft
-    // possesses a new pawn, and the maximum was gone after it).
-    bool BindMaxHealth(FMaxHealth& Entry);
-
-    void ReapplyMaxHealth(FMaxHealth& Entry, AFortPawn* Pawn)
+    if (FMath::Abs(Got - Wanted) > 0.5f && Pawn->ForceMaxHealth(Wanted))
     {
-        Entry.Pawn = Pawn;
-        BindMaxHealth(Entry);
-        const float Current = Pawn->GetMaxHealth();
-        if (FMath::Abs(Current - Entry.Wanted) > 0.5f && Current > 0.0f)
-        {
-            Entry.Own = Current;
-        }
-        if (const TOptional<float> Got = ApplyMaxHealth(Pawn, Entry.Wanted))
-        {
-            Pawn->SetHealth(Got.GetValue());
-            UE_LOG(LogFortCheats, Log, TEXT("SetMaxHealth: %s's new pawn %s has %.0f maximum health"), *GetNameSafe(Entry.Player.Get()), *GetNameSafe(Pawn), Got.GetValue());
-        }
+        Got = Pawn->GetMaxHealth();
     }
+    // Health's clamp follows the maximum it got either way, so the pawn can be healed to it (#155).
+    Pawn->ForceMaxHealth(Got);
+    return Got;
+}
 
-    // The pawn that has the maximum keeps it: an effect on MaxHealth that changes (or an override that held it) works its
-    // value out again, which goes back to the one asked. A new pawn gets it when it is possessed (ReapplyMaxHealth).
-    void KeepMaxHealth(FMaxHealth& Entry)
+// A possessed pawn gets the maximum again, and its health with it: Possess has just reset its attributes to the hero's
+// (ResetGameplayAttributes), which puts MaxHealth's base back (CoreV2 #165: Battle Royale's drop from the aircraft
+// possesses a new pawn, and the maximum was gone after it).
+static bool BindMaxHealth(FMaxHealth& Entry);
+
+static void ReapplyMaxHealth(FMaxHealth& Entry, AFortPawn* Pawn)
+{
+    Entry.Pawn = Pawn;
+    BindMaxHealth(Entry);
+    const float Current = Pawn->GetMaxHealth();
+    if (FMath::Abs(Current - Entry.Wanted) > 0.5f && Current > 0.0f)
     {
-        AFortPlayerController* PlayerController = Entry.Player.Get();
-        AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-        // The pawn a possession has them play is another player's: it keeps its own maximum.
-        if (Pawn && Pawn == Entry.Pawn.Get() && !Pawn->IsDead() && !UFortCheatManager::IsInPossession(PlayerController))
-        {
-            Pawn->ForceMaxHealth(Entry.Wanted);
-        }
+        Entry.Own = Current;
     }
+    if (const TOptional<float> Got = ApplyMaxHealth(Pawn, Entry.Wanted))
+    {
+        Pawn->SetHealth(Got.GetValue());
+        UE_LOG(LogFortCheats, Log, TEXT("SetMaxHealth: %s's new pawn %s has %.0f maximum health"), *GetNameSafe(Entry.Player.Get()), *GetNameSafe(Pawn), Got.GetValue());
+    }
+}
+
+// The pawn that has the maximum keeps it: an effect on MaxHealth that changes (or an override that held it) works its
+// value out again, which goes back to the one asked. A new pawn gets it when it is possessed (ReapplyMaxHealth).
+static void KeepMaxHealth(FMaxHealth& Entry)
+{
+    AFortPlayerController* PlayerController = Entry.Player.Get();
+    AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
+    // The pawn a possession has them play is another player's: it keeps its own maximum.
+    if (Pawn && Pawn == Entry.Pawn.Get() && !Pawn->IsDead() && !UFortCheatManager::IsInPossession(PlayerController))
+    {
+        Pawn->ForceMaxHealth(Entry.Wanted);
+    }
+}
+namespace
+{
 
     // "cheat setmaxshield" (#155): the maximum shield a player asked for, and the one their pawn had of its own. Shield
     // has no setter of its own: Battle Royale's GE_Map_Athena_Vitality_Health overrides it to 100 and Save the World's
@@ -4825,42 +4849,46 @@ namespace
         // Shield's change on the ability system of the pawn's health set (KeepMaxShield).
         FAttributeChangeBinding Change;
     };
-    TArray<FMaxShield> MaxShields;
+}
 
-    FMaxShield* FindMaxShield(const AFortPlayerController* PlayerController)
+static TArray<FMaxShield> MaxShields;
+
+static FMaxShield* FindMaxShield(const AFortPlayerController* PlayerController)
+{
+    auto Found = MaxShields.FindByPredicate([PlayerController](const FMaxShield& Entry) { return Entry.Player.Get() == PlayerController; });
+    return Found;
+}
+
+// A possessed pawn gets the maximum shield again, once Possess has reset its attributes to the hero's (#165). A new
+// pawn's own maximum is what reset gives back.
+static bool BindMaxShield(FMaxShield& Entry);
+
+static void ReapplyMaxShield(FMaxShield& Entry, AFortPawn* Pawn)
+{
+    Entry.Pawn = Pawn;
+    BindMaxShield(Entry);
+    const float Current = Pawn->GetMaxShield();
+    if (FMath::Abs(Current - Entry.Wanted) > 0.5f)
     {
-        auto Found = MaxShields.FindByPredicate([PlayerController](const FMaxShield& Entry) { return Entry.Player.Get() == PlayerController; });
-        return Found;
+        Entry.Own = Current;
     }
+    Pawn->ForceMaxShield(Entry.Wanted);
+    UE_LOG(LogFortCheats, Log, TEXT("SetMaxShield: %s's new pawn %s gets %.0f maximum shield"), *GetNameSafe(Entry.Player.Get()), *GetNameSafe(Pawn), Entry.Wanted);
+}
 
-    // A possessed pawn gets the maximum shield again, once Possess has reset its attributes to the hero's (#165). A new
-    // pawn's own maximum is what reset gives back.
-    bool BindMaxShield(FMaxShield& Entry);
-
-    void ReapplyMaxShield(FMaxShield& Entry, AFortPawn* Pawn)
+// An effect on Shield that works its value out again (the pawn's starting effects) is set back to the maximum asked
+// for, on the pawn that was given it.
+static void KeepMaxShield(FMaxShield& Entry)
+{
+    AFortPlayerController* PlayerController = Entry.Player.Get();
+    AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
+    if (Pawn && Pawn == Entry.Pawn.Get() && !Pawn->IsDead() && !UFortCheatManager::IsInPossession(PlayerController))
     {
-        Entry.Pawn = Pawn;
-        BindMaxShield(Entry);
-        const float Current = Pawn->GetMaxShield();
-        if (FMath::Abs(Current - Entry.Wanted) > 0.5f)
-        {
-            Entry.Own = Current;
-        }
         Pawn->ForceMaxShield(Entry.Wanted);
-        UE_LOG(LogFortCheats, Log, TEXT("SetMaxShield: %s's new pawn %s gets %.0f maximum shield"), *GetNameSafe(Entry.Player.Get()), *GetNameSafe(Pawn), Entry.Wanted);
     }
-
-    // An effect on Shield that works its value out again (the pawn's starting effects) is set back to the maximum asked
-    // for, on the pawn that was given it.
-    void KeepMaxShield(FMaxShield& Entry)
-    {
-        AFortPlayerController* PlayerController = Entry.Player.Get();
-        AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-        if (Pawn && Pawn == Entry.Pawn.Get() && !Pawn->IsDead() && !UFortCheatManager::IsInPossession(PlayerController))
-        {
-            Pawn->ForceMaxShield(Entry.Wanted);
-        }
-    }
+}
+namespace
+{
 
     // "cheat speed" on a pawn that moves at its movement set's speeds (Save the World): the multiplier Core keeps on
     // whatever pawn the player has.
@@ -4872,193 +4900,194 @@ namespace
         // The speed is Epic's AFortPawn::SetMovementSpeedMultiplier (#677), not the movement set's scaling.
         bool bNative = false;
     };
-    TArray<FSpeedPlayer> SpeedPlayers;
+}
 
-    void KeepSpeed(FSpeedPlayer& Entry)
+static TArray<FSpeedPlayer> SpeedPlayers;
+
+static void KeepSpeed(FSpeedPlayer& Entry)
+{
+    AFortPlayerController* PlayerController = Entry.Player.Get();
+    AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
+    if (Entry.bNative)
     {
-        AFortPlayerController* PlayerController = Entry.Player.Get();
-        AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-        if (Entry.bNative)
+        if (Pawn && Pawn != Entry.Pawn.Get() && !Pawn->IsDead())
         {
-            if (Pawn && Pawn != Entry.Pawn.Get() && !Pawn->IsDead())
-            {
-                Entry.Pawn = Pawn;
-                Pawn->SetMovementSpeedMultiplier(Entry.Multiplier);
-            }
-        }
-        else if (Pawn && Pawn != Entry.Pawn.Get() && !Pawn->IsDead() && Pawn->MovesWithMovementSet())
-        {
-            // The set is the player state's, which the old pawn (still dying) scaled: it gives the set back first, so
-            // the new pawn scales the player's own speeds and the old one's end doesn't undo them later.
-            if (AFortPawn* OldPawn = Entry.Pawn.Get())
-            {
-                OldPawn->SetCheatSpeedMultiplier(1.0f);
-            }
             Entry.Pawn = Pawn;
-            Pawn->SetCheatSpeedMultiplier(Entry.Multiplier);
+            Pawn->SetMovementSpeedMultiplier(Entry.Multiplier);
         }
     }
-
-    // A Battle Royale pawn moves at the RunSpeed multiplier its ability system has (Core's move speed effects): the
-    // owning client works it out the same way (StartSpeedView), so the two move it alike.
-    void KeepRowSpeed(FAttributeBoost& Boost)
+    else if (Pawn && Pawn != Entry.Pawn.Get() && !Pawn->IsDead() && Pawn->MovesWithMovementSet())
     {
-        AFortPlayerController* PlayerController = Boost.Player.Get();
-        AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-        if (!Pawn || Pawn->MovesWithMovementSet())
+        // The set is the player state's, which the old pawn (still dying) scaled: it gives the set back first, so
+        // the new pawn scales the player's own speeds and the old one's end doesn't undo them later.
+        if (AFortPawn* OldPawn = Entry.Pawn.Get())
         {
-            return;
+            OldPawn->SetCheatSpeedMultiplier(1.0f);
         }
-        const TOptional<float> Multiplier = CurrentBoostMultiplier(BoostAbilitySystem(PlayerController, MoveSpeedStages[0]), MoveSpeedStages[0]);
-        if (Multiplier && Multiplier.GetValue() > 0.01f && FMath::Abs(Multiplier.GetValue() - Pawn->GetCheatSpeedMultiplier()) > 0.001f)
+        Entry.Pawn = Pawn;
+        Pawn->SetCheatSpeedMultiplier(Entry.Multiplier);
+    }
+}
+
+// A Battle Royale pawn moves at the RunSpeed multiplier its ability system has (Core's move speed effects): the
+// owning client works it out the same way (StartSpeedView), so the two move it alike.
+static void KeepRowSpeed(FAttributeBoost& Boost)
+{
+    AFortPlayerController* PlayerController = Boost.Player.Get();
+    AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
+    if (!Pawn || Pawn->MovesWithMovementSet())
+    {
+        return;
+    }
+    const TOptional<float> Multiplier = CurrentBoostMultiplier(BoostAbilitySystem(PlayerController, MoveSpeedStages[0]), MoveSpeedStages[0]);
+    if (Multiplier && Multiplier.GetValue() > 0.01f && FMath::Abs(Multiplier.GetValue() - Pawn->GetCheatSpeedMultiplier()) > 0.001f)
+    {
+        Pawn->SetCheatSpeedMultiplier(Multiplier.GetValue());
+    }
+}
+
+// The maximum health and shield hold on the pawn Possess gave them to (UFortCheatManager::ReapplyMaxHealthAndShield):
+// any effect on the attribute works its value out again from the aggregator, which InternalUpdateNumericalAttribute
+// broadcasts. The binding is on the ability system the pawn's health set is on.
+static bool BindMaxHealth(FMaxHealth& Entry)
+{
+    AFortPawn* Pawn = Entry.Pawn.Get();
+    UAbilitySystemComponent* AbilitySystem = Pawn ? AbilitySystemWithSet(Pawn, static_cast<UFortHealthSet*>(Pawn->HealthSet)) : nullptr;
+    return BindAttributeChange(Entry.Change, Entry.Player.Get(), AbilitySystem, HealthSetAttribute(L"MaxHealth"));
+}
+
+static bool BindMaxShield(FMaxShield& Entry)
+{
+    AFortPawn* Pawn = Entry.Pawn.Get();
+    UAbilitySystemComponent* AbilitySystem = Pawn && UFortHealthSet::HasShield() ? AbilitySystemWithSet(Pawn, static_cast<UFortHealthSet*>(Pawn->HealthSet)) : nullptr;
+    return BindAttributeChange(Entry.Change, Entry.Player.Get(), AbilitySystem, HealthSetAttribute(L"Shield"));
+}
+
+// Battle Royale's speed follows the RunSpeed multiplier any effect gives, as the owning client does (StartSpeedView):
+// RunSpeed's change on the ability system Core's speed effects are on.
+static bool BindRowSpeed(FAttributeBoost& Boost)
+{
+    AFortPlayerController* PlayerController = Boost.Player.Get();
+    return BindAttributeChange(Boost.RunSpeedChange, PlayerController, BoostAbilitySystem(PlayerController, MoveSpeedStages[0]), BoostAttribute(MoveSpeedStages[0]));
+}
+
+static void KeepChangedAttributes()
+{
+    TArray<TWeakObjectPtr<AFortPlayerController>> PendingChangedAttributePlayers;
+    Swap(PendingChangedAttributePlayers, ChangedAttributePlayers);
+    for (const TWeakObjectPtr<AFortPlayerController>& Changed : PendingChangedAttributePlayers)
+    {
+        AFortPlayerController* PlayerController = Changed.Get();
+        if (!PlayerController)
         {
-            Pawn->SetCheatSpeedMultiplier(Multiplier.GetValue());
+            continue;
+        }
+        if (FMaxHealth* Entry = FindMaxHealth(PlayerController))
+        {
+            KeepMaxHealth(*Entry);
+        }
+        if (FMaxShield* Entry = FindMaxShield(PlayerController))
+        {
+            KeepMaxShield(*Entry);
+        }
+        if (FAttributeBoost* Boost = FindBoost(PlayerController, MoveSpeedBoost))
+        {
+            KeepRowSpeed(*Boost);
         }
     }
+}
 
-    // The maximum health and shield hold on the pawn Possess gave them to (UFortCheatManager::ReapplyMaxHealthAndShield):
-    // any effect on the attribute works its value out again from the aggregator, which InternalUpdateNumericalAttribute
-    // broadcasts. The binding is on the ability system the pawn's health set is on.
-    bool BindMaxHealth(FMaxHealth& Entry)
+static void ForgetPlayersWhoLeft()
+{
+    InfiniteMagPlayers.RemoveAll([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
+    UnbindInfiniteMag(nullptr);
+    InfiniteConsumablesPlayers.RemoveAll([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
+    AttributeBoosts.RemoveAll([](FAttributeBoost& Boost)
     {
-        AFortPawn* Pawn = Entry.Pawn.Get();
-        UAbilitySystemComponent* AbilitySystem = Pawn ? AbilitySystemWithSet(Pawn, static_cast<UFortHealthSet*>(Pawn->HealthSet)) : nullptr;
-        return BindAttributeChange(Entry.Change, Entry.Player.Get(), AbilitySystem, HealthSetAttribute(L"MaxHealth"));
-    }
-
-    bool BindMaxShield(FMaxShield& Entry)
-    {
-        AFortPawn* Pawn = Entry.Pawn.Get();
-        UAbilitySystemComponent* AbilitySystem = Pawn && UFortHealthSet::HasShield() ? AbilitySystemWithSet(Pawn, static_cast<UFortHealthSet*>(Pawn->HealthSet)) : nullptr;
-        return BindAttributeChange(Entry.Change, Entry.Player.Get(), AbilitySystem, HealthSetAttribute(L"Shield"));
-    }
-
-    // Battle Royale's speed follows the RunSpeed multiplier any effect gives, as the owning client does (StartSpeedView):
-    // RunSpeed's change on the ability system Core's speed effects are on.
-    bool BindRowSpeed(FAttributeBoost& Boost)
-    {
-        AFortPlayerController* PlayerController = Boost.Player.Get();
-        return BindAttributeChange(Boost.RunSpeedChange, PlayerController, BoostAbilitySystem(PlayerController, MoveSpeedStages[0]), BoostAttribute(MoveSpeedStages[0]));
-    }
-
-    void KeepChangedAttributes()
-    {
-        TArray<TWeakObjectPtr<AFortPlayerController>> PendingChangedAttributePlayers;
-        Swap(PendingChangedAttributePlayers, ChangedAttributePlayers);
-        for (const TWeakObjectPtr<AFortPlayerController>& Changed : PendingChangedAttributePlayers)
+        if (Boost.Player.Get())
         {
-            AFortPlayerController* PlayerController = Changed.Get();
-            if (!PlayerController)
-            {
-                continue;
-            }
-            if (FMaxHealth* Entry = FindMaxHealth(PlayerController))
-            {
-                KeepMaxHealth(*Entry);
-            }
-            if (FMaxShield* Entry = FindMaxShield(PlayerController))
-            {
-                KeepMaxShield(*Entry);
-            }
-            if (FAttributeBoost* Boost = FindBoost(PlayerController, MoveSpeedBoost))
-            {
-                KeepRowSpeed(*Boost);
-            }
+            return false;
+        }
+        UnbindAttributeChange(Boost.RunSpeedChange);
+        return true;
+    });
+    MaxHealths.RemoveAll([](FMaxHealth& Entry)
+    {
+        if (Entry.Player.Get())
+        {
+            return false;
+        }
+        UnbindAttributeChange(Entry.Change);
+        return true;
+    });
+    MaxShields.RemoveAll([](FMaxShield& Entry)
+    {
+        if (Entry.Player.Get())
+        {
+            return false;
+        }
+        UnbindAttributeChange(Entry.Change);
+        return true;
+    });
+    SpeedPlayers.RemoveAll([](const FSpeedPlayer& Entry) { return !Entry.Player.Get(); });
+}
+
+// What TickWeaponCheats still has to do every frame: the cheats whose notices aren't bound.
+static bool HasUnboundWeaponCheats()
+{
+    const bool bMagazines = InfiniteMagPlayers.ContainsByPredicate([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !FindInfiniteMagBinding(Known.Get()); });
+    const bool bRowSpeeds = AttributeBoosts.ContainsByPredicate([](const FAttributeBoost& Boost) { return Boost.Kind == &MoveSpeedBoost && !Boost.RunSpeedChange.IsBound(); });
+    const bool bMaxHealths = MaxHealths.ContainsByPredicate([](const FMaxHealth& Entry) { return !Entry.Change.IsBound(); });
+    const bool bMaxShields = MaxShields.ContainsByPredicate([](const FMaxShield& Entry) { return !Entry.Change.IsBound(); });
+    return bMagazines || bRowSpeeds || bMaxHealths || bMaxShields;
+}
+
+// The fallback, every frame on the game thread, for what the game's notices can't drive here: infinitemag where the
+// pawn's and weapon's delegates (or Core's natives for them) aren't there, and a maximum health or shield or Battle
+// Royale speed whose attribute change Core couldn't bind (the build's RegisterGameplayAttributeEvent not found, or
+// Core can't bind native delegates). The rest runs from the game's own broadcasts: QueueMagazineFill and
+// OnKeptAttributeChanged. A respawned pawn gets the effects and the speed again when the controller possesses it
+// (UFortCheatManager::ReapplyBoosts). Nothing is hooked.
+static void TickWeaponCheats()
+{
+    ForgetPlayersWhoLeft();
+    for (const TWeakObjectPtr<AFortPlayerController>& Known : InfiniteMagPlayers)
+    {
+        if (!FindInfiniteMagBinding(Known.Get()))
+        {
+            FillMagazine(Known.Get());
         }
     }
-
-    void ForgetPlayersWhoLeft()
+    for (FAttributeBoost& Boost : AttributeBoosts)
     {
-        InfiniteMagPlayers.RemoveAll([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
-        UnbindInfiniteMag(nullptr);
-        InfiniteConsumablesPlayers.RemoveAll([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !Known.Get(); });
-        AttributeBoosts.RemoveAll([](FAttributeBoost& Boost)
+        if (Boost.Kind == &MoveSpeedBoost && !Boost.RunSpeedChange.IsBound())
         {
-            if (Boost.Player.Get())
-            {
-                return false;
-            }
-            UnbindAttributeChange(Boost.RunSpeedChange);
-            return true;
-        });
-        MaxHealths.RemoveAll([](FMaxHealth& Entry)
-        {
-            if (Entry.Player.Get())
-            {
-                return false;
-            }
-            UnbindAttributeChange(Entry.Change);
-            return true;
-        });
-        MaxShields.RemoveAll([](FMaxShield& Entry)
-        {
-            if (Entry.Player.Get())
-            {
-                return false;
-            }
-            UnbindAttributeChange(Entry.Change);
-            return true;
-        });
-        SpeedPlayers.RemoveAll([](const FSpeedPlayer& Entry) { return !Entry.Player.Get(); });
+            KeepRowSpeed(Boost);
+        }
     }
-
-    // What TickWeaponCheats still has to do every frame: the cheats whose notices aren't bound.
-    bool HasUnboundWeaponCheats()
+    for (FMaxHealth& Entry : MaxHealths)
     {
-        const bool bMagazines = InfiniteMagPlayers.ContainsByPredicate([](const TWeakObjectPtr<AFortPlayerController>& Known) { return !FindInfiniteMagBinding(Known.Get()); });
-        const bool bRowSpeeds = AttributeBoosts.ContainsByPredicate([](const FAttributeBoost& Boost) { return Boost.Kind == &MoveSpeedBoost && !Boost.RunSpeedChange.IsBound(); });
-        const bool bMaxHealths = MaxHealths.ContainsByPredicate([](const FMaxHealth& Entry) { return !Entry.Change.IsBound(); });
-        const bool bMaxShields = MaxShields.ContainsByPredicate([](const FMaxShield& Entry) { return !Entry.Change.IsBound(); });
-        return bMagazines || bRowSpeeds || bMaxHealths || bMaxShields;
+        if (!Entry.Change.IsBound())
+        {
+            KeepMaxHealth(Entry);
+        }
     }
-
-    // The fallback, every frame on the game thread, for what the game's notices can't drive here: infinitemag where the
-    // pawn's and weapon's delegates (or Core's natives for them) aren't there, and a maximum health or shield or Battle
-    // Royale speed whose attribute change Core couldn't bind (the build's RegisterGameplayAttributeEvent not found, or
-    // Core can't bind native delegates). The rest runs from the game's own broadcasts: QueueMagazineFill and
-    // OnKeptAttributeChanged. A respawned pawn gets the effects and the speed again when the controller possesses it
-    // (UFortCheatManager::ReapplyBoosts). Nothing is hooked.
-    void TickWeaponCheats()
+    for (FMaxShield& Entry : MaxShields)
     {
-        ForgetPlayersWhoLeft();
-        for (const TWeakObjectPtr<AFortPlayerController>& Known : InfiniteMagPlayers)
+        if (!Entry.Change.IsBound())
         {
-            if (!FindInfiniteMagBinding(Known.Get()))
-            {
-                FillMagazine(Known.Get());
-            }
+            KeepMaxShield(Entry);
         }
-        for (FAttributeBoost& Boost : AttributeBoosts)
-        {
-            if (Boost.Kind == &MoveSpeedBoost && !Boost.RunSpeedChange.IsBound())
-            {
-                KeepRowSpeed(Boost);
-            }
-        }
-        for (FMaxHealth& Entry : MaxHealths)
-        {
-            if (!Entry.Change.IsBound())
-            {
-                KeepMaxHealth(Entry);
-            }
-        }
-        for (FMaxShield& Entry : MaxShields)
-        {
-            if (!Entry.Change.IsBound())
-            {
-                KeepMaxShield(Entry);
-            }
-        }
-        bTickingWeaponCheats = HasUnboundWeaponCheats() && GameThread::Enqueue(&TickWeaponCheats);
     }
+    bTickingWeaponCheats = HasUnboundWeaponCheats() && GameThread::Enqueue(&TickWeaponCheats);
+}
 
-    // Starts the fallback where one of the weapon cheats has a notice it couldn't bind.
-    void StartWeaponCheatTick()
+// Starts the fallback where one of the weapon cheats has a notice it couldn't bind.
+static void StartWeaponCheatTick()
+{
+    if (!bTickingWeaponCheats && HasUnboundWeaponCheats())
     {
-        if (!bTickingWeaponCheats && HasUnboundWeaponCheats())
-        {
-            bTickingWeaponCheats = GameThread::Enqueue(&TickWeaponCheats);
-        }
+        bTickingWeaponCheats = GameThread::Enqueue(&TickWeaponCheats);
     }
 }
 #endif
@@ -5327,63 +5356,60 @@ void UFortCheatManager::Repair(const FString& Arguments)
 }
 
 #if WITH_SERVER_CODE
-namespace
+// "firerate" and "weapondamage": a multiplier (Max at most) or reset for the player, as the reply to send.
+static FString RunBoostCommand(AFortPlayerController* PlayerController, const FBoostKind& Kind, const FString& Command, const FString& Arguments, float Max,
+    const wchar_t* Example, const wchar_t* ResetReply)
 {
-    // "firerate" and "weapondamage": a multiplier (Max at most) or reset for the player, as the reply to send.
-    FString RunBoostCommand(AFortPlayerController* PlayerController, const FBoostKind& Kind, const FString& Command, const FString& Arguments, float Max,
-        const wchar_t* Example, const wchar_t* ResetReply)
+    ForgetPlayersWhoLeft();
+    const TArray<FString> Words = SplitWords(Arguments);
+    const FString Word = Words.Num() == 1 ? Words[0].ToLower() : FString();
+    const bool bReset = Word.Equals(TEXT("reset")) || Word.Equals(TEXT("off"));
+    const TOptional<float> Multiplier = !Word.IsEmpty() && !bReset ? ParseMultiplier(Word, Max) : TOptional<float>();
+    FAttributeBoost* Existing = FindBoost(PlayerController, Kind);
+    const FString Usage = FString::Printf(TEXT("Usage: %s <multiplier 0.05-%.0f | reset>, %s; reset puts it back"), *Command, Max, Example);
+    if (!bReset && !Multiplier)
     {
-        ForgetPlayersWhoLeft();
-        const TArray<FString> Words = SplitWords(Arguments);
-        const FString Word = Words.Num() == 1 ? Words[0].ToLower() : FString();
-        const bool bReset = Word.Equals(TEXT("reset")) || Word.Equals(TEXT("off"));
-        const TOptional<float> Multiplier = !Word.IsEmpty() && !bReset ? ParseMultiplier(Word, Max) : TOptional<float>();
-        FAttributeBoost* Existing = FindBoost(PlayerController, Kind);
-        const FString Usage = FString::Printf(TEXT("Usage: %s <multiplier 0.05-%.0f | reset>, %s; reset puts it back"), *Command, Max, Example);
-        if (!bReset && !Multiplier)
-        {
-            return Existing ? FString::Printf(TEXT("Your %s is %.2fx. %s"), Kind.Name, Existing->Multiplier, *Usage) : Usage;
-        }
-        if (!PlayerController)
-        {
-            return FString();
-        }
-
-        if (Existing)
-        {
-            RemoveBoostEffects(*Existing);
-            UnbindAttributeChange(Existing->RunSpeedChange);
-            AttributeBoosts.RemoveAll([Existing](const FAttributeBoost& Boost) { return &Boost == Existing; });
-        }
-        if (bReset || Multiplier.GetValue() == 1.0f)
-        {
-            return FString(ResetReply);
-        }
-
-        FAttributeBoost Boost;
-        Boost.Kind = &Kind;
-        Boost.Player = PlayerController;
-        Boost.Multiplier = Multiplier.GetValue();
-        const TValueOrError<FBoostResult, FString> Result = ApplyBoost(Boost);
-        if (Result.HasError())
-        {
-            return FString::Printf(TEXT("Can't change your %s: %s"), Kind.Name, *Result.GetError());
-        }
-        // Kept through respawns by ReapplyBoosts, from Possess.
-        AttributeBoosts.Add(MoveTemp(Boost));
-
-        const FBoostResult& Applied = Result.GetValue();
-        FString Reply;
-        for (int32_t Index = 0; Index < Kind.NumStages && Index < Applied.Multipliers.Num(); ++Index)
-        {
-            Reply += (Index == 0 ? TEXT("") : TEXT(", ")) + FString(Kind.Stages[Index].What) + TEXT(" ") + FString::FromInt(static_cast<int32_t>(FMath::RoundHalfFromZero(Applied.Multipliers[Index] * 100.0f))) + TEXT("%");
-        }
-        for (const FString& Note : Applied.Notes)
-        {
-            Reply += TEXT(" (") + Note + TEXT(")");
-        }
-        return FString::Printf(TEXT("Your %s is %.2fx what it was: %s of before (%s reset: back to normal)"), Kind.Name, Multiplier.GetValue(), *Reply, *Command);
+        return Existing ? FString::Printf(TEXT("Your %s is %.2fx. %s"), Kind.Name, Existing->Multiplier, *Usage) : Usage;
     }
+    if (!PlayerController)
+    {
+        return FString();
+    }
+
+    if (Existing)
+    {
+        RemoveBoostEffects(*Existing);
+        UnbindAttributeChange(Existing->RunSpeedChange);
+        AttributeBoosts.RemoveAll([Existing](const FAttributeBoost& Boost) { return &Boost == Existing; });
+    }
+    if (bReset || Multiplier.GetValue() == 1.0f)
+    {
+        return FString(ResetReply);
+    }
+
+    FAttributeBoost Boost;
+    Boost.Kind = &Kind;
+    Boost.Player = PlayerController;
+    Boost.Multiplier = Multiplier.GetValue();
+    const TValueOrError<FBoostResult, FString> Result = ApplyBoost(Boost);
+    if (Result.HasError())
+    {
+        return FString::Printf(TEXT("Can't change your %s: %s"), Kind.Name, *Result.GetError());
+    }
+    // Kept through respawns by ReapplyBoosts, from Possess.
+    AttributeBoosts.Add(MoveTemp(Boost));
+
+    const FBoostResult& Applied = Result.GetValue();
+    FString Reply;
+    for (int32_t Index = 0; Index < Kind.NumStages && Index < Applied.Multipliers.Num(); ++Index)
+    {
+        Reply += (Index == 0 ? TEXT("") : TEXT(", ")) + FString(Kind.Stages[Index].What) + TEXT(" ") + FString::FromInt(static_cast<int32_t>(FMath::RoundHalfFromZero(Applied.Multipliers[Index] * 100.0f))) + TEXT("%");
+    }
+    for (const FString& Note : Applied.Notes)
+    {
+        Reply += TEXT(" (") + Note + TEXT(")");
+    }
+    return FString::Printf(TEXT("Your %s is %.2fx what it was: %s of before (%s reset: back to normal)"), Kind.Name, Multiplier.GetValue(), *Reply, *Command);
 }
 #endif
 
@@ -5583,8 +5609,9 @@ namespace
         TWeakObjectPtr<AFortPlayerStateAthena> PlayerState;
         int32_t Offset = 0;
     };
-    TArray<FKillScoreOffset> KillScoreOffsets;
 }
+
+static TArray<FKillScoreOffset> KillScoreOffsets;
 
 int32_t UFortCheatManager::KillScoreOffset(const AFortPlayerStateAthena* PlayerState)
 {
@@ -6414,38 +6441,35 @@ void UFortCheatManager::Dance(const FString& Arguments)
 }
 
 #if !UE_SERVER
-namespace
+// The client's half of "cheat infinitemag" (#149). A client counts its own magazine: its shots take from that count
+// at once, and the server's replicated AmmoCount only replaces it once one of the two is empty (AFortWeapon's
+// OnRep_AmmoCount), so a server that keeps AmmoCount full alone can't stop the client running dry and reloading.
+// While the server has bInfiniteAmmo on for this player, and its AmmoCount still has rounds, the client's count is
+// topped up through the weapon's own ModAmmo, which on a client changes only that count. bInfiniteAmmo alone is
+// "cheat infiniteammo" too (#155), which leaves the magazine to empty: only a server magazine kept full (infinitemag
+// tops it up every frame) means the client's is to stay full, where the client counts its own.
+static void TickInfiniteMagazineView()
 {
-    // The client's half of "cheat infinitemag" (#149). A client counts its own magazine: its shots take from that count
-    // at once, and the server's replicated AmmoCount only replaces it once one of the two is empty (AFortWeapon's
-    // OnRep_AmmoCount), so a server that keeps AmmoCount full alone can't stop the client running dry and reloading.
-    // While the server has bInfiniteAmmo on for this player, and its AmmoCount still has rounds, the client's count is
-    // topped up through the weapon's own ModAmmo, which on a client changes only that count. bInfiniteAmmo alone is
-    // "cheat infiniteammo" too (#155), which leaves the magazine to empty: only a server magazine kept full (infinitemag
-    // tops it up every frame) means the client's is to stay full, where the client counts its own.
-    void TickInfiniteMagazineView()
+    UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
+    UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
+    const TArray<ULocalPlayer*>* LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
+    ULocalPlayer* Player = LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
+    AFortPlayerController* PlayerController = Player ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<APlayerController*>(Player->PlayerController))) : nullptr;
+    AFortPawn* Pawn = PlayerController && PlayerController->HasInfiniteAmmoFlag() && PlayerController->bInfiniteAmmo
+        ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
+    AFortWeapon* Weapon = Pawn && static_cast<ENetRole>(Pawn->Role) == ROLE_AutonomousProxy ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
+    if (Weapon && static_cast<ENetRole>(Weapon->Role) != ROLE_Authority && static_cast<int32_t>(Weapon->AmmoCount) > 0)
     {
-        UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
-        UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
-        const TArray<ULocalPlayer*>* LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
-        ULocalPlayer* Player = LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
-        AFortPlayerController* PlayerController = Player ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<APlayerController*>(Player->PlayerController))) : nullptr;
-        AFortPawn* Pawn = PlayerController && PlayerController->HasInfiniteAmmoFlag() && PlayerController->bInfiniteAmmo
-            ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
-        AFortWeapon* Weapon = Pawn && static_cast<ENetRole>(Pawn->Role) == ROLE_AutonomousProxy ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
-        if (Weapon && static_cast<ENetRole>(Weapon->Role) != ROLE_Authority && static_cast<int32_t>(Weapon->AmmoCount) > 0)
+        const int32_t BulletsPerClip = Weapon->GetBulletsPerClip();
+        const int32_t Local = Weapon->GetLocalMagazineAmmoCount();
+        const bool bServerFull = Local < 0 || static_cast<int32_t>(Weapon->AmmoCount) >= BulletsPerClip;
+        if (BulletsPerClip > 0 && Local < BulletsPerClip && bServerFull)
         {
-            const int32_t BulletsPerClip = Weapon->GetBulletsPerClip();
-            const int32_t Local = Weapon->GetLocalMagazineAmmoCount();
-            const bool bServerFull = Local < 0 || static_cast<int32_t>(Weapon->AmmoCount) >= BulletsPerClip;
-            if (BulletsPerClip > 0 && Local < BulletsPerClip && bServerFull)
-            {
-                // Without the getter (-1), a whole magazine: ModAmmo stops at a full one.
-                Weapon->ModAmmo(Local >= 0 ? BulletsPerClip - Local : BulletsPerClip);
-            }
+            // Without the getter (-1), a whole magazine: ModAmmo stops at a full one.
+            Weapon->ModAmmo(Local >= 0 ? BulletsPerClip - Local : BulletsPerClip);
         }
-        GameThread::Enqueue(&TickInfiniteMagazineView);
     }
+    GameThread::Enqueue(&TickInfiniteMagazineView);
 }
 #endif
 
@@ -6461,49 +6485,46 @@ void UFortCheatManager::StartInfiniteMagazineView()
 }
 
 #if !UE_SERVER
-namespace
-{
-    // The client's half of "cheat speed" in Battle Royale (#155). The pawn moves at its stats row's speeds, which nothing
-    // replicates, and its movement is predicted here, so this client has to move it at the server's speed. The server
-    // puts the game's move speed alteration (RunSpeed) on the pawn's ability system, which replicates here, and scales
-    // the row by the RunSpeed multiplier it gives; four times a second this client does the same. A Save the World pawn
-    // reads its movement set, which the server scales and replicates itself, so it is left alone.
-    constexpr ULONGLONG SpeedViewMs = 250;
-    ULONGLONG NextSpeedView = 0;
+// The client's half of "cheat speed" in Battle Royale (#155). The pawn moves at its stats row's speeds, which nothing
+// replicates, and its movement is predicted here, so this client has to move it at the server's speed. The server
+// puts the game's move speed alteration (RunSpeed) on the pawn's ability system, which replicates here, and scales
+// the row by the RunSpeed multiplier it gives; four times a second this client does the same. A Save the World pawn
+// reads its movement set, which the server scales and replicates itself, so it is left alone.
+static constexpr ULONGLONG SpeedViewMs = 250;
+static ULONGLONG NextSpeedView = 0;
 
-    void TickSpeedView()
+static void TickSpeedView()
+{
+    const ULONGLONG Now = GetTickCount64();
+    if (Now >= NextSpeedView)
     {
-        const ULONGLONG Now = GetTickCount64();
-        if (Now >= NextSpeedView)
+        NextSpeedView = Now + SpeedViewMs;
+        UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
+        UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
+        const TArray<ULocalPlayer*>* LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
+        ULocalPlayer* Player = LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
+        APlayerController* PlayerController = Player ? static_cast<APlayerController*>(Player->PlayerController) : nullptr;
+        AFortPawn* Pawn = PlayerController ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
+        UClass* MovementSetClass = Pawn && static_cast<ENetRole>(Pawn->Role) == ROLE_AutonomousProxy && !Pawn->MovesWithMovementSet()
+            ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortMovementSet") : nullptr;
+        UProperty* RunSpeed = MovementSetClass ? MovementSetClass->FindPropertyByName(FName(L"RunSpeed", FNAME_Find)) : nullptr;
+        UAbilitySystemComponent* AbilitySystem = RunSpeed && UAbilitySystemBlueprintLibrary::FindStaticFunction_EvaluateAttributeValueWithTagsAndBase()
+            ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Pawn) : nullptr;
+        // Only with the set: an attribute of a set the ability system doesn't have can't be evaluated.
+        const TArray<UAttributeSet*>* Sets = AbilitySystem ? &static_cast<const TArray<UAttributeSet*>&>(AbilitySystem->SpawnedAttributes) : nullptr;
+        const bool bHasSet = Sets && Sets->ContainsByPredicate([MovementSetClass](UAttributeSet* Set) { return Set && Set->IsA(MovementSetClass); });
+        if (bHasSet)
         {
-            NextSpeedView = Now + SpeedViewMs;
-            UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
-            UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
-            const TArray<ULocalPlayer*>* LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
-            ULocalPlayer* Player = LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
-            APlayerController* PlayerController = Player ? static_cast<APlayerController*>(Player->PlayerController) : nullptr;
-            AFortPawn* Pawn = PlayerController ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
-            UClass* MovementSetClass = Pawn && static_cast<ENetRole>(Pawn->Role) == ROLE_AutonomousProxy && !Pawn->MovesWithMovementSet()
-                ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortMovementSet") : nullptr;
-            UProperty* RunSpeed = MovementSetClass ? MovementSetClass->FindPropertyByName(FName(L"RunSpeed", FNAME_Find)) : nullptr;
-            UAbilitySystemComponent* AbilitySystem = RunSpeed && UAbilitySystemBlueprintLibrary::FindStaticFunction_EvaluateAttributeValueWithTagsAndBase()
-                ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Pawn) : nullptr;
-            // Only with the set: an attribute of a set the ability system doesn't have can't be evaluated.
-            const TArray<UAttributeSet*>* Sets = AbilitySystem ? &static_cast<const TArray<UAttributeSet*>&>(AbilitySystem->SpawnedAttributes) : nullptr;
-            const bool bHasSet = Sets && Sets->ContainsByPredicate([MovementSetClass](UAttributeSet* Set) { return Set && Set->IsA(MovementSetClass); });
-            if (bHasSet)
+            bool bSuccess = false;
+            const float Multiplier = UAbilitySystemBlueprintLibrary::EvaluateAttributeValueWithTagsAndBase(AbilitySystem, FGameplayAttribute(RunSpeed), FGameplayTagContainer(), FGameplayTagContainer(), 1.0f, bSuccess);
+            if (bSuccess && Multiplier > 0.01f && FMath::Abs(Multiplier - Pawn->GetCheatSpeedMultiplier()) > 0.001f)
             {
-                bool bSuccess = false;
-                const float Multiplier = UAbilitySystemBlueprintLibrary::EvaluateAttributeValueWithTagsAndBase(AbilitySystem, FGameplayAttribute(RunSpeed), FGameplayTagContainer(), FGameplayTagContainer(), 1.0f, bSuccess);
-                if (bSuccess && Multiplier > 0.01f && FMath::Abs(Multiplier - Pawn->GetCheatSpeedMultiplier()) > 0.001f)
-                {
-                    const float OwnSpeed = Pawn->SetCheatSpeedMultiplier(Multiplier);
-                    UE_LOG(LogFortCheats, Log, TEXT("SpeedView: %s moves at %.3fx (own run speed %.0f)"), *GetNameSafe(Pawn), Multiplier, OwnSpeed);
-                }
+                const float OwnSpeed = Pawn->SetCheatSpeedMultiplier(Multiplier);
+                UE_LOG(LogFortCheats, Log, TEXT("SpeedView: %s moves at %.3fx (own run speed %.0f)"), *GetNameSafe(Pawn), Multiplier, OwnSpeed);
             }
         }
-        GameThread::Enqueue(&TickSpeedView);
     }
+    GameThread::Enqueue(&TickSpeedView);
 }
 #endif
 
@@ -6538,9 +6559,12 @@ namespace
         Bloom,
         Recoil,
     };
+}
 
-    constexpr const wchar_t* BloomFields[] = { L"Spread", L"SpreadDownsights" };
-    constexpr const wchar_t* RecoilFields[] = { L"RecoilVert", L"RecoilHoriz", L"AthenaRecoilMagnitudeMin", L"AthenaRecoilMagnitudeMax", L"AthenaRecoilRollMagnitudeMin", L"AthenaRecoilRollMagnitudeMax" };
+static constexpr const wchar_t* BloomFields[] = { L"Spread", L"SpreadDownsights" };
+static constexpr const wchar_t* RecoilFields[] = { L"RecoilVert", L"RecoilHoriz", L"AthenaRecoilMagnitudeMin", L"AthenaRecoilMagnitudeMax", L"AthenaRecoilRollMagnitudeMin", L"AthenaRecoilRollMagnitudeMax" };
+namespace
+{
 
     // A stats row field Core zeroed, and the value it had.
     struct FWeaponStatEdit
@@ -6551,118 +6575,122 @@ namespace
         int32_t Offset = 0;
         float Original = 0.0f;
     };
-    TArray<FWeaponStatEdit> WeaponStatEdits;
-    bool bNoBloom = false;
-    bool bNoRecoil = false;
-    bool bTickingWeaponStats = false;
+}
 
-    AFortPlayerController* LocalFortPlayerController()
+static TArray<FWeaponStatEdit> WeaponStatEdits;
+static bool bNoBloom = false;
+static bool bNoRecoil = false;
+static bool bTickingWeaponStats = false;
+
+static AFortPlayerController* LocalFortPlayerController()
+{
+    UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
+    UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
+    const TArray<ULocalPlayer*>* LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
+    ULocalPlayer* Player = LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
+    return Player ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<APlayerController*>(Player->PlayerController))) : nullptr;
+}
+
+static void ZeroWeaponStats(UDataTable* Table, FName RowName, EWeaponStatCheat Cheat)
+{
+    UScriptStruct* RowStruct = Table->RowStruct;
+    uint8_t* Row = RowStruct ? Table->FindRowUnchecked(RowName) : nullptr;
+    if (!Row)
     {
-        UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
-        UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
-        const TArray<ULocalPlayer*>* LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
-        ULocalPlayer* Player = LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
-        return Player ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<APlayerController*>(Player->PlayerController))) : nullptr;
+        return;
     }
-
-    void ZeroWeaponStats(UDataTable* Table, FName RowName, EWeaponStatCheat Cheat)
+    const wchar_t* const* const Fields = Cheat == EWeaponStatCheat::Bloom ? BloomFields : RecoilFields;
+    const int32_t NumFields = static_cast<int32_t>(Cheat == EWeaponStatCheat::Bloom ? UE_ARRAY_COUNT(BloomFields) : UE_ARRAY_COUNT(RecoilFields));
+    for (int32_t FieldIndex = 0; FieldIndex < NumFields; ++FieldIndex)
     {
-        UScriptStruct* RowStruct = Table->RowStruct;
-        uint8_t* Row = RowStruct ? Table->FindRowUnchecked(RowName) : nullptr;
-        if (!Row)
+        const wchar_t* const Field = Fields[FieldIndex];
+        // A melee row has none of them, and an early build may lack the Athena ones.
+        const UProperty* Property = RowStruct->FindPropertyByName(FName(Field, FNAME_Find));
+        if (!Property || Property->ElementSize != sizeof(float))
         {
-            return;
+            continue;
         }
-        const wchar_t* const* const Fields = Cheat == EWeaponStatCheat::Bloom ? BloomFields : RecoilFields;
-        const int32_t NumFields = static_cast<int32_t>(Cheat == EWeaponStatCheat::Bloom ? UE_ARRAY_COUNT(BloomFields) : UE_ARRAY_COUNT(RecoilFields));
-        for (int32_t FieldIndex = 0; FieldIndex < NumFields; ++FieldIndex)
+        const int32_t Offset = Property->GetOffset_ForInternal();
+        const bool bEdited = WeaponStatEdits.ContainsByPredicate([Table, RowName, Offset](const FWeaponStatEdit& Edit)
+            { return Edit.Table.Get() == Table && Edit.RowName == RowName && Edit.Offset == Offset; });
+        float& Value = *reinterpret_cast<float*>(Row + Offset);
+        if (bEdited || Value == 0.0f)
         {
-            const wchar_t* const Field = Fields[FieldIndex];
-            // A melee row has none of them, and an early build may lack the Athena ones.
-            const UProperty* Property = RowStruct->FindPropertyByName(FName(Field, FNAME_Find));
-            if (!Property || Property->ElementSize != sizeof(float))
-            {
-                continue;
-            }
-            const int32_t Offset = Property->GetOffset_ForInternal();
-            const bool bEdited = WeaponStatEdits.ContainsByPredicate([Table, RowName, Offset](const FWeaponStatEdit& Edit)
-                { return Edit.Table.Get() == Table && Edit.RowName == RowName && Edit.Offset == Offset; });
-            float& Value = *reinterpret_cast<float*>(Row + Offset);
-            if (bEdited || Value == 0.0f)
-            {
-                continue;
-            }
-            WeaponStatEdits.Add({ Cheat, TWeakObjectPtr<UDataTable>(Table), RowName, Offset, Value });
-            Value = 0.0f;
+            continue;
+        }
+        WeaponStatEdits.Add({ Cheat, TWeakObjectPtr<UDataTable>(Table), RowName, Offset, Value });
+        Value = 0.0f;
+    }
+}
+
+static void RestoreWeaponStats(EWeaponStatCheat Cheat)
+{
+    for (const FWeaponStatEdit& Edit : WeaponStatEdits)
+    {
+        UDataTable* Table = Edit.Cheat == Cheat ? Edit.Table.Get() : nullptr;
+        if (uint8_t* Row = Table ? Table->FindRowUnchecked(Edit.RowName) : nullptr)
+        {
+            *reinterpret_cast<float*>(Row + Edit.Offset) = Edit.Original;
         }
     }
+    WeaponStatEdits.RemoveAll([Cheat](const FWeaponStatEdit& Edit) { return Edit.Cheat == Cheat; });
+}
 
-    void RestoreWeaponStats(EWeaponStatCheat Cheat)
+// Every frame while either is on: the weapon in the player's hands gets its row's fields zeroed as soon as it is
+// equipped. Nothing is hooked.
+static void TickWeaponStatsView()
+{
+    if (!bNoBloom && !bNoRecoil)
     {
-        for (const FWeaponStatEdit& Edit : WeaponStatEdits)
-        {
-            UDataTable* Table = Edit.Cheat == Cheat ? Edit.Table.Get() : nullptr;
-            if (uint8_t* Row = Table ? Table->FindRowUnchecked(Edit.RowName) : nullptr)
-            {
-                *reinterpret_cast<float*>(Row + Edit.Offset) = Edit.Original;
-            }
-        }
-        WeaponStatEdits.RemoveAll([Cheat](const FWeaponStatEdit& Edit) { return Edit.Cheat == Cheat; });
+        bTickingWeaponStats = false;
+        return;
     }
-
-    // Every frame while either is on: the weapon in the player's hands gets its row's fields zeroed as soon as it is
-    // equipped. Nothing is hooked.
-    void TickWeaponStatsView()
+    AFortPlayerController* PlayerController = LocalFortPlayerController();
+    AFortPawn* Pawn = PlayerController ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
+    AFortWeapon* Weapon = Pawn ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
+    UFortWeaponItemDefinition* WeaponData = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) : nullptr;
+    if (WeaponData)
     {
-        if (!bNoBloom && !bNoRecoil)
+        const FDataTableRowHandle& StatHandle = WeaponData->WeaponStatHandle;
+        UDataTable* Table = StatHandle.DataTable;
+        const FName RowName = StatHandle.RowName;
+        if (Table && !RowName.IsNone())
         {
-            bTickingWeaponStats = false;
-            return;
-        }
-        AFortPlayerController* PlayerController = LocalFortPlayerController();
-        AFortPawn* Pawn = PlayerController ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
-        AFortWeapon* Weapon = Pawn ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
-        UFortWeaponItemDefinition* WeaponData = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) : nullptr;
-        if (WeaponData)
-        {
-            const FDataTableRowHandle& StatHandle = WeaponData->WeaponStatHandle;
-            UDataTable* Table = StatHandle.DataTable;
-            const FName RowName = StatHandle.RowName;
-            if (Table && !RowName.IsNone())
+            if (bNoBloom)
             {
-                if (bNoBloom)
-                {
-                    ZeroWeaponStats(Table, RowName, EWeaponStatCheat::Bloom);
-                }
-                if (bNoRecoil)
-                {
-                    ZeroWeaponStats(Table, RowName, EWeaponStatCheat::Recoil);
-                }
+                ZeroWeaponStats(Table, RowName, EWeaponStatCheat::Bloom);
+            }
+            if (bNoRecoil)
+            {
+                ZeroWeaponStats(Table, RowName, EWeaponStatCheat::Recoil);
             }
         }
+    }
+    bTickingWeaponStats = GameThread::Enqueue(&TickWeaponStatsView);
+}
+
+static FString ToggleWeaponStats(EWeaponStatCheat Cheat, const FString& Word)
+{
+    bool& bOn = Cheat == EWeaponStatCheat::Bloom ? bNoBloom : bNoRecoil;
+    bOn = Word.IsEmpty() ? !bOn : Word.Equals(TEXT("on"));
+    if (!bOn)
+    {
+        RestoreWeaponStats(Cheat);
+    }
+    else if (!bTickingWeaponStats)
+    {
         bTickingWeaponStats = GameThread::Enqueue(&TickWeaponStatsView);
     }
-
-    FString ToggleWeaponStats(EWeaponStatCheat Cheat, const FString& Word)
+    if (Cheat == EWeaponStatCheat::Bloom)
     {
-        bool& bOn = Cheat == EWeaponStatCheat::Bloom ? bNoBloom : bNoRecoil;
-        bOn = Word.IsEmpty() ? !bOn : Word.Equals(TEXT("on"));
-        if (!bOn)
-        {
-            RestoreWeaponStats(Cheat);
-        }
-        else if (!bTickingWeaponStats)
-        {
-            bTickingWeaponStats = GameThread::Enqueue(&TickWeaponStatsView);
-        }
-        if (Cheat == EWeaponStatCheat::Bloom)
-        {
-            return bOn ? FString(TEXT("No bloom ON: your guns shoot dead on where you aim (bloom off: normal)"))
-                       : FString(TEXT("No bloom OFF: your guns spread as they do on their own"));
-        }
-        return bOn ? FString(TEXT("No recoil ON: your aim stays put when you fire (recoil off: normal)"))
-                   : FString(TEXT("No recoil OFF: your guns kick as they do on their own"));
+        return bOn ? FString(TEXT("No bloom ON: your guns shoot dead on where you aim (bloom off: normal)"))
+                   : FString(TEXT("No bloom OFF: your guns spread as they do on their own"));
     }
+    return bOn ? FString(TEXT("No recoil ON: your aim stays put when you fire (recoil off: normal)"))
+               : FString(TEXT("No recoil OFF: your guns kick as they do on their own"));
+}
+namespace
+{
 
     // ---- "cheat copytargetpath" (#152), on the client ---------------------------------------------------------------
 
@@ -6685,124 +6713,124 @@ namespace
             return Params.Call(this) ? Params.Take<FRotator>(L"ReturnValue") : FRotator();
         }
     };
+}
 
-    // The object property Name of Object's class (a component's StaticMesh or SkeletalMesh), or null.
-    UObject* ObjectPropertyOf(UObject* Object, const wchar_t* Name)
+// The object property Name of Object's class (a component's StaticMesh or SkeletalMesh), or null.
+static UObject* ObjectPropertyOf(UObject* Object, const wchar_t* Name)
+{
+    UClass* Class = Object ? Object->GetClass() : nullptr;
+    const UProperty* Property = Class ? Class->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    if (!Property || !Property->GetClass()->HasAnyCastFlag(CASTCLASS_UObjectPropertyBase) || Property->ElementSize != sizeof(UObject*))
     {
-        UClass* Class = Object ? Object->GetClass() : nullptr;
-        const UProperty* Property = Class ? Class->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        if (!Property || !Property->GetClass()->HasAnyCastFlag(CASTCLASS_UObjectPropertyBase) || Property->ElementSize != sizeof(UObject*))
-        {
-            return nullptr;
-        }
-        return *Property->ContainerPtrToValuePtr<UObject*>(Object);
+        return nullptr;
     }
+    return *Property->ContainerPtrToValuePtr<UObject*>(Object);
+}
 
-    // The clipboard, through Windows' own API (FPlatformApplicationMisc::ClipboardCopy isn't exported by these builds).
-    bool CopyToClipboard(const FString& Text)
+// The clipboard, through Windows' own API (FPlatformApplicationMisc::ClipboardCopy isn't exported by these builds).
+static bool CopyToClipboard(const FString& Text)
+{
+    if (!OpenClipboard(nullptr))
     {
-        if (!OpenClipboard(nullptr))
+        return false;
+    }
+    bool bCopied = false;
+    const size_t Bytes = (Text.Len() + 1) * sizeof(wchar_t);
+    if (EmptyClipboard())
+    {
+        if (HGLOBAL Memory = GlobalAlloc(GMEM_MOVEABLE, Bytes))
         {
-            return false;
-        }
-        bool bCopied = false;
-        const size_t Bytes = (Text.Len() + 1) * sizeof(wchar_t);
-        if (EmptyClipboard())
-        {
-            if (HGLOBAL Memory = GlobalAlloc(GMEM_MOVEABLE, Bytes))
+            if (void* Destination = GlobalLock(Memory))
             {
-                if (void* Destination = GlobalLock(Memory))
-                {
-                    FMemory::Memcpy(Destination, *Text, Bytes);
-                    GlobalUnlock(Memory);
-                    bCopied = SetClipboardData(CF_UNICODETEXT, Memory) != nullptr;
-                }
-                if (!bCopied)
-                {
-                    GlobalFree(Memory);
-                }
+                FMemory::Memcpy(Destination, *Text, Bytes);
+                GlobalUnlock(Memory);
+                bCopied = SetClipboardData(CF_UNICODETEXT, Memory) != nullptr;
+            }
+            if (!bCopied)
+            {
+                GlobalFree(Memory);
             }
         }
-        CloseClipboard();
-        return bCopied;
     }
+    CloseClipboard();
+    return bCopied;
+}
 
-    // What the player looks at: a trace from the camera along its view, past the player's own pawn. The hit actor's
-    // name and class path, and the mesh its hit component shows; the class path is copied (spawnactor, tpactor and
-    // disguise take it), or the mesh for an actor of a native class (a StaticMeshActor), unless Which picks one.
-    FString CopyTargetPath(APlayerController* PlayerController, const FString& Which)
+// What the player looks at: a trace from the camera along its view, past the player's own pawn. The hit actor's
+// name and class path, and the mesh its hit component shows; the class path is copied (spawnactor, tpactor and
+// disguise take it), or the mesh for an actor of a native class (a StaticMeshActor), unless Which picks one.
+static FString CopyTargetPath(APlayerController* PlayerController, const FString& Which)
+{
+    if (!Which.IsEmpty() && !Which.Equals(TEXT("class")) && !Which.Equals(TEXT("mesh")) && !Which.Equals(TEXT("name")))
     {
-        if (!Which.IsEmpty() && !Which.Equals(TEXT("class")) && !Which.Equals(TEXT("mesh")) && !Which.Equals(TEXT("name")))
-        {
-            return FString(TEXT("Usage: copytargetpath [class | mesh | name], copies the path of what you look at (the class, or the mesh of a mesh actor, without one)"));
-        }
-        UObject* CameraManager = reinterpret_cast<UObject*>(static_cast<APlayerCameraManager*>(PlayerController->PlayerCameraManager));
-        if (!CameraManager || !APlayerCameraManagerFunctions::FindStaticFunction_GetCameraLocation() || !APlayerCameraManagerFunctions::FindStaticFunction_GetCameraRotation())
-        {
-            return FString(TEXT("Copytargetpath needs your camera"));
-        }
-        APlayerCameraManagerFunctions* Camera = static_cast<APlayerCameraManagerFunctions*>(CameraManager);
-        const FVector Start = Camera->GetCameraLocation();
-        const FRotator Rotation = Camera->GetCameraRotation();
-        constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
-        const float Pitch = Rotation.Pitch * DegreesToRadians;
-        const float Yaw = Rotation.Yaw * DegreesToRadians;
-        const FVector Direction(FMath::Cos(Pitch) * FMath::Cos(Yaw), FMath::Cos(Pitch) * FMath::Sin(Yaw), FMath::Sin(Pitch));
-        const FVector End = Start + Direction * 100000.0f;
-
-        // The pawn as the world context, so the trace goes through it (third person).
-        APawn* Pawn = PlayerController->GetPawn();
-        UObject* Context = Pawn ? reinterpret_cast<UObject*>(Pawn) : reinterpret_cast<UObject*>(PlayerController);
-        FVector Impact;
-        UObject* HitActor = nullptr;
-        UObject* HitComponent = nullptr;
-        // Visibility, then Camera for what only blocks the camera.
-        if (!UKismetSystemLibrary::LineTraceSingle(Context, Start, End, 0, true, true, Impact, HitActor, HitComponent) || !HitActor)
-        {
-            UKismetSystemLibrary::LineTraceSingle(Context, Start, End, 1, true, true, Impact, HitActor, HitComponent);
-        }
-        if (!HitActor)
-        {
-            return FString(TEXT("You aren't looking at anything (nothing within 1000 m blocks your view)"));
-        }
-
-        const FString Name = HitActor->GetName();
-        UClass* Class = HitActor->GetClass();
-        const FString ClassPath = Class ? Class->GetPathName() : FString();
-        UObject* Mesh = ObjectPropertyOf(HitComponent, L"StaticMesh");
-        if (!Mesh)
-        {
-            Mesh = ObjectPropertyOf(HitComponent, L"SkeletalMesh");
-        }
-        const FString MeshPath = Mesh ? Mesh->GetPathName() : FString();
-
-        FString Copied;
-        if (Which.Equals(TEXT("name")))
-        {
-            Copied = Name;
-        }
-        else if (Which.Equals(TEXT("mesh")))
-        {
-            Copied = MeshPath;
-        }
-        else if (Which.Equals(TEXT("class")))
-        {
-            Copied = ClassPath;
-        }
-        else
-        {
-            Copied = !MeshPath.IsEmpty() && !ClassPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) ? MeshPath : ClassPath;
-        }
-        if (Copied.IsEmpty())
-        {
-            return FString::Printf(TEXT("%s (%s) has no %s to copy"), *Name, *ClassPath, *Which);
-        }
-        const bool bCopied = CopyToClipboard(Copied);
-        const float Distance = (Impact - Start).Size() / 100.0f;
-        Log::Info(L"CopyTargetPath: {} ({}), mesh {}, {:.1f} m", *Name, *ClassPath, MeshPath.IsEmpty() ? TEXT("none") : *MeshPath, Distance);
-        return FString::Printf(TEXT("%s %s%s. %.1f m away: %s, class %s%s%s"), bCopied ? TEXT("Copied") : TEXT("Couldn't copy"), *Copied,
-            bCopied ? TEXT("") : TEXT(" (the clipboard is busy)"), Distance, *Name, *ClassPath, MeshPath.IsEmpty() ? TEXT("") : TEXT(", mesh "), *MeshPath);
+        return FString(TEXT("Usage: copytargetpath [class | mesh | name], copies the path of what you look at (the class, or the mesh of a mesh actor, without one)"));
     }
+    UObject* CameraManager = reinterpret_cast<UObject*>(static_cast<APlayerCameraManager*>(PlayerController->PlayerCameraManager));
+    if (!CameraManager || !APlayerCameraManagerFunctions::FindStaticFunction_GetCameraLocation() || !APlayerCameraManagerFunctions::FindStaticFunction_GetCameraRotation())
+    {
+        return FString(TEXT("Copytargetpath needs your camera"));
+    }
+    APlayerCameraManagerFunctions* Camera = static_cast<APlayerCameraManagerFunctions*>(CameraManager);
+    const FVector Start = Camera->GetCameraLocation();
+    const FRotator Rotation = Camera->GetCameraRotation();
+    constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
+    const float Pitch = Rotation.Pitch * DegreesToRadians;
+    const float Yaw = Rotation.Yaw * DegreesToRadians;
+    const FVector Direction(FMath::Cos(Pitch) * FMath::Cos(Yaw), FMath::Cos(Pitch) * FMath::Sin(Yaw), FMath::Sin(Pitch));
+    const FVector End = Start + Direction * 100000.0f;
+
+    // The pawn as the world context, so the trace goes through it (third person).
+    APawn* Pawn = PlayerController->GetPawn();
+    UObject* Context = Pawn ? reinterpret_cast<UObject*>(Pawn) : reinterpret_cast<UObject*>(PlayerController);
+    FVector Impact;
+    UObject* HitActor = nullptr;
+    UObject* HitComponent = nullptr;
+    // Visibility, then Camera for what only blocks the camera.
+    if (!UKismetSystemLibrary::LineTraceSingle(Context, Start, End, 0, true, true, Impact, HitActor, HitComponent) || !HitActor)
+    {
+        UKismetSystemLibrary::LineTraceSingle(Context, Start, End, 1, true, true, Impact, HitActor, HitComponent);
+    }
+    if (!HitActor)
+    {
+        return FString(TEXT("You aren't looking at anything (nothing within 1000 m blocks your view)"));
+    }
+
+    const FString Name = HitActor->GetName();
+    UClass* Class = HitActor->GetClass();
+    const FString ClassPath = Class ? Class->GetPathName() : FString();
+    UObject* Mesh = ObjectPropertyOf(HitComponent, L"StaticMesh");
+    if (!Mesh)
+    {
+        Mesh = ObjectPropertyOf(HitComponent, L"SkeletalMesh");
+    }
+    const FString MeshPath = Mesh ? Mesh->GetPathName() : FString();
+
+    FString Copied;
+    if (Which.Equals(TEXT("name")))
+    {
+        Copied = Name;
+    }
+    else if (Which.Equals(TEXT("mesh")))
+    {
+        Copied = MeshPath;
+    }
+    else if (Which.Equals(TEXT("class")))
+    {
+        Copied = ClassPath;
+    }
+    else
+    {
+        Copied = !MeshPath.IsEmpty() && !ClassPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) ? MeshPath : ClassPath;
+    }
+    if (Copied.IsEmpty())
+    {
+        return FString::Printf(TEXT("%s (%s) has no %s to copy"), *Name, *ClassPath, *Which);
+    }
+    const bool bCopied = CopyToClipboard(Copied);
+    const float Distance = (Impact - Start).Size() / 100.0f;
+    Log::Info(L"CopyTargetPath: {} ({}), mesh {}, {:.1f} m", *Name, *ClassPath, MeshPath.IsEmpty() ? TEXT("none") : *MeshPath, Distance);
+    return FString::Printf(TEXT("%s %s%s. %.1f m away: %s, class %s%s%s"), bCopied ? TEXT("Copied") : TEXT("Couldn't copy"), *Copied,
+        bCopied ? TEXT("") : TEXT(" (the clipboard is busy)"), Distance, *Name, *ClassPath, MeshPath.IsEmpty() ? TEXT("") : TEXT(", mesh "), *MeshPath);
 }
 #endif
 
@@ -7760,71 +7788,68 @@ DEFINE_FUNCTION(UFortCheatManager::execGiveAthenaFullKit)
     P_NATIVE_END;
 }
 
-namespace
+// A parameterless exec ("Code += !!Code", then "jmp Body") whose body is the shared empty function: the cheat is
+// compiled out of this build.
+static bool ExecJumpsToStub(UFunction* Function)
 {
-    // A parameterless exec ("Code += !!Code", then "jmp Body") whose body is the shared empty function: the cheat is
-    // compiled out of this build.
-    bool ExecJumpsToStub(UFunction* Function)
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    if (!Exec)
     {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        if (!Exec)
-        {
-            return false;
-        }
-        static constexpr uint8_t TailJump[] = { 0x4C, 0x89, 0x42, 0x20, 0xE9 }; // mov [rdx+20h], r8; jmp rel32
-        for (uintptr_t Address = Exec; Address < Exec + 0x20; ++Address)
-        {
-            if (FMemory::Memcmp(reinterpret_cast<const void*>(Address), TailJump, sizeof(TailJump)) == 0)
-            {
-                return Finder::IsStubFunction(Finder::RelativeTarget(Address + 4, 1, 5));
-            }
-        }
         return false;
     }
-
-    // An exec with parameters (4.2's shared int exec, 0x1107770: the argument read through FFrame::Step, then "call Body")
-    // whose body is the shared empty function.
-    bool ExecCallsStub(UFunction* Function)
+    static constexpr uint8_t TailJump[] = { 0x4C, 0x89, 0x42, 0x20, 0xE9 }; // mov [rdx+20h], r8; jmp rel32
+    for (uintptr_t Address = Exec; Address < Exec + 0x20; ++Address)
     {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        const uintptr_t End = Exec ? Finder::FunctionEnd(Exec) : 0;
-        if (!Exec || !End || End - Exec > 0x200)
+        if (FMemory::Memcmp(reinterpret_cast<const void*>(Address), TailJump, sizeof(TailJump)) == 0)
         {
-            return false;
+            return Finder::IsStubFunction(Finder::RelativeTarget(Address + 4, 1, 5));
         }
-        for (const auto& [Call, Target] : Finder::DirectCalls(Exec, End))
-        {
-            if (Finder::IsStubFunction(Target))
-            {
-                return true;
-            }
-        }
+    }
+    return false;
+}
+
+// An exec with parameters (4.2's shared int exec, 0x1107770: the argument read through FFrame::Step, then "call Body")
+// whose body is the shared empty function.
+static bool ExecCallsStub(UFunction* Function)
+{
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    const uintptr_t End = Exec ? Finder::FunctionEnd(Exec) : 0;
+    if (!Exec || !End || End - Exec > 0x200)
+    {
         return false;
     }
-
-    // Each UFortCheatManager class's vtable slot Index, where the base class's holds the shared empty function (an
-    // override compiled out of this build), gets Hook.
-    bool RestoreStubbedOverride(UClass* BaseClass, int32_t Index, void* Hook, const wchar_t* Name)
+    for (const auto& [Call, Target] : Finder::DirectCalls(Exec, End))
     {
-        UObject* const Default = BaseClass->GetDefaultObject(false);
-        void** const DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-        void* const Original = DefaultVTable && Index >= 0 ? DefaultVTable[Index] : nullptr;
-        if (!Original || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Original)))
+        if (Finder::IsStubFunction(Target))
         {
-            return false;
+            return true;
         }
-        for (TObjectIterator<UClass> It; It; ++It)
-        {
-            UClass* Class = *It;
-            UObject* ClassDefault = Class->IsChildOf(BaseClass) ? Class->GetDefaultObject(false) : nullptr;
-            void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-            if (VTable && VTable[Index] == Original)
-            {
-                Hooks::SwapVTable(Name, VTable, Index, Hook);
-            }
-        }
-        return true;
     }
+    return false;
+}
+
+// Each UFortCheatManager class's vtable slot Index, where the base class's holds the shared empty function (an
+// override compiled out of this build), gets Hook.
+static bool RestoreStubbedOverride(UClass* BaseClass, int32_t Index, void* Hook, const wchar_t* Name)
+{
+    UObject* const Default = BaseClass->GetDefaultObject(false);
+    void** const DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    void* const Original = DefaultVTable && Index >= 0 ? DefaultVTable[Index] : nullptr;
+    if (!Original || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Original)))
+    {
+        return false;
+    }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(BaseClass) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Original)
+        {
+            Hooks::SwapVTable(Name, VTable, Index, Hook);
+        }
+    }
+    return true;
 }
 
 UFunction* UFortCheatManager::AddDelegateNative(UClass* Class, const wchar_t* Name, FNativeFuncPtr Native, UClass* DelegateClass, const wchar_t* DelegateName)

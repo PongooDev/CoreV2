@@ -58,428 +58,428 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortDisguise, Log, All);
 // game's and the engine's own functions (UFunctions through reflection, and Core's existing SetHeroType, Possess and
 // ApplyHeroAbilityKitItems); nothing is hooked.
 
-namespace
+// ------------------------------------------------------------------------------------------------------------------
+// Shared helpers
+// ------------------------------------------------------------------------------------------------------------------
+
+// Lower case without spaces, underscores or quotes.
+static FString Simplified(const FString& Text)
 {
-    // ------------------------------------------------------------------------------------------------------------------
-    // Shared helpers
-    // ------------------------------------------------------------------------------------------------------------------
-
-    // Lower case without spaces, underscores or quotes.
-    FString Simplified(const FString& Text)
+    FString Result;
+    for (int32_t Index = 0; Index < Text.Len(); ++Index)
     {
-        FString Result;
-        for (int32_t Index = 0; Index < Text.Len(); ++Index)
+        const wchar_t Char = Text[Index];
+        if (Char != L' ' && Char != L'_' && Char != L'"' && Char != L'\'')
         {
-            const wchar_t Char = Text[Index];
-            if (Char != L' ' && Char != L'_' && Char != L'"' && Char != L'\'')
-            {
-                Result.AppendChar(FChar::ToLower(Char));
-            }
+            Result.AppendChar(FChar::ToLower(Char));
         }
-        return Result;
     }
+    return Result;
+}
 
-    // The line's words, split at whitespace, without their quotes.
-    TArray<FString> SplitWords(const FString& Line)
+// The line's words, split at whitespace, without their quotes.
+static TArray<FString> SplitWords(const FString& Line)
+{
+    TArray<FString> Words;
+    for (int32_t Start = 0; Start < Line.Len();)
     {
-        TArray<FString> Words;
-        for (int32_t Start = 0; Start < Line.Len();)
+        while (Start < Line.Len() && FChar::IsWhitespace(Line[Start]))
         {
-            while (Start < Line.Len() && FChar::IsWhitespace(Line[Start]))
+            ++Start;
+        }
+        int32_t End = Start;
+        while (End < Line.Len() && !FChar::IsWhitespace(Line[End]))
+        {
+            ++End;
+        }
+        if (End > Start)
+        {
+            FString Word;
+            for (int32_t Index = Start; Index < End; ++Index)
             {
-                ++Start;
-            }
-            int32_t End = Start;
-            while (End < Line.Len() && !FChar::IsWhitespace(Line[End]))
-            {
-                ++End;
-            }
-            if (End > Start)
-            {
-                FString Word;
-                for (int32_t Index = Start; Index < End; ++Index)
+                if (Line[Index] != L'"' && Line[Index] != L'\'')
                 {
-                    if (Line[Index] != L'"' && Line[Index] != L'\'')
-                    {
-                        Word.AppendChar(Line[Index]);
-                    }
-                }
-                if (!Word.IsEmpty())
-                {
-                    Words.Add(MoveTemp(Word));
+                    Word.AppendChar(Line[Index]);
                 }
             }
-            Start = End;
+            if (!Word.IsEmpty())
+            {
+                Words.Add(MoveTemp(Word));
+            }
         }
-        return Words;
+        Start = End;
     }
+    return Words;
+}
 
-    // A package path names the asset of the same name: /Game/Athena/Heroes/HID_X is /Game/Athena/Heroes/HID_X.HID_X.
-    FString ObjectPathOf(const FString& Path)
+// A package path names the asset of the same name: /Game/Athena/Heroes/HID_X is /Game/Athena/Heroes/HID_X.HID_X.
+static FString ObjectPathOf(const FString& Path)
+{
+    int32_t Slash = INDEX_NONE;
+    if (Path.FindLastChar(L'/', Slash) && Path.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromStart, Slash) == INDEX_NONE)
     {
-        int32_t Slash = INDEX_NONE;
-        if (Path.FindLastChar(L'/', Slash) && Path.Find(TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromStart, Slash) == INDEX_NONE)
+        return Path + TEXT(".") + Path.Mid(Slash + 1);
+    }
+    return Path;
+}
+
+template <typename T>
+static T* LoadQuietly(const FString& Path)
+{
+    return T::StaticClass() ? LoadObject<T>(nullptr, *ObjectPathOf(Path), nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet)) : nullptr;
+}
+
+static FVector ActorLocation(const AActor* Actor)
+{
+    return Actor->GetTransform().GetLocation();
+}
+
+// The lowest point of the actor's colliding bounds (its feet, for a pawn), and its half height.
+static float FeetOf(const AActor* Actor, float* OutHalfHeight = nullptr)
+{
+    FVector Origin;
+    FVector Extent;
+    Actor->GetActorBounds(true, Origin, Extent);
+    if (Extent.Z <= 0.0f)
+    {
+        Origin = ActorLocation(Actor);
+    }
+    if (OutHalfHeight)
+    {
+        *OutHalfHeight = Extent.Z;
+    }
+    return Origin.Z - Extent.Z;
+}
+
+static bool IsDeadPawn(APawn* Pawn)
+{
+    AFortPawn* FortPawn = Pawn ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
+    return FortPawn && FortPawn->IsDead();
+}
+
+static bool IsInAircraftPhase(const UObject* WorldContextObject)
+{
+    UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    AFortGameStateAthena* GameState = World && AFortGameStateAthena::StaticClass() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    return GameState && GameState->GamePhase == EAthenaGamePhase::GetAircraft();
+}
+
+static AFortPlayerState* FortPlayerStateOf(AController* Controller)
+{
+    APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
+    return PlayerState ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(PlayerState)) : nullptr;
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Hero: the hero type a name means, a hero of it, and its perks' and abilities' kits
+// ------------------------------------------------------------------------------------------------------------------
+
+static UFortHeroType* AsHeroType(UObject* Object)
+{
+    if (!Object)
+    {
+        return nullptr;
+    }
+    if (UFortHeroType::StaticClass() && Object->IsA(UFortHeroType::StaticClass()))
+    {
+        return static_cast<UFortHeroType*>(Object);
+    }
+    // A Battle Royale outfit (1.8 on): its hero.
+    if (UAthenaCharacterItemDefinition::StaticClass() && Object->IsA(UAthenaCharacterItemDefinition::StaticClass()))
+    {
+        return static_cast<UFortHeroType*>(static_cast<UAthenaCharacterItemDefinition*>(Object)->HeroDefinition);
+    }
+    return nullptr;
+}
+
+// The heroes and outfits the asset manager lists (the primary asset types "Hero" and "AthenaCharacter"), loaded or not.
+static TArray<TPair<FString, FString>> ListHeroAssets()
+{
+    TArray<TPair<FString, FString>> Assets;
+    UAssetManager* Manager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
+    for (const wchar_t* Type : { L"Hero", L"AthenaCharacter" })
+    {
+        TArray<FAssetData> AssetDataList;
+        if (!Manager || !Manager->GetPrimaryAssetDataList(FName(Type), AssetDataList))
         {
-            return Path + TEXT(".") + Path.Mid(Slash + 1);
+            continue;
         }
-        return Path;
-    }
-
-    template <typename T>
-    T* LoadQuietly(const FString& Path)
-    {
-        return T::StaticClass() ? LoadObject<T>(nullptr, *ObjectPathOf(Path), nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet)) : nullptr;
-    }
-
-    FVector ActorLocation(const AActor* Actor)
-    {
-        return Actor->GetTransform().GetLocation();
-    }
-
-    // The lowest point of the actor's colliding bounds (its feet, for a pawn), and its half height.
-    float FeetOf(const AActor* Actor, float* OutHalfHeight = nullptr)
-    {
-        FVector Origin;
-        FVector Extent;
-        Actor->GetActorBounds(true, Origin, Extent);
-        if (Extent.Z <= 0.0f)
+        for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
         {
-            Origin = ActorLocation(Actor);
+            Assets.Add({ AssetDataList[Index].AssetName.ToString(), AssetDataList[Index].ObjectPath.ToString() });
         }
-        if (OutHalfHeight)
+    }
+    return Assets;
+}
+
+// Where the game keeps a hero or an outfit of this name: Battle Royale's outfits and heroes, and Save the World's
+// heroes by class (HID_Ninja_007_R_T01 under /Game/Heroes/Ninja/ItemDefinition).
+static TArray<FString> GuessHeroPaths(const FString& Name)
+{
+    const FString Wanted = Name.ToLower();
+    TArray<FString> Paths;
+    if (Wanted.StartsWith(TEXT("cid_"), ESearchCase::CaseSensitive))
+    {
+        Paths.Add(TEXT("/Game/Athena/Items/Cosmetics/Characters/") + Name);
+    }
+    if (Wanted.StartsWith(TEXT("hid_"), ESearchCase::CaseSensitive))
+    {
+        Paths.Add(TEXT("/Game/Athena/Heroes/") + Name);
+        const int32_t ClassEnd = Name.Find(TEXT("_"), ESearchCase::CaseSensitive, ESearchDir::FromStart, 4);
+        if (ClassEnd != INDEX_NONE)
         {
-            *OutHalfHeight = Extent.Z;
+            Paths.Add(TEXT("/Game/Heroes/") + Name.Mid(4, ClassEnd - 4) + TEXT("/ItemDefinition/") + Name);
         }
-        return Origin.Z - Extent.Z;
+        for (const wchar_t* HeroClass : { L"Commando", L"Constructor", L"Ninja", L"Outlander" })
+        {
+            Paths.Add(FString(TEXT("/Game/Heroes/")) + HeroClass + TEXT("/ItemDefinition/") + Name);
+        }
+    }
+    return Paths;
+}
+
+// The hero type a "cheat hero" argument means: a path, an HID_* or CID_* name, or part of one.
+static UFortHeroType* FindHeroType(const FString& Query, FString& OutFound)
+{
+    if (Query.IsEmpty())
+    {
+        return nullptr;
+    }
+    if (Query[0] == L'/')
+    {
+        UObject* Object = LoadQuietly<UFortItemDefinition>(Query);
+        OutFound = Object ? Object->GetName() : FString();
+        return AsHeroType(Object);
     }
 
-    bool IsDeadPawn(APawn* Pawn)
+    // Loaded already, by its exact name.
+    if (UFortItemDefinition* Loaded = FindObject<UFortItemDefinition>(ANY_PACKAGE, *Query))
     {
-        AFortPawn* FortPawn = Pawn ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
-        return FortPawn && FortPawn->IsDead();
+        if (UFortHeroType* HeroType = AsHeroType(Loaded))
+        {
+            OutFound = Loaded->GetName();
+            return HeroType;
+        }
     }
 
-    bool IsInAircraftPhase(const UObject* WorldContextObject)
+    // The asset manager's heroes and outfits, by name or (shortest first) part of it.
+    const FString Wanted = Query.ToLower();
+    const FString WantedSimplified = Simplified(Query);
+    const TArray<TPair<FString, FString>> Assets = ListHeroAssets();
+    const TPair<FString, FString>* Partial = nullptr;
+    for (const TPair<FString, FString>& Asset : Assets)
     {
-        UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
-        AFortGameStateAthena* GameState = World && AFortGameStateAthena::StaticClass() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-        return GameState && GameState->GamePhase == EAthenaGamePhase::GetAircraft();
+        if (Asset.Key.ToLower().Equals(Wanted))
+        {
+            if (UFortHeroType* HeroType = AsHeroType(LoadQuietly<UFortItemDefinition>(Asset.Value)))
+            {
+                OutFound = Asset.Key;
+                return HeroType;
+            }
+        }
+        else if (!WantedSimplified.IsEmpty() && Simplified(Asset.Key).Contains(WantedSimplified, ESearchCase::CaseSensitive) && (!Partial || Asset.Key.Len() < Partial->Key.Len()))
+        {
+            Partial = &Asset;
+        }
     }
 
-    AFortPlayerState* FortPlayerStateOf(AController* Controller)
+    // Where the game keeps them, for a whole name.
+    for (const FString& Path : GuessHeroPaths(Query))
     {
-        APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
-        return PlayerState ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(PlayerState)) : nullptr;
+        if (UObject* Object = LoadQuietly<UFortItemDefinition>(Path))
+        {
+            if (UFortHeroType* HeroType = AsHeroType(Object))
+            {
+                OutFound = Object->GetName();
+                return HeroType;
+            }
+        }
     }
 
-    // ------------------------------------------------------------------------------------------------------------------
-    // Hero: the hero type a name means, a hero of it, and its perks' and abilities' kits
-    // ------------------------------------------------------------------------------------------------------------------
-
-    UFortHeroType* AsHeroType(UObject* Object)
+    if (Partial)
     {
-        if (!Object)
+        if (UFortHeroType* HeroType = AsHeroType(LoadQuietly<UFortItemDefinition>(Partial->Value)))
         {
-            return nullptr;
+            OutFound = Partial->Key;
+            return HeroType;
         }
-        if (UFortHeroType::StaticClass() && Object->IsA(UFortHeroType::StaticClass()))
+    }
+
+    // Part of the name of a hero already loaded.
+    UFortHeroType* Best = nullptr;
+    if (!UFortHeroType::StaticClass() || WantedSimplified.IsEmpty())
+    {
+        return nullptr;
+    }
+    for (TObjectIterator<UFortHeroType> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
+    {
+        const FString Name = It->GetName();
+        if (!WantedSimplified.IsEmpty() && Simplified(Name).Contains(WantedSimplified, ESearchCase::CaseSensitive) && (!Best || Name.Len() < Best->GetName().Len()))
         {
-            return static_cast<UFortHeroType*>(Object);
+            Best = *It;
         }
-        // A Battle Royale outfit (1.8 on): its hero.
-        if (UAthenaCharacterItemDefinition::StaticClass() && Object->IsA(UAthenaCharacterItemDefinition::StaticClass()))
+    }
+    OutFound = Best ? Best->GetName() : FString();
+    return Best;
+}
+
+// The kits of every slot of the hero's specializations (its perks, abilities and their upgrades), as at its highest
+// level: a slot's kit replaces the one it names as removed.
+static TArray<UFortAbilityKit*> SpecializationKits(const TArray<UFortHeroSpecialization*>& Specializations)
+{
+    TArray<UFortAbilityKit*> Granted;
+    TArray<UFortAbilityKit*> Removed;
+    for (UFortHeroSpecialization* Specialization : Specializations)
+    {
+        if (!Specialization)
         {
-            return static_cast<UFortHeroType*>(static_cast<UAthenaCharacterItemDefinition*>(Object)->HeroDefinition);
+            continue;
         }
+        TArray<TStructArray<FFortSpecializationSlot>*> SlotArrays{ &static_cast<TStructArray<FFortSpecializationSlot>&>(Specialization->SpecializationSlots) };
+        // 8.00 dropped UFortHeroSpecialization::TacticalAbilitySlots (the hero loadout's tactical slots replace it).
+        if (UFortHeroSpecialization::HasTacticalAbilitySlots())
+        {
+            SlotArrays.Add(&static_cast<TStructArray<FFortSpecializationSlot>&>(Specialization->TacticalAbilitySlots));
+        }
+        for (TStructArray<FFortSpecializationSlot>* Slots : SlotArrays)
+        {
+            for (int32_t Index = 0; Index < Slots->Num(); ++Index)
+            {
+                FFortSpecializationSlot& Slot = (*Slots)[Index];
+                const TAssetPtr<UFortAbilityKit>& GrantedKit = Slot.GrantedAbilityKit;
+                const TAssetPtr<UFortAbilityKit>& RemovedKit = Slot.RemovedAbilityKit;
+                if (UFortAbilityKit* Kit = GrantedKit.LoadSynchronous(); Kit && !Granted.Contains(Kit))
+                {
+                    Granted.Add(Kit);
+                }
+                if (UFortAbilityKit* Kit = RemovedKit.LoadSynchronous())
+                {
+                    Removed.Add(Kit);
+                }
+            }
+        }
+    }
+    Granted.RemoveAll([&Removed](UFortAbilityKit* Kit) { return Removed.Contains(Kit); });
+    return Granted;
+}
+
+// A hero of the type, as GetOrInitializeHero makes the loadout's (1.8 0x4347F0): its gender and specializations from
+// the type, which SetHeroType takes the character parts from, at the type's highest level, with every perk.
+static UFortHero* CreateHero(UFortHeroType* HeroType)
+{
+    const int32_t Level = UFortHeroType::HasMaxLevel() ? FMath::Max(static_cast<int32_t>(HeroType->MaxLevel), 1) : 1;
+    UFortItem* Item = HeroType->CreateTemporaryItemInstanceBP(1, Level);
+    UFortHero* Hero = Item && UFortHero::StaticClass() ? Cast<UFortHero>(reinterpret_cast<UObject*>(Item)) : nullptr;
+    if (!Hero)
+    {
+        UE_LOG(LogFortDisguise, Error, TEXT("CreateHero: %s made %s, not a hero"), *HeroType->GetName(), *GetNameSafe(Item));
         return nullptr;
     }
 
-    // The heroes and outfits the asset manager lists (the primary asset types "Hero" and "AthenaCharacter"), loaded or not.
-    TArray<TPair<FString, FString>> ListHeroAssets()
+    if (UFortHero::HasGender() && UFortHeroType::HasGender() && HeroType->Gender != 0)
     {
-        TArray<TPair<FString, FString>> Assets;
-        UAssetManager* Manager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
-        for (const wchar_t* Type : { L"Hero", L"AthenaCharacter" })
+        Hero->Gender = HeroType->Gender;
+    }
+    TArray<UFortHeroSpecialization*>& Specializations = Hero->Specializations;
+    if (Specializations.Num() == 0)
+    {
+        const TArray<TAssetPtr<UFortHeroSpecialization>>& TypeSpecializations = HeroType->Specializations;
+        for (int32_t Index = 0; Index < TypeSpecializations.Num(); ++Index)
         {
-            TArray<FAssetData> AssetDataList;
-            if (!Manager || !Manager->GetPrimaryAssetDataList(FName(Type), AssetDataList))
+            if (UFortHeroSpecialization* Loaded = SoftElementAt(TypeSpecializations, Index).LoadSynchronous())
             {
-                continue;
-            }
-            for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
-            {
-                Assets.Add({ AssetDataList[Index].AssetName.ToString(), AssetDataList[Index].ObjectPath.ToString() });
+                Specializations.Add(Loaded);
             }
         }
-        return Assets;
+    }
+    TArray<UFortAbilityKit*>& Kits = Hero->SpecializationAbilityKits;
+    if (Kits.Num() == 0)
+    {
+        for (UFortAbilityKit* Kit : SpecializationKits(Specializations))
+        {
+            Kits.Add(Kit);
+        }
+    }
+    return Hero;
+}
+
+static UClass* AbilitySystemInterfaceClass()
+{
+    static UClass* Class = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
+    return Class;
+}
+
+// UFortKismetLibrary::EquipFortAbilitySet on the player state's ability system, keeping the handle to take it off.
+static bool EquipKit(AFortPlayerState* PlayerState, UFortAbilitySet* Kit, TArray<uint8_t>& OutHandle)
+{
+    UFunction* Equip = UFortKismetLibrary::FindStaticFunction_EquipFortAbilitySet();
+    UScriptStruct* HandleStruct = FFortAbilitySetHandle::StaticStruct();
+    UClass* InterfaceClass = AbilitySystemInterfaceClass();
+    void* Interface = InterfaceClass && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(PlayerState, InterfaceClass) : nullptr;
+    if (!Equip || !HandleStruct || !Interface || !Kit)
+    {
+        return false;
     }
 
-    // Where the game keeps a hero or an outfit of this name: Battle Royale's outfits and heroes, and Save the World's
-    // heroes by class (HID_Ninja_007_R_T01 under /Game/Heroes/Ninja/ItemDefinition).
-    TArray<FString> GuessHeroPaths(const FString& Name)
+    Reflection::FParams Params(Equip, true);
+    Params.Set(L"AbilitySystemInterfaceActor", FScriptInterface(PlayerState, Interface));
+    Params.Set(L"AbilitySet", Kit);
+    Params.Set(L"OverrideSourceObject", static_cast<UObject*>(nullptr));
+    if (!Params.Call(UFortKismetLibrary::StaticClass()->GetDefaultObject()))
     {
-        const FString Wanted = Name.ToLower();
-        TArray<FString> Paths;
-        if (Wanted.StartsWith(TEXT("cid_"), ESearchCase::CaseSensitive))
-        {
-            Paths.Add(TEXT("/Game/Athena/Items/Cosmetics/Characters/") + Name);
-        }
-        if (Wanted.StartsWith(TEXT("hid_"), ESearchCase::CaseSensitive))
-        {
-            Paths.Add(TEXT("/Game/Athena/Heroes/") + Name);
-            const int32_t ClassEnd = Name.Find(TEXT("_"), ESearchCase::CaseSensitive, ESearchDir::FromStart, 4);
-            if (ClassEnd != INDEX_NONE)
-            {
-                Paths.Add(TEXT("/Game/Heroes/") + Name.Mid(4, ClassEnd - 4) + TEXT("/ItemDefinition/") + Name);
-            }
-            for (const wchar_t* HeroClass : { L"Commando", L"Constructor", L"Ninja", L"Outlander" })
-            {
-                Paths.Add(FString(TEXT("/Game/Heroes/")) + HeroClass + TEXT("/ItemDefinition/") + Name);
-            }
-        }
-        return Paths;
+        return false;
     }
-
-    // The hero type a "cheat hero" argument means: a path, an HID_* or CID_* name, or part of one.
-    UFortHeroType* FindHeroType(const FString& Query, FString& OutFound)
+    OutHandle.Reset();
+    OutHandle.AddZeroed(HandleStruct->GetStructureSize());
+    HandleStruct->InitializeStruct(OutHandle.GetData());
+    if (const void* Returned = Params.GetAddress(L"ReturnValue"))
     {
-        if (Query.IsEmpty())
-        {
-            return nullptr;
-        }
-        if (Query[0] == L'/')
-        {
-            UObject* Object = LoadQuietly<UFortItemDefinition>(Query);
-            OutFound = Object ? Object->GetName() : FString();
-            return AsHeroType(Object);
-        }
-
-        // Loaded already, by its exact name.
-        if (UFortItemDefinition* Loaded = FindObject<UFortItemDefinition>(ANY_PACKAGE, *Query))
-        {
-            if (UFortHeroType* HeroType = AsHeroType(Loaded))
-            {
-                OutFound = Loaded->GetName();
-                return HeroType;
-            }
-        }
-
-        // The asset manager's heroes and outfits, by name or (shortest first) part of it.
-        const FString Wanted = Query.ToLower();
-        const FString WantedSimplified = Simplified(Query);
-        const TArray<TPair<FString, FString>> Assets = ListHeroAssets();
-        const TPair<FString, FString>* Partial = nullptr;
-        for (const TPair<FString, FString>& Asset : Assets)
-        {
-            if (Asset.Key.ToLower().Equals(Wanted))
-            {
-                if (UFortHeroType* HeroType = AsHeroType(LoadQuietly<UFortItemDefinition>(Asset.Value)))
-                {
-                    OutFound = Asset.Key;
-                    return HeroType;
-                }
-            }
-            else if (!WantedSimplified.IsEmpty() && Simplified(Asset.Key).Contains(WantedSimplified, ESearchCase::CaseSensitive) && (!Partial || Asset.Key.Len() < Partial->Key.Len()))
-            {
-                Partial = &Asset;
-            }
-        }
-
-        // Where the game keeps them, for a whole name.
-        for (const FString& Path : GuessHeroPaths(Query))
-        {
-            if (UObject* Object = LoadQuietly<UFortItemDefinition>(Path))
-            {
-                if (UFortHeroType* HeroType = AsHeroType(Object))
-                {
-                    OutFound = Object->GetName();
-                    return HeroType;
-                }
-            }
-        }
-
-        if (Partial)
-        {
-            if (UFortHeroType* HeroType = AsHeroType(LoadQuietly<UFortItemDefinition>(Partial->Value)))
-            {
-                OutFound = Partial->Key;
-                return HeroType;
-            }
-        }
-
-        // Part of the name of a hero already loaded.
-        UFortHeroType* Best = nullptr;
-        if (!UFortHeroType::StaticClass() || WantedSimplified.IsEmpty())
-        {
-            return nullptr;
-        }
-        for (TObjectIterator<UFortHeroType> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
-        {
-            const FString Name = It->GetName();
-            if (!WantedSimplified.IsEmpty() && Simplified(Name).Contains(WantedSimplified, ESearchCase::CaseSensitive) && (!Best || Name.Len() < Best->GetName().Len()))
-            {
-                Best = *It;
-            }
-        }
-        OutFound = Best ? Best->GetName() : FString();
-        return Best;
+        HandleStruct->CopyScriptStruct(OutHandle.GetData(), Returned);
     }
+    return true;
+}
 
-    // The kits of every slot of the hero's specializations (its perks, abilities and their upgrades), as at its highest
-    // level: a slot's kit replaces the one it names as removed.
-    TArray<UFortAbilityKit*> SpecializationKits(const TArray<UFortHeroSpecialization*>& Specializations)
+static void UnequipKit(TArray<uint8_t>& Handle)
+{
+    UScriptStruct* HandleStruct = FFortAbilitySetHandle::StaticStruct();
+    if (Handle.Num() == 0 || !HandleStruct)
     {
-        TArray<UFortAbilityKit*> Granted;
-        TArray<UFortAbilityKit*> Removed;
-        for (UFortHeroSpecialization* Specialization : Specializations)
-        {
-            if (!Specialization)
-            {
-                continue;
-            }
-            TArray<TStructArray<FFortSpecializationSlot>*> SlotArrays{ &static_cast<TStructArray<FFortSpecializationSlot>&>(Specialization->SpecializationSlots) };
-            // 8.00 dropped UFortHeroSpecialization::TacticalAbilitySlots (the hero loadout's tactical slots replace it).
-            if (UFortHeroSpecialization::HasTacticalAbilitySlots())
-            {
-                SlotArrays.Add(&static_cast<TStructArray<FFortSpecializationSlot>&>(Specialization->TacticalAbilitySlots));
-            }
-            for (TStructArray<FFortSpecializationSlot>* Slots : SlotArrays)
-            {
-                for (int32_t Index = 0; Index < Slots->Num(); ++Index)
-                {
-                    FFortSpecializationSlot& Slot = (*Slots)[Index];
-                    const TAssetPtr<UFortAbilityKit>& GrantedKit = Slot.GrantedAbilityKit;
-                    const TAssetPtr<UFortAbilityKit>& RemovedKit = Slot.RemovedAbilityKit;
-                    if (UFortAbilityKit* Kit = GrantedKit.LoadSynchronous(); Kit && !Granted.Contains(Kit))
-                    {
-                        Granted.Add(Kit);
-                    }
-                    if (UFortAbilityKit* Kit = RemovedKit.LoadSynchronous())
-                    {
-                        Removed.Add(Kit);
-                    }
-                }
-            }
-        }
-        Granted.RemoveAll([&Removed](UFortAbilityKit* Kit) { return Removed.Contains(Kit); });
-        return Granted;
+        return;
     }
-
-    // A hero of the type, as GetOrInitializeHero makes the loadout's (1.8 0x4347F0): its gender and specializations from
-    // the type, which SetHeroType takes the character parts from, at the type's highest level, with every perk.
-    UFortHero* CreateHero(UFortHeroType* HeroType)
+    if (UFunction* Unequip = UFortKismetLibrary::FindStaticFunction_UnequipFortAbilitySet())
     {
-        const int32_t Level = UFortHeroType::HasMaxLevel() ? FMath::Max(static_cast<int32_t>(HeroType->MaxLevel), 1) : 1;
-        UFortItem* Item = HeroType->CreateTemporaryItemInstanceBP(1, Level);
-        UFortHero* Hero = Item && UFortHero::StaticClass() ? Cast<UFortHero>(reinterpret_cast<UObject*>(Item)) : nullptr;
-        if (!Hero)
+        Reflection::FParams Params(Unequip, true);
+        if (Params.CopyStruct(L"AbilitySetHandle", Handle.GetData()))
         {
-            UE_LOG(LogFortDisguise, Error, TEXT("CreateHero: %s made %s, not a hero"), *HeroType->GetName(), *GetNameSafe(Item));
-            return nullptr;
+            Params.Call(UFortKismetLibrary::StaticClass()->GetDefaultObject());
         }
+    }
+    HandleStruct->DestroyStruct(Handle.GetData());
+    Handle.Reset();
+}
 
-        if (UFortHero::HasGender() && UFortHeroType::HasGender() && HeroType->Gender != 0)
+// Every kit a hero brings (its specializations' perks and abilities, and its class's own): what "cheat disguise" gives
+// a player pawn's disguise.
+static TArray<UFortAbilityKit*> HeroKits(UFortHeroType* HeroType, UFortHero* Hero)
+{
+    TArray<UFortAbilityKit*> Kits = SpecializationKits(Hero->Specializations);
+    // 8.00 dropped UFortHeroType::AbilityKits: the hero loadout system grants the class's kits there.
+    if (UFortHeroType::HasAbilityKits())
+    {
+        const TStructArray<FHeroAbilityKit>& ClassKits = HeroType->AbilityKits;
+        for (int32_t Index = 0; Index < ClassKits.Num(); ++Index)
         {
-            Hero->Gender = HeroType->Gender;
-        }
-        TArray<UFortHeroSpecialization*>& Specializations = Hero->Specializations;
-        if (Specializations.Num() == 0)
-        {
-            const TArray<TAssetPtr<UFortHeroSpecialization>>& TypeSpecializations = HeroType->Specializations;
-            for (int32_t Index = 0; Index < TypeSpecializations.Num(); ++Index)
-            {
-                if (UFortHeroSpecialization* Loaded = SoftElementAt(TypeSpecializations, Index).LoadSynchronous())
-                {
-                    Specializations.Add(Loaded);
-                }
-            }
-        }
-        TArray<UFortAbilityKit*>& Kits = Hero->SpecializationAbilityKits;
-        if (Kits.Num() == 0)
-        {
-            for (UFortAbilityKit* Kit : SpecializationKits(Specializations))
+            const TAssetPtr<UFortAbilityKit>& InherentKit = ClassKits[Index].InherentAbilityKit;
+            if (UFortAbilityKit* Kit = InherentKit.LoadSynchronous(); Kit && !Kits.Contains(Kit))
             {
                 Kits.Add(Kit);
             }
         }
-        return Hero;
     }
-
-    UClass* AbilitySystemInterfaceClass()
-    {
-        static UClass* Class = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
-        return Class;
-    }
-
-    // UFortKismetLibrary::EquipFortAbilitySet on the player state's ability system, keeping the handle to take it off.
-    bool EquipKit(AFortPlayerState* PlayerState, UFortAbilitySet* Kit, TArray<uint8_t>& OutHandle)
-    {
-        UFunction* Equip = UFortKismetLibrary::FindStaticFunction_EquipFortAbilitySet();
-        UScriptStruct* HandleStruct = FFortAbilitySetHandle::StaticStruct();
-        UClass* InterfaceClass = AbilitySystemInterfaceClass();
-        void* Interface = InterfaceClass && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(PlayerState, InterfaceClass) : nullptr;
-        if (!Equip || !HandleStruct || !Interface || !Kit)
-        {
-            return false;
-        }
-
-        Reflection::FParams Params(Equip, true);
-        Params.Set(L"AbilitySystemInterfaceActor", FScriptInterface(PlayerState, Interface));
-        Params.Set(L"AbilitySet", Kit);
-        Params.Set(L"OverrideSourceObject", static_cast<UObject*>(nullptr));
-        if (!Params.Call(UFortKismetLibrary::StaticClass()->GetDefaultObject()))
-        {
-            return false;
-        }
-        OutHandle.Reset();
-        OutHandle.AddZeroed(HandleStruct->GetStructureSize());
-        HandleStruct->InitializeStruct(OutHandle.GetData());
-        if (const void* Returned = Params.GetAddress(L"ReturnValue"))
-        {
-            HandleStruct->CopyScriptStruct(OutHandle.GetData(), Returned);
-        }
-        return true;
-    }
-
-    void UnequipKit(TArray<uint8_t>& Handle)
-    {
-        UScriptStruct* HandleStruct = FFortAbilitySetHandle::StaticStruct();
-        if (Handle.Num() == 0 || !HandleStruct)
-        {
-            return;
-        }
-        if (UFunction* Unequip = UFortKismetLibrary::FindStaticFunction_UnequipFortAbilitySet())
-        {
-            Reflection::FParams Params(Unequip, true);
-            if (Params.CopyStruct(L"AbilitySetHandle", Handle.GetData()))
-            {
-                Params.Call(UFortKismetLibrary::StaticClass()->GetDefaultObject());
-            }
-        }
-        HandleStruct->DestroyStruct(Handle.GetData());
-        Handle.Reset();
-    }
-
-    // Every kit a hero brings (its specializations' perks and abilities, and its class's own): what "cheat disguise" gives
-    // a player pawn's disguise.
-    TArray<UFortAbilityKit*> HeroKits(UFortHeroType* HeroType, UFortHero* Hero)
-    {
-        TArray<UFortAbilityKit*> Kits = SpecializationKits(Hero->Specializations);
-        // 8.00 dropped UFortHeroType::AbilityKits: the hero loadout system grants the class's kits there.
-        if (UFortHeroType::HasAbilityKits())
-        {
-            const TStructArray<FHeroAbilityKit>& ClassKits = HeroType->AbilityKits;
-            for (int32_t Index = 0; Index < ClassKits.Num(); ++Index)
-            {
-                const TAssetPtr<UFortAbilityKit>& InherentKit = ClassKits[Index].InherentAbilityKit;
-                if (UFortAbilityKit* Kit = InherentKit.LoadSynchronous(); Kit && !Kits.Contains(Kit))
-                {
-                    Kits.Add(Kit);
-                }
-            }
-        }
-        return Kits;
-    }
+    return Kits;
+}
+namespace
+{
 
     // The skin a player chose, worn again after each respawn.
     struct FSkin
@@ -487,23 +487,27 @@ namespace
         TWeakObjectPtr<AFortPlayerController> Controller;
         FString HeroTypePath;
     };
-    TArray<FSkin> Skins;
+}
 
-    FSkin* FindSkin(const AFortPlayerController* PlayerController)
-    {
-        Skins.RemoveAll([](const FSkin& Skin) { return !Skin.Controller.IsValid(); });
-        auto Found = Skins.FindByPredicate([PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
-        return Found;
-    }
+static TArray<FSkin> Skins;
 
-    // ------------------------------------------------------------------------------------------------------------------
-    // Disguise
-    // ------------------------------------------------------------------------------------------------------------------
+static FSkin* FindSkin(const AFortPlayerController* PlayerController)
+{
+    Skins.RemoveAll([](const FSkin& Skin) { return !Skin.Controller.IsValid(); });
+    auto Found = Skins.FindByPredicate([PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
+    return Found;
+}
 
-    // The engine's EMovementMode values Core sets.
-    constexpr uint8_t MOVE_None = 0;
-    constexpr uint8_t MOVE_Walking = 1;
-    constexpr uint8_t MOVE_Falling = 3;
+// ------------------------------------------------------------------------------------------------------------------
+// Disguise
+// ------------------------------------------------------------------------------------------------------------------
+
+// The engine's EMovementMode values Core sets.
+static constexpr uint8_t MOVE_None = 0;
+static constexpr uint8_t MOVE_Walking = 1;
+static constexpr uint8_t MOVE_Falling = 3;
+namespace
+{
 
     // A static mesh (for a prop made of any mesh) and the components that show one.
     class UStaticMeshType : public UObject
@@ -665,40 +669,43 @@ namespace
             return ClientParams.Call(this);
         }
     };
+}
 
-    // The half height of the actor's capsule (a character's), else of its colliding bounds.
-    float HalfHeightOf(const AActor* Actor)
+// The half height of the actor's capsule (a character's), else of its colliding bounds.
+static float HalfHeightOf(const AActor* Actor)
+{
+    UObject* AsObject = reinterpret_cast<UObject*>(const_cast<AActor*>(Actor));
+    if (ACharacterCapsule::StaticClass() && ACharacterCapsule::HasCapsuleComponent() && AsObject->IsA(ACharacterCapsule::StaticClass()))
     {
-        UObject* AsObject = reinterpret_cast<UObject*>(const_cast<AActor*>(Actor));
-        if (ACharacterCapsule::StaticClass() && ACharacterCapsule::HasCapsuleComponent() && AsObject->IsA(ACharacterCapsule::StaticClass()))
+        if (UObject* Capsule = static_cast<ACharacterCapsule*>(AsObject)->CapsuleComponent; Capsule && UCapsuleComponentFunctions::FindStaticFunction_GetScaledCapsuleHalfHeight())
         {
-            if (UObject* Capsule = static_cast<ACharacterCapsule*>(AsObject)->CapsuleComponent; Capsule && UCapsuleComponentFunctions::FindStaticFunction_GetScaledCapsuleHalfHeight())
-            {
-                return static_cast<UCapsuleComponentFunctions*>(Capsule)->GetScaledCapsuleHalfHeight();
-            }
+            return static_cast<UCapsuleComponentFunctions*>(Capsule)->GetScaledCapsuleHalfHeight();
         }
-        float HalfHeight = 0.0f;
-        FeetOf(Actor, &HalfHeight);
-        if (HalfHeight <= 0.0f)
-        {
-            // Nothing of it collides (a client turned its collision off): all of it.
-            FVector Origin;
-            FVector Extent;
-            Actor->GetActorBounds(false, Origin, Extent);
-            HalfHeight = Extent.Z;
-        }
-        return HalfHeight;
     }
+    float HalfHeight = 0.0f;
+    FeetOf(Actor, &HalfHeight);
+    if (HalfHeight <= 0.0f)
+    {
+        // Nothing of it collides (a client turned its collision off): all of it.
+        FVector Origin;
+        FVector Extent;
+        Actor->GetActorBounds(false, Origin, Extent);
+        HalfHeight = Extent.Z;
+    }
+    return HalfHeight;
+}
 
-    // The way the player looks (their camera's yaw), else the way their pawn faces.
-    float FacingYaw(AController* Controller, const AActor* Pawn)
+// The way the player looks (their camera's yaw), else the way their pawn faces.
+static float FacingYaw(AController* Controller, const AActor* Pawn)
+{
+    if (Controller && AControllerFunctions::FindStaticFunction_GetControlRotation())
     {
-        if (Controller && AControllerFunctions::FindStaticFunction_GetControlRotation())
-        {
-            return reinterpret_cast<AControllerFunctions*>(Controller)->GetControlRotation().Yaw;
-        }
-        return Pawn->GetActorRotation().Yaw;
+        return reinterpret_cast<AControllerFunctions*>(Controller)->GetControlRotation().Yaw;
     }
+    return Pawn->GetActorRotation().Yaw;
+}
+namespace
+{
 
     // A building (a world prop: a toilet, a barrel, a tree...): its mesh is its StaticMesh. Its StaticMeshComponent is
     // static (ABuildingSMActor's constructor, 1.7.2 0x45A620, sets the component's Mobility to Static), so it can't be
@@ -767,87 +774,91 @@ namespace
         TWeakObjectPtr<UFortCheatManager> CheatManager;
         TArray<TWeakObjectPtr<AActor>> BoundActors;
     };
-    TArray<FDisguise> Disguises;
-    bool bWatchingDisguises = false;
+}
 
-    FDisguise* FindDisguise(const AFortPlayerController* PlayerController)
+static TArray<FDisguise> Disguises;
+static bool bWatchingDisguises = false;
+
+static FDisguise* FindDisguise(const AFortPlayerController* PlayerController)
+{
+    auto Found = Disguises.FindByPredicate([PlayerController](const FDisguise& Disguise) { return Disguise.Controller.Get() == PlayerController; });
+    return Found;
+}
+
+static void Tell(AFortPlayerController* PlayerController, const FString& Message)
+{
+    UE_LOG(LogFortDisguise, Log, TEXT("%s: %s"), *GetNameSafe(PlayerController), *Message);
+    if (PlayerController)
     {
-        auto Found = Disguises.FindByPredicate([PlayerController](const FDisguise& Disguise) { return Disguise.Controller.Get() == PlayerController; });
-        return Found;
+        PlayerController->ClientMessage(Message);
     }
+}
 
-    void Tell(AFortPlayerController* PlayerController, const FString& Message)
+// The weapon the hidden pawn holds is an actor of its own, which hiding the pawn leaves in the air.
+static void HideWeapon(FDisguise& Disguise, APawn* Pawn)
+{
+    AFortPawn* FortPawn = Pawn ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
+    AActor* Weapon = FortPawn ? static_cast<AActor*>(static_cast<AFortWeapon*>(FortPawn->CurrentWeapon)) : nullptr;
+    if (Weapon && !Weapon->bHidden)
     {
-        UE_LOG(LogFortDisguise, Log, TEXT("%s: %s"), *GetNameSafe(PlayerController), *Message);
-        if (PlayerController)
+        Weapon->SetActorHiddenInGame(true);
+        Disguise.HiddenWeapons.Emplace(Weapon);
+    }
+}
+
+static void ShowWeapons(FDisguise& Disguise)
+{
+    for (const TWeakObjectPtr<AActor>& Weapon : Disguise.HiddenWeapons)
+    {
+        if (AActor* Hidden = Weapon.Get())
         {
-            PlayerController->ClientMessage(Message);
+            Hidden->SetActorHiddenInGame(false);
         }
     }
+    Disguise.HiddenWeapons.Reset();
+}
 
-    // The weapon the hidden pawn holds is an actor of its own, which hiding the pawn leaves in the air.
-    void HideWeapon(FDisguise& Disguise, APawn* Pawn)
-    {
-        AFortPawn* FortPawn = Pawn ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
-        AActor* Weapon = FortPawn ? static_cast<AActor*>(static_cast<AFortWeapon*>(FortPawn->CurrentWeapon)) : nullptr;
-        if (Weapon && !Weapon->bHidden)
-        {
-            Weapon->SetActorHiddenInGame(true);
-            Disguise.HiddenWeapons.Emplace(Weapon);
-        }
-    }
+static UCharacterMovementComponent* MovementOf(APawn* Pawn)
+{
+    ACharacter* Character = Pawn ? Cast<ACharacter>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
+    return Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr;
+}
 
-    void ShowWeapons(FDisguise& Disguise)
+// The player's own pawn while they possess a disguise: hidden, without collision or movement (it follows the
+// disguise instead of falling through the floor) and out of harm's way.
+static void ParkOriginal(FDisguise& Disguise, APawn* Original)
+{
+    Disguise.bOriginalCanBeDamaged = Original->bCanBeDamaged;
+    Original->bCanBeDamaged = false;
+    FeetOf(Original, &Disguise.OriginalHalfHeight);
+    HideWeapon(Disguise, Original);
+    Original->SetActorHiddenInGame(true);
+    Original->SetActorEnableCollision(false);
+    if (UCharacterMovementComponent* Movement = MovementOf(Original))
     {
-        for (const TWeakObjectPtr<AActor>& Weapon : Disguise.HiddenWeapons)
-        {
-            if (AActor* Hidden = Weapon.Get())
-            {
-                Hidden->SetActorHiddenInGame(false);
-            }
-        }
-        Disguise.HiddenWeapons.Reset();
+        Disguise.OriginalMovementMode = Movement->MovementMode;
+        Disguise.OriginalCustomMovementMode = Movement->CustomMovementMode;
+        Movement->SetMovementMode(MOVE_None);
     }
+    Original->ForceNetUpdate();
+}
 
-    UCharacterMovementComponent* MovementOf(APawn* Pawn)
+static void UnparkOriginal(FDisguise& Disguise, APawn* Original)
+{
+    Original->SetActorEnableCollision(true);
+    Original->SetActorHiddenInGame(false);
+    Original->bCanBeDamaged = Disguise.bOriginalCanBeDamaged;
+    if (UCharacterMovementComponent* Movement = MovementOf(Original))
     {
-        ACharacter* Character = Pawn ? Cast<ACharacter>(reinterpret_cast<UObject*>(Pawn)) : nullptr;
-        return Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr;
+        // A pawn that walked falls onto whatever is under it now; one flying (cheat fly) flies on.
+        const bool bWalked = Disguise.OriginalMovementMode == MOVE_Walking || Disguise.OriginalMovementMode == MOVE_None;
+        Movement->SetMovementMode(bWalked ? MOVE_Falling : Disguise.OriginalMovementMode, bWalked ? 0 : Disguise.OriginalCustomMovementMode);
     }
-
-    // The player's own pawn while they possess a disguise: hidden, without collision or movement (it follows the
-    // disguise instead of falling through the floor) and out of harm's way.
-    void ParkOriginal(FDisguise& Disguise, APawn* Original)
-    {
-        Disguise.bOriginalCanBeDamaged = Original->bCanBeDamaged;
-        Original->bCanBeDamaged = false;
-        FeetOf(Original, &Disguise.OriginalHalfHeight);
-        HideWeapon(Disguise, Original);
-        Original->SetActorHiddenInGame(true);
-        Original->SetActorEnableCollision(false);
-        if (UCharacterMovementComponent* Movement = MovementOf(Original))
-        {
-            Disguise.OriginalMovementMode = Movement->MovementMode;
-            Disguise.OriginalCustomMovementMode = Movement->CustomMovementMode;
-            Movement->SetMovementMode(MOVE_None);
-        }
-        Original->ForceNetUpdate();
-    }
-
-    void UnparkOriginal(FDisguise& Disguise, APawn* Original)
-    {
-        Original->SetActorEnableCollision(true);
-        Original->SetActorHiddenInGame(false);
-        Original->bCanBeDamaged = Disguise.bOriginalCanBeDamaged;
-        if (UCharacterMovementComponent* Movement = MovementOf(Original))
-        {
-            // A pawn that walked falls onto whatever is under it now; one flying (cheat fly) flies on.
-            const bool bWalked = Disguise.OriginalMovementMode == MOVE_Walking || Disguise.OriginalMovementMode == MOVE_None;
-            Movement->SetMovementMode(bWalked ? MOVE_Falling : Disguise.OriginalMovementMode, bWalked ? 0 : Disguise.OriginalCustomMovementMode);
-        }
-        ShowWeapons(Disguise);
-        Original->ForceNetUpdate();
-    }
+    ShowWeapons(Disguise);
+    Original->ForceNetUpdate();
+}
+namespace
+{
 
     // A player who possessed a disguise (or their own pawn again), and the way they looked before (#154).
     struct FKeptView
@@ -857,571 +868,575 @@ namespace
         FRotator Rotation;
         ULONGLONG GiveUpAt = 0;
     };
-    TArray<FKeptView> KeptViews;
-    bool bWatchingKeptViews = false;
-    constexpr ULONGLONG KeepViewMs = 5000;
+}
 
-    // Once the client has taken the pawn (its ServerAcknowledgePossession, from ClientRestart, set AcknowledgedPawn), it
-    // looks the way it did again: whatever its restart did to its rotation is behind it by then. Where Core has the
-    // acknowledgement (AFortPlayerControllerZone::ServerAcknowledgePossession_Implementation, restored on 5.0+), that is
-    // where it happens (UFortCheatManager::RestoreKeptView). Before 5.0 the RPC's body is the engine's own
-    // APlayerController one, intact, so this frame task watches AcknowledgedPawn for up to KeepViewMs instead.
-    void WatchKeptViews()
+static TArray<FKeptView> KeptViews;
+static bool bWatchingKeptViews = false;
+static constexpr ULONGLONG KeepViewMs = 5000;
+
+// Once the client has taken the pawn (its ServerAcknowledgePossession, from ClientRestart, set AcknowledgedPawn), it
+// looks the way it did again: whatever its restart did to its rotation is behind it by then. Where Core has the
+// acknowledgement (AFortPlayerControllerZone::ServerAcknowledgePossession_Implementation, restored on 5.0+), that is
+// where it happens (UFortCheatManager::RestoreKeptView). Before 5.0 the RPC's body is the engine's own
+// APlayerController one, intact, so this frame task watches AcknowledgedPawn for up to KeepViewMs instead.
+static void WatchKeptViews()
+{
+    const ULONGLONG Now = GetTickCount64();
+    KeptViews.RemoveAll([Now](const FKeptView& Kept)
     {
-        const ULONGLONG Now = GetTickCount64();
-        KeptViews.RemoveAll([Now](const FKeptView& Kept)
+        AFortPlayerController* PlayerController = Kept.Controller.Get();
+        APawn* Pawn = Kept.Pawn.Get();
+        if (!PlayerController || !Pawn || PlayerController->GetPawn() != Pawn)
         {
-            AFortPlayerController* PlayerController = Kept.Controller.Get();
-            APawn* Pawn = Kept.Pawn.Get();
-            if (!PlayerController || !Pawn || PlayerController->GetPawn() != Pawn)
-            {
-                return true;
-            }
-            if (static_cast<APawn*>(PlayerController->AcknowledgedPawn) != Pawn)
-            {
-                return Now >= Kept.GiveUpAt;
-            }
-            reinterpret_cast<AControllerFunctions*>(PlayerController)->SetViewRotation(Kept.Rotation);
             return true;
-        });
-        bWatchingKeptViews = KeptViews.Num() > 0 && GameThread::Enqueue(&WatchKeptViews);
-    }
-
-    // Possesses the pawn the way a disguise does: AFortPlayerController::Possess then keeps the player's hero,
-    // attributes and items as they are. The camera keeps looking where it looked (#154): APlayerController::Possess
-    // turns the control rotation to the pawn's facing (pitch level) and the client's restart of a player pawn turned its
-    // camera too, so the rotation goes back to the client now and again once it has taken the pawn.
-    void PossessForDisguise(AFortPlayerController* PlayerController, APawn* Pawn)
-    {
-        const bool bCanKeepView = AControllerFunctions::FindStaticFunction_GetControlRotation() && AControllerFunctions::FindStaticFunction_SetControlRotation() && AControllerFunctions::FindStaticFunction_ClientSetRotation();
-        const FRotator View = bCanKeepView ? reinterpret_cast<AControllerFunctions*>(PlayerController)->GetControlRotation() : FRotator();
-        UFortCheatManager::bDisguisePossess = true;
-        PlayerController->Possess(Pawn);
-        UFortCheatManager::bDisguisePossess = false;
-        if (!bCanKeepView || PlayerController->GetPawn() != Pawn)
-        {
-            return;
         }
-        reinterpret_cast<AControllerFunctions*>(PlayerController)->SetViewRotation(View);
-        KeptViews.RemoveAll([PlayerController](const FKeptView& Kept) { return Kept.Controller.Get() == PlayerController; });
-        FKeptView& Kept = KeptViews[KeptViews.Emplace()];
-        Kept.Controller = TWeakObjectPtr<AFortPlayerController>(PlayerController);
-        Kept.Pawn = TWeakObjectPtr<APawn>(Pawn);
-        Kept.Rotation = View;
-        Kept.GiveUpAt = GetTickCount64() + KeepViewMs;
-        if (!AFortPlayerControllerZone::HasServerAcknowledgePossession() && !bWatchingKeptViews)
+        if (static_cast<APawn*>(PlayerController->AcknowledgedPawn) != Pawn)
         {
-            bWatchingKeptViews = GameThread::Enqueue(&WatchKeptViews);
+            return Now >= Kept.GiveUpAt;
         }
-    }
-
-    // Takes a possessed disguise's hero kits off, and in Save the World gives the player's own hero's gadgets back.
-    void TakeHeroKitsOff(FDisguise& Disguise)
-    {
-        for (TArray<uint8_t>& Handle : Disguise.KitHandles)
-        {
-            UnequipKit(Handle);
-        }
-        Disguise.KitHandles.Reset();
-        AFortPlayerController* PlayerController = Disguise.Controller.Get();
-        UFortHero* OwnHero = Disguise.OwnHero.Get();
-        if (PlayerController && Disguise.bGaveGadgets && OwnHero)
-        {
-            PlayerController->ApplyHeroAbilityKitItems(OwnHero);
-        }
-        Disguise.bGaveGadgets = false;
-    }
-
-    // Ends a prop or puppet disguise: the actor goes, the player's pawn shows again.
-    void EndShownDisguise(FDisguise& Disguise)
-    {
-        if (AActor* Actor = Disguise.Actor.Get())
-        {
-            Actor->K2_DestroyActor();
-        }
-        if (APawn* Original = Disguise.Original.Get())
-        {
-            Original->SetActorHiddenInGame(false);
-            ShowWeapons(Disguise);
-            Original->ForceNetUpdate();
-        }
-    }
-
-    // Ends a possessed disguise: the player's own pawn comes back where the disguise stands and is possessed again, the
-    // disguise pawn and its hero's kits go. Returns false when the player's own pawn is gone (they stay in the disguise).
-    bool EndPossessedDisguise(FDisguise& Disguise)
-    {
-        TakeHeroKitsOff(Disguise);
-        AFortPlayerController* PlayerController = Disguise.Controller.Get();
-        APawn* Original = Disguise.Original.Get();
-        AActor* DisguisePawn = Disguise.Actor.Get();
-        if (!Original || !PlayerController)
-        {
-            return false;
-        }
-
-        if (DisguisePawn)
-        {
-            Disguise.LastLocation = ActorLocation(DisguisePawn);
-            Disguise.LastFeet = FeetOf(DisguisePawn);
-        }
-        const FVector Back(Disguise.LastLocation.X, Disguise.LastLocation.Y, Disguise.LastFeet + Disguise.OriginalHalfHeight + 2.0f);
-        Original->SetActorLocation(Back, false, true);
-        Original->RemoteRole = TEnumAsByte<ENetRole>(Disguise.OriginalRemoteRole);
-        PossessForDisguise(PlayerController, Original);
-        if (DisguisePawn)
-        {
-            DisguisePawn->K2_DestroyActor();
-        }
-        UnparkOriginal(Disguise, Original);
+        reinterpret_cast<AControllerFunctions*>(PlayerController)->SetViewRotation(Kept.Rotation);
         return true;
-    }
+    });
+    bWatchingKeptViews = KeptViews.Num() > 0 && GameThread::Enqueue(&WatchKeptViews);
+}
 
-    // A puppet rides on the player's hidden pawn (#154): attached to it, its feet on the pawn's, facing the way the pawn
-    // faces (the camera's way: the pawn turns to it). It used to be placed where the pawn stood every server tick and
-    // sent to the other clients as a simulated character, which those clients moved on their own between the updates
-    // with no collision (every client takes a disguise's off), so it went in steps and, falling after a jump, fell
-    // through the floor until the next update. Attached, the server sends its attachment instead of its movement, so
-    // every client carries it on the pawn, which they move smoothly with its own collision; their TickDisguiseView keeps
-    // it there and gives it the pawn's velocity and movement mode, which its animation Blueprint plays.
-    void MovePuppet(FDisguise& Disguise, APawn* Original, AActor* Puppet)
+// Possesses the pawn the way a disguise does: AFortPlayerController::Possess then keeps the player's hero,
+// attributes and items as they are. The camera keeps looking where it looked (#154): APlayerController::Possess
+// turns the control rotation to the pawn's facing (pitch level) and the client's restart of a player pawn turned its
+// camera too, so the rotation goes back to the client now and again once it has taken the pawn.
+static void PossessForDisguise(AFortPlayerController* PlayerController, APawn* Pawn)
+{
+    const bool bCanKeepView = AControllerFunctions::FindStaticFunction_GetControlRotation() && AControllerFunctions::FindStaticFunction_SetControlRotation() && AControllerFunctions::FindStaticFunction_ClientSetRotation();
+    const FRotator View = bCanKeepView ? reinterpret_cast<AControllerFunctions*>(PlayerController)->GetControlRotation() : FRotator();
+    UFortCheatManager::bDisguisePossess = true;
+    PlayerController->Possess(Pawn);
+    UFortCheatManager::bDisguisePossess = false;
+    if (!bCanKeepView || PlayerController->GetPawn() != Pawn)
     {
-        USceneComponent* Root = Puppet->GetRootComponent();
-        if (!Root)
-        {
-            return;
-        }
-        if (static_cast<USceneComponent*>(Root->AttachParent) != Original->GetRootComponent())
-        {
-            Puppet->AttachToActor(Original, EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget, EAttachmentRule::KeepWorld);
-        }
-        // The pawn's half height changes when it crouches.
-        const FVector Relative(0.0f, 0.0f, Disguise.PuppetHalfHeight - HalfHeightOf(Original));
-        if (FVector::DistSquared(static_cast<FVector>(Root->RelativeLocation), Relative) > 0.25f)
-        {
-            reinterpret_cast<USceneComponentFunctions*>(Root)->SetRelativeLocationAndRotation(Relative, FRotator());
-        }
-
-        UCharacterMovementComponent* PuppetMovement = MovementOf(static_cast<APawn*>(Puppet));
-        if (!PuppetMovement)
-        {
-            return;
-        }
-        PuppetMovement->Velocity = Original->GetVelocity();
-        UCharacterMovementComponent* OwnMovement = MovementOf(Original);
-        const uint8_t Mode = OwnMovement && static_cast<uint8_t>(OwnMovement->MovementMode) == MOVE_Falling ? MOVE_Falling : MOVE_Walking;
-        if (Mode != Disguise.PuppetMovementMode)
-        {
-            PuppetMovement->SetMovementMode(Mode);
-            Disguise.PuppetMovementMode = Mode;
-        }
+        return;
     }
-
-    // What a disguise does every frame, what an actor's Tick would do: a puppet plays the hidden pawn's velocity and
-    // movement mode (MovePuppet), and the parked pawn of a possessed disguise follows it. Nothing while the disguise
-    // isn't played as it was (CheckDisguise ends it on the next tick).
-    void FollowDisguise(FDisguise& Disguise)
+    reinterpret_cast<AControllerFunctions*>(PlayerController)->SetViewRotation(View);
+    KeptViews.RemoveAll([PlayerController](const FKeptView& Kept) { return Kept.Controller.Get() == PlayerController; });
+    FKeptView& Kept = KeptViews[KeptViews.Emplace()];
+    Kept.Controller = TWeakObjectPtr<AFortPlayerController>(PlayerController);
+    Kept.Pawn = TWeakObjectPtr<APawn>(Pawn);
+    Kept.Rotation = View;
+    Kept.GiveUpAt = GetTickCount64() + KeepViewMs;
+    if (!AFortPlayerControllerZone::HasServerAcknowledgePossession() && !bWatchingKeptViews)
     {
-        AFortPlayerController* PlayerController = Disguise.Controller.Get();
-        APawn* Original = Disguise.Original.Get();
-        AActor* Actor = Disguise.Actor.Get();
-        APawn* Current = PlayerController ? PlayerController->GetPawn() : nullptr;
-        if (!Original || !Actor)
-        {
-            return;
-        }
-        if (Disguise.Kind == EDisguiseKind::Puppet)
-        {
-            if (Current == Original && !IsDeadPawn(Original) && !IsDeadPawn(static_cast<APawn*>(Actor)))
-            {
-                MovePuppet(Disguise, Original, Actor);
-            }
-            return;
-        }
-        APawn* DisguisePawn = static_cast<APawn*>(Actor);
-        if (Disguise.Kind == EDisguiseKind::Possessed && Current == DisguisePawn && !IsDeadPawn(DisguisePawn))
-        {
-            Disguise.LastLocation = ActorLocation(DisguisePawn);
-            Disguise.LastFeet = FeetOf(DisguisePawn);
-            if (FVector::DistSquared(ActorLocation(Original), Disguise.LastLocation) > 1.0f)
-            {
-                Original->SetActorLocation(Disguise.LastLocation, false, true);
-            }
-        }
+        bWatchingKeptViews = GameThread::Enqueue(&WatchKeptViews);
     }
+}
 
-    // The hidden pawn stays hidden (its weapon too), and a disguise that died, lost its player or was replaced (a
-    // respawn) ends without leaving anything behind. Returns false when it ended.
-    bool CheckDisguise(FDisguise& Disguise)
+// Takes a possessed disguise's hero kits off, and in Save the World gives the player's own hero's gadgets back.
+static void TakeHeroKitsOff(FDisguise& Disguise)
+{
+    for (TArray<uint8_t>& Handle : Disguise.KitHandles)
     {
-        AFortPlayerController* PlayerController = Disguise.Controller.Get();
-        APawn* Original = Disguise.Original.Get();
-        AActor* Actor = Disguise.Actor.Get();
-        if (!PlayerController)
-        {
-            // The player left: the game took their pawn with them, and what Core spawned goes too.
-            TakeHeroKitsOff(Disguise);
-            if (Actor && (Disguise.Kind != EDisguiseKind::Possessed || !static_cast<APawn*>(Actor)->Controller))
-            {
-                Actor->K2_DestroyActor();
-            }
-            if (Disguise.Kind == EDisguiseKind::Possessed && Original && !Original->Controller)
-            {
-                Original->K2_DestroyActor();
-            }
-            return false;
-        }
-        APawn* Current = PlayerController->GetPawn();
+        UnequipKit(Handle);
+    }
+    Disguise.KitHandles.Reset();
+    AFortPlayerController* PlayerController = Disguise.Controller.Get();
+    UFortHero* OwnHero = Disguise.OwnHero.Get();
+    if (PlayerController && Disguise.bGaveGadgets && OwnHero)
+    {
+        PlayerController->ApplyHeroAbilityKitItems(OwnHero);
+    }
+    Disguise.bGaveGadgets = false;
+}
 
-        if (Disguise.Kind != EDisguiseKind::Possessed)
-        {
-            if (!Original || Current != Original || IsDeadPawn(Original))
-            {
-                EndShownDisguise(Disguise);
-                Tell(PlayerController, FString::Printf(TEXT("You are no longer disguised as %s"), *Disguise.Name));
-                return false;
-            }
-            if (!Actor || (Disguise.Kind == EDisguiseKind::Puppet && IsDeadPawn(static_cast<APawn*>(Actor))))
-            {
-                EndShownDisguise(Disguise);
-                Tell(PlayerController, FString::Printf(TEXT("Your %s is gone: you can be seen again"), *Disguise.Name));
-                return false;
-            }
-            if (!Original->bHidden)
-            {
-                Original->SetActorHiddenInGame(true);
-            }
-            HideWeapon(Disguise, Original);
-            return true;
-        }
+// Ends a prop or puppet disguise: the actor goes, the player's pawn shows again.
+static void EndShownDisguise(FDisguise& Disguise)
+{
+    if (AActor* Actor = Disguise.Actor.Get())
+    {
+        Actor->K2_DestroyActor();
+    }
+    if (APawn* Original = Disguise.Original.Get())
+    {
+        Original->SetActorHiddenInGame(false);
+        ShowWeapons(Disguise);
+        Original->ForceNetUpdate();
+    }
+}
 
-        APawn* DisguisePawn = static_cast<APawn*>(Actor);
-        const bool bDisguiseDied = DisguisePawn && IsDeadPawn(DisguisePawn);
-        if (DisguisePawn && !bDisguiseDied && Current == DisguisePawn)
-        {
-            return true;
-        }
-
-        // A player pawn's death is the player's own (the game eliminates them, or downs and respawns them), and a respawn
-        // possesses a new pawn: their hidden pawn isn't coming back.
-        if (bDisguiseDied || (Current && Current != DisguisePawn && Current != Original))
-        {
-            TakeHeroKitsOff(Disguise);
-            if (Original && !Original->Controller)
-            {
-                Original->K2_DestroyActor();
-            }
-            Tell(PlayerController, FString::Printf(TEXT("Your %s died, and you with it"), *Disguise.Name));
-            return false;
-        }
-
-        // The aircraft took the player from the warmup island: it destroyed their pawn (the disguise) and they jump with
-        // a new one, so the hidden one goes too.
-        if (!DisguisePawn && !Current && IsInAircraftPhase(PlayerController))
-        {
-            TakeHeroKitsOff(Disguise);
-            if (Original && !Original->Controller)
-            {
-                Original->K2_DestroyActor();
-            }
-            Tell(PlayerController, FString::Printf(TEXT("Your %s stayed on the island: you board the aircraft as yourself"), *Disguise.Name));
-            return false;
-        }
-
-        if (EndPossessedDisguise(Disguise))
-        {
-            Tell(PlayerController, FString::Printf(TEXT("Your %s is gone: you are yourself again"), *Disguise.Name));
-        }
+// Ends a possessed disguise: the player's own pawn comes back where the disguise stands and is possessed again, the
+// disguise pawn and its hero's kits go. Returns false when the player's own pawn is gone (they stay in the disguise).
+static bool EndPossessedDisguise(FDisguise& Disguise)
+{
+    TakeHeroKitsOff(Disguise);
+    AFortPlayerController* PlayerController = Disguise.Controller.Get();
+    APawn* Original = Disguise.Original.Get();
+    AActor* DisguisePawn = Disguise.Actor.Get();
+    if (!Original || !PlayerController)
+    {
         return false;
     }
 
-    // Disguises are Core's own (Epic's cheat manager has none). Their ends come from the game's notices: the controller,
-    // the player's own pawn and the disguise each tell the player's cheat manager when they are destroyed
-    // (AActor::OnDestroyed: the player left, the aircraft took the disguise) or a pawn dies (AFortPawn::OnDied), the
-    // hidden pawn when it equips a weapon (AFortPawn::OnWeaponEquippedDelegate, which shows up in its hand), and
-    // AFortPlayerController::Possess when the player takes another pawn (a respawn: UFortCheatManager::
-    // OnPossessedForDisguises). Each of them has CheckDisguise run on the next tick. What is per-frame by nature, a
-    // puppet's and a possessed disguise's following (FollowDisguise), runs from a looping timer on the world's timer
-    // manager at the server's 30 Hz (UGameEngine::SetServerTickRate), while there is one.
-    UFunction* DisguiseActorDestroyed = nullptr;
-    UFunction* DisguisePawnDied = nullptr;
-    UFunction* DisguiseWeaponEquipped = nullptr;
-    bool bCheckingDisguises = false;
-    FTimerHandle FollowDisguisesHandle;
-    TWeakObjectPtr<UWorld> FollowDisguisesWorld;
-    constexpr float FollowInterval = 1.0f / 30.0f;
-
-    UFortCheatManager* CheatManagerOf(AFortPlayerController* PlayerController)
+    if (DisguisePawn)
     {
-        return PlayerController ? Cast<UFortCheatManager>(static_cast<UObject*>(static_cast<UCheatManager*>(PlayerController->CheatManager))) : nullptr;
+        Disguise.LastLocation = ActorLocation(DisguisePawn);
+        Disguise.LastFeet = FeetOf(DisguisePawn);
+    }
+    const FVector Back(Disguise.LastLocation.X, Disguise.LastLocation.Y, Disguise.LastFeet + Disguise.OriginalHalfHeight + 2.0f);
+    Original->SetActorLocation(Back, false, true);
+    Original->RemoteRole = TEnumAsByte<ENetRole>(Disguise.OriginalRemoteRole);
+    PossessForDisguise(PlayerController, Original);
+    if (DisguisePawn)
+    {
+        DisguisePawn->K2_DestroyActor();
+    }
+    UnparkOriginal(Disguise, Original);
+    return true;
+}
+
+// A puppet rides on the player's hidden pawn (#154): attached to it, its feet on the pawn's, facing the way the pawn
+// faces (the camera's way: the pawn turns to it). It used to be placed where the pawn stood every server tick and
+// sent to the other clients as a simulated character, which those clients moved on their own between the updates
+// with no collision (every client takes a disguise's off), so it went in steps and, falling after a jump, fell
+// through the floor until the next update. Attached, the server sends its attachment instead of its movement, so
+// every client carries it on the pawn, which they move smoothly with its own collision; their TickDisguiseView keeps
+// it there and gives it the pawn's velocity and movement mode, which its animation Blueprint plays.
+static void MovePuppet(FDisguise& Disguise, APawn* Original, AActor* Puppet)
+{
+    USceneComponent* Root = Puppet->GetRootComponent();
+    if (!Root)
+    {
+        return;
+    }
+    if (static_cast<USceneComponent*>(Root->AttachParent) != Original->GetRootComponent())
+    {
+        Puppet->AttachToActor(Original, EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget, EAttachmentRule::KeepWorld);
+    }
+    // The pawn's half height changes when it crouches.
+    const FVector Relative(0.0f, 0.0f, Disguise.PuppetHalfHeight - HalfHeightOf(Original));
+    if (FVector::DistSquared(static_cast<FVector>(Root->RelativeLocation), Relative) > 0.25f)
+    {
+        reinterpret_cast<USceneComponentFunctions*>(Root)->SetRelativeLocationAndRotation(Relative, FRotator());
     }
 
-    bool CanBindDisguises()
+    UCharacterMovementComponent* PuppetMovement = MovementOf(static_cast<APawn*>(Puppet));
+    if (!PuppetMovement)
     {
-        return DisguiseActorDestroyed && DisguisePawnDied && DisguiseWeaponEquipped && AActor::HasOnDestroyed() && AFortPawn::HasOnDied() && AFortPawn::HasOnWeaponEquippedDelegate();
+        return;
     }
-
-    // Actor's OnDestroyed (a pawn's OnDied and, with bWeapons, OnWeaponEquippedDelegate too) calls the cheat manager's
-    // Destroyed, Died and WeaponEquipped natives.
-    void BindActorEnds(UFortCheatManager* CheatManager, AActor* Actor, UFunction* Destroyed, UFunction* Died, UFunction* WeaponEquipped, TArray<TWeakObjectPtr<AActor>>& BoundActors)
+    PuppetMovement->Velocity = Original->GetVelocity();
+    UCharacterMovementComponent* OwnMovement = MovementOf(Original);
+    const uint8_t Mode = OwnMovement && static_cast<uint8_t>(OwnMovement->MovementMode) == MOVE_Falling ? MOVE_Falling : MOVE_Walking;
+    if (Mode != Disguise.PuppetMovementMode)
     {
-        if (!CheatManager || !Actor)
+        PuppetMovement->SetMovementMode(Mode);
+        Disguise.PuppetMovementMode = Mode;
+    }
+}
+
+// What a disguise does every frame, what an actor's Tick would do: a puppet plays the hidden pawn's velocity and
+// movement mode (MovePuppet), and the parked pawn of a possessed disguise follows it. Nothing while the disguise
+// isn't played as it was (CheckDisguise ends it on the next tick).
+static void FollowDisguise(FDisguise& Disguise)
+{
+    AFortPlayerController* PlayerController = Disguise.Controller.Get();
+    APawn* Original = Disguise.Original.Get();
+    AActor* Actor = Disguise.Actor.Get();
+    APawn* Current = PlayerController ? PlayerController->GetPawn() : nullptr;
+    if (!Original || !Actor)
+    {
+        return;
+    }
+    if (Disguise.Kind == EDisguiseKind::Puppet)
+    {
+        if (Current == Original && !IsDeadPawn(Original) && !IsDeadPawn(static_cast<APawn*>(Actor)))
         {
-            return;
+            MovePuppet(Disguise, Original, Actor);
         }
-        Actor->OnDestroyed.AddUniqueDynamic(CheatManager, Destroyed->GetFName());
+        return;
+    }
+    APawn* DisguisePawn = static_cast<APawn*>(Actor);
+    if (Disguise.Kind == EDisguiseKind::Possessed && Current == DisguisePawn && !IsDeadPawn(DisguisePawn))
+    {
+        Disguise.LastLocation = ActorLocation(DisguisePawn);
+        Disguise.LastFeet = FeetOf(DisguisePawn);
+        if (FVector::DistSquared(ActorLocation(Original), Disguise.LastLocation) > 1.0f)
+        {
+            Original->SetActorLocation(Disguise.LastLocation, false, true);
+        }
+    }
+}
+
+// The hidden pawn stays hidden (its weapon too), and a disguise that died, lost its player or was replaced (a
+// respawn) ends without leaving anything behind. Returns false when it ended.
+static bool CheckDisguise(FDisguise& Disguise)
+{
+    AFortPlayerController* PlayerController = Disguise.Controller.Get();
+    APawn* Original = Disguise.Original.Get();
+    AActor* Actor = Disguise.Actor.Get();
+    if (!PlayerController)
+    {
+        // The player left: the game took their pawn with them, and what Core spawned goes too.
+        TakeHeroKitsOff(Disguise);
+        if (Actor && (Disguise.Kind != EDisguiseKind::Possessed || !static_cast<APawn*>(Actor)->Controller))
+        {
+            Actor->K2_DestroyActor();
+        }
+        if (Disguise.Kind == EDisguiseKind::Possessed && Original && !Original->Controller)
+        {
+            Original->K2_DestroyActor();
+        }
+        return false;
+    }
+    APawn* Current = PlayerController->GetPawn();
+
+    if (Disguise.Kind != EDisguiseKind::Possessed)
+    {
+        if (!Original || Current != Original || IsDeadPawn(Original))
+        {
+            EndShownDisguise(Disguise);
+            Tell(PlayerController, FString::Printf(TEXT("You are no longer disguised as %s"), *Disguise.Name));
+            return false;
+        }
+        if (!Actor || (Disguise.Kind == EDisguiseKind::Puppet && IsDeadPawn(static_cast<APawn*>(Actor))))
+        {
+            EndShownDisguise(Disguise);
+            Tell(PlayerController, FString::Printf(TEXT("Your %s is gone: you can be seen again"), *Disguise.Name));
+            return false;
+        }
+        if (!Original->bHidden)
+        {
+            Original->SetActorHiddenInGame(true);
+        }
+        HideWeapon(Disguise, Original);
+        return true;
+    }
+
+    APawn* DisguisePawn = static_cast<APawn*>(Actor);
+    const bool bDisguiseDied = DisguisePawn && IsDeadPawn(DisguisePawn);
+    if (DisguisePawn && !bDisguiseDied && Current == DisguisePawn)
+    {
+        return true;
+    }
+
+    // A player pawn's death is the player's own (the game eliminates them, or downs and respawns them), and a respawn
+    // possesses a new pawn: their hidden pawn isn't coming back.
+    if (bDisguiseDied || (Current && Current != DisguisePawn && Current != Original))
+    {
+        TakeHeroKitsOff(Disguise);
+        if (Original && !Original->Controller)
+        {
+            Original->K2_DestroyActor();
+        }
+        Tell(PlayerController, FString::Printf(TEXT("Your %s died, and you with it"), *Disguise.Name));
+        return false;
+    }
+
+    // The aircraft took the player from the warmup island: it destroyed their pawn (the disguise) and they jump with
+    // a new one, so the hidden one goes too.
+    if (!DisguisePawn && !Current && IsInAircraftPhase(PlayerController))
+    {
+        TakeHeroKitsOff(Disguise);
+        if (Original && !Original->Controller)
+        {
+            Original->K2_DestroyActor();
+        }
+        Tell(PlayerController, FString::Printf(TEXT("Your %s stayed on the island: you board the aircraft as yourself"), *Disguise.Name));
+        return false;
+    }
+
+    if (EndPossessedDisguise(Disguise))
+    {
+        Tell(PlayerController, FString::Printf(TEXT("Your %s is gone: you are yourself again"), *Disguise.Name));
+    }
+    return false;
+}
+
+// Disguises are Core's own (Epic's cheat manager has none). Their ends come from the game's notices: the controller,
+// the player's own pawn and the disguise each tell the player's cheat manager when they are destroyed
+// (AActor::OnDestroyed: the player left, the aircraft took the disguise) or a pawn dies (AFortPawn::OnDied), the
+// hidden pawn when it equips a weapon (AFortPawn::OnWeaponEquippedDelegate, which shows up in its hand), and
+// AFortPlayerController::Possess when the player takes another pawn (a respawn: UFortCheatManager::
+// OnPossessedForDisguises). Each of them has CheckDisguise run on the next tick. What is per-frame by nature, a
+// puppet's and a possessed disguise's following (FollowDisguise), runs from a looping timer on the world's timer
+// manager at the server's 30 Hz (UGameEngine::SetServerTickRate), while there is one.
+static UFunction* DisguiseActorDestroyed = nullptr;
+static UFunction* DisguisePawnDied = nullptr;
+static UFunction* DisguiseWeaponEquipped = nullptr;
+static bool bCheckingDisguises = false;
+static FTimerHandle FollowDisguisesHandle;
+static TWeakObjectPtr<UWorld> FollowDisguisesWorld;
+static constexpr float FollowInterval = 1.0f / 30.0f;
+
+static UFortCheatManager* CheatManagerOf(AFortPlayerController* PlayerController)
+{
+    return PlayerController ? Cast<UFortCheatManager>(static_cast<UObject*>(static_cast<UCheatManager*>(PlayerController->CheatManager))) : nullptr;
+}
+
+static bool CanBindDisguises()
+{
+    return DisguiseActorDestroyed && DisguisePawnDied && DisguiseWeaponEquipped && AActor::HasOnDestroyed() && AFortPawn::HasOnDied() && AFortPawn::HasOnWeaponEquippedDelegate();
+}
+
+// Actor's OnDestroyed (a pawn's OnDied and, with bWeapons, OnWeaponEquippedDelegate too) calls the cheat manager's
+// Destroyed, Died and WeaponEquipped natives.
+static void BindActorEnds(UFortCheatManager* CheatManager, AActor* Actor, UFunction* Destroyed, UFunction* Died, UFunction* WeaponEquipped, TArray<TWeakObjectPtr<AActor>>& BoundActors)
+{
+    if (!CheatManager || !Actor)
+    {
+        return;
+    }
+    Actor->OnDestroyed.AddUniqueDynamic(CheatManager, Destroyed->GetFName());
+    if (AFortPawn* Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Actor)))
+    {
+        FMulticastScriptDelegate& OnDied = Pawn->OnDied;
+        OnDied.AddUniqueDynamic(CheatManager, Died->GetFName());
+        if (WeaponEquipped)
+        {
+            FMulticastScriptDelegate& OnWeaponEquipped = Pawn->OnWeaponEquippedDelegate;
+            OnWeaponEquipped.AddUniqueDynamic(CheatManager, WeaponEquipped->GetFName());
+        }
+    }
+    BoundActors.Emplace(Actor);
+}
+
+static void UnbindActorEnds(UFortCheatManager* CheatManager, UFunction* Destroyed, UFunction* Died, UFunction* WeaponEquipped, TArray<TWeakObjectPtr<AActor>>& BoundActors)
+{
+    TArray<TWeakObjectPtr<AActor>> PendingBoundActors;
+    Swap(PendingBoundActors, BoundActors);
+    for (const TWeakObjectPtr<AActor>& Known : PendingBoundActors)
+    {
+        AActor* Actor = Known.Get();
+        if (!Actor || !CheatManager)
+        {
+            continue;
+        }
+        Actor->OnDestroyed.RemoveDynamic(CheatManager, Destroyed->GetFName());
         if (AFortPawn* Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Actor)))
         {
             FMulticastScriptDelegate& OnDied = Pawn->OnDied;
-            OnDied.AddUniqueDynamic(CheatManager, Died->GetFName());
+            OnDied.RemoveDynamic(CheatManager, Died->GetFName());
             if (WeaponEquipped)
             {
                 FMulticastScriptDelegate& OnWeaponEquipped = Pawn->OnWeaponEquippedDelegate;
-                OnWeaponEquipped.AddUniqueDynamic(CheatManager, WeaponEquipped->GetFName());
-            }
-        }
-        BoundActors.Emplace(Actor);
-    }
-
-    void UnbindActorEnds(UFortCheatManager* CheatManager, UFunction* Destroyed, UFunction* Died, UFunction* WeaponEquipped, TArray<TWeakObjectPtr<AActor>>& BoundActors)
-    {
-        TArray<TWeakObjectPtr<AActor>> PendingBoundActors;
-        Swap(PendingBoundActors, BoundActors);
-        for (const TWeakObjectPtr<AActor>& Known : PendingBoundActors)
-        {
-            AActor* Actor = Known.Get();
-            if (!Actor || !CheatManager)
-            {
-                continue;
-            }
-            Actor->OnDestroyed.RemoveDynamic(CheatManager, Destroyed->GetFName());
-            if (AFortPawn* Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Actor)))
-            {
-                FMulticastScriptDelegate& OnDied = Pawn->OnDied;
-                OnDied.RemoveDynamic(CheatManager, Died->GetFName());
-                if (WeaponEquipped)
-                {
-                    FMulticastScriptDelegate& OnWeaponEquipped = Pawn->OnWeaponEquippedDelegate;
-                    OnWeaponEquipped.RemoveDynamic(CheatManager, WeaponEquipped->GetFName());
-                }
+                OnWeaponEquipped.RemoveDynamic(CheatManager, WeaponEquipped->GetFName());
             }
         }
     }
+}
 
-    void BindDisguise(FDisguise& Disguise)
-    {
-        AFortPlayerController* PlayerController = Disguise.Controller.Get();
-        UFortCheatManager* CheatManager = CheatManagerOf(PlayerController);
-        Disguise.CheatManager = CheatManager;
-        BindActorEnds(CheatManager, PlayerController, DisguiseActorDestroyed, DisguisePawnDied, nullptr, Disguise.BoundActors);
-        BindActorEnds(CheatManager, Disguise.Original.Get(), DisguiseActorDestroyed, DisguisePawnDied, Disguise.Kind != EDisguiseKind::Possessed ? DisguiseWeaponEquipped : nullptr, Disguise.BoundActors);
-        BindActorEnds(CheatManager, Disguise.Actor.Get(), DisguiseActorDestroyed, DisguisePawnDied, nullptr, Disguise.BoundActors);
-    }
+static void BindDisguise(FDisguise& Disguise)
+{
+    AFortPlayerController* PlayerController = Disguise.Controller.Get();
+    UFortCheatManager* CheatManager = CheatManagerOf(PlayerController);
+    Disguise.CheatManager = CheatManager;
+    BindActorEnds(CheatManager, PlayerController, DisguiseActorDestroyed, DisguisePawnDied, nullptr, Disguise.BoundActors);
+    BindActorEnds(CheatManager, Disguise.Original.Get(), DisguiseActorDestroyed, DisguisePawnDied, Disguise.Kind != EDisguiseKind::Possessed ? DisguiseWeaponEquipped : nullptr, Disguise.BoundActors);
+    BindActorEnds(CheatManager, Disguise.Actor.Get(), DisguiseActorDestroyed, DisguisePawnDied, nullptr, Disguise.BoundActors);
+}
 
-    void UnbindDisguise(FDisguise& Disguise)
-    {
-        UnbindActorEnds(Disguise.CheatManager.Get(), DisguiseActorDestroyed, DisguisePawnDied, DisguiseWeaponEquipped, Disguise.BoundActors);
-    }
+static void UnbindDisguise(FDisguise& Disguise)
+{
+    UnbindActorEnds(Disguise.CheatManager.Get(), DisguiseActorDestroyed, DisguisePawnDied, DisguiseWeaponEquipped, Disguise.BoundActors);
+}
 
-    // The fallback, where the build's delegates (or Core's natives for them) aren't there: every frame, each disguise is
-    // checked and followed.
-    void WatchDisguises()
+// The fallback, where the build's delegates (or Core's natives for them) aren't there: every frame, each disguise is
+// checked and followed.
+static void WatchDisguises()
+{
+    for (int32_t Index = 0; Index < Disguises.Num();)
     {
-        for (int32_t Index = 0; Index < Disguises.Num();)
+        if (CheckDisguise(Disguises[Index]))
         {
-            if (CheckDisguise(Disguises[Index]))
+            FollowDisguise(Disguises[Index]);
+            ++Index;
+        }
+        else
+        {
+            Disguises.RemoveAt(static_cast<int32_t>(Index));
+        }
+    }
+    bWatchingDisguises = Disguises.Num() > 0 && GameThread::Enqueue(&WatchDisguises);
+}
+
+static void FollowDisguises();
+
+// On the next tick after one of the game's notices: the disguises it may have ended end.
+static void CheckDisguises()
+{
+    for (int32_t Index = 0; Index < Disguises.Num();)
+    {
+        if (CheckDisguise(Disguises[Index]))
+        {
+            ++Index;
+        }
+        else
+        {
+            UnbindDisguise(Disguises[Index]);
+            Disguises.RemoveAt(static_cast<int32_t>(Index));
+        }
+    }
+    FollowDisguises();
+}
+
+static void QueueDisguiseCheck(const UObject* WorldContextObject)
+{
+    if (Disguises.Num() > 0)
+    {
+        UFortCheatManager::QueueForNextTick(WorldContextObject, bCheckingDisguises, &CheckDisguises);
+    }
+}
+
+// The looping timer runs while a disguise needs following, and stops (its rate 0 clears it) once none does.
+static void FollowDisguises()
+{
+    const auto NeedsFollowing = [](const FDisguise& Disguise) { return Disguise.Kind != EDisguiseKind::Prop && Disguise.Controller.Get(); };
+    auto Followed = Disguises.FindByPredicate(NeedsFollowing);
+    AFortPlayerController* PlayerController = Followed ? Followed->Controller.Get() : nullptr;
+    UWorld* World = PlayerController ? PlayerController->GetWorld() : nullptr;
+    UWorld* TimerWorld = FollowDisguisesWorld.Get();
+    if (World == TimerWorld && (World != nullptr) == FollowDisguisesHandle.IsValid())
+    {
+        return;
+    }
+    if (TimerWorld && FollowDisguisesHandle.IsValid())
+    {
+        TimerWorld->GetTimerManager().ClearTimer(FollowDisguisesHandle);
+    }
+    FollowDisguisesHandle.Invalidate();
+    FollowDisguisesWorld = World;
+    if (World)
+    {
+        World->GetTimerManager().SetTimer(FollowDisguisesHandle, FTimerDelegate::CreateLambda([]()
+        {
+            for (FDisguise& Disguise : Disguises)
             {
-                FollowDisguise(Disguises[Index]);
-                ++Index;
+                FollowDisguise(Disguise);
             }
-            else
-            {
-                Disguises.RemoveAt(static_cast<int32_t>(Index));
-            }
-        }
-        bWatchingDisguises = Disguises.Num() > 0 && GameThread::Enqueue(&WatchDisguises);
+        }), FollowInterval, true);
     }
+}
 
-    void FollowDisguises();
-
-    // On the next tick after one of the game's notices: the disguises it may have ended end.
-    void CheckDisguises()
+// The disguise just added (Disguises.Last()) ends by the game's notices, or the fallback watches it.
+static void StartWatchingDisguises()
+{
+    if (!CanBindDisguises())
     {
-        for (int32_t Index = 0; Index < Disguises.Num();)
+        if (!bWatchingDisguises)
         {
-            if (CheckDisguise(Disguises[Index]))
-            {
-                ++Index;
-            }
-            else
-            {
-                UnbindDisguise(Disguises[Index]);
-                Disguises.RemoveAt(static_cast<int32_t>(Index));
-            }
+            bWatchingDisguises = GameThread::Enqueue(&WatchDisguises);
         }
-        FollowDisguises();
+        return;
     }
+    BindDisguise(Disguises.Last());
+    FollowDisguises();
+}
 
-    void QueueDisguiseCheck(const UObject* WorldContextObject)
+static void EndDisguiseAt(int32_t Index)
+{
+    UnbindDisguise(Disguises[Index]);
+    Disguises.RemoveAt(static_cast<int32_t>(Index));
+    FollowDisguises();
+}
+
+// Where the game keeps the classes a disguise usually is: husks and other monsters, the player pawn classes (the
+// Ninja's...), world props and containers.
+static constexpr const wchar_t* DisguiseDirectories[] = {
+    L"/Game/Characters/Enemies/Husk/Blueprints/",
+    L"/Game/Characters/Enemies/Smasher/Blueprints/",
+    L"/Game/Characters/Enemies/Taker/Blueprints/",
+    L"/Game/Characters/Enemies/Flinger/Blueprints/",
+    L"/Game/Characters/Enemies/Shielder/Blueprints/",
+    L"/Game/Abilities/Player/Pawns/",
+    L"/Game/Athena/",
+    L"/Game/Building/ActorBlueprints/Prop/",
+    L"/Game/Building/ActorBlueprints/Containers/",
+};
+
+static FString WithoutClassSuffix(FString Name)
+{
+    if (Name.ToLower().EndsWith(TEXT("_c"), ESearchCase::CaseSensitive))
     {
-        if (Disguises.Num() > 0)
-        {
-            UFortCheatManager::QueueForNextTick(WorldContextObject, bCheckingDisguises, &CheckDisguises);
-        }
+        Name = Name.LeftChop(2);
     }
+    return Name;
+}
 
-    // The looping timer runs while a disguise needs following, and stops (its rate 0 clears it) once none does.
-    void FollowDisguises()
+// The actor class a disguise names: SpawnActor's lookup, a class of the usual directories before a loaded class
+// that only has the name in it.
+static UClass* FindDisguiseClass(const FString& Query)
+{
+    UClass* Found = UFortCheatManager::FindActorClass(Query);
+    if (Query[0] == L'/' || (Found && WithoutClassSuffix(Found->GetName()).ToLower().Equals(WithoutClassSuffix(Query).ToLower())))
     {
-        const auto NeedsFollowing = [](const FDisguise& Disguise) { return Disguise.Kind != EDisguiseKind::Prop && Disguise.Controller.Get(); };
-        auto Followed = Disguises.FindByPredicate(NeedsFollowing);
-        AFortPlayerController* PlayerController = Followed ? Followed->Controller.Get() : nullptr;
-        UWorld* World = PlayerController ? PlayerController->GetWorld() : nullptr;
-        UWorld* TimerWorld = FollowDisguisesWorld.Get();
-        if (World == TimerWorld && (World != nullptr) == FollowDisguisesHandle.IsValid())
-        {
-            return;
-        }
-        if (TimerWorld && FollowDisguisesHandle.IsValid())
-        {
-            TimerWorld->GetTimerManager().ClearTimer(FollowDisguisesHandle);
-        }
-        FollowDisguisesHandle.Invalidate();
-        FollowDisguisesWorld = World;
-        if (World)
-        {
-            World->GetTimerManager().SetTimer(FollowDisguisesHandle, FTimerDelegate::CreateLambda([]()
-            {
-                for (FDisguise& Disguise : Disguises)
-                {
-                    FollowDisguise(Disguise);
-                }
-            }), FollowInterval, true);
-        }
-    }
-
-    // The disguise just added (Disguises.Last()) ends by the game's notices, or the fallback watches it.
-    void StartWatchingDisguises()
-    {
-        if (!CanBindDisguises())
-        {
-            if (!bWatchingDisguises)
-            {
-                bWatchingDisguises = GameThread::Enqueue(&WatchDisguises);
-            }
-            return;
-        }
-        BindDisguise(Disguises.Last());
-        FollowDisguises();
-    }
-
-    void EndDisguiseAt(int32_t Index)
-    {
-        UnbindDisguise(Disguises[Index]);
-        Disguises.RemoveAt(static_cast<int32_t>(Index));
-        FollowDisguises();
-    }
-
-    // Where the game keeps the classes a disguise usually is: husks and other monsters, the player pawn classes (the
-    // Ninja's...), world props and containers.
-    constexpr const wchar_t* DisguiseDirectories[] = {
-        L"/Game/Characters/Enemies/Husk/Blueprints/",
-        L"/Game/Characters/Enemies/Smasher/Blueprints/",
-        L"/Game/Characters/Enemies/Taker/Blueprints/",
-        L"/Game/Characters/Enemies/Flinger/Blueprints/",
-        L"/Game/Characters/Enemies/Shielder/Blueprints/",
-        L"/Game/Abilities/Player/Pawns/",
-        L"/Game/Athena/",
-        L"/Game/Building/ActorBlueprints/Prop/",
-        L"/Game/Building/ActorBlueprints/Containers/",
-    };
-
-    FString WithoutClassSuffix(FString Name)
-    {
-        if (Name.ToLower().EndsWith(TEXT("_c"), ESearchCase::CaseSensitive))
-        {
-            Name = Name.LeftChop(2);
-        }
-        return Name;
-    }
-
-    // The actor class a disguise names: SpawnActor's lookup, a class of the usual directories before a loaded class
-    // that only has the name in it.
-    UClass* FindDisguiseClass(const FString& Query)
-    {
-        UClass* Found = UFortCheatManager::FindActorClass(Query);
-        if (Query[0] == L'/' || (Found && WithoutClassSuffix(Found->GetName()).ToLower().Equals(WithoutClassSuffix(Query).ToLower())))
-        {
-            return Found;
-        }
-        for (const wchar_t* Directory : DisguiseDirectories)
-        {
-            if (UClass* Class = UFortCheatManager::FindActorClass(Directory + WithoutClassSuffix(Query)))
-            {
-                return Class;
-            }
-        }
         return Found;
     }
-
-    UObject* FindStaticMesh(const FString& Query)
+    for (const wchar_t* Directory : DisguiseDirectories)
     {
-        if (!UStaticMeshType::StaticClass())
+        if (UClass* Class = UFortCheatManager::FindActorClass(Directory + WithoutClassSuffix(Query)))
         {
-            return nullptr;
+            return Class;
         }
-        return Query[0] == L'/' ? LoadQuietly<UStaticMeshType>(Query) : FindObject<UStaticMeshType>(ANY_PACKAGE, *Query);
     }
+    return Found;
+}
 
-    // The mesh an actor class shows, from its class default: a building's StaticMesh, else its root's when that is a
-    // static mesh component.
-    UObject* MeshOfClass(UClass* Class)
+static UObject* FindStaticMesh(const FString& Query)
+{
+    if (!UStaticMeshType::StaticClass())
     {
-        AActor* Default = static_cast<AActor*>(Class->GetDefaultObject());
-        if (!Default)
-        {
-            return nullptr;
-        }
-        if (ABuildingSMActorMesh::StaticClass() && reinterpret_cast<UObject*>(Default)->IsA(ABuildingSMActorMesh::StaticClass()))
-        {
-            if (UObject* Mesh = static_cast<ABuildingSMActorMesh*>(Default)->StaticMesh)
-            {
-                return Mesh;
-            }
-        }
-        UObject* Root = reinterpret_cast<UObject*>(Default->GetRootComponent());
-        if (Root && UStaticMeshComponentFunctions::StaticClass() && Root->IsA(UStaticMeshComponentFunctions::StaticClass()))
-        {
-            return static_cast<UStaticMeshComponentFunctions*>(Root)->StaticMesh;
-        }
         return nullptr;
     }
+    return Query[0] == L'/' ? LoadQuietly<UStaticMeshType>(Query) : FindObject<UStaticMeshType>(ANY_PACKAGE, *Query);
+}
 
-    // The hero whose abilities a player pawn class's disguise brings: the one the player named, else the class's usual
-    // one (PlayerPawn_Ninja: a Ninja, ...).
-    UFortHeroType* HeroForPawnClass(UClass* Class, const FString& Named, FString& OutFound)
+// The mesh an actor class shows, from its class default: a building's StaticMesh, else its root's when that is a
+// static mesh component.
+static UObject* MeshOfClass(UClass* Class)
+{
+    AActor* Default = static_cast<AActor*>(Class->GetDefaultObject());
+    if (!Default)
     {
-        if (!Named.IsEmpty())
-        {
-            return FindHeroType(Named, OutFound);
-        }
-        const FString ClassName = Class->GetName().ToLower();
-        constexpr TPair<const wchar_t*, const wchar_t*> ClassHeroes[] = {
-            { L"ninja", L"HID_Ninja_SlashTail_UC_T01" },
-            { L"constructor", L"HID_Constructor_HammerTank_UC_T01" },
-            { L"outlander", L"HID_Outlander_PunchPhase_UC_T01" },
-            { L"commando", L"HID_Commando_GrenadeGun_UC_T01" },
-            { L"soldier", L"HID_Commando_GrenadeGun_UC_T01" },
-        };
-        for (const auto& [Token, Hero] : ClassHeroes)
-        {
-            if (ClassName.Contains(Token, ESearchCase::CaseSensitive))
-            {
-                return FindHeroType(Hero, OutFound);
-            }
-        }
         return nullptr;
     }
+    if (ABuildingSMActorMesh::StaticClass() && reinterpret_cast<UObject*>(Default)->IsA(ABuildingSMActorMesh::StaticClass()))
+    {
+        if (UObject* Mesh = static_cast<ABuildingSMActorMesh*>(Default)->StaticMesh)
+        {
+            return Mesh;
+        }
+    }
+    UObject* Root = reinterpret_cast<UObject*>(Default->GetRootComponent());
+    if (Root && UStaticMeshComponentFunctions::StaticClass() && Root->IsA(UStaticMeshComponentFunctions::StaticClass()))
+    {
+        return static_cast<UStaticMeshComponentFunctions*>(Root)->StaticMesh;
+    }
+    return nullptr;
+}
+
+// The hero whose abilities a player pawn class's disguise brings: the one the player named, else the class's usual
+// one (PlayerPawn_Ninja: a Ninja, ...).
+static UFortHeroType* HeroForPawnClass(UClass* Class, const FString& Named, FString& OutFound)
+{
+    if (!Named.IsEmpty())
+    {
+        return FindHeroType(Named, OutFound);
+    }
+    const FString ClassName = Class->GetName().ToLower();
+    constexpr TPair<const wchar_t*, const wchar_t*> ClassHeroes[] = {
+        { L"ninja", L"HID_Ninja_SlashTail_UC_T01" },
+        { L"constructor", L"HID_Constructor_HammerTank_UC_T01" },
+        { L"outlander", L"HID_Outlander_PunchPhase_UC_T01" },
+        { L"commando", L"HID_Commando_GrenadeGun_UC_T01" },
+        { L"soldier", L"HID_Commando_GrenadeGun_UC_T01" },
+    };
+    for (const auto& [Token, Hero] : ClassHeroes)
+    {
+        if (ClassName.Contains(Token, ESearchCase::CaseSensitive))
+        {
+            return FindHeroType(Hero, OutFound);
+        }
+    }
+    return nullptr;
+}
+namespace
+{
 
     class AActorFunctions : public UObject
     {
@@ -1436,62 +1451,62 @@ namespace
             Params.Call(this);
         }
     };
+}
 
-    // The spawn gives the owner already; AActor::SetOwner when it didn't.
-    void OwnByPawn(AActor* Actor, APawn* Original)
+// The spawn gives the owner already; AActor::SetOwner when it didn't.
+static void OwnByPawn(AActor* Actor, APawn* Original)
+{
+    if (Actor->GetOwner() != Original && AActorFunctions::FindStaticFunction_SetOwner())
     {
-        if (Actor->GetOwner() != Original && AActorFunctions::FindStaticFunction_SetOwner())
-        {
-            reinterpret_cast<AActorFunctions*>(Actor)->SetOwner(Original);
-        }
+        reinterpret_cast<AActorFunctions*>(Actor)->SetOwner(Original);
     }
+}
 
-    // A puppet or a prop is owned by the player's hidden pawn (bOwnedByPawn): Owner replicates, so every client can tell
-    // a disguise and whose it is (ScanDisguises, below), and the owner's connection is the player's.
-    AActor* SpawnDisguiseActor(APawn* Original, UClass* Class, const FVector& Location, float Yaw, float Scale, ESpawnActorCollisionHandlingMethod Collision, bool bWithoutAI, bool bOwnedByPawn = false)
+// A puppet or a prop is owned by the player's hidden pawn (bOwnedByPawn): Owner replicates, so every client can tell
+// a disguise and whose it is (ScanDisguises, below), and the owner's connection is the player's.
+static AActor* SpawnDisguiseActor(APawn* Original, UClass* Class, const FVector& Location, float Yaw, float Scale, ESpawnActorCollisionHandlingMethod Collision, bool bWithoutAI, bool bOwnedByPawn = false)
+{
+    FTransform SpawnTransform;
+    SpawnTransform.Rotation = FRotator(0.0f, Yaw, 0.0f).Quaternion();
+    SpawnTransform.Translation = Location;
+    SpawnTransform.Scale3D = FVector(Scale, Scale, Scale);
+    AActor* Spawned = UGameplayStatics::BeginDeferredActorSpawnFromClass(Original, Class, SpawnTransform, Collision, bOwnedByPawn ? static_cast<AActor*>(Original) : nullptr);
+    // A puppet gets no AI controller: FinishSpawning gives a pawn one when AutoPossessAI says so.
+    if (Spawned && bWithoutAI && reinterpret_cast<UObject*>(Spawned)->IsA(APawn::StaticClass()))
     {
-        FTransform SpawnTransform;
-        SpawnTransform.Rotation = FRotator(0.0f, Yaw, 0.0f).Quaternion();
-        SpawnTransform.Translation = Location;
-        SpawnTransform.Scale3D = FVector(Scale, Scale, Scale);
-        AActor* Spawned = UGameplayStatics::BeginDeferredActorSpawnFromClass(Original, Class, SpawnTransform, Collision, bOwnedByPawn ? static_cast<AActor*>(Original) : nullptr);
-        // A puppet gets no AI controller: FinishSpawning gives a pawn one when AutoPossessAI says so.
-        if (Spawned && bWithoutAI && reinterpret_cast<UObject*>(Spawned)->IsA(APawn::StaticClass()))
-        {
-            static_cast<APawn*>(Spawned)->AutoPossessAI = 0;
-        }
-        Spawned = Spawned ? UGameplayStatics::FinishSpawningActor(Spawned, SpawnTransform) : nullptr;
-        if (Spawned && Spawned->GetRootComponent() && Scale != 1.0f)
-        {
-            Spawned->SetActorScale3D(SpawnTransform.Scale3D);
-        }
-        return Spawned;
+        static_cast<APawn*>(Spawned)->AutoPossessAI = 0;
     }
+    Spawned = Spawned ? UGameplayStatics::FinishSpawningActor(Spawned, SpawnTransform) : nullptr;
+    if (Spawned && Spawned->GetRootComponent() && Scale != 1.0f)
+    {
+        Spawned->SetActorScale3D(SpawnTransform.Scale3D);
+    }
+    return Spawned;
+}
 
-    // A carrier for a mesh: the engine's default pawn, without collision, its mesh component showing the mesh at the
-    // scale and replicating both.
-    AActor* SpawnMeshCarrier(APawn* Owner, UObject* Mesh, const FVector& Location, float Yaw, float Scale)
+// A carrier for a mesh: the engine's default pawn, without collision, its mesh component showing the mesh at the
+// scale and replicating both.
+static AActor* SpawnMeshCarrier(APawn* Owner, UObject* Mesh, const FVector& Location, float Yaw, float Scale)
+{
+    UClass* CarrierClass = ADefaultPawnType::StaticClass();
+    if (!CarrierClass || !ADefaultPawnType::HasMeshComponent() || !UStaticMeshComponentFunctions::FindStaticFunction_SetStaticMesh())
     {
-        UClass* CarrierClass = ADefaultPawnType::StaticClass();
-        if (!CarrierClass || !ADefaultPawnType::HasMeshComponent() || !UStaticMeshComponentFunctions::FindStaticFunction_SetStaticMesh())
-        {
-            return nullptr;
-        }
-        AActor* Carrier = SpawnDisguiseActor(Owner, CarrierClass, Location, Yaw, 1.0f, ESpawnActorCollisionHandlingMethod::AlwaysSpawn, true, true);
-        UObject* MeshComponent = Carrier ? static_cast<UObject*>(static_cast<ADefaultPawnType*>(Carrier)->MeshComponent) : nullptr;
-        if (!MeshComponent || !static_cast<UStaticMeshComponentFunctions*>(MeshComponent)->SetStaticMesh(Mesh))
-        {
-            if (Carrier)
-            {
-                Carrier->K2_DestroyActor();
-            }
-            return nullptr;
-        }
-        // The default pawn shows its sphere at 35/160 of its size.
-        static_cast<USceneComponentFunctions*>(MeshComponent)->SetRelativeScale3D(FVector(Scale, Scale, Scale));
-        static_cast<UActorComponentFunctions*>(MeshComponent)->SetIsReplicated(true);
-        return Carrier;
+        return nullptr;
     }
+    AActor* Carrier = SpawnDisguiseActor(Owner, CarrierClass, Location, Yaw, 1.0f, ESpawnActorCollisionHandlingMethod::AlwaysSpawn, true, true);
+    UObject* MeshComponent = Carrier ? static_cast<UObject*>(static_cast<ADefaultPawnType*>(Carrier)->MeshComponent) : nullptr;
+    if (!MeshComponent || !static_cast<UStaticMeshComponentFunctions*>(MeshComponent)->SetStaticMesh(Mesh))
+    {
+        if (Carrier)
+        {
+            Carrier->K2_DestroyActor();
+        }
+        return nullptr;
+    }
+    // The default pawn shows its sphere at 35/160 of its size.
+    static_cast<USceneComponentFunctions*>(MeshComponent)->SetRelativeScale3D(FVector(Scale, Scale, Scale));
+    static_cast<UActorComponentFunctions*>(MeshComponent)->SetIsReplicated(true);
+    return Carrier;
 }
 
 void UFortCheatManager::Skin(const FString& Arguments)
@@ -1972,151 +1987,152 @@ namespace
         double ChangedAt = 0.0;
         double Started = 0.0;
     };
-    TArray<FScaleReplication> ScaleReplications;
-    constexpr double ScaleReplicationMinTime = 3.0;
-    constexpr double ScaleReplicationMaxTime = 10.0;
-    constexpr double ScaleResendTime = 1.0;
+}
 
-    UNetDriver* GetGameNetDriver(const AActor* Actor)
+static TArray<FScaleReplication> ScaleReplications;
+static constexpr double ScaleReplicationMinTime = 3.0;
+static constexpr double ScaleReplicationMaxTime = 10.0;
+static constexpr double ScaleResendTime = 1.0;
+
+static UNetDriver* GetGameNetDriver(const AActor* Actor)
+{
+    UWorld* World = Actor ? Actor->GetWorld() : nullptr;
+    UNetDriver* NetDriver = World ? World->GetNetDriver() : nullptr;
+    return NetDriver && NetDriver->IsServer() ? NetDriver : nullptr;
+}
+
+// Whether every client connection that has the actor has sent it since the change, with time for a lost update to
+// be sent again, and has had its reliable bunches acknowledged. Viewers and Sent count the connections that have
+// the actor and those that are done (#200: the log says which players got the change).
+static bool HasEveryConnectionSentScale(AActor* Actor, double ChangedAt, int32_t* Viewers = nullptr, int32_t* Sent = nullptr)
+{
+    UNetDriver* NetDriver = GetGameNetDriver(Actor);
+    if (!NetDriver || Natives::UNetConnection_ActorChannels < 0 || !UActorChannel::HasLastUpdateTime() || Natives::UChannel_NumOutRec < 0)
     {
-        UWorld* World = Actor ? Actor->GetWorld() : nullptr;
-        UNetDriver* NetDriver = World ? World->GetNetDriver() : nullptr;
-        return NetDriver && NetDriver->IsServer() ? NetDriver : nullptr;
+        return true;
     }
-
-    // Whether every client connection that has the actor has sent it since the change, with time for a lost update to
-    // be sent again, and has had its reliable bunches acknowledged. Viewers and Sent count the connections that have
-    // the actor and those that are done (#200: the log says which players got the change).
-    bool HasEveryConnectionSentScale(AActor* Actor, double ChangedAt, int32_t* Viewers = nullptr, int32_t* Sent = nullptr)
+    bool bEvery = true;
+    for (UNetConnection* Connection : NetDriver->ClientConnections)
     {
-        UNetDriver* NetDriver = GetGameNetDriver(Actor);
-        if (!NetDriver || Natives::UNetConnection_ActorChannels < 0 || !UActorChannel::HasLastUpdateTime() || Natives::UChannel_NumOutRec < 0)
+        UActorChannel* Channel = Connection && Connection->State == USOCK_Open ? Connection->ActorChannels.FindRef(Actor) : nullptr;
+        if (!Channel || Channel->Closing)
+        {
+            continue;
+        }
+        const bool bSent = Channel->LastUpdateTime >= ChangedAt + ScaleResendTime && Channel->NumOutRec <= 0;
+        if (Viewers)
+        {
+            ++*Viewers;
+        }
+        if (bSent && Sent)
+        {
+            ++*Sent;
+        }
+        bEvery &= bSent;
+    }
+    return bEvery;
+}
+
+// Kept as a per-frame check: it waits on the net driver's own state (each connection's channel for the actor, its
+// LastUpdateTime and unacknowledged reliable bunches), which the engine keeps without a notice of its own: no engine
+// delegate says a connection sent an actor or had a bunch acknowledged (UActorChannel::ReplicateActor and
+// UNetConnection::ReceivedAck broadcast nothing, and AActor::PreReplication runs once a frame for every connection
+// at once). It forces the actor's net update every frame until every connection has it, from a looping timer on the
+// world's timer manager at the server's 30 Hz (UGameEngine::SetServerTickRate), as long as there is a scale to send.
+static FTimerHandle ScaleReplicationsHandle;
+static TWeakObjectPtr<UWorld> ScaleReplicationsWorld;
+static constexpr float ScaleReplicationInterval = 1.0f / 30.0f;
+
+static void StopScaleReplicationTimer()
+{
+    if (UWorld* World = ScaleReplicationsWorld.Get(); World && ScaleReplicationsHandle.IsValid())
+    {
+        World->GetTimerManager().ClearTimer(ScaleReplicationsHandle);
+    }
+    ScaleReplicationsHandle.Invalidate();
+    ScaleReplicationsWorld = TWeakObjectPtr<UWorld>();
+}
+
+static void TickScaleReplications()
+{
+    const double Now = FPlatformTime::Seconds();
+    ScaleReplications.RemoveAll([Now](const FScaleReplication& Entry)
+    {
+        AActor* Actor = Entry.Actor.Get();
+        USceneComponent* Root = Entry.Root.Get();
+        if (!Actor || !Root || Actor->GetRootComponent() != Root)
         {
             return true;
         }
-        bool bEvery = true;
-        for (UNetConnection* Connection : NetDriver->ClientConnections)
+        const double Elapsed = Now - Entry.Started;
+        if (Elapsed < ScaleReplicationMinTime || (Elapsed < ScaleReplicationMaxTime && !HasEveryConnectionSentScale(Actor, Entry.ChangedAt)))
         {
-            UActorChannel* Channel = Connection && Connection->State == USOCK_Open ? Connection->ActorChannels.FindRef(Actor) : nullptr;
-            if (!Channel || Channel->Closing)
-            {
-                continue;
-            }
-            const bool bSent = Channel->LastUpdateTime >= ChangedAt + ScaleResendTime && Channel->NumOutRec <= 0;
-            if (Viewers)
-            {
-                ++*Viewers;
-            }
-            if (bSent && Sent)
-            {
-                ++*Sent;
-            }
-            bEvery &= bSent;
+            Actor->ForceNetUpdate();
+            return false;
         }
-        return bEvery;
-    }
-
-    // Kept as a per-frame check: it waits on the net driver's own state (each connection's channel for the actor, its
-    // LastUpdateTime and unacknowledged reliable bunches), which the engine keeps without a notice of its own: no engine
-    // delegate says a connection sent an actor or had a bunch acknowledged (UActorChannel::ReplicateActor and
-    // UNetConnection::ReceivedAck broadcast nothing, and AActor::PreReplication runs once a frame for every connection
-    // at once). It forces the actor's net update every frame until every connection has it, from a looping timer on the
-    // world's timer manager at the server's 30 Hz (UGameEngine::SetServerTickRate), as long as there is a scale to send.
-    FTimerHandle ScaleReplicationsHandle;
-    TWeakObjectPtr<UWorld> ScaleReplicationsWorld;
-    constexpr float ScaleReplicationInterval = 1.0f / 30.0f;
-
-    void StopScaleReplicationTimer()
+        int32_t Viewers = 0;
+        int32_t Sent = 0;
+        HasEveryConnectionSentScale(Actor, Entry.ChangedAt, &Viewers, &Sent);
+        if (Entry.bStopReplicating)
+        {
+            reinterpret_cast<UActorComponentFunctions*>(Root)->SetIsReplicated(false);
+        }
+        const FVector Scale = Actor->GetActorScale3D();
+        UE_LOG(LogFortDisguise, Log, TEXT("SetScale: %s's root %s replicated its scale (%g x %g x %g) for %lld ms; %d of the %d players who have it were sent it"),
+            *GetNameSafe(Actor), *GetNameSafe(Root), Scale.X, Scale.Y, Scale.Z,
+            static_cast<long long>(Elapsed * 1000.0), Sent, Viewers);
+        return true;
+    });
+    if (ScaleReplications.Num() == 0)
     {
-        if (UWorld* World = ScaleReplicationsWorld.Get(); World && ScaleReplicationsHandle.IsValid())
-        {
-            World->GetTimerManager().ClearTimer(ScaleReplicationsHandle);
-        }
-        ScaleReplicationsHandle.Invalidate();
-        ScaleReplicationsWorld = TWeakObjectPtr<UWorld>();
-    }
-
-    void TickScaleReplications()
-    {
-        const double Now = FPlatformTime::Seconds();
-        ScaleReplications.RemoveAll([Now](const FScaleReplication& Entry)
-        {
-            AActor* Actor = Entry.Actor.Get();
-            USceneComponent* Root = Entry.Root.Get();
-            if (!Actor || !Root || Actor->GetRootComponent() != Root)
-            {
-                return true;
-            }
-            const double Elapsed = Now - Entry.Started;
-            if (Elapsed < ScaleReplicationMinTime || (Elapsed < ScaleReplicationMaxTime && !HasEveryConnectionSentScale(Actor, Entry.ChangedAt)))
-            {
-                Actor->ForceNetUpdate();
-                return false;
-            }
-            int32_t Viewers = 0;
-            int32_t Sent = 0;
-            HasEveryConnectionSentScale(Actor, Entry.ChangedAt, &Viewers, &Sent);
-            if (Entry.bStopReplicating)
-            {
-                reinterpret_cast<UActorComponentFunctions*>(Root)->SetIsReplicated(false);
-            }
-            const FVector Scale = Actor->GetActorScale3D();
-            UE_LOG(LogFortDisguise, Log, TEXT("SetScale: %s's root %s replicated its scale (%g x %g x %g) for %lld ms; %d of the %d players who have it were sent it"),
-                *GetNameSafe(Actor), *GetNameSafe(Root), Scale.X, Scale.Y, Scale.Z,
-                static_cast<long long>(Elapsed * 1000.0), Sent, Viewers);
-            return true;
-        });
-        if (ScaleReplications.Num() == 0)
-        {
-            StopScaleReplicationTimer();
-        }
-    }
-
-    // The timer on the actor's world, unless it runs there already.
-    void StartScaleReplicationTimer(AActor* Actor)
-    {
-        UWorld* World = Actor ? Actor->GetWorld() : nullptr;
-        if (!World || (ScaleReplicationsWorld.Get() == World && ScaleReplicationsHandle.IsValid()))
-        {
-            return;
-        }
         StopScaleReplicationTimer();
-        ScaleReplicationsWorld = World;
-        World->GetTimerManager().SetTimer(ScaleReplicationsHandle, FTimerDelegate::CreateLambda([]() { TickScaleReplications(); }), ScaleReplicationInterval, true);
     }
+}
 
-    void ReplicateScale(AActor* Actor)
+// The timer on the actor's world, unless it runs there already.
+static void StartScaleReplicationTimer(AActor* Actor)
+{
+    UWorld* World = Actor ? Actor->GetWorld() : nullptr;
+    if (!World || (ScaleReplicationsWorld.Get() == World && ScaleReplicationsHandle.IsValid()))
     {
-        USceneComponent* Root = Actor->GetRootComponent();
-        UActorComponentFunctions* Component = reinterpret_cast<UActorComponentFunctions*>(Root);
-        UNetDriver* NetDriver = GetGameNetDriver(Actor);
-        const double ChangedAt = NetDriver ? NetDriver->Time : 0.0;
-        const auto Known = ScaleReplications.FindByPredicate([Root](const FScaleReplication& Entry) { return Entry.Root.Get() == Root; });
-        if (Known)
-        {
-            Known->ChangedAt = ChangedAt;
-            Known->Started = FPlatformTime::Seconds();
-        }
-        else if (Root && UActorComponentFunctions::FindStaticFunction_SetIsReplicated() && UActorComponentFunctions::HasReplicatesFlag())
-        {
-            // A root that replicates already keeps doing so; the entry still forces the pawn's updates until every
-            // client has the change.
-            const bool bStopReplicating = !Component->bReplicates;
-            if (bStopReplicating)
-            {
-                Component->SetIsReplicated(true);
-            }
-            ScaleReplications.Add({ TWeakObjectPtr<AActor>(Actor), TWeakObjectPtr<USceneComponent>(Root), bStopReplicating, ChangedAt, FPlatformTime::Seconds() });
-            StartScaleReplicationTimer(Actor);
-        }
-        else if (!Known)
-        {
-            UE_LOG(LogFortDisguise, Warning, TEXT("SetScale: %s's root %s can't replicate here (SetIsReplicated %s, bReplicates %s): only a client that gets the pawn anew sees its scale"),
-                *GetNameSafe(Actor), *GetNameSafe(Root), UActorComponentFunctions::FindStaticFunction_SetIsReplicated() ? TEXT("found") : TEXT("missing"),
-                UActorComponentFunctions::HasReplicatesFlag() ? TEXT("found") : TEXT("missing"));
-        }
-        Actor->ForceNetUpdate();
+        return;
     }
+    StopScaleReplicationTimer();
+    ScaleReplicationsWorld = World;
+    World->GetTimerManager().SetTimer(ScaleReplicationsHandle, FTimerDelegate::CreateLambda([]() { TickScaleReplications(); }), ScaleReplicationInterval, true);
+}
+
+static void ReplicateScale(AActor* Actor)
+{
+    USceneComponent* Root = Actor->GetRootComponent();
+    UActorComponentFunctions* Component = reinterpret_cast<UActorComponentFunctions*>(Root);
+    UNetDriver* NetDriver = GetGameNetDriver(Actor);
+    const double ChangedAt = NetDriver ? NetDriver->Time : 0.0;
+    const auto Known = ScaleReplications.FindByPredicate([Root](const FScaleReplication& Entry) { return Entry.Root.Get() == Root; });
+    if (Known)
+    {
+        Known->ChangedAt = ChangedAt;
+        Known->Started = FPlatformTime::Seconds();
+    }
+    else if (Root && UActorComponentFunctions::FindStaticFunction_SetIsReplicated() && UActorComponentFunctions::HasReplicatesFlag())
+    {
+        // A root that replicates already keeps doing so; the entry still forces the pawn's updates until every
+        // client has the change.
+        const bool bStopReplicating = !Component->bReplicates;
+        if (bStopReplicating)
+        {
+            Component->SetIsReplicated(true);
+        }
+        ScaleReplications.Add({ TWeakObjectPtr<AActor>(Actor), TWeakObjectPtr<USceneComponent>(Root), bStopReplicating, ChangedAt, FPlatformTime::Seconds() });
+        StartScaleReplicationTimer(Actor);
+    }
+    else if (!Known)
+    {
+        UE_LOG(LogFortDisguise, Warning, TEXT("SetScale: %s's root %s can't replicate here (SetIsReplicated %s, bReplicates %s): only a client that gets the pawn anew sees its scale"),
+            *GetNameSafe(Actor), *GetNameSafe(Root), UActorComponentFunctions::FindStaticFunction_SetIsReplicated() ? TEXT("found") : TEXT("missing"),
+            UActorComponentFunctions::HasReplicatesFlag() ? TEXT("found") : TEXT("missing"));
+    }
+    Actor->ForceNetUpdate();
 }
 #endif
 
@@ -2220,401 +2236,402 @@ namespace
         TOptional<FLook> PossessorLook;
         bool bOwnerSpectating = false;
     };
-    TArray<FPossession> Possessions;
-    bool bWatchingPossessions = false;
-    constexpr ULONGLONG PossessionViewCheckMs = 1000;
+}
 
-    FLook LookOf(AFortPlayerState* PlayerState)
+static TArray<FPossession> Possessions;
+static bool bWatchingPossessions = false;
+static constexpr ULONGLONG PossessionViewCheckMs = 1000;
+
+static FLook LookOf(AFortPlayerState* PlayerState)
+{
+    FLook Look;
+    const EFortCustomPartType NumTypes = EFortCustomPartType::GetNumTypes();
+    for (uint8_t PartType = 0; NumTypes != Reflection::InvalidEnumValue && PartType < NumTypes; ++PartType)
     {
-        FLook Look;
-        const EFortCustomPartType NumTypes = EFortCustomPartType::GetNumTypes();
-        for (uint8_t PartType = 0; NumTypes != Reflection::InvalidEnumValue && PartType < NumTypes; ++PartType)
+        Look.Parts.Add(PlayerState->GetCharacterPart(EFortCustomPartType{ PartType }));
+    }
+    Look.Gender = PlayerState->CharacterGender;
+    return Look;
+}
+
+// The player state's parts replicate to every client, whose OnRep_CharacterParts dresses the pawn it plays; the
+// server dresses its own copy of the pawn the same way (its mesh and anim class).
+static void Wear(AFortPlayerState* PlayerState, const FLook& Look)
+{
+    for (int32_t PartType = 0; PartType < Look.Parts.Num(); ++PartType)
+    {
+        PlayerState->GetCharacterPart(EFortCustomPartType{ static_cast<uint8_t>(PartType) }) = Look.Parts[PartType];
+    }
+    PlayerState->CharacterGender = Look.Gender;
+    PlayerState->OnRep_CharacterParts();
+    PlayerState->ForceNetUpdate();
+}
+
+// AController::StateName (NAME_Playing, NAME_Spectating, ...), which APlayerController's ChangeState sets.
+static FName* StateNameOf(AController* Controller)
+{
+    static const int32_t Offset = []
+    {
+        const UProperty* Property = AController::StaticClass() ? AController::StaticClass()->FindPropertyByName(FName(L"StateName", FNAME_Find)) : nullptr;
+        return Property ? Property->GetOffset_ForInternal() : -1;
+    }();
+    return Controller && Offset >= 0 ? reinterpret_cast<FName*>(reinterpret_cast<uint8_t*>(Controller) + Offset) : nullptr;
+}
+
+// The client's controller goes to that state (APlayerController::ClientGotoState).
+static void ClientGotoState(AFortPlayerController* PlayerController, const wchar_t* State)
+{
+    Reflection::FParams Params(FindObject<UFunction>(nullptr, L"/Script/Engine.PlayerController:ClientGotoState"), true);
+    if (Params.Set(L"NewState", FName(State)))
+    {
+        Params.Call(PlayerController);
+    }
+}
+
+static FString PlayerNameOf(AController* Controller)
+{
+    APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
+    return PlayerState ? PlayerState->GetPlayerName() : GetNameSafe(Controller);
+}
+
+static FPossession* FindPossession(const AFortPlayerController* PlayerController, bool bAsPossessor)
+{
+    auto Found = Possessions.FindByPredicate([PlayerController, bAsPossessor](const FPossession& Possession)
+    {
+        return (bAsPossessor ? Possession.Possessor.Get() : Possession.Owner.Get()) == PlayerController;
+    });
+    return Found;
+}
+
+// The controller's view (its camera manager's view target, sent to its client), through
+// APlayerController::SetViewTargetWithBlend.
+static void SetViewTarget(AFortPlayerController* PlayerController, AActor* Target)
+{
+    Reflection::FParams Params(FindObject<UFunction>(nullptr, L"/Script/Engine.PlayerController:SetViewTargetWithBlend"), true);
+    if (Params.Set(L"NewViewTarget", Target))
+    {
+        Params.Call(PlayerController);
+    }
+}
+
+static AActor* ViewTargetOf(AFortPlayerController* PlayerController)
+{
+    Reflection::FParams Params(FindObject<UFunction>(nullptr, L"/Script/Engine.Controller:GetViewTarget"), true);
+    return Params.Call(PlayerController) ? Params.Take<AActor*>(L"ReturnValue") : nullptr;
+}
+
+// The client's camera views the actor (APlayerController::ClientSetViewTarget). The server's camera manager sends it
+// only when its own view target changes; the same target again changes nothing on the client.
+static void ClientSetViewTarget(AFortPlayerController* PlayerController, AActor* Target)
+{
+    Reflection::FParams Params(FindObject<UFunction>(nullptr, L"/Script/Engine.PlayerController:ClientSetViewTarget"), true);
+    if (Params.Set(L"A", Target))
+    {
+        Params.Call(PlayerController);
+    }
+}
+
+// #155: the owner watched their pawn from where they stood. They spectate it now the way Battle Royale spectates a
+// teammate (AFortPlayerControllerAthena::SpectateOnDeath, 1.9 0x438550): the controller goes to the Spectating
+// state on the server and its client, then views the pawn (SetViewTarget and ClientSetViewTarget). A client still
+// "Playing" without a pawn kept its camera where it was. The server's state is the controller's StateName (what
+// ChangeState sets; a remote controller's BeginSpectatingState spawns nothing on the server), so the spectator
+// location its client sends is taken and the client isn't sent back to Playing; Possess puts both back to Playing.
+static void SpectatePawn(AFortPlayerController* PlayerController, APawn* Pawn)
+{
+    if (FName* StateName = StateNameOf(PlayerController))
+    {
+        *StateName = FName(L"Spectating");
+    }
+    ClientGotoState(PlayerController, L"Spectating");
+    SetViewTarget(PlayerController, Pawn);
+    ClientSetViewTarget(PlayerController, Pawn);
+}
+
+// A spectating owner left without a pawn (none to give back, none restarted) plays again.
+static void StopSpectating(AFortPlayerController* PlayerController)
+{
+    FName* StateName = StateNameOf(PlayerController);
+    if (!PlayerController || PlayerController->GetPawn() || !StateName || *StateName != FName(L"Spectating"))
+    {
+        return;
+    }
+    *StateName = FName(L"Playing");
+    ClientGotoState(PlayerController, L"Playing");
+    SetViewTarget(PlayerController, PlayerController);
+}
+
+// A player left without a pawn by a possession that couldn't give theirs back gets a new one, the way the game mode
+// starts every player (not while the aircraft takes everyone: it gives them their pawn when they jump).
+static void RestartWithoutPawn(AFortPlayerController* PlayerController)
+{
+    UWorld* World = PlayerController && !PlayerController->GetPawn() && !IsInAircraftPhase(PlayerController) ? PlayerController->GetWorld() : nullptr;
+    AGameModeBase* GameMode = World ? World->GetAuthGameMode() : nullptr;
+    if (GameMode)
+    {
+        GameMode->RestartPlayer(PlayerController);
+    }
+}
+
+// Ends the possession: the possessor plays their own pawn again where it waited, and the owner theirs (as it is
+// now, where the possessor left it). What is gone is dealt with: the possessed pawn without an owner goes, an owner
+// left without their pawn gets a new one, a parked pawn whose player left goes.
+static void EndPossession(FPossession& Possession)
+{
+    AFortPlayerController* Possessor = Possession.Possessor.Get();
+    AFortPlayerController* Owner = Possession.Owner.Get();
+    APawn* OwnPawn = Possession.OwnPawn.Get();
+    APawn* Possessed = Possession.Possessed.Get();
+    const bool bPossessedAlive = Possessed && !IsDeadPawn(Possessed);
+    if (Possessed)
+    {
+        Possessed->bCanBeDamaged = Possession.bPossessedCanBeDamaged;
+    }
+
+    // A possessor who has a pawn of another kind now (a respawn) keeps it; their parked one goes.
+    APawn* const PossessorPawn = Possessor ? Possessor->GetPawn() : nullptr;
+    const bool bPossessorElsewhere = PossessorPawn && PossessorPawn != Possessed && PossessorPawn != OwnPawn;
+    if (OwnPawn && Possessor && !IsDeadPawn(OwnPawn) && !bPossessorElsewhere)
+    {
+        OwnPawn->RemoteRole = TEnumAsByte<ENetRole>(Possession.OwnRemoteRole);
+        if (PossessorPawn != OwnPawn)
         {
-            Look.Parts.Add(PlayerState->GetCharacterPart(EFortCustomPartType{ PartType }));
+            PossessForDisguise(Possessor, OwnPawn);
         }
-        Look.Gender = PlayerState->CharacterGender;
-        return Look;
+        UnparkOriginal(Possession.Parking, OwnPawn);
     }
-
-    // The player state's parts replicate to every client, whose OnRep_CharacterParts dresses the pawn it plays; the
-    // server dresses its own copy of the pawn the same way (its mesh and anim class).
-    void Wear(AFortPlayerState* PlayerState, const FLook& Look)
+    else
     {
-        for (int32_t PartType = 0; PartType < Look.Parts.Num(); ++PartType)
+        if (Possessor && Possessed && Possessor->GetPawn() == Possessed)
         {
-            PlayerState->GetCharacterPart(EFortCustomPartType{ static_cast<uint8_t>(PartType) }) = Look.Parts[PartType];
+            Possessor->UnPossess();
         }
-        PlayerState->CharacterGender = Look.Gender;
-        PlayerState->OnRep_CharacterParts();
-        PlayerState->ForceNetUpdate();
-    }
-
-    // AController::StateName (NAME_Playing, NAME_Spectating, ...), which APlayerController's ChangeState sets.
-    FName* StateNameOf(AController* Controller)
-    {
-        static const int32_t Offset = []
+        if (OwnPawn && (!OwnPawn->Controller || static_cast<AController*>(OwnPawn->Controller) == static_cast<AController*>(Possessor)) && PossessorPawn != OwnPawn)
         {
-            const UProperty* Property = AController::StaticClass() ? AController::StaticClass()->FindPropertyByName(FName(L"StateName", FNAME_Find)) : nullptr;
-            return Property ? Property->GetOffset_ForInternal() : -1;
-        }();
-        return Controller && Offset >= 0 ? reinterpret_cast<FName*>(reinterpret_cast<uint8_t*>(Controller) + Offset) : nullptr;
-    }
-
-    // The client's controller goes to that state (APlayerController::ClientGotoState).
-    void ClientGotoState(AFortPlayerController* PlayerController, const wchar_t* State)
-    {
-        Reflection::FParams Params(FindObject<UFunction>(nullptr, L"/Script/Engine.PlayerController:ClientGotoState"), true);
-        if (Params.Set(L"NewState", FName(State)))
-        {
-            Params.Call(PlayerController);
+            OwnPawn->K2_DestroyActor();
         }
+        RestartWithoutPawn(Possessor);
     }
 
-    FString PlayerNameOf(AController* Controller)
+    if (Owner && bPossessedAlive && !Owner->GetPawn())
     {
-        APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
-        return PlayerState ? PlayerState->GetPlayerName() : GetNameSafe(Controller);
-    }
-
-    FPossession* FindPossession(const AFortPlayerController* PlayerController, bool bAsPossessor)
-    {
-        auto Found = Possessions.FindByPredicate([PlayerController, bAsPossessor](const FPossession& Possession)
+        if (AController* Holder = Possessed->Controller)
         {
-            return (bAsPossessor ? Possession.Possessor.Get() : Possession.Owner.Get()) == PlayerController;
-        });
-        return Found;
-    }
-
-    // The controller's view (its camera manager's view target, sent to its client), through
-    // APlayerController::SetViewTargetWithBlend.
-    void SetViewTarget(AFortPlayerController* PlayerController, AActor* Target)
-    {
-        Reflection::FParams Params(FindObject<UFunction>(nullptr, L"/Script/Engine.PlayerController:SetViewTargetWithBlend"), true);
-        if (Params.Set(L"NewViewTarget", Target))
-        {
-            Params.Call(PlayerController);
+            Holder->UnPossess();
         }
+        PossessForDisguise(Owner, Possessed);
     }
-
-    AActor* ViewTargetOf(AFortPlayerController* PlayerController)
+    else
     {
-        Reflection::FParams Params(FindObject<UFunction>(nullptr, L"/Script/Engine.Controller:GetViewTarget"), true);
-        return Params.Call(PlayerController) ? Params.Take<AActor*>(L"ReturnValue") : nullptr;
-    }
-
-    // The client's camera views the actor (APlayerController::ClientSetViewTarget). The server's camera manager sends it
-    // only when its own view target changes; the same target again changes nothing on the client.
-    void ClientSetViewTarget(AFortPlayerController* PlayerController, AActor* Target)
-    {
-        Reflection::FParams Params(FindObject<UFunction>(nullptr, L"/Script/Engine.PlayerController:ClientSetViewTarget"), true);
-        if (Params.Set(L"A", Target))
+        if (Possessed && !Possessed->Controller && (!Owner || Owner->GetPawn()))
         {
-            Params.Call(PlayerController);
+            Possessed->K2_DestroyActor();
         }
+        RestartWithoutPawn(Owner);
+    }
+    // Possess put the owner back to Playing; one left without a pawn stops spectating here.
+    if (Possession.bOwnerSpectating)
+    {
+        StopSpectating(Owner);
     }
 
-    // #155: the owner watched their pawn from where they stood. They spectate it now the way Battle Royale spectates a
-    // teammate (AFortPlayerControllerAthena::SpectateOnDeath, 1.9 0x438550): the controller goes to the Spectating
-    // state on the server and its client, then views the pawn (SetViewTarget and ClientSetViewTarget). A client still
-    // "Playing" without a pawn kept its camera where it was. The server's state is the controller's StateName (what
-    // ChangeState sets; a remote controller's BeginSpectatingState spawns nothing on the server), so the spectator
-    // location its client sends is taken and the client isn't sent back to Playing; Possess puts both back to Playing.
-    void SpectatePawn(AFortPlayerController* PlayerController, APawn* Pawn)
+    // The possessor's player state wears their own look again (their pawn, and any they get later, takes it).
+    AFortPlayerState* PossessorState = Possession.PossessorLook ? FortPlayerStateOf(Possessor) : nullptr;
+    if (PossessorState)
     {
-        if (FName* StateName = StateNameOf(PlayerController))
-        {
-            *StateName = FName(L"Spectating");
-        }
-        ClientGotoState(PlayerController, L"Spectating");
-        SetViewTarget(PlayerController, Pawn);
-        ClientSetViewTarget(PlayerController, Pawn);
+        Wear(PossessorState, Possession.PossessorLook.GetValue());
+    }
+    UE_LOG(LogFortDisguise, Log, TEXT("PossessPlayer: %s gave %s's pawn %s back (own pawn %s)"), *Possession.PossessorName, *Possession.OwnerName,
+        *GetNameSafe(Possessed), *GetNameSafe(OwnPawn));
+}
+
+static bool IsPlayingPossession(const FPossession& Possession)
+{
+    AFortPlayerController* Possessor = Possession.Possessor.Get();
+    AFortPlayerController* Owner = Possession.Owner.Get();
+    APawn* Possessed = Possession.Possessed.Get();
+    return Possessor && Owner && Possessed && !IsDeadPawn(Possessed) && Possessor->GetPawn() == Possessed && !Owner->GetPawn();
+}
+
+// The owner keeps watching their pawn: the server's view target back on the pawn if anything moved it, and the
+// client's told again (a client that already views the pawn ignores it, one that lost it views it again: it took the
+// pawn before the pawn's new state reached it, or a spectator input moved it).
+static void KeepPossessionView(FPossession& Possession)
+{
+    if (!IsPlayingPossession(Possession))
+    {
+        return;
+    }
+    AFortPlayerController* Owner = Possession.Owner.Get();
+    APawn* Possessed = Possession.Possessed.Get();
+    Possession.Parking.LastLocation = ActorLocation(Possessed);
+    if (ViewTargetOf(Owner) != static_cast<AActor*>(Possessed))
+    {
+        SetViewTarget(Owner, Possessed);
+    }
+    ClientSetViewTarget(Owner, Possessed);
+}
+
+// A possession whose possessor, owner or pawn went (left the game, died, respawned, the aircraft) ends. Returns false
+// when it ended.
+static bool CheckPossession(FPossession& Possession)
+{
+    AFortPlayerController* Possessor = Possession.Possessor.Get();
+    AFortPlayerController* Owner = Possession.Owner.Get();
+    APawn* Possessed = Possession.Possessed.Get();
+    if (IsPlayingPossession(Possession))
+    {
+        return true;
     }
 
-    // A spectating owner left without a pawn (none to give back, none restarted) plays again.
-    void StopSpectating(AFortPlayerController* PlayerController)
+    const FString Why = !Possessor ? FString::Printf(TEXT("%s left"), *Possession.PossessorName)
+        : !Owner ? FString::Printf(TEXT("%s left"), *Possession.OwnerName)
+        : !Possessed ? FString::Printf(TEXT("%s's pawn is gone"), *Possession.OwnerName)
+        : IsDeadPawn(Possessed) ? FString::Printf(TEXT("%s's pawn died"), *Possession.OwnerName)
+        : FString(TEXT("one of you has another pawn now"));
+    EndPossession(Possession);
+    if (Possessor)
     {
-        FName* StateName = StateNameOf(PlayerController);
-        if (!PlayerController || PlayerController->GetPawn() || !StateName || *StateName != FName(L"Spectating"))
-        {
-            return;
-        }
-        *StateName = FName(L"Playing");
-        ClientGotoState(PlayerController, L"Playing");
-        SetViewTarget(PlayerController, PlayerController);
+        Tell(Possessor, FString::Printf(TEXT("You no longer control %s's pawn: %s"), *Possession.OwnerName, *Why));
     }
-
-    // A player left without a pawn by a possession that couldn't give theirs back gets a new one, the way the game mode
-    // starts every player (not while the aircraft takes everyone: it gives them their pawn when they jump).
-    void RestartWithoutPawn(AFortPlayerController* PlayerController)
+    if (Owner)
     {
-        UWorld* World = PlayerController && !PlayerController->GetPawn() && !IsInAircraftPhase(PlayerController) ? PlayerController->GetWorld() : nullptr;
-        AGameModeBase* GameMode = World ? World->GetAuthGameMode() : nullptr;
-        if (GameMode)
-        {
-            GameMode->RestartPlayer(PlayerController);
-        }
+        Tell(Owner, FString::Printf(TEXT("%s no longer controls your pawn: %s"), *Possession.PossessorName, *Why));
     }
+    return false;
+}
 
-    // Ends the possession: the possessor plays their own pawn again where it waited, and the owner theirs (as it is
-    // now, where the possessor left it). What is gone is dealt with: the possessed pawn without an owner goes, an owner
-    // left without their pawn gets a new one, a parked pawn whose player left goes.
-    void EndPossession(FPossession& Possession)
+// possessplayer is Core's own, as disguises are. Its ends come from the game's notices, as a disguise's do: both
+// controllers, the possessed pawn and the possessor's parked one tell the possessor's cheat manager when they are
+// destroyed (someone left, the aircraft) or a pawn dies (AActor::OnDestroyed, AFortPawn::OnDied), and
+// AFortPlayerController::Possess when either player takes another pawn (a respawn). Each has CheckPossession run on
+// the next tick. The owner's view is checked again every second, from a looping timer on the world's timer manager.
+static UFunction* PossessionActorDestroyed = nullptr;
+static UFunction* PossessionPawnDied = nullptr;
+static bool bCheckingPossessions = false;
+static FTimerHandle PossessionViewHandle;
+static TWeakObjectPtr<UWorld> PossessionViewWorld;
+static constexpr float PossessionViewCheckInterval = static_cast<float>(PossessionViewCheckMs) / 1000.0f;
+
+static bool CanBindPossessions()
+{
+    return PossessionActorDestroyed && PossessionPawnDied && AActor::HasOnDestroyed() && AFortPawn::HasOnDied();
+}
+
+static void BindPossession(FPossession& Possession)
+{
+    UFortCheatManager* CheatManager = CheatManagerOf(Possession.Possessor.Get());
+    Possession.CheatManager = CheatManager;
+    for (AActor* Actor : { static_cast<AActor*>(Possession.Possessor.Get()), static_cast<AActor*>(Possession.Owner.Get()), static_cast<AActor*>(Possession.Possessed.Get()),
+             static_cast<AActor*>(Possession.OwnPawn.Get()) })
     {
-        AFortPlayerController* Possessor = Possession.Possessor.Get();
-        AFortPlayerController* Owner = Possession.Owner.Get();
-        APawn* OwnPawn = Possession.OwnPawn.Get();
-        APawn* Possessed = Possession.Possessed.Get();
-        const bool bPossessedAlive = Possessed && !IsDeadPawn(Possessed);
-        if (Possessed)
-        {
-            Possessed->bCanBeDamaged = Possession.bPossessedCanBeDamaged;
-        }
+        BindActorEnds(CheatManager, Actor, PossessionActorDestroyed, PossessionPawnDied, nullptr, Possession.BoundActors);
+    }
+}
 
-        // A possessor who has a pawn of another kind now (a respawn) keeps it; their parked one goes.
-        APawn* const PossessorPawn = Possessor ? Possessor->GetPawn() : nullptr;
-        const bool bPossessorElsewhere = PossessorPawn && PossessorPawn != Possessed && PossessorPawn != OwnPawn;
-        if (OwnPawn && Possessor && !IsDeadPawn(OwnPawn) && !bPossessorElsewhere)
+static void UnbindPossession(FPossession& Possession)
+{
+    UnbindActorEnds(Possession.CheatManager.Get(), PossessionActorDestroyed, PossessionPawnDied, nullptr, Possession.BoundActors);
+}
+
+// The fallback, where the build's delegates (or Core's natives for them) aren't there: every frame, each possession is
+// checked, and its owner's view every PossessionViewCheckMs.
+static void WatchPossessions()
+{
+    const ULONGLONG Now = GetTickCount64();
+    for (int32_t Index = 0; Index < Possessions.Num();)
+    {
+        FPossession& Possession = Possessions[Index];
+        if (!CheckPossession(Possession))
         {
-            OwnPawn->RemoteRole = TEnumAsByte<ENetRole>(Possession.OwnRemoteRole);
-            if (PossessorPawn != OwnPawn)
+            Possessions.RemoveAt(static_cast<int32_t>(Index));
+            continue;
+        }
+        Possession.Parking.LastLocation = ActorLocation(Possession.Possessed.Get());
+        if (Now >= Possession.NextViewCheck)
+        {
+            Possession.NextViewCheck = Now + PossessionViewCheckMs;
+            KeepPossessionView(Possession);
+        }
+        ++Index;
+    }
+    bWatchingPossessions = Possessions.Num() > 0 && GameThread::Enqueue(&WatchPossessions);
+}
+
+// The view timer runs while there is a possession, and stops (its rate 0 clears it) once there is none.
+static void KeepPossessionViews()
+{
+    AFortPlayerController* Possessor = Possessions.Num() == 0 ? nullptr : Possessions[0].Possessor.Get();
+    UWorld* World = Possessor ? Possessor->GetWorld() : nullptr;
+    UWorld* TimerWorld = PossessionViewWorld.Get();
+    if (World == TimerWorld && (World != nullptr) == PossessionViewHandle.IsValid())
+    {
+        return;
+    }
+    if (TimerWorld && PossessionViewHandle.IsValid())
+    {
+        TimerWorld->GetTimerManager().ClearTimer(PossessionViewHandle);
+    }
+    PossessionViewHandle.Invalidate();
+    PossessionViewWorld = World;
+    if (World)
+    {
+        World->GetTimerManager().SetTimer(PossessionViewHandle, FTimerDelegate::CreateLambda([]()
+        {
+            for (FPossession& Possession : Possessions)
             {
-                PossessForDisguise(Possessor, OwnPawn);
-            }
-            UnparkOriginal(Possession.Parking, OwnPawn);
-        }
-        else
-        {
-            if (Possessor && Possessed && Possessor->GetPawn() == Possessed)
-            {
-                Possessor->UnPossess();
-            }
-            if (OwnPawn && (!OwnPawn->Controller || static_cast<AController*>(OwnPawn->Controller) == static_cast<AController*>(Possessor)) && PossessorPawn != OwnPawn)
-            {
-                OwnPawn->K2_DestroyActor();
-            }
-            RestartWithoutPawn(Possessor);
-        }
-
-        if (Owner && bPossessedAlive && !Owner->GetPawn())
-        {
-            if (AController* Holder = Possessed->Controller)
-            {
-                Holder->UnPossess();
-            }
-            PossessForDisguise(Owner, Possessed);
-        }
-        else
-        {
-            if (Possessed && !Possessed->Controller && (!Owner || Owner->GetPawn()))
-            {
-                Possessed->K2_DestroyActor();
-            }
-            RestartWithoutPawn(Owner);
-        }
-        // Possess put the owner back to Playing; one left without a pawn stops spectating here.
-        if (Possession.bOwnerSpectating)
-        {
-            StopSpectating(Owner);
-        }
-
-        // The possessor's player state wears their own look again (their pawn, and any they get later, takes it).
-        AFortPlayerState* PossessorState = Possession.PossessorLook ? FortPlayerStateOf(Possessor) : nullptr;
-        if (PossessorState)
-        {
-            Wear(PossessorState, Possession.PossessorLook.GetValue());
-        }
-        UE_LOG(LogFortDisguise, Log, TEXT("PossessPlayer: %s gave %s's pawn %s back (own pawn %s)"), *Possession.PossessorName, *Possession.OwnerName,
-            *GetNameSafe(Possessed), *GetNameSafe(OwnPawn));
-    }
-
-    bool IsPlayingPossession(const FPossession& Possession)
-    {
-        AFortPlayerController* Possessor = Possession.Possessor.Get();
-        AFortPlayerController* Owner = Possession.Owner.Get();
-        APawn* Possessed = Possession.Possessed.Get();
-        return Possessor && Owner && Possessed && !IsDeadPawn(Possessed) && Possessor->GetPawn() == Possessed && !Owner->GetPawn();
-    }
-
-    // The owner keeps watching their pawn: the server's view target back on the pawn if anything moved it, and the
-    // client's told again (a client that already views the pawn ignores it, one that lost it views it again: it took the
-    // pawn before the pawn's new state reached it, or a spectator input moved it).
-    void KeepPossessionView(FPossession& Possession)
-    {
-        if (!IsPlayingPossession(Possession))
-        {
-            return;
-        }
-        AFortPlayerController* Owner = Possession.Owner.Get();
-        APawn* Possessed = Possession.Possessed.Get();
-        Possession.Parking.LastLocation = ActorLocation(Possessed);
-        if (ViewTargetOf(Owner) != static_cast<AActor*>(Possessed))
-        {
-            SetViewTarget(Owner, Possessed);
-        }
-        ClientSetViewTarget(Owner, Possessed);
-    }
-
-    // A possession whose possessor, owner or pawn went (left the game, died, respawned, the aircraft) ends. Returns false
-    // when it ended.
-    bool CheckPossession(FPossession& Possession)
-    {
-        AFortPlayerController* Possessor = Possession.Possessor.Get();
-        AFortPlayerController* Owner = Possession.Owner.Get();
-        APawn* Possessed = Possession.Possessed.Get();
-        if (IsPlayingPossession(Possession))
-        {
-            return true;
-        }
-
-        const FString Why = !Possessor ? FString::Printf(TEXT("%s left"), *Possession.PossessorName)
-            : !Owner ? FString::Printf(TEXT("%s left"), *Possession.OwnerName)
-            : !Possessed ? FString::Printf(TEXT("%s's pawn is gone"), *Possession.OwnerName)
-            : IsDeadPawn(Possessed) ? FString::Printf(TEXT("%s's pawn died"), *Possession.OwnerName)
-            : FString(TEXT("one of you has another pawn now"));
-        EndPossession(Possession);
-        if (Possessor)
-        {
-            Tell(Possessor, FString::Printf(TEXT("You no longer control %s's pawn: %s"), *Possession.OwnerName, *Why));
-        }
-        if (Owner)
-        {
-            Tell(Owner, FString::Printf(TEXT("%s no longer controls your pawn: %s"), *Possession.PossessorName, *Why));
-        }
-        return false;
-    }
-
-    // possessplayer is Core's own, as disguises are. Its ends come from the game's notices, as a disguise's do: both
-    // controllers, the possessed pawn and the possessor's parked one tell the possessor's cheat manager when they are
-    // destroyed (someone left, the aircraft) or a pawn dies (AActor::OnDestroyed, AFortPawn::OnDied), and
-    // AFortPlayerController::Possess when either player takes another pawn (a respawn). Each has CheckPossession run on
-    // the next tick. The owner's view is checked again every second, from a looping timer on the world's timer manager.
-    UFunction* PossessionActorDestroyed = nullptr;
-    UFunction* PossessionPawnDied = nullptr;
-    bool bCheckingPossessions = false;
-    FTimerHandle PossessionViewHandle;
-    TWeakObjectPtr<UWorld> PossessionViewWorld;
-    constexpr float PossessionViewCheckInterval = static_cast<float>(PossessionViewCheckMs) / 1000.0f;
-
-    bool CanBindPossessions()
-    {
-        return PossessionActorDestroyed && PossessionPawnDied && AActor::HasOnDestroyed() && AFortPawn::HasOnDied();
-    }
-
-    void BindPossession(FPossession& Possession)
-    {
-        UFortCheatManager* CheatManager = CheatManagerOf(Possession.Possessor.Get());
-        Possession.CheatManager = CheatManager;
-        for (AActor* Actor : { static_cast<AActor*>(Possession.Possessor.Get()), static_cast<AActor*>(Possession.Owner.Get()), static_cast<AActor*>(Possession.Possessed.Get()),
-                 static_cast<AActor*>(Possession.OwnPawn.Get()) })
-        {
-            BindActorEnds(CheatManager, Actor, PossessionActorDestroyed, PossessionPawnDied, nullptr, Possession.BoundActors);
-        }
-    }
-
-    void UnbindPossession(FPossession& Possession)
-    {
-        UnbindActorEnds(Possession.CheatManager.Get(), PossessionActorDestroyed, PossessionPawnDied, nullptr, Possession.BoundActors);
-    }
-
-    // The fallback, where the build's delegates (or Core's natives for them) aren't there: every frame, each possession is
-    // checked, and its owner's view every PossessionViewCheckMs.
-    void WatchPossessions()
-    {
-        const ULONGLONG Now = GetTickCount64();
-        for (int32_t Index = 0; Index < Possessions.Num();)
-        {
-            FPossession& Possession = Possessions[Index];
-            if (!CheckPossession(Possession))
-            {
-                Possessions.RemoveAt(static_cast<int32_t>(Index));
-                continue;
-            }
-            Possession.Parking.LastLocation = ActorLocation(Possession.Possessed.Get());
-            if (Now >= Possession.NextViewCheck)
-            {
-                Possession.NextViewCheck = Now + PossessionViewCheckMs;
                 KeepPossessionView(Possession);
             }
+        }), PossessionViewCheckInterval, true);
+    }
+}
+
+// On the next tick after one of the game's notices: the possessions it may have ended end.
+static void CheckPossessions()
+{
+    for (int32_t Index = 0; Index < Possessions.Num();)
+    {
+        if (CheckPossession(Possessions[Index]))
+        {
             ++Index;
         }
-        bWatchingPossessions = Possessions.Num() > 0 && GameThread::Enqueue(&WatchPossessions);
+        else
+        {
+            UnbindPossession(Possessions[Index]);
+            Possessions.RemoveAt(static_cast<int32_t>(Index));
+        }
     }
+    KeepPossessionViews();
+}
 
-    // The view timer runs while there is a possession, and stops (its rate 0 clears it) once there is none.
-    void KeepPossessionViews()
+static void QueuePossessionCheck(const UObject* WorldContextObject)
+{
+    if (Possessions.Num() > 0)
     {
-        AFortPlayerController* Possessor = Possessions.Num() == 0 ? nullptr : Possessions[0].Possessor.Get();
-        UWorld* World = Possessor ? Possessor->GetWorld() : nullptr;
-        UWorld* TimerWorld = PossessionViewWorld.Get();
-        if (World == TimerWorld && (World != nullptr) == PossessionViewHandle.IsValid())
-        {
-            return;
-        }
-        if (TimerWorld && PossessionViewHandle.IsValid())
-        {
-            TimerWorld->GetTimerManager().ClearTimer(PossessionViewHandle);
-        }
-        PossessionViewHandle.Invalidate();
-        PossessionViewWorld = World;
-        if (World)
-        {
-            World->GetTimerManager().SetTimer(PossessionViewHandle, FTimerDelegate::CreateLambda([]()
-            {
-                for (FPossession& Possession : Possessions)
-                {
-                    KeepPossessionView(Possession);
-                }
-            }), PossessionViewCheckInterval, true);
-        }
+        UFortCheatManager::QueueForNextTick(WorldContextObject, bCheckingPossessions, &CheckPossessions);
     }
+}
 
-    // On the next tick after one of the game's notices: the possessions it may have ended end.
-    void CheckPossessions()
+// The possession just added (Possessions.Last()) ends by the game's notices, or the fallback watches it.
+static void StartWatchingPossessions()
+{
+    if (!CanBindPossessions())
     {
-        for (int32_t Index = 0; Index < Possessions.Num();)
+        if (!bWatchingPossessions)
         {
-            if (CheckPossession(Possessions[Index]))
-            {
-                ++Index;
-            }
-            else
-            {
-                UnbindPossession(Possessions[Index]);
-                Possessions.RemoveAt(static_cast<int32_t>(Index));
-            }
+            bWatchingPossessions = GameThread::Enqueue(&WatchPossessions);
         }
-        KeepPossessionViews();
+        return;
     }
+    BindPossession(Possessions.Last());
+    KeepPossessionViews();
+}
 
-    void QueuePossessionCheck(const UObject* WorldContextObject)
-    {
-        if (Possessions.Num() > 0)
-        {
-            UFortCheatManager::QueueForNextTick(WorldContextObject, bCheckingPossessions, &CheckPossessions);
-        }
-    }
-
-    // The possession just added (Possessions.Last()) ends by the game's notices, or the fallback watches it.
-    void StartWatchingPossessions()
-    {
-        if (!CanBindPossessions())
-        {
-            if (!bWatchingPossessions)
-            {
-                bWatchingPossessions = GameThread::Enqueue(&WatchPossessions);
-            }
-            return;
-        }
-        BindPossession(Possessions.Last());
-        KeepPossessionViews();
-    }
-
-    void EndPossessionAt(int32_t Index)
-    {
-        UnbindPossession(Possessions[Index]);
-        Possessions.RemoveAt(static_cast<int32_t>(Index));
-        KeepPossessionViews();
-    }
+static void EndPossessionAt(int32_t Index)
+{
+    UnbindPossession(Possessions[Index]);
+    Possessions.RemoveAt(static_cast<int32_t>(Index));
+    KeepPossessionViews();
 }
 #endif
 
@@ -3010,18 +3027,22 @@ namespace
         // As it is, at the usual camera distance.
         Normal,
     };
-    EDisguiseView DisguiseView = EDisguiseView::Back;
-    // "cheat disguiseview back <distance> [up]" (#142): how far back and up the camera pulls, in place of the distance
-    // measured from the disguise's size. "cheat disguiseview back" measures it again.
-    TOptional<float> ChosenBack;
-    TOptional<float> ChosenUp;
-    constexpr float MaxChosenBack = 5000.0f;
-    constexpr float MaxChosenUp = 2000.0f;
+}
 
-    const wchar_t* DisguiseViewName(EDisguiseView View)
-    {
-        return View == EDisguiseView::Back ? L"back" : View == EDisguiseView::Hide ? L"hide" : L"normal";
-    }
+static EDisguiseView DisguiseView = EDisguiseView::Back;
+// "cheat disguiseview back <distance> [up]" (#142): how far back and up the camera pulls, in place of the distance
+// measured from the disguise's size. "cheat disguiseview back" measures it again.
+static TOptional<float> ChosenBack;
+static TOptional<float> ChosenUp;
+static constexpr float MaxChosenBack = 5000.0f;
+static constexpr float MaxChosenUp = 2000.0f;
+
+static const wchar_t* DisguiseViewName(EDisguiseView View)
+{
+    return View == EDisguiseView::Back ? L"back" : View == EDisguiseView::Hide ? L"hide" : L"normal";
+}
+namespace
+{
 
     // The local player's own disguise.
     struct FOwnDisguise
@@ -3038,12 +3059,16 @@ namespace
         float Back = 0.0f;
         float Up = 0.0f;
     };
-    FOwnDisguise Own;
+}
 
-    // Every disguise this client turned the collision of off.
-    TArray<TWeakObjectPtr<AActor>> Quieted;
-    // The parked pawns of players playing a player pawn disguise, whose collision comes back when they do.
-    TArray<TWeakObjectPtr<AActor>> Parked;
+static FOwnDisguise Own;
+
+// Every disguise this client turned the collision of off.
+static TArray<TWeakObjectPtr<AActor>> Quieted;
+// The parked pawns of players playing a player pawn disguise, whose collision comes back when they do.
+static TArray<TWeakObjectPtr<AActor>> Parked;
+namespace
+{
 
     // Other players' puppets (simulated here), carried on their hidden pawns (#154).
     struct FOtherPuppet
@@ -3053,7 +3078,11 @@ namespace
         float HalfHeight = 0.0f;
         bool bMovementStopped = false;
     };
-    TArray<FOtherPuppet> OtherPuppets;
+}
+
+static TArray<FOtherPuppet> OtherPuppets;
+namespace
+{
 
     // A camera mode Core moved back, as it was.
     struct FCameraAdjustment
@@ -3067,268 +3096,272 @@ namespace
         FVector Mid;
         FVector Low;
     };
-    TArray<FCameraAdjustment> CameraAdjustments;
-    float AppliedBack = 0.0f;
-    float AppliedUp = 0.0f;
-    FVector AppliedScale(1.0f, 1.0f, 1.0f);
+}
 
-    // The player's own pawn's scale ("cheat setscale", #185): its root's RelativeScale3D, which the server replicates to
-    // this client with it. Read at every scan.
-    FVector OwnScale(1.0f, 1.0f, 1.0f);
+static TArray<FCameraAdjustment> CameraAdjustments;
+static float AppliedBack = 0.0f;
+static float AppliedUp = 0.0f;
+static FVector AppliedScale(1.0f, 1.0f, 1.0f);
 
-    bool IsUnscaled(const FVector& Scale)
+// The player's own pawn's scale ("cheat setscale", #185): its root's RelativeScale3D, which the server replicates to
+// this client with it. Read at every scan.
+static FVector OwnScale(1.0f, 1.0f, 1.0f);
+
+static bool IsUnscaled(const FVector& Scale)
+{
+    return FMath::Abs(Scale.X - 1.0f) <= 0.01f && FMath::Abs(Scale.Y - 1.0f) <= 0.01f && FMath::Abs(Scale.Z - 1.0f) <= 0.01f;
+}
+
+static ULONGLONG NextScan = 0;
+static constexpr ULONGLONG ScanMs = 250;
+
+static bool IsA(const void* Object, UClass* Class)
+{
+    return Object && Class && reinterpret_cast<const UObject*>(Object)->IsA(Class);
+}
+
+template <typename FVisit>
+static void ForEachSample(FInterpOffset& Offset, FVisit&& Visit)
+{
+    TStructArray<FInterpOffsetData>& Samples = Offset.SamplePoints;
+    for (int32_t Index = 0; Index < Samples.Num(); ++Index)
     {
-        return FMath::Abs(Scale.X - 1.0f) <= 0.01f && FMath::Abs(Scale.Y - 1.0f) <= 0.01f && FMath::Abs(Scale.Z - 1.0f) <= 0.01f;
+        Visit(Samples[Index]);
     }
+}
 
-    ULONGLONG NextScan = 0;
-    constexpr ULONGLONG ScanMs = 250;
-
-    bool IsA(const void* Object, UClass* Class)
+static void RestoreCamera()
+{
+    for (FCameraAdjustment& Adjustment : CameraAdjustments)
     {
-        return Object && Class && reinterpret_cast<const UObject*>(Object)->IsA(Class);
-    }
-
-    template <typename FVisit>
-    void ForEachSample(FInterpOffset& Offset, FVisit&& Visit)
-    {
-        TStructArray<FInterpOffsetData>& Samples = Offset.SamplePoints;
-        for (int32_t Index = 0; Index < Samples.Num(); ++Index)
+        UObject* Mode = Adjustment.Mode.Get();
+        if (!Mode || !Adjustment.bAdjusted)
         {
-            Visit(Samples[Index]);
+            continue;
         }
-    }
-
-    void RestoreCamera()
-    {
-        for (FCameraAdjustment& Adjustment : CameraAdjustments)
-        {
-            UObject* Mode = Adjustment.Mode.Get();
-            if (!Mode || !Adjustment.bAdjusted)
-            {
-                continue;
-            }
-            if (Adjustment.bThirdPerson)
-            {
-                UFortCameraModeThirdPerson* ThirdPerson = static_cast<UFortCameraModeThirdPerson*>(Mode);
-                ThirdPerson->CameraSpaceForwardDistance = Adjustment.ForwardDistance;
-                int32_t Next = 0;
-                const auto Restore = [&Adjustment, &Next](FInterpOffsetData& Sample)
-                {
-                    if (Next < Adjustment.Offsets.Num())
-                    {
-                        Sample.ViewOffset = Adjustment.Offsets[Next++];
-                    }
-                };
-                ForEachSample(ThirdPerson->ViewTargetSpaceViewOffset, Restore);
-                if (UFortCameraModeThirdPerson::HasCrouchOffset())
-                {
-                    ForEachSample(ThirdPerson->ViewTargetSpaceViewOffset_Crouch, Restore);
-                }
-                if (UFortCameraModeThirdPerson::HasCameraSpaceOffset())
-                {
-                    ForEachSample(ThirdPerson->CameraSpaceViewOffset, Restore);
-                }
-            }
-            else
-            {
-                FViewOffsetData& Offsets = static_cast<UFort3PCameraModeOffsets*>(Mode)->ViewOffsets;
-                Offsets.OffsetHigh = Adjustment.High;
-                Offsets.OffsetMid = Adjustment.Mid;
-                Offsets.OffsetLow = Adjustment.Low;
-            }
-        }
-        CameraAdjustments.Reset();
-        AppliedBack = 0.0f;
-        AppliedUp = 0.0f;
-        AppliedScale = FVector(1.0f, 1.0f, 1.0f);
-    }
-
-    // Moves a camera mode to the pawn's scale, then Back further behind the player and Up higher, keeping it as it was.
-    // At any scale the camera frames the pawn as it frames one at 1 (#185), closer for a smaller one: the origin it
-    // looks from is the pawn's centre, which rises with its capsule, and every offset from it grows with the pawn, the
-    // ones along the view by its largest scale. The third person mode's view target space offset is scaled by the game
-    // itself (the pawn's transform), so Core scales only its camera space ones, and its Up goes in divided by the
-    // pawn's height scale, so the game's scaling makes it Up again. At scale 3 that puts the camera 225 over the
-    // pawn's centre (75 x 3) and 840 behind (280 x 3); scaling the offset too put it 675 up (75 x 3 x 3). The older 3P
-    // mode adds its offsets to the pawn's view location unscaled, so Core scales all of them.
-    void AdjustCameraMode(UObject* Mode, float Back, float Up, const FVector& Scale)
-    {
-        const float Far = FMath::Max3(Scale.X, Scale.Y, Scale.Z);
-        FCameraAdjustment Adjustment;
-        Adjustment.Mode = TWeakObjectPtr<UObject>(Mode);
-        if (IsA(Mode, UFortCameraModeThirdPerson::StaticClass()) && UFortCameraModeThirdPerson::HasOffsets())
+        if (Adjustment.bThirdPerson)
         {
             UFortCameraModeThirdPerson* ThirdPerson = static_cast<UFortCameraModeThirdPerson*>(Mode);
-            Adjustment.bThirdPerson = true;
-            Adjustment.bAdjusted = true;
-            Adjustment.ForwardDistance = ThirdPerson->CameraSpaceForwardDistance;
-            ThirdPerson->CameraSpaceForwardDistance = Adjustment.ForwardDistance * Far - Back;
-            const float PawnUp = Up / FMath::Max(Scale.Z, 0.01f);
-            const auto Raise = [&Adjustment, PawnUp](FInterpOffsetData& Sample)
+            ThirdPerson->CameraSpaceForwardDistance = Adjustment.ForwardDistance;
+            int32_t Next = 0;
+            const auto Restore = [&Adjustment, &Next](FInterpOffsetData& Sample)
             {
-                const FVector Offset = Sample.ViewOffset;
-                Adjustment.Offsets.Add(Offset);
-                Sample.ViewOffset = FVector(Offset.X, Offset.Y, Offset.Z + PawnUp);
+                if (Next < Adjustment.Offsets.Num())
+                {
+                    Sample.ViewOffset = Adjustment.Offsets[Next++];
+                }
             };
-            ForEachSample(ThirdPerson->ViewTargetSpaceViewOffset, Raise);
+            ForEachSample(ThirdPerson->ViewTargetSpaceViewOffset, Restore);
             if (UFortCameraModeThirdPerson::HasCrouchOffset())
             {
-                ForEachSample(ThirdPerson->ViewTargetSpaceViewOffset_Crouch, Raise);
+                ForEachSample(ThirdPerson->ViewTargetSpaceViewOffset_Crouch, Restore);
             }
             if (UFortCameraModeThirdPerson::HasCameraSpaceOffset())
             {
-                ForEachSample(ThirdPerson->CameraSpaceViewOffset, [&Adjustment, Far](FInterpOffsetData& Sample)
-                {
-                    const FVector Offset = Sample.ViewOffset;
-                    Adjustment.Offsets.Add(Offset);
-                    Sample.ViewOffset = FVector(Offset.X * Far, Offset.Y * Far, Offset.Z * Far);
-                });
+                ForEachSample(ThirdPerson->CameraSpaceViewOffset, Restore);
             }
         }
-        else if (IsA(Mode, UFort3PCameraModeOffsets::StaticClass()) && UFort3PCameraModeOffsets::HasOffsets() && FViewOffsetData::StaticStruct())
+        else
         {
             FViewOffsetData& Offsets = static_cast<UFort3PCameraModeOffsets*>(Mode)->ViewOffsets;
-            Adjustment.bAdjusted = true;
-            Adjustment.High = Offsets.OffsetHigh;
-            Adjustment.Mid = Offsets.OffsetMid;
-            Adjustment.Low = Offsets.OffsetLow;
-            Offsets.OffsetHigh = FVector(Adjustment.High.X * Far - Back, Adjustment.High.Y * Far, Adjustment.High.Z * Scale.Z + Up);
-            Offsets.OffsetMid = FVector(Adjustment.Mid.X * Far - Back, Adjustment.Mid.Y * Far, Adjustment.Mid.Z * Scale.Z + Up);
-            Offsets.OffsetLow = FVector(Adjustment.Low.X * Far - Back, Adjustment.Low.Y * Far, Adjustment.Low.Z * Scale.Z + Up);
+            Offsets.OffsetHigh = Adjustment.High;
+            Offsets.OffsetMid = Adjustment.Mid;
+            Offsets.OffsetLow = Adjustment.Low;
         }
-        // A mode with neither (the death camera...) is kept as it is, and remembered so it isn't looked at again.
-        CameraAdjustments.Add(MoveTemp(Adjustment));
     }
+    CameraAdjustments.Reset();
+    AppliedBack = 0.0f;
+    AppliedUp = 0.0f;
+    AppliedScale = FVector(1.0f, 1.0f, 1.0f);
+}
 
-    // Every camera mode the player's camera blends is moved to the pawn's scale and back and up, the ones it starts
-    // blending later (aiming, building...) as they come; a different distance or scale puts them back first.
-    void ApplyCamera(APlayerController* PlayerController, float Back, float Up, const FVector& Scale)
+// Moves a camera mode to the pawn's scale, then Back further behind the player and Up higher, keeping it as it was.
+// At any scale the camera frames the pawn as it frames one at 1 (#185), closer for a smaller one: the origin it
+// looks from is the pawn's centre, which rises with its capsule, and every offset from it grows with the pawn, the
+// ones along the view by its largest scale. The third person mode's view target space offset is scaled by the game
+// itself (the pawn's transform), so Core scales only its camera space ones, and its Up goes in divided by the
+// pawn's height scale, so the game's scaling makes it Up again. At scale 3 that puts the camera 225 over the
+// pawn's centre (75 x 3) and 840 behind (280 x 3); scaling the offset too put it 675 up (75 x 3 x 3). The older 3P
+// mode adds its offsets to the pawn's view location unscaled, so Core scales all of them.
+static void AdjustCameraMode(UObject* Mode, float Back, float Up, const FVector& Scale)
+{
+    const float Far = FMath::Max3(Scale.X, Scale.Y, Scale.Z);
+    FCameraAdjustment Adjustment;
+    Adjustment.Mode = TWeakObjectPtr<UObject>(Mode);
+    if (IsA(Mode, UFortCameraModeThirdPerson::StaticClass()) && UFortCameraModeThirdPerson::HasOffsets())
     {
-        if (FMath::Abs(Back - AppliedBack) > 1.0f || FMath::Abs(Up - AppliedUp) > 1.0f || FMath::Abs(Scale.X - AppliedScale.X) > 0.01f
-            || FMath::Abs(Scale.Y - AppliedScale.Y) > 0.01f || FMath::Abs(Scale.Z - AppliedScale.Z) > 0.01f)
+        UFortCameraModeThirdPerson* ThirdPerson = static_cast<UFortCameraModeThirdPerson*>(Mode);
+        Adjustment.bThirdPerson = true;
+        Adjustment.bAdjusted = true;
+        Adjustment.ForwardDistance = ThirdPerson->CameraSpaceForwardDistance;
+        ThirdPerson->CameraSpaceForwardDistance = Adjustment.ForwardDistance * Far - Back;
+        const float PawnUp = Up / FMath::Max(Scale.Z, 0.01f);
+        const auto Raise = [&Adjustment, PawnUp](FInterpOffsetData& Sample)
         {
-            RestoreCamera();
-            AppliedBack = Back;
-            AppliedUp = Up;
-            AppliedScale = Scale;
+            const FVector Offset = Sample.ViewOffset;
+            Adjustment.Offsets.Add(Offset);
+            Sample.ViewOffset = FVector(Offset.X, Offset.Y, Offset.Z + PawnUp);
+        };
+        ForEachSample(ThirdPerson->ViewTargetSpaceViewOffset, Raise);
+        if (UFortCameraModeThirdPerson::HasCrouchOffset())
+        {
+            ForEachSample(ThirdPerson->ViewTargetSpaceViewOffset_Crouch, Raise);
         }
-        UObject* CameraManager = reinterpret_cast<UObject*>(static_cast<APlayerCameraManager*>(PlayerController->PlayerCameraManager));
-        if ((Back <= 0.0f && Up <= 0.0f && IsUnscaled(Scale)) || !IsA(CameraManager, AFortPlayerCameraBaseStack::StaticClass()) || !AFortPlayerCameraBaseStack::HasCameraBlendStack() || !FActiveFortCamera::StaticStruct())
+        if (UFortCameraModeThirdPerson::HasCameraSpaceOffset())
         {
-            return;
-        }
-        TStructArray<FActiveFortCamera>& Stack = static_cast<AFortPlayerCameraBaseStack*>(CameraManager)->CameraBlendStack;
-        for (int32_t Index = 0; Index < Stack.Num(); ++Index)
-        {
-            UObject* Mode = Stack[Index].Camera;
-            const bool bSeen = CameraAdjustments.ContainsByPredicate([Mode](const FCameraAdjustment& Adjustment) { return Adjustment.Mode.Get() == Mode; });
-            if (Mode && !bSeen)
+            ForEachSample(ThirdPerson->CameraSpaceViewOffset, [&Adjustment, Far](FInterpOffsetData& Sample)
             {
-                AdjustCameraMode(Mode, Back, Up, Scale);
-            }
+                const FVector Offset = Sample.ViewOffset;
+                Adjustment.Offsets.Add(Offset);
+                Sample.ViewOffset = FVector(Offset.X * Far, Offset.Y * Far, Offset.Z * Far);
+            });
         }
     }
-
-    // The camera pulls back by twice what the disguise is bigger than the player (its largest half size over the
-    // player's half height) and up by one and a half times what it is taller, so a Smasher or a toilet at scale 5 fits
-    // in the view and its top doesn't fill it. Measured again at every scan (#154): a disguise that arrives before its
-    // mesh or its scale has (a character's parts come later) measured as small as its capsule, and stayed so.
-    void MeasureOwnDisguise(bool bFirst)
+    else if (IsA(Mode, UFort3PCameraModeOffsets::StaticClass()) && UFort3PCameraModeOffsets::HasOffsets() && FViewOffsetData::StaticStruct())
     {
-        AActor* Actor = Own.Actor.Get();
-        APawn* Pawn = Own.Pawn.Get();
-        if (!Actor || !Pawn)
-        {
-            return;
-        }
-        FVector Origin;
-        FVector Extent;
-        Actor->GetActorBounds(false, Origin, Extent);
-        const float Height = FMath::Max(Extent.Z, Own.PuppetHalfHeight);
-        const float PlayerHalfHeight = FMath::Max(HalfHeightOf(Pawn), 1.0f);
-        const float Size = FMath::Max3(Extent.X, Extent.Y, Height);
-        const float Back = FMath::Clamp(2.0f * (Size - PlayerHalfHeight), 0.0f, 3000.0f);
-        const float Up = FMath::Clamp(1.5f * (Height - PlayerHalfHeight), 0.0f, 1000.0f);
-        if (!bFirst && FMath::Abs(Back - Own.Back) <= 10.0f && FMath::Abs(Up - Own.Up) <= 10.0f)
-        {
-            return;
-        }
-        Own.Back = Back;
-        Own.Up = Up;
-        UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: you are %s (%s, half size %.0f x %.0f x %.0f): the camera pulls back %.0f and up %.0f (\"cheat disguiseview %s\")"),
-            *Actor->GetName(), Own.bPuppet ? TEXT("a puppet that follows your pawn here") : TEXT("a prop on your pawn"), Extent.X, Extent.Y, Height, Own.Back, Own.Up, DisguiseViewName(DisguiseView));
+        FViewOffsetData& Offsets = static_cast<UFort3PCameraModeOffsets*>(Mode)->ViewOffsets;
+        Adjustment.bAdjusted = true;
+        Adjustment.High = Offsets.OffsetHigh;
+        Adjustment.Mid = Offsets.OffsetMid;
+        Adjustment.Low = Offsets.OffsetLow;
+        Offsets.OffsetHigh = FVector(Adjustment.High.X * Far - Back, Adjustment.High.Y * Far, Adjustment.High.Z * Scale.Z + Up);
+        Offsets.OffsetMid = FVector(Adjustment.Mid.X * Far - Back, Adjustment.Mid.Y * Far, Adjustment.Mid.Z * Scale.Z + Up);
+        Offsets.OffsetLow = FVector(Adjustment.Low.X * Far - Back, Adjustment.Low.Y * Far, Adjustment.Low.Z * Scale.Z + Up);
     }
+    // A mode with neither (the death camera...) is kept as it is, and remembered so it isn't looked at again.
+    CameraAdjustments.Add(MoveTemp(Adjustment));
+}
 
-    // The player's own disguise changed (or ended): the last one's view is undone, the new one's measured.
-    void SetOwnDisguise(AActor* Actor, APawn* Pawn)
+// Every camera mode the player's camera blends is moved to the pawn's scale and back and up, the ones it starts
+// blending later (aiming, building...) as they come; a different distance or scale puts them back first.
+static void ApplyCamera(APlayerController* PlayerController, float Back, float Up, const FVector& Scale)
+{
+    if (FMath::Abs(Back - AppliedBack) > 1.0f || FMath::Abs(Up - AppliedUp) > 1.0f || FMath::Abs(Scale.X - AppliedScale.X) > 0.01f
+        || FMath::Abs(Scale.Y - AppliedScale.Y) > 0.01f || FMath::Abs(Scale.Z - AppliedScale.Z) > 0.01f)
     {
         RestoreCamera();
-        if (AActor* Previous = Own.Actor.Get(); Previous && Own.bHiddenHere)
+        AppliedBack = Back;
+        AppliedUp = Up;
+        AppliedScale = Scale;
+    }
+    UObject* CameraManager = reinterpret_cast<UObject*>(static_cast<APlayerCameraManager*>(PlayerController->PlayerCameraManager));
+    if ((Back <= 0.0f && Up <= 0.0f && IsUnscaled(Scale)) || !IsA(CameraManager, AFortPlayerCameraBaseStack::StaticClass()) || !AFortPlayerCameraBaseStack::HasCameraBlendStack() || !FActiveFortCamera::StaticStruct())
+    {
+        return;
+    }
+    TStructArray<FActiveFortCamera>& Stack = static_cast<AFortPlayerCameraBaseStack*>(CameraManager)->CameraBlendStack;
+    for (int32_t Index = 0; Index < Stack.Num(); ++Index)
+    {
+        UObject* Mode = Stack[Index].Camera;
+        const bool bSeen = CameraAdjustments.ContainsByPredicate([Mode](const FCameraAdjustment& Adjustment) { return Adjustment.Mode.Get() == Mode; });
+        if (Mode && !bSeen)
         {
-            Previous->SetActorHiddenInGame(false);
+            AdjustCameraMode(Mode, Back, Up, Scale);
         }
-        Own = FOwnDisguise();
-        if (!Actor || !Pawn)
-        {
-            return;
-        }
+    }
+}
 
-        Own.Actor = TWeakObjectPtr<AActor>(Actor);
-        Own.Pawn = TWeakObjectPtr<APawn>(Pawn);
-        const ENetRole Role = Actor->Role;
-        Own.bPuppet = IsA(Actor, APawn::StaticClass()) && Role == ROLE_AutonomousProxy;
-        Own.PuppetHalfHeight = Own.bPuppet ? HalfHeightOf(Actor) : 0.0f;
-        if (IsA(Actor, ACharacter::StaticClass()) && !Own.bPuppet)
-        {
-            // A server without #137 sends this client the puppet's movement: it is left to it, as before.
-            UE_LOG(LogFortDisguise, Warning, TEXT("DisguiseView: %s is role %d here, not this player's autonomous proxy: it moves with the server's updates"), *Actor->GetName(), static_cast<int32_t>(Role));
-        }
+// The camera pulls back by twice what the disguise is bigger than the player (its largest half size over the
+// player's half height) and up by one and a half times what it is taller, so a Smasher or a toilet at scale 5 fits
+// in the view and its top doesn't fill it. Measured again at every scan (#154): a disguise that arrives before its
+// mesh or its scale has (a character's parts come later) measured as small as its capsule, and stayed so.
+static void MeasureOwnDisguise(bool bFirst)
+{
+    AActor* Actor = Own.Actor.Get();
+    APawn* Pawn = Own.Pawn.Get();
+    if (!Actor || !Pawn)
+    {
+        return;
+    }
+    FVector Origin;
+    FVector Extent;
+    Actor->GetActorBounds(false, Origin, Extent);
+    const float Height = FMath::Max(Extent.Z, Own.PuppetHalfHeight);
+    const float PlayerHalfHeight = FMath::Max(HalfHeightOf(Pawn), 1.0f);
+    const float Size = FMath::Max3(Extent.X, Extent.Y, Height);
+    const float Back = FMath::Clamp(2.0f * (Size - PlayerHalfHeight), 0.0f, 3000.0f);
+    const float Up = FMath::Clamp(1.5f * (Height - PlayerHalfHeight), 0.0f, 1000.0f);
+    if (!bFirst && FMath::Abs(Back - Own.Back) <= 10.0f && FMath::Abs(Up - Own.Up) <= 10.0f)
+    {
+        return;
+    }
+    Own.Back = Back;
+    Own.Up = Up;
+    UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: you are %s (%s, half size %.0f x %.0f x %.0f): the camera pulls back %.0f and up %.0f (\"cheat disguiseview %s\")"),
+        *Actor->GetName(), Own.bPuppet ? TEXT("a puppet that follows your pawn here") : TEXT("a prop on your pawn"), Extent.X, Extent.Y, Height, Own.Back, Own.Up, DisguiseViewName(DisguiseView));
+}
 
-        // A prop's carrier (the engine's default pawn) shows its mesh to everyone but its owner, which is this player's
-        // pawn (#154): this player saw no prop.
-        if (IsA(Actor, ADefaultPawnType::StaticClass()) && ADefaultPawnType::HasMeshComponent())
-        {
-            if (UObject* MeshComponent = static_cast<ADefaultPawnType*>(Actor)->MeshComponent)
-            {
-                static_cast<UPrimitiveComponentFunctions*>(MeshComponent)->SetOwnerNoSee(false);
-            }
-        }
-        MeasureOwnDisguise(true);
+// The player's own disguise changed (or ended): the last one's view is undone, the new one's measured.
+static void SetOwnDisguise(AActor* Actor, APawn* Pawn)
+{
+    RestoreCamera();
+    if (AActor* Previous = Own.Actor.Get(); Previous && Own.bHiddenHere)
+    {
+        Previous->SetActorHiddenInGame(false);
+    }
+    Own = FOwnDisguise();
+    if (!Actor || !Pawn)
+    {
+        return;
     }
 
-    // A player pawn that is hidden: a disguised player's (the server hides it while the disguise shows).
-    bool IsDisguisedPawn(const AActor* Actor)
+    Own.Actor = TWeakObjectPtr<AActor>(Actor);
+    Own.Pawn = TWeakObjectPtr<APawn>(Pawn);
+    const ENetRole Role = Actor->Role;
+    Own.bPuppet = IsA(Actor, APawn::StaticClass()) && Role == ROLE_AutonomousProxy;
+    Own.PuppetHalfHeight = Own.bPuppet ? HalfHeightOf(Actor) : 0.0f;
+    if (IsA(Actor, ACharacter::StaticClass()) && !Own.bPuppet)
     {
-        return Actor && AFortPlayerPawn::StaticClass() && IsA(Actor, AFortPlayerPawn::StaticClass()) && Actor->bHidden;
+        // A server without #137 sends this client the puppet's movement: it is left to it, as before.
+        UE_LOG(LogFortDisguise, Warning, TEXT("DisguiseView: %s is role %d here, not this player's autonomous proxy: it moves with the server's updates"), *Actor->GetName(), static_cast<int32_t>(Role));
     }
 
-    // A parked pawn: a hidden player pawn the player's player pawn disguise owns.
-    bool IsParkedPawn(const AActor* Actor)
+    // A prop's carrier (the engine's default pawn) shows its mesh to everyone but its owner, which is this player's
+    // pawn (#154): this player saw no prop.
+    if (IsA(Actor, ADefaultPawnType::StaticClass()) && ADefaultPawnType::HasMeshComponent())
     {
-        AActor* Owner = Actor ? Actor->GetOwner() : nullptr;
-        return IsDisguisedPawn(Actor) && Owner && Owner != Actor && IsA(Owner, APawn::StaticClass());
-    }
-
-    // A parked pawn played again (its player undisguised) collides again here.
-    void UnparkCollision(AActor* LocalPawn)
-    {
-        Parked.RemoveAll([LocalPawn](const TWeakObjectPtr<AActor>& Weak)
+        if (UObject* MeshComponent = static_cast<ADefaultPawnType*>(Actor)->MeshComponent)
         {
-            AActor* Pawn = Weak.Get();
-            if (!Pawn)
-            {
-                return true;
-            }
-            if (Pawn != LocalPawn && IsParkedPawn(Pawn))
-            {
-                return false;
-            }
-            Pawn->SetActorEnableCollision(true);
-            UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: %s is played again; it collides here again"), *Pawn->GetName());
+            static_cast<UPrimitiveComponentFunctions*>(MeshComponent)->SetOwnerNoSee(false);
+        }
+    }
+    MeasureOwnDisguise(true);
+}
+
+// A player pawn that is hidden: a disguised player's (the server hides it while the disguise shows).
+static bool IsDisguisedPawn(const AActor* Actor)
+{
+    return Actor && AFortPlayerPawn::StaticClass() && IsA(Actor, AFortPlayerPawn::StaticClass()) && Actor->bHidden;
+}
+
+// A parked pawn: a hidden player pawn the player's player pawn disguise owns.
+static bool IsParkedPawn(const AActor* Actor)
+{
+    AActor* Owner = Actor ? Actor->GetOwner() : nullptr;
+    return IsDisguisedPawn(Actor) && Owner && Owner != Actor && IsA(Owner, APawn::StaticClass());
+}
+
+// A parked pawn played again (its player undisguised) collides again here.
+static void UnparkCollision(AActor* LocalPawn)
+{
+    Parked.RemoveAll([LocalPawn](const TWeakObjectPtr<AActor>& Weak)
+    {
+        AActor* Pawn = Weak.Get();
+        if (!Pawn)
+        {
             return true;
-        });
-    }
+        }
+        if (Pawn != LocalPawn && IsParkedPawn(Pawn))
+        {
+            return false;
+        }
+        Pawn->SetActorEnableCollision(true);
+        UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: %s is played again; it collides here again"), *Pawn->GetName());
+        return true;
+    });
+}
+namespace
+{
 
     // A disguise is a puppet or a prop carrier (pawns the server spawns owned by the player's hidden pawn), or a prop
     // attached to that pawn (its weapon, hidden too, isn't one). On every client it loses its collision: the server's
@@ -3342,279 +3375,280 @@ namespace
         TWeakObjectPtr<AActor> Pawn;
         FVector Scale;
     };
-    TArray<FOtherScale> OtherScales;
+}
 
-    void NoteOtherScale(AActor* Pawn)
+static TArray<FOtherScale> OtherScales;
+
+static void NoteOtherScale(AActor* Pawn)
+{
+    OtherScales.RemoveAll([](const FOtherScale& Known) { return !Known.Pawn.IsValid(); });
+    const FVector Scale = Pawn->GetActorScale3D();
+    auto Known = OtherScales.FindByPredicate([Pawn](const FOtherScale& Entry) { return Entry.Pawn.Get() == Pawn; });
+    if (!Known)
     {
-        OtherScales.RemoveAll([](const FOtherScale& Known) { return !Known.Pawn.IsValid(); });
-        const FVector Scale = Pawn->GetActorScale3D();
-        auto Known = OtherScales.FindByPredicate([Pawn](const FOtherScale& Entry) { return Entry.Pawn.Get() == Pawn; });
-        if (!Known)
-        {
-            OtherScales.Add({ TWeakObjectPtr<AActor>(Pawn), FVector(1.0f, 1.0f, 1.0f) });
-            Known = &OtherScales.Last();
-        }
-        if (FMath::Abs(Scale.X - Known->Scale.X) > 0.01f || FMath::Abs(Scale.Y - Known->Scale.Y) > 0.01f || FMath::Abs(Scale.Z - Known->Scale.Z) > 0.01f)
-        {
-            Known->Scale = Scale;
-            UE_LOG(LogFortDisguise, Log, TEXT("ScaleView: %s (role %d) is at scale %g x %g x %g here"), *Pawn->GetName(), static_cast<int32_t>(Pawn->Role), Scale.X, Scale.Y, Scale.Z);
-        }
+        OtherScales.Add({ TWeakObjectPtr<AActor>(Pawn), FVector(1.0f, 1.0f, 1.0f) });
+        Known = &OtherScales.Last();
     }
-
-    void ScanDisguises(UWorld* World, APawn* LocalPawn)
+    if (FMath::Abs(Scale.X - Known->Scale.X) > 0.01f || FMath::Abs(Scale.Y - Known->Scale.Y) > 0.01f || FMath::Abs(Scale.Z - Known->Scale.Z) > 0.01f)
     {
-        Quieted.RemoveAll([](const TWeakObjectPtr<AActor>& Actor) { return !Actor.IsValid(); });
-        AActor* OwnFound = nullptr;
-        const auto Consider = [&OwnFound, LocalPawn](AActor* Actor, AActor* Owner)
-        {
-            const bool bKnown = Quieted.ContainsByPredicate([Actor](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Actor; });
-            if (!bKnown)
-            {
-                Actor->SetActorEnableCollision(false);
-                Quieted.Emplace(Actor);
-                UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: %s is %s's disguise; no collision here"), *Actor->GetName(), *Owner->GetName());
-            }
-            if (LocalPawn && Owner == static_cast<AActor*>(LocalPawn) && (!OwnFound || IsA(Actor, APawn::StaticClass())))
-            {
-                OwnFound = Actor;
-            }
-            // Another player's puppet: carried on their pawn here (FollowOtherPuppets).
-            else if (Owner != static_cast<AActor*>(LocalPawn) && IsA(Actor, ACharacter::StaticClass()) && static_cast<ENetRole>(Actor->Role) == ROLE_SimulatedProxy
-                && !OtherPuppets.ContainsByPredicate([Actor](const FOtherPuppet& Known) { return Known.Puppet.Get() == Actor; }))
-            {
-                FOtherPuppet& Other = OtherPuppets[OtherPuppets.Emplace()];
-                Other.Puppet = TWeakObjectPtr<AActor>(Actor);
-                Other.Pawn = TWeakObjectPtr<APawn>(static_cast<APawn*>(Owner));
-                Other.HalfHeight = HalfHeightOf(Actor);
-            }
-        };
-
-        const TArray<AActor*> Pawns = UGameplayStatics::GetAllActorsOfClass(World, APawn::StaticClass());
-        for (int32_t Index = 0; Index < Pawns.Num(); ++Index)
-        {
-            AActor* Pawn = Pawns[Index];
-            AActor* Owner = Pawn ? Pawn->GetOwner() : nullptr;
-            if (Pawn && Pawn != static_cast<AActor*>(LocalPawn))
-            {
-                NoteOtherScale(Pawn);
-            }
-            // The pawn a player pawn disguise parks follows it on the server, without collision there; here it stood in
-            // the disguise's way.
-            if (Pawn && Pawn != static_cast<AActor*>(LocalPawn) && IsParkedPawn(Pawn))
-            {
-                if (!Parked.ContainsByPredicate([Pawn](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Pawn; }))
-                {
-                    Pawn->SetActorEnableCollision(false);
-                    Parked.Emplace(Pawn);
-                    UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: %s waits parked under %s, its player's disguise; no collision here"), *Pawn->GetName(), *Owner->GetName());
-                }
-                continue;
-            }
-            if (Owner && Owner != Pawn && IsDisguisedPawn(Owner))
-            {
-                Consider(Pawn, Owner);
-            }
-            if (!IsDisguisedPawn(Pawn) || !AActorAttachments::StaticClass())
-            {
-                continue;
-            }
-            const TArray<AActor*> Attached = reinterpret_cast<AActorAttachments*>(Pawn)->GetAttachedActors();
-            for (int32_t AttachedIndex = 0; AttachedIndex < Attached.Num(); ++AttachedIndex)
-            {
-                AActor* Child = Attached[AttachedIndex];
-                if (Child && Child->GetOwner() == Pawn && !Child->bHidden && !IsA(Child, APawn::StaticClass()) && !IsA(Child, AFortWeapon::StaticClass()))
-                {
-                    Consider(Child, Pawn);
-                }
-            }
-        }
-
-        if (OwnFound != Own.Actor.Get())
-        {
-            SetOwnDisguise(OwnFound, OwnFound ? LocalPawn : nullptr);
-        }
-        else if (OwnFound)
-        {
-            MeasureOwnDisguise(false);
-        }
+        Known->Scale = Scale;
+        UE_LOG(LogFortDisguise, Log, TEXT("ScaleView: %s (role %d) is at scale %g x %g x %g here"), *Pawn->GetName(), static_cast<int32_t>(Pawn->Role), Scale.X, Scale.Y, Scale.Z);
     }
+}
 
-    // Another player's puppet rides on their hidden pawn, which this client moves smoothly, with collision, as it moves
-    // any other player's (#154). A server with #154 attaches it to the pawn and sends that instead of its movement; this
-    // client keeps it there: its character movement, which would move it on from the last update on its own (and,
-    // without collision, through the floor), stops, and it gets the pawn's velocity and movement mode for its animation
-    // Blueprint. A puppet the server doesn't attach is left to the server's updates, as before.
-    void FollowOtherPuppets()
+static void ScanDisguises(UWorld* World, APawn* LocalPawn)
+{
+    Quieted.RemoveAll([](const TWeakObjectPtr<AActor>& Actor) { return !Actor.IsValid(); });
+    AActor* OwnFound = nullptr;
+    const auto Consider = [&OwnFound, LocalPawn](AActor* Actor, AActor* Owner)
     {
-        OtherPuppets.RemoveAll([](const FOtherPuppet& Other) { return !Other.Puppet.IsValid() || !Other.Pawn.IsValid(); });
-        for (FOtherPuppet& Other : OtherPuppets)
+        const bool bKnown = Quieted.ContainsByPredicate([Actor](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Actor; });
+        if (!bKnown)
         {
-            AActor* Puppet = Other.Puppet.Get();
-            APawn* Pawn = Other.Pawn.Get();
-            USceneComponent* Root = Puppet->GetRootComponent();
-            if (!Root || !Pawn->GetRootComponent() || static_cast<USceneComponent*>(Root->AttachParent) != Pawn->GetRootComponent())
+            Actor->SetActorEnableCollision(false);
+            Quieted.Emplace(Actor);
+            UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: %s is %s's disguise; no collision here"), *Actor->GetName(), *Owner->GetName());
+        }
+        if (LocalPawn && Owner == static_cast<AActor*>(LocalPawn) && (!OwnFound || IsA(Actor, APawn::StaticClass())))
+        {
+            OwnFound = Actor;
+        }
+        // Another player's puppet: carried on their pawn here (FollowOtherPuppets).
+        else if (Owner != static_cast<AActor*>(LocalPawn) && IsA(Actor, ACharacter::StaticClass()) && static_cast<ENetRole>(Actor->Role) == ROLE_SimulatedProxy
+            && !OtherPuppets.ContainsByPredicate([Actor](const FOtherPuppet& Known) { return Known.Puppet.Get() == Actor; }))
+        {
+            FOtherPuppet& Other = OtherPuppets[OtherPuppets.Emplace()];
+            Other.Puppet = TWeakObjectPtr<AActor>(Actor);
+            Other.Pawn = TWeakObjectPtr<APawn>(static_cast<APawn*>(Owner));
+            Other.HalfHeight = HalfHeightOf(Actor);
+        }
+    };
+
+    const TArray<AActor*> Pawns = UGameplayStatics::GetAllActorsOfClass(World, APawn::StaticClass());
+    for (int32_t Index = 0; Index < Pawns.Num(); ++Index)
+    {
+        AActor* Pawn = Pawns[Index];
+        AActor* Owner = Pawn ? Pawn->GetOwner() : nullptr;
+        if (Pawn && Pawn != static_cast<AActor*>(LocalPawn))
+        {
+            NoteOtherScale(Pawn);
+        }
+        // The pawn a player pawn disguise parks follows it on the server, without collision there; here it stood in
+        // the disguise's way.
+        if (Pawn && Pawn != static_cast<AActor*>(LocalPawn) && IsParkedPawn(Pawn))
+        {
+            if (!Parked.ContainsByPredicate([Pawn](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Pawn; }))
             {
-                continue;
+                Pawn->SetActorEnableCollision(false);
+                Parked.Emplace(Pawn);
+                UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: %s waits parked under %s, its player's disguise; no collision here"), *Pawn->GetName(), *Owner->GetName());
             }
-            UCharacterMovementComponent* PuppetMovement = MovementOf(static_cast<APawn*>(Puppet));
-            if (!Other.bMovementStopped && PuppetMovement)
+            continue;
+        }
+        if (Owner && Owner != Pawn && IsDisguisedPawn(Owner))
+        {
+            Consider(Pawn, Owner);
+        }
+        if (!IsDisguisedPawn(Pawn) || !AActorAttachments::StaticClass())
+        {
+            continue;
+        }
+        const TArray<AActor*> Attached = reinterpret_cast<AActorAttachments*>(Pawn)->GetAttachedActors();
+        for (int32_t AttachedIndex = 0; AttachedIndex < Attached.Num(); ++AttachedIndex)
+        {
+            AActor* Child = Attached[AttachedIndex];
+            if (Child && Child->GetOwner() == Pawn && !Child->bHidden && !IsA(Child, APawn::StaticClass()) && !IsA(Child, AFortWeapon::StaticClass()))
             {
-                Other.bMovementStopped = reinterpret_cast<UActorComponentFunctions*>(PuppetMovement)->SetComponentTickEnabled(false);
-                UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: %s rides on %s here"), *Puppet->GetName(), *Pawn->GetName());
-            }
-            const FVector Relative(0.0f, 0.0f, Other.HalfHeight - HalfHeightOf(Pawn));
-            if (FVector::DistSquared(static_cast<FVector>(Root->RelativeLocation), Relative) > 0.25f)
-            {
-                reinterpret_cast<USceneComponentFunctions*>(Root)->SetRelativeLocationAndRotation(Relative, FRotator());
-            }
-            UCharacterMovementComponent* PawnMovement = MovementOf(Pawn);
-            if (PuppetMovement && PawnMovement)
-            {
-                PuppetMovement->Velocity = PawnMovement->Velocity;
-                const uint8_t Mode = static_cast<uint8_t>(PawnMovement->MovementMode) == MOVE_Falling ? MOVE_Falling : MOVE_Walking;
-                if (static_cast<uint8_t>(PuppetMovement->MovementMode) != Mode)
-                {
-                    PuppetMovement->SetMovementMode(Mode);
-                }
+                Consider(Child, Pawn);
             }
         }
     }
 
-    // The puppet sits on the player's pawn: attached to it here, so it moves in the same frame the pawn does, its feet
-    // on the pawn's, facing the way the player looks, at the pawn's velocity and falling when it falls (the puppet's
-    // animations play from those). The server sends this client none of the puppet's movement to fight it.
-    void FollowPawn(APlayerController* PlayerController, APawn* Pawn, AActor* Puppet)
+    if (OwnFound != Own.Actor.Get())
     {
+        SetOwnDisguise(OwnFound, OwnFound ? LocalPawn : nullptr);
+    }
+    else if (OwnFound)
+    {
+        MeasureOwnDisguise(false);
+    }
+}
+
+// Another player's puppet rides on their hidden pawn, which this client moves smoothly, with collision, as it moves
+// any other player's (#154). A server with #154 attaches it to the pawn and sends that instead of its movement; this
+// client keeps it there: its character movement, which would move it on from the last update on its own (and,
+// without collision, through the floor), stops, and it gets the pawn's velocity and movement mode for its animation
+// Blueprint. A puppet the server doesn't attach is left to the server's updates, as before.
+static void FollowOtherPuppets()
+{
+    OtherPuppets.RemoveAll([](const FOtherPuppet& Other) { return !Other.Puppet.IsValid() || !Other.Pawn.IsValid(); });
+    for (FOtherPuppet& Other : OtherPuppets)
+    {
+        AActor* Puppet = Other.Puppet.Get();
+        APawn* Pawn = Other.Pawn.Get();
+        USceneComponent* Root = Puppet->GetRootComponent();
+        if (!Root || !Pawn->GetRootComponent() || static_cast<USceneComponent*>(Root->AttachParent) != Pawn->GetRootComponent())
+        {
+            continue;
+        }
         UCharacterMovementComponent* PuppetMovement = MovementOf(static_cast<APawn*>(Puppet));
-        if (!Own.bAttached)
+        if (!Other.bMovementStopped && PuppetMovement)
         {
-            if (PuppetMovement)
-            {
-                PuppetMovement->bRunPhysicsWithNoController = false;
-            }
-            Puppet->AttachToActor(Pawn, EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget, EAttachmentRule::KeepWorld);
-            Own.bAttached = true;
+            Other.bMovementStopped = reinterpret_cast<UActorComponentFunctions*>(PuppetMovement)->SetComponentTickEnabled(false);
+            UE_LOG(LogFortDisguise, Log, TEXT("DisguiseView: %s rides on %s here"), *Puppet->GetName(), *Pawn->GetName());
         }
-
-        const float RelativeZ = Own.PuppetHalfHeight - HalfHeightOf(Pawn);
-        const float RelativeYaw = NormalizeRotatorAxis(FacingYaw(PlayerController, Pawn) - Pawn->GetActorRotation().Yaw);
-        if (USceneComponent* Root = Puppet->GetRootComponent())
+        const FVector Relative(0.0f, 0.0f, Other.HalfHeight - HalfHeightOf(Pawn));
+        if (FVector::DistSquared(static_cast<FVector>(Root->RelativeLocation), Relative) > 0.25f)
         {
-            reinterpret_cast<USceneComponentFunctions*>(Root)->SetRelativeLocationAndRotation(FVector(0.0f, 0.0f, RelativeZ), FRotator(0.0f, RelativeYaw, 0.0f));
+            reinterpret_cast<USceneComponentFunctions*>(Root)->SetRelativeLocationAndRotation(Relative, FRotator());
         }
-
-        UCharacterMovementComponent* OwnMovement = MovementOf(Pawn);
-        if (PuppetMovement && OwnMovement)
+        UCharacterMovementComponent* PawnMovement = MovementOf(Pawn);
+        if (PuppetMovement && PawnMovement)
         {
-            PuppetMovement->Velocity = OwnMovement->Velocity;
-            const uint8_t Mode = static_cast<uint8_t>(OwnMovement->MovementMode) == MOVE_Falling ? MOVE_Falling : MOVE_Walking;
+            PuppetMovement->Velocity = PawnMovement->Velocity;
+            const uint8_t Mode = static_cast<uint8_t>(PawnMovement->MovementMode) == MOVE_Falling ? MOVE_Falling : MOVE_Walking;
             if (static_cast<uint8_t>(PuppetMovement->MovementMode) != Mode)
             {
                 PuppetMovement->SetMovementMode(Mode);
             }
         }
     }
+}
 
-    void ShowOwnDisguise(AActor* Actor)
+// The puppet sits on the player's pawn: attached to it here, so it moves in the same frame the pawn does, its feet
+// on the pawn's, facing the way the player looks, at the pawn's velocity and falling when it falls (the puppet's
+// animations play from those). The server sends this client none of the puppet's movement to fight it.
+static void FollowPawn(APlayerController* PlayerController, APawn* Pawn, AActor* Puppet)
+{
+    UCharacterMovementComponent* PuppetMovement = MovementOf(static_cast<APawn*>(Puppet));
+    if (!Own.bAttached)
     {
-        const bool bHide = DisguiseView == EDisguiseView::Hide;
-        if (bHide != Own.bHiddenHere)
+        if (PuppetMovement)
         {
-            Actor->SetActorHiddenInGame(bHide);
-            Own.bHiddenHere = bHide;
+            PuppetMovement->bRunPhysicsWithNoController = false;
         }
+        Puppet->AttachToActor(Pawn, EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget, EAttachmentRule::KeepWorld);
+        Own.bAttached = true;
     }
 
-    // The camera at the player's pawn's scale ("cheat setscale", #185), and pulled back and up for their disguise on top
-    // ("cheat disguiseview back"), measured from the scaled pawn, so both together fit in the view; neither puts it back.
-    void UpdateCamera(APlayerController* PlayerController, AActor* Disguise)
+    const float RelativeZ = Own.PuppetHalfHeight - HalfHeightOf(Pawn);
+    const float RelativeYaw = NormalizeRotatorAxis(FacingYaw(PlayerController, Pawn) - Pawn->GetActorRotation().Yaw);
+    if (USceneComponent* Root = Puppet->GetRootComponent())
     {
-        const bool bDisguiseBack = Disguise && DisguiseView == EDisguiseView::Back;
-        const float Back = bDisguiseBack ? ChosenBack.Get(Own.Back) : 0.0f;
-        const float Up = bDisguiseBack ? ChosenUp.Get(Own.Up) : 0.0f;
-        if (PlayerController && (Back > 0.0f || Up > 0.0f || !IsUnscaled(OwnScale)))
-        {
-            ApplyCamera(PlayerController, Back, Up, OwnScale);
-        }
-        else if (CameraAdjustments.Num() > 0)
-        {
-            RestoreCamera();
-        }
+        reinterpret_cast<USceneComponentFunctions*>(Root)->SetRelativeLocationAndRotation(FVector(0.0f, 0.0f, RelativeZ), FRotator(0.0f, RelativeYaw, 0.0f));
     }
 
-    APlayerController* LocalPlayerController(UWorld* World)
+    UCharacterMovementComponent* OwnMovement = MovementOf(Pawn);
+    if (PuppetMovement && OwnMovement)
     {
-        UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
-        const TArray<ULocalPlayer*>* LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
-        ULocalPlayer* Player = LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
-        return Player ? static_cast<APlayerController*>(Player->PlayerController) : nullptr;
+        PuppetMovement->Velocity = OwnMovement->Velocity;
+        const uint8_t Mode = static_cast<uint8_t>(OwnMovement->MovementMode) == MOVE_Falling ? MOVE_Falling : MOVE_Walking;
+        if (static_cast<uint8_t>(PuppetMovement->MovementMode) != Mode)
+        {
+            PuppetMovement->SetMovementMode(Mode);
+        }
+    }
+}
+
+static void ShowOwnDisguise(AActor* Actor)
+{
+    const bool bHide = DisguiseView == EDisguiseView::Hide;
+    if (bHide != Own.bHiddenHere)
+    {
+        Actor->SetActorHiddenInGame(bHide);
+        Own.bHiddenHere = bHide;
+    }
+}
+
+// The camera at the player's pawn's scale ("cheat setscale", #185), and pulled back and up for their disguise on top
+// ("cheat disguiseview back"), measured from the scaled pawn, so both together fit in the view; neither puts it back.
+static void UpdateCamera(APlayerController* PlayerController, AActor* Disguise)
+{
+    const bool bDisguiseBack = Disguise && DisguiseView == EDisguiseView::Back;
+    const float Back = bDisguiseBack ? ChosenBack.Get(Own.Back) : 0.0f;
+    const float Up = bDisguiseBack ? ChosenUp.Get(Own.Up) : 0.0f;
+    if (PlayerController && (Back > 0.0f || Up > 0.0f || !IsUnscaled(OwnScale)))
+    {
+        ApplyCamera(PlayerController, Back, Up, OwnScale);
+    }
+    else if (CameraAdjustments.Num() > 0)
+    {
+        RestoreCamera();
+    }
+}
+
+static APlayerController* LocalPlayerController(UWorld* World)
+{
+    UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
+    const TArray<ULocalPlayer*>* LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
+    ULocalPlayer* Player = LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
+    return Player ? static_cast<APlayerController*>(Player->PlayerController) : nullptr;
+}
+
+// Every frame on the game thread, before the world ticks: a scan for disguises four times a second, and the player's
+// own one followed every frame.
+static void TickDisguiseView()
+{
+    UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
+    APlayerController* PlayerController = LocalPlayerController(World);
+    APawn* LocalPawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+    // Only a client of a server: its own pawn is its autonomous proxy.
+    if (LocalPawn && static_cast<ENetRole>(LocalPawn->Role) != ROLE_AutonomousProxy)
+    {
+        LocalPawn = nullptr;
     }
 
-    // Every frame on the game thread, before the world ticks: a scan for disguises four times a second, and the player's
-    // own one followed every frame.
-    void TickDisguiseView()
+    // A parked pawn played again collides again, the player's own from its first frame.
+    const ULONGLONG Now = GetTickCount64();
+    AActor* Played = PlayerController ? static_cast<AActor*>(PlayerController->GetPawn()) : nullptr;
+    const bool bOwnParked = Played && Parked.ContainsByPredicate([Played](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Played; });
+    if (Parked.Num() > 0 && (bOwnParked || Now >= NextScan))
     {
-        UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
-        APlayerController* PlayerController = LocalPlayerController(World);
-        APawn* LocalPawn = PlayerController ? PlayerController->GetPawn() : nullptr;
-        // Only a client of a server: its own pawn is its autonomous proxy.
-        if (LocalPawn && static_cast<ENetRole>(LocalPawn->Role) != ROLE_AutonomousProxy)
-        {
-            LocalPawn = nullptr;
-        }
-
-        // A parked pawn played again collides again, the player's own from its first frame.
-        const ULONGLONG Now = GetTickCount64();
-        AActor* Played = PlayerController ? static_cast<AActor*>(PlayerController->GetPawn()) : nullptr;
-        const bool bOwnParked = Played && Parked.ContainsByPredicate([Played](const TWeakObjectPtr<AActor>& Known) { return Known.Get() == Played; });
-        if (Parked.Num() > 0 && (bOwnParked || Now >= NextScan))
-        {
-            UnparkCollision(Played);
-        }
-
-        // Without a pawn of its own too (dead, spectating), for the other players' disguises.
-        if (World && PlayerController && static_cast<ENetRole>(PlayerController->Role) == ROLE_AutonomousProxy && Now >= NextScan)
-        {
-            NextScan = Now + ScanMs;
-            ScanDisguises(World, LocalPawn);
-            const FVector Scale = LocalPawn ? LocalPawn->GetActorScale3D() : FVector(1.0f, 1.0f, 1.0f);
-            if (FMath::Abs(Scale.X - OwnScale.X) > 0.01f || FMath::Abs(Scale.Y - OwnScale.Y) > 0.01f || FMath::Abs(Scale.Z - OwnScale.Z) > 0.01f)
-            {
-                OwnScale = Scale;
-                UE_LOG(LogFortDisguise, Log, TEXT("ScaleView: your pawn is at scale %g x %g x %g: the camera %s"), Scale.X, Scale.Y, Scale.Z,
-                    IsUnscaled(Scale) ? TEXT("is where it was") : TEXT("moves with it"));
-            }
-        }
-        else if (!LocalPawn)
-        {
-            OwnScale = FVector(1.0f, 1.0f, 1.0f);
-        }
-        if (OtherPuppets.Num() > 0)
-        {
-            FollowOtherPuppets();
-        }
-
-        AActor* Actor = Own.Actor.Get();
-        if (Actor && (!LocalPawn || Own.Pawn.Get() != LocalPawn))
-        {
-            SetOwnDisguise(nullptr, nullptr);
-            Actor = nullptr;
-        }
-        else if (!Actor && Own.Pawn.IsValid())
-        {
-            SetOwnDisguise(nullptr, nullptr);
-        }
-        if (Actor)
-        {
-            if (Own.bPuppet)
-            {
-                FollowPawn(PlayerController, LocalPawn, Actor);
-            }
-            ShowOwnDisguise(Actor);
-        }
-        UpdateCamera(PlayerController, Actor);
-        GameThread::Enqueue(&TickDisguiseView);
+        UnparkCollision(Played);
     }
+
+    // Without a pawn of its own too (dead, spectating), for the other players' disguises.
+    if (World && PlayerController && static_cast<ENetRole>(PlayerController->Role) == ROLE_AutonomousProxy && Now >= NextScan)
+    {
+        NextScan = Now + ScanMs;
+        ScanDisguises(World, LocalPawn);
+        const FVector Scale = LocalPawn ? LocalPawn->GetActorScale3D() : FVector(1.0f, 1.0f, 1.0f);
+        if (FMath::Abs(Scale.X - OwnScale.X) > 0.01f || FMath::Abs(Scale.Y - OwnScale.Y) > 0.01f || FMath::Abs(Scale.Z - OwnScale.Z) > 0.01f)
+        {
+            OwnScale = Scale;
+            UE_LOG(LogFortDisguise, Log, TEXT("ScaleView: your pawn is at scale %g x %g x %g: the camera %s"), Scale.X, Scale.Y, Scale.Z,
+                IsUnscaled(Scale) ? TEXT("is where it was") : TEXT("moves with it"));
+        }
+    }
+    else if (!LocalPawn)
+    {
+        OwnScale = FVector(1.0f, 1.0f, 1.0f);
+    }
+    if (OtherPuppets.Num() > 0)
+    {
+        FollowOtherPuppets();
+    }
+
+    AActor* Actor = Own.Actor.Get();
+    if (Actor && (!LocalPawn || Own.Pawn.Get() != LocalPawn))
+    {
+        SetOwnDisguise(nullptr, nullptr);
+        Actor = nullptr;
+    }
+    else if (!Actor && Own.Pawn.IsValid())
+    {
+        SetOwnDisguise(nullptr, nullptr);
+    }
+    if (Actor)
+    {
+        if (Own.bPuppet)
+        {
+            FollowPawn(PlayerController, LocalPawn, Actor);
+        }
+        ShowOwnDisguise(Actor);
+    }
+    UpdateCamera(PlayerController, Actor);
+    GameThread::Enqueue(&TickDisguiseView);
 }
 #endif
 

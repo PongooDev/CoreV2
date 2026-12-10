@@ -22620,7 +22620,14 @@ bool Finder::ResolveBuildingRestorationLive(ptrdiff_t EditingPlayerOffset)
     {
         SilentDieCalls = Finder::DecodedDirectCalls(SilentDieEntry);
     }
-    const uintptr_t TagsGetter = SilentDieCalls.size() == 1 ? SilentDieCalls.front().second : 0;
+    uintptr_t TagsGetter = SilentDieCalls.size() == 1 ? SilentDieCalls.front().second : 0;
+    // 12.21 (CL-12353830, 0x1AD0870) picks one of two tags by its new bool and fetches the singleton on each path:
+    // call 0x1D8FBF0; mov rdx, [rax+448h] / call 0x1D8FBF0; mov rdx, [rax+420h]. Calls that all reach one function count.
+    if (!TagsGetter && SilentDieCalls.size() > 1
+        && std::all_of(SilentDieCalls.begin(), SilentDieCalls.end(), [&SilentDieCalls](const std::pair<uintptr_t, uintptr_t>& Call) { return Call.second == SilentDieCalls.front().second; }))
+    {
+        TagsGetter = SilentDieCalls.front().second;
+    }
 
     // The place function first asks whether the pawn may build: it fetches the same singleton, then
     // lea rdx, [rax+Tag]; call [vtable+CanPerformAction] (1.8.1 +0x2C8, 1.8 +0x2C0), and the tag there is

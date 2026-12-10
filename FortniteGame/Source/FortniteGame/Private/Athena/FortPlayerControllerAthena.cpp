@@ -39,6 +39,9 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Templates/Tuple.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 bool AFortPlayerControllerAthena::PlaysBattleRoyaleHeroes()
@@ -701,7 +704,7 @@ void AFortPlayerControllerAthena::PawnPendingDestroyRemovalCall(AFortGameModeAth
     {
         return;
     }
-    Log::Info(L"PawnPendingDestroy: {}'s pawn is destroyed without dying, the player is out of the match", *PlayerController->GetName());
+    UE_LOG(LogFortPlayerController, Log, TEXT("PawnPendingDestroy: %s's pawn is destroyed without dying, the player is out of the match"), *PlayerController->GetName());
     // 9.00's own arguments (CL-6337466 0x1089E43): nobody's kill, FallDamage, and the win check runs.
     Natives::AFortGameModeAthena_RemoveFromAlivePlayers(GameMode, PlayerController, nullptr, nullptr, nullptr, EDeathCause::GetFallDamage(), false);
 #endif
@@ -719,7 +722,7 @@ void AFortPlayerControllerAthena::HookCallSites()
     if (FindStaticFunction_ClientSendMatchStatsForPlayer())
     {
         Finder::ResolveMatchStatsLive();
-        Log::Info(L"Battle Royale: the end-of-match screen takes FAthenaMatchStats ({}{}), the match report {}, the player state {}", FAthenaMatchStats::IsReflected() ? L"reflected" : L"not reflected",
+        UE_LOG(LogFortPlayerController, Log, TEXT("Battle Royale: the end-of-match screen takes FAthenaMatchStats (%s%s), the match report %s, the player state %s"), FAthenaMatchStats::IsReflected() ? L"reflected" : L"not reflected",
             FAthenaMatchStats::HasStatSlots() ? L", 21.40's Stats slots and WeaponStats" : L"", UAthenaPlayerMatchReport::HasStats() && HasMatchReport() ? L"holds them" : L"is missing",
             AFortPlayerStateAthena::HasDownScore() ? L"has DownScore" : L"has no DownScore");
     }
@@ -939,7 +942,7 @@ void AFortPlayerControllerAthena::HookPlayerStateRpcVTables()
         const int32_t Index = Finder::ImplementationIndex(Function);
         if (Index < 0)
         {
-            Log::Error(L"Finder: {} slot not found", Name);
+            UE_LOG(LogFortPlayerController, Error, TEXT("Finder: %s slot not found"), Name);
             continue;
         }
 
@@ -957,11 +960,11 @@ void AFortPlayerControllerAthena::HookPlayerStateRpcVTables()
         }
         if (Swapped > 0)
         {
-            Log::Info(L"Finder: {} (slot 0x{:X}) is stripped, restored in {} controller classes", Name, Index, Swapped);
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: %s (slot 0x%X) is stripped, restored in %d controller classes"), Name, Index, Swapped);
         }
         else
         {
-            Log::Info(L"Finder: {} (slot 0x{:X}) is native in this build", Name, Index);
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: %s (slot 0x%X) is native in this build"), Name, Index);
         }
     }
 #endif

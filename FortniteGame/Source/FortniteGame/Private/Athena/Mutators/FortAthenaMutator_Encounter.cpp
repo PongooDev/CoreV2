@@ -12,6 +12,9 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortMutatorEncounter, Log, All);
 
 void AFortAthenaMutator_Encounter::HandleAISpawned(UFortAIEncounterInfo* Encounter, AFortAIPawn* SpawnedEnemy)
@@ -78,7 +81,7 @@ void AFortAthenaMutator_Encounter::HookNatives()
         const bool bStripped = NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5));
         if (Function)
         {
-            Log::Info(L"{} AFortAthenaMutator_Encounter::{}{}", bStripped ? L"Hook" : L"Finder:", Name, bStripped ? L": native" : L" is native in this build");
+            UE_LOG(LogFort, Log, TEXT("%s AFortAthenaMutator_Encounter::%s%s"), bStripped ? L"Hook" : L"Finder:", Name, bStripped ? L": native" : L" is native in this build");
         }
         return bStripped;
     };

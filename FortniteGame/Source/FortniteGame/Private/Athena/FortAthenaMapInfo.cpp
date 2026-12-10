@@ -17,6 +17,10 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cmath>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // The world whose placed vending machines SpawnVendingMachines set up: the machines it brings in later get theirs as
 // they begin play (SetUpLateVendingMachine).
@@ -143,7 +147,7 @@ void AFortAthenaMapInfo::SpawnLlamas()
     UClass* Llama = static_cast<UClass*>(LlamaClass);
     if (!Llama)
     {
-        Log::Info(L"Battle Royale: the map info has no llama class, no Supply Llamas");
+        UE_LOG(LogFort, Log, TEXT("Battle Royale: the map info has no llama class, no Supply Llamas"));
         return;
     }
 
@@ -168,7 +172,7 @@ void AFortAthenaMapInfo::SpawnLlamas()
     }
     if (Radius <= 0.0f)
     {
-        Log::Error(L"Battle Royale: the map info has no drop volume or drop zone, no Supply Llamas");
+        UE_LOG(LogFort, Error, TEXT("Battle Royale: the map info has no drop volume or drop zone, no Supply Llamas"));
         return;
     }
 
@@ -205,9 +209,9 @@ void AFortAthenaMapInfo::SpawnLlamas()
         }
         ++Spawned;
         const FVector Placed = SupplyDrop->GetTransform().GetLocation();
-        Log::Info(L"Battle Royale: Supply Llama {} at ({:.0f}, {:.0f}, {:.0f})", *GetNameSafe(SupplyDrop), Placed.X, Placed.Y, Placed.Z);
+        UE_LOG(LogFort, Log, TEXT("Battle Royale: Supply Llama %s at (%.0f, %.0f, %.0f)"), *GetNameSafe(SupplyDrop), Placed.X, Placed.Y, Placed.Z);
     }
-    Log::Info(L"Battle Royale: {} of {} Supply Llamas spawned (quantity {}-{}), {} points off open ground picked again{}", Spawned, Quantity, QuantityMin, QuantityMax, Repicked,
+    UE_LOG(LogFort, Log, TEXT("Battle Royale: %d of %d Supply Llamas spawned (quantity %d-%d), %d points off open ground picked again%s"), Spawned, Quantity, QuantityMin, QuantityMax, Repicked,
         *(Natives::AFortAthenaMapInfo_SpawnSupplyDropAtLocationTakesHeights ? FString::Printf(L", traced from Z %.0f to %.0f", TraceStartZ, TraceEndZ) : FString()));
 #endif
 }
@@ -256,7 +260,7 @@ void AFortAthenaMapInfo::SpawnVendingMachines()
         ++ByRarity[FMath::Clamp<int32_t>(Machine->StartingGoalLevel, 0, RarityCount - 1)];
     }
     VendingWorld = World;
-    Log::Info(L"Battle Royale: {} of {} vending machines spawn ({} Common, {} Uncommon, {} Rare, {} Epic, {} Legendary), {} destroyed",
+    UE_LOG(LogFort, Log, TEXT("Battle Royale: %d of %d vending machines spawn (%d Common, %d Uncommon, %d Rare, %d Epic, %d Legendary), %d destroyed"),
         Placed - Destroyed, Placed, ByRarity[0], ByRarity[1], ByRarity[2], ByRarity[3], ByRarity[4], Destroyed);
 #endif
 }
@@ -333,13 +337,13 @@ void AFortAthenaMapInfo::SetUpLateVendingMachine(ABuildingItemCollectorActor* Ma
     if ((!Row || !Row->bUseOverrideRarity) && !MapInfo->HasVendingMachineRarity())
     {
         Machine->K2_DestroyActor();
-        Log::Info(L"Battle Royale: vending machine {} began play after the others were set up, and the weights give no rarity: destroyed", *Machine->GetName());
+        UE_LOG(LogFort, Log, TEXT("Battle Royale: vending machine %s began play after the others were set up, and the weights give no rarity: destroyed"), *Machine->GetName());
         return;
     }
     Machine->StartingGoalLevel = MapInfo->RollVendingMachineLevel(false) - 1;
     Machine->FinishItemSelectionSetup();
     Machine->ForceNetUpdate();
-    Log::Info(L"Battle Royale: vending machine {} began play after the others were set up (its level streamed in), rarity {}", *Machine->GetName(),
+    UE_LOG(LogFort, Log, TEXT("Battle Royale: vending machine %s began play after the others were set up (its level streamed in), rarity %d"), *Machine->GetName(),
         static_cast<int32_t>(Machine->StartingGoalLevel));
 #endif
 }

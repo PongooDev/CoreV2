@@ -57,6 +57,9 @@
 #include <utility>
 #include <vector>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreative)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreativeInventory, Log, All);
 
 static FString PlayerNameOf(AFortPlayerControllerAthena* Controller)
@@ -97,13 +100,13 @@ static void RestoreImplementation(UFunction* Function, void* Replacement, const 
     void** DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
     if (!DefaultVTable)
     {
-        Log::Error(L"Finder: AFortPlayerControllerAthena::{}_Implementation slot not found", Name);
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortPlayerControllerAthena::%s_Implementation slot not found"), Name);
         return;
     }
     void* const Stub = DefaultVTable[Index];
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Stub)))
     {
-        Log::Info(L"Finder: AFortPlayerControllerAthena::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::%s_Implementation (slot 0x%X) is native in this build"), Name, Index);
         return;
     }
     SwapStubInSubclasses(Index, Stub, Replacement, FString::Printf(L"AFortPlayerControllerAthena::%s_Implementation", Name));
@@ -394,10 +397,10 @@ static void ResolveIslandLoad()
     }
 
     const auto Address = [](const void* Function) { return Function ? reinterpret_cast<uintptr_t>(Function) - Finder::ImageBase() : 0; };
-    Log::Info(L"Finder: Creative's island load: AFortVolume::GetTaskQueue 0x{:X}, UAsyncTaskQueue::Add 0x{:X}{}, its start 0x{:X} (ExecuteNextTask 0x{:X}), the volume's clear 0x{:X}, "
-        L"UFortLevelSaveComponent::LoadPlaysetAsync 0x{:X}{}, UPlaysetLevelStreamComponent::LoadPlaysetAsyncNoCallback 0x{:X} and UnloadPlaysetAsyncNoCallback 0x{:X}, "
-        L"UFortLevelSaveComponent::ResetLevelRecord 0x{:X} (slot 0x{:X}), ULevelSaveRecord's end of a read 0x{:X}; "
-        L"the load's apply step ApplySaveToWorldAsync 0x{:X}, OnPlotLoadComplete 0x{:X} and the start with completion 0x{:X}{}",
+    UE_LOG(LogFortCreative, Log, TEXT("Finder: Creative's island load: AFortVolume::GetTaskQueue 0x%llX, UAsyncTaskQueue::Add 0x%llX%s, its start 0x%llX (ExecuteNextTask 0x%llX), the volume's clear 0x%llX, ")
+        TEXT("UFortLevelSaveComponent::LoadPlaysetAsync 0x%llX%s, UPlaysetLevelStreamComponent::LoadPlaysetAsyncNoCallback 0x%llX and UnloadPlaysetAsyncNoCallback 0x%llX, ")
+        TEXT("UFortLevelSaveComponent::ResetLevelRecord 0x%llX (slot 0x%X), ULevelSaveRecord's end of a read 0x%llX; ")
+        TEXT("the load's apply step ApplySaveToWorldAsync 0x%llX, OnPlotLoadComplete 0x%llX and the start with completion 0x%llX%s"),
         Address(reinterpret_cast<const void*>(Natives::AFortVolume_GetTaskQueue)), Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_Add)),
         Natives::UAsyncTaskQueue_AddTakesOwner ? L"" : L" (the step's delegate alone)",
         Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_Start)), ExecuteNextTask ? ExecuteNextTask - Finder::ImageBase() : 0,
@@ -415,7 +418,7 @@ static void ResolveIslandLoad()
         || (!Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback && !Natives::UPlaysetLevelStreamComponent_UnloadPlayset)
         || !Natives::UFortLevelSaveComponent_ResetLevelRecord || !Natives::ULevelSaveRecord_NotifyFinishedRead)
     {
-        Log::Error(L"Finder: Creative's island load is missing a part, so players' islands don't load (see the line above)");
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: Creative's island load is missing a part, so players' islands don't load (see the line above)"));
     }
 
     // For the island load's log (#866, #857): the volume manager's record spawn queue, read by the first
@@ -440,7 +443,7 @@ static void ResolveIslandLoad()
         QueueTail = Found;
     }
     Natives::AFortVolumeManager_LevelRecordQueueTail = bQueueAgrees ? QueueTail : -1;
-    Log::Info(L"Finder: AFortVolumeManager's record spawn queue: {}", Natives::AFortVolumeManager_LevelRecordQueueTail >= 0
+    UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortVolumeManager's record spawn queue: %s"), Natives::AFortVolumeManager_LevelRecordQueueTail >= 0
         ? *FString::Printf(L"Tail +0x%X", Natives::AFortVolumeManager_LevelRecordQueueTail) : L"not found (the island load logs no queue state)");
 }
 
@@ -547,7 +550,7 @@ void AFortPlayerControllerAthena::SetCreativePlotLinkedVolume(AFortVolume* Volum
         reinterpret_cast<AActor*>(Portal)->ForceNetUpdate();
     }
     ForceNetUpdate();
-    Log::Info(L"Creative: {} is {}", *PlayerNameOf(this), Volume ? *FString::Printf(L"on the island %s", *Volume->GetName()) : L"in the hub");
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s is %s"), *PlayerNameOf(this), Volume ? *FString::Printf(L"on the island %s", *Volume->GetName()) : L"in the hub");
 #endif
 }
 
@@ -594,7 +597,7 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation(AFortAt
     APlayerState* PlayerState = static_cast<APlayerState*>(reinterpret_cast<AController*>(this)->PlayerState);
     if (RiftOwner && reinterpret_cast<UObject*>(RiftOwner) != reinterpret_cast<UObject*>(PlayerState))
     {
-        Log::Warning(L"Creative: {} can't load an island into {}: it is another player's", *PlayerNameOf(this), *Portal->GetName());
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s can't load an island into %s: it is another player's"), *PlayerNameOf(this), *Portal->GetName());
         return;
     }
     // The profile's item by that id (UMcpProfile::FindItem, 0x961C10), when it is a plot with a template
@@ -603,7 +606,7 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation(AFortAt
     UFortCreativeRealEstatePlotItem* PlotItem = FindPlotItem(Profile, PlotItemId);
     if (!PlotItem || !static_cast<UObject*>(PlotItem->ItemDefinition))
     {
-        Log::Warning(L"Creative: {} picked the island {}, which {}", *PlayerNameOf(this), *PlotItemId,
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s picked the island %s, which %s"), *PlayerNameOf(this), *PlotItemId,
             !Profile ? L"the server can't look up: it has no creative profile for them" : !PlotItem ? L"isn't a CreativePlot item of their creative profile" : L"has no item definition");
         return;
     }
@@ -623,11 +626,11 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation(AFortAt
         UFortMcpProfileCreative* CreativeProfile = Cast<UFortMcpProfileCreative>(static_cast<UObject*>(Profile));
         if (!CreativeProfile || !CreativeProfile->SetLastUsedCreativePlot(ItemId))
         {
-            Log::Warning(L"Creative: {}'s last used island isn't saved to their profile: UFortMcpProfileCreative::SetLastUsedCreativePlot wasn't found", *PlayerNameOf(this));
+            UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's last used island isn't saved to their profile: UFortMcpProfileCreative::SetLastUsedCreativePlot wasn't found"), *PlayerNameOf(this));
         }
         LastUsedCreativeIsland = ItemId;
     }
-    Log::Info(L"Creative: {} loads their island {} into {}", *PlayerNameOf(this), *ItemId, *Portal->GetName());
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loads their island %s into %s"), *PlayerNameOf(this), *ItemId, *Portal->GetName());
 #endif
 }
 
@@ -654,7 +657,7 @@ void AFortPlayerControllerAthena::ClaimCreativePortal()
     {
         if (!Manager)
         {
-            Log::Warning(L"Creative: {} has no rift: the world has no AFortCreativePortalManager", *PlayerNameOf(this));
+            UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s has no rift: the world has no AFortCreativePortalManager"), *PlayerNameOf(this));
         }
         return;
     }
@@ -663,8 +666,8 @@ void AFortPlayerControllerAthena::ClaimCreativePortal()
     {
         UWorld* World = GetWorld();
         UFortGameInstance* GameInstance = World ? Cast<UFortGameInstance>(reinterpret_cast<UObject*>(static_cast<UGameInstance*>(World->OwningGameInstance))) : nullptr;
-        Log::Warning(L"Creative: the server has no creative profile for {} (the registration gives one when UFortGameInstance::bCreativeModeProfileEnabled is set: {}), so the "
-            L"game can't find their islands' plot items", *PlayerNameOf(this),
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: the server has no creative profile for %s (the registration gives one when UFortGameInstance::bCreativeModeProfileEnabled is set: %s), so the ")
+            TEXT("game can't find their islands' plot items"), *PlayerNameOf(this),
             GameInstance && UFortGameInstance::HasCreativeModeProfileEnabled() ? (GameInstance->bCreativeModeProfileEnabled ? L"set" : L"not set") : L"unknown");
         return;
     }
@@ -683,11 +686,11 @@ void AFortPlayerControllerAthena::ClaimCreativePortal()
     }
     else
     {
-        Log::Warning(L"Creative: UMcpProfile's ItemsUpdatedDelegate wasn't found, so {}'s islands are only read now, as they come in", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: UMcpProfile's ItemsUpdatedDelegate wasn't found, so %s's islands are only read now, as they come in"), *PlayerNameOf(this));
     }
     if (Profile->ProfileRevision < 0)
     {
-        Log::Info(L"Creative: {}'s creative profile hasn't come in yet; their islands load into their rift when it does", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's creative profile hasn't come in yet; their islands load into their rift when it does"), *PlayerNameOf(this));
         return;
     }
     LoadCreativePlots();
@@ -788,12 +791,12 @@ void AFortPlayerControllerAthena::LoadCreativePlots()
         LastUsedCreativeIsland = LastUsed;
     }
     ForceNetUpdate();
-    Log::Info(L"Creative: {} has {} island(s) in their creative profile ({} deleted, limit {}; revision {}), last used {}", *PlayerNameOf(this), ActiveIds.Num(),
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s has %d island(s) in their creative profile (%d deleted, limit %s; revision %lld), last used %s"), *PlayerNameOf(this), ActiveIds.Num(),
         Ids.Num() - ActiveIds.Num(), bIslandSelect ? *FString::Printf(L"%d", static_cast<int32_t>(MaxPlotCount)) : L"the build's", static_cast<int64_t>(Profile->ProfileRevision),
         bLastUsedIsIsland ? *LastUsed : LastUsed.IsEmpty() ? L"none yet" : *FString::Printf(L"%s (not one of them)", *LastUsed));
     if (ActiveIds.Num() == 0)
     {
-        Log::Warning(L"Creative: {}'s creative profile has no CreativePlot items, so they have no island to load (the backend gives them once the account may play Creative)",
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's creative profile has no CreativePlot items, so they have no island to load (the backend gives them once the account may play Creative)"),
             *PlayerNameOf(this));
     }
 #endif
@@ -823,10 +826,10 @@ void AFortPlayerControllerAthena::LoadLastUsedPlotIntoPortal()
     }
     if (PlotItemId.IsEmpty())
     {
-        Log::Info(L"Creative: {}'s rift waits for them to pick an island (they have none)", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's rift waits for them to pick an island (they have none)"), *PlayerNameOf(this));
         return;
     }
-    Log::Info(L"Creative: {}'s {} island {} loads into their rift", *PlayerNameOf(this),
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's %s island %s loads into their rift"), *PlayerNameOf(this),
         Member_LastUsedCreativeIsland.IsAvailable() && !static_cast<FString>(LastUsedCreativeIsland).IsEmpty() ? L"last used" : L"first", *PlotItemId);
     LoadPlotForPortal(Portal, PlotItemId);
 #endif
@@ -868,7 +871,7 @@ bool AFortPlayerControllerAthena::TeleportPawnTo(const FVector& Location, const 
 {
     AActor* Pawn = reinterpret_cast<AActor*>(GetPawn());
     const bool bMoved = Pawn && Pawn->TeleportTo(Location, Rotation);
-    Log::Info(L"Creative: {} {} {} ({:.0f}, {:.0f}, {:.0f})", *PlayerNameOf(this), bMoved ? L"goes to" : L"couldn't go to", Where, Location.X, Location.Y, Location.Z);
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s %s %s (%.0f, %.0f, %.0f)"), *PlayerNameOf(this), bMoved ? L"goes to" : L"couldn't go to", Where, Location.X, Location.Y, Location.Z);
     return bMoved;
 }
 
@@ -926,7 +929,7 @@ bool AFortPlayerControllerAthena::StartDelayedTeleport(const FVector& Location, 
         ClientStartRespawnPreparation(Location, Rotation, 0.0f, FName(CameraBehavior), HUDReasonText);
     }
     bDelayedTeleporting = true;
-    Log::Info(L"Creative: {} sees the travel screen ({}) for ({:.0f}, {:.0f}, {:.0f})", *PlayerNameOf(this), CameraBehavior ? CameraBehavior : L"TeleportToLobbyIsland", Location.X, Location.Y,
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s sees the travel screen (%s) for (%.0f, %.0f, %.0f)"), *PlayerNameOf(this), CameraBehavior ? CameraBehavior : L"TeleportToLobbyIsland", Location.X, Location.Y,
         Location.Z);
     return true;
 #else
@@ -969,7 +972,7 @@ void AFortPlayerControllerAthena::FinishDelayedTeleportWhenReady(TFunction<void(
         }
         if (Checks >= MaxChecks)
         {
-            Log::Warning(L"Creative: {}'s client didn't say it was ready to travel; teleporting anyway", *PlayerNameOf(this));
+            UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's client didn't say it was ready to travel; teleporting anyway"), *PlayerNameOf(this));
         }
     }
     // The move, with RespawnData still stored (PostLobbyIslandTeleport reads it), then the data cleared as
@@ -1054,14 +1057,14 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
             AFortVolume* Here = Island && HubPawn ? Manager->GetVolumeForLocation(reinterpret_cast<AActor*>(HubPawn)->GetTransform().GetLocation()) : nullptr;
             if (Island && Island != Here)
             {
-                Log::Warning(L"Creative: {} is in the hub, but the volume manager still has them on the island {} (its game's HUD stays up)", *PlayerNameOf(Controller),
+                UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s is in the hub, but the volume manager still has them on the island %s (its game's HUD stays up)"), *PlayerNameOf(Controller),
                     *Island->GetName());
             }
             else if (State)
             {
                 // The island's exit reached the manager (#844's 2026-12-02 log: no warning, so the server had taken
                 // the player out of the island's VolumeActivePlayers; WillPlayerRemainInVolume didn't hold the exit).
-                Log::Info(L"Creative: {} is in the hub, and the volume manager has them in {}", *PlayerNameOf(Controller),
+                UE_LOG(LogFortCreative, Log, TEXT("Creative: %s is in the hub, and the volume manager has them in %s"), *PlayerNameOf(Controller),
                     Island ? *Island->GetName() : L"no volume");
             }
         }), 3.0f, false);
@@ -1076,7 +1079,7 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
     {
         if (const int32_t Removed = ClearDroppableItems(); Removed > 0)
         {
-            Log::Info(L"Creative: {} leaves {} items behind for the hub", *PlayerNameOf(this), Removed);
+            UE_LOG(LogFortCreative, Log, TEXT("Creative: %s leaves %d items behind for the hub"), *PlayerNameOf(this), Removed);
         }
     }
 #endif
@@ -1268,27 +1271,27 @@ void AFortPlayerControllerAthena::HookDroppableItemNatives()
     }
     if (!AFortPlayerController::HasInventoryRemovalHook())
     {
-        Log::Error(L"Finder: AFortPlayerControllerAthena::ClearDroppableItems and RemoveDroppableItems need the inventory removal hook, not restored");
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortPlayerControllerAthena::ClearDroppableItems and RemoveDroppableItems need the inventory removal hook, not restored"));
     }
     else if (!Finder::ExecRunsStub(Clear) || !Finder::ExecRunsStub(Remove))
     {
-        Log::Info(L"Finder: AFortPlayerControllerAthena::ClearDroppableItems and RemoveDroppableItems aren't both stripped in this build, left alone");
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::ClearDroppableItems and RemoveDroppableItems aren't both stripped in this build, left alone"));
     }
     else
     {
         Clear->SetNativeFunc(&execClearDroppableItems);
         Remove->SetNativeFunc(&execRemoveDroppableItems);
-        Log::Info(L"Hook AFortPlayerControllerAthena::ClearDroppableItems and RemoveDroppableItems: native");
+        UE_LOG(LogFortCreative, Log, TEXT("Hook AFortPlayerControllerAthena::ClearDroppableItems and RemoveDroppableItems: native"));
     }
     // Its exec (11.01 0x1E465E0) steps the array and frees it after the call, so only the call changes.
     if (uint8_t* const Call = Finder::StrippedBodyCall(Has, &Finder::IsStubFunction))
     {
         Hooks::RedirectCall(L"AFortPlayerControllerAthena::HasItems", Call, reinterpret_cast<void*>(&HasItemsCall));
-        Log::Info(L"Finder: AFortPlayerControllerAthena::HasItems's body (call at 0x{:X}) is stripped, restored", reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::HasItems's body (call at 0x%llX) is stripped, restored"), reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
     }
     else
     {
-        Log::Info(L"Finder: AFortPlayerControllerAthena::HasItems has no stripped body in this build, left alone");
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::HasItems has no stripped body in this build, left alone"));
     }
     // The Item Granter's, from 11.10 (CL-9901083: execs 0x1F66C40 and 0x20F59E0 call the shared empty function 0x3CB610
     // and the shared "return 0" 0x3CB620). RemoveDroppableTaggedItems, new beside them, is stripped too, but neither the
@@ -1298,7 +1301,7 @@ void AFortPlayerControllerAthena::HookDroppableItemNatives()
     // AFortPlayerControllerZone::SetVehicleFuel among them.
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
     {
-        Log::Error(L"Finder: FFrame::Step not found, AFortPlayerControllerAthena::ReduceDroppableResources and GetInventorySpace aren't restored");
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: FFrame::Step not found, AFortPlayerControllerAthena::ReduceDroppableResources and GetInventorySpace aren't restored"));
         return;
     }
     const auto RestoreNative = [](const wchar_t* Name, UFunction* Function, FNativeFuncPtr Native)
@@ -1310,11 +1313,11 @@ void AFortPlayerControllerAthena::HookDroppableItemNatives()
         if (Finder::StrippedBodyCall(Function, &Finder::IsStubFunction))
         {
             Function->SetNativeFunc(Native);
-            Log::Info(L"Hook {}: native", Name);
+            UE_LOG(LogFortCreative, Log, TEXT("Hook %s: native"), Name);
         }
         else
         {
-            Log::Info(L"Finder: {} has no stripped body in this build, left alone", Name);
+            UE_LOG(LogFortCreative, Log, TEXT("Finder: %s has no stripped body in this build, left alone"), Name);
         }
     };
     if (AFortPlayerController::HasInventoryRemovalHook())
@@ -1346,7 +1349,7 @@ void AFortPlayerControllerAthena::ResetCreativeMovementState()
     if (Effect && AbilitySystem && AbilitySystem->GetGameplayEffectCount(Effect, nullptr, false) > 0
         && AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(Effect, nullptr, -1))
     {
-        Log::Info(L"Creative: {} loses the Movement Modulator's speed (GE_Toy_SpeedAdjust)", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loses the Movement Modulator's speed (GE_Toy_SpeedAdjust)"), *PlayerNameOf(this));
     }
 
     // The revoked phone (#727): a held item that left the inventory is left to the server when its weapon is an ability
@@ -1369,7 +1372,7 @@ void AFortPlayerControllerAthena::ResetCreativeMovementState()
             if (static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == Pickaxe)
             {
                 ClientEquipItem(Entry.ItemGuid, true);
-                Log::Info(L"Creative: {} held {}, whose item is gone: the client equips {}", *PlayerNameOf(this), *Held->GetName(), *Pickaxe->GetName());
+                UE_LOG(LogFortCreative, Log, TEXT("Creative: %s held %s, whose item is gone: the client equips %s"), *PlayerNameOf(this), *Held->GetName(), *Pickaxe->GetName());
                 break;
             }
         }
@@ -1378,7 +1381,7 @@ void AFortPlayerControllerAthena::ResetCreativeMovementState()
     // Creative flight (#512): a new pawn wouldn't be flying.
     if (StopCreativeFlight())
     {
-        Log::Info(L"Creative: {} stops flying (ServerCreativeStopFly, ClientCreativeStopFly)", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s stops flying (ServerCreativeStopFly, ClientCreativeStopFly)"), *PlayerNameOf(this));
     }
 #endif
 }
@@ -1439,7 +1442,7 @@ void AFortPlayerControllerAthena::OnVerifyAllowedToFly()
     {
         if (StopCreativeFlight())
         {
-            Log::Info(L"Creative: {} may no longer fly here and stops flying (OnVerifyAllowedToFly)", *PlayerNameOf(this));
+            UE_LOG(LogFortCreative, Log, TEXT("Creative: %s may no longer fly here and stops flying (OnVerifyAllowedToFly)"), *PlayerNameOf(this));
         }
         return;
     }
@@ -1478,7 +1481,7 @@ void AFortPlayerControllerAthena::MoveToolRemoved()
     Weapon->SetPendingDestroyDueToDurability();
     if (Weapon->HandlePendingDestroy())
     {
-        Log::Info(L"Creative: {} loses the Creative phone from their hands ({}: its quickbar slot replaced, the weapon destroyed)", *PlayerNameOf(this),
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loses the Creative phone from their hands (%s: its quickbar slot replaced, the weapon destroyed)"), *PlayerNameOf(this),
             *Weapon->GetName());
     }
 #endif
@@ -1544,7 +1547,7 @@ void AFortPlayerControllerAthena::GrantCreativePhoneItemDefLoadedCallback()
     {
         UFortKismetLibrary::K2_GiveItemToPlayer(this, Phone, 1, true, -1);
     }
-    Log::Info(L"Creative: {} may edit their island: {} the Creative phone ({})", *PlayerNameOf(this), bHasPhone ? L"keeps" : L"gets", *Phone->GetName());
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s may edit their island: %s the Creative phone (%s)"), *PlayerNameOf(this), bHasPhone ? L"keeps" : L"gets", *Phone->GetName());
     // 9.40 renamed the client's slot call ClientCreativePhoneCreated (its server caller is compiled out with the grant).
     UFunction* const SlotFunction = FindStaticFunction_ClientEnsureCreativePhoneIsInProperSlot() ? FindStaticFunction_ClientEnsureCreativePhoneIsInProperSlot()
         : FindStaticFunction_ClientCreativePhoneCreated();
@@ -1590,7 +1593,7 @@ void AFortPlayerControllerAthena::CreateCreativeQuickbarComponent()
         CreativeUserContentManager = UCreativeQuickbarComponent::CreateFor(this, ManagerClass);
     }
     ForceNetUpdate();
-    Log::Info(L"Creative: {} gets the Creative quickbar ({}, its content manager {})", *PlayerNameOf(this), Quickbar ? *Quickbar->GetName() : L"not made",
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s gets the Creative quickbar (%s, its content manager %s)"), *PlayerNameOf(this), Quickbar ? *Quickbar->GetName() : L"not made",
         GetCreativeUserContentManager() ? L"made" : L"not made");
 #endif
 }
@@ -1641,13 +1644,13 @@ void AFortPlayerControllerAthena::HandleCreativeModeEnabledChanged(bool bIsEnabl
             const auto HeldBefore = HeldWeaponName();
             UFortKismetLibrary::K2_RemoveItemFromPlayer(this, Phone, -1, true);
             AFortInventory* Inventory = WorldInventory;
-            Log::Info(L"Creative: {} may no longer edit here: after revoking {}, phone in server inventory: {}; equipped weapon {} -> {}",
+            UE_LOG(LogFortCreative, Log, TEXT("Creative: %s may no longer edit here: after revoking %s, phone in server inventory: %s; equipped weapon %s -> %s"),
                 *PlayerNameOf(this), *Phone->GetName(), Inventory ? (HasCreativePhone(Inventory, Phone) ? L"yes" : L"no") : L"no inventory",
                 *HeldBefore, *HeldWeaponName());
         }
         else
         {
-            Log::Warning(L"Creative: {} may no longer edit here: the Creative phone definition could not be resolved for removal", *PlayerNameOf(this));
+            UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s may no longer edit here: the Creative phone definition could not be resolved for removal"), *PlayerNameOf(this));
         }
         return;
     }
@@ -1741,7 +1744,7 @@ void AFortPlayerControllerAthena::HandlePermissions(AFortVolume* Volume)
     const bool bMayEdit = Component && !bReadOnly && UserId && Component->DoesPlayerHavePermissionToEdit(*UserId);
     if (bMayEdit != IsCreativeModeEnabledOnServer())
     {
-        Log::Info(L"Creative: {} {} (HandlePermissions, {})", *PlayerNameOf(this), bMayEdit ? L"may edit here: creative mode on" : L"may not edit here: creative mode off",
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s %s (HandlePermissions, %s)"), *PlayerNameOf(this), bMayEdit ? L"may edit here: creative mode on" : L"may not edit here: creative mode off",
             Volume ? *FString::Printf(L"the island %s%s", *Volume->GetName(), bReadOnly ? L", read-only" : L"") : L"no island");
     }
     SetIsCreativeModeEnabled(bMayEdit);
@@ -1794,7 +1797,7 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
     AFortInventory* Inventory = WorldInventory;
     if (!Definition || !Inventory || !IsCreativeMatch(this))
     {
-        Log::Warning(L"Creative: {}'s ServerGiveCreativeItem refused ({})", *PlayerNameOf(this), !Definition ? L"no world item definition" : !Inventory ? L"no inventory" : L"not a Creative match");
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's ServerGiveCreativeItem refused (%s)"), *PlayerNameOf(this), !Definition ? L"no world item definition" : !Inventory ? L"no inventory" : L"not a Creative match");
         return;
     }
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
@@ -1817,7 +1820,7 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
         const FFortItemEntry& NewEntry = NewItems[0]->ItemEntry;
         ClientCycleQuickBarToCreativeItem(NewEntry.ItemGuid, Definition);
     }
-    Log::Info(L"Creative: {} takes {} x{} from the Creative inventory ({} added)", *PlayerNameOf(this), *Definition->GetName(), Count, Added);
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s takes %s x%d from the Creative inventory (%d added)"), *PlayerNameOf(this), *Definition->GetName(), Count, Added);
 #endif
 }
 
@@ -1830,10 +1833,10 @@ void AFortPlayerControllerAthena::ServerReloadCreativePlot_Implementation()
     const FUniqueNetIdRepl* UserId = UniqueIdOf(this);
     if (!SaveComponent || !UserId || !SaveComponent->IsOwnedBy(*UserId))
     {
-        Log::Warning(L"Creative: {}'s ServerReloadCreativePlot: they have no island loaded", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's ServerReloadCreativePlot: they have no island loaded"), *PlayerNameOf(this));
         return;
     }
-    Log::Info(L"Creative: {} reloads their island", *PlayerNameOf(this));
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s reloads their island"), *PlayerNameOf(this));
     SaveComponent->ReloadPlot();
 #endif
 }
@@ -1848,7 +1851,7 @@ void AFortPlayerControllerAthena::ServerStopSavingCreativePlot_Implementation()
     if (SaveComponent && UserId && SaveComponent->IsOwnedBy(*UserId))
     {
         SaveComponent->StopPeriodicSaveTimer();
-        Log::Info(L"Creative: {}'s island stops saving", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's island stops saving"), *PlayerNameOf(this));
     }
 #endif
 }
@@ -1864,11 +1867,11 @@ void AFortPlayerControllerAthena::ResetMyCurrentCreativePlot_Implementation()
     AFortVolumeManager* Manager = Volume ? AFortVolumeManager::Get(this) : nullptr;
     if (!Manager || !SaveComponent || !UserId || !SaveComponent->IsOwnedBy(*UserId))
     {
-        Log::Warning(L"Creative: {}'s ResetMyCurrentCreativePlot refused: {}", *PlayerNameOf(this), !Volume ? L"not on an island" : L"the island isn't theirs");
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's ResetMyCurrentCreativePlot refused: %s"), *PlayerNameOf(this), !Volume ? L"not on an island" : L"the island isn't theirs");
         return;
     }
     Manager->ResetVolumeAndLevelRecord(Volume, reinterpret_cast<AFortPlayerController*>(this));
-    Log::Info(L"Creative: {} resets their island {}", *PlayerNameOf(this), *Volume->GetName());
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s resets their island %s"), *PlayerNameOf(this), *Volume->GetName());
 #endif
 }
 
@@ -1890,7 +1893,7 @@ void AFortPlayerControllerAthena::ServerTeleportToPlaygroundIslandDock_Implement
     }
     if (!Start)
     {
-        Log::Warning(L"Creative: the island {} has no dock for {}", *Volume->GetName(), *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: the island %s has no dock for %s"), *Volume->GetName(), *PlayerNameOf(this));
         return;
     }
     const FTransform Transform = Start->GetTransform();
@@ -1962,10 +1965,10 @@ void AFortPlayerControllerAthena::ServerTeleportToPlaygroundLobbyIsland_Implemen
     SetCreativePlotLinkedVolume(nullptr);
     if (bTeleportedToLobby)
     {
-        Log::Info(L"Creative: {} goes to the Creative hub through their rift's TeleportToLobbyIsland", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s goes to the Creative hub through their rift's TeleportToLobbyIsland"), *PlayerNameOf(this));
         return;
     }
-    Log::Warning(L"Creative: {} can't go back to the hub: no Playground.LobbyIsland.Spawn start and no rift", *PlayerNameOf(this));
+    UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s can't go back to the hub: no Playground.LobbyIsland.Spawn start and no rift"), *PlayerNameOf(this));
 #endif
 }
 
@@ -1976,11 +1979,11 @@ void AFortPlayerControllerAthena::ServerClaimPortal_Implementation()
     // the match, and their last used island loads into it. Nothing for a player who has one.
     if (GetOwnedPortal())
     {
-        Log::Info(L"Creative: {} asks for a rift and has one", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s asks for a rift and has one"), *PlayerNameOf(this));
         return;
     }
     ClaimCreativePortal();
-    Log::Info(L"Creative: {} asks for a rift: {}", *PlayerNameOf(this), GetOwnedPortal() ? *GetOwnedPortal()->GetName() : L"none free");
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s asks for a rift: %s"), *PlayerNameOf(this), GetOwnedPortal() ? *GetOwnedPortal()->GetName() : L"none free");
 #endif
 }
 
@@ -1990,7 +1993,7 @@ void AFortPlayerControllerAthena::ServerReleasePortal_Implementation()
     // Core's (no build has the body): the player's rift goes back to the hub's portal manager, as when they leave.
     AFortAthenaCreativePortal* Portal = GetOwnedPortal();
     ReleaseCreativePortal(reinterpret_cast<AFortPlayerState*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(this)->PlayerState)));
-    Log::Info(L"Creative: {} gives back their rift {}", *PlayerNameOf(this), Portal ? *Portal->GetName() : L"(they had none)");
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s gives back their rift %s"), *PlayerNameOf(this), Portal ? *Portal->GetName() : L"(they had none)");
 #endif
 }
 
@@ -2022,11 +2025,11 @@ void AFortPlayerControllerAthena::ServerToggleAutoRestartMinigame_Implementation
     AFortMinigame* Minigame = bMayRun ? GetMinigame() : nullptr;
     if (!Minigame)
     {
-        Log::Info(L"Creative: {}'s auto restart toggle refused: {}", *PlayerNameOf(this), bMayRun ? L"no game on their island" : L"the island isn't theirs to run");
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's auto restart toggle refused: %s"), *PlayerNameOf(this), bMayRun ? L"no game on their island" : L"the island isn't theirs to run");
         return;
     }
     Minigame->ToggleAutoRestartMinigame();
-    Log::Info(L"Creative: {} toggles {}'s auto restart", *PlayerNameOf(this), *Minigame->GetName());
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s toggles %s's auto restart"), *PlayerNameOf(this), *Minigame->GetName());
 #endif
 }
 
@@ -2173,7 +2176,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
             L"ServerToggleAutoRestartMinigame");
         if (!FindStaticFunction_GetMinigame() || !AFortMinigame::FindStaticFunction_ToggleAutoRestartMinigame())
         {
-            Log::Error(L"Finder: AFortPlayerControllerAthena::ServerToggleAutoRestartMinigame's restoration is missing a part (GetMinigame {}, AFortMinigame::ToggleAutoRestartMinigame {}), so the toggle does nothing",
+            UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortPlayerControllerAthena::ServerToggleAutoRestartMinigame's restoration is missing a part (GetMinigame %s, AFortMinigame::ToggleAutoRestartMinigame %s), so the toggle does nothing"),
                 FindStaticFunction_GetMinigame() ? L"found" : L"missing", AFortMinigame::FindStaticFunction_ToggleAutoRestartMinigame() ? L"found" : L"missing");
         }
     }
@@ -2190,7 +2193,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         }
         else
         {
-            Log::Error(L"Finder: AFortPlayerControllerAthena's Creative flight OnReps weren't found (OnRep_FlyingModifierIndex {}, OnRep_IsFlightSprinting {}), so flight speed and sprint stay the client's only",
+            UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortPlayerControllerAthena's Creative flight OnReps weren't found (OnRep_FlyingModifierIndex %s, OnRep_IsFlightSprinting %s), so flight speed and sprint stay the client's only"),
                 FindStaticFunction_OnRep_FlyingModifierIndex() ? L"found" : L"missing", FindStaticFunction_OnRep_IsFlightSprinting() ? L"found" : L"missing");
         }
     }
@@ -2207,12 +2210,12 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         }
         if (Binds.empty())
         {
-            Log::Error(L"Finder: StartFly's bind of AFortPlayerControllerGameplay::OnVerifyAllowedToFly wasn't found (VerifyAllowedToFlyTimerHandle +0x{:X}), so flight goes on where the player may no longer fly",
+            UE_LOG(LogFortCreative, Error, TEXT("Finder: StartFly's bind of AFortPlayerControllerGameplay::OnVerifyAllowedToFly wasn't found (VerifyAllowedToFlyTimerHandle +0x%X), so flight goes on where the player may no longer fly"),
                 Member_VerifyAllowedToFlyTimerHandle.GetOffsetChecked());
         }
         else
         {
-            Log::Info(L"Finder: StartFly binds AFortPlayerControllerGameplay::OnVerifyAllowedToFly at {} place(s) (VerifyAllowedToFlyTimerHandle +0x{:X}), restored",
+            UE_LOG(LogFortCreative, Log, TEXT("Finder: StartFly binds AFortPlayerControllerGameplay::OnVerifyAllowedToFly at %llu place(s) (VerifyAllowedToFlyTimerHandle +0x%X), restored"),
                 Binds.size(), Member_VerifyAllowedToFlyTimerHandle.GetOffsetChecked());
         }
     }
@@ -2230,11 +2233,11 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         // stripped _Implementation did with the queued hit and ClientBallState isn't left anywhere in the build.
         else if (APhysicsObject::StaticClass() && !APhysicsObject::StaticClass()->FindFunctionByName(FName(L"ApplyPredictedImpulseFromPawnHitClient", FNAME_Find)))
         {
-            Log::Info(L"Finder: SendPhysicsBallHitToServer_Implementation not restored: this build's physics objects have no ApplyImpulseFromPawnHit (9.20+), and the stripped body isn't recoverable");
+            UE_LOG(LogFortCreative, Log, TEXT("Finder: SendPhysicsBallHitToServer_Implementation not restored: this build's physics objects have no ApplyImpulseFromPawnHit (9.20+), and the stripped body isn't recoverable"));
         }
         else
         {
-            Log::Error(L"Finder: APhysicsObject::ApplyImpulseFromPawnHit wasn't found, so pushed Creative balls stay still on the server");
+            UE_LOG(LogFortCreative, Error, TEXT("Finder: APhysicsObject::ApplyImpulseFromPawnHit wasn't found, so pushed Creative balls stay still on the server"));
         }
     }
 
@@ -2275,7 +2278,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         {
             Grant->SetNativeFunc(&execGrantCreativePhoneItemDefLoadedCallback);
             CreativeModeEnabledChangedHandler = StaticClass()->AddNativeFunction(L"HandleCreativeModeEnabledChanged", &execHandleCreativeModeEnabledChanged, Signature);
-            Log::Info(L"Hook AFortPlayerControllerGameplay::GrantCreativePhoneItemDefLoadedCallback: native (the build's exec 0x{:X} calls only the shared empty function); OnCreativeModeEnabledChangedDelegate {}",
+            UE_LOG(LogFortCreative, Log, TEXT("Hook AFortPlayerControllerGameplay::GrantCreativePhoneItemDefLoadedCallback: native (the build's exec 0x%llX calls only the shared empty function); OnCreativeModeEnabledChangedDelegate %s"),
                 Exec - Finder::ImageBase(), CreativeModeEnabledChangedHandler ? L"handled" : L"not handled (no native added)");
             if (NeedsNativeHandlePermissions())
             {
@@ -2290,13 +2293,13 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                 UFunction* const ExitSignature = SignatureOf(ExitProperty);
                 CreativePermissionsChangedHandler = PermissionsSignature ? StaticClass()->AddNativeFunction(L"HandleCreativePermissionsChanged", &execHandleCreativePermissionsChanged, PermissionsSignature) : nullptr;
                 ClientVolumeChangedHandler = ExitSignature ? StaticClass()->AddNativeFunction(L"HandleClientVolumeChanged", &execHandleClientVolumeChanged, ExitSignature) : nullptr;
-                Log::Info(L"Hook AFortPlayerControllerAthena::HandlePermissions: native (no SetIsCreativeModeEnabled UFunction); OnCreativePermissionsChanged {}, volume manager's player events {}",
+                UE_LOG(LogFortCreative, Log, TEXT("Hook AFortPlayerControllerAthena::HandlePermissions: native (no SetIsCreativeModeEnabled UFunction); OnCreativePermissionsChanged %s, volume manager's player events %s"),
                     CreativePermissionsChangedHandler ? L"handled" : L"not handled", ClientVolumeChangedHandler ? L"handled" : L"not handled");
             }
         }
         else
         {
-            Log::Info(L"Finder: AFortPlayerControllerGameplay::GrantCreativePhoneItemDefLoadedCallback is native in this build or its parts are missing (stripped {})", bStripped ? L"yes" : L"no");
+            UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerGameplay::GrantCreativePhoneItemDefLoadedCallback is native in this build or its parts are missing (stripped %s)"), bStripped ? L"yes" : L"no");
         }
     }
 
@@ -2314,11 +2317,11 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         if (Sharing > 16)
         {
             MoveTool->SetNativeFunc(&execMoveToolRemoved);
-            Log::Info(L"Hook AFortPlayerControllerAthena::MoveToolRemoved: native (the build's exec +0x{:X} is the shared empty one)", reinterpret_cast<uintptr_t>(Exec) - Finder::ImageBase());
+            UE_LOG(LogFortCreative, Log, TEXT("Hook AFortPlayerControllerAthena::MoveToolRemoved: native (the build's exec +0x%llX is the shared empty one)"), reinterpret_cast<uintptr_t>(Exec) - Finder::ImageBase());
         }
         else
         {
-            Log::Info(L"Finder: AFortPlayerControllerAthena::MoveToolRemoved is native in this build (exec +0x{:X})", reinterpret_cast<uintptr_t>(Exec) - Finder::ImageBase());
+            UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::MoveToolRemoved is native in this build (exec +0x%llX)"), reinterpret_cast<uintptr_t>(Exec) - Finder::ImageBase());
         }
     }
 
@@ -2356,15 +2359,15 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         }
         RestoreImplementation(LoadForPortal, reinterpret_cast<void*>(&ServerLoadPlotForPortal_ImplementationHK), L"ServerLoadPlotForPortal");
         bServerLoadPlotForPortalRestored = true;
-        Log::Info(L"Finder: AFortPlayerControllerAthena::ServerLoadPlotForPortal is stripped (_Validate slot 0x{:X} {}, _Implementation slot 0x{:X}): restored; "
-            L"ABuildingActor::GetOwningPlayerState {}, UFortMcpProfileCreative::SetLastUsedCreativePlot {}, the plot item's id {}",
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::ServerLoadPlotForPortal is stripped (_Validate slot 0x%X %s, _Implementation slot 0x%X): restored; ")
+            TEXT("ABuildingActor::GetOwningPlayerState %s, UFortMcpProfileCreative::SetLastUsedCreativePlot %s, the plot item's id %s"),
             ValidateIndex, !ValidateStub ? L"not found" : bValidateStripped ? L"a stub" : L"native", LoadIndex,
             ABuildingActor::FindStaticFunction_GetOwningPlayerState() ? L"found" : L"missing",
             UFortMcpProfileCreative::FindStaticFunction_SetLastUsedCreativePlot() ? L"found" : L"missing",
             Natives::UMcpItem_GetItemIdIndex >= 0 ? *FString::Printf(L"slot 0x%X", Natives::UMcpItem_GetItemIdIndex) : L"UFortAccountItem::InstanceId");
         if (!ValidateStub || !ABuildingActor::FindStaticFunction_GetOwningPlayerState() || !UFortMcpProfileCreative::FindStaticFunction_SetLastUsedCreativePlot())
         {
-            Log::Error(L"Finder: AFortPlayerControllerAthena::ServerLoadPlotForPortal's restoration is missing a part, so a pick at a rift {} (see the line above)",
+            UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortPlayerControllerAthena::ServerLoadPlotForPortal's restoration is missing a part, so a pick at a rift %s (see the line above)"),
                 !ValidateStub ? L"is refused and disconnects the player" : L"doesn't check the rift's owner or save the last used island");
         }
     }
@@ -2383,12 +2386,12 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         }
         Hooks::RedirectCall(L"AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation's AFortAthenaCreativePortal::LoadPlotForUser", StrippedCall,
             reinterpret_cast<void*>(&AFortAthenaCreativePortal::LoadPlotForUserHK));
-        Log::Info(L"Finder: AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation at 0x{:X}, its stripped rift call at 0x{:X}, the plot item's id getter slot 0x{:X}",
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation at 0x%llX, its stripped rift call at 0x%llX, the plot item's id getter slot 0x%X"),
             LoadImplementation - Finder::ImageBase(), reinterpret_cast<uintptr_t>(StrippedCall) - Finder::ImageBase(), Natives::UMcpItem_GetItemIdIndex);
     }
     else
     {
-        Log::Error(L"Finder: AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation's stripped rift call not found, so no island loads");
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation's stripped rift call not found, so no island loads"));
     }
 
     // The island link's setter: the function that binds &AFortPlayerControllerAthena::OnMinigameVolumeStateChanged (one on
@@ -2426,13 +2429,13 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
     }
     if (Natives::AFortPlayerControllerAthena_SetCreativePlotLinkedVolume)
     {
-        Log::Info(L"Finder: AFortPlayerControllerAthena's CreativePlotLinkedVolume setter 0x{:X}, the rift refresh 0x{:X} (CurrentPopulation +0x{:X})",
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena's CreativePlotLinkedVolume setter 0x%llX, the rift refresh 0x%llX (CurrentPopulation +0x%X)"),
             reinterpret_cast<uintptr_t>(Natives::AFortPlayerControllerAthena_SetCreativePlotLinkedVolume) - Finder::ImageBase(),
             reinterpret_cast<uintptr_t>(Natives::AFortAthenaCreativePortal_RefreshPortal) - Finder::ImageBase(), PopulationOffset);
     }
     else
     {
-        Log::Error(L"Finder: AFortPlayerControllerAthena's CreativePlotLinkedVolume setter not found ({} candidate(s), CurrentPopulation +0x{:X}), so the rifts don't count who is on their island",
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortPlayerControllerAthena's CreativePlotLinkedVolume setter not found (%d candidate(s), CurrentPopulation +0x%X), so the rifts don't count who is on their island"),
             LinkSetters.Num(), PopulationOffset);
     }
 
@@ -2758,9 +2761,10 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                 }
             }
         }
-        Log::Info(L"Finder: Creative's profile: the changed items' delegate +0x{:X} (vtable slot 0x{:X})", Natives::UMcpProfile_ItemsChangedDelegate, ChangedItemsSlot);
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: Creative's profile: the changed items' delegate +0x%llX (vtable slot 0x%s%X)"), Natives::UMcpProfile_ItemsChangedDelegate,
+            ChangedItemsSlot < 0 ? TEXT("-") : TEXT(""), ChangedItemsSlot < 0 ? -ChangedItemsSlot : ChangedItemsSlot);
     }
-    Log::Info(L"Finder: Creative's profile: UMcpProfile::GetStat 0x{:X}, UMcpProfile::ItemsUpdatedDelegate {} (HandleProfileUpdate 0x{:X}, {} member call(s))",
+    UE_LOG(LogFortCreative, Log, TEXT("Finder: Creative's profile: UMcpProfile::GetStat 0x%llX, UMcpProfile::ItemsUpdatedDelegate %s (HandleProfileUpdate 0x%llX, %llu member call(s))"),
         Natives::UMcpProfile_GetStat ? reinterpret_cast<uintptr_t>(Natives::UMcpProfile_GetStat) - Finder::ImageBase() : 0,
         Natives::UMcpProfile_ItemsUpdatedDelegateHolder >= 0
             ? *FString::Printf(L"+0x%X of [profile+0x%X]", Natives::UMcpProfile_ItemsUpdatedDelegate, Natives::UMcpProfile_ItemsUpdatedDelegateHolder)
@@ -2768,7 +2772,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         HandleProfileUpdate ? HandleProfileUpdate - Finder::ImageBase() : 0, ProfileMemberCalls.size());
     if (!Natives::UMcpProfile_GetStat || Natives::UMcpProfile_ItemsUpdatedDelegate <= 0)
     {
-        Log::Error(L"Finder: Creative's profile reader is missing a part, so players' last used islands or their late profiles aren't read (see the line above)");
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: Creative's profile reader is missing a part, so players' last used islands or their late profiles aren't read (see the line above)"));
     }
 
     const auto Address = [](const void* Function) { return Function ? reinterpret_cast<uintptr_t>(Function) - Finder::ImageBase() : 0; };
@@ -2776,13 +2780,13 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         ? FString::Printf(L"takes the written record and its ESaveOperation; the record's writer 0x%llX", static_cast<uint64_t>(Address(reinterpret_cast<const void*>(Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer))))
         : Natives::UFortLevelSaveComponent_CloudSaveTakesOperation ? L"takes its ESaveOperation"
         : Natives::UFortLevelSaveComponent_CloudSaveTakesCheckinOnly ? L"takes bCheckin only" : L"takes the plot, its owner and bCheckin";
-    Log::Info(L"Finder: Creative's island record: ULevelSaveRecord::ReadFromBuffer 0x{:X}, UFortLevelSaveComponent's cloud save 0x{:X} ({}), USidecarSys's meta setter 0x{:X}",
+    UE_LOG(LogFortCreative, Log, TEXT("Finder: Creative's island record: ULevelSaveRecord::ReadFromBuffer 0x%llX, UFortLevelSaveComponent's cloud save 0x%llX (%s), USidecarSys's meta setter 0x%llX"),
         Address(reinterpret_cast<const void*>(Natives::ULevelSaveRecord_ReadFromBuffer)), Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_CloudSave)),
         *CloudSaveShape, Address(reinterpret_cast<const void*>(Natives::USidecarSys_SetMeta)));
     if (!Natives::ULevelSaveRecord_ReadFromBuffer || !Natives::UFortLevelSaveComponent_CloudSave || !Natives::USidecarSys_SetMeta
         || (Natives::UFortLevelSaveComponent_CloudSaveTakesData && !Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer))
     {
-        Log::Error(L"Finder: Creative's island record is missing a native, so islands load or save incompletely (see the line above)");
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: Creative's island record is missing a native, so islands load or save incompletely (see the line above)"));
     }
 #endif
 }

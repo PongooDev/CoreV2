@@ -20,6 +20,10 @@
 #include "UObject/ScriptDelegates.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 static const wchar_t* const LoaderClassPath = L"/Game/Athena/Prototype/Blueprints/Galileo/BP_GalileoLoader.BP_GalileoLoader_C";
 static const wchar_t* const ScriptClassPath = L"/Game/Athena/Prototype/Blueprints/Galileo/BP_Galileo_Script.BP_Galileo_Script_C";
@@ -74,7 +78,7 @@ static bool CallBlueprintFunction(UObject* Object, const wchar_t* Name)
     Reflection::FParams Params(Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr, true);
     if (!Params.Call(Object))
     {
-        Log::Warning(L"Galileo: {} has no {}", Object ? Object->GetName().ToStdString() : std::wstring(L"(none)"), Name);
+        UE_LOG(LogFort, Warning, TEXT("Galileo: %s has no %s"), Object ? *Object->GetName() : TEXT("(none)"), Name);
         return false;
     }
     return true;
@@ -112,7 +116,7 @@ static void SetStartTime(UObject* Script, const wchar_t* Member, const wchar_t* 
     FDateTime* Time = BlueprintMember<FDateTime>(Script, Member);
     if (!Time)
     {
-        Log::Warning(L"Galileo: BP_Galileo_Script has no {}", Member);
+        UE_LOG(LogFort, Warning, TEXT("Galileo: BP_Galileo_Script has no %s"), Member);
         return;
     }
     static_cast<AActor*>(Script)->FlushNetDormancy();
@@ -179,13 +183,13 @@ void FCoreGalileoMeshRoot::SetUp(AFortGameModeAthena* GameMode, const FGameplayT
     UMeshNetworkSubsystem* Mesh = UMeshNetworkSubsystem::HasNodeType() ? UMeshNetworkSubsystem::Get(GameMode) : nullptr;
     if (!Mesh)
     {
-        Log::Warning(L"Galileo: no mesh network subsystem, so the Star Wars event doesn't run");
+        UE_LOG(LogFort, Warning, TEXT("Galileo: no mesh network subsystem, so the Star Wars event doesn't run"));
         return;
     }
     // Core's own "leaf" (FinishWorldInitialization) is the only node type a Core server takes before this.
     if (Mesh->GetMeshNetworkNodeType() != EMeshNetworkNodeType::Inner && Mesh->GetMeshNetworkNodeType() != EMeshNetworkNodeType::Unknown)
     {
-        Log::Info(L"Galileo: the server already is a mesh node ({}), so Core doesn't stand in for the root", static_cast<int32_t>(Mesh->NodeType));
+        UE_LOG(LogFort, Log, TEXT("Galileo: the server already is a mesh node (%d), so Core doesn't stand in for the root"), static_cast<int32_t>(Mesh->NodeType));
         return;
     }
     Show.GameMode = reinterpret_cast<UObject*>(GameMode);
@@ -283,8 +287,8 @@ void FCoreGalileoMeshRoot::SetUp(AFortGameModeAthena* GameMode, const FGameplayT
             ++Watched;
         }
     }
-    Log::Info(L"Galileo: Core stands in for the mesh root of the Star Wars event: the server is an Edge node ({} loader{} streams Galileo_scripting for the clients), "
-        L"the script {}, {} of the calendar's GALCD and GAL watched", Loaders, Loaders == 1 ? L"" : L"s",
+    UE_LOG(LogFort, Log, TEXT("Galileo: Core stands in for the mesh root of the Star Wars event: the server is an Edge node (%d loader%s streams Galileo_scripting for the clients), ")
+        TEXT("the script %s, %d of the calendar's GALCD and GAL watched"), Loaders, Loaders == 1 ? L"" : L"s",
         Script ? (MeshReady ? L"took the Edge branch" : L"has no MeshNetworkReady handler") : L"takes the Edge branch as it begins play", Watched);
 #endif
 }
@@ -336,7 +340,7 @@ void FCoreGalileoMeshRoot::HandleCalendarEvent(const FString& EventName, double 
             if (Script && Phase && *Phase < 0 && Show.NextStep == 0 && SetPhase(Script, 0))
             {
                 Show.bLeadUpDone = true;
-                Log::Info(L"Galileo: the lead-up (phase 0)");
+                UE_LOG(LogFort, Log, TEXT("Galileo: the lead-up (phase 0)"));
             }
         }), static_cast<float>(Delay > 0.0 ? Delay : 0.01), false);
         return;
@@ -437,7 +441,7 @@ void FCoreGalileoMeshRoot::ApplyStep(UObject* Script, const FShowStep& Step, dou
         // The operator's RootSetPhase: EventPhase, its OnRep (the Edge branch) and the mesh metadata.
         if (!SetPhase(Script, Step.Phase))
         {
-            Log::Warning(L"Galileo: BP_Galileo_Script has no RootSetPhase");
+            UE_LOG(LogFort, Warning, TEXT("Galileo: BP_Galileo_Script has no RootSetPhase"));
             return;
         }
         // What the Root's branch of OnRep_EventPhase sets for the edges.
@@ -469,7 +473,7 @@ void FCoreGalileoMeshRoot::ApplyStep(UObject* Script, const FShowStep& Step, dou
     {
         CallBlueprintFunction(Script, Step.Function);
     }
-    Log::Info(L"Galileo: {}{}{} ({:.0f} s into the show)", Step.Phase >= 0 ? L"phase " + std::to_wstring(Step.Phase) : std::wstring(), Step.Phase >= 0 && Step.Function ? L", " : L"",
+    UE_LOG(LogFort, Log, TEXT("Galileo: %s%s%s (%.0f s into the show)"), Step.Phase >= 0 ? *FString::Printf(TEXT("phase %d"), Step.Phase) : TEXT(""), Step.Phase >= 0 && Step.Function ? L", " : L"",
         Step.Function ? Step.Function : L"", Step.Offset + SecondsSinceStep);
 #endif
 }

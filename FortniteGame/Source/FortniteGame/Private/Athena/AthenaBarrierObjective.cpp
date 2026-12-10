@@ -3,6 +3,10 @@
 #include "Finder.h"
 #include "Log.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // The offset OnGeneratorDestroyed broadcasts the delegate at: its exec ends in a jump to the native (6.30 0x14940E0
 // -> 0xC50470), whose first "lea r64, [rcx+disp32]" is the delegate ("lea rsi, [rcx+740h]"). -1 where not found.
@@ -39,11 +43,11 @@ TMulticastDelegate<AAthenaBarrierObjective*>* AAthenaBarrierObjective::GetOnObje
         bLogged = true;
         if (Offset > 0)
         {
-            Log::Info(L"Finder: AAthenaBarrierObjective::OnGeneratorDestroyed broadcasts the objective-destroyed delegate at +0x{:X}", Offset);
+            UE_LOG(LogFort, Log, TEXT("Finder: AAthenaBarrierObjective::OnGeneratorDestroyed broadcasts the objective-destroyed delegate at +0x%llX"), Offset);
         }
         else
         {
-            Log::Error(L"Finder: AAthenaBarrierObjective::OnGeneratorDestroyed's delegate was not found, a destroyed mascot ends no Food Fight match");
+            UE_LOG(LogFort, Error, TEXT("Finder: AAthenaBarrierObjective::OnGeneratorDestroyed's delegate was not found, a destroyed mascot ends no Food Fight match"));
         }
     }
     return Offset > 0 ? reinterpret_cast<TMulticastDelegate<AAthenaBarrierObjective*>*>(reinterpret_cast<uint8_t*>(const_cast<AAthenaBarrierObjective*>(this)) + Offset) : nullptr;

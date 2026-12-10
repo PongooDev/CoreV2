@@ -16,6 +16,10 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // The tutorials' virtuals past AActor's, the same from 10.20 to 11.11, counted from OnClientStepCompleted_Server_Implementation:
 // the number of steps, the server start, the server's step, the server stop.
@@ -88,7 +92,7 @@ bool AFortAthenaTutorialBase::CompleteCurrentStep()
 
 void AFortAthenaTutorialBase::OnStartTutorial_ServerHK(AFortAthenaTutorialBase* This)
 {
-    Log::Info(L"Tutorial: {} starts", This->GetName().ToStdString());
+    UE_LOG(LogFort, Log, TEXT("Tutorial: %s starts"), *This->GetName());
     if (AFortAthenaTutorial_Build* const Build = Cast<AFortAthenaTutorial_Build>(This))
     {
         Build->OnStartTutorial();
@@ -101,7 +105,7 @@ void AFortAthenaTutorialBase::OnStartTutorial_ServerHK(AFortAthenaTutorialBase* 
 
 void AFortAthenaTutorialBase::OnStopTutorial_ServerHK(AFortAthenaTutorialBase* This)
 {
-    Log::Info(L"Tutorial: {} is completed", This->GetName().ToStdString());
+    UE_LOG(LogFort, Log, TEXT("Tutorial: %s is completed"), *This->GetName());
 }
 
 void AFortAthenaTutorialBase::HookVTables()
@@ -134,7 +138,7 @@ void AFortAthenaTutorialBase::HookVTables()
             Stops += Hooks::SwapVTable(Name + L" server stop", VTable, Index + ServerStopSlot, reinterpret_cast<void*>(&OnStopTutorial_ServerHK)) ? 1 : 0;
         }
     }
-    Log::Info(L"Finder: the tutorials' empty server start (slot 0x{:X}) and stop (0x{:X}) log {} starts and {} ends", Index + ServerStartSlot, Index + ServerStopSlot, Starts, Stops);
+    UE_LOG(LogFort, Log, TEXT("Finder: the tutorials' empty server start (slot 0x%X) and stop (0x%X) log %d starts and %d ends"), Index + ServerStartSlot, Index + ServerStopSlot, Starts, Stops);
 #endif
 }
 
@@ -178,7 +182,7 @@ void AFortAthenaTutorial_Ambush::HandleOnPlayerDamaged(AActor* DamagedActor, flo
             Player->SetHealth(RealPlayerHealth);
         }
     }
-    Log::Info(L"Tutorial: the ambush's enemy hit the player for {:.0f}, health {:.0f} (step {})", Damage, Player ? Player->GetHealth() : 0.0f, Step);
+    UE_LOG(LogFort, Log, TEXT("Tutorial: the ambush's enemy hit the player for %.0f, health %.0f (step %d)"), Damage, Player ? Player->GetHealth() : 0.0f, Step);
     if (Step == 1)
     {
         SetAIPaused(true);
@@ -194,7 +198,7 @@ void AFortAthenaTutorial_Ambush::HandleOnAIDummyDied(AActor* DamagedActor)
     {
         return;
     }
-    Log::Info(L"Tutorial: the ambush's enemy {} is down (step {})", DamagedActor ? DamagedActor->GetName().ToStdString() : L"?", static_cast<int32_t>(CurrentStepIndex));
+    UE_LOG(LogFort, Log, TEXT("Tutorial: the ambush's enemy %s is down (step %d)"), DamagedActor ? *DamagedActor->GetName() : TEXT("?"), static_cast<int32_t>(CurrentStepIndex));
     // The gate the lesson closed behind the player at step 1 opens again for the loot (CoreV2 #941): nothing left in the build takes
     // it away, so it was the stripped handler's, undoing step 0's way (ExecuteTutorialStep, 11.20 0x15366E0).
     if (AActor* const Blocker = BlockerAmbush)
@@ -220,7 +224,7 @@ void AFortAthenaTutorial_Pickup::OnStartTutorial()
         return;
     }
     PlayerController->bInfiniteAmmo = true;
-    Log::Info(L"Tutorial: {} gives {} infinite ammo for the pickup lesson", GetName().ToStdString(), PlayerController->GetName().ToStdString());
+    UE_LOG(LogFort, Log, TEXT("Tutorial: %s gives %s infinite ammo for the pickup lesson"), *GetName(), *PlayerController->GetName());
 #endif
 }
 
@@ -240,7 +244,7 @@ void AFortAthenaTutorial_Build::OnStartTutorial()
         return;
     }
     UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, Wood, Quantity, true);
-    Log::Info(L"Tutorial: {} gives {} {} {} for the building lesson", GetName().ToStdString(), PlayerController->GetName().ToStdString(), Quantity, Wood->GetName().ToStdString());
+    UE_LOG(LogFort, Log, TEXT("Tutorial: %s gives %s %d %s for the building lesson"), *GetName(), *PlayerController->GetName(), Quantity, *Wood->GetName());
 #endif
 }
 
@@ -289,11 +293,11 @@ void AFortAthenaTutorial_Ambush::HookNatives()
     }
     if (!Finder::ExecRunsStub(PlayerDamaged) || !Finder::ExecRunsStub(DummyDied))
     {
-        Log::Info(L"Finder: AFortAthenaTutorial_Ambush's handlers are native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaTutorial_Ambush's handlers are native in this build"));
         return;
     }
     PlayerDamaged->SetNativeFunc(&execHandleOnPlayerDamaged);
     DummyDied->SetNativeFunc(&execHandleOnAIDummyDied);
-    Log::Info(L"Finder: AFortAthenaTutorial_Ambush::HandleOnPlayerDamaged and HandleOnAIDummyDied are stripped, restored");
+    UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaTutorial_Ambush::HandleOnPlayerDamaged and HandleOnAIDummyDied are stripped, restored"));
 #endif
 }

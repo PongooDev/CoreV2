@@ -18,6 +18,9 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaMarker, Log, All);
 
 // Squad markers never reached the squad (8.20 CL-5625478 to 10.10 CL-7955722). The owner's client builds the whole
@@ -297,17 +300,17 @@ void UAthenaMarkerComponent::HookVTables()
     const int32_t RemoveIndex = Finder::ImplementationIndex(FindStaticFunction_ServerRemoveMapMarker());
     if (!VTable || AddIndex < 0 || RemoveIndex < 0)
     {
-        Log::Error(L"Finder: UAthenaMarkerComponent's ServerAddMapMarker/ServerRemoveMapMarker slots not found (0x{:X}, 0x{:X})", AddIndex, RemoveIndex);
+        UE_LOG(LogFort, Error, TEXT("Finder: UAthenaMarkerComponent's ServerAddMapMarker/ServerRemoveMapMarker slots not found (0x%X, 0x%X)"), AddIndex, RemoveIndex);
         return;
     }
     if (VTable[AddIndex] != Natives::SharedEmptyFunction || VTable[RemoveIndex] != Natives::SharedEmptyFunction)
     {
-        Log::Info(L"Finder: UAthenaMarkerComponent::ServerAddMapMarker (slot 0x{:X}) and ServerRemoveMapMarker (slot 0x{:X}) are native in this build", AddIndex, RemoveIndex);
+        UE_LOG(LogFort, Log, TEXT("Finder: UAthenaMarkerComponent::ServerAddMapMarker (slot 0x%X) and ServerRemoveMapMarker (slot 0x%X) are native in this build"), AddIndex, RemoveIndex);
         return;
     }
     // UAthenaMarkerComponent is final (no subclasses), so its own vtable is the one to swap.
     Hooks::SwapVTable(L"UAthenaMarkerComponent::ServerAddMapMarker_Implementation", VTable, AddIndex, reinterpret_cast<void*>(&ServerAddMapMarker_ImplementationHK));
     Hooks::SwapVTable(L"UAthenaMarkerComponent::ServerRemoveMapMarker_Implementation", VTable, RemoveIndex, reinterpret_cast<void*>(&ServerRemoveMapMarker_ImplementationHK));
-    Log::Info(L"Finder: UAthenaMarkerComponent::ServerAddMapMarker (slot 0x{:X}) and ServerRemoveMapMarker (slot 0x{:X}) are stripped, restored: squad markers reach the squad", AddIndex, RemoveIndex);
+    UE_LOG(LogFort, Log, TEXT("Finder: UAthenaMarkerComponent::ServerAddMapMarker (slot 0x%X) and ServerRemoveMapMarker (slot 0x%X) are stripped, restored: squad markers reach the squad"), AddIndex, RemoveIndex);
 #endif
 }

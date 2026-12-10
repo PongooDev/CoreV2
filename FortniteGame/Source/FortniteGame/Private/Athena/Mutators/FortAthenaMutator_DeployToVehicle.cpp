@@ -15,6 +15,9 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogDeployToVehicle, Log, All);
 
 static constexpr uint8_t MutatorIgnore = 0;
@@ -99,7 +102,7 @@ void AFortAthenaMutator_DeployToVehicle::HookVTables()
     }
     if (!AFortAthenaVehicle::HasForceSeatSinglePawn())
     {
-        Log::Error(L"Finder: AFortAthenaMutator_DeployToVehicle: AFortAthenaVehicle::ForceSeatSinglePawn not found, so the override stays stripped");
+        UE_LOG(LogFort, Error, TEXT("Finder: AFortAthenaMutator_DeployToVehicle: AFortAthenaVehicle::ForceSeatSinglePawn not found, so the override stays stripped"));
         return;
     }
     // Mutator_DeployToBaller_C and any other Blueprint subclass share the native class's vtable.

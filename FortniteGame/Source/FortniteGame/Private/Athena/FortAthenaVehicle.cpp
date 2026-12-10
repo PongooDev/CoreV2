@@ -21,6 +21,9 @@
 
 #include <cstring>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortVehicle, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortVehicle)
+
 DEFINE_LOG_CATEGORY_STATIC(LogVehicles, Log, All);
 
 namespace
@@ -193,12 +196,12 @@ static void RestoreStrippedImplementation(const wchar_t* Name, UFunction* Functi
     void** VehicleVTable = VehicleDefault ? *reinterpret_cast<void***>(VehicleDefault) : nullptr;
     if (Index < 0 || !VehicleVTable)
     {
-        Log::Error(L"Finder: {} slot not found", Name);
+        UE_LOG(LogFortVehicle, Error, TEXT("Finder: %s slot not found"), Name);
         return;
     }
     if (VehicleVTable[Index] != Natives::SharedEmptyFunction)
     {
-        Log::Info(L"Finder: {} (slot 0x{:X}) is native in this build", Name, Index);
+        UE_LOG(LogFortVehicle, Log, TEXT("Finder: %s (slot 0x%X) is native in this build"), Name, Index);
         return;
     }
 
@@ -214,7 +217,7 @@ static void RestoreStrippedImplementation(const wchar_t* Name, UFunction* Functi
             ++Swapped;
         }
     }
-    Log::Info(L"Finder: {} slot 0x{:X}, restored in {} vehicle classes", Name, Index, Swapped);
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: %s slot 0x%X, restored in %d vehicle classes"), Name, Index, Swapped);
 }
 
 void AFortAthenaVehicle::HookVTables()
@@ -227,7 +230,7 @@ void AFortAthenaVehicle::HookVTables()
     {
         if (!FReplicatedAthenaVehicleInputState::StaticStruct())
         {
-            Log::Error(L"Finder: FReplicatedAthenaVehicleInputState not found, ServerUpdateInputParams stays empty");
+            UE_LOG(LogFortVehicle, Error, TEXT("Finder: FReplicatedAthenaVehicleInputState not found, ServerUpdateInputParams stays empty"));
             return;
         }
         RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUpdateInputParams_Implementation", FindStaticFunction_ServerUpdateInputParams(), reinterpret_cast<void*>(&ServerUpdateInputParams_ImplementationHK));
@@ -269,8 +272,8 @@ void AFortAthenaVehicle::OnExitVehicle(AFortPawn* Pawn, int32_t SeatIdx)
     {
         const IFortVehicleInterface* const Vehicle = reinterpret_cast<const IFortVehicleInterface*>(reinterpret_cast<uint8_t*>(this) + VehicleInterfaceOffset);
         WeaponComponent->OnPawnExitSeat(Vehicle, Pawn, SeatIdx);
-        Log::Info(L"Vehicle weapon: {} leaves seat {} of {}; its {} takes back what the seat gave", Pawn ? Pawn->GetName().ToStdString() : std::wstring(L"nobody"), SeatIdx,
-            GetName().ToStdString(), WeaponComponent->GetName().ToStdString());
+        UE_LOG(LogFortVehicle, Log, TEXT("Vehicle weapon: %s leaves seat %d of %s; its %s takes back what the seat gave"), Pawn ? *Pawn->GetName() : TEXT("nobody"), SeatIdx,
+            *GetName(), *WeaponComponent->GetName());
     }
 #endif
 }
@@ -293,8 +296,8 @@ void AFortAthenaVehicle::PostPawnExitSeat(AFortPawn* Pawn, int32_t SeatIdx)
     }
     const IFortVehicleInterface* const Vehicle = reinterpret_cast<const IFortVehicleInterface*>(reinterpret_cast<uint8_t*>(this) + VehicleInterfaceOffset);
     WeaponComponent->OnPawnExitSeat(Vehicle, Pawn, SeatIdx);
-    Log::Info(L"Vehicle weapon: {} moves out of seat {} of {}; its {} takes back what the seat gave", Pawn->GetName().ToStdString(), SeatIdx,
-        GetName().ToStdString(), WeaponComponent->GetName().ToStdString());
+    UE_LOG(LogFortVehicle, Log, TEXT("Vehicle weapon: %s moves out of seat %d of %s; its %s takes back what the seat gave"), *Pawn->GetName(), SeatIdx,
+        *GetName(), *WeaponComponent->GetName());
 #endif
 }
 
@@ -377,8 +380,8 @@ void AFortAthenaVehicle::HookVehicleInterfaceVTables()
     const int32_t Index = Interface && FindStaticFunction_GetSeatWeaponComponent() ? Finder::VehicleOnExitVehicleSlot(*reinterpret_cast<void***>(Interface), SeatEnterSlot) : -1;
     if (Index < 0)
     {
-        Log::Error(L"Finder: AFortAthenaVehicle::OnExitVehicle (interface {}, slot {}) or GetSeatWeaponComponent wasn't found, so vehicle seats keep their weapon in the player's hands",
-            Interface != nullptr, Index);
+        UE_LOG(LogFortVehicle, Error, TEXT("Finder: AFortAthenaVehicle::OnExitVehicle (interface %s, slot %d) or GetSeatWeaponComponent wasn't found, so vehicle seats keep their weapon in the player's hands"),
+            (Interface != nullptr) ? TEXT("true") : TEXT("false"), Index);
         return;
     }
     VehicleInterfaceOffset = Interface - reinterpret_cast<uint8_t*>(Default);
@@ -422,7 +425,7 @@ void AFortAthenaVehicle::HookVehicleInterfaceVTables()
         }
         ++Swapped;
     }
-    Log::Info(L"Finder: AFortAthenaVehicle::OnExitVehicle (interface slot {}) and PostPawnExitSeat (slot {}) don't tell the seat's weapon component: restored in {} interface vtables, {} still do",
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: AFortAthenaVehicle::OnExitVehicle (interface slot %d) and PostPawnExitSeat (slot %d) don't tell the seat's weapon component: restored in %d interface vtables, %d still do"),
         Index, SeatLeftIndex, Swapped, Intact);
 #endif
 }

@@ -37,6 +37,9 @@
 
 #include <cstring>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
+
 // 1.9.1 (CL-3775276) strips AFortPlayerControllerAthena's pawn-death handler, which the pawn calls when it dies (1.9
 // 0x42DB20, slot 0x305): its slot (0x308, 0x42DA80) is a jump to AFortPlayerControllerZone's handler. A player who
 // dies stays among the alive players (AFortGameModeAthena::RemoveFromAlivePlayers is intact but only Logout calls it),
@@ -393,10 +396,10 @@ void AFortGameModeAthena::SendCreativeRankStatEvent(AFortPlayerControllerAthena*
     UFortQuestManager* QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr;
     if (!QuestManager)
     {
-        Log::Info(L"Quests: {} left Creative without a quest manager, no AthenaRank event", *Controller->GetName());
+        UE_LOG(LogFortPlayerController, Log, TEXT("Quests: %s left Creative without a quest manager, no AthenaRank event"), *Controller->GetName());
         return;
     }
-    Log::Info(L"Quests: {} leaves Creative, their match's AthenaRank event goes to {}", *Controller->GetName(), *QuestManager->GetName());
+    UE_LOG(LogFortPlayerController, Log, TEXT("Quests: %s leaves Creative, their match's AthenaRank event goes to %s"), *Controller->GetName(), *QuestManager->GetName());
     const FGameplayTagContainer NoTargetTags;
     FGameplayTagContainer SourceTags;
     FGameplayTagContainer ContextTags;
@@ -445,7 +448,7 @@ void AFortPlayerControllerAthena::HookVTables()
         {
             const int32_t Restored = SwapStripped(L"AFortPlayerController::AddDelayedQuickBarAction(const FDelayedQuickBarAction&)", QuickBarIndex, ZoneVTable[QuickBarIndex]);
             SwapStripped(L"AFortPlayerController::AddDelayedQuickBarAction(EFortDelayedQuickBarAction, const UFortItem*, EFortQuickBars, int32)", QuickBarIndex + 1, ZoneVTable[QuickBarIndex + 1]);
-            Log::Info(L"Finder: AFortPlayerControllerAthena::AddDelayedQuickBarAction (slots 0x{:X}, 0x{:X}) is stripped, restored in {} classes with AFortPlayerControllerZone's 0x{:X} and 0x{:X}",
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerControllerAthena::AddDelayedQuickBarAction (slots 0x%X, 0x%X) is stripped, restored in %d classes with AFortPlayerControllerZone's 0x%llX and 0x%llX"),
                 QuickBarIndex, QuickBarIndex + 1, Restored, reinterpret_cast<uintptr_t>(ZoneVTable[QuickBarIndex]) - Finder::ImageBase(),
                 reinterpret_cast<uintptr_t>(ZoneVTable[QuickBarIndex + 1]) - Finder::ImageBase());
         }
@@ -465,7 +468,7 @@ void AFortPlayerControllerAthena::HookVTables()
             && ZoneVTable[RestartIndex] != Natives::SharedEmptyFunction)
         {
             const int32_t Restored = SwapStripped(L"AFortPlayerControllerAthena::ServerRestartPlayer_Implementation", RestartIndex, ZoneVTable[RestartIndex]);
-            Log::Info(L"Finder: AFortPlayerControllerAthena::ServerRestartPlayer_Implementation (slot 0x{:X}) is stripped, restored in {} classes with AFortPlayerControllerZone's 0x{:X}",
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerControllerAthena::ServerRestartPlayer_Implementation (slot 0x%X) is stripped, restored in %d classes with AFortPlayerControllerZone's 0x%llX"),
                 RestartIndex, Restored, reinterpret_cast<uintptr_t>(ZoneVTable[RestartIndex]) - Finder::ImageBase());
         }
     }
@@ -490,7 +493,7 @@ void AFortPlayerControllerAthena::HookVTables()
     if (!Finder::ResolveAthenaPawnDiedLive(AFortPlayerStateAthena::PlaceOffset(), AFortPlayerStateAthena::SecondsAliveOffset(),
         AFortPlayerStateAthena::DeathInfoOffset() + FDeathInfo::DeathCauseOffset(), AFortPlayerStateAthena::DeathInfoOffset() + FDeathInfo::DBNOOffset(), TeamMembersOffset()))
     {
-        Log::Error(L"Battle Royale: this build strips the pawn-death handler and its pieces were not found, so nobody who dies is out of the match");
+        UE_LOG(LogFortPlayerController, Error, TEXT("Battle Royale: this build strips the pawn-death handler and its pieces were not found, so nobody who dies is out of the match"));
         return;
     }
     SwapStripped(L"AFortPlayerControllerAthena::OnPawnDied", Index, Natives::AFortPlayerControllerZone_OnPawnDiedWithPawn ? reinterpret_cast<void*>(&OnPawnDiedWithPawnHK) : reinterpret_cast<void*>(&OnPawnDiedHK));
@@ -549,7 +552,7 @@ void AFortPlayerControllerAthena::HookSuicideVTables()
     }
     if (Restored > 0)
     {
-        Log::Info(L"Finder: AFortPlayerControllerAthena::ServerSuicide_Implementation (slot 0x{:X}) is stripped, restored in {} vtables", Index, Restored);
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerControllerAthena::ServerSuicide_Implementation (slot 0x%X) is stripped, restored in %d vtables"), Index, Restored);
     }
 #endif
 }

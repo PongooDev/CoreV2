@@ -10,6 +10,10 @@
 #include "Items/FortInventoryOwnerInterface.h"
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // The loadout curves are playlist game data (AthenaCompositeGD_Swap), read at level 0 as the build's own reads of
 // them in BeginPlay and GetAllItemsToGrant are.
@@ -41,7 +45,7 @@ void AFortAthenaMutator_LoadoutSwap::SetLoadout(int32_t LoadoutIndex)
     if (!bLoggedFirstSwap)
     {
         bLoggedFirstSwap = true;
-        Log::Info(L"Battle Royale: {} gives loadout {} ({} items, {} removed first)", GetName().ToStdString(), LoadoutIndex, NextItemsToGrant.Num(), ItemstoAlwaysRemove.Num());
+        UE_LOG(LogFort, Log, TEXT("Battle Royale: %s gives loadout %d (%d items, %d removed first)"), *GetName(), LoadoutIndex, NextItemsToGrant.Num(), ItemstoAlwaysRemove.Num());
     }
 #endif
 }
@@ -178,7 +182,7 @@ void AFortAthenaMutator_LoadoutSwap::HookNatives()
     const ptrdiff_t CurrentLoadoutIndex = Member_ItemsWithInfiniteAmmo.GetOffsetChecked() + static_cast<ptrdiff_t>(sizeof(FScriptArray));
     if (!Finder::ResolveLoadoutSwapMutatorLive(CurrentLoadoutIndex, Sites))
     {
-        Log::Info(L"Battle Royale: the Swap mutator's loadout grants are not restored");
+        UE_LOG(LogFort, Log, TEXT("Battle Royale: the Swap mutator's loadout grants are not restored"));
         return;
     }
     BuildSetLoadout = reinterpret_cast<void (*)(AFortAthenaMutator_LoadoutSwap*, int32_t)>(Sites.SetLoadout);
@@ -187,6 +191,6 @@ void AFortAthenaMutator_LoadoutSwap::HookNatives()
         Hooks::RedirectCall(L"AFortAthenaMutator_LoadoutSwap -> SetLoadout", Sites.SetLoadoutCalls[Index], reinterpret_cast<void*>(&SetLoadoutHK));
     }
     Hooks::RedirectAddress(L"AFortAthenaMutator_LoadoutSwap::SetupNextSwap's SetLoadout timer (LoadoutSwapHandle)", Sites.SetLoadoutLea, reinterpret_cast<void*>(&SetLoadoutHK));
-    Log::Info(L"Finder: AFortAthenaMutator_LoadoutSwap::SetLoadout's RemoveItems and AddNextItems are stripped, restored at {} calls and its timer", Sites.NumSetLoadoutCalls);
+    UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaMutator_LoadoutSwap::SetLoadout's RemoveItems and AddNextItems are stripped, restored at %d calls and its timer"), Sites.NumSetLoadoutCalls);
 #endif
 }

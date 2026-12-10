@@ -20,6 +20,10 @@
 #include "UObject/Class.h"
 
 #include <format>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // WeaponEntries' curves are playlist game data (AthenaCompositeGD_GG), read at level 0 as BeginPlay reads them
 // (FScalableFloat's AsBool and AsInteger).
@@ -213,8 +217,8 @@ void AFortAthenaMutator_GG::AwardWeapons(AFortPlayerStateAthena* PlayerState)
         }
     }
     GetPlayerData().FindOrAdd(PlayerState).CurrentlyAssignedWeapons = Weapons;
-    Log::Info(L"Gun Game: {} has {} eliminations, tier {}: {}{}", PlayerState->GetPlayerName().ToStdString(), PlayerState->GetKills(), Elim, Weapons[0]->GetName().ToStdString(),
-        Weapons.Num() > 1 ? std::format(L" and {} more", Weapons.Num() - 1) : std::wstring());
+    UE_LOG(LogFort, Log, TEXT("Gun Game: %s has %d eliminations, tier %d: %s%s"), *PlayerState->GetPlayerName(), PlayerState->GetKills(), Elim, *Weapons[0]->GetName(),
+        Weapons.Num() > 1 ? *FString::Printf(TEXT(" and %d more"), Weapons.Num() - 1) : TEXT(""));
 #endif
 }
 
@@ -252,7 +256,7 @@ void AFortAthenaMutator_GG::OnGamePhaseChanged(uint8_t Phase)
             AwardWeapons(PlayerState);
         }
     }
-    Log::Info(L"Gun Game: {} gives the players their tier weapons ({} players, {} with them)", GetName().ToStdString(), PlayerArray.Num(), GetPlayerData().Num());
+    UE_LOG(LogFort, Log, TEXT("Gun Game: %s gives the players their tier weapons (%d players, %d with them)"), *GetName(), PlayerArray.Num(), GetPlayerData().Num());
 #endif
 }
 
@@ -312,13 +316,13 @@ void AFortAthenaMutator_GG::HookNatives()
     }
     if (!HasGunGameMembers())
     {
-        Log::Error(L"Finder: AFortAthenaMutator_GG's server half isn't restored: its WeaponEntries, GameIsReverse or PlayerData aren't reflected as expected");
+        UE_LOG(LogFort, Error, TEXT("Finder: AFortAthenaMutator_GG's server half isn't restored: its WeaponEntries, GameIsReverse or PlayerData aren't reflected as expected"));
         return;
     }
     const FNativeFuncPtr Exec = PhaseChanged->GetNativeFunc();
     PhaseChanged->SetNativeFunc(&execOnGamePhaseChanged);
     bNativesRestored = true;
-    Log::Info(L"Finder: AFortAthenaMutator_GG::OnGamePhaseChanged's server half is stripped (exec 0x{:X}), restored (native); KillScore changes award the next tier",
+    UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaMutator_GG::OnGamePhaseChanged's server half is stripped (exec 0x%llX), restored (native); KillScore changes award the next tier"),
         Exec ? reinterpret_cast<uintptr_t>(Exec) - Finder::ImageBase() : 0);
 #endif
 }

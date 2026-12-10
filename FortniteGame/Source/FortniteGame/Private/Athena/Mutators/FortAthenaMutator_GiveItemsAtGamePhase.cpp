@@ -2,6 +2,10 @@
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhase.h"
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // NumberToGive's rows are playlist game data, read at level 0 as the game's other playlist values are.
 static constexpr float GiveCurveLevel = 0.0f;
@@ -22,7 +26,7 @@ void AFortAthenaMutator_GiveItemsAtGamePhase::OnGamePhaseChanged(uint8_t GamePha
         const int32_t Count = static_cast<int32_t>(Entry.NumberToGive.GetValueAtLevel(GiveCurveLevel));
         Players = FMath::Max(Players, GiveItemToAllPlayers(Entry.ItemToDrop, Count));
     }
-    Log::Info(L"Battle Royale: {} gives {} items to {} players at phase {}", GetName().ToStdString(), Items.Num(), Players, static_cast<int32_t>(GamePhase));
+    UE_LOG(LogFort, Log, TEXT("Battle Royale: %s gives %d items to %d players at phase %d"), *GetName(), Items.Num(), Players, static_cast<int32_t>(GamePhase));
 #endif
 }
 

@@ -27,6 +27,10 @@
 #include <vector>
 
 #include <Windows.h>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreative)
 
 // 7.10's (CL-4667333) island tools (PongooDev/CoreV2#488): the island menu's Publish Island, Backup Island and Restore
 // (UFortCreativePublishOptions), and an island code entered at a rift (UFortCreativeIslandLinkScreen). The client sends
@@ -208,7 +212,7 @@ static void OnIslandSaved(UFortLevelSaveComponent* Component, bool bSucceeded)
     {
         if (!bSucceeded)
         {
-            Log::Warning(L"Creative: {}'s island backup failed: its save failed", *Pending.AccountId);
+            UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's island backup failed: its save failed"), *Pending.AccountId);
             SetBackupState(Component, false, EBackupSaveState::Ready);
             return;
         }
@@ -230,7 +234,7 @@ static void OnIslandSaved(UFortLevelSaveComponent* Component, bool bSucceeded)
                     SetCheckpointDate(Saved, UnixMsNow());
                 }
                 SetBackupState(Saved, false, EBackupSaveState::Ready);
-                Log::Info(L"Creative: {}'s island {} {}", *Pending.AccountId, *Pending.PlotItemId, bBackedUp ? L"is backed up (its checkpoint)" : L"wasn't backed up");
+                UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's island %s %s"), *Pending.AccountId, *Pending.PlotItemId, bBackedUp ? L"is backed up (its checkpoint)" : L"wasn't backed up");
             });
         });
         return;
@@ -262,13 +266,13 @@ static void OnIslandSaved(UFortLevelSaveComponent* Component, bool bSucceeded)
             {
                 const FString Mnemonic = BackendRequest::JsonField(Answer, L"mnemonic");
                 const int32_t Version = FCString::Atoi(*BackendRequest::JsonField(Answer, L"version"));
-                Log::Info(L"Creative: {} published their island {} as {} version {}", *PlayerNameOf(Publisher), *Pending.PlotItemId, *Mnemonic, Version);
+                UE_LOG(LogFortCreative, Log, TEXT("Creative: %s published their island %s as %s version %d"), *PlayerNameOf(Publisher), *Pending.PlotItemId, *Mnemonic, Version);
                 Publisher->OnServerPublishCreativePlotComplete(Pending.PlotItemId, Mnemonic, Version);
                 Publisher->ClientPublishMyCurrentCreativePlotComplete(FString(), Answer);
                 return;
             }
             const FString Error = BackendRequest::JsonField(Answer, L"errorCode");
-            Log::Warning(L"Creative: {}'s publish of {} failed (HTTP {}): {}", *PlayerNameOf(Publisher), *Pending.PlotItemId, Status, *Error);
+            UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's publish of %s failed (HTTP %u): %s"), *PlayerNameOf(Publisher), *Pending.PlotItemId, Status, *Error);
             Publisher->ClientPublishMyCurrentCreativePlotComplete(Error.IsEmpty() ? FString(L"publish_failed") : Error, FString());
         });
     });
@@ -368,12 +372,12 @@ static bool RestoreImplementation(UFunction* Function, void* Replacement, const 
     const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
     if (!VTable || Index < 0)
     {
-        Log::Error(L"Finder: AFortPlayerControllerAthena::{}_Implementation slot not found", Name);
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortPlayerControllerAthena::%s_Implementation slot not found"), Name);
         return false;
     }
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
     {
-        Log::Info(L"Finder: AFortPlayerControllerAthena::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::%s_Implementation (slot 0x%X) is native in this build"), Name, Index);
         return false;
     }
     SwapInSubclasses(Index, VTable[Index], Replacement, FString::Printf(TEXT("AFortPlayerControllerAthena::%s_Implementation"), Name));
@@ -439,7 +443,7 @@ void AFortPlayerControllerAthena::OnServerPublishCreativePlotComplete(const FStr
         ? reinterpret_cast<UFortMcpProfileCreative*>(Profile) : nullptr;
     if (CreativeProfile && UFortMcpProfileCreative::FindStaticFunction_UpdatePlotPublishInfo() && !CreativeProfile->UpdatePlotPublishInfo(PlotItemId, LinkCode, LinkVersion))
     {
-        Log::Warning(L"Creative: {}'s island {} publish info wasn't sent (UFortMcpProfileCreative::UpdatePlotPublishInfo)", *PlayerNameOf(this), *PlotItemId);
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's island %s publish info wasn't sent (UFortMcpProfileCreative::UpdatePlotPublishInfo)"), *PlayerNameOf(this), *PlotItemId);
     }
 #endif
 }
@@ -467,7 +471,7 @@ void AFortPlayerControllerAthena::PublishCreativePlot_Implementation(AFortVolume
     }
     if (Why || !Component)
     {
-        Log::Warning(L"Creative: {}'s publish refused: {}", *PlayerNameOf(this), Why ? Why : L"no island");
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's publish refused: %s"), *PlayerNameOf(this), Why ? Why : L"no island");
         ClientPublishMyCurrentCreativePlotComplete(FString(L"publish_refused"), FString());
         return;
     }
@@ -486,11 +490,11 @@ void AFortPlayerControllerAthena::PublishCreativePlot_Implementation(AFortVolume
     Pending.Locale = MyPublishOptions.UserLocale;
     if (!SaveIslandFor(Component, MoveTemp(Pending)))
     {
-        Log::Warning(L"Creative: {}'s publish refused: the island is being saved for another tool, or its save wasn't found", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's publish refused: the island is being saved for another tool, or its save wasn't found"), *PlayerNameOf(this));
         ClientPublishMyCurrentCreativePlotComplete(FString(L"save_failed"), FString());
         return;
     }
-    Log::Info(L"Creative: {} publishes their island {} (\"{}\"): saving it first", *PlayerNameOf(this), *Plot->GetItemId(), *MyPublishOptions.UserTitle);
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s publishes their island %s (\"%s\"): saving it first"), *PlayerNameOf(this), *Plot->GetItemId(), *MyPublishOptions.UserTitle);
 #endif
 }
 
@@ -528,12 +532,12 @@ void AFortPlayerControllerAthena::UpdateCreativePlotData_Implementation(AFortVol
         if (CreativeProfile->SetCreativePlotMetadata(Plot->GetItemId(), MyInfo.UserLocale, MyInfo.IslandTitle, Tagline, Video, MyInfo.IslandIntroduction, Callback,
             reinterpret_cast<UObject*>(this), +Completed))
         {
-            Log::Info(L"Creative: {} renames their island {} to \"{}\"", *PlayerNameOf(this), *Plot->GetItemId(), *MyInfo.IslandTitle);
+            UE_LOG(LogFortCreative, Log, TEXT("Creative: %s renames their island %s to \"%s\""), *PlayerNameOf(this), *Plot->GetItemId(), *MyInfo.IslandTitle);
             return;
         }
         Why = L"UFortMcpProfileCreative::SetCreativePlotMetadata wasn't sent (not found, or its context's layout wasn't decoded)";
     }
-    Log::Warning(L"Creative: {}'s island description refused: {}", *PlayerNameOf(this), Why ? Why : L"no island");
+    UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's island description refused: %s"), *PlayerNameOf(this), Why ? Why : L"no island");
     ClientPublishMyCurrentCreativePlotComplete(FString(L"update_refused"), FString());
 #endif
 }
@@ -553,7 +557,7 @@ void AFortPlayerControllerAthena::OnUpdateCreativePlotDataComplete(const FMcpQue
     }
     if (!bSucceeded)
     {
-        Log::Warning(L"Creative: {}'s island description wasn't saved: {}", *PlayerNameOf(this), *ErrorCode);
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's island description wasn't saved: %s"), *PlayerNameOf(this), *ErrorCode);
     }
     else if (UMcpProfile* Profile = GetCreativeProfile())
     {
@@ -587,7 +591,7 @@ void AFortPlayerControllerAthena::ServerSaveIslandCheckpoint_Implementation(AFor
     }
     if (Why)
     {
-        Log::Warning(L"Creative: {}'s island backup refused: {}", *PlayerNameOf(this), Why);
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's island backup refused: %s"), *PlayerNameOf(this), Why);
         return;
     }
     FPendingIslandSave Pending;
@@ -601,10 +605,10 @@ void AFortPlayerControllerAthena::ServerSaveIslandCheckpoint_Implementation(AFor
     if (!SaveIslandFor(Component, MoveTemp(Pending)))
     {
         SetBackupState(Component, false, EBackupSaveState::Ready);
-        Log::Warning(L"Creative: {}'s island backup refused: the island is being saved for another tool, or its save wasn't found", *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's island backup refused: the island is being saved for another tool, or its save wasn't found"), *PlayerNameOf(this));
         return;
     }
-    Log::Info(L"Creative: {} backs up their island: saving it first", *PlayerNameOf(this));
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s backs up their island: saving it first"), *PlayerNameOf(this));
 #endif
 }
 
@@ -627,7 +631,7 @@ void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_Implementation(AFor
     }
     if (Why)
     {
-        Log::Warning(L"Creative: {}'s island restore refused: {}", *PlayerNameOf(this), Why);
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's island restore refused: %s"), *PlayerNameOf(this), Why);
         return;
     }
     // No save on the timer while the checkpoint goes over the island's file: the island loads again from it.
@@ -657,7 +661,7 @@ void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_Implementation(AFor
                 Restored->StartPeriodicSaveTimer();
             }
             SetBackupState(Restored, true, EBackupSaveState::Ready);
-            Log::Info(L"Creative: {}'s island {} {}", *PlayerNameOf(static_cast<AFortPlayerControllerAthena*>(WeakController.Get())), *IslandFile,
+            UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's island %s %s"), *PlayerNameOf(static_cast<AFortPlayerControllerAthena*>(WeakController.Get())), *IslandFile,
                 bRestored ? L"is restored from its checkpoint and loads again" : L"wasn't restored (no checkpoint, or the DSS refused)");
         });
     });
@@ -735,7 +739,7 @@ void AFortPlayerControllerAthena::QueryPublishingPermission()
             Controller->ForceNetUpdate();
             if (bAllowed)
             {
-                Log::Info(L"Creative: {} may publish islands (as {})", *PlayerNameOf(Controller), *Creator);
+                UE_LOG(LogFortCreative, Log, TEXT("Creative: %s may publish islands (as %s)"), *PlayerNameOf(Controller), *Creator);
             }
         });
     });
@@ -762,7 +766,7 @@ void AFortPlayerControllerAthena::RecordCreativeIslandHistory(AFortVolume* Volum
     BackendRequest::PostJson(FString::Printf(TEXT("island history of %s (%s)"), *AccountId, *Mnemonic),
         FString::Printf(TEXT("/core/api/creative/history/%s/%s"), *AccountId, *Mnemonic), FString(),
         FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret);
-    Log::Info(L"Creative: {} played the island {}", *PlayerNameOf(this), *Mnemonic);
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s played the island %s"), *PlayerNameOf(this), *Mnemonic);
 #endif
 }
 
@@ -859,7 +863,7 @@ void AFortPlayerControllerAthena::LoadCuratedLinkCodes()
             UFortRuntimeOptions* Options = const_cast<UFortRuntimeOptions*>(UFortRuntimeOptions::Get());
             if (!Options || Status != 200)
             {
-                Log::Warning(L"Creative: the featured islands weren't read (HTTP {}), so the featured rifts load the build's own", Status);
+                UE_LOG(LogFortCreative, Warning, TEXT("Creative: the featured islands weren't read (HTTP %u), so the featured rifts load the build's own"), Status);
                 return;
             }
             TArray<FString>& Curated = Options->CuratedLinkCodes;
@@ -870,7 +874,7 @@ void AFortPlayerControllerAthena::LoadCuratedLinkCodes()
                 Curated.Add(Code);
                 Listed += (Listed.IsEmpty() ? L"" : L", ") + Code;
             }
-            Log::Info(L"Creative: the featured rifts load {}", Codes.Num() == 0 ? L"the build's own islands (none featured)" : *Listed);
+            UE_LOG(LogFortCreative, Log, TEXT("Creative: the featured rifts load %s"), Codes.Num() == 0 ? L"the build's own islands (none featured)" : *Listed);
         });
     });
 #endif
@@ -981,13 +985,13 @@ void AFortPlayerControllerAthena::HookCreativeIslandTools()
         ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Written)->SignatureFunction) : nullptr;
     IslandSavedHandler = Signature && Finder::ResolveClassFunctionMap() ? SaveClass->AddNativeFunction(L"HandleIslandSavedForTools", &ExecHandleIslandSaved, Signature) : nullptr;
 
-    Log::Info(L"Finder: Creative's island tools: UFortLevelSaveComponent's mnemonic load 0x{:X}; ServerLoadPlotForPortalFromMnemonic {}; {} {}; "
-        L"UpdateCreativePlotData {}; the save's end handler {}", Address(reinterpret_cast<uintptr_t>(Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic)), *MnemonicState,
+    UE_LOG(LogFortCreative, Log, TEXT("Finder: Creative's island tools: UFortLevelSaveComponent's mnemonic load 0x%llX; ServerLoadPlotForPortalFromMnemonic %s; %s %s; ")
+        TEXT("UpdateCreativePlotData %s; the save's end handler %s"), Address(reinterpret_cast<uintptr_t>(Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic)), *MnemonicState,
         bPublishTakesVolume ? L"PublishCreativePlot" : L"PublishMyCurrentCreativePlot", *PublishState, *UpdatePlotState,
         IslandSavedHandler ? L"added" : L"not added");
     if (!Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic || !IslandSavedHandler || !Natives::UFortLevelSaveComponent_CloudSave)
     {
-        Log::Error(L"Finder: Creative's island tools are missing a part, so island codes, publishing or backups don't work (see the line above)");
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: Creative's island tools are missing a part, so island codes, publishing or backups don't work (see the line above)"));
     }
 #endif
 }

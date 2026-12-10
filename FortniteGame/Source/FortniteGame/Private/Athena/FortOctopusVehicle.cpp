@@ -9,6 +9,10 @@
 #include "ReflectionParams.h"
 
 #include <type_traits>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortVehicle, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortVehicle)
 
 // FTowhookAttachState keeps the point in the component's body space: the world getter (8.20 CL-5625478 0xF57770)
 // takes Component->GetBodyInstance(NAME_None, true) and its GetUnrealWorldTransform(true, false), and gives nothing
@@ -70,7 +74,7 @@ void AFortOctopusVehicle::HookCallSites()
     }
     if (FNetTowhookAttachState::StaticStruct()->GetPropertiesSize() != sizeof(FNetTowhookAttachState))
     {
-        Log::Error(L"Finder: FNetTowhookAttachState is 0x{:X} bytes, not 0x{:X}; the Baller's grapple attach is not restored",
+        UE_LOG(LogFortVehicle, Error, TEXT("Finder: FNetTowhookAttachState is 0x%X bytes, not 0x%llX; the Baller's grapple attach is not restored"),
             FNetTowhookAttachState::StaticStruct()->GetPropertiesSize(), sizeof(FNetTowhookAttachState));
         return;
     }

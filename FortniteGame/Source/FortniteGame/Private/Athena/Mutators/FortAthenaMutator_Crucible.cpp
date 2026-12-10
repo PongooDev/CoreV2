@@ -19,6 +19,10 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cwchar>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 static bool bLoggedFirstControlType = false;
 
@@ -70,7 +74,7 @@ void AFortAthenaMutator_Crucible::DetermineControlType()
     if (!bLoggedFirstControlType)
     {
         bLoggedFirstControlType = true;
-        Log::Info(L"The Combine: {}'s control type is {} ({}'s platform \"{}\")", GetName().ToStdString(), ControlType.ToString(), Controller->GetName().ToStdString(), *Platform);
+        UE_LOG(LogFort, Log, TEXT("The Combine: %s's control type is %s (%s's platform \"%s\")"), *GetName(), ControlType.ToString().c_str(), *Controller->GetName(), *Platform);
     }
 #endif
 }
@@ -98,13 +102,13 @@ void AFortAthenaMutator_Crucible::HookNatives()
     Finder::FCrucibleMutatorSites Sites;
     if (!Finder::ResolveCrucibleMutatorLive(TimerHandleOffset, Sites))
     {
-        Log::Info(L"The Combine: the control type isn't restored");
+        UE_LOG(LogFort, Log, TEXT("The Combine: the control type isn't restored"));
         return;
     }
     PlayerControllerOffset = Sites.PlayerControllerOffset;
     if (Hooks::RedirectAddress(L"AFortAthenaMutator_Crucible::DetermineControlType (DetermineControlTypeTimerHandle)", Sites.DetermineControlTypeLea, reinterpret_cast<void*>(&DetermineControlTypeHK)))
     {
-        Log::Info(L"Finder: AFortAthenaMutator_Crucible::DetermineControlType is stripped, restored in OnPostLogin's timer");
+        UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaMutator_Crucible::DetermineControlType is stripped, restored in OnPostLogin's timer"));
     }
     // ActivateCourseBotBrains' tree start and flag: AFortAthenaMutator_Bots::HookWarmupUnpause finds them only where
     // Phoebe's warmup unpause resolves (11.00), so not on 10.40.
@@ -143,7 +147,7 @@ void AFortAthenaMutator_Crucible::ActivateCourseBotBrains(AFortGameModeAthena* G
     {
         if (!BotControllerClass || !Natives::AFortAthenaAIBotController_StartBehaviorTree || FlagOffset <= 0)
         {
-            Log::Info(L"The Combine: {}'s course bots keep their brains off (the bot controller's tree start wasn't found)", Manager->GetName().ToStdString());
+            UE_LOG(LogFort, Log, TEXT("The Combine: %s's course bots keep their brains off (the bot controller's tree start wasn't found)"), *Manager->GetName());
             return;
         }
         *(reinterpret_cast<uint8_t*>(Manager) + FlagOffset) = 1;
@@ -158,7 +162,7 @@ void AFortAthenaMutator_Crucible::ActivateCourseBotBrains(AFortGameModeAthena* G
     }
     // BT_Crucible's moves need navigation: BTTask_Crucible_Move picks a point of K2_GetRandomLocationInNavigableRadius
     // around the next path point and MoveTo paths to it.
-    Log::Info(L"The Combine: {}'s course bots run their behavior trees as the safe zones start; navigation: {}", Manager->GetName().ToStdString(),
+    UE_LOG(LogFort, Log, TEXT("The Combine: %s's course bots run their behavior trees as the safe zones start; navigation: %s"), *Manager->GetName(),
         *UAthenaNavSystem::DescribeNavigationData(World));
 #endif
 }

@@ -7,6 +7,10 @@
 #include "Log.h"
 
 #include <cwchar>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 FString UFortPlaylist::PlaylistNameText() const
 {
@@ -172,7 +176,7 @@ int32_t FPlaylistPropertyArray::SetPropertyOverrides(const UFortPlaylistAthena* 
         const wchar_t* const ScopedText = *ScopedKey;
         if (PropertyName.IsEmpty() || ScopeLength <= 0 || ScopedText[ScopeLength] != L':' || _wcsicmp(ScopedText + ScopeLength + 1, *PropertyName) != 0)
         {
-            Log::Warning(L"PLAYLIST: Unknown property override {} ({}'s {} has no scope: a property of the playlist itself, which Core doesn't override)", *ScopedKey, *PlaylistText,
+            UE_LOG(LogFort, Warning, TEXT("PLAYLIST: Unknown property override %s (%s's %s has no scope: a property of the playlist itself, which Core doesn't override)"), *ScopedKey, *PlaylistText,
                 *Option->GetName());
             continue;
         }
@@ -183,7 +187,7 @@ int32_t FPlaylistPropertyArray::SetPropertyOverrides(const UFortPlaylistAthena* 
         Override.PropertyData = *Value;
         MarkItemDirty(Override);
         ++Set;
-        Log::Info(L"PLAYLIST: Applied property override {} - {}", *ScopedKey, Value->ToStdString());
+        UE_LOG(LogFort, Log, TEXT("PLAYLIST: Applied property override %s - %s"), *ScopedKey, **Value);
     }
     // Emptied and not filled again: the clients' copies of the old items go with the array's next replication.
     if (bHadOverrides && Set == 0)
@@ -192,7 +196,7 @@ int32_t FPlaylistPropertyArray::SetPropertyOverrides(const UFortPlaylistAthena* 
     }
     if (Set > 0)
     {
-        Log::Info(L"PLAYLIST: {} takes {} of its {} user options from the match's options", *PlaylistText, Set, Options->Num());
+        UE_LOG(LogFort, Log, TEXT("PLAYLIST: %s takes %d of its %d user options from the match's options"), *PlaylistText, Set, Options->Num());
     }
 #endif
     return Set;

@@ -25,6 +25,9 @@
 #include <cstring>
 #include <vector>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaExitCraftSpawner, Log, All);
 
 class AController;
@@ -252,7 +255,7 @@ void AFortAthenaExitCraftSpawner::HookNatives()
     }
     else
     {
-        Log::Error(L"Getaway: AFortAthenaExitCraftSpawner::OnExitCraftSpawned not found (+0x{:X}, DestructionOverlapCapsule +0x{:X}), so the mutator won't know of the vans that come",
+        UE_LOG(LogFort, Error, TEXT("Getaway: AFortAthenaExitCraftSpawner::OnExitCraftSpawned not found (+0x%llX, DestructionOverlapCapsule +0x%llX), so the mutator won't know of the vans that come"),
             Delegate, Capsule);
     }
 
@@ -265,17 +268,17 @@ void AFortAthenaExitCraftSpawner::HookNatives()
         : std::vector<uint8_t*>();
     if (Binds.empty())
     {
-        Log::Error(L"Getaway: the van spawners' timer wasn't found, so no van comes");
+        UE_LOG(LogFort, Error, TEXT("Getaway: the van spawners' timer wasn't found, so no van comes"));
     }
     else if (Binds.size() == 1 && Packed::Changelist() >= 11883027)
     {
         // 12.10 (CL-11883027): the spawner's BeginPlay (0x17C61E0) calls StartExitCraftSpawnTimer's body (0x17EE8A0) at
         // 0x17C63F6 instead of inlining it, so the body's bind (0x17EE963) is the only one.
-        Log::Info(L"Getaway: the van spawners' timer is bound in StartExitCraftSpawnTimer's body, which BeginPlay calls");
+        UE_LOG(LogFort, Log, TEXT("Getaway: the van spawners' timer is bound in StartExitCraftSpawnTimer's body, which BeginPlay calls"));
     }
     else if (Binds.size() != 2)
     {
-        Log::Warning(L"Getaway: the van spawners' timer is bound at {} places, not BeginPlay's and StartExitCraftSpawnTimer's 2", Binds.size());
+        UE_LOG(LogFort, Warning, TEXT("Getaway: the van spawners' timer is bound at %llu places, not BeginPlay's and StartExitCraftSpawnTimer's 2"), Binds.size());
     }
     for (uint8_t* Bind : Binds)
     {
@@ -302,11 +305,11 @@ void AFortAthenaExitCraftSpawner::HookNatives()
     }
     if (DestroyBinds.empty())
     {
-        Log::Error(L"Getaway: the van spawners' DestroyBlockingActors timer wasn't found, so their landing spots aren't cleared");
+        UE_LOG(LogFort, Error, TEXT("Getaway: the van spawners' DestroyBlockingActors timer wasn't found, so their landing spots aren't cleared"));
     }
     else
     {
-        Log::Info(L"Getaway: DestroyBlockingActors bound at {} places, DestroyBuildingActorHandle +0x{:X}", DestroyBinds.size(), Natives::AFortAthenaExitCraftSpawner_DestroyBuildingActorHandle);
+        UE_LOG(LogFort, Log, TEXT("Getaway: DestroyBlockingActors bound at %llu places, DestroyBuildingActorHandle +0x%llX"), DestroyBinds.size(), Natives::AFortAthenaExitCraftSpawner_DestroyBuildingActorHandle);
     }
     if (DestroyFunction && (Natives::FFrame_Code >= 0 || Finder::ResolveScriptFrame()))
     {
@@ -316,7 +319,7 @@ void AFortAthenaExitCraftSpawner::HookNatives()
     // The map icons the van and its spawner swap.
     if (!AFortSpecialActorReplicationInfo::ResolveNatives())
     {
-        Log::Error(L"Getaway: the special actor list's natives weren't found, so the vans come without their map icon and the spawners' stay");
+        UE_LOG(LogFort, Error, TEXT("Getaway: the special actor list's natives weren't found, so the vans come without their map icon and the spawners' stay"));
     }
 #endif
 }

@@ -8,6 +8,10 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortVehicle, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortVehicle)
 
 bool AFortAthenaVehicleSpawner::HasNativeSpawnVehicle()
 {
@@ -85,9 +89,9 @@ void AFortAthenaVehicleSpawner::HookVTables()
     const int32_t BeginPlayIndex = SpawnVehicleIndex > 0 ? Finder::StrippedSuperOverrideIndex(VTable, ActorVTable, SpawnVehicleIndex) : -1;
     if (BeginPlayIndex < 0)
     {
-        Log::Error(L"Finder: AFortAthenaVehicleSpawner::BeginPlay not found (SpawnVehicle_Implementation slot 0x{:X}), the placed vehicles don't spawn", SpawnVehicleIndex);
+        UE_LOG(LogFortVehicle, Error, TEXT("Finder: AFortAthenaVehicleSpawner::BeginPlay not found (SpawnVehicle_Implementation slot 0x%X), the placed vehicles don't spawn"), SpawnVehicleIndex);
         return;
     }
     Hooks::SwapVTable(L"AFortAthenaVehicleSpawner::BeginPlay", VTable, BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK), reinterpret_cast<void**>(&BeginPlayOG));
-    Log::Info(L"Finder: AFortAthenaVehicleSpawner::BeginPlay slot 0x{:X} (stripped to its Super call), restored; SpawnVehicle_Implementation slot 0x{:X}", BeginPlayIndex, SpawnVehicleIndex);
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: AFortAthenaVehicleSpawner::BeginPlay slot 0x%X (stripped to its Super call), restored; SpawnVehicle_Implementation slot 0x%X"), BeginPlayIndex, SpawnVehicleIndex);
 }

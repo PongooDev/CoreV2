@@ -106,6 +106,10 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortGameModeAthena, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortGameModeAthena)
 
 FString AFortGameModeAthena::DefaultMatchURL()
 {
@@ -132,12 +136,12 @@ FString AFortGameModeAthena::DefaultMatchURL()
     const FString Map = Zone ? Zone->ToStringReference().GetLongPackageName() : FString();
     if (Map.Len() == 0)
     {
-        Log::Error(L"Battle Royale: no map from {}, the server starts on its default map", ThemeClassPath);
+        UE_LOG(LogFortGameModeAthena, Error, TEXT("Battle Royale: no map from %s, the server starts on its default map"), ThemeClassPath);
         return FString();
     }
 
     const FString URL = FString::Printf(L"%s?playlistId=%d", *Map, static_cast<int32_t>(Theme->PlaylistId));
-    Log::Info(L"Battle Royale: the server starts on {}", *URL);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the server starts on %s"), *URL);
     Cached = URL;
     return Cached;
 }
@@ -166,17 +170,17 @@ void AFortGameModeAthena::RespondToAbandonMatch(AFortPlayerControllerAthena* Pla
     const EMatchAbandonState State = PlayerState->MatchAbandonState;
     if (State != EMatchAbandonState::GetCanAbandon())
     {
-        Log::Info(L"Match abandon: {} answered {} while their team can't abandon ({})", *Name, bAbandon ? L"leave" : L"continue", State.ToString());
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Match abandon: %s answered %s while their team can't abandon (%s)"), *Name, bAbandon ? L"leave" : L"continue", State.ToString().c_str());
         return;
     }
     if (bAbandon)
     {
-        Log::Info(L"Match abandon: {} chose to leave the match; their team is kicked when the timeout runs", *Name);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Match abandon: %s chose to leave the match; their team is kicked when the timeout runs"), *Name);
         return;
     }
     PlayerState->MatchAbandonState = EMatchAbandonState::GetTeamLocked();
     PlayerState->ForceNetUpdate();
-    Log::Info(L"Match abandon: {} chose to continue the match (TeamLocked)", Name);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Match abandon: %s chose to continue the match (TeamLocked)"), *Name);
 #endif
 }
 
@@ -225,7 +229,7 @@ static void ApplySpawnPercent(UWorld* World, UClass* ContainerClass, const FScal
 {
     if (!ContainerClass)
     {
-        Log::Info(L"Battle Royale: the map info has no {} class, every placed one spawns", What);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the map info has no %s class, every placed one spawns"), What);
         return;
     }
     const auto ToFraction = [bPercent](float Value) { return FMath::Clamp(bPercent || Value > 1.0f ? Value / 100.0f : Value, 0.0f, 1.0f); };
@@ -278,7 +282,7 @@ static void ApplySpawnPercent(UWorld* World, UClass* ContainerClass, const FScal
         Container->ContainerLootTierKey = Container->bDestroyed ? FName() : LootTierKey;
         Destroyed += Container->bDestroyed ? 1 : 0;
     }
-    Log::Info(L"Battle Royale: {} of {} {} spawn ({:.0f}%, spawn percents {:.0f}-{:.0f}%), {} destroyed", Placed - Destroyed, Placed, What, SpawnFraction * 100.0f, MinFraction * 100.0f, MaxFraction * 100.0f, Destroyed);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d of %d %s spawn (%.0f%%, spawn percents %.0f-%.0f%%), %d destroyed"), Placed - Destroyed, Placed, What, SpawnFraction * 100.0f, MinFraction * 100.0f, MaxFraction * 100.0f, Destroyed);
 }
 
 // The map's placed vehicles this match doesn't keep (#498). 7.20's placed vehicle spawners (Athena_VehicleSpawner_C,
@@ -303,7 +307,7 @@ static void ApplyVehicleSpawnPercents(AFortGameModeAthena* GameMode)
     const UProperty* SpawnedVehicleProperty = SpawnerClass ? SpawnerClass->FindPropertyByName(FName(L"SpawnedVehicle", FNAME_Find)) : nullptr;
     if (!VehicleClassProperty || !SpawnedVehicleProperty || VehicleClassProperty->GetSize() != sizeof(UClass*) || SpawnedVehicleProperty->GetSize() != sizeof(AActor*))
     {
-        Log::Info(L"Battle Royale: no placed vehicle spawners, every vehicle stays");
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: no placed vehicle spawners, every vehicle stays"));
         return;
     }
     UWorld* World = GameMode->GetWorld();
@@ -330,7 +334,7 @@ static void ApplyVehicleSpawnPercents(AFortGameModeAthena* GameMode)
             ++Destroyed;
         }
     }
-    Log::Info(L"Battle Royale: {} of {} placed vehicles spawn (ShouldSpawnVehiclePostPlaylistLoad), {} destroyed", Placed - Destroyed, Placed, Destroyed);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d of %d placed vehicles spawn (ShouldSpawnVehiclePostPlaylistLoad), %d destroyed"), Placed - Destroyed, Placed, Destroyed);
 }
 
 static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
@@ -341,7 +345,7 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
     {
         return;
     }
-    Log::Info(L"Battle Royale: the chests' and ammo boxes' spawn percents are playlist {}'s", static_cast<int32_t>(GameMode->CurrentPlaylistId));
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the chests' and ammo boxes' spawn percents are playlist %d's"), static_cast<int32_t>(GameMode->CurrentPlaylistId));
     if (AFortAthenaMapInfo::HasTreasureChestSpawnPercent())
     {
         ApplySpawnPercent(World, MapInfo->TreasureChestClass, MapInfo->TreasureChestMinSpawnPercent, MapInfo->TreasureChestMaxSpawnPercent, true, L"treasure chests");
@@ -476,7 +480,7 @@ static void RollGatedPlacedVehicles(AFortGameModeAthena* GameMode)
     AFortGameStateAthena* GameState = AthenaGameStateOf(GameMode);
     if (!GameState || !GameState->bPlaylistDataIsLoaded)
     {
-        Log::Warning(L"Battle Royale: the playlist data isn't loaded the tick after OnCurrentPlaylistLoaded, so the {} placed vehicles stay", Vehicles.Num());
+        UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: the playlist data isn't loaded the tick after OnCurrentPlaylistLoaded, so the %d placed vehicles stay"), Vehicles.Num());
         return;
     }
     int32_t Placed = 0;
@@ -506,7 +510,7 @@ static void RollGatedPlacedVehicles(AFortGameModeAthena* GameMode)
     {
         ClassesText += FString::Printf(L"%s%s %d of %d", ClassesText.IsEmpty() ? L"" : L", ", *Pair.Key.ToString(), Pair.Value.Value, Pair.Value.Key);
     }
-    Log::Info(L"Battle Royale: {} of {} placed vehicles spawn (the playlist's ShouldSpawnVehicle once its data is loaded), {} destroyed{}{}", Placed - Destroyed, Placed, Destroyed,
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d of %d placed vehicles spawn (the playlist's ShouldSpawnVehicle once its data is loaded), %d destroyed%s%s"), Placed - Destroyed, Placed, Destroyed,
         ClassesText.IsEmpty() ? L"" : L": ", *ClassesText);
 }
 
@@ -532,7 +536,7 @@ static void TakeSpawnedPlacedVehicles(AFortGameModeAthena* GameMode, FMatchEvent
             Events.GatedPlacedVehicles.Add(FWeakObjectPtr(Vehicle));
         }
     }
-    Log::Info(L"Battle Royale: the placed vehicle spawners spawned {} vehicles from OnMapInfoInitialized (9.40's Blueprint asks no ShouldSpawnVehicle); they are rolled the tick after",
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the placed vehicle spawners spawned %d vehicles from OnMapInfoInitialized (9.40's Blueprint asks no ShouldSpawnVehicle); they are rolled the tick after"),
         Events.GatedPlacedVehicles.Num());
     if (Events.GatedPlacedVehicles.Num() > 0)
     {
@@ -577,7 +581,7 @@ static void TakeGatedPlacedVehicles(AFortGameModeAthena* GameMode)
             Events.GatedPlacedVehicles.Add(FWeakObjectPtr(Vehicle));
         }
     }
-    Log::Info(L"Battle Royale: {} placed vehicle spawners spawned {} vehicles before the playlist data was loaded (ShouldSpawnVehicle's gate open); they are rolled the tick after",
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d placed vehicle spawners spawned %d vehicles before the playlist data was loaded (ShouldSpawnVehicle's gate open); they are rolled the tick after"),
         Spawners, Events.GatedPlacedVehicles.Num());
     if (Events.GatedPlacedVehicles.Num() > 0)
     {
@@ -849,7 +853,7 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
         ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(NewPlayer)) : nullptr;
     if (UFortControllerComponent_MapDiscoverability* Discoverability = SpawningController ? SpawningController->DiscoverabilityComponent : nullptr)
     {
-        Log::Info(L"Map discovery: {} gets a pawn with {}", *NewPlayer->GetName(), *Discoverability->DescribeDiscoveredData());
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Map discovery: %s gets a pawn with %s"), *NewPlayer->GetName(), *Discoverability->DescribeDiscoveredData());
     }
     // A player who gets a pawn here is back in play (RespawnPlayerAfterDeath's restart, or a warmup one): the spectating
     // their death started ends with it (#426).
@@ -936,12 +940,12 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
         if (Pawn && !Aircraft)
         {
             // The pawn's address goes with it: HandlePawnDestroyed logs each dead pawn's (#411).
-            Log::Info(L"Battle Royale: {} respawns in the air as {} (0x{:X}) at ({:.0f}, {:.0f}, {:.0f}), {:.0f} over where they died{}", *NewPlayer->GetName(),
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s respawns in the air as %s (0x%llX) at (%.0f, %.0f, %.0f), %.0f over where they died%s"), *NewPlayer->GetName(),
                 *Pawn->GetName(), reinterpret_cast<uintptr_t>(Pawn), RespawnLocation.X, RespawnLocation.Y, RespawnLocation.Z, RespawnHeight, *GameRespawnPlace);
         }
         else if (Pawn)
         {
-            Log::Info(L"Battle Royale: {} leaves the aircraft as {} (0x{:X})", *NewPlayer->GetName(), *Pawn->GetName(), reinterpret_cast<uintptr_t>(Pawn));
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s leaves the aircraft as %s (0x%llX)"), *NewPlayer->GetName(), *Pawn->GetName(), reinterpret_cast<uintptr_t>(Pawn));
             // 12.00: off the bus the player can no longer thank the driver (the client sends ServerThankBusDriver only while
             // IsInAircraft), so Deadpool's "don't thank the bus driver" is settled here. Nothing in 12.00 calls
             // ServerThankBusDriverCheck: its server-side caller is stripped. Both ways off the bus come here, the jump
@@ -955,7 +959,7 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
         }
         else
         {
-            Log::Error(L"Battle Royale: couldn't spawn {}'s {} {}", *NewPlayer->GetName(), *PawnClass->GetName(), Aircraft ? L"at the aircraft" : L"in the air");
+            UE_LOG(LogFortGameModeAthena, Error, TEXT("Battle Royale: couldn't spawn %s's %s %s"), *NewPlayer->GetName(), *PawnClass->GetName(), Aircraft ? L"at the aircraft" : L"in the air");
         }
         return Pawn;
     }
@@ -1001,7 +1005,7 @@ void AFortGameModeAthena::GiveMutatorStartingItems(AController* NewPlayer, bool 
     // Core's: bInitialSpawn true at the aircraft's exit, the match's first spawn after the warmup.
     GetStartingItems(Items, bInitialSpawn, NewPlayer);
     PlayerController->GiveStartingItems(Items);
-    Log::Info(L"Battle Royale: {} takes the playlist's {} with its new pawn ({} starting items{})", *NewPlayer->GetName(), bWax ? L"tokens and lives" : L"loadout",
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s takes the playlist's %s with its new pawn (%d starting items%s)"), *NewPlayer->GetName(), bWax ? L"tokens and lives" : L"loadout",
         Items.Num(), bInitialSpawn ? L", leaving the aircraft" : L"");
     Items.Empty();
 #endif
@@ -1147,7 +1151,7 @@ static void NotifyTournamentStatsFinal(AFortGameModeAthena* GameMode, const TArr
             ++Told;
         }
     }
-    Log::Info(L"Tournament: {} reported players' stats are final in {}, {} told (ClientNotifyTournamentStatsFinal)", Reported.Num(),
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Tournament: %d reported players' stats are final in %s, %d told (ClientNotifyTournamentStatsFinal)"), Reported.Num(),
         *Playlist->PlaylistNameText(), Told);
 }
 
@@ -1338,7 +1342,7 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
             Player.PlayersOutlived >= 0 ? *FString::Printf(TEXT(",\"playersOutlived\":%d"), Player.PlayersOutlived) : TEXT(""),
             Player.Side ? *FString::Printf(TEXT(",\"side\":\"%s\""), Player.Side) : TEXT(""),
             Player.AccoladeXp >= 0 ? *FString::Printf(TEXT(",\"accoladeXp\":%d,\"accolades\":[%s]"), Player.AccoladeXp, *Player.Accolades) : TEXT(""));
-        Log::Info(L"Battle Royale: {} placed {} with {} kills, {} s alive", *AccountId, Player.Place, Player.Kills, Player.SecondsAlive);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s placed %d with %d kills, %d s alive"), *AccountId, Player.Place, Player.Kills, Player.SecondsAlive);
     }
 
     // The end-of-match screen of each player still here whose place is final, its kills counted above: their stats
@@ -1447,7 +1451,7 @@ void AFortGameModeAthena::NotifyMatchEntered(AFortPlayerController* Player, cons
             }
             if (EventId.IsEmpty() || EventWindowId.IsEmpty() || EventId.Equals(TEXT("null")) || EventWindowId.Equals(TEXT("null")))
             {
-                Log::Warning(L"Tournament: the backend has no event window for {} in this match, so their client shows no scoring HUD", *Id);
+                UE_LOG(LogFortGameModeAthena, Warning, TEXT("Tournament: the backend has no event window for %s in this match, so their client shows no scoring HUD"), *Id);
                 return;
             }
             EnteredState->ClientNotifyMatchEntered(EventId, EventWindowId);
@@ -1468,7 +1472,7 @@ void AFortGameModeAthena::NotifyMatchEntered(AFortPlayerController* Player, cons
             {
                 Entered.ReportedPlace = GameState->TeamsLeft;
             }
-            Log::Info(L"Tournament: {} plays for {} of {}, their client is told (ClientNotifyMatchEntered); {} placement tiers", *Id, *EventWindowId, *EventId, Entered.PlacementTiers.Num());
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Tournament: %s plays for %s of %s, their client is told (ClientNotifyMatchEntered); %d placement tiers"), *Id, *EventWindowId, *EventId, Entered.PlacementTiers.Num());
             TournamentPlayers.Add(Entered);
         });
     });
@@ -1501,7 +1505,7 @@ void AFortGameModeAthena::ReportTournamentPlacement()
             if (Place <= Tier.Key && Tier.Key < Player.ReportedPlace)
             {
                 Controller->ClientReportTournamentPlacementPointsScored(Tier.Key, Tier.Value);
-                Log::Info(L"Tournament: {} reached the top {}, {} points (ClientReportTournamentPlacementPointsScored)", *PlayerState->GetPlayerName(), Tier.Key, Tier.Value);
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("Tournament: %s reached the top %d, %d points (ClientReportTournamentPlacementPointsScored)"), *PlayerState->GetPlayerName(), Tier.Key, Tier.Value);
             }
         }
         Player.ReportedPlace = Place;
@@ -1528,7 +1532,7 @@ void AFortGameModeAthena::StartMatchResults()
     const FGuid MatchGuid = FGuid::NewGuid();
     Results->MatchId = FString::Printf(TEXT("%08X%08X%08X%08X"), MatchGuid.A, MatchGuid.B, MatchGuid.C, MatchGuid.D);
     MatchResults = Results;
-    Log::Info(L"Battle Royale: reporting the match's results to {} ({}{})", Configuration::Get().Backend,
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: reporting the match's results to %s (%s%s)"), Configuration::Get().Backend.c_str(),
         Results->bCountWins ? L"with its wins" : L"its wins through the build's recordwin",
         AFortPlayerStateAthena::CountsKills() ? L"" : AFortPlayerStateAthena::HasEliminator() ? L", kills counted by Core" : L", no kills: no DeathInfo");
 #endif
@@ -1782,8 +1786,8 @@ static TArray<FString> ConnectedAccounts(AFortGameModeAthena* GameMode)
     if (Ids.Num() > FromConnections && !bLoggedMissed)
     {
         bLoggedMissed = true;
-        Log::Warning(L"Battle Royale: {} players are in the game state but not among the connections' ids (net driver {}, PlayerID {}, {} client connections: {}); "
-            L"they count from their player states", Ids.Num() - FromConnections, Driver ? L"found" : World && World->GetNetDriver() ? L"found" : L"none",
+        UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: %d players are in the game state but not among the connections' ids (net driver %s, PlayerID %s, %d client connections: %s); ")
+            TEXT("they count from their player states"), Ids.Num() - FromConnections, Driver ? L"found" : World && World->GetNetDriver() ? L"found" : L"none",
             UNetConnection::HasPlayerID() ? L"found" : L"not found", Connections, ConnectionIds.IsEmpty() ? L"-" : *ConnectionIds);
     }
     return Ids;
@@ -1954,7 +1958,7 @@ static void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Wa
             if (bModeOff && !Watch->bLoggedBotsModeOff)
             {
                 Watch->bLoggedBotsModeOff = true;
-                Log::Info(L"Battle Royale bots: the admin panel has player bots off in this match's mode ({}), so it gets none", BotsModeOff.IsEmpty() ? L"?" : *BotsModeOff);
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: the admin panel has player bots off in this match's mode (%s), so it gets none"), BotsModeOff.IsEmpty() ? L"?" : *BotsModeOff);
             }
             if (bAnswered)
             {
@@ -1972,7 +1976,7 @@ static void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Wa
             if (Status == 404 && !Watch->bUnsupported)
             {
                 Watch->bUnsupported = true;
-                Log::Warning(L"Battle Royale: the backend has no warmup settings (Core-Backend #122), so the match keeps the game's warmup and takes no late players");
+                UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: the backend has no warmup settings (Core-Backend #122), so the match keeps the game's warmup and takes no late players"));
             }
             if (bAnswered)
             {
@@ -2012,7 +2016,7 @@ static void ApplyWarmupLength(AFortGameModeAthena* GameMode, AFortGameStateAthen
         if (Watch.WarmupSeconds > 0 && !Watch.bWarnedNoWarmupLength)
         {
             Watch.bWarnedNoWarmupLength = true;
-            Log::Warning(L"Battle Royale: this build reflects no WarmupCountdownDuration, so the warmup keeps the game's length");
+            UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: this build reflects no WarmupCountdownDuration, so the warmup keeps the game's length"));
         }
         return;
     }
@@ -2062,31 +2066,31 @@ static void ApplyWarmupLength(AFortGameModeAthena* GameMode, AFortGameStateAthen
         Watch.bEarlyCountdown = bEarly;
         if (bTutorial)
         {
-            Log::Info(L"Battle Royale: the warmup is the game's for the tutorial: {:.0f} s, {:.0f} s once its player is in", Watch.GameDuration, FMath::Min(Watch.GameEarly, Watch.GameDuration));
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the warmup is the game's for the tutorial: %.0f s, %.0f s once its player is in"), Watch.GameDuration, FMath::Min(Watch.GameEarly, Watch.GameDuration));
         }
         else if (bMovie)
         {
-            Log::Info(L"Battle Royale: the warmup is the game's {:.0f} s for the playlist's trailer, which ends it once the match's players are in (FortGameModeAthena_ShouldAdjustWarmupTime); no late players",
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the warmup is the game's %.0f s for the playlist's trailer, which ends it once the match's players are in (FortGameModeAthena_ShouldAdjustWarmupTime); no late players"),
                 Watch.GameDuration);
         }
         else if (!bGame)
         {
-            Log::Info(L"Battle Royale: the warmup lasts {} s (the backend's), {}", WarmupSeconds,
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the warmup lasts %d s (the backend's), %s"), WarmupSeconds,
                 bEarly ? *FString::Printf(TEXT("%.0f s once the match's players are all in"), FMath::Min(Watch.GameEarly, Duration))
                     : bBots ? TEXT("in full, counted from its start while the player bots come in") : TEXT("in full while late players can still join"));
         }
         else if (bBots)
         {
-            Log::Info(L"Battle Royale: the warmup is the game's {:.0f} s in full while the player bots come in", Watch.GameDuration);
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the warmup is the game's %.0f s in full while the player bots come in"), Watch.GameDuration);
         }
         else if (bEarly)
         {
-            Log::Info(L"Battle Royale: the warmup is the game's: {:.0f} s, {:.0f} s once enough of the match's {} players are in{}", Watch.GameDuration, Watch.GameEarly,
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the warmup is the game's: %.0f s, %.0f s once enough of the match's %d players are in%s"), Watch.GameDuration, Watch.GameEarly,
                 AFortGameModeAthena::HasMaxPlayerCount() ? GameMode->MaxPlayerCount : 0, bClosed ? L" (no late joining)" : L"");
         }
         else
         {
-            Log::Info(L"Battle Royale: the warmup is the game's {:.0f} s in full (its {:.0f} s countdown once enough players are in is for a match of {} players)", Watch.GameDuration, Watch.GameEarly, Capacity);
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the warmup is the game's %.0f s in full (its %.0f s countdown once enough players are in is for a match of %d players)"), Watch.GameDuration, Watch.GameEarly, Capacity);
         }
     }
 
@@ -2101,7 +2105,7 @@ static void ApplyWarmupLength(AFortGameModeAthena* GameMode, AFortGameStateAthen
         const float Start = bFromSetup ? Watch.SetupStepStart : GameState->WarmupCountdownStartTime;
         const float Least = bFromSetup ? FMath::Max(Watch.GameEarly, 1.0f) : 1.0f;
         const float End = FMath::Max(Start + static_cast<float>(Watch.AppliedSeconds), Now + Least);
-        Log::Info(L"Battle Royale: the warmup's countdown ends in {:.0f} s (was {:.0f} s){}", End - Now, GameState->WarmupCountdownEndTime - Now,
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the warmup's countdown ends in %.0f s (was %.0f s)%s"), End - Now, GameState->WarmupCountdownEndTime - Now,
             bFromSetup ? *FString::Printf(TEXT(", %d s from the warmup's start %.0f s ago, %.0f s of it spent while the player bots spawned"), Watch.AppliedSeconds, Now - Start,
                 GameState->WarmupCountdownStartTime - Start) : TEXT(""));
         GameState->WarmupCountdownEndTime = End;
@@ -2123,7 +2127,7 @@ static void OpenMatch(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
         if (!Watch.bWarnedNoReservations)
         {
             Watch.bWarnedNoReservations = true;
-            Log::Warning(L"Battle Royale: no reservation beacon, MaxPlayerCount or connection player id on this build, so the match takes no late players");
+            UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: no reservation beacon, MaxPlayerCount or connection player id on this build, so the match takes no late players"));
         }
         return;
     }
@@ -2134,7 +2138,7 @@ static void OpenMatch(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     }
     if (Room > GameMode->MaxPlayerCount || Room > Session->MaxPlayers)
     {
-        Log::Info(L"Battle Royale: the match takes late players during its warmup, up to {} (MaxPlayerCount was {}, the session's MaxPlayers {})", Room, GameMode->MaxPlayerCount, Session->MaxPlayers);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the match takes late players during its warmup, up to %d (MaxPlayerCount was %d, the session's MaxPlayers %d)"), Room, GameMode->MaxPlayerCount, Session->MaxPlayers);
         GameMode->MaxPlayerCount = FMath::Max(GameMode->MaxPlayerCount, Room);
         Session->MaxPlayers = FMath::Max(Session->MaxPlayers, Room);
     }
@@ -2171,7 +2175,7 @@ static void KeepSessionRoom(AFortGameModeAthena* GameMode, FWarmupWatch& Watch, 
         if (!Watch.bLoggedSessionRoom)
         {
             Watch.bLoggedSessionRoom = true;
-            Log::Info(L"Battle Royale: the game session has room for {} players again (the match assignment left it {})", Room, Session->MaxPlayers);
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the game session has room for %d players again (the match assignment left it %d)"), Room, Session->MaxPlayers);
         }
         Session->MaxPlayers = Room;
     }
@@ -2247,14 +2251,14 @@ static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& 
     }
     if (Squad == 0)
     {
-        Log::Warning(L"Battle Royale: no squad is free for {}, so they have none", *Id);
+        UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: no squad is free for %s, so they have none"), *Id);
         return true;
     }
     Watch.LateSquads.Add(Squad);
     State->SquadId = Squad;
     State->ForceNetUpdate();
     GameState->AddPlayerStateToGameMemberInfo(State);
-    Log::Info(L"Battle Royale: {} is in squad {} on {}", *Id, Squad, static_cast<EFortTeam>(State->TeamIndex).ToString());
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s is in squad %u on %s"), *Id, Squad, (static_cast<EFortTeam>(State->TeamIndex).ToString()).c_str());
     return true;
 }
 
@@ -2329,7 +2333,7 @@ static int32_t FindFillSquad(AFortGameModeAthena* GameMode, FWarmupWatch& Watch,
     const uint8_t BestTeam = static_cast<uint8_t>(Best >> 8);
     const uint8_t BestSquad = static_cast<uint8_t>(Best & 0xFF);
     Watch.FillSquads.FindOrAdd(Id) = BestSquad;
-    Log::Info(L"Battle Royale: {} fills squad {} on {} ({} players in it)", *Id, BestSquad, EFortTeam{ BestTeam }.ToString(), BestPlayers);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s fills squad %u on %s (%d players in it)"), *Id, BestSquad, (EFortTeam{ BestTeam }.ToString()).c_str(), BestPlayers);
     return static_cast<int32_t>(BestTeam) - FirstTeam;
 }
 
@@ -2399,7 +2403,7 @@ static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watc
         {
             // In the game before Core saw them: PickTeam has run.
             Watch.Settled.Add(Id);
-            Log::Warning(L"Battle Royale: {} joined without a reservation, so PickTeam made them a Spectator", *Id);
+            UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: %s joined without a reservation, so PickTeam made them a Spectator"), *Id);
             continue;
         }
         Watch.LateIds.Add(Id);
@@ -2438,7 +2442,7 @@ static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watc
                 if (!Watch.bWarnedNoTeam)
                 {
                     Watch.bWarnedNoTeam = true;
-                    Log::Warning(L"Battle Royale: none of the {} teams has room, so {} has no team", State->NumTeams, *Id);
+                    UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: none of the %d teams has room, so %s has no team"), State->NumTeams, *Id);
                 }
                 continue;
             }
@@ -2451,7 +2455,7 @@ static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watc
         }
         FPartyReservation& Reservation = Reservations[Index];
         ReservationOf.FindOrAdd(Id) = Index;
-        Log::Info(L"Battle Royale: {} joins in the warmup on HumanPvP_Team{} (beacon team {}, {} of its party there)", Id, Reservation.TeamNum + 1, Reservation.TeamNum,
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s joins in the warmup on HumanPvP_Team%d (beacon team %d, %d of its party there)"), *Id, Reservation.TeamNum + 1, Reservation.TeamNum,
             Reservation.GetMember_PartyMembers().Num());
     }
 }
@@ -2496,7 +2500,7 @@ static void CheckSessionRoom(AFortGameModeAthena* GameMode)
     }
     else if (Room != Watch->StartRoom)
     {
-        Log::Info(L"Battle Royale: the game session has room for {} players (it had {} at the world's start)", Room, Watch->StartRoom);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the game session has room for %d players (it had %d at the world's start)"), Room, Watch->StartRoom);
     }
 }
 
@@ -2676,14 +2680,14 @@ static void RollMegaStorm(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     }
     if (!SwitchValue)
     {
-        Log::Info(L"Battle Royale: no Storm Destruction (Athena.bMegaStormEnabled is off)");
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: no Storm Destruction (Athena.bMegaStormEnabled is off)"));
         return;
     }
     const int32_t Percent = Watch.MegaStormPercent;
     const bool bThisMatch = Percent >= 100 || (Percent > 0 && FMath::FRand() * 100.0f < static_cast<float>(Percent));
     MegaStormEnabled->SetWithCurrentPriority(bThisMatch ? 1 : 0);
     CoreValue = MegaStormEnabled->GetInt() != 0 ? 1 : 0;
-    Log::Info(L"Battle Royale: Storm Destruction {} this match ({}% of matches; Athena.bMegaStormEnabled {})", bThisMatch ? L"comes" : L"doesn't come",
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: Storm Destruction %s this match (%d%% of matches; Athena.bMegaStormEnabled %d)"), bThisMatch ? L"comes" : L"doesn't come",
         Percent, CoreValue);
 }
 
@@ -2730,7 +2734,7 @@ static void StartBotMatchAircraftBeforeWarmupEnd(AFortGameModeAthena* GameMode, 
         {
             return;
         }
-        Log::Info(L"Battle Royale bots: -CoreBotMatch: the bus leaves with no players, before the warmup's end restarts an empty session");
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: -CoreBotMatch: the bus leaves with no players, before the warmup's end restarts an empty session"));
         Natives::AFortGameModeAthena_StartAircraftPhase(Athena, false);
     });
 }
@@ -2855,7 +2859,7 @@ void AFortGameModeAthena::AskEventCalendarRevision()
             if (Status == 404)
             {
                 Watch->bUnsupported = true;
-                Log::Info(L"Event calendar: the backend has no calendar revision, so a running match fetches the calendar only at its cacheExpire");
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("Event calendar: the backend has no calendar revision, so a running match fetches the calendar only at its cacheExpire"));
                 return;
             }
             // The first answer is the calendar the server fetched as it started.
@@ -2864,7 +2868,7 @@ void AFortGameModeAthena::AskEventCalendarRevision()
             AFortGameState* GameState = static_cast<AFortGameState*>(AthenaGameStateOf(Athena));
             if (bChanged && GameState && GameState->Client_RefreshEventCalendar())
             {
-                Log::Info(L"Event calendar: the admin panel changed it, so the server and its players fetch it again");
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("Event calendar: the admin panel changed it, so the server and its players fetch it again"));
             }
             SetGameModeTimer(Athena, Watch->AskTimer, EventCalendarAskInterval, [](AFortGameModeAthena* GameMode) { GameMode->AskEventCalendarRevision(); });
         });
@@ -2999,7 +3003,7 @@ static void SpawnWaitingVendingMachines(AFortGameModeAthena* GameMode, const FSt
         return;
     }
     VendingGameMode = FWeakObjectPtr();
-    Log::Info(L"Battle Royale: the vending machines roll {}", *Why);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the vending machines roll %s"), *Why);
     SpawnMapVendingMachines(GameMode);
 }
 namespace
@@ -3117,7 +3121,7 @@ static void MergeDefaultLootRows(int32_t PlaylistId, const TPair<UDataTable*, UD
         [](FFortLootPackageData& Row) { return static_cast<FName>(Row.LootPackageID); });
     if (Tiers > 0 || Packages > 0)
     {
-        Log::Info(L"Battle Royale: playlist {}'s loot tables get {} loot tier and {} loot package rows of the defaults, for the tier groups and packages they have none of", PlaylistId, Tiers, Packages);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: playlist %d's loot tables get %d loot tier and %d loot package rows of the defaults, for the tier groups and packages they have none of"), PlaylistId, Tiers, Packages);
     }
 }
 
@@ -3202,10 +3206,10 @@ static void RebuildFlightPathsFor(AFortGameModeAthena* GameMode, int32_t Playlis
     GameMode->bFlightPathInitialized = false;
     if (GameMode->InitializeFlightPath())
     {
-        Log::Info(L"Battle Royale: the aircraft paths were built for playlist {}, so they are built again for the match's playlist {}", WorldPlaylistId, PlaylistId);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the aircraft paths were built for playlist %d, so they are built again for the match's playlist %d"), WorldPlaylistId, PlaylistId);
         return;
     }
-    Log::Info(L"Battle Royale: the aircraft paths were built for playlist {}, so the game builds them again for the match's playlist {}", WorldPlaylistId, PlaylistId);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the aircraft paths were built for playlist %d, so the game builds them again for the match's playlist %d"), WorldPlaylistId, PlaylistId);
 }
 
 // The match's playlist, once its assignment gives the world another one than its tables are: the tables are
@@ -3236,20 +3240,20 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     MergeDefaultLootRows(PlaylistId, Tables);
     if (AFortGameMode::HasLootDataTables() && (Tables.Key || Tables.Value))
     {
-        Log::Info(L"Battle Royale: the loot rolls read playlist {}'s own tables ({}, {}), the game mode's GetLootTierDataTables and GetLootPackageDataTables give them", PlaylistId,
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the loot rolls read playlist %d's own tables (%s, %s), the game mode's GetLootTierDataTables and GetLootPackageDataTables give them"), PlaylistId,
             Tables.Key ? *Tables.Key->GetPathName() : L"default loot tiers", Tables.Value ? *Tables.Value->GetPathName() : L"default loot packages");
     }
     // 5.0+: the searches and floor loot pick this many times (Building/BuildingContainer.cpp, #357).
     if (UFortPlaylistAthena* Playlist = UFortPlaylistAthena::HasLootDropRounds() && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
         Playlist && Playlist->LootDropRounds > 1)
     {
-        Log::Info(L"Battle Royale: playlist {}'s loot drops {} rounds a search and floor loot spot", PlaylistId, static_cast<int32_t>(Playlist->LootDropRounds));
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: playlist %d's loot drops %d rounds a search and floor loot spot"), PlaylistId, static_cast<int32_t>(Playlist->LootDropRounds));
     }
     const bool bOtherTables = Tables != TablesLoot;
     TablesLoot = Tables;
     if (bOtherTables)
     {
-        Log::Info(L"Battle Royale: the match's playlist {} has other loot tables than playlist {}, so the world's loot is rolled again", PlaylistId, Previous);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the match's playlist %d has other loot tables than playlist %d, so the world's loot is rolled again"), PlaylistId, Previous);
         ABuildingContainer::RollAthenaLootAgain(Athena->GetWorld());
         ABGAConsumableSpawner::SpawnWorldConsumables(Athena->GetWorld());
     }
@@ -3332,7 +3336,7 @@ static void ReportIslandEvent(AFortGameModeAthena* Athena, const wchar_t* When)
     }
     AFortGameState* GameState = reinterpret_cast<AFortGameState*>(AthenaGameStateOf(Athena));
     UObject* TimeOfDayManager = GameState ? reinterpret_cast<UObject*>(static_cast<AFortTimeOfDayManager*>(GameState->FortTimeOfDayManager)) : nullptr;
-    Log::Info(L"Battle Royale: the island's event, {}: {}{}; {} rifts and {} AI pawns in the world; sky {}", When, *Text, *Encounters, Rifts, Enemies, TimeOfDayManager ? *TimeOfDayManager->GetClass()->GetName() : L"none");
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the island's event, %s: %s%s; %d rifts and %d AI pawns in the world; sky %s"), When, *Text, *Encounters, Rifts, Enemies, TimeOfDayManager ? *TimeOfDayManager->GetClass()->GetName() : L"none");
 }
 
 // Before 4.4: Epic applies the match's playlist's tables in the game mode's OnGivenMatchAssignment (to 3.3) or its
@@ -3421,7 +3425,7 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
     if (!Watch.bLoggedPlaylist)
     {
         Watch.bLoggedPlaylist = true;
-        Log::Info(L"Battle Royale: the playlist allows team switching, so a player who changes teams joins the new team's squad");
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the playlist allows team switching, so a player who changes teams joins the new team's squad"));
     }
     const uint8_t Spectator = EFortTeam::GetSpectator();
     TArray<AFortPlayerStateAthena*> States;
@@ -3487,8 +3491,8 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
                 Joined += Other == State ? 0 : 1;
             }
         }
-        Log::Info(L"Battle Royale: {} switched from {} to {}, so they leave squad {} for squad {}{}", *State->GetPlayerName(), EFortTeam{ Known }.ToString(),
-            EFortTeam{ Team }.ToString(), OldSquad, Squad, Joined > 0 ? *FString::Printf(TEXT(" (%d of the team's bots join it too)"), Joined) : TEXT(""));
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s switched from %s to %s, so they leave squad %u for squad %u%s"), *State->GetPlayerName(), (EFortTeam{ Known }.ToString()).c_str(),
+            (EFortTeam{ Team }.ToString()).c_str(), OldSquad, Squad, Joined > 0 ? *FString::Printf(TEXT(" (%d of the team's bots join it too)"), Joined) : TEXT(""));
     }
     // Each player state's team now (the states gone since drop out).
     Watch.Teams.Empty();
@@ -3620,7 +3624,7 @@ bool AFortGameModeAthena::InitializeFlightPath()
     AFortAthenaMapInfo* MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
     if (!MapInfo || !Natives::AFortAthenaMapInfo_IsMapInfoValidForAircraft(MapInfo))
     {
-        Log::Warning(L"Battle Royale: the aircraft paths can't be built (map info {})", MapInfo ? L"not valid for an aircraft" : L"missing");
+        UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: the aircraft paths can't be built (map info %s)"), MapInfo ? L"not valid for an aircraft" : L"missing");
         return false;
     }
     Natives::AFortAthenaMapInfo_InitializeFlightPath(MapInfo, GameState);
@@ -3650,7 +3654,7 @@ void AFortGameModeAthena::ApplyPlaylistDataTablesOnce()
         MergeDefaultLootRows(TablesPlaylistId, TablesLoot);
     }
     const auto [LootTierData, LootPackages] = TablesLoot;
-    Log::Info(L"Battle Royale: the world's loot tables are {} ({}, {})", TablesPlaylistId >= 0 ? *FString::Printf(TEXT("playlist %d's"), TablesPlaylistId)
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the world's loot tables are %s (%s, %s)"), TablesPlaylistId >= 0 ? *FString::Printf(TEXT("playlist %d's"), TablesPlaylistId)
         : TEXT("the defaults until the game state has the match's playlist"), LootTierData ? *LootTierData->GetPathName() : L"default loot tiers",
         LootPackages ? *LootPackages->GetPathName() : L"default loot packages");
 #endif
@@ -3676,7 +3680,7 @@ void AFortGameModeAthena::SpawnVendingMachines()
     if (TablesGameMode.Get() == this && TablesPlaylistId < 0 && AFortAthenaMapInfo::StaticClass() && AFortAthenaMapInfo::HasVendingMachines())
     {
         VendingGameMode = this;
-        Log::Info(L"Battle Royale: the vending machines wait for the match's playlist");
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the vending machines wait for the match's playlist"));
         return;
     }
     SpawnMapVendingMachines(this);
@@ -3758,7 +3762,7 @@ static void ReportSafeZoneDefinitions(AFortGameModeAthena* Athena)
         Circles += FString::Printf(TEXT("%s%d: %.0f+%.0f (radius %.0f)"), Index ? TEXT(", ") : TEXT(""), Index, Definition.WaitTime.GetValueAtLevel(0.0f),
             Definition.ShrinkTime.GetValueAtLevel(0.0f), Definition.Radius.GetValueAtLevel(0.0f));
     }
-    Log::Info(L"Battle Royale: the storm's circles hold and shrink for, in seconds, {}; the first comes {:.0f} s after the safe zones start", *Circles,
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the storm's circles hold and shrink for, in seconds, %s; the first comes %.0f s after the safe zones start"), *Circles,
         MapInfo->SafeZoneStartDelay.GetValueAtLevel(0.0f));
 }
 
@@ -3800,7 +3804,7 @@ static void LockTeamsForMatchAbandon(AFortGameModeAthena* Athena)
         }
         if (Locked > 0)
         {
-            Log::Info(L"Match abandon: the build ran the process for {} though it is off; its {} players in short teams are TeamLocked, so they stay",
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Match abandon: the build ran the process for %s though it is off; its %d players in short teams are TeamLocked, so they stay"),
                 *Playlist->PlaylistNameText(), Locked);
         }
         return;
@@ -3877,7 +3881,7 @@ static void LockTeamsForMatchAbandon(AFortGameModeAthena* Athena)
             AthenaState->MatchAbandonState = EMatchAbandonState::GetTeamLocked();
             AthenaState->ForceNetUpdate();
         }
-        Log::Info(L"Match abandon: {} is full with {} of Core's bots ({} of {}), so its {} players are TeamLocked", EFortTeam{ Pair.Key }.ToString(), Team.Bots,
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Match abandon: %s is full with %d of Core's bots (%d of %d), so its %d players are TeamLocked"), (EFortTeam{ Pair.Key }.ToString()).c_str(), Team.Bots,
             Team.Members, MaxTeamSize, Team.CanAbandon.Num());
     }
 }
@@ -4002,7 +4006,7 @@ void AFortGameModeAthena::BindMatchEvents()
     }
     else
     {
-        Log::Warning(L"Battle Royale: the game state's GamePhaseChanged can't call Core ({}), so the game phase is looked at every {:.0f} s",
+        UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: the game state's GamePhaseChanged can't call Core (%s), so the game phase is looked at every %.0f s"),
             !GameState ? L"no game state" : !AFortGameStateAthena::HasGamePhaseChanged() ? L"not in this build" : L"Core's handler couldn't be added", GamePhaseCheckInterval);
         SetGameModeTimer(this, Events.PhaseTimer, GamePhaseCheckInterval, &CheckGamePhase);
     }
@@ -4031,7 +4035,7 @@ void AFortGameModeAthena::BindMatchEvents()
     {
         CheckMatchPlaylist(this);
     }
-    Log::Info(L"Battle Royale: the match runs from the game state's GamePhaseChanged{}{}{}", Events.bPhaseBound ? L"" : L" (looked at)",
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the match runs from the game state's GamePhaseChanged%s%s%s"), Events.bPhaseBound ? L"" : L" (looked at)",
         bPlaylistLoaded ? L", its OnCurrentPlaylistLoaded" : bPlaylistTables ? L", the match's playlist looked for until the warmup ends" : L"",
         PawnDiedHandler ? L", the pawns' OnDied and the player states' OnDestroyed" : L", the match's results and team switches looked at with the phase");
     // 6.20's Playground minigames: their final scores to their leaderboards (only where RecordScore was restored).
@@ -4212,8 +4216,8 @@ void AFortGameModeAthena::ReportGamePhaseStep(const wchar_t* Event)
     UFortPlaylistAthena* Playlist = AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
     const FString StartUp = Playlist && UFortPlaylistAthena::HasSafeZoneStartUp()
         ? FString::Printf(TEXT("; %s's SafeZoneStartUp %d"), *Playlist->PlaylistNameText(), static_cast<int32_t>(static_cast<uint8_t>(Playlist->SafeZoneStartUp))) : FString();
-    Log::Info(L"Battle Royale: the timer's step is {} with {:.0f} s left ({}), phase {}, at {:.1f} s: {}{}{}", GameState->GamePhaseStep.ToString(),
-        static_cast<float>(GameState->GamePhaseStepTimeRemaining), Event, GameState->GamePhase.ToString(), Now, *Circle, *Bus, *StartUp);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the timer's step is %s with %.0f s left (%s), phase %s, at %.1f s: %s%s%s"), GameState->GamePhaseStep.ToString().c_str(),
+        static_cast<float>(GameState->GamePhaseStepTimeRemaining), Event, GameState->GamePhase.ToString().c_str(), Now, *Circle, *Bus, *StartUp);
 #endif
 }
 
@@ -4253,8 +4257,8 @@ void AFortGameModeAthena::SetPlaylistContextTags(const FGameplayTagContainer& Pl
         Events.PlaylistContextTagNames.Add(Tag.TagName);
         Names += (Names.IsEmpty() ? TEXT("") : TEXT(", ")) + Tag.TagName.ToString();
     }
-    Log::Info(L"Quests: the match's playlist {} gives its quest events the context tags [{}] (the game state's GetAthenaPlaylistContextTags), {} tag(s) with their parents in the game mode's "
-        L"GameContextTags now", static_cast<int32_t>(CurrentPlaylistId), *Names, Context.GameplayTags.Num());
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Quests: the match's playlist %d gives its quest events the context tags [%s] (the game state's GetAthenaPlaylistContextTags), %d tag(s) with their parents in the game mode's ")
+        TEXT("GameContextTags now"), static_cast<int32_t>(CurrentPlaylistId), *Names, Context.GameplayTags.Num());
 #endif
 }
 
@@ -4312,7 +4316,7 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
         if (ModeMutators > 0 || StateMutators > 0)
         {
             UFortPlaylistAthena* Playlist = GameState->GetCurrentPlaylist();
-            Log::Info(L"PLAYLIST: {}'s mutators: {} answer for the game mode, {} for the game state{}", Playlist ? *Playlist->PlaylistNameText() : L"the playlist",
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("PLAYLIST: %s's mutators: %d answer for the game mode, %d for the game state%s"), Playlist ? *Playlist->PlaylistNameText() : L"the playlist",
                 ModeMutators, StateMutators, AFortGameStateAthena::HasAllowRespawning() ? (GameState->bAllowRespawning ? L"; bAllowRespawning is set" : L"; bAllowRespawning isn't set") : L"");
         }
         if (AFortAthenaMutator_DadBro* const DadBro = AFortAthenaMutator_DadBro::GetCurrent(this))
@@ -4338,7 +4342,7 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
                 // The configured value, read before Core first changes it (one match per server process).
                 static const bool bConfigured = *Enable;
                 *Enable = bConfigured && MatchPlaylist->IsShowdownPlaylist();
-                Log::Info(L"Match abandon: the process is {} for {} (configured {}; its dialog is the Showdown HUD's)", *Enable ? L"on" : L"off",
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("Match abandon: the process is %s for %s (configured %s; its dialog is the Showdown HUD's)"), *Enable ? L"on" : L"off",
                     *MatchPlaylist->PlaylistNameText(), bConfigured ? L"on" : L"off");
             }
         }
@@ -4346,8 +4350,8 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
         UFortPlaylistAthena* Playlist = AFortPlayerStateAthena::FindStaticFunction_ClientReportTeamKill() && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
         if (Playlist && Playlist->IsShowdownPlaylist())
         {
-            Log::Info(L"Tournament: {} is a tournament's playlist: each team's eliminations go to its players as they grow (ClientReportTeamKill), its stats once "
-                L"its match is reported ({}), and its placement as the game state's TeamsLeft and the players' Place replicate",
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Tournament: %s is a tournament's playlist: each team's eliminations go to its players as they grow (ClientReportTeamKill), its stats once ")
+                TEXT("its match is reported (%s), and its placement as the game state's TeamsLeft and the players' Place replicate"),
                 *Playlist->PlaylistNameText(), AFortPlayerStateAthena::FindStaticFunction_ClientNotifyTournamentStatsFinal()
                     ? L"ClientNotifyTournamentStatsFinal" : L"this build has no ClientNotifyTournamentStatsFinal");
         }
@@ -4362,12 +4366,12 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
         const float FlightHeight = MapInfo ? MapInfo->GetAircraftFlightHeight() : -1.0f;
         if (UFortPlaylistAthena::HasRespawnHeight())
         {
-            Log::Info(L"Battle Royale: the match's playlist brings its players back {:.0f} over where they died (the playlist's RespawnHeight, or 10000 where that is no height to "
-                L"skydive from; the bus flies at {:.0f})", GetRespawnHeight(FVector(0.0f, 0.0f, 0.0f)), FlightHeight);
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the match's playlist brings its players back %.0f over where they died (the playlist's RespawnHeight, or 10000 where that is no height to ")
+                TEXT("skydive from; the bus flies at %.0f)"), GetRespawnHeight(FVector(0.0f, 0.0f, 0.0f)), FlightHeight);
         }
         else
         {
-            Log::Info(L"Battle Royale: the match's playlist brings its players back as high as the bus flies, {:.0f} ({}; 10000 over a death where that is no height to skydive from)",
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the match's playlist brings its players back as high as the bus flies, %.0f (%s; 10000 over a death where that is no height to skydive from)"),
                 FlightHeight, FlightHeight >= 0.0f ? L"the map info's AircraftHeight over the map info" : L"this build's map info has no AircraftHeight");
         }
     }
@@ -4435,7 +4439,7 @@ void AFortGameModeAthena::LogBotDeath(AActor* DamagedActor, float Damage, AContr
     const TArray<UActorComponent*> Components = AircraftClass ? Controller->GetComponentsByClass(AircraftClass) : TArray<UActorComponent*>();
     const UFortControllerComponent_Aircraft* Aircraft = Components.Num() > 0 ? reinterpret_cast<const UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
     const AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
-    Log::Info(L"Battle Royale bots: {} ({}) died: {:.0f} damage by {} with {}, at ({:.0f}, {:.0f}, {:.0f}) bone {}, {}; phase {}, death cause {}", *Pawn->GetName(),
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: %s (%s) died: %.0f damage by %s with %s, at (%.0f, %.0f, %.0f) bone %s, %s; phase %s, death cause %s"), *Pawn->GetName(),
         *Controller->GetName(), Damage, InstigatedBy ? *InstigatedBy->GetName() : L"nobody",
         DamageCauser ? *DamageCauser->GetName() : L"nothing", HitLocation.X, HitLocation.Y, HitLocation.Z, *BoneName.ToString(),
         !Aircraft ? L"no aircraft component" : (Aircraft->IsInAircraft() ? L"still in the aircraft" : L"not in the aircraft"),
@@ -4460,7 +4464,7 @@ void AFortGameModeAthena::NoteWarmupDeath(AFortPlayerStateAthena* PlayerState)
     FMatchPlayer& Player = Results->Players.FindOrAdd(AccountId);
     NoteStayingDeath(Player, PlayerState);
     AFortPlayerStateAthena* Eliminator = Player.StayingDeathEliminator;
-    Log::Info(L"Battle Royale: {} died on the warmup island (by {}): no elimination, they come back there", *PlayerState->GetPlayerName(),
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s died on the warmup island (by %s): no elimination, they come back there"), *PlayerState->GetPlayerName(),
         Eliminator && Eliminator != PlayerState ? *Eliminator->GetPlayerName() : L"nobody");
 #endif
 }
@@ -4487,7 +4491,7 @@ void AFortGameModeAthena::NoteRespawnDeath(AFortPlayerStateAthena* PlayerState, 
     {
         FMatchPlayer& Killer = Results->Players.FindOrAdd(KillerId);
         ++Killer.RespawnKills;
-        Log::Info(L"Battle Royale: {} eliminated {}, who comes back ({} such eliminations)", *KillerPlayerState->GetPlayerName(), *PlayerState->GetPlayerName(),
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s eliminated %s, who comes back (%d such eliminations)"), *KillerPlayerState->GetPlayerName(), *PlayerState->GetPlayerName(),
             Killer.RespawnKills);
     }
 #endif
@@ -4545,14 +4549,14 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
     }
     const uint8_t Mode = ForceKickAfterDeathMode;
     const float KickTime = ForceKickAfterDeathTime;
-    Log::Info(L"QueueTeamForServerRemoval: ForceKickAfterDeathMode = {}, ForceKickAfterDeathTime = {:f}", static_cast<int32_t>(Mode), KickTime);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("QueueTeamForServerRemoval: ForceKickAfterDeathMode = %d, ForceKickAfterDeathTime = %f"), static_cast<int32_t>(Mode), KickTime);
     const bool bShouldKick = Mode == EForceKickAfterDeathMode::GetKickAll();
-    Log::Info(L"QueueTeamForServerRemoval: bShouldKick result = {}", bShouldKick ? L"true" : L"false");
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("QueueTeamForServerRemoval: bShouldKick result = %s"), bShouldKick ? L"true" : L"false");
     if (!bShouldKick || !Finder::ResolveGameSessionKickLive())
     {
         return;
     }
-    Log::Info(L"Queuing all players in team [{}] to be kicked from spectating after {:f} seconds", EFortTeam{ Team }.ToString(), KickTime);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Queuing all players in team [%s] to be kicked from spectating after %f seconds"), (EFortTeam{ Team }.ToString()).c_str(), KickTime);
     const TWeakObjectPtr<AFortGameModeAthena> WeakThis(this);
     FTimerHandle Handle;
     World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis, Team]()
@@ -4582,7 +4586,7 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
         {
             Kicked += Session->KickPlayer(reinterpret_cast<APlayerController*>(Controller), Reason) ? 1 : 0;
         }
-        Log::Info(L"QueueTeamForServerRemoval: team [{}]'s {} of {} players kicked from spectating", EFortTeam{ Team }.ToString(), Kicked, Players.Num());
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("QueueTeamForServerRemoval: team [%s]'s %d of %d players kicked from spectating"), (EFortTeam{ Team }.ToString()).c_str(), Kicked, Players.Num());
     }), FMath::Max(KickTime, 0.01f), false);
 #endif
 }
@@ -4636,7 +4640,7 @@ void AFortGameModeAthena::HandlePawnDestroyed(AActor* DestroyedActor)
     const int32_t Released = UFortReplicationGraphNode_AlwaysRelevant_ForConnection::ForgetDestroyedPawn(Graph, Pawn);
     if (Released > 0)
     {
-        Log::Info(L"Battle Royale: {} (0x{:X}) is destroyed, {} connection{} always relevant node let it go as its last pawn", *Pawn->GetName(),
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s (0x%llX) is destroyed, %d connection%s always relevant node let it go as its last pawn"), *Pawn->GetName(),
             reinterpret_cast<uintptr_t>(Pawn), Released, Released == 1 ? L"'s" : L"s'");
     }
     // A dead pawn's line only: the warmup pawns the aircraft phase destroys, alive, would be a line for every player at once.
@@ -4644,7 +4648,7 @@ void AFortGameModeAthena::HandlePawnDestroyed(AActor* DestroyedActor)
     const bool bDying = Pawn->bIsDying;
     if (bTornOff || bDying)
     {
-        Log::Info(L"Battle Royale: the dead pawn {} (0x{:X}) is destroyed, {}; {}", *Pawn->GetName(), reinterpret_cast<uintptr_t>(Pawn), bTornOff ? L"torn off" : L"not torn off",
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the dead pawn %s (0x%llX) is destroyed, %s; %s"), *Pawn->GetName(), reinterpret_cast<uintptr_t>(Pawn), bTornOff ? L"torn off" : L"not torn off",
             Removed >= 0 ? *FString::Printf(TEXT("%d connections forget it"), Removed) : Graph ? TEXT("the connections' entries for it are left as they are") : TEXT("no replication graph"));
     }
 #endif
@@ -4806,7 +4810,7 @@ void AFortGameModeAthena::AddDelegateHandlers()
     PlayerStateDestroyedHandler = PawnDiedHandler && AActor::HasOnDestroyed() ? Add(L"HandlePlayerStateDestroyed", &execHandlePlayerStateDestroyed, AActor::StaticClass(), L"OnDestroyed") : nullptr;
     // The same delegate on the pawns themselves, bound where their OnDied is.
     PawnDestroyedHandler = PawnDiedHandler && AActor::HasOnDestroyed() ? Add(L"HandlePawnDestroyed", &execHandlePawnDestroyed, AActor::StaticClass(), L"OnDestroyed") : nullptr;
-    Log::Info(L"Battle Royale: Core's handlers for GamePhaseChanged {}, OnCurrentPlaylistLoaded {}, OnDied {}, OnDestroyed {} (a pawn's {})", GamePhaseChangedHandler ? L"added" : L"none",
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: Core's handlers for GamePhaseChanged %s, OnCurrentPlaylistLoaded %s, OnDied %s, OnDestroyed %s (a pawn's %s)"), GamePhaseChangedHandler ? L"added" : L"none",
         CurrentPlaylistLoadedHandler ? L"added" : L"none", PawnDiedHandler ? L"added" : L"none", PlayerStateDestroyedHandler ? L"added" : L"none", PawnDestroyedHandler ? L"added" : L"none");
 }
 
@@ -4857,7 +4861,7 @@ void AFortGameModeAthena::HookVTables()
                 Restored += Hooks::SwapVTable(L"AFortGameModeAthena::ReadyToStartMatch_Implementation", VTable, ReadyIndex, reinterpret_cast<void*>(&ReadyToStartMatch_ImplementationHK)) ? 1 : 0;
             }
         }
-        Log::Info(L"Finder: AFortGameModeAthena::ReadyToStartMatch_Implementation is stripped, restored in {} classes", Restored);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Finder: AFortGameModeAthena::ReadyToStartMatch_Implementation is stripped, restored in %d classes"), Restored);
     }
 
     UClass* AthenaClass = StaticClass();
@@ -4882,7 +4886,7 @@ void AFortGameModeAthena::HookVTables()
     }
     if (SpawnIndex < 0)
     {
-        Log::Error(L"Finder: AFortGameModeZone::SpawnDefaultPawnFor_Implementation's slot not found, Battle Royale players won't spawn");
+        UE_LOG(LogFortGameModeAthena, Error, TEXT("Finder: AFortGameModeZone::SpawnDefaultPawnFor_Implementation's slot not found, Battle Royale players won't spawn"));
         return;
     }
     for (TObjectIterator<UClass> It; SpawnIndex >= 0 && It; ++It)
@@ -4922,7 +4926,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
         if (PlaylistSetFor.Get() != GameState)
         {
             PlaylistSetFor = FWeakObjectPtr(GameState);
-            Log::Info(L"Battle Royale bots: -CoreBotMatch: a match of Epic's bots only, on the world's playlist {}", static_cast<int32_t>(CurrentPlaylistId));
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: -CoreBotMatch: a match of Epic's bots only, on the world's playlist %d"), static_cast<int32_t>(CurrentPlaylistId));
             GameState->SetCurrentPlaylistId(static_cast<int32_t>(CurrentPlaylistId));
         }
     }
@@ -4969,7 +4973,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
             {
                 int32_t& AssignedPlayers = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(Mutator) + Natives::AFortAthenaMutator_Bots_AssignedPlayersOffset);
                 AssignedPlayers = FMath::Max(AssignedPlayers, 1);
-                Log::Info(L"Battle Royale bots: -CoreBotMatch: {} builds its spawning infos with no match assignment ({} assigned player)", *Mutator->GetName(), AssignedPlayers);
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: -CoreBotMatch: %s builds its spawning infos with no match assignment (%d assigned player)"), *Mutator->GetName(), AssignedPlayers);
                 Natives::AFortAthenaMutator_Bots_InitializeMMRInfos(reinterpret_cast<AFortAthenaMutator_Bots*>(Mutator));
             }
         }
@@ -4994,7 +4998,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
         if (AGameMode::HasNumPlayers() && NumTravellingPlayers <= 0)
         {
             NumTravellingPlayers = 1;
-            Log::Info(L"Battle Royale bots: -CoreBotMatch: GetNumPlayers counts one travelling player, so a bot's Logout doesn't restart the session");
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: -CoreBotMatch: GetNumPlayers counts one travelling player, so a bot's Logout doesn't restart the session"));
         }
         return true;
     }
@@ -5089,7 +5093,7 @@ void AFortGameModeAthena::ClearArea(const FClearAreaParams& Area, AActor* Keep)
         AreaClearing.BuildingsToClear.Add(FWeakObjectPtr(Building));
         ++Added;
     }
-    Log::Info(L"ClearArea: {} buildings make room for {} at ({:.0f}, {:.0f}, {:.0f}), {:.0f} around and {:.0f} up and down", Added, Keep ? *Keep->GetName() : L"nothing",
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("ClearArea: %d buildings make room for %s at (%.0f, %.0f, %.0f), %.0f around and %.0f up and down"), Added, Keep ? *Keep->GetName() : L"nothing",
         Area.Location.X, Area.Location.Y, Area.Location.Z, Area.CapsuleRadius, Area.CapsuleHalfHeight);
     if (AreaClearing.BuildingsToClear.Num() == 0)
     {
@@ -5174,7 +5178,7 @@ UObject* AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerC
         Manager = NewObject<UFortServerBotManagerAthena>(reinterpret_cast<UObject*>(this), ManagerClass);
         if (!Manager)
         {
-            Log::Error(L"Battle Royale bots: the game mode couldn't make its server bot manager ({})", *ManagerClass->GetName());
+            UE_LOG(LogFortGameModeAthena, Error, TEXT("Battle Royale bots: the game mode couldn't make its server bot manager (%s)"), *ManagerClass->GetName());
             return nullptr;
         }
         ServerBotManager = reinterpret_cast<UObject*>(Manager);
@@ -5185,7 +5189,7 @@ UObject* AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerC
     {
         Manager->SetBotMutator(InBotMutator);
     }
-    Log::Info(L"Battle Royale bots: the game mode made its server bot manager {} for {}", *reinterpret_cast<UObject*>(Manager)->GetName(),
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: the game mode made its server bot manager %s for %s"), *reinterpret_cast<UObject*>(Manager)->GetName(),
         InBotMutator ? *reinterpret_cast<UObject*>(InBotMutator)->GetName() : L"no mutator");
     // The world's AI system began play before the playlist's bots mutator made the manager (StartPlay's link found none).
     if (UAthenaAISystem* const AISystem = FCoreAthenaBotManager::HasNativePlayerBots() ? UAthenaAISystem::Get(GetWorld()) : nullptr)
@@ -5217,12 +5221,12 @@ void AFortGameModeAthena::SpawnSpawningPolicyManager()
         ESpawnActorCollisionHandlingMethod::AlwaysSpawn, reinterpret_cast<AActor*>(this));
     if (!Manager)
     {
-        Log::Error(L"Battle Royale bots: the game mode couldn't spawn its spawning policy manager, so no bot spawns");
+        UE_LOG(LogFortGameModeAthena, Error, TEXT("Battle Royale bots: the game mode couldn't spawn its spawning policy manager, so no bot spawns"));
         return;
     }
     SpawningPolicyManager = reinterpret_cast<UObject*>(Manager);
     UGameplayStatics::FinishSpawningActor(Manager, SpawnTransform);
-    Log::Info(L"Battle Royale bots: the game mode spawned its spawning policy manager {}", *reinterpret_cast<UObject*>(Manager)->GetName());
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: the game mode spawned its spawning policy manager %s"), *reinterpret_cast<UObject*>(Manager)->GetName());
     AFortAthenaMutator_Bots::RegisterForcedMutatorWith(reinterpret_cast<AFortAthenaSpawningPolicyManager*>(Manager));
 #endif
 }
@@ -5287,7 +5291,7 @@ void AFortGameModeAthena::AircraftPhasePlayerCleanupCall(AController* Controller
         if (SlotItems && SlotItems->Num() > 0)
         {
             PlayerController->ClientExecuteInventoryItem((*SlotItems)[0], 0.0f, true);
-            Log::Info(L"Battle Royale: {} boards the aircraft in build mode, its client takes the harvesting tool", *PlayerController->GetName());
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s boards the aircraft in build mode, its client takes the harvesting tool"), *PlayerController->GetName());
         }
     }
 
@@ -5311,7 +5315,7 @@ void AFortGameModeAthena::AircraftPhasePlayerCleanupCall(AController* Controller
         {
             ZoneState->bHasEverSkydivedFromBusAndLanded = false;
         }
-        Log::Info(L"Battle Royale: {} boards the aircraft with bHasEverSkydivedFromBus set from the warmup, it is cleared so the jump isn't a respawn", *ZoneState->GetName());
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s boards the aircraft with bHasEverSkydivedFromBus set from the warmup, it is cleared so the jump isn't a respawn"), *ZoneState->GetName());
     }
 
     // Where the call was ActivateSlot's (2.2), the harvesting tool's slot is still activated, once the warmup items are gone.
@@ -5372,7 +5376,7 @@ void AFortGameModeAthena::ScoreBuildingConstructionHK(AFortGameModeAthena* This,
         }
         else
         {
-            Log::Warning(L"Battle Royale: {} built by {} has no team, anyone can edit it", *Building->GetName(), Builder ? *Builder->GetName() : L"nobody");
+            UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: %s built by %s has no team, anyone can edit it"), *Building->GetName(), Builder ? *Builder->GetName() : L"nobody");
         }
     }
 #endif
@@ -5427,7 +5431,7 @@ void AFortGameModeAthena::SetAISettings(UObject* InAISettings)
     }
     AFortAIDirector* Director = AIDirector;
     AFortAIGoalManager* GoalManager = AIGoalManager;
-    Log::Info(L"Battle Royale AI: the match's AI settings are {}: AI director {}, goal manager {}", *InAISettings->GetName(),
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale AI: the match's AI settings are %s: AI director %s, goal manager %s"), *InAISettings->GetName(),
         Director ? *reinterpret_cast<UObject*>(Director)->GetFullName() : DirectorIndex >= 0 ? L"none (the settings allow none)" : L"none (CreateAIDirector's slot wasn't found)",
         GoalManager ? *reinterpret_cast<UObject*>(GoalManager)->GetName() : L"none");
 #endif
@@ -5478,7 +5482,7 @@ void AFortGameModeAthena::OnGivenMatchAssignment(bool bSuccess, const void* Matc
     }
     const FName PlaylistName = CurrentPlaylistName;
     const FString PlaylistText = PlaylistName.IsNone() ? FString::FromInt(static_cast<int32_t>(CurrentPlaylistId)) : PlaylistName.ToString();
-    Log::Info(L"PLAYLIST: Assignment Received in AFortGameModeAthena::OnGivenMatchAssignment() PlaylistName is {} (Server-Only)", *PlaylistText);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("PLAYLIST: Assignment Received in AFortGameModeAthena::OnGivenMatchAssignment() PlaylistName is %s (Server-Only)"), *PlaylistText);
 
     // The game state's playlist (5.21's AFortGameStateAthena::SetCurrentPlaylistId, inlined there): the playlist of that
     // name, else of the game mode's id, unless the game state has it already, loaded or loading.
@@ -5515,7 +5519,7 @@ void AFortGameModeAthena::OnGivenMatchAssignment(bool bSuccess, const void* Matc
     // doesn't use, and keeps the match options' isMatchStatsDisabled, isProgressionDisabled and custom key in flags the
     // build doesn't reflect (AFortGameMode's own took the custom key above).
     // 7.20 (CL-4727874) has no failed assignment timer: its timeout is gone with the member.
-    Log::Info(L"AFortGameModeAthena::OnGivenMatchAssignment: MaxPlayerCount: {}, NumTeams: {}, WarmupRequiredPlayerCount: {}{}",
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("AFortGameModeAthena::OnGivenMatchAssignment: MaxPlayerCount: %d, NumTeams: %d, WarmupRequiredPlayerCount: %d%s"),
         static_cast<int32_t>(MaxPlayerCount), static_cast<int32_t>(static_cast<uint8_t>(NumTeams)), static_cast<int32_t>(WarmupRequiredPlayerCount),
         HasFailedMatchAssignmentTimeout() ? *FString::Printf(TEXT(", Timeout: %.2f"), static_cast<float>(FailedMatchAssignmentTimeout)) : TEXT(""));
 #endif
@@ -5546,7 +5550,7 @@ void AFortGameModeAthena::HookMatchAssignmentVTables()
     }
     if (Swapped > 0)
     {
-        Log::Info(L"Finder: AFortGameModeAthena::OnGivenMatchAssignment is stripped, restored in {} game mode classes", Swapped);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Finder: AFortGameModeAthena::OnGivenMatchAssignment is stripped, restored in %d game mode classes"), Swapped);
     }
 }
 

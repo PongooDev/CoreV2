@@ -17,6 +17,10 @@
 #include "Player/FortPlayerController.h"
 
 #include <cmath>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 bool AFortAthenaMutator::HasOnPostEarnedKill()
 {
@@ -431,7 +435,7 @@ void AFortAthenaMutator_ItemDropOnDeath::DropBotItemsOnDeath(AFortPawn* DeadPawn
     {
         UFortKismetLibrary::K2_SpawnPickupInWorld(reinterpret_cast<UObject*>(DeadPawn), Dropped[Index], DropCounts[Index], Location, Direction, 0, true, true, false);
     }
-    Log::Info(L"ItemDropOnDeath: {} leaves {} stacks of ammo and items where it died", reinterpret_cast<UObject*>(DeadPawn)->GetName().ToStdString(), NumDrops);
+    UE_LOG(LogFort, Log, TEXT("ItemDropOnDeath: %s leaves %d stacks of ammo and items where it died"), *reinterpret_cast<UObject*>(DeadPawn)->GetName(), NumDrops);
 #endif
 }
 

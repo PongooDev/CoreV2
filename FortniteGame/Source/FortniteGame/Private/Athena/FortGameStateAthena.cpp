@@ -36,6 +36,10 @@
 #include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortGameStateAthena, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortGameStateAthena)
 
 #if WITH_SERVER_CODE
 // The world's Battle Royale game mode, whose playlist manager has the playlists (5.21 0xBD5BBD: the game state's
@@ -67,7 +71,7 @@ static void TakePlaylist(AFortGameStateAthena* GameState, AFortGameModeAthena* G
     UObject* PlaylistAISettings = UFortPlaylistAthena::HasAISettings() ? static_cast<UObject*>(Playlist->AISettings) : nullptr;
     if (PlaylistAISettings && GameMode && AFortGameModeAthena::HasAISettings())
     {
-        Log::Info(L"PLAYLIST: {} has AI settings ({}), the game mode takes them", *Playlist->PlaylistNameText(),
+        UE_LOG(LogFortGameStateAthena, Log, TEXT("PLAYLIST: %s has AI settings (%s), the game mode takes them"), *Playlist->PlaylistNameText(),
             *PlaylistAISettings->GetName());
         GameMode->SetAISettings(PlaylistAISettings);
     }
@@ -85,7 +89,7 @@ static void TakePlaylist(AFortGameStateAthena* GameState, AFortGameModeAthena* G
     }
     else
     {
-        Log::Error(L"PLAYLIST: AFortGameStateAthena has neither OnRep_CurrentPlaylistData nor OnRep_CurrentPlaylistInfo on this build, so {} doesn't load",
+        UE_LOG(LogFortGameStateAthena, Error, TEXT("PLAYLIST: AFortGameStateAthena has neither OnRep_CurrentPlaylistData nor OnRep_CurrentPlaylistInfo on this build, so %s doesn't load"),
             *Playlist->PlaylistNameText());
     }
     GameState->StreamAdditionalPlaylistLevels();
@@ -136,7 +140,7 @@ bool AFortGameStateAthena::SetCurrentPlaylist(UFortPlaylistAthena* Playlist)
         if (!bLogged)
         {
             bLogged = true;
-            Log::Warning(L"PLAYLIST: FPlaylistPropertyArray's PlaylistReplicationKey isn't where 6.01 has it, so a playlist set after a player joined reaches only the players who join later");
+            UE_LOG(LogFortGameStateAthena, Warning, TEXT("PLAYLIST: FPlaylistPropertyArray's PlaylistReplicationKey isn't where 6.01 has it, so a playlist set after a player joined reaches only the players who join later"));
         }
     }
     return true;
@@ -181,11 +185,11 @@ void AFortGameStateAthena::SetCurrentPlaylistId(int32_t PlaylistId)
     UFortPlaylistAthena* Playlist = Playlists ? Playlists->GetPlaylist(PlaylistId) : nullptr;
     if (!Playlist)
     {
-        Log::Warning(L"PLAYLIST: playlist {} isn't one of the game mode's playlist manager's, so the game state's stays {}", PlaylistId,
+        UE_LOG(LogFortGameStateAthena, Warning, TEXT("PLAYLIST: playlist %d isn't one of the game mode's playlist manager's, so the game state's stays %s"), PlaylistId,
             Current ? *Current->PlaylistNameText() : L"none");
         return;
     }
-    Log::Info(L"PLAYLIST: Playlist Object found in AFortGameStateAthena::SetCurrentPlaylistId() PlaylistName is {} (Server Only)", *Playlist->PlaylistNameText());
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("PLAYLIST: Playlist Object found in AFortGameStateAthena::SetCurrentPlaylistId() PlaylistName is %s (Server Only)"), *Playlist->PlaylistNameText());
     TakePlaylist(this, GameMode, Playlist);
 #endif
 }
@@ -210,11 +214,11 @@ void AFortGameStateAthena::SetCurrentPlaylistId(FName PlaylistName)
     UFortPlaylistAthena* Playlist = Playlists ? Playlists->GetPlaylist(PlaylistName) : nullptr;
     if (!Playlist)
     {
-        Log::Warning(L"PLAYLIST: {} isn't one of the game mode's playlist manager's, so the game state's stays {}", *PlaylistName.ToString(),
+        UE_LOG(LogFortGameStateAthena, Warning, TEXT("PLAYLIST: %s isn't one of the game mode's playlist manager's, so the game state's stays %s"), *PlaylistName.ToString(),
             Current ? *Current->PlaylistNameText() : L"none");
         return;
     }
-    Log::Info(L"PLAYLIST: Playlist Object found in AFortGameStateAthena::SetCurrentPlaylistId() PlaylistName is {} (Server Only)", *PlaylistName.ToString());
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("PLAYLIST: Playlist Object found in AFortGameStateAthena::SetCurrentPlaylistId() PlaylistName is %s (Server Only)"), *PlaylistName.ToString());
     if (HasCurrentPlaylistId())
     {
         CurrentPlaylistId = Playlist->PlaylistId;
@@ -245,7 +249,7 @@ void AFortGameStateAthena::ModifyNamedWeights(TMap<FName, float>& NamedWeights) 
     if (static int32_t LoggedEvents = -1; HasActiveEventNamesAtPlaylistLoad() && LoggedEvents != ActiveEventNamesAtPlaylistLoad.Num())
     {
         LoggedEvents = ActiveEventNamesAtPlaylistLoad.Num();
-        Log::Info(L"Event loot weights: {} calendar event flag(s) on as the playlist loaded", LoggedEvents);
+        UE_LOG(LogFortGameStateAthena, Log, TEXT("Event loot weights: %d calendar event flag(s) on as the playlist loaded"), LoggedEvents);
     }
     if (HasActiveEventNamesAtPlaylistLoad() && ActiveEventNamesAtPlaylistLoad.Num() > 0)
     {
@@ -305,7 +309,7 @@ void AFortGameStateAthena::AdjustResourcesEarned(APawn* Pawn, float& ResourcesEa
     if (!bLogged && ResourcesEarned != Earned)
     {
         bLogged = true;
-        Log::Info(L"AdjustResourcesEarned: {}'s hit earns {:.2f} resources, not {:.2f}, by the match's harvest multiplier", *Pawn->GetName(), ResourcesEarned, Earned);
+        UE_LOG(LogFortGameStateAthena, Log, TEXT("AdjustResourcesEarned: %s's hit earns %.2f resources, not %.2f, by the match's harvest multiplier"), *Pawn->GetName(), ResourcesEarned, Earned);
     }
 #endif
 }
@@ -399,7 +403,7 @@ void AFortGameStateAthena::ReportPropertyOverrides() const
         }
         if (!Taker)
         {
-            Log::Warning(L"PLAYLIST: property override {}:{} has no mutator of its scope among the game state's {}, so nothing took it", *Scope, *PropertyName,
+            UE_LOG(LogFortGameStateAthena, Warning, TEXT("PLAYLIST: property override %s:%s has no mutator of its scope among the game state's %d, so nothing took it"), *Scope, *PropertyName,
                 Mutators.Num());
             continue;
         }
@@ -422,7 +426,7 @@ void AFortGameStateAthena::ReportPropertyOverrides() const
         {
             ValueText = L"of a type Core's log doesn't read";
         }
-        Log::Info(L"PLAYLIST: {}'s {} is {} (the match's property override: {})", *Taker->GetName(), *PropertyName, *ValueText, *PropertyData);
+        UE_LOG(LogFortGameStateAthena, Log, TEXT("PLAYLIST: %s's %s is %s (the match's property override: %s)"), *Taker->GetName(), *PropertyName, *ValueText, *PropertyData);
     }
 #endif
 }
@@ -653,7 +657,7 @@ static void ScheduleFallbackExits(UWorld* World, const TArray<TWeakObjectPtr<AAc
             BotsAboard.FallbackFailed += bLeft ? 0 : 1;
             if (BotsAboard.LeftByFallback + BotsAboard.FallbackFailed == 1)
             {
-                Log::Info(L"Battle Royale bots: Core's fallback takes {} off the bus: {}", *Controller->GetName(), bLeft ? L"it left" : L"its exit refused");
+                UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: Core's fallback takes %s off the bus: %s"), *Controller->GetName(), bLeft ? L"it left" : L"its exit refused");
             }
         }), FMath::Max(0.1f, JumpAt - Now), false);
     }
@@ -690,7 +694,7 @@ static void ForceBotsOffAircraft(const wchar_t* When)
         Left += ExitBotFromAircraft(Controller) ? 1 : 0;
     }
     BotsAboard.LeftOnTheirOwn = BotsAboard.Bots.Num() - Aboard - BotsAboard.LeftByFallback;
-    Log::Info(L"Battle Royale bots: {}: {} left the bus through their own jump service, {} through Core's fallback ({} refused); {} still aboard{}, {} of them forced out now",
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: %s: %d left the bus through their own jump service, %d through Core's fallback (%d refused); %d still aboard%s, %d of them forced out now"),
         When, BotsAboard.LeftOnTheirOwn, BotsAboard.LeftByFallback, BotsAboard.FallbackFailed, Aboard, *FirstAboard, Left);
 }
 #endif
@@ -785,7 +789,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         UObject* const Blackboard = BlackboardOf(Actor);
         if (Boarded == 1 && Blackboard)
         {
-            Log::Info(L"Battle Royale bots: {}'s blackboard as it boards: game phase {}, step {}, jump status {}; team {}, squad {}, unique id {}",
+            UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: %s's blackboard as it boards: game phase %d, step %d, jump status %d; team %d, squad %d, unique id %s"),
                 *Actor->GetName(), GetBlackboardEnum(Blackboard, GamePhaseKey), GetBlackboardEnum(Blackboard, GamePhaseStepKey), GetBlackboardEnum(Blackboard, JumpStatusKey),
                 static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)), AFortPlayerStateAthena::HasSquadId() ? static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)) : -1,
                 State->UniqueId.IsValid() ? L"valid" : L"none");
@@ -801,7 +805,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         // from its root so it picks the bus branch.
         Restarted += bInBus && RestartBrainOf(Actor) ? 1 : 0;
     }
-    Log::Info(L"Battle Royale bots: {} of {} player bots boarded the aircraft, {} with AIEvaluator_Global_IsInBus set, {} behavior trees restarted on the bus branch, {} in their squad's map, {} will thank the bus driver",
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: %d of %d player bots boarded the aircraft, %d with AIEvaluator_Global_IsInBus set, %d behavior trees restarted on the bus branch, %d in their squad's map, %d will thank the bus driver"),
         Boarded, Bots, InBus, Restarted, BotsAboard.SquadMembers, Thankful);
 
     // At the drop's end any bot still aboard is forced out, as OnAircraftExitedDropZone (CL-9562734 0x12EB080) does for the
@@ -847,20 +851,20 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
             const int32_t Aboard = CountBotsAboard();
             AActor* const FirstBot = BotsAboard.Bots.Num() > 0 ? BotsAboard.Bots[0].Get() : nullptr;
             UObject* const DropManager = WeakManager.Get();
-            Log::Info(L"Battle Royale bots: a third into the drop {} of {} bots are aboard; {}: {}; {}", Aboard, BotsAboard.Bots.Num(), FirstBot ? *FirstBot->GetName() : L"no bot",
+            UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: a third into the drop %d of %d bots are aboard; %s: %s; %s"), Aboard, BotsAboard.Bots.Num(), FirstBot ? *FirstBot->GetName() : L"no bot",
                 *(FirstBot ? DescribeBotDrop(FirstBot) : FString()), DropManager && UFortServerBotManagerAthena::StaticClass() && DropManager->IsA(UFortServerBotManagerAthena::StaticClass())
                     ? *reinterpret_cast<UFortServerBotManagerAthena*>(DropManager)->DescribeBusDropCaches() : L"no bot manager");
             if (Aboard < BotsAboard.Bots.Num() - BotsAboard.LeftByFallback || Aboard == 0)
             {
                 return;
             }
-            Log::Info(L"Battle Royale bots: a third into the drop none of the {} bots left through its own jump service, so Core's fallback takes them out over the rest of the drop", Aboard);
+            UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: a third into the drop none of the %d bots left through its own jump service, so Core's fallback takes them out over the rest of the drop"), Aboard);
             ScheduleFallbackExits(World, BotsAboard.Bots, World->GetTimeSeconds() + 0.5f, DropEnd - 1.0f);
         }), FMath::Max(0.1f, Third - Now), false);
     }
     FTimerHandle EndHandle;
     World->GetTimerManager().SetTimer(EndHandle, FTimerDelegate::CreateLambda([]() { ForceBotsOffAircraft(L"the drop ends"); }), FMath::Max(0.1f, DropEnd - 0.5f - Now), false);
-    Log::Info(L"Battle Royale bots: the drop runs from {:.0f} s to {:.0f} s; {}", DropStart, DropEnd,
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: the drop runs from %.0f s to %.0f s; %s"), DropStart, DropEnd,
         bFallback ? L"not every bot is in its squad's map, so Core's fallback takes each bot out at its own random time over the drop"
                   : L"each bot jumps at the spot its own JumpOffBus evaluator picks");
 #endif
@@ -965,7 +969,7 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
         Natives::FGameMemberInfo_PostReplicatedAdd(&Member, &MemberInfo);
     }
     ForceNetUpdate();
-    Log::Info(L"Battle Royale: {} is a game member in squad {} of team {} ({} members)", *PlayerState->GetPlayerName(), SquadId, TeamIndex, Members.Num());
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale: %s is a game member in squad %u of team %u (%d members)"), *PlayerState->GetPlayerName(), SquadId, TeamIndex, Members.Num());
 #endif
 }
 
@@ -1033,14 +1037,14 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
     const TArray<FString> ServerOnlyPackageNames = Playlist->GetAdditionalLevelServerOnlyPackageNames();
     if (PackageNames.Num() + ServerOnlyPackageNames.Num() > 0 && !Natives::AFortGameState_StartStreamingAdditionalPlaylistLevel)
     {
-        Log::Error(L"PLAYLIST: AFortGameState::StartStreamingAdditionalPlaylistLevel wasn't found, so {}'s {} additional levels don't stream in",
+        UE_LOG(LogFortGameStateAthena, Error, TEXT("PLAYLIST: AFortGameState::StartStreamingAdditionalPlaylistLevel wasn't found, so %s's %d additional levels don't stream in"),
             *Playlist->PlaylistNameText(), PackageNames.Num() + ServerOnlyPackageNames.Num());
         return;
     }
     const TArray<UFortSharedAssetList*> ConditionalLists = Playlist->GetConditionalAssetLists();
     for (UFortSharedAssetList* List : ConditionalLists)
     {
-        Log::Info(L"PLAYLIST: {}'s conditional assets {} are brought by the runtime options' flags", *Playlist->PlaylistNameText(), *List->GetName());
+        UE_LOG(LogFortGameStateAthena, Log, TEXT("PLAYLIST: %s's conditional assets %s are brought by the runtime options' flags"), *Playlist->PlaylistNameText(), *List->GetName());
     }
     for (const FString& PackageName : PackageNames)
     {
@@ -1054,7 +1058,7 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
     }
     if (ServerOnlyPackageNames.Num() > 0)
     {
-        Log::Info(L"PLAYLIST: {} streams {} additional levels and {} server-only ones", *Playlist->PlaylistNameText(), PackageNames.Num(), ServerOnlyPackageNames.Num());
+        UE_LOG(LogFortGameStateAthena, Log, TEXT("PLAYLIST: %s streams %d additional levels and %d server-only ones"), *Playlist->PlaylistNameText(), PackageNames.Num(), ServerOnlyPackageNames.Num());
         // Their BP_MANG_Spawners wait for the navigation's initial lock, which the match's start releases. On a match
         // that started before its playlist came, a release that was missed is done now.
         static const FName InProgress(L"InProgress");
@@ -1098,7 +1102,7 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
             }
         }
     }
-    Log::Info(L"Creative: {} of {}'s {} levels tell the navigation system and the hub's island spaces when they are shown", Bound, *Playlist->PlaylistNameText(), PackageNames.Num());
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("Creative: %d of %s's %d levels tell the navigation system and the hub's island spaces when they are shown"), Bound, *Playlist->PlaylistNameText(), PackageNames.Num());
 #endif
 }
 
@@ -1159,7 +1163,7 @@ void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayer
         return;
     }
     // Solo, duos and squads (bIsTwoTeamTDM off) have only the killer's team's own score and the high score below.
-    Log::Info(L"OnPostEarnedKill: {} (team {}) earned a kill; the mutators' team scores are {} and {} of {}", *KillerPlayerState->GetPlayerName(),
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("OnPostEarnedKill: %s (team %d) earned a kill; the mutators' team scores are %d and %d of %d"), *KillerPlayerState->GetPlayerName(),
         static_cast<int32_t>(static_cast<uint8_t>(KillerPlayerState->TeamIndex)), static_cast<int32_t>(MutatorGenericInt_0), static_cast<int32_t>(MutatorGenericInt_1),
         static_cast<int32_t>(MutatorGenericInt_2));
     // And the game mode's own ranking of that score, once its Tick has run (the best team's score and team).
@@ -1171,7 +1175,7 @@ void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayer
         {
             if (AFortGameStateAthena* GameState = WeakThis.Get())
             {
-                Log::Info(L"OnPostEarnedKill: the game mode's Tick has team {} best, with {}", static_cast<int32_t>(GameState->CurrentHighScoreTeam), static_cast<int32_t>(GameState->CurrentHighScore));
+                UE_LOG(LogFortGameStateAthena, Log, TEXT("OnPostEarnedKill: the game mode's Tick has team %d best, with %d"), static_cast<int32_t>(GameState->CurrentHighScoreTeam), static_cast<int32_t>(GameState->CurrentHighScore));
             }
         }));
     }
@@ -1200,7 +1204,7 @@ void AFortGameStateAthena::HookCallSites()
     }
     if (!Sites.AddMutatorCall || !Sites.RemoveMutatorCall)
     {
-        Log::Info(L"Finder: AFortAthenaMutator_AI's character movement hand-over is {} on this build, left as it is", !Sites.AddMutatorCall && !Sites.RemoveMutatorCall ? L"the build's own" : L"only half stripped");
+        UE_LOG(LogFortGameStateAthena, Log, TEXT("Finder: AFortAthenaMutator_AI's character movement hand-over is %s on this build, left as it is"), !Sites.AddMutatorCall && !Sites.RemoveMutatorCall ? L"the build's own" : L"only half stripped");
         return;
     }
     Natives::UFortMovementComp_Character_ManagedTickIndex = Sites.ManagedTickIndexOffset;

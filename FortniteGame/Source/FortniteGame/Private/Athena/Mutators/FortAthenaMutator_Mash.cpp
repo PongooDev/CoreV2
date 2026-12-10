@@ -8,6 +8,9 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogMashMutator, Log, All);
 
 void AFortAthenaMutator_Mash::HandleAISpawned(UFortAIEncounterInfo* Encounter, AFortAIPawn* SpawnedEnemy)
@@ -51,12 +54,12 @@ void AFortAthenaMutator_Mash::HookNatives()
     {
         if (Function)
         {
-            Log::Error(L"Horde Rush: AFortAthenaMutator_Mash::HandleAISpawned's body not found, the enemies drop from their own loot tier groups");
+            UE_LOG(LogFort, Error, TEXT("Horde Rush: AFortAthenaMutator_Mash::HandleAISpawned's body not found, the enemies drop from their own loot tier groups"));
         }
         return;
     }
     HandleAISpawnedOG = reinterpret_cast<decltype(HandleAISpawnedOG)>(Native);
     Function->SetNativeFunc(&execHandleAISpawned);
-    Log::Info(L"Hook AFortAthenaMutator_Mash::HandleAISpawned: native (the build's 0x{:X}, then the area's loot tier group)", Native - Finder::ImageBase());
+    UE_LOG(LogFort, Log, TEXT("Hook AFortAthenaMutator_Mash::HandleAISpawned: native (the build's 0x%llX, then the area's loot tier group)"), Native - Finder::ImageBase());
 #endif
 }

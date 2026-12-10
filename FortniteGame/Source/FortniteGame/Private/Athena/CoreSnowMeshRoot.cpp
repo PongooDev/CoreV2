@@ -20,6 +20,10 @@
 #include "UObject/ScriptDelegates.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 static const wchar_t* const SnowScriptingClassPath = L"/Game/Athena/Prototype/Blueprints/White/BP_SnowScripting.BP_SnowScripting_C";
 static const wchar_t* const PillarsClassPath = L"/Game/Athena/Prototype/Blueprints/Dopey/BP_DirtShell_Pillars.BP_DirtShell_Pillars_C";
@@ -57,7 +61,7 @@ static bool CallBlueprintFunction(UObject* Object, const wchar_t* Name)
     Reflection::FParams Params(Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr, true);
     if (!Params.Call(Object))
     {
-        Log::Warning(L"Unvaulting: {} has no {}", Object ? *Object->GetName() : L"(none)", Name);
+        UE_LOG(LogFort, Warning, TEXT("Unvaulting: %s has no %s"), Object ? *Object->GetName() : L"(none)", Name);
         return false;
     }
     return true;
@@ -103,7 +107,7 @@ void FCoreSnowMeshRoot::SetUp(AFortGameModeAthena* GameMode)
     UMeshNetworkSubsystem* Mesh = Snow ? UMeshNetworkSubsystem::Get(GameMode) : nullptr;
     if (!Snow || !Mesh || !UMeshNetworkSubsystem::HasNodeType())
     {
-        Log::Warning(L"Unvaulting: {}, so the event doesn't run", !Snow ? L"no BP_SnowScripting in the world" : L"no mesh network subsystem");
+        UE_LOG(LogFort, Warning, TEXT("Unvaulting: %s, so the event doesn't run"), !Snow ? L"no BP_SnowScripting in the world" : L"no mesh network subsystem");
         return;
     }
     // A world after Core's first: its BP_SnowScripting found the Edge at BeginPlay and took the Edge branch already, so
@@ -113,7 +117,7 @@ void FCoreSnowMeshRoot::SetUp(AFortGameModeAthena* GameMode)
     const bool bAlreadyEdge = bCoreMadeEdge && Mesh->GetMeshNetworkNodeType() == EMeshNetworkNodeType::Edge;
     if (Mesh->GetMeshNetworkNodeType() != EMeshNetworkNodeType::Unknown && !bAlreadyEdge)
     {
-        Log::Info(L"Unvaulting: the server already is a mesh node ({}), so Core doesn't stand in for the root", static_cast<int32_t>(Mesh->NodeType));
+        UE_LOG(LogFort, Log, TEXT("Unvaulting: the server already is a mesh node (%d), so Core doesn't stand in for the root"), static_cast<int32_t>(Mesh->NodeType));
         return;
     }
     SnowScripting = Snow;
@@ -177,8 +181,8 @@ void FCoreSnowMeshRoot::SetUp(AFortGameModeAthena* GameMode)
     }
     BindPillars(GameMode->GetWorld());
     AskUnvaultedItem();
-    Log::Info(L"Unvaulting: Core stands in for the mesh root{}: the server is an Edge node connected to it, the challenges complete{}, the pillars {} (ResetUTCTime), "
-        L"the vote {}", bAlreadyEdge ? L" again (the server stayed an Edge from its last world)" : L"", AllChallengesCompleted ? L"" : L" (no AllChallengesCompleted)", bReset ? L"not voted yet" : L"UNSET",
+    UE_LOG(LogFort, Log, TEXT("Unvaulting: Core stands in for the mesh root%s: the server is an Edge node connected to it, the challenges complete%s, the pillars %s (ResetUTCTime), ")
+        TEXT("the vote %s"), bAlreadyEdge ? L" again (the server stayed an Edge from its last world)" : L"", AllChallengesCompleted ? L"" : L" (no AllChallengesCompleted)", bReset ? L"not voted yet" : L"UNSET",
         DamageHandler && Next2 && ShownHandler ? L"counted as the root counts it once Next2 is in" : L"only by the Blueprint's 150 s AutoCompleteVote (no Next2 or no pillar classes)");
 #endif
 }
@@ -229,7 +233,7 @@ void FCoreSnowMeshRoot::BindPillars(UWorld* World)
         {
             Concluded->AddUnique(FScriptDelegate(Pillars, ReportHandler));
         }
-        Log::Info(L"Unvaulting: {}: the root counts the hits on {} of its {} pillars, and {}", *Pillars->GetName(), Bound, Props ? Props->Num() : 0,
+        UE_LOG(LogFort, Log, TEXT("Unvaulting: %s: the root counts the hits on %d of its %d pillars, and %s"), *Pillars->GetName(), Bound, Props ? Props->Num() : 0,
             Concluded && RootConcluded ? L"its vote sets the unvaulted item (RootPillarsConcluded)" : L"its vote sets no unvaulted item (no RootPillarsConcluded)");
     }
 #endif
@@ -277,7 +281,7 @@ void FCoreSnowMeshRoot::AskUnvaultedItem()
             UObject* Snow = SnowScripting.Get();
             if (!Snow || Item.IsEmpty() || Item.Equals(TEXT("null")))
             {
-                Log::Info(L"Unvaulting: {}", Status == 200 ? L"nothing unvaulted yet (before or during the event)" : L"the backend has no unvaulted item for this match");
+                UE_LOG(LogFort, Log, TEXT("Unvaulting: %s"), Status == 200 ? L"nothing unvaulted yet (before or during the event)" : L"the backend has no unvaulted item for this match");
                 return;
             }
             // The Blueprint's own (SetUnvaultItemName): UnvaultedItemName, whose OnRep on an edge (SetLootWeights) puts the
@@ -285,7 +289,7 @@ void FCoreSnowMeshRoot::AskUnvaultedItem()
             Reflection::FParams Params(Snow->FindFunction(FName(L"SetUnvaultItemName", FNAME_Find)), true);
             if (Params.Set(L"Name", FName(*Item)) && Params.Call(Snow))
             {
-                Log::Info(L"Unvaulting: the island has unvaulted {} ({})", *Item, *Source);
+                UE_LOG(LogFort, Log, TEXT("Unvaulting: the island has unvaulted %s (%s)"), *Item, *Source);
             }
         });
     }, true);
@@ -302,7 +306,7 @@ void FCoreSnowMeshRoot::ReportUnvaultedItem(FName UnvaultedItem)
     }
     bReported = true;
     const FString Name = UnvaultedItem.ToString();
-    Log::Info(L"Unvaulting: the vote unvaulted {}, reported for the matches after the event", *Name);
+    UE_LOG(LogFort, Log, TEXT("Unvaulting: the vote unvaulted %s, reported for the matches after the event"), *Name);
     BackendRequest::PostJson(TEXT("Unvaulting vote"), UnvaultingPath, FString::Printf(TEXT("{\"item\":\"%s\",\"build\":%u}"), *Name, Packed::Changelist()),
         FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret);
 #endif

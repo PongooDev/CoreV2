@@ -14,6 +14,9 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogGooseMutator, Log, All);
 
 AFortAthenaVehicle* AFortAthenaMutator_Goose::SpawnPlane()
@@ -142,11 +145,11 @@ void AFortAthenaMutator_Goose::HookOnPawnDied()
     if (!bStripped || !FPlaneSquadInfo::StaticStruct() || !FPlaneSquadInfoArray::StaticStruct() || !Member_SquadInfoArray.IsAvailable() || !AFortPlayerPawnAthena::HasOnFortPlayerDied()
         || !AFortPlayerStateAthena::HasSquadId())
     {
-        Log::Info(L"Air Royale: OnPawnDied is not restored (native 0x{:X}, stripped {})", Native ? Native - Finder::ImageBase() : 0, bStripped);
+        UE_LOG(LogFort, Log, TEXT("Air Royale: OnPawnDied is not restored (native 0x%llX, stripped %s)"), Native ? Native - Finder::ImageBase() : 0, bStripped ? TEXT("true") : TEXT("false"));
         return;
     }
     Function->SetNativeFunc(&execOnPawnDied);
-    Log::Info(L"Air Royale: OnPawnDied is stripped (0x{:X}), restored: a seated player's death costs their squad a plane", Native - Finder::ImageBase());
+    UE_LOG(LogFort, Log, TEXT("Air Royale: OnPawnDied is stripped (0x%llX), restored: a seated player's death costs their squad a plane"), Native - Finder::ImageBase());
 #endif
 }
 
@@ -160,7 +163,7 @@ void AFortAthenaMutator_Goose::HookNatives()
     Finder::FGooseMutatorSites Sites;
     if (!HasPlaneSpawning() || !AFortAthenaVehicle::HasPlaneDelegates() || !Finder::ResolveGooseMutatorLive(Sites))
     {
-        Log::Info(L"Air Royale: the mutator's planes are not restored (members {}, vehicle delegates {})", HasPlaneSpawning(), AFortAthenaVehicle::HasPlaneDelegates());
+        UE_LOG(LogFort, Log, TEXT("Air Royale: the mutator's planes are not restored (members %s, vehicle delegates %s)"), HasPlaneSpawning() ? TEXT("true") : TEXT("false"), AFortAthenaVehicle::HasPlaneDelegates() ? TEXT("true") : TEXT("false"));
         return;
     }
     HookOnPawnDied();
@@ -173,7 +176,7 @@ void AFortAthenaMutator_Goose::HookNatives()
     {
         Hooks::RedirectCall(L"AFortAthenaMutator_Goose pickup timer -> AAthenaGoosePickup::SpawnGoosePickup", Sites.SpawnPickupCall, reinterpret_cast<void*>(&AAthenaGoosePickup::SpawnGoosePickup));
     }
-    Log::Info(L"Air Royale: SpawnPlane is stripped, restored at {} calls; the floating upgrades' spawn {} (loot table +0x{:X}, height +0x{:X})", Sites.NumSpawnPlaneCalls,
+    UE_LOG(LogFort, Log, TEXT("Air Royale: SpawnPlane is stripped, restored at %d calls; the floating upgrades' spawn %s (loot table +0x%llX, height +0x%llX)"), Sites.NumSpawnPlaneCalls,
         bPickups ? L"restored" : L"not restored", AAthenaGoosePickup::LootTableNameOffset(), AAthenaGoosePickup::DeployAltitudeOffset());
 #endif
 }

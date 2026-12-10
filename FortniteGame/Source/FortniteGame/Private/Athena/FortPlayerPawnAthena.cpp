@@ -25,6 +25,9 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerPawnAthena, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerPawnAthena)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 UFunction* AFortPlayerPawnAthena::FindCosmeticLoadoutOnRep()
@@ -64,7 +67,7 @@ void AFortPlayerPawnAthena::BeginSkydiving(bool bFromBus)
     if (!bLogged)
     {
         bLogged = true;
-        Log::Info(L"Battle Royale: {} skydives without BeginSkydiving's player-controller part, as on 1.9 (controller {}, flag +0x{:X})", *GetName(),
+        UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Battle Royale: %s skydives without BeginSkydiving's player-controller part, as on 1.9 (controller %s, flag +0x%llX)"), *GetName(),
             *(PawnController ? PawnController->GetName() : FString(L"none")), ServerFlag);
     }
 #endif
@@ -117,7 +120,7 @@ void AFortPlayerPawnAthena::UpdateBelowAutoDeployTestHeight()
     if (!bLogged)
     {
         bLogged = true;
-        Log::Info(L"Battle Royale: {} looks for the ground to open its parachute from {:.0f} up (the map info's height {:.0f})", *GetName(), Height, ScanHeight);
+        UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Battle Royale: %s looks for the ground to open its parachute from %.0f up (the map info's height %.0f)"), *GetName(), Height, ScanHeight);
     }
 #endif
 }
@@ -391,14 +394,14 @@ void AFortPlayerPawnAthena::HookVTables()
     }
 
     // Without it (no OnPlayerStartDBNO, or Core can't add a native to the class): StartDBNO's slot, the build's first.
-    Log::Warning(L"DBNO: OnPlayerStartDBNO can't call Core's HandlePlayerStartDBNO, so AFortPlayerPawn::StartDBNO's slot runs the drop");
+    UE_LOG(LogFortPlayerPawnAthena, Warning, TEXT("DBNO: OnPlayerStartDBNO can't call Core's HandlePlayerStartDBNO, so AFortPlayerPawn::StartDBNO's slot runs the drop"));
     const int32_t Index = Finder::StartDBNOIndex(IsDBNOOffset());
     UObject* PawnDefault = Index >= 0 && StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
     void** PawnVTable = PawnDefault ? *reinterpret_cast<void***>(PawnDefault) : nullptr;
     void* Original = PawnVTable ? PawnVTable[Index] : nullptr;
     if (!Original)
     {
-        Log::Error(L"DBNO: AFortPlayerPawn::StartDBNO not found, downed players keep the items that drop on DBNO");
+        UE_LOG(LogFortPlayerPawnAthena, Error, TEXT("DBNO: AFortPlayerPawn::StartDBNO not found, downed players keep the items that drop on DBNO"));
         return;
     }
     StartDBNOOG = reinterpret_cast<decltype(StartDBNOOG)>(Original);
@@ -483,13 +486,13 @@ void AFortPlayerPawnAthena::HookNatives()
         }
         if (!ExecNative || !Finder::IsStubFunction(ExecNative))
         {
-            Log::Info(L"Finder: AFortPlayerPawnAthena::ForceReviveFromDBNO is {} in this build (exec +0x{:X})", ExecNative ? L"native" : L"not a tail jump",
+            UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Finder: AFortPlayerPawnAthena::ForceReviveFromDBNO is %s in this build (exec +0x%llX)"), ExecNative ? L"native" : L"not a tail jump",
                 Exec ? Exec - Finder::ImageBase() : 0);
         }
         else
         {
             ForceRevive->SetNativeFunc(&execForceReviveFromDBNO);
-            Log::Info(L"Hook AFortPlayerPawnAthena::ForceReviveFromDBNO: native (the build's exec +0x{:X} ends in the stub +0x{:X})", Exec - Finder::ImageBase(),
+            UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Hook AFortPlayerPawnAthena::ForceReviveFromDBNO: native (the build's exec +0x%llX ends in the stub +0x%llX)"), Exec - Finder::ImageBase(),
                 ExecNative - Finder::ImageBase());
             uint8_t* ReviveCall = Finder::ButterflyEventForceReviveCall(IsDBNOOffset());
             if (ReviveCall && Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ReviveCall), 1, 5) == ExecNative)
@@ -499,7 +502,7 @@ void AFortPlayerPawnAthena::HookNatives()
             }
             else if (ReviveCall)
             {
-                Log::Error(L"Finder: AFortAthenaMutator_ButterflyEvent's revive call (+0x{:X}) goes to +0x{:X}, not ForceReviveFromDBNO's stub, so it is left as it is",
+                UE_LOG(LogFortPlayerPawnAthena, Error, TEXT("Finder: AFortAthenaMutator_ButterflyEvent's revive call (+0x%llX) goes to +0x%llX, not ForceReviveFromDBNO's stub, so it is left as it is"),
                     reinterpret_cast<uintptr_t>(ReviveCall) - Finder::ImageBase(), Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ReviveCall), 1, 5) - Finder::ImageBase());
             }
             // The win: AFortGameModeAthena::EndGamePhaseShared revives the alive players' downed pawns (11.30 0x15199D5).
@@ -511,7 +514,7 @@ void AFortPlayerPawnAthena::HookNatives()
             }
             else if (WinReviveCall)
             {
-                Log::Error(L"Finder: EndGamePhaseShared's revive call (+0x{:X}) goes to +0x{:X}, not ForceReviveFromDBNO's stub, so it is left as it is",
+                UE_LOG(LogFortPlayerPawnAthena, Error, TEXT("Finder: EndGamePhaseShared's revive call (+0x%llX) goes to +0x%llX, not ForceReviveFromDBNO's stub, so it is left as it is"),
                     reinterpret_cast<uintptr_t>(WinReviveCall) - Finder::ImageBase(), Finder::RelativeTarget(reinterpret_cast<uintptr_t>(WinReviveCall), 1, 5) - Finder::ImageBase());
             }
         }

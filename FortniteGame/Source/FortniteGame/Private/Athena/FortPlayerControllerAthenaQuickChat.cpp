@@ -14,6 +14,10 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortChat, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortChat)
 
 // Whether the build reflects FAthenaQuickChatActiveEntry's member Name as a TWeakObjectPtr (5.21 on) rather than a
 // raw object pointer (3.3 to 5.10). Both are 8 bytes at the same offset; reading 5.21's ObjectIndex and SerialNumber
@@ -68,7 +72,7 @@ void AFortPlayerControllerAthena::ServerPlaySquadQuickChatMessage_Implementation
     const int32_t Index = ChatEntry.Index;
     if (!SenderState || !Bank || Index < 0 || Index >= Bank->ChatOptions.Num())
     {
-        Log::Warning(L"Squad Comms: {} sent a callout that isn't on the wheel (bank {}, index {})", GetName().ToStdString(), BankObject ? BankObject->GetName().ToStdString() : L"none", Index);
+        UE_LOG(LogFortChat, Warning, TEXT("Squad Comms: %s sent a callout that isn't on the wheel (bank %s, index %d)"), *GetName(), BankObject ? *BankObject->GetName() : TEXT("none"), Index);
         return;
     }
 
@@ -80,7 +84,7 @@ void AFortPlayerControllerAthena::ServerPlaySquadQuickChatMessage_Implementation
         Reflection::FParams Params(PlayEmote);
         if (!Params.Set(L"EmoteAsset", Emoji) || !Params.Call(this))
         {
-            Log::Warning(L"Squad Comms: {} couldn't play the callout's emoji {}", GetName().ToStdString(), Emoji->GetName().ToStdString());
+            UE_LOG(LogFortChat, Warning, TEXT("Squad Comms: %s couldn't play the callout's emoji %s"), *GetName(), *Emoji->GetName());
         }
     }
 
@@ -109,7 +113,7 @@ void AFortPlayerControllerAthena::ServerPlaySquadQuickChatMessage_Implementation
             }
         }
     }
-    Log::Info(L"Squad Comms: {} calls out {} ({} index {}), {} squadmates told", GetName().ToStdString(), ETeamMemberState::StaticEnumInfo().GetValueName(TeamCommType), Bank->GetName().ToStdString(), Index, Receivers);
+    UE_LOG(LogFortChat, Log, TEXT("Squad Comms: %s calls out %s (%s index %d), %d squadmates told"), *GetName(), ETeamMemberState::StaticEnumInfo().GetValueName(TeamCommType).c_str(), *Bank->GetName(), Index, Receivers);
 #endif
 }
 
@@ -136,7 +140,7 @@ void AFortPlayerControllerAthena::HookQuickChatVTables()
     void** AthenaVTable = AthenaDefault ? *reinterpret_cast<void***>(AthenaDefault) : nullptr;
     if (Index < 0 || !AthenaVTable)
     {
-        Log::Error(L"Finder: AFortPlayerControllerAthena::ServerPlaySquadQuickChatMessage_Implementation slot not found");
+        UE_LOG(LogFortChat, Error, TEXT("Finder: AFortPlayerControllerAthena::ServerPlaySquadQuickChatMessage_Implementation slot not found"));
         return;
     }
 
@@ -150,7 +154,7 @@ void AFortPlayerControllerAthena::HookQuickChatVTables()
     const uintptr_t End = bDestructorTailCall ? Begin + (Code[3] == 0xE9 ? 8 : 5) : Finder::FunctionEnd(Begin);
     if (!End || End - Begin > 0x80)
     {
-        Log::Info(L"Finder: AFortPlayerControllerAthena::ServerPlaySquadQuickChatMessage_Implementation (slot 0x{:X}) is native in this build", Index);
+        UE_LOG(LogFortChat, Log, TEXT("Finder: AFortPlayerControllerAthena::ServerPlaySquadQuickChatMessage_Implementation (slot 0x%X) is native in this build"), Index);
         return;
     }
 

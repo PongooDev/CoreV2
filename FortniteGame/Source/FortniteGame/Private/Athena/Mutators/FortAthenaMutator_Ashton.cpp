@@ -21,6 +21,9 @@
 #include "Templates/Casts.h"
 #include "UObject/UnrealType.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogAshtonMutator, Log, All);
 
 AFortAthenaMutator_Ashton* AFortAthenaMutator_Ashton::GetCurrent(UWorld* World)
@@ -223,7 +226,7 @@ void AFortAthenaMutator_Ashton::HookNatives()
     }
     if (!HasVillainMembers())
     {
-        Log::Info(L"Endgame: the mutator's members aren't all in this build, nothing is restored");
+        UE_LOG(LogFort, Log, TEXT("Endgame: the mutator's members aren't all in this build, nothing is restored"));
         return;
     }
 
@@ -244,7 +247,7 @@ void AFortAthenaMutator_Ashton::HookNatives()
     const ptrdiff_t RespawnsRemaining = Member_NumVillainRespawnsRemaining.IsAvailable() ? Member_NumVillainRespawnsRemaining.GetOffsetChecked() : -1;
     if (!Finder::ResolveAshtonMutatorLive(Member_VillainLeaderPC.GetOffsetChecked(), Member_VillainLeaderItemDef.GetOffsetChecked(), Member_VillainItemDefs.GetOffsetChecked(), RespawnsRemaining, Sites))
     {
-        Log::Info(L"Endgame: the gauntlet's give and the death removals are not restored; stone capture {}, team loadouts {}", bPickupGiven ? L"on" : L"off", bStartingItems ? L"on" : L"off");
+        UE_LOG(LogFort, Log, TEXT("Endgame: the gauntlet's give and the death removals are not restored; stone capture %s, team loadouts %s"), bPickupGiven ? L"on" : L"off", bStartingItems ? L"on" : L"off");
         return;
     }
     // 9.20 (CL-6822798) binds the handler by name only, with no lea of its address (BeginPlay 0x11864C0): the exec
@@ -265,13 +268,13 @@ void AFortAthenaMutator_Ashton::HookNatives()
         if (PickupSpawnedAndReady)
         {
             PickupSpawnedAndReady->SetNativeFunc(&execOnPickupSpawnedAndReady);
-            Log::Info(L"Endgame: AFortAthenaMutator_Ashton::OnPickupSpawnedAndReady is stripped, restored{}", Sites.PickupSpawnedAndReadyLea ? L" (and its binding's address)" : L" (bound by name)");
+            UE_LOG(LogFort, Log, TEXT("Endgame: AFortAthenaMutator_Ashton::OnPickupSpawnedAndReady is stripped, restored%s"), Sites.PickupSpawnedAndReadyLea ? L" (and its binding's address)" : L" (bound by name)");
         }
     }
     Hooks::RedirectCall(L"AFortAthenaMutator_Ashton promotion -> UFortKismetLibrary::K2_GiveItemToPlayer (VillainLeaderItemDef)", Sites.LeaderGiveCall, reinterpret_cast<void*>(&GiveVillainLeaderItemCall));
     Hooks::RedirectCall(L"AFortAthenaMutator_Ashton villain leader death -> UFortKismetLibrary::K2_RemoveItemFromPlayer", Sites.LeaderRemoveCall, reinterpret_cast<void*>(&UFortKismetLibrary::K2_RemoveItemFromPlayer));
     Hooks::RedirectCall(L"AFortAthenaMutator_Ashton villain death -> UFortKismetLibrary::K2_RemoveItemFromPlayer", Sites.VillainRemoveCall, reinterpret_cast<void*>(&UFortKismetLibrary::K2_RemoveItemFromPlayer));
-    Log::Info(L"Endgame: the gauntlet's give and the leader's and villains' item removals are stripped, restored at 3 calls; stone capture {}, team loadouts {}",
+    UE_LOG(LogFort, Log, TEXT("Endgame: the gauntlet's give and the leader's and villains' item removals are stripped, restored at 3 calls; stone capture %s, team loadouts %s"),
         bPickupGiven ? L"on" : L"off", bStartingItems ? L"on" : L"off");
 #endif
 }

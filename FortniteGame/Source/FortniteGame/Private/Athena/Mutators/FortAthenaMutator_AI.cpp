@@ -4,6 +4,10 @@
 #include "Log.h"
 #include "Pawns/FortMovementComp_Character.h"
 #include "Templates/Casts.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 bool AFortAthenaMutator_AI::FortGameStateAthena_AddManagedCharacterMovementComponent(AFortGameStateAthena* GameState, UFortMovementComp_Character* MovementComponent)
 {
@@ -23,8 +27,8 @@ bool AFortAthenaMutator_AI::FortGameStateAthena_AddManagedCharacterMovementCompo
         if (!bLogged)
         {
             bLogged = true;
-            Log::Info(L"AFortAthenaMutator_AI: {} takes the Cube Monsters' movement, the first {} (its batch moves {})", GetName().ToStdString(),
-                reinterpret_cast<UObject*>(MovementComponent)->GetName().ToStdString(), Components.Num());
+            UE_LOG(LogFort, Log, TEXT("AFortAthenaMutator_AI: %s takes the Cube Monsters' movement, the first %s (its batch moves %d)"), *GetName(),
+                *reinterpret_cast<UObject*>(MovementComponent)->GetName(), Components.Num());
         }
     }
     return true;

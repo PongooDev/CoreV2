@@ -16,6 +16,10 @@
 #include "UObject/Class.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 
 FIndicatedActorInfoArray* UFortControllerComponent_IndicatedActorManagement::GetDeferredIndicatedActorList() const
@@ -255,13 +259,13 @@ void UFortControllerComponent_IndicatedActorManagement::HookNatives()
     }
     if (!Finder::ExecRunsStub(RemoveActor))
     {
-        Log::Info(L"Finder: UFortControllerComponent_IndicatedActorManagement's natives are intact in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortControllerComponent_IndicatedActorManagement's natives are intact in this build"));
         return;
     }
     AddActors->SetNativeFunc(&execAddActorsToIndicatedList);
     RemoveActor->SetNativeFunc(&execRemoveActorFromIndicatedList);
     RemoveGroup->SetNativeFunc(&execRemoveGroupFromIndicatedList);
     const UFortControllerComponent_IndicatedActorManagement* Default = static_cast<const UFortControllerComponent_IndicatedActorManagement*>(StaticClass()->GetDefaultObject());
-    Log::Info(L"Hook UFortControllerComponent_IndicatedActorManagement: AddActorsToIndicatedList, RemoveActorFromIndicatedList, RemoveGroupFromIndicatedList natives{}",
+    UE_LOG(LogFort, Log, TEXT("Hook UFortControllerComponent_IndicatedActorManagement: AddActorsToIndicatedList, RemoveActorFromIndicatedList, RemoveGroupFromIndicatedList natives%s"),
         Default && Default->GetDeferredIndicatedActorList() ? L"" : L" (no deferred list: every entry starts at once)");
 }

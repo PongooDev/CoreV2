@@ -16,6 +16,10 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // The object a cosmetic table row names, loaded: the asset manager's path for the id (UAssetManager::GetPrimaryAssetPath
 // through UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId), else its listed asset of that primary
@@ -353,8 +357,8 @@ bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FF
         {
             bLoggedEmotes = true;
             const TAssetPtr<UObject>& Table = EmotesDataTable;
-            Log::Info(L"Phoebe: {}'s emotes from {}: {} row(s) with weight, {} drawn and loaded, {} of them dances (EmotesMaxCount {})", GetName().ToStdString(),
-                Table.ToStringReference().ToString().ToStdString(), WeightedRows, Emotes.Num(), Dances.Num(), MaxCount);
+            UE_LOG(LogFort, Log, TEXT("Phoebe: %s's emotes from %s: %d row(s) with weight, %d drawn and loaded, %d of them dances (EmotesMaxCount %d)"), *GetName(),
+                *Table.ToStringReference().ToString(), WeightedRows, Emotes.Num(), Dances.Num(), MaxCount);
         }
     }
     return bPicked;
@@ -382,8 +386,8 @@ void UFortAthenaMutator_PlayerBotSpawningPolicyData::PickCosmeticLoadoutFor(AAct
         ++Logged;
         UObject* Character = reinterpret_cast<UObject*>(Loadout.Character);
         UObject* Pickaxe = reinterpret_cast<UObject*>(Loadout.Pickaxe);
-        Log::Info(L"Phoebe: {} {} its look from {}: {}, {}, {} emote(s) (EmotesMaxCount {})", reinterpret_cast<UObject*>(BotController)->GetName().ToStdString(), bPicked ? L"picked" : L"couldn't pick",
-            GetName().ToStdString(), Character ? Character->GetName().ToStdString() : L"no character", Pickaxe ? Pickaxe->GetName().ToStdString() : L"no pickaxe",
+        UE_LOG(LogFort, Log, TEXT("Phoebe: %s %s its look from %s: %s, %s, %d emote(s) (EmotesMaxCount %d)"), *reinterpret_cast<UObject*>(BotController)->GetName(), bPicked ? L"picked" : L"couldn't pick",
+            *GetName(), Character ? *Character->GetName() : TEXT("no character"), Pickaxe ? *Pickaxe->GetName() : TEXT("no pickaxe"),
             FFortAthenaLoadout::HasDances() ? Loadout.Dances.Num() : -1, GetEmotesMaxCount());
     }
 #endif
@@ -452,9 +456,9 @@ void UBotELOSpawningInfo::HookVTable(int32_t Index)
     // CL-9562734 0x13FD660: mov rcx, [rcx+0A8h] (BotSpawningDataInfo); movss xmm2, [rdi+0B0h]; call the item's helper.
     if (!Own || !Finder::ReadsMemberAt(Own, BotSpawningDataInfoOffset()) || !Finder::ReadsMemberAt(Own, BotSpawningDataInfoOffset() + 8))
     {
-        Log::Info(L"Finder: UBotELOSpawningInfo::PostActorSpawn isn't slot 0x{:X} (it doesn't read BotSpawningDataInfo and its skill)", Index);
+        UE_LOG(LogFort, Log, TEXT("Finder: UBotELOSpawningInfo::PostActorSpawn isn't slot 0x%X (it doesn't read BotSpawningDataInfo and its skill)"), Index);
         return;
     }
-    Log::Info(L"Finder: UBotELOSpawningInfo::PostActorSpawn is slot 0x{:X} (0x{:X})", Index, Own - Finder::ImageBase());
+    UE_LOG(LogFort, Log, TEXT("Finder: UBotELOSpawningInfo::PostActorSpawn is slot 0x%X (0x%llX)"), Index, Own - Finder::ImageBase());
     Hooks::SwapVTable(L"UBotELOSpawningInfo::PostActorSpawn", VTable, Index, reinterpret_cast<void*>(&PostActorSpawnHK), reinterpret_cast<void**>(&PostActorSpawnOG));
 }

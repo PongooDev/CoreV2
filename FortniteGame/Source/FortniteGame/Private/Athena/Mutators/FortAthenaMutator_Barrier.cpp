@@ -24,6 +24,10 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 static constexpr float RadiansToDegrees = 180.0f / 3.1415926535897932f;
 static constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
@@ -222,7 +226,7 @@ void AFortAthenaMutator_Barrier::SpawnModeObjects(AFortGameModeAthena* GameMode)
     }
     if (SafeZoneIndex < 0 || !UFortKismetLibrary::GetSafeZoneLocation(GameMode, SafeZoneIndex, SafeZoneCenter))
     {
-        Log::Warning(L"Food Fight: no restaurants yet, {}", *(SafeZoneIndex < 0 ? FString(L"the map info has no storm circle with a radius")
+        UE_LOG(LogFort, Warning, TEXT("Food Fight: no restaurants yet, %s"), *(SafeZoneIndex < 0 ? FString(L"the map info has no storm circle with a radius")
                                                                                 : FString::Printf(L"storm circle %d has no location", SafeZoneIndex)));
         return;
     }
@@ -242,7 +246,7 @@ void AFortAthenaMutator_Barrier::SpawnBigBaseWall(AFortGameModeAthena* GameMode)
     UClass* WallClass = BigBaseWallClass;
     if (!GameState || !World || !WallClass || !AFortGameStateAthena::HasTeamFlightPaths())
     {
-        Log::Warning(L"Food Fight: no barrier ({})", !WallClass ? L"the mutator has no BigBaseWallClass" : L"no flight paths in this build");
+        UE_LOG(LogFort, Warning, TEXT("Food Fight: no barrier (%s)"), !WallClass ? L"the mutator has no BigBaseWallClass" : L"no flight paths in this build");
         return;
     }
     const FAircraftFlightInfo& MidLine = GameState->FlightPathMidLine;
@@ -252,7 +256,7 @@ void AFortAthenaMutator_Barrier::SpawnBigBaseWall(AFortGameModeAthena* GameMode)
     End.Z = 0.0f;
     if ((End - Start).SizeSquared() < 1.0f)
     {
-        Log::Warning(L"Food Fight: no barrier, the game state's FlightPathMidLine is empty");
+        UE_LOG(LogFort, Warning, TEXT("Food Fight: no barrier, the game state's FlightPathMidLine is empty"));
         return;
     }
     // Its foot on the lowest of the island's ground along its line, so nothing passes under it anywhere (SM_Barrier stands
@@ -274,7 +278,7 @@ void AFortAthenaMutator_Barrier::SpawnBigBaseWall(AFortGameModeAthena* GameMode)
     BigBaseWall = Wall;
     if (!Wall)
     {
-        Log::Error(L"Food Fight: {} couldn't be spawned", *WallClass->GetName());
+        UE_LOG(LogFort, Error, TEXT("Food Fight: %s couldn't be spawned"), *WallClass->GetName());
         return;
     }
     ForceNetUpdate();
@@ -282,7 +286,7 @@ void AFortAthenaMutator_Barrier::SpawnBigBaseWall(AFortGameModeAthena* GameMode)
     TMulticastDelegate<>* WallDown = Wall->GetOnWallDown();
     const bool bComingDownBound = StartingToComeDown && StartingToComeDown->AddUObject(this, &AFortAthenaMutator_Barrier::OnWallStartingToComeDown).IsValid();
     const bool bDownBound = WallDown && WallDown->AddUObject(this, &AFortAthenaMutator_Barrier::OnWallIsDown).IsValid();
-    Log::Info(L"Food Fight: {} from ({:.0f}, {:.0f}) to ({:.0f}, {:.0f}) at Z {:.0f} (down under Z {:.0f}); its fall starts {:.0f} s into the storm circle before circle {:.0f}; the mutator hears it start to fall {} and come down {}",
+    UE_LOG(LogFort, Log, TEXT("Food Fight: %s from (%.0f, %.0f) to (%.0f, %.0f) at Z %.0f (down under Z %.0f); its fall starts %.0f s into the storm circle before circle %.0f; the mutator hears it start to fall %s and come down %s"),
         *Wall->GetName(), Start.X, Start.Y, End.X, End.Y, Ground.Z, static_cast<FScalableFloat&>(Wall->ZKillLevel).GetValueAtLevel(0.0f), static_cast<FScalableFloat&>(TimeToBringDownWall).GetValueAtLevel(0.0f),
         static_cast<FScalableFloat&>(SafeZonePhaseWhenToBringDownWall).GetValueAtLevel(0.0f), bComingDownBound ? L"yes" : L"no", bDownBound ? L"yes" : L"no");
 #endif
@@ -388,7 +392,7 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
     FVector GridOrigin;
     int32_t GridSize[3] = {};
     const bool bHasGrid = SupportSystem && SupportSystem->GetGrid(GridOrigin, GridSize);
-    Log::Info(L"Food Fight: the restaurants stand {:.0f} either side of ({:.0f}, {:.0f}), the barrier's line nearest storm circle {}'s centre ({:.0f}, {:.0f}, {:.0f} off the line), {} team paths; building grid origin {}",
+    UE_LOG(LogFort, Log, TEXT("Food Fight: the restaurants stand %.0f either side of (%.0f, %.0f), the barrier's line nearest storm circle %d's centre (%.0f, %.0f, %.0f off the line), %d team paths; building grid origin %s"),
         Distance, Center.X, Center.Y, SafeZoneIndex, SafeZoneCenter.X, SafeZoneCenter.Y, FMath::Sqrt(FVector::DistSquared(FlatCenter, Center)), TeamPaths.Num(),
         *(bHasGrid ? FString::Printf(L"(%.0f, %.0f, %.0f)", GridOrigin.X, GridOrigin.Y, GridOrigin.Z) : FString(SupportSystem ? L"unknown" : L"none (no structural support system)")));
 #endif
@@ -434,7 +438,7 @@ void AFortAthenaMutator_Barrier::PlaceFloatingObjectives(float (&InOutLevelZ)[2]
             LevelZ -= FMath::CeilToFloat((LevelZ - MaxSpawnHeight) / BuildingLevelHeight) * BuildingLevelHeight;
         }
     }
-    Log::Info(L"Food Fight: the restaurants float at Z {:.0f} and {:.0f} (ObjectiveZOffset {:.0f} levels, at most Z {:.0f}, {})", InOutLevelZ[0], InOutLevelZ[1],
+    UE_LOG(LogFort, Log, TEXT("Food Fight: the restaurants float at Z %.0f and %.0f (ObjectiveZOffset %.0f levels, at most Z %.0f, %s)"), InOutLevelZ[0], InOutLevelZ[1],
         static_cast<FScalableFloat&>(ObjectiveZOffset).GetValueAtLevel(0.0f), MaxSpawnHeight, *(bSameHeight ? FString(L"one height") : FString::Printf(L"at most %.0f apart", MaxZDiff)));
 }
 
@@ -459,12 +463,12 @@ void AFortAthenaMutator_Barrier::CapLavaAtMascots(AFortGameModeAthena* GameMode)
     }
     if (!Floor || !bFoundMascot || !Member_LavaLevelRelativeToMascot.IsAvailable())
     {
-        Log::Warning(L"Food Fight: the lava isn't capped ({})", !Floor ? L"the Fill mutator has no LavaFloor" : !bFoundMascot ? L"no mascot" : L"no LavaLevelRelativeToMascot in this build");
+        UE_LOG(LogFort, Warning, TEXT("Food Fight: the lava isn't capped (%s)"), !Floor ? L"the Fill mutator has no LavaFloor" : !bFoundMascot ? L"no mascot" : L"no LavaLevelRelativeToMascot in this build");
         return;
     }
     const float CapHeight = MascotZ + static_cast<FScalableFloat&>(LavaLevelRelativeToMascot).GetValueAtLevel(0.0f);
     const bool bCapped = Floor->SetCapHeight(CapHeight, true);
-    Log::Info(L"Food Fight: the lava {} at Z {:.0f} (the lower mascot at Z {:.0f}, the floor at Z {:.0f})", bCapped ? L"stops" : L"can't be capped", CapHeight, MascotZ, static_cast<float>(Floor->FloorZ));
+    UE_LOG(LogFort, Log, TEXT("Food Fight: the lava %s at Z %.0f (the lower mascot at Z %.0f, the floor at Z %.0f)"), bCapped ? L"stops" : L"can't be capped", CapHeight, MascotZ, static_cast<float>(Floor->FloorZ));
 #endif
 }
 
@@ -487,7 +491,7 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
     AAthenaBarrierFlag* Flag = Cast<AAthenaBarrierFlag>(World->SpawnActor(FlagClass, &SpawnTransform, SpawnParameters));
     if (!Flag)
     {
-        Log::Error(L"Food Fight: team {}'s restaurant ({}) couldn't be spawned", TeamState.TeamNum.ToString(), *FlagClass->GetName());
+        UE_LOG(LogFort, Error, TEXT("Food Fight: team %s's restaurant (%s) couldn't be spawned"), TeamState.TeamNum.ToString().c_str(), *FlagClass->GetName());
         return;
     }
     // SetTeam: from 7.40 a building's team interface reads the replicated TeamIndex, which only SetTeam writes.
@@ -507,7 +511,7 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
         TMulticastDelegate<AAthenaBarrierObjective*>* Destroyed = Objective->GetOnObjectiveDestroyed();
         if (!Destroyed || !Destroyed->AddUObject(this, &AFortAthenaMutator_Barrier::OnObjectiveDestroyed).IsValid())
         {
-            Log::Error(L"Food Fight: team {}'s mascot can't tell the mutator it is destroyed", TeamState.TeamNum.ToString());
+            UE_LOG(LogFort, Error, TEXT("Food Fight: team %s's mascot can't tell the mutator it is destroyed"), TeamState.TeamNum.ToString().c_str());
         }
     }
     TeamState.ObjectiveFlag = Flag;
@@ -532,7 +536,7 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
         TimerWorld->GetTimerManager().SetTimer(TeamState.GetHealthCheckTimerHandle(),
             FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Barrier::CheckHealthThreshold, static_cast<uint8_t>(TeamState.TeamNum)), HealthCheckRate, true);
     }
-    Log::Info(L"Food Fight: team {}'s restaurant {} at ({:.0f}, {:.0f}, {:.0f}), facing {:.0f}; its mascot {} ({} of {} health); {} mutator objects for the HUD", TeamState.TeamNum.ToString(),
+    UE_LOG(LogFort, Log, TEXT("Food Fight: team %s's restaurant %s at (%.0f, %.0f, %.0f), facing %.0f; its mascot %s (%g of %g health); %d mutator objects for the HUD"), TeamState.TeamNum.ToString().c_str(),
         *Flag->GetName(), Location.X, Location.Y, Location.Z, HeadYaw, *(Objective ? Objective->GetName() : FString(L"none")),
         Objective ? Objective->GetHealth() : 0.0f, Objective ? Objective->GetMaxHealth() : 0.0f,
         GameState && AFortGameStateAthena::HasMutatorObjectDataArray() ? static_cast<TStructArray<FGameplayMutatorObjectData>&>(static_cast<FGameplayMutatorObjectDataArray&>(GameState->MutatorObjectDataArray).ObjectDataList).Num() : -1);
@@ -617,7 +621,7 @@ void AFortAthenaMutator_Barrier::OnObjectiveDestroyed(AAthenaBarrierObjective* O
     }
     ForceNetUpdate();
     SendMutatorEvent(3, static_cast<uint8_t>(Loser->TeamNum));
-    Log::Info(L"Food Fight: team {}'s mascot is destroyed, team {} wins{}", Loser->TeamNum.ToString(), Winner.TeamNum.ToString(),
+    UE_LOG(LogFort, Log, TEXT("Food Fight: team %s's mascot is destroyed, team %s wins%s"), Loser->TeamNum.ToString().c_str(), Winner.TeamNum.ToString().c_str(),
         WinningTeam ? L"" : L" (WinningTeam wasn't found: the match won't end)");
 #endif
 }
@@ -626,7 +630,7 @@ void AFortAthenaMutator_Barrier::OnWallStartingToComeDown()
 {
 #if WITH_SERVER_CODE
     SendMutatorEvent(1, 0);
-    Log::Info(L"Food Fight: the barrier starts to come down");
+    UE_LOG(LogFort, Log, TEXT("Food Fight: the barrier starts to come down"));
 #endif
 }
 
@@ -641,7 +645,7 @@ void AFortAthenaMutator_Barrier::OnWallIsDown()
             Objective->SetAllowDamage(true);
         }
     }
-    Log::Info(L"Food Fight: the barrier is down, the mascots can be damaged");
+    UE_LOG(LogFort, Log, TEXT("Food Fight: the barrier is down, the mascots can be damaged"));
 #endif
 }
 

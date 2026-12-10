@@ -9,6 +9,10 @@
 #include "Log.h"
 #include "Player/FortPlayerController.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 void ANightNightBase::MakePreparationsForNightNight()
 {
@@ -20,7 +24,7 @@ void ANightNightBase::MakePreparationsForNightNight()
         return;
     }
     bPrepareClient = true;
-    Log::Info(L"The End: MakePreparationsForNightNight, the clients are told to prepare (bPrepareClient)");
+    UE_LOG(LogFort, Log, TEXT("The End: MakePreparationsForNightNight, the clients are told to prepare (bPrepareClient)"));
 #endif
 }
 
@@ -55,7 +59,7 @@ void ANightNightBase::ReturnToNight()
             Controllers.Add(Controller);
         }
     }
-    Log::Info(L"The End: ReturnToNight, {} players go {}", Controllers.Num(), bToTheNight ? L"to the black hole (ClientReportPhaseFound NoBernieNo)"
+    UE_LOG(LogFort, Log, TEXT("The End: ReturnToNight, %d players go %s"), Controllers.Num(), bToTheNight ? L"to the black hole (ClientReportPhaseFound NoBernieNo)"
         : L"back to the lobby (the backend has the black hole off)");
     for (AFortPlayerController* Controller : Controllers)
     {
@@ -124,7 +128,7 @@ void ANightNightBase::HookNatives()
     {
         Return->SetNativeFunc(&execReturnToNight);
     }
-    Log::Info(L"Hook ANightNightBase::MakePreparationsForNightNight: {}, ReturnToNight: {} (the build's exec 0x{:X})",
+    UE_LOG(LogFort, Log, TEXT("Hook ANightNightBase::MakePreparationsForNightNight: %s, ReturnToNight: %s (the build's exec 0x%llX)"),
         Prepare->GetNativeFunc() == &execMakePreparationsForNightNight ? L"native" : L"the build's",
         Return->GetNativeFunc() == &execReturnToNight ? L"native" : L"the build's", Exec);
 }

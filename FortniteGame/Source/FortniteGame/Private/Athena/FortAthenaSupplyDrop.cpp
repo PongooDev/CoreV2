@@ -15,6 +15,10 @@
 
 #include <algorithm>
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAthenaSupplyDrop, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaSupplyDrop)
 
 AFortPickup* AFortAthenaSupplyDrop::SpawnPickup(UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, AFortPawn* TriggeringPawn, const FVector& Position, const FVector& Direction)
 {
@@ -117,7 +121,7 @@ AFortPickup* AFortAthenaSupplyDrop::SpawnGameModePickup(UFortWorldItemDefinition
     if (Pickup)
     {
         Pickup->TossPickup(Position, TriggeringPawn, 0);
-        Log::Info(L"Supply drop: {} lands {} {} as {}", GetName().ToStdString(), NumberToSpawn, ItemDefinition->GetName().ToStdString(), Pickup->GetName().ToStdString());
+        UE_LOG(LogAthenaSupplyDrop, Log, TEXT("Supply drop: %s lands %d %s as %s"), *GetName(), NumberToSpawn, *ItemDefinition->GetName(), *Pickup->GetName());
     }
     return Pickup;
 #else
@@ -201,11 +205,11 @@ void AFortAthenaSupplyDrop::HookSpawnPickup()
     const uintptr_t Native = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
     if (!Native || (!Finder::IsStubFunction(Native) && !Finder::IsCallThenReturnZeroStub(Native)))
     {
-        Log::Info(L"Finder: AFortAthenaSupplyDrop::SpawnPickup is native in this build");
+        UE_LOG(LogAthenaSupplyDrop, Log, TEXT("Finder: AFortAthenaSupplyDrop::SpawnPickup is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execSpawnPickup);
-    Log::Info(L"Hook AFortAthenaSupplyDrop::SpawnPickup: native");
+    UE_LOG(LogAthenaSupplyDrop, Log, TEXT("Hook AFortAthenaSupplyDrop::SpawnPickup: native"));
 }
 
 void AFortAthenaSupplyDrop::HookSpawnPickupFromItemEntry()
@@ -221,11 +225,11 @@ void AFortAthenaSupplyDrop::HookSpawnPickupFromItemEntry()
     uint8_t* NativeCall = Finder::ImplementationCall(Function);
     if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
     {
-        Log::Info(L"Finder: AFortAthenaSupplyDrop::SpawnPickupFromItemEntry is native in this build");
+        UE_LOG(LogAthenaSupplyDrop, Log, TEXT("Finder: AFortAthenaSupplyDrop::SpawnPickupFromItemEntry is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execSpawnPickupFromItemEntry);
-    Log::Info(L"Hook AFortAthenaSupplyDrop::SpawnPickupFromItemEntry: native");
+    UE_LOG(LogAthenaSupplyDrop, Log, TEXT("Hook AFortAthenaSupplyDrop::SpawnPickupFromItemEntry: native"));
 }
 
 void AFortAthenaSupplyDrop::HookSpawnGameModePickup()
@@ -245,9 +249,9 @@ void AFortAthenaSupplyDrop::HookSpawnGameModePickup()
     const bool bOneCallee = std::all_of(Calls.begin(), Calls.end(), [&Calls](const std::pair<uintptr_t, uintptr_t>& Call) { return Call.second == Calls.front().second; });
     if (!NativeEnd || (!Finder::IsStubFunction(Native) && (NativeEnd - Native > 0x100 || !bOneCallee)))
     {
-        Log::Info(L"Finder: AFortAthenaSupplyDrop::SpawnGameModePickup is native in this build");
+        UE_LOG(LogAthenaSupplyDrop, Log, TEXT("Finder: AFortAthenaSupplyDrop::SpawnGameModePickup is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execSpawnGameModePickup);
-    Log::Info(L"Hook AFortAthenaSupplyDrop::SpawnGameModePickup: native (the build's 0x{:X} returns null)", Native - Finder::ImageBase());
+    UE_LOG(LogAthenaSupplyDrop, Log, TEXT("Hook AFortAthenaSupplyDrop::SpawnGameModePickup: native (the build's 0x%llX returns null)"), Native - Finder::ImageBase());
 }

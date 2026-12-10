@@ -12,6 +12,10 @@
 #include "UObject/Class.h"
 
 #include <cmath>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // EFortMutatorReturnValue: the answer that ends the game mode's loop over its mutators.
 static constexpr uint8_t MutatorNoAnswer = 0;
@@ -43,7 +47,7 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseTaggedLocation(const FTagge
     }
     if (FMath::FRand() > Entry.ChanceToApply.GetValueAtLevel(0.0f))
     {
-        Log::Info(L"Storm circles: {}'s chance ({:.2f}) puts this match on none of its tagged places", GetName().ToStdString(), Entry.ChanceToApply.GetValueAtLevel(0.0f));
+        UE_LOG(LogFort, Log, TEXT("Storm circles: %s's chance (%.2f) puts this match on none of its tagged places"), *GetName(), Entry.ChanceToApply.GetValueAtLevel(0.0f));
         return false;
     }
     // Only the places this map has: the list names the Season X map's, and Apollo has three of them (Pleasant Park, Retail Row
@@ -68,12 +72,12 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseTaggedLocation(const FTagge
     }
     if (Candidates.Num() == 0)
     {
-        Log::Info(L"Storm circles: none of {}'s {} tagged places ({} enabled) is on this map", GetName().ToStdString(), List.Num(), Enabled);
+        UE_LOG(LogFort, Log, TEXT("Storm circles: none of %s's %d tagged places (%d enabled) is on this map"), *GetName(), List.Num(), Enabled);
         return false;
     }
     const int32_t Chosen = FMath::Rand() % Candidates.Num();
     const FCenterOnTaggedPOI& Place = List[Candidates[Chosen]];
-    Log::Info(L"Storm circles: {} chooses {} of the {} places this map has ({} listed, {} enabled)", GetName().ToStdString(), Place.TagForPOI.TagName.ToStdString(), Candidates.Num(), List.Num(), Enabled);
+    UE_LOG(LogFort, Log, TEXT("Storm circles: %s chooses %s of the %d places this map has (%d listed, %d enabled)"), *GetName(), *Place.TagForPOI.TagName.ToString(), Candidates.Num(), List.Num(), Enabled);
     OutLocation = Locations[Chosen];
     MoveWithinRadius(OutLocation, Place.WithinRadius.GetValueAtLevel(0.0f));
     return true;
@@ -135,7 +139,7 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
     FVector Location(0.0f, 0.0f, 0.0f);
     if (!ChooseLocation(FirstIndex, Location, Location))
     {
-        Log::Info(L"Storm circles: {} has no place for the first circle, they are drawn as the map has them", GetName().ToStdString());
+        UE_LOG(LogFort, Log, TEXT("Storm circles: %s has no place for the first circle, they are drawn as the map has them"), *GetName());
         return false;
     }
     // The height stays the map's, as the circles the map draws have it and as AFortAthenaMutator_Storm leaves it (0x1473960
@@ -161,7 +165,7 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
     {
         Locations[0] = MapInfo->GetTransform().GetLocation();
     }
-    Log::Info(L"Storm circles: {} centres {} of {} circles on ({:.0f}, {:.0f}, {:.0f})", GetName().ToStdString(), bAll ? Locations.Num() : FMath::Min(Locations.Num(), 1), Locations.Num(),
+    UE_LOG(LogFort, Log, TEXT("Storm circles: %s centres %d of %d circles on (%.0f, %.0f, %.0f)"), *GetName(), bAll ? Locations.Num() : FMath::Min(Locations.Num(), 1), Locations.Num(),
         Location.X, Location.Y, Location.Z);
     // With FlyTowardFirstCircleCenter the bus's path is made around the first circle (InitializeFlightPath 0x12AAD60 reads
     // SafeZoneLocations[1]), in the game mode's OnPlaylistDataLoaded, before the playlist's modifiers spawn this mutator. So
@@ -172,7 +176,7 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
     {
         const FString Before = MapInfo->DescribeFlightPath(Location);
         Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter(MapInfo, GameState, false, 0.0f, 0.0f, 360.0f);
-        Log::Info(L"Storm circles: the bus's path is made again around them: {} (was: {})", *MapInfo->DescribeFlightPath(Location), *Before);
+        UE_LOG(LogFort, Log, TEXT("Storm circles: the bus's path is made again around them: %s (was: %s)"), *MapInfo->DescribeFlightPath(Location), *Before);
     }
     return true;
 #else
@@ -228,13 +232,13 @@ void AFortAthenaMutator_CenterSafezonesOnPOIs::HookVTables()
         || (*reinterpret_cast<const uint8_t*>(OwnBeginPlay) == 0xE9 && Finder::RelativeTarget(OwnBeginPlay, 1, 5) == reinterpret_cast<uintptr_t>(MutatorVTable[BeginPlayIndex])));
     if (!bEmptyBeginPlay || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[InitializeIndex])))
     {
-        Log::Info(L"Finder: AFortAthenaMutator_CenterSafezonesOnPOIs centres the storm circles itself in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaMutator_CenterSafezonesOnPOIs centres the storm circles itself in this build"));
         return;
     }
     Finder::ResolveFlightPathWithCenterLive(AFortGameModeAthena::FlightPathInitializedOffset());
     BeginPlaySuper = reinterpret_cast<decltype(BeginPlaySuper)>(MutatorVTable[BeginPlayIndex]);
     Hooks::SwapVTable(L"AFortAthenaMutator_CenterSafezonesOnPOIs::BeginPlay", VTable, BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK));
     Hooks::SwapVTable(L"AFortAthenaMutator_CenterSafezonesOnPOIs::FortGameModeAthena_InitializeSafeZoneLocations", VTable, InitializeIndex, reinterpret_cast<void*>(&InitializeSafeZoneLocationsHK));
-    Log::Info(L"Finder: AFortAthenaMutator_CenterSafezonesOnPOIs's BeginPlay (slot 0x{:X}) and FortGameModeAthena_InitializeSafeZoneLocations (slot 0x{:X}) are stripped, restored", BeginPlayIndex, InitializeIndex);
+    UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaMutator_CenterSafezonesOnPOIs's BeginPlay (slot 0x%X) and FortGameModeAthena_InitializeSafeZoneLocations (slot 0x%X) are stripped, restored"), BeginPlayIndex, InitializeIndex);
 #endif
 }

@@ -12,6 +12,10 @@
 #include "UObject/Class.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(AFortPlayerControllerAthena* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& IndicatedActorFilterDatas)
 {
@@ -43,7 +47,7 @@ void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(AFor
                 Indicated.AddUnique(Actor);
             }
         }
-        Log::Info(L"IndicatedActorManagement: {} reveals {} of {} actors within {:.0f} for filter {}", InstigatingController->GetName().ToStdString(), Indicated.Num(), Found.Num(),
+        UE_LOG(LogFort, Log, TEXT("IndicatedActorManagement: %s reveals %d of %d actors within %.0f for filter %d"), *InstigatingController->GetName(), Indicated.Num(), Found.Num(),
             Filter.OverlapRadius, FilterIndex);
         if (Indicated.Num() > 0)
         {
@@ -162,12 +166,12 @@ void UFortIndicatedActorManagementLibrary::HookNatives()
     }
     if (!Finder::ExecRunsStub(RemoveActor))
     {
-        Log::Info(L"Finder: UFortIndicatedActorManagementLibrary's natives are intact in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortIndicatedActorManagementLibrary's natives are intact in this build"));
         return;
     }
     AddActorsInRadius->SetNativeFunc(&execAddActorsInRadiusToIndicatedList);
     AddActors->SetNativeFunc(&execAddActorsToIndicatedList);
     RemoveActor->SetNativeFunc(&execRemoveActorFromIndicatedList);
     RemoveGroup->SetNativeFunc(&execRemoveGroupFromIndicatedList);
-    Log::Info(L"Hook UFortIndicatedActorManagementLibrary: AddActorsInRadiusToIndicatedList, AddActorsToIndicatedList, RemoveActorFromIndicatedList, RemoveGroupFromIndicatedList natives");
+    UE_LOG(LogFort, Log, TEXT("Hook UFortIndicatedActorManagementLibrary: AddActorsInRadiusToIndicatedList, AddActorsToIndicatedList, RemoveActorFromIndicatedList, RemoveGroupFromIndicatedList natives"));
 }

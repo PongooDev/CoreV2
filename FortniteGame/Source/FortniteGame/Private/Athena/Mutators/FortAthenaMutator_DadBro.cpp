@@ -20,6 +20,10 @@
 #include "UObject/UnrealType.h"
 
 #include <format>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 static UFunction* SignatureOf(UClass* Class, const wchar_t* DelegateName)
 {
@@ -49,7 +53,7 @@ void AFortAthenaMutator_DadBro::StartListening()
         OnDadBroSpawnedDelegate.AddUniqueDynamic(reinterpret_cast<UObject*>(this), HandleDadBroSpawnedFunction->GetFName());
     }
     const FVector Location = DadBroSpawnLocation;
-    Log::Info(L"Storm King: {} runs the match; he comes to ({:.0f}, {:.0f}, {:.0f}) once the bus flies{}", GetName().ToStdString(), Location.X, Location.Y, Location.Z,
+    UE_LOG(LogFort, Log, TEXT("Storm King: %s runs the match; he comes to (%.0f, %.0f, %.0f) once the bus flies%s"), *GetName(), Location.X, Location.Y, Location.Z,
         HandleDadBroSpawnedFunction && HandleWeakPointDamagedFunction ? L"" : L"; his weak points give no Damage quest events in this build");
 #endif
 }
@@ -89,7 +93,7 @@ void AFortAthenaMutator_DadBro::ReportSummons(AFortAIPawn* DadBro)
                 OnNavMesh += NavData && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), FVector(Center.X + X, Center.Y + Y, Center.Z + 3500.0f), Projected, NavData, FVector(50.0f, 50.0f, 6500.0f)) ? 1 : 0;
             }
         }
-        Log::Info(L"Storm King: his summons look for places around ({:.0f}, {:.0f}, {:.0f}), circle {}: {} of {} points have navmesh; they start with the first weak point destroyed", Center.X, Center.Y,
+        UE_LOG(LogFort, Log, TEXT("Storm King: his summons look for places around (%.0f, %.0f, %.0f), circle %d: %d of %d points have navmesh; they start with the first weak point destroyed"), Center.X, Center.Y,
             Center.Z, Phase, OnNavMesh, Points);
     }
     // The summons' rifts and fiends as they spawn, the first few of each.
@@ -112,7 +116,7 @@ void AFortAthenaMutator_DadBro::ReportSummons(AFortAIPawn* DadBro)
         if (++Count <= MaxReported)
         {
             const FVector Location = Actor->GetTransform().GetLocation();
-            Log::Info(L"Storm King: {} {} of the fight, {}, at ({:.0f}, {:.0f}, {:.0f})", bRift ? L"rift" : L"fiend", Count, Object->GetName().ToStdString(), Location.X, Location.Y, Location.Z);
+            UE_LOG(LogFort, Log, TEXT("Storm King: %s %d of the fight, %s, at (%.0f, %.0f, %.0f)"), bRift ? L"rift" : L"fiend", Count, *Object->GetName(), Location.X, Location.Y, Location.Z);
         }
     }));
 #endif
@@ -125,7 +129,7 @@ void AFortAthenaMutator_DadBro::HandleWeakPointDamaged(AActor* WeakPoint, float 
     ABuildingActor* const Building = Cast<ABuildingActor>(reinterpret_cast<UObject*>(WeakPoint));
     if (Building && Damage > 0.0f && Building->GetHealth() <= 0.0f)
     {
-        Log::Info(L"Storm King: {} is at no health, hit by {}", Building->GetName().ToStdString(), InstigatedBy ? InstigatedBy->GetName().ToStdString() : std::wstring(L"nobody"));
+        UE_LOG(LogFort, Log, TEXT("Storm King: %s is at no health, hit by %s"), *Building->GetName(), InstigatedBy ? *InstigatedBy->GetName() : TEXT("nobody"));
     }
 #endif
 }
@@ -150,7 +154,7 @@ void AFortAthenaMutator_DadBro::HandleDadBroSpawned(AFortAIPawn* DadBro)
         }
     }
     const FVector Location = DadBro->GetTransform().GetLocation();
-    Log::Info(L"Storm King: {} is here at ({:.0f}, {:.0f}, {:.0f}), with {} weak points and horns whose damage counts for the challenge; {}", DadBro->GetName().ToStdString(), Location.X, Location.Y, Location.Z,
+    UE_LOG(LogFort, Log, TEXT("Storm King: %s is here at (%.0f, %.0f, %.0f), with %d weak points and horns whose damage counts for the challenge; %s"), *DadBro->GetName(), Location.X, Location.Y, Location.Z,
         WeakPoints, *UAthenaNavSystem::DescribeNavigationData(GetWorld()));
     ReportSummons(DadBro);
 #endif
@@ -162,18 +166,18 @@ void AFortAthenaMutator_DadBro::ReportPhase(uint8_t GamePhase) const
     AFortAIPawn* const Pawn = DadBroPawn;
     UFortAIEncounterInfo* const Encounter = DadBroEncounterInstance;
     const float Time = TimeTakenToDefeatDadBro;
-    const std::wstring State = Time > 0.0f ? std::format(L"defeated after {:.0f} s", Time) : Pawn ? L"alive" : Encounter ? L"requested, not spawned yet" : L"not requested yet";
+    const FString State = Time > 0.0f ? FString::Printf(TEXT("defeated after %.0f s"), Time) : Pawn ? TEXT("alive") : Encounter ? TEXT("requested, not spawned yet") : TEXT("not requested yet");
     if (GamePhase == EAthenaGamePhase::GetEndGame())
     {
-        Log::Info(L"Storm King: the match ends with him {}: {}", State, Time > 0.0f ? L"the team is place 1" : L"the fight is lost, place 2");
+        UE_LOG(LogFort, Log, TEXT("Storm King: the match ends with him %s: %s"), *State, Time > 0.0f ? L"the team is place 1" : L"the fight is lost, place 2");
         return;
     }
-    Log::Info(L"Storm King: game phase {}, he is {}", GamePhase, State);
+    UE_LOG(LogFort, Log, TEXT("Storm King: game phase %u, he is %s"), GamePhase, *State);
     UWorld* const World = GamePhase == EAthenaGamePhase::GetAircraft() ? GetWorld() : nullptr;
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     if (AFortAthenaMapInfo* const MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr)
     {
-        Log::Info(L"Storm King: the bus, from where he comes up: {}", *MapInfo->DescribeFlightPath(DadBroSpawnLocation));
+        UE_LOG(LogFort, Log, TEXT("Storm King: the bus, from where he comes up: %s"), *MapInfo->DescribeFlightPath(DadBroSpawnLocation));
     }
 #endif
 }

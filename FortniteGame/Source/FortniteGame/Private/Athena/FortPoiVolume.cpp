@@ -40,6 +40,10 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cmath>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // What Epic's server has and the client paks don't (3.0 on)
 // ----------------------------------------------------------
@@ -659,8 +663,8 @@ static void GatherDiscoveryMask(UWorld* World, FWorldData& Data)
         Mask.Missing = FString::Printf(L"no map width (MapWorldScale %g, MapLayerSize %d)", MapWorldScale, MapLayerSize);
         return;
     }
-    Log::Info(L"POI: {} ({} x {}) read; the map is {:.0f} wide (MapWorldScale {} x MapLayerSize {}), flipped: {}", *Name, Mask.SizeX, Mask.SizeY, Mask.MapWidth,
-        MapWorldScale, MapLayerSize, Mask.bFlipYInput);
+    UE_LOG(LogFort, Log, TEXT("POI: %s (%d x %d) read; the map is %.0f wide (MapWorldScale %g x MapLayerSize %d), flipped: %s"), *Name, Mask.SizeX, Mask.SizeY, Mask.MapWidth,
+        MapWorldScale, MapLayerSize, Mask.bFlipYInput ? TEXT("true") : TEXT("false"));
 }
 
 // The terrain actors of a class (by its name), on one tile when Tile is given.
@@ -1424,7 +1428,7 @@ static ptrdiff_t ModelBoundsOffset(const TArray<const UObject*>& Models)
         if (!Models.ContainsByPredicate([&](const UObject* Model) { return !Fits(Model, At); }))
         {
             Offset = At;
-            Log::Info(L"POI: UModel::Bounds at +0x{:X} (checked on {} brushes)", At, Models.Num());
+            UE_LOG(LogFort, Log, TEXT("POI: UModel::Bounds at +0x%llX (checked on %d brushes)"), At, Models.Num());
             break;
         }
     }
@@ -1461,7 +1465,7 @@ static void ForgetPoiVolumesOf(UWorld* World)
     }
     if (PoiBodySetups().Num() > 0)
     {
-        Log::Info(L"POI: a new world; the last one's {} volume shapes are let go", PoiBodySetups().Num());
+        UE_LOG(LogFort, Log, TEXT("POI: a new world; the last one's %d volume shapes are let go"), PoiBodySetups().Num());
     }
     for (UBodySetup* BodySetup : PoiBodySetups())
     {
@@ -1654,7 +1658,7 @@ bool AFortPoiVolume::RestoreActorBounds()
     if (Logged < 2)
     {
         ++Logged;
-        Log::Info(L"POI: {} ({}) takes its box as its actor bounds: centre {}, extent {}", *GetName(), *DescribeLocationTags(), *Describe(Origin), *Describe(Extent));
+        UE_LOG(LogFort, Log, TEXT("POI: %s (%s) takes its box as its actor bounds: centre %s, extent %s"), *GetName(), *DescribeLocationTags(), *Describe(Origin), *Describe(Extent));
     }
     return Box.IsInside(Origin);
 }
@@ -1737,14 +1741,14 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         if (Volume->GetBrushComponent())
         {
             ++Epics;
-            Log::Info(L"POI: {} ({}) has its brush (server assets): Epic's own shape, no fallback", *Volume->GetName(), *Volume->DescribeLocationTags());
+            UE_LOG(LogFort, Log, TEXT("POI: %s (%s) has its brush (server assets): Epic's own shape, no fallback"), *Volume->GetName(), *Volume->DescribeLocationTags());
             continue;
         }
         Shapeless.Add(Volume);
     }
     if (Shapeless.Num() == 0)
     {
-        Log::Info(L"POI: no volume lacks its brush ({} with Epic's)", Epics);
+        UE_LOG(LogFort, Log, TEXT("POI: no volume lacks its brush (%d with Epic's)"), Epics);
         return 0;
     }
 
@@ -1775,9 +1779,9 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     {
         GatherTerrain(World, Data);
         GatherDiscoveryMask(World, Data);
-        Log::Info(L"POI: {} actors on the terrain tiles; discovery mask {}", Data.Terrain.Num(), *(Data.Mask.Pixels ? FString(L"read") : L"missing: " + Data.Mask.Missing));
+        UE_LOG(LogFort, Log, TEXT("POI: %d actors on the terrain tiles; discovery mask %s"), Data.Terrain.Num(), *(Data.Mask.Pixels ? FString(L"read") : L"missing: " + Data.Mask.Missing));
     }
-    Log::Info(L"POI: {} volumes without a brush; the world has {} streamed plots ({} location tags on them from the world settings), {} arena cameras ({}), and {} actors tagged with a volume's subject",
+    UE_LOG(LogFort, Log, TEXT("POI: %d volumes without a brush; the world has %d streamed plots (%d location tags on them from the world settings), %d arena cameras (%s), and %d actors tagged with a volume's subject"),
         Shapeless.Num(), Data.Plots.Num(), Data.TaggedPlots.Num(), Data.Cameras.Num(), Data.CameraSource.IsEmpty() ? L"none found" : *Data.CameraSource,
         [&Data]() { int32_t Count = 0; for (const auto& [Leaf, Places] : Data.TaggedActors) Count += Places.Num(); return Count; }());
 
@@ -1800,7 +1804,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
-            Log::Warning(L"POI: {} ({}) not placed: {}", *Name, *Volume->DescribeLocationTags(), *Reason);
+            UE_LOG(LogFort, Warning, TEXT("POI: %s (%s) not placed: %s"), *Name, *Volume->DescribeLocationTags(), *Reason);
             continue;
         }
 
@@ -1850,7 +1854,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
-            Log::Warning(L"POI: {} ({}) not placed: the {} give {} places in {} groups over {:.0f} x {:.0f}, beyond its brush {}", *Name, *Volume->DescribeLocationTags(), *Resolved.Source,
+            UE_LOG(LogFort, Warning, TEXT("POI: %s (%s) not placed: the %s give %d places in %d groups over %.0f x %.0f, beyond its brush %s"), *Name, *Volume->DescribeLocationTags(), *Resolved.Source,
                 Resolved.Places.Num(), Groups, Reach.X * 2.0f, Reach.Y * 2.0f, *(bBrushKnown ? Describe(BrushExtent) : FString(L"(unknown)")));
             continue;
         }
@@ -1919,7 +1923,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
-            Log::Warning(L"POI: {} ({}) couldn't be given a body", *Name, *Volume->DescribeLocationTags());
+            UE_LOG(LogFort, Warning, TEXT("POI: %s (%s) couldn't be given a body"), *Name, *Volume->DescribeLocationTags());
             continue;
         }
         FallbackBoxes().FindOrAdd(Volume) = Box;
@@ -1937,11 +1941,11 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ContainersInside += Box.IsInside(Location) ? 1 : 0;
         }
-        Log::Info(L"POI: {} at {} - {} from {}: {} (brush {}; {} containers inside{}{}{})", *Volume->DescribeLocationTags(), *Describe(Box.Min), *Describe(Box.Max), *Resolved.Source,
+        UE_LOG(LogFort, Log, TEXT("POI: %s at %s - %s from %s: %s (brush %s; %d containers inside%s%s%s)"), *Volume->DescribeLocationTags(), *Describe(Box.Min), *Describe(Box.Max), *Resolved.Source,
             *PlaceNames, *(BoundsOffset >= 0 ? Describe(BrushExtent) : FString(L"unknown")), ContainersInside, bShouldTickUpdate ? L", Visit" : L"",
             bColumn ? L", any height" : L"", bInside && !bAbove ? L"" : L", OVERLAP TEST FAILED");
     }
-    Log::Info(L"POI: {} volumes placed from the world's data ({} of {} pass the overlap test), {} with Epic's brush, {} not placed", Shaped, Overlapping, Shaped, Epics, Unplaced);
+    UE_LOG(LogFort, Log, TEXT("POI: %d volumes placed from the world's data (%d of %d pass the overlap test), %d with Epic's brush, %d not placed"), Shaped, Overlapping, Shaped, Epics, Unplaced);
     return Shaped;
 #else
     return 0;
@@ -2027,7 +2031,7 @@ void AFortPoiManager::HandleMatchHasStarted()
             SmallVolumes.Add(Volume);
         }
     }
-    Log::Info(L"POI: the match's POI manager has {} volumes, {} tested for Visit each tick{} ({} players a frame)", Volumes.Num(), SmallVolumes.Num(),
+    UE_LOG(LogFort, Log, TEXT("POI: the match's POI manager has %d volumes, %d tested for Visit each tick%s (%d players a frame)"), Volumes.Num(), SmallVolumes.Num(),
         *(bGrid ? FString::Printf(L", %d on its grid", LargeVolumes.Num()) : FString()), static_cast<int32_t>(MaxNumTestsPerFrame));
 #endif
 }
@@ -2050,12 +2054,12 @@ void AFortPoiManager::WatchInitialization(UWorld* World)
     AFortGameModeZone* GameMode = GameModeOf(World);
     if (HandleMatchHasStartedFunction && GameMode && AFortGameModeZone::HasOnHandleMatchHasStarted())
     {
-        Log::Info(L"POI: {} lists the volumes when the match starts ({}'s OnHandleMatchHasStarted)", *Manager->GetName(), *GameMode->GetName());
+        UE_LOG(LogFort, Log, TEXT("POI: %s lists the volumes when the match starts (%s's OnHandleMatchHasStarted)"), *Manager->GetName(), *GameMode->GetName());
         FMulticastScriptDelegate& MatchHasStarted = GameMode->OnHandleMatchHasStarted;
         MatchHasStarted.AddUniqueDynamic(Manager, HandleMatchHasStartedFunction->GetFName());
         return;
     }
-    Log::Info(L"POI: {} lists the volumes when the match starts", *Manager->GetName());
+    UE_LOG(LogFort, Log, TEXT("POI: %s lists the volumes when the match starts"), *Manager->GetName());
     CheckPoiManagerInitialization(FWeakObjectPtr(Manager));
 #endif
 }

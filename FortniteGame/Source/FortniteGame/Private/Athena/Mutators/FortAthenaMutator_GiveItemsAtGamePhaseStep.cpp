@@ -5,6 +5,10 @@
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // NumberToGive's rows are playlist game data (AthenaCompositeGD_GG's GG.InitialWeaponGrant.*), read at level 0 as the
 // game's other playlist values are; the glider's and the grapplers' have no curve (Value 1).
@@ -27,7 +31,7 @@ void AFortAthenaMutator_GiveItemsAtGamePhaseStep::OnGamePhaseStepChanged(uint8_t
         const int32_t Count = static_cast<int32_t>(Entry.NumberToGive.GetValueAtLevel(GiveCurveLevel));
         Players = FMath::Max(Players, GiveItemToAllPlayers(Entry.ItemToDrop, Count));
     }
-    Log::Info(L"Battle Royale: {} gives {} items to {} players at step {}", GetName().ToStdString(), Items.Num(), Players, static_cast<int32_t>(GamePhaseStep));
+    UE_LOG(LogFort, Log, TEXT("Battle Royale: %s gives %d items to %d players at step %d"), *GetName(), Items.Num(), Players, static_cast<int32_t>(GamePhaseStep));
 #endif
 }
 
@@ -55,18 +59,18 @@ void AFortAthenaMutator_GiveItemsAtGamePhaseStep::HookNatives()
     const FNativeFuncPtr Exec = StepChanged->GetNativeFunc();
     if (!Exec || Exec != PhaseChanged->GetNativeFunc())
     {
-        Log::Info(L"Finder: the give-items mutators' OnGamePhaseStepChanged and OnGamePhaseChanged have the build's own bodies; left as they are");
+        UE_LOG(LogFort, Log, TEXT("Finder: the give-items mutators' OnGamePhaseStepChanged and OnGamePhaseChanged have the build's own bodies; left as they are"));
         return;
     }
     if (!HasItemsToGive() || !AFortAthenaMutator_GiveItemsAtGamePhase::HasItemsToGive())
     {
-        Log::Error(L"Finder: the give-items mutators' natives are stripped but their members aren't all reflected; not restored");
+        UE_LOG(LogFort, Error, TEXT("Finder: the give-items mutators' natives are stripped but their members aren't all reflected; not restored"));
         return;
     }
     StepChanged->SetNativeFunc(&execOnGamePhaseStepChanged);
     PhaseChanged->SetNativeFunc(&AFortAthenaMutator_GiveItemsAtGamePhase::execOnGamePhaseChanged);
     bNativesRestored = true;
-    Log::Info(L"Finder: AFortAthenaMutator_GiveItemsAtGamePhaseStep::OnGamePhaseStepChanged and AFortAthenaMutator_GiveItemsAtGamePhase::OnGamePhaseChanged are stripped (shared exec 0x{:X}), restored (natives)",
+    UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaMutator_GiveItemsAtGamePhaseStep::OnGamePhaseStepChanged and AFortAthenaMutator_GiveItemsAtGamePhase::OnGamePhaseChanged are stripped (shared exec 0x%llX), restored (natives)"),
         reinterpret_cast<uintptr_t>(Exec) - Finder::ImageBase());
 #endif
 }

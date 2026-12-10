@@ -2,6 +2,7 @@
 #include "Athena/Tutorial/FortAthenaTutorialBase.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
+#include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "Hooks.h"
 #include "Items/FortItemDefinition.h"
@@ -211,9 +212,9 @@ void AFortAthenaTutorial_Ambush::HandleOnAIDummyDied(AActor* DamagedActor)
 void AFortAthenaTutorial_Pickup::OnStartTutorial()
 {
 #if WITH_SERVER_CODE
-    // Epic's body (11.21 0x...96C0B20) takes GetWorld()->GetFirstPlayerController(); the tutorial has one player, whose
-    // controller owns the lesson (as for Build's wood).
-    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(GetOwner());
+    // Epic's body (11.21 0x...96C0B20, RVA 0x1550B20): GetWorld()->GetFirstPlayerController(), cast to AFortPlayerController.
+    UWorld* const World = GetWorld();
+    AFortPlayerController* const PlayerController = World ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(World->GetFirstPlayerController())) : nullptr;
     if (Role != ROLE_Authority || !PlayerController || !AFortPlayerController::HasInfiniteAmmoFlag())
     {
         return;
@@ -227,8 +228,10 @@ void AFortAthenaTutorial_Build::OnStartTutorial()
 {
 #if WITH_SERVER_CODE
     // CoreV2 #941: the lesson's build prompt came up with no wood. 🟡 Best guess of the stripped body from what the client waits for
-    // (AFortAthenaTutorial_Build's class comment): the lesson's wood, given to the player the lesson belongs to.
-    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(GetOwner());
+    // (AFortAthenaTutorial_Build's class comment): the lesson's wood, given to the player Pickup's intact start picks
+    // (11.21 0x...96C0B20: the world's first player controller).
+    UWorld* const World = GetWorld();
+    AFortPlayerController* const PlayerController = World ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(World->GetFirstPlayerController())) : nullptr;
     UFortWorldItemDefinition* const Wood = Cast<UFortWorldItemDefinition>(WoodItemDef);
     // The client's own start adds 500 whatever the member says (11.20 0x15476E0), so a build without it gives that.
     const int32_t Quantity = InitialQuantityOfWood > 0 ? static_cast<int32_t>(InitialQuantityOfWood) : 500;

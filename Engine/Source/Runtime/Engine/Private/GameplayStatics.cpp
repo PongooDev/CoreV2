@@ -33,3 +33,16 @@ TArray<AActor*> UGameplayStatics::GetAllActorsOfClass(const UObject* WorldContex
     Params.Set(L"ActorClass", ActorClass);
     return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<TArray<AActor*>>(L"OutActors") : TArray<AActor*>();
 }
+
+APlayerController* UGameplayStatics::GetPlayerController(const UObject* WorldContextObject, int32_t PlayerIndex)
+{
+    UFunction* Function = FindStaticFunction_GetPlayerController();
+    if (!Function || !StaticClass() || !WorldContextObject)
+    {
+        return nullptr;
+    }
+    Reflection::FParams Params(Function);
+    Params.Set(L"WorldContextObject", WorldContextObject);
+    Params.Set(L"PlayerIndex", PlayerIndex);
+    return Params.Call(StaticClass()->GetDefaultObject()) ? reinterpret_cast<APlayerController*>(Params.Take<UObject*>(L"ReturnValue")) : nullptr;
+}

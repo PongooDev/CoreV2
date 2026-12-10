@@ -15,6 +15,7 @@ class AGameModeBase;
 class AGameStateBase;
 class AGameNetworkManager;
 class APawn;
+class APlayerController;
 class AWorldSettings;
 class UDemoNetDriver;
 class ULevel;
@@ -136,6 +137,7 @@ public:
     static ptrdiff_t NavigationSystemOffset() { return Member_NavigationSystem.GetOffsetChecked(); }
     static ptrdiff_t OwningGameInstanceOffset() { return Member_OwningGameInstance.GetOffsetChecked(); }
     AWorldSettings* GetWorldSettings(bool bCheckStreamingPersistent = false, bool bChecked = true) const;
+    APlayerController* GetFirstPlayerController() const;
     void AddNetworkActor(AActor* Actor);
     ULevelStreaming* GetLevelStreamingForPackageName(FName InPackageName);
 

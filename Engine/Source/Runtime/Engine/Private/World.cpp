@@ -9,6 +9,7 @@
 #include "Engine/ReplicationDriver.h"
 #include "Finder.h"
 #include "Hooks.h"
+#include "Kismet/GameplayStatics.h"
 #include "Logging/LogMacros.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -137,6 +138,13 @@ AActor* UWorld::SpawnActor(UClass* InClass, FTransform const* UserTransformPtr, 
 AWorldSettings* UWorld::GetWorldSettings(bool bCheckStreamingPersistent, bool bChecked) const
 {
     return Natives::UWorld_GetWorldSettings(this, bCheckStreamingPersistent, bChecked);
+}
+
+// Epic's is PlayerControllerList[0].Get() (11.21 RVA 0x38DA040: Num() > 0, then the weak pointer), an unreflected member whose
+// offset moves per build; GetPlayerController(this, 0) walks that list from its start through the build's own code.
+APlayerController* UWorld::GetFirstPlayerController() const
+{
+    return UGameplayStatics::GetPlayerController(this, 0);
 }
 
 FTimerManager& UWorld::GetTimerManager() const

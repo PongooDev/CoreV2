@@ -23,6 +23,8 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Containers/Array.h"
 
+// The tile cache's std:: types stay: its tiles are shared by std::shared_ptr between the game thread and FTileCacheWorker's
+// own thread (std::thread, mutex, condition_variable), and Core has no thread-safe TSharedPtr, TQueue or FEvent yet.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -43,235 +45,235 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace
+// 8.30's invoker tiles: the bot's surroundings (Core's radii ðŸŸ¡; 21.40 keeps a 5000 uu removal radius on its boxes).
+static constexpr float InvokerGenerationRadius = 4000.0f;
+static constexpr float InvokerRemovalRadius = 6000.0f;
+// ENavDataGatheringModeConfig::Lazy and ERuntimeGenerationType::Dynamic.
+static constexpr uint8_t GatheringLazy = 2;
+static constexpr uint8_t RuntimeDynamic = 2;
+// Tile jobs at once (Core's ðŸŸ¡): each one's geometry is gathered on the game thread when it starts (see
+// InitializeForBots), so this bounds that work per frame; the tiles still build on the worker threads.
+static constexpr int32_t MaxTileGenerationJobs = 8;
+
+static bool bInitialized = false;
+static bool bReady = false;
+static bool bTried = false;
+// The bots path on a navmesh the match's levels brought built (6.20's Deimos playlists), not on Core's own.
+static bool bLevelNavData = false;
+// The bots build on the agent's registered navmesh, which its level brought (10.10 to 10.40), not on Core's own.
+static bool bAdoptedNavData = false;
+static FWeakObjectPtr NavDataPtr;
+
+static double NowMs()
 {
-    // 8.30's invoker tiles: the bot's surroundings (Core's radii ðŸŸ¡; 21.40 keeps a 5000 uu removal radius on its boxes).
-    constexpr float InvokerGenerationRadius = 4000.0f;
-    constexpr float InvokerRemovalRadius = 6000.0f;
-    // ENavDataGatheringModeConfig::Lazy and ERuntimeGenerationType::Dynamic.
-    constexpr uint8_t GatheringLazy = 2;
-    constexpr uint8_t RuntimeDynamic = 2;
-    // Tile jobs at once (Core's ðŸŸ¡): each one's geometry is gathered on the game thread when it starts (see
-    // InitializeForBots), so this bounds that work per frame; the tiles still build on the worker threads.
-    constexpr int32_t MaxTileGenerationJobs = 8;
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
-    bool bInitialized = false;
-    bool bReady = false;
-    bool bTried = false;
-    // The bots path on a navmesh the match's levels brought built (6.20's Deimos playlists), not on Core's own.
-    bool bLevelNavData = false;
-    // The bots build on the agent's registered navmesh, which its level brought (10.10 to 10.40), not on Core's own.
-    bool bAdoptedNavData = false;
-    FWeakObjectPtr NavDataPtr;
+static FString NameOf(const UObject* Object)
+{
+    return Object ? Object->GetName() : FString(L"none");
+}
 
-    double NowMs()
+// A pointer member of Object, by its reflected name (a property Core has no wrapper for).
+static UObject** ObjectMember(UObject* Object, const wchar_t* Name)
+{
+    UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->ElementSize == sizeof(UObject*) ? reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal()) : nullptr;
+}
+
+// The agent a Battle Royale player is: a recast navmesh's agent (not STW's building-grid graph) whose radius is
+// nearest the player capsule's ðŸŸ¡ (Fortnite's player capsule is 36 x 90 half-height).
+static int32_t PickPlayerAgent(UNavigationSystem* NavSys)
+{
+    static UClass* RecastClass = ARecastNavMesh::StaticClass();
+    TStructArray<FNavDataConfig>& Agents = NavSys->SupportedAgents;
+    int32_t Best = -1;
+    float BestScore = 1.0e9f;
+    for (int32_t Index = 0; Index < Agents.Num(); ++Index)
     {
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    }
-
-    FString NameOf(const UObject* Object)
-    {
-        return Object ? Object->GetName() : FString(L"none");
-    }
-
-    // A pointer member of Object, by its reflected name (a property Core has no wrapper for).
-    UObject** ObjectMember(UObject* Object, const wchar_t* Name)
-    {
-        UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && Property->ElementSize == sizeof(UObject*) ? reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal()) : nullptr;
-    }
-
-    // The agent a Battle Royale player is: a recast navmesh's agent (not STW's building-grid graph) whose radius is
-    // nearest the player capsule's ðŸŸ¡ (Fortnite's player capsule is 36 x 90 half-height).
-    int32_t PickPlayerAgent(UNavigationSystem* NavSys)
-    {
-        static UClass* RecastClass = ARecastNavMesh::StaticClass();
-        TStructArray<FNavDataConfig>& Agents = NavSys->SupportedAgents;
-        int32_t Best = -1;
-        float BestScore = 1.0e9f;
-        for (int32_t Index = 0; Index < Agents.Num(); ++Index)
+        FNavDataConfig& Agent = Agents[Index];
+        UClass* DataClass = Agent.GetNavDataClass();
+        const float Radius = Agent.AgentRadius;
+        Log::Info(L"Battle Royale navigation: agent {} {}: {}, radius {:.0f}, height {:.0f}", Index, *static_cast<FName>(Agent.Name).ToString(), *NameOf(DataClass), Radius, static_cast<float>(Agent.AgentHeight));
+        if (!DataClass || !RecastClass || !DataClass->IsChildOf(RecastClass))
         {
-            FNavDataConfig& Agent = Agents[Index];
-            UClass* DataClass = Agent.GetNavDataClass();
-            const float Radius = Agent.AgentRadius;
-            Log::Info(L"Battle Royale navigation: agent {} {}: {}, radius {:.0f}, height {:.0f}", Index, static_cast<FName>(Agent.Name).ToString().ToStdString(), *NameOf(DataClass), Radius, static_cast<float>(Agent.AgentHeight));
-            if (!DataClass || !RecastClass || !DataClass->IsChildOf(RecastClass))
-            {
-                continue;
-            }
-            const float Score = std::fabs(Radius - 36.0f);
-            if (Score < BestScore)
-            {
-                BestScore = Score;
-                Best = Index;
-            }
+            continue;
         }
-        return Best;
+        const float Score = std::fabs(Radius - 36.0f);
+        if (Score < BestScore)
+        {
+            BestScore = Score;
+            Best = Index;
+        }
     }
+    return Best;
+}
 
-    // One NavMeshBoundsVolume over the island. Battle Royale's cook strips the brushes, and a spawned volume has none:
-    // its brush component's bounds come from a one-box body setup instead (UBrushComponent::CalcBounds uses
-    // BrushBodySetup without a brush), a box the island's size.
-    ANavMeshBoundsVolume* SpawnIslandBounds(UWorld* World, const FBox& Island)
+// One NavMeshBoundsVolume over the island. Battle Royale's cook strips the brushes, and a spawned volume has none:
+// its brush component's bounds come from a one-box body setup instead (UBrushComponent::CalcBounds uses
+// BrushBodySetup without a brush), a box the island's size.
+static ANavMeshBoundsVolume* SpawnIslandBounds(UWorld* World, const FBox& Island)
+{
+    FActorSpawnParameters SpawnInfo;
+    SpawnInfo.ObjectFlags = SpawnInfo.ObjectFlags | RF_Transient;
+    SpawnInfo.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    ANavMeshBoundsVolume* Volume = World->SpawnActor<ANavMeshBoundsVolume>(ANavMeshBoundsVolume::StaticClass(), SpawnInfo);
+    UPrimitiveComponent* BrushComponent = Volume ? reinterpret_cast<AVolume*>(Volume)->GetBrushComponent() : nullptr;
+    UObject** BodySetupMember = BrushComponent ? ObjectMember(reinterpret_cast<UObject*>(BrushComponent), L"BrushBodySetup") : nullptr;
+    if (!BodySetupMember)
     {
-        FActorSpawnParameters SpawnInfo;
-        SpawnInfo.ObjectFlags = SpawnInfo.ObjectFlags | RF_Transient;
-        SpawnInfo.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-        ANavMeshBoundsVolume* Volume = World->SpawnActor<ANavMeshBoundsVolume>(ANavMeshBoundsVolume::StaticClass(), SpawnInfo);
-        UPrimitiveComponent* BrushComponent = Volume ? reinterpret_cast<AVolume*>(Volume)->GetBrushComponent() : nullptr;
-        UObject** BodySetupMember = BrushComponent ? ObjectMember(reinterpret_cast<UObject*>(BrushComponent), L"BrushBodySetup") : nullptr;
-        if (!BodySetupMember)
-        {
-            Log::Warning(L"Battle Royale navigation: the bounds volume has no brush component to shape");
-            return Volume;
-        }
-        UBodySetup* BodySetup = NewObject<UBodySetup>(reinterpret_cast<UObject*>(BrushComponent), UBodySetup::StaticClass());
-        if (BodySetup)
-        {
-            FKBoxElem& Elem = BodySetup->AggGeom.BoxElems.AddDefaulted();
-            // The box is the island's size at scale 1: FKAggregateGeom::CalcAABB scales box elements by the smallest
-            // axis of the component's scale (the first run's island-scaled unit box came out a 22440 cube).
-            const FVector Size = Island.Max - Island.Min;
-            Elem.X = Size.X;
-            Elem.Y = Size.Y;
-            Elem.Z = Size.Z;
-            *BodySetupMember = reinterpret_cast<UObject*>(BodySetup);
-        }
-        if (USceneComponent* Root = Volume->GetRootComponent())
-        {
-            Root->Mobility = EComponentMobility::Movable;
-        }
-        Volume->SetActorLocation(Island.GetCenter());
+        Log::Warning(L"Battle Royale navigation: the bounds volume has no brush component to shape");
         return Volume;
     }
-
-    // 3.0's Athena world is made without a navigation system: its world settings turn bEnableNavigationSystem off, so
-    // UWorld::InitWorld and LoadMap's UNavigationSystem::InitializeForWorld skip CreateNavigationSystem. 8.30's Athena
-    // world has one (UAthenaNavSystem, from its world settings and DefaultEngine's NavigationSystemClass). Core turns
-    // the world's setting on and runs the engine's own InitializeForWorld(World, GameMode) as LoadMap does: it makes
-    // GEngine's NavigationSystemClass for the world and runs its OnWorldInitDone. The class default's config is
-    // 8.30's UAthenaNavSystemConfig for the new system's lifetime (invokers only, no data spawned for every agent, lazy
-    // gathering), so the system is born with it, as from DefaultEngine.ini; the default is put back afterwards.
-    //
-    // 4.2 (UE 4.20's NavigationSystem module) makes the world's system from its world settings' NavigationSystemConfig
-    // instead (FNavigationSystem::AddNavigationSystemToWorld, LoadMap's call in InitializeForWorld's place), and
-    // Athena_Terrain's has none. The world settings get a UAthenaNavSystemConfig (8.30's Athena world settings have
-    // one) that makes GEngine's NavigationSystemClass, and the engine's own AddNavigationSystemToWorld(World, GameMode)
-    // runs as LoadMap does: UNavigationSystemConfig::CreateAndConfigureNavigationSystem, UWorld::SetNavigationSystem and
-    // the system's InitializeForWorld.
-    UClass* PrepareNavigationSystemConfig(AWorldSettings* Settings, UClass* EngineClass)
+    UBodySetup* BodySetup = NewObject<UBodySetup>(reinterpret_cast<UObject*>(BrushComponent), UBodySetup::StaticClass());
+    if (BodySetup)
     {
-        UNavigationSystemConfig* Config = Settings->NavigationSystemConfig;
+        FKBoxElem& Elem = BodySetup->AggGeom.BoxElems.AddDefaulted();
+        // The box is the island's size at scale 1: FKAggregateGeom::CalcAABB scales box elements by the smallest
+        // axis of the component's scale (the first run's island-scaled unit box came out a 22440 cube).
+        const FVector Size = Island.Max - Island.Min;
+        Elem.X = Size.X;
+        Elem.Y = Size.Y;
+        Elem.Z = Size.Z;
+        *BodySetupMember = reinterpret_cast<UObject*>(BodySetup);
+    }
+    if (USceneComponent* Root = Volume->GetRootComponent())
+    {
+        Root->Mobility = EComponentMobility::Movable;
+    }
+    Volume->SetActorLocation(Island.GetCenter());
+    return Volume;
+}
+
+// 3.0's Athena world is made without a navigation system: its world settings turn bEnableNavigationSystem off, so
+// UWorld::InitWorld and LoadMap's UNavigationSystem::InitializeForWorld skip CreateNavigationSystem. 8.30's Athena
+// world has one (UAthenaNavSystem, from its world settings and DefaultEngine's NavigationSystemClass). Core turns
+// the world's setting on and runs the engine's own InitializeForWorld(World, GameMode) as LoadMap does: it makes
+// GEngine's NavigationSystemClass for the world and runs its OnWorldInitDone. The class default's config is
+// 8.30's UAthenaNavSystemConfig for the new system's lifetime (invokers only, no data spawned for every agent, lazy
+// gathering), so the system is born with it, as from DefaultEngine.ini; the default is put back afterwards.
+//
+// 4.2 (UE 4.20's NavigationSystem module) makes the world's system from its world settings' NavigationSystemConfig
+// instead (FNavigationSystem::AddNavigationSystemToWorld, LoadMap's call in InitializeForWorld's place), and
+// Athena_Terrain's has none. The world settings get a UAthenaNavSystemConfig (8.30's Athena world settings have
+// one) that makes GEngine's NavigationSystemClass, and the engine's own AddNavigationSystemToWorld(World, GameMode)
+// runs as LoadMap does: UNavigationSystemConfig::CreateAndConfigureNavigationSystem, UWorld::SetNavigationSystem and
+// the system's InitializeForWorld.
+static UClass* PrepareNavigationSystemConfig(AWorldSettings* Settings, UClass* EngineClass)
+{
+    UNavigationSystemConfig* Config = Settings->NavigationSystemConfig;
+    if (!Config)
+    {
+        UClass* AthenaConfigClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystemConfig");
+        UClass* ConfigClass = AthenaConfigClass ? AthenaConfigClass : UNavigationSystemModuleConfig::StaticClass();
+        Config = ConfigClass ? NewObject<UNavigationSystemConfig>(reinterpret_cast<UObject*>(Settings), ConfigClass) : nullptr;
         if (!Config)
         {
-            UClass* AthenaConfigClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystemConfig");
-            UClass* ConfigClass = AthenaConfigClass ? AthenaConfigClass : UNavigationSystemModuleConfig::StaticClass();
-            Config = ConfigClass ? NewObject<UNavigationSystemConfig>(reinterpret_cast<UObject*>(Settings), ConfigClass) : nullptr;
-            if (!Config)
-            {
-                return nullptr;
-            }
-            Settings->NavigationSystemConfig = Config;
-        }
-        const FString ClassPath = Config->NavigationSystemClass.ToString();
-        UClass* NavSysClass = ClassPath.Len() > 0 ? FindObject<UClass>(nullptr, *ClassPath) : nullptr;
-        if (!NavSysClass && EngineClass)
-        {
-            Config->NavigationSystemClass.SetPath(reinterpret_cast<UObject*>(EngineClass)->GetPathName());
-            NavSysClass = EngineClass;
-        }
-        // No navigation data spawned for every agent by itself (UNavigationSystemV1::Configure copies it into the
-        // system's bAutoCreateNavigationData).
-        if (Config->IsA(UNavigationSystemModuleConfig::StaticClass()))
-        {
-            static_cast<UNavigationSystemModuleConfig*>(Config)->bAutoSpawnMissingNavData = false;
-        }
-        Log::Info(L"Battle Royale navigation: the world settings' navigation config is {}, for {}", *NameOf(reinterpret_cast<UObject*>(Config)), *NameOf(reinterpret_cast<UObject*>(NavSysClass)));
-        return NavSysClass;
-    }
-
-    UNavigationSystem* CreateNavigationSystem(UWorld* World)
-    {
-        AWorldSettings* Settings = World->GetWorldSettings(false, false);
-        const bool bFromConfig = AWorldSettings::HasNavigationSystemConfig();
-        UClass* NavSysClass = GEngine->NavigationSystemClass;
-        if (bFromConfig && Settings)
-        {
-            NavSysClass = Finder::ResolveAddNavigationSystemToWorldLive(UWorld::NavigationSystemOffset(), AWorldSettings::NavigationSystemConfigOffset())
-                ? PrepareNavigationSystemConfig(Settings, NavSysClass) : nullptr;
-        }
-        UNavigationSystem* Default = NavSysClass ? reinterpret_cast<UNavigationSystem*>(NavSysClass->GetDefaultObject()) : nullptr;
-        if (!Settings || !Default || (!bFromConfig && !Finder::ResolveNavigationSystemInitializeForWorldLive(UWorld::NavigationSystemOffset())))
-        {
-            Log::Warning(L"Battle Royale navigation: can't make the world's navigation system (settings {}, class {})", *NameOf(reinterpret_cast<UObject*>(Settings)), *NameOf(reinterpret_cast<UObject*>(NavSysClass)));
             return nullptr;
         }
-        const bool bWasEnabled = Settings->bEnableNavigationSystem;
-        const bool bWasInvokersOnly = Default->bGenerateNavigationOnlyAroundNavigationInvokers;
-        const bool bWasAutoCreate = Default->bAutoCreateNavigationData;
-        const uint8_t WasGathering = Default->DataGatheringMode;
-        Settings->bEnableNavigationSystem = true;
-        Default->bGenerateNavigationOnlyAroundNavigationInvokers = true;
-        Default->bAutoCreateNavigationData = false;
-        Default->DataGatheringMode = GatheringLazy;
-        const double Started = NowMs();
-        if (bFromConfig)
-        {
-            FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::GameMode);
-        }
-        else
-        {
-            UNavigationSystem::InitializeForWorld(World, FNavigationSystemRunMode::GameMode);
-        }
-        Default->bGenerateNavigationOnlyAroundNavigationInvokers = bWasInvokersOnly;
-        Default->bAutoCreateNavigationData = bWasAutoCreate;
-        Default->DataGatheringMode = WasGathering;
-        UNavigationSystem* NavSys = World->GetNavigationSystem();
-        Log::Info(L"Battle Royale navigation: the world's navigation system was {} (world settings had navigation {}); made {} in {:.0f} ms", NavSys ? L"made" : L"not made",
-            bWasEnabled ? L"on" : L"off", *NameOf(reinterpret_cast<UObject*>(NavSys)), NowMs() - Started);
-        return NavSys;
+        Settings->NavigationSystemConfig = Config;
     }
-
-    // ---- The navmesh tile cache (Core's) ----
-    //
-    // A finished tile is one dtMeshTile data blob (dtCreateNavMeshData's, what AddGeneratedTiles hands dtNavMesh::addTile;
-    // FPImplRecastNavMesh::Serialize, 3.1 0x1E29650, saves the same per tile). Core copies each one the engine builds for a
-    // tile nobody has cached, writes it to the cache file on a worker thread, and adds the cached ones to the next matches'
-    // navmesh. Detour keeps no pointers in the blob (addTile points the tile into it and rebuilds its links), so a copy taken
-    // from the live tile adds again as it was built. Core keeps the data (flags 0, not DT_TILE_FREE_DATA): the engine's
-    // removeTile then leaves it, and the same tile can be added again.
-    //
-    // The generator only builds tiles in its ActiveTiles (the invokers' tiles, bRestrictBuildingToActiveTiles), and
-    // ARecastNavMesh::UpdateActiveTiles (3.1 0x1E30930) re-adds (ReAddTiles 0x1E51DD0, a full rebuild) every tile that
-    // wasn't active at its last update. Core keeps the cached tiles around each bot in ActiveTiles ahead of the bot, so
-    // the update finds them active and leaves them be; a structure's dirty area there still rebuilds them through the
-    // engine's MarkDirtyTiles (they are active), and that rebuild is kept for this match only.
-    //
-    // File (little-endian), beside Core.dll in NavCache\:
-    //   header: "CNAV", format version, changelist, map name (length, UTF-16), the navmesh's agent radius and height, tile
-    //           size, cell size and height, Detour's origin and tile width and height, CRC32 of all of it
-    //   records: "TILE", tile x, y, layer count, then per layer: layer, size, CRC32, the dtMeshTile data
-    // 2 when the server's static meshes have their navigation collision (UNavCollision::CreateOnServer, 8.30+): their
-    // tiles hold the buildings, so a cache of tiles built on the landscape alone isn't read.
-    uint32_t TileCacheFormatVersion()
+    const FString ClassPath = Config->NavigationSystemClass.ToString();
+    UClass* NavSysClass = ClassPath.Len() > 0 ? FindObject<UClass>(nullptr, *ClassPath) : nullptr;
+    if (!NavSysClass && EngineClass)
     {
-        return UNavCollision::IsCreatedOnServer() ? 2 : 1;
+        Config->NavigationSystemClass.SetPath(reinterpret_cast<UObject*>(EngineClass)->GetPathName());
+        NavSysClass = EngineClass;
     }
-    constexpr uint32_t TileCacheMagic = 'V' << 24 | 'A' << 16 | 'N' << 8 | 'C';
-    constexpr uint32_t TileRecordMagic = 'E' << 24 | 'L' << 16 | 'I' << 8 | 'T';
-    constexpr uint32_t MaxTileDataSize = 16 * 1024 * 1024;
-    constexpr uint32_t MaxTileLayers = 64;
-    // Core's ðŸŸ¡: how often the active tiles are looked at, how many cached tiles are added per frame at match start and
-    // per look while the bots move, how often new tiles are written, and how long a tile that left the active ones is
-    // watched for the engine removing it.
-    constexpr double TileCacheScanIntervalMs = 250.0;
-    constexpr int32_t TileCachePreloadPerFrame = 256;
-    constexpr int32_t TileCacheAddsPerScan = 128;
-    constexpr double TileCacheWriteIntervalMs = 5000.0;
-    constexpr size_t TileCacheWriteBatch = 64;
-    constexpr double TileCacheLeftActiveWatchMs = 3000.0;
-    constexpr double TileCacheSummaryIntervalMs = 30000.0;
+    // No navigation data spawned for every agent by itself (UNavigationSystemV1::Configure copies it into the
+    // system's bAutoCreateNavigationData).
+    if (Config->IsA(UNavigationSystemModuleConfig::StaticClass()))
+    {
+        static_cast<UNavigationSystemModuleConfig*>(Config)->bAutoSpawnMissingNavData = false;
+    }
+    Log::Info(L"Battle Royale navigation: the world settings' navigation config is {}, for {}", *NameOf(reinterpret_cast<UObject*>(Config)), *NameOf(reinterpret_cast<UObject*>(NavSysClass)));
+    return NavSysClass;
+}
 
+static UNavigationSystem* CreateNavigationSystem(UWorld* World)
+{
+    AWorldSettings* Settings = World->GetWorldSettings(false, false);
+    const bool bFromConfig = AWorldSettings::HasNavigationSystemConfig();
+    UClass* NavSysClass = GEngine->NavigationSystemClass;
+    if (bFromConfig && Settings)
+    {
+        NavSysClass = Finder::ResolveAddNavigationSystemToWorldLive(UWorld::NavigationSystemOffset(), AWorldSettings::NavigationSystemConfigOffset())
+            ? PrepareNavigationSystemConfig(Settings, NavSysClass) : nullptr;
+    }
+    UNavigationSystem* Default = NavSysClass ? reinterpret_cast<UNavigationSystem*>(NavSysClass->GetDefaultObject()) : nullptr;
+    if (!Settings || !Default || (!bFromConfig && !Finder::ResolveNavigationSystemInitializeForWorldLive(UWorld::NavigationSystemOffset())))
+    {
+        Log::Warning(L"Battle Royale navigation: can't make the world's navigation system (settings {}, class {})", *NameOf(reinterpret_cast<UObject*>(Settings)), *NameOf(reinterpret_cast<UObject*>(NavSysClass)));
+        return nullptr;
+    }
+    const bool bWasEnabled = Settings->bEnableNavigationSystem;
+    const bool bWasInvokersOnly = Default->bGenerateNavigationOnlyAroundNavigationInvokers;
+    const bool bWasAutoCreate = Default->bAutoCreateNavigationData;
+    const uint8_t WasGathering = Default->DataGatheringMode;
+    Settings->bEnableNavigationSystem = true;
+    Default->bGenerateNavigationOnlyAroundNavigationInvokers = true;
+    Default->bAutoCreateNavigationData = false;
+    Default->DataGatheringMode = GatheringLazy;
+    const double Started = NowMs();
+    if (bFromConfig)
+    {
+        FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::GameMode);
+    }
+    else
+    {
+        UNavigationSystem::InitializeForWorld(World, FNavigationSystemRunMode::GameMode);
+    }
+    Default->bGenerateNavigationOnlyAroundNavigationInvokers = bWasInvokersOnly;
+    Default->bAutoCreateNavigationData = bWasAutoCreate;
+    Default->DataGatheringMode = WasGathering;
+    UNavigationSystem* NavSys = World->GetNavigationSystem();
+    Log::Info(L"Battle Royale navigation: the world's navigation system was {} (world settings had navigation {}); made {} in {:.0f} ms", NavSys ? L"made" : L"not made",
+        bWasEnabled ? L"on" : L"off", *NameOf(reinterpret_cast<UObject*>(NavSys)), NowMs() - Started);
+    return NavSys;
+}
+
+// ---- The navmesh tile cache (Core's) ----
+//
+// A finished tile is one dtMeshTile data blob (dtCreateNavMeshData's, what AddGeneratedTiles hands dtNavMesh::addTile;
+// FPImplRecastNavMesh::Serialize, 3.1 0x1E29650, saves the same per tile). Core copies each one the engine builds for a
+// tile nobody has cached, writes it to the cache file on a worker thread, and adds the cached ones to the next matches'
+// navmesh. Detour keeps no pointers in the blob (addTile points the tile into it and rebuilds its links), so a copy taken
+// from the live tile adds again as it was built. Core keeps the data (flags 0, not DT_TILE_FREE_DATA): the engine's
+// removeTile then leaves it, and the same tile can be added again.
+//
+// The generator only builds tiles in its ActiveTiles (the invokers' tiles, bRestrictBuildingToActiveTiles), and
+// ARecastNavMesh::UpdateActiveTiles (3.1 0x1E30930) re-adds (ReAddTiles 0x1E51DD0, a full rebuild) every tile that
+// wasn't active at its last update. Core keeps the cached tiles around each bot in ActiveTiles ahead of the bot, so
+// the update finds them active and leaves them be; a structure's dirty area there still rebuilds them through the
+// engine's MarkDirtyTiles (they are active), and that rebuild is kept for this match only.
+//
+// File (little-endian), beside Core.dll in NavCache\:
+//   header: "CNAV", format version, changelist, map name (length, UTF-16), the navmesh's agent radius and height, tile
+//           size, cell size and height, Detour's origin and tile width and height, CRC32 of all of it
+//   records: "TILE", tile x, y, layer count, then per layer: layer, size, CRC32, the dtMeshTile data
+// 2 when the server's static meshes have their navigation collision (UNavCollision::CreateOnServer, 8.30+): their
+// tiles hold the buildings, so a cache of tiles built on the landscape alone isn't read.
+static uint32_t TileCacheFormatVersion()
+{
+    return UNavCollision::IsCreatedOnServer() ? 2 : 1;
+}
+static constexpr uint32_t TileCacheMagic = 'V' << 24 | 'A' << 16 | 'N' << 8 | 'C';
+static constexpr uint32_t TileRecordMagic = 'E' << 24 | 'L' << 16 | 'I' << 8 | 'T';
+static constexpr uint32_t MaxTileDataSize = 16 * 1024 * 1024;
+static constexpr uint32_t MaxTileLayers = 64;
+// Core's ðŸŸ¡: how often the active tiles are looked at, how many cached tiles are added per frame at match start and
+// per look while the bots move, how often new tiles are written, and how long a tile that left the active ones is
+// watched for the engine removing it.
+static constexpr double TileCacheScanIntervalMs = 250.0;
+static constexpr int32_t TileCachePreloadPerFrame = 256;
+static constexpr int32_t TileCacheAddsPerScan = 128;
+static constexpr double TileCacheWriteIntervalMs = 5000.0;
+static constexpr size_t TileCacheWriteBatch = 64;
+static constexpr double TileCacheLeftActiveWatchMs = 3000.0;
+static constexpr double TileCacheSummaryIntervalMs = 30000.0;
+
+namespace
+{
     // UE 4.20's Detour, the same in 2.5, 3.0, 3.1 and 3.2: dtNavMesh (dtNavMesh::init 3.1 0x1C7BB40, getTileRefAt 0x1C7B670)
     // and dtMeshTile (176 bytes; getTile 0x1C7B310) and dtMeshHeader. UE 4.21's (5.0 to 6.21) is the same: dtNavMesh::init
     // (5.41 0x2B2B080, 6.02 0x2B93140, 6.10 0x2BF41D0, 6.20 0x2C52E70, 6.21 0x2C68D80) fills m_orig +28, m_tileWidth +40,
@@ -306,22 +308,25 @@ namespace
         int32_t X = 0;
         int32_t Y = 0;
     };
+}
 
-    uint64_t TileKey(int32_t X, int32_t Y)
-    {
-        return static_cast<uint64_t>(static_cast<uint32_t>(X)) << 32 | static_cast<uint32_t>(Y);
-    }
+static uint64_t TileKey(int32_t X, int32_t Y)
+{
+    return static_cast<uint64_t>(static_cast<uint32_t>(X)) << 32 | static_cast<uint32_t>(Y);
+}
 
-    int32_t TileKeyX(uint64_t Key)
-    {
-        return static_cast<int32_t>(static_cast<uint32_t>(Key >> 32));
-    }
+static int32_t TileKeyX(uint64_t Key)
+{
+    return static_cast<int32_t>(static_cast<uint32_t>(Key >> 32));
+}
 
-    int32_t TileKeyY(uint64_t Key)
-    {
-        return static_cast<int32_t>(static_cast<uint32_t>(Key));
-    }
+static int32_t TileKeyY(uint64_t Key)
+{
+    return static_cast<int32_t>(static_cast<uint32_t>(Key));
+}
 
+namespace
+{
     using FTileData = std::shared_ptr<std::vector<uint8_t>>;
 
     struct FTileLayer
@@ -355,57 +360,60 @@ namespace
 
         bool operator==(const FTileCacheParams& Other) const = default;
     };
+}
 
-    uint32_t Crc32(const uint8_t* Data, size_t Size, uint32_t Crc = 0)
+static uint32_t Crc32(const uint8_t* Data, size_t Size, uint32_t Crc = 0)
+{
+    static const std::array<uint32_t, 256> Table = []
     {
-        static const std::array<uint32_t, 256> Table = []
+        std::array<uint32_t, 256> Result = {};
+        for (uint32_t Index = 0; Index < 256; ++Index)
         {
-            std::array<uint32_t, 256> Result = {};
-            for (uint32_t Index = 0; Index < 256; ++Index)
+            uint32_t Value = Index;
+            for (int32_t Bit = 0; Bit < 8; ++Bit)
             {
-                uint32_t Value = Index;
-                for (int32_t Bit = 0; Bit < 8; ++Bit)
-                {
-                    Value = Value & 1 ? 0xEDB88320u ^ (Value >> 1) : Value >> 1;
-                }
-                Result[Index] = Value;
+                Value = Value & 1 ? 0xEDB88320u ^ (Value >> 1) : Value >> 1;
             }
-            return Result;
-        }();
-        Crc = ~Crc;
-        for (size_t Index = 0; Index < Size; ++Index)
-        {
-            Crc = Table[(Crc ^ Data[Index]) & 0xFF] ^ (Crc >> 8);
+            Result[Index] = Value;
         }
-        return ~Crc;
-    }
-
-    // Core.dll's folder: Core's own, kept between matches and launches.
-    std::wstring CoreDirectory()
+        return Result;
+    }();
+    Crc = ~Crc;
+    for (size_t Index = 0; Index < Size; ++Index)
     {
-        HMODULE Module = nullptr;
-        wchar_t Path[MAX_PATH] = {};
-        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&CoreDirectory), &Module)
-            || !GetModuleFileNameW(Module, Path, MAX_PATH))
-        {
-            return std::wstring();
-        }
-        const std::wstring FullPath = Path;
-        return FullPath.substr(0, FullPath.find_last_of(L"\\/") + 1);
+        Crc = Table[(Crc ^ Data[Index]) & 0xFF] ^ (Crc >> 8);
     }
+    return ~Crc;
+}
 
-    std::wstring TileCachePath(const FTileCacheKey& Key)
+// Core.dll's folder: Core's own, kept between matches and launches.
+static std::wstring CoreDirectory()
+{
+    HMODULE Module = nullptr;
+    wchar_t Path[MAX_PATH] = {};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&CoreDirectory), &Module)
+        || !GetModuleFileNameW(Module, Path, MAX_PATH))
     {
-        const std::wstring Directory = CoreDirectory();
-        if (Directory.empty())
-        {
-            return std::wstring();
-        }
-        std::wstring Map = Key.Map;
-        std::replace_if(Map.begin(), Map.end(), [](wchar_t Char) { return !std::iswalnum(Char) && Char != L'_' && Char != L'-'; }, L'_');
-        return std::format(L"{}NavCache\\{}-{}-R{:.0f}-H{:.0f}.navcache", Directory, Key.Changelist, Map, Key.AgentRadius, Key.AgentHeight);
+        return std::wstring();
     }
+    const std::wstring FullPath = Path;
+    return FullPath.substr(0, FullPath.find_last_of(L"\\/") + 1);
+}
 
+static std::wstring TileCachePath(const FTileCacheKey& Key)
+{
+    const std::wstring Directory = CoreDirectory();
+    if (Directory.empty())
+    {
+        return std::wstring();
+    }
+    std::wstring Map = Key.Map;
+    std::replace_if(Map.begin(), Map.end(), [](wchar_t Char) { return !std::iswalnum(Char) && Char != L'_' && Char != L'-'; }, L'_');
+    return std::format(L"{}NavCache\\{}-{}-R{:.0f}-H{:.0f}.navcache", Directory, Key.Changelist, Map, Key.AgentRadius, Key.AgentHeight);
+}
+
+namespace
+{
     // Core's one thread for the cache's file: reading it and appending to it, in order, off the game thread.
     class FTileCacheWorker
     {
@@ -446,26 +454,29 @@ namespace
         std::condition_variable Wake;
         std::deque<std::function<void()>> Jobs;
     };
+}
 
-    // The file's header, without its CRC.
-    std::vector<uint8_t> TileCacheHeader(const FTileCacheKey& Key, const FTileCacheParams& Params)
+// The file's header, without its CRC.
+static std::vector<uint8_t> TileCacheHeader(const FTileCacheKey& Key, const FTileCacheParams& Params)
+{
+    std::vector<uint8_t> Bytes;
+    const auto Put = [&Bytes](const void* Value, size_t Size) { Bytes.insert(Bytes.end(), static_cast<const uint8_t*>(Value), static_cast<const uint8_t*>(Value) + Size); };
+    const uint32_t MapLength = static_cast<uint32_t>(Key.Map.size());
+    Put(&TileCacheMagic, 4);
+    const uint32_t FormatVersion = TileCacheFormatVersion();
+    Put(&FormatVersion, 4);
+    Put(&Key.Changelist, 4);
+    Put(&MapLength, 4);
+    Put(Key.Map.data(), MapLength * sizeof(wchar_t));
+    for (const float Value : { Key.AgentRadius, Key.AgentHeight, Key.TileSizeUU, Key.CellSize, Key.CellHeight, Params.Orig[0], Params.Orig[1], Params.Orig[2], Params.TileWidth, Params.TileHeight })
     {
-        std::vector<uint8_t> Bytes;
-        const auto Put = [&Bytes](const void* Value, size_t Size) { Bytes.insert(Bytes.end(), static_cast<const uint8_t*>(Value), static_cast<const uint8_t*>(Value) + Size); };
-        const uint32_t MapLength = static_cast<uint32_t>(Key.Map.size());
-        Put(&TileCacheMagic, 4);
-        const uint32_t FormatVersion = TileCacheFormatVersion();
-        Put(&FormatVersion, 4);
-        Put(&Key.Changelist, 4);
-        Put(&MapLength, 4);
-        Put(Key.Map.data(), MapLength * sizeof(wchar_t));
-        for (const float Value : { Key.AgentRadius, Key.AgentHeight, Key.TileSizeUU, Key.CellSize, Key.CellHeight, Params.Orig[0], Params.Orig[1], Params.Orig[2], Params.TileWidth, Params.TileHeight })
-        {
-            Put(&Value, 4);
-        }
-        return Bytes;
+        Put(&Value, 4);
     }
+    return Bytes;
+}
 
+namespace
+{
     // What the worker read from the file, for the game thread.
     struct FTileCacheRead
     {
@@ -480,163 +491,166 @@ namespace
         size_t DroppedBytes = 0;
         double Ms = 0.0;
     };
+}
 
-    // The worker's read: the header must be this key's exactly, each record whole with its CRCs. A record that isn't
-    // (the server stopped while writing it, or the file is damaged) ends the read, and the file is cut back to the records
-    // before it, so the next writes follow good ones.
-    void ReadTileCache(const std::wstring& Path, const FTileCacheKey& Key, FTileCacheRead& Read)
+// The worker's read: the header must be this key's exactly, each record whole with its CRCs. A record that isn't
+// (the server stopped while writing it, or the file is damaged) ends the read, and the file is cut back to the records
+// before it, so the next writes follow good ones.
+static void ReadTileCache(const std::wstring& Path, const FTileCacheKey& Key, FTileCacheRead& Read)
+{
+    const double Started = NowMs();
+    FILE* File = _wfsopen(Path.c_str(), L"rb", _SH_DENYWR);
+    if (!File)
     {
-        const double Started = NowMs();
-        FILE* File = _wfsopen(Path.c_str(), L"rb", _SH_DENYWR);
-        if (!File)
-        {
-            Read.Ms = NowMs() - Started;
-            return;
-        }
-        Read.bFound = true;
-        const auto Get = [File](void* Value, size_t Size) { return std::fread(Value, 1, Size, File) == Size; };
-        uint32_t Magic = 0;
-        uint32_t Version = 0;
-        FTileCacheKey FileKey;
-        uint32_t MapLength = 0;
-        bool bHeader = Get(&Magic, 4) && Magic == TileCacheMagic && Get(&Version, 4) && Get(&FileKey.Changelist, 4) && Get(&MapLength, 4) && MapLength < 256;
-        if (bHeader)
-        {
-            FileKey.Map.resize(MapLength);
-            bHeader = Get(FileKey.Map.data(), MapLength * sizeof(wchar_t));
-        }
-        for (float* Value : { &FileKey.AgentRadius, &FileKey.AgentHeight, &FileKey.TileSizeUU, &FileKey.CellSize, &FileKey.CellHeight, &Read.Params.Orig[0], &Read.Params.Orig[1], &Read.Params.Orig[2], &Read.Params.TileWidth, &Read.Params.TileHeight })
-        {
-            bHeader = bHeader && Get(Value, 4);
-        }
-        uint32_t HeaderCrc = 0;
-        bHeader = bHeader && Get(&HeaderCrc, 4);
-        if (bHeader && Version == TileCacheFormatVersion())
-        {
-            const std::vector<uint8_t> Expected = TileCacheHeader(FileKey, Read.Params);
-            bHeader = Crc32(Expected.data(), Expected.size()) == HeaderCrc;
-        }
-        if (!bHeader || Version != TileCacheFormatVersion())
-        {
-            Read.Problem = !bHeader ? L"its header is damaged" : std::format(L"it is format {} (Core writes {})", Version, TileCacheFormatVersion());
-        }
-        else if (!(FileKey == Key))
-        {
-            Read.Problem = std::format(L"it is for CL {} {} (radius {:.0f}, height {:.0f}, tile {:.0f}, cell {:.1f} x {:.1f})", FileKey.Changelist, FileKey.Map, FileKey.AgentRadius, FileKey.AgentHeight, FileKey.TileSizeUU,
-                FileKey.CellSize, FileKey.CellHeight);
-        }
-        if (!Read.Problem.empty())
-        {
-            std::fclose(File);
-            Read.Ms = NowMs() - Started;
-            return;
-        }
-        Read.bMatches = true;
-
-        long long ValidEnd = _ftelli64(File);
-        for (;;)
-        {
-            uint32_t RecordMagic = 0;
-            int32_t X = 0;
-            int32_t Y = 0;
-            uint32_t LayerCount = 0;
-            if (!Get(&RecordMagic, 4))
-            {
-                break;
-            }
-            if (RecordMagic != TileRecordMagic || !Get(&X, 4) || !Get(&Y, 4) || !Get(&LayerCount, 4) || LayerCount == 0 || LayerCount > MaxTileLayers)
-            {
-                break;
-            }
-            FTileLayers Layers;
-            bool bWhole = true;
-            for (uint32_t Index = 0; Index < LayerCount && bWhole; ++Index)
-            {
-                FTileLayer Layer;
-                uint32_t Size = 0;
-                uint32_t Crc = 0;
-                bWhole = Get(&Layer.Layer, 4) && Get(&Size, 4) && Get(&Crc, 4) && Size >= 4 && Size <= MaxTileDataSize;
-                if (bWhole)
-                {
-                    Layer.Data = std::make_shared<std::vector<uint8_t>>(Size);
-                    bWhole = Get(Layer.Data->data(), Size) && Crc32(Layer.Data->data(), Size) == Crc && *reinterpret_cast<const uint32_t*>(Layer.Data->data()) == Detour::NavMeshMagic;
-                    Read.Bytes += Size;
-                }
-                Layers.push_back(std::move(Layer));
-            }
-            if (!bWhole)
-            {
-                break;
-            }
-            Read.Layers += Layers.size();
-            Read.Tiles.emplace_back(TileKey(X, Y), std::move(Layers));
-            ValidEnd = _ftelli64(File);
-        }
-        _fseeki64(File, 0, SEEK_END);
-        const long long FileEnd = _ftelli64(File);
-        std::fclose(File);
-        if (FileEnd > ValidEnd)
-        {
-            Read.DroppedBytes = static_cast<size_t>(FileEnd - ValidEnd);
-            if (FILE* Cut = _wfsopen(Path.c_str(), L"r+b", _SH_DENYRW))
-            {
-                _chsize_s(_fileno(Cut), ValidEnd);
-                std::fclose(Cut);
-            }
-        }
         Read.Ms = NowMs() - Started;
+        return;
     }
-
-    // The worker's write: the new tiles appended (after a header when the file is new, or started over when it was
-    // another key's).
-    void WriteTileCache(const std::wstring& Path, const FTileCacheKey& Key, const FTileCacheParams& Params, bool bFresh, const std::vector<std::pair<uint64_t, FTileLayers>>& Tiles)
+    Read.bFound = true;
+    const auto Get = [File](void* Value, size_t Size) { return std::fread(Value, 1, Size, File) == Size; };
+    uint32_t Magic = 0;
+    uint32_t Version = 0;
+    FTileCacheKey FileKey;
+    uint32_t MapLength = 0;
+    bool bHeader = Get(&Magic, 4) && Magic == TileCacheMagic && Get(&Version, 4) && Get(&FileKey.Changelist, 4) && Get(&MapLength, 4) && MapLength < 256;
+    if (bHeader)
     {
-        const double Started = NowMs();
-        CreateDirectoryW(Path.substr(0, Path.find_last_of(L"\\/")).c_str(), nullptr);
-        FILE* File = _wfsopen(Path.c_str(), bFresh ? L"wb" : L"ab", _SH_DENYWR);
-        if (!File)
-        {
-            Log::Warning(L"Battle Royale navigation: can't write the navmesh cache {} ({} tiles not saved)", Path, Tiles.size());
-            return;
-        }
-        _fseeki64(File, 0, SEEK_END);
-        if (_ftelli64(File) == 0)
-        {
-            const std::vector<uint8_t> Header = TileCacheHeader(Key, Params);
-            const uint32_t HeaderCrc = Crc32(Header.data(), Header.size());
-            std::fwrite(Header.data(), 1, Header.size(), File);
-            std::fwrite(&HeaderCrc, 1, 4, File);
-        }
-        size_t Bytes = 0;
-        std::vector<uint8_t> Record;
-        for (const auto& [Key2, Layers] : Tiles)
-        {
-            Record.clear();
-            const auto Put = [&Record](const void* Value, size_t Size) { Record.insert(Record.end(), static_cast<const uint8_t*>(Value), static_cast<const uint8_t*>(Value) + Size); };
-            const int32_t X = TileKeyX(Key2);
-            const int32_t Y = TileKeyY(Key2);
-            const uint32_t LayerCount = static_cast<uint32_t>(Layers.size());
-            Put(&TileRecordMagic, 4);
-            Put(&X, 4);
-            Put(&Y, 4);
-            Put(&LayerCount, 4);
-            for (const FTileLayer& Layer : Layers)
-            {
-                const uint32_t Size = static_cast<uint32_t>(Layer.Data->size());
-                const uint32_t Crc = Crc32(Layer.Data->data(), Size);
-                Put(&Layer.Layer, 4);
-                Put(&Size, 4);
-                Put(&Crc, 4);
-                Put(Layer.Data->data(), Size);
-            }
-            // One fwrite per tile: a server stopped mid-write leaves at most this record cut short.
-            std::fwrite(Record.data(), 1, Record.size(), File);
-            Bytes += Record.size();
-        }
-        std::fclose(File);
-        Log::Info(L"Battle Royale navigation: {} {} new navmesh tiles ({} KB) to the cache in {:.0f} ms", bFresh ? L"started the cache file with" : L"saved", Tiles.size(), Bytes / 1024, NowMs() - Started);
+        FileKey.Map.resize(MapLength);
+        bHeader = Get(FileKey.Map.data(), MapLength * sizeof(wchar_t));
     }
+    for (float* Value : { &FileKey.AgentRadius, &FileKey.AgentHeight, &FileKey.TileSizeUU, &FileKey.CellSize, &FileKey.CellHeight, &Read.Params.Orig[0], &Read.Params.Orig[1], &Read.Params.Orig[2], &Read.Params.TileWidth, &Read.Params.TileHeight })
+    {
+        bHeader = bHeader && Get(Value, 4);
+    }
+    uint32_t HeaderCrc = 0;
+    bHeader = bHeader && Get(&HeaderCrc, 4);
+    if (bHeader && Version == TileCacheFormatVersion())
+    {
+        const std::vector<uint8_t> Expected = TileCacheHeader(FileKey, Read.Params);
+        bHeader = Crc32(Expected.data(), Expected.size()) == HeaderCrc;
+    }
+    if (!bHeader || Version != TileCacheFormatVersion())
+    {
+        Read.Problem = !bHeader ? L"its header is damaged" : std::format(L"it is format {} (Core writes {})", Version, TileCacheFormatVersion());
+    }
+    else if (!(FileKey == Key))
+    {
+        Read.Problem = std::format(L"it is for CL {} {} (radius {:.0f}, height {:.0f}, tile {:.0f}, cell {:.1f} x {:.1f})", FileKey.Changelist, FileKey.Map, FileKey.AgentRadius, FileKey.AgentHeight, FileKey.TileSizeUU,
+            FileKey.CellSize, FileKey.CellHeight);
+    }
+    if (!Read.Problem.empty())
+    {
+        std::fclose(File);
+        Read.Ms = NowMs() - Started;
+        return;
+    }
+    Read.bMatches = true;
 
+    long long ValidEnd = _ftelli64(File);
+    for (;;)
+    {
+        uint32_t RecordMagic = 0;
+        int32_t X = 0;
+        int32_t Y = 0;
+        uint32_t LayerCount = 0;
+        if (!Get(&RecordMagic, 4))
+        {
+            break;
+        }
+        if (RecordMagic != TileRecordMagic || !Get(&X, 4) || !Get(&Y, 4) || !Get(&LayerCount, 4) || LayerCount == 0 || LayerCount > MaxTileLayers)
+        {
+            break;
+        }
+        FTileLayers Layers;
+        bool bWhole = true;
+        for (uint32_t Index = 0; Index < LayerCount && bWhole; ++Index)
+        {
+            FTileLayer Layer;
+            uint32_t Size = 0;
+            uint32_t Crc = 0;
+            bWhole = Get(&Layer.Layer, 4) && Get(&Size, 4) && Get(&Crc, 4) && Size >= 4 && Size <= MaxTileDataSize;
+            if (bWhole)
+            {
+                Layer.Data = std::make_shared<std::vector<uint8_t>>(Size);
+                bWhole = Get(Layer.Data->data(), Size) && Crc32(Layer.Data->data(), Size) == Crc && *reinterpret_cast<const uint32_t*>(Layer.Data->data()) == Detour::NavMeshMagic;
+                Read.Bytes += Size;
+            }
+            Layers.push_back(std::move(Layer));
+        }
+        if (!bWhole)
+        {
+            break;
+        }
+        Read.Layers += Layers.size();
+        Read.Tiles.emplace_back(TileKey(X, Y), std::move(Layers));
+        ValidEnd = _ftelli64(File);
+    }
+    _fseeki64(File, 0, SEEK_END);
+    const long long FileEnd = _ftelli64(File);
+    std::fclose(File);
+    if (FileEnd > ValidEnd)
+    {
+        Read.DroppedBytes = static_cast<size_t>(FileEnd - ValidEnd);
+        if (FILE* Cut = _wfsopen(Path.c_str(), L"r+b", _SH_DENYRW))
+        {
+            _chsize_s(_fileno(Cut), ValidEnd);
+            std::fclose(Cut);
+        }
+    }
+    Read.Ms = NowMs() - Started;
+}
+
+// The worker's write: the new tiles appended (after a header when the file is new, or started over when it was
+// another key's).
+static void WriteTileCache(const std::wstring& Path, const FTileCacheKey& Key, const FTileCacheParams& Params, bool bFresh, const std::vector<std::pair<uint64_t, FTileLayers>>& Tiles)
+{
+    const double Started = NowMs();
+    CreateDirectoryW(Path.substr(0, Path.find_last_of(L"\\/")).c_str(), nullptr);
+    FILE* File = _wfsopen(Path.c_str(), bFresh ? L"wb" : L"ab", _SH_DENYWR);
+    if (!File)
+    {
+        Log::Warning(L"Battle Royale navigation: can't write the navmesh cache {} ({} tiles not saved)", Path, Tiles.size());
+        return;
+    }
+    _fseeki64(File, 0, SEEK_END);
+    if (_ftelli64(File) == 0)
+    {
+        const std::vector<uint8_t> Header = TileCacheHeader(Key, Params);
+        const uint32_t HeaderCrc = Crc32(Header.data(), Header.size());
+        std::fwrite(Header.data(), 1, Header.size(), File);
+        std::fwrite(&HeaderCrc, 1, 4, File);
+    }
+    size_t Bytes = 0;
+    std::vector<uint8_t> Record;
+    for (const auto& [Key2, Layers] : Tiles)
+    {
+        Record.clear();
+        const auto Put = [&Record](const void* Value, size_t Size) { Record.insert(Record.end(), static_cast<const uint8_t*>(Value), static_cast<const uint8_t*>(Value) + Size); };
+        const int32_t X = TileKeyX(Key2);
+        const int32_t Y = TileKeyY(Key2);
+        const uint32_t LayerCount = static_cast<uint32_t>(Layers.size());
+        Put(&TileRecordMagic, 4);
+        Put(&X, 4);
+        Put(&Y, 4);
+        Put(&LayerCount, 4);
+        for (const FTileLayer& Layer : Layers)
+        {
+            const uint32_t Size = static_cast<uint32_t>(Layer.Data->size());
+            const uint32_t Crc = Crc32(Layer.Data->data(), Size);
+            Put(&Layer.Layer, 4);
+            Put(&Size, 4);
+            Put(&Crc, 4);
+            Put(Layer.Data->data(), Size);
+        }
+        // One fwrite per tile: a server stopped mid-write leaves at most this record cut short.
+        std::fwrite(Record.data(), 1, Record.size(), File);
+        Bytes += Record.size();
+    }
+    std::fclose(File);
+    Log::Info(L"Battle Royale navigation: {} {} new navmesh tiles ({} KB) to the cache in {:.0f} ms", bFresh ? L"started the cache file with" : L"saved", Tiles.size(), Bytes / 1024, NowMs() - Started);
+}
+
+namespace
+{
     // The cache: the process's cached tiles for its key (read once, added to every match's navmesh), and this match's.
     struct FTileCache
     {
@@ -703,743 +717,744 @@ namespace
         double EngineWaitMs = 0.0;
         int32_t EngineWaits = 0;
     };
-    FTileCache TileCache;
+}
 
-    // The tile data at (X, Y), every layer: dtNavMesh's position lookup (getTileRefAt's hash and chain).
-    template <typename FunctionType>
-    void ForEachTileAt(const uint8_t* NavMesh, int32_t X, int32_t Y, FunctionType&& Visit)
+static FTileCache TileCache;
+
+// The tile data at (X, Y), every layer: dtNavMesh's position lookup (getTileRefAt's hash and chain).
+template <typename FunctionType>
+static void ForEachTileAt(const uint8_t* NavMesh, int32_t X, int32_t Y, FunctionType&& Visit)
+{
+    const uint32_t Mask = static_cast<uint32_t>(*reinterpret_cast<const int32_t*>(NavMesh + Detour::NavMeshTileLutMask));
+    const uint8_t* const* Lookup = *reinterpret_cast<const uint8_t* const* const*>(NavMesh + Detour::NavMeshPosLookup);
+    if (!Lookup)
     {
-        const uint32_t Mask = static_cast<uint32_t>(*reinterpret_cast<const int32_t*>(NavMesh + Detour::NavMeshTileLutMask));
-        const uint8_t* const* Lookup = *reinterpret_cast<const uint8_t* const* const*>(NavMesh + Detour::NavMeshPosLookup);
-        if (!Lookup)
+        return;
+    }
+    const uint32_t Hash = (0x8DA6B343u * static_cast<uint32_t>(X) + 0xD8163841u * static_cast<uint32_t>(Y)) & Mask;
+    for (const uint8_t* Tile = Lookup[Hash]; Tile; Tile = *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileNext))
+    {
+        const uint8_t* Header = *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileHeader);
+        if (Header && *reinterpret_cast<const int32_t*>(Header + Detour::HeaderX) == X && *reinterpret_cast<const int32_t*>(Header + Detour::HeaderY) == Y)
         {
-            return;
+            Visit(*reinterpret_cast<const int32_t*>(Header + Detour::HeaderLayer), *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileData), *reinterpret_cast<const int32_t*>(Tile + Detour::TileDataSize));
         }
-        const uint32_t Hash = (0x8DA6B343u * static_cast<uint32_t>(X) + 0xD8163841u * static_cast<uint32_t>(Y)) & Mask;
+    }
+}
+
+// Every tile with data in the dtNavMesh: each chain of its position lookup walked once.
+static int32_t CountBuiltTiles(const uint8_t* NavMesh)
+{
+    const uint8_t* const* Lookup = NavMesh ? *reinterpret_cast<const uint8_t* const* const*>(NavMesh + Detour::NavMeshPosLookup) : nullptr;
+    const int32_t Mask = NavMesh ? *reinterpret_cast<const int32_t*>(NavMesh + Detour::NavMeshTileLutMask) : -1;
+    int32_t Count = 0;
+    for (int32_t Hash = 0; Lookup && Mask >= 0 && Hash <= Mask; ++Hash)
+    {
         for (const uint8_t* Tile = Lookup[Hash]; Tile; Tile = *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileNext))
         {
-            const uint8_t* Header = *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileHeader);
-            if (Header && *reinterpret_cast<const int32_t*>(Header + Detour::HeaderX) == X && *reinterpret_cast<const int32_t*>(Header + Detour::HeaderY) == Y)
-            {
-                Visit(*reinterpret_cast<const int32_t*>(Header + Detour::HeaderLayer), *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileData), *reinterpret_cast<const int32_t*>(Tile + Detour::TileDataSize));
-            }
+            Count += *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileHeader) ? 1 : 0;
         }
     }
+    return Count;
+}
 
-    // Every tile with data in the dtNavMesh: each chain of its position lookup walked once.
-    int32_t CountBuiltTiles(const uint8_t* NavMesh)
+// A registered recast navmesh of Agent's that came built over the island with its level (its tiles are there before
+// any generation ran), and how many tiles it has; null when the world has none. OutAgentNavData is the agent's
+// registered recast navmesh that isn't built over the island (10.10 to 10.40's Athena_Nav_Mall AthenaNavMesh-Deimos:
+// 2.3 MB of tiles in 10.40's server-assets pak, against 81.6 MB for 6.20's island-wide Deimos_Gameplay).
+static ANavigationData* FindBuiltNavData(UNavigationSystem* NavSys, FNavDataConfig& Agent, const FBox& IslandBounds, int32_t& OutTiles, ANavigationData*& OutAgentNavData)
+{
+    static UClass* RecastClass = ARecastNavMesh::StaticClass();
+    OutTiles = 0;
+    OutAgentNavData = nullptr;
+    // The navmesh's Detour mesh (GetRecastMesh) is read through offsets this finds once.
+    if (!Finder::ResolveRecastNavMeshLive())
     {
-        const uint8_t* const* Lookup = NavMesh ? *reinterpret_cast<const uint8_t* const* const*>(NavMesh + Detour::NavMeshPosLookup) : nullptr;
-        const int32_t Mask = NavMesh ? *reinterpret_cast<const int32_t*>(NavMesh + Detour::NavMeshTileLutMask) : -1;
-        int32_t Count = 0;
-        for (int32_t Hash = 0; Lookup && Mask >= 0 && Hash <= Mask; ++Hash)
-        {
-            for (const uint8_t* Tile = Lookup[Hash]; Tile; Tile = *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileNext))
-            {
-                Count += *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileHeader) ? 1 : 0;
-            }
-        }
-        return Count;
-    }
-
-    // A registered recast navmesh of Agent's that came built over the island with its level (its tiles are there before
-    // any generation ran), and how many tiles it has; null when the world has none. OutAgentNavData is the agent's
-    // registered recast navmesh that isn't built over the island (10.10 to 10.40's Athena_Nav_Mall AthenaNavMesh-Deimos:
-    // 2.3 MB of tiles in 10.40's server-assets pak, against 81.6 MB for 6.20's island-wide Deimos_Gameplay).
-    ANavigationData* FindBuiltNavData(UNavigationSystem* NavSys, FNavDataConfig& Agent, const FBox& IslandBounds, int32_t& OutTiles, ANavigationData*& OutAgentNavData)
-    {
-        static UClass* RecastClass = ARecastNavMesh::StaticClass();
-        OutTiles = 0;
-        OutAgentNavData = nullptr;
-        // The navmesh's Detour mesh (GetRecastMesh) is read through offsets this finds once.
-        if (!Finder::ResolveRecastNavMeshLive())
-        {
-            return nullptr;
-        }
-        for (ANavigationData* NavData : static_cast<TArray<ANavigationData*>&>(NavSys->NavDataSet))
-        {
-            if (!NavData || !RecastClass || !reinterpret_cast<UObject*>(NavData)->IsA(RecastClass))
-            {
-                continue;
-            }
-            FNavDataConfig& Config = NavData->NavDataConfig;
-            const bool bSameAgent = static_cast<FName>(Config.Name) == static_cast<FName>(Agent.Name)
-                || (std::fabs(Config.AgentRadius - Agent.AgentRadius) < 1.0f && std::fabs(Config.AgentHeight - Agent.AgentHeight) < 1.0f);
-            const uint8_t* DetourNavMesh = static_cast<const uint8_t*>(reinterpret_cast<ARecastNavMesh*>(NavData)->GetRecastMesh());
-            const int32_t Tiles = bSameAgent ? CountBuiltTiles(DetourNavMesh) : 0;
-            // Built over the island: a tenth of the island's tile columns at least (Core's bound; an island-wide
-            // navmesh has one or more layers in most of them, a point of interest's a few hundred).
-            const float TileSize = ARecastNavMesh::HasTileSettings() ? static_cast<float>(reinterpret_cast<ARecastNavMesh*>(NavData)->TileSizeUU) : 0.0f;
-            const FVector IslandSize = IslandBounds.Max - IslandBounds.Min;
-            const int32_t MinTiles = TileSize > 1.0f ? (std::max)(1, static_cast<int32_t>(std::ceil(IslandSize.X / TileSize) * std::ceil(IslandSize.Y / TileSize) / 10.0f)) : 1;
-            Log::Info(L"Battle Royale navigation: the world has {} for agent {} (radius {:.0f}, height {:.0f}){}", *NameOf(reinterpret_cast<UObject*>(NavData)),
-                static_cast<FName>(Config.Name).ToString().ToStdString(), static_cast<float>(Config.AgentRadius), static_cast<float>(Config.AgentHeight),
-                !bSameAgent ? L", not the bots'" : DetourNavMesh ? *FString::Printf(L", %lld tiles built (%d cover the island)", static_cast<int64_t>(Tiles), MinTiles) : L", no Detour navmesh yet");
-            if (Tiles >= MinTiles)
-            {
-                OutTiles = Tiles;
-                return NavData;
-            }
-            if (bSameAgent && !OutAgentNavData)
-            {
-                OutAgentNavData = NavData;
-            }
-        }
         return nullptr;
     }
-
-    // A navmesh's tile jobs, set before its generator is made.
-    void UseTileGenerationSettings(ANavigationData* NavData)
+    for (ANavigationData* NavData : static_cast<TArray<ANavigationData*>&>(NavSys->NavDataSet))
     {
-        // Each tile's geometry gathered on the game thread as its job is made (FRecastTileGenerator::Setup's GatherGeometry,
-        // the engine's default), the build itself still on a worker thread, a few jobs at once. FortNavMesh gathers it on the tile
-        // jobs' worker threads (bDoFullyAsyncNavDataGathering), and with lazy gathering a landscape component's slice for a
-        // tile is written into the component's one shared FNavigationRelevantData (3.1's DoAsyncGeometryGathering 0x1E3F3B0:
-        // GatherGeometrySlice, StoreCollisionCache appending to its CollisionData, then emptying it). Two jobs over the same
-        // component (any two neighbouring tiles) race on it: the second append breaks the first's header, and
-        // FNavigationRelevantData::IsCollisionDataValid (0x1E1D190) logs "NavOctree element has corrupted collision data!
-        // Owner:LandscapeHeightfieldCollisionComponent_N Bounds:IsValid=false" (402 times in one 3.1 match) and the tile is
-        // built without the ground. A tile emptied by the other job before its append loses the ground without the error.
-        if (ARecastNavMesh::HasTileGenerationSettings())
+        if (!NavData || !RecastClass || !reinterpret_cast<UObject*>(NavData)->IsA(RecastClass))
         {
-            ARecastNavMesh* RecastNavMesh = reinterpret_cast<ARecastNavMesh*>(NavData);
-            const bool bWasAsync = RecastNavMesh->bDoFullyAsyncNavDataGathering;
-            const int32_t WasJobs = RecastNavMesh->MaxSimultaneousTileGenerationJobsCount;
-            RecastNavMesh->bDoFullyAsyncNavDataGathering = false;
-            RecastNavMesh->MaxSimultaneousTileGenerationJobsCount = std::clamp(WasJobs, 1, MaxTileGenerationJobs);
-            Log::Info(L"Battle Royale navigation: {} gathers tile geometry on the game thread (was {}), {} tile jobs at once (was {})", *NameOf(NavData),
-                bWasAsync ? L"on the jobs' threads" : L"on the game thread", static_cast<int32_t>(RecastNavMesh->MaxSimultaneousTileGenerationJobsCount), WasJobs);
+            continue;
         }
-        else
+        FNavDataConfig& Config = NavData->NavDataConfig;
+        const bool bSameAgent = static_cast<FName>(Config.Name) == static_cast<FName>(Agent.Name)
+            || (std::fabs(Config.AgentRadius - Agent.AgentRadius) < 1.0f && std::fabs(Config.AgentHeight - Agent.AgentHeight) < 1.0f);
+        const uint8_t* DetourNavMesh = static_cast<const uint8_t*>(reinterpret_cast<ARecastNavMesh*>(NavData)->GetRecastMesh());
+        const int32_t Tiles = bSameAgent ? CountBuiltTiles(DetourNavMesh) : 0;
+        // Built over the island: a tenth of the island's tile columns at least (Core's bound; an island-wide
+        // navmesh has one or more layers in most of them, a point of interest's a few hundred).
+        const float TileSize = ARecastNavMesh::HasTileSettings() ? static_cast<float>(reinterpret_cast<ARecastNavMesh*>(NavData)->TileSizeUU) : 0.0f;
+        const FVector IslandSize = IslandBounds.Max - IslandBounds.Min;
+        const int32_t MinTiles = TileSize > 1.0f ? (std::max)(1, static_cast<int32_t>(std::ceil(IslandSize.X / TileSize) * std::ceil(IslandSize.Y / TileSize) / 10.0f)) : 1;
+        Log::Info(L"Battle Royale navigation: the world has {} for agent {} (radius {:.0f}, height {:.0f}){}", *NameOf(reinterpret_cast<UObject*>(NavData)),
+            *static_cast<FName>(Config.Name).ToString(), static_cast<float>(Config.AgentRadius), static_cast<float>(Config.AgentHeight),
+            !bSameAgent ? L", not the bots'" : DetourNavMesh ? *FString::Printf(L", %lld tiles built (%d cover the island)", static_cast<int64_t>(Tiles), MinTiles) : L", no Detour navmesh yet");
+        if (Tiles >= MinTiles)
         {
-            Log::Warning(L"Battle Royale navigation: {} has no tile generation settings; its landscape tiles may be built without the ground", *NameOf(NavData));
+            OutTiles = Tiles;
+            return NavData;
         }
-    }
-
-    bool HasTileAt(const uint8_t* NavMesh, uint64_t Key)
-    {
-        bool bAny = false;
-        ForEachTileAt(NavMesh, TileKeyX(Key), TileKeyY(Key), [&bAny](int32_t, const uint8_t*, int32_t) { bAny = true; });
-        return bAny;
-    }
-
-    TArray<FTileCoord>& ActiveTilesOf(uint8_t* Generator)
-    {
-        return *reinterpret_cast<TArray<FTileCoord>*>(Generator + Natives::FRecastNavMeshGenerator_ActiveTiles);
-    }
-
-    // dtNavMesh::addTile with Core's data (flags 0: Core keeps it), counted as AddGeneratedTiles counts its tiles.
-    uint32_t AddCachedTile(const FTileData& Data)
-    {
-        uint64_t Ref = 0;
-        const uint32_t Status = Natives::dtNavMesh_addTile(TileCache.DetourNavMesh, Data->data(), static_cast<int32_t>(Data->size()), 0, 0, &Ref);
-        if (!(Status & Detour::Failure))
+        if (bSameAgent && !OutAgentNavData)
         {
-            TileCache.InMesh[Data->data()] = Data;
-            ++*reinterpret_cast<int32_t*>(TileCache.Generator + Natives::FRecastNavMeshGenerator_NumActiveTiles);
-        }
-        return Status;
-    }
-
-    // A wrong-magic or wrong-version tile means the cached data isn't this build's Detour's: the cache is dropped.
-    void OnCachedTileRefused(uint32_t Status)
-    {
-        ++TileCache.AddFailures;
-        if (Status & (Detour::WrongMagic | Detour::WrongVersion))
-        {
-            Log::Warning(L"Battle Royale navigation: dtNavMesh::addTile refused a cached tile (status 0x{:X}): the navmesh cache is dropped and starts over", Status);
-            TileCache.Base.clear();
-            TileCache.Unwritten.clear();
-            TileCache.PreloadQueue.Reset();
-            TileCache.bWriteFresh = true;
+            OutAgentNavData = NavData;
         }
     }
+    return nullptr;
+}
 
-    // Puts every layer of Layers into the navmesh; false when one was refused.
-    bool AddCachedTiles(const FTileLayers& Layers)
+// A navmesh's tile jobs, set before its generator is made.
+static void UseTileGenerationSettings(ANavigationData* NavData)
+{
+    // Each tile's geometry gathered on the game thread as its job is made (FRecastTileGenerator::Setup's GatherGeometry,
+    // the engine's default), the build itself still on a worker thread, a few jobs at once. FortNavMesh gathers it on the tile
+    // jobs' worker threads (bDoFullyAsyncNavDataGathering), and with lazy gathering a landscape component's slice for a
+    // tile is written into the component's one shared FNavigationRelevantData (3.1's DoAsyncGeometryGathering 0x1E3F3B0:
+    // GatherGeometrySlice, StoreCollisionCache appending to its CollisionData, then emptying it). Two jobs over the same
+    // component (any two neighbouring tiles) race on it: the second append breaks the first's header, and
+    // FNavigationRelevantData::IsCollisionDataValid (0x1E1D190) logs "NavOctree element has corrupted collision data!
+    // Owner:LandscapeHeightfieldCollisionComponent_N Bounds:IsValid=false" (402 times in one 3.1 match) and the tile is
+    // built without the ground. A tile emptied by the other job before its append loses the ground without the error.
+    if (ARecastNavMesh::HasTileGenerationSettings())
     {
-        bool bAdded = true;
+        ARecastNavMesh* RecastNavMesh = reinterpret_cast<ARecastNavMesh*>(NavData);
+        const bool bWasAsync = RecastNavMesh->bDoFullyAsyncNavDataGathering;
+        const int32_t WasJobs = RecastNavMesh->MaxSimultaneousTileGenerationJobsCount;
+        RecastNavMesh->bDoFullyAsyncNavDataGathering = false;
+        RecastNavMesh->MaxSimultaneousTileGenerationJobsCount = std::clamp(WasJobs, 1, MaxTileGenerationJobs);
+        Log::Info(L"Battle Royale navigation: {} gathers tile geometry on the game thread (was {}), {} tile jobs at once (was {})", *NameOf(NavData),
+            bWasAsync ? L"on the jobs' threads" : L"on the game thread", static_cast<int32_t>(RecastNavMesh->MaxSimultaneousTileGenerationJobsCount), WasJobs);
+    }
+    else
+    {
+        Log::Warning(L"Battle Royale navigation: {} has no tile generation settings; its landscape tiles may be built without the ground", *NameOf(NavData));
+    }
+}
+
+static bool HasTileAt(const uint8_t* NavMesh, uint64_t Key)
+{
+    bool bAny = false;
+    ForEachTileAt(NavMesh, TileKeyX(Key), TileKeyY(Key), [&bAny](int32_t, const uint8_t*, int32_t) { bAny = true; });
+    return bAny;
+}
+
+static TArray<FTileCoord>& ActiveTilesOf(uint8_t* Generator)
+{
+    return *reinterpret_cast<TArray<FTileCoord>*>(Generator + Natives::FRecastNavMeshGenerator_ActiveTiles);
+}
+
+// dtNavMesh::addTile with Core's data (flags 0: Core keeps it), counted as AddGeneratedTiles counts its tiles.
+static uint32_t AddCachedTile(const FTileData& Data)
+{
+    uint64_t Ref = 0;
+    const uint32_t Status = Natives::dtNavMesh_addTile(TileCache.DetourNavMesh, Data->data(), static_cast<int32_t>(Data->size()), 0, 0, &Ref);
+    if (!(Status & Detour::Failure))
+    {
+        TileCache.InMesh[Data->data()] = Data;
+        ++*reinterpret_cast<int32_t*>(TileCache.Generator + Natives::FRecastNavMeshGenerator_NumActiveTiles);
+    }
+    return Status;
+}
+
+// A wrong-magic or wrong-version tile means the cached data isn't this build's Detour's: the cache is dropped.
+static void OnCachedTileRefused(uint32_t Status)
+{
+    ++TileCache.AddFailures;
+    if (Status & (Detour::WrongMagic | Detour::WrongVersion))
+    {
+        Log::Warning(L"Battle Royale navigation: dtNavMesh::addTile refused a cached tile (status 0x{:X}): the navmesh cache is dropped and starts over", Status);
+        TileCache.Base.clear();
+        TileCache.Unwritten.clear();
+        TileCache.PreloadQueue.Reset();
+        TileCache.bWriteFresh = true;
+    }
+}
+
+// Puts every layer of Layers into the navmesh; false when one was refused.
+static bool AddCachedTiles(const FTileLayers& Layers)
+{
+    bool bAdded = true;
+    for (const FTileLayer& Layer : Layers)
+    {
+        const uint32_t Status = AddCachedTile(Layer.Data);
+        if (Status & Detour::Failure)
+        {
+            OnCachedTileRefused(Status);
+            bAdded = false;
+        }
+    }
+    return bAdded;
+}
+
+static const FTileLayers* CachedTile(uint64_t Key)
+{
+    const auto Latest = TileCache.Latest.find(Key);
+    if (Latest != TileCache.Latest.end())
+    {
+        return &Latest->second;
+    }
+    const auto Base = TileCache.Base.find(Key);
+    return Base != TileCache.Base.end() ? &Base->second : nullptr;
+}
+
+// Tile coordinates under an unreal box (Recast's x is -X, its z is -Y).
+static void MarkDirtyTiles(const FBox& Area)
+{
+    const FTileCacheParams& Params = TileCache.Params;
+    const int32_t MinX = static_cast<int32_t>(std::floor((-Area.Max.X - Params.Orig[0]) / Params.TileWidth));
+    const int32_t MaxX = static_cast<int32_t>(std::floor((-Area.Min.X - Params.Orig[0]) / Params.TileWidth));
+    const int32_t MinY = static_cast<int32_t>(std::floor((-Area.Max.Y - Params.Orig[2]) / Params.TileHeight));
+    const int32_t MaxY = static_cast<int32_t>(std::floor((-Area.Min.Y - Params.Orig[2]) / Params.TileHeight));
+    for (int32_t X = MinX; X <= MaxX && MaxX - MinX < 64; ++X)
+    {
+        for (int32_t Y = MinY; Y <= MaxY && MaxY - MinY < 64; ++Y)
+        {
+            TileCache.Changed.insert(TileKey(X, Y));
+            TileCache.Touched.insert(TileKey(X, Y));
+        }
+    }
+}
+
+// Looks at the tiles at Key. Tile data that isn't Core's is the engine's new tile there: saved when nobody cached the
+// tile and no structure changed it this match, else kept as this match's version. bActive: Key is in ActiveTiles,
+// where the engine removes a tile only when its rebuild left no navmesh.
+static void InspectTile(uint64_t Key, bool bActive)
+{
+    struct FPresentTile
+    {
+        int32_t Layer;
+        const uint8_t* Data;
+        int32_t Size;
+    };
+    // Reused: thousands of tiles are looked at each time, nearly all unchanged.
+    static TArray<FPresentTile> Tiles;
+    static std::vector<const void*> Present;
+    Tiles.Reset();
+    Present.clear();
+    ForEachTileAt(TileCache.DetourNavMesh, TileKeyX(Key), TileKeyY(Key), [](int32_t Layer, const uint8_t* Data, int32_t Size)
+    {
+        Tiles.Add({ Layer, Data, Size });
+        Present.push_back(Data);
+    });
+    std::sort(Present.begin(), Present.end());
+    const auto SeenIt = TileCache.Seen.find(Key);
+    if (SeenIt == TileCache.Seen.end() ? Present.empty() : SeenIt->second == Present)
+    {
+        return;
+    }
+    std::vector<const void*>& Previous = SeenIt == TileCache.Seen.end() ? TileCache.Seen[Key] : SeenIt->second;
+    FTileLayers Layers;
+    bool bEngineBuilt = false;
+    for (const FPresentTile& Tile : Tiles)
+    {
+        if (TileCache.InMesh.contains(Tile.Data))
+        {
+            continue;
+        }
+        bEngineBuilt = true;
+        if (Tile.Data && Tile.Size >= 4 && static_cast<uint32_t>(Tile.Size) <= MaxTileDataSize && *reinterpret_cast<const uint32_t*>(Tile.Data) == Detour::NavMeshMagic)
+        {
+            Layers.push_back({ Tile.Layer, std::make_shared<std::vector<uint8_t>>(Tile.Data, Tile.Data + Tile.Size) });
+        }
+    }
+    // Core's data the engine removed (a rebuild replaced it, or RemoveTiles) is out of the navmesh.
+    for (const void* Data : Previous)
+    {
+        if (!std::binary_search(Present.begin(), Present.end(), Data))
+        {
+            TileCache.InMesh.erase(Data);
+        }
+    }
+    const bool bHadTiles = !Previous.empty();
+    Previous = Present;
+    if (!bEngineBuilt)
+    {
+        if (Previous.empty() && bHadTiles && bActive)
+        {
+            // Rebuilt to nothing (an active tile is only removed by its rebuild).
+            TileCache.Latest[Key] = FTileLayers();
+            TileCache.Changed.erase(Key);
+        }
+        return;
+    }
+    TileCache.Changed.erase(Key);
+    if (const auto Waiting = TileCache.WaitingSince.find(Key); Waiting != TileCache.WaitingSince.end())
+    {
+        TileCache.EngineWaitMs += NowMs() - Waiting->second;
+        ++TileCache.EngineWaits;
+        TileCache.WaitingSince.erase(Waiting);
+    }
+    if (Layers.empty())
+    {
+        return;
+    }
+    // Layers Core put there that the engine's rebuild left are this match's version too (the data starts with its
+    // dtMeshHeader).
+    for (const void* Data : Previous)
+    {
+        const auto Ours = TileCache.InMesh.find(Data);
+        if (Ours != TileCache.InMesh.end())
+        {
+            Layers.push_back({ *reinterpret_cast<const int32_t*>(Ours->second->data() + Detour::HeaderLayer), Ours->second });
+        }
+    }
+    if (!TileCache.Base.contains(Key) && !TileCache.Touched.contains(Key) && !TileCache.bDisabled)
+    {
+        // A tile of the base map nobody cached: saved. The file gets its own copy (the navmesh changes the links in
+        // the data it holds).
+        FTileLayers Copy;
         for (const FTileLayer& Layer : Layers)
         {
-            const uint32_t Status = AddCachedTile(Layer.Data);
-            if (Status & Detour::Failure)
-            {
-                OnCachedTileRefused(Status);
-                bAdded = false;
-            }
+            Copy.push_back({ Layer.Layer, std::make_shared<std::vector<uint8_t>>(*Layer.Data) });
         }
-        return bAdded;
+        TileCache.Base[Key] = std::move(Layers);
+        TileCache.Unwritten.emplace_back(Key, std::move(Copy));
+        TileCache.Latest.erase(Key);
+        ++TileCache.TilesSaved;
     }
-
-    const FTileLayers* CachedTile(uint64_t Key)
+    else
     {
-        const auto Latest = TileCache.Latest.find(Key);
-        if (Latest != TileCache.Latest.end())
-        {
-            return &Latest->second;
-        }
-        const auto Base = TileCache.Base.find(Key);
-        return Base != TileCache.Base.end() ? &Base->second : nullptr;
+        TileCache.Latest[Key] = std::move(Layers);
+        ++TileCache.TilesRebuilt;
     }
+}
 
-    // Tile coordinates under an unreal box (Recast's x is -X, its z is -Y).
-    void MarkDirtyTiles(const FBox& Area)
+// The cached tiles within reach of each bot (the generation radius and a tile, inside the removal radius) are put in
+// the navmesh if they aren't there and added to ActiveTiles, ahead of UpdateActiveTiles: it finds them active and
+// doesn't rebuild them. Tiles a structure changed are left out, so the engine builds them for the bot.
+static void KeepCachedTilesActiveAround(const FVector& Location, std::unordered_set<uint64_t>& Active, int32_t& Budget)
+{
+    const FTileCacheParams& Params = TileCache.Params;
+    const float Reach = (std::min)(InvokerGenerationRadius + Params.TileWidth, InvokerRemovalRadius - Params.TileWidth);
+    const int32_t Span = static_cast<int32_t>(std::ceil(Reach / Params.TileWidth)) + 1;
+    TArray<FTileCoord>& ActiveTiles = ActiveTilesOf(TileCache.Generator);
+    const float RecastX = -Location.X - Params.Orig[0];
+    const float RecastZ = -Location.Y - Params.Orig[2];
+    const int32_t CenterX = static_cast<int32_t>(std::floor(RecastX / Params.TileWidth));
+    const int32_t CenterY = static_cast<int32_t>(std::floor(RecastZ / Params.TileHeight));
+    for (int32_t X = CenterX - Span; X <= CenterX + Span; ++X)
     {
-        const FTileCacheParams& Params = TileCache.Params;
-        const int32_t MinX = static_cast<int32_t>(std::floor((-Area.Max.X - Params.Orig[0]) / Params.TileWidth));
-        const int32_t MaxX = static_cast<int32_t>(std::floor((-Area.Min.X - Params.Orig[0]) / Params.TileWidth));
-        const int32_t MinY = static_cast<int32_t>(std::floor((-Area.Max.Y - Params.Orig[2]) / Params.TileHeight));
-        const int32_t MaxY = static_cast<int32_t>(std::floor((-Area.Min.Y - Params.Orig[2]) / Params.TileHeight));
-        for (int32_t X = MinX; X <= MaxX && MaxX - MinX < 64; ++X)
+        for (int32_t Y = CenterY - Span; Y <= CenterY + Span; ++Y)
         {
-            for (int32_t Y = MinY; Y <= MaxY && MaxY - MinY < 64; ++Y)
-            {
-                TileCache.Changed.insert(TileKey(X, Y));
-                TileCache.Touched.insert(TileKey(X, Y));
-            }
-        }
-    }
-
-    // Looks at the tiles at Key. Tile data that isn't Core's is the engine's new tile there: saved when nobody cached the
-    // tile and no structure changed it this match, else kept as this match's version. bActive: Key is in ActiveTiles,
-    // where the engine removes a tile only when its rebuild left no navmesh.
-    void InspectTile(uint64_t Key, bool bActive)
-    {
-        struct FPresentTile
-        {
-            int32_t Layer;
-            const uint8_t* Data;
-            int32_t Size;
-        };
-        // Reused: thousands of tiles are looked at each time, nearly all unchanged.
-        static TArray<FPresentTile> Tiles;
-        static std::vector<const void*> Present;
-        Tiles.Reset();
-        Present.clear();
-        ForEachTileAt(TileCache.DetourNavMesh, TileKeyX(Key), TileKeyY(Key), [](int32_t Layer, const uint8_t* Data, int32_t Size)
-        {
-            Tiles.Add({ Layer, Data, Size });
-            Present.push_back(Data);
-        });
-        std::sort(Present.begin(), Present.end());
-        const auto SeenIt = TileCache.Seen.find(Key);
-        if (SeenIt == TileCache.Seen.end() ? Present.empty() : SeenIt->second == Present)
-        {
-            return;
-        }
-        std::vector<const void*>& Previous = SeenIt == TileCache.Seen.end() ? TileCache.Seen[Key] : SeenIt->second;
-        FTileLayers Layers;
-        bool bEngineBuilt = false;
-        for (const FPresentTile& Tile : Tiles)
-        {
-            if (TileCache.InMesh.contains(Tile.Data))
+            const float DX = (static_cast<float>(X) + 0.5f) * Params.TileWidth - RecastX;
+            const float DY = (static_cast<float>(Y) + 0.5f) * Params.TileHeight - RecastZ;
+            const uint64_t Key = TileKey(X, Y);
+            if (DX * DX + DY * DY > Reach * Reach || Active.contains(Key) || TileCache.Changed.contains(Key))
             {
                 continue;
             }
-            bEngineBuilt = true;
-            if (Tile.Data && Tile.Size >= 4 && static_cast<uint32_t>(Tile.Size) <= MaxTileDataSize && *reinterpret_cast<const uint32_t*>(Tile.Data) == Detour::NavMeshMagic)
-            {
-                Layers.push_back({ Tile.Layer, std::make_shared<std::vector<uint8_t>>(Tile.Data, Tile.Data + Tile.Size) });
-            }
-        }
-        // Core's data the engine removed (a rebuild replaced it, or RemoveTiles) is out of the navmesh.
-        for (const void* Data : Previous)
-        {
-            if (!std::binary_search(Present.begin(), Present.end(), Data))
-            {
-                TileCache.InMesh.erase(Data);
-            }
-        }
-        const bool bHadTiles = !Previous.empty();
-        Previous = Present;
-        if (!bEngineBuilt)
-        {
-            if (Previous.empty() && bHadTiles && bActive)
-            {
-                // Rebuilt to nothing (an active tile is only removed by its rebuild).
-                TileCache.Latest[Key] = FTileLayers();
-                TileCache.Changed.erase(Key);
-            }
-            return;
-        }
-        TileCache.Changed.erase(Key);
-        if (const auto Waiting = TileCache.WaitingSince.find(Key); Waiting != TileCache.WaitingSince.end())
-        {
-            TileCache.EngineWaitMs += NowMs() - Waiting->second;
-            ++TileCache.EngineWaits;
-            TileCache.WaitingSince.erase(Waiting);
-        }
-        if (Layers.empty())
-        {
-            return;
-        }
-        // Layers Core put there that the engine's rebuild left are this match's version too (the data starts with its
-        // dtMeshHeader).
-        for (const void* Data : Previous)
-        {
-            const auto Ours = TileCache.InMesh.find(Data);
-            if (Ours != TileCache.InMesh.end())
-            {
-                Layers.push_back({ *reinterpret_cast<const int32_t*>(Ours->second->data() + Detour::HeaderLayer), Ours->second });
-            }
-        }
-        if (!TileCache.Base.contains(Key) && !TileCache.Touched.contains(Key) && !TileCache.bDisabled)
-        {
-            // A tile of the base map nobody cached: saved. The file gets its own copy (the navmesh changes the links in
-            // the data it holds).
-            FTileLayers Copy;
-            for (const FTileLayer& Layer : Layers)
-            {
-                Copy.push_back({ Layer.Layer, std::make_shared<std::vector<uint8_t>>(*Layer.Data) });
-            }
-            TileCache.Base[Key] = std::move(Layers);
-            TileCache.Unwritten.emplace_back(Key, std::move(Copy));
-            TileCache.Latest.erase(Key);
-            ++TileCache.TilesSaved;
-        }
-        else
-        {
-            TileCache.Latest[Key] = std::move(Layers);
-            ++TileCache.TilesRebuilt;
-        }
-    }
-
-    // The cached tiles within reach of each bot (the generation radius and a tile, inside the removal radius) are put in
-    // the navmesh if they aren't there and added to ActiveTiles, ahead of UpdateActiveTiles: it finds them active and
-    // doesn't rebuild them. Tiles a structure changed are left out, so the engine builds them for the bot.
-    void KeepCachedTilesActiveAround(const FVector& Location, std::unordered_set<uint64_t>& Active, int32_t& Budget)
-    {
-        const FTileCacheParams& Params = TileCache.Params;
-        const float Reach = (std::min)(InvokerGenerationRadius + Params.TileWidth, InvokerRemovalRadius - Params.TileWidth);
-        const int32_t Span = static_cast<int32_t>(std::ceil(Reach / Params.TileWidth)) + 1;
-        TArray<FTileCoord>& ActiveTiles = ActiveTilesOf(TileCache.Generator);
-        const float RecastX = -Location.X - Params.Orig[0];
-        const float RecastZ = -Location.Y - Params.Orig[2];
-        const int32_t CenterX = static_cast<int32_t>(std::floor(RecastX / Params.TileWidth));
-        const int32_t CenterY = static_cast<int32_t>(std::floor(RecastZ / Params.TileHeight));
-        for (int32_t X = CenterX - Span; X <= CenterX + Span; ++X)
-        {
-            for (int32_t Y = CenterY - Span; Y <= CenterY + Span; ++Y)
-            {
-                const float DX = (static_cast<float>(X) + 0.5f) * Params.TileWidth - RecastX;
-                const float DY = (static_cast<float>(Y) + 0.5f) * Params.TileHeight - RecastZ;
-                const uint64_t Key = TileKey(X, Y);
-                if (DX * DX + DY * DY > Reach * Reach || Active.contains(Key) || TileCache.Changed.contains(Key))
-                {
-                    continue;
-                }
-                const FTileLayers* Cached = CachedTile(Key);
-                if (!Cached)
-                {
-                    continue;
-                }
-                if (!Cached->empty() && !HasTileAt(TileCache.DetourNavMesh, Key))
-                {
-                    if (Budget-- <= 0 || !AddCachedTiles(*Cached))
-                    {
-                        continue;
-                    }
-                    ++TileCache.TilesRestored;
-                }
-                ActiveTiles.Add(FTileCoord{ X, Y });
-                Active.insert(Key);
-                TileCache.KeptActive.insert(Key);
-            }
-        }
-    }
-
-    // The tile cache can work on this match's navmesh (its generator and dtNavMesh found, the cache's file read).
-    bool IsTileCacheRunning()
-    {
-        return !TileCache.bDisabled && TileCache.bRead && TileCache.bParamsKnown && TileCache.DetourNavMesh && TileCache.Generator;
-    }
-
-    void KeepCachedTilesActive(std::unordered_set<uint64_t>& Active)
-    {
-        int32_t Budget = TileCacheAddsPerScan;
-        TileCache.Invokers.RemoveAll([](const FWeakObjectPtr& Invoker) { return !Invoker.Get(); });
-        for (const FWeakObjectPtr& Invoker : TileCache.Invokers)
-        {
-            const AActor* Actor = reinterpret_cast<const AActor*>(Invoker.Get());
-            KeepCachedTilesActiveAround(Actor ? Actor->GetTransform().GetLocation() : FVector(), Active, Budget);
-        }
-    }
-
-    // A new invoker's cached tiles, made active at once: the navigation system's next UpdateInvokers would otherwise find
-    // them new and rebuild them all (a bot landing).
-    void KeepCachedTilesActiveForNewInvoker(const AActor* Invoker)
-    {
-        if (!Invoker || !IsTileCacheRunning())
-        {
-            return;
-        }
-        std::unordered_set<uint64_t> Active;
-        for (const FTileCoord& Coord : ActiveTilesOf(TileCache.Generator))
-        {
-            Active.insert(TileKey(Coord.X, Coord.Y));
-        }
-        int32_t Budget = TileCacheAddsPerScan;
-        KeepCachedTilesActiveAround(Invoker->GetTransform().GetLocation(), Active, Budget);
-    }
-
-    // Every TileCacheScanIntervalMs: the engine's new tiles in ActiveTiles, the tiles that left it (put back if the
-    // engine removed them), and the bots' cached tiles kept active.
-    void ScanTiles(double Now)
-    {
-        std::unordered_set<uint64_t> Active;
-        for (const FTileCoord& Coord : ActiveTilesOf(TileCache.Generator))
-        {
-            const uint64_t Key = TileKey(Coord.X, Coord.Y);
-            if (Active.insert(Key).second)
-            {
-                if (!TileCache.LastActive.contains(Key) && !HasTileAt(TileCache.DetourNavMesh, Key))
-                {
-                    TileCache.WaitingSince.try_emplace(Key, Now);
-                }
-                InspectTile(Key, true);
-            }
-        }
-        for (const uint64_t Key : TileCache.LastActive)
-        {
-            if (!Active.contains(Key))
-            {
-                TileCache.LeftActive[Key] = Now + TileCacheLeftActiveWatchMs;
-                TileCache.WaitingSince.erase(Key);
-            }
-        }
-        for (auto It = TileCache.LeftActive.begin(); It != TileCache.LeftActive.end();)
-        {
-            const uint64_t Key = It->first;
-            if (Active.contains(Key))
-            {
-                It = TileCache.LeftActive.erase(It);
-                continue;
-            }
-            InspectTile(Key, false);
-            // RemoveTiles took it out (its bot went beyond the removal radius): put back, so the island keeps it.
             const FTileLayers* Cached = CachedTile(Key);
-            if (Cached && !Cached->empty() && !HasTileAt(TileCache.DetourNavMesh, Key) && AddCachedTiles(*Cached))
+            if (!Cached)
             {
+                continue;
+            }
+            if (!Cached->empty() && !HasTileAt(TileCache.DetourNavMesh, Key))
+            {
+                if (Budget-- <= 0 || !AddCachedTiles(*Cached))
+                {
+                    continue;
+                }
                 ++TileCache.TilesRestored;
             }
-            It = Now > It->second ? TileCache.LeftActive.erase(It) : std::next(It);
+            ActiveTiles.Add(FTileCoord{ X, Y });
+            Active.insert(Key);
+            TileCache.KeptActive.insert(Key);
         }
-        KeepCachedTilesActive(Active);
-        TileCache.LastActive = std::move(Active);
     }
+}
 
-    void FlushTileCache(bool bNow)
+// The tile cache can work on this match's navmesh (its generator and dtNavMesh found, the cache's file read).
+static bool IsTileCacheRunning()
+{
+    return !TileCache.bDisabled && TileCache.bRead && TileCache.bParamsKnown && TileCache.DetourNavMesh && TileCache.Generator;
+}
+
+static void KeepCachedTilesActive(std::unordered_set<uint64_t>& Active)
+{
+    int32_t Budget = TileCacheAddsPerScan;
+    TileCache.Invokers.RemoveAll([](const FWeakObjectPtr& Invoker) { return !Invoker.Get(); });
+    for (const FWeakObjectPtr& Invoker : TileCache.Invokers)
     {
-        if (TileCache.Unwritten.empty() || !TileCache.bRead || !TileCache.bParamsKnown || TileCache.Path.empty()
-            || (!bNow && TileCache.Unwritten.size() < TileCacheWriteBatch && NowMs() - TileCache.LastWrite < TileCacheWriteIntervalMs))
+        const AActor* Actor = reinterpret_cast<const AActor*>(Invoker.Get());
+        KeepCachedTilesActiveAround(Actor ? Actor->GetTransform().GetLocation() : FVector(), Active, Budget);
+    }
+}
+
+// A new invoker's cached tiles, made active at once: the navigation system's next UpdateInvokers would otherwise find
+// them new and rebuild them all (a bot landing).
+static void KeepCachedTilesActiveForNewInvoker(const AActor* Invoker)
+{
+    if (!Invoker || !IsTileCacheRunning())
+    {
+        return;
+    }
+    std::unordered_set<uint64_t> Active;
+    for (const FTileCoord& Coord : ActiveTilesOf(TileCache.Generator))
+    {
+        Active.insert(TileKey(Coord.X, Coord.Y));
+    }
+    int32_t Budget = TileCacheAddsPerScan;
+    KeepCachedTilesActiveAround(Invoker->GetTransform().GetLocation(), Active, Budget);
+}
+
+// Every TileCacheScanIntervalMs: the engine's new tiles in ActiveTiles, the tiles that left it (put back if the
+// engine removed them), and the bots' cached tiles kept active.
+static void ScanTiles(double Now)
+{
+    std::unordered_set<uint64_t> Active;
+    for (const FTileCoord& Coord : ActiveTilesOf(TileCache.Generator))
+    {
+        const uint64_t Key = TileKey(Coord.X, Coord.Y);
+        if (Active.insert(Key).second)
         {
-            return;
+            if (!TileCache.LastActive.contains(Key) && !HasTileAt(TileCache.DetourNavMesh, Key))
+            {
+                TileCache.WaitingSince.try_emplace(Key, Now);
+            }
+            InspectTile(Key, true);
         }
-        auto Tiles = std::make_shared<std::vector<std::pair<uint64_t, FTileLayers>>>(std::move(TileCache.Unwritten));
-        TileCache.Unwritten.clear();
-        TileCache.LastWrite = NowMs();
-        FTileCacheWorker::Enqueue([Path = TileCache.Path, Key = TileCache.Key, Params = TileCache.Params, bFresh = TileCache.bWriteFresh, Tiles]
-        {
-            WriteTileCache(Path, Key, Params, bFresh, *Tiles);
-        });
-        TileCache.bWriteFresh = false;
     }
-
-    // The match is over: its navmesh goes with its world. The tiles stay for the next match.
-    void ResetTileCacheForNewMatch()
+    for (const uint64_t Key : TileCache.LastActive)
     {
-        FlushTileCache(true);
-        TileCache.Retired.Reset();
+        if (!Active.contains(Key))
+        {
+            TileCache.LeftActive[Key] = Now + TileCacheLeftActiveWatchMs;
+            TileCache.WaitingSince.erase(Key);
+        }
+    }
+    for (auto It = TileCache.LeftActive.begin(); It != TileCache.LeftActive.end();)
+    {
+        const uint64_t Key = It->first;
+        if (Active.contains(Key))
+        {
+            It = TileCache.LeftActive.erase(It);
+            continue;
+        }
+        InspectTile(Key, false);
+        // RemoveTiles took it out (its bot went beyond the removal radius): put back, so the island keeps it.
+        const FTileLayers* Cached = CachedTile(Key);
+        if (Cached && !Cached->empty() && !HasTileAt(TileCache.DetourNavMesh, Key) && AddCachedTiles(*Cached))
+        {
+            ++TileCache.TilesRestored;
+        }
+        It = Now > It->second ? TileCache.LeftActive.erase(It) : std::next(It);
+    }
+    KeepCachedTilesActive(Active);
+    TileCache.LastActive = std::move(Active);
+}
+
+static void FlushTileCache(bool bNow)
+{
+    if (TileCache.Unwritten.empty() || !TileCache.bRead || !TileCache.bParamsKnown || TileCache.Path.empty()
+        || (!bNow && TileCache.Unwritten.size() < TileCacheWriteBatch && NowMs() - TileCache.LastWrite < TileCacheWriteIntervalMs))
+    {
+        return;
+    }
+    auto Tiles = std::make_shared<std::vector<std::pair<uint64_t, FTileLayers>>>(std::move(TileCache.Unwritten));
+    TileCache.Unwritten.clear();
+    TileCache.LastWrite = NowMs();
+    FTileCacheWorker::Enqueue([Path = TileCache.Path, Key = TileCache.Key, Params = TileCache.Params, bFresh = TileCache.bWriteFresh, Tiles]
+    {
+        WriteTileCache(Path, Key, Params, bFresh, *Tiles);
+    });
+    TileCache.bWriteFresh = false;
+}
+
+// The match is over: its navmesh goes with its world. The tiles stay for the next match.
+static void ResetTileCacheForNewMatch()
+{
+    FlushTileCache(true);
+    TileCache.Retired.Reset();
+    for (auto& [Data, Tile] : TileCache.InMesh)
+    {
+        TileCache.Retired.Add(std::move(Tile));
+    }
+    TileCache.InMesh.clear();
+    TileCache.bDisabled = false;
+    TileCache.NavData = nullptr;
+    TileCache.DetourNavMesh = nullptr;
+    TileCache.Generator = nullptr;
+    TileCache.GeneratorOffset = -1;
+    TileCache.bParamsKnown = false;
+    TileCache.Latest.clear();
+    TileCache.Changed.clear();
+    TileCache.Touched.clear();
+    TileCache.PendingDirtyAreas.Reset();
+    TileCache.Seen.clear();
+    TileCache.LastActive.clear();
+    TileCache.LeftActive.clear();
+    TileCache.Invokers.Reset();
+    TileCache.PreloadQueue.Reset();
+    TileCache.PreloadNext = 0;
+    TileCache.bPreloadStarted = false;
+    TileCache.bPreloadDone = false;
+    TileCache.PreloadAddMs = 0.0;
+    TileCache.PreloadFrames = 0;
+    TileCache.PreloadAdded = 0;
+    TileCache.PreloadFailed = 0;
+    TileCache.NextScan = 0.0;
+    TileCache.NextSummary = 0.0;
+    TileCache.TilesSaved = 0;
+    TileCache.TilesRebuilt = 0;
+    TileCache.TilesRestored = 0;
+    TileCache.KeptActive.clear();
+    TileCache.AddFailures = 0;
+    TileCache.WaitingSince.clear();
+    TileCache.EngineWaitMs = 0.0;
+    TileCache.EngineWaits = 0;
+}
+
+// The match's navmesh has its key: the file is read on the worker (once per process and key).
+static void StartTileCache(UWorld* World, ANavigationData* NavData)
+{
+    ARecastNavMesh* RecastNavMesh = reinterpret_cast<ARecastNavMesh*>(NavData);
+    TileCache.NavData = NavData;
+    if (!Finder::ResolveRecastNavMeshLive() || !ARecastNavMesh::HasTileSettings())
+    {
+        TileCache.bDisabled = true;
+        Log::Warning(L"Battle Royale navigation: no navmesh cache on this build (addTile {}, tile settings {}); every tile is built", Natives::dtNavMesh_addTile != nullptr, ARecastNavMesh::HasTileSettings());
+        return;
+    }
+    FTileCacheKey Key;
+    // The build's changelist from its version string (FApp's): the first copy with "-CL-", since from 5.0 the first
+    // is the bare branch name ("++Fortnite+Release-5.0").
+    Key.Changelist = Packed::Changelist();
+    Key.Map = NameOf(reinterpret_cast<UObject*>(World)).ToStdString();
+    Key.AgentRadius = RecastNavMesh->AgentRadius;
+    Key.AgentHeight = RecastNavMesh->AgentHeight;
+    Key.TileSizeUU = RecastNavMesh->TileSizeUU;
+    Key.CellSize = RecastNavMesh->CellSize;
+    Key.CellHeight = RecastNavMesh->CellHeight;
+    if (Key.Changelist == 0)
+    {
+        TileCache.bDisabled = true;
+        Log::Warning(L"Battle Royale navigation: the build's changelist isn't known, so no navmesh cache; every tile is built");
+        return;
+    }
+    if (TileCache.bHasKey && TileCache.Key == Key)
+    {
+        Log::Info(L"Battle Royale navigation: navmesh cache {} has {} tiles in memory", TileCache.Path, TileCache.Base.size());
+        return;
+    }
+    TileCache.Key = Key;
+    TileCache.bHasKey = true;
+    TileCache.Path = TileCachePath(Key);
+    TileCache.bRead = false;
+    TileCache.bFileParamsKnown = false;
+    TileCache.bWriteFresh = true;
+    TileCache.Base.clear();
+    TileCache.Unwritten.clear();
+    if (TileCache.Path.empty())
+    {
+        TileCache.bDisabled = true;
+        Log::Warning(L"Battle Royale navigation: Core.dll's folder isn't known, so no navmesh cache");
+        return;
+    }
+    Log::Info(L"Battle Royale navigation: navmesh cache {} (CL {}, {}, agent radius {:.0f} height {:.0f}, tile {:.0f}, cell {:.1f} x {:.1f}), reading it", TileCache.Path, Key.Changelist, Key.Map,
+        Key.AgentRadius, Key.AgentHeight, Key.TileSizeUU, Key.CellSize, Key.CellHeight);
+    auto Read = std::make_shared<FTileCacheRead>();
+    TileCache.PendingRead = Read;
+    FTileCacheWorker::Enqueue([Path = TileCache.Path, Key, Read]
+    {
+        ReadTileCache(Path, Key, *Read);
+        Read->bDone = true;
+    });
+}
+
+// The worker's read, taken in on the game thread.
+static void TakeTileCacheRead()
+{
+    if (!TileCache.PendingRead || !TileCache.PendingRead->bDone)
+    {
+        return;
+    }
+    const std::shared_ptr<FTileCacheRead> Read = std::move(TileCache.PendingRead);
+    TileCache.bRead = true;
+    if (!Read->bFound)
+    {
+        Log::Info(L"Battle Royale navigation: no navmesh cache yet: this match's tiles are built and saved");
+        return;
+    }
+    if (!Read->bMatches)
+    {
+        Log::Warning(L"Battle Royale navigation: the navmesh cache is ignored and started over: {}", Read->Problem);
+        return;
+    }
+    TileCache.bWriteFresh = false;
+    TileCache.bFileParamsKnown = true;
+    TileCache.FileParams = Read->Params;
+    for (auto& [Key, Layers] : Read->Tiles)
+    {
+        TileCache.Base.try_emplace(Key, std::move(Layers));
+    }
+    Log::Info(L"Battle Royale navigation: navmesh cache read: {} tiles ({} layers, {:.1f} MB) in {:.0f} ms on a worker thread{}", TileCache.Base.size(), Read->Layers,
+        static_cast<double>(Read->Bytes) / (1024.0 * 1024.0), Read->Ms, Read->DroppedBytes ? *FString::Printf(L"; %lld bytes after the last whole tile were cut off", static_cast<int64_t>(Read->DroppedBytes)) : L"");
+}
+
+// The generator, found from the navmesh: ANavigationData's native pointer whose FRecastNavMeshGenerator's DestNavMesh is
+// this navmesh (NavDataGenerator, a TSharedPtr; 3.1 +0x3B0, which ARecastNavMesh::UpdateActiveTiles reads).
+static ptrdiff_t FindGeneratorOffset(ANavigationData* NavData)
+{
+    const uint8_t* Base = reinterpret_cast<const uint8_t*>(NavData);
+    for (ptrdiff_t Offset = 0x318; Offset < 0x5C8; Offset += sizeof(void*))
+    {
+        const uint8_t* Candidate = *reinterpret_cast<const uint8_t* const*>(Base + Offset);
+        if (Candidate && Finder::IsReadable(Candidate + Natives::FRecastNavMeshGenerator_DestNavMesh, sizeof(void*))
+            && *reinterpret_cast<ANavigationData* const*>(Candidate + Natives::FRecastNavMeshGenerator_DestNavMesh) == NavData
+            && Finder::IsReadable(Candidate + Natives::FRecastNavMeshGenerator_ActiveTiles, sizeof(TArray<FTileCoord>)))
+        {
+            return Offset;
+        }
+    }
+    return -1;
+}
+
+// Each frame once the navmesh is registered.
+static void TickTileCache(ARecastNavMesh* RecastNavMesh)
+{
+    if (TileCache.bDisabled || !RecastNavMesh)
+    {
+        return;
+    }
+    TakeTileCacheRead();
+    uint8_t* DetourNavMesh = static_cast<uint8_t*>(RecastNavMesh->GetRecastMesh());
+    // The generator is read through its pointer in the navmesh each frame (it can be made again, as the dtNavMesh).
+    uint8_t* Generator = TileCache.GeneratorOffset > 0 ? *reinterpret_cast<uint8_t* const*>(reinterpret_cast<const uint8_t*>(TileCache.NavData) + TileCache.GeneratorOffset) : nullptr;
+    if (!Generator || *reinterpret_cast<ANavigationData* const*>(Generator + Natives::FRecastNavMeshGenerator_DestNavMesh) != TileCache.NavData)
+    {
+        TileCache.GeneratorOffset = FindGeneratorOffset(TileCache.NavData);
+        Generator = TileCache.GeneratorOffset > 0 ? *reinterpret_cast<uint8_t* const*>(reinterpret_cast<const uint8_t*>(TileCache.NavData) + TileCache.GeneratorOffset) : nullptr;
+    }
+    TileCache.Generator = Generator;
+    if (!DetourNavMesh || !TileCache.Generator)
+    {
+        return;
+    }
+    if (DetourNavMesh != TileCache.DetourNavMesh)
+    {
+        // A new dtNavMesh (the generator made it again): none of Core's tiles are in it.
+        if (TileCache.DetourNavMesh)
+        {
+            Log::Warning(L"Battle Royale navigation: the navmesh's dtNavMesh was made again; the cached tiles are added again");
+        }
         for (auto& [Data, Tile] : TileCache.InMesh)
         {
             TileCache.Retired.Add(std::move(Tile));
         }
         TileCache.InMesh.clear();
-        TileCache.bDisabled = false;
-        TileCache.NavData = nullptr;
-        TileCache.DetourNavMesh = nullptr;
-        TileCache.Generator = nullptr;
-        TileCache.GeneratorOffset = -1;
-        TileCache.bParamsKnown = false;
-        TileCache.Latest.clear();
-        TileCache.Changed.clear();
-        TileCache.Touched.clear();
-        TileCache.PendingDirtyAreas.Reset();
         TileCache.Seen.clear();
         TileCache.LastActive.clear();
         TileCache.LeftActive.clear();
-        TileCache.Invokers.Reset();
-        TileCache.PreloadQueue.Reset();
-        TileCache.PreloadNext = 0;
+        TileCache.WaitingSince.clear();
         TileCache.bPreloadStarted = false;
         TileCache.bPreloadDone = false;
-        TileCache.PreloadAddMs = 0.0;
-        TileCache.PreloadFrames = 0;
-        TileCache.PreloadAdded = 0;
-        TileCache.PreloadFailed = 0;
-        TileCache.NextScan = 0.0;
-        TileCache.NextSummary = 0.0;
-        TileCache.TilesSaved = 0;
-        TileCache.TilesRebuilt = 0;
-        TileCache.TilesRestored = 0;
-        TileCache.KeptActive.clear();
-        TileCache.AddFailures = 0;
-        TileCache.WaitingSince.clear();
-        TileCache.EngineWaitMs = 0.0;
-        TileCache.EngineWaits = 0;
+        TileCache.DetourNavMesh = DetourNavMesh;
+        FTileCacheParams Params;
+        std::memcpy(Params.Orig, DetourNavMesh + Detour::NavMeshOrig, sizeof(Params.Orig));
+        Params.TileWidth = *reinterpret_cast<const float*>(DetourNavMesh + Detour::NavMeshTileWidth);
+        Params.TileHeight = *reinterpret_cast<const float*>(DetourNavMesh + Detour::NavMeshTileHeight);
+        // The generator's tile is a whole number of cells: FRecastNavMeshGenerator::Init sets the config's tileSize to
+        // TruncToInt(TileSizeUU / CellSize), and the dtNavMesh's tile width is tileSize * cs (3.5.1's FortNavMesh:
+        // 60 cells of 17, 1020, for a TileSizeUU of 1024; earlier builds' cells divide 1024).
+        const float TileSizeUU = static_cast<float>(RecastNavMesh->TileSizeUU);
+        const float CellSize = static_cast<float>(RecastNavMesh->CellSize);
+        const float GeneratorTileSize = CellSize > 0.0f ? std::trunc(TileSizeUU / CellSize) * CellSize : TileSizeUU;
+        if (std::fabs(Params.TileWidth - GeneratorTileSize) > 1.0f || std::fabs(Params.TileHeight - Params.TileWidth) > 1.0f)
+        {
+            // Not the dtNavMesh layout Core reads.
+            TileCache.bDisabled = true;
+            Log::Error(L"Battle Royale navigation: the dtNavMesh's tile size {:.0f} x {:.0f} isn't the navmesh's {:.0f} ({:.0f} in {:.1f} cells): no navmesh cache",
+                Params.TileWidth, Params.TileHeight, GeneratorTileSize, TileSizeUU, CellSize);
+            return;
+        }
+        TileCache.Params = Params;
+        TileCache.bParamsKnown = true;
+        for (const FBox& Area : TileCache.PendingDirtyAreas)
+        {
+            MarkDirtyTiles(Area);
+        }
+        TileCache.PendingDirtyAreas.Reset();
     }
-
-    // The match's navmesh has its key: the file is read on the worker (once per process and key).
-    void StartTileCache(UWorld* World, ANavigationData* NavData)
+    if (!TileCache.bRead)
     {
-        ARecastNavMesh* RecastNavMesh = reinterpret_cast<ARecastNavMesh*>(NavData);
-        TileCache.NavData = NavData;
-        if (!Finder::ResolveRecastNavMeshLive() || !ARecastNavMesh::HasTileSettings())
-        {
-            TileCache.bDisabled = true;
-            Log::Warning(L"Battle Royale navigation: no navmesh cache on this build (addTile {}, tile settings {}); every tile is built", Natives::dtNavMesh_addTile != nullptr, ARecastNavMesh::HasTileSettings());
-            return;
-        }
-        FTileCacheKey Key;
-        // The build's changelist from its version string (FApp's): the first copy with "-CL-", since from 5.0 the first
-        // is the bare branch name ("++Fortnite+Release-5.0").
-        Key.Changelist = Packed::Changelist();
-        Key.Map = NameOf(reinterpret_cast<UObject*>(World)).ToStdString();
-        Key.AgentRadius = RecastNavMesh->AgentRadius;
-        Key.AgentHeight = RecastNavMesh->AgentHeight;
-        Key.TileSizeUU = RecastNavMesh->TileSizeUU;
-        Key.CellSize = RecastNavMesh->CellSize;
-        Key.CellHeight = RecastNavMesh->CellHeight;
-        if (Key.Changelist == 0)
-        {
-            TileCache.bDisabled = true;
-            Log::Warning(L"Battle Royale navigation: the build's changelist isn't known, so no navmesh cache; every tile is built");
-            return;
-        }
-        if (TileCache.bHasKey && TileCache.Key == Key)
-        {
-            Log::Info(L"Battle Royale navigation: navmesh cache {} has {} tiles in memory", TileCache.Path, TileCache.Base.size());
-            return;
-        }
-        TileCache.Key = Key;
-        TileCache.bHasKey = true;
-        TileCache.Path = TileCachePath(Key);
-        TileCache.bRead = false;
+        return;
+    }
+    if (TileCache.bFileParamsKnown && !(TileCache.FileParams == TileCache.Params))
+    {
+        Log::Warning(L"Battle Royale navigation: the navmesh cache's origin ({:.0f}, {:.0f}, {:.0f}) and tiles {:.0f} aren't this navmesh's ({:.0f}, {:.0f}, {:.0f}) and {:.0f}: ignored and started over",
+            TileCache.FileParams.Orig[0], TileCache.FileParams.Orig[1], TileCache.FileParams.Orig[2], TileCache.FileParams.TileWidth, TileCache.Params.Orig[0], TileCache.Params.Orig[1], TileCache.Params.Orig[2], TileCache.Params.TileWidth);
         TileCache.bFileParamsKnown = false;
-        TileCache.bWriteFresh = true;
         TileCache.Base.clear();
         TileCache.Unwritten.clear();
-        if (TileCache.Path.empty())
+        TileCache.bWriteFresh = true;
+    }
+    const double Now = NowMs();
+
+    // Match start: every cached tile into the navmesh, a few hundred a frame.
+    if (!TileCache.bPreloadStarted)
+    {
+        TileCache.bPreloadStarted = true;
+        TileCache.PreloadStarted = Now;
+        TileCache.PreloadQueue.Reset();
+        TileCache.PreloadQueue.Reserve(static_cast<int32_t>(TileCache.Base.size()));
+        for (const auto& [Key, Layers] : TileCache.Base)
         {
-            TileCache.bDisabled = true;
-            Log::Warning(L"Battle Royale navigation: Core.dll's folder isn't known, so no navmesh cache");
-            return;
+            TileCache.PreloadQueue.Add(Key);
         }
-        Log::Info(L"Battle Royale navigation: navmesh cache {} (CL {}, {}, agent radius {:.0f} height {:.0f}, tile {:.0f}, cell {:.1f} x {:.1f}), reading it", TileCache.Path, Key.Changelist, Key.Map,
-            Key.AgentRadius, Key.AgentHeight, Key.TileSizeUU, Key.CellSize, Key.CellHeight);
-        auto Read = std::make_shared<FTileCacheRead>();
-        TileCache.PendingRead = Read;
-        FTileCacheWorker::Enqueue([Path = TileCache.Path, Key, Read]
+        TileCache.PreloadNext = 0;
+    }
+    if (!TileCache.bPreloadDone)
+    {
+        const double Started = NowMs();
+        ++TileCache.PreloadFrames;
+        for (int32_t Added = 0; Added < TileCachePreloadPerFrame && TileCache.PreloadNext < TileCache.PreloadQueue.Num(); ++TileCache.PreloadNext)
         {
-            ReadTileCache(Path, Key, *Read);
-            Read->bDone = true;
-        });
+            const uint64_t Key = TileCache.PreloadQueue[TileCache.PreloadNext];
+            const FTileLayers* Cached = CachedTile(Key);
+            if (!Cached || Cached->empty() || HasTileAt(DetourNavMesh, Key))
+            {
+                continue;
+            }
+            ++Added;
+            if (AddCachedTiles(*Cached))
+            {
+                ++TileCache.PreloadAdded;
+            }
+            else
+            {
+                ++TileCache.PreloadFailed;
+            }
+        }
+        TileCache.PreloadAddMs += NowMs() - Started;
+        if (TileCache.PreloadNext >= TileCache.PreloadQueue.Num())
+        {
+            TileCache.bPreloadDone = true;
+            TileCache.PreloadQueue.Empty();
+            Log::Info(L"Battle Royale navigation: {} cached tiles loaded in {:.0f} ms ({:.0f} ms adding, over {} frames){}", TileCache.PreloadAdded, Now - TileCache.PreloadStarted, TileCache.PreloadAddMs,
+                TileCache.PreloadFrames, TileCache.PreloadFailed ? *FString::Printf(L", %lld refused", static_cast<int64_t>(TileCache.PreloadFailed)) : L"");
+        }
     }
 
-    // The worker's read, taken in on the game thread.
-    void TakeTileCacheRead()
+    if (Now >= TileCache.NextScan)
     {
-        if (!TileCache.PendingRead || !TileCache.PendingRead->bDone)
-        {
-            return;
-        }
-        const std::shared_ptr<FTileCacheRead> Read = std::move(TileCache.PendingRead);
-        TileCache.bRead = true;
-        if (!Read->bFound)
-        {
-            Log::Info(L"Battle Royale navigation: no navmesh cache yet: this match's tiles are built and saved");
-            return;
-        }
-        if (!Read->bMatches)
-        {
-            Log::Warning(L"Battle Royale navigation: the navmesh cache is ignored and started over: {}", Read->Problem);
-            return;
-        }
-        TileCache.bWriteFresh = false;
-        TileCache.bFileParamsKnown = true;
-        TileCache.FileParams = Read->Params;
-        for (auto& [Key, Layers] : Read->Tiles)
-        {
-            TileCache.Base.try_emplace(Key, std::move(Layers));
-        }
-        Log::Info(L"Battle Royale navigation: navmesh cache read: {} tiles ({} layers, {:.1f} MB) in {:.0f} ms on a worker thread{}", TileCache.Base.size(), Read->Layers,
-            static_cast<double>(Read->Bytes) / (1024.0 * 1024.0), Read->Ms, Read->DroppedBytes ? *FString::Printf(L"; %lld bytes after the last whole tile were cut off", static_cast<int64_t>(Read->DroppedBytes)) : L"");
+        TileCache.NextScan = Now + TileCacheScanIntervalMs;
+        ScanTiles(Now);
     }
-
-    // The generator, found from the navmesh: ANavigationData's native pointer whose FRecastNavMeshGenerator's DestNavMesh is
-    // this navmesh (NavDataGenerator, a TSharedPtr; 3.1 +0x3B0, which ARecastNavMesh::UpdateActiveTiles reads).
-    ptrdiff_t FindGeneratorOffset(ANavigationData* NavData)
+    FlushTileCache(false);
+    if (Now >= TileCache.NextSummary)
     {
-        const uint8_t* Base = reinterpret_cast<const uint8_t*>(NavData);
-        for (ptrdiff_t Offset = 0x318; Offset < 0x5C8; Offset += sizeof(void*))
+        if (TileCache.NextSummary > 0.0 && (TileCache.TilesSaved || TileCache.TilesRebuilt || TileCache.TilesRestored))
         {
-            const uint8_t* Candidate = *reinterpret_cast<const uint8_t* const*>(Base + Offset);
-            if (Candidate && Finder::IsReadable(Candidate + Natives::FRecastNavMeshGenerator_DestNavMesh, sizeof(void*))
-                && *reinterpret_cast<ANavigationData* const*>(Candidate + Natives::FRecastNavMeshGenerator_DestNavMesh) == NavData
-                && Finder::IsReadable(Candidate + Natives::FRecastNavMeshGenerator_ActiveTiles, sizeof(TArray<FTileCoord>)))
-            {
-                return Offset;
-            }
+            // The time saved: each cached tile kept active was in the navmesh as its bot came near, where an
+            // engine-built tile arrives this long after it becomes active (measured this match, to Core's next look).
+            const double EngineWait = TileCache.EngineWaits ? TileCache.EngineWaitMs / TileCache.EngineWaits : 0.0;
+            Log::Info(L"Battle Royale navigation: navmesh cache this match: {} new tiles saved ({} cached), {} built again, {} cached tiles put back, {} kept active ahead of the bots{}; "
+                L"the engine's tiles came {:.0f} ms after they became active ({} measured), the {} kept active were there at once", TileCache.TilesSaved, TileCache.Base.size(), TileCache.TilesRebuilt,
+                TileCache.TilesRestored, TileCache.KeptActive.size(), TileCache.AddFailures ? *FString::Printf(L", %lld refused", static_cast<int64_t>(TileCache.AddFailures)) : L"", EngineWait, TileCache.EngineWaits,
+                TileCache.KeptActive.size());
         }
-        return -1;
-    }
-
-    // Each frame once the navmesh is registered.
-    void TickTileCache(ARecastNavMesh* RecastNavMesh)
-    {
-        if (TileCache.bDisabled || !RecastNavMesh)
-        {
-            return;
-        }
-        TakeTileCacheRead();
-        uint8_t* DetourNavMesh = static_cast<uint8_t*>(RecastNavMesh->GetRecastMesh());
-        // The generator is read through its pointer in the navmesh each frame (it can be made again, as the dtNavMesh).
-        uint8_t* Generator = TileCache.GeneratorOffset > 0 ? *reinterpret_cast<uint8_t* const*>(reinterpret_cast<const uint8_t*>(TileCache.NavData) + TileCache.GeneratorOffset) : nullptr;
-        if (!Generator || *reinterpret_cast<ANavigationData* const*>(Generator + Natives::FRecastNavMeshGenerator_DestNavMesh) != TileCache.NavData)
-        {
-            TileCache.GeneratorOffset = FindGeneratorOffset(TileCache.NavData);
-            Generator = TileCache.GeneratorOffset > 0 ? *reinterpret_cast<uint8_t* const*>(reinterpret_cast<const uint8_t*>(TileCache.NavData) + TileCache.GeneratorOffset) : nullptr;
-        }
-        TileCache.Generator = Generator;
-        if (!DetourNavMesh || !TileCache.Generator)
-        {
-            return;
-        }
-        if (DetourNavMesh != TileCache.DetourNavMesh)
-        {
-            // A new dtNavMesh (the generator made it again): none of Core's tiles are in it.
-            if (TileCache.DetourNavMesh)
-            {
-                Log::Warning(L"Battle Royale navigation: the navmesh's dtNavMesh was made again; the cached tiles are added again");
-            }
-            for (auto& [Data, Tile] : TileCache.InMesh)
-            {
-                TileCache.Retired.Add(std::move(Tile));
-            }
-            TileCache.InMesh.clear();
-            TileCache.Seen.clear();
-            TileCache.LastActive.clear();
-            TileCache.LeftActive.clear();
-            TileCache.WaitingSince.clear();
-            TileCache.bPreloadStarted = false;
-            TileCache.bPreloadDone = false;
-            TileCache.DetourNavMesh = DetourNavMesh;
-            FTileCacheParams Params;
-            std::memcpy(Params.Orig, DetourNavMesh + Detour::NavMeshOrig, sizeof(Params.Orig));
-            Params.TileWidth = *reinterpret_cast<const float*>(DetourNavMesh + Detour::NavMeshTileWidth);
-            Params.TileHeight = *reinterpret_cast<const float*>(DetourNavMesh + Detour::NavMeshTileHeight);
-            // The generator's tile is a whole number of cells: FRecastNavMeshGenerator::Init sets the config's tileSize to
-            // TruncToInt(TileSizeUU / CellSize), and the dtNavMesh's tile width is tileSize * cs (3.5.1's FortNavMesh:
-            // 60 cells of 17, 1020, for a TileSizeUU of 1024; earlier builds' cells divide 1024).
-            const float TileSizeUU = static_cast<float>(RecastNavMesh->TileSizeUU);
-            const float CellSize = static_cast<float>(RecastNavMesh->CellSize);
-            const float GeneratorTileSize = CellSize > 0.0f ? std::trunc(TileSizeUU / CellSize) * CellSize : TileSizeUU;
-            if (std::fabs(Params.TileWidth - GeneratorTileSize) > 1.0f || std::fabs(Params.TileHeight - Params.TileWidth) > 1.0f)
-            {
-                // Not the dtNavMesh layout Core reads.
-                TileCache.bDisabled = true;
-                Log::Error(L"Battle Royale navigation: the dtNavMesh's tile size {:.0f} x {:.0f} isn't the navmesh's {:.0f} ({:.0f} in {:.1f} cells): no navmesh cache",
-                    Params.TileWidth, Params.TileHeight, GeneratorTileSize, TileSizeUU, CellSize);
-                return;
-            }
-            TileCache.Params = Params;
-            TileCache.bParamsKnown = true;
-            for (const FBox& Area : TileCache.PendingDirtyAreas)
-            {
-                MarkDirtyTiles(Area);
-            }
-            TileCache.PendingDirtyAreas.Reset();
-        }
-        if (!TileCache.bRead)
-        {
-            return;
-        }
-        if (TileCache.bFileParamsKnown && !(TileCache.FileParams == TileCache.Params))
-        {
-            Log::Warning(L"Battle Royale navigation: the navmesh cache's origin ({:.0f}, {:.0f}, {:.0f}) and tiles {:.0f} aren't this navmesh's ({:.0f}, {:.0f}, {:.0f}) and {:.0f}: ignored and started over",
-                TileCache.FileParams.Orig[0], TileCache.FileParams.Orig[1], TileCache.FileParams.Orig[2], TileCache.FileParams.TileWidth, TileCache.Params.Orig[0], TileCache.Params.Orig[1], TileCache.Params.Orig[2], TileCache.Params.TileWidth);
-            TileCache.bFileParamsKnown = false;
-            TileCache.Base.clear();
-            TileCache.Unwritten.clear();
-            TileCache.bWriteFresh = true;
-        }
-        const double Now = NowMs();
-
-        // Match start: every cached tile into the navmesh, a few hundred a frame.
-        if (!TileCache.bPreloadStarted)
-        {
-            TileCache.bPreloadStarted = true;
-            TileCache.PreloadStarted = Now;
-            TileCache.PreloadQueue.Reset();
-            TileCache.PreloadQueue.Reserve(static_cast<int32_t>(TileCache.Base.size()));
-            for (const auto& [Key, Layers] : TileCache.Base)
-            {
-                TileCache.PreloadQueue.Add(Key);
-            }
-            TileCache.PreloadNext = 0;
-        }
-        if (!TileCache.bPreloadDone)
-        {
-            const double Started = NowMs();
-            ++TileCache.PreloadFrames;
-            for (int32_t Added = 0; Added < TileCachePreloadPerFrame && TileCache.PreloadNext < TileCache.PreloadQueue.Num(); ++TileCache.PreloadNext)
-            {
-                const uint64_t Key = TileCache.PreloadQueue[TileCache.PreloadNext];
-                const FTileLayers* Cached = CachedTile(Key);
-                if (!Cached || Cached->empty() || HasTileAt(DetourNavMesh, Key))
-                {
-                    continue;
-                }
-                ++Added;
-                if (AddCachedTiles(*Cached))
-                {
-                    ++TileCache.PreloadAdded;
-                }
-                else
-                {
-                    ++TileCache.PreloadFailed;
-                }
-            }
-            TileCache.PreloadAddMs += NowMs() - Started;
-            if (TileCache.PreloadNext >= TileCache.PreloadQueue.Num())
-            {
-                TileCache.bPreloadDone = true;
-                TileCache.PreloadQueue.Empty();
-                Log::Info(L"Battle Royale navigation: {} cached tiles loaded in {:.0f} ms ({:.0f} ms adding, over {} frames){}", TileCache.PreloadAdded, Now - TileCache.PreloadStarted, TileCache.PreloadAddMs,
-                    TileCache.PreloadFrames, TileCache.PreloadFailed ? *FString::Printf(L", %lld refused", static_cast<int64_t>(TileCache.PreloadFailed)) : L"");
-            }
-        }
-
-        if (Now >= TileCache.NextScan)
-        {
-            TileCache.NextScan = Now + TileCacheScanIntervalMs;
-            ScanTiles(Now);
-        }
-        FlushTileCache(false);
-        if (Now >= TileCache.NextSummary)
-        {
-            if (TileCache.NextSummary > 0.0 && (TileCache.TilesSaved || TileCache.TilesRebuilt || TileCache.TilesRestored))
-            {
-                // The time saved: each cached tile kept active was in the navmesh as its bot came near, where an
-                // engine-built tile arrives this long after it becomes active (measured this match, to Core's next look).
-                const double EngineWait = TileCache.EngineWaits ? TileCache.EngineWaitMs / TileCache.EngineWaits : 0.0;
-                Log::Info(L"Battle Royale navigation: navmesh cache this match: {} new tiles saved ({} cached), {} built again, {} cached tiles put back, {} kept active ahead of the bots{}; "
-                    L"the engine's tiles came {:.0f} ms after they became active ({} measured), the {} kept active were there at once", TileCache.TilesSaved, TileCache.Base.size(), TileCache.TilesRebuilt,
-                    TileCache.TilesRestored, TileCache.KeptActive.size(), TileCache.AddFailures ? *FString::Printf(L", %lld refused", static_cast<int64_t>(TileCache.AddFailures)) : L"", EngineWait, TileCache.EngineWaits,
-                    TileCache.KeptActive.size());
-            }
-            TileCache.NextSummary = Now + TileCacheSummaryIntervalMs;
-        }
+        TileCache.NextSummary = Now + TileCacheSummaryIntervalMs;
     }
 }
 

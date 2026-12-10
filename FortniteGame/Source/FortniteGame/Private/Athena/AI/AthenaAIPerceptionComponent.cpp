@@ -4,24 +4,21 @@
 #include "Log.h"
 #include "UObject/Class.h"
 
-namespace
+// `cmp byte ptr [rip+disp32], r8` (38 /r, with or without REX) or `cmp byte ptr [rip+disp32], imm8` (80 3D): the
+// byte it reads, or 0.
+static uintptr_t ComparedStaticByte(uintptr_t Instruction)
 {
-    // `cmp byte ptr [rip+disp32], r8` (38 /r, with or without REX) or `cmp byte ptr [rip+disp32], imm8` (80 3D): the
-    // byte it reads, or 0.
-    uintptr_t ComparedStaticByte(uintptr_t Instruction)
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
+    const uint32_t Rex = Code[0] >= 0x40 && Code[0] <= 0x4F ? 1 : 0;
+    if (Code[Rex] == 0x38 && (Code[Rex + 1] & 0xC7) == 0x05)
     {
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
-        const uint32_t Rex = Code[0] >= 0x40 && Code[0] <= 0x4F ? 1 : 0;
-        if (Code[Rex] == 0x38 && (Code[Rex + 1] & 0xC7) == 0x05)
-        {
-            return Instruction + Rex + 6 + *reinterpret_cast<const int32_t*>(Code + Rex + 2);
-        }
-        if (!Rex && Code[0] == 0x80 && Code[1] == 0x3D)
-        {
-            return Instruction + 7 + *reinterpret_cast<const int32_t*>(Code + 2);
-        }
-        return 0;
+        return Instruction + Rex + 6 + *reinterpret_cast<const int32_t*>(Code + Rex + 2);
     }
+    if (!Rex && Code[0] == 0x80 && Code[1] == 0x3D)
+    {
+        return Instruction + 7 + *reinterpret_cast<const int32_t*>(Code + 2);
+    }
+    return 0;
 }
 
 void UAthenaAIPerceptionComponent::EnableServerSenses()

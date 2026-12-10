@@ -38,7 +38,7 @@ void AAthenaAIController::HandleDestroyed(AActor* DestroyedActor)
     if (bStillManaged && Logged++ < 8)
     {
         Log::Info(L"Battle Royale AI: {} is destroyed still in {}'s AI controllers (its UnPossess had no pawn to let go): it leaves them now, {} left{}",
-            GetName().ToStdString(), System->GetName().ToStdString(), System->NumManagedControllers(), Logged == 8 ? L" (no more of these lines)" : L"");
+            *GetName(), *System->GetName(), System->NumManagedControllers(), Logged == 8 ? L" (no more of these lines)" : L"");
     }
 #endif
 }
@@ -107,6 +107,6 @@ void AAthenaAIController::BindDestroyedForWorld(UWorld* World)
         }
     }));
     Log::Info(L"Battle Royale AI: {}'s Athena AI controllers leave its list as they are destroyed (AActor::OnDestroyed: UAthenaAISystem::UnregisterManagedController){}, {} already there",
-        System->GetName().ToStdString(), Handle.IsValid() ? L"" : L", only the ones already there: the world's OnActorSpawned wasn't found", Bound);
+        *System->GetName(), Handle.IsValid() ? L"" : L", only the ones already there: the world's OnActorSpawned wasn't found", Bound);
 #endif
 }

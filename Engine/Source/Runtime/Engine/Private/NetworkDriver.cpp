@@ -16,7 +16,6 @@
 #include "GameFramework/WorldSettings.h"
 #include "HAL/IConsoleManager.h"
 #include "Hooks.h"
-#include "Log.h"
 #include "Math/UnrealMathUtility.h"
 #include "Misc/CommandLine.h"
 #include "Misc/MemStack.h"
@@ -500,7 +499,7 @@ void UNetDriver::LogConnectionReplication()
         const FString Line = FString::Printf(TEXT("Net (#567): %s over %.0fs: %d frames, %d saturated; %d actor channels open, %d opened%s, %d closed, %d reopened within %.0fs%s%s; view target %s, net speed %d%s"),
             *Controller->GetName(), Now - Stats.WindowStart, Stats.Frames, Stats.SaturatedFrames, Stats.OpenActors.Num(), Stats.Opened, *OpenedTop, Stats.Closed, Stats.Reopened, ReopenWindow,
             Top.IsEmpty() ? TEXT("") : TEXT(": "), *Top, ViewTarget ? *ViewTarget->GetName() : TEXT("none"), UPlayer::HasCurrentNetSpeed() ? Connection->CurrentNetSpeed : -1, *ViewPoint);
-        Log::Info(L"{}", Line.ToStdString());
+        CORE_UE_LOG_WITHOUT_EVENT_TAG(LogNet, Log, TEXT("%s"), *Line);
 
         TArray<FReplicatedActorKey> Stale;
         for (const auto& Pair : Stats.ClosedAt)

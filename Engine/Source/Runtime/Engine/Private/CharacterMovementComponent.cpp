@@ -7,7 +7,6 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Hooks.h"
-#include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
@@ -184,7 +183,7 @@ void UCharacterMovementComponent::HookServerMove(const wchar_t* ClassPath)
     void* const Original = MovementVTable ? MovementVTable[Index] : nullptr;
     if (!Original)
     {
-        Log::Error(L"Finder: {} has no ServerMove_Implementation", ClassPath);
+        CORE_UE_LOG_WITHOUT_EVENT_TAG(LogCharacterMovement, Error, TEXT("Finder: %s has no ServerMove_Implementation"), ClassPath);
         return;
     }
 

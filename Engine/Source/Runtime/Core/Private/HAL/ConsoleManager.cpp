@@ -1,7 +1,6 @@
 #include "pch.h"
 #include "HAL/IConsoleManager.h"
 #include "Finder.h"
-#include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
@@ -101,7 +100,8 @@ int32_t IConsoleObject::Slot(int32_t Index)
         {
             GetterShift = 1;
         }
-        Log::Info(L"Finder: IConsoleVariable::AsVariableInt is slot 0x{:X}, GetInt slot 0x{:X}{}", 6 + Shift, GetIntSlot + GetterShift, GetterShift ? L" (after GetBool)" : L"");
+        CORE_UE_LOG_WITHOUT_EVENT_TAG(LogConsoleManager, Log, TEXT("Finder: IConsoleVariable::AsVariableInt is slot 0x%X, GetInt slot 0x%X%s"), 6 + Shift, GetIntSlot + GetterShift,
+            GetterShift ? TEXT(" (after GetBool)") : TEXT(""));
     }
     return Index < 6 ? Index : Index + Shift + (Index >= 12 ? GetterShift : 0);
 }

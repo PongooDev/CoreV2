@@ -6,12 +6,9 @@
 #include "Log.h"
 #include "UObject/Class.h"
 
-namespace
-{
-    // NumberToGive's rows are playlist game data (AthenaCompositeGD_GG's GG.InitialWeaponGrant.*), read at level 0 as the
-    // game's other playlist values are; the glider's and the grapplers' have no curve (Value 1).
-    constexpr float GiveCurveLevel = 0.0f;
-}
+// NumberToGive's rows are playlist game data (AthenaCompositeGD_GG's GG.InitialWeaponGrant.*), read at level 0 as the
+// game's other playlist values are; the glider's and the grapplers' have no curve (Value 1).
+static constexpr float GiveCurveLevel = 0.0f;
 
 void AFortAthenaMutator_GiveItemsAtGamePhaseStep::OnGamePhaseStepChanged(uint8_t GamePhaseStep)
 {

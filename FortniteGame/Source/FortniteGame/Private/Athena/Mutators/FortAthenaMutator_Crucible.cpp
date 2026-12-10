@@ -20,10 +20,7 @@
 
 #include <cwchar>
 
-namespace
-{
-    bool bLoggedFirstControlType = false;
-}
+static bool bLoggedFirstControlType = false;
 
 void AFortAthenaMutator_Crucible::DetermineControlType()
 {

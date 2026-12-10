@@ -29,32 +29,29 @@ DEFINE_LOG_CATEGORY_STATIC(LogAthenaExitCraftSpawner, Log, All);
 
 class AController;
 
-namespace
+// A building piece the clearing takes: one still standing, and neither a plot (ABuildingFoundation: its whole
+// streamed building or POI goes with it) nor a piece the map keeps invulnerable.
+static bool IsBlockingPiece(ABuildingSMActor* Piece)
 {
-    // A building piece the clearing takes: one still standing, and neither a plot (ABuildingFoundation: its whole
-    // streamed building or POI goes with it) nor a piece the map keeps invulnerable.
-    bool IsBlockingPiece(ABuildingSMActor* Piece)
-    {
-        return Piece && !Piece->IsPendingKill() && !Piece->bDestroyed && !(ABuildingFoundation::StaticClass() && Piece->IsA(ABuildingFoundation::StaticClass()))
-            && !(ABuildingActor::HasInvulnerable() && Piece->bIsInvulnerable);
-    }
+    return Piece && !Piece->IsPendingKill() && !Piece->bDestroyed && !(ABuildingFoundation::StaticClass() && Piece->IsA(ABuildingFoundation::StaticClass()))
+        && !(ABuildingActor::HasInvulnerable() && Piece->bIsInvulnerable);
+}
 
-    // The piece dies as a prop or tree in the way of a player's new piece does (AFortPlayerController's building:
-    // ABuildingActor::Die with Gameplay.Effect.InstantDeath.StructuralSupport, a gameplay tag passed by value), so every
-    // client sees it break. Where the build's Die isn't found it is just destroyed.
-    void KillPiece(ABuildingSMActor* Piece)
+// The piece dies as a prop or tree in the way of a player's new piece does (AFortPlayerController's building:
+// ABuildingActor::Die with Gameplay.Effect.InstantDeath.StructuralSupport, a gameplay tag passed by value), so every
+// client sees it break. Where the build's Die isn't found it is just destroyed.
+static void KillPiece(ABuildingSMActor* Piece)
+{
+    if (Natives::ABuildingActor_DieIndex < 0)
     {
-        if (Natives::ABuildingActor_DieIndex < 0)
-        {
-            Finder::ResolveBuildingRestorationLive(ABuildingSMActor::EditingPlayerOffset());
-        }
-        if (Natives::ABuildingActor_DieIndex < 0)
-        {
-            Piece->K2_DestroyActor();
-            return;
-        }
-        Piece->Die(FGameplayTag{ FName(L"Gameplay.Effect.InstantDeath.StructuralSupport") }, nullptr, nullptr);
+        Finder::ResolveBuildingRestorationLive(ABuildingSMActor::EditingPlayerOffset());
     }
+    if (Natives::ABuildingActor_DieIndex < 0)
+    {
+        Piece->K2_DestroyActor();
+        return;
+    }
+    Piece->Die(FGameplayTag{ FName(L"Gameplay.Effect.InstantDeath.StructuralSupport") }, nullptr, nullptr);
 }
 
 void AFortAthenaExitCraftSpawner::SpawnExitCraft()

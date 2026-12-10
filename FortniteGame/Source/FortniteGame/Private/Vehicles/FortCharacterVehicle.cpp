@@ -13,23 +13,24 @@
 #include "UObject/UObjectIterator.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 
+// IFortVehicleInterface::GetSeatWeaponComponent's slot in the interface vtable, the one virtual call of its exec
+// (10.00 CL-7658179: [rax+300h], slot 96, AFortCharacterVehicle's 0x168F7E0; 10.20 CL-8456527: [rax+308h], slot 97).
+static int32_t GetSeatWeaponComponentIndex = -1;
 namespace
 {
-    // IFortVehicleInterface::GetSeatWeaponComponent's slot in the interface vtable, the one virtual call of its exec
-    // (10.00 CL-7658179: [rax+300h], slot 96, AFortCharacterVehicle's 0x168F7E0; 10.20 CL-8456527: [rax+308h], slot 97).
-    int32_t GetSeatWeaponComponentIndex = -1;
 
     using FSeatLeftFunction = void (*)(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx);
-    // Each class's own, by its interface vtable (the B.R.U.T.E. overrides both).
-    TMap<void**, FSeatLeftFunction> OnExitVehicleOGs;
-    TMap<void**, FSeatLeftFunction> HandleSeatChangeOGs;
+}
 
-    int32_t InterfaceSlot(UFunction* Function)
-    {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        const std::vector<int32_t> Displacements = Exec ? Finder::DecodedVirtualCallDisplacements(Exec) : std::vector<int32_t>{};
-        return Displacements.size() == 1 && Displacements[0] > 0 && Displacements[0] % 8 == 0 ? Displacements[0] / 8 : -1;
-    }
+// Each class's own, by its interface vtable (the B.R.U.T.E. overrides both).
+static TMap<void**, FSeatLeftFunction> OnExitVehicleOGs;
+static TMap<void**, FSeatLeftFunction> HandleSeatChangeOGs;
+
+static int32_t InterfaceSlot(UFunction* Function)
+{
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    const std::vector<int32_t> Displacements = Exec ? Finder::DecodedVirtualCallDisplacements(Exec) : std::vector<int32_t>{};
+    return Displacements.size() == 1 && Displacements[0] > 0 && Displacements[0] % 8 == 0 ? Displacements[0] / 8 : -1;
 }
 
 // 10.00 addresses are CL-7658179's (same code as CL-7704164). The B.R.U.T.E.'s gunner seat gives WID_OstrichShotgunTest2

@@ -10,16 +10,13 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogGoosePickup, Log, All);
 
-namespace
-{
-    // The constructor's height over the ground (8.40 0xE89120: mov dword ptr [rbx+8ECh], 447A0000h).
-    constexpr float ConstructorDeployAltitude = 1000.0f;
+// The constructor's height over the ground (8.40 0xE89120: mov dword ptr [rbx+8ECh], 447A0000h).
+static constexpr float ConstructorDeployAltitude = 1000.0f;
 
-    const uint8_t* PickupDefault()
-    {
-        UClass* Class = AAthenaGoosePickup::StaticClass();
-        return Class ? reinterpret_cast<const uint8_t*>(Class->GetDefaultObject(false)) : nullptr;
-    }
+static const uint8_t* PickupDefault()
+{
+    UClass* Class = AAthenaGoosePickup::StaticClass();
+    return Class ? reinterpret_cast<const uint8_t*>(Class->GetDefaultObject(false)) : nullptr;
 }
 
 ptrdiff_t AAthenaGoosePickup::LootTableNameOffset()

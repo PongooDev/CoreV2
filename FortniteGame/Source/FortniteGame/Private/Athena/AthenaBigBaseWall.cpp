@@ -10,17 +10,14 @@
 
 #include <cmath>
 
-namespace
+// An unbound native multicast delegate as the class's constructor leaves it: TArray<FDelegateBase> InvocationList
+// (no data, nothing in it), then CompactionThreshold and InvocationListLockCount (0x18 bytes in all).
+static bool IsUnboundMulticastDelegate(const uint8_t* Delegate)
 {
-    // An unbound native multicast delegate as the class's constructor leaves it: TArray<FDelegateBase> InvocationList
-    // (no data, nothing in it), then CompactionThreshold and InvocationListLockCount (0x18 bytes in all).
-    bool IsUnboundMulticastDelegate(const uint8_t* Delegate)
-    {
-        const int32_t ArrayNum = *reinterpret_cast<const int32_t*>(Delegate + 8);
-        const int32_t ArrayMax = *reinterpret_cast<const int32_t*>(Delegate + 12);
-        const int32_t LockCount = *reinterpret_cast<const int32_t*>(Delegate + 20);
-        return ArrayNum == 0 && ArrayMax >= 0 && ArrayMax < 64 && LockCount == 0;
-    }
+    const int32_t ArrayNum = *reinterpret_cast<const int32_t*>(Delegate + 8);
+    const int32_t ArrayMax = *reinterpret_cast<const int32_t*>(Delegate + 12);
+    const int32_t LockCount = *reinterpret_cast<const int32_t*>(Delegate + 20);
+    return ArrayNum == 0 && ArrayMax >= 0 && ArrayMax < 64 && LockCount == 0;
 }
 
 TMulticastDelegate<>* AAthenaBigBaseWall::GetNativeDelegate(int32_t OffsetFromEnd) const

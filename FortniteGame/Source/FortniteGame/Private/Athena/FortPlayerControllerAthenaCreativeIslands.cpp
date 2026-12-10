@@ -80,324 +80,325 @@ namespace
         FString Tagline;
         FString Locale;
     };
-    TMap<UObject*, FPendingIslandSave> PendingSaves;
-    // When each island last published, backed up or restored (the component's PublishRateLimitSeconds and the rest).
-    // FPlatformTime::Seconds of each use.
-    TMap<TPair<UObject*, int32_t>, double> LastToolUse;
-    UFunction* IslandSavedHandler = nullptr;
+}
 
-    FString PlayerNameOf(AFortPlayerControllerAthena* Controller)
-    {
-        APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
-        return PlayerState ? PlayerState->GetPlayerName() : FString(L"a player");
-    }
+static TMap<UObject*, FPendingIslandSave> PendingSaves;
+// When each island last published, backed up or restored (the component's PublishRateLimitSeconds and the rest).
+// FPlatformTime::Seconds of each use.
+static TMap<TPair<UObject*, int32_t>, double> LastToolUse;
+static UFunction* IslandSavedHandler = nullptr;
 
-    const FUniqueNetIdRepl* UniqueIdOf(AFortPlayerControllerAthena* Controller)
-    {
-        APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
-        return PlayerState ? &static_cast<const FUniqueNetIdRepl&>(PlayerState->UniqueId) : nullptr;
-    }
+static FString PlayerNameOf(AFortPlayerControllerAthena* Controller)
+{
+    APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
+    return PlayerState ? PlayerState->GetPlayerName() : FString(L"a player");
+}
 
-    // A string for a JSON body: quoted, with everything outside printable ASCII as \u escapes (UTF-16 units, as JSON reads them).
-    FString JsonString(const FString& Text)
+static const FUniqueNetIdRepl* UniqueIdOf(AFortPlayerControllerAthena* Controller)
+{
+    APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
+    return PlayerState ? &static_cast<const FUniqueNetIdRepl&>(PlayerState->UniqueId) : nullptr;
+}
+
+// A string for a JSON body: quoted, with everything outside printable ASCII as \u escapes (UTF-16 units, as JSON reads them).
+static FString JsonString(const FString& Text)
+{
+    FString Out = TEXT("\"");
+    for (int32_t Index = 0; Index < Text.Len(); ++Index)
     {
-        FString Out = TEXT("\"");
-        for (int32_t Index = 0; Index < Text.Len(); ++Index)
+        const wchar_t Character = (*Text)[Index];
+        if (Character == L'"' || Character == L'\\')
         {
-            const wchar_t Character = (*Text)[Index];
-            if (Character == L'"' || Character == L'\\')
-            {
-                Out.AppendChar(L'\\');
-                Out.AppendChar(Character);
-            }
-            else if (Character >= 0x20 && Character < 0x7F)
-            {
-                Out.AppendChar(Character);
-            }
-            else
-            {
-                Out += FString::Printf(TEXT("\\u%04x"), static_cast<uint32_t>(static_cast<uint16_t>(Character)));
-            }
+            Out.AppendChar(L'\\');
+            Out.AppendChar(Character);
         }
-        return Out + TEXT("\"");
-    }
-
-    // Whether the island's tool (0 publish, 1 backup, 2 restore) is within its rate limit (the component's config, else a
-    // minute), and if not, records its use now.
-    bool RateLimited(UFortLevelSaveComponent* Component, int Tool)
-    {
-        const int32_t Seconds = Component->GetToolRateLimitSeconds(Tool, 60);
-        const double Now = FPlatformTime::Seconds();
-        const TPair<UObject*, int32_t> Key{ reinterpret_cast<UObject*>(Component), Tool };
-        const double* const Found = LastToolUse.Find(Key);
-        if (Found && Now - *Found < static_cast<double>(FMath::Max<int32_t>(Seconds, 0)))
+        else if (Character >= 0x20 && Character < 0x7F)
         {
-            return true;
-        }
-        LastToolUse.Add(Key, Now);
-        return false;
-    }
-
-    void SetBackupState(UFortLevelSaveComponent* Component, bool bRestore, uint8_t State)
-    {
-        if (!UFortLevelSaveComponent::HasBackupStates())
-        {
-            return;
-        }
-        if (bRestore)
-        {
-            Component->RestoringState = State;
+            Out.AppendChar(Character);
         }
         else
         {
-            Component->BackupSaveState = State;
-        }
-        if (AActor* Owner = reinterpret_cast<AActor*>(Component->GetVolume()))
-        {
-            Owner->ForceNetUpdate();
+            Out += FString::Printf(TEXT("\\u%04x"), static_cast<uint32_t>(static_cast<uint16_t>(Character)));
         }
     }
+    return Out + TEXT("\"");
+}
 
-    // FDateTime's ticks of a Unix time in milliseconds (ticks are 100 ns since 0001-01-01; the Unix epoch is
-    // 621355968000000000 of them).
-    int64_t TicksOfUnixMs(int64_t Milliseconds)
+// Whether the island's tool (0 publish, 1 backup, 2 restore) is within its rate limit (the component's config, else a
+// minute), and if not, records its use now.
+static bool RateLimited(UFortLevelSaveComponent* Component, int Tool)
+{
+    const int32_t Seconds = Component->GetToolRateLimitSeconds(Tool, 60);
+    const double Now = FPlatformTime::Seconds();
+    const TPair<UObject*, int32_t> Key{ reinterpret_cast<UObject*>(Component), Tool };
+    const double* const Found = LastToolUse.Find(Key);
+    if (Found && Now - *Found < static_cast<double>(FMath::Max<int32_t>(Seconds, 0)))
     {
-        return 621355968000000000LL + Milliseconds * 10000LL;
+        return true;
     }
+    LastToolUse.Add(Key, Now);
+    return false;
+}
 
-    void SetCheckpointDate(UFortLevelSaveComponent* Component, int64_t UnixMs)
+static void SetBackupState(UFortLevelSaveComponent* Component, bool bRestore, uint8_t State)
+{
+    if (!UFortLevelSaveComponent::HasBackupStates())
     {
-        if (!UFortLevelSaveComponent::HasLastCheckpointDate())
-        {
-            return;
-        }
-        // No checkpoint is FDateTime::MaxValue, as the game has it (PongooDev/CoreV2#489).
-        FDateTime Date = FDateTime::MaxValue();
-        if (UnixMs > 0)
-        {
-            Date.Ticks = TicksOfUnixMs(UnixMs);
-        }
-        Component->LastCheckpointDateUtc = Date;
-        if (AActor* Owner = reinterpret_cast<AActor*>(Component->GetVolume()))
-        {
-            Owner->ForceNetUpdate();
-        }
+        return;
     }
-
-    int64_t UnixMsNow()
+    if (bRestore)
     {
-        return FDateTime::UtcNow().ToUnixTimestampMilliseconds();
+        Component->RestoringState = State;
     }
-
-    // The island's save is done: the publish or the backup it was for goes on.
-    void OnIslandSaved(UFortLevelSaveComponent* Component, bool bSucceeded)
+    else
     {
-        const FPendingIslandSave* const Found = PendingSaves.Find(reinterpret_cast<UObject*>(Component));
-        if (!Found)
-        {
-            return;
-        }
-        const FPendingIslandSave Pending = *Found;
-        PendingSaves.Remove(reinterpret_cast<UObject*>(Component));
-        AFortPlayerControllerAthena* Controller = static_cast<AFortPlayerControllerAthena*>(Pending.Controller.Get());
-        const FWeakObjectPtr WeakController = Pending.Controller;
-        const FWeakObjectPtr WeakComponent(reinterpret_cast<UObject*>(Component));
-        if (Pending.For == EIslandSaveFor::Checkpoint)
-        {
-            if (!bSucceeded)
-            {
-                Log::Warning(L"Creative: {}'s island backup failed: its save failed", *Pending.AccountId);
-                SetBackupState(Component, false, EBackupSaveState::Ready);
-                return;
-            }
-            // The island's file copied to its checkpoint: the DSS's restore operation on the checkpoint.
-            const FString Path = FString::Printf(TEXT("/api/dss/v1/creative/%s/restore?from=%s"), *Pending.CheckpointFile, *Pending.IslandFile);
-            BackendRequest::PostJson(FString::Printf(TEXT("backup of %s"), *Pending.IslandFile), Path, FString(), FFortMcpConfig::DedicatedServerClientId,
-                FFortMcpConfig::DedicatedServerClientSecret, [WeakComponent, Pending](uint32_t Status, const FString&)
-            {
-                GameThread::Enqueue([WeakComponent, Pending, Status]()
-                {
-                    UFortLevelSaveComponent* Saved = static_cast<UFortLevelSaveComponent*>(WeakComponent.Get());
-                    if (!Saved)
-                    {
-                        return;
-                    }
-                    const bool bBackedUp = Status >= 200 && Status < 300;
-                    if (bBackedUp)
-                    {
-                        SetCheckpointDate(Saved, UnixMsNow());
-                    }
-                    SetBackupState(Saved, false, EBackupSaveState::Ready);
-                    Log::Info(L"Creative: {}'s island {} {}", *Pending.AccountId, *Pending.PlotItemId, bBackedUp ? L"is backed up (its checkpoint)" : L"wasn't backed up");
-                });
-            });
-            return;
-        }
-        if (!Controller)
-        {
-            return;
-        }
+        Component->BackupSaveState = State;
+    }
+    if (AActor* Owner = reinterpret_cast<AActor*>(Component->GetVolume()))
+    {
+        Owner->ForceNetUpdate();
+    }
+}
+
+// FDateTime's ticks of a Unix time in milliseconds (ticks are 100 ns since 0001-01-01; the Unix epoch is
+// 621355968000000000 of them).
+static int64_t TicksOfUnixMs(int64_t Milliseconds)
+{
+    return 621355968000000000LL + Milliseconds * 10000LL;
+}
+
+static void SetCheckpointDate(UFortLevelSaveComponent* Component, int64_t UnixMs)
+{
+    if (!UFortLevelSaveComponent::HasLastCheckpointDate())
+    {
+        return;
+    }
+    // No checkpoint is FDateTime::MaxValue, as the game has it (PongooDev/CoreV2#489).
+    FDateTime Date = FDateTime::MaxValue();
+    if (UnixMs > 0)
+    {
+        Date.Ticks = TicksOfUnixMs(UnixMs);
+    }
+    Component->LastCheckpointDateUtc = Date;
+    if (AActor* Owner = reinterpret_cast<AActor*>(Component->GetVolume()))
+    {
+        Owner->ForceNetUpdate();
+    }
+}
+
+static int64_t UnixMsNow()
+{
+    return FDateTime::UtcNow().ToUnixTimestampMilliseconds();
+}
+
+// The island's save is done: the publish or the backup it was for goes on.
+static void OnIslandSaved(UFortLevelSaveComponent* Component, bool bSucceeded)
+{
+    const FPendingIslandSave* const Found = PendingSaves.Find(reinterpret_cast<UObject*>(Component));
+    if (!Found)
+    {
+        return;
+    }
+    const FPendingIslandSave Pending = *Found;
+    PendingSaves.Remove(reinterpret_cast<UObject*>(Component));
+    AFortPlayerControllerAthena* Controller = static_cast<AFortPlayerControllerAthena*>(Pending.Controller.Get());
+    const FWeakObjectPtr WeakController = Pending.Controller;
+    const FWeakObjectPtr WeakComponent(reinterpret_cast<UObject*>(Component));
+    if (Pending.For == EIslandSaveFor::Checkpoint)
+    {
         if (!bSucceeded)
         {
-            Controller->ClientPublishMyCurrentCreativePlotComplete(FString(L"save_failed"), FString());
+            Log::Warning(L"Creative: {}'s island backup failed: its save failed", *Pending.AccountId);
+            SetBackupState(Component, false, EBackupSaveState::Ready);
             return;
         }
-        // CreateLink for the player (the links service's POST /api/`namespace/author/`accountid), the island's file as its
-        // source, whose save the backend publishes.
-        const FString Body = FString::Printf(TEXT("{\"linkType\":\"Creative:Island\",\"metadata\":{\"title\":%s,\"tagline\":%s,\"locale\":%s,\"islandType\":%s,\"_sourcePath\":%s}}"),
-            *JsonString(Pending.Title), *JsonString(Pending.Tagline), *JsonString(Pending.Locale), *JsonString(Pending.IslandType), *JsonString(Pending.IslandFile));
-        BackendRequest::PostJson(FString::Printf(TEXT("publish of %s"), *Pending.IslandFile), FString::Printf(TEXT("/links/api/fn/author/%s"), *Pending.AccountId), Body,
-            FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakController, Pending](uint32_t Status, const FString& Answer)
+        // The island's file copied to its checkpoint: the DSS's restore operation on the checkpoint.
+        const FString Path = FString::Printf(TEXT("/api/dss/v1/creative/%s/restore?from=%s"), *Pending.CheckpointFile, *Pending.IslandFile);
+        BackendRequest::PostJson(FString::Printf(TEXT("backup of %s"), *Pending.IslandFile), Path, FString(), FFortMcpConfig::DedicatedServerClientId,
+            FFortMcpConfig::DedicatedServerClientSecret, [WeakComponent, Pending](uint32_t Status, const FString&)
         {
-            GameThread::Enqueue([WeakController, Pending, Status, Answer]()
+            GameThread::Enqueue([WeakComponent, Pending, Status]()
             {
-                AFortPlayerControllerAthena* Publisher = static_cast<AFortPlayerControllerAthena*>(WeakController.Get());
-                if (!Publisher)
+                UFortLevelSaveComponent* Saved = static_cast<UFortLevelSaveComponent*>(WeakComponent.Get());
+                if (!Saved)
                 {
                     return;
                 }
-                if (Status == 200)
+                const bool bBackedUp = Status >= 200 && Status < 300;
+                if (bBackedUp)
                 {
-                    const FString Mnemonic = BackendRequest::JsonField(Answer, L"mnemonic");
-                    const int32_t Version = FCString::Atoi(*BackendRequest::JsonField(Answer, L"version"));
-                    Log::Info(L"Creative: {} published their island {} as {} version {}", *PlayerNameOf(Publisher), *Pending.PlotItemId, *Mnemonic, Version);
-                    Publisher->OnServerPublishCreativePlotComplete(Pending.PlotItemId, Mnemonic, Version);
-                    Publisher->ClientPublishMyCurrentCreativePlotComplete(FString(), Answer);
-                    return;
+                    SetCheckpointDate(Saved, UnixMsNow());
                 }
-                const FString Error = BackendRequest::JsonField(Answer, L"errorCode");
-                Log::Warning(L"Creative: {}'s publish of {} failed (HTTP {}): {}", *PlayerNameOf(Publisher), *Pending.PlotItemId, Status, *Error);
-                Publisher->ClientPublishMyCurrentCreativePlotComplete(Error.IsEmpty() ? FString(L"publish_failed") : Error, FString());
+                SetBackupState(Saved, false, EBackupSaveState::Ready);
+                Log::Info(L"Creative: {}'s island {} {}", *Pending.AccountId, *Pending.PlotItemId, bBackedUp ? L"is backed up (its checkpoint)" : L"wasn't backed up");
             });
         });
+        return;
     }
-
-    // OnFinishedWritingCloudFiles' handler on the island's component (Core's native, the delegate's signature): its
-    // FAsyncTaskResult's bSucceeded, read where the broadcast put it (the frame's Locals).
-    DEFINE_FUNCTION(ExecHandleIslandSaved)
+    if (!Controller)
     {
-        bool bSucceeded = false;
-        uint8_t* const Locals = Natives::FFrame_Locals >= 0 ? P_STACK.Locals : nullptr;
-        for (const UProperty* Field = Locals && IslandSavedHandler ? IslandSavedHandler->GetChildProperties() : nullptr; Field; Field = Field->Next)
+        return;
+    }
+    if (!bSucceeded)
+    {
+        Controller->ClientPublishMyCurrentCreativePlotComplete(FString(L"save_failed"), FString());
+        return;
+    }
+    // CreateLink for the player (the links service's POST /api/`namespace/author/`accountid), the island's file as its
+    // source, whose save the backend publishes.
+    const FString Body = FString::Printf(TEXT("{\"linkType\":\"Creative:Island\",\"metadata\":{\"title\":%s,\"tagline\":%s,\"locale\":%s,\"islandType\":%s,\"_sourcePath\":%s}}"),
+        *JsonString(Pending.Title), *JsonString(Pending.Tagline), *JsonString(Pending.Locale), *JsonString(Pending.IslandType), *JsonString(Pending.IslandFile));
+    BackendRequest::PostJson(FString::Printf(TEXT("publish of %s"), *Pending.IslandFile), FString::Printf(TEXT("/links/api/fn/author/%s"), *Pending.AccountId), Body,
+        FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakController, Pending](uint32_t Status, const FString& Answer)
+    {
+        GameThread::Enqueue([WeakController, Pending, Status, Answer]()
         {
-            if (!Field->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
+            AFortPlayerControllerAthena* Publisher = static_cast<AFortPlayerControllerAthena*>(WeakController.Get());
+            if (!Publisher)
             {
-                continue;
+                return;
             }
-            const UStructProperty* Property = reinterpret_cast<const UStructProperty*>(Field);
-            UScriptStruct* Struct = Property->Struct;
-            const UProperty* Succeeded = Struct ? Struct->FindPropertyByName(FName(L"bSucceeded", FNAME_Find)) : nullptr;
-            if (Succeeded)
+            if (Status == 200)
             {
-                bSucceeded = *(Locals + Property->GetOffset_ForInternal() + Succeeded->GetOffset_ForInternal()) != 0;
+                const FString Mnemonic = BackendRequest::JsonField(Answer, L"mnemonic");
+                const int32_t Version = FCString::Atoi(*BackendRequest::JsonField(Answer, L"version"));
+                Log::Info(L"Creative: {} published their island {} as {} version {}", *PlayerNameOf(Publisher), *Pending.PlotItemId, *Mnemonic, Version);
+                Publisher->OnServerPublishCreativePlotComplete(Pending.PlotItemId, Mnemonic, Version);
+                Publisher->ClientPublishMyCurrentCreativePlotComplete(FString(), Answer);
+                return;
             }
-            break;
-        }
-        P_FINISH;
-        P_NATIVE_BEGIN;
-        OnIslandSaved(static_cast<UFortLevelSaveComponent*>(Context), bSucceeded);
-        P_NATIVE_END;
-    }
+            const FString Error = BackendRequest::JsonField(Answer, L"errorCode");
+            Log::Warning(L"Creative: {}'s publish of {} failed (HTTP {}): {}", *PlayerNameOf(Publisher), *Pending.PlotItemId, Status, *Error);
+            Publisher->ClientPublishMyCurrentCreativePlotComplete(Error.IsEmpty() ? FString(L"publish_failed") : Error, FString());
+        });
+    });
+}
 
-    // The island saved now for Pending (the game's own cloud save, as its timer saves it), or once the save in progress
-    // ends: OnFinishedWritingCloudFiles calls Core's handler either way. False when it can't be saved.
-    bool SaveIslandFor(UFortLevelSaveComponent* Component, FPendingIslandSave Pending)
+// OnFinishedWritingCloudFiles' handler on the island's component (Core's native, the delegate's signature): its
+// FAsyncTaskResult's bSucceeded, read where the broadcast put it (the frame's Locals).
+static DEFINE_FUNCTION(ExecHandleIslandSaved)
+{
+    bool bSucceeded = false;
+    uint8_t* const Locals = Natives::FFrame_Locals >= 0 ? P_STACK.Locals : nullptr;
+    for (const UProperty* Field = Locals && IslandSavedHandler ? IslandSavedHandler->GetChildProperties() : nullptr; Field; Field = Field->Next)
     {
-        if (!IslandSavedHandler || !Natives::UFortLevelSaveComponent_CloudSave || !UFortLevelSaveComponent::HasOnFinishedWritingCloudFiles())
+        if (!Field->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
         {
-            return false;
+            continue;
         }
-        UObject* Key = reinterpret_cast<UObject*>(Component);
-        if (PendingSaves.Contains(Key))
+        const UStructProperty* Property = reinterpret_cast<const UStructProperty*>(Field);
+        UScriptStruct* Struct = Property->Struct;
+        const UProperty* Succeeded = Struct ? Struct->FindPropertyByName(FName(L"bSucceeded", FNAME_Find)) : nullptr;
+        if (Succeeded)
         {
-            return false;
+            bSucceeded = *(Locals + Property->GetOffset_ForInternal() + Succeeded->GetOffset_ForInternal()) != 0;
         }
-        FMulticastScriptDelegate& Written = Component->OnFinishedWritingCloudFiles;
-        Written.AddUniqueDynamic(Key, IslandSavedHandler->GetFName());
-        PendingSaves.Add(Key, Pending);
-        const bool bSaving = Component->IsAutoSaving();
-        if (!bSaving && !Component->SaveToCloudStorage(Natives::ESaveOperation::Save))
-        {
-            PendingSaves.Remove(Key);
-            Written.RemoveDynamic(Key, IslandSavedHandler->GetFName());
-            return false;
-        }
-        return true;
+        break;
     }
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    OnIslandSaved(static_cast<UFortLevelSaveComponent*>(Context), bSucceeded);
+    P_NATIVE_END;
+}
 
-    // Helpers as HookCreativeVTables has them: the slot's stub swapped in every controller class that has it there.
-    void SwapInSubclasses(int32_t Index, void* Stub, void* Replacement, const FString& HookName)
+// The island saved now for Pending (the game's own cloud save, as its timer saves it), or once the save in progress
+// ends: OnFinishedWritingCloudFiles calls Core's handler either way. False when it can't be saved.
+static bool SaveIslandFor(UFortLevelSaveComponent* Component, FPendingIslandSave Pending)
+{
+    if (!IslandSavedHandler || !Natives::UFortLevelSaveComponent_CloudSave || !UFortLevelSaveComponent::HasOnFinishedWritingCloudFiles())
     {
-        UClass* AthenaClass = AFortPlayerControllerAthena::StaticClass();
-        for (TObjectIterator<UClass> It; It; ++It)
+        return false;
+    }
+    UObject* Key = reinterpret_cast<UObject*>(Component);
+    if (PendingSaves.Contains(Key))
+    {
+        return false;
+    }
+    FMulticastScriptDelegate& Written = Component->OnFinishedWritingCloudFiles;
+    Written.AddUniqueDynamic(Key, IslandSavedHandler->GetFName());
+    PendingSaves.Add(Key, Pending);
+    const bool bSaving = Component->IsAutoSaving();
+    if (!bSaving && !Component->SaveToCloudStorage(Natives::ESaveOperation::Save))
+    {
+        PendingSaves.Remove(Key);
+        Written.RemoveDynamic(Key, IslandSavedHandler->GetFName());
+        return false;
+    }
+    return true;
+}
+
+// Helpers as HookCreativeVTables has them: the slot's stub swapped in every controller class that has it there.
+static void SwapInSubclasses(int32_t Index, void* Stub, void* Replacement, const FString& HookName)
+{
+    UClass* AthenaClass = AFortPlayerControllerAthena::StaticClass();
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(AthenaClass) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Stub)
         {
-            UClass* Class = *It;
-            UObject* ClassDefault = Class->IsChildOf(AthenaClass) ? Class->GetDefaultObject(false) : nullptr;
-            void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-            if (VTable && VTable[Index] == Stub)
-            {
-                Hooks::SwapVTable(*HookName, VTable, Index, Replacement);
-            }
+            Hooks::SwapVTable(*HookName, VTable, Index, Replacement);
         }
     }
+}
 
-    void** ControllerVTable()
-    {
-        UObject* Default = AFortPlayerControllerAthena::StaticClass() ? AFortPlayerControllerAthena::StaticClass()->GetDefaultObject(false) : nullptr;
-        return Default ? *reinterpret_cast<void***>(Default) : nullptr;
-    }
+static void** ControllerVTable()
+{
+    UObject* Default = AFortPlayerControllerAthena::StaticClass() ? AFortPlayerControllerAthena::StaticClass()->GetDefaultObject(false) : nullptr;
+    return Default ? *reinterpret_cast<void***>(Default) : nullptr;
+}
 
-    // The RPC's _Validate restored where the build's is a stub (a return-zero one refuses every call and disconnects).
-    void RestoreValidate(UFunction* Function, void* Replacement, const wchar_t* Name)
+// The RPC's _Validate restored where the build's is a stub (a return-zero one refuses every call and disconnects).
+static void RestoreValidate(UFunction* Function, void* Replacement, const wchar_t* Name)
+{
+    void** VTable = ControllerVTable();
+    const int32_t Index = Function ? Finder::ValidateIndex(Function) : -1;
+    if (!VTable || Index < 0 || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
     {
-        void** VTable = ControllerVTable();
-        const int32_t Index = Function ? Finder::ValidateIndex(Function) : -1;
-        if (!VTable || Index < 0 || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
-        {
-            return;
-        }
-        SwapInSubclasses(Index, VTable[Index], Replacement, FString::Printf(TEXT("AFortPlayerControllerAthena::%s_Validate"), Name));
+        return;
     }
+    SwapInSubclasses(Index, VTable[Index], Replacement, FString::Printf(TEXT("AFortPlayerControllerAthena::%s_Validate"), Name));
+}
 
-    // The RPC's _Implementation restored where the build's is a stub; false when it is the game's.
-    bool RestoreImplementation(UFunction* Function, void* Replacement, const wchar_t* Name)
+// The RPC's _Implementation restored where the build's is a stub; false when it is the game's.
+static bool RestoreImplementation(UFunction* Function, void* Replacement, const wchar_t* Name)
+{
+    void** VTable = ControllerVTable();
+    const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
+    if (!VTable || Index < 0)
     {
-        void** VTable = ControllerVTable();
-        const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
-        if (!VTable || Index < 0)
-        {
-            Log::Error(L"Finder: AFortPlayerControllerAthena::{}_Implementation slot not found", Name);
-            return false;
-        }
-        if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
-        {
-            Log::Info(L"Finder: AFortPlayerControllerAthena::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
-            return false;
-        }
-        SwapInSubclasses(Index, VTable[Index], Replacement, FString::Printf(TEXT("AFortPlayerControllerAthena::%s_Implementation"), Name));
-        return true;
+        Log::Error(L"Finder: AFortPlayerControllerAthena::{}_Implementation slot not found", Name);
+        return false;
     }
+    if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
+    {
+        Log::Info(L"Finder: AFortPlayerControllerAthena::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
+        return false;
+    }
+    SwapInSubclasses(Index, VTable[Index], Replacement, FString::Printf(TEXT("AFortPlayerControllerAthena::%s_Implementation"), Name));
+    return true;
+}
 
-    // Whether an RPC's _Implementation is the stripped body that only destroys the struct it takes by value: a few dozen
-    // bytes by its unwind entry, or, with no frame and so no entry, the struct moved into rcx and a tail jump to its
-    // destructor (11.30 CL-10708866 PublishCreativePlot 0x15BD060: mov rcx, r8; jmp 0x15934C0).
-    bool IsByValueDestructorBody(const void* Body)
+// Whether an RPC's _Implementation is the stripped body that only destroys the struct it takes by value: a few dozen
+// bytes by its unwind entry, or, with no frame and so no entry, the struct moved into rcx and a tail jump to its
+// destructor (11.30 CL-10708866 PublishCreativePlot 0x15BD060: mov rcx, r8; jmp 0x15934C0).
+static bool IsByValueDestructorBody(const void* Body)
+{
+    const uintptr_t Start = reinterpret_cast<uintptr_t>(Body);
+    const uintptr_t End = Start ? Finder::FunctionEnd(Start) : 0;
+    if (End)
     {
-        const uintptr_t Start = reinterpret_cast<uintptr_t>(Body);
-        const uintptr_t End = Start ? Finder::FunctionEnd(Start) : 0;
-        if (End)
-        {
-            return End - Start <= 0x80;
-        }
-        return Finder::BodyIs(Start, { 0x49, 0x8B, 0xC8, 0xE9 }) || Finder::BodyIs(Start, { 0x48, 0x8B, 0xCA, 0xE9 });
+        return End - Start <= 0x80;
     }
+    return Finder::BodyIs(Start, { 0x49, 0x8B, 0xC8, 0xE9 }) || Finder::BodyIs(Start, { 0x48, 0x8B, 0xCA, 0xE9 });
+}
 
-    uintptr_t FunctionReferencing(const wchar_t* Text)
-    {
-        // std::vector: the Finder's own return.
-        const std::vector<uintptr_t> Refs = Finder::StringRefs(Text);
-        return Refs.empty() ? 0 : Finder::FunctionStart(Refs.front());
-    }
+static uintptr_t FunctionReferencing(const wchar_t* Text)
+{
+    // std::vector: the Finder's own return.
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(Text);
+    return Refs.empty() ? 0 : Finder::FunctionStart(Refs.front());
 }
 
 void AFortPlayerControllerAthena::ClientPublishMyCurrentCreativePlotComplete(const FString& ResultErrorCode, const FString& LinkJson)

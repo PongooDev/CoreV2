@@ -17,134 +17,131 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 
-namespace
+// The object a cosmetic table row names, loaded: the asset manager's path for the id (UAssetManager::GetPrimaryAssetPath
+// through UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId), else its listed asset of that primary
+// asset type and name (the rows say "AthenaCharacter:cid_565_athena_commando_f_rockclimber"; names compare without
+// case).
+static UObject* LoadPrimaryAsset(const FPrimaryAssetId& AssetId)
 {
-    // The object a cosmetic table row names, loaded: the asset manager's path for the id (UAssetManager::GetPrimaryAssetPath
-    // through UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId), else its listed asset of that primary
-    // asset type and name (the rows say "AthenaCharacter:cid_565_athena_commando_f_rockclimber"; names compare without
-    // case).
-    UObject* LoadPrimaryAsset(const FPrimaryAssetId& AssetId)
+    if (AssetId.IsValid())
     {
-        if (AssetId.IsValid())
+        const FString AssetPath = UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(AssetId);
+        if (UObject* Loaded = AssetPath.Len() > 0 ? LoadObject<UObject>(nullptr, *AssetPath) : nullptr)
         {
-            const FString AssetPath = UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(AssetId);
-            if (UObject* Loaded = AssetPath.Len() > 0 ? LoadObject<UObject>(nullptr, *AssetPath) : nullptr)
-            {
-                return Loaded;
-            }
+            return Loaded;
         }
-        // Asset names are unique across the cosmetic types (CID_, Pickaxe_ID_, Glider_ID_...), so one map holds every
-        // listed type's.
-        static TArray<FName> ListedTypes;
-        static TMap<FName, FName> Paths;
-        if (!AssetId.IsValid())
-        {
-            return nullptr;
-        }
-        bool bListed = false;
-        for (int32_t Index = 0; Index < ListedTypes.Num() && !bListed; ++Index)
-        {
-            bListed = ListedTypes[Index] == AssetId.PrimaryAssetType.Name;
-        }
-        if (!bListed)
-        {
-            ListedTypes.Add(AssetId.PrimaryAssetType.Name);
-            UAssetManager* AssetManager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
-            TArray<FAssetData> AssetDataList;
-            if (AssetManager && AssetManager->GetPrimaryAssetDataList(AssetId.PrimaryAssetType.Name, AssetDataList))
-            {
-                for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
-                {
-                    Paths.Add(AssetDataList[Index].AssetName, AssetDataList[Index].ObjectPath);
-                }
-            }
-        }
-        const FName* Path = Paths.Find(AssetId.PrimaryAssetName);
-        return Path ? LoadObject<UObject>(nullptr, *Path->ToString()) : nullptr;
     }
-
-    // One row of a cosmetic table (FFortBotCosmeticItemDataTableRow), drawn by its Weight, loaded; null when the table
-    // has no row with weight or its asset doesn't load.
-    UObject* PickWeightedCosmetic(const TAssetPtr<UObject>& TableAsset)
+    // Asset names are unique across the cosmetic types (CID_, Pickaxe_ID_, Glider_ID_...), so one map holds every
+    // listed type's.
+    static TArray<FName> ListedTypes;
+    static TMap<FName, FName> Paths;
+    if (!AssetId.IsValid())
     {
-        UDataTable* Table = Cast<UDataTable>(TableAsset.LoadSynchronous());
-        if (!Table)
+        return nullptr;
+    }
+    bool bListed = false;
+    for (int32_t Index = 0; Index < ListedTypes.Num() && !bListed; ++Index)
+    {
+        bListed = ListedTypes[Index] == AssetId.PrimaryAssetType.Name;
+    }
+    if (!bListed)
+    {
+        ListedTypes.Add(AssetId.PrimaryAssetType.Name);
+        UAssetManager* AssetManager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
+        TArray<FAssetData> AssetDataList;
+        if (AssetManager && AssetManager->GetPrimaryAssetDataList(AssetId.PrimaryAssetType.Name, AssetDataList))
         {
-            return nullptr;
-        }
-        float TotalWeight = 0.0f;
-        for (auto& Pair : Table->GetRowMap())
-        {
-            TotalWeight += FMath::Max(reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value)->Weight, 0.0f);
-        }
-        if (TotalWeight <= 0.0f)
-        {
-            return nullptr;
-        }
-        float Draw = FMath::FRand() * TotalWeight;
-        const FFortBotCosmeticItemDataTableRow* Picked = nullptr;
-        for (auto& Pair : Table->GetRowMap())
-        {
-            const FFortBotCosmeticItemDataTableRow* Row = reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value);
-            const float Weight = FMath::Max(Row->Weight, 0.0f);
-            if (Weight <= 0.0f)
+            for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
             {
-                continue;
+                Paths.Add(AssetDataList[Index].AssetName, AssetDataList[Index].ObjectPath);
             }
-            Picked = Row;
-            if ((Draw -= Weight) < 0.0f)
+        }
+    }
+    const FName* Path = Paths.Find(AssetId.PrimaryAssetName);
+    return Path ? LoadObject<UObject>(nullptr, *Path->ToString()) : nullptr;
+}
+
+// One row of a cosmetic table (FFortBotCosmeticItemDataTableRow), drawn by its Weight, loaded; null when the table
+// has no row with weight or its asset doesn't load.
+static UObject* PickWeightedCosmetic(const TAssetPtr<UObject>& TableAsset)
+{
+    UDataTable* Table = Cast<UDataTable>(TableAsset.LoadSynchronous());
+    if (!Table)
+    {
+        return nullptr;
+    }
+    float TotalWeight = 0.0f;
+    for (auto& Pair : Table->GetRowMap())
+    {
+        TotalWeight += FMath::Max(reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value)->Weight, 0.0f);
+    }
+    if (TotalWeight <= 0.0f)
+    {
+        return nullptr;
+    }
+    float Draw = FMath::FRand() * TotalWeight;
+    const FFortBotCosmeticItemDataTableRow* Picked = nullptr;
+    for (auto& Pair : Table->GetRowMap())
+    {
+        const FFortBotCosmeticItemDataTableRow* Row = reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value);
+        const float Weight = FMath::Max(Row->Weight, 0.0f);
+        if (Weight <= 0.0f)
+        {
+            continue;
+        }
+        Picked = Row;
+        if ((Draw -= Weight) < 0.0f)
+        {
+            break;
+        }
+    }
+    return Picked ? LoadPrimaryAsset(Picked->PrimaryAssetId) : nullptr;
+}
+
+// Up to Count distinct rows of a cosmetic table, each drawn by its Weight from the rows not yet drawn, loaded.
+// OutWeightedRows: the table's rows with weight, -1 when the table didn't load.
+static TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int32_t Count, int32_t& OutWeightedRows)
+{
+    TArray<UObject*> Picked;
+    OutWeightedRows = -1;
+    UDataTable* Table = Count > 0 ? Cast<UDataTable>(TableAsset.LoadSynchronous()) : nullptr;
+    if (!Table)
+    {
+        return Picked;
+    }
+    TArray<const FFortBotCosmeticItemDataTableRow*> Rows;
+    float TotalWeight = 0.0f;
+    for (auto& Pair : Table->GetRowMap())
+    {
+        const FFortBotCosmeticItemDataTableRow* Row = reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value);
+        if (Row->Weight > 0.0f)
+        {
+            Rows.Add(Row);
+            TotalWeight += Row->Weight;
+        }
+    }
+    OutWeightedRows = Rows.Num();
+    while (Picked.Num() < Count && Rows.Num() > 0 && TotalWeight > 0.0f)
+    {
+        float Draw = FMath::FRand() * TotalWeight;
+        int32_t Index = Rows.Num() - 1;
+        for (int32_t RowIndex = 0; RowIndex < Rows.Num(); ++RowIndex)
+        {
+            if ((Draw -= Rows[RowIndex]->Weight) < 0.0f)
             {
+                Index = RowIndex;
                 break;
             }
         }
-        return Picked ? LoadPrimaryAsset(Picked->PrimaryAssetId) : nullptr;
+        const FFortBotCosmeticItemDataTableRow* Row = Rows[Index];
+        TotalWeight -= Row->Weight;
+        Rows.RemoveAt(Index);
+        if (UObject* Asset = LoadPrimaryAsset(Row->PrimaryAssetId))
+        {
+            Picked.Add(Asset);
+        }
     }
-
-    // Up to Count distinct rows of a cosmetic table, each drawn by its Weight from the rows not yet drawn, loaded.
-    // OutWeightedRows: the table's rows with weight, -1 when the table didn't load.
-    TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int32_t Count, int32_t& OutWeightedRows)
-    {
-        TArray<UObject*> Picked;
-        OutWeightedRows = -1;
-        UDataTable* Table = Count > 0 ? Cast<UDataTable>(TableAsset.LoadSynchronous()) : nullptr;
-        if (!Table)
-        {
-            return Picked;
-        }
-        TArray<const FFortBotCosmeticItemDataTableRow*> Rows;
-        float TotalWeight = 0.0f;
-        for (auto& Pair : Table->GetRowMap())
-        {
-            const FFortBotCosmeticItemDataTableRow* Row = reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value);
-            if (Row->Weight > 0.0f)
-            {
-                Rows.Add(Row);
-                TotalWeight += Row->Weight;
-            }
-        }
-        OutWeightedRows = Rows.Num();
-        while (Picked.Num() < Count && Rows.Num() > 0 && TotalWeight > 0.0f)
-        {
-            float Draw = FMath::FRand() * TotalWeight;
-            int32_t Index = Rows.Num() - 1;
-            for (int32_t RowIndex = 0; RowIndex < Rows.Num(); ++RowIndex)
-            {
-                if ((Draw -= Rows[RowIndex]->Weight) < 0.0f)
-                {
-                    Index = RowIndex;
-                    break;
-                }
-            }
-            const FFortBotCosmeticItemDataTableRow* Row = Rows[Index];
-            TotalWeight -= Row->Weight;
-            Rows.RemoveAt(Index);
-            if (UObject* Asset = LoadPrimaryAsset(Row->PrimaryAssetId))
-            {
-                Picked.Add(Asset);
-            }
-        }
-        return Picked;
-    }
+    return Picked;
 }
 
 int32_t UFortAthenaMutator_PlayerBotSpawningPolicyData::GetEmotesMaxCount() const

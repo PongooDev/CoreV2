@@ -37,100 +37,101 @@ namespace
         float ServerTime = 0.0f;
         int32_t Logged = 0;
     };
-    TMap<const AFortAthenaVehicle*, FAppliedPhysicsState> AppliedPhysicsStates;
+}
 
-    constexpr int32_t MaxLoggedPhysicsJumps = 40;
-    constexpr float MaxServerDrift = 100.0f;
-    constexpr float MaxServerTurn = 30.0f;
-    constexpr float MaxDriverStep = 200.0f;
-    constexpr float MaxDriverTurn = 45.0f;
-    constexpr float NewDriveGap = 1.0f;
+static TMap<const AFortAthenaVehicle*, FAppliedPhysicsState> AppliedPhysicsStates;
 
-    // The angle between two rotations, in degrees.
-    float AngleBetween(const FQuat& A, const FQuat& B)
+static constexpr int32_t MaxLoggedPhysicsJumps = 40;
+static constexpr float MaxServerDrift = 100.0f;
+static constexpr float MaxServerTurn = 30.0f;
+static constexpr float MaxDriverStep = 200.0f;
+static constexpr float MaxDriverTurn = 45.0f;
+static constexpr float NewDriveGap = 1.0f;
+
+// The angle between two rotations, in degrees.
+static float AngleBetween(const FQuat& A, const FQuat& B)
+{
+    const float Dot = FMath::Min(1.0f, FMath::Abs(A.X * B.X + A.Y * B.Y + A.Z * B.Z + A.W * B.W));
+    return 2.0f * FMath::Acos(Dot) * (180.0f / 3.14159265f);
+}
+
+// How upright a rotation leaves the vehicle: its up axis's Z (1 upright, 0 on its side, -1 upside down).
+static float UpZ(const FQuat& Rotation)
+{
+    return Rotation.RotateVector(FVector(0.0f, 0.0f, 1.0f)).Z;
+}
+
+static void LogPhysicsJump(AFortAthenaVehicle* Vehicle, const FReplicatedAthenaVehiclePhysicsState& InState)
+{
+    UWorld* World = Vehicle->GetWorld();
+    const float Now = World ? World->GetTimeSeconds() : 0.0f;
+    const FTransform Current = Vehicle->GetTransform();
+    if (AppliedPhysicsStates.Num() > 256)
     {
-        const float Dot = FMath::Min(1.0f, FMath::Abs(A.X * B.X + A.Y * B.Y + A.Z * B.Z + A.W * B.W));
-        return 2.0f * FMath::Acos(Dot) * (180.0f / 3.14159265f);
+        AppliedPhysicsStates.Empty();
     }
 
-    // How upright a rotation leaves the vehicle: its up axis's Z (1 upright, 0 on its side, -1 upside down).
-    float UpZ(const FQuat& Rotation)
+    if (FAppliedPhysicsState* Found = AppliedPhysicsStates.Find(Vehicle))
     {
-        return Rotation.RotateVector(FVector(0.0f, 0.0f, 1.0f)).Z;
-    }
-
-    void LogPhysicsJump(AFortAthenaVehicle* Vehicle, const FReplicatedAthenaVehiclePhysicsState& InState)
-    {
-        UWorld* World = Vehicle->GetWorld();
-        const float Now = World ? World->GetTimeSeconds() : 0.0f;
-        const FTransform Current = Vehicle->GetTransform();
-        if (AppliedPhysicsStates.Num() > 256)
+        FAppliedPhysicsState& Last = *Found;
+        const float Gap = Now - Last.ServerTime;
+        const float ServerDrift = (Current.Translation - Last.Translation).Size();
+        const float ServerTurn = AngleBetween(Current.Rotation, Last.Rotation);
+        const float DriverStep = (InState.Translation - Last.Translation).Size();
+        const float DriverTurn = AngleBetween(InState.Rotation, Last.Rotation);
+        if (Gap >= NewDriveGap || ServerDrift > MaxServerDrift || ServerTurn > MaxServerTurn || DriverStep > MaxDriverStep || DriverTurn > MaxDriverTurn)
         {
-            AppliedPhysicsStates.Empty();
-        }
-
-        if (FAppliedPhysicsState* Found = AppliedPhysicsStates.Find(Vehicle))
-        {
-            FAppliedPhysicsState& Last = *Found;
-            const float Gap = Now - Last.ServerTime;
-            const float ServerDrift = (Current.Translation - Last.Translation).Size();
-            const float ServerTurn = AngleBetween(Current.Rotation, Last.Rotation);
-            const float DriverStep = (InState.Translation - Last.Translation).Size();
-            const float DriverTurn = AngleBetween(InState.Rotation, Last.Rotation);
-            if (Gap >= NewDriveGap || ServerDrift > MaxServerDrift || ServerTurn > MaxServerTurn || DriverStep > MaxDriverStep || DriverTurn > MaxDriverTurn)
+            if (Last.Logged <= MaxLoggedPhysicsJumps)
             {
-                if (Last.Logged <= MaxLoggedPhysicsJumps)
-                {
-                    // The last one says so, so a log that stops here isn't read as the vehicle having stopped (#927: a
-                    // ride's exit looked like one because the limit had been reached).
-                    const bool bLast = ++Last.Logged == MaxLoggedPhysicsJumps;
-                    AActor* Owner = Vehicle->GetOwner();
-                    UE_LOG(LogVehicles, Warning, TEXT("ServerUpdatePhysicsParams: %s from %s after %.2fs: since the last state the server moved it %.0f and turned it %.0f deg (up %.2f), the driver moves it %.0f and turns it %.0f deg (up %.2f) to (%.0f, %.0f, %.0f), velocity (%.0f, %.0f, %.0f)%s"),
-                        *Vehicle->GetName(), Owner ? *Owner->GetName() : TEXT("no owner"), Gap, ServerDrift, ServerTurn, UpZ(Current.Rotation), DriverStep, DriverTurn, UpZ(InState.Rotation),
-                        InState.Translation.X, InState.Translation.Y, InState.Translation.Z, InState.LinearVelocity.X, InState.LinearVelocity.Y, InState.LinearVelocity.Z,
-                        bLast ? TEXT(", the last of these logged for this vehicle") : TEXT(""));
-                }
+                // The last one says so, so a log that stops here isn't read as the vehicle having stopped (#927: a
+                // ride's exit looked like one because the limit had been reached).
+                const bool bLast = ++Last.Logged == MaxLoggedPhysicsJumps;
+                AActor* Owner = Vehicle->GetOwner();
+                UE_LOG(LogVehicles, Warning, TEXT("ServerUpdatePhysicsParams: %s from %s after %.2fs: since the last state the server moved it %.0f and turned it %.0f deg (up %.2f), the driver moves it %.0f and turns it %.0f deg (up %.2f) to (%.0f, %.0f, %.0f), velocity (%.0f, %.0f, %.0f)%s"),
+                    *Vehicle->GetName(), Owner ? *Owner->GetName() : TEXT("no owner"), Gap, ServerDrift, ServerTurn, UpZ(Current.Rotation), DriverStep, DriverTurn, UpZ(InState.Rotation),
+                    InState.Translation.X, InState.Translation.Y, InState.Translation.Z, InState.LinearVelocity.X, InState.LinearVelocity.Y, InState.LinearVelocity.Z,
+                    bLast ? TEXT(", the last of these logged for this vehicle") : TEXT(""));
             }
         }
-
-        FAppliedPhysicsState& Applied = AppliedPhysicsStates.FindOrAdd(Vehicle);
-        Applied.Translation = InState.Translation;
-        Applied.Rotation = InState.Rotation;
-        Applied.ServerTime = Now;
     }
 
-    // The shopping cart flipped and was thrown around (#336) because the server set the rotation the driver sends as it
-    // arrives, but the driver's client doesn't send its body's rotation as it is. Its sender (4.4.2 0x5667C28, 4.5
-    // 0x578247B, both behind the obfuscated sender whose call to ServerUpdatePhysicsParams is at 4.4.2 0xE02069 and
-    // 4.5 0x56E1D38) normalizes it and then sends X + 2.5, Y * 0.3, Z - 2 and W * -1.2; the struct's NetSerialize
-    // (4.5 0xA41140) carries the four floats unchanged. Translation and the velocities are sent as they are.
-    // The same four steps on the normalized quaternion's lanes, in the same obfuscated sender (the one with the
-    // 0x4EC4EC4F divide), through 9.20's ServerMove too: 7.40 0x6444356 / 0x644434E / 0x65F6206 / 0x655A832,
-    // 8.51 0x65ECBF8 / 0x1708462 / 0x6490658 / 0x6499F76, 9.00 0x66AA25C / 0x66AA28E / 0x66AA285 / 0x66AA297,
-    // 11.20 0x7AB8843 / 0x7AB883A / 0x7AB885F / 0x7AB8868 (X, Y, Z, W). They are literals in the client's code, with
-    // no reflected counterpart to read them from.
-    constexpr float SentRotationXOffset = 2.5f;
-    constexpr float SentRotationYScale = 0.3f;
-    constexpr float SentRotationZOffset = -2.0f;
-    constexpr float SentRotationWScale = -1.2f;
+    FAppliedPhysicsState& Applied = AppliedPhysicsStates.FindOrAdd(Vehicle);
+    Applied.Translation = InState.Translation;
+    Applied.Rotation = InState.Rotation;
+    Applied.ServerTime = Now;
+}
 
-    // The driver's body rotation from the one it sent. An encoded rotation's X is at least 1.5 and its Z at most -1, so
-    // its size is never near 1; a rotation that is already a unit quaternion (a build that sends it as it is) is kept.
-    FQuat ReceivedRotation(const FQuat& Sent)
+// The shopping cart flipped and was thrown around (#336) because the server set the rotation the driver sends as it
+// arrives, but the driver's client doesn't send its body's rotation as it is. Its sender (4.4.2 0x5667C28, 4.5
+// 0x578247B, both behind the obfuscated sender whose call to ServerUpdatePhysicsParams is at 4.4.2 0xE02069 and
+// 4.5 0x56E1D38) normalizes it and then sends X + 2.5, Y * 0.3, Z - 2 and W * -1.2; the struct's NetSerialize
+// (4.5 0xA41140) carries the four floats unchanged. Translation and the velocities are sent as they are.
+// The same four steps on the normalized quaternion's lanes, in the same obfuscated sender (the one with the
+// 0x4EC4EC4F divide), through 9.20's ServerMove too: 7.40 0x6444356 / 0x644434E / 0x65F6206 / 0x655A832,
+// 8.51 0x65ECBF8 / 0x1708462 / 0x6490658 / 0x6499F76, 9.00 0x66AA25C / 0x66AA28E / 0x66AA285 / 0x66AA297,
+// 11.20 0x7AB8843 / 0x7AB883A / 0x7AB885F / 0x7AB8868 (X, Y, Z, W). They are literals in the client's code, with
+// no reflected counterpart to read them from.
+static constexpr float SentRotationXOffset = 2.5f;
+static constexpr float SentRotationYScale = 0.3f;
+static constexpr float SentRotationZOffset = -2.0f;
+static constexpr float SentRotationWScale = -1.2f;
+
+// The driver's body rotation from the one it sent. An encoded rotation's X is at least 1.5 and its Z at most -1, so
+// its size is never near 1; a rotation that is already a unit quaternion (a build that sends it as it is) is kept.
+static FQuat ReceivedRotation(const FQuat& Sent)
+{
+    const float SentSizeSquared = Sent.X * Sent.X + Sent.Y * Sent.Y + Sent.Z * Sent.Z + Sent.W * Sent.W;
+    FQuat Rotation = Sent;
+    if (SentSizeSquared > 2.0f)
     {
-        const float SentSizeSquared = Sent.X * Sent.X + Sent.Y * Sent.Y + Sent.Z * Sent.Z + Sent.W * Sent.W;
-        FQuat Rotation = Sent;
-        if (SentSizeSquared > 2.0f)
-        {
-            Rotation.X = Sent.X - SentRotationXOffset;
-            Rotation.Y = Sent.Y / SentRotationYScale;
-            Rotation.Z = Sent.Z - SentRotationZOffset;
-            Rotation.W = Sent.W / SentRotationWScale;
-        }
-
-        Rotation.Normalize();
-        return Rotation;
+        Rotation.X = Sent.X - SentRotationXOffset;
+        Rotation.Y = Sent.Y / SentRotationYScale;
+        Rotation.Z = Sent.Z - SentRotationZOffset;
+        Rotation.W = Sent.W / SentRotationWScale;
     }
+
+    Rotation.Normalize();
+    return Rotation;
 }
 
 // Leaving a vehicle put the player back where they got in (#332). The driver's client simulates the vehicle and sends
@@ -178,45 +179,42 @@ void AFortAthenaVehicle::ServerUpdateInputParams_Implementation(const FReplicate
 #endif
 }
 
-namespace
+// Swaps Implementation into every vehicle class whose slot for Function's _Implementation is the shared empty
+// function (the stripped server side). Builds before 4.x have no vehicles; builds that keep the body are left alone.
+static void RestoreStrippedImplementation(const wchar_t* Name, UFunction* Function, void* Implementation)
 {
-    // Swaps Implementation into every vehicle class whose slot for Function's _Implementation is the shared empty
-    // function (the stripped server side). Builds before 4.x have no vehicles; builds that keep the body are left alone.
-    void RestoreStrippedImplementation(const wchar_t* Name, UFunction* Function, void* Implementation)
+    if (!Function)
     {
-        if (!Function)
-        {
-            return;
-        }
-
-        const int32_t Index = Finder::ImplementationIndex(Function);
-        UObject* VehicleDefault = AFortAthenaVehicle::StaticClass()->GetDefaultObject(false);
-        void** VehicleVTable = VehicleDefault ? *reinterpret_cast<void***>(VehicleDefault) : nullptr;
-        if (Index < 0 || !VehicleVTable)
-        {
-            Log::Error(L"Finder: {} slot not found", Name);
-            return;
-        }
-        if (VehicleVTable[Index] != Natives::SharedEmptyFunction)
-        {
-            Log::Info(L"Finder: {} (slot 0x{:X}) is native in this build", Name, Index);
-            return;
-        }
-
-        int32_t Swapped = 0;
-        for (TObjectIterator<UClass> It; It; ++It)
-        {
-            UClass* Class = *It;
-            UObject* ClassDefault = Class->IsChildOf(AFortAthenaVehicle::StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
-            void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-            if (VTable && VTable[Index] == Natives::SharedEmptyFunction)
-            {
-                Hooks::SwapVTable(Name, VTable, Index, Implementation);
-                ++Swapped;
-            }
-        }
-        Log::Info(L"Finder: {} slot 0x{:X}, restored in {} vehicle classes", Name, Index, Swapped);
+        return;
     }
+
+    const int32_t Index = Finder::ImplementationIndex(Function);
+    UObject* VehicleDefault = AFortAthenaVehicle::StaticClass()->GetDefaultObject(false);
+    void** VehicleVTable = VehicleDefault ? *reinterpret_cast<void***>(VehicleDefault) : nullptr;
+    if (Index < 0 || !VehicleVTable)
+    {
+        Log::Error(L"Finder: {} slot not found", Name);
+        return;
+    }
+    if (VehicleVTable[Index] != Natives::SharedEmptyFunction)
+    {
+        Log::Info(L"Finder: {} (slot 0x{:X}) is native in this build", Name, Index);
+        return;
+    }
+
+    int32_t Swapped = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(AFortAthenaVehicle::StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Natives::SharedEmptyFunction)
+        {
+            Hooks::SwapVTable(Name, VTable, Index, Implementation);
+            ++Swapped;
+        }
+    }
+    Log::Info(L"Finder: {} slot 0x{:X}, restored in {} vehicle classes", Name, Index, Swapped);
 }
 
 void AFortAthenaVehicle::HookVTables()

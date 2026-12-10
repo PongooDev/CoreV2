@@ -11,14 +11,11 @@
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
 
-namespace
-{
-    // The loadout curves are playlist game data (AthenaCompositeGD_Swap), read at level 0 as the build's own reads of
-    // them in BeginPlay and GetAllItemsToGrant are.
-    constexpr float LoadoutCurveLevel = 0.0f;
+// The loadout curves are playlist game data (AthenaCompositeGD_Swap), read at level 0 as the build's own reads of
+// them in BeginPlay and GetAllItemsToGrant are.
+static constexpr float LoadoutCurveLevel = 0.0f;
 
-    bool bLoggedFirstSwap = false;
-}
+static bool bLoggedFirstSwap = false;
 
 int32_t AFortAthenaMutator_LoadoutSwap::GetCurrentLoadoutIndex() const
 {

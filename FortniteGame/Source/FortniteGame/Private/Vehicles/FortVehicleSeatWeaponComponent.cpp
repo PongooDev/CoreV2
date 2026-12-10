@@ -17,44 +17,41 @@
 #include <format>
 #include <string>
 
-namespace
+// IFortVehicleInterface::GetPawnAtSeat's slot in the interface vtable (10.10 CL-7955722: 170, the +0x550 that
+// IFortVehicleInterface::execGetPawnAtSeat 0x1FCE2A0 and AFortAthenaVehicle::execGetPawnAtSeat 0x1D8BB70 call).
+// The seat weapon component also sits on vehicles that aren't AFortAthenaVehicles: the B.R.U.T.E. (TestMechVehicle_C,
+// an AFortCharacterVehicle_Ostrich) has the interface at another offset, and AFortAthenaVehicle's UFunction called on
+// it read its +0x3C8 as the interface's vtable (#776).
+static int32_t GetPawnAtSeatIndex = -1;
+// AFortAthenaVehicle::GetPawnAtSeat, an intact native: the fallback where the interface's isn't reflected (before 9.30).
+static UFunction* GetPawnAtSeatFunction = nullptr;
+
+static AFortPawn* GetPawnAtSeat(const IFortVehicleInterface* Vehicle, AActor* VehicleActor, int32_t SeatIdx)
 {
-    // IFortVehicleInterface::GetPawnAtSeat's slot in the interface vtable (10.10 CL-7955722: 170, the +0x550 that
-    // IFortVehicleInterface::execGetPawnAtSeat 0x1FCE2A0 and AFortAthenaVehicle::execGetPawnAtSeat 0x1D8BB70 call).
-    // The seat weapon component also sits on vehicles that aren't AFortAthenaVehicles: the B.R.U.T.E. (TestMechVehicle_C,
-    // an AFortCharacterVehicle_Ostrich) has the interface at another offset, and AFortAthenaVehicle's UFunction called on
-    // it read its +0x3C8 as the interface's vtable (#776).
-    int32_t GetPawnAtSeatIndex = -1;
-    // AFortAthenaVehicle::GetPawnAtSeat, an intact native: the fallback where the interface's isn't reflected (before 9.30).
-    UFunction* GetPawnAtSeatFunction = nullptr;
-
-    AFortPawn* GetPawnAtSeat(const IFortVehicleInterface* Vehicle, AActor* VehicleActor, int32_t SeatIdx)
+    if (GetPawnAtSeatIndex >= 0)
     {
-        if (GetPawnAtSeatIndex >= 0)
-        {
-            return Vehicle ? Cast<AFortPawn>(reinterpret_cast<UObject*>(CallVirtual<AFortPlayerPawn*>(Vehicle, GetPawnAtSeatIndex, SeatIdx))) : nullptr;
-        }
-        if (!VehicleActor || !GetPawnAtSeatFunction || !VehicleActor->IsA(AFortAthenaVehicle::StaticClass()))
-        {
-            return nullptr;
-        }
-        Reflection::FParams Params(GetPawnAtSeatFunction, true);
-        if (!Params.Set<int32_t>(L"SeatIdx", SeatIdx))
-        {
-            return nullptr;
-        }
-        Params.Call(VehicleActor);
-        UObject** Result = Params.Get<UObject*>(L"ReturnValue");
-        return Result ? Cast<AFortPawn>(*Result) : nullptr;
+        return Vehicle ? Cast<AFortPawn>(reinterpret_cast<UObject*>(CallVirtual<AFortPlayerPawn*>(Vehicle, GetPawnAtSeatIndex, SeatIdx))) : nullptr;
     }
-
-    // The one virtual call of IFortVehicleInterface::execGetPawnAtSeat, else -1.
-    int32_t GetPawnAtSeatSlot(UFunction* Function)
+    if (!VehicleActor || !GetPawnAtSeatFunction || !VehicleActor->IsA(AFortAthenaVehicle::StaticClass()))
     {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        const std::vector<int32_t> Displacements = Exec ? Finder::DecodedVirtualCallDisplacements(Exec) : std::vector<int32_t>{};
-        return Displacements.size() == 1 && Displacements[0] > 0 && Displacements[0] % 8 == 0 ? Displacements[0] / 8 : -1;
+        return nullptr;
     }
+    Reflection::FParams Params(GetPawnAtSeatFunction, true);
+    if (!Params.Set<int32_t>(L"SeatIdx", SeatIdx))
+    {
+        return nullptr;
+    }
+    Params.Call(VehicleActor);
+    UObject** Result = Params.Get<UObject*>(L"ReturnValue");
+    return Result ? Cast<AFortPawn>(*Result) : nullptr;
+}
+
+// The one virtual call of IFortVehicleInterface::execGetPawnAtSeat, else -1.
+static int32_t GetPawnAtSeatSlot(UFunction* Function)
+{
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    const std::vector<int32_t> Displacements = Exec ? Finder::DecodedVirtualCallDisplacements(Exec) : std::vector<int32_t>{};
+    return Displacements.size() == 1 && Displacements[0] > 0 && Displacements[0] % 8 == 0 ? Displacements[0] / 8 : -1;
 }
 
 TWeakObjectPtr<UFortWorldItem>& FWeaponSeatDefinition::GetVehicleGrantedWeaponItem()

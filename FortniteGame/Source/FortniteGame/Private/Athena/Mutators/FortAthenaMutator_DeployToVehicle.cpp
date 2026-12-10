@@ -17,28 +17,25 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogDeployToVehicle, Log, All);
 
-namespace
+static constexpr uint8_t MutatorIgnore = 0;
+static constexpr uint8_t MutatorOverrideReturn = 2;
+
+static UFunction* AbilitySystemFunction(const wchar_t* Name)
 {
-    constexpr uint8_t MutatorIgnore = 0;
-    constexpr uint8_t MutatorOverrideReturn = 2;
+    UClass* const Class = UAbilitySystemComponent::StaticClass();
+    return Class ? Class->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
+}
 
-    UFunction* AbilitySystemFunction(const wchar_t* Name)
+static bool ApplyGameplayEffectToSelf(UAbilitySystemComponent* AbilitySystem, UClass* EffectClass)
+{
+    Reflection::FParams Context(AbilitySystemFunction(L"MakeEffectContext"), true);
+    if (!Context.Call(AbilitySystem))
     {
-        UClass* const Class = UAbilitySystemComponent::StaticClass();
-        return Class ? Class->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
+        return false;
     }
-
-    bool ApplyGameplayEffectToSelf(UAbilitySystemComponent* AbilitySystem, UClass* EffectClass)
-    {
-        Reflection::FParams Context(AbilitySystemFunction(L"MakeEffectContext"), true);
-        if (!Context.Call(AbilitySystem))
-        {
-            return false;
-        }
-        Reflection::FParams Apply(AbilitySystemFunction(L"BP_ApplyGameplayEffectToSelf"), true);
-        return Apply.Set(L"GameplayEffectClass", EffectClass) && Apply.Set(L"Level", 1.0f) && Apply.CopyStruct(L"EffectContext", Context.GetAddress(L"ReturnValue"))
-            && Apply.Call(AbilitySystem);
-    }
+    Reflection::FParams Apply(AbilitySystemFunction(L"BP_ApplyGameplayEffectToSelf"), true);
+    return Apply.Set(L"GameplayEffectClass", EffectClass) && Apply.Set(L"Level", 1.0f) && Apply.CopyStruct(L"EffectContext", Context.GetAddress(L"ReturnValue"))
+        && Apply.Call(AbilitySystem);
 }
 
 uint8_t AFortAthenaMutator_DeployToVehicle::FortGameStateAthena_OnOpenParachute(bool bParam, AFortPlayerPawn* PlayerPawn)

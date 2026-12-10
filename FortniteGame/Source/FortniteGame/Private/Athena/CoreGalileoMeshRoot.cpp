@@ -21,24 +21,24 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 
+static const wchar_t* const LoaderClassPath = L"/Game/Athena/Prototype/Blueprints/Galileo/BP_GalileoLoader.BP_GalileoLoader_C";
+static const wchar_t* const ScriptClassPath = L"/Game/Athena/Prototype/Blueprints/Galileo/BP_Galileo_Script.BP_Galileo_Script_C";
+static const wchar_t* const WatcherClassPath = L"/Script/FortniteGame.FortAsyncAction_CalendarEventWatcher";
+static const wchar_t* const WatcherBaseClassPath = L"/Script/FortniteGame.FortAsyncAction_CalendarEventWatcherBase";
+static const wchar_t* const CalendarHandlerName = L"CoreHandleGalileoCalendarEvent";
+static const wchar_t* const ScriptingShownHandlerName = L"CoreHandleGalileoScriptingShown";
+static const wchar_t* const GalileoTag = L"Athena.Playlist.Galileo";
+// The show (the calendar's GAL, Core-Backend's events/galileo2019.js) and the lead-up BP_Galileo_Script's ServerShowPrep
+// reads itself (GALCD, ending as the show starts).
+static const wchar_t* const ShowEventName = L"GAL";
+static const wchar_t* const LeadUpEventName = L"GALCD";
+static constexpr double TicksPerSecond = 10000000.0;
+
+static UFunction* CalendarHandler = nullptr;
+// UMeshNetworkSubsystem is the game instance's: the Edge Core gave a Galileo match outlives its world.
+static bool bCoreMadeEdge = false;
 namespace
 {
-    const wchar_t* const LoaderClassPath = L"/Game/Athena/Prototype/Blueprints/Galileo/BP_GalileoLoader.BP_GalileoLoader_C";
-    const wchar_t* const ScriptClassPath = L"/Game/Athena/Prototype/Blueprints/Galileo/BP_Galileo_Script.BP_Galileo_Script_C";
-    const wchar_t* const WatcherClassPath = L"/Script/FortniteGame.FortAsyncAction_CalendarEventWatcher";
-    const wchar_t* const WatcherBaseClassPath = L"/Script/FortniteGame.FortAsyncAction_CalendarEventWatcherBase";
-    const wchar_t* const CalendarHandlerName = L"CoreHandleGalileoCalendarEvent";
-    const wchar_t* const ScriptingShownHandlerName = L"CoreHandleGalileoScriptingShown";
-    const wchar_t* const GalileoTag = L"Athena.Playlist.Galileo";
-    // The show (the calendar's GAL, Core-Backend's events/galileo2019.js) and the lead-up BP_Galileo_Script's ServerShowPrep
-    // reads itself (GALCD, ending as the show starts).
-    const wchar_t* const ShowEventName = L"GAL";
-    const wchar_t* const LeadUpEventName = L"GALCD";
-    constexpr double TicksPerSecond = 10000000.0;
-
-    UFunction* CalendarHandler = nullptr;
-    // UMeshNetworkSubsystem is the game instance's: the Edge Core gave a Galileo match outlives its world.
-    bool bCoreMadeEdge = false;
 
     struct FGalileoShow
     {
@@ -54,85 +54,86 @@ namespace
         TArray<TWeakObjectPtr<UObject>> Watchers;
         TWeakObjectPtr<UObject> WatcherOwner;
     };
-    FGalileoShow Show;
+}
 
-    template <typename T>
-    T* BlueprintMember(UObject* Object, const wchar_t* Name)
-    {
-        UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        if (!Property || static_cast<size_t>(Property->ElementSize) != sizeof(T))
-        {
-            return nullptr;
-        }
-        return reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal());
-    }
+static FGalileoShow Show;
 
-    bool CallBlueprintFunction(UObject* Object, const wchar_t* Name)
+template <typename T>
+static T* BlueprintMember(UObject* Object, const wchar_t* Name)
+{
+    UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    if (!Property || static_cast<size_t>(Property->ElementSize) != sizeof(T))
     {
-        Reflection::FParams Params(Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr, true);
-        if (!Params.Call(Object))
-        {
-            Log::Warning(L"Galileo: {} has no {}", Object ? Object->GetName().ToStdString() : std::wstring(L"(none)"), Name);
-            return false;
-        }
-        return true;
-    }
-
-    const UFunction* DelegateSignature(UClass* Class, const wchar_t* PropertyName)
-    {
-        const UProperty* Property = Class ? Class->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
-        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-    }
-
-    ULevelStreaming* FindStreamingLevel(UWorld* World, const wchar_t* ShortName)
-    {
-        for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
-        {
-            const FString Package = Streaming ? Streaming->GetWorldAssetPackageFName().ToString() : FString();
-            if (!Package.IsEmpty() && std::wstring(*Package).ends_with(std::wstring(L"/") + ShortName))
-            {
-                return Streaming;
-            }
-        }
         return nullptr;
     }
+    return reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal());
+}
 
-    float BlueprintFloat(UObject* Object, const wchar_t* Name, float Default)
+static bool CallBlueprintFunction(UObject* Object, const wchar_t* Name)
+{
+    Reflection::FParams Params(Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr, true);
+    if (!Params.Call(Object))
     {
-        const float* Value = BlueprintMember<float>(Object, Name);
-        return Value && *Value > 0.0f ? *Value : Default;
+        Log::Warning(L"Galileo: {} has no {}", Object ? Object->GetName().ToStdString() : std::wstring(L"(none)"), Name);
+        return false;
     }
+    return true;
+}
 
-    // A replicated FDateTime of the Blueprint set as the Root's branch sets it (UtcNow when the step came) and its OnRep.
-    void SetStartTime(UObject* Script, const wchar_t* Member, const wchar_t* OnRep, double SecondsSinceStep)
+static const UFunction* DelegateSignature(UClass* Class, const wchar_t* PropertyName)
+{
+    const UProperty* Property = Class ? Class->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+}
+
+static ULevelStreaming* FindStreamingLevel(UWorld* World, const wchar_t* ShortName)
+{
+    for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
     {
-        FDateTime* Time = BlueprintMember<FDateTime>(Script, Member);
-        if (!Time)
+        const FString Package = Streaming ? Streaming->GetWorldAssetPackageFName().ToString() : FString();
+        if (!Package.IsEmpty() && std::wstring(*Package).ends_with(std::wstring(L"/") + ShortName))
         {
-            Log::Warning(L"Galileo: BP_Galileo_Script has no {}", Member);
-            return;
+            return Streaming;
         }
+    }
+    return nullptr;
+}
+
+static float BlueprintFloat(UObject* Object, const wchar_t* Name, float Default)
+{
+    const float* Value = BlueprintMember<float>(Object, Name);
+    return Value && *Value > 0.0f ? *Value : Default;
+}
+
+// A replicated FDateTime of the Blueprint set as the Root's branch sets it (UtcNow when the step came) and its OnRep.
+static void SetStartTime(UObject* Script, const wchar_t* Member, const wchar_t* OnRep, double SecondsSinceStep)
+{
+    FDateTime* Time = BlueprintMember<FDateTime>(Script, Member);
+    if (!Time)
+    {
+        Log::Warning(L"Galileo: BP_Galileo_Script has no {}", Member);
+        return;
+    }
+    static_cast<AActor*>(Script)->FlushNetDormancy();
+    Time->Ticks = UKismetMathLibrary::UtcNow().Ticks - static_cast<int64_t>(SecondsSinceStep * TicksPerSecond);
+    CallBlueprintFunction(Script, OnRep);
+}
+
+static void SetReplicatedBool(UObject* Script, const wchar_t* Member, const wchar_t* OnRep, bool bValue)
+{
+    if (bool* Value = BlueprintMember<bool>(Script, Member))
+    {
         static_cast<AActor*>(Script)->FlushNetDormancy();
-        Time->Ticks = UKismetMathLibrary::UtcNow().Ticks - static_cast<int64_t>(SecondsSinceStep * TicksPerSecond);
+        *Value = bValue;
         CallBlueprintFunction(Script, OnRep);
     }
+}
 
-    void SetReplicatedBool(UObject* Script, const wchar_t* Member, const wchar_t* OnRep, bool bValue)
-    {
-        if (bool* Value = BlueprintMember<bool>(Script, Member))
-        {
-            static_cast<AActor*>(Script)->FlushNetDormancy();
-            *Value = bValue;
-            CallBlueprintFunction(Script, OnRep);
-        }
-    }
-
-    bool SetPhase(UObject* Script, int32_t Phase)
-    {
-        Reflection::FParams Params(Script->FindFunction(FName(L"RootSetPhase", FNAME_Find)), true);
-        return Params.Set(L"EventPhase", Phase) && Params.Call(Script);
-    }
+static bool SetPhase(UObject* Script, int32_t Phase)
+{
+    Reflection::FParams Params(Script->FindFunction(FName(L"RootSetPhase", FNAME_Find)), true);
+    return Params.Set(L"EventPhase", Phase) && Params.Call(Script);
 }
 
 TArray<FCoreGalileoMeshRoot::FShowStep> FCoreGalileoMeshRoot::Steps;

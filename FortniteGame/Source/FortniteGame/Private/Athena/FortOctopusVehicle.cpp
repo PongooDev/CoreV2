@@ -8,27 +8,24 @@
 #include "Natives.h"
 #include "ReflectionParams.h"
 
-namespace
+// FTowhookAttachState keeps the point in the component's body space: the world getter (8.20 CL-5625478 0xF57770)
+// takes Component->GetBodyInstance(NAME_None, true) and its GetUnrealWorldTransform(true, false), and gives nothing
+// for a component without a body.
+static bool GetBodyWorldTransform(UPrimitiveComponent* Component, FTransform& OutTransform)
 {
-    // FTowhookAttachState keeps the point in the component's body space: the world getter (8.20 CL-5625478 0xF57770)
-    // takes Component->GetBodyInstance(NAME_None, true) and its GetUnrealWorldTransform(true, false), and gives nothing
-    // for a component without a body.
-    bool GetBodyWorldTransform(UPrimitiveComponent* Component, FTransform& OutTransform)
+    if (!Component || Natives::UPrimitiveComponent_GetBodyInstanceIndex < 0 || !Natives::FBodyInstance_GetUnrealWorldTransform)
     {
-        if (!Component || Natives::UPrimitiveComponent_GetBodyInstanceIndex < 0 || !Natives::FBodyInstance_GetUnrealWorldTransform)
-        {
-            return false;
-        }
-        using FGetBodyInstance = void* (*)(UPrimitiveComponent* This, uint64_t BoneName, bool bGetWelded);
-        const auto GetBodyInstance = reinterpret_cast<FGetBodyInstance>((*reinterpret_cast<void***>(Component))[Natives::UPrimitiveComponent_GetBodyInstanceIndex]);
-        void* BodyInstance = GetBodyInstance(Component, 0, true);
-        if (!BodyInstance)
-        {
-            return false;
-        }
-        Natives::FBodyInstance_GetUnrealWorldTransform(BodyInstance, &OutTransform, true, false);
-        return true;
+        return false;
     }
+    using FGetBodyInstance = void* (*)(UPrimitiveComponent* This, uint64_t BoneName, bool bGetWelded);
+    const auto GetBodyInstance = reinterpret_cast<FGetBodyInstance>((*reinterpret_cast<void***>(Component))[Natives::UPrimitiveComponent_GetBodyInstanceIndex]);
+    void* BodyInstance = GetBodyInstance(Component, 0, true);
+    if (!BodyInstance)
+    {
+        return false;
+    }
+    Natives::FBodyInstance_GetUnrealWorldTransform(BodyInstance, &OutTransform, true, false);
+    return true;
 }
 
 // The Baller's grapple let go at full length (#564). When the towhook hits, AFortAttachableProjectileBase::

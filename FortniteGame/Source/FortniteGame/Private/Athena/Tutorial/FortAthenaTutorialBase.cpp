@@ -16,65 +16,62 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
-namespace
-{
-    // The tutorials' virtuals past AActor's, the same from 10.20 to 11.11, counted from OnClientStepCompleted_Server_Implementation:
-    // the number of steps, the server start, the server's step, the server stop.
-    constexpr int32_t ServerStartSlot = 2;
-    constexpr int32_t ServerStepSlot = 3;
-    constexpr int32_t ServerStopSlot = 4;
+// The tutorials' virtuals past AActor's, the same from 10.20 to 11.11, counted from OnClientStepCompleted_Server_Implementation:
+// the number of steps, the server start, the server's step, the server stop.
+static constexpr int32_t ServerStartSlot = 2;
+static constexpr int32_t ServerStepSlot = 3;
+static constexpr int32_t ServerStopSlot = 4;
 
-    // A tutorial's own server start or stop whose body is gone. 11.40 (CL-11039906) gives every tutorial an override
-    // that calls the base's (the shared empty function) first, so a stripped one is "jmp" that function (the thunk 0xA2BCD0,
-    // shared by Pickup's start and most stops) or, for Build's start (0x17428D0), the Super call and a tail
-    // call of the stripped wood grant: mov r8d, 1F4h (InitialQuantityOfWood); jmp the shared empty function.
-    bool IsStrippedServerOverride(uintptr_t Function)
+// A tutorial's own server start or stop whose body is gone. 11.40 (CL-11039906) gives every tutorial an override
+// that calls the base's (the shared empty function) first, so a stripped one is "jmp" that function (the thunk 0xA2BCD0,
+// shared by Pickup's start and most stops) or, for Build's start (0x17428D0), the Super call and a tail
+// call of the stripped wood grant: mov r8d, 1F4h (InitialQuantityOfWood); jmp the shared empty function.
+static bool IsStrippedServerOverride(uintptr_t Function)
+{
+    if (Finder::IsStubFunction(Function))
     {
-        if (Finder::IsStubFunction(Function))
-        {
-            return true;
-        }
-        const uintptr_t Body = Finder::Unthunk(Function);
-        if (Body != Function)
-        {
-            return Finder::IsStubFunction(Body);
-        }
-        const uintptr_t End = Finder::FunctionStart(Function) == Function ? Finder::FunctionEnd(Function) : 0;
-        if (!End || End - Function > 0x40)
+        return true;
+    }
+    const uintptr_t Body = Finder::Unthunk(Function);
+    if (Body != Function)
+    {
+        return Finder::IsStubFunction(Body);
+    }
+    const uintptr_t End = Finder::FunctionStart(Function) == Function ? Finder::FunctionEnd(Function) : 0;
+    if (!End || End - Function > 0x40)
+    {
+        return false;
+    }
+    for (uintptr_t At = Function; At + 1 < End; ++At)
+    {
+        // call / jmp through a register or memory: real work.
+        const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+        if (Code[0] == 0xFF && (((Code[1] >> 3) & 7) == 2 || ((Code[1] >> 3) & 7) == 4))
         {
             return false;
         }
-        for (uintptr_t At = Function; At + 1 < End; ++At)
-        {
-            // call / jmp through a register or memory: real work.
-            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
-            if (Code[0] == 0xFF && (((Code[1] >> 3) & 7) == 2 || ((Code[1] >> 3) & 7) == 4))
-            {
-                return false;
-            }
-        }
-        bool bBranches = false;
-        for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Function))
-        {
-            if (Target >= Function && Target < End)
-            {
-                continue;
-            }
-            if (!Finder::IsStubFunction(Target))
-            {
-                return false;
-            }
-            bBranches = true;
-        }
-        return bBranches;
     }
-
-    void** DefaultVTable(const wchar_t* ClassPath)
+    bool bBranches = false;
+    for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Function))
     {
-        UClass* const Class = FindObject<UClass>(nullptr, ClassPath);
-        UObject* const Default = Class ? Class->GetDefaultObject(false) : nullptr;
-        return Default ? *reinterpret_cast<void***>(Default) : nullptr;
+        if (Target >= Function && Target < End)
+        {
+            continue;
+        }
+        if (!Finder::IsStubFunction(Target))
+        {
+            return false;
+        }
+        bBranches = true;
     }
+    return bBranches;
+}
+
+static void** DefaultVTable(const wchar_t* ClassPath)
+{
+    UClass* const Class = FindObject<UClass>(nullptr, ClassPath);
+    UObject* const Default = Class ? Class->GetDefaultObject(false) : nullptr;
+    return Default ? *reinterpret_cast<void***>(Default) : nullptr;
 }
 
 bool AFortAthenaTutorialBase::CompleteCurrentStep()

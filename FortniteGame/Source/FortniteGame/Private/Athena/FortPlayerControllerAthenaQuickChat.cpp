@@ -15,22 +15,19 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
-namespace
+// Whether the build reflects FAthenaQuickChatActiveEntry's member Name as a TWeakObjectPtr (5.21 on) rather than a
+// raw object pointer (3.3 to 5.10). Both are 8 bytes at the same offset; reading 5.21's ObjectIndex and SerialNumber
+// as a pointer is what crashed the server on a callout.
+static bool IsWeakObjectMember(const wchar_t* Name)
 {
-    // Whether the build reflects FAthenaQuickChatActiveEntry's member Name as a TWeakObjectPtr (5.21 on) rather than a
-    // raw object pointer (3.3 to 5.10). Both are 8 bytes at the same offset; reading 5.21's ObjectIndex and SerialNumber
-    // as a pointer is what crashed the server on a callout.
-    bool IsWeakObjectMember(const wchar_t* Name)
-    {
-        const UScriptStruct* Struct = FAthenaQuickChatActiveEntry::StaticStruct();
-        const UProperty* Property = Struct ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UWeakObjectProperty);
-    }
+    const UScriptStruct* Struct = FAthenaQuickChatActiveEntry::StaticStruct();
+    const UProperty* Property = Struct ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UWeakObjectProperty);
+}
 
-    UObject* ReadObjectMember(const void* Member, bool bWeak)
-    {
-        return bWeak ? static_cast<const FWeakObjectPtr*>(Member)->Get() : *static_cast<UObject* const*>(Member);
-    }
+static UObject* ReadObjectMember(const void* Member, bool bWeak)
+{
+    return bWeak ? static_cast<const FWeakObjectPtr*>(Member)->Get() : *static_cast<UObject* const*>(Member);
 }
 
 UAthenaQuickChatBank* FAthenaQuickChatActiveEntry::GetBank() const

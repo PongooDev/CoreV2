@@ -20,12 +20,9 @@
 #include <algorithm>
 #include <format>
 
-namespace
-{
-    // WeaponEntries' curves are playlist game data (AthenaCompositeGD_GG), read at level 0 as BeginPlay reads them
-    // (FScalableFloat's AsBool and AsInteger).
-    constexpr float GunGameCurveLevel = 0.0f;
-}
+// WeaponEntries' curves are playlist game data (AthenaCompositeGD_GG), read at level 0 as BeginPlay reads them
+// (FScalableFloat's AsBool and AsInteger).
+static constexpr float GunGameCurveLevel = 0.0f;
 
 bool AFortAthenaMutator_GG::HasGunGameMembers()
 {

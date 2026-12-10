@@ -21,69 +21,66 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 
-namespace
+static const wchar_t* const SnowScriptingClassPath = L"/Game/Athena/Prototype/Blueprints/White/BP_SnowScripting.BP_SnowScripting_C";
+static const wchar_t* const PillarsClassPath = L"/Game/Athena/Prototype/Blueprints/Dopey/BP_DirtShell_Pillars.BP_DirtShell_Pillars_C";
+static const wchar_t* const DirtShellPropClassPath = L"/Game/Athena/Prototype/Blueprints/Dopey/BP_DirtShellProp.BP_DirtShellProp_C";
+static const wchar_t* const PillarDamageHandlerName = L"CoreRootPillarDamage";
+static const wchar_t* const Next2ShownHandlerName = L"CoreHandleSnowNext2Shown";
+static const wchar_t* const VoteConcludedHandlerName = L"CoreReportUnvaultedItem";
+// Core-Backend's (src/services/fortnite/unvaulting.js): the winner every 8.51 match takes after the event.
+static const wchar_t* const UnvaultingPath = L"/fortnite/api/game/v2/unvaulting";
+
+// E_SnowStates::Complete (/Game/Athena/Prototype/Blueprints/White/E_SnowStates: Uninitialized, Disabled, WarmingUp,
+// Active, Complete).
+static constexpr uint8_t SnowStateComplete = 4;
+
+static TWeakObjectPtr<UObject> SnowScripting;
+// UMeshNetworkSubsystem is the game instance's, so the Edge type Core gave it outlives the world: a launcher server
+// that loads the map again for its next match is still an Edge there, and that world's Blueprints still wait for
+// the root's state.
+static bool bCoreMadeEdge = false;
+
+// A Blueprint member of Object by name, when the build's class has it with this size.
+template <typename T>
+static T* BlueprintMember(UObject* Object, const wchar_t* Name)
 {
-    const wchar_t* const SnowScriptingClassPath = L"/Game/Athena/Prototype/Blueprints/White/BP_SnowScripting.BP_SnowScripting_C";
-    const wchar_t* const PillarsClassPath = L"/Game/Athena/Prototype/Blueprints/Dopey/BP_DirtShell_Pillars.BP_DirtShell_Pillars_C";
-    const wchar_t* const DirtShellPropClassPath = L"/Game/Athena/Prototype/Blueprints/Dopey/BP_DirtShellProp.BP_DirtShellProp_C";
-    const wchar_t* const PillarDamageHandlerName = L"CoreRootPillarDamage";
-    const wchar_t* const Next2ShownHandlerName = L"CoreHandleSnowNext2Shown";
-    const wchar_t* const VoteConcludedHandlerName = L"CoreReportUnvaultedItem";
-    // Core-Backend's (src/services/fortnite/unvaulting.js): the winner every 8.51 match takes after the event.
-    const wchar_t* const UnvaultingPath = L"/fortnite/api/game/v2/unvaulting";
-
-    // E_SnowStates::Complete (/Game/Athena/Prototype/Blueprints/White/E_SnowStates: Uninitialized, Disabled, WarmingUp,
-    // Active, Complete).
-    constexpr uint8_t SnowStateComplete = 4;
-
-    TWeakObjectPtr<UObject> SnowScripting;
-    // UMeshNetworkSubsystem is the game instance's, so the Edge type Core gave it outlives the world: a launcher server
-    // that loads the map again for its next match is still an Edge there, and that world's Blueprints still wait for
-    // the root's state.
-    bool bCoreMadeEdge = false;
-
-    // A Blueprint member of Object by name, when the build's class has it with this size.
-    template <typename T>
-    T* BlueprintMember(UObject* Object, const wchar_t* Name)
+    UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    if (!Property || static_cast<size_t>(Property->ElementSize) != sizeof(T))
     {
-        UProperty* Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        if (!Property || static_cast<size_t>(Property->ElementSize) != sizeof(T))
-        {
-            return nullptr;
-        }
-        return reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal());
-    }
-
-    bool CallBlueprintFunction(UObject* Object, const wchar_t* Name)
-    {
-        Reflection::FParams Params(Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr, true);
-        if (!Params.Call(Object))
-        {
-            Log::Warning(L"Unvaulting: {} has no {}", Object ? *Object->GetName() : L"(none)", Name);
-            return false;
-        }
-        return true;
-    }
-
-    const UFunction* DelegateSignature(UClass* Class, const wchar_t* PropertyName)
-    {
-        const UProperty* Property = Class ? Class->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
-        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-    }
-
-    ULevelStreaming* FindStreamingLevel(UWorld* World, const wchar_t* ShortName)
-    {
-        for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
-        {
-            const FString Package = Streaming ? Streaming->GetWorldAssetPackageFName().ToString() : FString();
-            if (!Package.IsEmpty() && Package.EndsWith(*(TEXT("/") + FString(ShortName)), ESearchCase::CaseSensitive))
-            {
-                return Streaming;
-            }
-        }
         return nullptr;
     }
+    return reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal());
+}
+
+static bool CallBlueprintFunction(UObject* Object, const wchar_t* Name)
+{
+    Reflection::FParams Params(Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr, true);
+    if (!Params.Call(Object))
+    {
+        Log::Warning(L"Unvaulting: {} has no {}", Object ? *Object->GetName() : L"(none)", Name);
+        return false;
+    }
+    return true;
+}
+
+static const UFunction* DelegateSignature(UClass* Class, const wchar_t* PropertyName)
+{
+    const UProperty* Property = Class ? Class->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+}
+
+static ULevelStreaming* FindStreamingLevel(UWorld* World, const wchar_t* ShortName)
+{
+    for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
+    {
+        const FString Package = Streaming ? Streaming->GetWorldAssetPackageFName().ToString() : FString();
+        if (!Package.IsEmpty() && Package.EndsWith(*(TEXT("/") + FString(ShortName)), ESearchCase::CaseSensitive))
+        {
+            return Streaming;
+        }
+    }
+    return nullptr;
 }
 
 void FCoreSnowMeshRoot::SetUp(AFortGameModeAthena* GameMode)

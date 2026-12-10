@@ -3,11 +3,8 @@
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
 
-namespace
-{
-    // NumberToGive's rows are playlist game data, read at level 0 as the game's other playlist values are.
-    constexpr float GiveCurveLevel = 0.0f;
-}
+// NumberToGive's rows are playlist game data, read at level 0 as the game's other playlist values are.
+static constexpr float GiveCurveLevel = 0.0f;
 
 void AFortAthenaMutator_GiveItemsAtGamePhase::OnGamePhaseChanged(uint8_t GamePhase)
 {

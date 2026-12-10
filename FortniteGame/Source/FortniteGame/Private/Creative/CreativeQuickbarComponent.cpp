@@ -96,25 +96,25 @@ const wchar_t* UCreativeQuickbarComponent::GivePlaysetItem(const UFortItemDefini
     {
         return L"no edit rights here";
     }
-    // Every slot's playset is an item of the same definition, so the new one is the one that wasn't there.
-    TArray<FGuid> Before;
-    for (UFortWorldItem* Instance : static_cast<TArray<UFortWorldItem*>&>(Inventory->Inventory.ItemInstances))
+    // A new item of its own for the slot (12.10 CL-11883027: the client's ClientAddToQuickBarComplete_Implementation
+    // 0x...0F3FAD30 -> 0x...0F418EC0 finds it by guid, sets its playset and puts it in the Creative quickbar slot), added
+    // straight to the inventory as Epic's body likely did (no build has it). Not through GiveItemToInventoryOwner: an
+    // item that "didn't fit" there drops at the pawn, and the reporter of #1029 (12.00) got a nameless pickup in front of
+    // him instead of the slot. FortCreativeQuickBarPlaysetWorldItemDefinition can't be dropped (its constructor,
+    // 0x...0F6B0600, clears bCanBeDropped), so no drop of it is the build's.
+    const int32_t Level = UFortItemDefinition::HasMinLevel() ? static_cast<int32_t>(SlotDefinition->MinLevel) : 1;
+    UFortWorldItem* const WorldItem = Cast<UFortWorldItem>(SlotDefinition->CreateTemporaryItemInstanceBP(1, Level));
+    if (!WorldItem)
     {
-        if (Instance)
-        {
-            Before.Add(static_cast<FFortItemEntry&>(Instance->ItemEntry).ItemGuid);
-        }
+        return L"the item wasn't made";
     }
-    UFortKismetLibrary::K2_GiveItemToPlayer(FortPC, SlotDefinition, 1, false, -1);
-    for (UFortWorldItem* Instance : static_cast<TArray<UFortWorldItem*>&>(Inventory->Inventory.ItemInstances))
+    WorldItem->SetOwningControllerForTemporaryItem(FortPC);
+    Inventory->AddWorldItem(WorldItem);
+    UFortWorldItem* const Added = Inventory->FindWorldItem(static_cast<FFortItemEntry&>(WorldItem->ItemEntry).ItemGuid);
+    if (Added)
     {
-        FFortItemEntry* const Entry = Instance ? &static_cast<FFortItemEntry&>(Instance->ItemEntry) : nullptr;
-        const FGuid Guid = Entry ? static_cast<FGuid>(Entry->ItemGuid) : FGuid();
-        if (Entry && static_cast<UFortItemDefinition*>(Entry->ItemDefinition) == SlotDefinition && !Before.Contains(Guid))
-        {
-            OutItemGuid = Guid;
-            return nullptr;
-        }
+        OutItemGuid = static_cast<FFortItemEntry&>(Added->ItemEntry).ItemGuid;
+        return nullptr;
     }
     return L"the item wasn't given";
 #else

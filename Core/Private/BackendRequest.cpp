@@ -58,206 +58,206 @@ namespace
             return FString(Text.Get());
         }
     };
+}
 
-    // One worker sends the requests in the order they were made. Epic's FRunnableThread and FEvent aren't in Core: the
-    // worker is a Windows thread woken by a semaphore that counts the queued requests.
-    FCriticalSection QueueCritical;
-    TArray<FRequest> Queue;
-    HANDLE QueueReady = nullptr;
+// One worker sends the requests in the order they were made. Epic's FRunnableThread and FEvent aren't in Core: the
+// worker is a Windows thread woken by a semaphore that counts the queued requests.
+static FCriticalSection QueueCritical;
+static TArray<FRequest> Queue;
+static HANDLE QueueReady = nullptr;
 
-    // The worker's own.
-    HINTERNET Session = nullptr;
-    FString Token;
-    FString TokenClient;
-    double TokenExpires = 0.0;
+// The worker's own.
+static HINTERNET Session = nullptr;
+static FString Token;
+static FString TokenClient;
+static double TokenExpires = 0.0;
 
-    FResponse Exchange(const wchar_t* Verb, const FString& Path, const FString& Headers, const FString& Body)
+static FResponse Exchange(const wchar_t* Verb, const FString& Path, const FString& Headers, const FString& Body)
+{
+    FResponse Response;
+    const FString Url = FString(Configuration::Get().Backend.c_str()) + Path;
+    wchar_t Host[256] = {};
+    wchar_t UrlPath[2048] = {};
+    wchar_t Extra[2048] = {};
+    URL_COMPONENTS Parts{};
+    Parts.dwStructSize = sizeof(Parts);
+    Parts.lpszHostName = Host;
+    Parts.dwHostNameLength = static_cast<DWORD>(_countof(Host));
+    Parts.lpszUrlPath = UrlPath;
+    Parts.dwUrlPathLength = static_cast<DWORD>(_countof(UrlPath));
+    Parts.lpszExtraInfo = Extra;
+    Parts.dwExtraInfoLength = static_cast<DWORD>(_countof(Extra));
+    if (!WinHttpCrackUrl(*Url, 0, 0, &Parts))
     {
-        FResponse Response;
-        const FString Url = FString(Configuration::Get().Backend.c_str()) + Path;
-        wchar_t Host[256] = {};
-        wchar_t UrlPath[2048] = {};
-        wchar_t Extra[2048] = {};
-        URL_COMPONENTS Parts{};
-        Parts.dwStructSize = sizeof(Parts);
-        Parts.lpszHostName = Host;
-        Parts.dwHostNameLength = static_cast<DWORD>(_countof(Host));
-        Parts.lpszUrlPath = UrlPath;
-        Parts.dwUrlPathLength = static_cast<DWORD>(_countof(UrlPath));
-        Parts.lpszExtraInfo = Extra;
-        Parts.dwExtraInfoLength = static_cast<DWORD>(_countof(Extra));
-        if (!WinHttpCrackUrl(*Url, 0, 0, &Parts))
-        {
-            Log::Error(L"Backend: {} is not a URL", *Url);
-            return Response;
-        }
-
-        if (!Session)
-        {
-            Session = WinHttpOpen(L"Core V2", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-            if (Session)
-            {
-                WinHttpSetTimeouts(Session, 5000, 5000, 10000, 10000);
-                // An https:// backend (Core #197): TLS 1.2 and 1.3, which WinHTTP doesn't offer by default before
-                // Windows 10. Windows without 1.3 refuses the pair, and takes 1.2 alone.
-                DWORD Protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-                if (!WinHttpSetOption(Session, WINHTTP_OPTION_SECURE_PROTOCOLS, &Protocols, sizeof(Protocols)))
-                {
-                    Protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-                    WinHttpSetOption(Session, WINHTTP_OPTION_SECURE_PROTOCOLS, &Protocols, sizeof(Protocols));
-                }
-            }
-        }
-        // The URL's own port, else the scheme's (WinHttpCrackUrl: 80 for http, 443 for https). An https backend's
-        // certificate is checked as any other: it has to be valid for its host name.
-        HINTERNET Connection = Session ? WinHttpConnect(Session, Host, Parts.nPort, 0) : nullptr;
-        const bool bSecure = Parts.nScheme == INTERNET_SCHEME_HTTPS;
-        const FString Target = FString(UrlPath) + Extra;
-        HINTERNET Request = Connection ? WinHttpOpenRequest(Connection, Verb, *Target, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, bSecure ? WINHTTP_FLAG_SECURE : 0) : nullptr;
-
-        // The body goes out as UTF-8 (IHttpRequest::SetContentAsString's FTCHARToUTF8).
-        const FTCHARToUTF8 Utf8Body(*Body, Body.Len());
-        void* const Data = const_cast<char*>(Utf8Body.Get());
-        const DWORD Length = static_cast<DWORD>(Utf8Body.Length());
-        if (Request && WinHttpSendRequest(Request, *Headers, static_cast<DWORD>(-1), Data, Length, Length, 0) && WinHttpReceiveResponse(Request, nullptr))
-        {
-            DWORD Status = 0;
-            DWORD Size = sizeof(Status);
-            WinHttpQueryHeaders(Request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &Status, &Size, WINHTTP_NO_HEADER_INDEX);
-            Response.Status = Status;
-            DWORD Available = 0;
-            while (WinHttpQueryDataAvailable(Request, &Available) && Available > 0)
-            {
-                const int32_t Offset = Response.Content.AddUninitialized(static_cast<int32_t>(Available));
-                DWORD Read = 0;
-                if (!WinHttpReadData(Request, Response.Content.GetData() + Offset, Available, &Read) || Read == 0)
-                {
-                    Response.Content.RemoveAt(Offset, static_cast<int32_t>(Available));
-                    break;
-                }
-                // Read is at most Available: what wasn't filled goes.
-                Response.Content.RemoveAt(Offset + static_cast<int32_t>(Read), static_cast<int32_t>(Available - Read));
-            }
-        }
-        else
-        {
-            const DWORD Error = GetLastError();
-            Log::Warning(L"Backend: no answer from {} (WinHTTP error {}{})", *Url, Error,
-                Error == ERROR_WINHTTP_SECURE_FAILURE ? L": its certificate isn't valid for this host, or isn't trusted" : L"");
-        }
-
-        if (Request)
-        {
-            WinHttpCloseHandle(Request);
-        }
-        if (Connection)
-        {
-            WinHttpCloseHandle(Connection);
-        }
+        Log::Error(L"Backend: {} is not a URL", *Url);
         return Response;
     }
 
-    bool HasToken(const FRequest& Request)
+    if (!Session)
     {
-        if (!Token.IsEmpty() && TokenClient.Equals(Request.ClientId) && FPlatformTime::Seconds() < TokenExpires)
+        Session = WinHttpOpen(L"Core V2", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (Session)
         {
-            return true;
+            WinHttpSetTimeouts(Session, 5000, 5000, 10000, 10000);
+            // An https:// backend (Core #197): TLS 1.2 and 1.3, which WinHTTP doesn't offer by default before
+            // Windows 10. Windows without 1.3 refuses the pair, and takes 1.2 alone.
+            DWORD Protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+            if (!WinHttpSetOption(Session, WINHTTP_OPTION_SECURE_PROTOCOLS, &Protocols, sizeof(Protocols)))
+            {
+                Protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+                WinHttpSetOption(Session, WINHTTP_OPTION_SECURE_PROTOCOLS, &Protocols, sizeof(Protocols));
+            }
         }
+    }
+    // The URL's own port, else the scheme's (WinHttpCrackUrl: 80 for http, 443 for https). An https backend's
+    // certificate is checked as any other: it has to be valid for its host name.
+    HINTERNET Connection = Session ? WinHttpConnect(Session, Host, Parts.nPort, 0) : nullptr;
+    const bool bSecure = Parts.nScheme == INTERNET_SCHEME_HTTPS;
+    const FString Target = FString(UrlPath) + Extra;
+    HINTERNET Request = Connection ? WinHttpOpenRequest(Connection, Verb, *Target, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, bSecure ? WINHTTP_FLAG_SECURE : 0) : nullptr;
 
-        Token = FString();
-        const FString Headers = FString(L"Content-Type: application/x-www-form-urlencoded\r\nAuthorization: basic ") + FBase64::Encode(Request.ClientId + L":" + Request.Secret);
-        const FResponse Response = Exchange(L"POST", L"/account/api/oauth/token", Headers, L"grant_type=client_credentials");
-        const FString Body = Response.GetContentAsString();
-        Token = Response.Status == 200 ? BackendRequest::JsonField(Body, L"access_token") : FString();
-        if (Token.IsEmpty())
+    // The body goes out as UTF-8 (IHttpRequest::SetContentAsString's FTCHARToUTF8).
+    const FTCHARToUTF8 Utf8Body(*Body, Body.Len());
+    void* const Data = const_cast<char*>(Utf8Body.Get());
+    const DWORD Length = static_cast<DWORD>(Utf8Body.Length());
+    if (Request && WinHttpSendRequest(Request, *Headers, static_cast<DWORD>(-1), Data, Length, Length, 0) && WinHttpReceiveResponse(Request, nullptr))
+    {
+        DWORD Status = 0;
+        DWORD Size = sizeof(Status);
+        WinHttpQueryHeaders(Request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &Status, &Size, WINHTTP_NO_HEADER_INDEX);
+        Response.Status = Status;
+        DWORD Available = 0;
+        while (WinHttpQueryDataAvailable(Request, &Available) && Available > 0)
         {
-            Log::Warning(L"Backend: no token for client {} (HTTP {})", *Request.ClientId, Response.Status);
-            return false;
+            const int32_t Offset = Response.Content.AddUninitialized(static_cast<int32_t>(Available));
+            DWORD Read = 0;
+            if (!WinHttpReadData(Request, Response.Content.GetData() + Offset, Available, &Read) || Read == 0)
+            {
+                Response.Content.RemoveAt(Offset, static_cast<int32_t>(Available));
+                break;
+            }
+            // Read is at most Available: what wasn't filled goes.
+            Response.Content.RemoveAt(Offset + static_cast<int32_t>(Read), static_cast<int32_t>(Available - Read));
         }
-        // A minute early, so it never runs out on the way.
-        const int32_t ExpiresIn = FCString::Atoi(*BackendRequest::JsonField(Body, L"expires_in"));
-        TokenClient = Request.ClientId;
-        TokenExpires = FPlatformTime::Seconds() + (ExpiresIn - 60 > 0 ? ExpiresIn - 60 : 0);
+    }
+    else
+    {
+        const DWORD Error = GetLastError();
+        Log::Warning(L"Backend: no answer from {} (WinHTTP error {}{})", *Url, Error,
+            Error == ERROR_WINHTTP_SECURE_FAILURE ? L": its certificate isn't valid for this host, or isn't trusted" : L"");
+    }
+
+    if (Request)
+    {
+        WinHttpCloseHandle(Request);
+    }
+    if (Connection)
+    {
+        WinHttpCloseHandle(Connection);
+    }
+    return Response;
+}
+
+static bool HasToken(const FRequest& Request)
+{
+    if (!Token.IsEmpty() && TokenClient.Equals(Request.ClientId) && FPlatformTime::Seconds() < TokenExpires)
+    {
         return true;
     }
 
-    // The first 300 characters of a failed answer, for the log.
-    FString Excerpt(const FResponse& Response)
+    Token = FString();
+    const FString Headers = FString(L"Content-Type: application/x-www-form-urlencoded\r\nAuthorization: basic ") + FBase64::Encode(Request.ClientId + L":" + Request.Secret);
+    const FResponse Response = Exchange(L"POST", L"/account/api/oauth/token", Headers, L"grant_type=client_credentials");
+    const FString Body = Response.GetContentAsString();
+    Token = Response.Status == 200 ? BackendRequest::JsonField(Body, L"access_token") : FString();
+    if (Token.IsEmpty())
     {
-        return Response.GetContentAsString().Left(300);
+        Log::Warning(L"Backend: no token for client {} (HTTP {})", *Request.ClientId, Response.Status);
+        return false;
     }
+    // A minute early, so it never runs out on the way.
+    const int32_t ExpiresIn = FCString::Atoi(*BackendRequest::JsonField(Body, L"expires_in"));
+    TokenClient = Request.ClientId;
+    TokenExpires = FPlatformTime::Seconds() + (ExpiresIn - 60 > 0 ? ExpiresIn - 60 : 0);
+    return true;
+}
 
-    void Send(const FRequest& Request)
+// The first 300 characters of a failed answer, for the log.
+static FString Excerpt(const FResponse& Response)
+{
+    return Response.GetContentAsString().Left(300);
+}
+
+static void Send(const FRequest& Request)
+{
+    for (int32_t Attempt = 0; Attempt < 2; ++Attempt)
     {
-        for (int32_t Attempt = 0; Attempt < 2; ++Attempt)
+        if (!HasToken(Request))
         {
-            if (!HasToken(Request))
-            {
-                break;
-            }
-            const bool bAnswered = Request.IsAnswered();
-            const bool bGet = bAnswered && !Request.bPost;
-            const FString Headers = FString(bGet ? L"Accept: application/json" : L"Content-Type: application/json") + L"\r\nAuthorization: bearer " + Token;
-            const FResponse Response = Exchange(bGet ? L"GET" : L"POST", Request.Path, Headers, Request.Body);
-            if (Response.Status == 401)
-            {
-                // The backend restarted with its tokens gone, or revoked this one: once more with a new one.
-                Token = FString();
-                continue;
-            }
-            if (bAnswered)
-            {
-                // Any 2xx is an answer (the DSS checkout of an island with no file yet is a 204).
-                if ((Response.Status < 200 || Response.Status >= 300) && !(Request.bNotFoundIsAnswer && Response.Status == 404))
-                {
-                    Log::Warning(L"Backend: {} failed (HTTP {}): {}", *Request.What, Response.Status, *Excerpt(Response));
-                }
-                Request.Answer(Response.Status, Response.Content);
-                return;
-            }
-            if (Response.Status >= 200 && Response.Status < 300)
-            {
-                Log::Info(L"Backend: {} sent (HTTP {})", *Request.What, Response.Status);
-            }
-            else
+            break;
+        }
+        const bool bAnswered = Request.IsAnswered();
+        const bool bGet = bAnswered && !Request.bPost;
+        const FString Headers = FString(bGet ? L"Accept: application/json" : L"Content-Type: application/json") + L"\r\nAuthorization: bearer " + Token;
+        const FResponse Response = Exchange(bGet ? L"GET" : L"POST", Request.Path, Headers, Request.Body);
+        if (Response.Status == 401)
+        {
+            // The backend restarted with its tokens gone, or revoked this one: once more with a new one.
+            Token = FString();
+            continue;
+        }
+        if (bAnswered)
+        {
+            // Any 2xx is an answer (the DSS checkout of an island with no file yet is a 204).
+            if ((Response.Status < 200 || Response.Status >= 300) && !(Request.bNotFoundIsAnswer && Response.Status == 404))
             {
                 Log::Warning(L"Backend: {} failed (HTTP {}): {}", *Request.What, Response.Status, *Excerpt(Response));
             }
+            Request.Answer(Response.Status, Response.Content);
             return;
         }
-        Log::Warning(L"Backend: {} not sent", *Request.What);
-        Request.Answer(0, TArray<uint8_t>());
-    }
-
-    DWORD WINAPI Work(LPVOID)
-    {
-        for (;;)
+        if (Response.Status >= 200 && Response.Status < 300)
         {
-            WaitForSingleObject(QueueReady, INFINITE);
-            FRequest Request;
-            {
-                FScopeLock Lock(&QueueCritical);
-                Request = MoveTemp(Queue[0]);
-                Queue.RemoveAt(0);
-            }
-            Send(Request);
+            Log::Info(L"Backend: {} sent (HTTP {})", *Request.What, Response.Status);
+        }
+        else
+        {
+            Log::Warning(L"Backend: {} failed (HTTP {}): {}", *Request.What, Response.Status, *Excerpt(Response));
+        }
+        return;
+    }
+    Log::Warning(L"Backend: {} not sent", *Request.What);
+    Request.Answer(0, TArray<uint8_t>());
+}
+
+static DWORD WINAPI Work(LPVOID)
+{
+    for (;;)
+    {
+        WaitForSingleObject(QueueReady, INFINITE);
+        FRequest Request;
+        {
+            FScopeLock Lock(&QueueCritical);
+            Request = MoveTemp(Queue[0]);
+            Queue.RemoveAt(0);
+        }
+        Send(Request);
+    }
+}
+
+static void Enqueue(FRequest Request)
+{
+    FScopeLock Lock(&QueueCritical);
+    Queue.Add(MoveTemp(Request));
+    if (!QueueReady)
+    {
+        QueueReady = CreateSemaphoreW(nullptr, 0, MAXLONG, nullptr);
+        if (HANDLE Thread = CreateThread(nullptr, 0, Work, nullptr, 0, nullptr))
+        {
+            CloseHandle(Thread);
         }
     }
-
-    void Enqueue(FRequest Request)
-    {
-        FScopeLock Lock(&QueueCritical);
-        Queue.Add(MoveTemp(Request));
-        if (!QueueReady)
-        {
-            QueueReady = CreateSemaphoreW(nullptr, 0, MAXLONG, nullptr);
-            if (HANDLE Thread = CreateThread(nullptr, 0, Work, nullptr, 0, nullptr))
-            {
-                CloseHandle(Thread);
-            }
-        }
-        ReleaseSemaphore(QueueReady, 1, nullptr);
-    }
+    ReleaseSemaphore(QueueReady, 1, nullptr);
 }
 
 void BackendRequest::PostJson(FString What, FString Path, FString Body, FString ClientId, FString Secret)

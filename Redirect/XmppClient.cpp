@@ -4,22 +4,19 @@
 #include "Hooks.h"
 #include "Log.h"
 
-namespace
-{
-    ptrdiff_t AllowPlainOffset = -1;
+static ptrdiff_t AllowPlainOffset = -1;
 
-    uintptr_t FindAllowPlainTest(uintptr_t Function)
+static uintptr_t FindAllowPlainTest(uintptr_t Function)
+{
+    const auto* Code = reinterpret_cast<const uint8_t*>(Function);
+    for (int32_t Index = 0; Index < 0x20; ++Index)
     {
-        const auto* Code = reinterpret_cast<const uint8_t*>(Function);
-        for (int32_t Index = 0; Index < 0x20; ++Index)
+        if (Code[Index] == 0x45 && Code[Index + 1] == 0x84 && Code[Index + 2] == 0xC9 && Code[Index + 3] == 0x75 && Code[Index + 5] == 0x44 && Code[Index + 6] == 0x38 && Code[Index + 7] == 0x49)
         {
-            if (Code[Index] == 0x45 && Code[Index + 1] == 0x84 && Code[Index + 2] == 0xC9 && Code[Index + 3] == 0x75 && Code[Index + 5] == 0x44 && Code[Index + 6] == 0x38 && Code[Index + 7] == 0x49)
-            {
-                return Function + Index;
-            }
+            return Function + Index;
         }
-        return 0;
     }
+    return 0;
 }
 
 void* buzz::XmppClient::Private::ChooseBestSaslMechanismHK(Private* This, void* Result, const void* Mechanisms, bool bEncrypted)

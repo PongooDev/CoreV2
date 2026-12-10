@@ -12,232 +12,239 @@
 #include <string>
 #include <string_view>
 
+static constexpr int32_t SetURLSlot = 10;
+static constexpr int32_t SetContentSlot = 11;
+static constexpr int32_t ProcessRequestSlot = 15;
+static constexpr int32_t RequestSlots = 23;
+// 7.00 (CL-4629139) has UE 4.22's request payloads: IHttpRequest gained SetContentAsStreamedFile and
+// SetContentFromStream after SetContentAsString, so ProcessRequest is slot 17 while SetURL stays slot 10, and
+// SetContent builds an FRequestPayloadInMemory instead of assigning the content array. IHttpBase's GetContentLength
+// and GetContent forward to that payload.
+static constexpr int32_t PayloadProcessRequestSlot = 17;
+static constexpr int32_t PayloadRequestSlots = 25;
+static constexpr int32_t GetContentLengthSlot = 5;
+static constexpr int32_t GetContentSlot = 6;
 namespace
 {
-    constexpr int32_t SetURLSlot = 10;
-    constexpr int32_t SetContentSlot = 11;
-    constexpr int32_t ProcessRequestSlot = 15;
-    constexpr int32_t RequestSlots = 23;
-    // 7.00 (CL-4629139) has UE 4.22's request payloads: IHttpRequest gained SetContentAsStreamedFile and
-    // SetContentFromStream after SetContentAsString, so ProcessRequest is slot 17 while SetURL stays slot 10, and
-    // SetContent builds an FRequestPayloadInMemory instead of assigning the content array. IHttpBase's GetContentLength
-    // and GetContent forward to that payload.
-    constexpr int32_t PayloadProcessRequestSlot = 17;
-    constexpr int32_t PayloadRequestSlots = 25;
-    constexpr int32_t GetContentLengthSlot = 5;
-    constexpr int32_t GetContentSlot = 6;
 
     using FSetURL = void (*)(IHttpRequest*, const FString&);
+}
 
-    FSetURL CurlSetURLOG = nullptr;
-    FSetURL WinInetSetURLOG = nullptr;
+static FSetURL CurlSetURLOG = nullptr;
+static FSetURL WinInetSetURLOG = nullptr;
 
-    bool IsMemberAssign(const void* Function)
+static bool IsMemberAssign(const void* Function)
+{
+    const auto* Code = static_cast<const uint8_t*>(Function);
+    return Code[0] == 0x48 && Code[2] == 0xC1 && ((Code[1] == 0x83 && Code[4] == 0xE9) || (Code[1] == 0x81 && Code[7] == 0xE9));
+}
+
+// The payload member a getter forwards to: mov rcx, [rcx+Payload]; mov rax, [rcx]; jmp [rax+disp8]. 0 if it doesn't.
+static int32_t ForwardedPayload(const void* Function)
+{
+    const auto* Code = static_cast<const uint8_t*>(Function);
+    const bool bForwards = Code[0] == 0x48 && Code[1] == 0x8B && Code[2] == 0x89 && Code[7] == 0x48 && Code[8] == 0x8B && Code[9] == 0x01 &&
+        Code[10] == 0x48 && Code[11] == 0xFF && Code[12] == 0x60;
+    if (bForwards)
     {
-        const auto* Code = static_cast<const uint8_t*>(Function);
-        return Code[0] == 0x48 && Code[2] == 0xC1 && ((Code[1] == 0x83 && Code[4] == 0xE9) || (Code[1] == 0x81 && Code[7] == 0xE9));
+        return *reinterpret_cast<const int32_t*>(Code + 3);
+    }
+    // 8.30 (CL-5793395) tests the payload for null first: GetContentLength (0x2400B40) is mov rcx, [rcx+98h]; test
+    // rcx, rcx; jz; mov rax, [rcx]; jmp [rax+8], and GetContent (0x2400890) loads it the same way from rbx after its
+    // empty array's static init.
+    for (int32_t Offset = 0; Offset < 0x40; ++Offset)
+    {
+        const uint8_t* At = Code + Offset;
+        if (At[0] == 0x48 && At[1] == 0x8B && (At[2] == 0x89 || At[2] == 0x8B) && At[7] == 0x48 && At[8] == 0x85 && At[9] == 0xC9 && At[10] == 0x74 &&
+            At[12] == 0x48 && At[13] == 0x8B && At[14] == 0x01)
+        {
+            return *reinterpret_cast<const int32_t*>(At + 3);
+        }
+    }
+    return 0;
+}
+
+static void** RequestVTable(const wchar_t* ProcessRequestText)
+{
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(ProcessRequestText);
+    const uintptr_t ProcessRequest = Refs.size() == 1 ? Finder::FunctionStart(Refs.front()) : 0;
+    void** VTable = Finder::VTableContaining(ProcessRequest, ProcessRequestSlot, RequestSlots);
+    if (VTable && IsMemberAssign(VTable[SetContentSlot]))
+    {
+        return VTable;
+    }
+    if (void** PayloadVTable = Finder::VTableContaining(ProcessRequest, PayloadProcessRequestSlot, PayloadRequestSlots))
+    {
+        const int32_t Payload = ForwardedPayload(PayloadVTable[GetContentLengthSlot]);
+        if (Payload && ForwardedPayload(PayloadVTable[GetContentSlot]) == Payload)
+        {
+            Log::Info(L"Redirect: the request vtable at 0x{:X} has UE 4.22's payload layout (content at +0x{:X}, ProcessRequest slot {})",
+                reinterpret_cast<uintptr_t>(PayloadVTable), Payload, PayloadProcessRequestSlot);
+            return PayloadVTable;
+        }
+    }
+    if (VTable)
+    {
+        Log::Error(L"Redirect: the request vtable at 0x{:X} does not have the IHttpRequest layout", reinterpret_cast<uintptr_t>(VTable));
+    }
+    return nullptr;
+}
+
+static bool IsEpicHost(std::wstring Host)
+{
+    std::transform(Host.begin(), Host.end(), Host.begin(), [](wchar_t Character) { return static_cast<wchar_t>(std::towlower(Character)); });
+    for (const std::wstring_view Domain : { L"epicgames.com", L"epicgames.net" })
+    {
+        if (Host == Domain || (Host.size() > Domain.size() && Host.ends_with(Domain) && Host[Host.size() - Domain.size() - 1] == L'.'))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static std::wstring RedirectedURL(const std::wstring& URL)
+{
+    const size_t Scheme = URL.find(L"://");
+    if (Scheme == std::wstring::npos)
+    {
+        return {};
     }
 
-    // The payload member a getter forwards to: mov rcx, [rcx+Payload]; mov rax, [rcx]; jmp [rax+disp8]. 0 if it doesn't.
-    int32_t ForwardedPayload(const void* Function)
+    const size_t HostStart = Scheme + 3;
+    const size_t PathStart = URL.find_first_of(L"/?#", HostStart);
+    std::wstring Host = URL.substr(HostStart, PathStart == std::wstring::npos ? std::wstring::npos : PathStart - HostStart);
+    if (const size_t User = Host.rfind(L'@'); User != std::wstring::npos)
     {
-        const auto* Code = static_cast<const uint8_t*>(Function);
-        const bool bForwards = Code[0] == 0x48 && Code[1] == 0x8B && Code[2] == 0x89 && Code[7] == 0x48 && Code[8] == 0x8B && Code[9] == 0x01 &&
-            Code[10] == 0x48 && Code[11] == 0xFF && Code[12] == 0x60;
-        if (bForwards)
-        {
-            return *reinterpret_cast<const int32_t*>(Code + 3);
-        }
-        // 8.30 (CL-5793395) tests the payload for null first: GetContentLength (0x2400B40) is mov rcx, [rcx+98h]; test
-        // rcx, rcx; jz; mov rax, [rcx]; jmp [rax+8], and GetContent (0x2400890) loads it the same way from rbx after its
-        // empty array's static init.
-        for (int32_t Offset = 0; Offset < 0x40; ++Offset)
-        {
-            const uint8_t* At = Code + Offset;
-            if (At[0] == 0x48 && At[1] == 0x8B && (At[2] == 0x89 || At[2] == 0x8B) && At[7] == 0x48 && At[8] == 0x85 && At[9] == 0xC9 && At[10] == 0x74 &&
-                At[12] == 0x48 && At[13] == 0x8B && At[14] == 0x01)
-            {
-                return *reinterpret_cast<const int32_t*>(At + 3);
-            }
-        }
-        return 0;
+        Host.erase(0, User + 1);
+    }
+    if (const size_t Port = Host.find(L':'); Port != std::wstring::npos)
+    {
+        Host.erase(Port);
     }
 
-    void** RequestVTable(const wchar_t* ProcessRequestText)
+    if (!IsEpicHost(Host))
     {
-        const std::vector<uintptr_t> Refs = Finder::StringRefs(ProcessRequestText);
-        const uintptr_t ProcessRequest = Refs.size() == 1 ? Finder::FunctionStart(Refs.front()) : 0;
-        void** VTable = Finder::VTableContaining(ProcessRequest, ProcessRequestSlot, RequestSlots);
-        if (VTable && IsMemberAssign(VTable[SetContentSlot]))
-        {
-            return VTable;
-        }
-        if (void** PayloadVTable = Finder::VTableContaining(ProcessRequest, PayloadProcessRequestSlot, PayloadRequestSlots))
-        {
-            const int32_t Payload = ForwardedPayload(PayloadVTable[GetContentLengthSlot]);
-            if (Payload && ForwardedPayload(PayloadVTable[GetContentSlot]) == Payload)
-            {
-                Log::Info(L"Redirect: the request vtable at 0x{:X} has UE 4.22's payload layout (content at +0x{:X}, ProcessRequest slot {})",
-                    reinterpret_cast<uintptr_t>(PayloadVTable), Payload, PayloadProcessRequestSlot);
-                return PayloadVTable;
-            }
-        }
-        if (VTable)
-        {
-            Log::Error(L"Redirect: the request vtable at 0x{:X} does not have the IHttpRequest layout", reinterpret_cast<uintptr_t>(VTable));
-        }
-        return nullptr;
+        return {};
+    }
+    return Configuration::Get().Backend + (PathStart == std::wstring::npos ? std::wstring(L"/") : URL.substr(PathStart));
+}
+
+template <FSetURL* Original>
+static void SetURL(IHttpRequest* Request, const FString& URL)
+{
+    const std::wstring Target = RedirectedURL(URL.ToStdString());
+    if (Target.empty())
+    {
+        (*Original)(Request, URL);
+        return;
     }
 
-    bool IsEpicHost(std::wstring Host)
-    {
-        std::transform(Host.begin(), Host.end(), Host.begin(), [](wchar_t Character) { return static_cast<wchar_t>(std::towlower(Character)); });
-        for (const std::wstring_view Domain : { L"epicgames.com", L"epicgames.net" })
-        {
-            if (Host == Domain || (Host.size() > Domain.size() && Host.ends_with(Domain) && Host[Host.size() - Domain.size() - 1] == L'.'))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    Log::Info(L"Redirect: {} -> {}", URL.ToStdString(), Target);
+    (*Original)(Request, FString(Target));
+}
 
-    std::wstring RedirectedURL(const std::wstring& URL)
-    {
-        const size_t Scheme = URL.find(L"://");
-        if (Scheme == std::wstring::npos)
-        {
-            return {};
-        }
-
-        const size_t HostStart = Scheme + 3;
-        const size_t PathStart = URL.find_first_of(L"/?#", HostStart);
-        std::wstring Host = URL.substr(HostStart, PathStart == std::wstring::npos ? std::wstring::npos : PathStart - HostStart);
-        if (const size_t User = Host.rfind(L'@'); User != std::wstring::npos)
-        {
-            Host.erase(0, User + 1);
-        }
-        if (const size_t Port = Host.find(L':'); Port != std::wstring::npos)
-        {
-            Host.erase(Port);
-        }
-
-        if (!IsEpicHost(Host))
-        {
-            return {};
-        }
-        return Configuration::Get().Backend + (PathStart == std::wstring::npos ? std::wstring(L"/") : URL.substr(PathStart));
-    }
-
-    template <FSetURL* Original>
-    void SetURL(IHttpRequest* Request, const FString& URL)
-    {
-        const std::wstring Target = RedirectedURL(URL.ToStdString());
-        if (Target.empty())
-        {
-            (*Original)(Request, URL);
-            return;
-        }
-
-        Log::Info(L"Redirect: {} -> {}", URL.ToStdString(), Target);
-        (*Original)(Request, FString(Target));
-    }
-
-    bool HookRequest(const wchar_t* Name, const wchar_t* ProcessRequestText, FSetURL* Original, FSetURL Replacement)
-    {
-        void** VTable = RequestVTable(ProcessRequestText);
-        return Hooks::SwapVTable(Name, VTable, SetURLSlot, reinterpret_cast<void*>(Replacement), reinterpret_cast<void**>(Original));
-    }
+static bool HookRequest(const wchar_t* Name, const wchar_t* ProcessRequestText, FSetURL* Original, FSetURL Replacement)
+{
+    void** VTable = RequestVTable(ProcessRequestText);
+    return Hooks::SwapVTable(Name, VTable, SetURLSlot, reinterpret_cast<void*>(Replacement), reinterpret_cast<void**>(Original));
+}
+namespace
+{
 
     // 1.1 and 1.2: CreateWebSocket(Url, Protocols). 1.7.2: CreateWebSocket(Url, Protocol, UpgradeHeaders) and
     // CreateWebSocket(Url, Protocols, UpgradeHeaders). The fifth (stack) argument is passed through; 1.1 and 1.2 never
     // read it.
     using FCreateWebSocket = void* (*)(void* Module, void* OutWebSocket, const FString& Url, const void* Protocols, const void* UpgradeHeaders);
-    FCreateWebSocket CreateWebSocketOG[2] = {};
+}
 
-    template <int32_t Index>
-    void* CreateWebSocketHK(void* Module, void* OutWebSocket, const FString& Url, const void* Protocols, const void* UpgradeHeaders)
+static FCreateWebSocket CreateWebSocketOG[2] = {};
+
+template <int32_t Index>
+static void* CreateWebSocketHK(void* Module, void* OutWebSocket, const FString& Url, const void* Protocols, const void* UpgradeHeaders)
+{
+    std::wstring Target = RedirectedURL(Url.ToStdString());
+    if (Target.empty())
     {
-        std::wstring Target = RedirectedURL(Url.ToStdString());
-        if (Target.empty())
-        {
-            return CreateWebSocketOG[Index](Module, OutWebSocket, Url, Protocols, UpgradeHeaders);
-        }
-        if (Target.starts_with(L"https://"))
-        {
-            Target.replace(0, 5, L"wss");
-        }
-        else if (Target.starts_with(L"http://"))
-        {
-            Target.replace(0, 4, L"ws");
-        }
-
-        Log::Info(L"Redirect: {} -> {}", Url.ToStdString(), Target);
-        return CreateWebSocketOG[Index](Module, OutWebSocket, FString(Target), Protocols, UpgradeHeaders);
+        return CreateWebSocketOG[Index](Module, OutWebSocket, Url, Protocols, UpgradeHeaders);
+    }
+    if (Target.starts_with(L"https://"))
+    {
+        Target.replace(0, 5, L"wss");
+    }
+    else if (Target.starts_with(L"http://"))
+    {
+        Target.replace(0, 4, L"ws");
     }
 
-    // A CreateWebSocket body: mov rcx, [reg+8] (the module's WebSocketsManager), then call [reg+10h] (its
-    // CreateWebSocket), within the first 0x80 bytes.
-    bool ForwardsToManager(uintptr_t Function)
+    Log::Info(L"Redirect: {} -> {}", Url.ToStdString(), Target);
+    return CreateWebSocketOG[Index](Module, OutWebSocket, FString(Target), Protocols, UpgradeHeaders);
+}
+
+// A CreateWebSocket body: mov rcx, [reg+8] (the module's WebSocketsManager), then call [reg+10h] (its
+// CreateWebSocket), within the first 0x80 bytes.
+static bool ForwardsToManager(uintptr_t Function)
+{
+    const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+    bool bManager = false;
+    for (uintptr_t Site = Function; End && Site + 4 <= End && Site < Function + 0x80; ++Site)
     {
+        const auto* Code = reinterpret_cast<const uint8_t*>(Site);
+        bManager |= Code[0] == 0x48 && Code[1] == 0x8B && (Code[2] & 0xF8) == 0x48 && (Code[2] & 0x07) != 0x04 && Code[3] == 0x08;
+        if (bManager && Code[0] == 0xFF && (Code[1] & 0xF8) == 0x50 && (Code[1] & 0x07) != 0x04 && Code[2] == 0x10)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// FWebSocketsModule::CreateWebSocket, from the two functions that name the v12.stomp subprotocol. On 1.1 and 1.2 it
+// is non-virtual, called directly by FStompClient's constructor. On 1.7.2 the STOMP and matchmaking clients reach
+// two virtuals (slots 8 and 9) through the module's vtable, taken from FStompModule::StartupModule's (slot 1): the
+// module singleton is still null when Redirect hooks.
+static std::vector<uintptr_t> FindCreateWebSockets()
+{
+    std::vector<uintptr_t> Found;
+    const auto Add = [&Found](uintptr_t Function)
+    {
+        if (std::find(Found.begin(), Found.end(), Function) == Found.end())
+        {
+            Found.push_back(Function);
+        }
+    };
+    for (const uintptr_t Ref : Finder::StringRefs(L"v12.stomp"))
+    {
+        const uintptr_t Function = Finder::FunctionStart(Ref);
         const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
-        bool bManager = false;
-        for (uintptr_t Site = Function; End && Site + 4 <= End && Site < Function + 0x80; ++Site)
+        if (void** Module = End ? Finder::VTableContaining(Function, 1, 8) : nullptr)
         {
-            const auto* Code = reinterpret_cast<const uint8_t*>(Site);
-            bManager |= Code[0] == 0x48 && Code[1] == 0x8B && (Code[2] & 0xF8) == 0x48 && (Code[2] & 0x07) != 0x04 && Code[3] == 0x08;
-            if (bManager && Code[0] == 0xFF && (Code[1] & 0xF8) == 0x50 && (Code[1] & 0x07) != 0x04 && Code[2] == 0x10)
+            for (int32_t Slot = 8; Slot < 12; ++Slot)
             {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // FWebSocketsModule::CreateWebSocket, from the two functions that name the v12.stomp subprotocol. On 1.1 and 1.2 it
-    // is non-virtual, called directly by FStompClient's constructor. On 1.7.2 the STOMP and matchmaking clients reach
-    // two virtuals (slots 8 and 9) through the module's vtable, taken from FStompModule::StartupModule's (slot 1): the
-    // module singleton is still null when Redirect hooks.
-    std::vector<uintptr_t> FindCreateWebSockets()
-    {
-        std::vector<uintptr_t> Found;
-        const auto Add = [&Found](uintptr_t Function)
-        {
-            if (std::find(Found.begin(), Found.end(), Function) == Found.end())
-            {
-                Found.push_back(Function);
-            }
-        };
-        for (const uintptr_t Ref : Finder::StringRefs(L"v12.stomp"))
-        {
-            const uintptr_t Function = Finder::FunctionStart(Ref);
-            const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
-            if (void** Module = End ? Finder::VTableContaining(Function, 1, 8) : nullptr)
-            {
-                for (int32_t Slot = 8; Slot < 12; ++Slot)
+                const uintptr_t Entry = reinterpret_cast<uintptr_t>(Module[Slot]);
+                if (Entry < Finder::TextBegin() || Entry >= Finder::TextEnd())
                 {
-                    const uintptr_t Entry = reinterpret_cast<uintptr_t>(Module[Slot]);
-                    if (Entry < Finder::TextBegin() || Entry >= Finder::TextEnd())
-                    {
-                        break;
-                    }
-                    if (ForwardsToManager(Entry))
-                    {
-                        Add(Entry);
-                    }
+                    break;
                 }
-                continue;
-            }
-            for (const auto& [Call, Target] : End ? Finder::DirectCalls(Function, End) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
-            {
-                if (ForwardsToManager(Target))
+                if (ForwardsToManager(Entry))
                 {
-                    Add(Target);
+                    Add(Entry);
                 }
             }
+            continue;
         }
-        return Found;
+        for (const auto& [Call, Target] : End ? Finder::DirectCalls(Function, End) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
+        {
+            if (ForwardsToManager(Target))
+            {
+                Add(Target);
+            }
+        }
     }
+    return Found;
+}
+namespace
+{
 
     // 6.00 (CL-4395664 0x2B33390) has FLwsWebSocketsManager::InitWebSockets give libwebsockets FHttpModule's proxy
     // (lws_context_creation_info::http_proxy_address, from -httpproxy), which 5.41's (0x2ACF7F0) doesn't. Every WebSocket
@@ -249,91 +256,92 @@ namespace
     // proxy address empty and the address goes back afterwards for libcurl.
     using FInitWebSockets = uintptr_t (*)(void* Manager, const void* Protocols);
     using FGetHttpModule = uint8_t* (*)();
-    FInitWebSockets InitWebSocketsOG = nullptr;
-    FGetHttpModule GetHttpModule = nullptr;
-    int32_t HttpProxyAddressOffset = -1;
+}
 
-    uintptr_t InitWebSocketsHK(void* Manager, const void* Protocols)
-    {
-        // FHttpModule::HttpProxyAddress, an FString (data, count, capacity): empty while libwebsockets reads it.
-        uint8_t* const ProxyAddress = GetHttpModule() + HttpProxyAddressOffset;
-        uint8_t Saved[16];
-        std::memcpy(Saved, ProxyAddress, sizeof(Saved));
-        std::memset(ProxyAddress, 0, sizeof(Saved));
-        const uintptr_t Result = InitWebSocketsOG(Manager, Protocols);
-        std::memcpy(ProxyAddress, Saved, sizeof(Saved));
-        Log::Info(L"Redirect: libwebsockets started without the HTTP proxy, so WebSockets go straight to their host");
-        return Result;
-    }
+static FInitWebSockets InitWebSocketsOG = nullptr;
+static FGetHttpModule GetHttpModule = nullptr;
+static int32_t HttpProxyAddressOffset = -1;
 
-    // In InitWebSockets: the call to FHttpModule::Get, then the proxy address's test, `cmp dword ptr [rax+Count], 1; jle`,
-    // and its read, `mov r64, [rax+Data]` with Count = Data + 8 (6.00 0x2B33697: call 0x1F1DE20 ... cmp [rax+50h], 1;
-    // jle; mov rdx, [rax+48h]).
-    void HookWebSocketsProxy()
+static uintptr_t InitWebSocketsHK(void* Manager, const void* Protocols)
+{
+    // FHttpModule::HttpProxyAddress, an FString (data, count, capacity): empty while libwebsockets reads it.
+    uint8_t* const ProxyAddress = GetHttpModule() + HttpProxyAddressOffset;
+    uint8_t Saved[16];
+    std::memcpy(Saved, ProxyAddress, sizeof(Saved));
+    std::memset(ProxyAddress, 0, sizeof(Saved));
+    const uintptr_t Result = InitWebSocketsOG(Manager, Protocols);
+    std::memcpy(ProxyAddress, Saved, sizeof(Saved));
+    Log::Info(L"Redirect: libwebsockets started without the HTTP proxy, so WebSockets go straight to their host");
+    return Result;
+}
+
+// In InitWebSockets: the call to FHttpModule::Get, then the proxy address's test, `cmp dword ptr [rax+Count], 1; jle`,
+// and its read, `mov r64, [rax+Data]` with Count = Data + 8 (6.00 0x2B33697: call 0x1F1DE20 ... cmp [rax+50h], 1;
+// jle; mov rdx, [rax+48h]).
+static void HookWebSocketsProxy()
+{
+    uintptr_t Init = 0;
+    for (const uintptr_t Ref : Finder::StringRefs(L"Failed to initialize libwebsockets"))
     {
-        uintptr_t Init = 0;
-        for (const uintptr_t Ref : Finder::StringRefs(L"Failed to initialize libwebsockets"))
-        {
-            const uintptr_t Function = Finder::FunctionStart(Ref);
-            Init = !Init || Init == Function ? Function : static_cast<uintptr_t>(-1);
-        }
-        const uintptr_t End = Init && Init != static_cast<uintptr_t>(-1) ? Finder::FunctionEnd(Init) : 0;
-        uintptr_t Get = 0;
-        int32_t Offset = -1;
-        // 7.00 (CL-4629139, UE 4.22) has a bigger FHttpModule, so both take 4-byte displacements: cmp dword ptr [rax+0A0h], 1;
-        // jle; mov rdx, [rax+98h] (83 B8 A0 00 00 00 01 7E 25 48 8B 90 98 00 00 00, 0x2CC19BB in 0x2CC16A0).
-        const auto ProxyRead = [](const uint8_t* Code) -> int32_t
-        {
-            if (Code[0] == 0x83 && Code[1] == 0x78 && Code[3] == 0x01 && Code[4] == 0x7E && Code[6] == 0x48 && Code[7] == 0x8B
-                && (Code[8] & 0xC7) == 0x40 && Code[9] + 8 == Code[2])
-            {
-                return Code[9];
-            }
-            const int32_t Count = *reinterpret_cast<const int32_t*>(Code + 2);
-            const int32_t Data = *reinterpret_cast<const int32_t*>(Code + 12);
-            if (Code[0] == 0x83 && Code[1] == 0xB8 && Code[6] == 0x01 && Code[7] == 0x7E && Code[9] == 0x48 && Code[10] == 0x8B
-                && (Code[11] & 0xC7) == 0x80 && Data + 8 == Count && Data > 0 && Data < 0x1000)
-            {
-                return Data;
-            }
-            return -1;
-        };
-        for (uintptr_t Site = Init; End && Site + 16 <= End && Offset < 0; ++Site)
-        {
-            const auto* Code = reinterpret_cast<const uint8_t*>(Site);
-            const int32_t Data = ProxyRead(Code);
-            if (Data < 0)
-            {
-                continue;
-            }
-            for (uintptr_t Call = Site - 5; Call >= Init && Call + 0x30 > Site; --Call)
-            {
-                const uintptr_t Target = *reinterpret_cast<const uint8_t*>(Call) == 0xE8 ? Finder::RelativeTarget(Call, 1, 5) : 0;
-                if (Target >= Finder::TextBegin() && Target < Finder::TextEnd() && Finder::FunctionStart(Target) == Target)
-                {
-                    Get = Target;
-                    Offset = Data;
-                    break;
-                }
-            }
-        }
-        if (!Get)
-        {
-            // Before 6.00 the manager never reads the HTTP proxy.
-            return;
-        }
-        const std::vector<void**> Slots = Finder::ReadOnlySlotsHolding(Init);
-        if (Slots.size() != 1)
-        {
-            Log::Error(L"Redirect: FLwsWebSocketsManager::InitWebSockets (0x{:X}) is in {} vtable slots, WebSockets keep the HTTP proxy", Init - Finder::ImageBase(), Slots.size());
-            return;
-        }
-        GetHttpModule = reinterpret_cast<FGetHttpModule>(Get);
-        HttpProxyAddressOffset = Offset;
-        Log::Info(L"Redirect: FLwsWebSocketsManager::InitWebSockets 0x{:X} gives libwebsockets the HTTP proxy (FHttpModule::Get 0x{:X}, HttpProxyAddress +0x{:X})",
-            Init - Finder::ImageBase(), Get - Finder::ImageBase(), Offset);
-        Hooks::SwapVTable(L"FLwsWebSocketsManager::InitWebSockets", Slots.front(), 0, reinterpret_cast<void*>(&InitWebSocketsHK), reinterpret_cast<void**>(&InitWebSocketsOG));
+        const uintptr_t Function = Finder::FunctionStart(Ref);
+        Init = !Init || Init == Function ? Function : static_cast<uintptr_t>(-1);
     }
+    const uintptr_t End = Init && Init != static_cast<uintptr_t>(-1) ? Finder::FunctionEnd(Init) : 0;
+    uintptr_t Get = 0;
+    int32_t Offset = -1;
+    // 7.00 (CL-4629139, UE 4.22) has a bigger FHttpModule, so both take 4-byte displacements: cmp dword ptr [rax+0A0h], 1;
+    // jle; mov rdx, [rax+98h] (83 B8 A0 00 00 00 01 7E 25 48 8B 90 98 00 00 00, 0x2CC19BB in 0x2CC16A0).
+    const auto ProxyRead = [](const uint8_t* Code) -> int32_t
+    {
+        if (Code[0] == 0x83 && Code[1] == 0x78 && Code[3] == 0x01 && Code[4] == 0x7E && Code[6] == 0x48 && Code[7] == 0x8B
+            && (Code[8] & 0xC7) == 0x40 && Code[9] + 8 == Code[2])
+        {
+            return Code[9];
+        }
+        const int32_t Count = *reinterpret_cast<const int32_t*>(Code + 2);
+        const int32_t Data = *reinterpret_cast<const int32_t*>(Code + 12);
+        if (Code[0] == 0x83 && Code[1] == 0xB8 && Code[6] == 0x01 && Code[7] == 0x7E && Code[9] == 0x48 && Code[10] == 0x8B
+            && (Code[11] & 0xC7) == 0x80 && Data + 8 == Count && Data > 0 && Data < 0x1000)
+        {
+            return Data;
+        }
+        return -1;
+    };
+    for (uintptr_t Site = Init; End && Site + 16 <= End && Offset < 0; ++Site)
+    {
+        const auto* Code = reinterpret_cast<const uint8_t*>(Site);
+        const int32_t Data = ProxyRead(Code);
+        if (Data < 0)
+        {
+            continue;
+        }
+        for (uintptr_t Call = Site - 5; Call >= Init && Call + 0x30 > Site; --Call)
+        {
+            const uintptr_t Target = *reinterpret_cast<const uint8_t*>(Call) == 0xE8 ? Finder::RelativeTarget(Call, 1, 5) : 0;
+            if (Target >= Finder::TextBegin() && Target < Finder::TextEnd() && Finder::FunctionStart(Target) == Target)
+            {
+                Get = Target;
+                Offset = Data;
+                break;
+            }
+        }
+    }
+    if (!Get)
+    {
+        // Before 6.00 the manager never reads the HTTP proxy.
+        return;
+    }
+    const std::vector<void**> Slots = Finder::ReadOnlySlotsHolding(Init);
+    if (Slots.size() != 1)
+    {
+        Log::Error(L"Redirect: FLwsWebSocketsManager::InitWebSockets (0x{:X}) is in {} vtable slots, WebSockets keep the HTTP proxy", Init - Finder::ImageBase(), Slots.size());
+        return;
+    }
+    GetHttpModule = reinterpret_cast<FGetHttpModule>(Get);
+    HttpProxyAddressOffset = Offset;
+    Log::Info(L"Redirect: FLwsWebSocketsManager::InitWebSockets 0x{:X} gives libwebsockets the HTTP proxy (FHttpModule::Get 0x{:X}, HttpProxyAddress +0x{:X})",
+        Init - Finder::ImageBase(), Get - Finder::ImageBase(), Offset);
+    Hooks::SwapVTable(L"FLwsWebSocketsManager::InitWebSockets", Slots.front(), 0, reinterpret_cast<void*>(&InitWebSocketsHK), reinterpret_cast<void**>(&InitWebSocketsOG));
 }
 
 bool HttpRedirect::Hook()

@@ -10,134 +10,131 @@
 #include <algorithm>
 #include <vector>
 
-namespace
+// xor eax, eax; ret, written over the entry: nothing reads what either function returns.
+static constexpr uint8_t ReturnZero[] = { 0x33, 0xC0, 0xC3 };
+// One function holds the notification and one queues it. More than that is not the pattern below, and nulling
+// whatever else the scan turned up would take working code with it.
+static constexpr size_t MaxFunctions = 2;
+// The first build that parks the handler's lea inside another function's .pdata range (AddOwner).
+static constexpr uint32_t FirstParkedHandlerChangelist = 7658179;
+
+static void Push(std::vector<uintptr_t>& Functions, uintptr_t Function)
 {
-    // xor eax, eax; ret, written over the entry: nothing reads what either function returns.
-    constexpr uint8_t ReturnZero[] = { 0x33, 0xC0, 0xC3 };
-    // One function holds the notification and one queues it. More than that is not the pattern below, and nulling
-    // whatever else the scan turned up would take working code with it.
-    constexpr size_t MaxFunctions = 2;
-    // The first build that parks the handler's lea inside another function's .pdata range (AddOwner).
-    constexpr uint32_t FirstParkedHandlerChangelist = 7658179;
-
-    void Push(std::vector<uintptr_t>& Functions, uintptr_t Function)
+    if (Function && std::find(Functions.begin(), Functions.end(), Function) == Functions.end())
     {
-        if (Function && std::find(Functions.begin(), Functions.end(), Function) == Functions.end())
-        {
-            Functions.push_back(Function);
-        }
+        Functions.push_back(Function);
     }
+}
 
-    void Add(std::vector<uintptr_t>& Functions, uintptr_t Address)
-    {
-        Push(Functions, Finder::FunctionStart(Address));
-    }
+static void Add(std::vector<uintptr_t>& Functions, uintptr_t Address)
+{
+    Push(Functions, Finder::FunctionStart(Address));
+}
 
-    // Like Add, but for a site that may sit in moved code (9.20+ hoists the handler's lea into the second .text, where it
-    // has no .pdata and FunctionStart returns 0): resolve the owning function through the jmp that enters the block.
-    // 10.00 (CL-7658179) parks the piece in dead space of UAC code's .pdata range instead, where FunctionStart gives that
-    // UAC function (0xD7CC90, called by UACClient's start-up): the owner is the function whose jmp enters the piece.
-    void AddOwner(std::vector<uintptr_t>& Functions, uintptr_t Address)
+// Like Add, but for a site that may sit in moved code (9.20+ hoists the handler's lea into the second .text, where it
+// has no .pdata and FunctionStart returns 0): resolve the owning function through the jmp that enters the block.
+// 10.00 (CL-7658179) parks the piece in dead space of UAC code's .pdata range instead, where FunctionStart gives that
+// UAC function (0xD7CC90, called by UACClient's start-up): the owner is the function whose jmp enters the piece.
+static void AddOwner(std::vector<uintptr_t>& Functions, uintptr_t Address)
+{
+    const std::vector<uintptr_t> Parked = Packed::Changelist() >= FirstParkedHandlerChangelist ? Finder::ParkedPieceOwners(Address) : std::vector<uintptr_t>{};
+    if (!Parked.empty())
     {
-        const std::vector<uintptr_t> Parked = Packed::Changelist() >= FirstParkedHandlerChangelist ? Finder::ParkedPieceOwners(Address) : std::vector<uintptr_t>{};
-        if (!Parked.empty())
-        {
-            for (const uintptr_t Owner : Parked)
-            {
-                Push(Functions, Owner);
-            }
-            return;
-        }
-        if (const uintptr_t Function = Finder::FunctionStart(Address))
-        {
-            Push(Functions, Function);
-            return;
-        }
-        for (const uintptr_t Owner : Finder::OwningFunctions(Address))
+        for (const uintptr_t Owner : Parked)
         {
             Push(Functions, Owner);
         }
+        return;
+    }
+    if (const uintptr_t Function = Finder::FunctionStart(Address))
+    {
+        Push(Functions, Function);
+        return;
+    }
+    for (const uintptr_t Owner : Finder::OwningFunctions(Address))
+    {
+        Push(Functions, Owner);
+    }
+}
+
+// A last resort for the moved-code case AddOwner above can miss. Finder::OwningFunctions settles on a moved block by
+// walking back to the nearest byte that reads as a terminator (jmp/ret) whose block decodes onto the lea; from 11.20
+// (CL-10297577) a ret byte inside the preceding jmp rel32's displacement is a closer false terminator, so it picks a
+// block start nothing jumps to and finds no owner (CoreV2 #974). Resolve the owner straight from the entering jmp
+// instead: scan the first .text for every rel32 jmp whose target decodes forward onto the lea, and keep the jmp(s)
+// whose target sits closest to the lea - that is the block the lea belongs to. A farther jmp enters a preceding moved
+// block that only flows into this one through intervening tail jmps (moved blocks are laid out contiguously), so it
+// owns a different function and must not be nulled. 11.31 (CL-10800459): jmp 0x1BEAC11 -> block 0x795A7A2, lea at
+// 0x795A7AD, owner 0x1BE9FFF (a jmp at 0x10417BD into the earlier block 0x795A6F9 is rejected). Only the moved-code
+// binding reaches here, and only when every path above found nothing, so 2.2-11.11 (lea in the first .text, or
+// resolved by ParkedPieceOwners/OwningFunctions) are untouched.
+static void AddOwnerThroughEnteringJump(std::vector<uintptr_t>& Functions, uintptr_t LeaSite)
+{
+    if (!Finder::HasMovedCode())
+    {
+        return;
+    }
+    const std::vector<std::pair<uintptr_t, uintptr_t>>& Sections = Finder::ExecutableSections();
+    bool bInMovedCode = false;
+    for (size_t Index = 1; Index < Sections.size(); ++Index)
+    {
+        if (LeaSite >= Sections[Index].first && LeaSite < Sections[Index].second)
+        {
+            bInMovedCode = true;
+            break;
+        }
+    }
+    if (!bInMovedCode)
+    {
+        return;
     }
 
-    // A last resort for the moved-code case AddOwner above can miss. Finder::OwningFunctions settles on a moved block by
-    // walking back to the nearest byte that reads as a terminator (jmp/ret) whose block decodes onto the lea; from 11.20
-    // (CL-10297577) a ret byte inside the preceding jmp rel32's displacement is a closer false terminator, so it picks a
-    // block start nothing jumps to and finds no owner (CoreV2 #974). Resolve the owner straight from the entering jmp
-    // instead: scan the first .text for every rel32 jmp whose target decodes forward onto the lea, and keep the jmp(s)
-    // whose target sits closest to the lea - that is the block the lea belongs to. A farther jmp enters a preceding moved
-    // block that only flows into this one through intervening tail jmps (moved blocks are laid out contiguously), so it
-    // owns a different function and must not be nulled. 11.31 (CL-10800459): jmp 0x1BEAC11 -> block 0x795A7A2, lea at
-    // 0x795A7AD, owner 0x1BE9FFF (a jmp at 0x10417BD into the earlier block 0x795A6F9 is rejected). Only the moved-code
-    // binding reaches here, and only when every path above found nothing, so 2.2-11.11 (lea in the first .text, or
-    // resolved by ParkedPieceOwners/OwningFunctions) are untouched.
-    void AddOwnerThroughEnteringJump(std::vector<uintptr_t>& Functions, uintptr_t LeaSite)
+    constexpr uintptr_t MaxBlock = 256;
+    const uintptr_t Begin = Finder::TextBegin();
+    const uintptr_t End = Finder::TextEnd();
+    uintptr_t NearestTarget = 0;
+    std::vector<uintptr_t> Sites;
+    for (uintptr_t At = Begin; At + 5 <= End; ++At)
     {
-        if (!Finder::HasMovedCode())
+        if (*reinterpret_cast<const uint8_t*>(At) != 0xE9)
         {
-            return;
+            continue;
         }
-        const std::vector<std::pair<uintptr_t, uintptr_t>>& Sections = Finder::ExecutableSections();
-        bool bInMovedCode = false;
-        for (size_t Index = 1; Index < Sections.size(); ++Index)
+        const uintptr_t Target = At + 5 + *reinterpret_cast<const int32_t*>(At + 1);
+        if (Target > LeaSite || LeaSite - Target > MaxBlock || (NearestTarget && Target < NearestTarget))
         {
-            if (LeaSite >= Sections[Index].first && LeaSite < Sections[Index].second)
+            continue;
+        }
+        bool bReaches = false;
+        for (uintptr_t Decode = Target; Decode <= LeaSite;)
+        {
+            if (Decode == LeaSite)
             {
-                bInMovedCode = true;
+                bReaches = true;
                 break;
             }
+            hde64s Instruction{};
+            const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Decode), &Instruction);
+            if (!Length || (Instruction.flags & F_ERROR))
+            {
+                break;
+            }
+            Decode += Length;
         }
-        if (!bInMovedCode)
+        if (!bReaches)
         {
-            return;
+            continue;
         }
-
-        constexpr uintptr_t MaxBlock = 256;
-        const uintptr_t Begin = Finder::TextBegin();
-        const uintptr_t End = Finder::TextEnd();
-        uintptr_t NearestTarget = 0;
-        std::vector<uintptr_t> Sites;
-        for (uintptr_t At = Begin; At + 5 <= End; ++At)
+        if (Target > NearestTarget)
         {
-            if (*reinterpret_cast<const uint8_t*>(At) != 0xE9)
-            {
-                continue;
-            }
-            const uintptr_t Target = At + 5 + *reinterpret_cast<const int32_t*>(At + 1);
-            if (Target > LeaSite || LeaSite - Target > MaxBlock || (NearestTarget && Target < NearestTarget))
-            {
-                continue;
-            }
-            bool bReaches = false;
-            for (uintptr_t Decode = Target; Decode <= LeaSite;)
-            {
-                if (Decode == LeaSite)
-                {
-                    bReaches = true;
-                    break;
-                }
-                hde64s Instruction{};
-                const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Decode), &Instruction);
-                if (!Length || (Instruction.flags & F_ERROR))
-                {
-                    break;
-                }
-                Decode += Length;
-            }
-            if (!bReaches)
-            {
-                continue;
-            }
-            if (Target > NearestTarget)
-            {
-                NearestTarget = Target;
-                Sites.clear();
-            }
-            Sites.push_back(At);
+            NearestTarget = Target;
+            Sites.clear();
         }
-        for (const uintptr_t Site : Sites)
-        {
-            Add(Functions, Site);
-        }
+        Sites.push_back(At);
+    }
+    for (const uintptr_t Site : Sites)
+    {
+        Add(Functions, Site);
     }
 }
 

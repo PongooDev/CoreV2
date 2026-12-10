@@ -14,12 +14,12 @@
 #include <format>
 #include <new>
 
+static uint8_t Byte(uintptr_t Address)
+{
+    return *reinterpret_cast<const uint8_t*>(Address);
+}
 namespace
 {
-    uint8_t Byte(uintptr_t Address)
-    {
-        return *reinterpret_cast<const uint8_t*>(Address);
-    }
 
     // FTickFunction's bRegistered as the build tests it: cmp byte ptr [reg+Offset], 0 (a byte, 3.2 and 5.40's +0xD; Mask
     // 0) or test byte ptr [reg+Offset], Mask (a bit, 1.8.1's 0x40 of +0xC), with a disp8 and an optional REX.B. 10.20
@@ -34,129 +34,129 @@ namespace
 
         bool operator==(const FRegisteredFlag& Other) const = default;
     };
-
-    // The ModRM of [reg+disp8] with Reg as its reg field, any base but rsp (a SIB byte) and rbp.
-    bool IsDisp8(uint8_t ModRm, uint8_t Reg)
-    {
-        return (ModRm & 0xC0) == 0x40 && ((ModRm >> 3) & 0x07) == Reg && (ModRm & 0x07) != 0x04;
-    }
-
-    uintptr_t SkipRexB(uintptr_t Site)
-    {
-        return Byte(Site) == 0x41 ? Site + 1 : Site;
-    }
-
-    bool IsSingleBit(uint8_t Value)
-    {
-        return Value != 0 && (Value & (Value - 1)) == 0;
-    }
-
-    // Set by ResolveNatives where the build's FTickFunction is UE 4.24's (10.20's 0x28 bytes; 0x50 up to 10.10).
-    bool bInternalDataLayout = false;
-
-    // The flag test among a function's first instructions (after its prologue's pushes and stack frame).
-    TOptional<FRegisteredFlag> FlagTestAt(uintptr_t Function)
-    {
-        for (uintptr_t Site = Function; Site < Function + 0x14; ++Site)
-        {
-            const uintptr_t Op = SkipRexB(Site);
-            if (Byte(Op) == 0x80 && IsDisp8(Byte(Op + 1), 7) && Byte(Op + 3) == 0x00)
-            {
-                return FRegisteredFlag{ Byte(Op + 2), 0 };
-            }
-            if (Byte(Op) == 0xF6 && IsDisp8(Byte(Op + 1), 0) && IsSingleBit(Byte(Op + 3)))
-            {
-                return FRegisteredFlag{ Byte(Op + 2), Byte(Op + 3) };
-            }
-        }
-        // 10.20's: mov reg, [rcx+InternalData] (48 8B, ModRM 01 reg 001), then within 0x14 bytes test byte ptr [reg],
-        // Mask (F6, ModRM 00 000 reg).
-        for (uintptr_t Site = Function; bInternalDataLayout && Site < Function + 0x14; ++Site)
-        {
-            const uint8_t ModRm = Byte(Site + 2);
-            if (Byte(Site) != 0x48 || Byte(Site + 1) != 0x8B || (ModRm & 0xC7) != 0x41)
-            {
-                continue;
-            }
-            const uint8_t Reg = (ModRm >> 3) & 0x07;
-            if (Reg == 0x04 || Reg == 0x05)
-            {
-                continue;
-            }
-            for (uintptr_t Test = Site + 4; Test < Site + 0x18; ++Test)
-            {
-                if (Byte(Test) == 0xF6 && Byte(Test + 1) == Reg && IsSingleBit(Byte(Test + 2)))
-                {
-                    return FRegisteredFlag{ 0, Byte(Test + 2), Byte(Site + 3) };
-                }
-            }
-        }
-        return TOptional<FRegisteredFlag>();
-    }
-
-    // Whether [Begin, End) sets (bSet) or clears the flag: mov byte ptr [reg+Offset], 1 / 0, or or / and byte ptr
-    // [reg+Offset], Mask / ~Mask.
-    bool WritesFlag(uintptr_t Begin, uintptr_t End, const FRegisteredFlag& Flag, bool bSet)
-    {
-        // 10.20's, through FInternalData: or byte ptr [reg], Mask / and byte ptr [reg], ~Mask (ModRM 00, no SIB or rip).
-        for (uintptr_t Site = Begin; Flag.InternalData >= 0 && Site + 3 <= End; ++Site)
-        {
-            const uint8_t ModRm = Byte(Site + 1);
-            if (Byte(Site) == 0x80 && (ModRm & 0xC0) == 0x00 && ((ModRm >> 3) & 0x07) == (bSet ? 1 : 4) && (ModRm & 0x07) != 0x04 && (ModRm & 0x07) != 0x05
-                && Byte(Site + 2) == static_cast<uint8_t>(bSet ? Flag.Mask : ~Flag.Mask))
-            {
-                return true;
-            }
-        }
-        for (uintptr_t Site = Begin; Flag.InternalData < 0 && Site + 4 <= End; ++Site)
-        {
-            const uintptr_t Op = SkipRexB(Site);
-            if (Byte(Op + 2) != static_cast<uint8_t>(Flag.Offset))
-            {
-                continue;
-            }
-            if (Flag.Mask == 0 && Byte(Op) == 0xC6 && IsDisp8(Byte(Op + 1), 0) && Byte(Op + 3) == (bSet ? 1 : 0))
-            {
-                return true;
-            }
-            if (Flag.Mask != 0 && Byte(Op) == 0x80 && IsDisp8(Byte(Op + 1), bSet ? 1 : 4) && Byte(Op + 3) == static_cast<uint8_t>(bSet ? Flag.Mask : ~Flag.Mask))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    TArray<uintptr_t> CallTargets(uintptr_t Function, uintptr_t End)
-    {
-        TArray<uintptr_t> Targets;
-        for (const auto& [Call, Target] : Finder::DirectCalls(Function, End))
-        {
-            Targets.Add(Target);
-        }
-        return Targets;
-    }
-
-    TArray<uintptr_t> CallingFunctions(uintptr_t Target)
-    {
-        TArray<uintptr_t> Functions;
-        for (const uintptr_t Site : Finder::CallsTo(Target, false))
-        {
-            if (const uintptr_t Function = Finder::FunctionStart(Site))
-            {
-                Functions.AddUnique(Function);
-            }
-        }
-        return Functions;
-    }
-
-    // Core's tick functions' vtable: the build's FTickFunction vtable with Core's ExecuteTick and DiagnosticMessage.
-    // Four slots are copied: the build's three (destructor, ExecuteTick, DiagnosticMessage), and a later engine's
-    // DiagnosticContext where there is one.
-    constexpr int32_t VTableSlots = 4;
-    void* CoreVTable[VTableSlots] = {};
-    bool bCoreVTableMade = false;
 }
+
+// The ModRM of [reg+disp8] with Reg as its reg field, any base but rsp (a SIB byte) and rbp.
+static bool IsDisp8(uint8_t ModRm, uint8_t Reg)
+{
+    return (ModRm & 0xC0) == 0x40 && ((ModRm >> 3) & 0x07) == Reg && (ModRm & 0x07) != 0x04;
+}
+
+static uintptr_t SkipRexB(uintptr_t Site)
+{
+    return Byte(Site) == 0x41 ? Site + 1 : Site;
+}
+
+static bool IsSingleBit(uint8_t Value)
+{
+    return Value != 0 && (Value & (Value - 1)) == 0;
+}
+
+// Set by ResolveNatives where the build's FTickFunction is UE 4.24's (10.20's 0x28 bytes; 0x50 up to 10.10).
+static bool bInternalDataLayout = false;
+
+// The flag test among a function's first instructions (after its prologue's pushes and stack frame).
+static TOptional<FRegisteredFlag> FlagTestAt(uintptr_t Function)
+{
+    for (uintptr_t Site = Function; Site < Function + 0x14; ++Site)
+    {
+        const uintptr_t Op = SkipRexB(Site);
+        if (Byte(Op) == 0x80 && IsDisp8(Byte(Op + 1), 7) && Byte(Op + 3) == 0x00)
+        {
+            return FRegisteredFlag{ Byte(Op + 2), 0 };
+        }
+        if (Byte(Op) == 0xF6 && IsDisp8(Byte(Op + 1), 0) && IsSingleBit(Byte(Op + 3)))
+        {
+            return FRegisteredFlag{ Byte(Op + 2), Byte(Op + 3) };
+        }
+    }
+    // 10.20's: mov reg, [rcx+InternalData] (48 8B, ModRM 01 reg 001), then within 0x14 bytes test byte ptr [reg],
+    // Mask (F6, ModRM 00 000 reg).
+    for (uintptr_t Site = Function; bInternalDataLayout && Site < Function + 0x14; ++Site)
+    {
+        const uint8_t ModRm = Byte(Site + 2);
+        if (Byte(Site) != 0x48 || Byte(Site + 1) != 0x8B || (ModRm & 0xC7) != 0x41)
+        {
+            continue;
+        }
+        const uint8_t Reg = (ModRm >> 3) & 0x07;
+        if (Reg == 0x04 || Reg == 0x05)
+        {
+            continue;
+        }
+        for (uintptr_t Test = Site + 4; Test < Site + 0x18; ++Test)
+        {
+            if (Byte(Test) == 0xF6 && Byte(Test + 1) == Reg && IsSingleBit(Byte(Test + 2)))
+            {
+                return FRegisteredFlag{ 0, Byte(Test + 2), Byte(Site + 3) };
+            }
+        }
+    }
+    return TOptional<FRegisteredFlag>();
+}
+
+// Whether [Begin, End) sets (bSet) or clears the flag: mov byte ptr [reg+Offset], 1 / 0, or or / and byte ptr
+// [reg+Offset], Mask / ~Mask.
+static bool WritesFlag(uintptr_t Begin, uintptr_t End, const FRegisteredFlag& Flag, bool bSet)
+{
+    // 10.20's, through FInternalData: or byte ptr [reg], Mask / and byte ptr [reg], ~Mask (ModRM 00, no SIB or rip).
+    for (uintptr_t Site = Begin; Flag.InternalData >= 0 && Site + 3 <= End; ++Site)
+    {
+        const uint8_t ModRm = Byte(Site + 1);
+        if (Byte(Site) == 0x80 && (ModRm & 0xC0) == 0x00 && ((ModRm >> 3) & 0x07) == (bSet ? 1 : 4) && (ModRm & 0x07) != 0x04 && (ModRm & 0x07) != 0x05
+            && Byte(Site + 2) == static_cast<uint8_t>(bSet ? Flag.Mask : ~Flag.Mask))
+        {
+            return true;
+        }
+    }
+    for (uintptr_t Site = Begin; Flag.InternalData < 0 && Site + 4 <= End; ++Site)
+    {
+        const uintptr_t Op = SkipRexB(Site);
+        if (Byte(Op + 2) != static_cast<uint8_t>(Flag.Offset))
+        {
+            continue;
+        }
+        if (Flag.Mask == 0 && Byte(Op) == 0xC6 && IsDisp8(Byte(Op + 1), 0) && Byte(Op + 3) == (bSet ? 1 : 0))
+        {
+            return true;
+        }
+        if (Flag.Mask != 0 && Byte(Op) == 0x80 && IsDisp8(Byte(Op + 1), bSet ? 1 : 4) && Byte(Op + 3) == static_cast<uint8_t>(bSet ? Flag.Mask : ~Flag.Mask))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static TArray<uintptr_t> CallTargets(uintptr_t Function, uintptr_t End)
+{
+    TArray<uintptr_t> Targets;
+    for (const auto& [Call, Target] : Finder::DirectCalls(Function, End))
+    {
+        Targets.Add(Target);
+    }
+    return Targets;
+}
+
+static TArray<uintptr_t> CallingFunctions(uintptr_t Target)
+{
+    TArray<uintptr_t> Functions;
+    for (const uintptr_t Site : Finder::CallsTo(Target, false))
+    {
+        if (const uintptr_t Function = Finder::FunctionStart(Site))
+        {
+            Functions.AddUnique(Function);
+        }
+    }
+    return Functions;
+}
+
+// Core's tick functions' vtable: the build's FTickFunction vtable with Core's ExecuteTick and DiagnosticMessage.
+// Four slots are copied: the build's three (destructor, ExecuteTick, DiagnosticMessage), and a later engine's
+// DiagnosticContext where there is one.
+static constexpr int32_t VTableSlots = 4;
+static void* CoreVTable[VTableSlots] = {};
+static bool bCoreVTableMade = false;
 
 bool FTickFunction::ResolveNatives()
 {

@@ -5,31 +5,28 @@
 #include "Log.h"
 #include "Natives.h"
 
-namespace
+// bEngineUp: PreInit has run, so the console manager and its variables exist (a packed build's late hooks).
+static void HookIdleMode(bool bEngineUp)
 {
-    // bEngineUp: PreInit has run, so the console manager and its variables exist (a packed build's late hooks).
-    void HookIdleMode(bool bEngineUp)
+    if (uint8_t* IdleCheck = Sites::ShouldUseIdleModeCheck)
     {
-        if (uint8_t* IdleCheck = Sites::ShouldUseIdleModeCheck)
+        uint8_t NotWindowed[7] = { 0xE9, 0, 0, 0, 0, 0x90, 0x90 };
+        *reinterpret_cast<int32_t*>(NotWindowed + 1) = static_cast<int32_t>(Sites::ShouldUseIdleModeFalse - (IdleCheck + 5));
+        Hooks::WriteBytes(L"FEngineLoop::ShouldUseIdleMode SupportsWindowedMode", IdleCheck, NotWindowed);
+    }
+    else if (Sites::ShouldUseIdleModeInlinedBranch)
+    {
+        // 5.0 (UE 4.21) inlines ShouldUseIdleMode into FEngineLoop::Tick, where bIdleMode needs
+        // CVarIdleWhenNotForeground.GetValueOnGameThread() to be non-zero, so the variable is turned off through the
+        // console manager instead of patching the engine's branch.
+        IConsoleVariable* IdleWhenNotForeground = bEngineUp ? IConsoleManager::Get().FindConsoleVariable(L"t.IdleWhenNotForeground") : nullptr;
+        if (!IdleWhenNotForeground)
         {
-            uint8_t NotWindowed[7] = { 0xE9, 0, 0, 0, 0, 0x90, 0x90 };
-            *reinterpret_cast<int32_t*>(NotWindowed + 1) = static_cast<int32_t>(Sites::ShouldUseIdleModeFalse - (IdleCheck + 5));
-            Hooks::WriteBytes(L"FEngineLoop::ShouldUseIdleMode SupportsWindowedMode", IdleCheck, NotWindowed);
+            Log::Error(L"FEngineLoop: t.IdleWhenNotForeground {}, the server may idle without focus", bEngineUp ? L"is not registered" : L"can't be set before PreInit");
+            return;
         }
-        else if (Sites::ShouldUseIdleModeInlinedBranch)
-        {
-            // 5.0 (UE 4.21) inlines ShouldUseIdleMode into FEngineLoop::Tick, where bIdleMode needs
-            // CVarIdleWhenNotForeground.GetValueOnGameThread() to be non-zero, so the variable is turned off through the
-            // console manager instead of patching the engine's branch.
-            IConsoleVariable* IdleWhenNotForeground = bEngineUp ? IConsoleManager::Get().FindConsoleVariable(L"t.IdleWhenNotForeground") : nullptr;
-            if (!IdleWhenNotForeground)
-            {
-                Log::Error(L"FEngineLoop: t.IdleWhenNotForeground {}, the server may idle without focus", bEngineUp ? L"is not registered" : L"can't be set before PreInit");
-                return;
-            }
-            IdleWhenNotForeground->Set(0, ECVF_SetByCode);
-            Log::Info(L"FEngineLoop: t.IdleWhenNotForeground set to {} (ShouldUseIdleMode is inlined into Tick)", IdleWhenNotForeground->GetInt());
-        }
+        IdleWhenNotForeground->Set(0, ECVF_SetByCode);
+        Log::Info(L"FEngineLoop: t.IdleWhenNotForeground set to {} (ShouldUseIdleMode is inlined into Tick)", IdleWhenNotForeground->GetInt());
     }
 }
 

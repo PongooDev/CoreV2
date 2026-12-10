@@ -4,39 +4,36 @@
 #include "UObject/UObjectArray.h"
 #include "Natives.h"
 
-namespace
+static FUObjectItem* GetObjectItem(const UObjectBaseUtility* Object)
 {
-    FUObjectItem* GetObjectItem(const UObjectBaseUtility* Object)
-    {
-        return Natives::GUObjectArray ? Natives::GUObjectArray->IndexToObject(static_cast<int32_t>(Object->GetUniqueID())) : nullptr;
-    }
+    return Natives::GUObjectArray ? Natives::GUObjectArray->IndexToObject(static_cast<int32_t>(Object->GetUniqueID())) : nullptr;
+}
 
-    void GetPathNameInternal(const UObjectBaseUtility* Object, const UObject* StopOuter, FString& ResultString)
+void UObjectBaseUtility::GetPathName(const UObject* StopOuter, FString& ResultString) const
+{
+    if (this != reinterpret_cast<const UObjectBaseUtility*>(StopOuter))
     {
-        if (Object != reinterpret_cast<const UObjectBaseUtility*>(StopOuter) && Object != nullptr)
+        const UObject* ObjOuter = GetOuter();
+        if (ObjOuter && ObjOuter != StopOuter)
         {
-            const UObject* ObjOuter = Object->GetOuter();
-            if (ObjOuter && ObjOuter != StopOuter)
+            ObjOuter->GetPathName(StopOuter, ResultString);
+
+            const UObject* OuterOuter = ObjOuter->GetOuter();
+            if (!ObjOuter->GetClass()->HasAnyCastFlag(CASTCLASS_UPackage) && OuterOuter && OuterOuter->GetClass()->HasAnyCastFlag(CASTCLASS_UPackage))
             {
-                GetPathNameInternal(ObjOuter, StopOuter, ResultString);
-
-                const UObject* OuterOuter = ObjOuter->GetOuter();
-                if (!ObjOuter->GetClass()->HasAnyCastFlag(CASTCLASS_UPackage) && OuterOuter && OuterOuter->GetClass()->HasAnyCastFlag(CASTCLASS_UPackage))
-                {
-                    ResultString += L':';
-                }
-                else
-                {
-                    ResultString += L'.';
-                }
+                ResultString += L':';
             }
+            else
+            {
+                ResultString += L'.';
+            }
+        }
 
-            ResultString += Object->GetName();
-        }
-        else
-        {
-            ResultString += L"None";
-        }
+        ResultString += GetName();
+    }
+    else
+    {
+        ResultString += L"None";
     }
 }
 
@@ -98,7 +95,7 @@ bool UObjectBaseUtility::IsRooted() const
 FString UObjectBaseUtility::GetPathName(const UObject* StopOuter) const
 {
     FString Result;
-    GetPathNameInternal(this, StopOuter, Result);
+    GetPathName(StopOuter, Result);
     return Result;
 }
 
@@ -106,7 +103,7 @@ FString UObjectBaseUtility::GetFullName(const UObject* StopOuter) const
 {
     FString Result = GetClass()->GetName();
     Result += L" ";
-    GetPathNameInternal(this, StopOuter, Result);
+    GetPathName(StopOuter, Result);
     return Result;
 }
 

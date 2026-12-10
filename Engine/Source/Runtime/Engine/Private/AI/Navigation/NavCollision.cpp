@@ -7,36 +7,33 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
-namespace
+// `test byte ptr [reg+Offset], Mask`, with or without a REX prefix: the code reading one bool member.
+static bool TestsByteMember(uintptr_t Instruction, int32_t Offset, uint8_t Mask)
 {
-    // `test byte ptr [reg+Offset], Mask`, with or without a REX prefix: the code reading one bool member.
-    bool TestsByteMember(uintptr_t Instruction, int32_t Offset, uint8_t Mask)
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
+    if (Code[0] >= 0x40 && Code[0] <= 0x4F)
     {
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
-        if (Code[0] >= 0x40 && Code[0] <= 0x4F)
-        {
-            ++Code;
-        }
-        const uint8_t ModRM = Code[1];
-        if (Code[0] != 0xF6 || (ModRM & 0x38) != 0 || (ModRM & 7) == 4)
-        {
-            return false;
-        }
-        switch (ModRM >> 6)
-        {
-        case 1:
-            return static_cast<int8_t>(Code[2]) == Offset && Code[3] == Mask;
-        case 2:
-            return *reinterpret_cast<const int32_t*>(Code + 2) == Offset && Code[6] == Mask;
-        default:
-            return false;
-        }
+        ++Code;
     }
-
-    // UNavCollision::PostInitProperties's slot (7.00 and 6.31: 8): the first of the class default's virtuals that reads
-    // bCreateOnClient, which it does right after its Super call and its class default test. -2 until looked for.
-    int32_t PostInitPropertiesIndex = -2;
+    const uint8_t ModRM = Code[1];
+    if (Code[0] != 0xF6 || (ModRM & 0x38) != 0 || (ModRM & 7) == 4)
+    {
+        return false;
+    }
+    switch (ModRM >> 6)
+    {
+    case 1:
+        return static_cast<int8_t>(Code[2]) == Offset && Code[3] == Mask;
+    case 2:
+        return *reinterpret_cast<const int32_t*>(Code + 2) == Offset && Code[6] == Mask;
+    default:
+        return false;
+    }
 }
+
+// UNavCollision::PostInitProperties's slot (7.00 and 6.31: 8): the first of the class default's virtuals that reads
+// bCreateOnClient, which it does right after its Super call and its class default test. -2 until looked for.
+static int32_t PostInitPropertiesIndex = -2;
 
 UNavCollisionBase* UNavCollisionBase::ConstructNew(UObject& Outer)
 {

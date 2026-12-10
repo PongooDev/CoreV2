@@ -8,11 +8,8 @@
 #include "Natives.h"
 #include "Templates/Casts.h"
 
-namespace
-{
-    // The server's frame rate (#109): about the 32 Hz a server reached for a 60 FPS limit, held steady.
-    constexpr float ServerTickRate = 30.0f;
-}
+// The server's frame rate (#109): about the 32 Hz a server reached for a 60 FPS limit, held steady.
+static constexpr float ServerTickRate = 30.0f;
 
 void UGameEngine::TickHK(UGameEngine* This, float DeltaSeconds, bool bIdleMode)
 {

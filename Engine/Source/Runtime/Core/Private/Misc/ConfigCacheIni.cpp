@@ -12,41 +12,46 @@
 namespace
 {
     using FGetSourceIniHierarchyFilenames = void (*)(const wchar_t*, const wchar_t*, const wchar_t*, const wchar_t*, FConfigFileHierarchy&, bool);
-    FGetSourceIniHierarchyFilenames GetSourceIniHierarchyFilenamesOG = nullptr;
+}
 
-    void GetSourceIniHierarchyFilenames(const wchar_t* InBaseIniName, const wchar_t* InPlatformName, const wchar_t* EngineConfigDir, const wchar_t* SourceConfigDir, FConfigFileHierarchy& OutHierarchy, bool bRequireDefaultIni)
+static FGetSourceIniHierarchyFilenames GetSourceIniHierarchyFilenamesOG = nullptr;
+
+static void GetSourceIniHierarchyFilenames(const wchar_t* InBaseIniName, const wchar_t* InPlatformName, const wchar_t* EngineConfigDir, const wchar_t* SourceConfigDir, FConfigFileHierarchy& OutHierarchy, bool bRequireDefaultIni)
+{
+    GetSourceIniHierarchyFilenamesOG(InBaseIniName, InPlatformName, EngineConfigDir, SourceConfigDir, OutHierarchy, bRequireDefaultIni);
+
+    if (IsRunningDedicatedServer())
     {
-        GetSourceIniHierarchyFilenamesOG(InBaseIniName, InPlatformName, EngineConfigDir, SourceConfigDir, OutHierarchy, bRequireDefaultIni);
-
-        if (IsRunningDedicatedServer())
-        {
-            OutHierarchy.Add(EConfigFileHierarchy::GameDirDedicatedServer, FIniFilename(FString::Printf(TEXT("%s/DedicatedServer%s.ini"), SourceConfigDir, InBaseIniName), false));
-            OutHierarchy.KeySort([](const EConfigFileHierarchy& A, const EConfigFileHierarchy& B) { return A < B; });
-        }
+        OutHierarchy.Add(EConfigFileHierarchy::GameDirDedicatedServer, FIniFilename(FString::Printf(TEXT("%s/DedicatedServer%s.ini"), SourceConfigDir, InBaseIniName), false));
+        OutHierarchy.KeySort([](const EConfigFileHierarchy& A, const EConfigFileHierarchy& B) { return A < B; });
     }
+}
+namespace
+{
 
     using FGetBool = bool (*)(void*, const wchar_t*, const wchar_t*, bool&, const FString&);
-    FGetBool GetBoolOG = nullptr;
-    bool bForceLocalVoice = false;
+}
 
-    // 1.7.2's DefaultEngine.ini ships "bHasVoiceEnabled=false" and "[Voice] bEnabled=false" for desktop (DefaultGame.ini:
-    // "Voice chat remains disabled on desktop platforms"); its DedicatedServerEngine.ini turns the first back on so
-    // servers forward the consoles' voice.
-    bool GetBool(void* This, const wchar_t* Section, const wchar_t* Key, bool& Value, const FString& Filename)
+static FGetBool GetBoolOG = nullptr;
+static bool bForceLocalVoice = false;
+
+// 1.7.2's DefaultEngine.ini ships "bHasVoiceEnabled=false" and "[Voice] bEnabled=false" for desktop (DefaultGame.ini:
+// "Voice chat remains disabled on desktop platforms"); its DedicatedServerEngine.ini turns the first back on so
+// servers forward the consoles' voice.
+static bool GetBool(void* This, const wchar_t* Section, const wchar_t* Key, bool& Value, const FString& Filename)
+{
+    const bool bFound = GetBoolOG(This, Section, Key, Value, Filename);
+    if (Section && Key)
     {
-        const bool bFound = GetBoolOG(This, Section, Key, Value, Filename);
-        if (Section && Key)
+        const bool bVoiceInterface = std::wcscmp(Section, L"OnlineSubsystem") == 0 && std::wcscmp(Key, L"bHasVoiceEnabled") == 0;
+        const bool bVoiceModule = bForceLocalVoice && std::wcscmp(Section, L"Voice") == 0 && std::wcscmp(Key, L"bEnabled") == 0;
+        if (bVoiceInterface || bVoiceModule)
         {
-            const bool bVoiceInterface = std::wcscmp(Section, L"OnlineSubsystem") == 0 && std::wcscmp(Key, L"bHasVoiceEnabled") == 0;
-            const bool bVoiceModule = bForceLocalVoice && std::wcscmp(Section, L"Voice") == 0 && std::wcscmp(Key, L"bEnabled") == 0;
-            if (bVoiceInterface || bVoiceModule)
-            {
-                Value = true;
-                return true;
-            }
+            Value = true;
+            return true;
         }
-        return bFound;
     }
+    return bFound;
 }
 
 bool FConfigCacheIni::CombineIntoEngineIni(const wchar_t* What, const wchar_t* Text)

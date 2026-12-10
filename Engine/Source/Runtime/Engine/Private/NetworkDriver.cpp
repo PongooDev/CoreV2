@@ -80,10 +80,9 @@ bool UNetDriver::IsAdaptiveNetUpdateFrequencyEnabled()
     return Natives::UNetDriver_IsAdaptiveNetUpdateFrequencyEnabled();
 }
 
-namespace
-{
-    std::vector<std::function<void()>> PreReplicationCallbacks;
-}
+// std:: rather than TArray/TFunction: Server/Boot.cpp InstallHooks registers these before the engine has made GMalloc on
+// pre-entry boots (1.1-1.9), and TArray allocates through it.
+static std::vector<std::function<void()>> PreReplicationCallbacks;
 
 void UNetDriver::AddPreReplicationCallback(std::function<void()> Callback)
 {
@@ -143,17 +142,20 @@ namespace
         InRange,
         Num,
     };
+}
 
-    const TCHAR* ChannelGoneReasonName(EChannelGoneReason Reason)
+static const TCHAR* ChannelGoneReasonName(EChannelGoneReason Reason)
+{
+    switch (Reason)
     {
-        switch (Reason)
-        {
-        case EChannelGoneReason::Dormant: return TEXT("dormant");
-        case EChannelGoneReason::LevelNotVisible: return TEXT("level not visible");
-        case EChannelGoneReason::OutOfRange: return TEXT("out of range");
-        default: return TEXT("in range");
-        }
+    case EChannelGoneReason::Dormant: return TEXT("dormant");
+    case EChannelGoneReason::LevelNotVisible: return TEXT("level not visible");
+    case EChannelGoneReason::OutOfRange: return TEXT("out of range");
+    default: return TEXT("in range");
     }
+}
+namespace
+{
 
     // An actor by its address and its weak pointer's hash (object index ^ serial number), so a new actor at a destroyed
     // one's address isn't taken for it reopening.
@@ -211,9 +213,12 @@ namespace
         int32_t CameraForeignOwner = 0;
         int32_t CameraShared = 0;
     };
+}
 
-    // CoreV2 #567: an island player's view point seemed to hold the other player's camera now and then.
-    constexpr float ViewPointOffDistance = 5000.0f;
+// CoreV2 #567: an island player's view point seemed to hold the other player's camera now and then.
+static constexpr float ViewPointOffDistance = 5000.0f;
+namespace
+{
 
     class APlayerCameraManagerOwner : public UObject
     {
@@ -228,63 +233,63 @@ namespace
         APawn* Pawn = nullptr;
         UObject* CameraManager = nullptr;
     };
+}
 
-    FVector ActorLocation(AActor* Actor)
+static FVector ActorLocation(AActor* Actor)
+{
+    return Actor->GetTransform().GetLocation();
+}
+
+static FString DescribeVector(const FVector& V)
+{
+    return FString::Printf(TEXT("(%.0f, %.0f, %.0f)"), V.X, V.Y, V.Z);
+}
+// By pointer: TMap's values are copied in, and the engine's containers here don't copy.
+static TMap<UNetConnection*, FConnectionReplicationStats*> ConnectionReplicationStats;
+
+static constexpr float ReplicationStatsWindow = 30.0f;
+// Wide enough for an actor reopened every 62 frames (2.07 s at 30 Hz), as #567's hub client saw.
+static constexpr float ReopenWindow = 5.0f;
+
+static FName LevelPackageName(const ULevel* Level)
+{
+    const UObject* Package = Level;
+    while (Package && Package->GetOuter())
     {
-        return Actor->GetTransform().GetLocation();
+        Package = Package->GetOuter();
     }
+    return Package ? Package->GetFName() : NAME_None;
+}
 
-    FString DescribeVector(const FVector& V)
+static bool IsStreamedLevel(const AActor* Actor, const ULevel* Level)
+{
+    const UWorld* World = Actor->GetWorld();
+    return Level && World && Level != World->PersistentLevel;
+}
+
+// ClientVisibleLevelNames holds the streamed levels' package names the client said it made visible
+// (APlayerController::ServerUpdateLevelVisibility).
+static EChannelGoneReason ClassifyChannelGone(UNetConnection* Connection, AActor* Actor, float& OutDistance)
+{
+    OutDistance = -1.0f;
+    if (Natives::AActor_NetDormancy >= 0 && Actor->NetDormancy > DORM_Awake)
     {
-        return FString::Printf(TEXT("(%.0f, %.0f, %.0f)"), V.X, V.Y, V.Z);
+        return EChannelGoneReason::Dormant;
     }
-    // By pointer: TMap's values are copied in, and the engine's containers here don't copy.
-    TMap<UNetConnection*, FConnectionReplicationStats*> ConnectionReplicationStats;
-
-    constexpr float ReplicationStatsWindow = 30.0f;
-    // Wide enough for an actor reopened every 62 frames (2.07 s at 30 Hz), as #567's hub client saw.
-    constexpr float ReopenWindow = 5.0f;
-
-    FName LevelPackageName(const ULevel* Level)
+    ULevel* Level = Actor->GetLevel();
+    if (IsStreamedLevel(Actor, Level) && Natives::UNetConnection_ClientVisibleLevelNames >= 0 && !Connection->IsClientLevelVisible(LevelPackageName(Level)))
     {
-        const UObject* Package = Level;
-        while (Package && Package->GetOuter())
-        {
-            Package = Package->GetOuter();
-        }
-        return Package ? Package->GetFName() : NAME_None;
+        return EChannelGoneReason::LevelNotVisible;
     }
-
-    bool IsStreamedLevel(const AActor* Actor, const ULevel* Level)
+    AActor* ViewTarget = Connection->ViewTarget;
+    if (!ViewTarget)
     {
-        const UWorld* World = Actor->GetWorld();
-        return Level && World && Level != World->PersistentLevel;
+        return EChannelGoneReason::InRange;
     }
-
-    // ClientVisibleLevelNames holds the streamed levels' package names the client said it made visible
-    // (APlayerController::ServerUpdateLevelVisibility).
-    EChannelGoneReason ClassifyChannelGone(UNetConnection* Connection, AActor* Actor, float& OutDistance)
-    {
-        OutDistance = -1.0f;
-        if (Natives::AActor_NetDormancy >= 0 && Actor->NetDormancy > DORM_Awake)
-        {
-            return EChannelGoneReason::Dormant;
-        }
-        ULevel* Level = Actor->GetLevel();
-        if (IsStreamedLevel(Actor, Level) && Natives::UNetConnection_ClientVisibleLevelNames >= 0 && !Connection->IsClientLevelVisible(LevelPackageName(Level)))
-        {
-            return EChannelGoneReason::LevelNotVisible;
-        }
-        AActor* ViewTarget = Connection->ViewTarget;
-        if (!ViewTarget)
-        {
-            return EChannelGoneReason::InRange;
-        }
-        const float DistanceSquared = FVector::DistSquared(Actor->GetTransform().GetLocation(), ViewTarget->GetTransform().GetLocation());
-        OutDistance = FMath::Sqrt(DistanceSquared);
-        const float CullDistanceSquared = Actor->NetCullDistanceSquared;
-        return CullDistanceSquared > 0.0f && DistanceSquared > CullDistanceSquared ? EChannelGoneReason::OutOfRange : EChannelGoneReason::InRange;
-    }
+    const float DistanceSquared = FVector::DistSquared(Actor->GetTransform().GetLocation(), ViewTarget->GetTransform().GetLocation());
+    OutDistance = FMath::Sqrt(DistanceSquared);
+    const float CullDistanceSquared = Actor->NetCullDistanceSquared;
+    return CullDistanceSquared > 0.0f && DistanceSquared > CullDistanceSquared ? EChannelGoneReason::OutOfRange : EChannelGoneReason::InRange;
 }
 
 void UNetDriver::LogConnectionReplication()
@@ -554,15 +559,12 @@ void UNetDriver::FlushActorDormancy(AActor* Actor)
 #endif
 }
 
-namespace
+template <size_t Size>
+static FActorDestructionInfo* FindDestructionInfoIn(UNetDriver::FDestroyedActorMap& Map, const FNetworkGUID& NetGUID)
 {
-    template <size_t Size>
-    FActorDestructionInfo* FindDestructionInfoIn(UNetDriver::FDestroyedActorMap& Map, const FNetworkGUID& NetGUID)
-    {
-        using FSizedMap = TMap<FNetworkGUID, TActorDestructionInfoStorage<Size>>;
-        static_assert(sizeof(FSizedMap) == sizeof(UNetDriver::FDestroyedActorMap));
-        return reinterpret_cast<FActorDestructionInfo*>(reinterpret_cast<FSizedMap&>(Map).Find(NetGUID));
-    }
+    using FSizedMap = TMap<FNetworkGUID, TActorDestructionInfoStorage<Size>>;
+    static_assert(sizeof(FSizedMap) == sizeof(UNetDriver::FDestroyedActorMap));
+    return reinterpret_cast<FActorDestructionInfo*>(reinterpret_cast<FSizedMap&>(Map).Find(NetGUID));
 }
 
 FActorDestructionInfo* UNetDriver::FindDestructionInfo(const FNetworkGUID& NetGUID)

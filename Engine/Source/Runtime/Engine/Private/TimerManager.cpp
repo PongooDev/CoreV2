@@ -13,12 +13,12 @@
 #include <optional>
 #include <vector>
 
+static uint8_t Byte(uintptr_t Address)
+{
+    return *reinterpret_cast<const uint8_t*>(Address);
+}
 namespace
 {
-    uint8_t Byte(uintptr_t Address)
-    {
-        return *reinterpret_cast<const uint8_t*>(Address);
-    }
 
     // `mov r64, [r64+disp32]` at Site (REX.W 8B, ModRM mod 10, no SIB byte): the destination and base registers
     // (0-15) and the displacement.
@@ -28,21 +28,24 @@ namespace
         int32_t Base = -1;
         int32_t Displacement = 0;
     };
+}
 
-    std::optional<FLoad> LoadAt(uintptr_t Site)
+static std::optional<FLoad> LoadAt(uintptr_t Site)
+{
+    const uint8_t Rex = Byte(Site);
+    const uint8_t ModRm = Byte(Site + 2);
+    if ((Rex & 0xF8) != 0x48 || (Rex & 0x02) != 0 || Byte(Site + 1) != 0x8B || (ModRm & 0xC0) != 0x80 || (ModRm & 0x07) == 0x04)
     {
-        const uint8_t Rex = Byte(Site);
-        const uint8_t ModRm = Byte(Site + 2);
-        if ((Rex & 0xF8) != 0x48 || (Rex & 0x02) != 0 || Byte(Site + 1) != 0x8B || (ModRm & 0xC0) != 0x80 || (ModRm & 0x07) == 0x04)
-        {
-            return std::nullopt;
-        }
-        FLoad Load;
-        Load.Destination = ((ModRm >> 3) & 0x07) | ((Rex & 0x04) << 1);
-        Load.Base = (ModRm & 0x07) | ((Rex & 0x01) << 3);
-        Load.Displacement = *reinterpret_cast<const int32_t*>(Site + 3);
-        return Load;
+        return std::nullopt;
     }
+    FLoad Load;
+    Load.Destination = ((ModRm >> 3) & 0x07) | ((Rex & 0x04) << 1);
+    Load.Base = (ModRm & 0x07) | ((Rex & 0x01) << 3);
+    Load.Displacement = *reinterpret_cast<const int32_t*>(Site + 3);
+    return Load;
+}
+namespace
+{
 
     // Core's timers where the build's timer manager wasn't found: run from the game thread queue, by wall-clock time.
     struct FFallbackTimer
@@ -53,44 +56,44 @@ namespace
         float Rate = 0.0f;
         bool bLoop = false;
     };
+}
 
-    std::vector<FFallbackTimer> FallbackTimers;
-    bool bFallbackQueued = false;
-    uint64_t NextFallbackHandle = 1;
+static std::vector<FFallbackTimer> FallbackTimers;
+static bool bFallbackQueued = false;
+static uint64_t NextFallbackHandle = 1;
 
-    std::chrono::steady_clock::duration Seconds(float Value)
+static std::chrono::steady_clock::duration Seconds(float Value)
+{
+    return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(Value));
+}
+
+static void RunFallbackTimers()
+{
+    bFallbackQueued = false;
+    const auto Now = std::chrono::steady_clock::now();
+    std::vector<FFallbackTimer> Due;
+    std::erase_if(FallbackTimers, [&](FFallbackTimer& Timer)
     {
-        return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(Value));
+        if (Timer.Due > Now)
+        {
+            return false;
+        }
+        Due.push_back(Timer);
+        if (Timer.bLoop)
+        {
+            Timer.Due = Now + Seconds(Timer.Rate);
+            return false;
+        }
+        return true;
+    });
+    // A delegate can set timers of its own: they go in after this round.
+    for (const FFallbackTimer& Timer : Due)
+    {
+        Timer.Delegate->ExecuteIfBound();
     }
-
-    void RunFallbackTimers()
+    if (!FallbackTimers.empty())
     {
-        bFallbackQueued = false;
-        const auto Now = std::chrono::steady_clock::now();
-        std::vector<FFallbackTimer> Due;
-        std::erase_if(FallbackTimers, [&](FFallbackTimer& Timer)
-        {
-            if (Timer.Due > Now)
-            {
-                return false;
-            }
-            Due.push_back(Timer);
-            if (Timer.bLoop)
-            {
-                Timer.Due = Now + Seconds(Timer.Rate);
-                return false;
-            }
-            return true;
-        });
-        // A delegate can set timers of its own: they go in after this round.
-        for (const FFallbackTimer& Timer : Due)
-        {
-            Timer.Delegate->ExecuteIfBound();
-        }
-        if (!FallbackTimers.empty())
-        {
-            bFallbackQueued = GameThread::Enqueue(&RunFallbackTimers);
-        }
+        bFallbackQueued = GameThread::Enqueue(&RunFallbackTimers);
     }
 }
 

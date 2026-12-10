@@ -17,8 +17,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-#include <unordered_map>
-
 DEFINE_LOG_CATEGORY_STATIC(LogCharacterMovement, Log, All);
 
 namespace
@@ -37,42 +35,42 @@ namespace
         int32_t Logged = 0;
         int32_t VehicleLogged = 0;
     };
+}
 
-    std::unordered_map<const UCharacterMovementComponent*, FClientErrorStats> ClientErrorStats;
+static TMap<const UCharacterMovementComponent*, FClientErrorStats> ClientErrorStats;
 
-    constexpr int32_t MaxLoggedErrors = 20;
-    constexpr float SummaryInterval = 10.0f;
-    // AGameNetworkManager::MAXPOSITIONERRORSQUARED, which Fortnite's DefaultGame.ini leaves at the engine's 3.
-    constexpr float MaxPositionErrorSquared = 3.0f;
-    // PackNetworkMovementMode: a custom mode is sent as 16 + its custom mode, any other as its mode in the low 3 bits.
-    constexpr uint8_t PackedCustomModeStart = 16;
-    constexpr uint8_t PackedModeMask = 0x07;
-    constexpr uint8_t MoveCustom = 6;
-    // EFortCustomMovement's Driving and Passenger: the custom modes a vehicle's seats put their riders in (4.x+).
-    constexpr uint8_t CustomDriving = 1;
-    constexpr uint8_t CustomPassenger = 2;
-    constexpr int32_t MaxLoggedVehicleErrors = 40;
+static constexpr int32_t MaxLoggedErrors = 20;
+static constexpr float SummaryInterval = 10.0f;
+// AGameNetworkManager::MAXPOSITIONERRORSQUARED, which Fortnite's DefaultGame.ini leaves at the engine's 3.
+static constexpr float MaxPositionErrorSquared = 3.0f;
+// PackNetworkMovementMode: a custom mode is sent as 16 + its custom mode, any other as its mode in the low 3 bits.
+static constexpr uint8_t PackedCustomModeStart = 16;
+static constexpr uint8_t PackedModeMask = 0x07;
+static constexpr uint8_t MoveCustom = 6;
+// EFortCustomMovement's Driving and Passenger: the custom modes a vehicle's seats put their riders in (4.x+).
+static constexpr uint8_t CustomDriving = 1;
+static constexpr uint8_t CustomPassenger = 2;
+static constexpr int32_t MaxLoggedVehicleErrors = 40;
 
-    bool IsVehicleCustomMode(uint8_t CustomMode)
+static bool IsVehicleCustomMode(uint8_t CustomMode)
+{
+    return CustomMode == CustomDriving || CustomMode == CustomPassenger;
+}
+
+// AFortPlayerPawn's VehicleStateRep or VehicleStateLocal (FVehiclePawnState: the vehicle, then its seat index), read by
+// name: builds before vehicles (4.x) have neither.
+static FString DescribeVehicleState(APawn* Pawn, const wchar_t* PropertyName)
+{
+    UClass* PawnClass = Pawn ? Pawn->GetClass() : nullptr;
+    UProperty* Property = PawnClass ? PawnClass->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
+    if (!Property)
     {
-        return CustomMode == CustomDriving || CustomMode == CustomPassenger;
+        return FString(TEXT("none"));
     }
-
-    // AFortPlayerPawn's VehicleStateRep or VehicleStateLocal (FVehiclePawnState: the vehicle, then its seat index), read by
-    // name: builds before vehicles (4.x) have neither.
-    FString DescribeVehicleState(APawn* Pawn, const wchar_t* PropertyName)
-    {
-        UClass* PawnClass = Pawn ? Pawn->GetClass() : nullptr;
-        UProperty* Property = PawnClass ? PawnClass->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
-        if (!Property)
-        {
-            return FString(TEXT("none"));
-        }
-        const uint8_t* State = Property->ContainerPtrToValuePtr<uint8_t>(Pawn);
-        UObject* Vehicle = *reinterpret_cast<UObject* const*>(State);
-        const uint8_t SeatIndex = State[sizeof(UObject*)];
-        return Vehicle ? FString::Printf(TEXT("%s seat %d"), *Vehicle->GetName(), SeatIndex) : FString(TEXT("no vehicle"));
-    }
+    const uint8_t* State = Property->ContainerPtrToValuePtr<uint8_t>(Pawn);
+    UObject* Vehicle = *reinterpret_cast<UObject* const*>(State);
+    const uint8_t SeatIndex = State[sizeof(UObject*)];
+    return Vehicle ? FString::Printf(TEXT("%s seat %d"), *Vehicle->GetName(), SeatIndex) : FString(TEXT("no vehicle"));
 }
 
 void UCharacterMovementComponent::SetMovementMode(uint8_t NewMovementMode, uint8_t NewCustomMode)
@@ -95,11 +93,11 @@ void UCharacterMovementComponent::ReportClientError(float TimeStamp, const FVect
         return;
     }
 
-    if (ClientErrorStats.size() > 256)
+    if (ClientErrorStats.Num() > 256)
     {
-        ClientErrorStats.clear();
+        ClientErrorStats.Empty();
     }
-    FClientErrorStats& Stats = ClientErrorStats[this];
+    FClientErrorStats& Stats = ClientErrorStats.FindOrAdd(this);
     const float Now = World->TimeSeconds;
     const float ClientDelta = Stats.LastTimeStamp > 0.0f && TimeStamp > Stats.LastTimeStamp ? TimeStamp - Stats.LastTimeStamp : 0.0f;
     const float ServerDelta = Stats.LastServerTime > 0.0f ? Now - Stats.LastServerTime : 0.0f;

@@ -9,22 +9,26 @@
 #include <cstring>
 #include <cwchar>
 
+// FCommandLine's CmdLine buffer (UE 4.16 CommandLine.cpp: TCHAR CmdLine[16384]).
+static constexpr size_t CommandLineCapacity = 16384;
+
+// ApproveServerSwitches found no whitelist string to change.
+static bool bWhitelistNotFound = false;
+// ApproveServerSwitchesBeforeStub made the swap.
+static bool bSwappedBeforeStub = false;
+
+static constexpr wchar_t ClientWhitelist[] = L"-invitesession -invitefrom -party_joininfo_token -replay";
+static constexpr wchar_t RebootWhitelist[] = L"-log -nosplash -nosound -nullrhi -useolditemcards       ";
+static constexpr wchar_t ServerWhitelist[] = L"-log -nosplash -nosound -nullrhi -saveddirsuffix -unatt ";
 namespace
 {
-    // FCommandLine's CmdLine buffer (UE 4.16 CommandLine.cpp: TCHAR CmdLine[16384]).
-    constexpr size_t CommandLineCapacity = 16384;
-
-    // ApproveServerSwitches found no whitelist string to change.
-    bool bWhitelistNotFound = false;
-    // ApproveServerSwitchesBeforeStub made the swap.
-    bool bSwappedBeforeStub = false;
-
-    constexpr wchar_t ClientWhitelist[] = L"-invitesession -invitefrom -party_joininfo_token -replay";
-    constexpr wchar_t RebootWhitelist[] = L"-log -nosplash -nosound -nullrhi -useolditemcards       ";
-    constexpr wchar_t ServerWhitelist[] = L"-log -nosplash -nosound -nullrhi -saveddirsuffix -unatt ";
     static_assert(sizeof(ClientWhitelist) == sizeof(ServerWhitelist) && sizeof(RebootWhitelist) == sizeof(ServerWhitelist),
         "the swap must keep the whitelist's length");
-    constexpr size_t WhitelistSize = sizeof(ServerWhitelist) - sizeof(wchar_t);
+}
+
+static constexpr size_t WhitelistSize = sizeof(ServerWhitelist) - sizeof(wchar_t);
+namespace
+{
 
     enum class EWhitelistSwap
     {
@@ -33,46 +37,46 @@ namespace
         NotFound,
         WriteFailed,
     };
+}
 
-    // Puts the server's four switches in the place of the client's (or Reboot's) in the whitelist.
-    EWhitelistSwap SwapWhitelist()
+// Puts the server's four switches in the place of the client's (or Reboot's) in the whitelist.
+static EWhitelistSwap SwapWhitelist()
+{
+    if (Finder::FindReadOnly(ServerWhitelist, WhitelistSize))
     {
-        if (Finder::FindReadOnly(ServerWhitelist, WhitelistSize))
-        {
-            return EWhitelistSwap::AlreadyServer;
-        }
-        wchar_t* Whitelist = reinterpret_cast<wchar_t*>(Finder::FindReadOnly(ClientWhitelist, WhitelistSize));
-        if (!Whitelist)
-        {
-            Whitelist = reinterpret_cast<wchar_t*>(Finder::FindReadOnly(RebootWhitelist, WhitelistSize));
-        }
-        if (!Whitelist)
-        {
-            return EWhitelistSwap::NotFound;
-        }
-        DWORD Protection = 0;
-        if (!VirtualProtect(Whitelist, WhitelistSize, PAGE_READWRITE, &Protection))
-        {
-            return EWhitelistSwap::WriteFailed;
-        }
-        FMemory::Memcpy(Whitelist, ServerWhitelist, WhitelistSize);
-        VirtualProtect(Whitelist, WhitelistSize, Protection, &Protection);
-        return EWhitelistSwap::Swapped;
+        return EWhitelistSwap::AlreadyServer;
     }
+    wchar_t* Whitelist = reinterpret_cast<wchar_t*>(Finder::FindReadOnly(ClientWhitelist, WhitelistSize));
+    if (!Whitelist)
+    {
+        Whitelist = reinterpret_cast<wchar_t*>(Finder::FindReadOnly(RebootWhitelist, WhitelistSize));
+    }
+    if (!Whitelist)
+    {
+        return EWhitelistSwap::NotFound;
+    }
+    DWORD Protection = 0;
+    if (!VirtualProtect(Whitelist, WhitelistSize, PAGE_READWRITE, &Protection))
+    {
+        return EWhitelistSwap::WriteFailed;
+    }
+    FMemory::Memcpy(Whitelist, ServerWhitelist, WhitelistSize);
+    VirtualProtect(Whitelist, WhitelistSize, Protection, &Protection);
+    return EWhitelistSwap::Swapped;
+}
 
-    bool HasSwitch(const wchar_t* CommandLine, const wchar_t* Switch)
+static bool HasSwitch(const wchar_t* CommandLine, const wchar_t* Switch)
+{
+    int32_t Count = 0;
+    wchar_t** Arguments = CommandLineToArgvW(CommandLine, &Count);
+    bool bFound = false;
+    for (int32_t Index = 0; Arguments && Index < Count && !bFound; ++Index)
     {
-        int32_t Count = 0;
-        wchar_t** Arguments = CommandLineToArgvW(CommandLine, &Count);
-        bool bFound = false;
-        for (int32_t Index = 0; Arguments && Index < Count && !bFound; ++Index)
-        {
-            const wchar_t* Argument = Arguments[Index];
-            bFound = (Argument[0] == L'-' || Argument[0] == L'/') && _wcsicmp(Argument + 1, Switch) == 0;
-        }
-        LocalFree(Arguments);
-        return bFound;
+        const wchar_t* Argument = Arguments[Index];
+        bFound = (Argument[0] == L'-' || Argument[0] == L'/') && _wcsicmp(Argument + 1, Switch) == 0;
     }
+    LocalFree(Arguments);
+    return bFound;
 }
 
 const wchar_t* FCommandLine::Get()

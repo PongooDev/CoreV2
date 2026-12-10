@@ -2,10 +2,7 @@
 #include "Misc/MemStack.h"
 #include "HAL/UnrealMemory.h"
 
-namespace
-{
-    constexpr size_t MinChunkSize = 64 * 1024;
-}
+static constexpr size_t MinChunkSize = 64 * 1024;
 
 FMemStack& FMemStack::Get()
 {

@@ -11,12 +11,9 @@
 
 #include <tuple>
 
-namespace
-{
-    // EMovementMode.
-    constexpr uint8_t MoveFalling = 3;
-    constexpr uint8_t MoveFlying = 5;
-}
+// EMovementMode.
+static constexpr uint8_t MoveFalling = 3;
+static constexpr uint8_t MoveFlying = 5;
 
 float ACharacter::GetDefaultHalfHeight() const
 {

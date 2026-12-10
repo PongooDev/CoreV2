@@ -27,62 +27,62 @@ namespace
             return std::hash<const void*>()(Key.Struct) ^ (std::hash<FName>()(Key.Name) * 0x9E3779B97F4A7C15ull) ^ static_cast<size_t>(Key.bIncludeSuper);
         }
     };
+}
 
-    std::shared_mutex FieldCacheMutex;
-    std::unordered_map<FFieldKey, UField*, FFieldKeyHash> FieldCache;
+static std::shared_mutex FieldCacheMutex;
+static std::unordered_map<FFieldKey, UField*, FFieldKeyHash> FieldCache;
 
-    UField* FindField(const UStruct* Struct, FName Name, EClassCastFlags CastFlag, bool bIncludeSuper)
+static UField* FindField(const UStruct* Struct, FName Name, EClassCastFlags CastFlag, bool bIncludeSuper)
+{
+    if (Name.IsNone())
     {
-        if (Name.IsNone())
+        return nullptr;
+    }
+
+    const bool bCacheable = Natives::GUObjectArray && Natives::GUObjectArray->IsDisregardForGC(static_cast<int32_t>(Struct->GetUniqueID()));
+    const FFieldKey Key{ Struct, Name, bIncludeSuper };
+
+    if (bCacheable)
+    {
+        std::shared_lock Lock(FieldCacheMutex);
+        if (const auto It = FieldCache.find(Key); It != FieldCache.end())
         {
-            return nullptr;
+            return It->second;
         }
+    }
 
-        const bool bCacheable = Natives::GUObjectArray && Natives::GUObjectArray->IsDisregardForGC(static_cast<int32_t>(Struct->GetUniqueID()));
-        const FFieldKey Key{ Struct, Name, bIncludeSuper };
-
-        if (bCacheable)
+    UField* Found = nullptr;
+    for (const UStruct* Current = Struct; Current && !Found; Current = bIncludeSuper ? Current->GetSuperStruct() : nullptr)
+    {
+        if (CastFlag == CASTCLASS_UProperty)
         {
-            std::shared_lock Lock(FieldCacheMutex);
-            if (const auto It = FieldCache.find(Key); It != FieldCache.end())
+            for (UProperty* Property = Current->GetChildProperties(); Property; Property = Property->Next)
             {
-                return It->second;
-            }
-        }
-
-        UField* Found = nullptr;
-        for (const UStruct* Current = Struct; Current && !Found; Current = bIncludeSuper ? Current->GetSuperStruct() : nullptr)
-        {
-            if (CastFlag == CASTCLASS_UProperty)
-            {
-                for (UProperty* Property = Current->GetChildProperties(); Property; Property = Property->Next)
+                if (Property->GetFName() == Name && Property->GetClass()->HasAnyCastFlag(CastFlag))
                 {
-                    if (Property->GetFName() == Name && Property->GetClass()->HasAnyCastFlag(CastFlag))
-                    {
-                        Found = Property;
-                        break;
-                    }
-                }
-                continue;
-            }
-            for (UField* Field = Current->Children; Field; Field = Field->Next)
-            {
-                if (Field->GetFName() == Name && Field->GetClass()->HasAnyCastFlag(CastFlag))
-                {
-                    Found = Field;
+                    Found = Property;
                     break;
                 }
             }
+            continue;
         }
-
-        if (bCacheable)
+        for (UField* Field = Current->Children; Field; Field = Field->Next)
         {
-            std::unique_lock Lock(FieldCacheMutex);
-            FieldCache.emplace(Key, Found);
+            if (Field->GetFName() == Name && Field->GetClass()->HasAnyCastFlag(CastFlag))
+            {
+                Found = Field;
+                break;
+            }
         }
-
-        return Found;
     }
+
+    if (bCacheable)
+    {
+        std::unique_lock Lock(FieldCacheMutex);
+        FieldCache.emplace(Key, Found);
+    }
+
+    return Found;
 }
 
 bool UStruct::IsChildOf(const UStruct* SomeBase) const

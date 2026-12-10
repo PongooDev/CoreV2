@@ -3,38 +3,35 @@
 
 #include <array>
 
-namespace
+static constexpr std::array<uint32_t, 256> CRCTable_DEPRECATED = []
 {
-    constexpr std::array<uint32_t, 256> CRCTable_DEPRECATED = []
+    std::array<uint32_t, 256> Table{};
+    for (uint32_t Index = 0; Index < 256; ++Index)
     {
-        std::array<uint32_t, 256> Table{};
-        for (uint32_t Index = 0; Index < 256; ++Index)
+        uint32_t CRC = Index << 24;
+        for (int32_t Bit = 0; Bit < 8; ++Bit)
         {
-            uint32_t CRC = Index << 24;
-            for (int32_t Bit = 0; Bit < 8; ++Bit)
-            {
-                CRC = (CRC & 0x80000000u) ? (CRC << 1) ^ 0x04C11DB7u : CRC << 1;
-            }
-            Table[Index] = CRC;
+            CRC = (CRC & 0x80000000u) ? (CRC << 1) ^ 0x04C11DB7u : CRC << 1;
         }
-        return Table;
-    }();
+        Table[Index] = CRC;
+    }
+    return Table;
+}();
 
-    constexpr std::array<uint32_t, 256> CRCTableSB8 = []
+static constexpr std::array<uint32_t, 256> CRCTableSB8 = []
+{
+    std::array<uint32_t, 256> Table{};
+    for (uint32_t Index = 0; Index < 256; ++Index)
     {
-        std::array<uint32_t, 256> Table{};
-        for (uint32_t Index = 0; Index < 256; ++Index)
+        uint32_t CRC = Index;
+        for (int32_t Bit = 0; Bit < 8; ++Bit)
         {
-            uint32_t CRC = Index;
-            for (int32_t Bit = 0; Bit < 8; ++Bit)
-            {
-                CRC = (CRC & 1u) ? (CRC >> 1) ^ 0xEDB88320u : CRC >> 1;
-            }
-            Table[Index] = CRC;
+            CRC = (CRC & 1u) ? (CRC >> 1) ^ 0xEDB88320u : CRC >> 1;
         }
-        return Table;
-    }();
-}
+        Table[Index] = CRC;
+    }
+    return Table;
+}();
 
 uint32_t FCrc::MemCrc_DEPRECATED(const void* Data, int32_t Length, uint32_t CRC)
 {

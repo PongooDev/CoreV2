@@ -20,6 +20,7 @@ public:
 
     FString GetName() const { return GetFName().ToString(); }
     FString GetPathName(const UObject* StopOuter = nullptr) const;
+    void GetPathName(const UObject* StopOuter, FString& ResultString) const;
     FString GetFullName(const UObject* StopOuter = nullptr) const;
     UObject* GetOutermost() const;
 

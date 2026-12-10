@@ -6,23 +6,20 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
-namespace
+// FField::Owner (12.10): an FFieldVariant at +0x10, the owner at +0x10 and bIsUObject at +0x18.
+static UObject* GetOwnerUObject(const UProperty* Property)
 {
-    // FField::Owner (12.10): an FFieldVariant at +0x10, the owner at +0x10 and bIsUObject at +0x18.
-    UObject* GetOwnerUObject(const UProperty* Property)
+    const uint8_t* Field = reinterpret_cast<const uint8_t*>(Property);
+    for (int32_t Depth = 0; Field && Depth < 8; ++Depth)
     {
-        const uint8_t* Field = reinterpret_cast<const uint8_t*>(Property);
-        for (int32_t Depth = 0; Field && Depth < 8; ++Depth)
+        const uint8_t* Owner = *reinterpret_cast<const uint8_t* const*>(Field + 0x10);
+        if (*reinterpret_cast<const bool*>(Field + 0x18))
         {
-            const uint8_t* Owner = *reinterpret_cast<const uint8_t* const*>(Field + 0x10);
-            if (*reinterpret_cast<const bool*>(Field + 0x18))
-            {
-                return reinterpret_cast<UObject*>(const_cast<uint8_t*>(Owner));
-            }
-            Field = Owner;
+            return reinterpret_cast<UObject*>(const_cast<uint8_t*>(Owner));
         }
-        return nullptr;
+        Field = Owner;
     }
+    return nullptr;
 }
 
 bool FGameplayAttribute::HasFieldPath()

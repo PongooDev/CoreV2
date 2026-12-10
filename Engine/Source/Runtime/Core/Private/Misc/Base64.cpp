@@ -2,19 +2,16 @@
 #include "Misc/Base64.h"
 #include "Containers/UnrealString.h"
 
-namespace
+// The 6-bit value of a base64 character, '=' as 0, or -1 for anything else.
+static int32_t DecodeChar(wchar_t Char)
 {
-    // The 6-bit value of a base64 character, '=' as 0, or -1 for anything else.
-    int32_t DecodeChar(wchar_t Char)
-    {
-        if (Char >= L'A' && Char <= L'Z') return Char - L'A';
-        if (Char >= L'a' && Char <= L'z') return Char - L'a' + 26;
-        if (Char >= L'0' && Char <= L'9') return Char - L'0' + 52;
-        if (Char == L'+') return 62;
-        if (Char == L'/') return 63;
-        if (Char == L'=') return 0;
-        return -1;
-    }
+    if (Char >= L'A' && Char <= L'Z') return Char - L'A';
+    if (Char >= L'a' && Char <= L'z') return Char - L'a' + 26;
+    if (Char >= L'0' && Char <= L'9') return Char - L'0' + 52;
+    if (Char == L'+') return 62;
+    if (Char == L'/') return 63;
+    if (Char == L'=') return 0;
+    return -1;
 }
 
 int32_t FBase64::GetDecodedDataSize(const FString& Source)

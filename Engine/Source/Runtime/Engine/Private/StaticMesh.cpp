@@ -6,74 +6,71 @@
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 
-namespace
+// `test byte ptr [reg+Offset], Mask`, with or without a REX prefix.
+static bool TestsByteMember(uintptr_t Instruction, int32_t Offset, uint8_t Mask)
 {
-    // `test byte ptr [reg+Offset], Mask`, with or without a REX prefix.
-    bool TestsByteMember(uintptr_t Instruction, int32_t Offset, uint8_t Mask)
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
+    if (Code[0] >= 0x40 && Code[0] <= 0x4F)
     {
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
-        if (Code[0] >= 0x40 && Code[0] <= 0x4F)
-        {
-            ++Code;
-        }
-        const uint8_t ModRM = Code[1];
-        if (Code[0] != 0xF6 || (ModRM & 0x38) != 0 || (ModRM & 7) == 4)
-        {
-            return false;
-        }
-        switch (ModRM >> 6)
-        {
-        case 1:
-            return static_cast<int8_t>(Code[2]) == Offset && Code[3] == Mask;
-        case 2:
-            return *reinterpret_cast<const int32_t*>(Code + 2) == Offset && Code[6] == Mask;
-        default:
-            return false;
-        }
+        ++Code;
     }
-
-    // `mov [reg+Offset], r64`: a pointer member stored.
-    bool StoresPointerMember(uintptr_t Instruction, int32_t Offset)
+    const uint8_t ModRM = Code[1];
+    if (Code[0] != 0xF6 || (ModRM & 0x38) != 0 || (ModRM & 7) == 4)
     {
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
-        if ((Code[0] & 0xF8) != 0x48 || Code[1] != 0x89 || (Code[2] & 7) == 4)
-        {
-            return false;
-        }
-        switch (Code[2] >> 6)
-        {
-        case 1:
-            return static_cast<int8_t>(Code[3]) == Offset;
-        case 2:
-            return *reinterpret_cast<const int32_t*>(Code + 3) == Offset;
-        default:
-            return false;
-        }
+        return false;
     }
-
-    // `call/jmp qword ptr [reg+Displacement]`: the displacement of a virtual call, or -1.
-    int32_t VirtualCallDisplacement(uintptr_t Instruction)
+    switch (ModRM >> 6)
     {
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
-        if (Code[0] >= 0x40 && Code[0] <= 0x4F)
-        {
-            ++Code;
-        }
-        const uint8_t ModRM = Code[1];
-        const uint8_t Operation = (ModRM >> 3) & 7;
-        if (Code[0] != 0xFF || (Operation != 2 && Operation != 4) || (ModRM & 7) == 4)
-        {
-            return -1;
-        }
-        switch (ModRM >> 6)
-        {
-        case 1:
-            return static_cast<int8_t>(Code[2]);
-        case 2:
-            return *reinterpret_cast<const int32_t*>(Code + 2);
-        default:
-            return -1;
-        }
+    case 1:
+        return static_cast<int8_t>(Code[2]) == Offset && Code[3] == Mask;
+    case 2:
+        return *reinterpret_cast<const int32_t*>(Code + 2) == Offset && Code[6] == Mask;
+    default:
+        return false;
+    }
+}
+
+// `mov [reg+Offset], r64`: a pointer member stored.
+static bool StoresPointerMember(uintptr_t Instruction, int32_t Offset)
+{
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
+    if ((Code[0] & 0xF8) != 0x48 || Code[1] != 0x89 || (Code[2] & 7) == 4)
+    {
+        return false;
+    }
+    switch (Code[2] >> 6)
+    {
+    case 1:
+        return static_cast<int8_t>(Code[3]) == Offset;
+    case 2:
+        return *reinterpret_cast<const int32_t*>(Code + 3) == Offset;
+    default:
+        return false;
+    }
+}
+
+// `call/jmp qword ptr [reg+Displacement]`: the displacement of a virtual call, or -1.
+static int32_t VirtualCallDisplacement(uintptr_t Instruction)
+{
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
+    if (Code[0] >= 0x40 && Code[0] <= 0x4F)
+    {
+        ++Code;
+    }
+    const uint8_t ModRM = Code[1];
+    const uint8_t Operation = (ModRM >> 3) & 7;
+    if (Code[0] != 0xFF || (Operation != 2 && Operation != 4) || (ModRM & 7) == 4)
+    {
+        return -1;
+    }
+    switch (ModRM >> 6)
+    {
+    case 1:
+        return static_cast<int8_t>(Code[2]);
+    case 2:
+        return *reinterpret_cast<const int32_t*>(Code + 2);
+    default:
+        return -1;
     }
 }
 

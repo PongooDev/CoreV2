@@ -21,23 +21,20 @@
 
 #include <utility>
 
-namespace
+// UConsole::ConsoleCommand runs a line on ConsoleTargetPlayer's controller or, with none (only splitscreen sets it, so
+// always in Fortnite), on the world's first player controller (Cert 0x22D1B80, 1.7.2 0x24731A0). Core read only the
+// former, so the client never got its cheat manager and every local cheat was "not recognized" (#75).
+static APlayerController* ConsolePlayerController(UConsole* Console)
 {
-    // UConsole::ConsoleCommand runs a line on ConsoleTargetPlayer's controller or, with none (only splitscreen sets it, so
-    // always in Fortnite), on the world's first player controller (Cert 0x22D1B80, 1.7.2 0x24731A0). Core read only the
-    // former, so the client never got its cheat manager and every local cheat was "not recognized" (#75).
-    APlayerController* ConsolePlayerController(UConsole* Console)
+    ULocalPlayer* Player = Console->ConsoleTargetPlayer;
+    if (!Player)
     {
-        ULocalPlayer* Player = Console->ConsoleTargetPlayer;
-        if (!Player)
-        {
-            UGameViewportClient* const Viewport = Cast<UGameViewportClient>(Console->GetOuter());
-            UGameInstance* const GameInstance = Viewport ? static_cast<UGameInstance*>(Viewport->GameInstance) : nullptr;
-            const TArray<ULocalPlayer*>* const LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
-            Player = LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
-        }
-        return Player ? static_cast<APlayerController*>(Player->PlayerController) : nullptr;
+        UGameViewportClient* const Viewport = Cast<UGameViewportClient>(Console->GetOuter());
+        UGameInstance* const GameInstance = Viewport ? static_cast<UGameInstance*>(Viewport->GameInstance) : nullptr;
+        const TArray<ULocalPlayer*>* const LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
+        Player = LocalPlayers && LocalPlayers->Num() > 0 ? (*LocalPlayers)[0] : nullptr;
     }
+    return Player ? static_cast<APlayerController*>(Player->PlayerController) : nullptr;
 }
 
 void UConsole::FRegisterConsoleAutoCompleteEntriesGlobal::Broadcast(TArray<FAutoCompleteCommand>& AutoCompleteList) const

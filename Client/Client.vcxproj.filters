@@ -163,6 +163,9 @@
     <Filter Include="Engine\Source\Runtime\Core\Public\Misc">
       <UniqueIdentifier>{373adaf6-80d5-4cbe-97e6-4ef1a72770d1}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Source\Runtime\Core\Public\Algo">
+      <UniqueIdentifier>{5e6e5d63-ca42-4042-85bd-0d74973645da}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Engine\Source\Runtime\Core\Public\Templates">
       <UniqueIdentifier>{a6b38e31-0aa4-4b64-97cb-6d77216c771c}</UniqueIdentifier>
     </Filter>
@@ -798,6 +801,33 @@
     </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\Atomic.h">
       <Filter>Engine\Source\Runtime\Core\Public\Templates</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\AllOf.h">
+      <Filter>Engine\Source\Runtime\Core\Public\Algo</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\AnyOf.h">
+      <Filter>Engine\Source\Runtime\Core\Public\Algo</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\Count.h">
+      <Filter>Engine\Source\Runtime\Core\Public\Algo</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\Find.h">
+      <Filter>Engine\Source\Runtime\Core\Public\Algo</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\MaxElement.h">
+      <Filter>Engine\Source\Runtime\Core\Public\Algo</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\NoneOf.h">
+      <Filter>Engine\Source\Runtime\Core\Public\Algo</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\Sort.h">
+      <Filter>Engine\Source\Runtime\Core\Public\Algo</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\StableSort.h">
+      <Filter>Engine\Source\Runtime\Core\Public\Algo</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Containers\StaticArray.h">
+      <Filter>Engine\Source\Runtime\Core\Public\Containers</Filter>
     </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Internationalization\Text.h">
       <Filter>Engine\Source\Runtime\Core\Public\Internationalization</Filter>

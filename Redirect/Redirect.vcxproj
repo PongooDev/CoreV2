@@ -172,6 +172,15 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\Runnable.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\RunnableThread.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\Atomic.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\AllOf.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\AnyOf.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\Count.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\Find.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\MaxElement.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\NoneOf.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\Sort.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Algo\StableSort.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Containers\StaticArray.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Internationalization\Text.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Internationalization\TextLocalizationManager.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Logging\LogCategory.h" />

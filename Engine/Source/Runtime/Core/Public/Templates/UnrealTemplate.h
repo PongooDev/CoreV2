@@ -10,6 +10,31 @@ char (&UEArrayCountHelper(const T (&)[N]))[N + 1];
 
 #define UE_ARRAY_COUNT(Array) (sizeof(UEArrayCountHelper(Array)) - 1)
 
+// Epic's GetData / GetNum: a C array's or a container's (GetData(), Num()) elements, for Algo::.
+template <typename T, size_t N>
+constexpr T* GetData(T (&Container)[N])
+{
+    return Container;
+}
+
+template <typename T, size_t N>
+constexpr size_t GetNum(T (&)[N])
+{
+    return N;
+}
+
+template <typename ContainerType>
+constexpr auto GetData(ContainerType&& Container) -> decltype(Container.GetData())
+{
+    return Container.GetData();
+}
+
+template <typename ContainerType>
+constexpr auto GetNum(ContainerType&& Container) -> decltype(Container.Num())
+{
+    return Container.Num();
+}
+
 // Epic's MoveTemp: Obj as an rvalue, so it is moved from (std::move's cast).
 template <typename T>
 inline std::remove_reference_t<T>&& MoveTemp(T&& Obj)

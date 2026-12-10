@@ -1,7 +1,8 @@
 #pragma once
 
+#include "Templates/UnrealTemplate.h"
+
 #include <cstdint>
-#include <utility>
 
 template <typename T, class PREDICATE_CLASS>
 struct TDereferenceWrapper
@@ -68,13 +69,13 @@ void SortInternal(T* First, const int32_t Num, const PREDICATE_CLASS& Predicate)
                             Largest = Item;
                         }
                     }
-                    std::swap(*Largest, *Range.Max);
+                    Swap(*Largest, *Range.Max);
                     --Range.Max;
                 }
                 break;
             }
 
-            std::swap(Range.Min[Count / 2], Range.Min[0]);
+            Swap(Range.Min[Count / 2], Range.Min[0]);
             T* Low = Range.Min;
             T* High = Range.Max + 1;
             for (;;)
@@ -89,9 +90,9 @@ void SortInternal(T* First, const int32_t Num, const PREDICATE_CLASS& Predicate)
                 {
                     break;
                 }
-                std::swap(*Low, *High);
+                Swap(*Low, *High);
             }
-            std::swap(*Range.Min, *High);
+            Swap(*Range.Min, *High);
 
             if (High - 1 - Range.Min >= Range.Max - Low)
             {
@@ -186,7 +187,7 @@ void StableSortRotate(T* First, const int32_t Num, const int32_t Count)
     {
         while (Begin < End)
         {
-            std::swap(*Begin++, *--End);
+            Swap(*Begin++, *--End);
         }
     };
     Reverse(First, First + Count);

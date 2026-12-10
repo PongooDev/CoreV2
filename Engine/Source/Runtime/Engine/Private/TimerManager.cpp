@@ -3,7 +3,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameThread.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "Containers/Array.h"
 #include "HAL/PlatformTime.h"
@@ -12,6 +12,15 @@
 #include "Templates/SharedPointer.h"
 
 #include <new>
+
+DEFINE_LOG_CATEGORY_STATIC(LogEngine, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogEngine)
+
+// The finder's failure line prints an unfound offset (-1) as "-1", as std::format's {:X} did before UE_LOG.
+static FString SignedHex(ptrdiff_t Value)
+{
+    return FString::Printf(TEXT("%s%llX"), Value < 0 ? TEXT("-") : TEXT(""), Value < 0 ? -Value : Value);
+}
 
 static uint8_t Byte(uintptr_t Address)
 {
@@ -111,7 +120,7 @@ bool FTimerManager::ResolveNatives()
     // Core's timers stay on its own queue.
     if (!Natives::IDelegateInstance_GetHandleIndexResolved)
     {
-        Log::Error(L"Finder: FTimerManager not used: the delegate instance layout wasn't read from the build; Core's timers run from its game thread queue");
+        UE_LOG(LogEngine, Error, TEXT("Finder: FTimerManager not used: the delegate instance layout wasn't read from the build; Core's timers run from its game thread queue"));
         return false;
     }
     const std::vector<uintptr_t> Refs = Finder::StringRefs(L"SetTimer passed a bad function (%s) or object (%s)");
@@ -174,14 +183,14 @@ bool FTimerManager::ResolveNatives()
     const auto Rva = [](uintptr_t Address) { return Address ? Address - Finder::ImageBase() : 0; };
     if (GameInstanceTimerManager <= 0 || WorldTimerManager <= 0 || !InternalSetTimer)
     {
-        Log::Error(L"Finder: FTimerManager not found (K2_SetTimerDelegate 0x{:X}, game instance's +0x{:X}, world's +0x{:X}, InternalSetTimer 0x{:X}); Core's timers run from its game thread queue",
-            Rva(Function), GameInstanceTimerManager, WorldTimerManager, Rva(InternalSetTimer));
+        UE_LOG(LogEngine, Error, TEXT("Finder: FTimerManager not found (K2_SetTimerDelegate 0x%llX, game instance's +0x%s, world's +0x%s, InternalSetTimer 0x%llX); Core's timers run from its game thread queue"),
+            Rva(Function), *SignedHex(GameInstanceTimerManager), *SignedHex(WorldTimerManager), Rva(InternalSetTimer));
         return false;
     }
     Natives::UGameInstance_TimerManager = GameInstanceTimerManager;
     Natives::UWorld_TimerManager = WorldTimerManager;
     Natives::FTimerManager_InternalSetTimer = reinterpret_cast<decltype(Natives::FTimerManager_InternalSetTimer)>(InternalSetTimer);
-    Log::Info(L"Finder: FTimerManager::InternalSetTimer 0x{:X}, UGameInstance::TimerManager +0x{:X}, UWorld::TimerManager +0x{:X} (K2_SetTimerDelegate 0x{:X})",
+    UE_LOG(LogEngine, Log, TEXT("Finder: FTimerManager::InternalSetTimer 0x%llX, UGameInstance::TimerManager +0x%llX, UWorld::TimerManager +0x%llX (K2_SetTimerDelegate 0x%llX)"),
         Rva(InternalSetTimer), GameInstanceTimerManager, WorldTimerManager, Rva(Function));
     bResolved = true;
     return true;

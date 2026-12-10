@@ -2,7 +2,7 @@
 #include "AbilitySystemComponent.h"
 #include "Delegates/Delegate.h"
 #include "Finder.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Misc/Optional.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
@@ -11,6 +11,15 @@
 
 // std::vector: Finder's results, kept by rule.
 #include <vector>
+
+DEFINE_LOG_CATEGORY_STATIC(LogAbilitySystem, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAbilitySystem)
+
+// The finder lines print an unfound offset (-1) as "-1", as std::format's {:X} did before UE_LOG.
+static FString SignedHex(ptrdiff_t Value)
+{
+    return FString::Printf(TEXT("%s%llX"), Value < 0 ? TEXT("-") : TEXT(""), Value < 0 ? -Value : Value);
+}
 
 void UAbilitySystemComponent::AddLooseGameplayTag(const FGameplayTag& GameplayTag, int32_t Count)
 {
@@ -60,8 +69,8 @@ bool UAbilitySystemComponent::ResolveNatives()
     }
     else
     {
-        Log::Error(L"Finder: UAbilitySystemComponent::OnActiveGameplayEffectAddedDelegateToSelf not found (AddActiveGameplayEffectGrantedTagsAndModifiers 0x{:X}, broadcast +0x{:X}, between +0x{:X} and ActiveGameplayEffects +0x{:X})",
-            Rva(AddTagsAndModifiers), AddedDelegate, SuperSize, ContainerOffset);
+        UE_LOG(LogAbilitySystem, Error, TEXT("Finder: UAbilitySystemComponent::OnActiveGameplayEffectAddedDelegateToSelf not found (AddActiveGameplayEffectGrantedTagsAndModifiers 0x%llX, broadcast +0x%s, between +0x%s and ActiveGameplayEffects +0x%s)"),
+            Rva(AddTagsAndModifiers), *SignedHex(AddedDelegate), *SignedHex(SuperSize), *SignedHex(ContainerOffset));
     }
 
     // OnGameplayEffectAppliedDelegateToSelf and ...ToTarget are declared right before it, each a TMulticastDelegate of the
@@ -171,12 +180,12 @@ bool UAbilitySystemComponent::ResolveNatives()
     }
     else
     {
-        Log::Error(L"Finder: FActiveGameplayEffectsContainer::RegisterGameplayAttributeEvent not found (InternalUpdateNumericalAttribute 0x{:X}, AttributeChangeDelegates +0x{:X}, FindId 0x{:X}, {} candidates)",
-            Rva(InternalUpdate), MapOffset, Rva(FindId), Candidates);
+        UE_LOG(LogAbilitySystem, Error, TEXT("Finder: FActiveGameplayEffectsContainer::RegisterGameplayAttributeEvent not found (InternalUpdateNumericalAttribute 0x%llX, AttributeChangeDelegates +0x%s, FindId 0x%llX, %d candidates)"),
+            Rva(InternalUpdate), *SignedHex(MapOffset), Rva(FindId), Candidates);
     }
 
-    Log::Info(L"Finder: UAbilitySystemComponent::OnActiveGameplayEffectAddedDelegateToSelf +0x{:X}, OnGameplayEffectAppliedDelegateToSelf +0x{:X}, FActiveGameplayEffectsContainer::RegisterGameplayAttributeEvent 0x{:X} (AttributeChangeDelegates +0x{:X}, ActiveGameplayEffects +0x{:X})",
-        Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf, Natives::UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf, Rva(FindOrAdd), MapOffset, ContainerOffset);
+    UE_LOG(LogAbilitySystem, Log, TEXT("Finder: UAbilitySystemComponent::OnActiveGameplayEffectAddedDelegateToSelf +0x%s, OnGameplayEffectAppliedDelegateToSelf +0x%s, FActiveGameplayEffectsContainer::RegisterGameplayAttributeEvent 0x%llX (AttributeChangeDelegates +0x%s, ActiveGameplayEffects +0x%s)"),
+        *SignedHex(Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf), *SignedHex(Natives::UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf), Rva(FindOrAdd), *SignedHex(MapOffset), *SignedHex(ContainerOffset));
     bResolved = Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf > 0 && Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent;
     return bResolved.GetValue();
 }

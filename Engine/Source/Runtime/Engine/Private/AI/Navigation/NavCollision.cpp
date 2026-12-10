@@ -2,10 +2,13 @@
 #include "AI/Navigation/NavCollision.h"
 #include "Engine/StaticMesh.h"
 #include "Finder.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogNavigation, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogNavigation)
 
 // `test byte ptr [reg+Offset], Mask`, with or without a REX prefix: the code reading one bool member.
 static bool TestsByteMember(uintptr_t Instruction, int32_t Offset, uint8_t Mask)
@@ -78,7 +81,7 @@ void UNavCollision::CreateOnServer()
     UNavCollision* Default = Class && Member_bCreateOnClient.IsAvailable() ? static_cast<UNavCollision*>(Class->GetDefaultObject()) : nullptr;
     if (!Default)
     {
-        Log::Info(L"UNavCollision: no bCreateOnClient on this build, static meshes keep the navigation collision they load with");
+        UE_LOG(LogNavigation, Log, TEXT("UNavCollision: no bCreateOnClient on this build, static meshes keep the navigation collision they load with"));
         return;
     }
 
@@ -97,13 +100,13 @@ void UNavCollision::CreateOnServer()
                 if (Function && Finder::TraceFind(Function, 24, [&](uintptr_t Instruction) { return TestsByteMember(Instruction, Offset, Mask); }))
                 {
                     PostInitPropertiesIndex = Slot;
-                    Log::Info(L"Finder: UNavCollision::PostInitProperties is slot 0x{:X} (+0x{:X})", Slot, Function - Finder::ImageBase());
+                    UE_LOG(LogNavigation, Log, TEXT("Finder: UNavCollision::PostInitProperties is slot 0x%X (+0x%llX)"), Slot, Function - Finder::ImageBase());
                 }
             }
         }
         if (PostInitPropertiesIndex < 0)
         {
-            Log::Error(L"Finder: UNavCollision::PostInitProperties not found (the virtual reading bCreateOnClient): static meshes get no navigation collision, so Save the World's navmeshes have nothing to build on");
+            UE_LOG(LogNavigation, Error, TEXT("Finder: UNavCollision::PostInitProperties not found (the virtual reading bCreateOnClient): static meshes get no navigation collision, so Save the World's navmeshes have nothing to build on"));
             return;
         }
         Default->bCreateOnClient = true;
@@ -130,6 +133,6 @@ void UNavCollision::CreateOnServer()
         Created += Mesh->NavCollision ? 1 : 0;
     }
     bCreatedOnServer = true;
-    Log::Info(L"UNavCollision: static meshes get their navigation collision on this server (bCreateOnClient {}); of the {} loaded, {} had one, {} got one now",
-        bWasCreateOnClient ? L"was on" : L"turned on and the class default's PostInitProperties run again", Meshes, Had, Created);
+    UE_LOG(LogNavigation, Log, TEXT("UNavCollision: static meshes get their navigation collision on this server (bCreateOnClient %s); of the %d loaded, %d had one, %d got one now"),
+        bWasCreateOnClient ? TEXT("was on") : TEXT("turned on and the class default's PostInitProperties run again"), Meshes, Had, Created);
 }

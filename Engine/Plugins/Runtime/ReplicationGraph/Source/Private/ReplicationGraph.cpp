@@ -5,11 +5,12 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "Templates/Casts.h"
 
-#include <format>
+DEFINE_LOG_CATEGORY_STATIC(LogReplicationGraph, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogReplicationGraph)
 
 int32_t UReplicationGraph::RemoveActorInfoFromConnections(AActor* Actor)
 {
@@ -66,8 +67,8 @@ void UReplicationGraph::HandleActorSpawned(AActor* Actor)
     const int32_t OfClass = ++Forgotten.FindOrAdd(ClassName);
     if (OfClass == 1 || OfClass % 100 == 0)
     {
-        Log::Info(L"ReplicationGraph: {} is spawned at 0x{:X}, where {} connection{} still had a destroyed actor's info (a dormant, torn off or culled one's would keep the new actor from that player): forgotten ({} for {} so far, {} in all)",
-            Actor->GetName().ToStdString(), reinterpret_cast<uintptr_t>(Actor), Removed, Removed == 1 ? L"" : L"s", OfClass, *ClassName, Total);
+        UE_LOG(LogReplicationGraph, Log, TEXT("ReplicationGraph: %s is spawned at 0x%llX, where %d connection%s still had a destroyed actor's info (a dormant, torn off or culled one's would keep the new actor from that player): forgotten (%d for %s so far, %d in all)"),
+            *Actor->GetName(), reinterpret_cast<uintptr_t>(Actor), Removed, Removed == 1 ? TEXT("") : TEXT("s"), OfClass, *ClassName, Total);
     }
 #endif
 }

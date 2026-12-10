@@ -4,11 +4,14 @@
 #include "Finder.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Hooks.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "Templates/Tuple.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogCharacter, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogCharacter)
 
 // EMovementMode.
 static constexpr uint8_t MoveFalling = 3;
@@ -95,7 +98,7 @@ void ACharacter::HookCheatMovement()
         void* const Original = CharacterVTable && Index >= 0 ? CharacterVTable[Index] : nullptr;
         if (!Original)
         {
-            Log::Error(L"Finder: {} slot not found", Name);
+            UE_LOG(LogCharacter, Error, TEXT("Finder: %s slot not found"), Name);
             continue;
         }
         // Shipping builds leave the shared empty function ("ret 0") here. 1.9.1 and later's jumps into the packer's
@@ -103,7 +106,7 @@ void ACharacter::HookCheatMovement()
         // and ghost did nothing again (#207); Finder::IsStubFunction knows that one as Natives::SharedEmptyFunction.
         if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Original)))
         {
-            Log::Info(L"{} has a body in this build, left as it is", Name);
+            UE_LOG(LogCharacter, Log, TEXT("%s has a body in this build, left as it is"), Name);
             continue;
         }
 

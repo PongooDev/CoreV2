@@ -6,11 +6,14 @@
 #include "Engine/LocalPlayer.h"
 #include "Finder.h"
 #include "Hooks.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectIterator.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogPlayerController)
 
 void APlayerController::ConsoleKey(FKey Key)
 {
@@ -70,7 +73,7 @@ void APlayerController::EnsureLocalCheatManager(UGameInstance* GameInstance)
     {
         PlayerController->AddCheats(true);
     }
-    Log::Info(L"Cheats: {} has cheat manager {}", PlayerController->GetName().ToStdString(), GetNameSafe(static_cast<UObject*>(PlayerController->CheatManager)).ToStdString());
+    UE_LOG(LogPlayerController, Log, TEXT("Cheats: %s has cheat manager %s"), *PlayerController->GetName(), *GetNameSafe(static_cast<UObject*>(PlayerController->CheatManager)));
 }
 
 void APlayerController::ClientMessage(const FString& S)
@@ -112,7 +115,7 @@ void APlayerController::HookVoice()
     if (Function && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
     {
         Function->SetNativeFunc(&execClientEnableNetworkVoice);
-        Log::Info(L"Hook APlayerController::ClientEnableNetworkVoice: native (push to talk)");
+        UE_LOG(LogPlayerController, Log, TEXT("Hook APlayerController::ClientEnableNetworkVoice: native (push to talk)"));
     }
 }
 
@@ -125,7 +128,7 @@ DEFINE_FUNCTION(APlayerController::execClientEnableNetworkVoice)
     NetworkVoiceController = Z_Param_bEnable ? static_cast<const APlayerController*>(Context) : nullptr;
     if (Z_Param_bEnable)
     {
-        Log::Info(L"Voice chat: the server asked for an open microphone; it opens if the player's voice chat setting is open microphone, otherwise push to talk");
+        UE_LOG(LogPlayerController, Log, TEXT("Voice chat: the server asked for an open microphone; it opens if the player's voice chat setting is open microphone, otherwise push to talk"));
     }
 }
 

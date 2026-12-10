@@ -4,9 +4,12 @@
 #include "GameFramework/PlayerController.h"
 #include "GameThread.h"
 #include "Hooks.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "Templates/Casts.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogEngine, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogEngine)
 
 // The server's frame rate (#109): about the 32 Hz a server reached for a 60 FPS limit, held steady.
 static constexpr float ServerTickRate = 30.0f;
@@ -55,7 +58,7 @@ void UGameEngine::ReleasePreLoadScreenWindow()
         return;
     }
     *WindowObject = nullptr;
-    Log::Info(L"UGameEngine: let go of the PreLoadScreen's game window, which a server has no viewport for");
+    UE_LOG(LogEngine, Log, TEXT("UGameEngine: let go of the PreLoadScreen's game window, which a server has no viewport for"));
 }
 
 void UGameEngine::SetServerTickRate()
@@ -74,11 +77,11 @@ void UGameEngine::SetServerTickRate()
         UGameUserSettings* Settings = UGameUserSettings::GetGameUserSettings();
         if (!Settings)
         {
-            Log::Error(L"Server tick rate: no GameUserSettings, the server keeps the player's frame rate limit");
+            UE_LOG(LogEngine, Error, TEXT("Server tick rate: no GameUserSettings, the server keeps the player's frame rate limit"));
             return;
         }
         Settings->SetFrameRateLimit(ServerTickRate);
         Settings->ApplyNonResolutionSettings();
-        Log::Info(L"Server tick rate: {:.0f} Hz (frame rate limit {:.0f})", ServerTickRate, Settings->GetFrameRateLimit());
+        UE_LOG(LogEngine, Log, TEXT("Server tick rate: %.0f Hz (frame rate limit %.0f)"), ServerTickRate, Settings->GetFrameRateLimit());
     });
 }

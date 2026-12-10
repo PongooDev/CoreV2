@@ -2,9 +2,12 @@
 #include "Engine/StaticMesh.h"
 #include "AI/Navigation/NavCollision.h"
 #include "Finder.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogStaticMesh, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogStaticMesh)
 
 // `test byte ptr [reg+Offset], Mask`, with or without a REX prefix.
 static bool TestsByteMember(uintptr_t Instruction, int32_t Offset, uint8_t Mask)
@@ -117,12 +120,12 @@ int32_t UStaticMesh::NavCollisionSetupIndex()
                 const int32_t Displacement = Call ? VirtualCallDisplacement(Call) : -1;
                 if (Displacement > 0 && Displacement % 8 == 0)
                 {
-                    Log::Info(L"Finder: UNavCollisionBase::Setup is slot 0x{:X} (UStaticMesh::PostLoad, slot 0x{:X}, calls it at +0x{:X})", Displacement / 8, Slot, Call - Finder::ImageBase());
+                    UE_LOG(LogStaticMesh, Log, TEXT("Finder: UNavCollisionBase::Setup is slot 0x%X (UStaticMesh::PostLoad, slot 0x%X, calls it at +0x%llX)"), Displacement / 8, Slot, Call - Finder::ImageBase());
                     return Displacement / 8;
                 }
             }
         }
-        Log::Warning(L"Finder: UNavCollisionBase::Setup not found (UStaticMesh::PostLoad's navigation collision): new navigation collisions are left as made");
+        UE_LOG(LogStaticMesh, Warning, TEXT("Finder: UNavCollisionBase::Setup not found (UStaticMesh::PostLoad's navigation collision): new navigation collisions are left as made"));
         return -1;
     }();
     return Index;

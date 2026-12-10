@@ -3,11 +3,14 @@
 #include "CoreGlobals.h"
 #include "Engine/Engine.h"
 #include "Hooks.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Misc/OutputDeviceRedirector.h"
 #include "Natives.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectGlobals.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogViewport, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogViewport)
 
 UEngine* UGameViewportClient::GetOuterUEngine() const
 {
@@ -44,7 +47,7 @@ void UGameViewportClient::CreateConsoleIfMissing()
     }
     Viewport->ViewportConsole = NewObject<UConsole>(Viewport, GEngine->ConsoleClass);
     GLog->AddOutputDevice(Viewport->ViewportConsole);
-    Log::Info(L"Console: the viewport was set up before the detours, so it gets its console now");
+    UE_LOG(LogViewport, Log, TEXT("Console: the viewport was set up before the detours, so it gets its console now"));
 #endif
 }
 

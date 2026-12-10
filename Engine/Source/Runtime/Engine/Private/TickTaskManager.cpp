@@ -4,15 +4,17 @@
 #include "Containers/Set.h"
 #include "Engine/Level.h"
 #include "Finder.h"
-#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Misc/Optional.h"
 #include "Natives.h"
 #include "UObject/Class.h"
 
 #include <cstdlib>
 #include <cstring>
-#include <format>
 #include <new>
+
+DEFINE_LOG_CATEGORY_STATIC(LogTick, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogTick)
 
 static uint8_t Byte(uintptr_t Address)
 {
@@ -292,8 +294,8 @@ bool FTickFunction::ResolveNatives()
     const auto Rva = [](uintptr_t Address) { return Address ? Address - Finder::ImageBase() : 0; };
     if (!bConsistent || UnRegisters.Num() != 1 || Registers.Num() != 1 || Enables.Num() != 1 || !Flag)
     {
-        Log::Error(L"Finder: FTickFunction's registration not found (\"dumpticks\" in {} functions, {} getters; {} UnRegisterTickFunction, {} RegisterTickFunction, {} SetTickFunctionEnable{}): Core's tick functions aren't used",
-            Holders.Num(), Getters.Num(), UnRegisters.Num(), Registers.Num(), Enables.Num(), bConsistent ? L"" : L", their bRegistered tests differ");
+        UE_LOG(LogTick, Error, TEXT("Finder: FTickFunction's registration not found (\"dumpticks\" in %d functions, %d getters; %d UnRegisterTickFunction, %d RegisterTickFunction, %d SetTickFunctionEnable%s): Core's tick functions aren't used"),
+            Holders.Num(), Getters.Num(), UnRegisters.Num(), Registers.Num(), Enables.Num(), bConsistent ? TEXT("") : TEXT(", their bRegistered tests differ"));
         return false;
     }
     Natives::FTickFunction_UnRegisterTickFunction = reinterpret_cast<decltype(Natives::FTickFunction_UnRegisterTickFunction)>(*UnRegisters.begin());
@@ -302,9 +304,9 @@ bool FTickFunction::ResolveNatives()
     Natives::FTickFunction_bRegistered = Flag->Offset;
     Natives::FTickFunction_bRegisteredMask = Flag->Mask;
     Natives::FTickFunction_InternalData = Flag->InternalData;
-    Log::Info(L"Finder: FTickFunction::RegisterTickFunction 0x{:X}, UnRegisterTickFunction 0x{:X}, SetTickFunctionEnable 0x{:X}, bRegistered +0x{:X}{}{}",
-        Rva(*Registers.begin()), Rva(*UnRegisters.begin()), Rva(*Enables.begin()), Flag->Offset, Flag->Mask ? std::format(L" mask 0x{:X}", Flag->Mask) : std::wstring(),
-        Flag->InternalData >= 0 ? std::format(L" of FInternalData (+0x{:X})", Flag->InternalData) : std::wstring());
+    UE_LOG(LogTick, Log, TEXT("Finder: FTickFunction::RegisterTickFunction 0x%llX, UnRegisterTickFunction 0x%llX, SetTickFunctionEnable 0x%llX, bRegistered +0x%X%s%s"),
+        Rva(*Registers.begin()), Rva(*UnRegisters.begin()), Rva(*Enables.begin()), Flag->Offset, *(Flag->Mask ? FString::Printf(TEXT(" mask 0x%X"), Flag->Mask) : FString()),
+        *(Flag->InternalData >= 0 ? FString::Printf(TEXT(" of FInternalData (+0x%X)"), Flag->InternalData) : FString()));
     bResolved = true;
     return true;
 }
@@ -378,7 +380,7 @@ bool FCoreTickFunction::Initialize()
     void** const BuildVTable = *reinterpret_cast<void***>(Storage);
     if (!BuildVTable || !Finder::IsReadable(BuildVTable, sizeof(void*) * VTableSlots) || GetTickFunction()->IsTickFunctionRegistered())
     {
-        Log::Error(L"FTickFunction: the build's struct wasn't constructed (vtable {}), Core's tick functions aren't used", static_cast<void*>(BuildVTable));
+        UE_LOG(LogTick, Error, TEXT("FTickFunction: the build's struct wasn't constructed (vtable 0x%llx), Core's tick functions aren't used"), reinterpret_cast<uintptr_t>(BuildVTable));
         std::free(Storage);
         Storage = nullptr;
         return false;

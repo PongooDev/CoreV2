@@ -154,7 +154,7 @@ public:
     // bot's configure and the tick after a bot's death.
     void UpdateTeamXPlayersLeft();
     // For the log: ", 20 : 20 on the teams", or nothing outside a large team game.
-    std::wstring DescribeTeamXPlayersLeft() const;
+    FString DescribeTeamXPlayersLeft() const;
     // The playlist's (3.2's Teams of 20: teams of several squads), and 50v50's squads. A large
     // team game's new pawns have bTeamMembersAlwaysRelevant (FinishRestartPlayer, 3.2 0x9B6310), unless it is 50v50.
     DefineUProperty(bool, bIsLargeTeamGame)

@@ -107,8 +107,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <string>
-
 FString AFortGameModeAthena::DefaultMatchURL()
 {
     // BP_ZT_Athena: the zone theme of Battle Royale's map (ZoneToUse /Game/Athena/Maps/Athena_Terrain, ZoneGameMode
@@ -2933,8 +2931,7 @@ void AFortGameModeAthena::UpdateTeamXPlayersLeft()
 #endif
 }
 
-// std::wstring: the log text FortServerBotManagerAthena.cpp and FortAthenaMutator_Bots.cpp pass to Log:: as it is.
-std::wstring AFortGameModeAthena::DescribeTeamXPlayersLeft() const
+FString AFortGameModeAthena::DescribeTeamXPlayersLeft() const
 {
     FString Text;
     if (AFortGameStateAthena* const GameState = LargeTeamGameStateOf(this))
@@ -2945,7 +2942,7 @@ std::wstring AFortGameModeAthena::DescribeTeamXPlayersLeft() const
         }
         Text += Text.IsEmpty() ? TEXT("") : TEXT(" on the teams");
     }
-    return Text.ToStdString();
+    return Text;
 }
 
 TArray<TPair<uint8_t, FString>> AFortGameModeAthena::GetTeamReservations()

@@ -304,7 +304,7 @@ void AFortAthenaMutator_Bots::OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This)
     UWorld* World = bAllSpawned ? This->GetWorld() : nullptr;
     if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
     {
-        Log::Info(L"Battle Royale bots: {} has all its bots, the warmup goes on{}", *reinterpret_cast<UObject*>(This)->GetName(), GameMode->DescribeTeamXPlayersLeft());
+        Log::Info(L"Battle Royale bots: {} has all its bots, the warmup goes on{}", *reinterpret_cast<UObject*>(This)->GetName(), *GameMode->DescribeTeamXPlayersLeft());
         GameMode->UnpauseWarmup();
         CheckForBotBrainActivation(GameMode);
     }

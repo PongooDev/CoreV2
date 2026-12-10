@@ -487,7 +487,7 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
     {
         ++Logged;
         Log::Info(L"Battle Royale bots: {} {} (squad {}){}", *State->GetPlayerName(), Team ? L"joins " + EFortTeam{ static_cast<uint8_t>(Team->Team) }.ToString() : L"has no team",
-            static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)), GameMode->DescribeTeamXPlayersLeft());
+            static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)), *GameMode->DescribeTeamXPlayersLeft());
     }
     PickNextBotTeam();
 #endif

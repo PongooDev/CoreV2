@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator.h"
+#include "Containers/Set.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -31,6 +32,58 @@ bool AFortAthenaMutator::HasOnPostEarnedKill()
             PlayerControllerClass->GetPropertiesSize());
 #else
     return false;
+#endif
+}
+
+int32_t AFortAthenaMutator::OnMutatorItemSelectedIndex()
+{
+#if WITH_SERVER_CODE
+    static const int32_t Index = []
+    {
+        UClass* const PerkSystemClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_PerkSystemMutator");
+        UObject* const ClassDefault = PerkSystemClass ? PerkSystemClass->GetDefaultObject(false) : nullptr;
+        void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (!VTable)
+        {
+            return -1;
+        }
+        TSet<uintptr_t> Overrides;
+        for (const uintptr_t Reference : Finder::StringRefs(L"[AFortAthenaMutator_PerkSystemMutator::OnMutatorItemSelected()] Perk selected after the end of the game."))
+        {
+            if (const uintptr_t Start = Finder::FunctionStart(Reference))
+            {
+                Overrides.Add(Start);
+            }
+        }
+        for (int32_t Slot = 0; Overrides.Num() > 0 && Slot < 0x200; ++Slot)
+        {
+            const uintptr_t Entry = reinterpret_cast<uintptr_t>(VTable[Slot]);
+            if (Entry < Finder::TextBegin() || Entry >= Finder::TextEnd())
+            {
+                break;
+            }
+            if (Overrides.Contains(Entry))
+            {
+                UE_LOG(LogFort, Log, TEXT("Finder: AFortGameplayMutator::OnMutatorItemSelected is slot 0x%X"), Slot);
+                return Slot;
+            }
+        }
+        return -1;
+    }();
+    return Index;
+#else
+    return -1;
+#endif
+}
+
+void AFortAthenaMutator::OnMutatorItemSelected(AFortPlayerControllerAthena* Controller, int32_t ItemIndex)
+{
+#if WITH_SERVER_CODE
+    // 21.40's third int isn't in 12.21's (PerkSystemMutator's override reads the controller and the index only).
+    if (const int32_t Index = OnMutatorItemSelectedIndex(); Index >= 0)
+    {
+        CallVirtual<void>(this, Index, Controller, ItemIndex, 0);
+    }
 #endif
 }
 

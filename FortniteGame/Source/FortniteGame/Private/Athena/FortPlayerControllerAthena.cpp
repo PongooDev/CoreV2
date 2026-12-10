@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/Mutators/FortAthenaMutator.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Abilities/FortHomebaseSet.h"
 #include "AthenaPlayerMatchReport.h"
@@ -924,6 +925,22 @@ void AFortPlayerControllerAthena::ServerRespondToAbandonMatch_ImplementationHK(A
     This->ServerRespondToAbandonMatch_Implementation(bAbandon);
 }
 
+// 21.40's flow is the mutator's own handler; the panel only offers what the mutator replicated, so it checks nothing else.
+void AFortPlayerControllerAthena::ServerSelectMutatorItem_Implementation(AFortAthenaMutator* Mutator, int32_t ItemIndex)
+{
+#if WITH_SERVER_CODE
+    if (Mutator)
+    {
+        Mutator->OnMutatorItemSelected(this, ItemIndex);
+    }
+#endif
+}
+
+void AFortPlayerControllerAthena::ServerSelectMutatorItem_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaMutator* Mutator, int32_t ItemIndex)
+{
+    This->ServerSelectMutatorItem_Implementation(Mutator, ItemIndex);
+}
+
 void AFortPlayerControllerAthena::HookPlayerStateRpcVTables()
 {
 #if WITH_SERVER_CODE
@@ -931,6 +948,7 @@ void AFortPlayerControllerAthena::HookPlayerStateRpcVTables()
         MakeTuple(FindStaticFunction_ServerSendSquadFriend(), AFortPlayerStateAthena::HasFriendsInSquad(), reinterpret_cast<void*>(&ServerSendSquadFriend_ImplementationHK), L"AFortPlayerControllerAthena::ServerSendSquadFriend_Implementation"),
         MakeTuple(FindStaticFunction_ServerEnableAnonymousMode(), AFortPlayerStateAthena::HasUsingAnonymousMode(), reinterpret_cast<void*>(&ServerEnableAnonymousMode_ImplementationHK), L"AFortPlayerControllerAthena::ServerEnableAnonymousMode_Implementation"),
         MakeTuple(FindStaticFunction_ServerRespondToAbandonMatch(), AFortPlayerStateAthena::HasMatchAbandonState(), reinterpret_cast<void*>(&ServerRespondToAbandonMatch_ImplementationHK), L"AFortPlayerControllerAthena::ServerRespondToAbandonMatch_Implementation"),
+        MakeTuple(FindStaticFunction_ServerSelectMutatorItem(), AFortAthenaMutator::OnMutatorItemSelectedIndex() >= 0, reinterpret_cast<void*>(&ServerSelectMutatorItem_ImplementationHK), L"AFortPlayerControllerAthena::ServerSelectMutatorItem_Implementation"),
     };
 
     for (const auto& [Function, bMembers, Implementation, Name] : Restorations)

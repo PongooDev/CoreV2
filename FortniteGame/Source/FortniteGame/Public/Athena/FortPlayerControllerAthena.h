@@ -15,6 +15,7 @@
 class AActor;
 class AController;
 class AFortAthenaCreativePortal;
+class AFortAthenaMutator;
 class AFortPlayerState;
 class UFortWorldItemDefinition;
 class AFortVolume;
@@ -341,6 +342,10 @@ public:
     // 0x41B and ServerEnableAnonymousMode 0x419, in every Athena controller class; ServerRespondToAbandonMatch 9.21 0x41A,
     // 9.41 0x41C).
     static void HookPlayerStateRpcVTables();
+    // The player's pick among a mutator's offered items (12.21 Spy Games' perk panel, UInfiltrationPerkSelectionPanel::
+    // OnSelectionMade). 12.21 (CL-12353830): exec 0xFFFF800960015BB0, _Implementation slot 0x493 the shared empty function.
+    DefineUFunction(ServerSelectMutatorItem)
+    void ServerSelectMutatorItem_Implementation(AFortAthenaMutator* Mutator, int32_t ItemIndex);
 
     // Creative (from 7.00; FortPlayerControllerAthenaCreative.cpp). The player's islands, replicated from their creative
     // profile, the last one they used, their rift of the hub and the island space it is linked to.
@@ -708,6 +713,7 @@ private:
     static void ServerSendSquadFriend_ImplementationHK(AFortPlayerControllerAthena* This, AFortPlayerStateAthena* FriendInSquad);
     static void ServerEnableAnonymousMode_ImplementationHK(AFortPlayerControllerAthena* This);
     static void ServerRespondToAbandonMatch_ImplementationHK(AFortPlayerControllerAthena* This, bool bAbandon);
+    static void ServerSelectMutatorItem_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaMutator* Mutator, int32_t ItemIndex);
 
     static void ServerGiveCreativeItem_ImplementationHK(AFortPlayerControllerAthena* This, const FFortItemEntry& CreativeItem);
     static void ServerReloadCreativePlot_ImplementationHK(AFortPlayerControllerAthena* This);

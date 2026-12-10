@@ -49,6 +49,14 @@ public:
     static AActor* GetKillEarner(AFortPlayerStateAthena* KillerPlayerState);
     void FortGameStateAthena_OnPostEarnedKill(AActor* KillEarner);
 
+    // 21.40's AFortGameplayMutator::OnMutatorItemSelected(AFortPlayerControllerAthena*, int32, int32) (AFortAthenaMutator's
+    // parent, which Core doesn't declare): Controller picked item ItemIndex the mutator offered, sent by
+    // AFortPlayerControllerAthena::ServerSelectMutatorItem. 12.21 (CL-12353830) slot 0xCA, the base's the shared empty
+    // function; AFortAthenaMutator_PerkSystemMutator's 0xFFFF80095F1430B0 grants Spy Games' perk. The slot is read from
+    // that override (its log line names it); -1 on builds without it.
+    static int32_t OnMutatorItemSelectedIndex();
+    void OnMutatorItemSelected(AFortPlayerControllerAthena* Controller, int32_t ItemIndex);
+
     // 21.40's FortGameModeAthena_CheckWinConditionOnPlayerRemoval (8.50/8.51 slot 0xD2): the mutator's say on the win as
     // someone leaves the match, which AFortGameModeAthena::RemoveFromAlivePlayers asks (2 ends its loop and its own
     // check). PlayersLeft is the game state's count before the removal. Endgame's (8.51 0x105CBE0) reads neither the

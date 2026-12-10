@@ -53,7 +53,9 @@ static void SendLaunchEvent(AFortAthenaSKPushCannon* Cannon, UFunction* Event, A
 // in seat 1; on the server that passenger is fired (0xE22D50): the cannon's OnPreLaunchPawn, the passenger's
 // ServerOnExitVehicle, OnLaunchPawn (the Blueprint's launch), MultiCastPushCannonLaunchedPlayer. 8.30 (CL-5793395) adds
 // LaunchDir (the client's aim, 0x17EC830) to the RPC and both launch events, and strips the body: slot 0x14F of
-// AFortWeaponRangedMountedCannon_VFT (0x4272DD8) is the shared empty function, and the fire helpers are gone.
+// AFortWeaponRangedMountedCannon_VFT (0x4272DD8) is the shared empty function, and the fire helpers are gone. 8.20's body also
+// has an AFortMountedCannon branch (the vehicle isn't a push cannon: a pawn in a firing seat, vehicle vcall +0x950, fires
+// seat 0's pawn, 0x1302F80: ServerOnExitVehicle, then 0x18EC760); Core restores only the push cannon's branch.
 void AFortWeaponRangedMountedCannon::ServerFireActorInCannon_Implementation(const FVector& LaunchDir)
 {
 #if WITH_SERVER_CODE

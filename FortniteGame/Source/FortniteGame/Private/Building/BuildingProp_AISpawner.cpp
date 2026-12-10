@@ -260,7 +260,8 @@ bool ABuildingProp_AISpawner::RestoreNatives()
         return false;
     }
 
-    // DestroyRift's exec calls its virtual; its body clears CreativeRift (10.10 0x13EE600, mov qword [this+0B48h], 0), and
+    // DestroyRift's exec calls its virtual; its body destroys CreativeRift and clears it (10.10 0x13EE600: 0x2E1DC00 on the rift with false, true,
+    // then mov qword [this+0B48h], 0), and
     // GetSpawnPosition reads SpawnLocation's component transform (10.10 0x13F7C60 at +5; 10.31 0x13C53D0 and 10.40
     // 0x139B180 at +6, after NotifyAIPawnKilled's empty slot). Both checked so the slots are taken only in these orders.
     UObject* Default = Class->GetDefaultObject(false);

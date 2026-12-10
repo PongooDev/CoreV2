@@ -806,7 +806,8 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
             Log::Info(L"Creative phone: {} can't copy {}: no island volume at ({:.0f}, {:.0f}, {:.0f})", *NameOf(this), *ClassNameOf(ActorToSpawn), Top.X, Top.Y, Top.Z);
             return nullptr;
         }
-        // 8.51's body passed ExistingBuildings to its replacement check (0x125A360); 9.00+ have only the new-actor check.
+        // 8.51's body passed ExistingBuildings to its replacement check (0x125A360: only while its cvar is 1, the new actor
+        // as a one-element array against them, 0x125A3F0); 9.00+ have only the new-actor check, which Core asks on every build.
         const FFortCreativeBudgetTracker* Budget = Volume->GetBudgetTracker();
         const bool bCanAfford = Budget && Budget->CanAddActor(ActorToSpawn);
         UPlaysetLevelStreamComponent* LevelStream = UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume));

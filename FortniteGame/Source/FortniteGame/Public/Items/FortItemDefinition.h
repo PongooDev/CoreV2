@@ -147,8 +147,8 @@ class UFortWorldItemDefinition : public UFortItemDefinition
 public:
     // From 3.2. Reads as DropAsPickup where the build doesn't reflect it.
     DefineOptionalUProperty(EWorldItemDropBehavior, DropBehavior)
-    // 21.40 has it as a virtual (UFortWorldItemDefinition vtable slot 183); 11.20's body is the one-byte read 0xA220030
-    // (IDB, folded with other classes' getters), so the member is read directly.
+    // 21.40 has it as a virtual (UFortWorldItemDefinition vtable slot 183); Core reads the member
+    // directly. (The 11.20 address cited here before, 0xA220030, lies past 11.20's image: unverified.)
     EWorldItemDropBehavior GetDropBehavior() const { return DropBehavior; }
     // Whether a drop of Count of this item destroys it instead of leaving a pickup (Core's name). The server drops that
     // asked GetDropBehavior are compiled out with the drops themselves (11.20: the getter's direct calls are HUD code);

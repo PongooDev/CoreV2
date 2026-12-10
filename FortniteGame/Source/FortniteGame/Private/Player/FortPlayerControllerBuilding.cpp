@@ -578,9 +578,10 @@ void AFortPlayerController::ServerEndEditingBuildingActor_Implementation(ABuildi
     }
 
     SetEditingPlayer(Building, nullptr);
-    // The edit tool lets go of the piece, wherever it is: ending an edit equips nothing. A player who leaves edit mode
-    // by switching weapons sends this after the new weapon's ServerExecuteInventoryItem, and equipping the edit tool
-    // here put it back in their hands.
+    // The edit tool lets go of the piece, wherever it is. Core's: ending an edit equips nothing. 1.8's body (0x846C90)
+    // first equips UFortGameData::EditToolItem again (its ServerExecute) and then clears the held tool's edit actor, but
+    // a player who leaves edit mode by switching weapons sends this after the new weapon's ServerExecuteInventoryItem,
+    // and equipping the edit tool here put it back in their hands.
     const TArray<AFortWeapon*>& Weapons = MyFortPawn->CurrentWeaponList;
     for (int32_t Index = 0; Index < Weapons.Num(); ++Index)
     {

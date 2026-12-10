@@ -151,7 +151,7 @@ static bool ProjectsToNavigation(APawn* Pawn, const FVector& Point, ANavigationD
 }
 
 // #469 diagnostics, where the navmesh has tiles around a point that doesn't project: the navmesh in the point's whole
-// column (K2_ProjectPointToNavigation with the agent's 278 uu across and 10000 uu up and down), and any navigable
+// column (K2_ProjectPointToNavigation with the navmesh's default query extent across and 10000 uu up and down), and any navigable
 // point within 3000 uu (K2_GetRandomPointInNavigableRadius), each with its height against the point's.
 static FString DescribeNavMeshNear(UObject* WorldContext, const FVector& Point, ANavigationData* NavData)
 {
@@ -175,12 +175,19 @@ static FString DescribeNavMeshNear(UObject* WorldContext, const FVector& Point, 
     };
 
     FString Text;
+    // Core's #469 column (c9ea4b93), not an Epic query: NavData's DefaultQueryExtent across, 278 where the build doesn't
+    // reflect it or no navigation data was given.
+    FVector Across = NavData ? NavData->GetDefaultQueryExtent() : FVector(0.0f, 0.0f, 0.0f);
+    if (Across.X <= 0.0f || Across.Y <= 0.0f)
+    {
+        Across = FVector(278.0f, 278.0f, 0.0f);
+    }
     FVector Projected(0, 0, 0);
     const TOptional<bool> bInColumn = Query(L"K2_ProjectPointToNavigation", L"ProjectedLocation", [&](Reflection::FParams& Params) {
         Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", WorldContext);
         Params.Set(L"Point", Point);
         Params.Set(L"NavData", NavData);
-        Params.Set(L"QueryExtent", FVector(278.0f, 278.0f, 10000.0f));
+        Params.Set(L"QueryExtent", FVector(Across.X, Across.Y, 10000.0f));
     }, Projected);
     if (bInColumn.IsSet())
     {

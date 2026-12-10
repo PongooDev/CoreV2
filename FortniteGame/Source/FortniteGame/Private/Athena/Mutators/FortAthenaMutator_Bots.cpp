@@ -14,6 +14,7 @@
 #include "Natives.h"
 #include "Engine/World.h"
 #include "Math/Transform.h"
+#include "Math/UnrealMathUtility.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/AssetPtr.h"
@@ -23,28 +24,25 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-namespace
-{
-    // 10.40 (CL-9380822): the Phoebe assets a bots mutator Blueprint would reference (the pawn's AIControllerClass is
-    // BP_PhoebePlayerController_C, whose BehaviorTree is BT_Phoebe).
-    constexpr const wchar_t* PhoebeManagerClassPath = L"/Game/Athena/AI/Phoebe/BP_PhoebeManager.BP_PhoebeManager_C";
-    constexpr const wchar_t* PhoebePawnClassPath = L"/Game/Athena/AI/Phoebe/BP_PlayerPawn_Athena_Phoebe.BP_PlayerPawn_Athena_Phoebe_C";
-    constexpr const wchar_t* BaseQueryPath = L"/Game/Athena/AI/Phoebe/EQS/EQS_Phoebe_BaseNavigation.EQS_Phoebe_BaseNavigation";
-    constexpr const wchar_t* PlacementQueryPath = L"/Game/Athena/AI/Phoebe/EQS/EQS_Phoebe_SpawnAroundPOI.EQS_Phoebe_SpawnAroundPOI";
-    // 11.00 (CL-9603448): Epic's own bots mutator, which the Battle Royale playlists' GameplayMod_Phoebe_DM_* modifiers
-    // spawn (as BP_Phoebe_Mutator_DM_Solo and its siblings, children of it).
-    constexpr const wchar_t* PhoebeMutatorClassPath = L"/Game/Athena/AI/Phoebe/BP_Phoebe_Mutator.BP_Phoebe_Mutator_C";
-    // Its child without a team size's tables, Playlist_DefaultSquad's (GameplayMod_Phoebe_DM). Its parent keeps the native
-    // class's bBotHostileToHumanPlayersOnly (true: the players against bots playlists'), which this one clears.
-    constexpr const wchar_t* PhoebeDeathmatchMutatorClassPath = L"/Game/Athena/AI/Phoebe/BP_Phoebe_Mutator_DM.BP_Phoebe_Mutator_DM_C";
+// 10.40 (CL-9380822): the Phoebe assets a bots mutator Blueprint would reference (the pawn's AIControllerClass is
+// BP_PhoebePlayerController_C, whose BehaviorTree is BT_Phoebe).
+static constexpr const wchar_t* PhoebeManagerClassPath = L"/Game/Athena/AI/Phoebe/BP_PhoebeManager.BP_PhoebeManager_C";
+static constexpr const wchar_t* PhoebePawnClassPath = L"/Game/Athena/AI/Phoebe/BP_PlayerPawn_Athena_Phoebe.BP_PlayerPawn_Athena_Phoebe_C";
+static constexpr const wchar_t* BaseQueryPath = L"/Game/Athena/AI/Phoebe/EQS/EQS_Phoebe_BaseNavigation.EQS_Phoebe_BaseNavigation";
+static constexpr const wchar_t* PlacementQueryPath = L"/Game/Athena/AI/Phoebe/EQS/EQS_Phoebe_SpawnAroundPOI.EQS_Phoebe_SpawnAroundPOI";
+// 11.00 (CL-9603448): Epic's own bots mutator, which the Battle Royale playlists' GameplayMod_Phoebe_DM_* modifiers
+// spawn (as BP_Phoebe_Mutator_DM_Solo and its siblings, children of it).
+static constexpr const wchar_t* PhoebeMutatorClassPath = L"/Game/Athena/AI/Phoebe/BP_Phoebe_Mutator.BP_Phoebe_Mutator_C";
+// Its child without a team size's tables, Playlist_DefaultSquad's (GameplayMod_Phoebe_DM). Its parent keeps the native
+// class's bBotHostileToHumanPlayersOnly (true: the players against bots playlists'), which this one clears.
+static constexpr const wchar_t* PhoebeDeathmatchMutatorClassPath = L"/Game/Athena/AI/Phoebe/BP_Phoebe_Mutator_DM.BP_Phoebe_Mutator_DM_C";
 
-    void CheckForBotBrainActivation(AFortGameModeAthena* GameMode)
+static void CheckForBotBrainActivation(AFortGameModeAthena* GameMode)
+{
+    UObject* const Manager = GameMode ? GameMode->GetServerBotManager() : nullptr;
+    if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
     {
-        UObject* const Manager = GameMode ? GameMode->GetServerBotManager() : nullptr;
-        if (Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
-        {
-            reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->CheckForBotBrainActivation();
-        }
+        reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->CheckForBotBrainActivation();
     }
 }
 
@@ -75,7 +73,7 @@ void AFortAthenaMutator_Bots::RegisterTables()
     UFunction* const ScanPathsSynchronous = Registry ? FindObject<UFunction>(nullptr, L"/Script/AssetRegistry.AssetRegistry:ScanPathsSynchronous") : nullptr;
     if (!GetAssetByObjectPath || !ScanPathsSynchronous)
     {
-        Log::Warning(L"Phoebe: no asset registry to learn of the bots' override tables ({}), they play with the default ones", Registry ? Registry->GetName().ToStdString() : std::wstring(L"none"));
+        Log::Warning(L"Phoebe: no asset registry to learn of the bots' override tables ({}), they play with the default ones", Registry ? *Registry->GetName() : L"none");
         return;
     }
     const TArray<FSoftObjectPtr::FSoftObjectPath>& Tables = *TablesProperty->ContainerPtrToValuePtr<TArray<FSoftObjectPtr::FSoftObjectPath>>(MutatorDefault);
@@ -95,9 +93,9 @@ void AFortAthenaMutator_Bots::RegisterTables()
     if (KnownBefore < Tables.Num())
     {
         // Phoebe's folder: the mutator Blueprint's, with the tables below it.
-        const std::wstring MutatorPath(PhoebeMutatorClassPath);
+        const FString MutatorPath(PhoebeMutatorClassPath);
         TArray<FString> Paths;
-        Paths.Add(FString(MutatorPath.substr(0, MutatorPath.rfind(L'/')).c_str()));
+        Paths.Add(MutatorPath.Left(MutatorPath.Find(L"/", ESearchCase::CaseSensitive, ESearchDir::FromEnd)));
         Reflection::FParams Params(ScanPathsSynchronous, true);
         Params.Set(L"InPaths", Paths);
         Params.Call(Registry);
@@ -111,7 +109,7 @@ bool AFortAthenaMutator_Bots::IsForced() const
     return ForcedMutator.Get() == this;
 }
 
-std::wstring AFortAthenaMutator_Bots::DescribeSpawningInfos() const
+FString AFortAthenaMutator_Bots::DescribeSpawningInfos() const
 {
 #if WITH_SERVER_CODE
     // The spawning update's gate (11.01 CL-9728272 0x13F6DF0): assigned players, spawning infos, and as many bots in them
@@ -123,23 +121,23 @@ std::wstring AFortAthenaMutator_Bots::DescribeSpawningInfos() const
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
     const int32_t MaxPlayers = Playlist && UFortPlaylistAthena::HasMaxPlayers() ? static_cast<int32_t>(Playlist->MaxPlayers) : 0;
-    const std::wstring Name = Playlist ? Playlist->PlaylistNameText().ToStdString() : std::wstring(L"no playlist");
+    const FString Name = Playlist ? Playlist->PlaylistNameText() : FString(L"no playlist");
     if (AssignedPlayers == 0)
     {
-        return std::format(L"spawns no bots on {}: the match has no assigned players", Name);
+        return FString::Printf(L"spawns no bots on %s: the match has no assigned players", *Name);
     }
     if (Infos == 0)
     {
-        return std::format(L"spawns no bots on {}: it has no spawning infos", Name);
+        return FString::Printf(L"spawns no bots on %s: it has no spawning infos", *Name);
     }
     if (!Playlist || MaxPlayers <= AssignedPlayers)
     {
-        return std::format(L"spawns no bots on {}: {} assigned player(s) fill its {} places", Name, AssignedPlayers, MaxPlayers);
+        return FString::Printf(L"spawns no bots on %s: %d assigned player(s) fill its %d places", *Name, AssignedPlayers, MaxPlayers);
     }
-    return std::format(L"will spawn {} bots on {} (its {} places less {} assigned player(s), {} spawning info(s))", MaxPlayers - std::max(AssignedPlayers, 0), Name, MaxPlayers,
+    return FString::Printf(L"will spawn %d bots on %s (its %d places less %d assigned player(s), %d spawning info(s))", MaxPlayers - FMath::Max(AssignedPlayers, 0), *Name, MaxPlayers,
         AssignedPlayers, Infos);
 #else
-    return std::wstring();
+    return FString();
 #endif
 }
 
@@ -170,7 +168,7 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
             ESpawnActorCollisionHandlingMethod::AlwaysSpawn, GameState));
         if (!Mutator)
         {
-            Log::Error(L"Battle Royale bots: {} didn't spawn", PlaylistMutatorClass->GetName().ToStdString());
+            Log::Error(L"Battle Royale bots: {} didn't spawn", *PlaylistMutatorClass->GetName());
             return nullptr;
         }
         // Before its BeginPlay, which hands it to the server bot manager (SetBotMutator).
@@ -189,9 +187,9 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
         }
         UObject* Manager = GameMode->GetServerBotManager();
         Log::Info(L"Battle Royale bots: Core's forced {} {}; the game mode's server bot manager is {}, its spawning policy manager {} ({} polic{})",
-            Mutator->GetName().ToStdString(), Mutator->DescribeSpawningInfos(),
-            Manager ? Manager->GetName().ToStdString() : std::wstring(L"none"),
-            PolicyManager ? reinterpret_cast<UObject*>(PolicyManager)->GetName().ToStdString() : std::wstring(L"none"), PolicyManager ? PolicyManager->SpawningPolicyMutatorList.Num() : 0,
+            *Mutator->GetName(), *Mutator->DescribeSpawningInfos(),
+            Manager ? *Manager->GetName() : L"none",
+            PolicyManager ? *reinterpret_cast<UObject*>(PolicyManager)->GetName() : L"none", PolicyManager ? PolicyManager->SpawningPolicyMutatorList.Num() : 0,
             PolicyManager && PolicyManager->SpawningPolicyMutatorList.Num() == 1 ? L"y" : L"ies");
         return Mutator;
     }
@@ -233,8 +231,8 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
     Mutator->GetMember_BasePlacementQuery().SetPath(BaseQuery->GetPathName());
     UGameplayStatics::FinishSpawningActor(Mutator, SpawnTransform);
     UObject* Manager = GameMode->GetServerBotManager();
-    Log::Info(L"Battle Royale bots: {} spawns Phoebe ({}, {} bots at most, from game phase {}); the game mode's server bot manager is {}", Mutator->GetName().ToStdString(),
-        PawnClass->GetName().ToStdString(), NumBots, static_cast<int32_t>(Mutator->GamePhaseToStartSpawning), Manager ? Manager->GetName().ToStdString() : std::wstring(L"none"));
+    Log::Info(L"Battle Royale bots: {} spawns Phoebe ({}, {} bots at most, from game phase {}); the game mode's server bot manager is {}", *Mutator->GetName(),
+        *PawnClass->GetName(), NumBots, static_cast<int32_t>(Mutator->GamePhaseToStartSpawning), Manager ? *Manager->GetName() : L"none");
     return Mutator;
 #else
     return nullptr;
@@ -263,8 +261,8 @@ void AFortAthenaMutator_Bots::RegisterForcedMutatorWith(AFortAthenaSpawningPolic
         reinterpret_cast<AActor*>(PolicyManager)->SetActorTickEnabled(true);
     }
     PolicyManager->SpawningPolicyMutatorList.Add(reinterpret_cast<UObject*>(Mutator));
-    Log::Info(L"Battle Royale bots: Core's forced {} joins {}'s spawning policies ({} now)", reinterpret_cast<UObject*>(Mutator)->GetName().ToStdString(),
-        reinterpret_cast<UObject*>(PolicyManager)->GetName().ToStdString(), PolicyManager->SpawningPolicyMutatorList.Num());
+    Log::Info(L"Battle Royale bots: Core's forced {} joins {}'s spawning policies ({} now)", *reinterpret_cast<UObject*>(Mutator)->GetName(),
+        *reinterpret_cast<UObject*>(PolicyManager)->GetName(), PolicyManager->SpawningPolicyMutatorList.Num());
 #endif
 }
 
@@ -306,7 +304,7 @@ void AFortAthenaMutator_Bots::OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This)
     UWorld* World = bAllSpawned ? This->GetWorld() : nullptr;
     if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
     {
-        Log::Info(L"Battle Royale bots: {} has all its bots, the warmup goes on{}", reinterpret_cast<UObject*>(This)->GetName().ToStdString(), GameMode->DescribeTeamXPlayersLeft());
+        Log::Info(L"Battle Royale bots: {} has all its bots, the warmup goes on{}", *reinterpret_cast<UObject*>(This)->GetName(), GameMode->DescribeTeamXPlayersLeft());
         GameMode->UnpauseWarmup();
         CheckForBotBrainActivation(GameMode);
     }
@@ -328,7 +326,7 @@ void AFortAthenaMutator_Bots::UnpauseWarmupFailSafeHK(AFortAthenaMutator_Bots* T
     UWorld* World = This->GetWorld();
     if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
     {
-        Log::Info(L"Battle Royale bots: {}'s fail safe ends the warmup's wait for bots", reinterpret_cast<UObject*>(This)->GetName().ToStdString());
+        Log::Info(L"Battle Royale bots: {}'s fail safe ends the warmup's wait for bots", *reinterpret_cast<UObject*>(This)->GetName());
         GameMode->UnpauseWarmup();
         CheckForBotBrainActivation(GameMode);
     }

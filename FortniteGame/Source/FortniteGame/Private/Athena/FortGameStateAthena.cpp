@@ -525,9 +525,9 @@ static bool RestartBrainOf(AActor* Controller)
     Reflection::FParams Params(RestartLogic, true);
     return RestartLogic && Params.Call(Brain);
 }
+
 namespace
 {
-
     // The bots Core boarded this match and how they left, for the drop's timers (one match per server).
     struct FBotsAboard
     {
@@ -542,9 +542,9 @@ namespace
 }
 
 static FBotsAboard BotsAboard;
+
 namespace
 {
-
     // The bots' squads as they leave the warmup: where the game gave a team's bots none, a teammate's, else one clear of
     // the match's squads, counting down from 255 as late players' do.
     struct FBotSquads
@@ -849,7 +849,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
             UObject* const DropManager = WeakManager.Get();
             Log::Info(L"Battle Royale bots: a third into the drop {} of {} bots are aboard; {}: {}; {}", Aboard, BotsAboard.Bots.Num(), FirstBot ? *FirstBot->GetName() : L"no bot",
                 *(FirstBot ? DescribeBotDrop(FirstBot) : FString()), DropManager && UFortServerBotManagerAthena::StaticClass() && DropManager->IsA(UFortServerBotManagerAthena::StaticClass())
-                    ? reinterpret_cast<UFortServerBotManagerAthena*>(DropManager)->DescribeBusDropCaches().c_str() : L"no bot manager");
+                    ? *reinterpret_cast<UFortServerBotManagerAthena*>(DropManager)->DescribeBusDropCaches() : L"no bot manager");
             if (Aboard < BotsAboard.Bots.Num() - BotsAboard.LeftByFallback || Aboard == 0)
             {
                 return;

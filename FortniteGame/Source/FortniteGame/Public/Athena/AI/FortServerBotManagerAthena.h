@@ -11,8 +11,6 @@
 #include "UObject/Object.h"
 #include "UObject/Stack.h"
 
-#include <string>
-
 class ABuildingFoundation;
 class AFortAthenaAIBotController;
 class AFortAthenaMutator_Bots;
@@ -232,9 +230,9 @@ public:
     void KeepBusDropCachesInSafeZone();
     // Core's backstop pick: a place of a random cached POI volume (CachedValidPOIVolumeLocations), else
     // PickBusDropFoundation. Says in OutSource where it came from, or why there was none.
-    bool PickBusDropSpot(FVector& OutLocation, std::wstring& OutSource);
+    bool PickBusDropSpot(FVector& OutLocation, FString& OutSource);
     // The bus drop caches, for the logs: POI volumes with places, BattleBus entries with volumes, foundations left.
-    std::wstring DescribeBusDropCaches();
+    FString DescribeBusDropCaches();
 
     // The loot octree the bots' UFortAthenaAIBotEvaluator_Loot searches (FAILootOctree at
     // Natives::UFortServerBotManagerAthena_LootOctreeOffset): Natives::FAILootOctree_AddLootActor with EntryType

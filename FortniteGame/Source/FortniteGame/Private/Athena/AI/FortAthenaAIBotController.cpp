@@ -22,6 +22,7 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
 #include "GameplayTagContainer.h"
+#include "HAL/UnrealMemory.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
@@ -46,11 +47,9 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
-#include <cstring>
-
+#if WITH_SERVER_CODE
 namespace
 {
-#if WITH_SERVER_CODE
     // The match's bots' warmup, for AFortAthenaAIBotController::LogWarmupSummary.
     struct FBotWarmupStats
     {
@@ -65,21 +64,21 @@ namespace
         int32_t WarmupDeathsByPlayers = 0;
         bool bLogged = false;
     };
-
-    FBotWarmupStats& BotWarmupStats()
-    {
-        static FBotWarmupStats Stats;
-        return Stats;
-    }
-
-    bool IsWarmup(AActor* Actor)
-    {
-        UWorld* const World = Actor ? Actor->GetWorld() : nullptr;
-        const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-        return GameState && GameState->GamePhase <= EAthenaGamePhase::GetWarmup();
-    }
-#endif
 }
+
+static FBotWarmupStats& BotWarmupStats()
+{
+    static FBotWarmupStats Stats;
+    return Stats;
+}
+
+static bool IsWarmup(AActor* Actor)
+{
+    UWorld* const World = Actor ? Actor->GetWorld() : nullptr;
+    const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    return GameState && GameState->GamePhase <= EAthenaGamePhase::GetWarmup();
+}
+#endif
 
 void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory)
 {
@@ -185,7 +184,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         if (LoggedHealthAndShield < 3)
         {
             ++LoggedHealthAndShield;
-            Log::Info(L"Phoebe: {}'s pawn {} the playlist's health and shield mutator's values (health {:.0f} -> {:.0f} of {:.0f}, shield {:.0f} of {:.0f})", GetName().ToStdString(),
+            Log::Info(L"Phoebe: {}'s pawn {} the playlist's health and shield mutator's values (health {:.0f} -> {:.0f} of {:.0f}, shield {:.0f} of {:.0f})", *GetName(),
                 bApplied ? L"has" : L"didn't get", HealthBefore, BotPawn->GetHealth(), BotPawn->GetMaxHealth(), BotPawn->GetShield(), BotPawn->GetMaxShield());
         }
     }
@@ -194,8 +193,8 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     if (Logged < 3)
     {
         ++Logged;
-        Log::Info(L"Phoebe: {} starts with {} item(s){}, pickaxe {} {}", GetName().ToStdString(), BotInventory ? ItemsToGive.Num() : 0, BotInventory ? L"" : L" (it has no inventory)",
-            PickaxeWeapon ? reinterpret_cast<UObject*>(PickaxeWeapon)->GetName().ToStdString() : L"none", Equipped ? L"in hand" : L"not equipped");
+        Log::Info(L"Phoebe: {} starts with {} item(s){}, pickaxe {} {}", *GetName(), BotInventory ? ItemsToGive.Num() : 0, BotInventory ? L"" : L" (it has no inventory)",
+            PickaxeWeapon ? *reinterpret_cast<UObject*>(PickaxeWeapon)->GetName() : L"none", Equipped ? L"in hand" : L"not equipped");
     }
 
     UObject* const Manager = Member_CachedBotManager.IsAvailable() ? static_cast<UObject*>(CachedBotManager) : nullptr;
@@ -220,9 +219,9 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         Stats.WarmupRespawns += bWarmup ? 1 : 0;
         if (Stats.Respawns <= 3)
         {
-            Log::Info(L"Phoebe: {} respawned{} as {}, configured again ({} item(s), {} in hand, {} emote(s))", GetName().ToStdString(), bWarmup ? L" in the warmup" : L"",
-                BotPawn ? BotPawn->GetName().ToStdString() : L"no pawn", BotInventory ? ItemsToGive.Num() : 0,
-                PickaxeWeapon && Equipped ? reinterpret_cast<UObject*>(PickaxeWeapon)->GetName().ToStdString() : L"nothing",
+            Log::Info(L"Phoebe: {} respawned{} as {}, configured again ({} item(s), {} in hand, {} emote(s))", *GetName(), bWarmup ? L" in the warmup" : L"",
+                BotPawn ? *BotPawn->GetName() : L"no pawn", BotInventory ? ItemsToGive.Num() : 0,
+                PickaxeWeapon && Equipped ? *reinterpret_cast<UObject*>(PickaxeWeapon)->GetName() : L"nothing",
                 FFortAthenaLoadout::HasDances() ? CosmeticLoadoutBC.Dances.Num() : -1);
         }
     }
@@ -243,7 +242,7 @@ void AFortAthenaAIBotController::InitializeInventory()
     AFortInventory* NewInventory = World->SpawnActor<AFortInventory>(AFortInventory::StaticClass(), SpawnInfo);
     if (!NewInventory)
     {
-        Log::Info(L"Phoebe: {} couldn't spawn its inventory", GetName().ToStdString());
+        Log::Info(L"Phoebe: {} couldn't spawn its inventory", *GetName());
         return;
     }
     NewInventory->InventoryType = 0;
@@ -251,146 +250,146 @@ void AFortAthenaAIBotController::InitializeInventory()
 #endif
 }
 
+#if WITH_SERVER_CODE
+// AAIController::BrainComponent.
+static UObject* BrainOf(AActor* Controller)
+{
+    static UProperty* const BrainProperty = AAIController::StaticClass() ? AAIController::StaticClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
+    return BrainProperty && Controller ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Controller) + BrainProperty->GetOffset_ForInternal()) : nullptr;
+}
+
+// UBrainComponent::IsRunning.
+static bool IsBrainRunning(AActor* Controller)
+{
+    UObject* const Brain = BrainOf(Controller);
+    UFunction* const IsRunning = Brain ? Brain->FindFunction(FName(L"IsRunning")) : nullptr;
+    Reflection::FParams Params(IsRunning, true);
+    return IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue");
+}
+
+// The controller's blackboard (UAIBlueprintHelperLibrary::GetBlackboard).
+static UObject* BlackboardOf(AActor* Controller)
+{
+    static UClass* const AIHelperClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIBlueprintHelperLibrary");
+    UObject* const AIHelper = AIHelperClass ? AIHelperClass->GetDefaultObject(false) : nullptr;
+    UFunction* const GetBlackboard = AIHelper ? AIHelper->FindFunction(FName(L"GetBlackboard")) : nullptr;
+    Reflection::FParams BlackboardParams(GetBlackboard, true);
+    return GetBlackboard && BlackboardParams.Set(L"Target", Controller) && BlackboardParams.Call(AIHelper) ? BlackboardParams.Take<UObject*>(L"ReturnValue") : nullptr;
+}
+
+// UBlackboardComponent::GetValueAsVector of the controller's blackboard.
+static FVector BlackboardVector(AActor* Controller, const FName& KeyName)
+{
+    UObject* const Blackboard = BlackboardOf(Controller);
+    UFunction* const GetValueAsVector = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsVector")) : nullptr;
+    Reflection::FParams Params(GetValueAsVector, true);
+    return GetValueAsVector && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? Params.Take<FVector>(L"ReturnValue") : FVector(0.0f, 0.0f, 0.0f);
+}
+
+static bool SetBlackboardVector(AActor* Controller, const FName& KeyName, const FVector& Value)
+{
+    UObject* const Blackboard = BlackboardOf(Controller);
+    UFunction* const SetValueAsVector = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsVector")) : nullptr;
+    Reflection::FParams Params(SetValueAsVector, true);
+    return SetValueAsVector && Params.Set(L"KeyName", KeyName) && Params.Set(L"VectorValue", Value) && Params.Call(Blackboard);
+}
+
+// UBlackboardComponent::GetValueAsBool (1, 0; -1 without the blackboard or the function).
+static int32_t BlackboardBool(UObject* Blackboard, const FName& KeyName)
+{
+    UFunction* const GetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsBool")) : nullptr;
+    Reflection::FParams Params(GetValueAsBool, true);
+    return GetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? (Params.Take<bool>(L"ReturnValue") ? 1 : 0) : -1;
+}
+
+// UBlackboardComponent::GetValueAsEnum (-1 without the blackboard or the function).
+static int32_t BlackboardEnum(UObject* Blackboard, const FName& KeyName)
+{
+    UFunction* const GetValueAsEnum = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsEnum")) : nullptr;
+    Reflection::FParams Params(GetValueAsEnum, true);
+    return GetValueAsEnum && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? static_cast<int32_t>(Params.Take<uint8_t>(L"ReturnValue")) : -1;
+}
+
+static bool SetBlackboardBool(UObject* Blackboard, const FName& KeyName, bool bValue)
+{
+    UFunction* const SetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsBool")) : nullptr;
+    Reflection::FParams Params(SetValueAsBool, true);
+    return SetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Set(L"BoolValue", bValue) && Params.Call(Blackboard);
+}
+
+static bool SetBlackboardFloat(UObject* Blackboard, const FName& KeyName, float Value)
+{
+    UFunction* const SetValueAsFloat = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsFloat")) : nullptr;
+    Reflection::FParams Params(SetValueAsFloat, true);
+    return SetValueAsFloat && Params.Set(L"KeyName", KeyName) && Params.Set(L"FloatValue", Value) && Params.Call(Blackboard);
+}
+
+// A vector key that was never set reads FAISystem::InvalidLocation (FLT_MAX in each component).
+static bool IsUnsetLocation(const FVector& Location)
+{
+    return FMath::Abs(Location.X) > 1.0e30f || FMath::Abs(Location.Y) > 1.0e30f || FMath::Abs(Location.Z) > 1.0e30f
+        || (Location.X == 0.0f && Location.Y == 0.0f && Location.Z == 0.0f);
+}
+
+static const FName& JumpOffBusDestinationKey()
+{
+    static const FName Key(L"AIEvaluator_JumpOffBus_Destination");
+    return Key;
+}
+
+static float HorizontalDistance(const FVector& A, const FVector& B)
+{
+    return FVector(A.X - B.X, A.Y - B.Y, 0.0f).Size();
+}
+
 namespace
 {
-#if WITH_SERVER_CODE
-    // AAIController::BrainComponent.
-    UObject* BrainOf(AActor* Controller)
-    {
-        static UProperty* const BrainProperty = AAIController::StaticClass() ? AAIController::StaticClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
-        return BrainProperty && Controller ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Controller) + BrainProperty->GetOffset_ForInternal()) : nullptr;
-    }
-
-    // UBrainComponent::IsRunning.
-    bool IsBrainRunning(AActor* Controller)
-    {
-        UObject* const Brain = BrainOf(Controller);
-        UFunction* const IsRunning = Brain ? Brain->FindFunction(FName(L"IsRunning")) : nullptr;
-        Reflection::FParams Params(IsRunning, true);
-        return IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue");
-    }
-
-    // The controller's blackboard (UAIBlueprintHelperLibrary::GetBlackboard).
-    UObject* BlackboardOf(AActor* Controller)
-    {
-        static UClass* const AIHelperClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIBlueprintHelperLibrary");
-        UObject* const AIHelper = AIHelperClass ? AIHelperClass->GetDefaultObject(false) : nullptr;
-        UFunction* const GetBlackboard = AIHelper ? AIHelper->FindFunction(FName(L"GetBlackboard")) : nullptr;
-        Reflection::FParams BlackboardParams(GetBlackboard, true);
-        return GetBlackboard && BlackboardParams.Set(L"Target", Controller) && BlackboardParams.Call(AIHelper) ? BlackboardParams.Take<UObject*>(L"ReturnValue") : nullptr;
-    }
-
-    // UBlackboardComponent::GetValueAsVector of the controller's blackboard.
-    FVector BlackboardVector(AActor* Controller, const FName& KeyName)
-    {
-        UObject* const Blackboard = BlackboardOf(Controller);
-        UFunction* const GetValueAsVector = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsVector")) : nullptr;
-        Reflection::FParams Params(GetValueAsVector, true);
-        return GetValueAsVector && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? Params.Take<FVector>(L"ReturnValue") : FVector(0.0f, 0.0f, 0.0f);
-    }
-
-    bool SetBlackboardVector(AActor* Controller, const FName& KeyName, const FVector& Value)
-    {
-        UObject* const Blackboard = BlackboardOf(Controller);
-        UFunction* const SetValueAsVector = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsVector")) : nullptr;
-        Reflection::FParams Params(SetValueAsVector, true);
-        return SetValueAsVector && Params.Set(L"KeyName", KeyName) && Params.Set(L"VectorValue", Value) && Params.Call(Blackboard);
-    }
-
-    // UBlackboardComponent::GetValueAsBool (1, 0; -1 without the blackboard or the function).
-    int32_t BlackboardBool(UObject* Blackboard, const FName& KeyName)
-    {
-        UFunction* const GetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsBool")) : nullptr;
-        Reflection::FParams Params(GetValueAsBool, true);
-        return GetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? (Params.Take<bool>(L"ReturnValue") ? 1 : 0) : -1;
-    }
-
-    // UBlackboardComponent::GetValueAsEnum (-1 without the blackboard or the function).
-    int32_t BlackboardEnum(UObject* Blackboard, const FName& KeyName)
-    {
-        UFunction* const GetValueAsEnum = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsEnum")) : nullptr;
-        Reflection::FParams Params(GetValueAsEnum, true);
-        return GetValueAsEnum && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? static_cast<int32_t>(Params.Take<uint8_t>(L"ReturnValue")) : -1;
-    }
-
-    bool SetBlackboardBool(UObject* Blackboard, const FName& KeyName, bool bValue)
-    {
-        UFunction* const SetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsBool")) : nullptr;
-        Reflection::FParams Params(SetValueAsBool, true);
-        return SetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Set(L"BoolValue", bValue) && Params.Call(Blackboard);
-    }
-
-    bool SetBlackboardFloat(UObject* Blackboard, const FName& KeyName, float Value)
-    {
-        UFunction* const SetValueAsFloat = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsFloat")) : nullptr;
-        Reflection::FParams Params(SetValueAsFloat, true);
-        return SetValueAsFloat && Params.Set(L"KeyName", KeyName) && Params.Set(L"FloatValue", Value) && Params.Call(Blackboard);
-    }
-
-    // A vector key that was never set reads FAISystem::InvalidLocation (FLT_MAX in each component).
-    bool IsUnsetLocation(const FVector& Location)
-    {
-        return FMath::Abs(Location.X) > 1.0e30f || FMath::Abs(Location.Y) > 1.0e30f || FMath::Abs(Location.Z) > 1.0e30f
-            || (Location.X == 0.0f && Location.Y == 0.0f && Location.Z == 0.0f);
-    }
-
-    const FName& JumpOffBusDestinationKey()
-    {
-        static const FName Key(L"AIEvaluator_JumpOffBus_Destination");
-        return Key;
-    }
-
-    float HorizontalDistance(const FVector& A, const FVector& B)
-    {
-        return FVector(A.X - B.X, A.Y - B.Y, 0.0f).Size();
-    }
-
     class EFortCustomMovement
     {
         DefineUnrealEnum(EFortCustomMovement, FortniteGame)
         DefineUEnumValue(Parachuting)
         DefineUEnumValue(Skydiving)
     };
-
-    // MOVE_Custom with the skydive or the glide (11.00: Parachuting 3, Skydiving 4; SurfaceSwimming 10 is custom too).
-    bool IsSkydivingOrGliding(int32_t Mode, int32_t CustomMode)
-    {
-        static const uint8_t Parachuting = EFortCustomMovement::GetParachuting();
-        static const uint8_t Skydiving = EFortCustomMovement::GetSkydiving();
-        return Mode == 6 && CustomMode != Reflection::InvalidEnumValue && (CustomMode == Parachuting || CustomMode == Skydiving);
-    }
-
-    // UNavigationSystemV1::FindPathToLocationSynchronously for the controller's agent (diagnostic): "complete 1234 cm (9
-    // points)", "partial ...", "no path" or "not asked".
-    std::wstring DescribePath(AActor* Controller, const FVector& Start, const FVector& End, UClass* FilterClass)
-    {
-        UClass* const NavSystemClass = UNavigationSystem::StaticClass();
-        UObject* const NavSystemDefault = NavSystemClass ? NavSystemClass->GetDefaultObject(false) : nullptr;
-        UFunction* const FindPath = NavSystemDefault ? NavSystemDefault->FindFunction(FName(L"FindPathToLocationSynchronously")) : nullptr;
-        Reflection::FParams Params(FindPath, true);
-        if (!FindPath || !Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", reinterpret_cast<UObject*>(Controller)) || !Params.Set(L"PathStart", Start)
-            || !Params.Set(L"PathEnd", End) || !Params.Set(L"PathfindingContext", Controller) || !Params.Set(L"FilterClass", FilterClass) || !Params.Call(NavSystemDefault))
-        {
-            return L"not asked";
-        }
-        UObject* const Path = Params.Take<UObject*>(L"ReturnValue");
-        // UNavigationPath's IsValid, IsPartial and GetPathLength.
-        const auto Ask = [Path]<typename T>(const wchar_t* Name, T Default) -> T
-        {
-            UFunction* const Function = Path ? Path->FindFunction(FName(Name)) : nullptr;
-            Reflection::FParams Result(Function, true);
-            return Function && Result.Call(Path) ? Result.Take<T>(L"ReturnValue") : Default;
-        };
-        if (!Path || !Ask(L"IsValid", false))
-        {
-            return Path ? L"no path" : L"no path object";
-        }
-        static UProperty* const PointsProperty = Path->GetClass()->FindPropertyByName(FName(L"PathPoints", FNAME_Find));
-        const int32_t Points = PointsProperty ? PointsProperty->ContainerPtrToValuePtr<TArray<FVector>>(Path)->Num() : -1;
-        return std::format(L"{} {:.0f} cm ({} points)", Ask(L"IsPartial", false) ? L"partial" : L"complete", Ask(L"GetPathLength", -1.0f), Points);
-    }
-#endif
 }
+
+// MOVE_Custom with the skydive or the glide (11.00: Parachuting 3, Skydiving 4; SurfaceSwimming 10 is custom too).
+static bool IsSkydivingOrGliding(int32_t Mode, int32_t CustomMode)
+{
+    static const uint8_t Parachuting = EFortCustomMovement::GetParachuting();
+    static const uint8_t Skydiving = EFortCustomMovement::GetSkydiving();
+    return Mode == 6 && CustomMode != Reflection::InvalidEnumValue && (CustomMode == Parachuting || CustomMode == Skydiving);
+}
+
+// UNavigationSystemV1::FindPathToLocationSynchronously for the controller's agent (diagnostic): "complete 1234 cm (9
+// points)", "partial ...", "no path" or "not asked".
+static FString DescribePath(AActor* Controller, const FVector& Start, const FVector& End, UClass* FilterClass)
+{
+    UClass* const NavSystemClass = UNavigationSystem::StaticClass();
+    UObject* const NavSystemDefault = NavSystemClass ? NavSystemClass->GetDefaultObject(false) : nullptr;
+    UFunction* const FindPath = NavSystemDefault ? NavSystemDefault->FindFunction(FName(L"FindPathToLocationSynchronously")) : nullptr;
+    Reflection::FParams Params(FindPath, true);
+    if (!FindPath || !Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", reinterpret_cast<UObject*>(Controller)) || !Params.Set(L"PathStart", Start)
+        || !Params.Set(L"PathEnd", End) || !Params.Set(L"PathfindingContext", Controller) || !Params.Set(L"FilterClass", FilterClass) || !Params.Call(NavSystemDefault))
+    {
+        return L"not asked";
+    }
+    UObject* const Path = Params.Take<UObject*>(L"ReturnValue");
+    // UNavigationPath's IsValid, IsPartial and GetPathLength.
+    const auto Ask = [Path]<typename T>(const wchar_t* Name, T Default) -> T
+    {
+        UFunction* const Function = Path ? Path->FindFunction(FName(Name)) : nullptr;
+        Reflection::FParams Result(Function, true);
+        return Function && Result.Call(Path) ? Result.Take<T>(L"ReturnValue") : Default;
+    };
+    if (!Path || !Ask(L"IsValid", false))
+    {
+        return Path ? L"no path" : L"no path object";
+    }
+    static UProperty* const PointsProperty = Path->GetClass()->FindPropertyByName(FName(L"PathPoints", FNAME_Find));
+    const int32_t Points = PointsProperty ? PointsProperty->ContainerPtrToValuePtr<TArray<FVector>>(Path)->Num() : -1;
+    return FString::Printf(L"%s %.0f cm (%d points)", Ask(L"IsPartial", false) ? L"partial" : L"complete", Ask(L"GetPathLength", -1.0f), Points);
+}
+#endif
 
 bool AFortAthenaAIBotController::ExitAircraft()
 {
@@ -449,7 +448,7 @@ bool AFortAthenaAIBotController::ExitAircraft()
         const bool bSpotOnNavMesh = !IsUnsetLocation(Destination)
             && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Destination, OnNavMesh, nullptr, FVector(500.0f, 500.0f, 5000.0f));
         Log::Info(L"Phoebe: {} jumps from the bus at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its aircraft, pawn {}, for its spot ({:.0f}, {:.0f}, {:.0f}, {:.0f} m away, {} the navmesh{}); skydive {} (skydiving {}, movement {}/{}), behavior tree {}",
-            GetName().ToStdString(), Location.X, Location.Y, Location.Z, Aircraft ? FVector::Dist(Location, Aircraft->GetTransform().GetLocation()) / 100.0f : -1.0f,
+            *GetName(), Location.X, Location.Y, Location.Z, Aircraft ? FVector::Dist(Location, Aircraft->GetTransform().GetLocation()) / 100.0f : -1.0f,
             BotPawn && reinterpret_cast<AActor*>(BotPawn)->bHidden ? L"hidden" : L"shown", Destination.X, Destination.Y, Destination.Z,
             IsUnsetLocation(Destination) ? -1.0f : HorizontalDistance(Location, Destination) / 100.0f, bSpotOnNavMesh ? L"on" : L"off",
             bSpotKept ? L"" : IsUnsetLocation(Spot) ? L"; the key is unset and Core had no spot" : L"; put back on the key after the exit", bSkydive ? L"begun" : L"not begun",
@@ -536,9 +535,9 @@ void AFortAthenaAIBotController::RestartInAir()
         }
         const FVector Location = reinterpret_cast<AActor*>(FallingPawn)->GetTransform().GetLocation();
         const FVector Dive = BlackboardVector(BotActor, DiveDestinationKey);
-        Log::Info(L"Phoebe: {} left the warmup island in the air: at ({:.0f}, {:.0f}, {:.0f}), skydiving {}, {}, {} warmup item(s) taken, behavior tree {}", Bot->GetName().ToStdString(),
+        Log::Info(L"Phoebe: {} left the warmup island in the air: at ({:.0f}, {:.0f}, {:.0f}), skydiving {}, {}, {} warmup item(s) taken, behavior tree {}", *Bot->GetName(),
             Location.X, Location.Y, Location.Z, AFortPlayerPawnAthena::HasIsSkydiving() && FallingPawn->bIsSkydiving ? L"yes" : L"no",
-            IsUnsetLocation(Dive) ? std::wstring(L"no spot yet") : std::format(L"its spot {:.0f} m away at ({:.0f}, {:.0f}, {:.0f})", HorizontalDistance(Location, Dive) / 100.0f, Dive.X, Dive.Y, Dive.Z),
+            *(IsUnsetLocation(Dive) ? FString(L"no spot yet") : FString::Printf(L"its spot %.0f m away at (%.0f, %.0f, %.0f)", HorizontalDistance(Location, Dive) / 100.0f, Dive.X, Dive.Y, Dive.Z)),
             ItemsTaken, IsBrainRunning(BotActor) ? L"running" : L"stopped");
     }), 1.0f, false);
 #endif
@@ -566,7 +565,7 @@ FVector AFortAthenaAIBotController::EnsureBusDropDestination()
         if (LoggedOwn < 3)
         {
             ++LoggedOwn;
-            Log::Info(L"Phoebe: {} leaves the bus for the spot its JumpOffBus evaluator picked, ({:.0f}, {:.0f}, {:.0f})", GetName().ToStdString(), Current.X, Current.Y, Current.Z);
+            Log::Info(L"Phoebe: {} leaves the bus for the spot its JumpOffBus evaluator picked, ({:.0f}, {:.0f}, {:.0f})", *GetName(), Current.X, Current.Y, Current.Z);
         }
         return Current;
     }
@@ -574,16 +573,16 @@ FVector AFortAthenaAIBotController::EnsureBusDropDestination()
     UFortServerBotManagerAthena* const BotManager = Manager && UFortServerBotManagerAthena::StaticClass() && Manager->IsA(UFortServerBotManagerAthena::StaticClass())
         ? reinterpret_cast<UFortServerBotManagerAthena*>(Manager) : nullptr;
     FVector Spot(0.0f, 0.0f, 0.0f);
-    std::wstring Source = Manager ? L"its bot manager isn't a UFortServerBotManagerAthena" : L"no bot manager";
+    FString Source = Manager ? L"its bot manager isn't a UFortServerBotManagerAthena" : L"no bot manager";
     const bool bPicked = BotManager && BotManager->PickBusDropSpot(Spot, Source);
     const bool bSet = bPicked && SetBlackboardVector(Self, JumpOffBusDestinationKey(), Spot) && !IsUnsetLocation(BlackboardVector(Self, JumpOffBusDestinationKey()));
     static int32_t Logged = 0;
     if (Logged < 3 || !bSet)
     {
         ++Logged;
-        Log::Info(L"Phoebe: {}'s JumpOffBus evaluator left it no spot; Core's backstop {} ({:.0f}, {:.0f}, {:.0f}) on AIEvaluator_JumpOffBus_Destination{} [{}]", GetName().ToStdString(),
-            bPicked ? L"gives it " + Source + L" at" : L"has none (" + Source + L"),", Spot.X, Spot.Y, Spot.Z, bPicked && !bSet ? L", but the blackboard didn't keep it" : L"",
-            BotManager ? BotManager->DescribeBusDropCaches() : std::wstring(L"no bus drop caches"));
+        Log::Info(L"Phoebe: {}'s JumpOffBus evaluator left it no spot; Core's backstop {} ({:.0f}, {:.0f}, {:.0f}) on AIEvaluator_JumpOffBus_Destination{} [{}]", *GetName(),
+            *(bPicked ? L"gives it " + Source + L" at" : L"has none (" + Source + L"),"), Spot.X, Spot.Y, Spot.Z, bPicked && !bSet ? L", but the blackboard didn't keep it" : L"",
+            *(BotManager ? BotManager->DescribeBusDropCaches() : FString(L"no bus drop caches")));
     }
     return bPicked ? Spot : FVector(0.0f, 0.0f, 0.0f);
 #else
@@ -630,12 +629,12 @@ void AFortAthenaAIBotController::TrackFreeFall()
         const int32_t CustomMode = static_cast<int32_t>(Movement->CustomMovementMode);
         if (Mode == 6 && CustomMode == 3 && LastCustomMode != 3)
         {
-            Log::Info(L"Phoebe: {} opens its glider at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot", Bot->GetName().ToStdString(), Location.X, Location.Y, Location.Z,
+            Log::Info(L"Phoebe: {} opens its glider at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot", *Bot->GetName(), Location.X, Location.Y, Location.Z,
                 IsUnsetLocation(Spot) ? -1.0f : HorizontalDistance(Location, Spot) / 100.0f);
         }
         LastCustomMode = Mode == 6 ? CustomMode : -1;
         Log::Info(L"Phoebe: {} {:.0f} s after its jump: at ({:.0f}, {:.0f}, {:.0f}), {:.0f} m from its spot (dive destination {}), {:.0f} m/s across, {:.0f} m/s down; movement {}/{}, Dive status {}, Glide status {}",
-            Bot->GetName().ToStdString(), static_cast<float>(Ticks), Location.X, Location.Y, Location.Z, IsUnsetLocation(Spot) ? -1.0f : HorizontalDistance(Location, Spot) / 100.0f,
+            *Bot->GetName(), static_cast<float>(Ticks), Location.X, Location.Y, Location.Z, IsUnsetLocation(Spot) ? -1.0f : HorizontalDistance(Location, Spot) / 100.0f,
             IsUnsetLocation(Dive) ? L"unset" : HorizontalDistance(Dive, Spot) < 100.0f ? L"the spot" : L"elsewhere", FVector(Velocity.X, Velocity.Y, 0.0f).Size() / 100.0f, -Velocity.Z / 100.0f,
             Mode, CustomMode, BlackboardEnum(Blackboard, DiveStatusKey), BlackboardEnum(Blackboard, GlideStatusKey));
         if (Mode == 1)
@@ -692,12 +691,12 @@ void AFortAthenaAIBotController::LogLootState()
 #if WITH_SERVER_CODE
     AActor* const Self = reinterpret_cast<AActor*>(this);
     UObject* const Blackboard = BlackboardOf(Self);
-    const auto ObjectKey = [Blackboard](const wchar_t* Key) -> std::wstring
+    const auto ObjectKey = [Blackboard](const wchar_t* Key) -> FString
     {
         UFunction* const GetValueAsObject = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsObject")) : nullptr;
         Reflection::FParams Params(GetValueAsObject, true);
         UObject* const Value = GetValueAsObject && Params.Set(L"KeyName", FName(Key)) && Params.Call(Blackboard) ? Params.Take<UObject*>(L"ReturnValue") : nullptr;
-        return Value ? Value->GetName().ToStdString() : std::wstring(L"none");
+        return Value ? Value->GetName() : FString(L"none");
     };
     const auto Enum = [Blackboard](const wchar_t* Key) { return BlackboardEnum(Blackboard, FName(Key)); };
     const FVector LootDestination = BlackboardVector(Self, FName(L"AIEvaluator_Loot_Destination"));
@@ -716,11 +715,11 @@ void AFortAthenaAIBotController::LogLootState()
             Evaluator = !Evaluator && Candidate && Candidate->IsA(LootEvaluatorClass) ? Candidate : Evaluator;
         }
     }
-    const auto EvaluatorObject = [Evaluator](const wchar_t* Name) -> std::wstring
+    const auto EvaluatorObject = [Evaluator](const wchar_t* Name) -> FString
     {
         UProperty* const Property = Evaluator ? Evaluator->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
         UObject* const Value = Property ? *Property->ContainerPtrToValuePtr<UObject*>(Evaluator) : nullptr;
-        return !Property ? std::wstring(L"?") : Value ? Value->GetName().ToStdString() : std::wstring(L"none");
+        return !Property ? FString(L"?") : Value ? Value->GetName() : FString(L"none");
     };
     static UProperty* const ControllerLootActor = StaticClass()->FindPropertyByName(FName(L"CurrentLootActor", FNAME_Find));
     UObject* const LootActor = ControllerLootActor ? *ControllerLootActor->ContainerPtrToValuePtr<UObject*>(this) : nullptr;
@@ -732,14 +731,14 @@ void AFortAthenaAIBotController::LogLootState()
     Log::Info(L"Phoebe: {}'s looting 30 s after the first landing: loot evaluator {} ({} evaluators; CachedServerManager {}, LootingSkillSet {}, CurrentLootActor {}); "
         L"controller CurrentLootActor {}; blackboard Loot_ExecutionStatus {}, Loot_Destination {}, Loot_Object {}, Loot_InteractionExecutionStatus {}, Loot_MovementState {}, "
         L"AlertLevel {}, POINavigation {}, Patrol {}, Storm {}, landed key {}; {} item(s), holding {}",
-        GetName().ToStdString(), Evaluator ? Evaluator->GetName().ToStdString() : std::wstring(L"none"), EvaluatorCount, EvaluatorObject(L"CachedServerManager"),
-        EvaluatorObject(L"LootingSkillSet"), EvaluatorObject(L"CurrentLootActor"), LootActor ? LootActor->GetName().ToStdString() : std::wstring(L"none"),
+        *GetName(), Evaluator ? *Evaluator->GetName() : L"none", EvaluatorCount, *EvaluatorObject(L"CachedServerManager"),
+        *EvaluatorObject(L"LootingSkillSet"), *EvaluatorObject(L"CurrentLootActor"), LootActor ? *LootActor->GetName() : L"none",
         Enum(L"AIEvaluator_Loot_ExecutionStatus"),
-        IsUnsetLocation(LootDestination) ? std::wstring(L"unset") : std::format(L"({:.0f}, {:.0f}, {:.0f})", LootDestination.X, LootDestination.Y, LootDestination.Z),
-        ObjectKey(L"AIEvaluator_Loot_Object"), Enum(L"AIEvaluator_Loot_InteractionExecutionStatus"), Enum(L"AIEvaluator_Loot_MovementState"), Enum(L"AIEvaluator_Global_AlertLevel"),
+        *(IsUnsetLocation(LootDestination) ? FString(L"unset") : FString::Printf(L"(%.0f, %.0f, %.0f)", LootDestination.X, LootDestination.Y, LootDestination.Z)),
+        *ObjectKey(L"AIEvaluator_Loot_Object"), Enum(L"AIEvaluator_Loot_InteractionExecutionStatus"), Enum(L"AIEvaluator_Loot_MovementState"), Enum(L"AIEvaluator_Global_AlertLevel"),
         Enum(L"AIEvaluator_POINavigation_ExecutionStatus"), Enum(L"AIEvaluator_Patrol_ExecutionStatus"), Enum(L"AIEvaluator_Storm_ExecutionStatus"),
         BlackboardBool(Blackboard, FName(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey")), Items,
-        HeldData ? reinterpret_cast<UObject*>(HeldData)->GetName().ToStdString() : std::wstring(L"nothing"));
+        HeldData ? *reinterpret_cast<UObject*>(HeldData)->GetName() : L"nothing");
     // The way BT_Phoebe_Loot's FortAthenaBTTask_BotMoveTo asks for (NavFilter_Phoebe), and with no filter.
     if (BotPawn && !IsUnsetLocation(LootDestination))
     {
@@ -749,10 +748,10 @@ void AFortAthenaAIBotController::LogLootState()
         FVector Projected;
         const bool bStartOn = UNavigationSystem::K2_ProjectPointToNavigation(WorldContext, Start, Projected, nullptr, FVector(0.0f, 0.0f, 0.0f));
         const bool bEndOn = UNavigationSystem::K2_ProjectPointToNavigation(WorldContext, LootDestination, Projected, nullptr, FVector(0.0f, 0.0f, 0.0f));
-        Log::Info(L"Phoebe: {}'s way to its loot, {:.0f} m from ({:.0f}, {:.0f}, {:.0f}): start {} the navmesh, destination {} it; NavFilter_Phoebe {}: {}; no filter: {}; {}", GetName().ToStdString(),
+        Log::Info(L"Phoebe: {}'s way to its loot, {:.0f} m from ({:.0f}, {:.0f}, {:.0f}): start {} the navmesh, destination {} it; NavFilter_Phoebe {}: {}; no filter: {}; {}", *GetName(),
             FVector(LootDestination.X - Start.X, LootDestination.Y - Start.Y, LootDestination.Z - Start.Z).Size() / 100.0f, Start.X, Start.Y, Start.Z, bStartOn ? L"on" : L"off",
-            bEndOn ? L"on" : L"off", PhoebeFilter ? L"loaded" : L"not loaded", PhoebeFilter ? DescribePath(Self, Start, LootDestination, PhoebeFilter) : std::wstring(L"not asked"),
-            DescribePath(Self, Start, LootDestination, nullptr), *UAthenaNavSystem::DescribeNavigationData(GetWorld()));
+            bEndOn ? L"on" : L"off", PhoebeFilter ? L"loaded" : L"not loaded", *(PhoebeFilter ? DescribePath(Self, Start, LootDestination, PhoebeFilter) : FString(L"not asked")),
+            *DescribePath(Self, Start, LootDestination, nullptr), *UAthenaNavSystem::DescribeNavigationData(GetWorld()));
     }
 #endif
 }
@@ -790,7 +789,7 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
         FVector OnNavMesh;
         const bool bOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Location, OnNavMesh, nullptr, FVector(200.0f, 200.0f, 500.0f));
         Log::Info(L"Phoebe: {} landed at ({:.0f}, {:.0f}, {:.0f}, {} the navmesh), {:.0f} m from its spot; as the build left them: jumped key {}, landed key {}, player state landed {}; game phase {}, movement {}/{} as it touches down, behavior tree {}",
-            GetName().ToStdString(), Location.X, Location.Y, Location.Z, bOnNavMesh ? L"on" : L"off", IsUnsetLocation(Destination) ? -1.0f : HorizontalDistance(Location, Destination) / 100.0f,
+            *GetName(), Location.X, Location.Y, Location.Z, bOnNavMesh ? L"on" : L"off", IsUnsetLocation(Destination) ? -1.0f : HorizontalDistance(Location, Destination) / 100.0f,
             Jumped, Landed, bHasStateFlag ? (bStateLanded ? 1 : 0) : -1, BlackboardEnum(Blackboard, GamePhaseKey), TouchdownMode, TouchdownCustomMode,
             IsBrainRunning(Self) ? L"running" : L"stopped");
     }
@@ -867,7 +866,7 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
             }
             if (bLog || bWalked)
             {
-                Log::Info(L"Phoebe: {} half a second after touchdown: movement {}/{} ({}{}), landed key {}, player state landed {}", Bot->GetName().ToStdString(), Mode, CustomMode,
+                Log::Info(L"Phoebe: {} half a second after touchdown: movement {}/{} ({}{}), landed key {}, player state landed {}", *Bot->GetName(), Mode, CustomMode,
                     Mode == 1 ? L"walking" : Mode == 3 ? L"falling" : Mode == 6 ? L"still custom" : L"other", bWalked ? L", set to walking" : L"",
                     BlackboardBool(BlackboardOf(reinterpret_cast<AActor*>(Bot)), LandedKey),
                     LandedState && AFortPlayerStateZone::HasEverSkydivedFromBusAndLanded() ? (LandedState->bHasEverSkydivedFromBusAndLanded ? 1 : 0) : -1);
@@ -877,9 +876,9 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
 #endif
 }
 
+#if WITH_SERVER_CODE
 namespace
 {
-#if WITH_SERVER_CODE
     // FFortBotInventoryInfo (11.00 0x18; 21.40 names the two bytes ItemType and WeaponType).
     struct FFortBotInventoryInfo
     {
@@ -910,91 +909,94 @@ namespace
         DefineUEnumValue(MeleeAny)
         DefineUEnumValue(Harvesting)
     };
+}
 
-    UProperty* SlotItemsProperty()
+static UProperty* SlotItemsProperty()
+{
+    static UProperty* const Property = AFortAthenaAIBotController::StaticClass() ? AFortAthenaAIBotController::StaticClass()->FindPropertyByName(FName(L"SlotItems", FNAME_Find)) : nullptr;
+    return Property && Property->ElementSize == sizeof(FFortBotInventoryInfo) ? Property : nullptr;
+}
+
+static UFortItemDefinition* DefinitionOf(UFortWorldItem* Item)
+{
+    return Item ? static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition) : nullptr;
+}
+
+// The weapon a gadget equips (12.00's AGID_Boss_Tina, TNTina's bow: WID_Boss_Tina), null for other items. A gadget
+// with one takes a slot as that weapon: Epic's bot equip (12.00 0x1516BD0, from UFortAthenaBTService_ManageWeapon)
+// equips a slot's gadget item through its GetWeaponItemDefinition (0x984A10) with the gadget item's guid.
+static const UFortItemDefinition* GadgetWeaponOf(const UFortItemDefinition* Definition)
+{
+    UClass* const GadgetClass = UFortGadgetItemDefinition::StaticClass();
+    if (!Definition || !GadgetClass || !reinterpret_cast<const UObject*>(Definition)->IsA(GadgetClass))
     {
-        static UProperty* const Property = AFortAthenaAIBotController::StaticClass() ? AFortAthenaAIBotController::StaticClass()->FindPropertyByName(FName(L"SlotItems", FNAME_Find)) : nullptr;
-        return Property && Property->ElementSize == sizeof(FFortBotInventoryInfo) ? Property : nullptr;
+        return nullptr;
     }
+    static UFunction* const GetWeaponItemDefinition = GadgetClass->FindFunctionByName(FName(L"GetWeaponItemDefinition", FNAME_Find));
+    Reflection::FParams Params(GetWeaponItemDefinition, true);
+    return GetWeaponItemDefinition && Params.Call(const_cast<UObject*>(reinterpret_cast<const UObject*>(Definition)))
+        ? Params.Take<UFortItemDefinition*>(L"ReturnValue") : nullptr;
+}
 
-    UFortItemDefinition* DefinitionOf(UFortWorldItem* Item)
+// What a slot judges an item by: a gadget's weapon, or the item itself.
+static const UFortItemDefinition* SlotDefinitionOf(const UFortItemDefinition* Definition)
+{
+    const UFortItemDefinition* const Weapon = GadgetWeaponOf(Definition);
+    return Weapon ? Weapon : Definition;
+}
+
+static bool IsHarvestingTool(const UFortItemDefinition* Definition)
+{
+    static UClass* const MeleeClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
+    return Definition && ((MeleeClass && reinterpret_cast<const UObject*>(Definition)->IsA(MeleeClass))
+        || static_cast<uint8_t>(Definition->ItemType) == static_cast<uint8_t>(EFortItemType::GetWeaponHarvest()));
+}
+
+// The weapon type the bot's weapon pick scores a slot by (CL-9562734 0x1096AD0 reads it at +0x11), from the
+// definition's Weapon.* tags, as the build's own lookup does (11.11 0x1DF4490). Tag names compare without case: a name's
+// text has the case it was first registered in.
+static uint8_t WeaponTypeOf(const UFortItemDefinition* Definition)
+{
+    Definition = SlotDefinitionOf(Definition);
+    if (IsHarvestingTool(Definition))
     {
-        return Item ? static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition) : nullptr;
+        return EFortWeaponType::GetHarvesting();
     }
-
-    // The weapon a gadget equips (12.00's AGID_Boss_Tina, TNTina's bow: WID_Boss_Tina), null for other items. A gadget
-    // with one takes a slot as that weapon: Epic's bot equip (12.00 0x1516BD0, from UFortAthenaBTService_ManageWeapon)
-    // equips a slot's gadget item through its GetWeaponItemDefinition (0x984A10) with the gadget item's guid.
-    const UFortItemDefinition* GadgetWeaponOf(const UFortItemDefinition* Definition)
+    const struct
     {
-        UClass* const GadgetClass = UFortGadgetItemDefinition::StaticClass();
-        if (!Definition || !GadgetClass || !reinterpret_cast<const UObject*>(Definition)->IsA(GadgetClass))
+        const wchar_t* Prefix;
+        EFortWeaponType (*Type)();
+    } Rules[] = {
+        { L"Weapon.Ranged.Pistol", &EFortWeaponType::GetPistol },
+        { L"Weapon.Ranged.Shotgun", &EFortWeaponType::GetShotgun },
+        { L"Weapon.Ranged.Assault", &EFortWeaponType::GetRifle },
+        { L"Weapon.Ranged.SMG", &EFortWeaponType::GetSMG },
+        { L"Weapon.Ranged.Sniper", &EFortWeaponType::GetSniper },
+        { L"Weapon.Ranged.Heavy.Grenade_Launcher", &EFortWeaponType::GetGrenadeLauncher },
+        { L"Weapon.Ranged.Heavy.Rocket_Launcher", &EFortWeaponType::GetRocketLauncher },
+        { L"Weapon.Ranged.Crossbow", &EFortWeaponType::GetBow },
+        { L"Weapon.Ranged.Minigun", &EFortWeaponType::GetMinigun },
+        { L"Weapon.Ranged.LMG", &EFortWeaponType::GetLMG },
+        { L"Weapon.Ranged.Biplane", &EFortWeaponType::GetBiplaneGun },
+        { L"Weapon.Ranged", &EFortWeaponType::GetRangedAny },
+        { L"Weapon.Melee", &EFortWeaponType::GetMeleeAny },
+    };
+    const FGameplayTagContainer& Tags = Definition->GameplayTags;
+    for (const auto& Rule : Rules)
+    {
+        for (const FGameplayTag& Tag : Tags.GameplayTags)
         {
-            return nullptr;
-        }
-        static UFunction* const GetWeaponItemDefinition = GadgetClass->FindFunctionByName(FName(L"GetWeaponItemDefinition", FNAME_Find));
-        Reflection::FParams Params(GetWeaponItemDefinition, true);
-        return GetWeaponItemDefinition && Params.Call(const_cast<UObject*>(reinterpret_cast<const UObject*>(Definition)))
-            ? Params.Take<UFortItemDefinition*>(L"ReturnValue") : nullptr;
-    }
-
-    // What a slot judges an item by: a gadget's weapon, or the item itself.
-    const UFortItemDefinition* SlotDefinitionOf(const UFortItemDefinition* Definition)
-    {
-        const UFortItemDefinition* const Weapon = GadgetWeaponOf(Definition);
-        return Weapon ? Weapon : Definition;
-    }
-
-    bool IsHarvestingTool(const UFortItemDefinition* Definition)
-    {
-        static UClass* const MeleeClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
-        return Definition && ((MeleeClass && reinterpret_cast<const UObject*>(Definition)->IsA(MeleeClass))
-            || static_cast<uint8_t>(Definition->ItemType) == static_cast<uint8_t>(EFortItemType::GetWeaponHarvest()));
-    }
-
-    // The weapon type the bot's weapon pick scores a slot by (CL-9562734 0x1096AD0 reads it at +0x11), from the
-    // definition's Weapon.* tags, as the build's own lookup does (11.11 0x1DF4490). Tag names compare without case: a name's
-    // text has the case it was first registered in.
-    uint8_t WeaponTypeOf(const UFortItemDefinition* Definition)
-    {
-        Definition = SlotDefinitionOf(Definition);
-        if (IsHarvestingTool(Definition))
-        {
-            return EFortWeaponType::GetHarvesting();
-        }
-        const struct
-        {
-            const wchar_t* Prefix;
-            EFortWeaponType (*Type)();
-        } Rules[] = {
-            { L"Weapon.Ranged.Pistol", &EFortWeaponType::GetPistol },
-            { L"Weapon.Ranged.Shotgun", &EFortWeaponType::GetShotgun },
-            { L"Weapon.Ranged.Assault", &EFortWeaponType::GetRifle },
-            { L"Weapon.Ranged.SMG", &EFortWeaponType::GetSMG },
-            { L"Weapon.Ranged.Sniper", &EFortWeaponType::GetSniper },
-            { L"Weapon.Ranged.Heavy.Grenade_Launcher", &EFortWeaponType::GetGrenadeLauncher },
-            { L"Weapon.Ranged.Heavy.Rocket_Launcher", &EFortWeaponType::GetRocketLauncher },
-            { L"Weapon.Ranged.Crossbow", &EFortWeaponType::GetBow },
-            { L"Weapon.Ranged.Minigun", &EFortWeaponType::GetMinigun },
-            { L"Weapon.Ranged.LMG", &EFortWeaponType::GetLMG },
-            { L"Weapon.Ranged.Biplane", &EFortWeaponType::GetBiplaneGun },
-            { L"Weapon.Ranged", &EFortWeaponType::GetRangedAny },
-            { L"Weapon.Melee", &EFortWeaponType::GetMeleeAny },
-        };
-        const FGameplayTagContainer& Tags = Definition->GameplayTags;
-        for (const auto& Rule : Rules)
-        {
-            for (const FGameplayTag& Tag : Tags.GameplayTags)
+            if (Tag.TagName.ToString().StartsWith(Rule.Prefix))
             {
-                if (Tag.TagName.ToString().StartsWith(Rule.Prefix))
-                {
-                    return Rule.Type();
-                }
+                return Rule.Type();
             }
         }
-        return EFortWeaponType::GetNone();
     }
+    return EFortWeaponType::GetNone();
+}
 
+namespace
+{
     // FBotSlotDescription (11.00 0x20): what UFortAthenaAIBotInventoryDigestedSkillSet::InventorySlotPreference wants in each
     // slot, best first.
     struct FBotSlotDescription
@@ -1003,89 +1005,89 @@ namespace
         TArray<uint8_t> WeaponPreference;
     };
     static_assert(sizeof(FBotSlotDescription) == 0x20);
+}
 
-    // How much a slot wants an item, 0 the most and 0xFFFFFFFF not at all, as the build ranks them (11.11 0x10C5140): a
-    // weapon's item types stand for the slot's weapon types.
-    uint32_t SlotPreferenceOf(const UObject* SkillSet, int32_t SlotIndex, uint8_t ItemType, uint8_t WeaponType)
+// How much a slot wants an item, 0 the most and 0xFFFFFFFF not at all, as the build ranks them (11.11 0x10C5140): a
+// weapon's item types stand for the slot's weapon types.
+static uint32_t SlotPreferenceOf(const UObject* SkillSet, int32_t SlotIndex, uint8_t ItemType, uint8_t WeaponType)
+{
+    static UClass* const SkillSetClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotInventoryDigestedSkillSet");
+    static UProperty* const Property = SkillSetClass ? SkillSetClass->FindPropertyByName(FName(L"InventorySlotPreference", FNAME_Find)) : nullptr;
+    if (!SkillSet || !Property || Property->ElementSize != sizeof(FBotSlotDescription) || SlotIndex >= Property->ArrayDim)
     {
-        static UClass* const SkillSetClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotInventoryDigestedSkillSet");
-        static UProperty* const Property = SkillSetClass ? SkillSetClass->FindPropertyByName(FName(L"InventorySlotPreference", FNAME_Find)) : nullptr;
-        if (!SkillSet || !Property || Property->ElementSize != sizeof(FBotSlotDescription) || SlotIndex >= Property->ArrayDim)
-        {
-            return UINT32_MAX;
-        }
-        const FBotSlotDescription& Slot = Property->ContainerPtrToValuePtr<FBotSlotDescription>(SkillSet)[SlotIndex];
-        uint32_t Preference = 0;
-        for (const uint8_t Type : Slot.ItemTypePreference)
-        {
-            if (Type == static_cast<uint8_t>(EFortItemType::GetWeapon()) || Type == static_cast<uint8_t>(EFortItemType::GetWeaponMelee())
-                || Type == static_cast<uint8_t>(EFortItemType::GetWeaponRanged()) || Type == static_cast<uint8_t>(EFortItemType::GetWeaponHarvest()))
-            {
-                for (const uint8_t Weapon : Slot.WeaponPreference)
-                {
-                    if (Weapon == WeaponType)
-                    {
-                        return Preference;
-                    }
-                    ++Preference;
-                }
-                continue;
-            }
-            if (Type == ItemType)
-            {
-                return Preference;
-            }
-            ++Preference;
-        }
         return UINT32_MAX;
     }
-
-    // UFortWorldItem's comparison (11.11 slot 0x7F, 0x186E000), then the rarity as the build's loot check breaks a tie:
-    // above 0 when Item is the better one.
-    int32_t CompareItems(UFortWorldItem* Item, UFortWorldItem* Other)
+    const FBotSlotDescription& Slot = Property->ContainerPtrToValuePtr<FBotSlotDescription>(SkillSet)[SlotIndex];
+    uint32_t Preference = 0;
+    for (const uint8_t Type : Slot.ItemTypePreference)
     {
-        const auto RatingOf = [](UFortWorldItem* WorldItem)
+        if (Type == static_cast<uint8_t>(EFortItemType::GetWeapon()) || Type == static_cast<uint8_t>(EFortItemType::GetWeaponMelee())
+            || Type == static_cast<uint8_t>(EFortItemType::GetWeaponRanged()) || Type == static_cast<uint8_t>(EFortItemType::GetWeaponHarvest()))
         {
-            static UFunction* const GetRating = UFortItem::StaticClass()->FindFunctionByName(FName(L"GetRating", FNAME_Find));
-            Reflection::FParams Params(GetRating);
-            return GetRating && Params.Call(reinterpret_cast<UObject*>(WorldItem)) ? Params.Take<int32_t>(L"ReturnValue") : 0;
-        };
-        const bool bConsumable = static_cast<uint8_t>(DefinitionOf(Item)->ItemType) == static_cast<uint8_t>(EFortItemType::GetConsumable());
-        const int32_t Rating = bConsumable ? 0 : RatingOf(Item) - RatingOf(Other);
-        return Rating != 0 ? Rating : static_cast<int32_t>(static_cast<uint8_t>(DefinitionOf(Item)->GetRarity())) - static_cast<int32_t>(static_cast<uint8_t>(DefinitionOf(Other)->GetRarity()));
-    }
-
-    FName AmmoPathOf(const UFortItemDefinition* Definition)
-    {
-        const UFortWeaponItemDefinition* const Weapon = Cast<UFortWeaponItemDefinition>(const_cast<UFortItemDefinition*>(SlotDefinitionOf(Definition)));
-        return Weapon ? reinterpret_cast<const FSoftObjectPtr::FSoftObjectPath*>(&Weapon->AmmoData.ToStringReference())->AssetPathName : FName();
-    }
-
-    uint8_t ItemTypeOf(const UFortItemDefinition* Definition)
-    {
-        return static_cast<uint8_t>(SlotDefinitionOf(Definition)->ItemType);
-    }
-
-    // What goes in a slot: weapons, the consumables among them (11.00's are weapon definitions), the pickaxe and the
-    // gadgets that equip a weapon.
-    bool TakesSlot(const UFortItemDefinition* Definition)
-    {
-        UClass* const WeaponClass = UFortWeaponItemDefinition::StaticClass();
-        return Definition && WeaponClass && (reinterpret_cast<const UObject*>(Definition)->IsA(WeaponClass) || GadgetWeaponOf(Definition));
-    }
-
-    void TossAtFeet(AFortPawn* Pawn, const FFortItemEntry& Entry)
-    {
-        UWorld* const World = Pawn ? Pawn->GetWorld() : nullptr;
-        const FVector Location = Pawn ? Pawn->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
-        if (AFortPickup* const Pickup = World ? AFortPickup::CreatePickup(World, Entry, &Location) : nullptr)
-        {
-            Pickup->PawnWhoDroppedPickup = Pawn;
-            Pickup->TossPickup(Location, Pawn, 0);
+            for (const uint8_t Weapon : Slot.WeaponPreference)
+            {
+                if (Weapon == WeaponType)
+                {
+                    return Preference;
+                }
+                ++Preference;
+            }
+            continue;
         }
+        if (Type == ItemType)
+        {
+            return Preference;
+        }
+        ++Preference;
     }
-#endif
+    return UINT32_MAX;
 }
+
+// UFortWorldItem's comparison (11.11 slot 0x7F, 0x186E000), then the rarity as the build's loot check breaks a tie:
+// above 0 when Item is the better one.
+static int32_t CompareItems(UFortWorldItem* Item, UFortWorldItem* Other)
+{
+    const auto RatingOf = [](UFortWorldItem* WorldItem)
+    {
+        static UFunction* const GetRating = UFortItem::StaticClass()->FindFunctionByName(FName(L"GetRating", FNAME_Find));
+        Reflection::FParams Params(GetRating);
+        return GetRating && Params.Call(reinterpret_cast<UObject*>(WorldItem)) ? Params.Take<int32_t>(L"ReturnValue") : 0;
+    };
+    const bool bConsumable = static_cast<uint8_t>(DefinitionOf(Item)->ItemType) == static_cast<uint8_t>(EFortItemType::GetConsumable());
+    const int32_t Rating = bConsumable ? 0 : RatingOf(Item) - RatingOf(Other);
+    return Rating != 0 ? Rating : static_cast<int32_t>(static_cast<uint8_t>(DefinitionOf(Item)->GetRarity())) - static_cast<int32_t>(static_cast<uint8_t>(DefinitionOf(Other)->GetRarity()));
+}
+
+static FName AmmoPathOf(const UFortItemDefinition* Definition)
+{
+    const UFortWeaponItemDefinition* const Weapon = Cast<UFortWeaponItemDefinition>(const_cast<UFortItemDefinition*>(SlotDefinitionOf(Definition)));
+    return Weapon ? reinterpret_cast<const FSoftObjectPtr::FSoftObjectPath*>(&Weapon->AmmoData.ToStringReference())->AssetPathName : FName();
+}
+
+static uint8_t ItemTypeOf(const UFortItemDefinition* Definition)
+{
+    return static_cast<uint8_t>(SlotDefinitionOf(Definition)->ItemType);
+}
+
+// What goes in a slot: weapons, the consumables among them (11.00's are weapon definitions), the pickaxe and the
+// gadgets that equip a weapon.
+static bool TakesSlot(const UFortItemDefinition* Definition)
+{
+    UClass* const WeaponClass = UFortWeaponItemDefinition::StaticClass();
+    return Definition && WeaponClass && (reinterpret_cast<const UObject*>(Definition)->IsA(WeaponClass) || GadgetWeaponOf(Definition));
+}
+
+static void TossAtFeet(AFortPawn* Pawn, const FFortItemEntry& Entry)
+{
+    UWorld* const World = Pawn ? Pawn->GetWorld() : nullptr;
+    const FVector Location = Pawn ? Pawn->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
+    if (AFortPickup* const Pickup = World ? AFortPickup::CreatePickup(World, Entry, &Location) : nullptr)
+    {
+        Pickup->PawnWhoDroppedPickup = Pawn;
+        Pickup->TossPickup(Location, Pawn, 0);
+    }
+}
+#endif
 
 int32_t AFortAthenaAIBotController::FindSlotFor(UFortWorldItem* Item, bool bAsLootEvaluator) const
 {
@@ -1207,7 +1209,7 @@ void AFortAthenaAIBotController::UpdateSlotItems()
         }
         else
         {
-            std::memset(&Slots[Index], 0, sizeof(FFortBotInventoryInfo));
+            FMemory::Memzero(&Slots[Index], sizeof(FFortBotInventoryInfo));
         }
     }
     for (int32_t Pass = 0; Pass < 2; ++Pass)
@@ -1224,21 +1226,21 @@ void AFortAthenaAIBotController::UpdateSlotItems()
     static int32_t Logged = 0;
     if (Logged < 12)
     {
-        std::wstring Described;
+        FString Described;
         int32_t Taken = 0;
         for (int32_t Index = 0; Index < Property->ArrayDim; ++Index)
         {
             if (Slots[Index].FortItem)
             {
                 ++Taken;
-                Described += std::format(L"{}{}: {} (type {})", Described.empty() ? L"" : L", ", Index, reinterpret_cast<UObject*>(Slots[Index].ItemDefinition)->GetName().ToStdString(),
+                Described += FString::Printf(L"%s%d: %s (type %d)", Described.IsEmpty() ? L"" : L", ", Index, *reinterpret_cast<UObject*>(Slots[Index].ItemDefinition)->GetName(),
                     static_cast<int32_t>(Slots[Index].WeaponType));
             }
         }
         if (Taken > 2)
         {
             ++Logged;
-            Log::Info(L"Phoebe: {}'s slots: {}", GetName().ToStdString(), Described);
+            Log::Info(L"Phoebe: {}'s slots: {}", *GetName(), *Described);
         }
     }
 #endif
@@ -1387,7 +1389,7 @@ bool AFortAthenaAIBotController::SwapForBetterItem(UFortWorldItem* NewItem)
     if (Logged < 20)
     {
         ++Logged;
-        Log::Info(L"Phoebe: {} drops {} ({})", GetName().ToStdString(), reinterpret_cast<UObject*>(DefinitionOf(Out))->GetName().ToStdString(),
+        Log::Info(L"Phoebe: {} drops {} ({})", *GetName(), *reinterpret_cast<UObject*>(DefinitionOf(Out))->GetName(),
             Out == NewItem ? L"the one it picked up: no slot wants it" : L"swapped out for the one it picked up");
     }
     TossAtFeet(BotPawn, *Copy);
@@ -1426,8 +1428,8 @@ bool AFortAthenaAIBotController::RemoveInventoryItem(const FGuid& ItemGuid, int3
     if (Logged < (TakesSlot(Definition) ? 20 : 3))
     {
         ++Logged;
-        Log::Info(L"Phoebe: {} uses {} {} ({} left)", GetName().ToStdString(), Count < 0 ? std::wstring(L"all its") : std::to_wstring(Count),
-            Definition ? reinterpret_cast<UObject*>(Definition)->GetName().ToStdString() : std::wstring(L"None"), Remaining);
+        Log::Info(L"Phoebe: {} uses {} {} ({} left)", *GetName(), *(Count < 0 ? FString(L"all its") : FString::FromInt(Count)),
+            Definition ? *reinterpret_cast<UObject*>(Definition)->GetName() : L"None", Remaining);
     }
     return true;
 #else
@@ -1502,7 +1504,7 @@ void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>&
     Storage.AddZeroed(EntryStruct->GetStructureSize());
     FFortItemEntry* const Copy = reinterpret_cast<FFortItemEntry*>(Storage.GetData());
     int32_t Dropped = 0;
-    std::wstring Described;
+    FString Described;
     for (int32_t Index = 0; Index < Items.Num(); ++Index)
     {
         UFortWorldItem* const Item = Items[Index];
@@ -1528,8 +1530,8 @@ void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>&
             if (++Dropped <= 6)
             {
                 const UFortItemDefinition* const Definition = Copy->ItemDefinition;
-                Described += std::format(L"{}{} {}", Described.empty() ? L"" : L", ", static_cast<int32_t>(Copy->Count),
-                    Definition ? reinterpret_cast<const UObject*>(Definition)->GetName().ToStdString() : std::wstring(L"None"));
+                Described += FString::Printf(L"%s%d %s", Described.IsEmpty() ? L"" : L", ", static_cast<int32_t>(Copy->Count),
+                    *(Definition ? reinterpret_cast<const UObject*>(Definition)->GetName() : FString(L"None")));
             }
         }
         EntryStruct->DestroyStruct(Copy);
@@ -1539,8 +1541,8 @@ void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>&
     {
         ++Logged;
         AActor* const Owner = InInventory->GetOwner();
-        Log::Info(L"Phoebe: {} drops {} of {} item(s) on death: {}", Owner ? Owner->GetName().ToStdString() : std::wstring(L"a bot"), Dropped, Items.Num(),
-            Described.empty() ? std::wstring(L"none") : Described);
+        Log::Info(L"Phoebe: {} drops {} of {} item(s) on death: {}", Owner ? *Owner->GetName() : L"a bot", Dropped, Items.Num(),
+            Described.IsEmpty() ? L"none" : *Described);
     }
 #endif
 }
@@ -1664,12 +1666,9 @@ void AFortAthenaAIBotController::HookConfigureCalls()
 #endif
 }
 
-namespace
+static AFortPlayerStateAthena* AthenaStateOf(AController* Controller)
 {
-    AFortPlayerStateAthena* AthenaStateOf(AController* Controller)
-    {
-        return Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
-    }
+    return Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
 }
 
 DEFINE_FUNCTION(AFortAthenaAIBotController::execOnPossesedPawnDied)
@@ -1823,7 +1822,7 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     TArray<uint8_t> NewDeathInfo;
     const int32_t InfoSize = FDeathInfo::StaticStruct()->GetStructureSize();
     NewDeathInfo.AddUninitialized(InfoSize);
-    std::memcpy(NewDeathInfo.GetData(), Stored, InfoSize);
+    FMemory::Memcpy(NewDeathInfo.GetData(), Stored, InfoSize);
     FDeathInfo& DeathInfo = *reinterpret_cast<FDeathInfo*>(NewDeathInfo.GetData());
 
     // A pawn class that turns these off (12.00's MANG henchmen and bosses) gets no kill feed line and gives its killer no
@@ -1878,7 +1877,7 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     if (FDeathInfo::HasDeathTags() && bHasTags)
     {
         // The store copies the tags into the player state's; this raw copy only points at the pawn's for that copy.
-        std::memcpy(&static_cast<FGameplayTagContainer&>(DeathInfo.DeathTags), &DamageTags, sizeof(FGameplayTagContainer));
+        FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(DeathInfo.DeathTags), &DamageTags, sizeof(FGameplayTagContainer));
     }
     PlayerState->SetDeathInfo(DeathInfo);
 
@@ -1956,8 +1955,8 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
             }
         }));
     }
-    Log::Info(L"Battle Royale bots: {}'s death is stored (cause {}, {}{}{})", PlayerState->GetPlayerName().ToStdString(), static_cast<int32_t>(DeathInfo.DeathCause),
-        KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName().ToStdString() : (Eliminator ? L"eliminated by " + Eliminator->GetName().ToStdString() : std::wstring(L"nobody's elimination")),
+    Log::Info(L"Battle Royale bots: {}'s death is stored (cause {}, {}{}{})", *PlayerState->GetPlayerName(), static_cast<int32_t>(DeathInfo.DeathCause),
+        *(KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName() : (Eliminator ? L"eliminated by " + Eliminator->GetName() : FString(L"nobody's elimination"))),
         bDisplayOnKillFeed ? L"" : L", no kill feed line", bAwardsPoints ? L"" : L", no elimination credit");
 #endif
 }
@@ -2010,7 +2009,7 @@ void AFortAthenaAIBotController::OnPawnKilledByBot(AFortPawn* KilledPawn, bool b
     if (Logged < 3 || !bPosition || !bTime)
     {
         ++Logged;
-        Log::Info(L"Battle Royale bots: {} eliminated {}: DanceOnKill's last kill at ({:.0f}, {:.0f}, {:.0f}){}, {:.1f} s{}", GetName().ToStdString(), KilledPawn->GetName().ToStdString(),
+        Log::Info(L"Battle Royale bots: {} eliminated {}: DanceOnKill's last kill at ({:.0f}, {:.0f}, {:.0f}){}, {:.1f} s{}", *GetName(), *KilledPawn->GetName(),
             KillPosition.X, KillPosition.Y, KillPosition.Z, bPosition ? L"" : L" (not set)", KillTime, bTime ? L"" : L" (not set)");
     }
 #endif
@@ -2067,6 +2066,6 @@ void AFortAthenaAIBotController::LogWarmupSummary(UWorld* World)
     }
     Log::Info(L"Phoebe: the warmup as the bus is boarded: {} bots; {} have had a ranged weapon in hand ({} hold one now, e.g. {}), {} fired one; {} have emotes; "
         L"{} died in the warmup ({} to bots, {} to players), {} respawned there ({} in all); building isn't part of BT_Phoebe_Warmup",
-        Bots, WithRanged, RangedInHand, ExampleWeapon ? ExampleWeapon->GetName().ToStdString() : L"none", Fired, WithEmotes, Stats.WarmupDeaths, Stats.WarmupDeathsByBots, Stats.WarmupDeathsByPlayers, Stats.WarmupRespawns, Stats.Respawns);
+        Bots, WithRanged, RangedInHand, ExampleWeapon ? *ExampleWeapon->GetName() : L"none", Fired, WithEmotes, Stats.WarmupDeaths, Stats.WarmupDeathsByBots, Stats.WarmupDeathsByPlayers, Stats.WarmupRespawns, Stats.Respawns);
 #endif
 }

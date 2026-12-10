@@ -66,9 +66,9 @@ void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout(APawn* BotPaw
     {
         ++Logged;
         UObject* Character = reinterpret_cast<UObject*>(OutLoadout.Character);
-        Log::Info(L"Phoebe: {} gives {} its look ({}): {}{}", GetName().ToStdString(), BotController ? reinterpret_cast<UObject*>(BotController)->GetName().ToStdString() : L"a pawn without a bot controller",
+        Log::Info(L"Phoebe: {} gives {} its look ({}): {}{}", *GetName(), BotController ? *reinterpret_cast<UObject*>(BotController)->GetName() : L"a pawn without a bot controller",
             bLibraryMode ? (bPickedSet ? L"its cosmetic library's set for the spawner's tag" : bLibraryCharacterMissing && bPicked ? L"its cosmetic library's tables aren't installed, a default outfit" : bPicked ? L"picked from its cosmetic library" : L"its cosmetic library picked nothing, its own loadout") : L"its own loadout",
-            Character ? Character->GetName().ToStdString() : L"no character", Customization ? L"" : L" (no CharacterCustomization)");
+            Character ? *Character->GetName() : L"no character", Customization ? L"" : L" (no CharacterCustomization)");
     }
 #endif
 }

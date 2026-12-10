@@ -10,14 +10,14 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 
+#if WITH_SERVER_CODE
+// UBTAuxiliaryNode's OnBecomeRelevant and OnCeaseRelevant in 11.00's UBTService vtable (UFortAthenaBTService_JumpOffBus
+// and _ManageWeapon override the same two).
+static constexpr int32_t OnBecomeRelevantSlot = 82;
+static constexpr int32_t OnCeaseRelevantSlot = 83;
+
 namespace
 {
-#if WITH_SERVER_CODE
-    // UBTAuxiliaryNode's OnBecomeRelevant and OnCeaseRelevant in 11.00's UBTService vtable (UFortAthenaBTService_JumpOffBus
-    // and _ManageWeapon override the same two).
-    constexpr int32_t OnBecomeRelevantSlot = 82;
-    constexpr int32_t OnCeaseRelevantSlot = 83;
-
     // TMulticastDelegate's invocation list entry (FDelegateBase: the instance's allocation and its size in 16-byte units).
     struct FDelegateEntry
     {
@@ -25,18 +25,18 @@ namespace
         int32_t Size;
         int32_t Pad;
     };
-
-    // IDelegateInstance (4.24): GetHandle is slot 6 (returned through a hidden pointer), the destructor slot 7.
-    uint64_t HandleOf(void* Instance)
-    {
-        uint64_t Handle = 0;
-        using FGetHandle = uint64_t* (*)(void*, uint64_t*);
-        FGetHandle const GetHandle = reinterpret_cast<FGetHandle>((*reinterpret_cast<void***>(Instance))[6]);
-        uint64_t* const Result = GetHandle(Instance, &Handle);
-        return Result ? *Result : Handle;
-    }
-#endif
 }
+
+// IDelegateInstance (4.24): GetHandle is slot 6 (returned through a hidden pointer), the destructor slot 7.
+static uint64_t HandleOf(void* Instance)
+{
+    uint64_t Handle = 0;
+    using FGetHandle = uint64_t* (*)(void*, uint64_t*);
+    FGetHandle const GetHandle = reinterpret_cast<FGetHandle>((*reinterpret_cast<void***>(Instance))[6]);
+    uint64_t* const Result = GetHandle(Instance, &Handle);
+    return Result ? *Result : Handle;
+}
+#endif
 
 void UFortAthenaBTService_ManageWeapon::OnCeaseRelevant(UObject* OwnerComp, uint8_t* NodeMemory)
 {
@@ -115,7 +115,7 @@ void UFortAthenaBTService_ManageWeapon::HookVTables()
         return Code[0] == 0x48 && Code[1] == 0x8D && (Code[2] & 0xF8) == 0x88 && Code[2] != 0x8C && *reinterpret_cast<const int32_t*>(Code + 3) == PawnDelegateOffset;
     };
     uintptr_t Removal = Finder::TraceFind(reinterpret_cast<uintptr_t>(Cease), 64, TakesPawnDelegate);
-    // 11.20 (CL-10297577 0x1315870) calls the removal (0x1305000) where 11.01 to 11.11 jump to it.
+    // 11.20 (CL-10297577 0x1315870) calls the removal (0x1305000) where 11.01 to 11.11 jump to it. Finder's results stay std::vector by rule.
     for (const auto& [Site, Target] : Removal ? std::vector<std::pair<uintptr_t, uintptr_t>>() : Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(Cease)))
     {
         Removal = Removal ? Removal : Finder::TraceFind(Target, 64, TakesPawnDelegate);

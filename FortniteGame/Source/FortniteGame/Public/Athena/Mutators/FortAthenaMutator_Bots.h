@@ -2,6 +2,7 @@
 
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyBase.h"
 #include "Containers/Array.h"
+#include "Containers/UnrealString.h"
 #include "Reflection.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -65,7 +66,7 @@ public:
     // OnGameplayMutatorRegistered would; a no-op when there is none or it already has it.
     static void RegisterForcedMutatorWith(class AFortAthenaSpawningPolicyManager* PolicyManager);
     // Core's: what a forced mutator of 11.00+ will spawn, or why it spawns nothing, for the log.
-    std::wstring DescribeSpawningInfos() const;
+    FString DescribeSpawningInfos() const;
 
     // 11.00 (CL-9603448): the two places Phoebe's warmup pause ends (21.40's UAthenaAIServicePlayerBots names), which 11.00
     // keeps without their game mode part (Finder::ResolvePhoebeWarmupUnpauseLive): OnAllBotsSpawned (slot 0x164), which

@@ -7,13 +7,13 @@
 #include "Hooks.h"
 #include "Log.h"
 #include "ReflectionParams.h"
+#include "Containers/Set.h"
+#include "Templates/Tuple.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/UObjectIterator.h"
 
 #include <mutex>
-#include <set>
 #include <string>
-#include <tuple>
 #include <unordered_map>
 
 namespace
@@ -137,10 +137,12 @@ namespace
     {
         const uint8_t Result = MissionQuestValidityOG(This, Quest, Mission, Theater, MissionAlert, bForMissionAlert);
         static std::mutex Mutex;
-        static std::set<std::tuple<UObject*, int32_t, uint8_t>> Logged;
+        static TSet<TTuple<UObject*, int32_t, uint8_t>> Logged;
         const int32_t TileIndex = Mission ? Mission->TileIndex : -1;
         std::lock_guard Lock(Mutex);
-        if (Logged.emplace(Quest, TileIndex, Result).second)
+        bool bAlreadyLogged = false;
+        Logged.Emplace(MakeTuple(Quest, TileIndex, Result), &bAlreadyLogged);
+        if (!bAlreadyLogged)
         {
             const std::wstring Generator = Mission ? Mission->MissionGenerator.ToStringReference().ToString().ToStdString() : L"";
             UObject* Definition = Quest && Quest->IsA(UFortQuestItem::StaticClass()) ? static_cast<UFortQuestItem*>(Quest)->GetQuestDefinition() : nullptr;

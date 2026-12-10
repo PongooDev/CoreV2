@@ -16,8 +16,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
-
-#include <tuple>
+#include "Templates/Tuple.h"
 
 namespace
 {
@@ -318,8 +317,8 @@ void ABuildingTrapDefender::HookNatives()
         return;
     }
     for (const auto& [Function, Native, Name] : {
-             std::tuple{ FindStaticFunction_SupplyDefender(), &execSupplyDefender, L"ABuildingTrapDefender::SupplyDefender" },
-             std::tuple{ FindStaticFunction_TakeWeaponAwayFromDefender(), &execTakeWeaponAwayFromDefender, L"ABuildingTrapDefender::TakeWeaponAwayFromDefender" } })
+             MakeTuple(FindStaticFunction_SupplyDefender(), &execSupplyDefender, L"ABuildingTrapDefender::SupplyDefender"),
+             MakeTuple(FindStaticFunction_TakeWeaponAwayFromDefender(), &execTakeWeaponAwayFromDefender, L"ABuildingTrapDefender::TakeWeaponAwayFromDefender") })
     {
         uint8_t* NativeCall = Function ? Finder::ImplementationCall(Function) : nullptr;
         if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))

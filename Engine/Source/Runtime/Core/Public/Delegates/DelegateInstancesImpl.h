@@ -2,9 +2,9 @@
 
 #include "Delegates/DelegateBase.h"
 #include "Delegates/DelegateInstanceInterface.h"
+#include "Templates/Tuple.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -59,7 +59,7 @@ public:
 
     RetType Execute(ParamTypes... Params) const final
     {
-        return std::apply([&](auto&... Vars) -> RetType { return StaticFuncPtr(Params..., Vars...); }, Payload);
+        return Payload.ApplyAfter(StaticFuncPtr, Params...);
     }
 
     bool ExecuteIfSafe(ParamTypes... Params) const final
@@ -70,7 +70,7 @@ public:
 
 private:
     FFuncPtr StaticFuncPtr;
-    std::tuple<VarTypes...> Payload;
+    TTuple<VarTypes...> Payload;
     FDelegateHandle Handle;
 };
 
@@ -122,7 +122,7 @@ public:
 
     RetType Execute(ParamTypes... Params) const final
     {
-        return std::apply([&](auto&... Vars) -> RetType { return Functor(Params..., Vars...); }, Payload);
+        return Payload.ApplyAfter(Functor, Params...);
     }
 
     bool ExecuteIfSafe(ParamTypes... Params) const final
@@ -134,7 +134,7 @@ public:
 private:
     // Mutable, as Epic's: a mutable lambda can be bound and executed through the const Execute.
     mutable std::remove_const_t<FunctorType> Functor;
-    std::tuple<VarTypes...> Payload;
+    TTuple<VarTypes...> Payload;
     FDelegateHandle Handle;
 };
 
@@ -190,7 +190,7 @@ public:
     RetType Execute(ParamTypes... Params) const final
     {
         const FUserObjectPtr ActualUserObject = UserObject.Get();
-        return std::apply([&](auto&... Vars) -> RetType { return (ActualUserObject->*MethodPtr)(Params..., Vars...); }, Payload);
+        return Payload.ApplyAfter([ActualUserObject, this](auto&&... Args) -> RetType { return (ActualUserObject->*MethodPtr)(std::forward<decltype(Args)>(Args)...); }, Params...);
     }
 
     bool ExecuteIfSafe(ParamTypes... Params) const final
@@ -206,6 +206,6 @@ public:
 private:
     TWeakObjectPtr<std::remove_const_t<UserClass>> UserObject;
     FMethodPtr MethodPtr;
-    std::tuple<VarTypes...> Payload;
+    TTuple<VarTypes...> Payload;
     FDelegateHandle Handle;
 };

@@ -18,6 +18,7 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "Templates/Tuple.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
 
@@ -183,8 +184,8 @@ void AFortObjectiveBase::HookVTables()
     UObject* ObjectiveDefault = StaticClass()->GetDefaultObject(false);
     void** ObjectiveVTable = ObjectiveDefault ? *reinterpret_cast<void***>(ObjectiveDefault) : nullptr;
     for (const auto& [Function, Implementation, Name] : {
-             std::tuple{ StaticFunction_StartPlayingObjective(), reinterpret_cast<void*>(&StartPlayingObjectiveHK), L"AFortObjectiveBase::StartPlayingObjective" },
-             std::tuple{ StaticFunction_StopObjective(), reinterpret_cast<void*>(&StopObjectiveHK), L"AFortObjectiveBase::StopObjective" },
+             MakeTuple(StaticFunction_StartPlayingObjective(), reinterpret_cast<void*>(&StartPlayingObjectiveHK), L"AFortObjectiveBase::StartPlayingObjective"),
+             MakeTuple(StaticFunction_StopObjective(), reinterpret_cast<void*>(&StopObjectiveHK), L"AFortObjectiveBase::StopObjective"),
          })
     {
         const int32_t Index = Finder::ImplementationIndex(Function);

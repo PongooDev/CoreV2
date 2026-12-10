@@ -28,6 +28,7 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Templates/Tuple.h"
 
 IFortInventoryOwnerInterface* AFortAIPawn::GetInventoryOwner()
 {
@@ -441,8 +442,8 @@ DEFINE_FUNCTION(AFortAIPawn::execGiveAmmo)
 void AFortAIPawn::HookNatives()
 {
 #if WITH_SERVER_CODE
-    for (const auto& [Function, Name, Body] : { std::tuple{ FindStaticFunction_RegisterAdditionalGameplayModifiers(), L"AFortAIPawn::RegisterAdditionalGameplayModifiers", reinterpret_cast<void*>(&RegisterAdditionalGameplayModifiersCall) },
-             std::tuple{ FindStaticFunction_SetDisplayName(), L"AFortAIPawn::SetDisplayName", reinterpret_cast<void*>(&SetDisplayNameCall) } })
+    for (const auto& [Function, Name, Body] : { MakeTuple(FindStaticFunction_RegisterAdditionalGameplayModifiers(), L"AFortAIPawn::RegisterAdditionalGameplayModifiers", reinterpret_cast<void*>(&RegisterAdditionalGameplayModifiersCall)),
+             MakeTuple(FindStaticFunction_SetDisplayName(), L"AFortAIPawn::SetDisplayName", reinterpret_cast<void*>(&SetDisplayNameCall)) })
     {
         uint8_t* const Call = Function && (Natives::FFrame_Step || Finder::ResolveScriptFrame()) ? Finder::ImplementationCall(Function) : nullptr;
         if (Call && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))

@@ -77,9 +77,7 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
-
-// std::tuple: the restoration tables' entries (Core has no TTuple yet).
-#include <tuple>
+#include "Templates/Tuple.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCheats, Log, All);
 
@@ -7899,44 +7897,44 @@ void UFortCheatManager::HookNatives()
     }
 
     for (const auto& [Function, Native, Name] : {
-             std::tuple{ FindStaticFunction_GiveWeapon(), &execGiveWeapon, L"UFortCheatManager::GiveWeapon" },
-             std::tuple{ FindStaticFunction_GiveAmmo(), &execGiveAmmo, L"UFortCheatManager::GiveAmmo" },
-             std::tuple{ FindStaticFunction_GiveTrap(), &execGiveTrap, L"UFortCheatManager::GiveTrap" },
-             std::tuple{ FindStaticFunction_GiveGadget(), &execGiveGadget, L"UFortCheatManager::GiveGadget" },
-             std::tuple{ FindStaticFunction_GiveGadgets(), &execGiveGadgets, L"UFortCheatManager::GiveGadgets" },
-             std::tuple{ FindStaticFunction_GiveSpecificItem(), &execGiveSpecificItem, L"UFortCheatManager::GiveSpecificItem" },
-             std::tuple{ FindStaticFunction_GiveResources(), &execGiveResources, L"UFortCheatManager::GiveResources" },
-             std::tuple{ FindStaticFunction_GiveWood(), &execGiveWood, L"UFortCheatManager::GiveWood" },
-             std::tuple{ FindStaticFunction_GiveStone(), &execGiveStone, L"UFortCheatManager::GiveStone" },
-             std::tuple{ FindStaticFunction_GiveMetal(), &execGiveMetal, L"UFortCheatManager::GiveMetal" },
-             std::tuple{ FindStaticFunction_GiveWeapons(), &execGiveWeapons, L"UFortCheatManager::GiveWeapons" },
-             std::tuple{ FindStaticFunction_GiveAllMelee(), &execGiveAllMelee, L"UFortCheatManager::GiveAllMelee" },
-             std::tuple{ FindStaticFunction_GiveAllPistols(), &execGiveAllPistols, L"UFortCheatManager::GiveAllPistols" },
-             std::tuple{ FindStaticFunction_GiveAllRifles(), &execGiveAllRifles, L"UFortCheatManager::GiveAllRifles" },
-             std::tuple{ FindStaticFunction_GiveAllShotguns(), &execGiveAllShotguns, L"UFortCheatManager::GiveAllShotguns" },
-             std::tuple{ FindStaticFunction_GiveAllWeapons(), &execGiveAllWeapons, L"UFortCheatManager::GiveAllWeapons" },
-             std::tuple{ FindStaticFunction_GiveAllTraps(), &execGiveAllTraps, L"UFortCheatManager::GiveAllTraps" },
-             std::tuple{ FindStaticFunction_GiveAllConsumables(), &execGiveAllConsumables, L"UFortCheatManager::GiveAllConsumables" },
-             std::tuple{ FindStaticFunction_GiveAllIngredients(), &execGiveAllIngredients, L"UFortCheatManager::GiveAllIngredients" },
-             std::tuple{ FindStaticFunction_GiveUsefulThings(), &execGiveUsefulThings, L"UFortCheatManager::GiveUsefulThings" },
-             std::tuple{ FindStaticFunction_GiveCheatInventory(), &execGiveCheatInventory, L"UFortCheatManager::GiveCheatInventory" },
-             std::tuple{ FindStaticFunction_WannaGun(), &execWannaGun, L"UFortCheatManager::WannaGun" },
-             std::tuple{ FindStaticFunction_TeleportToLocation(), &execTeleportToLocation, L"UFortCheatManager::TeleportToLocation" },
-             std::tuple{ FindStaticFunction_SetSafeZoneLocationToPlayer(), &execSetSafeZoneLocationToPlayer, L"UFortCheatManager::SetSafeZoneLocationToPlayer" },
-             std::tuple{ FindStaticFunction_SetSafeZoneRadius(), &execSetSafeZoneRadius, L"UFortCheatManager::SetSafeZoneRadius" },
-             std::tuple{ FindStaticFunction_RespawnPlayerServer(), &execRespawnPlayerServer, L"UFortCheatManager::RespawnPlayerServer" },
-             std::tuple{ FindStaticFunction_TestInfJumps(), &execTestInfJumps, L"UFortCheatManager::TestInfJumps" },
-             std::tuple{ FindStaticFunction_GiveBluGlo(), &execGiveBluGlo, L"UFortCheatManager::GiveBluGlo" },
-             std::tuple{ FindStaticFunction_SpawnAIGroup(), &execSpawnAIGroup, L"UFortCheatManager::SpawnAIGroup" },
-             std::tuple{ FindStaticFunction_SpawnAIGroupFromExternalSpawner(), &execSpawnAIGroupFromExternalSpawner, L"UFortCheatManager::SpawnAIGroupFromExternalSpawner" },
-             std::tuple{ FindStaticFunction_SendMissionEvent(), &execSendMissionEvent, L"UFortCheatManager::SendMissionEvent" },
-             std::tuple{ FindStaticFunction_LoadMission(), &execLoadMission, L"UFortCheatManager::LoadMission" },
-             std::tuple{ FindStaticFunction_TeleportToMissionActor(), &execTeleportToMissionActor, L"UFortCheatManager::TeleportToMissionActor" },
-             std::tuple{ FindStaticFunction_DumpAllActiveMissions(), &execDumpAllActiveMissions, L"UFortCheatManager::DumpAllActiveMissions" },
-             std::tuple{ FindStaticFunction_SimulateLoot(), &execSimulateLoot, L"UFortCheatManager::SimulateLoot" },
-             std::tuple{ FindStaticFunction_ToggleInvincibleCornerstones(), &execToggleInvincibleCornerstones, L"UFortCheatManager::ToggleInvincibleCornerstones" },
-             std::tuple{ FindStaticFunction_SetCapturePercentage(), &execSetCapturePercentage, L"UFortCheatManager::SetCapturePercentage" },
-             std::tuple{ FindStaticFunction_CountPlayerBuiltBuildingActors(), &execCountPlayerBuiltBuildingActors, L"UFortCheatManager::CountPlayerBuiltBuildingActors" },
+             MakeTuple(FindStaticFunction_GiveWeapon(), &execGiveWeapon, L"UFortCheatManager::GiveWeapon"),
+             MakeTuple(FindStaticFunction_GiveAmmo(), &execGiveAmmo, L"UFortCheatManager::GiveAmmo"),
+             MakeTuple(FindStaticFunction_GiveTrap(), &execGiveTrap, L"UFortCheatManager::GiveTrap"),
+             MakeTuple(FindStaticFunction_GiveGadget(), &execGiveGadget, L"UFortCheatManager::GiveGadget"),
+             MakeTuple(FindStaticFunction_GiveGadgets(), &execGiveGadgets, L"UFortCheatManager::GiveGadgets"),
+             MakeTuple(FindStaticFunction_GiveSpecificItem(), &execGiveSpecificItem, L"UFortCheatManager::GiveSpecificItem"),
+             MakeTuple(FindStaticFunction_GiveResources(), &execGiveResources, L"UFortCheatManager::GiveResources"),
+             MakeTuple(FindStaticFunction_GiveWood(), &execGiveWood, L"UFortCheatManager::GiveWood"),
+             MakeTuple(FindStaticFunction_GiveStone(), &execGiveStone, L"UFortCheatManager::GiveStone"),
+             MakeTuple(FindStaticFunction_GiveMetal(), &execGiveMetal, L"UFortCheatManager::GiveMetal"),
+             MakeTuple(FindStaticFunction_GiveWeapons(), &execGiveWeapons, L"UFortCheatManager::GiveWeapons"),
+             MakeTuple(FindStaticFunction_GiveAllMelee(), &execGiveAllMelee, L"UFortCheatManager::GiveAllMelee"),
+             MakeTuple(FindStaticFunction_GiveAllPistols(), &execGiveAllPistols, L"UFortCheatManager::GiveAllPistols"),
+             MakeTuple(FindStaticFunction_GiveAllRifles(), &execGiveAllRifles, L"UFortCheatManager::GiveAllRifles"),
+             MakeTuple(FindStaticFunction_GiveAllShotguns(), &execGiveAllShotguns, L"UFortCheatManager::GiveAllShotguns"),
+             MakeTuple(FindStaticFunction_GiveAllWeapons(), &execGiveAllWeapons, L"UFortCheatManager::GiveAllWeapons"),
+             MakeTuple(FindStaticFunction_GiveAllTraps(), &execGiveAllTraps, L"UFortCheatManager::GiveAllTraps"),
+             MakeTuple(FindStaticFunction_GiveAllConsumables(), &execGiveAllConsumables, L"UFortCheatManager::GiveAllConsumables"),
+             MakeTuple(FindStaticFunction_GiveAllIngredients(), &execGiveAllIngredients, L"UFortCheatManager::GiveAllIngredients"),
+             MakeTuple(FindStaticFunction_GiveUsefulThings(), &execGiveUsefulThings, L"UFortCheatManager::GiveUsefulThings"),
+             MakeTuple(FindStaticFunction_GiveCheatInventory(), &execGiveCheatInventory, L"UFortCheatManager::GiveCheatInventory"),
+             MakeTuple(FindStaticFunction_WannaGun(), &execWannaGun, L"UFortCheatManager::WannaGun"),
+             MakeTuple(FindStaticFunction_TeleportToLocation(), &execTeleportToLocation, L"UFortCheatManager::TeleportToLocation"),
+             MakeTuple(FindStaticFunction_SetSafeZoneLocationToPlayer(), &execSetSafeZoneLocationToPlayer, L"UFortCheatManager::SetSafeZoneLocationToPlayer"),
+             MakeTuple(FindStaticFunction_SetSafeZoneRadius(), &execSetSafeZoneRadius, L"UFortCheatManager::SetSafeZoneRadius"),
+             MakeTuple(FindStaticFunction_RespawnPlayerServer(), &execRespawnPlayerServer, L"UFortCheatManager::RespawnPlayerServer"),
+             MakeTuple(FindStaticFunction_TestInfJumps(), &execTestInfJumps, L"UFortCheatManager::TestInfJumps"),
+             MakeTuple(FindStaticFunction_GiveBluGlo(), &execGiveBluGlo, L"UFortCheatManager::GiveBluGlo"),
+             MakeTuple(FindStaticFunction_SpawnAIGroup(), &execSpawnAIGroup, L"UFortCheatManager::SpawnAIGroup"),
+             MakeTuple(FindStaticFunction_SpawnAIGroupFromExternalSpawner(), &execSpawnAIGroupFromExternalSpawner, L"UFortCheatManager::SpawnAIGroupFromExternalSpawner"),
+             MakeTuple(FindStaticFunction_SendMissionEvent(), &execSendMissionEvent, L"UFortCheatManager::SendMissionEvent"),
+             MakeTuple(FindStaticFunction_LoadMission(), &execLoadMission, L"UFortCheatManager::LoadMission"),
+             MakeTuple(FindStaticFunction_TeleportToMissionActor(), &execTeleportToMissionActor, L"UFortCheatManager::TeleportToMissionActor"),
+             MakeTuple(FindStaticFunction_DumpAllActiveMissions(), &execDumpAllActiveMissions, L"UFortCheatManager::DumpAllActiveMissions"),
+             MakeTuple(FindStaticFunction_SimulateLoot(), &execSimulateLoot, L"UFortCheatManager::SimulateLoot"),
+             MakeTuple(FindStaticFunction_ToggleInvincibleCornerstones(), &execToggleInvincibleCornerstones, L"UFortCheatManager::ToggleInvincibleCornerstones"),
+             MakeTuple(FindStaticFunction_SetCapturePercentage(), &execSetCapturePercentage, L"UFortCheatManager::SetCapturePercentage"),
+             MakeTuple(FindStaticFunction_CountPlayerBuiltBuildingActors(), &execCountPlayerBuiltBuildingActors, L"UFortCheatManager::CountPlayerBuiltBuildingActors"),
          })
     {
         if (Function)
@@ -7950,16 +7948,16 @@ void UFortCheatManager::HookNatives()
     // shared empty function (4.2 0x1105C30 -> 0x4D4750; 4.1's reach 0xF1B070 and 0xF2BF80). Only a build whose exec does
     // that runs Core's body.
     for (const auto& [Function, Native, Name] : {
-             std::tuple{ FindStaticFunction_BuildFree(), &execBuildFree, L"UFortCheatManager::BuildFree" },
-             std::tuple{ FindStaticFunction_GiveAthenaFullKit(), &execGiveAthenaFullKit, L"UFortCheatManager::GiveAthenaFullKit" },
+             MakeTuple(FindStaticFunction_BuildFree(), &execBuildFree, L"UFortCheatManager::BuildFree"),
+             MakeTuple(FindStaticFunction_GiveAthenaFullKit(), &execGiveAthenaFullKit, L"UFortCheatManager::GiveAthenaFullKit"),
              // CraftFree (4.1 0xF1E390) too.
-             std::tuple{ FindStaticFunction_CraftFree(), &execCraftFree, L"UFortCheatManager::CraftFree" },
+             MakeTuple(FindStaticFunction_CraftFree(), &execCraftFree, L"UFortCheatManager::CraftFree"),
              // ListSpawnGroups (4.1 0xF35AC0) too.
-             std::tuple{ FindStaticFunction_ListSpawnGroups(), &execListSpawnGroups, L"UFortCheatManager::ListSpawnGroups" },
+             MakeTuple(FindStaticFunction_ListSpawnGroups(), &execListSpawnGroups, L"UFortCheatManager::ListSpawnGroups"),
              // ToggleInfiniteStamina (4.1 0xF4E710) too: 4.4.2's exec (0x117E1A0) jumps to the moved empty function.
-             std::tuple{ FindStaticFunction_ToggleInfiniteStamina(), &execToggleInfiniteStamina, L"UFortCheatManager::ToggleInfiniteStamina" },
+             MakeTuple(FindStaticFunction_ToggleInfiniteStamina(), &execToggleInfiniteStamina, L"UFortCheatManager::ToggleInfiniteStamina"),
              // MakeBuildingActorsGod (4.1 0xF36C40) too.
-             std::tuple{ FindStaticFunction_MakeBuildingActorsGod(), &execMakeBuildingActorsGod, L"UFortCheatManager::MakeBuildingActorsGod" },
+             MakeTuple(FindStaticFunction_MakeBuildingActorsGod(), &execMakeBuildingActorsGod, L"UFortCheatManager::MakeBuildingActorsGod"),
          })
     {
         if (ExecJumpsToStub(Function))

@@ -37,9 +37,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
-
-// std::tuple: the restoration table's entries (Core has no TTuple yet).
-#include <tuple>
+#include "Templates/Tuple.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
@@ -926,10 +924,10 @@ void AFortPlayerControllerAthena::ServerRespondToAbandonMatch_ImplementationHK(A
 void AFortPlayerControllerAthena::HookPlayerStateRpcVTables()
 {
 #if WITH_SERVER_CODE
-    const std::tuple<UFunction*, bool, void*, const wchar_t*> Restorations[] = {
-        { FindStaticFunction_ServerSendSquadFriend(), AFortPlayerStateAthena::HasFriendsInSquad(), reinterpret_cast<void*>(&ServerSendSquadFriend_ImplementationHK), L"AFortPlayerControllerAthena::ServerSendSquadFriend_Implementation" },
-        { FindStaticFunction_ServerEnableAnonymousMode(), AFortPlayerStateAthena::HasUsingAnonymousMode(), reinterpret_cast<void*>(&ServerEnableAnonymousMode_ImplementationHK), L"AFortPlayerControllerAthena::ServerEnableAnonymousMode_Implementation" },
-        { FindStaticFunction_ServerRespondToAbandonMatch(), AFortPlayerStateAthena::HasMatchAbandonState(), reinterpret_cast<void*>(&ServerRespondToAbandonMatch_ImplementationHK), L"AFortPlayerControllerAthena::ServerRespondToAbandonMatch_Implementation" },
+    const TTuple<UFunction*, bool, void*, const wchar_t*> Restorations[] = {
+        MakeTuple(FindStaticFunction_ServerSendSquadFriend(), AFortPlayerStateAthena::HasFriendsInSquad(), reinterpret_cast<void*>(&ServerSendSquadFriend_ImplementationHK), L"AFortPlayerControllerAthena::ServerSendSquadFriend_Implementation"),
+        MakeTuple(FindStaticFunction_ServerEnableAnonymousMode(), AFortPlayerStateAthena::HasUsingAnonymousMode(), reinterpret_cast<void*>(&ServerEnableAnonymousMode_ImplementationHK), L"AFortPlayerControllerAthena::ServerEnableAnonymousMode_Implementation"),
+        MakeTuple(FindStaticFunction_ServerRespondToAbandonMatch(), AFortPlayerStateAthena::HasMatchAbandonState(), reinterpret_cast<void*>(&ServerRespondToAbandonMatch_ImplementationHK), L"AFortPlayerControllerAthena::ServerRespondToAbandonMatch_Implementation"),
     };
 
     for (const auto& [Function, bMembers, Implementation, Name] : Restorations)

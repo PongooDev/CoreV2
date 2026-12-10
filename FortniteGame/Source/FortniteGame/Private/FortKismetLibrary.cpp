@@ -38,6 +38,7 @@
 #include <vector>
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+#include "Templates/Tuple.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortKismetLibrary, Log, All);
 
@@ -1245,17 +1246,17 @@ void UFortKismetLibrary::HookNatives()
 #endif
 
     for (const auto& [Function, Native, Name] : {
-             std::tuple{ StaticFunction_GetAIDirector(), &execGetAIDirector, L"UFortKismetLibrary::GetAIDirector" },
-             std::tuple{ StaticFunction_GetAIGoalManager(), &execGetAIGoalManager, L"UFortKismetLibrary::GetAIGoalManager" },
-             std::tuple{ StaticFunction_GiveItemToInventoryOwner(), &execGiveItemToInventoryOwner, L"UFortKismetLibrary::GiveItemToInventoryOwner" },
-             std::tuple{ StaticFunction_K2_GiveItemToPlayer(), &execK2_GiveItemToPlayer, L"UFortKismetLibrary::K2_GiveItemToPlayer" },
-             std::tuple{ StaticFunction_K2_GiveItemToAllPlayers(), &execK2_GiveItemToAllPlayers, L"UFortKismetLibrary::K2_GiveItemToAllPlayers" },
-             std::tuple{ StaticFunction_K2_RemoveItemFromPlayer(), &execK2_RemoveItemFromPlayer, L"UFortKismetLibrary::K2_RemoveItemFromPlayer" },
+             MakeTuple(StaticFunction_GetAIDirector(), &execGetAIDirector, L"UFortKismetLibrary::GetAIDirector"),
+             MakeTuple(StaticFunction_GetAIGoalManager(), &execGetAIGoalManager, L"UFortKismetLibrary::GetAIGoalManager"),
+             MakeTuple(StaticFunction_GiveItemToInventoryOwner(), &execGiveItemToInventoryOwner, L"UFortKismetLibrary::GiveItemToInventoryOwner"),
+             MakeTuple(StaticFunction_K2_GiveItemToPlayer(), &execK2_GiveItemToPlayer, L"UFortKismetLibrary::K2_GiveItemToPlayer"),
+             MakeTuple(StaticFunction_K2_GiveItemToAllPlayers(), &execK2_GiveItemToAllPlayers, L"UFortKismetLibrary::K2_GiveItemToAllPlayers"),
+             MakeTuple(StaticFunction_K2_RemoveItemFromPlayer(), &execK2_RemoveItemFromPlayer, L"UFortKismetLibrary::K2_RemoveItemFromPlayer"),
              // From 5.40 (CL-4352937) only; older builds have no such UFunction.
-             std::tuple{ FindStaticFunction_K2_RemoveItemFromPlayerByGuid(), &execK2_RemoveItemFromPlayerByGuid, L"UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid" },
+             MakeTuple(FindStaticFunction_K2_RemoveItemFromPlayerByGuid(), &execK2_RemoveItemFromPlayerByGuid, L"UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid"),
              // From 7.30 only.
-             std::tuple{ FindStaticFunction_K2_RemoveFortItemFromPlayer(), &execK2_RemoveFortItemFromPlayer, L"UFortKismetLibrary::K2_RemoveFortItemFromPlayer" },
-             std::tuple{ StaticFunction_K2_RemoveItemFromAllPlayers(), &execK2_RemoveItemFromAllPlayers, L"UFortKismetLibrary::K2_RemoveItemFromAllPlayers" } })
+             MakeTuple(FindStaticFunction_K2_RemoveFortItemFromPlayer(), &execK2_RemoveFortItemFromPlayer, L"UFortKismetLibrary::K2_RemoveFortItemFromPlayer"),
+             MakeTuple(StaticFunction_K2_RemoveItemFromAllPlayers(), &execK2_RemoveItemFromAllPlayers, L"UFortKismetLibrary::K2_RemoveItemFromAllPlayers") })
     {
         if (Function)
         {

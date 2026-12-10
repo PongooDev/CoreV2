@@ -31,9 +31,9 @@
 #include "Templates/Casts.h"
 #include "UObject/UObjectIterator.h"
 #include "Weapons/FortWeapon.h"
+#include "Templates/Tuple.h"
 
 #include <cstring>
-#include <tuple>
 
 // 1.8.1 (CL-3729133) strips AFortPlayerController's six building RPC bodies: ServerCreate/Edit/BeginEditing/EndEditing/
 // Repair/UpgradeBuildingActor_Implementation (slots 0x1EF-0x1FA) all hold the shared empty function, so the client's
@@ -172,16 +172,16 @@ void AFortPlayerController::HookBuildingVTables()
 {
     UObject* PlayerControllerDefault = StaticClass()->GetDefaultObject(false);
     void** PlayerControllerVTable = PlayerControllerDefault ? *reinterpret_cast<void***>(PlayerControllerDefault) : nullptr;
-    const std::tuple<UFunction*, void*, const wchar_t*> Restorations[] = {
-        { StaticFunction_ServerCreateBuildingActor(), FCreateBuildingActorData::StaticStruct()
+    const TTuple<UFunction*, void*, const wchar_t*> Restorations[] = {
+        MakeTuple(StaticFunction_ServerCreateBuildingActor(), FCreateBuildingActorData::StaticStruct()
             ? reinterpret_cast<void*>(static_cast<void (*)(AFortPlayerController*, const FCreateBuildingActorData&)>(&ServerCreateBuildingActor_ImplementationHK))
             : reinterpret_cast<void*>(static_cast<void (*)(AFortPlayerController*, const FBuildingClassData&, const FVector&, const FRotator&, bool)>(&ServerCreateBuildingActor_ImplementationHK)),
-            L"AFortPlayerController::ServerCreateBuildingActor_Implementation" },
-        { StaticFunction_ServerEditBuildingActor(), reinterpret_cast<void*>(&ServerEditBuildingActor_ImplementationHK), L"AFortPlayerController::ServerEditBuildingActor_Implementation" },
-        { StaticFunction_ServerBeginEditingBuildingActor(), reinterpret_cast<void*>(&ServerBeginEditingBuildingActor_ImplementationHK), L"AFortPlayerController::ServerBeginEditingBuildingActor_Implementation" },
-        { StaticFunction_ServerEndEditingBuildingActor(), reinterpret_cast<void*>(&ServerEndEditingBuildingActor_ImplementationHK), L"AFortPlayerController::ServerEndEditingBuildingActor_Implementation" },
-        { StaticFunction_ServerRepairBuildingActor(), reinterpret_cast<void*>(&ServerRepairBuildingActor_ImplementationHK), L"AFortPlayerController::ServerRepairBuildingActor_Implementation" },
-        { StaticFunction_ServerUpgradeBuildingActor(), reinterpret_cast<void*>(&ServerUpgradeBuildingActor_ImplementationHK), L"AFortPlayerController::ServerUpgradeBuildingActor_Implementation" },
+            L"AFortPlayerController::ServerCreateBuildingActor_Implementation"),
+        MakeTuple(StaticFunction_ServerEditBuildingActor(), reinterpret_cast<void*>(&ServerEditBuildingActor_ImplementationHK), L"AFortPlayerController::ServerEditBuildingActor_Implementation"),
+        MakeTuple(StaticFunction_ServerBeginEditingBuildingActor(), reinterpret_cast<void*>(&ServerBeginEditingBuildingActor_ImplementationHK), L"AFortPlayerController::ServerBeginEditingBuildingActor_Implementation"),
+        MakeTuple(StaticFunction_ServerEndEditingBuildingActor(), reinterpret_cast<void*>(&ServerEndEditingBuildingActor_ImplementationHK), L"AFortPlayerController::ServerEndEditingBuildingActor_Implementation"),
+        MakeTuple(StaticFunction_ServerRepairBuildingActor(), reinterpret_cast<void*>(&ServerRepairBuildingActor_ImplementationHK), L"AFortPlayerController::ServerRepairBuildingActor_Implementation"),
+        MakeTuple(StaticFunction_ServerUpgradeBuildingActor(), reinterpret_cast<void*>(&ServerUpgradeBuildingActor_ImplementationHK), L"AFortPlayerController::ServerUpgradeBuildingActor_Implementation"),
     };
 
     // Only where the build's own body is the empty stub: 1.1 to 1.8 keep theirs.

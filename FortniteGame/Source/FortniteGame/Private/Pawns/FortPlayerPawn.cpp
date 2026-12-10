@@ -38,9 +38,7 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
-
-// std::tuple: the restoration tables' entries (Core has no TTuple yet).
-#include <tuple>
+#include "Templates/Tuple.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
@@ -1312,10 +1310,10 @@ void AFortPlayerPawn::HookNatives()
         return;
     }
     for (const auto& [Function, Native, Name] : {
-             std::tuple{ Push, &execPushAnimBPOverride, L"AFortPlayerPawn::PushAnimBPOverride" },
-             std::tuple{ FindStaticFunction_PopAnimBPOverride(), &execPopAnimBPOverride, L"AFortPlayerPawn::PopAnimBPOverride" },
-             std::tuple{ FindStaticFunction_PushFootstepBankOverride(), &execPushFootstepBankOverride, L"AFortPlayerPawn::PushFootstepBankOverride" },
-             std::tuple{ FindStaticFunction_PopFootstepBankOverride(), &execPopFootstepBankOverride, L"AFortPlayerPawn::PopFootstepBankOverride" } })
+             MakeTuple(Push, &execPushAnimBPOverride, L"AFortPlayerPawn::PushAnimBPOverride"),
+             MakeTuple(FindStaticFunction_PopAnimBPOverride(), &execPopAnimBPOverride, L"AFortPlayerPawn::PopAnimBPOverride"),
+             MakeTuple(FindStaticFunction_PushFootstepBankOverride(), &execPushFootstepBankOverride, L"AFortPlayerPawn::PushFootstepBankOverride"),
+             MakeTuple(FindStaticFunction_PopFootstepBankOverride(), &execPopFootstepBankOverride, L"AFortPlayerPawn::PopFootstepBankOverride") })
     {
         if (Function && StubOf(Function))
         {
@@ -1330,10 +1328,10 @@ void AFortPlayerPawn::HookNatives()
     const Finder::FGadgetOverrideCalls Calls = Finder::GadgetOverrideCalls(UFortGadgetItemDefinition::GadgetPriorityOffset(),
         UFortGadgetItemDefinition::AnimBPOverrideOffset(), UFortGadgetItemDefinition::FootstepBankOverrideOffset());
     for (const auto& [Site, Destination, Name] : {
-             std::tuple{ Calls.PushAnim, reinterpret_cast<void*>(&PushAnimBPOverrideHK), L"UFortGadgetItemDefinition::ApplyGadgetData -> AFortPlayerPawn::PushAnimBPOverride" },
-             std::tuple{ Calls.PushFootstep, reinterpret_cast<void*>(&PushFootstepBankOverrideHK), L"UFortGadgetItemDefinition::ApplyGadgetData -> AFortPlayerPawn::PushFootstepBankOverride" },
-             std::tuple{ Calls.PopAnim, reinterpret_cast<void*>(&PopAnimBPOverrideHK), L"UFortGadgetItemDefinition::RemoveGadgetData -> AFortPlayerPawn::PopAnimBPOverride" },
-             std::tuple{ Calls.PopFootstep, reinterpret_cast<void*>(&PopFootstepBankOverrideHK), L"UFortGadgetItemDefinition::RemoveGadgetData -> AFortPlayerPawn::PopFootstepBankOverride" } })
+             MakeTuple(Calls.PushAnim, reinterpret_cast<void*>(&PushAnimBPOverrideHK), L"UFortGadgetItemDefinition::ApplyGadgetData -> AFortPlayerPawn::PushAnimBPOverride"),
+             MakeTuple(Calls.PushFootstep, reinterpret_cast<void*>(&PushFootstepBankOverrideHK), L"UFortGadgetItemDefinition::ApplyGadgetData -> AFortPlayerPawn::PushFootstepBankOverride"),
+             MakeTuple(Calls.PopAnim, reinterpret_cast<void*>(&PopAnimBPOverrideHK), L"UFortGadgetItemDefinition::RemoveGadgetData -> AFortPlayerPawn::PopAnimBPOverride"),
+             MakeTuple(Calls.PopFootstep, reinterpret_cast<void*>(&PopFootstepBankOverrideHK), L"UFortGadgetItemDefinition::RemoveGadgetData -> AFortPlayerPawn::PopFootstepBankOverride") })
     {
         if (Site && Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Site), 1, 5) == Stub)
         {

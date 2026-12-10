@@ -14,8 +14,7 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
-
-#include <tuple>
+#include "Templates/Tuple.h"
 
 class ADeployableBasePlot : public AActor
 {
@@ -227,10 +226,10 @@ void AFortPlayerControllerDeployableBase::HookVTables()
     UObject* ControllerDefault = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
     void** ControllerVTable = ControllerDefault ? *reinterpret_cast<void***>(ControllerDefault) : nullptr;
     for (const auto& [Function, Implementation, Name] : {
-             std::tuple{ StaticFunction_ServerMoveItemToDeployableBase(), reinterpret_cast<void*>(&ServerMoveItemToDeployableBase_ImplementationHK), L"AFortPlayerControllerDeployableBase::ServerMoveItemToDeployableBase_Implementation" },
-             std::tuple{ StaticFunction_ServerMoveItemFromDeployableBase(), reinterpret_cast<void*>(&ServerMoveItemFromDeployableBase_ImplementationHK), L"AFortPlayerControllerDeployableBase::ServerMoveItemFromDeployableBase_Implementation" },
-             std::tuple{ StaticFunction_ServerMoveAllItemsToDeployableBase(), reinterpret_cast<void*>(&ServerMoveAllItemsToDeployableBase_ImplementationHK), L"AFortPlayerControllerDeployableBase::ServerMoveAllItemsToDeployableBase_Implementation" },
-             std::tuple{ StaticFunction_ServerMoveAllItemsFromDeployableBase(), reinterpret_cast<void*>(&ServerMoveAllItemsFromDeployableBase_ImplementationHK), L"AFortPlayerControllerDeployableBase::ServerMoveAllItemsFromDeployableBase_Implementation" },
+             MakeTuple(StaticFunction_ServerMoveItemToDeployableBase(), reinterpret_cast<void*>(&ServerMoveItemToDeployableBase_ImplementationHK), L"AFortPlayerControllerDeployableBase::ServerMoveItemToDeployableBase_Implementation"),
+             MakeTuple(StaticFunction_ServerMoveItemFromDeployableBase(), reinterpret_cast<void*>(&ServerMoveItemFromDeployableBase_ImplementationHK), L"AFortPlayerControllerDeployableBase::ServerMoveItemFromDeployableBase_Implementation"),
+             MakeTuple(StaticFunction_ServerMoveAllItemsToDeployableBase(), reinterpret_cast<void*>(&ServerMoveAllItemsToDeployableBase_ImplementationHK), L"AFortPlayerControllerDeployableBase::ServerMoveAllItemsToDeployableBase_Implementation"),
+             MakeTuple(StaticFunction_ServerMoveAllItemsFromDeployableBase(), reinterpret_cast<void*>(&ServerMoveAllItemsFromDeployableBase_ImplementationHK), L"AFortPlayerControllerDeployableBase::ServerMoveAllItemsFromDeployableBase_Implementation"),
          })
     {
         const int32_t Index = Finder::ImplementationIndex(Function);

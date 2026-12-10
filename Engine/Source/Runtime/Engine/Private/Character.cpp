@@ -8,8 +8,7 @@
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
-
-#include <tuple>
+#include "Templates/Tuple.h"
 
 // EMovementMode.
 static constexpr uint8_t MoveFalling = 3;
@@ -87,9 +86,9 @@ void ACharacter::HookCheatMovement()
     UObject* const CharacterDefault = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
     void** const CharacterVTable = CharacterDefault ? *reinterpret_cast<void***>(CharacterDefault) : nullptr;
     for (const auto& [Function, Implementation, Name] : {
-             std::tuple{ StaticFunction_ClientCheatWalk(), reinterpret_cast<void*>(&ClientCheatWalk_ImplementationHK), L"ACharacter::ClientCheatWalk_Implementation" },
-             std::tuple{ StaticFunction_ClientCheatFly(), reinterpret_cast<void*>(&ClientCheatFly_ImplementationHK), L"ACharacter::ClientCheatFly_Implementation" },
-             std::tuple{ StaticFunction_ClientCheatGhost(), reinterpret_cast<void*>(&ClientCheatGhost_ImplementationHK), L"ACharacter::ClientCheatGhost_Implementation" },
+             MakeTuple(StaticFunction_ClientCheatWalk(), reinterpret_cast<void*>(&ClientCheatWalk_ImplementationHK), L"ACharacter::ClientCheatWalk_Implementation"),
+             MakeTuple(StaticFunction_ClientCheatFly(), reinterpret_cast<void*>(&ClientCheatFly_ImplementationHK), L"ACharacter::ClientCheatFly_Implementation"),
+             MakeTuple(StaticFunction_ClientCheatGhost(), reinterpret_cast<void*>(&ClientCheatGhost_ImplementationHK), L"ACharacter::ClientCheatGhost_Implementation"),
          })
     {
         const int32_t Index = Finder::ImplementationIndex(Function);

@@ -37,6 +37,8 @@ public:
     DefineUProperty(int32_t, PortalIndex)
     DefineUProperty(AActor*, DestinationActor)
     DefineUProperty(bool, bReturnToCreativeHub)
+    // A featured island's rift (from 12.21 the portal manager's free-rift check skips it).
+    DefineOptionalUProperty(bool, bIsPublishedPortal)
     DefineUProperty(AFortVolume*, LinkedVolume)
     DefineUProperty(AFortPlayerState*, OwningPlayerState)
     // 7.10 (CL-4667333) keeps the owner's id instead (replicated, OnRep_OwningPlayer), with the player state only as a

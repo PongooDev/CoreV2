@@ -559,6 +559,20 @@ void AFortAthenaCreativePortal::HookNatives()
 #endif
 }
 
+// A hub rift a joining player may take. 7.00 to 12.10 read it from AvailablePortals (the manager's own list of free
+// rifts). 12.21 (12.20 not checked) has no such list: its ProcessReservations (0x1873CE0, the callback of
+// ProcessReservationsTimerHandle) gives a waiting player the first AllPortals rift its in-use check (0x17E44E0) passes:
+// not a rift back to the hub, not a featured island's (bIsPublishedPortal), no DestinationActor, no owner, and its
+// island's save not busy (unreflected flags, not read here). Core also wants the island space the rift's plot loads into.
+static bool IsFreeHubPortal(AFortAthenaCreativePortal* Portal, bool bFromAllPortals)
+{
+    if (!Portal || Portal->bReturnToCreativeHub || !static_cast<AFortVolume*>(Portal->LinkedVolume) || Portal->HasOwner())
+    {
+        return false;
+    }
+    return !bFromAllPortals || (!Portal->bIsPublishedPortal && !static_cast<AActor*>(Portal->DestinationActor));
+}
+
 AFortCreativePortalManager* AFortCreativePortalManager::Get(const UObject* WorldContextObject)
 {
     // One per world (AFortGameStateAthena::CreativePortalManager on 7.00; GetCreativePortalManager's native 0xC11A50).
@@ -611,9 +625,20 @@ void AFortCreativePortalManager::LogHub(const UObject* WorldContextObject)
             ++WithPlaysetStream;
         }
     }
-    const TArray<AFortAthenaCreativePortal*>& Available = Manager->AvailablePortals;
+    int32_t FreeRifts = 0;
+    if (HasPortalLists())
+    {
+        FreeRifts = static_cast<const TArray<AFortAthenaCreativePortal*>&>(Manager->AvailablePortals).Num();
+    }
+    else
+    {
+        for (AFortAthenaCreativePortal* Portal : All)
+        {
+            FreeRifts += IsFreeHubPortal(Portal, true) ? 1 : 0;
+        }
+    }
     UE_LOG(LogFortCreative, Log, TEXT("Creative: the hub has %d rifts (%d free), %d linked to an island space (%d in its LinkedPortals), %d with its UFortLevelSaveComponent, %d streaming their plot's playset; %d rifts in all with the islands' own"),
-        HubRifts, Available.Num(), WithIsland, InIslandList, WithSave, WithPlaysetStream, All.Num());
+        HubRifts, FreeRifts, WithIsland, InIslandList, WithSave, WithPlaysetStream, All.Num());
     // The game mode's StartingItems (#485: what a hub loadout would start from; the Creative phone and the pickaxe aren't
     // among them on 7.00).
     if (AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(WorldContextObject))
@@ -632,6 +657,11 @@ void AFortCreativePortalManager::LogHub(const UObject* WorldContextObject)
 
 void AFortCreativePortalManager::MarkPortalUsed(AFortAthenaCreativePortal* PortalUsed)
 {
+    // Gone on 12.21 with the lists it moved the rift between: the rift's owner is what marks it used there.
+    if (!FindStaticFunction_MarkPortalUsed())
+    {
+        return;
+    }
     Reflection::FParams Params(FindStaticFunction_MarkPortalUsed(), true);
     if (Params.Set(L"PortalUsed", PortalUsed))
     {
@@ -661,13 +691,16 @@ AFortAthenaCreativePortal* AFortCreativePortalManager::ClaimPortal(AFortPlayerCo
     {
         return Owned;
     }
-    // The first free rift of the hub: AvailablePortals, the hub's own rifts (RegisterPortal puts the island rifts back to
-    // the hub, bReturnToCreativeHub, with the used ones), in the order they registered.
-    const TArray<AFortAthenaCreativePortal*>& Available = AvailablePortals;
+    // The first free rift of the hub, in the order they registered: up to 12.10 from AvailablePortals, the hub's own
+    // rifts (RegisterPortal puts the island rifts back to the hub, bReturnToCreativeHub, with the used ones); from 12.21
+    // from AllPortals, as ProcessReservations picks one (its hand-over to the waiting player is a nullsub on 12.21, and
+    // 21.40's ReservePortal queues the player for it; Core takes the rift at once instead).
+    const bool bHasPortalLists = HasPortalLists();
+    const TArray<AFortAthenaCreativePortal*>& Candidates = bHasPortalLists ? AvailablePortals : AllPortals;
     AFortAthenaCreativePortal* Portal = nullptr;
-    for (AFortAthenaCreativePortal* Candidate : Available)
+    for (AFortAthenaCreativePortal* Candidate : Candidates)
     {
-        if (Candidate && !Candidate->bReturnToCreativeHub && static_cast<AFortVolume*>(Candidate->LinkedVolume) && !Candidate->HasOwner())
+        if (IsFreeHubPortal(Candidate, !bHasPortalLists))
         {
             Portal = Candidate;
             break;
@@ -675,8 +708,8 @@ AFortAthenaCreativePortal* AFortCreativePortalManager::ClaimPortal(AFortPlayerCo
     }
     if (!Portal)
     {
-        UE_LOG(LogFortCreative, Warning, TEXT("Creative: Out of available portals! (%s has no rift: %d of %d in use)"), *PlayerState->GetPlayerName(),
-            static_cast<const TArray<AFortAthenaCreativePortal*>&>(UsedPortals).Num(), static_cast<const TArray<AFortAthenaCreativePortal*>&>(AllPortals).Num());
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: Out of available portals! (%s has no rift: %d rifts in all)"), *PlayerState->GetPlayerName(),
+            static_cast<const TArray<AFortAthenaCreativePortal*>&>(AllPortals).Num());
         return nullptr;
     }
     Portal->SetOwningPlayerState(reinterpret_cast<AFortPlayerState*>(PlayerState));
@@ -698,7 +731,8 @@ void AFortCreativePortalManager::ReleasePlayerPortal(AFortPlayerState* PlayerSta
     {
         return;
     }
-    const TArray<AFortAthenaCreativePortal*> Used = UsedPortals;
+    // 12.21 keeps no UsedPortals: the player's rift is the one of AllPortals they own.
+    const TArray<AFortAthenaCreativePortal*> Used = HasPortalLists() ? UsedPortals : AllPortals;
     for (AFortAthenaCreativePortal* Portal : Used)
     {
         if (!Portal || !Portal->IsOwnedBy(PlayerState))
@@ -714,7 +748,9 @@ void AFortCreativePortalManager::ReleasePlayerPortal(AFortPlayerState* PlayerSta
         {
             SaveComponent->UnloadPlotForUser();
         }
-        // ReleasePortal (0xC1F3B0) clears the rift's owner (0xBBE570) and gives it back to AvailablePortals.
+        // ReleasePortal (0xC1F3B0) clears the rift's owner (0xBBE570) and gives it back to AvailablePortals. On 12.21
+        // (0x18754E0) the owner clear is a nullsub: the rift clears its owner as its plot unload completes
+        // (OnUnloadPlotComplete -> 0x17E94D0), and ReleasePortal only queues ProcessReservations.
         ReleasePortal(Portal);
         Portal->ForceNetUpdate();
         UE_LOG(LogFortCreative, Log, TEXT("Creative: the rift %s is free again"), *Portal->GetName());

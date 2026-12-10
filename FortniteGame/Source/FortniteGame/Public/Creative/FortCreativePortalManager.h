@@ -18,8 +18,11 @@ class AFortCreativePortalManager : public AInfo
 
 public:
     DefineUProperty(TArray<AFortAthenaCreativePortal*>, AllPortals)
+    // 7.00 to 12.10. 12.21 (and 21.40) has neither list nor MarkPortalUsed: AllPortals alone, a player's rift is the
+    // first one that isn't in use, and a released rift frees itself as its island unloads (see ClaimPortal).
     DefineUProperty(TArray<AFortAthenaCreativePortal*>, UsedPortals)
     DefineUProperty(TArray<AFortAthenaCreativePortal*>, AvailablePortals)
+    static bool HasPortalLists() { return Member_UsedPortals.IsAvailable() && Member_AvailablePortals.IsAvailable(); }
 
     void MarkPortalUsed(AFortAthenaCreativePortal* PortalUsed);
     void ReleasePortal(AFortAthenaCreativePortal* PortalToRelease);

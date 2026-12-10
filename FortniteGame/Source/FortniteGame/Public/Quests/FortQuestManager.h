@@ -205,6 +205,9 @@ public:
     // Server, Battle Royale: whether stat events may move the challenges now, which they don't while the match is still
     // on the warmup island (#475).
     bool CanMakeQuestProgression() const;
+    // 21.40's name (ProcessPendingStatEvents runs it before the pending progress is saved). Core's returns the progress it
+    // held back, which the caller puts back once the rest is sent.
+    TArray<TPair<FString, int32_t>> UpdateStatsForSingleMatchQuests();
     static bool HasCurrentQuests() { return Member_CurrentQuests.IsAvailable() && Member_PendingChanges.IsAvailable(); }
     static bool HasXPDelegates() { return Member_OnObjectiveStatXPGranted.IsAvailable() && Member_OnXpValueDeltasUpdate.IsAvailable(); }
     // Server ("cheat progressquest", #155): the objective of Quest moves Count on the way SendStatEventWithTags moves it

@@ -13799,17 +13799,34 @@ bool Finder::ResolveBackpackLive(ptrdiff_t PrimaryPickupItemEntryOffset, ptrdiff
     {
         return FindInstruction(Begin, End, { 0xB9, 0xF4, 0x01, 0x00, 0x00 }) != 0;
     };
+    // 12.10's (CL-11883027 +0x1E8C5B0) loads it into esi: mov esi, 1F4h (+0x1E8C770). With no form matching, the whole
+    // search failed, nothing overflowed, and a full backpack took a pickup over its size instead of swapping the held
+    // item. Any register's mov r32, 1F4h is only looked for after the older forms found nothing.
+    const auto HasBackpackCapInAnyRegister = [](uintptr_t Begin, uintptr_t End)
+    {
+        for (uint8_t Register = 0; Register < 8; ++Register)
+        {
+            const int32_t Opcode = 0xB8 + Register;
+            if (FindInstruction(Begin, End, { Opcode, 0xF4, 0x01, 0x00, 0x00 }) || FindInstruction(Begin, End, { 0x41, Opcode, 0xF4, 0x01, 0x00, 0x00 }))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
     const uintptr_t Capacity = OverflowReason ? 0 : FunctionOf(L"GetInventoryCapacity is returning an overridden value of %i");
     uintptr_t CapacityStackLimit = 0;
     uintptr_t CapacityBackpackLimit = 0;
     bool bCapacityLimitsAmbiguous = false;
-    for (const bool bEcx : { false, true })
+    for (const int32_t CapForm : { 0, 1, 2 })
     {
         for (const uintptr_t Call : Capacity && !CapacityBackpackLimit && !bCapacityLimitsAmbiguous ? Finder::CallsTo(Capacity, false) : std::vector<uintptr_t>{})
         {
             const uintptr_t Caller = Finder::FunctionStart(Call);
             const uintptr_t CallerEnd = Caller ? Finder::FunctionEnd(Caller) : 0;
-            if (CallerEnd > Caller && Caller != CapacityBackpackLimit && (bEcx ? HasBackpackCapInEcx(Caller, CallerEnd) : HasBackpackCap(Caller, CallerEnd)))
+            const bool bHasCap = CallerEnd > Caller
+                && (CapForm == 0 ? HasBackpackCap(Caller, CallerEnd) : CapForm == 1 ? HasBackpackCapInEcx(Caller, CallerEnd) : HasBackpackCapInAnyRegister(Caller, CallerEnd));
+            if (bHasCap && Caller != CapacityBackpackLimit)
             {
                 bCapacityLimitsAmbiguous |= CapacityBackpackLimit != 0;
                 CapacityBackpackLimit = Caller;
@@ -13905,7 +13922,8 @@ bool Finder::ResolveBackpackLive(ptrdiff_t PrimaryPickupItemEntryOffset, ptrdiff
     const bool bControllerLimits = OverflowReason ? StackLimit != StackLimitCall : StackLimit != 0;
     const uintptr_t StackLimitEnd = IsInText(StackLimit) ? Finder::FunctionEnd(StackLimit) : 0;
     const uintptr_t BackpackLimitEnd = IsInText(BackpackLimit) ? Finder::FunctionEnd(BackpackLimit) : 0;
-    const bool bStackCap = BackpackLimitEnd > BackpackLimit && (HasBackpackCap(BackpackLimit, BackpackLimitEnd) || HasBackpackCapInEcx(BackpackLimit, BackpackLimitEnd));
+    const bool bStackCap = BackpackLimitEnd > BackpackLimit && (HasBackpackCap(BackpackLimit, BackpackLimitEnd) || HasBackpackCapInEcx(BackpackLimit, BackpackLimitEnd)
+        || HasBackpackCapInAnyRegister(BackpackLimit, BackpackLimitEnd));
 
     const std::vector<uintptr_t> StackLimitCalls = Targets(StackLimit);
     uintptr_t MaxStackSize = 0;
@@ -13964,7 +13982,11 @@ bool Finder::ResolveBackpackLive(ptrdiff_t PrimaryPickupItemEntryOffset, ptrdiff
     const bool bPickedGetter = Finder::BodyIs(MaxStackSize, { 0x48, 0x8B, 0x81 }) && !FindRawCall(MaxStackSize, PickedMaxStackSizeEnd);
     const bool bPickedStaticClass = PickedMaxStackSizeEnd > MaxStackSize
         && FindInstruction(MaxStackSize, std::min(MaxStackSize + 0x18, PickedMaxStackSizeEnd), { 0x48, 0x8B, 0x05, -1, -1, -1, -1, 0x48, 0x85, 0xC0 });
-    if (bControllerLimits && PickedMaxStackSizeEnd > MaxStackSize && (bPickedGetter || bPickedStaticClass)
+    // 12.10 calls GetMaxStackSize (+0x1E89E70, the item definition's call [rax+390h]) from both limits too, but the
+    // callee they share last is a TArray's growth again (+0x5FBEF0, its slack clamp mov ecx, 7FFFFFFFh), as on 3.5, with
+    // no inlined copy for the search above to find.
+    const bool bPickedArrayGrowth = PickedMaxStackSizeEnd > MaxStackSize && FindInstruction(MaxStackSize, PickedMaxStackSizeEnd, { 0xB9, 0xFF, 0xFF, 0xFF, 0x7F });
+    if (bControllerLimits && PickedMaxStackSizeEnd > MaxStackSize && (bPickedGetter || bPickedStaticClass || bPickedArrayGrowth)
         && !FindVirtualCall(MaxStackSize, PickedMaxStackSizeEnd))
     {
         uintptr_t Virtual = 0;

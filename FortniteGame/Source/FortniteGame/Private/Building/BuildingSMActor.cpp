@@ -236,18 +236,15 @@ void ABuildingSMActor::OnQuotaNotChosen()
 }
 
 #if WITH_SERVER_CODE
-namespace
+// The harvest's Collect event for the materials the hit gained ("Harvest Stone building resources with a pickaxe",
+// collect_building_resources_*: Collect with the material's Building.Resource.* tag). The item gain itself sends no
+// Collect for building materials (UFortItemCollectedParams::SendItemCollected), so a pickup or a give doesn't count
+// (#652).
+static void SendHarvestStatEvent(AFortPlayerController* PlayerController, UFortWorldItemDefinition* ResourceItem, int32_t ResourceCount)
 {
-    // The harvest's Collect event for the materials the hit gained ("Harvest Stone building resources with a pickaxe",
-    // collect_building_resources_*: Collect with the material's Building.Resource.* tag). The item gain itself sends no
-    // Collect for building materials (UFortItemCollectedParams::SendItemCollected), so a pickup or a give doesn't count
-    // (#652).
-    void SendHarvestStatEvent(AFortPlayerController* PlayerController, UFortWorldItemDefinition* ResourceItem, int32_t ResourceCount)
+    if (UFortQuestManager* QuestManager = PlayerController ? PlayerController->GetQuestManager(ESubGame::GetInvalid()) : nullptr)
     {
-        if (UFortQuestManager* QuestManager = PlayerController ? PlayerController->GetQuestManager(ESubGame::GetInvalid()) : nullptr)
-        {
-            QuestManager->SendItemStatEvent(EFortQuestObjectiveStatEvent::GetCollect(), ResourceItem, ResourceCount);
-        }
+        QuestManager->SendItemStatEvent(EFortQuestObjectiveStatEvent::GetCollect(), ResourceItem, ResourceCount);
     }
 }
 #endif

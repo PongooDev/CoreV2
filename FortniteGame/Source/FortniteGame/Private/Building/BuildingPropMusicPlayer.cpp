@@ -13,28 +13,25 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMusic, Log, All);
 
-namespace
-{
-    TWeakObjectPtr<UWorld> PlayingByDefaultWorld;
+static TWeakObjectPtr<UWorld> PlayingByDefaultWorld;
 
-    // A parameterless exec ("Code += !!Code", then "jmp Body") whose body is the shared empty function.
-    bool ExecJumpsToStub(UFunction* Function)
+// A parameterless exec ("Code += !!Code", then "jmp Body") whose body is the shared empty function.
+static bool ExecJumpsToStub(UFunction* Function)
+{
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    if (!Exec)
     {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        if (!Exec)
-        {
-            return false;
-        }
-        static constexpr uint8_t TailJump[] = { 0x4C, 0x89, 0x42, 0x20, 0xE9 }; // mov [rdx+20h], r8; jmp rel32
-        for (uintptr_t Address = Exec; Address < Exec + 0x20; ++Address)
-        {
-            if (FMemory::Memcmp(reinterpret_cast<const void*>(Address), TailJump, sizeof(TailJump)) == 0)
-            {
-                return Finder::IsStubFunction(Finder::RelativeTarget(Address + 4, 1, 5));
-            }
-        }
         return false;
     }
+    static constexpr uint8_t TailJump[] = { 0x4C, 0x89, 0x42, 0x20, 0xE9 }; // mov [rdx+20h], r8; jmp rel32
+    for (uintptr_t Address = Exec; Address < Exec + 0x20; ++Address)
+    {
+        if (FMemory::Memcmp(reinterpret_cast<const void*>(Address), TailJump, sizeof(TailJump)) == 0)
+        {
+            return Finder::IsStubFunction(Finder::RelativeTarget(Address + 4, 1, 5));
+        }
+    }
+    return false;
 }
 
 // 7.40 to 9.01 strip the body: the exec (9.00 CL-6337466 0xA1E060, 8.51 0xA40010, 9.01 0xA1E5A0) is the shared

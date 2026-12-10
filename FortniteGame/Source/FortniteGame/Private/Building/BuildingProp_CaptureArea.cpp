@@ -343,32 +343,29 @@ void ABuildingProp_CaptureArea::RemoveItemsFromPlayerCall(ABuildingProp_CaptureA
     This->RemoveItemsFromPlayer(ItemsToCapture, PlayerController);
 }
 
-namespace
-{
 #if WITH_SERVER_CODE
-    bool BodyIs(uintptr_t Function, std::initializer_list<uint8_t> Bytes)
-    {
-        return Function && FMemory::Memcmp(reinterpret_cast<const void*>(Function), Bytes.begin(), Bytes.size()) == 0;
-    }
-
-    void RedirectStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t), void* Body, const wchar_t* Name)
-    {
-        if (!Function)
-        {
-            Log::Error(L"Finder: {} not found", Name);
-            return;
-        }
-        uint8_t* const Call = Finder::StrippedBodyCall(Function, Stripped);
-        if (!Call)
-        {
-            Log::Info(L"Finder: {} is native in this build", Name);
-            return;
-        }
-        Hooks::RedirectCall(Name, Call, Body);
-        Log::Info(L"Finder: {}'s body (call at 0x{:X}) is stripped, restored", Name, reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
-    }
-#endif
+static bool BodyIs(uintptr_t Function, std::initializer_list<uint8_t> Bytes)
+{
+    return Function && FMemory::Memcmp(reinterpret_cast<const void*>(Function), Bytes.begin(), Bytes.size()) == 0;
 }
+
+static void RedirectStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t), void* Body, const wchar_t* Name)
+{
+    if (!Function)
+    {
+        Log::Error(L"Finder: {} not found", Name);
+        return;
+    }
+    uint8_t* const Call = Finder::StrippedBodyCall(Function, Stripped);
+    if (!Call)
+    {
+        Log::Info(L"Finder: {} is native in this build", Name);
+        return;
+    }
+    Hooks::RedirectCall(Name, Call, Body);
+    Log::Info(L"Finder: {}'s body (call at 0x{:X}) is stripped, restored", Name, reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
+}
+#endif
 
 void ABuildingProp_CaptureArea::HookInventoryChangedNatives()
 {

@@ -12,14 +12,14 @@
 
 #include <cstring>
 
+// ETInteractionType::IT_Simple: a player's press of interact.
+static constexpr uint8_t InteractSimple = 1;
+
+// EDoorOpenStyle (11.20 on).
+static constexpr uint8_t DoorOpenStyleOpen = 0;
+static constexpr uint8_t DoorOpenStyleClose = 3;
 namespace
 {
-    // ETInteractionType::IT_Simple: a player's press of interact.
-    constexpr uint8_t InteractSimple = 1;
-
-    // EDoorOpenStyle (11.20 on).
-    constexpr uint8_t DoorOpenStyleOpen = 0;
-    constexpr uint8_t DoorOpenStyleClose = 3;
 
     // FInteractionType's members, by their reflected offsets (2.5 to 3.1: InteractionType +0, RequestingPawn +4, an
     // unreflected pawn +0xC that the wall's CanInteract reads, InteractComponent +0x14, InteractPoint +0x1C; 0x28 bytes).
@@ -31,33 +31,33 @@ namespace
         int32_t InteractComponent = -1;
         int32_t InteractPoint = -1;
     };
+}
 
-    const FInteractionTypeLayout& InteractionTypeLayout()
+static const FInteractionTypeLayout& InteractionTypeLayout()
+{
+    static const FInteractionTypeLayout Layout = []
     {
-        static const FInteractionTypeLayout Layout = []
+        FInteractionTypeLayout Result;
+        UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortInteractInterface:ServerOnAttemptInteract");
+        UProperty* Param = Function ? Function->FindPropertyByName(FName(L"InteractType", FNAME_Find)) : nullptr;
+        if (!Param || !Param->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
         {
-            FInteractionTypeLayout Result;
-            UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortInteractInterface:ServerOnAttemptInteract");
-            UProperty* Param = Function ? Function->FindPropertyByName(FName(L"InteractType", FNAME_Find)) : nullptr;
-            if (!Param || !Param->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
-            {
-                return Result;
-            }
-            UScriptStruct* Struct = static_cast<UStructProperty*>(Param)->Struct;
-            const auto Offset = [Struct](const wchar_t* Name)
-            {
-                UProperty* Member = Struct ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-                return Member ? Member->GetOffset_ForInternal() : -1;
-            };
-            Result.Size = Struct ? Struct->GetStructureSize() : -1;
-            Result.InteractionType = Offset(L"InteractionType");
-            Result.RequestingPawn = Offset(L"RequestingPawn");
-            Result.InteractComponent = Offset(L"InteractComponent");
-            Result.InteractPoint = Offset(L"InteractPoint");
             return Result;
-        }();
-        return Layout;
-    }
+        }
+        UScriptStruct* Struct = static_cast<UStructProperty*>(Param)->Struct;
+        const auto Offset = [Struct](const wchar_t* Name)
+        {
+            UProperty* Member = Struct ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+            return Member ? Member->GetOffset_ForInternal() : -1;
+        };
+        Result.Size = Struct ? Struct->GetStructureSize() : -1;
+        Result.InteractionType = Offset(L"InteractionType");
+        Result.RequestingPawn = Offset(L"RequestingPawn");
+        Result.InteractComponent = Offset(L"InteractComponent");
+        Result.InteractPoint = Offset(L"InteractPoint");
+        return Result;
+    }();
+    return Layout;
 }
 
 bool ABuildingWall::IsDoor() const

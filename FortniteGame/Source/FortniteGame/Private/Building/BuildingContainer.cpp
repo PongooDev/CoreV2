@@ -41,121 +41,118 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
-namespace
+template <class TFunction>
+static TFunction ContainerSlot(const ABuildingContainer* Container, int32_t Offset)
 {
-    template <class TFunction>
-    TFunction ContainerSlot(const ABuildingContainer* Container, int32_t Offset)
+    return reinterpret_cast<TFunction>((*reinterpret_cast<void* const* const*>(Container))[Natives::ABuildingContainer_SpawnLootIndex + Offset]);
+}
+
+// EFortPickupSourceTypeFlag::Container, what the game's interaction hands SpawnLoot from 7.10; 0 on a build whose
+// pickups have no source type (before 4.1).
+static uint8_t LootSourceTypeFlag()
+{
+    return AFortPickup::HasPickupSourceTypeFlags() ? static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetContainer()) : 0;
+}
+
+static uint8_t FloorLootSourceTypeFlag()
+{
+    const uint8_t FloorLoot = static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetFloorLoot());
+    return FloorLoot != Reflection::InvalidEnumValue ? FloorLoot : 0;
+}
+
+// From 11.00 a looted weapon's ammo is a pickup of its own beside it, which the build's
+// UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation spawns; the server code that called it
+// (the container's search, the floor loot) is Core's. Nothing before 11.00, whose loot tiers drop the ammo, nor while
+// Athena.bAmmoDroppedFromContainersForWeaponPickup is off (UFortKismetLibrary::ShouldTossAmmoForWeaponPickup).
+static AFortPickup* SpawnWeaponAmmo(UWorld* World, UFortWorldItemDefinition* ItemDefinition, const FGameplayTagContainer& SourceTags, const FVector& Location, uint8_t SourceTypeFlag, uint8_t SpawnSource)
+{
+    if (!UFortKismetLibrary::ShouldTossAmmoForWeaponPickup())
     {
-        return reinterpret_cast<TFunction>((*reinterpret_cast<void* const* const*>(Container))[Natives::ABuildingContainer_SpawnLootIndex + Offset]);
+        return nullptr;
     }
+    UFortWeaponItemDefinition* WeaponDefinition = Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(ItemDefinition));
+    return WeaponDefinition ? UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(World, WeaponDefinition, SourceTags, Location, SourceTypeFlag, SpawnSource) : nullptr;
+}
 
-    // EFortPickupSourceTypeFlag::Container, what the game's interaction hands SpawnLoot from 7.10; 0 on a build whose
-    // pickups have no source type (before 4.1).
-    uint8_t LootSourceTypeFlag()
+static void ApplyLootedDurability(FFortItemEntry& Entry, UFortWorldItemDefinition* ItemDefinition, float DurabilityModifier)
+{
+    const uint8_t ItemType = ItemDefinition->ItemType;
+    if (ItemType != EFortItemType::GetWeaponMelee() && ItemType != EFortItemType::GetWeaponRanged())
     {
-        return AFortPickup::HasPickupSourceTypeFlags() ? static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetContainer()) : 0;
+        return;
     }
-
-    uint8_t FloorLootSourceTypeFlag()
+    const float Durability = ItemDefinition->GetMaxDurability(Entry.Level) * DurabilityModifier;
+    if (Durability != Entry.Durability)
     {
-        const uint8_t FloorLoot = static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetFloorLoot());
-        return FloorLoot != Reflection::InvalidEnumValue ? FloorLoot : 0;
+        Entry.Durability = Durability;
+        Entry.bIsDirty = true;
     }
+    Entry.SetStateValue(EFortItemEntryState::GetDurabilityInitialized(), 1);
+}
 
-    // From 11.00 a looted weapon's ammo is a pickup of its own beside it, which the build's
-    // UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation spawns; the server code that called it
-    // (the container's search, the floor loot) is Core's. Nothing before 11.00, whose loot tiers drop the ammo, nor while
-    // Athena.bAmmoDroppedFromContainersForWeaponPickup is off (UFortKismetLibrary::ShouldTossAmmoForWeaponPickup).
-    AFortPickup* SpawnWeaponAmmo(UWorld* World, UFortWorldItemDefinition* ItemDefinition, const FGameplayTagContainer& SourceTags, const FVector& Location, uint8_t SourceTypeFlag, uint8_t SpawnSource)
+// The chance the world's containers rolled their random upgrade with, by the container's own tier group: the world is
+// rolled with the default odds, before the match's playlist is known (ABuildingContainer::RollAthenaLootAgain).
+static TMap<FName, float> RolledRandomUpgradeChances;
+
+static int32_t FloorLootContainers = 0;
+static int32_t FloorLootPickups = 0;
+static int32_t FloorLootLoadedWeapons = 0;
+// Of FloorLootPickups, the weapons' ammo (11.00+, UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation).
+static int32_t FloorLootWeaponAmmo = 0;
+// Of FloorLootContainers, those that waited for their level to be shown (ABuildingContainer::WaitForLevelShown).
+static int32_t FloorLootWaitedContainers = 0;
+// The floor loot containers that wait for the match's playlist data (ABuildingContainer::WaitForPlaylistData), and
+// the world whose waiting floor loot has rolled: its later containers (streamed levels) roll as they come.
+static TArray<FWeakObjectPtr> PlaylistWaitingFloorLoot;
+static FWeakObjectPtr PlaylistFloorLootWorld;
+
+// Battle Royale's loot packages have some rows for one loot level only (from 1.8.2: the medium ammo of
+// WorldList.AthenaAmmoLarge and WorldList.AthenaLoot.Ammo(.Medium), MinWorldLevel = MaxWorldLevel = 1, 2 and 3). The
+// loot level is the game state's WorldLevel (UFortKismetLibrary::GetLootLevel reads it too, for the supply drop), which
+// AFortGameStateAthena's constructor sets to 1. 1.9's Per Playlist Loot sets it from the playlist with a new
+// AFortGameState virtual (1.9 slot 0xE5, empty in the base). AFortGameStateAthena's override (0x430920) gives
+// playlist -1 to 2 level 1, 10 (Duo) level 2, and 9 (Squad) and 11 level 3. AFortGameModeAthena::OnGivenMatchAssignment
+// (0x42D2B0) calls it, after it copies the match's playlist to the game state, and so does the world manager when it
+// sets the world level (0x667A50). Before the match is assigned, the floor loot is rolled at level 1 (and again, at
+// the match's level, when the assignment brings other loot tables: RollAthenaLootAgain). Logged when a roll
+// uses a level other than the last one logged, so a server log shows which level each playlist's loot got.
+static void LogAthenaLootLevel(ABuildingContainer* Container, int32_t LootLevel)
+{
+    static int32_t LastLogged = -2;
+    if (LootLevel == LastLogged)
     {
-        if (!UFortKismetLibrary::ShouldTossAmmoForWeaponPickup())
-        {
-            return nullptr;
-        }
-        UFortWeaponItemDefinition* WeaponDefinition = Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(ItemDefinition));
-        return WeaponDefinition ? UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(World, WeaponDefinition, SourceTags, Location, SourceTypeFlag, SpawnSource) : nullptr;
+        return;
     }
+    LastLogged = LootLevel;
+    AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(Container);
+    UE_LOG(LogFortBuilding, Log, TEXT("Battle Royale loot level %d (playlist %d), first rolled for %s"), LootLevel, GameMode ? static_cast<int32_t>(GameMode->CurrentPlaylistId) : -1, *Container->GetName());
+}
 
-    void ApplyLootedDurability(FFortItemEntry& Entry, UFortWorldItemDefinition* ItemDefinition, float DurabilityModifier)
+// The match's playlist's LootDropRounds (UFortPlaylistAthena, from 5.0): how many times a Battle Royale search or
+// floor loot spot picks its loot. 1 before 5.0, before the game state has the match's playlist, and for a playlist
+// that leaves it at 0.
+static int32_t GetLootDropRounds(UWorld* World)
+{
+    if (!UFortPlaylistAthena::HasLootDropRounds() || !AFortGameStateAthena::HasCurrentPlaylist() || !World)
     {
-        const uint8_t ItemType = ItemDefinition->ItemType;
-        if (ItemType != EFortItemType::GetWeaponMelee() && ItemType != EFortItemType::GetWeaponRanged())
-        {
-            return;
-        }
-        const float Durability = ItemDefinition->GetMaxDurability(Entry.Level) * DurabilityModifier;
-        if (Durability != Entry.Durability)
-        {
-            Entry.Durability = Durability;
-            Entry.bIsDirty = true;
-        }
-        Entry.SetStateValue(EFortItemEntryState::GetDurabilityInitialized(), 1);
+        return 1;
     }
+    AFortGameStateAthena* GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    UFortPlaylistAthena* Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+    return Playlist ? FMath::Clamp(static_cast<int32_t>(Playlist->LootDropRounds), 1, 10) : 1;
+}
 
-    // The chance the world's containers rolled their random upgrade with, by the container's own tier group: the world is
-    // rolled with the default odds, before the match's playlist is known (ABuildingContainer::RollAthenaLootAgain).
-    TMap<FName, float> RolledRandomUpgradeChances;
-
-    int32_t FloorLootContainers = 0;
-    int32_t FloorLootPickups = 0;
-    int32_t FloorLootLoadedWeapons = 0;
-    // Of FloorLootPickups, the weapons' ammo (11.00+, UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation).
-    int32_t FloorLootWeaponAmmo = 0;
-    // Of FloorLootContainers, those that waited for their level to be shown (ABuildingContainer::WaitForLevelShown).
-    int32_t FloorLootWaitedContainers = 0;
-    // The floor loot containers that wait for the match's playlist data (ABuildingContainer::WaitForPlaylistData), and
-    // the world whose waiting floor loot has rolled: its later containers (streamed levels) roll as they come.
-    TArray<FWeakObjectPtr> PlaylistWaitingFloorLoot;
-    FWeakObjectPtr PlaylistFloorLootWorld;
-
-    // Battle Royale's loot packages have some rows for one loot level only (from 1.8.2: the medium ammo of
-    // WorldList.AthenaAmmoLarge and WorldList.AthenaLoot.Ammo(.Medium), MinWorldLevel = MaxWorldLevel = 1, 2 and 3). The
-    // loot level is the game state's WorldLevel (UFortKismetLibrary::GetLootLevel reads it too, for the supply drop), which
-    // AFortGameStateAthena's constructor sets to 1. 1.9's Per Playlist Loot sets it from the playlist with a new
-    // AFortGameState virtual (1.9 slot 0xE5, empty in the base). AFortGameStateAthena's override (0x430920) gives
-    // playlist -1 to 2 level 1, 10 (Duo) level 2, and 9 (Squad) and 11 level 3. AFortGameModeAthena::OnGivenMatchAssignment
-    // (0x42D2B0) calls it, after it copies the match's playlist to the game state, and so does the world manager when it
-    // sets the world level (0x667A50). Before the match is assigned, the floor loot is rolled at level 1 (and again, at
-    // the match's level, when the assignment brings other loot tables: RollAthenaLootAgain). Logged when a roll
-    // uses a level other than the last one logged, so a server log shows which level each playlist's loot got.
-    void LogAthenaLootLevel(ABuildingContainer* Container, int32_t LootLevel)
+// PickLootDrops once for each of the playlist's loot drop rounds: each round adds its drops to LootDrops. A container's
+// roll takes the match's named weights (8.51's Unvaulting's winner: the live event mutator's
+// NamedWeightForContainerLootRoll, AFortGameStateAthena::ModifyNamedWeights).
+static void PickLootDropRounds(UWorld* World, TStructArray<FFortItemEntry>& LootDrops, int32_t Rounds, int32_t WorldLevel, FName LootTierKey, UAbilitySystemComponent* AbilitySystemComponent,
+    const FGameplayTagContainer& ContextTags)
+{
+    TMap<FName, float> NamedWeights;
+    AFortGameStateAthena::ModifyNamedWeights(reinterpret_cast<UObject*>(World), NamedWeights);
+    for (int32_t Round = 0; Round < Rounds; ++Round)
     {
-        static int32_t LastLogged = -2;
-        if (LootLevel == LastLogged)
-        {
-            return;
-        }
-        LastLogged = LootLevel;
-        AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(Container);
-        UE_LOG(LogFortBuilding, Log, TEXT("Battle Royale loot level %d (playlist %d), first rolled for %s"), LootLevel, GameMode ? static_cast<int32_t>(GameMode->CurrentPlaylistId) : -1, *Container->GetName());
-    }
-
-    // The match's playlist's LootDropRounds (UFortPlaylistAthena, from 5.0): how many times a Battle Royale search or
-    // floor loot spot picks its loot. 1 before 5.0, before the game state has the match's playlist, and for a playlist
-    // that leaves it at 0.
-    int32_t GetLootDropRounds(UWorld* World)
-    {
-        if (!UFortPlaylistAthena::HasLootDropRounds() || !AFortGameStateAthena::HasCurrentPlaylist() || !World)
-        {
-            return 1;
-        }
-        AFortGameStateAthena* GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
-        UFortPlaylistAthena* Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
-        return Playlist ? FMath::Clamp(static_cast<int32_t>(Playlist->LootDropRounds), 1, 10) : 1;
-    }
-
-    // PickLootDrops once for each of the playlist's loot drop rounds: each round adds its drops to LootDrops. A container's
-    // roll takes the match's named weights (8.51's Unvaulting's winner: the live event mutator's
-    // NamedWeightForContainerLootRoll, AFortGameStateAthena::ModifyNamedWeights).
-    void PickLootDropRounds(UWorld* World, TStructArray<FFortItemEntry>& LootDrops, int32_t Rounds, int32_t WorldLevel, FName LootTierKey, UAbilitySystemComponent* AbilitySystemComponent,
-        const FGameplayTagContainer& ContextTags)
-    {
-        TMap<FName, float> NamedWeights;
-        AFortGameStateAthena::ModifyNamedWeights(reinterpret_cast<UObject*>(World), NamedWeights);
-        for (int32_t Round = 0; Round < Rounds; ++Round)
-        {
-            UFortLootPackage::PickLootDrops(LootDrops, WorldLevel, LootTierKey, AbilitySystemComponent, ContextTags, true, false, NamedWeights.Num() > 0 ? &NamedWeights : nullptr);
-        }
+        UFortLootPackage::PickLootDrops(LootDrops, WorldLevel, LootTierKey, AbilitySystemComponent, ContextTags, true, false, NamedWeights.Num() > 0 ? &NamedWeights : nullptr);
     }
 }
 
@@ -410,109 +407,109 @@ namespace
         bool bInStreamedLevel = false;
         TArray<FWeakObjectPtr> Pickups;
     };
+}
 
-    TArray<FFloorLootSpot> FloorLootSpots;
+static TArray<FFloorLootSpot> FloorLootSpots;
 
-    ULevelStreaming* FindLevelStreaming(UWorld* World, ULevel* Level)
+static ULevelStreaming* FindLevelStreaming(UWorld* World, ULevel* Level)
+{
+    if (!World || !Level || Level == static_cast<ULevel*>(World->PersistentLevel))
     {
-        if (!World || !Level || Level == static_cast<ULevel*>(World->PersistentLevel))
-        {
-            return nullptr;
-        }
-        for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
-        {
-            if (Streaming && static_cast<ULevel*>(Streaming->LoadedLevel) == Level)
-            {
-                return Streaming;
-            }
-        }
         return nullptr;
     }
-
-    // The spots of an earlier world are gone with it.
-    void ForgetFloorLootSpotsOfOtherWorlds(UWorld* World)
+    for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
     {
-        for (int32_t Index = FloorLootSpots.Num() - 1; Index >= 0; --Index)
+        if (Streaming && static_cast<ULevel*>(Streaming->LoadedLevel) == Level)
         {
-            if (FloorLootSpots[Index].World.Get() != World)
-            {
-                FloorLootSpots.RemoveAt(Index);
-            }
+            return Streaming;
         }
     }
+    return nullptr;
+}
 
-    void GetFloorLootLocations(const FFloorLootSpot& Spot, int32_t Index, int32_t Count, FVector& OutSpawnLocation, FVector& OutFinalLocation)
+// The spots of an earlier world are gone with it.
+static void ForgetFloorLootSpotsOfOtherWorlds(UWorld* World)
+{
+    for (int32_t Index = FloorLootSpots.Num() - 1; Index >= 0; --Index)
     {
-        // Floor loot (Tiered_Athena_FloorLoot_01) is out before anyone lands, so it is only dropped into place (#72): each
-        // item gets its own spot around the container's pivot (its floor) and drops from LootSpawnLocation's height a little
-        // short of it, never straight above it: AFortPickup::TossPickup (1.7.2 0x6622F0) sends a toss with no distance in a
-        // random direction 512 away.
-        constexpr float FloorLootRadius = 40.0f;
-        constexpr float DropShortfall = 20.0f;
-        const FVector Right(-Spot.Forward.Y, Spot.Forward.X, 0.0f);
-        const float Angle = Count > 1 ? 2.0f * 3.1415926535897932f * static_cast<float>(Index) / static_cast<float>(Count) : 0.0f;
-        const FVector Direction = Spot.Forward * FMath::Cos(Angle) + Right * FMath::Sin(Angle);
-        OutFinalLocation = Spot.Base + Direction * (Count > 1 ? FloorLootRadius : DropShortfall);
-        OutSpawnLocation = OutFinalLocation - Direction * DropShortfall + FVector(0.0f, 0.0f, Spot.Height);
+        if (FloorLootSpots[Index].World.Get() != World)
+        {
+            FloorLootSpots.RemoveAt(Index);
+        }
+    }
+}
+
+static void GetFloorLootLocations(const FFloorLootSpot& Spot, int32_t Index, int32_t Count, FVector& OutSpawnLocation, FVector& OutFinalLocation)
+{
+    // Floor loot (Tiered_Athena_FloorLoot_01) is out before anyone lands, so it is only dropped into place (#72): each
+    // item gets its own spot around the container's pivot (its floor) and drops from LootSpawnLocation's height a little
+    // short of it, never straight above it: AFortPickup::TossPickup (1.7.2 0x6622F0) sends a toss with no distance in a
+    // random direction 512 away.
+    constexpr float FloorLootRadius = 40.0f;
+    constexpr float DropShortfall = 20.0f;
+    const FVector Right(-Spot.Forward.Y, Spot.Forward.X, 0.0f);
+    const float Angle = Count > 1 ? 2.0f * 3.1415926535897932f * static_cast<float>(Index) / static_cast<float>(Count) : 0.0f;
+    const FVector Direction = Spot.Forward * FMath::Cos(Angle) + Right * FMath::Sin(Angle);
+    OutFinalLocation = Spot.Base + Direction * (Count > 1 ? FloorLootRadius : DropShortfall);
+    OutSpawnLocation = OutFinalLocation - Direction * DropShortfall + FVector(0.0f, 0.0f, Spot.Height);
+}
+
+// By index, not reference: the roll's synchronous loads (item definitions, the pickup) can flush the streaming, and a
+// level streamed in then has its foundations PostUpdate their containers, whose own SpawnFloorLoot adds spots and can
+// move the array (9.21 headless BR boot: bad_array_new_length on the old spot's Pickups).
+static void SpawnFloorLootAt(int32_t SpotIndex, UWorld* World, int32_t WorldLevel)
+{
+    const FFloorLootSpot Spot = FloorLootSpots[SpotIndex];
+    TArray<FWeakObjectPtr> SpawnedPickups;
+    FName LootTierKey;
+    int32_t LootTier = -1;
+    UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(LootTierKey, LootTier, Spot.TierGroup, WorldLevel, -1, Spot.Tags);
+    ++FloorLootContainers;
+    if (!UFortLootTier::ShouldDropLoot(LootTierKey, L"ABuildingContainer::PostUpdate"))
+    {
+        return;
     }
 
-    // By index, not reference: the roll's synchronous loads (item definitions, the pickup) can flush the streaming, and a
-    // level streamed in then has its foundations PostUpdate their containers, whose own SpawnFloorLoot adds spots and can
-    // move the array (9.21 headless BR boot: bad_array_new_length on the old spot's Pickups).
-    void SpawnFloorLootAt(int32_t SpotIndex, UWorld* World, int32_t WorldLevel)
+    TStructArray<FFortItemEntry> LootDrops{};
+    PickLootDropRounds(World, LootDrops, GetLootDropRounds(World), WorldLevel, LootTierKey, nullptr, Spot.Tags);
+    AFortPickup::CombineItemEntries(LootDrops, nullptr);
+    const FRotator SpawnRotation(0.0f, 0.0f, 0.0f);
+    for (int32_t Index = 0; Index < LootDrops.Num(); ++Index)
     {
-        const FFloorLootSpot Spot = FloorLootSpots[SpotIndex];
-        TArray<FWeakObjectPtr> SpawnedPickups;
-        FName LootTierKey;
-        int32_t LootTier = -1;
-        UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(LootTierKey, LootTier, Spot.TierGroup, WorldLevel, -1, Spot.Tags);
-        ++FloorLootContainers;
-        if (!UFortLootTier::ShouldDropLoot(LootTierKey, L"ABuildingContainer::PostUpdate"))
+        FFortItemEntry& Entry = LootDrops[Index];
+        UFortWorldItemDefinition* WorldItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition));
+        if (!WorldItemDefinition)
         {
-            return;
+            continue;
         }
-
-        TStructArray<FFortItemEntry> LootDrops{};
-        PickLootDropRounds(World, LootDrops, GetLootDropRounds(World), WorldLevel, LootTierKey, nullptr, Spot.Tags);
-        AFortPickup::CombineItemEntries(LootDrops, nullptr);
-        const FRotator SpawnRotation(0.0f, 0.0f, 0.0f);
-        for (int32_t Index = 0; Index < LootDrops.Num(); ++Index)
+        ApplyLootedDurability(Entry, WorldItemDefinition, Spot.DurabilityModifier);
+        FloorLootLoadedWeapons += Entry.LoadFullClip() ? 1 : 0;
+        FVector SpawnLocation;
+        FVector FinalLocation;
+        GetFloorLootLocations(Spot, Index, LootDrops.Num(), SpawnLocation, FinalLocation);
+        if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, Entry, &SpawnLocation, &SpawnRotation))
         {
-            FFortItemEntry& Entry = LootDrops[Index];
-            UFortWorldItemDefinition* WorldItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition));
-            if (!WorldItemDefinition)
+            Pickup->TossPickup(FinalLocation, nullptr, 0);
+            SpawnedPickups.Emplace(Pickup);
+            ++FloorLootPickups;
+            // 11.00+: a floor weapon's ammo lies beside it (Chapter 2's floor loot tiers drop the weapon alone). The
+            // build's function (CL-9562734 0x17D8720) spawns the ammo at Location and tosses it with Location as its
+            // final position too, so AFortPickupAthena's toss (vtable +0x6E8, 0x1857270) sends it 512 away in a random
+            // direction at Location's height. FinalLocation is the floor itself: the pickup started with half its
+            // collision in the ground and its toss ran along it, and some ammo fell through. It starts where the
+            // pickup's root rests over the weapon's spot instead (its capsule's half height, 80).
+            constexpr float PickupHalfHeight = 80.0f;
+            const FVector AmmoLocation(FinalLocation.X, FinalLocation.Y, Spot.Base.Z + PickupHalfHeight);
+            if (AFortPickup* Ammo = UFortKismetLibrary::ShouldTossAmmoForWeaponPickup() ? SpawnWeaponAmmo(World, WorldItemDefinition, Spot.Tags, AmmoLocation, FloorLootSourceTypeFlag(), 0) : nullptr)
             {
-                continue;
-            }
-            ApplyLootedDurability(Entry, WorldItemDefinition, Spot.DurabilityModifier);
-            FloorLootLoadedWeapons += Entry.LoadFullClip() ? 1 : 0;
-            FVector SpawnLocation;
-            FVector FinalLocation;
-            GetFloorLootLocations(Spot, Index, LootDrops.Num(), SpawnLocation, FinalLocation);
-            if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, Entry, &SpawnLocation, &SpawnRotation))
-            {
-                Pickup->TossPickup(FinalLocation, nullptr, 0);
-                SpawnedPickups.Emplace(Pickup);
+                SpawnedPickups.Emplace(Ammo);
                 ++FloorLootPickups;
-                // 11.00+: a floor weapon's ammo lies beside it (Chapter 2's floor loot tiers drop the weapon alone). The
-                // build's function (CL-9562734 0x17D8720) spawns the ammo at Location and tosses it with Location as its
-                // final position too, so AFortPickupAthena's toss (vtable +0x6E8, 0x1857270) sends it 512 away in a random
-                // direction at Location's height. FinalLocation is the floor itself: the pickup started with half its
-                // collision in the ground and its toss ran along it, and some ammo fell through. It starts where the
-                // pickup's root rests over the weapon's spot instead (its capsule's half height, 80).
-                constexpr float PickupHalfHeight = 80.0f;
-                const FVector AmmoLocation(FinalLocation.X, FinalLocation.Y, Spot.Base.Z + PickupHalfHeight);
-                if (AFortPickup* Ammo = UFortKismetLibrary::ShouldTossAmmoForWeaponPickup() ? SpawnWeaponAmmo(World, WorldItemDefinition, Spot.Tags, AmmoLocation, FloorLootSourceTypeFlag(), 0) : nullptr)
-                {
-                    SpawnedPickups.Emplace(Ammo);
-                    ++FloorLootPickups;
-                    ++FloorLootWeaponAmmo;
-                }
+                ++FloorLootWeaponAmmo;
             }
         }
-        LootDrops.Empty();
-        FloorLootSpots[SpotIndex].Pickups.Append(SpawnedPickups);
     }
+    LootDrops.Empty();
+    FloorLootSpots[SpotIndex].Pickups.Append(SpawnedPickups);
 }
 
 float ABuildingContainer::GetAthenaLootFront()

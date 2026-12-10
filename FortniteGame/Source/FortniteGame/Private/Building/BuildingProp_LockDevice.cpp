@@ -266,58 +266,55 @@ DEFINE_FUNCTION(ABuildingProp_LockDevice::execHandleLockableObjectDestruction)
     P_NATIVE_END;
 }
 
-namespace
-{
 #if WITH_SERVER_CODE
-    // An exec whose body is the shared empty function: its last direct call (11.00's 0x7FF6FA365FB0 reads one object
-    // parameter, then "call nullsub").
-    bool ExecCallsStub(UFunction* Function)
+// An exec whose body is the shared empty function: its last direct call (11.00's 0x7FF6FA365FB0 reads one object
+// parameter, then "call nullsub").
+static bool ExecCallsStub(UFunction* Function)
+{
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    const uintptr_t End = Exec ? Finder::FunctionEnd(Exec) : 0;
+    if (!Exec || !End || End - Exec > 0x200)
     {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        const uintptr_t End = Exec ? Finder::FunctionEnd(Exec) : 0;
-        if (!Exec || !End || End - Exec > 0x200)
-        {
-            return false;
-        }
-        const auto Calls = Finder::DirectCalls(Exec, End);
-        return !Calls.empty() && Finder::IsStubFunction(Calls.back().second);
+        return false;
     }
-
-    // The device's own vtable slot for Function (read from its exec), when it holds the shared empty function.
-    bool RestoreSlot(void** VTable, UFunction* Function, void* Hook, const wchar_t* Name)
-    {
-        const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
-        if (Index < 0)
-        {
-            Log::Error(L"Finder: {} slot not found", Name);
-            return false;
-        }
-        if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
-        {
-            Log::Info(L"Finder: {} (slot 0x{:X}) is native in this build", Name, Index);
-            return false;
-        }
-        Hooks::SwapVTable(Name, VTable, Index, Hook);
-        Log::Info(L"Finder: {} (slot 0x{:X}) is stripped, restored", Name, Index);
-        return true;
-    }
-
-    void RestoreNative(UFunction* Function, FNativeFuncPtr Exec, const wchar_t* Name)
-    {
-        if (!Function)
-        {
-            return;
-        }
-        if (!ExecCallsStub(Function))
-        {
-            Log::Info(L"Finder: {} is native in this build", Name);
-            return;
-        }
-        Function->SetNativeFunc(Exec);
-        Log::Info(L"Hook {}: native", Name);
-    }
-#endif
+    const auto Calls = Finder::DirectCalls(Exec, End);
+    return !Calls.empty() && Finder::IsStubFunction(Calls.back().second);
 }
+
+// The device's own vtable slot for Function (read from its exec), when it holds the shared empty function.
+static bool RestoreSlot(void** VTable, UFunction* Function, void* Hook, const wchar_t* Name)
+{
+    const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
+    if (Index < 0)
+    {
+        Log::Error(L"Finder: {} slot not found", Name);
+        return false;
+    }
+    if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
+    {
+        Log::Info(L"Finder: {} (slot 0x{:X}) is native in this build", Name, Index);
+        return false;
+    }
+    Hooks::SwapVTable(Name, VTable, Index, Hook);
+    Log::Info(L"Finder: {} (slot 0x{:X}) is stripped, restored", Name, Index);
+    return true;
+}
+
+static void RestoreNative(UFunction* Function, FNativeFuncPtr Exec, const wchar_t* Name)
+{
+    if (!Function)
+    {
+        return;
+    }
+    if (!ExecCallsStub(Function))
+    {
+        Log::Info(L"Finder: {} is native in this build", Name);
+        return;
+    }
+    Function->SetNativeFunc(Exec);
+    Log::Info(L"Hook {}: native", Name);
+}
+#endif
 
 void ABuildingProp_LockDevice::HookVTables()
 {

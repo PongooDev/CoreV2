@@ -14,41 +14,38 @@
 #include "Natives.h"
 #include "ReflectionParams.h"
 
-namespace
+// 5.0+ added MinCellZ (the grid origin's Z is 384 * MinCellZ; 1.1-4.5 hard-code -3840). It is passed on every build:
+// the six-argument function never reads the seventh slot.
+static void (*InitializeGridOG)(UBuildingStructuralSupportSystem* This, const FVector* GridCenter, int32_t TileCells, int32_t TilesX, int32_t TilesY, int32_t CellsZ, int32_t MinCellZ) = nullptr;
+
+// The grid's query by class (4.4+), and by actor (3.5+). Neither is on every build, so they are looked up, not declared.
+static UFunction* CanAddBuildingActorClassToGridFunction()
 {
-    // 5.0+ added MinCellZ (the grid origin's Z is 384 * MinCellZ; 1.1-4.5 hard-code -3840). It is passed on every build:
-    // the six-argument function never reads the seventh slot.
-    void (*InitializeGridOG)(UBuildingStructuralSupportSystem* This, const FVector* GridCenter, int32_t TileCells, int32_t TilesX, int32_t TilesY, int32_t CellsZ, int32_t MinCellZ) = nullptr;
+    static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.BuildingStructuralSupportSystem:CanAddBuildingActorClassToGrid");
+    return Function;
+}
 
-    // The grid's query by class (4.4+), and by actor (3.5+). Neither is on every build, so they are looked up, not declared.
-    UFunction* CanAddBuildingActorClassToGridFunction()
-    {
-        static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.BuildingStructuralSupportSystem:CanAddBuildingActorClassToGrid");
-        return Function;
-    }
+static UFunction* K2CanAddBuildingActorToGridFunction()
+{
+    static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.BuildingStructuralSupportSystem:K2_CanAddBuildingActorToGrid");
+    return Function;
+}
 
-    UFunction* K2CanAddBuildingActorToGridFunction()
+// ABuildingActor::GetStructuralGridWorldLocation (5.40 vtable slot 288, 0xCC5FD0): where a piece with its pivot at
+// Location and Rotation is on the grid, the pivot moved back by its BaseLocToPivotOffset turned with it, unless
+// bRotateInPlaceGame. ABuildingSMActor's constructor sets the offset half a cell along -Y (0xC761E0) and
+// ABuildingWall's sets bRotateInPlaceGame (0xCE7FC0), so a ramp's or a cone's place is its cell's middle and a
+// wall's its edge's. A native virtual whose slot moves between builds, so its body is followed with the building's
+// properties (both there from 3.0).
+static FVector GetStructuralGridWorldLocation(const UObject* Building, const FVector& Location, const FRotator& Rotation)
+{
+    static UProperty* OffsetProperty = ABuildingActor::StaticClass()->FindPropertyByName(FName(L"BaseLocToPivotOffset", FNAME_Find));
+    static UBoolProperty* RotateInPlaceProperty = static_cast<UBoolProperty*>(ABuildingActor::StaticClass()->FindPropertyByName(FName(L"bRotateInPlaceGame", FNAME_Find)));
+    if (!OffsetProperty || static_cast<size_t>(OffsetProperty->ElementSize) != sizeof(FVector) || (RotateInPlaceProperty && RotateInPlaceProperty->GetPropertyValue_InContainer(Building)))
     {
-        static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.BuildingStructuralSupportSystem:K2_CanAddBuildingActorToGrid");
-        return Function;
+        return Location;
     }
-
-    // ABuildingActor::GetStructuralGridWorldLocation (5.40 vtable slot 288, 0xCC5FD0): where a piece with its pivot at
-    // Location and Rotation is on the grid, the pivot moved back by its BaseLocToPivotOffset turned with it, unless
-    // bRotateInPlaceGame. ABuildingSMActor's constructor sets the offset half a cell along -Y (0xC761E0) and
-    // ABuildingWall's sets bRotateInPlaceGame (0xCE7FC0), so a ramp's or a cone's place is its cell's middle and a
-    // wall's its edge's. A native virtual whose slot moves between builds, so its body is followed with the building's
-    // properties (both there from 3.0).
-    FVector GetStructuralGridWorldLocation(const UObject* Building, const FVector& Location, const FRotator& Rotation)
-    {
-        static UProperty* OffsetProperty = ABuildingActor::StaticClass()->FindPropertyByName(FName(L"BaseLocToPivotOffset", FNAME_Find));
-        static UBoolProperty* RotateInPlaceProperty = static_cast<UBoolProperty*>(ABuildingActor::StaticClass()->FindPropertyByName(FName(L"bRotateInPlaceGame", FNAME_Find)));
-        if (!OffsetProperty || static_cast<size_t>(OffsetProperty->ElementSize) != sizeof(FVector) || (RotateInPlaceProperty && RotateInPlaceProperty->GetPropertyValue_InContainer(Building)))
-        {
-            return Location;
-        }
-        return Location - Rotation.Quaternion().RotateVector(*OffsetProperty->ContainerPtrToValuePtr<FVector>(Building));
-    }
+    return Location - Rotation.Quaternion().RotateVector(*OffsetProperty->ContainerPtrToValuePtr<FVector>(Building));
 }
 
 bool UBuildingStructuralSupportSystem::HasCanAddBuildingActorToGrid()

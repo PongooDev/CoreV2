@@ -26,17 +26,17 @@
 #include <map>
 #include <vector>
 
+// The placement query is asynchronous: UEnvQueryManager runs it on its tick over the next frames. Epic's spawner
+// ran it as an instant query (21.40's class keeps the query's result, QueryResult, and binds no completion delegate:
+// UEnvQueryManager::RunInstantQuery), which the client builds don't link. So the spawner waits for the async query's
+// own completion, as the game's blueprints wait for theirs (5.30's Trap_Floor_Defender_Master binds its
+// EQS_DefenderPadTeleportIn query's OnQueryFinishedEvent): the wrapper broadcasts OnQueryFinishedEvent once the
+// result is in, which calls Core's OnQueryFinished native. Where that native couldn't be added (HookNatives), the
+// spawner looks for its query's end on a timer, QueryCheckInterval seconds apart, for up to ten seconds.
+static constexpr float QueryCheckInterval = 0.1f;
+static constexpr int32_t QueryChecks = 100;
 namespace
 {
-    // The placement query is asynchronous: UEnvQueryManager runs it on its tick over the next frames. Epic's spawner
-    // ran it as an instant query (21.40's class keeps the query's result, QueryResult, and binds no completion delegate:
-    // UEnvQueryManager::RunInstantQuery), which the client builds don't link. So the spawner waits for the async query's
-    // own completion, as the game's blueprints wait for theirs (5.30's Trap_Floor_Defender_Master binds its
-    // EQS_DefenderPadTeleportIn query's OnQueryFinishedEvent): the wrapper broadcasts OnQueryFinishedEvent once the
-    // result is in, which calls Core's OnQueryFinished native. Where that native couldn't be added (HookNatives), the
-    // spawner looks for its query's end on a timer, QueryCheckInterval seconds apart, for up to ten seconds.
-    constexpr float QueryCheckInterval = 0.1f;
-    constexpr int32_t QueryChecks = 100;
 
     // What the spawners of the current world spawned, taken out when the match's loot tables roll them again.
     struct FSpawnedConsumables
@@ -44,7 +44,11 @@ namespace
         FWeakObjectPtr World;
         TArray<FWeakObjectPtr> Actors;
     };
-    FSpawnedConsumables Spawned;
+}
+
+static FSpawnedConsumables Spawned;
+namespace
+{
 
     // The world's tally, logged once every spawner's query is done.
     struct FSpawnTally
@@ -56,79 +60,80 @@ namespace
         int32_t OnSpawner = 0;
         TMap<FString, int32_t> ByClass;
     };
-    FSpawnTally Tally;
+}
 
-    // Each spawner's placement query of the current roll. A roll again (the match's playlist has other loot tables) can
-    // come while the first roll's queries are still running, as in a -CoreBotMatch on a playlist with its own tables (6.22
-    // Team Terror, 4 s after the world's roll): their late ends would spawn the new roll's consumables a second time and
-    // count in the new roll's tally, so only the spawner's current query is taken.
-    TMap<const UObject*, FWeakObjectPtr> CurrentQueries;
+static FSpawnTally Tally;
 
-    void LogTallyWhenDone()
+// Each spawner's placement query of the current roll. A roll again (the match's playlist has other loot tables) can
+// come while the first roll's queries are still running, as in a -CoreBotMatch on a playlist with its own tables (6.22
+// Team Terror, 4 s after the world's roll): their late ends would spawn the new roll's consumables a second time and
+// count in the new roll's tally, so only the spawner's current query is taken.
+static TMap<const UObject*, FWeakObjectPtr> CurrentQueries;
+
+static void LogTallyWhenDone()
+{
+    if (--Tally.Pending > 0)
     {
-        if (--Tally.Pending > 0)
-        {
-            return;
-        }
-        Tally.ByClass.KeySort([](const FString& A, const FString& B) { return std::wcscmp(*A, *B) < 0; });
-        std::wstring Classes;
-        for (const auto& Entry : Tally.ByClass)
-        {
-            Classes += std::format(L"{}{} x{}", Classes.empty() ? L"" : L", ", *Entry.Key, Entry.Value);
-        }
-        Log::Info(L"Battle Royale: {} BGA consumable spawners spawned {} building gameplay actors ({}), {} on a spawner without query points, {} without a place",
-            Tally.Spawners, Tally.Actors, Classes.empty() ? std::wstring(L"none") : Classes, Tally.OnSpawner, Tally.Unplaced);
+        return;
     }
-
-    // The fallback without Core's native: the query has ended once its wrapper has left its manager's running wrappers,
-    // or, where the build has no such list, once it has points.
-    void CheckQueryEnded(FWeakObjectPtr World, FWeakObjectPtr Spawner, FWeakObjectPtr Query, int32_t ChecksLeft, bool bSeenRunning)
+    Tally.ByClass.KeySort([](const FString& A, const FString& B) { return std::wcscmp(*A, *B) < 0; });
+    std::wstring Classes;
+    for (const auto& Entry : Tally.ByClass)
     {
-        UEnvQueryInstanceBlueprintWrapper* QueryInstance = static_cast<UEnvQueryInstanceBlueprintWrapper*>(Query.Get());
-        const TOptional<bool> bRunning = UEnvQueryManager::IsQueryRunning(QueryInstance);
-        bSeenRunning = bSeenRunning || bRunning.Get(false);
-        const bool bEnded = !QueryInstance || (bSeenRunning && !bRunning.Get(true)) || QueryInstance->GetResultsAsLocations().Num() > 0;
-        UWorld* QueryWorld = static_cast<UWorld*>(World.Get());
-        if (!bEnded && ChecksLeft > 0 && QueryWorld)
-        {
-            FTimerHandle QueryTimerHandle;
-            QueryWorld->GetTimerManager().SetTimer(QueryTimerHandle, FTimerDelegate::CreateLambda([World, Spawner, Query, ChecksLeft, bSeenRunning]()
-            {
-                CheckQueryEnded(World, Spawner, Query, ChecksLeft - 1, bSeenRunning);
-            }), QueryCheckInterval, false);
-            return;
-        }
-        if (ABGAConsumableSpawner* Owner = static_cast<ABGAConsumableSpawner*>(Spawner.Get()))
-        {
-            Owner->OnQueryFinished(QueryInstance);
-        }
-        else
-        {
-            LogTallyWhenDone();
-        }
+        Classes += std::format(L"{}{} x{}", Classes.empty() ? L"" : L", ", *Entry.Key, Entry.Value);
     }
+    Log::Info(L"Battle Royale: {} BGA consumable spawners spawned {} building gameplay actors ({}), {} on a spawner without query points, {} without a place",
+        Tally.Spawners, Tally.Actors, Classes.empty() ? std::wstring(L"none") : Classes, Tally.OnSpawner, Tally.Unplaced);
+}
 
-    // The rotation that turns the actor's up onto the surface's normal (FQuat::FindBetweenNormals).
-    FQuat AlignToSurface(const FVector& Normal)
+// The fallback without Core's native: the query has ended once its wrapper has left its manager's running wrappers,
+// or, where the build has no such list, once it has points.
+static void CheckQueryEnded(FWeakObjectPtr World, FWeakObjectPtr Spawner, FWeakObjectPtr Query, int32_t ChecksLeft, bool bSeenRunning)
+{
+    UEnvQueryInstanceBlueprintWrapper* QueryInstance = static_cast<UEnvQueryInstanceBlueprintWrapper*>(Query.Get());
+    const TOptional<bool> bRunning = UEnvQueryManager::IsQueryRunning(QueryInstance);
+    bSeenRunning = bSeenRunning || bRunning.Get(false);
+    const bool bEnded = !QueryInstance || (bSeenRunning && !bRunning.Get(true)) || QueryInstance->GetResultsAsLocations().Num() > 0;
+    UWorld* QueryWorld = static_cast<UWorld*>(World.Get());
+    if (!bEnded && ChecksLeft > 0 && QueryWorld)
     {
-        const FVector Up(0.0f, 0.0f, 1.0f);
-        const float W = 1.0f + (Up | Normal);
-        FQuat Result;
-        if (W < 1e-6f)
+        FTimerHandle QueryTimerHandle;
+        QueryWorld->GetTimerManager().SetTimer(QueryTimerHandle, FTimerDelegate::CreateLambda([World, Spawner, Query, ChecksLeft, bSeenRunning]()
         {
-            // Upside down: half a turn about X.
-            Result.X = 1.0f;
-            Result.W = 0.0f;
-            return Result;
-        }
-        const FVector Axis = FVector::CrossProduct(Up, Normal);
-        const float Size = FMath::Sqrt(Axis.X * Axis.X + Axis.Y * Axis.Y + Axis.Z * Axis.Z + W * W);
-        Result.X = Axis.X / Size;
-        Result.Y = Axis.Y / Size;
-        Result.Z = Axis.Z / Size;
-        Result.W = W / Size;
+            CheckQueryEnded(World, Spawner, Query, ChecksLeft - 1, bSeenRunning);
+        }), QueryCheckInterval, false);
+        return;
+    }
+    if (ABGAConsumableSpawner* Owner = static_cast<ABGAConsumableSpawner*>(Spawner.Get()))
+    {
+        Owner->OnQueryFinished(QueryInstance);
+    }
+    else
+    {
+        LogTallyWhenDone();
+    }
+}
+
+// The rotation that turns the actor's up onto the surface's normal (FQuat::FindBetweenNormals).
+static FQuat AlignToSurface(const FVector& Normal)
+{
+    const FVector Up(0.0f, 0.0f, 1.0f);
+    const float W = 1.0f + (Up | Normal);
+    FQuat Result;
+    if (W < 1e-6f)
+    {
+        // Upside down: half a turn about X.
+        Result.X = 1.0f;
+        Result.W = 0.0f;
         return Result;
     }
+    const FVector Axis = FVector::CrossProduct(Up, Normal);
+    const float Size = FMath::Sqrt(Axis.X * Axis.X + Axis.Y * Axis.Y + Axis.Z * Axis.Z + W * W);
+    Result.X = Axis.X / Size;
+    Result.Y = Axis.Y / Size;
+    Result.Z = Axis.Z / Size;
+    Result.W = W / Size;
+    return Result;
 }
 
 void ABGAConsumableSpawner::SpawnWorldConsumables(UWorld* World)

@@ -19,14 +19,11 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
-namespace
-{
-    // The selected options, in the order they load: creature count, creature type, spawn timing, spawn limit.
-    constexpr int32_t NumSettingsOptions = 4;
+// The selected options, in the order they load: creature count, creature type, spawn timing, spawn limit.
+static constexpr int32_t NumSettingsOptions = 4;
 
-    UFunction* HandleAsyncLoadCompleteFunction = nullptr;
-    int32_t NextSettingsLoadId = 1;
-}
+static UFunction* HandleAsyncLoadCompleteFunction = nullptr;
+static int32_t NextSettingsLoadId = 1;
 
 // 8.20 (CL-5625478) strips the device's server half; the rest of it shows what it did:
 // - The Blueprint's MinigameStarted (bound to MinigameProgress' start, 0xFC03B0) runs SetupConfigurables, which copies the

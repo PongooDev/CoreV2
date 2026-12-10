@@ -24,59 +24,56 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-namespace
+// The island's spawn the rift sends a pawn to: from 7.10 a Player Spawner set as an island start (#485: the start
+// the game's own respawn place gives a player on the island outside a game, AFortVolume::FindIslandStart), else
+// (bUseSpawnTags) its Creative.Island.Spawn start, else any start of the island, else over the middle of the volume.
+static bool LinkedVolumeSpawn(AFortVolume* Volume, bool bUseSpawnTags, const FVector& From, FVector& OutLocation, FRotator& OutRotation, const wchar_t*& OutWhat, bool& bOutInAir)
 {
-    // The island's spawn the rift sends a pawn to: from 7.10 a Player Spawner set as an island start (#485: the start
-    // the game's own respawn place gives a player on the island outside a game, AFortVolume::FindIslandStart), else
-    // (bUseSpawnTags) its Creative.Island.Spawn start, else any start of the island, else over the middle of the volume.
-    bool LinkedVolumeSpawn(AFortVolume* Volume, bool bUseSpawnTags, const FVector& From, FVector& OutLocation, FRotator& OutRotation, const wchar_t*& OutWhat, bool& bOutInAir)
+    bOutInAir = false;
+    AFortPlayerStartCreative* Start = Volume->FindIslandStart();
+    OutWhat = Start ? L"its island start" : L"its spawn";
+    if (!Start && bUseSpawnTags)
     {
-        bOutInAir = false;
-        AFortPlayerStartCreative* Start = Volume->FindIslandStart();
-        OutWhat = Start ? L"its island start" : L"its spawn";
-        if (!Start && bUseSpawnTags)
-        {
-            Start = Volume->FindPlayerStart(L"Creative.Island.Spawn", From);
-        }
-        if (!Start)
-        {
-            Start = Volume->FindPlayerStart(nullptr, From);
-        }
-        if (Start)
-        {
-            const FTransform Transform = Start->GetTransform();
-            OutLocation = Transform.GetLocation();
-            OutRotation = FRotator(0.0f, Transform.Rotation.Rotator().Yaw, 0.0f);
-            return true;
-        }
-        FVector Origin;
-        FVector Extent;
-        Volume->GetActorBounds(false, Origin, Extent);
-        if (Extent.X <= 0.0f || Extent.Y <= 0.0f)
-        {
-            return false;
-        }
-        OutLocation = FVector(Origin.X, Origin.Y, Origin.Z + Extent.Z);
-        OutRotation = FRotator(0.0f, 0.0f, 0.0f);
-        OutWhat = L"the air over it";
-        bOutInAir = true;
+        Start = Volume->FindPlayerStart(L"Creative.Island.Spawn", From);
+    }
+    if (!Start)
+    {
+        Start = Volume->FindPlayerStart(nullptr, From);
+    }
+    if (Start)
+    {
+        const FTransform Transform = Start->GetTransform();
+        OutLocation = Transform.GetLocation();
+        OutRotation = FRotator(0.0f, Transform.Rotation.Rotator().Yaw, 0.0f);
         return true;
     }
-
-    // The rift's skydive (#497): Abilities.Generic.Rift.Trigger, the event GA_Rift_Athena_Skydive triggers on (granted
-    // with GAS_DefaultPlayer), as BGA_IslandPortal sends it to a pawn it puts in the air (its NotifyTeleportedPlayerPawn
-    // with StartSkydiving, TeleportToLobbyIsland, a vehicle's passengers).
-    void TriggerRiftSkydive(AFortPlayerPawn* PlayerPawn)
+    FVector Origin;
+    FVector Extent;
+    Volume->GetActorBounds(false, Origin, Extent);
+    if (Extent.X <= 0.0f || Extent.Y <= 0.0f)
     {
-        static UFunction* Send = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:SendGameplayEventToActor");
-        static UClass* LibraryClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
-        UObject* Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
-        const FName TagName(L"Abilities.Generic.Rift.Trigger", FNAME_Find);
-        Reflection::FParams Event(Send, true);
-        if (!Library || TagName.IsNone() || !Event.Set(L"Actor", reinterpret_cast<AActor*>(PlayerPawn)) || !Event.Set(L"EventTag", FGameplayTag{ TagName }) || !Event.Call(Library))
-        {
-            Log::Warning(L"Creative: the rift's skydive wasn't triggered ({})", TagName.IsNone() ? L"no Abilities.Generic.Rift.Trigger tag" : L"no SendGameplayEventToActor");
-        }
+        return false;
+    }
+    OutLocation = FVector(Origin.X, Origin.Y, Origin.Z + Extent.Z);
+    OutRotation = FRotator(0.0f, 0.0f, 0.0f);
+    OutWhat = L"the air over it";
+    bOutInAir = true;
+    return true;
+}
+
+// The rift's skydive (#497): Abilities.Generic.Rift.Trigger, the event GA_Rift_Athena_Skydive triggers on (granted
+// with GAS_DefaultPlayer), as BGA_IslandPortal sends it to a pawn it puts in the air (its NotifyTeleportedPlayerPawn
+// with StartSkydiving, TeleportToLobbyIsland, a vehicle's passengers).
+static void TriggerRiftSkydive(AFortPlayerPawn* PlayerPawn)
+{
+    static UFunction* Send = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:SendGameplayEventToActor");
+    static UClass* LibraryClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
+    UObject* Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
+    const FName TagName(L"Abilities.Generic.Rift.Trigger", FNAME_Find);
+    Reflection::FParams Event(Send, true);
+    if (!Library || TagName.IsNone() || !Event.Set(L"Actor", reinterpret_cast<AActor*>(PlayerPawn)) || !Event.Set(L"EventTag", FGameplayTag{ TagName }) || !Event.Call(Library))
+    {
+        Log::Warning(L"Creative: the rift's skydive wasn't triggered ({})", TagName.IsNone() ? L"no Abilities.Generic.Rift.Trigger tag" : L"no SendGameplayEventToActor");
     }
 }
 

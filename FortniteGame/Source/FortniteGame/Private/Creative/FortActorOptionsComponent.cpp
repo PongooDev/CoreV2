@@ -17,49 +17,46 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
 
-namespace
+// An exec's call of its C++ function: the `call rel32` right after P_FINISH's store of the advanced Code
+// (mov [reg+20h], r8). The call's address, or 0.
+static uintptr_t ExecImplementationCall(UFunction* Function)
 {
-    // An exec's call of its C++ function: the `call rel32` right after P_FINISH's store of the advanced Code
-    // (mov [reg+20h], r8). The call's address, or 0.
-    uintptr_t ExecImplementationCall(UFunction* Function)
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    if (!Exec || !Finder::IsReadable(reinterpret_cast<const void*>(Exec), 0x100))
     {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        if (!Exec || !Finder::IsReadable(reinterpret_cast<const void*>(Exec), 0x100))
-        {
-            return 0;
-        }
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Exec);
-        for (size_t Offset = 0; Offset + 9 <= 0x100; ++Offset)
-        {
-            if (Code[Offset] == 0x4C && Code[Offset + 1] == 0x89 && (Code[Offset + 2] & 0xC7) == 0x43 && Code[Offset + 3] == 0x20 && Code[Offset + 4] == 0xE8)
-            {
-                return Exec + Offset + 4;
-            }
-        }
         return 0;
     }
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Exec);
+    for (size_t Offset = 0; Offset + 9 <= 0x100; ++Offset)
+    {
+        if (Code[Offset] == 0x4C && Code[Offset + 1] == 0x89 && (Code[Offset + 2] & 0xC7) == 0x43 && Code[Offset + 3] == 0x20 && Code[Offset + 4] == 0xE8)
+        {
+            return Exec + Offset + 4;
+        }
+    }
+    return 0;
+}
 
-    // The first copy of Pattern (-1 any byte) in [Begin, End), or 0.
-    uintptr_t FindCode(uintptr_t Begin, uintptr_t End, std::initializer_list<int32_t> Pattern)
+// The first copy of Pattern (-1 any byte) in [Begin, End), or 0.
+static uintptr_t FindCode(uintptr_t Begin, uintptr_t End, std::initializer_list<int32_t> Pattern)
+{
+    for (uintptr_t Address = Begin; Address + Pattern.size() <= End; ++Address)
     {
-        for (uintptr_t Address = Begin; Address + Pattern.size() <= End; ++Address)
+        size_t Index = 0;
+        for (const int32_t Expected : Pattern)
         {
-            size_t Index = 0;
-            for (const int32_t Expected : Pattern)
+            if (Expected >= 0 && *reinterpret_cast<const uint8_t*>(Address + Index) != static_cast<uint8_t>(Expected))
             {
-                if (Expected >= 0 && *reinterpret_cast<const uint8_t*>(Address + Index) != static_cast<uint8_t>(Expected))
-                {
-                    break;
-                }
-                ++Index;
+                break;
             }
-            if (Index == Pattern.size())
-            {
-                return Address;
-            }
+            ++Index;
         }
-        return 0;
+        if (Index == Pattern.size())
+        {
+            return Address;
+        }
     }
+    return 0;
 }
 
 bool UFortActorOptionsComponent::SetPropertyOverrides(const TMap<FString, FString>& NewOptions)

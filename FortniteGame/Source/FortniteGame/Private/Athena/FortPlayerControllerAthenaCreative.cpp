@@ -59,392 +59,389 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreativeInventory, Log, All);
 
-namespace
+static FString PlayerNameOf(AFortPlayerControllerAthena* Controller)
 {
-    FString PlayerNameOf(AFortPlayerControllerAthena* Controller)
-    {
-        APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
-        return PlayerState ? PlayerState->GetPlayerName() : FString(L"a player");
-    }
+    APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
+    return PlayerState ? PlayerState->GetPlayerName() : FString(L"a player");
+}
 
-    const FUniqueNetIdRepl* UniqueIdOf(AFortPlayerControllerAthena* Controller)
-    {
-        APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
-        return PlayerState ? &static_cast<const FUniqueNetIdRepl&>(PlayerState->UniqueId) : nullptr;
-    }
+static const FUniqueNetIdRepl* UniqueIdOf(AFortPlayerControllerAthena* Controller)
+{
+    APlayerState* PlayerState = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
+    return PlayerState ? &static_cast<const FUniqueNetIdRepl&>(PlayerState->UniqueId) : nullptr;
+}
 
-    // Swaps Stub at slot Index for Replacement in the controller's class and every class of its with the stub there.
-    void SwapStubInSubclasses(int32_t Index, void* Stub, void* Replacement, const FString& HookName)
+// Swaps Stub at slot Index for Replacement in the controller's class and every class of its with the stub there.
+static void SwapStubInSubclasses(int32_t Index, void* Stub, void* Replacement, const FString& HookName)
+{
+    UClass* AthenaClass = AFortPlayerControllerAthena::StaticClass();
+    for (TObjectIterator<UClass> It; It; ++It)
     {
-        UClass* AthenaClass = AFortPlayerControllerAthena::StaticClass();
-        for (TObjectIterator<UClass> It; It; ++It)
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(AthenaClass) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Stub)
         {
-            UClass* Class = *It;
-            UObject* ClassDefault = Class->IsChildOf(AthenaClass) ? Class->GetDefaultObject(false) : nullptr;
-            void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-            if (VTable && VTable[Index] == Stub)
-            {
-                Hooks::SwapVTable(*HookName, VTable, Index, Replacement);
-            }
+            Hooks::SwapVTable(*HookName, VTable, Index, Replacement);
         }
     }
+}
 
-    // Swaps the stub at Function's _Implementation slot for Replacement in the controller's class and every class of its
-    // with the stub there.
-    void RestoreImplementation(UFunction* Function, void* Replacement, const wchar_t* Name)
+// Swaps the stub at Function's _Implementation slot for Replacement in the controller's class and every class of its
+// with the stub there.
+static void RestoreImplementation(UFunction* Function, void* Replacement, const wchar_t* Name)
+{
+    UClass* AthenaClass = AFortPlayerControllerAthena::StaticClass();
+    const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
+    UObject* Default = AthenaClass && Index >= 0 ? AthenaClass->GetDefaultObject(false) : nullptr;
+    void** DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    if (!DefaultVTable)
     {
-        UClass* AthenaClass = AFortPlayerControllerAthena::StaticClass();
-        const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
-        UObject* Default = AthenaClass && Index >= 0 ? AthenaClass->GetDefaultObject(false) : nullptr;
-        void** DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-        if (!DefaultVTable)
-        {
-            Log::Error(L"Finder: AFortPlayerControllerAthena::{}_Implementation slot not found", Name);
-            return;
-        }
-        void* const Stub = DefaultVTable[Index];
-        if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Stub)))
-        {
-            Log::Info(L"Finder: AFortPlayerControllerAthena::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
-            return;
-        }
-        SwapStubInSubclasses(Index, Stub, Replacement, FString::Printf(L"AFortPlayerControllerAthena::%s_Implementation", Name));
+        Log::Error(L"Finder: AFortPlayerControllerAthena::{}_Implementation slot not found", Name);
+        return;
     }
-
-    // The creative profile's plot item by its id: UMcpProfile::FindItem (7.10 0x961C10: the profile's item map, whose
-    // FString keys compare case-insensitively), reached through the items themselves, which the profile makes with
-    // itself as their outer (as LoadCreativePlots finds them).
-    UFortCreativeRealEstatePlotItem* FindPlotItem(UMcpProfile* Profile, const FString& PlotItemId)
+    void* const Stub = DefaultVTable[Index];
+    if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Stub)))
     {
-        if (!Profile || !UFortCreativeRealEstatePlotItem::StaticClass())
-        {
-            return nullptr;
-        }
-        for (TObjectIterator<UFortCreativeRealEstatePlotItem> It; It; ++It)
-        {
-            if (It->GetOuter() == Profile && _wcsicmp(*It->GetItemId(), *PlotItemId) == 0)
-            {
-                return *It;
-            }
-        }
+        Log::Info(L"Finder: AFortPlayerControllerAthena::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
+        return;
+    }
+    SwapStubInSubclasses(Index, Stub, Replacement, FString::Printf(L"AFortPlayerControllerAthena::%s_Implementation", Name));
+}
+
+// The creative profile's plot item by its id: UMcpProfile::FindItem (7.10 0x961C10: the profile's item map, whose
+// FString keys compare case-insensitively), reached through the items themselves, which the profile makes with
+// itself as their outer (as LoadCreativePlots finds them).
+static UFortCreativeRealEstatePlotItem* FindPlotItem(UMcpProfile* Profile, const FString& PlotItemId)
+{
+    if (!Profile || !UFortCreativeRealEstatePlotItem::StaticClass())
+    {
         return nullptr;
     }
-
-    // The function that contains the code reference to Text (its first), or 0.
-    uintptr_t FunctionReferencing(const wchar_t* Text)
+    for (TObjectIterator<UFortCreativeRealEstatePlotItem> It; It; ++It)
     {
-        const std::vector<uintptr_t> Refs = Finder::StringRefs(Text);
-        return Refs.empty() ? 0 : Finder::FunctionStart(Refs.front());
-    }
-
-    // Every function with a code reference to Text.
-    TArray<uintptr_t> FunctionsReferencing(const wchar_t* Text)
-    {
-        TArray<uintptr_t> Functions;
-        for (const uintptr_t Ref : Finder::StringRefs(Text))
+        if (It->GetOuter() == Profile && _wcsicmp(*It->GetItemId(), *PlotItemId) == 0)
         {
-            if (const uintptr_t Function = Finder::FunctionStart(Ref))
-            {
-                Functions.AddUnique(Function);
-            }
+            return *It;
         }
-        return Functions;
     }
+    return nullptr;
+}
 
-    bool IsExecutable(uintptr_t Address)
+// The function that contains the code reference to Text (its first), or 0.
+static uintptr_t FunctionReferencing(const wchar_t* Text)
+{
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(Text);
+    return Refs.empty() ? 0 : Finder::FunctionStart(Refs.front());
+}
+
+// Every function with a code reference to Text.
+static TArray<uintptr_t> FunctionsReferencing(const wchar_t* Text)
+{
+    TArray<uintptr_t> Functions;
+    for (const uintptr_t Ref : Finder::StringRefs(Text))
     {
-        for (const auto& [Begin, End] : Finder::ExecutableSections())
+        if (const uintptr_t Function = Finder::FunctionStart(Ref))
         {
-            if (Address >= Begin && Address < End)
-            {
-                return true;
-            }
+            Functions.AddUnique(Function);
         }
-        return false;
     }
+    return Functions;
+}
 
-    // The queue step that calls Function and returns a member of the object it was called on (lea rax, [rbx+disp32]
-    // right after the call): UPlaysetLevelStreamComponent's LoadPlaysetAsyncNoCallback and UnloadPlaysetAsyncNoCallback
-    // (7.00 0x1325850, 0x1338210; 7.10 0x1364750, 0x13775D0, both returning +0x148 / +0x168).
-    uintptr_t StepCalling(uintptr_t Function)
+static bool IsExecutable(uintptr_t Address)
+{
+    for (const auto& [Begin, End] : Finder::ExecutableSections())
     {
-        for (const uintptr_t Site : Function ? Finder::CallsTo(Function, false) : std::vector<uintptr_t>())
+        if (Address >= Begin && Address < End)
         {
-            const auto* Next = reinterpret_cast<const uint8_t*>(Site + 5);
-            const uintptr_t Start = Finder::FunctionStart(Site);
-            if (Start && Site - Start < 0x30 && Finder::IsReadable(Next, 3) && Next[0] == 0x48 && Next[1] == 0x8D && (Next[2] & 0xF8) == 0x80 && (Next[2] & 7) != 4)
+            return true;
+        }
+    }
+    return false;
+}
+
+// The queue step that calls Function and returns a member of the object it was called on (lea rax, [rbx+disp32]
+// right after the call): UPlaysetLevelStreamComponent's LoadPlaysetAsyncNoCallback and UnloadPlaysetAsyncNoCallback
+// (7.00 0x1325850, 0x1338210; 7.10 0x1364750, 0x13775D0, both returning +0x148 / +0x168).
+static uintptr_t StepCalling(uintptr_t Function)
+{
+    for (const uintptr_t Site : Function ? Finder::CallsTo(Function, false) : std::vector<uintptr_t>())
+    {
+        const auto* Next = reinterpret_cast<const uint8_t*>(Site + 5);
+        const uintptr_t Start = Finder::FunctionStart(Site);
+        if (Start && Site - Start < 0x30 && Finder::IsReadable(Next, 3) && Next[0] == 0x48 && Next[1] == 0x8D && (Next[2] & 0xF8) == 0x80 && (Next[2] & 7) != 4)
+        {
+            return Start;
+        }
+    }
+    // 7.20: the step tail-calls Function, which returns the member itself (0x144B740: jmp LoadPlayset; 0x145B140:
+    // cmp qword ptr [rcx+158h], 0; jz; mov dl, 1; jmp UnloadPlayset). Such a stub has no unwind entry, so its start is
+    // the nearest 16-aligned address at or before the jmp, within 0x30, whose address a delegate binding takes
+    // (lea r64, [rip+X]: the game's own BeginRestrictedPlotLoad and reset bind it). Functions that end in a jmp to it
+    // after work of their own (7.20 0x142D6A0, a BeginPlay) are in vtables, not bound.
+    for (const uintptr_t Site : Function ? Finder::CallsTo(Function, true) : std::vector<uintptr_t>())
+    {
+        if (*reinterpret_cast<const uint8_t*>(Site) != 0xE9)
+        {
+            continue;
+        }
+        for (uintptr_t Start = Site & ~static_cast<uintptr_t>(0xF); Site - Start < 0x30; Start -= 0x10)
+        {
+            if (!Finder::AddressRefs(Start).empty())
             {
                 return Start;
             }
         }
-        // 7.20: the step tail-calls Function, which returns the member itself (0x144B740: jmp LoadPlayset; 0x145B140:
-        // cmp qword ptr [rcx+158h], 0; jz; mov dl, 1; jmp UnloadPlayset). Such a stub has no unwind entry, so its start is
-        // the nearest 16-aligned address at or before the jmp, within 0x30, whose address a delegate binding takes
-        // (lea r64, [rip+X]: the game's own BeginRestrictedPlotLoad and reset bind it). Functions that end in a jmp to it
-        // after work of their own (7.20 0x142D6A0, a BeginPlay) are in vtables, not bound.
-        for (const uintptr_t Site : Function ? Finder::CallsTo(Function, true) : std::vector<uintptr_t>())
-        {
-            if (*reinterpret_cast<const uint8_t*>(Site) != 0xE9)
-            {
-                continue;
-            }
-            for (uintptr_t Start = Site & ~static_cast<uintptr_t>(0xF); Site - Start < 0x30; Start -= 0x10)
-            {
-                if (!Finder::AddressRefs(Start).empty())
-                {
-                    return Start;
-                }
-            }
-        }
-        return 0;
     }
+    return 0;
+}
 
-    // From 7.00: what an island's load runs on and with (Natives::AFortVolume_GetTaskQueue and the rest), off the game's
-    // own reset of an island (AFortVolumeManager::ResetVolumeAndLevelRecord, 0xDA0E70; 7.10 0xDC4320, the function that
-    // logs "... Task Queue was not valid and empty") and the steps' own log lines.
-    void ResolveIslandLoad()
+// From 7.00: what an island's load runs on and with (Natives::AFortVolume_GetTaskQueue and the rest), off the game's
+// own reset of an island (AFortVolumeManager::ResetVolumeAndLevelRecord, 0xDA0E70; 7.10 0xDC4320, the function that
+// logs "... Task Queue was not valid and empty") and the steps' own log lines.
+static void ResolveIslandLoad()
+{
+    const uintptr_t Reset = FunctionReferencing(L"AFortVolumeManager::ResetVolumeAndLevelRecord Task Queue was not valid and empty");
+    const std::vector<std::pair<uintptr_t, uintptr_t>> ResetCalls = Reset ? Finder::DecodedDirectCalls(Reset) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    // AFortVolume::GetTaskQueue: the reset's first call, the getter that reads TaskQueue (made on first use).
+    const int32_t TaskQueueOffset = AFortVolume::TaskQueueOffset();
+    if (!ResetCalls.empty() && TaskQueueOffset > 0 && Finder::ReadsMemberAt(ResetCalls.front().second, TaskQueueOffset))
     {
-        const uintptr_t Reset = FunctionReferencing(L"AFortVolumeManager::ResetVolumeAndLevelRecord Task Queue was not valid and empty");
-        const std::vector<std::pair<uintptr_t, uintptr_t>> ResetCalls = Reset ? Finder::DecodedDirectCalls(Reset) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-        // AFortVolume::GetTaskQueue: the reset's first call, the getter that reads TaskQueue (made on first use).
-        const int32_t TaskQueueOffset = AFortVolume::TaskQueueOffset();
-        if (!ResetCalls.empty() && TaskQueueOffset > 0 && Finder::ReadsMemberAt(ResetCalls.front().second, TaskQueueOffset))
-        {
-            Natives::AFortVolume_GetTaskQueue = reinterpret_cast<decltype(Natives::AFortVolume_GetTaskQueue)>(ResetCalls.front().second);
-        }
-        // UAsyncTaskQueue::Add: the call the reset makes once per step (7 on 7.00), the one of them that makes an object
-        // (the step's UAsyncTask). The reset's other repeated calls are the delegate's allocations and the weak pointers.
-        TMap<uintptr_t, int32_t> Counts;
-        for (const auto& [Site, Target] : ResetCalls)
-        {
-            ++Counts.FindOrAdd(Target);
-        }
-        Counts.KeySort([](uintptr_t A, uintptr_t B) { return A < B; });
-        const uintptr_t ConstructObject = reinterpret_cast<uintptr_t>(Natives::StaticConstructObject_Internal);
-        const int32_t CurrentTaskOffset = UAsyncTaskQueue::CurrentTaskOffset();
-        for (const auto& Pair : Counts)
-        {
-            const uintptr_t Target = Pair.Key;
-            if (Pair.Value < 3 || !ConstructObject || Target == reinterpret_cast<uintptr_t>(Natives::AFortVolume_GetTaskQueue))
-            {
-                continue;
-            }
-            const std::vector<std::pair<uintptr_t, uintptr_t>> Inner = Finder::DecodedDirectCalls(Target);
-            if (std::any_of(Inner.begin(), Inner.end(), [ConstructObject](const auto& Call) { return Call.second == ConstructObject; }))
-            {
-                Natives::UAsyncTaskQueue_Add = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Add)>(Target);
-                break;
-            }
-        }
-        // 10.00 (CL-7704164; no CurrentTask) makes no object: Add (0x10FC210) asks the delegate's IsSafeToExecute (call
-        // qword ptr [rax+28h]), copies it into a new node and links that at the TQueue's tail behind an sfence.
-        const TMap<uintptr_t, int32_t> NoCounts;
-        for (const auto& Pair : !Natives::UAsyncTaskQueue_Add && CurrentTaskOffset < 0 ? Counts : NoCounts)
-        {
-            const uintptr_t Target = Pair.Key;
-            const uintptr_t TargetEnd = Pair.Value >= 3 && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
-            if (!TargetEnd || TargetEnd > Target + 0x100 || Target == reinterpret_cast<uintptr_t>(Natives::AFortVolume_GetTaskQueue))
-            {
-                continue;
-            }
-            const std::vector<int32_t> Virtuals = Finder::DecodedVirtualCallDisplacements(Target);
-            bool bFences = false;
-            for (uintptr_t Site = Target; Site + 3 <= TargetEnd && !bFences; ++Site)
-            {
-                const auto* Bytes = reinterpret_cast<const uint8_t*>(Site);
-                bFences = Bytes[0] == 0x0F && Bytes[1] == 0xAE && Bytes[2] == 0xF8;
-            }
-            if (bFences && !Virtuals.empty() && Virtuals.front() == 0x28)
-            {
-                Natives::UAsyncTaskQueue_Add = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Add)>(Target);
-                Natives::UAsyncTaskQueue_AddTakesOwner = false;
-                break;
-            }
-        }
-        // The volume's clear: the step the reset binds (lea) that returns OnFinishVolumeClear.
-        const int32_t ClearOffset = AFortVolume::OnFinishVolumeClearOffset();
-        for (const auto& [Site, Taken] : Reset && ClearOffset > 0 ? Finder::DecodedAddressesTaken(Reset) : std::vector<std::pair<uintptr_t, uintptr_t>>())
-        {
-            if (IsExecutable(Taken) && Finder::FunctionStart(Taken) == Taken && Finder::ReadsMemberAt(Taken, ClearOffset))
-            {
-                Natives::AFortVolume_ClearVolumeOnServer = reinterpret_cast<decltype(Natives::AFortVolume_ClearVolumeOnServer)>(Taken);
-                break;
-            }
-        }
-        // The queue's start: cmp qword ptr [rcx+CurrentTask], 0; je ExecuteNextTask, where ExecuteNextTask is one of the
-        // two functions that bind "&UAsyncTaskQueue::OnAsyncTaskFinished" (the other is OnAsyncTaskFinished itself).
-        const TArray<uintptr_t> NextTask = FunctionsReferencing(L"&UAsyncTaskQueue::OnAsyncTaskFinished");
-        uintptr_t ExecuteNextTask = 0;
-        for (const auto& [Begin, End] : NextTask.Num() > 0 && CurrentTaskOffset > 0 && CurrentTaskOffset < 0x80 ? Finder::ExecutableSections() : std::vector<std::pair<uintptr_t, uintptr_t>>())
-        {
-            const auto* Bytes = reinterpret_cast<const uint8_t*>(Begin);
-            for (size_t Index = 0; Index + 11 <= End - Begin && !Natives::UAsyncTaskQueue_Start; ++Index)
-            {
-                if (Bytes[Index] != 0x48 || Bytes[Index + 1] != 0x83 || Bytes[Index + 2] != 0x79 || Bytes[Index + 3] != CurrentTaskOffset || Bytes[Index + 4] != 0
-                    || Bytes[Index + 5] != 0x0F || Bytes[Index + 6] != 0x84)
-                {
-                    continue;
-                }
-                const uintptr_t Site = Begin + Index;
-                const uintptr_t Target = Finder::RelativeTarget(Site + 5, 2, 6);
-                if (NextTask.Contains(Target))
-                {
-                    ExecuteNextTask = Target;
-                    Natives::UAsyncTaskQueue_Start = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Start)>(Site);
-                }
-            }
-        }
-        // 10.00's start (0x1100690), on its unreflected bIsExecuting: cmp byte ptr [rcx+28h], 0; jnz short;
-        // mov byte ptr [rcx+28h], 1; jmp ExecuteNextTask.
-        for (const auto& [Begin, End] : NextTask.Num() > 0 && CurrentTaskOffset < 0 && Natives::UAsyncTaskQueue_Add ? Finder::ExecutableSections() : std::vector<std::pair<uintptr_t, uintptr_t>>())
-        {
-            const auto* Bytes = reinterpret_cast<const uint8_t*>(Begin);
-            for (size_t Index = 0; Index + 15 <= End - Begin && !Natives::UAsyncTaskQueue_Start; ++Index)
-            {
-                if (Bytes[Index] != 0x80 || Bytes[Index + 1] != 0x79 || Bytes[Index + 2] >= 0x80 || Bytes[Index + 3] != 0 || Bytes[Index + 4] != 0x75
-                    || Bytes[Index + 6] != 0xC6 || Bytes[Index + 7] != 0x41 || Bytes[Index + 8] != Bytes[Index + 2] || Bytes[Index + 9] != 1 || Bytes[Index + 10] != 0xE9)
-                {
-                    continue;
-                }
-                const uintptr_t Site = Begin + Index;
-                const uintptr_t Target = Finder::RelativeTarget(Site + 10, 1, 5);
-                if (NextTask.Contains(Target))
-                {
-                    ExecuteNextTask = Target;
-                    Natives::UAsyncTaskQueue_Start = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Start)>(Site);
-                }
-            }
-        }
-        // The steps of the island's own: the plot's playset loaded, and the stream component's level in and out.
-        Natives::UFortLevelSaveComponent_LoadPlaysetAsync = reinterpret_cast<decltype(Natives::UFortLevelSaveComponent_LoadPlaysetAsync)>(
-            FunctionReferencing(L"Start playset async load for user %s, cloudsave=%s."));
-        Natives::UFortLevelSaveComponent_LoadPlaysetAsyncTakesPlayset = Natives::UFortLevelSaveComponent_LoadPlaysetAsync
-            && Finder::KeepsSecondArgument(reinterpret_cast<uintptr_t>(Natives::UFortLevelSaveComponent_LoadPlaysetAsync));
-        const uintptr_t LoadPlayset = FunctionReferencing(L"UPlaysetLevelStreamComponent::LoadPlayset Error: no owner for %s");
-        const uintptr_t UnloadPlayset = FunctionReferencing(L"UPlaysetLevelStreamComponent::UnloadPlayset %s");
-        Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback = reinterpret_cast<decltype(Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback)>(
-            StepCalling(LoadPlayset));
-        Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback = reinterpret_cast<decltype(Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback)>(
-            StepCalling(UnloadPlayset));
-        // 7.30 (CL-4834550) has no NoCallback steps: the island's own steps (BeginRestrictedPlotLoad 0x106A880, the reset
-        // 0x108F660) bind LoadPlayset (lea rax, 0x148A5A0) and UnloadPlayset (lea rax, 0x149A330) themselves, the unload
-        // with a true payload (mov byte ptr [rbx+20h], 1 at 0x106ACEC). LoadPlayset is the load step; the unload step is
-        // UnloadPlayset(true), which returns null without a playset (+0x158) as 7.20's step did (0x145B140).
-        if (!Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback && LoadPlayset && !Finder::AddressRefs(LoadPlayset).empty())
-        {
-            Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback = reinterpret_cast<decltype(Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback)>(LoadPlayset);
-        }
-        if (!Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback && UnloadPlayset && !Finder::AddressRefs(UnloadPlayset).empty())
-        {
-            Natives::UPlaysetLevelStreamComponent_UnloadPlayset = reinterpret_cast<decltype(Natives::UPlaysetLevelStreamComponent_UnloadPlayset)>(UnloadPlayset);
-        }
-        // UFortLevelSaveComponent::ResetLevelRecord: the function that sets the island file's "last-reset" meta, one of
-        // the component's virtuals.
-        const uintptr_t ResetRecord = FunctionReferencing(L"last-reset");
-        UObject* SaveDefault = UFortLevelSaveComponent::StaticClass() ? UFortLevelSaveComponent::StaticClass()->GetDefaultObject(false) : nullptr;
-        const int32_t ResetSlot = ResetRecord && SaveDefault ? Finder::VTableIndex(*reinterpret_cast<void***>(SaveDefault), reinterpret_cast<void*>(ResetRecord), 0x200) : -1;
-        if (ResetSlot >= 0)
-        {
-            Natives::UFortLevelSaveComponent_ResetLevelRecord = reinterpret_cast<decltype(Natives::UFortLevelSaveComponent_ResetLevelRecord)>(ResetRecord);
-        }
-        // ULevelSaveRecord's end of a read: the function that logs "read_failed" and isn't ReadFromDisk (which logs
-        // "ULevelSaveRecord::ReadFromDisk Invalid File" and calls ReadFromBuffer itself).
-        const uintptr_t ReadFromDisk = FunctionReferencing(L"ULevelSaveRecord::ReadFromDisk Invalid File");
-        for (const uintptr_t Function : FunctionsReferencing(L"read_failed"))
-        {
-            const std::vector<std::pair<uintptr_t, uintptr_t>> Inner = Finder::DecodedDirectCalls(Function);
-            const uintptr_t ReadFromBuffer = reinterpret_cast<uintptr_t>(Natives::ULevelSaveRecord_ReadFromBuffer);
-            if (Function != ReadFromDisk && std::none_of(Inner.begin(), Inner.end(), [ReadFromBuffer](const auto& Call) { return Call.second == ReadFromBuffer; }))
-            {
-                Natives::ULevelSaveRecord_NotifyFinishedRead = reinterpret_cast<decltype(Natives::ULevelSaveRecord_NotifyFinishedRead)>(Function);
-                break;
-            }
-        }
-        // 10.40+ (10.00's queue): the island load's last step and end as the game's own BeginRestrictedPlotLoad binds them
-        // (10.40 0x15FFD50, 11.00 CL-9562734 0x1736BA0, CL-9603448 0x17373C0): ApplySaveToWorldAsync queued after the
-        // cloud load, OnPlotLoadComplete as the queue's completion, and the start that takes it (its call that calls
-        // ExecuteNextTask). All three or none, so builds without them keep applying the record as it is read. 10.00
-        // (CL-7704164, 0x1611D80) queues OnPlotLoadComplete as a step and calls the plain start, so it has none.
-        const uintptr_t RestrictedLoad = !Natives::UAsyncTaskQueue_AddTakesOwner && ExecuteNextTask
-            ? FunctionReferencing(L"Attempting to load playset plot for restricted plot") : 0;
-        if (RestrictedLoad)
-        {
-            const TArray<uintptr_t> Applies = FunctionsReferencing(L"ULevelSaveBaseComponent--Ignoring ApplySaveToWorld");
-            const uintptr_t PlotLoadComplete = FunctionReferencing(L"OnPlotLoadComplete with status: %s. user[%s] UIDisplayname[%s] Object[%s]");
-            uintptr_t ApplyAsync = 0;
-            bool bBindsPlotLoadComplete = false;
-            for (const auto& [Site, Taken] : Finder::DecodedAddressesTaken(RestrictedLoad))
-            {
-                ApplyAsync = Applies.Contains(Taken) ? Taken : ApplyAsync;
-                bBindsPlotLoadComplete = bBindsPlotLoadComplete || (PlotLoadComplete && Taken == PlotLoadComplete);
-            }
-            uintptr_t StartWithCompletion = 0;
-            for (const auto& [Site, Target] : Finder::DecodedDirectCalls(RestrictedLoad))
-            {
-                const std::vector<std::pair<uintptr_t, uintptr_t>> Inner = Target != ExecuteNextTask ? Finder::DecodedDirectCalls(Target) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-                if (std::any_of(Inner.begin(), Inner.end(), [ExecuteNextTask](const auto& Call) { return Call.second == ExecuteNextTask; }))
-                {
-                    StartWithCompletion = Target;
-                }
-            }
-            if (ApplyAsync && bBindsPlotLoadComplete && StartWithCompletion)
-            {
-                Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync = reinterpret_cast<decltype(Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync)>(ApplyAsync);
-                Natives::UFortLevelSaveComponent_OnPlotLoadComplete = reinterpret_cast<decltype(Natives::UFortLevelSaveComponent_OnPlotLoadComplete)>(PlotLoadComplete);
-                Natives::UAsyncTaskQueue_StartWithCompletion = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_StartWithCompletion)>(StartWithCompletion);
-            }
-        }
-
-        const auto Address = [](const void* Function) { return Function ? reinterpret_cast<uintptr_t>(Function) - Finder::ImageBase() : 0; };
-        Log::Info(L"Finder: Creative's island load: AFortVolume::GetTaskQueue 0x{:X}, UAsyncTaskQueue::Add 0x{:X}{}, its start 0x{:X} (ExecuteNextTask 0x{:X}), the volume's clear 0x{:X}, "
-            L"UFortLevelSaveComponent::LoadPlaysetAsync 0x{:X}{}, UPlaysetLevelStreamComponent::LoadPlaysetAsyncNoCallback 0x{:X} and UnloadPlaysetAsyncNoCallback 0x{:X}, "
-            L"UFortLevelSaveComponent::ResetLevelRecord 0x{:X} (slot 0x{:X}), ULevelSaveRecord's end of a read 0x{:X}; "
-            L"the load's apply step ApplySaveToWorldAsync 0x{:X}, OnPlotLoadComplete 0x{:X} and the start with completion 0x{:X}{}",
-            Address(reinterpret_cast<const void*>(Natives::AFortVolume_GetTaskQueue)), Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_Add)),
-            Natives::UAsyncTaskQueue_AddTakesOwner ? L"" : L" (the step's delegate alone)",
-            Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_Start)), ExecuteNextTask ? ExecuteNextTask - Finder::ImageBase() : 0,
-            Address(reinterpret_cast<const void*>(Natives::AFortVolume_ClearVolumeOnServer)), Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_LoadPlaysetAsync)),
-            Natives::UFortLevelSaveComponent_LoadPlaysetAsyncTakesPlayset ? L" (takes the playset)" : L"",
-            Address(reinterpret_cast<const void*>(Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback)),
-            Address(Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback ? reinterpret_cast<const void*>(Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback)
-                : reinterpret_cast<const void*>(Natives::UPlaysetLevelStreamComponent_UnloadPlayset)),
-            Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_ResetLevelRecord)), ResetSlot, Address(reinterpret_cast<const void*>(Natives::ULevelSaveRecord_NotifyFinishedRead)),
-            Address(reinterpret_cast<const void*>(Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync)), Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_OnPlotLoadComplete)),
-            Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_StartWithCompletion)),
-            Natives::UAsyncTaskQueue_StartWithCompletion ? L"" : L" (none: the record is applied as it is read)");
-        if (!Natives::AFortVolume_GetTaskQueue || !Natives::UAsyncTaskQueue_Add || !Natives::UAsyncTaskQueue_Start || !Natives::AFortVolume_ClearVolumeOnServer
-            || !Natives::UFortLevelSaveComponent_LoadPlaysetAsync || !Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback
-            || (!Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback && !Natives::UPlaysetLevelStreamComponent_UnloadPlayset)
-            || !Natives::UFortLevelSaveComponent_ResetLevelRecord || !Natives::ULevelSaveRecord_NotifyFinishedRead)
-        {
-            Log::Error(L"Finder: Creative's island load is missing a part, so players' islands don't load (see the line above)");
-        }
-
-        // For the island load's log (#866, #857): the volume manager's record spawn queue, read by the first
-        // mov r64, [rcx+disp32] of the functions that bind "&AFortVolumeManager::FinishedSpawningCurrentLevelRecord".
-        // Both (ApplyLevelSaveToWorld and FinishedSpawningCurrentLevelRecord) must read the same member, else nothing is used.
-        const TArray<uintptr_t> QueueFunctions = FunctionsReferencing(L"&AFortVolumeManager::FinishedSpawningCurrentLevelRecord");
-        int32_t QueueTail = -1;
-        bool bQueueAgrees = QueueFunctions.Num() >= 2;
-        for (const uintptr_t Function : bQueueAgrees ? QueueFunctions : TArray<uintptr_t>())
-        {
-            const auto* Bytes = reinterpret_cast<const uint8_t*>(Function);
-            int32_t Found = -1;
-            for (size_t Index = 0; Index + 7 <= 0x30 && Found < 0; ++Index)
-            {
-                if (Bytes[Index] == 0x48 && Bytes[Index + 1] == 0x8B && (Bytes[Index + 2] & 0xC7) == 0x81)
-                {
-                    const int32_t Displacement = *reinterpret_cast<const int32_t*>(Bytes + Index + 3);
-                    Found = Displacement >= 0x200 && Displacement < 0x2000 && Displacement % 8 == 0 ? Displacement : -1;
-                }
-            }
-            bQueueAgrees = bQueueAgrees && Found >= 0 && (QueueTail < 0 || QueueTail == Found);
-            QueueTail = Found;
-        }
-        Natives::AFortVolumeManager_LevelRecordQueueTail = bQueueAgrees ? QueueTail : -1;
-        Log::Info(L"Finder: AFortVolumeManager's record spawn queue: {}", Natives::AFortVolumeManager_LevelRecordQueueTail >= 0
-            ? *FString::Printf(L"Tail +0x%X", Natives::AFortVolumeManager_LevelRecordQueueTail) : L"not found (the island load logs no queue state)");
+        Natives::AFortVolume_GetTaskQueue = reinterpret_cast<decltype(Natives::AFortVolume_GetTaskQueue)>(ResetCalls.front().second);
     }
+    // UAsyncTaskQueue::Add: the call the reset makes once per step (7 on 7.00), the one of them that makes an object
+    // (the step's UAsyncTask). The reset's other repeated calls are the delegate's allocations and the weak pointers.
+    TMap<uintptr_t, int32_t> Counts;
+    for (const auto& [Site, Target] : ResetCalls)
+    {
+        ++Counts.FindOrAdd(Target);
+    }
+    Counts.KeySort([](uintptr_t A, uintptr_t B) { return A < B; });
+    const uintptr_t ConstructObject = reinterpret_cast<uintptr_t>(Natives::StaticConstructObject_Internal);
+    const int32_t CurrentTaskOffset = UAsyncTaskQueue::CurrentTaskOffset();
+    for (const auto& Pair : Counts)
+    {
+        const uintptr_t Target = Pair.Key;
+        if (Pair.Value < 3 || !ConstructObject || Target == reinterpret_cast<uintptr_t>(Natives::AFortVolume_GetTaskQueue))
+        {
+            continue;
+        }
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Inner = Finder::DecodedDirectCalls(Target);
+        if (std::any_of(Inner.begin(), Inner.end(), [ConstructObject](const auto& Call) { return Call.second == ConstructObject; }))
+        {
+            Natives::UAsyncTaskQueue_Add = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Add)>(Target);
+            break;
+        }
+    }
+    // 10.00 (CL-7704164; no CurrentTask) makes no object: Add (0x10FC210) asks the delegate's IsSafeToExecute (call
+    // qword ptr [rax+28h]), copies it into a new node and links that at the TQueue's tail behind an sfence.
+    const TMap<uintptr_t, int32_t> NoCounts;
+    for (const auto& Pair : !Natives::UAsyncTaskQueue_Add && CurrentTaskOffset < 0 ? Counts : NoCounts)
+    {
+        const uintptr_t Target = Pair.Key;
+        const uintptr_t TargetEnd = Pair.Value >= 3 && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+        if (!TargetEnd || TargetEnd > Target + 0x100 || Target == reinterpret_cast<uintptr_t>(Natives::AFortVolume_GetTaskQueue))
+        {
+            continue;
+        }
+        const std::vector<int32_t> Virtuals = Finder::DecodedVirtualCallDisplacements(Target);
+        bool bFences = false;
+        for (uintptr_t Site = Target; Site + 3 <= TargetEnd && !bFences; ++Site)
+        {
+            const auto* Bytes = reinterpret_cast<const uint8_t*>(Site);
+            bFences = Bytes[0] == 0x0F && Bytes[1] == 0xAE && Bytes[2] == 0xF8;
+        }
+        if (bFences && !Virtuals.empty() && Virtuals.front() == 0x28)
+        {
+            Natives::UAsyncTaskQueue_Add = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Add)>(Target);
+            Natives::UAsyncTaskQueue_AddTakesOwner = false;
+            break;
+        }
+    }
+    // The volume's clear: the step the reset binds (lea) that returns OnFinishVolumeClear.
+    const int32_t ClearOffset = AFortVolume::OnFinishVolumeClearOffset();
+    for (const auto& [Site, Taken] : Reset && ClearOffset > 0 ? Finder::DecodedAddressesTaken(Reset) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (IsExecutable(Taken) && Finder::FunctionStart(Taken) == Taken && Finder::ReadsMemberAt(Taken, ClearOffset))
+        {
+            Natives::AFortVolume_ClearVolumeOnServer = reinterpret_cast<decltype(Natives::AFortVolume_ClearVolumeOnServer)>(Taken);
+            break;
+        }
+    }
+    // The queue's start: cmp qword ptr [rcx+CurrentTask], 0; je ExecuteNextTask, where ExecuteNextTask is one of the
+    // two functions that bind "&UAsyncTaskQueue::OnAsyncTaskFinished" (the other is OnAsyncTaskFinished itself).
+    const TArray<uintptr_t> NextTask = FunctionsReferencing(L"&UAsyncTaskQueue::OnAsyncTaskFinished");
+    uintptr_t ExecuteNextTask = 0;
+    for (const auto& [Begin, End] : NextTask.Num() > 0 && CurrentTaskOffset > 0 && CurrentTaskOffset < 0x80 ? Finder::ExecutableSections() : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        const auto* Bytes = reinterpret_cast<const uint8_t*>(Begin);
+        for (size_t Index = 0; Index + 11 <= End - Begin && !Natives::UAsyncTaskQueue_Start; ++Index)
+        {
+            if (Bytes[Index] != 0x48 || Bytes[Index + 1] != 0x83 || Bytes[Index + 2] != 0x79 || Bytes[Index + 3] != CurrentTaskOffset || Bytes[Index + 4] != 0
+                || Bytes[Index + 5] != 0x0F || Bytes[Index + 6] != 0x84)
+            {
+                continue;
+            }
+            const uintptr_t Site = Begin + Index;
+            const uintptr_t Target = Finder::RelativeTarget(Site + 5, 2, 6);
+            if (NextTask.Contains(Target))
+            {
+                ExecuteNextTask = Target;
+                Natives::UAsyncTaskQueue_Start = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Start)>(Site);
+            }
+        }
+    }
+    // 10.00's start (0x1100690), on its unreflected bIsExecuting: cmp byte ptr [rcx+28h], 0; jnz short;
+    // mov byte ptr [rcx+28h], 1; jmp ExecuteNextTask.
+    for (const auto& [Begin, End] : NextTask.Num() > 0 && CurrentTaskOffset < 0 && Natives::UAsyncTaskQueue_Add ? Finder::ExecutableSections() : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        const auto* Bytes = reinterpret_cast<const uint8_t*>(Begin);
+        for (size_t Index = 0; Index + 15 <= End - Begin && !Natives::UAsyncTaskQueue_Start; ++Index)
+        {
+            if (Bytes[Index] != 0x80 || Bytes[Index + 1] != 0x79 || Bytes[Index + 2] >= 0x80 || Bytes[Index + 3] != 0 || Bytes[Index + 4] != 0x75
+                || Bytes[Index + 6] != 0xC6 || Bytes[Index + 7] != 0x41 || Bytes[Index + 8] != Bytes[Index + 2] || Bytes[Index + 9] != 1 || Bytes[Index + 10] != 0xE9)
+            {
+                continue;
+            }
+            const uintptr_t Site = Begin + Index;
+            const uintptr_t Target = Finder::RelativeTarget(Site + 10, 1, 5);
+            if (NextTask.Contains(Target))
+            {
+                ExecuteNextTask = Target;
+                Natives::UAsyncTaskQueue_Start = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Start)>(Site);
+            }
+        }
+    }
+    // The steps of the island's own: the plot's playset loaded, and the stream component's level in and out.
+    Natives::UFortLevelSaveComponent_LoadPlaysetAsync = reinterpret_cast<decltype(Natives::UFortLevelSaveComponent_LoadPlaysetAsync)>(
+        FunctionReferencing(L"Start playset async load for user %s, cloudsave=%s."));
+    Natives::UFortLevelSaveComponent_LoadPlaysetAsyncTakesPlayset = Natives::UFortLevelSaveComponent_LoadPlaysetAsync
+        && Finder::KeepsSecondArgument(reinterpret_cast<uintptr_t>(Natives::UFortLevelSaveComponent_LoadPlaysetAsync));
+    const uintptr_t LoadPlayset = FunctionReferencing(L"UPlaysetLevelStreamComponent::LoadPlayset Error: no owner for %s");
+    const uintptr_t UnloadPlayset = FunctionReferencing(L"UPlaysetLevelStreamComponent::UnloadPlayset %s");
+    Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback = reinterpret_cast<decltype(Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback)>(
+        StepCalling(LoadPlayset));
+    Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback = reinterpret_cast<decltype(Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback)>(
+        StepCalling(UnloadPlayset));
+    // 7.30 (CL-4834550) has no NoCallback steps: the island's own steps (BeginRestrictedPlotLoad 0x106A880, the reset
+    // 0x108F660) bind LoadPlayset (lea rax, 0x148A5A0) and UnloadPlayset (lea rax, 0x149A330) themselves, the unload
+    // with a true payload (mov byte ptr [rbx+20h], 1 at 0x106ACEC). LoadPlayset is the load step; the unload step is
+    // UnloadPlayset(true), which returns null without a playset (+0x158) as 7.20's step did (0x145B140).
+    if (!Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback && LoadPlayset && !Finder::AddressRefs(LoadPlayset).empty())
+    {
+        Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback = reinterpret_cast<decltype(Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback)>(LoadPlayset);
+    }
+    if (!Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback && UnloadPlayset && !Finder::AddressRefs(UnloadPlayset).empty())
+    {
+        Natives::UPlaysetLevelStreamComponent_UnloadPlayset = reinterpret_cast<decltype(Natives::UPlaysetLevelStreamComponent_UnloadPlayset)>(UnloadPlayset);
+    }
+    // UFortLevelSaveComponent::ResetLevelRecord: the function that sets the island file's "last-reset" meta, one of
+    // the component's virtuals.
+    const uintptr_t ResetRecord = FunctionReferencing(L"last-reset");
+    UObject* SaveDefault = UFortLevelSaveComponent::StaticClass() ? UFortLevelSaveComponent::StaticClass()->GetDefaultObject(false) : nullptr;
+    const int32_t ResetSlot = ResetRecord && SaveDefault ? Finder::VTableIndex(*reinterpret_cast<void***>(SaveDefault), reinterpret_cast<void*>(ResetRecord), 0x200) : -1;
+    if (ResetSlot >= 0)
+    {
+        Natives::UFortLevelSaveComponent_ResetLevelRecord = reinterpret_cast<decltype(Natives::UFortLevelSaveComponent_ResetLevelRecord)>(ResetRecord);
+    }
+    // ULevelSaveRecord's end of a read: the function that logs "read_failed" and isn't ReadFromDisk (which logs
+    // "ULevelSaveRecord::ReadFromDisk Invalid File" and calls ReadFromBuffer itself).
+    const uintptr_t ReadFromDisk = FunctionReferencing(L"ULevelSaveRecord::ReadFromDisk Invalid File");
+    for (const uintptr_t Function : FunctionsReferencing(L"read_failed"))
+    {
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Inner = Finder::DecodedDirectCalls(Function);
+        const uintptr_t ReadFromBuffer = reinterpret_cast<uintptr_t>(Natives::ULevelSaveRecord_ReadFromBuffer);
+        if (Function != ReadFromDisk && std::none_of(Inner.begin(), Inner.end(), [ReadFromBuffer](const auto& Call) { return Call.second == ReadFromBuffer; }))
+        {
+            Natives::ULevelSaveRecord_NotifyFinishedRead = reinterpret_cast<decltype(Natives::ULevelSaveRecord_NotifyFinishedRead)>(Function);
+            break;
+        }
+    }
+    // 10.40+ (10.00's queue): the island load's last step and end as the game's own BeginRestrictedPlotLoad binds them
+    // (10.40 0x15FFD50, 11.00 CL-9562734 0x1736BA0, CL-9603448 0x17373C0): ApplySaveToWorldAsync queued after the
+    // cloud load, OnPlotLoadComplete as the queue's completion, and the start that takes it (its call that calls
+    // ExecuteNextTask). All three or none, so builds without them keep applying the record as it is read. 10.00
+    // (CL-7704164, 0x1611D80) queues OnPlotLoadComplete as a step and calls the plain start, so it has none.
+    const uintptr_t RestrictedLoad = !Natives::UAsyncTaskQueue_AddTakesOwner && ExecuteNextTask
+        ? FunctionReferencing(L"Attempting to load playset plot for restricted plot") : 0;
+    if (RestrictedLoad)
+    {
+        const TArray<uintptr_t> Applies = FunctionsReferencing(L"ULevelSaveBaseComponent--Ignoring ApplySaveToWorld");
+        const uintptr_t PlotLoadComplete = FunctionReferencing(L"OnPlotLoadComplete with status: %s. user[%s] UIDisplayname[%s] Object[%s]");
+        uintptr_t ApplyAsync = 0;
+        bool bBindsPlotLoadComplete = false;
+        for (const auto& [Site, Taken] : Finder::DecodedAddressesTaken(RestrictedLoad))
+        {
+            ApplyAsync = Applies.Contains(Taken) ? Taken : ApplyAsync;
+            bBindsPlotLoadComplete = bBindsPlotLoadComplete || (PlotLoadComplete && Taken == PlotLoadComplete);
+        }
+        uintptr_t StartWithCompletion = 0;
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(RestrictedLoad))
+        {
+            const std::vector<std::pair<uintptr_t, uintptr_t>> Inner = Target != ExecuteNextTask ? Finder::DecodedDirectCalls(Target) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+            if (std::any_of(Inner.begin(), Inner.end(), [ExecuteNextTask](const auto& Call) { return Call.second == ExecuteNextTask; }))
+            {
+                StartWithCompletion = Target;
+            }
+        }
+        if (ApplyAsync && bBindsPlotLoadComplete && StartWithCompletion)
+        {
+            Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync = reinterpret_cast<decltype(Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync)>(ApplyAsync);
+            Natives::UFortLevelSaveComponent_OnPlotLoadComplete = reinterpret_cast<decltype(Natives::UFortLevelSaveComponent_OnPlotLoadComplete)>(PlotLoadComplete);
+            Natives::UAsyncTaskQueue_StartWithCompletion = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_StartWithCompletion)>(StartWithCompletion);
+        }
+    }
+
+    const auto Address = [](const void* Function) { return Function ? reinterpret_cast<uintptr_t>(Function) - Finder::ImageBase() : 0; };
+    Log::Info(L"Finder: Creative's island load: AFortVolume::GetTaskQueue 0x{:X}, UAsyncTaskQueue::Add 0x{:X}{}, its start 0x{:X} (ExecuteNextTask 0x{:X}), the volume's clear 0x{:X}, "
+        L"UFortLevelSaveComponent::LoadPlaysetAsync 0x{:X}{}, UPlaysetLevelStreamComponent::LoadPlaysetAsyncNoCallback 0x{:X} and UnloadPlaysetAsyncNoCallback 0x{:X}, "
+        L"UFortLevelSaveComponent::ResetLevelRecord 0x{:X} (slot 0x{:X}), ULevelSaveRecord's end of a read 0x{:X}; "
+        L"the load's apply step ApplySaveToWorldAsync 0x{:X}, OnPlotLoadComplete 0x{:X} and the start with completion 0x{:X}{}",
+        Address(reinterpret_cast<const void*>(Natives::AFortVolume_GetTaskQueue)), Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_Add)),
+        Natives::UAsyncTaskQueue_AddTakesOwner ? L"" : L" (the step's delegate alone)",
+        Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_Start)), ExecuteNextTask ? ExecuteNextTask - Finder::ImageBase() : 0,
+        Address(reinterpret_cast<const void*>(Natives::AFortVolume_ClearVolumeOnServer)), Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_LoadPlaysetAsync)),
+        Natives::UFortLevelSaveComponent_LoadPlaysetAsyncTakesPlayset ? L" (takes the playset)" : L"",
+        Address(reinterpret_cast<const void*>(Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback)),
+        Address(Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback ? reinterpret_cast<const void*>(Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback)
+            : reinterpret_cast<const void*>(Natives::UPlaysetLevelStreamComponent_UnloadPlayset)),
+        Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_ResetLevelRecord)), ResetSlot, Address(reinterpret_cast<const void*>(Natives::ULevelSaveRecord_NotifyFinishedRead)),
+        Address(reinterpret_cast<const void*>(Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync)), Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_OnPlotLoadComplete)),
+        Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_StartWithCompletion)),
+        Natives::UAsyncTaskQueue_StartWithCompletion ? L"" : L" (none: the record is applied as it is read)");
+    if (!Natives::AFortVolume_GetTaskQueue || !Natives::UAsyncTaskQueue_Add || !Natives::UAsyncTaskQueue_Start || !Natives::AFortVolume_ClearVolumeOnServer
+        || !Natives::UFortLevelSaveComponent_LoadPlaysetAsync || !Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback
+        || (!Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback && !Natives::UPlaysetLevelStreamComponent_UnloadPlayset)
+        || !Natives::UFortLevelSaveComponent_ResetLevelRecord || !Natives::ULevelSaveRecord_NotifyFinishedRead)
+    {
+        Log::Error(L"Finder: Creative's island load is missing a part, so players' islands don't load (see the line above)");
+    }
+
+    // For the island load's log (#866, #857): the volume manager's record spawn queue, read by the first
+    // mov r64, [rcx+disp32] of the functions that bind "&AFortVolumeManager::FinishedSpawningCurrentLevelRecord".
+    // Both (ApplyLevelSaveToWorld and FinishedSpawningCurrentLevelRecord) must read the same member, else nothing is used.
+    const TArray<uintptr_t> QueueFunctions = FunctionsReferencing(L"&AFortVolumeManager::FinishedSpawningCurrentLevelRecord");
+    int32_t QueueTail = -1;
+    bool bQueueAgrees = QueueFunctions.Num() >= 2;
+    for (const uintptr_t Function : bQueueAgrees ? QueueFunctions : TArray<uintptr_t>())
+    {
+        const auto* Bytes = reinterpret_cast<const uint8_t*>(Function);
+        int32_t Found = -1;
+        for (size_t Index = 0; Index + 7 <= 0x30 && Found < 0; ++Index)
+        {
+            if (Bytes[Index] == 0x48 && Bytes[Index + 1] == 0x8B && (Bytes[Index + 2] & 0xC7) == 0x81)
+            {
+                const int32_t Displacement = *reinterpret_cast<const int32_t*>(Bytes + Index + 3);
+                Found = Displacement >= 0x200 && Displacement < 0x2000 && Displacement % 8 == 0 ? Displacement : -1;
+            }
+        }
+        bQueueAgrees = bQueueAgrees && Found >= 0 && (QueueTail < 0 || QueueTail == Found);
+        QueueTail = Found;
+    }
+    Natives::AFortVolumeManager_LevelRecordQueueTail = bQueueAgrees ? QueueTail : -1;
+    Log::Info(L"Finder: AFortVolumeManager's record spawn queue: {}", Natives::AFortVolumeManager_LevelRecordQueueTail >= 0
+        ? *FString::Printf(L"Tail +0x%X", Natives::AFortVolumeManager_LevelRecordQueueTail) : L"not found (the island load logs no queue state)");
 }
 
 bool AFortPlayerControllerAthena::IsCreativeMatch(const UObject* WorldContextObject)
@@ -1495,41 +1492,38 @@ DEFINE_FUNCTION(AFortPlayerControllerAthena::execMoveToolRemoved)
     P_NATIVE_END;
 }
 
-namespace
+static UFunction* CreativeModeEnabledChangedHandler = nullptr;
+// 12.00: Core's HandlePermissions triggers (NeedsNativeHandlePermissions).
+static UFunction* CreativePermissionsChangedHandler = nullptr;
+static UFunction* ClientVolumeChangedHandler = nullptr;
+
+// TSoftObjectPtr::Get as Epic's: the weak pointer, else the object the path names if it is in memory. Core's
+// TAssetPtr::Get reads only the weak pointer, which nothing in 9.00 fills for CreativeMoveToolItemDefinition (#683:
+// the grant and the removal found no phone and did nothing).
+static UFortWorldItemDefinition* GetCreativeMoveToolItemDefinition(const TAssetPtr<UFortWorldItemDefinition>& Reference)
 {
-    UFunction* CreativeModeEnabledChangedHandler = nullptr;
-    // 12.00: Core's HandlePermissions triggers (NeedsNativeHandlePermissions).
-    UFunction* CreativePermissionsChangedHandler = nullptr;
-    UFunction* ClientVolumeChangedHandler = nullptr;
-
-    // TSoftObjectPtr::Get as Epic's: the weak pointer, else the object the path names if it is in memory. Core's
-    // TAssetPtr::Get reads only the weak pointer, which nothing in 9.00 fills for CreativeMoveToolItemDefinition (#683:
-    // the grant and the removal found no phone and did nothing).
-    UFortWorldItemDefinition* GetCreativeMoveToolItemDefinition(const TAssetPtr<UFortWorldItemDefinition>& Reference)
+    if (UFortWorldItemDefinition* Loaded = Reference.Get())
     {
-        if (UFortWorldItemDefinition* Loaded = Reference.Get())
-        {
-            return Loaded;
-        }
-        const FStringAssetReference& Path = Reference.ToStringReference();
-        return Path.IsValid() ? FindObject<UFortWorldItemDefinition>(nullptr, *Path.ToString()) : nullptr;
+        return Loaded;
     }
+    const FStringAssetReference& Path = Reference.ToStringReference();
+    return Path.IsValid() ? FindObject<UFortWorldItemDefinition>(nullptr, *Path.ToString()) : nullptr;
+}
 
-    bool HasCreativePhone(AFortInventory* Inventory, UFortWorldItemDefinition* Phone)
+static bool HasCreativePhone(AFortInventory* Inventory, UFortWorldItemDefinition* Phone)
+{
+    if (Inventory)
     {
-        if (Inventory)
+        TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+        for (int32_t Index = 0; Index < Instances.Num(); ++Index)
         {
-            TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
-            for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+            if (Instances[Index] && static_cast<UFortItemDefinition*>(Instances[Index]->ItemEntry.ItemDefinition) == Phone)
             {
-                if (Instances[Index] && static_cast<UFortItemDefinition*>(Instances[Index]->ItemEntry.ItemDefinition) == Phone)
-                {
-                    return true;
-                }
+                return true;
             }
         }
-        return false;
     }
+    return false;
 }
 
 void AFortPlayerControllerAthena::GrantCreativePhoneItemDefLoadedCallback()

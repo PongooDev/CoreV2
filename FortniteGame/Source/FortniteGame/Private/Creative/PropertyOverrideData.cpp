@@ -519,84 +519,84 @@ bool FPropertyOverrideData::RemovePropertyOverrideCall(FPropertyOverrideData* Th
     return This && This->RemovePropertyOverride(PropertyName, PropertyScope);
 }
 
-namespace
+// The UFunction's exec's call of its C++ function (the `call rel32` after P_FINISH's store of the advanced Code,
+// mov [reg+20h], r64: r8 in the mutator list's, rdi in RemovePropertyOverrides' 0x1B9CC5B), or 0.
+static uintptr_t ExecImplementation(const wchar_t* FunctionPath)
 {
-    // The UFunction's exec's call of its C++ function (the `call rel32` after P_FINISH's store of the advanced Code,
-    // mov [reg+20h], r64: r8 in the mutator list's, rdi in RemovePropertyOverrides' 0x1B9CC5B), or 0.
-    uintptr_t ExecImplementation(const wchar_t* FunctionPath)
+    UFunction* Function = FindObject<UFunction>(nullptr, FunctionPath);
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    if (!Exec || !Finder::IsReadable(reinterpret_cast<const void*>(Exec), 0x100))
     {
-        UFunction* Function = FindObject<UFunction>(nullptr, FunctionPath);
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        if (!Exec || !Finder::IsReadable(reinterpret_cast<const void*>(Exec), 0x100))
-        {
-            return 0;
-        }
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Exec);
-        for (size_t Offset = 0; Offset + 9 <= 0x100; ++Offset)
-        {
-            if ((Code[Offset] == 0x48 || Code[Offset] == 0x4C) && Code[Offset + 1] == 0x89 && (Code[Offset + 2] & 0xC7) == 0x43 && Code[Offset + 3] == 0x20 && Code[Offset + 4] == 0xE8)
-            {
-                return Finder::RelativeTarget(Exec + Offset + 4, 1, 5);
-            }
-        }
         return 0;
     }
-
-    // Whether the call puts the member at MemberOffset of the object in rcx: lea rcx, [r64+disp32] or add rcx, imm32
-    // within the 16 bytes before it.
-    bool PassesMember(uintptr_t Site, int32_t MemberOffset, int32_t MaxBack = 16)
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Exec);
+    for (size_t Offset = 0; Offset + 9 <= 0x100; ++Offset)
     {
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
-        for (int32_t Back = 6; Back <= MaxBack; ++Back)
+        if ((Code[Offset] == 0x48 || Code[Offset] == 0x4C) && Code[Offset + 1] == 0x89 && (Code[Offset + 2] & 0xC7) == 0x43 && Code[Offset + 3] == 0x20 && Code[Offset + 4] == 0xE8)
         {
-            const uint8_t* At = Code - Back;
-            const bool bLea = (At[0] == 0x48 || At[0] == 0x49) && At[1] == 0x8D && (At[2] & 0xF8) == 0x88 && (At[2] & 0x07) != 0x04;
-            const bool bAdd = At[0] == 0x48 && At[1] == 0x81 && At[2] == 0xC1;
-            if ((bLea || bAdd) && *reinterpret_cast<const int32_t*>(At + 3) == MemberOffset)
+            return Finder::RelativeTarget(Exec + Offset + 4, 1, 5);
+        }
+    }
+    return 0;
+}
+
+// Whether the call puts the member at MemberOffset of the object in rcx: lea rcx, [r64+disp32] or add rcx, imm32
+// within the 16 bytes before it.
+static bool PassesMember(uintptr_t Site, int32_t MemberOffset, int32_t MaxBack = 16)
+{
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+    for (int32_t Back = 6; Back <= MaxBack; ++Back)
+    {
+        const uint8_t* At = Code - Back;
+        const bool bLea = (At[0] == 0x48 || At[0] == 0x49) && At[1] == 0x8D && (At[2] & 0xF8) == 0x88 && (At[2] & 0x07) != 0x04;
+        const bool bAdd = At[0] == 0x48 && At[1] == 0x81 && At[2] == 0xC1;
+        if ((bLea || bAdd) && *reinterpret_cast<const int32_t*>(At + 3) == MemberOffset)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether the call puts the member at MemberOffset in rcx through a register that holds it: mov rcx, r64 within the 16
+// bytes before it, after lea r64, [r64+MemberOffset] within the 0x40 bytes before that. 12.10 (CL-11883027)
+// UFortMutatorListComponent::BeginPlay (0x1896E50) keeps its PropertyOverrideArray in r15 (lea r15, [r14+110h]
+// 0x1896EC1) and passes it to SetPropertyOverrides and SetBaseTarget with mov rcx, r15 (0x1896ED0, 0x1896EDE).
+static bool PassesMemberInRegister(uintptr_t Site, int32_t MemberOffset)
+{
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+    for (int32_t Back = 3; Back <= 16; ++Back)
+    {
+        const uint8_t* Mov = Code - Back;
+        if ((Mov[0] != 0x48 && Mov[0] != 0x49) || Mov[1] != 0x8B || (Mov[2] & 0xF8) != 0xC8)
+        {
+            continue;
+        }
+        const int32_t Register = (Mov[2] & 0x07) | ((Mov[0] & 0x01) << 3);
+        for (int32_t LeaBack = 7; LeaBack <= 0x40; ++LeaBack)
+        {
+            const uint8_t* Lea = Mov - LeaBack;
+            if ((Lea[0] & 0xFA) == 0x48 && ((Lea[0] >> 2) & 0x01) == (Register >> 3) && Lea[1] == 0x8D && (Lea[2] & 0xC0) == 0x80
+                && ((Lea[2] >> 3) & 0x07) == (Register & 0x07) && (Lea[2] & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Lea + 3) == MemberOffset)
             {
                 return true;
             }
         }
-        return false;
     }
+    return false;
+}
 
-    // Whether the call puts the member at MemberOffset in rcx through a register that holds it: mov rcx, r64 within the 16
-    // bytes before it, after lea r64, [r64+MemberOffset] within the 0x40 bytes before that. 12.10 (CL-11883027)
-    // UFortMutatorListComponent::BeginPlay (0x1896E50) keeps its PropertyOverrideArray in r15 (lea r15, [r14+110h]
-    // 0x1896EC1) and passes it to SetPropertyOverrides and SetBaseTarget with mov rcx, r15 (0x1896ED0, 0x1896EDE).
-    bool PassesMemberInRegister(uintptr_t Site, int32_t MemberOffset)
-    {
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
-        for (int32_t Back = 3; Back <= 16; ++Back)
-        {
-            const uint8_t* Mov = Code - Back;
-            if ((Mov[0] != 0x48 && Mov[0] != 0x49) || Mov[1] != 0x8B || (Mov[2] & 0xF8) != 0xC8)
-            {
-                continue;
-            }
-            const int32_t Register = (Mov[2] & 0x07) | ((Mov[0] & 0x01) << 3);
-            for (int32_t LeaBack = 7; LeaBack <= 0x40; ++LeaBack)
-            {
-                const uint8_t* Lea = Mov - LeaBack;
-                if ((Lea[0] & 0xFA) == 0x48 && ((Lea[0] >> 2) & 0x01) == (Register >> 3) && Lea[1] == 0x8D && (Lea[2] & 0xC0) == 0x80
-                    && ((Lea[2] >> 3) & 0x07) == (Register & 0x07) && (Lea[2] & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Lea + 3) == MemberOffset)
-                {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
+static bool IsVoidStub(uintptr_t Function)
+{
+    return Finder::BodyIs(Function, { 0xC3 }) || Finder::BodyIs(Function, { 0xC2, 0x00, 0x00 });
+}
 
-    bool IsVoidStub(uintptr_t Function)
-    {
-        return Finder::BodyIs(Function, { 0xC3 }) || Finder::BodyIs(Function, { 0xC2, 0x00, 0x00 });
-    }
-
-    bool IsFalseStub(uintptr_t Function)
-    {
-        return Finder::BodyIs(Function, { 0x32, 0xC0, 0xC3 }) || Finder::BodyIs(Function, { 0x33, 0xC0, 0xC3 });
-    }
+static bool IsFalseStub(uintptr_t Function)
+{
+    return Finder::BodyIs(Function, { 0x32, 0xC0, 0xC3 }) || Finder::BodyIs(Function, { 0x33, 0xC0, 0xC3 });
+}
+namespace
+{
 
     struct FOverrideWriterSites
     {
@@ -604,177 +604,183 @@ namespace
         uintptr_t SetPropertyOverrides = 0;
         uintptr_t Next = 0;
     };
+}
 
-    // A writer's RevertToDefaults (the shared empty function) then SetPropertyOverrides(..., true) (the shared
-    // return-false one) on the member at MemberOffset, and the call after them.
-    FOverrideWriterSites FindOverrideWriterSites(uintptr_t Function, int32_t MemberOffset)
+// A writer's RevertToDefaults (the shared empty function) then SetPropertyOverrides(..., true) (the shared
+// return-false one) on the member at MemberOffset, and the call after them.
+static FOverrideWriterSites FindOverrideWriterSites(uintptr_t Function, int32_t MemberOffset)
+{
+    FOverrideWriterSites Sites;
+    const auto Calls = Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    for (size_t Index = 0; Index + 2 < Calls.size(); ++Index)
     {
-        FOverrideWriterSites Sites;
-        const auto Calls = Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-        for (size_t Index = 0; Index + 2 < Calls.size(); ++Index)
+        const auto& [RevertSite, RevertTarget] = Calls[Index];
+        const auto& [SetSite, SetTarget] = Calls[Index + 1];
+        if (IsVoidStub(RevertTarget) && IsFalseStub(SetTarget) && PassesMember(RevertSite, MemberOffset) && PassesMember(SetSite, MemberOffset))
         {
-            const auto& [RevertSite, RevertTarget] = Calls[Index];
-            const auto& [SetSite, SetTarget] = Calls[Index + 1];
-            if (IsVoidStub(RevertTarget) && IsFalseStub(SetTarget) && PassesMember(RevertSite, MemberOffset) && PassesMember(SetSite, MemberOffset))
-            {
-                Sites = { RevertSite, SetSite, Calls[Index + 2].second };
-                break;
-            }
-            // 11.20 (CL-10297577 0x142F0E0) sorts the options into a map of its own between the two (0x1411AB0).
-            if (Index + 3 < Calls.size() && IsVoidStub(RevertTarget) && !IsFalseStub(SetTarget) && IsFalseStub(Calls[Index + 2].second) && PassesMember(RevertSite, MemberOffset)
-                && PassesMember(Calls[Index + 2].first, MemberOffset))
-            {
-                Sites = { RevertSite, Calls[Index + 2].first, Calls[Index + 3].second };
-                break;
-            }
+            Sites = { RevertSite, SetSite, Calls[Index + 2].second };
+            break;
         }
-        return Sites;
+        // 11.20 (CL-10297577 0x142F0E0) sorts the options into a map of its own between the two (0x1411AB0).
+        if (Index + 3 < Calls.size() && IsVoidStub(RevertTarget) && !IsFalseStub(SetTarget) && IsFalseStub(Calls[Index + 2].second) && PassesMember(RevertSite, MemberOffset)
+            && PassesMember(Calls[Index + 2].first, MemberOffset))
+        {
+            Sites = { RevertSite, Calls[Index + 2].first, Calls[Index + 3].second };
+            break;
+        }
     }
+    return Sites;
+}
 
-    // 12.10 (CL-11883027) UFortMutatorListComponent::SetPropertyOverrides(TMap) (0x18C97D0) is RevertToDefaults (add rcx,
-    // 110h; call the shared empty function 0x18C97E7) and a tail jump into AddOrUpdatePropertyOverrides (0x1893CA0), whose
-    // own calls set the values. The revert's call, or 0.
-    uintptr_t FindRevertBeforeJump(uintptr_t Function, uintptr_t JumpTarget, int32_t MemberOffset)
+// 12.10 (CL-11883027) UFortMutatorListComponent::SetPropertyOverrides(TMap) (0x18C97D0) is RevertToDefaults (add rcx,
+// 110h; call the shared empty function 0x18C97E7) and a tail jump into AddOrUpdatePropertyOverrides (0x1893CA0), whose
+// own calls set the values. The revert's call, or 0.
+static uintptr_t FindRevertBeforeJump(uintptr_t Function, uintptr_t JumpTarget, int32_t MemberOffset)
+{
+    const auto Branches = Function && JumpTarget ? Finder::DecodedDirectBranches(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    for (size_t Index = 0; Index + 1 < Branches.size(); ++Index)
     {
-        const auto Branches = Function && JumpTarget ? Finder::DecodedDirectBranches(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-        for (size_t Index = 0; Index + 1 < Branches.size(); ++Index)
+        const auto& [RevertSite, RevertTarget] = Branches[Index];
+        const auto& [JumpSite, Target] = Branches[Index + 1];
+        if (*reinterpret_cast<const uint8_t*>(RevertSite) == 0xE8 && IsVoidStub(RevertTarget) && PassesMember(RevertSite, MemberOffset)
+            && *reinterpret_cast<const uint8_t*>(JumpSite) == 0xE9 && Target == JumpTarget)
         {
-            const auto& [RevertSite, RevertTarget] = Branches[Index];
-            const auto& [JumpSite, Target] = Branches[Index + 1];
-            if (*reinterpret_cast<const uint8_t*>(RevertSite) == 0xE8 && IsVoidStub(RevertTarget) && PassesMember(RevertSite, MemberOffset)
-                && *reinterpret_cast<const uint8_t*>(JumpSite) == 0xE9 && Target == JumpTarget)
-            {
-                return RevertSite;
-            }
+            return RevertSite;
         }
-        return 0;
     }
+    return 0;
+}
 
-    // The one call Function makes of the shared return-false function on the member at MemberOffset, or 0.
-    uintptr_t FindFalseStubSite(uintptr_t Function, int32_t MemberOffset, int32_t MaxBack)
+// The one call Function makes of the shared return-false function on the member at MemberOffset, or 0.
+static uintptr_t FindFalseStubSite(uintptr_t Function, int32_t MemberOffset, int32_t MaxBack)
+{
+    uintptr_t Found = 0;
+    for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
     {
-        uintptr_t Found = 0;
-        for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        if (IsFalseStub(Target) && PassesMember(Site, MemberOffset, MaxBack))
         {
-            if (IsFalseStub(Target) && PassesMember(Site, MemberOffset, MaxBack))
+            if (Found)
             {
-                if (Found)
-                {
-                    return 0;
-                }
-                Found = Site;
+                return 0;
             }
+            Found = Site;
         }
-        return Found;
     }
+    return Found;
+}
 
-    // Whether the 3-byte instruction Pattern sits within the MaxBack bytes before Site (the call's argument setup).
-    bool SetsUpWith(uintptr_t Site, const uint8_t (&Pattern)[3], int32_t MaxBack = 16)
+// Whether the 3-byte instruction Pattern sits within the MaxBack bytes before Site (the call's argument setup).
+static bool SetsUpWith(uintptr_t Site, const uint8_t (&Pattern)[3], int32_t MaxBack = 16)
+{
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+    for (int32_t Back = 3; Back <= MaxBack; ++Back)
     {
-        const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
-        for (int32_t Back = 3; Back <= MaxBack; ++Back)
+        if (Code[-Back] == Pattern[0] && Code[-Back + 1] == Pattern[1] && Code[-Back + 2] == Pattern[2])
         {
-            if (Code[-Back] == Pattern[0] && Code[-Back + 1] == Pattern[1] && Code[-Back + 2] == Pattern[2])
-            {
-                return true;
-            }
+            return true;
         }
-        return false;
     }
+    return false;
+}
+namespace
+{
 
     struct FAddOrUpdateSites
     {
         uintptr_t SetFromMap = 0;
         uintptr_t SetFromUserOptions = 0;
     };
+}
 
-    // UFortMutatorListComponent::AddOrUpdatePropertyOverrides' calls of the shared return-false function on
-    // PropertyOverrideArray. 11.20 (CL-10297577 0x1402E20) has one, SetPropertyOverrides(TMap, true). 11.30 (CL-10708866
-    // 0x1595790) follows it with SetPropertyOverrides(UserOptions, false) when UserOptions is set (mov rdx, [rbx+0D8h];
-    // xor r8d, r8d), which fills the options the map doesn't name from the island's user options, as BeginPlay does.
-    FAddOrUpdateSites FindAddOrUpdateSites(uintptr_t Function, int32_t MemberOffset)
+// UFortMutatorListComponent::AddOrUpdatePropertyOverrides' calls of the shared return-false function on
+// PropertyOverrideArray. 11.20 (CL-10297577 0x1402E20) has one, SetPropertyOverrides(TMap, true). 11.30 (CL-10708866
+// 0x1595790) follows it with SetPropertyOverrides(UserOptions, false) when UserOptions is set (mov rdx, [rbx+0D8h];
+// xor r8d, r8d), which fills the options the map doesn't name from the island's user options, as BeginPlay does.
+static FAddOrUpdateSites FindAddOrUpdateSites(uintptr_t Function, int32_t MemberOffset)
+{
+    FAddOrUpdateSites Sites;
+    Sites.SetFromMap = FindFalseStubSite(Function, MemberOffset, 16);
+    if (Sites.SetFromMap)
     {
-        FAddOrUpdateSites Sites;
-        Sites.SetFromMap = FindFalseStubSite(Function, MemberOffset, 16);
-        if (Sites.SetFromMap)
-        {
-            return Sites;
-        }
-        static constexpr uint8_t MovR8bOne[3] = { 0x41, 0xB0, 0x01 };
-        static constexpr uint8_t XorR8d[3] = { 0x45, 0x33, 0xC0 };
-        TArray<uintptr_t> Calls;
-        for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
-        {
-            if (IsFalseStub(Target) && PassesMember(Site, MemberOffset, 16))
-            {
-                Calls.Add(Site);
-            }
-        }
-        if (Calls.Num() == 2 && SetsUpWith(Calls[0], MovR8bOne) && SetsUpWith(Calls[1], XorR8d))
-        {
-            Sites.SetFromMap = Calls[0];
-            Sites.SetFromUserOptions = Calls[1];
-        }
         return Sites;
     }
+    static constexpr uint8_t MovR8bOne[3] = { 0x41, 0xB0, 0x01 };
+    static constexpr uint8_t XorR8d[3] = { 0x45, 0x33, 0xC0 };
+    TArray<uintptr_t> Calls;
+    for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (IsFalseStub(Target) && PassesMember(Site, MemberOffset, 16))
+        {
+            Calls.Add(Site);
+        }
+    }
+    if (Calls.Num() == 2 && SetsUpWith(Calls[0], MovR8bOne) && SetsUpWith(Calls[1], XorR8d))
+    {
+        Sites.SetFromMap = Calls[0];
+        Sites.SetFromUserOptions = Calls[1];
+    }
+    return Sites;
+}
+namespace
+{
 
     struct FBeginPlaySites
     {
         uintptr_t SetPropertyOverrides = 0;
         uintptr_t SetBaseTarget = 0;
     };
+}
 
-    // A class's BeginPlay: SetPropertyOverrides(UserOptions, false) (the shared return-false function) on the member at
-    // MemberOffset, then SetBaseTarget on it (xor eax, eax; mov [rcx+OverrideMode], r8b). 10.20 (CL-8456527) tail-jumps
-    // to SetBaseTarget (UFortActorOptionsComponent's BeginPlay 0x15624C0, slot 0x60: jmp 0x16BDEA0), so the jumps are
-    // looked at too where the calls alone don't have the pair.
-    FBeginPlaySites FindBeginPlaySites(UClass* Class, int32_t MemberOffset, int32_t OverrideModeOffset)
+// A class's BeginPlay: SetPropertyOverrides(UserOptions, false) (the shared return-false function) on the member at
+// MemberOffset, then SetBaseTarget on it (xor eax, eax; mov [rcx+OverrideMode], r8b). 10.20 (CL-8456527) tail-jumps
+// to SetBaseTarget (UFortActorOptionsComponent's BeginPlay 0x15624C0, slot 0x60: jmp 0x16BDEA0), so the jumps are
+// looked at too where the calls alone don't have the pair.
+static FBeginPlaySites FindBeginPlaySites(UClass* Class, int32_t MemberOffset, int32_t OverrideModeOffset)
+{
+    FBeginPlaySites Sites;
+    UObject* Default = Class ? Class->GetDefaultObject(false) : nullptr;
+    void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    for (int32_t Pass = 0; Pass < 3 && !Sites.SetBaseTarget; ++Pass)
     {
-        FBeginPlaySites Sites;
-        UObject* Default = Class ? Class->GetDefaultObject(false) : nullptr;
-        void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-        for (int32_t Pass = 0; Pass < 3 && !Sites.SetBaseTarget; ++Pass)
+        // The tail jump comes after the epilogue's register restores: 10.20's lea is 0x19 bytes before it.
+        const bool bTailJumps = Pass == 1;
+        const bool bInRegister = Pass == 2;
+        for (int32_t Slot = 0; VTable && Slot < 0x100 && !Sites.SetBaseTarget; ++Slot)
         {
-            // The tail jump comes after the epilogue's register restores: 10.20's lea is 0x19 bytes before it.
-            const bool bTailJumps = Pass == 1;
-            const bool bInRegister = Pass == 2;
-            for (int32_t Slot = 0; VTable && Slot < 0x100 && !Sites.SetBaseTarget; ++Slot)
+            const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Slot]);
+            if (!Finder::IsReadable(&VTable[Slot], sizeof(void*)) || Function < Finder::TextBegin() || Function >= Finder::TextEnd())
             {
-                const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Slot]);
-                if (!Finder::IsReadable(&VTable[Slot], sizeof(void*)) || Function < Finder::TextBegin() || Function >= Finder::TextEnd())
+                break;
+            }
+            const auto Calls = bTailJumps ? Finder::DecodedDirectBranches(Function) : Finder::DecodedDirectCalls(Function);
+            for (size_t Index = 0; Index + 1 < Calls.size(); ++Index)
+            {
+                const auto& [SetSite, SetTarget] = Calls[Index];
+                const auto& [BaseSite, BaseTarget] = Calls[Index + 1];
+                const bool bPasses = bInRegister ? PassesMemberInRegister(SetSite, MemberOffset) && PassesMemberInRegister(BaseSite, MemberOffset)
+                    : PassesMember(SetSite, MemberOffset) && PassesMember(BaseSite, MemberOffset, bTailJumps ? 0x20 : 16);
+                if (IsFalseStub(SetTarget) && bPasses
+                    && Finder::BodyIs(BaseTarget, { 0x33, 0xC0, 0x44, 0x88, 0x41, static_cast<uint8_t>(OverrideModeOffset) }))
                 {
+                    Sites = { SetSite, BaseTarget };
                     break;
-                }
-                const auto Calls = bTailJumps ? Finder::DecodedDirectBranches(Function) : Finder::DecodedDirectCalls(Function);
-                for (size_t Index = 0; Index + 1 < Calls.size(); ++Index)
-                {
-                    const auto& [SetSite, SetTarget] = Calls[Index];
-                    const auto& [BaseSite, BaseTarget] = Calls[Index + 1];
-                    const bool bPasses = bInRegister ? PassesMemberInRegister(SetSite, MemberOffset) && PassesMemberInRegister(BaseSite, MemberOffset)
-                        : PassesMember(SetSite, MemberOffset) && PassesMember(BaseSite, MemberOffset, bTailJumps ? 0x20 : 16);
-                    if (IsFalseStub(SetTarget) && bPasses
-                        && Finder::BodyIs(BaseTarget, { 0x33, 0xC0, 0x44, 0x88, 0x41, static_cast<uint8_t>(OverrideModeOffset) }))
-                    {
-                        Sites = { SetSite, BaseTarget };
-                        break;
-                    }
                 }
             }
         }
-        return Sites;
     }
+    return Sites;
+}
 
-    // Where a small leaf function (no unwind data to decode it by) tail-jumps: the first instruction run outside it.
-    uintptr_t TailJumpTarget(uintptr_t Function, size_t Size)
-    {
-        return Function ? Finder::TraceFind(Function, 16, [&](uintptr_t Instruction) { return Instruction < Function || Instruction >= Function + Size; }) : 0;
-    }
+// Where a small leaf function (no unwind data to decode it by) tail-jumps: the first instruction run outside it.
+static uintptr_t TailJumpTarget(uintptr_t Function, size_t Size)
+{
+    return Function ? Finder::TraceFind(Function, 16, [&](uintptr_t Instruction) { return Instruction < Function || Instruction >= Function + Size; }) : 0;
+}
 
-    uintptr_t LastCallTarget(uintptr_t Function)
-    {
-        const auto Calls = Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-        return Calls.empty() ? 0 : Calls.back().second;
-    }
+static uintptr_t LastCallTarget(uintptr_t Function)
+{
+    const auto Calls = Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    return Calls.empty() ? 0 : Calls.back().second;
 }
 
 // 10.40 (CL-9380822) gives every island its own list (UFortPropertyOverrideReplComponent), which the providers'

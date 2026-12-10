@@ -54,9 +54,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameClasses, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameStats, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameVoice, Log, All);
 
+static TWeakObjectPtr<UWorld> InventoryResetWorld;
 namespace
 {
-    TWeakObjectPtr<UWorld> InventoryResetWorld;
 
     // 7.40+ (#542): the players a game's start reset as it sent them to their start, which its InProgress reset skips
     // (RespawnMinigamePlayers, ClearPlayerInventories).
@@ -65,7 +65,11 @@ namespace
         TWeakObjectPtr<AFortMinigame> Minigame;
         TWeakObjectPtr<AFortPlayerControllerAthena> Controller;
     };
-    TArray<FPlayerResetForStart> PlayersResetForStart;
+}
+
+static TArray<FPlayerResetForStart> PlayersResetForStart;
+namespace
+{
 
     // 8.20: each game's Transitioning failsafe timer (TransitionPlayersToMinigameStart), cleared as the game advances.
     struct FTransitionFailsafe
@@ -73,7 +77,11 @@ namespace
         TWeakObjectPtr<AFortMinigame> Minigame;
         FTimerHandle Handle;
     };
-    TArray<FTransitionFailsafe> TransitionFailsafes;
+}
+
+static TArray<FTransitionFailsafe> TransitionFailsafes;
+namespace
+{
 
     // 11.00+: the class changes waiting for their ClassSwitchDelay, one per player: 21.40's AFortMinigame::PendingClassChanges
     // (TMap<FUniqueNetIdRepl, TTuple<uint8, FTimerHandle>>, after EndGameTimer). 11.x keeps that pair unreflected (11.20's
@@ -85,59 +93,60 @@ namespace
         uint8_t ClassSlot;
         FTimerHandle Handle;
     };
-    TArray<FPendingClassSlotChange> PendingClassSlotChanges;
+}
 
-    int32_t FindPendingClassSlotChange(const AFortMinigame* Minigame, const AFortPlayerState* PlayerState)
+static TArray<FPendingClassSlotChange> PendingClassSlotChanges;
+
+static int32_t FindPendingClassSlotChange(const AFortMinigame* Minigame, const AFortPlayerState* PlayerState)
+{
+    for (int32_t Index = 0; Index < PendingClassSlotChanges.Num(); ++Index)
     {
-        for (int32_t Index = 0; Index < PendingClassSlotChanges.Num(); ++Index)
+        if (PendingClassSlotChanges[Index].Minigame.Get() == Minigame && PendingClassSlotChanges[Index].PlayerState.Get() == PlayerState)
         {
-            if (PendingClassSlotChanges[Index].Minigame.Get() == Minigame && PendingClassSlotChanges[Index].PlayerState.Get() == PlayerState)
-            {
-                return Index;
-            }
+            return Index;
         }
-        return INDEX_NONE;
     }
+    return INDEX_NONE;
+}
 
-    // The build's shared empty exec: the one exec many UFunctions have is the empty native the build gives the
-    // server-only UFunctions it strips (7.00 0x1470620, 7.10 0x14BB380 for those without parameters and 0x14D99A0 for
-    // those with one object, which only steps over it).
-    bool HasStrippedExec(UFunction* Function)
+// The build's shared empty exec: the one exec many UFunctions have is the empty native the build gives the
+// server-only UFunctions it strips (7.00 0x1470620, 7.10 0x14BB380 for those without parameters and 0x14D99A0 for
+// those with one object, which only steps over it).
+static bool HasStrippedExec(UFunction* Function)
+{
+    const FNativeFuncPtr Exec = Function ? Function->GetNativeFunc() : nullptr;
+    if (!Exec)
     {
-        const FNativeFuncPtr Exec = Function ? Function->GetNativeFunc() : nullptr;
-        if (!Exec)
-        {
-            return false;
-        }
-        int32_t Sharing = 0;
-        for (TObjectIterator<UFunction> It; It; ++It)
-        {
-            if ((*It)->GetNativeFunc() == Exec && ++Sharing > 16)
-            {
-                return true;
-            }
-        }
         return false;
     }
-
-    // Epic's start of an island game respawned its players (#581): AFortGameModeAthena::RestartPlayer, whose last step
-    // gives the new pawn the health and shield the island's mutators answer (My Island's starting health and shield).
-    // Core moves the same pawn instead, so that step runs as each player reaches their start.
-    bool ApplyStartingHealthAndShield(AFortMinigame* Minigame, AController* Controller)
+    int32_t Sharing = 0;
+    for (TObjectIterator<UFunction> It; It; ++It)
     {
-        UWorld* const World = Minigame ? Minigame->GetWorld() : nullptr;
-        AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-        if (!GameState || !GameState->ApplyMutatorHealthAndShield(Controller))
+        if ((*It)->GetNativeFunc() == Exec && ++Sharing > 16)
         {
-            return false;
+            return true;
         }
-        const AFortPawn* const Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Controller->GetPawn()));
-        const APlayerState* const PlayerState = static_cast<APlayerState*>(Controller->PlayerState);
-        Log::Info(L"Minigame: {}'s player {} starts with the island's health and shield ({:.0f}/{:.0f}, shield {:.0f}/{:.0f})", *Minigame->GetName(),
-            *(PlayerState ? PlayerState->GetPlayerName() : FString(L"?")), Pawn ? Pawn->GetHealth() : 0.0f, Pawn ? Pawn->GetMaxHealth() : 0.0f,
-            Pawn ? Pawn->GetShield() : 0.0f, Pawn ? Pawn->GetMaxShield() : 0.0f);
-        return true;
     }
+    return false;
+}
+
+// Epic's start of an island game respawned its players (#581): AFortGameModeAthena::RestartPlayer, whose last step
+// gives the new pawn the health and shield the island's mutators answer (My Island's starting health and shield).
+// Core moves the same pawn instead, so that step runs as each player reaches their start.
+static bool ApplyStartingHealthAndShield(AFortMinigame* Minigame, AController* Controller)
+{
+    UWorld* const World = Minigame ? Minigame->GetWorld() : nullptr;
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (!GameState || !GameState->ApplyMutatorHealthAndShield(Controller))
+    {
+        return false;
+    }
+    const AFortPawn* const Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Controller->GetPawn()));
+    const APlayerState* const PlayerState = static_cast<APlayerState*>(Controller->PlayerState);
+    Log::Info(L"Minigame: {}'s player {} starts with the island's health and shield ({:.0f}/{:.0f}, shield {:.0f}/{:.0f})", *Minigame->GetName(),
+        *(PlayerState ? PlayerState->GetPlayerName() : FString(L"?")), Pawn ? Pawn->GetHealth() : 0.0f, Pawn ? Pawn->GetMaxHealth() : 0.0f,
+        Pawn ? Pawn->GetShield() : 0.0f, Pawn ? Pawn->GetMaxShield() : 0.0f);
+    return true;
 }
 
 bool EJoinInProgress::HasJoinOnNextRound()
@@ -537,13 +546,10 @@ FFortMinigamePlayerBucketStats& FFortMinigameStatCollection::FindOrAddPlayerBuck
     return Entry;
 }
 
-namespace
+// 8.30's SetStatFor* gate (0x1401450: Role == ROLE_Authority and CurrentState != PreGame).
+static bool CanChangeStats(const AFortMinigame* Minigame, uint8_t Role, uint8_t State)
 {
-    // 8.30's SetStatFor* gate (0x1401450: Role == ROLE_Authority and CurrentState != PreGame).
-    bool CanChangeStats(const AFortMinigame* Minigame, uint8_t Role, uint8_t State)
-    {
-        return Minigame && Role == ROLE_Authority && State != EFortMinigameState::GetPreGame();
-    }
+    return Minigame && Role == ROLE_Authority && State != EFortMinigameState::GetPreGame();
 }
 
 void AFortMinigame::AddStatToPlayer(AFortPlayerState* InPlayer, UClass* InFilter, int32_t InValue)
@@ -1446,37 +1452,34 @@ uint8_t AFortMinigame::GetSpawnLocationSetting(const AFortPlayerState* PlayerSta
     return Setting ? *Setting : static_cast<uint8_t>(SpawnLocationSetting);
 }
 
-namespace
+// Back in the match before the restart. A player who spent the game dead, out of its spawns (#886) or switched to
+// spectating (#583), was taken out of AlivePlayers when their pawn went: AFortPlayerControllerAthena::PawnPendingDestroy
+// (11.10 CL-9901083 0x1389000) removes a still-marked-alive player whom the game mode's IsRespawningAllowed refuses
+// (#952). Nothing in the build adds them back for a minigame: AddToAlivePlayers (0x12EDB10) is called only by
+// HandleStartingNewPlayer, PostTeamChange (when the team changes, which the reset's same team doesn't) and the Reboot
+// Van's delegate. Left out, they stayed out of PlayersLeft, TeamsLeft and TeamXPlayersLeft (the client's dead HUD and
+// spectating menu after Return to Island) and their later deaths skipped the death handler. Best guess at Epic's
+// place: the stripped post-game reset, as Core's Reboot Van reconstruction does after its restart.
+static void RestartPlayerInMatch(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* Controller)
 {
-    // Back in the match before the restart. A player who spent the game dead, out of its spawns (#886) or switched to
-    // spectating (#583), was taken out of AlivePlayers when their pawn went: AFortPlayerControllerAthena::PawnPendingDestroy
-    // (11.10 CL-9901083 0x1389000) removes a still-marked-alive player whom the game mode's IsRespawningAllowed refuses
-    // (#952). Nothing in the build adds them back for a minigame: AddToAlivePlayers (0x12EDB10) is called only by
-    // HandleStartingNewPlayer, PostTeamChange (when the team changes, which the reset's same team doesn't) and the Reboot
-    // Van's delegate. Left out, they stayed out of PlayersLeft, TeamsLeft and TeamXPlayersLeft (the client's dead HUD and
-    // spectating menu after Return to Island) and their later deaths skipped the death handler. Best guess at Epic's
-    // place: the stripped post-game reset, as Core's Reboot Van reconstruction does after its restart.
-    void RestartPlayerInMatch(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* Controller)
+    if (!Controller->bMarkedAlive && Finder::ResolveAddToAlivePlayersLive())
     {
-        if (!Controller->bMarkedAlive && Finder::ResolveAddToAlivePlayersLive())
-        {
-            Natives::AFortGameModeAthena_AddToAlivePlayers(GameMode, Controller);
-            Log::Info(L"Minigame: {} is back among the alive players ({}) before the restart", *Controller->GetName(),
-                Controller->bMarkedAlive ? L"added" : L"not added: no team");
-        }
-        GameMode->RestartPlayer(reinterpret_cast<AController*>(Controller));
-        // A respawn during the game goes through AFortPlayerControllerAthena::RespawnPlayerAfterDeath, which zeroes the
-        // player state's DeathInfo after its ServerRestartPlayer (12.00 CL-11556442 0x184BF20's tail, as 4.2's 0xA57AD0).
-        // The restart here doesn't, so the last death's bInitialized stayed set: the HUD's own entry and the squad's
-        // draw the player dead while it holds (12.00 UAthenaPlayerInfoBase's Image_DeadIndicator and dead name
-        // colour, from AFortPlayerStateAthena's DeathInfo.bInitialized && !bDBNO, vtable +0x840), after the reset (#1025).
-        AFortPlayerStateAthena* const AthenaState = Controller->GetPawn() && AFortPlayerStateAthena::HasEliminator() && FDeathInfo::HasInitialized()
-            ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState)))
-            : nullptr;
-        if (AthenaState && AthenaState->DeathInfo.bInitialized)
-        {
-            AthenaState->ClearDeathInfo();
-        }
+        Natives::AFortGameModeAthena_AddToAlivePlayers(GameMode, Controller);
+        Log::Info(L"Minigame: {} is back among the alive players ({}) before the restart", *Controller->GetName(),
+            Controller->bMarkedAlive ? L"added" : L"not added: no team");
+    }
+    GameMode->RestartPlayer(reinterpret_cast<AController*>(Controller));
+    // A respawn during the game goes through AFortPlayerControllerAthena::RespawnPlayerAfterDeath, which zeroes the
+    // player state's DeathInfo after its ServerRestartPlayer (12.00 CL-11556442 0x184BF20's tail, as 4.2's 0xA57AD0).
+    // The restart here doesn't, so the last death's bInitialized stayed set: the HUD's own entry and the squad's
+    // draw the player dead while it holds (12.00 UAthenaPlayerInfoBase's Image_DeadIndicator and dead name
+    // colour, from AFortPlayerStateAthena's DeathInfo.bInitialized && !bDBNO, vtable +0x840), after the reset (#1025).
+    AFortPlayerStateAthena* const AthenaState = Controller->GetPawn() && AFortPlayerStateAthena::HasEliminator() && FDeathInfo::HasInitialized()
+        ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState)))
+        : nullptr;
+    if (AthenaState && AthenaState->DeathInfo.bInitialized)
+    {
+        AthenaState->ClearDeathInfo();
     }
 }
 

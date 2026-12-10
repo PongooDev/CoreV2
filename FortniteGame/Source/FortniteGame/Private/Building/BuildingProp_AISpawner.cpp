@@ -21,15 +21,15 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
+// After DestroyRift (10.10/10.31 0x1C8, 10.40 0x1C9): PopulateOverrideAssets +1, OnOverrideAssetsLoaded +2,
+// NotifyAIPawnSpawned +3, NotifyAIPawnDespawned +4, then GetSpawnPosition and GetSpawnRotation (10.10 +5/+6). 10.31
+// and 10.40 put NotifyAIPawnKilled (21.40's order) before them, so they are +6/+7 there.
+static constexpr int32_t PopulateOverrideAssetsOffset = 1;
+static constexpr int32_t OnOverrideAssetsLoadedOffset = 2;
+
+static int32_t NextOverrideLoadId = 1;
 namespace
 {
-    // After DestroyRift (10.10/10.31 0x1C8, 10.40 0x1C9): PopulateOverrideAssets +1, OnOverrideAssetsLoaded +2,
-    // NotifyAIPawnSpawned +3, NotifyAIPawnDespawned +4, then GetSpawnPosition and GetSpawnRotation (10.10 +5/+6). 10.31
-    // and 10.40 put NotifyAIPawnKilled (21.40's order) before them, so they are +6/+7 there.
-    constexpr int32_t PopulateOverrideAssetsOffset = 1;
-    constexpr int32_t OnOverrideAssetsLoadedOffset = 2;
-
-    int32_t NextOverrideLoadId = 1;
 
     // UE 4.23's FStreamableHandle, as far as GetLoadedAssets reads it (10.10 0x34182D0): bLoadCompleted +0x10,
     // bReleased +0x11, bCanceled +0x12, RequestedAssets +0x60, ChildHandles +0x70, OwningManager +0x90. A completed,
@@ -47,49 +47,49 @@ namespace
         void* OwningManager = nullptr;
     };
     static_assert(offsetof(FStreamableHandleView, RequestedAssets) == 0x60 && offsetof(FStreamableHandleView, OwningManager) == 0x90);
+}
 
-    FString ToPathString(const FSoftObjectPtr::FSoftObjectPath& Path)
-    {
-        FString Result = Path.AssetPathName.IsNone() ? FString() : Path.AssetPathName.ToString();
-        return Path.SubPathString.Len() > 0 ? Result + L":" + Path.SubPathString : Result;
-    }
+static FString ToPathString(const FSoftObjectPtr::FSoftObjectPath& Path)
+{
+    FString Result = Path.AssetPathName.IsNone() ? FString() : Path.AssetPathName.ToString();
+    return Path.SubPathString.Len() > 0 ? Result + L":" + Path.SubPathString : Result;
+}
 
-    template <typename FunctionType>
-    FunctionType Virtual(UObject* Object, int32_t Index)
-    {
-        return reinterpret_cast<FunctionType>((*reinterpret_cast<void***>(Object))[Index]);
-    }
+template <typename FunctionType>
+static FunctionType Virtual(UObject* Object, int32_t Index)
+{
+    return reinterpret_cast<FunctionType>((*reinterpret_cast<void***>(Object))[Index]);
+}
 
-    // Core's check for 11.00 Creative's creatures, which only fight back when hit and never chase: the world's navigation
-    // data and whether the rift's spot is on it. Fiends path on it (BT_AthenaHuskBase's FortBTTask_GameMoveTo to
-    // GoalActor). 11.00's Apollo_Nav_Gameplay brings only AthenaNavMesh-Phoebe (its config: Phoebe alone, no
-    // bAutoSpawnMissingNavData), 10.40's Athena_Nav_Mall an AthenaNavMesh-Deimos; and on 11.00 the hub volume's nav
-    // generation observer (AFortMinigame::RegisterVolumeAsNavigationObserver) never fired, so UAthenaNavSystem's check
-    // (0x7FF6F965C7F0 in the 13338 IDB: no MainNavData, or dirty tiles in the volume) never passed.
-    void LogRiftNavigation(AActor* Rift, const wchar_t* Moment)
+// Core's check for 11.00 Creative's creatures, which only fight back when hit and never chase: the world's navigation
+// data and whether the rift's spot is on it. Fiends path on it (BT_AthenaHuskBase's FortBTTask_GameMoveTo to
+// GoalActor). 11.00's Apollo_Nav_Gameplay brings only AthenaNavMesh-Phoebe (its config: Phoebe alone, no
+// bAutoSpawnMissingNavData), 10.40's Athena_Nav_Mall an AthenaNavMesh-Deimos; and on 11.00 the hub volume's nav
+// generation observer (AFortMinigame::RegisterVolumeAsNavigationObserver) never fired, so UAthenaNavSystem's check
+// (0x7FF6F965C7F0 in the 13338 IDB: no MainNavData, or dirty tiles in the volume) never passed.
+static void LogRiftNavigation(AActor* Rift, const wchar_t* Moment)
+{
+    UWorld* const World = Rift ? Rift->GetWorld() : nullptr;
+    UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
+    if (!NavSys)
     {
-        UWorld* const World = Rift ? Rift->GetWorld() : nullptr;
-        UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
-        if (!NavSys)
-        {
-            Log::Info(L"Creative creatures: {} {}: the world has no navigation system", *(Rift ? Rift->GetName() : FString(L"no rift")), Moment);
-            return;
-        }
-        ANavigationData* const Main = NavSys->GetDefaultNavDataInstance();
-        FString DataText;
-        for (ANavigationData* NavData : NavSys->NavDataSet)
-        {
-            DataText += FString::Printf(L"%s%s%s", DataText.IsEmpty() ? L"" : L", ", *(NavData ? NavData->GetName() : FString(L"null")),
-                *(NavData && ANavigationData::HasRuntimeGeneration() ? FString::Printf(L" (runtime generation %d)", static_cast<int32_t>(NavData->RuntimeGeneration)) : FString()));
-        }
-        const FVector Location = Rift->GetTransform().Translation;
-        FVector Projected(0.0f, 0.0f, 0.0f);
-        const bool bOnNavigation = Main && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), Location, Projected, Main, FVector(300.0f, 300.0f, 500.0f));
-        Log::Info(L"Creative creatures: {} {}: {} has main navigation data {}, {} in all ({}); the rift at ({:.0f}, {:.0f}, {:.0f}) {}",
-            *Rift->GetName(), Moment, *reinterpret_cast<UObject*>(NavSys)->GetName(), *(Main ? Main->GetName() : FString(L"none")),
-            NavSys->NavDataSet.Num(), *DataText, Location.X, Location.Y, Location.Z,
-            *(bOnNavigation ? FString::Printf(L"projects onto it at (%.0f, %.0f, %.0f)", Projected.X, Projected.Y, Projected.Z) : FString(L"doesn't project onto it")));
+        Log::Info(L"Creative creatures: {} {}: the world has no navigation system", *(Rift ? Rift->GetName() : FString(L"no rift")), Moment);
+        return;
     }
+    ANavigationData* const Main = NavSys->GetDefaultNavDataInstance();
+    FString DataText;
+    for (ANavigationData* NavData : NavSys->NavDataSet)
+    {
+        DataText += FString::Printf(L"%s%s%s", DataText.IsEmpty() ? L"" : L", ", *(NavData ? NavData->GetName() : FString(L"null")),
+            *(NavData && ANavigationData::HasRuntimeGeneration() ? FString::Printf(L" (runtime generation %d)", static_cast<int32_t>(NavData->RuntimeGeneration)) : FString()));
+    }
+    const FVector Location = Rift->GetTransform().Translation;
+    FVector Projected(0.0f, 0.0f, 0.0f);
+    const bool bOnNavigation = Main && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), Location, Projected, Main, FVector(300.0f, 300.0f, 500.0f));
+    Log::Info(L"Creative creatures: {} {}: {} has main navigation data {}, {} in all ({}); the rift at ({:.0f}, {:.0f}, {:.0f}) {}",
+        *Rift->GetName(), Moment, *reinterpret_cast<UObject*>(NavSys)->GetName(), *(Main ? Main->GetName() : FString(L"none")),
+        NavSys->NavDataSet.Num(), *DataText, Location.X, Location.Y, Location.Z,
+        *(bOnNavigation ? FString::Printf(L"projects onto it at (%.0f, %.0f, %.0f)", Projected.X, Projected.Y, Projected.Z) : FString(L"doesn't project onto it")));
 }
 
 void ABuildingProp_AISpawner::SpawnRift()

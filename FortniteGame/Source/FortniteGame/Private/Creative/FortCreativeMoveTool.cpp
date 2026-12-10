@@ -38,173 +38,173 @@
 #include <cstring>
 #include <xmmintrin.h>
 
-namespace
+// ECollisionChannel::ECC_WorldStatic; ECollisionResponse ECR_Overlap and ECR_Block.
+static constexpr uint8_t ECC_WorldStatic = 0;
+static constexpr uint8_t ECR_Overlap = 1;
+static constexpr uint8_t ECR_Block = 2;
+// EFortStructuralGridQueryResults: CanAdd, ExistingActor, ... ForcedAdd (4); 5 is refused with the rest.
+static constexpr int32_t GridCanAdd = 0;
+static constexpr int32_t GridExistingActor = 1;
+static constexpr int32_t GridForcedAdd = 4;
+// ESelectionProperty: one actor, several, several with a grid piece, none.
+static constexpr uint8_t SelectionSingle = 0;
+static constexpr uint8_t SelectionMultiple = 1;
+static constexpr uint8_t SelectionMultipleOnGrid = 2;
+static constexpr uint8_t SelectionNone = 3;
+
+static UClass* ClassByPath(const wchar_t* Path)
 {
-    // ECollisionChannel::ECC_WorldStatic; ECollisionResponse ECR_Overlap and ECR_Block.
-    constexpr uint8_t ECC_WorldStatic = 0;
-    constexpr uint8_t ECR_Overlap = 1;
-    constexpr uint8_t ECR_Block = 2;
-    // EFortStructuralGridQueryResults: CanAdd, ExistingActor, ... ForcedAdd (4); 5 is refused with the rest.
-    constexpr int32_t GridCanAdd = 0;
-    constexpr int32_t GridExistingActor = 1;
-    constexpr int32_t GridForcedAdd = 4;
-    // ESelectionProperty: one actor, several, several with a grid piece, none.
-    constexpr uint8_t SelectionSingle = 0;
-    constexpr uint8_t SelectionMultiple = 1;
-    constexpr uint8_t SelectionMultipleOnGrid = 2;
-    constexpr uint8_t SelectionNone = 3;
+    return FindObject<UClass>(nullptr, Path);
+}
 
-    UClass* ClassByPath(const wchar_t* Path)
+static bool IsChildOf(const UObject* Object, const UClass* Class)
+{
+    return Object && Class && Object->GetClass()->IsChildOf(Class);
+}
+
+static bool IsLive(const UObject* Object)
+{
+    return Object && !Object->IsPendingKill();
+}
+
+static int32_t ConsoleInt(const wchar_t* Name, int32_t Default)
+{
+    IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+    return Variable ? Variable->GetInt() : Default;
+}
+
+static float ConsoleFloat(const wchar_t* Name, float Default)
+{
+    IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+    return Variable ? Variable->GetFloat() : Default;
+}
+
+// A TArray parameter of a reflected call, filled with Count elements copied from Source (plain data only); the
+// parameters' own destruction frees it.
+static bool SetArrayParameter(Reflection::FParams& Params, const wchar_t* Name, const void* Source, int32_t Count, int32_t ElementSize)
+{
+    FScriptArray* Array = static_cast<FScriptArray*>(Params.GetAddress(Name));
+    if (!Array)
     {
-        return FindObject<UClass>(nullptr, Path);
+        return false;
     }
-
-    bool IsChildOf(const UObject* Object, const UClass* Class)
+    if (Count > 0)
     {
-        return Object && Class && Object->GetClass()->IsChildOf(Class);
+        Array->Add(Count, ElementSize);
+        FMemory::Memcpy(Array->GetData(), Source, static_cast<size_t>(Count) * ElementSize);
     }
+    return true;
+}
 
-    bool IsLive(const UObject* Object)
-    {
-        return Object && !Object->IsPendingKill();
-    }
+// Epic's FMath::RoundToInt (the SSE cvt, round to nearest, of 2F + 0.5, halved).
+static int32_t RoundToInt(float F)
+{
+    return _mm_cvt_ss2si(_mm_set_ss(F + F + 0.5f)) >> 1;
+}
 
-    int32_t ConsoleInt(const wchar_t* Name, int32_t Default)
-    {
-        IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
-        return Variable ? Variable->GetInt() : Default;
-    }
+static float SignOf(float Value)
+{
+    return Value > 0.0f ? 1.0f : (Value < 0.0f ? -1.0f : 0.0f);
+}
 
-    float ConsoleFloat(const wchar_t* Name, float Default)
-    {
-        IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
-        return Variable ? Variable->GetFloat() : Default;
-    }
+// Where the player looks: the rotation their moves set (UCharacterMovementComponent::ServerMove_Implementation, 11.10
+// CL-9901083 0x31AD4E0). Only through the getter: Fortnite's controllers override SetControlRotation (0x193D760, in the
+// protected code) and keep the rotation scrambled, so AController::ControlRotation holds another one (11.11 with yaw 137
+// set: the member says 291.7). The phone's own camera transform (0x1DD5870) asks the pawn's GetBaseAimRotation, which on
+// the server is this view once the client has sent its camera.
+static FRotator ServerViewRotation(AFortPlayerControllerAthena* FortPC)
+{
+    Reflection::FParams Params(reinterpret_cast<UObject*>(FortPC)->FindFunction(FName(L"GetControlRotation", FNAME_Find)), true);
+    return Params.Call(reinterpret_cast<UObject*>(FortPC)) ? Params.Take<FRotator>(L"ReturnValue") : FRotator();
+}
 
-    // A TArray parameter of a reflected call, filled with Count elements copied from Source (plain data only); the
-    // parameters' own destruction frees it.
-    bool SetArrayParameter(Reflection::FParams& Params, const wchar_t* Name, const void* Source, int32_t Count, int32_t ElementSize)
+// 8.51 0x1850950: the building grid point nearest Location (512 across, 384 up).
+static FVector SnapToBuildingGrid(const FVector& Location)
+{
+    const auto Across = [](float Value)
     {
-        FScriptArray* Array = static_cast<FScriptArray*>(Params.GetAddress(Name));
-        if (!Array)
+        int32_t Cells = RoundToInt(FMath::Abs(Value)) + 256;
+        Cells -= Cells % 512;
+        return static_cast<float>(static_cast<int32_t>(static_cast<float>(Cells) * SignOf(Value)));
+    };
+    const int32_t Up = 384 * ((RoundToInt(FMath::Abs(Location.Z)) + 192) / 384);
+    return FVector(Across(Location.X), Across(Location.Y), static_cast<float>(static_cast<int32_t>(static_cast<float>(Up) * SignOf(Location.Z))));
+}
+
+// 8.51 0x18465A0: a scale axis kept within CreativeMoveTool.MovingFreely_ScaleMin/Max, on the side of Previous.
+// FMath::Min(Scale, Bound) keeps minss's NaN case (a NaN Scale gives the bound), as fmin(Bound, Scale) did.
+static float ClampScale(float Previous, float Scale)
+{
+    const float Min = ConsoleFloat(L"CreativeMoveTool.MovingFreely_ScaleMin", 0.333f);
+    const float Max = ConsoleFloat(L"CreativeMoveTool.MovingFreely_ScaleMax", 3.0f);
+    if (Previous > Min)
+    {
+        if (Scale >= Min)
         {
-            return false;
-        }
-        if (Count > 0)
-        {
-            Array->Add(Count, ElementSize);
-            FMemory::Memcpy(Array->GetData(), Source, static_cast<size_t>(Count) * ElementSize);
-        }
-        return true;
-    }
-
-    // Epic's FMath::RoundToInt (the SSE cvt, round to nearest, of 2F + 0.5, halved).
-    int32_t RoundToInt(float F)
-    {
-        return _mm_cvt_ss2si(_mm_set_ss(F + F + 0.5f)) >> 1;
-    }
-
-    float SignOf(float Value)
-    {
-        return Value > 0.0f ? 1.0f : (Value < 0.0f ? -1.0f : 0.0f);
-    }
-
-    // Where the player looks: the rotation their moves set (UCharacterMovementComponent::ServerMove_Implementation, 11.10
-    // CL-9901083 0x31AD4E0). Only through the getter: Fortnite's controllers override SetControlRotation (0x193D760, in the
-    // protected code) and keep the rotation scrambled, so AController::ControlRotation holds another one (11.11 with yaw 137
-    // set: the member says 291.7). The phone's own camera transform (0x1DD5870) asks the pawn's GetBaseAimRotation, which on
-    // the server is this view once the client has sent its camera.
-    FRotator ServerViewRotation(AFortPlayerControllerAthena* FortPC)
-    {
-        Reflection::FParams Params(reinterpret_cast<UObject*>(FortPC)->FindFunction(FName(L"GetControlRotation", FNAME_Find)), true);
-        return Params.Call(reinterpret_cast<UObject*>(FortPC)) ? Params.Take<FRotator>(L"ReturnValue") : FRotator();
-    }
-
-    // 8.51 0x1850950: the building grid point nearest Location (512 across, 384 up).
-    FVector SnapToBuildingGrid(const FVector& Location)
-    {
-        const auto Across = [](float Value)
-        {
-            int32_t Cells = RoundToInt(FMath::Abs(Value)) + 256;
-            Cells -= Cells % 512;
-            return static_cast<float>(static_cast<int32_t>(static_cast<float>(Cells) * SignOf(Value)));
-        };
-        const int32_t Up = 384 * ((RoundToInt(FMath::Abs(Location.Z)) + 192) / 384);
-        return FVector(Across(Location.X), Across(Location.Y), static_cast<float>(static_cast<int32_t>(static_cast<float>(Up) * SignOf(Location.Z))));
-    }
-
-    // 8.51 0x18465A0: a scale axis kept within CreativeMoveTool.MovingFreely_ScaleMin/Max, on the side of Previous.
-    // FMath::Min(Scale, Bound) keeps minss's NaN case (a NaN Scale gives the bound), as fmin(Bound, Scale) did.
-    float ClampScale(float Previous, float Scale)
-    {
-        const float Min = ConsoleFloat(L"CreativeMoveTool.MovingFreely_ScaleMin", 0.333f);
-        const float Max = ConsoleFloat(L"CreativeMoveTool.MovingFreely_ScaleMax", 3.0f);
-        if (Previous > Min)
-        {
-            if (Scale >= Min)
-            {
-                return FMath::Min(Scale, Max);
-            }
-            return Scale < -Max ? -Max : FMath::Min(Scale, -Min);
-        }
-        if (Scale > -Min)
-        {
-            return Scale < Min ? Min : FMath::Min(Scale, Max);
+            return FMath::Min(Scale, Max);
         }
         return Scale < -Max ? -Max : FMath::Min(Scale, -Min);
     }
-
-    FBox ComponentsBoundingBox(AActor* Actor, bool bNonColliding)
+    if (Scale > -Min)
     {
-        FBox Box;
-        CallVirtual<FBox*>(Actor, Natives::AActor_GetComponentsBoundingBoxIndex, &Box, bNonColliding);
-        return Box;
+        return Scale < Min ? Min : FMath::Min(Scale, Max);
     }
+    return Scale < -Max ? -Max : FMath::Min(Scale, -Min);
+}
 
-    FBox ComponentsBoundingBoxInLocalSpace(AActor* Actor, bool bNonColliding)
-    {
-        FBox Box;
-        CallVirtual<FBox*>(Actor, Natives::AActor_CalculateComponentsBoundingBoxInLocalSpaceIndex, &Box, bNonColliding);
-        return Box;
-    }
+static FBox ComponentsBoundingBox(AActor* Actor, bool bNonColliding)
+{
+    FBox Box;
+    CallVirtual<FBox*>(Actor, Natives::AActor_GetComponentsBoundingBoxIndex, &Box, bNonColliding);
+    return Box;
+}
 
-    // ICreativeMoveToolOverrides::Execute_GetCollisionStaticMesh.
-    UStaticMesh* GetCollisionStaticMesh(AActor* Actor)
-    {
-        UFunction* Function = Actor->FindFunction(FName(L"GetCollisionStaticMesh"));
-        Reflection::FParams Params(Function, true);
-        return Function && Params.Call(Actor) ? Params.Take<UStaticMesh*>(L"ReturnValue") : nullptr;
-    }
+static FBox ComponentsBoundingBoxInLocalSpace(AActor* Actor, bool bNonColliding)
+{
+    FBox Box;
+    CallVirtual<FBox*>(Actor, Natives::AActor_CalculateComponentsBoundingBoxInLocalSpaceIndex, &Box, bNonColliding);
+    return Box;
+}
 
-    // The box the phone moves an actor by, in the actor's own space (8.51 CalculateBounds and SpawnActorWithTransform):
-    // an override's collision mesh, a building's static mesh, else its components. Null when neither of the first two.
-    bool MeshBoundsOf(AActor* Actor, FBox& OutBox)
+// ICreativeMoveToolOverrides::Execute_GetCollisionStaticMesh.
+static UStaticMesh* GetCollisionStaticMesh(AActor* Actor)
+{
+    UFunction* Function = Actor->FindFunction(FName(L"GetCollisionStaticMesh"));
+    Reflection::FParams Params(Function, true);
+    return Function && Params.Call(Actor) ? Params.Take<UStaticMesh*>(L"ReturnValue") : nullptr;
+}
+
+// The box the phone moves an actor by, in the actor's own space (8.51 CalculateBounds and SpawnActorWithTransform):
+// an override's collision mesh, a building's static mesh, else its components. Null when neither of the first two.
+static bool MeshBoundsOf(AActor* Actor, FBox& OutBox)
+{
+    static UClass* OverridesInterface = ClassByPath(L"/Script/FortniteGame.CreativeMoveToolOverrides");
+    if (OverridesInterface && UKismetSystemLibrary::DoesImplementInterface(Actor, OverridesInterface))
     {
-        static UClass* OverridesInterface = ClassByPath(L"/Script/FortniteGame.CreativeMoveToolOverrides");
-        if (OverridesInterface && UKismetSystemLibrary::DoesImplementInterface(Actor, OverridesInterface))
+        UStaticMesh* Mesh = GetCollisionStaticMesh(Actor);
+        if (!IsLive(Mesh))
         {
-            UStaticMesh* Mesh = GetCollisionStaticMesh(Actor);
-            if (!IsLive(Mesh))
-            {
-                return false;
-            }
-            OutBox = Mesh->GetBoundingBox();
+            return false;
+        }
+        OutBox = Mesh->GetBoundingBox();
+        return true;
+    }
+    if (IsChildOf(Actor, ABuildingSMActor::StaticClass()))
+    {
+        UStaticMeshComponent* Component = static_cast<ABuildingSMActor*>(Actor)->StaticMeshComponent;
+        if (Component && IsLive(static_cast<UStaticMesh*>(Component->StaticMesh)))
+        {
+            FVector Min;
+            FVector Max;
+            Component->GetLocalBounds(Min, Max);
+            OutBox = FBox(Min, Max);
             return true;
         }
-        if (IsChildOf(Actor, ABuildingSMActor::StaticClass()))
-        {
-            UStaticMeshComponent* Component = static_cast<ABuildingSMActor*>(Actor)->StaticMeshComponent;
-            if (Component && IsLive(static_cast<UStaticMesh*>(Component->StaticMesh)))
-            {
-                FVector Min;
-                FVector Max;
-                Component->GetLocalBounds(Min, Max);
-                OutBox = FBox(Min, Max);
-                return true;
-            }
-        }
-        return false;
     }
+    return false;
+}
+namespace
+{
 
     struct FTraceHit
     {
@@ -212,132 +212,132 @@ namespace
         FVector ImpactPoint;
         AActor* Actor = nullptr;
     };
+}
 
-    // UWorld::LineTraceSingleByChannel / LineTraceMultiByChannel on ECC_WorldStatic, every channel's response Response,
-    // ignoring IgnoredActors. The query parameters are UKismetSystemLibrary's (its ConfigureCollisionParams), where 8.51
-    // built its own: they differ only in returning the physical material and face index, which nothing here reads.
-    TArray<FTraceHit> LineTrace(UWorld* World, const FVector& Start, const FVector& End, uint8_t Response, const TArray<AActor*>& IgnoredActors, bool bMulti)
+// UWorld::LineTraceSingleByChannel / LineTraceMultiByChannel on ECC_WorldStatic, every channel's response Response,
+// ignoring IgnoredActors. The query parameters are UKismetSystemLibrary's (its ConfigureCollisionParams), where 8.51
+// built its own: they differ only in returning the physical material and face index, which nothing here reads.
+static TArray<FTraceHit> LineTrace(UWorld* World, const FVector& Start, const FVector& End, uint8_t Response, const TArray<AActor*>& IgnoredActors, bool bMulti)
+{
+    TArray<FTraceHit> Hits;
+    static UScriptStruct* HitStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.HitResult");
+    const UProperty* ImpactPointProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"ImpactPoint", FNAME_Find)) : nullptr;
+    const UProperty* ActorProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"Actor", FNAME_Find)) : nullptr;
+    if (!World || !ImpactPointProperty || !ActorProperty)
     {
-        TArray<FTraceHit> Hits;
-        static UScriptStruct* HitStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.HitResult");
-        const UProperty* ImpactPointProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"ImpactPoint", FNAME_Find)) : nullptr;
-        const UProperty* ActorProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"Actor", FNAME_Find)) : nullptr;
-        if (!World || !ImpactPointProperty || !ActorProperty)
-        {
-            return Hits;
-        }
-        alignas(16) uint8_t QueryParams[0x100] = {};
-        if (Natives::KismetSystemLibrary_ConfigureCollisionParams)
-        {
-            using FConfigure = void* (*)(void*, FName, bool, const TArray<AActor*>*, bool, UObject*);
-            reinterpret_cast<FConfigure>(Natives::KismetSystemLibrary_ConfigureCollisionParams)(QueryParams, FName(), false, &IgnoredActors, false, nullptr);
-        }
-        else
-        {
-            // 12.10: ConfigureCollisionParams' own steps (bIgnoreSelf false, so no AddIgnoredActor of the context object).
-            const uint64_t StatId = 0;
-            using FConstruct = void* (*)(void*, FName, const void*, bool, const AActor*);
-            using FAddIgnoredActors = void (*)(void*, const TArray<AActor*>*);
-            reinterpret_cast<FConstruct>(Natives::FCollisionQueryParams_Constructor)(QueryParams, FName(), &StatId, false, nullptr);
-            reinterpret_cast<FAddIgnoredActors>(Natives::FCollisionQueryParams_AddIgnoredActors)(QueryParams, &IgnoredActors);
-        }
-        uint8_t ResponseParams[32];
-        FMemory::Memset(ResponseParams, Response, sizeof(ResponseParams));
-
-        const int32_t HitSize = HitStruct->GetStructureSize();
-        const auto Read = [&](const uint8_t* Hit)
-        {
-            FTraceHit Result;
-            Result.bHit = true;
-            Result.ImpactPoint = *reinterpret_cast<const FVector*>(Hit + ImpactPointProperty->GetOffset_ForInternal());
-            FWeakObjectPtr Weak;
-            FMemory::Memcpy(&Weak, Hit + ActorProperty->GetOffset_ForInternal(), sizeof(Weak));
-            Result.Actor = Cast<AActor>(Weak.Get());
-            return Result;
-        };
-        if (bMulti)
-        {
-            FScriptArray OutHits;
-            using FMultiTrace = bool (*)(UWorld*, FScriptArray*, const FVector*, const FVector*, uint8_t, const void*, const void*);
-            reinterpret_cast<FMultiTrace>(Natives::UWorld_LineTraceMultiByChannel)(World, &OutHits, &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams);
-            for (int32_t Index = 0; Index < OutHits.Num(); ++Index)
-            {
-                Hits.Add(Read(static_cast<const uint8_t*>(OutHits.GetData()) + static_cast<size_t>(Index) * HitSize));
-            }
-            OutHits.Empty();
-        }
-        else
-        {
-            TArray<uint8_t> OutHit;
-            OutHit.AddZeroed(static_cast<int32_t>(HitSize));
-            // FHitResult's constructor leaves Time at 1 (and the weak pointers unset).
-            *reinterpret_cast<float*>(OutHit.GetData() + 8) = 1.0f;
-            const FWeakObjectPtr None;
-            FMemory::Memcpy(OutHit.GetData() + ActorProperty->GetOffset_ForInternal(), &None, sizeof(None));
-            using FSingleTrace = bool (*)(UWorld*, void*, const FVector*, const FVector*, uint8_t, const void*, const void*);
-            reinterpret_cast<FSingleTrace>(Natives::UWorld_LineTraceSingleByChannel)(World, OutHit.GetData(), &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams);
-            FTraceHit& Hit = Hits[Hits.Add(Read(OutHit.GetData()))];
-            Hit.bHit = Hit.Actor != nullptr;
-        }
-        // ~FCollisionQueryParams: its ignored components' and actors' heap allocations.
-        for (const size_t Allocation : { 0x40, 0x60 })
-        {
-            if (void* Memory = *reinterpret_cast<void**>(QueryParams + Allocation))
-            {
-                FMemory::Free(Memory);
-            }
-        }
         return Hits;
     }
-
-    // MaxBodySize: for a body with only its server half compiled out, the most bytes what is left of it takes.
-    void SwapStubInSubclasses(UFunction* Function, void* Replacement, const wchar_t* Name, size_t MaxBodySize = 0)
+    alignas(16) uint8_t QueryParams[0x100] = {};
+    if (Natives::KismetSystemLibrary_ConfigureCollisionParams)
     {
-        UClass* ToolClass = AFortCreativeMoveTool::StaticClass();
-        const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
-        UObject* Default = ToolClass && Index >= 0 ? ToolClass->GetDefaultObject(false) : nullptr;
-        void** DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-        if (!DefaultVTable)
+        using FConfigure = void* (*)(void*, FName, bool, const TArray<AActor*>*, bool, UObject*);
+        reinterpret_cast<FConfigure>(Natives::KismetSystemLibrary_ConfigureCollisionParams)(QueryParams, FName(), false, &IgnoredActors, false, nullptr);
+    }
+    else
+    {
+        // 12.10: ConfigureCollisionParams' own steps (bIgnoreSelf false, so no AddIgnoredActor of the context object).
+        const uint64_t StatId = 0;
+        using FConstruct = void* (*)(void*, FName, const void*, bool, const AActor*);
+        using FAddIgnoredActors = void (*)(void*, const TArray<AActor*>*);
+        reinterpret_cast<FConstruct>(Natives::FCollisionQueryParams_Constructor)(QueryParams, FName(), &StatId, false, nullptr);
+        reinterpret_cast<FAddIgnoredActors>(Natives::FCollisionQueryParams_AddIgnoredActors)(QueryParams, &IgnoredActors);
+    }
+    uint8_t ResponseParams[32];
+    FMemory::Memset(ResponseParams, Response, sizeof(ResponseParams));
+
+    const int32_t HitSize = HitStruct->GetStructureSize();
+    const auto Read = [&](const uint8_t* Hit)
+    {
+        FTraceHit Result;
+        Result.bHit = true;
+        Result.ImpactPoint = *reinterpret_cast<const FVector*>(Hit + ImpactPointProperty->GetOffset_ForInternal());
+        FWeakObjectPtr Weak;
+        FMemory::Memcpy(&Weak, Hit + ActorProperty->GetOffset_ForInternal(), sizeof(Weak));
+        Result.Actor = Cast<AActor>(Weak.Get());
+        return Result;
+    };
+    if (bMulti)
+    {
+        FScriptArray OutHits;
+        using FMultiTrace = bool (*)(UWorld*, FScriptArray*, const FVector*, const FVector*, uint8_t, const void*, const void*);
+        reinterpret_cast<FMultiTrace>(Natives::UWorld_LineTraceMultiByChannel)(World, &OutHits, &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams);
+        for (int32_t Index = 0; Index < OutHits.Num(); ++Index)
         {
-            Log::Error(L"Finder: AFortCreativeMoveTool::{}_Implementation slot not found", Name);
-            return;
+            Hits.Add(Read(static_cast<const uint8_t*>(OutHits.GetData()) + static_cast<size_t>(Index) * HitSize));
         }
-        void* const Stub = DefaultVTable[Index];
-        const uintptr_t Body = reinterpret_cast<uintptr_t>(Stub);
-        if (!Finder::IsStubFunction(Body) && (MaxBodySize == 0 || Finder::FunctionEnd(Body) <= Body || Finder::FunctionEnd(Body) - Body > MaxBodySize))
+        OutHits.Empty();
+    }
+    else
+    {
+        TArray<uint8_t> OutHit;
+        OutHit.AddZeroed(static_cast<int32_t>(HitSize));
+        // FHitResult's constructor leaves Time at 1 (and the weak pointers unset).
+        *reinterpret_cast<float*>(OutHit.GetData() + 8) = 1.0f;
+        const FWeakObjectPtr None;
+        FMemory::Memcpy(OutHit.GetData() + ActorProperty->GetOffset_ForInternal(), &None, sizeof(None));
+        using FSingleTrace = bool (*)(UWorld*, void*, const FVector*, const FVector*, uint8_t, const void*, const void*);
+        reinterpret_cast<FSingleTrace>(Natives::UWorld_LineTraceSingleByChannel)(World, OutHit.GetData(), &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams);
+        FTraceHit& Hit = Hits[Hits.Add(Read(OutHit.GetData()))];
+        Hit.bHit = Hit.Actor != nullptr;
+    }
+    // ~FCollisionQueryParams: its ignored components' and actors' heap allocations.
+    for (const size_t Allocation : { 0x40, 0x60 })
+    {
+        if (void* Memory = *reinterpret_cast<void**>(QueryParams + Allocation))
         {
-            Log::Info(L"Finder: AFortCreativeMoveTool::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
-            return;
+            FMemory::Free(Memory);
         }
-        for (TObjectIterator<UClass> It; It; ++It)
+    }
+    return Hits;
+}
+
+// MaxBodySize: for a body with only its server half compiled out, the most bytes what is left of it takes.
+static void SwapStubInSubclasses(UFunction* Function, void* Replacement, const wchar_t* Name, size_t MaxBodySize = 0)
+{
+    UClass* ToolClass = AFortCreativeMoveTool::StaticClass();
+    const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
+    UObject* Default = ToolClass && Index >= 0 ? ToolClass->GetDefaultObject(false) : nullptr;
+    void** DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    if (!DefaultVTable)
+    {
+        Log::Error(L"Finder: AFortCreativeMoveTool::{}_Implementation slot not found", Name);
+        return;
+    }
+    void* const Stub = DefaultVTable[Index];
+    const uintptr_t Body = reinterpret_cast<uintptr_t>(Stub);
+    if (!Finder::IsStubFunction(Body) && (MaxBodySize == 0 || Finder::FunctionEnd(Body) <= Body || Finder::FunctionEnd(Body) - Body > MaxBodySize))
+    {
+        Log::Info(L"Finder: AFortCreativeMoveTool::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
+        return;
+    }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(ToolClass) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Stub)
         {
-            UClass* Class = *It;
-            UObject* ClassDefault = Class->IsChildOf(ToolClass) ? Class->GetDefaultObject(false) : nullptr;
-            void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-            if (VTable && VTable[Index] == Stub)
-            {
-                Hooks::SwapVTable(*FString::Printf(L"AFortCreativeMoveTool::%s_Implementation", Name), VTable, Index, Replacement);
-            }
+            Hooks::SwapVTable(*FString::Printf(L"AFortCreativeMoveTool::%s_Implementation", Name), VTable, Index, Replacement);
         }
     }
+}
 
-    // #685: the restored code's refusals, for reports of copies that fail.
-    FString NameOf(const UObject* Object)
-    {
-        return Object ? Object->GetName() : FString(L"none");
-    }
+// #685: the restored code's refusals, for reports of copies that fail.
+static FString NameOf(const UObject* Object)
+{
+    return Object ? Object->GetName() : FString(L"none");
+}
 
-    FString ClassNameOf(const UObject* Object)
-    {
-        return Object ? Object->GetClass()->GetName() : FString(L"none");
-    }
+static FString ClassNameOf(const UObject* Object)
+{
+    return Object ? Object->GetClass()->GetName() : FString(L"none");
+}
 
-    uintptr_t ImplementationOf(UFunction* Function)
-    {
-        UObject* Default = Function ? AFortCreativeMoveTool::StaticClass()->GetDefaultObject(false) : nullptr;
-        const int32_t Index = Default ? Finder::ImplementationIndex(Function) : -1;
-        return Index >= 0 ? reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(Default))[Index]) : 0;
-    }
+static uintptr_t ImplementationOf(UFunction* Function)
+{
+    UObject* Default = Function ? AFortCreativeMoveTool::StaticClass()->GetDefaultObject(false) : nullptr;
+    const int32_t Index = Default ? Finder::ImplementationIndex(Function) : -1;
+    return Index >= 0 ? reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(Default))[Index]) : 0;
 }
 
 void UObjectInteractionBehavior::StartCreativeInteractionOnServer()

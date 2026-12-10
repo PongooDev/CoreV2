@@ -8,6 +8,7 @@ class UFunction;
 class AFortGameModeOutpost : public AFortGameModeZone
 {
     DefineUnrealClass(AFortGameModeOutpost, FortniteGame)
+    DefineUFunction(DoesOutpostStatusAllowMissionStart)
 
 public:
     // The owner's Leave with Party (AFortPlayerControllerOutpost::ServerLeaveOutpostAsParty): everyone goes back to the
@@ -26,7 +27,21 @@ public:
     // Adds KeepStructureLimitAtMatchStart's native to the class at boot, for OnHandleMatchHasStarted to call.
     static void HookNatives();
 
+    // Epic's: Super::Tick, then the game state's bOutpostStatusAllowsMissionStart from DoesOutpostStatusAllowMissionStart.
+    void Tick(float DeltaSeconds);
+    bool DoesOutpostStatusAllowMissionStart();
+    bool BuildingActorRecordUpdatesEnabled();
+    bool IsLargeScaleDisassemblyForcedSaveUpcoming();
+
+    // Puts Tick's stripped store back (CoreV2 #1048), where the game state has the flag (10.x on).
+    static void HookVTables();
+
 private:
+    static void TickHK(AFortGameModeOutpost* This, float DeltaSeconds);
+    static inline void (*TickOG)(AFortGameModeOutpost* This, float DeltaSeconds) = nullptr;
+    static inline int32_t BuildingActorRecordUpdatesEnabledIndex = -1;
+    static inline int32_t IsLargeScaleDisassemblyForcedSaveUpcomingIndex = -1;
+
     DECLARE_FUNCTION(execKeepStructureLimitAtMatchStart);
     static inline UFunction* KeepStructureLimitAtMatchStartFunction = nullptr;
 };

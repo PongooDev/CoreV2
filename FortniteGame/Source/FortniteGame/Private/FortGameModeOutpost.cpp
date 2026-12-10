@@ -4,8 +4,11 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameState.h"
+#include "FortGameStateOutpost.h"
 #include "FortZoneTheme.h"
+#include "GameFramework/GameMode.h"
 #include "GameThread.h"
+#include "Hooks.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
@@ -272,5 +275,83 @@ void AFortGameModeOutpost::HookNatives()
     const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
         ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
     KeepStructureLimitAtMatchStartFunction = Signature ? StaticClass()->AddNativeFunction(L"KeepStructureLimitAtMatchStart", &execKeepStructureLimitAtMatchStart, Signature) : nullptr;
+#endif
+}
+
+bool AFortGameModeOutpost::BuildingActorRecordUpdatesEnabled()
+{
+    return CallVirtual<bool>(this, BuildingActorRecordUpdatesEnabledIndex);
+}
+
+bool AFortGameModeOutpost::IsLargeScaleDisassemblyForcedSaveUpcoming()
+{
+    return CallVirtual<bool>(this, IsLargeScaleDisassemblyForcedSaveUpcomingIndex);
+}
+
+bool AFortGameModeOutpost::DoesOutpostStatusAllowMissionStart()
+{
+    return BuildingActorRecordUpdatesEnabled() && !IsLargeScaleDisassemblyForcedSaveUpcoming();
+}
+
+void AFortGameModeOutpost::Tick(float DeltaSeconds)
+{
+    // The build's own Tick: Super::Tick, then DoesOutpostStatusAllowMissionStart's two calls with the result dropped.
+    TickOG(this, DeltaSeconds);
+#if WITH_SERVER_CODE
+    UWorld* const World = GetWorld();
+    AFortGameStateOutpost* const GameState = World ? Cast<AFortGameStateOutpost>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const bool bAllows = GameState && DoesOutpostStatusAllowMissionStart();
+    if (GameState && GameState->bOutpostStatusAllowsMissionStart != bAllows)
+    {
+        GameState->bOutpostStatusAllowsMissionStart = bAllows;
+        UE_LOG(LogFortOutpost, Log, TEXT("Tick: the outpost's status %s missions and Storm Shield expansions"), bAllows ? TEXT("allows") : TEXT("holds back"));
+    }
+#endif
+}
+
+void AFortGameModeOutpost::TickHK(AFortGameModeOutpost* This, float DeltaSeconds)
+{
+    This->Tick(DeltaSeconds);
+}
+
+void AFortGameModeOutpost::HookVTables()
+{
+#if WITH_SERVER_CODE
+    // CoreV2 #1048: the Storm Shield console refused every expansion ("Ongoing Destruction Detected") because the game
+    // state's bOutpostStatusAllowsMissionStart (11.21 +0x1073) was never set: only its constructor (0x1D60070, false) and
+    // its UHT setter write it. AFortGameModeOutpost::Tick (11.21 0x1D8E8A0, AActor slot 0x86) calls Super (AFortGameModeZone,
+    // 0x1800C70, which calls AGameMode::Tick), casts the world's game state to AFortGameStateOutpost and calls
+    // BuildingActorRecordUpdatesEnabled (slot 0x199) and IsLargeScaleDisassemblyForcedSaveUpcoming (slot 0x19B), the two
+    // halves of DoesOutpostStatusAllowMissionStart (its exec 0x20C3FD0), then drops the answer: the store was compiled out.
+    // The flag is false during a defense or wargame, while the zone has a result or its mission is done, and once the
+    // match has ended.
+    if (!StaticClass() || !AFortGameStateOutpost::HasOutpostStatusAllowsMissionStart() || !AGameMode::StaticClass())
+    {
+        return;
+    }
+    // The two slots, from the game mode's own UFunction: its exec calls exactly them, in that order.
+    UFunction* const Function = FindStaticFunction_DoesOutpostStatusAllowMissionStart();
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    const std::vector<int32_t> Slots = Exec ? Finder::DecodedVirtualCallDisplacements(Exec) : std::vector<int32_t>();
+    // AGameMode::Tick logs this; its slot is the actors' Tick.
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(L"GameMode returned ReadyToStartMatch");
+    const uintptr_t GameModeTick = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+    UObject* const GameModeDefault = AGameMode::StaticClass()->GetDefaultObject(false);
+    UObject* const OutpostDefault = StaticClass()->GetDefaultObject(false);
+    void** const GameModeVTable = GameModeDefault ? *reinterpret_cast<void***>(GameModeDefault) : nullptr;
+    void** const OutpostVTable = OutpostDefault ? *reinterpret_cast<void***>(OutpostDefault) : nullptr;
+    const int32_t TickIndex = GameModeTick ? Finder::VTableIndex(GameModeVTable, reinterpret_cast<void*>(GameModeTick), 0x200) : -1;
+    if (Slots.size() != 2 || Slots[0] <= 0 || Slots[1] <= 0 || TickIndex < 0 || !OutpostVTable)
+    {
+        UE_LOG(LogFortOutpost, Error, TEXT("Finder: AFortGameModeOutpost::Tick not restored (status slots %llu, Tick slot %d), so the Storm Shield console keeps refusing to expand"), static_cast<unsigned long long>(Slots.size()), TickIndex);
+        return;
+    }
+    BuildingActorRecordUpdatesEnabledIndex = Slots[0] / static_cast<int32_t>(sizeof(void*));
+    IsLargeScaleDisassemblyForcedSaveUpcomingIndex = Slots[1] / static_cast<int32_t>(sizeof(void*));
+    if (Hooks::SwapVTable(L"AFortGameModeOutpost::Tick", OutpostVTable, TickIndex, reinterpret_cast<void*>(&TickHK), reinterpret_cast<void**>(&TickOG)))
+    {
+        UE_LOG(LogFortOutpost, Log, TEXT("Finder: AFortGameModeOutpost::Tick slot 0x%X restored; BuildingActorRecordUpdatesEnabled slot 0x%X, IsLargeScaleDisassemblyForcedSaveUpcoming slot 0x%X"),
+            TickIndex, BuildingActorRecordUpdatesEnabledIndex, IsLargeScaleDisassemblyForcedSaveUpcomingIndex);
+    }
 #endif
 }

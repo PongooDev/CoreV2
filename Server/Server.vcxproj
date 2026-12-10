@@ -381,6 +381,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameInstance.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameMode.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameModeOutpost.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameStateOutpost.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameModeZone.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortPlayerStartupController.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameState.h" />

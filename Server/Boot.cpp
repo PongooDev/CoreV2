@@ -592,6 +592,8 @@ static void InstallHooks()
         if (!Configuration::Get().IsBattleRoyale())
         {
             AFortGameModeOutpost::HookNatives();
+            // From 10.x (absent in 9.30, present in 10.40): the game state's mission start status, which the Storm Shield console's expansion reads (#1048).
+            AFortGameModeOutpost::HookVTables();
         }
         // The Storm King's fight reports (Mission_DUDEBRO).
         AFortGameStateBoss::HookNatives();

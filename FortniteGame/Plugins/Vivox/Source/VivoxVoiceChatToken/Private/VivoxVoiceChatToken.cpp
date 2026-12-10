@@ -15,6 +15,10 @@
 #include <bcrypt.h>
 
 #include <type_traits>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogOnlineVoice, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogOnlineVoice)
 
 #pragma comment(lib, "bcrypt.lib")
 
@@ -108,7 +112,7 @@ static void RegisterFeature(const FString& Issuer, const FString& Domain, const 
     const ptrdiff_t BaseOffset = reinterpret_cast<uintptr_t>(static_cast<IModularFeature*>(Feature)) - reinterpret_cast<uintptr_t>(Feature);
     if (BaseOffset != 8)
     {
-        Log::Error(L"VoiceChatToken: Core's feature has its IModularFeature at +{}, not +8 as the game reads it, so it isn't registered", BaseOffset);
+        UE_LOG(LogOnlineVoice, Error, TEXT("VoiceChatToken: Core's feature has its IModularFeature at +%lld, not +8 as the game reads it, so it isn't registered"), BaseOffset);
         delete Feature;
         return;
     }
@@ -124,11 +128,11 @@ static void RegisterFeature(const FString& Issuer, const FString& Domain, const 
     const FeatureType* Found = Count > 0 ? &ModularFeatures.GetModularFeature<FeatureType>(FeatureName) : nullptr;
     if (Found != Feature)
     {
-        Log::Error(L"VoiceChatToken: registered, but the engine lists {} implementation(s) and its first isn't Core's, so the game mode won't use it", Count);
+        UE_LOG(LogOnlineVoice, Error, TEXT("VoiceChatToken: registered, but the engine lists %d implementation(s) and its first isn't Core's, so the game mode won't use it"), Count);
         return;
     }
-    Log::Info(L"VoiceChatToken: registered Core's Vivox token feature for {} (issuer {}, domain {}, tokens live {} s); the engine lists {} implementation(s), Core's first",
-        std::is_same_v<FeatureType, FVivoxVoiceChatChannelToken> ? L"UE 4.23's VivoxVoiceChat" : L"FVivox", *Issuer, *Domain, TokenLifetimeSeconds, Count);
+    UE_LOG(LogOnlineVoice, Log, TEXT("VoiceChatToken: registered Core's Vivox token feature for %s (issuer %s, domain %s, tokens live %d s); the engine lists %d implementation(s), Core's first"),
+        (std::is_same_v<FeatureType, FVivoxVoiceChatChannelToken> ? TEXT("UE 4.23's VivoxVoiceChat") : TEXT("FVivox")), *Issuer, *Domain, TokenLifetimeSeconds, Count);
 }
 
 FVivoxVoiceChatToken::FVivoxVoiceChatToken(const FString& InIssuer, const FString& InDomain, const FString& InKey, int32_t InTokenLifetimeSeconds)
@@ -143,7 +147,7 @@ void FVivoxVoiceChatToken::GenerateClientLoginToken(const FString& PlayerName, F
 {
     FString Description;
     OutToken = GenerateToken(L"login", FString::Printf(TEXT("sip:%s@%s"), *PlayerName, *Domain), FString(), Description);
-    Log::Info(L"VoiceChatToken: the game mode asked for {}'s login token: {}", *PlayerName, *Description);
+    UE_LOG(LogOnlineVoice, Log, TEXT("VoiceChatToken: the game mode asked for %s's login token: %s"), *PlayerName, *Description);
 }
 
 void FVivoxVoiceChatToken::GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, FString& OutToken)
@@ -153,7 +157,7 @@ void FVivoxVoiceChatToken::GenerateClientJoinToken(const FString& PlayerName, co
     const FString To = ChannelName.StartsWith(TEXT("sip:"), ESearchCase::IgnoreCase) ? ChannelName : FString::Printf(TEXT("sip:%s@%s"), *ChannelName, *Domain);
     FString Description;
     OutToken = GenerateToken(L"join", FString::Printf(TEXT("sip:%s@%s"), *PlayerName, *Domain), To, Description);
-    Log::Info(L"VoiceChatToken: the game mode asked for {}'s join token for {}: {}", *PlayerName, *ChannelName, *Description);
+    UE_LOG(LogOnlineVoice, Log, TEXT("VoiceChatToken: the game mode asked for %s's join token for %s: %s"), *PlayerName, *ChannelName, *Description);
 }
 
 FString FVivoxVoiceChatToken::GenerateToken(const wchar_t* Action, const FString& From, const FString& To, FString& OutDescription)
@@ -197,7 +201,7 @@ FString FVivoxVoiceChatChannelToken::GenerateClientLoginToken(const FString& Pla
 {
     FString Description;
     const FString Token = Signer.GenerateToken(L"login", AccountUri(PlayerName), FString(), Description);
-    Log::Info(L"VoiceChatToken: the game mode asked for {}'s login token: {}", *PlayerName, *Description);
+    UE_LOG(LogOnlineVoice, Log, TEXT("VoiceChatToken: the game mode asked for %s's login token: %s"), *PlayerName, *Description);
     return Token;
 }
 
@@ -215,7 +219,7 @@ FString FVivoxVoiceChatChannelToken::GenerateClientJoinToken(const FString& Play
     const FString To = FString::Printf(TEXT("sip:confctl-%s-%s.%s%s@%s"), TypeString, *Signer.GetIssuer(), *ChannelName, *Properties, *Signer.GetDomain());
     FString Description;
     const FString Token = Signer.GenerateToken(L"join", AccountUri(PlayerName), To, Description);
-    Log::Info(L"VoiceChatToken: the game mode asked for {}'s join token for {}: {}", *PlayerName, *ChannelName, *Description);
+    UE_LOG(LogOnlineVoice, Log, TEXT("VoiceChatToken: the game mode asked for %s's join token for %s: %s"), *PlayerName, *ChannelName, *Description);
     return Token;
 }
 
@@ -240,7 +244,7 @@ void FVivoxVoiceChatTokenModule::StartupModule()
     const bool bVivoxVoiceChat = !bFVivox && Finder::FindReadOnly(VivoxVoiceChatConfigLine, sizeof(VivoxVoiceChatConfigLine) - sizeof(wchar_t));
     if (!bFVivox && !bVivoxVoiceChat)
     {
-        Log::Info(L"VoiceChatToken: this build's Vivox, if it has one, has Epic's server built in (before 5.10), which Core's Vivox can't stand in for, so no feature is registered");
+        UE_LOG(LogOnlineVoice, Log, TEXT("VoiceChatToken: this build's Vivox, if it has one, has Epic's server built in (before 5.10), which Core's Vivox can't stand in for, so no feature is registered"));
         return;
     }
     // And where its game mode asks for the feature (1.7.2 on), which is where its lookups give the registry.
@@ -261,7 +265,7 @@ void FVivoxVoiceChatTokenModule::StartupModule()
         const bool bEnabled = Status == 200 && BackendRequest::JsonField(Body, L"enabled").Equals(TEXT("true"));
         if (!bEnabled || Issuer.IsEmpty() || Domain.IsEmpty() || Key.IsEmpty() || (!Algorithm.IsEmpty() && !Algorithm.Equals(TEXT("HMAC-SHA256"))))
         {
-            Log::Info(L"VoiceChatToken: not registered, the backend's Vivox signing is {} (HTTP {}); the game mode sends no voice login, as before",
+            UE_LOG(LogOnlineVoice, Log, TEXT("VoiceChatToken: not registered, the backend's Vivox signing is %s (HTTP %u); the game mode sends no voice login, as before"),
                 Status == 0 ? L"unanswered" : Status == 200 && !bEnabled ? L"switched off" : Status != 200 ? L"unavailable" : L"incomplete", Status);
             return;
         }

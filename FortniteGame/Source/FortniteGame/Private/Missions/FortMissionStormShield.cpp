@@ -11,6 +11,9 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortMission)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortStormShield, Log, All);
 
 AFortMissionStormSafeZone* AFortMissionStormShield::SpawnSafeAreaAtLocation(const FVector& InLocation, const float InRadius)
@@ -103,11 +106,11 @@ void AFortMissionStormShield::HookNatives()
         uint8_t* NativeCall = Finder::ImplementationCall(Function);
         if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
         {
-            Log::Info(L"Finder: AFortMissionStormShield::{} is native in this build", Name);
+            UE_LOG(LogFortMission, Log, TEXT("Finder: AFortMissionStormShield::%s is native in this build"), Name);
             return;
         }
         Function->SetNativeFunc(Exec);
-        Log::Info(L"Hook AFortMissionStormShield::{}: native", Name);
+        UE_LOG(LogFortMission, Log, TEXT("Hook AFortMissionStormShield::%s: native"), Name);
     };
     Restore(FindStaticFunction_SpawnSafeAreaAtLocation(), &execSpawnSafeAreaAtLocation, L"SpawnSafeAreaAtLocation");
     Restore(FindStaticFunction_RemoveAndDestroySafeArea(), &execRemoveAndDestroySafeArea, L"RemoveAndDestroySafeArea");

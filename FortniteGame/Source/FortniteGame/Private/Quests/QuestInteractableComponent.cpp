@@ -10,6 +10,10 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortQuest, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortQuest)
 
 static const wchar_t* const PlaylistReadyActionPath = L"/Script/FortniteGame.FortAsyncAction_CurrentPlaylistReady";
 static constexpr int32_t SceneComponentSlots = 0x100;
@@ -143,7 +147,7 @@ void UQuestInteractableComponent::BeginPlay()
     FMulticastScriptDelegate* OnReady = ReflectedMember<FMulticastScriptDelegate>(Action, L"OnReady");
     if (!OnReady)
     {
-        Log::Warning(L"Quests: {} has no playlist-ready action, so its quest pickup stays off", Owner->GetName().ToStdString());
+        UE_LOG(LogFortQuest, Warning, TEXT("Quests: %s has no playlist-ready action, so its quest pickup stays off"), *Owner->GetName());
         return;
     }
     OnReady->AddUniqueDynamic(Self, FindStaticFunction_OnPlaylistDataReady()->GetFName());
@@ -180,12 +184,12 @@ void UQuestInteractableComponent::UpdateServerAvailability()
         if (!bLoggedFirstSetup)
         {
             bLoggedFirstSetup = true;
-            Log::Info(L"Quests: {}'s quest pickup is set up for the server (playlist and calendar allow it), ready for its players", Owner->GetName().ToStdString());
+            UE_LOG(LogFortQuest, Log, TEXT("Quests: %s's quest pickup is set up for the server (playlist and calendar allow it), ready for its players"), *Owner->GetName());
         }
         return;
     }
     Unavailable.ProcessMulticastDelegate(nullptr);
-    Log::Info(L"Quests: {}'s quest pickup isn't available ({}), {}", Owner->GetName().ToStdString(),
+    UE_LOG(LogFortQuest, Log, TEXT("Quests: %s's quest pickup isn't available (%s), %s"), *Owner->GetName(),
         bPlaylistAllows ? L"its calendar event isn't active" : L"the playlist blocks it", bDestroyActorWhenUnavailable ? L"removed" : L"kept");
     if (bDestroyActorWhenUnavailable)
     {
@@ -221,7 +225,7 @@ void UQuestInteractableComponent::HookVTables()
     if (!PlaylistReady || !CalendarUpdated || !OnRepReady || !Member_SetupForServer.IsAvailable() || !Member_Unavailable.IsAvailable() || !Member_bReady.IsAvailable()
         || !Member_bDestroyActorWhenUnavailable.IsAvailable())
     {
-        Log::Error(L"Finder: UQuestInteractableComponent's natives or members aren't all reflected, so its quest pickups stay off");
+        UE_LOG(LogFortQuest, Error, TEXT("Finder: UQuestInteractableComponent's natives or members aren't all reflected, so its quest pickups stay off"));
         return;
     }
     PlaylistDataReadyOffset = StoredOptionalOffset(PlaylistReady->GetNativeFunc());
@@ -261,7 +265,7 @@ void UQuestInteractableComponent::HookVTables()
     }
     if (BeginPlayIndex < 0 || PlaylistDataReadyOffset <= 0 || CalendarEventActiveOffset <= 0)
     {
-        Log::Error(L"Finder: UQuestInteractableComponent's BeginPlay (slot {}) or the TOptionals its OnPlaylistDataReady (0x{:X}) and OnCalendarUpdated (0x{:X}) store aren't found, so its quest pickups stay off",
+        UE_LOG(LogFortQuest, Error, TEXT("Finder: UQuestInteractableComponent's BeginPlay (slot %d) or the TOptionals its OnPlaylistDataReady (0x%llX) and OnCalendarUpdated (0x%llX) store aren't found, so its quest pickups stay off"),
             BeginPlayIndex, PlaylistDataReadyOffset, CalendarEventActiveOffset);
         return;
     }
@@ -270,6 +274,6 @@ void UQuestInteractableComponent::HookVTables()
     PlaylistReady->SetNativeFunc(&execOnPlaylistDataReady);
     CalendarUpdated->SetNativeFunc(&execOnCalendarUpdated);
     Hooks::SwapVTable(L"UQuestInteractableComponent::BeginPlay", VTable, BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK), reinterpret_cast<void**>(&BeginPlayOG));
-    Log::Info(L"Finder: UQuestInteractableComponent's server half is stripped, restored: BeginPlay (slot 0x{:X}) binds OnPlaylistDataReady (bPlaylistDataReady +0x{:X}) and OnCalendarUpdated "
-        L"(bCalendarEventActive +0x{:X}), whose natives now set bReady and broadcast SetupForServer or Unavailable", BeginPlayIndex, PlaylistDataReadyOffset, CalendarEventActiveOffset);
+    UE_LOG(LogFortQuest, Log, TEXT("Finder: UQuestInteractableComponent's server half is stripped, restored: BeginPlay (slot 0x%X) binds OnPlaylistDataReady (bPlaylistDataReady +0x%llX) and OnCalendarUpdated ")
+        TEXT("(bCalendarEventActive +0x%llX), whose natives now set bReady and broadcast SetupForServer or Unavailable"), BeginPlayIndex, PlaylistDataReadyOffset, CalendarEventActiveOffset);
 }

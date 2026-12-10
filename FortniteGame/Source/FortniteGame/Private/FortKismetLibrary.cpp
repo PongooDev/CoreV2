@@ -40,6 +40,9 @@
 #include "UObject/Class.h"
 #include "Templates/Tuple.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortKismetLibrary, Log, All);
 
 void UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface> AbilitySystemInterfaceActor, UFortAbilitySet* AbilitySet, UObject* OverrideSourceObject, FFortAbilitySetHandle& OutHandle)
@@ -165,7 +168,7 @@ void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventor
     if (Given < NumberToGive && Pawn)
     {
         ItemEntry->Count = NumberToGive - Given;
-        Log::Info(L"GiveItemToInventoryOwner: {} of {} {} for {} didn't fit, they drop at the pawn", static_cast<int32_t>(ItemEntry->Count), NumberToGive, ItemDefinition->GetName().ToStdString(), PlayerController->GetName().ToStdString());
+        UE_LOG(LogFort, Log, TEXT("GiveItemToInventoryOwner: %d of %d %s for %s didn't fit, they drop at the pawn"), static_cast<int32_t>(ItemEntry->Count), NumberToGive, *ItemDefinition->GetName(), *PlayerController->GetName());
         if (bLoadFullClip)
         {
             ItemEntry->LoadFullClip();
@@ -647,8 +650,8 @@ AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldWithClass(UObject* WorldCo
     if (SpawnerComponentClass && WorldContextObject->IsA(SpawnerComponentClass))
     {
         const FVector Where = Pickup ? Pickup->GetTransform().GetLocation() : Position;
-        Log::Info(L"Minigame: {}'s item spawner spawns {} {} as {} at ({:.0f}, {:.0f}, {:.0f})", GetNameSafe(WorldContextObject->GetOuter()).ToStdString(), NumberToSpawn,
-            ItemDefinition->GetName().ToStdString(), GetNameSafe(reinterpret_cast<UObject*>(Pickup)).ToStdString(), Where.X, Where.Y, Where.Z);
+        UE_LOG(LogFort, Log, TEXT("Minigame: %s's item spawner spawns %d %s as %s at (%.0f, %.0f, %.0f)"), *GetNameSafe(WorldContextObject->GetOuter()), NumberToSpawn,
+            *ItemDefinition->GetName(), *GetNameSafe(reinterpret_cast<UObject*>(Pickup)), Where.X, Where.Y, Where.Z);
     }
     return Pickup;
 #else
@@ -1177,7 +1180,7 @@ void UFortKismetLibrary::HookNatives()
     const uintptr_t RemoveItemFromPlayerNative = RemoveItemFromPlayerExecCalls.empty() ? 0 : RemoveItemFromPlayerExecCalls.back().second;
     if (!RemoveItemFromPlayerNative || RemoveItemFromPlayerNative == reinterpret_cast<uintptr_t>(Natives::FFrame_Step) || RemoveItemFromPlayerNative == reinterpret_cast<uintptr_t>(Natives::FFrame_StepExplicitProperty))
     {
-        Log::Error(L"Finder: UFortKismetLibrary::K2_RemoveItemFromPlayer native not found");
+        UE_LOG(LogFort, Error, TEXT("Finder: UFortKismetLibrary::K2_RemoveItemFromPlayer native not found"));
     }
     else
     {
@@ -1203,7 +1206,7 @@ void UFortKismetLibrary::HookNatives()
         {
             Hooks::RedirectCall(L"UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue", RemoveByIntStateCall, reinterpret_cast<void*>(&K2_RemoveItemsFromPlayerByIntStateValue));
         }
-        Log::Info(L"Finder: UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue (0x{:X}) {}", Body - Finder::ImageBase(), bStripped ? L"is stripped, restored" : L"is native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue (0x%llX) %s"), Body - Finder::ImageBase(), bStripped ? L"is stripped, restored" : L"is native in this build");
     }
 
     // 11.00+ (CL-9603448 exec 0x1FEBCC0, 11.01 0x1FECE70): the exec reads its five parameters and calls the shared empty function.
@@ -1219,7 +1222,7 @@ void UFortKismetLibrary::HookNatives()
                 Finder::ResolveWorldItemMaxStackRegenLive();
             }
         }
-        Log::Info(L"Finder: UFortKismetLibrary::AddRegenItemToInventoryOwner {}", bStripped ? L"is stripped, restored" : L"is native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::AddRegenItemToInventoryOwner %s"), bStripped ? L"is stripped, restored" : L"is native in this build");
     }
 
     // 6.00's Shadow Stones (#400). A stone's GA_Consume_SpookyMist applies GE_CBGA_SpookyMist at its montage's notify and
@@ -1261,7 +1264,7 @@ void UFortKismetLibrary::HookNatives()
         if (Function)
         {
             Function->SetNativeFunc(Native);
-            Log::Info(L"Hook {}: native", Name);
+            UE_LOG(LogFort, Log, TEXT("Hook %s: native"), Name);
         }
     }
 
@@ -1273,11 +1276,11 @@ void UFortKismetLibrary::HookNatives()
         if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
         {
             GiveBuildingResource->SetNativeFunc(&execK2_GiveBuildingResource);
-            Log::Info(L"Hook UFortKismetLibrary::K2_GiveBuildingResource: native");
+            UE_LOG(LogFort, Log, TEXT("Hook UFortKismetLibrary::K2_GiveBuildingResource: native"));
         }
         else
         {
-            Log::Info(L"Finder: UFortKismetLibrary::K2_GiveBuildingResource is native in this build");
+            UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::K2_GiveBuildingResource is native in this build"));
         }
     }
 #endif
@@ -1302,7 +1305,7 @@ void UFortKismetLibrary::ChangeTeam(AActor* PlayerToSwitch, AActor* Instigator, 
         return;
     }
     const bool bChanged = CallVirtual<bool>(GameMode, Natives::AFortGameMode_AttemptChangeTeamIndex, Controller, static_cast<uint32_t>(NewTeam));
-    Log::Info(L"ChangeTeam: {} {} team {}", Controller->GetName().ToStdString(), bChanged ? L"is now on" : L"couldn't change to", static_cast<int32_t>(NewTeam));
+    UE_LOG(LogFort, Log, TEXT("ChangeTeam: %s %s team %d"), *Controller->GetName(), bChanged ? L"is now on" : L"couldn't change to", static_cast<int32_t>(NewTeam));
 #endif
 }
 
@@ -1329,7 +1332,7 @@ void UFortKismetLibrary::HookChangeTeam()
     {
         Hooks::RedirectCall(L"UFortKismetLibrary::ChangeTeam (stripped)", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&ChangeTeamCall));
     }
-    Log::Info(L"Finder: UFortKismetLibrary::ChangeTeam (0x{:X}) is stripped, restored at its {} calls", reinterpret_cast<uintptr_t>(ChangeTeamOG) - Finder::ImageBase(), Calls.size());
+    UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::ChangeTeam (0x%llX) is stripped, restored at its %llu calls"), reinterpret_cast<uintptr_t>(ChangeTeamOG) - Finder::ImageBase(), Calls.size());
 #endif
 }
 
@@ -1384,7 +1387,7 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
     if (UFunction* SpawnPickupInWorld = StaticFunction_K2_SpawnPickupInWorld())
     {
         SpawnPickupInWorld->SetNativeFunc(&execK2_SpawnPickupInWorld);
-        Log::Info(L"Hook UFortKismetLibrary::K2_SpawnPickupInWorld: native");
+        UE_LOG(LogFort, Log, TEXT("Hook UFortKismetLibrary::K2_SpawnPickupInWorld: native"));
     }
 
 #if WITH_SERVER_CODE
@@ -1396,11 +1399,11 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
         if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
         {
             SpawnPickupWithClass->SetNativeFunc(&execK2_SpawnPickupInWorldWithClass);
-            Log::Info(L"Hook UFortKismetLibrary::K2_SpawnPickupInWorldWithClass: native");
+            UE_LOG(LogFort, Log, TEXT("Hook UFortKismetLibrary::K2_SpawnPickupInWorldWithClass: native"));
         }
         else
         {
-            Log::Info(L"Finder: UFortKismetLibrary::K2_SpawnPickupInWorldWithClass is native in this build");
+            UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::K2_SpawnPickupInWorldWithClass is native in this build"));
         }
     }
 #endif

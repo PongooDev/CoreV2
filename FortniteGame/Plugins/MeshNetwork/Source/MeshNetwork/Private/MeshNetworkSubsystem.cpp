@@ -4,6 +4,10 @@
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogMeshNetwork, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogMeshNetwork)
 
 static const wchar_t* NodeTypeName(EMeshNetworkNodeType Type)
 {
@@ -35,7 +39,7 @@ UMeshNetworkSubsystem* UMeshNetworkSubsystem::Get(const UObject* WorldContextObj
 void UMeshNetworkSubsystem::SetMeshNetworkNodeType(EMeshNetworkNodeType InNodeType)
 {
     NodeType = static_cast<uint8_t>(InNodeType);
-    Log::Info(L"UMeshNetworkSubsystem::SetMeshNetworkNodeType: {}", NodeTypeName(InNodeType));
+    UE_LOG(LogMeshNetwork, Log, TEXT("UMeshNetworkSubsystem::SetMeshNetworkNodeType: %s"), NodeTypeName(InNodeType));
     uint8_t Parameter = static_cast<uint8_t>(InNodeType);
     OnMeshNodeTypeChanged.ProcessMulticastDelegate(&Parameter);
 }

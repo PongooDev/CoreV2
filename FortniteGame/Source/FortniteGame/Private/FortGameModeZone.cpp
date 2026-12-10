@@ -64,6 +64,9 @@
 
 #include <cfloat>
 
+DEFINE_LOG_CATEGORY_STATIC(LogGameMode, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogGameMode)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlacement, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogNavigation, Log, All);
@@ -1244,7 +1247,7 @@ void AFortGameModeZone::HookVTables()
     void* const ZonePostInitialize = PostInitializeIndex >= 0 ? ZoneVTable[PostInitializeIndex] : nullptr;
     if (!ZonePostInitialize)
     {
-        Log::Error(L"Finder: AFortGameModeZone::PostInitializeComponents slot not found");
+        UE_LOG(LogGameMode, Error, TEXT("Finder: AFortGameModeZone::PostInitializeComponents slot not found"));
         return;
     }
     PostInitializeComponentsOG = reinterpret_cast<decltype(PostInitializeComponentsOG)>(ZonePostInitialize);

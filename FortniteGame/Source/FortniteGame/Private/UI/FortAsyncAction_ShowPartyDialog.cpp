@@ -7,6 +7,9 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortUI, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortUI)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 // How long a card may wait to be built: the dialog builds it when it opens, a frame or two after it is made.
@@ -132,12 +135,12 @@ void UFortAsyncAction_ShowPartyDialog::HookNatives()
     {
         ShowPartyLeaderManageDialogOG = Function->GetNativeFunc();
         Function->SetNativeFunc(&execShowPartyLeaderManageDialog);
-        Log::Info(L"Hook UFortAsyncAction_ShowPartyDialog::ShowPartyLeaderManageDialog: native");
+        UE_LOG(LogFortUI, Log, TEXT("Hook UFortAsyncAction_ShowPartyDialog::ShowPartyLeaderManageDialog: native"));
     }
     if (UFunction* Function = FindStaticFunction_ShowPartyMemberManageDialog(); Function && !ShowPartyMemberManageDialogOG)
     {
         ShowPartyMemberManageDialogOG = Function->GetNativeFunc();
         Function->SetNativeFunc(&execShowPartyMemberManageDialog);
-        Log::Info(L"Hook UFortAsyncAction_ShowPartyDialog::ShowPartyMemberManageDialog: native");
+        UE_LOG(LogFortUI, Log, TEXT("Hook UFortAsyncAction_ShowPartyDialog::ShowPartyMemberManageDialog: native"));
     }
 }

@@ -20,6 +20,9 @@
 
 #include <cstring>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortMission)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortMissionVehicleSpawn, Log, All);
 
 namespace
@@ -309,7 +312,7 @@ void AFortMission_VehicleSpawn::HookVTables()
     }
     if (!Destroyed || !Signature || BeginPlayIndex < 0)
     {
-        Log::Error(L"Finder: AFortMission_VehicleSpawn::BeginPlay not found (MissionTimerSet slot 0x{:X}, VehicleDestroyed {}, query signature {}), Save the World's placed hoverboards don't spawn",
+        UE_LOG(LogFortMission, Error, TEXT("Finder: AFortMission_VehicleSpawn::BeginPlay not found (MissionTimerSet slot 0x%X, VehicleDestroyed %s, query signature %s), Save the World's placed hoverboards don't spawn"),
             MissionSlot, Destroyed ? L"yes" : L"no", Signature ? L"yes" : L"no");
         return;
     }
@@ -317,6 +320,6 @@ void AFortMission_VehicleSpawn::HookVTables()
     Destroyed->SetNativeFunc(&execVehicleDestroyed);
     OnSpawnQueryFinishedFunction = StaticClass()->AddNativeFunction(L"OnSpawnQueryFinished", &execOnSpawnQueryFinished, Signature);
     Hooks::SwapVTable(L"AFortMission_VehicleSpawn::BeginPlay", VTable, BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK), reinterpret_cast<void**>(&BeginPlayOG));
-    Log::Info(L"Finder: AFortMission_VehicleSpawn::BeginPlay slot 0x{:X} (stripped to its Super call), restored; VehicleDestroyed native", BeginPlayIndex);
+    UE_LOG(LogFortMission, Log, TEXT("Finder: AFortMission_VehicleSpawn::BeginPlay slot 0x%X (stripped to its Super call), restored; VehicleDestroyed native"), BeginPlayIndex);
 #endif
 }

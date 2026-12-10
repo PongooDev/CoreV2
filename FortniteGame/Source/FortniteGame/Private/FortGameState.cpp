@@ -25,6 +25,10 @@
 #include "UI/FrontEnd/FortMissionGenerator.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 void AFortGameState::SpawnMissionManager(const FFortMissionManagerRecord& MissionManagerRecord)
 {
@@ -50,11 +54,11 @@ TMulticastDelegate<>* AFortGameState::GetOnMissionManagerCreatedEvent()
         Natives::AFortGameState_OnMissionManagerCreatedEvent = bValid ? Offset : 0;
         if (bValid)
         {
-            Log::Info(L"Finder: AFortGameState::OnMissionManagerCreatedEvent +0x{:X} (broadcast by SpawnMissionManager)", Offset);
+            UE_LOG(LogFort, Log, TEXT("Finder: AFortGameState::OnMissionManagerCreatedEvent +0x%llX (broadcast by SpawnMissionManager)"), Offset);
         }
         else
         {
-            Log::Info(L"Finder: AFortGameState::OnMissionManagerCreatedEvent not found (SpawnMissionManager {}, last broadcast offset {}), unused on this build", Spawn ? L"found" : L"missing", Offset);
+            UE_LOG(LogFort, Log, TEXT("Finder: AFortGameState::OnMissionManagerCreatedEvent not found (SpawnMissionManager %s, last broadcast offset %lld), unused on this build"), Spawn ? L"found" : L"missing", Offset);
         }
     }
     const ptrdiff_t Offset = Natives::AFortGameState_OnMissionManagerCreatedEvent;
@@ -319,7 +323,7 @@ void AFortGameStateZone::SetWorldLootLevel(int32_t NewLootLevel)
 #if WITH_SERVER_CODE
     if (Role == ROLE_Authority && WorldLevel != NewLootLevel)
     {
-        Log::Info(L"AFortGameStateZone::SetWorldLootLevel: {} to {}", static_cast<int32_t>(WorldLevel), NewLootLevel);
+        UE_LOG(LogFort, Log, TEXT("AFortGameStateZone::SetWorldLootLevel: %d to %d"), static_cast<int32_t>(WorldLevel), NewLootLevel);
         WorldLevel = NewLootLevel;
         ForceNetUpdate();
     }
@@ -342,7 +346,7 @@ void AFortGameStateZone::HookNatives()
     if (Function && (Natives::FFrame_Step || Finder::ResolveScriptFrame()) && Finder::ExecRunsStub(Function))
     {
         Function->SetNativeFunc(&execSetWorldLootLevel);
-        Log::Info(L"Hook AFortGameStateZone::SetWorldLootLevel: native");
+        UE_LOG(LogFort, Log, TEXT("Hook AFortGameStateZone::SetWorldLootLevel: native"));
     }
 #endif
 }
@@ -421,7 +425,7 @@ void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifi
         }
         if (LootDrops.Num() == 0)
         {
-            Log::Warning(L"ApplyTieredModifierSet: wave {}: nothing rolled from {} ({} tier row(s))", WaveNum, *TierGroup.ToString(), TierRows.Num());
+            UE_LOG(LogFort, Warning, TEXT("ApplyTieredModifierSet: wave %d: nothing rolled from %s (%d tier row(s))"), WaveNum, *TierGroup.ToString(), TierRows.Num());
         }
         for (int32_t Drop = 0; Drop < LootDrops.Num(); ++Drop)
         {
@@ -451,7 +455,7 @@ void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifi
     }
     if (Ended.Num() > 0 || Applied.Num() > 0)
     {
-        Log::Info(L"ApplyTieredModifierSet: tier {} wave {}{}: started [{}], given to {} ready actor(s), ended [{}], {} active", Tier, WaveNum, bDeferTemporaryModifiers ? L" (temporary ones deferred)" : L"",
+        UE_LOG(LogFort, Log, TEXT("ApplyTieredModifierSet: tier %d wave %d%s: started [%s], given to %d ready actor(s), ended [%s], %d active"), Tier, WaveNum, bDeferTemporaryModifiers ? L" (temporary ones deferred)" : L"",
             *AppliedNames, Targets, *EndedNames, Items.Num());
     }
 #endif
@@ -481,7 +485,7 @@ void AFortGameStateZone::HookApplyTieredModifierSet()
         if (!Call || !FTieredModifierSetData::IsAvailable() || !FActiveGameplayModifier::IsAvailable() || !FActiveGameplayModifierArray::IsAvailable() || !Member_ActiveGameplayModifiers.IsAvailable()
             || !Member_GlobalEnvironmentAbilityActor.IsAvailable() || !FindStaticFunction_RegisterGameplayModifier() || !FindStaticFunction_UnregisterGameplayModifier())
         {
-            Log::Error(L"Finder: AFortGameStateZone::ApplyTieredModifierSet: {}'s stripped call {}, its waves have no modifiers", Name, Call ? L"found, but a member is missing" : L"not found");
+            UE_LOG(LogFort, Error, TEXT("Finder: AFortGameStateZone::ApplyTieredModifierSet: %s's stripped call %s, its waves have no modifiers"), Name, Call ? L"found, but a member is missing" : L"not found");
             continue;
         }
         Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&ApplyTieredModifierSetCall));
@@ -574,7 +578,7 @@ FVoteData* AFortGameStateZone::AddGameplayVote(EFortVoteType VoteType, const FUn
 {
     if (FindGameplayVote(VoteType))
     {
-        Log::Info(L"Mission Control: a vote for {} is already in progress or has recently failed", VoteType.ToString());
+        UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is already in progress or has recently failed"), VoteType.ToString().c_str());
         return nullptr;
     }
 
@@ -609,9 +613,9 @@ void AFortGameStateZone::StartGameplayVote(EFortVoteType VoteType)
     {
         return;
     }
-    Log::Info(L"Mission Control: {} starts a {} vote ({} voters, {} for {:.0f}s, lockout {:.0f}s, {} options, {} votes each)",
-        *Vote->GetMember_VoteInstigatorNetId().ToString(), VoteType.ToString(), Vote->GetMember_Voters().Num(),
-        Vote->GetVoteArbitratorType().ToString(), Vote->GetVoteDuration(), Vote->GetFailedVoteLockOutDuration(), Vote->GetNumVoteOptions(),
+    UE_LOG(LogFort, Log, TEXT("Mission Control: %s starts a %s vote (%d voters, %s for %.0fs, lockout %.0fs, %d options, %d votes each)"),
+        *Vote->GetMember_VoteInstigatorNetId().ToString(), VoteType.ToString().c_str(), Vote->GetMember_Voters().Num(),
+        Vote->GetVoteArbitratorType().ToString().c_str(), Vote->GetVoteDuration(), Vote->GetFailedVoteLockOutDuration(), Vote->GetNumVoteOptions(),
         Vote->GetMaxVotesAllowedPerPlayer());
 
     // When the time runs out the vote ends with what the voters have decided by then.
@@ -627,7 +631,7 @@ void AFortGameStateZone::StartGameplayVote(EFortVoteType VoteType)
                 return;
             }
             Running->GetMember_EndVoteTimerHandle().Invalidate();
-            Log::Info(L"Mission Control: the {} vote's time has run out", VoteType.ToString());
+            UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote's time has run out"), VoteType.ToString().c_str());
             GameState->ServerEndGameplayVote(VoteType, Running->GetMember_VoteInstigatorNetId());
         }), Vote->GetVoteDuration(), false);
     }
@@ -681,7 +685,7 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     FVoteData* Vote = FindGameplayVote(VoteType);
     if (!Vote || Vote->VoteStatus == EFortVoteStatus::GetEnd())
     {
-        Log::Info(L"Mission Control: a vote for {} is not in progress", VoteType.ToString());
+        UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is not in progress"), VoteType.ToString().c_str());
         return;
     }
 
@@ -711,7 +715,7 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     const int32_t MaxVotes = Vote->GetMaxVotesAllowedPerPlayer();
     if (bCountsVotes && MaxVotes > 0 && Voter->NumVotesCast >= MaxVotes)
     {
-        Log::Info(L"Mission Control: {} has cast all {} of their votes on {}", *PlayerId, MaxVotes, VoteType.ToString());
+        UE_LOG(LogFort, Log, TEXT("Mission Control: %s has cast all %d of their votes on %s"), *PlayerId, MaxVotes, VoteType.ToString().c_str());
         return;
     }
     Voter->VoteDecision = VoteDecision;
@@ -737,7 +741,7 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     }
     const int32_t NumDone = bCountsVotes ? Vote->NumVotersWithMaxVotes : NumVoted;
     const int32_t NumVoters = Voters.Num();
-    Log::Info(L"Mission Control: {} votes {} on {} ({} of {} voted)", *PlayerId, VoteDecision, VoteType.ToString(), NumVoted, NumVoters);
+    UE_LOG(LogFort, Log, TEXT("Mission Control: %s votes %d on %s (%d of %d voted)"), *PlayerId, VoteDecision, VoteType.ToString().c_str(), NumVoted, NumVoters);
     GameplayVotesChanged();
 
     // Once everyone has voted the vote is decided: it ends without waiting out its time.
@@ -761,14 +765,14 @@ void AFortGameStateZone::ServerEndGameplayVote(EFortVoteType VoteType, const FUn
     FVoteData* Vote = FindGameplayVote(VoteType);
     if (!Vote || Vote->VoteStatus == EFortVoteStatus::GetEnd())
     {
-        Log::Info(L"Mission Control: a vote for {} is not in progress or has already ended", VoteType.ToString());
+        UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is not in progress or has already ended"), VoteType.ToString().c_str());
         return;
     }
     // Only the player who called the vote ends it early (5.10's widget does when they're alone, or for an automatic
     // pass); the others' votes end it, or its time does.
     if (!PlayerNetId.ToString().Equals(Vote->GetMember_VoteInstigatorNetId().ToString()))
     {
-        Log::Warning(L"Mission Control: {} can't end the {} vote {} called", *PlayerNetId.ToString(), VoteType.ToString(),
+        UE_LOG(LogFort, Warning, TEXT("Mission Control: %s can't end the %s vote %s called"), *PlayerNetId.ToString(), VoteType.ToString().c_str(),
             *Vote->GetMember_VoteInstigatorNetId().ToString());
         return;
     }
@@ -781,7 +785,7 @@ void AFortGameStateZone::ServerEndGameplayVote(EFortVoteType VoteType, const FUn
     Vote->VoteEndTime = UKismetMathLibrary::UtcNow();
     Vote->VoteStatus = EFortVoteStatus::GetEnd();
     const int32_t VoteResult = GetVoteResult(Vote->GetVoteArbitratorType(), Vote->GetNumVoteOptions(), Vote->GetMember_Voters());
-    Log::Info(L"Mission Control: the {} vote ends with result {} ({})", VoteType.ToString(), VoteResult, VoteResult == 1 ? L"passed" : L"failed");
+    UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote ends with result %d (%s)"), VoteType.ToString().c_str(), VoteResult, VoteResult == 1 ? L"passed" : L"failed");
     GameplayVotesChanged();
     ScheduleRemoveGameplayVote(VoteType);
 #endif
@@ -825,7 +829,7 @@ void AFortGameStateZone::ScheduleRemoveGameplayVote(EFortVoteType VoteType)
         {
             return;
         }
-        Log::Info(L"Mission Control: the {} vote's lockout is over", VoteType.ToString());
+        UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote's lockout is over"), VoteType.ToString().c_str());
         if (UFunction* Notify = FindStaticFunction_NotifyEndFailedGameplayVoteLockout())
         {
             Reflection::FParams Params(Notify);

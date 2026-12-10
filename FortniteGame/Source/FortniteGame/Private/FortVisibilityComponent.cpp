@@ -9,6 +9,10 @@
 
 #include <set>
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerVisibility, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerVisibility)
 
 void UFortVisibilityComponent::BeginPlay()
 {
@@ -77,7 +81,7 @@ void UFortVisibilityComponent::HookVTables()
 
     if (SuperOnlySlots.size() != 2)
     {
-        Log::Error(L"Finder: UFortVisibilityComponent BeginPlay/EndPlay slots not found ({} candidates)", SuperOnlySlots.size());
+        UE_LOG(LogFortPlayerVisibility, Error, TEXT("Finder: UFortVisibilityComponent BeginPlay/EndPlay slots not found (%llu candidates)"), SuperOnlySlots.size());
         return;
     }
 

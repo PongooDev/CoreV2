@@ -16,6 +16,9 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortBossFight, Log, All);
 
 namespace
@@ -199,11 +202,11 @@ void AFortGameStateBoss::HookNatives()
         // 11.20's BossKilled frees its tag parameter after the call, so the stub's call isn't its exec's last.
         if (!Finder::ExecRunsStub(Function) && !Finder::StrippedBodyCall(Function, &Finder::IsStubFunction))
         {
-            Log::Info(L"Finder: AFortGameStateBoss::{} is native in this build", Name);
+            UE_LOG(LogFort, Log, TEXT("Finder: AFortGameStateBoss::%s is native in this build"), Name);
             return;
         }
         Function->SetNativeFunc(Exec);
-        Log::Info(L"Hook AFortGameStateBoss::{}: native", Name);
+        UE_LOG(LogFort, Log, TEXT("Hook AFortGameStateBoss::%s: native"), Name);
     };
     Restore(FindStaticFunction_BossSpawned(), &execBossSpawned, TEXT("BossSpawned"));
     Restore(FindStaticFunction_BossKilled(), &execBossKilled, TEXT("BossKilled"));

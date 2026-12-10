@@ -59,6 +59,10 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <utility>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortQuest, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortQuest)
 
 static void (*SendStatEventWithTagsOG)(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush) = nullptr;
 
@@ -111,7 +115,7 @@ static void TraceQuestDamage(UFortQuestManager* Manager, uint8_t Type, UObject* 
 {
     if (bTraceQuestDamage && Type == EFortQuestObjectiveStatEvent::GetDamage())
     {
-        Log::Info(L"Quest Damage: {} for {}, target {}, amount {}, target tags [{}], source tags [{}], context tags [{}]",
+        UE_LOG(LogFortQuest, Log, TEXT("Quest Damage: %s for %s, target %s, amount %d, target tags [%s], source tags [%s], context tags [%s]"),
             Result, *GetNameSafe(Manager), *GetNameSafe(Target), Count, *DescribeDamageTags(TargetTags), *DescribeDamageTags(SourceTags), *DescribeDamageTags(ContextTags));
     }
 }
@@ -334,7 +338,7 @@ static void BroadcastQuestObjectiveStateChanged(AFortPlayerController* PlayerCon
     }
     if (bQuestCompleted)
     {
-        Log::Info(L"Quests: {} completed {} in the match (OnQuestObjectiveStateChanged{})", *PlayerController->GetName(), *QuestDefinition->GetName(),
+        UE_LOG(LogFortQuest, Log, TEXT("Quests: %s completed %s in the match (OnQuestObjectiveStateChanged%s)"), *PlayerController->GetName(), *QuestDefinition->GetName(),
             XPComponent ? L", the XP component's QuestObjectiveUpdated adds its XP event" : L"");
     }
 }
@@ -1304,7 +1308,7 @@ FStatCounts UFortQuestManager::UpdateStatsForSingleMatchQuests()
         {
             continue;
         }
-        Log::Info(L"UFortQuestManager::UpdateStatsForSingleMatchQuests: {} quest is not completed in this match ({} of {} objectives), its stats are held back",
+        UE_LOG(LogFortQuest, Log, TEXT("UFortQuestManager::UpdateStatsForSingleMatchQuests: %s quest is not completed in this match (%d of %d objectives), its stats are held back"),
             *Definition->GetName(), Completed, Needed);
         TStructArray<FFortQuestObjectiveCompletion>& Pending = PendingChanges;
         for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
@@ -1421,7 +1425,7 @@ static FStatCounts HoldStatsCountedFromResults(UFortQuestManager* QuestManager)
     }
     if (Held.Num() > 0)
     {
-        Log::Info(L"SaveStatEvents for {}: {} held back, the backend counts them from the match's results", *QuestManager->GetName(), *Text);
+        UE_LOG(LogFortQuest, Log, TEXT("SaveStatEvents for %s: %s held back, the backend counts them from the match's results"), *QuestManager->GetName(), *Text);
     }
     return Held;
 }
@@ -1441,7 +1445,7 @@ static void OnStatEventsSaved(UObject* Object, const void* Result)
     Saves->Requests.RemoveAt(0);
     if (!bSuccess)
     {
-        Log::Warning(L"UpdateQuests for {} failed, {} update(s) placed back into the queue", *QuestManager->GetName(), Request.Num());
+        UE_LOG(LogFortQuest, Warning, TEXT("UpdateQuests for %s failed, %d update(s) placed back into the queue"), *QuestManager->GetName(), Request.Num());
         for (const auto& [StatName, Count] : Request)
         {
             FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName);
@@ -1462,7 +1466,7 @@ static void SaveStatEvents(UFortQuestManager* QuestManager)
     UFortMcpProfileSubgame* Profile = Cast<UFortMcpProfileSubgame>(static_cast<FWeakObjectPtr&>(QuestManager->BoundProfile).Get());
     if (!Profile)
     {
-        Log::Warning(L"SaveStatEvents for {}: no profile is bound, the progress stays pending", *QuestManager->GetName());
+        UE_LOG(LogFortQuest, Warning, TEXT("SaveStatEvents for %s: no profile is bound, the progress stays pending"), *QuestManager->GetName());
         return;
     }
     // As ProcessPendingStatEvents (3.0 0xEC9030) does first.
@@ -1482,7 +1486,7 @@ static void SaveStatEvents(UFortQuestManager* QuestManager)
         Request.Add({ StatName, Count });
         Text += FString::Printf(L"%s%s:%d", Text.IsEmpty() ? L"" : L", ", *StatName, Count);
     }
-    Log::Info(L"SaveStatEvents for {}: {}", *QuestManager->GetName(), *Text);
+    UE_LOG(LogFortQuest, Log, TEXT("SaveStatEvents for %s: %s"), *QuestManager->GetName(), *Text);
 
     // The request counts as in flight until the profile answers it (OnStatEventsSaved). Without the request's
     // completion delegate nothing would ever answer it, and its counts would add to the profile's for good once the
@@ -1500,7 +1504,7 @@ static void SaveStatEvents(UFortQuestManager* QuestManager)
         {
             Saves->Requests.RemoveAt(Saves->Requests.Num() - 1);
         }
-        Log::Error(L"SaveStatEvents for {}: UpdateQuests couldn't be sent", *QuestManager->GetName());
+        UE_LOG(LogFortQuest, Error, TEXT("SaveStatEvents for %s: UpdateQuests couldn't be sent"), *QuestManager->GetName());
     }
     RestoreHeldStats(QuestManager, Held);
 }
@@ -1682,7 +1686,7 @@ static FXPEventState& XPEventStateOf(UFortQuestManager* QuestManager, UFortPlaye
     NewState.bDisabled = IsOnceADayAccoladeEarnedToday(QuestManager, Accolade);
     if (NewState.bDisabled)
     {
-        Log::Info(L"XP events: {} already earned {} today (the daily punch card holds it), {} is off for the match",
+        UE_LOG(LogFortQuest, Log, TEXT("XP events: %s already earned %s today (the daily punch card holds it), %s is off for the match"),
             XPComponent->GetOuter() ? *XPComponent->GetOuter()->GetName() : L"", *Accolade.PrimaryAssetName.ToString(),
             *RowName.ToString());
     }
@@ -1720,7 +1724,7 @@ static UDataTable* QuestEventXPTable()
     if (Table)
     {
         Loaded = FWeakObjectPtr(Table);
-        Log::Info(L"XP events: {} rows in {}", Table->GetRowMap().Num(), *Table->GetName());
+        UE_LOG(LogFortQuest, Log, TEXT("XP events: %d rows in %s"), Table->GetRowMap().Num(), *Table->GetName());
     }
     return Table;
 }
@@ -1899,14 +1903,14 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
             Reported.Add(Accolade.PrimaryAssetName);
             if (StandInXp.IsSet())
             {
-                Log::Info(L"XP events: {}'s accolade {} isn't in the build, its XP comes from {}'s {} row ({} XP), its kind and popup from {}",
+                UE_LOG(LogFortQuest, Log, TEXT("XP events: %s's accolade %s isn't in the build, its XP comes from %s's %s row (%d XP), its kind and popup from %s"),
                     *EventName.ToString(), *Accolade.PrimaryAssetName.ToString(),
                     Definition->XpRewardAmount.Curve.CurveTable ? *Definition->XpRewardAmount.Curve.CurveTable->GetName() : L"",
                     *StandInRow.ToString(), StandInXp.GetValue(), *Definition->GetName());
             }
             else
             {
-                Log::Warning(L"XP events: {}'s accolade {} has no definition", *EventName.ToString(), *Accolade.PrimaryAssetName.ToString());
+                UE_LOG(LogFortQuest, Warning, TEXT("XP events: %s's accolade %s has no definition"), *EventName.ToString(), *Accolade.PrimaryAssetName.ToString());
             }
         }
         if (!StandInXp.IsSet())
@@ -1941,7 +1945,7 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
     BroadcastXpValueDeltasUpdate(QuestManager, bCombat ? EventXp : 0, bSurvival ? EventXp : 0, bBonusMedal ? EventXp : 0, 0, bCombat || bSurvival || bBonusMedal ? 0 : EventXp, EventXp);
     const int32_t TotalXp = XPComponent->TotalXpEarned;
     BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), EventXp, TotalXp, StandInXp.IsSet() ? StandInAccolade : Accolade, Rested, RestXP - Rested);
-    Log::Info(L"XP events: {} earned {} ({} XP{}, {} XP in the match)", XPComponent->GetOuter() ? *XPComponent->GetOuter()->GetName() : L"",
+    UE_LOG(LogFortQuest, Log, TEXT("XP events: %s earned %s (%d XP%s, %d XP in the match)"), XPComponent->GetOuter() ? *XPComponent->GetOuter()->GetName() : L"",
         *Accolade.PrimaryAssetName.ToString(), EventXp, *(Rested > 0 ? FString::Printf(L", %d of it Supercharged, %d left", Rested, RestXP - Rested) : FString()), TotalXp);
     // A stand-in's tags are the fragment's, not the missing accolade's: no Accolade event for it.
     if (!StandInXp.IsSet())
@@ -2005,7 +2009,7 @@ static void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortP
             if (!Holds && !ReportedConditions.Contains(Condition))
             {
                 ReportedConditions.Add(Condition);
-                Log::Warning(L"Failed to evaluate XP event condition {}: {}!", *Condition, *Evaluator.GetError());
+                UE_LOG(LogFortQuest, Warning, TEXT("Failed to evaluate XP event condition %s: %s!"), *Condition, *Evaluator.GetError());
             }
             if (!Holds.Get(false))
             {
@@ -2139,7 +2143,11 @@ static void TriggerPetResponses(AFortPlayerController* PlayerController, uint8_t
     }
     // Logged here, not in Hook(): on an exe without a packer (1.1 to 1.9) that runs before the exe's static
     // initialisers, where any reflection lookup (StaticFindObject) crashes.
-    static const bool bLogged = (Log::Info(L"Pets: the equipped pet's responses to stat events are restored (UFortPetStimuliBank::QuestTriggers)"), true);
+    static const bool bLogged = []
+    {
+        UE_LOG(LogFortQuest, Log, TEXT("Pets: the equipped pet's responses to stat events are restored (UFortPetStimuliBank::QuestTriggers)"));
+        return true;
+    }();
     (void)bLogged;
     AFortPlayerPawn* Pawn = PlayerController ? Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<AFortPawn*>(PlayerController->MyFortPawn))) : nullptr;
     AFortPlayerPetRepState* PetState = Pawn ? static_cast<AFortPlayerPetRepState*>(Pawn->PetState) : nullptr;
@@ -2180,7 +2188,7 @@ static void TriggerPetResponses(AFortPlayerController* PlayerController, uint8_t
             if (!bLoggedFirstUse)
             {
                 bLoggedFirstUse = true;
-                Log::Info(L"Pets: {} had response {} triggered for {} s (first of the server)", *PetItemDef->GetName(),
+                UE_LOG(LogFortQuest, Log, TEXT("Pets: %s had response %s triggered for %g s (first of the server)"), *PetItemDef->GetName(),
                     *static_cast<FGameplayTag&>(Response.ResponseTag).TagName.ToString(), static_cast<float>(Response.ResponseDuration));
             }
         }
@@ -2221,7 +2229,7 @@ static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* Custo
     const uint8_t NumGameplayEvents = EFortQuestObjectiveStatEvent::GetNumGameplayEvents();
     if (!bCustom && Type >= NumGameplayEvents)
     {
-        Log::Warning(L"SendStatEventWithTags: Cannot be called with stat type {}!", EFortQuestObjectiveStatEvent{ Type }.ToString());
+        UE_LOG(LogFortQuest, Warning, TEXT("SendStatEventWithTags: Cannot be called with stat type %s!"), (EFortQuestObjectiveStatEvent{ Type }.ToString()).c_str());
         return;
     }
 
@@ -2315,7 +2323,7 @@ static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* Custo
                     if (!Holds && !ReportedConditions.Contains(Condition))
                     {
                         ReportedConditions.Add(Condition);
-                        Log::Warning(L"Failed to evaluate quest condition {}: {}!", *Condition, *Evaluator.GetError());
+                        UE_LOG(LogFortQuest, Warning, TEXT("Failed to evaluate quest condition %s: %s!"), *Condition, *Evaluator.GetError());
                     }
                     // A target-less event whose condition names a variable the context lacks still counts, as before
                     // target-less events had their conditions evaluated, so no older build's objective stops counting.
@@ -2342,7 +2350,7 @@ static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* Custo
                     }
                     if (UpdatedThisMatch->Contains(Definition->GetFName()))
                     {
-                        Log::Info(L"SendStatEvent for {}: {} already moved this match, {} waits for the next (bAthenaUpdateObjectiveOncePerMatch)", *This->GetName(), *DefinitionName,
+                        UE_LOG(LogFortQuest, Log, TEXT("SendStatEvent for %s: %s already moved this match, %s waits for the next (bAthenaUpdateObjectiveOncePerMatch)"), *This->GetName(), *DefinitionName,
                             *BackendName.ToString());
                         continue;
                     }
@@ -2392,7 +2400,7 @@ static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* Custo
     TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, bMatchedObjective ? L"matched" : L"no matching objective");
     if (Processed.Num() > 0)
     {
-        Log::Info(L"SendStatEvent for {}: {} objective(s) listening to event {}{}", *This->GetName(), Processed.Num(),
+        UE_LOG(LogFortQuest, Log, TEXT("SendStatEvent for %s: %d objective(s) listening to event %s%s"), *This->GetName(), Processed.Num(),
             bCustom ? *static_cast<FName>(CustomStat->RowName).ToString() : EFortQuestObjectiveStatEvent{ Type }.ToString().c_str(), bFlush ? L" (flushed)" : L"");
     }
     bLastEventFlushed = bFlush && Processed.Num() > 0;
@@ -2481,7 +2489,7 @@ void UFortQuestManager::RegisterCurrentQuests()
     if (bTraceQuestDamage)
     {
         const uint8_t Damage = static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage());
-        Log::Info(L"Quest Damage: {} registered {} current quest(s), {} listening to Damage", *GetName(), Quests.Num(), Damage < NumLists ? Lists[Damage].Num() : 0);
+        UE_LOG(LogFortQuest, Log, TEXT("Quest Damage: %s registered %d current quest(s), %d listening to Damage"), *GetName(), Quests.Num(), Damage < NumLists ? Lists[Damage].Num() : 0);
     }
 #endif
 }
@@ -2584,11 +2592,11 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
         FFortAbilitySetHandle& Handle = Equipped.AddDefaulted();
         UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface>(Pawn, static_cast<IAbilitySystemInterface*>(Interface)), AbilitySet, reinterpret_cast<UObject*>(Quest), Handle);
         ++Applied;
-        Log::Info(L"Quests: {} equips {} for {} on {}", *GetName(), *AbilitySet->GetName(), *Definition->GetName(), *Pawn->GetName());
+        UE_LOG(LogFortQuest, Log, TEXT("Quests: %s equips %s for %s on %s"), *GetName(), *AbilitySet->GetName(), *Definition->GetName(), *Pawn->GetName());
     }
     if (!Applied)
     {
-        Log::Info(L"Quests: {} has no active quest with an ability set for {}", *GetName(), *Pawn->GetName());
+        UE_LOG(LogFortQuest, Log, TEXT("Quests: %s has no active quest with an ability set for %s"), *GetName(), *Pawn->GetName());
     }
 #endif
 }
@@ -2742,7 +2750,7 @@ void UFortQuestManager::FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, 
             if (!bLogged)
             {
                 bLogged = true;
-                Log::Info(L"Quests: the first timed flush of recorded damage, for {}", *Controller->GetName());
+                UE_LOG(LogFortQuest, Log, TEXT("Quests: the first timed flush of recorded damage, for %s"), *Controller->GetName());
             }
         }
     }), FMath::Max<float>(QuestManager->DamageEventFlushDelaySeconds, 0.1f), false);
@@ -2811,7 +2819,7 @@ void UFortQuestManager::FlushDamageDone(AFortPawn* Pawn)
         if (!bLogged)
         {
             bLogged = true;
-            Log::Info(L"Quests: the first recorded damage event for {}: {} against {}", *GetName(), Event.Count, Event.TargetTags.Num() > 0 ? L"a vehicle" : *DescribeDamageTags(Event.SourceTags));
+            UE_LOG(LogFortQuest, Log, TEXT("Quests: the first recorded damage event for %s: %d against %s"), *GetName(), Event.Count, Event.TargetTags.Num() > 0 ? L"a vehicle" : *DescribeDamageTags(Event.SourceTags));
         }
         SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), nullptr, Event.TargetTags, SourceTags, ContextTags, Event.Count, false);
     }
@@ -3025,12 +3033,12 @@ void UFortQuestManager::HookInitializeQuestAbilities()
     const uintptr_t Native = Calls.empty() ? 0 : Calls.back().second;
     if (!Native || !Finder::IsStubFunction(Native))
     {
-        Log::Info(L"Finder: UFortQuestManager::InitializeQuestAbilities is native in this build (exec +0x{:X})", Exec - Finder::ImageBase());
+        UE_LOG(LogFortQuest, Log, TEXT("Finder: UFortQuestManager::InitializeQuestAbilities is native in this build (exec +0x%llX)"), Exec - Finder::ImageBase());
         return;
     }
     if (!UFortQuestItemDefinitionObjectives::HasQuestAbilitySet() || !UFortKismetLibrary::FindStaticFunction_EquipFortAbilitySet() || !Natives::UObject_GetInterfaceAddress)
     {
-        Log::Info(L"Finder: UFortQuestManager::InitializeQuestAbilities is stripped (exec +0x{:X}) and not restored here: the build's quests have no ability sets", Exec - Finder::ImageBase());
+        UE_LOG(LogFortQuest, Log, TEXT("Finder: UFortQuestManager::InitializeQuestAbilities is stripped (exec +0x%llX) and not restored here: the build's quests have no ability sets"), Exec - Finder::ImageBase());
         return;
     }
     Function->SetNativeFunc(&execInitializeQuestAbilities);
@@ -3043,7 +3051,7 @@ void UFortQuestManager::HookInitializeQuestAbilities()
         // 10.30 (CL-8569414) on: 10.20's flush of the pawn's recorded damage (AFortPlayerController's, see BindDamageDone) is gone.
         HandlePawnDidDamageFunction = StaticClass()->AddNativeFunction(L"HandlePawnDidDamage", &execHandlePawnDidDamage, DidDamageSignature);
     }
-    Log::Info(L"Hook UFortQuestManager::InitializeQuestAbilities: native (the build's exec +0x{:X} calls the shared empty function +0x{:X}); Damage events from the pawn's OnDidDamage: {}",
+    UE_LOG(LogFortQuest, Log, TEXT("Hook UFortQuestManager::InitializeQuestAbilities: native (the build's exec +0x%llX calls the shared empty function +0x%llX); Damage events from the pawn's OnDidDamage: %s"),
         Exec - Finder::ImageBase(), Native - Finder::ImageBase(), HandlePawnDidDamageFunction ? L"yes" : L"no");
 #endif
 }
@@ -3072,7 +3080,7 @@ void UFortQuestManager::HookNatives()
     HandleQuestsUpdatedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleQuestsUpdated", &execHandleQuestsUpdated, Signature) : nullptr;
     if (!HandleQuestsUpdatedFunction)
     {
-        Log::Error(L"Quests: OnQuestsUpdated can't call Core's HandleQuestsUpdated, so damage challenges get no events");
+        UE_LOG(LogFortQuest, Error, TEXT("Quests: OnQuestsUpdated can't call Core's HandleQuestsUpdated, so damage challenges get no events"));
     }
 #endif
 }
@@ -3127,7 +3135,7 @@ void UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager(UFortQuest
                 RestedXPStates.Add(FRestedXPState{ FWeakObjectPtr(this), Multiplier, 0 });
             }
         }
-        Log::Info(L"XP events: {} registered with {}{}", GetOuter() ? *GetOuter()->GetName() : L"", *QuestManager->GetName(),
+        UE_LOG(LogFortQuest, Log, TEXT("XP events: %s registered with %s%s"), GetOuter() ? *GetOuter()->GetName() : L"", *QuestManager->GetName(),
             *(InitRestedXpFunction ? FString::Printf(L", %d Supercharged XP (x%g)", static_cast<int32_t>(RestXP), Multiplier) : FString()));
 
         // 11.00+: Epic's server binds OnProfileUpdated (intact, 12.00 0x...418A90: SeasonLevelUIDisplay = max(itself, the
@@ -3151,7 +3159,7 @@ void UFortPlayerControllerAthenaXPComponent::RegisterWithQuestManager(UFortQuest
             {
                 ProcessEvent(ProfileUpdatedFunction, nullptr);
             }
-            Log::Info(L"XP events: {}'s season level for the squad banner from their athena profile ({}{})", *Controller->GetName(),
+            UE_LOG(LogFortQuest, Log, TEXT("XP events: %s's season level for the squad banner from their athena profile (%s%s)"), *Controller->GetName(),
                 Profile->ProfileRevision >= 0 ? L"read now" : L"not in yet", StatsUpdated ? L", and on each stats change" : L"; no stats delegate, so only now");
         }
     }
@@ -3207,7 +3215,7 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedalsAndQuests(UFort
         {
             ClientMedalsRecived(Medals);
         }
-        Log::Info(L"XP events: {} earned {} medal(s) this match (ClientMedalsRecived)", GetOuter() ? *GetOuter()->GetName() : L"", Medals.Num());
+        UE_LOG(LogFortQuest, Log, TEXT("XP events: %s earned %d medal(s) this match (ClientMedalsRecived)"), GetOuter() ? *GetOuter()->GetName() : L"", Medals.Num());
         Medals.Empty();
     }
 
@@ -3226,7 +3234,7 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedalsAndQuests(UFort
         {
             ClientQuestsUpdated(PendingQuestChanges);
         }
-        Log::Info(L"XP events: {} moved {} objective(s) this match (ClientQuestsUpdated)", GetOuter() ? *GetOuter()->GetName() : L"", PendingQuestChanges.Num());
+        UE_LOG(LogFortQuest, Log, TEXT("XP events: %s moved %d objective(s) this match (ClientQuestsUpdated)"), GetOuter() ? *GetOuter()->GetName() : L"", PendingQuestChanges.Num());
         PendingQuestChanges.Empty();
     }
 #endif
@@ -3415,7 +3423,7 @@ void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const 
     if (!bLoggedFirstUse)
     {
         bLoggedFirstUse = true;
-        Log::Info(L"UFortQuestManager::SendComplexCustomStatEvent: first event for {} (target {}, {} target tags; an active quest's objective {}{})", *GetName(),
+        UE_LOG(LogFortQuest, Log, TEXT("UFortQuestManager::SendComplexCustomStatEvent: first event for %s (target %s, %d target tags; an active quest's objective %s%s)"), *GetName(),
             TargetObject ? *TargetObject->GetName() : L"none", TargetTags.Num(), QuestActive ? L"matched" : L"didn't match", QuestCompleted ? L", completed" : L"");
     }
 #endif
@@ -3508,7 +3516,7 @@ void UFortQuestManager::SendEndPrimaryMission(const FString& MatchmakingSessionI
     FScriptArray& Pending = PendingChanges;
     if (!Account || !Account->EndPrimaryMission(Pending, MatchmakingSessionId, MissionName, MissionStatus, EarnedBadges, EarnedItemCaches, DifficultyIncreaseTier, NumMissionPoints, bCriticalMatchBonus))
     {
-        Log::Error(L"EndPrimaryMission: {} has no campaign profile to send it to, or the build has no such command", *GetName());
+        UE_LOG(LogFortQuest, Error, TEXT("EndPrimaryMission: %s has no campaign profile to send it to, or the build has no such command"), *GetName());
     }
 #endif
 }
@@ -3524,7 +3532,7 @@ void UFortQuestManager::SendEndMatch(const FString& MatchmakingSessionId, const 
     UScriptStruct* const BadgeStruct = FFortQuestEarnedBadgeData::StaticStruct();
     if (!Account || !FAccountIdAndMatchEndData::StaticStruct() || !BadgeStruct)
     {
-        Log::Error(L"EndMatch: {} has no campaign profile to send it to", *GetName());
+        UE_LOG(LogFortQuest, Error, TEXT("EndMatch: %s has no campaign profile to send it to"), *GetName());
         return;
     }
 
@@ -3553,12 +3561,12 @@ void UFortQuestManager::SendEndMatch(const FString& MatchmakingSessionId, const 
     }
     if (Account->EndMatch(PlayersAndMatchEndData, MatchmakingSessionId, MissionName, MissionStatus, DifficultyIncreaseTier))
     {
-        Log::Info(L"EndMatch: {} {} for {}: total score {}, critical match bonus {}, {} mission points, {} badge type(s), {} item cache(s), difficulty increase tier {}", *MissionName, *MissionStatus,
-            *AccountId, TotalScore, bCriticalMatchBonus, NumMissionPoints, EarnedBadges.Num(), EarnedItemCaches.Num(), DifficultyIncreaseTier);
+        UE_LOG(LogFortQuest, Log, TEXT("EndMatch: %s %s for %s: total score %d, critical match bonus %s, %d mission points, %d badge type(s), %d item cache(s), difficulty increase tier %d"), *MissionName, *MissionStatus,
+            *AccountId, TotalScore, bCriticalMatchBonus ? TEXT("true") : TEXT("false"), NumMissionPoints, EarnedBadges.Num(), EarnedItemCaches.Num(), DifficultyIncreaseTier);
     }
     else
     {
-        Log::Error(L"EndMatch: {} has no EndMatch command, {} gets no mission rewards", *Account->GetClass()->GetName(), *AccountId);
+        UE_LOG(LogFortQuest, Error, TEXT("EndMatch: %s has no EndMatch command, %s gets no mission rewards"), *Account->GetClass()->GetName(), *AccountId);
     }
     // Empty once EndMatch took the entry; otherwise its strings and arrays are freed here.
     PlayersAndMatchEndData.Empty();
@@ -3685,7 +3693,7 @@ void UFortQuestManager::SendCustomStatEventHK(UFortQuestManager* This, const voi
     const FFortQuestObjectiveStatTableRow* Row = Handle && This ? StatRowOf(*Handle, *This->GetName()) : nullptr;
     if (!Row || static_cast<uint8_t>(Row->Type) != EFortQuestObjectiveStatEvent::GetCustom())
     {
-        Log::Warning(L"SendCustomStatEvent: Called with invalid or non custom stat {}!", Handle ? *static_cast<FName>(Handle->RowName).ToString() : L"None");
+        UE_LOG(LogFortQuest, Warning, TEXT("SendCustomStatEvent: Called with invalid or non custom stat %s!"), Handle ? *static_cast<FName>(Handle->RowName).ToString() : L"None");
         return;
     }
     const FGameplayTagContainer NoTags;
@@ -3720,7 +3728,7 @@ void UFortQuestManager::SendStatEventWithTagsHK(UFortQuestManager* This, const v
             This->ProcessEvent(Enable, nullptr);
             if (This->bDoQuestStateLogging)
             {
-                Log::Info(L"Quest Damage: {} enabled the game's SendStatEvent(Check) log", *This->GetName());
+                UE_LOG(LogFortQuest, Log, TEXT("Quest Damage: %s enabled the game's SendStatEvent(Check) log"), *This->GetName());
             }
         }
     }
@@ -3755,7 +3763,7 @@ void UFortQuestManager::SendStatEventWithTagsHK(UFortQuestManager* This, const v
         if (!bLoggedIgnored)
         {
             bLoggedIgnored = true;
-            Log::Info(L"Battle Royale: the match's playlist ignores the default quests (bIgnoreDefaultQuests), its stat events advance no challenge");
+            UE_LOG(LogFortQuest, Log, TEXT("Battle Royale: the match's playlist ignores the default quests (bIgnoreDefaultQuests), its stat events advance no challenge"));
         }
         return;
     }
@@ -3779,8 +3787,8 @@ void UFortQuestManager::SendStatEventWithTagsHK(UFortQuestManager* This, const v
         if (!(LoggedFor == FWeakObjectPtr(GameMode)))
         {
             LoggedFor = FWeakObjectPtr(GameMode);
-            Log::Info(L"Battle Royale: the match is in its warmup, its stat events advance no challenge until the aircraft (first: {} for {})",
-                EFortQuestObjectiveStatEvent{ Type }.ToString(), *This->GetName());
+            UE_LOG(LogFortQuest, Log, TEXT("Battle Royale: the match is in its warmup, its stat events advance no challenge until the aircraft (first: %s for %s)"),
+                (EFortQuestObjectiveStatEvent{ Type }.ToString()).c_str(), *This->GetName());
         }
         return;
     }

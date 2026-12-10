@@ -19,6 +19,9 @@
 
 #include <cstring>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortMission)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortMissionTimer, Log, All);
 
 // SetMissionTimeElapsedTimer's own exec, which the restored one calls first.
@@ -96,7 +99,7 @@ void UFortMissionTimerComponent::StartQuestTimeElapsedTimer()
             Timer->SendQuestTimeElapsed();
         }
     }), QuestTimeElapsedInterval, true);
-    Log::Info(L"Quests: {}'s elapsed time moves its players' quests, one TimeElapsed event each {} s", Owner->GetName().ToStdString(), QuestTimeElapsedInterval);
+    UE_LOG(LogFortMission, Log, TEXT("Quests: %s's elapsed time moves its players' quests, one TimeElapsed event each %g s"), *Owner->GetName(), QuestTimeElapsedInterval);
 #endif
 }
 
@@ -237,7 +240,7 @@ void UFortMissionTimerComponent::HookNatives()
     {
         SetMissionTimeElapsedTimerNative = ElapsedTimer->GetNativeFunc();
         ElapsedTimer->SetNativeFunc(&execSetMissionTimeElapsedTimer);
-        Log::Info(L"Hook UFortMissionTimerComponent::SetMissionTimeElapsedTimer: its quests' TimeElapsed events are restored");
+        UE_LOG(LogFortMission, Log, TEXT("Hook UFortMissionTimerComponent::SetMissionTimeElapsedTimer: its quests' TimeElapsed events are restored"));
     }
 
     // 9.00 (CL-6337466): AddOrRemoveTime's exec (0x1A68420, folded with UFortCheatManager::execEncounterSetDifficultyLevel)
@@ -251,10 +254,10 @@ void UFortMissionTimerComponent::HookNatives()
     uint8_t* NativeCall = Finder::ImplementationCall(Function);
     if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
     {
-        Log::Info(L"Finder: UFortMissionTimerComponent::AddOrRemoveTime is native in this build");
+        UE_LOG(LogFortMission, Log, TEXT("Finder: UFortMissionTimerComponent::AddOrRemoveTime is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execAddOrRemoveTime);
-    Log::Info(L"Hook UFortMissionTimerComponent::AddOrRemoveTime: native (timer delegate +0x{:X}, handle +0x{:X} of TimerData)",
+    UE_LOG(LogFortMission, Log, TEXT("Hook UFortMissionTimerComponent::AddOrRemoveTime: native (timer delegate +0x%X, handle +0x%X of TimerData)"),
         FMissionTimerData::TimerDelegateOffset(), FMissionTimerData::TimerHandleOffset());
 }

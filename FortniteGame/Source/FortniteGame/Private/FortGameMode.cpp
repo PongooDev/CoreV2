@@ -28,6 +28,10 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "Templates/UnrealTemplate.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 namespace
 {
@@ -90,7 +94,7 @@ void AFortGameMode::SetPlaylistsToServe()
         {
             List.Add(FString(Entry.PlaylistName));
         }
-        Log::Info(L"Matchmaking: {} {} ({}), on {}", bOnItsMap ? L"this server serves only" : L"this server excludes", Entry.PlaylistName, Entry.MapPackage,
+        UE_LOG(LogFort, Log, TEXT("Matchmaking: %s %s (%s), on %s"), bOnItsMap ? L"this server serves only" : L"this server excludes", Entry.PlaylistName, Entry.MapPackage,
             MapPackage.Len() > 0 ? *MapPackage : L"no map");
     }
 }
@@ -164,7 +168,7 @@ UFortSharedMissionLists* AFortGameMode::GetSharedMissionLists()
         else
         {
             SharedMissionLists = NewObject<UFortSharedMissionLists>(StaticFindObject(nullptr, nullptr, L"/Engine/Transient"), UFortSharedMissionLists::StaticClass());
-            Log::Warning(L"nullptr Shared Missions Lists class specified by Game Data; created default Shared Mission Lists anyway, but some settings may be missing.");
+            UE_LOG(LogFort, Warning, TEXT("nullptr Shared Missions Lists class specified by Game Data; created default Shared Mission Lists anyway, but some settings may be missing."));
         }
     }
     return SharedMissionLists;
@@ -215,7 +219,7 @@ void AFortGameMode::SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAn
         AFortPlayerState* FortPlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(PlayerState));
         if (const int32_t Removed = FortPlayerState ? FortPlayerState->RemoveUnscoredExperienceDeltas() : 0)
         {
-            Log::Info(L"SendEarnScore: took out {} experience delta(s) of {} that no EarnScore was sent for", Removed, *It->GetName());
+            UE_LOG(LogFort, Log, TEXT("SendEarnScore: took out %d experience delta(s) of %s that no EarnScore was sent for"), Removed, *It->GetName());
         }
     }
 #endif
@@ -231,8 +235,8 @@ void AFortGameMode::SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAn
         for (int32_t Index = 0; Index < PlayersAndScores.Num(); ++Index)
         {
             const FAccountIdAndScore& Entry = PlayersAndScores[Index];
-            Log::Info(L"SendEarnScore: {} total score {}, critical match bonus {} (for EndMatch)", *static_cast<const FString&>(Entry.AccountId), static_cast<int32_t>(Entry.TotalScore),
-                static_cast<bool>(Entry.bCriticalMatchBonus));
+            UE_LOG(LogFort, Log, TEXT("SendEarnScore: %s total score %d, critical match bonus %s (for EndMatch)"), *static_cast<const FString&>(Entry.AccountId), static_cast<int32_t>(Entry.TotalScore),
+                (static_cast<bool>(Entry.bCriticalMatchBonus)) ? TEXT("true") : TEXT("false"));
         }
         if (OutPlayersAndScores)
         {
@@ -276,20 +280,20 @@ void AFortGameMode::SendEarnScoreCommand(AFortPlayerController* SendingPlayer, c
     UFortMcpProfileCampaign* AccountProfile = PlayerInfo ? static_cast<UFortMcpProfileCampaign*>(PlayerInfo->AccountProfile) : nullptr;
     if (!AccountProfile)
     {
-        Log::Error(L"EarnScore: {} has no account profile, {} players get no score", *(SendingPlayer ? SendingPlayer->GetName() : FString(L"(none)")), PlayersAndScores.Num());
+        UE_LOG(LogFort, Error, TEXT("EarnScore: %s has no account profile, %d players get no score"), *(SendingPlayer ? SendingPlayer->GetName() : FString(L"(none)")), PlayersAndScores.Num());
         return;
     }
 
     if (!AccountProfile->EarnScore(GetGameSessionId(SendingPlayer->GetWorld()), PlayersAndScores))
     {
-        Log::Error(L"EarnScore: {} has no EarnScore command, {} players get no score", *AccountProfile->GetClass()->GetName(), PlayersAndScores.Num());
+        UE_LOG(LogFort, Error, TEXT("EarnScore: %s has no EarnScore command, %d players get no score"), *AccountProfile->GetClass()->GetName(), PlayersAndScores.Num());
         return;
     }
     for (int32_t Index = 0; Index < PlayersAndScores.Num(); ++Index)
     {
         const FAccountIdAndScore& Entry = PlayersAndScores[Index];
-        Log::Info(L"EarnScore: {} total score {}, critical match bonus {}", *static_cast<const FString&>(Entry.AccountId), static_cast<int32_t>(Entry.TotalScore),
-            static_cast<bool>(Entry.bCriticalMatchBonus));
+        UE_LOG(LogFort, Log, TEXT("EarnScore: %s total score %d, critical match bonus %s"), *static_cast<const FString&>(Entry.AccountId), static_cast<int32_t>(Entry.TotalScore),
+            (static_cast<bool>(Entry.bCriticalMatchBonus)) ? TEXT("true") : TEXT("false"));
     }
 #endif
 }

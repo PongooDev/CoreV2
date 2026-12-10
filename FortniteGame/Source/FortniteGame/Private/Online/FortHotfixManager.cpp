@@ -11,6 +11,10 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "Templates/UnrealTemplate.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogHotfixManager, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogHotfixManager)
 
 // A dedicated server never runs the client's login step that downloads the keychain (QueryKeychain ->
 // FMcpKeychainHelper::Refresh -> OnNewDataEncryptionKeyAdded -> MergeInKeyChain), so its keys for the encrypted cosmetic
@@ -75,7 +79,7 @@ void UFortHotfixManager::UpdateKeyChainHashHK(void* KeyChain)
         TArray<uint8_t> Bytes;
         if (!ParseHotfixedKey(Entry, Guid, Bytes))
         {
-            Log::Warning(L"Hotfixed encryption keys: an entry isn't \"<guid>,<base64 key>\", skipped");
+            UE_LOG(LogHotfixManager, Warning, TEXT("Hotfixed encryption keys: an entry isn't \"<guid>,<base64 key>\", skipped"));
             continue;
         }
         if (KeyChainHoldsArray())
@@ -93,7 +97,7 @@ void UFortHotfixManager::UpdateKeyChainHashHK(void* KeyChain)
     }
     if (Entries.Num() > 0)
     {
-        Log::Info(L"Hotfixed encryption keys: {} of {} added to the keychain", Added, Entries.Num());
+        UE_LOG(LogHotfixManager, Log, TEXT("Hotfixed encryption keys: %d of %d added to the keychain"), Added, Entries.Num());
     }
 #endif
     Natives::FFortKeyChain_UpdateHash(KeyChain);

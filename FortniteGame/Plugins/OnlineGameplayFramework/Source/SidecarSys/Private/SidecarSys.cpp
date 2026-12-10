@@ -11,6 +11,10 @@
 #include "Templates/UnrealTemplate.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogSidecar, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogSidecar)
 
 namespace
 {
@@ -82,7 +86,7 @@ FSidecarFileInfo* USidecarSys::FindFileInfo(const FString& AppName, const FStrin
     {
         return FindInMap<FSidecarFileInfoValueWithGuid>(Map, Key);
     }
-    Log::Error(L"Creative: FSidecarFileInfo is 0x{:X} bytes in this build, a layout Core doesn't know, so the sidecar's FileInfoMap isn't read", InfoSize);
+    UE_LOG(LogSidecar, Error, TEXT("Creative: FSidecarFileInfo is 0x%X bytes in this build, a layout Core doesn't know, so the sidecar's FileInfoMap isn't read"), InfoSize);
     return nullptr;
 }
 
@@ -145,11 +149,11 @@ void USidecarSys::Checkout(const FString& AppName, const FString& FilePath, cons
                 }
                 else
                 {
-                    Log::Error(L"Creative: {}/{} is checked out, but the sidecar's FileInfoMap has no entry for it (meta setter {}), so the game won't upload it",
+                    UE_LOG(LogSidecar, Error, TEXT("Creative: %s/%s is checked out, but the sidecar's FileInfoMap has no entry for it (meta setter %s), so the game won't upload it"),
                         *App, *File, Natives::USidecarSys_SetMeta ? L"found" : L"not found");
                 }
             }
-            Log::Info(L"Creative: DSS checkout of {}/{}: HTTP {}, {}", *App, *File, Status,
+            UE_LOG(LogSidecar, Log, TEXT("Creative: DSS checkout of %s/%s: HTTP %u, %s"), *App, *File, Status,
                 *(Status == 200 && Body.Num() > 0 ? FString::Printf(TEXT("%d bytes"), Body.Num()) : FString(bCheckedOut ? TEXT("no file yet") : TEXT("not checked out"))));
             if (*Complete)
             {

@@ -10,6 +10,9 @@
 #include "UObject/UObjectArray.h"
 #include "UObject/UObjectGlobals.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogAssetManager, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogAssetManager)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 UFortAssetManager& UFortAssetManager::Get()
@@ -84,7 +87,7 @@ void UFortAssetManager::StartInitialLoading()
     const uint8_t DedicatedServer = EFortGameFeature::GetDedicatedServer();
     const uint8_t Loaded = EFortGameFeatureState::GetLoaded();
     SetGameFeatureState(DedicatedServer, Loaded, true);
-    Log::Info(L"UFortAssetManager::StartInitialLoading: the DedicatedServer feature ({}) is {} ({})", DedicatedServer, EFortGameFeatureState{ Loaded }.ToString(), Loaded);
+    UE_LOG(LogAssetManager, Log, TEXT("UFortAssetManager::StartInitialLoading: the DedicatedServer feature (%u) is %s (%u)"), DedicatedServer, (EFortGameFeatureState{ Loaded }.ToString()).c_str(), Loaded);
 #endif
 }
 
@@ -106,14 +109,14 @@ void UFortAssetManager::StartInitialLoadingMissed()
     UFortAssetManager* const AssetManager = GEngine ? Cast<UFortAssetManager>(GEngine->AssetManager) : nullptr;
     if (!AssetManager)
     {
-        Log::Error(L"UFortAssetManager: no asset manager, so the DedicatedServer feature can't be readied");
+        UE_LOG(LogAssetManager, Error, TEXT("UFortAssetManager: no asset manager, so the DedicatedServer feature can't be readied"));
         return;
     }
     bStartedInitialLoading = true;
     const uint8_t DedicatedServer = EFortGameFeature::GetDedicatedServer();
     const uint8_t Loaded = EFortGameFeatureState::GetLoaded();
     AssetManager->SetGameFeatureState(DedicatedServer, Loaded, true);
-    Log::Info(L"UFortAssetManager: StartInitialLoading ran before Core's swap; the DedicatedServer feature ({}) is {} ({}) before UEngine::Start", DedicatedServer, EFortGameFeatureState{ Loaded }.ToString(), Loaded);
+    UE_LOG(LogAssetManager, Log, TEXT("UFortAssetManager: StartInitialLoading ran before Core's swap; the DedicatedServer feature (%u) is %s (%u) before UEngine::Start"), DedicatedServer, (EFortGameFeatureState{ Loaded }.ToString()).c_str(), Loaded);
 #endif
 }
 

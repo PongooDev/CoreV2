@@ -12,6 +12,10 @@
 #include "OnlineSubsystemMcp.h"
 
 #include <atomic>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 namespace
 {
@@ -172,7 +176,7 @@ int32_t FFortMcpConfig::AddDedicatedServerPermissionsToServices(const FOnlineSub
         }
     }
 
-    Log::Info(L"FortMcpConfig: the server's \"{}\" permission is now in {} MCP services' configs (added to: {}; already there: {})",
+    UE_LOG(LogFort, Log, TEXT("FortMcpConfig: the server's \"%s\" permission is now in %d MCP services' configs (added to: %s; already there: %s)"),
         DedicatedServerServicePermissionsName, Services.Num(), Added.IsEmpty() ? L"none" : *Added, Had.IsEmpty() ? L"none" : *Had);
     return Services.Num();
 #else
@@ -184,7 +188,7 @@ void FFortMcpConfig::AddDedicatedServerPermissionsToLoadedServices()
 {
     if (!Finder::ResolveMcpBasicAuth())
     {
-        Log::Error(L"FortMcpConfig: the MCP services can't be told apart, so the server's permission goes in only as its profile requests need it");
+        UE_LOG(LogFort, Error, TEXT("FortMcpConfig: the MCP services can't be told apart, so the server's permission goes in only as its profile requests need it"));
         return;
     }
 
@@ -198,7 +202,7 @@ void FFortMcpConfig::AddDedicatedServerPermissionsToLoadedServices()
     }
     if (!Services)
     {
-        Log::Error(L"FortMcpConfig: no MCP subsystem has started yet, so the server's permission goes in only as its profile requests need it");
+        UE_LOG(LogFort, Error, TEXT("FortMcpConfig: no MCP subsystem has started yet, so the server's permission goes in only as its profile requests need it"));
     }
 }
 

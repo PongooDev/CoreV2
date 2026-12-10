@@ -20,6 +20,9 @@
 #include "UObject/UObjectIterator.h"
 #include "Templates/Tuple.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
 
 AFortMission* AFortObjectiveBase::GetMission() const
@@ -192,7 +195,7 @@ void AFortObjectiveBase::HookVTables()
         void* const Stripped = ObjectiveVTable && Index >= 0 ? ObjectiveVTable[Index] : nullptr;
         if (!Stripped)
         {
-            Log::Error(L"Finder: {} slot not found", Name);
+            UE_LOG(LogFort, Error, TEXT("Finder: %s slot not found"), Name);
             continue;
         }
 

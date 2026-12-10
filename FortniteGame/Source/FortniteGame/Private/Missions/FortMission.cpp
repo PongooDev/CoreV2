@@ -28,6 +28,10 @@
 
 // std::vector: Finder's results, kept by rule.
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortMission)
 
 namespace
 {
@@ -114,11 +118,11 @@ static void ResolveStopEncounter(uintptr_t GetCurrentCall)
     }
     if (!bReasonLoad)
     {
-        Log::Error(L"Finder: AFortAIDirector::StopEncounter call in AFortMission::StopMissionAIEncounter not found");
+        UE_LOG(LogFortMission, Error, TEXT("Finder: AFortAIDirector::StopEncounter call in AFortMission::StopMissionAIEncounter not found"));
         return;
     }
     Natives::AFortAIDirector_StopEncounter = reinterpret_cast<decltype(Natives::AFortAIDirector_StopEncounter)>(Calls.front().second);
-    Log::Info(L"Finder: AFortAIDirector::StopEncounter +0x{:X}", Calls.front().second - Finder::ImageBase());
+    UE_LOG(LogFortMission, Log, TEXT("Finder: AFortAIDirector::StopEncounter +0x%llX"), Calls.front().second - Finder::ImageBase());
 }
 
 void AFortMission::HookCallSites()
@@ -135,7 +139,7 @@ void AFortMission::HookCallSites()
         }
         else
         {
-            Log::Error(L"Finder: AFortAIDirector::GetCurrent call in {} not found", Function ? *Function->GetName() : L"(none)");
+            UE_LOG(LogFortMission, Error, TEXT("Finder: AFortAIDirector::GetCurrent call in %s not found"), Function ? *Function->GetName() : L"(none)");
         }
     }
 
@@ -145,7 +149,7 @@ void AFortMission::HookCallSites()
     }
     else
     {
-        Log::Error(L"Finder: AFortMission::GrantRewardsByTag call in AFortObjectiveBase::GrantRewardsByTag not found");
+        UE_LOG(LogFortMission, Error, TEXT("Finder: AFortMission::GrantRewardsByTag call in AFortObjectiveBase::GrantRewardsByTag not found"));
     }
 
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
@@ -157,12 +161,12 @@ void AFortMission::HookCallSites()
     if (InitializeCall && SpawnCall)
     {
         Natives::AFortMission_InitializeActorsForMission = reinterpret_cast<decltype(Natives::AFortMission_InitializeActorsForMission)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(InitializeCall), 1, 5));
-        Log::Info(L"Finder: AFortMission::InitializeActorsForMission +0x{:X}", reinterpret_cast<uintptr_t>(Natives::AFortMission_InitializeActorsForMission) - Finder::ImageBase());
+        UE_LOG(LogFortMission, Log, TEXT("Finder: AFortMission::InitializeActorsForMission +0x%llX"), reinterpret_cast<uintptr_t>(Natives::AFortMission_InitializeActorsForMission) - Finder::ImageBase());
         Hooks::RedirectCall(L"AFortMission::SpawnAtPlacementActorsAsArray", SpawnCall, reinterpret_cast<void*>(&SpawnAtPlacementActorsAsArrayCall));
     }
     else
     {
-        Log::Error(L"Finder: AFortMission::SpawnAtPlacementActorsAsArray / InitializeActorsForMission implementation call not found");
+        UE_LOG(LogFortMission, Error, TEXT("Finder: AFortMission::SpawnAtPlacementActorsAsArray / InitializeActorsForMission implementation call not found"));
     }
 }
 
@@ -279,7 +283,7 @@ void AFortMission::GrantBadge(UFortBadgeItemDefinition* Badge, EFortRewardType R
             ++NumPlayers;
         }
     }
-    Log::Info(L"AFortMission::GrantBadge: {} {} ({}, {} MP) to {} player(s), announced", *GetName(), *Badge->GetName(), RewardType.ToString(), Badge->GetMissionPoints(), NumPlayers);
+    UE_LOG(LogFortMission, Log, TEXT("AFortMission::GrantBadge: %s %s (%s, %d MP) to %d player(s), announced"), *GetName(), *Badge->GetName(), RewardType.ToString().c_str(), Badge->GetMissionPoints(), NumPlayers);
 #endif
 }
 
@@ -469,22 +473,22 @@ void AFortMission::HookNatives()
     if (UFunction* Function = StaticFunction_GrantRewardsByTag())
     {
         Function->SetNativeFunc(&execGrantRewardsByTag);
-        Log::Info(L"Hook AFortMission::GrantRewardsByTag: native");
+        UE_LOG(LogFortMission, Log, TEXT("Hook AFortMission::GrantRewardsByTag: native"));
     }
     if (UFunction* Function = StaticFunction_GetAdditionalMissionSuccessBadges())
     {
         Function->SetNativeFunc(&execGetAdditionalMissionSuccessBadges);
-        Log::Info(L"Hook AFortMission::GetAdditionalMissionSuccessBadges: native");
+        UE_LOG(LogFortMission, Log, TEXT("Hook AFortMission::GetAdditionalMissionSuccessBadges: native"));
     }
     if (UFunction* Function = StaticFunction_GetAdditionalMissionCompletionMissionPoints())
     {
         Function->SetNativeFunc(&execGetAdditionalMissionCompletionMissionPoints);
-        Log::Info(L"Hook AFortMission::GetAdditionalMissionCompletionMissionPoints: native");
+        UE_LOG(LogFortMission, Log, TEXT("Hook AFortMission::GetAdditionalMissionCompletionMissionPoints: native"));
     }
     if (UFunction* Function = StaticFunction_BlueprintCustomHandleMissionEvent())
     {
         Function->SetNativeFunc(&execBlueprintCustomHandleMissionEvent);
-        Log::Info(L"Hook AFortMission::BlueprintCustomHandleMissionEvent: native");
+        UE_LOG(LogFortMission, Log, TEXT("Hook AFortMission::BlueprintCustomHandleMissionEvent: native"));
     }
 }
 
@@ -534,7 +538,7 @@ void AFortMission::HookAddOrRemoveTimerTime()
     {
         if (Original)
         {
-            Log::Info(L"Finder: AFortMission::AddOrRemoveTimerTime_Implementation (slot 0x{:X}) isn't stripped in this build", Index);
+            UE_LOG(LogFortMission, Log, TEXT("Finder: AFortMission::AddOrRemoveTimerTime_Implementation (slot 0x%X) isn't stripped in this build"), Index);
         }
         return;
     }
@@ -641,6 +645,6 @@ void AFortMission_RiftSpawners::HookNatives()
         return;
     }
     Function->SetNativeFunc(&execHandleAISpawned);
-    Log::Info(L"Finder: AFortMission_RiftSpawners::HandleAISpawned is stripped, restored");
+    UE_LOG(LogFortMission, Log, TEXT("Finder: AFortMission_RiftSpawners::HandleAISpawned is stripped, restored"));
 #endif
 }

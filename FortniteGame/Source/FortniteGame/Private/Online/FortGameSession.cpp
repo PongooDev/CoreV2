@@ -10,6 +10,10 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "Templates/UnrealTemplate.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogOnlineGame, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogOnlineGame)
 
 namespace
 {
@@ -51,7 +55,7 @@ void AFortGameSession::HookVTables()
         }
         if (VerifyAuthOriginalCount >= static_cast<int32_t>(UE_ARRAY_COUNT(VerifyAuthOriginals)))
         {
-            Log::Warning(L"AFortGameSession::OnVerifyAuthComplete: more game session classes than expected");
+            UE_LOG(LogOnlineGame, Warning, TEXT("AFortGameSession::OnVerifyAuthComplete: more game session classes than expected"));
             break;
         }
         FVerifyAuthOriginal& Entry = VerifyAuthOriginals[VerifyAuthOriginalCount];
@@ -110,11 +114,11 @@ void AFortGameSession::AllowFriendsToJoin()
         if (BeaconHost)
         {
             BeaconHost->PauseBeaconRequests(false);
-            Log::Info(L"Creative: the game session's beacon host {} takes reservation requests again", BeaconHost->GetName().ToStdString());
+            UE_LOG(LogOnlineGame, Log, TEXT("Creative: the game session's beacon host %s takes reservation requests again"), *BeaconHost->GetName());
         }
         else
         {
-            Log::Warning(L"Creative: the game session's beacon host wasn't found ({} beacon hosts), so friends can't join through the reservation beacon", Hosts.Num());
+            UE_LOG(LogOnlineGame, Warning, TEXT("Creative: the game session's beacon host wasn't found (%d beacon hosts), so friends can't join through the reservation beacon"), Hosts.Num());
         }
     }
 
@@ -137,7 +141,7 @@ void AFortGameSession::AllowFriendsToJoin()
         SessionSettings[0x11] = 1;
     }
     UpdateSessionJoinability(SessionName, Settings.bPublicSearchable, true, true, false);
-    Log::Info(L"Creative: the game session is open to the players' friends again (invites, join via presence{})", SessionSettings ? L" and join in progress" : L"; join in progress stays off, no session settings");
+    UE_LOG(LogOnlineGame, Log, TEXT("Creative: the game session is open to the players' friends again (invites, join via presence%s)"), SessionSettings ? L" and join in progress" : L"; join in progress stays off, no session settings");
 #endif
 }
 

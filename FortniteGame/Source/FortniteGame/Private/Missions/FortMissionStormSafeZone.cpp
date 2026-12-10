@@ -10,6 +10,9 @@
 #include "Pawns/FortPlayerPawn.h"
 #include "UObject/Class.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortMission)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortStormShield, Log, All);
 
 void AFortMissionStormSafeZone::SetSafeZoneRadius(const float InRadius)
@@ -94,9 +97,9 @@ void AFortMissionStormSafeZone::HookNatives()
     uint8_t* NativeCall = Finder::ImplementationCall(Function);
     if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
     {
-        Log::Info(L"Finder: AFortMissionStormSafeZone::SetSafeZoneRadius is native in this build");
+        UE_LOG(LogFortMission, Log, TEXT("Finder: AFortMissionStormSafeZone::SetSafeZoneRadius is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execSetSafeZoneRadius);
-    Log::Info(L"Hook AFortMissionStormSafeZone::SetSafeZoneRadius: native");
+    UE_LOG(LogFortMission, Log, TEXT("Hook AFortMissionStormSafeZone::SetSafeZoneRadius: native"));
 }

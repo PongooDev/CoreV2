@@ -26,6 +26,9 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortAIDirector, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
 
@@ -388,7 +391,7 @@ void UFortMissionLibrary::HookNatives()
     if (UFunction* Function = StaticFunction_SpawnAndCollectPlayerPickups())
     {
         Function->SetNativeFunc(&execSpawnAndCollectPlayerPickups);
-        Log::Info(L"Hook UFortMissionLibrary::SpawnAndCollectPlayerPickups: native");
+        UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::SpawnAndCollectPlayerPickups: native"));
     }
     // GiveMissionRewardsToPlayer's roll went with the rest of the loot code where the build's PickLootDrops is cut (1.2
     // on): 7.10's (0x10DC270, from its exec 0x162C210) only formats the reward's title and description texts and gives
@@ -397,22 +400,22 @@ void UFortMissionLibrary::HookNatives()
     if (UFunction* Function = FindStaticFunction_GiveMissionRewardsToPlayer(); Function && Finder::StringRefs(L"UFortLootPackage::PickLootDrops").empty())
     {
         Function->SetNativeFunc(&execGiveMissionRewardsToPlayer);
-        Log::Info(L"Hook UFortMissionLibrary::GiveMissionRewardsToPlayer: native");
+        UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::GiveMissionRewardsToPlayer: native"));
     }
     if (UFunction* Function = StaticFunction_GiveMissionRewardsToPlayerAsPickups())
     {
         Function->SetNativeFunc(&execGiveMissionRewardsToPlayerAsPickups);
-        Log::Info(L"Hook UFortMissionLibrary::GiveMissionRewardsToPlayerAsPickups: native");
+        UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::GiveMissionRewardsToPlayerAsPickups: native"));
     }
     if (UFunction* Function = StaticFunction_SpawnMissionItemPickupInWorld())
     {
         Function->SetNativeFunc(&execSpawnMissionItemPickupInWorld);
-        Log::Info(L"Hook UFortMissionLibrary::SpawnMissionItemPickupInWorld: native");
+        UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::SpawnMissionItemPickupInWorld: native"));
     }
     if (UFunction* Function = StaticFunction_StopAIEncounter())
     {
         Function->SetNativeFunc(&execStopAIEncounter);
-        Log::Info(L"Hook UFortMissionLibrary::StopAIEncounter: native");
+        UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::StopAIEncounter: native"));
     }
 
     ClientGivePlayerLocalAccountItemFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerController:ClientGivePlayerLocalAccountItem");
@@ -420,7 +423,7 @@ void UFortMissionLibrary::HookNatives()
     UObject* PlayerControllerDefault = LocalAccountItemIndex >= 0 ? AFortPlayerController::StaticClass()->GetDefaultObject(false) : nullptr;
     if (!PlayerControllerDefault)
     {
-        Log::Error(L"Finder: AFortPlayerController::ClientGivePlayerLocalAccountItem_Implementation slot not found");
+        UE_LOG(LogFort, Error, TEXT("Finder: AFortPlayerController::ClientGivePlayerLocalAccountItem_Implementation slot not found"));
         return;
     }
     ClientGivePlayerLocalAccountItem_Implementation = reinterpret_cast<decltype(ClientGivePlayerLocalAccountItem_Implementation)>((*reinterpret_cast<void***>(PlayerControllerDefault))[LocalAccountItemIndex]);
@@ -428,6 +431,6 @@ void UFortMissionLibrary::HookNatives()
     if (UFunction* Function = StaticFunction_GiveMissionSchematicItemDirectlyToPlayer())
     {
         Function->SetNativeFunc(&execGiveMissionSchematicItemDirectlyToPlayer);
-        Log::Info(L"Hook UFortMissionLibrary::GiveMissionSchematicItemDirectlyToPlayer: native");
+        UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::GiveMissionSchematicItemDirectlyToPlayer: native"));
     }
 }

@@ -18,6 +18,9 @@
 #include "Templates/Casts.h"
 #include "UObject/WeakObjectPtr.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerStartupController, Log, All);
 
 // NumPlayersReady (21.40's int after DestroyImmediately; 11.20 +0x23C), which the build doesn't reflect: read from
@@ -51,7 +54,7 @@ static uintptr_t FindOnAllPlayersLoadedIn()
     const uintptr_t End = Finder::FunctionEnd(Found);
     if (End - Found > 0x80 || Finder::DirectCalls(Found, End).size() != 1)
     {
-        Log::Info(L"Hook AFortPlayerStartupController::OnAllPlayersLoadedIn: the build has its body (0x{:X}), kept", Found);
+        UE_LOG(LogFort, Log, TEXT("Hook AFortPlayerStartupController::OnAllPlayersLoadedIn: the build has its body (0x%llX), kept"), Found);
         return 0;
     }
     return Found;
@@ -98,10 +101,10 @@ void AFortPlayerStartupController::HookNatives()
     if (NumPlayersReadyOffset <= 0 || NumPlayersReadyOffset >= static_cast<int32_t>(StaticClass()->GetStructureSize()))
     {
         NumPlayersReadyOffset = 0;
-        Log::Error(L"Finder: AFortPlayerStartupController::NumPlayersReady not found in GetNumPlayersCurrentlyReady");
+        UE_LOG(LogFort, Error, TEXT("Finder: AFortPlayerStartupController::NumPlayersReady not found in GetNumPlayersCurrentlyReady"));
         return;
     }
-    Log::Info(L"Finder: AFortPlayerStartupController::NumPlayersReady +0x{:X}", NumPlayersReadyOffset);
+    UE_LOG(LogFort, Log, TEXT("Finder: AFortPlayerStartupController::NumPlayersReady +0x%X"), NumPlayersReadyOffset);
 
     // Both share the build's empty exec with other functions: each gets a native of its own.
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
@@ -116,7 +119,7 @@ void AFortPlayerStartupController::HookNatives()
     {
         Function->SetNativeFunc(&execGetNumPlayersStillWaitingFor);
     }
-    Log::Info(L"Hook AFortPlayerStartupController::GetNumPlayersExpected, GetNumPlayersStillWaitingFor: native");
+    UE_LOG(LogFort, Log, TEXT("Hook AFortPlayerStartupController::GetNumPlayersExpected, GetNumPlayersStillWaitingFor: native"));
 }
 
 bool AFortPlayerStartupController::IsRestored()

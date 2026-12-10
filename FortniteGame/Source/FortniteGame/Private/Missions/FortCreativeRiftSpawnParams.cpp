@@ -3,6 +3,10 @@
 #include "Finder.h"
 #include "Log.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortMission)
 
 static void (*SetParamsWithResume)(UFortCreativeRiftSpawnParams*, ABuildingRift*, FFortEncounterSettings*, bool) = nullptr;
 
@@ -32,7 +36,7 @@ bool UFortCreativeRiftSpawnParams::ResolveSetParams(uintptr_t BeginPlay)
                                      0x44, 0x88, 0x49, static_cast<uint8_t>(Resume), 0xC3 }))
         {
             SetParamsWithResume = reinterpret_cast<decltype(SetParamsWithResume)>(Target);
-            Log::Info(L"Finder: UFortCreativeRiftSpawnParams::SetParams with bResumeRift +0x{:X}", Target - Finder::ImageBase());
+            UE_LOG(LogFortMission, Log, TEXT("Finder: UFortCreativeRiftSpawnParams::SetParams with bResumeRift +0x%llX"), Target - Finder::ImageBase());
             return true;
         }
     }

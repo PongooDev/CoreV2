@@ -48,6 +48,9 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortWorld, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortLootQuota, Log, All);
 
@@ -207,11 +210,11 @@ static void LogMissionAlert(AFortWorldManager* WorldManager)
     const UArrayProperty* RewardsProperty = static_cast<const UArrayProperty*>(FindMember(GameStateClass, L"MissionAlertRewards", CASTCLASS_UArrayProperty));
     const int32_t GameStateRewards = RewardsProperty ? RewardsProperty->ContainerPtrToValuePtr<FScriptArray>(GameState)->Num() : -1;
 
-    Log::Info(L"Mission alert: {}, modifiers: {} registered, rewards: {} (record: {} modifier items [{}], {} reward items)", Category.IsEmpty() ? L"none" : *Category, Registered.IsEmpty() ? L"none" : *Registered,
+    UE_LOG(LogFort, Log, TEXT("Mission alert: %s, modifiers: %s registered, rewards: %d (record: %d modifier items [%s], %d reward items)"), Category.IsEmpty() ? L"none" : *Category, Registered.IsEmpty() ? L"none" : *Registered,
         GameStateRewards, Modifiers.Num(), Expected.IsEmpty() ? L"none" : *Expected, Rewards.Num());
     if (Active.Num() < ExpectedModifiers || (GameStateRewards >= 0 && GameStateRewards < Rewards.Num()))
     {
-        Log::Warning(L"Mission alert: the game state has {} of the record's {} gameplay modifiers and {} of its {} alert rewards", Active.Num(), ExpectedModifiers, GameStateRewards, Rewards.Num());
+        UE_LOG(LogFort, Warning, TEXT("Mission alert: the game state has %d of the record's %d gameplay modifiers and %d of its %d alert rewards"), Active.Num(), ExpectedModifiers, GameStateRewards, Rewards.Num());
     }
 }
 namespace
@@ -1118,7 +1121,7 @@ bool AFortWorldManager::AddEarnedItemCache(AFortPlayerController* PlayerControll
     }
     TArray<UFortItemCacheItemDefinition*>& PlayerCaches = EarnedItemCaches[Index].EarnedItemCaches;
     PlayerCaches.Add(ItemCache);
-    Log::Info(L"Item cache: {} earned {} ({} this mission)", *PlayerController->GetName(), *ItemCache->GetName(), PlayerCaches.Num());
+    UE_LOG(LogFort, Log, TEXT("Item cache: %s earned %s (%d this mission)"), *PlayerController->GetName(), *ItemCache->GetName(), PlayerCaches.Num());
     return true;
 #else
     return false;
@@ -1173,14 +1176,14 @@ void AFortWorldManager::HookCallSites()
     // hash table lock isn't made yet (#311).
     if (HasEarnedItemCaches())
     {
-        Log::Info(L"Item caches: picked-up caches are kept in UnsavedPlayerEarnedItemCaches (+0x{:X}) for EndPrimaryMission's EarnedItemCaches", Member_UnsavedPlayerEarnedItemCaches.GetOffsetChecked());
+        UE_LOG(LogFort, Log, TEXT("Item caches: picked-up caches are kept in UnsavedPlayerEarnedItemCaches (+0x%X) for EndPrimaryMission's EarnedItemCaches"), Member_UnsavedPlayerEarnedItemCaches.GetOffsetChecked());
     }
 
     // 7.40 (CL-5046157) keeps the quickbars on the client only (AFortQuickBars is an AFortClientOnlyActor): the server's
     // change handler is gone, and the player record no longer holds quickbars.
     if (!AFortPlayerController::HasQuickBars())
     {
-        Log::Info(L"Finder: no server quickbars in this build, so no AFortQuickBars change handler to redirect");
+        UE_LOG(LogFort, Log, TEXT("Finder: no server quickbars in this build, so no AFortQuickBars change handler to redirect"));
     }
     else if (uint8_t* Call = Finder::QuickBarChangedWorldManagerCall())
     {
@@ -1213,7 +1216,7 @@ void AFortWorldManager::HookCallSites()
     // build, so there is no SpawnExplorationActors to give its placement finder back to.
     if (!Member_ExplorationActorDistanceRangeMin.IsAvailable() || !Member_ExplorationActorDistanceRangeMax.IsAvailable())
     {
-        Log::Info(L"AFortWorldManager::SpawnExplorationActors: this build's world manager has no exploration actors");
+        UE_LOG(LogFort, Log, TEXT("AFortWorldManager::SpawnExplorationActors: this build's world manager has no exploration actors"));
         return;
     }
 
@@ -1244,7 +1247,7 @@ void AFortWorldManager::HookWorldLoot()
         bTileQuotasFilled = LootSites.TileQuotaCall && Hooks::RedirectCall(L"FFortLootQuotaData::GetLootQuotasForCategory (tiles)", LootSites.TileQuotaCall, reinterpret_cast<void*>(&GetLootQuotasForCategoryCall));
         if (!bTileQuotasFilled)
         {
-            Log::Error(L"Finder: the tile loot quota call was not found; the tile loot distribution stays off");
+            UE_LOG(LogFort, Error, TEXT("Finder: the tile loot quota call was not found; the tile loot distribution stays off"));
         }
     }
 

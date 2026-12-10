@@ -205,6 +205,9 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\Char.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\Function.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\ValueOrError.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\IntegerSequence.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\Tuple.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\UniquePtr.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\Sorting.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\TypeHash.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\UnrealTemplate.h" />

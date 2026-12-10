@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/Set.h"
+#include "Templates/UnrealTemplate.h"
 
 template <typename KeyType, typename ValueType>
 struct TPair
@@ -98,6 +99,13 @@ public:
     ValueType& Add(const KeyType& InKey, const ValueType& InValue)
     {
         const FSetElementId PairId = Pairs.Emplace(ElementType{ InKey, InValue });
+        return Pairs[PairId].Value;
+    }
+
+    // Epic's Add(const KeyType&, ValueType&&): the value moved in (a TUniquePtr's).
+    ValueType& Add(const KeyType& InKey, ValueType&& InValue)
+    {
+        const FSetElementId PairId = Pairs.Emplace(ElementType{ InKey, MoveTemp(InValue) });
         return Pairs[PairId].Value;
     }
 

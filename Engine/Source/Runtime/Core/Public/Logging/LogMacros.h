@@ -2,6 +2,7 @@
 
 #include "Misc/AssertionMacros.h"
 #include "Logging/LogCategory.h"
+#include "Misc/FormatStringSan.h"
 
 struct FMsg
 {
@@ -67,11 +68,12 @@ struct FMsg
     { \
         static_assert(IS_TCHAR_ARRAY(Format), "Formatting string must be a TCHAR array."); \
         static_assert((ELogVerbosity::Verbosity & ELogVerbosity::VerbosityMask) < ELogVerbosity::NumVerbosity && ELogVerbosity::Verbosity > 0, "Verbosity must be constant and in range."); \
+        UE_VALIDATE_FORMAT_STRING(Format, ##__VA_ARGS__); \
         if constexpr ((ELogVerbosity::Verbosity & ELogVerbosity::VerbosityMask) <= ELogVerbosity::COMPILED_IN_MINIMUM_VERBOSITY && (ELogVerbosity::Warning & ELogVerbosity::VerbosityMask) <= FLogCategory##CategoryName::CompileTimeVerbosity) \
         { \
             if constexpr ((ELogVerbosity::Verbosity & ELogVerbosity::VerbosityMask) <= ELogVerbosity::Log && (ELogVerbosity::Verbosity & ELogVerbosity::VerbosityMask) <= FLogCategory##CategoryName::CoreLogVerbosity) \
             { \
-                CategoryName.WriteToCoreLog(ELogVerbosity::Verbosity, Format, ##__VA_ARGS__); \
+                CategoryName.WriteToCoreLog(bCoreLogEventTag<FLogCategory##CategoryName>, ELogVerbosity::Verbosity, Format, ##__VA_ARGS__); \
             } \
             UE_LOG_EXPAND_IS_FATAL(Verbosity, , if (!CategoryName.IsSuppressed(ELogVerbosity::Verbosity))) \
             { \
@@ -90,13 +92,14 @@ struct FMsg
     { \
         static_assert(IS_TCHAR_ARRAY(Format), "Formatting string must be a TCHAR array."); \
         static_assert((ELogVerbosity::Verbosity & ELogVerbosity::VerbosityMask) < ELogVerbosity::NumVerbosity && ELogVerbosity::Verbosity > 0, "Verbosity must be constant and in range."); \
+        UE_VALIDATE_FORMAT_STRING(Format, ##__VA_ARGS__); \
         if constexpr ((ELogVerbosity::Verbosity & ELogVerbosity::VerbosityMask) <= ELogVerbosity::COMPILED_IN_MINIMUM_VERBOSITY && (ELogVerbosity::Warning & ELogVerbosity::VerbosityMask) <= FLogCategory##CategoryName::CompileTimeVerbosity) \
         { \
             if constexpr ((ELogVerbosity::Verbosity & ELogVerbosity::VerbosityMask) <= ELogVerbosity::Log && (ELogVerbosity::Verbosity & ELogVerbosity::VerbosityMask) <= FLogCategory##CategoryName::CoreLogVerbosity) \
             { \
                 if (Condition) \
                 { \
-                    CategoryName.WriteToCoreLog(ELogVerbosity::Verbosity, Format, ##__VA_ARGS__); \
+                    CategoryName.WriteToCoreLog(bCoreLogEventTag<FLogCategory##CategoryName>, ELogVerbosity::Verbosity, Format, ##__VA_ARGS__); \
                 } \
             } \
             UE_LOG_EXPAND_IS_FATAL(Verbosity, , if (!CategoryName.IsSuppressed(ELogVerbosity::Verbosity))) \
@@ -123,14 +126,35 @@ struct FMsg
 
     #define DEFINE_LOG_CATEGORY(CategoryName) constinit FLogCategory##CategoryName CategoryName;
 
+    // The category's type is the file's own (anonymous namespace), so one file can write a category's lines to Core's
+    // log without the event tag (CORE_LOG_WITHOUT_EVENT_TAG) while another file's category of the same name keeps it.
     #define DEFINE_LOG_CATEGORY_STATIC(CategoryName, DefaultVerbosity, CompileTimeVerbosity) \
+        namespace \
+        { \
+            struct FLogCategory##CategoryName : public FLogCategory<ELogVerbosity::DefaultVerbosity, ELogVerbosity::CompileTimeVerbosity> \
+            { \
+                constexpr FLogCategory##CategoryName() : FLogCategory(TEXT(#CategoryName)) {} \
+            }; \
+        } \
+        static constinit FLogCategory##CategoryName CategoryName;
+
+    #define DECLARE_LOG_CATEGORY_CLASS(CategoryName, DefaultVerbosity, CompileTimeVerbosity) \
         static constinit struct FLogCategory##CategoryName : public FLogCategory<ELogVerbosity::DefaultVerbosity, ELogVerbosity::CompileTimeVerbosity> \
         { \
             constexpr FLogCategory##CategoryName() : FLogCategory(TEXT(#CategoryName)) {} \
         } CategoryName;
 
-    #define DECLARE_LOG_CATEGORY_CLASS(CategoryName, DefaultVerbosity, CompileTimeVerbosity) \
-        DEFINE_LOG_CATEGORY_STATIC(CategoryName, DefaultVerbosity, CompileTimeVerbosity)
-
     #define DEFINE_LOG_CATEGORY_CLASS(Class, CategoryName) Class::FLogCategory##CategoryName Class::CategoryName;
 #endif
+
+// Core's log (Server_log_<pid>.txt) writes a UE_LOG line as "<Category>: <text>", the event tag Epic's log file has.
+// Core's gameplay lines that were Log::Info/Warning/Error before Area BS (2026-12-10) carry their own "Topic: " in the
+// text and are grepped by the launcher, the core MCP and the HANDOFF checks as they were, so their files' categories
+// are written without the tag: CORE_LOG_WITHOUT_EVENT_TAG(LogX) after the category's DEFINE_LOG_CATEGORY_STATIC. The
+// engine's own log (FMsg::Logf_Internal) always has the tag.
+template <typename CategoryType>
+inline constexpr bool bCoreLogEventTag = true;
+
+#define CORE_LOG_WITHOUT_EVENT_TAG(CategoryName) \
+    template <> \
+    inline constexpr bool bCoreLogEventTag<FLogCategory##CategoryName> = false;

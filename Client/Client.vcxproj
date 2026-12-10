@@ -182,6 +182,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Internationalization\TextLocalizationManager.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Logging\LogCategory.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Logging\LogMacros.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\FormatStringSan.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Logging\LogVerbosity.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Math\Box.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Math\Matrix.h" />

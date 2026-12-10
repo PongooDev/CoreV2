@@ -6,6 +6,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <string>
 
 const FLogCategoryBase* FLogCategoryBinding::Get() const
 {
@@ -43,20 +44,29 @@ const FLogCategoryBase* FLogCategoryBinding::Get() const
     return Category;
 }
 
-void FLogCategoryBinding::WriteToCoreLog(ELogVerbosity::Type Verbosity, const wchar_t* Format, ...) const
+void FLogCategoryBinding::WriteToCoreLog(bool bEventTag, ELogVerbosity::Type Verbosity, const wchar_t* Format, ...) const
 {
     if ((Verbosity & ELogVerbosity::VerbosityMask) > DefaultVerbosity)
     {
         return;
     }
 
-    wchar_t Message[2048] = {};
+    // std::wstring, not FString: a line can be written before the engine's GMalloc exists (1.1-1.9 start Core first).
+    // Sized to the line, as some are longer than 2048 characters (10.40's loot lines, up to 4312).
     va_list Args;
     va_start(Args, Format);
-    _vsnwprintf_s(Message, _TRUNCATE, Format, Args);
+    va_list Measure;
+    va_copy(Measure, Args);
+    const int Length = _vscwprintf(Format, Measure);
+    va_end(Measure);
+    std::wstring Message(Length > 0 ? static_cast<size_t>(Length) : 0, L'\0');
+    if (Length > 0)
+    {
+        _vsnwprintf_s(Message.data(), Message.size() + 1, _TRUNCATE, Format, Args);
+    }
     va_end(Args);
 
     const ELogVerbosity::Type Level = static_cast<ELogVerbosity::Type>(Verbosity & ELogVerbosity::VerbosityMask);
     const ELogLevel CoreLevel = Level <= ELogVerbosity::Error ? ELogLevel::Error : Level == ELogVerbosity::Warning ? ELogLevel::Warning : ELogLevel::Info;
-    Log::Write(CoreLevel, std::format(L"{}: {}", CategoryName, Message));
+    Log::Write(CoreLevel, bEventTag ? std::format(L"{}: {}", CategoryName, Message) : Message);
 }

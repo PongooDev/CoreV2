@@ -39,7 +39,8 @@ public:
     }
 
     const FLogCategoryBase* Get() const;
-    void WriteToCoreLog(ELogVerbosity::Type Verbosity, const wchar_t* Format, ...) const;
+    // bEventTag: whether the line starts with "<Category>: " (see bCoreLogEventTag in LogMacros.h).
+    void WriteToCoreLog(bool bEventTag, ELogVerbosity::Type Verbosity, const wchar_t* Format, ...) const;
 
 private:
     const wchar_t* CategoryName;

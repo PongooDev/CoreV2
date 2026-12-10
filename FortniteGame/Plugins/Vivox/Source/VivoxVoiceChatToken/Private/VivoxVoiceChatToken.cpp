@@ -223,6 +223,14 @@ FString FVivoxVoiceChatChannelToken::GenerateClientJoinToken(const FString& Play
     return Token;
 }
 
+void FVivoxVoiceChatChannelToken::GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, FOnVoiceChatTokenComplete OnComplete)
+{
+    // Signed here and now, so OnComplete runs before the call returns; the game's instance holds its player controller
+    // weakly and sends the token to it.
+    const FString Token = GenerateClientJoinToken(PlayerName, ChannelName, ChannelType, TOptional<FVoiceChatChannel3dProperties>());
+    OnComplete.ExecuteIfBound(Token, Token.IsEmpty() ? FString(TEXT("Token signing failed")) : FString());
+}
+
 void FVivoxVoiceChatTokenModule::StartupModule()
 {
 #if WITH_SERVER_CODE

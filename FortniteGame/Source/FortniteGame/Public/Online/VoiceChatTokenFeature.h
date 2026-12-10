@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/UnrealString.h"
+#include "Delegates/Delegate.h"
 #include "Features/IModularFeature.h"
 #include "Misc/Optional.h"
 #include "Natives.h"
@@ -61,11 +62,16 @@ struct FVoiceChatChannel3dProperties
     float Rolloff = 1.0f;
 };
 
+// 21.40's TDelegate<void(const FString&, const FString&)> of the asynchronous token calls: the token, then the error
+// (empty on success). The typedef's name is Core's; the PDB has only the delegate's type.
+using FOnVoiceChatTokenComplete = TBaseDelegate<void, const FString&, const FString&>;
+
 // The same feature as 8.20 to 8.40 (UE 4.23, the VoiceChat/VivoxVoiceChat plugins) lay it out: the client asks the
 // backend for its own login token (POST .../voice/{accountId}/createLoginToken), so the server only signs join tokens.
 // AFortGameModeZone's answer to ServerVoiceChatRequestJoinToken (8.30 0x12354D0, 8.20 0x117BE00, the same 0x422-byte
 // body on 8.40) calls slot 1 as GenerateClientJoinToken(account id, channel, NonPositional, unset 3D properties) and
-// sends the FString it returns with ClientVoiceChatSendJoinToken. 21.40 keeps the slot order with delegates added.
+// sends the FString it returns with ClientVoiceChatSendJoinToken. 21.40 keeps the slot order with delegates added, and a
+// third slot that 12.x's server calls instead (below).
 // From 10.00 (CL-7704164 0x1586B30; 10.40 0x15B8B20, 11.01 0x16EAB90, 11.10 the call at 0x170FD3F) the feature's name is
 // "VivoxVoiceChatToken"; the call is the same, for "s-" + the channel (as 9.21 to 9.41 already ask).
 class IVoiceChatTokenFeatureWithChannelType : public IModularFeature
@@ -78,5 +84,16 @@ public:
     }
 
     virtual FString GenerateClientLoginToken(const FString& PlayerName) = 0;
+
+    // 12.x's join (slot 2; 21.40 keeps it there, after the 3D overload): asynchronous, the answer through
+    // OnComplete(Token, Error). The join's answer (12.30 0x1DC1DE0, image-base relative; 12.10 the call
+    // returning to 0x1D31B35) calls it as (account id, "s-" + channel, NonPositional, OnComplete), and OnComplete's
+    // instance sends ClientVoiceChatSendJoinToken(Token not empty, Error, Token) (12.30 0x1DAF7B0). The caller hands
+    // OnComplete over by value and doesn't destroy it after the call (MSVC's callee-destroyed by-value argument). Earlier
+    // builds never call this slot, so adding it changes nothing there; on 12.10 the game read Core's two-slot vtable's
+    // slot 2 and called the next vtable's RTTI locator. 12.x's slots 0 and 1 take delegates too, but its server calls only
+    // this one (the only lookup of the feature), so they keep 8.20 to 11.x's synchronous form.
+    // Declared before the 3D overload: MSVC lays a group of overloaded virtuals out in reverse order of declaration.
+    virtual void GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, FOnVoiceChatTokenComplete OnComplete) = 0;
     virtual FString GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, const TOptional<FVoiceChatChannel3dProperties>& Channel3dProperties) = 0;
 };

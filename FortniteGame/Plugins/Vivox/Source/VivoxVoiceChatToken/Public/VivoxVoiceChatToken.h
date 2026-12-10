@@ -54,6 +54,7 @@ public:
     FVivoxVoiceChatChannelToken(const FString& InIssuer, const FString& InDomain, const FString& InKey, int32_t InTokenLifetimeSeconds);
 
     virtual FString GenerateClientLoginToken(const FString& PlayerName) override;
+    virtual void GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, FOnVoiceChatTokenComplete OnComplete) override;
     virtual FString GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, const TOptional<FVoiceChatChannel3dProperties>& Channel3dProperties) override;
 
 private:

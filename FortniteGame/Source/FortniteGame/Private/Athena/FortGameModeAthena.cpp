@@ -849,7 +849,7 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
         ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(NewPlayer)) : nullptr;
     if (UFortControllerComponent_MapDiscoverability* Discoverability = SpawningController ? SpawningController->DiscoverabilityComponent : nullptr)
     {
-        Log::Info(L"Map discovery: {} gets a pawn with {}", *NewPlayer->GetName(), Discoverability->DescribeDiscoveredData());
+        Log::Info(L"Map discovery: {} gets a pawn with {}", *NewPlayer->GetName(), *Discoverability->DescribeDiscoveredData());
     }
     // A player who gets a pawn here is back in play (RespawnPlayerAfterDeath's restart, or a warmup one): the spectating
     // their death started ends with it (#426).

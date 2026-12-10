@@ -6,6 +6,7 @@
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+#include "Templates/UnrealTemplate.h"
 
 // The MCP commands are found, not required: a build without one has the caller report it, where a missing function
 // stopped the server at the end of every mission (#279).
@@ -37,7 +38,7 @@ bool UFortMcpProfileCampaign::EndPrimaryMission(FScriptArray& Advance, const FSt
     }
 
     // The parameters are destroyed with the command, so the progress moves in and the badges are copied.
-    std::swap(*AdvanceParameter, Advance);
+    Swap(*AdvanceParameter, Advance);
     for (int32_t Index = 0; Index < EarnedBadgeData.Num(); ++Index)
     {
         FFortQuestEarnedBadgeData::StaticStruct()->CopyScriptStruct(&BadgesParameter->AddDefaulted(), &EarnedBadgeData[Index]);
@@ -80,7 +81,7 @@ bool UFortMcpProfileCampaign::EndMatch(TStructArray<FAccountIdAndMatchEndData>& 
     }
 
     // The parameters are destroyed with the command, so the players' entries move in.
-    std::swap(*PlayersParameter, static_cast<FScriptArray&>(PlayersAndMatchEndData));
+    Swap(*PlayersParameter, static_cast<FScriptArray&>(PlayersAndMatchEndData));
     Params.Set(L"MatchmakingSessionId", MatchmakingSessionId);
     Params.Set(L"MissionName", MissionName);
     Params.Set(L"MissionStatus", MissionStatus);
@@ -100,7 +101,7 @@ FFortSavedModeLoadout UFortMcpProfileCampaign::GetModeLoadout(FString LoadoutNam
     FFortSavedModeLoadout ModeLoadout;
     if (Natives::UFortMcpProfileCampaign_GetModeLoadout)
     {
-        Natives::UFortMcpProfileCampaign_GetModeLoadout(this, &ModeLoadout, std::move(LoadoutName));
+        Natives::UFortMcpProfileCampaign_GetModeLoadout(this, &ModeLoadout, MoveTemp(LoadoutName));
     }
     return ModeLoadout;
 }

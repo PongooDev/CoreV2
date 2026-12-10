@@ -17,7 +17,6 @@
 #include "Player/FortPlayerController.h"
 
 #include <cmath>
-#include <vector>
 
 bool AFortAthenaMutator::HasOnPostEarnedKill()
 {
@@ -390,9 +389,9 @@ void AFortAthenaMutator_ItemDropOnDeath::DropBotItemsOnDeath(AFortPawn* DeadPawn
     // MaxResourceTypeDrops; every other entry.
     const int32_t MaxAmmoTypes = static_cast<int32_t>(MaxAmmoTypeDrops.GetValueAtLevel(0.0f));
     const int32_t MaxResourceTypes = static_cast<int32_t>(MaxResourceTypeDrops.GetValueAtLevel(0.0f));
-    std::vector<const FItemsToDropOnDeath*> AmmoEntries;
-    std::vector<const FItemsToDropOnDeath*> ResourceEntries;
-    std::vector<const FItemsToDropOnDeath*> Picked;
+    TArray<const FItemsToDropOnDeath*> AmmoEntries;
+    TArray<const FItemsToDropOnDeath*> ResourceEntries;
+    TArray<const FItemsToDropOnDeath*> Picked;
     const TStructArray<FItemsToDropOnDeath>& Entries = ItemsToDrop;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
@@ -401,24 +400,24 @@ void AFortAthenaMutator_ItemDropOnDeath::DropBotItemsOnDeath(AFortPawn* DeadPawn
         const uint8_t ItemType = ItemDefinition ? static_cast<uint8_t>(ItemDefinition->ItemType) : Reflection::InvalidEnumValue;
         if (ItemType != Reflection::InvalidEnumValue && ItemType == EFortItemType::GetAmmo())
         {
-            AmmoEntries.push_back(&Entry);
+            AmmoEntries.Add(&Entry);
         }
         else if (ItemType != Reflection::InvalidEnumValue && ItemType == EFortItemType::GetWorldResource())
         {
-            ResourceEntries.push_back(&Entry);
+            ResourceEntries.Add(&Entry);
         }
         else
         {
-            Picked.push_back(&Entry);
+            Picked.Add(&Entry);
         }
     }
-    const auto PickAtRandom = [&Picked](std::vector<const FItemsToDropOnDeath*>& From, int32_t Max)
+    const auto PickAtRandom = [&Picked](TArray<const FItemsToDropOnDeath*>& From, int32_t Max)
     {
-        for (int32_t Count = 0; Count < Max && !From.empty(); ++Count)
+        for (int32_t Count = 0; Count < Max && From.Num() > 0; ++Count)
         {
-            const size_t Index = static_cast<size_t>(FMath::Rand()) % From.size();
-            Picked.push_back(From[Index]);
-            From.erase(From.begin() + static_cast<ptrdiff_t>(Index));
+            const int32_t Index = FMath::Rand() % From.Num();
+            Picked.Add(From[Index]);
+            From.RemoveAt(Index);
         }
     };
     PickAtRandom(AmmoEntries, MaxAmmoTypes);

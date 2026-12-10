@@ -44,7 +44,8 @@ void UFortGameInstance::Hook()
     }
 
     // The function that names the chatroom, then the function the piece holding the name jumps back into. std::vector
-    // here: Finder's results and the scan over them, kept by rule.
+    // here: Finder's results and the scan over them, kept by rule, and Hook() runs from Boot before the engine exists on
+    // 1.1 to 1.9 (no GMalloc yet for TArray).
     std::vector<uintptr_t> Candidates;
     // 6.10 (CL-4480234): the packer put the piece inside another function's .pdata range (lea at 0x89C097, in 0x89BE20's
     // 0x89BE20-0x89C129), and that function is a virtual three vtable slots hold, so the reference's function passed for

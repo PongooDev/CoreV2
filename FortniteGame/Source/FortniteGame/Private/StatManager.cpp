@@ -3,9 +3,6 @@
 #include "Finder.h"
 #include "Natives.h"
 
-#include <cwchar>
-#include <string>
-
 UStat* UStatManager::FindStat(FName StatName)
 {
     const TArray<UStat*>& AllStats = Stats;
@@ -33,15 +30,15 @@ int32_t UStatManager::GetStatValueForAllSources(const wchar_t* Stat, EStatRecord
     // ModifyStatForAllSources (1.10 0x8F1AF0; its one-source half 1.11 0x904A80, 2.1 0x909CC0, 2.2 0x8EDB90) names each
     // source's stat Stat + TEXT(":") + source, a source being one of the weapon's AnalyticTags
     // ("Damage.Dealt.ToHostile:Weapon.ranged.assault"). A weapon has one, so the sum is the player's total.
-    const std::wstring Prefix = std::wstring(Stat) + L":";
+    const FString Prefix = FString(Stat) + L":";
     int32_t Total = 0;
     const TArray<UStat*>& AllStats = Stats;
     for (UStat* Each : AllStats)
     {
         const FName Name = Each ? static_cast<FName>(Each->StatName) : FName();
-        const std::wstring Text = Each ? Name.ToStdString() : std::wstring();
+        const FString Text = Each ? Name.ToString() : FString();
         // Names compare without case, as FNames do.
-        if (Text.size() > Prefix.size() && _wcsnicmp(Text.c_str(), Prefix.c_str(), Prefix.size()) == 0)
+        if (Text.Len() > Prefix.Len() && Text.StartsWith(*Prefix, ESearchCase::IgnoreCase))
         {
             Total += GetStatValue(Name, Period);
         }

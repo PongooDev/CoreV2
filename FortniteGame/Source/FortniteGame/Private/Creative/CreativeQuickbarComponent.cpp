@@ -16,6 +16,7 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "Templates/UnrealTemplate.h"
 
 #include <format>
 #include <utility>
@@ -201,7 +202,7 @@ const wchar_t* UCreativeQuickbarComponent::AddToSlot(const TArray<AActor*>& Acto
     {
         return L"the phone can't copy the selection";
     }
-    Manager->SetContent(Definition->UserSaveContentName, std::move(Content));
+    Manager->SetContent(Definition->UserSaveContentName, MoveTemp(Content));
     return GiveSlotItem(FortPC, Definition, OutItemGuid) ? nullptr : L"the slot's item wasn't given";
 #else
     return L"";

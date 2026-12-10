@@ -4,10 +4,8 @@
 #include "GameplayTagContainer.h"
 #include "Reflection.h"
 #include "StructArray.h"
+#include "Containers/UnrealString.h"
 #include "UObject/Object.h"
-
-#include <format>
-#include <string>
 
 class UFortControllerComponent_MapDiscoverability;
 
@@ -49,7 +47,7 @@ public:
     static bool IsAvailable() { return StaticClass() && Member_DiscoveredData.IsAvailable(); }
 
     // For the log: whether the init has run, and how many POIs it listed and found discovered.
-    std::wstring DescribeDiscoveredData() const
+    FString DescribeDiscoveredData() const
     {
         FPoiDiscoverabilityDataArray& Data = DiscoveredData;
         TStructArray<FPoiDiscoverabilityDataEntry>& Entries = Data.Entries;
@@ -58,6 +56,6 @@ public:
         {
             Discovered += Entries[Index].bDiscovered ? 1 : 0;
         }
-        return std::format(L"{} POIs, {} discovered{}", Entries.Num(), Discovered, Data.Owner ? L"" : L" (its init hasn't run: DiscoveredData has no Owner)");
+        return FString::Printf(L"%d POIs, %d discovered%s", Entries.Num(), Discovered, Data.Owner ? L"" : L" (its init hasn't run: DiscoveredData has no Owner)");
     }
 };

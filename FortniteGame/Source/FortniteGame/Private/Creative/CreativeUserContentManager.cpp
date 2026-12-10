@@ -9,6 +9,7 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Templates/UnrealTemplate.h"
 
 namespace
 {
@@ -33,7 +34,7 @@ void UCreativeUserContentManager::SetContent(FName ContentName, TSharedPtr<FCrea
             StoredContents.RemoveAt(Index);
         }
     }
-    StoredContents.Add(FStoredContent{ FWeakObjectPtr(this), ContentName, std::move(Content) });
+    StoredContents.Add(FStoredContent{ FWeakObjectPtr(this), ContentName, MoveTemp(Content) });
 }
 
 TSharedPtr<FCreativeUserContent> UCreativeUserContentManager::FindContent(FName ContentName) const

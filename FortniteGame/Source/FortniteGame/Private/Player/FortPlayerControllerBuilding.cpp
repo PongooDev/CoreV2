@@ -100,7 +100,7 @@ static void LogEditDiagnostic(const wchar_t* Rpc, AFortPlayerController* Editor,
 {
     Log::Info(L"Building (#701): {} by {} (team {}) on {}: {}; CanBePlayerEdited {}, edit {}", Rpc, *Editor->GetName(),
         static_cast<int32_t>(UFortKismetLibrary::GetActorTeam(reinterpret_cast<AActor*>(Editor))), *(Building ? Building->GetName() : FString(L"(none)")),
-        Building ? Building->DescribeTeamsForEditDiagnostic() : L"-", CanBePlayerEdited, bAllowed ? L"allowed" : L"refused");
+        *(Building ? Building->DescribeTeamsForEditDiagnostic() : FString(L"-")), CanBePlayerEdited, bAllowed ? L"allowed" : L"refused");
 }
 
 // A player's piece is player built (IsPlayerBuilt: an OwnerPersistentID or bPlayerPlaced). InitializeBuildingActor

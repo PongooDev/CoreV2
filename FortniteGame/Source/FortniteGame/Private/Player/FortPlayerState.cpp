@@ -390,7 +390,7 @@ uint8_t AFortPlayerStateAthena::InlinedToDeathCause(const FGameplayTagContainer&
     {
         return EDeathCause::GetDBNOTimeout();
     }
-    static constexpr std::pair<const wchar_t*, const wchar_t*> WeaponCauses[] = {
+    static constexpr TPair<const wchar_t*, const wchar_t*> WeaponCauses[] = {
         { L"Weapon.Melee", L"Melee" },
         { L"Weapon.ranged.pistol", L"Pistol" },
         { L"Weapon.ranged.smg", L"SMG" },

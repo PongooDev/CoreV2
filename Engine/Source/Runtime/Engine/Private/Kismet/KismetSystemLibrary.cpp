@@ -7,7 +7,6 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cstring>
-#include <vector>
 
 void UKismetSystemLibrary::GetComponentBounds(const USceneComponent* Component, FVector& Origin, FVector& BoxExtent, float& SphereRadius)
 {
@@ -79,18 +78,19 @@ bool UKismetSystemLibrary::LineTraceSingle(UObject* WorldContextObject, const FV
     Params.Set(L"TraceChannel", TraceChannel);
     Params.Set(L"bTraceComplex", bTraceComplex);
     Params.Set(L"bIgnoreSelf", bIgnoreSelf);
-    std::vector<uint8_t> Hit(OutHitProperty->ElementSize, 0);
-    if (!Params.Call(StaticClass()->GetDefaultObject()) || !Params.Take<bool>(L"ReturnValue") || !Params.Relocate(L"OutHit", Hit.data(), Hit.size()))
+    TArray<uint8_t> Hit;
+    Hit.AddZeroed(OutHitProperty->ElementSize);
+    if (!Params.Call(StaticClass()->GetDefaultObject()) || !Params.Take<bool>(L"ReturnValue") || !Params.Relocate(L"OutHit", Hit.GetData(), static_cast<size_t>(Hit.Num())))
     {
         return false;
     }
-    OutImpactPoint = *reinterpret_cast<const FVector*>(Hit.data() + ImpactPointProperty->GetOffset_ForInternal());
+    OutImpactPoint = *reinterpret_cast<const FVector*>(Hit.GetData() + ImpactPointProperty->GetOffset_ForInternal());
     if (OutImpactNormal)
     {
         // ImpactNormal is an FVector_NetQuantizeNormal, an FVector.
         const UProperty* ImpactNormalProperty = HitStruct->FindPropertyByName(FName(L"ImpactNormal", FNAME_Find));
         *OutImpactNormal = ImpactNormalProperty && ImpactNormalProperty->ElementSize == sizeof(FVector)
-            ? *reinterpret_cast<const FVector*>(Hit.data() + ImpactNormalProperty->GetOffset_ForInternal()) : FVector(0.0f, 0.0f, 1.0f);
+            ? *reinterpret_cast<const FVector*>(Hit.GetData() + ImpactNormalProperty->GetOffset_ForInternal()) : FVector(0.0f, 0.0f, 1.0f);
     }
     // Actor and Component are weak pointers (8 bytes), not always 8-aligned in the hit (Actor is at 0x64 in 4.16).
     const auto ReadWeak = [&Hit, HitStruct](const wchar_t* Name) -> UObject*
@@ -101,7 +101,7 @@ bool UKismetSystemLibrary::LineTraceSingle(UObject* WorldContextObject, const FV
             return nullptr;
         }
         FWeakObjectPtr Weak;
-        FMemory::Memcpy(&Weak, Hit.data() + Property->GetOffset_ForInternal(), sizeof(Weak));
+        FMemory::Memcpy(&Weak, Hit.GetData() + Property->GetOffset_ForInternal(), sizeof(Weak));
         return Weak.Get();
     };
     OutActor = ReadWeak(L"Actor");

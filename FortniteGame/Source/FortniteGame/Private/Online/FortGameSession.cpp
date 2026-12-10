@@ -9,8 +9,7 @@
 #include "Templates/SharedPointer.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
-
-#include <iterator>
+#include "Templates/UnrealTemplate.h"
 
 namespace
 {
@@ -50,7 +49,7 @@ void AFortGameSession::HookVTables()
         {
             continue;
         }
-        if (VerifyAuthOriginalCount >= static_cast<int32_t>(std::size(VerifyAuthOriginals)))
+        if (VerifyAuthOriginalCount >= static_cast<int32_t>(UE_ARRAY_COUNT(VerifyAuthOriginals)))
         {
             Log::Warning(L"AFortGameSession::OnVerifyAuthComplete: more game session classes than expected");
             break;

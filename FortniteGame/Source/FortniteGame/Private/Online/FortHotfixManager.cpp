@@ -10,6 +10,7 @@
 #include "Packed.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "Templates/UnrealTemplate.h"
 
 // A dedicated server never runs the client's login step that downloads the keychain (QueryKeychain ->
 // FMcpKeychainHelper::Refresh -> OnNewDataEncryptionKeyAdded -> MergeInKeyChain), so its keys for the encrypted cosmetic
@@ -82,11 +83,11 @@ void UFortHotfixManager::UpdateKeyChainHashHK(void* KeyChain)
             TArray<FFortEncryptionKey>& Keys = static_cast<FFortKeyChain*>(KeyChain)->Keys;
             FFortEncryptionKey& NewKey = Keys[Keys.Emplace()];
             NewKey.Guid = Guid;
-            NewKey.Bytes = std::move(Bytes);
+            NewKey.Bytes = MoveTemp(Bytes);
         }
         else
         {
-            static_cast<FFortKeyChainByGuid*>(KeyChain)->Keys.Add(Guid, FFortEncryptionKeyBytes{ std::move(Bytes) });
+            static_cast<FFortKeyChainByGuid*>(KeyChain)->Keys.Add(Guid, FFortEncryptionKeyBytes{ MoveTemp(Bytes) });
         }
         ++Added;
     }

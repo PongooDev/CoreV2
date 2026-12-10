@@ -146,14 +146,14 @@ int32_t AFortAthenaMutator_Ashton::FindStoneIndex(const UFortWorldItemDefinition
     }
     // The stone whose GameplayTag the pickup's tag is under (SpecialActor.Ashton.Object.P.Pickup under .Object.P), as
     // OnPickupDestroying's lookup (0x1067230) matches them.
-    const std::wstring PickupTag = static_cast<FGameplayTag>(const_cast<UFortWorldItemDefinition*>(ItemDefinition)->SpecialActorPickupTag).TagName.ToString().ToStdString();
+    const FString PickupTag = static_cast<FGameplayTag>(const_cast<UFortWorldItemDefinition*>(ItemDefinition)->SpecialActorPickupTag).TagName.ToString();
     const int32_t DataSize = FAshtonStoneData::StaticStruct()->GetStructureSize();
     const uint8_t* DataList = reinterpret_cast<const uint8_t*>(&static_cast<FAshtonStoneData&>(StoneDataList));
-    for (int32_t Index = 0; !PickupTag.empty() && DataSize > 0 && Index < 6; ++Index)
+    for (int32_t Index = 0; !PickupTag.IsEmpty() && DataSize > 0 && Index < 6; ++Index)
     {
         const FAshtonStoneData& Data = *reinterpret_cast<const FAshtonStoneData*>(DataList + static_cast<ptrdiff_t>(Index) * DataSize);
-        const std::wstring StoneTag = static_cast<FGameplayTag>(const_cast<FAshtonStoneData&>(Data).GameplayTag).TagName.ToString().ToStdString();
-        if (!StoneTag.empty() && (PickupTag == StoneTag || PickupTag.starts_with(StoneTag + L".")))
+        const FString StoneTag = static_cast<FGameplayTag>(const_cast<FAshtonStoneData&>(Data).GameplayTag).TagName.ToString();
+        if (!StoneTag.IsEmpty() && (PickupTag.Equals(StoneTag) || PickupTag.StartsWith(*(StoneTag + L"."), ESearchCase::CaseSensitive)))
         {
             return Index;
         }

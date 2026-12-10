@@ -17,14 +17,12 @@
 #include "Math/Transform.h"
 #include "Math/Vector.h"
 #include "Templates/Casts.h"
+#include "Misc/CString.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
-
-#include <map>
-#include <vector>
 
 // The placement query is asynchronous: UEnvQueryManager runs it on its tick over the next frames. Epic's spawner
 // ran it as an instant query (21.40's class keeps the query's result, QueryResult, and binds no completion delegate:
@@ -76,14 +74,14 @@ static void LogTallyWhenDone()
     {
         return;
     }
-    Tally.ByClass.KeySort([](const FString& A, const FString& B) { return std::wcscmp(*A, *B) < 0; });
-    std::wstring Classes;
+    Tally.ByClass.KeySort([](const FString& A, const FString& B) { return FCString::Strcmp(*A, *B) < 0; });
+    FString Classes;
     for (const auto& Entry : Tally.ByClass)
     {
-        Classes += std::format(L"{}{} x{}", Classes.empty() ? L"" : L", ", *Entry.Key, Entry.Value);
+        Classes += FString::Printf(L"%s%s x%d", Classes.IsEmpty() ? L"" : L", ", *Entry.Key, Entry.Value);
     }
     Log::Info(L"Battle Royale: {} BGA consumable spawners spawned {} building gameplay actors ({}), {} on a spawner without query points, {} without a place",
-        Tally.Spawners, Tally.Actors, Classes.empty() ? std::wstring(L"none") : Classes, Tally.OnSpawner, Tally.Unplaced);
+        Tally.Spawners, Tally.Actors, Classes.IsEmpty() ? L"none" : *Classes, Tally.OnSpawner, Tally.Unplaced);
 }
 
 // The fallback without Core's native: the query has ended once its wrapper has left its manager's running wrappers,

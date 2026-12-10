@@ -17,8 +17,6 @@
 #include "UObject/UnrealType.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
-#include <algorithm>
-#include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortLoot, Log, All);
 
@@ -178,10 +176,10 @@ bool FFortItemEntry::LoadFullClip()
     bIsDirty = true;
     if (!bRanged)
     {
-        static std::vector<const UFortWeaponItemDefinition*> Logged;
-        if (std::find(Logged.begin(), Logged.end(), WeaponDefinition) == Logged.end())
+        static TArray<const UFortWeaponItemDefinition*> Logged;
+        if (!Logged.Contains(WeaponDefinition))
         {
-            Logged.push_back(WeaponDefinition);
+            Logged.Add(WeaponDefinition);
             UE_LOG(LogFortLoot, Log, TEXT("%s (consumable) loads its magazine: %d of %s"), *WeaponDefinition->GetName(), ClipSize, *AmmoDefinition->GetName());
         }
     }

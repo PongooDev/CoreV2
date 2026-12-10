@@ -17,6 +17,7 @@
 #include "ReplicationGraph.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
+#include "Templates/UnrealTemplate.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWorld, Log, All);
 
@@ -165,7 +166,7 @@ void UWorld::AddNetworkActor(AActor* Actor)
 
 FDelegateHandle UWorld::AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate&& InHandler)
 {
-    return ResolveOnActorSpawned() ? OnActorSpawned.Add(std::move(InHandler)) : FDelegateHandle();
+    return ResolveOnActorSpawned() ? OnActorSpawned.Add(MoveTemp(InHandler)) : FDelegateHandle();
 }
 
 bool UWorld::ResolveOnActorSpawned()

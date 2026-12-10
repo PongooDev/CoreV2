@@ -23,8 +23,6 @@
 #include "Templates/Casts.h"
 #include "Weapons/FortWeapon.h"
 
-#include <algorithm>
-#include <vector>
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
@@ -57,7 +55,7 @@ void AFortAIPawn::ReturnInventoryToPlayerManager()
     }
 
     // What a post supplies or a defender picks up: its weapon and the ammo for it.
-    std::vector<UFortWorldItem*> Items;
+    TArray<UFortWorldItem*> Items;
     TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
@@ -65,10 +63,10 @@ void AFortAIPawn::ReturnInventoryToPlayerManager()
         UFortItemDefinition* Definition = Item ? static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition) : nullptr;
         if (Cast<UFortWeaponItemDefinition>(Definition) || Cast<UFortAmmoItemDefinition>(Definition))
         {
-            Items.push_back(Item);
+            Items.Add(Item);
         }
     }
-    if (Items.empty())
+    if (Items.Num() == 0)
     {
         return;
     }

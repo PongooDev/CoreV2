@@ -223,11 +223,11 @@ void ABuildingActor::SetTeam(uint8_t InTeam)
     }
 }
 
-std::wstring ABuildingActor::DescribeTeamsForEditDiagnostic() const
+FString ABuildingActor::DescribeTeamsForEditDiagnostic() const
 {
     // TEMPORARY (#701). The interface team is what CanBePlayerEdited compares (7.40: TeamIndex).
-    const std::wstring Index = HasTeamIndex() ? std::to_wstring(static_cast<int32_t>(TeamIndex)) : std::wstring(L"-");
-    return std::format(L"Team {}, TeamIndex {}, interface team {}", static_cast<int32_t>(static_cast<uint8_t>(Team)), Index,
+    const FString Index = HasTeamIndex() ? FString::FromInt(static_cast<int32_t>(TeamIndex)) : FString(L"-");
+    return FString::Printf(L"Team %d, TeamIndex %s, interface team %d", static_cast<int32_t>(static_cast<uint8_t>(Team)), *Index,
         static_cast<int32_t>(UFortKismetLibrary::GetActorTeam(this)));
 }
 

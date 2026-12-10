@@ -18,8 +18,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
-
-#include <utility>
+#include "Templates/UnrealTemplate.h"
 
 // UConsole::ConsoleCommand runs a line on ConsoleTargetPlayer's controller or, with none (only splitscreen sets it, so
 // always in Fortnite), on the world's first player controller (Cert 0x22D1B80, 1.7.2 0x24731A0). Core read only the
@@ -179,7 +178,7 @@ void UConsole::BuildRuntimeAutoCompleteList(bool bForce)
 
         for (int32_t PackageIndex = 0; PackageIndex < Packages.Num(); PackageIndex++)
         {
-            FString Pkg = std::move(Packages[PackageIndex]);
+            FString Pkg = MoveTemp(Packages[PackageIndex]);
             const int32_t ExtIdx = Pkg.Find(*FPackageName::GetMapPackageExtension(), ESearchCase::IgnoreCase, ESearchDir::FromEnd);
 
             FString MapName;

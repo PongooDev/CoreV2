@@ -26,8 +26,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-#include <vector>
-
 DEFINE_LOG_CATEGORY_STATIC(LogFortAIDirector, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
 
@@ -135,10 +133,10 @@ void UFortMissionLibrary::GiveMissionRewardsToPlayer(UObject* WorldContextObject
     }
 
     const int32_t WorldLevel = GetRewardWorldLevel(World);
-    std::vector<AFortPlayerController*> PlayerControllers;
+    TArray<AFortPlayerController*> PlayerControllers;
     if (PlayerController)
     {
-        PlayerControllers.push_back(PlayerController);
+        PlayerControllers.Add(PlayerController);
     }
     else
     {
@@ -146,7 +144,7 @@ void UFortMissionLibrary::GiveMissionRewardsToPlayer(UObject* WorldContextObject
         {
             if (It->GetWorld() == World)
             {
-                PlayerControllers.push_back(*It);
+                PlayerControllers.Add(*It);
             }
         }
     }
@@ -193,13 +191,14 @@ DEFINE_FUNCTION(UFortMissionLibrary::execGiveMissionRewardsToPlayer)
     // Its parameters differ between builds (7.x added RewardDisplayTime; the event's guid and the two texts only name the
     // reward), so they are stepped by the build's own UFunction and read by name.
     UFunction* Function = StaticFunction_GiveMissionRewardsToPlayer();
-    std::vector<uint8_t> Parms(FMath::Max<size_t>(Function->ParmsSize, Function->GetPropertiesSize()) + sizeof(uint64_t), 0);
-    Function->InitializeStruct(Parms.data());
+    TArray<uint8_t> Parms;
+    Parms.AddZeroed(static_cast<int32_t>(FMath::Max<size_t>(Function->ParmsSize, Function->GetPropertiesSize()) + sizeof(uint64_t)));
+    Function->InitializeStruct(Parms.GetData());
     for (UProperty* Property = Function->GetChildProperties(); Property; Property = Property->Next)
     {
         if ((Property->PropertyFlags & (CPF_Parm | CPF_ReturnParm)) == CPF_Parm)
         {
-            P_STACK.StepCompiledIn<UProperty>(Parms.data() + Property->GetOffset_ForInternal());
+            P_STACK.StepCompiledIn<UProperty>(Parms.GetData() + Property->GetOffset_ForInternal());
         }
     }
     P_FINISH;
@@ -207,7 +206,7 @@ DEFINE_FUNCTION(UFortMissionLibrary::execGiveMissionRewardsToPlayer)
     const auto Parm = [Function, &Parms](const wchar_t* Name, size_t Size) -> const void*
     {
         UProperty* Property = Function->FindPropertyByName(FName(Name, FNAME_Find));
-        return Property && static_cast<size_t>(Property->GetSize()) == Size ? Parms.data() + Property->GetOffset_ForInternal() : nullptr;
+        return Property && static_cast<size_t>(Property->GetSize()) == Size ? Parms.GetData() + Property->GetOffset_ForInternal() : nullptr;
     };
     const void* WorldContextObject = Parm(L"WorldContextObject", sizeof(UObject*));
     const void* PlayerController = Parm(L"PlayerController", sizeof(AFortPlayerController*));
@@ -216,7 +215,7 @@ DEFINE_FUNCTION(UFortMissionLibrary::execGiveMissionRewardsToPlayer)
     GiveMissionRewardsToPlayer(WorldContextObject ? *static_cast<UObject* const*>(WorldContextObject) : nullptr, PlayerController ? *static_cast<AFortPlayerController* const*>(PlayerController) : nullptr,
         LootTierGroup ? *static_cast<const FName*>(LootTierGroup) : FName(), LootTier ? *static_cast<const int32_t*>(LootTier) : -1);
     P_NATIVE_END;
-    Function->DestroyStruct(Parms.data());
+    Function->DestroyStruct(Parms.GetData());
 }
 
 void UFortMissionLibrary::GiveMissionRewardsToPlayerAsPickups(UObject* WorldContextObject, const FGuid& MissionGUID, AFortPlayerController* PlayerController, const FVector& StartPosition, float Radius, FName LootTierGroup, int32_t LootTier)

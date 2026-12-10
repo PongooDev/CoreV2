@@ -2,11 +2,9 @@
 
 #include "Containers/Array.h"
 #include "StructArray.h"
+#include "Templates/Function.h"
 #include "GameFramework/Actor.h"
 #include "Items/FortItem.h"
-
-#include <functional>
-#include <vector>
 
 class AFortPlayerController;
 class UFortWorldItem;
@@ -53,7 +51,7 @@ public:
     // Whether ItemEntry's items can go on Item's stack (MaxDurability: the entry's definition's at its level).
     bool CanStackWith(UFortWorldItem* Item, const FFortItemEntry& ItemEntry, float MaxDurability);
     int32_t AddItemStacks(const FFortItemEntry& ItemEntry, int32_t Count, int32_t MaxNewItems, bool bBackpack, bool bKeepOverflow,
-        const std::function<void(UFortWorldItem* Item, int32_t Added)>& TopUp, const std::function<UFortWorldItem*(int32_t StackCount, bool bOverflow)>& NewStack);
+        TFunctionRef<void(UFortWorldItem* Item, int32_t Added)> TopUp, TFunctionRef<UFortWorldItem*(int32_t StackCount, bool bOverflow)> NewStack);
 
     static constexpr int32_t MaxWorldItemStacks = 512;
 };

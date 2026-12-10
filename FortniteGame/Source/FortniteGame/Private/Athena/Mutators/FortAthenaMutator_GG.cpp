@@ -13,11 +13,12 @@
 #include "GameFramework/GameStateBase.h"
 #include "Items/FortInventoryOwnerInterface.h"
 #include "Items/FortItemDefinition.h"
+#include "Algo/AllOf.h"
+#include "Algo/Sort.h"
 #include "Log.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 
-#include <algorithm>
 #include <format>
 
 // WeaponEntries' curves are playlist game data (AthenaCompositeGD_GG), read at level 0 as BeginPlay reads them
@@ -65,7 +66,7 @@ void AFortAthenaMutator_GG::GetAwardElims(TArray<int32_t>& OutElims, int32_t& Ou
         OutHighest = FMath::Max(OutHighest, Elim);
         OutElims.AddUnique(Elim);
     }
-    std::sort(OutElims.begin(), OutElims.end());
+    Algo::Sort(OutElims);
 }
 
 int32_t AFortAthenaMutator_GG::GetAwardElimForPlayer(AFortPlayerStateAthena* PlayerState) const
@@ -156,7 +157,7 @@ void AFortAthenaMutator_GG::AwardWeapons(AFortPlayerStateAthena* PlayerState)
     // A copy: the grants below run the game's inventory code, and PlayerData is only written once they are done.
     const FGunGamePlayerData* Data = GetPlayerData().Find(PlayerState);
     const TArray<UFortWeaponItemDefinition*> Assigned = Data ? Data->CurrentlyAssignedWeapons : TArray<UFortWeaponItemDefinition*>();
-    const bool bSame = Assigned.Num() == Weapons.Num() && std::all_of(Weapons.begin(), Weapons.end(), [&Assigned](UFortWeaponItemDefinition* Weapon) { return Assigned.Contains(Weapon); });
+    const bool bSame = Assigned.Num() == Weapons.Num() && Algo::AllOf(Weapons, [&Assigned](UFortWeaponItemDefinition* Weapon) { return Assigned.Contains(Weapon); });
     if (bSame)
     {
         return;

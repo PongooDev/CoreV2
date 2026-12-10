@@ -5,9 +5,9 @@
 #include "Items/FortItemDefinition.h"
 #include "Items/FortLootPackage.h"
 #include "Log.h"
+#include "Misc/CString.h"
+#include "Misc/PackageName.h"
 #include "UObject/UObjectGlobals.h"
-
-#include <string>
 
 namespace
 {
@@ -71,7 +71,7 @@ static constexpr const wchar_t* LootQuotaDataPath = L"/Game/Items/Datatables/Loo
 
 static FName NameOf(const wchar_t* Text)
 {
-    return std::wstring_view(Text) == L"None" ? FName() : FName(Text);
+    return FCString::Strcmp(Text, L"None") == 0 ? FName() : FName(Text);
 }
 
 static TArray<int32_t> ArrayOf(const int32_t (&Values)[11])
@@ -91,24 +91,22 @@ static ELootQuotaLevel QuotaLevelOf(const wchar_t* Name)
 
 static UDataTable* CreateTable(const wchar_t* ObjectPath, UScriptStruct* RowStruct)
 {
-    const std::wstring Path(ObjectPath);
-    const size_t Dot = Path.find(L'.');
-    const std::wstring PackageName = Path.substr(0, Dot);
-    const std::wstring ObjectName = Path.substr(Dot + 1);
+    const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
+    const FString ObjectName = FPackageName::ObjectPathToObjectName(ObjectPath);
 
     UClass* PackageClass = FindObject<UClass>(nullptr, L"/Script/CoreUObject.Package");
-    UObject* Package = StaticFindObject(PackageClass, nullptr, PackageName.c_str());
+    UObject* Package = StaticFindObject(PackageClass, nullptr, *PackageName);
     if (!Package && PackageClass)
     {
-        Package = StaticConstructObject_Internal(PackageClass, nullptr, FName(PackageName.c_str()), RF_Public, EInternalObjectFlags::RootSet);
+        Package = StaticConstructObject_Internal(PackageClass, nullptr, FName(*PackageName), RF_Public, EInternalObjectFlags::RootSet);
     }
     if (!Package || !RowStruct)
     {
-        Log::Error(L"FortLootTablesCert: could not create {}", Path);
+        Log::Error(L"FortLootTablesCert: could not create {}", ObjectPath);
         return nullptr;
     }
 
-    UDataTable* Table = static_cast<UDataTable*>(StaticConstructObject_Internal(UDataTable::StaticClass(), Package, FName(ObjectName.c_str()), static_cast<EObjectFlags>(RF_Public | RF_Standalone), EInternalObjectFlags::RootSet));
+    UDataTable* Table = static_cast<UDataTable*>(StaticConstructObject_Internal(UDataTable::StaticClass(), Package, FName(*ObjectName), static_cast<EObjectFlags>(RF_Public | RF_Standalone), EInternalObjectFlags::RootSet));
     if (Table)
     {
         Table->RowStruct = RowStruct;

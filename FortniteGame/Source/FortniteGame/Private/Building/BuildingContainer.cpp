@@ -36,6 +36,7 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
+#include "Templates/UnrealTemplate.h"
 
 #include <cmath>
 
@@ -630,7 +631,7 @@ void ABuildingContainer::SpawnFloorLoot()
             Streaming->OnLevelHidden.AddUniqueDynamic(StaticClass()->GetDefaultObject(), FloorLootLevelHiddenHandler->GetFName());
         }
     }
-    SpawnFloorLootAt(FloorLootSpots.Add(std::move(Spot)), World, WorldLevel);
+    SpawnFloorLootAt(FloorLootSpots.Add(MoveTemp(Spot)), World, WorldLevel);
 }
 
 bool ABuildingContainer::WaitForLevelShown()

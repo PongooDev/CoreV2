@@ -22,7 +22,6 @@
 #include <cmath>
 #include <format>
 #include <string>
-#include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortLoot, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortLootQuota, Log, All);
@@ -516,7 +515,7 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
         return Weight;
     };
 
-    std::vector<FFortLootPackageData*> Rows;
+    TArray<FFortLootPackageData*> Rows;
     float TotalWeight = 0.0f;
     bool bAnyTakenOut = false;
     for (UDataTable* Table : GameData->GetLootPackageDataTables())
@@ -536,7 +535,7 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
                 bAnyTakenOut |= bTakenOut;
                 if (!bTakenOut)
                 {
-                    Rows.push_back(Row);
+                    Rows.Add(Row);
                     TotalWeight += Weight;
                 }
             }

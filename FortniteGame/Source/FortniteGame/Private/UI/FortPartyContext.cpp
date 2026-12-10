@@ -23,6 +23,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Templates/UnrealTemplate.h"
 
 #include <cstring>
 
@@ -803,7 +804,7 @@ static void Refresh()
         {
             const int32_t* Index = ValueOf<int32_t>(Widget, L"TeamMemberIndex");
             UE_LOG(LogFort, Log, TEXT("FullPartyBarAthena: slot %d %s%s"), Index ? *Index : -1, Shown.IsEmpty() ? TEXT("is open") : TEXT("shows "), *Shown);
-            Member.Shown = std::move(Shown);
+            Member.Shown = MoveTemp(Shown);
             Member.bLogged = true;
         }
     }

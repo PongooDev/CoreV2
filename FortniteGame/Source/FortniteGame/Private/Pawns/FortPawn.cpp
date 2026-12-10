@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Pawns/FortPawn.h"
+#include "Containers/StaticArray.h"
 #include "Abilities/GameplayAbility.h"
 #include "AbilitySystemComponent.h"
 #include "Athena/FortPlayerPawnAthena.h"
@@ -26,10 +27,8 @@
 #include "Weapons/FortWeapon.h"
 #include "Weapons/FortWeaponRangedMountedCannon.h"
 
-#include <array>
 #include <cmath>
 #include <cstring>
-#include <vector>
 
 bool AFortPawn::IsDead() const
 {
@@ -569,17 +568,21 @@ namespace
 
 static TArray<FCheatMoveSpeed> CheatMoveSpeeds;
 
-static std::array<FFortGameplayAttributeData*, 3> MovementSpeeds(UFortMovementSet* Set)
+static TStaticArray<FFortGameplayAttributeData*, 3> MovementSpeeds(UFortMovementSet* Set)
 {
-    return { &Set->WalkSpeed, &Set->RunSpeed, &Set->SprintSpeed };
+    TStaticArray<FFortGameplayAttributeData*, 3> Speeds;
+    Speeds[0] = &Set->WalkSpeed;
+    Speeds[1] = &Set->RunSpeed;
+    Speeds[2] = &Set->SprintSpeed;
+    return Speeds;
 }
 
 static void RestoreMovementSet(const FCheatMoveSpeed& Entry)
 {
     if (UFortMovementSet* Set = Entry.MovementSet.Get())
     {
-        const std::array<FFortGameplayAttributeData*, 3> Speeds = MovementSpeeds(Set);
-        for (size_t Index = 0; Index < Speeds.size(); ++Index)
+        const TStaticArray<FFortGameplayAttributeData*, 3> Speeds = MovementSpeeds(Set);
+        for (int32_t Index = 0; Index < Speeds.Num(); ++Index)
         {
             Speeds[Index]->BaseValue = Entry.OwnSpeeds[Index][0];
             Speeds[Index]->CurrentValue = Entry.OwnSpeeds[Index][1];
@@ -641,13 +644,13 @@ static float SetMovementSetSpeed(AFortPawn* Pawn, UFortMovementSet* Set, FCheatM
         return OwnSpeed;
     }
 
-    const std::array<FFortGameplayAttributeData*, 3> Speeds = MovementSpeeds(Set);
+    const TStaticArray<FFortGameplayAttributeData*, 3> Speeds = MovementSpeeds(Set);
     if (!State)
     {
         State = &CheatMoveSpeeds[CheatMoveSpeeds.AddDefaulted()];
         State->Pawn = TWeakObjectPtr<AFortPawn>(Pawn);
         State->MovementSet = TWeakObjectPtr<UFortMovementSet>(Set);
-        for (size_t Index = 0; Index < Speeds.size(); ++Index)
+        for (int32_t Index = 0; Index < Speeds.Num(); ++Index)
         {
             State->OwnSpeeds[Index][0] = Speeds[Index]->BaseValue;
             State->OwnSpeeds[Index][1] = Speeds[Index]->CurrentValue;
@@ -655,7 +658,7 @@ static float SetMovementSetSpeed(AFortPawn* Pawn, UFortMovementSet* Set, FCheatM
     }
     // The base too: a gameplay effect on a speed works its current value out from the base again.
     const float Scale = Speed / OwnSpeed;
-    for (size_t Index = 0; Index < Speeds.size(); ++Index)
+    for (int32_t Index = 0; Index < Speeds.Num(); ++Index)
     {
         Speeds[Index]->BaseValue = State->OwnSpeeds[Index][0] * Scale;
         Speeds[Index]->CurrentValue = State->OwnSpeeds[Index][1] * Scale;

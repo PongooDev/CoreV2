@@ -45,9 +45,9 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
+#include "Algo/Find.h"
 
-// std::find over Finder's results (std::vector), kept by rule.
-#include <algorithm>
+// Finder's results stay std::vector by rule; Algo::Find scans them.
 #include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameClasses, Log, All);
@@ -2150,7 +2150,7 @@ void AFortMinigame::ResolveJoinInProgressType()
         }
         for (const int32_t Displacement : SpawnTests)
         {
-            if (Displacement > Low && Displacement <= High && std::find(NextRoundTests.begin(), NextRoundTests.end(), Displacement) != NextRoundTests.end())
+            if (Displacement > Low && Displacement <= High && Algo::Find(NextRoundTests, Displacement))
             {
                 Candidates.AddUnique(Displacement);
             }
@@ -2924,7 +2924,7 @@ void AFortMinigame::HookNatives()
             && UFortMinigameStatFilter::FindStaticFunction_Matches() ? Finder::ImplementationCall(Notify) : nullptr;
         const uintptr_t Body = ExecCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ExecCall), 1, 5) : 0;
         const auto Callers = Body ? Finder::CallsTo(Body, false) : decltype(Finder::CallsTo(0, false))();
-        if (Body && Callers.size() <= 2 && std::find(Callers.begin(), Callers.end(), reinterpret_cast<uintptr_t>(ExecCall)) != Callers.end())
+        if (Body && Callers.size() <= 2 && Algo::Find(Callers, reinterpret_cast<uintptr_t>(ExecCall)))
         {
             NotifyStatEventOG = reinterpret_cast<decltype(NotifyStatEventOG)>(Body);
             int32_t Redirected = 0;

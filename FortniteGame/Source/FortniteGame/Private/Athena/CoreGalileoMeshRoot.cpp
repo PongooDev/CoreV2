@@ -92,7 +92,7 @@ static ULevelStreaming* FindStreamingLevel(UWorld* World, const wchar_t* ShortNa
     for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
     {
         const FString Package = Streaming ? Streaming->GetWorldAssetPackageFName().ToString() : FString();
-        if (!Package.IsEmpty() && std::wstring(*Package).ends_with(std::wstring(L"/") + ShortName))
+        if (!Package.IsEmpty() && Package.EndsWith(*(FString(L"/") + ShortName), ESearchCase::CaseSensitive))
         {
             return Streaming;
         }
@@ -485,14 +485,14 @@ DEFINE_FUNCTION(FCoreGalileoMeshRoot::execHandleCalendarEvent)
     {
         const UProperty* Property = reinterpret_cast<const UProperty*>(Field);
         uint8_t* const Value = Locals + Property->GetOffset_ForInternal();
-        const std::wstring Name = Field->GetName().ToStdString();
-        if (Name == L"EventName" && Field->GetClass()->HasAnyCastFlag(CASTCLASS_UStrProperty))
+        const FString Name = Field->GetName();
+        if (Name.Equals(L"EventName") && Field->GetClass()->HasAnyCastFlag(CASTCLASS_UStrProperty))
         {
             EventName = *reinterpret_cast<const FString*>(Value);
         }
-        else if ((Name == L"TimeSinceBegin" || Name == L"TimeUntilEnd") && Property->GetSize() == static_cast<int32_t>(sizeof(int64_t)))
+        else if ((Name.Equals(L"TimeSinceBegin") || Name.Equals(L"TimeUntilEnd")) && Property->GetSize() == static_cast<int32_t>(sizeof(int64_t)))
         {
-            (Name == L"TimeSinceBegin" ? TimeSinceBegin : TimeUntilEnd) = static_cast<double>(*reinterpret_cast<const int64_t*>(Value)) / TicksPerSecond;
+            (Name.Equals(L"TimeSinceBegin") ? TimeSinceBegin : TimeUntilEnd) = static_cast<double>(*reinterpret_cast<const int64_t*>(Value)) / TicksPerSecond;
         }
     }
     P_FINISH;

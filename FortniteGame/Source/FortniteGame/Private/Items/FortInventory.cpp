@@ -319,7 +319,7 @@ bool AFortInventory::CanStackWith(UFortWorldItem* Item, const FFortItemEntry& It
 }
 
 int32_t AFortInventory::AddItemStacks(const FFortItemEntry& ItemEntry, int32_t Count, int32_t MaxNewItems, bool bBackpack, bool bKeepOverflow,
-    const std::function<void(UFortWorldItem* Item, int32_t Added)>& TopUp, const std::function<UFortWorldItem*(int32_t StackCount, bool bOverflow)>& NewStack)
+    TFunctionRef<void(UFortWorldItem* Item, int32_t Added)> TopUp, TFunctionRef<UFortWorldItem*(int32_t StackCount, bool bOverflow)> NewStack)
 {
 #if WITH_SERVER_CODE
     UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition));

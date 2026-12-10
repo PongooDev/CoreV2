@@ -7,6 +7,7 @@
 #include "Finder.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
+#include "Algo/StableSort.h"
 #include "Log.h"
 #include "Math/Vector.h"
 #include "Natives.h"
@@ -16,7 +17,6 @@
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
-#include <algorithm>
 
 FIndicatedActorInfoArray* UFortControllerComponent_IndicatedActorManagement::GetDeferredIndicatedActorList() const
 {
@@ -136,7 +136,7 @@ void UFortControllerComponent_IndicatedActorManagement::AddActorsToIndicatedList
     if (PawnRoot && IndicatedActorData.StepTime > 0.0f)
     {
         const FVector Origin = PawnRoot->GetComponentLocation();
-        std::sort(IndicatedActors.begin(), IndicatedActors.end(), [&Origin](AActor* A, AActor* B)
+        Algo::StableSort(IndicatedActors, [&Origin](AActor* A, AActor* B)
         {
             USceneComponent* RootA = A ? A->GetRootComponent() : nullptr;
             USceneComponent* RootB = B ? B->GetRootComponent() : nullptr;

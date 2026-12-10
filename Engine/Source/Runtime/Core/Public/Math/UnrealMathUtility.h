@@ -54,6 +54,11 @@ struct FMath
         return static_cast<int32_t>(F);
     }
 
+    static float TruncToFloat(float F)
+    {
+        return std::trunc(F);
+    }
+
     static float FloorToFloat(float F)
     {
         return std::floor(F);

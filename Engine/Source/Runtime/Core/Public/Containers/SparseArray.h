@@ -2,6 +2,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/BitArray.h"
+#include "Templates/UnrealTemplate.h"
 
 #include <new>
 #include <type_traits>
@@ -49,6 +50,29 @@ public:
 
     TSparseArray(const TSparseArray&) = delete;
     TSparseArray& operator=(const TSparseArray&) = delete;
+
+    // Epic's move: Other's elements taken where they are, Other left empty.
+    TSparseArray(TSparseArray&& Other) noexcept
+        : Data(MoveTemp(Other.Data)), AllocationFlags(MoveTemp(Other.AllocationFlags)), FirstFreeIndex(Other.FirstFreeIndex), NumFreeIndices(Other.NumFreeIndices)
+    {
+        Other.FirstFreeIndex = -1;
+        Other.NumFreeIndices = 0;
+    }
+
+    TSparseArray& operator=(TSparseArray&& Other) noexcept
+    {
+        if (this != &Other)
+        {
+            Empty();
+            Data = MoveTemp(Other.Data);
+            AllocationFlags = MoveTemp(Other.AllocationFlags);
+            FirstFreeIndex = Other.FirstFreeIndex;
+            NumFreeIndices = Other.NumFreeIndices;
+            Other.FirstFreeIndex = -1;
+            Other.NumFreeIndices = 0;
+        }
+        return *this;
+    }
 
     int32_t Num() const
     {

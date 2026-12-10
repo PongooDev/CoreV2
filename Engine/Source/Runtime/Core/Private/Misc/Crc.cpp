@@ -56,6 +56,17 @@ uint32_t FCrc::Strihash_DEPRECATED(const wchar_t* Data)
     return Hash;
 }
 
+uint32_t FCrc::MemCrc32(const void* Data, int32_t Length, uint32_t CRC)
+{
+    const uint8_t* Bytes = static_cast<const uint8_t*>(Data);
+    CRC = ~CRC;
+    for (int32_t Index = 0; Index < Length; ++Index)
+    {
+        CRC = (CRC >> 8) ^ CRCTableSB8[(CRC ^ Bytes[Index]) & 0xFF];
+    }
+    return ~CRC;
+}
+
 uint32_t FCrc::StrCrc32(const wchar_t* Data, uint32_t CRC)
 {
     CRC = ~CRC;

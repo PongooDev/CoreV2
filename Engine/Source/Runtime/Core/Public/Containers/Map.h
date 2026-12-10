@@ -184,6 +184,12 @@ public:
             return &*PairIt;
         }
 
+        // Epic's TIterator::RemoveCurrent.
+        void RemoveCurrent()
+        {
+            PairIt.RemoveCurrent();
+        }
+
     private:
         PairIteratorType PairIt;
     };

@@ -97,6 +97,24 @@ public:
     TSet(const TSet&) = delete;
     TSet& operator=(const TSet&) = delete;
 
+    // Epic's move: Other's elements and hash taken, Other left empty.
+    TSet(TSet&& Other) noexcept
+        : Elements(MoveTemp(Other.Elements))
+    {
+        MoveHashFrom(Other);
+    }
+
+    TSet& operator=(TSet&& Other) noexcept
+    {
+        if (this != &Other)
+        {
+            Empty();
+            Elements = MoveTemp(Other.Elements);
+            MoveHashFrom(Other);
+        }
+        return *this;
+    }
+
     int32_t Num() const
     {
         return Elements.Num();
@@ -232,13 +250,21 @@ public:
     class TBaseIterator
     {
         using ElementIteratorType = typename TSparseArray<SetElementType>::template TBaseIterator<bConst>;
-        using SparseArrayType = std::conditional_t<bConst, const TSparseArray<SetElementType>, TSparseArray<SetElementType>>;
+        using SetType = std::conditional_t<bConst, const TSet, TSet>;
         using ItElementType = std::conditional_t<bConst, const InElementType, InElementType>;
 
     public:
-        TBaseIterator(SparseArrayType& InElements, int32_t InIndex)
-            : ElementIt(InElements, InIndex)
+        TBaseIterator(SetType& InSet, int32_t InIndex)
+            : Set(&InSet), ElementIt(InSet.Elements, InIndex)
         {
+        }
+
+        // Epic's TIterator::RemoveCurrent: the element removed; the next ++ goes on to the one after it (a sparse
+        // array keeps the others where they are).
+        void RemoveCurrent()
+        {
+            static_assert(!bConst, "RemoveCurrent on a const iterator");
+            Set->Remove(GetId());
         }
 
         TBaseIterator& operator++()
@@ -273,6 +299,7 @@ public:
         }
 
     private:
+        SetType* Set;
         ElementIteratorType ElementIt;
     };
 
@@ -313,15 +340,25 @@ public:
         }
     }
 
-    TIterator CreateIterator() { return TIterator(Elements, 0); }
-    TConstIterator CreateConstIterator() const { return TConstIterator(Elements, 0); }
+    TIterator CreateIterator() { return TIterator(*this, 0); }
+    TConstIterator CreateConstIterator() const { return TConstIterator(*this, 0); }
 
-    TIterator begin() { return TIterator(Elements, 0); }
-    TIterator end() { return TIterator(Elements, Elements.GetMaxIndex()); }
-    TConstIterator begin() const { return TConstIterator(Elements, 0); }
-    TConstIterator end() const { return TConstIterator(Elements, Elements.GetMaxIndex()); }
+    TIterator begin() { return TIterator(*this, 0); }
+    TIterator end() { return TIterator(*this, Elements.GetMaxIndex()); }
+    TConstIterator begin() const { return TConstIterator(*this, 0); }
+    TConstIterator end() const { return TConstIterator(*this, Elements.GetMaxIndex()); }
 
 private:
+    void MoveHashFrom(TSet& Other)
+    {
+        Hash.InlineData[0] = Other.Hash.InlineData[0];
+        Hash.SecondaryData = Other.Hash.SecondaryData;
+        HashSize = Other.HashSize;
+        Other.Hash.InlineData[0] = FSetElementId();
+        Other.Hash.SecondaryData = nullptr;
+        Other.HashSize = 0;
+    }
+
     static int32_t GetNumberOfHashBuckets(uint32_t NumHashedElements)
     {
         if (NumHashedElements >= 4)

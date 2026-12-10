@@ -23,6 +23,25 @@ public:
     TBitArray(const TBitArray&) = delete;
     TBitArray& operator=(const TBitArray&) = delete;
 
+    // Epic's move: Other's bits taken, Other left empty.
+    TBitArray(TBitArray&& Other) noexcept
+    {
+        MoveFrom(Other);
+    }
+
+    TBitArray& operator=(TBitArray&& Other) noexcept
+    {
+        if (this != &Other)
+        {
+            if (SecondaryData)
+            {
+                FMemory::Free(SecondaryData);
+            }
+            MoveFrom(Other);
+        }
+        return *this;
+    }
+
     int32_t Num() const
     {
         return NumBits;
@@ -76,6 +95,18 @@ public:
 
 private:
     static constexpr int32_t NumInlineDWORDs = 4;
+
+    void MoveFrom(TBitArray& Other)
+    {
+        FMemory::Memcpy(InlineData, Other.InlineData, sizeof(InlineData));
+        SecondaryData = Other.SecondaryData;
+        NumBits = Other.NumBits;
+        MaxBits = Other.MaxBits;
+        FMemory::Memzero(Other.InlineData, sizeof(Other.InlineData));
+        Other.SecondaryData = nullptr;
+        Other.NumBits = 0;
+        Other.MaxBits = NumInlineDWORDs * NumBitsPerDWORD;
+    }
 
     static int32_t DivideAndRoundUp(int32_t Dividend, int32_t Divisor)
     {

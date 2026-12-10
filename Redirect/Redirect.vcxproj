@@ -166,6 +166,12 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\UnrealMemory.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformTime.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\CriticalSection.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Containers\Queue.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\Event.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformAtomics.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\Runnable.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\RunnableThread.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Templates\Atomic.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Internationalization\Text.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Internationalization\TextLocalizationManager.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Logging\LogCategory.h" />

@@ -24847,6 +24847,139 @@ uint8_t* Finder::EvaluatorServerBotManagerCall(const wchar_t* EvaluatorName, voi
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+bool Finder::ResolveLootEvaluatorControllerDelegatesLive(void** LootVTable, void** ParentVTable, int32_t Slots, int32_t CachedBotControllerOffset, int32_t LootSize, int32_t ControllerSize)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UFortAthenaAIBotEvaluator_Loot_NumControllerDelegates > 0;
+    }
+    bSearched = true;
+    // 12.10 CL-11883027 BeginDestroy 0x17441D0 (slot 16): after the safe zone handle's removal from a global,
+    //   mov rcx, [rbp+50h]; mov rdx, [rbp+2C8h]; add rcx, 530h; call 0x605F00; mov [rbp+2C8h], r15 (0)
+    //   mov rcx, [rbp+50h]; mov rdx, [rbp+2D0h]; add rcx, 518h; call 0x605F00
+    // then jmp UObject::BeginDestroy. Read in code order from the function's start, up to its return or a jump out of it.
+    const auto MemberDisplacement = [](const hde64s& Instruction) -> int32_t
+    {
+        const int32_t Base = Instruction.modrm_rm | (Instruction.rex_b << 3);
+        if (Instruction.modrm_rm == 4 || (Instruction.modrm_mod != 1 && Instruction.modrm_mod != 2))
+        {
+            return -1;
+        }
+        return Base == 4 ? -1 : Instruction.modrm_mod == 1 ? static_cast<int8_t>(Instruction.disp.disp8) : static_cast<int32_t>(Instruction.disp.disp32);
+    };
+    struct FRemoval
+    {
+        int32_t HandleOffset;
+        int32_t DelegateOffset;
+        uintptr_t Remove;
+    };
+    std::vector<FRemoval> Removals;
+    uintptr_t Found = 0;
+    int32_t FoundSlot = -1;
+    for (int32_t Slot = 0; LootVTable && CachedBotControllerOffset > 0 && Slot < Slots && Removals.empty(); ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(LootVTable[Slot]);
+        if (!IsInText(Function) || (ParentVTable && reinterpret_cast<uintptr_t>(ParentVTable[Slot]) == Function) || Finder::FunctionStart(Function) != Function)
+        {
+            continue;
+        }
+        constexpr uintptr_t MaxLength = 0x800;
+        bool bRcxController = false;
+        int32_t RcxAdded = 0;
+        int32_t RdxHandle = -1;
+        for (uintptr_t Address = Function; Address < Function + MaxLength;)
+        {
+            hde64s Instruction{};
+            const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
+            if (!Length || (Instruction.flags & F_ERROR) || Instruction.opcode == 0xC3)
+            {
+                break;
+            }
+            const bool bModRm = (Instruction.flags & F_MODRM) != 0;
+            const int32_t Reg = Instruction.modrm_reg | (Instruction.rex_r << 3);
+            const int32_t Rm = Instruction.modrm_rm | (Instruction.rex_b << 3);
+            if (Instruction.opcode == 0xE9 && !Instruction.opcode2)
+            {
+                const uintptr_t Target = RelativeTarget(Address, 1, 5);
+                if (Target < Function || Target >= Function + MaxLength)
+                {
+                    break;
+                }
+            }
+            else if (Instruction.opcode == 0xE8 && !Instruction.opcode2)
+            {
+                if (bRcxController && RcxAdded > 0 && RdxHandle > 0)
+                {
+                    Removals.push_back({ RdxHandle, RcxAdded, RelativeTarget(Address, 1, 5) });
+                }
+                bRcxController = false;
+                RdxHandle = -1;
+            }
+            else if (bModRm && !Instruction.opcode2 && Instruction.opcode == 0x8B && Instruction.rex_w && (Reg == 1 || Reg == 2))
+            {
+                const int32_t Displacement = MemberDisplacement(Instruction);
+                if (Reg == 1)
+                {
+                    bRcxController = Displacement == CachedBotControllerOffset;
+                    RcxAdded = 0;
+                }
+                else
+                {
+                    RdxHandle = Displacement;
+                }
+            }
+            else if (bModRm && !Instruction.opcode2 && (Instruction.opcode == 0x81 || Instruction.opcode == 0x83) && Instruction.rex_w && Instruction.modrm_mod == 3
+                && Instruction.modrm_reg == 0 && Rm == 1)
+            {
+                RcxAdded += Instruction.opcode == 0x81 ? static_cast<int32_t>(Instruction.imm.imm32) : static_cast<int8_t>(Instruction.imm.imm8);
+            }
+            else if (bModRm && !Instruction.opcode2 && Instruction.modrm_mod == 3 && (Instruction.opcode == 0x89 || Instruction.opcode == 0x31 || Instruction.opcode == 0x33)
+                && (Rm == 1 || Rm == 2 || ((Instruction.opcode == 0x33) && (Reg == 1 || Reg == 2))))
+            {
+                const int32_t Written = Instruction.opcode == 0x33 ? Reg : Rm;
+                bRcxController = Written == 1 ? false : bRcxController;
+                RdxHandle = Written == 2 ? -1 : RdxHandle;
+            }
+            else if (bModRm && !Instruction.opcode2 && Instruction.opcode == 0x8D && (Reg == 1 || Reg == 2))
+            {
+                bRcxController = Reg == 1 ? false : bRcxController;
+                RdxHandle = Reg == 2 ? -1 : RdxHandle;
+            }
+            Address += Length;
+        }
+        // Every removal goes through the same Remove; a handle lies in the evaluator, a delegate in the controller.
+        bool bConsistent = !Removals.empty() && Removals.size() <= std::size(Natives::UFortAthenaAIBotEvaluator_Loot_ControllerDelegates);
+        for (const FRemoval& Removal : Removals)
+        {
+            bConsistent = bConsistent && Removal.Remove == Removals[0].Remove && IsInText(Removal.Remove) && Removal.HandleOffset + 8 <= LootSize
+                && Removal.DelegateOffset + 0x10 <= ControllerSize;
+        }
+        if (!bConsistent)
+        {
+            Removals.clear();
+            continue;
+        }
+        Found = Function;
+        FoundSlot = Slot;
+    }
+    if (Removals.empty())
+    {
+        Log::Info(L"Finder: UFortAthenaAIBotEvaluator_Loot::BeginDestroy's removals from its bot controller's delegates not found, its OnDeInit does nothing");
+        return false;
+    }
+    Natives::TMulticastDelegate_RemoveDelegateInstance = reinterpret_cast<decltype(Natives::TMulticastDelegate_RemoveDelegateInstance)>(Removals[0].Remove);
+    std::wstring Described;
+    for (const FRemoval& Removal : Removals)
+    {
+        Natives::UFortAthenaAIBotEvaluator_Loot_ControllerDelegates[Natives::UFortAthenaAIBotEvaluator_Loot_NumControllerDelegates++] = { Removal.HandleOffset, Removal.DelegateOffset };
+        Described += std::format(L"{}handle +0x{:X} from +0x{:X}", Described.empty() ? L"" : L", ", Removal.HandleOffset, Removal.DelegateOffset);
+    }
+    Log::Info(L"Finder: UFortAthenaAIBotEvaluator_Loot::BeginDestroy (slot {}, 0x{:X}) removes its {} of CachedBotController (+0x{:X}) through 0x{:X}", FoundSlot,
+        Found - Finder::ImageBase(), Described, CachedBotControllerOffset, Removals[0].Remove - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveAthenaAISystemBotManagerLive(void** VTable, void** ParentVTable, int32_t Slots, int32_t PlayerBotManagerOffset, int32_t AIControllersOffset, void** NavSystemVTable,
     int32_t SupportedAgentsMaskOffset)
 {

@@ -29,6 +29,7 @@ public:
     DefineUProperty(AFortInventory*, Inventory)
     DefineUProperty(UObject*, StartupInventory)
     DefineOptionalUProperty(UObject*, CacheInventoryDigestedSkillSet)
+    DefineOptionalUProperty(TArray<UObject*>, AIEvaluators)
     DefineUStructProperty(FFortAthenaLoadout, CosmeticLoadoutBC)
     // 11.30+: false on the AI the game spawns through the server bot manager that isn't one of the match's players
     // (BP_GalileoPlayerController_C, the Star Wars event's stormtroopers from BP_Galileo_Spawner); 21.40 has it on the
@@ -178,6 +179,19 @@ private:
     // Core's CoreOnFortPlayerDied, a native with OnFortPlayerDied's signature (BindCoreBotFortPlayerDied).
     DECLARE_FUNCTION(execCoreOnFortPlayerDied);
     static inline UFunction* CoreFortPlayerDiedFunction = nullptr;
+
+    // Binds HandleDestroyed (Core's CoreHandleDestroyed native, OnDestroyed's signature) to the bot's AActor::OnDestroyed,
+    // from the bot manager's configure step (SetStartupInventoryCall). Nothing where UFortAthenaAIBotEvaluator_Loot or its
+    // BeginDestroy's delegate removals aren't found (before 11.00).
+    void BindDestroyed();
+    // Finds the evaluator's removals and adds CoreHandleDestroyed to the class, once; whether it is there.
+    static bool AddHandleDestroyed();
+    // AActor::OnDestroyed (AActor::Destroyed's broadcast, before the actor is pending kill): each loot evaluator in
+    // AIEvaluators lets go of the controller's delegates (UFortAthenaAIBotEvaluator_Loot::OnDeInit) while its
+    // CachedBotController still points at it. Best guess at Epic's place: 21.40 has OnDeInit, and its caller isn't known.
+    void HandleDestroyed(AActor* DestroyedActor);
+    DECLARE_FUNCTION(execHandleDestroyed);
+    static inline UFunction* HandleDestroyedFunction = nullptr;
 
     // Core's backstop where the bot's JumpOffBus evaluator left AIEvaluator_JumpOffBus_Destination unset (FLT_MAX): a
     // place of the manager's bus drop POIs, else a foundation (UFortServerBotManagerAthena::PickBusDropSpot), written to

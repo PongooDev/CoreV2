@@ -5,6 +5,7 @@
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
+#include "Athena/AI/FortAthenaAIBotEvaluator_Loot.h"
 #include "Athena/AI/FortAthenaBTService_PickUpLoot.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
@@ -1665,12 +1666,15 @@ void AFortAthenaAIBotController::SetStartupInventoryCall(AFortAthenaAIBotControl
     // Every bot of Epic's bot manager is configured with its pawn possessed, whenever it spawns: 10.40's Combine bots come
     // after the last phase change, where the game mode binds the match's pawns (#882).
     BindPossessedPawnDied(This, Cast<AFortPawn>(reinterpret_cast<UObject*>(This->GetPawn())));
+    This->BindDestroyed();
 }
 
 void AFortAthenaAIBotController::HookCallSite(uint8_t* Call)
 {
     SetStartupInventoryOG = reinterpret_cast<decltype(SetStartupInventoryOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5));
     Hooks::RedirectCall(L"AFortAthenaAIBotController::SetStartupInventory", Call, reinterpret_cast<void*>(&SetStartupInventoryCall));
+    // Each configured bot binds it (SetStartupInventoryCall); added here already, as the configure step is hooked.
+    AddHandleDestroyed();
 }
 
 void AFortAthenaAIBotController::HookConfigureCalls()
@@ -1762,6 +1766,82 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
     }
     OnDied.AddUniqueDynamic(Bot, PossesedPawnDiedFunction->GetFName());
 #endif
+}
+
+DEFINE_FUNCTION(AFortAthenaAIBotController::execHandleDestroyed)
+{
+    P_GET_OBJECT(AActor, DestroyedActor);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaAIBotController*>(Context)->HandleDestroyed(DestroyedActor);
+    P_NATIVE_END;
+}
+
+void AFortAthenaAIBotController::HandleDestroyed(AActor* DestroyedActor)
+{
+#if WITH_SERVER_CODE
+    UClass* const LootClass = UFortAthenaAIBotEvaluator_Loot::StaticClass();
+    if (!LootClass || !Member_AIEvaluators.IsAvailable())
+    {
+        return;
+    }
+    UBehaviorTreeComponent* const OwnerComp = reinterpret_cast<UBehaviorTreeComponent*>(BrainOf(reinterpret_cast<AActor*>(this)));
+    int32_t DeInitialized = 0;
+    for (UObject* Evaluator : GetMember_AIEvaluators())
+    {
+        if (Evaluator && Evaluator->IsA(LootClass))
+        {
+            reinterpret_cast<UFortAthenaAIBotEvaluator_Loot*>(Evaluator)->OnDeInit(OwnerComp);
+            ++DeInitialized;
+        }
+    }
+    static int32_t Logged = 0;
+    if (DeInitialized > 0 && Logged < 3)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is destroyed: its %d loot evaluator%s let go of its inventory delegates (UFortAthenaAIBotEvaluator_Loot::OnDeInit)%s"), *GetName(),
+            DeInitialized, DeInitialized == 1 ? L"" : L"s", Logged == 3 ? L" (no more of these lines)" : L"");
+    }
+#endif
+}
+
+bool AFortAthenaAIBotController::AddHandleDestroyed()
+{
+#if WITH_SERVER_CODE
+    static const bool bAdded = []
+    {
+        UClass* const LootClass = UFortAthenaAIBotEvaluator_Loot::StaticClass();
+        UObject* const LootDefault = LootClass ? LootClass->GetDefaultObject(false) : nullptr;
+        UClass* const ParentClass = LootClass ? LootClass->GetSuperClass() : nullptr;
+        UObject* const ParentDefault = ParentClass ? ParentClass->GetDefaultObject(false) : nullptr;
+        const UProperty* const ControllerProperty = LootClass ? LootClass->FindPropertyByName(FName(L"CachedBotController", FNAME_Find)) : nullptr;
+        if (!LootDefault || !ControllerProperty || !Member_AIEvaluators.IsAvailable() || !AActor::HasOnDestroyed()
+            || !Finder::ResolveLootEvaluatorControllerDelegatesLive(*reinterpret_cast<void***>(LootDefault), ParentDefault ? *reinterpret_cast<void***>(ParentDefault) : nullptr, 0x70,
+                ControllerProperty->GetOffset_ForInternal(), LootClass->GetPropertiesSize(), StaticClass()->GetPropertiesSize()))
+        {
+            return false;
+        }
+        const UProperty* const Property = AActor::StaticClass()->FindPropertyByName(FName(L"OnDestroyed"));
+        const UFunction* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        HandleDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"CoreHandleDestroyed", &execHandleDestroyed, Signature) : nullptr;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: AFortAthenaAIBotController::CoreHandleDestroyed %s"), HandleDestroyedFunction
+            ? L"added: a destroyed bot's loot evaluators let go of its delegates (UFortAthenaAIBotEvaluator_Loot::OnDeInit)"
+            : L"couldn't be added (no OnDestroyed signature or UClass::FuncMap): a loot evaluator outliving its bot's controller reads a null one in its BeginDestroy");
+        return HandleDestroyedFunction != nullptr;
+    }();
+    return bAdded;
+#else
+    return false;
+#endif
+}
+
+void AFortAthenaAIBotController::BindDestroyed()
+{
+    if (AddHandleDestroyed())
+    {
+        OnDestroyed.AddUniqueDynamic(this, HandleDestroyedFunction->GetFName());
+    }
 }
 
 DEFINE_FUNCTION(AFortAthenaAIBotController::execCoreOnFortPlayerDied)

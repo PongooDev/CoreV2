@@ -652,6 +652,11 @@ namespace Finder
     // From 11.00: the stripped server bot manager getter a bot evaluator's own slots call right before storing its result at
     // CachedServerManagerOffset (UFortAthenaAIBotEvaluator_Loot from 11.00, UFortAthenaAIBotEvaluator_ReachBeacon from 11.40).
     uint8_t* EvaluatorServerBotManagerCall(const wchar_t* EvaluatorName, void** EvaluatorVTable, void** ParentVTable, int32_t Slots, int32_t CachedServerManagerOffset);
+    // From 11.00: UFortAthenaAIBotEvaluator_Loot::BeginDestroy's removals of its handles from the delegates of the bot
+    // controller at CachedBotControllerOffset (Natives::UFortAthenaAIBotEvaluator_Loot_ControllerDelegates and
+    // TMulticastDelegate_RemoveDelegateInstance), read off the first of LootVTable's own (not ParentVTable's) slots that
+    // has them. False when none is found.
+    bool ResolveLootEvaluatorControllerDelegatesLive(void** LootVTable, void** ParentVTable, int32_t Slots, int32_t CachedBotControllerOffset, int32_t LootSize, int32_t ControllerSize);
     // From 11.00: UAthenaAISystem::StartPlay's link to the server bot manager, found in its own (not ParentVTable's) slots by
     // the stripped getter call whose result goes to PlayerBotManagerOffset, and what goes with it (Natives::
     // UAthenaAISystem_StartPlayBotManagerCall, UAthenaAISystem_UpdateNavigationLocks and its no-AI lock bits, the manager's

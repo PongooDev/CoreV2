@@ -416,6 +416,18 @@ namespace Natives
     // stores the server bot manager in CachedServerManager from a call to the shared `xor eax, eax; ret` (0x124076B,
     // CL-9603448 0x1240E2B; the behavior tree component in rcx). Finder::EvaluatorServerBotManagerCall.
     inline uint8_t* UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall = nullptr;
+    // 11.00+: UFortAthenaAIBotEvaluator_Loot::BeginDestroy's removals of its handles from CachedBotController's native
+    // inventory delegates (12.10 CL-11883027 0x17441D0: [this+2C8h] from controller+530h, [this+2D0h] from +518h, each
+    // `mov rcx, [this+CachedBotController]; mov rdx, [this+Handle]; add rcx, Delegate; call Remove`) and the Remove
+    // (TMulticastDelegate::RemoveDelegateInstance, 0x605F00). Finder::ResolveLootEvaluatorControllerDelegatesLive.
+    struct FEvaluatorControllerDelegate
+    {
+        int32_t HandleOffset;
+        int32_t DelegateOffset;
+    };
+    inline FEvaluatorControllerDelegate UFortAthenaAIBotEvaluator_Loot_ControllerDelegates[4]{};
+    inline int32_t UFortAthenaAIBotEvaluator_Loot_NumControllerDelegates = 0;
+    inline bool (*TMulticastDelegate_RemoveDelegateInstance)(void* Delegate, uint64_t Handle) = nullptr;
     // 11.00: UAthenaAISystem::StartPlay (CL-9603448 0x104E8B0) gets the server bot manager from a getter stripped to the
     // shared `xor eax, eax; ret` (call at 0x104E936), stores it in PlayerBotManager, binds the manager's two delegates (+0xE78,
     // broadcast by the manager's bot removal once no bot is left; +0xE90, broadcast with the bot's controller by its configure

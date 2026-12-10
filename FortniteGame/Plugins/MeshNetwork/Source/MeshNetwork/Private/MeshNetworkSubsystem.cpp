@@ -5,18 +5,15 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
-namespace
+static const wchar_t* NodeTypeName(EMeshNetworkNodeType Type)
 {
-    const wchar_t* NodeTypeName(EMeshNetworkNodeType Type)
+    switch (Type)
     {
-        switch (Type)
-        {
-        case EMeshNetworkNodeType::Root: return L"Root";
-        case EMeshNetworkNodeType::Inner: return L"Inner";
-        case EMeshNetworkNodeType::Edge: return L"Edge";
-        case EMeshNetworkNodeType::Client: return L"Client";
-        default: return L"Unknown";
-        }
+    case EMeshNetworkNodeType::Root: return L"Root";
+    case EMeshNetworkNodeType::Inner: return L"Inner";
+    case EMeshNetworkNodeType::Edge: return L"Edge";
+    case EMeshNetworkNodeType::Client: return L"Client";
+    default: return L"Unknown";
     }
 }
 

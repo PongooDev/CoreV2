@@ -18,120 +18,117 @@
 
 #pragma comment(lib, "bcrypt.lib")
 
-namespace
+// Base64url (RFC 4648 section 5) without padding, as Vivox's tokens have it.
+static FString Base64Url(const uint8_t* Bytes, int32_t Size)
 {
-    // Base64url (RFC 4648 section 5) without padding, as Vivox's tokens have it.
-    FString Base64Url(const uint8_t* Bytes, int32_t Size)
+    const FString Standard = FBase64::Encode(Bytes, static_cast<uint32_t>(Size));
+    FString Result;
+    for (int32_t Index = 0; Index < Standard.Len(); ++Index)
     {
-        const FString Standard = FBase64::Encode(Bytes, static_cast<uint32_t>(Size));
-        FString Result;
-        for (int32_t Index = 0; Index < Standard.Len(); ++Index)
+        const wchar_t Character = Standard[Index];
+        if (Character != L'=')
         {
-            const wchar_t Character = Standard[Index];
-            if (Character != L'=')
-            {
-                Result.AppendChar(Character == L'+' ? L'-' : Character == L'/' ? L'_' : Character);
-            }
+            Result.AppendChar(Character == L'+' ? L'-' : Character == L'/' ? L'_' : Character);
         }
-        return Result;
     }
+    return Result;
+}
 
-    // Base64url of Text's UTF-8.
-    FString Base64Url(const FString& Text)
+// Base64url of Text's UTF-8.
+static FString Base64Url(const FString& Text)
+{
+    const FTCHARToUTF8 Utf8(*Text, Text.Len());
+    return Base64Url(reinterpret_cast<const uint8_t*>(Utf8.Get()), Utf8.Length());
+}
+
+// A JSON string literal of Text: '"' and '\' escaped, control characters as \u00XX, the rest as it is (UTF-8 once
+// the payload is encoded).
+static FString JsonString(const FString& Text)
+{
+    FString Result = TEXT("\"");
+    for (int32_t Index = 0; Index < Text.Len(); ++Index)
     {
-        const FTCHARToUTF8 Utf8(*Text, Text.Len());
-        return Base64Url(reinterpret_cast<const uint8_t*>(Utf8.Get()), Utf8.Length());
+        const wchar_t Char = Text[Index];
+        if (Char == L'"' || Char == L'\\')
+        {
+            Result.AppendChar(L'\\');
+            Result.AppendChar(Char);
+        }
+        else if (Char < 0x20)
+        {
+            Result += FString::Printf(TEXT("\\u%04x"), static_cast<uint32_t>(Char));
+        }
+        else
+        {
+            Result.AppendChar(Char);
+        }
     }
+    Result.AppendChar(L'"');
+    return Result;
+}
 
-    // A JSON string literal of Text: '"' and '\' escaped, control characters as \u00XX, the rest as it is (UTF-8 once
-    // the payload is encoded).
-    FString JsonString(const FString& Text)
+// HMAC-SHA256 of Text's UTF-8 with Key's UTF-8 bytes, through Windows' CNG.
+static bool HmacSha256(const FString& Key, const FString& Text, uint8_t (&OutDigest)[32])
+{
+    const FTCHARToUTF8 KeyBytes(*Key, Key.Len());
+    const FTCHARToUTF8 TextBytes(*Text, Text.Len());
+    BCRYPT_ALG_HANDLE Algorithm = nullptr;
+    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&Algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG)))
     {
-        FString Result = TEXT("\"");
-        for (int32_t Index = 0; Index < Text.Len(); ++Index)
-        {
-            const wchar_t Char = Text[Index];
-            if (Char == L'"' || Char == L'\\')
-            {
-                Result.AppendChar(L'\\');
-                Result.AppendChar(Char);
-            }
-            else if (Char < 0x20)
-            {
-                Result += FString::Printf(TEXT("\\u%04x"), static_cast<uint32_t>(Char));
-            }
-            else
-            {
-                Result.AppendChar(Char);
-            }
-        }
-        Result.AppendChar(L'"');
-        return Result;
+        return false;
     }
-
-    // HMAC-SHA256 of Text's UTF-8 with Key's UTF-8 bytes, through Windows' CNG.
-    bool HmacSha256(const FString& Key, const FString& Text, uint8_t (&OutDigest)[32])
+    BCRYPT_HASH_HANDLE Hash = nullptr;
+    const bool bHashed = BCRYPT_SUCCESS(BCryptCreateHash(Algorithm, &Hash, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(KeyBytes.Get())), static_cast<ULONG>(KeyBytes.Length()), 0))
+        && BCRYPT_SUCCESS(BCryptHashData(Hash, reinterpret_cast<PUCHAR>(const_cast<char*>(TextBytes.Get())), static_cast<ULONG>(TextBytes.Length()), 0))
+        && BCRYPT_SUCCESS(BCryptFinishHash(Hash, OutDigest, sizeof(OutDigest), 0));
+    if (Hash)
     {
-        const FTCHARToUTF8 KeyBytes(*Key, Key.Len());
-        const FTCHARToUTF8 TextBytes(*Text, Text.Len());
-        BCRYPT_ALG_HANDLE Algorithm = nullptr;
-        if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&Algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG)))
-        {
-            return false;
-        }
-        BCRYPT_HASH_HANDLE Hash = nullptr;
-        const bool bHashed = BCRYPT_SUCCESS(BCryptCreateHash(Algorithm, &Hash, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(KeyBytes.Get())), static_cast<ULONG>(KeyBytes.Length()), 0))
-            && BCRYPT_SUCCESS(BCryptHashData(Hash, reinterpret_cast<PUCHAR>(const_cast<char*>(TextBytes.Get())), static_cast<ULONG>(TextBytes.Length()), 0))
-            && BCRYPT_SUCCESS(BCryptFinishHash(Hash, OutDigest, sizeof(OutDigest), 0));
-        if (Hash)
-        {
-            BCryptDestroyHash(Hash);
-        }
-        BCryptCloseAlgorithmProvider(Algorithm, 0);
-        return bHashed;
+        BCryptDestroyHash(Hash);
     }
+    BCryptCloseAlgorithmProvider(Algorithm, 0);
+    return bHashed;
+}
 
-    // The feature the engine holds. Epic's module would own it and unregister it in ShutdownModule; Core's server ends
-    // with its process, so it stays registered (and allocated) until then.
-    IModularFeature* RegisteredFeature = nullptr;
+// The feature the engine holds. Epic's module would own it and unregister it in ShutdownModule; Core's server ends
+// with its process, so it stays registered (and allocated) until then.
+static IModularFeature* RegisteredFeature = nullptr;
 
-    // FeatureType is FVivoxVoiceChatToken (5.10 to 8.00's FVivox) or FVivoxVoiceChatChannelToken (8.20 to 8.40's UE 4.23
-    // VivoxVoiceChat), whichever interface the build's game mode calls.
-    template <typename FeatureType>
-    void RegisterFeature(const FString& Issuer, const FString& Domain, const FString& Key, int32_t TokenLifetimeSeconds)
+// FeatureType is FVivoxVoiceChatToken (5.10 to 8.00's FVivox) or FVivoxVoiceChatChannelToken (8.20 to 8.40's UE 4.23
+// VivoxVoiceChat), whichever interface the build's game mode calls.
+template <typename FeatureType>
+static void RegisterFeature(const FString& Issuer, const FString& Domain, const FString& Key, int32_t TokenLifetimeSeconds)
+{
+    if (RegisteredFeature)
     {
-        if (RegisteredFeature)
-        {
-            return;
-        }
-        FeatureType* Feature = new FeatureType(Issuer, Domain, Key, TokenLifetimeSeconds);
-        // The game takes the IModularFeature* the registry gives back 8 bytes down to the interface (7.00 0xEE0731, "lea
-        // rsi, [rax-8]"; 8.30's 0x12354D0 the same): the interface's vtable pointer, then its empty IModularFeature base.
-        const ptrdiff_t BaseOffset = reinterpret_cast<uintptr_t>(static_cast<IModularFeature*>(Feature)) - reinterpret_cast<uintptr_t>(Feature);
-        if (BaseOffset != 8)
-        {
-            Log::Error(L"VoiceChatToken: Core's feature has its IModularFeature at +{}, not +8 as the game reads it, so it isn't registered", BaseOffset);
-            delete Feature;
-            return;
-        }
-        RegisteredFeature = Feature;
-
-        const FName FeatureName = FeatureType::GetModularFeatureName();
-        IModularFeatures& ModularFeatures = IModularFeatures::Get();
-        ModularFeatures.RegisterModularFeature(FeatureName, Feature);
-
-        // The lookup the game mode makes before each token (IsModularFeatureAvailable, then GetModularFeature) must give
-        // this feature back.
-        const int32_t Count = ModularFeatures.GetModularFeatureImplementationCount(FeatureName);
-        const FeatureType* Found = Count > 0 ? &ModularFeatures.GetModularFeature<FeatureType>(FeatureName) : nullptr;
-        if (Found != Feature)
-        {
-            Log::Error(L"VoiceChatToken: registered, but the engine lists {} implementation(s) and its first isn't Core's, so the game mode won't use it", Count);
-            return;
-        }
-        Log::Info(L"VoiceChatToken: registered Core's Vivox token feature for {} (issuer {}, domain {}, tokens live {} s); the engine lists {} implementation(s), Core's first",
-            std::is_same_v<FeatureType, FVivoxVoiceChatChannelToken> ? L"UE 4.23's VivoxVoiceChat" : L"FVivox", *Issuer, *Domain, TokenLifetimeSeconds, Count);
+        return;
     }
+    FeatureType* Feature = new FeatureType(Issuer, Domain, Key, TokenLifetimeSeconds);
+    // The game takes the IModularFeature* the registry gives back 8 bytes down to the interface (7.00 0xEE0731, "lea
+    // rsi, [rax-8]"; 8.30's 0x12354D0 the same): the interface's vtable pointer, then its empty IModularFeature base.
+    const ptrdiff_t BaseOffset = reinterpret_cast<uintptr_t>(static_cast<IModularFeature*>(Feature)) - reinterpret_cast<uintptr_t>(Feature);
+    if (BaseOffset != 8)
+    {
+        Log::Error(L"VoiceChatToken: Core's feature has its IModularFeature at +{}, not +8 as the game reads it, so it isn't registered", BaseOffset);
+        delete Feature;
+        return;
+    }
+    RegisteredFeature = Feature;
+
+    const FName FeatureName = FeatureType::GetModularFeatureName();
+    IModularFeatures& ModularFeatures = IModularFeatures::Get();
+    ModularFeatures.RegisterModularFeature(FeatureName, Feature);
+
+    // The lookup the game mode makes before each token (IsModularFeatureAvailable, then GetModularFeature) must give
+    // this feature back.
+    const int32_t Count = ModularFeatures.GetModularFeatureImplementationCount(FeatureName);
+    const FeatureType* Found = Count > 0 ? &ModularFeatures.GetModularFeature<FeatureType>(FeatureName) : nullptr;
+    if (Found != Feature)
+    {
+        Log::Error(L"VoiceChatToken: registered, but the engine lists {} implementation(s) and its first isn't Core's, so the game mode won't use it", Count);
+        return;
+    }
+    Log::Info(L"VoiceChatToken: registered Core's Vivox token feature for {} (issuer {}, domain {}, tokens live {} s); the engine lists {} implementation(s), Core's first",
+        std::is_same_v<FeatureType, FVivoxVoiceChatChannelToken> ? L"UE 4.23's VivoxVoiceChat" : L"FVivox", *Issuer, *Domain, TokenLifetimeSeconds, Count);
 }
 
 FVivoxVoiceChatToken::FVivoxVoiceChatToken(const FString& InIssuer, const FString& InDomain, const FString& InKey, int32_t InTokenLifetimeSeconds)

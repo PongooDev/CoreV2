@@ -84,28 +84,28 @@ namespace PartyBarTypes
     };
 }
 
+// ESlateVisibility.
+static constexpr uint8_t Collapsed = 1;
+static constexpr uint8_t SelfHitTestInvisible = 4;
+
+// How often the banners follow the party: nothing in the front end tells them when the party changes.
+static constexpr ULONGLONG RefreshMs = 1000;
+// How often the object array is searched for banners while some are known (the main menu makes its bar once).
+static constexpr ULONGLONG RescanMs = 5000;
+
+static constexpr const wchar_t* AthenaPartyMemberClassPath = L"/Game/Athena/UI/Frontend/Parties/FullPartyMemberAthena.FullPartyMemberAthena_C";
+// PlayerBanner's brush: the banner material its SetBannerIconId and SetBannerColorId fill.
+static constexpr const wchar_t* BannerMaterialPath = L"/Game/UI/Banner/BannerIcon.BannerIcon";
+// What FullPartyMemberAthena's connected banner (Image_3) shows of itself.
+static constexpr const wchar_t* DefaultBannerPath = L"/Game/Athena/HUD/Art/T-Slot-FNBR-Banner-Empty-L.T-Slot-FNBR-Banner-Empty-L";
+
+// A party member's profile0 the game left unqueried: how long the game gets to query it itself (where it still
+// does, well within this), how long a query gets before another, and how many are sent.
+static constexpr ULONGLONG ProfileGraceMs = 5000;
+static constexpr ULONGLONG ProfileRetryMs = 15000;
+static constexpr int32_t MaxProfileQueries = 3;
 namespace
 {
-    // ESlateVisibility.
-    constexpr uint8_t Collapsed = 1;
-    constexpr uint8_t SelfHitTestInvisible = 4;
-
-    // How often the banners follow the party: nothing in the front end tells them when the party changes.
-    constexpr ULONGLONG RefreshMs = 1000;
-    // How often the object array is searched for banners while some are known (the main menu makes its bar once).
-    constexpr ULONGLONG RescanMs = 5000;
-
-    constexpr const wchar_t* AthenaPartyMemberClassPath = L"/Game/Athena/UI/Frontend/Parties/FullPartyMemberAthena.FullPartyMemberAthena_C";
-    // PlayerBanner's brush: the banner material its SetBannerIconId and SetBannerColorId fill.
-    constexpr const wchar_t* BannerMaterialPath = L"/Game/UI/Banner/BannerIcon.BannerIcon";
-    // What FullPartyMemberAthena's connected banner (Image_3) shows of itself.
-    constexpr const wchar_t* DefaultBannerPath = L"/Game/Athena/HUD/Art/T-Slot-FNBR-Banner-Empty-L.T-Slot-FNBR-Banner-Empty-L";
-
-    // A party member's profile0 the game left unqueried: how long the game gets to query it itself (where it still
-    // does, well within this), how long a query gets before another, and how many are sent.
-    constexpr ULONGLONG ProfileGraceMs = 5000;
-    constexpr ULONGLONG ProfileRetryMs = 15000;
-    constexpr int32_t MaxProfileQueries = 3;
 
     struct FTrackedMember
     {
@@ -131,35 +131,38 @@ namespace
         TWeakObjectPtr<UObject> Widget;
         FString Given;
     };
+}
 
-    constexpr const wchar_t* PlayerTrackerClassPath = L"/Script/FortniteUI.FortPlayerTrackerBase";
+static constexpr const wchar_t* PlayerTrackerClassPath = L"/Script/FortniteUI.FortPlayerTrackerBase";
 
-    TArray<FTrackedMember> Tracked;
-    TArray<FMemberProfile> MemberProfiles;
-    TArray<FLocalTracker> LocalTrackers;
-    TWeakObjectPtr<UObject> AthenaPartyMemberClass;
-    TWeakObjectPtr<UObject> PlayerTrackerClass;
-    ULONGLONG NextRefresh = 0;
-    ULONGLONG NextRescan = 0;
+static TArray<FTrackedMember> Tracked;
+static TArray<FMemberProfile> MemberProfiles;
+static TArray<FLocalTracker> LocalTrackers;
+static TWeakObjectPtr<UObject> AthenaPartyMemberClass;
+static TWeakObjectPtr<UObject> PlayerTrackerClass;
+static ULONGLONG NextRefresh = 0;
+static ULONGLONG NextRescan = 0;
 
-    template <typename T>
-    T* PropertyOf(const UStruct* Owner, const wchar_t* Name)
-    {
-        return Owner ? static_cast<T*>(Owner->FindPropertyByName(FName(Name, FNAME_Find))) : nullptr;
-    }
+template <typename T>
+static T* PropertyOf(const UStruct* Owner, const wchar_t* Name)
+{
+    return Owner ? static_cast<T*>(Owner->FindPropertyByName(FName(Name, FNAME_Find))) : nullptr;
+}
 
-    template <typename T>
-    T* ValueOf(UObject* Object, const wchar_t* Name)
-    {
-        UProperty* Property = Object ? PropertyOf<UProperty>(Object->GetClass(), Name) : nullptr;
-        return Property ? Property->ContainerPtrToValuePtr<T>(Object) : nullptr;
-    }
+template <typename T>
+static T* ValueOf(UObject* Object, const wchar_t* Name)
+{
+    UProperty* Property = Object ? PropertyOf<UProperty>(Object->GetClass(), Name) : nullptr;
+    return Property ? Property->ContainerPtrToValuePtr<T>(Object) : nullptr;
+}
 
-    UObject* WidgetOf(UObject* Object, const wchar_t* Name)
-    {
-        UObject** Value = ValueOf<UObject*>(Object, Name);
-        return Value ? *Value : nullptr;
-    }
+static UObject* WidgetOf(UObject* Object, const wchar_t* Name)
+{
+    UObject** Value = ValueOf<UObject*>(Object, Name);
+    return Value ? *Value : nullptr;
+}
+namespace
+{
 
     // A function's parameters, initialized and destroyed with it. The buffer holds the whole frame: InitializeStruct
     // writes the function's local variables too.
@@ -213,39 +216,42 @@ namespace
         UFunction* Function;
         TArray<uint8_t> Parms;
     };
+}
 
-    // The UI context of a class the widget's local player has (UBlueprintContextLibrary::GetContext).
-    UObject* ContextOf(UObject* ContextObject, UClass* Class)
+// The UI context of a class the widget's local player has (UBlueprintContextLibrary::GetContext).
+static UObject* ContextOf(UObject* ContextObject, UClass* Class)
+{
+    UClass* Library = PartyBarTypes::UBlueprintContextLibrary::StaticClass();
+    if (!ContextObject || !Library || !Class)
     {
-        UClass* Library = PartyBarTypes::UBlueprintContextLibrary::StaticClass();
-        if (!ContextObject || !Library || !Class)
-        {
-            return nullptr;
-        }
-        Reflection::FParams Params(PartyBarTypes::UBlueprintContextLibrary::StaticFunction_GetContext());
-        if (!Params.Set(L"ContextObject", ContextObject) || !Params.Set(L"Class", Class))
-        {
-            return nullptr;
-        }
-        Params.Call(Library->GetDefaultObject());
-        UObject** Context = Params.Get<UObject*>(L"ReturnValue");
-        return Context && *Context && (*Context)->IsA(Class) ? *Context : nullptr;
+        return nullptr;
     }
+    Reflection::FParams Params(PartyBarTypes::UBlueprintContextLibrary::StaticFunction_GetContext());
+    if (!Params.Set(L"ContextObject", ContextObject) || !Params.Set(L"Class", Class))
+    {
+        return nullptr;
+    }
+    Params.Call(Library->GetDefaultObject());
+    UObject** Context = Params.Get<UObject*>(L"ReturnValue");
+    return Context && *Context && (*Context)->IsA(Class) ? *Context : nullptr;
+}
 
-    UObject* OwningPlayerOf(UObject* Widget)
-    {
-        Reflection::FParams Params(PartyBarTypes::UUserWidget::StaticFunction_GetOwningPlayer());
-        Params.Call(Widget);
-        UObject** PlayerController = Params.Get<UObject*>(L"ReturnValue");
-        return PlayerController ? *PlayerController : nullptr;
-    }
+static UObject* OwningPlayerOf(UObject* Widget)
+{
+    Reflection::FParams Params(PartyBarTypes::UUserWidget::StaticFunction_GetOwningPlayer());
+    Params.Call(Widget);
+    UObject** PlayerController = Params.Get<UObject*>(L"ReturnValue");
+    return PlayerController ? *PlayerController : nullptr;
+}
 
-    // The front end's controller is an AFortPlayerControllerFrontEnd; a match's is an AFortPlayerControllerAthena.
-    bool IsInFrontEnd(UObject* Widget)
-    {
-        UObject* PlayerController = OwningPlayerOf(Widget);
-        return PlayerController && !PlayerController->IsA(AFortPlayerControllerAthena::StaticClass());
-    }
+// The front end's controller is an AFortPlayerControllerFrontEnd; a match's is an AFortPlayerControllerAthena.
+static bool IsInFrontEnd(UObject* Widget)
+{
+    UObject* PlayerController = OwningPlayerOf(Widget);
+    return PlayerController && !PlayerController->IsA(AFortPlayerControllerAthena::StaticClass());
+}
+namespace
+{
 
     // The party as the Save the World bar's UFortPlayerTrackerBase::SetTeamMember reads it: slot 0 is the local player's
     // own UFortPartyContext::GetLocalPlayerTeamMemberInfo, slot N the local team's GetTeamMembers()[N].
@@ -338,481 +344,481 @@ namespace
         UBoolProperty* bPartyLeader = nullptr;
         UProperty* NumPlayersInParty = nullptr;
     };
+}
 
-    void CallEvent(UObject* Object, const wchar_t* Name)
+static void CallEvent(UObject* Object, const wchar_t* Name)
+{
+    FCall Event(Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr);
+    Event.Call(Object);
+}
+
+static void SetVisibility(UObject* Widget, uint8_t Visibility)
+{
+    if (!Widget || !Widget->IsA(PartyBarTypes::UWidget::StaticClass()))
     {
-        FCall Event(Object ? Object->FindFunction(FName(Name, FNAME_Find)) : nullptr);
-        Event.Call(Object);
+        return;
+    }
+    Reflection::FParams Params(PartyBarTypes::UWidget::StaticFunction_SetVisibility());
+    if (Params.Set(L"InVisibility", Visibility))
+    {
+        Params.Call(Widget);
+    }
+}
+
+static void SetText(UObject* TextBlock, const void* Text)
+{
+    UFunction* Function = PartyBarTypes::UTextBlock::StaticFunction_SetText();
+    UProperty* InText = PropertyOf<UProperty>(Function, L"InText");
+    if (!TextBlock || !Text || !InText || !TextBlock->IsA(PartyBarTypes::UTextBlock::StaticClass()))
+    {
+        return;
+    }
+    // The parameter borrows the member's FText: ProcessEvent copies parameters in and out bitwise and destroys
+    // none of them, SetText keeps its own copy, and the member outlives the call.
+    TArray<uint8_t> Parms;
+    Parms.AddZeroed(Function->ParmsSize);
+    FMemory::Memcpy(InText->ContainerPtrToValuePtr<void>(Parms.GetData()), Text, static_cast<size_t>(InText->ElementSize));
+    TextBlock->ProcessEvent(Function, Parms.GetData());
+}
+
+static bool UpdateMemberInfo(UObject* Member, UScriptStruct* Struct, const uint8_t* Info)
+{
+    FCall Update(Member->FindFunction(FName(L"UpdateMemberInfo", FNAME_Find)));
+    UStructProperty* NewMemberInfo = Update.Property<UStructProperty>(L"NewMemberInfo");
+    if (!NewMemberInfo || NewMemberInfo->Struct != Struct)
+    {
+        return false;
+    }
+    Struct->CopyScriptStruct(Update.Param(L"NewMemberInfo"), Info);
+    return Update.Call(Member);
+}
+
+// A function of one object parameter (Name, or none), and its object return value if it has one.
+static UObject* CallForObject(UFunction* Function, UObject* Target, const wchar_t* Name, UObject* Value)
+{
+    Reflection::FParams Params(Function);
+    if (!Target || (Name && !Params.Set(Name, Value)) || !Params.Call(Target))
+    {
+        return nullptr;
+    }
+    UObject** Result = PropertyOf<UProperty>(Function, L"ReturnValue") ? Params.Get<UObject*>(L"ReturnValue") : nullptr;
+    return Result ? *Result : nullptr;
+}
+
+// A UFortBannerUtilities colour row's FLinearColor (four floats).
+static bool BannerColor(UFunction* Function, FName Row, float (&Color)[4])
+{
+    Reflection::FParams Params(Function);
+    return Params.Set(L"BannerColorRowName", Row) && Params.Call(PartyBarTypes::UFortBannerUtilities::StaticClass()->GetDefaultObject())
+        && Params.Relocate(L"ReturnValue", Color, sizeof(Color));
+}
+
+static void SetMaterialColor(UObject* Material, FName Parameter, const float (&Color)[4])
+{
+    Reflection::FParams Params(PartyBarTypes::UMaterialInstanceDynamic::StaticFunction_SetVectorParameterValue());
+    void* Value = Params.Set(L"ParameterName", Parameter) ? Params.GetAddress(L"Value") : nullptr;
+    if (Value)
+    {
+        FMemory::Memcpy(Value, Color, sizeof(Color));
+        Params.Call(Material);
+    }
+}
+
+// The member's Battle Royale banner, their athena loadout's (UFortMcpContext::GetLoadoutForPlayer), on the connected
+// banner. FullPartyMemberAthena has no PlayerBanner: its connected state's Image_3 shows a fixed texture,
+// T-Slot-FNBR-Banner-Empty-L (the dog tags), whoever the member is. The image takes PlayerBanner's material and the
+// loadout's icon and colours, as PlayerBanner's SetBannerIconAndColorFromProfile draws them (BannerLibrary's
+// UpdateBannerIconOnMaterial and UpdateBannerColorOnMaterial: BannerIcon, RGBA0 and RGBA1). A loadout without a
+// banner (the member's athena not loaded yet) shows the bar's own. Returns the banner drawn, "member|icon|color".
+static FString DrawBanner(UObject* Member, const FUniqueNetIdRepl& MemberId, const FString& Drawn)
+{
+    UFunction* GetLoadout = PartyBarTypes::UFortMcpContext::StaticFunction_GetLoadoutForPlayer();
+    UObject* Image = WidgetOf(Member, L"Image_3");
+    UObject* McpContext = ContextOf(Member, PartyBarTypes::UFortMcpContext::StaticClass());
+    if (!GetLoadout || !Image || !McpContext || !Image->IsA(PartyBarTypes::UImage::StaticClass()))
+    {
+        return Drawn;
     }
 
-    void SetVisibility(UObject* Widget, uint8_t Visibility)
+    Reflection::FParams Loadout(GetLoadout, true);
+    UStructProperty* LoadoutValue = PropertyOf<UStructProperty>(GetLoadout, L"ReturnValue");
+    UProperty* IconId = LoadoutValue ? PropertyOf<UProperty>(LoadoutValue->Struct, L"BannerIconId") : nullptr;
+    UProperty* ColorId = LoadoutValue ? PropertyOf<UProperty>(LoadoutValue->Struct, L"BannerColorId") : nullptr;
+    const void* Value = Loadout.GetAddress(L"ReturnValue");
+    if (!IconId || !ColorId || !Value || !Loadout.CopyStruct(L"MemberUniqueId", &MemberId) || !Loadout.Call(McpContext))
     {
-        if (!Widget || !Widget->IsA(PartyBarTypes::UWidget::StaticClass()))
+        return Drawn;
+    }
+    const FString& Icon = *IconId->ContainerPtrToValuePtr<FString>(Value);
+    const FString& Color = *ColorId->ContainerPtrToValuePtr<FString>(Value);
+    const FString Banner = Icon.IsEmpty() ? FString() : MemberId.ToString() + TEXT("|") + Icon + TEXT("|") + Color;
+    if (Banner.Equals(Drawn))
+    {
+        return Drawn;
+    }
+    if (Banner.IsEmpty())
+    {
+        // No banner to draw (the member's athena not loaded yet): the bar's own, not the banner drawn for whoever
+        // had the slot before.
+        UObject* Default = Drawn.IsEmpty() ? nullptr : StaticFindObject(nullptr, nullptr, DefaultBannerPath, false);
+        Reflection::FParams SetTexture(PartyBarTypes::UImage::StaticFunction_SetBrushFromTexture());
+        if (Default && SetTexture.Set(L"Texture", Default))
         {
-            return;
+            SetTexture.Call(Image);
+            return Banner;
         }
-        Reflection::FParams Params(PartyBarTypes::UWidget::StaticFunction_SetVisibility());
-        if (Params.Set(L"InVisibility", Visibility))
-        {
-            Params.Call(Widget);
-        }
+        return Drawn;
     }
 
-    void SetText(UObject* TextBlock, const void* Text)
+    UObject* Material = StaticFindObject(nullptr, nullptr, BannerMaterialPath, false);
+    if (!Material)
     {
-        UFunction* Function = PartyBarTypes::UTextBlock::StaticFunction_SetText();
-        UProperty* InText = PropertyOf<UProperty>(Function, L"InText");
-        if (!TextBlock || !Text || !InText || !TextBlock->IsA(PartyBarTypes::UTextBlock::StaticClass()))
-        {
-            return;
-        }
-        // The parameter borrows the member's FText: ProcessEvent copies parameters in and out bitwise and destroys
-        // none of them, SetText keeps its own copy, and the member outlives the call.
-        TArray<uint8_t> Parms;
-        Parms.AddZeroed(Function->ParmsSize);
-        FMemory::Memcpy(InText->ContainerPtrToValuePtr<void>(Parms.GetData()), Text, static_cast<size_t>(InText->ElementSize));
-        TextBlock->ProcessEvent(Function, Parms.GetData());
+        Material = StaticLoadObject(UMaterialInterface::StaticClass(), nullptr, BannerMaterialPath);
+    }
+    UObject* Utilities = PartyBarTypes::UFortBannerUtilities::StaticClass()->GetDefaultObject();
+    Reflection::FParams IconLoad(PartyBarTypes::UFortBannerUtilities::StaticFunction_LoadAndGetBannerLargeIconFromRowName());
+    if (!Material || !Utilities || !IconLoad.Set(L"BannerIconRowName", FName(*Icon, FNAME_Find)) || !IconLoad.Call(Utilities))
+    {
+        return Drawn;
+    }
+    UObject** Texture = IconLoad.Get<UObject*>(L"ReturnValue");
+    float Primary[4] = {};
+    float Secondary[4] = {};
+    const FName ColorRow(*Color, FNAME_Find);
+    if (!Texture || !*Texture
+        || !BannerColor(PartyBarTypes::UFortBannerUtilities::StaticFunction_GetBannerColorPrimaryColorFromRowName(), ColorRow, Primary)
+        || !BannerColor(PartyBarTypes::UFortBannerUtilities::StaticFunction_GetBannerColorSecondaryColorFromRowName(), ColorRow, Secondary))
+    {
+        return Drawn;
     }
 
-    bool UpdateMemberInfo(UObject* Member, UScriptStruct* Struct, const uint8_t* Info)
+    CallForObject(PartyBarTypes::UImage::StaticFunction_SetBrushFromMaterial(), Image, L"Material", Material);
+    UObject* Dynamic = CallForObject(PartyBarTypes::UImage::StaticFunction_GetDynamicMaterial(), Image, nullptr, nullptr);
+    if (!Dynamic || !Dynamic->IsA(PartyBarTypes::UMaterialInstanceDynamic::StaticClass()))
     {
-        FCall Update(Member->FindFunction(FName(L"UpdateMemberInfo", FNAME_Find)));
-        UStructProperty* NewMemberInfo = Update.Property<UStructProperty>(L"NewMemberInfo");
-        if (!NewMemberInfo || NewMemberInfo->Struct != Struct)
-        {
-            return false;
-        }
-        Struct->CopyScriptStruct(Update.Param(L"NewMemberInfo"), Info);
-        return Update.Call(Member);
+        return Drawn;
+    }
+    Reflection::FParams SetIcon(PartyBarTypes::UMaterialInstanceDynamic::StaticFunction_SetTextureParameterValue());
+    if (SetIcon.Set(L"ParameterName", FName(L"BannerIcon")) && SetIcon.Set(L"Value", *Texture))
+    {
+        SetIcon.Call(Dynamic);
+    }
+    SetMaterialColor(Dynamic, FName(L"RGBA0"), Primary);
+    SetMaterialColor(Dynamic, FName(L"RGBA1"), Secondary);
+    return Banner;
+}
+
+// One banner of the bar. UpdateMemberInfo picks open, connecting or connected from the party context's
+// GetPartyMemberDisplayState, as the Save the World bar does; its ShowConnected gives up on the name (it reads the
+// match's TeamMembers), so the name is set here, and the banner. The kill count is the match's and stays hidden.
+static FString Show(FTrackedMember& Entry, UObject* Member, const FPartySlots& Party)
+{
+    const int32_t* Index = ValueOf<int32_t>(Member, L"TeamMemberIndex");
+    const uint8_t* Info = Index ? Party.Slot(*Index) : nullptr;
+    FString Shown;
+
+    if (Info && UpdateMemberInfo(Member, Party.Struct, Info))
+    {
+        SetText(WidgetOf(Member, L"PlayerName"), Party.PlayerNameOf(Info));
+        SetVisibility(WidgetOf(Member, L"LeaderImageOverlay"), Party.ShowsLeader(Info) ? SelfHitTestInvisible : Collapsed);
+        Entry.Banner = DrawBanner(Member, Party.MemberIdOf(Info), Entry.Banner);
+        Shown = Party.MemberIdOf(Info).ToString();
+    }
+    else
+    {
+        CallEvent(Member, L"ShowOpen");
+        SetVisibility(WidgetOf(Member, L"LeaderImageOverlay"), Collapsed);
+    }
+    SetVisibility(WidgetOf(Member, L"KillsText"), Collapsed);
+    SetVisibility(WidgetOf(Member, L"Image_1"), Collapsed);
+    return Shown;
+}
+
+// Only the front end's world: a match's banners keep the game's own path, and the search stays out of matches.
+static bool IsFrontEndWorld()
+{
+    UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
+    return World && World->GetName().Equals(TEXT("Frontend"));
+}
+
+// The banners: every live FullPartyMemberAthena widget. The class exists once the main menu has loaded it.
+static void FindMembers()
+{
+    UObject* Class = AthenaPartyMemberClass.Get();
+    if (!Class)
+    {
+        Class = StaticFindObject(nullptr, nullptr, AthenaPartyMemberClassPath, false);
+        AthenaPartyMemberClass = Class;
+    }
+    const FUObjectArray* Array = Natives::GUObjectArray;
+    if (!Class || !Array)
+    {
+        return;
     }
 
-    // A function of one object parameter (Name, or none), and its object return value if it has one.
-    UObject* CallForObject(UFunction* Function, UObject* Target, const wchar_t* Name, UObject* Value)
+    for (int32_t Index = 0; Index < Array->GetObjectArrayNum(); ++Index)
     {
-        Reflection::FParams Params(Function);
-        if (!Target || (Name && !Params.Set(Name, Value)) || !Params.Call(Target))
+        const FUObjectItem* Item = Array->IndexToObject(Index);
+        UObject* Object = Item ? reinterpret_cast<UObject*>(Item->Object) : nullptr;
+        if (!Object || Item->IsUnreachable() || Item->IsPendingKill() || reinterpret_cast<UObject*>(Object->GetClass()) != Class || Object->IsTemplate())
         {
-            return nullptr;
+            continue;
         }
-        UObject** Result = PropertyOf<UProperty>(Function, L"ReturnValue") ? Params.Get<UObject*>(L"ReturnValue") : nullptr;
-        return Result ? *Result : nullptr;
-    }
-
-    // A UFortBannerUtilities colour row's FLinearColor (four floats).
-    bool BannerColor(UFunction* Function, FName Row, float (&Color)[4])
-    {
-        Reflection::FParams Params(Function);
-        return Params.Set(L"BannerColorRowName", Row) && Params.Call(PartyBarTypes::UFortBannerUtilities::StaticClass()->GetDefaultObject())
-            && Params.Relocate(L"ReturnValue", Color, sizeof(Color));
-    }
-
-    void SetMaterialColor(UObject* Material, FName Parameter, const float (&Color)[4])
-    {
-        Reflection::FParams Params(PartyBarTypes::UMaterialInstanceDynamic::StaticFunction_SetVectorParameterValue());
-        void* Value = Params.Set(L"ParameterName", Parameter) ? Params.GetAddress(L"Value") : nullptr;
-        if (Value)
+        const bool bKnown = Tracked.ContainsByPredicate([Object](const FTrackedMember& Known) { return Known.Widget.Get() == Object; });
+        if (!bKnown)
         {
-            FMemory::Memcpy(Value, Color, sizeof(Color));
-            Params.Call(Material);
+            Tracked.Add(FTrackedMember{ TWeakObjectPtr<UObject>(Object) });
         }
     }
+}
 
-    // The member's Battle Royale banner, their athena loadout's (UFortMcpContext::GetLoadoutForPlayer), on the connected
-    // banner. FullPartyMemberAthena has no PlayerBanner: its connected state's Image_3 shows a fixed texture,
-    // T-Slot-FNBR-Banner-Empty-L (the dog tags), whoever the member is. The image takes PlayerBanner's material and the
-    // loadout's icon and colours, as PlayerBanner's SetBannerIconAndColorFromProfile draws them (BannerLibrary's
-    // UpdateBannerIconOnMaterial and UpdateBannerColorOnMaterial: BannerIcon, RGBA0 and RGBA1). A loadout without a
-    // banner (the member's athena not loaded yet) shows the bar's own. Returns the banner drawn, "member|icon|color".
-    FString DrawBanner(UObject* Member, const FUniqueNetIdRepl& MemberId, const FString& Drawn)
+// 1.8.1's UFortRegisteredPlayerInfo (its profile query, 0x638D00) queries no profile of another player while the sub
+// game is Battle Royale (UFortAssetManager's, +0x508, is 1): only its own player's, or on a server. 1.8 queried a
+// party member's profile0 (Core-Backend a4ecf92 sends their athena with it). The party member's profile0 so stays at
+// revision -1, and everything the lobby shows of them comes out empty: UHomeBaseContext::GetTotalHomebaseRating's
+// rating of 0 points (power 1 in Manage Party Member), their banner ids (PlayerBanner keeps the banner it drew last,
+// the viewer's own), and their HomeBaseInfo, whose ValidData UFortPartyContext::GetPartyMemberDisplayState needs
+// for connected (the Battle Royale bar's endless "connecting"). A world whose own sub game is unset keeps the one it
+// was reached from (0x5C7700 sets it only from a valid one), so a Save the World zone's teammates' profile0 may stay
+// unqueried too (CoreV2 #127's escape menu, unconfirmed). Core queries such a profile0 as the game did: after a grace
+// period in which the game's own query (where it still makes one) lands, and again if no answer came. Not in a
+// Battle Royale match, whose hundred registered players need no profile0.
+static void LoadPartyMemberProfiles(UWorld* World)
+{
+    MemberProfiles.RemoveAll([](const FMemberProfile& Member) { return !Member.Profile.Get(); });
+    UFortGameInstance* GameInstance = World ? Cast<UFortGameInstance>(reinterpret_cast<UObject*>(World->OwningGameInstance)) : nullptr;
+    if (!GameInstance || !Natives::UMcpProfile_QueryProfile)
     {
-        UFunction* GetLoadout = PartyBarTypes::UFortMcpContext::StaticFunction_GetLoadoutForPlayer();
-        UObject* Image = WidgetOf(Member, L"Image_3");
-        UObject* McpContext = ContextOf(Member, PartyBarTypes::UFortMcpContext::StaticClass());
-        if (!GetLoadout || !Image || !McpContext || !Image->IsA(PartyBarTypes::UImage::StaticClass()))
+        return;
+    }
+    const TArray<ULocalPlayer*>& LocalPlayers = GameInstance->LocalPlayers;
+    UObject* Controller = LocalPlayers.Num() > 0 && LocalPlayers[0] ? reinterpret_cast<UObject*>(LocalPlayers[0]->PlayerController) : nullptr;
+    if (!Controller || Controller->IsA(AFortPlayerControllerAthena::StaticClass()))
+    {
+        return;
+    }
+
+    const ULONGLONG Now = GetTickCount64();
+    const TArray<UFortRegisteredPlayerInfo*>& Players = GameInstance->GetMember_RegisteredPlayers();
+    for (int32_t Index = 0; Index < Players.Num(); ++Index)
+    {
+        UFortRegisteredPlayerInfo* Player = Players[Index];
+        UMcpProfile* Profile = Player ? reinterpret_cast<UMcpProfile*>(Player->AccountProfile) : nullptr;
+        if (!Profile)
         {
-            return Drawn;
+            continue;
+        }
+        FMemberProfile* Known = MemberProfiles.FindByPredicate([Profile](const FMemberProfile& Member) { return Member.Profile.Get() == Profile; });
+        if (!Known)
+        {
+            Known = &MemberProfiles[MemberProfiles.Add(FMemberProfile{ TWeakObjectPtr<UObject>(Profile), Now })];
         }
 
-        Reflection::FParams Loadout(GetLoadout, true);
-        UStructProperty* LoadoutValue = PropertyOf<UStructProperty>(GetLoadout, L"ReturnValue");
-        UProperty* IconId = LoadoutValue ? PropertyOf<UProperty>(LoadoutValue->Struct, L"BannerIconId") : nullptr;
-        UProperty* ColorId = LoadoutValue ? PropertyOf<UProperty>(LoadoutValue->Struct, L"BannerColorId") : nullptr;
-        const void* Value = Loadout.GetAddress(L"ReturnValue");
-        if (!IconId || !ColorId || !Value || !Loadout.CopyStruct(L"MemberUniqueId", &MemberId) || !Loadout.Call(McpContext))
+        const FString PlayerId = Player->PlayerID.ToString();
+        if (Profile->ProfileRevision >= 0)
         {
-            return Drawn;
-        }
-        const FString& Icon = *IconId->ContainerPtrToValuePtr<FString>(Value);
-        const FString& Color = *ColorId->ContainerPtrToValuePtr<FString>(Value);
-        const FString Banner = Icon.IsEmpty() ? FString() : MemberId.ToString() + TEXT("|") + Icon + TEXT("|") + Color;
-        if (Banner.Equals(Drawn))
-        {
-            return Drawn;
-        }
-        if (Banner.IsEmpty())
-        {
-            // No banner to draw (the member's athena not loaded yet): the bar's own, not the banner drawn for whoever
-            // had the slot before.
-            UObject* Default = Drawn.IsEmpty() ? nullptr : StaticFindObject(nullptr, nullptr, DefaultBannerPath, false);
-            Reflection::FParams SetTexture(PartyBarTypes::UImage::StaticFunction_SetBrushFromTexture());
-            if (Default && SetTexture.Set(L"Texture", Default))
+            if (Known->Queries > 0 && !Known->bLoaded)
             {
-                SetTexture.Call(Image);
-                return Banner;
+                UE_LOG(LogFort, Log, TEXT("FortPartyContext: %s's profile0 is loaded (revision %lld)"), *PlayerId, static_cast<long long>(Profile->ProfileRevision));
             }
-            return Drawn;
+            Known->bLoaded = true;
+            continue;
         }
-
-        UObject* Material = StaticFindObject(nullptr, nullptr, BannerMaterialPath, false);
-        if (!Material)
+        if (Now - Known->FirstSeen < ProfileGraceMs || Known->Queries >= MaxProfileQueries || (Known->Queries > 0 && Now - Known->LastQuery < ProfileRetryMs))
         {
-            Material = StaticLoadObject(UMaterialInterface::StaticClass(), nullptr, BannerMaterialPath);
+            continue;
         }
-        UObject* Utilities = PartyBarTypes::UFortBannerUtilities::StaticClass()->GetDefaultObject();
-        Reflection::FParams IconLoad(PartyBarTypes::UFortBannerUtilities::StaticFunction_LoadAndGetBannerLargeIconFromRowName());
-        if (!Material || !Utilities || !IconLoad.Set(L"BannerIconRowName", FName(*Icon, FNAME_Find)) || !IconLoad.Call(Utilities))
+        if (Profile->QueryProfile())
         {
-            return Drawn;
+            ++Known->Queries;
+            Known->LastQuery = Now;
+            UE_LOG(LogFort, Log, TEXT("FortPartyContext: queries %s's profile0, which the game left unqueried (attempt %d)"), *PlayerId, Known->Queries);
         }
-        UObject** Texture = IconLoad.Get<UObject*>(L"ReturnValue");
-        float Primary[4] = {};
-        float Secondary[4] = {};
-        const FName ColorRow(*Color, FNAME_Find);
-        if (!Texture || !*Texture
-            || !BannerColor(PartyBarTypes::UFortBannerUtilities::StaticFunction_GetBannerColorPrimaryColorFromRowName(), ColorRow, Primary)
-            || !BannerColor(PartyBarTypes::UFortBannerUtilities::StaticFunction_GetBannerColorSecondaryColorFromRowName(), ColorRow, Secondary))
-        {
-            return Drawn;
-        }
-
-        CallForObject(PartyBarTypes::UImage::StaticFunction_SetBrushFromMaterial(), Image, L"Material", Material);
-        UObject* Dynamic = CallForObject(PartyBarTypes::UImage::StaticFunction_GetDynamicMaterial(), Image, nullptr, nullptr);
-        if (!Dynamic || !Dynamic->IsA(PartyBarTypes::UMaterialInstanceDynamic::StaticClass()))
-        {
-            return Drawn;
-        }
-        Reflection::FParams SetIcon(PartyBarTypes::UMaterialInstanceDynamic::StaticFunction_SetTextureParameterValue());
-        if (SetIcon.Set(L"ParameterName", FName(L"BannerIcon")) && SetIcon.Set(L"Value", *Texture))
-        {
-            SetIcon.Call(Dynamic);
-        }
-        SetMaterialColor(Dynamic, FName(L"RGBA0"), Primary);
-        SetMaterialColor(Dynamic, FName(L"RGBA1"), Secondary);
-        return Banner;
     }
+}
 
-    // One banner of the bar. UpdateMemberInfo picks open, connecting or connected from the party context's
-    // GetPartyMemberDisplayState, as the Save the World bar does; its ShowConnected gives up on the name (it reads the
-    // match's TeamMembers), so the name is set here, and the banner. The kill count is the match's and stays hidden.
-    FString Show(FTrackedMember& Entry, UObject* Member, const FPartySlots& Party)
+// The local player's controller, unless it is a Battle Royale match's.
+static UObject* SaveTheWorldController(UWorld* World)
+{
+    UFortGameInstance* GameInstance = World ? Cast<UFortGameInstance>(reinterpret_cast<UObject*>(World->OwningGameInstance)) : nullptr;
+    const TArray<ULocalPlayer*>* LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
+    UObject* Controller = LocalPlayers && LocalPlayers->Num() > 0 && (*LocalPlayers)[0] ? reinterpret_cast<UObject*>((*LocalPlayers)[0]->PlayerController) : nullptr;
+    return Controller && !Controller->IsA(AFortPlayerControllerAthena::StaticClass()) ? Controller : nullptr;
+}
+
+// Every live player tracker of the local player's own slot (UFortPlayerTrackerBase, IsLocalPlayer).
+static void FindLocalTrackers()
+{
+    UObject* Class = PlayerTrackerClass.Get();
+    if (!Class)
     {
-        const int32_t* Index = ValueOf<int32_t>(Member, L"TeamMemberIndex");
-        const uint8_t* Info = Index ? Party.Slot(*Index) : nullptr;
-        FString Shown;
-
-        if (Info && UpdateMemberInfo(Member, Party.Struct, Info))
-        {
-            SetText(WidgetOf(Member, L"PlayerName"), Party.PlayerNameOf(Info));
-            SetVisibility(WidgetOf(Member, L"LeaderImageOverlay"), Party.ShowsLeader(Info) ? SelfHitTestInvisible : Collapsed);
-            Entry.Banner = DrawBanner(Member, Party.MemberIdOf(Info), Entry.Banner);
-            Shown = Party.MemberIdOf(Info).ToString();
-        }
-        else
-        {
-            CallEvent(Member, L"ShowOpen");
-            SetVisibility(WidgetOf(Member, L"LeaderImageOverlay"), Collapsed);
-        }
-        SetVisibility(WidgetOf(Member, L"KillsText"), Collapsed);
-        SetVisibility(WidgetOf(Member, L"Image_1"), Collapsed);
-        return Shown;
+        Class = StaticFindObject(nullptr, nullptr, PlayerTrackerClassPath, false);
+        PlayerTrackerClass = Class;
     }
-
-    // Only the front end's world: a match's banners keep the game's own path, and the search stays out of matches.
-    bool IsFrontEndWorld()
+    const FUObjectArray* Array = Natives::GUObjectArray;
+    if (!Class || !Array)
     {
-        UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
-        return World && World->GetName().Equals(TEXT("Frontend"));
+        return;
     }
 
-    // The banners: every live FullPartyMemberAthena widget. The class exists once the main menu has loaded it.
-    void FindMembers()
+    // Whether each class seen is a tracker's, so each class is walked once.
+    TMap<UClass*, bool> Trackers;
+    for (int32_t Index = 0; Index < Array->GetObjectArrayNum(); ++Index)
     {
-        UObject* Class = AthenaPartyMemberClass.Get();
-        if (!Class)
+        const FUObjectItem* Item = Array->IndexToObject(Index);
+        UObject* Object = Item ? reinterpret_cast<UObject*>(Item->Object) : nullptr;
+        if (!Object || Item->IsUnreachable() || Item->IsPendingKill())
         {
-            Class = StaticFindObject(nullptr, nullptr, AthenaPartyMemberClassPath, false);
-            AthenaPartyMemberClass = Class;
+            continue;
         }
-        const FUObjectArray* Array = Natives::GUObjectArray;
-        if (!Class || !Array)
+        UClass* ObjectClass = Object->GetClass();
+        const bool* const Known = Trackers.Find(ObjectClass);
+        const bool bTrackerClass = Known ? *Known : Trackers.Add(ObjectClass, ObjectClass && ObjectClass->IsChildOf(reinterpret_cast<UStruct*>(Class)));
+        const bool* bLocal = bTrackerClass && !Object->IsTemplate() ? ValueOf<bool>(Object, L"IsLocalPlayer") : nullptr;
+        if (!bLocal || !*bLocal)
         {
-            return;
+            continue;
         }
-
-        for (int32_t Index = 0; Index < Array->GetObjectArrayNum(); ++Index)
+        const bool bTracked = LocalTrackers.ContainsByPredicate([Object](const FLocalTracker& Tracker) { return Tracker.Widget.Get() == Object; });
+        if (!bTracked)
         {
-            const FUObjectItem* Item = Array->IndexToObject(Index);
-            UObject* Object = Item ? reinterpret_cast<UObject*>(Item->Object) : nullptr;
-            if (!Object || Item->IsUnreachable() || Item->IsPendingKill() || reinterpret_cast<UObject*>(Object->GetClass()) != Class || Object->IsTemplate())
-            {
-                continue;
-            }
-            const bool bKnown = Tracked.ContainsByPredicate([Object](const FTrackedMember& Known) { return Known.Widget.Get() == Object; });
-            if (!bKnown)
-            {
-                Tracked.Add(FTrackedMember{ TWeakObjectPtr<UObject>(Object) });
-            }
+            LocalTrackers.Add(FLocalTracker{ TWeakObjectPtr<UObject>(Object) });
         }
     }
+}
 
-    // 1.8.1's UFortRegisteredPlayerInfo (its profile query, 0x638D00) queries no profile of another player while the sub
-    // game is Battle Royale (UFortAssetManager's, +0x508, is 1): only its own player's, or on a server. 1.8 queried a
-    // party member's profile0 (Core-Backend a4ecf92 sends their athena with it). The party member's profile0 so stays at
-    // revision -1, and everything the lobby shows of them comes out empty: UHomeBaseContext::GetTotalHomebaseRating's
-    // rating of 0 points (power 1 in Manage Party Member), their banner ids (PlayerBanner keeps the banner it drew last,
-    // the viewer's own), and their HomeBaseInfo, whose ValidData UFortPartyContext::GetPartyMemberDisplayState needs
-    // for connected (the Battle Royale bar's endless "connecting"). A world whose own sub game is unset keeps the one it
-    // was reached from (0x5C7700 sets it only from a valid one), so a Save the World zone's teammates' profile0 may stay
-    // unqueried too (CoreV2 #127's escape menu, unconfirmed). Core queries such a profile0 as the game did: after a grace
-    // period in which the game's own query (where it still makes one) lands, and again if no answer came. Not in a
-    // Battle Royale match, whose hundred registered players need no profile0.
-    void LoadPartyMemberProfiles(UWorld* World)
+// A tracker's GetHomebaseRating or GetModifiedHomebaseRating: the rating it shows, as "rating+progress", or "-" when
+// it has none.
+static FString RatingOf(UObject* Tracker, const wchar_t* Name)
+{
+    FCall Rating(Tracker->FindFunction(FName(Name, FNAME_Find)));
+    UBoolProperty* ReturnValue = Rating.Property<UBoolProperty>(L"ReturnValue");
+    const int32_t* Value = static_cast<const int32_t*>(Rating.Param(L"Rating"));
+    const float* Progress = static_cast<const float*>(Rating.Param(L"ProgressFraction"));
+    if (!ReturnValue || !Value || !Progress || !Rating.Call(Tracker) || !ReturnValue->GetPropertyValue(Rating.Param(L"ReturnValue")))
     {
-        MemberProfiles.RemoveAll([](const FMemberProfile& Member) { return !Member.Profile.Get(); });
-        UFortGameInstance* GameInstance = World ? Cast<UFortGameInstance>(reinterpret_cast<UObject*>(World->OwningGameInstance)) : nullptr;
-        if (!GameInstance || !Natives::UMcpProfile_QueryProfile)
-        {
-            return;
-        }
-        const TArray<ULocalPlayer*>& LocalPlayers = GameInstance->LocalPlayers;
-        UObject* Controller = LocalPlayers.Num() > 0 && LocalPlayers[0] ? reinterpret_cast<UObject*>(LocalPlayers[0]->PlayerController) : nullptr;
-        if (!Controller || Controller->IsA(AFortPlayerControllerAthena::StaticClass()))
-        {
-            return;
-        }
-
-        const ULONGLONG Now = GetTickCount64();
-        const TArray<UFortRegisteredPlayerInfo*>& Players = GameInstance->GetMember_RegisteredPlayers();
-        for (int32_t Index = 0; Index < Players.Num(); ++Index)
-        {
-            UFortRegisteredPlayerInfo* Player = Players[Index];
-            UMcpProfile* Profile = Player ? reinterpret_cast<UMcpProfile*>(Player->AccountProfile) : nullptr;
-            if (!Profile)
-            {
-                continue;
-            }
-            FMemberProfile* Known = MemberProfiles.FindByPredicate([Profile](const FMemberProfile& Member) { return Member.Profile.Get() == Profile; });
-            if (!Known)
-            {
-                Known = &MemberProfiles[MemberProfiles.Add(FMemberProfile{ TWeakObjectPtr<UObject>(Profile), Now })];
-            }
-
-            const FString PlayerId = Player->PlayerID.ToString();
-            if (Profile->ProfileRevision >= 0)
-            {
-                if (Known->Queries > 0 && !Known->bLoaded)
-                {
-                    UE_LOG(LogFort, Log, TEXT("FortPartyContext: %s's profile0 is loaded (revision %lld)"), *PlayerId, static_cast<long long>(Profile->ProfileRevision));
-                }
-                Known->bLoaded = true;
-                continue;
-            }
-            if (Now - Known->FirstSeen < ProfileGraceMs || Known->Queries >= MaxProfileQueries || (Known->Queries > 0 && Now - Known->LastQuery < ProfileRetryMs))
-            {
-                continue;
-            }
-            if (Profile->QueryProfile())
-            {
-                ++Known->Queries;
-                Known->LastQuery = Now;
-                UE_LOG(LogFort, Log, TEXT("FortPartyContext: queries %s's profile0, which the game left unqueried (attempt %d)"), *PlayerId, Known->Queries);
-            }
-        }
+        return TEXT("-");
     }
+    return FString::Printf(TEXT("%d+%d"), *Value, static_cast<int32_t>(*Progress * 100.0f));
+}
 
-    // The local player's controller, unless it is a Battle Royale match's.
-    UObject* SaveTheWorldController(UWorld* World)
+// The local tracker's member as UpdateBasedOnId reads it, "state|rating|modified rating": the party context's
+// GetPartyMemberDisplayState of the local team's member with the tracker's UniqueId, and the tracker's own homebase
+// ratings. Empty while the local team doesn't list the member.
+static FString MemberStateOf(UObject* Tracker, const FPartySlots& Party, UFortPartyContext* Context)
+{
+    const FUniqueNetIdRepl* Id = ValueOf<FUniqueNetIdRepl>(Tracker, L"UniqueId");
+    const uint8_t* Info = Id && Id->IsValid() ? Party.Find(*Id) : nullptr;
+    FCall DisplayState(UFortPartyContext::StaticFunction_GetPartyMemberDisplayState());
+    UStructProperty* MemberInfo = DisplayState.Property<UStructProperty>(L"PartyMemberInfo");
+    const uint8_t* State = static_cast<const uint8_t*>(DisplayState.Param(L"ReturnValue"));
+    if (!Info || !Context || !MemberInfo || MemberInfo->Struct != Party.Struct || !State)
     {
-        UFortGameInstance* GameInstance = World ? Cast<UFortGameInstance>(reinterpret_cast<UObject*>(World->OwningGameInstance)) : nullptr;
-        const TArray<ULocalPlayer*>* LocalPlayers = GameInstance ? &static_cast<TArray<ULocalPlayer*>&>(GameInstance->LocalPlayers) : nullptr;
-        UObject* Controller = LocalPlayers && LocalPlayers->Num() > 0 && (*LocalPlayers)[0] ? reinterpret_cast<UObject*>((*LocalPlayers)[0]->PlayerController) : nullptr;
-        return Controller && !Controller->IsA(AFortPlayerControllerAthena::StaticClass()) ? Controller : nullptr;
+        return FString();
     }
-
-    // Every live player tracker of the local player's own slot (UFortPlayerTrackerBase, IsLocalPlayer).
-    void FindLocalTrackers()
+    Party.Struct->CopyScriptStruct(DisplayState.Param(L"PartyMemberInfo"), Info);
+    if (!DisplayState.Call(Context))
     {
-        UObject* Class = PlayerTrackerClass.Get();
-        if (!Class)
-        {
-            Class = StaticFindObject(nullptr, nullptr, PlayerTrackerClassPath, false);
-            PlayerTrackerClass = Class;
-        }
-        const FUObjectArray* Array = Natives::GUObjectArray;
-        if (!Class || !Array)
-        {
-            return;
-        }
-
-        // Whether each class seen is a tracker's, so each class is walked once.
-        TMap<UClass*, bool> Trackers;
-        for (int32_t Index = 0; Index < Array->GetObjectArrayNum(); ++Index)
-        {
-            const FUObjectItem* Item = Array->IndexToObject(Index);
-            UObject* Object = Item ? reinterpret_cast<UObject*>(Item->Object) : nullptr;
-            if (!Object || Item->IsUnreachable() || Item->IsPendingKill())
-            {
-                continue;
-            }
-            UClass* ObjectClass = Object->GetClass();
-            const bool* const Known = Trackers.Find(ObjectClass);
-            const bool bTrackerClass = Known ? *Known : Trackers.Add(ObjectClass, ObjectClass && ObjectClass->IsChildOf(reinterpret_cast<UStruct*>(Class)));
-            const bool* bLocal = bTrackerClass && !Object->IsTemplate() ? ValueOf<bool>(Object, L"IsLocalPlayer") : nullptr;
-            if (!bLocal || !*bLocal)
-            {
-                continue;
-            }
-            const bool bTracked = LocalTrackers.ContainsByPredicate([Object](const FLocalTracker& Tracker) { return Tracker.Widget.Get() == Object; });
-            if (!bTracked)
-            {
-                LocalTrackers.Add(FLocalTracker{ TWeakObjectPtr<UObject>(Object) });
-            }
-        }
+        return FString();
     }
+    return FString::Printf(TEXT("%d|"), static_cast<int32_t>(*State)) + RatingOf(Tracker, L"GetHomebaseRating") + TEXT("|") + RatingOf(Tracker, L"GetModifiedHomebaseRating");
+}
 
-    // A tracker's GetHomebaseRating or GetModifiedHomebaseRating: the rating it shows, as "rating+progress", or "-" when
-    // it has none.
-    FString RatingOf(UObject* Tracker, const wchar_t* Name)
+// A mission's escape menu showed the other players' banners, power and stats but the local player's own slot as
+// open ("+") (CoreV2 #111), and the homebase power at its top left (PowerWidget, also the HUD's) stayed at 1. Every
+// tracker of the local player starts with UFortPlayerTrackerBase::SetTeamMember(0) (1.9 0x2F7AA50): it keeps the
+// local player's id and shows an empty FFortTeamMemberInfo, which only a later event replaces (the local team's
+// member added, removed or changed, or the party context's local player info updated). FullPartyMember then shows
+// "+"; PowerWidget fills its rating only from OnPlayerInfoChanged with a connected member (its Update Rating, which
+// reads the tracker's GetHomebaseRating, or GetModifiedHomebaseRating with teammates). The front end's party sends
+// such events; a mission's team, settled by the time the menu and HUD are built, sends none, and no event follows
+// when the local player's power changes either. Once a second, outside the front end and Battle Royale matches,
+// every local tracker whose member (its display state and homebase ratings) differs from what it was last given
+// reads its member again with its own UpdateBasedOnId (the local team's member for its id), as such an event would.
+static void RefreshLocalTrackers(UWorld* World)
+{
+    LocalTrackers.RemoveAll([](const FLocalTracker& Tracker) { return !Tracker.Widget.Get(); });
+    if (IsFrontEndWorld() || !SaveTheWorldController(World))
     {
-        FCall Rating(Tracker->FindFunction(FName(Name, FNAME_Find)));
-        UBoolProperty* ReturnValue = Rating.Property<UBoolProperty>(L"ReturnValue");
-        const int32_t* Value = static_cast<const int32_t*>(Rating.Param(L"Rating"));
-        const float* Progress = static_cast<const float*>(Rating.Param(L"ProgressFraction"));
-        if (!ReturnValue || !Value || !Progress || !Rating.Call(Tracker) || !ReturnValue->GetPropertyValue(Rating.Param(L"ReturnValue")))
-        {
-            return TEXT("-");
-        }
-        return FString::Printf(TEXT("%d+%d"), *Value, static_cast<int32_t>(*Progress * 100.0f));
+        return;
     }
+    FindLocalTrackers();
 
-    // The local tracker's member as UpdateBasedOnId reads it, "state|rating|modified rating": the party context's
-    // GetPartyMemberDisplayState of the local team's member with the tracker's UniqueId, and the tracker's own homebase
-    // ratings. Empty while the local team doesn't list the member.
-    FString MemberStateOf(UObject* Tracker, const FPartySlots& Party, UFortPartyContext* Context)
+    TOptional<FPartySlots> Party;
+    for (FLocalTracker& Entry : LocalTrackers)
     {
-        const FUniqueNetIdRepl* Id = ValueOf<FUniqueNetIdRepl>(Tracker, L"UniqueId");
-        const uint8_t* Info = Id && Id->IsValid() ? Party.Find(*Id) : nullptr;
-        FCall DisplayState(UFortPartyContext::StaticFunction_GetPartyMemberDisplayState());
-        UStructProperty* MemberInfo = DisplayState.Property<UStructProperty>(L"PartyMemberInfo");
-        const uint8_t* State = static_cast<const uint8_t*>(DisplayState.Param(L"ReturnValue"));
-        if (!Info || !Context || !MemberInfo || MemberInfo->Struct != Party.Struct || !State)
+        UObject* Tracker = Entry.Widget.Get();
+        if (!Tracker)
         {
-            return FString();
+            continue;
         }
-        Party.Struct->CopyScriptStruct(DisplayState.Param(L"PartyMemberInfo"), Info);
-        if (!DisplayState.Call(Context))
+        if (!Party)
         {
-            return FString();
+            Party.Emplace(Tracker);
         }
-        return FString::Printf(TEXT("%d|"), static_cast<int32_t>(*State)) + RatingOf(Tracker, L"GetHomebaseRating") + TEXT("|") + RatingOf(Tracker, L"GetModifiedHomebaseRating");
+        UFortPartyContext* Context = UFortPartyContext::Get(Tracker);
+        const FString Member = MemberStateOf(Tracker, Party.GetValue(), Context);
+        if (Member.IsEmpty() || Member.Equals(Entry.Given))
+        {
+            continue;
+        }
+        CallEvent(Tracker, L"UpdateBasedOnId");
+        Entry.Given = Member;
+        UE_LOG(LogFort, Log, TEXT("FortPlayerTracker: %s shows the local player (state|power|party power %s)"), *GetNameSafe(Tracker), *Member);
     }
+}
 
-    // A mission's escape menu showed the other players' banners, power and stats but the local player's own slot as
-    // open ("+") (CoreV2 #111), and the homebase power at its top left (PowerWidget, also the HUD's) stayed at 1. Every
-    // tracker of the local player starts with UFortPlayerTrackerBase::SetTeamMember(0) (1.9 0x2F7AA50): it keeps the
-    // local player's id and shows an empty FFortTeamMemberInfo, which only a later event replaces (the local team's
-    // member added, removed or changed, or the party context's local player info updated). FullPartyMember then shows
-    // "+"; PowerWidget fills its rating only from OnPlayerInfoChanged with a connected member (its Update Rating, which
-    // reads the tracker's GetHomebaseRating, or GetModifiedHomebaseRating with teammates). The front end's party sends
-    // such events; a mission's team, settled by the time the menu and HUD are built, sends none, and no event follows
-    // when the local player's power changes either. Once a second, outside the front end and Battle Royale matches,
-    // every local tracker whose member (its display state and homebase ratings) differs from what it was last given
-    // reads its member again with its own UpdateBasedOnId (the local team's member for its id), as such an event would.
-    void RefreshLocalTrackers(UWorld* World)
+static void Refresh()
+{
+    Tracked.RemoveAll([](const FTrackedMember& Member) { return !Member.Widget.Get(); });
+    UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
+    LoadPartyMemberProfiles(World);
+    RefreshLocalTrackers(World);
+    if (!IsFrontEndWorld())
     {
-        LocalTrackers.RemoveAll([](const FLocalTracker& Tracker) { return !Tracker.Widget.Get(); });
-        if (IsFrontEndWorld() || !SaveTheWorldController(World))
-        {
-            return;
-        }
-        FindLocalTrackers();
-
-        TOptional<FPartySlots> Party;
-        for (FLocalTracker& Entry : LocalTrackers)
-        {
-            UObject* Tracker = Entry.Widget.Get();
-            if (!Tracker)
-            {
-                continue;
-            }
-            if (!Party)
-            {
-                Party.Emplace(Tracker);
-            }
-            UFortPartyContext* Context = UFortPartyContext::Get(Tracker);
-            const FString Member = MemberStateOf(Tracker, Party.GetValue(), Context);
-            if (Member.IsEmpty() || Member.Equals(Entry.Given))
-            {
-                continue;
-            }
-            CallEvent(Tracker, L"UpdateBasedOnId");
-            Entry.Given = Member;
-            UE_LOG(LogFort, Log, TEXT("FortPlayerTracker: %s shows the local player (state|power|party power %s)"), *GetNameSafe(Tracker), *Member);
-        }
+        return;
     }
-
-    void Refresh()
+    const ULONGLONG Now = GetTickCount64();
+    if (Tracked.Num() == 0 || Now >= NextRescan)
     {
-        Tracked.RemoveAll([](const FTrackedMember& Member) { return !Member.Widget.Get(); });
-        UWorld* World = Natives::GWorld ? static_cast<UWorld*>(GWorld) : nullptr;
-        LoadPartyMemberProfiles(World);
-        RefreshLocalTrackers(World);
-        if (!IsFrontEndWorld())
-        {
-            return;
-        }
-        const ULONGLONG Now = GetTickCount64();
-        if (Tracked.Num() == 0 || Now >= NextRescan)
-        {
-            NextRescan = Now + RescanMs;
-            FindMembers();
-        }
-
-        TOptional<FPartySlots> Party;
-        for (FTrackedMember& Member : Tracked)
-        {
-            UObject* Widget = Member.Widget.Get();
-            if (!IsInFrontEnd(Widget))
-            {
-                continue;
-            }
-            if (!Party)
-            {
-                Party.Emplace(Widget);
-            }
-
-            FString Shown = Show(Member, Widget, Party.GetValue());
-            if (!Member.bLogged || !Shown.Equals(Member.Shown))
-            {
-                const int32_t* Index = ValueOf<int32_t>(Widget, L"TeamMemberIndex");
-                UE_LOG(LogFort, Log, TEXT("FullPartyBarAthena: slot %d %s%s"), Index ? *Index : -1, Shown.IsEmpty() ? TEXT("is open") : TEXT("shows "), *Shown);
-                Member.Shown = std::move(Shown);
-                Member.bLogged = true;
-            }
-        }
+        NextRescan = Now + RescanMs;
+        FindMembers();
     }
 
-    // Every frame on the game thread, a refresh once a second.
-    void Tick()
+    TOptional<FPartySlots> Party;
+    for (FTrackedMember& Member : Tracked)
     {
-        const ULONGLONG Now = GetTickCount64();
-        if (Now >= NextRefresh)
+        UObject* Widget = Member.Widget.Get();
+        if (!IsInFrontEnd(Widget))
         {
-            NextRefresh = Now + RefreshMs;
-            Refresh();
+            continue;
         }
-        GameThread::Enqueue(&Tick);
+        if (!Party)
+        {
+            Party.Emplace(Widget);
+        }
+
+        FString Shown = Show(Member, Widget, Party.GetValue());
+        if (!Member.bLogged || !Shown.Equals(Member.Shown))
+        {
+            const int32_t* Index = ValueOf<int32_t>(Widget, L"TeamMemberIndex");
+            UE_LOG(LogFort, Log, TEXT("FullPartyBarAthena: slot %d %s%s"), Index ? *Index : -1, Shown.IsEmpty() ? TEXT("is open") : TEXT("shows "), *Shown);
+            Member.Shown = std::move(Shown);
+            Member.bLogged = true;
+        }
     }
+}
+
+// Every frame on the game thread, a refresh once a second.
+static void Tick()
+{
+    const ULONGLONG Now = GetTickCount64();
+    if (Now >= NextRefresh)
+    {
+        NextRefresh = Now + RefreshMs;
+        Refresh();
+    }
+    GameThread::Enqueue(&Tick);
 }
 
 UFortPartyContext* UFortPartyContext::Get(UObject* ContextObject)

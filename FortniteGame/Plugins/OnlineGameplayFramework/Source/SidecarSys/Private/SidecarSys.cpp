@@ -31,21 +31,21 @@ namespace
         uint8_t CheckoutGuid[0x10];
     };
     static_assert(sizeof(FSidecarFileInfoValueWithGuid) == 0x68);
+}
 
-    // The entry whose key is Key, case-insensitively (FString keys match without case), in a map of the build's layout.
-    template <typename TValue>
-    FSidecarFileInfo* FindInMap(void* MapStorage, const FString& Key)
+// The entry whose key is Key, case-insensitively (FString keys match without case), in a map of the build's layout.
+template <typename TValue>
+static FSidecarFileInfo* FindInMap(void* MapStorage, const FString& Key)
+{
+    TMap<FString, TValue>& Map = *reinterpret_cast<TMap<FString, TValue>*>(MapStorage);
+    for (auto& Pair : Map)
     {
-        TMap<FString, TValue>& Map = *reinterpret_cast<TMap<FString, TValue>*>(MapStorage);
-        for (auto& Pair : Map)
+        if (Pair.Key.Equals(Key, ESearchCase::IgnoreCase))
         {
-            if (Pair.Key.Equals(Key, ESearchCase::IgnoreCase))
-            {
-                return reinterpret_cast<FSidecarFileInfo*>(&Pair.Value);
-            }
+            return reinterpret_cast<FSidecarFileInfo*>(&Pair.Value);
         }
-        return nullptr;
     }
+    return nullptr;
 }
 
 FString USidecarSys::GetCheckoutPid()

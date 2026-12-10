@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "OnlineVoiceImpl.h"
+#include "Containers/Map.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
@@ -9,22 +10,20 @@
 
 #include <atomic>
 #include <chrono>
-#include <string>
-#include <unordered_map>
 
+static bool (*InitOG)(FOnlineVoiceImpl* This) = nullptr;
+static void* (*SerializeRemotePacketOG)(FOnlineVoiceImpl* This, void* OutPacket, void* Ar) = nullptr;
+static void* (*GetLocalPacketOG)(FOnlineVoiceImpl* This, void* OutPacket, uint32_t LocalUserNum) = nullptr;
+static void (*TickOG)(FOnlineVoiceImpl* This, float DeltaTime) = nullptr;
+static std::atomic<int64_t> RemotePackets = 0;
+static std::atomic<int64_t> LocalPacketRequests = 0;
+static std::atomic<int64_t> LocalPackets = 0;
+// The voice interface that started with a voice engine (the client's).
+static FOnlineVoiceImpl* LocalVoice = nullptr;
+// Whether Init ran through the hook. On a packed build it can run before the hook is in (TickHK).
+static bool bInitSeen = false;
 namespace
 {
-    bool (*InitOG)(FOnlineVoiceImpl* This) = nullptr;
-    void* (*SerializeRemotePacketOG)(FOnlineVoiceImpl* This, void* OutPacket, void* Ar) = nullptr;
-    void* (*GetLocalPacketOG)(FOnlineVoiceImpl* This, void* OutPacket, uint32_t LocalUserNum) = nullptr;
-    void (*TickOG)(FOnlineVoiceImpl* This, float DeltaTime) = nullptr;
-    std::atomic<int64_t> RemotePackets = 0;
-    std::atomic<int64_t> LocalPacketRequests = 0;
-    std::atomic<int64_t> LocalPackets = 0;
-    // The voice interface that started with a voice engine (the client's).
-    FOnlineVoiceImpl* LocalVoice = nullptr;
-    // Whether Init ran through the hook. On a packed build it can run before the hook is in (TickHK).
-    bool bInitSeen = false;
 
     // TSharedPtr<FVoicePacket>: the object, then its reference controller.
     struct FSharedPacket
@@ -32,31 +31,31 @@ namespace
         void* Object;
         void* ReferenceController;
     };
+}
 
-    // A player shows as talking this long after their last voice packet. A talking player's client sends one with each
-    // net update while push to talk is held and the microphone records something, so the icon goes idle a moment after
-    // they let go (or, if the voice capture drops silence, between sentences).
-    constexpr double TalkingHoldSeconds = 0.35;
-    // Client, on the game thread: when each remote player's voice last arrived, by unique id (lowercase: Vivox's talking
-    // updates matched the ids ignoring case), and when the microphone last recorded.
-    std::unordered_map<std::wstring, double> RemoteVoiceTimes;
-    double LocalVoiceTime = -TalkingHoldSeconds;
+// A player shows as talking this long after their last voice packet. A talking player's client sends one with each
+// net update while push to talk is held and the microphone records something, so the icon goes idle a moment after
+// they let go (or, if the voice capture drops silence, between sentences).
+static constexpr double TalkingHoldSeconds = 0.35;
+// Client, on the game thread: when each remote player's voice last arrived, by unique id (lowercase: Vivox's talking
+// updates matched the ids ignoring case), and when the microphone last recorded.
+static TMap<FString, double> RemoteVoiceTimes;
+static double LocalVoiceTime = -TalkingHoldSeconds;
 
-    double Now()
-    {
-        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    }
+static double Now()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
-    // FUniqueNetId's IsValid and ToString slots come from the Battle Royale lobby's finder (Finder::ResolveAthenaMenuHero).
-    bool CanReadIds()
-    {
-        return Natives::FUniqueNetId_IsValidIndex >= 0 && Natives::FUniqueNetId_ToStringIndex >= 0;
-    }
+// FUniqueNetId's IsValid and ToString slots come from the Battle Royale lobby's finder (Finder::ResolveAthenaMenuHero).
+static bool CanReadIds()
+{
+    return Natives::FUniqueNetId_IsValidIndex >= 0 && Natives::FUniqueNetId_ToStringIndex >= 0;
+}
 
-    std::wstring TalkerKey(const FUniqueNetId& Id)
-    {
-        return Id.ToString().ToLower().ToStdString();
-    }
+static FString TalkerKey(const FUniqueNetId& Id)
+{
+    return Id.ToString().ToLower();
 }
 
 void FOnlineVoiceImpl::Hook()
@@ -124,10 +123,12 @@ void* FOnlineVoiceImpl::SerializeRemotePacketHK(FOnlineVoiceImpl* This, void* Ou
         CallVirtual<void*>(Packet, Natives::FVoicePacket_GetSenderIndex, &Sender);
         if (Sender.IsValid() && Sender->IsValid())
         {
-            const auto [Entry, bFirst] = RemoteVoiceTimes.insert_or_assign(TalkerKey(*Sender), Now());
+            const FString Talker = TalkerKey(*Sender);
+            const bool bFirst = !RemoteVoiceTimes.Contains(Talker);
+            RemoteVoiceTimes.Add(Talker, Now());
             if (bFirst)
             {
-                Log::Info(L"Voice chat: voice from {} received", Entry->first);
+                Log::Info(L"Voice chat: voice from {} received", *Talker);
             }
         }
     }
@@ -221,12 +222,12 @@ bool FOnlineVoiceImpl::IsRemotePlayerTalking(const FUniqueNetIdRepl& PlayerId)
     // registered with RegisterRemoteTalker (1.7.2 0x39294E0), which the session interface does for its sessions'
     // players when there is a session; Battle Royale's HUD never read it anyway (Vivox set its talking state). The
     // packets' arrival times stand in for it.
-    if (RemoteVoiceTimes.empty() || !CanReadIds() || !PlayerId.IsValid())
+    if (RemoteVoiceTimes.Num() == 0 || !CanReadIds() || !PlayerId.IsValid())
     {
         return false;
     }
-    const auto Found = RemoteVoiceTimes.find(TalkerKey(*PlayerId));
-    return Found != RemoteVoiceTimes.end() && Now() - Found->second < TalkingHoldSeconds;
+    const double* Found = RemoteVoiceTimes.Find(TalkerKey(*PlayerId));
+    return Found && Now() - *Found < TalkingHoldSeconds;
 }
 
 bool FOnlineVoiceImpl::IsLocalPlayerTalking()

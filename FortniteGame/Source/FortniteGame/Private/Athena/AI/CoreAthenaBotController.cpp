@@ -7588,10 +7588,12 @@ bool FCoreAthenaBotController::RequestPath(const FVector& Destination, float Now
         return false;
     };
 
-    // The bot on the navmesh. Just off it (pressed into the edge the navmesh keeps from walls, on a prop, by a hole),
-    // it goes straight back onto its nearest point and asks again from there.
+    // The bot on the navmesh: within the navmesh's default query extent, which the path search projects its start with.
+    // Just off it (pressed into the edge the navmesh keeps from walls, on a prop, by a hole), it goes straight back onto
+    // its nearest point within Core's wider 600 x 600 x 400 and asks again from there. That and the goals' extents below
+    // are the backport's own search radii (no Epic function makes these legs and recoveries).
     FVector OnNavMesh;
-    if (!UAthenaNavSystem::ProjectPointToNavigation(World, Location, OnNavMesh, FVector(100.0f, 100.0f, 250.0f)))
+    if (!UAthenaNavSystem::ProjectPointToNavigation(World, Location, OnNavMesh))
     {
         if (UAthenaNavSystem::ProjectPointToNavigation(World, Location, OnNavMesh, FVector(600.0f, 600.0f, 400.0f)))
         {

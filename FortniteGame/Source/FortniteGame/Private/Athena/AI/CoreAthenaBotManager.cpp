@@ -582,6 +582,7 @@ void FCoreAthenaBotManager::Create(AFortGameModeAthena* GameMode)
         Log::Info(L"Battle Royale bots: the bots' finders resolved as the world starts ({:.0f} ms; movement style {}, skydiving {}, teams {}, squad bar health {}, bots' squad bar entries by Core {})",
             (FPlatformTime::Seconds() - Started) * 1000.0, bMovementStyle, bSkydive, bTeams, bSquadBar, bSquadBarEntries);
         FCoreAthenaBotController::LogStartingPickaxe(GameMode);
+        Log::Info(L"Battle Royale navigation: default query extents {}", *UAthenaNavSystem::DescribeQueryExtents(World));
     }
     if (HasNativePlayerBots())
     {
@@ -3077,7 +3078,7 @@ void FCoreAthenaBotManager::OnContainerSearched(ABuildingContainer* Container)
 void FCoreAthenaBotManager::InitializeNavigation()
 {
 #if WITH_SERVER_CODE
-    // The island: everything the bots go to (the loot and the containers), with room around it.
+    // Everything the bots go to (the loot and the containers): InitializeForBots builds the island around it.
     FBox Island;
     for (const FCoreAthenaBotLoot& Entry : Loot)
     {
@@ -3091,8 +3092,6 @@ void FCoreAthenaBotManager::InitializeNavigation()
     {
         return;
     }
-    Island.Min = Island.Min - FVector(5000.0f, 5000.0f, 3000.0f);
-    Island.Max = Island.Max + FVector(5000.0f, 5000.0f, 6000.0f);
     AFortGameModeAthena* Athena = GetGameMode();
     bHasNavigation = !Configuration::Get().bBotNoNavigation && UAthenaNavSystem::InitializeForBots(Athena ? Athena->GetWorld() : nullptr, Island);
 #endif

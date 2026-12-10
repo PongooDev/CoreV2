@@ -13,6 +13,10 @@ struct FNavDataConfig
     DefineUProperty(float, AgentRadius)
     DefineUProperty(float, AgentHeight)
     DefineUProperty(FName, Name)
+    // The extent a query given INVALID_NAVEXTENT uses (ANavigationData::GetDefaultQueryExtent). From the agent's
+    // SupportedAgents entry in the build's DefaultEngine.ini, else the engine's 50 x 50 x 250.
+    DefineOptionalUProperty(FVector, DefaultQueryExtent)
+    static bool HasDefaultQueryExtent() { return Member_DefaultQueryExtent.IsAvailable(); }
 
 private:
     // UE 4.23 (10.10 CL-7955722 on) keeps the agent's class in the config property NavDataClass, a TSoftClassPtr, and
@@ -41,6 +45,13 @@ class ANavigationData : public AActor
 
 public:
     DefineUStructProperty(FNavDataConfig, NavDataConfig)
+    // Epic's ANavigationData::GetDefaultQueryExtent (NavDataConfig.DefaultQueryExtent): the extent of every query given
+    // INVALID_NAVEXTENT, the engine's own path search's start and end projections among them. Zero where the build
+    // doesn't reflect it.
+    FVector GetDefaultQueryExtent() const
+    {
+        return Member_NavDataConfig.IsAvailable() ? static_cast<FNavDataConfig&>(NavDataConfig).DefaultQueryExtent : FVector(0.0f, 0.0f, 0.0f);
+    }
     // ERuntimeGenerationType: 0 Static (no generator in a game world), 1 DynamicModifiersOnly, 2 Dynamic. Read when the
     // navigation system registers the data and makes its generator.
     DefineUProperty(uint8_t, RuntimeGeneration)

@@ -63,6 +63,8 @@ static bool bLevelNavData = false;
 // The bots build on the agent's registered navmesh, which its level brought (10.10 to 10.40), not on Core's own.
 static bool bAdoptedNavData = false;
 static FWeakObjectPtr NavDataPtr;
+// The navmesh whose default query extent was last logged (once per navmesh).
+static FWeakObjectPtr QueryExtentLoggedFor;
 
 static double NowMs()
 {
@@ -94,7 +96,9 @@ static int32_t PickPlayerAgent(UNavigationSystem* NavSys)
         FNavDataConfig& Agent = Agents[Index];
         UClass* DataClass = Agent.GetNavDataClass();
         const float Radius = Agent.AgentRadius;
-        Log::Info(L"Battle Royale navigation: agent {} {}: {}, radius {:.0f}, height {:.0f}", Index, *static_cast<FName>(Agent.Name).ToString(), *NameOf(DataClass), Radius, static_cast<float>(Agent.AgentHeight));
+        const FVector QueryExtent = Agent.DefaultQueryExtent;
+        Log::Info(L"Battle Royale navigation: agent {} {}: {}, radius {:.0f}, height {:.0f}, default query extent ({:.0f}, {:.0f}, {:.0f})", Index, *static_cast<FName>(Agent.Name).ToString(), *NameOf(DataClass),
+            Radius, static_cast<float>(Agent.AgentHeight), QueryExtent.X, QueryExtent.Y, QueryExtent.Z);
         if (!DataClass || !RecastClass || !DataClass->IsChildOf(RecastClass))
         {
             continue;
@@ -1474,7 +1478,7 @@ void UAthenaNavSystem::ResetForNewMatch()
     ResetTileCacheForNewMatch();
 }
 
-bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds)
+bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& BotGoalBounds)
 {
 #if WITH_SERVER_CODE
     if (bTried)
@@ -1483,11 +1487,11 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds
     }
     bTried = true;
     UNavigationSystem* NavSys = World ? World->GetNavigationSystem() : nullptr;
-    if (!NavSys && World && IslandBounds.IsValid)
+    if (!NavSys && World && BotGoalBounds.IsValid)
     {
         NavSys = CreateNavigationSystem(World);
     }
-    if (!NavSys || !IslandBounds.IsValid || !UNavigationSystem::StaticFunction_RegisterNavigationInvoker())
+    if (!NavSys || !BotGoalBounds.IsValid || !UNavigationSystem::StaticFunction_RegisterNavigationInvoker())
     {
         Log::Warning(L"Battle Royale navigation: the world has no navigation system ({}), the bots steer without a navmesh", *NameOf(reinterpret_cast<UObject*>(NavSys)));
         return false;
@@ -1504,6 +1508,23 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& IslandBounds
     }
     FNavDataConfig& Agent = NavSys->SupportedAgents[AgentIndex];
     UClass* DataClass = Agent.GetNavDataClass();
+
+    // The island the navmesh may be built over: what the bots go to, with an invoker's reach around it (its generation
+    // radius and one of the agent's navmesh tiles, as the tile cache's Reach), so a bot at its edge still gets its tiles.
+    // Below and above, Core's room for the ground under the loot and the bots' builds: no navigation value of the
+    // build's covers those. Before the tile size was read the margin was 5000 (1000 uu tiles), kept where it isn't
+    // reflected.
+    float TileSize = 1000.0f;
+    const ARecastNavMesh* DefaultNavMesh = DataClass && ARecastNavMesh::HasTileSettings() ? reinterpret_cast<const ARecastNavMesh*>(DataClass->GetDefaultObject()) : nullptr;
+    if (DefaultNavMesh && DefaultNavMesh->TileSizeUU > 1.0f)
+    {
+        TileSize = DefaultNavMesh->TileSizeUU;
+    }
+    const float Margin = InvokerGenerationRadius + TileSize;
+    FBox IslandBounds = BotGoalBounds;
+    IslandBounds.Min = IslandBounds.Min - FVector(Margin, Margin, 3000.0f);
+    IslandBounds.Max = IslandBounds.Max + FVector(Margin, Margin, 6000.0f);
+    Log::Info(L"Battle Royale navigation: the island's margin is {:.0f} ({}'s tiles of {:.0f} around the invokers' {:.0f})", Margin, *NameOf(DataClass), TileSize, InvokerGenerationRadius);
 
     // 6.20's Fortnitemares (the Deimos playlists): their additional level, Deimos_Gameplay, brings the island's navmesh
     // built for this agent (AthenaNavMesh-Fiend, 51,211 tiles in the CL's Core-ServerAssets pak; the PC cook's copy of the
@@ -1766,10 +1787,35 @@ bool UAthenaNavSystem::ProjectPointToNavigation(UWorld* World, const FVector& Po
     return true;
 }
 
+bool UAthenaNavSystem::ProjectPointToNavigation(UWorld* World, const FVector& Point, FVector& OutLocation)
+{
+    ANavigationData* NavData = GetNavData(World);
+    if (!NavData)
+    {
+        return false;
+    }
+    // The navmesh's NavDataConfig.DefaultQueryExtent, what INVALID_NAVEXTENT stands for (ANavigationData::
+    // GetModifiedQueryExtent) and what FPImplRecastNavMesh::FindPath projects a path's ends with. A build that doesn't
+    // reflect it, or a config without one, keeps Core's former 100 x 100 x 250.
+    FVector Extent = NavData->GetDefaultQueryExtent();
+    const bool bReflected = Extent.X > 0.0f && Extent.Y > 0.0f && Extent.Z > 0.0f;
+    if (!bReflected)
+    {
+        Extent = FVector(100.0f, 100.0f, 250.0f);
+    }
+    if (QueryExtentLoggedFor.Get() != reinterpret_cast<UObject*>(NavData))
+    {
+        QueryExtentLoggedFor = FWeakObjectPtr(reinterpret_cast<UObject*>(NavData));
+        Log::Info(L"Battle Royale navigation: {}'s default query extent is ({:.0f}, {:.0f}, {:.0f}){}", *NameOf(reinterpret_cast<UObject*>(NavData)), Extent.X, Extent.Y, Extent.Z,
+            bReflected ? L"" : L" (Core's: the build reflects none)");
+    }
+    return ProjectPointToNavigation(World, Point, OutLocation, Extent);
+}
+
 bool UAthenaNavSystem::IsOnNavMesh(UWorld* World, const FVector& Location)
 {
     FVector Projected;
-    return ProjectPointToNavigation(World, Location, Projected, FVector(100.0f, 100.0f, 250.0f));
+    return ProjectPointToNavigation(World, Location, Projected);
 }
 
 // 11.00 CL-9603448's Creative playlist streams CP_Island_GroupMaster, whose AthenaNavSystemConfigOverride (policy Override:
@@ -1898,6 +1944,31 @@ void UAthenaNavSystem::RemoveNavigationLocks(UWorld* World, bool bMatchStarted, 
         bRelease ? Released : (OldBuildLock & ENavigationBuildLock::InitialLock) ? (bMatchStarted ? L"; RemoveNavigationLocks not found" : L"; left to the match's start") : L"",
         bRelease ? *FString::Printf(L" (build lock now 0x%X, IsInitialNavigationLockActive %d)", static_cast<int32_t>(NavSys->NavBuildingLockFlags), IsLockActive()) : L"");
 #endif
+}
+
+FString UAthenaNavSystem::DescribeQueryExtents(UWorld* World)
+{
+    UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
+    if (!NavSys)
+    {
+        return L"the world has no navigation system yet";
+    }
+    FString Text;
+    TStructArray<FNavDataConfig>& Agents = NavSys->SupportedAgents;
+    for (int32_t Index = 0; Index < Agents.Num(); ++Index)
+    {
+        FNavDataConfig& Agent = Agents[Index];
+        const FVector Extent = Agent.DefaultQueryExtent;
+        UClass* DataClass = Agent.GetNavDataClass();
+        const ARecastNavMesh* DefaultNavMesh = DataClass && ARecastNavMesh::HasTileSettings() && DataClass->IsChildOf(ARecastNavMesh::StaticClass())
+            ? reinterpret_cast<const ARecastNavMesh*>(DataClass->GetDefaultObject()) : nullptr;
+        Text += FString::Printf(L"%sagent %d %s (%.0f, %.0f, %.0f)", Text.IsEmpty() ? L"" : L", ", Index, *static_cast<FName>(Agent.Name).ToString(), Extent.X, Extent.Y, Extent.Z);
+        if (DefaultNavMesh)
+        {
+            Text += FString::Printf(L" tile %.0f margin %.0f", static_cast<float>(DefaultNavMesh->TileSizeUU), InvokerGenerationRadius + static_cast<float>(DefaultNavMesh->TileSizeUU));
+        }
+    }
+    return Text.IsEmpty() ? FString(L"no supported agents") : Text;
 }
 
 FString UAthenaNavSystem::DescribeNavigationData(UWorld* World)

@@ -28,7 +28,8 @@ public:
     // the octree unlocked and populated, a navmesh for the player-sized agent, and the initial build lock released (its
     // RebuildAll only marks the invokers' tiles). False when the build's navigation can't be set up this way; the bots
     // steer without it.
-    static bool InitializeForBots(UWorld* World, const FBox& IslandBounds);
+    // BotGoalBounds: everything the bots go to; the island's bounds volume adds an invoker's reach around it.
+    static bool InitializeForBots(UWorld* World, const FBox& BotGoalBounds);
     static bool IsInitialized();
     // A new match (its world is new: the server reloads the map after a match): the last world's navigation is gone
     // with it (UWorld::CleanupWorld cleans up its navigation system), so the next match sets its own up. The cached
@@ -53,6 +54,9 @@ public:
     // UNavigationSystem::ProjectPointToNavigation on the bots' navmesh: the nearest navmesh point within Extent of Point,
     // or false when there is none there (no tile built yet, or inside geometry).
     static bool ProjectPointToNavigation(UWorld* World, const FVector& Point, FVector& OutLocation, const FVector& Extent);
+    // The same within the navmesh's default query extent (UNavigationSystem::ProjectPointToNavigation's INVALID_NAVEXTENT
+    // default), the one the engine's path search projects a path's start and end with.
+    static bool ProjectPointToNavigation(UWorld* World, const FVector& Point, FVector& OutLocation);
     // Whether there is navmesh under Location (its tile is built).
     static bool IsOnNavMesh(UWorld* World, const FVector& Location);
 
@@ -67,4 +71,6 @@ public:
     // For the log: the world's navigation system, its main navigation data and every registered one with its
     // RuntimeGeneration, and its invoker and auto-spawn settings.
     static FString DescribeNavigationData(UWorld* World);
+    // For the log: each supported agent's default query extent and the island margin its navmesh tiles give.
+    static FString DescribeQueryExtents(UWorld* World);
 };

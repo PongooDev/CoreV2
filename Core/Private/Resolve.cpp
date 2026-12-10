@@ -29164,6 +29164,14 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
     // 12.00 (CL-11556442) drops the class tracker: CanAddActors (0x1C017B0, 0x9D bytes; AFortVolume's check 0x1EF0CF0
     // calls it) only walks the typed budgets: "cmp [Creative budget variable], 1; mov rbp, r8; ...; mov rdx, rbp; call"
     // the actor cost (0x1C03400) per budget. The larger callers of the actor cost (0x1BFDA40) also add the actors.
+    // 12.21 (CL-12353830) inlines the typed budgets' walk into it (0x1CE6950, 0x243 bytes): where no short caller
+    // matches, a longer one counts that tests the variable first, cmp dword ptr [Creative budget variable], 1 (0x1CE695A).
+    const auto TestsBudgetFirst = [&BudgetVariables](uintptr_t Function)
+    {
+        const uintptr_t Compare = FindInstruction(Function, Function + 0x20, { 0x83, 0x3D, -1, -1, -1, -1, 0x01 });
+        return Compare && std::find(BudgetVariables.begin(), BudgetVariables.end(), Finder::RelativeTarget(Compare, 2, 7)) != BudgetVariables.end();
+    };
+    for (const size_t MaxSize : { size_t(0xC0), size_t(0x400) })
     for (const uintptr_t ActorCostCall : AssetCost && ChildOffset < 0 && ParentOffset < 0 && !Natives::FFortCreativeBudgetTracker_CanAddActors ? Finder::CallsTo(AssetCost, false) : std::vector<uintptr_t>{})
     {
         const uintptr_t ActorCost = Finder::FunctionStart(ActorCostCall);
@@ -29171,7 +29179,7 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
         {
             const uintptr_t Caller = Finder::FunctionStart(Call);
             const uintptr_t CallerEnd = Caller ? Finder::FunctionEnd(Caller) : 0;
-            if (!Caller || CallerEnd <= Caller || CallerEnd - Caller > 0xC0 || !ReadsBudgetEnabled(Caller))
+            if (!Caller || CallerEnd <= Caller || CallerEnd - Caller > MaxSize || !ReadsBudgetEnabled(Caller) || (CallerEnd - Caller > 0xC0 && !TestsBudgetFirst(Caller)))
             {
                 continue;
             }

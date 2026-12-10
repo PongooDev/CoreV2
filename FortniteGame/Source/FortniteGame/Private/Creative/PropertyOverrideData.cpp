@@ -22,6 +22,9 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 // std::vector here: Finder's results, kept by rule.
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
@@ -905,8 +908,8 @@ void FPropertyOverrideData::HookReplProviders(UClass* OptionsClass, UClass* Muta
     const uintptr_t MutatorListGetter = Getter(MutatorListClass, MutatorListIndex);
     if (!OptionsGetter || OptionsGetter != MutatorListGetter || OptionsIndex != MutatorListIndex)
     {
-        Log::Error(L"Finder: IFortPropertyOverrideReplProvider::GetPropertyOverrideRepl not found (device options {}, mutator list {}), so 10.40's island lists of "
-            L"device and island settings stay empty and the clients don't see the values", OptionsGetter != 0, MutatorListGetter != 0);
+        UE_LOG(LogFort, Error, TEXT("Finder: IFortPropertyOverrideReplProvider::GetPropertyOverrideRepl not found (device options %s, mutator list %s), so 10.40's island lists of ")
+            TEXT("device and island settings stay empty and the clients don't see the values"), (OptionsGetter != 0) ? TEXT("true") : TEXT("false"), (MutatorListGetter != 0) ? TEXT("true") : TEXT("false"));
         return;
     }
     if (!UFortPropertyOverrideReplComponent::HookVTables())
@@ -915,7 +918,7 @@ void FPropertyOverrideData::HookReplProviders(UClass* OptionsClass, UClass* Muta
     }
     ReplProviderInterface = Interface;
     GetPropertyOverrideReplIndex = OptionsIndex;
-    Log::Info(L"Finder: IFortPropertyOverrideReplProvider::GetPropertyOverrideRepl is slot {} (the owner's island's list, +0x{:X}): the restored writers use it",
+    UE_LOG(LogFort, Log, TEXT("Finder: IFortPropertyOverrideReplProvider::GetPropertyOverrideRepl is slot %d (the owner's island's list, +0x%llX): the restored writers use it"),
         OptionsIndex, OptionsGetter - Finder::ImageBase());
 #endif
 }
@@ -975,7 +978,7 @@ void FPropertyOverrideData::HookPropertyOverrideProvider(UClass* ProviderClass, 
     }
     if (ScopeIndex < 0)
     {
-        Log::Info(L"Finder: {}::GetPropertyOverrideData has no stripped call in this build", ProviderName);
+        UE_LOG(LogFort, Log, TEXT("Finder: %s::GetPropertyOverrideData has no stripped call in this build"), ProviderName);
         return;
     }
     const uintptr_t Stripped = reinterpret_cast<uintptr_t>(VTable[ScopeIndex]);
@@ -985,8 +988,8 @@ void FPropertyOverrideData::HookPropertyOverrideProvider(UClass* ProviderClass, 
     {
         return;
     }
-    Log::Info(L"Finder: {}::GetPropertyOverrideData(Scope)'s copy of its scoped options is stripped (+0x{:X}), restored in slot {} ({}), so the mutators that read it "
-        L"get its options", ProviderName, Stripped - Finder::ImageBase(), ScopeIndex,
+    UE_LOG(LogFort, Log, TEXT("Finder: %s::GetPropertyOverrideData(Scope)'s copy of its scoped options is stripped (+0x%llX), restored in slot %d (%s), so the mutators that read it ")
+        TEXT("get its options"), ProviderName, Stripped - Finder::ImageBase(), ScopeIndex,
         ScopeIndex == 3 && VTable[2] == reinterpret_cast<void*>(Stripped) ? L"slot 2, the UserOptions overload, keeps the shared body" : L"one overload");
 #endif
 }
@@ -1049,7 +1052,7 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
         || !AFortPropertyOverrideReplShared::StaticClass() || !OptionsClass || !MutatorListClass || !Member_PropertyOverrides.IsAvailable()
         || !Member_OverrideMode.IsAvailable() || !Member_MutableObject.IsAvailable() || Member_PendingPropertyIds.GetOffsetChecked() + 0x10 + 0x8 != Member_OverrideMode.GetOffsetChecked())
     {
-        Log::Error(L"Finder: FPropertyOverrideData has 9.30's shared values but not its layout (0x50, FPropertyOverrideMk2 0x48, FPropertyOverrideRepl 0x88), so device and island settings aren't restored");
+        UE_LOG(LogFort, Error, TEXT("Finder: FPropertyOverrideData has 9.30's shared values but not its layout (0x50, FPropertyOverrideMk2 0x48, FPropertyOverrideRepl 0x88), so device and island settings aren't restored"));
         return;
     }
     const int32_t OverrideModeOffset = static_cast<int32_t>(Member_OverrideMode.GetOffsetChecked());
@@ -1109,11 +1112,11 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
     if (!Island.RevertToDefaults || (!Island.SetPropertyOverrides && !bIslandSetsThroughAddOrUpdate) || (!Link.SetPropertyOverrides && !bHasSingleWriters) || !RemoveSite || !OptionsBeginPlay.SetPropertyOverrides || !MutatorListBeginPlay.SetPropertyOverrides
         || !ApplyToTarget || !ApplyToObject || !ImportPropertyData || GetOptionValueFromNameOffset < 0)
     {
-        Log::Error(L"Finder: FPropertyOverrideData's writers are stripped, but their restoration is missing a part (island {}, volume link {}, remove {}, "
-            L"options BeginPlay {}, mutator list BeginPlay {}, ApplyPropertyOverridesToTarget {}, ApplyPropertyOverrideToObject {}, ImportPropertyData {}, "
-            L"GetOptionValueFromName_Internal {}), so device and island settings don't save",
-            Island.SetPropertyOverrides != 0, Link.SetPropertyOverrides != 0, RemoveSite != 0, OptionsBeginPlay.SetPropertyOverrides != 0,
-            MutatorListBeginPlay.SetPropertyOverrides != 0, ApplyToTarget != 0, ApplyToObject != 0, ImportPropertyData != 0, GetOptionValueFromNameOffset >= 0);
+        UE_LOG(LogFort, Error, TEXT("Finder: FPropertyOverrideData's writers are stripped, but their restoration is missing a part (island %s, volume link %s, remove %s, ")
+            TEXT("options BeginPlay %s, mutator list BeginPlay %s, ApplyPropertyOverridesToTarget %s, ApplyPropertyOverrideToObject %s, ImportPropertyData %s, ")
+            TEXT("GetOptionValueFromName_Internal %s), so device and island settings don't save"),
+            (Island.SetPropertyOverrides != 0) ? TEXT("true") : TEXT("false"), (Link.SetPropertyOverrides != 0) ? TEXT("true") : TEXT("false"), (RemoveSite != 0) ? TEXT("true") : TEXT("false"), (OptionsBeginPlay.SetPropertyOverrides != 0) ? TEXT("true") : TEXT("false"),
+            (MutatorListBeginPlay.SetPropertyOverrides != 0) ? TEXT("true") : TEXT("false"), (ApplyToTarget != 0) ? TEXT("true") : TEXT("false"), (ApplyToObject != 0) ? TEXT("true") : TEXT("false"), (ImportPropertyData != 0) ? TEXT("true") : TEXT("false"), (GetOptionValueFromNameOffset >= 0) ? TEXT("true") : TEXT("false"));
         return;
     }
     Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget = reinterpret_cast<decltype(Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget)>(ApplyToTarget);
@@ -1148,7 +1151,7 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
         }
         Hooks::RedirectCall(L"UFortMutatorListComponent::RemovePropertyOverride -> FPropertyOverrideData::RemovePropertyOverride", reinterpret_cast<uint8_t*>(ListRemoveSite),
             reinterpret_cast<void*>(&RemovePropertyOverrideCall));
-        Log::Info(L"Finder: UFortMutatorListComponent's writers of one option are stripped, restored (add or update +0x{:X}, remove +0x{:X})", AddSite - Finder::ImageBase(),
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortMutatorListComponent's writers of one option are stripped, restored (add or update +0x%llX, remove +0x%llX)"), AddSite - Finder::ImageBase(),
             ListRemoveSite - Finder::ImageBase());
     }
     Hooks::RedirectCall(L"UFortMutatorListComponent::BeginPlay -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(MutatorListBeginPlay.SetPropertyOverrides),
@@ -1165,9 +1168,9 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
         MutatorListInterfaceOffset);
 
     const uintptr_t Base = Finder::ImageBase();
-    Log::Info(L"Finder: FPropertyOverrideData's writers are stripped, restored at 7 calls (island +0x{:X}/+0x{:X}, volume link +0x{:X}/+0x{:X}, BeginPlay +0x{:X} and "
-        L"+0x{:X}, remove +0x{:X}); SetBaseTarget +0x{:X}, ApplyPropertyOverridesToTarget +0x{:X}, ApplyPropertyOverrideToObject +0x{:X}, ImportPropertyData +0x{:X}, "
-        L"GetDefaultOptionValue_Internal vtable +0x{:X}",
+    UE_LOG(LogFort, Log, TEXT("Finder: FPropertyOverrideData's writers are stripped, restored at 7 calls (island +0x%llX/+0x%llX, volume link +0x%llX/+0x%llX, BeginPlay +0x%llX and ")
+        TEXT("+0x%llX, remove +0x%llX); SetBaseTarget +0x%llX, ApplyPropertyOverridesToTarget +0x%llX, ApplyPropertyOverrideToObject +0x%llX, ImportPropertyData +0x%llX, ")
+        TEXT("GetDefaultOptionValue_Internal vtable +0x%X"),
         Island.RevertToDefaults - Base, Island.SetPropertyOverrides ? Island.SetPropertyOverrides - Base : 0, Link.RevertToDefaults ? Link.RevertToDefaults - Base : 0,
         Link.SetPropertyOverrides ? Link.SetPropertyOverrides - Base : 0,
         MutatorListBeginPlay.SetPropertyOverrides - Base, OptionsBeginPlay.SetPropertyOverrides - Base, RemoveSite - Base, OptionsBeginPlay.SetBaseTarget - Base,

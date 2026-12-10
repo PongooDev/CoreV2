@@ -9,6 +9,9 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
 
 // The server's half (its body under GetOwnerRole() == ROLE_Authority is gone, see HookVTables): the island's holder,
@@ -113,7 +116,7 @@ bool UFortPropertyOverrideReplComponent::HookVTables()
     if (!Class || !Member_PendingReplOverrides.IsAvailable() || !Member_ReplOverrideData.IsAvailable() || !AFortPropertyOverrideReplShared::StaticClass()
         || !Natives::AActor_FlushNetDormancy)
     {
-        Log::Error(L"Finder: UFortPropertyOverrideReplComponent's members, its holder class or FlushNetDormancy are missing, so the islands' shared override values aren't restored");
+        UE_LOG(LogFort, Error, TEXT("Finder: UFortPropertyOverrideReplComponent's members, its holder class or FlushNetDormancy are missing, so the islands' shared override values aren't restored"));
         return false;
     }
     UObject* const ComponentDefault = UActorComponent::StaticClass()->GetDefaultObject(false);
@@ -145,12 +148,12 @@ bool UFortPropertyOverrideReplComponent::HookVTables()
     }
     if (BeginPlayIndex < 0)
     {
-        Log::Error(L"Finder: UFortPropertyOverrideReplComponent::BeginPlay not found, so the islands' shared override values aren't restored");
+        UE_LOG(LogFort, Error, TEXT("Finder: UFortPropertyOverrideReplComponent::BeginPlay not found, so the islands' shared override values aren't restored"));
         return false;
     }
     if (!bStripped)
     {
-        Log::Info(L"Finder: UFortPropertyOverrideReplComponent::BeginPlay is native in this build (slot 0x{:X})", BeginPlayIndex);
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortPropertyOverrideReplComponent::BeginPlay is native in this build (slot 0x%X)"), BeginPlayIndex);
         return false;
     }
     BeginPlayOG = reinterpret_cast<decltype(BeginPlayOG)>(VTable[BeginPlayIndex]);
@@ -167,7 +170,7 @@ bool UFortPropertyOverrideReplComponent::HookVTables()
             ++Swapped;
         }
     }
-    Log::Info(L"Finder: UFortPropertyOverrideReplComponent's server half is stripped: BeginPlay/EndPlay (slots 0x{:X}/0x{:X}, 0x{:X}/0x{:X}) spawn and destroy the island's shared override values (in {} classes)",
+    UE_LOG(LogFort, Log, TEXT("Finder: UFortPropertyOverrideReplComponent's server half is stripped: BeginPlay/EndPlay (slots 0x%X/0x%X, 0x%llX/0x%llX) spawn and destroy the island's shared override values (in %d classes)"),
         BeginPlayIndex, BeginPlayIndex + 1, reinterpret_cast<uintptr_t>(BeginPlayOG) - Finder::ImageBase(), reinterpret_cast<uintptr_t>(EndPlayOG) - Finder::ImageBase(), Swapped);
     return Swapped > 0;
 #else

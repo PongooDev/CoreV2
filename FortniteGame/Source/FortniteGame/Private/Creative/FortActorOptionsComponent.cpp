@@ -13,6 +13,9 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 // std::vector and std::initializer_list here: Finder's results and byte patterns, kept by rule.
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
@@ -236,28 +239,28 @@ void UFortActorOptionsComponent::HookPostFinishSpawning()
     UClass* ComponentClass = UActorComponent::StaticClass();
     if (!Default || !ComponentClass || !UFortRuntimeOptions::HasMatchmakingKnobs() || !Member_OnPropertiesLoaded.IsAvailable())
     {
-        Log::Error(L"Finder: UFortActorOptionsComponent::PostFinishSpawning_Implementation not restored (class default {}, runtime options' knobs {}, OnPropertiesLoaded {}), "
-            L"so loaded device options stay unapplied", Default != nullptr, UFortRuntimeOptions::HasMatchmakingKnobs(), Member_OnPropertiesLoaded.IsAvailable());
+        UE_LOG(LogFort, Error, TEXT("Finder: UFortActorOptionsComponent::PostFinishSpawning_Implementation not restored (class default %s, runtime options' knobs %s, OnPropertiesLoaded %s), ")
+            TEXT("so loaded device options stay unapplied"), (Default != nullptr) ? TEXT("true") : TEXT("false"), UFortRuntimeOptions::HasMatchmakingKnobs() ? TEXT("true") : TEXT("false"), Member_OnPropertiesLoaded.IsAvailable() ? TEXT("true") : TEXT("false"));
         return;
     }
     int32_t Offset = 0;
     void** const VTable = FindLevelSaveSpawnableVTable(StaticClass(), Offset);
     if (!VTable)
     {
-        Log::Error(L"Finder: UFortActorOptionsComponent's ILevelSaveSpawnable vtable not found at +0x{:X}, so loaded device options stay unapplied", Offset);
+        UE_LOG(LogFort, Error, TEXT("Finder: UFortActorOptionsComponent's ILevelSaveSpawnable vtable not found at +0x%X, so loaded device options stay unapplied"), Offset);
         return;
     }
     const uintptr_t PostFinishSpawning = reinterpret_cast<uintptr_t>(VTable[2]);
     if (!Finder::BodyIs(PostFinishSpawning, { 0xC3 }) && !Finder::BodyIs(PostFinishSpawning, { 0xC2, 0x00, 0x00 }))
     {
-        Log::Info(L"Finder: UFortActorOptionsComponent::PostFinishSpawning_Implementation is native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortActorOptionsComponent::PostFinishSpawning_Implementation is native in this build"));
         return;
     }
     // The class finds no UFunction named PostFinishSpawning (9.30 boot), so Execute_PostFinishSpawning calls this slot.
     LevelSaveSpawnableOffset = Offset;
     Hooks::SwapVTable(L"UFortActorOptionsComponent::PostFinishSpawning_Implementation", VTable, 2, reinterpret_cast<void*>(&PostFinishSpawning_ImplementationHK));
-    Log::Info(L"Finder: UFortActorOptionsComponent::PostFinishSpawning_Implementation is stripped (ILevelSaveSpawnable +0x{:X}, vtable +0x{:X}): restored, so loaded and copied "
-        L"options apply", Offset, reinterpret_cast<uintptr_t>(VTable) - Finder::ImageBase());
+    UE_LOG(LogFort, Log, TEXT("Finder: UFortActorOptionsComponent::PostFinishSpawning_Implementation is stripped (ILevelSaveSpawnable +0x%X, vtable +0x%llX): restored, so loaded and copied ")
+        TEXT("options apply"), Offset, reinterpret_cast<uintptr_t>(VTable) - Finder::ImageBase());
 #endif
 }
 
@@ -289,7 +292,7 @@ void UFortActorOptionsComponent::HookCallSites()
     const uintptr_t ValuesCall = ExecImplementationCall(Values);
     if (!ValuesCall || !Finder::IsStubFunction(Finder::RelativeTarget(ValuesCall, 1, 5)))
     {
-        Log::Info(L"Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is native in this build"));
         return;
     }
     const uintptr_t OverridesCall = ExecImplementationCall(Overrides);
@@ -392,9 +395,9 @@ void UFortActorOptionsComponent::HookCallSites()
     if (!GameSetPropertyOverrides || !bHasGetOptionValueFromName || !Natives::FPropertyOverrideData_SetPropertyOverrides || !UpdateCall
         || !UPlaylistUserOptions::StaticClass() || !AFortVolume::HasNeverAllowSaving())
     {
-        Log::Error(L"Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is stripped, but its restoration is missing a part (SetPropertyOverrides {}, "
-            L"GetOptionValueFromName {}, FPropertyOverrideData::SetPropertyOverrides {}, ServerUpdateActorOptions_Implementation's call {}), so device options don't save",
-            GameSetPropertyOverrides != 0, bHasGetOptionValueFromName, Natives::FPropertyOverrideData_SetPropertyOverrides != nullptr, UpdateCall != 0);
+        UE_LOG(LogFort, Error, TEXT("Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is stripped, but its restoration is missing a part (SetPropertyOverrides %s, ")
+            TEXT("GetOptionValueFromName %s, FPropertyOverrideData::SetPropertyOverrides %s, ServerUpdateActorOptions_Implementation's call %s), so device options don't save"),
+            (GameSetPropertyOverrides != 0) ? TEXT("true") : TEXT("false"), bHasGetOptionValueFromName ? TEXT("true") : TEXT("false"), (Natives::FPropertyOverrideData_SetPropertyOverrides != nullptr) ? TEXT("true") : TEXT("false"), (UpdateCall != 0) ? TEXT("true") : TEXT("false"));
         return;
     }
     Hooks::RedirectCall(L"AFortPlayerController::ServerUpdateActorOptions_Implementation -> UFortActorOptionsComponent::SetPropertyOverrides",
@@ -404,9 +407,9 @@ void UFortActorOptionsComponent::HookCallSites()
     Hooks::RedirectCall(L"UFortActorOptionsComponent::execSetPropertyOverrideValues -> SetPropertyOverrideValues", reinterpret_cast<uint8_t*>(ValuesCall),
         reinterpret_cast<void*>(&SetPropertyOverrideValuesCall));
     const uintptr_t Base = Finder::ImageBase();
-    Log::Info(L"Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is stripped, restored with SetPropertyOverrides (game's +0x{:X}; "
-        L"ServerUpdateActorOptions_Implementation call +0x{:X}, GetOptionValueFromName +0x{:X} (0: Core's, calling its _Internal at vtable +0x{:X}), "
-        L"FPropertyOverrideData::SetPropertyOverrides +0x{:X}, 0 for Core's 9.30 one)",
+    UE_LOG(LogFort, Log, TEXT("Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is stripped, restored with SetPropertyOverrides (game's +0x%llX; ")
+        TEXT("ServerUpdateActorOptions_Implementation call +0x%llX, GetOptionValueFromName +0x%llX (0: Core's, calling its _Internal at vtable +0x%X), ")
+        TEXT("FPropertyOverrideData::SetPropertyOverrides +0x%llX, 0 for Core's 9.30 one)"),
         GameSetPropertyOverrides - Base, UpdateCall - Base,
         Natives::UPlaylistUserOptionBase_GetOptionValueFromName ? reinterpret_cast<uintptr_t>(Natives::UPlaylistUserOptionBase_GetOptionValueFromName) - Base : 0, GetOptionValueFromNameOffset,
         FPropertyOverrideData::IsRestored() ? 0 : reinterpret_cast<uintptr_t>(Natives::FPropertyOverrideData_SetPropertyOverrides) - Base);

@@ -14,6 +14,9 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreative)
+
 DEFINE_LOG_CATEGORY_STATIC(LogCapture, Log, All);
 
 // ESmoothProgressState::DisabledByForceProgress.
@@ -265,7 +268,7 @@ void UCaptureComponent::HookNatives()
     };
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
     {
-        Log::Error(L"Finder: FFrame::Step not found, no Capture Area can be taken");
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: FFrame::Step not found, no Capture Area can be taken"));
         return;
     }
     // All or none: they are one device. The call after the parameters is the native's: 11.20 0x1F815CB (the floats' shared
@@ -275,13 +278,13 @@ void UCaptureComponent::HookNatives()
         const uint8_t* const NativeCall = Finder::ImplementationCall(Function);
         if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
         {
-            Log::Info(L"Finder: UCaptureComponent's {} is native in this build", Function ? Function->GetName().ToStdString() : L"missing function");
+            UE_LOG(LogFortCreative, Log, TEXT("Finder: UCaptureComponent's %s is native in this build"), Function ? *Function->GetName() : TEXT("missing function"));
             return;
         }
     }
     if (!FindStaticFunction_OnRep_CaptureState() || !Member_CaptureProgress.IsAvailable() || !Member_SmoothedProgress.IsAvailable() || !Member_CaptureTimeCurrent.IsAvailable())
     {
-        Log::Error(L"Finder: UCaptureComponent isn't reflected as expected, no Capture Area can be taken");
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: UCaptureComponent isn't reflected as expected, no Capture Area can be taken"));
         return;
     }
 
@@ -311,7 +314,7 @@ void UCaptureComponent::HookNatives()
     }
     if (TickIndex < 0)
     {
-        Log::Error(L"Finder: UCaptureComponent::TickComponent not found, no Capture Area can be taken");
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: UCaptureComponent::TickComponent not found, no Capture Area can be taken"));
         return;
     }
     TickComponentOG = reinterpret_cast<decltype(TickComponentOG)>(VTable[TickIndex]);
@@ -327,9 +330,9 @@ void UCaptureComponent::HookNatives()
         if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
         {
             Emoting->SetNativeFunc(&execSetCaptureSpeedBoostEmoting);
-            Log::Info(L"Finder: UCaptureComponent::SetCaptureSpeedBoostEmoting is stripped, restored (emoting count {})", static_cast<UCaptureComponent*>(Default)->GetNumOfEmotingPlayersSlot() ? L"kept" : L"not kept");
+            UE_LOG(LogFortCreative, Log, TEXT("Finder: UCaptureComponent::SetCaptureSpeedBoostEmoting is stripped, restored (emoting count %s)"), static_cast<UCaptureComponent*>(Default)->GetNumOfEmotingPlayersSlot() ? L"kept" : L"not kept");
         }
     }
-    Log::Info(L"Finder: UCaptureComponent's setters and the authority's part of TickComponent (slot 0x{:X}) are stripped, restored", TickIndex);
+    UE_LOG(LogFortCreative, Log, TEXT("Finder: UCaptureComponent's setters and the authority's part of TickComponent (slot 0x%X) are stripped, restored"), TickIndex);
 #endif
 }

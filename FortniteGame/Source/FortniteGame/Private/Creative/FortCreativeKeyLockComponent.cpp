@@ -11,6 +11,9 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortKeyLockComponent, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortKeyLockComponent)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreativeKeyLock, Log, All);
 
 // 11.01 CL-9728272 keeps only the first and the last line of Unlock (0x1634910, 12.41's is the same): the authority check
@@ -106,7 +109,7 @@ void UFortCreativeKeyLockComponent::HookNatives()
     if (!UnlockBody || !HeldKeys || !SetConsume || SetConsume[0] != 0x88 || SetConsume[1] != 0x91 || SetConsume[6] != 0xC3 || !Member_CurrentState.IsAvailable()
         || !Member_RequiredKeysToUnlockAmount.IsAvailable() || !Member_RemainingKeysToUnlockAmount.IsAvailable() || !Member_bRequireAllKeysAtOnce.IsAvailable())
     {
-        Log::Error(L"Finder: UFortCreativeKeyLockComponent isn't as expected (Unlock {}, key count {}, SetShouldConsumeKey {}), the Conditional Button isn't restored", UnlockBody != 0, HeldKeys != 0, SetConsume != nullptr);
+        UE_LOG(LogFortKeyLockComponent, Error, TEXT("Finder: UFortCreativeKeyLockComponent isn't as expected (Unlock %s, key count %s, SetShouldConsumeKey %s), the Conditional Button isn't restored"), (UnlockBody != 0) ? TEXT("true") : TEXT("false"), (HeldKeys != 0) ? TEXT("true") : TEXT("false"), (SetConsume != nullptr) ? TEXT("true") : TEXT("false"));
         return;
     }
     // A whole Unlock has to count the keys.
@@ -114,14 +117,14 @@ void UFortCreativeKeyLockComponent::HookNatives()
     {
         if (Target == HeldKeys)
         {
-            Log::Info(L"Finder: UFortCreativeKeyLockComponent::Unlock (0x{:X}) is native in this build", UnlockBody - Finder::ImageBase());
+            UE_LOG(LogFortKeyLockComponent, Log, TEXT("Finder: UFortCreativeKeyLockComponent::Unlock (0x%llX) is native in this build"), UnlockBody - Finder::ImageBase());
             return;
         }
     }
     GetKeyAmountOnPossessionOfThePlayerOG = reinterpret_cast<decltype(GetKeyAmountOnPossessionOfThePlayerOG)>(HeldKeys);
     ShouldConsumeKeysOffset = *reinterpret_cast<const int32_t*>(SetConsume + 2);
     Hooks::RedirectCall(L"UFortCreativeKeyLockComponent::Unlock", reinterpret_cast<uint8_t*>(UnlockSite), reinterpret_cast<void*>(&UnlockCall));
-    Log::Info(L"Finder: UFortCreativeKeyLockComponent::Unlock (0x{:X}, call at 0x{:X}) is stripped, restored (key count 0x{:X}, bShouldConsumeKeys +0x{:X})",
+    UE_LOG(LogFortKeyLockComponent, Log, TEXT("Finder: UFortCreativeKeyLockComponent::Unlock (0x%llX, call at 0x%llX) is stripped, restored (key count 0x%llX, bShouldConsumeKeys +0x%llX)"),
         UnlockBody - Finder::ImageBase(), UnlockSite - Finder::ImageBase(), HeldKeys - Finder::ImageBase(), ShouldConsumeKeysOffset);
 #endif
 }

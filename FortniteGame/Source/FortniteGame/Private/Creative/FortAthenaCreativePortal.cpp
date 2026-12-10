@@ -23,6 +23,10 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreative)
 
 // The island's spawn the rift sends a pawn to: from 7.10 a Player Spawner set as an island start (#485: the start
 // the game's own respawn place gives a player on the island outside a game, AFortVolume::FindIslandStart), else
@@ -73,7 +77,7 @@ static void TriggerRiftSkydive(AFortPlayerPawn* PlayerPawn)
     Reflection::FParams Event(Send, true);
     if (!Library || TagName.IsNone() || !Event.Set(L"Actor", reinterpret_cast<AActor*>(PlayerPawn)) || !Event.Set(L"EventTag", FGameplayTag{ TagName }) || !Event.Call(Library))
     {
-        Log::Warning(L"Creative: the rift's skydive wasn't triggered ({})", TagName.IsNone() ? L"no Abilities.Generic.Rift.Trigger tag" : L"no SendGameplayEventToActor");
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: the rift's skydive wasn't triggered (%s)"), TagName.IsNone() ? L"no Abilities.Generic.Rift.Trigger tag" : L"no SendGameplayEventToActor");
     }
 }
 
@@ -112,7 +116,7 @@ void AFortAthenaCreativePortal::SetOwningPlayerState(AFortPlayerState* NewOwner)
         const FUniqueNetIdRepl& Id = reinterpret_cast<APlayerState*>(NewOwner)->UniqueId;
         if (!NetIdStruct || !Id.IsValid())
         {
-            Log::Warning(L"Creative: {} gets no owner: {}", *GetName(), !NetIdStruct ? L"FUniqueNetIdRepl wasn't found" : L"the player has no id");
+            UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s gets no owner: %s"), *GetName(), !NetIdStruct ? L"FUniqueNetIdRepl wasn't found" : L"the player has no id");
             return;
         }
         NetIdStruct->CopyScriptStruct(&static_cast<FUniqueNetIdRepl&>(OwningPlayer), &Id);
@@ -175,7 +179,7 @@ void AFortAthenaCreativePortal::TeleportPlayer(AFortPlayerPawn* PlayerPawn, cons
     const FVector Location = Destination ? Destination->GetTransform().GetLocation() : static_cast<FVector>(TeleportLocation);
     if (!Destination && Location.X == 0.0f && Location.Y == 0.0f && Location.Z == 0.0f)
     {
-        Log::Warning(L"Creative: {} has no destination actor or linked volume", *GetName());
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s has no destination actor or linked volume"), *GetName());
         return;
     }
     // A far destination goes through the travel screen, as TeleportPlayerToLinkedVolume's (#825). BGA_IslandPortal checks
@@ -224,7 +228,7 @@ void AFortAthenaCreativePortal::FinishTeleportPlayer(AFortPlayerPawn* PlayerPawn
     {
         OnPlayerPawnTeleported(PlayerPawn);
     }
-    Log::Info(L"Creative: {} through {} to ({:.0f}, {:.0f}, {:.0f})", *PawnActor->GetName(), *GetName(), Location.X, Location.Y, Location.Z);
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s through %s to (%.0f, %.0f, %.0f)"), *PawnActor->GetName(), *GetName(), Location.X, Location.Y, Location.Z);
 #endif
 }
 
@@ -260,7 +264,7 @@ void AFortAthenaCreativePortal::TeleportPlayerToLinkedVolume(AFortPlayerPawn* Pl
     bool bInAir = false;
     if (!LinkedVolumeSpawn(Volume, bUseSpawnTags, GetTransform().GetLocation(), Location, Rotation, What, bInAir))
     {
-        Log::Warning(L"Creative: {} has no spawn on its island {}", *GetName(), *Volume->GetName());
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s has no spawn on its island %s"), *GetName(), *Volume->GetName());
         return;
     }
     // A far island goes through the travel screen (#497), as TeleportVehicle sends a vehicle's players (7.20 0xCB26E0):
@@ -323,7 +327,7 @@ void AFortAthenaCreativePortal::FinishTeleportToLinkedVolume(AFortPlayerPawn* Pl
         }
         OnPlayerPawnTeleported(PlayerPawn);
     }
-    Log::Info(L"Creative: {} through {} onto the island {} at {} ({:.0f}, {:.0f}, {:.0f})", *PawnActor->GetName(), *GetName(), *Volume->GetName(),
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s through %s onto the island %s at %s (%.0f, %.0f, %.0f)"), *PawnActor->GetName(), *GetName(), *Volume->GetName(),
         What, Location.X, Location.Y, Location.Z);
 #endif
 }
@@ -342,7 +346,7 @@ void AFortAthenaCreativePortal::ReturnIslandPlayersToHub(const AFortPlayerState*
         {
             continue;
         }
-        Log::Info(L"Creative: {} leaves the island {} for the hub: {}", *State->GetPlayerName(), *Island->GetName(), Why);
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s leaves the island %s for the hub: %s"), *State->GetPlayerName(), *Island->GetName(), Why);
         Player->ServerTeleportToPlaygroundLobbyIsland_Implementation();
     }
 #endif
@@ -357,7 +361,7 @@ void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, 
     UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent();
     if (!SaveComponent || Role != ROLE_Authority)
     {
-        Log::Warning(L"Creative: {} can't load {}'s island: {}", *GetName(), *UserId.ToString(),
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s can't load %s's island: %s"), *GetName(), *UserId.ToString(),
             !static_cast<AFortVolume*>(LinkedVolume) ? L"it has no linked volume" : L"its volume has no UFortLevelSaveComponent");
         return;
     }
@@ -396,7 +400,7 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
     UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent();
     if (!SaveComponent || Role != ROLE_Authority)
     {
-        Log::Warning(L"Creative: {} can't load the island {}: {}", *GetName(), *Mnemonic,
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s can't load the island %s: %s"), *GetName(), *Mnemonic,
             !static_cast<AFortVolume*>(LinkedVolume) ? L"it has no linked volume" : L"its volume has no UFortLevelSaveComponent");
         return;
     }
@@ -409,7 +413,7 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
         Reflection::FParams Params(OnRep, true);
         Params.Call(this);
     }
-    Log::Info(L"Creative: {} loads the island {} into {}", *UserId.ToString(), *Mnemonic, *GetName());
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loads the island %s into %s"), *UserId.ToString(), *Mnemonic, *GetName());
     SaveComponent->LoadPlotFromMnemonic(UserId, Mnemonic);
 #endif
 }
@@ -496,7 +500,7 @@ void AFortAthenaCreativePortal::HookNatives()
     }
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
     {
-        Log::Error(L"Hook AFortAthenaCreativePortal natives: the script frame's Step wasn't found");
+        UE_LOG(LogFortCreative, Error, TEXT("Hook AFortAthenaCreativePortal natives: the script frame's Step wasn't found"));
         return;
     }
     // The two teleports: their execs call the shared empty function on 7.00 (TeleportPlayer 0x14D4580, and
@@ -506,16 +510,16 @@ void AFortAthenaCreativePortal::HookNatives()
         uint8_t* Call = Function ? Finder::ImplementationCall(Function) : nullptr;
         if (!Call)
         {
-            Log::Error(L"Finder: AFortAthenaCreativePortal::{}'s native call not found", Name);
+            UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortAthenaCreativePortal::%s's native call not found"), Name);
             return;
         }
         if (!Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
         {
-            Log::Info(L"Finder: AFortAthenaCreativePortal::{} is native in this build", Name);
+            UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortAthenaCreativePortal::%s is native in this build"), Name);
             return;
         }
         Function->SetNativeFunc(Native);
-        Log::Info(L"Hook AFortAthenaCreativePortal::{}: native", Name);
+        UE_LOG(LogFortCreative, Log, TEXT("Hook AFortAthenaCreativePortal::%s: native"), Name);
     };
     Restore(FindStaticFunction_TeleportPlayer(), &execTeleportPlayer, L"TeleportPlayer");
     Restore(FindStaticFunction_TeleportPlayerToLinkedVolume(), &execTeleportPlayerToLinkedVolume, L"TeleportPlayerToLinkedVolume");
@@ -526,7 +530,7 @@ void AFortAthenaCreativePortal::HookNatives()
     const UFunction* const ExitSignature = ExitEvent && ExitEvent->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
         ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(ExitEvent)->SignatureFunction) : nullptr;
     HandleClientVolumeChangedFunction = ExitSignature ? StaticClass()->AddNativeFunction(L"HandleClientVolumeChanged", &execHandleClientVolumeChanged, ExitSignature) : nullptr;
-    Log::Info(L"Finder: AFortAthenaCreativePortal's recount on the volume manager's player events {}", HandleClientVolumeChangedFunction ? L"added"
+    UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortAthenaCreativePortal's recount on the volume manager's player events %s"), HandleClientVolumeChangedFunction ? L"added"
         : AFortVolumeManager::HasClientVolumeEvents() ? L"not added (no signature or AddNativeFunction failed)" : L"not needed (no OnClientExitVolume)");
 #endif
 }
@@ -545,7 +549,7 @@ void AFortCreativePortalManager::LogHub(const UObject* WorldContextObject)
     AFortCreativePortalManager* Manager = Get(WorldContextObject);
     if (!Manager)
     {
-        Log::Warning(L"Creative: the match has no AFortCreativePortalManager, so no player gets a rift");
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: the match has no AFortCreativePortalManager, so no player gets a rift"));
         return;
     }
     const TArray<AFortAthenaCreativePortal*>& All = Manager->AllPortals;
@@ -584,7 +588,7 @@ void AFortCreativePortalManager::LogHub(const UObject* WorldContextObject)
         }
     }
     const TArray<AFortAthenaCreativePortal*>& Available = Manager->AvailablePortals;
-    Log::Info(L"Creative: the hub has {} rifts ({} free), {} linked to an island space ({} in its LinkedPortals), {} with its UFortLevelSaveComponent, {} streaming their plot's playset; {} rifts in all with the islands' own",
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: the hub has %d rifts (%d free), %d linked to an island space (%d in its LinkedPortals), %d with its UFortLevelSaveComponent, %d streaming their plot's playset; %d rifts in all with the islands' own"),
         HubRifts, Available.Num(), WithIsland, InIslandList, WithSave, WithPlaysetStream, All.Num());
     // The game mode's StartingItems (#485: what a hub loadout would start from; the Creative phone and the pickaxe aren't
     // among them on 7.00).
@@ -597,7 +601,7 @@ void AFortCreativePortalManager::LogHub(const UObject* WorldContextObject)
             UFortItemDefinition* Item = StartingItems[Index].Item;
             Items += FString::Printf(L"%s%s x%d", Items.IsEmpty() ? L"" : L", ", *(Item ? Item->GetName() : FString(L"None")), static_cast<int32_t>(StartingItems[Index].Count));
         }
-        Log::Info(L"Creative: the game mode's StartingItems: {}", Items.IsEmpty() ? L"none" : *Items);
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: the game mode's StartingItems: %s"), Items.IsEmpty() ? L"none" : *Items);
     }
 #endif
 }
@@ -647,7 +651,7 @@ AFortAthenaCreativePortal* AFortCreativePortalManager::ClaimPortal(AFortPlayerCo
     }
     if (!Portal)
     {
-        Log::Warning(L"Creative: Out of available portals! ({} has no rift: {} of {} in use)", *PlayerState->GetPlayerName(),
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: Out of available portals! (%s has no rift: %d of %d in use)"), *PlayerState->GetPlayerName(),
             static_cast<const TArray<AFortAthenaCreativePortal*>&>(UsedPortals).Num(), static_cast<const TArray<AFortAthenaCreativePortal*>&>(AllPortals).Num());
         return nullptr;
     }
@@ -655,7 +659,7 @@ AFortAthenaCreativePortal* AFortCreativePortalManager::ClaimPortal(AFortPlayerCo
     MarkPortalUsed(Portal);
     PlayerController->SetOwnedPortal(Portal);
     Portal->BindClientVolumeEvents();
-    Log::Info(L"Creative: {} takes the hub's rift {} (index {}), linked to the island {}", *PlayerState->GetPlayerName(), *Portal->GetName(),
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s takes the hub's rift %s (index %d), linked to the island %s"), *PlayerState->GetPlayerName(), *Portal->GetName(),
         static_cast<int32_t>(Portal->PortalIndex), *static_cast<AFortVolume*>(Portal->LinkedVolume)->GetName());
     return Portal;
 #else
@@ -689,7 +693,7 @@ void AFortCreativePortalManager::ReleasePlayerPortal(AFortPlayerState* PlayerSta
         // ReleasePortal (0xC1F3B0) clears the rift's owner (0xBBE570) and gives it back to AvailablePortals.
         ReleasePortal(Portal);
         Portal->ForceNetUpdate();
-        Log::Info(L"Creative: the rift {} is free again", *Portal->GetName());
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: the rift %s is free again"), *Portal->GetName());
     }
 #endif
 }

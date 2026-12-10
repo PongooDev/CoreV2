@@ -10,6 +10,10 @@
 #include "UObject/UnrealType.h"
 
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogMinigame, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogMinigame)
 
 bool AFortMinigameScoreRegistry::RecordScore(AFortPlayerState* PlayerState, float Score)
 {
@@ -42,7 +46,7 @@ bool AFortMinigameScoreRegistry::RecordScore(AFortPlayerState* PlayerState, floa
             ScoreArray.MarkItemDirty(Entry);
         }
     }
-    Log::Info(L"Minigame: {} recorded {:.2f} for {}{}", GetName().ToStdString(), Score, PlayerName.ToStdString(), bHighScore ? L", a high score" : L"");
+    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s recorded %.2f for %s%s"), *GetName(), Score, *PlayerName, bHighScore ? L", a high score" : L"");
     return bHighScore;
 #else
     return false;
@@ -72,7 +76,7 @@ void AFortMinigameScoreRegistry::HookNatives()
     uint8_t* NativeCall = Finder::ImplementationCall(Function);
     if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
     {
-        Log::Info(L"Finder: AFortMinigameScoreRegistry::RecordScore is native in this build");
+        UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigameScoreRegistry::RecordScore is native in this build"));
         return;
     }
 
@@ -87,12 +91,12 @@ void AFortMinigameScoreRegistry::HookNatives()
         // 7.00 moves the minigames into AFortMinigame, whose scores are its stats (AddStatToPlayer and the rest, intact
         // natives): no playset spawns a registry any more (SpawnOrGetMinigameScoreRegistry is gone) and nothing records
         // into one.
-        Log::Info(L"Hook AFortMinigameScoreRegistry::RecordScore: not needed, this build's minigames score in AFortMinigame's stats (no SpawnOrGetMinigameScoreRegistry)");
+        UE_LOG(LogMinigame, Log, TEXT("Hook AFortMinigameScoreRegistry::RecordScore: not needed, this build's minigames score in AFortMinigame's stats (no SpawnOrGetMinigameScoreRegistry)"));
         return;
     }
     if (!HasScores() || !SpawnOrGetNative)
     {
-        Log::Error(L"Hook AFortMinigameScoreRegistry::RecordScore: not restored (Scores, ScoreTemplate or SpawnOrGetMinigameScoreRegistry not found), so no minigame score reaches its leaderboard");
+        UE_LOG(LogMinigame, Error, TEXT("Hook AFortMinigameScoreRegistry::RecordScore: not restored (Scores, ScoreTemplate or SpawnOrGetMinigameScoreRegistry not found), so no minigame score reaches its leaderboard"));
         return;
     }
     const int32_t TemplateOffset = Member_ScoreTemplate.GetOffsetChecked();
@@ -108,13 +112,13 @@ void AFortMinigameScoreRegistry::HookNatives()
     }
     if (Candidates.Num() != 1)
     {
-        Log::Error(L"Finder: AFortMinigameScoreRegistry's record by name not found off SpawnOrGetMinigameScoreRegistry (0x{:X}, {} candidates; ScoreTemplate +0x{:X}, Scores count +0x{:X})",
+        UE_LOG(LogMinigame, Error, TEXT("Finder: AFortMinigameScoreRegistry's record by name not found off SpawnOrGetMinigameScoreRegistry (0x%llX, %d candidates; ScoreTemplate +0x%X, Scores count +0x%X)"),
             SpawnOrGetNative - Finder::ImageBase(), Candidates.Num(), TemplateOffset, CountOffset);
         return;
     }
     Natives::AFortMinigameScoreRegistry_RecordScore = reinterpret_cast<bool (*)(UObject*, const FString&, float)>(Candidates[0]);
     Function->SetNativeFunc(&execRecordScore);
-    Log::Info(L"Finder: AFortMinigameScoreRegistry's record by name 0x{:X} (SpawnOrGetMinigameScoreRegistry 0x{:X})", Candidates[0] - Finder::ImageBase(), SpawnOrGetNative - Finder::ImageBase());
-    Log::Info(L"Hook AFortMinigameScoreRegistry::RecordScore: native");
+    UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigameScoreRegistry's record by name 0x%llX (SpawnOrGetMinigameScoreRegistry 0x%llX)"), Candidates[0] - Finder::ImageBase(), SpawnOrGetNative - Finder::ImageBase());
+    UE_LOG(LogMinigame, Log, TEXT("Hook AFortMinigameScoreRegistry::RecordScore: native"));
 #endif
 }

@@ -10,6 +10,10 @@
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Templates/UnrealTemplate.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreative)
 
 namespace
 {
@@ -60,8 +64,8 @@ bool UFortCreativeUserPrefabItemDefinition::ServerExecute(const UFortItem* Item,
     AFortCreativeMoveTool* const Phone = Pawn ? Cast<AFortCreativeMoveTool>(static_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))) : nullptr;
     const wchar_t* const Refusal = !Content ? L"the slot has nothing saved" : !Phone ? L"the phone isn't in hand" : !FortPC->IsCreativeModeEnabledOnServer() ? L"no edit rights here"
         : !Phone->AddContentToMoveTool(FortPC, *Content) ? L"the phone didn't take it" : nullptr;
-    Log::Info(L"Creative quickbar: {} uses {}: {}", GetNameSafe(reinterpret_cast<UObject*>(FortPC)).ToStdString(), ContentName.ToString().ToStdString(),
-        Refusal ? std::wstring(L"refused, ") + Refusal : std::format(L"{} actor(s) in the phone", Content->Actors.Num()));
+    UE_LOG(LogFortCreative, Log, TEXT("Creative quickbar: %s uses %s: %s"), *GetNameSafe(reinterpret_cast<UObject*>(FortPC)), *ContentName.ToString(),
+        Refusal ? *FString::Printf(TEXT("refused, %s"), Refusal) : *FString::Printf(TEXT("%d actor(s) in the phone"), Content->Actors.Num()));
     return !Refusal;
 #else
     return false;
@@ -85,7 +89,7 @@ void UFortCreativeUserPrefabItemDefinition::RestoreStrippedServerFunctions()
     void** const VTable = *reinterpret_cast<void***>(Default);
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
     {
-        Log::Info(L"Finder: UFortCreativeUserPrefabItemDefinition::ServerExecute (slot 0x{:X}) is native in this build", Index);
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: UFortCreativeUserPrefabItemDefinition::ServerExecute (slot 0x%X) is native in this build"), Index);
         return;
     }
     Hooks::SwapVTable(L"UFortCreativeUserPrefabItemDefinition::ServerExecute", VTable, Index, reinterpret_cast<void*>(&ServerExecuteHK));

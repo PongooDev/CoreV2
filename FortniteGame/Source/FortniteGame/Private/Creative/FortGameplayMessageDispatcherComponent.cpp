@@ -17,6 +17,9 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
 
 // The game's CreativeMessageDispatcher.* console variables (registered in 9.20/9.21 with the rest of the dispatcher
@@ -285,14 +288,14 @@ void UFortGameplayMessageDispatcherComponent::HookMessageComponents()
     uint8_t* const NativeCall = Finder::ImplementationCall(SendTriggerMessage);
     if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
     {
-        Log::Info(L"Finder: UFortGameplayTriggerMessageComponent::SendTriggerMessage is native in this build");
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortGameplayTriggerMessageComponent::SendTriggerMessage is native in this build"));
         return;
     }
     if (!Member_ReceiverChannelList.IsAvailable() || !Member_TriggersChannelList.IsAvailable() || !Member_EnqueuedMessages.IsAvailable() || !Member_ActiveMessage.IsAvailable()
         || !Member_ActiveMessageReceivers.IsAvailable() || !Member_NumBoundReceivers.IsAvailable() || !Member_NumBoundTriggers.IsAvailable()
         || !UFortGameplayMessageComponentBase::HasChannelIds() || !UFortGameplayReceiverMessageComponent::HasOnGameplayMessageReceived())
     {
-        Log::Error(L"Finder: UFortGameplayTriggerMessageComponent::SendTriggerMessage is stripped, but a member of the message components or the dispatcher is missing, so Creative channels don't work");
+        UE_LOG(LogFort, Error, TEXT("Finder: UFortGameplayTriggerMessageComponent::SendTriggerMessage is stripped, but a member of the message components or the dispatcher is missing, so Creative channels don't work"));
         return;
     }
 
@@ -341,8 +344,8 @@ void UFortGameplayMessageDispatcherComponent::HookMessageComponents()
 
     if (!bSlotsFound || EmptyCalls != 1)
     {
-        Log::Error(L"Finder: UFortGameplayTriggerMessageComponent::SendTriggerMessage is stripped, but its restoration is missing a part (OnRegister/EndPlay slots: trigger {}, receiver {}; "
-            L"ServerUpdateMessageComponents_Implementation's SetChannelId call: {} candidates), so Creative channels don't work",
+        UE_LOG(LogFort, Error, TEXT("Finder: UFortGameplayTriggerMessageComponent::SendTriggerMessage is stripped, but its restoration is missing a part (OnRegister/EndPlay slots: trigger %d, receiver %d; ")
+            TEXT("ServerUpdateMessageComponents_Implementation's SetChannelId call: %d candidates), so Creative channels don't work"),
             TriggerSlots.Num(), ReceiverSlots.Num(), EmptyCalls);
         return;
     }
@@ -384,8 +387,8 @@ void UFortGameplayMessageDispatcherComponent::HookMessageComponents()
     Hooks::RedirectCall(L"AFortPlayerController::ServerUpdateMessageComponents_Implementation -> UFortGameplayMessageComponentBase::SetChannelId",
         reinterpret_cast<uint8_t*>(SetChannelIdCall), reinterpret_cast<void*>(&UFortGameplayMessageComponentBase::SetChannelIdCall));
     const uintptr_t Base = Finder::ImageBase();
-    Log::Info(L"Finder: Creative's channels are stripped (SendTriggerMessage's exec +0x{:X}), restored: the message components register on their island's "
-        L"dispatcher (OnRegister slot 0x{:X}, EndPlay 0x{:X}, {} classes), ServerUpdateMessageComponents_Implementation's SetChannelId call +0x{:X}",
+    UE_LOG(LogFort, Log, TEXT("Finder: Creative's channels are stripped (SendTriggerMessage's exec +0x%llX), restored: the message components register on their island's ")
+        TEXT("dispatcher (OnRegister slot 0x%X, EndPlay 0x%X, %d classes), ServerUpdateMessageComponents_Implementation's SetChannelId call +0x%llX"),
         GameExec - Base, OnRegisterIndex, EndPlayIndex, Swapped, SetChannelIdCall - Base);
 #endif
 }

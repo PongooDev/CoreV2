@@ -21,6 +21,10 @@
 #include <format>
 #include <utility>
 #include <vector>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogCreativeQuickbarComponent, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogCreativeQuickbarComponent)
 
 bool UCreativeQuickbarComponent::GiveSlotItem(AFortPlayerControllerAthena* FortPC, UFortCreativeUserPrefabItemDefinition* Definition, FGuid& OutItemGuid)
 {
@@ -129,8 +133,8 @@ void UCreativeQuickbarComponent::ServerAddItemToQuickBar_Implementation(const UF
     // now, is the client's to give back once the new one is in (ServerRemoveInventoryItem).
     FGuid ItemGuid;
     const wchar_t* const Refusal = GivePlaysetItem(ItemDefinition, DesiredSlotIndex, ItemGuid);
-    Log::Info(L"Creative quickbar: {} puts {} from the menu in slot {}{}{}", GetNameSafe(reinterpret_cast<UObject*>(GetOwner())).ToStdString(),
-        GetNameSafe(reinterpret_cast<const UObject*>(ItemDefinition)).ToStdString(), DesiredSlotIndex, Refusal ? L": refused, " : L"", Refusal ? Refusal : L"");
+    UE_LOG(LogCreativeQuickbarComponent, Log, TEXT("Creative quickbar: %s puts %s from the menu in slot %d%s%s"), *GetNameSafe(reinterpret_cast<UObject*>(GetOwner())),
+        *GetNameSafe(reinterpret_cast<const UObject*>(ItemDefinition)), DesiredSlotIndex, Refusal ? L": refused, " : L"", Refusal ? Refusal : L"");
     ClientAddToQuickBarComplete(Refusal ? -1 : DesiredSlotIndex, ItemGuid, Refusal ? nullptr : ItemDefinition);
 }
 
@@ -218,8 +222,8 @@ void UCreativeQuickbarComponent::ServerAddToQuickBar_Implementation(const TArray
     FGuid ItemGuid;
     const wchar_t* const Refusal = AddToSlot(Actors, DesiredSlotIndex, ItemGuid);
     const int32_t SlotPutIn = Refusal ? -1 : DesiredSlotIndex;
-    Log::Info(L"Creative quickbar: {} adds {} actor(s) (the first {}) to slot {}: answered {}{}{}", GetNameSafe(reinterpret_cast<UObject*>(GetOwner())).ToStdString(), Actors.Num(),
-        GetNameSafe(Actors.Num() > 0 ? reinterpret_cast<UObject*>(Actors[0]) : nullptr).ToStdString(), DesiredSlotIndex, SlotPutIn, Refusal ? L", " : L"", Refusal ? Refusal : L"");
+    UE_LOG(LogCreativeQuickbarComponent, Log, TEXT("Creative quickbar: %s adds %d actor(s) (the first %s) to slot %d: answered %d%s%s"), *GetNameSafe(reinterpret_cast<UObject*>(GetOwner())), Actors.Num(),
+        *GetNameSafe(Actors.Num() > 0 ? reinterpret_cast<UObject*>(Actors[0]) : nullptr), DesiredSlotIndex, SlotPutIn, Refusal ? L", " : L"", Refusal ? Refusal : L"");
     ClientAddToQuickBarComplete(SlotPutIn, ItemGuid, nullptr);
 }
 
@@ -263,7 +267,7 @@ void UCreativeQuickbarComponent::RestoreStrippedServerFunctions()
     }
     const std::vector<uintptr_t> Registers = Finder::StringRefs(L"RegisterComponentWithWorld: (%s) Already registered. Aborting.");
     RegisterComponentWithWorld = reinterpret_cast<decltype(RegisterComponentWithWorld)>(Registers.empty() ? 0 : Finder::FunctionStart(Registers.front()));
-    Log::Info(L"Finder: UActorComponent::RegisterComponentWithWorld 0x{:X}", RegisterComponentWithWorld ? reinterpret_cast<uintptr_t>(RegisterComponentWithWorld) - Finder::ImageBase() : 0);
+    UE_LOG(LogCreativeQuickbarComponent, Log, TEXT("Finder: UActorComponent::RegisterComponentWithWorld 0x%llX"), RegisterComponentWithWorld ? reinterpret_cast<uintptr_t>(RegisterComponentWithWorld) - Finder::ImageBase() : 0);
     UFortCreativeUserPrefabItemDefinition::RestoreStrippedServerFunctions();
     if (HasItemRequests())
     {
@@ -274,7 +278,7 @@ void UCreativeQuickbarComponent::RestoreStrippedServerFunctions()
         void* const AddItemStub = AddItemDefault ? (*reinterpret_cast<void***>(AddItemDefault))[AddItemIndex] : nullptr;
         if (!AddItemStub || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(AddItemStub)))
         {
-            Log::Info(L"Finder: UCreativeQuickbarComponent::ServerAddItemToQuickBar_Implementation (slot 0x{:X}) isn't stripped in this build, or not found", AddItemIndex);
+            UE_LOG(LogCreativeQuickbarComponent, Log, TEXT("Finder: UCreativeQuickbarComponent::ServerAddItemToQuickBar_Implementation (slot 0x%X) isn't stripped in this build, or not found"), AddItemIndex);
         }
         else
         {
@@ -298,13 +302,13 @@ void UCreativeQuickbarComponent::RestoreStrippedServerFunctions()
     void** DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
     if (!DefaultVTable)
     {
-        Log::Error(L"Finder: UCreativeQuickbarComponent::ServerAddToQuickBar_Implementation slot not found");
+        UE_LOG(LogCreativeQuickbarComponent, Error, TEXT("Finder: UCreativeQuickbarComponent::ServerAddToQuickBar_Implementation slot not found"));
         return;
     }
     void* const Stub = DefaultVTable[Index];
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Stub)))
     {
-        Log::Info(L"Finder: UCreativeQuickbarComponent::ServerAddToQuickBar_Implementation (slot 0x{:X}) is native in this build", Index);
+        UE_LOG(LogCreativeQuickbarComponent, Log, TEXT("Finder: UCreativeQuickbarComponent::ServerAddToQuickBar_Implementation (slot 0x%X) is native in this build"), Index);
         return;
     }
     for (TObjectIterator<UClass> It; It; ++It)

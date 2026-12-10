@@ -13,6 +13,9 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogMinigame, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogMinigame)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortMinigameItemList, Log, All);
 
 // Every client build strips what changes a list (11.01 CL-9728272, RVAs): execAddItemsFromSpawnParams 0x2041CA0 calls the
@@ -307,7 +310,7 @@ void UFortMinigameItemListComponent::HookNatives()
     UFunction* const Clear = FindStaticFunction_ClearItems();
     if (!Add || !AddFromSpawnParams || !Remove || !Clear || !FindStaticFunction_OnRep_ItemListData() || !Member_ItemListData.IsAvailable())
     {
-        Log::Error(L"Finder: UFortMinigameItemListComponent isn't reflected as expected, its item lists aren't restored");
+        UE_LOG(LogMinigame, Error, TEXT("Finder: UFortMinigameItemListComponent isn't reflected as expected, its item lists aren't restored"));
         return;
     }
     // All or none: a list that only fills or only empties is worse than the build's.
@@ -320,7 +323,7 @@ void UFortMinigameItemListComponent::HookNatives()
     if (AddCalls.empty() || !EndsInIndexNone(AddCalls.back().second) || !AddFromSpawnParamsCall || !Finder::ExecRunsStub(Remove)
         || (!Finder::ExecRunsStub(Clear) && ClearAllItemsIndex < 0))
     {
-        Log::Info(L"Finder: UFortMinigameItemListComponent's AddItem, AddItemsFromSpawnParams, RemoveItem and ClearItems aren't all stripped in this build, left alone");
+        UE_LOG(LogMinigame, Log, TEXT("Finder: UFortMinigameItemListComponent's AddItem, AddItemsFromSpawnParams, RemoveItem and ClearItems aren't all stripped in this build, left alone"));
         return;
     }
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
@@ -342,13 +345,13 @@ void UFortMinigameItemListComponent::HookNatives()
         Clear->SetNativeFunc(&execClearItems);
     }
     Hooks::RedirectCall(L"UFortMinigameItemListComponent::AddItemsFromSpawnParams", AddFromSpawnParamsCall, reinterpret_cast<void*>(&AddItemsFromSpawnParamsCall));
-    Log::Info(L"Hook UFortMinigameItemListComponent::AddItem, RemoveItem and ClearItems: native; AddItemsFromSpawnParams's body (call at 0x{:X}) is stripped, restored",
+    UE_LOG(LogMinigame, Log, TEXT("Hook UFortMinigameItemListComponent::AddItem, RemoveItem and ClearItems: native; AddItemsFromSpawnParams's body (call at 0x%llX) is stripped, restored"),
         reinterpret_cast<uintptr_t>(AddFromSpawnParamsCall) - Finder::ImageBase());
 
     bRestored = true;
     if (ClearAllItemsIndex >= 0)
     {
-        Log::Info(L"Finder: UFortMinigameItemListComponent::ClearAllItems (slot 0x{:X}) is stripped, restored: ClearItems and the customize menu's clear reach it", ClearAllItemsIndex);
+        UE_LOG(LogMinigame, Log, TEXT("Finder: UFortMinigameItemListComponent::ClearAllItems (slot 0x%X) is stripped, restored: ClearItems and the customize menu's clear reach it"), ClearAllItemsIndex);
         return;
     }
 
@@ -359,11 +362,11 @@ void UFortMinigameItemListComponent::HookNatives()
     uint8_t* const ClearCall = Default ? Finder::StrippedCallIn(reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(Default))[Index]), &Finder::IsStubFunction) : nullptr;
     if (!ClearCall)
     {
-        Log::Error(L"Finder: AFortPlayerController::ServerClearItemList_Implementation's call of ClearItems not found (slot {})", Index);
+        UE_LOG(LogMinigame, Error, TEXT("Finder: AFortPlayerController::ServerClearItemList_Implementation's call of ClearItems not found (slot %d)"), Index);
         return;
     }
     Hooks::RedirectCall(L"AFortPlayerController::ServerClearItemList_Implementation -> UFortMinigameItemListComponent::ClearItems", ClearCall, reinterpret_cast<void*>(&ClearItemsCall));
-    Log::Info(L"Finder: AFortPlayerController::ServerClearItemList_Implementation (slot 0x{:X}) calls ClearItems at 0x{:X}, restored", Index, reinterpret_cast<uintptr_t>(ClearCall) - Finder::ImageBase());
+    UE_LOG(LogMinigame, Log, TEXT("Finder: AFortPlayerController::ServerClearItemList_Implementation (slot 0x%X) calls ClearItems at 0x%llX, restored"), Index, reinterpret_cast<uintptr_t>(ClearCall) - Finder::ImageBase());
 #endif
 }
 
@@ -381,15 +384,15 @@ bool UFortMinigameItemListComponent::HookPickupInstigator()
         || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[GetDataIndex])) || !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[SetIndexIndex]))
         || Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[IFortPickupInstigator::GetTrackedIndexIndex])))
     {
-        Log::Error(L"Finder: UFortMinigameItemListComponent's IFortPickupInstigator isn't as expected (SetBaseInstigatorData's call {}, interface {}, slots {} and {})",
-            SetBaseCall != nullptr, VTable != nullptr, GetDataIndex, SetIndexIndex);
+        UE_LOG(LogMinigame, Error, TEXT("Finder: UFortMinigameItemListComponent's IFortPickupInstigator isn't as expected (SetBaseInstigatorData's call %s, interface %s, slots %d and %d)"),
+            (SetBaseCall != nullptr) ? TEXT("true") : TEXT("false"), (VTable != nullptr) ? TEXT("true") : TEXT("false"), GetDataIndex, SetIndexIndex);
         return false;
     }
     PickupInstigatorInterfaceOffset = reinterpret_cast<uint8_t*>(Interface) - reinterpret_cast<uint8_t*>(Default);
     Hooks::SwapVTable(L"UFortMinigameItemListComponent::GetInstigatorData_Implementation", VTable, GetDataIndex, reinterpret_cast<void*>(&GetInstigatorDataHK));
     Hooks::SwapVTable(L"UFortMinigameItemListComponent::SetTrackedIndex_Implementation", VTable, SetIndexIndex, reinterpret_cast<void*>(&SetTrackedIndexHK));
     Hooks::RedirectCall(L"UFortMinigameItemListComponent::SetBaseInstigatorData", SetBaseCall, reinterpret_cast<void*>(&SetBaseInstigatorDataCall));
-    Log::Info(L"Finder: UFortMinigameItemListComponent's IFortPickupInstigator (+0x{:X}) GetInstigatorData (slot {}) and SetTrackedIndex (slot {}), and SetBaseInstigatorData (call at 0x{:X}), are stripped, restored",
+    UE_LOG(LogMinigame, Log, TEXT("Finder: UFortMinigameItemListComponent's IFortPickupInstigator (+0x%llX) GetInstigatorData (slot %d) and SetTrackedIndex (slot %d), and SetBaseInstigatorData (call at 0x%llX), are stripped, restored"),
         PickupInstigatorInterfaceOffset, GetDataIndex, SetIndexIndex, reinterpret_cast<uintptr_t>(SetBaseCall) - Finder::ImageBase());
     return true;
 #else

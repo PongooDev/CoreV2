@@ -18,6 +18,10 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortVolume, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortVolume)
 
 UAsyncTaskQueue* AFortVolume::GetTaskQueue()
 {
@@ -267,7 +271,7 @@ void AFortVolumeManager::PrioritizeLevelRecord(const ULevelSaveRecord* Record)
     }
     Nodes[To]->Record = Moved;
     Nodes[To]->bComplexShouldSpawn = bMovedComplexShouldSpawn;
-    Log::Info(L"Creative: a player's island ({}) spawns before {} published island(s) that were queued first", Record->GetName().ToStdString(), From - To);
+    UE_LOG(LogFortVolume, Log, TEXT("Creative: a player's island (%s) spawns before %d published island(s) that were queued first"), *Record->GetName(), From - To);
 #endif
 }
 
@@ -361,7 +365,7 @@ void UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation()
         }
     }
     List->SetPropertyOverrides(Settings);
-    Log::Info(L"Creative: {}'s settings machine gives the island its {} saved setting(s)", Volume->GetName().ToStdString(), Settings.Num());
+    UE_LOG(LogFortVolume, Log, TEXT("Creative: %s's settings machine gives the island its %d saved setting(s)"), *Volume->GetName(), Settings.Num());
 
     // #979/#960: name the saved settings 11.20+'s SetPropertyOverrides still drops (no knob for them, even after the
     // redirects), so a live log shows which of an island's settings don't load.
@@ -389,13 +393,13 @@ void UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation()
     }
     if (Redirected > 0)
     {
-        Log::Info(L"Creative: {}'s island: {} old setting(s) carried over to the knobs' names, {} still dropped{}{} (carried over: {})", Volume->GetName().ToStdString(),
-            Redirected, DroppedCount, DroppedCount > 0 ? L": " : L"", Dropped.ToStdString(), RedirectedNames.ToStdString());
+        UE_LOG(LogFortVolume, Log, TEXT("Creative: %s's island: %d old setting(s) carried over to the knobs' names, %d still dropped%s%s (carried over: %s)"), *Volume->GetName(),
+            Redirected, DroppedCount, DroppedCount > 0 ? L": " : L"", *Dropped, *RedirectedNames);
     }
     else if (DroppedCount > 0)
     {
-        Log::Warning(L"Creative: {}'s island knobs {} ({} options) have no option for {} of its saved settings, which the build's SetPropertyOverrides drops: {}",
-            Volume->GetName().ToStdString(), Knobs->GetName().ToStdString(), KnobKeys.Num(), DroppedCount, Dropped.ToStdString());
+        UE_LOG(LogFortVolume, Warning, TEXT("Creative: %s's island knobs %s (%d options) have no option for %d of its saved settings, which the build's SetPropertyOverrides drops: %s"),
+            *Volume->GetName(), *Knobs->GetName(), KnobKeys.Num(), DroppedCount, *Dropped);
     }
 #endif
 }
@@ -417,6 +421,6 @@ void UFortCreativeVolumeLinkComponent::HookPostFinishSpawning()
     }
     LevelSaveSpawnableOffset = Offset;
     Hooks::SwapVTable(L"UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation", VTable, 2, reinterpret_cast<void*>(&PostFinishSpawning_ImplementationHK));
-    Log::Info(L"Finder: UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation is stripped (ILevelSaveSpawnable +0x{:X}): restored, so a loaded island has its saved settings", Offset);
+    UE_LOG(LogFortVolume, Log, TEXT("Finder: UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation is stripped (ILevelSaveSpawnable +0x%X): restored, so a loaded island has its saved settings"), Offset);
 #endif
 }

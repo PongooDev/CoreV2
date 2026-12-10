@@ -20,6 +20,9 @@
 
 #include <algorithm>
 
+DEFINE_LOG_CATEGORY_STATIC(LogFortVolume, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortVolume)
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
 
 void AFortTimeOfDayManager::SetTimeOfDayFloat(float TimeOfDayInHours)
@@ -106,7 +109,7 @@ bool AFortAthenaMutator_PlayerZoneSettings::AnswersTimeOfDay()
         bAnswers = VTable && MutatorVTable && VTable[TimeIndex] != MutatorVTable[TimeIndex] && VTable[LightingIndex] != MutatorVTable[LightingIndex] ? 1 : 0;
         if (Class)
         {
-            Log::Info(L"Finder: AFortAthenaMutator_PlayerZoneSettings {} the island's time of day, light and fog (FortGameStateAthena_ShouldOverrideTimeOfDay slot 0x{:X}, _ShouldOverrideLighting 0x{:X})",
+            UE_LOG(LogFortVolume, Log, TEXT("Finder: AFortAthenaMutator_PlayerZoneSettings %s the island's time of day, light and fog (FortGameStateAthena_ShouldOverrideTimeOfDay slot 0x%X, _ShouldOverrideLighting 0x%X)"),
                 bAnswers ? L"answers" : L"doesn't answer", TimeIndex, LightingIndex);
         }
     }
@@ -335,7 +338,7 @@ void UFortVolumeTimeOfDayComponent::HookVTables()
         || !AFortAthenaMutator_TODOverride::IsAvailable() || !UFortMutatorListComponent::HasSettingsChanged()
         || !UFortMutatorListComponent::CanGetMutatorByClass() || !EAthenaTimeOfDayOverride::StaticEnum())
     {
-        Log::Error(L"Finder: UFortVolumeTimeOfDayComponent's island time of day not restored (a member, the time of day manager's setters, the TOD mutator or the mutator list's settings delegates are missing)");
+        UE_LOG(LogFortVolume, Error, TEXT("Finder: UFortVolumeTimeOfDayComponent's island time of day not restored (a member, the time of day manager's setters, the TOD mutator or the mutator list's settings delegates are missing)"));
         return;
     }
 
@@ -369,7 +372,7 @@ void UFortVolumeTimeOfDayComponent::HookVTables()
     }
     if (BeginPlayIndex < 0)
     {
-        Log::Error(L"Finder: UFortVolumeTimeOfDayComponent::BeginPlay not found, so the islands' Time of Day setting does nothing");
+        UE_LOG(LogFortVolume, Error, TEXT("Finder: UFortVolumeTimeOfDayComponent::BeginPlay not found, so the islands' Time of Day setting does nothing"));
         return;
     }
 
@@ -387,7 +390,7 @@ void UFortVolumeTimeOfDayComponent::HookVTables()
             ++Swapped;
         }
     }
-    Log::Info(L"Finder: UFortVolumeTimeOfDayComponent's server half is stripped: BeginPlay (slot 0x{:X}, 0x{:X}) binds MutatorSettingsChanged to the island's mutator list again (in {} classes), its body restored",
+    UE_LOG(LogFortVolume, Log, TEXT("Finder: UFortVolumeTimeOfDayComponent's server half is stripped: BeginPlay (slot 0x%X, 0x%llX) binds MutatorSettingsChanged to the island's mutator list again (in %d classes), its body restored"),
         BeginPlayIndex, reinterpret_cast<uintptr_t>(Original) - Finder::ImageBase(), Swapped);
     if (AFortTimeOfDayManager::CanApplyDirectOverrides())
     {

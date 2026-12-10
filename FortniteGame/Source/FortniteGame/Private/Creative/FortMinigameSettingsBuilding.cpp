@@ -10,6 +10,10 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreative)
 
 // The build's Blueprint machine: the one already loaded (every island and hub spawns it), else by its path, the same
 // in 8.50 to 11.10; nothing native refers to the class.
@@ -77,7 +81,7 @@ void AFortMinigameSettingsBuilding::HookVTables()
     if (!Class || !Member_SettingsVolume.IsAvailable() || !Member_CreativeLinkComponent.IsAvailable() || !UFortCreativeVolumeLinkComponent::HasLinkedVolume()
         || !FindStaticFunction_OnRep_SettingsVolume())
     {
-        Log::Info(L"Hook AFortMinigameSettingsBuilding::BeginPlay: not needed, this build's machine has no SettingsVolume");
+        UE_LOG(LogFortCreative, Log, TEXT("Hook AFortMinigameSettingsBuilding::BeginPlay: not needed, this build's machine has no SettingsVolume"));
         return;
     }
     const std::vector<uintptr_t> Refs = Finder::StringRefs(L"AFortMinigameSettingsBuilding::BeginPlay: FullName[%s]");
@@ -95,7 +99,7 @@ void AFortMinigameSettingsBuilding::HookVTables()
     }
     if (BeginPlayIndex < 0)
     {
-        Log::Error(L"Finder: AFortMinigameSettingsBuilding::BeginPlay not found ({} refs to its log line, body 0x{:X}), so no island's GAME tab gets its machine",
+        UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortMinigameSettingsBuilding::BeginPlay not found (%llu refs to its log line, body 0x%llX), so no island's GAME tab gets its machine"),
             Refs.size(), BeginPlay ? BeginPlay - Finder::ImageBase() : 0);
         return;
     }
@@ -113,7 +117,7 @@ void AFortMinigameSettingsBuilding::HookVTables()
             Swapped.Add(ClassVTable);
         }
     }
-    Log::Info(L"Finder: AFortMinigameSettingsBuilding::BeginPlay (slot 0x{:X}, 0x{:X}) sets no SettingsVolume, restored in {} vtables",
+    UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortMinigameSettingsBuilding::BeginPlay (slot 0x%X, 0x%llX) sets no SettingsVolume, restored in %d vtables"),
         BeginPlayIndex, BeginPlay - Finder::ImageBase(), Swapped.Num());
 #endif
 }

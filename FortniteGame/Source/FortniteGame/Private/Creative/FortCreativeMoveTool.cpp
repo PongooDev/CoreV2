@@ -37,6 +37,10 @@
 #include <cmath>
 #include <cstring>
 #include <xmmintrin.h>
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortCreativeMoveTool, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreativeMoveTool)
 
 // ECollisionChannel::ECC_WorldStatic; ECollisionResponse ECR_Overlap and ECR_Block.
 static constexpr uint8_t ECC_WorldStatic = 0;
@@ -300,14 +304,14 @@ static void SwapStubInSubclasses(UFunction* Function, void* Replacement, const w
     void** DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
     if (!DefaultVTable)
     {
-        Log::Error(L"Finder: AFortCreativeMoveTool::{}_Implementation slot not found", Name);
+        UE_LOG(LogFortCreativeMoveTool, Error, TEXT("Finder: AFortCreativeMoveTool::%s_Implementation slot not found"), Name);
         return;
     }
     void* const Stub = DefaultVTable[Index];
     const uintptr_t Body = reinterpret_cast<uintptr_t>(Stub);
     if (!Finder::IsStubFunction(Body) && (MaxBodySize == 0 || Finder::FunctionEnd(Body) <= Body || Finder::FunctionEnd(Body) - Body > MaxBodySize))
     {
-        Log::Info(L"Finder: AFortCreativeMoveTool::{}_Implementation (slot 0x{:X}) is native in this build", Name, Index);
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Finder: AFortCreativeMoveTool::%s_Implementation (slot 0x%X) is native in this build"), Name, Index);
         return;
     }
     for (TObjectIterator<UClass> It; It; ++It)
@@ -512,7 +516,7 @@ void AFortCreativeMoveTool::StartInteracting(const TArray<AActor*>& Actors)
     if (UObjectInteractionBehavior* Active = ActiveMovementMode)
     {
         const TStructArray<FCreativeSelectedActorInfo>& Held = SelectedActors;
-        Log::Info(L"Creative phone: {} is still in {} with {} selected actor(s), so {} new actor(s) aren't selected", *NameOf(this), *NameOf(Active), Held.Num(), Actors.Num());
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s is still in %s with %d selected actor(s), so %d new actor(s) aren't selected"), *NameOf(this), *NameOf(Active), Held.Num(), Actors.Num());
         return;
     }
     ActiveMovementMode = DetermineActorMoveMode(Actors);
@@ -730,7 +734,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
     AFortPlayerController* Controller = GetOwningFortPlayerController();
     if (!Controller)
     {
-        Log::Info(L"Creative phone: {} can't copy {}: the phone has no player controller", *NameOf(this), *ClassNameOf(ActorToSpawn));
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't copy %s: the phone has no player controller"), *NameOf(this), *ClassNameOf(ActorToSpawn));
         return Finish();
     }
 
@@ -803,7 +807,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
         }
         if (!Volume)
         {
-            Log::Info(L"Creative phone: {} can't copy {}: no island volume at ({:.0f}, {:.0f}, {:.0f})", *NameOf(this), *ClassNameOf(ActorToSpawn), Top.X, Top.Y, Top.Z);
+            UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't copy %s: no island volume at (%.0f, %.0f, %.0f)"), *NameOf(this), *ClassNameOf(ActorToSpawn), Top.X, Top.Y, Top.Z);
             return nullptr;
         }
         // 8.51's body passed ExistingBuildings to its replacement check (0x125A360: only while its cvar is 1, the new actor
@@ -815,8 +819,8 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
         Level = Streamed ? static_cast<ULevel*>(Streamed->LoadedLevel) : nullptr;
         if (!bCanAfford)
         {
-            Log::Info(L"Creative phone: {} can't copy {}: the island's budget refused it ({} existing building(s) to replace, preview {})", *NameOf(this), *ClassNameOf(ActorToSpawn),
-                ExistingBuildings.Num(), bForPreviewing);
+            UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't copy %s: the island's budget refused it (%d existing building(s) to replace, preview %s)"), *NameOf(this), *ClassNameOf(ActorToSpawn),
+                ExistingBuildings.Num(), bForPreviewing ? TEXT("true") : TEXT("false"));
             return Finish();
         }
     }
@@ -826,7 +830,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
     const bool bOverlapAllows = bStructureAllows && (bAllowOverlap || !IsOverlappingIdenticalActor(ActorToSpawn, TargetTransform));
     if (!bOverlapAllows)
     {
-        Log::Info(L"Creative phone: {} can't copy {}: {} (structural grid result {})", *NameOf(this), *ClassNameOf(ActorToSpawn),
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't copy %s: %s (structural grid result %d)"), *NameOf(this), *ClassNameOf(ActorToSpawn),
             bStructureAllows ? L"an identical actor overlaps" : L"the structural grid refused it", QueryResult);
     }
     if (bOverlapAllows)
@@ -929,14 +933,14 @@ void AFortCreativeMoveTool::ServerDuplicateStartInteracting_Implementation(const
     if (bClientNeedsToWaitForReplication() || Placed.Num() > 0)
     {
         const TStructArray<FCreativeSelectedActorInfo>& Held = SelectedActors;
-        Log::Info(L"Creative phone: {} copies {} actor(s) while the last copy waits: {} of {} selected actor(s) reported by the client (waiting {}), {} placed pair(s) unreported",
-            *NameOf(this), Actors.Num(), NumberOfReplicatedSelectedActors(), Held.Num(), bClientNeedsToWaitForReplication(), Placed.Num());
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s copies %d actor(s) while the last copy waits: %d of %d selected actor(s) reported by the client (waiting %s), %d placed pair(s) unreported"),
+            *NameOf(this), Actors.Num(), NumberOfReplicatedSelectedActors(), Held.Num(), bClientNeedsToWaitForReplication() ? TEXT("true") : TEXT("false"), Placed.Num());
     }
     Placed.Reset();
     UObjectInteractionBehavior* MoveMode = DetermineActorMoveMode(Actors);
     if (!MoveMode)
     {
-        Log::Info(L"Creative phone: {} can't copy {} actor(s) (the first {}): no interaction behaviour takes them", *NameOf(this), Actors.Num(), *ClassNameOf(Actors[0]));
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't copy %d actor(s) (the first %s): no interaction behaviour takes them"), *NameOf(this), Actors.Num(), *ClassNameOf(Actors[0]));
         return;
     }
     const bool bOnGrid = IsChildOf(MoveMode, UMoveBuildingsOnGrid::StaticClass());
@@ -984,7 +988,7 @@ TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent(AFor
         // doesn't ask any of them for a selection of several (11.10 0x1DC7340).
         if (!IsLive(Actor) || !IsChildOf(Actor, ABuildingActor::StaticClass()) || !GetInteractionBehaviorForActor(Actor))
         {
-            Log::Info(L"Creative phone: {} can't save {} ({}): {}", *NameOf(this), *NameOf(Actor), *ClassNameOf(Actor),
+            UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't save %s (%s): %s"), *NameOf(this), *NameOf(Actor), *ClassNameOf(Actor),
                 !IsLive(Actor) || !IsChildOf(Actor, ABuildingActor::StaticClass()) ? L"it isn't a building actor" : L"no interaction behaviour takes it");
             return nullptr;
         }
@@ -1081,7 +1085,7 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
         if (!Copy)
         {
             UClass* const CopyClass = Saved.Template->GetActorClass();
-            Log::Info(L"Creative phone: {} can't spawn a {} from the quickbar", *NameOf(this), *(CopyClass ? CopyClass->GetName() : Saved.Template->ActorClassPath.ToString()));
+            UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't spawn a %s from the quickbar"), *NameOf(this), *(CopyClass ? CopyClass->GetName() : Saved.Template->ActorClassPath.ToString()));
             continue;
         }
         CallVirtual<void>(Copy, Natives::ABuildingActor_ResolveCollisionTouchesIndex);
@@ -1104,7 +1108,7 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     StartInteracting(Copies);
     if (!static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
     {
-        Log::Info(L"Creative phone: {} spawned {} actor(s) from the quickbar, but no interaction behaviour takes them", *NameOf(this), Copies.Num());
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s spawned %d actor(s) from the quickbar, but no interaction behaviour takes them"), *NameOf(this), Copies.Num());
         Placed.Reset();
         bClientNeedsToWaitForReplication() = false;
         for (AActor* Copy : Copies)
@@ -1114,7 +1118,7 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
         return false;
     }
     const FVector Stands = static_cast<FTransform&>(SelectionToWorld).Translation;
-    Log::Info(L"Creative phone: {} at ({:.0f}, {:.0f}, {:.0f}) looks pitch {:.0f} yaw {:.0f}: {} actor(s) stand at ({:.0f}, {:.0f}, {:.0f})", *NameOf(reinterpret_cast<UObject*>(Pawn)),
+    UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s at (%.0f, %.0f, %.0f) looks pitch %.0f yaw %.0f: %d actor(s) stand at (%.0f, %.0f, %.0f)"), *NameOf(reinterpret_cast<UObject*>(Pawn)),
         Origin.X, Origin.Y, Origin.Z, View.Pitch, View.Yaw, Copies.Num(), Stands.X, Stands.Y, Stands.Z);
     if (UFunction* const Complete = FindStaticFunction_ClientAddItemToMoveToolComplete())
     {
@@ -1184,7 +1188,7 @@ TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(UObje
     Content->bRequiresGridPlacement = Playset != nullptr;
     if (NumLeftOut > 0)
     {
-        Log::Info(L"Creative phone: {} goes without {} of {}'s {} actors, no building actors", *NameOf(this), NumLeftOut, *NameOf(Item), NumInstances);
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s goes without %d of %s's %d actors, no building actors"), *NameOf(this), NumLeftOut, *NameOf(Item), NumInstances);
     }
     return Content->Actors.Num() > 0 ? Content : nullptr;
 }
@@ -1206,7 +1210,7 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
         Refusal = !Content ? L"its record has nothing to spawn" : !AddContentToMoveTool(FortPC, *Content) ? L"the phone didn't take it" : nullptr;
     }
     const TStructArray<FCreativeSelectedActorInfo>& Held = SelectedActors;
-    Log::Info(L"Creative phone: {} takes the prefab {} from the menu: {}", *GetNameSafe(reinterpret_cast<UObject*>(FortPC)), *NameOf(PlaysetToSpawn),
+    UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s takes the prefab %s from the menu: %s"), *GetNameSafe(reinterpret_cast<UObject*>(FortPC)), *NameOf(PlaysetToSpawn),
         *(Refusal ? FString(L"refused, ") + Refusal : FString::Printf(L"%d actor(s) selected", Held.Num())));
     // The build's own body always ends with it, and the menu waits for it.
     if (Refusal)
@@ -1258,7 +1262,7 @@ void AFortCreativeMoveTool::ServerSpawnSelectedActorsWithTransform_Implementatio
         ServerSpawnActorWithTransform_Implementation(Actor, Actor->GetTransform(), bAllowOverlap, bAllowGravity, bIgnoreStructuralIssues, bForPreviewing);
         if (Placed.Num() == PlacedBefore)
         {
-            Log::Info(L"Creative phone: {} didn't place {} ({})", *NameOf(this), *NameOf(Actor), *ClassNameOf(Actor));
+            UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s didn't place %s (%s)"), *NameOf(this), *NameOf(Actor), *ClassNameOf(Actor));
         }
     }
     const FMulticastScriptDelegate& Finished = OnFinishedSpawningSelectedActors;
@@ -1365,7 +1369,7 @@ void AFortCreativeMoveTool::RestoreStrippedServerFunctions()
         && Natives::ABuildingSMActor_SetMirroredIndex >= 0;
     if (!bResolved || !bBuilding || FCreativeSelectedActorInfo::StaticStruct()->GetStructureSize() != 0x60)
     {
-        Log::Error(L"Finder: AFortCreativeMoveTool's server functions aren't restored: a piece they need wasn't found (finder {}, building helpers {})",
+        UE_LOG(LogFortCreativeMoveTool, Error, TEXT("Finder: AFortCreativeMoveTool's server functions aren't restored: a piece they need wasn't found (finder %s, building helpers %s)"),
             bResolved ? L"complete" : L"incomplete", bBuilding ? L"found" : L"missing");
         return;
     }

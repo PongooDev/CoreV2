@@ -12,6 +12,10 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Containers/Map.h"
 #include "Containers/Set.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogMinigame, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogMinigame)
 
 // The entries whose final score went to the leaderboard: (the minigame state, the entry's ReplicationID). A new
 // game's entries are new ones (ResetMinigame empties PlayerArray, 6.21 0x1094840), with new ids.
@@ -90,7 +94,7 @@ void AFortMinigameState::BindWorld(UWorld* World)
     BoundWorld = World;
     RecordedEntries.Empty();
     const FDelegateHandle Handle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor) { HandleActorSpawned(Actor); }));
-    Log::Info(L"Minigame: the minigame states {} (UWorld::OnActorSpawned, then their MinigameEndedDelegate)",
+    UE_LOG(LogMinigame, Log, TEXT("Minigame: the minigame states %s (UWorld::OnActorSpawned, then their MinigameEndedDelegate)"),
         Handle.IsValid() ? L"send their players' final scores to their leaderboard" : L"can't be bound: the world's OnActorSpawned wasn't found, so no final score reaches a leaderboard");
 #endif
 }

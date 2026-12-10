@@ -82,8 +82,13 @@
 #include "UObject/UnrealType.h"
 #include "Templates/UniquePtr.h"
 #include "Weapons/FortWeapon.h"
+#include "Algo/AnyOf.h"
+#include "Algo/Count.h"
+#include "Algo/MaxElement.h"
+#include "Algo/NoneOf.h"
+#include "Algo/Sort.h"
+#include "Algo/StableSort.h"
 
-#include <algorithm>
 #include <cmath>
 
 // The ability an emote plays through: UGameDataCosmetics' from 10.10 (CL-7955722), UFortGameData's before (from 1.8).
@@ -583,7 +588,7 @@ static uint8_t WeaponTraceType()
             TraceChannels.Add(TPair<uint8_t, FString>{ Channel, Name });
         }
     }
-    std::sort(TraceChannels.begin(), TraceChannels.end(), [](const TPair<uint8_t, FString>& A, const TPair<uint8_t, FString>& B)
+    Algo::Sort(TraceChannels, [](const TPair<uint8_t, FString>& A, const TPair<uint8_t, FString>& B)
         { return A.Key != B.Key ? A.Key < B.Key : FCString::Strcmp(*A.Value, *B.Value) < 0; });
     for (int32_t Index = 0; Index < TraceChannels.Num(); ++Index)
     {
@@ -1756,7 +1761,7 @@ static void ReadWeaponStats(FCoreAthenaBotWeapon& Weapon)
 static float EvalSpreadCurve(const float (&KeyX)[3], const float (&KeyY)[3], float Time)
 {
     int32_t Order[3] = { 0, 1, 2 };
-    std::sort(Order, Order + 3, [&KeyX](int32_t A, int32_t B) { return KeyX[A] < KeyX[B]; });
+    Algo::StableSort(Order, [&KeyX](int32_t A, int32_t B) { return KeyX[A] < KeyX[B]; });
     if (Time <= KeyX[Order[0]])
     {
         return KeyY[Order[0]];
@@ -3496,7 +3501,7 @@ void FCoreAthenaBotController::LogSlowUpdate(double UpdateMs, const FCoreProcess
     // a piece. The line names the steps that took the time and what each read from the game's files (a synchronous load
     // reads them).
     TArray<FUpdateStep> Steps = UpdateSteps;
-    std::sort(Steps.begin(), Steps.end(), [](const FUpdateStep& A, const FUpdateStep& B) { return A.Ms > B.Ms; });
+    Algo::StableSort(Steps, [](const FUpdateStep& A, const FUpdateStep& B) { return A.Ms > B.Ms; });
     FString Listed;
     double StepsMs = 0.0;
     for (int32_t Index = 0; Index < Steps.Num(); ++Index)
@@ -4327,7 +4332,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     {
         Candidates.RemoveAll([this, Now](const FCandidate& Candidate) { return Candidate.bDowned && ShouldDeferThirst(Candidate.Pawn, Now); });
     }
-    std::sort(Candidates.begin(), Candidates.end(), [](const FCandidate& A, const FCandidate& B) { return A.Distance < B.Distance; });
+    Algo::StableSort(Candidates, [](const FCandidate& A, const FCandidate& B) { return A.Distance < B.Distance; });
 
     // Damage: the newest damager is an enemy pawn within an alerted bot's LoseSightRadius (a bot only while it is still
     // hurting this one: one that shot it a minute ago isn't hunted down across the map).
@@ -4473,7 +4478,7 @@ bool FCoreAthenaBotController::HasReserveFor(const FCoreAthenaBotWeapon& Weapon)
 
 bool FCoreAthenaBotController::HasUsableWeapon() const
 {
-    return std::any_of(WeaponList.begin(), WeaponList.end(), [this](const FCoreAthenaBotWeapon& Weapon) { return HasAmmoFor(Weapon); });
+    return Algo::AnyOf(WeaponList, [this](const FCoreAthenaBotWeapon& Weapon) { return HasAmmoFor(Weapon); });
 }
 
 int32_t FCoreAthenaBotController::BestWeaponIndex() const
@@ -4665,7 +4670,7 @@ bool FCoreAthenaBotController::WantsPickup(UFortItemDefinition* Definition, bool
     // Ammo for its guns, a reserve of 120; with a free weapon slot, a little of the other kinds too, for the gun it
     // finds next (a player sweeps an ammo box's spill whole).
     const int32_t Held = FindHeldCount(Ammo, Definition);
-    const bool bForItsGuns = std::any_of(WeaponList.begin(), WeaponList.end(), [Definition](const FCoreAthenaBotWeapon& Weapon) { return Weapon.AmmoDefinition == Definition; });
+    const bool bForItsGuns = Algo::AnyOf(WeaponList, [Definition](const FCoreAthenaBotWeapon& Weapon) { return Weapon.AmmoDefinition == Definition; });
     return Cast<UFortAmmoItemDefinition>(Definition) && (bForItsGuns ? Held < 120 : WeaponList.Num() < MaxWeapons && Held < 30);
 }
 
@@ -6205,7 +6210,7 @@ bool FCoreAthenaBotController::GoForObjectivePickup(float Now)
     const FVector Location = LocationOf(Pawn);
     AFortPickup* Target = ObjectiveTarget.Get();
     // Still one of the match's objectives (RefreshLoot drops the stones while they are left to the players).
-    const bool bStillObjective = Target && std::any_of(Manager->GetLoot().begin(), Manager->GetLoot().end(), [Target](const FCoreAthenaBotLoot& Entry) { return Entry.bObjective && Entry.Pickup.Get() == Target; });
+    const bool bStillObjective = Target && Algo::AnyOf(Manager->GetLoot(), [Target](const FCoreAthenaBotLoot& Entry) { return Entry.bObjective && Entry.Pickup.Get() == Target; });
     if (Target && (!bStillObjective || Target->bPickedUp || Target->IsPendingKill() || IsUnreachable(Target)))
     {
         Target = nullptr;
@@ -7217,7 +7222,7 @@ bool FCoreAthenaBotController::Investigate(float Now)
     // ammo) heads for a player within 100 m inside the safe zone, at most three bots for one player; other bots are left
     // to meet it by chance (WillEngageBot). Once the player is in sight, RangeAttack fights them.
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    const int32_t Armed = static_cast<int32_t>(std::count_if(WeaponList.begin(), WeaponList.end(), [this](const FCoreAthenaBotWeapon& Weapon) { return HasAmmoFor(Weapon); }));
+    const int32_t Armed = static_cast<int32_t>(Algo::CountIf(WeaponList, [this](const FCoreAthenaBotWeapon& Weapon) { return HasAmmoFor(Weapon); }));
     // A bot on a player's team stays with its players: it fights what comes to them rather than going hunting.
     if (!Pawn || Armed < 2 || Manager->PlayerTeammatesOf(this).Num() > 0)
     {
@@ -8656,7 +8661,7 @@ bool FCoreAthenaBotController::FindBuildingInTheWay(float Now)
     TArray<FVector> Ways;
     for (const FVector& Way : { Ahead, ToGoal })
     {
-        if (Way.SizeSquared() > 0.01f && std::none_of(Ways.begin(), Ways.end(), [&Way](const FVector& Other) { return (Other - Way).SizeSquared() < 0.01f; }))
+        if (Way.SizeSquared() > 0.01f && Algo::NoneOf(Ways, [&Way](const FVector& Other) { return (Other - Way).SizeSquared() < 0.01f; }))
         {
             Ways.Add(Way);
         }
@@ -9244,7 +9249,7 @@ bool FCoreAthenaBotController::Bunker(float Now, AFortPawn* Threat, bool bUnknow
         return false;
     }
     // A box is three walls at least (a house's wall may be the fourth).
-    const int32_t Walls = static_cast<int32_t>(std::count_if(BuildQueue.Descriptors.begin(), BuildQueue.Descriptors.end(), [](const FCoreAthenaBotBuildDescriptor& Descriptor) { return IsWallPiece(Descriptor.BuildingType); }));
+    const int32_t Walls = static_cast<int32_t>(Algo::CountIf(BuildQueue.Descriptors, [](const FCoreAthenaBotBuildDescriptor& Descriptor) { return IsWallPiece(Descriptor.BuildingType); }));
     if (Walls < 3)
     {
         ClearBuildingQueue();
@@ -9277,7 +9282,7 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
         return false;
     }
     // The material it has the most of, as a player picks one for a build.
-    const int32_t Kind = static_cast<int32_t>(std::max_element(std::begin(Materials), std::end(Materials)) - std::begin(Materials));
+    const int32_t Kind = static_cast<int32_t>(Algo::MaxElement(Materials) - Materials);
     if (Materials[Kind] < BuildingPieceCostOf(Kind))
     {
         return false;
@@ -9684,7 +9689,7 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
     }
     // TEMPORARY (#701, bots' pieces editable on 7.40): the team the piece ended up with. Remove once #701 is resolved.
     Log::Info(L"Battle Royale bots (#701): {} (team {}) placed {}: {}", *BotName, PlayerState ? static_cast<int32_t>(static_cast<uint8_t>(PlayerState->TeamIndex)) : -1,
-        *NameOf(reinterpret_cast<UObject*>(Building)), Building->DescribeTeamsForEditDiagnostic());
+        *NameOf(reinterpret_cast<UObject*>(Building)), *Building->DescribeTeamsForEditDiagnostic());
     UAthenaNavSystem::AddDirtyArea(Building);
     Materials[Kind] -= BuildingPieceCostOf(Kind);
     SyncSpectatorInventory();

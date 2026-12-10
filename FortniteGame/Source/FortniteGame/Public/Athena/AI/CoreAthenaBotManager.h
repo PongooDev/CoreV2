@@ -172,9 +172,9 @@ public:
     int32_t RemoveItemFromBots(UFortItemDefinition* Definition);
     // The playlist's team size (1 solo, 2 duos, 4 squads, 20 Teams of 20, 50 50v50), and a bot's teammates still in the
     // match: its squad's, in a large team game.
-    int32_t GetTeamSize() const { return std::max(PlaylistTeamSize, 1); }
+    int32_t GetTeamSize() const { return FMath::Max(PlaylistTeamSize, 1); }
     // A squad's most players: the team's, up to 4.
-    int32_t GetSquadSize() const { return std::min(GetTeamSize(), MaxSquadSize); }
+    int32_t GetSquadSize() const { return FMath::Min(GetTeamSize(), MaxSquadSize); }
     // A large team game (Teams of 20's five teams of 20, 50v50's two sides of 50): each team is several squads, the bots
     // fill the playlist's teams in squads, players' teams too, and a bot plays with its squad. 50v50 kept its bots on a
     // side of their own while it was paused, so with one player in, all of them went to the other side (50 bots, the

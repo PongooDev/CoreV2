@@ -52,10 +52,14 @@
 #include "UObject/UObjectGlobals.h"
 #include "Weapons/FortWeapon.h"
 #include "Containers/Set.h"
+#include "Algo/AllOf.h"
+#include "Algo/AnyOf.h"
+#include "Algo/Count.h"
+#include "Algo/NoneOf.h"
+#include "Algo/StableSort.h"
 
 #include <Psapi.h>
 
-#include <algorithm>
 #include <cfloat>
 #include <cmath>
 
@@ -1095,7 +1099,7 @@ void FCoreAthenaBotManager::ShuffleBotNames()
     }
     for (int32_t Index = NumBotNames - 1; Index > 0; --Index)
     {
-        std::swap(NameOrder[Index], NameOrder[FMath::Rand() % (Index + 1)]);
+        Swap(NameOrder[Index], NameOrder[FMath::Rand() % (Index + 1)]);
     }
 }
 
@@ -1176,7 +1180,7 @@ int32_t FCoreAthenaBotManager::GetAliveBotCount() const
     // A respawning bot was counted out between its death and its respawn: the game state's PlayersLeft, which
     // UpdateCounts sets from this each frame, dropped by one and came back (CoreV2 #432). Where the playlist doesn't
     // bring players back, no bot waits to respawn and this is the bots alive.
-    return static_cast<int32_t>(std::count_if(PlayerBots.begin(), PlayerBots.end(), [](const auto& Bot) { return Bot->IsInMatch(); }));
+    return static_cast<int32_t>(Algo::CountIf(PlayerBots, [](const auto& Bot) { return Bot->IsInMatch(); }));
 }
 
 int32_t FCoreAthenaBotManager::GiveItemToBots(UFortItemDefinition* Definition, int32_t Count, bool bInfiniteAmmo)
@@ -1284,7 +1288,7 @@ void FCoreAthenaBotManager::NoteNativeKillEvent(const UObject* Target, uint8_t T
 
 bool FCoreAthenaBotManager::HasNativeKillEvent(const UObject* Target, uint8_t Type)
 {
-    return std::any_of(NativeKillTargets.begin(), NativeKillTargets.end(), [Target, Type](const auto& Entry) { return Entry.Key.Get() == Target && Entry.Value == Type; });
+    return Algo::AnyOf(NativeKillTargets, [Target, Type](const auto& Entry) { return Entry.Key.Get() == Target && Entry.Value == Type; });
 }
 
 bool FCoreAthenaBotManager::IsWarmup()
@@ -1934,7 +1938,7 @@ void FCoreAthenaBotManager::PlayerTeamSlots(TMap<uint16_t, int32_t>& OutSlots) c
     int32_t Room = Capacity > 0 ? Capacity - FMath::Max(InMatch, Athena->GetNumConnectedPlayers()) : 100;
     for (const TPair<uint16_t, TArray<FString>>& Squad : Players)
     {
-        const bool bNoFill = std::any_of(Squad.Value.begin(), Squad.Value.end(), [this](const FString& Id) { return Settings.NoFillAccounts.Contains(Id); });
+        const bool bNoFill = Algo::AnyOf(Squad.Value, [this](const FString& Id) { return Settings.NoFillAccounts.Contains(Id); });
         const int32_t Free = FMath::Min(SquadSize - Squad.Value.Num(), Room);
         if (!bNoFill && !Unanswered.Contains(Squad.Key) && Free > 0)
         {
@@ -1946,7 +1950,7 @@ void FCoreAthenaBotManager::PlayerTeamSlots(TMap<uint16_t, int32_t>& OutSlots) c
 
 int32_t FCoreAthenaBotManager::CountAliveBots(bool bPlayersTeams) const
 {
-    return static_cast<int32_t>(std::count_if(PlayerBots.begin(), PlayerBots.end(), [bPlayersTeams](const auto& Bot) { return Bot->IsAlive() && Bot->IsOnPlayersTeam() == bPlayersTeams; }));
+    return static_cast<int32_t>(Algo::CountIf(PlayerBots, [bPlayersTeams](const auto& Bot) { return Bot->IsAlive() && Bot->IsOnPlayersTeam() == bPlayersTeams; }));
 }
 
 void FCoreAthenaBotManager::TickWarmup(float Now)
@@ -2082,7 +2086,7 @@ bool FCoreAthenaBotManager::SpawnNextBot(int32_t Wanted, const TMap<uint16_t, in
     {
         const uint16_t Key = Slot.Key;
         const int32_t Free = Slot.Value;
-        const int32_t OnTeam = static_cast<int32_t>(std::count_if(PlayerBots.begin(), PlayerBots.end(), [this, Key](const auto& Bot)
+        const int32_t OnTeam = static_cast<int32_t>(Algo::CountIf(PlayerBots, [this, Key](const auto& Bot)
         {
             return Bot->IsAlive() && Bot->IsOnPlayersTeam() && SquadKeyOf(Bot.Get()) == Key;
         }));
@@ -2143,7 +2147,7 @@ void FCoreAthenaBotManager::RemoveSurplusBots(int32_t Wanted, const TMap<uint16_
         return;
     }
     const TArray<uint8_t> Humans = HasSquadsInTeams() ? TArray<uint8_t>() : HumanTeams();
-    std::stable_sort(PlayerBots.begin(), PlayerBots.end(), [&Humans](const auto& A, const auto& B)
+    Algo::StableSort(PlayerBots, [&Humans](const auto& A, const auto& B)
     {
         const bool bAHuman = !A->IsOnPlayersTeam() && Humans.Contains(A->GetTeam());
         const bool bBHuman = !B->IsOnPlayersTeam() && Humans.Contains(B->GetTeam());
@@ -2212,7 +2216,7 @@ bool FCoreAthenaBotManager::GetNextBotTeamAndSquadId(uint8_t& OutTeam, uint8_t& 
             {
                 continue;
             }
-            const int32_t OnTeam = static_cast<int32_t>(std::count_if(PlayerBots.begin(), PlayerBots.end(), [Team](const auto& Bot) { return Bot->IsAlive() && Bot->GetTeam() == Team; }));
+            const int32_t OnTeam = static_cast<int32_t>(Algo::CountIf(PlayerBots, [Team](const auto& Bot) { return Bot->IsAlive() && Bot->GetTeam() == Team; }));
             if (OnTeam < TeamSize)
             {
                 OutTeam = Team;
@@ -2246,7 +2250,7 @@ bool FCoreAthenaBotManager::GetNextBotTeamAndSquadId(uint8_t& OutTeam, uint8_t& 
         const uint8_t Team = static_cast<uint8_t>(FirstTeam + Index);
         const TArray<FString>* Found = Players.Find(Team);
         const int32_t OnTeam = (Found ? Found->Num() : 0)
-            + static_cast<int32_t>(std::count_if(PlayerBots.begin(), PlayerBots.end(), [Team](const auto& Bot) { return Bot->IsAlive() && Bot->GetTeam() == Team; }));
+            + static_cast<int32_t>(Algo::CountIf(PlayerBots, [Team](const auto& Bot) { return Bot->IsAlive() && Bot->GetTeam() == Team; }));
         if (OnTeam < Fewest)
         {
             Fewest = OnTeam;
@@ -2734,8 +2738,8 @@ void FCoreAthenaBotManager::GatherLandingSpots()
             LandingSpots.Add({ Center, 4500.0f, FString::Printf(L"chests at (%.0f, %.0f)", Center.X, Center.Y), LootAround(Center, 4500.0f), 0 });
         }
     }
-    // std::sort kept (not Templates/Sorting.h's Sort): spots of equal loot fall in the same order as before.
-    std::sort(LandingSpots.begin(), LandingSpots.end(), [](const FCoreAthenaBotLandingSpot& A, const FCoreAthenaBotLandingSpot& B) { return A.Loot > B.Loot; });
+    // Stable: spots of equal loot keep the order they were found in.
+    Algo::StableSort(LandingSpots, [](const FCoreAthenaBotLandingSpot& A, const FCoreAthenaBotLandingSpot& B) { return A.Loot > B.Loot; });
     FString Top;
     for (int32_t Index = 0; Index < LandingSpots.Num() && Index < 8; ++Index)
     {
@@ -2856,7 +2860,7 @@ const FCoreAthenaBotLandingSpot* FCoreAthenaBotManager::GetPOI(int32_t Index) co
 
 int32_t FCoreAthenaBotManager::CountHuntersOf(const AFortPawn* Target, const FCoreAthenaBotController* Except) const
 {
-    return static_cast<int32_t>(std::count_if(PlayerBots.begin(), PlayerBots.end(), [Target, Except](const auto& Bot) { return Bot.Get() != Except && Bot->IsAlive() && Bot->GetHuntTarget() == Target; }));
+    return static_cast<int32_t>(Algo::CountIf(PlayerBots, [Target, Except](const auto& Bot) { return Bot.Get() != Except && Bot->IsAlive() && Bot->GetHuntTarget() == Target; }));
 }
 
 void FCoreAthenaBotManager::UpdateFlightPath(float Now)
@@ -3336,7 +3340,7 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
     // A player's team is out once its players are out too (Core's death handler left its place to its bots then); in a
     // large team game any of the team's players. A teammate waiting to respawn keeps it in, as in AliveTeams (#432).
     const bool bPlayersTeam = Bot->IsOnPlayersTeam() || (HasSquadsInTeams() && HumanTeams().Contains(Bot->GetTeam()));
-    const bool bTeamOut = std::none_of(PlayerBots.begin(), PlayerBots.end(), [Bot](const auto& Other) { return Other.Get() != Bot && Other->IsInMatch() && Other->GetTeam() == Bot->GetTeam(); })
+    const bool bTeamOut = Algo::NoneOf(PlayerBots, [Bot](const auto& Other) { return Other.Get() != Bot && Other->IsInMatch() && Other->GetTeam() == Bot->GetTeam(); })
         && !(bPlayersTeam && HasAlivePlayerOnTeam(Athena, Bot->GetTeam()));
     Bot->OnPossesedPawnDied(KillerState);
     // The killer earned the kill, a player or a bot of another team, once the bus has left: the game state's mutators
@@ -3647,7 +3651,7 @@ bool FCoreAthenaBotManager::HasPlayersTeamBotsLeft(uint8_t Team) const
 {
     // A bot waiting to respawn is still the team's (#432).
     const bool bSquads = HasSquadsInTeams();
-    return std::any_of(PlayerBots.begin(), PlayerBots.end(), [Team, bSquads](const auto& Bot) { return Bot->IsInMatch() && (bSquads || Bot->IsOnPlayersTeam()) && Bot->GetTeam() == Team; });
+    return Algo::AnyOf(PlayerBots, [Team, bSquads](const auto& Bot) { return Bot->IsInMatch() && (bSquads || Bot->IsOnPlayersTeam()) && Bot->GetTeam() == Team; });
 }
 
 void FCoreAthenaBotManager::SetPlayersTeamPlace(uint8_t Team, int32_t Place)
@@ -3727,7 +3731,7 @@ void FCoreAthenaBotManager::UpdatePlayerTeamBots(float Now)
 #if WITH_SERVER_CODE
     AFortGameModeAthena* Athena = GetGameMode();
     AFortGameStateAthena* GameState = AthenaGameStateOf(Athena);
-    if (!GameState || std::none_of(PlayerBots.begin(), PlayerBots.end(), [](const auto& Bot) { return Bot->IsAlive() && Bot->IsOnPlayersTeam(); }))
+    if (!GameState || Algo::NoneOf(PlayerBots, [](const auto& Bot) { return Bot->IsAlive() && Bot->IsOnPlayersTeam(); }))
     {
         return;
     }
@@ -3819,7 +3823,7 @@ FVector FCoreAthenaBotManager::SquadDropSpot(const FVector& PlayerLocation, cons
     const auto Dist2DSquared = [](const FVector& A, const FVector& B) { return (A.X - B.X) * (A.X - B.X) + (A.Y - B.Y) * (A.Y - B.Y); };
     const auto Free = [&](const FVector& Spot)
     {
-        return std::all_of(Taken.begin(), Taken.end(), [&](const FVector& Other) { return Dist2DSquared(Spot, Other) >= SquadDropSpacing * SquadDropSpacing; });
+        return Algo::AllOf(Taken, [&](const FVector& Other) { return Dist2DSquared(Spot, Other) >= SquadDropSpacing * SquadDropSpacing; });
     };
     float Best = SquadDropAreaRange * SquadDropAreaRange;
     const FVector* Found = nullptr;
@@ -4067,7 +4071,7 @@ void FCoreAthenaBotManager::RefreshEnemies(float Now)
     for (const TWeakObjectPtr<AFortPawn>& Weak : EnemyPawns)
     {
         AFortPawn* Pawn = Weak.Get();
-        if (Pawn && Pawn->bIsDBNO && std::none_of(DBNODowned.begin(), DBNODowned.end(), [Pawn](const FDBNODown& Down) { return Down.Pawn.Get() == Pawn; }))
+        if (Pawn && Pawn->bIsDBNO && Algo::NoneOf(DBNODowned, [Pawn](const FDBNODown& Down) { return Down.Pawn.Get() == Pawn; }))
         {
             DBNODowned.Add({ TWeakObjectPtr<AFortPawn>(Pawn), Now });
         }
